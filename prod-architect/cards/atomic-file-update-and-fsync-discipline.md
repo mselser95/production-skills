@@ -21,6 +21,9 @@ Scale: Hand-rolled file protocols stop being worth maintaining once a single upd
 - Calling a write durable because it returned, without a flush of both file and directory. [cite: paper:all-file-systems-not]
 ## Trade-offs
 Forcing the file and directory costs a disk round trip per update, so batching updates into one commit is the lever; you trade latency per update for the safety.
+
+Reversal trigger: Hand the files to an embedded database when updates exceed about 100 per second per file or when more than 1 file must change atomically; each forced sync costs a disk round trip of roughly 1 to 10 ms. [own: a disk sync of several milliseconds caps one file near a hundred updates a second]
+
 ## Failure modes
 - Torn or missing file after power loss. Detect it with a startup checksum pass and a crash-injection test in CI that kills the process between each step.
 - Silent loss of the last updates. Detect it by comparing the last acknowledged sequence number with the recovered one after a forced restart.

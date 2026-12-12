@@ -22,6 +22,9 @@ Scale: A 1,000 MB image over 125 MB/s takes 8 s to pull whole. [own: arithmetic 
 - Sharing chunk caches across trust boundaries without a deduplication scheme that preserves isolation. [cite: paper:demand-container-loading-aws]
 ## Trade-offs
 Lazy loading cuts start time and moves the cost to first reads, which run slower until caches warm.
+
+Reversal trigger: Pre-warm hosts instead of lazy loading when first-read slowdown keeps the p99 over 5 s for the first minute, or when an image over 1 GB makes start exceed the cold-start budget. [own: 5 s of first-minute p99 breaches most on-demand start budgets]
+
 ## Failure modes
 - Origin overload on a deploy. Detect with origin request rate at rollout.
 - Cache misses dominate start. Detect with tier hit ratio and p99 start latency.

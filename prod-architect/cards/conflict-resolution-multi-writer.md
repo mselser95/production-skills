@@ -9,7 +9,7 @@ related: leaderless-quorum-stores, ordering-and-clocks, multi-region-write-topol
 ---
 ## When
 Preconditions: More than one site or client may update the same record without coordinating first, and you can say what a correct merge of two concurrent updates means for that record. [own: a defined merge is the checkable precondition]
-Scale: Applies when write regions exceed one or when offline clients exist; conflicts per day above zero need a policy. [own: planning threshold chosen by this card]
+Scale: Applies when write regions exceed one or when offline clients exist; conflicts per day above zero need a policy. [own: planning threshold chosen by this card] Numeric bar: 2 or more write regions, or over 0 conflicts per day. [own: any recorded conflict proves the policy is exercised]
 ## Choose
 - When each device holds the primary copy and syncs later, merge with convergent data types and send only invariant-bearing operations through a server. [cite: paper:local-first-software]
 - Avoid concurrent writers first: give each record one home region or one owner, and route writes there. [own: removing the conflict beats merging it] [tools: db-postgres]
@@ -29,6 +29,9 @@ Scale: Applies when write regions exceed one or when offline clients exist; conf
 ## Trade-offs
 Reverse when conflicts become frequent enough that merge code dominates maintenance: move the record to a single owner.
 Ownership is simplest but raises cross-region write latency. CRDTs give convergence without coordination but limit the data model and carry metadata that grows until pruned. Application merge is the most flexible and the most error-prone.
+
+Reversal trigger: Move a record to a single owner when conflicts exceed 100 per day or merge code exceeds 20% of the module's lines; keep merge policies below that. [own: 100 conflicts a day is more than a person can review]
+
 ## Failure modes
 - Replicas that never converge. Detect with a periodic digest comparison across replicas.
 - Metadata or tombstone growth. Detect with a per-record metadata size histogram and a garbage-collection lag gauge.

@@ -10,7 +10,7 @@ related: derived-data-and-reprocessing, multi-tenancy-data-isolation, blob-and-o
 ---
 ## When
 Preconditions: You have an inventory of personal data fields, where each lives (source, derived stores, logs, backups) and a legal retention period for each. [own: erasure can only reach copies you know exist]
-Scale: Erasure must finish within the legal deadline (often about one month; confirm with counsel), so the longest copy lifetime, such as a backup rotation, must be under that deadline or the copy must be unreadable by key destruction. [own: deadline comparison, the legal figure comes from counsel]
+Scale: Erasure must finish within the legal deadline (often about one month; confirm with counsel), so the longest copy lifetime, such as a backup rotation, must be under that deadline or the copy must be unreadable by key destruction. [own: deadline comparison, the legal figure comes from counsel] Numeric bar: copy lifetime of 30 days or less, minus the erasure job's run time. [own: a month is the usual statutory erasure window, so confirm with counsel]
 ## Choose
 - Collect the minimum: drop fields nobody queries and set a retention period per field at design time. [own: data never collected cannot leak or need erasing]
 - Keep personal data in few tables keyed by a subject id, and let other tables hold only that id. [own: erasure then touches one place] [tools: db-postgres]
@@ -27,6 +27,9 @@ Scale: Erasure must finish within the legal deadline (often about one month; con
 - Erasure from an append-only log by appending a deletion event: the data stays readable, so plan a rewrite of the affected log segments, and list each backup and storage-layer copy with its own purge path, since the rewrite does not reach them. [cite: ddia1:ch11]
 ## Trade-offs
 Key destruction buys fast removal across all copies and costs key management and a lookup per read; physical deletion needs no key service but cannot reach immutable copies. Choose per copy type, not once.
+
+Reversal trigger: Switch a copy from key destruction to physical deletion when its key lookups add more than 5 ms to p99 reads or the key service availability falls below that of the data store. [own: 5 ms is one tenth of a typical 50 ms read budget]
+
 ## Failure modes
 - An erased subject reappears from a replay or restore. Detect by running a tombstone check after every restore.
 - A derived store missed by erasure. Detect with a periodic scan for ids on the erased list.

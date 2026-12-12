@@ -22,6 +22,9 @@ Scale: If p99 lag is under 1 second and a page reloads in 2 seconds, most users 
 - Waiting without a cap; a stalled indexer then stalls every page. [own: a wait with no bound turns derived lag into an outage]
 ## Trade-offs
 Position waiting is exact but needs the view to expose its applied position; the marker is approximate and cheap. Both add source-of-truth reads for the writer, which is a small fraction of traffic when writes are rare relative to reads.
+
+Reversal trigger: Fall back to reading the source for a user's own writes when derived lag exceeds 1 s at p99; drop the extra path when lag stays under 200 ms. [own: one second is a typical interactive follow-up delay]
+
 ## Failure modes
 - Fallback to the source on most reads, because lag exceeds the wait cap. Detect with the fraction of reads that hit the cap, alert above a few percent.
 - Marker expires before the view catches up. Detect by comparing the marker time to live with the p99 lag gauge.

@@ -22,6 +22,9 @@ Scale: A batch update touching 2000000 rows holding one lock each needs 2000000 
 - One lock per row for a scan that will read most rows anyway: lock-manager memory and time grow with row count and add nothing a table lock would not give. [cite: paper:granularity-of-locks]
 ## Trade-offs
 Fine locks raise concurrency and cost lock memory and lock-manager time; coarse locks are cheap and block everyone else. Intention modes make mixed granularity cheap to check, at the price of extra lock requests per transaction. Reverse towards coarse locks when lock memory or lock-manager CPU is the bottleneck, and towards fine when lock waits on a table lock exceed the work the transaction does.
+
+Reversal trigger: Coarsen locks when a transaction takes over 1000 row locks, and refine them when lock waits exceed 5% of transaction time. [own: 1000 row locks cost more bookkeeping than one table lock]
+
 ## Failure modes
 - Escalation blocks unrelated sessions. Detect with the count of table-level lock waits and the lock-escalation event counter of the engine.
 - Lock memory exhausted by a bulk writer. Detect with lock memory per session and the longest-running writer's lock count.

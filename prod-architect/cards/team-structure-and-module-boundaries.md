@@ -23,6 +23,9 @@ Scale: Communication paths grow as n(n-1)/2: 6 teams have 15, 12 teams have 66. 
 - Designing for a team layout the company is about to change. [own: the boundaries would be redrawn right after they are built]
 ## Trade-offs
 Aligning boundaries to teams speeds delivery now and freezes the design to the current org chart; re-orgs then force refactors.
+
+Reversal trigger: Redraw a boundary when over 30% of changes need cross-team coordination for 2 quarters or a team owns more than 5 modules. [own: a third of changes crossing teams shows a misdrawn line]
+
 ## Failure modes
 - Cross-team changes dominate. Detect with the share of PRs touching modules of two teams.
 - Orphan module. Detect with modules lacking an owner in the ownership file.

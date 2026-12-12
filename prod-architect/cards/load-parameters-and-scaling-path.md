@@ -24,6 +24,9 @@ Scale: Act when the saturating resource at the daily peak reaches the level wher
 - Sizing on the daily mean; size on the peak hour. [own: saturation happens at the peak]
 ## Trade-offs
 Each step adds a failure mode and an operational cost; going early pays it for nothing, going late forces a migration under pressure. Compare the measured gain of a step with its added cost and skip steps whose gain is small.
+
+Reversal trigger: Step from vertical scaling to read replicas when the primary exceeds 60% CPU at peak and reads exceed 80% of load; partition when writes alone pass 60%. [own: 60 percent leaves room for a failover doubling load]
+
 ## Failure modes
 - Scaling the wrong tier. Detect by recording which resource (CPU, IO, locks, connections) saturates before and after the change.
 - Fan-out amplification: one request triggers N calls. Detect with downstream requests per upstream request.

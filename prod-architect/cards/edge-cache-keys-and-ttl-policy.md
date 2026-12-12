@@ -29,6 +29,9 @@ assets: "Cache-Control: public, max-age=31536000, immutable"
 html: "Cache-Control: public, max-age=60"
 account: "Cache-Control: private, no-store"
 ```
+
+Reversal trigger: Shorten a TTL when stale-served complaints exceed 1 per 10000 views, and lengthen it when origin offload is under 90% of cacheable requests. [own: one complaint per 10000 views is noticeable but rare]
+
 ## Failure modes
 - Cross-user leak from a missing Vary or key part. Detect with synthetic two-identity requests and an alert on any shared cache hit for an authenticated route.
 - Hit ratio collapses after a key change. Detect with hit ratio per content class and distinct-key count.

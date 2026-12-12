@@ -70,6 +70,11 @@ def lockf(p):
         k, _, v = l.partition(" = ")
         d[k.strip()] = v.strip()
     return d
+class _FeatureRE(dict):
+    def __missing__(self, tok):
+        r = self[tok] = re.compile(r"(?<![A-Z0-9_$.])" + re.escape(tok) + (r"(?![A-Z0-9_])" if re.match(r"[A-Z0-9]", tok[-1]) else ""))
+        return r
+FEATURE_RE = _FeatureRE()
 def strip_sql_comments(t):
     t = re.sub(r"/\*.*?\*/", " ", t, flags=re.S); return re.sub(r"--[^\n]*", "", t)
 def sql_tokens_ok(t):
@@ -207,7 +212,7 @@ def run(R, MANIFEST, ONLY):
         for ln, l in enumerate(t.splitlines(), 1):
             up = l.upper()
             for tok in FEATURES:
-                if re.search(r"(?<![A-Z0-9_$.])" + re.escape(tok) + (r"(?![A-Z0-9_])" if re.match(r"[A-Z0-9]", tok[-1]) else ""), up):
+                if tok in up and FEATURE_RE[tok].search(up):    # the substring test is a pure prefilter: the pattern needs the literal token
                     if tok in PACK_OR_OPTION and "free-only:" in l: continue          # per name: never for a name that is not in Free
                     kind = "is NOT in the Free edition (no escape)" if tok in NOT_IN_FREE else "is a pack or option that is separately licensed outside the Free edition (add `free-only: <reason>` on the line only if it must be here)"
                     fail("FORBIDDEN-FEATURE", "%s:%d names %s, which %s" % (rel, ln, tok, kind))

@@ -35,6 +35,9 @@ linters-settings:
 ## Trade-offs
 One deployable gives atomic refactors, one transaction scope and cheap local calls, at the price of a shared release and a shared blast radius. Services buy independent deploys and isolation, and charge you network failures, versioned contracts and distributed tracing.
 Reverse the monolith choice when two modules need independent scaling past the 10 times figure above or a separate failure domain, and then extract only that module.
+
+Reversal trigger: Split a service out when more than 2 teams collide on its release weekly, or its scaling profile differs by over 5 times. [own: two teams colliding weekly is a recurring release cost]
+
 ## Failure modes
 - The modular monolith decays into a ball of mud because imports are not enforced. Detect it with a lint gate counting cross-module imports that bypass the public interface; any increase fails the build.
 - A split is made along a unit of code that still shares tables, so every call needs a distributed transaction. Detect it with a count of cross-service joins or two-phase writes per request; above zero means the cut is wrong.

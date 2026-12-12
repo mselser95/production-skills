@@ -21,6 +21,9 @@ Scale: More than 1000 updates per second per table, with query freshness measure
 - Using a non-associative metric (a ratio, a distinct count stored as a number) as a stored aggregate; merges give wrong totals. [own: a ratio of sums differs from a sum of ratios]
 ## Trade-offs
 Large sequential writes and cheap reads trade for a visibility delay equal to the batch plus commit time, and for background merge work competing with queries. Reverse to a transactional replica when users need to read their own write within a second.
+
+Reversal trigger: Merge in larger batches when delta parts per partition exceed 100 or reads slow by over 2 times; return to direct updates when update volume is under 1% of rows per day. [own: 100 parts per partition slows every read's merge]
+
 ## Failure modes
 - Merge falls behind and query latency climbs. Detect with delta count per table and p99 scan time.
 - Too few instances incorporate new versions, so the quorum stalls and visibility stops. Detect with latest committed version age and count of up-to-date instances.

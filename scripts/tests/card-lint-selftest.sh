@@ -67,6 +67,11 @@ mutant no-preconditions $a '/^Preconditions:/d' "'Preconditions:'"
 mutant na-without-reason $b 's/^Scale: .*/Scale: n\/a/' 'needs a reason'
 mutant choose-bullet-no-cite $a '/^- Route/s/ \[cite: .*$//' 'Choose bullet without [cite'
 mutant bullet-cite-not-in-index $a '/^- Route/s/ddia2:ch05.2/ddia2:ch09/' 'cite ddia2:ch09 unknown'
+mutant no-reversal-trigger $a '/^Reversal trigger:/d' "no 'Reversal trigger:' line"
+mutant reversal-no-number $a '/^Reversal trigger:/s/[0-9]//g' 'Reversal trigger names no numeric threshold'
+mutant reversal-no-source $a '/^Reversal trigger:/s/ \[cite: [^]]*\]//' 'Reversal trigger has neither'
+mutant reversal-own-short $a '/^Reversal trigger:/s/\[cite: [^]]*\]/[own: too short]/' 'Reversal trigger [own: ...] reason under 5 words'
+mutant scale-no-digit $b 's/^Scale: .*/Scale: Pays off above a high read rate. [own: assuming a high read rate pays for the extra hop]/' 'no numeric threshold'
 mutant fenced-heading $a 's/^## Avoid/```\n## Avoid\n```/' "section 'Avoid'"
 
 L="one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty twentyone twentytwo twentythree twentyfour twentyfive twentysix"

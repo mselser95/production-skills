@@ -9,7 +9,7 @@ related: cross-service-transactions, multi-region-write-topology, interleaved-hi
 ---
 ## When
 Preconditions: You can list the entities a business invariant spans, the writes per second per entity, and the number of regions that must serve reads after a region loss. [own: invariants and per-entity write rate decide the group size]
-Scale: A group that takes more than a few writes per second sustained is a candidate to split. [own: each group's log is one serial point, so its commit latency caps the rate]
+Scale: A group that takes more than a few writes per second sustained is a candidate to split. [own: each group's log is one serial point, so its commit latency caps the rate] Numeric bar: over 5 sustained writes per second per group. [own: five writes a second per group is a leader's practical ceiling]
 ## Choose
 - In a sharded SQL schema, lead each child table's primary key with its root's key so the root and its children share a shard and most transactions stay on one. [cite: paper:f1-distributed-sql]
 - Make the transaction unit a partition with natural locality, such as one user's or one tenant's data: full ACID inside the group, a replicated log per group. [cite: paper:megastore]
@@ -26,6 +26,9 @@ Scale: A group that takes more than a few writes per second sustained is a candi
 - Long interactive transactions on the global keyspace store. [cite: paper:foundationdb]
 ## Trade-offs
 Small groups give throughput and cheap failover and push invariants into application code. A global transaction removes that code and adds abort retries under contention.
+
+Reversal trigger: Split an entity group when it exceeds about 5 sustained writes per second or its lock wait passes 100 ms; merge groups when over 20% of operations span two. [own: five writes per second per group is a single-leader ceiling]
+
 ## Failure modes
 - Group log becomes the bottleneck. Detect with per-group commit latency and queue depth.
 - Cross-group message backlog. Detect with oldest unprocessed queue message age.

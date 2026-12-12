@@ -46,7 +46,7 @@ You do not recite books or papers. You select cards.
    `find prod-architect/cards -name '*.md' ! -name SCHEMA.md ! -name '.*'`. Per concern, grep the header keys (`decision:`,
    `tools:`, `related:`, `superseded_by:`, `thresholds:`) for the concern's words; collect candidates. Follow ONE hop of
    each candidate's `related:`: read those cards' `decision:` lines and take at most 3 per candidate, the ones matching the concern; drop any card with `superseded_by:` and take its successor instead.
-2. Read each selected card in full: `## When` (Preconditions, Scale), `## Choose`, `## Avoid`, `## Trade-offs`,
+2. Read each selected card in full: `## When` (Preconditions, Scale), `## Choose`, `## Avoid`, `## Trade-offs` (with its `Reversal trigger:`),
    `## Failure modes`, `## Alternatives`. Check Preconditions and Scale against the intake numbers; a card whose scale does not match does not apply, say so.
    Use its `tools:` and `## Alternatives` to map the decision to modules (step 4).
 3. Cite card ids in every decision. A card with `evidence: contested` or `thresholds: derived` is cited with that

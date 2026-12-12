@@ -9,7 +9,7 @@ related: durability-and-recovery, partitioning-and-rebalancing, audit-trail-priv
 ---
 ## When
 Preconditions: You store objects larger than a few hundred kilobytes that are written once and rarely changed (uploads, exports, media, backups), and you know the object count, total size and read pattern. [own: size and immutability decide the placement]
-Scale: Object bytes grow with usage; once total size exceeds what one database volume backs up and restores within your recovery objective, move bytes out. [own: restore time of the primary is the limit]
+Scale: Object bytes grow with usage; once total size exceeds what one database volume backs up and restores within your recovery objective, move bytes out. [own: restore time of the primary is the limit] Numeric bar: database volume of 500 GB or more at a 4 hour restore objective. [own: 500 GB at about 35 MB/s restores in roughly 4 hours]
 ## Choose
 - Keep the bytes in an object store and keep only a reference (key, size, content hash, owner) in the transactional database. [own: the database should hold only what it transacts] [tools: db-postgres]
 - Write each object once under a new key and never overwrite; a change is a new object plus a pointer update in the database. [own: immutability removes any question of overwrite visibility]
@@ -39,6 +39,9 @@ CREATE TABLE blob_ref (
 - Deleting the database row before the object, or the reverse, without a sweeper. [own: either order leaves an orphan on crash]
 ## Trade-offs
 Object stores give cheap capacity and parallel reads; you lose transactions across bytes and rows and take on orphan cleanup. Erasure coding saves space against full replicas and costs more network and compute on read of a degraded piece and on repair. A distributed file system suits appends and in-place readers; an object store suits whole-object access by key. No object storage module exists in tree; db-postgres holds only the reference. Reverse to keeping bytes in the database only when objects are tiny, few, and must commit atomically with the row.
+
+Reversal trigger: Move bytes back into the database only when total object size is under about 10 GB and every object needs a transaction with its row; move out when volume passes the size restoring within the recovery objective. [own: 10 GB is a size where one volume backup restores in minutes]
+
 ## Failure modes
 - Orphan objects after crashed uploads. Detect by comparing the store's inventory with the reference table.
 - Dangling references to missing objects. Detect with a periodic head check on a sample and an alert on not-found.

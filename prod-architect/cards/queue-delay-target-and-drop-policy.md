@@ -22,6 +22,9 @@ Scale: Length caps fail first when service time varies by more than 10 times bet
 - Tuning the length cap by testing at one request size. [own: the safe length depends on the service-time mix, which changes]
 ## Trade-offs
 A delay target sheds earlier than a length cap under slow requests and may reject work a longer queue would have served; callers need a retry policy that tolerates it.
+
+Reversal trigger: Drop when wait exceeds 100 ms while the queue stays above target for 10 intervals; bound by length only below 1 s service time. [own: 100 ms of standing wait is the CoDel-style target order]
+
 ## Failure modes
 - Standing queue with every caller timing out. Detect it with minimum queue wait per interval above target.
 - Rejection storms from retries. Detect it with the retry share of arrivals and the rejection rate.

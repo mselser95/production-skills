@@ -24,6 +24,9 @@ Scale: An exact scan reads n x d x 4 bytes (single precision) at memory bandwidt
 - Mixing embeddings from different models in one index. [own: distances between different embedding spaces carry no meaning]
 ## Trade-offs
 Every approximate index trades among recall, query time and memory (and update cost), the same three-way tension as other access methods; you buy two by paying the third. A separate service adds a sync pipeline and consistency lag; move there when the index memory exceeds one node or builds block writes beyond your maintenance window. Reverse to exact scan when n falls or the budget loosens.
+
+Reversal trigger: Use an exact scan under 100000 vectors; use an approximate index above that and re-check recall when it drops under 95% at the target latency. [own: 100000 vectors scan exactly in milliseconds]
+
 ## Failure modes
 - Recall drifts as data grows. Detect with a nightly recall probe against exact search.
 - Memory pressure evicts index pages. Detect with page-fault rate and a p99 jump.

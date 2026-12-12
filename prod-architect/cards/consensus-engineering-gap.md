@@ -23,6 +23,9 @@ Scale: Cluster of 3 or 5 members and a data set small enough to snapshot in seco
 - Putting a client-side blocking lock into the service API; one stuck holder then stalls every waiter. [own: a blocking primitive couples all clients' liveness to the slowest one]
 ## Trade-offs
 Local reads give throughput that grows with member count at the price of staleness; routing every read through the leader gives freshness and caps throughput at one node. Reverse to leader reads for a path where acting on stale data costs money, and keep local reads for everything else.
+
+Reversal trigger: Route reads to the leader when acting on data older than 1 s is wrong for the path; keep local reads where staleness of 1 s is acceptable and throughput needs 3 or more members. [own: one second matches a common staleness budget for read-mostly data]
+
 ## Failure modes
 - Silent divergence after disk corruption. Detect with a per-member checksum mismatch counter and a periodic comparison of snapshot digests.
 - Session expiry storms when a client pauses for garbage collection. Detect with ephemeral-node deletions per minute against client restarts.
