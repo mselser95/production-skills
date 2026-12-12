@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# template-vendored-list-selftest.sh -- every prod-new/template/scripts/tests/*.sh must be listed
-# in stamp-template-provenance.sh's VENDORED array. A template selftest missing from it is never
-# stamped, so an edit to it drifts invisibly in every scaffolded repo (3 files went missing that way).
+# template-vendored-list-selftest.sh -- every prod-new/template/scripts/tests/*.sh AND every
+# top-level prod-new/template/scripts/* file must be listed in stamp-template-provenance.sh's
+# VENDORED array, or sit in EXCLUDED below with a reason (data, not code). A file missing from it
+# is never stamped, so an edit to it drifts invisibly in every scaffolded repo (3 tests went
+# missing that way; then a new top-level script left unlisted with its test listed, 40476c9c / fab84e08).
 # provenance: candidate
 # ttl: 2027-01-20
 # TEMPLATE_SCRIPTS=<dir> points at another template scripts/ dir (used by the negative fixture).
@@ -12,6 +14,11 @@ real="${TEMPLATE_SCRIPTS:-$root/prod-new/template/scripts}"
 TMP=$(mktemp -d) || exit 2
 trap 'rm -rf "$TMP"' EXIT
 
+# Top-level scripts/ files deliberately NOT vendored. Each needs a reason; data only, never code.
+EXCLUDED=(
+  coverage-floors.txt   # per-repo DATA generated from the scaffold's first coverage run (see the stamper's comment)
+)
+
 # unlisted <template-scripts-dir> -> prints each tests/*.sh not in the VENDORED array; rc 2 if unparseable
 unlisted() {
   local d="$1" list f n=0
@@ -21,6 +28,12 @@ unlisted() {
     [ -f "$f" ] || continue
     n=$((n+1))
     grep -qxF "scripts/tests/$(basename "$f")" <<<"$list" || echo "scripts/tests/$(basename "$f")"
+  done
+  for f in "$d"/*; do
+    [ -f "$f" ] || continue
+    b=$(basename "$f")
+    case " ${EXCLUDED[*]} " in *" $b "*) continue;; esac
+    grep -qxF "scripts/$b" <<<"$list" || echo "scripts/$b"
   done
   [ "$n" -gt 0 ] || { echo "no template tests found" >&2; return 2; }
   return 0
@@ -46,6 +59,14 @@ check "NEG: a new unlisted tests/*.sh is reported" "scripts/tests/zz-new-selftes
 sed '/^  scripts\/tests\/retry-selftest.sh$/d' "$real/stamp-template-provenance.sh" > "$TMP/t/stamp-template-provenance.sh"
 rm "$TMP/t/tests/zz-new-selftest.sh"
 check "NEG: a de-listed entry is reported" "scripts/tests/retry-selftest.sh" "$(unlisted "$TMP/t")"
+
+# negative fixture 2b (the 40476c9c / fab84e08 shape): a new top-level script unlisted, its test listed
+cp "$real/stamp-template-provenance.sh" "$TMP/t/"
+echo '#!/bin/sh' > "$TMP/t/zz-new-fitness.sh"
+check "NEG: a new unlisted top-level script is reported" "scripts/zz-new-fitness.sh" "$(unlisted "$TMP/t")"
+rm "$TMP/t/zz-new-fitness.sh"
+echo data > "$TMP/t/coverage-floors.txt"
+check "excluded data file is not reported" "" "$(unlisted "$TMP/t")"
 
 # negative fixture 3: an unparseable stamper is rc 2, never a silent pass
 echo 'nothing' > "$TMP/t/stamp-template-provenance.sh"

@@ -95,7 +95,7 @@ caller on the host (`CI_STATUS_CACHE_DIR`, default `~/.cache/ci-status`; refused
 - `scripts/ci-status.sh wait <sha> [--timeout S]` blocks, reading the cache and never the API faster than the TTL (exit 124 on timeout).
 - `scripts/ci-status.sh failures <sha>` lists the failed jobs and their `FAIL` lines; a finished run's logs are fetched once.
 
-Every call prints the remaining rate budget to stderr. Proof: `scripts/tests/ci-status-selftest.sh [--mutations]`.
+`make ci-status ARGS='conclusion <sha>'` runs it. Every call prints the remaining rate budget to stderr. Proof: `scripts/tests/ci-status-selftest.sh [--mutations]`.
 
 ## What is NOT enforced
 
