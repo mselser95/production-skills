@@ -22,7 +22,7 @@ Slice 1 (here, proven by building a scratch module of these files plus `domain/m
 - `migrations/001_invoices.sql`.
 
 Slice 1b (proven in the same scratch module plus `go get github.com/jackc/pgx/v5@v5.13.0`, against a
-local `postgres:17-alpine`): `invoicerepo/sql_integration_test.go` (tag `integration`) runs the SAME
+local `postgres:17-alpine` (pinned by digest in the script)): `invoicerepo/sql_integration_test.go` (tag `integration`) runs the SAME
 contract (`runRepositoryContract`, extracted from `TestRepositoryContract`, behaviour unchanged)
 over the pgx stdlib driver with `migrations/001_invoices.sql` applied, plus an optimistic-concurrency
 case (two updates from one version: the second is `ErrConflict`). `INTEGRATION_PG_DSN` unset FAILS the
@@ -101,7 +101,7 @@ edited; `sim` and `coverage` keep the template's recipe and are fixed by the fil
 - `make e2e`: `internal/e2e/invoice_api_integration_test.go` drives the new inbound adapter
   `internal/adapter/in/invoicehttp` (POST/GET /invoices, POST /invoices/{id}/status) over real TCP and
   real Postgres, incl. a "restart" over a fresh pool. `scripts/e2e-pg.sh` uses `INTEGRATION_PG_DSN` or
-  starts a throwaway container from the LOCAL `postgres:17-alpine` (never pulls) and removes it.
+  starts a throwaway container from the LOCAL `postgres:17-alpine` (pinned by digest in the script) (never pulls) and removes it.
   Mutation: handler 404 -> 200 turns it RED.
 - `make fuzz`: `FuzzInvoiceTransition`, `FuzzNewInvoice` (+ `FuzzParseAmount`), with an oracle written
   independent of the production table. Mutation: `issued -> draft` allowed turns it RED (a first version
@@ -129,7 +129,7 @@ remain as listed above.
 - `observability/spans.yaml` (overlay) lists those spans; `internal/app/invoices_tracing_test.go` diffs it
   against the spans a Recording tracer sees, both directions. `observability-contract-checked` PASS.
 - `make kill-durability` runs `scripts/kill-durability-crud.sh`: the real service binary (host process, built
-  from the module) over a throwaway LOCAL `postgres:17-alpine`, SIGKILL mid write loop, restart, every
+  from the module) over a throwaway LOCAL `postgres:17-alpine` (pinned by digest in the script), SIGKILL mid write loop, restart, every
   acknowledged create/move present, no half row. Proves ack-after-commit, NOT Postgres's own fsync (Postgres
   is not killed). Does not build an image or pull.
 
