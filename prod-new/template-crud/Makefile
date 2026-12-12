@@ -305,6 +305,7 @@ image-pinned-fitness:
 
 dependabot-coverage-fitness:
 	bash scripts/tests/dependabot-coverage-fitness-selftest.sh
+	bash scripts/tests/dependabot-schema-selftest.sh
 	bash scripts/dependabot-coverage-fitness.sh
 # Two clean builds of the service binary (different paths, mtimes, TZ) must hash
 # the same: reproducibility is what makes a provenance attestation re-derivable.
