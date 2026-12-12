@@ -31,6 +31,11 @@
 #           a line that hands the text to a container shell (`docker`, `dx `, `dc run|exec`, `bk_in`); a flag that follows a quote on the line
 #           (it is text, not an option); files in CONTAINER_ONLY / TEXT_ONLY and GNUFLAG_TEXT_ONLY (fixture text / image-only scripts, stale-checked).
 #           Allowlist: GNUFLAG_DEBT (dated, shrink-only like BASH4_REFUSAL_DEBT: a line the file still holds, a stale or expired entry FAILs).
+#   STATORDER a BSD-first stat chain: `stat -f FMT ... || stat -c FMT ...`. On Linux `stat -f` is the FILESYSTEM report: it exits 0 and prints
+#           counters, so the `||` GNU fallback never runs and a mode compare fails silently (2026-12-12 ecc9bdb7: benchmarks/eval/selftest.d/01-lib-lint.sh,
+#           red on the Linux CI runner, green on a Mac; the same chain was live in broker-kafka/scripts/kafka-live.sh). GNUFLAG exempts any line near a
+#           `stat -f` as a "platform branch", so it cannot see this; the order is the bug. Write GNU first: `stat -c %a P 2>/dev/null || stat -f %Lp P`.
+#           Scope: _shared prod-* scripts benchmarks (no platform-branch exemption; STATORDER_RULE=off exists for the mutation fixture below).
 #   MAKE4   the same for the Makefiles this repo vends (`Makefile`, `*.mk` under `_shared/` and `prod-*/`): a GNU make 4-only construct (`.ONESHELL`, `.RECIPEPREFIX`,
 #           `.SHELLFLAGS`, `undefine`, `$(file ...)`, `$(guile ...)`, `$(let ...)`, `$(intcmp ...)`, `$(.SHELLSTATUS)`, grouped targets `&:`, the `::=` / `:::=` / `!=`
 #           ASSIGNMENTS, `--output-sync` / `-O`) does not work under macOS's GNU make 3.81, where a generated repo's `make` gate would die or silently
@@ -124,6 +129,11 @@ GNUFLAG_TEXT_ONLY=(
   "prod-new/modules/service-dotnet/template/gates/canary.sh | runs INSIDE the pinned SDK image through gates/in-dotnet.sh: Linux only"
   "prod-new/modules/mobile-flutter/apps/mobile-flutter/image/precache-verify.sh | #!/bin/sh run by image/Dockerfile as the build user: Linux only"
 )
+STATORDER_RULE="${STATORDER_RULE:-on}"   # `off` exists for the mutation check below: the RED fixtures must stop being RED
+# rel<TAB>line<TAB>msg for each non-comment line whose `stat -f` (BSD form) precedes a `|| stat -c|--format|--printf` fallback
+SO_AWK='
+/^[ \t]*#/ { next }
+$0 ~ /(^|[^A-Za-z0-9_.-])stat[[:space:]]+(-[A-Za-z]+[[:space:]]+)*-[A-Za-z]*f[^|]*\|\|.*stat[[:space:]]+(-[A-Za-z]*c([^A-Za-z]|$)|--format|--printf)/ { print FILENAME "\t" FNR "\tBSD-first stat chain" }'
 GNUFLAG_RULE="${GNUFLAG_RULE:-on}"   # `off` exists for the mutation check below: the RED fixtures must stop being RED
 # one awk over every file: prints "rel<TAB>line<TAB>message" per hit. The table is the rule: each def(command, option-regex, message).
 GF_AWK='
@@ -265,6 +275,14 @@ scan_tree() {
     for e in ${GNUFLAG_DEBT[@]+"${GNUFLAG_DEBT[@]}"}; do
       [[ ${e##* | } < $TODAY ]] && { FINDINGS=$((FINDINGS + 1)); OUT+="GNUFLAG ${e%% | *}: GNUFLAG_DEBT entry expired ${e##* | }: port the flag"$'\n'; }
     done
+  fi
+  if [[ $STATORDER_RULE == on ]]; then
+    local so_f so_l so_m
+    while IFS=$'\t' read -r so_f so_l so_m; do
+      rel=${so_f#"$dir"/}
+      in_list "$rel" ${TEXT_ONLY[@]+"${TEXT_ONLY[@]}"} && continue
+      FINDINGS=$((FINDINGS + 1)); OUT+="STATORDER $rel:$so_l: $so_m: on Linux 'stat -f' is the filesystem report and exits 0, so the '|| stat -c' fallback never runs; put 'stat -c %a P 2>/dev/null' FIRST"$'\n'
+    done < <(cd "$dir" && find _shared prod-* scripts benchmarks -name '*.sh' -type f -not -path '*/node_modules/*' -print0 2>/dev/null | xargs -0 awk "$SO_AWK" 2>/dev/null | sed "s|^|$dir/|")
   fi
   local e p x
   for e in ${DEBT[@]+"${DEBT[@]}"}; do
@@ -491,6 +509,22 @@ expect gnuflag-rule-off-stat clean "$GFBODY"
 expect gnuflag-rule-off-sed  clean "$SH
 sed -i \"s/a/b/\" file"
 GNUFLAG_RULE=on
+# STATORDER: the BSD-first chain is RED even with a `stat -f` "platform branch" on the line (GNUFLAG's exemption); the GNU-first chain, a uname branch and a lone stat -f stay clean
+expect statorder-bsd-first       STATORDER "$SH
+m=\$(stat -f %Lp d 2>/dev/null || stat -c %a d)"
+expect statorder-bsd-first-L     STATORDER "$SH
+[[ \"\$(stat -L -f %Lp d || stat -c %a d)\" == 700 ]]"
+expect statorder-gnu-first       clean "$SH
+m=\$(stat -c %a d 2>/dev/null || stat -f %Lp d)"
+expect statorder-uname-branch    clean "$SH
+if [ \"\$(uname)\" = Linux ]; then stat -c %a f; else stat -f %Lp f; fi"
+expect statorder-comment         clean "$SH
+# m=\$(stat -f %Lp d || stat -c %a d) is the 2026-12-12 bug
+echo ok"
+STATORDER_RULE=off
+expect statorder-rule-off        clean "$SH
+m=\$(stat -f %Lp d 2>/dev/null || stat -c %a d)"
+STATORDER_RULE=on
 # an unterminated quote is a syntax error in EVERY bash, so this case runs (and counts) on Linux 5.x and macOS 3.2 alike
 expect parse-error  PARSE   "$SH
 if true; then echo \"unterminated"
