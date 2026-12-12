@@ -226,9 +226,9 @@ must land on the same tree, so the order is fixed and each step is checkable:
    for a target that is deliberately gone.
 3. Record every verdict in `production.yaml` — warranted ones as capability
    entries, not-warranted ones under `out_of_scope` with the DERIVING
-   PROPERTY as the reason, never a bare "not needed". `out_of_scope` is a
-   LIST, as in the template: one `- <id>: >` entry per declined mechanism,
-   never a mapping.
+   PROPERTY as the reason: a full sentence, as the template's are, naming it
+   AND when the decline lapses, never a bare "not needed". `out_of_scope` is a
+   LIST: one `- <id>: >` entry per declined mechanism, never a mapping.
 4. Run `make verify-standard`. A correctly trimmed scaffold reaches FAIL 0
    through NA rows, because the probe reads those declines. If a row FAILs
    instead of going NA, the decline is missing or misspelled — fix the spec,
@@ -385,7 +385,7 @@ split per capability, ratified declines, no invented escape keys — plus
 `service.owning_domain`/`service.domain_role`/`domain_dependencies` ONLY when
 Phase 1's Q3 carried the domain sub-question), `AGENTS.md` from
 `references/agents-template.md` (its `<IF DOMAIN-AWARE>` lines instantiated
-under the same condition), `CODEOWNERS` (never omitted: the owner the request names, else the
+under the same condition), `CODEOWNERS` (at the repo root, as in the template; never omitted: the owner the request names, else the
 requester's or team's handle, else a concrete provisional handle plus a
 "confirm the owner" open question; no `@<OWNER>` slot survives),
 `registries/{flags,waivers,quarantine,contract-debt}.yaml` plus
