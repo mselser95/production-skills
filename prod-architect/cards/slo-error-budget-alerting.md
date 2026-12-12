@@ -21,6 +21,9 @@ Scale: Objective of 99.9 percent over 30 days leaves 0.1 percent of requests as 
 - An objective of 100 percent; any change then violates it. [cite: paper:site-reliability-engineering]
 ## Trade-offs
 Burn-rate alerts page less and sooner for real problems, and need good-event and total-event counters and a long retention. Reverse to simple threshold alerts for a service too small to produce enough events in the short window.
+
+Reversal trigger: Page when 2% of a 30 day budget burns in 1 hour (burn rate 14.4); ticket at 5% in 6 hours; change the objective when the budget is unused for 2 quarters. [own: 14.4 times burn spends 2 percent of a month in one hour]
+
 ## Failure modes
 - Too few events so the short window is noisy. Detect with events per window against a minimum count, and alert flapping rate.
 - Budget measured at a layer that hides failures (retries inside the client). Detect with a comparison of edge and backend error ratios.

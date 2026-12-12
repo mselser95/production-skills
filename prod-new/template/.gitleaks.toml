@@ -1,0 +1,52 @@
+# Custom secret rules ON TOP of gitleaks' defaults (v8.21.2, the pinned version). gitleaks reads
+# `.gitleaks.toml` at the scan root by itself, so the CI command line is unchanged.
+# The template vends a byte-identical copy (prod-new/template/.gitleaks.toml); secret-rules-selftest.sh
+# fails if the two differ, and proves every rule fires and every false-positive guard holds.
+# Research and the measured gap: notes/fronts/security-secret-rules.md.
+title = "production-skills secret rules"
+
+[extend]
+useDefault = true
+
+# 1. A credential carried in a URL's query string: https://host/path?api_key=<long random>.
+#    The default generic-api-key rule wants the keyword at the start of an assignment, so a key that
+#    lives inside a URL went unseen. The value must be 20+ URL-safe characters AND high entropy, which
+#    drops ?key=value placeholders, ?page=2 and ?token=<TOKEN>.
+[[rules]]
+id = "prod-url-query-credential"
+description = "Credential in a URL query string"
+regex = '''(?i)https?://[^\s'"`<>]+[?&](?:api[_-]?key|apikey|key|token|access[_-]?token|auth[_-]?token|secret|client[_-]?secret|signature|sig|auth|password)=([A-Za-z0-9_\-+/%.~]{20,})'''
+secretGroup = 1
+entropy = 3.5
+keywords = ["http"]
+
+# 1b. A key embedded in the PATH of a hosted-RPC URL (https://eth-mainnet.g.alchemy.com/v2/<key>). No query
+#     string, so rule 1 cannot see it; limited to the providers that do this, because a generic
+#     /v2/<random> path is also a commit id or a content hash.
+[[rules]]
+id = "prod-url-rpc-path-key"
+description = "API key in the path of a hosted RPC provider URL"
+regex = '''(?i)https?://[a-z0-9.-]*(?:alchemy\.com|infura\.io|quiknode\.pro|helius-rpc\.com|helius\.xyz|chainstack\.com|getblock\.io|blastapi\.io)/(?:[a-z0-9_.-]+/)*([A-Za-z0-9_-]{24,})\b'''
+secretGroup = 1
+entropy = 3.5
+keywords = ["alchemy", "infura", "quiknode", "helius", "chainstack", "getblock", "blastapi"]
+
+# 2. A raw 256-bit private key (EVM style): a key-like NAME assigned 64 hex digits, with or without 0x.
+#    The name is the guard: a bare 64-hex string is also a sha256 digest, a tx hash and a bytes32, so
+#    a rule on the hex alone would flag every lockfile. Names holding `pub` are not in the alternation.
+[[rules]]
+id = "prod-hex-private-key"
+description = "64-hex private key assigned to a key-like name"
+regex = '''(?i)[a-z0-9_.-]*(?:priv(?:ate)?[_-]?key|secret[_-]?key|signing[_-]?key|signer[_-]?key|wallet[_-]?key|deployer[_-]?key|master[_-]?key|privkey|(?:[_.-]|\b)pk)[a-z0-9_.-]*["']?\s*[:=]+\s*["']?(?:0x)?([0-9a-f]{64})\b'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["priv", "secret", "signing", "signer", "wallet", "deployer", "master", "pk"]
+
+[rules.allowlist]
+description = "digests are not keys: image and lockfile sha256 forms, and git object ids"
+regexTarget = "line"
+regexes = [
+  '''@sha256:[0-9a-f]{64}''',
+  '''(?i)sha-?256[:=\s"']+(?:0x)?[0-9a-f]{64}''',
+  '''(?i)(?:integrity|digest|checksum|commit|tree|oid)["']?\s*[:=]''',
+]

@@ -22,6 +22,9 @@ Scale: One shard per index is enough while an index stays below the module's 30 
 - Many tiny daily indexes with several shards each for low volume; shards, not bytes, become the limit. [own: 30 daily indexes x 5 shards is 150 shards for a few gigabytes]
 ## Trade-offs
 A short refresh gives fresh results and costs write throughput and merge work; a long one saves capacity and lets results lag. More shards parallelise one big index but add overhead per query and per node. Reverse the refresh choice when the freshness canary stays under half the promise for a month. [own: assuming headroom of 2 x, the interval can be lengthened to save capacity]
+
+Reversal trigger: Lengthen the refresh interval from 1 s to 30 s when indexing uses over 30% of search CPU; roll an index at about 50 GB per shard. [own: 30 percent of CPU spent on indexing is the usual cap]
+
 ## Failure modes
 - New documents are not searchable in time. Detect with a canary document polled until visible, alerting above the freshness promise.
 - The lifecycle policy stops attaching to new indexes, so they never roll or expire. Detect with a count of indexes in the family whose policy id is empty.

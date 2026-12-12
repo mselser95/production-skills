@@ -23,6 +23,9 @@ Scale: Queries with more than about 6 joined inputs, or a rule set above a few d
 - A search with no budget: exhaustive search over many inputs grows exponentially in the number of joins. [cite: paper:overview-query-optimization-relational]
 ## Trade-offs
 Volcano's search precedes Cascades, which reworks it; see declarative-queries-and-optimizer-search for the declarative-versus-hand-coded access decision. Rule-driven search adds extensibility at the cost of search time and a larger space to debug; fixed hand-ordered plans cost nothing at run time and stop scaling once the rule count grows. Reverse to a fixed plan when queries are few, shapes never change and a plan test pins the order.
+
+Reversal trigger: Build your own planner only when over 20% of queries need rules the adopted planner cannot express; bound search to 1 s per plan. [own: a fifth of queries unsupported is a roadmap, not an edge case]
+
 ## Failure modes
 - Plan flip after statistics refresh. Detect with plan-hash change count per query and latency by plan hash.
 - Optimisation time dominates short queries. Detect with planning time as a share of total query time.

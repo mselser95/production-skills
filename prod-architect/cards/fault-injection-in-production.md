@@ -23,6 +23,9 @@ Scale: Start once the system has more than 1 replica per tier and an availabilit
 - Judging success by internal metrics such as CPU alone while user-visible success rate drops. [own: internal metrics can look fine during user harm]
 ## Trade-offs
 Production experiments find weaknesses that only real traffic and configuration expose, at the cost of planned, bounded user impact and the engineering to abort safely. Staging-only fault tests are safe but miss production-only causes. Reverse toward staging-only when the error budget is spent or no automatic abort exists; reverse toward production experiments once staging runs pass and incidents keep coming from untested failure paths.
+
+Reversal trigger: Restrict injection to staging when a production experiment causes customer-visible errors above 0.1% of requests, and stop it at once at the burn rate that pages. [own: a tenth of a percent errors is a typical per-experiment budget]
+
 ## Failure modes
 - Experiment exceeds its blast radius. Detect with steady-state metric per cell and an abort that fires on a threshold, logged per run.
 - Experiments stop running after an infrastructure change. Detect with the date of the last run per experiment.

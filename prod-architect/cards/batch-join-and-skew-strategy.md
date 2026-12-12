@@ -23,6 +23,9 @@ Scale: Shuffling a side moves nearly all of its bytes across the network once; 5
 - Reading the dimension table row by row from the operational database inside the job. [own: the job turns into a load test of that database]
 ## Trade-offs
 Broadcast is fastest and bounded by memory; partitioned joins scale with data and cost a shuffle; pre-sorted storage moves the cost to write time. Salting fixes skew and costs a replication of the small side.
+
+Reversal trigger: Switch from broadcast to a partitioned join when the small side exceeds 25% of executor memory, and salt a key when it holds more than 10% of rows or its task runs over 3 times the median. [own: a quarter of executor memory leaves room for the build table's overhead]
+
 ## Failure modes
 - One task runs several times longer than its siblings. Detect with the ratio of the slowest task duration to the median, alert above 3.
 - Out-of-memory on a broadcast side after growth. Detect with broadcast side bytes as a fraction of worker memory per run.

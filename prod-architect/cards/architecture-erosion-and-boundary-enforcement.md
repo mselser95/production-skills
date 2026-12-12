@@ -23,6 +23,9 @@ Scale: Enforce boundaries once more than 2 teams or more than about 50,000 lines
 - Splitting a tangled monolith into services to fix structure; the tangle becomes network calls with partial failure added. [own: distribution amplifies coupling instead of removing it] [tools: service-go]
 ## Trade-offs
 Expedient structure ships the first version fastest and is right for code with a short life. Enforced boundaries cost review friction and some duplication but keep change cost flat as the codebase grows. Reverse toward enforcement when change lead time or cross-module change ratio rises two quarters in a row; reverse toward tolerance for code you will delete within a quarter.
+
+Reversal trigger: Start enforcing boundaries when a module is touched by more than 3 teams or the median change touches more than 5 files across modules; relax them if enforcement review time exceeds 15% of change time. [own: three teams on one module is where merge conflicts become weekly]
+
 ## Failure modes
 - Erosion: forbidden dependency edges accumulate. Detect with a count of cross-module imports per release, failing the build on any new forbidden edge.
 - Prototype goes to production unchanged. Detect with an expiry tag on experimental modules and a build check that fails after the date.

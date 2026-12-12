@@ -22,6 +22,9 @@ Scale: A sliding window of length L advancing every S puts each event in L / S w
 - Unbounded sessions with no maximum length; a bot that never pauses holds state forever. [own: state per key never closes]
 ## Trade-offs
 Fixed windows are cheap and jumpy at the edges; sliding windows are smooth and multiply cost; sessions match behaviour and have data-dependent state and output times.
+
+Reversal trigger: Move from sliding to fixed windows when state exceeds 50% of task memory; use session windows when over 30% of events cluster in activity bursts separated by gaps. [own: half of task memory is the state ceiling]
+
 ## Failure modes
 - State grows with overlap factor beyond plan. Detect with window-state bytes per key against the L / S estimate.
 - Sessions merged into a giant one. Detect with a maximum session length gauge.

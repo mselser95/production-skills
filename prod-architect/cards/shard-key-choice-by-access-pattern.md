@@ -22,6 +22,9 @@ Scale: A key with 1000 distinct values over 50 shards gives on average 20 values
 - Choosing a key by what is easy to generate rather than by the queries. [own: the query mix is the real constraint]
 ## Trade-offs
 A key good for one query is poor for another; the secondary-index card covers the rest. Reverse the key when one shard exceeds twice the median load for a sustained week, or when most queries become scatter-gather; changing it is a full data move, so plan the migration as a rebalancing project.
+
+Reversal trigger: Re-key when the busiest shard takes over 2 times the mean load for a day or over 30% of queries touch all shards. [own: twice the mean for a day shows a structural skew]
+
 ## Failure modes
 - One hot shard. Detect with per-shard request rate and p99 against the median.
 - Queries fanning to all shards. Detect with shards touched per query and alert on a rising median.

@@ -1257,7 +1257,11 @@ for lang, d in DIRS.items():
             bad.append("%s: the unit's workflows use actions/setup-go; the root leg has no such step" % lang); continue
         R = r_[0]; rref = R["uses"].split("@", 1)[1]; rw = R.get("with") or {}
         cm = re.search(r"actions/setup-go@%s\s*#\s*(v[\d.]+)" % re.escape(rref), WFTEXT)
-        if not re.fullmatch(r"[0-9a-f]{40}", rref) or not cm or not (cm.group(1) == ref or cm.group(1).startswith(ref + ".")):
+        if re.fullmatch(r"[0-9a-f]{40}", ref):
+            same = rref == ref and bool(cm)  # the unit pins by SHA: the root must run that exact commit, with a version comment
+        else:
+            same = bool(re.fullmatch(r"[0-9a-f]{40}", rref)) and bool(cm) and (cm.group(1) == ref or cm.group(1).startswith(ref + "."))
+        if not same:
             bad.append("%s: root setup-go is %s (%s), the unit's workflows pin %s: not the same release" % (lang, rref[:12], cm.group(1) if cm else "no version comment", ref))
         for k, v in w:
             want = "${{ matrix.path }}/" + v if k == "go-version-file" else v
@@ -1901,7 +1905,9 @@ mutn "go: the unit's workflows use actions/setup-go; the root leg has no such st
 mutn "go: setup-go .go-version-file. is 'go.mod' in the root leg" "setup-go reads the repository's go.mod, not the unit's" "$WF" 'go-version-file: ${{ matrix.path }}/go.mod' 'go-version-file: go.mod' parity "$PN"
 mutn "go: setup-go caches but cache-dependency-path is not the unit's go.sum" "setup-go cache not keyed per unit" "$WF" '          cache-dependency-path: ${{ matrix.path }}/go.sum
 ' '' parity "$PN"
-mutn "go: root setup-go is .* \(v4.0.0\), the unit's workflows pin v5" "setup-go pinned to another release than the template's v5" "$WF" '# v5.6.0' '# v4.0.0' parity "$PN"
+mutn "go: root setup-go is 0000000000.. \(v5.6.0\), the unit's workflows pin 40f1582b" "setup-go pinned to another commit than the template's" "$WF" 'actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0' 'actions/setup-go@0000000000000000000000000000000000000000 # v5.6.0' parity "$PN"
+mutn "go: root setup-go is 40f1582b2485 \(no version comment\)" "root setup-go SHA carries no version comment" "$WF" 'actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0' 'actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff' parity "$PN"
+mutn "go: root setup-go is v5 .*not the same release" "root setup-go floats on a tag while the unit pins a SHA" "$WF" 'actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0' 'actions/setup-go@v5 # v5.6.0' parity "$PN"
 pmut "pr.yaml setup-go reads another file than the leg does" "go: setup-go .go-version-file. is" "template/.github/workflows/pr.yaml" "          go-version-file: go.mod" "          go-version-file: go.work"
 pmut "a new gate in the Go template's pr.yaml (make brand-new-gate)" "go: .*.make brand-new-gate" "template/.github/workflows/pr.yaml" "      - run: make e2e" "      - run: make e2e
       - run: make brand-new-gate"

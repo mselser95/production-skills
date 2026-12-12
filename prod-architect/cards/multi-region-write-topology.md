@@ -9,7 +9,7 @@ related: conflict-resolution-multi-writer, consistency-model-choice, partitionin
 ---
 ## When
 Preconditions: Users or data sit in at least two regions, you have measured the round trip time (RTT) between each pair, and you know which records tolerate conflicts. [own: RTT sets the latency of every cross-region option]
-Scale: A write to a remote home region costs about RTT plus local work, and a consensus write costs at least the RTT to a majority of regions; compare both with the write latency budget. [own: lower bounds from message round trips]
+Scale: A write to a remote home region costs about RTT plus local work, and a consensus write costs at least the RTT to a majority of regions; compare both with the write latency budget. [own: lower bounds from message round trips] Numeric bar: round trip between regions of 100 ms or more. [own: roughly 100 ms is the round trip across continents]
 ## Choose
 - When every region must accept writes and the complaints are about order (a reply shown before its post), track explicit dependencies per write and reveal a write remotely only after its dependencies, which keeps writes local. [cite: paper:cops]
 - Prefer a home region per record or tenant: writes go to the home, other regions hold read replicas, and no conflicts can arise because one place orders all writes for that key. [own: a single writer per key orders its writes]
@@ -26,6 +26,9 @@ Scale: A write to a remote home region costs about RTT plus local work, and a co
 - Assuming cross-region links never partition. [own: long-distance links do fail and lag]
 ## Trade-offs
 Home-region is simplest and cheapest but remote users pay the RTT; consensus gives uniform semantics at constant RTT cost; multi-leader gives local latency and merge complexity. Reverse from multi-leader when measured conflicts show the merge rule losing user intent.
+
+Reversal trigger: Move from a home-region design to consensus writes when over 20% of writes come from non-home regions and a cross-region round trip under 150 ms is acceptable. [own: a fifth of writes crossing regions at 150 ms adds 30 ms to mean write latency (0.2 x 150); weight your measured inter-region round trips by the real write-origin mix]
+
 ## Failure modes
 - Conflicts silently overwrite. Detect with a conflict counter and a sampled audit of merged records.
 - Regional isolation causes divergence. Detect with replication lag per region pair against your tolerance.

@@ -25,6 +25,9 @@ Scale: From its own prepare a participant holds locks for about one round trip t
 - Prepared transactions left to accumulate. [own: they hold locks and block vacuum or log truncation]
 ## Trade-offs
 Atomic commit hides intermediate states and costs two rounds, held locks and a blocking window if the coordinator dies between phases; consensus-backed commit removes the blocking at the price of a majority round and more infrastructure; a saga gives availability and exposes intermediate states. Reverse from 2PC to a saga when hold time x row rate approaches 1 (contention) or in-doubt incidents recur.
+
+Reversal trigger: Replace two-phase commit with consensus-replicated commit when coordinator blocking exceeds 1 stall per month, or avoid atomic commit when over 20% of transactions cross 3 or more databases. [own: one coordinator stall a month is an outage for locked rows]
+
 ## Failure modes
 - Coordinator crash between phases leaves participants in doubt. Detect with the count and age of prepared transactions per participant.
 - Participant slows or dies after voting. Detect with prepare-to-decision latency p99 against the hold budget.

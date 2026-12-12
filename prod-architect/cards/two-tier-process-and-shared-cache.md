@@ -22,6 +22,9 @@ Scale: Consider a process tier when the hottest 1000 keys take more than 50 perc
 - Unbounded process memory, since a per-replica cache is multiplied by the replica count and competes with the heap. [own: an out-of-memory kill empties the tier and sends the load to the shared one]
 ## Trade-offs
 A process tier removes the network hop and offloads the shared cache, and costs memory per replica, a second staleness term and cold copies after every restart. Reverse (drop the process tier) when the shared-tier hit already meets the latency target or when invalidation lag shows up in user-visible bugs.
+
+Reversal trigger: Add the in-process tier when the shared cache round trip exceeds 1 ms and the hottest 1000 keys serve over 50% of reads; drop it when its staleness causes over 1 incident per quarter. [own: 1 ms network hop against nanoseconds in process]
+
 ## Failure modes
 - Replicas serve different values for the same key: detect with a canary that reads one key from every replica and alerts on disagreement beyond the TTL.
 - A deploy empties every process tier at once and the shared tier takes the full load: detect with shared-tier requests per second doubling during a rollout; roll replicas in small batches.

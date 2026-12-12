@@ -34,6 +34,9 @@ sqlite3 app.db \
 ## Trade-offs
 The embedded store removes the network hop (microseconds per statement against roughly 0.2 to 1 ms inside a zone, so an N+1 loop of 50 statements costs 10 to 50 ms against a server) and the server's operations surface. It costs one writer at a time, no built-in standby, and a recovery story you assemble from snapshots or log shipping. The module's own guidance puts the comfortable size in the tens of gigabytes because backup and restore time grow linearly with size: your ceiling is the size you can restore inside your recovery time objective.
 Reverse embedded to server when the share of request time spent waiting for the write lock exceeds what your latency budget allows, when the recovery point must be zero, or when a second host needs to write. Reverse server to embedded only for single-host, offline-first or one-file-per-tenant designs where the server idles.
+
+Reversal trigger: Move to a server database when concurrent writers exceed 1 process, data passes 100 GB, or more than 1 application instance needs the same file. [own: a single file accepts one writer process at a time]
+
 ## Failure modes
 - Writer contention: requests fail with a busy error. Detect with the busy-error counter and p99 of write-transaction duration; fix batching before raising the timeout.
 - A reader or write transaction held open across a slow call blocks log checkpoints, so the log file grows (default checkpoint threshold is 1000 pages, 4 MB at 4 KiB pages; checked on 3.46.1). Detect with log file size alert at a few times that value.

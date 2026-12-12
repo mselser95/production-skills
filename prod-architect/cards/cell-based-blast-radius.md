@@ -23,6 +23,9 @@ Scale: Cells pay once one shared cluster serves more than a few thousand custome
 - Cross-cell transactions on the hot path; they reintroduce coordination and correlated failure. [own: a cross-cell call shares both cells' fate]
 ## Trade-offs
 Cells bound the share of customers hit by any one failure or bad deploy and keep each cluster small enough to reason about, at the cost of more units to run, a routing layer, and harder cross-key features. One shared cluster is simpler and uses capacity better. Reverse toward cells after the first incident that took down all customers at once, or when a single cluster nears a size you cannot test; reverse toward fewer, larger cells when per-cell overhead exceeds the outage cost avoided.
+
+Reversal trigger: Merge cells when a cell serves under 1% of keys yet costs a fixed minimum of 3 nodes, or when over 20% of requests need a cross-cell call. [own: a cell under 1 percent of keys but with 3 nodes wastes more than it isolates]
+
 ## Failure modes
 - Hidden shared dependency takes every cell down together. Detect with a dependency inventory per cell and a game day that fails each shared component.
 - Uneven cells: one grows far larger than the rest. Detect with keys and load per cell against the target.

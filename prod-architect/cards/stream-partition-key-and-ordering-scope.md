@@ -22,6 +22,9 @@ Scale: If the busiest key carries more than 1 / partitions of the traffic, that 
 - Changing the key function in place on a live topic. [own: old and new events for one entity land on different partitions]
 ## Trade-offs
 A fine key balances load and limits order to one entity; a coarse key gives wider order and skew. Re-keying costs a second topic and latency.
+
+Reversal trigger: Re-key when the busiest partition exceeds 3 times the mean throughput for an hour or ordering is needed across more than 1 key. [own: three times the mean saturates one task first]
+
 ## Failure modes
 - Out-of-order effects for one entity. Detect with a per-key sequence gap or reorder counter.
 - Hot partition. Detect with the ratio of top partition rate to median above 3.

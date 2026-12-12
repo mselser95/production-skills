@@ -21,6 +21,9 @@ Scale: Query latency target under 1 s for most reads while ingest runs continuou
 - Treating the freshness bound as exact; it is a target, measured from commit time to the queryable timestamp. [own: the bound covers background consolidation, which can run late]
 ## Trade-offs
 Predictable query latency with a choice of staleness costs extra storage for views and a planner that must know freshness per view. Reverse to a single consolidated table when all consumers accept the same lag.
+
+Reversal trigger: Tighten a freshness bound when over 1% of queries are served older than promised; relax it when meeting it costs over 20% more write-time work. [own: one percent of queries over promise is a breach by most SLO terms]
+
 ## Failure modes
 - Tail of unmerged data grows and fresh queries slow. Detect with unmerged tail size and fresh-query p99.
 - A view silently stops updating. Detect with per-view watermark age against its promise.

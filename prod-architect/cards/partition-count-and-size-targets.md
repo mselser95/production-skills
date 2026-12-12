@@ -22,6 +22,9 @@ Scale: Planning for up to 40 nodes and 10 partitions per node needs 400 partitio
 - Millions of tiny partitions each with its own consensus group or file handles. [own: per-partition overhead then dominates the useful work]
 ## Trade-offs
 Many small partitions rebalance smoothly and cost metadata and per-partition overhead. Few large ones are cheap to track and slow to move. Reverse (re-split) when the largest partition exceeds a node's share of the time budget for a move, or when metadata size or heartbeat cost shows up in node CPU.
+
+Reversal trigger: Split a partition at about 10 GB or when it takes over 50% of its node's throughput; merge below 1 GB. [own: 10 GB splits finish in minutes, which keeps rebalances cheap]
+
 ## Failure modes
 - Split storm after a bulk load. Detect with split count per hour and queue depth of pending moves.
 - Flapping between split and merge. Detect with the same range changing size class repeatedly in a day.

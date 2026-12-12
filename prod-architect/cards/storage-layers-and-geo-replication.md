@@ -23,6 +23,9 @@ Scale: Data above tens of terabytes, or any store that spans more than 2 regions
 - Erasure-coding data that is still being rewritten: each update re-encodes stripes. [own: encoding cost repeats on every rewrite]
 ## Trade-offs
 Asynchronous geo-copy keeps write latency flat and accepts bounded data loss at failover; synchronous copy removes the loss and adds the wide-area round trip to every write. Reverse to synchronous only for the small set of records where losing the last seconds is unacceptable.
+
+Reversal trigger: Use synchronous cross-region copy only when the recovery point is zero and the round trip is under 50 ms; async otherwise and plan for losing up to 5 minutes. [own: 50 ms is where synchronous cross-region commit stays usable]
+
 ## Failure modes
 - Replication lag grows silently. Detect with seconds of lag per region pair and an alert against the recovery point.
 - Hot range overloads one node. Detect with per-range request rate against the node's median.

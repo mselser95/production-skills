@@ -25,6 +25,9 @@ Scale: Hard above 3 participants per operation, or when a hop costs more than 50
 - Publishing to a broker and writing the database as two independent calls. [cite: paper:queues-databases]
 ## Trade-offs
 A saga is available and loosely coupled but exposes intermediate states. Two-phase commit hides them but holds locks across rounds. A distributed SQL database moves the cost into latency and operations. Client-driven snapshot transactions over a sorted store (the incremental-processing design) trade lock cleanup after client crashes for scale. [cite: paper:large-scale-incremental-processing]
+
+Reversal trigger: Merge two services into one transaction boundary when more than 20% of their operations need a saga with compensation, or a compensation fails more than once per 1000 runs. [own: a fifth of operations needing compensation means 1 in 5 carries an undo path; saga runs with a compensation step over the last quarter give the real share]
+
 ## Failure modes
 - Lost or duplicate message from a dual write. Detect it by reconciling committed outbox rows against delivered messages, alarming on any gap.
 - A saga stalls half-done. Detect it with the count of non-terminal flows past deadline above 0 for 15 minutes. [own: threshold is our heuristic]

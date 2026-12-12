@@ -34,6 +34,9 @@ RETURNING id, payload;
 ## Trade-offs
 Reverse to a broker when claim contention or bloat shows in the oldest-age metric, or consumers outside the database need replay. [own: signals that the ceiling is reached]
 You gain atomicity and no new infrastructure; you pay with database load, polling latency and a ceiling on throughput. The queue shares failure with the primary.
+
+Reversal trigger: Move to a broker when the queue exceeds 1000 jobs per second or consumers poll with over 10% of database CPU. [own: 1000 jobs per second is a typical table queue ceiling]
+
 ## Failure modes
 - Table growth and bloat. Detect with row count and dead tuples on the queue table.
 - Stuck rows from crashed workers. Detect with oldest unclaimed or in-flight age.

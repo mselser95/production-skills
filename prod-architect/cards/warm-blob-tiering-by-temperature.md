@@ -21,6 +21,9 @@ Scale: The warm store cut the effective replication factor of blobs from 3.6 to 
 - A single age threshold for all blob types: photos, exports and backups cool at different rates. [own: different access curves need separate thresholds]
 ## Trade-offs
 Lower cost per stored byte against more network and compute on repair, a second system to run, and a migration job. Reverse when the warm tier's request rate per disk rises toward its limit or when read latency percentiles on the warm tier exceed the user-facing budget.
+
+Reversal trigger: Move a blob to the warm tier after 90 days without reads, and move it back when over 1 read per month appears; tier only above 100 TB total. [own: 90 days unread suggests cold data]
+
 ## Failure modes
 - Warm disks saturate on an access spike to old content. Detect with warm-tier requests per disk and the cache hit rate.
 - Site loss with parity not yet written. Detect with the count of blobs lacking cross-site parity past the move deadline.

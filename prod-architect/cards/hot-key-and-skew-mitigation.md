@@ -9,7 +9,7 @@ related: partitioning-and-rebalancing, cache-aside-and-invalidation, load-balanc
 ---
 ## When
 Preconditions: You have per-partition request and byte counters and can name the top keys by traffic. [own: skew cannot be treated without seeing it]
-Scale: A key is hot when its rate r exceeds one partition's capacity c at your target utilisation u, that is r > u x c; then the partition cannot serve it however many nodes you add. [own: definition from capacity, c and u measured by you]
+Scale: A key is hot when its rate r exceeds one partition's capacity c at your target utilisation u, that is r > u x c; then the partition cannot serve it however many nodes you add. [own: definition from capacity, c and u measured by you] Numeric bar: utilisation target u of 70% of capacity c. [own: seventy percent keeps a burst from saturating the partition]
 ## Choose
 - Hot reads: cache with a short time to live and request coalescing so one miss triggers one origin load. [own: cuts origin load to one request per expiry] [tools: cache-redis]
 - Hot writes: split the key into N sub-keys with N = ceil(r / (u x c)) and combine on read; reads then cost N lookups. [own: N sub-keys share r evenly if the suffix is random] [tools: db-postgres]
@@ -25,6 +25,9 @@ Scale: A key is hot when its rate r exceeds one partition's capacity c at your t
 - Sequential keys such as timestamps as the range-partition key for writes. [own: all new writes land on the last range]
 ## Trade-offs
 Splitting a key costs N reads; caching costs staleness up to the time to live. Undo a split when the key's rate falls below u x c again, since the read fan-out is then pure cost.
+
+Reversal trigger: Split or replicate a key when its rate exceeds 70% of one partition's capacity; remove the split when its traffic stays under 30% for a week. [own: assumed 70 percent leaves room for a 1.4x burst (100 over 70) before saturation; load-test one partition to its knee and compare with the burst ratio in a week of per-key rate logs]
+
 ## Failure modes
 - One partition saturates while others idle. Detect with the ratio of the busiest partition's load to the median.
 - Cache stampede at expiry. Detect with origin request spikes aligned to the time to live.

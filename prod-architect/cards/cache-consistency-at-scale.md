@@ -9,7 +9,7 @@ related: cache-aside-and-invalidation, leader-follower-read-consistency, consist
 ---
 ## When
 Preconditions: Reads go through a cache and replicas, writes go to one primary, users must see their own recent writes, and you have a staleness budget in seconds for everyone else and a measured replica lag. [own: the budget and the lag decide which reads need a token]
-Scale: Needed when the replica lag or the cache refill time exceeds the time a user takes to act on what they just wrote (often a page reload, a few seconds), which is common once replicas sit in another region. [own: planning condition tied to user behaviour]
+Scale: Needed when the replica lag or the cache refill time exceeds the time a user takes to act on what they just wrote (often a page reload, a few seconds), which is common once replicas sit in another region. [own: planning condition tied to user behaviour] Numeric bar: replica lag p99 above 1 s. [own: a page reload takes about a second for most users]
 ## Choose
 - Give each user a small record of their recent writes (a consistency token), updated on every write they make; a read is served from a cache or replica only if that source has already applied those writes, else it goes to a fresher source. [cite: paper:flighttracker]
 - Keep the token short-lived and bounded: it only has to cover the replication and invalidation delay, then it expires. [own: the token is needed only until all copies have caught up]
@@ -30,6 +30,9 @@ SELECT pg_last_wal_replay_lsn() >= '0/16B3748'::pg_lsn;
 - Using one global leader read for everyone to be safe; which reads need the leader is decided in leader-follower-read-consistency. [own: pointer to the committed card, not restated]
 ## Trade-offs
 The token buys read-your-writes for the writer only; other users still see data up to the staleness budget. You pay with a per-user state store, a position check on the read path and a fallback read that costs more. The token above is a log position; a cache entry carries the position it was filled at, and the read compares the two. Reverse to plain TTL-bounded cache-aside when no user needs to see their own write within the staleness budget, or when every read already goes to the primary. [own: reverse conditions from the read pattern]
+
+Reversal trigger: Drop the per-user position token when replica lag p99 stays under 200 ms, since staleness then falls below a page reload; add it back above 1 s. [own: assumed a page reload takes about 200 ms to notice and repeat, which masks smaller lag; reads that miss their own write at p99 lag show if that holds]
+
 ## Failure modes
 - Lost invalidation leaves a stale key until expiry. Detect with a periodic sampled comparison of cache against the database and the invalidation lag in seconds.
 - Stale fill after a delete. Detect with fill rejections from the version check; a drop to zero while writes continue means the check is off.

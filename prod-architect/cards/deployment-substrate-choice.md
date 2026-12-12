@@ -50,6 +50,9 @@ spec:
 - Functions for steady high-throughput paths, where per-invocation cost and cold starts both exceed a running process. [own: pay-per-call loses to always-on at steady load]
 ## Trade-offs
 A scheduler buys packing density, self-healing and uniform rollouts; you pay with a control plane to upgrade, networking and policy layers to learn, and a new failure domain. Reverse when the operating cost of the cluster exceeds the savings in density, for example a handful of steady services with no platform owner; or reverse to functions only for the bursty tail. Hosts are simple and predictable but each new service repeats manual capacity planning. Functions remove capacity planning and add cold starts and platform limits. The in-tree infra-kubernetes module ships a hardened Deployment, PodDisruptionBudget and HorizontalPodAutoscaler and gates them offline; it does not provision a cluster. infra-ansible ships a hardening role and inventories for hosts; infra-terraform ships a queue module and a state bucket module, not compute.
+
+Reversal trigger: Move from a few hosts to an orchestrator at 10 or more services or 3 teams deploying independently; move to functions only for idle time above 90% of the day. [own: assuming each service keeps a deploy script, health check and port map, ten services mean 30 hand-kept artefacts; count deploy incidents per quarter traced to host drift]
+
 ## Failure modes
 - CPU throttling lifts p99 while average CPU looks low. Detect with the container throttled-periods ratio.
 - Restart loops after memory kills. Detect with restart count and last-state reason on the pod.

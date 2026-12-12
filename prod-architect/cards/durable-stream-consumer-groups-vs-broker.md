@@ -21,6 +21,9 @@ Scale: The persistent instance loses up to about 1 s of acknowledged writes on a
 - Counting on replication for durability: it is asynchronous, so an acknowledged write that never reached the replica is lost on failover, and waiting for replicas narrows that window without closing it. [own: the module documents this and did not run replication]
 ## Trade-offs
 A stream is the cheapest durable queue where a cache engine already runs, and it ties queue capacity to one instance's memory, so one stuck entry holds back trimming and so memory (delivery of other entries continues) and a full instance refuses producers instead of dropping work. A broker costs a system to run and removes the memory bound. Reverse to a broker when the backlog age or size approaches the memory limit; the module sets no such ratio, so any percentage you pick (for example half of the limit) is a convention of yours, not a measured figure.
+
+Reversal trigger: Move to a broker when the stream exceeds 50% of the cache engine's memory or a crash loses more than 1 second of acknowledged messages. [own: half the memory is where the cache engine cannot also hold its cache role]
+
 ## Failure modes
 - One stuck entry holds back trimming, so memory grows: detect with the pending-stuck alert (pending count flat and deliveries flat) and page on it.
 - Work deleted by an operator or a blind trim: detect with the entries-lost invariant (stream length below undelivered plus pending).

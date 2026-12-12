@@ -57,6 +57,10 @@ VALUE_RE = re.compile(r"^\s*(?:-\s+)?(?:[\w.\-/]+\s*[:=]\s*)?(.*)$")
 FENCE_RE = re.compile(r"^(?P<f>```|~~~)(?P<info>[^\n]*)\n(?P<code>.*?)(?:^(?P=f)[ \t]*$|\Z)", re.M | re.S)
 # Applicability: a Scale line needs a digit or one of these comparison words (unless n/a with a reason).
 COMPARE_RE = re.compile(r"\d|\b(above|below|over|under|more than|less than|at least|at most|exceeds?|beyond|per)\b", re.I)
+# Contract the skill promises (prod-architect SKILL.md: "numbers ... and reversal triggers"): the Scale line holds a DIGIT
+# (n/a with a reason aside) and Trade-offs holds a `Reversal trigger:` line (bullet or plain) naming a measured value
+# (a digit outside brackets) and its source, a [cite:] or an [own: 5+ words] (an assumption, said so).
+REVERSAL_RE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?Reversal trigger:[ \t]*(.*)$", re.M)
 PLACEHOLDER_RE = re.compile(r"^(n/a|tbd|todo|none|-)(?![\w])[\s.:\-\u2014]*(.*)$", re.I | re.S)
 BULLET_CITE_RE = re.compile(r"\[cite:\s*([^\s\]§]+)(?:\s*§[^\]]*)?\]")
 BULLET_OWN_RE = re.compile(r"\[own:\s*([^\]]*)\]")
@@ -556,6 +560,20 @@ def check_card(rel, hdr, body, ctx, findings):
     for s in SECTIONS:
         if sec[s] is None or not sec[s].strip():
             add("missing or empty section '%s'" % s)
+    if sec["Trade-offs"] and sec["Trade-offs"].strip():
+        rts = REVERSAL_RE.findall(sec["Trade-offs"])
+        if not rts:
+            add("Trade-offs has no 'Reversal trigger:' line (the measured value at which the decision flips)")
+        for r in rts:
+            rc = re.sub(r"\[[^\]]*\]", "", r)
+            if not re.search(r"\d", rc):
+                add("Reversal trigger names no numeric threshold: %s" % r.strip()[:40])
+            ro = BULLET_OWN_RE.findall(r)
+            if not BULLET_CITE_RE.search(r) and not ro:
+                add("Reversal trigger has neither [cite: ...] nor [own: ...]: %s" % r.strip()[:40])
+            for o in ro:
+                if len(o.split()) < 5:
+                    add("Reversal trigger [own: ...] reason under 5 words")
     if sec["When"]:
         for key in ("Preconditions", "Scale"):
             m = re.search(r"^\s*%s:[ \t]*(.*)$" % key, sec["When"], re.M)
@@ -570,6 +588,8 @@ def check_card(rel, hdr, body, ctx, findings):
                     add("When '%s: %s' needs a reason of 5+ words" % (key, ph.group(1)))
             elif key == "Scale" and not COMPARE_RE.search(vc):
                 add("When 'Scale:' has no number or comparison word")
+            elif key == "Scale" and not re.search(r"\d", vc):
+                add("When 'Scale:' has no numeric threshold (a digit)")
             for o in owns:
                 if len(o.split()) < 5:
                     add("When '%s' [own: ...] reason under 5 words" % key)

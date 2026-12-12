@@ -2903,14 +2903,18 @@ script, caller, ready, tmpdir, wt = sys.argv[2:7]
 names = {"TERM": 143, "INT": 130, "HUP": 129}
 
 
-def refs():
+CTX0 = (caller, ready, tmpdir)  # the main caller; the pooled modes (sweep, early) add private copies of it
+
+
+def refs(caller=caller):
     return subprocess.run([G, "-C", caller, "for-each-ref", "--format=%(refname:short) %(objectname)",
                            "refs/heads/train-*"], capture_output=True, text=True).stdout.split("\n")[:-1]
 
 
-def tool(extra_env, sig, delay, anchor=None):
+def tool(extra_env, sig, delay, anchor=None, ctx=None):
     """One delivery run with a signal `delay` s after the anchor file (the start of delivery, or the
-    end of index-pack); returns the observation."""
+    end of index-pack); returns the observation. `ctx` = (caller, ready, tmpdir) of one pool worker."""
+    caller, ready, tmpdir = ctx or CTX0
     for f in (ready, ready + ".indexed"):
         if os.path.exists(f):
             os.unlink(f)
@@ -2945,7 +2949,7 @@ def tool(extra_env, sig, delay, anchor=None):
         dead = True
     elapsed = time.time() - t0
     since = (time.time() - t_sig) if t_sig else 0.0
-    rs = refs()
+    rs = refs(caller)
     out = out.decode("utf-8", "replace")
     left = len([x for x in os.listdir(tmpdir) if x.startswith("itrain-")])
     lines = [x for x in out.split("\n") if x.startswith("integration branch: ")]
@@ -2976,6 +2980,43 @@ def tool(extra_env, sig, delay, anchor=None):
             "same": int(bool(rs) and rs[0].split()[1] == js.get("commits", {}).get("n1")),
             "flag": int(js.get("interrupted_after_delivery") is True),
             "derr": int("does not exist" in js.get("delivery_error", ""))}
+
+
+def cstate(c):
+    return subprocess.run([G, "--no-optional-locks", "-C", c, "status", "--porcelain=v2", "--branch"], capture_output=True,
+                          text=True).stdout + subprocess.run([G, "-C", c, "for-each-ref", "--format=%(refname) %(objectname)"],
+                                                             capture_output=True, text=True).stdout + open(os.path.join(c, ".git", "HEAD")).read()
+
+
+def run_pooled(items, fn):
+    """Run fn(i, item, ctx) for every item, in WORKERS lanes at once, and return the results in item order. Lane 0 uses the real
+    caller; every other lane has a PRIVATE copy of it with its own ready file, tmpdir and log dir (no shared mutable state between
+    the runs of two lanes). The inputs (the signal, the delay) are drawn by the caller BEFORE the lanes start, so the cases are the
+    same whatever the number of lanes. Returns (results, drift): drift lists a private copy whose refs/status/HEAD changed."""
+    from concurrent.futures import ThreadPoolExecutor
+    w = max(1, min(int(os.environ.get("DELIV_POOL") or 4), len(items)))
+    ctxs, before = [CTX0], {}
+    for k in range(1, w):
+        wd = os.path.join(os.path.dirname(ready), "pool%d" % k)
+        shutil.rmtree(wd, ignore_errors=True)
+        os.makedirs(os.path.join(wd, "tmp"))
+        c = os.path.join(wd, "nc")
+        shutil.copytree(caller, c, symlinks=True)
+        before[c] = cstate(c)
+        ctxs.append((c, os.path.join(wd, "dready"), os.path.join(wd, "tmp")))
+    res = [None] * len(items)
+
+    def lane(k):
+        for i in range(k, len(items), w):
+            res[i] = fn(i, items[i], ctxs[k])
+
+    with ThreadPoolExecutor(max_workers=w) as ex:
+        for f in [ex.submit(lane, k) for k in range(w)]:
+            f.result()
+    drift = [c for c, b in before.items() if cstate(c) != b]
+    for k in range(1, w):
+        shutil.rmtree(os.path.join(os.path.dirname(ready), "pool%d" % k), ignore_errors=True)
+    return res, drift
 
 
 def fmt(o, keys):
@@ -3157,39 +3198,50 @@ elif mode == "pipe":  # the reader closes stdout before the tool writes: no trac
 elif mode == "early":  # a signal 0-30 ms after spawn, maybe inside CPython's own start-up
     n, seed = int(sys.argv[7]), int(sys.argv[8])
     rng = random.Random(seed)
-    verdicts = nojson = bad = 0
-    for i in range(n):
-        p = subprocess.Popen([sys.executable, "-I", "-B", script, "--base", "main", "--repo", caller, "--verify", "true",
-                              "--log-dir", os.path.join(os.path.dirname(ready), "logs"), "n1"], cwd=wt,
+    delays = [0 if i == 0 else rng.uniform(0, 0.03) for i in range(n)]
+
+    def early_one(i, delay, ctx):
+        c, rdy, tmp = ctx
+        p = subprocess.Popen([sys.executable, "-I", "-B", script, "--base", "main", "--repo", c, "--verify", "true",
+                              "--log-dir", os.path.join(os.path.dirname(rdy), "logs"), "n1"], cwd=wt,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                             env=dict(os.environ, TMPDIR=tmpdir))
-        time.sleep(0 if i == 0 else rng.uniform(0, 0.03))
+                             env=dict(os.environ, TMPDIR=tmp))
+        time.sleep(delay)
         if p.poll() is None:
             p.send_signal(signal.SIGINT)
         out = _bound.call("deliv.py early", 60, p.communicate)[0].decode("utf-8", "replace")
+        r = (0, 0, 0)
         if p.returncode in (0, 1):
-            verdicts += 1
             try:
                 json.loads(out.strip().split("\n")[-1])
+                r = (1, 0, 0)
             except ValueError:
-                nojson += 1  # exit 0/1 with no JSON: NOT a verdict (CPython start-up) ...
-                bad += int(bool(out.strip()))  # ... and then stdout must be EMPTY, never a partial report
-        for x in os.listdir(tmpdir):
+                # exit 0/1 with no JSON: NOT a verdict (CPython start-up) ... and then stdout must be EMPTY, never a partial report
+                r = (1, 1, int(bool(out.strip())))
+        for x in os.listdir(tmp):
             if x.startswith("itrain-"):
-                shutil.rmtree(os.path.join(tmpdir, x), ignore_errors=True)
+                shutil.rmtree(os.path.join(tmp, x), ignore_errors=True)
+        return r
+
+    rows, drift = run_pooled(delays, early_one)
+    verdicts, nojson, bad = (sum(r[k] for r in rows) for k in range(3))
+    bad += len(drift)  # a private copy that changed is an early signal that wrote to the caller
     print("runs=%d exit-0/1=%d of-which-without-json=%d without-json-but-with-output=%d" % (n, verdicts, nojson, bad))
 else:  # the sweep: signals at random instants from the start of delivery
     n, seed, span = int(sys.argv[7]), int(sys.argv[8]), float(sys.argv[9])
     rng = random.Random(seed)
+    plan = [(("TERM", "INT", "HUP")[i % 3], rng.uniform(0, 0.006) if i % 2 == 0 else rng.uniform(0, span), i % 2 == 0)
+            for i in range(n)]
+
+    def sweep_one(i, step, ctx):
+        sg, delay, indexed = step
+        return tool({"TRAIN_TEST_DELIVERY_READY": ctx[1], "TRAIN_TEST_INDEXED_READY": ctx[1] + ".indexed"}, sg, delay,
+                    ctx[1] + ".indexed" if indexed else None, ctx)
+
+    rows, drift = run_pooled(plan, sweep_one)
     both = none = viol = 0
     rcs = {}
-    for i in range(n):
-        sg = ("TERM", "INT", "HUP")[i % 3]
-        # half of the runs land in the 6 ms after index-pack ends (where update-ref starts), half anywhere
-        # from the start of delivery, so the sweep is shown to hit BOTH outcomes
-        o = tool({"TRAIN_TEST_DELIVERY_READY": ready, "TRAIN_TEST_INDEXED_READY": ready + ".indexed"}, sg,
-                 rng.uniform(0, 0.006) if i % 2 == 0 else rng.uniform(0, span),
-                 ready + ".indexed" if i % 2 == 0 else None)
+    for i, o in enumerate(rows):
         rcs[o["rc"]] = rcs.get(o["rc"], 0) + 1
         if o["ref"] == 1 and o["line"] == 1 and o["json"] == 1:
             both += 1
@@ -3198,6 +3250,9 @@ else:  # the sweep: signals at random instants from the start of delivery
         else:
             viol += 1
             sys.stderr.write("violation %d: %s\n" % (i, o))
+    for c in drift:
+        viol += 1
+        sys.stderr.write("violation: the private caller %s changed (refs, status or HEAD)\n" % c)
     print("runs=%d ref+line+json=%d no-ref+no-line+no-json=%d violations=%d" % (n, both, none, viol))
 PYEOF
 mkdir -p "$S/delivtmp"

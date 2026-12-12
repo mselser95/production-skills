@@ -9,7 +9,7 @@ related: log-vs-queue-messaging, queue-in-the-database, batch-pipeline-design, c
 ---
 ## When
 Preconditions: You know the freshness the consumer needs in seconds, whether events arrive late or out of order, and whether results must be exact. [own: freshness and lateness drive the model]
-Scale: Streaming pays off when freshness must be under a few minutes and volume is above what one batch job per hour handles. [own: planning heuristic, tune per workload]
+Scale: Streaming pays off when freshness must be under a few minutes and volume is above what one batch job per hour handles. [own: planning heuristic, tune per workload] Numeric bar: freshness under 5 minutes and volume above one hourly batch. [own: five minutes is the line between hourly batch and streaming]
 ## Choose
 - When input, state and output all live in one log, commit consumed offsets, state changelog writes and output records in a single log transaction so a crash neither duplicates nor drops output. [cite: paper:kafka-consistency-completeness]
 - Compute on event time, with watermarks to decide when a window is complete and a rule for late data. [cite: paper:dataflow-model] [cite: paper:millwheel]
@@ -34,6 +34,9 @@ job:
 ## Trade-offs
 Reverse to batch when consumers read results less often than the batch interval and lateness handling becomes the main cost. [own: streaming complexity needs a freshness reason]
 Longer allowed lateness gives more correct results and higher state and latency. Frequent checkpoints shorten recovery and cost throughput.
+
+Reversal trigger: Use batch when freshness of 5 minutes or more is fine and one hourly batch handles the volume; stream above that. [own: assuming a batch needs about 1 minute of startup, a 5 minute interval is the shortest where startup stays under 20 percent; measure real startup to move the break]
+
 ## Failure modes
 - Watermark stalls because one partition is idle. Detect with watermark lag alert.
 - State grows without bound. Detect with state size per operator.

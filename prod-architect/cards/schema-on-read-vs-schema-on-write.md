@@ -21,6 +21,9 @@ Scale: Reader-side interpretation gets costly when more than 3 readers each carr
 - Skipping validation at the edge because the database accepts anything. [own: bad records become a read-time failure far from their source]
 ## Trade-offs
 Write-time checks reject bad data early but slow shape changes; read-time handling eases changes and moves failures to every consumer.
+
+Reversal trigger: Move to enforced write schema when over 5% of reads fail from shape errors or over 3 readers each reinterpret the shape. [own: a twentieth of reads failing shape checks signals missing enforcement]
+
 ## Failure modes
 - Readers crash on unseen shapes. Detect it with parse error counts per record version.
 - Old versions never retired. Detect it with the share of records at versions older than current, reported weekly.

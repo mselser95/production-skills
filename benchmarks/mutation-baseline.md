@@ -80,7 +80,7 @@ here would be a threshold nobody derived.
 | `assembled-unit-oracle-verify-selftest.sh` | 6 |
 | `assemble-parity-selftest.sh` | 242 |
 | `card-coverage-selftest.sh` | 80 |
-| `card-lint-selftest.sh` | 185 |
+| `card-lint-selftest.sh` | 197 |
 | `changeset-check-selftest.sh` | 49 |
 | `ds-gallery-selftest.sh` | 220 |
 | `ds-ui-selftest.sh` | 252 |
@@ -116,10 +116,11 @@ here would be a threshold nobody derived.
 | `select-example-selftest.sh` | 11 |
 | `selftest-pool-selftest.sh` | 58 |
 | `service-python-gates-selftest.sh` | 131 |
+| `secret-rules-selftest.sh` | 37 |
 | `skill-audit-selftest.sh` | 173 |
 | `suite-inputs-check-selftest.sh` | 58 |
 | `suite-inputs-shards-selftest.sh` | 2 |
-| `report-cost-selftest.sh` | 14 |
+| `report-cost-selftest.sh` | 18 |
 | `sqs-terraform-contract-selftest.sh` | 4 |
 | `template-vendored-list-selftest.sh` | 5 |
 | `template-workflow-pins-selftest.sh` | 573 |
@@ -133,4 +134,4 @@ here would be a threshold nobody derived.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 19 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **8882** |
+| **total** | **8935** |

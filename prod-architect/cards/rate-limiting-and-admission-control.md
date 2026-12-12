@@ -9,7 +9,7 @@ related: backpressure-and-overload, tail-latency-and-fanout, idempotency-and-ret
 ---
 ## When
 Preconditions: Several tenants or request classes share one capacity pool, you can measure each hop's queueing time, and requests have a business importance you can name before the work starts (a payment versus a report). [own: priority and the signal need both to be known]
-Scale: Planning is useful once one tenant can use more than its fair share of a dependency, or once a call chain is more than two services deep; below that, a single concurrency cap per dependency is enough. [own: planning condition, not a source figure]
+Scale: Planning is useful once one tenant can use more than its fair share of a dependency, or once a call chain is more than two services deep; below that, a single concurrency cap per dependency is enough. [own: planning condition, not a source figure] Numeric bar: a call chain of 3 or more services, or a tenant over 1 fair share. [own: three hops let one slow tenant starve the chain]
 ## Choose
 - Refuse work at the service entry when it cannot be finished in time, and keep a tested switch that sheds optional features during a crisis. [cite: paper:designing-deploying-internet-scale-services]
 - Limit in three places for three reasons: at the edge to protect the whole system, per tenant to protect tenants from each other, and per dependency to protect the dependency from its callers. [own: each place guards a different resource]
@@ -31,6 +31,9 @@ redis-cli EVAL "$a$b return c" 1 rl:tenant-42:window 90
 - Random shedding that treats a critical request like a background one, or refusing at the last hop after upstream work is spent. [cite: paper:overload-control-wechat-microservices]
 ## Trade-offs
 Admission control buys a stable system under overload and fairness between tenants; you pay with refused requests, a priority table that needs an owner, and a shared limiter that adds a call per request. The window counter above is the cheap, approximate form (a burst can straddle two windows); use a token bucket when the burst allowance is part of the contract. Reverse a per-tenant global limit to a local one when the shared store's latency is a visible part of the request budget; reverse queue-delay shedding to a plain concurrency cap when requests have no meaningful wait time. [own: reverse conditions from cost and fit]
+
+Reversal trigger: Move limits from per-instance to shared when a tenant spans over 3 instances and overshoot exceeds 20% [own: with n instances each admitting the full limit locally a tenant can reach n times the cap; admitted rate against configured cap gives the real overshoot]; shed when the average queue wait passes 20 ms against a 500 ms task timeout, as WeChat did [cite: paper:overload-control-wechat-microservices §4.1].
+
 ## Failure modes
 - Refusal storm: clients retry refused work and keep the system saturated. Detect with the refused-request rate staying high after the trigger traffic ends.
 - Priority inversion: important requests wait behind unimportant ones in one queue. Detect with queue wait time per priority class.

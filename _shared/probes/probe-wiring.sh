@@ -172,6 +172,8 @@ exc prod-new/template/scripts/acceptance-coverage.sh "executed in scaffolded rep
 exc prod-new/template/scripts/acceptance-gap.sh "agent tool, run by the orchestrator in scaffolded repos on supplied result files (not by the Makefile: the gap needs results only the orchestrator has); edited here, not run here"
 exc prod-new/template/scripts/coverage.sh "executed in scaffolded repos by the template Makefile or its workflows; edited here, not run here"
 exc prod-new/template/scripts/error-handling-fitness.sh "executed in scaffolded repos by the template Makefile or its workflows; edited here, not run here"
+exc prod-new/template/scripts/actions-pinned-fitness.sh "executed in scaffolded repos by the template Makefile (make actions-pinned-fitness, inside check-fast); edited here, not run here"
+exc prod-new/template/scripts/image-pinned-fitness.sh "executed in scaffolded repos by the template Makefile (make image-pinned-fitness, inside check-fast); edited here, not run here"
 exc prod-new/template/scripts/kill-durability.sh "executed in scaffolded repos by the template Makefile or its workflows; edited here, not run here"
 exc prod-new/template/scripts/no-unfilled-slots.sh "executed in scaffolded repos by the template Makefile or its workflows; edited here, not run here"
 exc prod-new/template/scripts/retry.sh "executed in scaffolded repos by the template Makefile or its workflows; edited here, not run here"

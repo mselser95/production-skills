@@ -27,6 +27,9 @@ Scale: A percentile q needs about 1/(1-q) samples per window before one sample l
 ## Trade-offs
 A stricter percentile costs capacity: mean waiting time in a single-server queue with random arrivals and exponential service grows like utilisation / (1 - utilisation) times the service time (higher service-time variance makes it worse, several servers move the knee higher), so find the utilisation at which your p99 doubles in a load test and stay below it. A looser objective frees budget for releases but lets the slowest 1 in 100 users go unseen.
 Reverse the percentile when route traffic drops below the sample rule, or when a request fans out to N backends: the chance of avoiding every backend's slowest fraction p is (1-p)^N, so with N = 30 and p = 2% it is 0.98^30, about 0.55, and about 45% of requests meet at least one slow call (see tail-latency-and-fanout).
+
+Reversal trigger: Move the SLO from p99 to p99.9 when fewer than 1000 requests per window make p99 noisy, or change the target when the budget burns out in under 30% of the window twice. [own: 1000 requests per window gives about 10 samples above p99]
+
 ## Failure modes
 - Healthy mean, unhappy users. Detect with the p99 / p50 ratio against its own baseline times 3.
 - Budget burned silently by retries. Detect with requests per user action rising while goodput stays flat.

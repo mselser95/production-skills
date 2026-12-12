@@ -23,6 +23,9 @@ Scale: Above about 10 million active series, or more than one region, local aggr
 - Treating a partial result as complete in a dashboard or alert. [cite: paper:monarch]
 ## Trade-offs
 Zonal memory gives fast reads and loses data on zone loss unless replicated; global queries show partial truth during incidents.
+
+Reversal trigger: Add a global query tier when over 3 regions or clusters need one view, and keep alerts local when a global tier outage would silence them. [own: three regions is where one local store stops being enough]
+
 ## Failure modes
 - Cardinality explosion. Detect with active series per metric alert.
 - Silent partial results. Detect with completeness ratio on every query.

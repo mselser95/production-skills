@@ -34,6 +34,9 @@ consumer_group:
 ## Trade-offs
 Reverse to a table queue when volume is small and the job must commit with business data. [own: fewer moving parts]
 A log gives replay and fan-out but you manage partitions, offsets and rebalancing. A queue hides that but gives no history. Pub/sub is simplest but weakest on delivery guarantees.
+
+Reversal trigger: Use a queue when consumers need per-message acknowledgement and fewer than 2 independent readers replay the data; use a log when 2 or more read the same stream. [own: each extra independent reader of a queue needs its own copy, so two readers double the stored bytes; count independent consumers and their replay needs per topic]
+
 ## Failure modes
 - Consumer lag grows without bound. Detect with lag per partition alerting above the freshness budget.
 - Rebalance storms stop processing. Detect with rebalance count per hour.

@@ -22,6 +22,9 @@ Scale: With a chain of 5 nodes and tail-only reads, 4 of the 5 nodes serve no re
 - Serving the relaxed mode to callers that need to read their own writes without a version check. [own: a local node may still hold the old version]
 ## Trade-offs
 Any-node reads scale read throughput with chain length; they cost version bookkeeping per key and tail load on write-heavy keys. Reverse to tail-only when the version-query load at the tail, not its read load, is the measured limit and a larger tail cannot be provisioned.
+
+Reversal trigger: Read from any node only when clean-read ratio exceeds 90%; return to tail reads when version queries to the tail exceed 20% of reads. [own: 90 percent clean reads keep tail queries rare]
+
 ## Failure modes
 - Tail overloaded by version queries. Detect with the version-query rate per second at the tail and the dirty-read share.
 - Stale reads past the stated bound. Detect with the age of the returned version against the bound, sampled.

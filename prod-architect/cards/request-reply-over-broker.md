@@ -24,6 +24,9 @@ Scale: A caller whose latency budget is under 50 ms favours a direct call; two e
 - An unbounded pending table keyed by correlation id. [own: lost replies leak entries forever]
 ## Trade-offs
 Broker request-reply decouples caller from responder placement and gives built-in load spread across a pool, at the price of an added hop, a second timeout to tune and weaker error detail than a direct status code. A direct call is faster and simpler and ties caller to responder's address and availability.
+
+Reversal trigger: Call directly when replies must return in under 100 ms at p99 or over 80% of requests need an answer. [own: 100 ms p99 is under a broker hop's typical cost]
+
 ## Failure modes
 - Replies lost or late, pending table filling. Detect with pending-table size and the ratio of timeouts to requests.
 - Responder pool drained but requests still accepted by the broker. Detect with request age at the responder against the caller timeout.

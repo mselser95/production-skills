@@ -25,6 +25,9 @@ A tight budget keeps queries fast and bills predictable, and removes drill-down 
 ```promql
 topk(10, count by (__name__) ({__name__=~".+"}))
 ```
+
+Reversal trigger: Remove or cap a label when a metric holds over 10000 series or one label has over 100 distinct values; raise the budget only with a memory number. [own: 10000 series per metric is a common memory ceiling]
+
 ## Failure modes
 - Series count growth after a deploy. Detect with active series per job and its rate of change, alerting on a step increase.
 - Query timeouts on wide selects. Detect with query duration percentiles and rejected-query counts.

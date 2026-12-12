@@ -34,6 +34,9 @@ SELECT total FROM orders WHERE tenant_id = 42 ORDER BY created_at DESC LIMIT 20;
 ## Trade-offs
 Every index speeds some reads and taxes every write, grows memory pressure and slows vacuum. Covering and partial indexes trade width or coverage for fewer heap visits. A plan that is fast today can flip when the data distribution shifts.
 Reverse when the plan shows the index unused, or write cost on the table exceeds the read saving; drop it concurrently. [own: removal is the inverse decision]
+
+Reversal trigger: Drop an index when it serves under 1% of reads over 30 days and costs write latency; add one when a query scanning over 10000 rows runs more than once per minute. [own: assumed each index adds at least one page write per row change, which 1 percent of reads cannot repay; index usage counters against a write-heavy load test give the real ratio]
+
 ## Failure modes
 - Index never used. Detect with idx_scan equal to zero in pg_stat_user_indexes over a full business cycle.
 - Planner ignores a good index because estimates are off. Detect with a large gap between estimated and actual rows in EXPLAIN ANALYZE.

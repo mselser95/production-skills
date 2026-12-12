@@ -25,6 +25,9 @@ Scale: Loading an aggregate costs events x apply time, so with apply time a (mic
 - Validation that runs after the event is stored: a log consumer cannot reject an event already published, so run every check that can fail before the append, or split the action into a tentative event and a later confirmation event that an asynchronous validator emits. [cite: ddia1:ch11]
 ## Trade-offs
 Buys audit, replay and independent read models; costs eventual consistency between write and read sides, schema versioning for the life of the data, and harder deletion (see audit-trail-privacy-and-erasure). Reverse when events are almost never read for history and rebuild time exceeds your recovery objective.
+
+Reversal trigger: Return to current-state rows when replaying an aggregate takes over 1 s without snapshots or fewer than 2 read models use the log. [own: one second of replay breaks request budgets without snapshots]
+
 ## Failure modes
 - Projection lag shows stale pages. Detect with projection offset behind log head, alerting at your staleness budget.
 - A poison event stops a projector. Detect with a stuck offset and an error counter on one event id.

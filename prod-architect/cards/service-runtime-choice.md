@@ -10,7 +10,7 @@ related: end-to-end-and-layering, tail-latency-and-fanout, faas-fit-for-data-hea
 ---
 ## When
 Preconditions: A new service is being started, its p99 latency target and peak request rate are written down, and you can name which runtime the owning team already operates in production. [own: the team's operating experience outweighs a benchmark gap, since the on-call burden lands on that team]
-Scale: Decide at the first design, before any code; reversing later costs a rewrite of at least the first build, about one to two times the original build effort for a service with a store and a client contract. [own: assuming a rewrite repeats the design work and adds migration and dual running]
+Scale: Decide at the first design, before any code; reversing later costs a rewrite of at least the first build, about one to two times the original build effort for a service with a store and a client contract. [own: assuming a rewrite repeats the design work and adds migration and dual running] Numeric bar: a rewrite cost of 1 to 2 times the original build. [own: one to two times the build effort is the card's own rewrite estimate]
 ## Choose
 - State the requirement as a percentile and a rate (p99 under 50 ms at 500 requests per second), then pick the runtime from that, never from a mean. [cite: ddia2:ch02]
 - Pick Go for network services with many concurrent connections and a modest p99 target: one binary, cheap concurrency, a short start. [own: assuming the team has no strong prior runtime, Go has the lowest ramp for a first service] [tools: service-go]
@@ -27,6 +27,9 @@ Scale: Decide at the first design, before any code; reversing later costs a rewr
 - Running a second new runtime in the same quarter as a first one; every runtime adds a base image, a pinned toolchain, a patch cadence and an on-call skill set. [own: each runtime multiplies upgrade and incident work by one more stack]
 ## Trade-offs
 A fast runtime costs build time and hiring effort; a familiar one costs instances. Reverse the choice when the measured p99 or the instance bill misses the written target by 2 x after one tuning round. [own: assuming one tuning round recovers the cheap gains, a 2 x gap is structural]
+
+Reversal trigger: Reopen the runtime choice when p99 latency tail exceeds budget by 2 times on the chosen one or hiring cost for it exceeds 1.5 times a comparable runtime. [own: double the budget cannot be fixed by tuning]
+
 ## Failure modes
 - The p99 target is missed under load. Detect with a per-endpoint latency histogram and an alert when p99 exceeds the target for 10 minutes.
 - Instances sized for peak sit idle. Detect with CPU utilisation per instance below 20 percent over a week.

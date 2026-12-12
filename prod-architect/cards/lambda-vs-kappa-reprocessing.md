@@ -22,6 +22,9 @@ Scale: Replaying 30 days at 200 GB per day is 6 TB; at 500 MB per second that is
 - Switching readers to the rebuilt view without a comparison against the live one. [own: a rebuild with the bug fixed and a second bug introduced looks green until compared]
 ## Trade-offs
 Kappa removes the second implementation and costs a long-retention log and replay capacity; lambda keeps a proven batch path and costs two implementations and a reconciliation. Move from lambda to a replayed single path when the batch and stream results have disagreed twice in a quarter.
+
+Reversal trigger: Go to batch alone when freshness above 1 hour is acceptable; use kappa when replay of the retained log finishes inside the rebuild window, for example under 8 hours. [own: eight hours fits an overnight rebuild window]
+
 ## Failure modes
 - Rebuild finishes after the log's start was trimmed: detect with the oldest retained offset against the job's start offset before launching.
 - Two paths disagree: detect with a periodic comparison of aggregates and alert beyond a stated tolerance.

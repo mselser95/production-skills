@@ -22,6 +22,9 @@ Scale: Consider it when more than 5 percent of origin reads return not-found, or
 - Caching a permission-denied or error for a shared key, because it then answers every user. [cite: paper:rfc9111]
 ## Trade-offs
 Negative caching lowers origin reads for absent keys and adds a window in which a new object looks missing. Reverse it for a key class where creation is followed by an immediate read and no consistency token exists; use the token instead (cache-consistency-at-scale).
+
+Reversal trigger: Shorten the negative TTL to under 5 s when creates follow misses within 1 minute for over 1% of keys; cache absences only when the miss rate exceeds 20%. [own: 5 s is shorter than the create-after-miss gap for typical users]
+
 ## Failure modes
 - A new object is invisible for the negative TTL: detect with support reports and a canary that creates and reads a key.
 - Junk keys fill memory: detect with negative entries as a share of keys above 20 percent and with evictions.

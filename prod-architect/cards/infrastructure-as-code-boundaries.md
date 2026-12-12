@@ -9,7 +9,7 @@ related: deployment-substrate-choice, end-to-end-and-layering, configuration-and
 ---
 ## When
 Preconditions: You have, or are about to have, more than one environment and more than one kind of resource (cloud objects, machines, workloads), and you can name who may apply changes to each. [own: ownership per layer is the input]
-Scale: One state per environment and per blast-radius unit; a single state covering every environment grows with every resource and every apply locks all of it. [own: planning rule, not a measured limit]
+Scale: One state per environment and per blast-radius unit; a single state covering every environment grows with every resource and every apply locks all of it. [own: planning rule, not a measured limit] Numeric bar: one state per environment, split at about 500 resources. [own: five hundred resources keeps a plan within minutes]
 ## Choose
 - Put long-lived cloud objects (queues, buckets, networks, clusters, keys) in provisioning code, with one remote state per environment, so a plan shows exactly what an apply will touch. [own: provisioning is where lifecycle and state live] [tools: infra-terraform]
 - Put operating-system and service setup on machines you own in host configuration, written idempotent so a second run changes nothing; the in-tree role is checked by running twice. [own: idempotence is the property that makes re-runs safe] [tools: infra-ansible]
@@ -33,6 +33,9 @@ terraform {
 - Using host configuration to install what the orchestrator should schedule, or the reverse. [own: two sources of truth for one workload]
 ## Trade-offs
 More layers give smaller blast radius and clearer ownership; they cost cross-layer wiring and more pipelines. Splitting states reduces contention and risk but makes cross-state references explicit work. The in-tree modules gate each layer offline (lint, policy over a plan, schema checks); the terraform README lists what is not provable locally: real apply, drift detection, lock contention and state encryption. Reverse when two layers always change together in one release; merge them into one stack to remove the wiring.
+
+Reversal trigger: Split a state when it passes about 500 resources or an apply takes over 10 minutes; merge states that always change together. [own: counts and time are assumed bars]
+
 ## Failure modes
 - Drift: someone changes a resource by hand. Detect with a scheduled plan that must show no diff and alert otherwise.
 - Stuck lock after a crashed apply. Detect with the lock age in the backend and a pipeline timeout.
