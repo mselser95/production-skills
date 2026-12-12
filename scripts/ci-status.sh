@@ -184,9 +184,16 @@ cmd_failures() {
   [ "$co" = success ] && { echo "run $id succeeded: no failures"; return 0; }
   out="$CACHE/failures-$id.txt"
   if [ ! -s "$out" ]; then # MUT:nofailcache
-    api "repos/$(repo)/actions/runs/$id/jobs?per_page=100" || { echo "ci-status: jobs fetch failed" >&2; return 1; }
-    [ "$A_STATUS" = 200 ] || { rm -f "$A_BODY"; echo "ci-status: jobs HTTP $A_STATUS" >&2; return 1; }
-    jobs=$(jq -r '.jobs[] | select(.conclusion=="failure" or .conclusion=="timed_out") | "\(.id)\t\(.name)"' "$A_BODY"); rm -f "$A_BODY"
+    jobs=""; local pg=1 more
+    while [ "$pg" -le 10 ]; do # a run can hold more than 100 jobs: page until a short page
+      api "repos/$(repo)/actions/runs/$id/jobs?per_page=100&page=$pg" || { echo "ci-status: jobs fetch failed" >&2; return 1; }
+      [ "$A_STATUS" = 200 ] || { rm -f "$A_BODY"; echo "ci-status: jobs HTTP $A_STATUS" >&2; return 1; }
+      jobs="$jobs$(jq -r '.jobs[] | select(.conclusion=="failure" or .conclusion=="timed_out") | "\(.id)\t\(.name)"' "$A_BODY")
+"
+      more=$(jq -r '(.jobs | length)' "$A_BODY"); rm -f "$A_BODY"
+      [ "$more" -ge 100 ] || break # MUT:nopaging
+      pg=$((pg + 1))
+    done
     : >"$out.tmp.$$"
     while IFS=$'\t' read -r jid name; do
       [ -n "$jid" ] || continue
@@ -198,7 +205,8 @@ cmd_failures() {
       fi
       rm -f "$A_BODY"
     done <<<"$jobs"
-    [ -s "$out.tmp.$$" ] || echo "(run $id concluded $co with no failed job)" >"$out.tmp.$$"
+    # no failed job listed: say so but do not cache it (the jobs may not all be reported yet)
+    [ -s "$out.tmp.$$" ] || { rm -f "$out.tmp.$$"; echo "run $id concluded $co with no failed job listed"; return 1; }
     mv -f "$out.tmp.$$" "$out"
   fi
   echo "run $id concluded $co"; cat "$out"
