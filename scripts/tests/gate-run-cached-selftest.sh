@@ -88,6 +88,7 @@ newcase() { # name -> C R CACHE CNT, a committed repo with inputs under src/
   fi
   rm -rf -- "$R"; cp -R "$T/tmpl/repo" "$R"
 }
+RT=${GATE_SELFTEST_READ_T:-30} # seconds a case waits on a handshake read; a mutant run injects a short one, so a handshake that never comes is seen in seconds
 capped() { perl -e 'alarm shift; exec @ARGV' "$@"; } # every run that could hang is under a hard cap (stdin is /dev/null: the cases run as background jobs)
 g() { ( cd "${GCWD:-$R}" && capped "${GCAP:-60}" "$BASH_BIN" "${SUBJ:-$subject}" "$@" ) </dev/null >"$C/stdout" 2>"$C/stderr"; RC=$?; }
 gin() { local in=$1; shift; ( cd "${GCWD:-$R}" && capped "${GCAP:-60}" "$BASH_BIN" "${SUBJ:-$subject}" "$@" ) <<< "$in" >"$C/stdout" 2>"$C/stderr"; RC=$?; } # the same as g, with a stdin text
@@ -885,12 +886,12 @@ t_relay_similar() { # output that RESEMBLES the marker (same control byte and te
   mkfifos go.fifo sout.fifo; fifo_write 5 go.fifo; fifo_write 6 sout.fifo
   printf '#!/bin/sh\nprintf "A\\n\\037gate-cache-end:"\nread _ < "%s"\nprintf "zzz\\n\\037gate-cache-end:fixed\\nB\\n"\nprintf "\\037gate-cache-end:"\n' "$C/go.fifo" > "$C/bin/sim.sh"
   chmod +x "$C/bin/sim.sh"
-  ( cd "$R" && capped 20 "$BASH_BIN" "$subject" --name sm --inputs src -- sim.sh ) </dev/null >"$C/sout.fifo" 2>"$C/stderr" & local wp=$!
+  ( cd "$R" && capped $((RT * 2 / 3)) "$BASH_BIN" "$subject" --name sm --inputs src -- sim.sh ) </dev/null >"$C/sout.fifo" 2>"$C/stderr" & local wp=$!
   local l1="" l2="" l3="" l4=""
   # the first line proves the relay has read the first chunk, which ends in a PREFIX of the marker (held back, not yet output)
-  IFS= read -r -t 30 -u 6 l1; eq "first line" "$l1" "A"
+  IFS= read -r -t "$RT" -u 6 l1; eq "first line" "$l1" "A"
   echo go >&5   # release the gate: the next chunk shows the held bytes are not the marker
-  IFS= read -r -t 30 -u 6 l2; IFS= read -r -t 30 -u 6 l3; IFS= read -r -t 30 -u 6 l4
+  IFS= read -r -t "$RT" -u 6 l2; IFS= read -r -t "$RT" -u 6 l3; IFS= read -r -t "$RT" -u 6 l4
   eq "held bytes were released" "$l2" $'\037gate-cache-end:zzz'; eq "a line with the wrong random part" "$l3" $'\037gate-cache-end:fixed'; eq "line after it" "$l4" "B"
   wait "$wp"; eq "rc" "$?" 0
   outc; eq "stored" "$OUTC" "MISS STORE"   # the cut-short marker at the very end is checked through the digest
@@ -907,7 +908,7 @@ t_relay_straggler() { # the wrapper returns when the GATE exits: a straggler sti
   [ ! -e "$C/released" ] || fail "the straggler had already been released when the wrapper returned: the case proves nothing"
   eq stdout "$(<"$C/stdout")" hi; eq stderr "$(<"$C/stderr")" err
   outc; eq "stored" "$OUTC" "MISS STORE"
-  echo go >&5; local d=""; IFS= read -r -t 30 -u 6 d; eq "the straggler ran to its end after the wrapper had gone" "$d" "done"
+  echo go >&5; local d=""; IFS= read -r -t "$RT" -u 6 d; eq "the straggler ran to its end after the wrapper had gone" "$d" "done"
   eq "the wrapper's output files are unchanged by the straggler's end" "$(<"$C/stdout")$(<"$C/stderr")" "hierr"
   # (a late WRITE by the straggler to the orphaned pipes is deliberately not part of this case: on macOS, with the
   #  straggler also holding the test's fifo descriptors, such a write was read back from an unrelated fifo; not root-caused)
@@ -917,7 +918,7 @@ t_relay_term() { # a TERM to the wrapper kills the gate (the review found it orp
   mkfifos started.fifo; fifo_write 5 started.fifo
   printf '#!/bin/sh\necho $$ > "%s"\nexec cat "%s"\n' "$C/started.fifo" "$C/never.fifo" > "$C/bin/hang.sh"; mkfifo "$C/never.fifo"; chmod +x "$C/bin/hang.sh"
   ( cd "$R" && exec perl -e 'alarm shift; exec @ARGV' 120 "$BASH_BIN" "$subject" --name tm --inputs src -- hang.sh ) </dev/null >"$C/stdout" 2>"$C/stderr" & local wp=$! gp=""
-  IFS= read -r -t 30 -u 5 gp   # the gate says it is running: its pid
+  IFS= read -r -t "$RT" -u 5 gp   # the gate says it is running: its pid
   [ -n "$gp" ] || { fail "the gate never started"; kill "$wp" 2>/dev/null; return; }
   kill -TERM "$wp"; wait "$wp"; eq "the wrapper's exit code after TERM" "$?" 143
   if kill -0 "$gp" 2>/dev/null; then fail "the gate (pid $gp) is still running after the wrapper was terminated"; kill -KILL "$gp" 2>/dev/null; fi
@@ -975,7 +976,7 @@ sig_run() { # path signal want: send ONE signal to the wrapper only; the gate mu
   [ "$sig" != INT ] || wrc=130
   before=$(entries); rm -f "$C/got"
   sigstart ${a[@]+"${a[@]}"} -- rec.sh
-  IFS= read -r -t 30 -u 5 gp   # the gate says it is running: its pid
+  IFS= read -r -t "$RT" -u 5 gp   # the gate says it is running: its pid
   if [ -z "$gp" ]; then fail "$path/$sig: the gate never started"; kill -KILL "$WP" 2>/dev/null; wait "$WP" 2>/dev/null; return 1; fi
   kill -s "$sig" "$WP"; wait "$WP"; rc=$?
   if kill -0 "$gp" 2>/dev/null; then fail "$path/$sig: the gate (pid $gp) is still running after the wrapper exited"; kill -KILL "$gp" 2>/dev/null; fi
@@ -1023,7 +1024,7 @@ t_relay_int() { # a terminal's Ctrl-C goes to the whole foreground group: the ga
   local gp cp="" rc got="" ggot="" p
   sigscripts; rm -f "$C/got" "$C/gate-got"
   sigstart "$BASH_BIN" "$subject" --name ri --inputs src -- outer.sh
-  IFS= read -r -t 30 -u 5 cp   # the CHILD's pid: it starts after the gate wrote its own
+  IFS= read -r -t "$RT" -u 5 cp   # the CHILD's pid: it starts after the gate wrote its own
   gp=""; [ ! -f "$C/gate.pid" ] || gp=$(<"$C/gate.pid")
   { [ -n "$cp" ] && [ -n "$gp" ]; } || { fail "the gate or its child never started"; kill -KILL "$WP" 2>/dev/null; wait "$WP" 2>/dev/null; return; }
   kill -s INT -- "-$WP"; wait "$WP"; rc=$?
@@ -1052,7 +1053,7 @@ EOF
     wrc=143; [ "$sig" != INT ] || wrc=130
     gp=""
     sigstart "$BASH_BIN" "$subject" --name "ig-$sig" --inputs src -- stubborn.sh
-    IFS= read -r -t 30 -u 5 gp
+    IFS= read -r -t "$RT" -u 5 gp
     if [ -z "$gp" ]; then fail "$sig: the gate never started"; kill -KILL "$WP" 2>/dev/null; wait "$WP" 2>/dev/null; break; fi
     kill -s "$sig" "$WP"; wait "$WP"; rc=$?
     if kill -0 "$gp" 2>/dev/null; then fail "$sig: the gate (pid $gp) is still running after the wrapper exited"; kill -KILL "$gp" 2>/dev/null; fi
@@ -1432,7 +1433,7 @@ run_mutations() {
     # a guard on the MUTATION, not a validation: a mutant that does not parse must be an ERROR here, never counted RED because every case failed on it
     # hygiene-ok: BASH-N-AS-VALIDATION tells an unparsable mutant from one the cases catch (guards a mutation)
     if ! bash -n "$d/gate-run-cached.sh" 2>"$d/syntax"; then printf 'ERROR %-28s mutant does not parse: %s\n' "$id" "$(head -1 "$d/syntax")"; green=$((green + 1)); continue; fi
-    out=$(GATE_CACHE_SUBJECT="$d/gate-run-cached.sh" GATE_SELFTEST_ONLY="$cases" "$BASH_BIN" "$SELF" 2>&1); base=$?
+    out=$(GATE_SELFTEST_READ_T="${GATE_MUT_READ_T:-8}" GATE_CACHE_SUBJECT="$d/gate-run-cached.sh" GATE_SELFTEST_ONLY="$cases" "$BASH_BIN" "$SELF" 2>&1); base=$?
     # every guarding case SKIPPED (a skip is not a pass): the mutant is neither caught nor missed, it is NOT VERIFIED here
     nskipped=0; for c in $cases; do case $out in *"ok   $c (skipped:"*) nskipped=$((nskipped + 1)) ;; esac; done
     if [ "$base" -eq 0 ] && [ "$nskipped" -eq "$(printf '%s\n' $cases | grep -c .)" ]; then

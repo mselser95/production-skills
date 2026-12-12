@@ -127,7 +127,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 mkdir -p "$T/home"; export HOME="$T/home"
-HARD=40 # seconds: the guard that turns a hung subject into a FAIL line
+HARD=${LINT_SELFTEST_HARD:-40} # seconds: the guard that turns a hung subject into a FAIL line; a mutant run injects a short one, so "never signals" is detected in seconds
 
 # ---- fixtures ---------------------------------------------------------------------
 newcase() { # name -> C R FILES_LOG; a repo with a, b, dup(=a), "sp ace/c d"
@@ -476,7 +476,7 @@ t_timeout_kills_the_whole_group_of_the_shellcheck() {
 }
 t_link_loop_is_exit_2_promptly() {
   ln -s loop2.sh "$R/loop1.sh"; ln -s loop1.sh "$R/loop2.sh"; commit_all
-  LIM=30 lc; expect rc 2 "$RC" # hang bound: a loop that is not capped never returns, a loaded machine only returns late
+  LIM=$((HARD * 3 / 4)) lc; expect rc 2 "$RC" # hang bound: a loop that is not capped never returns, a loaded machine only returns late
   grep -q '^lint: tracked link loop[12].sh: too many levels of symbolic links' "$C/err" || fail "no loop message: $(head -2 "$C/err")"
 }
 t_links_resolve_physically_not_logically() {
@@ -599,19 +599,19 @@ t_watchdog_claims_before_it_signals_and_is_reaped_without_term() {
   # (2) a caller that IGNORES TERM and a file that finishes first: the watchdog and its sleep are reaped
   #     with KILL, so the run returns at once and nothing is left (no wait for the watchdog's own sleep)
   local tm=$((10000 + $$ % 50000)) t0=$SECONDS
-  FAKE_NAP=30.0611 FAKE_EXIT_ON_TERM=1 LINT_FILE_TIMEOUT=1 LIM=25 lc; expect killed_run_rc 2 "$RC"
+  FAKE_NAP=30.0611 FAKE_EXIT_ON_TERM=1 LINT_FILE_TIMEOUT=1 LIM=$((HARD * 5 / 8)) lc; expect killed_run_rc 2 "$RC"
   grep -q 'timeout: ' "$C/err" || fail "no timeout line: $(cat "$C/err")"
   grep -q 'TOOL ERROR' "$C/err" && fail "the timeout surfaced as a tool error: $(cat "$C/err")"
   # hang bound: the nap is 30 s; a run that waited for it is stopped first by the 25 s guard above (HUNG), so this line is a second check
   [ $((SECONDS - t0)) -lt 25 ] || fail "took $((SECONDS - t0)) s for a 1 s timeout"
   # hang bound: the watchdog sleep is $tm s (10000+); a run that waits for it hits the 30 s guard
-  guarded 30 env PATH="$C/bin:$ORIG_PATH" LINT_FILE_TIMEOUT=$tm "$BASH_BIN" -c 'trap "" TERM; exec "$1" "$2"' x "$BASH_BIN" "$subject"
+  guarded $((HARD * 3 / 4)) env PATH="$C/bin:$ORIG_PATH" LINT_FILE_TIMEOUT=$tm "$BASH_BIN" -c 'trap "" TERM; exec "$1" "$2"' x "$BASH_BIN" "$subject"
   expect term_ignored_rc 0 "$RC"
   if pgrep -f "$C/sl $tm" > /dev/null; then fail "a watchdog sleep outlived the run: $(pgrep -fl "$C/sl $tm" | cut -c1-90 | tr '\n' '|')"; fi
 }
 t_no_watchdog_sleep_is_left_after_a_normal_run() {
   local tm=$((10000 + $$ % 50000)) # a marker no other process of this machine sleeps for
-  LIM=30 LINT_FILE_TIMEOUT=$tm lc; expect rc 0 "$RC" # hang bound: an unreaped watchdog sleeps $tm s (10000+)
+  LIM=$((HARD * 3 / 4)) LINT_FILE_TIMEOUT=$tm lc; expect rc 0 "$RC" # hang bound: an unreaped watchdog sleeps $tm s (10000+)
   sleep 0.3
   if pgrep -f "$C/sl $tm" > /dev/null; then fail "a watchdog sleep outlived the run: $(pgrep -fl "$C/sl $tm" | cut -c1-90 | tr '\n' '|')"; fi
 }
@@ -934,7 +934,7 @@ recycled-pid-counted-as-alive@@recycled=  true@@a_recycled_pid_in_a_pid_file_is_
 nested-run-piped-into-head@@nestedpipe=  env TMPDIR="$T/nt" LINT_PARALLEL_SUBJECT="$subject" LINT_SELFTEST_ONLY="$c" "$@" "$BASH_BIN" "$SELF" 2> /dev/null | head -1 > "$T/nested.out"; echo $? > "$T/nested.rc"@@nested_run_never_sends_a_signal_to_a_non_pid
 shard-accounting-lines-dropped@@shlines=    :@@watchdog_kills_a_term_ignoring_file file_timeout_is_a_tool_error
 shard-accounting-count-not-summed@@shsum=    :@@watchdog_kills_a_term_ignoring_file file_timeout_is_a_tool_error
-shard-accounting-case-never-dealt@@shlist=    k=$((k + 1))@@watchdog_kills_a_term_ignoring_file file_timeout_is_a_tool_error
+shard-accounting-case-never-dealt@@shlist=    s=$((k % nsh)); k=$((k + 1)); [ "$k" -le 1 ] || lists[s]="${lists[s]} $n"@@watchdog_kills_a_term_ignoring_file file_timeout_is_a_tool_error no_watchdog_sleep_is_left_after_a_normal_run
 XEOF
 mutate_line() { # file id replacement
   local f=$1 id=$2 repl=$3
@@ -970,7 +970,7 @@ run_mutations() {
         cp "$subject" "$d/lint-parallel.sh"; mutate_into "$d/lint-parallel.sh" "$spec"
         if cmp -s "$subject" "$d/lint-parallel.sh"; then printf 'ERROR %-38s mutation did not change the script (marker missing?)\n' "$id"; green=$((green + 1)); continue; fi
         if ! mutant_parses "$d/lint-parallel.sh"; then printf 'ERROR %-38s mutant does not parse: %s\n' "$id" "$(grep -E 'syntax error|unexpected' "$C/err" | head -1)"; green=$((green + 1)); continue; fi
-        out=$(TMPDIR="$T/nt" LINT_PARALLEL_SUBJECT="$d/lint-parallel.sh" LINT_SELFTEST_ONLY="$cases" "$BASH_BIN" "$SELF" 2>&1); base=$?
+        out=$(TMPDIR="$T/nt" LINT_SELFTEST_HARD="${LINT_MUT_HARD:-12}" LINT_PARALLEL_SUBJECT="$d/lint-parallel.sh" LINT_SELFTEST_ONLY="$cases" "$BASH_BIN" "$SELF" 2>&1); base=$?
       else
         cp "$SELF" "$d/self.sh"; mutate_into "$d/self.sh" "$spec"
         if cmp -s "$SELF" "$d/self.sh"; then printf 'ERROR %-38s mutation did not change the selftest (marker missing?)\n' "$id"; green=$((green + 1)); continue; fi
