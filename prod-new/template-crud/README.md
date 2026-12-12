@@ -1,7 +1,9 @@
 # template-crud: the non-event-sourced example domain (slice 1 of 3)
 
-Status: PARTIAL, not yet selectable. `SKILL.md` still says a CRUD scaffold cannot be produced; that
-line changes only when slices 2 and 3 land (see `notes/cycles/2026-12-11-prod-new-crud-stop.md`).
+Status: selectable. `prod-new/SKILL.md` (Phase 2, step 1 and "Stop only for an unsupported language
+or store") and `prod-new/references/mechanism-derivation.md` ("Selecting the example") send a role-`none`
+verdict here via `scripts/select-example.sh crud <dest>`. The sections below are the slice log; the
+owed items they list are what a CRUD scaffold carries into its spec as open.
 
 An OVERLAY on `../template/`: same module path slots, same zones. Selecting the CRUD verdict means
 removing the event-sourced example's set and copying this tree over the result.
@@ -135,3 +137,14 @@ Still owed from the list above: `invariants-ratified`, `property-tests`, `benchm
 path, `integration-real-lane`, `mechanisms-driven`, `slo-objectives-ratified`, `load-baseline`, the
 architecture rule for `invoicerepo`, the Makefile/AGENTS/CI scenario names. (`make e2e`, `fuzz`, `sim`,
 `coverage` are green on the crud tree; `kill-durability` is no longer owed.)
+
+## API authentication and bind (security default)
+
+- The invoice API binds `127.0.0.1:$API_PORT` (default 8080). `API_ADDR` sets a full listen address.
+- A non-loopback bind (including `:8080`) is REFUSED at start-up unless `API_AUTH_TOKENS` (comma-separated)
+  or `API_AUTH_TOKENS_FILE` (one per line) supplies bearer tokens of >= 16 characters. When tokens are set the API
+  requires `Authorization: Bearer <token>` even on loopback; wrong/missing is 401.
+- The seam is `invoicehttp.Authenticator` (consumer-side port); `BearerTokens` is the shipped implementation
+  (SHA-256 digests, `crypto/subtle`, no token in logs or errors). Health/pprof listeners are separate and unchanged.
+- Authorization is owed: a valid token may touch every invoice. See `production.yaml` `write_surface_authn` and
+  `authz_invariants`.

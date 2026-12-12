@@ -31,7 +31,7 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/kill-durability-crud.XXXXXX")"
 NAME="kd-pg-$$-$RANDOM"; SVC_PID=""; WORKER_PIDS=()
 cleanup() {
   [ -n "$SVC_PID" ] && kill -9 "$SVC_PID" >/dev/null 2>&1 || true
-  [ "${#WORKER_PIDS[@]}" -gt 0 ] && kill "${WORKER_PIDS[@]}" >/dev/null 2>&1 || true
+  [ "${#WORKER_PIDS[@]}" -gt 0 ] && kill ${WORKER_PIDS[@]+"${WORKER_PIDS[@]}"} >/dev/null 2>&1 || true
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
@@ -52,7 +52,9 @@ PGPORT_HOST="$(docker port "$NAME" 5432/tcp | head -n1 | sed 's/.*://')"
 for f in migrations/*.sql; do psql_q -v ON_ERROR_STOP=1 <"$f" >/dev/null || { bad "migration $f failed"; exit 1; }; done
 
 API_PORT="$(free_port)"; HEALTH_PORT="$(free_port)"
-export DATABASE_URL="postgres://postgres:pw@127.0.0.1:${PGPORT_HOST}/postgres?sslmode=disable" API_PORT HEALTH_PORT
+# The API requires a bearer token (a per-run random one; loopback bind is the default).
+API_AUTH_TOKENS="kd-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+export DATABASE_URL="postgres://postgres:pw@127.0.0.1:${PGPORT_HOST}/postgres?sslmode=disable" API_PORT HEALTH_PORT API_AUTH_TOKENS
 
 start_svc() {
   "$WORK/svc" >>"$WORK/svc.log" 2>&1 &
@@ -73,10 +75,10 @@ worker() {
   while :; do
     n=$((n + 1)); local id="kd-$w-$n"
     echo "create $id" >>"$WORK/attempts.txt"
-    code="$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:${API_PORT}/invoices" -d "{\"id\":\"$id\",\"amount\":\"$n.50\"}" || true)"
+    code="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${API_AUTH_TOKENS}" -X POST "http://127.0.0.1:${API_PORT}/invoices" -d "{\"id\":\"$id\",\"amount\":\"$n.50\"}" || true)"
     [ "$code" = 201 ] && echo "create $id" >>"$WORK/acks.txt"
     echo "move $id" >>"$WORK/attempts.txt"
-    code="$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:${API_PORT}/invoices/$id/status" -d '{"status":"issued"}' || true)"
+    code="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${API_AUTH_TOKENS}" -X POST "http://127.0.0.1:${API_PORT}/invoices/$id/status" -d '{"status":"issued"}' || true)"
     [ "$code" = 200 ] && echo "move $id" >>"$WORK/acks.txt"
   done
 }
@@ -86,7 +88,7 @@ sleep "$RUN_SECONDS"
 step "SIGKILL the service mid-loop (kill -9, no graceful stop)"
 kill -9 "$SVC_PID"; wait "$SVC_PID" 2>/dev/null || true; SVC_PID=""
 sleep 0.5
-kill "${WORKER_PIDS[@]}" >/dev/null 2>&1 || true; wait "${WORKER_PIDS[@]}" 2>/dev/null || true; WORKER_PIDS=()
+kill ${WORKER_PIDS[@]+"${WORKER_PIDS[@]}"} >/dev/null 2>&1 || true; wait ${WORKER_PIDS[@]+"${WORKER_PIDS[@]}"} 2>/dev/null || true; WORKER_PIDS=()
 
 acks="$(wc -l <"$WORK/acks.txt" | tr -d ' ')"; attempts="$(wc -l <"$WORK/attempts.txt" | tr -d ' ')"
 step "writes attempted=$attempts acknowledged=$acks"
@@ -111,5 +113,5 @@ half="$(psql_q -c "SELECT count(*) FROM invoices WHERE id='' OR amount !~ '^[0-9
 [ "$half" = 0 ] || { bad "$half half-written row(s) after the kill"; exit 1; }
 # Read-back through the real API after the restart, for the first acknowledged create.
 first="$(awk '$1=="create"{print $2; exit}' "$WORK/acks.txt")"
-[ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${API_PORT}/invoices/$first")" = 200 ] || { bad "GET $first after restart is not 200"; exit 1; }
+[ "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${API_AUTH_TOKENS}" "http://127.0.0.1:${API_PORT}/invoices/$first")" = 200 ] || { bad "GET $first after restart is not 200"; exit 1; }
 step "OK: $acks acknowledged writes all present after SIGKILL + restart; no half rows"
