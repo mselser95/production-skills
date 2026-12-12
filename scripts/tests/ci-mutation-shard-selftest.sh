@@ -11,6 +11,8 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/cmshard.XXXXXX") || exit 2
 trap 'rm -rf "$tmp"' EXIT
 ok=0; bad=0
+rs() { # run a command with SIGINT at its default: a pre-push guard starts suites with `&`, which leaves SIGINT ignored, and the runner (rightly) refuses that
+  python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' "$@"; }
 pass() { ok=$((ok + 1)); echo "ok   $1"; }
 fail() { bad=$((bad + 1)); echo "FAIL $1"; }
 check() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (want $2, got $3)"; fi; }
@@ -58,7 +60,7 @@ printf '#!/usr/bin/env bash\nfor id in a b c; do echo "RED   $id x"; done\nexit 
 printf '# plan\ngood\t6\t2\ndropped\t6\t2\nnoshard\t6\t2\ngreen\t6\t2\nerror\t6\t2\nnotver\t6\t2\ncontrol\t6\t2\nplain3\t3\t1\nplain3bad\t4\t1\n' > "$tmp/plan.tsv"
 leg() { # suite i n [env...] -> output; exit code in $(cat "$tmp/rc")
   local out s=$1 i=$2 n=$3; shift 3
-  out=$(env MUTATION_PLAN="$tmp/plan.tsv" MUTATION_SUITE_TABLE="$tmp/table.tsv" "$@" bash "$here/scripts/ci-mutation-shard.sh" "$s" "$i" "$n" 2>&1); echo $? > "$tmp/rc"
+  out=$(rs env MUTATION_PLAN="$tmp/plan.tsv" MUTATION_SUITE_TABLE="$tmp/table.tsv" "$@" bash "$here/scripts/ci-mutation-shard.sh" "$s" "$i" "$n" 2>&1); echo $? > "$tmp/rc"
   printf '%s\n' "$out"
 }
 has() { case $1 in *"$2"*) echo yes ;; *) echo no ;; esac; }
@@ -79,7 +81,7 @@ o=$(leg good 0 3); check "a leg whose n differs from the plan's shard count: RED
 o=$(leg plain3 0 1); check "an unsharded suite whose mutant count equals the plan: ok" "0" "$(cat "$tmp/rc")"
 o=$(leg plain3bad 0 1); check "a suite missing from the command table: RED" "1" "$(cat "$tmp/rc")"
 sed 's/^plain3\t3\t1$/plain3\t4\t1/' "$tmp/plan.tsv" > "$tmp/plan2.tsv"
-o=$(env MUTATION_PLAN="$tmp/plan2.tsv" MUTATION_SUITE_TABLE="$tmp/table.tsv" bash "$here/scripts/ci-mutation-shard.sh" plain3 0 1 2>&1); check "an unsharded suite with fewer mutants than the plan: RED" "1 yes" "$? $(has "$o" 'results-3-plan-says-4')"
+o=$(rs env MUTATION_PLAN="$tmp/plan2.tsv" MUTATION_SUITE_TABLE="$tmp/table.tsv" bash "$here/scripts/ci-mutation-shard.sh" plain3 0 1 2>&1); check "an unsharded suite with fewer mutants than the plan: RED" "1 yes" "$? $(has "$o" 'results-3-plan-says-4')"
 o=$( (trap '' INT; env MUTATION_PLAN="$tmp/plan.tsv" MUTATION_SUITE_TABLE="$tmp/table.tsv" bash "$here/scripts/ci-mutation-shard.sh" good 0 2) 2>&1); rc=$?
 check "an ignored SIGINT (a leg launched with &): RED naming it" "1 yes" "$rc $(has "$o" 'SIGINT is ignored')"
 o=$(leg good 2 2); check "i out of range: RED" "1" "$(cat "$tmp/rc")"
@@ -93,7 +95,7 @@ echo b > "$gr/other.txt"; gg commit -qam c2; c2=$(gg rev-parse HEAD)
 printf 'good\t6\t2\tin.txt\ngoodnoin\t6\t2\n' > "$tmp/gplan.tsv"; printf 'goodnoin\tA\tbash %s/fake/good.sh\n' "$tmp" >> "$tmp/table.tsv"
 gleg() { # script suite i n [env...] -> output; rc in $tmp/rc
   local sc=$1 s=$2 i=$3 n=$4 out; shift 4
-  out=$(env MUTATION_PLAN="$tmp/gplan.tsv" MUTATION_SUITE_TABLE="$tmp/table.tsv" "$@" bash "$sc" "$s" "$i" "$n" 2>&1); echo $? > "$tmp/rc"; printf '%s\n' "$out"; }
+  out=$(rs env MUTATION_PLAN="$tmp/gplan.tsv" MUTATION_SUITE_TABLE="$tmp/table.tsv" "$@" bash "$sc" "$s" "$i" "$n" 2>&1); echo $? > "$tmp/rc"; printf '%s\n' "$out"; }
 gs="$gr/scripts/ci-mutation-shard.sh"
 o=$(gleg "$gs" good 0 2 MUT_BASE="$c1"); check "gate: no input changed since the base: the leg SKIPS (passes, no mutant run, key shown)" "0 yes no" "$(cat "$tmp/rc") $(has "$o" 'skipped: inputs unchanged (') $(has "$o" 'RED   m1')"
 echo c > "$gr/in.txt"; gg commit -qam c3
@@ -111,11 +113,11 @@ cmp -s "$gs" "$gr/scripts/always-skip.sh" && fail "mutant always-skip: sed chang
 o=$(gleg "$gr/scripts/always-skip.sh" good 0 2 MUT_BASE="$c2"); check "gate MUTANT always-skip is caught: a changed input no longer runs its leg (case above goes RED)" "yes no" "$(has "$o" 'skipped') $(has "$o" 'RED   m1')"
 o=$(gleg "$gr/scripts/never-skip.sh" good 0 2 MUT_BASE="$(gg rev-parse HEAD)"); check "gate MUTANT never-skip is caught: an unchanged leg runs (case above goes RED)" "no yes" "$(has "$o" 'skipped') $(has "$o" 'RED   m1')"
 # --gate-check: the workflow asks BEFORE installing tools whether any suite of the leg would run
-gc() { env MUTATION_PLAN="$tmp/gplan.tsv" "$@" bash "$gs" --gate-check "good" 2>&1; }
+gc() { rs env MUTATION_PLAN="$tmp/gplan.tsv" "$@" bash "$gs" --gate-check "good" 2>&1; }
 check "gate-check: inputs unchanged -> run=no" "run=no" "$(gc MUT_BASE="$(gg rev-parse HEAD)")"
 check "gate-check: an input changed -> run=yes" "run=yes" "$(gc MUT_BASE="$c2")"
 check "gate-check: no usable base -> run=yes (fails open)" "run=yes" "$(gc MUT_BASE=deadbeefdeadbeef)"
-o=$(env MUTATION_PLAN="$tmp/gplan.tsv" MUT_BASE="$c2" bash "$gr/scripts/always-skip.sh" --gate-check good 2>&1); check "gate-check MUTANT always-skip is caught (says run=no for a changed input)" "run=no" "$o"
+o=$(rs env MUTATION_PLAN="$tmp/gplan.tsv" MUT_BASE="$c2" bash "$gr/scripts/always-skip.sh" --gate-check good 2>&1); check "gate-check MUTANT always-skip is caught (says run=no for a changed input)" "run=no" "$o"
 # ---- known-GREEN (plan column 5): tolerated only on Linux, only for the named mutant, and a stale exemption is RED
 cat > "$tmp/fake/green1.sh" <<EOS
 #!/usr/bin/env bash
@@ -125,7 +127,7 @@ exit \$g
 EOS
 printf 'green1\tA\tbash %s/fake/green1.sh\nred1\tA\tbash %s/fake/good.sh\n' "$tmp" "$tmp" >> "$tmp/table.tsv"
 printf 'green1\t6\t2\t\tm1:fake-reason\nred1\t6\t2\t\tm1:fake-reason\ngreen1x\t6\t2\n' > "$tmp/kplan.tsv"
-kleg() { local s=$1 i=$2; shift 2; env MUTATION_PLAN="$tmp/kplan.tsv" MUTATION_SUITE_TABLE="$tmp/table.tsv" "$@" bash "$here/scripts/ci-mutation-shard.sh" "$s" "$i" 2 2>&1; echo $? > "$tmp/rc"; }
+kleg() { local s=$1 i=$2; shift 2; rs env MUTATION_PLAN="$tmp/kplan.tsv" MUTATION_SUITE_TABLE="$tmp/table.tsv" "$@" bash "$here/scripts/ci-mutation-shard.sh" "$s" "$i" 2 2>&1; echo $? > "$tmp/rc"; }
 o=$(kleg green1 0 MUT_UNAME=Linux); check "known-green: the named mutant GREEN on Linux is tolerated (noted)" "0 yes" "$(cat "$tmp/rc") $(has "$o" 'is GREEN on Linux (known')"
 o=$(kleg green1 0 MUT_UNAME=Darwin); check "known-green: NOT tolerated off Linux" "1" "$(cat "$tmp/rc")"
 o=$(kleg green1 1 MUT_UNAME=Linux); check "known-green: a leg whose slice lacks the mutant is untouched (all RED, ok)" "0" "$(cat "$tmp/rc")"
