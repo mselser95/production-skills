@@ -1,0 +1,46 @@
+# Cycle 2026-12-12: the selftests' mutation modes run in CI (F44)
+
+## Why
+`selftests` runs each suite's DEFAULT mode. The mutation modes (`--mutations` / `--mutants`, the proof that the cases are not vacuous)
+ran only when somebody typed them, and two broke silently on 2026-12-11 (a control red after a pool change, so 0 mutants ran; a stale
+mutant after a sweep). Owner-approved 2026-12-12: a CI job running them, sharded, each leg under 2 minutes.
+
+## Design
+- `benchmarks/mutation-shards.tsv`: per suite `mutants`, `shards`, `inputs` (the plan). `scripts/ci-mutation-shard.sh "<suites>" i n` runs ONE leg
+  and fails on a red control, a mutant that is GREEN / ERROR / NOT VERIFIED, a mutant of the slice that did not run, a result outside the slice,
+  a count that differs from the plan, a leg whose n differs from the plan, an ignored SIGINT.
+- `scripts/mutant-shard.sh` (sourced by a suite's mutant loop): `MUTANT_SHARD=i/n` runs the mutants with ordinal % n == i; `MUTANT_SHARD_MANIFEST`
+  records every mutant met, so the runner proves the legs' union is the whole table, each mutant once. Hooks in gate-run-cached, lint-parallel,
+  selftest-pool, host-live-smoke (the last unused for now).
+- Job `mutation-modes` in `pr.yaml` (needed by `gates`); the matrix must list exactly the plan's legs (`ci-mutation-shard-selftest.sh` pins it).
+- CONTENT GATE: a suite runs only if one of its inputs changed against the base (`MUT_BASE` = a push's `before`; else the merge base with
+  origin/master; HEAD~1 on master). Else the leg prints `skipped: inputs unchanged (<tree key>)` and passes. No usable base, an all-zero base,
+  a plan row without inputs, or `MUT_GATE=0` RUN (fail open to running). `--gate-check` lets the workflow skip the tool installs of a leg that will
+  skip. Inputs are column 4 of the plan, NOT `suite-inputs.tsv`: its rows for these suites are `.` (unmeasured = the whole repo), which gates nothing,
+  and grade-findings / evidence-cache-ci have no row. Editing the runner, the helper or the plan reruns everything.
+- Non-vacuity of the gate (selftest): always-skip and never-skip mutants of the runner are each caught (changed input still skipped / unchanged
+  leg still ran), also for `--gate-check`; unknown / all-zero base and `MUT_GATE=0` run.
+
+## Plan (measured in a Linux container, `--cpus 2`, procps + strace + shellcheck 0.9 + PyYAML + jq added to ps-linux-git:local)
+| leg | suites | mutants | measured s |
+|---|---|---|---|
+| small | gate-cache-wiring, grade-findings-sh, grade-findings-py | 26+12+12 | 32 (all three; grade-findings-py 7) |
+| evidence-cache-ci | evidence-cache-ci | 27 | NOT measured: its default mode fails in the container (`--attest` finds no results line for the run's command tree; a container artefact, not seen on macOS), so its control is red there. First measurement is the first CI run |
+| selftest-pool 0/2, 1/2 | selftest-pool | 13 + 12 | 69, 89 |
+| gate-run-cached 0/3..2/3 | gate-run-cached | 41 each | measured at n=4: 58, 94, 49, 59 (sum 260); n=3 expected ~87 each |
+| lint-parallel 0/5..4/5 | lint-parallel | 53 | per-mutant timings (sum 448 s): slices 81, 44, 91, 74, 158 |
+12 legs. Slowest: `lint-parallel 4/5`, because the mutant `watchdog-never-signals` alone takes 150 s (a fixed wait inside the suite); no ordinal split gets below that.
+Debt: cap that wait in the suite (an owner's change to an existing test) and re-split lint-parallel to 3 legs.
+
+## CI minutes
+Worst case (the evidence core or the runner changes, all legs run): ~12 legs x (30 s setup + 30-160 s) ~ 25 runner-minutes. A typical push that touches
+no suite input: every leg still starts a runner (checkout + gate-check, ~15 s) = ~3 runner-minutes; a push that touches one suite's input runs only that suite's legs.
+A job-level planner emitting a filtered matrix would bring the idle cost to ~0: follow-up.
+
+## host-live-smoke: debt
+OUT of the job. 46 mutants, each a full run of the suite: legs of 6 mutants took > 20 min. The `MUTANT_SHARD` hook stays in the suite. A fail-fast variant
+(`HLS_FAILFAST`) was tried and NOT kept: not proven to keep every mutant RED. Needs a faster mutant harness (stop at the first FAIL inside a mutant run) before it fits 2 minutes.
+
+## Other measured facts
+- Without procps the selftest-pool control exits 2 ("ps cannot report a process state"); without PyYAML the evidence-cache-ci attest cases fail: the job installs PyYAML and strace.
+- A full unsharded lint-parallel run on the container once reported one leaked process after `cache-context-not-checked-on-read`; the 7-leg runs showed none. Watch the first CI runs.

@@ -53,6 +53,7 @@ prod-new/modules/mobile-swift/scripts/tests/mobile-swift-selftest.sh	.	tool:tar
 prod-new/modules/mobile-flutter/scripts/tests/mobile-flutter-selftest.sh	.	tool:tar
 prod-new/modules/web-vue/scripts/tests/web-vue-selftest.sh	.
 scripts/tests/assemble-multi-unit-selftest.sh	.
+scripts/tests/ci-mutation-shard-selftest.sh	.
 scripts/tests/undefined-helper-check-selftest.sh	.	tool:ln
 scripts/tests/assemble-parity-selftest.sh	.
 scripts/tests/changeset-check-selftest.sh	.

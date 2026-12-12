@@ -15,7 +15,9 @@ if [[ "${1:-}" == --mutants ]]; then
   trap 'exit 130' INT; trap 'exit 143' TERM
   mdir="$tmp/mut"; mkdir -p "$mdir/benchmarks" "$mdir/scripts/tests"; cp -R "$here/benchmarks/eval" "$mdir/benchmarks/eval"
   guard_before="$(git -C "$here" status --porcelain --ignored -- scripts benchmarks 2>/dev/null | sort | shasum)"
+  . "$here/scripts/mutant-shard.sh" # MUTANT_SHARD=i/n runs a slice of the mutants below
   mut() { # name, sed-expr
+    mutant_shard_take "$1" || return 0
     cp "$smoke" "$tmp/m.sh"; sed -i.bak -E "$2" "$tmp/m.sh"; rm -f "$tmp/m.sh.bak"
     if cmp -s "$smoke" "$tmp/m.sh"; then echo "FAIL mutant $1: sed changed nothing"; bad=$((bad+1)); return; fi
     cp "$tmp/m.sh" "$mdir/scripts/.hls-mutant.sh"
@@ -54,6 +56,7 @@ if [[ "${1:-}" == --mutants ]]; then
   mut smoke-flag    's/"" --smoke-dispatch "\$home\/tools.txt"//'
   mut token-flag    's/grep -Fq "\$nonce" "\$ans" && has_token=yes/grep -Fq "AGENT" "$ans" \&\& has_token=yes/'
   mutad() { # name, host, sed-expr: a mutant of the REAL adapter, kept beside the real ones (they source ../lib)
+    mutant_shard_take "$1" || return 0
     local m="$mdir/benchmarks/eval/hosts/.hls-mut-$2.sh"
     cp "$here/benchmarks/eval/hosts/$2.sh" "$m"; sed -i.bak -E "$3" "$m"; rm -f "$m.bak"
     if cmp -s "$here/benchmarks/eval/hosts/$2.sh" "$m"; then echo "FAIL mutant $1: sed changed nothing"; bad=$((bad+1)); rm -f "$m"; return; fi
@@ -75,7 +78,7 @@ if [[ "${1:-}" == --mutants ]]; then
   mut match-codex-unnamed 's/elif col: print\("unknown"\)/elif col: print("yes")/'
   mutad events-uncond-claude claude 's/if \[\[ -n "\$smoke_rec" && -f "\$cap" \]\]; then/if [[ -f "$cap" ]]; then/'
   mutad events-uncond-codex  codex  's/\[\[ -n "\$smoke_rec" && -f "\$raw" \]\] && cat/[[ -f "$raw" ]] \&\& cat/'
-  mutself() { local m="$mdir/scripts/tests/.hls-mut-selftest.sh"; cp "$self" "$m"; sed -i.bak -E "$2" "$m"; rm -f "$m.bak"
+  mutself() { mutant_shard_take "$1" || return 0; local m="$mdir/scripts/tests/.hls-mut-selftest.sh"; cp "$self" "$m"; sed -i.bak -E "$2" "$m"; rm -f "$m.bak"
     if cmp -s "$self" "$m"; then echo "FAIL mutant $1: sed changed nothing"; bad=$((bad+1)); rm -f "$m"; return; fi
     if HLS_HERE="$here" bash "$m" >/dev/null 2>&1; then echo "FAIL mutant $1 survived (GREEN)"; bad=$((bad+1)); else echo "ok   mutant $1 RED"; n=$((n+1)); fi; rm -f "$m"; }
   mutself mutants-in-repo 's/^  mdir="\$tmp\/mut"; mkdir -p "\$mdir\/benchmarks" "\$mdir\/scripts\/tests"; cp -R "\$here\/benchmarks\/eval" "\$mdir\/benchmarks\/eval"/  mdir="$here"/'

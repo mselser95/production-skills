@@ -511,9 +511,11 @@ mutate_line() { # file marker-or-sub:text replacement: replace the first line ca
 run_mutations() {
   local line id file mark repl cases d out rc red=0 bad=0 envname
   mkdir -p "$T/mut"
+  . "$(dirname "${BASH_SOURCE[0]}")/../mutant-shard.sh"
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     id=${line%%@@*}; line=${line#*@@}; file=${line%%@@*}; line=${line#*@@}; mark=${line%%@@*}; line=${line#*@@}; repl=${line%%@@*}; cases=${line#*@@}
+    mutant_shard_take "$id" || continue # MUTANT_SHARD=i/n (scripts/mutant-shard.sh)
     [ -z "${POOL_MUT_ONLY:-}" ] || case " $POOL_MUT_ONLY " in *" $id "*) ;; *) continue ;; esac # POOL_MUT_ONLY="id id": just those mutants
     d="$T/mut/$id"; mkdir -p "$d"
     if [ "$file" = er ]; then cp "$ER_SUBJECT" "$d/subject.sh"; envname=POOL_ER_SUBJECT; else cp "$RO_SUBJECT" "$d/subject.sh"; envname=POOL_RO_SUBJECT; fi

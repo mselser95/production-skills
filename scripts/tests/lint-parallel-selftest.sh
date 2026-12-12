@@ -945,14 +945,17 @@ mutant_parses() { # does the mutant RUN through on a clean fixture without a she
   ! grep -Eq 'syntax error|unexpected (token|EOF)' "$C/err"
 }
 run_mutations() {
-  local line id spec cases d out red=0 green=0 base kind list surv=0 lk
+  local mt0 line id spec cases d out red=0 green=0 base kind list surv=0 lk
   mkdir -p "$T/mut" "$T/nt"
+  . "$(dirname "${BASH_SOURCE[0]}")/../mutant-shard.sh"
   for kind in subject self; do
     if [ "$kind" = subject ]; then list=$MUTATIONS; else list=$SMUTATIONS; fi
     while IFS= read -r line; do
       [ -n "$line" ] || continue
       id=${line%%@@*}; line=${line#*@@}; spec=${line%%@@*}; cases=${line#*@@}
+      mutant_shard_take "$id" || continue # MUTANT_SHARD=i/n (scripts/mutant-shard.sh)
       if [ -n "${LINT_MUT_ONLY:-}" ]; then case " $LINT_MUT_ONLY " in *" $id "*) ;; *) continue ;; esac; fi
+      mt0=$SECONDS
       d="$T/mut/$id"; mkdir -p "$d"
       if [ "$kind" = subject ]; then
         cp "$subject" "$d/lint-parallel.sh"; mutate_into "$d/lint-parallel.sh" "$spec"
@@ -965,7 +968,7 @@ run_mutations() {
         out=$(TMPDIR="$T/nt" LINT_PARALLEL_SUBJECT="$subject" LINT_SELFTEST_ONLY="$cases" LINT_SELFTEST_SHARDS=$(case $id in shard-*) echo 2 ;; *) echo 1 ;; esac) "$BASH_BIN" "$d/self.sh" 2>&1); base=$?
       fi
       lk=$(leak_check); if [ -n "$lk" ]; then surv=$((surv + 1)); printf 'SURVIVORS after %s:%s\n' "$id" "$lk"; reap_all; fi
-      if [ "$base" -eq 1 ]; then printf 'RED   %-38s %s\n' "$id" "$(printf '%s\n' "$out" | grep '^FAIL' | head -1 | cut -c1-110)"; red=$((red + 1))
+      if [ "$base" -eq 1 ]; then printf 'RED   %-38s %s (%ss)\n' "$id" "$(printf '%s\n' "$out" | grep '^FAIL' | head -1 | cut -c1-110)" "$((SECONDS - mt0))"; red=$((red + 1))
       else printf 'GREEN %-38s the guarding case(s) [%s] still pass: that part is unguarded\n' "$id" "$cases"; green=$((green + 1)); fi
     done <<MUTEOF
 $list

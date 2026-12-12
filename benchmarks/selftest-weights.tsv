@@ -63,6 +63,7 @@ scripts/tests/assembled-unit-sqlserver-verify-selftest.sh	126
 scripts/tests/card-coverage-selftest.sh	19
 scripts/tests/card-lint-selftest.sh	4
 scripts/tests/changeset-check-selftest.sh	5
+scripts/tests/ci-mutation-shard-selftest.sh	12
 scripts/tests/counts-selftest.sh	1
 scripts/tests/doc-templates-selftest.sh	4
 scripts/tests/ds-gallery-selftest.sh	62

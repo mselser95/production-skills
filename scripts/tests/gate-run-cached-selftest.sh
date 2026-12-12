@@ -1414,9 +1414,11 @@ mutate_line() { # file marker replacement -> rewrites file
 run_mutations() {
   local line id spec cases pair mid repl d out red=0 green=0 unver=0 base c nskipped
   mkdir -p "$T/mut"
+  . "$(dirname "${BASH_SOURCE[0]}")/../mutant-shard.sh"
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     id=${line%%@@*}; line=${line#*@@}; spec=${line%%@@*}; cases=${line#*@@}
+    mutant_shard_take "$id" || continue # MUTANT_SHARD=i/n: this shard's mutants only (scripts/mutant-shard.sh)
     # GATE_MUT_ONLY="id id ..." runs just those mutants (the full table takes minutes)
     [ -z "${GATE_MUT_ONLY:-}" ] || case " $GATE_MUT_ONLY " in *" $id "*) ;; *) continue ;; esac
     d="$T/mut/$id"; mkdir -p "$d"; cp "$subject" "$d/gate-run-cached.sh"

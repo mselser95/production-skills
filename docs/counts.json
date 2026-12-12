@@ -1,7 +1,7 @@
 {
   "agents": 5,
   "chaos_steps": 9,
-  "ci_jobs": 9,
+  "ci_jobs": 10,
   "demos": 35,
   "formats": 6,
   "gates": 34,
@@ -16,7 +16,7 @@
   "modules.service": 12,
   "probes": 19,
   "review_areas": 10,
-  "selftests": 156,
+  "selftests": 157,
   "skill_optimizer_dirs": 9,
   "skill_weight_waivers": 4,
   "skills": 11,
