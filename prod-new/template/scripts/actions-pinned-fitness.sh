@@ -54,7 +54,7 @@ out=$(awk '
     if (!ok) { printf "UNPINNED %s:%d  uses: %s\n", FILENAME, FNR, v; bad++ }
   }
   END { printf "COUNT %d %d\n", n + 0, bad + 0 }
-' "${files[@]}")
+' ${files[@]+"${files[@]}"})
 
 count_line=$(printf '%s\n' "$out" | grep '^COUNT ' || true)
 uses=$(printf '%s' "$count_line" | cut -d' ' -f2)
