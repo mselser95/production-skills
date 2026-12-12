@@ -66,15 +66,11 @@ TEXT_ONLY=(
 # only SHRINK: an entry whose file no longer refuses is a FAIL (remove it), and so is an entry past its expiry. One entry per
 # line, "path | reason | expiry YYYY-MM-DD", so a port deletes exactly one line. A script that only READS BASH_VERSINFO is fine.
 BASH4_REFUSAL_DEBT=(
-  "_shared/probes/verify-standard.sh | refuses on bash < 4 | 2027-03-31"
-  "prod-new/template/scripts/verify-standard.sh | refuses on bash < 4 | 2027-03-31"
 )
-DEBT=("${BASH4_REFUSAL_DEBT[@]}")
+DEBT=(${BASH4_REFUSAL_DEBT[@]+"${BASH4_REFUSAL_DEBT[@]}"})
 # EMPTYARR debt: files this repo's agents may not edit (owner-gated prod-new/template/**) that still hold an unguarded empty-able
 # expansion. One entry per file, "path | reason | expiry YYYY-MM-DD"; shrink-only: an entry whose file has no hit any more is a FAIL.
 EMPTYARR_DEBT=(
-  "_shared/probes/verify-standard.sh | owner-gated mirror pair (install.sh refuses drift): guard both together | 2027-03-31"
-  "prod-new/template/scripts/verify-standard.sh | owner-gated mirror pair (install.sh refuses drift): guard both together | 2027-03-31"
 )
 EMPTYARR_RULE="${EMPTYARR_RULE:-on}"   # `off` exists for the mutation check below: the RED fixture must stop being RED
 # one awk over every file: prints "rel<TAB>line<TAB>NAME" for each unguarded "${NAME[@]}" of a NAME assigned NAME=() in a `set -u` file
@@ -246,7 +242,7 @@ DEBT=()
 expect reads-only       clean "$SH
 echo \"bash \${BASH_VERSINFO[0]}\"
 if (( BASH_VERSINFO[0] < 4 )); then echo 'old bash, using the slow path'; fi"
-DEBT=("${BASH4_REFUSAL_DEBT[@]}")
+DEBT=(${BASH4_REFUSAL_DEBT[@]+"${BASH4_REFUSAL_DEBT[@]}"})
 expect comment-only   clean   "$SH
 # declare -A and mapfile are bash 4: not used here
 echo ok"
