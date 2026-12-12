@@ -60,3 +60,35 @@ replaced the card's own figure (2x service time, 2x mean, 1%), so the card's gui
 Not proven: Dynamo's 15% is a node-load measure, used here for a partition-load trigger (the card now says "node's request
 load"); WeChat's 20 ms is a production setting, not a derived optimum. Section names for Tail at Scale are the article's
 unnumbered headings.
+
+## Vendor documentation as a source kind (p45)
+
+The "Source library" gap above is closed: `doc:<id>` is a third cite kind (SCHEMA.md "Vendor documentation"). A row of
+`index.tsv` carries id, title, vendor, version, https URL, date accessed, the exact section, `authoritative_for` (card ids)
+and the figure. `card-lint` checks the row's shape and the wiring: every cite resolves to a row, the row's cards cite it, and
+no card outside the row cites it. Coverage rule, decided: a doc is covered by ONE live card named authoritative (books and
+papers keep the 2-card rule, since their value is breadth; a doc is read for one number); never THIN; a superseded card does
+not count; a Reversal-trigger cite counts for a doc (it does not for books and papers).
+
+Counts of the top-25 reversal triggers carrying a `[cite:]`: before 5 of 25 (all papers), after 9 of 25 (5 papers, 5 docs; the
+durability card takes 2 docs). The `[own:]`-only triggers fall from 20 to 16. The 16 left stay `[own:]` with their calibration
+notes because no official page states their figure: I read the PostgreSQL, S3, DynamoDB, Redis, Aurora and Stripe
+pages and found no vendor number for CDC slot lag (1 GB), analytics cut-off (1 TB / 10 M rows), lock-wait p99 (100 ms), index
+drop share (1%), isolation abort share (5%), saga share (20%), substrate (10 services), batch interval, log-vs-queue, cache
+admission filter, cache-consistency token (200 ms), cross-region mix, failover sync share, derived-data drift.
+Newly sourced: idempotency-and-retries (24 h), hot-key-and-skew-mitigation (1,000 write units per partition; the 70% stays own),
+durability-and-recovery (1 s; 3 x wal_writer_delay), leader-follower-read-consistency (100 ms; "usually much less than 100 ms" is a
+typical value, not a limit, so it supports the return-to-replicas figure only loosely).
+
+| card | cite | number | URL, section (page read 2026-12-12) |
+|------|------|--------|-----------------------------------|
+| idempotency-and-retries | doc:stripe-api-idempotent-requests | API v1 keys removed after at least 24 hours | https://docs.stripe.com/api/idempotent_requests, "Idempotent requests" |
+| durability-and-recovery | doc:redis-persistence-appendfsync | appendfsync everysec: you may lose 1 second of data | https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/, "Append-only file" > "How durable is the append only file?" |
+| durability-and-recovery | doc:postgres-async-commit | risk window is at most three times wal_writer_delay | https://www.postgresql.org/docs/current/wal-async-commit.html, "Asynchronous Commit" |
+| hot-key-and-skew-mitigation | doc:dynamodb-partition-throughput | every partition: max 3,000 read units and 1,000 write units per second | https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-partition-key-design.html, page intro (adaptive capacity note) |
+| leader-follower-read-consistency | doc:aurora-replication-replica-lag | replica lag usually much less than 100 milliseconds | https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/Aurora.Replication.html, "Aurora Replicas" |
+
+Not proven: the pages were fetched once with curl and the sentences located in the extracted text; vendors edit docs, so the
+`accessed` date is the only version pin (Redis and PostgreSQL use `latest`/`current` URLs). The Stripe 24 h is a retention age
+the vendor applies, used as a retry-horizon default; the DynamoDB figure is a per-partition design capacity for that product, and
+the card's generic "partition capacity" now cites it as the example. Check the section and number again before a card leans on them.
