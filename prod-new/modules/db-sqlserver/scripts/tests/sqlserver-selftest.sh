@@ -604,17 +604,23 @@ if SEL: sel = [e for e in sel if re.search(SEL, e[0])]
 if SEL and not sel: print("sqlserver-selftest: SELFTEST_ONLY=%r matched no case" % SEL); sys.exit(1)
 ctrl = os.path.join(T, "pristine"); shutil.copytree(MOD, ctrl, symlinks=True)
 lines, meta = [], []
-def prep(i, mut, name, rule, d):
-    shutil.copytree(ctrl, d, symlinks=True); before = digest(d)
+# Every copy + mutation + digest check is independent (own directory, own mutator): they run in a bounded thread pool (file I/O releases the GIL) and are
+# consumed IN REGISTRY ORDER, so `lines`, `meta` and the first "mutation did not change the tree" failure are exactly what the serial loop produced.
+from concurrent.futures import ThreadPoolExecutor
+def prep_one(job):
+    i, (label, kind, name, rule, mut, frag), pre = job
+    d = os.path.join(T, "%s%03d" % (pre, i)); shutil.copytree(ctrl, d, symlinks=True); before = digest(d)
     if mut:
         mut(d)
-        if digest(d) == before: print("FAIL [%s] %s: mutation did not change the tree" % (rule, name)); sys.exit(1)
-for i, (label, kind, name, rule, mut, frag) in enumerate(e for e in sel if e[1] not in ("meta", "assembled", "pol")):
-    d = os.path.join(T, "c%03d" % i); prep(i, mut, name, rule, d)
-    lines.append("%s\t%d\t" % (d, 1 if MF else 0)); meta.append((kind, name, rule, frag, d))
-for i, (label, kind, name, rule, mut, frag) in enumerate(e for e in sel if e[1] == "assembled"):
-    d = os.path.join(T, "a%03d" % i); prep(i, mut, name, rule, d)
-    lines.append("%s\t0\t" % d); meta.append(("green", name, rule, frag, d))
+        if digest(d) == before: return "FAIL [%s] %s: mutation did not change the tree" % (rule, name)
+    return None
+jobs = [(i, e, "c") for i, e in enumerate(e for e in sel if e[1] not in ("meta", "assembled", "pol"))] + [(i, e, "a") for i, e in enumerate(e for e in sel if e[1] == "assembled")]
+with ThreadPoolExecutor(max_workers=8) as pool: prep_res = list(pool.map(prep_one, jobs))
+for (i, (label, kind, name, rule, mut, frag), pre), err in zip(jobs, prep_res):
+    if err: print(err); sys.exit(1)
+    d = os.path.join(T, "%s%03d" % (pre, i))
+    if pre == "c": lines.append("%s\t%d\t" % (d, 1 if MF else 0)); meta.append((kind, name, rule, frag, d))
+    else: lines.append("%s\t0\t" % d); meta.append(("green", name, rule, frag, d))
 # The batch is split into NB chunks checked by NB concurrent processes: one process held every copy and, on a loaded hosted
 # runner, passed its 120 s hang guard (seen twice on master). Results are keyed by copy directory ("### <dir> <rc>"), so the
 # split cannot change a verdict; every chunk keeps the 120 s guard, and a copy that no chunk reports still fails below.
@@ -625,10 +631,18 @@ for k, ch in enumerate(chunks):
     if not ch: continue
     bf = os.path.join(T, "batch%d.txt" % k); open(bf, "w").write("\n".join(ch) + "\n")
     procs.append(subprocess.Popen(["bash", CHECK, "--batch", bf], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
+# the policy / runner cases are independent of the batch (their own temp dirs): they run in the pool WHILE the check processes work; their verdicts are
+# printed afterwards in registry order, as before
+pol_sel = [e for e in sel if e[1] == "pol"]
+def pol_one(e):
+    a_ = e[4](False); b_ = e[4](True)
+    return a_, b_
+polpool = ThreadPoolExecutor(max_workers=4); pol_futs = [polpool.submit(pol_one, e) for e in pol_sel]
 outs = []
 for pr in procs:
     o, _e = pr.communicate(timeout=120)
     outs.append(o)
+pol_res = [f.result() for f in pol_futs]; polpool.shutdown()
 res, cur = {}, None
 for ln in "\n".join(outs).split("\n"):
     if ln.startswith("### "): p = ln.split(); cur = p[1]; res[cur] = [int(p[2]), []]
@@ -644,10 +658,10 @@ for kind, name, rule, frag, d in meta:
         if rc == 1 and want in text and (frag in text if frag else True): ok += 1
         else: print("FAIL [%s] %s: rc=%s, wanted %r containing %r; got %s" % (rule, name, rc, want, frag, text.strip()[:300])); bad += 1
 npol = 0
-for label, kind, name, rule, prun, frag in (e for e in sel if e[1] == "pol"):
+for (label, kind, name, rule, prun, frag), (pa_, pb_) in zip(pol_sel, pol_res):
     npol += 1
-    if prun(False) and not prun(True): ok += 1
-    else: print("FAIL [POLICY] %s: right behaviour %s, mutant still right %s" % (name, prun(False), prun(True))); bad += 1
+    if pa_ and not pb_: ok += 1
+    else: print("FAIL [POLICY] %s: right behaviour %s, mutant still right %s" % (name, pa_, pb_)); bad += 1
 # the count hook is this run: a nested COUNT_ONLY run (it executes no case) must report as many cases as the registry holds, and every selected case must have
 # reported exactly once (a case that reaches the batch without the registry, or is registered and never reported, turns this red)
 if any(e[1] == "meta" for e in sel):

@@ -773,7 +773,10 @@ exit 0
         other_ = [f for f in r_["fail"] if f.startswith("monorepo-ci-matrix.LIVE_LANE_LANGUAGES") and f not in hit_]
         (ok if len(hit_) == 1 and not other_ else fail)("probe guard: off CI with a real `docker` reachable the live-lane check FAILS once with the reason and runs no lane (%s)" % (r_["fail"][:2],))
         r2_ = run(ov_, None, True, fake + os.pathsep + base_path, None, True)   # on CI: the lanes RUN and the live-lane rule is judged as usual
-        (ok if not [f for f in r2_["fail"] if f.startswith("monorepo-ci-matrix.LIVE_LANE_LANGUAGES")] and not r2_["fail"] else fail)("probe guard: on CI with a real `docker` reachable the lanes run and the live-lane rule holds (%s)" % (r2_["fail"][:2],))
+        if lane_blocked() and not ON_CI:   # this host cannot run a real lane (BSD tools, make 3.81): not judged here, CI judges it
+            print("skip on-CI lane run: a real container program is installed here and CI is not set; the forced-CI lane run was not exercised")
+        else:
+          (ok if not [f for f in r2_["fail"] if f.startswith("monorepo-ci-matrix.LIVE_LANE_LANGUAGES")] and not r2_["fail"] else fail)("probe guard: on CI with a real `docker` reachable the lanes run and the live-lane rule holds (%s)" % (r2_["fail"][:2],))
         # the text check: a container program only by its bare name
         for txt_, want_ in (("docker run x", 0), ("/usr/bin/docker run x", 1), ("/usr/local/bin/docker ps", 1), ("/opt/homebrew/bin/docker ps", 1), ("/snap/bin/docker ps", 1), ("/usr/bin/podman ps", 1),
                             ("/usr/bin/nerdctl ps", 1), ("command -p docker ps", 1), ("command -pv docker", 1), ("command -v docker", 0), ("-v /var/run/docker.sock:/x", 0), ("echo docker/podman", 0)):
@@ -1323,7 +1326,14 @@ stray_r = run(ov, None, False)
 phase("mutations computed here")
 res = real_f.result()
 phase("real tree run end")
+# NOT RUN HERE: off CI, with a real container program on this host and no REGPARITY_ALLOW_REAL_DOCKER=1, the lane probe refuses to run (see lane_blocked); a mutation that needs the probe is skipped and named, like the
+# scratch and orphan cases above. Where CI=true / GITHUB_ACTIONS=true is set, or the override is, LANE_SKIP is None and nothing is skipped.
+LANE_REFUSAL = "monorepo-ci-matrix.LIVE_LANE_LANGUAGES: a real container program is installed at"
+LANE_SKIP = any(m.startswith(LANE_REFUSAL) for m in res["fail"])   # the real-tree run refused: this host, not the tree
+if LANE_SKIP:
+    res["fail"] = [m for m in res["fail"] if not m.startswith(LANE_REFUSAL)]
 okn, badn = len(res["ok"]), len(res["fail"])
+lane_skipped = 0
 for n in sorted(set(res["note"])):
     print("note " + n)
 for m in res["ok"]:
@@ -1336,6 +1346,10 @@ for case, label, entry, r, *_ in jobs:
         print(r)
         continue
     r = r.result() if hasattr(r, "result") else r
+    if LANE_SKIP and label == LIVE_LABEL and any(f.startswith(LANE_REFUSAL) for f in r["fail"]):
+        lane_skipped += 1
+        print("skip %s -- not run here: the lane probe refuses where a real container program is installed (CI=true or REGPARITY_ALLOW_REAL_DOCKER=1 runs it)" % case)
+        continue
     hit = [f for f in r["fail"] if f.startswith(label + ":") and entry in f]
     if hit:
         okn += 1
@@ -1356,6 +1370,8 @@ for ln in open(LEAK).read().splitlines():   # the scratch-leak cases the shell r
     elif not ln.startswith("skip "):   # a skip is named, and counts as neither ok nor failed
         badn += 1
     print(ln)
+if lane_skipped:
+    print("skip summary: %d live-lane mutation(s) not run here (a real container program is installed; the lane probe refuses off CI)" % lane_skipped)
 print("%d ok, %d failed" % (okn, badn))
 sys.exit(1 if badn else 0)
 PY
