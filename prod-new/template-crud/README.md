@@ -1,7 +1,9 @@
 # template-crud: the non-event-sourced example domain (slice 1 of 3)
 
-Status: PARTIAL, not yet selectable. `SKILL.md` still says a CRUD scaffold cannot be produced; that
-line changes only when slices 2 and 3 land (see `notes/cycles/2026-12-11-prod-new-crud-stop.md`).
+Status: selectable. `prod-new/SKILL.md` (Phase 2, step 1 and "Stop only for an unsupported language
+or store") and `prod-new/references/mechanism-derivation.md` ("Selecting the example") send a role-`none`
+verdict here via `scripts/select-example.sh crud <dest>`. The sections below are the slice log; the
+owed items they list are what a CRUD scaffold carries into its spec as open.
 
 An OVERLAY on `../template/`: same module path slots, same zones. Selecting the CRUD verdict means
 removing the event-sourced example's set and copying this tree over the result.
