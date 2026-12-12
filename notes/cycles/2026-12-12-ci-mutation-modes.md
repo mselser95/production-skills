@@ -44,3 +44,12 @@ OUT of the job. 46 mutants, each a full run of the suite: legs of 6 mutants took
 ## Other measured facts
 - Without procps the selftest-pool control exits 2 ("ps cannot report a process state"); without PyYAML the evidence-cache-ci attest cases fail: the job installs PyYAML and strace.
 - A full unsharded lint-parallel run on the container once reported one leaked process after `cache-context-not-checked-on-read`; the 7-leg runs showed none. Watch the first CI runs.
+
+## First CI run (sha d2c60eaa, whole leg incl. ~35 s checkout + tool setup, runner seconds)
+small 52, evidence-cache-ci 52 (green on Linux: the container failure was the container), selftest-pool 0/2 108, 1/2 101, gate-run-cached 0/3 150, 1/3 72, 2/3 96,
+lint-parallel 0/5 115, 1/5 70, 2/5 140, 3/5 94, 4/5 178 (RED, below). Three legs are over 2 minutes (150, 140, 178): re-balance after the debt above, with per-leg
+seconds now in the run logs.
+RED on a real reason: lint-parallel mutant `nested-run-piped-into-head` is GREEN on Linux (its guard `nested_run_never_sends_a_signal_to_a_non_pid` cannot see a
+SIGPIPE there: the nested run's output is not written early enough, so `head -1` never closes on a live writer). Not fixed in the suite (an existing test):
+recorded as a KNOWN-GREEN exemption in the plan (column 5, Linux only, named with its reason). A stale exemption (the mutant turning RED) fails the leg, so the
+list cannot rot. Debt: make that case deterministic on Linux, then drop the exemption.

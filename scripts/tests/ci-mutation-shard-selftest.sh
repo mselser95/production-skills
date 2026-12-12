@@ -115,4 +115,17 @@ check "gate-check: inputs unchanged -> run=no" "run=no" "$(gc MUT_BASE="$(gg rev
 check "gate-check: an input changed -> run=yes" "run=yes" "$(gc MUT_BASE="$c2")"
 check "gate-check: no usable base -> run=yes (fails open)" "run=yes" "$(gc MUT_BASE=deadbeefdeadbeef)"
 o=$(env MUTATION_PLAN="$tmp/gplan.tsv" MUT_BASE="$c2" bash "$gr/scripts/always-skip.sh" --gate-check good 2>&1); check "gate-check MUTANT always-skip is caught (says run=no for a changed input)" "run=no" "$o"
+# ---- known-GREEN (plan column 5): tolerated only on Linux, only for the named mutant, and a stale exemption is RED
+cat > "$tmp/fake/green1.sh" <<EOS
+#!/usr/bin/env bash
+. "$here/scripts/mutant-shard.sh"
+for id in m1 m2 m3 m4 m5 m6; do mutant_shard_take "\$id" || continue; if [ "\$id" = m1 ]; then printf 'GREEN %-10s still passes\n' "\$id"; else printf 'RED   %-10s case failed\n' "\$id"; fi; done
+EOS
+printf 'green1\tA\tbash %s/fake/green1.sh\nred1\tA\tbash %s/fake/good.sh\n' "$tmp" "$tmp" >> "$tmp/table.tsv"
+printf 'green1\t6\t2\t\tm1:fake-reason\nred1\t6\t2\t\tm1:fake-reason\ngreen1x\t6\t2\n' > "$tmp/kplan.tsv"
+kleg() { local s=$1 i=$2; shift 2; env MUTATION_PLAN="$tmp/kplan.tsv" MUTATION_SUITE_TABLE="$tmp/table.tsv" "$@" bash "$here/scripts/ci-mutation-shard.sh" "$s" "$i" 2 2>&1; echo $? > "$tmp/rc"; }
+o=$(kleg green1 0 MUT_UNAME=Linux); check "known-green: the named mutant GREEN on Linux is tolerated (noted)" "0 yes" "$(cat "$tmp/rc") $(has "$o" 'is GREEN on Linux (known')"
+o=$(kleg green1 0 MUT_UNAME=Darwin); check "known-green: NOT tolerated off Linux" "1" "$(cat "$tmp/rc")"
+o=$(kleg green1 1 MUT_UNAME=Linux); check "known-green: a leg whose slice lacks the mutant is untouched (all RED, ok)" "0" "$(cat "$tmp/rc")"
+o=$(kleg red1 0 MUT_UNAME=Linux); check "known-green: a stale exemption (the mutant is RED on Linux now) is RED" "1 yes" "$(cat "$tmp/rc") $(has "$o" 'is-RED-now')"
 echo "$ok ok, $bad failed"; [ "$bad" -eq 0 ]
