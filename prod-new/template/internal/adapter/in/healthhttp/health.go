@@ -219,7 +219,17 @@ func (s *Server) ServeListener(ctx context.Context, lis net.Listener) error {
 	// dribbling header bytes. On the readiness surface specifically, enough of
 	// those make the service look DOWN to its orchestrator while it is
 	// perfectly healthy, which turns a cheap attack into a restart loop.
-	srv := &http.Server{Handler: s.mux(), ReadHeaderTimeout: 10 * time.Second}
+	// ReadTimeout/WriteTimeout bound the rest of the exchange (these routes
+	// carry no body and answer in milliseconds); IdleTimeout reaps keep-alives;
+	// MaxHeaderBytes caps header memory per connection.
+	srv := &http.Server{
+		Handler:           s.mux(),
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 16,
+	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.Serve(lis) }()
 
