@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# provenance: candidate; ttl: 2027-06-01; pinning: true
+# secret-rules-selftest.sh -- the custom gitleaks rules (.gitleaks.toml, vended byte-identical to the
+# template) must flag a credential in a URL query string and a 64-hex private key assigned to a key-like
+# name, and must NOT flag sha256 digests, git object ids, pinned action SHAs or a public key.
+# EVERY secret-shaped value is generated here at run time from /dev/urandom: no such literal is committed,
+# so the repo's own scan stays clean. Each rule is also mutated in-test (rule removed -> its shape goes
+# undetected; name guard removed -> the digest case is flagged), which is what proves the cases are live.
+# gitleaks absent: SKIP locally (the selftest shards do not install it); REQUIRE_GITLEAKS=1 turns that
+# into a FAIL, and the `fast` job of pr.yaml, which has the pinned binary, sets it.
+set -uo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$here/../.."
+CFG="${SECRET_RULES_CONFIG:-$ROOT/.gitleaks.toml}"
+TPL="$ROOT/prod-new/template/.gitleaks.toml"
+GL="${GITLEAKS:-$(command -v gitleaks || true)}"
+[[ -z "$GL" && -x "$(go env GOPATH 2>/dev/null)/bin/gitleaks" ]] && GL="$(go env GOPATH)/bin/gitleaks"
+if [[ -z "$GL" ]]; then
+  if [[ "${REQUIRE_GITLEAKS:-}" == 1 ]]; then echo "FAIL: gitleaks not found and REQUIRE_GITLEAKS=1" >&2; exit 1; fi
+  echo "SKIP: gitleaks not installed (REQUIRE_GITLEAKS=1 makes this a failure)"; exit 0
+fi
+T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+n=0; fail=0
+rc_is() { [[ "$(cat "$T/rc")" == "$1" ]]; }
+ids_has() { [[ " $ids" == *" $1 "* ]]; }
+check() { n=$((n+1)); if [[ "$2" != 0 ]]; then echo "FAIL: $1" >&2; fail=$((fail+1)); fi; }
+
+hex()  { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }                      # 2N hex chars
+b64()  { od -An -N30 -tx1 /dev/urandom | tr -d ' \n' | xxd -r -p | base64 | tr '+/' '-_' | tr -d '=\n'; }
+
+# scan CONFIG DIR -> prints the RuleIDs reported, rc 0 always
+scan() { "$GL" detect --no-git --no-banner --redact --config "$1" --source "$2" --report-format json --report-path "$T/r.json" --exit-code 1 >/dev/null 2>&1
+         echo $? > "$T/rc"; grep -o '"RuleID": *"[^"]*"' "$T/r.json" 2>/dev/null | sed 's/.*: *"//; s/"$//' | sort -u | tr '\n' ' '; }
+fixture() { local d; d="$(mktemp -d "$T/f.XXXXXX")"; printf '%s\n' "$2" > "$d/$1"; echo "$d"; }
+expect_hit() { # name file line rule [config]
+  local d ids rc; d="$(fixture "$2" "$3")"; ids="$(scan "${5:-$CFG}" "$d")"; rc="$(cat "$T/rc")"
+  [[ "$rc" == 1 && " $ids" == *" $4 "* ]]; check "$1 -> $4 (rc=1)" $?
+}
+expect_clean() { # name file line [config]
+  local d ids rc; d="$(fixture "$2" "$3")"; ids="$(scan "${4:-$CFG}" "$d")"; rc="$(cat "$T/rc")"
+  [[ "$rc" == 0 ]]; check "$1 is not flagged (rc=0, got: ${ids:-none})" $?
+}
+
+expect_no_rule() { # name file line rule
+  local d ids; d="$(fixture "$2" "$3")"; ids="$(scan "$CFG" "$d")"
+  [[ " $ids" != *" $4 "* ]]; check "$1 is not flagged by $4 (got: ${ids:-none})" $?
+}
+
+K="$(hex 32)"; V="$(b64)"; D="$(hex 32)"; G="$(hex 20)"
+# ---- detected
+expect_hit url-api_key   app.env  "API=https://rpc.example.invalid/v2/path?api_key=$V"       prod-url-query-credential
+expect_hit url-token     app.yaml "endpoint: \"https://host.example.invalid/ws?foo=1&token=$V\"" prod-url-query-credential
+expect_hit url-sig       app.env  "U=https://h.example.invalid/x?sig=$V"                     prod-url-query-credential
+expect_hit url-signature app.env  "U=https://h.example.invalid/x?a=1&signature=$V"           prod-url-query-credential
+expect_hit url-rpc-path  app.env  "RPC=https://eth-mainnet.g.alchemy.com/v2/$V"              prod-url-rpc-path-key
+expect_hit hex-signer-pk app.env  "SIGNER_PK=$K"                                             prod-hex-private-key
+expect_hit hex-bare-pk   app.env  "PK=$K"                                                    prod-hex-private-key
+expect_hit url-key       app.env  "RPC_URL=https://x.example.invalid/?key=$V"                prod-url-query-credential
+expect_hit hex-0x        app.env  "PRIVATE_KEY=0x$K"                                         prod-hex-private-key
+expect_hit hex-bare      app.env  "DEPLOYER_PRIVATE_KEY=\"$K\""                              prod-hex-private-key
+expect_hit hex-signing   cfg.yaml "signing_key: $K"                                          prod-hex-private-key
+expect_hit hex-pk-dot    cfg.json "{\"deployer.pk\": \"0x$K\"}"                              prod-hex-private-key
+expect_hit hex-go-const  k.go     "const walletKey = \"0x$K\""                               prod-hex-private-key
+# ---- NOT flagged: digests, git ids, our pinned action SHAs, public key, placeholders
+expect_clean img-digest   Dockerfile "FROM golang:1.22@sha256:$D"
+expect_clean sha256-line  lock.txt   "sha256: $D"
+expect_clean integrity    lock.json  "\"integrity\": \"$D\""
+expect_clean git-sha-40   w.yaml     "      - uses: actions/checkout@$G # v4"
+# key-NAMED digests: gitleaks' own generic-api-key may still speak; the custom rule must not
+expect_no_rule keyname-sha256 n.txt  "private_key_sha256: $D" prod-hex-private-key
+expect_no_rule keyname-digest n.txt  "signing_key_digest: $D" prod-hex-private-key
+expect_clean commit-64    n.txt      "commit: $D"
+expect_clean pubkey       app.env    "PUBLIC_KEY=0x$D"
+expect_clean bare-64hex   n.txt      "tx 0x$D mined"
+expect_clean rpc-no-key   app.env    "RPC=https://eth-mainnet.g.alchemy.com/v2/"
+expect_clean url-page     app.env    "U=https://host.example.invalid/list?page=2&limit=100"
+expect_clean url-placeholder app.env "U=https://host.example.invalid/x?token=<YOUR_TOKEN_HERE_REPLACE_ME>"
+expect_clean url-lowentropy  app.env "U=https://host.example.invalid/x?api_key=aaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+# ---- the config the template vends is the same bytes, and the template itself scans clean under it
+cmp -s "$CFG" "$TPL"; check "prod-new/template/.gitleaks.toml is byte-identical to the root config" $?
+ids="$(scan "$TPL" "$ROOT/prod-new/template")"; rc_is 0; check "template tree scans clean under its own config (got: ${ids:-none})" $?
+
+# ---- in-test mutations: a case that cannot go red is not a case
+drop_rule() { python3 -I - "$CFG" "$1" "$2" <<'PY'
+import re,sys
+s=open(sys.argv[1]).read(); rid=sys.argv[2]
+# remove the [[rules]] table whose id is rid (and its allowlist subtable)
+parts=re.split(r'(?m)^(?=\[\[rules\]\]$)',s)
+out=[p for p in parts if not re.search(r'(?m)^id = "%s"$'%re.escape(rid),p)]
+assert len(out)==len(parts)-1,"rule not found"
+open(sys.argv[2+1],'w').write("".join(out))
+PY
+}
+drop_rule prod-url-query-credential "$T/no-url.toml"; check "mutation helper drops the url rule" $?
+drop_rule prod-hex-private-key "$T/no-hex.toml";      check "mutation helper drops the hex rule" $?
+d="$(fixture app.env "RPC_URL=https://x.example.invalid/?sig=$V")"; ids="$(scan "$T/no-url.toml" "$d")"
+rc_is 0; check "MUTATION url rule removed: the URL-key fixture goes undetected" $?
+d="$(fixture app.env "SIGNER_PK=$K")"; ids="$(scan "$T/no-hex.toml" "$d")"
+rc_is 0; check "MUTATION hex rule removed: the hex-key fixture goes undetected" $?
+drop_rule prod-url-rpc-path-key "$T/no-path.toml"; check "mutation helper drops the rpc-path rule" $?
+d="$(fixture app.env "RPC=https://eth-mainnet.g.alchemy.com/v2/$V")"; ids="$(scan "$T/no-path.toml" "$d")"
+rc_is 0; check "MUTATION rpc-path rule removed: the RPC-path-key fixture goes undetected" $?
+# widen the hex rule to ANY 64 hex (drop the name requirement and the allowlist): a digest must now be flagged
+python3 -I - "$CFG" "$T/wide.toml" <<'PY'
+import re,sys
+s=open(sys.argv[1]).read()
+s=re.sub(r"(?m)^(id = \"prod-hex-private-key\"\n(?:.*\n)*?)regex = .*$", lambda m: m.group(1)+"regex = '''([0-9a-f]{40,64})'''", s, count=1)
+s=s.split("[rules.allowlist]")[0]
+s=re.sub(r'(?m)^keywords = \["priv".*\n','',s)   # the keyword prefilter is a name guard too
+open(sys.argv[2],'w').write(s)
+PY
+d="$(fixture lock.txt "tx 0x$D mined")"; ids="$(scan "$T/wide.toml" "$d")"
+rc_is 1 && ids_has prod-hex-private-key; check "MUTATION hex rule widened to any 64-hex: the digest case goes RED" $?
+d="$(fixture w.yaml "      - uses: actions/checkout@$G # v4")"; ids="$(scan "$T/wide.toml" "$d")"
+rc_is 1 && ids_has prod-hex-private-key; check "MUTATION hex rule widened to 40-64 hex: a pinned action git SHA goes RED" $?
+# the allowlist is load-bearing too: without it a key-NAMED digest is flagged
+python3 -I - "$CFG" "$T/noallow.toml" <<'PY'
+import sys
+s=open(sys.argv[1]).read().split("[rules.allowlist]")[0]
+open(sys.argv[2],'w').write(s)
+PY
+d="$(fixture n.txt "private_key_sha256: $D")"; ids="$(scan "$T/noallow.toml" "$d")"
+rc_is 1 && ids_has prod-hex-private-key; check "MUTATION digest allowlist removed: a key-named sha256 line goes RED" $?
+
+echo "secret-rules-selftest: $n checks, $fail failed"
+[[ $fail == 0 ]]
