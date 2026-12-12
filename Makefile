@@ -25,7 +25,7 @@
 
 SHELL := /usr/bin/env bash
 PROBES := _shared/probes
-.PHONY: help pin-drift hooks prepush prepush-registry check-fast verify selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke
+.PHONY: help pin-drift hooks prepush prepush-registry prepush-hygiene check-fast verify selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke
 
 help:
 	@echo "hooks       install the git hooks (core.hooksPath=.githooks): pre-commit + the pre-push guard; check-fast fails without them"
@@ -66,6 +66,10 @@ prepush:
 # Registry completeness alone (weights, suite-inputs for added suites, baseline + total, counts): the guard's cheapest check.
 prepush-registry:
 	@bash scripts/prepush-registry.sh
+
+# GREPQ-UNDER-PIPEFAIL, portably (gate-hygiene's own scan is blind on macOS): the guard runs it over the changed shell; this target over the guard itself.
+prepush-hygiene:
+	@bash scripts/prepush-hygiene.sh scripts/prepush-guard.sh
 
 # actionlint FIRST and locally -- see the ordering rule above.
 actionlint:

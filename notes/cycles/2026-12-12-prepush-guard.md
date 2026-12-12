@@ -51,3 +51,6 @@ suite is caught only through prepush-extra-inputs.tsv or when it is itself chang
 The hook runs with `GIT_DIR` exported; the guard's own selftest (which builds a fixture repo) then re-initialised and COMMITTED its fixture into the
 branch being pushed. The guard now scrubs `GIT_*` before running anything (selftest case: a suite that fails on `GIT_DIR`, pushed with `GIT_DIR`
 exported; RED when the scrub is removed), and the selftest scrubs its own environment.
+
+## Follow-up the same day: master red from the guard itself
+scripts/prepush-guard.sh:91 had `grep -E ... | grep -q .` under pipefail: CI (GNU grep) flagged GREPQ-UNDER-PIPEFAIL. The local gate-hygiene-fitness.sh is BLIND to that rule on macOS: its candidate scan uses `grep -aHnZE`, and -Z means decompress on BSD grep/ugrep, so it finds nothing (a Mac reports `0 findings` over a file it flags on Linux). Not fixed in the gate (vendored template file); the guard now also runs scripts/prepush-hygiene.sh, the same rule in portable awk (RED on the old line 91), plus gate-hygiene itself for the rules that do fire on a Mac.

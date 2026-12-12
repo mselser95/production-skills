@@ -13,6 +13,7 @@
 #              selftest-weights.tsv, suite-inputs.tsv and mutation-baseline.md, the baseline total equals its rows, counts.py --check
 #   portab     a *.sh under _shared/ or prod-*/ changed: _shared/probes/bash-portability-selftest.sh (EMPTYARR, BASH4, PARSE ...)
 #   lint       every changed *.sh / .githooks file, `-x -S warning`, the severity `make lint` uses
+#   hygiene    any shell changed: gate-hygiene-fitness.sh over the repo's script dirs, and prepush-hygiene.sh (GREPQ-UNDER-PIPEFAIL, portable)
 #   template   prod-new/template/** changed: template-digest.sh; prod-new/** changed: the assemble golden
 #              (scripts/tests/assemble-multi-unit-selftest.sh)
 #   suites     every selftest that READS a changed file: the rows of benchmarks/suite-inputs.tsv (and, for suites whose row is the
@@ -88,7 +89,7 @@ if has '(^|/)[^/]*-selftest\.sh$|^benchmarks/(selftest-weights\.tsv|suite-inputs
   job registry "bash scripts/prepush-registry.sh $(tr '\n' ' ' < "$T/added")" 
 fi
 # ---- bash portability -----------------------------------------------------------------------------------------------------------
-if grep -E '^(_shared|prod-[^/]+)/.*\.sh$' "$T/changed" | grep -q . && [[ -f _shared/probes/bash-portability-selftest.sh ]]; then
+if has '^(_shared|prod-[^/]+)/.*\.sh$' && [[ -f _shared/probes/bash-portability-selftest.sh ]]; then
   job portab 'bash _shared/probes/bash-portability-selftest.sh'
 fi
 # ---- shellcheck -----------------------------------------------------------------------------------------------------------------
@@ -105,6 +106,15 @@ if [[ -s "$T/sc.files" ]]; then
   else
     echo "prepush-guard: shellcheck is not installed -- cannot lint ${nchanged} changed file(s); brew install shellcheck" >&2; exit 2
   fi
+fi
+# ---- gate-hygiene (the check that failed CI on this very guard: GREPQ-UNDER-PIPEFAIL and its rules) --------------------------------
+# MEASURED BLIND SPOT: gate-hygiene-fitness.sh finds its candidates with `grep -Z`, which on macOS (BSD grep / ugrep: decompress) matches nothing, so
+# on a Mac it is silent for GREPQ-UNDER-PIPEFAIL; CI (GNU grep) flags it. scripts/prepush-hygiene.sh is that one rule, portably (awk), and runs here too.
+if [[ -s "$T/sc.files" && -f scripts/prepush-hygiene.sh ]]; then
+  job hygiene-grepq "bash scripts/prepush-hygiene.sh$scfiles"
+fi
+if [[ -s "$T/sc.files" && -f prod-new/template/scripts/gate-hygiene-fitness.sh ]]; then
+  job gate-hygiene 'bash prod-new/template/scripts/gate-hygiene-fitness.sh scripts _shared/probes prod-new/template/scripts prod-new/modules/*/scripts'
 fi
 # ---- template / assemble golden -------------------------------------------------------------------------------------------------
 if has '^prod-new/template/'; then job template-digest 'bash scripts/template-digest.sh'; fi

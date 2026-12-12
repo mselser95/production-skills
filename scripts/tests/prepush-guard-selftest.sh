@@ -24,9 +24,10 @@ F="$T/fx/repo"; R="$T/fx/remote.git"
 git init -q --bare "$R" && git init -q -b master "$F" || exit 2
 cd "$F" || exit 2
 git config core.hooksPath .githooks
-mkdir -p .githooks scripts/tests benchmarks _shared/probes prod-new/template notes
-cp "$root/.githooks/pre-push" .githooks/; cp "$root/scripts/prepush-guard.sh" "$root/scripts/prepush-registry.sh" "$root/scripts/hooks-installed-check.sh" scripts/
+mkdir -p prod-new/template/scripts .githooks scripts/tests benchmarks _shared/probes prod-new/template notes
+cp "$root/scripts/prepush-hygiene.sh" scripts/; cp "$root/.githooks/pre-push" .githooks/; cp "$root/scripts/prepush-guard.sh" "$root/scripts/prepush-registry.sh" "$root/scripts/hooks-installed-check.sh" scripts/
 cp "$root/.githooks/pre-push" .githooks/pre-commit   # the file must exist and be executable for the install check
+cp "$root/prod-new/template/scripts/gate-hygiene-fitness.sh" prod-new/template/scripts/
 chmod +x .githooks/* scripts/*.sh
 # stubs at the paths the guard calls
 cat > scripts/evidence-record.sh <<'X'
@@ -91,6 +92,8 @@ ch_selftest_rows() { ch_selftest_bare; printf 'scripts/tests/zz-selftest.sh\t10\
 ch_selftest_badtotal() { ch_selftest_rows; sed -i.bak 's/\*\*19\*\*/**99**/' benchmarks/mutation-baseline.md; rm -f benchmarks/mutation-baseline.md.bak; }
 ch_lint() { printf '#!/usr/bin/env bash\ncd /tmp\necho hi\n' > scripts/zz-lint.sh; }                                   # 6: shellcheck warning
 ch_lint_ok() { printf '#!/usr/bin/env bash\ncd /tmp || exit 1\necho hi\n' > scripts/zz-lint.sh; }
+ch_pipe() { printf '#!/usr/bin/env bash\nset -uo pipefail\nprintf "a\\n" | grep -q a\necho fin\n' > scripts/zz-pipe.sh; }                       # 7: GREPQ-UNDER-PIPEFAIL (the guard's own first bug)
+ch_pipe_ok() { printf '#!/usr/bin/env bash\nset -uo pipefail\nout=$(printf "a\\n" || true)\n[[ -n "$out" ]] && echo fin\n' > scripts/zz-pipe.sh; }
 ch_heavy() { printf '#!/usr/bin/env bash\necho heavier\n' > scripts/heavy-input.sh; }
 
 try clean ch_clean;                check "clean push (a notes file): allowed" 0 "$(rc clean)"
@@ -128,6 +131,10 @@ else printf '  skip  6 shellcheck cases: shellcheck is not installed\n'; fi
 
 ch_env() { printf '#!/usr/bin/env bash\n: changed\n' > scripts/envprobe.sh; }
 try env ch_env GIT_DIR="$F/.git";                    check "a suite the guard runs from a hook does not see the hook's GIT_DIR: allowed" "0 yes" "$(rc env) $(has "$T/out.env" 'push allowed')"
+
+try pipe ch_pipe;                  check "7 grep -q at the end of a pipeline under pipefail: push BLOCKED by prepush-hygiene (portable; gate-hygiene is blind on a Mac)" 1 "$(rc pipe)"
+check "7 names the rule and the gate command" "yes yes" "$(has "$T/out.pipe" 'GREPQ-UNDER-PIPEFAIL') $(has "$T/out.pipe" 'reproduce: bash scripts/prepush-hygiene.sh scripts/zz-pipe.sh')"
+try pipe_ok ch_pipe_ok;            check "7 control: the captured-variable form is allowed" 0 "$(rc pipe_ok)"
 
 try heavy ch_heavy;                check "heavy: suites over the budget are listed and the push is BLOCKED" 1 "$(rc heavy)"
 check "heavy: the message says the suite is over the budget and names PREPUSH_HEAVY=ok" "yes yes" "$(has "$T/out.heavy" 'over the 120s budget') $(has "$T/out.heavy" 'PREPUSH_HEAVY=ok')"
