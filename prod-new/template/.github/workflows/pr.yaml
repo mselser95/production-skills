@@ -323,3 +323,9 @@ jobs:
       - uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018 # v1.4.4
         with:
           subject-path: svc-bin
+      # The consumer side: refuse the artifact unless its attestation verifies
+      # against THIS repo and the workflow that built it (SLSA: provenance is
+      # only worth the check). Same script a release/deploy step runs.
+      - run: bash scripts/verify-attestation.sh svc-bin --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/pr.yaml"
+        env:
+          GH_TOKEN: ${{ github.token }}
