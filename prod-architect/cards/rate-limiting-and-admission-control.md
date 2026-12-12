@@ -32,7 +32,7 @@ redis-cli EVAL "$a$b return c" 1 rl:tenant-42:window 90
 ## Trade-offs
 Admission control buys a stable system under overload and fairness between tenants; you pay with refused requests, a priority table that needs an owner, and a shared limiter that adds a call per request. The window counter above is the cheap, approximate form (a burst can straddle two windows); use a token bucket when the burst allowance is part of the contract. Reverse a per-tenant global limit to a local one when the shared store's latency is a visible part of the request budget; reverse queue-delay shedding to a plain concurrency cap when requests have no meaningful wait time. [own: reverse conditions from cost and fit]
 
-Reversal trigger: Move limits from per-instance to shared when a tenant spans over 3 instances and overshoot exceeds 20%; shed when queue wait passes 2 times service time. [own: three instances make local limits overshoot by about a third]
+Reversal trigger: Move limits from per-instance to shared when a tenant spans over 3 instances and overshoot exceeds 20% [own: with n instances each admitting the full limit locally a tenant can reach n times the cap; admitted rate against configured cap gives the real overshoot]; shed when the average queue wait passes 20 ms against a 500 ms task timeout, as WeChat did [cite: paper:overload-control-wechat-microservices §4.1].
 
 ## Failure modes
 - Refusal storm: clients retry refused work and keep the system saturated. Detect with the refused-request rate staying high after the trigger traffic ends.

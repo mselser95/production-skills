@@ -26,7 +26,7 @@ Scale: A key is hot when its rate r exceeds one partition's capacity c at your t
 ## Trade-offs
 Splitting a key costs N reads; caching costs staleness up to the time to live. Undo a split when the key's rate falls below u x c again, since the read fan-out is then pure cost.
 
-Reversal trigger: Split or replicate a key when its rate exceeds 70% of one partition's capacity; remove the split when its traffic stays under 30% for a week. [own: 70 percent leaves room for a burst before saturation]
+Reversal trigger: Split or replicate a key when its rate exceeds 70% of one partition's capacity; remove the split when its traffic stays under 30% for a week. [own: assumed 70 percent leaves room for a 1.4x burst (100 over 70) before saturation; load-test one partition to its knee and compare with the burst ratio in a week of per-key rate logs]
 
 ## Failure modes
 - One partition saturates while others idle. Detect with the ratio of the busiest partition's load to the median.

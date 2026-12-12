@@ -35,7 +35,7 @@ job:
 Reverse to batch when consumers read results less often than the batch interval and lateness handling becomes the main cost. [own: streaming complexity needs a freshness reason]
 Longer allowed lateness gives more correct results and higher state and latency. Frequent checkpoints shorten recovery and cost throughput.
 
-Reversal trigger: Use batch when freshness of 5 minutes or more is fine and one hourly batch handles the volume; stream above that. [own: five minutes of freshness is the batch-to-stream break]
+Reversal trigger: Use batch when freshness of 5 minutes or more is fine and one hourly batch handles the volume; stream above that. [own: assuming a batch needs about 1 minute of startup, a 5 minute interval is the shortest where startup stays under 20 percent; measure real startup to move the break]
 
 ## Failure modes
 - Watermark stalls because one partition is idle. Detect with watermark lag alert.

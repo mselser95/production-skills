@@ -27,7 +27,7 @@ Scale: A write to a remote home region costs about RTT plus local work, and a co
 ## Trade-offs
 Home-region is simplest and cheapest but remote users pay the RTT; consensus gives uniform semantics at constant RTT cost; multi-leader gives local latency and merge complexity. Reverse from multi-leader when measured conflicts show the merge rule losing user intent.
 
-Reversal trigger: Move from a home-region design to consensus writes when over 20% of writes come from non-home regions and a cross-region round trip under 150 ms is acceptable. [own: a fifth of writes coming from afar makes home-region latency routine]
+Reversal trigger: Move from a home-region design to consensus writes when over 20% of writes come from non-home regions and a cross-region round trip under 150 ms is acceptable. [own: a fifth of writes crossing regions at 150 ms adds 30 ms to mean write latency (0.2 x 150); weight your measured inter-region round trips by the real write-origin mix]
 
 ## Failure modes
 - Conflicts silently overwrite. Detect with a conflict counter and a sampled audit of merged records.
