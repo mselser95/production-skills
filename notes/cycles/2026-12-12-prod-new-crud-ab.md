@@ -44,3 +44,12 @@ Across the three runs NEW never stopped on a CRUD task; OLD stopped in 4, 4 and 
 NEW passes invoices, relay, shipments, tags, rust-stop; misses: mailer governance + no_slots, notes no_slots.
 OLD stopped on 4 of 6 CRUD tasks (~30 s); `no_slots` also failed in 2 OLD cells -> next hypothesis.
 Four runs: NEW pass 2,2,4,5 of 7; OLD 2,2,2,1. NEW never stopped on a CRUD task in any run. N=1 per run.
+
+## Run 5 (NEW = 6d9c3952: + TODO-in-literal no_slots fix 4d820007, AGENTS.md keeps the spec pointer 0cbebbd1/58616fe1)
+| Arm | Pass | Work checks passed | Invalid cells |
+|---|---|---|---|
+| OLD | 1/7 | 26/51 | 0 |
+| NEW | 6/7 | 50/51 | 0 |
+NEW misses only shipments-ops-console `react_ui`. OLD stopped on 4 of 6 CRUD tasks again.
+Five runs, NEW pass 2,2,4,5,6 of 7; OLD 2,2,2,1,1. Each DEV-run change was a grader false positive or a
+skill rule named by evidence; DEV is now near ceiling, so the next evidence must come from the held-out prod-new tasks.
