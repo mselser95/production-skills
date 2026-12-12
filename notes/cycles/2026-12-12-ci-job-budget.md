@@ -50,3 +50,16 @@ above for follow-up; this cycle fixes the worst one only.
 ## Result
 
 See the commit message / hand-back for the measured CI duration on the head carrying the fix.
+
+## Selftests shards (cycle p17): 8 -> 24
+
+Per-suite cost re-measured from `duration_ms` (results.tsv of the shard artifacts) of the last 3 green master runs
+(48990341015, 48985432812, 48977799340): the median of 3 per suite, 163 suites, 4436 s in total (measured with 4 suites at once).
+`benchmarks/selftest-weights.tsv` now holds those medians. Model: shard wall = ~30 s setup + ~0.3 x the sum of its suites' seconds
+(fitted on run 48990341015). At 8 shards the heaviest shard summed 555 s; LPT at 24 shards sums 185 s, about 86 s of wall time.
+`pr.yaml` matrix and both `EVIDENCE_SHARDS` are 24; `pr-workflow-graph-selftest.sh` now reads the count from pr.yaml, so the next
+resize edits no test.
+
+Next item (single suites that alone exceed the budget; sharding by suite cannot split them, each needs its own sharding hook):
+cassandra-selftest 157 s, bash-portability-selftest 142 s, service-java-selftest 128 s, monorepo-root-ci-selftest 128 s,
+integration-train-a-selftest 120 s, service-node-selftest 114 s (borderline: oracle 106, opensearch 102).
