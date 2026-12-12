@@ -209,6 +209,17 @@ meta_ln="$(grep '^(allow file-read-metadata' "$ad/p.sb")"   # captured, then mat
 if [[ $prc -eq 0 && "$r1" == ok && "$r2" == denied && "$r3" == denied && "$r4" == denied && "$r5" == denied ]] && grep -q '^(allow file-read-metadata (literal ' "$ad/p.sb" && ! grep -q subpath <<<"$meta_ln"; then ok=0; else ok=1; fi
 note "14q2 ancestors of the cell: stat works, but ls, cat of a sibling file and stat of a sibling file are all denied (metadata rule is literals only)" $ok "prc=$prc stat=$r1 ls=$r2 cat-sibling=$r3 stat-sibling=$r4 cat-sibling-of-cell=$r5"
 fi
+# 14u2 verdict on the CLI's start output: its first event (older CLIs) or exactly codex's own "Not logged in" auth error (0.177+); anything else, and any sandbox denial, is a failure
+u2_started() {
+  [[ "$1" != *"Operation not permitted"* ]] || return 1
+  [[ "$1" == *thread.started* ]] && return 0
+  local t; t="$(printf '%s' "$1" | tr -d '\r' | sed '/^[[:space:]]*$/d')"
+  [[ "$t" == 'Error: Not logged in. Run `codex login` or set CODEX_API_KEY.' ]]
+}
+u2a=1; u2_started 'Error: Not logged in. Run `codex login` or set CODEX_API_KEY.' && u2_started '{"type":"thread.started"}' && u2a=0
+u2r=0; for bad in 'Error: Failed to synchronize managed preferences' 'Error: Operation not permitted' 'Error: Not logged in. Run `codex login` or set CODEX_API_KEY. Operation not permitted' 'Error: Not logged in.
+Error: something else' ''; do u2_started "$bad" && u2r=1; done
+note "14u2b the 14u2 verdict accepts the first event or codex's own 'Not logged in' error and refuses an unrelated error, a sandbox denial and empty output" $((u2a|u2r)) "accept=$u2a refuse=$u2r"
 if darwin_only 14u2; then
 # the REAL `codex exec` must get past its start (no credential, no model call): its first event or its auth error, never `Operation not permitted`
 if cx="$(command -v codex)" && [[ -n "$cx" ]]; then
@@ -230,7 +241,7 @@ first = p.stdout.readline(); p.kill(); t.cancel()
 try: err = p.communicate(timeout=3)[1]
 except Exception: err = ""
 print(first.strip()); print(err.strip()[:300])' /usr/bin/sandbox-exec -f "$vroot/p.sb" "$xreal" exec --json --skip-git-repo-check --ignore-user-config -C "$vroot/work" --ephemeral -s danger-full-access -c approval_policy=never - 2>&1)"
-  if [[ $prc -ne 0 || "$uout" != *thread.started* || "$uout" == *"Operation not permitted"* ]]; then u2fail="$u2fail [$vroot: prc=$prc cli-output: $(printf '%s' "$uout" | tr '\n' ' ' | head -c 200)]"; fi   # first 200 chars of EACH cell
+  if [[ $prc -ne 0 ]] || ! u2_started "$uout"; then u2fail="$u2fail [$vroot: prc=$prc cli-output: $(printf '%s' "$uout" | tr '\n' ' ' | head -c 200)]"; fi   # first 200 chars of EACH cell
   done
   rm -rf "$u2tmp"
   if [[ -z "$u2fail" ]]; then ok=0; else ok=1; fi
