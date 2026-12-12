@@ -162,3 +162,4 @@ prod-new/template/scripts/tests/check-template-drift-selftest.sh	33
 prod-new/template/scripts/tests/probe-selftests-skip-selftest.sh	1
 _shared/probes/yaml-missing-selftest.sh	1
 scripts/tests/ci-durations-selftest.sh	1
+scripts/tests/prepush-guard-selftest.sh	5

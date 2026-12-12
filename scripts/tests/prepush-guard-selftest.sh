@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# prepush-guard-selftest.sh -- the pre-push hook blocks each of the six failures that turned master red on 2026-12-12, and lets a clean push through.
+# provenance: candidate; ttl: 2027-03-12; pinning: true
+# Hermetic: a scratch git repo with the REAL .githooks/pre-push, scripts/prepush-guard.sh, scripts/prepush-registry.sh and
+# scripts/hooks-installed-check.sh, STUB checks at the paths the guard calls (the real checks are tested by their own suites and were
+# run for real on scratch branches, see notes/cycles/2026-12-12-prepush-guard.md), and a LOCAL bare remote. Every case commits with
+# --no-verify (the commit hook is not what is under test) and runs a real `git push`: the hook is the only thing that can stop it.
+# Each blocking case has a control (the same change done right pushes), so a RED is the guard's verdict and not a broken fixture.
+set -uo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# run from inside a git hook, GIT_DIR and friends are exported: a fixture repo must never see them
+for v in $(env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/\1/p'); do case "$v" in GIT_EDITOR|GIT_PAGER|GIT_SSH|GIT_SSH_COMMAND|GIT_ASKPASS|GIT_TERMINAL_PROMPT) ;; *) unset "$v" ;; esac; done
+unset PREPUSH_HEAVY PREPUSH_SUITE_BUDGET PREPUSH_IN_WT LINT_SEVERITY CI GITHUB_ACTIONS
+T=$(mktemp -d) || exit 2
+trap 'rm -rf "$T"' EXIT
+mkdir "$T/tmp" "$T/fx" || exit 2
+export TMPDIR="$T/tmp" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+CASES=0; FAILED=0
+check() { CASES=$((CASES+1)); if [ "$2" = "$3" ]; then printf '  ok   %-84s %s\n' "$1" "$3"
+  else printf '  FAIL %-84s expected=%s actual=%s\n' "$1" "$2" "$3"; FAILED=$((FAILED+1)); fi; }
+has() { grep -qF -e "$2" "$1" && echo yes || echo no; }
+
+F="$T/fx/repo"; R="$T/fx/remote.git"
+git init -q --bare "$R" && git init -q -b master "$F" || exit 2
+cd "$F" || exit 2
+git config core.hooksPath .githooks
+mkdir -p .githooks scripts/tests benchmarks _shared/probes prod-new/template notes
+cp "$root/.githooks/pre-push" .githooks/; cp "$root/scripts/prepush-guard.sh" "$root/scripts/prepush-registry.sh" "$root/scripts/hooks-installed-check.sh" scripts/
+cp "$root/.githooks/pre-push" .githooks/pre-commit   # the file must exist and be executable for the install check
+chmod +x .githooks/* scripts/*.sh
+# stubs at the paths the guard calls
+cat > scripts/evidence-record.sh <<'X'
+#!/usr/bin/env bash
+[ "$1 $2" = "--list suites" ] && { ls scripts/tests/*-selftest.sh _shared/probes/*-selftest.sh 2>/dev/null; exit 0; }; exit 2
+X
+printf '#!/usr/bin/env python3\nimport sys\nprint("counts: ok")\n' > scripts/counts.py
+cat > _shared/probes/bash-portability-selftest.sh <<'X'
+#!/usr/bin/env bash
+# stub of the EMPTYARR rule: an expansion of "${items[@]}" where items=() is assigned in the same file
+bad=$(grep -l '"${items\[@\]}"' _shared/probes/*.sh 2>/dev/null | grep -v bash-portability-selftest || true)
+[ -z "$bad" ] || { echo "FAIL EMPTYARR: $bad"; exit 1; }
+X
+cat > scripts/template-digest.sh <<'X'
+#!/usr/bin/env bash
+[ "$(cksum < prod-new/template/f)" = "$(cat prod-new/template/.digest)" ] || { echo "template-digest: STALE"; exit 1; }
+X
+cat > scripts/tests/assemble-multi-unit-selftest.sh <<'X'
+#!/usr/bin/env bash
+[ "$(cksum < prod-new/template/f)" = "$(cat scripts/tests/golden.txt)" ] || { echo "FAIL golden differs from the template"; exit 1; }
+X
+printf '#!/usr/bin/env bash\ngrep -q "ANCHOR-TEXT" scripts/target.sh || { echo "FAIL patch target is not in the gate"; exit 1; }\n' > scripts/tests/reads-selftest.sh
+printf '#!/usr/bin/env bash\ngrep -q "EXCEPT-TABLE" scripts/parsed.sh || { echo "FAIL parser lost the table"; exit 1; }\n' > scripts/tests/parity-selftest.sh
+printf '#!/usr/bin/env bash\ngrep -q . scripts/heavy-input.sh\n' > scripts/tests/heavy-selftest.sh
+printf '#!/usr/bin/env bash\n[ -z "${GIT_DIR:-}" ] || { echo "FAIL the suite sees the hook GIT_DIR=$GIT_DIR"; exit 1; }\n' > scripts/tests/env-selftest.sh
+printf '#!/usr/bin/env bash\n:\n' > scripts/envprobe.sh
+printf '#!/usr/bin/env bash\necho ANCHOR-TEXT\n' > scripts/target.sh; printf '#!/usr/bin/env bash\n# EXCEPT-TABLE\n' > scripts/parsed.sh; printf '#!/usr/bin/env bash\necho heavy\n' > scripts/heavy-input.sh
+echo v1 > prod-new/template/f; cksum < prod-new/template/f > prod-new/template/.digest; cp prod-new/template/.digest scripts/tests/golden.txt
+S=scripts/tests
+printf '%s\t10\n' $S/assemble-multi-unit-selftest.sh $S/reads-selftest.sh $S/parity-selftest.sh _shared/probes/bash-portability-selftest.sh > benchmarks/selftest-weights.tsv
+printf '%s\t999\n' $S/heavy-selftest.sh >> benchmarks/selftest-weights.tsv
+printf '%s\t10\n' $S/env-selftest.sh >> benchmarks/selftest-weights.tsv
+printf '%s\t.\n' $S/assemble-multi-unit-selftest.sh $S/parity-selftest.sh _shared/probes/bash-portability-selftest.sh > benchmarks/suite-inputs.tsv
+printf '%s\tscripts/target.sh\n%s\tscripts/heavy-input.sh\n' $S/reads-selftest.sh $S/heavy-selftest.sh >> benchmarks/suite-inputs.tsv
+printf '%s\tscripts/parsed.sh\n%s\tscripts/envprobe.sh\n' $S/parity-selftest.sh $S/env-selftest.sh > benchmarks/prepush-extra-inputs.tsv
+printf '%s\t.\n' $S/env-selftest.sh >> benchmarks/suite-inputs.tsv
+{ echo '| selftest | cases |'; echo '|---|---|'
+  for b in assemble-multi-unit reads parity heavy env; do echo "| \`$b-selftest.sh\` | 3 |"; done
+  echo '| `bash-portability-selftest.sh` | 3 |'; echo '| **total** | **18** |'; } > benchmarks/mutation-baseline.md
+echo base > notes/n.md
+git add -A && git commit -q --no-verify -m base || exit 2
+git remote add origin "$R" && git push -q --no-verify origin master || exit 2
+
+# case NAME: a branch off master, the change done by the caller's function, committed --no-verify, then a real `git push` of it
+try() { # NAME CHANGEFN [ENV=VAL...]: prints the push rc; output in $T/out.NAME
+  local n="$1" fn="$2"; shift 2
+  git checkout -q -b "b-$n" master; "$fn"; git add -A; git commit -q --no-verify -m "$n"
+  env "$@" git push origin "HEAD:refs/heads/b-$n" > "$T/out.$n" 2>&1; echo $? > "$T/rc.$n"; git checkout -q master
+}
+rc() { cat "$T/rc.$1"; }
+# --- the changes
+ch_clean() { echo more >> notes/n.md; }
+ch_suite() { printf '#!/usr/bin/env bash\necho changed-away\n' > scripts/target.sh; }                    # 1: a suite that reads the file anchors text the change removed
+ch_template_bad() { echo v2 > prod-new/template/f; cksum < prod-new/template/f > prod-new/template/.digest; }   # 2: golden NOT regenerated
+ch_template_ok() { ch_template_bad; cp prod-new/template/.digest scripts/tests/golden.txt; }
+ch_parser() { printf '#!/usr/bin/env bash\n# renamed\n' > scripts/parsed.sh; }                            # 3: a parser reads another script's text (unmeasured `.` row + extra row)
+ch_emptyarr() { printf '#!/usr/bin/env bash\nset -u\nitems=()\nfor i in "${items[@]}"; do echo "$i"; done\n' > _shared/probes/new.sh; }   # 4
+ch_selftest_bare() { printf '#!/usr/bin/env bash\necho ok\n' > scripts/tests/zz-selftest.sh; }                    # 5: no registry rows
+ch_selftest_rows() { ch_selftest_bare; printf 'scripts/tests/zz-selftest.sh\t10\n' >> benchmarks/selftest-weights.tsv
+  printf 'scripts/tests/zz-selftest.sh\t.\n' >> benchmarks/suite-inputs.tsv
+  { grep -v 'total' benchmarks/mutation-baseline.md; echo '| `zz-selftest.sh` | 1 |'; echo '| **total** | **19** |'; } > "$T/m.md"; cp "$T/m.md" benchmarks/mutation-baseline.md; }
+ch_selftest_badtotal() { ch_selftest_rows; sed -i.bak 's/\*\*19\*\*/**99**/' benchmarks/mutation-baseline.md; rm -f benchmarks/mutation-baseline.md.bak; }
+ch_lint() { printf '#!/usr/bin/env bash\ncd /tmp\necho hi\n' > scripts/zz-lint.sh; }                                   # 6: shellcheck warning
+ch_lint_ok() { printf '#!/usr/bin/env bash\ncd /tmp || exit 1\necho hi\n' > scripts/zz-lint.sh; }
+ch_heavy() { printf '#!/usr/bin/env bash\necho heavier\n' > scripts/heavy-input.sh; }
+
+try clean ch_clean;                check "clean push (a notes file): allowed" 0 "$(rc clean)"
+check "clean push: the guard says so" yes "$(has "$T/out.clean" 'push allowed')"
+
+try suite ch_suite;                check "1 a suite reads the changed file and fails: push BLOCKED" 1 "$(rc suite)"
+check "1 names the suite and the command to reproduce it" yes "$(has "$T/out.suite" 'reproduce: bash scripts/tests/reads-selftest.sh')"
+check "1 prints the failing line of the suite" yes "$(has "$T/out.suite" 'patch target is not in the gate')"
+check "1 it is the suite that blocks, not the lint (the changed file is clean shell)" no "$(has "$T/out.suite" 'FAIL  shellcheck')"
+check "1 control: the suite that does NOT read the file is not what blocks (parity suite not run)" no "$(has "$T/out.suite" 'parity-selftest.sh')"
+
+try tpl_bad ch_template_bad;       check "2 template edited, assemble golden not regenerated: push BLOCKED" 1 "$(rc tpl_bad)"
+check "2 names the assemble golden check and how to reproduce it" yes "$(has "$T/out.tpl_bad" 'reproduce: bash scripts/tests/assemble-multi-unit-selftest.sh')"
+try tpl_ok ch_template_ok;         check "2 control: template edited AND digest + golden regenerated: allowed" 0 "$(rc tpl_ok)"
+
+try parser ch_parser;              check "3 a parser's input script changed (unmeasured suite, extra-inputs row): push BLOCKED" 1 "$(rc parser)"
+check "3 names the parity suite" yes "$(has "$T/out.parser" 'reproduce: bash scripts/tests/parity-selftest.sh')"
+
+try emptyarr ch_emptyarr;          check "4 unguarded empty array in new shell code: push BLOCKED by the portability check" 1 "$(rc emptyarr)"
+check "4 names the bash-portability selftest" yes "$(has "$T/out.emptyarr" 'reproduce: bash _shared/probes/bash-portability-selftest.sh')"
+
+try bare ch_selftest_bare;         check "5 new selftest without registry rows: push BLOCKED" 1 "$(rc bare)"
+check "5 names the missing weights row" yes "$(has "$T/out.bare" 'MISSING weights row: scripts/tests/zz-selftest.sh')"
+check "5 names the missing suite-inputs row" yes "$(has "$T/out.bare" 'MISSING suite-inputs row: scripts/tests/zz-selftest.sh')"
+check "5 names the missing mutation-baseline row" yes "$(has "$T/out.bare" 'MISSING mutation-baseline row')"
+try rows ch_selftest_rows;         check "5 control: the same selftest WITH its three rows and the total: allowed" 0 "$(rc rows)"
+try badtotal ch_selftest_badtotal; check "5 the baseline total not equal to its rows: push BLOCKED" 1 "$(rc badtotal)"
+check "5 says the total is wrong" yes "$(has "$T/out.badtotal" 'MISMATCH benchmarks/mutation-baseline.md')"
+
+if command -v shellcheck >/dev/null 2>&1; then
+  try lint ch_lint;                check "6 a shellcheck warning in a changed script: push BLOCKED" 1 "$(rc lint)"
+  check "6 names the finding and the shellcheck command" yes "$(has "$T/out.lint" 'SC2164')"
+  try lint_ok ch_lint_ok;          check "6 control: the fixed script is allowed" 0 "$(rc lint_ok)"
+else printf '  skip  6 shellcheck cases: shellcheck is not installed\n'; fi
+
+ch_env() { printf '#!/usr/bin/env bash\n: changed\n' > scripts/envprobe.sh; }
+try env ch_env GIT_DIR="$F/.git";                    check "a suite the guard runs from a hook does not see the hook's GIT_DIR: allowed" "0 yes" "$(rc env) $(has "$T/out.env" 'push allowed')"
+
+try heavy ch_heavy;                check "heavy: suites over the budget are listed and the push is BLOCKED" 1 "$(rc heavy)"
+check "heavy: the message says the suite is over the budget and names PREPUSH_HEAVY=ok" "yes yes" "$(has "$T/out.heavy" 'over the 120s budget') $(has "$T/out.heavy" 'PREPUSH_HEAVY=ok')"
+git checkout -q master; git checkout -q -b b-heavy2 master; ch_heavy; git add -A; git commit -q --no-verify -m h2
+PREPUSH_HEAVY=ok git push origin HEAD:refs/heads/b-heavy2 > "$T/out.heavy2" 2>&1; echo $? > "$T/rc.heavy2"; git checkout -q master
+check "heavy: PREPUSH_HEAVY=ok skips them (and says so): allowed" "0 yes" "$(rc heavy2) $(has "$T/out.heavy2" 'SKIPPING 1 suite')"
+
+# a pushed sha that is NOT the checked-out HEAD is the one judged (a throwaway worktree), and a dirty tree does not hide a bad commit
+git checkout -q -b b-offhead master; ch_suite; git add -A; git commit -q --no-verify -m off; git checkout -q master
+git push origin b-offhead:refs/heads/b-offhead > "$T/out.off" 2>&1; echo $? > "$T/rc.off"
+check "pushing a branch that is not checked out is judged on ITS content: BLOCKED" 1 "$(rc off)"
+echo 'echo dirty' > scripts/target.sh
+git push origin master:refs/heads/b-dirty > "$T/out.dirty" 2>&1; echo $? > "$T/rc.dirty"; git checkout -q -- scripts/target.sh
+check "a dirty working tree does not make a clean pushed commit fail (judged on the commit)" 0 "$(rc dirty)"
+
+# the install check
+cd "$F" || exit 2
+hi() { bash scripts/hooks-installed-check.sh >"$T/hi.out" 2>&1; echo $?; }
+check "hooks installed (core.hooksPath=.githooks): check ok" "0 yes" "$(hi) $(has "$T/hi.out" 'hooks-installed: ok')"
+git config --unset core.hooksPath
+check "hooks NOT installed: check FAILS and says make hooks" "1 yes" "$(hi) $(has "$T/hi.out" 'make hooks')"
+check "hooks NOT installed under CI: skipped, rc 0" "0 yes" "$(CI=true hi) $(has "$T/hi.out" 'skipped under CI')"
+git config core.hooksPath .githooks; chmod -x .githooks/pre-push
+check "pre-push present but not executable: check FAILS" "1 yes" "$(hi) $(has "$T/hi.out" 'pre-push')"
+chmod +x .githooks/pre-push
+
+# the wiring in the real repo: check-fast runs the install check, `make hooks` sets the path
+cd "$root" || exit 2
+check "real Makefile: check-fast calls hooks-installed-check.sh before the recorder" "yes" "$(awk '/^check-fast:/ {f=1; next} f && /hooks-installed-check/ {a=1} f && /evidence-record/ {print (a ? "yes" : "no"); exit}' Makefile)"
+check "real Makefile: a hooks target sets core.hooksPath" "yes" "$(has Makefile 'git config core.hooksPath .githooks')"
+check "real repo: .githooks/pre-push is tracked and executable" "yes" "$([ -x .githooks/pre-push ] && git ls-files --error-unmatch .githooks/pre-push >/dev/null 2>&1 && echo yes || echo no)"
+
+echo "$((CASES-FAILED)) ok, $FAILED failed"
+(( FAILED == 0 ))

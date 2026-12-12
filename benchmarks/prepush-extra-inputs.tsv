@@ -1,0 +1,4 @@
+# Inputs of the UNMEASURED suites (their row in suite-inputs.tsv is `.`), for the pre-push guard ONLY: `<suite>TAB<git pathspec>...`.
+# A `.` row is sound for the cache but maps every change to the suite, so the guard cannot tell which suites read a file. A row here is the
+# input that broke master (2026-12-12), not a measurement; when suite-inputs.tsv gets a measured row for the suite, drop it here.
+scripts/tests/registration-parity-selftest.sh	_shared/probes/probe-wiring.sh	scripts/tests/lib/assembled-unit.sh
