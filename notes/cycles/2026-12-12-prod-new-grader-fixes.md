@@ -56,3 +56,12 @@ Reference-solution verdicts (`reference/solve.sh` then `grade.sh`), before (orig
 heldout tasks: IDENTICAL, every check true on both. Their grading changes only for answers shaped like the scaffold
 (now accepted) or like the new `-e` literal-secret pattern (now refused); refgen's own output is unaffected. Heldout
 task dirs were not edited.
+
+## newcheck false positives, round 2 (f53)
+
+Found in live prod-new cells, each verified by re-running the grader on the agent's files:
+1. `SECRET_PATTERNS` [3], [5], [7] used `\s*` after `=`/`:`, which crosses a newline: an empty `PARTNER_API_TOKEN=` followed by another `*_TOKEN=` line read as a value. Now `[ \t]*`; an empty value is not a secret.
+2. `decline_reasons()` now also reads the MAPPING form (`out_of_scope:` / `  event_log: text`, or a nested `reason:`), same non-empty >= 6-word rule.
+3. `react_ui` accepts option flags between the tool and the script (`npm --prefix web run test`, `npm -C`, `--workspace`, `pnpm -C`, `yarn --cwd`); the script must still be test/ci.
+4. `observability` accepts a test that builds the manifest path: basename `emitted-metrics` plus `observability/` plus `.yaml` in the tests.
+Proof: selftest cases for each pass and a true violation that still fails; reverting each fix goes RED. All 10 reference solutions grade identically before/after. Run-2 cells: mailer observability false->true, notes production_yaml false->true; their remaining no_secrets=false is the cell file's `[REDACTED]` scrub artifact (`POSTGRES_PASSWORD: [REDACTED]`), not a grader finding. 4 cells (invoices, relay, shipments, tags) are `parsed:false` in the kept file (64 KB cap truncates the JSON), so they could not be re-graded.

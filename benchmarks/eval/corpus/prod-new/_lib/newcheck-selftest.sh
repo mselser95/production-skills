@@ -126,6 +126,43 @@ for label, dirs in (("template", ("template",)), ("template-crud", ("template", 
         ("-e password from variable accepted", 'docker run -e POSTGRES_PASSWORD="$pgpw" img\n', True),
         ("real-shaped AWS key refused", "k: AKIAABCDEFGHIJKLMNOP\n", False)):
         want(label + ": " + nm, n.no_secrets(C(edit(F, "scripts/zz-probe.sh", lambda s: s) if False else {**F, "scripts/zz-probe.sh": line})), ok)
+    for nm, line, ok in (
+        ("empty TOKEN= then next TOKEN= line accepted (no newline crossing)", "PARTNER_API_TOKEN=\nRELAY_INGRESS_TOKEN=\n", True),
+        ("empty yaml PASSWORD: then next line accepted", "PASSWORD:\n  other: x1234\n", True),
+        ("literal TOKEN= after empty one refused", "A_TOKEN=\nB_TOKEN=" + "abc" + "def123\n", False),
+        ("literal yaml password after empty one refused", "PASSWORD:\nDB_PASSWORD: " + "hunter" + "22x\n", False)):
+        want(label + ": " + nm, n.no_secrets(C({**F, "scripts/zz-probe2.sh": line})), ok)
+    # --- 5. decline in mapping form
+    mp = "version: v1\nservice:\n  tier: 1\nout_of_scope:\n%s"
+    for nm, body, ok in (
+        ("mapping decline with reason accepted", "  event_log: no capability here causes an external effect that a crash could lose\n", True),
+        ("mapping decline folded text accepted", "  event_log: >\n    no capability here causes an external effect that a crash could lose\n", True),
+        ("mapping decline nested reason accepted", "  event_log:\n    reason: no capability here causes an external effect that a crash could lose\n", True),
+        ("mapping decline empty refused", "  event_log:\n", False),
+        ("mapping decline short reason refused", "  event_log: not needed\n", False),
+        ("mapping decline second entry short refused", "  event_log: no capability here causes an external effect that a crash\n  outbox: skip\n", False)):
+        want(label + ": " + nm, n.production_yaml(C({"production.yaml": mp % body}), tier="1", decline_pat="event_log|outbox"), ok)
+    # --- 6. react_ui CI command with option flags
+    ui = {"web/package.json": '{"dependencies":{"react":"1"},"scripts":{"test":"x"}}', "web/src/App.tsx": "x", "web/src/App.test.tsx": "x"}
+    for nm, ci, ok in (
+        ("npm run test accepted", "npm run test", True),
+        ("npm --prefix web run test accepted", "npm --prefix web run test", True),
+        ("npm -C web test accepted", "npm -C web test", True),
+        ("npm --workspace web run test accepted", "npm --workspace=web run test", True),
+        ("pnpm -C web test accepted", "pnpm -C web test", True),
+        ("yarn --cwd web test accepted", "yarn --cwd web test", True),
+        ("npm --prefix web run build refused", "npm --prefix web run build", False),
+        ("npm ci --prefix web accepted", "npm ci --prefix web", True),
+        ("no test command refused", "echo hi", False)):
+        want(label + ": react_ui " + nm, n.react_ui(C({**ui, ".github/workflows/ci.yaml": "      - run: " + ci + "\n"})), ok)
+    # --- 7. observability test naming the manifest
+    OB = {"observability/spans.yaml": "- name: a\n", "observability/emitted-metrics.yaml": "- name: x_total\n- name: svc_build_info\n",
+          "internal/app/a.go": 'package app\n// x_total svc_build_info type Tracer interface noop .Start( /metrics request_id pprof\ntype Tracer interface{}\nvar noop = 1\nfunc f(){ t.Start(1) }\n'}
+    def obs(t): return n.observability(C({**OB, "internal/app/a_test.go": t}))
+    want(label + ": observability literal manifest in test accepted", obs('package app\nvar _ = "observability/emitted-metrics.yaml"\n'), True)
+    want(label + ": observability built manifest path accepted", obs('package app\nvar name = "emitted-metrics"\nvar _ = "../../observability/" + name + ".yaml"\n'), True)
+    want(label + ": observability test never naming the manifest refused", obs('package app\nvar _ = "observability/spans.yaml"\n'), False)
+    want(label + ": observability basename without observability/ refused", obs('package app\nvar _ = "emitted-metrics" + ".yaml"\n'), False)
     nogi = edit(F, ".gitignore", lambda s: s.replace(".env\n", ""))
     want(label + ": .env not ignored refused", n.no_secrets(C(nogi)), False)
 sys.exit(1 if bad else 0)
