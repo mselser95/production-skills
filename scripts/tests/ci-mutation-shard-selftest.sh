@@ -6,6 +6,7 @@
 #     leg whose n differs from the plan, a count that differs from the plan, and an ignored SIGINT each fail the leg.
 # derived-from: scripts/ci-mutation-shard.sh header -- candidate, pinning: false, ttl: 2027-06-30
 set -uo pipefail
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_QUARANTINE_PATH # a git hook (pre-push) exports these: the temp repos below must not see them
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/cmshard.XXXXXX") || exit 2
 trap 'rm -rf "$tmp"' EXIT
