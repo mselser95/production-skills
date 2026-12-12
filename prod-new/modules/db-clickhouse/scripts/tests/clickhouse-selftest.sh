@@ -618,11 +618,20 @@ case "${FAKE_FMT:-ok}" in
   empty) exit 0;;
 esac
 '''
+# The runner / policy / verdict cases are independent (each builds its own scratch dir): their OUTCOMES are computed in a bounded pool and their REPORTS (the
+# ok/bad counts and the FAIL lines) are replayed in CALL ORDER by flush(), so the verdicts and the printed lines are the serial run's. The concurrency cases
+# (timing-sensitive races) run only after flush(), alone.
+from concurrent.futures import ThreadPoolExecutor as _TPE
+import threading as _th
+POOL = _TPE(max_workers=max(2, min(6, os.cpu_count() or 2))); PENDING = []; _CTR = _th.Lock()
+def flush():
+    while PENDING: PENDING.pop(0)()
 _rn = [0]
 def runner_build(edits=()):
     """a scratch copy of the module's bootstrap/ + migrations/, a fake client, and the runner's paths pointed at them; `edits` are (old, new) pairs applied to migrate.sh
     (each anchor must occur exactly once and the edits must change the file)"""
-    _rn[0] += 1; d = os.path.join(T, "rn%03d" % _rn[0]); os.makedirs(d)
+    with _CTR: _rn[0] += 1; n_ = _rn[0]
+    d = os.path.join(T, "rn%03d" % n_); os.makedirs(d)
     boot = d + "/boot"; shutil.copytree(os.path.join(ctrl, "clickhouse/bootstrap"), boot)
     for sub_ in ("vol", "fake", "tmp", "sec", "bin", "fmtbin"): os.mkdir(os.path.join(d, sub_))
     for sf in ("ch_migrator_password", "ch_ledger_password", "ch_admin_password", "ch_app_rw_password", "ch_app_ro_password", "ch_monitor_password", "ch_backup_password"): open(d + "/sec/" + sf, "w").write("x")
@@ -694,16 +703,23 @@ def rn_outcome(setup, edits, want_rc0, text, calls, swap=None, env_extra=None, s
 def rn_case(name, setup, edits, want_rc0, text, calls, **kw):
     global ok, bad, would
     if COUNT_ONLY: would += 1; return
-    o = rn_outcome(setup, edits, want_rc0, text, calls, **kw)
+    f_ = POOL.submit(rn_outcome, setup, edits, want_rc0, text, calls, **kw)
+    PENDING.append(lambda: _rn_report(name, f_.result()))
+def _rn_report(name, o):
+    global ok, bad
     if o == "killed": ok += 1
     else: print("FAIL runner case %r: %s" % (name, {"survived": "the edited runner still behaved right (the mutant SURVIVED)", "crashed": "the edited runner CRASHED instead of returning a normal different verdict", "control": "the shipped runner did not behave as required"}.get(o, o))); bad += 1
 def rn_selfcheck():
     global ok, bad, would
     if COUNT_ONLY: would += 2; return
-    o = rn_outcome(r_noverdict, [("LC_COLLATE=C\n", "LC_COLLATE=C  # a no-op edit\n")], False, "no verdict at", 0)
+    f1_ = POOL.submit(rn_outcome, r_noverdict, [("LC_COLLATE=C\n", "LC_COLLATE=C  # a no-op edit\n")], False, "no verdict at", 0)
+    f2_ = POOL.submit(rn_outcome, r_noverdict, [("LC_COLLATE=C\n", "LC_COLLATE=C\ncut -d' ' -f1 /nonexistent-file\n")], False, "no verdict at", 0)
+    PENDING.append(lambda: _rn_self(f1_.result(), f2_.result()))
+def _rn_self(o, o2):
+    global ok, bad
     if o == "survived": ok += 1
     else: print("FAIL runner harness self-check: a no-op edit was reported %r, not 'survived'" % o); bad += 1
-    o = rn_outcome(r_noverdict, [("LC_COLLATE=C\n", "LC_COLLATE=C\ncut -d' ' -f1 /nonexistent-file\n")], False, "no verdict at", 0)
+    o = o2
     if o == "crashed": ok += 1
     else: print("FAIL runner harness self-check: an edit that makes an UNRELATED command fail was reported %r, not 'crashed' (a harness failure, never a kill)" % o); bad += 1
 for r, rule, name in roots:
@@ -747,10 +763,16 @@ keep_case("a firing list under a key with a comment", sub(OTC, "exp_alerts:\n", 
 def exit_case(name, want_rc, mutate, want_text):
     global ok, bad, would
     if COUNT_ONLY: would += 1; return
-    d = runner_build()
-    if mutate: mutate(d + "/mig")
-    pr = runner_policy(d, True); rr, ncalls, _ = runner_run(d)
-    if pr.returncode == want_rc and want_text in pr.stderr and (want_rc == 0 and rr.returncode == 0 or want_rc != 0 and rr.returncode != 0 and ncalls == 0 and not os.path.exists(d + "/vol/verdict")): ok += 1
+    def go_():
+        d = runner_build()
+        if mutate: mutate(d + "/mig")
+        pr = runner_policy(d, True); rr, ncalls, _ = runner_run(d)
+        return pr, rr, ncalls, os.path.exists(d + "/vol/verdict")
+    f_ = POOL.submit(go_)
+    PENDING.append(lambda: _exit_report(name, want_rc, want_text, *f_.result()))
+def _exit_report(name, want_rc, want_text, pr, rr, ncalls, vexists):
+    global ok, bad
+    if pr.returncode == want_rc and want_text in pr.stderr and (want_rc == 0 and rr.returncode == 0 or want_rc != 0 and rr.returncode != 0 and ncalls == 0 and not vexists): ok += 1
     else: print("FAIL exit case %r: policy rc %s (want %s), stderr %r, runner rc %s, client calls %s" % (name, pr.returncode, want_rc, pr.stderr[:120], rr.returncode, ncalls)); bad += 1
 def put_bytes(n, b):
     def f(d): open(os.path.join(d, n), "wb").write(b)
@@ -827,7 +849,10 @@ def mut_outcome(name, fname, text, edits, want_rc, want_text, crash_ok=False):
 def mut_case(name, fname, text, edits, want_rc, want_text, crash_ok=False):
     global ok, bad, would
     if COUNT_ONLY: would += 1; return
-    o = mut_outcome(name, fname, text, edits, want_rc, want_text, crash_ok)
+    f_ = POOL.submit(mut_outcome, name, fname, text, edits, want_rc, want_text, crash_ok)
+    PENDING.append(lambda: _mut_report(name, f_.result()))
+def _mut_report(name, o):
+    global ok, bad
     if o == "killed": ok += 1
     elif o != "anchor": print("FAIL mutation case %r: %s" % (name, {"survived": "the edited policy still judged the input the same way (the mutant SURVIVED)", "crashed": "the edited policy CRASHED (traceback / P-INTERNAL / rc 2) instead of returning a normal different verdict: that is not a kill", "nochange": "the edit changed nothing", "control": "the real policy did not give the expected verdict"}[o])); bad += 1
     else: bad += 1
@@ -835,7 +860,10 @@ def mut_selfcheck():
     """the harness itself: an edit that APPLIES but changes no behaviour must be reported as survived (else every row above could be a vacuous kill)"""
     global ok, bad, would
     if COUNT_ONLY: would += 1; return
-    o = mut_outcome("selfcheck: a no-op edit survives", "0005_x.sql", "ALTER;\n", [("if len(st) < 4:", "if (len(st) < 4):")], 1, "P-SHORT")
+    f_ = POOL.submit(mut_outcome, "selfcheck: a no-op edit survives", "0005_x.sql", "ALTER;\n", [("if len(st) < 4:", "if (len(st) < 4):")], 1, "P-SHORT")
+    PENDING.append(lambda: _mut_self(f_.result()))
+def _mut_self(o):
+    global ok, bad
     if o == "survived": ok += 1
     else: print("FAIL mutation harness self-check: a no-op edit was reported %r, not 'survived'" % o); bad += 1
 # ---- runner cases: (name, setup, mutant edits, right behaviour). A case passes when the shipped runner behaves right AND the edited copy runs normally yet behaves differently.
@@ -896,7 +924,8 @@ def cli_outcome(setup, pre, edits, check, crash_ok=False):
             t = t.replace(old, new)
         return t
     def run(t):
-        _cl[0] += 1; d = os.path.join(T, "cl%03d" % _cl[0]); os.makedirs(d)
+        with _CTR: _cl[0] += 1; n_ = _cl[0]
+        d = os.path.join(T, "cl%03d" % n_); os.makedirs(d)
         shutil.copytree(os.path.join(ctrl, "clickhouse/migrations"), d + "/mig"); setup(d + "/mig")
         open(d + "/pol.py", "w", encoding="utf-8").write(t); vf = d + "/verdict"; open(vf, "w").write("stale verdict of an earlier run\n")
         r = subprocess.run(["python3", "-I", d + "/pol.py", "--verdict", d + "/mig", vf], capture_output=True, text=True, timeout=60)
@@ -912,13 +941,19 @@ def cli_outcome(setup, pre, edits, check, crash_ok=False):
 def cli_case(name, setup, pre, edits, check):
     global ok, bad, would
     if COUNT_ONLY: would += 1; return
-    o = cli_outcome(setup, pre, edits, check)
+    f_ = POOL.submit(cli_outcome, setup, pre, edits, check)
+    PENDING.append(lambda: _cli_report(name, f_.result()))
+def _cli_report(name, o):
+    global ok, bad
     if o == "killed": ok += 1
     else: print("FAIL verdict case %r: %s" % (name, {"survived": "the edited policy still did the right thing (the mutant SURVIVED)", "crashed": "the edited policy CRASHED instead of returning a normal different verdict", "control": "the shipped policy did not do the required thing", "nochange": "the edit changed nothing"}.get(o, o))); bad += 1
 def cli_selfcheck():
     global ok, bad, would
     if COUNT_ONLY: would += 1; return
-    o = cli_outcome(s_none, [], [("        if want: lk = take_lock(argv[2])\n", "        if want: lk = take_lock(argv[2])  # no-op\n")], lambda rc, e, o_, vf, pol, md: rc == 0)
+    f_ = POOL.submit(cli_outcome, s_none, [], [("        if want: lk = take_lock(argv[2])\n", "        if want: lk = take_lock(argv[2])  # no-op\n")], lambda rc, e, o_, vf, pol, md: rc == 0)
+    PENDING.append(lambda: _cli_self(f_.result()))
+def _cli_self(o):
+    global ok, bad
     if o == "survived": ok += 1
     else: print("FAIL verdict harness self-check: a no-op edit was reported %r, not 'survived'" % o); bad += 1
 def s_none(md): pass
@@ -1080,8 +1115,10 @@ if not DUMP:
     for rc_ in RN_CASES: rn_case(rc_[0], rc_[1], rc_[2], rc_[3], rc_[4], rc_[5], **rc_[6])
     rn_selfcheck()
     for cc in CLI_CASES: cli_case(*cc)
+    flush()   # every deferred report, in call order, BEFORE the timing-sensitive concurrency cases run alone
     for cc in CONC_CASES: conc_case(*cc)
     cli_selfcheck()
+    flush()
 # the count hook is this run: a nested COUNT_ONLY run (it executes no case) must report as many cases as this run reported, itself included
 if COUNT_ONLY: would += 1
 else:

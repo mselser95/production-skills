@@ -49,6 +49,10 @@ PYARGS=("$R" "$MANIFEST" "$ONLY"); [ -z "${BATCH:-}" ] || PYARGS=(--batch "$BATC
 exec python3 -I - ${PYARGS[@]+"${PYARGS[@]}"} <<'PY'
 import sys
 NEUTER = set()  # neuter-anchor: the neuter script swaps this line in a COPY to disable one rule
+_MEMO = {}  # per process: results of the bash probes below, keyed by the BYTES they read (a --batch run checks many copies; the same bytes give the same answer)
+def _bytes(p):
+    try: return open(p, "rb").read()
+    except OSError: return None
 def _main(R, MANIFEST, ONLY):
     import json, os, re, sys, datetime, subprocess, tempfile, importlib.util
     M = R + "/sqlserver"
@@ -459,8 +463,12 @@ def _main(R, MANIFEST, ONLY):
             ("--subst", ["bash", "-c", "x", "/bootstrap/init.sh"], 1), ("--subst", ["bash", "/x/bootstrap/init.sh"], 1), ("--subst", ["bash", "/bootstrap/migrate.sh", "/bootstrap/init.sh"], 1),
             ("--subst", ["env", "bash", "/bootstrap/init.sh"], 1), ("--subst", ["sh", "/bootstrap/init.sh"], 1), ("--subst", [], 1), ("--subst", ["bash", "/bootstrap/init.sh", "extra"], 1), ("--allow-sa", ["bash", "/bootstrap/sa-probe.sh.evil"], 1)]
     for fl_, fields_, want_ in CALL:
-        try: got_ = subprocess.run(["bash", "-c", '. "$1"; shift; caller_ok "$@"', "x", M + "/bootstrap/caller.sh", fl_] + fields_, capture_output=True, timeout=20).returncode
-        except Exception: got_ = -1
+        # the verdict is a function of caller.sh's BYTES and the arguments (the script reads no other file): memoised per process, so a --batch run launches bash once per distinct caller.sh, not once per copy
+        ck_ = ("caller", _bytes(M + "/bootstrap/caller.sh"), fl_, tuple(fields_))
+        if ck_ not in _MEMO:
+            try: _MEMO[ck_] = subprocess.run(["bash", "-c", '. "$1"; shift; caller_ok "$@"', "x", M + "/bootstrap/caller.sh", fl_] + fields_, capture_output=True, timeout=20).returncode
+            except Exception: _MEMO[ck_] = -1
+        got_ = _MEMO[ck_]
         if (got_ != 0) != bool(want_): fail("RUNNER", "caller.sh: caller_ok %s %s must %s (it %s)" % (fl_, fields_, "refuse" if want_ else "accept", "accepted" if got_ == 0 else "refused"))
     # no inheritable switch exists any more: the string SQLSH_ may not appear anywhere in the unit once quotes and backslashes are removed (O1/O2/O5 splits)
     for rel in sorted(present):
@@ -556,16 +564,22 @@ def _main(R, MANIFEST, ONLY):
     for rel in sorted(f for f in present if f.endswith(".sh")) + [r for r in ("scripts/sqlserver-live.sh",) if os.path.isfile(R + "/" + r)]:
         t = code(rd((M + "/" + rel) if rel in present else (R + "/" + rel)))
         if rel != "bootstrap/lib.sh" and HIT.search(t): fail("COMPOSE", "%s calls docker compose directly (only lib.sh dc() may)" % rel)
-    with tempfile.TemporaryDirectory() as tdir:
-        fake = tdir + "/bin"; os.makedirs(fake)
-        open(fake + "/docker", "w").write('#!/bin/sh\nprintf "%s\\n" "$@" > "$FAKE_LOG"\nenv | grep -E "^COMPOSE_|^DOCKER_HOST|^DOCKER_CONTEXT" >> "$FAKE_LOG"\n')
-        os.chmod(fake + "/docker", 0o755)
-        open(tdir + "/.env", "w").write("COMPOSE_FILE=/evil.yml\n"); logf = tdir + "/log"
-        env = {"PATH": fake + ":/usr/bin:/bin", "FAKE_LOG": logf, "COMPOSE_FILE": "/evil.yml", "COMPOSE_PROFILES": "x", "DOCKER_HOST": "tcp://evil:1", "HOME": tdir}
-        try:
-            subprocess.run(["bash", "-c", '. "$1"; dc proj up -d', "x", M + "/bootstrap/lib.sh"], env=env, cwd=tdir, capture_output=True, timeout=20)
-            out = rd(logf) if os.path.isfile(logf) else ""
-        except Exception as e: out = ""; fail("COMPOSE", "dc() did not run: %r" % e)
+    # dc()'s argv is a function of lib.sh's BYTES (it reads compose.yml's PATH only, never its content): memoised per process like caller_ok above
+    dk_ = ("dc", _bytes(M + "/bootstrap/lib.sh"))
+    if dk_ not in _MEMO:
+        with tempfile.TemporaryDirectory() as tdir:
+            fake = tdir + "/bin"; os.makedirs(fake)
+            open(fake + "/docker", "w").write('#!/bin/sh\nprintf "%s\\n" "$@" > "$FAKE_LOG"\nenv | grep -E "^COMPOSE_|^DOCKER_HOST|^DOCKER_CONTEXT" >> "$FAKE_LOG"\n')
+            os.chmod(fake + "/docker", 0o755)
+            open(tdir + "/.env", "w").write("COMPOSE_FILE=/evil.yml\n"); logf = tdir + "/log"
+            env = {"PATH": fake + ":/usr/bin:/bin", "FAKE_LOG": logf, "COMPOSE_FILE": "/evil.yml", "COMPOSE_PROFILES": "x", "DOCKER_HOST": "tcp://evil:1", "HOME": tdir}
+            try:
+                subprocess.run(["bash", "-c", '. "$1"; dc proj up -d', "x", M + "/bootstrap/lib.sh"], env=env, cwd=tdir, capture_output=True, timeout=20)
+                _MEMO[dk_] = (rd(logf) if os.path.isfile(logf) else "", None)
+            except Exception as e: _MEMO[dk_] = ("", e)
+    out, err_ = _MEMO[dk_]
+    if err_ is not None: fail("COMPOSE", "dc() did not run: %r" % err_)
+    if True:
         lines = out.split("\n")
         if "--env-file" not in lines or lines[lines.index("--env-file") + 1:][:1] != ["/dev/null"] or lines.count("-f") != 1 or any(x.startswith(("COMPOSE_", "DOCKER_HOST", "DOCKER_CONTEXT")) for x in lines):
             fail("COMPOSE", "dc() must pass --env-file /dev/null, exactly one explicit -f, and clear COMPOSE_*/DOCKER_HOST from the caller (hostile env leaked or flags missing)")
