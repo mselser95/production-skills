@@ -87,7 +87,6 @@ EMPTYARR_DEBT=(
   "prod-new/template/scripts/changed-line-coverage.sh | owner-gated template file | 2027-03-31"
   "prod-new/template/scripts/error-handling-fitness.sh | owner-gated template file | 2027-03-31"
   "prod-new/template/benchmarks/load/sweep.sh | owner-gated template file | 2027-03-31"
-  "prod-new/modules/service-dotnet/template/gates/in-dotnet.sh | the selftest F10 mutation anchors this exact text; keep always holds PATH | 2027-03-31"
 )
 EMPTYARR_RULE="${EMPTYARR_RULE:-on}"   # `off` exists for the mutation check below: the RED fixture must stop being RED
 # one awk over every file: prints "rel<TAB>line<TAB>NAME" for each unguarded "${NAME[@]}" of a NAME assigned NAME=() in a `set -u` file
