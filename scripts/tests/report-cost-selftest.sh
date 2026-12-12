@@ -33,6 +33,22 @@ out2="$(run --rates "$T/rates.json" "$T/a.jsonl")"
 grep -q '^skill/t1/codex .* | 0.0120$' <<<"$out2"; check "cost only with rates (4000*2+400*10)/1e6" $?
 grep -q '^bare/t1/claude .* | n/a$' <<<"$out2"; check "no tokens -> cost n/a even with rates" $?
 
+cat > "$T/c.jsonl" <<'J'
+{"arm":"skill","task":"t1","host":"codex","pass":true,"duration_s":10,"tokens_in":1000,"tokens_out":100,"tokens_cached":800}
+{"arm":"skill","task":"t1","host":"codex","pass":true,"duration_s":10,"tokens_in":3000,"tokens_out":300,"tokens_cached":200}
+{"arm":"bare","task":"t2","host":"claude","pass":true,"duration_s":10,"tokens_in":500,"tokens_out":50,"tokens_cached":null}
+{"arm":"mix","task":"t3","host":"codex","pass":true,"duration_s":10,"tokens_in":1000,"tokens_out":100,"tokens_cached":500}
+{"arm":"mix","task":"t3","host":"codex","pass":true,"duration_s":10,"tokens_in":9000,"tokens_out":100}
+J
+outc="$(run "$T/c.jsonl")"
+grep -q '^skill/t1/codex | 2 | 2/2 (100%) | 10.0 | 10.0 | 4000 | 400 | 1000 (25.0%) | n/a$' <<<"$outc"; check "cached summed, hit share = cached/in" $?
+grep -q '^bare/t2/claude | 1 | 1/1 (100%) | 10.0 | 10.0 | 500 | 50 | n/a | n/a$' <<<"$outc"; check "null cached prints n/a, not 0 (0%)" $?
+grep -q '^mix/t3/codex | 2 | 2/2 (100%) | 10.0 | 10.0 | 10000 | 200 | 500 (50.0%) | n/a$' <<<"$outc"; check "share only over rows carrying both fields" $?
+cat > "$T/ratesc.json" <<'J'
+{"in": 2.0, "out": 10.0, "cached": 0.5}
+J
+run --rates "$T/ratesc.json" "$T/c.jsonl" | grep -q '^skill/t1/codex .* | 0.0105$'; check "cached priced at its rate, not on top of in (3000*2+1000*0.5+400*10)/1e6" $?
+
 run "$T/empty.jsonl" >/dev/null 2>&1; rc=$?
 [[ "$rc" == 2 ]]; check "empty file exits 2" $?
 run "$T/blank.jsonl" >/dev/null 2>&1; rc=$?

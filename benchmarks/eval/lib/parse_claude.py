@@ -3,7 +3,7 @@
 
 `claude -p --output-format json` prints one object: result, is_error, subtype, usage{input_tokens,
 cache_creation_input_tokens, cache_read_input_tokens, output_tokens}, total_cost_usd (the row field is cost_usd).
-tokens_in counts all three input kinds. When the run was given --json-schema, `claude --help` documents only the
+tokens_in counts all three input kinds; tokens_cached = cache_read_input_tokens (a subset of tokens_in), null when absent, never 0. When the run was given --json-schema, `claude --help` documents only the
 flag, NOT the result field that holds the document. This code accepts `structured_output` (the name the headless
 JSON result is expected to use; to be confirmed by a paid probe): if that field is a JSON object it is written, as
 JSON text, to the output file (the grader's input); otherwise the `result` text is.
@@ -90,7 +90,8 @@ def parse(src):
         if type(cost) not in (int, float) or not (0 <= cost < float("inf")):   # NaN fails the comparison too
             return None, text, None, "total_cost_usd is not a finite number >= 0", ""
     tin = u["input_tokens"] + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0)
-    return None, text, {"tokens_in": tin, "tokens_out": u["output_tokens"], "cost_usd": cost}, None, ""
+    return None, text, {"tokens_in": tin, "tokens_out": u["output_tokens"],
+                                "tokens_cached": u.get("cache_read_input_tokens"), "cost_usd": cost}, None, ""
 
 
 def main():
@@ -99,7 +100,7 @@ def main():
         cls, text, u, uerr, detail = parse(src)
     except OSError as ex:
         cls, text, u, uerr, detail = "stream-incomplete", "", None, None, "output unreadable (%s)" % type(ex).__name__
-    doc = {"tokens_in": None, "tokens_out": None, "cost_usd": None}
+    doc = {"tokens_in": None, "tokens_out": None, "tokens_cached": None, "cost_usd": None}
     if cls:
         text = ""
         doc["error"] = cls + (": " + detail if cls == "host-error" else "")
