@@ -37,9 +37,12 @@ Worst case (the evidence core or the runner changes, all legs run): ~12 legs x (
 no suite input: every leg still starts a runner (checkout + gate-check, ~15 s) = ~3 runner-minutes; a push that touches one suite's input runs only that suite's legs.
 A job-level planner emitting a filtered matrix would bring the idle cost to ~0: follow-up.
 
-## host-live-smoke: debt
-OUT of the job. 46 mutants, each a full run of the suite: legs of 6 mutants took > 20 min. The `MUTANT_SHARD` hook stays in the suite. A fail-fast variant
-(`HLS_FAILFAST`) was tried and NOT kept: not proven to keep every mutant RED. Needs a faster mutant harness (stop at the first FAIL inside a mutant run) before it fits 2 minutes.
+## host-live-smoke: 60 legs of 1 mutant
+IN the job since 2026-12-12 (P03): 60 mutants, 60 shards (MUTANT_SHARD=i/60), one mutant per leg, because each mutant is a full run of the
+94-case suite (56 s on a quiet 8-core Mac when the mutant is RED early; far longer for mutants that leave the e2e cases waiting on a timeout:
+`refusal` took 402 s locally). Legs of 6 took > 20 min. The matrix is hand-listed (ci-mutation-shard-selftest.sh section 1 pins plan = matrix),
+so dropping a leg is RED there. The first CI run after P03 is the measurement; a leg still over budget is a mutant whose RED needs the suite to
+stop at its first FAIL (HLS_FAILFAST was tried and not kept: not proven to keep every mutant RED).
 
 ## Other measured facts
 - Without procps the selftest-pool control exits 2 ("ps cannot report a process state"); without PyYAML the evidence-cache-ci attest cases fail: the job installs PyYAML and strace.
