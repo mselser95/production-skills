@@ -111,6 +111,7 @@ scripts/tests/card-coverage-selftest.sh	22
 scripts/tests/card-lint-selftest.sh	6
 scripts/tests/changeset-check-selftest.sh	5
 scripts/tests/ci-durations-selftest.sh	1
+scripts/tests/ci-status-selftest.sh	15
 scripts/tests/ci-mutation-shard-selftest.sh	6
 scripts/tests/counts-selftest.sh	1
 scripts/tests/doc-templates-selftest.sh	6

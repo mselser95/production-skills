@@ -59,6 +59,7 @@ scripts/tests/ci-mutation-shard-selftest.sh	.
 scripts/tests/undefined-helper-check-selftest.sh	.	tool:ln
 scripts/tests/assemble-parity-selftest.sh	.
 scripts/tests/changeset-check-selftest.sh	.
+scripts/tests/ci-status-selftest.sh	.
 scripts/tests/ds-gallery-selftest.sh	.
 scripts/tests/ds-ui-selftest.sh	.
 scripts/tests/evidence-record-selftest.sh	.
