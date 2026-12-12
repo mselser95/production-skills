@@ -38,6 +38,9 @@ processors:
 ## Trade-offs
 Full tracing gives exact causal chains and costs storage and CPU; sampling cuts cost and can miss a rare slow case, which tail-based keeping reduces. Metrics are cheap and aggregate well but say nothing of an individual request. Hosted stores trade money for no operations work.
 Reverse the full-trace plan when sampling at the source already costs too much, and rely on metrics plus error-only traces.
+
+Reversal trigger: Raise trace sampling from 1% when the debug rate of unsampled failures exceeds 1 per week; lower it when trace storage passes 5% of infra cost. [own: one unexplained failure a week signals under-sampling]
+
 ## Failure modes
 - The monitoring store itself overloads from cardinality. Detect it with active series count per service and an alert at 80 percent [own: planning figure tuned per workload] of the budget.
 - Broken context propagation leaves traces cut into pieces. Detect it with the share of spans with no parent that are not edge spans.

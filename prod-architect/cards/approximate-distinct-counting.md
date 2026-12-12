@@ -23,6 +23,9 @@ Scale: Exact sets cost memory per distinct item, so 100 million ids of 16 bytes 
 - Very small cardinalities where an exact set is cheaper and exact. [own: below a few thousand items the exact set costs less memory]
 ## Trade-offs
 Sketches give fixed memory, cheap merges and constant-time updates, at the cost of a known relative error and no ability to list or delete individual items. Exact sets give exact answers and membership but grow with cardinality and are costly to merge across windows. Reverse toward exact counts when an estimate drives money or when deletion of a user's data must remove them from the count.
+
+Reversal trigger: Return to exact counting when the set holds under 1 million items, or when the error bar of about 2% (sketch with 2^14 registers) breaks a billing or audit use. [own: 2^14 registers give a standard error near 0.8 percent by the sketch formula, rounded up for merges]
+
 ## Failure modes
 - Estimates drift because the hash input changed format (case, whitespace) between producers. Detect by comparing a sketch estimate with an exact count on a daily sample.
 - Sketches with different register counts merged. Detect with a precision field stored beside each sketch and a check before merge.

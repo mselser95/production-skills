@@ -27,6 +27,9 @@ Scale: Fan-out is page size divided by entry size: an 8 KB page with 40-byte ent
 - Indexing every column: each index is another tree to update on every write. [own: write cost grows with the index count]
 ## Trade-offs
 Low fill factor trades disk and cache space for fewer splits; high fill factor trades split cost on random inserts for density. A narrow monotonic key gives dense, cache-friendly trees and a hot right edge under concurrent inserts, and it leaks creation order; random keys spread inserts and break locality. Reverse to a random or hash-prefixed key only when contention on the last page, observed in lock waits, limits insert rate.
+
+Reversal trigger: Change the key when the index no longer fits in memory (index size above 60% of RAM) or when lock waits on the last page cap inserts; switch to hashed or random keys only then. [own: 60 percent of memory leaves room for the table pages and connections]
+
 ## Failure modes
 - Index outgrows memory and reads turn into disk reads. Detect with buffer hit ratio and index size against memory.
 - Index bloat after heavy random updates. Detect it with index size per row against the table baseline.

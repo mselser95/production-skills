@@ -24,6 +24,9 @@ Scale: Above about 1 TB scanned per query, one node stops being enough; below 10
 - Using the scan engine for point lookups by key. [own: each lookup touches column files per field and loses to a row store]
 ## Trade-offs
 Stragglers in the leaves set the latency of a tree; duplicate scheduling of slow tablets reduces it at the price of extra work.
+
+Reversal trigger: Add duplicate scheduling of a slow tablet when the slowest 1% of leaf tasks take more than 3 times the median; drop it when the extra work exceeds 10% of cluster CPU. [own: 3 times the median marks a task as a straggler, not noise]
+
 ## Failure modes
 - Straggler leaf stretches p99. Detect with per-leaf task time against the median.
 - Shuffle memory exhausted. Detect with shuffle buffer usage per query.

@@ -22,6 +22,9 @@ Scale: More than a handful of derived fields per entity, or more than 2 stores h
 - Control flow that decides order of updates in many places; scattered order rules make state transitions depend on call order. [cite: paper:out-of-the-tar-pit]
 ## Trade-offs
 Deriving everything keeps one source of truth and costs recomputation or read latency; caches buy latency and bring consistency work. The paper argues from principles, with no measurement on a system; treat it as design pressure. Reverse for a derived value read much more often than its inputs change, when a cache with an owner pays.
+
+Reversal trigger: Re-derive stored state when derived values drift more than once per quarter, or when more than 3 modules mutate the same state. [own: one drift a quarter means derivation is cheaper than synchronising]
+
 ## Failure modes
 - A derived copy drifts from its source. Detect with a periodic rebuild-and-compare job and its mismatch count.
 - Ordering bugs after a refactor. Detect with failing transition tests that fix the order of events.

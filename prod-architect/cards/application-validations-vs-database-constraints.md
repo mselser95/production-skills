@@ -30,6 +30,9 @@ ALTER TABLE orders VALIDATE CONSTRAINT orders_customer_fk;
 - Adding a constraint to a large live table without validating existing rows first; the migration fails or locks. [own: existing violations block the constraint]
 ## Trade-offs
 Database constraints make integrity hold under any concurrency and any client, at the cost of schema migrations and handling one more error type. Application validations give nicer messages and portability but are not safe under concurrency for rules that span rows. Reverse toward app-only checks only for rules confined to one row; reverse toward constraints the first time a duplicate or orphan is found in production.
+
+Reversal trigger: Move a rule from the database to the application only when the constraint's lock wait or migration cost keeps p99 writes above budget by over 20% and the rule is advisory rather than an invariant. [own: a fifth extra write latency is where teams start to bypass constraints]
+
 ## Failure modes
 - Duplicate rows that the application believed impossible. Detect with a periodic query counting duplicates per supposedly unique column.
 - Orphaned child rows after concurrent deletes. Detect with an anti-join count of children without parents.

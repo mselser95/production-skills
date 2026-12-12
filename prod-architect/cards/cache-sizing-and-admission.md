@@ -34,6 +34,9 @@ cache:
 ## Trade-offs
 Reverse when the filter or sizing work does not raise hit ratio on a replayed trace: fall back to plain eviction and a larger cache. [own: measure before keeping complexity]
 Admission filters spend a little memory and CPU per access to raise hit ratio. In-process caches give the lowest latency but duplicate data per node and invalidate slowly. A filter saves a remote lookup at the cost of rebuilds and false positives.
+
+Reversal trigger: Remove the admission filter when a trace replay shows under 1 point of hit ratio gained or the filter uses over 5% of the cache's memory. [own: a filter taking 5 percent of cache memory must return at least that much hit ratio]
+
 ## Failure modes
 - Hit ratio decays after a traffic shift because counters are stale. Detect with hit ratio per hour against baseline.
 - A scan or batch job evicts the hot set. Detect with eviction rate spikes correlated with the job schedule.

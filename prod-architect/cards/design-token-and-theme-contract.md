@@ -21,6 +21,9 @@ Scale: Worth a package at more than 2 consumers or 2 themes, below that a single
 - Copying hex values into components; the next rebrand edits every file and misses some. [own: a literal cannot be found by searching for its role]
 ## Trade-offs
 One token source gives a single place to change a decision and a type-checked boundary, and costs a build step and a contract to maintain; per-component constants cost nothing at first and drift at the second redesign. Reverse when components move to a build-time styling system that already gives the same missing-key guarantee. [own: assuming the second mechanism checks keys at compile time, the test duplicates it]
+
+Reversal trigger: Introduce a token source when more than 3 components repeat the same visual constant or a theme change needs edits in over 10 files. [own: ten files edited per theme change is a review burden]
+
 ## Failure modes
 - A theme misses a key and falls back to a browser default. Detect with the key-equality test failing in CI.
 - A palette edit lowers contrast. Detect with the contrast test over declared pairs failing in CI.

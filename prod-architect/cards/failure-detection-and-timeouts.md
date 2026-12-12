@@ -27,6 +27,9 @@ Scale: A safe timeout T satisfies T > longest pause + p99.99 round trip; with he
 - Declaring death on one missed probe. [own: a single loss is common and the verdict triggers expensive actions]
 ## Trade-offs
 A short T detects faults fast and causes false positives (failovers and duplicated work); a long T is stable and lengthens every outage by the difference. Move to adaptive timeouts when false-positive failovers recur.
+
+Reversal trigger: Lengthen the failure timeout when false suspicions exceed 1 per day per cluster, and shorten it when detection time passes 20% of the availability budget. [own: one false suspicion a day wears down operator trust]
+
 ## Failure modes
 - False-positive failover during a pause. Detect with failovers where the old owner later reports healthy.
 - Slow detection extends downtime. Detect with time from fault to action in drills.

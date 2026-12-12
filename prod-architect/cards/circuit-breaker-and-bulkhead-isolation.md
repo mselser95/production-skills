@@ -22,6 +22,9 @@ Scale: Needed once one slow dependency can hold every worker: with 200 workers, 
 - Sharing one thread pool across dependencies and calling it isolation. [cite: paper:release-it-stability-patterns]
 ## Trade-offs
 Breakers add a failure mode of their own, a dependency that has recovered while the breaker stays open, and cost a fallback to design. Bulkheads waste capacity, because shares that are idle cannot be borrowed and separate queues wait longer than one pooled queue at the same utilisation [cite: paper:kleinrock-queueing-systems]. A breaker still helps with a single failing dependency, because it sheds calls the dependency cannot serve; drop it only when the fallback is the same error and a timeout plus a retry budget already bounds the added load. Prefer a bulkhead where one dependency is slow and a breaker where it is failing.
+
+Reversal trigger: Open a breaker above 50% errors over a 10 s window with at least 20 calls, and drop a bulkhead when its idle share stays over 60% for a week. [own: 20 calls in 10 s gives a half-rate estimate more than a few failures of noise]
+
 ## Failure modes
 - A breaker stuck open after recovery: detect with open duration beyond the probe interval and the dependency's own success rate.
 - A bulkhead share too small for normal peaks: detect with rejected-by-limit counts at normal load.

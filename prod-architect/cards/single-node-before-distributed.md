@@ -31,6 +31,9 @@ pgbench -c 64 -j 8 -T 300 -P 10 appdb
 ## Trade-offs
 One node gives simple failure semantics, local transactions and low cost, but a hard capacity ceiling and a larger blast radius per host. Distribution gives headroom and fault isolation and adds coordination: network round trips, partial failure, rebalancing and operations burden. Hot standby on a second node recovers most of the availability without the scale-out complexity.
 Reverse when the tuned single node, on the largest affordable instance, misses the forecast peak or the availability target.
+
+Reversal trigger: Distribute when one node exceeds 70% of CPU, memory or disk at peak after tuning, or its restore time exceeds the recovery objective. [own: 70 percent leaves a third for a node failure]
+
 ## Failure modes
 - Capacity is hit on a Friday because the ceiling was never measured. Detect it by tracking saturation of the busiest resource weekly, with an alert at 70 percent [own: planning figure tuned per workload] of the benchmarked ceiling.
 - The cluster is slower than the old node. Detect it by keeping the single-node benchmark in CI and comparing end-to-end throughput per core after each topology change.

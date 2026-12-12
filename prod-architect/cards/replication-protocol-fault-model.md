@@ -23,6 +23,9 @@ Scale: Cluster of 3 to 7 members; above that every decision waits for a larger q
 - Letting every proposer start rounds whenever a timeout fires; two proposers can keep preempting each other with higher numbers and no value is ever chosen. [cite: paper:paxos-made-simple]
 ## Trade-offs
 Majority agreement costs one round trip to a majority per decision and stops when a majority is unreachable. For Byzantine tolerance see replicated-state-machine-scope.
+
+Reversal trigger: Add a membership-change path when a cluster must change size more than 1 time per quarter, rehearsed at least 2 times a year; keep durable acceptor state on disk with fsync at every promise. [own: one membership change a quarter is the minimum to rehearse the path]
+
 ## Failure modes
 - Dueling proposers or an election storm. Detect with the leader-change count per hour and the ratio of rejected to accepted prepare messages.
 - A recovering replica votes from stale state. Detect with a recovery-in-progress gauge that must be nonzero before any vote from that replica is counted.

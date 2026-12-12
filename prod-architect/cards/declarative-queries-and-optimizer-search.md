@@ -21,6 +21,9 @@ Scale: Hand-pinned plans start to cost more than they save once a query joins mo
 - Embedding access order in application loops over a store that offers joins. [cite: ddia2:ch03]
 ## Trade-offs
 A declarative layer gives adaptivity and loses predictability: a plan can change after a statistics refresh. Pinning gives stability and loses adaptation.
+
+Reversal trigger: Hand-write access code only for a path where the optimizer picks a plan more than 10 times slower than the best alternative after statistics are refreshed. [own: ten times slower than the best plan is a defect, not tuning]
+
 ## Failure modes
 - Plan regression after statistics change. Detect it with per-query latency against its baseline and plan hash changes.
 ## Alternatives

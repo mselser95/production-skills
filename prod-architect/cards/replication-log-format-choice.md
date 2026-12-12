@@ -10,7 +10,7 @@ related: change-data-capture, leader-failover-and-sync-replication
 ---
 ## When
 Preconditions: One leader feeds followers, you must upgrade the database engine without a write outage, and you can say whether any non-database consumer (search index, warehouse, cache) must read the same change stream.
-Scale: Matters once an engine upgrade window above a few minutes of write downtime is unacceptable, or at least one outside consumer needs the changes. [own: below that, the default log of your engine is enough]
+Scale: Matters once an engine upgrade window above a few minutes of write downtime is unacceptable, or at least one outside consumer needs the changes. [own: below that, the default log of your engine is enough] Numeric bar: a write downtime window over 5 minutes, or 1 or more outside consumers. [own: five minutes of write downtime exceeds most upgrade windows]
 ## Choose
 - Prefer a row-level (logical) log when followers may run a newer engine version than the leader: it is decoupled from the storage format, so you upgrade followers first, fail over, then upgrade the old leader. [cite: ddia1:ch05] [tools: db-postgres]
 - Accept a storage-level (physical) log only when leader and followers always run the same version and layout: it is a byte-level description of disk changes, so a version mismatch usually forces a write outage to upgrade. [cite: ddia1:ch05]
@@ -24,6 +24,9 @@ Scale: Matters once an engine upgrade window above a few minutes of write downti
 - Copying data files from a live leader to build a follower. [cite: ddia1:ch05]
 ## Trade-offs
 A row-level log costs a little more volume per multi-row statement than shipping the statement; in return it buys upgrade freedom and a reusable change feed. Reverse to a storage-level log when the same-version rule holds, you never feed outside consumers and byte-exact replicas matter more than upgrade freedom.
+
+Reversal trigger: Move to a row-level log when over 1 outside consumer needs changes or an upgrade window above 5 minutes is not acceptable; keep statements only for single-version pairs. [own: a 5 minute write downtime is the common upgrade window limit]
+
 ## Failure modes
 - Followers diverge from the leader after a nondeterministic statement. Detect with a periodic row-count and checksum comparison on a sampled table between leader and follower.
 - A follower seeded from a copy without a log position silently misses or repeats changes. Detect with the same checksum comparison right after catch-up, and alert on a follower whose replayed position never reaches the leader's.

@@ -25,6 +25,9 @@ Scale: A local call costs well under 1 microsecond and a same-zone network call 
 - Assuming the callee's state is unchanged after a timeout; it may have completed, failed, or still be running. [own: a timeout reports the caller's patience only]
 ## Trade-offs
 Explicit remote interfaces are more verbose and force callers to handle three outcomes, but they keep failure handling where the decision belongs. Transparent remoting is convenient until the first partial failure, when every caller discovers it lacked a policy. Reverse toward fine-grained calls only inside one process; reverse toward coarse explicit messages the moment a call crosses a machine.
+
+Reversal trigger: Collapse a remote interface into a local call when two services have over 50 calls per request path; batch when per-call cost exceeds 5 ms. [own: 50 calls at 1 ms each cost the whole latency budget]
+
 ## Failure modes
 - Retry after an indeterminate result duplicates a side effect. Detect with duplicate request-key hits on the callee and a reconciliation count of double effects.
 - N+1 remote calls per request after a module is split out. Detect with calls-per-request histogram per route from tracing.

@@ -9,7 +9,7 @@ related: consensus-when-you-need-it, conflict-resolution-multi-writer, consisten
 ---
 ## When
 Preconditions: Events from more than one node must be ordered or a consistent view must be read, and you know the worst-case clock offset between nodes in milliseconds. [own: measured offset is the checkable input]
-Scale: Wall-clock ordering is safe only when events on one key are further apart than the offset bound; below that, use a logical order. [own: rule of thumb comparing event spacing to clock offset]
+Scale: Wall-clock ordering is safe only when events on one key are further apart than the offset bound; below that, use a logical order. [own: rule of thumb comparing event spacing to clock offset] Numeric bar: an offset bound of about 10 ms. [own: ten milliseconds is a plausible synchronised-clock offset]
 ## Choose
 - Order causally related events with logical clocks: a counter per node merged on receipt gives an order consistent with cause and effect, and nothing more. [cite: paper:time-clocks-ordering-events]
 - When you want timestamps that stay close to real time and still respect causality, use a hybrid clock that pairs a physical reading with a logical counter. [cite: paper:logical-physical-clocks]
@@ -28,6 +28,9 @@ Scale: Wall-clock ordering is safe only when events on one key are further apart
 ## Trade-offs
 Reverse when a single node can assign all orders: then a local sequence is simpler than any distributed clock.
 Logical clocks are cheap and exact for causality but carry no real time. Hybrid clocks add a small amount of state per timestamp. Bounded-uncertainty time needs a source with a known error bound (cloud bounded-uncertainty clock services now exist) and adds commit latency equal to the uncertainty. Hybrid clocks do not give external consistency.
+
+Reversal trigger: Use a logical order when event gaps on one key can fall under the clock offset bound, for example 10 ms with NTP; use bounded-uncertainty time only with a bound under 10 ms. [own: 10 ms is a common NTP offset on a well-run network]
+
 ## Failure modes
 - Silent reordering from skew. Detect with a clock offset gauge per node and an alert when offset exceeds the budget.
 - Hybrid clock racing ahead of real time after a bad peer. Detect by alerting on the gap between logical and physical components.

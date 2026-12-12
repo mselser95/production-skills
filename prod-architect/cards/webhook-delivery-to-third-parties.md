@@ -25,6 +25,9 @@ Scale: Planning figures: 1000 events per second, a 10 s response timeout and one
 - Sharing the retry queue with first attempts, which lets a failing receiver delay healthy ones. [own: retries are a different priority class]
 ## Trade-offs
 Per-receiver queues cost state and operations and keep failures local. A long retry schedule helps receivers that are down for hours and delays the verdict that a receiver is gone. Reverse to a shorter schedule and earlier disabling when parked-event volume costs more than the occasional late receiver.
+
+Reversal trigger: Disable a receiver after 3 days of consecutive failures and cap retries at about 10 attempts with exponential delay; add a per-receiver queue when one receiver exceeds 20% of delivery volume. [own: three days matches weekend receiver outages]
+
 ## Failure modes
 - A receiver slows and its connections pile up: detect with in-flight deliveries per receiver and alert at its cap.
 - Events lost between commit and send: detect by reconciling committed event rows against delivery attempts and alarming on any unsent row older than the first retry gap.

@@ -24,6 +24,9 @@ Scale: Failfast pays when restart or takeover completes well inside the availabi
 - A standby that shares the primary's power, network or deployment batch. [own: shared fate turns two failures into one]
 ## Trade-offs
 Failfast plus restart turns many faults into short, bounded outages and keeps data clean, at the cost of visible restarts and the need for a supervisor and standby. Limping along keeps the process up but risks silent corruption that costs far more later. Reverse toward local recovery (retry inside the process) only for an error that is known transient and touches no shared state, such as one timed-out read.
+
+Reversal trigger: Add a restart backoff when a component restarts more than 5 times in 10 minutes, and stop masking with restarts when a supervisor restart rate stays above 1 per hour. [own: five restarts in ten minutes is a crash loop by orchestrator defaults]
+
 ## Failure modes
 - Crash loop on a deterministic bug. Detect with restarts per pod per 10 minutes and back-off state; page when it exceeds 3.
 - Standby not caught up at takeover, losing recent work. Detect with replication lag at the moment of failover.

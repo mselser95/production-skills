@@ -25,6 +25,9 @@ Scale: A scatter query waits for the slowest of N shards: if each is slow with p
 - A shard map hard coded in clients. [own: every rebalance would need a client release]
 ## Trade-offs
 Local indexes shift cost to reads, global ones to writes and lag. Reverse a global index when its lag exceeds the staleness users accept; reverse a local one when scatter p99 misses the budget.
+
+Reversal trigger: Use a global index when over 30% of queries filter by the secondary attribute and scatter across over 8 shards; local indexes are fine below that. [own: eight shards scattered make tail latency of the slowest dominate]
+
 ## Failure modes
 - Index lags behind data. Detect with a count of rows missing from the index in a sampled check.
 - Stale routing sends writes to the wrong shard. Detect with a misroute error counter.

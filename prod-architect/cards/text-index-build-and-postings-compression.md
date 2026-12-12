@@ -22,6 +22,9 @@ Scale: Consider an own index when documents exceed 10 million or queries need ra
 - Rebuilding the whole index on each document write. [own: write cost grows with collection size, so ingest stalls as the corpus grows]
 ## Trade-offs
 Heavier compression shrinks I/O and costs CPU on decode; skip pointers speed long lists and grow the index slightly. Batched merging delays visibility of new documents by the flush interval.
+
+Reversal trigger: Delegate to the database or a search engine when the corpus is under 10 million documents and writes need freshness under 1 s; self-build only above that with a need the engine cannot meet. [own: 10 million documents is within a database index's range]
+
 ## Failure modes
 - Index merge cannot keep up. Detect with side-index size and age of the oldest unmerged document.
 - Query latency tail from a few huge lists. Detect with p99 per query and per-term list length.

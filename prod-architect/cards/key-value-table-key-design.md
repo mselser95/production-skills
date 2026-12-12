@@ -22,6 +22,9 @@ Scale: One partition serves about 3000 read and 1000 write capacity units per se
 - Storing blobs in items; keep the bytes in an object store and a pointer here. [own: an item over 400 KB is refused outright]
 ## Trade-offs
 One table with overloaded keys answers the listed patterns at predictable cost and refuses everything else: a new question needs a new index or a backfill, not a new query. Table keys and local indexes cannot be changed after creation (the unit refuses a changed key schema; the local-index rule is vendor documentation), so the pattern table must be right before the first deploy. A relational store answers questions nobody listed at the price of a planner, a primary to size and vacuum work. Move back to a relational store the first time two new access patterns arrive in one quarter that no key can answer.
+
+Reversal trigger: Move to a relational store when over 20% of access patterns need ad hoc filters or joins, or index count passes 5. [own: five indexes is the usual cap before write cost dominates]
+
 ## Failure modes
 - Throttling on a hot partition: detect with the throttled-request metric per table and index, and alarm on any sustained rate.
 - A global secondary index that lags its table: detect with the index replication delay metric and alarm above the freshness promise.

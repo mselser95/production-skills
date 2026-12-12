@@ -25,6 +25,9 @@ Scale: Micro-batches fit when the latency target is at least 2 x the shortest ba
 - Picking a streaming engine for a job whose consumers read results once an hour. [own: an hourly batch is simpler to operate] [tools: db-clickhouse]
 ## Trade-offs
 Micro-batching gives simple fault recovery, straggler handling and code shared with batch, at the cost of latency bounded below by the interval. Record-at-a-time gives the lowest latency but needs per-operator state checkpoints and careful recovery. Reverse toward record-at-a-time when the latency target drops below the interval you can sustain; reverse toward micro-batch or plain batch when recovery complexity, not latency, is the main pain.
+
+Reversal trigger: Move to record streaming when the latency target is under 1 s; micro-batches are fine above 5 s. [own: one second is the latency below which batch overhead dominates]
+
 ## Failure modes
 - Batch processing time exceeds the batch interval, so the queue of pending batches grows. Detect with processing time over interval ratio, alerting above 0.8.
 - Recovery after node loss takes too long because lineage is long. Detect with time since last checkpoint and measured recovery time in drills.
