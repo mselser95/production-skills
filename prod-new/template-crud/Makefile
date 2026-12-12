@@ -1,4 +1,4 @@
-.PHONY: check-registries verify-standard verify-standard-group verify-standard-merge bench lint test race coverage architecture chaos e2e fuzz verify check-fast test-advisory kill-durability error-handling-fitness gate-hygiene-fitness image-pinned-fitness help template-drift acceptance acceptance-audit probe-selftests acceptance-audit-selftest-run crash-only-selftest sim load soak
+.PHONY: check-registries verify-standard verify-standard-group verify-standard-merge bench lint test race coverage architecture chaos e2e fuzz verify check-fast test-advisory kill-durability error-handling-fitness gate-hygiene-fitness image-pinned-fitness dependabot-coverage-fitness help template-drift acceptance acceptance-audit probe-selftests acceptance-audit-selftest-run crash-only-selftest sim load soak
 SHELL := /usr/bin/env bash
 
 # The root every gate script operates on: THIS directory. In the single layout
@@ -40,6 +40,7 @@ check-fast:
 	$(MAKE) error-handling-fitness
 	$(MAKE) gate-hygiene-fitness
 	$(MAKE) image-pinned-fitness
+	$(MAKE) dependabot-coverage-fitness
 	$(MAKE) crash-only-selftest
 	@echo "Sweeping the probe's own presence checks for prose-only evidence..."
 	@bash scripts/row-vacuity-sweep.sh
@@ -300,6 +301,10 @@ gate-hygiene-fitness:
 image-pinned-fitness:
 	bash scripts/tests/image-pinned-fitness-selftest.sh
 	bash scripts/image-pinned-fitness.sh
+
+dependabot-coverage-fitness:
+	bash scripts/tests/dependabot-coverage-fitness-selftest.sh
+	bash scripts/dependabot-coverage-fitness.sh
 
 # Currency, not integrity. --local needs no template and so runs anywhere,
 # including CI; the full check (are we behind upstream?) needs the installed
