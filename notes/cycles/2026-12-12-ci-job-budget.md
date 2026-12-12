@@ -99,3 +99,23 @@ all images concurrently and the timescale leg also pre-pulls the timescaledb ref
 (same pin, no second copy). Makefile, matrix and the `db-ci-wired.sh` pins untouched.
 
 Measured after: see the hand-back / commit message (filled from the CI run on the head).
+
+## suite inputs shard 2: `strace: ptrace(PTRACE_LISTEN,pid:N,sig:0): Input/output error` (2026-12-12 evening)
+
+Symptom: master `PR` runs on e766e498 (job 150709321978) and c96c48a1 (job 150711538233) failed ONLY shard 2, ONLY the row
+`scripts/tests/select-example-selftest.sh`: "exited 1 under strace ... last output `ok events: go vet ./...` then
+`strace: ptrace(PTRACE_LISTEN...): Input/output error`". Runs c22be4a2, 8c2e3a7a (same row, same shard) passed: a race, not a
+deterministic break. Runner image 20261129.15.1, strace from apt (the log prints no `strace -V`; the job step is
+`apt-get install strace`, i.e. the image's distro build).
+Cause (from the evidence, not reproduced: no Linux container allowed at this disk level): strace issues PTRACE_LISTEN to
+resume a tracee that is in a group-stop; EIO is the kernel saying the tracee is no longer in that state (it was killed or
+exited between the stop and the call). The row is the only one running `go build/vet/test` (dozens of threads, SIGURG
+preemption signals, exits racing). Until 33704536 (`--seccomp-bpf`) this row ran under plain `strace -ff` for many runs
+without the error; every failure is after it. `--seccomp-bpf` makes strace trace only the filtered syscalls and leave the
+rest of the thread's stops to the kernel, which widens the window in which a multi-threaded exit meets a group-stop
+notification. The strace manual documents `--seccomp-bpf` as requiring `-f` and as changing which stops are reported.
+Not proven: that plain mode can never hit the same race (it did not in the runs before the change).
+Fix: a per-row column `@plain-strace` in benchmarks/suite-inputs.tsv; the tracer drops `--seccomp-bpf` for a row that
+declares it (scripts/suite-inputs-check.sh); the cache recorder and the CI planner ignore the column (it is no pathspec).
+Only select-example-selftest declares it; the other rows (kafka 541 s -> 101 s on shard 0) keep the filter.
+No retry anywhere. Proof: suite-inputs-check-selftest cases bpf_default_row / plain_strace_row.

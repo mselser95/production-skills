@@ -215,13 +215,13 @@ for suite in ${suites[@]+"${suites[@]}"}; do
   [ -n "$row" ] || die "no row for $suite in $tsv"
   [ -f "$root/$suite" ] || die "the suite file $suite does not exist under $root"
   IFS=$'\t' read -r -a ps <<<"$row"
-  paths=(); tools=$shared_tools; usegit=0
-  for e in "${ps[@]}"; do case $e in tool:*) tools=$tools$'\n'${e#tool:} ;; @git) usegit=1 ;; *) paths+=("$e") ;; esac; done
+  paths=(); tools=$shared_tools; usegit=0; bpf=--seccomp-bpf
+  for e in "${ps[@]}"; do case $e in tool:*) tools=$tools$'\n'${e#tool:} ;; @git) usegit=1 ;; @plain-strace) bpf='' ;; *) paths+=("$e") ;; esac; done
   ((${#paths[@]})) || die "the row for $suite declares no pathspec"
   printf '%s\n' "$tools" | LC_ALL=C sort -u >"$scratch/dtools"
   git -C "$root" ls-files -z --cached --others --exclude-standard -- ${paths[@]+"${paths[@]}"} | tr '\0' '\n' | LC_ALL=C sort -u >"$scratch/declared" || die "git ls-files failed for $suite"
   rm -f "$scratch"/trace.* "$scratch"/reads* "$scratch/rel" "$scratch"/u.*
-  (cd "$root" && strace -ff --seccomp-bpf -qq -y -s 4096 -e 'trace=%file,%process,getdents64,?getdents' -o "$scratch/trace" -- bash "$suite" </dev/null >"$scratch/out" 2>&1)
+  (cd "$root" && strace -ff ${bpf:+$bpf} -qq -y -s 4096 -e 'trace=%file,%process,getdents64,?getdents' -o "$scratch/trace" -- bash "$suite" </dev/null >"$scratch/out" 2>&1)
   srv=$?
   for f in "$scratch"/trace.*; do echo "${f##*.} $f"; done | LC_ALL=C sort -n | cut -d' ' -f2- >"$scratch/tlist"
   mapfile -t tfiles <"$scratch/tlist"

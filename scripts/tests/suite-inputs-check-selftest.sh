@@ -231,6 +231,17 @@ ln -s "$(command -v strace)" "$bin/strace"
 out=$(cd "$r" && PATH=$bin "$bin/bash" "$subject" --root "$r" suites/idle.sh 2>&1); rc=$?
 eq no_strace_control "0|ok suites/idle.sh: 1 repo files read, all declared, 0 tools declared" "$rc|$out"
 
+# 7 @plain-strace: a row that declares it is traced WITHOUT --seccomp-bpf (a multi-threaded toolchain dies with
+# `ptrace(PTRACE_LISTEN): Input/output error` under it); every other row keeps the filter. A logging shim records argv.
+shim=$t/shim; mkdir -p "$shim"; realstrace=$(command -v strace)
+printf '#!/bin/sh\necho "$*" >>"%s/argv"\nexec "%s" "$@"\n' "$shim" "$realstrace" >"$shim/strace"; chmod +x "$shim/strace"
+row "suites/idle.sh${T}suites/idle.sh"
+: >"$shim/argv"; (cd "$r" && PATH=$shim:$PATH bash "$subject" --root "$r" suites/idle.sh >/dev/null 2>&1)
+eq bpf_default_row "1" "$(grep -c -e '--seccomp-bpf' "$shim/argv")"
+row "suites/idle.sh${T}suites/idle.sh${T}@plain-strace"
+: >"$shim/argv"; out=$(cd "$r" && PATH=$shim:$PATH bash "$subject" --root "$r" suites/idle.sh 2>&1); rc=$?
+eq plain_strace_row "0|0|1" "$rc|$(grep -c -e '--seccomp-bpf' "$shim/argv")|$(grep -c -e '-ff' "$shim/argv")"
+
 echo "$ok ok, $bad failed"
 ((bad == 0)) || exit 1
 exit 0

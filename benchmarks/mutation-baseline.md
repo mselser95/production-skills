@@ -117,7 +117,7 @@ here would be a threshold nobody derived.
 | `selftest-pool-selftest.sh` | 58 |
 | `service-python-gates-selftest.sh` | 131 |
 | `skill-audit-selftest.sh` | 173 |
-| `suite-inputs-check-selftest.sh` | 56 |
+| `suite-inputs-check-selftest.sh` | 58 |
 | `suite-inputs-shards-selftest.sh` | 2 |
 | `report-cost-selftest.sh` | 14 |
 | `sqs-terraform-contract-selftest.sh` | 4 |
