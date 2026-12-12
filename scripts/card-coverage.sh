@@ -59,16 +59,21 @@ if not mods:
     out.append("FAIL no modules under %s" % opt["--modules"]); refused = True
 # sources, from the index
 src, have_index = [], os.path.isfile(opt["--index"])
+doc_auth = {}  # doc:<id> row -> the card ids its authoritative_for column names (column 8)
 if have_index:
     for l in open(opt["--index"], encoding="utf-8").read().split("\n"):
         if l.strip() and not l.startswith("#"):
-            src.append(l.split("\t")[0].strip())
+            fl = [x.strip() for x in l.split("\t")]
+            src.append(fl[0])
+            if fl[0].startswith("doc:"):
+                doc_auth[fl[0]] = csv(fl[7]) if len(fl) > 7 else []
 if have_index and not src:
     out.append("FAIL index %s has no data rows (--allow-empty is for a MISSING index only)" % opt["--index"]); refused = True
 elif not have_index and not allow_empty:
     out.append("FAIL no index at %s (pass --allow-empty only until the index lands)" % opt["--index"]); refused = True
 # cards, through the lint's own parser (--dump)
 live_tools = set()
+live_ids = set()
 seen_bullets = set()
 hdr_cards, bul_n = {}, {}  # src -> [card ids with it as header cite]; src -> {card id: bullets citing it}
 ncards = len([f for r, _, fs in os.walk(opt["--cards"]) for f in fs if f.endswith(".md") and f != "SCHEMA.md"]) if os.path.isdir(opt["--cards"]) else 0
@@ -88,6 +93,7 @@ else:
                 out.append("FAIL unparsable lint dump line: %s" % l[:80]); continue
             if f[4]:
                 continue  # superseded: not coverage
+            live_ids.add(f[1])
             live_tools.update(csv(f[8]))  # decision tools: header + [tools:] bullets; a module only named in Alternatives is not a tool of any decision
             if f[5]:
                 hdr_cards.setdefault(f[5], []).append(f[1])
@@ -207,10 +213,15 @@ if os.path.isfile(opt["--ledger"]):
 # coverage
 def ncards(s): return len(bul_n.get(s, {}))
 def backed(s): return [c for c in hdr_cards.get(s, []) if c in bul_n.get(s, {})]
-def covered(s): return bool(backed(s)) or ncards(s) >= K
+def doc_live(s): return [c for c in doc_auth.get(s, []) if c in live_ids]
+# a doc: source (vendor documentation) is covered by ONE live card its row names as authoritative for the figure (the lint has
+# already proved that card cites it); the 2-card rule is for books and papers, whose value is breadth. Never THIN.
+def covered(s): return bool(doc_live(s)) if s.startswith("doc:") else bool(backed(s)) or ncards(s) >= K
 def thin(s):
-    return covered(s) and ((len(backed(s)) == 1 and ncards(s) == 1) or (not backed(s) and ncards(s) == K))
+    return not s.startswith("doc:") and covered(s) and ((len(backed(s)) == 1 and ncards(s) == 1) or (not backed(s) and ncards(s) == K))
 def why(s):
+    if s.startswith("doc:"):
+        return "doc authoritative_for=%s live=%s" % ("+".join(doc_auth.get(s, [])) or "-", "+".join(doc_live(s)) or "-")
     h, b = hdr_cards.get(s, []), bul_n.get(s, {})
     return "header=%s backed=%s bullet-cards=%d in %s" % ("+".join(sorted(h)) or "-", "+".join(sorted(backed(s))) or "-", len(b), ",".join("%s:%d" % kv for kv in sorted(b.items())) or "-")
 live_cites = {s for s in src if covered(s)}
@@ -224,7 +235,7 @@ def judge(kind, items, covered_by):
         elif (kind, it) in led:
             led_n += 1
         else:
-            out.append("UNCOVERED %s %s%s" % (kind, it, " (needs a header cite its own card backs with a decision bullet, or decision bullets in %d distinct cards: %s)" % (K, why(it)) if kind == "source" else ""))
+            out.append("UNCOVERED %s %s%s" % (kind, it, (" (a doc: row needs a live card in its authoritative_for column: %s)" % why(it) if it.startswith("doc:") else " (needs a header cite its own card backs with a decision bullet, or decision bullets in %d distinct cards: %s)" % (K, why(it))) if kind == "source" else ""))
     for (k, it) in led:
         if k == kind and it not in items and (kind == "module" or have_index):
             out.append("FAIL ledger row for unknown %s %s" % (kind, it))

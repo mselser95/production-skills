@@ -13,7 +13,7 @@ The file stem equals the `id`. The only other files allowed, by exact name, are 
 | key | rule |
 |-----|------|
 | `id` | `[a-z0-9][a-z0-9-]*`, unique across the linted directories, equals the file stem |
-| `cite` | the card's primary source: `ddia<E>:ch<NN>[.<section>]` (E = edition digit, `ddia2:ch03`) or `paper:<id>`. Must be a row of the index (`--index`); the base before the first `.` is looked up |
+| `cite` | the card's primary source: `ddia<E>:ch<NN>[.<section>]` (E = edition digit, `ddia2:ch03`) `paper:<id>` or `doc:<id>` (vendor documentation, see "Vendor documentation"). Must be a row of the index (`--index`); the base before the first `.` is looked up |
 | `edition` | required when `cite` starts with `ddia`; `<E>e` and equal to the cite's edition (`2e`) |
 | `evidence` | `strong`, `moderate`, `anecdotal` or `contested` |
 | `thresholds` | `stated` or `derived`: a declaration, checked for consistency with the tags, not a gate on them. Every numeric claim (a digit on a `Preconditions:`/`Scale:` line or in a Choose/Avoid bullet) needs a `[cite: ...]` or an `[own: ...]` on that same line, whichever value the header holds. `stated` additionally requires at least one numeric line that carries a `[cite:]`; `derived` (the card holds planning judgements of its own) requires at least one `[own: ...]` tag anywhere in the card body. A number under a `[cite:]` that does not contain it stays a review duty |
@@ -29,7 +29,7 @@ The file stem equals the `id`. The only other files allowed, by exact name, are 
   (`n/a`, `tbd`, `todo`, `none`, `-`) fails unless a reason of at least 5 words follows it.
 - `## Choose` (at least 3 bullets) and `## Avoid` (at least 2): BULLETS ONLY. A non-blank line that is
   neither a bullet nor an indented continuation of one fails. Every bullet, nested ones included, ends
-  with its own `[cite: <id>[ §section]]` (id grammar and index as for the header `cite`) or `[own: <reason, 5+ words>]` for the card's own heuristic. A `[cite: ...]` anywhere in a card (When lines, Trade-offs, Failure modes included) is checked against the index. Never a number under a `[cite:]` that does not contain it, and may add
+  with its own `[cite: <id>[ §section]]` (id grammar and index as for the header `cite`; a `doc:` cite may add `§section`) or `[own: <reason, 5+ words>]` for the card's own heuristic. A `[cite: ...]` anywhere in a card (When lines, Trade-offs, Failure modes included) is checked against the index. Never a number under a `[cite:]` that does not contain it, and may add
   `[tools: id, id]`, checked against the module tree. A tagged code fence may sit in the section.
 - `## Trade-offs`, `## Failure modes`: prose or bullets.
 - `## Trade-offs` also holds a `Reversal trigger:` line (plain or a bullet): the measured value at which the decision flips. It names a number (a digit outside brackets) and its source, a `[cite: ...]` or an `[own: <reason, 5+ words>]` that says the number is an assumption and why. A card without it fails; a number nobody can source is written as an `[own:]` assumption, never left bare.
@@ -96,6 +96,23 @@ per source whatever its number of tags; an identical bullet counts once across t
 or double-quoted text, Alternatives, Trade-offs and When lines never count. Everything else needs a dated ledger row (expiries are
 staggered in cohorts; `max-rows` is a pin equal to the row count). Sources covered by exactly the minimum are listed as `THIN` and
 capped by `# max-thin: N`. `--report` prints one line per source with the cards that made it covered.
+
+## Vendor documentation (`doc:<id>`)
+
+The authoritative source of an operational threshold (a connection cap, a per-partition rate, a retention age, a fsync window) is
+usually the vendor's own page, not a book or paper. `doc:<id>` (`[a-z0-9-]+`, no dot) cites one such page. Its row in `index.tsv`
+has 9 tab-separated columns, none empty: `id`, `title`, `vendor`, `version` (the product version or `docs latest, as of <date>`),
+`url` (https), `accessed` (YYYY-MM-DD, the day the page was read), `section` (the heading or paragraph that holds the figure),
+`authoritative_for` (comma-separated card ids) and `figure` (the number as the page states it, with a digit). The number must
+appear in that section: reading the page is the duty, `card-lint` checks the row's shape and the wiring, not the page.
+Rows are headed by a `# doc rows` comment line that names the columns.
+
+Coverage rule (decided, not inherited from the 2-card rule): a book or paper is covered by breadth (2 cards), because its value is
+the range of decisions it informs. A doc is covered by ONE live card, because a doc is cited for one number on one card, and
+demanding a second card would invite a padding bullet. So a doc row is covered iff a live (not superseded) card in its
+`authoritative_for` column exists; the lint proves that card cites it, and refuses a doc cited by a card its row does not list
+(so a doc cannot drift into a decision it was not read for). A doc row is never THIN, and a Reversal trigger citation counts here
+(it does not for books and papers). A row that no live card backs needs a ledger row like any other source. A doc may name several cards.
 
 ## Own words
 
