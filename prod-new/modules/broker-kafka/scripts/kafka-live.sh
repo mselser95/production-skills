@@ -26,7 +26,7 @@ docker run --rm --user "$KAFKA_UID:$KAFKA_GID" -v "$k":/k -w /k --entrypoint sh 
 bash "$root/scripts/kafka-up.sh" up >/tmp/kafka-live-up.log 2>&1 && ok "stack up and healthy ($((SECONDS - t0))s)" || { bad "stack did not become healthy"; docker logs "$C" 2>&1 | tail -5; exit 1; }
 echo "broker uid: $(docker exec "$C" id -u) (expected $KAFKA_UID)"
 [[ "$(docker exec "$C" id -u)" == "$KAFKA_UID" ]] && ok "broker runs as the uid that owns the 0600 secrets" || bad "broker uid differs from the init.sh uid"
-modes="$(stat -f %Lp secrets/kafka_admin_password secrets/kafka_tls_password secrets/kafka_exporter_password tls/ca.key tls/server.key tls/keystore.p12 tls/truststore.p12 2>/dev/null || stat -c %a secrets/kafka_admin_password secrets/kafka_tls_password secrets/kafka_exporter_password tls/ca.key tls/server.key tls/keystore.p12 tls/truststore.p12)"
+modes="$(stat -c %a secrets/kafka_admin_password secrets/kafka_tls_password secrets/kafka_exporter_password tls/ca.key tls/server.key tls/keystore.p12 tls/truststore.p12 2>/dev/null || stat -f %Lp secrets/kafka_admin_password secrets/kafka_tls_password secrets/kafka_exporter_password tls/ca.key tls/server.key tls/keystore.p12 tls/truststore.p12)"
 [[ "$(sort -u <<<"$modes")" == 600 ]] && ok "secrets, CA/server keys and keystores are mode 600 on the host" || bad "loose file modes: $modes"
 # Docker Desktop bind mounts hide uid checks, so prove the mechanism on a tmpfs: a 0600 file is readable by its uid and refused to another
 docker rm -f "$P-permprobe" >/dev/null 2>&1
