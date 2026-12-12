@@ -37,40 +37,38 @@ const deadEndpoint = "127.0.0.1:1"
 // like when it matters: an overloaded collector, a blackholed route, a
 // sidecar mid-restart. The measurements that justify the choice are recorded
 // on the test that uses it, below.
-func hungBackend(t *testing.T) string {
+func hungBackend(t *testing.T) (addr string, release func()) {
 	t.Helper()
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	var mu sync.Mutex
-	var held []net.Conn
-	accepting := make(chan struct{})
+	gate := make(chan struct{})
+	var once sync.Once
+	release = func() { once.Do(func() { close(gate) }) }
+	// Every request is HELD until release(), then answered 200 with an empty
+	// body (a valid OTLP response). Answering, rather than dropping the held
+	// connections at teardown, is what makes the teardown deterministic: a
+	// dropped connection fails the in-flight export, the SDK reports that
+	// failure through the PROCESS-GLOBAL otel error handler from its own
+	// goroutine, and by then a later test owns the handler -- its failure
+	// counts read one too many ("received 6 of 5", measured). A 200 leaves
+	// nothing to report.
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-gate
+		w.WriteHeader(http.StatusOK)
+	})}
+	done := make(chan struct{})
 	go func() {
-		defer close(accepting)
-		for {
-			conn, err := lis.Accept()
-			if err != nil {
-				return
-			}
-			// Hold the connection open, read nothing, write nothing. Keeping
-			// a reference is the point: a dropped conn would be closed and
-			// the client would see EOF instead of hanging.
-			mu.Lock()
-			held = append(held, conn)
-			mu.Unlock()
-		}
+		defer close(done)
+		_ = srv.Serve(lis)
 	}()
 	t.Cleanup(func() {
-		_ = lis.Close()
-		<-accepting
-		mu.Lock()
-		for _, c := range held {
-			_ = c.Close()
-		}
-		mu.Unlock()
+		release()
+		_ = srv.Close()
+		<-done
 	})
-	return lis.Addr().String()
+	return lis.Addr().String(), release
 }
 
 func discardLogger() *slog.Logger {
@@ -250,9 +248,11 @@ func TestValidateTraceEndpoint_AcceptsWellFormedHostPort(t *testing.T) {
 // A hung collector is also the more common production shape: routes get
 // blackholed and sidecars restart far more often than a port cleanly refuses.
 func TestNewTracer_OTLPAgainstADeadBackendNeitherFailsBootNorBlocksSpans(t *testing.T) {
+	restoreGlobals(t)
+	endpoint, release := hungBackend(t)
 	tr, shutdown, err := NewTracer(context.Background(), TracerOptions{
 		Mode:           TracingOTLP,
-		Endpoint:       hungBackend(t),
+		Endpoint:       endpoint,
 		ServiceName:    "svc",
 		ServiceVersion: "test",
 		Logger:         discardLogger(),
@@ -262,27 +262,45 @@ func TestNewTracer_OTLPAgainstADeadBackendNeitherFailsBootNorBlocksSpans(t *test
 		t.Fatalf("a dead trace backend failed the BOOT: %v", err)
 	}
 	t.Cleanup(func() {
-		// A SHORT budget on purpose: the backend never answers, so this flush
-		// cannot succeed, and the test must not wait out the exporter's own
-		// 5s timeout to find that out. Shutdown returning an error here is
-		// the expected outcome and is not the assertion.
-		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+		// DRAIN, never abandon. The backend hangs until release(), so the
+		// batcher's worker is mid-export when the test ends. Shutdown
+		// returns on its context while that worker keeps running, and its
+		// eventual failure is reported through the process-global OTel error
+		// handler into WHICHEVER test owns it by then. So: answer the held
+		// requests first, then wait for Shutdown to see the worker finish.
+		// The bound is a failure bound only: a drain that works takes
+		// milliseconds, and one that does not is a hang, not a flake.
+		release()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		_ = shutdown(ctx)
+		if err := shutdown(ctx); err != nil {
+			t.Errorf("shutdown after the backend answered: %v", err)
+		}
 	})
 
+	// The assertion is CAUSAL, not a stopwatch: the backend answers nothing
+	// until release(), so a syncer's first End() blocks on I/O that cannot
+	// complete and the loop never finishes; a batcher's loop finishes
+	// whatever the host load. (The earlier "under 100ms" bound flaked at
+	// ~1% under 12-way CPU contention: 105-170ms on a loaded box.) The 30s
+	// is a failure bound only.
 	const spans = 1000
-	start := time.Now()
-	for i := 0; i < spans; i++ {
-		_, span := tr.StartSpan(context.Background(), "svc.deposit", map[string]string{"event_type": "deposit"})
-		span.End()
+	finished := make(chan time.Duration, 1)
+	go func() {
+		start := time.Now()
+		for i := 0; i < spans; i++ {
+			_, span := tr.StartSpan(context.Background(), "svc.deposit", map[string]string{"event_type": "deposit"})
+			span.End()
+		}
+		finished <- time.Since(start)
+	}()
+	select {
+	case elapsed := <-finished:
+		t.Logf("%d spans against a hung backend: %v total (%v/span)", spans, elapsed, elapsed/spans)
+	case <-time.After(30 * time.Second):
+		t.Fatalf("%d spans against a HUNG backend did not finish -- End() is doing I/O, so a collector "+
+			"that stops answering stalls the request path. The processor must be a batcher, not a syncer", spans)
 	}
-	elapsed := time.Since(start)
-	if elapsed > 100*time.Millisecond {
-		t.Fatalf("%d spans against a HUNG backend took %v -- End() is doing I/O, so a collector that "+
-			"stops answering stalls the request path. The processor must be a batcher, not a syncer", spans, elapsed)
-	}
-	t.Logf("%d spans against a hung backend: %v total (%v/span)", spans, elapsed, elapsed/spans)
 }
 
 // provenance: derived
