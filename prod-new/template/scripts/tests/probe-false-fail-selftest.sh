@@ -26,7 +26,6 @@
 #
 # Usage: bash <this>   Exit: 0 all cases behaved, 1 a case did not, 2 cannot run.
 set -uo pipefail
-if (( BASH_VERSINFO[0] < 4 )); then echo "probe-false-fail selftest: needs bash >= 4 (running ${BASH_VERSION})" >&2; exit 2; fi
 command -v go >/dev/null 2>&1 || { echo "probe-false-fail selftest: go is required for the registry fixtures" >&2; exit 2; }
 command -v git >/dev/null 2>&1 || { echo "probe-false-fail selftest: git is required" >&2; exit 2; }
 
@@ -47,6 +46,9 @@ lift() {   # lift <outfile> <sed-script> <must-contain>
   [ -s "$TMP/$1" ] || { echo "FAIL: anchor for $1 matched nothing -- the probe changed shape" >&2; exit 2; }
   grep -q -- "$3" "$TMP/$1" || { echo "FAIL: extraction of $1 truncated" >&2; exit 2; }
 }
+# COUPLING: the registry fragment lifted below is verify-standard.sh's, and its unguarded "${targs[@]}" (empty when a row
+# has no tags) is "unbound" under `set -u` on bash 3.2. Until verify-standard.sh guards it (${targs[@]+"${targs[@]}"}),
+# three registry cases fail on /bin/bash 3.2 (they pass on bash >= 4); nothing in THIS file is bash-4-only.
 lift reg.sh      '/^REG_TSV=/,/^if shard_run dynamic/p' 'registry_prove()'
 sed '$d' "$TMP/reg.sh" > "$TMP/reg2.sh" && mv "$TMP/reg2.sh" "$TMP/reg.sh"   # drop the `if shard_run` anchor line
 lift classify.sh '/^classify_mutation_result() {/,/^}/p' 'DETECTED'
