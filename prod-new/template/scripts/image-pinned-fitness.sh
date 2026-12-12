@@ -20,9 +20,17 @@
 # digest. Everything else is a finding: a tag, no tag, `latest`, a truncated or
 # upper-case digest, `sha256:` without `@`.
 #
+# SHELL DEFAULTS. A `*.sh` file is also scanned for an image default: a line
+# `x="${E2E_PG_IMAGE:-postgres:17-alpine}"` (any variable whose name contains
+# `_IMAGE`, with a `:-default`; the bare `IMAGE` is the unit's own locally BUILT
+# name, never a pull, and is not judged) is judged like a compose `image:` and its default
+# must carry the digest. A script with no such default is simply not counted;
+# `*-selftest.sh` files are not scanned (they hold crafted unpinned strings).
+#
 # HONEST SCOPE: a line-oriented text pass, not a Dockerfile/YAML parse. It does
 # not resolve a digest against a registry, does not follow `ARG X=img` defaults
-# used through `FROM ${X}`, and does not look at k8s manifests, CI `services:` /
+# used through `FROM ${X}`, finds a shell image default only in the exact
+# `${...IMAGE...:-default}` spelling, and does not look at k8s manifests, CI `services:` /
 # `container:` keys or testcontainers strings. A scan that finds no Dockerfile
 # and no compose file FAILS: a scan of nothing is not a clean scan.
 #
@@ -42,6 +50,15 @@ for t in "${targets[@]}"; do
       find "$t" \( -name .git -o -name .wt -o -name node_modules -o -name vendor \) -prune -o -type f \
         \( -name 'Dockerfile' -o -name 'Dockerfile.*' -o -name '*.Dockerfile' \
            -o -name 'compose.y*ml' -o -name 'compose.*.y*ml' -o -name 'docker-compose*.y*ml' \) -print | LC_ALL=C sort)
+  fi
+done
+shfiles=()
+for t in "${targets[@]}"; do
+  if [[ -f "$t" && "$t" == *.sh ]]; then
+    shfiles+=("$t")
+  elif [[ -d "$t" ]]; then
+    while IFS= read -r f; do shfiles+=("$f"); done < <(
+      find "$t" \( -name .git -o -name .wt -o -name node_modules -o -name vendor \) -prune -o -type f -name '*.sh' ! -name '*-selftest.sh' -print | LC_ALL=C sort)
   fi
 done
 if [[ ${#files[@]} -eq 0 ]]; then
@@ -86,6 +103,19 @@ for f in ${files[@]+"${files[@]}"}; do
   c=$(printf '%s\n' "$out" | grep '^COUNT ' | cut -d' ' -f2)
   b=$(printf '%s\n' "$out" | grep '^COUNT ' | cut -d' ' -f3)
   total=$((total + ${c:-0})); bad=$((bad + ${b:-0}))
+done
+
+# Shell image defaults: ${NAME_WITH_IMAGE:-default} must carry the digest.
+for f in ${shfiles[@]+"${shfiles[@]}"}; do
+  while IFS= read -r hit; do
+    [[ -n "$hit" ]] || continue
+    ln=${hit%%:*}; txt=${hit#*:}
+    def=$(printf '%s\n' "$txt" | sed -E 's/.*\$\{[A-Za-z0-9_]*_IMAGE[A-Za-z0-9_]*:-([^}]*)\}.*/\1/')
+    total=$((total + 1))
+    if ! [[ "$def" =~ @sha256:[0-9a-f]{64}$ ]]; then
+      printf 'UNPINNED %s:%s  shell image default %s\n' "$f" "$ln" "$def" >&2; bad=$((bad + 1))
+    fi
+  done < <(grep -nE '^[^#]*\$\{[A-Za-z0-9_]*_IMAGE[A-Za-z0-9_]*:-[^}]*\}' "$f" || true)
 done
 
 if [[ "$total" -eq 0 ]]; then
