@@ -35,6 +35,8 @@ internal/app/tracing_contract_test.go
 internal/app/conformance_kit_test.go
 internal/domain/money_bench_test.go
 verification/ratified/invariants_test.go
+.prod/ratify-queue/001-units-conserved.yaml
+.prod/ratify-queue/002-duplicate-event-single-effect.yaml
 verification/simulation/sim_test.go
 '
 
