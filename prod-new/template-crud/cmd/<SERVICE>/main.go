@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
@@ -23,6 +24,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver
 
 	"github.com/<OWNER>/<SERVICE>/internal/adapter/in/healthhttp"
+	"github.com/<OWNER>/<SERVICE>/internal/adapter/in/invoicehttp"
 	"github.com/<OWNER>/<SERVICE>/internal/adapter/in/pprofhttp"
 	"github.com/<OWNER>/<SERVICE>/internal/adapter/out/invoicerepo"
 	"github.com/<OWNER>/<SERVICE>/internal/app"
@@ -39,6 +41,11 @@ const serviceName = "<SERVICE>"
 // internal/platform/config, because the config package is shared with the
 // event-sourced example; moving it there is owed (see template-crud/README).
 const databaseURLEnv = "DATABASE_URL"
+
+// apiPortEnv names the invoice API's port (default 8080; 0 = ephemeral
+// loopback, as the health and pprof ports). Read here for the same reason as
+// databaseURLEnv.
+const apiPortEnv = "API_PORT"
 
 // errNoDatabaseURL is a start-up fault: the process cannot serve without it.
 var errNoDatabaseURL = errors.New(databaseURLEnv + " is not set")
@@ -97,9 +104,9 @@ func run(ctx context.Context) error {
 	}()
 
 	// The trace backend is initialised and flushed like the event-sourced
-	// root's. The CRUD Service has no span port yet (owed), so nothing starts
-	// spans from it today; the OTLP failure counter below is live regardless.
-	_, shutdownTraces, err := observability.NewTracer(ctx, observability.TracerOptions{
+	// root's, and handed to the Service below (svc.SetTracer(adaptTracer(..))).
+	observability.InstallPropagation()
+	tracer, shutdownTraces, err := observability.NewTracer(ctx, observability.TracerOptions{
 		Mode:           cfg.Tracing,
 		Endpoint:       cfg.TracingEndpoint,
 		ServiceName:    serviceName,
@@ -138,12 +145,17 @@ func run(ctx context.Context) error {
 	}
 	recovered.Store(true)
 
-	// The use-case surface. No inbound transport is wired for it yet (the
-	// event-sourced root has none either: health and pprof only); it is built
-	// here so a wiring fault fails the boot, and the inbound adapter that
-	// takes it is where a new service starts.
-	if _, err := app.NewService(invoicerepo.NewSQL(db)); err != nil {
+	svc, err := app.NewService(invoicerepo.NewSQL(db))
+	if err != nil {
 		return err
+	}
+	svc.SetTracer(adaptTracer(tracer))
+
+	apiPort := 8080
+	if v := os.Getenv(apiPortEnv); v != "" {
+		if apiPort, err = strconv.Atoi(v); err != nil {
+			return fmt.Errorf("%s: %w", apiPortEnv, err)
+		}
 	}
 
 	healthSrv := healthhttp.New(nil, healthhttp.Options{
@@ -170,6 +182,19 @@ func run(ctx context.Context) error {
 	}()
 	logger.InfoContext(ctx, "svc: serving health", "addr", healthLis.Addr().String())
 
+	apiLis, err := net.Listen("tcp", portAddr(apiPort))
+	if err != nil {
+		return err
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if err := serveAPI(ctx, apiLis, withTraceContext(invoicehttp.New(svc))); err != nil {
+			logger.ErrorContext(ctx, "svc: invoice api", "error", err)
+		}
+	}()
+	logger.InfoContext(ctx, "svc: serving invoice api", "addr", apiLis.Addr().String())
+
 	if cfg.PprofPort != 0 {
 		pprofLis, err := net.Listen("tcp", portAddr(cfg.PprofPort))
 		if err != nil {
@@ -189,6 +214,47 @@ func run(ctx context.Context) error {
 	logger.InfoContext(ctx, "svc: shutting down")
 	wg.Wait()
 	return nil
+}
+
+// adaptTracer bridges observability.Tracer into app.SpanFunc: the ONE place
+// that knows both types. The context is threaded through in both directions
+// (a child of the caller's span; the span's context handed to the repository).
+func adaptTracer(tr observability.Tracer) app.SpanFunc {
+	return func(ctx context.Context, name string, attrs map[string]string) (context.Context, func(error)) {
+		ctx, span := tr.StartSpan(ctx, name, attrs)
+		return ctx, func(err error) {
+			span.RecordError(err)
+			span.End()
+		}
+	}
+}
+
+// withTraceContext makes a request's span a child of the caller's trace by
+// extracting the W3C traceparent from the headers into the request context.
+func withTraceContext(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(observability.ExtractTraceContext(r.Context(), r.Header)))
+	})
+}
+
+// serveAPI serves h on lis until ctx is cancelled, then shuts down gracefully
+// (same conventions as healthhttp.ServeListener: ReadHeaderTimeout against
+// Slowloris, a bounded drain).
+func serveAPI(ctx context.Context, lis net.Listener, h http.Handler) error {
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.Serve(lis) }()
+	select {
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		return srv.Shutdown(shutdownCtx)
+	case err := <-errCh:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	}
 }
 
 // portAddr returns the listen address for port, or an ephemeral loopback

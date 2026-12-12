@@ -35,7 +35,22 @@ func New(svc *app.Service) http.Handler {
 	mux.HandleFunc("POST /invoices", h.create)
 	mux.HandleFunc("GET /invoices/{id}", h.get)
 	mux.HandleFunc("POST /invoices/{id}/status", h.move)
-	return mux
+	return recoverer(mux)
+}
+
+// recoverer turns a handler panic into a 500 instead of a dropped connection.
+func recoverer(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				if rec == http.ErrAbortHandler { //nolint:errorlint // sentinel compared by identity, per net/http
+					panic(rec)
+				}
+				http.Error(w, "internal error", http.StatusInternalServerError)
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
 }
 
 type handler struct{ svc *app.Service }
