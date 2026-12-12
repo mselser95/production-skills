@@ -119,3 +119,65 @@ Fix: a per-row column `@plain-strace` in benchmarks/suite-inputs.tsv; the tracer
 declares it (scripts/suite-inputs-check.sh); the cache recorder and the CI planner ignore the column (it is no pathspec).
 Only select-example-selftest declares it; the other rows (kafka 541 s -> 101 s on shard 0) keep the filter.
 No retry anywhere. Proof: suite-inputs-check-selftest cases bpf_default_row / plain_strace_row.
+
+---
+
+## p50 follow-up: `fast gates (secret scan, lint, check-fast)` (2026-12-12, p50)
+
+## Before (last 3 completed master push runs, one `gh run view --job` each)
+
+| run | check-fast step | secret scan | whole job (steps) |
+|---|---|---|---|
+| 49028103331 | 125 s | 13 s | about 150 s |
+| 49028016707 | 84 s | 7 s | about 105 s |
+| 49027264393 | 122 s | 12 s | about 145 s |
+
+Per gate inside check-fast (run 49028103331, from the log timestamps):
+
+1. `shell-correctness` (make lint): **82 s**, `lint: cache on: 0 hit(s), 873 run`. 66% of check-fast.
+2. the other 28 gates, serial: about 40 s (`gate-hygiene` 8, `gates-are-driven*` 9 together, `undefined-helper` 4, `template-version` 2, ...).
+3. gitleaks detect over the history + secret-rules selftest + skill-weight + actionlint: 13+2+2+1 s, single-threaded, not CPU-bound.
+
+## Root cause of sink 1
+
+The shellcheck verdict cache (added by f2df7fb9/981f6bab) was never saved. The cache steps pointed at
+`<temp>/gate-cache`, but `make lint` runs as a gate of `scripts/evidence-record.sh`, whose clean start gives a gate only the
+`run-once.sh` ALLOW list (GATE_CACHE_DIR is `ALLOW_EXTRA`: never reaches a gate). lint-parallel.sh therefore wrote to
+`$XDG_CACHE_HOME/gate-run-cached/<repo>-<hash>/shellcheck`, and every master push logged
+`Path Validation Error ... no cache is being saved` / `Cache not found for input keys: lint-cache-v1-...`. So "warm" never existed.
+
+## Fixes (pr.yaml, `fast` job only; no gate dropped, graph shape unchanged so pr-workflow-graph-selftest holds)
+
+1. The cache steps now cover `<temp>/xdg-cache` and the check-fast step sets `XDG_CACHE_HOME` to it (on the ALLOW list), so the
+   gate really reads and the master push really saves its verdicts.
+2. A PRIMER step right after the cache restore runs `scripts/lint-parallel.sh` in the background (setsid) while the
+   non-CPU steps (gitleaks, secret-rules selftest, skill-weight, actionlint) run; the check-fast step `tail --pid`-waits for it,
+   prints what it did, and the `shell-correctness` gate then serves the verdicts (each hit is verified against its key). The
+   primer's exit is ignored; the gate is still the only verdict and still runs once, as gate 2 of check-fast.
+
+Every check still runs exactly once: shellcheck = gate `shell-correctness` of `make check-fast` in job `fast` (the primer only
+fills the content-keyed cache, it records no evidence line); gitleaks/selftest/actionlint steps are unchanged.
+
+## Not changed on purpose
+
+`lint-parallel.sh` keys any file that can source another on a digest of the whole tree (soundness), so on a commit that touches
+anything those files re-run; only the non-sourcing files are hits on a changed tree, and an unchanged tree is 100%.
+The primer is what removes the other part from the critical path. The recorder's serial gate loop and the attest graph
+({selftests, fast}, pinned by pr-workflow-graph-selftest) are untouched.
+
+## After
+(filled in below from CI after the push)
+
+## Correction (2026-12-12, run on cbbfba6f): the `--seccomp-bpf` hypothesis above is REFUTED
+select-example-selftest already carried `@plain-strace` (no `--seccomp-bpf`) on cbbfba6f and still died:
+`FAIL scripts/tests/select-example-selftest.sh: the suite exited 1 under strace ... go build ./... | strace:
+ptrace(PTRACE_LISTEN,pid:7301,sig:0): Input/output error`. Plain `strace -ff` hits the same EIO on `go build` (a
+multi-threaded tracee, the known strace group-stop race), so the filter was never the cause. More strace flags are not the
+next step. No retry.
+Mechanism now: row column `@untraceable:<YYYY-MM-DD>:<reason>` (date mandatory, <= 2026-12-26, FAIL once past, refused
+without date or reason). scripts/suite-inputs-check.sh does not trace that row, prints `UNTRACED <suite> until <date>:
+<reason>`, and keeps its declared inputs (cache key, pre-push guard); the CI planner and the cache recorder ignore the column.
+`@plain-strace` stays (cheap, no other row uses it today).
+Next step before 2026-12-26: trace select-example-selftest with its Go build cache pre-warmed (so `go build` forks no
+compile fan-out under the tracer), or under another tracer (`bpftrace` or fanotify-based file-access logging), then drop
+the flag.
