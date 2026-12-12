@@ -34,13 +34,6 @@
 # is the reason the extraction below is anchored on distinctive lines and FAILS
 # LOUDLY if an anchor stops matching, instead of silently testing nothing.
 set -uo pipefail
-# The probe it lifts code from needs bash >= 4 and exits 2 below that; refuse the
-# same way instead of dying midway on `unbound variable` / a `case` in `$()`
-# that bash 3.2 cannot parse (macOS /bin/bash is 3.2).
-if (( BASH_VERSINFO[0] < 4 )); then
-  echo "observability-provenance selftest: needs bash >= 4 (running ${BASH_VERSION}); put a newer bash first on PATH" >&2
-  exit 2
-fi
 
 CASES=0
 FAILED=0
@@ -80,6 +73,10 @@ run_logs() {            # $1 = fixture dir -> prints "plain=<n> ctx=<n>"
     # SC1090: the path is built at runtime. SC2154: both counters are assigned
     # by the fragment sourced on the line above -- lifted out of the probe
     # rather than restated here, which is the whole point of this suite.
+    # The lifted fragment expands "${PROBE_GREP_EXCLUDES[@]}" unguarded; an empty array
+    # is "unbound" under `set -u` on bash 3.2, so the list is non-empty here.
+    # shellcheck disable=SC2034
+    PROBE_GREP_EXCLUDES=(--exclude-dir=.git)
     # shellcheck disable=SC1090
     . "$TMP/logs.sh"
     # shellcheck disable=SC2154
@@ -346,6 +343,9 @@ YML
 printf 'jobs:\n  s:\n    steps:\n      - run: cosign sign img\n' > "$TMP/prov-sign/ci.yaml"
 printf 'jobs:\n  b:\n    steps:\n      - run: go build ./...\n' > "$TMP/prov-none/ci.yaml"
 
+# A `case` inside `$( )` does not parse on bash 3.2, so the verdict classification is a function.
+verdict_kind() { case "$1" in FAIL*) echo FAIL;; PASS*) echo PASS;; *) echo NA;; esac; }
+
 grant_verdict=$(run_prov "$TMP/prov-grant")
 real_verdict=$(run_prov "$TMP/prov-real")
 sign_verdict=$(run_prov "$TMP/prov-sign")
@@ -353,13 +353,13 @@ none_verdict=$(run_prov "$TMP/prov-none")
 waived_verdict=$(run_prov "$TMP/prov-grant" waived)
 
 check "prov: a permissions GRANT alone does not prove provenance" \
-      "FAIL" "$(case "$grant_verdict" in FAIL*) echo FAIL;; PASS*) echo PASS;; *) echo NA;; esac)"
+      "FAIL" "$(verdict_kind "$grant_verdict")"
 check "prov: a real attest-build-provenance step passes" \
-      "PASS" "$(case "$real_verdict" in PASS*) echo PASS;; FAIL*) echo FAIL;; *) echo NA;; esac)"
+      "PASS" "$(verdict_kind "$real_verdict")"
 check "prov: signing alone still fails" \
-      "FAIL" "$(case "$sign_verdict" in FAIL*) echo FAIL;; PASS*) echo PASS;; *) echo NA;; esac)"
+      "FAIL" "$(verdict_kind "$sign_verdict")"
 check "prov: nothing at all still fails" \
-      "FAIL" "$(case "$none_verdict" in FAIL*) echo FAIL;; PASS*) echo PASS;; *) echo NA;; esac)"
+      "FAIL" "$(verdict_kind "$none_verdict")"
 # The waiver must OUTRANK every diagnostic FAIL. It used to sit below them,
 # which made `artifact-provenance-signing` unreachable in the one case it is
 # named for -- a waiver that is dead code in its own use case.
