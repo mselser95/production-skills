@@ -153,6 +153,15 @@ func run(ctx context.Context) error {
 	if dsn == "" {
 		return errNoDatabaseURL
 	}
+
+	// Bound (and the no-auth loopback rule enforced) BEFORE anything else is
+	// opened: a refused address fails fast, with nothing to unwind.
+	apiLis, err := listenAPI(apiAddr, apiAuth)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = apiLis.Close() }() // no-op once serveAPI closed it
+
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)
@@ -203,10 +212,6 @@ func run(ctx context.Context) error {
 	var apiOpts []invoicehttp.Option
 	if apiAuth != nil {
 		apiOpts = append(apiOpts, invoicehttp.WithAuthenticator(apiAuth))
-	}
-	apiLis, err := listenAPI(apiAddr, apiAuth)
-	if err != nil {
-		return err
 	}
 	wg.Add(1)
 	go func() {
