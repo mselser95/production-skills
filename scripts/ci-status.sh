@@ -205,7 +205,8 @@ cmd_failures() {
       fi
       rm -f "$A_BODY"
     done <<<"$jobs"
-    [ -s "$out.tmp.$$" ] || echo "(run $id concluded $co with no failed job)" >"$out.tmp.$$"
+    # no failed job listed: say so but do not cache it (the jobs may not all be reported yet)
+    [ -s "$out.tmp.$$" ] || { rm -f "$out.tmp.$$"; echo "run $id concluded $co with no failed job listed"; return 1; }
     mv -f "$out.tmp.$$" "$out"
   fi
   echo "run $id concluded $co"; cat "$out"
