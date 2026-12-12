@@ -586,9 +586,10 @@ exit 0
                 elif ln.startswith("UNKNOWN "):
                     res["unknown"].append(ln[8:])
                 elif ln.startswith("BASH ") and ln.endswith(".sh"):
-                    sp = os.path.normpath(ln[5:])
-                    if sp.startswith(os.path.join(d, "mod") + os.sep):
-                        res["scripts"].append(os.path.relpath(sp, os.path.join(d, "mod")))
+                    # the script logs its PHYSICAL path ($PWD of a process started in `unit`): on macOS TMPDIR is under /var -> /private/var, so compare real paths
+                    sp = os.path.realpath(ln[5:])
+                    if sp.startswith(os.path.realpath(os.path.join(d, "mod")) + os.sep):
+                        res["scripts"].append(os.path.relpath(sp, os.path.realpath(os.path.join(d, "mod"))))
             if dirsize_kb() > ceiling_kb:
                 res["oversize"] = True
         finally:   # also on SIGTERM (SystemExit) or an exception: the probe's process group and its marked descendants are killed

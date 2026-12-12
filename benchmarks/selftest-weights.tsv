@@ -119,6 +119,7 @@ scripts/tests/doc-templates-selftest.sh	6
 scripts/tests/ds-gallery-selftest.sh	73
 scripts/tests/ds-ui-selftest.sh	45
 scripts/tests/eval-promotion-selftest.sh	1
+scripts/tests/eval-power-selftest.sh	2
 scripts/tests/evidence-cache-ci-selftest.sh	34
 scripts/tests/evidence-record-selftest.sh	12
 scripts/tests/evidence-shard-selftest.sh	30
