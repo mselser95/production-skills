@@ -198,6 +198,133 @@ jobs:
     steps:
       - run: git checkout \${{ github.head_ref }}
 EOF2
+# rule 6: an image build must be attested by its digest
+case_ image-attested-ok 0 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - id: build
+        uses: docker/build-push-action@${sha}
+        with:
+          push: false
+      - uses: actions/attest-build-provenance@${sha}
+        with:
+          subject-name: svc-image
+          subject-digest: \${{ steps.build.outputs.digest }}
+EOF2
+case_ image-no-attest-red 1 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - id: build
+        uses: docker/build-push-action@${sha}
+        with:
+          push: false
+EOF2
+case_ image-attest-wrong-id-red 1 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - id: build
+        uses: docker/build-push-action@${sha}
+        with:
+          push: false
+      - uses: actions/attest-build-provenance@${sha}
+        with:
+          subject-name: svc-image
+          subject-digest: \${{ steps.other.outputs.digest }}
+EOF2
+case_ image-attest-path-not-digest-red 1 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - id: build
+        uses: docker/build-push-action@${sha}
+        with:
+          push: false
+      - uses: actions/attest-build-provenance@${sha}
+        with:
+          subject-name: svc-image
+          subject-path: svc-bin
+EOF2
+case_ image-build-no-id-red 1 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: docker/build-push-action@${sha}
+        with:
+          push: false
+      - uses: actions/attest-build-provenance@${sha}
+        with:
+          subject-name: svc-image
+          subject-digest: \${{ steps.build.outputs.digest }}
+EOF2
+# job-scoped: an attest in ANOTHER job does not cover this job's build
+case_ image-attest-in-other-job-red 1 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - id: build
+        uses: docker/build-push-action@${sha}
+        with:
+          push: false
+  b:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/attest-build-provenance@${sha}
+        with:
+          subject-name: svc-image
+          subject-digest: \${{ steps.build.outputs.digest }}
+EOF2
+
 # multi-file: the second file lacks permissions (the per-file reset must hold)
 mkdir -p "$tmp/two"
 printf 'on: push\npermissions:\n  contents: read\njobs:\n  a:\n    steps:\n      - run: echo\n' > "$tmp/two/a.yaml"

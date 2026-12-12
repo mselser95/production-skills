@@ -27,7 +27,14 @@
 #   4. `pull_request_target` as a trigger (it runs with write token + secrets
 #      in the base repo context; no vended workflow needs it);
 #   5. `${{ github.event.` or `${{ github.head_ref` inside a `run:` value or
-#      block (pass it through `env:` and quote "$VAR" instead).
+#      block (pass it through `env:` and quote "$VAR" instead);
+#   6. an IMAGE BUILD NOT ATTESTED BY DIGEST: a `docker/build-push-action` step
+#      with no `id:`, or with no `actions/attest-build-provenance` / `actions/attest`
+#      step in the same job whose `subject-digest:` is that step's
+#      `steps.<id>.outputs.digest`. The shipped image, not only a PR binary, must
+#      carry provenance bound to its digest (SLSA gap 1,
+#      notes/fronts/security-image-attestation.md); a build whose digest nothing
+#      consumes attests nothing.
 #
 # HONEST SCOPE: a line-oriented text pass over a 2-space-indented workflow, not
 # a YAML parse; flow-style (`{ ... }`) jobs or steps are not understood. It does
@@ -58,9 +65,17 @@ out=$(awk '
   function bad(msg) { printf "PERMS %s:%d  %s\n", FILENAME, FNR, msg; nbad++ }
   function reset(a) { split("", a) }
   function allowed(scope, action) { return index(" " ALLOW[scope] " ", " " action " ") > 0 }
-  function flush_job(   s) {
+  function flush_job(   s, i, j, want, hit) {
     if (job == "") return
     njobs++
+    for (i = 1; i <= stepn; i++) if (isbuild[i]) {
+      nbuilds++
+      if (sid[i] == "") { bad("job " job ": docker/build-push-action step has no `id:` -- its digest output cannot be attested"); continue }
+      want = "steps." sid[i] ".outputs.digest"; hit = 0
+      for (j = 1; j <= stepn; j++) if (isattest[j] && index(attdig[j], want) > 0) hit = 1
+      if (!hit) bad("job " job ": image build `" sid[i] "` has no attest step with `subject-digest: ${{ " want " }}` (the shipped image would carry no provenance)")
+    }
+    stepn = 0; reset(sid); reset(isbuild); reset(isattest); reset(attdig)
     for (s in jelev)
       if (!(s in ALLOW)) bad("job " job ": `" s ": write` has no row in the allowlist (never allowed here)")
       else {
@@ -116,6 +131,11 @@ out=$(awk '
     }
     if (injobs) {
       if (jind == 0 && ind > 0) jind = ind
+      if (job != "" && ind == jind + 4 && nc ~ /^[[:space:]]*-[[:space:]]/) stepn++
+      if (job != "" && stepn > 0 && nc ~ /^[[:space:]]*(-[[:space:]]+)?id:/ && ind == jind + ((nc ~ /^[[:space:]]*-/) ? 4 : 6)) {
+        iv = nc; sub(/^[[:space:]]*(-[[:space:]]+)?id:[[:space:]]*/, "", iv); gsub(/["\047[:space:]]/, "", iv); sid[stepn] = iv
+      }
+      if (job != "" && stepn > 0 && nc ~ /^[[:space:]]*subject-digest:/) attdig[stepn] = nc
       if (ind == jind && nc ~ /^[[:space:]]+[A-Za-z0-9_-]+:[[:space:]]*$/) { flush_job(); job = nc; gsub(/[[:space:]:]/, "", job); next }
       if (job != "" && ind == jind + 2 && nc ~ /^[[:space:]]+permissions:/) {
         val = nc; sub(/^[[:space:]]+permissions:[[:space:]]*/, "", val)
@@ -125,6 +145,10 @@ out=$(awk '
       if (nc ~ /^[[:space:]]*(-[[:space:]]+)?uses:/) {
         u = nc; sub(/^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*/, "", u); gsub(/["\047]/, "", u); sub(/@.*$/, "", u)
         split(u, seg, "/"); if (job != "") juses[seg[1] "/" seg[2]] = 1
+        if (job != "" && stepn > 0) {
+          if (seg[1] "/" seg[2] == "docker/build-push-action") isbuild[stepn] = 1
+          if (seg[1] "/" seg[2] == "actions/attest-build-provenance" || seg[1] "/" seg[2] == "actions/attest") isattest[stepn] = 1
+        }
         next
       }
     }
@@ -141,7 +165,7 @@ out=$(awk '
   }
   END {
     endfile()
-    printf "COUNT %d %d %d\n", nfiles + 0, njobs + 0, nbad + 0
+    printf "COUNT %d %d %d %d\n", nfiles + 0, njobs + 0, nbad + 0, nbuilds + 0
   }
 ' ${files[@]+"${files[@]}"})
 
@@ -149,6 +173,7 @@ count_line=$(printf '%s\n' "$out" | grep '^COUNT ' || true)
 nf=$(printf '%s' "$count_line" | cut -d' ' -f2)
 nj=$(printf '%s' "$count_line" | cut -d' ' -f3)
 bad=$(printf '%s' "$count_line" | cut -d' ' -f4)
+nb=$(printf '%s' "$count_line" | cut -d' ' -f5)
 printf '%s\n' "$out" | grep -v '^COUNT ' >&2 || true
 
 if [[ -z "$nj" || "$nj" -eq 0 ]]; then
@@ -159,4 +184,4 @@ if [[ "$bad" -gt 0 ]]; then
   printf 'workflow-permissions-fitness: FAIL -- %d finding(s) in %d workflow file(s).\n' "$bad" "$nf" >&2
   exit 1
 fi
-printf 'workflow-permissions-fitness: clean -- %d job(s) in %d workflow file(s), least-privilege token, no event data in run:.\n' "$nj" "$nf"
+printf 'workflow-permissions-fitness: clean -- %d job(s) in %d workflow file(s), least-privilege token, no event data in run:, %d image build(s) attested by digest.\n' "$nj" "$nf" "$nb"

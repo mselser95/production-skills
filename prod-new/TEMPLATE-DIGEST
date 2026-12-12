@@ -7,8 +7,8 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: ea71890cd0ca9b218fcfcf6b22cfb444215e615f489879ec83f6bd3d214960ff
-short: ea71890cd0ca
+digest: 80804890e1f3cbc834b7b5c1832b782b0de9300b45eb7fb1d97d231fa96df34b
+short: 80804890e1f3
 files: 52
 per_file:
   benchmarks/load/loadgen.go: 2fcb46b5651583525be4bd799422437b5858447b8ff4a5716783b92067799a5f
@@ -59,7 +59,7 @@ per_file:
   scripts/tests/sbom-ordering-selftest.sh: 9ca6a2eff6c60a007525d0d9ec5a691fa8b5c9cdacfbb2d9afef4387494e8af3
   scripts/tests/single-suite-run-selftest.sh: 274b0d9421bee500f1aa81b8ab2865c65dd916998d69be813ad7c01adcf20b5f
   scripts/tests/verify-attestation-selftest.sh: 4eb3493d5a96c504c245ca3aceed2163f318c9063b2b4db4a6dd4dab21b246f2
-  scripts/tests/workflow-permissions-fitness-selftest.sh: e4c72b594062a97b8975df57fd61c08812acaaa3b0057c857250e53f11e10ee9
+  scripts/tests/workflow-permissions-fitness-selftest.sh: f44c773815706e854e5ab93c68b14832fdf7d9ef64056cc81717fbac5dd39c34
   scripts/verify-attestation.sh: 049e95816d92339f58a6ce21ef308b769a1a6919e0d8a825642586f8e51f09ac
   scripts/verify-standard.sh: 01d431467a3068b56b9d322228348c657887c059dc8a52c4e47a6932c82d729d
-  scripts/workflow-permissions-fitness.sh: 74aebb82e8c0d22462daa84c25cda5c51f079d905eb7c416ac905530393bdd8b
+  scripts/workflow-permissions-fitness.sh: 030d666e2d9918a0b0a9630d16b56b883020f217a5b7d3cfd6547ee08e29f6b0
