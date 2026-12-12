@@ -165,8 +165,22 @@ anything those files re-run; only the non-sourcing files are hits on a changed t
 The primer is what removes the other part from the critical path. The recorder's serial gate loop and the attest graph
 ({selftests, fast}, pinned by pr-workflow-graph-selftest) are untouched.
 
-## After
-(filled in below from CI after the push)
+## After (master push runs, measured from the job steps)
+
+| run | cache | check-fast | whole job | notes |
+|---|---|---|---|---|
+| 49033224658 (4ed9f141) | cold (first save) | 100 s | 143 s | primer 878 run in 95 s; gate `878 hit(s), 0 run` (2 s); cache saved |
+| 49033545518 (1312489c) | warm | 87 s | 138 s | primer `565 hit(s), 315 run` in 41 s of wait; gate `880 hit(s), 0 run` |
+
+NOT UNDER 120 s. The cache and primer work as designed (the gate is a 2-3 s pure hit, every file served once), but the job is
+CPU-bound: the runner is a 2-vCPU `ubuntu-latest` (private repo), the 315 files that `source` something are re-run on any tree
+change (their key is the whole-tree digest, deliberately), and the non-lint gates (about 45 s serial) plus gitleaks (13-29 s)
+cannot overlap with the lint gate because it is the 2nd gate of the recorder. Core-seconds: about 29 gitleaks + 7 selftest + 45
+gates + about 160 shellcheck (2 cores) = about 250, so about 125 s wall is the floor without removing work.
+Next steps that would remove work, each needing its own change (not done here): (a) a narrower digest for sourcing files
+(the files they can reach, not the whole tree), (b) run the shell-correctness gate last in the recorder so the primer overlaps
+the 45 s of gates (PRE_IDS order is pinned), (c) a 4-vCPU runner for this job, (d) a separate `lint` job that `fast` needs
+(pr-workflow-graph-selftest pins attest.needs and the fast-lines flow, so it needs a coordinated selftest change).
 
 ## Correction (2026-12-12, run on cbbfba6f): the `--seccomp-bpf` hypothesis above is REFUTED
 select-example-selftest already carried `@plain-strace` (no `--seccomp-bpf`) on cbbfba6f and still died:
