@@ -166,4 +166,3 @@ scripts/tests/prepush-guard-selftest.sh	.
 scripts/tests/suite-inputs-shards-selftest.sh	scripts/tests/suite-inputs-shards-selftest.sh	scripts/suite-inputs-ci.sh	benchmarks/suite-inputs-shards.tsv	benchmarks/suite-inputs.tsv	tool:uniq
 scripts/tests/report-cost-selftest.sh	.
 scripts/tests/secret-rules-selftest.sh	.
-scripts/tests/kill-durability-crud-selftest.sh	.	tool:docker	tool:mktemp

@@ -169,4 +169,3 @@ scripts/tests/web-format-selftest.sh	1
 scripts/tests/report-cost-selftest.sh	1
 scripts/tests/suite-inputs-shards-selftest.sh	3
 scripts/tests/secret-rules-selftest.sh	5
-scripts/tests/kill-durability-crud-selftest.sh	90

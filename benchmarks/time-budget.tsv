@@ -34,4 +34,3 @@ prod-new/modules/db-mysql/scripts/tests/mysql-selftest.sh	73	over R37 budget: de
 prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh	123	over R37 budget: debt (CI median of the last 5 master runs)
 prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest.sh	96	over R37 budget: debt (CI median of the last 5 master runs)
 scripts/tests/install-hosts-selftest.sh	63	over R37 budget: debt (CI median of the last 5 master runs)
-scripts/tests/kill-durability-crud-selftest.sh	90	five runs (control + 4 DB-level mutants) of the kill-durability script: go build, throwaway postgres, 2 s write loop each

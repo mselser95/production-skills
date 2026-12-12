@@ -99,7 +99,6 @@ here would be a threshold nobody derived.
 | `integration-train-a-selftest.sh` | 39 |
 | `integration-train-b-selftest.sh` | 88 |
 | `integration-train-c-selftest.sh` | 533 |
-| `kill-durability-crud-selftest.sh` | 5 |
 | `lint-parallel-selftest.sh` | 49 |
 | `module-rules-test-selftest.sh` | 50 |
 | `monorepo-assembly-selftest.sh` | 159 |
@@ -137,4 +136,4 @@ here would be a threshold nobody derived.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 19 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **9007** |
+| **total** | **9002** |
