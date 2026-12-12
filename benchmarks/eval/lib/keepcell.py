@@ -29,6 +29,9 @@ are never to be pasted outward unread. What it removes:
     3.25/3.70, identifiers up to 4.4, paths up to 4.2: entropy alone does not separate them, wordiness does (see selftest 7ay for rates).
     RESIDUAL GAPS: a dotted chain with a part under 6 chars or under 32 chars joined; a wordy secret (an English passphrase with digits);
     a deep numeric path without a lowercase extension is redacted.
+EVIDENCE IS NOT LOST TO THE CAP: when the scrubbed text is longer than cap-bytes, the whole scrubbed text is ALSO written gzip-compressed to
+`<dest>.gz` (0600, byte-identical after gunzip to the scrub of the input), up to KEEPCELL_FULL_CAP bytes (default 8 MiB); past that the .gz text ends
+with the marker `[truncated at <n> bytes]` and a stderr line says so (never silent). `${VAR}` / `${VAR:?msg}` interpolations are never redacted.
 The text is cut to cap-bytes (default 65536) AFTER the scrub, on a UTF-8 boundary, with the marker `[truncated at <cap> bytes]`. The dir is
 0700 and the file 0600 whatever the umask.
 A missing/unreadable/empty answer writes a one-line file `# no answer: <reason>` (reason from the KEEPCELL_REASON environment variable that
@@ -36,6 +39,7 @@ run.sh sets: timeout / host exit N; else "unknown"), never an empty file. The de
 REFUSED, never overwritten. Exit 0 written, 1 usage, 2 the destination could not be written, 3 the destination already exists.
 """
 import collections
+import gzip
 import getpass
 import math
 import os
@@ -45,6 +49,8 @@ import string
 import sys
 
 CAP = 65536
+FULLCAP = 8 * 1024 * 1024   # the gzip sibling of a kept file that the readable cap cut: the whole scrubbed text up to here, a marker when it is hit
+SHELLREF = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(?::?\?[^}\s]*)?\}?(?:\\[nrt])*")   # ${VAR} / ${VAR:?msg} (msg may be cut at a blank by NAMEVAL): an interpolation, no literal value inside
 TOKENS = [
     re.compile(r"sk-[A-Za-z0-9_-]{16,}"),
     re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),
@@ -239,7 +245,7 @@ def _nameval(m):
     name, val = m.group(1), m.group(3)
     if not (SECRET_NAME.search(name) or SECRETISH_NAME.search(name)):
         return m.group(0)
-    if not _plain(val) or VARREF.fullmatch(val) or _cmdsubst(val) or re.fullmatch(r"(.)\1*", val) or CODEREF.match(val):
+    if not _plain(val) or SHELLREF.fullmatch(val) or VARREF.fullmatch(val) or _cmdsubst(val) or re.fullmatch(r"(.)\1*", val) or CODEREF.match(val):
         return m.group(0)
     return name + m.group(2) + "[REDACTED]"
 
@@ -320,7 +326,17 @@ def main():
         reason = re.sub(r"[^\x20-\x7e]", " ", os.environ.get("KEEPCELL_REASON", "") or "unknown")[:200]
         text = "# no answer: %s\n" % scrub(reason)
     data = text.encode("utf-8")
+    full = None
     if len(data) > cap:
+        full = data
+        try:
+            fcap = int(os.environ.get("KEEPCELL_FULL_CAP", "") or FULLCAP)
+        except ValueError:
+            fcap = FULLCAP
+        if len(full) > fcap:
+            fmarker = ("\n[truncated at %d bytes]\n" % fcap).encode()
+            full = full[:max(fcap - len(fmarker), 0)].decode("utf-8", "ignore").encode("utf-8") + fmarker
+            print("keepcell: full copy of %s hit the %d byte hard cap (marker written)" % (os.path.basename(dest), fcap), file=sys.stderr)
         marker = ("\n[truncated at %d bytes]\n" % cap).encode()
         data = data[:max(cap - len(marker), 0)].decode("utf-8", "ignore").encode("utf-8") + marker
     try:
@@ -329,6 +345,12 @@ def main():
         os.makedirs(d, exist_ok=True)
         for x in made:
             os.chmod(x, 0o700)   # a dir WE created: owner only, whatever the umask (an existing results dir is left as it is)
+        if full is not None:
+            gfd = os.open(dest + ".gz", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(gfd, "wb") as gf:
+                os.fchmod(gf.fileno(), 0o600)
+                with gzip.GzipFile(fileobj=gf, mode="wb", mtime=0) as z:
+                    z.write(full)
         fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "wb") as f:
             os.fchmod(f.fileno(), 0o600)

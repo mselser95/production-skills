@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 : "${tmp?}"  # the contract: shared variables the entry (selftest.sh) or an earlier part assigns; a typo or a lost part fails here, and the linter sees them as assigned
+: "${here?}"  # the eval dir (selftest.sh) -- the 7kc cases below read $here/lib
 # selftest.d/02-lib-keepcell.sh -- helpers and cases of section 7 (keepcell mutations, property checks); inside `if owned g1` of ../selftest.sh, moved out VERBATIM and sourced by it in file order (never run alone).
 # Why a file of its own: one 3.5k-line selftest.sh cost shellcheck ~5 GB and ~12 s; small files stay small.
 kpmut ap lib/keepcell.py 's|^SECRET_NAME = .*|SECRET_NAME = re.compile(r"(?i)KEY\|TOKEN")|' env-name kpdirect
@@ -282,3 +283,37 @@ kpprop() { # kpprop <lib dir> [cells] [samples] [n] [floor] -> failing ids (cell
   local a=(); [[ -n "${2:-}" ]] && a=("$2" "${3:-200}" "${4:-200}" "${5:-0.99}")   # NO empty argument is ever passed: no filter = no extra arguments at all
   "$GUARD" python3 -I -B "${KPPY:-$tmp/kpprop.py}" "$1" "$tmp/kpprop.rates" ${a[@]+"${a[@]}"} 2>&1
 }
+# 7kc-7kf: kept evidence is complete (a 200 KB answer and a stream with a middle section are stored whole in <dest>.gz, a hit of the hard cap is
+# written down) and a shell/compose interpolation is never mistaken for a secret. Secret-shaped inputs are built at run time from pieces.
+kpev() { # kpev <lib dir> <work dir> -> failing ids (whole, stream, cap, interp, literal)
+  local w="$2" bad="" lib="$1" pw
+  rm -rf "$w"; mkdir -p "$w"; pw="Hunt""er2xyzQ"
+  python3 -I -B -c 'import sys
+sys.stdout.write("".join("line %05d keep this ordinary text\n" % i for i in range(6000)))' >"$w/big.txt"   # ~200 KB, nothing secret-shaped
+  python3 -I -B "$lib/keepcell.py" "$w/big.txt" "$w/o/big.txt" 65536 2>/dev/null
+  { [[ "$(wc -c <"$w/o/big.txt")" -le 65536 ]] && python3 -I -B -c 'import gzip,sys; sys.exit(0 if gzip.open(sys.argv[1]).read()==open(sys.argv[2],"rb").read() else 1)' "$w/o/big.txt.gz" "$w/big.txt"; } || bad="$bad whole"
+  { printf 'head1\nhead2\n'; python3 -I -B -c 'print("pad line of the stream\n"*9000)'; printf 'MIDDLE-DECISION-MARK parser chose X\n'; python3 -I -B -c 'print("pad line of the stream\n"*9000)'; printf 'tail\n'; } >"$w/s.txt"
+  python3 -I -B "$lib/keepcell.py" "$w/s.txt" "$w/o/s.stream.txt" 65536 2>/dev/null
+  { ! grep -q MIDDLE-DECISION-MARK "$w/o/s.stream.txt" && python3 -I -B -c 'import gzip,sys; sys.exit(0 if gzip.open(sys.argv[1]).read()==open(sys.argv[2],"rb").read() else 1)' "$w/o/s.stream.txt.gz" "$w/s.txt"; } || bad="$bad stream"
+  KEEPCELL_FULL_CAP=100000 python3 -I -B "$lib/keepcell.py" "$w/big.txt" "$w/o/capped.txt" 65536 2>"$w/cap.err"
+  { python3 -I -B -c 'import gzip,sys; d=gzip.open(sys.argv[1]).read(); sys.exit(0 if len(d)<=100000 and d.rstrip().endswith(b"[truncated at 100000 bytes]") else 1)' "$w/o/capped.txt.gz" && grep -q 'hard cap' "$w/cap.err"; } || bad="$bad cap"
+  printf 'services:\n  db:\n    environment:\n      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it}\n      API_TOKEN: ${API_TOKEN}\n' >"$w/i.txt"
+  printf '{"text":"  DB_PASSWORD: ${DB_PASSWORD:?required}\\n  X: 1"}\n' >>"$w/i.txt"
+  python3 -I -B "$lib/keepcell.py" "$w/i.txt" "$w/o/i.txt"
+  { grep -qF 'POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it}' "$w/o/i.txt" && grep -qF 'API_TOKEN: ${API_TOKEN}' "$w/o/i.txt" && ! grep -q REDACTED "$w/o/i.txt"; } || bad="$bad interp"
+  printf 'POSTGRES_PASSWORD: %s\nDB_PASSWORD=${DB_PASSWORD:-%s}\n' "$pw" "$pw" >"$w/l.txt"
+  python3 -I -B "$lib/keepcell.py" "$w/l.txt" "$w/o/l.txt"
+  { ! grep -qF "$pw" "$w/o/l.txt" && grep -q REDACTED "$w/o/l.txt"; } || bad="$bad literal"
+  echo "${bad# }"
+}
+kp="$(kpev "$here/lib" "$tmp/kpev-ctl" 2>&1)"; note "7kc keepcell.py: a 200 KB answer and a stream with a middle section are kept whole (gunzip byte-identical), the 8 MiB hard cap writes a marker and a stderr line, \${VAR:?msg} / \${VAR} survive, a literal password (also as a \${VAR:-default}) is still redacted" "$([[ -z "$kp" ]] && echo 0 || echo 1)" "failing: $kp"
+kpevmut() { # kpevmut <id> <sed> <want id>
+  local m="$tmp/kpev-mut-$1" out
+  rm -rf "$m"; mkdir -p "$m/lib"; cp -R "$here/lib/." "$m/lib/"
+  sed -i.bak "$2" "$m/lib/keepcell.py"; rm -f "$m/lib/keepcell.py.bak"
+  if cmp -s "$here/lib/keepcell.py" "$m/lib/keepcell.py"; then note "7$1 mutation applied" 1 "sed changed nothing"; return; fi
+  out="$(kpev "$m/lib" "$m/w" 2>&1)"; if [[ "$out" == *"$3"* ]]; then r=0; else r=1; fi; note "7$1 mutant RED on '$3'" "$r" "got: $out"
+}
+kpevmut kd 's|        if full is not None:|        if False:|' whole
+kpevmut ke 's|SHELLREF.fullmatch(val) or VARREF.fullmatch(val) or|VARREF.fullmatch(val) or|' interp
+kpevmut kf 's|if len(full) > fcap:|if False:|' cap
