@@ -4,7 +4,8 @@
 `codex exec --json` emits JSONL, captured by the adapter on the CLI's stdout (nothing inside the cell is read).
 The agent's answer is the LAST item.completed whose item.type is agent_message; usage is the turn.completed
 event's usage (input_tokens already includes the cached part; output_tokens is taken as reported, reasoning
-tokens are not added on top). Codex reports no cost (cost_usd is always null).
+tokens are not added on top). Codex reports no cost (cost_usd is always null). tokens_cached = usage.cached_input_tokens (a SUBSET of
+input_tokens), null when the field is absent -- never 0 as a stand-in.
 
 CONTRACT (one place). Usage is `null` (tokens_in / tokens_out / cost_usd all JSON null in the usage file and the
 row) unless it was read from a VALID terminal event of a COMPLETE stream. Never 0 as a stand-in.
@@ -130,7 +131,7 @@ def parse(src):
     for k in ("input_tokens", "output_tokens", "cached_input_tokens", "reasoning_output_tokens"):
         if k in u and not _uint(u[k]):
             return None, text, None, "%s is not an integer in [0, 2**53]" % k, ""
-    return None, text, {"tokens_in": u["input_tokens"], "tokens_out": u["output_tokens"], "cost_usd": None}, None, ""
+    return None, text, {"tokens_in": u["input_tokens"], "tokens_out": u["output_tokens"], "tokens_cached": u.get("cached_input_tokens"), "cost_usd": None}, None, ""
 
 
 def main():
@@ -139,7 +140,7 @@ def main():
         cls, text, u, uerr, detail = parse(src)
     except OSError as ex:
         cls, text, u, uerr, detail = "stream-incomplete", "", None, None, "stream unreadable (%s)" % type(ex).__name__
-    doc = {"tokens_in": None, "tokens_out": None, "cost_usd": None}
+    doc = {"tokens_in": None, "tokens_out": None, "tokens_cached": None, "cost_usd": None}
     if cls:
         text = ""
         doc["error"] = cls + (": " + detail if cls == "host-error" else "")
