@@ -221,7 +221,7 @@ for suite in ${suites[@]+"${suites[@]}"}; do
   printf '%s\n' "$tools" | LC_ALL=C sort -u >"$scratch/dtools"
   git -C "$root" ls-files -z --cached --others --exclude-standard -- ${paths[@]+"${paths[@]}"} | tr '\0' '\n' | LC_ALL=C sort -u >"$scratch/declared" || die "git ls-files failed for $suite"
   rm -f "$scratch"/trace.* "$scratch"/reads* "$scratch/rel" "$scratch"/u.*
-  (cd "$root" && strace -ff -qq -y -s 4096 -e 'trace=%file,%process,getdents64,?getdents' -o "$scratch/trace" -- bash "$suite" </dev/null >"$scratch/out" 2>&1)
+  (cd "$root" && strace -ff --seccomp-bpf -qq -y -s 4096 -e 'trace=%file,%process,getdents64,?getdents' -o "$scratch/trace" -- bash "$suite" </dev/null >"$scratch/out" 2>&1)
   srv=$?
   for f in "$scratch"/trace.*; do echo "${f##*.} $f"; done | LC_ALL=C sort -n | cut -d' ' -f2- >"$scratch/tlist"
   mapfile -t tfiles <"$scratch/tlist"
