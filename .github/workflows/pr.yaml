@@ -53,7 +53,7 @@ jobs:
   # Tools: only what the suites call. checkout at full depth (several suites use git
   # history), PyYAML (skills-static parses frontmatter), uv (the Python service template's
   # gate selftest), shellcheck (pinned; lint-based suites) and actionlint (two suites run
-  # it). NOT installed here: gitleaks (suites only mention it as text) -- the secret scan
+  # it) and gitleaks (pinned; secret-rules-selftest). The repo secret scan itself
   # runs in `fast`.
   selftests:
     name: selftests (shard ${{ matrix.shard }})
@@ -135,6 +135,13 @@ jobs:
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
           "$(go env GOPATH)/bin/actionlint" -version
+
+      # gitleaks, the same pin `fast` uses (v8.21.2): scripts/tests/secret-rules-selftest.sh needs it. Without it the suite SKIPs,
+      # prints no count, and `make evidence` reports it NO-COUNT. The suite finds it under `go env GOPATH`/bin by itself.
+      - name: gitleaks (pinned, secret-rules-selftest runs it)
+        run: |
+          go install github.com/zricethezav/gitleaks/v8@v8.21.2
+          "$(go env GOPATH)/bin/gitleaks" version
 
       # THE SUITE CACHE (batch 8, content-keyed: scripts/gate-run-cached.sh, wired by scripts/evidence-record.sh).
       # A selftest suite (module-local or not) whose row in benchmarks/suite-inputs.tsv is measured (not `.`) is served from the
@@ -331,7 +338,7 @@ jobs:
           "$GOBIN/gitleaks" detect --source . --no-banner --redact --exit-code 1
 
       # The custom rules (.gitleaks.toml: URL-query credentials, hosted-RPC path keys, 64-hex private keys, and the digest
-      # guards) are proven live here, where the pinned binary exists; the selftest shards have no gitleaks and SKIP it.
+      # guards) are proven live here, where the pinned binary exists; the selftest shards also install the pin, so the suite counts there too.
       - name: secret rules selftest (blocking)
         run: REQUIRE_GITLEAKS=1 bash scripts/tests/secret-rules-selftest.sh
 

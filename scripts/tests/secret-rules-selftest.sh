@@ -123,5 +123,5 @@ PY
 d="$(fixture n.txt "private_key_sha256: $D")"; ids="$(scan "$T/noallow.toml" "$d")"
 rc_is 1 && ids_has prod-hex-private-key; check "MUTATION digest allowlist removed: a key-named sha256 line goes RED" $?
 
-echo "secret-rules-selftest: $n checks, $fail failed"
+echo "secret-rules-selftest: $n ok, $fail failed"
 [[ $fail == 0 ]]
