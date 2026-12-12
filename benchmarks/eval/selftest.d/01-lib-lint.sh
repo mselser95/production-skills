@@ -2,6 +2,9 @@
 : "${here?}" "${skills?}" "${tmp?}"  # the contract: shared variables the entry (selftest.sh) or an earlier part assigns; a typo or a lost part fails here, and the linter sees them as assigned
 # selftest.d/01-lib-lint.sh -- helpers and cases of sections 7 (lint, keepcell checks); inside `if owned g1` of ../selftest.sh, moved out VERBATIM and sourced by it in file order (never run alone).
 # Why a file of its own: one 3.5k-line selftest.sh cost shellcheck ~5 GB and ~12 s; small files stay small.
+# every deliberately failing lint case below keeps evidence: into scratch, never into the repo's default .eval-lint-failures (case 7ev5 asserts it)
+export EVAL_LINT_KEEP="$tmp/lint-keep-default"
+repo_keep="$here/../../.eval-lint-failures"; keep_before="$(ls -A "$repo_keep" 2>/dev/null | sort | tr '\n' ' ')"
 mktask "$tmp/l-good" prod-review t-good heldout good >/dev/null
 lint_case "7a lint GREEN on a good task" "$tmp/l-good" 0 "lint: ok"
 mktask "$tmp/l-vac" prod-review t-vac heldout always0 >/dev/null
@@ -40,6 +43,23 @@ mkplan "$tmp/p-un" p-un "$PL_MOD" "echo m >>old.txt; echo z >extra.txt"
 lint_case "7m plan/diff RED: a change outside the plan" "$tmp/p-un" 1 "extra.txt: the diff changes it but the plan does not list it"
 mkplan "$tmp/p-dok" p-dok "$PL_DEL" "rm old.txt"
 lint_case "7n plan/diff GREEN: delete that deletes" "$tmp/p-dok" 0 "plan matches diff"
+# 7o-7q: a failed RED/GREEN check keeps its evidence (the flake whose grader output died with lint's tmpdir): the FAIL line names an existing
+# dir holding the grader outputs, a passing run keeps nothing, and a lint.sh without the keep step is caught.
+mktask "$tmp/l-ev" prod-review t-ev heldout always1 >/dev/null
+evk="$tmp/ev-keep"; rm -rf "$evk"
+evout="$(EVAL_LINT_KEEP="$evk" bash "$here/lint.sh" "$tmp/l-ev" 2>&1)"
+evdir="$(printf '%s\n' "$evout" | sed -n 's/.*REFERENCE solution.*\[evidence: \(.*\)\]$/\1/p' | head -n 1)"
+if [[ -n "$evdir" && -d "$evdir" && -f "$evdir/g.out" && -f "$evdir/meta.txt" && "$(stat -f %Lp "$evdir" 2>/dev/null || stat -c %a "$evdir")" == 700 ]] && grep -q '^exit=1$' "$evdir/meta.txt"; then r=0; else r=1; fi
+note "7ev1 failed grader check keeps g.out + meta in a 0700 dir named in the FAIL line" "$r" "evdir='$evdir' out: $evout"
+evk2="$tmp/ev-keep-ok"; rm -rf "$evk2"
+EVAL_LINT_KEEP="$evk2" bash "$here/lint.sh" "$tmp/l-good" >/dev/null 2>&1
+if [[ ! -e "$evk2" ]] || [[ -z "$(ls -A "$evk2")" ]]; then r=0; else r=1; fi; note "7ev2 a passing lint keeps nothing" "$r" "kept: $(ls -A "$evk2" 2>/dev/null)"
+m="$tmp/mut-keep"; rm -rf "$m"; mkdir -p "$m/lib"; cp "$here/lint.sh" "$m/"; cp "$here/lib/workdir.sh" "$here/lib/plandiff.py" "$here/lib/keepcell.py" "$m/lib/"
+sed -i.bak 's/^keep_evidence() {$/keep_evidence() { return 0/' "$m/lint.sh"; rm -f "$m/lint.sh.bak"
+if cmp -s "$m/lint.sh" "$here/lint.sh"; then r=1; else r=0; fi; note "7ev3 keep-step mutation applied" "$r" "sed changed nothing"
+evk3="$tmp/ev-keep-mut"; rm -rf "$evk3"
+evm="$(EVAL_LINT_KEEP="$evk3" bash "$m/lint.sh" "$tmp/l-ev" 2>&1)"
+if [[ -d "$evk3" && -n "$(ls -A "$evk3")" ]]; then r=1; else r=0; fi; note "7ev4 mutant without the keep step keeps nothing (7ev1 would go RED)" "$r" "$evm"
 # a mutation per rule, asserted applied: a copy of lint.sh + plandiff.py with ONE rule neutralised must let its violating task through
 mutplan() { # id task want-rc-of-mutant sed-expression
   local m="$tmp/mut-$1"; rm -rf "$m"; mkdir -p "$m/lib"; cp "$here/lint.sh" "$m/"; cp "$here/lib/workdir.sh" "$here/lib/plandiff.py" "$m/lib/"
@@ -226,3 +246,5 @@ mkcur "$tmp/c-ok" c-ok 5
 lint_case "7o lint GREEN: prod-curate fixture with 5 refactor revisions" "$tmp/c-ok" 0 "lint: ok"
 mkcur "$tmp/c-short" c-short 3
 lint_case "7p lint RED: prod-curate fixture with 3 refactor revisions" "$tmp/c-short" 1 "refactor_corpus has 3 revision(s)"
+keep_after="$(ls -A "$repo_keep" 2>/dev/null | sort | tr '\n' ' ')"
+if [[ "$keep_before" == "$keep_after" ]]; then r=0; else r=1; fi; note "7ev5 the selftest's failing lint cases leave the repo's .eval-lint-failures untouched" "$r" "before='$keep_before' after='$keep_after'"

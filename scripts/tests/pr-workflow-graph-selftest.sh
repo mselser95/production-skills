@@ -394,6 +394,11 @@ def mutate(old, new, count=1):
         return None
     return src.replace(old, new, count)
 
+# the shard count is read from pr.yaml ONCE: a resize of the selftests matrix must not need an edit here (anchors follow the config)
+NSH = int(re.search(r'EVIDENCE_SHARDS: "(\d+)"', src).group(1))
+NSH_LIST = ", ".join(str(i) for i in range(NSH))
+NSH_LIST_SHORT = ", ".join(str(i) for i in range(NSH - 1))
+
 mutants = {
     "eval matrix misses a part (rows)": mutate("leg: [adapters, core, rows, extras]", "leg: [adapters, core, extras]"),
     "eval matrix misses the extras leg": mutate("leg: [adapters, core, rows, extras]", "leg: [adapters, core, rows]"),
@@ -403,9 +408,9 @@ mutants = {
     "db matrix loses the plain leg": mutate("variant: [plain, timescale]", "variant: [timescale]"),
     "db matrix turns fail-fast on": mutate("      fail-fast: false\n      matrix:\n        variant:", "      fail-fast: true\n      matrix:\n        variant:"),
     "db legs ignore the matrix": mutate("DB_VARIANT: ${{ matrix.variant }}", "DB_VARIANT: plain"),
-    "selftests matrix loses a shard": mutate("shard: [0, 1, 2, 3, 4, 5, 6, 7]", "shard: [0, 1, 2, 3, 4, 5, 6]"),
-    "selftests EVIDENCE_SHARDS disagrees with the matrix": mutate('EVIDENCE_SHARDS: "8"', 'EVIDENCE_SHARDS: "6"'),
-    "attest EVIDENCE_SHARDS disagrees with the matrix": mutate('timeout-minutes: 20\n    env:\n      EVIDENCE_SHARDS: "8"', 'timeout-minutes: 20\n    env:\n      EVIDENCE_SHARDS: "6"'),
+    "selftests matrix loses a shard": mutate("shard: [%s]" % NSH_LIST, "shard: [%s]" % NSH_LIST_SHORT),
+    "selftests EVIDENCE_SHARDS disagrees with the matrix": mutate('EVIDENCE_SHARDS: "%d"' % NSH, 'EVIDENCE_SHARDS: "%d"' % (NSH - 2)),
+    "attest EVIDENCE_SHARDS disagrees with the matrix": mutate('timeout-minutes: 20\n    env:\n      EVIDENCE_SHARDS: "%d"' % NSH, 'timeout-minutes: 20\n    env:\n      EVIDENCE_SHARDS: "%d"' % (NSH - 2)),
     "gates.needs drops fast": mutate("needs: [selftests, eval, fast, attest, suite-inputs, module-rules, mutation-modes]", "needs: [selftests, eval, attest, suite-inputs, module-rules, mutation-modes]"),
     "gates.needs drops attest": mutate("needs: [selftests, eval, fast, attest, suite-inputs, module-rules, mutation-modes]", "needs: [selftests, eval, fast, suite-inputs, module-rules, mutation-modes]"),
     "gates.needs drops eval": mutate("needs: [selftests, eval, fast, attest, suite-inputs, module-rules, mutation-modes]", "needs: [selftests, fast, attest, suite-inputs, module-rules, mutation-modes]"),

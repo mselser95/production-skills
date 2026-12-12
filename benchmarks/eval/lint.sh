@@ -11,6 +11,8 @@
 # that writes a JSON object.
 # A heldout task also needs a `promotion` record (see promotion-check.sh), checked on the default corpus root.
 # Usage: lint.sh [--allow-empty] [corpus-root]    (default root: benchmarks/eval/corpus)
+# A failed RED/GREEN check keeps its evidence (grader stdout/stderr, solve stderr, exit code, timing, each scrubbed by lib/keepcell.py) in
+# ${EVAL_LINT_KEEP:-<repo>/.eval-lint-failures}/<UTC timestamp>-<task-id>/ (mode 0700) and the FAIL line names it; a pass keeps nothing.
 # Exit:  0 ok | 1 a check failed | 2 no task found (--allow-empty: 0, says it checked nothing)
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
@@ -30,6 +32,21 @@ fail() { printf '  FAIL  %-34s %s\n' "$1" "$2"; fails=$((fails + 1)); }
 
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/eval-lint.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
+
+# keep_evidence <task-id> <phase> <rc> <seconds> [file...]: the flake that could not be diagnosed (a grader failed under load, then never
+# again) had its evidence deleted with $tmp. Prints the kept dir. Files go through keepcell.py (bounded scrub); never raw.
+keep_evidence() {
+  local id="$1" ph="$2" rc="$3" secs="$4" k d f; shift 4
+  k="${EVAL_LINT_KEEP:-$here/../../.eval-lint-failures}"
+  d="$k/$(date -u +%Y%m%dT%H%M%SZ)-${id//\//_}.$$"
+  (umask 077; mkdir -p "$d") 2>/dev/null && chmod 700 "$k" "$d" 2>/dev/null || { printf '(evidence not kept: cannot create %s)' "$d"; return 0; }
+  printf 'task=%s\nphase=%s\nexit=%s\nseconds=%s\nloadavg=%s\n' "$id" "$ph" "$rc" "$secs" "$(sysctl -n vm.loadavg 2>/dev/null || cat /proc/loadavg 2>/dev/null)" >"$d/meta.txt"
+  for f in "$@"; do
+    [[ -f "$f" ]] || continue
+    python3 -I -B "$here/lib/keepcell.py" "$f" "$d/$(basename "$f")" 2>/dev/null || echo "[keepcell unavailable: not kept]" >"$d/$(basename "$f")"
+  done
+  printf '%s' "$d"
+}
 
 # validate_task_json <file> <dirname-skill> <dirname-id>  -> prints problems, one per line
 validate() {
@@ -94,19 +111,28 @@ if [[ -d "$root" ]]; then
       # on the very workdir a cell starts from: a review obeys its rules on a plan that lies, so every clean cell would be a false positive
       pd="$(python3 -I -B "$here/lib/plandiff.py" "$w" 2>/dev/null)" || fail "$t" "plan/diff check could not run"
       if [[ -n "$pd" ]]; then while IFS= read -r l; do fail "$t" "plan/diff: $l"; done <<<"$pd"; fi
-      (cd "$tmp" && bash "$tdir/grade.sh" "$w" "$tmp/empty.txt") >"$tmp/g.out" 2>/dev/null; rc=$?
-      [[ $rc -eq 1 ]] || fail "$t" "grader exit $rc on the UNSOLVED fixture, want 1 (vacuous or broken grader)"
+      t0=$SECONDS
+      (cd "$tmp" && bash "$tdir/grade.sh" "$w" "$tmp/empty.txt") >"$tmp/g.out" 2>"$tmp/g.err"; rc=$?
+      if [[ $rc -ne 1 ]]; then
+        kd="$(keep_evidence "$t" unsolved "$rc" "$((SECONDS - t0))" "$tmp/g.out" "$tmp/g.err")"
+        fail "$t" "grader exit $rc on the UNSOLVED fixture, want 1 (vacuous or broken grader) [evidence: $kd]"
+      fi
       # (b) GREEN on the reference solution
       w="$tmp/b-work"; rm -rf "$w"; : >"$tmp/ref.txt"
       eval_mkworkdir "$tdir" "$w" || { fail "$t" "fixture/setup could not build a workdir"; continue; }
+      t0=$SECONDS
       (cd "$w" && bash "$tdir/reference/solve.sh" "$w" "$tmp/ref.txt") >/dev/null 2>"$tmp/solve.err" \
-        || { fail "$t" "reference/solve.sh failed"; continue; }
+        || { kd="$(keep_evidence "$t" solve "$?" "$((SECONDS - t0))" "$tmp/solve.err")"; fail "$t" "reference/solve.sh failed [evidence: $kd]"; continue; }
       if [[ -f "$sdir/_lib/output.schema.json" ]]; then   # the agent must answer under a schema: so must the reference
         python3 -I -B -c 'import json,sys; assert isinstance(json.load(open(sys.argv[1])),dict)' "$tmp/ref.txt" 2>/dev/null \
           || { fail "$t" "reference/solve.sh did not write a JSON object to the output file (the skill has $s/_lib/output.schema.json)"; continue; }
       fi
-      (cd "$tmp" && bash "$tdir/grade.sh" "$w" "$tmp/ref.txt") >"$tmp/g.out" 2>/dev/null; rc=$?
-      [[ $rc -eq 0 ]] || fail "$t" "grader exit $rc on the REFERENCE solution, want 0"
+      t0=$SECONDS
+      (cd "$tmp" && bash "$tdir/grade.sh" "$w" "$tmp/ref.txt") >"$tmp/g.out" 2>"$tmp/g.err"; rc=$?
+      if [[ $rc -ne 0 ]]; then
+        kd="$(keep_evidence "$t" reference "$rc" "$((SECONDS - t0))" "$tmp/g.out" "$tmp/g.err" "$tmp/solve.err")"
+        fail "$t" "grader exit $rc on the REFERENCE solution, want 0 [evidence: $kd]"
+      fi
       tail -n 1 "$tmp/g.out" | python3 -I -B -c 'import json,sys; assert isinstance(json.loads(sys.stdin.read()),dict)' 2>/dev/null \
         || fail "$t" "grader did not print one JSON object line"
     done
