@@ -49,7 +49,7 @@ mktask "$tmp/l-ev" prod-review t-ev heldout always1 >/dev/null
 evk="$tmp/ev-keep"; rm -rf "$evk"
 evout="$(EVAL_LINT_KEEP="$evk" bash "$here/lint.sh" "$tmp/l-ev" 2>&1)"
 evdir="$(printf '%s\n' "$evout" | sed -n 's/.*REFERENCE solution.*\[evidence: \(.*\)\]$/\1/p' | head -n 1)"
-if [[ -n "$evdir" && -d "$evdir" && -f "$evdir/g.out" && -f "$evdir/meta.txt" && "$(stat -f %Lp "$evdir" 2>/dev/null || stat -c %a "$evdir")" == 700 ]] && grep -q '^exit=1$' "$evdir/meta.txt"; then r=0; else r=1; fi
+if [[ -n "$evdir" && -d "$evdir" && -f "$evdir/g.out" && -f "$evdir/meta.txt" && "$(stat -c %a "$evdir" 2>/dev/null || stat -f %Lp "$evdir")" == 700 ]] && grep -q '^exit=1$' "$evdir/meta.txt"; then r=0; else r=1; fi
 note "7ev1 failed grader check keeps g.out + meta in a 0700 dir named in the FAIL line" "$r" "evdir='$evdir' out: $evout"
 evk2="$tmp/ev-keep-ok"; rm -rf "$evk2"
 EVAL_LINT_KEEP="$evk2" bash "$here/lint.sh" "$tmp/l-good" >/dev/null 2>&1
