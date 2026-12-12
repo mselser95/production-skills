@@ -84,6 +84,10 @@ sed 's/^plain3\t3\t1$/plain3\t4\t1/' "$tmp/plan.tsv" > "$tmp/plan2.tsv"
 o=$(rs env MUTATION_PLAN="$tmp/plan2.tsv" MUTATION_SUITE_TABLE="$tmp/table.tsv" bash "$here/scripts/ci-mutation-shard.sh" plain3 0 1 2>&1); check "an unsharded suite with fewer mutants than the plan: RED" "1 yes" "$? $(has "$o" 'results-3-plan-says-4')"
 o=$( (trap '' INT; env MUTATION_PLAN="$tmp/plan.tsv" MUTATION_SUITE_TABLE="$tmp/table.tsv" bash "$here/scripts/ci-mutation-shard.sh" good 0 2) 2>&1); rc=$?
 check "an ignored SIGINT (a leg launched with &): RED naming it" "1 yes" "$rc $(has "$o" 'SIGINT is ignored')"
+# an ignored SIGPIPE (the CI runner launches steps that way, be013620) must not reach the suite: it is reset to the default on entry
+printf '#!/usr/bin/env bash\nif perl -e "exit(\$SIG{PIPE} eq q(IGNORE) ? 1 : 0)"; then for id in a b c; do echo "RED   $id x"; done; fi\nexit 0\n' > "$tmp/fake/sigpipe.sh"
+printf 'sigpipe\tA\tbash %s/fake/sigpipe.sh\n' "$tmp" >> "$tmp/table.tsv"; printf 'sigpipe\t3\t1\n' >> "$tmp/plan.tsv"
+o=$( (rs env MUTATION_PLAN="$tmp/plan.tsv" MUTATION_SUITE_TABLE="$tmp/table.tsv" bash "$here/scripts/ci-mutation-shard.sh" sigpipe 0 1 2>&1); echo "rc=$?" ); check "an ignored SIGPIPE on entry: the suite still sees the default" "rc=0" "$(printf '%s' "$o" | tail -1)"
 o=$(leg good 2 2); check "i out of range: RED" "1" "$(cat "$tmp/rc")"
 # the helper is inert without MUTANT_SHARD: every mutant runs and nothing is written
 o=$(bash "$tmp/fake/good.sh" | grep -c '^RED'); check "mutant-shard.sh without MUTANT_SHARD runs every mutant" "6" "$o"
