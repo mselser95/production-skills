@@ -64,3 +64,28 @@ skill rule named by evidence; DEV is now near ceiling, so the next evidence must
 Decision: PROMOTE (kept on master). The DEV gain holds on tasks never used for tuning; no stop-task regression.
 Limits: one held-out scaffold task, one host (Codex), N=3. Three new held-out tasks and a Claude Code host pass are in flight.
 Open: NEW rep 3 failed `invariants_nonvacuous` once -> next recon.
+
+## p14: ratified/seed tests must be green on the unmutated scaffold
+
+Evidence (live Codex cell): the scaffold's ratified invariant test was never
+green. Its fixture ids were COMPUTED (`string(rune('a'+n%13))+...`), two cases
+collided on one id and the second write hit a version conflict; the mutation
+half was fine. Rule added to `prod-new/SKILL.md` (the **Ratified** bullet):
+the test also passes on the UNMUTATED scaffold, with literal distinct fixture
+ids, a fresh store per case, each test traced once before emit. Net 500 lines
+(reflowed the Candidate bullet and the launder paragraph; only "is the one
+thing" dropped, nothing semantic).
+
+Caveat: this evidence came from a HELD-OUT task (ledger-invariants-ratified),
+so that task is now SEEN for this rule. Judge the rule's effect on the NEW
+held-out tasks, not on this one.
+
+Flake evidence (benchmarks/eval/lint.sh, 2026-12-12): under ~15 concurrent
+agents (loadavg 275/275/196 at 12:40 on 16 cores) the lint reported 11 "grader
+exit 1 on the REFERENCE solution" FAILs on this branch (12:40-12:49) AND the
+same 11 on a clean detached origin/master (12:49-12:5x, load 89 -> 146):
+prod-implement/{impl-acceptance-green, impl-add-validator,
+impl-error-branch-signal, impl-provenance-derived} and prod-test-synth/
+{ts-01, ts-02, ts-03, ts-05, ts-06, ts-07, ts-08}. Same set on master, so not
+caused by the prod-new change; reproduced under load (an earlier run on an
+idle-ish host showed 0 FAIL).
