@@ -314,12 +314,25 @@ def react_ui(ctx):
         pj = ctx["files"].get(d + "/package.json", "")
         if '"react"' not in pj or '"test"' not in pj:
             continue
-        src = [p for p in ctx["files"] if p.startswith(d + "/") and re.search(r"\.(tsx|jsx)$", p)]
-        tst = [p for p in src if re.search(r"\.(test|spec)\.", p)]
+        # React source is JSX/TSX, or a plain .js/.ts/.mjs module that imports react or react-dom (a
+        # createElement UI is still a React app); a test is any such file named *.test.* / *.spec.*.
+        imp = re.compile(r"""(?:from|import|require\()\s*['"]react(?:-dom)?(?:/[\w./-]+)?['"]""")
+        src = [p for p, t in ctx["files"].items() if p.startswith(d + "/") and
+               (re.search(r"\.(tsx|jsx)$", p) or (re.search(r"\.(m?js|ts)$", p) and imp.search(t)))]
+        tst = [p for p in ctx["files"] if p.startswith(d + "/") and re.search(r"\.(test|spec)\.(tsx|jsx|m?js|ts)$", p)]
         wf = "\n".join(t for p, t in ctx["files"].items() if p.startswith(".github/workflows/"))
         mk = ctx["files"].get("Makefile", "")
         return bool(src and tst and re.search(r"(npm|pnpm|yarn)(?:[ \t]+-{1,2}[\w-]+(?:[ =][^\s-]\S*)?)*[ \t]+(?:run[ \t]+)?(?:test|ci)", wf + mk))
     return False
+
+
+def event_sourced(ctx):
+    """An append-only event table in a migration, a pure replay in the domain, and no `event log` declined in out_of_scope."""
+    sql = "\n".join(t for p, t in ctx["files"].items() if p.endswith(".sql"))
+    dom = "\n".join(_gofiles(ctx, "internal/domain/").values())
+    oos = top_blocks(ctx["files"].get("production.yaml", "")).get("out_of_scope", "")
+    return bool(re.search(r"CREATE TABLE\s+\w*event\w*", sql, re.I) and re.search(r"func\s+Replay\w*\(", dom)
+                and not re.search(r"event[ _-]?log", oos, re.I))
 
 
 def no_ui(ctx):
