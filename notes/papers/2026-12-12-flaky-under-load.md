@@ -92,3 +92,27 @@ the 4 others (their alarms are 20-120 s against sub-second to ~10 s cases; none 
    leg with SIGPIPE ignored.
 3. `benchmarks/eval/lint.sh:98,109` - when a grader returns an unexpected rc, record the load average and rerun once under a recorded
    label before reporting "on the REFERENCE", so a load-timed child is distinguishable from a broken grader.
+
+## Fixes and measurements (p31)
+
+Setup: 24 `perl -e 'while(1){}'` hogs per run, host ambient load already 150+; the `cut-subst` fixture of
+`_shared/probes/bash-portability-selftest.sh` run 10 times per variant (fixture extracted with the selftest's own `runfix`).
+
+- BEFORE (5 s wall `alarm`, the master `runfix`): 7 of 10 runs rc=142 (flip, "still too slow"); a second 10-run sample of the same
+  alarm on the bare fixture: 8 of 10 flipped. Flip rate 70-80 % under this load.
+- AFTER (`ulimit -t 5` CPU limit, a 120 s wall alarm kept only as a hang guard, SIGXCPU 152 mapped to the old 142): 0 of 10 flipped
+  (rc=0 x10); a second sample on the bare fixture 0 of 10. The slow constructs (`run-slow-subst`, `run-slow-cut`) still die of the CPU limit
+  in the same hogged runs (rc 152 -> 142), so what the case proves is unchanged: the `${t/"a"/b}` form burns more than 5 CPU s, the cut form does not.
+- Mutation of the fix: restoring the tight wall alarm (master's `runfix`) -> the hogged run flips again (7 of 10), so the 0 of 10 is the
+  fix's doing, not a quiet host.
+- `scripts/ci-mutation-shard.sh`: re-execs itself once through perl with SIGPIPE at the default (a shell cannot un-ignore it, same shape as
+  be013620). New case in `scripts/tests/ci-mutation-shard-selftest.sh`: a fake suite that reports its SIGPIPE disposition, launched through
+  `rs` (python, which leaves SIGPIPE ignored); mutation (re-exec condition inverted) -> that case RED ("want rc=0, got rc=1"), restored -> 37 ok.
+- `benchmarks/eval/lint.sh:98,109`: `t0=$SECONDS` / `$((SECONDS - t0))` only label the kept evidence; no verdict depends on time there, so
+  nothing was changed. The one-off "grader exit 1 on the REFERENCE" stays unexplained (not reproduced); not claimed fixed.
+- Not proven: other wall alarms listed in F1 (install-hosts 60 s/20 s watchdogs, `SELFTEST_CASE_TIMEOUT`) were left as they are: their
+  margins are 10x or more over the idle cost.
+- `benchmarks/eval/selftest.d/01-lib-lint.sh` (`7al`, "bad: slow"): the 5 MB keepcell.py inputs were bounded by `limited.py 12` (12 WALL s). Now
+  `ulimit -t 12` (12 CPU s) with `limited.py 120` as the hang guard. Same 7 inputs extracted, 24 hogs, 5 runs each: old 4 of 5 runs "slow"
+  (slow1 x3, slow2 x1), new 0 of 5. A pegged loop under the new bound still dies (`ulimit -t 2` + a `while 1: pass` child: rc != 0), so a superlinear
+  pattern (minutes of CPU) still trips it. Not run: the 03-lib-report-runner `kpmut ... slow` mutants end to end (CI).
