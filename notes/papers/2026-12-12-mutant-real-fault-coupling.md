@@ -59,7 +59,7 @@ Counts: 9 faults: (a) 5 (rows 2b, 3, 4, 5, 6), (b) 1 (row 1), (c) 1 (row 7), (d)
 In `_shared/probes/bash-portability-selftest.sh`: rule STATORDER flags a non-comment line in `_shared prod-* scripts benchmarks` where `stat -f`
 precedes a `|| stat -c|--format|--printf` fallback, with no platform-branch exemption (the rule exists because that exemption is the hole).
 Fixtures: BSD-first RED, BSD-first with `-L` RED, GNU-first clean, uname-branch clean, comment clean, rule-off (the mutation) clean:
-6 cases (baseline 73 -> 79 on Linux, total 8935 -> 8941).
+6 cases (baseline row 73 -> 91 after merging the concurrent MAKE4 cases; total 8966).
 
 Proof:
 - Replayed faulty content (`git show f4133c96^:benchmarks/eval/selftest.d/01-lib-lint.sh` in a scratch root laid out as benchmarks/...):

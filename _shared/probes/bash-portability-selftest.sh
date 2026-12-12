@@ -36,6 +36,10 @@
 #           red on the Linux CI runner, green on a Mac; the same chain was live in broker-kafka/scripts/kafka-live.sh). GNUFLAG exempts any line near a
 #           `stat -f` as a "platform branch", so it cannot see this; the order is the bug. Write GNU first: `stat -c %a P 2>/dev/null || stat -f %Lp P`.
 #           Scope: _shared prod-* scripts benchmarks (no platform-branch exemption; STATORDER_RULE=off exists for the mutation fixture below).
+#   MAKE4   the same for the Makefiles this repo vends (`Makefile`, `*.mk` under `_shared/` and `prod-*/`): a GNU make 4-only construct (`.ONESHELL`, `.RECIPEPREFIX`,
+#           `.SHELLFLAGS`, `undefine`, `$(file ...)`, `$(guile ...)`, `$(let ...)`, `$(intcmp ...)`, `$(.SHELLSTATUS)`, grouped targets `&:`, the `::=` / `:::=` / `!=`
+#           ASSIGNMENTS, `--output-sync` / `-O`) does not work under macOS's GNU make 3.81, where a generated repo's `make` gate would die or silently
+#           change meaning. A shell `!=` inside a recipe (a tab-indented line) is a test operator, not make syntax: not flagged.
 # Then each rule is shown RED on a fixture (a mutation of a clean script), so the sweep cannot be vacuous.
 #
 # Summary line: `bash-portability-selftest: N ok, M failed` (exit 0 iff M is 0).
@@ -524,6 +528,45 @@ STATORDER_RULE=on
 # an unterminated quote is a syntax error in EVERY bash, so this case runs (and counts) on Linux 5.x and macOS 3.2 alike
 expect parse-error  PARSE   "$SH
 if true; then echo \"unterminated"
+
+# 2b. MAKE4: constructs GNU make 3.81 (macOS) lacks, in the Makefiles this repo vends. Comment lines are skipped; recipe lines (tab-indented) are only checked for
+#     the make-level expansions that also run inside a recipe ($(file ...), -O), not for `!=` / `&:` (shell text there).
+make4_scan() { # DIR -> prints "path:line: text" per finding
+  local f
+  while IFS= read -r f; do
+    awk -v F="${f#"$1"/}" '
+      /^[ \t]*#/ { next }
+      {
+        line = $0
+        if (line ~ /\$\((file|guile|let|intcmp)[ \t]|\$\(\.SHELLSTATUS\)/) bad = 1
+        else if (line ~ /^\t/) { if (line ~ /\$\(MAKE\)[^\n]*[ \t](-O|--output-sync)([ \t=]|$)/) bad = 1 }
+        else if (line ~ /^[ \t]*(\.ONESHELL|\.RECIPEPREFIX|\.SHELLFLAGS)[ \t]*[:=]|^\.ONESHELL[ \t]*:|^undefine[ \t]/) bad = 1
+        else if (line ~ /^[^\t#]*[^ \t:]?[ \t]*:::?=|^[A-Za-z_.][A-Za-z0-9_.]*[ \t]*!=|^[^\t#=]*[ \t]&:([ \t]|$)/) bad = 1
+        else if (line ~ /\$\(MAKE\)[^\n]*[ \t](-O|--output-sync)([ \t=]|$)/) bad = 1
+        if (bad) { printf "%s:%d: %s\n", F, NR, line; bad = 0 }
+      }' "$f"
+  done < <(find "$1" \( -path '*/.git' -o -path '*/.wt' -o -path '*/node_modules' \) -prune -o -type f \( -name Makefile -o -name GNUmakefile -o -name '*.mk' \) -print 2>/dev/null | grep -E "^$1/(_shared|prod-[^/]+)/" | sort)
+}
+make4_out=$(make4_scan "$root")
+make4_n=$(find "$root" \( -path '*/.git' -o -path '*/.wt' \) -prune -o -type f \( -name Makefile -o -name '*.mk' \) -print | grep -cE "^$root/(_shared|prod-[^/]+)/")
+if [[ $make4_n -lt 20 ]]; then no "MAKE4 sweep saw only $make4_n vended makefile(s): the find is vacuous"; else ok "MAKE4 sweep covers $make4_n vended makefiles"; fi
+if [[ -z $make4_out ]]; then ok "no vended makefile uses a GNU make 4-only construct (macOS ships make 3.81)"; else no "MAKE4: a vended makefile uses a construct make 3.81 lacks:"; printf '%s\n' "$make4_out" | sed 's/^/          /'; fi
+m4expect() { # NAME WANT(clean|MAKE4) BODY(with real tabs)
+  mkdir -p "$work/$1/prod-x"; printf '%b' "$3" > "$work/$1/prod-x/Makefile"
+  local o; o=$(make4_scan "$work/$1")
+  if [[ $2 == clean ]]; then [[ -z $o ]] && ok "$1: clean makefile stays green" || no "$1: clean makefile flagged: $o"
+  else [[ -n $o ]] && ok "$1: RED on MAKE4" || no "$1: wanted MAKE4, got nothing"; fi
+}
+m4expect make4-clean      clean 'A := 1\nB = x\n# .ONESHELL:\ntest:\n\t@[ "$$a" != "b" ] || echo x\n'
+m4expect make4-clean2     clean 'X = $(shell echo hi)\n.PHONY: a\na: b\n\t@echo $(X)\n'
+m4expect make4-oneshell   MAKE4 '.ONESHELL:\ntest:\n\t@echo x\n'
+m4expect make4-file       MAKE4 'test:\n\t$(file >out,hi)\n'
+m4expect make4-grouped    MAKE4 'a b &: c\n\t@touch a b\n'
+m4expect make4-undefine   MAKE4 'X = 1\nundefine X\n'
+m4expect make4-posixassn  MAKE4 'X ::= 1\n'
+m4expect make4-shellassn  MAKE4 'X != date\n'
+m4expect make4-recipeprefix MAKE4 '.RECIPEPREFIX = >\n'
+m4expect make4-outputsync MAKE4 'all:\n\t$(MAKE) -O -j4 sub\n'
 
 # 3. RUN level: parsing is not running. 2026-12: the rabbitmq and cassandra selftests PARSED under macOS bash 3.2 and then looked hung, because 3.2's
 #    `${t/"old"/new}` costs ~13 s on a 19 KB text under a UTF-8 locale (their mutation helpers do it per case, six at a time). A shipped selftest must
