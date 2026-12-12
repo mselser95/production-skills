@@ -135,6 +135,16 @@ for suite in $suites; do
     [ -z "$miss" ] || bad="$bad not-run:$miss"
     [ -z "$extra" ] || bad="$bad outside-the-slice:$extra"
   fi
+  # KNOWN-GREEN (plan column 5, Linux only): a mutant that is GREEN on a Linux runner for a measured reason, named with its reason. It may be GREEN
+  # there and nowhere else is tolerated; the day it turns RED the leg FAILS (a stale exemption), so the list cannot rot.
+  known=$(printf '%s' "$row" | cut -f5)
+  if [ -n "$known" ] && [ "${MUT_UNAME:-$(uname -s)}" = Linux ]; then
+    for k in $known; do
+      kid=${k%%:*}
+      if grep -q "^GREEN $kid\$" "$scratch/$suite.res"; then grep -v "^GREEN $kid\$" "$scratch/$suite.res" > "$scratch/$suite.res2"; mv "$scratch/$suite.res2" "$scratch/$suite.res"; echo "note $suite: mutant $kid is GREEN on Linux (known, plan column 5): not counted RED"
+      elif grep -q "^RED $kid\$" "$scratch/$suite.res"; then bad="$bad known-green-$kid-is-RED-now(drop-it-from-the-plan)"; fi
+    done
+  fi
   nred=$(grep -c '^RED ' "$scratch/$suite.res")
   nnv=$(grep -c '^NOTVERIFIED ' "$scratch/$suite.res")
   nother=$(grep -vc '^RED \|^NOTVERIFIED ' "$scratch/$suite.res")

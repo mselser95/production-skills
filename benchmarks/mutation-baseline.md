@@ -23,7 +23,7 @@ here would be a threshold nobody derived.
 | `candidate-lane-selftest.sh` | 46 |
 | `check-registries-selftest.sh` | 65 |
 | `ci-durations-selftest.sh` | 20 |
-| `ci-mutation-shard-selftest.sh` | 32 |
+| `ci-mutation-shard-selftest.sh` | 36 |
 | `counts-selftest.sh` | 17 |
 | `coverage-ratchet-selftest.sh` | 9 |
 | `diagnostic-evidence-selftest.sh` | 4 |
@@ -129,4 +129,4 @@ here would be a threshold nobody derived.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 19 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **8751** |
+| **total** | **8755** |
