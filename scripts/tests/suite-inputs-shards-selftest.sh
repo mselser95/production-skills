@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# suite-inputs-shards-selftest.sh -- the suite-inputs shard plan (benchmarks/suite-inputs-shards.tsv) covers every traced suite EXACTLY once, and
+# scripts/suite-inputs-ci.sh follows it: the union of `--shard I/4` over the matrix is every traced suite, each in one shard; a plan with a row dropped,
+# duplicated, stale, or on a shard outside the run is red (a dropped row is a suite nobody traces).
+# Usage: suite-inputs-shards-selftest.sh [--mutations]   (--mutations: each broken plan below must turn the check RED)
+# provenance: candidate; ttl: 2027-06-30; pinning: false
+set -uo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+plan=$here/benchmarks/suite-inputs-shards.tsv
+ci=$here/scripts/suite-inputs-ci.sh
+N=4
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/suite-shards.XXXXXX") || exit 2
+trap 'rm -rf -- "$tmp"' EXIT
+ok=0 bad=0
+check() { if [ "$2" = "$3" ]; then ok=$((ok + 1)); echo "ok   $1"; else bad=$((bad + 1)); echo "FAIL $1 -- want [$2] got [$3]"; fi; }
+
+# coverage <plan>: prints "covered" when the shards' union is every traced suite once and the plan has no stale row, else the reason
+coverage() {
+  local p=$1 i out rc all u plansuites
+  all=$(SUITE_INPUTS_SHARDS=$p bash "$ci" --all --list 2>/dev/null | LC_ALL=C sort)
+  [ -n "$all" ] || { echo "no traced suite"; return; }
+  u=""
+  for ((i = 0; i < N; i++)); do
+    out=$(SUITE_INPUTS_SHARDS=$p bash "$ci" --all --list --shard "$i/$N" 2>&1); rc=$?
+    [ "$rc" -eq 0 ] || { echo "shard $i/$N exit $rc: $out"; return; }
+    case $out in *"nothing to trace"*) out= ;; esac
+    u+=$out$'\n'
+  done
+  u=$(printf '%s' "$u" | grep -v '^$' | LC_ALL=C sort)
+  [ "$u" = "$all" ] || { echo "union differs from the traced set"; return; }
+  [ -z "$(printf '%s\n' "$u" | uniq -d)" ] || { echo "a suite is on two shards"; return; }
+  plansuites=$(grep -v '^#' "$p" | grep -v '^$' | cut -f1 | LC_ALL=C sort)
+  [ "$plansuites" = "$all" ] || { echo "plan rows differ from the traced set (stale or duplicate row)"; return; }
+  echo covered
+}
+
+check "the committed plan covers every traced suite exactly once" covered "$(coverage "$plan")"
+sec=$(grep -v '^#' "$plan" | awk -F'\t' '{s[$2]+=$3} END {m=0; for (i in s) if (s[i]>m) m=s[i]; print (m <= 110 ? "balanced" : "max shard " m "s")}')
+check "no shard's measured seconds exceed 110 (the job adds ~10 s; every job < 2 min)" balanced "$sec"
+if [ "${1:-}" = --mutations ]; then
+  first=$(grep -v '^#' "$plan" | head -1)
+  grep -vF -- "$first" "$plan" > "$tmp/drop.tsv"
+  check "MUTANT drop a row: red" "no" "$([ "$(coverage "$tmp/drop.tsv")" = covered ] && echo yes || echo no)"
+  { cat "$plan"; echo "$first"; } > "$tmp/dup.tsv"
+  check "MUTANT duplicate a row: red" "no" "$([ "$(coverage "$tmp/dup.tsv")" = covered ] && echo yes || echo no)"
+  { cat "$plan"; printf 'scripts/tests/gone-selftest.sh\t0\t1\n'; } > "$tmp/stale.tsv"
+  check "MUTANT a stale row: red" "no" "$([ "$(coverage "$tmp/stale.tsv")" = covered ] && echo yes || echo no)"
+  awk -F'\t' -v OFS='\t' -v n="$N" '/^#/ || done {print; next} {$2 = n; done = 1; print}' "$plan" > "$tmp/out.tsv"
+  check "MUTANT a row on a shard outside the run: red" "no" "$([ "$(coverage "$tmp/out.tsv")" = covered ] && echo yes || echo no)"
+fi
+echo "$ok ok, $bad failed"
+[ "$bad" -eq 0 ] && [ "$ok" -gt 0 ]
