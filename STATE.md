@@ -3682,3 +3682,28 @@ Batch 68 dispatched: c1 spec+implement, c2 new+bootstrap, c3 test-synth+architec
 - Validator on today's pools: install-hosts-smoke lost a ctl-mini crash (BLOCKER) -> fixed afa5c9bf (25->27 ok);
   wiring, scala lexer (0 diffs / 40k random inputs), train-c GOOD. Master reds today: Docker Hub auth 5xx (external),
   counts + mutation-baseline total missed by an agent (c2729346, 9397becb).
+
+### Batch 72 (2026-12-12)
+Owner approved all four pending decisions ("si a todo. autorizado").
+- prod-new CRUD example (decision 1): template-crud overlay (domain, repo port, fake, pgx SQL adapter with real-Postgres
+  contract test, HTTP adapter with bearer-token auth and loopback default, tracing, replay corpus, fuzz/sim/e2e/
+  kill-durability, own production.yaml with honest NA declines, 3 ratified invariants); `prod-new/scripts/select-example.sh
+  <events|crud>`; SKILL.md selects instead of stopping (816d236d); verify-standard replay-corpus accepts an ops corpus
+  (f35815fa); select-example-selftest builds both trees on every push (dabb9c26). A/B (notes/cycles/2026-12-12-prod-new-crud-ab.md):
+  run 2 OLD 2/7, 20/51 checks vs NEW 2/7, 44/51; NEW never stops on CRUD. KEEP (checks, N=1).
+- bash 3.2 (decision 2): every template script + mirrors ported (65d2e176, 4ea029e9, 78f04940, 7a91d61f, c02643ce);
+  BASH4_REFUSAL_DEBT and EMPTYARR_DEBT empty. New rule GNUFLAG (19 flags tested macOS vs GNU, e0b6664e), debt empty.
+  gate-hygiene-fitness was BLIND on macOS (`grep -Z` = decompress on BSD): 12/75 -> 75/75 (342fa73f).
+- CI mutation modes (decision 3): `mutation-modes` job, 12 legs, content-gated (b51feb36). Debt: 3 legs > 90 s,
+  host-live-smoke excluded (mutants too slow), one Linux-GREEN mutant (nested-run-piped-into-head) exempted with expiry.
+- Linux image (decision 4): ps-linux-git:local; gate-run-cached --mutations 123/123 RED on Linux, relay_reopen_file seen RED.
+- Security: CRUD API bound all interfaces with no auth -> loopback default, refuse public bind without tokens, decided on
+  the BOUND address (5ab7fee1, c18675fb); template pprof bound all interfaces -> loopback default + PPROF_ADDR opt-in (27800a11).
+- Eval: heldout N=3 on Codex supports the promotion rule (refused +0.15, kept +0.50, 40ec15b7); parse_codex phase-aware
+  (3bf2e612, invalid cells 5/14 -> 0/14); newcheck graders agreed with the template (6520d0a3); codex 0.177 auth text (af37c435).
+- Flake fixed (no retry): otlp_tracer_test "received 6 of 5" was a test teardown race (c0b82206), 2/480 -> 0/480.
+- Master went red 7 times (agents pushing unproven). Shared fix: pre-push guard (.githooks/pre-push, 16505b5e) blocks
+  the six classes seen; check-fast fails without hooks. Lesson: an agent's "fails the same before" is a finding to chase.
+- Verified: db-postgres live suites all RED/green as designed; host-live-smoke 38/46 mutants RED (8 never reached: cap).
+- Open: host-live-smoke last 8 mutants (use MUTANT_SHARD); 14u2 binary-read-denial mutation stays green (unexplained);
+  kill-durability in-flight check is lax; NEW near-misses (no_secrets x2) = next hypothesis; main clone is stale (owner's).
