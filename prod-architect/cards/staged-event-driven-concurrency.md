@@ -23,6 +23,9 @@ Scale: Consider explicit stages when concurrent requests exceed about 1,000 per 
 - Many tiny stages with queue hops between them; each hop adds latency and a place to lose work on crash. [own: queue hops add copy and scheduling cost]
 ## Trade-offs
 Stages give per-phase isolation, visible queues and a natural place to shed load, at the cost of more moving parts, per-stage tuning and extra latency per hop. One thread per request is the simplest code and fine while load stays bounded. Reverse toward stages when overload in one dependency repeatedly takes the whole process down; reverse back when a lightweight-thread runtime plus per-dependency bounds gives the same isolation with sequential code.
+
+Reversal trigger: Add a stage queue bound when any stage queue exceeds 1000 items or wait exceeds 2 times service time; use one event loop below 10000 connections. [own: 1000 items per stage queue is about a second of work at 1 kHz]
+
 ## Failure modes
 - A stage queue grows without bound because its controller cannot keep up. Detect with queue length and oldest-item age per stage.
 - Admission control rejects at the wrong stage, dropping work that already consumed expensive earlier phases. Detect with work discarded per stage weighted by cost already spent.

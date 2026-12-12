@@ -9,7 +9,7 @@ related: consensus-when-you-need-it, failure-detection-and-timeouts, leader-fail
 ---
 ## When
 Preconditions: consensus-when-you-need-it has already decided you need a lease and a fencing token; this card decides how the resource checks it, and you can list each resource a holder writes to. [own: the card starts at enforcement, which the neighbouring card leaves open]
-Scale: A pause after the holder last checked its lease and before its write opens the window, whatever the term; a shorter term only lowers the chance, so the token is needed at every term above zero. [own: argument from the order of check and write]
+Scale: A pause after the holder last checked its lease and before its write opens the window, whatever the term; a shorter term only lowers the chance, so the token is needed at every term above zero. [own: argument from the order of check and write] Numeric bar: a holder pause over 1 s. [own: one second covers typical stop-the-world and host stalls]
 ## Choose
 - Enforce at the resource, not in the holder: the resource keeps the highest token seen and rejects lower ones. [own: the holder is the party that cannot be trusted after a pause]
 - Relational row: store the token (an epoch or version) in the row or a guard row and make the write conditional on it in the same statement. [own: a conditional statement is atomic with the check] [tools: db-postgres]
@@ -24,6 +24,9 @@ Scale: A pause after the holder last checked its lease and before its write open
 - Counters that restart from zero after failover. [own: a lower token would then look newer]
 ## Trade-offs
 Enforcement adds a field on every guarded write and a check at the resource, and buys safety under pauses and partitions. Use a plain lease only when double execution is harmless.
+
+Reversal trigger: Add storage-side token checks when a holder pause longer than 1 s is possible, such as garbage collection or a stalled host; tokens are not needed when the resource itself serializes writers. [own: a one second pause is within common collector or host stall tails]
+
 ## Failure modes
 - Two actors write at once. Detect with the rejected-token counter (the guard working) and with double side effects found in audits.
 - Token counter resets after failover. Detect with a token going backwards in logs.

@@ -23,6 +23,9 @@ Scale: The boundary matters once more than 1 party's code shares a host, or once
 - A full general-purpose VM per short function invocation when density and start time matter; boot time and memory overhead then dominate cost. [cite: paper:firecracker]
 ## Trade-offs
 Shared-kernel containers are the densest and fastest to start, with the weakest boundary. Lightweight VMs cost some memory and start latency per workload but give a hardware boundary. Dedicated hosts give the strongest separation and the worst utilisation. Reverse toward stronger isolation the first time untrusted code enters the platform or a kernel escape is published for your kernel; reverse toward containers when every workload on the host is your own again.
+
+Reversal trigger: Move to sandboxed or virtual machine isolation when tenants run untrusted code; stay on containers only for code from one trust domain, with the extra start time above 500 ms as the cost. [own: 500 ms of start is the typical sandbox cost]
+
 ## Failure modes
 - A multi-tenant pool quietly admits untrusted workloads onto the shared-kernel node group. Detect with an admission policy that rejects tenant workloads lacking the sandbox runtime class, and alert on rejects.
 - Noisy neighbour through shared caches, disk or network even across VMs. Detect with per-tenant latency percentiles against host saturation.

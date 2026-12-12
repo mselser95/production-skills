@@ -9,7 +9,7 @@ related: multi-tenancy-data-isolation, cache-aside-and-invalidation, end-to-end-
 ---
 ## When
 Preconditions: More than one service or screen must answer the question "may this subject do this action on this object", and you can say how stale an answer may be after a grant or a revocation (a staleness budget in seconds). [own: the budget decides caching and where checks live]
-Scale: Roles stay manageable below roughly a dozen distinct roles; once permissions depend on the object (sharing, ownership, folders), roles multiply and a relationship model pays off. [own: planning heuristic, not a measured limit]
+Scale: Roles stay manageable below roughly a dozen distinct roles; once permissions depend on the object (sharing, ownership, folders), roles multiply and a relationship model pays off. [own: planning heuristic, not a measured limit] Numeric bar: about 12 roles, or object-dependent permissions in over 30% of checks. [own: roles beyond a dozen exceed what a reviewer can audit at a glance]
 ## Choose
 - Use role-based checks when permissions depend only on what kind of user someone is and the role list is short and stable. [own: simplest model that is auditable]
 - Use relationship-based checks (stored subject, relation, object tuples, with inheritance through parents and groups) when access follows sharing, ownership or hierarchy. [cite: paper:zanzibar]
@@ -39,6 +39,9 @@ CREATE INDEX relation_tuple_by_subject
 - Role names baked into code as string comparisons in many services; changes then need a release of each. [own: scattering makes audits and changes expensive]
 ## Trade-offs
 A central authorization service gives one audit point and one model, but adds a network hop to every request, becomes critical infrastructure, and needs its own consistency story. Local library checks over locally held data are fast and survive outages, but the model drifts between services. Reverse when checks in each service start to disagree, or when sharing semantics appear in a third service: centralise the model and keep data-local caches within the budget. [own: disagreement between services is the trigger]
+
+Reversal trigger: Move from roles to relationship checks when roles pass about 12 or when over 30% of permission questions depend on the object; move checks local if the central service adds over 10 ms at p99. [own: a dozen roles is the most a reviewer can hold in mind]
+
 ## Failure modes
 - Revoked access still works. Detect with a synthetic test that revokes a grant and polls until denied, alerting when the time exceeds the staleness budget.
 - The checker is down and callers fail open. Detect with a count of allow decisions made on error paths, which must be zero.

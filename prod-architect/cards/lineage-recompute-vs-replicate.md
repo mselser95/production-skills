@@ -26,6 +26,9 @@ Scale: Jobs lasting more than a few minutes on more than 10 workers, where a wor
 - Writing results to an external system from inside a transformation; a recomputation repeats the write. [own: recompute turns each side effect into a duplicate]
 ## Trade-offs
 Lineage costs nothing in the steady state and costs recomputation time at a failure; replicating or checkpointing every stage costs storage and write time all the time. Reverse to checkpointing every stage when a failure costs more than the added write time, as with expensive inputs that cannot be read again.
+
+Reversal trigger: Checkpoint instead of recomputing when lineage chains exceed 10 stages or recompute takes over 25% of the job time per failure. [own: ten stages of lineage compound a failure into long recompute]
+
 ## Failure modes
 - Cascading recompute after a late failure. Detect with recomputed-partition count and task attempt count per stage.
 - Input changed under a lineage. Detect with an input version check at job start and end.

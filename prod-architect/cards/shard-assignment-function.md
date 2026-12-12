@@ -9,7 +9,7 @@ related: partitioning-and-rebalancing, hot-key-and-skew-mitigation, auto-shardin
 ---
 ## When
 Preconditions: You know whether shards are interchangeable and numbered, whether keys need range scans, how often capacity changes per year, and whether the client or a router holds the routing logic. [own: each fact selects one branch below]
-Scale: Matters once rebalancing a shard set moves more than a few percent of the data per capacity change. [own: a small set can move everything and nobody notices]
+Scale: Matters once rebalancing a shard set moves more than a few percent of the data per capacity change. [own: a small set can move everything and nobody notices] Numeric bar: over 10% of data moved per capacity change. [own: a tenth of data moved takes hours to copy]
 ## Choose
 - For stateful in-memory servers with shifting skew, assign hashed key ranges from a central assigner that rebalances on measured load, rather than fixing the mapping in each client. [cite: paper:slicer]
 - Use jump consistent hashing when shards are numbered 0 to n-1, grow only by appending, and the caller can know n: it needs no memory, and growing from n to n+1 moves only the 1/(n+1) share of keys that land on the new shard. [cite: paper:fast-minimal-memory-consistent]
@@ -28,6 +28,9 @@ Scale: Matters once rebalancing a shard set moves more than a few percent of the
 
 ## Trade-offs
 Range maps cost a metadata service and routing hops, and buy scans and splits. Hash functions cost nothing in memory and lose range locality.
+
+Reversal trigger: Move from modulo to consistent or directory assignment when a capacity change moves over 10% of keys; use a directory when keys move for balance weekly. [own: a tenth of data moved per change is hours of copying]
+
 ## Failure modes
 - Router with stale map. Detect with misrouted-request counter per shard.
 - One shard hot while others idle. Detect with per-shard request rate spread (max over median).

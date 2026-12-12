@@ -23,6 +23,9 @@ Scale: Counting differs by system: in the quorum-queue module a limit of 5 redel
 - Redriving the whole dead queue at once after a fix; it reproduces the original surge. [own: a surge that caused the failure returns]
 ## Trade-offs
 A low limit parks messages quickly and costs manual work; a high limit hides poison messages behind retries and delays the rest. Raise the limit only if dead-queue entries turn out to succeed on a manual retry more than half the time.
+
+Reversal trigger: Lower the retry count when parked messages stay under 0.01% yet blocked time per bad message exceeds 1 minute; raise it when over 50% of parked messages succeed on manual replay. [own: a minute of blocked time per bad message stalls ordered consumers]
+
 ## Failure modes
 - A poison message blocks a partition or an ordered group: detect with one consumer's lag growing while others stay flat.
 - The dead queue fills with a transient outage: detect by a burst of entries sharing one reason and redrive after the outage.

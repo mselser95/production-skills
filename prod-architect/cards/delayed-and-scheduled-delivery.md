@@ -23,6 +23,9 @@ Scale: Delays from seconds to months, more than 1000 pending timers, or any dela
 - One sweeper instance with no claim step; a second replica then fires every timer twice. [own: two scanners see the same due rows]
 ## Trade-offs
 The table costs a sweeper and a small polling load but gives cancel, query and exact audit of what is pending. Broker delay costs nothing to run and cannot be listed or cancelled. A workflow timer is the simplest for one process and wasteful as a general timer service for millions of unrelated reminders.
+
+Reversal trigger: Move from a due-time table to a workflow timer when delays exceed 24 hours or more than 1 million pending items exist; use a broker delay only for delays under 1 hour. [own: a day is the longest delay a table sweep stays cheap]
+
 ## Failure modes
 - Timers fire late or in a burst after sweeper downtime. Detect with the age of the oldest row whose due_at is in the past.
 - A timer fires twice. Detect with count of fired events per timer id above one; the consumer's state re-check should make it harmless.

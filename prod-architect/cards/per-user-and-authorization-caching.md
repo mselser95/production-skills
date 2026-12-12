@@ -23,6 +23,9 @@ Scale: Consider a decision cache when checks exceed 1000 per second or one check
 - Reusing a cached decision, whatever its age, for content that was written after the decision was computed. [cite: paper:zanzibar]
 ## Trade-offs
 A decision cache cuts check latency and load and adds a window of wrong answers equal to its TTL; no cache gives exact answers at the cost of every check. Reverse (shorten the TTL or remove the cache) when a revocation audit finds access after the budget.
+
+Reversal trigger: Shorten an authorization cache TTL to under 60 s when revokes must apply faster, and skip the cache when the check costs under 5 ms. [own: 60 s is the usual revoke-latency promise]
+
 ## Failure modes
 - A removed user keeps access: detect with a canary that revokes a test grant and reads until denied, alerting when it exceeds the budget.
 - One user sees another's page: detect with response bodies whose embedded user id differs from the authenticated one.

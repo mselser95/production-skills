@@ -22,6 +22,9 @@ Scale: Time sync can step a wall clock by seconds after a fault, and by up to 1 
 - Ordering writes from different machines by wall timestamp. [cite: paper:logical-physical-clocks]
 ## Trade-offs
 Hybrid timestamps cost a counter per message and give no exact real time. Monotonic readings cannot be compared across processes or restarts. Reverse to a consensus-backed sequence when you need a total order that must not depend on any offset bound.
+
+Reversal trigger: Move to a consensus-backed sequence when clock skew bounds exceed 100 ms between nodes, or when a total order across more than 3 nodes must not depend on time. [own: 100 ms of skew exceeds many lease and timeout margins]
+
 ## Failure modes
 - Negative or huge durations in metrics. Detect with an alert on any duration below zero or above its timeout ceiling.
 - Hybrid timestamps run ahead of real time. Detect with the gap between the physical part and the local wall clock per node.

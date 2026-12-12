@@ -27,6 +27,9 @@ Scale: A full rebuild takes log size / replay rate and must be shorter than the 
 - Rebuilds that overwrite the live copy in place. [own: readers see a half-built state]
 ## Trade-offs
 Derived views buy query speed and decoupled workloads and cost lag and rebuild tooling. Merge a view back into the source when it is rarely read or its lag budget cannot be met.
+
+Reversal trigger: Rebuild a derived copy from source when its drift exceeds 0.1% of rows or an incremental fix takes longer than a full rebuild would. [own: a thousandth of rows drifting is the smallest an audit sample finds]
+
 ## Failure modes
 - Silent drift. Detect with a periodic sampled comparison sized by the Scale-line formula, alerting on any mismatch rate above your tolerance.
 - Consumer stuck on a poison message. Detect with an offset that stops advancing while the log head moves.

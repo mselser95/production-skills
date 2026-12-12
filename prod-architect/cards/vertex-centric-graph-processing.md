@@ -22,6 +22,9 @@ Scale: Graph larger than the memory of one machine, more than 10 supersteps, so 
 - Algorithms that need random access to arbitrary other vertices mid-step; that is a join, not a message. [cite: paper:pregel]
 ## Trade-offs
 Synchronous supersteps are simple to reason about and recover, and they idle fast workers at every barrier. Reverse to an asynchronous or join-based engine when most vertices converge early and a few straggle for many supersteps.
+
+Reversal trigger: Run the computation as dataflow joins when supersteps exceed 30 or active vertices drop under 1% of the graph by the middle of the run. [own: 30 supersteps are where per-step sync overhead dominates]
+
 ## Failure modes
 - Skew: one partition's superstep time far above the median. Detect with per-worker superstep duration and message counts.
 - Non-convergence from an algorithm that never halts. Detect with active-vertex count per superstep plus a hard superstep cap.

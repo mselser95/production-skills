@@ -22,6 +22,9 @@ Scale: Consider refresh-ahead when one recompute takes more than 200 ms and the 
 - A read-through layer that caches per-user answers without the principal in the key; see per-user-and-authorization-caching. [own: a shared loader widens the blast radius of a missing key part]
 ## Trade-offs
 Read-through concentrates the loader and its coalescing in one layer at the cost of a layer to run and a dependency on its availability; refresh-ahead trades extra origin loads for fewer waits on hot keys. Reverse to plain cache-aside with single-flight when recompute is cheaper than the added moving part. [own: below the scale line a miss wait is already cheap]
+
+Reversal trigger: Add refresh-ahead only when a miss costs over 500 ms and the top 100 keys carry over 50% of reads; otherwise keep cache-aside. [own: 500 ms misses are where users feel a recompute]
+
 ## Failure modes
 - Refreshes outrun reads: detect with refreshes per key per TTL above 2 and entries refreshed but not read.
 - The shared layer is down and every service stalls: detect with loader error rate and p99 per service during the outage.

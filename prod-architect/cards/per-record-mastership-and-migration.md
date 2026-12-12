@@ -22,6 +22,9 @@ Scale: In a one-week trace of updates to user records, on average 85 percent of 
 - Multi-record invariants across records with different masters: per-record ordering gives no ordering between two records. [cite: paper:pnuts]
 ## Trade-offs
 Per-record mastership gives local writes at the cost of one stale-read class and a forwarding hop for writes from a non-master region; migration adds a handover during which writes to that record wait. Reverse to a consensus store when you need constraints or transactions across records, or when write origin shows no region above 50 percent for most records.
+
+Reversal trigger: Move a record's master when over 60% of its writes come from another region for 1 day; hold it when moves exceed 1 per day per record. [own: sixty percent of writes from one region for a day shows a stable move]
+
 ## Failure modes
 - A master region is lost with writes not yet replicated. Detect with replication lag per record range and a runbook alarm on failover with unapplied writes.
 - Mastership flaps. Detect with migrations per record per hour.

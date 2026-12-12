@@ -28,6 +28,9 @@ Scale: Consider it when one node stays above 70 percent of CPU, disk or memory a
 - Moving data at full speed during peak; throttle rebalancing. [own: operating practice from past incidents]
 ## Trade-offs
 Hash spreads load but kills range scans. Range supports scans but risks hot ranges and needs splits. More partitions smooth rebalancing but add metadata and cross-partition cost.
+
+Reversal trigger: Move from hash to range partitioning when over 30% of queries are range scans on the key; rebalance when the largest partition exceeds 2 times the mean. [own: a third of queries scanning ranges makes hash scatter costly]
+
 ## Failure modes
 - A hot key saturates one node. Detect it with per-partition request rate above 3 times the median. [own: threshold is our heuristic]
 - Rebalancing starves live traffic. Detect it with p99 latency rise during data movement.

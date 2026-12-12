@@ -23,6 +23,9 @@ Scale: With a retry delay of 30 seconds and 10 attempts a message occupies a wor
 - One shared dead-letter destination for every consumer with no tag of the origin. [own: redrive cannot tell which handler to run]
 ## Trade-offs
 Halting a partition protects order and stops the pipeline for every key on it; parking keeps the flow and needs a policy for ordering. Backoff lowers load on a struggling dependency and raises the time to deliver.
+
+Reversal trigger: Halt a partition instead of parking when over 1% of messages are parked in 5 minutes, since the cause is probably systemic; retry up to 5 attempts first. [own: one percent parked in five minutes shows a systemic cause]
+
 ## Failure modes
 - Dead-letter depth growing. Detect with depth and oldest age, alert when oldest age exceeds a day.
 - Redrive loops straight back to the dead letter. Detect with the redrive success ratio.

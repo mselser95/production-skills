@@ -9,7 +9,7 @@ related: tail-latency-and-fanout, backpressure-and-overload, partitioning-and-re
 ---
 ## When
 Preconditions: More than one backend serves the same traffic, and you know whether clients hold long-lived connections (gRPC, HTTP/2, WebSocket), whether any backend keeps per-key state worth keeping warm, and how long a new instance needs before it serves at full speed (warm-up seconds). [own: these three facts decide the layer and the algorithm]
-Scale: Below a few hundred requests per second per backend, the default of the platform balancer is enough; the choices here matter once the busiest backend takes more than twice the median backend's request rate, or when connections last longer than a deploy. [own: planning condition, not a count from a source]
+Scale: Below a few hundred requests per second per backend, the default of the platform balancer is enough; the choices here matter once the busiest backend takes more than twice the median backend's request rate, or when connections last longer than a deploy. [own: planning condition, not a count from a source] Numeric bar: a busiest backend at over 1.5 times the mean. [own: one and a half times the mean is where queueing becomes visible]
 ## Choose
 - Balance at L4 (per connection or packet flow) when the service is a plain TCP or UDP service, or when you only need to spread connections to a fleet of L7 proxies; keep that tier stateless apart from a connection table. [cite: paper:maglev]
 - Balance at L7 (per request) whenever clients reuse one connection for many requests, which is every HTTP/2 or gRPC client; a per-connection balancer pins all of that client's requests to one backend. [own: connection multiplexing defeats connection-level spreading] [tools: infra-kubernetes]
@@ -43,6 +43,9 @@ readinessProbe:
 - Health checks that call the backend's own dependencies deeply, so one shared dependency failing removes every backend at once. [own: correlated removal empties the pool]
 ## Trade-offs
 Hashing buys locality and minimal disruption but costs even spread; two-choice buys even spread without state but needs a per-balancer load signal; L7 buys per-request control and costs a proxy hop and its CPU. The Service fragment is the nearest built-in stickiness, and it is NOT consistent hashing: the proxy pins each client address until a timeout, with no minimal-disruption guarantee, and behind NAT or an ingress every client shares one address and lands on one pod. Consistent hashing needs a proxy or client library; for stateless backends drop the affinity line. Reverse when the sticky key skews load (one backend's request rate stays above twice the median) or when the backends become stateless: move to two-choice. [own: reverse condition from observed skew]
+
+Reversal trigger: Move from round robin to least-loaded when the busiest backend exceeds 1.5 times the mean load; platform defaults suffice under 100 requests per second per backend. [own: 1.5 times the mean is the onset of visible queueing on the hot one]
+
 ## Failure modes
 - One backend takes a disproportionate share because connections are long-lived. Detect with per-backend request rate spread (max over median).
 - A herd of balancers all pick the same just-recovered backend. Detect with a spike in that backend's in-flight count right after it turns ready.

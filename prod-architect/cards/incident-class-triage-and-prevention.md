@@ -22,6 +22,9 @@ Scale: More than 20 incidents in a year, or any quarter with an incident longer 
 - Closing a record as human error without naming the missing guard. [own: a person-level cause leaves the system unchanged]
 ## Trade-offs
 Classification takes review time on each incident and gives the evidence for where to invest; skipping it leaves effort driven by the latest outage. The study is one provider's incident set and a short paper, so its class mix does not transfer to your system; use its method, not its proportions.
+
+Reversal trigger: Re-rank prevention work each quarter when one class accounts for over 30% of incident time or a prevention item has not cut its class for 2 quarters. [own: 30 percent of incident time is a larger target than any single fix]
+
 ## Failure modes
 - Classes too coarse to act on. Detect when the top class holds more than half of all minutes and still has no single owner.
 - Records without end times. Detect with the share of records missing a resolution timestamp.

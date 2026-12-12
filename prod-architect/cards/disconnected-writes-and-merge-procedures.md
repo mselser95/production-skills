@@ -23,6 +23,9 @@ Scale: Worth it when disconnections last longer than about 60 s or happen more t
 - Using this design where an invariant must never be broken even briefly, such as overdrawing a balance. [own: tentative state can violate it before resolution]
 ## Trade-offs
 You gain writes that never block on the network and conflict handling that knows the domain; you pay with application code for every write type, a visible tentative state, and replay work proportional to how far back late writes land. Reverse to a single leader with queued client writes when disconnections are short and rare, or when developers cannot write and test a fallback per operation.
+
+Reversal trigger: Move to a single-owner model when manual conflict resolution exceeds 1 per 1000 writes or devices stay offline more than 7 days. [own: one hand-resolved conflict per 1000 writes is a support load threshold]
+
 ## Failure modes
 - A fallback that is not deterministic makes replicas diverge. Detect by hashing committed state at the same log position on each replica and comparing.
 - The ordering replica is unreachable, so tentative writes pile up and never commit. Detect with the age of the oldest tentative write per replica.

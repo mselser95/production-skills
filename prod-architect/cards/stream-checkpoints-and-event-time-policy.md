@@ -24,6 +24,9 @@ Scale: Tune checkpoints when state exceeds what restores within your recovery ta
 - Trusting a device clock for event time on clients that buffer while offline: record the occurred time and send time by the device clock and the receive time by the server clock, then shift the occurred time by (receive - send), accepting that this assumes small network delay and no drift in between. [cite: ddia1:ch11]
 ## Trade-offs
 Frequent checkpoints shorten replay and cost steady throughput; a long lateness allowance gives complete windows and delays output.
+
+Reversal trigger: Checkpoint more often when replay after failure exceeds 5 minutes, and widen allowed lateness when over 1% of events arrive late. [own: 5 minutes of replay is a common recovery objective]
+
 ## Failure modes
 - Checkpoints taking longer than the interval. Detect it with checkpoint duration against interval and backpressure on sources.
 - Windows never closing. Detect it with watermark lag against wall clock per partition, since one idle partition holds it back.

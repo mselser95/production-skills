@@ -23,6 +23,9 @@ Scale: Origin load after a cold start is rate x (1 - h); at 95 percent hits and 
 - Restarting all cache nodes together in a rollout. [own: it is a simultaneous total cold start]
 ## Trade-offs
 Fail-open keeps availability and exposes the origin; shedding protects it and drops requests. Warm-up costs a copy job and a longer cutover. Reverse to a hard dependency (and replicate) when the cold load exceeds origin capacity by a margin you cannot buy.
+
+Reversal trigger: Make the cache a hard dependency, and replicate it, when the cold-cache load on the origin exceeds 100% of its capacity and shedding would drop over 5% of requests. [own: losing over a twentieth of requests to shedding exceeds a common availability budget]
+
 ## Failure modes
 - Cache down and origin saturates: detect with the cache-down alert together with origin latency above target, and treat the pair as paging.
 - Origin stays overloaded after the cache returns: detect with origin queue depth that does not fall within 5 minutes of hit ratio recovery.

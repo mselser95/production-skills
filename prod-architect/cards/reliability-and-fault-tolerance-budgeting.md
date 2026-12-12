@@ -27,6 +27,9 @@ Scale: Allowed downtime is (1 - availability) x window: 99.9% over 30 days (4320
 - A recovery procedure nobody has run. [own: an unrun procedure has unknown duration and unknown defects]
 ## Trade-offs
 Each further nine cuts allowed downtime by 10 times but needs another failure domain or more automation; compare the cost with the money lost per minute of downtime times the minutes saved. Reverse the allocation each quarter from the new incident ranking.
+
+Reversal trigger: Shift spend to the fault class that costs the most downtime when it exceeds 40% of outage minutes over a quarter. [own: 40 percent of outage minutes is the single biggest lever]
+
 ## Failure modes
 - Correlated failure: all replicas fail together. Detect by checking replica placement over zones and by simultaneous restarts.
 - Failover works on paper only. Detect with drill results: measured time to recover versus the promise.

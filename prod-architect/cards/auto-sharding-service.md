@@ -26,6 +26,9 @@ Scale: Consider a central assigner once the busiest server runs above 2x the mea
 
 ## Trade-offs
 A central assigner balances load and handles hot keys, at the cost of a control service, a client library and assignment metadata to distribute. Client-side consistent hashing needs no control plane but cannot react to measured skew. Reverse toward client hashing when load is even and server count stable; reverse toward an assigner when the hottest server repeatedly sets fleet capacity.
+
+Reversal trigger: Replace client-side hashing with a central assigner when the busiest shard carries over 2 times the mean load for 1 hour, or a single key exceeds 5% of total traffic. [own: twice the mean is where one shard saturates before the others reach half]
+
 ## Failure modes
 - Assignment churn after every deploy cools caches. Detect with keys moved per round and cache hit ratio after each assignment change.
 - Stale assignment in clients routes to a departed server. Detect with misrouted request count on servers that no longer own the key.

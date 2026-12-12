@@ -24,6 +24,9 @@ Scale: Memory needed is rows x columns x bytes per cell, times the number of sim
 - Chained copies on data near the memory limit. [own: each step can double peak memory and trigger swapping]
 ## Trade-offs
 In-memory libraries give the fastest iteration and the richest numeric operations, and cost memory and reproducibility; a SQL engine gives declarative, optimisable, shareable queries and costs expressiveness for matrix-style work. Reverse to a SQL engine when peak memory approaches the machine's, or the same analysis is rerun by several people.
+
+Reversal trigger: Move from in-memory frames to a SQL engine when the data exceeds 50% of one machine's RAM or more than 2 people share the pipeline. [own: half of memory leaves room for intermediate copies a frame makes]
+
 ## Failure modes
 - Out-of-memory kill mid-job. Detect with peak resident memory against the limit in the previous runs; alert above 70% of it.
 - Silent type coercion (integers to floats, time zones dropped). Detect with schema assertions on every load and a row-count and checksum comparison against the source.

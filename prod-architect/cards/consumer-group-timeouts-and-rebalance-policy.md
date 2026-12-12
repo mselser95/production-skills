@@ -24,6 +24,9 @@ Scale: More than 10 consumers or any member holding local state above 1 GB, wher
 - Autoscaling consumers on short CPU spikes, which churns the group continually. [own: every scale event triggers one rebalance]
 ## Trade-offs
 Long sessions detect a dead member slowly (30 s of lag on its partitions) but survive pauses and restarts; short ones detect fast and thrash. Stable member ids reduce movement and require cleanup when an instance is retired for good, otherwise its partitions wait for the session to lapse.
+
+Reversal trigger: Raise the session timeout when over 1 rebalance per hour happens outside deploys, and cap the processing timeout at 3 times the p99 batch time. [own: three times the p99 batch lets a slow batch finish without eviction]
+
 ## Failure modes
 - Rebalance loop: members evicted, rejoin, evicted again. Detect with rebalance count per hour per group and a rate of join events.
 - Lag sawtooth after each deploy. Detect with consumer lag in time per partition crossing the SLO within a deploy window.
