@@ -23,6 +23,9 @@ Scale: Revisit quotas when any tenant's busiest partition takes more than 2x its
 - Admission state in the request path that adds a remote call per request; cache tokens locally and refill in batches. [own: a per-request remote check doubles tail latency]
 ## Trade-offs
 Table-wide admission and load-based splitting keep tenants under their limits unthrottled, at the cost of a distributed admission service and more partition moves. Static per-partition quotas are simple and isolate nodes well but throttle skewed tenants. Reverse toward static quotas when tenants are uniform and few; reverse toward load-aware admission when throttle tickets come from tenants under their contracted rate.
+
+Reversal trigger: Move a tenant to its own partition when it uses over 25% of a partition's throughput for an hour; raise quotas only when throttling exceeds 1% of its requests. [own: a quarter of a partition for an hour crowds the neighbours]
+
 ## Failure modes
 - Throttling of a tenant below its total limit. Detect with throttled requests per tenant split by tenant utilisation band.
 - Burst capacity exhausted node-wide, so bursting tenants hurt neighbours. Detect with node utilisation above 80 % while bursts are granted.

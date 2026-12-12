@@ -21,6 +21,9 @@ Scale: A 16-byte key with a 4096-byte value rewritten at each of 10 compaction l
 - Separating tiny values: the pointer and the extra read cost more than the compaction saved. [own: the saving scales with value size]
 ## Trade-offs
 Lower write amplification and a smaller tree that caches better, against a second read per point lookup, harder range scans, and a cleaner to run and monitor. Reverse to inline values when the cleaner falls behind or scans dominate.
+
+Reversal trigger: Separate values when they exceed about 1 KB and write amplification passes 10; stay inline for small values or scan-heavy reads. [own: 1 KB is where value copying in compaction outweighs pointer lookups]
+
 ## Failure modes
 - Value log grows without bound. Detect with value-log size over live bytes and cleaner lag.
 - Scan latency regresses after enabling it. Detect with scan latency percentiles against the value size histogram.

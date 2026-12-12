@@ -22,6 +22,9 @@ Scale: One polling relay is the fit while a claim of 100 rows stays cheap: the m
 - Deleting rows that were never published, or treating the relay role as a service role: it can read every payload and mark any row. [own: payloads can hold personal data and the role is a pipeline role]
 ## Trade-offs
 The outbox costs one extra insert per event and a relay to operate, and gives atomicity and per-key order without a replication slot. Log capture removes the polling and the extra insert and costs an operated reader and a slot that retains log files until consumed. Reverse to log capture when the relay's backlog age exceeds the freshness promise at the relay's own batch size.
+
+Reversal trigger: Move from a polling relay to log-based capture when polling adds over 1 s of delay or relay load passes 5% of database CPU. [own: one second of polling delay is visible in user flows]
+
 ## Failure modes
 - A poisoned event parks its key while other keys flow: detect with the poison-state count and alert on any non-zero value held for the paging window.
 - A long transaction stalls publishing: detect with oldest-unpublished-row age against the longest allowed transaction.

@@ -22,6 +22,9 @@ Scale: Review each store once it holds data on more than 10000 people or any cat
 - Treating consent as a click-through that users cannot refuse without losing the service. [cite: ddia2:ch14]
 ## Trade-offs
 Less retention lowers breach impact and legal exposure and removes history that analysis or debugging could have used; it needs a deletion pipeline that works.
+
+Reversal trigger: Delete a field when no use has read it for 90 days; cap retention by policy at the legal limit, for example 12 months, and confirm with counsel. [own: 90 days unread shows the field has no purpose]
+
 ## Failure modes
 - Data surviving past its retention period. Detect it with a scan counting rows older than the period per store.
 - Erasure missing a copy. Detect it with a periodic test deleting a seeded record and searching all stores.

@@ -25,6 +25,9 @@ Scale: Above roughly 50 % of disk write bandwidth spent on background rewriting,
 - Measuring write cost only at the application: the device sees the rewrite multiplier on top. [cite: paper:design-implementation-log-structured]
 ## Trade-offs
 More levels or segments cut write amplification and raise read cost and space overhead. A lazier cleaner lowers I/O now and leaves a bigger debt for a burst.
+
+Reversal trigger: Increase the disk budget when free space falls under 30% or write amplification exceeds 20, and re-tune compaction when pending bytes grow for 1 hour. [own: 30 percent free space leaves room for compaction temporary files]
+
 ## Failure modes
 - Compaction debt grows until writes stall. Detect with pending compaction bytes and p99 write latency against baseline.
 - Disk fills mid-merge. Detect with free space below the margin as an alert, not at 100 %.

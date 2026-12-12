@@ -9,7 +9,7 @@ related: oltp-vs-analytics-store, query-planner-trust-and-limits, columnar-stora
 ---
 ## When
 Preconditions: Aggregate queries scan a large share of a table, touch few of its columns, and compete with transactional traffic; you can measure the scan time and the primary's CPU. [own: the choice follows scan width, column fraction and contention]
-Scale: Stay on the primary while the hot scan finishes within the latency budget on available cores; consider a separate engine when scans exceed the cache or the budget at the data size you will have in a year. [own: planning rule, depends on hardware and growth]
+Scale: Stay on the primary while the hot scan finishes within the latency budget on available cores; consider a separate engine when scans exceed the cache or the budget at the data size you will have in a year. [own: planning rule, depends on hardware and growth] Numeric bar: p95 scan time above 5 s, or analytics over 30% of primary CPU. [own: five seconds is where a dashboard scan stops feeling interactive]
 ## Choose
 - Know why a row store is slow here: it reads whole rows when the query needs a few columns and runs an interpreter step per tuple. [cite: paper:design-implementation-modern-column]
 - A columnar engine reads only the needed columns, compresses them well and processes values in batches. [cite: paper:design-implementation-modern-column]
@@ -35,6 +35,9 @@ GROUP BY region;
 ## Trade-offs
 A separate engine buys scan speed and isolation and costs a pipeline, freshness lag and a second operational surface. Parallel query on the primary costs cores and does not fix wide row reads.
 Reverse when the separate engine's lag or upkeep exceeds the load it removes. [own: the extra system must earn its keep]
+
+Reversal trigger: Move scans to a separate engine when the p95 scan exceeds 5 s on the primary or analytics uses over 30% of primary CPU for an hour; return to the primary if replica lag from the pipeline stays above the freshness budget. [own: 5 s is the edge of interactive tolerance for a dashboard scan]
+
 ## Failure modes
 - Reports slow the transactional path or hold back vacuum. Detect with OLTP p99 during report windows and the oldest snapshot age in pg_stat_activity.
 - Long report on a replica is cancelled by a recovery conflict; hot_standby_feedback avoids it but pushes vacuum delay to the primary. Detect with conflict counts in pg_stat_database_conflicts.

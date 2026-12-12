@@ -9,7 +9,7 @@ related: tail-latency-and-fanout, log-vs-queue-messaging, encoding-and-schema-ev
 ---
 ## When
 Preconditions: One service calls another, and you can state whether the caller needs the answer to proceed, the payload size, the call rate, and the latency budget at the 99th percentile [own: the tail percentile is the planning target]. Check it by tracing one user request and counting the hops on its critical path.
-Scale: Per-call connection setup matters when calls are short and frequent, for example thousands per second per client; at low rates it is noise. [own: planning heuristic, depends on round trip time]
+Scale: Per-call connection setup matters when calls are short and frequent, for example thousands per second per client; at low rates it is noise. [own: planning heuristic, depends on round trip time] Numeric bar: over 1000 calls per second per client. [own: a thousand calls a second makes per-call setup measurable]
 ## Choose
 - Use plain request and response over HTTP for public and cross-team interfaces: easy to inspect, cache and debug. [own: tooling and debuggability dominate at modest rates] [tools: service-go, service-node]
 - Use a binary RPC with a typed schema for internal high-volume paths, where encoding cost and schema checking matter more than readability. [own: typed contracts catch breaks at build time] [tools: service-go, service-rust]
@@ -43,6 +43,9 @@ Scale: Per-call connection setup matters when calls are short and frequent, for 
 ## Trade-offs
 HTTP is the most inspectable and the least efficient; binary RPC cuts size and adds schema tooling and harder ad hoc debugging; messaging gives decoupling and loses the immediate answer. A newer transport helps lossy or mobile networks most, and little inside a data center.
 Reverse to synchronous calls when the asynchronous path forces polling for the answer on a user-facing flow. [own: polling recreates the coupling]
+
+Reversal trigger: Move from HTTP to binary RPC when per-call overhead exceeds 10% of latency at over 1000 calls per second per client; use messaging when the caller can wait more than 1 s. [own: a tenth of latency in framing is worth a binary format]
+
 ## Failure modes
 - Connection storms after a restart. Detect with new connections per second and handshake latency.
 - Deadline not propagated, so work continues for abandoned calls. Detect with server work completed after the client cancelled.

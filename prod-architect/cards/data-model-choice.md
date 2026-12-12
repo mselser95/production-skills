@@ -25,6 +25,9 @@ Scale: A document store's hard per-document cap (16 MiB in the named document st
 - Many-to-many links held in arrays that grow without bound. [own: document size grows with the link count and nears the cap]
 ## Trade-offs
 Relational pays join and migration cost and buys constraints and ad hoc queries; documents buy locality (one read per unit) and cost consistency of duplicated fields. Reverse to relational when duplication bugs recur; reverse to documents when most queries fetch one aggregate by its key and joins are rare. Settle it by counting queries per access path from your logs.
+
+Reversal trigger: Move off the document model when over 30% of reads join across documents or many-to-many links appear in more than 3 entities; move to relational earlier if cross-entity integrity is required. [own: three entities with many-to-many links make document joins pervasive]
+
 ## Failure modes
 - Update anomalies in duplicated fields. Detect with a scheduled reconciliation query comparing copies, alerting on any mismatch.
 - Documents approaching the size cap. Detect with the p99 document size as a fraction of the cap.

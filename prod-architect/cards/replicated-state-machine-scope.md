@@ -26,6 +26,9 @@ Scale: Crash faults need 2f+1 replicas to keep making progress through f failure
 - Expecting a replicated log to scale writes; every command still passes through one ordering point. [own: a single sequencer limits write throughput]
 ## Trade-offs
 Crash-fault replication costs a majority round per command and gives availability while a majority lives. Byzantine tolerance costs more replicas and a quadratic message pattern in the replica count for the agreement phases, which limits cluster size. [cite: paper:practical-byzantine-fault-tolerance] No module in tree implements a replicated state machine; db-postgres offers streaming replication, which is leader-based log shipping rather than a consensus protocol, and infra-kubernetes only deploys software you bring. Reverse to Byzantine tolerance only when a participant can lie to others and nobody can audit it; reverse away from replication when one node with fast restore meets the availability goal.
+
+Reversal trigger: Add Byzantine tolerance only for replicas outside one trust domain with at least 4 nodes; stay with 3 crash-tolerant nodes otherwise. [own: 3f+1 against 2f+1 gives 4 against 3 nodes at f of one]
+
 ## Failure modes
 - Replica divergence from a nondeterministic command. Detect by comparing state checksums at the same log index.
 - Loss of majority halts progress. Detect with a leader-absent alarm and replica count in quorum.

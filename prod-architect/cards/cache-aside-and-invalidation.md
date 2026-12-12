@@ -32,6 +32,9 @@ cache:
 ## Trade-offs
 Reverse when the hit ratio stays low or invalidation bugs cost more than the saved database load: remove the cache and scale the database path instead. [own: a cache that does not pay for itself is pure risk]
 Delete-on-write costs one extra database read after each write but removes the write-write race. Leases trade a little read latency on a hot miss for protection of the database. A cache in front of a replica set can serve data older than the replica lag, so the budget must include the lag.
+
+Reversal trigger: Remove the cache when the hit ratio stays under 80% for a week or invalidation bugs cause more than 1 stale-read incident per quarter, and scale the database path instead. [own: an 80 percent hit ratio is the break-even against an added hop and invalidation upkeep]
+
 ## Failure modes
 - A delete is lost between commit and cache: stale reads persist until TTL. Detect with a canary that compares cache and database for sampled keys and alerts when disagreement outlives the budget.
 - A hot key expires and a herd hits the database. Detect with database read QPS spiking right after expiry, and with a miss ratio per key.

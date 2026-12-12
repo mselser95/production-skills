@@ -21,6 +21,9 @@ Scale: A 2-hour snapshot on a table with 500 updates per second keeps about 500 
 - Disabling cleanup to protect a long reader. [own: tables then grow until the disk fills]
 ## Trade-offs
 A replica removes primary bloat and adds lag and conflict handling. A deferrable read gives a safe snapshot at the price of a wait. Reverse to a purpose-built analytical store when reports exceed an hour regularly or touch most of a large table; see htap-replica-for-analytics.
+
+Reversal trigger: Move long reads to a replica when a snapshot older than 10 minutes keeps dead rows above 20% of a table; cap query time at that age. [own: 10 minutes of old snapshot keeps bloat from compounding]
+
 ## Failure modes
 - Table and index bloat. Detect with dead-tuple ratio per table and oldest snapshot age.
 - Replica query cancelled by replay conflict, or primary bloat after enabling standby feedback. Detect with the replica's conflict counters and dead-tuple ratio on the primary.

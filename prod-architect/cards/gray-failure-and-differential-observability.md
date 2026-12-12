@@ -24,6 +24,9 @@ Scale: Matters once a fleet has more than about 10 nodes behind a balancer, wher
 - Ejection with no cap, which can drain the whole pool during a shared incident. [own: every node looks bad when the shared dependency is bad]
 ## Trade-offs
 Caller-side health finds partial failures that self-checks miss, at the cost of collecting per-peer metrics and tuning ejection thresholds to avoid flapping. Self-reported health is cheap and simple but misses exactly the failures that last longest. Reverse toward simpler checks only for tiny fleets where an operator watches every node; tighten when post-incident reviews find a node that was bad for longer than the detection target.
+
+Reversal trigger: Add dependent-side health checks when a component shows over 5% client-side errors while its own monitor reports healthy for 5 minutes. [own: a twentieth of requests failing is a clear signal above noise]
+
 ## Failure modes
 - Node degraded for hours while its probe passes. Detect with per-node error rate and p99 latency compared with the fleet median, alerting at 3x.
 - Ejection flaps a node in and out. Detect with ejections per node per hour.

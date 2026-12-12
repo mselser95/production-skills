@@ -21,6 +21,9 @@ Scale: Freshness target in seconds with observers committing multi-row transacti
 - Relying on a notification as a delivery guarantee for one specific event; notifications are found by scanning for changed rows and may be collapsed (several changes, one run), not lost, so an observer must read current state and be safe to run again. [own: collapsed notifications carry no per-event guarantee]
 ## Trade-offs
 Freshness improves from the batch period to seconds, at the cost of per-row latency, lock cleanup and a timestamp source that every transaction touches. Reverse to a stream consumer when the freshness target falls under 1 s, or to a rebuild when the change-share figure in materialised-view-refresh-strategy is exceeded.
+
+Reversal trigger: Return to scheduled full refresh when observer work adds over 10% to write latency or change volume exceeds 20% of the table per refresh. [own: a tenth extra write latency is where owners complain]
+
 ## Failure modes
 - Timestamp source becomes the bottleneck or goes unreachable. Detect with timestamp request latency and the age of the oldest open transaction.
 - Orphaned locks after a client crash stall readers. Detect with lock age per row and the count of lock resolutions per minute.

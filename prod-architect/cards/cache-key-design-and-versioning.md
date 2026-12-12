@@ -22,6 +22,9 @@ Scale: Needed above 2 services or 2 simultaneously deployed versions on one cach
 - A single global flush as the version-change mechanism. [own: a full flush is a cold start for every class]
 ## Trade-offs
 Versioned keys leave the previous version's entries to expire by TTL, doubling cache memory for one TTL after each shape change. Pool separation lowers hit ratio on the shared remainder. Reverse the version segment only when the stored shape is guaranteed backward compatible for the whole rollout.
+
+Reversal trigger: Stop bumping the version segment when the extra memory for one TTL exceeds 50% of cache size; roll the change in smaller key classes instead. [own: half the cache holding old versions halves the useful hit capacity]
+
 ## Failure modes
 - Orphaned old-version entries hold memory: detect with memory by version label and evictions rising after a deploy.
 - A key collision shows one tenant another's data: detect with the tenant-in-value mismatch counter, which must stay at zero.

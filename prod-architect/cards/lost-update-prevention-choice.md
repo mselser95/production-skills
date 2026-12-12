@@ -25,6 +25,9 @@ Scale: A row updated 50 times per second with a 20 ms window has on average 1 ov
 
 ## Trade-offs
 Atomic statements are the cheapest and least general. Version checks cost a retry path in every caller. Row locks cost throughput on hot rows. Reverse the choice when version-conflict retries exceed a few percent of writes on one endpoint: move to a lock or restructure the data so writers touch different rows.
+
+Reversal trigger: Move from optimistic version checks to row locks when conflict retries exceed 10% of updates on a row. [own: a tenth of updates retried makes locking cheaper]
+
 ## Failure modes
 - Silent lost updates. Detect by a periodic reconciliation query comparing a counter with the sum of its source events, and alert on any drift.
 - Retry storm on one hot row. Detect with conditional-write miss rate per key and alert when it rises above the endpoint baseline.

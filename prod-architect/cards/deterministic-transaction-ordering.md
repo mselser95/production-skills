@@ -23,6 +23,9 @@ Scale: Consider it when more than 10 percent of transactions span partitions, si
 - Nondeterministic calls (clock reads, random numbers) inside the transaction body. [cite: paper:calvin]
 ## Trade-offs
 Latency rises by the batch interval and coordination work moves to the sequencer; throughput under contention improves because no locks are held across commit rounds.
+
+Reversal trigger: Revert to two-phase commit when over 30% of transactions need data not known before they start, since a pre-ordered scheme must read ahead of time; batch epochs near 10 ms. [own: 10 ms epochs follow the batching cadence of ordering layers]
+
 ## Failure modes
 - Replica divergence. Detect it with periodic per-partition state checksums compared across replicas.
 - Sequencer stall. Detect it with epoch lag and batch queue depth.

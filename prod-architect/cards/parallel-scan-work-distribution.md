@@ -29,6 +29,9 @@ EXPLAIN (ANALYZE) SELECT count(*) FROM events WHERE kind = 'x';
 - Turning parallelism up on an OLTP primary during traffic; analytical scans compete with transactions for the same cores and cache. [own: the primary's latency budget is spent on transactions first]
 ## Trade-offs
 Fine-grained units balance load and cost scheduling overhead per unit and more shared state in the dispatcher; static partitions cost nothing at run time and are only good when the cost per partition is uniform. Reverse to static partitions when profiles show all workers finish within a few percent of each other.
+
+Reversal trigger: Use small run-time work units when static partitions leave the slowest worker over 1.5 times the mean time; static is fine below that. [own: 1.5 times the mean makes the slowest worker the query time]
+
 ## Failure modes
 - Workers planned but not launched. Detect with workers launched against workers planned in EXPLAIN ANALYZE or the engine's parallel-worker counters.
 - One straggler ends the query. Detect with per-worker time spread in the plan.

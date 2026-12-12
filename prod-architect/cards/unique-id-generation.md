@@ -9,7 +9,7 @@ related: ordering-and-clocks, partitioning-and-rebalancing, index-and-access-pat
 ---
 ## When
 Preconditions: You know how many nodes create ids, whether ids must sort by creation time, whether users or attackers see them, and the insert rate. [own: these four facts select among the options]
-Scale: A sequence's counter is cheap, so the limit is the insert path of the one node that owns it, and ids per second above what that node commits need another scheme; the real trigger for another scheme is several writer nodes or a need to assign ids before reaching the database. [own: the counter is not the bottleneck, the writer is]
+Scale: A sequence's counter is cheap, so the limit is the insert path of the one node that owns it, and ids per second above what that node commits need another scheme; the real trigger for another scheme is several writer nodes or a need to assign ids before reaching the database. [own: the counter is not the bottleneck, the writer is] Numeric bar: inserts above 70% of the owner node's commit rate. [own: seventy percent leaves the owner node room for bursts]
 ## Choose
 - One writer node: a 64-bit sequence or identity column; a sequence is never rolled back, so gaps appear and gapless numbering needs a separate locked counter. [own: a sequence advances outside the transaction, so a rolled-back insert still consumes a value] [tools: db-postgres]
 - Raise throughput of a sequence by letting each session preallocate a cache of values: ids stay distinct but are no longer in commit order, and unused values are lost on disconnect. [own: with a cache each session hands out its own block, so global order is lost though values stay distinct] [tools: db-postgres]
@@ -26,6 +26,9 @@ Scale: A sequence's counter is cheap, so the limit is the insert path of the one
 - Two live generators sharing a node id. [own: they will issue identical ids]
 ## Trade-offs
 Sequences are small and ordered but tie id creation to one node; random ids scale writers but touch the whole index (the working set is every leaf page, while time-ordered ids touch the recent edge); time-ordered ids balance both and trust clocks. Reverse when duplicate or out-of-order incidents occur or when ids must reveal nothing about creation time.
+
+Reversal trigger: Move from one sequence to block allocation or time-ordered ids when inserts per second exceed what the owning node commits at 70% utilisation, or generators exceed 1. [own: 70 percent of the owner's commit rate leaves burst room]
+
 ## Failure modes
 - Duplicate ids from a node-id collision. Detect with the unique-violation counter.
 - A clock step back issues smaller ids. Detect with a per-node monotonicity check.

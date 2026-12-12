@@ -22,6 +22,9 @@ Scale: Client rendering suits an authenticated application used for sessions of 
 - Trusting the server response shape without a schema check because both sides are ours; independent releases break that assumption. [own: rolling deploys leave old clients talking to new servers for minutes]
 ## Trade-offs
 Server rendering gives fast first content and simple indexing but more server load per view and a round trip per interaction; client rendering gives fluid interaction and a reusable API but a script cost on every cold visit and a blank shell without it. Reverse when the measured p95 first content exceeds the promise on the slowest 10 percent of devices. [own: the slow decile is where a script-first design fails first]
+
+Reversal trigger: Move to a client-rendered application when over 30% of pages need interactions without a reload; stay on server rendering for content pages with under 3 such interactions. [own: a third of pages interactive favours a client application]
+
 ## Failure modes
 - A schema mismatch reaches users as a blank screen. Detect with a client error counter per endpoint and an alert on its rate above 1 percent of requests.
 - The script bundle grows until first content slows. Detect with the bundle size in bytes checked in CI against a fixed budget, and the p95 first content in real-user monitoring.

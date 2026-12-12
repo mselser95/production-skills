@@ -23,6 +23,9 @@ Scale: Revalidation pays above 10 KB bodies or when building the response costs 
 - Revalidation for tiny bodies under 1 KB, where the round trip costs more than the body. [own: the 304 still pays the full request latency]
 ## Trade-offs
 Revalidation always asks the origin (cheap but not free); long lifetimes with purge ask it never but depend on purge reliability. Reverse to a short lifetime when purge delivery is not provably complete within the budget.
+
+Reversal trigger: Move to short lifetimes when purge delivery is not complete within 5 s at p99 of the freshness budget, or revalidation hits exceed 50% of origin load. [own: 5 s is the time a user waits before refreshing by hand]
+
 ## Failure modes
 - A purge is lost at one edge: detect with a synthetic request per edge after each purge comparing the version header.
 - The validator changes on every request: detect with a 304 ratio near zero on routes meant to revalidate.

@@ -23,6 +23,9 @@ Scale: Fits when one user's working set is under about 1 GB and a shared documen
 - Assuming a convergent merge is the merge the user wanted; two people editing one sentence still need a review view. [own: convergence is not semantic agreement]
 ## Trade-offs
 Local-first gives instant interaction, offline work and data the user keeps, at the cost of sync infrastructure, merge semantics per data type, and weak support for global invariants and server-side queries. A server-primary design is simpler to secure, query and migrate. Reverse toward server-primary when most valuable features need cross-user queries or invariants; reverse toward local-first when offline use or latency is the top complaint.
+
+Reversal trigger: Return to server-primary when conflicts exceed 1% of syncs or devices must hold over 1 GB of user data. [own: one percent conflicting syncs is where merge UX needs design]
+
 ## Failure modes
 - Devices diverge after a merge bug. Detect by exchanging state hashes after sync and alerting on mismatch.
 - Sync backlog on a device that was offline for weeks. Detect with pending change count and age per device.
