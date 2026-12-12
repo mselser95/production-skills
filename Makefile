@@ -25,7 +25,7 @@
 
 SHELL := /usr/bin/env bash
 PROBES := _shared/probes
-.PHONY: help pin-drift hooks prepush prepush-registry prepush-hygiene check-fast verify ci-status selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke
+.PHONY: help pin-drift hooks prepush prepush-registry prepush-hygiene check-fast verify ci-status selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants
 
 help:
 	@echo "hooks       install the git hooks (core.hooksPath=.githooks): pre-commit + the pre-push guard; check-fast fails without them"
@@ -59,6 +59,10 @@ check-fast:
 # Install the git hooks in this clone: pre-commit (mirrors + check-fast) and pre-push (scripts/prepush-guard.sh). Worktrees share the setting.
 hooks:
 	@git config core.hooksPath .githooks && chmod +x .githooks/pre-commit .githooks/pre-push && echo "hooks: core.hooksPath=.githooks"
+
+# MANUAL docker lane (not CI, not a *-selftest): the crud kill-durability check goes RED on 4 DB-level row corruptions.
+kill-durability-crud-mutants:
+	@bash scripts/tests/kill-durability-crud-mutants.sh
 
 # The pre-push guard by hand, over what HEAD adds to origin/master (the hook runs it with the pushed range).
 prepush:
@@ -294,7 +298,7 @@ skill-weight-baseline:
 # eval: hermetic. The corpus may not exist yet; only then is an empty lint allowed.
 # selftest.sh is sharded into parts (S24; `selftest.sh --parts` is the list, pinned against EVAL_PARTS by case 13i): `make eval` runs
 # ALL parts then the extras, in turn; CI runs one leg per part and one for the extras (`eval-leg`, the matrix of the `eval` job).
-EVAL_PARTS := adapters core rows g23 kp0 kp1 kp2 kp3
+EVAL_PARTS := adapters adapters2 core rows g23 kp0 kp1 kp2 kp3
 # The corpus lint is sharded the same way (lint.sh --shard I/N): one CI leg `lint<I>` per shard, EVAL_LINT_N legs, pinned against the workflow matrix by
 # scripts/tests/pr-workflow-graph-selftest.sh; `make eval` runs the unsharded lint (every task) in eval-extras.
 EVAL_LINT_N := 3

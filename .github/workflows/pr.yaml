@@ -237,7 +237,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [adapters, core, rows, g23, kp0, kp1, kp2, kp3, lint0, lint1, lint2, extras]
+        leg: [adapters, adapters2, core, rows, g23, kp0, kp1, kp2, kp3, lint0, lint1, lint2, extras]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: eval harness (hermetic) -- ${{ matrix.leg }}
@@ -312,10 +312,32 @@ jobs:
         id: lintcache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: ${{ runner.temp }}/gate-cache
+          path: ${{ runner.temp }}/xdg-cache
           key: lint-cache-v1-${{ runner.os }}-${{ github.sha }}
           restore-keys: |
             lint-cache-v1-${{ runner.os }}-
+
+      # WHERE THE CACHE REALLY LIVES (2026-12-12 job budget): the verdict cache was never saved. `make lint` runs as a
+      # gate of the recorder, whose clean start hands a gate only the run-once ALLOW list, and GATE_CACHE_DIR is not on it,
+      # so lint-parallel.sh used $XDG_CACHE_HOME/gate-run-cached/<repo>-<hash>/shellcheck while the cache steps looked at
+      # <temp>/gate-cache: "Path Validation Error ... no cache is being saved" on every master push, 873 of 873 files run
+      # cold, 82 s of check-fast. XDG_CACHE_HOME IS on the list, so it is set here and on the check-fast step, and the
+      # cache steps cover that tree.
+      #
+      # THE PRIMER (the parallel part): shellcheck is CPU and the steps below (checkout aside, gitleaks over the whole
+      # history, the secret-rules selftest, actionlint, skill-weight) are not, so the verdicts are computed NOW, in the
+      # background, with exactly the environment and root the shell-correctness gate will see; the check-fast step waits
+      # for it and the gate then serves them (a hit is verified against its key before use). The primer decides nothing:
+      # its exit code is ignored, and a file it did not finish is run by the gate itself. The gate stays the one verdict.
+      - name: prime the shellcheck verdicts in the background (the gate below serves them)
+        env:
+          XDG_CACHE_HOME: ${{ runner.temp }}/xdg-cache
+        run: |
+          mkdir -p "$XDG_CACHE_HOME"
+          chmod 700 "$XDG_CACHE_HOME"
+          setsid nohup bash -c 'bash scripts/lint-parallel.sh > "$RUNNER_TEMP/lint-prime.log" 2>&1; echo $? > "$RUNNER_TEMP/lint-prime.rc"' > /dev/null 2>&1 < /dev/null &
+          echo $! > "$RUNNER_TEMP/lint-prime.pid"
+          echo "primer started, pid $(cat "$RUNNER_TEMP/lint-prime.pid")"
 
       # skill-weight, kept as named lines: _shared/probes/skill-weight-selftest.sh's wiring
       # check greps THIS file for exactly these two standalone lines, and a selftest may not
@@ -378,9 +400,15 @@ jobs:
         env:
           GATE_CACHE_DIR: ${{ runner.temp }}/gate-cache
           GATE_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && 'on' || 'readonly' }}
+          XDG_CACHE_HOME: ${{ runner.temp }}/xdg-cache
         run: |
           GOBIN="$(go env GOPATH)/bin"
           export PATH="$GOBIN:$PATH"
+          # let the primer finish (blocks until its pid exits; no polling), say what it did, then the gate serves its verdicts
+          if [ -s "$RUNNER_TEMP/lint-prime.pid" ]; then
+            tail --pid="$(cat "$RUNNER_TEMP/lint-prime.pid")" -f /dev/null
+            echo "primer: rc=$(cat "$RUNNER_TEMP/lint-prime.rc" 2>/dev/null || echo none); $(grep -E '^lint: cache' "$RUNNER_TEMP/lint-prime.log" | head -1)"
+          fi
           make check-fast
 
       - name: save the pip cache (master push only)
@@ -401,7 +429,7 @@ jobs:
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.lintcache.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: ${{ runner.temp }}/gate-cache
+          path: ${{ runner.temp }}/xdg-cache
           key: lint-cache-v1-${{ runner.os }}-${{ github.sha }}
 
       - name: upload the check-fast evidence lines
