@@ -351,19 +351,19 @@ STAYED-GREEN, i.e. a vacuous invariant, i.e. a FAIL. Therefore:
   `.prod/ratify-queue/` carrying a real `non_vacuity_check` (file /
   expect_red / find / replace), and an entry under `invariants:` in
   `production.yaml`. The mutation must make the TEST fail, not the BUILD —
-  the probe reads a compile break as a decayed mutation, not a detection.
-- **Candidate** ⇒ an entry under `invariants_pending_ratification:` in
-  `production.yaml` (the probe already reads that key and reports its count
-  separately), with its evidence package anywhere that is NOT the
-  ratify-queue — `.prod/candidates/` with a README explaining the split works
-  well. Exercise it continuously as a property; it gates nothing until a
-  human ratifies it, at which point the test moves into the trusted set and
-  the package moves into the queue.
+  the probe reads a compile break as a decayed mutation, not a detection. It
+  also passes on the UNMUTATED scaffold: literal distinct fixture ids (no
+  computed keys), a fresh store per case, each test traced once before emit.
+- **Candidate** ⇒ an entry under `invariants_pending_ratification:` in `production.yaml` (the
+  probe already reads that key and reports its count separately), with its evidence package
+  anywhere that is NOT the ratify-queue — `.prod/candidates/` with a README explaining the split
+  works well. Exercise it continuously as a property; it gates nothing until a human ratifies
+  it, at which point the test moves into the trusted set and the package moves into the queue.
 
-Writing a candidate into the ratify-queue to "keep them together" turns a
-green probe red for a reason nobody will diagnose. Writing an unratified test
-into `verification/ratified/` is worse: it launders scaffold-time authorship
-into ratification, which is the one thing the human gate exists to prevent.
+Writing a candidate into the ratify-queue to "keep them together" turns a green
+probe red for a reason nobody will diagnose. Writing an unratified test into
+`verification/ratified/` is worse: it launders scaffold-time authorship into
+ratification, which the human gate exists to prevent.
 
 **If the harness write-masks `verification/ratified/`, that is expected.** The
 preamble puts the trusted set out of reach of every prod-* skill, and this
