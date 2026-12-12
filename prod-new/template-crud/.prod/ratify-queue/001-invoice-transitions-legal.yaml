@@ -1,0 +1,47 @@
+# Ratification package for: invoice_transitions_legal
+#
+# Format: see production-skills _shared/formats/incident-fixture.md's
+# "Candidate invariant package" section. Authored directly during scaffolding
+# (CRUD example), not derived from an incident.
+
+candidate_invariant:
+  statement: >
+    An invoice's status only moves along draft -> {issued, void} and issued -> {paid, void}; paid and void are terminal. Any other requested move is refused as ErrIllegalTransition and leaves the stored row unchanged.
+  evidence_for:
+    passing_runs: >
+      verification/ratified/invariants_test.go:TestInvariant_InvoiceStatusMovesOnlyAlongLegalTransitions green;
+      internal/domain/invoice_property_test.go:TestPropertyInvoiceTransitions_RandomWalksMatchModel (200 walks x 30 steps, with generator-adequacy floors) green.
+  evidence_against:
+    violation_trace: >
+      internal/domain/invoice.go: replacing `StatusIssued: {StatusPaid, StatusVoid},` with
+      `StatusIssued: {StatusPaid, StatusVoid, StatusDraft},` turns TestInvariant_InvoiceStatusMovesOnlyAlongLegalTransitions RED (issued -> draft is accepted), mutation reverted. The probe re-executes this
+      mutation on every run (non_vacuity_check below).
+  contradiction_check:
+    result: clean
+    detail: >
+      No declared capability contract (production.yaml) asserts a weaker
+      behaviour; the invoices capability declares row-per-invoice storage
+      with optimistic concurrency, of which this invariant is a direct
+      consequence.
+  prod_soak:
+    counter: n/a
+    window: n/a (scaffold has no production history yet)
+    firings: 0
+
+# EXECUTABLE non-vacuity check: scripts/verify-standard.sh APPLIES this
+# mutation to the real production file, runs expect_red, REQUIRES a test
+# failure (a BUILD failure is a decayed mutation), and restores the file.
+test:
+  # The declarative citation; verify-standard.sh's `ratification-citations`
+  # row requires it to agree with non_vacuity_check.expect_red.
+  function: TestInvariant_InvoiceStatusMovesOnlyAlongLegalTransitions
+non_vacuity_check:
+  file: 'internal/domain/invoice.go'
+  expect_red: 'TestInvariant_InvoiceStatusMovesOnlyAlongLegalTransitions'
+  find: 'StatusIssued: {StatusPaid, StatusVoid},'
+  replace: 'StatusIssued: {StatusPaid, StatusVoid, StatusDraft},'
+
+status: PENDING-HUMAN
+# Exercised, non-vacuity-proven and green at scaffold time; a human owner
+# confirms this status at the first real ratification review rather than
+# treating the scaffold's own authorship as ratification.

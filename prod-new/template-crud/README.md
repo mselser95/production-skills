@@ -78,6 +78,19 @@ Owed (next slice): gates RED on the crud tree, verbatim from `make` / `make veri
 - Not yet done: `check-fast`'s `no-unfilled-slots` and the Makefile/AGENTS/CI still name the event
   scenarios; architecture test passes unchanged but has no rule for `invoicerepo`.
 
+## Slice 2b: spec overlay, ratified invariants, property test, benchmark (landed)
+
+`production.yaml` is overlaid (a CRUD service's honest spec): the event-sourced mechanisms are ratified
+declines in `out_of_scope` with the CRUD property that removes them (`effect_journal_outbox`,
+`effect_journal_atomic`, `reconciliation`, `bounded_boot`, `bounded_storage`, `egress_backpressure`,
+`self_recovery`), `driven:` names `invoicerepo.NewSQL`/`app.NewService`, and the capability is `invoices`.
+`verification/ratified/invariants_test.go` holds three invariants (legal transitions, duplicate create, stale
+update), each with a package in `.prod/ratify-queue/` carrying an executable `non_vacuity_check`;
+`select-example.sh` drops the two events packages. Plus `internal/domain/invoice_property_test.go` and
+`invoice_bench_test.go`. Proven: `verify-standard` on the substituted crud tree FAIL 25 -> 11.
+Still owed (not this slice): coverage floors, replay-corpus probe glob (`events.json`), integration lane DSN,
+tracing wiring, observability manifest test, SLO objectives, load baseline.
+
 ## Slice 2b: Makefile gates green on the crud tree (landed)
 
 `template-crud/Makefile` OVERLAYS the template's (a full copy with `e2e`, `fuzz`, `kill-durability`
@@ -103,3 +116,22 @@ edited; `sim` and `coverage` keep the template's recipe and are fixed by the fil
   Next slice: mount `invoicehttp.New` in the root, then a container scenario against Postgres.
 Not done: the `cmd` root does not mount `invoicehttp` yet; `make check-fast` guards and verify-standard
 remain as listed above.
+
+## Slice 2b: HTTP API mounted, tracing, span contract, kill-durability (landed)
+
+- `cmd/<SERVICE>/main.go` mounts `invoicehttp.New(svc)` on `API_PORT` (default 8080, 0 = ephemeral; read in
+  main like `DATABASE_URL`) with the health server's conventions: `ReadHeaderTimeout`, graceful shutdown,
+  a panic recoverer, and W3C `traceparent` extraction into the request context. No request metrics yet.
+- `app.Service` takes a consumer-side `SpanFunc` (`SetTracer`; no-op by default); spans `svc.invoice.create|move|get`
+  (attr `invoice_id`); main passes `adaptTracer(tracer)`. `tracing-wired-in-prod` PASS.
+- `observability/spans.yaml` (overlay) lists those spans; `internal/app/invoices_tracing_test.go` diffs it
+  against the spans a Recording tracer sees, both directions. `observability-contract-checked` PASS.
+- `make kill-durability` runs `scripts/kill-durability-crud.sh`: the real service binary (host process, built
+  from the module) over a throwaway LOCAL `postgres:17-alpine`, SIGKILL mid write loop, restart, every
+  acknowledged create/move present, no half row. Proves ack-after-commit, NOT Postgres's own fsync (Postgres
+  is not killed). Does not build an image or pull.
+
+Still owed from the list above: `invariants-ratified`, `property-tests`, `benchmarks`, `replay-corpus` probe
+path, `integration-real-lane`, `mechanisms-driven`, `slo-objectives-ratified`, `load-baseline`, the
+architecture rule for `invoicerepo`, the Makefile/AGENTS/CI scenario names. (`make e2e`, `fuzz`, `sim`,
+`coverage` are green on the crud tree; `kill-durability` is no longer owed.)
