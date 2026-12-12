@@ -21,6 +21,7 @@ VENDORED=(
   scripts/error-handling-fitness.sh
   scripts/gate-hygiene-fitness.sh
   scripts/actions-pinned-fitness.sh
+  scripts/workflow-permissions-fitness.sh
   scripts/image-pinned-fitness.sh
   scripts/kill-durability.sh
   scripts/check-template-drift.sh
@@ -67,6 +68,7 @@ VENDORED=(
   scripts/tests/check-registries-selftest.sh
   scripts/tests/error-handling-fitness-selftest.sh
   scripts/tests/actions-pinned-fitness-selftest.sh
+  scripts/tests/workflow-permissions-fitness-selftest.sh
   scripts/tests/image-pinned-fitness-selftest.sh
   scripts/tests/kill-durability-state-selftest.sh
   scripts/tests/check-template-drift-selftest.sh
