@@ -66,8 +66,6 @@ TEXT_ONLY=(
 # only SHRINK: an entry whose file no longer refuses is a FAIL (remove it), and so is an entry past its expiry. One entry per
 # line, "path | reason | expiry YYYY-MM-DD", so a port deletes exactly one line. A script that only READS BASH_VERSINFO is fine.
 BASH4_REFUSAL_DEBT=(
-  "_shared/probes/verify-standard.sh | refuses on bash < 4 | 2027-03-31"
-  "prod-new/template/scripts/verify-standard.sh | refuses on bash < 4 | 2027-03-31"
   "_shared/probes/probe-wiring.sh | refuses on bash < 4 | 2027-03-31"
   "_shared/probes/observability-provenance-selftest.sh | refuses on bash < 4 | 2027-03-31"
   "prod-new/template/scripts/tests/observability-provenance-selftest.sh | refuses on bash < 4 | 2027-03-31"
@@ -78,9 +76,7 @@ DEBT=("${BASH4_REFUSAL_DEBT[@]}")
 # EMPTYARR debt: files this repo's agents may not edit (owner-gated prod-new/template/**) that still hold an unguarded empty-able
 # expansion. One entry per file, "path | reason | expiry YYYY-MM-DD"; shrink-only: an entry whose file has no hit any more is a FAIL.
 EMPTYARR_DEBT=(
-  "_shared/probes/verify-standard.sh | owner-gated mirror pair (install.sh refuses drift): guard both together | 2027-03-31"
   "_shared/probes/row-vacuity-sweep.sh | owner-gated mirror pair (install.sh refuses drift): guard both together | 2027-03-31"
-  "prod-new/template/scripts/verify-standard.sh | owner-gated mirror pair (install.sh refuses drift): guard both together | 2027-03-31"
   "prod-new/template/scripts/row-vacuity-sweep.sh | owner-gated mirror pair (install.sh refuses drift): guard both together | 2027-03-31"
   "prod-new/template/scripts/check-template-drift.sh | owner-gated template file | 2027-03-31"
   "prod-new/template/scripts/gate-hygiene-fitness.sh | owner-gated template file | 2027-03-31"

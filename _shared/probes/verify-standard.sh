@@ -29,22 +29,8 @@
 
 set -uo pipefail
 
-# This probe uses `mapfile` and other bash-4 builtins. macOS still ships bash
-# 3.2 at /bin/bash, and `#!/usr/bin/env bash` picks up whatever is first on
-# PATH -- so on a stock Mac the probe dies with "local: -A: invalid option" or
-# "mapfile: command not found" partway through, which reads as a broken repo
-# rather than a missing interpreter. Reported by fd1az against
-# clcsolutions/marketdata#34 for scripts/coverage-lib.sh; verified: bash
-# 3.2.57 rejects `local -A`, bash 5.3.15 accepts it, and the difference on that
-# machine was only Homebrew's bash being earlier on PATH.
-#
-# Say so once, at the top, instead of failing obscurely in the middle.
-if (( BASH_VERSINFO[0] < 4 )); then
-  echo "verify-standard: needs bash >= 4 (running ${BASH_VERSION})." >&2
-  echo "  macOS ships 3.2 at /bin/bash. Install a newer one and put it first on PATH:" >&2
-  echo "    brew install bash   # then re-run" >&2
-  exit 2
-fi
+# Portable to macOS /bin/bash 3.2: no `mapfile`, no `declare -A`, no case-conversion
+# expansions, and every possibly-empty array expansion is `${a[@]+"${a[@]}"}`.
 # --- SHARDING flags (see "SHARDING" below) ----------------------------------
 #   verify-standard.sh [repo-root]                      every row, exactly as before
 #   verify-standard.sh --group <name> [--out F] [root]  only that group's rows
@@ -206,14 +192,14 @@ shard_owners() {
   fi
   sort <<<"$own"
 }
-declare -A SHARD_OWNER=()
+SHARD_OWN_K=(); SHARD_OWN_G=()
 SHARD_REG_S=(); SHARD_REG_E=()
 if [[ -n "$SHARD_GROUP" ]] || (( SHARD_MERGE )); then
   if [[ -n "$SHARD_GROUP" ]]; then
     case " $(shard_groups) " in *" $SHARD_GROUP "*) ;; *) echo "verify-standard: unknown group '$SHARD_GROUP' (known: $(shard_groups))" >&2; exit 2;; esac
   fi
   SHARD_OWNERS_TSV="$(shard_owners)" || { echo "verify-standard: refusing to shard -- the row-ownership declarations above are inconsistent" >&2; exit 2; }
-  while IFS=$'\t' read -r _id _g _; do [[ -n "$_id" ]] && SHARD_OWNER["$_id"]="$_g"; done <<<"$SHARD_OWNERS_TSV"
+  while IFS=$'\t' read -r _id _g _; do [[ -n "$_id" ]] && { SHARD_OWN_K+=("$_id"); SHARD_OWN_G+=("$_g"); }; done <<<"$SHARD_OWNERS_TSV"
   # gated regions as "<first line> <last line>", for shard_order_key
   while read -r _s _e; do [[ -n "$_s" ]] && { SHARD_REG_S+=("$_s"); SHARD_REG_E+=("$_e"); }; done < <(
     awk '/^[[:space:]]*#/ { next } /# @shard-begin [a-z]+[[:space:]]*$/ { s = NR } /# @shard-end[[:space:]]*$/ { print s, NR }' "$PROBE_SELF")
@@ -562,7 +548,8 @@ SHARD_U=0
 # shard_order_key <id>: record ROW_KEYS for a row about to be emitted; return 1
 # (after counting it) when the running group does not own <id>.
 shard_order_key() {
-  local L=${BASH_LINENO[${#BASH_LINENO[@]}-2]} rs=0 i own="${SHARD_OWNER[$1]-}"
+  local L=${BASH_LINENO[${#BASH_LINENO[@]}-2]} rs=0 i own=""
+  for i in ${SHARD_OWN_K[@]+"${!SHARD_OWN_K[@]}"}; do [[ "${SHARD_OWN_K[i]}" == "$1" ]] && own="${SHARD_OWN_G[i]}"; done
   for i in "${!SHARD_REG_S[@]}"; do
     if (( L >= SHARD_REG_S[i] && L <= SHARD_REG_E[i] )); then rs=${SHARD_REG_S[i]}; break; fi
   done
@@ -809,7 +796,7 @@ gobin() { echo "$(go env GOPATH)/bin"; }
 shard_print_table() {
   printf '\n%-34s %-5s %s\n' "DIMENSION" "VERDICT" "EVIDENCE"
   printf '%s\n' "$(printf '%0.s-' {1..96})"
-  for r in "${ROWS[@]}"; do IFS='|' read -r d v e <<<"$r"; printf '%-34s %-5s %s\n' "$d" "$v" "$e"; done
+  for r in ${ROWS[@]+"${ROWS[@]}"}; do IFS='|' read -r d v e <<<"$r"; printf '%-34s %-5s %s\n' "$d" "$v" "$e"; done
   printf '%s\n' "$(printf '%0.s-' {1..96})"
   printf 'PASS %d   FAIL %d   NA %d\n' "$passes" "$fails" "$nas"
 }
@@ -852,7 +839,7 @@ shard_write_record() {
     # Per row it keeps what `IFS='|' read -r d v e` did: the first line only,
     # split on the first two '|', the remainder verbatim; json.dumps for d and e.
     if (( ${#ROWS[@]} )); then
-      printf '%s\0' "${ROWS[@]}" | python3 -c '
+      printf '%s\0' ${ROWS[@]+"${ROWS[@]}"} | python3 -c '
 import json, sys
 raw = sys.stdin.buffer.read().decode(sys.stdin.encoding, sys.stdin.errors)
 out = []
@@ -894,7 +881,7 @@ shard_write_results() {
   local out="${SHARD_OUT:-$PWD/.prod/verify-standard/${SHARD_GROUP}.json}" tmp
   mkdir -p "$(dirname "$out")" || return 1
   tmp=$(mktemp -d)
-  printf '%s\0' "${ROWS[@]}" > "$tmp/rows"
+  printf '%s\0' ${ROWS[@]+"${ROWS[@]}"} > "$tmp/rows"
   printf '%s\0' "${ROW_KEYS[@]}" > "$tmp/keys"
   printf '%s\n' "$SHARD_OWNERS_TSV" > "$tmp/owners"
   python3 - "$out" "$SHARD_GROUP" "$tmp" "$(shard_state)" "$(shard_probe_sha)" "$passes" "$fails" "$nas" <<'PYW' || { rm -rf "$tmp"; echo "verify-standard: could not write $out" >&2; return 1; }
@@ -933,7 +920,7 @@ shard_merge() {
   local tmp state
   state=$(shard_state); tmp=$(mktemp -d)
   printf '%s\n' "$SHARD_OWNERS_TSV" > "$tmp/owners"
-  if ! python3 - "$(shard_groups)" "$state" "$(shard_probe_sha)" "$tmp" "${SHARD_FILES[@]}" <<'PYM'
+  if ! python3 - "$(shard_groups)" "$state" "$(shard_probe_sha)" "$tmp" ${SHARD_FILES[@]+"${SHARD_FILES[@]}"} <<'PYM'
 import json, sys
 groups, state, probe_sha, tmp, *files = sys.argv[1:]
 groups = groups.split()
@@ -1003,11 +990,11 @@ with open(tmp + "/rows", "wb") as o:
         o.write(f'{r["dimension"]}|{r["verdict"]}|{r["evidence"]}'.encode() + b"\0")
 PYM
   then rm -rf "$tmp"; exit 1; fi
-  ROWS=(); mapfile -d '' -t ROWS < "$tmp/rows"
+  ROWS=(); while IFS= read -r -d '' _row; do ROWS+=("$_row"); done < "$tmp/rows"
   rm -rf "$tmp"
   passes=0; fails=0; nas=0
   local r
-  for r in "${ROWS[@]}"; do
+  for r in ${ROWS[@]+"${ROWS[@]}"}; do
     case "$(cut -d'|' -f2 <<<"$r" | head -1)" in PASS) passes=$((passes+1));; FAIL) fails=$((fails+1));; NA) nas=$((nas+1));; esac
   done
   echo "merged ${#SHARD_FILES[@]} group result file(s) for $(cut -d' ' -f1 <<<"$state")"
@@ -1642,7 +1629,7 @@ registry_run() {   # every runnable row must run and PASS
     case "$lane" in unit|db) ;; *) REG_BAD+=" $id/$test:unknown-lane"; continue ;; esac
     if [[ "$lane" == db && -z "${DATABASE_URL:-}" ]]; then REG_DB_SKIPPED=$((REG_DB_SKIPPED+1)); continue; fi
     targs=(); [[ -n "$tags" && "$tags" != "-" ]] && targs=(-tags "$tags")
-    out=$(go test "${targs[@]}" -count=1 -v -run "^${test}\$" "$pkg" 2>&1); rc=$?
+    out=$(go test ${targs[@]+"${targs[@]}"} -count=1 -v -run "^${test}\$" "$pkg" 2>&1); rc=$?
     REG_RAN=$((REG_RAN+1))
     if (( rc == 0 )) && [[ "$out" == *"--- PASS: ${test} "* ]]; then REG_PASS=$((REG_PASS+1))
     else REG_BAD+=" $id/$test:did-not-run-green"; fi
@@ -1669,7 +1656,7 @@ registry_prove() {   # every unit row's mutation must turn ITS test red
     REG_ARMED="$pf"
     git apply "$pf"
     targs=(); [[ -n "$tags" && "$tags" != "-" ]] && targs=(-tags "$tags")
-    out=$(go test "${targs[@]}" -v -run "^${test}\$" -count=1 "$pkg" 2>&1)
+    out=$(go test ${targs[@]+"${targs[@]}"} -v -run "^${test}\$" -count=1 "$pkg" 2>&1)
     registry_revert_armed
     after=$(registry_tree_hash)
     if [[ "$before" != "$after" ]]; then REG_BAD+=" $id/$test:REVERT-LEFT-TREE-CHANGED"; continue; fi
@@ -1896,30 +1883,30 @@ else row "property-tests" FAIL "no property tests found (the word 'adequacy' in 
 # nested go.mod; so does this.
 fuzz_test_files() {
   local nested=() tf nm
-  mapfile -t nested < <(find . \( -name '.?*' -o -name '_*' -o -name vendor -o -name testdata \) -prune -o -name go.mod -print 2>/dev/null | grep -vx './go.mod' | sed 's|/go\.mod$||')
+  nested=(); while IFS= read -r _l || [[ -n "$_l" ]]; do nested+=("$_l"); done < <(find . \( -name '.?*' -o -name '_*' -o -name vendor -o -name testdata \) -prune -o -name go.mod -print 2>/dev/null | grep -vx './go.mod' | sed 's|/go\.mod$||')
   while IFS= read -r tf; do
-    for nm in "${nested[@]}"; do [[ "$tf" == "$nm"/* ]] && continue 2; done
+    for nm in ${nested[@]+"${nested[@]}"}; do [[ "$tf" == "$nm"/* ]] && continue 2; done
     printf '%s\n' "$tf"
   done < <(find . \( -name '.?*' -o -name '_*' -o -name vendor -o -name testdata \) -prune -o -name '*_test.go' -type f -print 2>/dev/null)
 }
-mapfile -t fuzz_files < <(fuzz_test_files)
+fuzz_files=(); while IFS= read -r _l || [[ -n "$_l" ]]; do fuzz_files+=("$_l"); done < <(fuzz_test_files)
 fuzzes=()
 if ((${#fuzz_files[@]})); then
-  mapfile -t fuzzes < <(grep -ho 'func \(Fuzz[A-Za-z0-9_]*\)' "${fuzz_files[@]}" 2>/dev/null | sed 's/func //' | sort -u)
+  while IFS= read -r _l || [[ -n "$_l" ]]; do fuzzes+=("$_l"); done < <(grep -ho 'func \(Fuzz[A-Za-z0-9_]*\)' ${fuzz_files[@]+"${fuzz_files[@]}"} 2>/dev/null | sed 's/func //' | sort -u)
 fi
 if shard_run fuzzbench; then   # @shard-begin fuzzbench
 # One entry per (package, target) PAIR. Two packages may each declare FuzzParse;
 # resolving the name to its first file (`head -1`) fuzzed one of them and
 # reported both as clean.
 fuzz_pairs=()
-for f in "${fuzzes[@]}"; do
+for f in ${fuzzes[@]+"${fuzzes[@]}"}; do
   while IFS= read -r pkgdir; do
     [[ -n "$pkgdir" ]] && fuzz_pairs+=("$pkgdir $f")
-  done < <(grep -l "func $f(" "${fuzz_files[@]}" 2>/dev/null | xargs -n1 dirname 2>/dev/null | sort -u)
+  done < <(grep -l "func $f(" ${fuzz_files[@]+"${fuzz_files[@]}"} 2>/dev/null | xargs -n1 dirname 2>/dev/null | sort -u)
 done
 if ((${#fuzz_pairs[@]})); then
   bad=0; infra=0; ran=0; fuzz_notrun=(); fuzz_gated=()
-  for pair in "${fuzz_pairs[@]}"; do
+  for pair in ${fuzz_pairs[@]+"${fuzz_pairs[@]}"}; do
     pkg=${pair% *}; f=${pair##* }
     # Discovery is a textual grep that ignores build tags, so a target can exist
     # in a file this lane never compiles. `go test -fuzz` on such a target prints
@@ -2407,10 +2394,10 @@ if shard_run fuzzbench; then   # @shard-begin fuzzbench
 # tags the benchmark files themselves declare, and the evidence names those
 # tags so a performance dimension parked in an advisory lane is visible rather
 # than implied.
-mapfile -t bench_files < <(grep -rl "${PROBE_GREP_EXCLUDES[@]}" 'func Benchmark' --include='*_test.go' . 2>/dev/null | grep -v '^\./\.git/')
+bench_files=(); while IFS= read -r _l || [[ -n "$_l" ]]; do bench_files+=("$_l"); done < <(grep -rl "${PROBE_GREP_EXCLUDES[@]}" 'func Benchmark' --include='*_test.go' . 2>/dev/null | grep -v '^\./\.git/')
 if ((${#bench_files[@]})); then
   bench_declared=$(grep -rh "${PROBE_GREP_EXCLUDES[@]}" 'func Benchmark' --include='*_test.go' . 2>/dev/null | wc -l | tr -d ' ')
-  bench_tags=$(grep -h '^//go:build' "${bench_files[@]}" 2>/dev/null \
+  bench_tags=$(grep -h '^//go:build' ${bench_files[@]+"${bench_files[@]}"} 2>/dev/null \
     | sed 's|^//go:build||' | tr -c 'A-Za-z0-9_' ' ' | tr ' ' '\n' \
     | sed '/^$/d' | grep -vx 'ignore' | sort -u | tr '\n' ',' | sed 's/,$//')
   bench_out=$(go test -run='^$' -bench=. -benchtime=10x ${bench_tags:+-tags="$bench_tags"} ./... 2>&1)
@@ -3070,7 +3057,7 @@ esac
 # EVERY manifest must have a test that both names it AND actually reads a file, and those test packages
 # must run green (one read manifest never vouches for an unread one).
 if shard_run dynamic; then   # @shard-begin dynamic
-mapfile -t obs_manifests < <(find . "${PROBE_FIND_PRUNE[@]}" \
+obs_manifests=(); while IFS= read -r _l || [[ -n "$_l" ]]; do obs_manifests+=("$_l"); done < <(find . "${PROBE_FIND_PRUNE[@]}" \
   \( -name 'spans.yaml' -o -name 'emitted-metrics.*' \) -print 2>/dev/null)
 if ((${#obs_manifests[@]} == 0)); then
   row "observability-contract-checked" FAIL "no spans.yaml / emitted-metrics.* manifest exists at all"
@@ -3098,13 +3085,13 @@ else
         out = out c; i++ }
       print out }' "$1" 2>/dev/null
   }
-  for m in "${obs_manifests[@]}"; do
+  for m in ${obs_manifests[@]+"${obs_manifests[@]}"}; do
     base=$(basename "$m")
     mp=${m#./}; mdir=$(dirname "$mp")
     obs_this=0; obs_amb=0; obs_noread=0
     obs_esc=$(printf '%s' "$base" | sed 's/[][\.*^$+?(){}|]/\\&/g')
     obs_same=0
-    for m2 in "${obs_manifests[@]}"; do [[ "$(basename "$m2")" == "$base" ]] && obs_same=$((obs_same+1)); done
+    for m2 in ${obs_manifests[@]+"${obs_manifests[@]}"}; do [[ "$(basename "$m2")" == "$base" ]] && obs_same=$((obs_same+1)); done
     # Candidate files: those that NAME the basename (fixed string, so `spans.yaml`
     # is not a regex); the real test is the literal check below.
     while IFS= read -r tf; do
@@ -5021,12 +5008,12 @@ if [[ -f docs/RUNBOOK.md && -f observability/emitted-metrics.yaml ]]; then
   # citation like `svc_units_conserved` matched the manifest line for
   # `svc_units_conserved_violations_total` and resolved happily. The test is
   # now an exact match against the declared names.
-  mapfile -t declared_series < <(grep -oE '^[[:space:]]*-[[:space:]]*name:[[:space:]]*[a-zA-Z_][a-zA-Z0-9_]*' observability/emitted-metrics.yaml | awk '{print $NF}' | sort -u)
+  declared_series=(); while IFS= read -r _l || [[ -n "$_l" ]]; do declared_series+=("$_l"); done < <(grep -oE '^[[:space:]]*-[[:space:]]*name:[[:space:]]*[a-zA-Z_][a-zA-Z0-9_]*' observability/emitted-metrics.yaml | awk '{print $NF}' | sort -u)
   # The prefixes actually in use (token up to and including the first "_").
-  mapfile -t series_prefixes < <(printf '%s\n' "${declared_series[@]}" | sed -E 's/^([a-zA-Z]+_).*/\1/' | sort -u)
+  series_prefixes=(); while IFS= read -r _l || [[ -n "$_l" ]]; do series_prefixes+=("$_l"); done < <(printf '%s\n' ${declared_series[@]+"${declared_series[@]}"} | sed -E 's/^([a-zA-Z]+_).*/\1/' | sort -u)
   cited=0; bad=0; missing=""
   if ((${#series_prefixes[@]})); then
-    _pat="$(printf '%s|' "${series_prefixes[@]}")"; _pat="(${_pat%|})"
+    _pat="$(printf '%s|' ${series_prefixes[@]+"${series_prefixes[@]}"})"; _pat="(${_pat%|})"
     # A `declared_blob=$(printf '%s\n' "${declared_series[@]}")` used to sit
     # here, under a comment explaining that it was built once and deliberately
     # not piped into `grep -q`. BOTH ARE GONE, and the reason is worth keeping,
@@ -5112,20 +5099,11 @@ if [[ -f docs/RUNBOOK.md && -f observability/emitted-metrics.yaml ]]; then
       # conclusion holds either way. Glob metacharacters in `$m` are already inert
       # because `" $m "` is quoted inside `[[ ]]`; verified with `*` and `?`.
       #
-      # `[*]-` and not `[*]`: on bash before 4.4 an EMPTY array under `set -u` is
-      # treated as unbound, and this file's guard is `BASH_VERSINFO[0] < 4`, so
-      # 4.0-4.3 gets in. PURELY DEFENSIVE -- no live bug. Two drafts of this comment
-      # got the rationale wrong and both are withdrawn: it does not prevent an abort.
-      # Review established that on 4.4+ the line IS reached with an empty manifest and
-      # does NOT abort (`printf '%s\n'` with no arguments still emits a newline, so
-      # `series_prefixes` has one element and the guard passes), while on 4.0-4.3 the
-      # process substitution feeding `mapfile -t series_prefixes` dies first and the
-      # line is UNREACHABLE. In the version where it is reached it does not abort; in
-      # the version where it would abort it is not reached. The `-` costs nothing and
-      # removes the question. Semantics checked on bash 5.3.15, the real runtime, and
-      # on 3.2.57 as a PROXY for pre-4.4 nounset behaviour only -- 3.2 is NOT
-      # supported here (no `mapfile`; the version guard exits first). NOBODY HAS
-      # TESTED 4.0-4.3: none was available. That range is reasoned about, not measured.
+      # `[*]-` and not `[*]`: on bash before 4.4 (including macOS /bin/bash 3.2) an EMPTY
+      # array under `set -u` is treated as unbound. The `-` costs nothing and removes the
+      # question; `series_prefixes` always has an element here (see above), so this is
+      # purely defensive. The arrays are filled by `while read` loops, not `mapfile`,
+      # so the file runs unchanged on 3.2.
       #
       # ONE COUPLING THIS TEST HAS AND THE OLD ONE DID NOT: `"${arr[*]}"` joins
       # with the FIRST CHARACTER OF IFS, not with a space. This file assigns IFS
@@ -5681,8 +5659,8 @@ revision_stamp_kind() {
     \( -name 'Dockerfile' -o -name 'Dockerfile.*' -o -name '*.Dockerfile' -o -name '*.dockerfile' \) -print 2>/dev/null | sort)
   local _xre='-X[[:space:]=]+[A-Za-z0-9_./${}()-]+\.[A-Za-z0-9_]+=[A-Za-z0-9_${(/.-]'
   if (( ${#_df[@]} > 0 )); then
-    if [[ -n "$(grep_x -- "$_xre" "${_df[@]}")" ]]; then echo ldflags
-    elif [[ -n "$(grep_x 'GIT_SHA' "${_df[@]}")" ]]; then echo build-arg
+    if [[ -n "$(grep_x -- "$_xre" ${_df[@]+"${_df[@]}"})" ]]; then echo ldflags
+    elif [[ -n "$(grep_x 'GIT_SHA' ${_df[@]+"${_df[@]}"})" ]]; then echo build-arg
     else echo no; fi
   elif [[ -n "$(grep_x -- "$_xre" Makefile docker build 2>/dev/null)" ]]; then echo makefile
   else echo no; fi
@@ -6351,7 +6329,7 @@ else
   if [[ -n "$SHARD_GROUP" ]]; then
     declared_rows=$(awk -F'\t' -v g="$SHARD_GROUP" '$2 == g && $3 == "literal" { print $1 }' <<<"$SHARD_OWNERS_TSV" | sort -u)
   fi
-  emitted_rows=$(printf '%s\n' "${ROWS[@]}" | cut -d'|' -f1 | sort -u)
+  emitted_rows=$(printf '%s\n' ${ROWS[@]+"${ROWS[@]}"} | cut -d'|' -f1 | sort -u)
   while IFS= read -r d; do
     [[ -n "$d" ]] || continue
     grep -qxF "$d" <<<"$emitted_rows" && continue
