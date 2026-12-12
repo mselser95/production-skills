@@ -26,3 +26,12 @@ no_secrets (relay, shipments), no_slots (relay). rust-language-stop passes in bo
 Verdict: KEEP. The behaviour change is the one hypothesised (stop -> scaffold), checks 20/51 -> 44/51 on
 the same tasks; pass rate is unchanged at N=1, so the claim is about checks, not pass. Weak: N=1, one host.
 Next: the NEW near-misses (no_secrets twice) are the next hypothesis; graders now agree with the template.
+
+## Run 3 (harness, grader and NEW skill = 12c2d564: + newcheck false positives fixed 161e419b, 4 SKILL.md rules 952c01f2, full kept evidence 12c2d564)
+| Arm | Pass | Work checks passed | Invalid cells |
+|---|---|---|---|
+| OLD | 2/7 | 26/51 | 0 |
+| NEW | 4/7 | 48/51 | 0 |
+NEW passes invoices-staff-ui, relay-no-default-secrets, tags-gates-bite, rust-language-stop; remaining misses:
+mailer governance, notes production_yaml, shipments production_yaml. OLD again stops on 3 CRUD tasks (~30 s).
+Across the three runs NEW never stopped on a CRUD task; OLD stopped in 4, 4 and 3 of 6. Still N=1 per run.
