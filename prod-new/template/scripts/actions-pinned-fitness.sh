@@ -62,7 +62,7 @@ bad=$(printf '%s' "$count_line" | cut -d' ' -f3)
 printf '%s\n' "$out" | grep -v '^COUNT ' >&2 || true
 
 if [[ -z "$uses" || "$uses" -eq 0 ]]; then
-  printf 'actions-pinned-fitness: no `uses:` found in %d workflow file(s) -- a scan of nothing is not a clean scan.\n' "${#files[@]}" >&2
+  printf 'actions-pinned-fitness: no uses: line found in %d workflow file(s) -- a scan of nothing is not a clean scan.\n' "${#files[@]}" >&2
   exit 1
 fi
 if [[ "$bad" -gt 0 ]]; then
