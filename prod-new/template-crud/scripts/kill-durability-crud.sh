@@ -31,7 +31,7 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/kill-durability-crud.XXXXXX")"
 NAME="kd-pg-$$-$RANDOM"; SVC_PID=""; WORKER_PIDS=()
 cleanup() {
   [ -n "$SVC_PID" ] && kill -9 "$SVC_PID" >/dev/null 2>&1 || true
-  [ "${#WORKER_PIDS[@]}" -gt 0 ] && kill "${WORKER_PIDS[@]}" >/dev/null 2>&1 || true
+  [ "${#WORKER_PIDS[@]}" -gt 0 ] && kill ${WORKER_PIDS[@]+"${WORKER_PIDS[@]}"} >/dev/null 2>&1 || true
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
@@ -88,7 +88,7 @@ sleep "$RUN_SECONDS"
 step "SIGKILL the service mid-loop (kill -9, no graceful stop)"
 kill -9 "$SVC_PID"; wait "$SVC_PID" 2>/dev/null || true; SVC_PID=""
 sleep 0.5
-kill "${WORKER_PIDS[@]}" >/dev/null 2>&1 || true; wait "${WORKER_PIDS[@]}" 2>/dev/null || true; WORKER_PIDS=()
+kill ${WORKER_PIDS[@]+"${WORKER_PIDS[@]}"} >/dev/null 2>&1 || true; wait ${WORKER_PIDS[@]+"${WORKER_PIDS[@]}"} 2>/dev/null || true; WORKER_PIDS=()
 
 acks="$(wc -l <"$WORK/acks.txt" | tr -d ' ')"; attempts="$(wc -l <"$WORK/attempts.txt" | tr -d ' ')"
 step "writes attempted=$attempts acknowledged=$acks"

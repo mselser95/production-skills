@@ -204,7 +204,7 @@ func run(ctx context.Context) error {
 	if apiAuth != nil {
 		apiOpts = append(apiOpts, invoicehttp.WithAuthenticator(apiAuth))
 	}
-	apiLis, err := net.Listen("tcp", apiAddr)
+	apiLis, err := listenAPI(apiAddr, apiAuth)
 	if err != nil {
 		return err
 	}
@@ -288,23 +288,27 @@ func portAddr(port int) string {
 	return ":" + strconv.Itoa(port)
 }
 
-// isLoopbackAddr reports whether a listen address binds loopback only. An empty
-// host (":8080"), an unspecified IP and any non-IP name other than "localhost"
-// are NOT loopback.
-func isLoopbackAddr(addr string) bool {
-	host, _, err := net.SplitHostPort(addr)
+// listenAPI binds addr and decides on the BOUND address, never on the name:
+// without auth the listener must be loopback (a hosts/resolver entry can map
+// "localhost" elsewhere, and ":8080" binds every interface). Otherwise the
+// listener is closed and errAPIAuthRequired returned.
+func listenAPI(addr string, auth invoicehttp.Authenticator) (net.Listener, error) {
+	lis, err := net.Listen("tcp", addr)
 	if err != nil {
-		return false
+		return nil, err
 	}
-	if host == "localhost" {
-		return true
+	if auth == nil {
+		ta, ok := lis.Addr().(*net.TCPAddr)
+		if !ok || !ta.IP.IsLoopback() {
+			_ = lis.Close()
+			return nil, errAPIAuthRequired
+		}
 	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	return lis, nil
 }
 
 // resolveAPI decides the API's listen address and authenticator. The default
-// is loopback; a non-loopback address needs a token source, else it is refused.
+// is loopback; listenAPI refuses a non-loopback BOUND address without a token source.
 // A token source is honoured on loopback too (the API then requires it).
 // Errors never carry token values.
 func resolveAPI(port int, addrOverride, tokens, tokensFile string) (string, invoicehttp.Authenticator, error) {
@@ -324,9 +328,6 @@ func resolveAPI(port int, addrOverride, tokens, tokensFile string) (string, invo
 		list = append(list, fromFile...)
 	}
 	if len(list) == 0 {
-		if !isLoopbackAddr(addr) {
-			return "", nil, errAPIAuthRequired
-		}
 		return addr, nil, nil
 	}
 	auth, err := invoicehttp.NewBearerTokens(list)
