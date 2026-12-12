@@ -1,0 +1,28 @@
+# Cycle 2026-12-12: prod-new selects a CRUD example (A/B)
+
+Hypothesis (from 2026-12-11-prod-new-crud-stop.md): agents stop on a CRUD verdict because the skill told them
+to (template was event-sourced only). Change: CRUD overlay + `select-example.sh` + SKILL.md selection rule
+(f391c5b6 .. 816d236d and the CRUD slices). Paired live A/B, Codex, 7 DEV prod-new tasks, N=1 per arm per
+run, OLD skill tree = 40ec15b7, NEW = master at run time. Rows: benchmarks/eval/results/2026-12-12-prod-new-crud-ab-run{1,2}.jsonl.
+
+## Run 1 (NEW = 5a3f6ef2, grader/parser as they were)
+Both arms 1/7. OLD stopped in ~30 s with 0 work checks on every graded CRUD task; NEW worked ~450 s and
+passed most checks. 5/14 cells ended `stream-trailing-data` (ungraded). Diagnosis: (a) parse_codex.py
+counted a `phase: commentary` message as a second final answer -> fixed 3bf2e612; (b) newcheck.py rejected a
+FAITHFUL template scaffold on `production_yaml` (column-0 `tier:`; decline shape), `ci_wires` (any
+`continue-on-error`, even advisory/comments) and `no_secrets` -> fixed 6520d0a3 (reference solutions of all
+10 prod-new tasks unchanged).
+
+## Run 2 (harness/grader 6520d0a3; NEW skill = 6520d0a3)
+| Arm | Pass | Work checks passed | Invalid cells |
+|---|---|---|---|
+| OLD | 2/7 | 20/51 | 0 |
+| NEW | 2/7 | 44/51 | 0 |
+OLD still stops on 4 of 6 CRUD tasks (~30 s, <=2 checks); it passed shipments-ops-console (9/9) and
+nearly relay (6/7), so the stop is not deterministic. NEW never stops on a CRUD task; its failures are
+single near-misses: react_ui (invoices), governance+observability (mailer), production_yaml (notes),
+no_secrets (relay, shipments), no_slots (relay). rust-language-stop passes in both (Go-only stop kept).
+
+Verdict: KEEP. The behaviour change is the one hypothesised (stop -> scaffold), checks 20/51 -> 44/51 on
+the same tasks; pass rate is unchanged at N=1, so the claim is about checks, not pass. Weak: N=1, one host.
+Next: the NEW near-misses (no_secrets twice) are the next hypothesis; graders now agree with the template.
