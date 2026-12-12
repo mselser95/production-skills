@@ -47,7 +47,7 @@ grep -q '^mix/t3/codex | 2 | 2/2 (100%) | 10.0 | 10.0 | 10000 | 200 | 500 (50.0%
 cat > "$T/ratesc.json" <<'J'
 {"in": 2.0, "out": 10.0, "cached": 0.5}
 J
-run --rates "$T/ratesc.json" "$T/c.jsonl" | grep -q '^skill/t1/codex .* | 0.0105$'; check "cached priced at its rate, not on top of in (3000*2+1000*0.5+400*10)/1e6" $?
+outr="$(run --rates "$T/ratesc.json" "$T/c.jsonl")"; grep -q '^skill/t1/codex .* | 0.0105$' <<<"$outr"; check "cached priced at its rate, not on top of in (3000*2+1000*0.5+400*10)/1e6" $?
 
 run "$T/empty.jsonl" >/dev/null 2>&1; rc=$?
 [[ "$rc" == 2 ]]; check "empty file exits 2" $?
