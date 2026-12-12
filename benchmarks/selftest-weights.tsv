@@ -28,6 +28,7 @@ _shared/probes/probe-false-fail-selftest.sh	28
 _shared/probes/probe-wiring-selftest.sh	9
 _shared/probes/prove-mutation-selftest.sh	8
 _shared/probes/provenance-headers-selftest.sh	2
+_shared/probes/replay-corpus-shape-selftest.sh	1
 _shared/probes/row-catalogue-selftest.sh	1
 _shared/probes/row-vacuity-sweep-selftest.sh	2
 _shared/probes/sbom-ordering-selftest.sh	1
