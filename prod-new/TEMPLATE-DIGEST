@@ -7,8 +7,8 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: 6d54122c42513ac5d855b53e78a78b7915a8e6e83e034f6bfe40d477474ab49f
-short: 6d54122c4251
+digest: b020151594913cb96686bde29187c4d31306ab3b0101bbad8aabe99bcfcf239e
+short: b02015159491
 files: 40
 per_file:
   benchmarks/load/loadgen.go: 2fcb46b5651583525be4bd799422437b5858447b8ff4a5716783b92067799a5f
@@ -43,8 +43,8 @@ per_file:
   scripts/tests/kill-durability-state-selftest.sh: 1b7e76d14713cafddeaf627fcd9da2bc0ccb07c5617d42ed5d9bc8676ba695ba
   scripts/tests/load-rows-selftest.sh: bdf8b5e22570884769e1765c2ccbb5fd0ac5e137964a8f91c30ea00b1298b198
   scripts/tests/non-vacuity-selftest.sh: 086198defe7f2369ecc05807e44b34e95e84db56a86077805f632f3f8c2e369e
-  scripts/tests/observability-provenance-selftest.sh: 4d0e9f79a9525f2fc151ee7bfd1ad7d807f1f2f8c140a4efab0f23ab9866da87
-  scripts/tests/probe-false-fail-selftest.sh: ed042e804ab8192f32e492d6e0aecd7d6f99271e3b8dc90356bdaa441a2405e7
+  scripts/tests/observability-provenance-selftest.sh: 2da7bf00839774de17ab0b5fa69622593d4ad09dd3db023848cc7e97b6f5b8b5
+  scripts/tests/probe-false-fail-selftest.sh: 015b91b04ad7858d1e9c0e32b88dac4efecd41498b1db59ce2a95e03b6418999
   scripts/tests/probe-self-gate-selftest.sh: cee9417e48c2d910a054ca37574cc95debc2c3c52dc29e0c312aa93f9ae415c9
   scripts/tests/probe-selftests-skip-selftest.sh: cee5f1c38345cf72e62dc49ceeeb356932fde832b42f1c37079591d754d936f8
   scripts/tests/retry-selftest.sh: be8d6ca86f42d4753d2421fe0518da79b69fb5474721fc62a806a7d0a24315a6

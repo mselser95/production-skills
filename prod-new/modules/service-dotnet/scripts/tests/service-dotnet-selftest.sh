@@ -411,7 +411,7 @@ case("pins", "F07 a step that runs a downloaded script", T + ".github/workflows/
 case("pins", "F08 an env on a job", T + ".github/workflows/dotnet-unit.yml", "    steps:\n", "    env:\n      NoWarn: CS8600\n    steps:\n", "is pinned infrastructure")
 case("pins", "F09 the guard skips to green", T + ".github/workflows/dotnet-unit.yml", "else echo \"this directory is not a .NET unit but has no monorepo shape either: the unit markers are missing\" >&2; exit 1; fi", "else echo \"unit=false\" >> \"$GITHUB_OUTPUT\"; fi", "is pinned infrastructure")
 case("pins", "F10 the gate runner forwards an env var", T + "gates/in-dotnet.sh", "-e DOTNET_NOLOGO=1", "-e DOTNET_NOLOGO=1 -e RunAnalyzers=false", "is pinned infrastructure")
-case("pins", "F10 the native runner keeps the whole environment", T + "gates/in-dotnet.sh", "exec env -i \"${keep[@]}\"", "exec env \"${keep[@]}\"", "is pinned infrastructure")
+case("pins", "F10 the native runner keeps the whole environment", T + "gates/in-dotnet.sh", "exec env -i ${keep[@]+\"${keep[@]}\"}", "exec env ${keep[@]+\"${keep[@]}\"}", "is pinned infrastructure")
 case("pins", "F11 a Dockerfile ADD from a URL", T + "Dockerfile", "WORKDIR /app\n", "WORKDIR /app\nADD https://e.example/x /x\n", "is pinned infrastructure")
 case("pins", "F02 a Makefile override", T + "Makefile", "include $(UNIT_DIR)unit.mk", "include $(UNIT_DIR)unit.mk\noverride SLN := Other.slnx", "is pinned infrastructure")
 case("pins", "F03 a Makefile include", T + "Makefile", "include $(UNIT_DIR)unit.mk", "include $(UNIT_DIR)unit.mk\n-include local.mk", "is pinned infrastructure")

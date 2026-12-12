@@ -69,10 +69,6 @@ BASH4_REFUSAL_DEBT=(
   "_shared/probes/verify-standard.sh | refuses on bash < 4 | 2027-03-31"
   "prod-new/template/scripts/verify-standard.sh | refuses on bash < 4 | 2027-03-31"
   "_shared/probes/probe-wiring.sh | refuses on bash < 4 | 2027-03-31"
-  "_shared/probes/observability-provenance-selftest.sh | refuses on bash < 4 | 2027-03-31"
-  "prod-new/template/scripts/tests/observability-provenance-selftest.sh | refuses on bash < 4 | 2027-03-31"
-  "_shared/probes/probe-false-fail-selftest.sh | refuses on bash < 4 | 2027-03-31"
-  "prod-new/template/scripts/tests/probe-false-fail-selftest.sh | refuses on bash < 4 | 2027-03-31"
 )
 DEBT=("${BASH4_REFUSAL_DEBT[@]}")
 # EMPTYARR debt: files this repo's agents may not edit (owner-gated prod-new/template/**) that still hold an unguarded empty-able
@@ -80,7 +76,6 @@ DEBT=("${BASH4_REFUSAL_DEBT[@]}")
 EMPTYARR_DEBT=(
   "_shared/probes/verify-standard.sh | owner-gated mirror pair (install.sh refuses drift): guard both together | 2027-03-31"
   "prod-new/template/scripts/verify-standard.sh | owner-gated mirror pair (install.sh refuses drift): guard both together | 2027-03-31"
-  "prod-new/modules/service-dotnet/template/gates/in-dotnet.sh | the selftest F10 mutation anchors this exact text; keep always holds PATH | 2027-03-31"
 )
 EMPTYARR_RULE="${EMPTYARR_RULE:-on}"   # `off` exists for the mutation check below: the RED fixture must stop being RED
 # one awk over every file: prints "rel<TAB>line<TAB>NAME" for each unguarded "${NAME[@]}" of a NAME assigned NAME=() in a `set -u` file

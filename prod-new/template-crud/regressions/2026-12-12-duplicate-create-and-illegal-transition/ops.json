@@ -1,0 +1,9 @@
+[
+  {"op": "create", "id": "inv-1", "amount": "10", "expect": "ok", "note": "opening invoice"},
+  {"op": "create", "id": "inv-1", "amount": "99", "expect": "already_exists", "note": "DUPLICATE create must not overwrite the stored amount"},
+  {"op": "move", "id": "inv-1", "to": "paid", "expect": "illegal_transition", "note": "draft cannot jump to paid"},
+  {"op": "move", "id": "inv-1", "to": "issued", "expect": "ok", "note": "draft -> issued"},
+  {"op": "move", "id": "inv-1", "to": "paid", "expect": "ok", "note": "issued -> paid"},
+  {"op": "move", "id": "inv-1", "to": "void", "expect": "illegal_transition", "note": "paid is terminal"},
+  {"op": "move", "id": "ghost", "to": "issued", "expect": "not_found", "note": "unknown id"}
+]
