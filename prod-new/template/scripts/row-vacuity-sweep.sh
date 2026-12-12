@@ -156,7 +156,7 @@ if (( ${#recs[@]} == 0 )); then
 fi
 
 comment_only=0 checked=0 nomatch=0
-for rec in "${recs[@]}"; do
+for rec in ${recs[@]+"${recs[@]}"}; do
   p="${rec%%$'\t'*}"; scope="${rec#*$'\t'}"
   # Skip patterns that are plainly not source probes.
   [[ ${#p} -lt 3 ]] && continue
@@ -198,8 +198,8 @@ for rec in "${recs[@]}"; do
     sdesc="$sdesc (scope not determinable)"; note=" [scope not fully determinable: readable parts used, rest defaulted]"
   fi
   (( ${#paths[@]} )) || paths=(.)
-  hits=$( { grep -rn  "${sargs[@]}" -- "$p" "${paths[@]}" 2>/dev/null
-            grep -rnE "${sargs[@]}" -- "$p" "${paths[@]}" 2>/dev/null
+  hits=$( { grep -rn  ${sargs[@]+"${sargs[@]}"} -- "$p" ${paths[@]+"${paths[@]}"} 2>/dev/null
+            grep -rnE ${sargs[@]+"${sargs[@]}"} -- "$p" ${paths[@]+"${paths[@]}"} 2>/dev/null
           } | sort -u | head -200)
   [[ -n "$hits" ]] || { [[ -n "${ROW_VACUITY_DEBUG:-}" ]] && printf 'DEBUG %s -> [%s] -> no match\n' "$p" "$sdesc" >&2; nomatch=$((nomatch + 1)); continue; }
   checked=$((checked + 1))

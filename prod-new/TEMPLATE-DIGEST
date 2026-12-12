@@ -7,24 +7,24 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: 12808fa6e749ab7fa552b6d5ba56dc667666a8c59aff95513675553bb7d124c7
-short: 12808fa6e749
+digest: 6d54122c42513ac5d855b53e78a78b7915a8e6e83e034f6bfe40d477474ab49f
+short: 6d54122c4251
 files: 40
 per_file:
   benchmarks/load/loadgen.go: 2fcb46b5651583525be4bd799422437b5858447b8ff4a5716783b92067799a5f
   scripts/acceptance-coverage.sh: 2b190b383dc407482d9cecea8c88d74d77917c196f3d34c9a00a947b80348a31
   scripts/acceptance-gap.sh: e9a1b187c4de2e924621e9cf94dab2ad23697c3a61493b91f4934a0c725f9bc2
-  scripts/changed-line-coverage.sh: babe7b2afa8574e031784bf89f35042f6c9cd9ffc8b293c6b4d6cbc660f75b5c
+  scripts/changed-line-coverage.sh: be57f5cf26a980e32ee507565247dd7e484700357a5e3ec033a82941b8643e7f
   scripts/check-registries.sh: e7ff0d459fb6455cb77f78808bcd6968f4f9c43155a96e30119e644719464978
-  scripts/check-template-drift.sh: 2dd8f30ac4bbe0fcd8bca07b2c3a1b432de6157310171fe7f08a38c30f560a7b
+  scripts/check-template-drift.sh: d464482a9786e0864330098f5bf9fa87f15a9a70c03b0b56c57d4af9b1299246
   scripts/coverage.sh: 23bae47778d57a76fd25c704e241082ecb4d48902d17b4c4c6e7acc9836fb13b
-  scripts/error-handling-fitness.sh: 0f9663990b5f71165690c74fc461698aa7279ba4d22f9736fcc5ce94c6dffe07
-  scripts/gate-hygiene-fitness.sh: a8246629bb99d24f7a79c6ac8578577dc4796363940c7309b5b61a7f65d7d9b9
+  scripts/error-handling-fitness.sh: 6b9fcb575b7fe2a53d875b1145c6003d369d54b16e2289c0557fe6b6b9f29b57
+  scripts/gate-hygiene-fitness.sh: e2e7d81d2536ab176e8a06fe9a12728ad2efe4a5dd6376a0362939a58ff1abcb
   scripts/gate-run.sh: 129bf396e14b711dd7e50fd2a0b50b806dac37e5fc2cf4b44099794efa66d5b0
   scripts/kill-durability.sh: db6103fdb0f598e5a1d5902690f0d06e60464910f8365a5b43ab355e134675bf
   scripts/no-unfilled-slots.sh: 0a4c7438f0a59e1f2c7978ffe111d03342ce196c54df1de3bbc8547b5f2d4f05
   scripts/retry.sh: cc42a3d9eaae04ecb029505c1e98d39a3019121495684a70c6319daab21dbb46
-  scripts/row-vacuity-sweep.sh: a64a5b3dca5961a1b9ac5343f73f9d3cf8615a7cfab469d5a6be272d115d64d0
+  scripts/row-vacuity-sweep.sh: b36a7658274fb1820c03bf35f56f500c7ebda6f990231cd9adc4e980fe8c06a3
   scripts/stamp-template-provenance.sh: ab0b7b5b0785879f73d8f49513bd67ae0d13253c88c254c11ce54b12579f2953
   scripts/tests/acceptance-audit-selftest.sh: 492d567cf2158eb967bca597a34303cd19ab8df3f9798a6f7c967588c233e2a1
   scripts/tests/acceptance-coverage-selftest.sh: abb710964fcfb4f49e7b5eb8e13ab5344b871ebf6ead218b842276b3334868b7

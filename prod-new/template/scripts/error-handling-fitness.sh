@@ -308,7 +308,7 @@ function classify(start,   i, j, depth, delta, closed, nbody, body, rest, line,
   report(start, "LOG-AND-CONTINUE",
          "the only statement in this error branch is a log call, and the enclosing function RETURNS ERROR -- it had a way to propagate and logged instead. Return the error (wrapped), or, if continuing really is correct, say why in the branch and let the second statement prove it was a decision")
 }
-' "${files[@]}" >"${report_file}"
+' ${files[@]+"${files[@]}"} >"${report_file}"
 
 findings=$(LC_ALL=C grep -c -E ': (EMPTY-ERROR-BRANCH|TODO-IN-ERROR-BRANCH|LOG-AND-CONTINUE): ' "${report_file}")
 
