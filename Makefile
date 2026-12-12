@@ -25,7 +25,7 @@
 
 SHELL := /usr/bin/env bash
 PROBES := _shared/probes
-.PHONY: help pin-drift hooks prepush prepush-registry prepush-hygiene check-fast verify ci-status selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke
+.PHONY: help pin-drift hooks prepush prepush-registry prepush-hygiene check-fast verify ci-status selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants
 
 help:
 	@echo "hooks       install the git hooks (core.hooksPath=.githooks): pre-commit + the pre-push guard; check-fast fails without them"
@@ -59,6 +59,10 @@ check-fast:
 # Install the git hooks in this clone: pre-commit (mirrors + check-fast) and pre-push (scripts/prepush-guard.sh). Worktrees share the setting.
 hooks:
 	@git config core.hooksPath .githooks && chmod +x .githooks/pre-commit .githooks/pre-push && echo "hooks: core.hooksPath=.githooks"
+
+# MANUAL docker lane (not CI, not a *-selftest): the crud kill-durability check goes RED on 4 DB-level row corruptions.
+kill-durability-crud-mutants:
+	@bash scripts/tests/kill-durability-crud-mutants.sh
 
 # The pre-push guard by hand, over what HEAD adds to origin/master (the hook runs it with the pushed range).
 prepush:

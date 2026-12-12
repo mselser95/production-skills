@@ -58,6 +58,9 @@ OTHER_IMAGE_TOOLS = {
     "defaults", "launchctl", "osascript", "pbcopy", "pbpaste", "xattr",
     # linux xattr twin, used only in the branch guarded by `command -v setfattr`
     "getfattr",
+    # the manual kill-durability mutants lane (scripts/tests/kill-durability-crud-mutants.sh): docker host only,
+    # guarded by `command -v docker`, not in the CI selftest image
+    "docker",
     # a PATH shim the selftest writes itself (gate-run-cached-selftest.sh:72)
     "chatty.sh",
     # a PATH shim written into $C/bin at run time (gate-run-cached-selftest.sh:835)

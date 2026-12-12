@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# kill-durability-crud-selftest.sh -- the strict post-kill check of prod-new/template-crud's
+# kill-durability-crud-mutants.sh -- the strict post-kill check of prod-new/template-crud's
 # kill-durability-crud.sh must go RED on each way a row can be wrong, and stay green on a control.
 #
 # WHY. The script asserts after kill -9 that every acked write is present AND every present row is whole
@@ -12,10 +12,12 @@
 # (half-applied move), (3) 'issued' row whose move was never attempted (phantom), (4) a row id never
 # attempted. Each must exit 1 and name its violation; the control must exit 0 and each run is timed.
 #
-# Needs docker (local postgres image, never pulled), go, curl. Exit 2 if any is missing.
+# MANUAL docker lane, deliberately NOT a *-selftest.sh: the CI selftest image has no docker, so the suite lists
+# (mutation-baseline, weights, suite-inputs) do not pick it up, like `make kill-durability` itself.
+# Needs docker, go, curl. Exit 2 if any is missing; pulls the script's pinned postgres image when absent.
 # provenance: candidate
 # ttl: 2027-01-20
-# Usage: bash scripts/tests/kill-durability-crud-selftest.sh
+# Usage: bash scripts/tests/kill-durability-crud-mutants.sh
 # Exit:  0 all cases behaved; 1 a case failed; 2 cannot run.
 set -uo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -75,5 +77,5 @@ run "mutant 3: phantom issued row, move never attempted" 1 "issued but no move w
 run "mutant 4: row id never attempted" 1 "phantom or malformed row" \
   "psql_q -c \"INSERT INTO invoices VALUES ('kd-9-77','77.50','draft',0)\" >/dev/null"
 
-echo "kill-durability-crud-selftest: $CASES cases, $FAILED failed"
+echo "kill-durability-crud-mutants: $CASES cases, $FAILED failed"
 [ "$FAILED" = 0 ]
