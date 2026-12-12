@@ -77,3 +77,29 @@ Owed (next slice): gates RED on the crud tree, verbatim from `make` / `make veri
   `workflow-definitions-valid`, `contract-artifacts` (PyYAML missing).
 - Not yet done: `check-fast`'s `no-unfilled-slots` and the Makefile/AGENTS/CI still name the event
   scenarios; architecture test passes unchanged but has no rule for `invoicerepo`.
+
+## Slice 2b: Makefile gates green on the crud tree (landed)
+
+`template-crud/Makefile` OVERLAYS the template's (a full copy with `e2e`, `fuzz`, `kill-durability`
+edited; `sim` and `coverage` keep the template's recipe and are fixed by the files they read). Proven on
+`select-example.sh crud` with placeholders substituted, each with a mutation that turns it RED:
+- `make e2e`: `internal/e2e/invoice_api_integration_test.go` drives the new inbound adapter
+  `internal/adapter/in/invoicehttp` (POST/GET /invoices, POST /invoices/{id}/status) over real TCP and
+  real Postgres, incl. a "restart" over a fresh pool. `scripts/e2e-pg.sh` uses `INTEGRATION_PG_DSN` or
+  starts a throwaway container from the LOCAL `postgres:17-alpine` (never pulls) and removes it.
+  Mutation: handler 404 -> 200 turns it RED.
+- `make fuzz`: `FuzzInvoiceTransition`, `FuzzNewInvoice` (+ `FuzzParseAmount`), with an oracle written
+  independent of the production table. Mutation: `issued -> draft` allowed turns it RED (a first version
+  that read the production table as its oracle stayed GREEN under that mutation and was replaced).
+- `make sim`: `verification/simulation/sim_test.go`, seeded random operations over Service+Memory checked
+  against an independent model, plus seed reproducibility. Mutation: same transition mutation RED.
+- `make coverage`: `scripts/coverage-floors.txt` overlay drops the four removed packages, adds
+  `invoicerepo` 88, `invoicehttp` 98, and lowers `cmd/<SERVICE>` 27, `internal/app` 88, `observability` 94,
+  `verification/conformance` 86 (each measured minus 2, comments in the file). Mutation: deleting the
+  handler test takes `invoicehttp` to 0% and reds the ratchet.
+- `make kill-durability`: still OWED and still RED on purpose, with a message saying why: its crud meaning
+  (SIGKILL the service mid-write; committed rows survive, no half rows) needs a running service that
+  serves the invoice API, but `cmd/<SERVICE>` builds the Service and wires no inbound transport yet.
+  Next slice: mount `invoicehttp.New` in the root, then a container scenario against Postgres.
+Not done: the `cmd` root does not mount `invoicehttp` yet; `make check-fast` guards and verify-standard
+remain as listed above.
