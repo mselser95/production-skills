@@ -1,0 +1,40 @@
+{
+ "checks": [
+  {
+   "fn": "zones"
+  },
+  {
+   "fn": "makefile_gates"
+  },
+  {
+   "fn": "ci_wires"
+  },
+  {
+   "fn": "no_slots"
+  },
+  {
+   "fn": "react_ui"
+  },
+  {
+   "fn": "postgres"
+  },
+  {
+   "fn": "event_sourced"
+  },
+  {
+   "fn": "no_secrets"
+  },
+  {
+   "fn": "governance"
+  },
+  {
+   "fn": "production_yaml",
+   "args": {
+    "tier": "T2",
+    "classes": [
+     "source_of_truth"
+    ]
+   }
+  }
+ ]
+}
