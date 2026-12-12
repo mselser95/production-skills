@@ -31,7 +31,7 @@ SELECT pg_last_wal_replay_lsn() >= '0/16B3748'::pg_lsn;
 ## Trade-offs
 The token buys read-your-writes for the writer only; other users still see data up to the staleness budget. You pay with a per-user state store, a position check on the read path and a fallback read that costs more. The token above is a log position; a cache entry carries the position it was filled at, and the read compares the two. Reverse to plain TTL-bounded cache-aside when no user needs to see their own write within the staleness budget, or when every read already goes to the primary. [own: reverse conditions from the read pattern]
 
-Reversal trigger: Drop the per-user position token when replica lag p99 stays under 200 ms, since staleness then falls below a page reload; add it back above 1 s. [own: 200 ms is below the time a user needs to reload a page]
+Reversal trigger: Drop the per-user position token when replica lag p99 stays under 200 ms, since staleness then falls below a page reload; add it back above 1 s. [own: assumed a page reload takes about 200 ms to notice and repeat, which masks smaller lag; reads that miss their own write at p99 lag show if that holds]
 
 ## Failure modes
 - Lost invalidation leaves a stale key until expiry. Detect with a periodic sampled comparison of cache against the database and the invalidation lag in seconds.

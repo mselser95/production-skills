@@ -33,7 +33,7 @@ archive_command = 'backup-archive %p %f'
 ## Trade-offs
 A stronger flush policy adds device-flush latency to every commit; group commit and faster storage win it back. Synchronous standbys add network latency and can stall writes if all are down.
 
-Reversal trigger: Relax synchronous flushing when a lost-write window of up to 1 s is accepted and p99 write latency is more than 3 times the flush time; tighten it when restore exceeds the recovery time objective. [own: a one second loss window is common for non-financial data]
+Reversal trigger: Relax synchronous flushing when a lost-write window of up to 1 s is accepted and p99 write latency is more than 3 times the flush time; tighten it when restore exceeds the recovery time objective. [own: assumed the owner signs off on losing one second of acknowledged writes; compare p99 write cost with and without synchronous flush on production hardware]
 
 ## Failure modes
 - Backup does not restore. Detect it with a scheduled restore drill alarming when it exceeds the objective.

@@ -37,7 +37,7 @@ CREATE TABLE applied_request (
 ## Trade-offs
 A durable key table adds a write and an index per request. A cache-only key is fast but lossy.
 
-Reversal trigger: Keep idempotency keys only as long as the retry horizon, for example 24 hours; shorten the window when the key table grows above 10% of the database. [own: a day covers common client retry horizons plus restarts]
+Reversal trigger: Keep idempotency keys only as long as the retry horizon, for example 24 hours; shorten the window when the key table grows above 10% of the database. [own: assumed 24 hours covers the longest client retry plus a restart; take the p99.9 gap between first attempt and last retry in request logs and keep twice that]
 
 ## Failure modes
 - Duplicate effects after retry. Detect it with a reconciliation query counting effects per key above 1.
