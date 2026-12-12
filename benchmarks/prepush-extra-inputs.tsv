@@ -2,3 +2,17 @@
 # A `.` row is sound for the cache but maps every change to the suite, so the guard cannot tell which suites read a file. A row here is the
 # input that broke master (2026-12-12), not a measurement; when suite-inputs.tsv gets a measured row for the suite, drop it here.
 scripts/tests/registration-parity-selftest.sh	_shared/probes/probe-wiring.sh	scripts/tests/lib/assembled-unit.sh
+# Suite rows (above) and `@gate` rows (below), added after the recall measure of 2026-12-12 (notes/papers/2026-12-12-prepush-selection-recall.md).
+# `@gate<TAB><gate id of scripts/evidence-record.sh><TAB>pathspec...`: the gate's command runs when a pathspec changed in the push.
+# Each row is the input of a master breakage the guard let through: a template script missing from VENDORED (88bfeea4, 48cba2ca: the vendored-list
+# selftest and the probe-wiring gate over prod-new/template/scripts), a selftest-weights re-measure without the time-budget exceptions (794fc59f).
+scripts/tests/template-vendored-list-selftest.sh	prod-new/template/scripts
+@gate	gates-are-driven-template	prod-new/template/scripts	_shared/probes/probe-wiring.sh
+@gate	gates-are-driven-scripts	scripts	_shared/probes/probe-wiring.sh
+@gate	time-budget	benchmarks/selftest-weights.tsv	benchmarks/time-budget.tsv	scripts/time-budget-check.py
+# From the 60-head recall measure: skill-weight-selftest (its wiring check pins two lines of pr.yaml, 4d820007), evidence-shard-selftest (reads the weights
+# table and the recorder, 04535396), undefined-helper (a selftest called `xxd`, nothing defines it, 04535396; ~12 s).
+_shared/probes/skill-weight-selftest.sh	_shared/probes/skill-weight.sh	benchmarks/skill-weight-baseline.md	scripts/evidence-record.sh	scripts/run-once.sh	.github/workflows/pr.yaml
+scripts/tests/evidence-shard-selftest.sh	benchmarks/selftest-weights.tsv	scripts/evidence-record.sh	scripts/run-once.sh	scripts/selftest-weights.sh	.github/workflows/pr.yaml
+@gate	undefined-helper	:(glob)**/*-selftest.sh	scripts/undefined-helper-check.py	scripts/undefined-helper-ci-commands.txt	scripts/tests/lib
+scripts/tests/undefined-helper-check-selftest.sh	:(glob)**/*-selftest.sh	scripts/undefined-helper-check.py	scripts/undefined-helper-ci-commands.txt	scripts/tests/lib

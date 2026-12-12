@@ -23,17 +23,22 @@
 #              otherwise LISTED and the push is refused until PREPUSH_HEAVY=ok (then they are skipped, and CI is the net).
 # A failure prints the exact command to reproduce and exits 1, which blocks the push.
 #
-# Usage: prepush-guard.sh [--base REV] [--head REV]   (default: merge-base with origin/master .. HEAD)
+# Usage: prepush-guard.sh [--base REV] [--head REV] [--plan]   (default: merge-base with origin/master .. HEAD)
+#   --plan  run NOTHING: print what WOULD run for BASE..HEAD, one `select<TAB>kind<TAB>name<TAB>seconds` line per check and a final
+#           `estimate<TAB>seconds` (suite weight / 4 workers + the static checks). It reads git objects and the CURRENT tree's
+#           mapping data (benchmarks/*.tsv), so it replays any historical diff against today's mapping; the recall measure uses it
+#           (notes/papers/2026-12-12-prepush-selection-recall.md). Exit 0.
 # Exit: 0 clean, 1 a check failed or heavy suites need PREPUSH_HEAVY=ok, 2 the guard itself could not run (never a pass).
 # bash 3.2 clean (macOS): no mapfile, no associative arrays, no bare empty-array expansion.
 set -uo pipefail
 
 self=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")
-base=""; head=""
+base=""; head=""; plan=0
 while (( $# )); do
   case "$1" in
     --base) base="${2:-}"; shift 2 ;;
     --head) head="${2:-}"; shift 2 ;;
+    --plan) plan=1; shift ;;
     *) echo "prepush-guard: unknown argument '$1'" >&2; exit 2 ;;
   esac
 done
@@ -61,7 +66,7 @@ trap cleanup EXIT
 
 # The checks read the WORKING TREE. They must read the pushed commit: when HEAD is not the pushed sha, or tracked files are dirty,
 # check out the pushed sha in a throwaway worktree and run this very script there.
-if [[ -z "${PREPUSH_IN_WT:-}" ]]; then
+if [[ -z "${PREPUSH_IN_WT:-}" && "$plan" == 0 ]]; then
   if [[ "$(git rev-parse HEAD)" != "$head" || -n "$(git status --porcelain --untracked-files=no)" ]]; then
     WT="$T/wt"
     git worktree add -q --detach "$WT" "$head" >/dev/null 2>&1 || { echo "prepush-guard: cannot check out $head to check it" >&2; exit 2; }
@@ -81,6 +86,7 @@ has() { grep -Eq "$1" "$T/changed"; }
 job() {
   local name="$1" cmd="$2"
   printf '%s\t%s\n' "$name" "$cmd" >> "$T/jobs"
+  if [[ "$plan" == 1 ]]; then return 0; fi
   ( s=$SECONDS; bash -c "$cmd" > "$T/$name.log" 2>&1; echo $? > "$T/$name.rc"; echo $((SECONDS - s)) > "$T/$name.sec" ) &
 }
 
@@ -99,7 +105,7 @@ while IFS= read -r f; do
   case "$f" in *.sh|.githooks/*) [[ -f "$f" ]] && printf '%s\n' "$f" >> "$T/sc.files" ;; esac
 done < "$T/changed"
 if [[ -s "$T/sc.files" ]]; then
-  if command -v shellcheck >/dev/null 2>&1; then
+  if command -v shellcheck >/dev/null 2>&1 || [[ "$plan" == 1 ]]; then
     # `-x` follows every sourced file, so a verdict does not depend on which files share the call; the severity is `make lint`'s.
     # The reproduce line names the files, not a temp list.
     scfiles=""; while IFS= read -r f; do scfiles="$scfiles $(printf '%q' "$f")"; done < "$T/sc.files"
@@ -122,7 +128,7 @@ fi
 # The probe needs python3 + PyYAML and FAILS closed without it. Missing PyYAML is NOT a silent skip: like a missing shellcheck the guard
 # refuses (exit 2) and says so; the one documented override is PREPUSH_SKILLWEIGHT=skip (loud, and CI is then the net).
 if has '^[^/]+/SKILL\.md$|^[^/]+/references/|^_shared/|^benchmarks/skill-weight-baseline\.md$|^registries/waivers\.yaml$' && [[ -f _shared/probes/skill-weight.sh ]]; then
-  if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' 2>/dev/null; then
+  if [[ "$plan" == 1 ]] || { command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' 2>/dev/null; }; then
     job skill-weight 'bash _shared/probes/skill-weight.sh'
   elif [[ "${PREPUSH_SKILLWEIGHT:-}" == skip ]]; then
     echo "prepush-guard: PREPUSH_SKILLWEIGHT=skip -- skill-weight NOT RUN (PyYAML missing); CI is the net" >&2
@@ -133,6 +139,24 @@ fi
 # ---- template / assemble golden -------------------------------------------------------------------------------------------------
 if has '^prod-new/template/'; then job template-digest 'bash scripts/template-digest.sh'; fi
 if has '^prod-new/'; then job assemble-golden 'bash scripts/tests/assemble-multi-unit-selftest.sh'; fi
+
+# ---- gates that read a changed file (DATA: `@gate` rows of benchmarks/prepush-extra-inputs.tsv) ------------------------------------
+# WHY (recall measure, notes/papers/2026-12-12-prepush-selection-recall.md): the CI jobs that failed on master after a push the guard let through
+# were GATES of scripts/evidence-record.sh (time-budget, gates-are-driven-template), which no mapping named. A row is
+# `@gate<TAB><gate id><TAB><git pathspec>...`: when the push changes one of the pathspecs, that gate's command (read from the GATES list of
+# evidence-record.sh, the one place it is written) runs. A row naming a gate evidence-record does not list refuses the push (exit 2): a
+# mapping that selects nothing is the silent failure this table exists to end.
+if [[ -f benchmarks/prepush-extra-inputs.tsv && -f scripts/evidence-record.sh ]]; then
+  while IFS=$'\t' read -r tag gid specs_rest; do
+    [[ "$tag" == @gate && -n "$gid" ]] || continue
+    IFS=$'\t' read -r -a gcols <<< "$specs_rest"
+    (( ${#gcols[@]} > 0 )) || { echo "prepush-guard: @gate $gid has no pathspec" >&2; exit 2; }
+    git diff --quiet "$base" "$head" -- "${gcols[@]}" 2>/dev/null && continue
+    gcmd=$(sed -n "s/^  \"$gid|\(.*\)\"\$/\1/p" scripts/evidence-record.sh | head -n 1)
+    [[ -n "$gcmd" ]] || { echo "prepush-guard: @gate $gid is not a gate of scripts/evidence-record.sh (benchmarks/prepush-extra-inputs.tsv)" >&2; exit 2; }
+    job "gate-$gid" "$gcmd"
+  done < benchmarks/prepush-extra-inputs.tsv
+fi
 
 # ---- suites that read a changed file ----------------------------------------------------------------------------------------------
 {
@@ -165,7 +189,10 @@ if has '^prod-new/'; then job assemble-golden 'bash scripts/tests/assemble-multi
   done < "$T/cand.u"
   budget=${PREPUSH_SUITE_BUDGET:-120}
   nsuites=$(wc -l < "$T/suites.run" | tr -d ' ')
-  if (( nsuites > 0 )); then
+  if [[ "$plan" == 1 ]]; then
+    while IFS=$'\t' read -r s w; do [[ -n "$s" ]] && printf 'select\tsuite\t%s\t%s\n' "$s" "$w" >> "$T/plan.out"; done < "$T/suites.run"
+    echo "$wsum" > "$T/plan.wsum"
+  elif (( nsuites > 0 )); then
     if (( wsum <= budget )); then
       cut -f1 "$T/suites.run" > "$T/suites.list"
       job suites "xargs -P 4 -I{} bash -c 'f=\$1; s=\$SECONDS; if o=\$(bash \"\$f\" 2>&1); then echo \"ok   \$f (\$((SECONDS-s))s)\"; else echo \"FAIL \$f -- reproduce: bash \$f\"; printf \"%s\\n\" \"\$o\" | tail -n 25; exit 1; fi' _ {} < '$T/suites.list'"
@@ -180,6 +207,15 @@ if has '^prod-new/'; then job assemble-golden 'bash scripts/tests/assemble-multi
   fi
 }
 wait
+
+# ---- plan: print, run nothing -------------------------------------------------------------------------------------------------------
+if [[ "$plan" == 1 ]]; then
+  { while IFS=$'\t' read -r name _; do [[ -n "$name" ]] && printf 'select\tjob\t%s\t5\n' "$name"; done < "$T/jobs"; [[ -f "$T/plan.out" ]] && cat "$T/plan.out"; } 
+  wsum=$(cat "$T/plan.wsum" 2>/dev/null || echo 0)
+  est=$(( (wsum + 3) / 4 )); (( est < 5 )) && est=5
+  printf 'estimate\t%s\t%s changed file(s), suite weight %ss over 4 workers (budget %ss%s)\n' "$est" "$nchanged" "$wsum" "${PREPUSH_SUITE_BUDGET:-120}" "$( (( wsum > ${PREPUSH_SUITE_BUDGET:-120} )) && echo ', OVER: the push is refused until PREPUSH_HEAVY=ok')"
+  exit 0
+fi
 
 # ---- verdict --------------------------------------------------------------------------------------------------------------------
 fail=0

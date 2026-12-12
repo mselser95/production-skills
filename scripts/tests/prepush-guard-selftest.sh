@@ -46,6 +46,9 @@ chmod +x .githooks/* scripts/*.sh
 # stubs at the paths the guard calls
 cat > scripts/evidence-record.sh <<'X'
 #!/usr/bin/env bash
+GATES=(
+  "gx|bash scripts/gx.sh"
+)
 [ "$1 $2" = "--list suites" ] && { ls scripts/tests/*-selftest.sh _shared/probes/*-selftest.sh 2>/dev/null; exit 0; }; exit 2
 X
 printf '#!/usr/bin/env python3\nimport sys\nprint("counts: ok")\n' > scripts/counts.py
@@ -78,6 +81,10 @@ printf '%s\t.\n' $S/assemble-multi-unit-selftest.sh $S/parity-selftest.sh _share
 printf '%s\tscripts/target.sh\n%s\tscripts/heavy-input.sh\n' $S/reads-selftest.sh $S/heavy-selftest.sh >> benchmarks/suite-inputs.tsv
 printf '%s\tscripts/parsed.sh\n%s\tscripts/envprobe.sh\n' $S/parity-selftest.sh $S/env-selftest.sh > benchmarks/prepush-extra-inputs.tsv
 printf '%s\t.\n' $S/env-selftest.sh >> benchmarks/suite-inputs.tsv
+# a `@gate` row (a gate of evidence-record.sh run when its input changes) and one naming a gate that does not exist
+printf '@gate\tgx\tscripts/gxin.txt\n@gate\tghost\tscripts/ghostin.txt\n' >> benchmarks/prepush-extra-inputs.tsv
+printf '#!/usr/bin/env bash\necho ran >> "${GXMARK:-/dev/null}"\ngrep -q good scripts/gxin.txt || { echo "FAIL gx: input is not good"; exit 1; }\n' > scripts/gx.sh
+echo good > scripts/gxin.txt; echo x > scripts/ghostin.txt
 { echo '| selftest | cases |'; echo '|---|---|'
   for b in assemble-multi-unit reads parity heavy env; do echo "| \`$b-selftest.sh\` | 3 |"; done
   echo '| `bash-portability-selftest.sh` | 3 |'; echo '| **total** | **18** |'; } > benchmarks/mutation-baseline.md
@@ -170,6 +177,35 @@ check "pushing a branch that is not checked out is judged on ITS content: BLOCKE
 echo 'echo dirty' > scripts/target.sh
 git push origin master:refs/heads/b-dirty > "$T/out.dirty" 2>&1; echo $? > "$T/rc.dirty"; git checkout -q -- scripts/target.sh
 check "a dirty working tree does not make a clean pushed commit fail (judged on the commit)" 0 "$(rc dirty)"
+
+# @gate rows: the gate a data row names runs when its input changes (the recall fix of 2026-12-12)
+ch_gate_bad() { echo bad > scripts/gxin.txt; }
+ch_gate_ok() { echo good > scripts/gxin.txt; echo more >> scripts/gxin.txt; }
+ch_gate_ghost() { echo y > scripts/ghostin.txt; }
+try gbad ch_gate_bad;              check "@gate row: the gate's input changed and the gate fails: push BLOCKED, the gate is named" "1 yes" "$(rc gbad) $(has "$T/out.gbad" 'FAIL  gate-gx')"
+try gok ch_gate_ok;                check "@gate row control: the same input changed and the gate passes: allowed, the gate ran" "0 yes" "$(rc gok) $(has "$T/out.gok" 'ok    gate-gx')"
+try gnot ch_clean;                 check "@gate row: an unrelated change does not run the gate" "0 no" "$(rc gnot) $(has "$T/out.gnot" 'gate-gx')"
+try gghost ch_gate_ghost;          check "@gate row naming a gate evidence-record does not list: push BLOCKED, says so (a mapping that selects nothing)" "1 yes" "$(rc gghost) $(has "$T/out.gghost" 'is not a gate of scripts/evidence-record.sh')"
+GXMARK="$T/gxmark" bash scripts/prepush-guard.sh --plan --base master --head b-gbad > "$T/out.plan" 2>&1; echo $? > "$T/rc.plan"
+check "--plan: exit 0, names the gate and an estimate, and RUNS nothing (the gate left no mark)" "0 yes yes no" "$(rc plan) $(has "$T/out.plan" 'select	job	gate-gx') $(has "$T/out.plan" 'estimate	') $([ -e "$T/gxmark" ] && echo yes || echo no)"
+
+# the REAL mapping rows, replayed on diffs shaped like the commits that broke master (hermetic: a scratch repo holding the real table,
+# the real evidence-record.sh and the real guard; the changed paths are the ones those commits touched)
+F2="$T/fx/real"; git init -q -b master "$F2" || exit 2
+( cd "$F2" || exit 2
+  mkdir -p benchmarks scripts/tests prod-new/template/scripts/tests _shared/probes
+  cp "$root/benchmarks/prepush-extra-inputs.tsv" "$root/benchmarks/suite-inputs.tsv" "$root/benchmarks/selftest-weights.tsv" benchmarks/
+  cp "$root/scripts/evidence-record.sh" "$root/scripts/prepush-guard.sh" scripts/
+  cp "$root/scripts/tests/template-vendored-list-selftest.sh" scripts/tests/
+  : > prod-new/template/scripts/stamp-template-provenance.sh
+  git add -A && git commit -q --no-verify -m base
+  git checkout -q -b newscript; echo '#!/usr/bin/env bash' > prod-new/template/scripts/zz-fitness.sh; git add -A; git commit -q --no-verify -m s
+  git checkout -q master; git checkout -q -b reweigh; echo '# x' >> benchmarks/selftest-weights.tsv; git add -A; git commit -q --no-verify -m w
+) || exit 2
+plan_of() { ( cd "$F2" && bash scripts/prepush-guard.sh --plan --base master --head "$1" 2>&1 ); }
+plan_of newscript > "$T/plan.new"; plan_of reweigh > "$T/plan.rew"
+check "replay: a new script under prod-new/template/scripts selects the VENDORED-list selftest and the probe-wiring gate (88bfeea4, 48cba2ca)" "yes yes" "$(has "$T/plan.new" 'template-vendored-list-selftest.sh') $(has "$T/plan.new" 'gate-gates-are-driven-template')"
+check "replay: a selftest-weights.tsv change selects the time-budget gate (794fc59f)" "yes" "$(has "$T/plan.rew" 'gate-time-budget')"
 
 # the install check
 cd "$F" || exit 2
