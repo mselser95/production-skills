@@ -25,13 +25,14 @@
 
 SHELL := /usr/bin/env bash
 PROBES := _shared/probes
-.PHONY: help pin-drift hooks prepush prepush-registry prepush-hygiene check-fast verify selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke
+.PHONY: help pin-drift hooks prepush prepush-registry prepush-hygiene check-fast verify ci-status selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke
 
 help:
 	@echo "hooks       install the git hooks (core.hooksPath=.githooks): pre-commit + the pre-push guard; check-fast fails without them"
 	@echo "prepush     run the pre-push guard by hand over HEAD vs origin/master"
 	@echo "check-fast  the cheap local gate (lint + workflow validation + the repo's own probes)"
 	@echo "verify      check-fast + every probe selftest + TCB verification"
+	@echo "ci-status   CI conclusion of a commit from the shared cache: make ci-status ARGS='conclusion <sha>' (also wait, failures)"
 	@echo "selftests   the probe selftests only"
 	@echo "invariants  the ratified invariants in verification/ratified/"
 	@echo "evidence    run every gate and write .prod/evidence/<sha>.json (dimension 11)"
@@ -223,6 +224,10 @@ mutation:
 # every failure that happened is reported. The rules are in the header of scripts/evidence-record.sh.
 # WEB_E2E_ONLY narrows web-e2e-selftest.sh to one section; a value inherited from the invoker must never shrink the gate.
 unexport WEB_E2E_ONLY
+# Contributor/agent CLI over one shared cache (RUNBOOK.md): never `gh run watch`. Not a gate.
+ci-status:
+	@bash scripts/ci-status.sh $(ARGS)
+
 selftests:
 	@bash scripts/evidence-record.sh --run selftests
 
