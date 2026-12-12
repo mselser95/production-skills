@@ -22,6 +22,15 @@
 #           file. On bash < 4.4 (macOS 3.2) expanding an empty array that way is "unbound variable" and ABORTS: a gate or a selftest dies
 #           before its verdict and the reader sees "no FAIL line" (2026-12: service-ruby-selftest, this selftest). Write `${X[@]+"${X[@]}"}`.
 #           Allowlist: EMPTYARR_DEBT (owner-gated files only, dated, shrink-only like BASH4_REFUSAL_DEBT).
+#   GNUFLAG a command flag that macOS (BSD) does not have, or that means something ELSE there. Shipped scripts run on a Mac, where the first
+#           such case hid for months: `grep -Z` is NUL on GNU but DECOMPRESS on BSD/ugrep, so a gate "found nothing" (fixed in 342fa73f). The set
+#           below was chosen by RUNNING each flag on macOS /usr/bin and in the Linux image (see GF_AWK); kept = fails or changes meaning on macOS.
+#           DROPPED because macOS has them (tested): `sed -r`, `xargs -r`, `sort -V`, `readlink -f` (macOS >= 12.3), `find -regextype`,
+#           `xargs --null`, `base64 -d`/`--decode`, bare `realpath FILE`. Exempt, mechanically: a comment; a line, or one of the 8 lines before it, that
+#           names a platform branch (`uname`, `$OSTYPE`, `command -v gsed|gdate|...`, a `g<tool>` call, a BSD fallback `date -j` / `date -r` / `stat -f`);
+#           a line that hands the text to a container shell (`docker`, `dx `, `dc run|exec`, `bk_in`); a flag that follows a quote on the line
+#           (it is text, not an option); files in CONTAINER_ONLY / TEXT_ONLY and GNUFLAG_TEXT_ONLY (fixture text / image-only scripts, stale-checked).
+#           Allowlist: GNUFLAG_DEBT (dated, shrink-only like BASH4_REFUSAL_DEBT: a line the file still holds, a stale or expired entry FAILs).
 # Then each rule is shown RED on a fixture (a mutation of a clean script), so the sweep cannot be vacuous.
 #
 # Summary line: `bash-portability-selftest: N ok, M failed` (exit 0 iff M is 0).
@@ -97,6 +106,55 @@ FNR == 1 { flush(); f = FILENAME }
   }
 }
 END { flush() }'
+# GNUFLAG debt: shipped scripts that still hold a GNU-only flag outside a platform branch. One entry per file, "path | reason | expiry
+# YYYY-MM-DD"; shrink-only: an entry whose file has no hit any more is a FAIL, and so is one past its expiry.
+GNUFLAG_DEBT=(
+)
+# GNUFLAG_TEXT_ONLY: files whose GNU flags are TEXT (a mutation fixture, a Dockerfile line under test) or run only inside an image. Not debt: no
+# expiry, but stale-checked ("path | reason"): an entry whose file has no hit any more is a FAIL.
+GNUFLAG_TEXT_ONLY=(
+  "prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh | Dockerfile fixture text: 'RUN true; sed -i ...' is the mutation under test"
+  "prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest.sh | Dockerfile fixture text (mutation under test)"
+  "prod-new/modules/service-java/scripts/tests/service-java-selftest.sh | Dockerfile fixture text (mutation under test)"
+  "prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh | Dockerfile fixture text (mutation under test)"
+  "prod-new/modules/service-dotnet/template/gates/canary.sh | runs INSIDE the pinned SDK image through gates/in-dotnet.sh: Linux only"
+  "prod-new/modules/mobile-flutter/apps/mobile-flutter/image/precache-verify.sh | #!/bin/sh run by image/Dockerfile as the build user: Linux only"
+)
+GNUFLAG_RULE="${GNUFLAG_RULE:-on}"   # `off` exists for the mutation check below: the RED fixtures must stop being RED
+# one awk over every file: prints "rel<TAB>line<TAB>message" per hit. The table is the rule: each def(command, option-regex, message).
+GF_AWK='
+BEGIN {
+  P = "(^|[^A-Za-z0-9_.-])"; A = "([^|;&\"\047]*[[:space:]])?"
+  n = 0
+  def("grep",     "-[A-Za-z]*[Zz][A-Za-z]*([[:space:]]|$)",                     "grep -Z/-z is DECOMPRESS on BSD/macOS grep, NUL on GNU (use --null / find -print0 / python3)")
+  def("grep",     "-[A-Za-z]*P([^A-Za-z]|$)",                                   "grep -P is absent on macOS grep (use -E, or python3/perl)")
+  def("sed",      "(-[A-Za-z]*i([[:space:]]|$)|--in-place)",                    "sed -i without an attached suffix: BSD takes the next word as the suffix (write sed -i.bak ... then rm the .bak)")
+  def("sed",      "-[A-Za-z]*z([^A-Za-z]|$)",                                   "sed -z is absent on macOS sed (use perl -0pe or python3)")
+  def("date",     "(-[A-Za-z]*d([^A-Za-z]|$)|--date|--iso-8601|--rfc-)",        "date -d/--date is absent on macOS date (python3, or date -j -f behind a uname branch)")
+  def("touch",    "(-[A-Za-z]*d([^A-Za-z]|$)|--date)",                          "touch -d takes only YYYY-MM-DDThh:mm:SS on macOS (use touch -t)")
+  def("stat",     "(-[A-Za-z]*c([^A-Za-z]|$)|--format|--printf)",               "stat -c/--format is absent on macOS stat (python3 os.stat, or wc -c for a size)")
+  def("(cp|mv)",  "(--[a-z]|-t[[:space:]])",                                    "cp/mv long option or -t is absent on macOS cp/mv")
+  def("find",     "-printf",                                                    "find -printf is absent on macOS find (use -exec or python3)")
+  def("head",     "(-[cn][[:space:]]*-[0-9]|--(bytes|lines)=-)",                "head with a negative count is absent on macOS head (use sed or python3)")
+  def("mktemp",   "--suffix",                                                   "mktemp --suffix is absent on macOS mktemp")
+  def("base64",   "(-w|--wrap)",                                                "base64 -w is absent on macOS base64 (pipe through tr -d newline)")
+  def("du",       "(-[A-Za-z]*b([^A-Za-z]|$)|--(bytes|apparent-size|max-depth))", "du -b/--apparent-size/--max-depth is absent on macOS du (use -d N, or wc -c)")
+  def("realpath", "(--[a-z]|-[A-Za-pr-z])",                                     "realpath with an option other than -q is absent on macOS realpath (python3 os.path.relpath)")
+  def("cut",      "--(complement|output-delimiter)",                            "cut --complement/--output-delimiter is absent on macOS cut")
+  def("xargs",    "-[A-Za-z]*d([^A-Za-z]|$)",                                   "xargs -d is absent on macOS xargs (use -0 with a NUL stream)")
+  def("tar",      "--(transform|sort|mtime)",                                   "tar --transform/--sort/--mtime: bsdtar rejects them (python3 tarfile)")
+  def("df",       "--output",                                                   "df --output is absent on macOS df")
+  def("readlink", "-m",                                                         "readlink -m is absent on macOS readlink")
+  GUARD = "uname|OSTYPE|command -v g(sed|date|stat|grep|base64|mktemp|du|cp|mv|find|head|touch|xargs|tar|cut|df|readlink|realpath)|[^A-Za-z](gsed|gdate|gstat|ggrep|gbase64|gmktemp|gdu|gfind|ghead|gtouch|gxargs|gtar|gcut|gdf|greadlink|grealpath)[[:space:]]|date[[:space:]][^;]*-[A-Za-z]*[jr][[:space:]]|stat -f|docker|dx |dc (run|exec)|bk_in"
+}
+function def(cmd, opt, msg) { n++; re[n] = P cmd "[[:space:]]" A opt; text[n] = msg }
+FNR == 1 { lastguard = -100 }
+/^[ \t]*#/ { next }
+{
+  if ($0 ~ GUARD) lastguard = FNR
+  if (FNR - lastguard <= 8) next
+  for (k = 1; k <= n; k++) if ($0 ~ re[k]) print FILENAME "\t" FNR "\t" text[k]
+}'
 TODAY="${BASH4_TODAY:-$(date +%F)}"
 
 # refuses FILE -> 0 iff a non-comment BASH_VERSINFO < 4 test is followed (same line or next 4) by exit/return non-zero.
@@ -157,6 +215,23 @@ scan_tree() {
       [[ -f $dir/${e%% | *} ]] || continue
       [[ $ea_seen == *" ${e%% | *} "* ]] || { FINDINGS=$((FINDINGS + 1)); OUT+="EMPTYARR ${e%% | *}: STALE EMPTYARR_DEBT entry, the file has no unguarded empty-able expansion any more: remove the entry"$'\n'; }
       [[ ${e##* | } < $TODAY ]] && { FINDINGS=$((FINDINGS + 1)); OUT+="EMPTYARR ${e%% | *}: EMPTYARR_DEBT entry expired ${e##* | }: guard the expansion"$'\n'; }
+    done
+  fi
+  if [[ $GNUFLAG_RULE == on ]]; then
+    local gf_f gf_l gf_m gf_seen=" "
+    while IFS=$'\t' read -r gf_f gf_l gf_m; do
+      rel=${gf_f#"$dir"/}
+      in_list "$rel" ${TEXT_ONLY[@]+"${TEXT_ONLY[@]}"} ${CONTAINER_ONLY[@]+"${CONTAINER_ONLY[@]}"} && continue
+      gf_seen+="$rel "
+      for e in ${GNUFLAG_DEBT[@]+"${GNUFLAG_DEBT[@]}"} ${GNUFLAG_TEXT_ONLY[@]+"${GNUFLAG_TEXT_ONLY[@]}"}; do [[ ${e%% | *} == "$rel" ]] && continue 2; done
+      FINDINGS=$((FINDINGS + 1)); OUT+="GNUFLAG $rel:$gf_l: $gf_m; or guard it with a uname / command -v gsed branch, or add a dated GNUFLAG_DEBT entry"$'\n'
+    done < <(cd "$dir" && find _shared prod-* -name '*.sh' -type f -not -path '*/node_modules/*' -print0 2>/dev/null | xargs -0 awk "$GF_AWK" 2>/dev/null | sed "s|^|$dir/|")
+    for e in ${GNUFLAG_DEBT[@]+"${GNUFLAG_DEBT[@]}"} ${GNUFLAG_TEXT_ONLY[@]+"${GNUFLAG_TEXT_ONLY[@]}"}; do
+      [[ -f $dir/${e%% | *} ]] || continue
+      [[ $gf_seen == *" ${e%% | *} "* ]] || { FINDINGS=$((FINDINGS + 1)); OUT+="GNUFLAG ${e%% | *}: STALE GNUFLAG entry, the file has no unguarded GNU-only flag any more: remove the entry"$'\n'; }
+    done
+    for e in ${GNUFLAG_DEBT[@]+"${GNUFLAG_DEBT[@]}"}; do
+      [[ ${e##* | } < $TODAY ]] && { FINDINGS=$((FINDINGS + 1)); OUT+="GNUFLAG ${e%% | *}: GNUFLAG_DEBT entry expired ${e##* | }: port the flag"$'\n'; }
     done
   fi
   local e p x
@@ -296,6 +371,94 @@ set -euo pipefail
 a=()
 for x in \"$EA\"; do echo \"\$x\"; done"
 EMPTYARR_RULE=on
+# GNUFLAG: every kept flag is RED on its own fixture (one line each, no platform branch around it). This file is TEXT_ONLY, so these spellings are inert.
+gf_red() { expect "gnuflag-$1" GNUFLAG "$SH
+$2"; }
+gf_red grep-Z      'find . -name a -print0 | xargs -0 grep -lZ x'
+gf_red grep-z      'grep -z needle file'
+gf_red grep-P      'grep -oP "a\K b" file'
+gf_red sed-i       'sed -i "s/a/b/" file'
+gf_red sed-ni      'sed -n -i "s/a/b/p" file'
+gf_red sed-in-place 'sed --in-place "s/a/b/" file'
+gf_red sed-z       'sed -z "s/a/b/" file'
+gf_red date-d      'x=$(date -u -d "@0" +%s)'
+gf_red date-date   'date --date=@0'
+gf_red touch-d     'touch -d 2020-01-01 file'
+gf_red stat-c      'stat -c %a file'
+gf_red stat-format 'stat --format=%s file'
+gf_red cp-parents  'cp --parents a/b dest'
+gf_red cp-t        'cp -t dest a b'
+gf_red find-printf 'find . -type f -printf "%p\n"'
+gf_red head-n-neg  'head -n -1 file'
+gf_red head-c-neg  'head -c -1 file'
+gf_red mktemp-suf  'mktemp --suffix=.x'
+gf_red base64-w    'base64 -w0 file'
+gf_red du-b        'du -sb dir'
+gf_red du-maxdepth 'du --max-depth=1 dir'
+gf_red realpath-rel 'realpath --relative-to=. f'
+gf_red cut-compl   'cut --complement -f1 file'
+gf_red xargs-d     'xargs -d "\n" echo'
+gf_red tar-sort    'tar --sort=name -cf t.tar d'
+gf_red df-output   'df --output=avail .'
+gf_red readlink-m  'readlink -m path'
+# not RED: the portable spellings, an exempt line, and text that merely contains a dash-letter
+expect gnuflag-portable-sed-i clean "$SH
+sed -i.bak \"s/a/b/\" file && rm -f file.bak"
+expect gnuflag-dropped-flags  clean "$SH
+sed -r 's/(a)/\\1/' f; xargs -r echo < f; sort -V f; readlink -f f; base64 -d < f; grep -E x f; head -n 5 f; tail -n +2 f; du -sk d; stat -f %m f"
+expect gnuflag-quoted-text    clean "$SH
+sed -n '/^if \\[\\[ -z \"\$x\" ]]/,/^fi\$/p' f; test -n \"\$(grep -c x f)\" -a -z \"\$(echo y)\""
+expect gnuflag-comment        clean "$SH
+# sed -i s/a/b/ f and date -d @0 and stat -c %a f are GNU-only
+echo ok"
+expect gnuflag-uname-same-line clean "$SH
+if [ \"\$(uname)\" = Linux ]; then stat -c %a f; else stat -f %Lp f; fi"
+expect gnuflag-uname-before    clean "$SH
+case \$OSTYPE in
+  linux*) m=\$(stat -c %a f) ;;
+  *)      m=\$(stat -f %Lp f) ;;
+esac"
+expect gnuflag-gsed-branch     clean "$SH
+if command -v gsed >/dev/null; then SED=gsed; else SED=sed; fi
+\$SED -i \"s/a/b/\" f"
+expect gnuflag-bsd-fallback    clean "$SH
+d=\$(date -u -d \"@\$n\" +%F 2>/dev/null || date -u -j -f %s \"\$n\" +%F)"
+expect gnuflag-container-line  clean "$SH
+docker run --rm img sh -c 'stat -c %a /x'"
+expect gnuflag-guard-too-far   GNUFLAG "$SH
+# uname
+:
+:
+:
+:
+:
+:
+:
+:
+:
+stat -c %a f"
+# the debt ratchet: listed = green, expired = RED, stale (no hit left) = RED
+GFBODY="$SH
+stat -c %a f"
+GNUFLAG_DEBT=("_shared/x.sh | fixture | 2027-03-31")
+expect gnuflag-debt-listed   clean "$GFBODY"
+GNUFLAG_DEBT=("_shared/x.sh | fixture | 2020-01-01")
+expect gnuflag-debt-expired  "GNUFLAG_DEBT entry expired" "$GFBODY"
+GNUFLAG_DEBT=("_shared/x.sh | fixture | 2027-03-31")
+expect gnuflag-debt-stale    "STALE GNUFLAG entry" "$SH
+echo ok"
+GNUFLAG_DEBT=()
+GNUFLAG_TEXT_ONLY=("_shared/x.sh | fixture text")
+expect gnuflag-text-listed   clean "$GFBODY"
+expect gnuflag-text-stale    "STALE GNUFLAG entry" "$SH
+echo ok"
+GNUFLAG_TEXT_ONLY=()
+# mutation: with the rule off the RED fixtures are NOT flagged, so each RED above is the rule's doing
+GNUFLAG_RULE=off
+expect gnuflag-rule-off-stat clean "$GFBODY"
+expect gnuflag-rule-off-sed  clean "$SH
+sed -i \"s/a/b/\" file"
+GNUFLAG_RULE=on
 # an unterminated quote is a syntax error in EVERY bash, so this case runs (and counts) on Linux 5.x and macOS 3.2 alike
 expect parse-error  PARSE   "$SH
 if true; then echo \"unterminated"
