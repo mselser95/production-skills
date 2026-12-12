@@ -45,7 +45,8 @@ check "real tree: EVERY suite of the list has a weight row (a new suite must be 
 heavy_verdict() { # heavy_verdict <weights.tsv> <plan.tsv>
   local top; top=$(awk -F'\t' '/^[[:space:]]*(#|$)/ { next } $2 ~ /^[0-9]+$/ { print $2 "\t" $1 }' "$1" | sort -t$'\t' -k1,1nr -k2,2 | head -3 | cut -f2)
   [ "$(printf '%s\n' "$top" | awk 'NF' | awk 'END{print NR}')" = 3 ] || { echo few; return; }
-  awk -F'\t' -v tl="$top" 'BEGIN { n = split(tl, a, "\n"); for (i = 1; i <= n; i++) h[a[i]] = 1 }
+  # The suite list goes through ENVIRON, not -v: BSD awk refuses a newline inside a -v value ("newline in string").
+  HV_TOP="$top" awk -F'\t' 'BEGIN { n = split(ENVIRON["HV_TOP"], a, "\n"); for (i = 1; i <= n; i++) h[a[i]] = 1 }
     $2 in h { if ($1 in used) packed = 1; used[$1] = 1; seen[$2] = 1 }
     END { for (s in h) if (!(s in seen)) { print "missing:" s; exit }
           print (packed ? "packed" : "ok") }' "$2"
