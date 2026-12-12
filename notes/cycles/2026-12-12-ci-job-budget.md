@@ -1,35 +1,32 @@
-# CI job budget (2026-12-12): pr.yaml, last 5 successful master runs
+# 2026-12-12 CI job budget: selftest re-weigh after the day's speedups
 
-Rule: every CI job < 120 s. Durations in seconds (job startedAt to completedAt). The mutation-modes legs
-(all 6-18 s) are owned elsewhere and not analysed.
+Source: `results.tsv` of every shard artifact of the three green master `pr.yaml` runs 21375bdd, bd565a15 and 4a29474f
+(72 artifacts, `duration_ms` of each `selftest:<suite>` line); weight = median of the three, rounded up by
+`scripts/selftest-weights.sh --merge`. Three suites without a measured line kept their row.
 
-| job | p50 | max | verdict |
-|---|---|---|---|
-| suite inputs shard 0 of 4 | 654 | 663 | OVER (worst) |
-| eval harness (core) | 297 | 354 | OVER |
-| selftests shard 3 | 247 | 276 | OVER |
-| selftests shard 4 | 239 | 274 | OVER |
-| selftests shard 2 | 221 | 262 | OVER |
-| suite inputs shard 1 of 4 | 248 | 254 | OVER |
-| selftests shard 1 | 222 | 248 | OVER |
-| selftests shard 6 | 192 | 238 | OVER |
-| selftests shard 7 | 208 | 237 | OVER |
-| suite inputs shard 2 of 4 | 212 | 217 | OVER |
-| selftests shard 0 | 212 | 216 | OVER |
-| fast gates (secret scan, lint, check-fast) | 122 | 181 | OVER |
-| selftests shard 5 | 147 | 176 | OVER |
-| eval harness (extras) | 148 | 162 | OVER |
-| db (timescale) | 124 | 125 | OVER |
-| eval harness (adapters) | 106 | 115 | trending (>100) |
-| db (plain) | 106 | 111 | trending |
-| suite inputs shard 3 of 4 | 78 | 109 | trending |
-| eval harness (rows) | 74 | 92 | ok |
-| scaffold | 51 | 63 | ok |
-| module-rules | 43 | 46 | ok |
-| attest | 39 | 45 | ok |
-| gates | 3 | 5 | ok |
+## Before / after
+- Sum of weights 4304 s -> 3597 s; 120 of 171 rows changed.
+- Shard plan (24 shards, `evidence-record.sh --shard-plan 24`): max shard weight 150 s, min 149 s (balanced);
+  `scripts/tests/evidence-shard-selftest.sh` 114 ok, 0 failed.
+- time-budget.tsv: exceptions lowered to the measured value, 9 stale ones deleted (sqlserver, clickhouse, acceptance-audit,
+  db-observability, service-elixir, ds-gallery, install-hosts, integration-train-a, monorepo-root-rules), 4 added (single-suite-run-a 71,
+  dynamodb 61, integration-train-b 76, select-example 67). The unverified oracle estimate (45) is now measured: 15 s.
 
-## Worst: suite inputs shard 0 (run 48985432812, push, `--all`)
+## Top changes (seconds)
+- bash-portability-selftest.sh 142 -> 61
+- sqlserver-selftest.sh 85 -> 18
+- monorepo-root-ci-selftest.sh 128 -> 65
+- integration-train-a-selftest.sh 120 -> 58
+- clickhouse-selftest.sh 84 -> 28
+- service-elixir-selftest.sh 93 -> 46
+- db-observability-selftest.sh 96 -> 51
+- service-node-selftest.sh 114 -> 72
+- cassandra-selftest.sh 60 -> 23
+- service-java-selftest.sh 128 -> 93
+- mysql-selftest.sh 97 -> 65
+- install-hosts-selftest.sh 83 -> 52
+- eval-power-selftest.sh 2 -> 32
+- oracle-selftest.sh 45 -> 15
 
 Step "trace the cached rows" = 649 of 654 s. Per suite (log timestamps): brand-strings 14 s,
 gate-hygiene-fitness 22 s, broker-kafka-selftest 541 s, cache-memcached 16 s, infra-terraform 57 s.
@@ -195,3 +192,5 @@ without date or reason). scripts/suite-inputs-check.sh does not trace that row, 
 Next step before 2026-12-26: trace select-example-selftest with its Go build cache pre-warmed (so `go build` forks no
 compile fan-out under the tracer), or under another tracer (`bpftrace` or fanotify-based file-access logging), then drop
 the flag.
+
+Mutation: deleting the select-example exception row makes time-budget-check FAIL (1 failure); restored, 0 failures.

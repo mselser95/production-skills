@@ -1,0 +1,43 @@
+# Dependabot version updates. Every action is pinned to a commit SHA and every
+# image to a digest; a pin never moves by itself, so this file is what brings
+# security fixes in. For SHA-pinned actions and digest-pinned images Dependabot
+# bumps the pin and rewrites the trailing `# vX.Y.Z` / tag comment with it.
+# scripts/dependabot-coverage-fitness.sh (make dependabot-coverage-fitness)
+# FAILs when a go.mod, package.json, Dockerfile or the workflows directory has
+# no entry here: add the entry in the same change that adds the manifest.
+# Create the `dependencies`, `go`, `docker` and `github-actions` labels once in
+# the repository, or Dependabot cannot apply them.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    labels: [dependencies, go]
+    groups:
+      go-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directory: /docker
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    labels: [dependencies, docker]
+    groups:
+      docker-images:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    labels: [dependencies, github-actions]
+    groups:
+      actions:
+        patterns: ["*"]
