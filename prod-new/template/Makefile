@@ -1,4 +1,4 @@
-.PHONY: check-registries verify-standard verify-standard-group verify-standard-merge bench lint test race coverage architecture chaos e2e fuzz verify check-fast test-advisory kill-durability error-handling-fitness gate-hygiene-fitness help template-drift acceptance acceptance-audit probe-selftests acceptance-audit-selftest-run crash-only-selftest sim load soak
+.PHONY: check-registries verify-standard verify-standard-group verify-standard-merge bench lint test race coverage architecture chaos e2e fuzz verify check-fast test-advisory kill-durability error-handling-fitness gate-hygiene-fitness actions-pinned-fitness help template-drift acceptance acceptance-audit probe-selftests acceptance-audit-selftest-run crash-only-selftest sim load soak
 SHELL := /usr/bin/env bash
 
 # The root every gate script operates on: THIS directory. In the single layout
@@ -39,6 +39,7 @@ check-fast:
 	go test -count=1 ./internal/architecture
 	$(MAKE) error-handling-fitness
 	$(MAKE) gate-hygiene-fitness
+	$(MAKE) actions-pinned-fitness
 	$(MAKE) crash-only-selftest
 	@echo "Sweeping the probe's own presence checks for prose-only evidence..."
 	@bash scripts/row-vacuity-sweep.sh
@@ -299,6 +300,13 @@ verify-standard-merge:
 # shell scripts that decide whether every other check ran.
 gate-hygiene-fitness:
 	bash scripts/gate-hygiene-fitness.sh
+
+# Supply chain: every `uses:` in the workflows this repo runs is pinned to a
+# 40-hex commit SHA (a tag or branch is mutable; a moved one runs new code in
+# CI). The selftest runs first and proves the gate can fail.
+actions-pinned-fitness:
+	bash scripts/tests/actions-pinned-fitness-selftest.sh
+	bash scripts/actions-pinned-fitness.sh
 
 # Currency, not integrity. --local needs no template and so runs anywhere,
 # including CI; the full check (are we behind upstream?) needs the installed
