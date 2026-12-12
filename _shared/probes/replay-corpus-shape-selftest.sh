@@ -50,7 +50,7 @@ expect() { # name want-prefix want-substring dir [red]
   out=$(GO_STUB_RED="${5:-}" run "$4")
   case "$out" in "$2 "*"$3"*) ;; *) bad "$1: want '$2 ...$3...' got '$out'";; esac
 }
-mk() { rm -rf "$tmp/$1"; mkdir -p "$tmp/$1"; }
+mk() { rm -rf "${tmp:?}/${1:?}"; mkdir -p "$tmp/$1"; }
 drv() { mkdir -p "$1/internal/app"; printf 'package app_test\nfunc TestReplayCorpus(t *testing.T) { _ = "ops.json" }\n' >"$1/internal/app/replay_corpus_test.go"; }
 
 mk a; mkdir -p "$tmp/a/regressions/2026-01-01-x"; : >"$tmp/a/regressions/2026-01-01-x/ops.json"; : >"$tmp/a/regressions/2026-01-01-x/fixture.yaml"; drv "$tmp/a"
