@@ -19,9 +19,16 @@ COPY . .
 # -ldflags FALLBACK path only, for a build pipeline that cannot include
 # .git in its context; both default to empty, which buildinfo.Get()
 # treats exactly like "no VCS info available", not a build failure.
+#
+# Reproducibility (scripts/reproducible-build-check.sh runs this same recipe
+# in two clean dirs and compares sha256): -trimpath drops the checkout path,
+# CGO_ENABLED=0 drops the C toolchain, -mod=readonly refuses a go.mod/go.sum
+# edit mid-build. BUILD_TIME must be a commit time (SOURCE_DATE_EPOCH style),
+# NEVER the wall clock: a `--build-arg BUILD_TIME=$(date ...)` makes every
+# image a different binary. Go itself does not read SOURCE_DATE_EPOCH.
 ARG GIT_SHA=""
 ARG BUILD_TIME=""
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w \
+RUN CGO_ENABLED=0 go build -trimpath -mod=readonly -ldflags="-s -w \
       -X github.com/<OWNER>/<SERVICE>/internal/platform/buildinfo.ldRevision=${GIT_SHA} \
       -X github.com/<OWNER>/<SERVICE>/internal/platform/buildinfo.ldBuildTime=${BUILD_TIME}" \
       -o /out/svc ./cmd/<SERVICE>
