@@ -62,7 +62,7 @@ run() {
   out=$(cd "$d" && KD_INJECT="$inj" bash scripts/kd-mutant.sh 2>&1); rc=$?
   t1=$(date +%s)
   if [ "$rc" != "$want" ]; then fail "$name: rc=$rc want $want: $(printf '%s' "$out" | tail -n 3 | tr '\n' '|' | cut -c1-240)"; return; fi
-  if [ "$frag" != - ] && ! printf '%s' "$out" | grep -qF -- "$frag"; then fail "$name: output does not name '$frag'"; return; fi
+  case "$out" in *"$frag"*) ;; *) fail "$name: output does not name '$frag'"; return ;; esac
   ok "$name: rc=$rc ($((t1-t0))s total incl. build+postgres)"
 }
 
