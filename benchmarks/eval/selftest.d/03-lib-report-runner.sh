@@ -208,6 +208,28 @@ printf '%s\n' '{"type":"thread.started"}' '{"type":"item.completed","item":{"typ
 python3 -I -B "$here/lib/parse_codex.py" "$tmp/x.jsonl" "$tmp/x.out" "$tmp/x.usage"
 if [[ "$(cat "$tmp/x.out")" == OK && "$(cat "$tmp/x.usage")" == *'"tokens_in": 50'* && "$(cat "$tmp/x.usage")" == *'"cost_usd": null'* ]]; then r=0; else r=1; fi; note "12 codex parser: last agent_message, usage from turn.completed, cost null" "$r" "$(cat "$tmp/x.usage" 2>&1)"
 
+# ---- 12b-12f: cached-input tokens (tokens_cached): present -> the host's own number, absent -> null (never 0), row omits unknown ----
+# Shapes from the kept Codex 0.177 stream (usage: input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens, reasoning_output_tokens).
+ucv() { python3 -I -B -c 'import json,sys; d=json.load(open(sys.argv[1])); print(repr(d.get("tokens_cached","MISSING-KEY")))' "$1"; }
+printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}' \
+  '{"type":"turn.completed","usage":{"input_tokens":110450,"cached_input_tokens":79104,"cache_write_input_tokens":0,"output_tokens":23034,"reasoning_output_tokens":111}}' >"$tmp/xc.jsonl"
+python3 -I -B "$here/lib/parse_codex.py" "$tmp/xc.jsonl" "$tmp/xc.out" "$tmp/xc.usage"
+if [[ "$(ucv "$tmp/xc.usage")" == 79104 ]]; then r=0; else r=1; fi; note "12b codex parser: tokens_cached = usage.cached_input_tokens" "$r" "$(cat "$tmp/xc.usage" 2>&1)"
+printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"OK"}}' '{"type":"turn.completed","usage":{"input_tokens":5,"output_tokens":1}}' >"$tmp/xn.jsonl"
+python3 -I -B "$here/lib/parse_codex.py" "$tmp/xn.jsonl" "$tmp/xn.out" "$tmp/xn.usage"
+if [[ "$(ucv "$tmp/xn.usage")" == None && "$(cat "$tmp/xn.usage")" == *'"tokens_in": 5'* ]]; then r=0; else r=1; fi; note "12c codex parser: no cached_input_tokens -> tokens_cached null, not 0" "$r" "$(cat "$tmp/xn.usage" 2>&1)"
+if [[ "$(ucv "$tmp/c.usage")" == 1000 ]]; then r=0; else r=1; fi; note "12d claude parser: tokens_cached = cache_read_input_tokens (not creation)" "$r" "$(cat "$tmp/c.usage" 2>&1)"
+echo '{"result":"OK","is_error":false,"total_cost_usd":0.001,"usage":{"input_tokens":1,"output_tokens":2}}' >"$tmp/cn.json"
+python3 -I -B "$here/lib/parse_claude.py" "$tmp/cn.json" "$tmp/cn.out" "$tmp/cn.usage"
+if [[ "$(ucv "$tmp/cn.usage")" == None && "$(cat "$tmp/cn.usage")" == *'"tokens_in": 1'* ]]; then r=0; else r=1; fi; note "12e claude parser: no cache_read_input_tokens -> tokens_cached null, not 0" "$r" "$(cat "$tmp/cn.usage" 2>&1)"
+echo '{"id":"t"}' >"$tmp/tk.json"
+rowc() { python3 -I -B "$here/lib/row.py" --task-json "$tmp/tk.json" --task-id t --skill s --host "$2" --exit 0 --grade-exit 0 --usage-file "$1" --out /dev/stdout; }
+rc1="$(rowc "$tmp/xc.usage" codex)"; rc2="$(rowc "$tmp/xn.usage" codex)"; rc3="$(rowc "$tmp/c.usage" claude)"; rc4="$(rowc "$tmp/cn.usage" claude)"
+if python3 -I -B -c 'import json,sys
+r=[json.loads(x) for x in sys.argv[1:5]]
+sys.exit(0 if r[0].get("tokens_cached")==79104 and r[2].get("tokens_cached")==1000 and "tokens_cached" not in r[1] and "tokens_cached" not in r[3] and r[0]["tokens_in"]==110450 else 1)' "$rc1" "$rc2" "$rc3" "$rc4"; then r=0; else r=1; fi
+note "12f row: tokens_cached carried for both hosts when known, the key absent (reads n/a) when unknown, never 0" "$r" "$rc1 | $rc2 | $rc3 | $rc4"
+
 # ---- 13: runner semantics the validator found unguarded ----------------------------
 # R1: the grader would PASS (the work was done) but the host crashed / hung: no credit.
 r="$tmp/r13a.jsonl"; cell "$r" "$good" skill solve STUB_EXIT=3
