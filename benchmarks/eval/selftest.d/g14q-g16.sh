@@ -233,6 +233,10 @@ if cx="$(command -v codex)" && [[ -n "$cx" ]]; then
   python3 -I -B "$here/lib/seatbelt.py" "$vroot/work" "$vroot/home" "$vroot/gocache" "$vroot/tmp" read-only "$xflag" "$xbin" --allow-managed-prefs \
     --deny-read "$(cd "$here/../.." && pwd)" --deny-read "$xhome" >"$vroot/p.sb"; prc=$?
   echo hi >"$vroot/prompt"
+  # Codex 0.177 starts without reading its own install dir (exec is not a file read under this profile), so the start below stays green
+  # even when the profile DENIES that dir (measured: dropping $xflag "$xbin" left 14u2 green). The re-allow is asserted directly instead:
+  # the binary must be readable under the profile; without $xflag "$xbin" the --deny-read of the Codex home takes it.
+  /usr/bin/sandbox-exec -f "$vroot/p.sb" /usr/bin/head -c 16 "$xreal" >/dev/null 2>&1 || u2fail="$u2fail [$vroot: the codex binary is not readable under the generated profile]"
   uout="$(cd "$vroot/work" && env -i PATH="$PATH" HOME="$vroot/home" CODEX_HOME="$vroot/home" TMPDIR="$vroot/tmp" PF="$vroot/prompt" python3 -I -B -c '
 import os, subprocess, sys, threading
 p = subprocess.Popen(sys.argv[1:], stdin=open(os.environ["PF"]), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
