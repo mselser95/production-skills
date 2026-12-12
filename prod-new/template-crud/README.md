@@ -19,8 +19,18 @@ Slice 1 (here, proven by building a scratch module of these files plus `domain/m
   turns both the contract and the corpus RED.
 - `migrations/001_invoices.sql`.
 
-Owed (slice 2): composition root (`cmd/<SERVICE>/main.go` without eventlog/outbox/relay), `e2e`
-lane against Postgres (integration tag), CRUD `cmd` tests, architecture test, conformance kit and
+Slice 1b (proven in the same scratch module plus `go get github.com/jackc/pgx/v5@v5.13.0`, against a
+local `postgres:17-alpine`): `invoicerepo/sql_integration_test.go` (tag `integration`) runs the SAME
+contract (`runRepositoryContract`, extracted from `TestRepositoryContract`, behaviour unchanged)
+over the pgx stdlib driver with `migrations/001_invoices.sql` applied, plus an optimistic-concurrency
+case (two updates from one version: the second is `ErrConflict`). `INTEGRATION_PG_DSN` unset FAILS the
+test rather than skipping. Mutations, both RED: `AND version = $4` replaced by `AND $4::bigint IS NOT
+NULL` (stale update succeeds); INSERT columns `status`/`amount` swapped. The overlay ships NO go.mod:
+a CRUD service adds `github.com/jackc/pgx/v5 v5.13.0` to the template's own go.mod when it selects this
+overlay (the tagged file does not compile without it; the default `go test ./...` does not see it).
+
+Owed (slice 2): composition root (`cmd/<SERVICE>/main.go` without eventlog/outbox/relay), the Make/CI
+wiring that starts a Postgres and exports `INTEGRATION_PG_DSN` for the integration lane, an `e2e` lane, CRUD `cmd` tests, architecture test, conformance kit and
 ratified-invariant examples for the CRUD domain, `coverage-floors.txt` and `Makefile` guard lines.
 Owed (slice 3): the selection script (events vs CRUD removal set), SKILL.md:230 and
 mechanism-derivation.md "The blocker" rewrite, digest/golden/counts regeneration, and the
