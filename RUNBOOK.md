@@ -87,7 +87,7 @@ explains why, including what the filename means — `<sha>.json` is an attestati
 
 `gh run watch` polls every few seconds and `gh run view --log-failed` downloads whole logs; ten agents doing that
 exhausted the 5000/h GitHub API limit twice in one day. `scripts/ci-status.sh` answers from ONE on-disk cache shared by every
-caller on the host (`CI_STATUS_CACHE_DIR`, default `${TMPDIR}/ci-status-cache-<uid>`), refreshed by at most one conditional
+caller on the host (`CI_STATUS_CACHE_DIR`, default `~/.cache/ci-status`; refused unless owned by you, not a symlink, mode 700), refreshed by at most one conditional
 `gh api` request (ETag, a 304 costs no budget) per 60 s under an atomic pid lock:
 
 - `scripts/ci-status.sh conclusion <sha>` prints `success|failure|cancelled|...|pending|unknown` (exit 0 / 1 / 2 / 3).

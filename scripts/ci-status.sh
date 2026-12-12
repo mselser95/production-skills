@@ -22,16 +22,35 @@ TTL=${CI_STATUS_TTL:-60}
 WF=${CI_STATUS_WORKFLOW:-pr.yaml}
 LOCK_WAIT=${CI_STATUS_LOCK_WAIT:-30}
 POLL=${CI_STATUS_POLL:-$TTL}
-CACHE=${CI_STATUS_CACHE_DIR:-${TMPDIR:-/tmp}/ci-status-cache-$(id -u)}
+CACHE=${CI_STATUS_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/ci-status}
 umask 077
-mkdir -p "$CACHE" || { echo "ci-status: cannot create $CACHE" >&2; exit 64; }
 
 die() { echo "ci-status: $*" >&2; exit 64; }
+
+# num <text>: true only for a non-empty string of digits. EVERY value read from a file or the environment goes through it
+# before arithmetic: bash evaluates `a[$(cmd)]` in $(( )) as a command substitution.
+num() { case $1 in ''|*[!0-9]*) return 1 ;; esac; } # MUT:nodigits
+num "$TTL" || die "CI_STATUS_TTL must be seconds"
+num "$LOCK_WAIT" || die "CI_STATUS_LOCK_WAIT must be seconds"
+case $POLL in ''|*[!0-9.]*) die "CI_STATUS_POLL must be a number" ;; esac
+
+# stat_of <fmt-gnu> <fmt-bsd> <path>: GNU first (BSD `stat -c` fails), then BSD
+stat_of() { stat -c "$1" "$3" 2>/dev/null || stat -f "$2" "$3" 2>/dev/null; }
+mkdir -p "$CACHE" 2>/dev/null
+[ -d "$CACHE" ] || die "cannot create $CACHE"
+[ ! -L "$CACHE" ] || die "$CACHE is a symlink: refusing"
+[ "$(stat_of %u %u "$CACHE")" = "$(id -u)" ] || die "$CACHE is not owned by you: refusing" # MUT:noowner
+[ "$(stat_of %a %Lp "$CACHE")" = 700 ] || die "$CACHE is not mode 700: refusing"
 
 # put <file> <text>: atomic replace, so a concurrent reader never sees a half-written value
 put() { local t; t=$(mktemp "$CACHE/put.XXXXXX") && printf '%s\n' "$2" >"$t" && mv -f "$t" "$1"; }
 
-now() { if [ -n "${CI_STATUS_CLOCK:-}" ]; then cat "$CI_STATUS_CLOCK"; else date +%s; fi; }
+now() {
+  local n
+  if [ -n "${CI_STATUS_CLOCK:-}" ]; then n=$(cat "$CI_STATUS_CLOCK" 2>/dev/null); else n=$(date +%s); fi
+  num "$n" || die "the clock is not a number"
+  printf '%s' "$n"
+}
 
 repo() {
   if [ -n "${CI_STATUS_REPO:-}" ]; then printf '%s' "$CI_STATUS_REPO"; return; fi
@@ -62,7 +81,7 @@ api() {
 
 lock_owner_dead() {
   local o; o=$(cat "$CACHE/lock" 2>/dev/null || true)
-  [ -n "$o" ] && ! kill -0 "$o" 2>/dev/null
+  num "$o" && ! kill -0 "$o" 2>/dev/null
 }
 
 acquire() {
@@ -73,7 +92,7 @@ acquire() {
 
 fresh() {
   local t; t=$(cat "$CACHE/stamp" 2>/dev/null) || return 1
-  case $t in ''|*[!0-9]*) return 1 ;; esac
+  num "$t" || return 1
   [ $(( $(now) - t )) -lt "$TTL" ] # MUT:nottl
 }
 
@@ -108,9 +127,10 @@ refresh() {
 }
 
 report_rate() {
-  local r a="n/a" l; r=$(cat "$CACHE/rate" 2>/dev/null || echo unknown)
-  [ -s "$CACHE/stamp" ] && a=$(( $(now) - $(cat "$CACHE/stamp") ))
-  l=$(cat "$CACHE/last" 2>/dev/null || echo "no fetch yet")
+  local r a="n/a" l st; r=$(cat "$CACHE/rate" 2>/dev/null || echo unknown)
+  num "$r" || r=unknown
+  st=$(cat "$CACHE/stamp" 2>/dev/null); num "$st" && a=$(( $(now) - st ))
+  l=$(cat "$CACHE/last" 2>/dev/null | tr -cd '[:print:]' | cut -c1-80 || true); [ -n "$l" ] || l="no fetch yet"
   echo "ci-status: rate remaining $r; cache age ${a}s; last $l" >&2
 }
 
@@ -159,6 +179,7 @@ cmd_failures() {
   refresh; report_rate
   row=$(find_run "$sha"); [ -n "$row" ] || { echo "no $WF run for $sha"; return 3; }
   read -r id st co <<<"$row"
+  num "$id" || { echo "ci-status: run id is not a number" >&2; return 1; }
   [ "$st" = completed ] || { echo "run $id not completed ($st)"; return 2; }
   [ "$co" = success ] && { echo "run $id succeeded: no failures"; return 0; }
   out="$CACHE/failures-$id.txt"
@@ -188,6 +209,7 @@ cmd_failures() {
 mode=$1; sha=$2; shift 2
 timeout=3600
 if [ "${1:-}" = --timeout ]; then timeout=${2:-}; case $timeout in ''|*[!0-9]*) die "--timeout needs seconds";; esac; fi
+now >/dev/null # a bad CI_STATUS_CLOCK dies here, before any arithmetic
 command -v jq >/dev/null || die "jq is required"
 command -v gh >/dev/null || die "gh is required"
 case $mode in

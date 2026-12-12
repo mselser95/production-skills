@@ -21,13 +21,15 @@ SELF="$here/${BASH_SOURCE[0]##*/}"
 if [ "${1:-}" = --mutations ]; then
   W=$(mktemp -d "${TMPDIR:-/tmp}/cistatus-mut.XXXXXX"); trap 'rm -rf "$W"' EXIT
   green=0; red=0
-  for m in nolock nottl noetag nofailcache noreclaim; do
+  for m in nolock nottl noetag nofailcache noreclaim noowner nodigits; do
     cp "$subject" "$W/s.sh"
     case $m in
       nolock) sed "/MUT:nolock/s/^.*\$/  return 0 # mutated/" "$subject" >"$W/s.sh" ;;
       nottl) sed "/MUT:nottl/s/^.*\$/  false # mutated/" "$subject" >"$W/s.sh" ;;
       noetag) sed "/MUT:noetag/s/^.*\$/  : # mutated/" "$subject" >"$W/s.sh" ;;
       nofailcache) sed "/MUT:nofailcache/s/^.*\$/  if true; then # mutated/" "$subject" >"$W/s.sh" ;;
+      noowner) sed "/MUT:noowner/s/^.*\$/: # mutated/" "$subject" >"$W/s.sh" ;;
+      nodigits) sed "/MUT:nodigits/s/^.*\$/num() { return 0; } # mutated/" "$subject" >"$W/s.sh" ;;
       noreclaim) sed "/MUT:noreclaim/s/^.*\$/  : # mutated/" "$subject" >"$W/s.sh" ;;
     esac
     cmp -s "$subject" "$W/s.sh" && { echo "UNAPPLIED $m"; green=$((green + 1)); continue; }
@@ -129,7 +131,8 @@ t_etag_304() {
   eq "a 304 spent no budget" "$(cat "$F/rate")" 3999
   echo "completed success v2 aaaaaaaa" >"$F/run"; echo 1200 >"$K"; o=$(S conclusion aaaaaaaa 2>/dev/null)
   eq "a changed ETag is a 200 with the new conclusion" "$o" success
-  if S conclusion aaaaaaaa 2>&1 >/dev/null | grep -q 'rate remaining 3998'; then ok "the remaining budget is printed"; else bad "the remaining budget is printed"; fi
+  local err; err=$(S conclusion aaaaaaaa 2>&1 >/dev/null)
+  if [[ $err == *'rate remaining 3998'* ]]; then ok "the remaining budget is printed"; else bad "the remaining budget is printed"; fi
 }
 
 # ---- 3. a finished run's failures: jobs and logs fetched ONCE, then served from the per-run cache
@@ -150,7 +153,7 @@ t_failures_cached() {
 # ---- 4. locks: a dead owner is reclaimed, a live owner is respected
 t_locks() {
   newworld
-  local dead; dead=$(bash -c 'echo $$'); mkdir -p "$C"; echo "$dead" >"$C/lock"
+  local dead; dead=$(bash -c 'echo $$'); mkdir -p "$C"; chmod 700 "$C"; echo "$dead" >"$C/lock"
   export CI_STATUS_LOCK_WAIT=2
   local o; o=$(S conclusion aaaaaaaa 2>/dev/null)
   eq "a lock owned by a dead pid is reclaimed and the fetch happens" "$o" pending
@@ -173,6 +176,46 @@ t_ancestor() {
   o=$(cd "$g" && S conclusion deadbeef 2>/dev/null); rc=$?; eq "an unrelated sha is 'unknown'" "$o" unknown
 }
 
-t_concurrent_waiters; t_etag_304; t_failures_cached; t_locks; t_ancestor
+# ---- 6. the cache dir is trusted only when it is yours, not a symlink, mode 700
+t_cache_dir() {
+  newworld
+  local o rc
+  mkdir -p "$T/w/real"; chmod 700 "$T/w/real"; ln -s "$T/w/real" "$T/w/link"
+  o=$(CI_STATUS_CACHE_DIR="$T/w/link" S conclusion aaaaaaaa 2>&1); rc=$?
+  eq "a symlinked cache dir is refused" "$rc" 64
+  mkdir -p "$T/w/open"; chmod 777 "$T/w/open"
+  o=$(CI_STATUS_CACHE_DIR="$T/w/open" S conclusion aaaaaaaa 2>&1); rc=$?
+  eq "a 0777 cache dir is refused" "$rc" 64
+  o=$(CI_STATUS_CACHE_DIR=/tmp S conclusion aaaaaaaa 2>&1); rc=$?
+  eq "a cache dir owned by someone else (/tmp) is refused" "$rc" 64
+  if [[ $o == *refusing* ]]; then ok "the refusal says why"; else bad "the refusal says why: $o"; fi
+  # a dir of mode 700, not a symlink, that stat reports as owned by someone else (a shim: a test cannot chown)
+  mkdir -p "$T/shim" "$T/w/foreign"; chmod 700 "$T/w/foreign"
+  printf '#!/bin/sh\ncase "$*" in *%%u*) echo 4242424 ;; *) exec /usr/bin/stat "$@" ;; esac\n' >"$T/shim/stat"; chmod +x "$T/shim/stat"
+  [ -x /usr/bin/stat ] || ln -sf "$(command -v stat)" "$T/shim/realstat"
+  o=$(PATH="$T/shim:$PATH" CI_STATUS_CACHE_DIR="$T/w/foreign" S conclusion aaaaaaaa 2>&1); rc=$?
+  eq "a mode-700 dir owned by another user is refused" "$rc" 64
+  if [[ $o == *"not owned"* ]]; then ok "the owner refusal says so"; else bad "the owner refusal says so: $o"; fi
+  o=$(CI_STATUS_CACHE_DIR="$T/w/fresh" S conclusion aaaaaaaa 2>/dev/null)
+  eq "a missing cache dir is created (mode 700) and used" "$o" pending
+}
+
+# ---- 7. a value in a cache file is data, never an arithmetic expression
+t_inject() {
+  newworld
+  local o; S conclusion aaaaaaaa >/dev/null 2>&1
+  printf 'a[$(touch %s/pwned)]\n' "$T/w" >"$C/stamp"
+  o=$(S conclusion aaaaaaaa 2>/dev/null)
+  [ ! -e "$T/w/pwned" ] && ok "a stamp holding a[\$(cmd)] runs nothing" || bad "a stamp holding a[\$(cmd)] ran a command"
+  eq "an invalid stamp is stale: the cache is refetched" "$(calls runs)" 2
+  eq "the answer is still right" "$o" pending
+  printf 'a[$(touch %s/pwned2)]\n' "$T/w" >"$C/rate"; printf 'a[$(touch %s/pwned3)]\n' "$T/w" >"$C/lock"
+  echo 1500 >"$K"; S conclusion aaaaaaaa >/dev/null 2>&1
+  [ ! -e "$T/w/pwned2" ] && [ ! -e "$T/w/pwned3" ] && ok "rate and lock files holding an expression run nothing" || bad "rate/lock file ran a command"
+  printf 'a[$(touch %s/pwned4)]\n' "$T/w" >"$K"; S conclusion aaaaaaaa >/dev/null 2>&1; eq "an invalid clock refuses" "$?" 64
+  [ ! -e "$T/w/pwned4" ] && ok "a clock holding an expression runs nothing" || bad "clock ran a command"
+}
+
+t_cache_dir; t_inject; t_concurrent_waiters; t_etag_304; t_failures_cached; t_locks; t_ancestor
 echo "$pass ok, $fail failed"; echo "gate-count: $pass"
 [ "$fail" -eq 0 ] && [ "$pass" -gt 0 ]
