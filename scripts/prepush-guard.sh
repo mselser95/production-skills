@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# prepush-guard.sh -- the cheap, CONTENT-SCOPED gate that runs on every `git push` (via .githooks/pre-push).
+#
+# WHY (2026-12-12): master went red four times in one day because agents pushed straight to master (commits made with
+# `--no-verify`) without any local check that takes seconds: a selftest mutant anchored on text another commit changed;
+# the assemble golden not regenerated after a template edit; a parser reading another script's text broke when that text
+# was ported; new shell code with unguarded empty arrays; a new selftest without its weights / suite-inputs rows (every
+# selftests shard died in evidence-record); a shellcheck warning. A commit hook is skipped by `commit --no-verify`; a
+# pre-push hook is skipped only by `push --no-verify`, which is a separate, deliberate act.
+#
+# WHAT IT RUNS, for the files changed between BASE and HEAD (what the push adds), in parallel, each with its own time:
+#   registry   a selftest added/renamed/changed or a benchmarks registry touched: every suite evidence-record resolves has a row in
+#              selftest-weights.tsv, suite-inputs.tsv and mutation-baseline.md, the baseline total equals its rows, counts.py --check
+#   portab     a *.sh under _shared/ or prod-*/ changed: _shared/probes/bash-portability-selftest.sh (EMPTYARR, BASH4, PARSE ...)
+#   lint       every changed *.sh / .githooks file, `-x -S warning`, the severity `make lint` uses
+#   template   prod-new/template/** changed: template-digest.sh; prod-new/** changed: the assemble golden
+#              (scripts/tests/assemble-multi-unit-selftest.sh)
+#   suites     every selftest that READS a changed file: the rows of benchmarks/suite-inputs.tsv (and, for suites whose row is the
+#              unmeasured `.`, benchmarks/prepush-extra-inputs.tsv), plus every changed selftest itself. Run in their default
+#              mode when their summed weight (selftest-weights.tsv) fits PREPUSH_SUITE_BUDGET (default 120 s of CPU, 4 in parallel);
+#              otherwise LISTED and the push is refused until PREPUSH_HEAVY=ok (then they are skipped, and CI is the net).
+# A failure prints the exact command to reproduce and exits 1, which blocks the push.
+#
+# Usage: prepush-guard.sh [--base REV] [--head REV]   (default: merge-base with origin/master .. HEAD)
+# Exit: 0 clean, 1 a check failed or heavy suites need PREPUSH_HEAVY=ok, 2 the guard itself could not run (never a pass).
+# bash 3.2 clean (macOS): no mapfile, no associative arrays, no bare empty-array expansion.
+set -uo pipefail
+
+self=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")
+base=""; head=""
+while (( $# )); do
+  case "$1" in
+    --base) base="${2:-}"; shift 2 ;;
+    --head) head="${2:-}"; shift 2 ;;
+    *) echo "prepush-guard: unknown argument '$1'" >&2; exit 2 ;;
+  esac
+done
+root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "prepush-guard: not in a git repository" >&2; exit 2; }
+cd "$root" || exit 2
+[[ -n "$head" ]] || head=HEAD
+head=$(git rev-parse --verify -q "$head^{commit}") || { echo "prepush-guard: cannot resolve head" >&2; exit 2; }
+if [[ -z "$base" ]]; then
+  base=$(git merge-base "$head" origin/master 2>/dev/null) || { echo "prepush-guard: no merge-base with origin/master; pass --base" >&2; exit 2; }
+fi
+if [[ "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+  # Unknown remote tip / new branch with no local base: judge against the EMPTY tree -- everything counts as changed (fail closed).
+  base=$(git hash-object -t tree /dev/null)
+fi
+
+TMPBASE="${TMPDIR:-/tmp}"
+T=$(mktemp -d "${TMPBASE%/}/prepush.XXXXXX") || { echo "prepush-guard: mktemp failed" >&2; exit 2; }
+WT=""
+cleanup() { [[ -n "$WT" ]] && git -C "$root" worktree remove --force "$WT" >/dev/null 2>&1; rm -rf "$T"; }
+trap cleanup EXIT
+
+# The checks read the WORKING TREE. They must read the pushed commit: when HEAD is not the pushed sha, or tracked files are dirty,
+# check out the pushed sha in a throwaway worktree and run this very script there.
+if [[ -z "${PREPUSH_IN_WT:-}" ]]; then
+  if [[ "$(git rev-parse HEAD)" != "$head" || -n "$(git status --porcelain --untracked-files=no)" ]]; then
+    WT="$T/wt"
+    git worktree add -q --detach "$WT" "$head" >/dev/null 2>&1 || { echo "prepush-guard: cannot check out $head to check it" >&2; exit 2; }
+    ( cd "$WT" && PREPUSH_IN_WT=1 bash "$self" --base "$base" --head "$head" )
+    exit $?
+  fi
+fi
+
+t0=$SECONDS
+git diff --name-only --no-renames "$base" "$head" > "$T/changed" || { echo "prepush-guard: git diff failed" >&2; exit 2; }
+nchanged=$(wc -l < "$T/changed" | tr -d ' ')
+if [[ "$nchanged" == 0 ]]; then echo "prepush-guard: no changed files, nothing to check"; exit 0; fi
+has() { grep -Eq "$1" "$T/changed"; }
+: > "$T/jobs"   # NAME<TAB>REPRODUCE
+
+# job NAME REPRODUCE-COMMAND: run it in the background, log + rc + seconds under $T.
+job() {
+  local name="$1" cmd="$2"
+  printf '%s\t%s\n' "$name" "$cmd" >> "$T/jobs"
+  ( s=$SECONDS; bash -c "$cmd" > "$T/$name.log" 2>&1; echo $? > "$T/$name.rc"; echo $((SECONDS - s)) > "$T/$name.sec" ) &
+}
+
+# ---- registry -----------------------------------------------------------------------------------------------------------------
+if has '(^|/)[^/]*-selftest\.sh$|^benchmarks/(selftest-weights\.tsv|suite-inputs\.tsv|mutation-baseline\.md|prepush-extra-inputs\.tsv)$|^scripts/(evidence-record|counts)\.'; then
+  git diff --name-only --no-renames --diff-filter=A "$base" "$head" | grep -E '(^|/)[^/]*-selftest\.sh$' > "$T/added" || true
+  job registry "bash scripts/prepush-registry.sh $(tr '\n' ' ' < "$T/added")" 
+fi
+# ---- bash portability -----------------------------------------------------------------------------------------------------------
+if grep -E '^(_shared|prod-[^/]+)/.*\.sh$' "$T/changed" | grep -q . && [[ -f _shared/probes/bash-portability-selftest.sh ]]; then
+  job portab 'bash _shared/probes/bash-portability-selftest.sh'
+fi
+# ---- shellcheck -----------------------------------------------------------------------------------------------------------------
+: > "$T/sc.files"
+while IFS= read -r f; do
+  case "$f" in *.sh|.githooks/*) [[ -f "$f" ]] && printf '%s\n' "$f" >> "$T/sc.files" ;; esac
+done < "$T/changed"
+if [[ -s "$T/sc.files" ]]; then
+  if command -v shellcheck >/dev/null 2>&1; then
+    # `-x` follows every sourced file, so a verdict does not depend on which files share the call; the severity is `make lint`'s.
+    # The reproduce line names the files, not a temp list.
+    scfiles=""; while IFS= read -r f; do scfiles="$scfiles $(printf '%q' "$f")"; done < "$T/sc.files"
+    job shellcheck "shellcheck -x -S \"\${LINT_SEVERITY:-warning}\" --$scfiles"
+  else
+    echo "prepush-guard: shellcheck is not installed -- cannot lint ${nchanged} changed file(s); brew install shellcheck" >&2; exit 2
+  fi
+fi
+# ---- template / assemble golden -------------------------------------------------------------------------------------------------
+if has '^prod-new/template/'; then job template-digest 'bash scripts/template-digest.sh'; fi
+if has '^prod-new/'; then job assemble-golden 'bash scripts/tests/assemble-multi-unit-selftest.sh'; fi
+
+# ---- suites that read a changed file ----------------------------------------------------------------------------------------------
+{
+  : > "$T/cand"
+  rows="$T/rows"; : > "$rows"
+  for tsv in benchmarks/suite-inputs.tsv benchmarks/prepush-extra-inputs.tsv; do
+    [[ -f "$tsv" ]] && grep -v '^#' "$tsv" | grep -v '^@' >> "$rows"
+  done
+  while IFS=$'\t' read -r suite specs_rest; do
+    [[ -n "$suite" ]] || continue
+    set --
+    IFS=$'\t' read -r -a cols <<< "$suite	$specs_rest"
+    for c in "${cols[@]:1}"; do
+      case "$c" in .|tool:*|@*|"") continue ;; esac
+      set -- "$@" "$c"
+    done
+    (( $# > 0 )) || continue
+    git diff --quiet "$base" "$head" -- "$@" 2>/dev/null || printf '%s\n' "${cols[0]}" >> "$T/cand"
+  done < "$rows"
+  # a changed selftest is always a candidate itself (covers the suites whose row is the unmeasured `.`)
+  grep -E '(^|/)[^/]*-selftest\.sh$' "$T/changed" | while IFS= read -r f; do [[ -f "$f" ]] && printf '%s\n' "$f"; done >> "$T/cand"
+  # already scheduled above, or deleted: not twice
+  sort -u "$T/cand" | grep -vxF -e _shared/probes/bash-portability-selftest.sh -e scripts/tests/assemble-multi-unit-selftest.sh > "$T/cand.u"
+  : > "$T/suites.run"; wsum=0
+  while IFS= read -r s; do
+    [[ -f "$s" ]] || continue
+    w=$(awk -F'\t' -v s="$s" '$1==s {print $2; exit}' benchmarks/selftest-weights.tsv 2>/dev/null)
+    w=${w:-60}   # a suite with no weight row counts as heavy-ish; the registry check names the missing row
+    printf '%s\t%s\n' "$s" "$w" >> "$T/suites.run"; wsum=$((wsum + w))
+  done < "$T/cand.u"
+  budget=${PREPUSH_SUITE_BUDGET:-120}
+  nsuites=$(wc -l < "$T/suites.run" | tr -d ' ')
+  if (( nsuites > 0 )); then
+    if (( wsum <= budget )); then
+      cut -f1 "$T/suites.run" > "$T/suites.list"
+      job suites "xargs -P 4 -I{} bash -c 'f=\$1; s=\$SECONDS; if o=\$(bash \"\$f\" 2>&1); then echo \"ok   \$f (\$((SECONDS-s))s)\"; else echo \"FAIL \$f -- reproduce: bash \$f\"; printf \"%s\\n\" \"\$o\" | tail -n 25; exit 1; fi' _ {} < '$T/suites.list'"
+    elif [[ "${PREPUSH_HEAVY:-}" == ok ]]; then
+      echo "prepush-guard: PREPUSH_HEAVY=ok -- SKIPPING $nsuites suite(s) of ~${wsum}s weight (budget ${budget}s):"; cut -f1 "$T/suites.run" | sed 's/^/  skipped: /'
+    else
+      echo "prepush-guard: $nsuites suite(s) read the changed files, ~${wsum}s of weight, over the ${budget}s budget:" >&2
+      awk -F'\t' '{printf "  %s (~%ss)  reproduce: bash %s\n", $1, $2, $1}' "$T/suites.run" >&2
+      echo "prepush-guard: run them, then push with PREPUSH_HEAVY=ok git push ..." >&2
+      echo "BLOCKED" > "$T/heavy"
+    fi
+  fi
+}
+wait
+
+# ---- verdict --------------------------------------------------------------------------------------------------------------------
+fail=0
+while IFS=$'\t' read -r name cmd; do
+  [[ -n "$name" ]] || continue
+  rc=$(cat "$T/$name.rc" 2>/dev/null || echo 2); sec=$(cat "$T/$name.sec" 2>/dev/null || echo ?)
+  if [[ "$rc" == 0 ]]; then
+    printf 'prepush-guard: ok    %-16s %ss\n' "$name" "$sec"
+    if [[ "$name" == suites ]]; then sed 's/^/                 /' "$T/$name.log"; fi
+  else
+    fail=1
+    printf 'prepush-guard: FAIL  %-16s %ss\n' "$name" "$sec" >&2
+    tail -n 30 "$T/$name.log" | sed 's/^/    | /' >&2
+    [[ "$name" == suites ]] || printf '    reproduce: %s\n' "$cmd" >&2
+  fi
+done < "$T/jobs"
+[[ -f "$T/heavy" ]] && fail=1
+printf 'prepush-guard: %s changed file(s), %ss total%s\n' "$nchanged" $((SECONDS - t0)) "$([[ $fail == 0 ]] && echo ', push allowed' || echo ', PUSH BLOCKED (git push --no-verify skips this guard; CI will not)')"
+exit "$fail"

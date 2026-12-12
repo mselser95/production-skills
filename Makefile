@@ -25,9 +25,11 @@
 
 SHELL := /usr/bin/env bash
 PROBES := _shared/probes
-.PHONY: help pin-drift check-fast verify selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke
+.PHONY: help pin-drift hooks prepush prepush-registry check-fast verify selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke
 
 help:
+	@echo "hooks       install the git hooks (core.hooksPath=.githooks): pre-commit + the pre-push guard; check-fast fails without them"
+	@echo "prepush     run the pre-push guard by hand over HEAD vs origin/master"
 	@echo "check-fast  the cheap local gate (lint + workflow validation + the repo's own probes)"
 	@echo "verify      check-fast + every probe selftest + TCB verification"
 	@echo "selftests   the probe selftests only"
@@ -48,8 +50,22 @@ help:
 # One line: the recorder (scripts/evidence-record.sh) owns the gate list and runs each gate
 # once, in a clean environment, actionlint and lint first, then `gates`. The Makefile is only
 # the caller; nothing reads it to decide what is attested.
+# The hooks check comes FIRST and is not a recorded gate: it is about THIS clone (core.hooksPath), not about the code, and is skipped under CI.
 check-fast:
+	@bash scripts/hooks-installed-check.sh
 	@bash scripts/evidence-record.sh --run check-fast
+
+# Install the git hooks in this clone: pre-commit (mirrors + check-fast) and pre-push (scripts/prepush-guard.sh). Worktrees share the setting.
+hooks:
+	@git config core.hooksPath .githooks && chmod +x .githooks/pre-commit .githooks/pre-push && echo "hooks: core.hooksPath=.githooks"
+
+# The pre-push guard by hand, over what HEAD adds to origin/master (the hook runs it with the pushed range).
+prepush:
+	@bash scripts/prepush-guard.sh
+
+# Registry completeness alone (weights, suite-inputs for added suites, baseline + total, counts): the guard's cheapest check.
+prepush-registry:
+	@bash scripts/prepush-registry.sh
 
 # actionlint FIRST and locally -- see the ordering rule above.
 actionlint:

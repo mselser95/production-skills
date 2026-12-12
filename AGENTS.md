@@ -117,6 +117,7 @@ mutation-proven:
 | `load-rows`, `sbom-ordering`, `check-registries`, `non-vacuity`, `agent-dispatch-guard`, `memory-index-check` selftests | each row's own verdicts, on fixtures where the property is FALSE |
 | `install.sh --verify` | an installed TCB that drifted from source, or is stale against it |
 | `.githooks/pre-commit` | a commit that skips the two above |
+| `.githooks/pre-push` (`scripts/prepush-guard.sh`) | a push of commits made with `--no-verify`: registry rows, portability, shellcheck, template digest + golden, the selftests that read a changed file (`make hooks` installs it; `make check-fast` fails without it) |
 
 Adding a Go-equivalent gate set for shell is a plan task, not a pretence. Until
 it exists, this table IS the gate — and the honest reading is that this repo is
