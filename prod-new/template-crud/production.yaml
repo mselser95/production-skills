@@ -121,14 +121,15 @@ out_of_scope:
       payload becomes an API owned by whoever consumes it, and its shape becomes
       something a test must pin.
   - write_surface_authn: >
-      This scaffold exposes NO surface that accepts work. internal/adapter/in
-      ships healthhttp (/healthz, /readyz, /metrics -- all read-only) and
-      pprofhttp (off unless PPROF_PORT is set). There is nothing to
-      authenticate, so this is a decline of fact rather than of judgement.
-      IT LAPSES THE MOMENT A WRITE ENDPOINT IS ADDED. A service that grows an
-      admin or submit surface owes either a credential on it or a replacement
-      decline naming who may reach it -- "it only binds to loopback" is not
-      that decline, because a published container port ends it.
+      The invoice API (POST /invoices, POST /invoices/{id}/status) accepts
+      writes. The template ships authentication, not a decline: it binds
+      127.0.0.1 by default (API_ADDR overrides), REFUSES TO START on a
+      non-loopback bind unless API_AUTH_TOKENS or API_AUTH_TOKENS_FILE names a
+      static bearer token (>= 16 chars; constant-time compare; 401 otherwise;
+      no token in logs or errors). Health stays unauthenticated on its own
+      listener. What remains OWED per service: token rotation/issuance, and
+      replacing static bearer tokens with the real identity scheme (mTLS or
+      JWT) behind the invoicehttp.Authenticator port.
   - deployment_resource_limits: >
       The scaffold ships docker/Dockerfile and no orchestration manifests or
       compose file, so there is nowhere here to set a memory or CPU limit.
@@ -245,8 +246,13 @@ out_of_scope:
       outside this repo, because that payload then becomes an API owned by
       whoever reads it.
   - authz_invariants: >
-      No tenants and no credentials exist in this scaffold's example flow;
-      the invoice service has no multi-tenant boundary to enforce.
+      The template authenticates callers (static bearer tokens) but does NOT
+      authorize: any holder of a valid token may create, read and move ANY
+      invoice. There are no tenants in the example flow, so there is no
+      per-invoice ownership rule to enforce here. A service with tenants or
+      owners owes an ownership check in the app layer (the Authenticator port
+      yields only a yes/no today and must be extended to carry an identity).
+      This decline lapses the moment invoices belong to someone.
 
 
 # Unmet REQUIRED obligations do NOT live here. They are waivers with owners

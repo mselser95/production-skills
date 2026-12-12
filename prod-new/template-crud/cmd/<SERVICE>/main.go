@@ -47,6 +47,20 @@ const databaseURLEnv = "DATABASE_URL"
 // databaseURLEnv.
 const apiPortEnv = "API_PORT"
 
+// API_ADDR is the invoice API's full listen address. Unset, the API binds
+// 127.0.0.1:API_PORT. A non-loopback address (":8080", "0.0.0.0:8080", a
+// pod IP) is a deliberate act AND requires authentication: the process refuses
+// to start on one unless API_AUTH_TOKENS (comma-separated) or
+// API_AUTH_TOKENS_FILE (one per line) names at least one bearer token.
+const (
+	apiAddrEnv       = "API_ADDR"
+	apiTokensEnv     = "API_AUTH_TOKENS"
+	apiTokensFileEnv = "API_AUTH_TOKENS_FILE"
+)
+
+// errAPIAuthRequired is a start-up fault: a non-loopback API without a credential.
+var errAPIAuthRequired = errors.New(apiAddrEnv + " is not loopback: refusing to serve the invoice API without " + apiTokensEnv + " or " + apiTokensFileEnv)
+
 // errNoDatabaseURL is a start-up fault: the process cannot serve without it.
 var errNoDatabaseURL = errors.New(databaseURLEnv + " is not set")
 
@@ -124,6 +138,17 @@ func run(ctx context.Context) error {
 		}
 	}()
 
+	apiPort := 8080
+	if v := os.Getenv(apiPortEnv); v != "" {
+		if apiPort, err = strconv.Atoi(v); err != nil {
+			return fmt.Errorf("%s: %w", apiPortEnv, err)
+		}
+	}
+	apiAddr, apiAuth, err := resolveAPI(apiPort, os.Getenv(apiAddrEnv), os.Getenv(apiTokensEnv), os.Getenv(apiTokensFileEnv))
+	if err != nil {
+		return err
+	}
+
 	dsn := os.Getenv(databaseURLEnv)
 	if dsn == "" {
 		return errNoDatabaseURL
@@ -151,13 +176,6 @@ func run(ctx context.Context) error {
 	}
 	svc.SetTracer(adaptTracer(tracer))
 
-	apiPort := 8080
-	if v := os.Getenv(apiPortEnv); v != "" {
-		if apiPort, err = strconv.Atoi(v); err != nil {
-			return fmt.Errorf("%s: %w", apiPortEnv, err)
-		}
-	}
-
 	healthSrv := healthhttp.New(nil, healthhttp.Options{
 		Log:                dbHealth{db: db},
 		Recovered:          recovered.Load,
@@ -182,14 +200,18 @@ func run(ctx context.Context) error {
 	}()
 	logger.InfoContext(ctx, "svc: serving health", "addr", healthLis.Addr().String())
 
-	apiLis, err := net.Listen("tcp", portAddr(apiPort))
+	var apiOpts []invoicehttp.Option
+	if apiAuth != nil {
+		apiOpts = append(apiOpts, invoicehttp.WithAuthenticator(apiAuth))
+	}
+	apiLis, err := net.Listen("tcp", apiAddr)
 	if err != nil {
 		return err
 	}
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		if err := serveAPI(ctx, apiLis, withTraceContext(invoicehttp.New(svc))); err != nil {
+		if err := serveAPI(ctx, apiLis, withTraceContext(invoicehttp.New(svc, apiOpts...))); err != nil {
 			logger.ErrorContext(ctx, "svc: invoice api", "error", err)
 		}
 	}()
@@ -264,4 +286,52 @@ func portAddr(port int) string {
 		return "127.0.0.1:0"
 	}
 	return ":" + strconv.Itoa(port)
+}
+
+// isLoopbackAddr reports whether a listen address binds loopback only. An empty
+// host (":8080"), an unspecified IP and any non-IP name other than "localhost"
+// are NOT loopback.
+func isLoopbackAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// resolveAPI decides the API's listen address and authenticator. The default
+// is loopback; a non-loopback address needs a token source, else it is refused.
+// A token source is honoured on loopback too (the API then requires it).
+// Errors never carry token values.
+func resolveAPI(port int, addrOverride, tokens, tokensFile string) (string, invoicehttp.Authenticator, error) {
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	if addrOverride != "" {
+		addr = addrOverride
+	}
+	var list []string
+	if tokens != "" {
+		list = append(list, invoicehttp.ParseTokens(tokens)...)
+	}
+	if tokensFile != "" {
+		fromFile, err := invoicehttp.TokensFromFile(tokensFile)
+		if err != nil {
+			return "", nil, fmt.Errorf("%s: %w", apiTokensFileEnv, err)
+		}
+		list = append(list, fromFile...)
+	}
+	if len(list) == 0 {
+		if !isLoopbackAddr(addr) {
+			return "", nil, errAPIAuthRequired
+		}
+		return addr, nil, nil
+	}
+	auth, err := invoicehttp.NewBearerTokens(list)
+	if err != nil {
+		return "", nil, fmt.Errorf("api auth tokens: %w", err)
+	}
+	return addr, auth, nil
 }
