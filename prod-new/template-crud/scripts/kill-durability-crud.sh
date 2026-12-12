@@ -26,7 +26,8 @@ step() { echo "kill-durability: $*"; }
 command -v docker >/dev/null 2>&1 || { bad "docker is not installed; this check cannot run"; exit 2; }
 docker info >/dev/null 2>&1 || { bad "the docker daemon is not reachable; this check cannot run"; exit 2; }
 command -v curl >/dev/null 2>&1 || { bad "curl is not installed"; exit 2; }
-image="${E2E_PG_IMAGE:-postgres:17-alpine}"
+# postgres:17-alpine, pinned by digest (the tag is inside the ref)
+image="${E2E_PG_IMAGE:-postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67}"
 docker image inspect "$image" >/dev/null 2>&1 || { bad "local image $image missing (this script never pulls)"; exit 2; }
 cmds=(cmd/*/); [ "${#cmds[@]}" -eq 1 ] || { bad "expected exactly one cmd/<service> directory"; exit 2; }
 
