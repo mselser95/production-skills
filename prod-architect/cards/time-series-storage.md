@@ -9,7 +9,7 @@ related: observability-from-day-one, partitioning-and-rebalancing, oltp-vs-analy
 ---
 ## When
 Preconditions: Data arrives mostly in time order and is rarely updated, queries ask for recent windows and for rollups, and you can state the retention per resolution (raw, hourly, daily) and the number of distinct series. [own: retention and series count drive every choice below]
-Scale: A partitioned relational table is enough while the active series count and the ingest rate leave the primary's write path under its capacity, which you check by write latency; beyond that, add compression or move to a dedicated store. [own: planning condition, measure on your hardware]
+Scale: A partitioned relational table is enough while the active series count and the ingest rate leave the primary's write path under its capacity, which you check by write latency; beyond that, add compression or move to a dedicated store. [own: planning condition, measure on your hardware] Numeric bar: 50000 points per second or 1 million active series. [own: fifty thousand points a second is one primary's write comfort]
 ## Choose
 - Keep distinct-count metrics as mergeable cardinality sketches per bucket rather than raw id sets, so any range is answered by merging its buckets. [cite: paper:hyperloglog]
 - Keep the recent window in memory or on fast storage and push older data to a cheaper long-term tier; most reads ask for the newest data. [cite: paper:gorilla]
@@ -39,6 +39,9 @@ DROP TABLE metric_point_2026_12;
 - Keeping raw resolution forever by default; decide retention per tier up front. [own: unbounded data always outgrows the budget]
 ## Trade-offs
 A partitioned table in the primary is easy to query with the rest of your data and needs no new system, but compression is weak and heavy ingest competes with transactions. An extension adds compression and rollups inside the database at the cost of a pinned, different image. A dedicated store scales ingest and compresses far better but loses joins with relational data and becomes a system to run. Reverse when ingest or retention cost pushes the primary beyond its write or storage budget: move the raw tier out and keep rollups in the database. [own: the budget is the trigger]
+
+Reversal trigger: Move from a partitioned table to a time-series store when ingest exceeds 50000 points per second or active series pass 1 million. [own: 50000 points per second is a single primary's write comfort]
+
 ## Failure modes
 - Series explosion from a new label. Detect with active series count per metric and an alert on growth rate.
 - Missing future partition. Detect with a check that the next partition exists and an alert on insert errors.

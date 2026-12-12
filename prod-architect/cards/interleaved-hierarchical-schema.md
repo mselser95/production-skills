@@ -32,6 +32,9 @@ CREATE TABLE invoice (
 ```
 ## Trade-offs
 Clustering by root makes the common path one shard and keeps cross-shard commits rare, but it hard-codes one access pattern into the keys and makes cross-root queries scatter. Reverse when the dominant access stops being per root: add a derived store for the new pattern first, and change keys only if it becomes the main path.
+
+Reversal trigger: Drop interleaving when over 30% of queries cross root rows or a single root's subtree exceeds 4 GB. [own: a 4 GB subtree outgrows one shard's split unit]
+
 ## Failure modes
 - Cross-root transactions creep up as features land. Detect with the share of transactions touching more than one root key.
 - One root becomes huge and hot. Detect with rows and requests per root key, top 10.

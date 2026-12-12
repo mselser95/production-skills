@@ -23,6 +23,9 @@ Scale: With 2 or more concurrent inserters into the same range per second the ra
 
 ## Trade-offs
 Constraints are cheap and exact but only cover rules the engine can express. Parent-row locks are simple and cap throughput per parent. Serializable is general and costs aborts plus predicate-tracking memory. Reverse toward serializable when the number of hand-built workarounds exceeds what a reviewer can keep in mind.
+
+Reversal trigger: Move from a lock on the range to a database exclusion constraint when over 1 writer per second targets the same range; use serializable when no constraint type fits. [own: one write per second on a range makes lock contention visible]
+
 ## Failure modes
 - Duplicate or overlapping rows appear. Detect with a scheduled query that searches for overlaps or counts above the limit.
 - Abort rate climbs after enabling serializable. Detect with serialization-failure count per endpoint.

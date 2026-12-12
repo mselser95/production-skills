@@ -9,7 +9,7 @@ related: online-schema-change, partitioning-and-rebalancing, authorization-model
 ---
 ## When
 Preconditions: One product serves many customers, each customer's rows must never be visible to another, and you can state per-tenant needs (restore a single tenant, contractual data location, size of the largest tenant versus the median). [own: those three facts decide the layout]
-Scale: Shared tables suit thousands of small tenants; a schema or database per tenant suits at most a few hundred, because per-tenant catalog objects and migrations multiply by the tenant count. [own: planning heuristic, the limit depends on migration tooling]
+Scale: Shared tables suit thousands of small tenants; a schema or database per tenant suits at most a few hundred, because per-tenant catalog objects and migrations multiply by the tenant count. [own: planning heuristic, the limit depends on migration tooling] Numeric bar: 1000 or more small tenants for shared tables, under 500 for schema per tenant. [own: catalog objects per tenant grow until a few hundred tenants]
 ## Choose
 - Enforce a tenant's throughput limit on its total through shared token buckets rather than an even split per partition, which throttles skewed tenants who are under their limit. [cite: paper:dynamodb-predictable-performance]
 - Start with shared tables and a non-null tenant id column on every tenant-owned table when tenants are many and similar in size; this gives the lowest cost per tenant and one migration for all. [cite: paper:multi-tenant-databases-saas] [tools: db-postgres]
@@ -39,6 +39,9 @@ SELECT set_config('app.tenant_id', '0b6c0d0e-0000-4000-8000-000000000001', true)
 - Unique ids that are global when tenants can import their own ids; scope uniqueness to the tenant. [own: collisions between tenants should not be an error]
 ## Trade-offs
 Shared tables are cheapest and simplest to migrate, but one tenant's heavy query is a noisy neighbour for all, and restoring one tenant means extracting rows, not restoring a file. Per-tenant databases isolate load and restore cleanly, but cost more per tenant and turn every migration into a fleet rollout that can end half-applied. Reverse when one tenant's load or contract needs break the shared layout: move that tenant to its own schema or database and keep the rest shared. [own: hybrid placement follows the largest or strictest tenants]
+
+Reversal trigger: Move a tenant to its own database when it exceeds 10% of shared data or contract terms require it; stop schema-per-tenant at about 500 tenants. [own: a tenth of shared data makes one tenant a noisy neighbour]
+
 ## Failure modes
 - A query or job runs without tenant scope and reads or writes across tenants. Detect with a test that runs every query as tenant A and asserts zero rows of tenant B, and with a count of statements executed with the tenant setting unset.
 - A role owns tables and silently bypasses the policy. Detect with a check on role attributes and on the forced flag in the catalog, run in CI.

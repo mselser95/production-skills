@@ -22,6 +22,9 @@ Scale: Write these checks once the system has more than 3 deployable components 
 - Accepting accidental complexity because the feature is urgent, without a ticket and an owner to remove it. [cite: ddia2:ch02]
 ## Trade-offs
 Explicit checks cost review time and slow early delivery, and they reduce incident time and onboarding time later.
+
+Reversal trigger: Retire a check that has never failed in 4 quarters or add one after any incident class repeating twice. [own: four quarters of silence means the check guards nothing]
+
 ## Failure modes
 - Runbooks that no longer work. Detect it with the date of the last successful drill per runbook.
 - Component count creep. Detect it with deployable units per team trended each quarter.

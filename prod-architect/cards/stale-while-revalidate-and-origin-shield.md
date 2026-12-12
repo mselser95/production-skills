@@ -24,6 +24,9 @@ Scale: A popular object expiring with more than 100 concurrent requests per seco
 - A shield tier with no failure path; when it is down, edges must fall back to the origin with a rate limit. [own: otherwise the shield is a single point of failure]
 ## Trade-offs
 Users get fast, steady responses and the origin sees smooth load, at the cost of a known maximum age on what they read and an extra tier to run. Reverse to strict expiry when data correctness outweighs latency.
+
+Reversal trigger: Add a shield tier when over 10 edge locations fetch the same object or origin hits stay above 5%; shorten the stale window to 60 s for data that must be fresh. [own: ten edges fetching the same object multiply origin load tenfold]
+
 ## Failure modes
 - Background refresh keeps failing while stale content is served past its useful life. Detect with stale-served ratio and age of oldest served object.
 - Origin load spikes at expiry boundaries. Detect with origin request rate against edge hit ratio.

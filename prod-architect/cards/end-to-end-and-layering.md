@@ -36,6 +36,9 @@ RETURNING idempotency_key;
 ## Trade-offs
 Endpoint checks cost duplicated logic in every client and a stored dedup record per operation. Lower-layer help can still be worth it when it cuts retries sharply, for example a lossy link, but it never replaces the endpoint rule. Cheap hints trade occasional wasted work for speed; this only works when a wrong hint is detected and harmless.
 Reverse when the path is one process and one store, where a local transaction already is the endpoint.
+
+Reversal trigger: Keep a lower-layer guarantee as an optimization only when it cuts retries by more than 10 times at the endpoint; otherwise remove it and rely on the end check. [own: a tenfold retry reduction justifies a lower-layer feature's complexity]
+
 ## Failure modes
 - Duplicate side effects after a retry, such as a double charge. Detect them with a count of operations sharing one idempotency key whose effects exceed one.
 - A hint goes stale and is trusted. Detect it with the rate of hint verification failures; a rising rate means the cache or route table lags.

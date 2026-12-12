@@ -24,6 +24,9 @@ Scale: In-flight work equals arrival rate times time in system: 500 requests per
 - Reading a mean latency as the planning figure when the tail drives the target; size limits from the percentile you promise. [own: a pool sized for the mean queues exactly when the tail arrives]
 ## Trade-offs
 A low ceiling buys short and stable waits and costs idle capacity: at 0.67 a third of the fleet is unused on purpose. A high ceiling is cheap until a burst, and then the wait grows without bound until load is shed. Lower the ceiling the first time the measured p99 at your current utilisation exceeds the target by more than the margin you set.
+
+Reversal trigger: Cap utilisation at 70% for latency-sensitive pools, and add capacity when p99 queue wait exceeds the service time at 60% utilisation. [own: at 70 percent utilisation mean wait is about 2.3 service times]
+
 ## Failure modes
 - The pool is smaller than rate x time and requests queue invisibly: detect with queue wait time per hop reported apart from service time, and alert when it exceeds a few service times.
 - Capacity looks fine in a closed-loop test and fails in production: detect by comparing the load test's saturation rate with the rate at which production p99 first leaves its target.

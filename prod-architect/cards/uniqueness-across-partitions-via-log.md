@@ -24,6 +24,9 @@ Scale: Needed when the data no longer fits one database node, or when claims arr
 - Reservations with no expiry; a crashed claimant holds the value forever. [own: nobody is left to release it]
 ## Trade-offs
 Routing by the unique value couples the partitioning to that rule; a second unique attribute needs its own reservation step. The log path is simple and scales but turns a yes or no into an eventual answer.
+
+Reversal trigger: Use a single-partition lookup when the uniqueness rule's keys fit under 10 GB; use the log when claims arrive over 1000 per second across partitions. [own: 1000 claims per second exceeds one partition's lookup]
+
 ## Failure modes
 - Duplicate values found later. Detect with a periodic group-by on the unique value, count above 0.
 - Reservations stuck. Detect with the age of the oldest reservation without a record.

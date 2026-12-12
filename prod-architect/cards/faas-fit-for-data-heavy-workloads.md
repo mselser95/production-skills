@@ -23,6 +23,9 @@ Scale: A function billed at 3 times a server's price per busy second breaks even
 - Functions holding open connections to a database at peak scale: concurrency of functions becomes connection count on the database. [own: each concurrent instance opens its own connection]
 ## Trade-offs
 Functions give elasticity and no capacity planning; they cost per-call overhead, cold starts, no local state and slow data exchange. Reverse to services when utilisation of the function's equivalent server exceeds the break-even share or when more than half the time per call is fetching data.
+
+Reversal trigger: Move off functions when data shipped per invocation exceeds 100 MB or a run exceeds 5 minutes or the platform's time limit. [own: 100 MB per invocation exceeds common function payload and memory limits]
+
 ## Failure modes
 - Bill grows faster than traffic. Detect with cost per thousand requests against load and the share of billed time spent waiting on I/O.
 - Cold starts break latency targets. Detect with p99 latency split by cold and warm invocations.

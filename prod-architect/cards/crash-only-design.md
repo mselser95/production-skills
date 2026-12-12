@@ -9,7 +9,7 @@ related: durability-and-recovery, failfast-and-restart-masking, idempotency-and-
 ---
 ## When
 Preconditions: The component's durable state can live outside its process (a database, a log, a queue), and its callers can retry requests with a timeout. [own: both are needed to restart without loss]
-Scale: Worth enforcing for any service restarted more than once a week by deploys, autoscaling or node rotation, which is most services on an orchestrator. [own: frequent restarts make shutdown code a hot path]
+Scale: Worth enforcing for any service restarted more than once a week by deploys, autoscaling or node rotation, which is most services on an orchestrator. [own: frequent restarts make shutdown code a hot path] Numeric bar: more than 1 restart per week. [own: weekly restarts exercise recovery often enough to keep it correct]
 ## Choose
 - Give the component one way to stop, killing it, and one way to start, recovering; drop the separate clean-shutdown path so recovery is exercised on every restart. [cite: paper:crash-only-software]
 - Keep all state that must survive in dedicated stores built to survive crashes, and keep only soft state in the process. [cite: paper:crash-only-software] [tools: db-postgres]
@@ -23,6 +23,9 @@ Scale: Worth enforcing for any service restarted more than once a week by deploy
 - In-process caches that the service needs to be correct, rather than only fast. [own: a crash empties them and correctness goes too]
 ## Trade-offs
 Crash-only design makes restarts cheap and recovery well exercised, at the cost of moving all durable state out of the process and making every request retryable. A graceful-shutdown path can save a little work in flight but splits behaviour into a path tested often and one tested rarely. Reverse only for a component with expensive in-memory state that cannot be externalised, and then measure its recovery time as an SLO.
+
+Reversal trigger: Keep a clean-shutdown path only when startup recovery exceeds 30 s and the restart rate is under 1 per week; otherwise keep every stop a crash. [own: 30 s of recovery is long enough that users notice every restart]
+
 ## Failure modes
 - Lost writes buffered in memory at kill. Detect with a kill test that compares acknowledged writes to stored writes.
 - Recovery time grows with data size until restarts breach the SLO. Detect with startup-to-ready duration per release.

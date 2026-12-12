@@ -9,7 +9,7 @@ related: isolation-level-choice, serializable-implementation-choice, application
 ---
 ## When
 Preconditions: You can enumerate the application's transaction programs, which rows each reads and writes, and whether any invariant spans two rows written by different programs. [own: the check is a graph over programs]
-Scale: Worth the analysis when more than a handful of transaction types touch shared invariants. [own: with a few types the pairwise check is small enough to do by hand]
+Scale: Worth the analysis when more than a handful of transaction types touch shared invariants. [own: with a few types the pairwise check is small enough to do by hand] Numeric bar: 3 or more transaction types sharing an invariant. [own: three transaction types sharing a rule is more than a handful]
 ## Choose
 - Declare uniqueness and references as database constraints; framework validations that read and then write let two concurrent requests both pass. [cite: paper:feral-concurrency-control]
 - Analyse the programs statically: build the graph of read-write conflicts between them and look for a cycle with two consecutive read-write edges, the shape the analysis shows is needed for a snapshot-isolation anomaly. [cite: paper:making-snapshot-isolation-serializable]
@@ -23,6 +23,9 @@ Scale: Worth the analysis when more than a handful of transaction types touch sh
 - Expecting a highly available multi-region store to prevent lost updates without coordination. [cite: paper:highly-available-transactions]
 ## Trade-offs
 Promotion adds lock waits and false conflicts. Serializable mode adds aborts and tracking memory in exchange for no analysis.
+
+Reversal trigger: Move a transaction to serializable when write skew is demonstrated on at least 1 invariant; otherwise keep snapshot isolation. [own: one reproduced anomaly is proof enough for action]
+
 ## Failure modes
 - New transaction type reintroduces skew. Detect with an invariant checker query run on a schedule.
 - Retry storms under serializable mode. Detect with serialization-failure rate per endpoint.

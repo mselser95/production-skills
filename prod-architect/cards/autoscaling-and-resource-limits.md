@@ -40,6 +40,9 @@ spec:
 ```
 ## Trade-offs
 Recommenders cut reserved-but-unused capacity and out-of-memory kills, at the cost of restarts when limits change and trust in an automated system. Hand-set limits are predictable but drift from reality as code and traffic change. Reverse toward fixed sizing for latency-critical services where a restart is costly; reverse toward automation when slack or memory kills grow quarter over quarter.
+
+Reversal trigger: Return to hand-set limits when automatic limit changes cause more than 1 unplanned restart per service per week, or when recommendations stay within 10% of the hand-set value for a quarter. [own: a restart a week per service is the point where owners disable the recommender]
+
 ## Failure modes
 - Out-of-memory kills after a recommender lowered a limit. Detect with OOM kills per service after each recommendation change.
 - Horizontal and vertical loops fight. Detect with replica count and request changes per hour per service.

@@ -10,7 +10,7 @@ related: btree-vs-lsm, hot-key-and-skew-mitigation, lsm-compaction-and-cleaning-
 ---
 ## When
 Preconditions: You run (or are choosing) a store that writes a log, buffers in memory and flushes sorted immutable files, and you can read its pending compaction bytes and files per read. [own: both gauges are needed to judge any strategy]
-Scale: Strategy matters once sustained writes keep the store merging more than half of the time; below that, defaults are enough. [own: below it the merge backlog never builds up]
+Scale: Strategy matters once sustained writes keep the store merging more than half of the time; below that, defaults are enough. [own: below it the merge backlog never builds up] Numeric bar: merging over 50% of the time. [own: merging half the time leaves little spare I/O for reads]
 ## Choose
 - Use size-tiered merging when writes dominate and reads are point lookups served by per-file filters; it rewrites each byte fewer times. [cite: ddia2:ch04]
 - Use leveled merging when reads or space matter more, accepting a higher rewrite cost per byte written. [cite: ddia2:ch04]
@@ -23,6 +23,9 @@ Scale: Strategy matters once sustained writes keep the store merging more than h
 - Reading merge speed off the write rate alone, without the read file count. [own: a fast flush rate with slow merges raises files per read]
 ## Trade-offs
 Fewer rewrites mean more files per read and more space; more rewrites mean steady reads and less space but write-heavy disks.
+
+Reversal trigger: Move from size-tiered to leveled compaction when read amplification passes 10 runs per read; move back when write amplification exceeds 20. [own: ten runs per read is the limit before read latency suffers]
+
 ## Failure modes
 - Compaction debt. Detect it with pending compaction bytes rising over a day and files per read climbing.
 - Disk filling during a merge. Detect it with free disk space falling under the largest tier size during a merge.

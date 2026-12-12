@@ -22,6 +22,9 @@ Scale: With round trips of 40 ms to the nearest replica and 120 ms to the second
 - Shrinking the replication quorum without growing the election quorum to match: the two phases would no longer intersect and two leaders could each commit different values. [cite: paper:flexible-paxos]
 ## Trade-offs
 A leader gives a total order, simple recovery and one place to rate-limit; leaderless removes the far-leader penalty and the leader bottleneck at the price of dependency tracking and harder recovery. Asymmetric quorums buy faster commits and make failover and leader election slower. Reverse to a leader when the slow-path share exceeds your latency budget or when recovery logic cannot be verified in your test harness.
+
+Reversal trigger: Stay with one stable leader when over 50% of commands conflict or the leader region sits within 50 ms of most writers. [own: half of commands conflicting removes the leaderless fast path]
+
 ## Failure modes
 - Slow-path share climbs. Detect with the ratio of slow-path to total commits per region pair.
 - Dependency graph grows and execution lags. Detect with commit-to-execute delay and the longest dependency chain.

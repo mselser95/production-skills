@@ -24,6 +24,9 @@ Scale: Restore time is size over restore bandwidth plus log replay: 2 TB at 250 
 - A disaster plan that names a second region without a tested failover and a stated recovery point for asynchronous copies. [cite: paper:designing-deploying-internet-scale-services]
 ## Trade-offs
 Tighter objectives cost standing infrastructure (log shipping, a warm second site) and operations; looser ones cost data and hours. Move from daily dumps to continuous log archiving the first time the business states a recovery point under the dump interval.
+
+Reversal trigger: Tighten the recovery point when restore drills show real loss above the stated objective, for example 5 minutes; change policy when a drill restore takes more than 50% over the stated recovery time. [own: a restore beating its objective by half proves the plan realistic]
+
 ## Failure modes
 - Backups running and unusable: detect with the drill's checksum comparison failing, run on a schedule and alarmed.
 - The backup job silently stopped: detect with the last-success age against the interval plus one hour, and with the metric going absent.

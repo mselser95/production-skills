@@ -26,6 +26,9 @@ Scale: State = keys x bytes per key x retention window; restore time after a fai
 - Joining on processing time when producers have different delays. [own: matches depend on arrival jitter, not on when events happened]
 ## Trade-offs
 A versioned local copy costs state and retention but gives reproducible replays; a latest-value copy is smaller and silently changes history on replay. Remote lookups are simplest and cost latency and load; use them only for small reference data with a time to live equal to the staleness you accept.
+
+Reversal trigger: Move the other join side to a table lookup when its state exceeds 50% of task memory or changes over 1000 times per second. [own: half of task memory leaves room for window state]
+
 ## Failure modes
 - State grows without limit. Detect with state size per task trending up over days.
 - Replay yields different join results than the first run. Detect by replaying a fixed day in CI and comparing outputs.

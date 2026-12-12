@@ -23,6 +23,9 @@ Scale: A full rebuild costs source size per run; incremental costs about the cha
 - A view whose refresh time exceeds its refresh interval. [own: runs overlap and pile up]
 ## Trade-offs
 Full rebuild is simple and correct and costs compute; incremental is cheap and fresh and costs correctness work; skipping the view costs query time on every read.
+
+Reversal trigger: Move from full to incremental refresh when a full rebuild exceeds 25% of its interval; do not precompute when a view serves fewer than 10 reads per refresh. [own: a quarter of the interval makes full rebuilds fragile]
+
 ## Failure modes
 - View drifts from source. Detect with the periodic diff, mismatched keys above 0.
 - Refresh duration approaching its interval. Detect with duration over interval ratio above 0.5.

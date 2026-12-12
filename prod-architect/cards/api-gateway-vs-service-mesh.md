@@ -24,6 +24,9 @@ Scale: Each proxy hop adds its own tail: a chain of 5 services with a sidecar on
 - A single gateway instance or config as the only path, with no rollout control. [cite: paper:overload-control-wechat-microservices]
 ## Trade-offs
 A gateway centralises the edge and becomes a shared dependency and a hot path. A mesh centralises service-to-service behaviour in every pod and costs a hop, memory and a control plane to run. A library costs nothing at runtime and drifts across languages. Reverse from library to mesh when a third language needs the same behaviour and the libraries have already diverged once.
+
+Reversal trigger: Add a mesh when more than 10 services need uniform mutual TLS and retry policy and a shared library per language costs more than the roughly 5 ms per hop a sidecar adds; drop it if the proxy tier uses over 15% of pod memory. [own: ten services is where per-language libraries outnumber one proxy config]
+
 ## Failure modes
 - Gateway saturation takes every service down: detect with gateway queue wait and saturation per instance, with its own capacity above the sum of the services.
 - Proxy retries stacked on library retries: detect with attempts per request at the dependency against the requests it received.

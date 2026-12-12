@@ -21,6 +21,9 @@ Scale: More than 100000 concurrent entities per node, each mostly idle, where a 
 - Treating actor isolation as a transaction boundary; an operation over two actors is a distributed operation, see cross-service-transactions. [own: state changes in two mailboxes commit separately]
 ## Trade-offs
 Isolation, simple per-entity reasoning and restart recovery cost message passing overhead, harder tracing of request paths, and hidden queues that mask overload until memory or latency fails. Reverse to shared memory with locks when most work is one short computation over a shared in-memory structure.
+
+Reversal trigger: Go back to shared memory with locks when mailbox depth stays above 1000 messages per actor for 5 minutes, or a request path crosses more than 4 actor hops at p99 over its latency budget. [own: a mailbox of 1000 messages is about a second of backlog at 1 kHz]
+
 ## Failure modes
 - Mailbox depth climbs and latency follows. Detect with mailbox length percentile and message age at dequeue.
 - Restart storm. Detect with restart count per supervisor per minute.

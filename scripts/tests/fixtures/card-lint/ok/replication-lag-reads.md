@@ -26,6 +26,7 @@ read_routing:
 - Sizing the own-writes window below the observed tail replica lag. [cite: ddia2:ch05.2]
 ## Trade-offs
 Each second of window sends more reads to the leader, so leader CPU rises with the write rate times the window.
+Reversal trigger: Send every read to the leader when replica lag stays above 10 seconds for 5 minutes; return reads to replicas once lag holds under 2 seconds. [cite: ddia2:ch05.2]
 ## Failure modes
 - A user reads data older than their last write. Detect it with the replica lag gauge held above 2 seconds for 1 minute, plus a read-your-writes canary that fails.
 - Every follower is ejected at once and the leader takes all reads. Detect it with leader read QPS above 3 times its baseline.

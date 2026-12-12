@@ -28,6 +28,9 @@ mg app:v3:price:42 N30 v c t
 - Single-flight on a key whose load can hang with no deadline, because every waiter then hangs behind it. [own: waiters inherit the slowest member of the group]
 ## Trade-offs
 In-process single-flight costs nothing but a map and still leaves I loads; a lease adds a round trip on the miss path and a wait state to every client. Early refresh needs the recompute time stored beside the value and wastes a few extra loads. Reverse toward the simpler option when the miss storm never exceeds the origin's measured headroom: [own: below the headroom the extra mechanism is cost with no benefit].
+
+Reversal trigger: Use a cross-instance lease when over 5 instances miss the same key within 1 s, and single-flight alone below that. [own: five simultaneous misses show real stampede risk]
+
 ## Failure modes
 - The winner crashes and waiters pile up until the term ends: detect with p99 read latency spiking by about one lease term after deploys, and a count of waiters per key.
 - Waiters give up and all fall through to the origin together: detect with origin concurrent queries per key above 1 in the query log.

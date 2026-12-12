@@ -23,6 +23,9 @@ Scale: Pools of more than about 10 servers; below that, scanning all servers cos
 - Sampling two with replacement from a very small pool, where the pair is often the same server. [own: with n servers the same-server chance is 1/n per request]
 ## Trade-offs
 Two samples give near-ideal spread with no shared state and no coordination; strict round robin is cheaper and breaks when request cost varies; a global least-loaded view is exact only when it is single and current. Reverse to least-loaded when one dispatcher sees all traffic and the pool is small.
+
+Reversal trigger: Sample 2 backends rather than more unless load signal age exceeds 1 s; use fresh central load when the cluster is under 10 backends. [own: two choices capture most of the balance gain by the known result]
+
 ## Failure modes
 - Persistent imbalance between servers despite sampling. Detect with the max over median of per-server in-flight count.
 - Herd on a recovering server. Detect with a spike of in-flight on the server right after it turns ready.

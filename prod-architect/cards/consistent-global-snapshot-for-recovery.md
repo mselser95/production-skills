@@ -23,6 +23,9 @@ Scale: Checkpoint interval times source rate bounds the replay after a failure: 
 - Non-FIFO channels without sequence numbers when using markers. [cite: paper:distributed-snapshots]
 ## Trade-offs
 Shorter intervals shorten replay and add steady overhead; barrier alignment adds latency on skewed inputs.
+
+Reversal trigger: Snapshot more often when the work lost on restore exceeds the recovery objective, for example a snapshot interval over 5 minutes against a 1 minute objective; slow it when snapshots take over 5% of runtime. [own: a 5 minute interval against a 1 minute objective loses 5 times the allowance]
+
 ## Failure modes
 - Checkpoint duration grows past the interval. Detect with checkpoint duration over interval.
 - Barrier stuck behind a slow partition. Detect with alignment time per operator.

@@ -21,6 +21,9 @@ Scale: More than 1000 requests per second per service, where tracing every reque
 - Putting personal data or full payloads into span attributes. [own: trace stores usually have longer retention and wider access than the source]
 ## Trade-offs
 A low rate keeps overhead and cost small and can miss rare behaviour; tail-based sampling catches it and needs collector memory and a complete-trace wait window. Reverse to a higher rate for a path during an investigation.
+
+Reversal trigger: Raise head sampling above 1% when over 10% of incidents lack a trace; use tail sampling when error traces make up under 1% of traffic and storage passes 5% of infra cost. [own: a tenth of incidents without traces is too many blind spots]
+
 ## Failure modes
 - Broken traces from a hop that drops context. Detect with the share of traces whose root spans have no children and spans with unknown parents.
 - Tracing overhead visible in latency. Detect with latency compared with tracing disabled on a canary.

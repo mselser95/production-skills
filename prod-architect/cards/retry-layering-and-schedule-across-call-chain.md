@@ -23,6 +23,9 @@ Scale: Attempts multiply down a chain, so 3 layers that each allow 3 tries send 
 - Synchronized backoff with no jitter, which turns a brief blip into periodic spikes at the same instants. [own: identical delays make all clients return together]
 ## Trade-offs
 One retrying layer is easy to reason about and concentrates the policy, but deep layers lose the chance to recover quickly from a local blip. A budget caps the extra load and also caps recovery of a genuinely flaky dependency, so a failing call surfaces to the user earlier.
+
+Reversal trigger: Allow retries at one layer only, with at most 3 attempts and a budget of 10% extra load; add a second layer never without a measured loss above that. [own: a tenth extra load is the common retry budget]
+
 ## Failure modes
 - Retry storm during a partial outage. Detect with the ratio of attempts to first tries per hop and with dependency request rate versus user request rate.
 - Budget exhausted while the dependency is healthy because of one bad deploy. Detect with the count of requests refused by the budget, alerted per client.

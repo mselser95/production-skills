@@ -23,6 +23,9 @@ Scale: Pays off when the cross-region round trip exceeds about 50 ms and writes 
 - Dependency checks that wait without a bound when a region is partitioned; make the wait visible as replication lag instead of hanging client reads. [own: remote visibility waits, local reads should not]
 ## Trade-offs
 You keep local write latency and availability during partitions, and you remove the most confusing ordering anomalies. You pay with per-write dependency metadata, delayed remote visibility when a dependency is slow to arrive, and a store that few off-the-shelf systems implement end to end. Reverse toward a consensus-replicated store when any cross-region invariant appears; reverse toward home regions when each record's writes come from one place.
+
+Reversal trigger: Fall back to single-region writes when dependency metadata exceeds 10% of write size or remote visibility delay p99 passes 2 s on a healthy link. [own: a tenth of write size in metadata doubles network cost for small writes]
+
 ## Failure modes
 - A missing dependency holds back a whole chain of writes in one region. Detect with remote visibility lag percentiles and the count of writes waiting on dependencies.
 - Dependency metadata grows with long-lived sessions. Detect with bytes of metadata per write.

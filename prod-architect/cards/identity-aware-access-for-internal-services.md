@@ -21,6 +21,9 @@ Scale: Perimeter trust becomes risky once more than 1 office or remote access pa
 - Granting access by device without checking the user, or the reverse. [own: either half alone leaves a stolen credential or a stolen device enough]
 ## Trade-offs
 Per-request checks remove the inside-network assumption and make the proxy and the inventory critical dependencies that must be highly available.
+
+Reversal trigger: Add network segmentation back when identity checks add over 10 ms at p99 or the identity provider availability falls under that of the service. [own: 10 ms is a tenth of a typical 100 ms internal call budget]
+
 ## Failure modes
 - Proxy outage locking out the on-call. Detect it with proxy error rate and a break-glass login test each week.
 - Stale inventory trusting a retired device. Detect it with devices unseen for 30 days still holding a trust level.

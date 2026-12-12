@@ -24,6 +24,9 @@ Scale: A traversal examines about f^d edges: f = 50 at depth 3 is 125000, at dep
 - Super-nodes with millions of edges returned in one query; paginate by edge cursor. [own: one node's fan-out dominates the total]
 ## Trade-offs
 A second store adds synchronisation and consistency work; a relational edge table adds join cost with depth. Reverse to a graph engine when measured p99 after indexing misses the budget on path-shaped queries.
+
+Reversal trigger: Move traversals to a graph database when queries need over 4 hops or the join cost passes 100 ms at p95 in the relational store. [own: four hops multiply a join's fan-out beyond planner estimates]
+
 ## Failure modes
 - Hub node blows up a traversal. Detect with rows examined per query and the maximum edge count per node.
 - Stale neighbour cache. Detect with hit ratio plus a mismatch rate from a sampled recheck against the database.

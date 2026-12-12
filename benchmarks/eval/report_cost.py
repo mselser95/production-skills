@@ -4,7 +4,8 @@
 Usage: python3 -I -B benchmarks/eval/report_cost.py [--rates FILE] [--by FIELDS] FILE...
 
 Reads only fields the rows carry (arm, task, host, pass, duration_s, tokens_in,
-tokens_out, tokens_cached). A missing or null field prints `n/a`, never 0.
+tokens_out, tokens_cached; cached is a subset of tokens_in, the cell shows `N (P%)`, P = cached/in over rows carrying both). Rows written
+before the field existed carry no tokens_cached and print n/a. A missing or null field prints `n/a`, never 0.
 Cost is estimated ONLY with --rates FILE (JSON: {"in": usd_per_Mtok,
 "out": usd_per_Mtok[, "cached": usd_per_Mtok]}); there are no built-in prices.
 Exit 2 on no readable rows (empty input is never a silent ok), 1 on bad input.
@@ -76,19 +77,24 @@ def agg(rows, rates):
         return sum(v) if v else None
 
     ti, to, tc = tot("tokens_in"), tot("tokens_out"), tot("tokens_cached")
+    both = [(num(r.get("tokens_in")), num(r.get("tokens_cached"))) for r in rows]
+    both = [(i, c) for i, c in both if i is not None and c is not None]
+    share = 100.0 * sum(c for _, c in both) / sum(i for i, _ in both) if both and sum(i for i, _ in both) else None
     cost = None
     if rates and ti is not None and to is not None:
-        cost = ti * rates["in"] / 1e6 + to * rates["out"] / 1e6
-        if tc is not None and "cached" in rates:
-            cost += tc * rates["cached"] / 1e6
+        if tc is not None and "cached" in rates:   # tokens_in already includes the cached part
+            cost = (ti - tc) * rates["in"] / 1e6 + tc * rates["cached"] / 1e6 + to * rates["out"] / 1e6
+        else:
+            cost = ti * rates["in"] / 1e6 + to * rates["out"] / 1e6
     return {"cells": n, "pass": passed, "med": median(dur), "p90": pct(dur, 0.9),
-            "dur": sum(dur) if dur else None, "in": ti, "out": to, "cached": tc, "cost": cost}
+            "dur": sum(dur) if dur else None, "in": ti, "out": to, "cached": tc, "share": share, "cost": cost}
 
 
 def line(label, a):
+    cached = NA if a["cached"] is None else fmt(a["cached"], 0) + ((" (%s%%)" % fmt(a["share"], 1)) if a["share"] is not None else "")
     rate = "%d/%d (%s%%)" % (a["pass"], a["cells"], fmt(100.0 * a["pass"] / a["cells"], 0)) if a["cells"] else NA
     return " | ".join([label, str(a["cells"]), rate, fmt(a["med"]), fmt(a["p90"]), fmt(a["in"], 0),
-                       fmt(a["out"], 0), fmt(a["cached"], 0), fmt(a["cost"], 4) if a["cost"] is not None else NA])
+                       fmt(a["out"], 0), cached, fmt(a["cost"], 4) if a["cost"] is not None else NA])
 
 
 def main(argv):
@@ -120,7 +126,7 @@ def main(argv):
     for r in rows:
         key = tuple(str(r.get(k)) if r.get(k) is not None else NA for k in by)
         groups.setdefault(key, []).append(r)
-    print("%s | cells | pass | median_s | p90_s | tokens_in | tokens_out | tokens_cached | est_cost_usd" % "/".join(by))
+    print("%s | cells | pass | median_s | p90_s | tokens_in | tokens_out | tokens_cached (hit %% of tokens_in, rows with both) | est_cost_usd" % "/".join(by))
     for key in sorted(groups):
         print(line("/".join(key), agg(groups[key], rates)))
     print(line("TOTAL", agg(rows, rates)))
