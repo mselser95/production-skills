@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-: "${here?}" "${tmp?}" "${GUARD?}"  # the contract: shared variables the entry (selftest.sh) assigns before sourcing this part
+: "${here?}" "${tmp?}" "${GUARD?}" "${skills?}" "${total?}"  # the contract: shared variables the entry (selftest.sh) assigns before sourcing this part
 # selftest.d/kp-helpers.sh -- the keepcell property/mutation helpers (kpdirect kprun kpnames kpmut kpprop kppmut kpempty, $tmp/kpprop.py) moved out of 01-03 VERBATIM, plus slice_mine.
 # Sourced by ../selftest.sh in EVERY part (never inside `if owned g1`): the kp cases are sliced across the kp parts (SLICES below).
 # SLICES: the kp mutation/property units (kp-units.sh) are the slow bulk of the old core part. Each unit is guarded by `slice_mine <unit id>`; the
