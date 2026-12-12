@@ -83,11 +83,15 @@ a starting point to grow into it.
   of the standard.
 - **RULE STACK-DEFAULTS:** durable relational state is PostgreSQL (`migrations/*.sql`,
   a `docker-compose.yml` db service, `DATABASE_URL` from env) and a UI, when one is
-  asked, is a React + Vitest app under `web/` that CI runs. "No storage
+  asked, is a React + Vitest app under `web/` whose test script CI runs as a
+blocking step (`npm --prefix web run test`). "No storage
   preference", "keep it simple", an offline gate or a derived CRUD verdict never
   switch these: no file/SQLite/embedded store, no server-rendered HTML page.
   Offline means a storage port with a fake for tests plus a Postgres adapter
   behind it, not a different database.
+  Secrets stay out of the tree: tests build credentials at runtime, never as
+  string literals that look like secrets; `.env.example` lists keys with empty
+  values or `${VAR}` references; compose files interpolate `${VAR:?msg}`.
 - **RULE NO-INVENTED-SEMANTICS:** capability semantics, invariants and the
   tier come from the human's answers. You may propose them from the purpose
   line; you may not decide them.
@@ -222,7 +226,9 @@ must land on the same tree, so the order is fixed and each step is checkable:
    for a target that is deliberately gone.
 3. Record every verdict in `production.yaml` — warranted ones as capability
    entries, not-warranted ones under `out_of_scope` with the DERIVING
-   PROPERTY as the reason, never a bare "not needed".
+   PROPERTY as the reason, never a bare "not needed". `out_of_scope` is a
+   LIST, as in the template: one `- <id>: >` entry per declined mechanism,
+   never a mapping.
 4. Run `make verify-standard`. A correctly trimmed scaffold reaches FAIL 0
    through NA rows, because the probe reads those declines. If a row FAILs
    instead of going NA, the decline is missing or misspelled — fix the spec,
@@ -379,7 +385,9 @@ split per capability, ratified declines, no invented escape keys — plus
 `service.owning_domain`/`service.domain_role`/`domain_dependencies` ONLY when
 Phase 1's Q3 carried the domain sub-question), `AGENTS.md` from
 `references/agents-template.md` (its `<IF DOMAIN-AWARE>` lines instantiated
-under the same condition), `CODEOWNERS` with a real owner,
+under the same condition), `CODEOWNERS` (never omitted: the owner the request names, else the
+requester's or team's handle, else a concrete provisional handle plus a
+"confirm the owner" open question; no `@<OWNER>` slot survives),
 `registries/{flags,waivers,quarantine,contract-debt}.yaml` plus
 `registries/domain-boundaries.yaml` when domain-aware, `docs/RUNBOOK.md`,
 `docs/SLO.md` (objectives marked proposed), `observability/alerts.md`, and the
