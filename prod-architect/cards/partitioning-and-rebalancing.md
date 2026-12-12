@@ -29,7 +29,7 @@ Scale: Consider it when one node stays above 70 percent of CPU, disk or memory a
 ## Trade-offs
 Hash spreads load but kills range scans. Range supports scans but risks hot ranges and needs splits. More partitions smooth rebalancing but add metadata and cross-partition cost.
 
-Reversal trigger: Move from hash to range partitioning when over 30% of queries are range scans on the key; rebalance when the largest partition exceeds 2 times the mean. [own: a third of queries scanning ranges makes hash scatter costly]
+Reversal trigger: Move from hash to range partitioning when over 30% of queries are range scans on the key [own: assuming one scan in three fans out to every hash partition, scatter cost hits a third of reads; the query log's scan share times shard count prices it]; rebalance when a node's request load deviates by more than 15% from the fleet average, the out-of-balance line Dynamo used [cite: paper:dynamo §6.2].
 
 ## Failure modes
 - A hot key saturates one node. Detect it with per-partition request rate above 3 times the median. [own: threshold is our heuristic]

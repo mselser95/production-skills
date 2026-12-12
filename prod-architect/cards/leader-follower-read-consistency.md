@@ -39,7 +39,7 @@ read_routing:
 Reverse when replica lag exceeds the staleness budget for most reads: then the leader or a shared-storage design is cheaper than the routing logic.
 Pinning to the leader buys freshness and costs leader capacity and a single point for read load. Position tokens avoid that but add a wait on the replica path and a token to carry through every layer, cache and queue included.
 
-Reversal trigger: Pin a read to the leader when replica lag p99 exceeds the staleness the operation tolerates, for example 1 s; return it to replicas when lag stays under 100 ms. [own: 100 ms of lag is below human perception of staleness]
+Reversal trigger: Pin a read to the leader when replica lag p99 exceeds the staleness the operation tolerates, for example 1 s; return it to replicas when lag stays under 100 ms. [own: assumed 100 ms stays inside one interaction round so a user rarely sees it; the share of reads that miss their own write at p99 lag shows the real edge]
 
 ## Failure modes
 - Users do not see their own write. Detect with a canary that writes then reads through the normal path, alert on any miss, and watch the replica lag gauge.

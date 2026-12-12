@@ -33,7 +33,7 @@ COMMIT;
 ## Trade-offs
 Serializable removes write skew at the price of aborts and tracking memory. Weaker levels abort less but move correctness into application checks that are easy to forget.
 
-Reversal trigger: Move a workload to serializable when write skew is found in over 1 invariant, and back to a lower level when serialization aborts exceed 5% of transactions. [own: one proven anomaly on an invariant is enough to pay for serializable]
+Reversal trigger: Move a workload to serializable when write skew is found in over 1 invariant, and back to a lower level when serialization aborts exceed 5% of transactions. [own: one proven anomaly on an invariant is enough to pay for serializable, and assuming each abort costs one full retry, 5 percent aborts add 5 percent load; peak abort rate decides]
 
 ## Failure modes
 - Silent write skew under snapshot isolation. Detect it with a periodic invariant query alarming on any violation.
