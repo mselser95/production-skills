@@ -3,7 +3,7 @@
 #   * `gates` (the required check) needs exactly selftests, eval, fast, attest, suite-inputs, module-rules, runs on !cancelled() and its
 #     "every needed job succeeded" step names exactly that set;
 #   * `attest` needs exactly selftests, fast, with the same kind of check naming exactly that set;
-#   * `eval` is a matrix whose legs are exactly the Makefile's EVAL_PARTS plus `extras` (a part left out of the matrix is never run);
+#   * `eval` is a matrix whose legs are exactly the Makefile's EVAL_PARTS plus the `lint<I>` shard legs (EVAL_LINT_N) plus `extras` (a part left out of the matrix is never run);
 #   * `selftests` restores a content-keyed Go build cache and only a push to master saves it (S28);
 #   * `fast` runs `make check-fast` and uploads its lines as `fast-lines`; `attest` downloads them and runs
 #     `make evidence`; check-fast is not run twice.
@@ -24,6 +24,11 @@ _mk = re.search(r"^EVAL_PARTS := (.*)$", open(sys.argv[1].rsplit("/.github/", 1)
 EVAL_PARTS = _mk.group(1).split() if _mk else []
 if not EVAL_PARTS:
     print("pr-workflow-graph-selftest: Makefile has no EVAL_PARTS"); sys.exit(2)
+_ml = re.search(r"^EVAL_LINT_N := (\d+)$", open(sys.argv[1].rsplit("/.github/", 1)[0] + "/Makefile").read(), re.M)
+if not _ml:
+    print("pr-workflow-graph-selftest: Makefile has no EVAL_LINT_N"); sys.exit(2)
+EVAL_LINT_LEGS = ["lint%d" % i for i in range(int(_ml.group(1)))]   # one leg per lint shard (lint.sh --shard I/N)
+EVAL_LEGS = EVAL_PARTS + EVAL_LINT_LEGS + ["extras"]
 
 def trace_step(jobs):
     return [x for x in ((jobs.get("suite-inputs") or {}).get("steps") or []) if "suite-inputs-ci.sh" in str(x.get("run", ""))]
@@ -219,8 +224,8 @@ def problems(text, execute=False):
         p.append("gates must keep the default job name (the required check keys on it)")
     # the eval job is a matrix over the harness's parts (S24): exactly the Makefile's EVAL_PARTS plus `extras`, each run by `make eval-leg`
     legs = ((jobs["eval"].get("strategy") or {}).get("matrix") or {}).get("leg")
-    if not isinstance(legs, list) or sorted(legs) != sorted(EVAL_PARTS + ["extras"]) or len(set(legs)) != len(legs):
-        p.append("eval: matrix.leg is %r, want exactly the Makefile EVAL_PARTS %s + extras" % (legs, EVAL_PARTS))
+    if not isinstance(legs, list) or sorted(legs) != sorted(EVAL_LEGS) or len(set(legs)) != len(legs):
+        p.append("eval: matrix.leg is %r, want exactly the Makefile EVAL_PARTS %s + one lint<I> leg per EVAL_LINT_N shard %s + extras" % (legs, EVAL_PARTS, EVAL_LINT_LEGS))
     if "make eval-leg LEG=${{ matrix.leg }}" not in runs("eval"):
         p.append("eval: the step must run `make eval-leg LEG=${{ matrix.leg }}`")
     if "make check-fast" not in runs("fast"):
@@ -395,14 +400,16 @@ def mutate(old, new, count=1):
     return src.replace(old, new, count)
 
 # the shard count is read from pr.yaml ONCE: a resize of the selftests matrix must not need an edit here (anchors follow the config)
+LEGS_SRC = re.search(r"leg: \[[^\]]*\]", src).group(0)   # the eval matrix line, whatever its legs: the mutants below edit it, never a pinned copy of it
 NSH = int(re.search(r'EVIDENCE_SHARDS: "(\d+)"', src).group(1))
 NSH_LIST = ", ".join(str(i) for i in range(NSH))
 NSH_LIST_SHORT = ", ".join(str(i) for i in range(NSH - 1))
 
 mutants = {
-    "eval matrix misses a part (rows)": mutate("leg: [adapters, core, rows, extras]", "leg: [adapters, core, extras]"),
-    "eval matrix misses the extras leg": mutate("leg: [adapters, core, rows, extras]", "leg: [adapters, core, rows]"),
-    "eval matrix names a part the Makefile lacks": mutate("leg: [adapters, core, rows, extras]", "leg: [adapters, core, rows, extras, ghost]"),
+    "eval matrix misses a part (rows)": mutate(LEGS_SRC, LEGS_SRC.replace(" rows,", "", 1)),
+    "eval matrix misses a lint shard leg": mutate(LEGS_SRC, LEGS_SRC.replace(" lint0,", "", 1)),
+    "eval matrix misses the extras leg": mutate(LEGS_SRC, LEGS_SRC.replace(", extras", "", 1)),
+    "eval matrix names a part the Makefile lacks": mutate(LEGS_SRC, LEGS_SRC.replace(", extras", ", extras, ghost", 1)),
     "eval leg ignores the matrix": mutate("make eval-leg LEG=${{ matrix.leg }}", "make eval-leg LEG=core"),
     "db matrix loses the timescale leg": mutate("variant: [plain, timescale]", "variant: [plain]"),
     "db matrix loses the plain leg": mutate("variant: [plain, timescale]", "variant: [timescale]"),
