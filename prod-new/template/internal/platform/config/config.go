@@ -77,6 +77,12 @@ type Config struct {
 	// Env PPROF_PORT; unset/0 means pprof is not served at all -- the
 	// documented default-off rollback lever (registries/flags.yaml).
 	PprofPort int
+	// PprofAddr, when non-empty, is the EXPLICIT host:port pprof listens on
+	// instead of the default loopback binding (127.0.0.1:PprofPort). Env
+	// PPROF_ADDR, e.g. "0.0.0.0:6060" to expose profiles beyond the pod --
+	// heap/goroutine dumps and CPU profiles, so an operator opts in
+	// knowingly. It only matters while PprofPort is non-zero.
+	PprofAddr string
 	// LogLevel is the floor for the process's JSON log lane. Env
 	// LOG_LEVEL: "debug", "info" (default), "warn" or "error". Any other
 	// value is a boot error, for the same reason TRACING is: an operator
@@ -150,6 +156,7 @@ func Load() (Config, error) {
 		}
 		c.PprofPort = p
 	}
+	c.PprofAddr = strings.TrimSpace(os.Getenv("PPROF_ADDR"))
 	tracing, err := ParseTracing(os.Getenv("TRACING"))
 	if err != nil {
 		return Config{}, err

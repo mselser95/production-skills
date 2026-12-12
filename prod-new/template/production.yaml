@@ -231,7 +231,7 @@ out_of_scope:
   - write_surface_authn: >
       This scaffold exposes NO surface that accepts work. internal/adapter/in
       ships healthhttp (/healthz, /readyz, /metrics -- all read-only) and
-      pprofhttp (off unless PPROF_PORT is set). There is nothing to
+      pprofhttp (off unless PPROF_PORT is set; loopback-only unless PPROF_ADDR opts in). There is nothing to
       authenticate, so this is a decline of fact rather than of judgement.
       IT LAPSES THE MOMENT A WRITE ENDPOINT IS ADDED. A service that grows an
       admin or submit surface owes either a credential on it or a replacement

@@ -67,7 +67,7 @@ the service.
 
 `profile.sh` captures a CPU/memory profile pair for a chosen package.
 `internal/adapter/in/pprofhttp` serves the LIVE profiling endpoint
-(`net/http/pprof`, gated by `PPROF_PORT`, off by default) — the two
+(`net/http/pprof`, gated by `PPROF_PORT`, off by default, bound to loopback unless `PPROF_ADDR` names an address) — the two
 together are this dimension's "capture path AND live endpoint" pair
 (tier-policy.yaml: `benchmarks.profiling = periodic`).
 
