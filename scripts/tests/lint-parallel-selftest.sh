@@ -476,7 +476,7 @@ t_timeout_kills_the_whole_group_of_the_shellcheck() {
 }
 t_link_loop_is_exit_2_promptly() {
   ln -s loop2.sh "$R/loop1.sh"; ln -s loop1.sh "$R/loop2.sh"; commit_all
-  LIM=30 lc; expect rc 2 "$RC" # hang bound: a loop that is not capped never returns, a loaded machine only returns late
+  LIM=$((HARD * 3 / 4)) lc; expect rc 2 "$RC" # hang bound: a loop that is not capped never returns, a loaded machine only returns late
   grep -q '^lint: tracked link loop[12].sh: too many levels of symbolic links' "$C/err" || fail "no loop message: $(head -2 "$C/err")"
 }
 t_links_resolve_physically_not_logically() {
@@ -934,7 +934,7 @@ recycled-pid-counted-as-alive@@recycled=  true@@a_recycled_pid_in_a_pid_file_is_
 nested-run-piped-into-head@@nestedpipe=  env TMPDIR="$T/nt" LINT_PARALLEL_SUBJECT="$subject" LINT_SELFTEST_ONLY="$c" "$@" "$BASH_BIN" "$SELF" 2> /dev/null | head -1 > "$T/nested.out"; echo $? > "$T/nested.rc"@@nested_run_never_sends_a_signal_to_a_non_pid
 shard-accounting-lines-dropped@@shlines=    :@@watchdog_kills_a_term_ignoring_file file_timeout_is_a_tool_error
 shard-accounting-count-not-summed@@shsum=    :@@watchdog_kills_a_term_ignoring_file file_timeout_is_a_tool_error
-shard-accounting-case-never-dealt@@shlist=    k=$((k + 1))@@watchdog_kills_a_term_ignoring_file file_timeout_is_a_tool_error
+shard-accounting-case-never-dealt@@shlist=    s=$((k % nsh)); k=$((k + 1)); [ "$k" -le 1 ] || lists[s]="${lists[s]} $n"@@watchdog_kills_a_term_ignoring_file file_timeout_is_a_tool_error no_watchdog_sleep_is_left_after_a_normal_run
 XEOF
 mutate_line() { # file id replacement
   local f=$1 id=$2 repl=$3

@@ -45,7 +45,7 @@ suites=()
 while IFS=$'\t' read -r -a f; do
   case "${f[0]:-}" in ''|'#'*|@*) continue ;; *-selftest.sh) ;; *) continue ;; esac
   specs=(); bad=0
-  for w in "${f[@]:1}"; do case "$w" in .|@git) bad=1 ;; tool:*) ;; *) specs+=("$w") ;; esac; done
+  for w in "${f[@]:1}"; do case "$w" in .|@git) bad=1 ;; tool:*|@plain-strace) ;; *) specs+=("$w") ;; esac; done
   [ "$bad" = 0 ] && [ ${#specs[@]} -gt 0 ] || continue
   if [ "$all" = 1 ] || ! git diff --quiet "$mb" HEAD -- "${f[0]}" ${specs[@]+"${specs[@]}"}; then suites+=("${f[0]}"); fi
 done < "$tsv"

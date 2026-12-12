@@ -427,7 +427,7 @@ cache_inputs() { # SUITE: CFLAGS = `--inputs <p>` per declared input; fails when
   ws=("${ROW[@]:1}" "$1" scripts/run-once.sh scripts/evidence-record.sh)
   [[ -d scripts/lib ]] && ws+=("scripts/lib")
   for w in ${ws[@]+"${ws[@]}"}; do
-    case "$w" in tool:*) continue ;; esac
+    case "$w" in tool:*|@plain-strace) continue ;; esac
     case "$seen" in *" $w "*) continue ;; esac
     seen+="$w "; CFLAGS+=(--inputs "$w")
   done
