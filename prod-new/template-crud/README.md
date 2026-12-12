@@ -35,3 +35,45 @@ ratified-invariant examples for the CRUD domain, `coverage-floors.txt` and `Make
 Owed (slice 3): the selection script (events vs CRUD removal set), SKILL.md:230 and
 mechanism-derivation.md "The blocker" rewrite, digest/golden/counts regeneration, and the
 assembled-both-ways gate run.
+
+## Slice 2a/3a: selection script and composition root (landed)
+
+`prod-new/scripts/select-example.sh <events|crud> <dest>` assembles the scaffold. `events` is a plain
+copy. `crud` copies `template/`, deletes the removal set (data in the script; a pattern matching nothing
+FAILs the script, so the list cannot rot), overlays this directory (README excluded) and pins
+`github.com/jackc/pgx/v5 v5.13.0` in `go.mod`/`go.sum` (placeholders and `cmd/<SERVICE>` are swapped for
+legal names while `go get`/`go mod tidy` run, then restored). The removal set is the task's list PLUS the
+files that cannot compile without the ledger: `internal/app/{effect_identity,invariants}.go`,
+`internal/app/{tracing_contract,conformance_kit}_test.go`, `internal/domain/money_bench_test.go`,
+`verification/{ratified/invariants,simulation/sim}_test.go`, `regressions/2026-08-17-*`.
+`cmd/<SERVICE>/main.go` here is the CRUD root (Service over `invoicerepo.SQL` on pgx stdlib; health,
+pprof, logs, traces; `DATABASE_URL` read in main, not in `config`).
+
+Proven (placeholders substituted `acme/svc`): `crud` tree `go build`, `go vet` (also `-tags integration,e2e`),
+`go test ./...` green (14 packages); `events` tree is byte-identical to a direct copy (`diff -r`).
+Mutations: a path dropped from the set leaves the tree failing `go build` (`undefined: Ledger`); a
+non-existent path FAILs the script (`removal-set entry matches nothing`).
+
+Owed (next slice): gates RED on the crud tree, verbatim from `make` / `make verify-standard` there:
+- `make e2e`: `missing e2e test: TestSvc_RealEventLogAndRealTCP_DepositAndWithdrawSurviveARestart`
+- `make fuzz`: `missing fuzz target: FuzzDecodeRecord` (eventlog gone; `FuzzParseAmount` still exists)
+- `make sim`: `simulation package failed to build` (no `verification/simulation` tests left)
+- `make kill-durability`: docker build of `<SERVICE>-kill-durability` (event-log scenario, placeholder tag)
+- `make coverage`: `package 'cmd/svc' has measured coverage but NO floor in scripts/coverage-floors.txt`
+  (and floors for removed packages remain)
+- `make check-fast`: fails (stale references to `./scripts/kill-durability.sh` etc. in the guards)
+- verify-standard FAIL 25 / PASS 41 / NA 19, of which CRUD-specific: coverage + coverage-ratchet
+  (`internal/app is 85.00%, below its floor of 93.00%`), `invariants-ratified` (`verification/ratified/
+  has no tests`), `property-tests` (`no property tests found`), `integration-real-lane`
+  (`INTEGRATION_PG_DSN is unset`, needs the Postgres lane), `benchmarks` (`no benchmarks`),
+  `replay-corpus` (`no replay corpus`, the crud corpus is not under the dir the probe reads),
+  `effect_journal_outbox`, `effect_journal_atomic`, `reconciliation`, `scalability:*`,
+  `auto-recovery:self_recovery` (`cannot evaluate Test...`: named event-sourced tests are gone),
+  `observability-contract-checked` (`./observability/spans.yaml` read by no test),
+  `tracing-wired-in-prod` (`cmd/ names a tracer but never passes or assigns it`; the CRUD Service has no
+  span port), `mechanisms-driven` (`5/7 declared mechanism(s) are NOT reachable from main`),
+  `slo-objectives-ratified`, `load-baseline`, and the three `not probed` ratification dimensions.
+  Environment-shaped, not CRUD-shaped (not checked against the events tree): `vuln-scan`,
+  `workflow-definitions-valid`, `contract-artifacts` (PyYAML missing).
+- Not yet done: `check-fast`'s `no-unfilled-slots` and the Makefile/AGENTS/CI still name the event
+  scenarios; architecture test passes unchanged but has no rule for `invoicerepo`.
