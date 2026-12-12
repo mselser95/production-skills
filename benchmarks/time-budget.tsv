@@ -12,7 +12,6 @@
 # --- gates over the default (measured on CI, `fast` job, three master runs: 40-50 s / 16-24 s / 14-18 s)
 shell-correctness	54	shellcheck over every shell file in the repo (scripts/lint-parallel.sh)
 # --- selftest suites over the default (seconds from benchmarks/selftest-weights.tsv)
-prod-new/modules/db-cassandra/scripts/tests/cassandra-selftest.sh	108	one or more mutations per rule of cassandra-check over a scratch copy of the module
 _shared/probes/bash-portability-selftest.sh	142	tree sweep forked ~14x per script; batched in 8c2e3a7a (sweep cpu 31->9.5 s), weight not yet re-measured
 prod-new/modules/db-oracle/scripts/tests/oracle-selftest.sh	106	measured CI median (12-12 re-weigh); not yet profiled
 prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh	85	measured CI median (12-12 re-weigh); not yet profiled
