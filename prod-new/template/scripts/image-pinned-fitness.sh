@@ -112,7 +112,7 @@ for f in ${shfiles[@]+"${shfiles[@]}"}; do
     ln=${hit%%:*}; txt=${hit#*:}
     def=$(printf '%s\n' "$txt" | sed -E 's/.*\$\{[A-Za-z0-9_]*_IMAGE[A-Za-z0-9_]*:-([^}]*)\}.*/\1/')
     total=$((total + 1))
-    if ! printf '%s\n' "$def" | grep -Eq '@sha256:[0-9a-f]{64}$'; then
+    if ! [[ "$def" =~ @sha256:[0-9a-f]{64}$ ]]; then
       printf 'UNPINNED %s:%s  shell image default %s\n' "$f" "$ln" "$def" >&2; bad=$((bad + 1))
     fi
   done < <(grep -nE '^[^#]*\$\{[A-Za-z0-9_]*_IMAGE[A-Za-z0-9_]*:-[^}]*\}' "$f" || true)
