@@ -20,6 +20,11 @@ ok=0; failed=0
 work="$(mktemp -d)" || exit 2
 trap 'rm -rf "$work"' EXIT
 
+# litrep <file> <old> <new>: the file with the FIRST occurrence of the literal <old> replaced by <new>, on stdout. Replaces the bash
+# `${content/'old'/'new'}`: a quoted pattern aborts on bash 3.2, and on a 100 KB probe it never returns there. ENVIRON, not -v, so no
+# backslash is interpreted.
+litrep() { LR_OLD="$2" LR_NEW="$3" awk 'BEGIN { o = ENVIRON["LR_OLD"]; n = ENVIRON["LR_NEW"] } !done && (i = index($0, o)) { $0 = substr($0, 1, i - 1) n substr($0, i + length(o)); done = 1 } { print }' "$1"; }
+
 # Build a fixture repo: a Makefile invoking the probes named in $@, plus a
 # probe file for each name given after the '--'.
 fixture() {
@@ -156,7 +161,7 @@ echo
 #     probe RAN make in the caller's cwd. The source is checked, so the case
 #     mutates a copy of the probe itself.
 d=$(fixture backtick a.sh -- a.sh)
-mut="$d/probe-wiring.sh"; sed 's/^declare -A EXCEPT=(/&\n  [_shared\/probes\/zz.sh]="runs `true` here"/' "$PROBE" > "$mut"
+mut="$d/probe-wiring.sh"; sed 's/^: exc-end/exc _shared\/probes\/zz.sh "runs `true` here"\n&/' "$PROBE" > "$mut"
 out=$( cd "$d" && bash "$mut" 2>&1 ); rc=$?
 if (( rc == 2 )) && grep -qF 'contains a backtick' <<<"$out"; then printf '  ok    %-58s\n' "backtick in an exception reason -> 2"; ok=$((ok+1))
 else printf '  FAIL  %-58s rc=%s\n' "backtick in an exception reason -> 2" "$rc"; printf '%s\n' "$out" | sed 's/^/          /' | head -5; failed=$((failed+1)); fi
@@ -176,16 +181,16 @@ else printf '  FAIL  %-58s rc=%s\n' "backtick in an exception reason -> 2" "$rc"
 #     The exception loop is LIFTED from the probe by anchor, not copied, so a
 #     regression in the probe is a regression here; running the whole probe 50
 #     times would cost minutes of forks for the same pipeline.
-lift=$(awk '!on && (/^probe_lines=/ || /^for e in "\$\{!EXCEPT\[@\]\}"; do/) {on=1} on {print} on && /^done/ {exit}' "$PROBE")
+lift=$(awk '!on && (/^probe_lines=/ || /^for e in \$\{EXC_KEYS\[@\]\+/) {on=1} on {print} on && /^done/ {exit}' "$PROBE")
 big=()
 for ((i = 0; i < 1500; i++)); do printf -v pad '%0200d' "$i"; big+=("_shared/probes/zz-$pad-selftest.sh"); done
 iters=50; bad_iters=0; first_bad=""
 for ((i = 0; i < iters; i++)); do
-  # EXCEPT, PROBE_DIR and PROBES are read by the lifted code in the eval
+  # EXC_KEYS, PROBE_DIR and PROBES are read by the lifted code in the eval
   # shellcheck disable=SC2034
   out=$( (
     set -uo pipefail
-    declare -A EXCEPT=([_shared/probes/aa-valid-exception.sh]="declared")
+    EXC_KEYS=(_shared/probes/aa-valid-exception.sh); EXC_VALS=(declared)
     PROBE_DIR=_shared/probes
     PROBES=(_shared/probes/aa-valid-exception.sh ${big[@]+"${big[@]}"})
     eval "$lift"
@@ -383,10 +388,9 @@ libdriven "x=\"a \\ newline b\" bash \"\$B/x\" (continuation inside double quote
 for m in dq end; do
   d=$(srcfix contmut_$m $'B="${BASH_SOURCE%/*}"\nx="a \\\nb" bash "$B/lib/x.sh"')
   [[ $m == end ]] && d=$(srcfix contmut_$m $'bash "${BASH_SOURCE%/*}/lib/x.sh" \\')
-  mut="$d/probe-wiring.sh"; content=$(<"$PROBE")
-  if [[ $m == dq ]]; then mc=${content/'{ if (c == "\\") { if (i == n) cont = 1; i++; continue } if (c == "\"") q = "" }'/'{ if (c == "\\") { i++; continue } if (c == "\"") q = "" }'}
-  else mc=${content/'END { if (buf != "" && bq == "") emit(buf) }'/'END { }'}; fi
-  printf '%s\n' "$mc" > "$mut"
+  mut="$d/probe-wiring.sh"
+  if [[ $m == dq ]]; then litrep "$PROBE" '{ if (c == "\\") { if (i == n) cont = 1; i++; continue } if (c == "\"") q = "" }' '{ if (c == "\\") { i++; continue } if (c == "\"") q = "" }' > "$mut"
+  else litrep "$PROBE" 'END { if (buf != "" && bq == "") emit(buf) }' 'END { }' > "$mut"; fi
   if cmp -s "$mut" "$PROBE"; then printf '  FAIL  %-58s\n' "mutant $m (edit changed nothing)"; failed=$((failed+1))
   else
     out=$( cd "$d" && bash "$PROBE" 2>&1 ); out2=$( cd "$d" && bash "$mut" 2>&1 ); rc=$?
@@ -418,13 +422,12 @@ for at in 1 2 3; do
   done
 done
 for at in 1 2 3; do
-  mut="$work/probe-sortmut$at.sh"; content=$(<"$PROBE")
+  mut="$work/probe-sortmut$at.sh"
   case $at in
-    1) mc=${content/'(( src == 0 )) || sort_abort "$src"'/':'} ;;
-    2) mc=${content/'(( frc == 0 )) || sort_abort "$frc"'/':'} ;;
-    3) mc=${content/'(( grc == 0 )) || sort_abort "$grc"'/':'} ;;
+    1) litrep "$PROBE" '(( src == 0 )) || sort_abort "$src"' ':' > "$mut" ;;
+    2) litrep "$PROBE" '(( frc == 0 )) || sort_abort "$frc"' ':' > "$mut" ;;
+    3) litrep "$PROBE" '(( grc == 0 )) || sort_abort "$grc"' ':' > "$mut" ;;
   esac
-  printf '%s\n' "$mc" > "$mut"
   if cmp -s "$mut" "$PROBE"; then printf '  FAIL  %-58s\n' "mutant: the ${site_name[$at]} check dropped (edit changed nothing)"; failed=$((failed+1)); continue; fi
   sortrun "$mut" "$at" empty
   if ! grep -qF "sort aborted" <<<"$out"; then printf '  ok    %-58s\n' "mutant: the ${site_name[$at]} check dropped -> the abort goes unnamed (RED)"; ok=$((ok+1))
@@ -441,8 +444,8 @@ mkdir -p "$d/scripts"; printf '#!/usr/bin/env bash\n' > "$d/scripts/s.sh"; print
 out=$( cd "$d" && bash "$PROBE" scripts 2>&1 ); rc=$?
 if (( rc == 0 )) && ! grep -qF "excused:" <<<"$out"; then printf '  ok    %-58s\n' "another tree's exceptions are neither checked nor listed"; ok=$((ok+1))
 else printf '  FAIL  %-58s rc=%s\n' "another tree's exceptions are neither checked nor listed" "$rc"; failed=$((failed+1)); fi
-mut="$work/probe-scopemut.sh"; content=$(<"$PROBE")
-printf '%s\n' "${content//'ed="${e%/*}"; [[ "$e" == */* ]] || ed=.'/'ed=.'}" > "$mut"
+mut="$work/probe-scopemut.sh"
+sed 's/ed="${e%\/\*}"; \[\[ "$e" == \*\/\* \]\] || ed=\./ed=./' "$PROBE" > "$mut"
 if cmp -s "$mut" "$PROBE"; then printf '  FAIL  %-58s\n' "mutant: the exception scope never matches (edit changed nothing)"; failed=$((failed+1))
 else
   d2=$(fixture exc_scope_mut a.sh -- a.sh); rm -f "$d2/_shared/probes/verify-standard.sh"
