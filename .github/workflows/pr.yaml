@@ -264,7 +264,7 @@ jobs:
       # PINNED: the definition of "green" must not move when GitHub rebuilds its image.
       - name: python + PyYAML (skills-static parses frontmatter as real YAML)
         run: |
-          python3 -m pip install --quiet 'PyYAML==6.0.2'
+          python3 -m pip install --quiet --disable-pip-version-check --only-binary=:all: 'PyYAML==6.0.2'
           python3 -c "import yaml; print('PyYAML', yaml.__version__)"
 
       # Installed ahead of PATH so `make lint` picks up the pinned binary rather
@@ -277,6 +277,29 @@ jobs:
           sudo install "/tmp/shellcheck-$ver/shellcheck" /usr/local/bin/shellcheck
           command -v shellcheck
           shellcheck --version | grep '^version:'
+
+      # TOOL BINARIES, CACHED BY PIN (2026-12-12 job budget): `go install` of gitleaks and actionlint compiled
+      # both from source on every run (about 27 s of a 100 s job). The key IS the two pinned versions, so a
+      # restored binary is exactly the pinned one; a PR only restores (the save below is master push only, the
+      # same trust rule as the gate cache). The install lines below stay and run only on a miss.
+      - name: restore the pinned gitleaks + actionlint binaries (read-only on PRs)
+        id: tools
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/go/bin
+          key: fast-tools-v1-${{ runner.os }}-gitleaks-8.21.2-actionlint-1.7.7
+
+      # THE SHELLCHECK VERDICT CACHE (scripts/lint-parallel.sh, content-addressed: the key holds the file's bytes,
+      # shellcheck's version, the flags and every .shellcheckrc). `make lint` was 61 of the 94 s of check-fast, all
+      # cold. A PR only serves (GATE_CACHE=readonly); the only store is a green push to master (mode `on`).
+      - name: restore the shellcheck verdict cache (read-only on PRs)
+        id: lintcache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/gate-cache
+          key: lint-cache-v1-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            lint-cache-v1-${{ runner.os }}-
 
       # skill-weight, kept as named lines: _shared/probes/skill-weight-selftest.sh's wiring
       # check greps THIS file for exactly these two standalone lines, and a selftest may not
@@ -294,8 +317,8 @@ jobs:
       # once removed (AWS's documentation keys are allowlisted and prove nothing).
       - name: secret scanning (blocking)
         run: |
-          go install github.com/zricethezav/gitleaks/v8@v8.21.2
           GOBIN="$(go env GOPATH)/bin"
+          [ -x "$GOBIN/gitleaks" ] || go install github.com/zricethezav/gitleaks/v8@v8.21.2
           "$GOBIN/gitleaks" detect --source . --no-banner --redact --exit-code 1
 
       # ADVISORY, and printed rather than gated: refreshing the benchmark scores needs Codex
@@ -312,7 +335,7 @@ jobs:
       # from the lint would leave the workflows with the most blast radius unchecked).
       - name: actionlint
         run: |
-          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+          [ -x "$(go env GOPATH)/bin/actionlint" ] || go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
           AL="$(go env GOPATH)/bin/actionlint"
           "$AL" -color .github/workflows/pr.yaml
           mkdir -p /tmp/tmpl-wf
@@ -331,10 +354,27 @@ jobs:
       # actionlint is installed by the step above; PATH does not survive between steps, so it
       # is re-exported rather than reinstalled.
       - name: make check-fast (each gate runs once, here)
+        env:
+          GATE_CACHE_DIR: ${{ runner.temp }}/gate-cache
+          GATE_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && 'on' || 'readonly' }}
         run: |
           GOBIN="$(go env GOPATH)/bin"
           export PATH="$GOBIN:$PATH"
           make check-fast
+
+      - name: save the pinned tool binaries (master push only)
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/go/bin
+          key: fast-tools-v1-${{ runner.os }}-gitleaks-8.21.2-actionlint-1.7.7
+
+      - name: save the shellcheck verdict cache (master push only)
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.lintcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/gate-cache
+          key: lint-cache-v1-${{ runner.os }}-${{ github.sha }}
 
       - name: upload the check-fast evidence lines
         if: always()
@@ -787,8 +827,17 @@ jobs:
             image=$(sed -n "s/^$k\.image = //p" "$lock")
             digest=$(sed -n "s/^$k\.digest = //p" "$lock")
             if [ -z "$image" ] || [ -z "$digest" ]; then echo "db: no $k image in $lock" >&2; exit 1; fi
-            docker pull --quiet "$image@$digest"
+            docker pull --quiet "$image@$digest" &
           done
+          # the timescale leg's bootstrap test would otherwise pull this image cold inside its own run
+          if [ "$DB_VARIANT" = timescale ]; then
+            tsimage=$(sed -n "s/^timescaledb\.image = //p" "$d/image.lock")
+            tsdigest=$(sed -n "s/^timescaledb\.digest = //p" "$d/image.lock")
+            if [ -z "$tsimage" ] || [ -z "$tsdigest" ]; then echo "db: no timescaledb image in $d/image.lock" >&2; exit 1; fi
+            docker pull --quiet "$tsimage@$tsdigest" &
+          fi
+          # the pulls are independent; `wait` on each pid so one failure fails the step
+          for pid in $(jobs -p); do wait "$pid" || { echo "db: a docker pull failed" >&2; exit 1; }; done
 
       - name: db-postgres bootstrap test (${{ matrix.variant }})
         if: steps.changed.outputs.run == 'true'
