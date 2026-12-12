@@ -62,10 +62,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
     env:
       EVIDENCE_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
-      EVIDENCE_SHARDS: "8"
+      EVIDENCE_SHARDS: "24"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -419,7 +419,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      EVIDENCE_SHARDS: "8"
+      EVIDENCE_SHARDS: "24"
       # Same id as the producers: `make evidence` attests only to lines carrying it, so a
       # stale results file (a re-run on a reused workspace, a cache) can never be attested.
       EVIDENCE_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
