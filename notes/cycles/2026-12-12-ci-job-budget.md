@@ -1,0 +1,70 @@
+# CI job budget (2026-12-12): pr.yaml, last 5 successful master runs
+
+Rule: every CI job < 120 s. Durations in seconds (job startedAt to completedAt). The mutation-modes legs
+(all 6-18 s) are owned elsewhere and not analysed.
+
+| job | p50 | max | verdict |
+|---|---|---|---|
+| suite inputs shard 0 of 4 | 654 | 663 | OVER (worst) |
+| eval harness (core) | 297 | 354 | OVER |
+| selftests shard 3 | 247 | 276 | OVER |
+| selftests shard 4 | 239 | 274 | OVER |
+| selftests shard 2 | 221 | 262 | OVER |
+| suite inputs shard 1 of 4 | 248 | 254 | OVER |
+| selftests shard 1 | 222 | 248 | OVER |
+| selftests shard 6 | 192 | 238 | OVER |
+| selftests shard 7 | 208 | 237 | OVER |
+| suite inputs shard 2 of 4 | 212 | 217 | OVER |
+| selftests shard 0 | 212 | 216 | OVER |
+| fast gates (secret scan, lint, check-fast) | 122 | 181 | OVER |
+| selftests shard 5 | 147 | 176 | OVER |
+| eval harness (extras) | 148 | 162 | OVER |
+| db (timescale) | 124 | 125 | OVER |
+| eval harness (adapters) | 106 | 115 | trending (>100) |
+| db (plain) | 106 | 111 | trending |
+| suite inputs shard 3 of 4 | 78 | 109 | trending |
+| eval harness (rows) | 74 | 92 | ok |
+| scaffold | 51 | 63 | ok |
+| module-rules | 43 | 46 | ok |
+| attest | 39 | 45 | ok |
+| gates | 3 | 5 | ok |
+
+## Worst: suite inputs shard 0 (run 48985432812, push, `--all`)
+
+Step "trace the cached rows" = 649 of 654 s. Per suite (log timestamps): brand-strings 14 s,
+gate-hygiene-fitness 22 s, broker-kafka-selftest 541 s, cache-memcached 16 s, infra-terraform 57 s.
+One suite (kafka: hundreds of `kafka-check.sh` runs, each a tree of short bash/grep/python processes) is
+83 % of the job; sharding by suite cannot split it.
+
+## Fix
+
+`strace -ff` stops the tracee at EVERY syscall and filters in userspace; the filter `trace=%file,%process,
+getdents64` kept only a few, but each of the millions of read/write/brk/mmap syscalls of a process-heavy
+bash suite still paid two ptrace stops. `--seccomp-bpf` installs the filter in the kernel, so only the
+traced syscalls stop. The set of recorded syscalls (and so the read set, the verdict, and the coverage) is
+unchanged; only the untraced ones stop costing a context switch. Edit: scripts/suite-inputs-check.sh line 224.
+
+Remaining over-budget jobs (selftests shards, eval core, fast, db, suite-inputs shards 1/2) are listed
+above for follow-up; this cycle fixes the worst one only.
+
+## Result
+
+See the commit message / hand-back for the measured CI duration on the head carrying the fix.
+
+## Cycle p18: `fast gates` and `db` (step timings of run 48990341015, master push)
+
+fast (122 s p50): checkout 5, PyYAML 16, gitleaks `go install` 24 (compiles from source every run), actionlint
+`go install` 3, `make check-fast` 94 -- of which `make lint` (shellcheck over 853 files, 0 cache hits) is 61 s.
+Fix: (1) `actions/cache` of `~/go/bin` keyed by the two pinned versions (restore everywhere, save on master push
+only; the install lines stay and run on a miss); (2) the shellcheck verdict cache that scripts/lint-parallel.sh
+already has (content-addressed) is restored into `GATE_CACHE_DIR`, `GATE_CACHE=readonly` on a PR (serve, never
+store), `on` on a master push, saved by master push only; (3) PyYAML installs `--only-binary` (no sdist build).
+No check dropped or reordered; lint still runs shellcheck on every file whose verdict is not cached.
+
+db (timescale 124 s, plain 106 s): checkout 4, PyYAML 12, pre-pull 8 (three images pulled serially), then
+`make db-test`: bootstrap test 77 s (211 assertions, mostly intrinsic waits) + scrape test 14 s; the timescale
+leg additionally pulled `timescale/timescaledb` cold INSIDE the bootstrap test. Fix: the pre-pull step pulls
+all images concurrently and the timescale leg also pre-pulls the timescaledb ref from `db/image.lock`
+(same pin, no second copy). Makefile, matrix and the `db-ci-wired.sh` pins untouched.
+
+Measured after: see the hand-back / commit message (filled from the CI run on the head).

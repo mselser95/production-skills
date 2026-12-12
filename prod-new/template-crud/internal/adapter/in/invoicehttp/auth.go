@@ -42,11 +42,20 @@ var ErrBadToken = errors.New("invoicehttp: bearer token is empty or shorter than
 var ErrNoTokens = errors.New("invoicehttp: no bearer tokens configured")
 
 // BearerTokens is the shipped Authenticator: a static set of bearer tokens.
-type BearerTokens struct{ digests [][sha256.Size]byte }
+type BearerTokens struct{ tokens []string }
 
-// NewBearerTokens builds the authenticator. Tokens are held as SHA-256 digests
-// so the comparison is constant-time over equal-length inputs regardless of the
-// presented value's length.
+// Equal is the ONE credential comparison in this package: both sides are
+// hashed to fixed-length SHA-256 digests first (so length never leaks), then
+// compared with crypto/subtle. auth_fitness_test.go fails the build if any
+// other comparison touches a credential or if this body stops hashing first.
+func Equal(a, b string) bool {
+	da := sha256.Sum256([]byte(a))
+	db := sha256.Sum256([]byte(b))
+	return subtle.ConstantTimeCompare(da[:], db[:]) == 1
+}
+
+// NewBearerTokens builds the authenticator. Every comparison goes through
+// Equal (digest both sides, then constant-time compare).
 func NewBearerTokens(tokens []string) (*BearerTokens, error) {
 	b := &BearerTokens{}
 	for _, t := range tokens {
@@ -57,9 +66,9 @@ func NewBearerTokens(tokens []string) (*BearerTokens, error) {
 		if len(t) < MinTokenLen {
 			return nil, ErrBadToken
 		}
-		b.digests = append(b.digests, sha256.Sum256([]byte(t)))
+		b.tokens = append(b.tokens, t)
 	}
-	if len(b.digests) == 0 {
+	if len(b.tokens) == 0 {
 		return nil, ErrNoTokens
 	}
 	return b, nil
@@ -85,15 +94,17 @@ func TokensFromFile(path string) ([]string, error) {
 func (b *BearerTokens) Authenticate(r *http.Request) bool {
 	h := r.Header.Get("Authorization")
 	const prefix = "Bearer "
-	if len(h) <= len(prefix) || !strings.EqualFold(h[:len(prefix)], prefix) {
+	if len(h) <= len(prefix) || !strings.HasPrefix(strings.ToLower(h[:len(prefix)]), "bearer ") {
 		return false
 	}
-	got := sha256.Sum256([]byte(h[len(prefix):]))
-	ok := 0
-	for _, d := range b.digests {
-		ok |= subtle.ConstantTimeCompare(got[:], d[:])
+	presented := h[len(prefix):]
+	ok := false
+	for _, t := range b.tokens {
+		if Equal(presented, t) {
+			ok = true
+		}
 	}
-	return ok == 1
+	return ok
 }
 
 func requireAuth(a Authenticator, next http.Handler) http.Handler {
