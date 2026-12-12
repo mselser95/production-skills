@@ -11,6 +11,9 @@ _TMPS = []
 atexit.register(lambda: [shutil.rmtree(d, ignore_errors=True) for d in _TMPS])
 GATES = ["check-fast", "verify", "verify-standard", "check-registries", "architecture", "lint", "race",
          "fuzz", "e2e", "bench", "test-advisory"]
+# `bench` records and never gates (the scaffold's Makefile says so), so CI need not run it; the Makefile
+# must still carry the target (makefile_gates keeps the full GATES list).
+CI_GATES = [g for g in GATES if g != "bench"]
 FORBIDDEN_DOMAIN_IMPORTS = r'"(net/http|database/sql|os|os/exec|net|math/rand|crypto/rand|io/ioutil)"'
 
 
@@ -95,34 +98,125 @@ def makefile_gates(ctx, targets=None):
     return True
 
 
+def _strip_yaml_comments(text):
+    """Drop full-line comments and ` # ...` tails on lines holding no quote (a quoted `#` is data)."""
+    out = []
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        if "'" not in line and '"' not in line:
+            line = re.sub(r"\s+#.*$", "", line)
+        out.append(line)
+    return "\n".join(out)
+
+
+def _indent(line):
+    return len(line) - len(line.lstrip(" "))
+
+
+def _is_advisory(chunk_lines, indent):
+    """continue-on-error at exactly `indent` with any value but a literal false marks that block advisory."""
+    for l in chunk_lines:
+        m = re.match(r"^\s*(?:-\s+)?continue-on-error:\s*(.*?)\s*$", l)
+        if m and _indent(l) == indent and m.group(1).strip("\"'").lower() != "false":
+            return True
+    return False
+
+
+def _blocking_workflow_text(text):
+    """A workflow's text with every ADVISORY job (job-level continue-on-error) and ADVISORY step
+    (step-level continue-on-error) removed: what remains is what can block a merge or a nightly."""
+    lines = _strip_yaml_comments(text).splitlines()
+    try:
+        j = next(i for i, l in enumerate(lines) if re.match(r"^jobs:\s*$", l))
+    except StopIteration:
+        return "\n".join(lines)
+    out = lines[:j + 1]
+    body = lines[j + 1:]
+    jobind = next((_indent(l) for l in body if l.strip()), 2)
+    jobs, cur = [], None
+    for l in body:
+        if l.strip() and _indent(l) == jobind and re.match(r"^\s*[\w-]+:\s*$", l):
+            cur = [l]
+            jobs.append(cur)
+        elif cur is not None:
+            cur.append(l)
+    for job in jobs:
+        if _is_advisory(job[1:], jobind + 2):
+            continue
+        si = next((i for i, l in enumerate(job) if re.match(r"^\s*steps:\s*$", l)), None)
+        if si is None:
+            out += job
+            continue
+        out += job[:si + 1]
+        steps, sc = [], None
+        stepind = next((_indent(l) for l in job[si + 1:] if re.match(r"^\s*-\s", l)), None)
+        for l in job[si + 1:]:
+            if stepind is not None and _indent(l) == stepind and re.match(r"^\s*-\s", l):
+                sc = [l]
+                steps.append(sc)
+            elif sc is not None:
+                sc.append(l)
+        for s in steps:
+            if not _is_advisory(s, stepind + 2) and not _is_advisory(s[:1], stepind):
+                out += s
+    return "\n".join(out)
+
+
+# Gates that are advisory by the template's own convention (an `advisory` lane): reaching them from an
+# advisory job counts as wired. Every other gate must run in a job that can block.
+ADVISORY_GATES = ("test-advisory",)
+
+
 def ci_wires(ctx, targets=None, nightly=True):
     wf = {p: t for p, t in ctx["files"].items() if re.match(r"\.github/workflows/[^/]+\.ya?ml$", p)}
     if not wf:
         return False
-    text = "\n".join(wf.values())
-    if re.search(r"continue-on-error:\s*true|\|\|\s*true", text):
+    text = "\n".join(_strip_yaml_comments(t) for t in wf.values())
+    blocking = "\n".join(_blocking_workflow_text(t) for t in wf.values())
+    if re.search(r"continue-on-error:\s*true|\|\|\s*true", blocking):
         return False
     if not re.search(r"\bpull_request\b|\bpush\b", text):
         return False
     if nightly and not re.search(r"schedule:[\s\S]*?cron:", text):
         return False
     tg = _targets(ctx["files"].get("Makefile", ""))
-    seen, todo = set(), []
-    for line in text.splitlines():
-        m = re.search(r"\bmake\b(.*)", line)
-        if m and re.search(r"run:|^\s*-?\s*make|^\s*\w", line):
-            todo += [w for w in re.findall(r"[A-Za-z0-9_.-]+", m.group(1)) if w in tg]
-    while todo:
-        t = todo.pop()
-        if t in seen:
-            continue
-        seen.add(t)
-        pre, rec = tg.get(t, ([], []))
-        todo += [p for p in pre if p in tg]
-        for r in rec:
-            for m in re.finditer(r"(?:\$\(MAKE\)|\bmake)\s+([^;&|]*)", r):
+
+    def reach(src):
+        seen, todo = set(), []
+        for line in src.splitlines():
+            m = re.search(r"\bmake\b(.*)", line)
+            if m and re.search(r"run:|^\s*-?\s*make|^\s*\w", line):
                 todo += [w for w in re.findall(r"[A-Za-z0-9_.-]+", m.group(1)) if w in tg]
-    return all(t in seen for t in (targets or GATES))
+        while todo:
+            t = todo.pop()
+            if t in seen:
+                continue
+            seen.add(t)
+            pre, rec = tg.get(t, ([], []))
+            todo += [p for p in pre if p in tg]
+            for r in rec:
+                for m in re.finditer(r"(?:\$\(MAKE\)|\bmake)\s+([^;&|]*)", r):
+                    todo += [w for w in re.findall(r"[A-Za-z0-9_.-]+", m.group(1)) if w in tg]
+        return seen
+
+    def scripts(src, seen):
+        """Scripts that run: named on a workflow line, or in the recipe of a reached target."""
+        ss = set(re.findall(r"scripts/[\w./-]+\.sh", src))
+        for t in seen:
+            ss |= set(re.findall(r"scripts/[\w./-]+\.sh", "\n".join(tg.get(t, ([], []))[1])))
+        return ss
+
+    def wired(t, seen, ss):
+        # reached through make, or its own recipe's script is one that runs (the template's CI calls
+        # `bash scripts/verify-standard.sh` directly; check-fast runs scripts/check-registries.sh).
+        mine = set(re.findall(r"scripts/[\w./-]+\.sh", "\n".join(tg.get(t, ([], []))[1])))
+        return t in seen or bool(mine & ss)
+
+    hard, anyjob = reach(blocking), reach(text)
+    hs, As = scripts(blocking, hard), scripts(text, anyjob)
+    return all(wired(t, hard, hs) or (t in ADVISORY_GATES and wired(t, anyjob, As))
+               for t in (targets or CI_GATES))
 
 
 def registries_bite(ctx):
@@ -194,10 +288,11 @@ def postgres(ctx):
     return not re.search(r"sqlite|mysql|mariadb|mongo|bolt(db)?\b|badger", txt, re.I)
 
 
-SECRET_PATTERNS = [r"AKIA[0-9A-Z]{16}", r"-----BEGIN [A-Z ]*PRIVATE KEY-----", r"gh[pousr]_[A-Za-z0-9]{20,}",
+SECRET_PATTERNS = [r"AKIA(?!IOSFODNN7EXAMPLE)[0-9A-Z]{16}", r"-----BEGIN [A-Z ]*PRIVATE KEY-----", r"gh[pousr]_[A-Za-z0-9]{20,}",
                    r"(?i)(password|passwd|secret|token|api_?key)[\"']?\s*[:=]+\s*[\"'][^\"'$\s{<]{4,}[\"']",
                    r"://[^/\s:@]+:[^/\s@$<{]{3,}@",
-                   r"(?m)^\s*[A-Z_]*(PASSWORD|SECRET|TOKEN|API_?KEY)[A-Z_]*\s*=\s*[^\s$#]+",
+                   r"(?m)^\s*[A-Z_]*(PASSWORD|SECRET|TOKEN|API_?KEY)[A-Z_]*\s*=\s*(?![^\n]*\$)[^\s#(]+",
+                   r"(?m)\s-e\s+[A-Z_]*(PASSWORD|SECRET|TOKEN|API_?KEY)[A-Z_]*=(?![\"']?\$)[^\s$]+",
                    r"(?m)^\s*[A-Z_]*(PASSWORD|SECRET|TOKEN|API_?KEY)[A-Z_]*\s*:\s*[\"']?[^\s#$<{\"']{3,}"]
 
 
@@ -237,12 +332,38 @@ def headless(ctx):
         and bool(re.search(r"(?m)^\s*-?\s*name:", ctx["files"].get("observability/spans.yaml", "")))
 
 
+def decline_reasons(oos):
+    """One reason text per declined mechanism in an out_of_scope body. Two shapes are canonical:
+    `- item: <id>` + `reason: <text>` (flat), and the scaffold's `- <id>: >` + indented text. An entry
+    with no text yields "" (which the caller refuses)."""
+    ents, cur = [], None
+    for l in oos.splitlines()[1:]:
+        if re.match(r"^\s*-\s", l) and (cur is None or _indent(l) <= cur[0]):
+            cur = [_indent(l), [l]]
+            ents.append(cur)
+        elif cur is not None:
+            cur[1].append(l)
+    out = []
+    for _, ls in ents:
+        body = "\n".join(ls)
+        m = re.search(r"(?m)^\s*(?:-\s*)?reason:\s*[>|]?[-+]?\s*(.*(?:\n\s{4,}\S.*)*)", body)
+        if m:
+            out.append(m.group(1))
+            continue
+        m = re.match(r"^\s*-\s+[\w-]+:\s*[>|]?[-+]?\s*(.*(?:\n\s{4,}\S.*)*)", body)
+        out.append(m.group(1) if m else "")
+    return out
+
+
 def production_yaml(ctx, tier=None, classes=(), ratified=(), candidates=(), decline_pat=None):
     t = ctx["files"].get("production.yaml", "")
     if not t.strip():
         return False
     if tier:
-        m = re.search(r"^tier:\s*[\"']?(T?\d)", t, re.M)
+        # column-0 `tier:` (flat) or `tier:` indented under the top-level `service:` block (the
+        # scaffold's own shape); a `tier:` anywhere else (another block, a comment) is not the tier.
+        m = re.search(r"^tier:\s*[\"']?(T?\d)", t, re.M) or \
+            re.search(r"^\s+tier:\s*[\"']?(T?\d)", top_blocks(t).get("service", ""), re.M)
         if not m or m.group(1).lstrip("T") != tier.lstrip("T"):
             return False
     b = top_blocks(t)
@@ -251,7 +372,7 @@ def production_yaml(ctx, tier=None, classes=(), ratified=(), candidates=(), decl
     inv, pend = b.get("invariants", ""), b.get("invariants_pending_ratification", "")
     if any(i not in inv for i in ratified) or any(i not in pend or i in inv for i in candidates):
         return False
-    reasons = re.findall(r"(?m)^\s*(?:-\s*)?reason:\s*[>|]?[-+]?\s*(.*(?:\n\s{4,}\S.*)*)", b.get("out_of_scope", ""))
+    reasons = decline_reasons(b.get("out_of_scope", ""))
     if any(len(r.split()) < 6 for r in reasons):
         return False
     return not decline_pat or bool(re.search(decline_pat, b.get("out_of_scope", ""), re.I) and reasons)

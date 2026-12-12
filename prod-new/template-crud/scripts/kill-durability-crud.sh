@@ -44,7 +44,9 @@ step "build the service binary"
 go build -o "$WORK/svc" "./${cmds[0]}" || { bad "go build failed"; exit 1; }
 
 step "start Postgres ($image, local) and apply migrations"
-docker run -d --init --rm --cpus 2 --pids-limit 2048 --name "$NAME" -e POSTGRES_PASSWORD=pw -p 127.0.0.1::5432 "$image" >/dev/null
+# A per-run random password for the throwaway container: never a literal in the repo.
+pgpw="pg$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+docker run -d --init --rm --cpus 2 --pids-limit 2048 --name "$NAME" -e POSTGRES_PASSWORD="$pgpw" -p 127.0.0.1::5432 "$image" >/dev/null
 for _ in $(seq 1 60); do docker exec "$NAME" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1 && break; sleep 1; done
 docker exec "$NAME" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1 || { bad "postgres never became ready"; exit 1; }
 sleep 1
@@ -54,7 +56,7 @@ for f in migrations/*.sql; do psql_q -v ON_ERROR_STOP=1 <"$f" >/dev/null || { ba
 API_PORT="$(free_port)"; HEALTH_PORT="$(free_port)"
 # The API requires a bearer token (a per-run random one; loopback bind is the default).
 API_AUTH_TOKENS="kd-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-export DATABASE_URL="postgres://postgres:pw@127.0.0.1:${PGPORT_HOST}/postgres?sslmode=disable" API_PORT HEALTH_PORT API_AUTH_TOKENS
+export DATABASE_URL="postgres://postgres:${pgpw}@127.0.0.1:${PGPORT_HOST}/postgres?sslmode=disable" API_PORT HEALTH_PORT API_AUTH_TOKENS
 
 start_svc() {
   "$WORK/svc" >>"$WORK/svc.log" 2>&1 &

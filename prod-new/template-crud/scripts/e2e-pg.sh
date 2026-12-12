@@ -12,7 +12,9 @@ docker image inspect "$image" >/dev/null 2>&1 || { echo "e2e-pg: local image $im
 name="e2e-pg-$$-$RANDOM"
 cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
-docker run -d --init --rm --cpus 2 --pids-limit 2048 --name "$name" -e POSTGRES_PASSWORD=pw -p 127.0.0.1::5432 "$image" >/dev/null
+# A per-run random password for the throwaway container: never a literal in the repo.
+pgpw="pg$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+docker run -d --init --rm --cpus 2 --pids-limit 2048 --name "$name" -e POSTGRES_PASSWORD="$pgpw" -p 127.0.0.1::5432 "$image" >/dev/null
 port=$(docker port "$name" 5432/tcp | head -n1 | sed 's/.*://')
 for _ in $(seq 1 60); do
   docker exec "$name" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1 && break
@@ -20,4 +22,4 @@ for _ in $(seq 1 60); do
 done
 docker exec "$name" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1 || { echo "e2e-pg: postgres never became ready" >&2; exit 1; }
 sleep 1
-INTEGRATION_PG_DSN="postgres://postgres:pw@127.0.0.1:${port}/postgres?sslmode=disable" go test "$@"
+INTEGRATION_PG_DSN="postgres://postgres:${pgpw}@127.0.0.1:${port}/postgres?sslmode=disable" go test "$@"
