@@ -187,9 +187,14 @@ Template-body builds dispatched to an agent follow the routing in
 **How a partial scaffold is produced, in order.** Two agents following this
 must land on the same tree, so the order is fixed and each step is checkable:
 
-1. Copy `template/` whole and instantiate every `<slot>`. Start from the full
-   tree even when the derivation trimmed it — removing from a working scaffold
-   is checkable, and assembling one from parts is not.
+1. Select the example, then instantiate every `<slot>`. The event-log
+   derivation's verdict picks it: role `none` (state is arbitrary writes, not a
+   fold) selects `crud`; any other role selects `events`. Run
+   `scripts/select-example.sh <events|crud> <dest>` from the installed skill
+   directory (the one holding `template/` and `template-crud/`). `<dest>` must
+   be new or empty; `crud` needs network once, to pin pgx. Both kinds start
+   from a full, working tree, so later removal is checkable and nothing is
+   assembled from parts. The script does not fill slots.
 
    **Slots live in PATHS as well as in file contents, and `sed` only rewrites
    contents.** The template ships a directory literally named `cmd/<SERVICE>`.
@@ -205,7 +210,9 @@ must land on the same tree, so the order is fixed and each step is checkable:
    first time.
 2. For each mechanism the derivation returned `not warranted`, apply its
    removal shape — and for the event log, note that the ROLE decides what
-   comes out even when the log itself stays. The derivation reference's "What removal actually costs"
+   comes out even when the log itself stays. The event log and its example
+   are not trimmed by hand: the unselected example's removal set lives in
+   `select-example.sh`. The derivation reference's "What removal actually costs"
    table says which of three shapes each mechanism has —
    **package + wiring**, **wiring only**, or **declaration only** — and the
    nine-item debris list says what a package-shaped removal leaves behind.
@@ -227,14 +234,12 @@ property rather than a preference; no absent mechanism is still named in
 `coverage-floors.txt` or the `Makefile` guards; and the probe's report shows
 NA where the spec declines rather than a shorter report with rows missing.
 
-**When the derivation and the template disagree, say so and stop.** The
-template's example domain is a fold (`Apply(state, event)`) and its app layer
-journals before applying — so the event log is not a package the example uses,
-it is the example's shape across three layers. A service the derivation says
-is not event-sourced therefore cannot be scaffolded by omission today: you
-would produce a broken event-sourced skeleton, not a CRUD one. The derivation
-reference states this blocker and its scope. Tell the human plainly rather
-than shipping a broken tree or silently shipping the full one.
+**Stop only for an unsupported language or store.** The templates are Go over
+Postgres. A request in another language (Rust, say) or on a store neither
+example speaks is not scaffolded by improvisation: say so and stop with
+`blocked_on: language-unsupported`. A non-event-sourced service is NOT a stop:
+it selects `crud` in step 1. `template-crud/README.md` lists what that
+example still owes; carry those items into the spec as open, never as done.
 
 What ships, for the mechanisms that survive derivation:
 

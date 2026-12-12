@@ -601,48 +601,32 @@ not decoration.
 **One row deliberately does not honour the decline, and must not.**
 `replay-corpus` requires `regressions/*/events.json` and a green harness
 whether or not event sourcing applies. That is correct — the LOG is derived,
-the CORPUS is not — and it is also the first place a non-event-sourced
-scaffold gets stuck, because the template's corpus harness drives
-`domain.Apply(state, event)`. A CRUD service still owes a corpus; it owes one
-driven through *its* real path, which is not that one.
+the CORPUS is not. The `events` example's harness drives
+`domain.Apply(state, event)`; a CRUD service still owes a corpus, driven
+through its own real write path, which the `crud` example ships.
 
-## The blocker: the example is monolithically event-sourced
+## Selecting the example: events or CRUD
 
-The CRUD case in the worked examples above says six of seven mechanisms fall
-away. **That tree cannot be produced from this template today**, and the
-reason is not a missing instruction:
+The event-log verdict is also the scaffold's selector. The `events` example's
+domain is a fold (`Apply(state, event)`) and its app layer journals before
+applying, so the log is the example's shape across three layers and cannot be
+removed by omission. That is why there are two examples instead of one trimmed:
 
-- `internal/domain` is `Apply(state, event) -> (state, []Effect)` — the fold
-  itself, not a domain that happens to be logged;
-- `internal/app` journals before applying, and its constructor requires the
-  journal port;
-- `internal/domain/replay_corpus_test.go` drives fixtures through that fold.
+| verdict (§1) | example | `scripts/select-example.sh` |
+|---|---|---|
+| role `produce`, `consume` or `both` | `events`: fold domain, journal-first app, event log, outbox, relay, replay corpus over `Apply` | `events <dest>` (a plain copy of `template/`) |
+| role `none` | `crud`: state-machine domain over a current row, repository port with a fake and a pgx SQL adapter, HTTP adapter, composition root with tracing, contract tests (fake and real Postgres), replay corpus through the real write path, fuzz/sim/e2e/kill-durability targets, its own `production.yaml` with declined event-sourced mechanisms and three ratified invariants | `crud <dest>` |
 
-So the event log is not a package the example *uses*. The example **is** the
-mechanism, expressed across three layers. Omitting the log from this template
-does not yield a CRUD scaffold; it yields a broken event-sourced one.
+The unselected example's removal set is data inside `select-example.sh`, and a
+pattern that matches nothing fails the script, so it cannot drift from the
+template. Do not restate it here or amputate by hand.
 
-What is genuinely good here, and worth stating because it bounds the problem:
-the layering already holds everywhere else. `internal/app`, `internal/domain`,
-`internal/adapter/in/healthhttp` and `verification/conformance` contain **zero
-real imports** of `platform/eventlog` or `adapter/out/store` — they mention
-them only in prose, because app declares its own ports and the concrete
-implementations satisfy them structurally. The only real importers are the
-composition root and the e2e lane. The blast radius is small; the example's
-shape is the whole problem.
-
-**What would unblock it:** a second example domain that is not a fold — the
-same zones, the same gates, arbitrary writes instead of `Apply` — so the
-scaffold selects an example rather than amputating one. That is a template
-change, not a documentation change, and until it lands the honest scope of
-this derivation is:
-
-> The derivation is executable today for mechanisms whose removal is
-> **wiring-only** or **declaration-only**, and for the package-shaped ones on
-> a repo whose domain is already not a fold (`prod-bootstrap`'s case). For
-> `prod-new` scaffolding a non-event-sourced service, the derivation produces
-> the correct verdicts and the scaffold cannot yet honour them. Say so to the
-> human rather than shipping a broken tree or a silently full one.
+`crud` keeps every dimension the derivation says survives (§B above: bounded
+boot, bounded storage, the corpus, counters, the contract, every gate); only
+the event machinery is gone. It is not finished: `template-crud/README.md`
+names what remains owed (for instance the probe rows and architecture rule
+its status section lists). Record those as open work in the new service's
+spec. Only an unsupported language or store stops a scaffold.
 
 ---
 

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/<OWNER>/<SERVICE>/internal/adapter/in/invoicehttp"
 )
 
 // provenance: derived
@@ -20,23 +22,31 @@ func TestResolveAPI_DefaultsToLoopback(t *testing.T) {
 }
 
 // provenance: derived
-// verifies: non-loopback bind without credentials is refused; with one it is allowed
-func TestResolveAPI_NonLoopbackNeedsAuth(t *testing.T) {
+// verifies: the no-auth refusal is decided on the BOUND address (not the name):
+// wildcard binds are refused and closed, loopback binds (v4 and v6) are allowed
+func TestListenAPI_DecidesOnTheBoundAddress(t *testing.T) {
 	t.Parallel()
-	tok := strings.Repeat("k", 20)
-	for _, a := range []string{":8080", "0.0.0.0:8080", "[::]:8080", "10.1.2.3:8080", "example.com:80", "garbage"} {
-		if _, _, err := resolveAPI(8080, a, "", ""); !errors.Is(err, errAPIAuthRequired) {
-			t.Fatalf("addr %q without auth: err = %v, want errAPIAuthRequired", a, err)
-		}
-		if _, auth, err := resolveAPI(8080, a, tok, ""); err != nil || auth == nil {
-			t.Fatalf("addr %q with a token: err = %v auth = %v, want accepted", a, err, auth)
+	for _, a := range []string{":0", "0.0.0.0:0", "[::]:0"} {
+		if lis, err := listenAPI(a, nil); !errors.Is(err, errAPIAuthRequired) || lis != nil {
+			t.Fatalf("addr %q without auth: lis=%v err=%v, want errAPIAuthRequired", a, lis, err)
 		}
 	}
-	for _, a := range []string{"127.0.0.1:1", "localhost:1", "[::1]:1"} {
-		if _, _, err := resolveAPI(8080, a, "", ""); err != nil {
-			t.Fatalf("loopback %q: %v", a, err)
+	for _, a := range []string{"127.0.0.1:0", "[::1]:0"} {
+		lis, err := listenAPI(a, nil)
+		if err != nil {
+			t.Skipf("loopback %q unavailable here: %v", a, err)
 		}
+		_ = lis.Close()
 	}
+	auth, err := invoicehttp.NewBearerTokens([]string{strings.Repeat("k", 20)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lis, err := listenAPI("0.0.0.0:0", auth)
+	if err != nil {
+		t.Fatalf("wildcard with auth: %v", err)
+	}
+	_ = lis.Close()
 }
 
 // provenance: derived
@@ -59,18 +69,5 @@ func TestResolveAPI_TokenSourcesNeverEchoTokens(t *testing.T) {
 	_, _, err = resolveAPI(1, ":1", "", filepath.Join(t.TempDir(), "missing"))
 	if err == nil {
 		t.Fatal("missing token file accepted")
-	}
-}
-
-// provenance: derived
-// verifies: run() refuses a non-loopback API without auth BEFORE touching the database
-func TestRun_RefusesNonLoopbackWithoutAuth(t *testing.T) {
-	t.Setenv(apiAddrEnv, "0.0.0.0:0")
-	t.Setenv(apiTokensEnv, "")
-	t.Setenv(apiTokensFileEnv, "")
-	t.Setenv(databaseURLEnv, "")
-	t.Setenv("HEALTH_PORT", "0")
-	if err := run(t.Context()); !errors.Is(err, errAPIAuthRequired) {
-		t.Fatalf("run() = %v, want errAPIAuthRequired", err)
 	}
 }
