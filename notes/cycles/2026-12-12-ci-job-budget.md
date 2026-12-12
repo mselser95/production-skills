@@ -119,3 +119,17 @@ Fix: a per-row column `@plain-strace` in benchmarks/suite-inputs.tsv; the tracer
 declares it (scripts/suite-inputs-check.sh); the cache recorder and the CI planner ignore the column (it is no pathspec).
 Only select-example-selftest declares it; the other rows (kafka 541 s -> 101 s on shard 0) keep the filter.
 No retry anywhere. Proof: suite-inputs-check-selftest cases bpf_default_row / plain_strace_row.
+
+## Correction (2026-12-12, run on cbbfba6f): the `--seccomp-bpf` hypothesis above is REFUTED
+select-example-selftest already carried `@plain-strace` (no `--seccomp-bpf`) on cbbfba6f and still died:
+`FAIL scripts/tests/select-example-selftest.sh: the suite exited 1 under strace ... go build ./... | strace:
+ptrace(PTRACE_LISTEN,pid:7301,sig:0): Input/output error`. Plain `strace -ff` hits the same EIO on `go build` (a
+multi-threaded tracee, the known strace group-stop race), so the filter was never the cause. More strace flags are not the
+next step. No retry.
+Mechanism now: row column `@untraceable:<YYYY-MM-DD>:<reason>` (date mandatory, <= 2026-12-26, FAIL once past, refused
+without date or reason). scripts/suite-inputs-check.sh does not trace that row, prints `UNTRACED <suite> until <date>:
+<reason>`, and keeps its declared inputs (cache key, pre-push guard); the CI planner and the cache recorder ignore the column.
+`@plain-strace` stays (cheap, no other row uses it today).
+Next step before 2026-12-26: trace select-example-selftest with its Go build cache pre-warmed (so `go build` forks no
+compile fan-out under the tracer), or under another tracer (`bpftrace` or fanotify-based file-access logging), then drop
+the flag.

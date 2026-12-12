@@ -215,9 +215,25 @@ for suite in ${suites[@]+"${suites[@]}"}; do
   [ -n "$row" ] || die "no row for $suite in $tsv"
   [ -f "$root/$suite" ] || die "the suite file $suite does not exist under $root"
   IFS=$'\t' read -r -a ps <<<"$row"
-  paths=(); tools=$shared_tools; usegit=0; bpf=--seccomp-bpf
-  for e in "${ps[@]}"; do case $e in tool:*) tools=$tools$'\n'${e#tool:} ;; @git) usegit=1 ;; @plain-strace) bpf='' ;; *) paths+=("$e") ;; esac; done
+  paths=(); tools=$shared_tools; usegit=0; bpf=--seccomp-bpf; untr=''
+  for e in "${ps[@]}"; do case $e in tool:*) tools=$tools$'\n'${e#tool:} ;; @git) usegit=1 ;; @plain-strace) bpf='' ;; @untraceable*) untr=$e ;; *) paths+=("$e") ;; esac; done
   ((${#paths[@]})) || die "the row for $suite declares no pathspec"
+  if [ -n "$untr" ]; then
+    # `@untraceable:<YYYY-MM-DD>:<reason>`: the tracer cannot trace this suite today. Dated (<= 2026-12-26) and reasoned, or refused; past its date it FAILS.
+    # Its DECLARED inputs stay as they are (the pre-push guard and the cache key still use them); only the proof by trace is skipped, loudly.
+    u_date=${untr#@untraceable:}; u_reason=${u_date#*:}; u_date=${u_date%%:*}
+    [[ $untr == @untraceable:* && $untr == *:*:* ]] || die "$suite: '@untraceable' needs a date and a reason: @untraceable:<YYYY-MM-DD>:<reason>"
+    [[ $u_date =~ ^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$ ]] || die "$suite: @untraceable date '$u_date' is not YYYY-MM-DD"
+    [ -n "${u_reason// /}" ] || die "$suite: @untraceable needs a reason after the date"
+    [[ $u_date > 2026-12-26 ]] && die "$suite: @untraceable date $u_date is past the 2026-12-26 cap"
+    if [[ ${SUITE_INPUTS_TODAY:-$(date +%F)} > $u_date ]]; then
+      echo "FAIL $suite: @untraceable expired on $u_date ($u_reason): trace it again or move the date with a new reason"
+      rc=1
+    else
+      echo "UNTRACED $suite until $u_date: $u_reason"
+    fi
+    continue
+  fi
   printf '%s\n' "$tools" | LC_ALL=C sort -u >"$scratch/dtools"
   git -C "$root" ls-files -z --cached --others --exclude-standard -- ${paths[@]+"${paths[@]}"} | tr '\0' '\n' | LC_ALL=C sort -u >"$scratch/declared" || die "git ls-files failed for $suite"
   rm -f "$scratch"/trace.* "$scratch"/reads* "$scratch/rel" "$scratch"/u.*
