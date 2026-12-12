@@ -155,6 +155,12 @@ for label, dirs in (("template", ("template",)), ("template-crud", ("template", 
         ("npm ci --prefix web accepted", "npm ci --prefix web", True),
         ("no test command refused", "echo hi", False)):
         want(label + ": react_ui " + nm, n.react_ui(C({**ui, ".github/workflows/ci.yaml": "      - run: " + ci + "\n"})), ok)
+    # plain-JS React (no JSX): a module importing react counts; a js file that never imports react does not
+    ci = {".github/workflows/ci.yaml": "      - run: npm --prefix web run test\n"}
+    js = {"web/package.json": '{"dependencies":{"react":"1"},"scripts":{"test":"x"}}', **ci}
+    want(label + ": react_ui plain-JS react module + js test accepted", n.react_ui(C({**js, "web/react.js": "import React from 'react'\nimport { createRoot } from 'react-dom/client'\n", "web/app.test.js": "import { it } from 'vitest'\n"})), True)
+    want(label + ": react_ui js never importing react refused", n.react_ui(C({**js, "web/app.js": "export const x = 1\n", "web/app.test.js": "x"})), False)
+    want(label + ": react_ui react module without a test refused", n.react_ui(C({**js, "web/react.js": "import React from 'react'\n"})), False)
     # --- 7. observability test naming the manifest
     OB = {"observability/spans.yaml": "- name: a\n", "observability/emitted-metrics.yaml": "- name: x_total\n- name: svc_build_info\n",
           "internal/app/a.go": 'package app\n// x_total svc_build_info type Tracer interface noop .Start( /metrics request_id pprof\ntype Tracer interface{}\nvar noop = 1\nfunc f(){ t.Start(1) }\n'}

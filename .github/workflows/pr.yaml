@@ -62,10 +62,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
     env:
       EVIDENCE_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
-      EVIDENCE_SHARDS: "8"
+      EVIDENCE_SHARDS: "24"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -261,6 +261,15 @@ jobs:
         with:
           fetch-depth: 0
 
+      # PyYAML 6.0.2 has no wheel for this runner's Python, so pip BUILT it from the sdist on every run (16 s).
+      # The pip cache holds the built wheel, keyed by the pin; restored everywhere, saved on a master push only.
+      - name: restore the pip cache (read-only on PRs)
+        id: pipcache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pip
+          key: fast-pip-v1-${{ runner.os }}-pyyaml-6.0.2
+
       # PINNED: the definition of "green" must not move when GitHub rebuilds its image.
       - name: python + PyYAML (skills-static parses frontmatter as real YAML)
         run: |
@@ -278,6 +287,29 @@ jobs:
           command -v shellcheck
           shellcheck --version | grep '^version:'
 
+      # TOOL BINARIES, CACHED BY PIN (2026-12-12 job budget): `go install` of gitleaks and actionlint compiled
+      # both from source on every run (about 27 s of a 100 s job). The key IS the two pinned versions, so a
+      # restored binary is exactly the pinned one; a PR only restores (the save below is master push only, the
+      # same trust rule as the gate cache). The install lines below stay and run only on a miss.
+      - name: restore the pinned gitleaks + actionlint binaries (read-only on PRs)
+        id: tools
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/go/bin
+          key: fast-tools-v1-${{ runner.os }}-gitleaks-8.21.2-actionlint-1.7.7
+
+      # THE SHELLCHECK VERDICT CACHE (scripts/lint-parallel.sh, content-addressed: the key holds the file's bytes,
+      # shellcheck's version, the flags and every .shellcheckrc). `make lint` was 61 of the 94 s of check-fast, all
+      # cold. A PR only serves (GATE_CACHE=readonly); the only store is a green push to master (mode `on`).
+      - name: restore the shellcheck verdict cache (read-only on PRs)
+        id: lintcache
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/gate-cache
+          key: lint-cache-v1-${{ runner.os }}-${{ github.sha }}
+          restore-keys: |
+            lint-cache-v1-${{ runner.os }}-
+
       # skill-weight, kept as named lines: _shared/probes/skill-weight-selftest.sh's wiring
       # check greps THIS file for exactly these two standalone lines, and a selftest may not
       # be edited to accommodate a workflow change. (The probe itself is also a gate of
@@ -294,8 +326,8 @@ jobs:
       # once removed (AWS's documentation keys are allowlisted and prove nothing).
       - name: secret scanning (blocking)
         run: |
-          go install github.com/zricethezav/gitleaks/v8@v8.21.2
           GOBIN="$(go env GOPATH)/bin"
+          [ -x "$GOBIN/gitleaks" ] || go install github.com/zricethezav/gitleaks/v8@v8.21.2
           "$GOBIN/gitleaks" detect --source . --no-banner --redact --exit-code 1
 
       # ADVISORY, and printed rather than gated: refreshing the benchmark scores needs Codex
@@ -312,7 +344,7 @@ jobs:
       # from the lint would leave the workflows with the most blast radius unchecked).
       - name: actionlint
         run: |
-          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+          [ -x "$(go env GOPATH)/bin/actionlint" ] || go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
           AL="$(go env GOPATH)/bin/actionlint"
           "$AL" -color .github/workflows/pr.yaml
           mkdir -p /tmp/tmpl-wf
@@ -331,10 +363,34 @@ jobs:
       # actionlint is installed by the step above; PATH does not survive between steps, so it
       # is re-exported rather than reinstalled.
       - name: make check-fast (each gate runs once, here)
+        env:
+          GATE_CACHE_DIR: ${{ runner.temp }}/gate-cache
+          GATE_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && 'on' || 'readonly' }}
         run: |
           GOBIN="$(go env GOPATH)/bin"
           export PATH="$GOBIN:$PATH"
           make check-fast
+
+      - name: save the pip cache (master push only)
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.pipcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/pip
+          key: fast-pip-v1-${{ runner.os }}-pyyaml-6.0.2
+
+      - name: save the pinned tool binaries (master push only)
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/go/bin
+          key: fast-tools-v1-${{ runner.os }}-gitleaks-8.21.2-actionlint-1.7.7
+
+      - name: save the shellcheck verdict cache (master push only)
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.lintcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/gate-cache
+          key: lint-cache-v1-${{ runner.os }}-${{ github.sha }}
 
       - name: upload the check-fast evidence lines
         if: always()
@@ -363,7 +419,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      EVIDENCE_SHARDS: "8"
+      EVIDENCE_SHARDS: "24"
       # Same id as the producers: `make evidence` attests only to lines carrying it, so a
       # stale results file (a re-run on a reused workspace, a cache) can never be attested.
       EVIDENCE_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
@@ -610,16 +666,84 @@ jobs:
         include:
           - {name: "small", suites: "gate-cache-wiring grade-findings-sh grade-findings-py", i: 0, n: 1}
           - {name: "evidence-cache-ci", suites: "evidence-cache-ci", i: 0, n: 1}
-          - {name: "selftest-pool 0/2", suites: "selftest-pool", i: 0, n: 2}
-          - {name: "selftest-pool 1/2", suites: "selftest-pool", i: 1, n: 2}
-          - {name: "gate-run-cached 0/3", suites: "gate-run-cached", i: 0, n: 3}
-          - {name: "gate-run-cached 1/3", suites: "gate-run-cached", i: 1, n: 3}
-          - {name: "gate-run-cached 2/3", suites: "gate-run-cached", i: 2, n: 3}
-          - {name: "lint-parallel 0/5", suites: "lint-parallel", i: 0, n: 5}
-          - {name: "lint-parallel 1/5", suites: "lint-parallel", i: 1, n: 5}
-          - {name: "lint-parallel 2/5", suites: "lint-parallel", i: 2, n: 5}
-          - {name: "lint-parallel 3/5", suites: "lint-parallel", i: 3, n: 5}
-          - {name: "lint-parallel 4/5", suites: "lint-parallel", i: 4, n: 5}
+          - {name: "selftest-pool 0/4", suites: "selftest-pool", i: 0, n: 4}
+          - {name: "selftest-pool 1/4", suites: "selftest-pool", i: 1, n: 4}
+          - {name: "selftest-pool 2/4", suites: "selftest-pool", i: 2, n: 4}
+          - {name: "selftest-pool 3/4", suites: "selftest-pool", i: 3, n: 4}
+          - {name: "gate-run-cached 0/6", suites: "gate-run-cached", i: 0, n: 6}
+          - {name: "gate-run-cached 1/6", suites: "gate-run-cached", i: 1, n: 6}
+          - {name: "gate-run-cached 2/6", suites: "gate-run-cached", i: 2, n: 6}
+          - {name: "gate-run-cached 3/6", suites: "gate-run-cached", i: 3, n: 6}
+          - {name: "gate-run-cached 4/6", suites: "gate-run-cached", i: 4, n: 6}
+          - {name: "gate-run-cached 5/6", suites: "gate-run-cached", i: 5, n: 6}
+          - {name: "lint-parallel 0/8", suites: "lint-parallel", i: 0, n: 8}
+          - {name: "lint-parallel 1/8", suites: "lint-parallel", i: 1, n: 8}
+          - {name: "lint-parallel 2/8", suites: "lint-parallel", i: 2, n: 8}
+          - {name: "lint-parallel 3/8", suites: "lint-parallel", i: 3, n: 8}
+          - {name: "lint-parallel 4/8", suites: "lint-parallel", i: 4, n: 8}
+          - {name: "lint-parallel 5/8", suites: "lint-parallel", i: 5, n: 8}
+          - {name: "lint-parallel 6/8", suites: "lint-parallel", i: 6, n: 8}
+          - {name: "lint-parallel 7/8", suites: "lint-parallel", i: 7, n: 8}
+          - {name: "host-live-smoke 0/60", suites: "host-live-smoke", i: 0, n: 60}
+          - {name: "host-live-smoke 1/60", suites: "host-live-smoke", i: 1, n: 60}
+          - {name: "host-live-smoke 2/60", suites: "host-live-smoke", i: 2, n: 60}
+          - {name: "host-live-smoke 3/60", suites: "host-live-smoke", i: 3, n: 60}
+          - {name: "host-live-smoke 4/60", suites: "host-live-smoke", i: 4, n: 60}
+          - {name: "host-live-smoke 5/60", suites: "host-live-smoke", i: 5, n: 60}
+          - {name: "host-live-smoke 6/60", suites: "host-live-smoke", i: 6, n: 60}
+          - {name: "host-live-smoke 7/60", suites: "host-live-smoke", i: 7, n: 60}
+          - {name: "host-live-smoke 8/60", suites: "host-live-smoke", i: 8, n: 60}
+          - {name: "host-live-smoke 9/60", suites: "host-live-smoke", i: 9, n: 60}
+          - {name: "host-live-smoke 10/60", suites: "host-live-smoke", i: 10, n: 60}
+          - {name: "host-live-smoke 11/60", suites: "host-live-smoke", i: 11, n: 60}
+          - {name: "host-live-smoke 12/60", suites: "host-live-smoke", i: 12, n: 60}
+          - {name: "host-live-smoke 13/60", suites: "host-live-smoke", i: 13, n: 60}
+          - {name: "host-live-smoke 14/60", suites: "host-live-smoke", i: 14, n: 60}
+          - {name: "host-live-smoke 15/60", suites: "host-live-smoke", i: 15, n: 60}
+          - {name: "host-live-smoke 16/60", suites: "host-live-smoke", i: 16, n: 60}
+          - {name: "host-live-smoke 17/60", suites: "host-live-smoke", i: 17, n: 60}
+          - {name: "host-live-smoke 18/60", suites: "host-live-smoke", i: 18, n: 60}
+          - {name: "host-live-smoke 19/60", suites: "host-live-smoke", i: 19, n: 60}
+          - {name: "host-live-smoke 20/60", suites: "host-live-smoke", i: 20, n: 60}
+          - {name: "host-live-smoke 21/60", suites: "host-live-smoke", i: 21, n: 60}
+          - {name: "host-live-smoke 22/60", suites: "host-live-smoke", i: 22, n: 60}
+          - {name: "host-live-smoke 23/60", suites: "host-live-smoke", i: 23, n: 60}
+          - {name: "host-live-smoke 24/60", suites: "host-live-smoke", i: 24, n: 60}
+          - {name: "host-live-smoke 25/60", suites: "host-live-smoke", i: 25, n: 60}
+          - {name: "host-live-smoke 26/60", suites: "host-live-smoke", i: 26, n: 60}
+          - {name: "host-live-smoke 27/60", suites: "host-live-smoke", i: 27, n: 60}
+          - {name: "host-live-smoke 28/60", suites: "host-live-smoke", i: 28, n: 60}
+          - {name: "host-live-smoke 29/60", suites: "host-live-smoke", i: 29, n: 60}
+          - {name: "host-live-smoke 30/60", suites: "host-live-smoke", i: 30, n: 60}
+          - {name: "host-live-smoke 31/60", suites: "host-live-smoke", i: 31, n: 60}
+          - {name: "host-live-smoke 32/60", suites: "host-live-smoke", i: 32, n: 60}
+          - {name: "host-live-smoke 33/60", suites: "host-live-smoke", i: 33, n: 60}
+          - {name: "host-live-smoke 34/60", suites: "host-live-smoke", i: 34, n: 60}
+          - {name: "host-live-smoke 35/60", suites: "host-live-smoke", i: 35, n: 60}
+          - {name: "host-live-smoke 36/60", suites: "host-live-smoke", i: 36, n: 60}
+          - {name: "host-live-smoke 37/60", suites: "host-live-smoke", i: 37, n: 60}
+          - {name: "host-live-smoke 38/60", suites: "host-live-smoke", i: 38, n: 60}
+          - {name: "host-live-smoke 39/60", suites: "host-live-smoke", i: 39, n: 60}
+          - {name: "host-live-smoke 40/60", suites: "host-live-smoke", i: 40, n: 60}
+          - {name: "host-live-smoke 41/60", suites: "host-live-smoke", i: 41, n: 60}
+          - {name: "host-live-smoke 42/60", suites: "host-live-smoke", i: 42, n: 60}
+          - {name: "host-live-smoke 43/60", suites: "host-live-smoke", i: 43, n: 60}
+          - {name: "host-live-smoke 44/60", suites: "host-live-smoke", i: 44, n: 60}
+          - {name: "host-live-smoke 45/60", suites: "host-live-smoke", i: 45, n: 60}
+          - {name: "host-live-smoke 46/60", suites: "host-live-smoke", i: 46, n: 60}
+          - {name: "host-live-smoke 47/60", suites: "host-live-smoke", i: 47, n: 60}
+          - {name: "host-live-smoke 48/60", suites: "host-live-smoke", i: 48, n: 60}
+          - {name: "host-live-smoke 49/60", suites: "host-live-smoke", i: 49, n: 60}
+          - {name: "host-live-smoke 50/60", suites: "host-live-smoke", i: 50, n: 60}
+          - {name: "host-live-smoke 51/60", suites: "host-live-smoke", i: 51, n: 60}
+          - {name: "host-live-smoke 52/60", suites: "host-live-smoke", i: 52, n: 60}
+          - {name: "host-live-smoke 53/60", suites: "host-live-smoke", i: 53, n: 60}
+          - {name: "host-live-smoke 54/60", suites: "host-live-smoke", i: 54, n: 60}
+          - {name: "host-live-smoke 55/60", suites: "host-live-smoke", i: 55, n: 60}
+          - {name: "host-live-smoke 56/60", suites: "host-live-smoke", i: 56, n: 60}
+          - {name: "host-live-smoke 57/60", suites: "host-live-smoke", i: 57, n: 60}
+          - {name: "host-live-smoke 58/60", suites: "host-live-smoke", i: 58, n: 60}
+          - {name: "host-live-smoke 59/60", suites: "host-live-smoke", i: 59, n: 60}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -719,13 +843,17 @@ jobs:
           # postgres too: the scrape test always starts the PLAIN compose, on both legs, so the
           # timescale leg would otherwise pull it cold inside the start cap.
           d=prod-new/modules/db-postgres/db
-          for spec in "$d/image.lock postgres" "$d/observability/image.lock exporter" "$d/observability/image.lock prometheus"; do
+          # the timescale leg's bootstrap test would otherwise pull timescaledb cold INSIDE its own run: same lock, same loop
+          TS=; [ "$DB_VARIANT" = timescale ] && TS=1
+          for spec in "$d/image.lock postgres" "$d/observability/image.lock exporter" "$d/observability/image.lock prometheus" ${TS:+"$d/image.lock timescaledb"}; do
             lock=${spec% *}; k=${spec#* }
             image=$(sed -n "s/^$k\.image = //p" "$lock")
             digest=$(sed -n "s/^$k\.digest = //p" "$lock")
             if [ -z "$image" ] || [ -z "$digest" ]; then echo "db: no $k image in $lock" >&2; exit 1; fi
-            docker pull --quiet "$image@$digest"
+            docker pull --quiet "$image@$digest" &
           done
+          # the pulls are independent; `wait` on each pid so one failure fails the step
+          for pid in $(jobs -p); do wait "$pid" || { echo "db: a docker pull failed" >&2; exit 1; }; done
 
       - name: db-postgres bootstrap test (${{ matrix.variant }})
         if: steps.changed.outputs.run == 'true'

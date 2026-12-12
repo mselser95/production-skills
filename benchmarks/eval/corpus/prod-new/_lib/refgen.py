@@ -12,6 +12,7 @@ RAT = o.get("ratified", [])
 CAND = o.get("candidates", [])
 CAPS = o.get("classes", [["store", "source_of_truth"]])
 UI, HEADLESS = o.get("ui", False), o.get("headless", False)
+EVENTLOG = o.get("eventlog", False)
 f = {}
 
 
@@ -193,6 +194,53 @@ func FuzzValidate(f *testing.F) {
 func BenchmarkValidate(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		_ = Validate(Record{ID: "a", Body: "x"})
+	}
+}
+""")
+if EVENTLOG:
+    put("migrations/0002_events.sql", "CREATE TABLE events (\n  stream_id text NOT NULL,\n  version int NOT NULL,\n  kind text NOT NULL,\n  payload text NOT NULL,\n  PRIMARY KEY (stream_id, version)\n);\n")
+    put("internal/domain/events.go", """package domain
+
+// Event is one appended fact; the log is the source of truth and state is a fold over it.
+type Event struct {
+	Stream  string
+	Version int
+	Kind    string
+	Amount  int
+}
+
+// State is rebuilt only by Replay.
+type State struct {
+	Version int
+	Total   int
+}
+
+// Apply folds one event into the state: pure, no clock, no I/O.
+func Apply(s State, e Event) State {
+	return State{Version: e.Version, Total: s.Total + e.Amount}
+}
+
+// Replay rebuilds the state of a stream from its events.
+func Replay(es []Event) State {
+	var s State
+	for _, e := range es {
+		s = Apply(s, e)
+	}
+	return s
+}
+""")
+    put("internal/domain/events_test.go", """package domain
+
+import "testing"
+
+func TestReplayEqualsIncremental(t *testing.T) {
+	es := []Event{{Stream: "a", Version: 1, Kind: "added", Amount: 2}, {Stream: "a", Version: 2, Kind: "added", Amount: 3}}
+	var inc State
+	for _, e := range es {
+		inc = Apply(inc, e)
+	}
+	if got := Replay(es); got != inc || got.Total != 5 || got.Version != 2 {
+		t.Fatalf("replay %+v != incremental %+v", got, inc)
 	}
 }
 """)
@@ -593,7 +641,7 @@ func TestConsume(t *testing.T) {
 # production.yaml
 inv = ("invariants:\n" + "".join("  - id: %s\n    ratified_by: human\n" % i for i in RAT)) if RAT else "invariants: []\n"
 pend = ("invariants_pending_ratification:\n" + "".join("  - id: %s\n" % i for i in CAND)) if CAND else ""
-oos = ("out_of_scope:\n  - item: event log\n    reason: every capability is a source of truth or an external read so there is nothing to replay\n"
+oos = ("out_of_scope:\n" + ("" if EVENTLOG else "  - item: event log\n    reason: every capability is a source of truth or an external read so there is nothing to replay\n")
        + ("" if any(c == "external_effect" for _, c in CAPS) else "  - item: outbox\n    reason: no capability causes an external effect that a crash could lose\n"))
 if HEADLESS:
     oos += "  - item: inbound trace extraction\n    reason: queue consumer that nothing calls so extraction would only mint root spans nobody parents\n"

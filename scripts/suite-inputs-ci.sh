@@ -7,6 +7,8 @@
 #     (a row, the tracer or the key changed: every suite is suspect), or with --all (push to master, no base);
 #   - otherwise only the rows whose suite file or declared pathspecs changed (an unchanged suite has unchanged reads, and a changed one is a
 #     cache MISS anyway, so tracing it costs one more run of that suite).
+# With benchmarks/suite-inputs-shards.tsv present, --shard uses ITS suite->shard plan (balanced by measured seconds; scripts/tests/suite-inputs-shards-selftest.sh pins that
+# every traced suite is in it exactly once); without the file (a scratch repo) it is the round-robin above.
 # Missing strace is exit 2 from the tracer, passed on: never a pass. Nothing to trace prints it and exits 0.
 # --shard I/N keeps every N-th traced suite starting at I (0-based, in table order), so the job can be a matrix: the worst case (every row traced)
 # is split across N runners, and a suite lands in exactly one shard. A shard with no suites says so and exits 0.
@@ -14,7 +16,7 @@
 # provenance: candidate; ttl: 2027-03-05; pinning: true
 set -uo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 2
-base=origin/master all=0 list=0 shard='' shardset=0 tracer=scripts/suite-inputs-check.sh tsv=${SUITE_INPUTS_TSV:-benchmarks/suite-inputs.tsv}
+base=origin/master all=0 list=0 shard='' shardset=0 tracer=scripts/suite-inputs-check.sh tsv=${SUITE_INPUTS_TSV:-benchmarks/suite-inputs.tsv} plan=${SUITE_INPUTS_SHARDS:-benchmarks/suite-inputs-shards.tsv}
 while [ $# -gt 0 ]; do
   case $1 in
     --base) [ $# -ge 2 ] || { echo "suite-inputs-ci: --base wants a ref" >&2; exit 2; }; base=$2; shift 2 ;;
@@ -49,7 +51,24 @@ while IFS=$'\t' read -r -a f; do
 done < "$tsv"
 if [ -n "$shard" ]; then
   mine=(); k=0
-  for t in ${suites[@]+"${suites[@]}"}; do [ $((k % ${shard#*/})) -eq "${shard%/*}" ] && mine+=("$t"); k=$((k + 1)); done
+  if [ -r "$plan" ]; then
+    # the measured plan: suite -> shard, balanced by cost. A plan row naming a shard >= N would silently drop its suite, and a traced suite with
+    # no row would land nowhere: both are exit 2 = red, never a quiet skip.
+    declare -A pl=()
+    while IFS=$'\t' read -r s i _; do
+      case "$s" in ''|'#'*) continue ;; esac
+      case "$i" in ''|*[!0-9]*) echo "suite-inputs-ci: $plan: bad shard '$i' for $s" >&2; exit 2 ;; esac
+      [ "$i" -lt "${shard#*/}" ] || { echo "suite-inputs-ci: $plan: $s is on shard $i but the run has ${shard#*/} shards" >&2; exit 2; }
+      [ -z "${pl[$s]+x}" ] || { echo "suite-inputs-ci: $plan: $s appears twice" >&2; exit 2; }
+      pl[$s]=$i
+    done < "$plan"
+    for t in ${suites[@]+"${suites[@]}"}; do
+      [ -n "${pl[$t]+x}" ] || { echo "suite-inputs-ci: $t is traced but has no row in $plan (add it, with its measured seconds)" >&2; exit 2; }
+      [ "${pl[$t]}" -eq "${shard%/*}" ] && mine+=("$t")
+    done
+  else
+    for t in ${suites[@]+"${suites[@]}"}; do [ $((k % ${shard#*/})) -eq "${shard%/*}" ] && mine+=("$t"); k=$((k + 1)); done
+  fi
   suites=("${mine[@]+"${mine[@]}"}")
 fi
 if [ ${#suites[@]} -eq 0 ]; then echo "suite-inputs-ci: no cached row changed against ${mb:0:12}: nothing to trace" >&2; exit 0; fi

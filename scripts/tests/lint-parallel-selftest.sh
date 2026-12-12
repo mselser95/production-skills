@@ -38,6 +38,9 @@ unset LINT_CACHE LINT_CACHE_DIR GATE_CACHE GATE_CACHE_DIR LINT_JOBS LINT_SEVERIT
 SD="SCRIPT""DIR" # the directory-relative source-path keyword, for the real fixtures
 
 PERL=$(command -v perl) || { echo "prerequisite missing: perl (the selftest starts its helpers in their own process group with it)" >&2; exit 2; }
+# A launcher that ignores SIGPIPE (a python subprocess, a CI runner) hands that to every child, and a write to a closed pipe is then an
+# error the script shrugs off, not a death: the guard against piping a nested run into `head` could not see it. Start with the default.
+[ -n "${LINT_SELFTEST_PIPE_DEFAULT:-}" ] || exec env LINT_SELFTEST_PIPE_DEFAULT=1 "$PERL" -e '$SIG{PIPE} = "DEFAULT"; exec @ARGV or die "exec: $!"' "$BASH" "$0" "$@"
 T=$(mktemp -d "${TMPDIR:-/tmp}/lp.XXXXXX") || exit 2
 BASH_BIN=$BASH
 ORIG_PATH=$PATH
@@ -124,7 +127,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 mkdir -p "$T/home"; export HOME="$T/home"
-HARD=40 # seconds: the guard that turns a hung subject into a FAIL line
+HARD=${LINT_SELFTEST_HARD:-40} # seconds: the guard that turns a hung subject into a FAIL line; a mutant run injects a short one, so "never signals" is detected in seconds
 
 # ---- fixtures ---------------------------------------------------------------------
 newcase() { # name -> C R FILES_LOG; a repo with a, b, dup(=a), "sp ace/c d"
@@ -596,19 +599,19 @@ t_watchdog_claims_before_it_signals_and_is_reaped_without_term() {
   # (2) a caller that IGNORES TERM and a file that finishes first: the watchdog and its sleep are reaped
   #     with KILL, so the run returns at once and nothing is left (no wait for the watchdog's own sleep)
   local tm=$((10000 + $$ % 50000)) t0=$SECONDS
-  FAKE_NAP=30.0611 FAKE_EXIT_ON_TERM=1 LINT_FILE_TIMEOUT=1 LIM=25 lc; expect killed_run_rc 2 "$RC"
+  FAKE_NAP=30.0611 FAKE_EXIT_ON_TERM=1 LINT_FILE_TIMEOUT=1 LIM=$((HARD * 5 / 8)) lc; expect killed_run_rc 2 "$RC"
   grep -q 'timeout: ' "$C/err" || fail "no timeout line: $(cat "$C/err")"
   grep -q 'TOOL ERROR' "$C/err" && fail "the timeout surfaced as a tool error: $(cat "$C/err")"
   # hang bound: the nap is 30 s; a run that waited for it is stopped first by the 25 s guard above (HUNG), so this line is a second check
   [ $((SECONDS - t0)) -lt 25 ] || fail "took $((SECONDS - t0)) s for a 1 s timeout"
   # hang bound: the watchdog sleep is $tm s (10000+); a run that waits for it hits the 30 s guard
-  guarded 30 env PATH="$C/bin:$ORIG_PATH" LINT_FILE_TIMEOUT=$tm "$BASH_BIN" -c 'trap "" TERM; exec "$1" "$2"' x "$BASH_BIN" "$subject"
+  guarded $((HARD * 3 / 4)) env PATH="$C/bin:$ORIG_PATH" LINT_FILE_TIMEOUT=$tm "$BASH_BIN" -c 'trap "" TERM; exec "$1" "$2"' x "$BASH_BIN" "$subject"
   expect term_ignored_rc 0 "$RC"
   if pgrep -f "$C/sl $tm" > /dev/null; then fail "a watchdog sleep outlived the run: $(pgrep -fl "$C/sl $tm" | cut -c1-90 | tr '\n' '|')"; fi
 }
 t_no_watchdog_sleep_is_left_after_a_normal_run() {
   local tm=$((10000 + $$ % 50000)) # a marker no other process of this machine sleeps for
-  LIM=30 LINT_FILE_TIMEOUT=$tm lc; expect rc 0 "$RC" # hang bound: an unreaped watchdog sleeps $tm s (10000+)
+  LIM=$((HARD * 3 / 4)) LINT_FILE_TIMEOUT=$tm lc; expect rc 0 "$RC" # hang bound: an unreaped watchdog sleeps $tm s (10000+)
   sleep 0.3
   if pgrep -f "$C/sl $tm" > /dev/null; then fail "a watchdog sleep outlived the run: $(pgrep -fl "$C/sl $tm" | cut -c1-90 | tr '\n' '|')"; fi
 }
@@ -805,9 +808,15 @@ nested() { # nested <case> <env...> : run this selftest on one case, print its f
 t_nested_run_never_sends_a_signal_to_a_non_pid() {
   # A nested run whose stdout is read by `head -1` dies of SIGPIPE at its summary line and its EXIT trap then reaps with the
   # summary words still in its unflushed buffer: the refusal log (LINT_SELFTEST_KILLLOG) must stay empty.
-  local line n
+  # The nested run prints its case line and then, some milliseconds later, its summary; whether a closed `head` is seen by the
+  # summary write is a race (on Linux the summary often wins it: the mutant then survived). A pgrep that pauses first, which
+  # the run calls between the two lines (leak_check), makes the order deterministic: `head` is long gone at the summary.
+  local line n real
+  real=$(command -v pgrep) || real=""
+  mkdir -p "$T/nt.bin"
+  if [ -n "$real" ]; then printf '#!/bin/sh\nsleep 1\nexec "%s" "$@"\n' "$real" > "$T/nt.bin/pgrep"; chmod +x "$T/nt.bin/pgrep"; fi
   : > "$T/nt.killlog"
-  line=$(nested zero_tracked_sh_is_exit_2 LINT_SELFTEST_KILLLOG="$T/nt.killlog")
+  line=$(nested zero_tracked_sh_is_exit_2 LINT_SELFTEST_KILLLOG="$T/nt.killlog" PATH="$T/nt.bin:$PATH")
   case $line in ok*) ;; *) fail "the nested case did not pass: $line" ;; esac
   [ "$(cat "$T/nested.rc" 2> /dev/null)" = 0 ] || fail "the nested run did not exit 0: rc $(cat "$T/nested.rc" 2> /dev/null)"
   n=$(wc -c < "$T/nt.killlog" | tr -d ' ')
@@ -961,7 +970,7 @@ run_mutations() {
         cp "$subject" "$d/lint-parallel.sh"; mutate_into "$d/lint-parallel.sh" "$spec"
         if cmp -s "$subject" "$d/lint-parallel.sh"; then printf 'ERROR %-38s mutation did not change the script (marker missing?)\n' "$id"; green=$((green + 1)); continue; fi
         if ! mutant_parses "$d/lint-parallel.sh"; then printf 'ERROR %-38s mutant does not parse: %s\n' "$id" "$(grep -E 'syntax error|unexpected' "$C/err" | head -1)"; green=$((green + 1)); continue; fi
-        out=$(TMPDIR="$T/nt" LINT_PARALLEL_SUBJECT="$d/lint-parallel.sh" LINT_SELFTEST_ONLY="$cases" "$BASH_BIN" "$SELF" 2>&1); base=$?
+        out=$(TMPDIR="$T/nt" LINT_SELFTEST_HARD="${LINT_MUT_HARD:-12}" LINT_PARALLEL_SUBJECT="$d/lint-parallel.sh" LINT_SELFTEST_ONLY="$cases" "$BASH_BIN" "$SELF" 2>&1); base=$?
       else
         cp "$SELF" "$d/self.sh"; mutate_into "$d/self.sh" "$spec"
         if cmp -s "$SELF" "$d/self.sh"; then printf 'ERROR %-38s mutation did not change the selftest (marker missing?)\n' "$id"; green=$((green + 1)); continue; fi

@@ -30,3 +30,4 @@ node_modules/
 # python bytecode: run-once forces PYTHONDONTWRITEBYTECODE=1, and tree_id ignores ignored files (status + ls-files --exclude-standard)
 __pycache__/
 *.pyc
+.eval-lint-failures/

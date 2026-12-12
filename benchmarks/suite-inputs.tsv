@@ -160,3 +160,5 @@ scripts/tests/doc-templates-selftest.sh	.
 scripts/tests/pin-drift-selftest.sh	scripts/tests/pin-drift-selftest.sh	scripts/pin-drift.py	tool:cksum	tool:seq
 _shared/probes/write-mask-check-selftest.sh	_shared/probes/write-mask-check-selftest.sh	_shared/probes/write-mask-check.sh	tool:env
 scripts/tests/prepush-guard-selftest.sh	.
+scripts/tests/suite-inputs-shards-selftest.sh	scripts/tests/suite-inputs-shards-selftest.sh	scripts/suite-inputs-ci.sh	benchmarks/suite-inputs-shards.tsv	benchmarks/suite-inputs.tsv	tool:uniq
+scripts/tests/report-cost-selftest.sh	.
