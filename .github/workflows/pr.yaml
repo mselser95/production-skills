@@ -671,25 +671,34 @@ jobs:
           - {name: "selftest-pool 2/5", suites: "selftest-pool", i: 2, n: 5}
           - {name: "selftest-pool 3/5", suites: "selftest-pool", i: 3, n: 5}
           - {name: "selftest-pool 4/5", suites: "selftest-pool", i: 4, n: 5}
-          - {name: "gate-run-cached 0/10", suites: "gate-run-cached", i: 0, n: 10}
-          - {name: "gate-run-cached 1/10", suites: "gate-run-cached", i: 1, n: 10}
-          - {name: "gate-run-cached 2/10", suites: "gate-run-cached", i: 2, n: 10}
-          - {name: "gate-run-cached 3/10", suites: "gate-run-cached", i: 3, n: 10}
-          - {name: "gate-run-cached 4/10", suites: "gate-run-cached", i: 4, n: 10}
-          - {name: "gate-run-cached 5/10", suites: "gate-run-cached", i: 5, n: 10}
-          - {name: "gate-run-cached 6/10", suites: "gate-run-cached", i: 6, n: 10}
-          - {name: "gate-run-cached 7/10", suites: "gate-run-cached", i: 7, n: 10}
-          - {name: "gate-run-cached 8/10", suites: "gate-run-cached", i: 8, n: 10}
-          - {name: "gate-run-cached 9/10", suites: "gate-run-cached", i: 9, n: 10}
-          - {name: "lint-parallel 0/9", suites: "lint-parallel", i: 0, n: 9}
-          - {name: "lint-parallel 1/9", suites: "lint-parallel", i: 1, n: 9}
-          - {name: "lint-parallel 2/9", suites: "lint-parallel", i: 2, n: 9}
-          - {name: "lint-parallel 3/9", suites: "lint-parallel", i: 3, n: 9}
-          - {name: "lint-parallel 4/9", suites: "lint-parallel", i: 4, n: 9}
-          - {name: "lint-parallel 5/9", suites: "lint-parallel", i: 5, n: 9}
-          - {name: "lint-parallel 6/9", suites: "lint-parallel", i: 6, n: 9}
-          - {name: "lint-parallel 7/9", suites: "lint-parallel", i: 7, n: 9}
-          - {name: "lint-parallel 8/9", suites: "lint-parallel", i: 8, n: 9}
+          - {name: "gate-run-cached 0/16", suites: "gate-run-cached", i: 0, n: 16}
+          - {name: "gate-run-cached 1/16", suites: "gate-run-cached", i: 1, n: 16}
+          - {name: "gate-run-cached 2/16", suites: "gate-run-cached", i: 2, n: 16}
+          - {name: "gate-run-cached 3/16", suites: "gate-run-cached", i: 3, n: 16}
+          - {name: "gate-run-cached 4/16", suites: "gate-run-cached", i: 4, n: 16}
+          - {name: "gate-run-cached 5/16", suites: "gate-run-cached", i: 5, n: 16}
+          - {name: "gate-run-cached 6/16", suites: "gate-run-cached", i: 6, n: 16}
+          - {name: "gate-run-cached 7/16", suites: "gate-run-cached", i: 7, n: 16}
+          - {name: "gate-run-cached 8/16", suites: "gate-run-cached", i: 8, n: 16}
+          - {name: "gate-run-cached 9/16", suites: "gate-run-cached", i: 9, n: 16}
+          - {name: "gate-run-cached 10/16", suites: "gate-run-cached", i: 10, n: 16}
+          - {name: "gate-run-cached 11/16", suites: "gate-run-cached", i: 11, n: 16}
+          - {name: "gate-run-cached 12/16", suites: "gate-run-cached", i: 12, n: 16}
+          - {name: "gate-run-cached 13/16", suites: "gate-run-cached", i: 13, n: 16}
+          - {name: "gate-run-cached 14/16", suites: "gate-run-cached", i: 14, n: 16}
+          - {name: "gate-run-cached 15/16", suites: "gate-run-cached", i: 15, n: 16}
+          - {name: "lint-parallel 0/12", suites: "lint-parallel", i: 0, n: 12}
+          - {name: "lint-parallel 1/12", suites: "lint-parallel", i: 1, n: 12}
+          - {name: "lint-parallel 2/12", suites: "lint-parallel", i: 2, n: 12}
+          - {name: "lint-parallel 3/12", suites: "lint-parallel", i: 3, n: 12}
+          - {name: "lint-parallel 4/12", suites: "lint-parallel", i: 4, n: 12}
+          - {name: "lint-parallel 5/12", suites: "lint-parallel", i: 5, n: 12}
+          - {name: "lint-parallel 6/12", suites: "lint-parallel", i: 6, n: 12}
+          - {name: "lint-parallel 7/12", suites: "lint-parallel", i: 7, n: 12}
+          - {name: "lint-parallel 8/12", suites: "lint-parallel", i: 8, n: 12}
+          - {name: "lint-parallel 9/12", suites: "lint-parallel", i: 9, n: 12}
+          - {name: "lint-parallel 10/12", suites: "lint-parallel", i: 10, n: 12}
+          - {name: "lint-parallel 11/12", suites: "lint-parallel", i: 11, n: 12}
           - {name: "host-live-smoke 0/60", suites: "host-live-smoke", i: 0, n: 60}
           - {name: "host-live-smoke 1/60", suites: "host-live-smoke", i: 1, n: 60}
           - {name: "host-live-smoke 2/60", suites: "host-live-smoke", i: 2, n: 60}

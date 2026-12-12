@@ -469,80 +469,112 @@ if [ "${SELFTEST_COUNT_ONLY:-}" = 1 ]; then
   fixed=23; if [ -z "${ONLY_RULE:-}" ]; then command -v git >/dev/null 2>&1 && fixed=$((fixed+2)); [ "${#MF[@]}" -gt 0 ] && fixed=$((fixed+5)); fixed=$((fixed+lint_declared)); fi
   echo "would run: $((n + fixed)) ok"; exit 0
 fi
-t_cases=$SECONDS
-man=0; [ "${#MF[@]}" -gt 0 ] && man=1
-: > "$T/b1.lst"; : > "$T/b2.lst"; k=0
-for jf in "$T"/job.*; do
-  [ -e "$jf" ] || continue
-  id=${jf##*/job.}; [ ! -e "$T/self.$id" ] || continue; k=$((k+1)); only=$(<"$jf"); [ "$only" != GREEN ] || only=
-  printf '%s\t%s\t%s\n' "$T/m$id" "$man" "$only" >> "$T/b$((k%2+1)).lst"
-done
-for h in 1 2; do bash "$CHECK" --batch "$T/b$h.lst" > "$T/b$h.out" 2>&1 & done
-wait
-echo "timing: control+cases ${t_cases}s, batch checks $((SECONDS-t_cases))s" >&2
-cat "$T/b1.out" "$T/b2.out" | awk -v T="$T" '/^### /{ if (f != "") close(f); id=$2; sub(/.*\/m/, "", id); f=T "/out." id; print $3 > (T "/rc." id); close(T "/rc." id); next } { if (f != "") print >> f }'
-for jf in "$T"/job.*; do
-  [ -e "$jf" ] || continue
-  id=${jf##*/job.}; rule=$(<"$jf"); frag=$(<"$T/frag.$id"); rc=$(cat "$T/rc.$id" 2>/dev/null || echo missing); o=$(cat "$T/out.$id" 2>/dev/null || true)
-  if [ "$rule" = GREEN ]; then
-    if [ "$rc" = 0 ] && grep -q '^FAIL 0$' <<<"$o"; then echo "GREEN $frag (no repin, no check edit)"; ok=$((ok+1)); else echo "FAIL GREEN $frag: an ordinary change is red: $(grep -m2 '^FAIL' <<<"$o" | tr '\n' ' ')"; bad=$((bad+1)); fi
-  elif [ "$rc" != 0 ] && [ "$rc" != missing ] && grep -qF -- "$frag" <<<"$(grep -F "FAIL $rule:" <<<"$o")"; then echo "RED  $rule: $frag"; ok=$((ok+1))
-  else echo "FAIL $rule: expected '$frag' [$(head -c 80 "$T/cmd.$id")] got: $(grep -m1 '^FAIL' <<<"$o")"; bad=$((bad+1)); fi
-done
-for f in "$T"/r.*.bad; do [ -e "$f" ] && bad=$((bad+1)); done
-# a working copy that ran bring-up holds generated secrets (git-ignored): green; a TRACKED non-example secret: red
-if command -v git >/dev/null 2>&1 && [ -z "${ONLY_RULE:-}" ]; then
-  mkdir -p "$T/g"; cp -R "$PRIST/." "$T/g/"; ( cd "$T/g" && git init -q . && printf 'x\n' > cassandra/secrets/cassandra_admin_password && git add -A . 2>/dev/null )
-  g1=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$T/g" --only SECRETS 2>&1)
-  if grep -q 'FAIL SECRETS: .*is not an example file\|FAIL SECRETS: .*tracked' <<<"$g1"; then echo "RED  SECRETS: the generated file is git-ignored in a git tree, so it must NOT fail"; bad=$((bad+1)); else echo "PASS git tree: an ignored generated secret is green"; ok=$((ok+1)); fi
-  ( cd "$T/g" && git add -f cassandra/secrets/cassandra_admin_password )
-  g2=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$T/g" --only SECRETS 2>&1)
-  if grep -q 'FAIL SECRETS: .*is tracked by git' <<<"$g2"; then echo "RED  SECRETS: tracked secret in a git tree"; ok=$((ok+1)); else echo "FAIL SECRETS: tracked secret not caught: $(head -n 2 <<<"$g2")"; bad=$((bad+1)); fi
-fi
-# the assembler never ships module.json: the shipped check (no --manifest) must pass on a copy without it
-if [ "${#MF[@]}" -gt 0 ] && [ -z "${ONLY_RULE:-}" ]; then
-  mkdir -p "$T/asm"; cp -R "$PRIST/." "$T/asm/"; rm -f "$T/asm/module.json"
-  a=$(bash "$CHECK" --root "$T/asm" 2>&1); if grep -q '^FAIL 0$' <<<"$a"; then echo "PASS assembled layout (no module.json, no --manifest) is green"; ok=$((ok+1)); else echo "FAIL assembled layout: $(head -n 3 <<<"$a")"; bad=$((bad+1)); fi
-fi
-# an assembled monorepo shares scripts/ with the root's own tooling: foreign files there are not this module's business (and the manifest-less run must stay green)
-if [ "${#MF[@]}" -gt 0 ] && [ -z "${ONLY_RULE:-}" ]; then
-  mkdir -p "$T/mono"; cp -R "$PRIST/." "$T/mono/"; rm -f "$T/mono/module.json"; printf 'x\n' > "$T/mono/scripts/monorepo_check.py"; printf 'x\n' > "$T/mono/scripts/tests/mongo-selftest.sh"; mkdir -p "$T/mono/services/catalog/scripts"; printf '#!/bin/bash\ndocker compose up -d\ncurl -u $CRED https://x\nSKIP_ALL=1\n' > "$T/mono/services/catalog/scripts/verify-standard.sh"; printf '#!/bin/bash\ndocker compose ps\nSKIP_ALL=1\n' > "$T/mono/scripts/cache-live.sh"; printf '#!/bin/bash\ndocker compose ps\n' > "$T/mono/scripts/root-tool.sh";
-  a=$(bash "$CHECK" --root "$T/mono" 2>&1); if grep -q '^FAIL 0$' <<<"$a"; then echo "PASS assembled monorepo: foreign files in a shared scripts/ are green"; ok=$((ok+1)); else echo "FAIL assembled monorepo: $(head -n 3 <<<"$a")"; bad=$((bad+1)); fi
-  mkdir -p "$T/mono2"; cp -R "$T/mono/." "$T/mono2/"; printf '#!/bin/bash\n' > "$T/mono2/scripts/cassandra-extra.sh"
-  a=$(bash "$CHECK" --root "$T/mono2" 2>&1); if grep -q 'FAIL PIN: scripts/cassandra-extra.sh is not pinned' <<<"$a"; then echo "RED  PIN: an own-prefixed extra script in an assembled monorepo (foreign scripts/cache-live.sh stays green)"; ok=$((ok+1)); else echo "FAIL PIN: extra own script accepted in a monorepo: $(head -n 2 <<<"$a")"; bad=$((bad+1)); fi
-  mkdir -p "$T/asm2"; cp -R "$T/asm/." "$T/asm2/"; printf '#!/bin/bash\n' > "$T/asm2/scripts/cassandra-extra.sh"
-  a=$(bash "$CHECK" --root "$T/asm2" 2>&1); if grep -q 'FAIL PIN: scripts/cassandra-extra.sh is not pinned' <<<"$a"; then echo "RED  PIN: an own-prefixed extra script in an assembled single repo"; ok=$((ok+1)); else echo "FAIL PIN: extra own script accepted in a single repo: $(head -n 2 <<<"$a")"; bad=$((bad+1)); fi
-  a=$(bash "$CHECK" --manifest --root "$T/mono" 2>&1); if grep -q 'FAIL TREE: unexpected file scripts/monorepo_check.py' <<<"$a"; then echo "RED  TREE: in the module tree (--manifest) a foreign scripts/ file is still refused"; ok=$((ok+1)); else echo "FAIL TREE: foreign scripts/ file accepted under --manifest"; bad=$((bad+1)); fi
-fi
+# the lint section is independent of the mutation/batch phase (it reads only $MOD and writes $T/lc.*, $T/mutunit, $T/lerr): it runs in a background subshell
+# DURING the batch checks, its output is buffered and printed (and its ok/bad merged) at the end, where the lines always were, so the case list is unchanged
+lint_section() {
+  # the lint driver (python, one launch per phase): `cases` = the real lint + the runner's classifier on every fixture; `mutants` = control, detector mutants, no-op self-check
+  read -r -d '' LINTDRV <<'PYD'
+import contextlib, glob, importlib.util, io, os, re, sys, traceback
+sys.dont_write_bytecode = True
+mode = sys.argv[1]
+FOUND = re.compile(r"FINDING [^ ]+: ([A-Z-]+):")
+def found(text):   # the rules a lint output names, as a set (bash lint_found keeps first-seen order; only membership is used)
+    return {m.group(1) for m in map(FOUND.match, text.split("\n")) if m}
+def run_lint(code, path, mig, idx):   # = `python3 -I path --migrations mig --indexes idx 2>&1`: (exit code, combined output)
+    buf = io.StringIO(); g = {"__name__": "__main__", "__file__": path}; argv = sys.argv
+    sys.argv = [path, "--migrations", mig, "--indexes", idx]
+    try:
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+            try: exec(code, g); rc = 0
+            except SystemExit as e: rc = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
+            except BaseException: traceback.print_exc(file=buf); rc = 1
+    finally: sys.argv = argv
+    return rc, buf.getvalue().rstrip("\n")
+def read(p, e="utf-8"):
+    with open(p, encoding=e) as f: return f.read()
+def lcdirs(T): return sorted(d for d in glob.glob(os.path.join(T, "lc.*")) if os.path.isdir(os.path.join(d, "mig")))
+if mode == "cases":
+    lint, cq, T = sys.argv[2:5]
+    code = compile(read(lint), lint, "exec")
+    sp = importlib.util.spec_from_file_location("cqlclass", cq); q = importlib.util.module_from_spec(sp); sp.loader.exec_module(q)
+    for d in lcdirs(T):
+        mig = os.path.join(d, "mig"); rc, out = run_lint(code, lint, mig, os.path.join(d, "idx.json"))
+        open(os.path.join(d, "real.out"), "w").write(out); open(os.path.join(d, "real.rc"), "w").write(str(rc))
+        bad = False   # does the RUNNER'S classifier refuse any file of the case, in the lane of its directory?
+        for lane, dd in (("normal", mig), ("destructive", os.path.join(mig, "destructive"))):
+            for f in sorted(os.listdir(dd)) if os.path.isdir(dd) else []:
+                if f.endswith(".cql"):
+                    try: q.classify_text(open(os.path.join(dd, f), encoding="utf-8").read(), lane)
+                    except q.Refuse: bad = True
+                    except Exception: pass
+        open(os.path.join(d, "real.rv"), "w").write("refuse" if bad else "accept")
+else:
+    lint, MUTD, T, rows = sys.argv[2:6]
+    mpath = os.path.join(MUTD, "gates", "migration_lint.py"); real = read(lint); dirs = lcdirs(T)
+    def put(src):
+        with open(mpath, "w", encoding="utf-8") as f: f.write(src)
+    def judge(rule, cids):   # (red, crash)
+        red = False; mcode = compile(read(mpath), mpath, "exec")
+        for cid in cids:
+            d = os.path.join(T, "lc." + cid)
+            if not os.path.isdir(d): return False, "no case " + cid
+            rf = found(read(os.path.join(d, "real.out")))
+            mrc, mo = run_lint(mcode, mpath, os.path.join(d, "mig"), os.path.join(d, "idx.json"))
+            if mrc > 1 or "Traceback" in mo: return False, "the mutated lint crashed on %s (rc %d): %s" % (cid, mrc, mo.split("\n")[0][:100])
+            if (rule in rf) != (rule in found(mo)): red = True
+        return red, ""
+    def sub(src, old, new):   # the first occurrence, as the bash sub() did
+        if old not in src: raise ValueError("mutation anchor not found in %s: %s" % (mpath, old))
+        t = src.replace(old, new, 1)
+        if t == src: raise ValueError("mutation changed nothing in %s" % mpath)
+        return t
+    # CONTROL: the UNMUTATED lint copied into the mutants' own tree must give the real lint's exact output and exit code on every fixture
+    put(real); ccode = compile(real, mpath, "exec"); harness_ok = True
+    for d in dirs:
+        r1 = int(read(os.path.join(d, "real.rc"))); a1 = read(os.path.join(d, "real.out"))
+        r2, a2 = run_lint(ccode, mpath, os.path.join(d, "mig"), os.path.join(d, "idx.json"))
+        if r1 != r2 or a1 != a2:
+            harness_ok = False; print("@- FAIL lint: the mutation harness is broken: the unmutated copy does not behave like the lint (%s: rc %d vs %d)" % (os.path.basename(d), r1, r2)); break
+    if harness_ok: print("@+ PASS lint: the unmutated copy in the mutants' tree behaves exactly like the lint on every fixture")
+    for row in read(rows).split("\n"):
+        if not row: continue
+        rule, badids, goodids, anchor, repl = (row.split("|", 4) + [""] * 5)[:5]
+        if not harness_ok: continue
+        anchor = anchor.replace("\\n", "\n"); repl = repl.replace("\\n", "\n")
+        try: put(sub(real, anchor, repl))
+        except ValueError as e: print("@- FAIL lint mutant %s [%s]: did not apply: %s" % (rule, anchor, str(e)[:120])); continue
+        try: compile(read(mpath), mpath, "exec")
+        except SyntaxError: print("@- FAIL lint mutant %s [%s]: the mutated lint is not valid python" % (rule, anchor)); continue
+        red, crash = judge(rule, badids.split(",") + goodids.split(","))
+        if crash: print("@- FAIL lint mutant %s [%s]: %s" % (rule, anchor, crash))
+        elif red: print("@+ RED  lint mutant %s: [%s] -> [%s]" % (rule, anchor, repl))
+        else: print("@- FAIL lint mutant %s [%s]: the rule's finding did not appear or disappear on any fixture (bad: %s; good: %s)" % (rule, anchor, badids, goodids))
+    # HARNESS SELF-CHECK: a no-op edit that APPLIES (a comment) must be judged SURVIVED (no crash, no finding moved): the harness can say "not killed"
+    try: put(sub(real, 'PREFIX = "cassandra-lint-allow"', 'PREFIX = "cassandra-lint-allow"  # no-op edit'))
+    except ValueError: print("@- FAIL lint harness self-check: the no-op edit did not apply")
+    else:
+        red, crash = judge("GC-GRACE-LOW", ["bad_gc_3599", "gc_3600"])
+        if not crash and not red: print("@+ PASS lint harness self-check: a no-op edit that applies SURVIVES (the harness can report 'not killed')")
+        else: print("@- FAIL lint harness self-check: a no-op edit was judged killed (%s)" % crash)
+print("@END")
+PYD
 # ---- migration lint cases: one fixture set per case, generated at run time under $T (nothing outside this module is read) ----
 if [ -z "${ONLY_RULE:-}" ]; then
   LINT=$MOD/cassandra/gates/migration_lint.py; CQ=$MOD/cassandra/bootstrap/cqlclass.py; lint_run=0
   lint() { python3 -I "$LINT" "$@" 2>&1; }
   lint_idx() { printf '{"indexes": [{"table": "t", "column": "status", "cardinality": "low", "note": "fixture"}]}\n' > "$1"; }
   lint_found() { local line rules=" " r; while IFS= read -r line; do [[ $line =~ ^FINDING\ [^\ ]+:\ ([A-Z-]+): ]] || continue; r=${BASH_REMATCH[1]}; [[ $rules == *" $r "* ]] || rules+="$r "; done <<<"$1"; printf '%s' "$rules"; }
-  # does the RUNNER'S classifier (bootstrap/cqlclass.py, the file migrate.sh runs) refuse any file of the case, in the lane of its directory?
-  lint_runner() { python3 -I - "$CQ" "$1" <<'PY'
-import importlib.util, os, sys
-sys.dont_write_bytecode = True
-sp = importlib.util.spec_from_file_location("cqlclass", sys.argv[1]); q = importlib.util.module_from_spec(sp); sp.loader.exec_module(q)
-bad = False
-for lane, d in (("normal", sys.argv[2]), ("destructive", os.path.join(sys.argv[2], "destructive"))):
-    for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
-        if f.endswith(".cql"):
-            try: q.classify_text(open(os.path.join(d, f), encoding="utf-8").read(), lane)
-            except q.Refuse: bad = True
-print("refuse" if bad else "accept")
-PY
-  }
   lint_mkcase() { local id=$1 text=$2 d=$T/lc.$1 rest seg k=0 sub=; mkdir -p "$d/mig/destructive"; lint_idx "$d/idx.json"; rest=$text; [[ $id == dz_* ]] && sub=destructive/
     while :; do k=$((k+1)); seg=${rest%%@@*}; printf '%b\n' "$seg" > "$d/mig/${sub}000$k""_c.cql"; [[ $rest == *@@* ]] || break; rest=${rest#*@@}; done; }
   lint_verdict() { local o rc; o=$(python3 -I "${2:-$LINT}" --migrations "$1/mig" --indexes "$1/idx.json" 2>&1); rc=$?; printf '%s:%s' "$rc" "$(lint_found "$o")"; }
+  while IFS='|' read -r id expect text; do [ -n "$id" ] || continue; lint_mkcase "$id" "$text"; done <<<"$LINTCASES"
+  python3 -I -c "$LINTDRV" cases "$LINT" "$CQ" "$T" > "$T/lintdrv.cases.out" 2>&1 || { echo "FAIL lint: the case driver failed: $(head -n 3 "$T/lintdrv.cases.out")"; bad=$((bad+1)); }
   while IFS='|' read -r id expect text; do
-    [ -n "$id" ] || continue; lint_run=$((lint_run+1)); lint_mkcase "$id" "$text"; d=$T/lc.$id
-    o=$(lint --migrations "$d/mig" --indexes "$d/idx.json"); rc=$?; spec=${expect%%/*}; extra=${expect#"$spec"}; found=$(lint_found "$o"); good=1; rv=
+    [ -n "$id" ] || continue; lint_run=$((lint_run+1)); d=$T/lc.$id
+    o=$(<"$d/real.out"); rc=$(<"$d/real.rc"); spec=${expect%%/*}; extra=${expect#"$spec"}; found=$(lint_found "$o"); good=1; rv=
     summ=$(grep -m1 '^cassandra-migration-lint: [0-9]* file' <<<"$o"); nf=$(grep -c '^FINDING ' <<<"$o"); [[ ",${expect%%/*}," == *,RUNNER-REFUSES,* ]] || nf=$((nf - $(grep -c '^FINDING [^ ]*: RUNNER-REFUSES:' <<<"$o")))   # /F=n counts the lint's own findings
     if [ "$spec" != ERR ]; then   # the differential: the runner refuses the case <=> the lint says so
-      rv=$(lint_runner "$d/mig"); if [ "$rv" = refuse ]; then [[ $found == *" RUNNER-REFUSES "* ]] || good=0; else [[ $found != *" RUNNER-REFUSES "* ]] || good=0; fi
+      rv=$(<"$d/real.rv"); if [ "$rv" = refuse ]; then [[ $found == *" RUNNER-REFUSES "* ]] || good=0; else [[ $found != *" RUNNER-REFUSES "* ]] || good=0; fi
     fi
     if [ "$spec" = OK ]; then [ "$rc" = 0 ] && [ "$nf" = 0 ] && [ -n "$summ" ] || good=0
     elif [ "$spec" = ERR ]; then [ "$rc" = 2 ] && grep -q '^cassandra-migration-lint: ERROR' <<<"$o" && [ -z "$summ" ] || good=0
@@ -557,33 +589,17 @@ PY
   done <<<"$LINTCASES"
   # DETECTOR-LEVEL mutants: the condition itself is changed in a copy of the lint; the mutation must apply, and the rule's fixtures (bad AND nearest good side) must then
   # have the rule's OWN finding appear or disappear on at least one of them; the mutated lint must still RUN (exit 0 or 1, no traceback): a crash is a harness failure
+  # ONE interpreter judges the control, every mutant and the no-op self-check (the real lint's output per case was kept by the case loop in $d/real.out and
+  # $d/real.rc): a python launch per mutant per fixture was most of this suite's CPU. Output lines are `+ text` (counts ok) and `- text` (counts bad).
   seen=" "; muts=0; MUTD=$T/mutunit; mkdir -p "$MUTD/gates" "$MUTD/bootstrap"; cp "$CQ" "$MUTD/bootstrap/cqlclass.py"   # the copy sits in a unit-shaped tree: the lint finds the runner's classifier relative to itself
-  lint_judge() { local jr=$1 cid rf mo mrc mf ra rb; jred=0; jcrash=   # judge the mutated copy in $MUTD against the real lint on the given cases
-    for cid in $2; do [ -d "$T/lc.$cid" ] || { jcrash="no case $cid"; break; }
-      rf=$(lint_found "$(python3 -I "$LINT" --migrations "$T/lc.$cid/mig" --indexes "$T/lc.$cid/idx.json" 2>&1)")
-      mo=$(python3 -I "$MUTD/gates/migration_lint.py" --migrations "$T/lc.$cid/mig" --indexes "$T/lc.$cid/idx.json" 2>&1); mrc=$?
-      if [ "$mrc" -gt 1 ] || [[ $mo == *Traceback* ]]; then jcrash="the mutated lint crashed on $cid (rc $mrc): $(head -n 1 <<<"$mo" | cut -c1-100)"; break; fi
-      mf=$(lint_found "$mo"); [[ $rf == *" $jr "* ]] && ra=1 || ra=0; [[ $mf == *" $jr "* ]] && rb=1 || rb=0
-      [ "$ra" = "$rb" ] || jred=1; done; }
-  # CONTROL: the UNMUTATED lint copied into the mutants' own tree must give the real lint's exact output and exit code on every fixture; otherwise no row can be judged
-  lint_run=$((lint_run+1)); harness_ok=1; cp "$LINT" "$MUTD/gates/migration_lint.py"
-  for d in "$T"/lc.*/; do d=${d%/}; [ -d "$d/mig" ] || continue
-    a1=$(python3 -I "$LINT" --migrations "$d/mig" --indexes "$d/idx.json" 2>&1); r1=$?; a2=$(python3 -I "$MUTD/gates/migration_lint.py" --migrations "$d/mig" --indexes "$d/idx.json" 2>&1); r2=$?
-    if [ "$r1" != "$r2" ] || [ "$a1" != "$a2" ]; then harness_ok=0; echo "FAIL lint: the mutation harness is broken: the unmutated copy does not behave like the lint (${d##*/}: rc $r1 vs $r2)"; bad=$((bad+1)); break; fi; done
-  [ "$harness_ok" = 0 ] || { echo "PASS lint: the unmutated copy in the mutants' tree behaves exactly like the lint on every fixture"; ok=$((ok+1)); }
-  while IFS='|' read -r rule badids goodids anchor repl; do
-    [ -n "$rule" ] || continue; lint_run=$((lint_run+1)); muts=$((muts+1)); seen+="$rule "; [ "$harness_ok" = 1 ] || continue; cp "$LINT" "$MUTD/gates/migration_lint.py"
-    anchor=$(printf '%b' "$anchor"); repl=$(printf '%b' "$repl")
-    if ! sub "$MUTD/gates/migration_lint.py" "$anchor" "$repl" 2>"$T/lint_mut.err"; then echo "FAIL lint mutant $rule [$anchor]: did not apply: $(head -c 120 "$T/lint_mut.err")"; bad=$((bad+1)); continue; fi
-    if ! python3 -I -c "import ast,sys; ast.parse(open(sys.argv[1]).read())" "$MUTD/gates/migration_lint.py" 2>/dev/null; then echo "FAIL lint mutant $rule [$anchor]: the mutated lint is not valid python"; bad=$((bad+1)); continue; fi
-    lint_judge "$rule" "${badids//,/ } ${goodids//,/ }"; red=$jred; crash=$jcrash
-    if [ -n "$crash" ]; then echo "FAIL lint mutant $rule [$anchor]: $crash"; bad=$((bad+1)); elif [ "$red" = 1 ]; then echo "RED  lint mutant $rule: [$anchor] -> [$repl]"; ok=$((ok+1)); else echo "FAIL lint mutant $rule [$anchor]: the rule's finding did not appear or disappear on any fixture (bad: $badids; good: $goodids)"; bad=$((bad+1)); fi
-  done <<<"$LINTMUT"
-  # HARNESS SELF-CHECK: a no-op edit that APPLIES (a comment) must be judged SURVIVED (no crash, no finding moved): the harness can say "not killed"
-  lint_run=$((lint_run+1)); cp "$LINT" "$MUTD/gates/migration_lint.py"
-  if ! sub "$MUTD/gates/migration_lint.py" 'PREFIX = "cassandra-lint-allow"' 'PREFIX = "cassandra-lint-allow"  # no-op edit' 2>"$T/lint_mut.err"; then echo "FAIL lint harness self-check: the no-op edit did not apply"; bad=$((bad+1))
-  else lint_judge GC-GRACE-LOW "bad_gc_3599 gc_3600"
-    if [ -z "$jcrash" ] && [ "$jred" = 0 ]; then echo "PASS lint harness self-check: a no-op edit that applies SURVIVES (the harness can report 'not killed')"; ok=$((ok+1)); else echo "FAIL lint harness self-check: a no-op edit was judged killed ($jcrash)"; bad=$((bad+1)); fi; fi
+  lint_run=$((lint_run+1))   # the control
+  while IFS='|' read -r rule badids goodids anchor repl; do [ -n "$rule" ] || continue; lint_run=$((lint_run+1)); muts=$((muts+1)); seen+="$rule "; done <<<"$LINTMUT"
+  lint_run=$((lint_run+1))   # the no-op self-check
+  printf '%s\n' "$LINTMUT" > "$T/lintmut.txt"
+  mend=0; while IFS= read -r mline; do
+    case $mline in "@+ "*) echo "${mline#@+ }"; ok=$((ok+1));; "@- "*) echo "${mline#@- }"; bad=$((bad+1));; "@END") mend=1;; *) echo "$mline";; esac   # a continuation line (a multi-line replacement) passes through
+  done <<<"$(python3 -I -c "$LINTDRV" mutants "$LINT" "$MUTD" "$T" "$T/lintmut.txt" 2>&1)"
+  [ "$mend" = 1 ] || { echo "FAIL lint: the mutant driver did not finish"; bad=$((bad+1)); }
   lint_run=$((lint_run+1)); have=" "; for r in $(lint --rules); do have+="$r "; done
   same=1; for r in $have; do [[ $seen == *" $r "* ]] || same=0; done; for r in $seen; do [[ $have == *" $r "* ]] || same=0; done
   if [ "$same" = 1 ]; then echo "PASS lint: every rule the lint reports has a detector mutant ($muts mutants)"; ok=$((ok+1)); else echo "FAIL lint: rules [$have] != mutant table [$seen]"; bad=$((bad+1)); fi
@@ -642,5 +658,53 @@ PY
   lint_err "usage" "usage" --bogus
   if [ "$lint_run" = "$lint_declared" ]; then echo "PASS lint: $lint_run cases ran = $lint_declared declared"; else echo "FAIL lint: ran $lint_run, declared $lint_declared (the count hook is wrong)"; bad=$((bad+1)); fi
 fi
+}
+LINT_PID=; if [ -z "${ONLY_RULE:-}" ]; then ( ok=0; bad=0; lint_section; echo "$ok $bad" > "$T/lint.cnt" ) > "$T/lint.out" 2>&1 & LINT_PID=$!; fi
+t_cases=$SECONDS
+man=0; [ "${#MF[@]}" -gt 0 ] && man=1
+: > "$T/b1.lst"; : > "$T/b2.lst"; k=0
+for jf in "$T"/job.*; do
+  [ -e "$jf" ] || continue
+  id=${jf##*/job.}; [ ! -e "$T/self.$id" ] || continue; k=$((k+1)); only=$(<"$jf"); [ "$only" != GREEN ] || only=
+  printf '%s\t%s\t%s\n' "$T/m$id" "$man" "$only" >> "$T/b$((k%2+1)).lst"
+done
+bp=; for h in 1 2; do bash "$CHECK" --batch "$T/b$h.lst" > "$T/b$h.out" 2>&1 & bp+="$! "; done
+wait $bp   # the pids only: a bare wait would also wait for the lint section
+echo "timing: control+cases ${t_cases}s, batch checks $((SECONDS-t_cases))s" >&2
+cat "$T/b1.out" "$T/b2.out" | awk -v T="$T" '/^### /{ if (f != "") close(f); id=$2; sub(/.*\/m/, "", id); f=T "/out." id; print $3 > (T "/rc." id); close(T "/rc." id); next } { if (f != "") print >> f }'
+for jf in "$T"/job.*; do
+  [ -e "$jf" ] || continue
+  id=${jf##*/job.}; rule=$(<"$jf"); frag=$(<"$T/frag.$id"); rc=$(cat "$T/rc.$id" 2>/dev/null || echo missing); o=$(cat "$T/out.$id" 2>/dev/null || true)
+  if [ "$rule" = GREEN ]; then
+    if [ "$rc" = 0 ] && grep -q '^FAIL 0$' <<<"$o"; then echo "GREEN $frag (no repin, no check edit)"; ok=$((ok+1)); else echo "FAIL GREEN $frag: an ordinary change is red: $(grep -m2 '^FAIL' <<<"$o" | tr '\n' ' ')"; bad=$((bad+1)); fi
+  elif [ "$rc" != 0 ] && [ "$rc" != missing ] && grep -qF -- "$frag" <<<"$(grep -F "FAIL $rule:" <<<"$o")"; then echo "RED  $rule: $frag"; ok=$((ok+1))
+  else echo "FAIL $rule: expected '$frag' [$(head -c 80 "$T/cmd.$id")] got: $(grep -m1 '^FAIL' <<<"$o")"; bad=$((bad+1)); fi
+done
+for f in "$T"/r.*.bad; do [ -e "$f" ] && bad=$((bad+1)); done
+# a working copy that ran bring-up holds generated secrets (git-ignored): green; a TRACKED non-example secret: red
+if command -v git >/dev/null 2>&1 && [ -z "${ONLY_RULE:-}" ]; then
+  mkdir -p "$T/g"; cp -R "$PRIST/." "$T/g/"; ( cd "$T/g" && git init -q . && printf 'x\n' > cassandra/secrets/cassandra_admin_password && git add -A . 2>/dev/null )
+  g1=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$T/g" --only SECRETS 2>&1)
+  if grep -q 'FAIL SECRETS: .*is not an example file\|FAIL SECRETS: .*tracked' <<<"$g1"; then echo "RED  SECRETS: the generated file is git-ignored in a git tree, so it must NOT fail"; bad=$((bad+1)); else echo "PASS git tree: an ignored generated secret is green"; ok=$((ok+1)); fi
+  ( cd "$T/g" && git add -f cassandra/secrets/cassandra_admin_password )
+  g2=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$T/g" --only SECRETS 2>&1)
+  if grep -q 'FAIL SECRETS: .*is tracked by git' <<<"$g2"; then echo "RED  SECRETS: tracked secret in a git tree"; ok=$((ok+1)); else echo "FAIL SECRETS: tracked secret not caught: $(head -n 2 <<<"$g2")"; bad=$((bad+1)); fi
+fi
+# the assembler never ships module.json: the shipped check (no --manifest) must pass on a copy without it
+if [ "${#MF[@]}" -gt 0 ] && [ -z "${ONLY_RULE:-}" ]; then
+  mkdir -p "$T/asm"; cp -R "$PRIST/." "$T/asm/"; rm -f "$T/asm/module.json"
+  a=$(bash "$CHECK" --root "$T/asm" 2>&1); if grep -q '^FAIL 0$' <<<"$a"; then echo "PASS assembled layout (no module.json, no --manifest) is green"; ok=$((ok+1)); else echo "FAIL assembled layout: $(head -n 3 <<<"$a")"; bad=$((bad+1)); fi
+fi
+# an assembled monorepo shares scripts/ with the root's own tooling: foreign files there are not this module's business (and the manifest-less run must stay green)
+if [ "${#MF[@]}" -gt 0 ] && [ -z "${ONLY_RULE:-}" ]; then
+  mkdir -p "$T/mono"; cp -R "$PRIST/." "$T/mono/"; rm -f "$T/mono/module.json"; printf 'x\n' > "$T/mono/scripts/monorepo_check.py"; printf 'x\n' > "$T/mono/scripts/tests/mongo-selftest.sh"; mkdir -p "$T/mono/services/catalog/scripts"; printf '#!/bin/bash\ndocker compose up -d\ncurl -u $CRED https://x\nSKIP_ALL=1\n' > "$T/mono/services/catalog/scripts/verify-standard.sh"; printf '#!/bin/bash\ndocker compose ps\nSKIP_ALL=1\n' > "$T/mono/scripts/cache-live.sh"; printf '#!/bin/bash\ndocker compose ps\n' > "$T/mono/scripts/root-tool.sh";
+  a=$(bash "$CHECK" --root "$T/mono" 2>&1); if grep -q '^FAIL 0$' <<<"$a"; then echo "PASS assembled monorepo: foreign files in a shared scripts/ are green"; ok=$((ok+1)); else echo "FAIL assembled monorepo: $(head -n 3 <<<"$a")"; bad=$((bad+1)); fi
+  mkdir -p "$T/mono2"; cp -R "$T/mono/." "$T/mono2/"; printf '#!/bin/bash\n' > "$T/mono2/scripts/cassandra-extra.sh"
+  a=$(bash "$CHECK" --root "$T/mono2" 2>&1); if grep -q 'FAIL PIN: scripts/cassandra-extra.sh is not pinned' <<<"$a"; then echo "RED  PIN: an own-prefixed extra script in an assembled monorepo (foreign scripts/cache-live.sh stays green)"; ok=$((ok+1)); else echo "FAIL PIN: extra own script accepted in a monorepo: $(head -n 2 <<<"$a")"; bad=$((bad+1)); fi
+  mkdir -p "$T/asm2"; cp -R "$T/asm/." "$T/asm2/"; printf '#!/bin/bash\n' > "$T/asm2/scripts/cassandra-extra.sh"
+  a=$(bash "$CHECK" --root "$T/asm2" 2>&1); if grep -q 'FAIL PIN: scripts/cassandra-extra.sh is not pinned' <<<"$a"; then echo "RED  PIN: an own-prefixed extra script in an assembled single repo"; ok=$((ok+1)); else echo "FAIL PIN: extra own script accepted in a single repo: $(head -n 2 <<<"$a")"; bad=$((bad+1)); fi
+  a=$(bash "$CHECK" --manifest --root "$T/mono" 2>&1); if grep -q 'FAIL TREE: unexpected file scripts/monorepo_check.py' <<<"$a"; then echo "RED  TREE: in the module tree (--manifest) a foreign scripts/ file is still refused"; ok=$((ok+1)); else echo "FAIL TREE: foreign scripts/ file accepted under --manifest"; bad=$((bad+1)); fi
+fi
+if [ -n "$LINT_PID" ]; then wait "$LINT_PID"; cat "$T/lint.out"; read -r lok lbad < "$T/lint.cnt" 2>/dev/null || { lok=0; lbad=1; echo "FAIL lint: the lint section did not finish"; }; ok=$((ok+lok)); bad=$((bad+lbad)); fi
 echo "$ok ok, $bad failed"
 [ "$bad" = 0 ]
