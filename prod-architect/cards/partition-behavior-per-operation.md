@@ -26,6 +26,9 @@ Scale: This matters once replicas sit in more than 1 zone or region, since a lin
 - Reading the theorem as a rule about latency or normal operation; it concerns behavior during a partition. [own: the trade-off appears only while messages are lost, so normal-operation latency is a separate cost]
 ## Trade-offs
 Refusing keeps one history and costs errors during a cut; answering keeps service running and costs reconciliation afterwards.
+
+Reversal trigger: Move an operation from refuse to answer-stale when refusals during partitions exceed 0.1% of requests and the data tolerates 1 minute of staleness. [own: 0.1 percent refusals is a typical availability allowance]
+
 ## Failure modes
 - An operation behaves opposite to its written intent. Detect it with fault-injection tests of the cut, comparing refusal rate and conflict rate.
 - Staleness beyond the stated bound. Detect it with replica lag percentiles against the bound.

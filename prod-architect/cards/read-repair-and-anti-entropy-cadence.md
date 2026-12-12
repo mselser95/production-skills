@@ -24,6 +24,9 @@ Scale: With a grace period of 10 days, a full repair that takes 2 days and must 
 - Running repair only when someone notices inconsistency. [own: divergence is silent until a stale read is exposed]
 ## Trade-offs
 Frequent repair costs disk and network and competes with traffic. Rare repair risks resurrected deletes. Reverse to a shorter grace period only if repair duration is measured and shorter than half of it; reverse to a leader-based store if the workload cannot tolerate even bounded repair-time divergence.
+
+Reversal trigger: Run repair at least every half of the deleted-data retention window, for example every 5 days for a 10 day window; shorten when repair finds over 1% differing data. [own: half the retention window leaves one failed run of margin]
+
 ## Failure modes
 - Deleted data reappears. Detect with a canary row deleted then read after the grace period.
 - Repair overruns its interval. Detect with time since last successful repair per range against the interval.

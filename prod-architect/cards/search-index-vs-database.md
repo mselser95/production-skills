@@ -9,7 +9,7 @@ related: index-and-access-path-choice, oltp-vs-analytics-store, btree-vs-lsm, te
 ---
 ## When
 Preconditions: Users query text by words or by fuzzy name, and you can state the freshness needed (seconds between a write and its appearance in results), the ranking needed, and whether the corpus fits in the database's memory budget. [own: those three facts decide the placement]
-Scale: The database's own indexes are enough while the searched corpus is below what the primary can index without slowing writes, which you check by write latency before and after adding the index; beyond that or at tens of queries per second of ranked search, measure a separate index. [own: planning condition, so measure it first]
+Scale: The database's own indexes are enough while the searched corpus is below what the primary can index without slowing writes, which you check by write latency before and after adding the index; beyond that or at tens of queries per second of ranked search, measure a separate index. [own: planning condition, so measure it first] Numeric bar: full-text p95 over 100 ms or write latency up over 10%. [own: 100 ms at p95 is the limit for search-as-you-type]
 ## Choose
 - Use a full-text index (a document vector with an inverted index over it) in the primary database for keyword search with basic ranking and filters that join relational data. [own: one system, one transaction, no sync] [tools: db-postgres]
 - Use a trigram index for prefix, substring and typo-tolerant name lookup on short strings. [own: standard database capability for fuzzy short fields] [tools: db-postgres]
@@ -34,6 +34,9 @@ SELECT id FROM article WHERE doc @@ websearch_to_tsquery('english', 'late paymen
 - Wildcard searches with a leading wildcard against a plain B-tree index; they scan the table. [own: ordinary indexes order by prefix only]
 ## Trade-offs
 The database's own index gives transactional freshness and one system to run, with weaker ranking and index maintenance that slows writes. A separate engine gives rich relevance and independent scaling, but results lag the source, and you own a sync pipeline, a rebuild procedure and a second failure domain. Reverse when relevance quality or search load, not data size alone, forces the move; and reverse back if the sync lag budget is repeatedly broken and the corpus fits the database. [own: lag budget and relevance are the deciding signals]
+
+Reversal trigger: Move text search out when primary full-text queries exceed 100 ms at p95 or add over 10% to write latency. [own: 100 ms p95 is the typical search-as-you-type limit]
+
 ## Failure modes
 - Index drifts from the source. Detect with a periodic count and checksum comparison per partition of ids, and an alert on the age of the oldest unindexed change.
 - Slow rebuild when the index is lost. Detect by rehearsing a full rebuild and timing it against the recovery objective.

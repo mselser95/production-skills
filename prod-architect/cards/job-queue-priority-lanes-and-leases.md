@@ -22,6 +22,9 @@ Scale: More than 10 jobs per second at peak, or any job class whose p99 runtime 
 - A heartbeat extension with no maximum; a stuck job then holds its slot forever. [own: a bounded total lease limits one hung worker]
 ## Trade-offs
 Lanes and caps give predictable waits per class and tenant, and cost idle capacity when a lane is empty and more settings to tune. Reverse to one queue when classes and tenants are few and runtimes similar.
+
+Reversal trigger: Add a lane when the oldest job in any class waits over 5 times its target, and set a lease at 3 times the p99 job time. [own: five times the target age means the lane is starving]
+
 ## Failure modes
 - A lane starves while others run. Detect with oldest-job age per lane against its target.
 - Duplicate execution after lease expiry. Detect with count of jobs started more than once per job id.

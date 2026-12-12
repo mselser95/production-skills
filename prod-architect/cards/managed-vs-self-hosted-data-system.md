@@ -22,6 +22,9 @@ Scale: Self-hosting starts to be considered when the managed bill per month exce
 - Choosing a managed service without testing a restore into a fresh account. [own: an unrestored backup is a claim and not a recovery]
 ## Trade-offs
 Managed services shift effort and risk to the provider and cost more per unit; self-hosting gives control and low unit cost and needs staff who rehearse failures.
+
+Reversal trigger: Move self-hosted when the managed bill exceeds 3 times the self-run cost including on-call time, or when a needed setting is unavailable. [own: three times the self-run cost covers on-call risk]
+
 ## Failure modes
 - Provider limit reached during growth. Detect it with quota and connection utilization against the plan limits.
 - Cost drift. Detect it with monthly spend per data size against the forecast.

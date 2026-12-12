@@ -31,6 +31,9 @@ hot_standby_feedback = off
 ## Trade-offs
 A replica is the cheapest option but shares the row layout and its scan cost, and with the standby delay setting above it can lag by up to 5 minutes. Columnar stores speed scans by orders of magnitude and are poor at single-row updates. Each hop adds lag and a pipeline to maintain. An embedded engine saves operations at the price of a single-process limit.
 Reverse when the embedded engine on a replica snapshot meets the freshness budget and the data fits one box; then skip the warehouse.
+
+Reversal trigger: Move analytics to a columnar store when queries scan over 10 million rows or data exceeds 1 TB; use a replica below that. [own: 10 million rows scanned is where row stores stop being interactive]
+
 ## Failure modes
 - The primary degrades when a dashboard runs a scan. Detect it with primary p99 latency correlated to analytical query starts.
 - The warehouse silently drifts from the source. Detect it with a reconciliation count per table and a freshness lag alert above the budget.

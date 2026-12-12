@@ -9,7 +9,7 @@ related: consistency-model-choice, consensus-when-you-need-it, isolation-verific
 ---
 ## When
 Preconditions: You can name the objects whose operations must appear in one real-time order (a lock, a counter, a uniqueness key), and for each the longest stale read tolerated in seconds. [own: staleness budget picks the object set]
-Scale: Applies per object, so cost scales with the number of objects needing it, not data volume; above a few thousand unbatched writes per second per object a single order is the limit. [own: assuming one quorum round trip per write, about 1 ms to 100 ms, and no batching]
+Scale: Applies per object, so cost scales with the number of objects needing it, not data volume; above a few thousand unbatched writes per second per object a single order is the limit. [own: assuming one quorum round trip per write, about 1 ms to 100 ms, and no batching] Numeric bar: above 1000 unbatched writes per second per object. [own: one thousand writes a second is a single register's comfortable rate]
 ## Choose
 - For multi-key transactional guarantees, record histories whose values reveal version order (list appends) and search the dependency graph for cycles; each cycle names the anomaly. [cite: paper:elle]
 - State the requirement per object: every operation takes effect at one instant between its call and its return, and the order respects real time. [cite: paper:linearizability]
@@ -24,6 +24,9 @@ Scale: Applies per object, so cost scales with the number of objects needing it,
 - Taking timestamps from unsynchronised clocks as the order of operations. [own: skew between hosts can invert two operations that did not overlap]
 ## Trade-offs
 A single order costs a round trip to a quorum and a ceiling on per-object write rate. Weaker reads are faster and may return stale data.
+
+Reversal trigger: Narrow linearizability to the objects that need it when over 1000 unbatched writes per second per object are required; verify with a history checker before each release. [own: 1000 writes per second per object is a typical single-writer ceiling]
+
 ## Failure modes
 - History checker finds a stale read after failover. Detect with a nightly fault-injection run.
 - Quorum loss blocks writes. Detect with write error rate by region.

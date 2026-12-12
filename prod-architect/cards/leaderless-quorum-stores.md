@@ -9,7 +9,7 @@ related: conflict-resolution-multi-writer, consistency-model-choice, partition-b
 ---
 ## When
 Preconditions: Writes must stay accepted during node loss or partition, access is by primary key one key at a time, and the business can reconcile concurrent versions of a key. [own: the three conditions are our fitness test]
-Scale: Consider it when data spans more than one node group or region and write availability matters more than read freshness. [own: planning guidance, not a sourced figure]
+Scale: Consider it when data spans more than one node group or region and write availability matters more than read freshness. [own: planning guidance, not a sourced figure] Numeric bar: 2 or more node groups or regions. [own: two sites are the minimum where quorum tradeoffs appear]
 ## Choose
 - Pick a single-leader database by default; pick a leaderless store only when write availability through failures outweighs the loss of transactions and joins. [own: default-to-simple is our decision rule] [tools: db-postgres]
 - With strict quorums, choose replicas N, read quorum R and write quorum W so that R plus W exceeds N; then every read set overlaps the latest acknowledged write set. [cite: paper:dynamo]
@@ -28,6 +28,9 @@ Scale: Consider it when data spans more than one node group or region and write 
 
 ## Trade-offs
 You gain write availability and no failover step, and pay with application-visible conflicts, repair traffic and weaker guarantees than a leader gives. Larger write quorums raise latency to the slowest replica in the set. Reverse when conflicts or stale reads cost more than failover downtime would: move the data to a single leader.
+
+Reversal trigger: Choose a single-leader database when fewer than 3 nodes are needed or over 5% of operations need a conditional write; read-repair lag above 1 hour is a signal to revisit. [own: a twentieth of operations needing conditional writes forces coordination]
+
 ## Failure modes
 - Divergent replicas after a partition. Detect with the anti-entropy mismatch count and hint backlog age.
 - Lost updates under last-write-wins. Detect by logging timestamp deltas of overwritten values and alerting when two writes to a key land within the clock skew bound.

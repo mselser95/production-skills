@@ -23,6 +23,9 @@ Scale: If the primary writes 40 MB/s of log at peak for 10 minutes and the repli
 - Large single transactions or bulk updates at peak. [own: one big transaction replays serially and stalls the stream behind it]
 ## Trade-offs
 Fast replicas cost as much as the primary. Parallel apply adds conflict handling and sometimes weaker ordering inside the replica. Reverse to shared-storage replicas when lag exceeds the ceiling at peak even with a primary-class replica.
+
+Reversal trigger: Add replica capacity or parallel apply when lag exceeds its ceiling, for example 5 s, at over 70% of peak write rate. [own: 70 percent of peak leaves headroom for bursts]
+
 ## Failure modes
 - Lag grows over every peak. Detect with lag in seconds and bytes against the generation rate.
 - Primary disk fills from retained log. Detect with log directory size and the oldest slot position.

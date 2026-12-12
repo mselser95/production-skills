@@ -22,6 +22,9 @@ Scale: Choose per key class once writes to cached rows exceed about 1 per second
 - A routine whole-cache flush as the invalidation mechanism: the next minute sends the full miss rate to the origin; see cache-outage-fail-open-and-warmup. [own: a flush is a cold start on purpose]
 ## Trade-offs
 Expiry is the cheapest and the loosest; versioned keys and event-driven deletes tighten staleness and add a moving part each; a lease adds a round trip on the miss path. Reverse toward expiry only when the measured staleness of the tighter mechanism is not what users noticed. [own: complexity must buy a staleness users see]
+
+Reversal trigger: Fall back to expiry only when measured staleness from versioned keys or deletes exceeds the TTL by 2 times, or the invalidation stream lags over 5 s at p99. [own: staleness double the TTL means the tighter mechanisms add cost for no gain]
+
 ## Failure modes
 - The event path stalls and stale entries persist: detect with the age of the newest processed log position against now, and a sampled cache-versus-origin compare.
 - Orphaned versioned entries fill the cache: detect with memory used by old versions and the eviction rate.

@@ -23,6 +23,9 @@ Scale: Worth a check when an anomaly costs money or a regulatory finding, or whe
 - Treating a clean run as proof; it shows only that the anomalies you exercised did not appear in that run. [own: absence in a sample is not a guarantee]
 ## Trade-offs
 A history checker costs a test cluster, a fault injector and engineering time, and it gives evidence of the guarantee you actually get. Trusting documentation is free until a lost update in production. Reverse toward a recurring check whenever the store, its version, or its replication settings change; reverse away for a single-node store at its default setting that a team already verified.
+
+Reversal trigger: Run history checking before each major datastore upgrade and monthly while any anomaly was ever found; stop when 12 consecutive runs show none. [own: twelve clean monthly runs cover a year of releases]
+
 ## Failure modes
 - Harness reports anomalies that are artifacts of client retries. Detect by tagging every attempt with a unique id and checking for duplicates before blaming the store.
 - Harness goes stale and silently stops running. Detect with the date of the last completed history check per store version, alerting when older than the deployed version.

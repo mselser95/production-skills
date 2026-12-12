@@ -9,7 +9,7 @@ related: cross-service-transactions, idempotency-and-retries, job-queue-priority
 ---
 ## When
 Preconditions: A business process spans several steps or services, lasts longer than one request (minutes to days, with waits for people or timers), and a crash midway must resume rather than restart. Check it by listing the steps, which ones have side effects outside your database, and the longest wait.
-Scale: At least three steps with external side effects, or any wait longer than one request timeout, is where ad hoc code starts to leak half-done states. [own: planning heuristic, below that a single transaction or one retry loop is simpler]
+Scale: At least three steps with external side effects, or any wait longer than one request timeout, is where ad hoc code starts to leak half-done states. [own: planning heuristic, below that a single transaction or one retry loop is simpler] Numeric bar: 3 or more steps with side effects. [own: three side-effecting steps is where partial failure states multiply]
 ## Choose
 - For the compensation design of a cross-service process (reverse-order compensations, outbox), follow the cross-service-transactions card; this card adds only how the process is executed and resumed. [own: pointer to the card that owns the saga rules]
 - When the process has few steps and one owner, build it as a state table plus a queue: one row per instance holding the current step and its inputs, advanced by a worker that claims the row and writes the next state in one transaction. [own: the cheapest durable form when volume is modest] [tools: db-postgres, broker-sqs]
@@ -37,6 +37,9 @@ CREATE INDEX workflow_due ON workflow_instance (wake_at) WHERE step <> 'done';
 ## Trade-offs
 An engine gives timers, history and replay for free, and costs a runtime to operate plus the determinism discipline on every author. The state table is transparent and queryable but you write the claim, retry and timer logic yourself. A saga gives up isolation, so other readers see intermediate states; design for them.
 Reverse to a lighter form when only one or two instances ever run in parallel and no waits exist; reverse to an engine when the hand-built table starts to need timers, fan-in and versioning together. [own: signals that the table has become an engine]
+
+Reversal trigger: Drop the workflow engine when fewer than 3 steps carry side effects and no wait exceeds the request timeout; move to it when over 1 manual repair of half-done state occurs per month. [own: one manual repair a month is the cost of an engine's upkeep]
+
 ## Failure modes
 - Non-deterministic orchestration code causes replay divergence after a deploy. Detect with a replay test over recorded histories in CI and an engine error counter.
 - Stuck instances from a lost wake-up or a dead worker. Detect with the age of the oldest instance per step.

@@ -9,7 +9,7 @@ related: durability-and-recovery, partitioning-and-rebalancing, btree-key-width-
 ---
 ## When
 Preconditions: You know the read to write ratio, point-read versus range-scan mix, share of updates to existing keys, and whether the index working set fits in RAM. [own: the profile checklist is ours]
-Scale: The switch to consider is random-key writes whose index working set exceeds RAM, not a raw write rate; a B-tree engine on good storage sustains far more than most services need. [own: reasoning from access patterns, no source figure]
+Scale: The switch to consider is random-key writes whose index working set exceeds RAM, not a raw write rate; a B-tree engine on good storage sustains far more than most services need. [own: reasoning from access patterns, no source figure] Numeric bar: index working set above 1 times RAM with buffer hit ratio under 95%. [own: a 95 percent hit ratio marks where index misses reach the tail]
 ## Choose
 - Default to a B-tree engine for mixed OLTP with point lookups and range scans: reads touch a small, predictable page count. [cite: paper:ubiquitous-b-tree] [cite: paper:btree-large-ordered-indices] [tools: db-postgres]
 - Pick a log-structured merge engine when writes dominate, can be batched into sorted runs, and merging in the background is acceptable. No such module exists in the tree. [cite: paper:lsm-tree] [cite: paper:bigtable]
@@ -24,6 +24,9 @@ Scale: The switch to consider is random-key writes whose index working set excee
 - Assuming log-structured layout speeds reads: it targets writes, with reads served mostly from cache. [cite: paper:design-implementation-log-structured]
 ## Trade-offs
 B-trees give steady read latency and in-place updates but amplify small random writes and fragment. Merge stores give write throughput but amplify writes in compaction, read from several runs, and tie tail latency to background work.
+
+Reversal trigger: Move to an LSM store when random-key writes push the index past RAM and buffer hit ratio drops under 95%; return to a B-tree when compaction debt makes p99 reads exceed twice the p50. [own: a 95 percent buffer hit ratio is where misses begin to show in p99]
+
 ## Failure modes
 - Compaction falls behind. Detect it with pending compaction bytes rising for 10 minutes. [own: alert window is our heuristic]
 - B-tree bloat. Detect it with index size to row count ratio above 30 percent over baseline. [own: threshold is our heuristic]

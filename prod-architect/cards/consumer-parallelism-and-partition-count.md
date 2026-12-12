@@ -23,6 +23,9 @@ Scale: Needed consumers = peak rate x handling time; 5000 messages per second at
 - A log for expensive, uneven-cost messages whose order does not matter: one slow message holds up every message behind it in its partition and consumers cannot exceed partitions; use a queue with per-message acknowledgement there, and keep the log for fast, ordered messages where one offset per partition is the only bookkeeping. [cite: ddia1:ch11]
 ## Trade-offs
 More partitions allow more parallelism and cost recovery time and memory; fewer are simpler and cap throughput.
+
+Reversal trigger: Add partitions when consumer lag grows for 15 minutes with every consumer saturated; start with 2 times the consumers needed at peak, since partitions cannot be cut later. [own: double the peak need allows growth without re-partitioning for a year]
+
 ## Failure modes
 - One partition lagging while others are idle. Detect with per-partition lag spread above 10x.
 - Frequent rebalances. Detect with rebalance count per hour.

@@ -21,6 +21,9 @@ Scale: Applies to every cache entry; the spread matters most when more than 1000
 - Spread so wide that the staleness budget is exceeded: the worst age is TTL x (1 + spread), so check that bound. [own: 60 s with 20 percent spread peaks at 72 s]
 ## Trade-offs
 A shorter TTL buys freshness and costs origin reads: at a 5 s TTL one key costs at most 12 loads a minute, at 60 s at most 1. Symmetric jitter leaves the average life unchanged and shortens the shortest one by the spread. Reverse a TTL when the hit ratio of a class stays below 80 percent for a week: the TTL is shorter than the reuse interval of its keys. [own: hit ratio under reuse is bounded by TTL over inter-arrival time]
+
+Reversal trigger: Set jitter to 10% of the TTL and raise it to 20% when expirations cluster so over 5% of keys expire within 1 s of each other. [own: a tenth of TTL spreads expirations over a period of that size]
+
 ## Failure modes
 - Keys written together expire together: detect with a sawtooth in origin read rate whose period equals the TTL.
 - The budget was met on paper and violated through lag: detect with age-at-read samples above the budget.

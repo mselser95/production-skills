@@ -27,6 +27,9 @@ Scale: With 2 paths locking the same 2 rows in opposite order, deadlock probabil
 - Retrying a deadlock victim forever without a cap or backoff. [own: unbounded retry turns one cycle into a storm]
 ## Trade-offs
 A strict order costs design discipline and breaks when a new path ignores it. Short holds cost more round trips if you split work. Reverse the approach when deadlock counts stay above a few per hour after ordering: shrink the transaction or partition the contended rows.
+
+Reversal trigger: Move from lock ordering to retry-on-deadlock when deadlocks stay under 1 per 10000 transactions and ordering rules add review cost; add ordering when they exceed that. [own: one deadlock per 10000 transactions retries cheaply]
+
 ## Failure modes
 - Rising deadlock count. Detect with the engine deadlock counter and the lock-wait gauge.
 - Retries mask a hot row. Detect with retry count per endpoint beside p99 latency.

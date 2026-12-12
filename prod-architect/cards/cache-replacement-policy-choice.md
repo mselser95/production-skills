@@ -28,6 +28,9 @@ lfu-decay-time 1
 - Switching the policy to fix a miss storm caused by synchronised expiry or a cold start; see ttl-budget-and-jitter and cache-outage-fail-open-and-warmup. [own: eviction order does not change what expires together]
 ## Trade-offs
 A smarter policy costs counters or history lists per entry and more code to reason about; a larger cache costs money and warm-up time. Reverse to the engine default when a replay shows less than the materiality bar, or when the policy is not available in the engine you run and a library would add a dependency for a small gain. [own: complexity must pay in measured hit ratio]
+
+Reversal trigger: Return to the engine default eviction when a trace replay shows less than 2 points of hit ratio gained, since that gain is less than the cost of 10% more memory. [own: two points of hit ratio on a hot path outweigh 10 percent more memory in many bills]
+
 ## Failure modes
 - Hit ratio falls after a nightly scan or export job: detect with hit ratio per hour against eviction rate, and compare with the job schedule.
 - Frequency counters stay high for keys that went cold: detect with the age of evicted entries rising while the hit ratio on recent keys drops.

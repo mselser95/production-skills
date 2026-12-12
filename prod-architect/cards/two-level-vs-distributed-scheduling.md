@@ -25,6 +25,9 @@ Scale: Tasks lasting under 1 s at more than 1000 task launches per second, where
 - Expecting a sampling scheduler to do bin packing, gang placement or inter-job constraints (such as keeping one user's jobs off another's machines); the paper's design omits those on purpose, and supports only per-job and per-task constraints by sampling among eligible machines. [cite: paper:sparrow]
 ## Trade-offs
 The central scheduler places best and scales to a limit; two-level gives policy freedom at the price of partial information; sampling gives launch rate and loses global optimisation and fairness. Shared-state scheduling costs work redone when a commit conflicts and a full copy of cluster state in every scheduler. [cite: paper:omega] Reverse towards central when placement quality (bin packing, constraints) costs more than launch latency.
+
+Reversal trigger: Move from one central scheduler to two-level or distributed when it places under 100 tasks per second at the cluster's peak; stay central below. [own: 100 placements per second is a single scheduler's comfort]
+
 ## Failure modes
 - Scheduler queue grows. Detect with scheduling latency percentile and pending-task age.
 - Offer hoarding or probe herds. Detect with offers held per framework and worker queue length variance.

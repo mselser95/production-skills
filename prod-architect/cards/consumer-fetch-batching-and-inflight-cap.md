@@ -23,6 +23,9 @@ Scale: More than 100 messages per second per consumer, or a handler with a per-c
 - Unbounded in-flight on a pull consumer; the first slow downstream fills memory. [own: nothing else limits what is held]
 ## Trade-offs
 Bigger batches raise throughput and lower per-message cost but add up to a batch time of latency, widen the redelivery blast radius when a batch fails, and need partial-failure handling. Small batches are simpler and cost more calls.
+
+Reversal trigger: Cut the in-flight cap when redelivery after a crash exceeds 1% of messages, and raise the batch when fetch round trips use over 20% of consumer time. [own: redelivering 1 percent of messages after a crash is the usual duplicate tolerance]
+
 ## Failure modes
 - Redelivery churn from deadlines shorter than the batch time. Detect with the redelivery counter rising with throughput flat.
 - Memory growth in the consumer. Detect with in-flight count against its cap and process memory.

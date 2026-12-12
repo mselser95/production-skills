@@ -9,7 +9,7 @@ related: partition-behavior-per-operation, causal-consistency-across-regions
 ---
 ## When
 Preconditions: The service has replicas or sites that can lose contact while each still serves users, and you can list the invariants each operation could break if both sides accept it. [own: the invariant list drives the partition plan]
-Scale: Plan an explicit partition mode when a cut lasting more than the request timeout happens at least yearly between sites; for a single-site service behind one database, refusing during the outage is cheaper. [own: rare short cuts do not repay recovery code]
+Scale: Plan an explicit partition mode when a cut lasting more than the request timeout happens at least yearly between sites; for a single-site service behind one database, refusing during the outage is cheaper. [own: rare short cuts do not repay recovery code] Numeric bar: cuts over 30 s, once a year or more. [own: thirty seconds is a usual request timeout, so shorter cuts pass unseen]
 ## Choose
 - Treat the choice between consistency and availability as one made only while a partition lasts, and per operation, not as a permanent label for the whole system. [cite: paper:cap-twelve-years-later]
 - Decide the partition explicitly: a request that times out waiting for the other side is the moment to choose, so the timeout is a design parameter, not an accident. [cite: paper:cap-twelve-years-later]
@@ -23,6 +23,9 @@ Scale: Plan an explicit partition mode when a cut lasting more than the request 
 - Entering partition mode without telling the user, when the operation's result is provisional. [own: hidden provisional results become support tickets]
 ## Trade-offs
 Partition mode keeps revenue paths open during cuts at the cost of recovery code, compensation policy and audit logs that must be tested before they are needed. Refusing during a partition costs availability but needs no merge logic. Reverse toward refusal when compensation is impossible or illegal (a trade cannot be un-executed with the counterparty); reverse toward a richer partition mode when measured partition minutes per year times revenue per minute exceeds the cost of building recovery.
+
+Reversal trigger: Build an explicit partition mode when cuts longer than the request timeout, for example 30 s, occur at least once a year; otherwise fail closed. [own: 30 s is a common request timeout, so shorter cuts hide]
+
 ## Failure modes
 - Partition never formally detected, so both sides act as if connected and the merge finds conflicts nobody logged. Detect with a heartbeat-loss alarm per site pair that also flips a partition-mode flag.
 - Compensation backlog after recovery outgrows the team. Detect with count and age of open compensation items.

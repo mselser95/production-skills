@@ -23,6 +23,9 @@ Scale: More than 5 event types or 3 independent consumer teams; below that one s
 - Splitting one entity's lifecycle across topics and then joining them back to recover order. [own: the join reimplements what one partition gives free]
 ## Trade-offs
 Fewer, wider topics keep order and simplify consumers but force them to skip types they do not want and couple retention across types. Narrow topics isolate cost and access and push ordering and joins onto consumers.
+
+Reversal trigger: Split a topic when its consumers each discard over 70% of messages; merge topics when over 100 topics each carry under 1 message per second. [own: 70 percent discarded means consumers pay to filter]
+
 ## Failure modes
 - Consumer crashes on an unknown type after a producer adds one. Detect with the deserialization error rate per consumer after each producer deploy.
 - Topic sprawl. Detect with topic count and partition total per cluster against the declared list.

@@ -23,6 +23,9 @@ Scale: Judge a cache per key class once a class carries more than 1000 reads per
 - Caching under near-uniform access when the cache holds a small fraction of the data: the expected hit ratio is about the fraction cached. [own: with uniform reads each entry is equally likely, so a 10 percent cache hits about 10 percent]
 ## Trade-offs
 Per-class and per-byte metrics cost label cardinality and a thin client wrapper; the shipped server metrics are global, so classes need client-side counters. Reverse a decision not to cache when a profile later shows the origin is the bottleneck and the key classes pass the conditions above. [own: re-test the conditions rather than the habit]
+
+Reversal trigger: Cache a path previously refused when its origin cost exceeds 50 ms at p95 and its repeat-read share passes 30% in a replayed day of traffic. [own: 50 ms of origin cost is where a hit visibly saves a user time]
+
 ## Failure modes
 - Hit ratio is healthy while one class is cold or error-filled: detect with hit ratio and error ratio per key class, not only globally.
 - Evictions begin to rise while TTLs are unchanged: detect with eviction rate against memory used and the age of evicted entries.

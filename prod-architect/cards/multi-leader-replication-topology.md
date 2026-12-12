@@ -25,6 +25,9 @@ Scale: All-to-all with 5 leaders has 5 x 4 / 2 = 10 undirected links, or 5 x 4 =
 
 ## Trade-offs
 Multi-leader buys local write latency and survival of a site loss, and costs conflict handling plus ordering metadata. Reverse to single leader per key range, with leaders spread across sites by ownership, when the same-key overlap rate is above a few percent of writes or conflicts need human resolution.
+
+Reversal trigger: Use a star or ring only under 4 leaders; use all-to-all above that and add version vectors when conflicting writes exceed 1 per 1000. [own: four leaders is where ring latency exceeds the all-to-all fanout]
+
 ## Failure modes
 - Replication loop or storm. Detect with write-origin tags seen more than once and the outbound queue growing.
 - Hidden conflict loss. Detect with a count of discarded concurrent writes per rule.

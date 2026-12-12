@@ -21,6 +21,9 @@ Scale: Revisit when a key group takes more than 50 writes per second or when mor
 - Write-through that fails the user write when the cache is down, for a cache that is only an optimisation. [own: it turns a cache outage into a write outage]
 ## Trade-offs
 Delete-after-commit is simplest and survives every crash order but pays a miss after each write. Write-through saves that miss and couples write latency to the cache. Write-behind buys write throughput and pays in a loss window. Reverse write-behind to write-through the first time a flush backlog reaches the loss budget.
+
+Reversal trigger: Use write-behind only when a crash window of 1 s of lost writes is acceptable and write rate exceeds 5 times what the store sustains; otherwise write through. [own: five times the store rate makes write-behind necessary]
+
 ## Failure modes
 - A crash between database commit and cache update leaves an old value: detect with a sampled comparison of cache and database whose disagreement outlives the budget.
 - The write-behind queue grows without limit when the database slows: detect with queue age above the flush interval and alert before it equals the loss budget.

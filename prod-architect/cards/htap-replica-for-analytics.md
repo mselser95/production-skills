@@ -24,6 +24,9 @@ Scale: Consider it when analytics must be fresher than about 1 minute and scans 
 - Adopting a new HTAP database just for dashboards that are fine with hourly data. [own: migration cost outweighs freshness gain]
 ## Trade-offs
 A columnar replica from the same log gives fresh, consistent analytics with isolated resources, at the cost of a store that does both jobs, more replicas and a planner you must trust. A separate warehouse decouples schemas and scales independently but trails by the pipeline delay. Reverse toward a warehouse when analytical schemas diverge from transactional ones or freshness of an hour is enough; reverse toward an HTAP replica when product features, not reports, need second-level fresh aggregates.
+
+Reversal trigger: Move analytics to a separate warehouse when replica analytic queries delay replication apply by over 5 s at p99 or data exceeds the columnar replica's disk. [own: 5 s of apply delay breaks read-your-writes for most readers]
+
 ## Failure modes
 - Columnar replica lag grows under write bursts, so consistent reads wait. Detect with replica apply lag and analytical read wait time.
 - Planner sends a point lookup to the column store or a scan to the row store. Detect with per-query engine choice and latency outliers.

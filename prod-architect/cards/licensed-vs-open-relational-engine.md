@@ -22,6 +22,9 @@ Scale: Licence cost grows with cores, so at more than 16 licensed cores per envi
 - Choosing a licensed engine for one feature that an open-source extension also gives; the licence then covers the whole estate for one feature. [own: the price attaches to every core, not to the feature]
 ## Trade-offs
 A licensed engine gives vendor support, tooling and compatibility with existing estate at a recurring cost and a procurement dependency; an open-source engine removes the cost and moves support to your team or a provider. Reverse when the yearly licence exceeds one third of the estimated migration cost. [own: assuming the migration is amortised over 3 years, one third of its cost is the yearly figure to compare with the licence]
+
+Reversal trigger: Revisit the licence when annual cost per core times cores exceeds 20% of the engineering cost of a port, or a vendor-only feature is used in under 3 places. [own: a fifth of the port cost per year makes switching pay in five]
+
 ## Failure modes
 - A production database runs an edition not licensed for it. Detect with a startup check that reads the engine's edition and fails outside the approved list.
 - Test and production differ in engine build. Detect with the digest in CI compared to the production version at deploy time.
