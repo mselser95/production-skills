@@ -14,12 +14,14 @@ export PYTHONDONTWRITEBYTECODE=1
 # and every part's accounting (case 17p) proves (a) the parts' groups are exactly ALL_GROUPS, each once, (b) every region's guard was
 # consulted in this run, (c) this part ran exactly the groups it owns. `selftest.sh --parts` prints the part names (the Makefile and the
 # workflow matrix are pinned to them). An unset or unknown part refuses (exit 2): a bare run no longer checks anything, so it must not pass.
-EVAL_PARTS="adapters core rows"
-ALL_GROUPS="g1 g14 g15 g15p g14q g14q2 g16 g18 g19 g21 g22 g23 g24 g25 g26 g27"
+EVAL_PARTS="adapters core rows g23 kp0 kp1 kp2 kp3"
+ALL_GROUPS="g1 g14 g15 g15p g14q g14q2 g16 g18 g19 g21 g22 g23 g24 g25 g26 g27 gkp0 gkp1 gkp2 gkp3"
 part_groups() { # <part> -> its groups, one line; non-zero for an unknown part
   case "$1" in
     adapters) echo "g14 g15 g15p g14q g14q2 g16 g21 g22" ;;
-    core)     echo "g1 g23 g24" ;;
+    core)     echo "g1 g24" ;;
+    g23)      echo "g23" ;;
+    kp0|kp1|kp2|kp3) echo "g$1" ;;   # the keepcell property/mutation slices (selftest.d/kp-units.sh, SLICES in kp-helpers.sh)
     rows)     echo "g18 g19 g25 g26 g27" ;;
     *) return 1 ;;
   esac
@@ -240,6 +242,10 @@ lint_case() { # name root want_rc want_substring
   local out rc; out="$(bash "$here/lint.sh" "$2" 2>&1)"; rc=$?
   if [[ $rc -eq $3 && "$out" == *"$4"* ]]; then r=0; else r=1; fi; note "$1" "$r" "rc=$rc want=$3, wanted '$4' in: $(echo "$out" | tail -n 4 | tr '\n' ' ')"
 }
+# shellcheck source=/dev/null  # NOT followed: every selftest.d/ part is linted on its own (scripts/lint-parallel.sh lints each tracked file); following them re-merges the suite into one analysis of ~6 GB
+source "$here/selftest.d/kp-helpers.sh"
+# shellcheck source=/dev/null  # NOT followed: every selftest.d/ part is linted on its own (scripts/lint-parallel.sh lints each tracked file); following them re-merges the suite into one analysis of ~6 GB
+source "$here/selftest.d/kp-units.sh"
 if owned g1; then
 # shellcheck source=/dev/null  # NOT followed: every selftest.d/ part is linted on its own (scripts/lint-parallel.sh lints each tracked file); following them re-merges the suite into one analysis of ~6 GB
 source "$here/selftest.d/01-lib-lint.sh"
@@ -313,6 +319,14 @@ sorted_ids() { printf '%s\n' "$@" | grep . | sort | tr '\n' ' ' || true; }
 union=""; for p in $EVAL_PARTS; do union="$union $(part_groups "$p")"; done
 if [[ "$(sorted_ids $union)" == "$(sorted_ids $ALL_GROUPS)" && "$(sorted_ids $OWN_SEEN)" == "$(sorted_ids $ALL_GROUPS)" && "$(sorted_ids $OWN_RAN)" == "$(sorted_ids $PART_GROUPS)" ]]; then ok=0; else ok=1; fi
 note "17p part '$PART' accounting: parts own [$(sorted_ids $union)] of [$(sorted_ids $ALL_GROUPS)], guards consulted [$(sorted_ids $OWN_SEEN)], ran [$(sorted_ids $OWN_RAN)] of owned [$(sorted_ids $PART_GROUPS)]" $ok "owned-by-parts=[$(sorted_ids $union)] all=[$(sorted_ids $ALL_GROUPS)] consulted=[$(sorted_ids $OWN_SEEN)] ran=[$(sorted_ids $OWN_RAN)] owned=[$(sorted_ids $PART_GROUPS)]"
+
+# 17q the kp slices (kp-helpers.sh SLICES): unit ids unique, the count pinned (a unit cannot be dropped or added silently), every unit this part owns
+# ran at least one case, and this part ran exactly the units at its positions (0-based call order) mod KP_N.
+KP_UNITS_PINNED=43
+kq_dup="$(printf '%s\n' $KP_UNITS | sort | uniq -d | tr '\n' ' ')"; kq_n=$(printf '%s\n' $KP_UNITS | grep -c . || true)
+kq_want=""; kq_i=0; for kq_u in $KP_UNITS; do case " $PART_GROUPS " in *" gkp$((kq_i % KP_N)) "*) kq_want="$kq_want $kq_u" ;; esac; kq_i=$((kq_i + 1)); done
+if [[ -z "$kq_dup" && "$kq_n" -eq "$KP_UNITS_PINNED" && -z "$KP_EMPTY" && "$(sorted_ids $kq_want)" == "$(sorted_ids $KP_MINE)" ]]; then ok=0; else ok=1; fi
+note "17q kp slices: $kq_n units (pinned $KP_UNITS_PINNED), ids unique, part '$PART' ran exactly its positions mod $KP_N, every owned unit ran a case" $ok "dup=[$kq_dup] units=$kq_n pinned=$KP_UNITS_PINNED empty=[$KP_EMPTY] want=[$(sorted_ids $kq_want)] ran=[$(sorted_ids $KP_MINE)]"
 
 # darwin-only accounting: skipped cases are never counted as passed and never silent (for the groups this part ran; the partition above covers the rest)
 want_all=""; for g in $OWN_RAN; do v="DO_DECL_$g"; want_all="$want_all ${!v:-}"; done

@@ -289,20 +289,27 @@ skill-weight-baseline:
 # eval: hermetic. The corpus may not exist yet; only then is an empty lint allowed.
 # selftest.sh is sharded into parts (S24; `selftest.sh --parts` is the list, pinned against EVAL_PARTS by case 13i): `make eval` runs
 # ALL parts then the extras, in turn; CI runs one leg per part and one for the extras (`eval-leg`, the matrix of the `eval` job).
-EVAL_PARTS := adapters core rows
+EVAL_PARTS := adapters core rows g23 kp0 kp1 kp2 kp3
+# The corpus lint is sharded the same way (lint.sh --shard I/N): one CI leg `lint<I>` per shard, EVAL_LINT_N legs, pinned against the workflow matrix by
+# scripts/tests/pr-workflow-graph-selftest.sh; `make eval` runs the unsharded lint (every task) in eval-extras.
+EVAL_LINT_N := 3
 eval:
 	@for p in $(EVAL_PARTS); do bash benchmarks/eval/selftest.sh $$p || exit 1; done
 	@$(MAKE) --no-print-directory eval-extras
 
 eval-extras:
 	@bash benchmarks/eval/lib/libtests.sh
-	@if [ -d benchmarks/eval/corpus ]; then bash benchmarks/eval/lint.sh; else bash benchmarks/eval/lint.sh --allow-empty; fi
+	@if [ -n "$(EVAL_LINT_SKIP)" ]; then echo "eval-extras: corpus lint skipped here (the lint<I> legs run it, sharded)"; elif [ -d benchmarks/eval/corpus ]; then bash benchmarks/eval/lint.sh; else bash benchmarks/eval/lint.sh --allow-empty; fi
 	@python3 -I -B benchmarks/routing/check.py
 	@bash benchmarks/routing/selftest.sh
 
-# One CI leg: LEG is a selftest part or `extras` (libtests + lint + the routing gate and its selftest, benchmarks/routing/README.md). Anything else is refused by selftest.sh (exit 2): never a silent pass.
+# One CI leg: LEG is a selftest part, `lint<I>` (shard I of EVAL_LINT_N of the corpus lint) or `extras` (eval-extras minus the lint: libtests + the routing gate and its selftest, benchmarks/routing/README.md). Anything else is refused by selftest.sh (exit 2): never a silent pass.
 eval-leg:
-	@if [ "$(LEG)" = extras ]; then $(MAKE) --no-print-directory eval-extras; else bash benchmarks/eval/selftest.sh "$(LEG)"; fi
+	@case "$(LEG)" in \
+	  extras) $(MAKE) --no-print-directory eval-extras EVAL_LINT_SKIP=1 ;; \
+	  lint[0-9]*) bash benchmarks/eval/lint.sh --shard "$(LEG:lint%=%)/$(EVAL_LINT_N)" ;; \
+	  *) bash benchmarks/eval/selftest.sh "$(LEG)" ;; \
+	esac
 
 # eval-live: spends money (real agent runs). Refuses unless EVAL_LIVE=1; prints the plan either way.
 N ?= 3

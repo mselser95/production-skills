@@ -10,7 +10,11 @@
 # task.json needs a non-empty string `kind` and a non-empty string `language`; a skill with _lib/output.schema.json needs a reference
 # that writes a JSON object.
 # A heldout task also needs a `promotion` record (see promotion-check.sh), checked on the default corpus root.
-# Usage: lint.sh [--allow-empty] [corpus-root]    (default root: benchmarks/eval/corpus)
+# Usage: lint.sh [--allow-empty] [--shard I/N] [corpus-root]    (default root: benchmarks/eval/corpus)
+# --shard I/N (CI runs one leg per I, `make eval-leg LEG=lint<I>`): every task is still VALIDATED (task.json, plan files: cheap) but only the tasks at
+# position k = I (mod N) of the corpus walk get the expensive RED/GREEN grader runs, so the N shards together run every task exactly once (case 7sh of
+# selftest.d/01-lib-lint.sh proves the partition on a fixture corpus and that a shard that drops a task is RED). A shard prints `lint-shard-ran: <skill>/<task>` per
+# task it ran. Without --shard every task runs (make eval, the local default).
 # A failed RED/GREEN check keeps its evidence (grader stdout/stderr, solve stderr, exit code, timing, each scrubbed by lib/keepcell.py) in
 # ${EVAL_LINT_KEEP:-<repo>/.eval-lint-failures}/<UTC timestamp>-<task-id>/ (mode 0700) and the FAIL line names it; a pass keeps nothing.
 # Exit:  0 ok | 1 a check failed | 2 no task found (--allow-empty: 0, says it checked nothing)
@@ -20,14 +24,19 @@ export PYTHONDONTWRITEBYTECODE=1
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/workdir.sh
 source "$here/lib/workdir.sh"
-allow_empty=0 root="" default_root=0
+allow_empty=0 root="" default_root=0 shard_i=0 shard_n=0 want_shard=0
 for a in "$@"; do
-  case "$a" in --allow-empty) allow_empty=1 ;; *) root="$a" ;; esac
+  if (( want_shard )); then want_shard=0
+    [[ "$a" =~ ^([0-9]+)/([1-9][0-9]*)$ && "${BASH_REMATCH[1]}" -lt "${BASH_REMATCH[2]}" ]] || { echo "lint: FAIL -- --shard wants I/N with 0 <= I < N, got '$a'" >&2; exit 2; }
+    shard_i="${BASH_REMATCH[1]}" shard_n="${BASH_REMATCH[2]}"; continue
+  fi
+  case "$a" in --allow-empty) allow_empty=1 ;; --shard) want_shard=1 ;; *) root="$a" ;; esac
 done
+(( ! want_shard )) || { echo "lint: FAIL -- --shard wants I/N" >&2; exit 2; }
 [[ -n "$root" ]] || default_root=1
 root="${root:-$here/corpus}"
 skills="prod-bootstrap prod-curate prod-implement prod-incident prod-new prod-ops prod-review prod-spec prod-test-synth prod-architect prod-db-expert"
-fails=0 checked=0
+fails=0 checked=0 ran=0
 fail() { printf '  FAIL  %-34s %s\n' "$1" "$2"; fails=$((fails + 1)); }
 
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/eval-lint.XXXXXX")"
@@ -104,6 +113,9 @@ if [[ -d "$root" ]]; then
         nref="$(find "$tdir/fixture/refactor_corpus" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
         (( nref >= 5 )) || fail "$t" "refactor_corpus has $nref revision(s), prod-curate needs >= 5 or it blocks the whole batch"
       fi
+      # SHARD: the validation above ran for every task; the grader runs below belong to the one shard whose index matches this task's position
+      if (( shard_n > 0 )) && (( (checked - 1) % shard_n != shard_i )); then continue; fi
+      ran=$((ran + 1)); (( shard_n == 0 )) || echo "lint-shard-ran: $t"
       # (a) RED on the unsolved fixture: empty agent output must FAIL the grader
       w="$tmp/a-work"; rm -rf "$w"; : >"$tmp/empty.txt"
       if ! eval_mkworkdir "$tdir" "$w"; then fail "$t" "fixture/setup could not build a workdir"; continue; fi
@@ -155,4 +167,5 @@ if (( checked == 0 )); then
   echo "lint: FAIL -- no task found under $root; nothing checked is not a pass" >&2; exit 2
 fi
 if (( fails )); then echo "lint: $fails failure(s) across $checked task(s)" >&2; exit 1; fi
+(( shard_n == 0 )) || echo "lint: shard $shard_i/$shard_n ran $ran of $checked task(s); the other shards run the rest"
 echo "lint: ok -- $checked task(s): schema, no skill leak, plan matches diff, grader RED on unsolved + GREEN on reference, heldout present, heldout promotion recorded"
