@@ -805,9 +805,15 @@ nested() { # nested <case> <env...> : run this selftest on one case, print its f
 t_nested_run_never_sends_a_signal_to_a_non_pid() {
   # A nested run whose stdout is read by `head -1` dies of SIGPIPE at its summary line and its EXIT trap then reaps with the
   # summary words still in its unflushed buffer: the refusal log (LINT_SELFTEST_KILLLOG) must stay empty.
-  local line n
+  # The nested run prints its case line and then, some milliseconds later, its summary; whether a closed `head` is seen by the
+  # summary write is a race (on Linux the summary often wins it: the mutant then survived). A pgrep that pauses first, which
+  # the run calls between the two lines (leak_check), makes the order deterministic: `head` is long gone at the summary.
+  local line n real
+  real=$(command -v pgrep) || real=""
+  mkdir -p "$T/nt.bin"
+  if [ -n "$real" ]; then printf '#!/bin/sh\nsleep 1\nexec "%s" "$@"\n' "$real" > "$T/nt.bin/pgrep"; chmod +x "$T/nt.bin/pgrep"; fi
   : > "$T/nt.killlog"
-  line=$(nested zero_tracked_sh_is_exit_2 LINT_SELFTEST_KILLLOG="$T/nt.killlog")
+  line=$(nested zero_tracked_sh_is_exit_2 LINT_SELFTEST_KILLLOG="$T/nt.killlog" PATH="$T/nt.bin:$PATH")
   case $line in ok*) ;; *) fail "the nested case did not pass: $line" ;; esac
   [ "$(cat "$T/nested.rc" 2> /dev/null)" = 0 ] || fail "the nested run did not exit 0: rc $(cat "$T/nested.rc" 2> /dev/null)"
   n=$(wc -c < "$T/nt.killlog" | tr -d ' ')
