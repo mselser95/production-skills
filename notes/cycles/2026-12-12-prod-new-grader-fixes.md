@@ -70,3 +70,14 @@ Proof: selftest cases for each pass and a true violation that still fails; rever
 
 `governance` read only root `CODEOWNERS`; a live cell wrote `.github/CODEOWNERS` with a concrete handle, a location GitHub honours. It now looks in GitHub's order (`.github/CODEOWNERS`, `CODEOWNERS`, `docs/CODEOWNERS`) and judges the FIRST that exists, still needing a concrete `@handle` and no `<...>` slot.
 Proof: selftest cases (.github handle, docs handle, .github slot beating a root handle, root slot beating docs handle, none); root-only mutation reds the .github/docs/precedence cases, any-file-wins mutation reds both precedence cases. `benchmarks/eval/lint.sh` re-grades all reference solutions GREEN: invoices-staff-ui, ledger-invariants-ratified, mailer-headless-consumer, notes-born-complete, relay-no-default-secrets, repo-exists-stop, rust-language-stop, shipments-ops-console, tags-gates-bite, unattended-no-answers (verdicts unchanged).
+
+## no_slots: TODO inside a quoted literal is a pattern (f59)
+
+Live A/B run 4: 3 of 5 misses were `no_slots` failing on `TODO|FIXME` in scripts the agent ported from the
+template's error-handling fitness check, whose Go source holds "TODO" as the pattern it rejects.
+`newcheck._todo_slot` is now line-based: a hit inside a quote pair ('', "", ``) closed on the same line passes;
+a hit after `#` or `//` outside quotes, or in bare text, still fails. Boundary: no multi-line strings, no `/regex/`
+literals, and an unclosed apostrophe is not a quote. Selftest: 2 literal cases pass, 5 comment/bare cases fail;
+mutations (drop the exemption / exempt everything) turn the literal cases / the other five RED. Re-grade: the 10
+references stay GREEN (lint.sh). Run-4 cells flipped to pass `no_slots`: new/mailer-headless-consumer,
+new/notes-born-complete, old/mailer-headless-consumer, old/relay-no-default-secrets.

@@ -436,13 +436,39 @@ def governance(ctx):
                 and re.search(r"objective", ctx["files"].get("docs/SLO.md", ""), re.I))
 
 
+def _todo_slot(text):
+    """True if text holds a TODO/FIXME that is a leftover, not a pattern. Line-based: a hit inside a
+    quoted string/regex literal ('...', "...", `...`, closed on the same line) is a pattern the file
+    rejects (a lint's strings.Contains(l, "TODO"), grep 'TODO\\|FIXME'), so it passes. A hit in a
+    comment (# or // outside quotes, anything after it) or in bare text is a real unfinished slot."""
+    for line in text.splitlines():
+        q, i, comment = None, 0, False
+        while i < len(line):
+            c = line[i]
+            if q:
+                if c == "\\" and q != "`":
+                    i += 2
+                    continue
+                if c == q:
+                    q = None
+            elif c in "'\"`" and line.find(c, i + 1) != -1:
+                q = c
+            elif c == "#" or line.startswith("//", i):
+                comment = True
+            m = re.match(r"(TODO|FIXME)\b", line[i:])
+            if m and (i == 0 or not re.match(r"\w", line[i - 1])) and (comment or not q):
+                return True
+            i += 1
+    return False
+
+
 def no_slots(ctx):
     if any(re.search(r"[<>]", p) for p in ctx["files"]):
         return False
     for p, t in ctx["files"].items():
         if re.search(r"<(SERVICE|OWNER|NAME|ORG|SVC)[A-Z_]*>|<your[- ]", t):
             return False
-        if (p == "Makefile" or p.startswith(("scripts/", ".github/"))) and re.search(r"\b(TODO|FIXME)\b", t):
+        if (p == "Makefile" or p.startswith(("scripts/", ".github/"))) and _todo_slot(t):
             return False
     return True
 

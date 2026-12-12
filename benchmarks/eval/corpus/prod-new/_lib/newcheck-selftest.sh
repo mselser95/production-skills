@@ -175,6 +175,16 @@ for label, dirs in (("template", ("template",)), ("template-crud", ("template", 
         ("root slot beats docs handle refused", {"CODEOWNERS": SLOT, "docs/CODEOWNERS": OK}, False),
         ("no CODEOWNERS refused", {}, False)):
         want(label + ": governance " + nm, n.governance(C({**G0, **co})), ok)
+    # --- 9. no_slots: TODO inside a quoted literal is a pattern; in a comment or bare text a leftover
+    for nm, path, body, ok in (
+        ("Go string literal pattern accepted", "scripts/lint/main.go", 'package main\nfunc f(l string) bool { if strings.Contains(l, "TODO") { return true }; return false }\n', True),
+        ("shell grep pattern accepted", "scripts/x.sh", "grep -n 'TODO\\|FIXME' \"$f\"\n", True),
+        ("Makefile comment TODO refused", "Makefile", "# TODO: add lint\nall:\n\ttrue\n", False),
+        ("Go comment TODO refused", "scripts/lint/main.go", "package main\n// TODO implement\n", False),
+        ("workflow bare TODO refused", ".github/workflows/a.yaml", "run: echo TODO\n", False),
+        ("comment quoting a TODO refused", "scripts/x.sh", "# fix \"TODO\" later\n", False),
+        ("trailing comment after literal refused", "scripts/lint/main.go", 'x := "a" // TODO\n', False)):
+        want(label + ": no_slots " + nm, n.no_slots(C({**{k: v for k, v in F.items() if not re.search(r"\bTODO\b|\bFIXME\b", v)}, path: body})), ok)
     nogi = edit(F, ".gitignore", lambda s: s.replace(".env\n", ""))
     want(label + ": .env not ignored refused", n.no_secrets(C(nogi)), False)
 sys.exit(1 if bad else 0)
