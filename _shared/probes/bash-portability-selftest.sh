@@ -68,7 +68,6 @@ TEXT_ONLY=(
 BASH4_REFUSAL_DEBT=(
   "_shared/probes/verify-standard.sh | refuses on bash < 4 | 2027-03-31"
   "prod-new/template/scripts/verify-standard.sh | refuses on bash < 4 | 2027-03-31"
-  "_shared/probes/probe-wiring.sh | refuses on bash < 4 | 2027-03-31"
 )
 DEBT=("${BASH4_REFUSAL_DEBT[@]}")
 # EMPTYARR debt: files this repo's agents may not edit (owner-gated prod-new/template/**) that still hold an unguarded empty-able

@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# e2e-pg.sh: run the CRUD integration lane (tag integration) against a REAL Postgres.
+# INTEGRATION_PG_DSN set -> use it as is. Unset -> start a throwaway container from
+# the LOCAL postgres image (never pulls: a missing image FAILS), run, remove only it.
+# usage: e2e-pg.sh <go test args...>
+set -euo pipefail
+if [ -n "${INTEGRATION_PG_DSN:-}" ]; then
+  exec go test "$@"
+fi
+image="${E2E_PG_IMAGE:-postgres:17-alpine}"
+docker image inspect "$image" >/dev/null 2>&1 || { echo "e2e-pg: local image $image missing (this script never pulls); set INTEGRATION_PG_DSN instead" >&2; exit 1; }
+name="e2e-pg-$$-$RANDOM"
+cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+docker run -d --init --rm --cpus 2 --pids-limit 2048 --name "$name" -e POSTGRES_PASSWORD=pw -p 127.0.0.1::5432 "$image" >/dev/null
+port=$(docker port "$name" 5432/tcp | head -n1 | sed 's/.*://')
+for _ in $(seq 1 60); do
+  docker exec "$name" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1 && break
+  sleep 1
+done
+docker exec "$name" pg_isready -U postgres -h 127.0.0.1 >/dev/null 2>&1 || { echo "e2e-pg: postgres never became ready" >&2; exit 1; }
+sleep 1
+INTEGRATION_PG_DSN="postgres://postgres:pw@127.0.0.1:${port}/postgres?sslmode=disable" go test "$@"
