@@ -50,7 +50,7 @@ if [[ ${#files[@]} -eq 0 ]]; then
 fi
 
 total=0; bad=0
-for f in "${files[@]}"; do
+for f in ${files[@]+"${files[@]}"}; do
   out=$(awk -v F="$f" '
     function pinned(v) { return v ~ /@sha256:[0-9a-f]{64}($|[^0-9a-zA-Z])/ }
     function judge(v, kind, stage,   ok) {
