@@ -849,6 +849,13 @@ t_relay_reopen() { # the fourth review: a gate that reopens /dev/stderr or /dev/
   eq "both: stdout" "$(<"$C/stdout")" "o1${NLC}IMPORTANT${NLC}o3"; eq "both: stderr" "$(<"$C/stderr")" "e1${NLC}e2${NLC}e3"
   outc; eq "all stored" "$OUTC" "MISS STORE MISS STORE MISS STORE"
 }
+t_relay_reopen_file() { # the gate-writes-files-not-pipes guard: where /dev/stderr reopens by path (Linux) a FILE as the gate's stderr is truncated, so a gate that writes files loses line1
+  local probe="$C/reopen_probe"
+  sh -c 'echo a >&2; echo b > /dev/stderr' 2>"$probe"
+  if [ "$(tr -d '\n' < "$probe")" = "ab" ]; then INFO="skipped: this platform's /dev/stderr does not reopen a file (no truncation, as on macOS), so a gate writing files is indistinguishable from one writing pipes"; return; fi
+  g --name rof --inputs src -- sh -c 'echo line1 >&2; echo IMPORTANT-ERROR > /dev/stderr; echo line3 >&2'
+  eq "stderr rc" "$RC" 0; eq "stderr stream" "$(<"$C/stderr")" "line1${NLC}IMPORTANT-ERROR${NLC}line3"
+}
 exact_gate() { # name: a gate with NUL bytes, 5 MB, no trailing newline; $C/d_out and $C/d_err hold what a direct run writes
   printf '#!/bin/sh\nhead -c 5000000 /dev/zero | tr "\\000" "a"\nhead -c 100 /dev/zero\nprintf "tail-no-newline"\nprintf "e1\\000\\001\\377bin" >&2\nhead -c 70000 /dev/zero >&2\nprintf "e-tail" >&2\n' > "$C/bin/$1"
   chmod +x "$C/bin/$1"; "$1" >"$C/d_out" 2>"$C/d_err"
@@ -1208,7 +1215,7 @@ CASES="unreadable_intree signal_grace signal_badsleep count_replayed v1_entry_mi
  typo_pathspec newline_path count_layer cache_dir_deep_symlink cache_dir_spelling cache_create_recheck
  cache_intree_negation argv_covered argv_normalised argv_subdir argv_excluded argv_dirs argv_dash argv_symlinks
  argv_outside argv_ignored argv_newline argv_nothing argv_created
- relay_reopen relay_exact relay_tail relay_nul relay_similar relay_straggler relay_term relay_closed_stdout
+ relay_reopen relay_reopen_file relay_exact relay_tail relay_nul relay_similar relay_straggler relay_term relay_closed_stdout
  stdin_passthrough tools_delimited cache_dir_kind cache_dir_excluded
  stdin_off stdin_untouched relay_unavailable fd_reserved sweep_runs tty_gate
  signal_relay signal_readonly signal_verify signal_fallback signal_noperl relay_int signal_ignored inherited_ent markers"
@@ -1348,7 +1355,7 @@ cache-dir-not-excluded@@cachexcl=case $cache in "$root"/*) intree=1; crel=${cach
 cache-dir-not-a-dir-accepted@@notdir=      :@@cache_dir_kind
 cache-dir-foreign-owner-accepted@@ownerguard=      :@@cache_dir_kind
 unknown-mode-accepted@@badmode=  *) : ;;@@usage
-gate-writes-files-not-pipes@@gatepipe=  "${cmd[@]}" <&0 > "$tmpd/gout" 2> "$tmpd/gerr" 61>&- 62>&- & gpid=$!&&&endmarker=  cat "$tmpd/gout" >&61; cat "$tmpd/gerr" >&62; printf '%s\n' "$marker" >&61 2>/dev/null; printf '%s\n' "$marker" >&62 2>/dev/null@@relay_reopen
+gate-writes-files-not-pipes@@gatepipe=  "${cmd[@]}" <&0 > "$tmpd/gout" 2> "$tmpd/gerr" 61>&- 62>&- & gpid=$!&&&endmarker=  cat "$tmpd/gout" >&61; cat "$tmpd/gerr" >&62; printf '%s\n' "$marker" >&61 2>/dev/null; printf '%s\n' "$marker" >&62 2>/dev/null@@relay_reopen_file
 stdin-not-nulled@@stdinnull=:@@stdin_passthrough
 stdin-not-nulled-on-verify@@stdinverify=    :@@stdin_passthrough
 stdin-passes-through-in-off-mode@@stdinoff=[ "$bypass" = 1 ] || [ "$fellback" = 1 ] || exec 0</dev/null@@stdin_off
@@ -1405,7 +1412,7 @@ mutate_line() { # file marker replacement -> rewrites file
   REPL=$repl ID=$id awk '{ if (index($0, "# MUT:" ENVIRON["ID"]) && $0 ~ ("# MUT:" ENVIRON["ID"] "( |$)")) print ENVIRON["REPL"]; else print }' "$f" > "$f.m" && mv "$f.m" "$f"
 }
 run_mutations() {
-  local line id spec cases pair mid repl d out red=0 green=0 base
+  local line id spec cases pair mid repl d out red=0 green=0 unver=0 base c nskipped
   mkdir -p "$T/mut"
   while IFS= read -r line; do
     [ -n "$line" ] || continue
@@ -1424,12 +1431,16 @@ run_mutations() {
     # hygiene-ok: BASH-N-AS-VALIDATION tells an unparsable mutant from one the cases catch (guards a mutation)
     if ! bash -n "$d/gate-run-cached.sh" 2>"$d/syntax"; then printf 'ERROR %-28s mutant does not parse: %s\n' "$id" "$(head -1 "$d/syntax")"; green=$((green + 1)); continue; fi
     out=$(GATE_CACHE_SUBJECT="$d/gate-run-cached.sh" GATE_SELFTEST_ONLY="$cases" "$BASH_BIN" "$SELF" 2>&1); base=$?
-    if [ "$base" -eq 1 ]; then printf 'RED   %-28s %s\n' "$id" "$(printf '%s\n' "$out" | grep '^FAIL' | head -1 | cut -c1-150)"; red=$((red + 1))
+    # every guarding case SKIPPED (a skip is not a pass): the mutant is neither caught nor missed, it is NOT VERIFIED here
+    nskipped=0; for c in $cases; do case $out in *"ok   $c (skipped:"*) nskipped=$((nskipped + 1)) ;; esac; done
+    if [ "$base" -eq 0 ] && [ "$nskipped" -eq "$(printf '%s\n' $cases | grep -c .)" ]; then
+      printf 'NOT VERIFIED %-28s (guard skipped: %s)\n' "$id" "$(printf '%s\n' "$out" | grep -m1 '(skipped:' | sed 's/^.*(skipped: *//; s/)$//' | cut -c1-150)"; unver=$((unver + 1))
+    elif [ "$base" -eq 1 ]; then printf 'RED   %-28s %s\n' "$id" "$(printf '%s\n' "$out" | grep '^FAIL' | head -1 | cut -c1-150)"; red=$((red + 1))
     else printf 'GREEN %-28s the guarding case(s) [%s] still pass: that part is unguarded\n' "$id" "$cases"; green=$((green + 1)); fi
   done <<EOF
 $MUTATIONS
 EOF
-  printf '%s RED, %s not RED\n' "$red" "$green"
+  printf '%s RED, %s not RED, %s NOT VERIFIED\n' "$red" "$green" "$unver"
   [ "$green" -eq 0 ]
 }
 
