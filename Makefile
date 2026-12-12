@@ -298,7 +298,7 @@ skill-weight-baseline:
 # eval: hermetic. The corpus may not exist yet; only then is an empty lint allowed.
 # selftest.sh is sharded into parts (S24; `selftest.sh --parts` is the list, pinned against EVAL_PARTS by case 13i): `make eval` runs
 # ALL parts then the extras, in turn; CI runs one leg per part and one for the extras (`eval-leg`, the matrix of the `eval` job).
-EVAL_PARTS := adapters core rows g23 kp0 kp1 kp2 kp3
+EVAL_PARTS := adapters adapters2 core rows g23 kp0 kp1 kp2 kp3
 # The corpus lint is sharded the same way (lint.sh --shard I/N): one CI leg `lint<I>` per shard, EVAL_LINT_N legs, pinned against the workflow matrix by
 # scripts/tests/pr-workflow-graph-selftest.sh; `make eval` runs the unsharded lint (every task) in eval-extras.
 EVAL_LINT_N := 3
