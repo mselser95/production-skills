@@ -10,12 +10,19 @@ set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # run from inside a git hook, GIT_DIR and friends are exported: a fixture repo must never see them
 for v in $(env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/\1/p'); do case "$v" in GIT_EDITOR|GIT_PAGER|GIT_SSH|GIT_SSH_COMMAND|GIT_ASKPASS|GIT_TERMINAL_PROMPT) ;; *) unset "$v" ;; esac; done
-unset PREPUSH_HEAVY PREPUSH_SUITE_BUDGET PREPUSH_IN_WT LINT_SEVERITY CI GITHUB_ACTIONS
+unset PREPUSH_SKILLWEIGHT PREPUSH_HEAVY PREPUSH_SUITE_BUDGET PREPUSH_IN_WT LINT_SEVERITY CI GITHUB_ACTIONS
 T=$(mktemp -d) || exit 2
 trap 'rm -rf "$T"' EXIT
 mkdir "$T/tmp" "$T/fx" || exit 2
 export TMPDIR="$T/tmp" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 CASES=0; FAILED=0
+# PyYAML shims, so the suite is the same on a host with and without it: yespy answers `import yaml` ok, nopy fails it
+REALPY=$(command -v python3 || echo /usr/bin/python3)
+mkdir -p "$T/nopy" "$T/yespy"
+printf '#!/bin/sh\nexit 1\n' > "$T/nopy/python3"
+printf '#!/bin/sh\n[ "$1 $2" = "-c import yaml" ] && exit 0\nexec %s "$@"\n' "$REALPY" > "$T/yespy/python3"
+chmod +x "$T/nopy/python3" "$T/yespy/python3"
+export PATH="$T/yespy:$PATH"
 check() { CASES=$((CASES+1)); if [ "$2" = "$3" ]; then printf '  ok   %-84s %s\n' "$1" "$3"
   else printf '  FAIL %-84s expected=%s actual=%s\n' "$1" "$2" "$3"; FAILED=$((FAILED+1)); fi; }
 has() { grep -qF -e "$2" "$1" && echo yes || echo no; }
@@ -24,9 +31,16 @@ F="$T/fx/repo"; R="$T/fx/remote.git"
 git init -q --bare "$R" && git init -q -b master "$F" || exit 2
 cd "$F" || exit 2
 git config core.hooksPath .githooks
-mkdir -p prod-new/template/scripts .githooks scripts/tests benchmarks _shared/probes prod-new/template notes
+mkdir -p prod-x _shared/probes prod-new/template/scripts .githooks scripts/tests benchmarks _shared/probes prod-new/template notes
 cp "$root/scripts/prepush-hygiene.sh" scripts/; cp "$root/.githooks/pre-push" .githooks/; cp "$root/scripts/prepush-guard.sh" "$root/scripts/prepush-registry.sh" "$root/scripts/hooks-installed-check.sh" scripts/
 cp "$root/.githooks/pre-push" .githooks/pre-commit   # the file must exist and be executable for the install check
+# stub of the skill-weight probe: only the 500-line ceiling (the real probe has its own selftest)
+cat > _shared/probes/skill-weight.sh <<'X'
+#!/usr/bin/env bash
+for f in */SKILL.md; do [ "$(wc -l < "$f")" -le 500 ] || { echo "skill-weight: FAIL $f has more than 500 lines"; exit 1; }; done
+X
+chmod +x _shared/probes/skill-weight.sh
+seq 1 100 > prod-x/SKILL.md
 cp "$root/prod-new/template/scripts/gate-hygiene-fitness.sh" prod-new/template/scripts/
 chmod +x .githooks/* scripts/*.sh
 # stubs at the paths the guard calls
@@ -95,6 +109,13 @@ ch_lint_ok() { printf '#!/usr/bin/env bash\ncd /tmp || exit 1\necho hi\n' > scri
 ch_pipe() { printf '#!/usr/bin/env bash\nset -uo pipefail\nprintf "a\\n" | grep -q a\necho fin\n' > scripts/zz-pipe.sh; }                       # 7: GREPQ-UNDER-PIPEFAIL (the guard's own first bug)
 ch_pipe_ok() { printf '#!/usr/bin/env bash\nset -uo pipefail\nout=$(printf "a\\n" || true)\n[[ -n "$out" ]] && echo fin\n' > scripts/zz-pipe.sh; }
 ch_heavy() { printf '#!/usr/bin/env bash\necho heavier\n' > scripts/heavy-input.sh; }
+
+ch_sw_big() { seq 1 502 > prod-x/SKILL.md; }
+ch_sw_ok() { seq 1 500 > prod-x/SKILL.md; }
+try swbig ch_sw_big;               check "SKILL.md over 500 lines: BLOCKED by skill-weight" "1 yes" "$(rc swbig) $(has "$T/out.swbig" 'FAIL  skill-weight')"
+try swok ch_sw_ok;                 check "SKILL.md at the ceiling (500): allowed, skill-weight ran" "0 yes" "$(rc swok) $(has "$T/out.swok" 'ok    skill-weight')"
+try swnopy ch_sw_ok PATH="$T/nopy:$PATH"; check "no PyYAML: refused (exit 2 from the guard, push blocked), says so" "1 yes" "$(rc swnopy) $(has "$T/out.swnopy" 'skill-weight not run: PyYAML missing')"
+try swskip ch_sw_ok PATH="$T/nopy:$PATH" PREPUSH_SKILLWEIGHT=skip; check "no PyYAML + PREPUSH_SKILLWEIGHT=skip: allowed, says NOT RUN" "0 yes" "$(rc swskip) $(has "$T/out.swskip" 'skill-weight NOT RUN')"
 
 try clean ch_clean;                check "clean push (a notes file): allowed" 0 "$(rc clean)"
 check "clean push: the guard says so" yes "$(has "$T/out.clean" 'push allowed')"

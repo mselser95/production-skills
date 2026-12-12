@@ -14,6 +14,7 @@
 #   portab     a *.sh under _shared/ or prod-*/ changed: _shared/probes/bash-portability-selftest.sh (EMPTYARR, BASH4, PARSE ...)
 #   lint       every changed *.sh / .githooks file, `-x -S warning`, the severity `make lint` uses
 #   hygiene    any shell changed: gate-hygiene-fitness.sh over the repo's script dirs, and prepush-hygiene.sh (GREPQ-UNDER-PIPEFAIL, portable)
+#   skill-weight  a */SKILL.md, */references/**, _shared/**, the skill-weight baseline or registries/waivers.yaml changed: _shared/probes/skill-weight.sh
 #   template   prod-new/template/** changed: template-digest.sh; prod-new/** changed: the assemble golden
 #              (scripts/tests/assemble-multi-unit-selftest.sh)
 #   suites     every selftest that READS a changed file: the rows of benchmarks/suite-inputs.tsv (and, for suites whose row is the
@@ -115,6 +116,19 @@ if [[ -s "$T/sc.files" && -f scripts/prepush-hygiene.sh ]]; then
 fi
 if [[ -s "$T/sc.files" && -f prod-new/template/scripts/gate-hygiene-fitness.sh ]]; then
   job gate-hygiene 'bash prod-new/template/scripts/gate-hygiene-fitness.sh scripts _shared/probes prod-new/template/scripts prod-new/modules/*/scripts'
+fi
+# ---- skill weight (the 500-line SKILL.md ceiling, file-list ratchet, byte ceilings; ~2 s) ----------------------------------------
+# WHY (2026-12-12): 0cbebbd1 took prod-new/SKILL.md to 502 lines and master went red; a SKILL.md-only push ran only the assemble golden.
+# The probe needs python3 + PyYAML and FAILS closed without it. Missing PyYAML is NOT a silent skip: like a missing shellcheck the guard
+# refuses (exit 2) and says so; the one documented override is PREPUSH_SKILLWEIGHT=skip (loud, and CI is then the net).
+if has '^[^/]+/SKILL\.md$|^[^/]+/references/|^_shared/|^benchmarks/skill-weight-baseline\.md$|^registries/waivers\.yaml$' && [[ -f _shared/probes/skill-weight.sh ]]; then
+  if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' 2>/dev/null; then
+    job skill-weight 'bash _shared/probes/skill-weight.sh'
+  elif [[ "${PREPUSH_SKILLWEIGHT:-}" == skip ]]; then
+    echo "prepush-guard: PREPUSH_SKILLWEIGHT=skip -- skill-weight NOT RUN (PyYAML missing); CI is the net" >&2
+  else
+    echo "prepush-guard: skill-weight not run: PyYAML missing (python3 -c 'import yaml' fails); pip install pyyaml, or push with PREPUSH_SKILLWEIGHT=skip" >&2; exit 2
+  fi
 fi
 # ---- template / assemble golden -------------------------------------------------------------------------------------------------
 if has '^prod-new/template/'; then job template-digest 'bash scripts/template-digest.sh'; fi
