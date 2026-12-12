@@ -42,7 +42,7 @@
 #  - the copy is scrubbed after the CLI exits and on EXIT/TERM/INT/HUP (not SIGKILL: run.sh's startup sweep), by the sequence
 #    documented at scrub_auth below (permission reset, wipe through a held fd, unlink, verify; exit 80 on failure). Never printed.
 # Exit 80 = scrub failed; 81 = a process outlived the CLI holding its stdout (orphan-process);
-# 82 = stream-trailing-data, 83 = stream-incomplete, 84 = stream-invalid, 85 = host-error (turn.failed / error event). Never 3.
+# 82 = stream-trailing-data, 83 = stream-incomplete, 84 = stream-invalid, 85 = host-error (turn.failed / error event), 86 = host-tool-forbidden (a web_search item). Never 3.
 # <budget-usd> is NOT enforced: codex has no spend cap; only timeout_s binds.
 set -uo pipefail
 export PYTHONDONTWRITEBYTECODE=1
@@ -166,6 +166,8 @@ fi
 
 mkdir -p "$gc"
 raw="$sbxdir/events.jsonl" errf="$sbxdir/stderr.txt"   # opened HERE, outside the cell: the CLI inherits the descriptors
+# `web_search="disabled"` (codex-cli 0.172 config key; there is no --no-search flag, only --search to enable): a web search runs
+# server-side, outside the seatbelt's no-network profile, so an agent could look a heldout task up. Detected below if it happens anyway.
 args=(exec --json --skip-git-repo-check --ignore-user-config -C "$workdir")
 if [[ -n "$smoke_rec" ]]; then printf 'no --ephemeral; CODEX_HOME=%s\n' "$home" > "$smoke_rec"; else args+=(--ephemeral); fi
 if [[ $sandboxed -eq 1 ]]; then   # the outer seatbelt is the sandbox; danger-full-access ONLY in this branch
@@ -173,6 +175,7 @@ if [[ $sandboxed -eq 1 ]]; then   # the outer seatbelt is the sandbox; danger-fu
 else
   args+=(-s workspace-write --add-dir "$gc")
 fi
+args+=(-c 'web_search="disabled"')   # after approval_policy: selftest 14t reads the FIRST -c
 [[ -n "$model" ]] && args+=(-m "$model")
 [[ -n "$schema" ]] && args+=(--output-schema "$schema")
 # the CLI's stdout is read by lib/limited.py --capture OUTSIDE the cell (the CLI never holds a descriptor on a harness file);
@@ -187,16 +190,28 @@ scrub_auth
 # smoke only: hand the host's raw event stream to the smoke (it decides whether a child thread was spawned); $raw is outside the cell
 [[ -n "$smoke_rec" && -f "$raw" ]] && cat "$raw" > "$smoke_rec.events"
 if [[ -s "$errf" ]]; then tail -n 5 "$errf" | cut -c1-200 >&2; fi
-pout="$(python3 -I -B "$here/../lib/parse_codex.py" "$raw" "$out" "$usage" 2>"$sbxdir/parse.err")"; prc=$?
+# a `web_search` item (its events carry two "id" keys, which the parser refuses as stream-invalid) is named BEFORE the parser runs: exit 86
+forbidden="$(python3 -I -B -c 'import json,sys
+for l in open(sys.argv[1],"rb"):
+    try: d=json.loads(l)
+    except Exception: continue
+    i=d.get("item") if isinstance(d,dict) else None
+    if isinstance(i,dict) and i.get("type")=="web_search": print("web_search"); break' "$raw" 2>/dev/null)"
+if [[ "$forbidden" == web_search ]]; then
+  pout="host-tool-forbidden"; prc=1; : >"$sbxdir/parse.err"
+  echo "codex.sh: the agent used the forbidden web_search tool (error: host-tool-forbidden)" >&2
+else
+  pout="$(python3 -I -B "$here/../lib/parse_codex.py" "$raw" "$out" "$usage" 2>"$sbxdir/parse.err")"; prc=$?
+fi
 [[ -s "$sbxdir/parse.err" ]] && cat "$sbxdir/parse.err" >&2
 # a stream failure has its OWN exit code (never 3, which is run.sh's "cannot run here" and some loops' rate limit): 82 trailing data,
 # 83 incomplete, 84 invalid, 85 host-error (a turn.failed / error event, e.g. a quota)
 if [[ $prc -ne 0 && $rc -eq 0 ]]; then
-  case "$pout" in stream-trailing-data) rc=82 ;; stream-incomplete) rc=83 ;; stream-invalid) rc=84 ;; host-error*) rc=85 ;; *) rc=84 ;; esac
+  case "$pout" in stream-trailing-data) rc=82 ;; stream-incomplete) rc=83 ;; stream-invalid) rc=84 ;; host-error*) rc=85 ;; host-tool-forbidden) rc=86 ;; *) rc=84 ;; esac
 fi
 if [[ -e "$sbxdir/orphan" ]]; then
   echo "codex.sh: ORPHAN PROCESS (error: orphan-process): a process of the cell outlived the CLI and still held its stdout; it may keep running, sandboxed but network-capable" >&2
-  [[ $rc -eq 0 || ( $rc -ge 82 && $rc -le 85 ) ]] && rc=81
+  [[ $rc -eq 0 || ( $rc -ge 82 && $rc -le 86 ) ]] && rc=81
 fi
 [[ $scrub_failed -eq 1 ]] && rc=80
 # the evidence of a failed cell (raw stream + stderr, bounded) goes where run.sh said, outside the cell; run.sh scrubs and keeps it

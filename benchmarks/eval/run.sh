@@ -288,8 +288,8 @@ else
       err="sandbox"; auth_fail=1; can_grade=0
     elif [[ $host_rc -eq 81 ]]; then
       err="orphan-process"
-    elif [[ $host_rc -ge 82 && $host_rc -le 85 ]]; then   # the adapter's own stream-failure exits; the parser's verdict (usage file) refines it below
-      case $host_rc in 82) err="stream-trailing-data" ;; 83) err="stream-incomplete" ;; 84) err="stream-invalid" ;; *) err="host-error" ;; esac
+    elif [[ $host_rc -ge 82 && $host_rc -le 86 ]]; then   # the adapter's own stream-failure exits; the parser's verdict (usage file) refines it below
+      case $host_rc in 82) err="stream-trailing-data" ;; 83) err="stream-incomplete" ;; 84) err="stream-invalid" ;; 86) err="host-tool-forbidden" ;; *) err="host-error" ;; esac
     elif [[ $host_rc -ne 0 && $timed_out -eq 0 && -s "$hostlog" ]]; then
       err="host exit $host_rc: $(tail -n 3 "$hostlog" | tr '\n"\\' '   ' | cut -c1-200)"
     fi

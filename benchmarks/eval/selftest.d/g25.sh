@@ -217,6 +217,16 @@ if [[ "$z1" == 84 && "$z1e" == stream-invalid && "$z1c" == *"codex host exit 84"
    && "$z2" == 82 && "$z3" == 83 && "$z4" == 85 && "$z4e" == "host-error: turn.failed: rate limit" && $zsz -gt 0 && $zsz -le 65536 && "$zgood" == 0 ]]; then ok=0; else ok=1; fi
 note "25z run.sh+codex adapter: stream-invalid 84 / trailing 82 / incomplete 83 / turn.failed 85 (never 3); the failed cell keeps <cell>.stream.txt (raw stream + stderr, secret-shaped value redacted, <= 64 KiB even for a 300 KB stream); a good cell keeps none" $ok "exit=$z1,$z2,$z3,$z4 err=$z1e size=$zsz good=$zgood kept=$(printf '%s' "$z1c" | head -c 300 | tr '\n' '|')"
 
+# 25z2 web search is a forbidden host tool: the codex invocation carries web_search="disabled"; a stream with a web_search item (two "id" keys, synthetic)
+# is named host-tool-forbidden (exit 86), not stream-invalid (84); run.sh records the row error. The parser still refuses the duplicate key itself.
+rm -f "$frec/codex.jsonl"; adapter codex read-only CODEX_API_KEY=k; wrc0=$?; wargs="$(cat "$frec/codex.argv" 2>/dev/null | tr '\n' ' ')"
+printf '%s\n' "$CX_A" '{"type":"item.started","item":{"action":{"type":"search"},"id":"ws_1","query":"q","type":"web_search","id":"ws_2"}}' "$CX_T" >"$frec/codex.jsonl"
+adapter codex read-only CODEX_API_KEY=k; wrc1=$?
+python3 -I -B "$here/lib/parse_codex.py" "$frec/codex.jsonl" "$tmp/wo.txt" "$tmp/wu.json" >/dev/null 2>&1; wprc=$?
+rm -f "$frec/codex.jsonl"
+if [[ $wrc0 -eq 0 && "$wargs" == *'-c web_search="disabled"'* && $wrc1 -eq 86 && $wprc -eq 5 ]]; then ok=0; else ok=1; fi
+note "25z2 codex: -c web_search=\"disabled\" is on the argv; a web_search item in the stream (duplicate id keys) exits 86 host-tool-forbidden, not 84; the parser still refuses the duplicate key" $ok "rc=$wrc0,$wrc1 parser=$wprc args=$wargs"
+
 # 25x report.py: a row with null usage is excluded from the token mean and counted (n_usage_missing); the warning when an arm's share is over the threshold
 python3 -I -B - "$S25/rep.jsonl" "$S25/rep2.jsonl" <<'PY'
 import json, sys
