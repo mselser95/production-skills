@@ -19,7 +19,11 @@ import hashlib, json, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-CITE_RE = re.compile(r"^(ddia(\d):ch\d{2}(\.[A-Za-z0-9-]+)?|paper:[a-z0-9][a-z0-9-]*)$")
+CITE_RE = re.compile(r"^(ddia(\d):ch\d{2}(\.[A-Za-z0-9-]+)?|paper:[a-z0-9][a-z0-9-]*|doc:[a-z0-9][a-z0-9-]*)$")
+# doc: rows of the index (vendor / official documentation): id, title, vendor, version, url, accessed, section, authoritative_for, figure
+DOC_COLS = ["id", "title", "vendor", "version", "url", "accessed", "section", "authoritative_for", "figure"]
+DOC_URL_RE = re.compile(r"^https://[^\s/]+\.[^\s/]+/\S*$")
+DOC_DATE_RE = re.compile(r"^20\d\d-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$")
 KEYS_REQ = ["id", "cite", "evidence", "thresholds", "decision", "tools", "related"]
 THRESHOLDS = {"stated", "derived"}
 KEYS_OPT = ["edition", "superseded_by", "alternatives"]
@@ -526,7 +530,7 @@ def check_card(rel, hdr, body, ctx, findings):
     cite = hdr.get("cite", "")
     cm = CITE_RE.match(cite)
     if not cm:
-        add("missing or malformed cite (ddiaN:chNN[.sec] | paper:id)")
+        add("missing or malformed cite (ddiaN:chNN[.sec] | paper:id | doc:id)")
     elif index is not None and cite.split(".")[0] not in index:
         add("cite %s is not a row of the index" % cite)
     if cite.startswith("ddia"):
@@ -687,7 +691,11 @@ def run(argv, findings):
     if idx is not None:
         try:
             with open(idx, encoding="utf-8") as f:
-                index = {l.split("\t")[0].strip() for l in f.read().split("\n") if l.strip() and not l.startswith("#")}
+                index = {}  # id -> the row's fields (only a doc: row's columns beyond the first are read)
+                for l in f.read().split("\n"):
+                    if l.strip() and not l.startswith("#"):
+                        fl = [x.strip() for x in l.split("\t")]
+                        index.setdefault(fl[0], fl)
         except (OSError, UnicodeDecodeError):
             refuse(findings, "index %s unreadable" % idx)
             return 0
@@ -747,12 +755,51 @@ def run(argv, findings):
             if x == hdr.get("id"):
                 findings.append("%s: superseded_by is itself or forms a cycle" % rel)
                 break
+    if index is not None:
+        doc_checks(index, parsed, set(seen), findings)
     if n == 0:
         refuse(findings, "%s: no cards" % args[0])
     elif parsed:
         library_own_checks(args[0], parsed, findings)
         near_copy_check(parsed, findings)
     return n
+
+
+def doc_checks(index, parsed, allids, findings):
+    """doc: rows (vendor documentation) carry their own evidence: URL, date accessed, the exact section, the card(s) the figure is
+    authoritative for and the figure itself. A doc is cited only by the cards its row names, and each of those must cite it."""
+    cites = {hdr.get("id", ""): {c.split(".")[0] for c in BULLET_CITE_RE.findall(body)} | {hdr.get("cite", "").split(".")[0]}
+             for _, hdr, body in parsed}
+    for did, row in sorted(index.items()):
+        if not did.startswith("doc:"):
+            continue
+        add = lambda m: findings.append("index %s: %s" % (did, m))
+        if not CITE_RE.match(did):
+            add("malformed doc id (doc:[a-z0-9-]+)")
+        if len(row) != len(DOC_COLS):
+            add("doc row needs %d tab-separated columns (%s), has %d" % (len(DOC_COLS), ", ".join(DOC_COLS), len(row)))
+            continue
+        c = dict(zip(DOC_COLS, row))
+        for k in DOC_COLS[1:]:
+            if not c[k]:
+                add("empty column %s" % k)
+        if c["url"] and not DOC_URL_RE.match(c["url"]):
+            add("url %r is not an https:// URL" % c["url"])
+        if c["accessed"] and not DOC_DATE_RE.match(c["accessed"]):
+            add("accessed %r is not a YYYY-MM-DD date" % c["accessed"])
+        if c["section"] and len(c["section"]) < 4:
+            add("section %r names no section" % c["section"])
+        if c["figure"] and not re.search(r"\d", c["figure"]):
+            add("figure %r holds no number" % c["figure"])
+        auth = csv(c["authoritative_for"])
+        for a in auth:
+            if a in cites and did not in cites[a]:
+                add("authoritative for card %s but that card does not cite it" % a)
+            elif a not in allids:
+                add("authoritative_for names unknown card %s" % a)
+        for cid, cs in sorted(cites.items()):
+            if did in cs and cid not in auth:
+                add("cited by card %s, which its authoritative_for column does not list" % cid)
 
 
 def main(argv):
