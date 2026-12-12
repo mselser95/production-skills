@@ -383,13 +383,11 @@ ratchet plus changed-line coverage as a signal.
 **Governance** — `production.yaml` (semantics only, `verified:`/`assumed:`
 split per capability, ratified declines, no invented escape keys — plus
 `service.owning_domain`/`service.domain_role`/`domain_dependencies` ONLY when
-Phase 1's Q3 carried the domain sub-question), `AGENTS.md` from
-`references/agents-template.md` (its `<IF DOMAIN-AWARE>` lines instantiated
-under the same condition; the service's own rules are added to it, never
-substituted: the spec pointer to `production.yaml` and the gate commands stay),
-`CODEOWNERS` (at the repo root, as in the template; never omitted: the owner the request names, else the
-requester's or team's handle, else a concrete provisional handle plus a
-"confirm the owner" open question; no `@<OWNER>` slot survives),
+Phase 1's Q3 carried the domain sub-question), `AGENTS.md` from `references/agents-template.md`
+(its `<IF DOMAIN-AWARE>` lines instantiated under the same condition; the service's own rules are added to it,
+never substituted: the spec pointer to `production.yaml` and the gate commands stay), `CODEOWNERS` (at the repo
+root, as in the template; never omitted: the owner the request names, else the requester's or team's handle,
+else a concrete provisional handle plus a "confirm the owner" open question; no `@<OWNER>` slot survives),
 `registries/{flags,waivers,quarantine,contract-debt}.yaml` plus
 `registries/domain-boundaries.yaml` when domain-aware, `docs/RUNBOOK.md`,
 `docs/SLO.md` (objectives marked proposed), `observability/alerts.md`, and the
