@@ -21,13 +21,14 @@ SELF="$here/${BASH_SOURCE[0]##*/}"
 if [ "${1:-}" = --mutations ]; then
   W=$(mktemp -d "${TMPDIR:-/tmp}/cistatus-mut.XXXXXX"); trap 'rm -rf "$W"' EXIT
   green=0; red=0
-  for m in nolock nottl noetag nofailcache noreclaim noowner nodigits; do
+  for m in nolock nottl noetag nofailcache noreclaim noowner nodigits nopaging; do
     cp "$subject" "$W/s.sh"
     case $m in
       nolock) sed "/MUT:nolock/s/^.*\$/  return 0 # mutated/" "$subject" >"$W/s.sh" ;;
       nottl) sed "/MUT:nottl/s/^.*\$/  false # mutated/" "$subject" >"$W/s.sh" ;;
       noetag) sed "/MUT:noetag/s/^.*\$/  : # mutated/" "$subject" >"$W/s.sh" ;;
       nofailcache) sed "/MUT:nofailcache/s/^.*\$/  if true; then # mutated/" "$subject" >"$W/s.sh" ;;
+      nopaging) sed "/MUT:nopaging/s/^.*\$/      break # mutated/" "$subject" >"$W/s.sh" ;;
       noowner) sed "/MUT:noowner/s/^.*\$/: # mutated/" "$subject" >"$W/s.sh" ;;
       nodigits) sed "/MUT:nodigits/s/^.*\$/num() { return 0; } # mutated/" "$subject" >"$W/s.sh" ;;
       noreclaim) sed "/MUT:noreclaim/s/^.*\$/  : # mutated/" "$subject" >"$W/s.sh" ;;
@@ -73,6 +74,17 @@ case $path in
     hdr "200 OK" "\"$tag\""
     printf '{"workflow_runs":[{"id":77,"head_sha":"%s","status":"%s","conclusion":%s}]}\n' "$head" "$status" \
       "$( [ "$conclusion" = null ] && echo null || echo "\"$conclusion\"" )" ;;
+  repos/o/r/actions/runs/77/jobs*page=1)
+    if [ -f "$F/paged" ]; then
+      echo "jobs 200" >>"$F/calls"; hdr "200 OK"
+      printf '{"jobs":['; for n in $(seq 1 99); do printf '{"id":%s,"name":"j%s","conclusion":"success"},' "$n" "$n"; done
+      printf '{"id":100,"name":"j100","conclusion":"success"}]}\n'; exit 0
+    fi
+    echo "jobs 200" >>"$F/calls"; hdr "200 OK"
+    echo '{"jobs":[{"id":901,"name":"unit","conclusion":"failure"},{"id":902,"name":"lint","conclusion":"success"}]}' ;;
+  repos/o/r/actions/runs/77/jobs*page=2)
+    echo "jobs 200" >>"$F/calls"; hdr "200 OK"
+    echo '{"jobs":[{"id":901,"name":"gates","conclusion":"failure"}]}' ;;
   repos/o/r/actions/runs/77/jobs*)
     echo "jobs 200" >>"$F/calls"; hdr "200 OK"
     echo '{"jobs":[{"id":901,"name":"unit","conclusion":"failure"},{"id":902,"name":"lint","conclusion":"success"}]}' ;;
@@ -150,6 +162,15 @@ t_failures_cached() {
   eq "the log was fetched once" "$(calls logs)" 1
 }
 
+# ---- 3b. a run with more than 100 jobs: the failed job on page 2 is found
+t_failures_paged() {
+  newworld; touch "$F/paged"
+  echo "completed failure v2 aaaaaaaa" >"$F/run"
+  local o; o=$(S failures aaaaaaaa 2>/dev/null)
+  case $o in *"job gates"*"FAIL: TestBoom"*) ok "a failed job beyond the first 100 jobs is listed" ;; *) bad "a failed job beyond the first 100 jobs is listed: $o" ;; esac
+  eq "two job pages were fetched" "$(calls jobs)" 2
+}
+
 # ---- 4. locks: a dead owner is reclaimed, a live owner is respected
 t_locks() {
   newworld
@@ -216,6 +237,6 @@ t_inject() {
   [ ! -e "$T/w/pwned4" ] && ok "a clock holding an expression runs nothing" || bad "clock ran a command"
 }
 
-t_cache_dir; t_inject; t_concurrent_waiters; t_etag_304; t_failures_cached; t_locks; t_ancestor
+t_cache_dir; t_inject; t_concurrent_waiters; t_etag_304; t_failures_cached; t_failures_paged; t_locks; t_ancestor
 echo "$pass ok, $fail failed"; echo "gate-count: $pass"
 [ "$fail" -eq 0 ] && [ "$pass" -gt 0 ]
