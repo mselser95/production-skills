@@ -132,16 +132,13 @@ e2e:
 	go test -tags=integration -list "^$${name}$$" ./internal/e2e | grep -qx "$$name" || { echo "missing e2e test: $$name" >&2; exit 1; }; \
 	bash scripts/e2e-pg.sh -count=1 -tags=integration -race -run="^$${name}$$" ./internal/e2e
 
-# kill-durability is the CONTAINER-level durability check, and the only one in
-# this repo that can say anything at all about fsync. It is deliberately NOT in
-# `verify`: it needs a docker daemon and it builds an image, so a developer's
-# inner loop must not pay for it. CI runs it as its own job (see
-# .github/workflows/pr.yaml). Removing the Sync call in
-# internal/platform/outboxlog stays GREEN under every unit test in this module
-# -- a normally-exiting process flushes its writes anyway -- so this target is
-# the only thing that would ever notice.
+# kill-durability (CRUD): SIGKILL the real service binary mid-write loop against a real
+# Postgres (local container, never pulled), restart it, and require every acknowledged
+# create/move to be present with no half-written row (scripts/kill-durability-crud.sh).
+# It proves ack-after-commit ordering, NOT Postgres's own fsync. NOT in `verify`: it needs a
+# docker daemon; CI runs it as its own job.
 kill-durability:
-	@echo "kill-durability: OWED for the CRUD example. The event-log scenario (scripts/kill-durability.sh) cannot run here; the CRUD meaning (SIGKILL the service mid-write, committed rows survive, no half rows) needs the composition root to serve the invoice API, which it does not yet (see template-crud/README.md)." >&2; exit 1
+	bash scripts/kill-durability-crud.sh
 
 # CHAOS_COUNT / FUZZTIME are overridable so the nightly trends lane
 # (.github/workflows/nightly.yaml) can run the same targets at a much

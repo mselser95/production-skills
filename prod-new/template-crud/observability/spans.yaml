@@ -1,0 +1,26 @@
+# Checked-in manifest of every tracing span this service emits.
+#
+# Contract: internal/app's TestSpansYAML_MatchesServiceSpanNames diffs this
+# file against the span names a Recording tracer observes when the Service is
+# driven through create, move and get, in both directions -- adding or
+# renaming a span in code without updating this file fails that test.
+#
+# A span fires only when a real Tracer is wired (Config.Tracing != "off",
+# the default) -- see internal/platform/observability. Propagation is not
+# listed: the inbound traceparent is extracted at the composition root
+# (cmd/<SERVICE> withTraceContext) and emits no span of its own.
+
+- name: svc.invoice.create
+  emitted_by: internal/app/invoices.go (Service.CreateInvoice)
+  attrs: [invoice_id]
+  note: Wraps validation and the repository Create; RecordError carries the failure.
+
+- name: svc.invoice.move
+  emitted_by: internal/app/invoices.go (Service.MoveInvoice)
+  attrs: [invoice_id]
+  note: Wraps read, domain transition and the optimistic-version Update.
+
+- name: svc.invoice.get
+  emitted_by: internal/app/invoices.go (Service.GetInvoice)
+  attrs: [invoice_id]
+  note: Wraps the repository Get.
