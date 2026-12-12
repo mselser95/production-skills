@@ -8,6 +8,8 @@
 # Each blocking case has a control (the same change done right pushes), so a RED is the guard's verdict and not a broken fixture.
 set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# run from inside a git hook, GIT_DIR and friends are exported: a fixture repo must never see them
+for v in $(env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/\1/p'); do case "$v" in GIT_EDITOR|GIT_PAGER|GIT_SSH|GIT_SSH_COMMAND|GIT_ASKPASS|GIT_TERMINAL_PROMPT) ;; *) unset "$v" ;; esac; done
 unset PREPUSH_HEAVY PREPUSH_SUITE_BUDGET PREPUSH_IN_WT LINT_SEVERITY CI GITHUB_ACTIONS
 T=$(mktemp -d) || exit 2
 trap 'rm -rf "$T"' EXIT
@@ -49,17 +51,21 @@ X
 printf '#!/usr/bin/env bash\ngrep -q "ANCHOR-TEXT" scripts/target.sh || { echo "FAIL patch target is not in the gate"; exit 1; }\n' > scripts/tests/reads-selftest.sh
 printf '#!/usr/bin/env bash\ngrep -q "EXCEPT-TABLE" scripts/parsed.sh || { echo "FAIL parser lost the table"; exit 1; }\n' > scripts/tests/parity-selftest.sh
 printf '#!/usr/bin/env bash\ngrep -q . scripts/heavy-input.sh\n' > scripts/tests/heavy-selftest.sh
+printf '#!/usr/bin/env bash\n[ -z "${GIT_DIR:-}" ] || { echo "FAIL the suite sees the hook GIT_DIR=$GIT_DIR"; exit 1; }\n' > scripts/tests/env-selftest.sh
+printf '#!/usr/bin/env bash\n:\n' > scripts/envprobe.sh
 printf '#!/usr/bin/env bash\necho ANCHOR-TEXT\n' > scripts/target.sh; printf '#!/usr/bin/env bash\n# EXCEPT-TABLE\n' > scripts/parsed.sh; printf '#!/usr/bin/env bash\necho heavy\n' > scripts/heavy-input.sh
 echo v1 > prod-new/template/f; cksum < prod-new/template/f > prod-new/template/.digest; cp prod-new/template/.digest scripts/tests/golden.txt
 S=scripts/tests
 printf '%s\t10\n' $S/assemble-multi-unit-selftest.sh $S/reads-selftest.sh $S/parity-selftest.sh _shared/probes/bash-portability-selftest.sh > benchmarks/selftest-weights.tsv
 printf '%s\t999\n' $S/heavy-selftest.sh >> benchmarks/selftest-weights.tsv
+printf '%s\t10\n' $S/env-selftest.sh >> benchmarks/selftest-weights.tsv
 printf '%s\t.\n' $S/assemble-multi-unit-selftest.sh $S/parity-selftest.sh _shared/probes/bash-portability-selftest.sh > benchmarks/suite-inputs.tsv
 printf '%s\tscripts/target.sh\n%s\tscripts/heavy-input.sh\n' $S/reads-selftest.sh $S/heavy-selftest.sh >> benchmarks/suite-inputs.tsv
-printf '%s\tscripts/parsed.sh\n' $S/parity-selftest.sh > benchmarks/prepush-extra-inputs.tsv
+printf '%s\tscripts/parsed.sh\n%s\tscripts/envprobe.sh\n' $S/parity-selftest.sh $S/env-selftest.sh > benchmarks/prepush-extra-inputs.tsv
+printf '%s\t.\n' $S/env-selftest.sh >> benchmarks/suite-inputs.tsv
 { echo '| selftest | cases |'; echo '|---|---|'
-  for b in assemble-multi-unit reads parity heavy; do echo "| \`$b-selftest.sh\` | 3 |"; done
-  echo '| `bash-portability-selftest.sh` | 3 |'; echo '| **total** | **15** |'; } > benchmarks/mutation-baseline.md
+  for b in assemble-multi-unit reads parity heavy env; do echo "| \`$b-selftest.sh\` | 3 |"; done
+  echo '| `bash-portability-selftest.sh` | 3 |'; echo '| **total** | **18** |'; } > benchmarks/mutation-baseline.md
 echo base > notes/n.md
 git add -A && git commit -q --no-verify -m base || exit 2
 git remote add origin "$R" && git push -q --no-verify origin master || exit 2
@@ -81,8 +87,8 @@ ch_emptyarr() { printf '#!/usr/bin/env bash\nset -u\nitems=()\nfor i in "${items
 ch_selftest_bare() { printf '#!/usr/bin/env bash\necho ok\n' > scripts/tests/zz-selftest.sh; }                    # 5: no registry rows
 ch_selftest_rows() { ch_selftest_bare; printf 'scripts/tests/zz-selftest.sh\t10\n' >> benchmarks/selftest-weights.tsv
   printf 'scripts/tests/zz-selftest.sh\t.\n' >> benchmarks/suite-inputs.tsv
-  { grep -v 'total' benchmarks/mutation-baseline.md; echo '| `zz-selftest.sh` | 1 |'; echo '| **total** | **16** |'; } > "$T/m.md"; cp "$T/m.md" benchmarks/mutation-baseline.md; }
-ch_selftest_badtotal() { ch_selftest_rows; sed -i.bak 's/\*\*16\*\*/**99**/' benchmarks/mutation-baseline.md; rm -f benchmarks/mutation-baseline.md.bak; }
+  { grep -v 'total' benchmarks/mutation-baseline.md; echo '| `zz-selftest.sh` | 1 |'; echo '| **total** | **19** |'; } > "$T/m.md"; cp "$T/m.md" benchmarks/mutation-baseline.md; }
+ch_selftest_badtotal() { ch_selftest_rows; sed -i.bak 's/\*\*19\*\*/**99**/' benchmarks/mutation-baseline.md; rm -f benchmarks/mutation-baseline.md.bak; }
 ch_lint() { printf '#!/usr/bin/env bash\ncd /tmp\necho hi\n' > scripts/zz-lint.sh; }                                   # 6: shellcheck warning
 ch_lint_ok() { printf '#!/usr/bin/env bash\ncd /tmp || exit 1\necho hi\n' > scripts/zz-lint.sh; }
 ch_heavy() { printf '#!/usr/bin/env bash\necho heavier\n' > scripts/heavy-input.sh; }
@@ -119,6 +125,9 @@ if command -v shellcheck >/dev/null 2>&1; then
   check "6 names the finding and the shellcheck command" yes "$(has "$T/out.lint" 'SC2164')"
   try lint_ok ch_lint_ok;          check "6 control: the fixed script is allowed" 0 "$(rc lint_ok)"
 else printf '  skip  6 shellcheck cases: shellcheck is not installed\n'; fi
+
+ch_env() { printf '#!/usr/bin/env bash\n: changed\n' > scripts/envprobe.sh; }
+try env ch_env GIT_DIR="$F/.git";                    check "a suite the guard runs from a hook does not see the hook's GIT_DIR: allowed" "0 yes" "$(rc env) $(has "$T/out.env" 'push allowed')"
 
 try heavy ch_heavy;                check "heavy: suites over the budget are listed and the push is BLOCKED" 1 "$(rc heavy)"
 check "heavy: the message says the suite is over the budget and names PREPUSH_HEAVY=ok" "yes yes" "$(has "$T/out.heavy" 'over the 120s budget') $(has "$T/out.heavy" 'PREPUSH_HEAVY=ok')"

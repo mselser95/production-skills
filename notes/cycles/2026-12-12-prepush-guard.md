@@ -46,3 +46,8 @@ The 19-20 s is the bash-portability sweep, run whenever shell under `_shared/` o
 ## Not proven
 Only the checks above; the hook does not run the full selftests (CI does). A `.` row in suite-inputs.tsv cannot be mapped to a file, so such a
 suite is caught only through prepush-extra-inputs.tsv or when it is itself changed. `git push --no-verify` still bypasses it, by design.
+
+## Found while landing (the guard's first real push)
+The hook runs with `GIT_DIR` exported; the guard's own selftest (which builds a fixture repo) then re-initialised and COMMITTED its fixture into the
+branch being pushed. The guard now scrubs `GIT_*` before running anything (selftest case: a suite that fails on `GIT_DIR`, pushed with `GIT_DIR`
+exported; RED when the scrub is removed), and the selftest scrubs its own environment.

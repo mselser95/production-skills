@@ -37,6 +37,10 @@ while (( $# )); do
 done
 root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "prepush-guard: not in a git repository" >&2; exit 2; }
 cd "$root" || exit 2
+# A hook may run with GIT_DIR (and friends) exported (a push from a linked worktree, `GIT_DIR=... git push`). Every suite this guard runs, and the
+# throwaway worktree, must discover their own repository, or a selftest that builds a fixture repo operates on THIS one (seen 2026-12-12: the
+# guard's own selftest committed a fixture into the branch being pushed).
+for v in $(env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/\1/p'); do case "$v" in GIT_EDITOR|GIT_PAGER|GIT_SSH|GIT_SSH_COMMAND|GIT_ASKPASS|GIT_TERMINAL_PROMPT|GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM|GIT_CONFIG_NOSYSTEM) ;; *) unset "$v" ;; esac; done
 [[ -n "$head" ]] || head=HEAD
 head=$(git rev-parse --verify -q "$head^{commit}") || { echo "prepush-guard: cannot resolve head" >&2; exit 2; }
 if [[ -z "$base" ]]; then
