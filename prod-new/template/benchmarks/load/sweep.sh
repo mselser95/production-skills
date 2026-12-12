@@ -255,12 +255,12 @@ for rate in $RATES; do
     fi
   done
 
-  achieved=$(median "${rep_achieved[@]}")
-  ratio=$(median "${rep_ratios[@]}")
-  p99=$(median "${rep_p99s[@]}")
-  p999=$(median "${rep_p999s[@]}")
-  refused=$(median "${rep_refused[@]}")
-  failed=$(median "${rep_failed[@]}")
+  achieved=$(median ${rep_achieved[@]+"${rep_achieved[@]}"})
+  ratio=$(median ${rep_ratios[@]+"${rep_ratios[@]}"})
+  p99=$(median ${rep_p99s[@]+"${rep_p99s[@]}"})
+  p999=$(median ${rep_p999s[@]+"${rep_p999s[@]}"})
+  refused=$(median ${rep_refused[@]+"${rep_refused[@]}"})
+  failed=$(median ${rep_failed[@]+"${rep_failed[@]}"})
   lag_share="$rep_lag"
 
   # A rate is spoiled only when a MAJORITY of its repetitions were spoiled.
@@ -274,8 +274,8 @@ for rate in $RATES; do
   fi
 
   if (( REPS > 1 )); then
-    worst_ratio=$(printf '%s\n' "${rep_ratios[@]}" | sort -g | head -1)
-    best_ratio=$(printf '%s\n' "${rep_ratios[@]}" | sort -g | tail -1)
+    worst_ratio=$(printf '%s\n' ${rep_ratios[@]+"${rep_ratios[@]}"} | sort -g | head -1)
+    best_ratio=$(printf '%s\n' ${rep_ratios[@]+"${rep_ratios[@]}"} | sort -g | tail -1)
     say "median of ${REPS}: ratio $ratio (spread ${worst_ratio}..${best_ratio}), ${rep_suspect} spoiled rep(s)"
   fi
 

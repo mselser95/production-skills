@@ -65,7 +65,7 @@ if [[ -n "${CHANGED_LINE_EXTRA_EXCLUDES:-}" ]]; then
   done
   set +f
   if (( ${#extra_excludes[@]} > 0 )); then
-    if ! git_err="$(git ls-files -- '*.go' "${extra_excludes[@]}" 2>&1 >/dev/null)"; then
+    if ! git_err="$(git ls-files -- '*.go' ${extra_excludes[@]+"${extra_excludes[@]}"} 2>&1 >/dev/null)"; then
       echo "changed-line coverage: refusing CHANGED_LINE_EXTRA_EXCLUDES: git rejected the pathspec: ${git_err}" >&2
       exit 2
     fi
@@ -124,7 +124,7 @@ if (( ${#extra_excludes[@]} == 0 )); then
 else
   # Exclusions set: a git failure here is a refusal, never a percentage.
   diff_err="$(mktemp)"
-  if ! diff_out="$(git diff --relative --unified=0 "${base_ref}...HEAD" -- '*.go' "${extra_excludes[@]}" 2>"${diff_err}")"; then
+  if ! diff_out="$(git diff --relative --unified=0 "${base_ref}...HEAD" -- '*.go' ${extra_excludes[@]+"${extra_excludes[@]}"} 2>"${diff_err}")"; then
     echo "changed-line coverage: refusing: git diff failed with CHANGED_LINE_EXTRA_EXCLUDES set: $(cat "${diff_err}")" >&2
     rm -f "${diff_err}"
     exit 2

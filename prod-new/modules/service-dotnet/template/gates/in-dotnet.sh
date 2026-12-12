@@ -21,7 +21,7 @@ if [ "$native" = 1 ]; then
   for n in PATH HOME TMPDIR LANG LC_ALL TERM CI GITHUB_ACTIONS NUGET_PACKAGES DOTNET_CLI_HOME; do
     [ -z "${!n+x}" ] || keep+=("$n=${!n}")
   done
-  cd "$unit" && exec env -i "${keep[@]}" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 "$@"
+  cd "$unit" && exec env -i ${keep[@]+"${keep[@]}"} DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 "$@"
 fi
 mkdir -p "$unit/.cache/nuget"
 # The unit is mounted read-write (the build writes obj/ bin/ .cache/ next to the sources), so a test that runs in

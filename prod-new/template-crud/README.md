@@ -1,0 +1,79 @@
+# template-crud: the non-event-sourced example domain (slice 1 of 3)
+
+Status: PARTIAL, not yet selectable. `SKILL.md` still says a CRUD scaffold cannot be produced; that
+line changes only when slices 2 and 3 land (see `notes/cycles/2026-12-11-prod-new-crud-stop.md`).
+
+An OVERLAY on `../template/`: same module path slots, same zones. Selecting the CRUD verdict means
+removing the event-sourced example's set and copying this tree over the result.
+
+Slice 1 (here, proven by building a scratch module of these files plus `domain/money.go`):
+- `internal/domain/invoice.go`: a state machine over a current row (no `Apply`, no fold). The
+  repository outcome errors live in domain so `adapter/out` need not import `app`.
+- `internal/app/invoices.go`: `Service` + the `InvoiceRepository` port, no journal.
+- `internal/adapter/out/invoicerepo/`: `Memory` (fake) and `SQL` (`database/sql`, Postgres `$n`
+  placeholders; the root opens the pgx stdlib driver). `contract_test.go` runs ONE contract against
+  both; the SQL leg uses an in-test driver keyed on the statement constants, so it proves argument
+  order and RowsAffected/ErrNoRows handling, NOT that the SQL text is valid or atomic on Postgres.
+- `regressions/2026-12-12-*/` + `internal/app/replay_corpus_test.go`: the corpus, driven through the
+  real write path (`Service` -> port -> fake). Mutation: dropping `Memory.Create`'s duplicate guard
+  turns both the contract and the corpus RED.
+- `migrations/001_invoices.sql`.
+
+Slice 1b (proven in the same scratch module plus `go get github.com/jackc/pgx/v5@v5.13.0`, against a
+local `postgres:17-alpine`): `invoicerepo/sql_integration_test.go` (tag `integration`) runs the SAME
+contract (`runRepositoryContract`, extracted from `TestRepositoryContract`, behaviour unchanged)
+over the pgx stdlib driver with `migrations/001_invoices.sql` applied, plus an optimistic-concurrency
+case (two updates from one version: the second is `ErrConflict`). `INTEGRATION_PG_DSN` unset FAILS the
+test rather than skipping. Mutations, both RED: `AND version = $4` replaced by `AND $4::bigint IS NOT
+NULL` (stale update succeeds); INSERT columns `status`/`amount` swapped. The overlay ships NO go.mod:
+a CRUD service adds `github.com/jackc/pgx/v5 v5.13.0` to the template's own go.mod when it selects this
+overlay (the tagged file does not compile without it; the default `go test ./...` does not see it).
+
+Owed (slice 2): composition root (`cmd/<SERVICE>/main.go` without eventlog/outbox/relay), the Make/CI
+wiring that starts a Postgres and exports `INTEGRATION_PG_DSN` for the integration lane, an `e2e` lane, CRUD `cmd` tests, architecture test, conformance kit and
+ratified-invariant examples for the CRUD domain, `coverage-floors.txt` and `Makefile` guard lines.
+Owed (slice 3): the selection script (events vs CRUD removal set), SKILL.md:230 and
+mechanism-derivation.md "The blocker" rewrite, digest/golden/counts regeneration, and the
+assembled-both-ways gate run.
+
+## Slice 2a/3a: selection script and composition root (landed)
+
+`prod-new/scripts/select-example.sh <events|crud> <dest>` assembles the scaffold. `events` is a plain
+copy. `crud` copies `template/`, deletes the removal set (data in the script; a pattern matching nothing
+FAILs the script, so the list cannot rot), overlays this directory (README excluded) and pins
+`github.com/jackc/pgx/v5 v5.13.0` in `go.mod`/`go.sum` (placeholders and `cmd/<SERVICE>` are swapped for
+legal names while `go get`/`go mod tidy` run, then restored). The removal set is the task's list PLUS the
+files that cannot compile without the ledger: `internal/app/{effect_identity,invariants}.go`,
+`internal/app/{tracing_contract,conformance_kit}_test.go`, `internal/domain/money_bench_test.go`,
+`verification/{ratified/invariants,simulation/sim}_test.go`, `regressions/2026-08-17-*`.
+`cmd/<SERVICE>/main.go` here is the CRUD root (Service over `invoicerepo.SQL` on pgx stdlib; health,
+pprof, logs, traces; `DATABASE_URL` read in main, not in `config`).
+
+Proven (placeholders substituted `acme/svc`): `crud` tree `go build`, `go vet` (also `-tags integration,e2e`),
+`go test ./...` green (14 packages); `events` tree is byte-identical to a direct copy (`diff -r`).
+Mutations: a path dropped from the set leaves the tree failing `go build` (`undefined: Ledger`); a
+non-existent path FAILs the script (`removal-set entry matches nothing`).
+
+Owed (next slice): gates RED on the crud tree, verbatim from `make` / `make verify-standard` there:
+- `make e2e`: `missing e2e test: TestSvc_RealEventLogAndRealTCP_DepositAndWithdrawSurviveARestart`
+- `make fuzz`: `missing fuzz target: FuzzDecodeRecord` (eventlog gone; `FuzzParseAmount` still exists)
+- `make sim`: `simulation package failed to build` (no `verification/simulation` tests left)
+- `make kill-durability`: docker build of `<SERVICE>-kill-durability` (event-log scenario, placeholder tag)
+- `make coverage`: `package 'cmd/svc' has measured coverage but NO floor in scripts/coverage-floors.txt`
+  (and floors for removed packages remain)
+- `make check-fast`: fails (stale references to `./scripts/kill-durability.sh` etc. in the guards)
+- verify-standard FAIL 25 / PASS 41 / NA 19, of which CRUD-specific: coverage + coverage-ratchet
+  (`internal/app is 85.00%, below its floor of 93.00%`), `invariants-ratified` (`verification/ratified/
+  has no tests`), `property-tests` (`no property tests found`), `integration-real-lane`
+  (`INTEGRATION_PG_DSN is unset`, needs the Postgres lane), `benchmarks` (`no benchmarks`),
+  `replay-corpus` (`no replay corpus`, the crud corpus is not under the dir the probe reads),
+  `effect_journal_outbox`, `effect_journal_atomic`, `reconciliation`, `scalability:*`,
+  `auto-recovery:self_recovery` (`cannot evaluate Test...`: named event-sourced tests are gone),
+  `observability-contract-checked` (`./observability/spans.yaml` read by no test),
+  `tracing-wired-in-prod` (`cmd/ names a tracer but never passes or assigns it`; the CRUD Service has no
+  span port), `mechanisms-driven` (`5/7 declared mechanism(s) are NOT reachable from main`),
+  `slo-objectives-ratified`, `load-baseline`, and the three `not probed` ratification dimensions.
+  Environment-shaped, not CRUD-shaped (not checked against the events tree): `vuln-scan`,
+  `workflow-definitions-valid`, `contract-artifacts` (PyYAML missing).
+- Not yet done: `check-fast`'s `no-unfilled-slots` and the Makefile/AGENTS/CI still name the event
+  scenarios; architecture test passes unchanged but has no rule for `invoicerepo`.
