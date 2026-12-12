@@ -78,6 +78,19 @@ Owed (next slice): gates RED on the crud tree, verbatim from `make` / `make veri
 - Not yet done: `check-fast`'s `no-unfilled-slots` and the Makefile/AGENTS/CI still name the event
   scenarios; architecture test passes unchanged but has no rule for `invoicerepo`.
 
+## Slice 2b: spec overlay, ratified invariants, property test, benchmark (landed)
+
+`production.yaml` is overlaid (a CRUD service's honest spec): the event-sourced mechanisms are ratified
+declines in `out_of_scope` with the CRUD property that removes them (`effect_journal_outbox`,
+`effect_journal_atomic`, `reconciliation`, `bounded_boot`, `bounded_storage`, `egress_backpressure`,
+`self_recovery`), `driven:` names `invoicerepo.NewSQL`/`app.NewService`, and the capability is `invoices`.
+`verification/ratified/invariants_test.go` holds three invariants (legal transitions, duplicate create, stale
+update), each with a package in `.prod/ratify-queue/` carrying an executable `non_vacuity_check`;
+`select-example.sh` drops the two events packages. Plus `internal/domain/invoice_property_test.go` and
+`invoice_bench_test.go`. Proven: `verify-standard` on the substituted crud tree FAIL 25 -> 11.
+Still owed (not this slice): coverage floors, replay-corpus probe glob (`events.json`), integration lane DSN,
+tracing wiring, observability manifest test, SLO objectives, load baseline.
+
 ## Slice 2b: Makefile gates green on the crud tree (landed)
 
 `template-crud/Makefile` OVERLAYS the template's (a full copy with `e2e`, `fuzz`, `kill-durability`

@@ -1,0 +1,341 @@
+# production.yaml — this repo's production contract.
+#
+# This file declares SEMANTIC FACTS ONLY. Every threshold, obligation and
+# scenario list is DERIVED from the org tier policy
+# (production-skills _shared/tier-policy.yaml) -- if you are looking for a
+# coverage number or a failure-mode checklist here, it belongs there, not in
+# this file. <OWNER>/<SERVICE> are slots prod-new substitutes at scaffold
+# time; every semantic value below is a real, working example a new service
+# replaces with its own answers to the four questions (prod-new's Phase 1).
+
+version: v1
+
+service:
+  name: <SERVICE>
+  tier: 1
+  tier_note: >
+    Example tier for the scaffold's own invoices capability (CRUD example): T1
+    (data-correctness invariants keep the T0 invariant-flake rule -- a
+    nondeterministic failure in verification/ratified is an incident, never
+    a quarantine -- even though nothing here is irreversible-external-effect
+    T0 by itself). A real service replaces this with its own ratified
+    answer to prod-new's Phase 1 question 2.
+  policy: production-skills (single source, main)
+  # OPTIONAL, and only meaningful when the org has adopted a domain topology
+  # (_shared/domain-topology.yaml -- see _shared/domain-boundaries.md). A
+  # single-service org deletes these two lines and domain_dependencies below;
+  # their absence is a silent, legitimate N/A everywhere in this framework,
+  # never a gap. Uncomment and fill from prod-new/prod-bootstrap's Phase 1
+  # domain proposal when it applies:
+  # owning_domain: <domain name, must be a key in domain-topology.yaml>
+  # domain_role: foundational # foundational | derived | aggregate -- must
+  #                            # agree with the topology's own entry for this
+  #                            # domain, or it is a DIVERGENCE prod-review
+  #                            # computes on the first review, not a decoration
+
+# OPTIONAL, same condition as owning_domain/domain_role above. Each entry
+# names another domain this service depends on and the SPECIFIC capability
+# (classed domain_gateway in THAT domain's own spec) it depends on through --
+# never the domain's datastore directly. An entry whose `via:` capability
+# cannot be confirmed classed domain_gateway (the target checkout is not
+# available to this run) is UNVERIFIED-CROSS-REPO until prod-review resolves
+# it, never assumed clean.
+# domain_dependencies:
+#   - domain: payments
+#     via: payments_gateway
+
+invariants:                         # ratified -- resolve to verification/ratified/
+  - invoice_transitions_legal
+  - duplicate_create_single_invoice
+  - stale_update_never_overwrites
+
+capabilities:
+  - id: invoices
+    class: source_of_truth
+    durability: durable (one row per invoice in Postgres, internal/adapter/out/invoicerepo)
+    package: internal/domain, internal/app, internal/adapter/out/invoicerepo
+    verified:
+      legal_transitions: verification/ratified/invariants_test.go TestInvariant_InvoiceStatusMovesOnlyAlongLegalTransitions (property form internal/domain TestPropertyInvoiceTransitions_RandomWalksMatchModel)
+      idempotent_create: verification/ratified/invariants_test.go TestInvariant_DuplicateCreateYieldsOneInvoice (a repeat create is refused, never a second row; both adapters run internal/adapter/out/invoicerepo TestRepositoryContract)
+      optimistic_concurrency: verification/ratified/invariants_test.go TestInvariant_StaleUpdateNeverOverwrites + internal/adapter/out/invoicerepo TestSQL_RealPostgres_OptimisticConcurrency (integration tag, real Postgres, two updates from one version)
+      repository_contract: internal/adapter/out/invoicerepo TestRepositoryContract (one contract over Memory and SQL)
+      regression_corpus: internal/app TestReplayCorpus (regressions/ fixtures driven through Service -> port -> fake)
+    semantics:
+      consistency: row-level, immediately consistent per invoice; concurrent
+        writers are serialised by the version column (UPDATE ... WHERE
+        version = $n, RowsAffected 0 is ErrConflict). There is no
+        multi-row transaction, so no cross-invoice anomaly exists.
+
+  - id: health_metrics_surface
+    class: external_read
+    package: internal/adapter/in/healthhttp
+    verified:
+      conformance_kit: internal/adapter/in/healthhttp TestServer_PassesExternalReadConformanceKit (verification/conformance.ExternalReadKit; stale_data and unavailable exercised for real, the rest skipped with documented reasons -- this is a driving adapter reporting internal state, not a client of an external feed)
+      observability_contract_checked: TestMetricsContract_ScrapeMatchesManifestBothDirections
+    semantics:
+      contract: observability/emitted-metrics.yaml (series) +
+        observability/spans.yaml (spans)
+      readiness: multi-gate -- durable-log-writable AND
+        no-recent-invariant-violation (cooldown-gated, evaluated via the
+        ReadinessAt(now) seam); a missing gate is reported, never silently
+        assumed satisfied
+
+# Ratified declines. Each is a recorded decision with its reason -- never a
+# silent omission.
+
+# Mechanisms an event-sourced service has and a CRUD service does not are not
+ # implemented here: each is declined below in out_of_scope with the CRUD
+ # property that makes it not apply (references/mechanism-derivation.md).
+
+# Every mechanism this service claims, paired with the symbol that must
+# survive linking from ./cmd/... . The probe builds the binary and reads its
+# symbol table: a symbol the linker eliminated is a mechanism nothing calls.
+#
+# This block exists because "implemented and tested" turned out not to imply
+# "reached by production" FOUR times in one repo -- a tracer nobody
+# constructed, counters nobody wired, a durable constructor the composition
+# root never used, and a Reconcile with no caller. Each passed its own tests,
+# which is what made them worse than missing.
+#
+# Add a line here when you add a mechanism. If the symbol you would name is
+# one the linker keeps only because it satisfies a used interface, say so in a
+# comment -- see the probe's stated limit.
+driven:
+  invoice_repository: invoicerepo.NewSQL
+  invoice_service: app.NewService
+  tracing: observability.NewTracer
+  trace_propagation: observability.InstallPropagation
+
+out_of_scope:
+  - compatibility: >
+      This scaffold publishes NO wire format to a reader it does not own. Its
+      only egress is store.LogSink, which "delivers" by emitting a structured
+      log line -- there is no proto, no golden payload, and no external parser,
+      so there is no shape whose change could break a consumer. The
+      `compatibility` probe row looks for protoreflect calls, golden
+      comparisons, unknown-field round trips and raw proto.Unmarshal, and finds
+      none because none belong here.
+
+      This decline LAPSES the moment a real Sink is wired -- the same instant
+      published_contract's does, and for the same reason: at that point the
+      payload becomes an API owned by whoever consumes it, and its shape becomes
+      something a test must pin.
+  - write_surface_authn: >
+      This scaffold exposes NO surface that accepts work. internal/adapter/in
+      ships healthhttp (/healthz, /readyz, /metrics -- all read-only) and
+      pprofhttp (off unless PPROF_PORT is set). There is nothing to
+      authenticate, so this is a decline of fact rather than of judgement.
+      IT LAPSES THE MOMENT A WRITE ENDPOINT IS ADDED. A service that grows an
+      admin or submit surface owes either a credential on it or a replacement
+      decline naming who may reach it -- "it only binds to loopback" is not
+      that decline, because a published container port ends it.
+  - deployment_resource_limits: >
+      The scaffold ships docker/Dockerfile and no orchestration manifests or
+      compose file, so there is nowhere here to set a memory or CPU limit.
+      This decline lapses as soon as the repo ships deployment artifacts: an
+      unlimited container lets one runaway process take its host, which is a
+      security property as much as an operational one.
+
+  - chaos_engineering: >
+      This scaffold is not deployed anywhere, so there is no production in which
+      to run an experiment and no steady state to hold a hypothesis about. The
+      policy asks for experiments DECLARED with a hypothesis, an abort path and
+      a cadence; declaring one against a service that does not run would be
+      inventing the very thing this framework refuses to accept from others.
+
+      This decline LAPSES on the first deployment. At that moment there IS a
+      steady state, and the first experiment to declare is the one whose
+      hypothesis is the invariant this service exists to hold
+      (see chaos-steady-state-demo, and _shared/chaos-load-framework.md).
+  - delivery: >
+      Nothing ships this scaffold yet: there is no environment, no progressive
+      rollout and no rollback to rehearse. `rollback: artifact_repin` presumes an
+      artifact that some deployment currently points at, and none does.
+
+      This decline LAPSES on the first deployment, and the rehearsal is the part
+      to do FIRST rather than last -- a rollback nobody has performed is a
+      paragraph, and the one time it is needed is the worst time to find that
+      out (see canary-abort-demo).
+  - effect_journal_outbox: >
+      A CRUD service has no external effect to journal: CreateInvoice and
+      MoveInvoice change exactly one row in one database and send nothing
+      anywhere, so there is no intent to make durable beside the state change and
+      no outbox for a restart to resume. The deriving property is "no external
+      effect". This decline LAPSES the moment a handler notifies, publishes or
+      calls out after a write: the effect must then be journaled in the same
+      transaction as the row (a transactional outbox table), and this entry is
+      replaced by implemented.effect_journal_outbox naming the test.
+  - effect_journal_atomic: >
+      Same fact as effect_journal_outbox: the only write is the invoice row,
+      committed in one statement (INSERT, or UPDATE ... WHERE version), so there
+      is no commit window between a state change and an effect journal to crash
+      inside. The state change IS the single atomic unit. This decline lapses with
+      effect_journal_outbox, and then owes a test that crashes between the row
+      commit and the effect journal.
+  - reconciliation: >
+      The invoice row is the source of truth and nothing is derived from it
+      elsewhere: there is no second copy, projection or external system the row
+      could disagree with, so there is nothing to reconcile. Retried writes are
+      made safe by the primary key (a repeat create is ErrAlreadyExists) and the
+      version column (a stale update is ErrConflict), both proven in
+      verification/ratified. This decline lapses the moment state is mirrored to a
+      second store or an external system.
+  - bounded_boot: >
+      A CRUD service keeps no in-memory state to rebuild: boot opens a connection
+      pool and serves, so start-up cost is O(1) in the number of invoices and
+      there is no log to replay or snapshot to load. The deriving property is
+      "state lives in the database, not in the process"; boot time is therefore
+      bounded by the database's own recovery, which is the operator's. This
+      decline lapses if the service caches or folds state in memory at boot.
+  - bounded_storage: >
+      There is no append-only log or journal that grows with lifetime volume:
+      storage is one row per invoice, so it grows with the number of invoices, not
+      with the number of operations on them, and there is nothing to compact. How
+      long an invoice row is kept is data_lifecycle.retention_policy, a separate
+      question. This decline lapses if an event log, audit trail or outbox table
+      is added: that structure then owes its own bound.
+  - egress_backpressure: >
+      This service has no egress: it sends nothing to a downstream, so there is no
+      sink outage to buffer against and no pending queue to bound. Inbound
+      pressure is the database pool's bound (database/sql blocks callers on a full
+      pool and honours the request context). This decline lapses the moment a
+      write triggers an outbound call or message.
+  - self_recovery: >
+      A CRUD service has no steady-state background work that can stall: every
+      operation is one request and one statement, and a failed request is returned
+      to the caller, who retries it safely (create by primary key, update by
+      version). A lost database connection is replaced by database/sql's pool on
+      the next request, not by code here. The deriving property is "no work
+      outlives its request". This decline lapses if a background loop (drain,
+      sweep, reconcile) is added: that loop then owes a test that induces a stall
+      and asserts it drains unaided.
+  - consistency_verification: >
+      Every operation touches ONE invoice row, and concurrent writers are
+      serialised by the version column (UPDATE ... WHERE version = $n; zero
+      rows affected is ErrConflict). There is no multi-row transaction, so
+      the anomalies a history checker (Elle-style) hunts -- cross-row
+      write skew, lost update across keys -- cannot arise; the one anomaly
+      class that can, a lost update on a single row, is proven against real
+      Postgres by TestSQL_RealPostgres_OptimisticConcurrency.
+
+      This decline LAPSES the moment an operation spans more than one row or
+      store (a transfer, a ledger entry beside the invoice, a second
+      datastore): the dimension then becomes required, against a RECORDED
+      history under an induced fault.
+  - backup_restore_test: >
+      The only durable store is Postgres, whose backup and point-in-time
+      recovery are the database operator's, not this repository's: the
+      scaffold ships no backup infrastructure to restore from. This decline
+      LAPSES when the repo ships its own database deployment (a Helm chart,
+      a managed-instance definition): the restore must then be rehearsed and
+      its outcome compared to the live state.
+  - partition_key: >
+      The natural key is the invoice id (the primary key), and the service is
+      a single Postgres behind stateless replicas: horizontal scale is more
+      replicas, not a sharded store. No partitioning is shipped, because
+      inventing a shard map for one table would be a fabricated answer to a
+      real question. This decline LAPSES when one database stops being
+      enough for the write rate: the shard key (per-tenant, per-id-range)
+      is then the first decision to record.
+  - published_contract: >
+      This service publishes NOTHING to a consumer it does not own: it has
+      no egress at all, only the inbound surface. There is no versioned
+      payload to pin because there is no foreign reader to break. It lapses
+      the moment a response schema or a message is exposed to a consumer
+      outside this repo, because that payload then becomes an API owned by
+      whoever reads it.
+  - authz_invariants: >
+      No tenants and no credentials exist in this scaffold's example flow;
+      the invoice service has no multi-tenant boundary to enforce.
+
+
+# Unmet REQUIRED obligations do NOT live here. They are waivers with owners
+# and expiries in registries/waivers.yaml, enforced by
+# scripts/check-registries.sh -- a spec key invented to hold them would be
+# the exact escape the framework forbids.
+
+# Scalability (dimension 12) -- REQUIRED BY DEFAULT at every tier. A system is
+# assumed to need vertical AND horizontal scale unless a decline below says
+# otherwise. The three testable sub-dimensions (bounded_boot, bounded_storage,
+# egress_backpressure) are proven the same way every other executable claim in
+# this file is: `implemented:` names a test and the probe RUNS it.
+scalability:
+  # fsync_per_event | group_commit | no_durable_writes.
+  #
+  # Every write is one Postgres statement committed with the server's default
+  # synchronous_commit=on: the WAL is flushed before the call returns, so an
+  # acknowledged write survives a crash (a ZERO loss window) at the cost of one
+  # flush per commit. Postgres group-commits concurrent writers itself. A
+  # service that needs more write throughput than that changes this line
+  # deliberately (synchronous_commit=off is group_commit-like with a bounded
+  # loss window), not by discovering the ceiling in production.
+  durability_trade: fsync_per_event
+
+# Load, stress and soak (dimension 25) -- REQUIRED once the repo carries a load
+# lane. Dimension 10's `benchmarks` row measures the cost of ONE operation at
+# N=1; this one asks where the system stops keeping up and how far that point
+# is from the peak it must serve. They are different questions and a green
+# benchmarks row has never been evidence about either.
+#
+# The probe reads benchmarks/load/baseline.md and compares its declared margin
+# against margin_target below. It also refuses a baseline older than 30 days,
+# read from a `measured:` field INSIDE the document -- never the file's mtime,
+# which a clone stamps with the checkout time.
+load_baseline:
+  # <number>x (a FACTOR over expected peak) or <number>% (a PERCENTAGE of it).
+  # The two are not interchangeable and the probe refuses to compare one
+  # against the other rather than coercing: a measured 1.5x satisfying a
+  # declared 120% target is arithmetic on two different quantities.
+  #
+  # 3x is the scaffold's example answer, not a recommendation: it is the
+  # headroom a single Postgres behind stateless replicas can defend on the hardware
+  # this template assumes. A real service replaces it with a number derived
+  # from its own peak and its own tolerance for a traffic surprise.
+  margin_target: 3x
+
+# Bounded auto-recovery (dimension 13) -- REQUIRED BY DEFAULT at every tier.
+# Dimension 8 asks whether a failure is VISIBLE; this asks whether the system
+# comes BACK, and within what bound.
+auto_recovery:
+  # Two surfaces recover unaided, and they answer different questions.
+  #
+  # A CRUD service has no stalled background work to drain (self_recovery is a
+  # recorded decline in out_of_scope). What returns unaided is the connection:
+  # database/sql replaces a dead connection on the next request, so a database
+  # restart is survived within the pool's reconnect time, bounded below.
+  recovery_bound: 30s
+
+# Data lifecycle (dimension 15).
+data_lifecycle:
+  # One row per invoice, kept until it is explicitly deleted: storage is
+  # bounded by the number of invoices, with no automatic expiry. This is the
+  # POLICY statement; a real service replaces it with the period its own
+  # obligations require (and a purge job that enforces it).
+  retention_policy: retain-until-explicit-delete
+  # crypto_shredding | tombstone_rebuild | log_expiry | no_subject_data.
+  #
+  # The example aggregate is an invoice: an id, an amount, a status and a
+  # version counter. There is no subject -- no account holder, no tenant, no
+  # personal data -- so there is nothing a deletion request could name. This is
+  # the same fact that makes authz_invariants a decline above.
+  #
+  # A real service replaces this the moment its state has a subject, and it
+  # must do so at DESIGN time: "delete this subject's data" is genuinely hard
+  # against an immutable append-only log and harder once a snapshot has folded
+  # that data in, because deleting the log record leaves the snapshot holding
+  # it. Both real designs -- crypto-shredding and tombstone-plus-rebuild -- are
+  # architectural choices, not later additions. See dimensions.md §15.
+  deletion_mechanism: no_subject_data
+
+gates:
+  cheap: "make check-fast"
+  presubmit: "make verify"
+  advisory: "make test-advisory"
+
+# Dimensions the probe checks by EXECUTING the test named here (see
+# scripts/verify-standard.sh). A dimension listed here is implemented and
+# proven, not declined.
+#
+# Naming a test here is a CLAIM the probe cashes: it lists the test, runs it,
+# and fails the row if the test is missing or red. So an entry added
+# optimistically -- before the test exists -- reports as decayed evidence
