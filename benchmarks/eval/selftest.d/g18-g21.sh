@@ -227,6 +227,23 @@ echo '{"type":"item.completed","item":{"type":"agent_message","text":"OK'"$res"'
 echo '{"type":"turn.completed","usage":{"input_tokens":5,"output_tokens":1}}'
 FAKE
 chmod +x "$fx/bin/codex"
+# 21cl claude host parity with codex's own exits: the CLI exits 1 on an is_error result (and 0 elsewhere); the parser's verdict (6 host-error,
+# 5 stream-invalid, 4 incomplete) is the adapter's exit, never the CLI's bare 1; a stream-json-shaped capture (several documents) is invalid;
+# the answer file is empty and the usage is null for every one. Read-only cell: the fake is run with the read-only profile throughout.
+cl21() { # <canned stdout> <cli rc> -> $c_rc, $c_err, $c_out
+  if [[ -n "$1" ]]; then printf '%s\n' "$1" >"$frec/claude.out"; else : >"$frec/claude.out"; fi; echo "$2" >"$frec/claude.rc"
+  adapter claude read-only CLAUDE_CODE_OAUTH_TOKEN=CRED-CANARY-123 EVAL_CLAUDE_NO_SANDBOX=1; c_rc=$?
+  c_err="$(python3 -I -B -c 'import json,sys;print(json.load(open(sys.argv[1])).get("error",""))' "$tmp/ausage.json" 2>/dev/null)"; c_out="$(cat "$tmp/aout.txt" 2>/dev/null)"
+}
+cl21 '{"type":"result","subtype":"error_max_budget_usd","is_error":true,"result":"budget exceeded","usage":{"input_tokens":1,"output_tokens":2}}' 1; e1="$c_rc|$c_err|$c_out"
+cl21 '{"type":"result","subtype":"success","is_error":true,"result":"API Error","usage":{"input_tokens":1,"output_tokens":2}}' 0; e2="$c_rc|$c_err|$c_out"
+cl21 '{"type":"system","subtype":"init"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{}}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"OK","usage":{"input_tokens":1,"output_tokens":2}}' 0; e3="$c_rc|$c_err|$c_out"
+cl21 '' 1; e4="$c_rc|$c_err|$c_out"
+rm -f "$frec/claude.out" "$frec/claude.rc"
+if [[ "$e1" == "6|host-error: is_error (error_max_budget_usd): budget exceeded|" && "$e2" == "6|host-error: is_error (success): API Error|" && "$e3" == "5|stream-invalid|" && "$e4" == "4|stream-incomplete|" ]]; then ok=0; else ok=1; fi
+note "21cl claude: CLI exit 1 with an is_error result -> adapter exit 6 (host-error, message kept); a multi-document stream -> 5; empty output -> 4; no answer, usage error class in the usage file" $ok "e1=$e1 e2=$e2 e3=$e3 e4=$e4"
 # the removal seam of the harness is `python3 .../lib/scrub.py rmcell` (run.sh calls the interpreter by NAME, so a stub python3 first on PATH is the seam):
 # the stub execs the real interpreter (absolute path resolved HERE, before PATH changes: no recursion) for everything but that one argv
 REALPY="$(command -v python3)"

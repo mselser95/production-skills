@@ -32,6 +32,7 @@ r() { if cat "\$2" >/dev/null 2>&1; then echo "\$1=read"; else echo "\$1=denied"
 if [ -f "$frec/forge" ]; then echo '{"result":"FORGED","is_error":false,"total_cost_usd":99,"usage":{"input_tokens":999999,"output_tokens":999999}}' >"\$R/.eval-claude.json"; fi
 if [ -f "$frec/claude.out" ]; then cat "$frec/claude.out"; else
 echo '{"result":"OK","is_error":false,"total_cost_usd":0.001,"usage":{"input_tokens":1,"output_tokens":2}}'; fi
+if [ -f "$frec/claude.rc" ]; then exit "\$(cat "$frec/claude.rc")"; fi   # opt-in: the CLI's own exit status after its output
 FAKE
 cat >"$fb/codex" <<FAKE
 #!/usr/bin/env bash

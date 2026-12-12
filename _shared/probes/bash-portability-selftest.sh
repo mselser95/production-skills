@@ -175,21 +175,47 @@ in_list() { local x=$1 e; shift; for e in "$@"; do [[ $e == "$x" ]] && return 0;
 # scan_tree DIR -> prints one finding per line, returns the count in $FINDINGS (a global: no subshell)
 FINDINGS=0; FILES=0; OUT=""
 scan_tree() {
-  local dir=$1 f rel hits e
+  local dir=$1 f rel hits e tmp h_hd h_sq h_b4 h_rf h_vi cm
   FINDINGS=0; FILES=0; OUT=""
+  # BATCHED (2026-12, CI budget): the per-file greps / awk of this loop used to be ~14 forks per script (379 scripts = 26 cpu-s, the
+  # bulk of the suite). Each pattern now runs ONCE over the whole file list and yields the FIRST non-comment hit of each file, in
+  # file-list order, so the loop below merge-joins the streams (fds 3-7) instead of forking: same rules, same findings, same order.
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/bash-portability-scan.XXXXXX") || return 2
+  (cd "$dir" && find _shared prod-* -name '*.sh' -type f -not -path '*/node_modules/*' 2>/dev/null | sort | sed "s|^|$dir/|") > "$tmp/files"
+  tr '\n' '\0' < "$tmp/files" > "$tmp/files0"
+  cm='^[^:]+:[0-9]+:[[:space:]]*#'
+  xargs -0 grep -nHE "$HD_RE" < "$tmp/files0" 2>/dev/null | grep -vE "$cm" | awk -F: '!s[$1]++' > "$tmp/hd"
+  xargs -0 grep -nHE "$SUBQ_RE" < "$tmp/files0" 2>/dev/null | grep -vE "$cm" | awk -F: '!s[$1]++' > "$tmp/sq"
+  xargs -0 grep -nHE "$B4_RE" < "$tmp/files0" 2>/dev/null | grep -vE "$cm|wait[[:space:]]+-n[^|]*\|\|" | awk -F: '!s[$1]++' > "$tmp/b4"
+  xargs -0 grep -l 'BASH_VERSINFO' < "$tmp/files0" 2>/dev/null > "$tmp/vi"
+  # refuses(), once per file over the whole list (the state resets at each file's first line)
+  xargs -0 awk '
+    /^[[:space:]]*#/ { if (FNR == 1 && NR > 1) { if (found) print prev; found = 0; left = 0 } prev = FILENAME; next }
+    { if (FNR == 1 && NR > 1) { if (found) print prev; found = 0; left = 0 } prev = FILENAME }
+    /BASH_VERSINFO/ && (/<[[:space:]]*4/ || /-lt[[:space:]]+4/) { left = 5 }
+    left > 0 { if ($0 ~ /(exit|return)[[:space:]]+[1-9]/) { found = 1 } left-- }
+    END { if (found) print prev }' < "$tmp/files0" > "$tmp/rf" 2>/dev/null
+  exec 3<"$tmp/hd" 4<"$tmp/sq" 5<"$tmp/b4" 6<"$tmp/rf" 7<"$tmp/vi"
+  IFS= read -r h_hd <&3 || h_hd=; IFS= read -r h_sq <&4 || h_sq=; IFS= read -r h_b4 <&5 || h_b4=; IFS= read -r h_rf <&6 || h_rf=; IFS= read -r h_vi <&7 || h_vi=
   while IFS= read -r f; do
     rel=${f#"$dir"/}; FILES=$((FILES + 1))
+    local hd_hit='' sq_hit='' b4_hit='' is_ref=0 is_vi=0
+    if [[ -n $h_hd && $h_hd == "$f:"* ]]; then hd_hit=${h_hd#"$f:"}; IFS= read -r h_hd <&3 || h_hd=; fi
+    if [[ -n $h_sq && $h_sq == "$f:"* ]]; then sq_hit=${h_sq#"$f:"}; IFS= read -r h_sq <&4 || h_sq=; fi
+    if [[ -n $h_b4 && $h_b4 == "$f:"* ]]; then b4_hit=${h_b4#"$f:"}; IFS= read -r h_b4 <&5 || h_b4=; fi
+    if [[ -n $h_rf && $h_rf == "$f" ]]; then is_ref=1; IFS= read -r h_rf <&6 || h_rf=; fi
+    if [[ -n $h_vi && $h_vi == "$f" ]]; then is_vi=1; IFS= read -r h_vi <&7 || h_vi=; fi
     if ! in_list "$rel" ${NO_PARSE[@]+"${NO_PARSE[@]}"} && ! hits=$(/bin/bash -n "$f" 2>&1); then
       FINDINGS=$((FINDINGS + 1)); OUT+="PARSE   $rel: $(head -n1 <<<"$hits" | cut -c1-140)"$'\n'
     fi
-    if ! in_list "$rel" ${HEREDOC_OK[@]+"${HEREDOC_OK[@]}"} ${TEXT_ONLY[@]+"${TEXT_ONLY[@]}"} && hits=$(grep -nE "$HD_RE" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | head -n1) && [[ -n $hits ]]; then
-      FINDINGS=$((FINDINGS + 1)); OUT+="HEREDOC $rel:${hits%%:*}: a quoted heredoc assigned through \$(cat <<...): bash 3.2 mis-parses it; use IFS= read -r -d '' VAR <<'X'"$'\n'
+    if ! in_list "$rel" ${HEREDOC_OK[@]+"${HEREDOC_OK[@]}"} ${TEXT_ONLY[@]+"${TEXT_ONLY[@]}"} && [[ -n $hd_hit ]]; then
+      FINDINGS=$((FINDINGS + 1)); OUT+="HEREDOC $rel:${hd_hit%%:*}: a quoted heredoc assigned through \$(cat <<...): bash 3.2 mis-parses it; use IFS= read -r -d '' VAR <<'X'"$'\n'
     fi
-    if ! in_list "$rel" ${TEXT_ONLY[@]+"${TEXT_ONLY[@]}"} && hits=$(grep -nE "$SUBQ_RE" "$f" | grep -vE '^[0-9]+:[[:space:]]*#' | head -n1) && [[ -n $hits ]]; then
-      FINDINGS=$((FINDINGS + 1)); OUT+="SUBQ    $rel:${hits%%:*}: quoted replacement in a \${v/pat/\"rep\"}: bash 3.2 keeps the quotes; write \${v/\"\$a\"/\$b} and shopt -u patsub_replacement"$'\n'
+    if ! in_list "$rel" ${TEXT_ONLY[@]+"${TEXT_ONLY[@]}"} && [[ -n $sq_hit ]]; then
+      FINDINGS=$((FINDINGS + 1)); OUT+="SUBQ    $rel:${sq_hit%%:*}: quoted replacement in a \${v/pat/\"rep\"}: bash 3.2 keeps the quotes; write \${v/\"\$a\"/\$b} and shopt -u patsub_replacement"$'\n'
     fi
     in_list "$rel" ${CONTAINER_ONLY[@]+"${CONTAINER_ONLY[@]}"} ${TEXT_ONLY[@]+"${TEXT_ONLY[@]}"} && continue
-    if refuses "$f"; then
+    if [[ $is_ref == 1 ]]; then
       local e ok_debt=0
       for e in ${DEBT[@]+"${DEBT[@]}"}; do [[ ${e%% | *} == "$rel" ]] && ok_debt=1; done
       if [[ $ok_debt -eq 0 ]]; then
@@ -197,11 +223,13 @@ scan_tree() {
       fi
       continue
     fi
-    grep -q 'BASH_VERSINFO' "$f" && continue
-    if hits=$(grep -nE "$B4_RE" "$f" | grep -vE '^[0-9]+:[[:space:]]*#|wait[[:space:]]+-n[^|]*\|\|' | head -n1) && [[ -n $hits ]]; then
-      FINDINGS=$((FINDINGS + 1)); OUT+="BASH4   $rel:${hits%%:*}: bash-4+ feature with no BASH_VERSINFO guard: $(cut -d: -f2- <<<"$hits" | sed 's/^[[:space:]]*//' | cut -c1-90)"$'\n'
+    [[ $is_vi == 1 ]] && continue
+    if [[ -n $b4_hit ]]; then
+      FINDINGS=$((FINDINGS + 1)); OUT+="BASH4   $rel:${b4_hit%%:*}: bash-4+ feature with no BASH_VERSINFO guard: $(cut -d: -f2- <<<"$b4_hit" | sed 's/^[[:space:]]*//' | cut -c1-90)"$'\n'
     fi
-  done < <(cd "$dir" && find _shared prod-* -name '*.sh' -type f -not -path '*/node_modules/*' 2>/dev/null | sort | sed "s|^|$dir/|")
+  done < "$tmp/files"
+  exec 3<&- 4<&- 5<&- 6<&- 7<&-
+  rm -rf "$tmp"
   if [[ $EMPTYARR_RULE == on ]]; then
     local ea_f ea_l ea_n ea_seen=" "
     while IFS=$'\t' read -r ea_f ea_l ea_n; do
