@@ -76,7 +76,14 @@ spawn_group() { # spawn_group <cmd...>: exec cmd as the leader of a NEW process 
 # $C/files.pids. $C/foreign.pids holds deliberate decoys, killed unconditionally.
 alive() { # is pid $1 a running process? A finished helper nobody has reaped yet (a zombie: a container whose pid 1 is no init never reaps) is not
   kill -0 "$1" 2> /dev/null || return 1
-  [ "$(ps -o stat= -p "$1" 2> /dev/null | cut -c1)" != Z ] # MUT:zombie
+  [ "$(ps -o stat= -p "$1" 2> /dev/null | cut -c1)" != Z ] || return 1 # MUT:zombie
+  [ -z "${2:-}" ] || ! recycled "$1" "$2" # MUT:recycled
+}
+recycled() { # pid pidfile: did pid start more than 2 s after the file was last written? A helper records its own pid when it starts, so such a
+  # process is a stranger that was handed the pid of a helper long gone (a busy host wraps pids within minutes), never a survivor of this run
+  local et
+  et=$(ps -o etime= -p "$1" 2> /dev/null | tr -d ' ') && [ -n "$et" ] || return 1
+  "$PERL" -e 'my @t = reverse split /[-:]/, $ARGV[0]; my @m = (1, 60, 3600, 86400); my $e = 0; $e += $t[$_] * $m[$_] for 0 .. $#t; exit(((time - $e) > ((stat $ARGV[1])[9] + 2)) ? 0 : 1)' "$et" "$2"
 }
 leak_check() { # print the pids of this run that are alive: carrying $T, or recorded in a pid file; one settle, one re-check
   local p out="" f n=0
@@ -85,7 +92,7 @@ leak_check() { # print the pids of this run that are alive: carrying $T, or reco
     for p in $(pgrep -f "$T"); do out="$out $p"; done
     for f in "$T"/*/files.pids "$T"/*/foreign.pids; do # MUT:leakpids
       [ -f "$f" ] || continue
-      for p in $(cat "$f"); do alive "$p" && out="$out $p"; done
+      for p in $(cat "$f"); do alive "$p" "$f" && out="$out $p"; done
     done
     [ -n "$out" ] || break
     n=$((n + 1)); [ "$n" -ge 2 ] || sleep 0.3
@@ -444,6 +451,14 @@ t_a_finished_unreaped_helper_is_not_a_leak() {
   done
   [ "$st" = Z ] || fail "the probe made no zombie (state [$st])"
   case " $(leak_check) " in *" $zp "*) fail "a zombie was reported as alive: $zp" ;; esac
+  kill -KILL "$p" 2> /dev/null; wait "$p" 2> /dev/null
+}
+t_a_recycled_pid_in_a_pid_file_is_not_a_leak() {
+  # the pid file names a pid that now belongs to a stranger started AFTER the file's last write: not a process of this run
+  local p
+  "$REALSLEEP" 30 & p=$!
+  echo "$p" >> "$C/files.pids"; touch -t 202001010000 "$C/files.pids"
+  case " $(leak_check) " in *" $p "*) fail "a stranger holding a recycled pid was reported as a leak: $p" ;; esac
   kill -KILL "$p" 2> /dev/null; wait "$p" 2> /dev/null
 }
 t_timeout_kills_the_whole_group_of_the_shellcheck() {
@@ -821,7 +836,7 @@ t_skips_are_counted_separately_from_ok() {
   case $out in *"SKIPPED real_lib_change_flips_verdict: real shellcheck is not installed"*) ;; *) fail "no skip line with a reason: $out" ;; esac
 }
 
-CASES="cache_warm_run_runs_no_shellcheck_and_replays_the_verdict cache_a_changed_file_is_a_miss_whatever_the_cache_holds cache_key_parts_each_force_a_rerun cache_a_damaged_entry_is_a_miss cache_a_file_that_sources_is_keyed_on_the_whole_tree real_cache_serves_no_stale_verdict_when_only_the_sourced_lib_changes real_cache_equals_no_cache_on_findings_and_exit cache_readonly_serves_but_never_stores_and_off_touches_nothing cache_verify_mode_runs_everything_and_calls_a_forged_entry_a_lie cache_unusable_directory_runs_uncached_and_says_so a_finished_unreaped_helper_is_not_a_leak cold_lints_each_real_file_once_and_remembers_nothing identical_real_files_get_two_invocations findings_printed_under_the_real_path one_file_per_call_with_x untracked_sh_is_not_linted zero_tracked_sh_is_exit_2 shellcheck_missing_is_exit_2 exit_2_is_tool_error_and_beats_findings output_is_identical_for_one_and_four_jobs odd_filenames unreadable_file_is_exit_2 symlink_to_tracked_script_is_one_invocation nine_links_and_two_real_identical_files_are_two_invocations symlink_chain relative_and_absolute_link_inside_the_repo link_target_outside_the_repo_is_exit_2 dangling_link_is_exit_2 link_to_a_directory_is_exit_2 link_to_an_untracked_in_repo_file_is_linted_with_a_note link_named_sh_whose_target_is_not links_in_any_creation_order_give_the_same_output link_target_with_newline_or_tab_is_exit_2 hang_guard_kills_the_whole_group signal_helpers_never_reach_the_callers_group hang_guard_ignores_foreign_processes reap_kills_term_immune_helpers leak_check_sees_a_helper_without_the_root_in_its_command_line timeout_kills_the_whole_group_of_the_shellcheck link_loop_is_exit_2_promptly links_resolve_physically_not_logically term_removes_the_temp_dir signal_between_fork_and_assignment_leaves_no_shellcheck seam_is_refused_under_make signals_kill_the_group_fast term_ignoring_shellcheck_is_killed_after_the_grace file_timeout_is_a_tool_error watchdog_kills_a_term_ignoring_file watchdog_outcome_is_deterministic_at_the_boundary watchdog_claims_before_it_signals_and_is_reaped_without_term no_watchdog_sleep_is_left_after_a_normal_run real_lib_change_flips_verdict real_looser_than_the_old_recipe real_directory_relative_source_path_variants real_link_in_another_directory_is_checked_as_its_real_path real_abbreviated_rcfile_option_is_honoured skip_logic_runs_the_case_when_the_probe_supports_it skips_are_counted_separately_from_ok nested_run_never_sends_a_signal_to_a_non_pid"
+CASES="cache_warm_run_runs_no_shellcheck_and_replays_the_verdict cache_a_changed_file_is_a_miss_whatever_the_cache_holds cache_key_parts_each_force_a_rerun cache_a_damaged_entry_is_a_miss cache_a_file_that_sources_is_keyed_on_the_whole_tree real_cache_serves_no_stale_verdict_when_only_the_sourced_lib_changes real_cache_equals_no_cache_on_findings_and_exit cache_readonly_serves_but_never_stores_and_off_touches_nothing cache_verify_mode_runs_everything_and_calls_a_forged_entry_a_lie cache_unusable_directory_runs_uncached_and_says_so a_finished_unreaped_helper_is_not_a_leak a_recycled_pid_in_a_pid_file_is_not_a_leak cold_lints_each_real_file_once_and_remembers_nothing identical_real_files_get_two_invocations findings_printed_under_the_real_path one_file_per_call_with_x untracked_sh_is_not_linted zero_tracked_sh_is_exit_2 shellcheck_missing_is_exit_2 exit_2_is_tool_error_and_beats_findings output_is_identical_for_one_and_four_jobs odd_filenames unreadable_file_is_exit_2 symlink_to_tracked_script_is_one_invocation nine_links_and_two_real_identical_files_are_two_invocations symlink_chain relative_and_absolute_link_inside_the_repo link_target_outside_the_repo_is_exit_2 dangling_link_is_exit_2 link_to_a_directory_is_exit_2 link_to_an_untracked_in_repo_file_is_linted_with_a_note link_named_sh_whose_target_is_not links_in_any_creation_order_give_the_same_output link_target_with_newline_or_tab_is_exit_2 hang_guard_kills_the_whole_group signal_helpers_never_reach_the_callers_group hang_guard_ignores_foreign_processes reap_kills_term_immune_helpers leak_check_sees_a_helper_without_the_root_in_its_command_line timeout_kills_the_whole_group_of_the_shellcheck link_loop_is_exit_2_promptly links_resolve_physically_not_logically term_removes_the_temp_dir signal_between_fork_and_assignment_leaves_no_shellcheck seam_is_refused_under_make signals_kill_the_group_fast term_ignoring_shellcheck_is_killed_after_the_grace file_timeout_is_a_tool_error watchdog_kills_a_term_ignoring_file watchdog_outcome_is_deterministic_at_the_boundary watchdog_claims_before_it_signals_and_is_reaped_without_term no_watchdog_sleep_is_left_after_a_normal_run real_lib_change_flips_verdict real_looser_than_the_old_recipe real_directory_relative_source_path_variants real_link_in_another_directory_is_checked_as_its_real_path real_abbreviated_rcfile_option_is_honoured skip_logic_runs_the_case_when_the_probe_supports_it skips_are_counted_separately_from_ok nested_run_never_sends_a_signal_to_a_non_pid"
 
 one_case() {
   local n=$1 want="" lk
@@ -906,6 +921,7 @@ end-check-reduced-to-pgrep-of-the-root@@leakpids=    for f in "$T"/none/*.pids; 
 skip-made-unconditional@@skip=  if true; then SKIP="forced"; return 0; fi@@skip_logic_runs_the_case_when_the_probe_supports_it
 skip-counted-as-ok@@skipcount=    case $line in ok*|SKIPPED*) ok=$((ok + 1)) ;; *) bad=$((bad + 1)) ;; esac@@skips_are_counted_separately_from_ok
 zombie-counted-as-alive@@zombie=  true@@a_finished_unreaped_helper_is_not_a_leak
+recycled-pid-counted-as-alive@@recycled=  true@@a_recycled_pid_in_a_pid_file_is_not_a_leak
 nested-run-piped-into-head@@nestedpipe=  env TMPDIR="$T/nt" LINT_PARALLEL_SUBJECT="$subject" LINT_SELFTEST_ONLY="$c" "$@" "$BASH_BIN" "$SELF" 2> /dev/null | head -1 > "$T/nested.out"; echo $? > "$T/nested.rc"@@nested_run_never_sends_a_signal_to_a_non_pid
 shard-accounting-lines-dropped@@shlines=    :@@watchdog_kills_a_term_ignoring_file file_timeout_is_a_tool_error
 shard-accounting-count-not-summed@@shsum=    :@@watchdog_kills_a_term_ignoring_file file_timeout_is_a_tool_error
