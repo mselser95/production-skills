@@ -24,6 +24,9 @@ Scale: Re-derive timeouts and lease terms whenever the measured round trip p99 m
 - Fine-grained locks taken per request through the lock service. [cite: paper:chubby-lock-service-loosely]
 ## Trade-offs
 Short leases fail over quickly and flap on a slow network; long leases are stable and leave a gap with no owner after a crash.
+
+Reversal trigger: Lengthen the election timeout and lease when false failovers exceed 1 per week or timeouts sit under 5 times the p99 round trip; shorten them only when failover time above 10 s breaks the availability objective. [own: five times the round trip tail leaves slack for a pause]
+
 ## Failure modes
 - Leader flapping. Detect it with election count per hour above the baseline.
 - Two owners acting. Detect it with a write rejected by the stale-token check on the downstream.

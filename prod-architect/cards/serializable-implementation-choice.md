@@ -27,6 +27,9 @@ Scale: With abort probability a per attempt, expected attempts per commit are 1/
 - Choosing a mechanism before measuring the conflict rate. [own: all four are right for some contention shape]
 ## Trade-offs
 Serial execution gives simplicity and speed on one partition and nothing across partitions; tracking gives concurrency and costs aborts and bookkeeping memory; locking gives predictable waits and costs throughput; optimistic validation gives cheap success and wasted work on failure. Reverse when attempts per commit rise well above 1 or lock waits take a large share of latency.
+
+Reversal trigger: Use serial execution when transactions finish in under 1 ms and data fits memory; use dependency tracking when abort rate stays under 5%. [own: 1 ms transactions make single-threaded execution competitive]
+
 ## Failure modes
 - Abort storm under contention. Detect with serialization failures per second and the retry histogram.
 - Deadlocks. Detect with the deadlock counter and lock wait p99.

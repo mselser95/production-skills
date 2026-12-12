@@ -9,7 +9,7 @@ related: queue-in-the-database, log-vs-queue-messaging, online-schema-change, id
 ---
 ## When
 Preconditions: Another system (search index, cache, warehouse, another service) must follow the rows of a database you own, you need every committed change without losing any, and you can name how long a consumer may lag in seconds and how large the biggest table is. [own: lag budget and table size decide the snapshot method]
-Scale: Log-based capture earns its cost once there are more than one downstream consumer or a table too large to re-read on every sync; for one consumer and a small table, an outbox row written with the change is simpler. [own: planning condition, not a source figure]
+Scale: Log-based capture earns its cost once there are more than one downstream consumer or a table too large to re-read on every sync; for one consumer and a small table, an outbox row written with the change is simpler. [own: planning condition, not a source figure] Numeric bar: 2 or more consumers, or a table over 100 GB. [own: two consumers or 100 GB make repeated full reads costly]
 ## Choose
 - Read the database's own commit log (log-based capture) rather than polling a timestamp column or writing from the application twice: it sees every committed change, in commit order, including deletes. [cite: paper:all-aboard-databus] [tools: db-postgres]
 - Never write to the database and the downstream system from the application as two separate writes; one of them will fail alone and the two diverge. Write once and derive the other from the log, or use an outbox. [own: a dual write has no atomic commit across two systems]
@@ -41,6 +41,9 @@ FROM pg_replication_slots;
 ## Trade-offs
 The db-postgres module does not ship this: it sets no `wal_level` (default `replica`), every application role is NOREPLICATION, and its host rules refuse replication connections. Add `wal_level = logical` (restart), a dedicated role with REPLICATION and a rule that admits it before creating a slot; keep the default slot and sender limits (they also serve standbys). [own: db/conf/pg_hba.conf replication reject rules, postgresql.conf, bootstrap/roles.sql]
 Log capture buys completeness, commit order and no write amplification in the application; you pay with an operated reader, a retained log (the slot), and a stream that mirrors your table shape unless you map it. The `max_slot_wal_keep_size` cap trades a protected disk for a consumer that must re-snapshot when it falls behind. Reverse to an outbox table when the downstream needs business events, not row images, or when you cannot enable logical decoding. [own: reverse conditions from the shape of the consumer]
+
+Reversal trigger: Fall back to polling when fewer than 2 consumers read the table and its size is under 100 GB, since replication-slot lag of over 1 GB of retained log then costs more than it saves. [own: 1 GB of retained log held by a slot threatens the primary's disk during a stall]
+
 ## Failure modes
 - Retained log growth from a stalled or abandoned slot. Detect with `retained_bytes` per slot and with disk free on the log volume; alert before the cap.
 - Consumer falls behind the cap and loses its position. Detect with an invalidated slot state and consumer lag in seconds; re-snapshot.

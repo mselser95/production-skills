@@ -37,7 +37,9 @@ kpdirect() { # kpdirect <lib dir> <workroot> -> failing ids (path, hex, b64, env
   local n=0 gen
   for gen in '"a"*5500000' '"a."*2750000' '"eyJ"+"a"*5500000' '"eyJ"*1800000' '"a@"+"a."*2750000' '"a.b.c."*900000' '"password=abcdefghij "*275000'; do
     n=$((n+1)); python3 -I -B -c "import sys; sys.stdout.write($gen)" >"$w/big$n.txt"
-    python3 -I -B "$1/limited.py" 12 -- "$GUARD" python3 -I -B "$1/keepcell.py" "$w/big$n.txt" "$w/o/big$n.out" 65536 >/dev/null 2>&1 || { bad="$bad slow"; break; }
+    # the verdict is 12 CPU seconds (ulimit -t, SIGXCPU), not 12 wall seconds: wall time grows with host load (a loaded host reported "bad: slow" on a linear
+    # pattern), CPU time does not; the 120 s wall limit is only the hang guard. A superlinear pattern burns minutes of CPU, so it still trips.
+    ( ulimit -t 12; exec python3 -I -B "$1/limited.py" 120 -- "$GUARD" python3 -I -B "$1/keepcell.py" "$w/big$n.txt" "$w/o/big$n.out" 65536 ) >/dev/null 2>&1 || { bad="$bad slow"; break; }
   done
   echo "${bad# }"
 }

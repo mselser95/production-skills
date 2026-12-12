@@ -23,6 +23,9 @@ Scale: A limit of 10000 units over 20 shards gives each shard 10000 / 20 = 500 u
 - Coordinating a limit whose breach is cheap to repair: where an oversell, overbooking or overdraft can be fixed with an apology, refund or fee at a known cost, accept the write, check afterwards, and cap exposure (a per-day limit); coordinate only where the repair cost exceeds the coordination cost. [cite: ddia1:ch12]
 ## Trade-offs
 Escrow keeps requests local and strands budget on idle shards. A coordinator row is exact and caps throughput. Periodic reconcile is cheapest and overshoots. Reverse from reconcile to escrow when measured overshoot exceeds the tolerance, and from escrow to a single coordinator row when stranded budget causes denials while total usage is below 80 percent of the limit. [own: the 80 percent trigger is a planning figure]
+
+Reversal trigger: Move from per-shard quotas to a central counter when one tenant's traffic is spread over 4 or more shards and shard-local limits allow over 20% overshoot. [own: a fifth overshoot of a quota is where billing disputes begin]
+
 ## Failure modes
 - Limit exceeded. Detect with global usage summed over shards against the limit on a schedule.
 - Valid requests denied while budget is stranded. Detect with denials per shard against the unused share.

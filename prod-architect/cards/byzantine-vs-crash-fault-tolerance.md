@@ -23,6 +23,9 @@ Scale: One tolerated liar needs 4 replicas against 3 for one crash, and every ag
 - Building a Byzantine protocol in house; view change, checkpointing and state transfer each need their own proof and their own tests. [own: these paths run rarely, so their bugs surface late]
 ## Trade-offs
 Crash tolerance costs 2f+1 replicas and one majority round; Byzantine tolerance costs 3f+1 replicas, several all-to-all rounds and key management for every pair, and it still assumes at most f replicas fail at once. Reverse toward Byzantine tolerance when a second legal entity starts operating replicas of the same state, when a regulator requires that no single operator can rewrite history, or when a participant gains money by lying to the others. Reverse away from it when all operators merge into one trust domain: an audit log plus a crash-fault cluster then gives the same assurance cheaper.
+
+Reversal trigger: Use Byzantine tolerance only when replicas are run by parties that do not trust each other and at least 4 replicas (3f+1 with f=1) are affordable; otherwise stay with 3 crash-tolerant replicas (2f+1 with f=1). [cite: paper:practical-byzantine-fault-tolerance]
+
 ## Failure modes
 - More than f replicas compromised through a shared credential or pipeline: the guarantee is void silently. Detect by inventorying distinct key custodians and deploy roles per replica and alerting when two replicas share one.
 - Repeated view changes under a faulty or slow primary stall throughput. Detect with view-change rate and commit latency per view.

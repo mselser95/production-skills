@@ -36,6 +36,9 @@ CREATE TABLE applied_request (
 - Relying on a queue's built-in dedup alone: the managed queue window is about 5 minutes, shorter than most retry horizons. [own: documented service limit, not a paper figure] [tools: broker-sqs]
 ## Trade-offs
 A durable key table adds a write and an index per request. A cache-only key is fast but lossy.
+
+Reversal trigger: Keep idempotency keys only as long as the retry horizon, for example 24 hours; shorten the window when the key table grows above 10% of the database. [own: a day covers common client retry horizons plus restarts]
+
 ## Failure modes
 - Duplicate effects after retry. Detect it with a reconciliation query counting effects per key above 1.
 - Same key with different payloads. Detect it by hash mismatch count above 0.

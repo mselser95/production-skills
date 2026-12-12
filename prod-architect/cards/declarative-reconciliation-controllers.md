@@ -21,6 +21,9 @@ Scale: Reconciliation pays when more than 10 workloads change per day or nodes f
 - Imperative runbooks that edit live objects outside the declared source. [own: the next reconcile or apply reverts the edit]
 ## Trade-offs
 Reconciliation heals drift at the cost of eventual action and hard-to-trace causality; commands are traceable and leave drift unrepaired.
+
+Reversal trigger: Fall back to command-driven control when a reconcile loop takes over 30 s to converge a single resource or when more than 3 schedulers contend for the same state. [own: 30 s per resource is the edge of an operator's patience for convergence]
+
 ## Failure modes
 - Controller fighting another over a field. Detect it with object update rate per writer and repeated reverts in audit logs.
 - Reconcile backlog. Detect it with work queue depth and age per controller.

@@ -24,6 +24,9 @@ Scale: Arrival rate varies by more than 5x between quiet and peak hours, or the 
 - Scale-to-zero on queues with a latency target under the worker start time. [own: the first message waits for a cold start]
 ## Trade-offs
 Age-based scaling tracks the user-facing promise and reacts after the wait has started to grow; rate-based sizing reacts earlier but needs a trusted service-time estimate. Using both (rate for the floor, age for the burst) costs two settings to maintain.
+
+Reversal trigger: Scale on backlog age when it exceeds 2 times its target for 2 minutes; fall back to CPU-based scaling when jobs are under 100 ms. [own: twice the age target for two minutes filters brief spikes]
+
 ## Failure modes
 - Oscillating worker count. Detect with scale events per hour above 6 and replica count versus age.
 - Age grows at the ceiling. Detect with the age alert firing while worker count equals the cap.

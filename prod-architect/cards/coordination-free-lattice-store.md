@@ -21,6 +21,9 @@ Scale: Hot keys with more than 10 concurrent writers on a multi-core node, where
 - Reading a lattice-merged value as proof the write is durable on a quorum; merge acknowledgement and durability are separate signals. [own: an acknowledged merge may sit on one replica only]
 ## Trade-offs
 Scaling with cores and nodes without waiting on locks buys throughput and elasticity, and costs the loss of single-key atomic updates, of cross-key transactions and of read-your-own-writes unless added by a causal wrapper. Reverse to a quorum or consensus store when any feature needs a conditional write.
+
+Reversal trigger: Drop the lattice store when over 5% of operations need an invariant it cannot express, such as a bound or uniqueness check, and move those keys behind a coordinated store. [own: one operation in twenty needing a bound makes the exception the common case]
+
 ## Failure modes
 - Divergence that never closes after a partition. Detect with replica digest comparison and merge-lag percentiles.
 - Hot key hidden behind averages. Detect with per-key request counts and per-core queue depth.

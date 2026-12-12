@@ -37,6 +37,9 @@ Scale: With a 1 percent slow rate per backend, the chance that a request sees at
 ## Trade-offs
 Hedging and partial answers spend extra capacity and some result quality for a lower tail. Strict completeness keeps answers exact but makes the slowest backend set your latency. Deadlines protect the system under overload and surface as visible errors earlier, which callers must handle.
 Reverse hedging when the backend is saturated or the call is not idempotent, and use deadlines and partial answers alone.
+
+Reversal trigger: Hedge a request only after the p95 latency and cap hedges at 5% extra load; move to degradation or smaller fan-out when fan-out exceeds 100 and p99 of one leg is above the request budget divided by 10. [own: a hundred legs make the slowest leg set the request]
+
 ## Failure modes
 - Hedging amplifies an overload and tips a slow system into a stuck state. Detect it by watching the hedge rate and total request rate; a hedge rate above 5 percent [own: matches the hedge budget above] should disable hedging.
 - Partial results silently degrade a downstream decision. Detect it with a counter of answers returned with a missing share, per feature.

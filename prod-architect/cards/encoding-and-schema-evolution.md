@@ -24,6 +24,9 @@ Scale: The window is max(deploy duration, longest client lifetime, retention); w
 - Relying on key order or on absent meaning null. [own: formats disagree on both, producing silent bugs]
 ## Trade-offs
 Binary schema formats buy enforced compatibility and usually smaller payloads (measure on your real messages) and cost tooling and payloads unreadable without the schema. Reverse to JSON for a public API where readability and tooling matter more than bytes.
+
+Reversal trigger: Change format when payload size costs over 20% of network time or a compatibility break reaches production more than once per quarter. [own: a fifth of network time spent on payload is worth a compact format]
+
 ## Failure modes
 - Consumers fail on an unknown field. Detect with a decode-error counter per schema version.
 - Old records unreadable after a contract step. Detect with a CI job reading the oldest retained message.

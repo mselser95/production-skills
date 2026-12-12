@@ -22,6 +22,9 @@ Scale: Retention bytes = write rate x retention time x replication factor; 10 MB
 - Sizing retention from average write rate alone; peaks fill disks first. [own: disk fills at the peak rate not the mean]
 ## Trade-offs
 Compaction bounds size and loses history; time retention keeps history and loses old keys; unbounded retention keeps both and costs storage.
+
+Reversal trigger: Keep everything only while a full replay finishes within the rebuild window, for example 8 hours; switch to compaction when retention cost exceeds 20% of the topic's budget. [own: a fifth of the topic budget is the usual storage ceiling]
+
 ## Failure modes
 - Consumer finds its offset already deleted. Detect with out-of-range offset errors and lag in time units against retention.
 - Disk pressure on brokers. Detect with disk used above 70 percent.

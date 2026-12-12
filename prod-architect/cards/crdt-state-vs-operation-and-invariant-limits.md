@@ -22,6 +22,9 @@ Scale: More than 2 writable replicas where a cross-replica round trip per write 
 - Treating convergence as correctness: replicas can converge to a state the business never wanted, for example a merged text that is syntactically valid and semantically wrong. [own: merge laws guarantee agreement, not intent]
 ## Trade-offs
 No coordination on the write path gives availability under partition and low latency, and costs metadata growth, a restricted data model and no invariants over several items. Reverse to a single writer or consensus when an invariant over more than one element must hold at write time.
+
+Reversal trigger: Ship operations instead of states when state size exceeds 1 MB per merge or merge cost passes 10 ms; add coordination for any invariant such as a bound or unique key. [own: 10 ms per merge is the budget of a single replication step]
+
 ## Failure modes
 - Metadata growth. Detect with encoded size per object and tombstone share, alerting on a rising trend.
 - Divergence from a merge that is not actually commutative. Detect with a property test comparing merge in both orders, and replica checksum comparison.

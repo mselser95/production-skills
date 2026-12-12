@@ -24,6 +24,9 @@ Scale: Apply from the first production release of any service expected to run pa
 - A rollback path that has never been exercised on the current schema. [own: forward-only migrations make rollback fail silently]
 ## Trade-offs
 Designing for operations costs time before launch: switches, admission control, deploy stages and automation each need code and tests. Skipping them ships sooner and pays later in pages and long incidents. Reverse toward lighter operability only for internal tools with no availability target; tighten when on-call pages per week or mean time to mitigate rise for two months.
+
+Reversal trigger: Add a degradation switch when a dependency outage lasts over 5 minutes at least once a quarter; remove a switch not used for 4 quarters. [own: four unused quarters means the switch is untested rot]
+
 ## Failure modes
 - Degradation switch exists but fails when flipped. Detect with a scheduled exercise that flips it in production at low traffic and checks the expected drop.
 - Admission control missing on a new entry point. Detect with an inventory of routes lacking a concurrency or rate limit.

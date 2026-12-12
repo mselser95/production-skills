@@ -25,6 +25,7 @@ cache:
 - Setting no TTL on keys that a delete can miss. [cite: paper:memcache-at-scale]
 ## Trade-offs
 A delete-based scheme costs one extra database read per write and avoids the race of two writers storing different values.
+Reversal trigger: Remove the cache when the hit ratio stays under 80 percent for a week, and scale the database path instead. [cite: paper:memcache-at-scale]
 ## Failure modes
 - A delete lost between the commit and the cache leaves stale data up to the TTL. Detect it with the stale-read canary above the 30 second budget.
 - A hot key expires and a herd hits the database. Detect it with database read QPS above 5 times baseline right after an expiry.

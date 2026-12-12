@@ -23,6 +23,9 @@ Scale: Worth writing down once a dataset has more than 2 consuming teams or feed
 - Quality checks run only by the consumer that noticed; the producer then fixes one report at a time. [own: the defect is upstream and recurs]
 ## Trade-offs
 A strict contract slows the producer, because a change needs consumers' agreement, and protects every consumer from silent breaks. A loose one is fast until the first quiet corruption. Tighten the contract after the first incident in which a consumer found a break before the producer did.
+
+Reversal trigger: Tighten a contract to a hard gate when over 2 breaking changes per quarter reach consumers unannounced; require at least 14 days of notice before a break. [own: two weeks of notice covers one sprint plus consumer deploy lag]
+
 ## Failure modes
 - A silent semantic change (a unit or meaning shifts, the schema stays): detect with distribution checks against the previous day and a reconciliation of totals.
 - A freshness promise broken without notice: detect with the age of the newest record against the promise, alerting before the promise is missed.

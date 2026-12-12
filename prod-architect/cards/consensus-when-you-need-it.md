@@ -27,6 +27,9 @@ Scale: A cluster of 2f+1 members tolerates f failures, so three members survive 
 ## Trade-offs
 Reverse when the decision can be made by one owner with no failover need: a single node or database lock is then simpler than a consensus cluster.
 Agreement costs at least one round trip to a majority per decision and loses availability when a majority is unreachable. Longer leases reduce renewal traffic but lengthen failover.
+
+Reversal trigger: Build or adopt a coordination service only once 2 or more components need leader election or locks; below that use one database row lease, and revisit if lock waits exceed 100 ms at p99. [own: 100 ms lock waits are the point where a database row lease hurts]
+
 ## Failure modes
 - Leader flapping from tight timeouts. Detect with the leader change count per hour and election timeout alerts.
 - Split brain from a stale lock holder. Detect with writes rejected by the fencing check and a fencing token regression counter.

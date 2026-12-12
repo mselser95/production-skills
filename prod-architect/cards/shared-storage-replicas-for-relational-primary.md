@@ -21,6 +21,9 @@ Scale: The shared-tier option starts to pay when replica count grows past 2 or a
 - Assuming a replica is current for read-your-writes; its cache trails the primary by the redo delay. [cite: paper:aurora]
 ## Trade-offs
 You gain fast replica creation and zone-loss survival and give up engine freedom and a visible storage layer to tune.
+
+Reversal trigger: Use shared storage when over 5 replicas are needed or replica lag above 1 s is unacceptable; keep local storage under 3 replicas. [own: five replicas multiply log shipping bandwidth]
+
 ## Failure modes
 - Replica reads that see old rows. Detect it with replica lag against the primary commit, alert above your lag bound.
 - Quorum loss after a zone plus a node failure. Detect it with write errors and storage node health per zone.

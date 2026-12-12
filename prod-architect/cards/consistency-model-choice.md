@@ -35,6 +35,9 @@ operations:
 ## Trade-offs
 Reverse when measured p99 latency or partition errors cost more than the anomalies of a weaker model, or the reverse for the stronger one.
 Stronger models cost latency and availability and simplify application code; weaker models invert both. The failure case to price is the partition, and the common case to price is the extra round trip.
+
+Reversal trigger: Move an operation to a stronger level when stale reads above 1 s cause a user-visible error more than once per 10000 requests; weaken it when its p99 latency doubles for no such errors. [own: one stale read error per 10000 requests is a visible but rare defect rate]
+
 ## Failure modes
 - A single primary loses acknowledged writes on failover. It is linearizable only with a synchronous standby; with asynchronous replication, failover drops recent commits. Detect with replication lag at failover and a commit-count check afterwards.
 - Anomalies from too weak a model, such as double claims. Detect with invariant audits and a duplicate-claim counter.

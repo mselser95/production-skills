@@ -33,6 +33,9 @@ isolation.level: read_committed
 - Consumers in read-uncommitted mode downstream of a transactional producer. [own: aborted output becomes visible to them]
 ## Trade-offs
 Atomic read-process-write removes duplicate and lost output inside the log at the cost of commit latency, coordinator load and stricter consumer settings. At-least-once with idempotent sinks is simpler, works with any sink, and moves the dedup cost to the writer. Reverse toward idempotent sinks when most outputs leave the log; reverse toward transactions when the pipeline is log to log and duplicates show up in reconciliations.
+
+Reversal trigger: Use idempotent sinks with at-least-once delivery when atomic commit adds over 20% to throughput cost or the sink cannot join the commit. [own: a fifth of throughput lost to atomic commit exceeds idempotent sink cost]
+
 ## Failure modes
 - Long-running open transaction blocks read-committed consumers on that partition. Detect with the last-stable-offset lag versus the high watermark per partition.
 - Zombie instance after a network split keeps producing. Detect with producer fencing errors per transactional id.

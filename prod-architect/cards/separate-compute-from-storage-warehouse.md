@@ -9,7 +9,7 @@ related: analytical-scan-serving-architecture, oltp-vs-analytics-store, blob-and
 ---
 ## When
 Preconditions: Several workloads (loading, dashboards, ad hoc analysts) share one data set and need to scale and fail independently; the data lives in an object store or can be placed in one. [own: independent scaling is only worth a cache miss if workloads differ]
-Scale: Data of tens of terabytes, or concurrent users above what one cluster serves at your latency target; below that a single node is simpler. [own: planning range, assuming one node holds the working set]
+Scale: Data of tens of terabytes, or concurrent users above what one cluster serves at your latency target; below that a single node is simpler. [own: planning range, assuming one node holds the working set] Numeric bar: 10 TB or more, or over 20 concurrent queries. [own: ten terabytes outgrows local disks, twenty queries outgrow one cluster]
 ## Choose
 - Keep the table data as immutable files in the shared object store and make compute clusters stateless readers of them; resize, pause or replace a cluster without moving data. [cite: paper:snowflake-elastic-data-warehouse]
 - Give each workload its own compute cluster over the same files, so a heavy load job does not slow an interactive dashboard. [cite: paper:snowflake-elastic-data-warehouse]
@@ -22,6 +22,9 @@ Scale: Data of tens of terabytes, or concurrent users above what one cluster ser
 - Small-file ingestion: many tiny immutable files bloat metadata and slow pruning; batch loads into larger files. [own: file count drives metadata size and listing time]
 ## Trade-offs
 Shared storage buys elasticity and workload isolation, and costs cold-cache latency and per-request object-store charges; a shared-nothing cluster is faster on a warm working set and slower to resize. Reverse to local storage when the working set fits in one node's memory and the workloads never run concurrently.
+
+Reversal trigger: Keep data on compute nodes when the working set is under 10 TB and one cluster meets concurrency under 20 queries; separate compute above that. [own: 10 TB is where local disks stop holding the working set]
+
 ## Failure modes
 - Cold cache after resize makes the first queries slow. Detect with cache hit ratio per cluster after scaling events.
 - Metadata store becomes the bottleneck. Detect with metadata request latency and queue depth.

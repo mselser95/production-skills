@@ -9,7 +9,7 @@ related: index-and-access-path-choice, durability-and-recovery, api-versioning-a
 ---
 ## When
 Preconditions: Several application versions run at once during a rollout, and the table is too large or hot for a blocking change; you know the largest lock wait your service tolerates. [own: rolling deploys mean old and new code coexist]
-Scale: A backfill should cap its batch so each transaction holds locks for well under a second and replication lag stays within its budget. [own: planning rule tied to lag and latency budgets]
+Scale: A backfill should cap its batch so each transaction holds locks for well under a second and replication lag stays within its budget. [own: planning rule tied to lag and latency budgets] Numeric bar: batch locks under 100 ms. [own: a tenth of a second of lock is below request timeouts]
 ## Choose
 - Split a change into compatible steps; the F1 paper's intermediate states (delete-only, then write-only, before fully public) are what keep adjacent versions safe. In practice: expand (add the new structure), backfill, switch, contract (drop the old). [cite: paper:online-asynchronous-schema-change-f1] [own: the expand and contract naming is ours] [tools: db-postgres]
 - Make any two adjacent schema states mutually compatible, because servers running the old and the new state touch the same rows at once. [cite: paper:online-asynchronous-schema-change-f1]
@@ -34,6 +34,9 @@ CREATE INDEX CONCURRENTLY accounts_tier ON accounts (tier);
 ## Trade-offs
 Zero downtime costs several releases per change, temporary dual writes and extra storage. A blocking change is simpler and acceptable for a small table in a maintenance window.
 Reverse when the table is tiny and a window is acceptable; do the one-step change. [own: complexity must be earned by table size]
+
+Reversal trigger: Cap each backfill batch so locks last under 100 ms and lag stays under 5 s; switch to a shadow-table copy when a table exceeds 100 GB. [own: 100 ms of lock is below a request timeout's noticeable stall]
+
 ## Failure modes
 - Migration stuck behind a long transaction. Detect with blocked sessions in pg_stat_activity and a migration timeout alert.
 - Failed concurrent index build leaves an invalid index. Detect with indisvalid false in pg_index.

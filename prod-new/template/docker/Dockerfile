@@ -1,5 +1,7 @@
 # syntax=docker/dockerfile:1
-FROM golang:1.26 AS builder
+# Base images are pinned by digest (a tag can be moved); the tag stays in the ref for
+# humans and for the bump. scripts/image-pinned-fitness.sh fails a FROM without it.
+FROM golang:1.26@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f AS builder
 WORKDIR /app
 
 COPY go.mod ./
@@ -25,7 +27,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w \
       -o /out/svc ./cmd/<SERVICE>
 
 # Pure-Go, static -> distroless static nonroot.
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 COPY --from=builder --chown=nonroot:nonroot /out/svc /app/svc
 EXPOSE 8081
 ENTRYPOINT ["/app/svc"]

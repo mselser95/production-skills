@@ -23,6 +23,9 @@ Scale: Comparing 100 million rows by key ranges of 10000 means 10000 digest pair
 - Fixing drift by hand in the derived store only. [own: the next rebuild overwrites it]
 ## Trade-offs
 A full scan is complete and loads the source; sampling is cheap and probabilistic; digests need support on both sides. The check costs some read capacity every night.
+
+Reversal trigger: Run the reconciliation audit daily while mismatches exceed 0.01% of rows; relax to weekly after 4 clean runs. [own: four clean daily runs show the cause is gone]
+
 ## Failure modes
 - Drift unnoticed for weeks. Detect with the age of the last clean audit.
 - Audit load hurting the source. Detect with source read latency during the audit window.

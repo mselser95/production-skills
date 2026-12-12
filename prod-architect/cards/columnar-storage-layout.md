@@ -23,6 +23,9 @@ Scale: Bytes read per query are rows x width of the columns touched, so a query 
 - Sorting by a unique id unrelated to filters. [own: block min and max become useless for pruning]
 ## Trade-offs
 Buys scan speed and storage size; costs write latency and point lookups. Reverse when a large share of queries fetch single rows by key; count them from query logs.
+
+Reversal trigger: Return to row storage when over 20% of queries fetch single rows by key, counted from query logs, or when write latency p99 exceeds 1 s. [own: a fifth of key lookups already hurts a column layout's point reads]
+
 ## Failure modes
 - Many small files from frequent tiny writes slow scans. Detect with file count per partition and median file size against the block-size target.
 - Skewed partitions. Detect with the ratio of largest to median partition size.

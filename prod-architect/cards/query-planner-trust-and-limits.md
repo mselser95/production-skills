@@ -31,6 +31,9 @@ ANALYZE orders;
 ## Trade-offs
 Better statistics cost ANALYZE time and catalog size and may still miss exotic skew. Restructuring costs code complexity and makes the query less readable but stable.
 Reverse when extended statistics do not move the estimate; then restructure the query instead. [own: fallback ordering of remedies]
+
+Reversal trigger: Rewrite a query when its estimated and actual rows differ by over 10 times after fresh statistics; rely on hints only after that. [own: ten times estimate error exceeds what statistics noise explains]
+
 ## Failure modes
 - Plan flip after a data load. Detect with p95 per query id from pg_stat_statements, with plans captured by auto_explain (log_min_duration).
 - Nested loop over a badly underestimated join. Detect with actual rows above estimated rows in EXPLAIN ANALYZE.

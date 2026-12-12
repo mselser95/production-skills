@@ -32,15 +32,15 @@ The file stem equals the `id`. The only other files allowed, by exact name, are 
   with its own `[cite: <id>[ §section]]` (id grammar and index as for the header `cite`) or `[own: <reason, 5+ words>]` for the card's own heuristic. A `[cite: ...]` anywhere in a card (When lines, Trade-offs, Failure modes included) is checked against the index. Never a number under a `[cite:]` that does not contain it, and may add
   `[tools: id, id]`, checked against the module tree. A tagged code fence may sit in the section.
 - `## Trade-offs`, `## Failure modes`: prose or bullets.
+- `## Trade-offs` also holds a `Reversal trigger:` line (plain or a bullet): the measured value at which the decision flips. It names a number (a digit outside brackets) and its source, a `[cite: ...]` or an `[own: <reason, 5+ words>]` that says the number is an assumption and why. A card without it fails; a number nobody can source is written as an `[own:]` assumption, never left bare.
 - `## Alternatives`: bullets naming what else was considered. Each names a module id of the tree or the
   words `none in tree`, and at least one names an existing module id. A card with header
   `alternatives: none` instead explains in 10 or more words why nothing else applies.
 
 ## What makes a card applicable
 
-A card is a rule someone can apply on Monday, not generic advice. So: the `Scale:` line holds a number or
-a comparison word (digit, above, below, over, under, more than, less than, at least, at most, exceeds,
-beyond, per), unless it is the `n/a` form with a reason; `Preconditions:` names the checkable state
+A card is a rule someone can apply on Monday, not generic advice. So: the `Scale:` line holds a digit (a numeric
+threshold; a comparison word alone no longer passes), unless it is the `n/a` form with a reason; `Preconditions:` names the checkable state
 (read to write ratio, staleness budget in seconds, replica lag bound); every failure mode says how to
 detect it (the metric or alert); Alternatives point at real modules; where a tool exists, one tagged config
 snippet shows the choice as settings. The lint does NOT check that a snippet is present (some decisions have no tool, so none is

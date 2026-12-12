@@ -22,6 +22,9 @@ Scale: At 10 billion objects and 40 bytes of in-memory index each, the index is 
 - Updating an object in place inside a volume. [own: in-place updates break the append-only repair and compaction story]
 ## Trade-offs
 Packing gives one-read access and a small index at the price of a compaction job, a custom store and no ad hoc file tools. Reverse to a managed object store when the count falls below what its per-object cost handles, which is when tiering cost, not read cost, dominates.
+
+Reversal trigger: Pack objects when over 10 million objects are under 1 MB each; unpack when index memory passes 10% of host RAM. [own: ten million files exhaust inode and metadata caches]
+
 ## Failure modes
 - Index no longer fits in memory. Detect with index bytes per host against RAM and read operations per request.
 - Compaction falls behind deletes. Detect with deleted-byte ratio per volume.
