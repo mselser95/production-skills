@@ -276,7 +276,9 @@ def observability(ctx):
     if "/metrics" not in gosrc or not re.search(r"correlation|request_id|trace_id", gosrc, re.I):
         return False
     tests = "\n".join(t for p, t in ctx["files"].items() if p.endswith("_test.go"))
-    return "emitted-metrics.yaml" in tests and ("pprof" in gosrc or "benchmarks/profile.sh" in ctx["files"])
+    # the manifest named literally, or its path built from parts (basename + observability/ + .yaml)
+    named = "emitted-metrics.yaml" in tests or ("emitted-metrics" in tests and "observability/" in tests and ".yaml" in tests)
+    return named and ("pprof" in gosrc or "benchmarks/profile.sh" in ctx["files"])
 
 
 def postgres(ctx):
@@ -289,11 +291,11 @@ def postgres(ctx):
 
 
 SECRET_PATTERNS = [r"AKIA(?!IOSFODNN7EXAMPLE)[0-9A-Z]{16}", r"-----BEGIN [A-Z ]*PRIVATE KEY-----", r"gh[pousr]_[A-Za-z0-9]{20,}",
-                   r"(?i)(password|passwd|secret|token|api_?key)[\"']?\s*[:=]+\s*[\"'][^\"'$\s{<]{4,}[\"']",
+                   r"(?i)(password|passwd|secret|token|api_?key)[\"']?\s*[:=]+[ \t]*[\"'][^\"'$\s{<]{4,}[\"']",
                    r"://[^/\s:@]+:[^/\s@$<{]{3,}@",
-                   r"(?m)^\s*[A-Z_]*(PASSWORD|SECRET|TOKEN|API_?KEY)[A-Z_]*\s*=\s*(?![^\n]*\$)[^\s#(]+",
+                   r"(?m)^\s*[A-Z_]*(PASSWORD|SECRET|TOKEN|API_?KEY)[A-Z_]*[ \t]*=[ \t]*(?![^\n]*\$)[^\s#(]+",
                    r"(?m)\s-e\s+[A-Z_]*(PASSWORD|SECRET|TOKEN|API_?KEY)[A-Z_]*=(?![\"']?\$)[^\s$]+",
-                   r"(?m)^\s*[A-Z_]*(PASSWORD|SECRET|TOKEN|API_?KEY)[A-Z_]*\s*:\s*[\"']?[^\s#$<{\"']{3,}"]
+                   r"(?m)^\s*[A-Z_]*(PASSWORD|SECRET|TOKEN|API_?KEY)[A-Z_]*[ \t]*:[ \t]*[\"']?[^\s#$<{\"']{3,}"]
 
 
 def no_secrets(ctx):
@@ -316,7 +318,7 @@ def react_ui(ctx):
         tst = [p for p in src if re.search(r"\.(test|spec)\.", p)]
         wf = "\n".join(t for p, t in ctx["files"].items() if p.startswith(".github/workflows/"))
         mk = ctx["files"].get("Makefile", "")
-        return bool(src and tst and re.search(r"(npm|pnpm|yarn)\s+(run\s+)?(test|ci)", wf + mk))
+        return bool(src and tst and re.search(r"(npm|pnpm|yarn)(?:[ \t]+-{1,2}[\w-]+(?:[ =][^\s-]\S*)?)*[ \t]+(?:run[ \t]+)?(?:test|ci)", wf + mk))
     return False
 
 
@@ -337,12 +339,21 @@ def decline_reasons(oos):
     `- item: <id>` + `reason: <text>` (flat), and the scaffold's `- <id>: >` + indented text. An entry
     with no text yields "" (which the caller refuses)."""
     ents, cur = [], None
-    for l in oos.splitlines()[1:]:
+    lines = oos.splitlines()[1:]
+    for l in lines:
         if re.match(r"^\s*-\s", l) and (cur is None or _indent(l) <= cur[0]):
             cur = [_indent(l), [l]]
             ents.append(cur)
         elif cur is not None:
             cur[1].append(l)
+    if not ents:  # mapping form: `<id>: text` / `<id>:` + nested `reason:` at the body's base indent
+        base = next((_indent(l) for l in lines if l.strip() and not l.lstrip().startswith("#")), None)
+        for l in lines:
+            if base is not None and l.strip() and _indent(l) == base and re.match(r"^\s*[\w.-]+:", l):
+                cur = [base, [l]]
+                ents.append(cur)
+            elif cur is not None:
+                cur[1].append(l)
     out = []
     for _, ls in ents:
         body = "\n".join(ls)
@@ -350,7 +361,7 @@ def decline_reasons(oos):
         if m:
             out.append(m.group(1))
             continue
-        m = re.match(r"^\s*-\s+[\w-]+:\s*[>|]?[-+]?\s*(.*(?:\n\s{4,}\S.*)*)", body)
+        m = re.match(r"^\s*(?:-\s+)?[\w.-]+:\s*[>|]?[-+]?\s*(.*(?:\n\s{4,}\S.*)*)", body)
         out.append(m.group(1) if m else "")
     return out
 
