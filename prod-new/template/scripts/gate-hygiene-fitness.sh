@@ -168,7 +168,7 @@ per_line=1; file_out=""; file_findings=0; file_exempts=0; one=""; ex_here=""
 cand_re='pkill|grep|bash[[:space:]]+-n|hygiene-ok:|^[[:space:]]*[A-Za-z_][A-Za-z_0-9]*=[^[:space:];&|]+[[:space:]]'
 
 scan_files=()
-for f in "${files[@]}"; do
+for f in ${files[@]+"${files[@]}"}; do
   # This file documents the patterns it hunts, so scanning it finds its own
   # prose. Named explicitly rather than skipped by a wildcard, so a future
   # exclusion has to be argued for.
@@ -185,8 +185,8 @@ in_set() { [[ $1 == *$'\n'"$2"$'\n'* ]]; }
 # found by mutation and not by reading, for the third time in this file. The lesson is in the pattern, not in the regex: a
 # detector whose trigger condition is itself a match must be mutated too, not only the thing it detects.
 if (( ${#scan_files[@]} )); then
-  while IFS= read -r f; do SET_E+="$f"$'\n'; done < <(grep -lE '^[[:space:]]*set[[:space:]]+-[a-z]*e' -- "${scan_files[@]}" 2>/dev/null || true)
-  while IFS= read -r f; do PIPEF+="$f"$'\n'; done < <(grep -lE '^[[:space:]]*set[[:space:]].*pipefail' -- "${scan_files[@]}" 2>/dev/null || true)
+  while IFS= read -r f; do SET_E+="$f"$'\n'; done < <(grep -lE '^[[:space:]]*set[[:space:]]+-[a-z]*e' -- ${scan_files[@]+"${scan_files[@]}"} 2>/dev/null || true)
+  while IFS= read -r f; do PIPEF+="$f"$'\n'; done < <(grep -lE '^[[:space:]]*set[[:space:]].*pipefail' -- ${scan_files[@]+"${scan_files[@]}"} 2>/dev/null || true)
 fi
 
 # The candidates: file NUL line-number ':' text, one record each, in file order then line order.
@@ -194,7 +194,7 @@ c_file=(); c_n=(); c_txt=()
 if (( ${#scan_files[@]} )); then
   while IFS= read -r -d '' cf && IFS= read -r rec; do
     c_file+=("$cf"); c_n+=("${rec%%:*}"); c_txt+=("${rec#*:}")
-  done < <(grep -aHnZE "$cand_re" -- "${scan_files[@]}" 2>/dev/null || true)
+  done < <(grep -aHnZE "$cand_re" -- ${scan_files[@]+"${scan_files[@]}"} 2>/dev/null || true)
 fi
 
 # The quote-stripped text of every candidate, ONE sed process in all (sed is line for line, so record i there is record i
@@ -204,7 +204,7 @@ fi
 c_strip=(); strip_ok=0
 if (( ${#c_txt[@]} )); then
   if strip_tmp=$(mktemp "${TMPDIR:-/tmp}/hygiene-fitness.XXXXXX" 2>/dev/null); then
-    printf '%s\n' "${c_txt[@]}" | sed "$strip_sed" > "$strip_tmp" 2>/dev/null && {
+    printf '%s\n' ${c_txt[@]+"${c_txt[@]}"} | sed "$strip_sed" > "$strip_tmp" 2>/dev/null && {
       while IFS= read -r l || [[ -n "$l" ]]; do c_strip+=("$l"); done < "$strip_tmp"
       (( ${#c_strip[@]} == ${#c_txt[@]} )) && strip_ok=1
     }

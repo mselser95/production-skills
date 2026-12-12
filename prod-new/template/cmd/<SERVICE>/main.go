@@ -375,7 +375,7 @@ func run(ctx context.Context) error {
 	logger.InfoContext(ctx, "svc: serving health", "addr", healthLis.Addr().String())
 
 	if cfg.PprofPort != 0 {
-		pprofLis, err := net.Listen("tcp", portAddr(cfg.PprofPort))
+		pprofLis, err := net.Listen("tcp", pprofAddr(cfg.PprofPort, cfg.PprofAddr))
 		if err != nil {
 			return err
 		}
@@ -751,9 +751,24 @@ func adaptTracer(tr observability.Tracer) app.SpanFunc {
 // portAddr returns the listen address for port, or an ephemeral loopback
 // port ("127.0.0.1:0") when port is 0 -- used by tests that want a real
 // listener without claiming a fixed port.
+//
+// Health keeps the all-interfaces binding on purpose: kubelet probes reach
+// the pod IP, not loopback (deploy/k8s liveness/readiness), so a loopback
+// health listener would fail every probe. pprof does NOT use this helper.
 func portAddr(port int) string {
 	if port == 0 {
 		return "127.0.0.1:0"
 	}
 	return ":" + strconv.Itoa(port)
+}
+
+// pprofAddr returns pprof's listen address. pprof hands out heap and
+// goroutine dumps and CPU profiles, so it binds LOOPBACK by default
+// ("127.0.0.1:<port>"); exposing it beyond the pod is an explicit opt-in
+// through PPROF_ADDR (override, a full host:port).
+func pprofAddr(port int, override string) string {
+	if override != "" {
+		return override
+	}
+	return "127.0.0.1:" + strconv.Itoa(port)
 }

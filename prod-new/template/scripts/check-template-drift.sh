@@ -94,9 +94,9 @@ debt_flush() {
   local p
   [[ -n "$d_owner" && -n "$d_exp" && -z "$d_retired" && ${#d_paths[@]} -gt 0 ]] || return 0
   if [[ "$d_exp" == "never" || ( "$d_exp" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && ! "$d_exp" < "$today" ) ]]; then
-    for p in "${d_paths[@]}"; do LIVE_PATH+=("$p"); LIVE_ID+=("$d_id"); LIVE_EXP+=("$d_exp"); done
+    for p in ${d_paths[@]+"${d_paths[@]}"}; do LIVE_PATH+=("$p"); LIVE_ID+=("$d_id"); LIVE_EXP+=("$d_exp"); done
   elif [[ "$d_exp" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
-    for p in "${d_paths[@]}"; do LAPSED_PATH+=("$p"); LAPSED_ID+=("$d_id"); LAPSED_EXP+=("$d_exp"); done
+    for p in ${d_paths[@]+"${d_paths[@]}"}; do LAPSED_PATH+=("$p"); LAPSED_ID+=("$d_id"); LAPSED_EXP+=("$d_exp"); done
   fi
 }
 debt_unq() { local v="$1"; v="${v%%[[:space:]]#*}"; v="${v#"${v%%[![:space:]]*}"}"; v="${v%"${v##*[![:space:]]}"}"; v="${v%\"}"; v="${v#\"}"; v="${v%\'}"; v="${v#\'}"; printf '%s' "$v"; }
@@ -232,20 +232,20 @@ if (( ! local_only )); then
     unknown=$((unknown+1))
     UNK_LINES+=("  (vendored-file list) -- could not read the template's list from $tstamp, so files the template vends that this repo lacks, and files it retired, were NOT compared")
   else
-    for t in "${T_LIST[@]}"; do
-      found=0; for p in "${PROV_PATHS[@]}"; do [[ "$p" == "$t" ]] && { found=1; break; }; done
+    for t in ${T_LIST[@]+"${T_LIST[@]}"}; do
+      found=0; for p in ${PROV_PATHS[@]+"${PROV_PATHS[@]}"}; do [[ "$p" == "$t" ]] && { found=1; break; }; done
       if (( ! found )); then
         missing_upstream=$((missing_upstream+1))
         M_LINES+=("  $t -- vended by the template, absent from this repo's provenance (stamped from an older template, or never adopted)")
       fi
     done
-    for p in "${PROV_PATHS[@]}"; do
-      found=0; for t in "${T_LIST[@]}"; do [[ "$p" == "$t" ]] && { found=1; break; }; done
+    for p in ${PROV_PATHS[@]+"${PROV_PATHS[@]}"}; do
+      found=0; for t in ${T_LIST[@]+"${T_LIST[@]}"}; do [[ "$p" == "$t" ]] && { found=1; break; }; done
       if (( ! found )); then
         retired_upstream=$((retired_upstream+1))
         R_LINES+=("  $p -- recorded in this repo's provenance, no longer vended by the template (retired or renamed upstream)")
         # the loop above filed it as "uncomparable"; the list says why, so it is retired, not unknown
-        declare -a KEEP=(); for u in "${UNK_LINES[@]}"; do
+        declare -a KEEP=(); for u in ${UNK_LINES[@]+"${UNK_LINES[@]}"}; do
           if [[ "$u" == "  $p -- not present in "* ]]; then unknown=$((unknown-1)); else KEEP+=("$u"); fi
         done; UNK_LINES=("${KEEP[@]+"${KEEP[@]}"}")
       fi
@@ -265,32 +265,32 @@ fi
 printf 'template-drift: %d vendored file(s) recorded\n' "$recorded"
 if (( local_drift )); then
   printf '\nLOCAL DRIFT (%d) -- this repo edited files it vendored from the standard:\n' "$local_drift"
-  printf '%s\n' "${L_LINES[@]}"
+  printf '%s\n' ${L_LINES[@]+"${L_LINES[@]}"}
   printf '  A locally-edited gate is a fork of the standard carrying the standard'"'"'s name.\n'
   printf '  Either revert it, or record it in registries/contract-debt.yaml with an owner, an expiry and template_paths: [<path>].\n'
 fi
 if (( accepted )); then
   printf '\nACCEPTED DRIFT (%d) -- deliberate divergence carried in %s with an owner and an expiry:\n' "$accepted" "$DEBT"
-  printf '%s\n' "${A_LINES[@]}"
+  printf '%s\n' ${A_LINES[@]+"${A_LINES[@]}"}
   printf '  Accepted is not clean: at expiry these count as local drift again.\n'
 fi
 if (( upstream_drift )); then
   printf '\nUPSTREAM DRIFT (%d) -- the standard moved and this repo is behind:\n' "$upstream_drift"
-  printf '%s\n' "${U_LINES[@]}"
+  printf '%s\n' ${U_LINES[@]+"${U_LINES[@]}"}
   printf '  Land the update through review (prod-spec -> prod-implement), then re-stamp %s.\n' "$PROV"
 fi
 if (( missing_upstream )); then
   printf '\nMISSING UPSTREAM FILE (%d) -- the template vends these and this repo'"'"'s provenance lacks them:\n' "$missing_upstream"
-  printf '%s\n' "${M_LINES[@]}"
+  printf '%s\n' ${M_LINES[@]+"${M_LINES[@]}"}
   printf '  Adopt them through review, then re-stamp %s.\n' "$PROV"
 fi
 if (( retired_upstream )); then
   printf '\nRETIRED UPSTREAM (%d) -- recorded here, no longer vended by the template (reported, not failing):\n' "$retired_upstream"
-  printf '%s\n' "${R_LINES[@]}"
+  printf '%s\n' ${R_LINES[@]+"${R_LINES[@]}"}
 fi
 if (( unknown )); then
   printf '\nUNKNOWN (%d) -- could not be compared, which is NOT the same as in step:\n' "$unknown"
-  printf '%s\n' "${UNK_LINES[@]}"
+  printf '%s\n' ${UNK_LINES[@]+"${UNK_LINES[@]}"}
 fi
 
 # Local drift fails; upstream drift and unknown report. The asymmetry is

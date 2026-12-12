@@ -92,7 +92,9 @@ for suite in $suites; do
   spec=$(suite_cmd "$suite") || { echo "FAIL $suite: no command known"; rc_all=1; continue; }
   fmt=${spec%% *}; cmd=${spec#* }
   if would_skip "$suite"; then
-    key=$(git ls-tree -r HEAD -- $(printf '%s' "$row" | cut -f4) 2>/dev/null | shasum | cut -c1-12)
+    inputs=$(printf '%s' "$row" | cut -f4)
+    # shellcheck disable=SC2086 # the pathspecs are the plan's, space separated
+    key=$(git ls-tree -r HEAD -- $inputs 2>/dev/null | shasum | cut -c1-12)
     echo "ok   $suite $si/$sn: skipped: inputs unchanged ($key) since ${gate_base:0:12}"; continue
   fi
   log=$scratch/$suite.log; man=$scratch/$suite.manifest; : > "$man"

@@ -36,6 +36,7 @@ _shared/probes/probe-false-fail-selftest.sh	.
 _shared/probes/probe-wiring-selftest.sh	.
 _shared/probes/prove-mutation-selftest.sh	.
 _shared/probes/provenance-headers-selftest.sh	.
+_shared/probes/replay-corpus-shape-selftest.sh	.
 _shared/probes/row-catalogue-selftest.sh	.
 _shared/probes/row-vacuity-sweep-selftest.sh	.
 _shared/probes/sbom-ordering-selftest.sh	.

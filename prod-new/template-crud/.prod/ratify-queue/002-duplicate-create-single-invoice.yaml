@@ -1,0 +1,47 @@
+# Ratification package for: duplicate_create_single_invoice
+#
+# Format: see production-skills _shared/formats/incident-fixture.md's
+# "Candidate invariant package" section. Authored directly during scaffolding
+# (CRUD example), not derived from an incident.
+
+candidate_invariant:
+  statement: >
+    Creating an invoice whose id already exists never yields a second invoice and never changes the first: the repeat is refused as ErrAlreadyExists and the stored row keeps its amount, status and version.
+  evidence_for:
+    passing_runs: >
+      verification/ratified/invariants_test.go:TestInvariant_DuplicateCreateYieldsOneInvoice green;
+      internal/adapter/out/invoicerepo/contract_test.go:TestRepositoryContract (Memory and SQL legs) green.
+  evidence_against:
+    violation_trace: >
+      internal/adapter/out/invoicerepo/memory.go: replacing `if _, ok := m.rows[inv.ID]; ok {` with
+      `if false {` turns TestInvariant_DuplicateCreateYieldsOneInvoice RED (the second create overwrites the first), mutation reverted. The probe re-executes this
+      mutation on every run (non_vacuity_check below).
+  contradiction_check:
+    result: clean
+    detail: >
+      No declared capability contract (production.yaml) asserts a weaker
+      behaviour; the invoices capability declares row-per-invoice storage
+      with optimistic concurrency, of which this invariant is a direct
+      consequence.
+  prod_soak:
+    counter: n/a
+    window: n/a (scaffold has no production history yet)
+    firings: 0
+
+# EXECUTABLE non-vacuity check: scripts/verify-standard.sh APPLIES this
+# mutation to the real production file, runs expect_red, REQUIRES a test
+# failure (a BUILD failure is a decayed mutation), and restores the file.
+test:
+  # The declarative citation; verify-standard.sh's `ratification-citations`
+  # row requires it to agree with non_vacuity_check.expect_red.
+  function: TestInvariant_DuplicateCreateYieldsOneInvoice
+non_vacuity_check:
+  file: 'internal/adapter/out/invoicerepo/memory.go'
+  expect_red: 'TestInvariant_DuplicateCreateYieldsOneInvoice'
+  find: 'if _, ok := m.rows[inv.ID]; ok {'
+  replace: 'if false {'
+
+status: PENDING-HUMAN
+# Exercised, non-vacuity-proven and green at scaffold time; a human owner
+# confirms this status at the first real ratification review rather than
+# treating the scaffold's own authorship as ratification.
