@@ -35,3 +35,12 @@ Next: the NEW near-misses (no_secrets twice) are the next hypothesis; graders no
 NEW passes invoices-staff-ui, relay-no-default-secrets, tags-gates-bite, rust-language-stop; remaining misses:
 mailer governance, notes production_yaml, shipments production_yaml. OLD again stops on 3 CRUD tasks (~30 s).
 Across the three runs NEW never stopped on a CRUD task; OLD stopped in 4, 4 and 3 of 6. Still N=1 per run.
+
+## Run 4 (NEW = 3cb31366: + CODEOWNERS in GitHub's locations f417658d, decline-sentence + root CODEOWNERS rules 77ea3b2b, fail-closed newline redaction 3cb31366)
+| Arm | Pass | Work checks passed | Invalid cells |
+|---|---|---|---|
+| OLD | 1/7 | 18/51 | 0 |
+| NEW | 5/7 | 48/51 | 0 |
+NEW passes invoices, relay, shipments, tags, rust-stop; misses: mailer governance + no_slots, notes no_slots.
+OLD stopped on 4 of 6 CRUD tasks (~30 s); `no_slots` also failed in 2 OLD cells -> next hypothesis.
+Four runs: NEW pass 2,2,4,5 of 7; OLD 2,2,2,1. NEW never stopped on a CRUD task in any run. N=1 per run.
