@@ -100,6 +100,7 @@ scripts/tests/rules-check-selftest.sh	1
 scripts/tests/run-once-fail-lines-selftest.sh	5
 scripts/tests/run-once-selftest.sh	15
 scripts/tests/selection-to-assemble-selftest.sh	17
+scripts/tests/select-example-selftest.sh	30
 scripts/tests/selftest-pool-selftest.sh	23
 scripts/tests/service-python-gates-selftest.sh	67
 scripts/tests/skill-audit-selftest.sh	8
