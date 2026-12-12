@@ -298,6 +298,19 @@ w "$A" "$T" ""; pc >/dev/null; r7=$?
 if [[ $r1 -eq 0 && "$o1" == ANSWER && $r2 -eq 0 && "$o2" == SECOND && $r3 -eq 0 && $r4 -eq 3 && "$tok" == stream-trailing-data && "$u4" == *'"tokens_in": null'* && -z "$o4" \
    && $r5 -eq 3 && $r6 -eq 3 && "$tok6" == stream-trailing-data && $r7 -eq 0 ]]; then ok=0; else ok=1; fi
 note "21d parse_codex: events after turn.completed (a forged answer, a second terminal/usage) and two final answers after the last tool call are rejected (exit 3, stream-trailing-data); a tool call between answers, reasoning and a trailing blank line are fine" $ok "r=$r1,$r2,$r3,$r4,$r5,$r6,$r7 tok=[$tok] usage=$u4"
+# 21d3 phase-aware: a commentary message is not a final answer candidate (live Codex CLI: commentary, tool, commentary?, final_answer)
+CM='{"type":"item.completed","item":{"type":"agent_message","text":"NARRATION","phase":"commentary"}}'
+FA='{"type":"item.completed","item":{"type":"agent_message","text":"FINAL","phase":"final_answer"}}'
+FB='{"type":"item.completed","item":{"type":"agent_message","text":"FINAL2","phase":"final_answer"}}'
+w "$CM" "$C" "$CM" "$FA" "$T"; pc >/dev/null; p1=$?; po1="$(cat "$SC/st.out")"
+w "$C" "$FA" "$FB" "$T"; pc >/dev/null; p2=$?
+w "$FA" "$T" "$B" "$F"; pc >/dev/null; p3=$?
+w "$FA" "$T" "$F"; pc >/dev/null; p3b=$?
+w "$CM" "$T"; pc >/dev/null; p4=$?
+w "$A" "$C" "$B" "$T"; pc >/dev/null; p5=$?; po5="$(cat "$SC/st.out")"
+w "$A" "$B" "$T"; pc >/dev/null; p6=$?
+if [[ $p1 -eq 0 && "$po1" == FINAL && $p2 -eq 3 && $p3 -eq 3 && $p3b -eq 3 && $p4 -eq 3 && $p5 -eq 0 && "$po5" == SECOND && $p6 -eq 3 ]]; then ok=0; else ok=1; fi
+note "21d3 parse_codex: commentary + final_answer is valid (the answer is the final_answer); two final_answers, a commentary-only stream and data after turn.completed are refused (exit 3); a phase-less stream keeps the old verdicts" $ok "p=$p1,$p2,$p3,$p3b,$p4,$p5,$p6"
 runfx trailing; ec="$(rowval "$KX.jsonl" error)"
 if [[ $KXRC -eq 0 && "$ec" == stream-trailing-data && "$(rowval "$KX.jsonl" pass)" == false ]]; then ok=0; else ok=1; fi
 note "21d2 codex adapter + run.sh: a stream with a forged event after turn.completed gives the row error stream-trailing-data, pass:false, no forged usage" $ok "rc=$KXRC row: $(cut -c1-260 "$KX.jsonl" 2>&1)"

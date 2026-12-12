@@ -67,6 +67,7 @@ def parse(src):
     """-> (class | None, text, usage dict | None, usage_error | None, detail)"""
     text, terminal, trailing, final_candidates = "", None, False, 0
     events, invalid, host_err = 0, False, None
+    phased = False   # any agent_message carried a phase: the CLI labels commentary vs final_answer
     why = ""
     with open(src, "rb") as f:
         for n, raw in enumerate(f):
@@ -100,8 +101,14 @@ def parse(src):
                     break
                 ty = it.get("type")
                 if ty == "agent_message" and isinstance(it.get("text"), str):
-                    text = it["text"]
-                    final_candidates += 1
+                    ph = it.get("phase")
+                    if ph == "commentary":
+                        phased = True   # progress narration, never the answer (and not tool activity either)
+                    else:
+                        if ph == "final_answer":
+                            phased = True
+                        text = it["text"]
+                        final_candidates += 1
                 elif ty != "reasoning":
                     final_candidates = 0   # tool activity: earlier candidates were not the final answer
             elif t == "turn.completed":
@@ -110,8 +117,8 @@ def parse(src):
         return "stream-invalid", "", None, None, why or "a line is not a valid JSON object"
     if host_err is not None:
         return "host-error", "", None, None, host_err
-    if trailing or final_candidates > 1:
-        return "stream-trailing-data", "", None, None, "content after the terminal event, or several final answer candidates"
+    if trailing or final_candidates > 1 or (phased and final_candidates == 0):
+        return "stream-trailing-data", "", None, None, "content after the terminal event, or not exactly one final answer candidate"
     if terminal is None:
         return "stream-incomplete", "", None, None, "no terminal turn.completed event" if events else "no events"
     u = terminal.get("usage")
