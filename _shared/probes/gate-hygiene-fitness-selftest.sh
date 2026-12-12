@@ -381,7 +381,7 @@ expect_red set_e_read_for_the_file set_e_never_read "grep -lE '^[[:space:]]*set[
 expect_red prefilter_grepq pipefail_never_read "grep -lE '^[[:space:]]*set[[:space:]].*pipefail'" "grep -lE '^[[:space:]]*set[[:space:]].*pipefail_never'"
 expect_red marker_lapses_over_a_gap exemption_outlives_its_line '"$n" != "$((prev_n + 1))" ]]; then ex_next=""; fi' '"$n" != "$((prev_n + 1))" ]]; then :; fi'
 expect_red marker_does_not_cross_files file_boundary_ignored '[[ "$f" != "$prev_f" || ' '[[ '
-expect_red nested_clean_stays_clean strip_ignored_on_candidates 'printf '"'"'%s\n'"'"' "${c_txt[@]}" | sed "$strip_sed"' 'printf '"'"'%s\n'"'"' "${c_txt[@]}" | cat'
+expect_red nested_clean_stays_clean strip_ignored_on_candidates 'printf '"'"'%s\n'"'"' ${c_txt[@]+"${c_txt[@]}"} | sed "$strip_sed"' 'printf '"'"'%s\n'"'"' ${c_txt[@]+"${c_txt[@]}"} | cat'
 (( skipped == 0 )) || echo "  note: $skipped case(s) skipped explicitly above"
 
 echo "$ok ok, $failed failed"

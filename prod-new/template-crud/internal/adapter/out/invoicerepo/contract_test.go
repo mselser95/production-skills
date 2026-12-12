@@ -31,35 +31,41 @@ func TestRepositoryContract(t *testing.T) {
 	for name, mk := range impls {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			ctx := context.Background()
-			r := mk(t)
-			if _, err := r.Get(ctx, "x"); !errors.Is(err, domain.ErrNotFound) {
-				t.Fatalf("get missing: %v", err)
-			}
-			inv, _ := domain.NewInvoice("x", "5")
-			if err := r.Create(ctx, inv); err != nil {
-				t.Fatalf("create: %v", err)
-			}
-			if err := r.Create(ctx, inv); !errors.Is(err, domain.ErrAlreadyExists) {
-				t.Fatalf("duplicate create: %v", err)
-			}
-			moved, _ := inv.Transition(domain.StatusIssued)
-			out, err := r.Update(ctx, moved)
-			if err != nil || out.Version != 1 || out.Status != domain.StatusIssued {
-				t.Fatalf("update: %+v, %v", out, err)
-			}
-			if _, err := r.Update(ctx, moved); !errors.Is(err, domain.ErrConflict) { // stale version 0
-				t.Fatalf("stale update: %v", err)
-			}
-			ghost := domain.Invoice{ID: "nope", Amount: "1", Status: domain.StatusDraft}
-			if _, err := r.Update(ctx, ghost); !errors.Is(err, domain.ErrNotFound) {
-				t.Fatalf("update missing: %v", err)
-			}
-			got, err := r.Get(ctx, "x")
-			if err != nil || got != out {
-				t.Fatalf("get: %+v, %v (want %+v)", got, err, out)
-			}
+			runRepositoryContract(t, mk(t))
 		})
+	}
+}
+
+// runRepositoryContract is the one contract; the integration lane (sql_integration_test.go)
+// runs it against a real Postgres.
+func runRepositoryContract(t *testing.T, r repo) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := r.Get(ctx, "x"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("get missing: %v", err)
+	}
+	inv, _ := domain.NewInvoice("x", "5")
+	if err := r.Create(ctx, inv); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := r.Create(ctx, inv); !errors.Is(err, domain.ErrAlreadyExists) {
+		t.Fatalf("duplicate create: %v", err)
+	}
+	moved, _ := inv.Transition(domain.StatusIssued)
+	out, err := r.Update(ctx, moved)
+	if err != nil || out.Version != 1 || out.Status != domain.StatusIssued {
+		t.Fatalf("update: %+v, %v", out, err)
+	}
+	if _, err := r.Update(ctx, moved); !errors.Is(err, domain.ErrConflict) { // stale version 0
+		t.Fatalf("stale update: %v", err)
+	}
+	ghost := domain.Invoice{ID: "nope", Amount: "1", Status: domain.StatusDraft}
+	if _, err := r.Update(ctx, ghost); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("update missing: %v", err)
+	}
+	got, err := r.Get(ctx, "x")
+	if err != nil || got != out {
+		t.Fatalf("get: %+v, %v (want %+v)", got, err, out)
 	}
 }
 
