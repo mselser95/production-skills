@@ -3707,3 +3707,22 @@ Owner approved all four pending decisions ("si a todo. autorizado").
 - Verified: db-postgres live suites all RED/green as designed; host-live-smoke 38/46 mutants RED (8 never reached: cap).
 - Open: host-live-smoke last 8 mutants (use MUTANT_SHARD); 14u2 binary-read-denial mutation stays green (unexplained);
   kill-durability in-flight check is lax; NEW near-misses (no_secrets x2) = next hypothesis; main clone is stale (owner's).
+
+## Batch 73 (2026-12-12 afternoon) — prod-new cycle closed, fan-out at 12-16 agents, master red 3 h then green at 1363ff17
+- prod-new CRUD cycle: DEV A/B runs 3-5 NEW 4/7 -> 5/7 -> 6/7 vs OLD 2,1,1 (fc64c9c8, 16ff2059); held-out N=3 NEW 8/9 vs OLD 6/9,
+  scaffold 2/3 vs 0/3, no stop regression -> PROMOTED (3a705b47). Fixes on the way: grader FPs (empty secrets, mapping declines,
+  npm flags, built manifest path, CODEOWNERS in .github/, TODO in literals, plain-JS React b1118606), skill rules (CODEOWNERS,
+  declines as sentences, AGENTS.md keeps spec, test creds, ratified-green in flight), keepcell full evidence + fail-closed redaction
+  (3 security-review rounds: 12c2d564, 3cb31366).
+- 3 new held-out prod-new tasks (3f2a81a0) were marked "legacy" (probe skipped) -> bare-arm DEV probe N=3 running; promotion-check
+  hole (any task may claim legacy) being closed with a frozen set + dated pending-probe entry.
+- Landed: crud constant-time auth + AST check (0c6b93e2); HTTP hardening + 413 (3e5d6c88); strict kill-durability (96ab1b38);
+  eval cost report (a0a6cc06: 170 cells 80 pass, 19M in tokens); suite-inputs strace --seccomp-bpf 654->101 s (33704536);
+  mutation legs < 90 s (69cbdc4e); nested-run mutant RED on CI (SIGPIPE ignored by the runner launcher; be013620);
+  pre-push guard runs skill-weight (6d9c3952); host-live-smoke 60/60 RED.
+- Master red ~3 h (7f9e5398..b1118606): f2df7fb9 (PyYAML pin uninstallable; db pre-pull mutant anchor) + nested-run on the runner.
+  Lesson: a CI-shape change needs the CI run itself as its proof before the next push lands on it.
+- Host load hit 323 on 16 cores with ~16 agents -> timeouts that look like flakes; heavy-suite slot limiter (job tmp heavy.sh, 4 slots)
+  + memory fanout-needs-a-heavy-suite-slot-limiter. Owner rule: >=10 agents, hourly cron check.
+- Open: 24-shard selftests (anchors derived from pr.yaml), eval core/extras sharding (after it), cassandra suite, bash-portability
+  batch scan, claude host is_error mapping (21cl), 14u2 mutation, lint failure evidence, Claude Code live host (needs a login token).
