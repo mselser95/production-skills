@@ -92,3 +92,26 @@ Not proven: the pages were fetched once with curl and the sentences located in t
 `accessed` date is the only version pin (Redis and PostgreSQL use `latest`/`current` URLs). The Stripe 24 h is a retention age
 the vendor applies, used as a retry-horizon default; the DynamoDB figure is a per-partition design capacity for that product, and
 the card's generic "partition capacity" now cites it as the example. Check the section and number again before a card leans on them.
+
+## Second pass over the 16 (p51, 2026-12-12)
+
+Result: 0 of the 16 newly sourced; the top-25 count stays 9 of 25 carrying a `[cite:]`, 16 `[own:]`. No `doc:` row and no card
+text changed. Pages read in full this pass (curl, text extracted, searched for the figure or a number the trigger derives from):
+
+| page | section read | what it states | why it does not source a trigger |
+|------|--------------|----------------|----------------------------------|
+| https://etcd.io/docs/v3.5/tuning/ | "Time parameters" | heartbeat about max(avg RTT) x 0.5-1.5; election timeout default 1000 ms | tunes etcd's own leader timeouts; says nothing about a 100 ms lock wait on a row lease (consensus-when-you-need-it) or a 150 ms region round trip |
+| https://kubernetes.io/docs/setup/best-practices/cluster-large/ | page body | cluster limits (nodes, pods per node) | a product ceiling, not a "10 services" move-to-orchestrator point (deployment-substrate-choice) |
+| https://debezium.io/documentation/reference/stable/connectors/postgresql.html | WAL disk-space notes | warns an unread slot retains WAL without bound; no byte figure | no 1 GB or any size threshold (change-data-capture) |
+| https://www.postgresql.org/docs/current/transaction-iso.html | "Serializable Isolation Level" | applications must retry serialization failures; no abort share | no 5% (isolation-level-choice) |
+| https://www.postgresql.org/docs/current/warm-standby.html | "Synchronous Replication" | sync commit waits for the standby; no latency share | no 20% (leader-failover-and-sync-replication) |
+
+Left `[own:]` with their calibration notes: change-data-capture, oltp-vs-analytics-store, consensus-when-you-need-it,
+multi-region-write-topology, index-and-access-path-choice, deployment-substrate-choice, batch-pipeline-design,
+log-vs-queue-messaging, isolation-level-choice, cross-service-transactions, cache-sizing-and-admission,
+cache-consistency-at-scale, stream-processing-semantics, leader-failover-and-sync-replication, cache-aside-and-invalidation,
+derived-data-and-reprocessing. Most are the card author's own break-even arithmetic, which no vendor publishes; citing a page
+for them would cite a page that lacks the figure.
+
+Not proven: absence is from reading the five pages above plus the p45 list, not an exhaustive search; the "beyond the top 25"
+extension was not done.
