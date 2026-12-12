@@ -29,13 +29,21 @@ func toJSON(i domain.Invoice) invoiceJSON {
 }
 
 // New returns the handler over svc.
-func New(svc *app.Service) http.Handler {
+func New(svc *app.Service, opts ...Option) http.Handler {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
 	h := &handler{svc: svc}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /invoices", h.create)
 	mux.HandleFunc("GET /invoices/{id}", h.get)
 	mux.HandleFunc("POST /invoices/{id}/status", h.move)
-	return recoverer(mux)
+	var root http.Handler = mux
+	if o.auth != nil {
+		root = requireAuth(o.auth, root)
+	}
+	return recoverer(root)
 }
 
 // recoverer turns a handler panic into a 500 instead of a dropped connection.
