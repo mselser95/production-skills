@@ -20,6 +20,7 @@
     "CODEOWNERS": "unit",
     "AGENTS.md": "unit",
     ".gitignore": "unit",
+    ".gitleaks.toml": "unit",
     "registries/**": "unit",
     ".prod/**": "unit",
     "docs/**": "unit",
