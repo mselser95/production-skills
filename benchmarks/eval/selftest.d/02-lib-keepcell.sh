@@ -311,6 +311,11 @@ sys.stdout.write("".join("line %05d keep this ordinary text\n" % i for i in rang
   python3 -I -B "$lib/keepcell.py" "$w/n.txt" "$w/o/n.txt"; python3 -I -B "$lib/keepcell.py" "$w/n.json" "$w/o/n.json"
   { [[ "$(od -c <"$w/o/n.txt" | tr -d ' \n')" == "$(printf 'a_key: [REDACTED]\nnext: x\r\nz: y\n' | od -c | tr -d ' \n')" ]] \
     && grep -qF 'a_key: [REDACTED]\nnext: x\r\nz: y' "$w/o/n.json" && ! grep -qF "$pw" "$w/o/n.json"; } || bad="$bad newline"
+  printf 'a_key: Hunt\\\\ner2xyzQ\nb_key: Hunt\\\\\\\\ner3xyzQ\n' >"$w/e.txt"   # a secret with an escaped backslash then n, raw (2 and 4 backslashes): value, never a terminator
+  python3 -I -B -c 'import json,sys; sys.stdout.write(json.dumps({"t": "a_key: Hunt" + chr(92) + "ner2xyzQ\nnext: x"}) + "\n")' >"$w/e.json"   # JSON of a value holding ONE real backslash: `\\n` on the wire
+  python3 -I -B "$lib/keepcell.py" "$w/e.txt" "$w/o/e.txt"; python3 -I -B "$lib/keepcell.py" "$w/e.json" "$w/o/e.json"
+  { ! grep -q 'er2xyzQ\|er3xyzQ' "$w/o/e.txt" "$w/o/e.json" && grep -qF 'a_key: [REDACTED]' "$w/o/e.txt" && grep -qF 'b_key: [REDACTED]' "$w/o/e.txt" \
+    && grep -qF 'a_key: [REDACTED]\nnext: x' "$w/o/e.json"; } || bad="$bad newline"
   echo "${bad# }"
 }
 kp="$(kpev "$here/lib" "$tmp/kpev-ctl" 2>&1)"; note "7kc keepcell.py: a 200 KB answer and a stream with a middle section are kept whole (gunzip byte-identical), the 8 MiB hard cap writes a marker and a stderr line, \${VAR:?msg} / \${VAR} survive, a literal password (also as a \${VAR:-default}) is still redacted" "$([[ -z "$kp" ]] && echo 0 || echo 1)" "failing: $kp"
@@ -327,5 +332,5 @@ kpevmut kg 's|        while j < n and text\[j\] != "\\n":|        while False:|'
 kpevmut kh 's|    text = _interp_scrub(text)||' literal
 kpevmut ki 's|VARREF.fullmatch(val) or _cmdsubst|_cmdsubst|' interp
 kpevmut kj 's| or REDREF.fullmatch(val)||' interp
-kpevmut kn 's|(?!\\\\\[nrt\])|(?!\\\\Z)|' newline
+kpevmut kn 's|(?<!\\\\)(?:\\\\\\\\)\*||g' newline
 kpevmut kf 's|if len(full) > fcap:|if False:|' cap
