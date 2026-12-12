@@ -42,15 +42,15 @@ detected=$(
       \( -name go.mod -o -name package.json -o -name Dockerfile -o -name 'Dockerfile.*' -o -name '*.Dockerfile' \) -print |
     while IFS= read -r f; do
       case "${f##*/}" in
-        go.mod) e=gomod ;;
-        package.json) e=npm ;;
-        *) e=docker ;;
+        (go.mod) e=gomod ;;
+        (package.json) e=npm ;;
+        (*) e=docker ;;
       esac
       d=${f%/*}; d=${d#"$root"}; [[ -n "$d" ]] || d=/
       [[ "$d" == /* ]] || d=/$d
       printf '%s %s\n' "$e" "$d"
     done
-    if [[ -d "$root/.github/workflows" ]] && find "$root/.github/workflows" -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \) | grep -q .; then
+    if [[ -d "$root/.github/workflows" ]] && [[ -n "$(find "$root/.github/workflows" -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \) | head -n 1)" ]]; then
       printf 'github-actions /\n'
     fi
   } | LC_ALL=C sort -u
