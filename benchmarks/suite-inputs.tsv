@@ -59,6 +59,7 @@ scripts/tests/ci-mutation-shard-selftest.sh	.
 scripts/tests/undefined-helper-check-selftest.sh	.	tool:ln
 scripts/tests/assemble-parity-selftest.sh	.
 scripts/tests/changeset-check-selftest.sh	.
+scripts/tests/ci-status-selftest.sh	.
 scripts/tests/ds-gallery-selftest.sh	.
 scripts/tests/ds-ui-selftest.sh	.
 scripts/tests/evidence-record-selftest.sh	.
@@ -75,6 +76,7 @@ scripts/tests/integration-train-b-selftest.sh	.
 scripts/tests/integration-train-c-selftest.sh	.
 scripts/tests/lint-parallel-selftest.sh	.
 scripts/tests/eval-promotion-selftest.sh	.
+scripts/tests/eval-power-selftest.sh	.
 scripts/tests/monorepo-assembly-selftest.sh	.
 scripts/tests/monorepo-root-ci-selftest.sh	.	tool:cksum	tool:getconf	tool:ln	tool:mkfifo	tool:nproc	tool:sh
 scripts/tests/monorepo-root-matrix-selftest.sh	.
@@ -104,7 +106,6 @@ prod-new/modules/db-postgres/scripts/tests/db-outbox-selftest.sh	.
 prod-new/modules/db-postgres/scripts/tests/db-pin-verify-live-selftest.sh	prod-new/modules/db-postgres	tool:env
 prod-new/template/scripts/tests/changed-line-coverage-selftest.sh	.
 prod-new/template/scripts/tests/check-template-drift-selftest.sh	.
-prod-new/template/scripts/tests/image-pinned-fitness-selftest.sh	.
 prod-new/template/scripts/tests/probe-selftests-skip-selftest.sh	.
 prod-new/modules/broker-kafka/scripts/tests/kafka-check-selftest.sh	prod-new/modules/broker-kafka
 prod-new/modules/broker-nats/scripts/tests/nats-selftest.sh	prod-new/modules/broker-nats	tool:seq

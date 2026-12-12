@@ -43,6 +43,27 @@ refuse usage-no-dir "usage: card-lint.py" "$tmp/no-such-dir" --index "$idx"
 printf 'paper:other\tx\n' > "$tmp/idx2.tsv"
 expect cite-not-in-index2 "is not a row of the index" "$fx" --index "$tmp/idx2.tsv"
 
+# doc: sources (vendor documentation): row = id title vendor version url accessed section authoritative_for figure
+DT=$'\t'
+docrow() { local f=("doc:fx-doc" "Fixture manual" "Fixture Inc" "v1" "https://docs.example.com/fx" "2026-12-01" "Section 4.2 replica lag" "replication-lag-reads" "10 seconds"); local i; for i in "$@"; do f[${i%%=*}]="${i#*=}"; done; (IFS="$DT"; printf '%s\n' "${f[*]}"); }
+docfx() {  # NAME ROW...: cards with the doc cite on the first card's Reversal trigger, an index with the doc row
+  fresh "$1"; sed -i.bak '/^Reversal trigger:/s/$/ [cite: doc:fx-doc §Section 4.2]/' "$tmp/$1/$a" && rm -f "$tmp/$1/$a.bak"
+  { cat "$idx"; shift; printf '%s\n' "$@"; } > "$tmp/$1.tsv"
+}
+docfx doc-ok "$(docrow)"; accepts doc-cite-passes "$tmp/doc-ok" --index "$tmp/doc-ok.tsv"
+docfx doc-gone; expect doc-id-missing-from-index "cite doc:fx-doc unknown" "$tmp/doc-gone" --index "$tmp/doc-gone.tsv"
+docfx doc-nourl "$(docrow 4=)"; expect doc-without-url "empty column url" "$tmp/doc-nourl" --index "$tmp/doc-nourl.tsv"
+docfx doc-nosec "$(docrow 6=)"; expect doc-without-section "empty column section" "$tmp/doc-nosec" --index "$tmp/doc-nosec.tsv"
+docfx doc-http "$(docrow 4=http://docs.example.com/fx)"; expect doc-url-not-https "is not an https:// URL" "$tmp/doc-http" --index "$tmp/doc-http.tsv"
+docfx doc-date "$(docrow 5=yesterday)"; expect doc-date-not-iso "is not a YYYY-MM-DD date" "$tmp/doc-date" --index "$tmp/doc-date.tsv"
+docfx doc-nofig "$(docrow 8=ten)"; expect doc-figure-without-number "holds no number" "$tmp/doc-nofig" --index "$tmp/doc-nofig.tsv"
+docfx doc-short "$(printf 'doc:fx-doc\tFixture manual\tFixture Inc\tv1\thttps://docs.example.com/fx')"; expect doc-row-too-short "doc row needs 9 tab-separated columns" "$tmp/doc-short" --index "$tmp/doc-short.tsv"
+docfx doc-noauth "$(docrow 7=)"; expect doc-without-authoritative-card "empty column authoritative_for" "$tmp/doc-noauth" --index "$tmp/doc-noauth.tsv"
+docfx doc-unlisted "$(docrow 7=cache-aside-invalidation)"; expect doc-cited-by-unlisted-card "does not list" "$tmp/doc-unlisted" --index "$tmp/doc-unlisted.tsv"
+docfx doc-ghost "$(docrow 7=replication-lag-reads,ghost-card)"; expect doc-names-unknown-card "authoritative_for names unknown card ghost-card" "$tmp/doc-ghost" --index "$tmp/doc-ghost.tsv"
+docfx doc-uncited "$(docrow)"; sed -i.bak 's/ \[cite: doc:fx-doc §Section 4.2\]//' "$tmp/doc-uncited/$a" && rm -f "$tmp/doc-uncited/$a.bak"
+expect doc-row-never-cited "that card does not cite it" "$tmp/doc-uncited" --index "$tmp/doc-uncited.tsv"
+
 mutant missing-cite $a '/^cite:/d' 'malformed cite'
 mutant missing-decision $a '/^decision:/d' 'missing field decision'
 mutant unknown-module $a 's/^tools: .*/tools: db-postgres, db-nonexistent/' 'unknown module id db-nonexistent'

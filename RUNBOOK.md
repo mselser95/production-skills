@@ -83,6 +83,20 @@ for c in ~/.claude-clc ~/.claude; do CLAUDE_CONFIG_DIR="$c" ./install.sh; done
 explains why, including what the filename means — `<sha>.json` is an attestation,
 `dirty-<sha>-<ts>.json` explicitly is not.
 
+## Read CI through `scripts/ci-status.sh`, never `gh run watch`
+
+`gh run watch` polls every few seconds and `gh run view --log-failed` downloads whole logs; ten agents doing that
+exhausted the 5000/h GitHub API limit twice in one day. `scripts/ci-status.sh` answers from ONE on-disk cache shared by every
+caller on the host (`CI_STATUS_CACHE_DIR`, default `~/.cache/ci-status`; refused unless owned by you, not a symlink, mode 700), refreshed by at most one conditional
+`gh api` request (ETag, a 304 costs no budget) per 60 s under an atomic pid lock:
+
+- `scripts/ci-status.sh conclusion <sha>` prints `success|failure|cancelled|...|pending|unknown` (exit 0 / 1 / 2 / 3).
+  `<sha>` may be any commit contained in the run's head.
+- `scripts/ci-status.sh wait <sha> [--timeout S]` blocks, reading the cache and never the API faster than the TTL (exit 124 on timeout).
+- `scripts/ci-status.sh failures <sha>` lists the failed jobs and their `FAIL` lines; a finished run's logs are fetched once.
+
+Every call prints the remaining rate budget to stderr. Proof: `scripts/tests/ci-status-selftest.sh [--mutations]`.
+
 ## What is NOT enforced
 
 **The forge requires no status check on `master`.** Measured: `branch protection`

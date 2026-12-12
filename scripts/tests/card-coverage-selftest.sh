@@ -35,6 +35,12 @@ run() {
 }
 ledger() { printf '%s\n' "$2" > "$tmp/$1/coverage-ledger.tsv"; }
 row() { printf '%s%s%s%s%s%s%s%s%s\n' "$1" "$T" "$2" "$T" "${3:-mselser}" "$T" "${4:-some reason}" "$T" "${5:-$EXP}"; }
+# doctree NAME [AUTH-CARD]: tree + a doc: row (vendor documentation) authoritative for AUTH-CARD (default replication-lag-reads), which cites it
+doctree() {
+  local d="$tmp/$1" a="${2:-replication-lag-reads}"; tree "$1"
+  printf 'doc:fx-doc%sFixture manual%sFixture Inc%sv1%shttps://docs.example.com/fx%s2026-12-01%sSection 4.2 replica lag%s%s%s10 seconds\n' "$T" "$T" "$T" "$T" "$T" "$T" "$T" "$a" "$T" >> "$d/index.tsv"
+  sed -i.b '/^Reversal trigger:/s/$/ [cite: doc:fx-doc §Section 4.2]/' "$d/replication-lag-reads.md"; rm -f "$d"/*.b
+}
 SUMMARY="3 sources, 2 covered, 1 ledgered; 4 modules, 3 covered, 1 ledgered"
 cases() {  # the whole battery against $SCR
   tree c; run control 0 "$SUMMARY" "$tmp/c"
@@ -174,6 +180,14 @@ cases() {  # the whole battery against $SCR
   run raise-line-wrong-new 1 "stale raise line '# raise: max-thin 2->7 ...' matches no change (base 2, current 9)|||rose 2->9 on the base ref with no" "$tmp/p4" --base-ratchet "$tmp/bf-p3.tsv"
   # a card copied under a new id covers nothing: an identical bullet counts once across the whole library
   tree d1; sed 's/^id: .*/id: copy-of-cache/' "$tmp/d1/$C" > "$tmp/d1/copy-of-cache.md"; sed -i.b 's/^- Give every key.*/& [cite: ddia2:ch09]/' "$tmp/d1/$C" "$tmp/d1/copy-of-cache.md"; rm -f "$tmp"/d1/*.b; noch09 d1
+  # doc: sources (vendor documentation): ONE live card named authoritative covers; never THIN; a superseded card does not; the lint ties row and card
+  doctree dc; run doc-covered-by-one-authoritative-card 0 "4 sources, 3 covered, 1 ledgered|||SOURCE doc:fx-doc covered" "$tmp/dc" --report
+  doctree ds; sed -i.b 's/^related: .*/&\nsuperseded_by: cache-aside-invalidation/' "$tmp/ds/replication-lag-reads.md"; rm -f "$tmp"/ds/*.b
+  run doc-superseded-card-not-coverage 1 "UNCOVERED source doc:fx-doc (a doc: row needs a live card in its authoritative_for column" "$tmp/ds"
+  doctree dn; sed -i.b 's/ \[cite: doc:fx-doc §Section 4.2\]//' "$tmp/dn/replication-lag-reads.md"; rm -f "$tmp"/dn/*.b
+  run doc-row-not-cited-by-its-card 1 "card-lint failed" "$tmp/dn"
+  doctree dw cache-aside-invalidation
+  run doc-cited-by-card-not-listed 1 "card-lint failed" "$tmp/dw"
   run copied-card-covers-nothing 1 "UNCOVERED source ddia2:ch09" "$tmp/d1"
   tree nm; run no-modules 2 "no modules under" "$tmp/nm" --modules "$tmp/nowhere"
 }
@@ -192,6 +206,8 @@ mutant() {  # NAME SED-EXPR CASE-NAME [lint]
     exp) tree m_e; { echo "# max-rows: 2"; row source ddia2:ch09 mselser x 2026-12-05; row module orphan-mod; } > "$tmp/m_e/coverage-ledger.tsv"; run x 1 "expired" "$tmp/m_e" ;;
     stale) tree m_t; { echo "# max-rows: 3"; row source ddia2:ch09; row module orphan-mod; row module cache-redis; } > "$tmp/m_t/coverage-ledger.tsv"; run x 1 "stale ledger row" "$tmp/m_t" ;;
     pin) tree m_p; sed -i.b 's/max-rows: 2/max-rows: 1/' "$tmp/m_p/coverage-ledger.tsv"; rm -f "$tmp"/m_p/*.b; run x 1 "pins max-rows" "$tmp/m_p" ;;
+    docsup) doctree m_ds; sed -i.b 's/^related: .*/&\nsuperseded_by: cache-aside-invalidation/' "$tmp/m_ds/replication-lag-reads.md"; rm -f "$tmp"/m_ds/*.b; run x 1 "UNCOVERED source doc:fx-doc" "$tmp/m_ds" ;;
+    doclint) doctree m_dl; sed -i.b 's/ \[cite: doc:fx-doc §Section 4.2\]//' "$tmp/m_dl/replication-lag-reads.md"; rm -f "$tmp"/m_dl/*.b; run x 1 "card-lint failed" "$tmp/m_dl" ;;
     sup) tree m_u; sed -i.b 's/^related: .*/&\nsuperseded_by: replication-lag-reads/' "$tmp/m_u/cache-aside-invalidation.md"; rm -f "$tmp"/m_u/*.b; run x 1 "UNCOVERED source paper:memcache-at-scale" "$tmp/m_u" ;;
     idx) tree m_i; rm "$tmp/m_i/index.tsv"; run x 2 "no index at" "$tmp/m_i" ;;
     emptyidx) tree m_e2; printf '# x\n' > "$tmp/m_e2/index.tsv"; run x 2 "has no data rows" "$tmp/m_e2" --allow-empty ;;
@@ -248,6 +264,8 @@ mutant raise-line-any-numbers 's/        if k in cur and k in base and cur\[k\] 
 mutant raise-line-on-base-accepted 's/        if r in braises:/        if r in braises and False:/' onbase
 mutant struck-text-covers 's/~~\.\*?~~|//' struck lint
 mutant alternatives-count 's/for s in ("Choose", "Avoid", "Failure modes"):/for s in ("Choose", "Avoid", "Failure modes", "Alternatives"):/' alt lint
+mutant doc-covered-by-nothing 's/^def covered(s): return bool(doc_live(s)) if s.startswith("doc:") else/def covered(s): return True if s.startswith("doc:") else/' docsup
+mutant doc-row-cite-unchecked 's/            if a in cites and did not in cites\[a\]:/            if False:/' doclint lint
 mutant lint-ignored 's/if r.returncode != 0:/if False:/' lint
 if [ "$bad" -ne 0 ]; then echo "$bad failed"; exit 1; fi
 echo "$ok ok"

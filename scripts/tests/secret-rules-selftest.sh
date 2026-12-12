@@ -26,7 +26,7 @@ ids_has() { [[ " $ids" == *" $1 "* ]]; }
 check() { n=$((n+1)); if [[ "$2" != 0 ]]; then echo "FAIL: $1" >&2; fail=$((fail+1)); fi; }
 
 hex()  { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }                      # 2N hex chars
-b64()  { od -An -N30 -tx1 /dev/urandom | tr -d ' \n' | xxd -r -p | base64 | tr '+/' '-_' | tr -d '=\n'; }
+b64()  { python3 -I -c 'import base64,os,sys; sys.stdout.write(base64.urlsafe_b64encode(os.urandom(30)).decode().rstrip("="))'; }
 
 # scan CONFIG DIR -> prints the RuleIDs reported, rc 0 always
 scan() { "$GL" detect --no-git --no-banner --redact --config "$1" --source "$2" --report-format json --report-path "$T/r.json" --exit-code 1 >/dev/null 2>&1

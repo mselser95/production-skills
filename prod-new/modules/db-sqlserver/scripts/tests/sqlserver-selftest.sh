@@ -619,8 +619,10 @@ with ThreadPoolExecutor(max_workers=8) as pool: prep_res = list(pool.map(prep_on
 for (i, (label, kind, name, rule, mut, frag), pre), err in zip(jobs, prep_res):
     if err: print(err); sys.exit(1)
     d = os.path.join(T, "%s%03d" % (pre, i))
-    if pre == "c": lines.append("%s\t%d\t" % (d, 1 if MF else 0)); meta.append((kind, name, rule, frag, d))
-    else: lines.append("%s\t0\t" % d); meta.append(("green", name, rule, frag, d))
+    if pre == "c":
+        lines.append("%s\t%d\t" % (d, 1 if MF else 0)); meta.append((kind, name, rule, frag, d))
+    else:
+        lines.append("%s\t0\t" % d); meta.append(("green", name, rule, frag, d))
 # The batch is split into NB chunks checked by NB concurrent processes: one process held every copy and, on a loaded hosted
 # runner, passed its 120 s hang guard (seen twice on master). Results are keyed by copy directory ("### <dir> <rc>"), so the
 # split cannot change a verdict; every chunk keeps the 120 s guard, and a copy that no chunk reports still fails below.
