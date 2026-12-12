@@ -11,7 +11,8 @@ set -uo pipefail
 case ${BASH_SOURCE[0]} in */*) here=$(cd "${BASH_SOURCE[0]%/*}" && pwd) ;; *) here=$(pwd) ;; esac
 subject=$here/../suite-inputs-check.sh
 [ -r "$subject" ] || { echo "no subject at $subject" >&2; exit 2; }
-command -v strace >/dev/null 2>&1 || { echo "suite-inputs-check-selftest: strace is not installed; cannot run" >&2; exit 2; }
+have_strace=1; command -v strace >/dev/null 2>&1 || have_strace=0
+if ((!have_strace)) && { [ -n "${CI:-}" ] || [ -n "${GITHUB_ACTIONS:-}" ]; }; then echo "suite-inputs-check-selftest: strace is not installed; cannot run" >&2; exit 2; fi
 command -v git >/dev/null 2>&1 || { echo "git is not installed" >&2; exit 2; }
 
 t=$(mktemp -d "${TMPDIR:-/tmp}/sic-selftest.XXXXXX") || exit 2
@@ -51,6 +52,12 @@ T=$'\t'
 # every tsv carries the shared tool row (bash runs the suite, cat is the fixture's reader)
 row() { printf '@tools%stool:bash%stool:cat\n%s\n' "$T" "$T" "$1" >"$tsv"; }
 
+if ((!have_strace)); then
+  # no strace on this host (macOS): the strace-driven cases are CI's (Linux); the @untraceable cases never trace, a stub is enough
+  echo "skip: no strace on this host; CI (Linux) runs these 58 cases"
+  mkdir -p "$t/stubbin"; printf '#!/bin/sh\nexit 0\n' >"$t/stubbin/strace"; chmod +x "$t/stubbin/strace"; PATH=$t/stubbin:$PATH
+fi
+if ((have_strace)); then
 # 1 control: everything declared
 row "suites/ok.sh${T}suites/ok.sh${T}data${T}lib${T}tools"
 out=$(run suites/ok.sh); rc=$?
@@ -233,8 +240,11 @@ eq no_strace_control "0|ok suites/idle.sh: 1 repo files read, all declared, 0 to
 
 # 7 @plain-strace: a row that declares it is traced WITHOUT --seccomp-bpf (a multi-threaded toolchain dies with
 # `ptrace(PTRACE_LISTEN): Input/output error` under it); every other row keeps the filter. A logging shim records argv.
-shim=$t/shim; mkdir -p "$shim"; realstrace=$(command -v strace)
+fi
+shim=$t/shim; mkdir -p "$shim"
+if ((have_strace)); then realstrace=$(command -v strace); else realstrace=$shim/stub-strace; printf '#!/bin/sh\nexit 0\n' >"$realstrace"; chmod +x "$realstrace"; fi
 printf '#!/bin/sh\necho "$*" >>"%s/argv"\nexec "%s" "$@"\n' "$shim" "$realstrace" >"$shim/strace"; chmod +x "$shim/strace"
+if ((have_strace)); then
 row "suites/idle.sh${T}suites/idle.sh"
 : >"$shim/argv"; (cd "$r" && PATH=$shim:$PATH bash "$subject" --root "$r" suites/idle.sh >/dev/null 2>&1)
 eq bpf_default_row "1" "$(grep -c -e '--seccomp-bpf' "$shim/argv")"
@@ -242,6 +252,7 @@ row "suites/idle.sh${T}suites/idle.sh${T}@plain-strace"
 : >"$shim/argv"; out=$(cd "$r" && PATH=$shim:$PATH bash "$subject" --root "$r" suites/idle.sh 2>&1); rc=$?
 eq plain_strace_row "0|0|1" "$rc|$(grep -c -e '--seccomp-bpf' "$shim/argv")|$(grep -c -e '-ff' "$shim/argv")"
 
+fi
 # 8 @untraceable:<date>:<reason>: the row is NOT traced (the shim sees no strace call), an UNTRACED line is printed and the run passes until the
 # date; after it the row FAILS; a flag without a date or a reason, a malformed date, or a date past the 2026-12-26 cap is refused (exit 2).
 U='@untraceable:2026-12-20:strace dies on go build'
