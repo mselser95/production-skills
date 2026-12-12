@@ -145,6 +145,6 @@ architecture rule for `invoicerepo`, the Makefile/AGENTS/CI scenario names. (`ma
   or `API_AUTH_TOKENS_FILE` (one per line) supplies bearer tokens of >= 16 characters. When tokens are set the API
   requires `Authorization: Bearer <token>` even on loopback; wrong/missing is 401.
 - The seam is `invoicehttp.Authenticator` (consumer-side port); `BearerTokens` is the shipped implementation
-  (SHA-256 digests, `crypto/subtle`, no token in logs or errors). Health/pprof listeners are separate and unchanged.
+  (one `Equal` hashes both sides to SHA-256, then `crypto/subtle`; an AST fitness test bites `==`, `bytes.Equal` and raw-value subtle; no token in logs or errors). Health/pprof listeners are separate and unchanged.
 - Authorization is owed: a valid token may touch every invoice. See `production.yaml` `write_surface_authn` and
   `authz_invariants`.
