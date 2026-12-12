@@ -200,7 +200,7 @@ def _long_run(m):
 
 
 DOTTED = re.compile(r"(?<![A-Za-z0-9_+/=.-])[A-Za-z0-9_+/=-]{6,200}(?:\.[A-Za-z0-9_+/=-]{6,200}){1,6}")
-NAMEVAL = re.compile(r"(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]{1,60})([\"']?[ \t]{0,3}[:=][ \t]{0,3}[\"']?)(\$\((?:[^()\n]|\([^()\n]*\)){1,200}\)(?![^\s\"'<>,;])|[^\s\"'<>,;]{8,200})")
+NAMEVAL = re.compile(r"(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]{1,60})([\"']?[ \t]{0,3}[:=][ \t]{0,3}[\"']?)(\$\((?:[^()\n]|\([^()\n]*\)){1,200}\)(?![^\s\"'<>,;\\]|\\(?![nrt]))|(?:(?!\\[nrt])[^\s\"'<>,;]){8,200})")   # a JSON-escaped line end (`\n`, `\r`, `\t`) ends a value like a real one
 SECRETISH_NAME = re.compile(r"(?i)PASSWORD|PASSWD|SECRET|TOKEN|APIKEY")
 VARREF = re.compile(r"\$\{?(?:[A-Z_][A-Z0-9_]*|[a-z_][a-z0-9_]*)\}?")   # a shell variable reference only: UPPER_CASE or lower_case, never mixed-case random
 CODEREF = re.compile(r"(?i)(?:os\.)?(?:environ|getenv)|process\.env|system\.getenv|env\[")

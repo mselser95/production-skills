@@ -285,7 +285,7 @@ kpprop() { # kpprop <lib dir> [cells] [samples] [n] [floor] -> failing ids (cell
 }
 # 7kc-7kf: kept evidence is complete (a 200 KB answer and a stream with a middle section are stored whole in <dest>.gz, a hit of the hard cap is
 # written down) and a shell/compose interpolation is never mistaken for a secret. Secret-shaped inputs are built at run time from pieces.
-kpev() { # kpev <lib dir> <work dir> -> failing ids (whole, stream, cap, interp, literal)
+kpev() { # kpev <lib dir> <work dir> -> failing ids (whole, stream, cap, interp, literal, newline)
   local w="$2" bad="" lib="$1" pw
   rm -rf "$w"; mkdir -p "$w"; pw="Hunt""er2xyzQ"
   python3 -I -B -c 'import sys
@@ -306,6 +306,11 @@ sys.stdout.write("".join("line %05d keep this ordinary text\n" % i for i in rang
   python3 -I -B "$lib/keepcell.py" "$w/l.txt" "$w/o/l.txt"
   { ! grep -qF "$pw" "$w/o/l.txt" && ! grep -q 'hunter2\|abc def\|a1B2' "$w/o/l.txt" && grep -qF 'A: ${X:?[REDACTED]}' "$w/o/l.txt" && grep -qF 'B: ${X?[REDACTED]}' "$w/o/l.txt" \
     && grep -qF 'F: ${PW:-[REDACTED]}' "$w/o/l.txt" && grep -qF 'U: ${X:?[REDACTED]}' "$w/o/l.txt" && grep -qF 'next: ok' "$w/o/l.txt"; } || bad="$bad literal"
+  printf 'a_key: %s\nnext: x\r\nz: y\n' "$pw" >"$w/n.txt"
+  python3 -I -B -c 'import json,sys; sys.stdout.write(json.dumps({"t": open(sys.argv[1], newline="").read()}) + "\n")' "$w/n.txt" >"$w/n.json"
+  python3 -I -B "$lib/keepcell.py" "$w/n.txt" "$w/o/n.txt"; python3 -I -B "$lib/keepcell.py" "$w/n.json" "$w/o/n.json"
+  { [[ "$(od -c <"$w/o/n.txt" | tr -d ' \n')" == "$(printf 'a_key: [REDACTED]\nnext: x\r\nz: y\n' | od -c | tr -d ' \n')" ]] \
+    && grep -qF 'a_key: [REDACTED]\nnext: x\r\nz: y' "$w/o/n.json" && ! grep -qF "$pw" "$w/o/n.json"; } || bad="$bad newline"
   echo "${bad# }"
 }
 kp="$(kpev "$here/lib" "$tmp/kpev-ctl" 2>&1)"; note "7kc keepcell.py: a 200 KB answer and a stream with a middle section are kept whole (gunzip byte-identical), the 8 MiB hard cap writes a marker and a stderr line, \${VAR:?msg} / \${VAR} survive, a literal password (also as a \${VAR:-default}) is still redacted" "$([[ -z "$kp" ]] && echo 0 || echo 1)" "failing: $kp"
@@ -322,4 +327,5 @@ kpevmut kg 's|        while j < n and text\[j\] != "\\n":|        while False:|'
 kpevmut kh 's|    text = _interp_scrub(text)||' literal
 kpevmut ki 's|VARREF.fullmatch(val) or _cmdsubst|_cmdsubst|' interp
 kpevmut kj 's| or REDREF.fullmatch(val)||' interp
+kpevmut kn 's|(?!\\\\\[nrt\])|(?!\\\\Z)|' newline
 kpevmut kf 's|if len(full) > fcap:|if False:|' cap
