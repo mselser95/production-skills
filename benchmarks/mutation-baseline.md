@@ -120,7 +120,7 @@ here would be a threshold nobody derived.
 | `service-python-gates-selftest.sh` | 131 |
 | `secret-rules-selftest.sh` | 37 |
 | `skill-audit-selftest.sh` | 173 |
-| `suite-inputs-check-selftest.sh` | 58 |
+| `suite-inputs-check-selftest.sh` | 66 |
 | `suite-inputs-shards-selftest.sh` | 2 |
 | `report-cost-selftest.sh` | 18 |
 | `sqs-terraform-contract-selftest.sh` | 4 |
@@ -136,4 +136,4 @@ here would be a threshold nobody derived.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 19 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **9002** |
+| **total** | **9010** |
