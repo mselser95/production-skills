@@ -24,6 +24,7 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/select-example.XXXXXX")" || exit 2
 trap 'rm -rf "$tmp"' EXIT
 command -v go >/dev/null && command -v diff >/dev/null || { echo "select-example: go and diff are required"; exit 2; }
 export GOCACHE="${GOCACHE:-$tmp/gocache}"
+export CGO_ENABLED=0 # pure-Go build: the suite needs no C toolchain (cc1/gcc/ld/as)
 
 CASES=0; FAILED=0
 ok()   { CASES=$((CASES+1)); printf '  ok   %s\n' "$1"; }
