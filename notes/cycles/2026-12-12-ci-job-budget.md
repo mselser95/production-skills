@@ -68,3 +68,20 @@ is total/4 = ~104 s of trace + ~10 s of setup; mongo (93 s) alone is the other f
 Finding (not fixed, no retry): run 48992118566 shard 2, `select-example-selftest.sh` under `go build` hit
 `strace: ptrace(PTRACE_LISTEN): Input/output error` (a strace race with a multi-threaded tracee); the same suite passed in run 48990341015.
 Open question: whether `--seccomp-bpf` (33704536) triggers it. Next step: N=20 runs with and without the flag in the strace image once disk > 60 GB.
+## Cycle p18: `fast gates` and `db` (step timings of run 48990341015, master push)
+
+fast (122 s p50): checkout 5, PyYAML 16, gitleaks `go install` 24 (compiles from source every run), actionlint
+`go install` 3, `make check-fast` 94 -- of which `make lint` (shellcheck over 853 files, 0 cache hits) is 61 s.
+Fix: (1) `actions/cache` of `~/go/bin` keyed by the two pinned versions (restore everywhere, save on master push
+only; the install lines stay and run on a miss); (2) the shellcheck verdict cache that scripts/lint-parallel.sh
+already has (content-addressed) is restored into `GATE_CACHE_DIR`, `GATE_CACHE=readonly` on a PR (serve, never
+store), `on` on a master push, saved by master push only; (3) PyYAML installs `--only-binary` (no sdist build).
+No check dropped or reordered; lint still runs shellcheck on every file whose verdict is not cached.
+
+db (timescale 124 s, plain 106 s): checkout 4, PyYAML 12, pre-pull 8 (three images pulled serially), then
+`make db-test`: bootstrap test 77 s (211 assertions, mostly intrinsic waits) + scrape test 14 s; the timescale
+leg additionally pulled `timescale/timescaledb` cold INSIDE the bootstrap test. Fix: the pre-pull step pulls
+all images concurrently and the timescale leg also pre-pulls the timescaledb ref from `db/image.lock`
+(same pin, no second copy). Makefile, matrix and the `db-ci-wired.sh` pins untouched.
+
+Measured after: see the hand-back / commit message (filled from the CI run on the head).

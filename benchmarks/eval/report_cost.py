@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""report_cost.py -- per arm/task/host cost report over eval result jsonl files.
+
+Usage: python3 -I -B benchmarks/eval/report_cost.py [--rates FILE] [--by FIELDS] FILE...
+
+Reads only fields the rows carry (arm, task, host, pass, duration_s, tokens_in,
+tokens_out, tokens_cached). A missing or null field prints `n/a`, never 0.
+Cost is estimated ONLY with --rates FILE (JSON: {"in": usd_per_Mtok,
+"out": usd_per_Mtok[, "cached": usd_per_Mtok]}); there are no built-in prices.
+Exit 2 on no readable rows (empty input is never a silent ok), 1 on bad input.
+"""
+import json
+import sys
+
+NA = "n/a"
+
+
+def die(msg, rc=1):
+    print("report_cost: " + msg, file=sys.stderr)
+    sys.exit(rc)
+
+
+def num(v):
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def pct(vals, p):
+    s = sorted(vals)
+    return s[min(len(s) - 1, int(p * len(s)))] if s else None
+
+
+def median(vals):
+    s = sorted(vals)
+    if not s:
+        return None
+    m = len(s) // 2
+    return s[m] if len(s) % 2 else (s[m - 1] + s[m]) / 2
+
+
+def fmt(v, nd=1):
+    if v is None:
+        return NA
+    return str(int(v)) if float(v) == int(v) and nd == 0 else ("%.*f" % (nd, v))
+
+
+def load(paths):
+    rows = []
+    for p in paths:
+        try:
+            fh = open(p, encoding="utf-8")
+        except OSError as e:
+            die("cannot read %s: %s" % (p, e))
+        with fh:
+            for i, line in enumerate(fh, 1):
+                if not line.strip():
+                    continue
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    die("%s:%d: not json" % (p, i))
+                if not isinstance(d, dict):
+                    die("%s:%d: not an object" % (p, i))
+                rows.append(d)
+    return rows
+
+
+def agg(rows, rates):
+    n = len(rows)
+    passed = sum(1 for r in rows if r.get("pass") is True)
+    dur = [num(r.get("duration_s")) for r in rows]
+    dur = [x for x in dur if x is not None]
+
+    def tot(k):
+        v = [num(r.get(k)) for r in rows]
+        v = [x for x in v if x is not None]
+        return sum(v) if v else None
+
+    ti, to, tc = tot("tokens_in"), tot("tokens_out"), tot("tokens_cached")
+    cost = None
+    if rates and ti is not None and to is not None:
+        cost = ti * rates["in"] / 1e6 + to * rates["out"] / 1e6
+        if tc is not None and "cached" in rates:
+            cost += tc * rates["cached"] / 1e6
+    return {"cells": n, "pass": passed, "med": median(dur), "p90": pct(dur, 0.9),
+            "dur": sum(dur) if dur else None, "in": ti, "out": to, "cached": tc, "cost": cost}
+
+
+def line(label, a):
+    rate = "%d/%d (%s%%)" % (a["pass"], a["cells"], fmt(100.0 * a["pass"] / a["cells"], 0)) if a["cells"] else NA
+    return " | ".join([label, str(a["cells"]), rate, fmt(a["med"]), fmt(a["p90"]), fmt(a["in"], 0),
+                       fmt(a["out"], 0), fmt(a["cached"], 0), fmt(a["cost"], 4) if a["cost"] is not None else NA])
+
+
+def main(argv):
+    rates, paths, by = None, [], ["arm", "task", "host"]
+    it = iter(argv)
+    for a in it:
+        if a == "--rates":
+            f = next(it, None)
+            if f is None:
+                die("--rates needs a file")
+            try:
+                rates = json.load(open(f, encoding="utf-8"))
+            except (OSError, ValueError) as e:
+                die("bad rates file: %s" % e)
+            if not isinstance(rates, dict) or num(rates.get("in")) is None or num(rates.get("out")) is None:
+                die("rates file needs numeric `in` and `out` (USD per million tokens)")
+        elif a == "--by":
+            by = (next(it, "") or "").split(",")
+        elif a.startswith("-"):
+            die("unknown flag " + a)
+        else:
+            paths.append(a)
+    if not paths:
+        die("no input files")
+    rows = load(paths)
+    if not rows:
+        die("no result rows in %d file(s)" % len(paths), 2)
+    groups = {}
+    for r in rows:
+        key = tuple(str(r.get(k)) if r.get(k) is not None else NA for k in by)
+        groups.setdefault(key, []).append(r)
+    print("%s | cells | pass | median_s | p90_s | tokens_in | tokens_out | tokens_cached | est_cost_usd" % "/".join(by))
+    for key in sorted(groups):
+        print(line("/".join(key), agg(groups[key], rates)))
+    print(line("TOTAL", agg(rows, rates)))
+    if not rates:
+        print("est_cost_usd is n/a: pass --rates FILE (no built-in prices)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

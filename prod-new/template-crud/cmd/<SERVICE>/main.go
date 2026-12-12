@@ -268,7 +268,14 @@ func withTraceContext(next http.Handler) http.Handler {
 // (same conventions as healthhttp.ServeListener: ReadHeaderTimeout against
 // Slowloris, a bounded drain).
 func serveAPI(ctx context.Context, lis net.Listener, h http.Handler) error {
-	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 16,
+	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.Serve(lis) }()
 	select {

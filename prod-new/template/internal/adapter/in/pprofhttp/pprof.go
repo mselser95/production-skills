@@ -33,7 +33,16 @@ func ServeListener(ctx context.Context, lis net.Listener) error {
 	// pprof surface is the one that hands out goroutine dumps and profiles,
 	// so the cheapest denial of service against it is also the one that ties
 	// up the handler you would use to diagnose the denial of service.
-	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	// No WriteTimeout on purpose: /debug/pprof/profile and /trace stream for
+	// the caller-chosen seconds, and a blanket write deadline would truncate
+	// them. IdleTimeout and MaxHeaderBytes still bound the connection.
+	srv := &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 16,
+	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.Serve(lis) }()
 
