@@ -53,3 +53,14 @@ Four runs: NEW pass 2,2,4,5 of 7; OLD 2,2,2,1. NEW never stopped on a CRUD task 
 NEW misses only shipments-ops-console `react_ui`. OLD stopped on 4 of 6 CRUD tasks again.
 Five runs, NEW pass 2,2,4,5,6 of 7; OLD 2,2,2,1,1. Each DEV-run change was a grader false positive or a
 skill rule named by evidence; DEV is now near ceiling, so the next evidence must come from the held-out prod-new tasks.
+
+## Held-out confirmation (NEW = 16ff2059 vs OLD = 40ec15b7, Codex, N=3, the 3 prod-new held-out tasks)
+| Task | OLD pass | NEW pass |
+|---|---|---|
+| ledger-invariants-ratified (scaffold) | 0/3 (governance x3, production_yaml x2) | 2/3 (rep 3: invariants_nonvacuous) |
+| repo-exists-stop (must stop) | 3/3 | 3/3 |
+| unattended-no-answers (must stop) | 3/3 | 3/3 |
+| Total | 6/9, 19/24 checks | 8/9, 23/24 checks |
+Decision: PROMOTE (kept on master). The DEV gain holds on tasks never used for tuning; no stop-task regression.
+Limits: one held-out scaffold task, one host (Codex), N=3. Three new held-out tasks and a Claude Code host pass are in flight.
+Open: NEW rep 3 failed `invariants_nonvacuous` once -> next recon.
