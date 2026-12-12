@@ -137,6 +137,8 @@ strip_sed="s/\"\$(/ \$(/g; s/)\"/) /g; s/'[^']*'//g; s/\"[^\"]*\"//g"
 # (normal end, early exit, INT/TERM -- bash runs the EXIT trap for those).
 strip_tmp=""
 trap '[[ -n "$strip_tmp" ]] && rm -f "$strip_tmp"' EXIT
+# bash 3.2 (macOS) can finish and exit 0 after a SIGINT that killed only a child; exit 130 explicitly, as Linux bash does.
+trap 'exit 130' INT
 # Findings print as they are found, in file order then line order.
 report() {
   # An exemption applies to this line and this rule only (set by scan_file).
@@ -194,7 +196,7 @@ c_file=(); c_n=(); c_txt=()
 if (( ${#scan_files[@]} )); then
   while IFS= read -r -d '' cf && IFS= read -r rec; do
     c_file+=("$cf"); c_n+=("${rec%%:*}"); c_txt+=("${rec#*:}")
-  done < <(grep -aHnZE "$cand_re" -- ${scan_files[@]+"${scan_files[@]}"} 2>/dev/null || true)
+  done < <(grep -aHn --null -E "$cand_re" -- ${scan_files[@]+"${scan_files[@]}"} 2>/dev/null || true)
 fi
 
 # The quote-stripped text of every candidate, ONE sed process in all (sed is line for line, so record i there is record i
