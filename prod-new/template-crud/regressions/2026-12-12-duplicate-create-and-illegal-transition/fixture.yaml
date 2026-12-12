@@ -1,0 +1,12 @@
+schema_version: 1
+incident: scaffold-seed-fixture
+date: 2026-12-12
+summary: >
+  A recorded sequence of writes driven through the real path
+  app.Service -> InvoiceRepository (fake): a create, a DUPLICATE create that
+  must not overwrite, an illegal jump, the legal path to paid, a write to a
+  terminal state, and an unknown id.
+expect_final_inv-1: "paid@10"
+# counterexample: in invoicerepo.Memory.Create, dropping the ErrAlreadyExists
+# guard lets step 2 overwrite the amount with 99 -> step 2 outcome is "ok",
+# not "already_exists", and the final row is paid@99.
