@@ -77,3 +77,41 @@ used by the step that justifies the scope.
 `.github/workflows/*.yaml` of production-skills: running the check against it
 is clean (10 jobs, 1 workflow file): top-level read-only permissions, no
 elevated scope, no `pull_request_target`, no event data in `run:`.
+
+## This repo (production-skills' own `.github/workflows`, audited 2026-12-13)
+
+Scope: `.github/workflows/pr.yaml`, the only workflow (10 jobs). Same rules as
+the vended template.
+
+Clean already: top-level `permissions: contents: read`, no job elevation, no
+`write-all`; trigger is `pull_request` + push to master (no
+`pull_request_target`, no checkout of PR head with secrets); no
+`actions/github-script`; every `uses:` is a 40-hex SHA. Caches: every
+`actions/cache` on a PR is `restore` only, `save` steps run only on a push to
+master after green, so a PR cannot poison a cache a later master run
+trusts. `download-artifact` in `attest` fetches the shards' TSV evidence and
+only concatenates it (never executes it); `make evidence` re-checks run id,
+command string and tree per line.
+
+Findings and fixes:
+1. `${{ strategy.job-total }}` in the shard-count step of `selftests` moved to
+   `env:`. `${{ github.base_ref }}` / `github.event_name` / `matrix.shard` in
+   the suite-inputs trace step are NOT moved: `pr-workflow-graph-selftest.sh`
+   pins that step's text (it substitutes those exact expressions to execute
+   it) and an existing test may not be edited here. They are not exploitable
+   (the base branch is chosen by the repo's writers, a fork cannot set it),
+   so this is a follow-up for the selftest's owner, not a hole.
+2. The fitness script was never run on this repo. `make actionlint` (the
+   `ci-workflows-valid` gate, run by `make check-fast` in the `fast` job) now
+   also runs `prod-new/template/scripts/workflow-permissions-fitness.sh
+   .github/workflows`.
+
+Left, on purpose: `${{ matrix.* }}` in `run:` (values are literals in the same
+file, not event data; the script does not flag them); `go install
+actionlint@v1.7.7` is a tag, not a digest (fallback path only; the cached
+binary is keyed by pin); action SHA comments carry only the major (`# v4`).
+
+Proof: script clean on the repo; injecting `${{ github.head_ref }}` into a
+`run:` and dropping the top-level `permissions:` each turn it RED (on copies
+under a scratch dir). Not proven locally: actionlint (not installed; the CI
+`fast` job runs it).

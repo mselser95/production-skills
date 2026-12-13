@@ -77,9 +77,11 @@ jobs:
           node-version: "24"
 
       - name: the matrix and EVIDENCE_SHARDS agree
+        env:
+          JOB_TOTAL: ${{ strategy.job-total }}
         run: |
-          if [ "${{ strategy.job-total }}" != "$EVIDENCE_SHARDS" ]; then
-            echo "FAIL: matrix has ${{ strategy.job-total }} shards, EVIDENCE_SHARDS is $EVIDENCE_SHARDS" >&2
+          if [ "$JOB_TOTAL" != "$EVIDENCE_SHARDS" ]; then
+            echo "FAIL: matrix has $JOB_TOTAL shards, EVIDENCE_SHARDS is $EVIDENCE_SHARDS" >&2
             exit 1
           fi
 
