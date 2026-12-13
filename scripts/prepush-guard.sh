@@ -214,7 +214,7 @@ if [[ -f benchmarks/prepush-extra-inputs.tsv && -f benchmarks/eval/selftest.sh ]
   done
   # ONE job, at most 3 legs at a time: nine legs at once on a busy host ran 3x their CI time and a timing case of leg adapters went red (2026-12-12)
   if [[ -s "$T/evlegs" ]]; then
-    job eval "xargs -P 3 -I{} bash -c 'p=\$1; s=\$SECONDS; if o=\$(bash benchmarks/eval/selftest.sh \"\$p\" 2>&1); then echo \"ok   eval leg \$p (\$((SECONDS-s))s)\"; else echo \"FAIL eval leg \$p -- reproduce: bash benchmarks/eval/selftest.sh \$p\"; printf \"%s\\n\" \"\$o\" | tail -n 25; exit 1; fi' _ {} < '$T/evlegs'"
+    job eval "xargs -P 3 -I{} bash -c 'p=\$1; s=\$SECONDS; if o=\$(bash benchmarks/eval/selftest.sh \"\$p\" 2>&1); then echo \"ok   eval leg \$p (\$((SECONDS-s))s)\"; else echo \"FAIL eval leg \$p -- reproduce: bash benchmarks/eval/selftest.sh \$p\"; printf \"%s\\n\" \"\$o\" | grep -v \"^  ok \" | tail -n 25; exit 1; fi' _ {} < '$T/evlegs'"
   fi
   echo "$evsum" > "$T/plan.evsum"
 fi
