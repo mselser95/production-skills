@@ -24,7 +24,7 @@ mk; out=$(run); rc=$?
 [ "$rc" = 0 ] && ok "real tree: parity" || fail "real tree not in parity: $out"
 for t in actions-pinned-fitness workflow-permissions-fitness verify-attestation-selftest image-pinned-fitness; do
   mk; sed -i.bak "/^\t\$(MAKE) $t\$/d" "$tmp/p/template-crud/Makefile"; out=$(run); rc=$?
-  [ "$rc" = 1 ] && echo "$out" | grep -q "'$t'" && ok "dropping $t from crud's check-fast is RED" || fail "dropping $t: rc=$rc $out"
+  [ "$rc" = 1 ] && grep -q "'$t'" <<<"$out" && ok "dropping $t from crud's check-fast is RED" || fail "dropping $t: rc=$rc $out"
 done
 mk; sed -i.bak "/^\t\$(MAKE) actions-pinned-fitness\$/d" "$tmp/p/template-crud/Makefile"
 printf 'actions-pinned-fitness\tno workflows in this tree\n' >>"$tmp/p/crud-checkfast-exclusions.tsv"; out=$(run); rc=$?
