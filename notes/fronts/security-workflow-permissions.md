@@ -94,11 +94,13 @@ only concatenates it (never executes it); `make evidence` re-checks run id,
 command string and tree per line.
 
 Findings and fixes:
-1. `${{ github.base_ref }}` pasted into a `run:` (suite-inputs job), plus
-   `${{ github.event_name }}`, `${{ matrix.shard }}` and
-   `${{ strategy.job-total }}` in other `run:` blocks. Not exploitable by a
-   fork (the base branch is chosen by the repo's writers) but the same shape
-   the check forbids. All four now go through `env:` and `"$VAR"`.
+1. `${{ strategy.job-total }}` in the shard-count step of `selftests` moved to
+   `env:`. `${{ github.base_ref }}` / `github.event_name` / `matrix.shard` in
+   the suite-inputs trace step are NOT moved: `pr-workflow-graph-selftest.sh`
+   pins that step's text (it substitutes those exact expressions to execute
+   it) and an existing test may not be edited here. They are not exploitable
+   (the base branch is chosen by the repo's writers, a fork cannot set it),
+   so this is a follow-up for the selftest's owner, not a hole.
 2. The fitness script was never run on this repo. `make actionlint` (the
    `ci-workflows-valid` gate, run by `make check-fast` in the `fast` job) now
    also runs `prod-new/template/scripts/workflow-permissions-fitness.sh

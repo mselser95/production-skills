@@ -653,18 +653,14 @@ jobs:
         run: sudo apt-get install -y --no-install-recommends strace
       - name: trace the cached rows
         # ONE exec, no pipe and no process substitution: the step's exit status IS the script's (a missing base, an unreadable tsv or a missing strace is exit 2 = red)
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
-          SHARD: ${{ matrix.shard }}
         run: |
-          if [ "$EVENT_NAME" = pull_request ]; then
-            git fetch --no-tags origin "$BASE_REF"
-            args=(--base "origin/$BASE_REF")
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            git fetch --no-tags origin "${{ github.base_ref }}"
+            args=(--base "origin/${{ github.base_ref }}")
           else
             args=(--all)
           fi
-          exec bash scripts/suite-inputs-ci.sh --tracer scripts/suite-inputs-check.sh "${args[@]}" --shard "$SHARD/4"
+          exec bash scripts/suite-inputs-ci.sh --tracer scripts/suite-inputs-check.sh "${args[@]}" --shard "${{ matrix.shard }}/4"
 
   # THE REQUIRED CHECK, and the job named `gates` on purpose: a required status check keys on
   # this name. It does no work of its own: it fails unless EVERY job it needs succeeded.
