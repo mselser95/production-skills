@@ -114,6 +114,19 @@ demanding a second card would invite a padding bullet. So a doc row is covered i
 (so a doc cannot drift into a decision it was not read for). A doc row is never THIN, and a Reversal trigger citation counts here
 (it does not for books and papers). A row that no live card backs needs a ledger row like any other source. A doc may name several cards.
 
+## Measured sources (`bench:<id>`)
+
+When no paper or vendor page states a threshold, the repository measures it. `bench:<id>` (`[a-z0-9-]+`, no dot) cites one such
+measurement. Its row in `index.tsv` has 9 tab-separated columns, none empty: `id`, `title`, `harness` (a repo-relative path to
+the script that runs it), `results` (a repo-relative path to the file it wrote), `seed` (an integer), `statistic` (the key of one
+`key = value` line of the results file), `scope` (5+ words: what does NOT transfer to production), `authoritative_for` (comma-separated
+card ids) and `figure` (the value, with a digit). `card-lint` checks the shape, that both paths are plain relative files of the
+repository (no `..`, no absolute path; root = the repo, or `$CARD_LINT_ROOT` for the selftest), and that the results file still
+holds the exact line `statistic = figure`, so an edited figure or a stale results file is RED. Rerunning the harness and its
+tolerance are the harness README's duty (`benchmarks/card-thresholds/README.md`). Wiring and coverage are the `doc:` rules: the row
+is cited only by the cards it lists, each of which must cite it, and ONE live listed card covers it (never THIN). Rows are headed by a
+`# bench rows` comment line that names the columns.
+
 ## Own words
 
 A quoted span of more than 25 words fails. Spans counted: straight or curly double quotes, single

@@ -41,6 +41,13 @@ doctree() {
   printf 'doc:fx-doc%sFixture manual%sFixture Inc%sv1%shttps://docs.example.com/fx%s2026-12-01%sSection 4.2 replica lag%s%s%s10 seconds\n' "$T" "$T" "$T" "$T" "$T" "$T" "$T" "$a" "$T" >> "$d/index.tsv"
   sed -i.b '/^Reversal trigger:/s/$/ [cite: doc:fx-doc §Section 4.2]/' "$d/replication-lag-reads.md"; rm -f "$d"/*.b
 }
+# benchtree NAME [AUTH-CARD]: tree + a bench: row (a measurement of ours) authoritative for AUTH-CARD, which cites it; paths resolve under $tmp/broot
+mkdir -p "$tmp/broot/bench"; printf '# h\n' > "$tmp/broot/bench/run.py"; printf 'gain = 0.5\n' > "$tmp/broot/bench/res.txt"; export CARD_LINT_ROOT="$tmp/broot"
+benchtree() {
+  local d="$tmp/$1" a="${2:-replication-lag-reads}"; tree "$1"
+  printf 'bench:fx-bench%sFixture replay%sbench/run.py%sbench/res.txt%s7%sgain%ssynthetic trace, hit ratio only, never latency%s%s%s0.5\n' "$T" "$T" "$T" "$T" "$T" "$T" "$T" "$a" "$T" >> "$d/index.tsv"
+  sed -i.b '/^Reversal trigger:/s/$/ [cite: bench:fx-bench]/' "$d/replication-lag-reads.md"; rm -f "$d"/*.b
+}
 SUMMARY="3 sources, 2 covered, 1 ledgered; 4 modules, 3 covered, 1 ledgered"
 cases() {  # the whole battery against $SCR
   tree c; run control 0 "$SUMMARY" "$tmp/c"
@@ -178,6 +185,16 @@ cases() {  # the whole battery against $SCR
   run raise-line-wrong-old 1 "stale raise line '# raise: max-thin 1->9 ...' matches no change (base 2, current 9)" "$tmp/p3" --base-ratchet "$tmp/bf-p3.tsv"
   tree p4; printf '# max-thin: 9\n# raise: max-thin 2->7 wrong new value in this raise line\n' > "$tmp/p4/ratchet.tsv"
   run raise-line-wrong-new 1 "stale raise line '# raise: max-thin 2->7 ...' matches no change (base 2, current 9)|||rose 2->9 on the base ref with no" "$tmp/p4" --base-ratchet "$tmp/bf-p3.tsv"
+  # bench: sources behave like doc: sources (ONE live authoritative card covers, never THIN), and the lint ties row and card
+  benchtree bc; run bench-covered-by-one-authoritative-card 0 "4 sources, 3 covered, 1 ledgered|||SOURCE bench:fx-bench covered" "$tmp/bc" --report
+  benchtree bs; sed -i.b 's/^related: .*/&\nsuperseded_by: cache-aside-invalidation/' "$tmp/bs/replication-lag-reads.md"; rm -f "$tmp"/bs/*.b
+  run bench-superseded-card-not-coverage 1 "UNCOVERED source bench:fx-bench" "$tmp/bs"
+  benchtree bw cache-aside-invalidation
+  run bench-cited-by-card-not-listed 1 "card-lint failed" "$tmp/bw"
+  benchtree bf; sed -i.b "s/${T}0\.5\$/${T}0.6/" "$tmp/bf/index.tsv"; rm -f "$tmp"/bf/*.b
+  run bench-figure-not-in-results 1 "card-lint failed" "$tmp/bf"
+  benchtree be; printf '# outside the root\\n' > "$tmp/run.py"; sed -i.b 's#bench/run.py#../run.py#' "$tmp/be/index.tsv"; rm -f "$tmp"/be/*.b
+  run bench-path-escapes-root 1 "card-lint failed" "$tmp/be"
   # a card copied under a new id covers nothing: an identical bullet counts once across the whole library
   tree d1; sed 's/^id: .*/id: copy-of-cache/' "$tmp/d1/$C" > "$tmp/d1/copy-of-cache.md"; sed -i.b 's/^- Give every key.*/& [cite: ddia2:ch09]/' "$tmp/d1/$C" "$tmp/d1/copy-of-cache.md"; rm -f "$tmp"/d1/*.b; noch09 d1
   # doc: sources (vendor documentation): ONE live card named authoritative covers; never THIN; a superseded card does not; the lint ties row and card
@@ -208,6 +225,10 @@ mutant() {  # NAME SED-EXPR CASE-NAME [lint]
     pin) tree m_p; sed -i.b 's/max-rows: 2/max-rows: 1/' "$tmp/m_p/coverage-ledger.tsv"; rm -f "$tmp"/m_p/*.b; run x 1 "pins max-rows" "$tmp/m_p" ;;
     docsup) doctree m_ds; sed -i.b 's/^related: .*/&\nsuperseded_by: cache-aside-invalidation/' "$tmp/m_ds/replication-lag-reads.md"; rm -f "$tmp"/m_ds/*.b; run x 1 "UNCOVERED source doc:fx-doc" "$tmp/m_ds" ;;
     doclint) doctree m_dl; sed -i.b 's/ \[cite: doc:fx-doc §Section 4.2\]//' "$tmp/m_dl/replication-lag-reads.md"; rm -f "$tmp"/m_dl/*.b; run x 1 "card-lint failed" "$tmp/m_dl" ;;
+    benchlint) benchtree m_bl; sed -i.b 's/ \[cite: bench:fx-bench\]//' "$tmp/m_bl/replication-lag-reads.md"; rm -f "$tmp"/m_bl/*.b; run x 1 "card-lint failed" "$tmp/m_bl" ;;
+    benchfig) benchtree m_bf; sed -i.b "s/${T}0\.5\$/${T}0.6/" "$tmp/m_bf/index.tsv"; rm -f "$tmp"/m_bf/*.b; run x 1 "card-lint failed" "$tmp/m_bf" ;;
+    benchesc) benchtree m_be; printf '# outside the root\\n' > "$tmp/run.py"; sed -i.b 's#bench/run.py#../run.py#' "$tmp/m_be/index.tsv"; rm -f "$tmp"/m_be/*.b; run x 1 "card-lint failed" "$tmp/m_be" ;;
+    benchsup) benchtree m_bs; sed -i.b 's/^related: .*/&\nsuperseded_by: cache-aside-invalidation/' "$tmp/m_bs/replication-lag-reads.md"; rm -f "$tmp"/m_bs/*.b; run x 1 "UNCOVERED source bench:fx-bench" "$tmp/m_bs" ;;
     sup) tree m_u; sed -i.b 's/^related: .*/&\nsuperseded_by: replication-lag-reads/' "$tmp/m_u/cache-aside-invalidation.md"; rm -f "$tmp"/m_u/*.b; run x 1 "UNCOVERED source paper:memcache-at-scale" "$tmp/m_u" ;;
     idx) tree m_i; rm "$tmp/m_i/index.tsv"; run x 2 "no index at" "$tmp/m_i" ;;
     emptyidx) tree m_e2; printf '# x\n' > "$tmp/m_e2/index.tsv"; run x 2 "has no data rows" "$tmp/m_e2" --allow-empty ;;
@@ -264,8 +285,12 @@ mutant raise-line-any-numbers 's/        if k in cur and k in base and cur\[k\] 
 mutant raise-line-on-base-accepted 's/        if r in braises:/        if r in braises and False:/' onbase
 mutant struck-text-covers 's/~~\.\*?~~|//' struck lint
 mutant alternatives-count 's/for s in ("Choose", "Avoid", "Failure modes"):/for s in ("Choose", "Avoid", "Failure modes", "Alternatives"):/' alt lint
-mutant doc-covered-by-nothing 's/^def covered(s): return bool(doc_live(s)) if s.startswith("doc:") else/def covered(s): return True if s.startswith("doc:") else/' docsup
-mutant doc-row-cite-unchecked 's/            if a in cites and did not in cites\[a\]:/            if False:/' doclint lint
+mutant doc-covered-by-nothing 's/^def covered(s): return bool(doc_live(s)) if s.startswith(("doc:", "bench:")) else/def covered(s): return True if s.startswith(("doc:", "bench:")) else/' docsup
+mutant doc-row-cite-unchecked 's/^        if a in cites and did not in cites\[a\]:/        if False:/' doclint lint
+mutant bench-row-cite-unchecked 's/^        if a in cites and did not in cites\[a\]:/        if False:/' benchlint lint
+mutant bench-figure-unchecked 's/            if "%s = %s" % (c\["statistic"\], c\["figure"\]) not in lines:/            if False:/' benchfig lint
+mutant bench-root-escape-unchecked 's/            if not BENCH_PATH_RE.match(v) or ".." in v.split("\/"):/            if False:/;s/            elif not os.path.isfile(os.path.join(root, v)) or not os.path.realpath(os.path.join(root, v)).startswith(root + os.sep):/            elif not os.path.isfile(os.path.join(root, v)):/' benchesc lint
+mutant bench-covered-by-nothing 's/^def covered(s): return bool(doc_live(s)) if s.startswith(("doc:", "bench:")) else/def covered(s): return True if s.startswith(("doc:", "bench:")) else/' benchsup
 mutant lint-ignored 's/if r.returncode != 0:/if False:/' lint
 if [ "$bad" -ne 0 ]; then echo "$bad failed"; exit 1; fi
 echo "$ok ok"
