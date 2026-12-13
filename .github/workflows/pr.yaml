@@ -77,9 +77,11 @@ jobs:
           node-version: "24"
 
       - name: the matrix and EVIDENCE_SHARDS agree
+        env:
+          JOB_TOTAL: ${{ strategy.job-total }}
         run: |
-          if [ "${{ strategy.job-total }}" != "$EVIDENCE_SHARDS" ]; then
-            echo "FAIL: matrix has ${{ strategy.job-total }} shards, EVIDENCE_SHARDS is $EVIDENCE_SHARDS" >&2
+          if [ "$JOB_TOTAL" != "$EVIDENCE_SHARDS" ]; then
+            echo "FAIL: matrix has $JOB_TOTAL shards, EVIDENCE_SHARDS is $EVIDENCE_SHARDS" >&2
             exit 1
           fi
 
@@ -651,14 +653,18 @@ jobs:
         run: sudo apt-get install -y --no-install-recommends strace
       - name: trace the cached rows
         # ONE exec, no pipe and no process substitution: the step's exit status IS the script's (a missing base, an unreadable tsv or a missing strace is exit 2 = red)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          SHARD: ${{ matrix.shard }}
         run: |
-          if [ "${{ github.event_name }}" = pull_request ]; then
-            git fetch --no-tags origin "${{ github.base_ref }}"
-            args=(--base "origin/${{ github.base_ref }}")
+          if [ "$EVENT_NAME" = pull_request ]; then
+            git fetch --no-tags origin "$BASE_REF"
+            args=(--base "origin/$BASE_REF")
           else
             args=(--all)
           fi
-          exec bash scripts/suite-inputs-ci.sh --tracer scripts/suite-inputs-check.sh "${args[@]}" --shard "${{ matrix.shard }}/4"
+          exec bash scripts/suite-inputs-ci.sh --tracer scripts/suite-inputs-check.sh "${args[@]}" --shard "$SHARD/4"
 
   # THE REQUIRED CHECK, and the job named `gates` on purpose: a required status check keys on
   # this name. It does no work of its own: it fails unless EVERY job it needs succeeded.
