@@ -1,35 +1,32 @@
-# CI job budget (2026-12-12): pr.yaml, last 5 successful master runs
+# 2026-12-12 CI job budget: selftest re-weigh after the day's speedups
 
-Rule: every CI job < 120 s. Durations in seconds (job startedAt to completedAt). The mutation-modes legs
-(all 6-18 s) are owned elsewhere and not analysed.
+Source: `results.tsv` of every shard artifact of the three green master `pr.yaml` runs 21375bdd, bd565a15 and 4a29474f
+(72 artifacts, `duration_ms` of each `selftest:<suite>` line); weight = median of the three, rounded up by
+`scripts/selftest-weights.sh --merge`. Three suites without a measured line kept their row.
 
-| job | p50 | max | verdict |
-|---|---|---|---|
-| suite inputs shard 0 of 4 | 654 | 663 | OVER (worst) |
-| eval harness (core) | 297 | 354 | OVER |
-| selftests shard 3 | 247 | 276 | OVER |
-| selftests shard 4 | 239 | 274 | OVER |
-| selftests shard 2 | 221 | 262 | OVER |
-| suite inputs shard 1 of 4 | 248 | 254 | OVER |
-| selftests shard 1 | 222 | 248 | OVER |
-| selftests shard 6 | 192 | 238 | OVER |
-| selftests shard 7 | 208 | 237 | OVER |
-| suite inputs shard 2 of 4 | 212 | 217 | OVER |
-| selftests shard 0 | 212 | 216 | OVER |
-| fast gates (secret scan, lint, check-fast) | 122 | 181 | OVER |
-| selftests shard 5 | 147 | 176 | OVER |
-| eval harness (extras) | 148 | 162 | OVER |
-| db (timescale) | 124 | 125 | OVER |
-| eval harness (adapters) | 106 | 115 | trending (>100) |
-| db (plain) | 106 | 111 | trending |
-| suite inputs shard 3 of 4 | 78 | 109 | trending |
-| eval harness (rows) | 74 | 92 | ok |
-| scaffold | 51 | 63 | ok |
-| module-rules | 43 | 46 | ok |
-| attest | 39 | 45 | ok |
-| gates | 3 | 5 | ok |
+## Before / after
+- Sum of weights 4304 s -> 3597 s; 120 of 171 rows changed.
+- Shard plan (24 shards, `evidence-record.sh --shard-plan 24`): max shard weight 150 s, min 149 s (balanced);
+  `scripts/tests/evidence-shard-selftest.sh` 114 ok, 0 failed.
+- time-budget.tsv: exceptions lowered to the measured value, 9 stale ones deleted (sqlserver, clickhouse, acceptance-audit,
+  db-observability, service-elixir, ds-gallery, install-hosts, integration-train-a, monorepo-root-rules), 4 added (single-suite-run-a 71,
+  dynamodb 61, integration-train-b 76, select-example 67). The unverified oracle estimate (45) is now measured: 15 s.
 
-## Worst: suite inputs shard 0 (run 48985432812, push, `--all`)
+## Top changes (seconds)
+- bash-portability-selftest.sh 142 -> 61
+- sqlserver-selftest.sh 85 -> 18
+- monorepo-root-ci-selftest.sh 128 -> 65
+- integration-train-a-selftest.sh 120 -> 58
+- clickhouse-selftest.sh 84 -> 28
+- service-elixir-selftest.sh 93 -> 46
+- db-observability-selftest.sh 96 -> 51
+- service-node-selftest.sh 114 -> 72
+- cassandra-selftest.sh 60 -> 23
+- service-java-selftest.sh 128 -> 93
+- mysql-selftest.sh 97 -> 65
+- install-hosts-selftest.sh 83 -> 52
+- eval-power-selftest.sh 2 -> 32
+- oracle-selftest.sh 45 -> 15
 
 Step "trace the cached rows" = 649 of 654 s. Per suite (log timestamps): brand-strings 14 s,
 gate-hygiene-fitness 22 s, broker-kafka-selftest 541 s, cache-memcached 16 s, infra-terraform 57 s.
@@ -119,3 +116,81 @@ Fix: a per-row column `@plain-strace` in benchmarks/suite-inputs.tsv; the tracer
 declares it (scripts/suite-inputs-check.sh); the cache recorder and the CI planner ignore the column (it is no pathspec).
 Only select-example-selftest declares it; the other rows (kafka 541 s -> 101 s on shard 0) keep the filter.
 No retry anywhere. Proof: suite-inputs-check-selftest cases bpf_default_row / plain_strace_row.
+
+---
+
+## p50 follow-up: `fast gates (secret scan, lint, check-fast)` (2026-12-12, p50)
+
+## Before (last 3 completed master push runs, one `gh run view --job` each)
+
+| run | check-fast step | secret scan | whole job (steps) |
+|---|---|---|---|
+| 49028103331 | 125 s | 13 s | about 150 s |
+| 49028016707 | 84 s | 7 s | about 105 s |
+| 49027264393 | 122 s | 12 s | about 145 s |
+
+Per gate inside check-fast (run 49028103331, from the log timestamps):
+
+1. `shell-correctness` (make lint): **82 s**, `lint: cache on: 0 hit(s), 873 run`. 66% of check-fast.
+2. the other 28 gates, serial: about 40 s (`gate-hygiene` 8, `gates-are-driven*` 9 together, `undefined-helper` 4, `template-version` 2, ...).
+3. gitleaks detect over the history + secret-rules selftest + skill-weight + actionlint: 13+2+2+1 s, single-threaded, not CPU-bound.
+
+## Root cause of sink 1
+
+The shellcheck verdict cache (added by f2df7fb9/981f6bab) was never saved. The cache steps pointed at
+`<temp>/gate-cache`, but `make lint` runs as a gate of `scripts/evidence-record.sh`, whose clean start gives a gate only the
+`run-once.sh` ALLOW list (GATE_CACHE_DIR is `ALLOW_EXTRA`: never reaches a gate). lint-parallel.sh therefore wrote to
+`$XDG_CACHE_HOME/gate-run-cached/<repo>-<hash>/shellcheck`, and every master push logged
+`Path Validation Error ... no cache is being saved` / `Cache not found for input keys: lint-cache-v1-...`. So "warm" never existed.
+
+## Fixes (pr.yaml, `fast` job only; no gate dropped, graph shape unchanged so pr-workflow-graph-selftest holds)
+
+1. The cache steps now cover `<temp>/xdg-cache` and the check-fast step sets `XDG_CACHE_HOME` to it (on the ALLOW list), so the
+   gate really reads and the master push really saves its verdicts.
+2. A PRIMER step right after the cache restore runs `scripts/lint-parallel.sh` in the background (setsid) while the
+   non-CPU steps (gitleaks, secret-rules selftest, skill-weight, actionlint) run; the check-fast step `tail --pid`-waits for it,
+   prints what it did, and the `shell-correctness` gate then serves the verdicts (each hit is verified against its key). The
+   primer's exit is ignored; the gate is still the only verdict and still runs once, as gate 2 of check-fast.
+
+Every check still runs exactly once: shellcheck = gate `shell-correctness` of `make check-fast` in job `fast` (the primer only
+fills the content-keyed cache, it records no evidence line); gitleaks/selftest/actionlint steps are unchanged.
+
+## Not changed on purpose
+
+`lint-parallel.sh` keys any file that can source another on a digest of the whole tree (soundness), so on a commit that touches
+anything those files re-run; only the non-sourcing files are hits on a changed tree, and an unchanged tree is 100%.
+The primer is what removes the other part from the critical path. The recorder's serial gate loop and the attest graph
+({selftests, fast}, pinned by pr-workflow-graph-selftest) are untouched.
+
+## After (master push runs, measured from the job steps)
+
+| run | cache | check-fast | whole job | notes |
+|---|---|---|---|---|
+| 49033224658 (4ed9f141) | cold (first save) | 100 s | 143 s | primer 878 run in 95 s; gate `878 hit(s), 0 run` (2 s); cache saved |
+| 49033545518 (1312489c) | warm | 87 s | 138 s | primer `565 hit(s), 315 run` in 41 s of wait; gate `880 hit(s), 0 run` |
+
+NOT UNDER 120 s. The cache and primer work as designed (the gate is a 2-3 s pure hit, every file served once), but the job is
+CPU-bound: the runner is a 2-vCPU `ubuntu-latest` (private repo), the 315 files that `source` something are re-run on any tree
+change (their key is the whole-tree digest, deliberately), and the non-lint gates (about 45 s serial) plus gitleaks (13-29 s)
+cannot overlap with the lint gate because it is the 2nd gate of the recorder. Core-seconds: about 29 gitleaks + 7 selftest + 45
+gates + about 160 shellcheck (2 cores) = about 250, so about 125 s wall is the floor without removing work.
+Next steps that would remove work, each needing its own change (not done here): (a) a narrower digest for sourcing files
+(the files they can reach, not the whole tree), (b) run the shell-correctness gate last in the recorder so the primer overlaps
+the 45 s of gates (PRE_IDS order is pinned), (c) a 4-vCPU runner for this job, (d) a separate `lint` job that `fast` needs
+(pr-workflow-graph-selftest pins attest.needs and the fast-lines flow, so it needs a coordinated selftest change).
+
+## Correction (2026-12-12, run on cbbfba6f): the `--seccomp-bpf` hypothesis above is REFUTED
+select-example-selftest already carried `@plain-strace` (no `--seccomp-bpf`) on cbbfba6f and still died:
+`FAIL scripts/tests/select-example-selftest.sh: the suite exited 1 under strace ... go build ./... | strace:
+ptrace(PTRACE_LISTEN,pid:7301,sig:0): Input/output error`. Plain `strace -ff` hits the same EIO on `go build` (a
+multi-threaded tracee, the known strace group-stop race), so the filter was never the cause. More strace flags are not the
+next step. No retry.
+Mechanism now: row column `@untraceable:<YYYY-MM-DD>:<reason>` (date mandatory, <= 2026-12-26, FAIL once past, refused
+without date or reason). scripts/suite-inputs-check.sh does not trace that row, prints `UNTRACED <suite> until <date>:
+<reason>`, and keeps its declared inputs (cache key, pre-push guard); the CI planner and the cache recorder ignore the column.
+`@plain-strace` stays (cheap, no other row uses it today).
+Next step before 2026-12-26: trace select-example-selftest with its Go build cache pre-warmed (so `go build` forks no
+compile fan-out under the tracer), or under another tracer (`bpftrace` or fanotify-based file-access logging), then drop
+the flag.
+
+Mutation: deleting the select-example exception row makes time-budget-check FAIL (1 failure); restored, 0 failures.

@@ -64,6 +64,30 @@ docfx doc-ghost "$(docrow 7=replication-lag-reads,ghost-card)"; expect doc-names
 docfx doc-uncited "$(docrow)"; sed -i.bak 's/ \[cite: doc:fx-doc §Section 4.2\]//' "$tmp/doc-uncited/$a" && rm -f "$tmp/doc-uncited/$a.bak"
 expect doc-row-never-cited "that card does not cite it" "$tmp/doc-uncited" --index "$tmp/doc-uncited.tsv"
 
+# bench: sources (a measurement this repo ran): row = id title harness results seed statistic scope authoritative_for figure
+export CARD_LINT_ROOT="$tmp/broot"; mkdir -p "$tmp/broot/bench"; printf '# harness\n' > "$tmp/broot/bench/run.py"
+printf 'seed = 7\nhit_gain_points = 0.48\n\n# table\n' > "$tmp/broot/bench/res.txt"
+benchrow() { local f=("bench:fx-bench" "Fixture replay" "bench/run.py" "bench/res.txt" "7" "hit_gain_points" "synthetic trace, hit ratio only never latency" "replication-lag-reads" "0.48"); local i; for i in "$@"; do f[${i%%=*}]="${i#*=}"; done; (IFS="$DT"; printf '%s\n' "${f[*]}"); }
+benchfx() {  # NAME ROW...: the first card cites the bench on its Reversal trigger
+  fresh "$1"; sed -i.bak '/^Reversal trigger:/s/$/ [cite: bench:fx-bench]/' "$tmp/$1/$a" && rm -f "$tmp/$1/$a.bak"
+  { cat "$idx"; shift; printf '%s\n' "$@"; } > "$tmp/$1.tsv"
+}
+benchfx bn-ok "$(benchrow)"; accepts bench-cite-passes "$tmp/bn-ok" --index "$tmp/bn-ok.tsv"
+benchfx bn-gone; expect bench-id-missing-from-index "cite bench:fx-bench unknown" "$tmp/bn-gone" --index "$tmp/bn-gone.tsv"
+benchfx bn-noharn "$(benchrow 2=bench/none.py)"; expect bench-harness-missing "harness bench/none.py is not a file of the repository" "$tmp/bn-noharn" --index "$tmp/bn-noharn.tsv"
+benchfx bn-nores "$(benchrow 3=bench/none.txt)"; expect bench-results-missing "results bench/none.txt is not a file of the repository" "$tmp/bn-nores" --index "$tmp/bn-nores.tsv"
+benchfx bn-dotdot "$(benchrow 2=../x.py)"; expect bench-path-escapes-root "is not a plain relative repo path" "$tmp/bn-dotdot" --index "$tmp/bn-dotdot.tsv"
+benchfx bn-abs "$(benchrow 3=/etc/hosts)"; expect bench-absolute-path "is not a plain relative repo path" "$tmp/bn-abs" --index "$tmp/bn-abs.tsv"
+benchfx bn-fig "$(benchrow 8=0.49)"; expect bench-figure-not-in-results "does not state 'hit_gain_points = 0.49'" "$tmp/bn-fig" --index "$tmp/bn-fig.tsv"
+benchfx bn-stat "$(benchrow 5=other_stat)"; expect bench-statistic-not-in-results "does not state 'other_stat = 0.48'" "$tmp/bn-stat" --index "$tmp/bn-stat.tsv"
+benchfx bn-seed "$(benchrow 4=seven)"; expect bench-seed-not-integer "is not an integer" "$tmp/bn-seed" --index "$tmp/bn-seed.tsv"
+benchfx bn-scope "$(benchrow 6=synthetic)"; expect bench-scope-too-thin "must say in 5+ words what does not transfer" "$tmp/bn-scope" --index "$tmp/bn-scope.tsv"
+benchfx bn-nofig "$(benchrow 8=ten)"; expect bench-figure-without-number "holds no number" "$tmp/bn-nofig" --index "$tmp/bn-nofig.tsv"
+benchfx bn-short "$(printf 'bench:fx-bench\tFixture\tbench/run.py')"; expect bench-row-too-short "bench row needs 9 tab-separated columns" "$tmp/bn-short" --index "$tmp/bn-short.tsv"
+benchfx bn-unlisted "$(benchrow 7=cache-aside-invalidation)"; expect bench-cited-by-unlisted-card "does not list" "$tmp/bn-unlisted" --index "$tmp/bn-unlisted.tsv"
+benchfx bn-uncited "$(benchrow)"; sed -i.bak 's/ \[cite: bench:fx-bench\]//' "$tmp/bn-uncited/$a" && rm -f "$tmp/bn-uncited/$a.bak"
+expect bench-row-never-cited "that card does not cite it" "$tmp/bn-uncited" --index "$tmp/bn-uncited.tsv"
+
 mutant missing-cite $a '/^cite:/d' 'malformed cite'
 mutant missing-decision $a '/^decision:/d' 'missing field decision'
 mutant unknown-module $a 's/^tools: .*/tools: db-postgres, db-nonexistent/' 'unknown module id db-nonexistent'

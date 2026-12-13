@@ -4,6 +4,7 @@
 # `.` means NOT YET MEASURED: sound (the whole repo keys the suite) but never a cache hit after any change. Narrow a row only with
 # `bash scripts/suite-inputs-check.sh <suite>` green on the narrower list. A suite id missing here refuses to run cached.
 # `.` on a MEASURED row is a finding, not a gap: python3 started in the repo root lists the root and probes `-`, so the suites that run python3 declare the whole tree.
+# `@untraceable:<YYYY-MM-DD>:<reason>` (a row column): do not trace this suite (strace itself dies on it); date mandatory, <= 2026-12-26, FAIL after it; prints `UNTRACED`; the declared inputs still key the cache and the pre-push guard.
 # `@plain-strace` (a row column): trace this suite without `--seccomp-bpf`. Needed by a suite that runs a multi-threaded toolchain (go build): under the filter strace died with `ptrace(PTRACE_LISTEN): Input/output error` on a group-stop race (notes/cycles/2026-12-12-ci-job-budget.md). Every other row keeps the filter.
 # `@tools` is the shared row: programs executed from outside the repo (by basename) that every measured suite may run; a row may add its own
 # `tool:<name>` columns. suite-inputs-check.sh fails on an executed program that is not declared. The cache wrapper must key each declared tool
@@ -82,13 +83,14 @@ scripts/tests/monorepo-root-ci-selftest.sh	.	tool:cksum	tool:getconf	tool:ln	too
 scripts/tests/monorepo-root-matrix-selftest.sh	.
 scripts/tests/monorepo-root-rules-selftest.sh	.
 scripts/tests/monorepo-root-tail-selftest.sh	.
+scripts/tests/crud-checkfast-parity-selftest.sh	.
 scripts/tests/mutation-baseline-selftest.sh	.
 scripts/tests/plan-dag-selftest.sh	.
 scripts/tests/pr-workflow-graph-selftest.sh	.
 scripts/tests/registration-parity-selftest.sh	.
 scripts/tests/run-once-fail-lines-selftest.sh	.
 scripts/tests/run-once-selftest.sh	.
-scripts/tests/select-example-selftest.sh	scripts/tests/select-example-selftest.sh	prod-new/template	prod-new/template-crud	prod-new/scripts	tool:mv	tool:tar	@plain-strace
+scripts/tests/select-example-selftest.sh	scripts/tests/select-example-selftest.sh	prod-new/template	prod-new/template-crud	prod-new/scripts	tool:mv	tool:tar	@untraceable:2026-12-26:strace PTRACE_LISTEN EIO on go build (plain and seccomp-bpf), see notes/cycles/2026-12-12-ci-job-budget.md
 scripts/tests/selftest-pool-selftest.sh	.
 scripts/tests/service-python-gates-selftest.sh	.
 scripts/tests/template-vendored-list-selftest.sh	.
@@ -162,7 +164,10 @@ scripts/tests/assembled-unit-sqlite-verify-selftest.sh	.
 scripts/tests/doc-templates-selftest.sh	.
 scripts/tests/pin-drift-selftest.sh	scripts/tests/pin-drift-selftest.sh	scripts/pin-drift.py	tool:cksum	tool:seq
 _shared/probes/write-mask-check-selftest.sh	_shared/probes/write-mask-check-selftest.sh	_shared/probes/write-mask-check.sh	tool:env
+scripts/tests/prepush-budget-selftest.sh	.
+scripts/tests/prepush-extra-inputs-replay-selftest.sh	.
 scripts/tests/prepush-guard-selftest.sh	.
 scripts/tests/suite-inputs-shards-selftest.sh	scripts/tests/suite-inputs-shards-selftest.sh	scripts/suite-inputs-ci.sh	benchmarks/suite-inputs-shards.tsv	benchmarks/suite-inputs.tsv	tool:uniq
 scripts/tests/report-cost-selftest.sh	.
 scripts/tests/secret-rules-selftest.sh	.
+scripts/tests/eval-heldout-seen-selftest.sh	.

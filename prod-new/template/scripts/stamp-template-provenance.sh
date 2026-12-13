@@ -21,8 +21,13 @@ VENDORED=(
   scripts/error-handling-fitness.sh
   scripts/gate-hygiene-fitness.sh
   scripts/actions-pinned-fitness.sh
+  scripts/verify-attestation.sh
   scripts/workflow-permissions-fitness.sh
   scripts/image-pinned-fitness.sh
+  scripts/dependabot-coverage-fitness.sh
+  scripts/dependabot-schema-validate.py
+  scripts/dependabot-2.0.schema.json
+  scripts/reproducible-build-check.sh
   scripts/kill-durability.sh
   scripts/check-template-drift.sh
   scripts/row-vacuity-sweep.sh
@@ -68,8 +73,12 @@ VENDORED=(
   scripts/tests/check-registries-selftest.sh
   scripts/tests/error-handling-fitness-selftest.sh
   scripts/tests/actions-pinned-fitness-selftest.sh
+  scripts/tests/verify-attestation-selftest.sh
   scripts/tests/workflow-permissions-fitness-selftest.sh
   scripts/tests/image-pinned-fitness-selftest.sh
+  scripts/tests/dependabot-coverage-fitness-selftest.sh
+  scripts/tests/dependabot-schema-selftest.sh
+  scripts/tests/reproducible-build-check-selftest.sh
   scripts/tests/kill-durability-state-selftest.sh
   scripts/tests/check-template-drift-selftest.sh
   scripts/tests/probe-selftests-skip-selftest.sh

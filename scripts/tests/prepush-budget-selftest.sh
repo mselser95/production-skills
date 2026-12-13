@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# prepush-budget-selftest.sh -- the pre-push guard's per-push wall budget (PREPUSH_WALL_BUDGET): ranked selection, loud deferral, catchers kept.
+# Fixture repo with a fixture table of suites (weights chosen so the budget binds); a second block replays the REAL catcher / suite tables
+# against the 5 real faults of notes/papers/2026-12-12-prepush-selection-recall.md. GUARD=<file> / CATCHERS_TSV=<file> swap the script / table
+# for a mutation proof (a guard that ignores the budget, or says nothing when it defers, is RED).
+# provenance: candidate; ttl: 2027-03-31; pinning: true
+# Exit: 0 all cases ok - 1 a case failed - 2 cannot run.
+set -uo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+guard="${GUARD:-$root/scripts/prepush-guard.sh}"
+catchers="${CATCHERS_TSV:-$root/benchmarks/prepush-extra-inputs.tsv}"
+[[ -f "$guard" && -f "$catchers" ]] || { echo "FAIL: missing guard or catcher table" >&2; exit 2; }
+for v in $(env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/\1/p'); do case "$v" in GIT_EDITOR|GIT_PAGER|GIT_SSH|GIT_SSH_COMMAND|GIT_ASKPASS|GIT_TERMINAL_PROMPT) ;; *) unset "$v" ;; esac; done
+unset PREPUSH_HEAVY PREPUSH_SUITE_BUDGET PREPUSH_WALL_BUDGET PREPUSH_IN_WT
+T="$(mktemp -d "${TMPDIR:-/tmp}/pe-budget.XXXXXX")" || exit 2
+trap 'rm -rf "$T"' EXIT
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+CASES=0; FAILED=0
+check() { CASES=$((CASES + 1)); if [[ "$2" == "$3" ]]; then printf '  ok   %-84s %s\n' "$1" "$3"; else printf '  FAIL %-84s expected=%s actual=%s\n' "$1" "$2" "$3"; FAILED=$((FAILED + 1)); fi; }
+count() { grep -cE "$2" "$1" || true; }
+
+# ---- block 1: fixture tables --------------------------------------------------------------------------------------------------------
+F="$T/f"; git init -q -b master "$F" || exit 2
+cd "$F" || exit 2
+mkdir -p scripts benchmarks src
+cp "$guard" scripts/prepush-guard.sh
+{ for i in 1 2 3 4 5 6 7 8 9 10; do printf 's/n%s-selftest.sh\t30\n' "$i"; done
+  printf 's/k-selftest.sh\t40\ns/z-selftest.sh\t70\ns/q-selftest.sh\t30\n'; } > benchmarks/selftest-weights.tsv
+{ for i in 1 2 3 4 5 6 7 8 9 10; do printf 's/n%s-selftest.sh\tsrc\n' "$i"; done
+  printf 's/k-selftest.sh\tsrc\ns/z-selftest.sh\tsrc\ns/q-selftest.sh\tsrc\n'; } > benchmarks/suite-inputs.tsv
+printf '@catcher\ts/k-selftest.sh\tfixture catcher\n@catcher\ts/z-selftest.sh\tfixture catcher over the budget alone\n' > benchmarks/prepush-extra-inputs.tsv
+printf 's/q-selftest.sh\ttouch quick.mark\t3\n' > benchmarks/prepush-quick.tsv
+mkdir -p s; for f in n1 n2 n3 n4 n5 n6 n7 n8 n9 n10 k z q; do printf '#!/usr/bin/env bash\nexit 0\n' > "s/$f-selftest.sh"; done
+echo a > src/a; git add -A && git commit -q -m base || exit 2
+base=$(git rev-parse HEAD)
+echo b >> src/a; git add -A && git commit -q -m touch || exit 2
+plan() { PREPUSH_WALL_BUDGET="${1:-}" bash scripts/prepush-guard.sh --base "$base" --head HEAD --plan 2>&1; }
+[[ -z "${1:-}" ]] || true
+plan 60 > "$T/p60"; plan 10 > "$T/p10"; plan 1000 > "$T/p1000"
+check "budget 60: the catchers and the cheapest-first rest are selected, the rest deferred (3 + ...)" "yes yes" "$(grep -q 'select	suite	s/k-selftest.sh' "$T/p60" && echo yes) $(grep -q 'select	suite	s/z-selftest.sh' "$T/p60" && echo yes)"
+check "budget 60: the selected suites' estimated wall fits the budget (non-catchers selected: at most 5)" "yes" "$([[ "$(count "$T/p60" 'select	suite	s/(n|q)')" -le 5 ]] && echo yes)"
+check "budget 60: at least one suite is deferred, each with its estimate and 'CI runs it'" "yes" "$([[ "$(count "$T/p60" '^defer	suite	s/n.*	30	CI runs it')" -ge 1 ]] && echo yes)"
+check "budget 60: selected + deferred = every candidate (nothing silently dropped)" "13" "$(( $(count "$T/p60" '^(select|defer)	suite	') ))"
+check "budget 60: z (70 s, over the budget by itself) is a catcher: kept, and a note says why" "yes" "$(grep -q 'note	suite	s/z-selftest.sh	70	over the 60s wall budget by itself, runs anyway: caught real faults: fixture catcher over' "$T/p60" && echo yes)"
+check "budget 10: every catcher still selected, every non-catcher deferred" "2 0 11" "$(count "$T/p10" '^select	suite	s/[kz]-') $(count "$T/p10" '^select	suite	s/[nq]') $(count "$T/p10" '^defer	suite	')"
+check "budget 1000: nothing deferred" "0" "$(count "$T/p1000" '^defer	')"
+# a real (non-plan) run: deferral printed by name with its estimate, quick part runs, exit allowed
+PREPUSH_WALL_BUDGET=60 PREPUSH_SUITE_BUDGET=1000 bash scripts/prepush-guard.sh --base "$base" --head HEAD > "$T/run.out" 2>&1; echo $? > "$T/run.rc"
+check "run: exit 0 (deferral is not a block)" "0" "$(cat "$T/run.rc")"
+check "run: prints 'deferred: <suite> (est 30 s) — CI runs it' for a deferred suite" "yes" "$(grep -qE 'deferred: s/(n[0-9]+|q)-selftest.sh \(est 30 s\) — CI runs it' "$T/run.out" && echo yes)"
+check "run: prints why z runs although over the budget by itself" "yes" "$(grep -q 'running s/z-selftest.sh (est 70s) although over the 60s wall budget by itself' "$T/run.out" && echo yes)"
+check "run: a catcher is executed (ok line), a deferred suite is not" "yes" "$(grep -q 'ok   s/k-selftest.sh' "$T/run.out" && ! grep -qE 'ok   s/n10-selftest.sh' "$T/run.out" && echo yes)"
+PREPUSH_WALL_BUDGET=10 PREPUSH_SUITE_BUDGET=1000 bash scripts/prepush-guard.sh --base "$base" --head HEAD > "$T/run10.out" 2>&1
+check "run budget 10: q is deferred and its quick part ran (job quick-q-selftest ok)" "yes yes" "$(grep -q 'deferred: s/q-selftest.sh (est 30 s) — CI runs it -- its quick part ran' "$T/run10.out" && echo yes) $(grep -q 'ok    quick-q-selftest' "$T/run10.out" && echo yes)"
+
+# ---- block 2: the REAL tables against the real faults ------------------------------------------------------------------------------------
+R="$T/r"; git init -q -b master "$R" || exit 2
+cd "$R" || exit 2
+mkdir -p scripts benchmarks notes
+cp "$guard" scripts/prepush-guard.sh
+cp "$root/benchmarks/suite-inputs.tsv" "$root/benchmarks/selftest-weights.tsv" benchmarks/
+cp "$catchers" benchmarks/prepush-extra-inputs.tsv
+{ grep -hv '^#' benchmarks/suite-inputs.tsv benchmarks/prepush-extra-inputs.tsv | grep -v '^@' | cut -f1; } | sort -u | while IFS= read -r s; do
+  [[ -n "$s" ]] || continue; mkdir -p "$(dirname "$s")"; : > "$s"; done
+echo x > notes/n.md; git add -A && git commit -q -m base || exit 2
+rbase=$(git rev-parse HEAD)
+# every path of the 5 replayed faults, plus a crowd of other inputs, in ONE push: the budget must bind and still keep each catcher
+touch_all() { for p in "$@"; do mkdir -p "$(dirname "$p")"; echo "c $RANDOM" >> "$p"; done; git add -A; git commit -q -m crowd; }
+touch_all .github/workflows/pr.yaml prod-new/template/.github/workflows/pr.yaml prod-new/template/Makefile benchmarks/selftest-weights.tsv prod-new/template/scripts/y.sh \
+  prod-new/modules/service-java/x prod-new/modules/service-kotlin/x prod-new/modules/service-scala/x prod-new/modules/service-php/x prod-new/modules/monorepo-root/x \
+  prod-new/modules/design-system/x prod-new/modules/service-node/x scripts/assemble.py scripts/integration-train.py prod-new/modules/db-postgres/x
+bash scripts/prepush-guard.sh --plan --base "$rbase" --head HEAD > "$T/real.plan" 2>&1
+for s in scripts/tests/pr-workflow-graph-selftest.sh scripts/tests/monorepo-root-ci-selftest.sh _shared/probes/acceptance-audit-selftest.sh prod-new/modules/db-postgres/scripts/tests/db-observability-selftest.sh; do
+  check "real crowd push: catcher $(basename "$s") stays selected" yes "$(grep -qF "select	suite	$s	" "$T/real.plan" && echo yes)"
+done
+check "real crowd push: catcher template-vendored-list-selftest stays selected (88bfeea4 class)" yes "$(grep -qF 'select	suite	scripts/tests/template-vendored-list-selftest.sh	' "$T/real.plan" && echo yes)"
+check "real crowd push: non-catchers ARE deferred, each printed as a defer line" yes "$([[ "$(count "$T/real.plan" '^defer	suite	')" -ge 3 ]] && echo yes)"
+check "real crowd push: the plan's non-catcher selection fits the 60 s wall budget" yes "$(awk -F'\t' '$1=="select"&&$2=="suite"{print $3 "\t" $4}' "$T/real.plan" | while IFS=$'\t' read -r s w; do
+  grep -qF "@catcher	$s" benchmarks/prepush-extra-inputs.tsv || echo "$w"; done | awk '{t+=$1; if($1>m)m=$1} END {e=int((t+3)/4); print ((e<=60||m>60)?"yes":"no")}')"
+printf 'prepush-budget selftest: %s case(s), %s failed\n' "$CASES" "$FAILED"
+[[ "$FAILED" == 0 ]]

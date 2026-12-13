@@ -92,3 +92,72 @@ Not proven: the pages were fetched once with curl and the sentences located in t
 `accessed` date is the only version pin (Redis and PostgreSQL use `latest`/`current` URLs). The Stripe 24 h is a retention age
 the vendor applies, used as a retry-horizon default; the DynamoDB figure is a per-partition design capacity for that product, and
 the card's generic "partition capacity" now cites it as the example. Check the section and number again before a card leans on them.
+
+## Second pass over the 16 (p51, 2026-12-12)
+
+Result: 0 of the 16 newly sourced; the top-25 count stays 9 of 25 carrying a `[cite:]`, 16 `[own:]`. No `doc:` row and no card
+text changed. Pages read in full this pass (curl, text extracted, searched for the figure or a number the trigger derives from):
+
+| page | section read | what it states | why it does not source a trigger |
+|------|--------------|----------------|----------------------------------|
+| https://etcd.io/docs/v3.5/tuning/ | "Time parameters" | heartbeat about max(avg RTT) x 0.5-1.5; election timeout default 1000 ms | tunes etcd's own leader timeouts; says nothing about a 100 ms lock wait on a row lease (consensus-when-you-need-it) or a 150 ms region round trip |
+| https://kubernetes.io/docs/setup/best-practices/cluster-large/ | page body | cluster limits (nodes, pods per node) | a product ceiling, not a "10 services" move-to-orchestrator point (deployment-substrate-choice) |
+| https://debezium.io/documentation/reference/stable/connectors/postgresql.html | WAL disk-space notes | warns an unread slot retains WAL without bound; no byte figure | no 1 GB or any size threshold (change-data-capture) |
+| https://www.postgresql.org/docs/current/transaction-iso.html | "Serializable Isolation Level" | applications must retry serialization failures; no abort share | no 5% (isolation-level-choice) |
+| https://www.postgresql.org/docs/current/warm-standby.html | "Synchronous Replication" | sync commit waits for the standby; no latency share | no 20% (leader-failover-and-sync-replication) |
+
+Left `[own:]` with their calibration notes: change-data-capture, oltp-vs-analytics-store, consensus-when-you-need-it,
+multi-region-write-topology, index-and-access-path-choice, deployment-substrate-choice, batch-pipeline-design,
+log-vs-queue-messaging, isolation-level-choice, cross-service-transactions, cache-sizing-and-admission,
+cache-consistency-at-scale, stream-processing-semantics, leader-failover-and-sync-replication, cache-aside-and-invalidation,
+derived-data-and-reprocessing. Most are the card author's own break-even arithmetic, which no vendor publishes; citing a page
+for them would cite a page that lacks the figure.
+
+Not proven: absence is from reading the five pages above plus the p45 list, not an exhaustive search; the "beyond the top 25"
+extension was not done.
+
+## Measurement protocols for the 16 `[own:]` triggers (p66, 2026-12-12)
+
+No page states these figures, so the repo measures them. Each row says what a run produces: the statistic that replaces the
+card's number. "Laptop" = one container or local process, no network; "staging" = needs a real multi-node or multi-region setup,
+which this repo does not own, so the row stays a protocol until someone runs it there. Cost = engineer time to build the harness
+plus one run.
+
+| # | card | measure | workload | environment | replacing statistic | cost |
+|---|------|---------|----------|-------------|---------------------|------|
+| 1 | change-data-capture | WAL bytes a stalled slot retains | PostgreSQL, logical slot, consumer paused, write load at 1x/2x/4x the service's peak TPS for the longest outage seen in a quarter | laptop for bytes per write (pgbench + `pg_replication_slots.restart_lsn` lag); disk limit is the target's | `retained_bytes = bytes_per_write x writes_per_s x outage_s`; the trigger becomes a fraction of free disk, not 1 GB | 0.5 day |
+| 2 | oltp-vs-analytics-store | scan time per row and per GB of the OLTP store vs a columnar copy of the same table | one wide fact table (10 M and 100 M rows), 5 typical aggregates | laptop (PostgreSQL vs DuckDB/ClickHouse container) for the ratio; absolute rows/s per node is hardware's | `scan_gb_per_s` and the p95 time of the 5 queries against a stated interactive limit (say 5 s) | 1 day |
+| 3 | consensus-when-you-need-it | acquire-latency p99 of a row lease under N contenders | `UPDATE ... WHERE expires < now()` lease, N = 2..64 workers, renew every 1/3 TTL | laptop PostgreSQL for the shape; the p99 level is the real network RTT's | `p99_acquire_ms` against N; the trigger becomes the N where p99 crosses the renew interval | 0.5 day |
+| 4 | multi-region-write-topology | write latency vs share of non-home writes | home-region leader plus forwarders; inter-region RTT injected (tc netem 30/80/150 ms) | laptop with netem containers for the formula; real RTTs and consensus (Raft) round counts need two regions | `mean_write_ms = base + share x rtt` fitted; the share where it passes the SLO | 1 day (staging for real RTTs) |
+| 5 | index-and-access-path-choice | write cost per extra index and read cost saved | pgbench write mix on a table with 0..6 indexes; reads by the indexed column at 0.1..10% of the mix | laptop PostgreSQL, fixed seed, shared_buffers set; IO on laptop SSD is not a cloud volume | `write_us_per_index` and `read_us_saved`; drop-share = write cost / (read saved x read share) | 0.5 day |
+| 6 | deployment-substrate-choice | hand-kept artefacts per service and incidents from host drift | count deploy scripts, health checks, port maps per service in 3 real repos; drift incidents per quarter | this org's repos and incident log, not a machine | `artefacts_per_service` and `drift_incidents_per_service_quarter` | 1 day, data access |
+| 7 | batch-pipeline-design | scheduler plus warm-up overhead of a run | trivially small batch (1 row) run 100 times on the chosen scheduler | the production scheduler (cron, Airflow, k8s CronJob); laptop is not its startup | `startup_s_p50` and p99; interval floor = startup / 0.2 | 2 hours |
+| 8 | log-vs-queue-messaging | stored bytes and read cost per independent reader | same 1 M messages through a queue (per-reader copy) and a log (shared) with 1..8 readers | laptop Redis streams vs lists or Kafka/RabbitMQ container; bytes are transferable, throughput is not | `stored_bytes(readers)` slope and consumer lag | 1 day |
+| 9 | isolation-level-choice | serialization-abort share and throughput cost | pgbench-style contended transfer workload at READ COMMITTED vs REPEATABLE READ vs SERIALIZABLE, with retry loop | laptop PostgreSQL for the shape; contention level is the workload's, so run at the service's measured hot-row share | `abort_share(contention)` and retry-load; the contention where abort share = 5% | 0.5 day |
+| 10 | cross-service-transactions | share of operations that need a compensation | count sagas that ran a compensation step over a quarter of the service's own logs | production logs | `compensation_share` and `compensation_failure_per_1000` | 1 day, data access |
+| 11 | cache-sizing-and-admission | hit-ratio points bought by 5% more items vs an admission filter | seeded Zipf trace, LRU vs LRU+5% items vs frequency-sketch admission | laptop, deterministic simulation. MEASURED below (`bench:cache-admission-hit-ratio`) | `plus5pct_items_gain_points` | done, 0.5 day |
+| 12 | cache-consistency-at-scale | share of reads that miss their own write vs replica lag | write then read through replica; lag injected 50..1000 ms | laptop PostgreSQL streaming replica with a delayed apply; real lag distribution is the fleet's | `own_write_miss_share(lag_p99)` | 1 day |
+| 13 | stream-processing-semantics | startup time of a batch job vs a long-running stream worker | 100 cold starts of the batch job, 100 restarts of the stream job | the production runtime; same as 7 | `startup_s_p50`; shortest interval where startup <= 20% | 2 hours |
+| 14 | leader-failover-and-sync-replication | commit latency with and without a synchronous follower | pgbench write-only, `synchronous_commit` off/local/on with one standby; RTT injected 0.2..5 ms | laptop two-container PostgreSQL pair; real follower RTT and fsync cost are the deployment's | `commit_p50_ms` ratio sync/async at the real RTT | 0.5 day |
+| 15 | cache-aside-and-invalidation | hop cost vs database read cost, and the hit ratio where they break even | time a cache GET and the DB read for the same 1 M keys, then replay a trace | laptop Redis plus PostgreSQL; the ratio of hop to read is what transfers only on the same network class | `breakeven_hit_ratio = hop / db_read` | 0.5 day |
+| 16 | derived-data-and-reprocessing | drift detectable by an audit sample | plant drift d in 1 M rows, audit with samples of 100..10 000, 1000 trials | laptop, pure simulation (hypergeometric), plus the service's real audit job | `detect_prob(sample, drift)`; sample size for 95% detection at the tolerated drift | 2 hours |
+
+What every row shares: a fixed seed, a results file of `statistic = value` lines, and a README stating the tolerance and what
+does not transfer. A laptop run fixes the SHAPE (a slope, a ratio, a formula); the production LEVEL (disk size, RTT, fleet
+contention) is the deployment's, so a trigger sourced from a laptop run states its formula and its scope, not a universal number.
+
+## First measurement: cache-sizing-and-admission (p66)
+
+Harness `benchmarks/card-thresholds/cache_admission_bench.py` (seeded Zipf trace, 1 M accesses, 100 k keys, 2 000-item cache;
+LRU vs LRU with 5% more items vs LRU with a 4-bit count-min admission filter). Result file `results/cache-admission.txt`.
+Statistic `max_plus5pct_items_gain_points = 0.479`: 5 percent more items buys at most about half a hit-ratio point on this
+trace across Zipf exponents 0.8 / 1.0 / 1.2 (0.479, 0.478, 0.272). So the trigger's 1-point floor is about twice what the memory
+alternative buys, and a filter holding 5% of memory only has to clear that. The filter itself gained 10.0 / 7.1 / 2.0 points
+(an upper bound: a synthetic stationary Zipf is the best case for a frequency filter). The card now cites the measurement.
+Does NOT transfer: the points are for this trace shape (stationary, independent references, unit-size items); a real trace with
+scans, bursts or drift moves both numbers, so the card keeps "replay a production trace" as the production gate. A filter's real
+memory share depends on item size: the sketch is 1.56% of cache memory at 1 KB items and 25% at 64 B items.
+Rerun: `python3 -I -B benchmarks/card-thresholds/cache_admission_bench.py` (about 20 s CPU); rerun tolerance is exact (0.000)
+on the same Python, 0.001 points across platforms.
+
+Not proven: the other 15 are protocols only; the cost estimates are mine; no run on production traffic.

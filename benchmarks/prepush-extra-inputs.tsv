@@ -16,3 +16,48 @@ _shared/probes/skill-weight-selftest.sh	_shared/probes/skill-weight.sh	benchmark
 scripts/tests/evidence-shard-selftest.sh	benchmarks/selftest-weights.tsv	scripts/evidence-record.sh	scripts/run-once.sh	scripts/selftest-weights.sh	.github/workflows/pr.yaml
 @gate	undefined-helper	:(glob)**/*-selftest.sh	scripts/undefined-helper-check.py	scripts/undefined-helper-ci-commands.txt	scripts/tests/lib
 scripts/tests/undefined-helper-check-selftest.sh	:(glob)**/*-selftest.sh	scripts/undefined-helper-check.py	scripts/undefined-helper-ci-commands.txt	scripts/tests/lib
+# --- derived: reading (2026-12-12, p65): the 30 heaviest `.` suites; each row is what the suite reads/sources/assembles (module dir, shared script, fixture lib), cross-checked
+# with the p55 strace logs where one exists. A READ set, not a strace measurement: narrow/replace with a measured row in suite-inputs.tsv. bash-portability-selftest is not listed: the `portab` job runs it on any _shared|prod-* .sh change.
+prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh	prod-new/modules/db-sqlite
+prod-new/modules/service-java/scripts/tests/service-java-selftest.sh	prod-new/modules/service-java	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
+prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest.sh	prod-new/modules/service-kotlin	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
+prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh	prod-new/modules/service-scala	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
+scripts/tests/integration-train-b-selftest.sh	scripts/integration-train.py	scripts/tests/lib/integration-train-fixture.sh
+scripts/tests/integration-train-a-selftest.sh	scripts/integration-train.py	scripts/tests/lib/integration-train-fixture.sh
+prod-new/modules/db-opensearch/scripts/tests/opensearch-selftest.sh	prod-new/modules/db-opensearch
+scripts/tests/service-python-gates-selftest.sh	prod-new/modules/service-python	scripts/assemble.py
+prod-new/modules/service-cpp/scripts/tests/service-cpp-selftest.sh	prod-new/modules/service-cpp
+prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	prod-new/modules/service-node	prod-new/modules/monorepo-root/scripts/lock-verify.py
+_shared/probes/single-suite-run-a-selftest.sh	_shared/probes/single-suite-run-core.sh	_shared/probes/verify-standard.sh	prod-new/template/scripts/coverage.sh
+_shared/probes/single-suite-run-b-selftest.sh	_shared/probes/single-suite-run-core.sh	_shared/probes/verify-standard.sh	prod-new/template/scripts/coverage.sh
+prod-new/modules/db-mysql/scripts/tests/mysql-selftest.sh	prod-new/modules/db-mysql
+scripts/tests/monorepo-root-ci-selftest.sh	prod-new/modules/monorepo-root	scripts/assemble.py	prod-new/template/.github/workflows	prod-new/template/Makefile	prod-new/modules/service-rust	prod-new/modules/service-python	prod-new/modules/service-node/template	:(glob)prod-new/modules/**/Makefile	:(glob)prod-new/modules/**/.github/workflows/*
+scripts/tests/monorepo-root-tail-selftest.sh	prod-new/modules/monorepo-root	prod-new/modules/design-system	prod-new/modules/service-python	prod-new/modules/service-rust	scripts/assemble.py	scripts/tests/lib/monorepo-root-fixture.sh	prod-new/template/Makefile	prod-new/template/.github/workflows
+scripts/tests/monorepo-root-rules-selftest.sh	prod-new/modules/monorepo-root	prod-new/modules/design-system	prod-new/modules/service-python	prod-new/modules/service-rust	scripts/assemble.py	scripts/tests/lib/monorepo-root-fixture.sh	prod-new/template/Makefile	prod-new/template/.github/workflows
+scripts/tests/monorepo-root-matrix-selftest.sh	prod-new/modules/monorepo-root	prod-new/modules/design-system	prod-new/modules/service-python	prod-new/modules/service-rust	scripts/assemble.py	scripts/tests/lib/monorepo-root-fixture.sh	prod-new/template/Makefile	prod-new/template/.github/workflows
+prod-new/modules/db-dynamodb/scripts/tests/dynamodb-selftest.sh	prod-new/modules/db-dynamodb
+scripts/tests/ds-gallery-selftest.sh	prod-new/modules/design-system	prod-new/modules/web-react	prod-new/modules/monorepo-root	scripts/assemble.py
+scripts/tests/install-hosts-selftest.sh	install.sh	scripts/tests/fixtures/install.base.sh.txt
+prod-new/modules/db-postgres/scripts/tests/db-observability-selftest.sh	prod-new/modules/db-postgres
+_shared/probes/acceptance-audit-selftest.sh	Makefile	prod-new/template/Makefile	prod-new/template/scripts/changed-line-coverage.sh
+scripts/tests/ds-ui-selftest.sh	prod-new/modules/design-system	prod-new/modules/monorepo-root	_shared/probes/brand-strings.sh	_shared/brand-denylist.example.txt
+scripts/tests/install-hosts-smoke-selftest.sh	install.sh	agents	.githooks
+_shared/probes/probe-false-fail-selftest.sh	_shared/probes/verify-standard.sh	scripts/verify-standard.sh
+prod-new/modules/service-php/scripts/tests/service-php-selftest.sh	prod-new/modules/service-php	prod-new/modules/monorepo-root
+prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest.sh	prod-new/modules/service-elixir
+prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	prod-new/modules/service-ruby
+scripts/tests/host-live-smoke-selftest.sh	scripts/host-live-smoke.sh	install.sh	benchmarks/eval/hosts	scripts/mutant-shard.sh
+scripts/tests/pr-workflow-graph-selftest.sh	.github/workflows/pr.yaml	Makefile	scripts/module-rules-test.sh	scripts/suite-inputs-ci.sh	scripts/suite-inputs-check.sh	scripts/time-budget-check.py	scripts/run-once.sh	benchmarks/suite-inputs.tsv	prod-new/template/go.mod
+scripts/tests/prepush-extra-inputs-replay-selftest.sh	scripts/prepush-guard.sh	benchmarks/prepush-extra-inputs.tsv	benchmarks/suite-inputs.tsv
+scripts/tests/prepush-budget-selftest.sh	scripts/prepush-guard.sh	benchmarks/prepush-quick.tsv	benchmarks/selftest-weights.tsv
+# @catcher rows: suites the pre-push guard never defers under its wall budget (PREPUSH_WALL_BUDGET); each ALONE caught a fault that reached master.
+# `@catcher<TAB>suite<TAB>faults`: fault numbers are rows of notes/papers/2026-12-12-mutant-real-fault-coupling.md, commits those of
+# notes/papers/2026-12-12-prepush-selection-recall.md. A catcher over the budget by itself still runs (the guard says why). Add a row when a
+# post-submit failure shows one suite alone would have caught it.
+@catcher	scripts/tests/pr-workflow-graph-selftest.sh	f2df7fb9 pr.yaml job graph (coupling #2)
+@catcher	scripts/tests/monorepo-root-ci-selftest.sh	2e14680b, 0ee04062 template pr.yaml / Makefile
+@catcher	_shared/probes/acceptance-audit-selftest.sh	88bfeea4 template Makefile
+@catcher	scripts/tests/template-vendored-list-selftest.sh	VENDORED list (coupling #3, #5: 40476c9c, fab84e08)
+@catcher	scripts/tests/time-budget-check-selftest.sh	stale time-budget.tsv (coupling #6: c96c48a1)
+@catcher	_shared/probes/skill-weight-selftest.sh	SKILL.md over 500 lines (coupling #1: 0cbebbd1)
+@catcher	prod-new/modules/db-postgres/scripts/tests/db-observability-selftest.sh	db pre-pull loop anchor (coupling #2b: f2df7fb9)

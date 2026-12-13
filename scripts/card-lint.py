@@ -11,6 +11,7 @@ usage: python3 -I -B card-lint.py CARDS_DIR (--index TSV | --no-index) [--also D
                  Choose/Avoid/Failure-modes bullets citing src)
   Library-wide [own:] checks over CARDS_DIR (rules in SCHEMA.md "Reasons"): no tail of >= 4 words shared by more than
   TAIL_MAX reasons, and filler reasons capped by '# max-filler: N' in CARDS_DIR/ratchet.tsv (absent = 0).
+  CARD_LINT_ROOT (env)  repo root that a bench: row's harness/results paths resolve under (default: the repo of this script)
   --modules DIR  module tree (default: <repo>/prod-new/modules); ids are read from each module.json
 Always prints one summary line ("card-lint: N ok" / "card-lint: N findings"); exit 0 only with no finding, 1 findings, 2 refused (usage, unreadable or
 missing index, no cards, no modules, an internal error): nothing was checked, which is never a pass.
@@ -19,9 +20,12 @@ import hashlib, json, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-CITE_RE = re.compile(r"^(ddia(\d):ch\d{2}(\.[A-Za-z0-9-]+)?|paper:[a-z0-9][a-z0-9-]*|doc:[a-z0-9][a-z0-9-]*)$")
+CITE_RE = re.compile(r"^(ddia(\d):ch\d{2}(\.[A-Za-z0-9-]+)?|paper:[a-z0-9][a-z0-9-]*|doc:[a-z0-9][a-z0-9-]*|bench:[a-z0-9][a-z0-9-]*)$")
 # doc: rows of the index (vendor / official documentation): id, title, vendor, version, url, accessed, section, authoritative_for, figure
 DOC_COLS = ["id", "title", "vendor", "version", "url", "accessed", "section", "authoritative_for", "figure"]
+# bench: rows (a measurement this repo ran): the harness and results file are repo paths; the results file must hold `statistic = figure`
+BENCH_COLS = ["id", "title", "harness", "results", "seed", "statistic", "scope", "authoritative_for", "figure"]
+BENCH_PATH_RE = re.compile(r"^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$")
 DOC_URL_RE = re.compile(r"^https://[^\s/]+\.[^\s/]+/\S*$")
 DOC_DATE_RE = re.compile(r"^20\d\d-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$")
 KEYS_REQ = ["id", "cite", "evidence", "thresholds", "decision", "tools", "related"]
@@ -530,7 +534,7 @@ def check_card(rel, hdr, body, ctx, findings):
     cite = hdr.get("cite", "")
     cm = CITE_RE.match(cite)
     if not cm:
-        add("missing or malformed cite (ddiaN:chNN[.sec] | paper:id | doc:id)")
+        add("missing or malformed cite (ddiaN:chNN[.sec] | paper:id | doc:id | bench:id)")
     elif index is not None and cite.split(".")[0] not in index:
         add("cite %s is not a row of the index" % cite)
     if cite.startswith("ddia"):
@@ -757,6 +761,7 @@ def run(argv, findings):
                 break
     if index is not None:
         doc_checks(index, parsed, set(seen), findings)
+        bench_checks(index, parsed, set(seen), findings)
     if n == 0:
         refuse(findings, "%s: no cards" % args[0])
     elif parsed:
@@ -791,15 +796,66 @@ def doc_checks(index, parsed, allids, findings):
             add("section %r names no section" % c["section"])
         if c["figure"] and not re.search(r"\d", c["figure"]):
             add("figure %r holds no number" % c["figure"])
-        auth = csv(c["authoritative_for"])
-        for a in auth:
-            if a in cites and did not in cites[a]:
-                add("authoritative for card %s but that card does not cite it" % a)
-            elif a not in allids:
-                add("authoritative_for names unknown card %s" % a)
-        for cid, cs in sorted(cites.items()):
-            if did in cs and cid not in auth:
-                add("cited by card %s, which its authoritative_for column does not list" % cid)
+        wiring(did, c, cites, allids, add)
+
+
+def wiring(did, c, cites, allids, add):
+    """A doc or bench source is cited only by the cards its row names, and each of those must cite it."""
+    auth = csv(c["authoritative_for"])
+    for a in auth:
+        if a in cites and did not in cites[a]:
+            add("authoritative for card %s but that card does not cite it" % a)
+        elif a not in allids:
+            add("authoritative_for names unknown card %s" % a)
+    for cid, cs in sorted(cites.items()):
+        if did in cs and cid not in auth:
+            add("cited by card %s, which its authoritative_for column does not list" % cid)
+
+
+def bench_checks(index, parsed, allids, findings):
+    """bench: rows cite a measurement this repository ran: a harness, the results file it wrote, the seed, the statistic and its
+    figure.  The lint proves the wiring and that the results file still states `statistic = figure`; rerunning the harness is the
+    measurement's own duty (its README states the tolerance)."""
+    root = os.path.realpath(os.environ.get("CARD_LINT_ROOT") or os.path.dirname(HERE))
+    cites = {hdr.get("id", ""): {c.split(".")[0] for c in BULLET_CITE_RE.findall(body)} | {hdr.get("cite", "").split(".")[0]}
+             for _, hdr, body in parsed}
+    for bid, row in sorted(index.items()):
+        if not bid.startswith("bench:"):
+            continue
+        add = lambda m: findings.append("index %s: %s" % (bid, m))
+        if not CITE_RE.match(bid):
+            add("malformed bench id (bench:[a-z0-9-]+)")
+        if len(row) != len(BENCH_COLS):
+            add("bench row needs %d tab-separated columns (%s), has %d" % (len(BENCH_COLS), ", ".join(BENCH_COLS), len(row)))
+            continue
+        c = dict(zip(BENCH_COLS, row))
+        for k in BENCH_COLS[1:]:
+            if not c[k]:
+                add("empty column %s" % k)
+        for k in ("harness", "results"):
+            v = c[k]
+            if not v:
+                continue
+            if not BENCH_PATH_RE.match(v) or ".." in v.split("/"):
+                add("%s %r is not a plain relative repo path" % (k, v))
+            elif not os.path.isfile(os.path.join(root, v)) or not os.path.realpath(os.path.join(root, v)).startswith(root + os.sep):
+                add("%s %s is not a file of the repository" % (k, v))
+        if c["seed"] and not c["seed"].isdigit():
+            add("seed %r is not an integer" % c["seed"])
+        if c["figure"] and not re.search(r"\d", c["figure"]):
+            add("figure %r holds no number" % c["figure"])
+        if c["scope"] and len(c["scope"].split()) < 5:
+            add("scope %r must say in 5+ words what does not transfer to production" % c["scope"])
+        rp = os.path.join(root, c["results"]) if c["results"] and BENCH_PATH_RE.match(c["results"]) else ""
+        if rp and os.path.isfile(rp) and c["statistic"] and c["figure"]:
+            try:
+                with open(rp, encoding="utf-8") as f:
+                    lines = [l.strip() for l in f.read().split("\n")]
+            except (OSError, UnicodeDecodeError):
+                lines = []
+            if "%s = %s" % (c["statistic"], c["figure"]) not in lines:
+                add("results file %s does not state '%s = %s'" % (c["results"], c["statistic"], c["figure"]))
+        wiring(bid, c, cites, allids, add)
 
 
 def main(argv):
