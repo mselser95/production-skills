@@ -98,6 +98,7 @@ scripts/tests/mutation-baseline-selftest.sh	12
 scripts/tests/pin-drift-selftest.sh	4
 scripts/tests/plan-dag-selftest.sh	10
 scripts/tests/pr-workflow-graph-selftest.sh	37
+scripts/tests/prepush-extra-inputs-replay-selftest.sh	15
 scripts/tests/prepush-guard-selftest.sh	7
 scripts/tests/registration-parity-selftest.sh	11
 scripts/tests/repo-units-selftest.sh	2
