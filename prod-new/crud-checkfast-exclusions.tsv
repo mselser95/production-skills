@@ -1,0 +1,4 @@
+# Fitness/selftest targets in prod-new/template's check-fast that prod-new/template-crud's check-fast deliberately does NOT run.
+# `target<TAB>reason`. A target missing from crud's check-fast without a row here FAILs scripts/crud-checkfast-parity.sh.
+# A row whose target is not in the events check-fast, or has no reason, FAILs too. Empty today: the crud tree inherits
+# template/.github/workflows and template/scripts, so every check applies.

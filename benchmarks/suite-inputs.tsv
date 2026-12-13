@@ -83,6 +83,7 @@ scripts/tests/monorepo-root-ci-selftest.sh	.	tool:cksum	tool:getconf	tool:ln	too
 scripts/tests/monorepo-root-matrix-selftest.sh	.
 scripts/tests/monorepo-root-rules-selftest.sh	.
 scripts/tests/monorepo-root-tail-selftest.sh	.
+scripts/tests/crud-checkfast-parity-selftest.sh	.
 scripts/tests/mutation-baseline-selftest.sh	.
 scripts/tests/plan-dag-selftest.sh	.
 scripts/tests/pr-workflow-graph-selftest.sh	.

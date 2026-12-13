@@ -60,8 +60,9 @@ before the `@` (image-pinned-fitness allows it).
 
 ## Not done / limits
 
-- The check reads coverage only, not that GitHub accepts the file or that the
-  labels exist. Flow-style YAML is not read.
+- The check validates against SchemaStore's schema (not GitHub's own parser) and
+  reads coverage; it does not check that the labels exist. Flow-style mappings
+  are refused.
 - `prod-new/modules/monorepo-root` (the npm/pnpm monorepo) owns manifests but
   gets no dependabot.yml: monorepo-assembly-selftest pins its root `.github`
   to exactly the CI workflows, and an existing test is not edited from here.
@@ -71,11 +72,24 @@ before the `@` (image-pinned-fitness allows it).
 - `prod-new/template-crud/Makefile` replaces the template Makefile and its
   `check-fast` lacks `actions-pinned-fitness` and `workflow-permissions-fitness`
   (found while wiring this): a separate gap.
-- Not re-fetched this run: the option names above are from the Dependabot
-  options reference,
-  https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference
-  (`cooldown`, `groups`, `directories`, `labels`), and
-  https://docs.github.com/en/code-security/dependabot/dependabot-version-updates/configuring-dependabot-version-updates
-  Re-read before relying on an exact key.
+- Re-fetched 2026-12-12 (p60): GitHub's Dependabot options reference
+  (https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference)
+  and the SchemaStore schema (https://json.schemastore.org/dependabot-2.0.json,
+  draft-07, vendored as `prod-new/template/scripts/dependabot-2.0.schema.json`).
+  The vended `dependabot.yml` validates against it: no key was wrong
+  (`cooldown.default-days`, `groups.*.patterns|update-types`, `labels`,
+  `schedule.interval: weekly`, `package-ecosystem: gomod|docker|github-actions`
+  are all in both). Corrections to this note: the docs say `default-days` is the
+  default for dependencies without specific rules and "if not specified,
+  Dependabot applies a default cooldown of 3 days" (so omitting it is not "no
+  cooldown"); `cooldown` is for version updates only, not security updates (the
+  earlier "bypass" wording was the same fact); `interval` also takes `daily`,
+  `monthly`, `quarterly`, `semiannually`, `yearly`, `cron`.
+- Validation: `scripts/dependabot-coverage-fitness.sh` now runs
+  `scripts/dependabot-schema-validate.py` against the vendored schema, offline
+  (python3 stdlib: a documented subset YAML reader and draft-07 subset
+  validator that refuse any construct or keyword they do not know). Unknown key,
+  bad enum, bad type, wrong `version` FAIL; proven by
+  `scripts/tests/dependabot-schema-selftest.sh`. Not GitHub's server-side check.
 - This repo (production-skills): no `.github/dependabot.yml`; `.github/` holds
   workflows only. Left as is, by instruction.
