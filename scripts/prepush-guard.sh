@@ -21,6 +21,10 @@
 #              unmeasured `.`, benchmarks/prepush-extra-inputs.tsv), plus every changed selftest itself. Run in their default
 #              mode when their summed weight (selftest-weights.tsv) fits PREPUSH_SUITE_BUDGET (default 120 s of CPU, 4 in parallel);
 #              otherwise LISTED and the push is refused until PREPUSH_HEAVY=ok (then they are skipped, and CI is the net).
+#              BEFORE that cap, a per-push WALL budget (PREPUSH_WALL_BUDGET, default 60 s at the weights' estimate) ranks them: suites that
+#              caught a real fault (`@catcher` rows of benchmarks/prepush-extra-inputs.tsv) and the selftests the push changes always run; the others run cheapest
+#              first while the estimate fits and the rest are printed `deferred: <suite> (est N s) -- CI runs it` (never silent), with their
+#              quick part (benchmarks/prepush-quick.tsv) run instead when the suite offers one. `--plan` prints `defer`/`note` lines.
 # A failure prints the exact command to reproduce and exits 1, which blocks the push.
 #
 # Usage: prepush-guard.sh [--base REV] [--head REV] [--plan]   (default: merge-base with origin/master .. HEAD)
@@ -240,10 +244,51 @@ fi
     w=${w:-60}   # a suite with no weight row counts as heavy-ish; the registry check names the missing row
     printf '%s\t%s\n' "$s" "$w" >> "$T/suites.run"; wsum=$((wsum + w))
   done < "$T/cand.u"
+  # ---- per-push wall budget (PREPUSH_WALL_BUDGET, default 60 s at the weights' estimate) -------------------------------------------
+  # Rank: tier 0 = a suite that caught a real fault (`@catcher` rows of benchmarks/prepush-extra-inputs.tsv: replay + coupling notes of 2026-12-12) or a selftest this
+  # push changes; tier 1 = the rest. Tier 0 is NEVER deferred (one over the budget by itself runs anyway, and the guard says why). Tier 1 is
+  # taken cheapest first while the estimated wall (max(longest, sum/4 workers)) stays inside the budget; the rest is DEFERRED to CI, printed
+  # by name with its estimate, and its cheapest discriminating part (benchmarks/prepush-quick.tsv: suite<TAB>command<TAB>seconds) runs if it has one.
+  wbudget=${PREPUSH_WALL_BUDGET:-60}
+  : > "$T/deferred"; : > "$T/notes"
+  if [[ -s "$T/suites.run" ]]; then
+    while IFS=$'\t' read -r s w; do
+      r=""
+      [[ -f benchmarks/prepush-extra-inputs.tsv ]] && r=$(awk -F'\t' -v s="$s" '$1=="@catcher" && $2==s {print $3; exit}' benchmarks/prepush-extra-inputs.tsv)
+      if [[ -n "$r" ]]; then printf '0\t%s\t%s\t%s\n' "$w" "$s" "caught real faults: $r"
+      elif (( w > ${PREPUSH_SUITE_BUDGET:-120} )); then printf '0\t%s\t%s\t%s\n' "$w" "$s" "heavier than PREPUSH_SUITE_BUDGET: the heavy gate (PREPUSH_HEAVY=ok) decides, never a silent skip"
+      elif grep -qxF "$s" "$T/changed"; then printf '0\t%s\t%s\t%s\n' "$w" "$s" "a selftest this push changes"
+      else printf '1\t%s\t%s\t-\n' "$w" "$s"; fi
+    done < "$T/suites.run" | sort -t$'\t' -k1,1n -k2,2n -k3,3 | awk -F'\t' -v b="$wbudget" '
+      { sum_w=sum+$2; mx_w=(mx>$2?mx:$2); est=int((sum_w+3)/4); if (mx_w>est) est=mx_w
+        if ($1==0 || est<=b) { sum=sum_w; mx=mx_w; print "run\t" $3 "\t" $2;
+          if ($1==0 && $2>b) print "note\t" $3 "\t" $2 "\t" $4 }
+        else print "defer\t" $3 "\t" $2 }' > "$T/budget.out"
+    awk -F'\t' '$1=="run" {print $2 "\t" $3}' "$T/budget.out" > "$T/suites.kept"
+    awk -F'\t' '$1=="defer" {print $2 "\t" $3}' "$T/budget.out" > "$T/deferred"
+    awk -F'\t' '$1=="note" {print $2 "\t" $3 "\t" $4}' "$T/budget.out" > "$T/notes"
+    mv "$T/suites.kept" "$T/suites.run"
+    wsum=$(awk -F'\t' '{t+=$2} END {print t+0}' "$T/suites.run")
+    while IFS=$'\t' read -r s w; do
+      qrow=""; [[ -f benchmarks/prepush-quick.tsv ]] && qrow=$(awk -F'\t' -v s="$s" '$1==s {print $2; exit}' benchmarks/prepush-quick.tsv)
+      if [[ -n "$qrow" ]]; then printf '%s\n' "$s" >> "$T/quick.names"; job "quick-$(basename "$s" .sh)" "$qrow"; fi
+    done < "$T/deferred"
+    while IFS=$'\t' read -r s w r; do
+      [[ "$plan" == 1 ]] && continue
+      echo "prepush-guard: running $s (est ${w}s) although over the ${wbudget}s wall budget by itself: $r" >&2
+    done < "$T/notes"
+    while IFS=$'\t' read -r s w; do
+      [[ "$plan" == 1 ]] && continue
+      q=""; grep -qxF "$s" "$T/quick.names" 2>/dev/null && q=" -- its quick part ran"
+      echo "prepush-guard: deferred: $s (est ${w} s) — CI runs it$q" >&2
+    done < "$T/deferred"
+  fi
   budget=${PREPUSH_SUITE_BUDGET:-120}
   nsuites=$(wc -l < "$T/suites.run" | tr -d ' ')
   if [[ "$plan" == 1 ]]; then
     while IFS=$'\t' read -r s w; do [[ -n "$s" ]] && printf 'select\tsuite\t%s\t%s\n' "$s" "$w" >> "$T/plan.out"; done < "$T/suites.run"
+    while IFS=$'\t' read -r s w; do [[ -n "$s" ]] && printf 'defer\tsuite\t%s\t%s\tCI runs it\n' "$s" "$w" >> "$T/plan.out"; done < "$T/deferred"
+    while IFS=$'\t' read -r s w r; do [[ -n "$s" ]] && printf 'note\tsuite\t%s\t%s\tover the %ss wall budget by itself, runs anyway: %s\n' "$s" "$w" "$wbudget" "$r" >> "$T/plan.out"; done < "$T/notes"
     echo "$wsum" > "$T/plan.wsum"
   elif (( nsuites > 0 )); then
     if (( wsum <= budget )); then
