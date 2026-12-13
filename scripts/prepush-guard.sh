@@ -210,8 +210,12 @@ if [[ -f benchmarks/prepush-extra-inputs.tsv && -f benchmarks/eval/selftest.sh ]
   for evp in $(sort -u "$T/evparts"); do
     evw=$(awk -F'\t' -v p="$evp" '$1==p {print $2; exit}' benchmarks/prepush-eval-weights.tsv 2>/dev/null); evw=${evw:-90}
     evsum=$((evsum + evw))
-    if [[ "$plan" == 1 ]]; then printf 'select\teval\t%s\t%s\n' "$evp" "$evw" >> "$T/plan.out"; else job "eval-$evp" "bash benchmarks/eval/selftest.sh $evp"; fi
+    if [[ "$plan" == 1 ]]; then printf 'select\teval\t%s\t%s\n' "$evp" "$evw" >> "$T/plan.out"; else printf '%s\n' "$evp" >> "$T/evlegs"; fi
   done
+  # ONE job, at most 3 legs at a time: nine legs at once on a busy host ran 3x their CI time and a timing case of leg adapters went red (2026-12-12)
+  if [[ -s "$T/evlegs" ]]; then
+    job eval "xargs -P 3 -I{} bash -c 'p=\$1; s=\$SECONDS; if o=\$(bash benchmarks/eval/selftest.sh \"\$p\" 2>&1); then echo \"ok   eval leg \$p (\$((SECONDS-s))s)\"; else echo \"FAIL eval leg \$p -- reproduce: bash benchmarks/eval/selftest.sh \$p\"; printf \"%s\\n\" \"\$o\" | tail -n 25; exit 1; fi' _ {} < '$T/evlegs'"
+  fi
   echo "$evsum" > "$T/plan.evsum"
 fi
 
