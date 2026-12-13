@@ -65,7 +65,7 @@ if have_index:
         if l.strip() and not l.startswith("#"):
             fl = [x.strip() for x in l.split("\t")]
             src.append(fl[0])
-            if fl[0].startswith("doc:"):
+            if fl[0].startswith(("doc:", "bench:")):
                 doc_auth[fl[0]] = csv(fl[7]) if len(fl) > 7 else []
 if have_index and not src:
     out.append("FAIL index %s has no data rows (--allow-empty is for a MISSING index only)" % opt["--index"]); refused = True
@@ -214,13 +214,13 @@ if os.path.isfile(opt["--ledger"]):
 def ncards(s): return len(bul_n.get(s, {}))
 def backed(s): return [c for c in hdr_cards.get(s, []) if c in bul_n.get(s, {})]
 def doc_live(s): return [c for c in doc_auth.get(s, []) if c in live_ids]
-# a doc: source (vendor documentation) is covered by ONE live card its row names as authoritative for the figure (the lint has
+# a doc: or bench: source (vendor documentation, a measurement of ours) is covered by ONE live card its row names as authoritative for the figure (the lint has
 # already proved that card cites it); the 2-card rule is for books and papers, whose value is breadth. Never THIN.
-def covered(s): return bool(doc_live(s)) if s.startswith("doc:") else bool(backed(s)) or ncards(s) >= K
+def covered(s): return bool(doc_live(s)) if s.startswith(("doc:", "bench:")) else bool(backed(s)) or ncards(s) >= K
 def thin(s):
-    return not s.startswith("doc:") and covered(s) and ((len(backed(s)) == 1 and ncards(s) == 1) or (not backed(s) and ncards(s) == K))
+    return not s.startswith(("doc:", "bench:")) and covered(s) and ((len(backed(s)) == 1 and ncards(s) == 1) or (not backed(s) and ncards(s) == K))
 def why(s):
-    if s.startswith("doc:"):
+    if s.startswith(("doc:", "bench:")):
         return "doc authoritative_for=%s live=%s" % ("+".join(doc_auth.get(s, [])) or "-", "+".join(doc_live(s)) or "-")
     h, b = hdr_cards.get(s, []), bul_n.get(s, {})
     return "header=%s backed=%s bullet-cards=%d in %s" % ("+".join(sorted(h)) or "-", "+".join(sorted(backed(s))) or "-", len(b), ",".join("%s:%d" % kv for kv in sorted(b.items())) or "-")
@@ -235,7 +235,7 @@ def judge(kind, items, covered_by):
         elif (kind, it) in led:
             led_n += 1
         else:
-            out.append("UNCOVERED %s %s%s" % (kind, it, (" (a doc: row needs a live card in its authoritative_for column: %s)" % why(it) if it.startswith("doc:") else " (needs a header cite its own card backs with a decision bullet, or decision bullets in %d distinct cards: %s)" % (K, why(it))) if kind == "source" else ""))
+            out.append("UNCOVERED %s %s%s" % (kind, it, (" (a doc: row needs a live card in its authoritative_for column: %s)" % why(it) if it.startswith(("doc:", "bench:")) else " (needs a header cite its own card backs with a decision bullet, or decision bullets in %d distinct cards: %s)" % (K, why(it))) if kind == "source" else ""))
     for (k, it) in led:
         if k == kind and it not in items and (kind == "module" or have_index):
             out.append("FAIL ledger row for unknown %s %s" % (kind, it))
