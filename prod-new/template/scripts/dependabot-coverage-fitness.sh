@@ -21,10 +21,18 @@
 # a `directories:` item) equals the file's directory, or is a glob matching it
 # (`/*`, `/**/*`). The root directory is "/".
 #
+# VALID too: the file is validated offline against the VENDORED SchemaStore
+# dependabot-2.0 schema (scripts/dependabot-2.0.schema.json) by
+# scripts/dependabot-schema-validate.py: an unknown key (`cooldwon`), a bad enum
+# (`interval: fortnightly`) or a bad type FAILs, because GitHub rejects the whole
+# file and Dependabot silently stops. Schema source: https://json.schemastore.org/dependabot-2.0.json
+# retrieved 2026-12-12 (draft-07). Refresh by re-downloading it over the vendored
+# copy; the validator refuses a schema keyword it does not know.
+#
 # HONEST SCOPE: a line-oriented read of dependabot.yml (block style, one
 # `- package-ecosystem:` per entry; flow style `{...}` is not read and counts as
-# not covered). It checks coverage only: not the schedule, groups, labels or
-# cooldown, and not that GitHub accepts the file. Compose files, k8s manifests
+# not covered). Schema validity is the SchemaStore schema's, not GitHub's own
+# server-side check, and it does not prove the labels exist. Compose files, k8s manifests
 # and Terraform are not detected. A scan that detects no ecosystem at all FAILS:
 # a scan of nothing is not a clean scan.
 #
@@ -34,6 +42,16 @@ set -euo pipefail
 root=${1:-.}
 cfg="$root/.github/dependabot.yml"
 [[ -f "$cfg" ]] || cfg="$root/.github/dependabot.yaml"
+
+# --- valid: the vendored schema (offline), before anything else ---------------
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+if [[ -f "$cfg" ]]; then
+  if ! python3 -I -B "$here/dependabot-schema-validate.py" "$here/dependabot-2.0.schema.json" "$cfg" >&2; then
+    printf 'dependabot-coverage-fitness: FAIL -- %s does not validate against the vendored dependabot-2.0 schema.
+' "$cfg" >&2
+    exit 1
+  fi
+fi
 
 # --- detect: "<ecosystem> <dir>" lines, dir relative to root, "/" for root ----
 detected=$(

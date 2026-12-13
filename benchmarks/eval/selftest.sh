@@ -28,6 +28,9 @@ part_groups() { # <part> -> its groups, one line; non-zero for an unknown part
   esac
 }
 if [[ "${1:-}" == --parts ]]; then echo "$EVAL_PARTS"; exit 0; fi
+# `--part-of <group>` prints the part that owns the group (the pre-push guard derives which eval legs a change selects from this and from the `own`/`owned`
+# guards of selftest.d/, never from a hand-copied list: scripts/prepush-guard.sh, `@eval` rows of benchmarks/prepush-extra-inputs.tsv). Empty + exit 1: no owner.
+if [[ "${1:-}" == --part-of ]]; then for po_p in $EVAL_PARTS; do case " $(part_groups "$po_p") " in *" ${2:-} "*) echo "$po_p"; exit 0 ;; esac; done; exit 1; fi
 PART="${1:-}"
 if [[ -z "$PART" ]] || ! PART_GROUPS="$(part_groups "$PART")"; then
   echo "selftest: FAIL -- part '${PART}' is not one of: $EVAL_PARTS (usage: selftest.sh <part> | --parts)" >&2; exit 2
