@@ -42,6 +42,7 @@ here would be a threshold nobody derived.
 | `observability-provenance-selftest.sh` | 33 |
 | `pin-drift-selftest.sh` | 32 |
 | `policy-coverage-selftest.sh` | 7 |
+| `prepush-budget-selftest.sh` | 19 |
 | `prepush-extra-inputs-replay-selftest.sh` | 6 |
 | `prepush-guard-selftest.sh` | 40 |
 | `probe-excludes-selftest.sh` | 6 |
@@ -137,4 +138,4 @@ here would be a threshold nobody derived.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 19 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **9016** |
+| **total** | **9035** |
