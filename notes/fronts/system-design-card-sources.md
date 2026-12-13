@@ -140,7 +140,7 @@ plus one run.
 | 13 | stream-processing-semantics | startup time of a batch job vs a long-running stream worker | 100 cold starts of the batch job, 100 restarts of the stream job | the production runtime; same as 7 | `startup_s_p50`; shortest interval where startup <= 20% | 2 hours |
 | 14 | leader-failover-and-sync-replication | commit latency with and without a synchronous follower | pgbench write-only, `synchronous_commit` off/local/on with one standby; RTT injected 0.2..5 ms | laptop two-container PostgreSQL pair; real follower RTT and fsync cost are the deployment's | `commit_p50_ms` ratio sync/async at the real RTT | 0.5 day |
 | 15 | cache-aside-and-invalidation | hop cost vs database read cost, and the hit ratio where they break even | time a cache GET and the DB read for the same 1 M keys, then replay a trace | laptop Redis plus PostgreSQL; the ratio of hop to read is what transfers only on the same network class | `breakeven_hit_ratio = hop / db_read` | 0.5 day |
-| 16 | derived-data-and-reprocessing | drift detectable by an audit sample | plant drift d in 1 M rows, audit with samples of 100..10 000, 1000 trials | laptop, pure simulation (hypergeometric), plus the service's real audit job | `detect_prob(sample, drift)`; sample size for 95% detection at the tolerated drift | 2 hours |
+| 16 | derived-data-and-reprocessing | drift detectable by an audit sample | plant drift d in 1 M rows, audit with samples of 100..10 000, 1000 trials | laptop, pure simulation (hypergeometric), plus the service's real audit job | `detect_prob(sample, drift)`; sample size for 95% detection at the tolerated drift | done, 2 hours. MEASURED below (`bench:audit-sample-detection`) |
 
 What every row shares: a fixed seed, a results file of `statistic = value` lines, and a README stating the tolerance and what
 does not transfer. A laptop run fixes the SHAPE (a slope, a ratio, a formula); the production LEVEL (disk size, RTT, fleet
@@ -160,4 +160,12 @@ memory share depends on item size: the sketch is 1.56% of cache memory at 1 KB i
 Rerun: `python3 -I -B benchmarks/card-thresholds/cache_admission_bench.py` (about 20 s CPU); rerun tolerance is exact (0.000)
 on the same Python, 0.001 points across platforms.
 
-Not proven: the other 15 are protocols only; the cost estimates are mine; no run on production traffic.
+Not proven: the other 14 are protocols only; the cost estimates are mine; no run on production traffic.
+
+## Second measurement: derived-data-and-reprocessing (p74)
+
+Harness `benchmarks/card-thresholds/audit_sample_bench.py` (1 M rows, drift 0.01 / 0.1 / 1 percent, samples 100 to 10 000, 1000
+trials per cell, seed 20261212). Statistic `drift0p1_sample_for_95pct_detection = 2990`. A 1000-row sample misses 0.1 percent
+drift 37.3 percent of the time (simulated; exact 36.8), so the card's assumed "cannot see" was an overstatement and its trigger
+now cites the measurement. Does NOT transfer: uniform random sampling of independent drifted rows; clustered drift or a biased
+audit key detects less. Rerun about 8 s CPU, byte-identical on the same Python.
