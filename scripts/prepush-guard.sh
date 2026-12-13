@@ -158,6 +158,59 @@ if [[ -f benchmarks/prepush-extra-inputs.tsv && -f scripts/evidence-record.sh ]]
   done < benchmarks/prepush-extra-inputs.tsv
 fi
 
+# ---- eval harness legs that own a changed file (DATA: `@eval` rows of benchmarks/prepush-extra-inputs.tsv) ---------------------------
+# WHY (ecc9bdb7, 2026-12-12): a BSD-only `stat -f` in a selftest.d case turned CI leg `core` of the eval job red; the legs are neither suites in
+# selftest-weights.tsv nor gates of evidence-record.sh, so nothing selected them. The part that owns a group is DERIVED (selftest.sh `--part-of`,
+# the `if own gN` regions and the `if owned gN` wrapper of selftest.sh), never copied: a rename that drops a group's owner refuses the push (exit 2).
+ev_groups() { # <selftest.d file> -> the groups it holds, one per line (none: the file runs in every part)
+  local b; b=$(basename "$1")
+  { grep -oE '^[[:space:]]*if own [A-Za-z0-9]+' "$1" 2>/dev/null | awk '{print $NF}'
+    awk -v b="selftest.d/$b" '/^if owned [A-Za-z0-9]+/ {g=$3; sub(/;.*/, "", g); next} /^fi[[:space:]]*$/ {g=""; next} g != "" && index($0, "source \"$here/" b "\"") {print g}' benchmarks/eval/selftest.sh
+  } | sort -u
+}
+ev_file_parts() { # <selftest.d file or ALL-marker> -> parts, one per line
+  local f="$1" gs g p
+  gs=$(ev_groups "$f")
+  if [[ -z "$gs" ]]; then echo "$evall" | tr ' ' '\n'; return 0; fi
+  for g in $gs; do
+    p=$(bash benchmarks/eval/selftest.sh --part-of "$g") || { echo "prepush-guard: @eval: group $g (in $f) has no owning part in benchmarks/eval/selftest.sh" >&2; return 2; }
+    echo "$p"
+  done
+}
+if [[ -f benchmarks/prepush-extra-inputs.tsv && -f benchmarks/eval/selftest.sh ]] && grep -q '^@eval	' benchmarks/prepush-extra-inputs.tsv; then
+  evall=$(bash benchmarks/eval/selftest.sh --parts) || { echo "prepush-guard: benchmarks/eval/selftest.sh --parts failed" >&2; exit 2; }
+  : > "$T/evparts"
+  while IFS=$'\t' read -r tag evk specs_rest; do
+    [[ "$tag" == @eval && -n "$evk" ]] || continue
+    IFS=$'\t' read -r -a ecols <<< "$specs_rest"
+    (( ${#ecols[@]} > 0 )) || { echo "prepush-guard: @eval $evk has no pathspec" >&2; exit 2; }
+    case "$evk" in @owner|@refs|'*') ;; *) case " $evall " in *" $evk "*) ;; *) echo "prepush-guard: @eval $evk is not a part of benchmarks/eval/selftest.sh --parts ($evall)" >&2; exit 2 ;; esac ;; esac
+    git diff --name-only --no-renames "$base" "$head" -- "${ecols[@]}" 2>/dev/null > "$T/evfiles"
+    [[ -s "$T/evfiles" ]] || continue
+    case "$evk" in
+      '*') echo "$evall" | tr ' ' '\n' >> "$T/evparts" ;;
+      @owner)
+        while IFS= read -r ef; do
+          if [[ -f "$ef" ]]; then ev_file_parts "$ef" >> "$T/evparts" || exit 2; else echo "$evall" | tr ' ' '\n' >> "$T/evparts"; fi
+        done < "$T/evfiles" ;;
+      @refs)
+        while IFS= read -r ef; do
+          refs=$(grep -lF "$(basename "$ef")" benchmarks/eval/selftest.sh benchmarks/eval/selftest.d/*.sh 2>/dev/null)
+          if [[ -z "$refs" ]] || grep -qxF benchmarks/eval/selftest.sh <<< "$refs"; then echo "$evall" | tr ' ' '\n' >> "$T/evparts"; continue; fi
+          while IFS= read -r rf; do ev_file_parts "$rf" >> "$T/evparts" || exit 2; done <<< "$refs"
+        done < "$T/evfiles" ;;
+      *) echo "$evk" >> "$T/evparts" ;;
+    esac
+  done < benchmarks/prepush-extra-inputs.tsv
+  evsum=0
+  for evp in $(sort -u "$T/evparts"); do
+    evw=$(awk -F'\t' -v p="$evp" '$1==p {print $2; exit}' benchmarks/prepush-eval-weights.tsv 2>/dev/null); evw=${evw:-90}
+    evsum=$((evsum + evw))
+    if [[ "$plan" == 1 ]]; then printf 'select\teval\t%s\t%s\n' "$evp" "$evw" >> "$T/plan.out"; else job "eval-$evp" "bash benchmarks/eval/selftest.sh $evp"; fi
+  done
+  echo "$evsum" > "$T/plan.evsum"
+fi
+
 # ---- suites that read a changed file ----------------------------------------------------------------------------------------------
 {
   : > "$T/cand"
@@ -212,6 +265,7 @@ wait
 if [[ "$plan" == 1 ]]; then
   { while IFS=$'\t' read -r name _; do [[ -n "$name" ]] && printf 'select\tjob\t%s\t5\n' "$name"; done < "$T/jobs"; [[ -f "$T/plan.out" ]] && cat "$T/plan.out"; } 
   wsum=$(cat "$T/plan.wsum" 2>/dev/null || echo 0)
+  wsum=$((wsum + $(cat "$T/plan.evsum" 2>/dev/null || echo 0)))   # eval legs (p71) weigh like suites
   est=$(( (wsum + 3) / 4 )); (( est < 5 )) && est=5
   printf 'estimate\t%s\t%s changed file(s), suite weight %ss over 4 workers (budget %ss%s)\n' "$est" "$nchanged" "$wsum" "${PREPUSH_SUITE_BUDGET:-120}" "$( (( wsum > ${PREPUSH_SUITE_BUDGET:-120} )) && echo ', OVER: the push is refused until PREPUSH_HEAVY=ok')"
   exit 0

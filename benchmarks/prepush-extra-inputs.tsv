@@ -49,3 +49,13 @@ prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	prod-new/mo
 scripts/tests/host-live-smoke-selftest.sh	scripts/host-live-smoke.sh	install.sh	benchmarks/eval/hosts	scripts/mutant-shard.sh
 scripts/tests/pr-workflow-graph-selftest.sh	.github/workflows/pr.yaml	Makefile	scripts/module-rules-test.sh	scripts/suite-inputs-ci.sh	scripts/suite-inputs-check.sh	scripts/time-budget-check.py	scripts/run-once.sh	benchmarks/suite-inputs.tsv	prod-new/template/go.mod
 scripts/tests/prepush-extra-inputs-replay-selftest.sh	scripts/prepush-guard.sh	benchmarks/prepush-extra-inputs.tsv	benchmarks/suite-inputs.tsv
+# `@eval<TAB><part|*|@owner|@refs><TAB>pathspec...` (p71, 2026-12-12): the eval harness legs (`bash benchmarks/eval/selftest.sh <part>`, CI `eval harness (hermetic)`) are neither suites nor
+# evidence-record gates, so ecc9bdb7 (BSD-only `stat -f` in selftest.d/01-lib-lint.sh, leg `core` red) selected nothing. The part is NEVER hand-listed for a group:
+#   @owner  a changed file under the pathspec selects the parts owning the groups it holds (`if own gN` regions in the file, or the `if owned gN` wrapper around its `source` line in selftest.sh;
+#           group -> part is `selftest.sh --part-of gN`). A file with no group runs in EVERY part: all parts.
+#   @refs   a changed file selects the owners of the selftest.d files / selftest.sh that mention its basename; none, or a shared file, or selftest.sh: all parts (fail closed).
+#   *       all parts.      <part>  that part (must be in `selftest.sh --parts`, else the push is refused).
+# Seconds per part: benchmarks/prepush-eval-weights.tsv (CI medians).
+@eval	@owner	benchmarks/eval/selftest.d
+@eval	@refs	benchmarks/eval/lib	benchmarks/eval/hosts	benchmarks/eval/lint.sh	benchmarks/eval/run.sh	benchmarks/eval/report.py	benchmarks/eval/report_cost.py	benchmarks/eval/power.py	benchmarks/eval/promotion-check.sh	benchmarks/eval/sabotage
+@eval	*	benchmarks/eval/selftest.sh

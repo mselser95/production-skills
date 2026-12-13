@@ -1,0 +1,13 @@
+# Seconds per eval-harness leg, for the pre-push guard ONLY (scripts/prepush-guard.sh, `@eval` rows of benchmarks/prepush-extra-inputs.tsv): `<part>TAB<seconds>`.
+# One row per part of `bash benchmarks/eval/selftest.sh --parts` (the guard's selftest fails a part with no row, so a part rename cannot go unweighed).
+# Source: CI, not a local run. Median job duration of `eval harness (hermetic) (<leg>)` over 4 successful pr.yaml runs on master (2026-12-12, runs
+# 49030816512 49031288502 49036565177 49037233614); the job includes ~15 s of checkout/setup. Re-measure when a leg's groups move.
+adapters	70
+adapters2	54
+core	76
+rows	78
+g23	52
+kp0	55
+kp1	75
+kp2	90
+kp3	67
