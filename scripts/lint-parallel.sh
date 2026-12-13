@@ -373,6 +373,7 @@ function norm(p,   n, a, i, k, out, st) {
 }
 function addedge(f, p) { if (p == "") return; if (!((f SUBSEP p) in has)) { has[f, p] = 1; ne[f]++; edge[f, ne[f]] = p } }
 function addcand(f, w,   d) {
+  if (w ~ /[$`*?~{(\[@'"";&|<>\\ \t]/) { wild[f] = 1; return }   # a target with a shell or glob character is unresolvable: that file takes the whole-tree key # MUT:meta
   if (substr(w, 1, 1) == "/") { if (index(w, ROOT "/") == 1) addedge(f, norm(substr(w, length(ROOT) + 2))); return }
   d = dirof(f)
   addedge(f, norm(d "/" w)); addedge(f, norm(w))
@@ -420,7 +421,8 @@ function visit(p,   h, probe, k) {
   if (p in vis) return
   vis[p] = 1
   if (p in hash) { out[++no] = hash[p] " " p; parse(p); if (wild[p]) rootwild = 1; for (k = 1; k <= ne[p]; k++) visit(edge[p, k]) }
-  else if (!(p in dirs) && system("test -f './" p "'") == 0) rootwild = 1   # a file that is not in the digested tree (ignored, behind a link): cannot be keyed
+  else if (p ~ /[$`*?~{(\[@'"";&|<>\\ \t]/) rootwild = 1   # a name with a shell or glob character: never probed, never resolved # MUT:vmeta
+  else if (!(p in dirs) && ((getline probe < ("./" p)) >= 0)) { close("./" p); rootwild = 1 }   # a file that is not in the digested tree (ignored, behind a link): cannot be keyed (no shell: the name comes from a file) # MUT:sys
   else out[++no] = "absent " p
 }
 BEGIN {
