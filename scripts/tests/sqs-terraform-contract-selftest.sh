@@ -34,8 +34,8 @@ cmp -s "$out" "$fix" && ok "fixture == generator output for the shipped queues.y
 cmp -s "$out" "$sqs/sqs/terraform/queues.auto.tfvars.json" && ok "committed sqs/terraform file == generator output" \
   || ko "broker-sqs's committed queues.auto.tfvars.json is stale"
 [[ -s "$fix" ]] && grep -q '"queues"' "$fix" && ok "fixture non-empty" || ko "fixture empty or without a queues key"
-# mutant: change one number in a copy of queues.yaml; the render must move away from the fixture
-sed '0,/visibility_timeout_seconds: *[0-9]\+/s//visibility_timeout_seconds: 61/' "$sqs/sqs/queues.yaml" >"$tmp/mut.yaml"
+# mutant (awk, not GNU-only `sed 0,/re/`: BSD sed has no 0,addr): change one number in a copy of queues.yaml; the render must move away from the fixture
+awk '!d && /visibility_timeout_seconds: *[0-9]+/ { sub(/visibility_timeout_seconds: *[0-9]+/, "visibility_timeout_seconds: 61"); d = 1 } { print }' "$sqs/sqs/queues.yaml" >"$tmp/mut.yaml"
 cmp -s "$tmp/mut.yaml" "$sqs/sqs/queues.yaml" && { echo "sqs-contract: mutation did not change queues.yaml"; exit 2; }
 if render "$tmp/mut.yaml" "$tmp/mut" && ! cmp -s "$tmp/mut/terraform/queues.auto.tfvars.json" "$fix"; then
   ok "mutant (visibility_timeout_seconds changed) renders differently from the fixture: compare goes RED"

@@ -1015,7 +1015,8 @@ case "$*" in *"${FAKE_CONFLICT:-@@none@@}"*) echo "name conflict" >&2; exit 125 
     case "${FAKE_CIDCONTENT:-}" in
       garbage) echo "not-a-container-id" >"$cid" ;;
       two) printf '%s\n%s\n' "$(printf '%064x' 1)" "$(printf '%064x' 2)" >"$cid" ;;
-      *) printf '%048x%016x\n' "$(case "$cid" in *sync.cid) echo 5 ;; *) echo 6 ;; esac)" "$$" >"$cid" ;;
+      *) kind=6; case "$cid" in *sync.cid) kind=5 ;; esac   # not inside $( ): bash 3.2 (the macOS /bin/sh) mis-parses a case `)` in a command substitution
+         printf '%048x%016x\n' "$kind" "$$" >"$cid" ;;
     esac
   fi
 case "$*" in *"--network none"*) sleep "${FAKE_SLEEP:-30}" ;; esac
@@ -1068,8 +1069,8 @@ pymut() { # <label> <sed expr> <behavioural|static>
 }
 pymut "in-python.sh: a trap that removes by name -> RED" 's/docker rm -f "$id"/docker rm -f "$name-run" "$name-sync"/' behavioural
 pymut "in-python.sh: no 64-hex check on the cidfile -> RED" 's/\[\[ \$id =~ \^\[0-9a-f\]{64}\$ \]\]/true/' behavioural
-pymut "in-python.sh: the cidfiles under the mounted work dir -> RED (behavioural)" 's/\$cidd\/\(sync\|run\)\.cid/$work\/\1.cid/g' behavioural
-pymut "in-python.sh: the cidfiles under the mounted work dir -> RED (static rule)" 's/\$cidd\/\(sync\|run\)\.cid/$work\/\1.cid/g' static
+pymut "in-python.sh: the cidfiles under the mounted work dir -> RED (behavioural)" 's/\$cidd\/sync\.cid/$work\/sync.cid/g;s/\$cidd\/run\.cid/$work\/run.cid/g' behavioural
+pymut "in-python.sh: the cidfiles under the mounted work dir -> RED (static rule)" 's/\$cidd\/sync\.cid/$work\/sync.cid/g;s/\$cidd\/run\.cid/$work\/run.cid/g' static
 if cidmount_py "$A/gates/in-python.sh" >/dev/null; then pass "in-python.sh: no --cidfile path under a mounted directory"; else fail "in-python.sh: $(cidmount_py "$A/gates/in-python.sh")"; fi
 
 SIGBASE="$T"

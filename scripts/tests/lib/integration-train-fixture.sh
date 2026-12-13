@@ -268,7 +268,7 @@ if [ -z "${SECTIONS:-}" ] && [ -z "${FAILFAST:-}" ] && [ "${LANES:-2}" != 1 ]; t
         echo "integration-train selftest: layout inconsistent, no job ran"
         exit 2
     fi
-    LD=$(mktemp -d "${TMPDIR:-/tmp}/itrain-lanes.XXXXXX")
+    LD=$(mktemp -d "$(_t=${TMPDIR:-/tmp}; echo "${_t%/}")/itrain-lanes.XXXXXX")
     LPIDS=
     trap 'rm -rf -- "$LD"' EXIT
     # TERM/INT/HUP: stop every lane (each kills its job's whole process group), wait for them, clean up
@@ -339,7 +339,7 @@ if [ -z "${SECTIONS:-}" ] && [ -z "${FAILFAST:-}" ] && [ "${LANES:-2}" != 1 ]; t
     [ "$FAIL" -eq 0 ]
     exit
 fi
-S=$(mktemp -d "${TMPDIR:-/tmp}/itrain-selftest.XXXXXX")
+S=$(mktemp -d "$(_t=${TMPDIR:-/tmp}; echo "${_t%/}")/itrain-selftest.XXXXXX")
 trap '_xrc=$?; _exit_check; rm -rf -- "$S"; exit "$_xrc"' EXIT
 # TERM/INT/HUP end the run through the EXIT trap (a bare bash dies without running it and leaves $S behind)
 trap 'exit 143' TERM HUP

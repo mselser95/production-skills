@@ -2008,7 +2008,12 @@ print(m.make_target_state(wd, "verify"))
 P
 mmi=0
 mcm() { # <name> <old> <new> <kind> <state of the control> <state of the mutant>
-  local name="$1" old="$2" new="$3" kind="$4" wc="$5" wm="$6"; mmi=$((mmi + 1)); local c="$tmp/mm/$mmi-ctl" m="$tmp/mm/$mmi-mut" sc sm
+  local name="$1" old="$2" new="$3" kind="$4" wc="$5" wm="$6" mv4="${7:-}"; mmi=$((mmi + 1)); local c="$tmp/mm/$mmi-ctl" m="$tmp/mm/$mmi-mut" sc sm
+  # mv4=make4: the fixture's control (-o on a double-colon include rule) only LOOPS on GNU make >= 4 (macOS ships 3.81, where it settles at once), so on make 3.x
+  # the mutant is not RED for a reason that is the host's, not the guarded code's: say so, never pass it.
+  if [[ "$mv4" == make4 ]] && ! make --version 2>/dev/null | head -n 1 | grep -qE 'GNU Make ([4-9]|[1-9][0-9])\.'; then
+    skip "mutant: $name" "needs GNU make >= 4: the -o control loops there only (make 3.81 settles it at once)"; return
+  fi
   mkdir -p "$c" "$m"; cp "$modsrc/scripts/monorepo_check.py" "$c/monorepo_check.py"; cp "$modsrc/scripts/monorepo_check.py" "$m/monorepo_check.py"
   "$py" -I -B -c 'import sys
 p, old, new = sys.argv[1:4]
@@ -2022,7 +2027,7 @@ sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m
 mcm "the retry without -o removed: the double-colon include rule is no longer idle, the unit is an error" \
   'if rc is None and _rc_cache.get(("timeout", unitdir)):
                 # GNU make 4.4 restarts' 'if False:
-                # GNU make 4.4 restarts' dc idle error
+                # GNU make 4.4 restarts' dc idle error make4
 mcm "the judge reports a unit that never converges (error) as idle" \
   '    return "error"
 

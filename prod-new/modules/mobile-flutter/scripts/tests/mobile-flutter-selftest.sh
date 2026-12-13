@@ -22,7 +22,7 @@ pass=0; failed=0; N=0; MATCHED=0
 ok() { pass=$((pass + 1)); }
 bad() { failed=$((failed + 1)); echo "FAIL $1${2:+ -- $2}"; }
 if [ -z "$CNT" ]; then
-  W="$(mktemp -d "${TMPDIR:-/tmp}/mobile-flutter-selftest.XXXXXX")" || exit 2
+  _td="${TMPDIR:-/tmp}"; W="$(mktemp -d "${_td%/}/mobile-flutter-selftest.XXXXXX")" || exit 2   # macOS TMPDIR ends in "/": T//x is a path the wrapper refuses (an empty component)
   trap 'rm -rf -- "$W"' EXIT
   FIX="$W/fix"; mkdir -p "$FIX"
   # ONE fixture copy: the module and the sibling files the check reads. The driver edits it in place and restores it after every case; nothing writes the live tree.
