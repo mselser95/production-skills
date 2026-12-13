@@ -9,7 +9,7 @@ set -uo pipefail
 shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2: `&` in a ${x/pat/rep} replacement is literal, as in 3.2
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
-work="$(mktemp -d "${TMPDIR:-/tmp}/kafka-selftest.XXXXXX")" || exit 2
+work="$(mktemp -d "$(_t=${TMPDIR:-/tmp}; echo "${_t%/}")/kafka-selftest.XXXXXX")" || exit 2
 [[ $work == */kafka-selftest.* ]] || exit 2
 trap 'rm -rf -- "$work"' EXIT
 t="$work/t"; mkdir -p "$t/scripts"; cp -R "$root/kafka" "$t/kafka"; cp "$root"/scripts/kafka-up.sh "$root"/scripts/kafka-py.sh "$root"/scripts/kafka_topics.py "$root"/scripts/kafka-live.sh "$t/scripts/"

@@ -41,6 +41,12 @@
 #           case read VACUOUS; write `{/x/d;}`), the GNU-only `0,/re/` first-match address (BSD: "invalid command code ,"; use awk with a done flag), and
 #           `\|` `\+` `\?` in a BASIC-regex sed (BSD treats them as literals, so `s/ a\(x\|$\)/.../` silently matches nothing; use `sed -E`).
 #           Scope: _shared prod-* scripts benchmarks; SEDBSD_RULE=off exists for the mutation fixture below.
+#   TMPSLASH a scratch path built as `${TMPDIR:-/tmp}/x` (macOS TMPDIR ends in `/`, so the path is `T//x`) and then COMPARED as a string: the variable
+#           it was assigned to is later used in a `case ... "$v"/*)` prefix test, a `[[ ... == / != / =~ ... $v ]]` / `[ ... = $v ]` test, a `${s#"$v"}` / `${s%"$v"}`
+#           strip or a `sed 's#$v/##'` strip. A path from `pwd -P`, `realpath` or a command's own output has no `//`, so the comparison silently never matches (and a
+#           wrapper that refuses an empty path component, gate-run-cached / in-flutter, refuses the path outright). Strip the slash where the base is read:
+#           `_td=${TMPDIR:-/tmp}; v=$(mktemp -d "${_td%/}/x.XXXXXX")`. A path only handed to mktemp/mkdir/cat/rm (tools that normalise `//`) is NOT flagged.
+#           Scope: _shared prod-* scripts benchmarks; TMPSLASH_RULE=off exists for the mutation fixture below.
 #   MAKE4   the same for the Makefiles this repo vends (`Makefile`, `*.mk` under `_shared/` and `prod-*/`): a GNU make 4-only construct (`.ONESHELL`, `.RECIPEPREFIX`,
 #           `.SHELLFLAGS`, `undefine`, `$(file ...)`, `$(guile ...)`, `$(let ...)`, `$(intcmp ...)`, `$(.SHELLSTATUS)`, grouped targets `&:`, the `::=` / `:::=` / `!=`
 #           ASSIGNMENTS, `--output-sync` / `-O`) does not work under macOS's GNU make 3.81, where a generated repo's `make` gate would die or silently
@@ -150,6 +156,23 @@ SB_AWK='
   }
   if ($0 ~ /sed[^|]*[\047"]0,\//) print FILENAME "\t" FNR "\tGNU-only 0,/re/ address"
   if ($0 ~ /(^|[^A-Za-z0-9_.-])sed[ \t][^\047"]*[\047"][^\047"]*\\[|+?]/ && $0 !~ /(^|[^A-Za-z0-9_.-])sed[ \t]([^\047"]*[ \t])?-[A-Za-z]*[Er]/) print FILENAME "\t" FNR "\tGNU-only `\\|` / `\\+` / `\\?` in a basic-regex sed (use sed -E)"
+}'
+TMPSLASH_RULE="${TMPSLASH_RULE:-on}"   # `off` exists for the mutation check below: the RED fixtures must stop being RED
+# rel<TAB>line<TAB>msg: a variable assigned from an unstripped `${TMPDIR:-/tmp}/...` and later used in a prefix / string comparison (single pass per file, assignment before use)
+TS_AWK='
+FNR == 1 { n = 0 }
+/^[ \t]*#/ { next }
+{
+  if ($0 ~ /=("|\$\()*(mktemp( -d)? +)?"?\$\{TMPDIR:-\/tmp\}\// && match($0, /^[ \t]*(local |export |readonly )?[A-Za-z_][A-Za-z_0-9]*=/)) {
+    a = substr($0, RSTART, RLENGTH); sub(/^[ \t]*(local |export |readonly )?/, "", a); sub(/=$/, "", a); v[++n] = a; next
+  }
+  for (i = 1; i <= n; i++) {
+    x = v[i]; r = "\\$\\{?" x "([^A-Za-z_0-9]|$)"
+    if ($0 !~ r) continue
+    if ($0 ~ ("case [^;]*\\$\\{?" x "\\}?\"?/\\*[^;]*\\)") || $0 ~ ("\\[\\[[^]]*(==|!=|=~) +[^ ]*\\$\\{?" x "([^A-Za-z_0-9]|$)") || ($0 ~ ("\\$\\{?" x "\\}?\"? +(==|!=|=~) ") && $0 !~ /(==|!=|=~) +\/dev\/null/) || $0 ~ ("\\[ [^]]*[^-]= +[^ ]*\\$\\{?" x "([^A-Za-z_0-9]|$)") || $0 ~ ("\\$\\{[A-Za-z_0-9]+[#%]+\"?\\$\\{?" x) || $0 ~ ("[ \"\047]s[#|,@]\\$\\{?" x "([^A-Za-z_0-9]|$)")) {
+      print FILENAME "\t" FNR "\t$" x " is built from ${TMPDIR:-/tmp}/ (macOS: T//x) and compared as a string"; break
+    }
+  }
 }'
 GNUFLAG_RULE="${GNUFLAG_RULE:-on}"   # `off` exists for the mutation check below: the RED fixtures must stop being RED
 # one awk over every file: prints "rel<TAB>line<TAB>message" per hit. The table is the rule: each def(command, option-regex, message).
@@ -308,6 +331,14 @@ scan_tree() {
       in_list "$rel" ${TEXT_ONLY[@]+"${TEXT_ONLY[@]}"} && continue
       FINDINGS=$((FINDINGS + 1)); OUT+="SEDBSD  $rel:$sb_l: $sb_m: BSD sed (macOS) rejects it; write '{cmd;}' / use awk for a first-match edit"$'\n'
     done < <(cd "$dir" && find _shared prod-* scripts benchmarks -name '*.sh' -type f -not -path '*/node_modules/*' -print0 2>/dev/null | xargs -0 awk "$SB_AWK" 2>/dev/null | sed "s|^|$dir/|")
+  fi
+  if [[ $TMPSLASH_RULE == on ]]; then
+    local ts_f ts_l ts_m
+    while IFS=$'\t' read -r ts_f ts_l ts_m; do
+      rel=${ts_f#"$dir"/}
+      in_list "$rel" ${TEXT_ONLY[@]+"${TEXT_ONLY[@]}"} && continue
+      FINDINGS=$((FINDINGS + 1)); OUT+="TMPSLASH $rel:$ts_l: $ts_m: strip the trailing slash first: _td=\${TMPDIR:-/tmp}; v=\$(mktemp -d \"\${_td%/}/x.XXXXXX\")"$'\n'
+    done < <(cd "$dir" && find _shared prod-* scripts benchmarks -name '*.sh' -type f -not -path '*/node_modules/*' -print0 2>/dev/null | xargs -0 awk "$TS_AWK" 2>/dev/null | sed "s|^|$dir/|")
   fi
   local e p x
   for e in ${DEBT[@]+"${DEBT[@]}"}; do
@@ -577,6 +608,34 @@ SEDBSD_RULE=off
 expect sedbsd-rule-off      clean  "$SH
 sed -E '/a/,/b/{/for: 10m/d}' f"
 SEDBSD_RULE=on
+# TMPSLASH: a `${TMPDIR:-/tmp}/` scratch path later compared as a string (case prefix, [[ == ]], ${x#"$v"}, sed s#$v/##) is RED; the same path only handed to
+# mktemp/rm/cat, or built from a stripped base, stays clean
+expect tmpslash-case        TMPSLASH "$SH
+w=\$(mktemp -d \"\${TMPDIR:-/tmp}/x.XXXXXX\")
+case \"\$f\" in \"\$w\"/*) echo in ;; esac"
+expect tmpslash-dbl-eq      TMPSLASH "$SH
+w=\$(mktemp -d \"\${TMPDIR:-/tmp}/x.XXXXXX\")
+[[ \$p == \"\$w\"/* ]] || exit 1"
+expect tmpslash-strip       TMPSLASH "$SH
+w=\$(mktemp -d \"\${TMPDIR:-/tmp}/x.XXXXXX\")
+rel=\"\${p#\"\$w\"/}\""
+expect tmpslash-sed-strip   TMPSLASH "$SH
+w=\$(mktemp -d \"\${TMPDIR:-/tmp}/x.XXXXXX\")
+out=\$(ls -R \"\$w\" | sed \"s#\$w/##g\")"
+expect tmpslash-stripped    clean  "$SH
+_td=\${TMPDIR:-/tmp}; w=\$(mktemp -d \"\${_td%/}/x.XXXXXX\")
+case \"\$f\" in \"\$w\"/*) echo in ;; esac"
+expect tmpslash-passthrough clean  "$SH
+w=\$(mktemp -d \"\${TMPDIR:-/tmp}/x.XXXXXX\")
+echo hi >\"\$w/a\"; cat \"\$w/a\"; rm -rf \"\$w\""
+expect tmpslash-comment     clean  "$SH
+# w=\$(mktemp -d \"\${TMPDIR:-/tmp}/x\"); [[ \$p == \$w ]]
+echo ok"
+TMPSLASH_RULE=off
+expect tmpslash-rule-off    clean  "$SH
+w=\$(mktemp -d \"\${TMPDIR:-/tmp}/x.XXXXXX\")
+[[ \$p == \"\$w\"/* ]] || exit 1"
+TMPSLASH_RULE=on
 # an unterminated quote is a syntax error in EVERY bash, so this case runs (and counts) on Linux 5.x and macOS 3.2 alike
 expect parse-error  PARSE   "$SH
 if true; then echo \"unterminated"

@@ -62,7 +62,7 @@ anchor A_TOKEN_SIZE "$F_TOKENS" '"6": { "$value": "1.5rem" }'
 
 command -v python3 >/dev/null 2>&1 || { echo "FAIL: python3 not found" >&2; exit 2; }
 [[ -f "$gal/package.json" ]] || { echo "FAIL: no gallery at $gal" >&2; exit 2; }
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/ds-gallery.XXXXXX")" || exit 2
+tmp="$(mktemp -d "$(_t=${TMPDIR:-/tmp}; echo "${_t%/}")/ds-gallery.XXXXXX")" || exit 2
 trap 'chmod -R u+rwx "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
 export TMPDIR="$tmp" HOME="$tmp/home"; mkdir -p "$HOME"
 

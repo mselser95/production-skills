@@ -28,7 +28,7 @@ command -v ps >/dev/null 2>&1 || { echo "FAIL: ps (procps) not found" >&2; exit 
 if [[ -n "${DS_UI_LIVE:-}" && "${CI:-}" == true ]] && { ! command -v node >/dev/null 2>&1 || ! command -v pnpm >/dev/null 2>&1; }; then
   echo "FAIL: DS_UI_LIVE is set under CI=true but node or pnpm is not on PATH"; echo "0 ok, 1 failed"; exit 1
 fi
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/ds-ui.XXXXXX")" || exit 2
+tmp="$(mktemp -d "$(_t=${TMPDIR:-/tmp}; echo "${_t%/}")/ds-ui.XXXXXX")" || exit 2
 trap 'chmod -R u+rwx "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
 export TMPDIR="$tmp" HOME="$tmp/home"; mkdir -p "$HOME"
 

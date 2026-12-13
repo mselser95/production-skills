@@ -7,7 +7,7 @@ set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 hook="$here/../hooks/memory-index-check.sh"
 [[ -f "$hook" ]] || { echo "memory-index-check selftest: hook not found at $hook"; exit 1; }
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/memidx-selftest.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
+tmp="$(mktemp -d "$(_t=${TMPDIR:-/tmp}; echo "${_t%/}")/memidx-selftest.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
 pass=0 bad=0
 
 mkfix() { # dir -> a valid store: index + 2 memories + 1 hub with 1 member
