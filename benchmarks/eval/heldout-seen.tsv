@@ -1,0 +1,5 @@
+# heldout-seen.tsv -- the SEEN LEDGER: a heldout task whose failing cell was diagnosed and fed back into a skill is "seen" for that rule.
+# A seen task is no longer clean evidence for a skill tree that already contains what it taught (heldout-seen-check.sh refuses that claim).
+# Row: <skill>/<task> TAB <YYYY-MM-DD> TAB <commit that used it> TAB <what was learned>. Append a row the moment a heldout cell's result drives an edit.
+# Sources: notes/papers/2026-12-12-heldout-contamination.md
+prod-new/ledger-invariants-ratified	2026-12-12	71b24f0a	failing cell diagnosed, became the SKILL.md rule "ratified/seed tests must pass on the unmutated scaffold" (literal distinct fixture ids, fresh store per case, trace each test once)
