@@ -110,6 +110,7 @@ here would be a threshold nobody derived.
 | `monorepo-root-rules-selftest.sh` | 287 |
 | `monorepo-root-tail-selftest.sh` | 222 |
 | `mutation-baseline-selftest.sh` | 34 |
+| `crud-checkfast-parity-selftest.sh` | 4 |
 | `plan-dag-selftest.sh` | 347 |
 | `pr-workflow-graph-selftest.sh` | 80 |
 | `registration-parity-selftest.sh` | 123 |
@@ -139,4 +140,4 @@ here would be a threshold nobody derived.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 19 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **9058** |
+| **total** | **9062** |
