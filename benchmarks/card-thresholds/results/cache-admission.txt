@@ -1,0 +1,21 @@
+seed = 20261212
+keys = 100000
+cache_items = 2000
+trace_len = 1000000
+zipf08_lru_hit_pct = 26.613
+zipf08_plus5pct_items_gain_points = 0.479
+zipf08_filter_gain_points = 10.048
+zipf10_lru_hit_pct = 57.382
+zipf10_plus5pct_items_gain_points = 0.478
+zipf10_filter_gain_points = 7.119
+zipf12_lru_hit_pct = 83.776
+zipf12_plus5pct_items_gain_points = 0.272
+zipf12_filter_gain_points = 1.991
+filter_memory_share_pct_item64B = 25.0
+filter_memory_share_pct_item1024B = 1.56
+max_plus5pct_items_gain_points = 0.479
+
+# zipf  lru_hit  lru+5%items  tinylfu(lru main)  [hit ratio]
+# 0.8   0.2661   0.2709        0.3666
+# 1.0   0.5738   0.5786        0.6450
+# 1.2   0.8378   0.8405        0.8577
