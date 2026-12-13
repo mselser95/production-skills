@@ -2011,7 +2011,8 @@ mcm() { # <name> <old> <new> <kind> <state of the control> <state of the mutant>
   local name="$1" old="$2" new="$3" kind="$4" wc="$5" wm="$6" mv4="${7:-}"; mmi=$((mmi + 1)); local c="$tmp/mm/$mmi-ctl" m="$tmp/mm/$mmi-mut" sc sm
   # mv4=make4: the fixture's control (-o on a double-colon include rule) only LOOPS on GNU make >= 4 (macOS ships 3.81, where it settles at once), so on make 3.x
   # the mutant is not RED for a reason that is the host's, not the guarded code's: say so, never pass it.
-  if [[ "$mv4" == make4 ]] && ! make --version 2>/dev/null | head -n 1 | grep -qE 'GNU Make ([4-9]|[1-9][0-9])\.'; then
+  local mkv; mkv="$(make --version 2>/dev/null | sed -n 1p)"
+  if [[ "$mv4" == make4 ]] && ! [[ "$mkv" =~ GNU\ Make\ ([4-9]|[1-9][0-9])\. ]]; then
     skip "mutant: $name" "needs GNU make >= 4: the -o control loops there only (make 3.81 settles it at once)"; return
   fi
   mkdir -p "$c" "$m"; cp "$modsrc/scripts/monorepo_check.py" "$c/monorepo_check.py"; cp "$modsrc/scripts/monorepo_check.py" "$m/monorepo_check.py"
