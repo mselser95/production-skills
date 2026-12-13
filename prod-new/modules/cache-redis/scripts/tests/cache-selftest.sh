@@ -208,7 +208,7 @@ m_capdrop()    { sub redis/compose.yml 's/cap_drop: \[ALL\]/cap_add: [NET_ADMIN]
 m_readonly()   { sub redis/compose.yml 's/read_only: true/read_only: false/'; }
 m_health()     { sub redis/compose.yml 's/^    healthcheck:/    xhealthcheck:/'; }
 m_root()       { sub redis/compose.yml 's/user: "\$\{CACHE_UID:-999\}:/user: "0:/'; }
-m_cred_hc()    { sub redis/compose.yml 's|printf "AUTH monitor %s\\nPING\\n" "\$\$\(cat /run/secrets/monitor_password\)" \||VALKEYCLI_AUTH="$$(cat /run/secrets/monitor_password)" |'; }
+m_cred_hc()    { sub redis/compose.yml 's#printf "AUTH monitor %s\\nPING\\n" "\$\$\(cat /run/secrets/monitor_password\)" \|#VALKEYCLI_AUTH="$$(cat /run/secrets/monitor_password)" #'; }
 m_cred_load()  { after redis/bootstrap/load-functions.sh '^once=' 'REDISCLI_AUTH="$(cat /run/secrets/loader_password)" valkey-cli PING'; }
 m_cred_a()     { after redis/bootstrap/load-functions.sh '^once=' 'valkey-cli --tls -a hunter2 PING'; }
 m_cred_live()  { after scripts/cache-live.sh '^set -' 'docker exec -e VALKEYCLI_AUTH="$(cat "$S/pw")" "$CT" valkey-cli PING'; }
@@ -418,19 +418,19 @@ s_janvernoacl() { sub $S_ACL '/^user janitor /s/ \+fcall\|streamguards_version//
 s_ensurelate() { sub redis/streams/client/streamq.py '/^        self\.ensure_library\(\)  /d'; }
 s_vernocmp()   { sub redis/streams/client/streamq.py 's/if have == LIB_VERSION:/if have is not None:/'; }
 s_swalert()    { sub redis/observability/alerts/streams.rules.yml 's/alert: StreamsSweepStale$/alert: StreamsSweepGone/'; }
-s_swnofor()    { sub redis/observability/alerts/streams.rules.yml '/alert: StreamsSweepStale$/,/runbook_anchor/{/for: 10m/d}'; }
+s_swnofor()    { sub redis/observability/alerts/streams.rules.yml '/alert: StreamsSweepStale$/,/runbook_anchor/{/for: 10m/d;}'; }
 s_swnoabsent() { sub redis/observability/alerts/streams.rules.yml 's/ or absent\(streams_janitor_sweep_last_success_timestamp_seconds[^)]*\)\)?//'; }
-s_swnosev()    { sub redis/observability/alerts/streams.rules.yml '/alert: StreamsSweepStale$/,/runbook_anchor/{/severity:/d}'; }
+s_swnosev()    { sub redis/observability/alerts/streams.rules.yml '/alert: StreamsSweepStale$/,/runbook_anchor/{/severity:/d;}'; }
 s_swnocase()   { sub redis/observability/alerts/streams.rules.test.yml 's/alertname: StreamsSweepStale$/alertname: StreamsSweepStaleX/'; }
-s_swnoquiet()  { sub redis/observability/alerts/streams.rules.test.yml '/alertname: StreamsSweepStale$/{n;s/exp_alerts: \[\]/exp_alerts:\n          - exp_labels: {severity: warning}/}'; }
+s_swnoquiet()  { sub redis/observability/alerts/streams.rules.test.yml '/alertname: StreamsSweepStale$/{n;s/exp_alerts: \[\]/exp_alerts:\n          - exp_labels: {severity: warning}/;}'; }
 s_swnorun()    { sub redis/streams/observability/RUNBOOK.md 's/^## StreamsSweepStale/## StreamsSweepStaleGone/'; }
 s_swghost()    { printf 'streams_janitor_ghost_total   # dashboard-only\n' >> "$D/redis/streams/observability/required-metrics-janitor.txt"; touch_ redis/streams/observability/required-metrics-janitor.txt; }
 s_swunlisted() { sub redis/streams/observability/required-metrics-janitor.txt '/^streams_janitor_sweep_last_success_timestamp_seconds/d'; }
 s_swnofail()   { sub redis/streams/client/streamq.py '/^                self\.metrics\.failed\(\)/d'; }
 s_jdalert()    { sub redis/observability/alerts/streams.rules.yml 's/alert: StreamsSweepJanitorDown$/alert: StreamsSweepJanitorGone/'; }
 s_jdexpr()     { sub redis/observability/alerts/streams.rules.yml 's/expr: up\{job="streams-janitor"\} == 0/expr: up{job="streams-janitor"} == 1/'; }
-s_jdnofor()    { sub redis/observability/alerts/streams.rules.yml '/alert: StreamsSweepJanitorDown$/,/runbook_anchor/{/for: 10m/d}'; }
-s_jdnoquiet()  { sub redis/observability/alerts/streams.rules.test.yml '/alertname: StreamsSweepJanitorDown$/{n;s/exp_alerts: \[\]/exp_alerts:\n          - exp_labels: {severity: warning}/}'; }
+s_jdnofor()    { sub redis/observability/alerts/streams.rules.yml '/alert: StreamsSweepJanitorDown$/,/runbook_anchor/{/for: 10m/d;}'; }
+s_jdnoquiet()  { sub redis/observability/alerts/streams.rules.test.yml '/alertname: StreamsSweepJanitorDown$/{n;s/exp_alerts: \[\]/exp_alerts:\n          - exp_labels: {severity: warning}/;}'; }
 s_jdnorun()    { sub redis/streams/observability/RUNBOOK.md 's/^## StreamsSweepJanitorDown/## StreamsSweepJanitorGone/'; }
 s_vernodown()  { sub redis/streams/client/streamq.py 's/if have is not None and have > LIB_VERSION:/if False:/'; }
 s_janfcallgone() { sub $S_ACL '/^user janitor /s/ \+fcall\|sweep_consumer//'; }

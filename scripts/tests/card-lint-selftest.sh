@@ -462,7 +462,7 @@ cnt2line="$(run "$tmp/cnt2" --index "$idx" --dump | grep "^CARD${T}replication-l
 if cmp -s "$tmp/cnt2/$a" "$fx/$a"; then fail "same-text-different-cites: mutation not applied"
 elif [[ "$cnt2line" == *"${T}ddia2:ch05:6${T}"* ]]; then pass; else fail "same-text-different-cites: want ddia2:ch05:6 got: $cnt2line"; fi
 # a near copy: the same card under a new id with one word added to every decision bullet
-fresh ncopy; sed 's/^id: .*/id: copy-of-cache/;/^- /{/^- \(Write-through\|Read replicas\|Materialized\|Cache-aside\)/!s/\. \[/ again. [/;}' "$tmp/ncopy/$b" > "$tmp/ncopy/copy-of-cache.md"
+fresh ncopy; sed -E 's/^id: .*/id: copy-of-cache/;/^- /{/^- (Write-through|Read replicas|Materialized|Cache-aside)/!s/\. \[/ again. [/;}' "$tmp/ncopy/$b" > "$tmp/ncopy/copy-of-cache.md"
 if cmp -s "$tmp/ncopy/copy-of-cache.md" "$tmp/ncopy/$b"; then fail "near-copy: mutation not applied"; fi
 printf '# max-filler: 99\n# max-header-unbacked: 99\n' > "$tmp/ncopy/ratchet.tsv"
 expect near-copy-card 'near copy of another card covers nothing' "$tmp/ncopy" --index "$idx"

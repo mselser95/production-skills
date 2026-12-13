@@ -36,6 +36,11 @@
 #           red on the Linux CI runner, green on a Mac; the same chain was live in broker-kafka/scripts/kafka-live.sh). GNUFLAG exempts any line near a
 #           `stat -f` as a "platform branch", so it cannot see this; the order is the bug. Write GNU first: `stat -c %a P 2>/dev/null || stat -f %Lp P`.
 #           Scope: _shared prod-* scripts benchmarks (no platform-branch exemption; STATORDER_RULE=off exists for the mutation fixture below).
+#   SEDBSD  a sed script BSD sed (macOS) rejects but GNU sed takes (2026-12-12, found by running every selftest on a Mac): a `{ ... }` block whose last command
+#           is not followed by `;` (`/re/{/x/d}`: BSD says "extra characters at the end of d command", so a mutation helper wrote nothing and every RED
+#           case read VACUOUS; write `{/x/d;}`), the GNU-only `0,/re/` first-match address (BSD: "invalid command code ,"; use awk with a done flag), and
+#           `\|` `\+` `\?` in a BASIC-regex sed (BSD treats them as literals, so `s/ a\(x\|$\)/.../` silently matches nothing; use `sed -E`).
+#           Scope: _shared prod-* scripts benchmarks; SEDBSD_RULE=off exists for the mutation fixture below.
 #   MAKE4   the same for the Makefiles this repo vends (`Makefile`, `*.mk` under `_shared/` and `prod-*/`): a GNU make 4-only construct (`.ONESHELL`, `.RECIPEPREFIX`,
 #           `.SHELLFLAGS`, `undefine`, `$(file ...)`, `$(guile ...)`, `$(let ...)`, `$(intcmp ...)`, `$(.SHELLSTATUS)`, grouped targets `&:`, the `::=` / `:::=` / `!=`
 #           ASSIGNMENTS, `--output-sync` / `-O`) does not work under macOS's GNU make 3.81, where a generated repo's `make` gate would die or silently
@@ -134,6 +139,18 @@ STATORDER_RULE="${STATORDER_RULE:-on}"   # `off` exists for the mutation check b
 SO_AWK='
 /^[ \t]*#/ { next }
 $0 ~ /(^|[^A-Za-z0-9_.-])stat[[:space:]]+(-[A-Za-z]+[[:space:]]+)*-[A-Za-z]*f[^|]*\|\|.*stat[[:space:]]+(-[A-Za-z]*c([^A-Za-z]|$)|--format|--printf)/ { print FILENAME "\t" FNR "\tBSD-first stat chain" }'
+SEDBSD_RULE="${SEDBSD_RULE:-on}"   # `off` exists for the mutation check below: the RED fixtures must stop being RED
+# rel<TAB>line<TAB>msg for each non-comment line holding a quoted sed script with an unterminated-by-`;` `{...}` block, or a `0,/re/` address
+SB_AWK='
+/^[ \t]*#/ { next }
+{
+  if (match($0, /[\047"][ \t]*(\/[^\/\047"]*\/|[0-9]+)(,(\/[^\/\047"]*\/|[0-9$]+))?!?[ \t]*\{[^{}\047"]*[^;{} \t\047"]\}[ \t]*[\047"]/)) {
+    t = substr($0, RSTART, RLENGTH)
+    if (t !~ /\{[A-Za-z_][A-Za-z_0-9]+\}/ && t !~ /print|exit|next|\$[0-9A-Z]/) print FILENAME "\t" FNR "\t`{...}` block without a `;` before the `}`"
+  }
+  if ($0 ~ /sed[^|]*[\047"]0,\//) print FILENAME "\t" FNR "\tGNU-only 0,/re/ address"
+  if ($0 ~ /(^|[^A-Za-z0-9_.-])sed[ \t][^\047"]*[\047"][^\047"]*\\[|+?]/ && $0 !~ /(^|[^A-Za-z0-9_.-])sed[ \t]([^\047"]*[ \t])?-[A-Za-z]*[Er]/) print FILENAME "\t" FNR "\tGNU-only `\\|` / `\\+` / `\\?` in a basic-regex sed (use sed -E)"
+}'
 GNUFLAG_RULE="${GNUFLAG_RULE:-on}"   # `off` exists for the mutation check below: the RED fixtures must stop being RED
 # one awk over every file: prints "rel<TAB>line<TAB>message" per hit. The table is the rule: each def(command, option-regex, message).
 GF_AWK='
@@ -283,6 +300,14 @@ scan_tree() {
       in_list "$rel" ${TEXT_ONLY[@]+"${TEXT_ONLY[@]}"} && continue
       FINDINGS=$((FINDINGS + 1)); OUT+="STATORDER $rel:$so_l: $so_m: on Linux 'stat -f' is the filesystem report and exits 0, so the '|| stat -c' fallback never runs; put 'stat -c %a P 2>/dev/null' FIRST"$'\n'
     done < <(cd "$dir" && find _shared prod-* scripts benchmarks -name '*.sh' -type f -not -path '*/node_modules/*' -print0 2>/dev/null | xargs -0 awk "$SO_AWK" 2>/dev/null | sed "s|^|$dir/|")
+  fi
+  if [[ $SEDBSD_RULE == on ]]; then
+    local sb_f sb_l sb_m
+    while IFS=$'\t' read -r sb_f sb_l sb_m; do
+      rel=${sb_f#"$dir"/}
+      in_list "$rel" ${TEXT_ONLY[@]+"${TEXT_ONLY[@]}"} && continue
+      FINDINGS=$((FINDINGS + 1)); OUT+="SEDBSD  $rel:$sb_l: $sb_m: BSD sed (macOS) rejects it; write '{cmd;}' / use awk for a first-match edit"$'\n'
+    done < <(cd "$dir" && find _shared prod-* scripts benchmarks -name '*.sh' -type f -not -path '*/node_modules/*' -print0 2>/dev/null | xargs -0 awk "$SB_AWK" 2>/dev/null | sed "s|^|$dir/|")
   fi
   local e p x
   for e in ${DEBT[@]+"${DEBT[@]}"}; do
@@ -525,6 +550,33 @@ STATORDER_RULE=off
 expect statorder-rule-off        clean "$SH
 m=\$(stat -f %Lp d 2>/dev/null || stat -c %a d)"
 STATORDER_RULE=on
+# SEDBSD: a sed `{...}` block with no `;` before the `}` and the GNU `0,/re/` address are RED; the `;}` spelling, an awk first-match edit and a
+# ${var} / {identifier} / awk `{print $2}` that only LOOKS like a block stay clean
+expect sedbsd-brace-d       SEDBSD "$SH
+sed -E '/a/,/b/{/for: 10m/d}' f"
+expect sedbsd-brace-s       SEDBSD "$SH
+x() { sub f '/alertname: X\$/{n;s/a/b/}'; }"
+expect sedbsd-zero-addr     SEDBSD "$SH
+sed '0,/limit: *[0-9]/s//limit: 61/' f"
+expect sedbsd-bre-alt       SEDBSD "$SH
+sed 's/ lock lock-check\\( \\|\$\\)/ x/' Makefile"
+expect sedbsd-ere-alt       clean  "$SH
+sed -E 's/ lock lock-check( |\$)/ x/' Makefile"
+expect sedbsd-brace-semi    clean  "$SH
+sed -E '/a/,/b/{/for: 10m/d;}' f"
+expect sedbsd-awk-first     clean  "$SH
+awk '!d && /limit: *[0-9]+/ { sub(/[0-9]+/, 61); d = 1 } { print }' f"
+expect sedbsd-ident-braces  clean  "$SH
+echo '/accounts/{accountId}'; echo \"\${x}\""
+expect sedbsd-awk-print     clean  "$SH
+v=$(awk '/^short:/{print \$2}' f)"
+expect sedbsd-comment       clean  "$SH
+# sed -E '/a/{/b/d}' is the 2026-12-12 bug
+echo ok"
+SEDBSD_RULE=off
+expect sedbsd-rule-off      clean  "$SH
+sed -E '/a/,/b/{/for: 10m/d}' f"
+SEDBSD_RULE=on
 # an unterminated quote is a syntax error in EVERY bash, so this case runs (and counts) on Linux 5.x and macOS 3.2 alike
 expect parse-error  PARSE   "$SH
 if true; then echo \"unterminated"

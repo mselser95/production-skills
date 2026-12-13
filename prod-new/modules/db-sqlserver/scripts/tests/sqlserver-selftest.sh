@@ -15,7 +15,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 MOD=$(cd "$HERE/../.." && pwd)
 CHECK=${SQLSERVER_CHECK:-$MOD/scripts/sqlserver-check.sh}
-if [ -z "${SELFTEST_COUNT_ONLY:-}" ] && [ ! -f /.dockerenv ] && [ -z "${CI:-}" ] && [ "${SQLSERVER_SELFTEST_HOST:-}" != 1 ]; then
+if [ -z "${SELFTEST_COUNT_ONLY:-}" ] && [ -z "${SELFTEST_ANNOUNCE_ONLY:-}" ] && [ ! -f /.dockerenv ] && [ -z "${CI:-}" ] && [ "${SQLSERVER_SELFTEST_HOST:-}" != 1 ]; then
   echo "REFUSED: this selftest does not run on the host; run it in a container (docker run --rm --user 1000:1000 -v <copy>:/w:ro ... bash /w/scripts/tests/sqlserver-selftest.sh)" >&2; exit 2
 fi
 if [ -f "$MOD/module.json" ]; then MF=1; echo "manifest cases: run"; else MF=0; echo "manifest cases: skipped (no module.json: assembled repository)"; fi
