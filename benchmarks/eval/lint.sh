@@ -160,6 +160,9 @@ fi
 # Only the default root: the selftest fixtures name their own root and are not promotion candidates.
 if (( default_root )); then
   pout="$(bash "$here/promotion-check.sh" "$root" 2>&1)" || { printf '%s\n' "$pout" | grep FAIL; fails=$((fails + 1)); }
+  # seen ledger (heldout-seen-check.sh): a heldout task marked seen at-or-before the skill tree it is cited for is not clean evidence
+  sout="$(bash "$here/heldout-seen-check.sh" "$root" 2>&1)" || { printf '%s\n' "$sout" | grep FAIL; fails=$((fails + 1)); }
+  seen_summary="$(printf '%s\n' "$sout" | grep '^heldout-')"
 fi
 
 if (( checked == 0 )); then
@@ -168,4 +171,5 @@ if (( checked == 0 )); then
 fi
 if (( fails )); then echo "lint: $fails failure(s) across $checked task(s)" >&2; exit 1; fi
 (( shard_n == 0 )) || echo "lint: shard $shard_i/$shard_n ran $ran of $checked task(s); the other shards run the rest"
+[[ -z "${seen_summary:-}" ]] || printf '%s\n' "$seen_summary"
 echo "lint: ok -- $checked task(s): schema, no skill leak, plan matches diff, grader RED on unsolved + GREEN on reference, heldout present, heldout promotion recorded"
