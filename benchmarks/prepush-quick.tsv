@@ -1,0 +1,2 @@
+# The cheapest discriminating part of a suite the pre-push guard DEFERS to CI over its wall budget: `suite<TAB>command<TAB>seconds`. Run from the
+# repo root, must exit non-zero on a fault. No suite offers one yet (none has a mutant-free static mode); a row is added when a suite grows one.

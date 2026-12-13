@@ -264,8 +264,9 @@ DD=--; export DD # MUT:dashdash
 # THE KEY (sha256 over, in this order): format version; `shellcheck --version`; the exact flags; SHELLCHECK_OPTS (set or unset);
 # every .shellcheckrc on the way from each linted file up to / and the user-level rc files, with their content; the file's
 # repo-relative real path (the output names it) and the sha256 of its bytes. A file that can pull in another file (a `source` word or
-# a `.` command word outside a full-line comment, or a `# shellcheck` directive naming a source: a deliberately wide net, a miss costs only a hit) is keyed on top by a digest of EVERY
-# tracked or untracked-not-ignored file's bytes: it is re-run whenever anything in the tree changes. A file whose text names no
+# a `.` command word outside a full-line comment, or a `# shellcheck` directive naming a source: a deliberately wide net, a miss costs only a hit) is keyed on top by a digest of the bytes of
+# the transitive closure of the files it can source (resolved statically: see CLOSURE below), so it re-runs exactly when a file it can read changes.
+# A file with a target that cannot be resolved (a variable, a glob, a command substitution) is keyed on EVERY tracked or untracked-not-ignored file's bytes instead (that file only). A file whose text names no
 # source is read by shellcheck alone, so its verdict cannot depend on a neighbour. Not seen by the key: a file sourced from
 # OUTSIDE the work tree, or from an ignored file, and shellcheck's own state outside its version (the same limits as the gate cache).
 # An entry is trusted only if its header repeats the key's parts exactly and its output has the recorded size and hash; anything
@@ -308,6 +309,10 @@ if [ "$cmode" != off ]; then
     done < "$T/hashes"
   fi
 fi
+clos_key() { # file index $1, its closure lines in $body: its context, or none (the whole-tree key) when a target was unresolvable
+  case $body in '*'$'\n'*) return ;; esac # MUT:wild
+  CK[$1]=$(printf '%s\n%s' "$ctxb" "$body" | sha_of) # MUT:clos
+}
 if [ "$cmode" != off ]; then
   # files the verdict of which needs no neighbour: `grep -L` lists only files it READ and found no source in (fail-closed)
   SRC=(); i=1; while [ "$i" -le "$L" ]; do SRC[i]=1; i=$((i + 1)); done
@@ -344,11 +349,115 @@ ISO
   scv=$(shellcheck --version 2>&1) || scv="no-version"
   ctxb=$(printf '%s\n' "lint-cache-v1" "$scv" "flags: shellcheck $X -S $sev $DD <path>" "opts: ${SHELLCHECK_OPTS+set:$SHELLCHECK_OPTS}" "rc: $rcdig") # MUT:ctxb
   C1=$(printf '%s' "$ctxb" | sha_of)
-  C2=""
+  C2=""; CK=()
   case " ${SRC[*]:1} " in *" 1 "*)
     # the universe: every tracked or untracked-not-ignored file, by path and bytes (working tree, so an unstaged edit counts)
-    uni=$(git ls-files -z --cached --others --exclude-standard | xargs -0 "${SHA[@]}" -- 2> /dev/null | sha_of) || uni=""
-    if [ -n "$uni" ]; then C2=$(printf '%s\n%s' "$ctxb" "$uni" | sha_of); else cache_off "could not digest the work tree"; fi
+    git ls-files -z --cached --others --exclude-standard | xargs -0 "${SHA[@]}" -- > "$T/uni" 2> /dev/null || :
+    # the closure of what a sourcing file can read: CLOSURE.awk resolves `source`/`.` targets statically (a literal path, a
+    # $(dirname "$0") / ${BASH_SOURCE%/*} / $(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) prefix, a `# shellcheck source=` directive),
+    # transitively, and prints one line per file of the closure (its bytes, or `absent` for a candidate that is not there yet).
+    # A target it cannot resolve (a variable, a glob, a command substitution) or a file it cannot digest prints `*`: THAT file
+    # falls back to the whole-tree key below. An awk that fails at all puts every sourcing file on the whole-tree key.
+    cat > "$T/closure.awk" <<'CLO'
+function dirof(p,   n) { n = match(p, /\/[^\/]*$/); return n ? substr(p, 1, n - 1) : "." }
+function norm(p,   n, a, i, k, out, st) {
+  n = split(p, a, "/"); k = 0
+  for (i = 1; i <= n; i++) {
+    if (a[i] == "" || a[i] == ".") continue
+    if (a[i] == "..") { if (k == 0) return ""; k--; continue }
+    st[++k] = a[i]
+  }
+  out = ""
+  for (i = 1; i <= k; i++) out = out (i > 1 ? "/" : "") st[i]
+  return out
+}
+function addedge(f, p) { if (p == "") return; if (!((f SUBSEP p) in has)) { has[f, p] = 1; ne[f]++; edge[f, ne[f]] = p } }
+function addcand(f, w,   d) {
+  if (w ~ /[$`*?~{(\[@'"";&|<>\\ \t]/) { wild[f] = 1; return }   # a target with a shell or glob character is unresolvable: that file takes the whole-tree key # MUT:meta
+  if (substr(w, 1, 1) == "/") { if (index(w, ROOT "/") == 1) addedge(f, norm(substr(w, length(ROOT) + 2))); return }
+  d = dirof(f)
+  addedge(f, norm(d "/" w)); addedge(f, norm(w))
+}
+function parse(f,   a, as, ae, b, bs, be, pos, line, s, rest, w, pend, filelvl, cmds, tok, ok, probe, rc) {
+  if (f in done) return
+  done[f] = 1; ne[f] = 0; pend = 0; filelvl = 0; cmds = 0
+  while ((getline line < ("./" f)) > 0) {
+    if (line ~ /^[ \t]*#/) {
+      if (line ~ /^[ \t]*#[ \t]*shellcheck[ \t]/) {
+        if (line ~ /source-path[ \t]*=/) wild[f] = 1
+        if (match(line, /[ \t,]source=[^ \t]+/)) {
+          tok = substr(line, RSTART, RLENGTH); sub(/^[ \t,]source=/, "", tok)
+          if (tok != "/dev/null") { if (index(tok, "SCRIPTDIR/") == 1) tok = substr(tok, 11); addcand(f, tok) }
+          pend = 1; if (cmds == 0) filelvl = 1
+        }
+      }
+      continue
+    }
+    if (line ~ /^[ \t]*$/) continue
+    cmds++
+    s = line
+    while (1) {
+      a = match(s, /(^|[^A-Za-z0-9_.\/-])["']?source["']?([ \t\\]|$)/); as = RSTART; ae = RSTART + RLENGTH
+      b = match(s, /(^|[;&|({`]|[ \t](then|do|else))[ \t]*["']?\.["']?[ \t\\]/); bs = RSTART; be = RSTART + RLENGTH
+      if (!a && !b) break
+      if (a && (!b || as <= bs)) pos = ae; else pos = be
+      rest = substr(s, pos); s = rest
+      gsub(/\$\(cd "\$\(dirname "?(\$0|\$\{BASH_SOURCE\[0\]\}|\$BASH_SOURCE|\$\{0\})"?\)" && pwd\)/, "@D", rest)
+      gsub(/\$\(dirname "?(\$0|\$\{BASH_SOURCE\[0\]\}|\$BASH_SOURCE|\$\{0\})"?\)/, "@D", rest)
+      gsub(/\$\{(BASH_SOURCE(\[0\])?|0)%\/\*\}/, "@D", rest)
+      sub(/^[ \t]+/, "", rest); gsub(/["']/, "", rest)
+      w = ""
+      if (match(rest, /^[^ \t;&|)<>]+/)) w = substr(rest, RSTART, RLENGTH)
+      if (pend || filelvl) { pend = 0; if (w == "" || w ~ /[$`*?~{(\[]/) continue }
+      if (w == "") { wild[f] = 1; continue }
+      if (index(w, "@D/") == 1) w = dirof(f) "/" substr(w, 4)
+      if (w ~ /[$`*?~{(\[@]/) { wild[f] = 1; continue }
+      addcand(f, w)
+    }
+  }
+  close("./" f)
+}
+function visit(p,   h, probe, k) {
+  if (p in vis) return
+  vis[p] = 1
+  if (p in hash) { out[++no] = hash[p] " " p; parse(p); if (wild[p]) rootwild = 1; for (k = 1; k <= ne[p]; k++) visit(edge[p, k]) }
+  else if (p ~ /[$`*?~{(\[@'"";&|<>\\ \t]/) rootwild = 1   # a name with a shell or glob character: never probed, never resolved # MUT:vmeta
+  else if (!(p in dirs) && ((getline probe < ("./" p)) >= 0)) { close("./" p); rootwild = 1 }   # a file that is not in the digested tree (ignored, behind a link): cannot be keyed (no shell: the name comes from a file) # MUT:sys
+  else out[++no] = "absent " p
+}
+BEGIN {
+  while ((getline l < UNI) > 0) { if (substr(l, 65, 2) == "  " || substr(l, 65, 2) == " *") hash[substr(l, 67)] = substr(l, 1, 64) }
+  close(UNI)
+  for (p in hash) { d = p; while (match(d, /\/[^\/]*$/)) { d = substr(d, 1, RSTART - 1); dirs[d] = 1 } }
+}
+{
+  r = $0; if (r == "") next
+  split("", vis); split("", out); no = 0; rootwild = 0
+  visit(r)
+  if (rootwild) print NR "\t*"
+  else for (k = 1; k <= no; k++) print NR "\t" out[k]
+}
+CLO
+    : > "$T/clos"
+    if [ -s "$T/uni" ]; then
+      if printf '%s\n' "${REP[@]:1}" | LC_ALL=C awk -v UNI="$T/uni" -v ROOT="$root" -f "$T/closure.awk" > "$T/clos.raw" 2> /dev/null && LC_ALL=C sort -u "$T/clos.raw" > "$T/clos"; then :; else : > "$T/clos"; fi
+    fi
+    needwhole=0; i=1; while [ "$i" -le "$L" ]; do [ "${SRC[i]}" != 1 ] || CK[i]=""; i=$((i + 1)); done
+    cur=""; body=""
+    while IFS=$'\t' read -r ri ent; do
+      if [ "$ri" != "$cur" ]; then
+        if [ -n "$cur" ]; then clos_key "$cur"; fi
+        cur=$ri; body=""
+      fi
+      body+=$ent$'\n'
+    done < "$T/clos"
+    if [ -n "$cur" ]; then clos_key "$cur"; fi
+    i=1; while [ "$i" -le "$L" ]; do if [ "${SRC[i]}" = 1 ] && [ -z "${CK[i]}" ]; then needwhole=1; fi; i=$((i + 1)); done
+    if [ "$needwhole" = 1 ]; then
+      uni=$(sha_of < "$T/uni") || uni=""
+      if [ -s "$T/uni" ] && [ -n "$uni" ]; then C2=$(printf '%s\n%s' "$ctxb" "$uni" | sha_of); else cache_off "could not digest the work tree"; fi
+      i=1; while [ "$i" -le "$L" ]; do if [ "${SRC[i]}" = 1 ] && [ -z "${CK[i]}" ]; then CK[i]=$C2; fi; i=$((i + 1)); done
+    fi
     ;;
   esac
 fi
@@ -363,7 +472,7 @@ cache_lookup() {
   entry_name "$i"
   e=$cdir/$NM
   [ -f "$e" ] && [ ! -L "$e" ] || return 1
-  if [ "${SRC[i]}" = 1 ]; then ctx=$C2; else ctx=$C1; fi # MUT:ctxl
+  if [ "${SRC[i]}" = 1 ]; then ctx=${CK[i]}; else ctx=$C1; fi # MUT:ctxl
   [ -n "$ctx" ] || return 1
   {
     IFS= read -r l1 && IFS= read -r l2 && IFS= read -r l3 && IFS= read -r l4 && IFS= read -r l5 && IFS= read -r l6 && IFS= read -r l7 && IFS= read -r l8
@@ -385,7 +494,7 @@ cache_store() { # I: store the run's own output and rc (never a timeout or tool 
   local i=$1 rcv=$2 e tmp NM ctx n osha
   entry_name "$i"
   e=$cdir/$NM; tmp=$cdir/.e.$$.$i
-  if [ "${SRC[i]}" = 1 ]; then ctx=$C2; else ctx=$C1; fi # MUT:ctxs
+  if [ "${SRC[i]}" = 1 ]; then ctx=${CK[i]}; else ctx=$C1; fi # MUT:ctxs
   [ -n "$ctx" ] || return 0
   n=$(wc -c < "$T/o.$i"); n=${n//[[:space:]]/}
   if [ "$n" = 0 ]; then osha=-; else osha=$(sha_of < "$T/o.$i"); fi

@@ -673,13 +673,63 @@ t_cache_a_damaged_entry_is_a_miss() {
   cmp -s "$C/out" "$C/out.cold" || fail "stdout after damage differs: $(diff "$C/out.cold" "$C/out" | head -3)"
   reset_log; TMPDIR="$C/tmp" lc; expect healed_linted 0 "$(linted)"
 }
-t_cache_a_file_that_sources_is_keyed_on_the_whole_tree() {
+t_cache_a_file_that_sources_is_keyed_on_its_closure_not_the_whole_tree() {
   cache_on; rmfix; printf '# the source of truth\necho plain\n' > "$R/b.sh"; printf '%b' "$SRCSH" > "$R/a.sh"; printf 'ARR=1\n' > "$R/lib.sh"; commit_all
   TMPDIR="$C/tmp" lc; expect rc_cold 0 "$RC"
   printf 'ARR=2\n' > "$R/lib.sh"; reset_log; TMPDIR="$C/tmp" lc
   expect rerun_after_lib_change "a.sh lib.sh " "$(sorted_log)"   # b.sh names no source: its verdict cannot depend on lib.sh
   printf '# the source of truth\necho plain2\n' > "$R/b.sh"; reset_log; TMPDIR="$C/tmp" lc
-  expect rerun_after_b_change "a.sh b.sh " "$(sorted_log)"
+  expect rerun_after_b_change "b.sh " "$(sorted_log)"   # a.sh's closure is lib.sh: an unrelated change is a hit
+}
+t_cache_a_sourcing_file_is_keyed_on_the_closure_of_what_it_can_source() {
+  cache_on; rmfix; mkdir -p "$R/sub"
+  printf '#!/bin/bash\n. ./lib.sh\necho "$ARR"\n' > "$R/a.sh"                              # literal path, itself sourcing a sibling of lib.sh
+  printf '#!/bin/bash\n. "$(dirname "$0")/deep.sh"\nARR=1\n' > "$R/lib.sh"              # transitive, $(dirname "$0")-relative
+  printf '#!/bin/bash\nD=1\n' > "$R/deep.sh"
+  printf '#!/bin/bash\n. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/h.sh"\n' > "$R/sub/s.sh"   # directory-relative, another directory
+  printf '#!/bin/bash\nH=1\n' > "$R/sub/h.sh"
+  printf '#!/bin/bash\n# shellcheck source=sub/h2.sh\n. "$f"\n' > "$R/dir.sh"            # a directive covers a variable target
+  printf '#!/bin/bash\nH=2\n' > "$R/sub/h2.sh"
+  printf '#!/bin/bash\necho plain\n' > "$R/b.sh"
+  commit_all
+  TMPDIR="$C/tmp" lc; expect rc_cold 0 "$RC"; expect cold_linted 8 "$(linted)"
+  printf '#!/bin/bash\nARR=2\n. "$(dirname "$0")/deep.sh"\n' > "$R/lib.sh"; reset_log; TMPDIR="$C/tmp" lc
+  expect rerun_after_lib_change "a.sh lib.sh " "$(sorted_log)"            # its dependent and itself; sub/s.sh, dir.sh, b.sh are hits
+  printf '#!/bin/bash\nD=2\n' > "$R/deep.sh"; reset_log; TMPDIR="$C/tmp" lc
+  expect rerun_after_deep_change "a.sh deep.sh lib.sh " "$(sorted_log)"   # transitive: a.sh -> lib.sh -> deep.sh
+  printf '#!/bin/bash\nH=3\n' > "$R/sub/h.sh"; reset_log; TMPDIR="$C/tmp" lc
+  expect rerun_after_h_change "sub/h.sh sub/s.sh " "$(sorted_log)"
+  printf '#!/bin/bash\nH=4\n' > "$R/sub/h2.sh"; reset_log; TMPDIR="$C/tmp" lc
+  expect rerun_after_directive_target_change "dir.sh sub/h2.sh " "$(sorted_log)"
+  printf '#!/bin/bash\necho plain2\n' > "$R/b.sh"; reset_log; TMPDIR="$C/tmp" lc
+  expect an_unrelated_file_reruns_only_itself "b.sh " "$(sorted_log)"
+  printf '#!/bin/bash\n. ./later.sh\n' > "$R/a.sh"; reset_log; TMPDIR="$C/tmp" lc; expect rc_absent 0 "$RC"   # a target that is not there yet
+  printf '#!/bin/bash\nL=1\n' > "$R/later.sh"; reset_log; TMPDIR="$C/tmp" lc
+  expect rerun_when_the_missing_target_appears "a.sh " "$(sorted_log)"   # later.sh is untracked: not linted, but in the digest
+}
+t_cache_an_unresolvable_source_falls_back_to_the_whole_tree_for_that_file_only() {
+  cache_on; rmfix
+  printf '#!/bin/bash\n. "$libdir/x.sh"\n' > "$R/dyn.sh"                                  # a variable target: cannot be resolved statically
+  printf '#!/bin/bash\n. ./lib.sh\n' > "$R/a.sh"; printf '#!/bin/bash\nL=1\n' > "$R/lib.sh"
+  printf '#!/bin/bash\necho plain\n' > "$R/b.sh"
+  commit_all
+  TMPDIR="$C/tmp" lc; expect rc_cold 0 "$RC"; expect cold_linted 4 "$(linted)"
+  printf '#!/bin/bash\necho plain2\n' > "$R/b.sh"; reset_log; TMPDIR="$C/tmp" lc
+  expect whole_tree_for_dyn_only "b.sh dyn.sh " "$(sorted_log)"                          # a.sh has a resolved closure: a hit
+  printf 'text2\n' > "$R/readme.txt"; reset_log; TMPDIR="$C/tmp" lc
+  expect any_file_in_the_tree_reruns_dyn "dyn.sh " "$(sorted_log)"
+}
+t_cache_a_source_target_with_a_shell_metacharacter_runs_nothing_and_takes_the_whole_tree_key() {
+  cache_on; rmfix; PW="$C/pwned"; rm -f "$PW"
+  printf '#!/bin/bash\n# shellcheck source=x'"'"';touch${IFS}%s;'"'"'\n. "$f"\n' "$PW" > "$R/dir.sh"     # a directive token that would break out of a quoted shell word
+  printf '#!/bin/bash\n. "x'"'"'; touch %s; '"'"'"\n' "$PW" > "$R/word.sh"                                 # the same in a source word
+  printf '#!/bin/bash\n. ./lib.sh\n' > "$R/a.sh"; printf '#!/bin/bash\nL=1\n' > "$R/lib.sh"
+  commit_all
+  TMPDIR="$C/tmp" lc; expect rc_cold 0 "$RC"; expect cold_linted 4 "$(linted)"
+  [ ! -e "$PW" ] || fail "a file-derived name ran a command: $PW exists"
+  printf 'text2\n' > "$R/readme.txt"; reset_log; TMPDIR="$C/tmp" lc
+  expect whole_tree_for_the_metachar_file_only "dir.sh " "$(sorted_log)"      # word.sh's word ends at its first `;`: a plain absent target, a hit
+  [ ! -e "$PW" ] || fail "a file-derived name ran a command on the warm run: $PW exists"
 }
 t_real_cache_serves_no_stale_verdict_when_only_the_sourced_lib_changes() {
   have_real || return 0
@@ -845,7 +895,7 @@ t_skips_are_counted_separately_from_ok() {
   case $out in *"SKIPPED real_lib_change_flips_verdict: real shellcheck is not installed"*) ;; *) fail "no skip line with a reason: $out" ;; esac
 }
 
-CASES="cache_warm_run_runs_no_shellcheck_and_replays_the_verdict cache_a_changed_file_is_a_miss_whatever_the_cache_holds cache_key_parts_each_force_a_rerun cache_a_damaged_entry_is_a_miss cache_a_file_that_sources_is_keyed_on_the_whole_tree real_cache_serves_no_stale_verdict_when_only_the_sourced_lib_changes real_cache_equals_no_cache_on_findings_and_exit cache_readonly_serves_but_never_stores_and_off_touches_nothing cache_verify_mode_runs_everything_and_calls_a_forged_entry_a_lie cache_unusable_directory_runs_uncached_and_says_so a_finished_unreaped_helper_is_not_a_leak a_recycled_pid_in_a_pid_file_is_not_a_leak cold_lints_each_real_file_once_and_remembers_nothing identical_real_files_get_two_invocations findings_printed_under_the_real_path one_file_per_call_with_x untracked_sh_is_not_linted zero_tracked_sh_is_exit_2 shellcheck_missing_is_exit_2 exit_2_is_tool_error_and_beats_findings output_is_identical_for_one_and_four_jobs odd_filenames unreadable_file_is_exit_2 symlink_to_tracked_script_is_one_invocation nine_links_and_two_real_identical_files_are_two_invocations symlink_chain relative_and_absolute_link_inside_the_repo link_target_outside_the_repo_is_exit_2 dangling_link_is_exit_2 link_to_a_directory_is_exit_2 link_to_an_untracked_in_repo_file_is_linted_with_a_note link_named_sh_whose_target_is_not links_in_any_creation_order_give_the_same_output link_target_with_newline_or_tab_is_exit_2 hang_guard_kills_the_whole_group signal_helpers_never_reach_the_callers_group hang_guard_ignores_foreign_processes reap_kills_term_immune_helpers leak_check_sees_a_helper_without_the_root_in_its_command_line timeout_kills_the_whole_group_of_the_shellcheck link_loop_is_exit_2_promptly links_resolve_physically_not_logically term_removes_the_temp_dir signal_between_fork_and_assignment_leaves_no_shellcheck seam_is_refused_under_make signals_kill_the_group_fast term_ignoring_shellcheck_is_killed_after_the_grace file_timeout_is_a_tool_error watchdog_kills_a_term_ignoring_file watchdog_outcome_is_deterministic_at_the_boundary watchdog_claims_before_it_signals_and_is_reaped_without_term no_watchdog_sleep_is_left_after_a_normal_run real_lib_change_flips_verdict real_looser_than_the_old_recipe real_directory_relative_source_path_variants real_link_in_another_directory_is_checked_as_its_real_path real_abbreviated_rcfile_option_is_honoured skip_logic_runs_the_case_when_the_probe_supports_it skips_are_counted_separately_from_ok nested_run_never_sends_a_signal_to_a_non_pid"
+CASES="cache_a_source_target_with_a_shell_metacharacter_runs_nothing_and_takes_the_whole_tree_key cache_a_sourcing_file_is_keyed_on_the_closure_of_what_it_can_source cache_an_unresolvable_source_falls_back_to_the_whole_tree_for_that_file_only cache_warm_run_runs_no_shellcheck_and_replays_the_verdict cache_a_changed_file_is_a_miss_whatever_the_cache_holds cache_key_parts_each_force_a_rerun cache_a_damaged_entry_is_a_miss cache_a_file_that_sources_is_keyed_on_its_closure_not_the_whole_tree real_cache_serves_no_stale_verdict_when_only_the_sourced_lib_changes real_cache_equals_no_cache_on_findings_and_exit cache_readonly_serves_but_never_stores_and_off_touches_nothing cache_verify_mode_runs_everything_and_calls_a_forged_entry_a_lie cache_unusable_directory_runs_uncached_and_says_so a_finished_unreaped_helper_is_not_a_leak a_recycled_pid_in_a_pid_file_is_not_a_leak cold_lints_each_real_file_once_and_remembers_nothing identical_real_files_get_two_invocations findings_printed_under_the_real_path one_file_per_call_with_x untracked_sh_is_not_linted zero_tracked_sh_is_exit_2 shellcheck_missing_is_exit_2 exit_2_is_tool_error_and_beats_findings output_is_identical_for_one_and_four_jobs odd_filenames unreadable_file_is_exit_2 symlink_to_tracked_script_is_one_invocation nine_links_and_two_real_identical_files_are_two_invocations symlink_chain relative_and_absolute_link_inside_the_repo link_target_outside_the_repo_is_exit_2 dangling_link_is_exit_2 link_to_a_directory_is_exit_2 link_to_an_untracked_in_repo_file_is_linted_with_a_note link_named_sh_whose_target_is_not links_in_any_creation_order_give_the_same_output link_target_with_newline_or_tab_is_exit_2 hang_guard_kills_the_whole_group signal_helpers_never_reach_the_callers_group hang_guard_ignores_foreign_processes reap_kills_term_immune_helpers leak_check_sees_a_helper_without_the_root_in_its_command_line timeout_kills_the_whole_group_of_the_shellcheck link_loop_is_exit_2_promptly links_resolve_physically_not_logically term_removes_the_temp_dir signal_between_fork_and_assignment_leaves_no_shellcheck seam_is_refused_under_make signals_kill_the_group_fast term_ignoring_shellcheck_is_killed_after_the_grace file_timeout_is_a_tool_error watchdog_kills_a_term_ignoring_file watchdog_outcome_is_deterministic_at_the_boundary watchdog_claims_before_it_signals_and_is_reaped_without_term no_watchdog_sleep_is_left_after_a_normal_run real_lib_change_flips_verdict real_looser_than_the_old_recipe real_directory_relative_source_path_variants real_link_in_another_directory_is_checked_as_its_real_path real_abbreviated_rcfile_option_is_honoured skip_logic_runs_the_case_when_the_probe_supports_it skips_are_counted_separately_from_ok nested_run_never_sends_a_signal_to_a_non_pid"
 
 one_case() {
   local n=$1 want="" lk
@@ -912,8 +962,11 @@ job-groups-not-killed-on-abort@@jobgroups=  :@@signal_between_fork_and_assignmen
 seam-refusal-removed@@seamrefuse=:@@seam_is_refused_under_make
 cache-hits-regardless-of-content@@nmhash=  NM=0-$NM##shachk=  :@@cache_a_changed_file_is_a_miss_whatever_the_cache_holds cache_warm_run_runs_no_shellcheck_and_replays_the_verdict
 cache-key-ignores-the-tool-and-flags@@ctxb=  ctxb=x@@cache_key_parts_each_force_a_rerun
-cache-sourcing-file-keyed-on-itself-only@@isolated=  i=1; while [ "$i" -le "$L" ]; do SRC[i]=0; i=$((i + 1)); done@@cache_a_file_that_sources_is_keyed_on_the_whole_tree real_cache_serves_no_stale_verdict_when_only_the_sourced_lib_changes
-cache-context-not-checked-on-read@@ctxchk=  :@@cache_key_parts_each_force_a_rerun cache_a_file_that_sources_is_keyed_on_the_whole_tree
+cache-closure-key-omits-the-sourced-files@@clos=  CK[$1]=$(printf '%s' "$ctxb" | sha_of)@@cache_a_sourcing_file_is_keyed_on_the_closure_of_what_it_can_source real_cache_serves_no_stale_verdict_when_only_the_sourced_lib_changes cache_a_file_that_sources_is_keyed_on_its_closure_not_the_whole_tree
+cache-unresolvable-source-keyed-on-the-closure-anyway@@wild=  :@@cache_an_unresolvable_source_falls_back_to_the_whole_tree_for_that_file_only
+cache-source-target-probed-through-a-shell@@sys=  else if (!(p in dirs) && system("test -f \047./" p "\047") == 0) rootwild = 1##vmeta=  else if (0) rootwild = 1##meta=  if (0) return@@cache_a_source_target_with_a_shell_metacharacter_runs_nothing_and_takes_the_whole_tree_key
+cache-sourcing-file-keyed-on-itself-only@@isolated=  i=1; while [ "$i" -le "$L" ]; do SRC[i]=0; i=$((i + 1)); done@@cache_a_file_that_sources_is_keyed_on_its_closure_not_the_whole_tree real_cache_serves_no_stale_verdict_when_only_the_sourced_lib_changes
+cache-context-not-checked-on-read@@ctxchk=  :@@cache_key_parts_each_force_a_rerun cache_a_file_that_sources_is_keyed_on_its_closure_not_the_whole_tree
 cache-output-hash-not-checked@@outsha=  :@@cache_a_damaged_entry_is_a_miss
 cache-readonly-stores@@storemode=if [ "$cmode" != off ]; then@@cache_readonly_serves_but_never_stores_and_off_touches_nothing
 cache-verify-never-calls-a-lie@@liecmp=            if false; then lie=1; fi@@cache_verify_mode_runs_everything_and_calls_a_forged_entry_a_lie
