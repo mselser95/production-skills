@@ -36,16 +36,26 @@
 #      notes/fronts/security-image-attestation.md); a build whose digest nothing
 #      consumes attests nothing.
 #
+# OPT-IN `--strict-run-exprs` adds a 7th rule: NO `${{ ... }}` of any kind inside a
+# `run:` value or block (a matrix value, `github.base_ref`, `github.event_name` are
+# not attacker-controlled today, but an expression pasted into a script is the injection
+# SHAPE rule 5 forbids and every exception erodes it). Bind it in `env:` and use "$VAR".
+# There is no allowlist: a constant needs no expression. A vended repo's own workflows may
+# adopt the flag; production-skills runs its own with it (`make actionlint`).
+#
 # HONEST SCOPE: a line-oriented text pass over a 2-space-indented workflow, not
 # a YAML parse; flow-style (`{ ... }`) jobs or steps are not understood. It does
 # not look inside `actions/github-script` `script:` blocks, composite actions or
 # reusable workflows called by `uses:`. `permissions: read-all` is accepted
 # (read-only). A scan that finds no workflow file, or no job, FAILS.
 #
-#   workflow-permissions-fitness.sh              scan .github/workflows/*.y*ml
-#   workflow-permissions-fitness.sh dir [...]    scan *.y*ml under those dirs
+#   workflow-permissions-fitness.sh                     scan .github/workflows/*.y*ml
+#   workflow-permissions-fitness.sh dir [...]           scan *.y*ml under those dirs
+#   workflow-permissions-fitness.sh --strict-run-exprs [dir ...]   also rule 7 (no expression in any run:)
 set -euo pipefail
 
+strict=0
+if [[ "${1:-}" == "--strict-run-exprs" ]]; then strict=1; shift; fi
 dirs=("$@")
 [[ ${#dirs[@]} -gt 0 ]] || dirs=(.github/workflows)
 
@@ -61,7 +71,7 @@ if [[ ${#files[@]} -eq 0 ]]; then
   exit 1
 fi
 
-out=$(awk '
+out=$(awk -v strict="$strict" '
   function bad(msg) { printf "PERMS %s:%d  %s\n", FILENAME, FNR, msg; nbad++ }
   function reset(a) { split("", a) }
   function allowed(scope, action) { return index(" " ALLOW[scope] " ", " " action " ") > 0 }
@@ -162,6 +172,7 @@ out=$(awk '
   }
   function chk_inject(l) {
     if (l ~ /\$\{\{[[:space:]]*github\.(event\.|head_ref)/) bad("event data in `run:` (script injection): pass it via env: and quote \"$VAR\"")
+    else if (strict == 1 && l ~ /\$\{\{/) bad("`${{ }}` expression in `run:` (strict: bind it in env: and quote \"$VAR\")")
   }
   END {
     endfile()
@@ -184,4 +195,4 @@ if [[ "$bad" -gt 0 ]]; then
   printf 'workflow-permissions-fitness: FAIL -- %d finding(s) in %d workflow file(s).\n' "$bad" "$nf" >&2
   exit 1
 fi
-printf 'workflow-permissions-fitness: clean -- %d job(s) in %d workflow file(s), least-privilege token, no event data in run:, %d image build(s) attested by digest.\n' "$nj" "$nf" "$nb"
+printf 'workflow-permissions-fitness: clean -- %d job(s) in %d workflow file(s), least-privilege token, no event data in run:%s, %d image build(s) attested by digest.\n' "$nj" "$nf" "$([[ "$strict" -eq 1 ]] && echo ' (strict: no expression in any run:)')" "$nb"
