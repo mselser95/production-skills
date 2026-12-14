@@ -2,6 +2,7 @@
 """monorepo_check.py -- the monorepo root's repo.yaml reader and static settings check.
 
   monorepo_check.py check ROOT              settings check; one `file:line: RULE message` per finding
+  monorepo_check.py scope ROOT              strict dependency-confusion rules (the runner runs it before every target)
   monorepo_check.py units ROOT TARGET       TSV `id kind path has-target(1|0) mandatory(1|0) steps` per unit, for the runner
   monorepo_check.py validate FILE           validate one repo.yaml against docs/repo-schema.md
 
@@ -1396,6 +1397,105 @@ def check_root_lock_integrity(root, f):
                       "package %s: resolution.integrity missing or not sha512-<base64> (a stripped or weak hash lets a tampered tarball install)" % (name,)))
 
 
+HOOK_RX = re.compile(r"(?:pre|post)?(?:install|uninstall|prepare|pack|publish)|prepublishOnly|prepublish|pnpm:.*")
+NPMRC_PIN_RX = re.compile(r"(@[a-z0-9][a-z0-9._-]*):registry=(https://[A-Za-z0-9][A-Za-z0-9.-]*(?::[0-9]+)?(?:/[A-Za-z0-9._~/%-]*)?)")
+
+
+def lock_pkg_name(key):
+    """The package name inside a lockfile key (`@s/n@1.2.3(peer@1)` -> `@s/n`)."""
+    key = key.split("(", 1)[0]
+    i = key.rfind("@")
+    return key[:i] if i > 0 else key
+
+
+def check_internal_scope(root, pkgs, f, strict=False):
+    """Dependency confusion, the supply-chain class left once the lockfile is integrity-checked. An internal package name
+    that the public registry could also serve must never be resolvable from it. Rules (members = workspace packages, not
+    the private root manifest, which nothing can depend on):
+      scope-unscoped    a member name has no @scope/ prefix (an unclaimed public name could win a registry lookup)
+      scope-mixed       members sit under more than one scope (ONE internal scope per repository)
+      internal-dep-range a dependency on a member is anything but `workspace:*` (a semver range or catalog: can fall back to the registry)
+      workspace-dangling (strict) `workspace:*` names no member (a typo'd internal name), or a dependency inside the internal scope names no member
+      scope-pin         the root .npmrc pins every internal scope to a literal https registry, and holds nothing else
+      install-script    a package.json install hook, or a lock entry that needs a build and is not in onlyBuiltDependencies
+    strict=False is `check` (settings-check): the rules a hand-built tree can already meet. strict=True is `scope` (run by the
+    unit runner before every target, so `make check-fast` and `make verify`): it adds scope-unscoped and the MISSING pin, but only for
+    a tree that has opted into scoping (some member is scoped, or a root .npmrc exists), so a tree of unscoped fakes is not judged."""
+    members = [(d, data, text) for d, data, text in pkgs if d != root and isinstance(data, dict)]
+    names = {}
+    for d, data, text in members:
+        if isinstance(data.get("name"), str):
+            names[data["name"]] = os.path.relpath(os.path.join(d, "package.json"), root)
+    scopes = {}
+    opted = any(n.startswith("@") for n in names) or os.path.lexists(os.path.join(root, ".npmrc"))
+    for n, pf in names.items():
+        if not n.startswith("@"):
+            if strict and opted:
+                f.append((pf, 1, "scope-unscoped", "internal package %r has no @scope/ prefix: an unscoped name can be claimed on the public registry" % n))
+        else:
+            scopes.setdefault(n.split("/", 1)[0], pf)
+    if len(scopes) > 1:
+        f.append((sorted(scopes.values())[0], 1, "scope-mixed", "internal packages use %d scopes (%s): use one org scope" % (len(scopes), ", ".join(sorted(scopes)))))
+    for d, data, text in pkgs:
+        pf = os.path.relpath(os.path.join(d, "package.json"), root)
+        if not isinstance(data, dict):
+            continue
+        sc = data.get("scripts")
+        for h in (sorted(sc) if isinstance(sc, dict) else []):
+            if HOOK_RX.fullmatch(h):
+                f.append((pf, line_of(text, "scripts", h), "install-script", "scripts.%s runs at install/pack time: only a reviewed onlyBuiltDependencies entry may run code on install" % h))
+        for fld in DEP_FIELDS:
+            deps = data.get(fld)
+            for name, ver in (deps.items() if isinstance(deps, dict) else []):
+                if not isinstance(ver, str):
+                    continue
+                ln = line_of(text, fld, name)
+                if name in names and ver != "workspace:*":
+                    f.append((pf, ln, "internal-dep-range", "%s %s: internal package must be \"workspace:*\", not %r (a range can resolve from the registry)" % (fld, name, ver)))
+                elif strict and name not in names and ver == "workspace:*":
+                    f.append((pf, ln, "workspace-dangling", "%s %s: \"workspace:*\" names no workspace package" % (fld, name)))
+                elif strict and name not in names and name.startswith("@") and name.split("/", 1)[0] in scopes:
+                    f.append((pf, ln, "workspace-dangling", "%s %s: inside the internal scope but no workspace package has this name: it would resolve from the registry" % (fld, name)))
+    # the root .npmrc
+    npmrc = os.path.join(root, ".npmrc")
+    pins = {}
+    if os.path.isfile(npmrc) and not os.path.islink(npmrc):
+        with open(npmrc, encoding="utf-8", errors="replace") as fh:
+            for n, line in enumerate(fh.read().split("\n"), 1):
+                if line.strip() == "" or line.startswith("#"):
+                    continue
+                m = NPMRC_PIN_RX.fullmatch(line)
+                if not m:
+                    f.append((".npmrc", n, "supply-override", "only `@scope:registry=https://host/` lines and comments are allowed (no registry=, token, http, env expansion or other keys): %r" % line[:60]))
+                elif m.group(1) in pins:
+                    f.append((".npmrc", n, "scope-pin", "scope %s is pinned twice" % m.group(1)))
+                else:
+                    pins[m.group(1)] = m.group(2)
+    elif os.path.lexists(npmrc):
+        f.append((".npmrc", 1, "supply-override", ".npmrc must be a regular file"))
+    if os.path.isfile(npmrc) and not pins and not [x for x in f if x[0] == ".npmrc"]:
+        f.append((".npmrc", 1, "supply-override", "the root .npmrc holds no `@scope:registry=https://host/` pin: it is a second home for settings, or empty"))
+    for sc in sorted(scopes):
+        if strict and sc not in pins:
+            f.append((".npmrc", 1, "scope-pin", "internal scope %s is not pinned: add `%s:registry=https://<your registry>/` to the root .npmrc" % (sc, sc)))
+    for sc in sorted(pins):
+        if members and sc not in scopes:
+            f.append((".npmrc", 1, "scope-pin", "scope %s is pinned but no workspace package uses it" % sc))
+    # install scripts: a locked entry that needs a build must be an onlyBuiltDependencies entry
+    ws, _err = load_yaml(os.path.join(root, "pnpm-workspace.yaml"))
+    obd = ws.get("onlyBuiltDependencies") if isinstance(ws, dict) else None
+    allowed = set(x for x in obd if isinstance(x, str)) if isinstance(obd, list) else set()
+    lkp = os.path.join(root, "pnpm-lock.yaml")
+    if os.path.isfile(lkp):
+        lk, err = load_yaml(lkp)
+        if not err and isinstance(lk, dict):
+            for sect in ("packages", "snapshots"):
+                sec = lk.get(sect)
+                for key, ent in (sec.items() if isinstance(sec, dict) else []):
+                    if isinstance(ent, dict) and ent.get("requiresBuild") is True and lock_pkg_name(str(key)) not in allowed:
+                        f.append(("pnpm-lock.yaml", 1, "install-script", "package %s runs an install script and is not in onlyBuiltDependencies" % (lock_pkg_name(str(key)),)))
+
+
 def check_files(root, pkg_dirs, f):
     """Existence rules by file name, over every file below root (only node_modules/ and .git/ are skipped).
     A package.json outside the root and the workspace packages is `stray-package-json`."""
@@ -1419,6 +1519,8 @@ def check_files(root, pkg_dirs, f):
                 f.append((os.path.relpath(p, root), 1, "second-lockfile", "%s: the one lockfile is the root pnpm-lock.yaml" % name))
             elif low == "pnpm-workspace.yaml" and not isroot:
                 f.append((os.path.relpath(p, root), 1, "supply-override", "a nested pnpm-workspace.yaml overrides the root's settings"))
+            elif isroot and name == ".npmrc":
+                continue  # the one allowed .npmrc: check_internal_scope holds it to scope pins
             elif low in OTHER_REFUSED_NAMES or PNPMFILE_RX.fullmatch(low):
                 f.append((os.path.relpath(p, root), 1, "supply-override",
                           "%s is refused anywhere in the repository: it is a second home for settings or resolution" % name))
@@ -1469,6 +1571,7 @@ def check(root):
     for d, data, text in pkgs:
         check_package(root, d, data, text, pm, eng, cat, cats, f)
     check_names(root, pkgs, f)
+    check_internal_scope(root, pkgs, f)
     check_files(root, set(d for d, _, _ in pkgs) | parse_failed, f)
     if wsdirs and os.path.isfile(os.path.join(root, "pnpm-workspace.yaml")) \
             and not os.path.isfile(os.path.join(root, "pnpm-lock.yaml")):
@@ -1624,6 +1727,26 @@ def cmd_check(root):
     return 0
 
 
+def cmd_scope(root):
+    """`scope ROOT`: the STRICT dependency-confusion rules (check_internal_scope(strict=True)), no make, no network. The unit runner
+    calls it before every target, so `make check-fast` and `make verify` stop on a missing pin or an unscoped internal package."""
+    rpkg, rtext, err = read_json(os.path.join(root, "package.json"))
+    pkgs = [(root, rpkg if isinstance(rpkg, dict) and not err else {}, rtext or "")]
+    _cat, _cats, globs, gl_lines = check_workspace(root, [])
+    for d in workspace_dirs(root, globs, [], "pnpm-workspace.yaml", gl_lines):
+        data, text, perr = read_json(os.path.join(d, "package.json"))
+        if not perr:
+            pkgs.append((d, data, text))
+    f = []
+    check_internal_scope(root, pkgs, f, strict=True)
+    for file, line, rule, msg in f:
+        print("%s:%d: %s %s" % (file, line, rule, msg))
+    if f:
+        print("FAIL monorepo-scope-check: %d finding(s)" % len(f))
+        return 1
+    return 0
+
+
 def cmd_units(root, target):
     ryaml = os.path.join(root, "repo.yaml")
     data, err = load_yaml(ryaml)
@@ -1689,6 +1812,8 @@ def main(argv):
     install_signal_handlers()
     if len(argv) == 3 and argv[1] == "check":
         return cmd_check(argv[2])
+    if len(argv) == 3 and argv[1] == "scope":
+        return cmd_scope(argv[2])
     if len(argv) == 4 and argv[1] == "units":
         return cmd_units(argv[2], argv[3])
     if len(argv) == 3 and argv[1] == "validate":

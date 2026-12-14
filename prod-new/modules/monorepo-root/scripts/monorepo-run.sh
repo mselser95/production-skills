@@ -73,6 +73,8 @@ trap 'on_signal 1' HUP
 trap 'on_signal 2' INT
 trap cleanup EXIT
 run_child() { "$@" & child=$!; wait "$child"; local rc=$?; child=""; return $rc; }
+# Dependency confusion (monorepo_check.py scope): scoped internal names, a pinned scope, nothing run before it fails closed.
+run_child "$py" -B "$here/monorepo_check.py" scope "$root" || { echo "monorepo-run: the scope check failed (see above); no unit ran" >&2; exit 1; }
 run_child "$py" -B "$here/monorepo_check.py" units "$root" "$target" > "$lst" || { echo "monorepo-run: cannot read repo.yaml or refused a unit path (see above)" >&2; exit 2; }
 listing="$(cat "$lst")"
 rows=()
