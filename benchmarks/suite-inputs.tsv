@@ -6,11 +6,18 @@
 # `.` on a MEASURED row is a finding, not a gap: python3 started in the repo root lists the root and probes `-`, so the suites that run python3 declare the whole tree.
 # `@untraceable:<YYYY-MM-DD>:<reason>` (a row column): do not trace this suite (strace itself dies on it); date mandatory, <= 2026-12-26, FAIL after it; prints `UNTRACED`; the declared inputs still key the cache and the pre-push guard.
 # `@plain-strace` (a row column): trace this suite without `--seccomp-bpf`. Needed by a suite that runs a multi-threaded toolchain (go build): under the filter strace died with `ptrace(PTRACE_LISTEN): Input/output error` on a group-stop race (notes/cycles/2026-12-12-ci-job-budget.md). Every other row keeps the filter.
+# `@warm-go` (a row column): run the suite once UNTRACED against a private GOCACHE, then trace it against that warmed cache (GOCACHE exported to both). strace dies with `ptrace(PTRACE_LISTEN): Input/output error` when a Go process exits while a thread is still starting; a cold go build/vet/test is a fan-out of such processes, a warm one is a handful of `go` runs. The cache is outside the repo (no declared input); the warm run's verdict is ignored. Costs one extra untraced run of the suite. Rows that run `go`: declare it.
+# `TRACE-FAULT` (an outcome, not a column): when strace ITSELF reports `ptrace(PTRACE_...): Input/output error` (a race of strace with multi-threaded tracees; no strace option avoids it, and it hit a suite with no Go build of its own) the row prints `TRACE-FAULT`, exits 0 (NOT a pass: its inputs are unverified this run; not a suite failure: the selftests shards run the suite) and prints the ledger line to add to benchmarks/suite-inputs-faults.tsv (by hand; a CI run appends only to its own checkout). The suite is never re-run in the job. The 3rd TRACE-FAULT in a row for one row FAILs. Any other non-zero exit of the suite is a FAIL as before.
 # `@tools` is the shared row: programs executed from outside the repo (by basename) that every measured suite may run; a row may add its own
 # `tool:<name>` columns. suite-inputs-check.sh fails on an executed program that is not declared. The cache wrapper must key each declared tool
 # version (--tool) and the environment (--env PATH, image digest): strace cannot see those.
 @tools	tool:awk	tool:basename	tool:bash	tool:cat	tool:chmod	tool:cmp	tool:cp	tool:cut	tool:date	tool:diff	tool:dirname	tool:find	tool:git	tool:go	tool:golangci-lint	tool:govulncheck	tool:grep	tool:head	tool:locale	tool:ls	tool:mkdir	tool:mktemp	tool:paste	tool:perl	tool:pgrep	tool:python3	tool:rm	tool:rmdir	tool:sed	tool:sleep	tool:sort	tool:tail	tool:touch	tool:tr	tool:wc
-_shared/probes/acceptance-audit-selftest.sh	.
+# MEASURED 2026-12-14 (p109, Linux container, strace, clean traces): the `.` rows below stay `.` because the trace SHOWS the whole tree is read, not because they were never measured:
+#   monorepo-root-{rules,matrix}: python3 started in the repo root lists it and probes `-` (UNDECLARED `lists .`), so only `.` covers it; monorepo-root-tail shares their fixture library;
+#   monorepo-root-ci: reads 2869 repo files, most of prod-new/modules and the template;
+#   undefined-helper-check: walks every directory of the repo (2297 directories) looking for *-selftest.sh;
+#   prepush-budget: reads .git and commit objects of the real history (`@git`: the stamp keys it on the whole repo, so a narrow row would not narrow it).
+_shared/probes/acceptance-audit-selftest.sh	_shared/probes/acceptance-audit-selftest.sh	Makefile	prod-new/template	tool:env	tool:make	tool:mv	tool:printenv	tool:shasum
 _shared/probes/acceptance-coverage-selftest.sh	_shared/probes/acceptance-coverage-selftest.sh	_shared/probes/acceptance-coverage.sh	.
 _shared/probes/acceptance-gap-selftest.sh	_shared/probes/acceptance-gap-selftest.sh	_shared/probes/acceptance-gap.sh	.
 _shared/probes/agent-dispatch-guard-selftest.sh	_shared/probes/agent-dispatch-guard-selftest.sh	_shared/hooks/agent-dispatch-guard.sh	.
@@ -65,7 +72,7 @@ scripts/tests/ci-status-selftest.sh	.
 scripts/tests/ds-gallery-selftest.sh	.
 scripts/tests/ds-ui-selftest.sh	.
 scripts/tests/evidence-record-selftest.sh	.
-scripts/tests/evidence-shard-selftest.sh	.
+scripts/tests/evidence-shard-selftest.sh	scripts/tests/evidence-shard-selftest.sh	benchmarks/selftest-weights.tsv	scripts/evidence-record.sh	scripts/run-once.sh	scripts/selftest-weights.sh	_shared/probes	prod-new/modules	prod-new/template/scripts/tests/changed-line-coverage-selftest.sh	prod-new/template/scripts/tests/check-template-drift-selftest.sh	prod-new/template/scripts/tests/probe-selftests-skip-selftest.sh	scripts/tests	tool:env	tool:getconf	tool:mkfifo	tool:mv	tool:sha256sum	tool:tee
 scripts/tests/flake-ledger-selftest.sh	.
 scripts/tests/forward-clock-check-selftest.sh	.
 scripts/tests/forward-clock-suites-selftest.sh	.
@@ -91,11 +98,11 @@ scripts/tests/monorepo-root-tail-selftest.sh	.
 scripts/tests/crud-checkfast-parity-selftest.sh	.
 scripts/tests/mutation-baseline-selftest.sh	.
 scripts/tests/plan-dag-selftest.sh	.
-scripts/tests/pr-workflow-graph-selftest.sh	.
+scripts/tests/pr-workflow-graph-selftest.sh	scripts/tests/pr-workflow-graph-selftest.sh	.github/workflows/pr.yaml	Makefile	scripts/suite-inputs-check.sh	scripts/suite-inputs-ci.sh	tool:git-receive-pack	tool:git-upload-pack	tool:sh
 scripts/tests/registration-parity-selftest.sh	.
 scripts/tests/run-once-fail-lines-selftest.sh	.
 scripts/tests/run-once-selftest.sh	.
-scripts/tests/select-example-selftest.sh	scripts/tests/select-example-selftest.sh	prod-new/template	prod-new/template-crud	prod-new/scripts	tool:mv	tool:tar	@untraceable:2026-12-26:strace PTRACE_LISTEN EIO on go build (plain and seccomp-bpf), see notes/cycles/2026-12-12-ci-job-budget.md
+scripts/tests/select-example-selftest.sh	scripts/tests/select-example-selftest.sh	prod-new/template	prod-new/template-crud	prod-new/scripts	tool:mv	tool:tar	@warm-go
 scripts/tests/selftest-pool-selftest.sh	.
 scripts/tests/service-python-gates-selftest.sh	.
 scripts/tests/template-vendored-list-selftest.sh	.
@@ -170,7 +177,7 @@ scripts/tests/doc-templates-selftest.sh	.
 scripts/tests/pin-drift-selftest.sh	scripts/tests/pin-drift-selftest.sh	scripts/pin-drift.py	tool:cksum	tool:seq
 _shared/probes/write-mask-check-selftest.sh	_shared/probes/write-mask-check-selftest.sh	_shared/probes/write-mask-check.sh	tool:env
 scripts/tests/prepush-budget-selftest.sh	.
-scripts/tests/prepush-extra-inputs-replay-selftest.sh	.
+scripts/tests/prepush-extra-inputs-replay-selftest.sh	scripts/tests/prepush-extra-inputs-replay-selftest.sh	scripts/prepush-guard.sh	benchmarks/eval/selftest.sh	benchmarks/eval/selftest.d	benchmarks/prepush-eval-weights.tsv	benchmarks/prepush-extra-inputs.tsv	benchmarks/selftest-weights.tsv	benchmarks/suite-inputs.tsv	tool:env	tool:mv
 scripts/tests/doctor-selftest.sh	.
 scripts/tests/prepush-guard-selftest.sh	.
 scripts/tests/prepush-summary-selftest.sh	.
