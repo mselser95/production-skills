@@ -94,8 +94,8 @@ def run_argv_step(text, event, base_ref):
 
 def argv_problems(text):
     p = []
-    for ev, base, want in (("pull_request", "main", "--tracer\nscripts/suite-inputs-check.sh\n--base\norigin/main\n--shard\n2/6\n"),
-                           ("push", "main", "--tracer\nscripts/suite-inputs-check.sh\n--all\n--shard\n2/6\n")):
+    for ev, base, want in (("pull_request", "main", "--tracer\nscripts/suite-inputs-check.sh\n--base\norigin/main\n--shard\n2/8\n"),
+                           ("push", "main", "--tracer\nscripts/suite-inputs-check.sh\n--all\n--shard\n2/8\n")):
         rc, got = run_argv_step(text, ev, base)
         if rc != 0 or got != want:
             p.append("suite-inputs: the tracer call on a %s must be exactly %r, was %r (rc %s)" % (ev, want.split(), got.split(), rc))
@@ -490,14 +490,14 @@ mutants = {
     "db path filter skips a push": ("EXEC", mutate('if [ "$EVENT" != "pull_request" ]; then\n            echo "run=true" >> "$GITHUB_OUTPUT"\n            echo "db: running', 'if [ "$EVENT" = "push_never" ]; then\n            echo "run=true" >> "$GITHUB_OUTPUT"\n            echo "db: running')),
     "suite-inputs tracer call gains --list": ("EXEC", mutate('--tracer scripts/suite-inputs-check.sh "${args[@]}"', '--tracer scripts/suite-inputs-check.sh --list "${args[@]}"')),
     "suite-inputs master push traces against a base (--base HEAD)": ("EXEC", mutate("args=(--all)", "args=(--all --base HEAD)")),
-    "suite-inputs matrix loses a shard": mutate("        shard: [0, 1, 2, 3, 4, 5]\n    timeout-minutes: 15", "        shard: [0, 1, 2, 3, 4]\n    timeout-minutes: 15"),
-    "suite-inputs shards turn fail-fast on": mutate("      fail-fast: false\n      matrix:\n        shard: [0, 1, 2, 3, 4, 5]", "      fail-fast: true\n      matrix:\n        shard: [0, 1, 2, 3, 4, 5]"),
-    "suite-inputs trace step interpolates matrix.shard in run": mutate('--shard "$SHARD/6"', '--shard "${{ matrix.shard }}/6"'),
+    "suite-inputs matrix loses a shard": mutate("        shard: [0, 1, 2, 3, 4, 5, 6, 7]\n    timeout-minutes: 15", "        shard: [0, 1, 2, 3, 4, 5, 6]\n    timeout-minutes: 15"),
+    "suite-inputs shards turn fail-fast on": mutate("      fail-fast: false\n      matrix:\n        shard: [0, 1, 2, 3, 4, 5, 6, 7]", "      fail-fast: true\n      matrix:\n        shard: [0, 1, 2, 3, 4, 5, 6, 7]"),
+    "suite-inputs trace step interpolates matrix.shard in run": mutate('--shard "$SHARD/8"', '--shard "${{ matrix.shard }}/8"'),
     "suite-inputs trace step interpolates base_ref in run": mutate('git fetch --no-tags origin "$BASE_REF"', 'git fetch --no-tags origin "${{ github.base_ref }}"'),
     "suite-inputs SHARD env bound to the wrong expression": mutate("          SHARD: ${{ matrix.shard }}\n        run: |\n          if [", "          SHARD: ${{ strategy.job-index }}\n        run: |\n          if ["),
     "selftests shard interpolated in run": mutate('--shard "$SHARD/$EVIDENCE_SHARDS"', '--shard "${{ matrix.shard }}/$EVIDENCE_SHARDS"'),
     "mutation-modes suites interpolated in run": mutate('ci-mutation-shard.sh "$SUITES" "$LEG_I" "$LEG_N"', 'ci-mutation-shard.sh "${{ matrix.suites }}" "$LEG_I" "$LEG_N"'),
-    "suite-inputs trace step runs the wrong shard count": ("EXEC", mutate('--shard "$SHARD/6"', '--shard "$SHARD/5"')),
+    "suite-inputs trace step runs the wrong shard count": ("EXEC", mutate('--shard "$SHARD/8"', '--shard "$SHARD/7"')),
     "suite-inputs master push loses --all": ("EXEC", mutate("args=(--all)", "args=()")),
     "suite-inputs tracer call loses --tracer": ("EXEC", mutate('--tracer scripts/suite-inputs-check.sh "${args[@]}"', '"${args[@]}"')),
     "gates.needs drops suite-inputs": mutate("needs: [selftests, eval, fast, attest, suite-inputs, module-rules, mutation-modes]", "needs: [selftests, eval, fast, attest, module-rules]"),

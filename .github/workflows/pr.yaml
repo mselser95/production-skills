@@ -645,14 +645,14 @@ jobs:
   # so it is its own job, off the critical path, not a step of `fast`. strace is not on the runner image; without
   # it the tracer exits 2 = RED, never a pass.
   suite-inputs:
-    name: suite inputs (trace the cached rows, shard ${{ matrix.shard }} of 6)
+    name: suite inputs (trace the cached rows, shard ${{ matrix.shard }} of 8)
     runs-on: ubuntu-latest
     # Every traced row is split across the shards (scripts/suite-inputs-ci.sh --shard I/N: a suite lands in exactly one),
     # so the worst case, a change to the tsv or the tracer that traces every row, is a quarter of the work per runner.
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -673,7 +673,7 @@ jobs:
           else
             args=(--all)
           fi
-          exec bash scripts/suite-inputs-ci.sh --tracer scripts/suite-inputs-check.sh "${args[@]}" --shard "$SHARD/6"
+          exec bash scripts/suite-inputs-ci.sh --tracer scripts/suite-inputs-check.sh "${args[@]}" --shard "$SHARD/8"
 
   # THE REQUIRED CHECK, and the job named `gates` on purpose: a required status check keys on
   # this name. It does no work of its own: it fails unless EVERY job it needs succeeded.

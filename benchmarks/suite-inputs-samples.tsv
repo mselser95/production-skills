@@ -1,0 +1,28 @@
+# suite	per-suite trace seconds, one per sampled run (scripts/suite-inputs-plan.py samples LOG... prints these from the suite-inputs job logs)
+# Runs sampled: master 49210330466, 49208352512 (2026-12-14) and 49213981621 (8764c62e); select-example is the one number from run 48990341015 (it was UNTRACED in the others).
+# scripts/suite-inputs-plan.py check refuses a plan cost more than 2x off these means; plan N SAMPLES builds the plan.
+_shared/probes/acceptance-audit-selftest.sh	80.3
+_shared/probes/brand-strings-selftest.sh	7.5,7.5,7.2
+_shared/probes/candidate-lane-selftest.sh	2.6,1.7,1.3
+_shared/probes/coverage-ratchet-selftest.sh	13.6,18.8,13.9
+_shared/probes/diagnostic-evidence-selftest.sh	0.3,0.4,0.2
+_shared/probes/gate-hygiene-fitness-selftest.sh	13.7,13.4,13.5
+_shared/probes/gate-run-selftest.sh	1.0,1.2,0.7
+_shared/probes/write-mask-check-selftest.sh	8.5,8.3,8.1
+prod-new/modules/broker-kafka/scripts/tests/kafka-check-selftest.sh	18.8,26.4,18.2
+prod-new/modules/broker-nats/scripts/tests/nats-selftest.sh	23.1,25.5,12.7
+prod-new/modules/broker-rabbitmq/scripts/tests/rabbitmq-selftest.sh	50.5,50.3,44.9
+prod-new/modules/broker-sqs/scripts/tests/sqs-selftest.sh	5.0,4.2,3.0
+prod-new/modules/cache-memcached/scripts/tests/cache-memcached-selftest.sh	6.8,8.1,9.3
+prod-new/modules/db-mongo/scripts/tests/mongo-selftest.sh	62.5,82.4,97.3
+prod-new/modules/db-postgres/scripts/tests/db-pin-verify-live-selftest.sh	5.4,5.4,5.9
+prod-new/modules/infra-ansible/scripts/tests/infra-ansible-selftest.sh	18.9,12.6,10.2
+prod-new/modules/infra-kubernetes/scripts/tests/infra-kubernetes-selftest.sh	23.9,24.7,12.1
+prod-new/modules/infra-terraform/scripts/tests/infra-terraform-selftest.sh	30.8,30.9,29.1
+prod-new/modules/service-node/scripts/tests/lock-verify-selftest.sh	11.8,8.1,7.6
+scripts/tests/evidence-shard-selftest.sh	15.4
+scripts/tests/pin-drift-selftest.sh	4.3,3.3,3.3
+scripts/tests/pr-workflow-graph-selftest.sh	76.1
+scripts/tests/prepush-extra-inputs-replay-selftest.sh	24.6
+scripts/tests/suite-inputs-shards-selftest.sh	0.3,0.4,0.2
+scripts/tests/select-example-selftest.sh	66.3
