@@ -25,7 +25,7 @@
 
 SHELL := /usr/bin/env bash
 PROBES := _shared/probes
-.PHONY: help suite suite-status forward-clock pin-drift hooks doctor prepush prepush-registry prepush-summary prepush-hygiene check-fast verify ci-status selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants flake-ledger
+.PHONY: help suite suite-status forward-clock pin-drift hooks doctor prepush prepush-registry prepush-summary prepush-hygiene check-fast verify ci-status ci-durations selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants flake-ledger
 
 help:
 	@echo "doctor      read-only environment check (python3+PyYAML under -I, shellcheck, actionlint/gitleaks pins, go, hooks, docker/strace/gh/ssh info); one line per item with the fix; exit 1 if a REQUIRED one is missing"
@@ -33,6 +33,7 @@ help:
 	@echo "prepush     run the pre-push guard by hand over HEAD vs origin/master"
 	@echo "check-fast  the cheap local gate (lint + workflow validation + the repo's own probes)"
 	@echo "verify      check-fast + every probe selftest + TCB verification"
+	@echo "ci-durations per-job p50/p90/max + critical path of the last N master runs: make ci-durations ARGS='-n 40' (manual)"
 	@echo "ci-status   CI conclusion of a commit from the shared cache: make ci-status ARGS='conclusion <sha>' (also wait, failures)"
 	@echo "suite       run ONE selftest suite and stamp the result for the pre-push guard's PREPUSH_HEAVY=ok: make suite S=scripts/tests/x-selftest.sh"
 	@echo "suite-status  is the suite's stamp valid for the current inputs (valid|missing|stale|failed|host-incapable): make suite-status S=<suite>"
@@ -252,6 +253,11 @@ ci-status:
 # One gh download per run not already cached (~/.cache/flake-ledger); never retries a suite. Not a gate; commit the result.
 flake-ledger:
 	@python3 -I -B scripts/flake-ledger.py all --runs $(or $(RUNS),40)
+
+# Manual, never scheduled, never a gate: per-job p50/p90/max over the last N master pr.yaml runs, the jobs over the 120 s
+# budget or trending up, and the critical path (the owner's rule: every CI job under 2 minutes). One API call per run, cached.
+ci-durations:
+	@python3 -I -B scripts/ci-duration-report.py $(ARGS)
 
 selftests:
 	@bash scripts/evidence-record.sh --run selftests

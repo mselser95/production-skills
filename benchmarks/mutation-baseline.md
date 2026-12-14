@@ -25,6 +25,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `brand-strings-selftest.sh` | 35 |
 | `candidate-lane-selftest.sh` | 46 |
 | `check-registries-selftest.sh` | 65 |
+| `ci-duration-report-selftest.sh` | 34 |
 | `ci-durations-selftest.sh` | 20 |
 | `ci-mutation-shard-selftest.sh` | 37 |
 | `counts-selftest.sh` | 17 |
@@ -150,4 +151,4 @@ master CI evidence (per-shard results.tsv) when it does.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 51 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **10277** |
+| **total** | **10311** |
