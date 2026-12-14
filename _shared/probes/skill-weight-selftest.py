@@ -746,5 +746,82 @@ for tok in ("../prod-spec/references/a.md", "/etc/hosts", "prod-spec/references/
     skill_md(r, "prod-ops", P0, "see `references/a.md`\n<!-- on-demand: %s -->" % tok)
     case("a declaration outside this skill's references/ FAILS: %s" % tok, r, 1, "is not a file directly under this skill's references/")
 
+# ---- scoped re-record and the raise-without-touch guard ------------------------------------
+import subprocess
+rows_of = lambda root: {ln.split("|")[1].strip(): ln for ln in baseline_text(root).split("\n") if ln.startswith("| prod-")}
+r = mk("scoped")
+before = rows_of(r)
+fill(sk(r, "prod-ops", "references", "a.md"), 520, "a")
+fill(sk(r, "prod-review", "references", "a.md"), 520, "a")
+rc, out, err = sw.run("write", r, skills=SUB, select=["prod-ops"])
+after = rows_of(r)
+if (rc == 0 and after["prod-ops"] != before["prod-ops"] and after["prod-review"] == before["prod-review"]
+        and after["prod-curate"] == before["prod-curate"] and ev(r)[0] == 0):
+    ok("scoped re-record rewrites only the named row, keeps the others byte-identical, checksum valid")
+else:
+    bad("scoped re-record", "rc=%s %s same-review=%s" % (rc, out + err, after.get("prod-review") == before.get("prod-review")))
+rc, _, _ = sw.run("write", r, skills=SUB)
+if rc == 0 and rows_of(r)["prod-review"] != before["prod-review"]:
+    ok("a wholesale write (select=None) still records every row")
+else:
+    bad("wholesale write", "prod-review row did not move")
+rc, out, err = sw.run("write", r, skills=SUB, select=["prod-nope"])
+if rc == 2 and "unknown skill" in "\n".join(err):
+    ok("scoped re-record of an unknown skill is refused")
+else:
+    bad("unknown skill", "rc=%s %s" % (rc, err))
+
+
+def raised(name, changed, wv=None, rc_want=1, has=()):
+    r = mk("raise")
+    old = baseline_text(r)
+
+    def up(lines):
+        return [("| " + " | ".join(c.strip() if i != 3 else str(int(c) + 400) for i, c in enumerate(l.strip("|").split("|"))) + " |")
+                if l.startswith("| prod-curate |") else l for l in lines]
+    edit_baseline(r, up)
+    if wv:
+        put(os.path.join(r, "registries", "waivers.yaml"), wv)
+    rc, out, err = sw.run("check", r, skills=SUB, today=datetime.date(2026, 12, 14), diff=(old, changed))
+    text = "\n".join(out + err)
+    if rc == rc_want and all(h in text for h in has):
+        ok(name)
+    else:
+        bad(name, "want rc=%d has %r; got rc=%d: %s" % (rc_want, has, rc, text))
+
+
+WV = "entries:\n  - id: w\n    obligation: skill-weight-rerecord\n    skill: prod-curate\n    owner: t\n    created: 2026-12-14\n    expires: %s\n    reason: %s\n"
+raised("a diff that raises an untouched skill's row FAILS", {"prod-ops/references/a.md"}, has=("prod-curate", "RAISED"))
+raised("...but the same raise passes when the skill's own reference changed", {"prod-curate/references/a.md"}, rc_want=0)
+raised("...and when its SKILL.md changed", {"prod-curate/SKILL.md"}, rc_want=0)
+raised("a dated waiver reason excuses the raise", {"prod-ops/references/a.md"}, WV % ("2026-12-31", "growth landed in its own pushes, see commit abc"), 0)
+raised("an EXPIRED waiver excuses nothing", {"prod-ops/references/a.md"}, WV % ("2026-12-01", "x"), 1, has=("RAISED",))
+raised("a waiver with no reason excuses nothing", {"prod-ops/references/a.md"}, WV % ("2026-12-31", "''"), 1, has=("RAISED",))
+raised("a waiver for another skill excuses nothing", {"prod-ops/references/a.md"}, (WV % ("2026-12-31", "r")).replace("prod-curate", "prod-ops"), 1, has=("prod-curate",))
+r = mk("noraise")
+rc, out, err = sw.run("check", r, skills=SUB, diff=(baseline_text(r), {"prod-ops/references/a.md"}))
+if rc == 0:
+    ok("an unchanged baseline passes the guard")
+else:
+    bad("unchanged baseline", "\n".join(out + err))
+
+# default scope from git: only the skill whose reachable file changed vs the base
+g = mk("git")
+gsh = lambda *a: subprocess.run(("git",) + a, cwd=g, capture_output=True, text=True)
+gsh("init", "-q")
+gsh("add", "-A")
+gsh("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base")
+fill(sk(g, "prod-ops", "references", "a.md"), 530, "a")
+sel, base, why = sw.default_select(g, SUB, base="HEAD")
+if sel == ["prod-ops"] and base:
+    ok("default scope = the skills whose reachable files changed vs the base")
+else:
+    bad("default scope", "sel=%s base=%s why=%s" % (sel, base, why))
+sel2, base2, _ = sw.default_select(g, SUB, base="no-such-rev")
+if base2 is None and sel2 == []:
+    ok("default scope with an unresolvable base names nothing and says why")
+else:
+    bad("default scope bad base", "%s %s" % (sel2, base2))
+
 print("DRIVER %d %d" % (res["pass"], res["bad"]))
 sys.exit(1 if res["bad"] else 0)

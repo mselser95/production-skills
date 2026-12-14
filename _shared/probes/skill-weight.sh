@@ -109,13 +109,31 @@
 #
 # The measuring core is skill-weight.py (python3 + PyYAML), beside this file.
 #
+# SCOPED RE-RECORD + RAISE GUARD (a wholesale re-record once raised rows of skills nobody touched, moving
+# the +5 % allowance to a higher base unreviewed):
+#   --write            re-records ONLY the skills whose reachable files (or their link targets) changed vs the
+#                      merge-base with origin/master (first parent when HEAD is master); every other row is
+#                      copied byte-for-byte and the checksum recomputed. `--skill a,b` names them, `--all` is
+#                      the deliberate wholesale form. Nothing changed: nothing written, exit 0.
+#   (f') check: when git gives a base (env SKILL_WEIGHT_BASE, else the merge-base above), a baseline row whose
+#      numbers ROSE in that diff for a skill none of whose reachable files changed in it FAILS, unless
+#      registries/waivers.yaml carries a live `obligation: skill-weight-rerecord` entry {skill, reason,
+#      created, expires}. No base (shallow, no git): a visible note, not a silent pass.
+#
 # Usage: skill-weight.sh [repo-root]        check (default root: this repo)
-#        skill-weight.sh --write [repo-root] re-record benchmarks/skill-weight-baseline.md
+#        skill-weight.sh --write [--all | --skill a,b] [repo-root]   re-record benchmarks/skill-weight-baseline.md
 # Exit:  0 ok · 1 a check failed · 2 nothing was checked
 set -uo pipefail
 
 mode="check"
-if [[ "${1:-}" == "--write" ]]; then mode="write"; shift; fi
+sel=()
+if [[ "${1:-}" == "--write" ]]; then
+  mode="write"; shift
+  case "${1:-}" in
+    --all) sel=(--all); shift ;;
+    --skill) [[ -n "${2:-}" ]] || { echo "skill-weight: --skill needs a comma-separated skill list" >&2; exit 2; }; sel=(--skill "$2"); shift 2 ;;
+  esac
+fi
 root="${1:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 
 # The parser is required, never skipped: a liability file read by nothing would
@@ -125,4 +143,4 @@ if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import yaml' 2>/dev/nul
   exit 1
 fi
 
-exec python3 -I "$(dirname "${BASH_SOURCE[0]}")/skill-weight.py" "$mode" "$root"
+exec python3 -I "$(dirname "${BASH_SOURCE[0]}")/skill-weight.py" "$mode" "$root" ${sel[@]+"${sel[@]}"}

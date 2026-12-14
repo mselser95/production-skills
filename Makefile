@@ -46,7 +46,7 @@ help:
 	@echo "selftest-weights   re-record benchmarks/selftest-weights.tsv (the CI shard plan's weights) from RESULTS=<run-once results.tsv> [RUN_ID=<id>]"
 	@echo "token-report    agent token cost per (agentType, model) from ~/.claude* transcripts; exit 1 if tokens/completed rose >25%"
 	@echo "token-baseline  re-record benchmarks/token-baseline.md (a trend, not a gate; reads \$$HOME, not in check-fast)"
-	@echo "skill-weight-baseline  re-record benchmarks/skill-weight-baseline.md (the file-list and +5 % ratchet of the EAGER and REACHABLE sets; deliberate, never part of a gate run)"
+	@echo "skill-weight-baseline  re-record benchmarks/skill-weight-baseline.md for the skills whose files changed (SKILLS=a,b names them, ALL=1 all) (the file-list and +5 % ratchet of the EAGER and REACHABLE sets; deliberate, never part of a gate run)"
 	@echo "grype-db-bump   bump the pinned grype DB (scripts/grype-db.pin) of the image-scan jobs to the current one, checksum-verified"
 	@echo "forward-clock   the date time-bomb guard: every suite of scripts/forward-clock-suites.txt with the clock +30 and +365 days ahead (heavy; its cheap tier is in the selftests)"
 	@echo "pin-drift  MANUAL report: every pinned image digest / action SHA vs what its tag resolves to today (network metadata only, no pulls; never in CI; --json via ARGS=--json)"
@@ -338,7 +338,7 @@ token-baseline:
 
 # Deliberate re-recording of the skill eager-weight ratchet, like the other baselines.
 skill-weight-baseline:
-	@bash $(PROBES)/skill-weight.sh --write
+	@bash $(PROBES)/skill-weight.sh --write $(if $(ALL),--all,$(if $(SKILLS),--skill $(SKILLS)))
 
 # ---- skill-eval harness (benchmarks/eval/README.md) --------------------------
 # eval: hermetic. The corpus may not exist yet; only then is an empty lint allowed.
