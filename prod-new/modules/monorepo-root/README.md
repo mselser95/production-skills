@@ -44,6 +44,7 @@ constructs; dependency specs are an allow-list too (only the three spec forms be
   `coverage/` and `target/` are): `.npmrc`, `.pnpmfile.*` / `pnpmfile.*`, `package.yaml`, `package.json5`,
   a nested `pnpm-workspace.yaml` (rule `supply-override`); `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`,
   `bun.lock`, `bun.lockb`, `deno.lock`, a nested `pnpm-lock.yaml` (rule `second-lockfile`).
+- The root `pnpm-lock.yaml` (rule `lock-integrity`, offline): every `packages:` entry carries `resolution.integrity` as a `sha512-` SRI string; a stripped or sha1/sha256 hash is refused. pnpm checks each downloaded tarball against it (`verify-store-integrity` defaults to true, and the workspace allow-list refuses the key, so it cannot be turned off); `--frozen-lockfile` is how CI installs. See pnpm docs, settings `verify-store-integrity` and `pnpm install --frozen-lockfile`.
 - A workspace with at least one `package.json` under `apps/*` or `packages/*` and no root `pnpm-lock.yaml` (rule
   `lockfile-missing`): run `make lock` and commit the result.
 - `package.json` keys (rule `pkg-key`), an ALLOW-list per manifest. Root: `name`, `private`, `packageManager`,
