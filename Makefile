@@ -80,6 +80,7 @@ prepush-hygiene:
 # actionlint FIRST and locally -- see the ordering rule above.
 actionlint:
 	@command -v actionlint >/dev/null || { echo "actionlint missing -- install it: go install github.com/rhysd/actionlint/cmd/actionlint@latest" >&2; exit 2; }
+	@bash scripts/actionlint-pin-check.sh
 	@actionlint
 	@bash prod-new/template/scripts/workflow-permissions-fitness.sh --strict-run-exprs .github/workflows
 	@echo "actionlint: workflows valid, token least-privilege"
