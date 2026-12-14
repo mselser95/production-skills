@@ -1,0 +1,25 @@
+# Registry of every tool pin (version, and its sha256 or hash where the code carries one) this repo and the prod-new template ship.
+# CHECKED by scripts/tool-pins-check.py (gate `tool-pins-fresh`, R-TOOLPINS of docs/RULES.md; selftest scripts/tests/tool-pins-check-selftest.sh):
+#   - a code pin with no row here FAILs, and a row here with no code pin FAILs: the two cannot drift (the detectors are in the script).
+#   - age = today - pinned_on: over 90 days WARN, over 180 days FAIL, unless the row carries a dated waiver (waiver_until + waiver_reason):
+#     honoured until that date, a FAIL after it (or without a reason).  Pinned scanners and linters rot: a half-year-old one misses what was published since.
+# Columns (TAB separated): tool, version, pinned_on (YYYY-MM-DD), file, line (informational, drifts as the file is edited), source of truth, waiver_until, waiver_reason.
+# RAISING A PIN: change the version AND its sha256 in the code, then the version + pinned_on (today) in the row, in the SAME commit.
+# pinned_on = `git log -S'<the matched text>' --format=%as -- <file>` newest, recorded 2026-12-14 (a date is never inferred from the version).
+# Not here: container image digests (prod-new/modules/*/image.lock carry verified_utc and their own 365-day STALE check), GitHub Actions SHAs (R38).
+PyYAML	6.0.3	2026-12-13	ci/pyyaml-requirements.txt	7	hash-pinned requirement		
+actionlint	1.7.12	2026-12-14	.github/workflows/pr.yaml	159	release archive, sha256-verified		
+actionlint	1.7.12	2026-12-13	Makefile	95	install hint of the actionlint target		
+actionlint	1.7.12	2026-08-21	prod-new/template/.github/workflows/pr.yaml	276	go install, Go sum database		
+actionlint	1.7.12	2026-12-13	prod-new/template/scripts/actionlint-fitness.sh	30	PIN= (the version source of truth)		
+gitleaks	8.21.2	2026-12-14	.github/workflows/pr.yaml	176	release archive, sha256-verified		
+gitleaks	8.21.2	2026-09-14	prod-new/template/.github/workflows/ci.yaml	108	go install, Go sum database		
+gitleaks	8.21.2	2026-09-14	prod-new/template/.github/workflows/pr.yaml	185	go install, Go sum database		
+go	1.26.12	2026-12-13	prod-new/template/go.mod	34	go directive of the template module		
+grype	0.122.1	2026-12-13	prod-new/template/scripts/vuln-scan.sh	41	GRYPE_VERSION + GRYPE_SHA256		
+grype-db	2026-12-13	2026-12-14	scripts/grype-db.pin	10	GRYPE_DB_BUILT of the pinned DB archive (own 7/30-day check: grype-db-age.sh)		
+pnpm	10.34.3	2026-12-14	.github/workflows/pr.yaml	114	release binary, sha256-verified		
+pnpm	10.34.3	2026-11-28	prod-new/modules/monorepo-root/package.json	4	packageManager field		
+syft	1.54.1	2026-12-13	prod-new/template/scripts/vuln-scan.sh	39	SYFT_VERSION + SYFT_SHA256		
+uv	0.13.7	2026-12-05	prod-new/modules/infra-ansible/infra/ansible/ci/uv-requirements.txt	6	hash-pinned requirement		
+uv	0.13.7	2026-11-28	prod-new/modules/service-python/template/ci/uv-requirements.txt	6	hash-pinned requirement		
