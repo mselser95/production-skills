@@ -252,3 +252,36 @@ tail beyond Cs squared 4; one shared FIFO queue (a queue per worker behaves as c
 retry, and a server that serves expired requests (the case measured; a server that checks the deadline is the `cap+age` and `age` rows); a
 stationary service time and no dependency stall; no priorities, LIFO or adaptive queue discipline, which change what an old request
 costs. The unit is S, so a latency target needs the real service time and worker count. Keep reading the queue's own age and wait.
+
+## batch_size_bench.py (`bench:batch-size-redelivery-slowdown`)
+
+`python3 -I -B benchmarks/card-thresholds/batch_size_bench.py [--seed N] [--out FILE]` (about 26 s CPU, stdlib only, no container, no
+network). One consumer, per-message handling time lognormal with mean 0.1 s and p99 0.5 s, a 0.05 s fetch, a 60 s ack deadline measured from
+the fetch. Part A: 6000 batches per batch size B (1 to 400); a downstream slowdown s multiplies every handling time in a batch at once
+(s = 1 is the independent case), and the share of batches past the deadline is read at s in 1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20. Part B:
+Poisson arrivals at 0.9 of the B = 1 capacity, 100 000 messages, the consumer takes min(B, queued) per fetch, p99 of (ack time - arrival)
+with the ack at the end of the batch or as each message ends.
+
+Statistic `card_B60_max_slowdown_x_batch_time_over_deadline_le_1pct`: 6. The card's B = 60 (the batch x p99 rule, 30 s of a 60 s deadline)
+held under 1 percent of batches past the deadline up to a 6 times slowdown (4.2 percent at 8); the independent batch time p99 was 8.2 s,
+so the rule is 3.7 times conservative if handling times are independent and about right against a correlated slowdown, which is the
+failure that redelivers (a stalled database slows every message). The tolerated slowdown for the other batch sizes was 20 at B = 1 and 10,
+12 at 30, 4 at 100, 2 at 200, 1 at 400. Part B: the B minimising p99 latency was 4 with a batch ack (5.2 s at B = 1, 1.85 s at 4, 2.07 s
+from 32 up, because the consumer only takes what is queued and never waits to fill a batch) and 16 with a per-message ack (p99 1.51 s, 27
+percent under the batch ack at B >= 16); a bigger batch bought nothing past that at this load.
+
+SENSITIVITY (each assumed parameter halved or doubled; max slowdown at B = 60 / B minimising batch-ack p99; headline 6 / 4): mean
+handling time 0.05 s gave 8 / 8, 0.2 s gave 4 / 4; p99 0.25 s gave 8 / 4, 1.0 s gave 4 / 4; deadline 30 s gave 3 / 4, 120 s gave 12 / 4
+(the slowdown scales with the deadline); fetch cost 0.025 s and 0.1 s gave 6 / 4 both; utilisation of the B = 1 capacity 0.45, 0.8, 0.95
+gave B = 2, 4, 4. So the slowdown the card's batch survives moves by 0.5 to 2 times with the mean and the deadline (it is 0.4 to 0.8 of
+deadline / (B x mean), the lognormal tail taking the rest), which is why the card now sizes from the MEAN times a named slowdown; the p99 enters only through the spread.
+Tolerance: three reruns on the same Python gave byte-identical results files (seed 20261212); across Python versions or platforms
+allow one grid step on the slowdown (the share at 8 is 4.2 percent, so 6 holds with a wide margin, and the 1 percent line sits between
+6 and 8); 6000 batches put about 0.3 points of sampling error on a 1 percent share.
+
+Does not transfer: handling times are lognormal and independent except for one common slowdown factor (real slowdowns are heavy
+tailed, partial and per downstream call); a single consumer and sequential handling (a concurrent handler with N in flight shortens the
+batch time by up to N); the ack deadline is measured from the fetch and nothing waits in a prefetch queue (the card's own Avoid bullet:
+prefetch time counts against the deadline); no rebalance, no heartbeats, no extend-deadline call; arrivals Poisson, load constant; the
+fetch never waits for a batch to fill (a linger window would add its length to every latency). Keep reading the real batch duration
+histogram against the deadline.
