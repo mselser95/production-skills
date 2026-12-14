@@ -184,3 +184,4 @@ scripts/tests/sqlite-a-selftest.sh	40
 scripts/tests/sqlite-b-selftest.sh	28
 scripts/tests/sqlite-c-selftest.sh	28
 scripts/tests/suite-stamp-selftest.sh	8
+scripts/tests/host-probe-selftest.sh	2
