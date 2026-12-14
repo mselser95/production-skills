@@ -293,6 +293,12 @@ seatbelt/keychain print `SKIP <id> (darwin-only)`, never counted as passed). `sk
 `harness_sha`: `<sha>` clean, `<sha>+dirty` if it differs from HEAD, `unknown` if never committed.
 Linux check: `docker run --rm -v <repo>:/src:ro golang:1.27-bookworm bash -c 'cp -r /src /w && cd /w && for p in $(bash benchmarks/eval/selftest.sh --parts); do bash benchmarks/eval/selftest.sh $p; done' (one part: `selftest.sh <part>`, `--parts` lists them; no part = exit 2)`.
 
+**Python on PATH (macOS).** The pre-push guard needs a PyYAML python first on PATH (`python3 -m venv $V && $V/bin/pip -q install pyyaml`,
+then `PATH=$V/bin:$PATH git push ...`; `PYTHONPATH` is ignored by `python3 -I`). `selftest.sh` supports that setup: a venv python sits
+under a denied root (`/var/folders`, `/Users`), so inside a seatbelt cell its `pyvenv.cfg` is unreadable and it exits 71. The suite therefore
+runs every in-cell python as `$PYBASE` (`sys._base_executable`, computed once in `selftest.sh`; the same python3 when no venv is active),
+and the profile is NOT widened: the venv stays denied inside the cell. A new in-cell case must use `$PYBASE`, never `python3` from PATH.
+
 ## NOT measured
 - Anything the grader does not check (style, explanation quality, breakage outside graded files).
 - **Codex has no spend cap:** `max_budget_usd` binds Claude only; `timeout_s` is its only bound.
