@@ -5,7 +5,7 @@
 # pr-workflow-graph) are 76-81 s alone: each has a shard of its own. The workflow matrix is pinned to the shard count by pr-workflow-graph-selftest.sh (list, name, --shard I/N).
 # A new selftest row in suite-inputs.tsv with a measured row needs a samples row (the tracer exits 2 without a plan row): measure it from a job log, `plan` again.
 prod-new/modules/db-mongo/scripts/tests/mongo-selftest.sh	0	80.7
-_shared/probes/acceptance-audit-selftest.sh	1	80.3
+_shared/probes/acceptance-audit-selftest.sh	1	70.0
 scripts/tests/pr-workflow-graph-selftest.sh	2	76.1
 scripts/tests/select-example-selftest.sh	3	66.3
 prod-new/modules/broker-rabbitmq/scripts/tests/rabbitmq-selftest.sh	4	48.6
