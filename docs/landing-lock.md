@@ -1,7 +1,7 @@
 # Landing a fan-out: one landing at a time per host
 
 Orchestrators: read this before dispatching more than two agents that push to the same trunk from ONE host.
-Tool: `scripts/land-lock.sh <cmd>` (`make land ARGS='...'`); selftest `scripts/tests/land-lock-selftest.sh` (two mutations must go RED).
+Tool: `scripts/land-lock.sh <cmd>` ; selftest `scripts/tests/land-lock-selftest.sh` (two mutations must go RED).
 
 ## The rules
 
