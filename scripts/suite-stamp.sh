@@ -19,7 +19,7 @@
 #
 # HOST-INCAPABLE suites are NOT stamped and NOT trusted: benchmarks/prepush-host-needs.tsv (`suite<TAB>tool...`) plus a `tool:docker` column in
 # suite-inputs.tsv name what a suite needs on the host. When one of those tools is absent, `check` says `host-incapable` and the guard reports
-# "CI runs it" instead of refusing. That is the ONLY escape, it is decided by the host (`command -v`), never by the caller.
+# "CI runs it" instead of refusing. That is the ONLY escape, it is decided by the host (`command -v`, or for a `probe:<name>` need the exit status of scripts/host-probes/<name>.sh: a capability that is not a binary), never by the caller.
 #
 # UPSTREAM CARRY (2026-12-14, p133): the digest alone made every `git merge origin/master` stale every stamp of a whole-tree (`.`) suite, so with ~10
 # agents pushing to master a heavy-suite change was un-landable (one agent merged 4 times in ~70 min, re-ran ~8 min of suites each round, never landed).
@@ -149,7 +149,10 @@ case "$cmd" in
   check)
     while IFS= read -r tool; do
       [[ -n "$tool" ]] || continue
-      command -v "$tool" >/dev/null 2>&1 || { echo "host-incapable $tool"; exit 4; }
+      case "$tool" in
+        probe:*) bash "scripts/host-probes/${tool#probe:}.sh" >/dev/null 2>&1 || { echo "host-incapable $tool"; exit 4; } ;;   # a CAPABILITY, not a binary: the repo's own probe script decides
+        *) command -v "$tool" >/dev/null 2>&1 || { echo "host-incapable $tool"; exit 4; } ;;
+      esac
     done < <(needs_of "$s")
     d=$(digest "$s") || exit 2
     f=$(stamp_file "$s" "$d")
