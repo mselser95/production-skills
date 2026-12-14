@@ -97,6 +97,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `evidence-cache-ci-selftest.sh` | 86 |
 | `evidence-record-selftest.sh` | 94 |
 | `evidence-shard-selftest.sh` | 114 |
+| `flake-ledger-selftest.sh` | 17 |
 | `gate-cache-wiring-selftest.sh` | 124 |
 | `gate-run-cached-selftest.sh` | 109 |
 | `go-unit-root-selftest.sh` | 145 |
@@ -145,4 +146,4 @@ master CI evidence (per-shard results.tsv) when it does.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 51 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **10180** |
+| **total** | **10197** |
