@@ -775,124 +775,45 @@ jobs:
               sys.exit(1)
           PY
 
+  # mutation-plan (p174): WHICH legs of the plan have work. ~100 of the legs of `mutation-modes` used to start a runner each run only to
+  # print "skipped: inputs unchanged" (7-11 s of work behind 260 s of queue on the free runner cap, which set the whole workflow's wall time).
+  # This one job asks the same content gate the legs use (scripts/ci-mutation-shard.sh --matrix) and hands `mutation-modes` only the legs of
+  # a suite whose inputs changed, each the SAME slice (suite, i, n) as before, so no leg's work grows. Nothing changed = ONE sentinel leg (it
+  # skips on its own gate and passes): the matrix is never empty and the job never reports skipped (`gates` counts skipped as failed).
+  # If this job fails, `mutation-modes` is skipped and `gates` is red, so the plan cannot be lost silently.
+  mutation-plan:
+    name: mutation plan (which legs have work)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: plan the legs (content gate, the same one every leg re-checks)
+        id: plan
+        env:
+          MUT_BASE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: bash scripts/ci-mutation-shard.sh --matrix | tee -a "$GITHUB_OUTPUT"
+
   # THE SELFTESTS' MUTATION MODES (F44). `selftests` runs each suite's DEFAULT mode only; a suite's own --mutations / --mutants mode (the
   # proof that its cases are not vacuous) ran only when somebody typed it, and two of them broke silently on 2026-12-11 (a control red
   # after a pool change so 0 mutants ran; a mutant stale after a sweep). This job runs every host-runnable mutation mode, in legs of
-  # well under 2 minutes (R37): the plan is benchmarks/mutation-shards.tsv (suite, mutants, shards), the matrix below must list exactly
-  # its legs (scripts/tests/ci-mutation-shard-selftest.sh pins that), and scripts/ci-mutation-shard.sh runs one leg and FAILS on a red
+  # well under 2 minutes (R37): the plan is benchmarks/mutation-shards.tsv (suite, mutants, shards), the matrix is generated from it by
+  # `ci-mutation-shard.sh --matrix` in job mutation-plan (scripts/tests/ci-mutation-shard-selftest.sh pins that it lists exactly its legs), and scripts/ci-mutation-shard.sh runs one leg and FAILS on a red
   # control, a mutant that is not RED, a mutant of the leg's slice that did not run, or a mutant count that differs from the plan, so
   # the legs' union is the whole table, each mutant once. NOT here: the docker / live modes (db-postgres scrape and outbox, cache-redis).
   # The suites are launched in the FOREGROUND: a suite started with `&` from a non-interactive shell ignores SIGINT and its INT cases go falsely red.
   mutation-modes:
     name: mutation-modes (${{ matrix.name }})
+    needs: [mutation-plan]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {name: "small", suites: "gate-cache-wiring grade-findings-sh grade-findings-py", i: 0, n: 1}
-          - {name: "evidence-cache-ci", suites: "evidence-cache-ci", i: 0, n: 1}
-          - {name: "selftest-pool 0/5", suites: "selftest-pool", i: 0, n: 5}
-          - {name: "selftest-pool 1/5", suites: "selftest-pool", i: 1, n: 5}
-          - {name: "selftest-pool 2/5", suites: "selftest-pool", i: 2, n: 5}
-          - {name: "selftest-pool 3/5", suites: "selftest-pool", i: 3, n: 5}
-          - {name: "selftest-pool 4/5", suites: "selftest-pool", i: 4, n: 5}
-          - {name: "gate-run-cached 0/22", suites: "gate-run-cached", i: 0, n: 22}
-          - {name: "gate-run-cached 1/22", suites: "gate-run-cached", i: 1, n: 22}
-          - {name: "gate-run-cached 2/22", suites: "gate-run-cached", i: 2, n: 22}
-          - {name: "gate-run-cached 3/22", suites: "gate-run-cached", i: 3, n: 22}
-          - {name: "gate-run-cached 4/22", suites: "gate-run-cached", i: 4, n: 22}
-          - {name: "gate-run-cached 5/22", suites: "gate-run-cached", i: 5, n: 22}
-          - {name: "gate-run-cached 6/22", suites: "gate-run-cached", i: 6, n: 22}
-          - {name: "gate-run-cached 7/22", suites: "gate-run-cached", i: 7, n: 22}
-          - {name: "gate-run-cached 8/22", suites: "gate-run-cached", i: 8, n: 22}
-          - {name: "gate-run-cached 9/22", suites: "gate-run-cached", i: 9, n: 22}
-          - {name: "gate-run-cached 10/22", suites: "gate-run-cached", i: 10, n: 22}
-          - {name: "gate-run-cached 11/22", suites: "gate-run-cached", i: 11, n: 22}
-          - {name: "gate-run-cached 12/22", suites: "gate-run-cached", i: 12, n: 22}
-          - {name: "gate-run-cached 13/22", suites: "gate-run-cached", i: 13, n: 22}
-          - {name: "gate-run-cached 14/22", suites: "gate-run-cached", i: 14, n: 22}
-          - {name: "gate-run-cached 15/22", suites: "gate-run-cached", i: 15, n: 22}
-          - {name: "gate-run-cached 16/22", suites: "gate-run-cached", i: 16, n: 22}
-          - {name: "gate-run-cached 17/22", suites: "gate-run-cached", i: 17, n: 22}
-          - {name: "gate-run-cached 18/22", suites: "gate-run-cached", i: 18, n: 22}
-          - {name: "gate-run-cached 19/22", suites: "gate-run-cached", i: 19, n: 22}
-          - {name: "gate-run-cached 20/22", suites: "gate-run-cached", i: 20, n: 22}
-          - {name: "gate-run-cached 21/22", suites: "gate-run-cached", i: 21, n: 22}
-          - {name: "lint-parallel 0/13", suites: "lint-parallel", i: 0, n: 13}
-          - {name: "lint-parallel 1/13", suites: "lint-parallel", i: 1, n: 13}
-          - {name: "lint-parallel 2/13", suites: "lint-parallel", i: 2, n: 13}
-          - {name: "lint-parallel 3/13", suites: "lint-parallel", i: 3, n: 13}
-          - {name: "lint-parallel 4/13", suites: "lint-parallel", i: 4, n: 13}
-          - {name: "lint-parallel 5/13", suites: "lint-parallel", i: 5, n: 13}
-          - {name: "lint-parallel 6/13", suites: "lint-parallel", i: 6, n: 13}
-          - {name: "lint-parallel 7/13", suites: "lint-parallel", i: 7, n: 13}
-          - {name: "lint-parallel 8/13", suites: "lint-parallel", i: 8, n: 13}
-          - {name: "lint-parallel 9/13", suites: "lint-parallel", i: 9, n: 13}
-          - {name: "lint-parallel 10/13", suites: "lint-parallel", i: 10, n: 13}
-          - {name: "lint-parallel 11/13", suites: "lint-parallel", i: 11, n: 13}
-          - {name: "lint-parallel 12/13", suites: "lint-parallel", i: 12, n: 13}
-          - {name: "host-live-smoke 0/60", suites: "host-live-smoke", i: 0, n: 60}
-          - {name: "host-live-smoke 1/60", suites: "host-live-smoke", i: 1, n: 60}
-          - {name: "host-live-smoke 2/60", suites: "host-live-smoke", i: 2, n: 60}
-          - {name: "host-live-smoke 3/60", suites: "host-live-smoke", i: 3, n: 60}
-          - {name: "host-live-smoke 4/60", suites: "host-live-smoke", i: 4, n: 60}
-          - {name: "host-live-smoke 5/60", suites: "host-live-smoke", i: 5, n: 60}
-          - {name: "host-live-smoke 6/60", suites: "host-live-smoke", i: 6, n: 60}
-          - {name: "host-live-smoke 7/60", suites: "host-live-smoke", i: 7, n: 60}
-          - {name: "host-live-smoke 8/60", suites: "host-live-smoke", i: 8, n: 60}
-          - {name: "host-live-smoke 9/60", suites: "host-live-smoke", i: 9, n: 60}
-          - {name: "host-live-smoke 10/60", suites: "host-live-smoke", i: 10, n: 60}
-          - {name: "host-live-smoke 11/60", suites: "host-live-smoke", i: 11, n: 60}
-          - {name: "host-live-smoke 12/60", suites: "host-live-smoke", i: 12, n: 60}
-          - {name: "host-live-smoke 13/60", suites: "host-live-smoke", i: 13, n: 60}
-          - {name: "host-live-smoke 14/60", suites: "host-live-smoke", i: 14, n: 60}
-          - {name: "host-live-smoke 15/60", suites: "host-live-smoke", i: 15, n: 60}
-          - {name: "host-live-smoke 16/60", suites: "host-live-smoke", i: 16, n: 60}
-          - {name: "host-live-smoke 17/60", suites: "host-live-smoke", i: 17, n: 60}
-          - {name: "host-live-smoke 18/60", suites: "host-live-smoke", i: 18, n: 60}
-          - {name: "host-live-smoke 19/60", suites: "host-live-smoke", i: 19, n: 60}
-          - {name: "host-live-smoke 20/60", suites: "host-live-smoke", i: 20, n: 60}
-          - {name: "host-live-smoke 21/60", suites: "host-live-smoke", i: 21, n: 60}
-          - {name: "host-live-smoke 22/60", suites: "host-live-smoke", i: 22, n: 60}
-          - {name: "host-live-smoke 23/60", suites: "host-live-smoke", i: 23, n: 60}
-          - {name: "host-live-smoke 24/60", suites: "host-live-smoke", i: 24, n: 60}
-          - {name: "host-live-smoke 25/60", suites: "host-live-smoke", i: 25, n: 60}
-          - {name: "host-live-smoke 26/60", suites: "host-live-smoke", i: 26, n: 60}
-          - {name: "host-live-smoke 27/60", suites: "host-live-smoke", i: 27, n: 60}
-          - {name: "host-live-smoke 28/60", suites: "host-live-smoke", i: 28, n: 60}
-          - {name: "host-live-smoke 29/60", suites: "host-live-smoke", i: 29, n: 60}
-          - {name: "host-live-smoke 30/60", suites: "host-live-smoke", i: 30, n: 60}
-          - {name: "host-live-smoke 31/60", suites: "host-live-smoke", i: 31, n: 60}
-          - {name: "host-live-smoke 32/60", suites: "host-live-smoke", i: 32, n: 60}
-          - {name: "host-live-smoke 33/60", suites: "host-live-smoke", i: 33, n: 60}
-          - {name: "host-live-smoke 34/60", suites: "host-live-smoke", i: 34, n: 60}
-          - {name: "host-live-smoke 35/60", suites: "host-live-smoke", i: 35, n: 60}
-          - {name: "host-live-smoke 36/60", suites: "host-live-smoke", i: 36, n: 60}
-          - {name: "host-live-smoke 37/60", suites: "host-live-smoke", i: 37, n: 60}
-          - {name: "host-live-smoke 38/60", suites: "host-live-smoke", i: 38, n: 60}
-          - {name: "host-live-smoke 39/60", suites: "host-live-smoke", i: 39, n: 60}
-          - {name: "host-live-smoke 40/60", suites: "host-live-smoke", i: 40, n: 60}
-          - {name: "host-live-smoke 41/60", suites: "host-live-smoke", i: 41, n: 60}
-          - {name: "host-live-smoke 42/60", suites: "host-live-smoke", i: 42, n: 60}
-          - {name: "host-live-smoke 43/60", suites: "host-live-smoke", i: 43, n: 60}
-          - {name: "host-live-smoke 44/60", suites: "host-live-smoke", i: 44, n: 60}
-          - {name: "host-live-smoke 45/60", suites: "host-live-smoke", i: 45, n: 60}
-          - {name: "host-live-smoke 46/60", suites: "host-live-smoke", i: 46, n: 60}
-          - {name: "host-live-smoke 47/60", suites: "host-live-smoke", i: 47, n: 60}
-          - {name: "host-live-smoke 48/60", suites: "host-live-smoke", i: 48, n: 60}
-          - {name: "host-live-smoke 49/60", suites: "host-live-smoke", i: 49, n: 60}
-          - {name: "host-live-smoke 50/60", suites: "host-live-smoke", i: 50, n: 60}
-          - {name: "host-live-smoke 51/60", suites: "host-live-smoke", i: 51, n: 60}
-          - {name: "host-live-smoke 52/60", suites: "host-live-smoke", i: 52, n: 60}
-          - {name: "host-live-smoke 53/60", suites: "host-live-smoke", i: 53, n: 60}
-          - {name: "host-live-smoke 54/60", suites: "host-live-smoke", i: 54, n: 60}
-          - {name: "host-live-smoke 55/60", suites: "host-live-smoke", i: 55, n: 60}
-          - {name: "host-live-smoke 56/60", suites: "host-live-smoke", i: 56, n: 60}
-          - {name: "host-live-smoke 57/60", suites: "host-live-smoke", i: 57, n: 60}
-          - {name: "host-live-smoke 58/60", suites: "host-live-smoke", i: 58, n: 60}
-          - {name: "host-live-smoke 59/60", suites: "host-live-smoke", i: 59, n: 60}
+        include: ${{ fromJSON(needs.mutation-plan.outputs.matrix).include }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

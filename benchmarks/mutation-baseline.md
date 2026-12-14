@@ -27,7 +27,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `check-registries-selftest.sh` | 65 |
 | `ci-duration-report-selftest.sh` | 41 |
 | `ci-durations-selftest.sh` | 25 |
-| `ci-mutation-shard-selftest.sh` | 37 |
+| `ci-mutation-shard-selftest.sh` | 42 |
 | `counts-selftest.sh` | 17 |
 | `coverage-ratchet-selftest.sh` | 9 |
 | `diagnostic-evidence-selftest.sh` | 4 |
@@ -129,7 +129,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `mutation-baseline-selftest.sh` | 72 |
 | `crud-checkfast-parity-selftest.sh` | 10 |
 | `plan-dag-selftest.sh` | 356 |
-| `pr-workflow-graph-selftest.sh` | 95 |
+| `pr-workflow-graph-selftest.sh` | 100 |
 | `registration-parity-selftest.sh` | 293 |
 | `repo-units-selftest.sh` | 67 |
 | `run-once-fail-lines-selftest.sh` | 55 |
