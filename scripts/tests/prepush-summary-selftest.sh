@@ -6,6 +6,7 @@
 # the verdict from the same parser as the gate (run-once.sh count); (2) `lint` is RED on a fixture suite with no countable echo and green on
 # one with it, following a sourced core; (3) the REAL registry passes the lint; (4) a real prepush-guard.sh run in a scratch repo blocks a
 # changed suite ending "all good" and lets "12 ok, 0 failed" through; (5) the prepush-registry.sh check carries the lint.
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detached git maintenance in a temp repo that is later copied/removed (race-classes-selftest GITMAINT)
 set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 for v in $(env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/\1/p'); do case "$v" in GIT_EDITOR|GIT_PAGER|GIT_SSH|GIT_SSH_COMMAND|GIT_ASKPASS|GIT_TERMINAL_PROMPT) ;; *) unset "$v" ;; esac; done

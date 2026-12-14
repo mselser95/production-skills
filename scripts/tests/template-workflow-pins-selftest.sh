@@ -3,6 +3,7 @@
 # template-workflow-pins-selftest.sh — the gate must pass the pinned form and fail,
 # naming file:line, on each unpinned-remote-script and floating-version shape; and
 # the REAL template must pass, so this goes red if the template regresses.
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detached git maintenance in a temp repo that is later copied/removed (race-classes-selftest GITMAINT)
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GATE="$here/../template-workflow-pins.sh"

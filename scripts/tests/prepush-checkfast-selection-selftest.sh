@@ -10,6 +10,7 @@
 # provenance: candidate; ttl: 2027-03-14; pinning: true
 # derived: reading -- the representative paths come from the gates' scripts (scripts/card-coverage.sh, scripts/skill-audit.py, ...), not from a trace.
 # Exit: 0 all cases ok - 1 a case failed - 2 cannot run.
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detached git maintenance in a temp repo that is later copied/removed (race-classes-selftest GITMAINT)
 set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 extra="${EXTRA_TSV:-$root/benchmarks/prepush-extra-inputs.tsv}"
