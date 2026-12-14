@@ -1,0 +1,10 @@
+# first_red_sha8	class	failing_check	guard_key	prevented_by	note
+672adb83	flake-timing	mutation-modes lint-parallel (7 of 13 shards): shellcheck timeout/signal cases under host load (the plain lint-parallel suite was selected; the mutant loop is CI-only)	-	-	no isolated fix: the next push went green (rerun-by-merge)
+16db7004	time-bomb	selftests shard 12 eval-promotion-selftest: pending-probe allowance expired 2026-12-14 (clock-dependent data)	eval-promotion	-	fixed by pinning the clock in the mutant
+bf3c8b4c	flake-timing	eval harness (extras) prod-ops/_lib/grade_ops-selftest.sh	grade_ops	-	not selected by the guard; the next push went green, p88 later fixed the flake
+e8ff9e6e	semantic-merge	selftests shard 1 prepush-budget-selftest: expected 0 9 actual 0 10 (upstream guard-eval-budget changed the count)	prepush-budget	land-lock	each side green alone
+c9dec0c9	gate-not-selected	attest mutation-trend: executed mutation-baseline NO-COUNT doctor-selftest.sh	mutation-trend	-	attest job is CI-only; later reds of this episode have other causes (cascade of 15 red runs)
+65573f22	gate-not-selected	suite-inputs trace shard 0: coverage-ratchet-selftest exits 1 under strace	coverage-ratchet	-	suite-inputs is a CI-only job; the push introduced the stamp machinery
+49de7b2a	flake-timing	eval harness (extras+core) gitenv-selftest: race control did not reproduce, proof vacuous	gitenv	-	suite was selected, eval core deferred over budget
+cc66d07a	semantic-merge	fast gates card-coverage: UNCOVERED sources added upstream while card-lint got stricter	card-coverage	land-lock	gate was selected, ran on the pre-merge tree
+3d034223	gate-not-selected	fast gates tool-install-integrity-fitness + ci-workflows-valid, suite-inputs undeclared tools (grype-db-pin)	tool-install-integrity	-	push of 14 files incl. a new tool install; p131 merged master 8 times before landing
