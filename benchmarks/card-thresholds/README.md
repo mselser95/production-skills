@@ -214,3 +214,41 @@ measurements (the figure scales linearly with the pause and step rates, and the 
 correlated congestion or partition; one holder, one granter, a challenger that takes the lease the instant it expires; no real GC, scheduler,
 renewal retries within a cycle, or fencing (which makes the false failover harmless to correctness, not to availability). Keep replacing the
 profile with the service's own measured pause and skew tail before acting on a card figure.
+
+## queue_bound_bench.py (`bench:queue-bound-goodput-knee`)
+
+`python3 -I -B benchmarks/card-thresholds/queue_bound_bench.py [--seed N] [--out FILE]` (about 25 s CPU, stdlib only, no container, no
+network). c identical servers behind one FIFO queue, Poisson arrivals, exponential service of mean S, and a client that gives up D after
+it arrived (D = 50 S, so a 10 ms service is a 500 ms timeout); a request served after D is wasted. Goodput share = requests served within D
+per unit time over the capacity c / S. Policies on the same streams: `cap` (reject on arrival when Q wait, serve every accepted request,
+expired or not), `age` (drop at the head of the queue a request that waited more than A), `cap+age` (A = D). Q is written as
+f x c x D / S, so f is the full-queue wait as a share of D. 150 000 arrivals per cell, first 10 percent dropped.
+
+Statistic `c10_D50_over1p5_max_f_cap_only_goodput_ge_95pct_of_best`: 0.8. At 1.5 times capacity, 10 servers, the cap-only goodput share was
+0.998 up to f = 0.8, 0.94 at 0.9, 0.37 at 1.0 (63 percent of what was served was already expired) and 0 from 1.5 up, as was the unbounded
+queue; rejecting a third of the offered load is the price at every f. `cap+age` with D held 0.70 at f = 1 and 0.17 at f = 5 (the queue
+head is old, the work behind it expires while it waits), and `age` alone held 0.996 to 0.9999 for A = 0.04 D to 0.8 D with no cap at all.
+A bound sized for the healthy service time (the card's queue_max 200 is f = 0.4 at 10 servers, 10 ms, 500 ms) then fails when the
+service time rises: goodput share against the ceiling 1 / m was 0.998 / 1, 0.666 / 0.667, 0.489 / 0.5 and 0.001 / 0.333 at m = 1, 1.5, 2
+and 3 times the service time, while the age rule kept 0.998, 0.666, 0.499 and 0.332. The same 200 items read on ONE worker is f = 4: goodput
+0. Cost at normal load (D = 50 S): at 90 percent utilisation a cap of f = 0.1 rejects 10 percent at one worker and 0.05 percent at ten,
+f = 0.5 rejects 0.7 percent at one worker and nothing at ten or fifty; dropping every request older than 0.04 D drops 22 percent at one
+worker (0.16 at 70 percent utilisation) and 1.1 percent at ten, 0.4 D drops 1.3 percent at one worker and nothing at ten. The mean wait
+reached 0.04 D (20 ms of 500) at 68 percent utilisation for one worker, 96 for ten and not by 98 for fifty (seed 20261212; seeds 1 and 7
+gave 68 percent for one worker and 98 for ten).
+
+Assumptions, each with the row that moves the headline (table 2, knee f for cap-only; headline 0.8): the service-time spread Cs squared
+(assumed 1, exponential) at 0.5 and 2 gave 0.9 and 0.8 (0.25 gave 0.9, 4 gave 0.8); the overload factor (assumed 1.5) at 1.25 and 3 gave
+0.8 and 0.9 (the 2.0 doubling of the 1.5 excess is inside the range); the timeout in service times (assumed 50) at 25 and 100 gave 0.8 and
+0.9; the worker count (assumed 10) at 1 gave 0.7 and at 50 gave 0.9. So the figure does not move by more than one 0.1 grid step under any
+halving or doubling, because Little's law fixes it: the wait of a full queue is Q S / c. The assumption that does move a count is the
+SERVICE TIME S itself (assumed fixed): Q in items scales as 1 / S, so a service time that doubles takes f = 0.4 to 0.8 (the knee) and one
+that triples takes it past 1 (table 4). The 95 percent line is between f = 0.8 and 0.9 (goodput share at f = 0.9 was 0.943, 0.967 and 0.958 on
+seeds 20261212, 1 and 7, so the knee read 0.8, 0.9 and 0.9), so read the answer as 0.8 to 0.9 and act on 0.8. Tolerance: three reruns on the same Python gave
+byte-identical results files; across Python versions or platforms allow the knee to move one grid step (0.1).
+
+Does not transfer: Poisson arrivals and one gamma or exponential service family, so no bursts, retries, correlated load or heavy service
+tail beyond Cs squared 4; one shared FIFO queue (a queue per worker behaves as c = 1, knee 0.7); the client abandons at exactly D with no
+retry, and a server that serves expired requests (the case measured; a server that checks the deadline is the `cap+age` and `age` rows); a
+stationary service time and no dependency stall; no priorities, LIFO or adaptive queue discipline, which change what an old request
+costs. The unit is S, so a latency target needs the real service time and worker count. Keep reading the queue's own age and wait.
