@@ -1,4 +1,4 @@
-.PHONY: check-registries verify-standard verify-standard-group verify-standard-merge bench lint test race coverage architecture chaos e2e fuzz verify check-fast test-advisory kill-durability error-handling-fitness gate-hygiene-fitness actions-pinned-fitness verify-attestation-selftest workflow-permissions-fitness image-pinned-fitness vuln-gate vuln-scan dependabot-coverage-fitness repro-build-check help template-drift acceptance acceptance-audit probe-selftests acceptance-audit-selftest-run crash-only-selftest sim load soak
+.PHONY: check-registries verify-standard verify-standard-group verify-standard-merge bench lint test race coverage architecture chaos e2e fuzz verify check-fast test-advisory kill-durability error-handling-fitness gate-hygiene-fitness actions-pinned-fitness actionlint-fitness verify-attestation-selftest workflow-permissions-fitness image-pinned-fitness vuln-gate vuln-scan dependabot-coverage-fitness repro-build-check help template-drift acceptance acceptance-audit probe-selftests acceptance-audit-selftest-run crash-only-selftest sim load soak
 SHELL := /usr/bin/env bash
 
 # The root every gate script operates on: THIS directory. In the single layout
@@ -40,6 +40,7 @@ check-fast:
 	$(MAKE) error-handling-fitness
 	$(MAKE) gate-hygiene-fitness
 	$(MAKE) actions-pinned-fitness
+	$(MAKE) actionlint-fitness
 	$(MAKE) verify-attestation-selftest
 	$(MAKE) workflow-permissions-fitness
 	$(MAKE) image-pinned-fitness
@@ -308,6 +309,13 @@ gate-hygiene-fitness:
 actions-pinned-fitness:
 	bash scripts/tests/actions-pinned-fitness-selftest.sh
 	bash scripts/actions-pinned-fitness.sh
+
+# Workflow lint: the workflows this repo runs go through a PINNED actionlint WITH shellcheck
+# (SC2016 etc. in `run:`), so its own workflow edits are red here and not first on GitHub.
+# Fails closed in CI; a loud, labelled skip only offline and outside CI.
+actionlint-fitness:
+	bash scripts/tests/actionlint-fitness-selftest.sh
+	bash scripts/actionlint-fitness.sh
 
 verify-attestation-selftest:
 	bash scripts/tests/verify-attestation-selftest.sh

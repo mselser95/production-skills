@@ -21,7 +21,7 @@ check() { CASES=$((CASES + 1)); if [[ "$2" == "$3" ]]; then printf '  ok   %-70s
 F="$T/repo"; git init -q -b master "$F" || exit 2
 cd "$F" || exit 2
 mkdir -p scripts benchmarks
-cp "$root/scripts/prepush-guard.sh" scripts/
+cp "${GUARD:-$root/scripts/prepush-guard.sh}" scripts/prepush-guard.sh
 cp "$extra" benchmarks/prepush-extra-inputs.tsv
 cp "$root/benchmarks/suite-inputs.tsv" "$root/benchmarks/selftest-weights.tsv" "$root/benchmarks/prepush-eval-weights.tsv" benchmarks/
 # the REAL eval harness entry and parts: the guard derives which leg owns a changed file from them (selftest.sh --part-of, `if own`/`if owned`)
@@ -55,14 +55,22 @@ plan_eval() {
   echo "${legs:-none}"
   git reset -q --hard "$base"
 }
+# plan_eval_all <path>: the legs the plan selects OR defers to CI (p84: shared-file legs beyond the wall budget are deferred, never dropped)
+plan_eval_all() {
+  mkdir -p "$(dirname "$1")"; echo "# change $RANDOM" >> "$1"; git add -A && git commit -q -m "touch $1" || { echo err; return; }
+  local out; out="$(bash scripts/prepush-guard.sh --base "$base" --head HEAD --plan 2>>"$T/err")"
+  local legs; legs="$(grep -E "^(select|defer)	eval	" <<<"$out" | cut -f3 | sort | tr '\n' ' ' | sed 's/ $//')"
+  echo "${legs:-none}"
+  git reset -q --hard "$base"
+}
 ALLP="$(bash benchmarks/eval/selftest.sh --parts | tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ $//')"
 check "ecc9bdb7: selftest.d/01-lib-lint.sh (case 7ev1, group g1) selects exactly leg core" core "$(plan_eval benchmarks/eval/selftest.d/01-lib-lint.sh)"
 check "ecc9bdb7: selftest.d/g18-g21.sh selects the legs owning g18 g19 g21 (rows, adapters2)" "adapters2 rows" "$(plan_eval benchmarks/eval/selftest.d/g18-g21.sh)"
 check "selftest.d/g24.sh selects its owner only (core)" core "$(plan_eval benchmarks/eval/selftest.d/g24.sh)"
-check "selftest.d/kp-units.sh (sourced by every part, no group) selects every leg" "$ALLP" "$(plan_eval benchmarks/eval/selftest.d/kp-units.sh)"
-check "selftest.sh itself selects every leg" "$ALLP" "$(plan_eval benchmarks/eval/selftest.sh)"
-check "ecc9bdb7: eval/lint.sh (the other file it touched; selftest.sh calls it) selects every leg, fail closed" "$ALLP" "$(plan_eval benchmarks/eval/lint.sh)"
-check "an eval lib file no part mentions selects every leg, fail closed" "$ALLP" "$(plan_eval benchmarks/eval/lib/zz-unreferenced.py)"
+check "selftest.d/kp-units.sh (sourced by every part, no group) selects or defers every leg (none dropped)" "$ALLP" "$(plan_eval_all benchmarks/eval/selftest.d/kp-units.sh)"
+check "selftest.sh itself selects or defers every leg (none dropped)" "$ALLP" "$(plan_eval_all benchmarks/eval/selftest.sh)"
+check "ecc9bdb7: eval/lint.sh (the other file it touched; selftest.sh calls it) selects or defers exactly the legs that run it (adapters adapters2 core rows)" "adapters adapters2 core rows" "$(plan_eval_all benchmarks/eval/lint.sh)"
+check "an eval lib file no part mentions selects or defers every leg, fail closed (none dropped)" "$ALLP" "$(plan_eval_all benchmarks/eval/lib/zz-unreferenced.py)"
 check "control: a notes file selects no eval leg" none "$(plan_eval notes/n.md)"
 # a row naming a part selftest.sh does not list refuses the push (exit 2): a mapping that selects nothing is the silent failure
 printf '@eval\tnopart\tnotes\n' >> benchmarks/prepush-extra-inputs.tsv; echo c >> notes/n.md; git add -A; git commit -q -m ghost
