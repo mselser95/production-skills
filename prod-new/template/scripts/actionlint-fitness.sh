@@ -69,7 +69,7 @@ if ! version_ok; then
 fi
 
 rc=0
-out=$("$bin" -ignore 'label ".+" is unknown' "${files[@]}" 2>&1) || rc=$?
+out=$("$bin" -ignore 'label ".+" is unknown' ${files[@]+"${files[@]}"} 2>&1) || rc=$?
 if (( rc != 0 )); then
   printf '%s\n' "$out" | head -n 40 >&2
   printf 'actionlint-fitness: FAIL: actionlint v%s (with shellcheck) found problems in %d workflow file(s).\n' "$PIN" "${#files[@]}" >&2

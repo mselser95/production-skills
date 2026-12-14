@@ -7,14 +7,14 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: 2be9f1f728396fa8ea3fa103bf9ab3c6e11a8cc181ac7917384c877c8d320fc8
-short: 2be9f1f72839
+digest: fa0f0edf8d43a9a8a9820e45a0991ea09152af7f6093e2b36a1cacb4e198bd0b
+short: fa0f0edf8d43
 files: 57
 per_file:
   benchmarks/load/loadgen.go: 2fcb46b5651583525be4bd799422437b5858447b8ff4a5716783b92067799a5f
   scripts/acceptance-coverage.sh: 2b190b383dc407482d9cecea8c88d74d77917c196f3d34c9a00a947b80348a31
   scripts/acceptance-gap.sh: e9a1b187c4de2e924621e9cf94dab2ad23697c3a61493b91f4934a0c725f9bc2
-  scripts/actionlint-fitness.sh: 6361d68e363746e030502d7bc14ea5d1458eff71faf874494a292e02a6686e4d
+  scripts/actionlint-fitness.sh: ccdb479f3bb9b86a5ae199f516bef67fad18fc2cd991f21e3c17b53b6d3f7e52
   scripts/actions-pinned-fitness.sh: dbd280aa7b7b622525c67e20c111f01f3155ed133cfd6aeb3ff8ce7c4abb78eb
   scripts/changed-line-coverage.sh: be57f5cf26a980e32ee507565247dd7e484700357a5e3ec033a82941b8643e7f
   scripts/check-registries.sh: e7ff0d459fb6455cb77f78808bcd6968f4f9c43155a96e30119e644719464978
