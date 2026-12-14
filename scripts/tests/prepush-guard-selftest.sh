@@ -197,8 +197,10 @@ cat > "$T/ci-stub.sh" <<'X'
 # stub of scripts/ci-status.sh: `conclusion <sha>` answers from $CI_TSV ("<sha> <state>" lines), else `unknown`
 [ "$1" = conclusion ] || exit 64
 s=$(awk -v k="$2" '$1 == k {print $2}' "$CI_TSV"); echo "${s:-unknown}"
+# the REAL exit-code contract (ci-status.sh header): 0 success, 1 concluded but not success, 2 pending, 3 no run for the sha
+case "${s:-unknown}" in success) exit 0 ;; pending) exit 2 ;; unknown) exit 3 ;; *) exit 1 ;; esac
 X
-chmod +x "$T/ci-stub.sh"
+chmod +x "$T/ci-stub.sh"; cp "$T/ci-stub.sh" "$T/ci-stub.sh.real"
 ci() { printf '%s\n' "$@" > "$T/ci.tsv"; }   # ci "<sha> <state>" ...
 RM="PREPUSH_CI_STATUS=$T/ci-stub.sh CI_TSV=$T/ci.tsv"
 ci "$M2 failure"
@@ -217,13 +219,13 @@ try red6 ch_clean $RM PREPUSH_RED_WALK=0; check "PREPUSH_RED_WALK=0 reads nothin
 ci "$M2 failure"
 try red7 ch_clean PREPUSH_CI_STATUS=$T/none.sh CI_TSV=$T/ci.tsv; check "ci-status unreadable: fails OPEN (CI is the net), push allowed" "0" "$(rc red7)"
 try red8 ch_clean $RM CI=true;     check "under CI the check is skipped" "0" "$(rc red8)"
-rm -f "$T/ci.tsv"; printf '#!/usr/bin/env bash\necho unknown\n' > "$T/ci-stub.sh"
+rm -f "$T/ci.tsv"; printf '#!/usr/bin/env bash\necho unknown\nexit 3\n' > "$T/ci-stub.sh"
 try red9 ch_clean $RM;             check "ci-status knows nothing about the tip: allowed" "0" "$(rc red9)"
 git checkout -q master
 # merge-landed tips (2026-12-14, 790e5e1d / 4c06e508 / 09a0f053): an agent merges origin/master INTO its branch and pushes that merge, so the
 # tip's FIRST parent is the agent's branch commit (no master CI run) and the red master tip is its SECOND parent. A first-parent walk never sees it.
 cp "$T/ci-stub.sh" "$T/ci-stub.sh.keep"
-printf '#!/usr/bin/env bash\n[ "$1" = conclusion ] || exit 64\ns=$(awk -v k="$2" '"'"'$1 == k {print $2}'"'"' "$CI_TSV"); echo "${s:-unknown}"\n' > "$T/ci-stub.sh"
+cp "$T/ci-stub.sh.real" "$T/ci-stub.sh"  # the contract-honouring stub again (red9 replaced it)
 echo r > notes/r.md; git add -A; git commit -q --no-verify -m R; git push -q --no-verify origin master || exit 2
 RR=$(git rev-parse HEAD)
 git checkout -q -b tb "$M1"; echo b > notes/b.md; git add -A; git commit -q --no-verify -m B; BB=$(git rev-parse HEAD)
@@ -244,6 +246,24 @@ echo s > notes/s.md; git add -A; git commit -q --no-verify -m S; git push -q --n
 SS=$(git rev-parse HEAD); git update-ref refs/remotes/origin/master "$TT"; ci "$SS failure"
 try mp6 ch_clean $RM;              check "stale local origin/master (the remote tip is red, never fetched): the guard fetches first and REFUSES" "1 yes" "$(rc mp6) $(has "$T/out.mp6" "${SS:0:8}")"
 mv "$T/ci-stub.sh.keep" "$T/ci-stub.sh"
+# CONTRACT: the guard against the REAL scripts/ci-status.sh (fixture cache, fixed clock, no gh call), not a stub. The stub above can only
+# agree with the guard; this goes RED if ci-status changes its exit code or word for a failure/pending, or the guard stops reading it right.
+# (2026-12-14: the guard's `|| st=""` under pipefail dropped the word `failure` because the real script exits 1 with it; the old stub exited 0.)
+rcache() { # RUNS-JSON-ARRAY: a fresh 700 cache dir holding the run list
+  rm -rf "$T/rc"; mkdir -p "$T/rc"; chmod 700 "$T/rc"; echo 1000 > "$T/rc.clock"; echo 1000 > "$T/rc/stamp"
+  printf '{"workflow_runs":%s}\n' "$1" > "$T/rc/runs.json"
+}
+run1() { printf '[{"id":1,"head_sha":"%s","status":"%s","conclusion":%s}]' "$1" "$2" "$3"; }
+RC="PREPUSH_CI_STATUS=$root/scripts/ci-status.sh CI_STATUS_CACHE_DIR=$T/rc CI_STATUS_CLOCK=$T/rc.clock CI_STATUS_REPO=o/r"
+rcs() { ( cd "$F" && env CI_STATUS_CACHE_DIR="$T/rc" CI_STATUS_CLOCK="$T/rc.clock" CI_STATUS_REPO=o/r bash "$root/scripts/ci-status.sh" conclusion "$1" 2>/dev/null; echo "rc=$?" ) | tr '\n' ' '; }
+git checkout -q master; HH=$(git rev-parse origin/master)
+rcache "$(run1 "$HH" completed '"failure"')"; check "contract: real ci-status prints failure AND exits 1" "failure rc=1 " "$(rcs "$HH")"
+rcache "$(run1 "$HH" in_progress null)";      check "contract: real ci-status prints pending AND exits 2" "pending rc=2 " "$(rcs "$HH")"
+rcache "$(run1 "$HH" completed '"success"')"; check "contract: real ci-status prints success AND exits 0" "success rc=0 " "$(rcs "$HH")"
+rcache "$(run1 "$HH" completed '"failure"')"
+try ct1 ch_clean $RC;              check "contract: red tip read through the REAL ci-status: push REFUSED" "1 yes" "$(rc ct1) $(has "$T/out.ct1" 'REFUSED')"
+rcache "$(run1 "$HH" completed '"success"')"
+try ct2 ch_clean $RC;              check "contract control: green tip through the real ci-status: allowed" "0" "$(rc ct2)"
 git checkout -q master
 
 # the REAL mapping rows, replayed on diffs shaped like the commits that broke master (hermetic: a scratch repo holding the real table,
