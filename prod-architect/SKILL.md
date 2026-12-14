@@ -24,7 +24,7 @@ that is the hand-off target's job.
 ## Contract
 
 - In: an intent plus whatever numbers the human has. Greenfield or existing repo.
-- Out, all three, in the directory the human names (default `docs/design/`): `adr-<slug>.md`, `selection.json`, `risks.md`.
+- Out, all three, in the directory the human names (ADR default `docs/adr/`): the ADR, `selection.json`, `risks.md`. No module applies (a process question): the ADR and `risks.md` only, step 6 skipped.
 - Never out: a decision without a card id or an `[own]` mark; a module that no decision asked for.
 
 ## Procedure
@@ -42,7 +42,7 @@ Ask only for a row that is MISSING and that would flip a choice; never for a num
 
 You do not recite books or papers. You select cards.
 
-1. Discover. `index.tsv` is the SOURCE index (books and papers), not the card index. List the cards:
+1. Discover (`index.tsv` lists sources, not cards):
    `find prod-architect/cards -name '*.md' ! -name SCHEMA.md ! -name '.*'`. Per concern, grep the header keys (`decision:`,
    `tools:`, `related:`, `superseded_by:`, `thresholds:`) for the concern's words; collect candidates. Follow ONE hop of
    each candidate's `related:`: read those cards' `decision:` lines and take at most 3 per candidate, the ones matching the concern; drop any card with `superseded_by:` and take its successor instead.
@@ -93,7 +93,7 @@ the ADR. Show the decision, the numbers and the reversal trigger; do not show on
 
 ### 6. Emit and validate
 
-Write the three files per `references/outputs.md`; derive `layout`, `service` and slots per
+Write the files per `references/outputs.md` (a process ADR: run `scripts/doc-template-check.py adr` on it, skip the converter); derive `layout`, `service` and slots per
 `references/outputs.md` ("Deriving the selection fields"). Then run, from the repo that holds the modules:
 
 ```

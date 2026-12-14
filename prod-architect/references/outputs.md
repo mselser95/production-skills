@@ -1,18 +1,18 @@
 # Output formats
 
-Three files in the directory the human names (default `docs/design/`).
+Files in the directory the human names.
 
-## adr-<slug>.md, sections in this order
+## ADR: the repo checker's format
 
-1. Status (proposed | accepted by <name>, date) and one-paragraph context.
-2. Inputs: the intake table as answered, with `ASSUMED` marks.
-3. Decisions: one decision-loop block per concern (see `decision-loop.md`).
-4. Selected modules: table of module id, requires, the decisions and card ids behind it.
-5. Not selected: modules considered and why not.
-6. Gaps: `card missing:` lines and `no module: gap` lines.
-7. Human checkpoints: data model, consistency model, tenancy, other high-reversal choices: the answer and who gave it.
-8. Assumptions to confirm: each with its measurement and owner.
-9. Hand-off: target (prod-new or prod-spec), the files, the open items.
+File `NNNN-<slug>.md`, default `docs/adr/` (numbering and status words: `_shared/templates/adr/README.md`); run `python3 -I -B scripts/doc-template-check.py adr <file>` before hand-off. Header `# ADR-NNNN: <verb phrase>`, `Status: <bare word>` (the acceptor goes on `Deciders:`), `Date:`, `Deciders:`. Then five `##` sections in order; the other parts are `###` inside them:
+
+1. `## Context`: the paragraph, then `### Inputs` (intake table, `ASSUMED` marked).
+2. `## Options considered`: two or more bullets `<option>: rejected because <number>`.
+3. `## Decision`: `We will ...`, the decision-loop blocks, `### Selected modules` (id, requires, decisions, card ids), `### Not selected`.
+4. `## Consequences`: `### Gaps`, `### Human checkpoints` (answer, who), `### Assumptions to confirm` (measurement, owner), `### Hand-off` (target, files, open items).
+5. `## Reversal trigger`: per decision, a number, a window, who reopens.
+
+Process question with no module (CI, merge topology, release): ADR and `risks.md` only, no `selection.json`; blocks end `Tool: none (process)`, `### Selected modules` is one line saying so; hand off to the owner of the workflow files.
 
 ## selection.json
 
@@ -23,7 +23,7 @@ Conforms to `_shared/formats/module-selection.schema.json`; read that file for t
   "schema_version": 1,
   "service": "orders",
   "layout": "single",
-  "adr": "docs/design/adr-orders.md",
+  "adr": "docs/adr/0001-orders.md",
   "slots": {"OWNER": "payments"},
   "modules": [
     {"id": "<module id>", "reason": "<one line>", "cards": ["<card id>"]},

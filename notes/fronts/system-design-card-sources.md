@@ -205,3 +205,15 @@ pair the budget with dropping work nobody waits for and to judge by time to reco
 single pool rather than a chain, independent arrivals (jitter's de-synchronising benefit is unmeasured). Rerun about 25 s CPU,
 byte-identical on the same Python.
 
+## Sixth measurement: idempotency-and-retries (p112)
+
+A retry simulation a stdlib harness answers, not in the 16-row table (the card's trigger said "keep twice the p99.9 retry gap").
+Harness `benchmarks/card-thresholds/idempotency_window_bench.py` (ambiguous operations, full-jitter backoff cap 60 s, 7-day deadline,
+outage tails exponential / lognormal / Pareto with a 20 s median, 1 M operations per shape, seed 20261212). Statistic
+`max_dup_share_ppm_at_2x_p99_9_gap = 414`: twice the p99.9 gap leaves 6 duplicates per million for the light tail but 400 to 414 for
+the heavy ones, 2.4 times fewer than at 1x; 5 to 10 times the gap was needed for 100 per million, and the 300 s broker window let 1085
+to 4777 per million through. The card's trigger now says to read the window off the measured gap distribution at the tolerated
+duplicate share, not off a multiple of one percentile. Does NOT transfer: the tail shape and the 5 percent outage share are
+assumptions, the window starts at the first attempt, inspection bias of long outages is ignored. Rerun about 5 s CPU, byte-identical
+on the same Python.
+

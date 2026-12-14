@@ -2,7 +2,7 @@
 
 Harnesses that replace an `[own:]` figure in a `prod-architect` card with a measurement this repo ran. A card cites one as
 `[cite: bench:<id>]`; the id is a row of `prod-architect/cards/index.tsv` (SCHEMA.md "Measured sources"). The protocols for the
-14 triggers still to measure are in `notes/fronts/system-design-card-sources.md`.
+triggers still to measure are in `notes/fronts/system-design-card-sources.md`.
 
 Contract of a harness: stdlib or a named container only; a fixed `--seed`; writes `results/<name>.txt` with `statistic = value`
 lines (the card-lint checks the index row's `statistic = figure` is still a line of that file); states its rerun tolerance and
@@ -110,3 +110,32 @@ periodic spikes) is not measured, only that it left the amplification unchanged;
 shape (a capacity loss, not errors or lost connections); one pool, not a chain of retrying layers (the 27-call product is
 arithmetic, not measured here); no admission control, circuit breaker or queue limit, which the card pairs with the budget. Keep
 replaying a failure-injection run on the real call chain before acting on the card's figure.
+
+## idempotency_window_bench.py (`bench:idempotency-window-duplicate-share`)
+
+`python3 -I -B benchmarks/card-thresholds/idempotency_window_bench.py [--seed N] [--out FILE]` (about 5 s CPU, stdlib only, no
+container, no network). Only an ambiguous operation can duplicate: its first attempt committed the effect and the key but the
+answer was lost, so the client retries; a retry arriving after the key's window (counted from the first attempt) applies the effect
+again. The client retries with full-jitter backoff (base 1 s, cap 60 s, 7-day deadline) through 10 percent transient failures; for 5
+percent of the operations the dependency is down for a residual time drawn from an exponential, a lognormal (sigma 2) or a Pareto
+(alpha 1.2) tail, all with a 20 s median. 1 M ambiguous operations per shape, 3 replicate seeds; the window is a fixed value (300 s,
+24 h) or a multiple (1 to 10 x) of the measured p99.9 gap.
+
+Statistic `max_dup_share_ppm_at_2x_p99_9_gap`: 414 duplicates per million ambiguous operations, the worst shape (Pareto) at a window of
+twice its p99.9 gap; the lognormal tail gives 400 and the exponential 6. The card's "keep twice that gap" therefore holds only for a
+light tail: at 1x every shape lets about 1000 per million through (by definition of the percentile), and a heavy tail halves that
+only 2.4 times at 2x; the smallest multiple under 100 per million was 2 (exponential), 5 to 10 (lognormal, borderline across seeds) and
+10 (Pareto). A 300 s window (the shipped broker window) let 4 (exponential), 4777 (lognormal) and 1085 (Pareto) per million through;
+24 h let 0 to 1. Seed 20261212. Tolerance: three reruns on the same Python gave byte-identical results files; seeds 1 and 7 gave 413 and
+415 for the headline (allow 5 per million), p99.9 gaps within 4 percent, and the lognormal multiple for 100 per million moved between
+5 and 10 (its 5x value, 93, sits next to the threshold). Across Python versions or platforms allow the same 5 per million (the run uses
+`random.Random(seed)` uniform, exponential and lognormal draws and IEEE sums).
+
+Does not transfer: the outage tail shape and the 5 percent share are assumptions, not measurements (a real gap distribution comes from
+the service's own retry and redelivery trace, and that is what the card tells the reader to use); the residual downtime is the whole
+outage duration, so the inspection bias of landing inside a long outage, which lengthens real gaps, is ignored; one client population
+with one schedule and no jitter correlation; the window starts at the first attempt (a key refreshed on each replay needs a shorter
+one, but not during an outage of the key store itself, where no replay reaches it); no key eviction, clock skew, or a broker
+redelivery path with its own horizon; the ambiguous share is the caller's (here every operation counted is ambiguous, so the figures
+are per ambiguous operation, not per request). Keep replaying the service's own gap trace before acting on the figure.
+
