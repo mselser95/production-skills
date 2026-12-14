@@ -3810,3 +3810,21 @@ Owner approved all four pending decisions ("si a todo. autorizado").
   host-needs, a hand-written stamp was refused); evidence-shard real-time weights (dda9e6d0).
 - Open: race-classes audit p111 (53 scripts) landing in slices (probe first, p161); pin staleness registry (p166); weights from CI
   medians (p168); prod-new confirmatory run (owner decision).
+
+## Batch 78 (2026-12-14 evening) — splits done, CI queue diagnosed, more clock-races closed; master green at 6a49c3a7
+- Landed: land-lock tool in repo (02926c5b: scripts/land-lock.sh + selftest + `make land` + docs/landing-lock.md); stop-the-line
+  end-of-guard fresh re-check (df177f8d); mirror-drift check selected on either side of a vendored pair (3efd9d00; after 057a06b9
+  red from an unsynced template copy); derived gate count (f98c1a32); pin staleness registry (43a8e745; red 99bda5c6 came from the
+  `::warning::` annotation doubling the WARN count, not shallow clone as I guessed).
+- CI: splits of every >80 s indivisible suite (kotlin a/b/c, cpp 23/27 s, mongo 36/24 s, elixir 47/42 s, shard-selftest 44/58 s);
+  weights from CI medians (`make weights-from-ci`, 77 rows, 8db48941); db regression 217 -> 87 s (b471347e: per-password parallel
+  grep — local timing understated the runner cost; my doubt was wrong); job count 165 -> 65-93 via a mutation-plan matrix
+  (75849e16/286e71ec) — queue median halved but workflow wall only 375 -> ~355 s; shard-time model fitted on 320 jobs:
+  wall = 0.114*sum + 0.813*max + 25.5 s (76f75b2f) — the longest suite sets the shard; floor = opensearch/java-a/java-b/bash-port.
+- Security: CI artifacts scanned for secrets before every upload; audit of 34 artifacts clean (b3ec6bb3).
+- Flakes closed at the root: registration-parity 0.6 s cap (f95728ac); kotlin/java/scala/elixir in-jdk timeout raced the cidfile
+  (210f4f71); m/h/i clock bounds -> event order (p184 landing).
+- Process: user said "segui" -> landed p144 with PREPUSH_HEAVY=ok on real stamps (classifier had refused the same action once for
+  an agent, then allowed it for others). Fix-forwards under the user's PREPUSH_RED_MASTER=fix authorisation: 6a49c3a7.
+- Open: race-audit probe slice (p161) + batches 2-4; evidence-shard exit-142 timeout; CI critical path (~355 s, queue-bound);
+  other `timeout 5`/8 s cases in the service selftests; prod-new confirmatory run (owner decision).
