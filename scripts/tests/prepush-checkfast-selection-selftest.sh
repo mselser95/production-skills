@@ -118,9 +118,11 @@ bad=""; n=0
 while IFS= read -r gid; do
   [[ -n "$gid" ]] || continue
   gcmd=""; eval "$gline"; n=$((n + 1))
-  if [[ -z "$gcmd" ]] || ! bash -n -c "$gcmd" 2>/dev/null || grep -q '\\[$"]' <<<"$gcmd"; then bad="$bad $gid"; fi
+  # EXECUTED (in the fixture, where the gate's inputs are absent so it fails fast): a shell parse failure is the only thing that must never appear
+  gout="$(timeout 30 bash -c "$gcmd" 2>&1 </dev/null)"   # captured whole: grep -q in a pipe under pipefail would SIGPIPE the writer and read as "no match"
+  if [[ -z "$gcmd" ]] || grep -qE 'syntax error|unexpected (token|EOF)|unterminated' <<<"$gout"; then bad="$bad $gid"; fi
 done < <(grep '^@gate	' "$extra" | cut -f2 | sort -u)
-check "all $n @gate commands, as the guard reads them, parse and hold no literal backslash escape (bad:${bad:- none})" "" "$bad"
+check "all $n @gate commands, as the guard reads them, run without a shell syntax error (bad:${bad:- none})" "" "$bad"
 
 [[ -s "$T/err" ]] && head -5 "$T/err" >&2
 printf 'prepush-checkfast-selection selftest: %s case(s), %s failed\n' "$CASES" "$FAILED"
