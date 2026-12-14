@@ -18,9 +18,11 @@ TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
 # floor); each wrapper sets SELFTEST_PART and runs this file. A part runs the rules the table below gives it: every rule owned
 # by EXACTLY ONE part. A rule the source runs (a `mut`/`mutfn` first word, or a section selector) that no row owns, a row whose
 # rule no case uses, and a rule owned twice are each a FAIL in EVERY part, so a rule cannot fall out of the union unnoticed.
+# A rule too heavy for one part is cut in two OWNED UNITS: `mut RULE.2 ...` (the check still reports `FAIL RULE:`; the unit is only the ownership grain; p156).
 # SELFTEST_ONLY (set) wins over SELFTEST_PART; neither set = every rule (the module's single suite). `unscoped` = the cases of no rule.
 # SELFTEST_OWNERSHIP_ONLY=1 prints the ownership verdict and stops (the suite runs it on mutated copies of this file).
 #own gradle-shape a
+#own gradle-shape.2 c
 #own gradle-wrappers b
 #own lock-reach b
 #own alert-rules b
@@ -64,6 +66,7 @@ TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
 #own targets c
 #own test-reports c
 #own test-sources b
+#own test-sources.2 c
 #own toolchain c
 #own unscoped c
 #own verification c
@@ -72,8 +75,8 @@ TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
 #own zones c
 # sj_ownership FILE: prints one line per violation; returns 0 when the table and the rules FILE runs agree, one owner each
 sj_ownership() { local src="$1" used owned dup miss extra
-  used="$({ grep -oE '^[[:space:]]*(mut|mutfn) +[a-z0-9-]+' "$src" | awk '{print $2}'; grep -oE '(^|[^a-z_])sel +[a-z0-9-]+' "$src" | awk '{print $NF}'; } | sort -u)"
-  owned="$(grep -E '^#own [a-z0-9-]+ [abc]$' "$src" | awk '{print $2}' | sort)"
+  used="$({ grep -oE '^[[:space:]]*(mut|mutfn) +[a-z0-9.-]+' "$src" | awk '{print $2}'; grep -oE '(^|[^a-z_])sel +[a-z0-9-]+' "$src" | awk '{print $NF}'; } | sort -u)"
+  owned="$(grep -E '^#own [a-z0-9.-]+ [abc]$' "$src" | awk '{print $2}' | sort)"
   dup="$(uniq -d <<<"$owned")"; miss="$(comm -23 <(printf '%s\n' "$used") <(uniq <<<"$owned"))"; extra="$(comm -13 <(printf '%s\n' "$used") <(uniq <<<"$owned"))"
   [ -z "$used" ] && echo "no rule found in $src (the extraction is broken)"
   [ -z "$dup" ] || echo "owned twice: $(tr '\n' ' ' <<<"$dup")"
@@ -85,7 +88,7 @@ if [ -n "${SELFTEST_OWNERSHIP_ONLY:-}" ]; then
 fi
 if [ -z "${SELFTEST_ONLY:-}" ] && [ -n "${SELFTEST_PART:-}" ]; then
   case "$SELFTEST_PART" in a|b|c) :;; *) echo "service-java-selftest: SELFTEST_PART must be a, b or c" >&2; exit 2;; esac
-  SELFTEST_ONLY="$(grep -E "^#own [a-z0-9-]+ $SELFTEST_PART\$" "$HERE/service-java-selftest-core.sh" | awk '{print $2}' | paste -sd, -)"
+  SELFTEST_ONLY="$(grep -E "^#own [a-z0-9.-]+ $SELFTEST_PART\$" "$HERE/service-java-selftest-core.sh" | awk '{print $2}' | paste -sd, -)"
   [ -n "$SELFTEST_ONLY" ] || { echo "service-java-selftest: part $SELFTEST_PART owns no rule" >&2; exit 2; }
 fi
 # Cases are hermetic and tiny: never run on the host (a runaway must die with a container).
@@ -132,16 +135,16 @@ if [ "$out" = "service-java-check: ok" ]; then ok; else bad "control: the templa
 n=0
 batch() { n=$((n + 1)); if [ $((n % ${SELFTEST_JOBS:-16})) -eq 0 ]; then wait; rm -rf "$W"/c[0-9]* "$W"/guh*; fi; }
 # mut RULE NAME MESSAGE-REGEX FILE OLD NEW [all]
-mut() { local rule="$1" name="$2" msg="$3"; shift 3
-  sel "$rule" || return 0
+mut() { local unit="$1" name="$2" msg="$3" rule="${1%%.*}"; shift 3
+  sel "$unit" || return 0
   batch; local id=$n
   ( U="$W/c$id"; fresh
     if ! sub "$@"; then echo "FAIL $name: mutation did not apply" >"$W/r$id"; exit 0; fi
     out="$(runcheck)"
     if grep -Eq "^FAIL $rule: .*$msg" <<<"$out"; then echo ok >"$W/r$id"; else echo "FAIL $name stayed green or lost its message ($rule / $msg): $(head -c 300 <<<"$out")" >"$W/r$id"; fi ) & }
 # mutfn RULE NAME MESSAGE-REGEX SHELL-FUNCTION: the function edits $U and must return 0 when it applied
-mutfn() { local rule="$1" name="$2" msg="$3" fn="$4"
-  sel "$rule" || return 0
+mutfn() { local unit="$1" name="$2" msg="$3" fn="$4" rule="${1%%.*}"
+  sel "$unit" || return 0
   batch; local id=$n
   ( U="$W/c$id"; fresh
     if ! "$fn"; then echo "FAIL $name: mutation did not apply" >"$W/r$id"; exit 0; fi
@@ -739,7 +742,7 @@ import java.nio.file.*;'
 mut test-sources "static import of Files" "wildcard or static import" src/test/java/service/core/LedgerTest.java 'import org.junit.jupiter.api.Test;' 'import org.junit.jupiter.api.Test;
 import static java.nio.file.Files.writeString;'
 mut test-sources "build tolerates zero tests" "failOnNoDiscoveredTests" build.gradle.kts 'failOnNoDiscoveredTests = true' 'failOnNoDiscoveredTests = false' all
-mut test-sources "build filters tags" "filters tags" build.gradle.kts 'useJUnitPlatform()' 'useJUnitPlatform { excludeTags("slow") }'
+mut test-sources.2 "build filters tags" "filters tags" build.gradle.kts 'useJUnitPlatform()' 'useJUnitPlatform { excludeTags("slow") }'
 
 # the runner's totals, from its XML, against the expected set snapshotted BEFORE the run
 mkrep() { local tests="$2" fl="$3" er="$4" sk="$5" names="${6:-all}" dir="$U/build/test-results/$1" cls m; mkdir -p "$dir"
@@ -1025,12 +1028,12 @@ bcase "the change AFTER a legitimate repin is still gated" 1 "FAIL base-split: .
 
 # tests: an indirection to exit is bytecode-visible, a forged hidden or nested test is not discovered
 T2=src/test/java/service/core/LedgerTest.java
-mut test-sources "forName on a concatenated string" "reflection or method handles" $T2 'class LedgerTest {' 'class LedgerTest { static Object x() throws Exception { return Class.forName("java.lang.Sys" + "tem"); }'
-mut test-sources "a method handle" "reflection or method handles" $T2 'class LedgerTest {' 'class LedgerTest { static Object x() { return java.lang.invoke.MethodHandles.lookup(); }'
-mut test-sources "an opentest4j abort" "opentest4j" $T2 'class LedgerTest {' 'class LedgerTest { static void x() { throw new org.opentest4j.TestAbortedException("x"); }'
-mut test-sources "a test in a nested class" "is not in the top-level class" $T2 'class LedgerTest {' 'class LedgerTest { static class Hidden { @org.junit.jupiter.api.Test void z() {} }'
+mut test-sources.2 "forName on a concatenated string" "reflection or method handles" $T2 'class LedgerTest {' 'class LedgerTest { static Object x() throws Exception { return Class.forName("java.lang.Sys" + "tem"); }'
+mut test-sources.2 "a method handle" "reflection or method handles" $T2 'class LedgerTest {' 'class LedgerTest { static Object x() { return java.lang.invoke.MethodHandles.lookup(); }'
+mut test-sources.2 "an opentest4j abort" "opentest4j" $T2 'class LedgerTest {' 'class LedgerTest { static void x() { throw new org.opentest4j.TestAbortedException("x"); }'
+mut test-sources.2 "a test in a nested class" "is not in the top-level class" $T2 'class LedgerTest {' 'class LedgerTest { static class Hidden { @org.junit.jupiter.api.Test void z() {} }'
 m_fixture_test() { printf 'package service.archfixtures.entropy;\nclass T2 { @org.junit.jupiter.api.Test void z() {} }\n' >"$U/src/test/java/service/archfixtures/entropy/T2.java"; }
-mutfn test-sources "a fixture holding a test" "holds no test|must hold no test" m_fixture_test
+mutfn test-sources.2 "a fixture holding a test" "holds no test|must hold no test" m_fixture_test
 
 # packages: package == path everywhere, no class shadowed across source sets
 m_shadow() { printf 'package service.core;\n\npublic record Ledger(long balance) {}\n' >"$U/src/test/java/service/core/Ledger.java"; }
@@ -1450,18 +1453,18 @@ mut gradle-shape 'audit recipe: docker compose run' 'a .docker run. in a make re
 mut gradle-shape 'audit recipe: docker-compose run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile' $'docker-compose run --rm x scan source --lockfile=/src/gradle.lockfile'
 mut gradle-shape 'audit recipe: docker create (the start comes after)' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile' $'docker create --rm x scan source --lockfile=/src/gradle.lockfile'
 mut gradle-shape 'audit recipe: nerdctl run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile' $'nerdctl run --rm x scan source --lockfile=/src/gradle.lockfile'
-mut gradle-shape 'audit recipe: nerdctl container run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile' $'nerdctl container run --rm x scan source --lockfile=/src/gradle.lockfile'
-mut gradle-shape 'in-jdk.sh: docker container run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\ndocker container run --rm x true'
-mut gradle-shape 'in-jdk.sh: a line continuation between docker and run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\ndocker \\\n  run --rm x true'
-mut gradle-shape 'in-jdk.sh: podman run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\npodman run --rm x true'
-mut gradle-shape 'in-jdk.sh: a "$DOCKER" variable-held binary without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\n"$DOCKER" run --rm x true'
-mut gradle-shape 'in-jdk.sh: docker compose run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\ndocker compose run --rm x true'
-mut gradle-shape 'in-jdk.sh: docker-compose run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\ndocker-compose run --rm x true'
-mut gradle-shape 'in-jdk.sh: docker create (the start comes after) without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\ndocker create --rm x true'
-mut gradle-shape 'in-jdk.sh: nerdctl run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\nnerdctl run --rm x true'
-mut gradle-shape 'in-jdk.sh: nerdctl container run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\nnerdctl container run --rm x true'
-mut gradle-shape 'in-jdk.sh: a compose run says it can never comply' 'can never comply' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\ndocker compose run --rm x true'
-mut gradle-shape "a docker run in the Makefile" "a .docker run. in a make recipe" Makefile $'\n.PHONY:' $'\n\tdocker run --rm x true\n.PHONY:'
+mut gradle-shape.2 'audit recipe: nerdctl container run' 'a .docker run. in a make recipe' unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile' $'nerdctl container run --rm x scan source --lockfile=/src/gradle.lockfile'
+mut gradle-shape.2 'in-jdk.sh: docker container run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\ndocker container run --rm x true'
+mut gradle-shape.2 'in-jdk.sh: a line continuation between docker and run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\ndocker \\\n  run --rm x true'
+mut gradle-shape.2 'in-jdk.sh: podman run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\npodman run --rm x true'
+mut gradle-shape.2 'in-jdk.sh: a "$DOCKER" variable-held binary without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\n"$DOCKER" run --rm x true'
+mut gradle-shape.2 'in-jdk.sh: docker compose run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\ndocker compose run --rm x true'
+mut gradle-shape.2 'in-jdk.sh: docker-compose run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\ndocker-compose run --rm x true'
+mut gradle-shape.2 'in-jdk.sh: docker create (the start comes after) without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\ndocker create --rm x true'
+mut gradle-shape.2 'in-jdk.sh: nerdctl run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\nnerdctl run --rm x true'
+mut gradle-shape.2 'in-jdk.sh: nerdctl container run without --cidfile' 'docker run. without --cidfile' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\nnerdctl container run --rm x true'
+mut gradle-shape.2 'in-jdk.sh: a compose run says it can never comply' 'can never comply' gates/in-jdk.sh '#!/usr/bin/env bash' $'#!/usr/bin/env bash\ndocker compose run --rm x true'
+mut gradle-shape.2 "a docker run in the Makefile" "a .docker run. in a make recipe" Makefile $'\n.PHONY:' $'\n\tdocker run --rm x true\n.PHONY:'
 mut lock-reach "the audit recipe bypasses gates/audit.sh" "the recipe runs no .gates/audit.sh" unit.mk '$(UNIT_DIR)gates/audit.sh --lockfile=/src/gradle.lockfile' 'true --lockfile=/src/gradle.lockfile'
 # usage errors are exit 2, not a silent green
 "$CHECK" --only no-such-rule "$U" >/dev/null 2>&1; [ $? -eq 2 ] && ok || bad "unknown --only rule is not exit 2"

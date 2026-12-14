@@ -147,17 +147,40 @@ jobs:
           restore-keys: |
             gobuild-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-
 
-      - name: actionlint (pinned, two suites run it)
+      # No `go install` at runtime (fcba7258: selftests shard 2 died in setup on a proxy.golang.org stream error). The two
+      # tools are sha256-pinned GitHub release archives, verified before unpacking, fetched with retries. This job's cache steps
+      # are pinned to exactly one restore + one save by pr-workflow-graph-selftest, so the archives are not cached here.
+      - name: actionlint (pinned release binary, two suites run it)
         run: |
-          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-          "$(go env GOPATH)/bin/actionlint" -version
+          bin="$(go env GOPATH)/bin"
+          tc="$HOME/.tool-cache"
+          mkdir -p "$bin" "$tc"
+          # actionlint v1.7.12 linux_amd64 release archive, same verify-before-unpack rule.
+          al="$tc/actionlint_1.7.12_linux_amd64.tar.gz"
+          al_sha=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          if ! echo "$al_sha  $al" | sha256sum -c - >/dev/null 2>&1; then
+            curl -fsSL --retry 5 --retry-all-errors -o "$al" "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz"
+            echo "$al_sha  $al" | sha256sum -c -
+          fi
+          tar -xzf "$al" -C "$bin" actionlint
+          "$bin/actionlint" -version
 
       # gitleaks, the same pin `fast` uses (v8.21.2): scripts/tests/secret-rules-selftest.sh needs it. Without it the suite SKIPs,
       # prints no count, and `make evidence` reports it NO-COUNT. The suite finds it under `go env GOPATH`/bin by itself.
-      - name: gitleaks (pinned, secret-rules-selftest runs it)
+      - name: gitleaks (pinned release binary, secret-rules-selftest runs it)
         run: |
-          go install github.com/zricethezav/gitleaks/v8@v8.21.2
-          "$(go env GOPATH)/bin/gitleaks" version
+          bin="$(go env GOPATH)/bin"
+          tc="$HOME/.tool-cache"
+          mkdir -p "$bin" "$tc"
+          # gitleaks v8.21.2 linux_x64 release archive. The sha256 is checked on a cache hit too, BEFORE unpacking.
+          gl="$tc/gitleaks_8.21.2_linux_x64.tar.gz"
+          gl_sha=5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba
+          if ! echo "$gl_sha  $gl" | sha256sum -c - >/dev/null 2>&1; then
+            curl -fsSL --retry 5 --retry-all-errors -o "$gl" "https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz"
+            echo "$gl_sha  $gl" | sha256sum -c -
+          fi
+          tar -xzf "$gl" -C "$bin" gitleaks
+          "$bin/gitleaks" version
 
       # THE SUITE CACHE (batch 8, content-keyed: scripts/gate-run-cached.sh, wired by scripts/evidence-record.sh).
       # A selftest suite (module-local or not) whose row in benchmarks/suite-inputs.tsv is measured (not `.`) is served from the
@@ -327,6 +350,39 @@ jobs:
           path: ~/go/bin
           key: fast-tools-v1-${{ runner.os }}-gitleaks-8.21.2-actionlint-1.7.12
 
+      # No `go install` at runtime (fcba7258: selftests shard 2 died in setup, proxy.golang.org stream error): the binaries are the
+      # sha256-pinned release archives, verified before unpacking, archives cached by sha so a network blip on a hit cannot fail the job.
+      - name: restore the pinned tool archives (read-only on PRs; keyed by their sha256, re-verified before use)
+        id: toolarch
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.tool-cache
+          key: tool-archives-v1-gitleaks-5bc41815076e6ed6-actionlint-8aca8db96f1b9477
+
+      - name: install the pinned gitleaks + actionlint release binaries
+        run: |
+          bin="$(go env GOPATH)/bin"
+          tc="$HOME/.tool-cache"
+          mkdir -p "$bin" "$tc"
+          # gitleaks v8.21.2 linux_x64 release archive. The sha256 is checked on a cache hit too, BEFORE unpacking.
+          gl="$tc/gitleaks_8.21.2_linux_x64.tar.gz"
+          gl_sha=5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba
+          if ! echo "$gl_sha  $gl" | sha256sum -c - >/dev/null 2>&1; then
+            curl -fsSL --retry 5 --retry-all-errors -o "$gl" "https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz"
+            echo "$gl_sha  $gl" | sha256sum -c -
+          fi
+          tar -xzf "$gl" -C "$bin" gitleaks
+          "$bin/gitleaks" version
+          # actionlint v1.7.12 linux_amd64 release archive, same verify-before-unpack rule.
+          al="$tc/actionlint_1.7.12_linux_amd64.tar.gz"
+          al_sha=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          if ! echo "$al_sha  $al" | sha256sum -c - >/dev/null 2>&1; then
+            curl -fsSL --retry 5 --retry-all-errors -o "$al" "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz"
+            echo "$al_sha  $al" | sha256sum -c -
+          fi
+          tar -xzf "$al" -C "$bin" actionlint
+          "$bin/actionlint" -version
+
       # THE SHELLCHECK VERDICT CACHE (scripts/lint-parallel.sh, content-addressed: the key holds the file's bytes,
       # shellcheck's version, the flags and every .shellcheckrc). `make lint` was 61 of the 94 s of check-fast, all
       # cold. A PR only serves (GATE_CACHE=readonly); the only store is a green push to master (mode `on`).
@@ -378,7 +434,6 @@ jobs:
       - name: secret scanning (blocking)
         run: |
           GOBIN="$(go env GOPATH)/bin"
-          [ -x "$GOBIN/gitleaks" ] || go install github.com/zricethezav/gitleaks/v8@v8.21.2
           "$GOBIN/gitleaks" detect --source . --no-banner --redact --exit-code 1
 
       # The custom rules (.gitleaks.toml: URL-query credentials, hosted-RPC path keys, 64-hex private keys, and the digest
@@ -400,7 +455,6 @@ jobs:
       # from the lint would leave the workflows with the most blast radius unchecked).
       - name: actionlint
         run: |
-          [ -x "$(go env GOPATH)/bin/actionlint" ] || go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           AL="$(go env GOPATH)/bin/actionlint"
           "$AL" -color .github/workflows/pr.yaml
           mkdir -p /tmp/tmpl-wf
@@ -439,6 +493,13 @@ jobs:
         with:
           path: ~/.cache/pip
           key: fast-pip-v1-${{ runner.os }}-pyyaml-6.0.3
+
+      - name: save the pinned tool archives (master push only)
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.toolarch.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.tool-cache
+          key: tool-archives-v1-gitleaks-5bc41815076e6ed6-actionlint-8aca8db96f1b9477
 
       - name: save the pinned tool binaries (master push only)
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.tools.outputs.cache-hit != 'true'

@@ -241,6 +241,35 @@ ci "$RR success"
 try mp4 ch_clean $RM;              check "control: the second-parent commit is green: allowed" "0" "$(rc mp4)"
 ci "$TT success" "$RR failure"
 try mp5 ch_clean $RM;              check "control: the merge tip is green over the red second parent (fixed): allowed" "0" "$(rc mp5)"
+# the verdict FLIPS while the suites run (2026-12-14, 8416ba9b: failure at 09:03:01Z, push created 09:03:57Z): the START check sees the tip pending,
+# the END check (a fresh read: CI_STATUS_TTL=0) sees failure. The stub counts its calls on the tip in a file and uses the real exit codes.
+cat > "$T/ci-flip.sh" <<'X'
+#!/usr/bin/env bash
+# `conclusion <sha>`: for $FLIP_SHA the n-th call answers the n-th word of $FLIP_SEQ (the last one repeats); others: unknown (exit 3)
+[ "$1" = conclusion ] || exit 64
+echo "${CI_STATUS_TTL:-unset}" >> "$FLIP_LOG"
+if [ "$2" != "$FLIP_SHA" ]; then echo unknown; exit 3; fi
+n=$(( $(cat "$FLIP_CNT" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FLIP_CNT"
+set -- $FLIP_SEQ; eval "s=\${$n:-\${$#}}"
+echo "$s"
+case "$s" in success) exit 0 ;; pending) exit 2 ;; *) exit 1 ;; esac
+X
+chmod +x "$T/ci-flip.sh"
+FL="PREPUSH_CI_STATUS=$T/ci-flip.sh FLIP_SHA=$M2 FLIP_CNT=$T/flip.cnt FLIP_LOG=$T/flip.log"
+rm -f "$T/flip.cnt" "$T/flip.log"
+try flip1 ch_clean $FL "FLIP_SEQ=pending failure"
+check "verdict flips pending -> failure while the suites run: REFUSED at the END check, not the start" "1 yes yes no" "$(rc flip1) $(has "$T/out.flip1" 'REFUSED at the end check') $(has "$T/out.flip1" "${M2:0:8}") $(has "$T/out.flip1" 'REFUSED at the start check')"
+check "the start check kept the default 60 s TTL, the end check forced a fresh read (CI_STATUS_TTL=0)" "60 0" "$(head -n1 "$T/flip.log") $(tail -n1 "$T/flip.log")"
+rm -f "$T/flip.cnt"
+try flip2 ch_clean $FL "FLIP_SEQ=pending pending"
+check "stays pending through both checks: allowed" "0 no" "$(rc flip2) $(has "$T/out.flip2" 'REFUSED')"
+rm -f "$T/flip.cnt"
+try flip3 ch_clean $FL "FLIP_SEQ=failure failure"
+check "red at the start: refused at the START check (fail fast)" "1 yes" "$(rc flip3) $(has "$T/out.flip3" 'REFUSED at the start check')"
+rm -f "$T/flip.cnt"
+try flip4 ch_clean $FL PREPUSH_RED_MASTER=fix "FLIP_SEQ=pending failure"
+check "fix-forward env: the end check lets a fix through too" "0 no" "$(rc flip4) $(has "$T/out.flip4" 'REFUSED')"
+
 # a stale local origin/master: the remote moved to a red tip the clone has not fetched; the guard fetches first
 echo s > notes/s.md; git add -A; git commit -q --no-verify -m S; git push -q --no-verify "$R" HEAD:refs/heads/master || exit 2
 SS=$(git rev-parse HEAD); git update-ref refs/remotes/origin/master "$TT"; ci "$SS failure"
@@ -289,6 +318,14 @@ check "replay: a selftest-weights.tsv change selects the time-budget gate (794fc
 plan_of asmsql > "$T/plan.asm"; plan_of evalparts > "$T/plan.evp"
 check "replay: the real db-sqlserver selftest changed selects the five assembled-unit-<db> selftests that read it (04535396)" "yes yes yes yes yes" "$(for d in cassandra clickhouse dynamodb oracle sqlserver; do has "$T/plan.asm" "assembled-unit-$d-selftest.sh"; done | tr '\n' ' ' | sed 's/ $//')"
 check "replay: the eval weights table changed selects the prepush-budget selftest that counts the eval parts (e8ff9e6e)" "yes" "$(has "$T/plan.evp" 'prepush-budget-selftest.sh')"
+
+# hermeticity (meta): every selftest that RUNS the guard in a fixture must not read live master state. With an ambient stub that says `failure`
+# for everything they must still pass (each sets its own green PREPUSH_CI_STATUS). Goes RED if one drops its stub (the `# MUT:hermetic` line).
+printf '#!/usr/bin/env bash\necho failure\nexit 1\n' > "$T/ci-allred.sh"; chmod +x "$T/ci-allred.sh"
+for hs in suite-stamp-carry suite-stamp prepush-summary prepush-budget; do
+  ( cd "$root" && PREPUSH_CI_STATUS="$T/ci-allred.sh" bash "scripts/tests/$hs-selftest.sh" > "$T/hm.$hs" 2>&1 ); hrc=$?
+  check "hermetic: $hs-selftest passes while the ambient ci-status says failure for everything" "0" "$hrc"
+done
 
 # the install check
 cd "$F" || exit 2

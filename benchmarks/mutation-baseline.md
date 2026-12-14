@@ -38,7 +38,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `eval-interval-selftest.sh` | 9 |
 | `eval-power-selftest.sh` | 13 |
 | `forward-clock-check-selftest.sh` | 35 |
-| `forward-clock-suites-selftest.sh` | 9 |
+| `forward-clock-suites-selftest.sh` | 7 |
 | `fuzz-row-selftest.sh` | 8 |
 | `gate-hygiene-fitness-selftest.sh` | 73 |
 | `gate-run-selftest.sh` | 17 |
@@ -53,11 +53,12 @@ master CI evidence (per-shard results.tsv) when it does.
 | `pin-drift-selftest.sh` | 32 |
 | `policy-coverage-selftest.sh` | 10 |
 | `prepush-budget-selftest.sh` | 27 |
-| `prepush-checkfast-selection-selftest.sh` | 37 |
+| `prepush-checkfast-selection-selftest.sh` | 38 |
+| `stub-contract-selftest.sh` | 18 |
 | `suite-stamp-selftest.sh` | 15 |
 | `suite-stamp-carry-selftest.sh` | 15 |
 | `prepush-extra-inputs-replay-selftest.sh` | 16 |
-| `prepush-guard-selftest.sh` | 69 |
+| `prepush-guard-selftest.sh` | 83 |
 | `prepush-summary-selftest.sh` | 18 |
 | `probe-excludes-selftest.sh` | 6 |
 | `probe-false-fail-selftest.sh` | 266 |
@@ -119,7 +120,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `landing-throughput-selftest.sh` | 7 |
 | `lint-parallel-selftest.sh` | 63 |
 | `module-rules-test-selftest.sh` | 50 |
-| `monorepo-assembly-selftest.sh` | 216 |
+| `monorepo-assembly-selftest.sh` | 249 |
 | `monorepo-root-ci-selftest.sh` | 413 |
 | `monorepo-root-lock-tamper-selftest.sh` | 7 |
 | `monorepo-root-matrix-selftest.sh` | 214 |
@@ -140,7 +141,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `service-python-gates-selftest.sh` | 177 |
 | `secret-rules-selftest.sh` | 37 |
 | `skill-audit-selftest.sh` | 173 |
-| `suite-inputs-check-selftest.sh` | 75 |
+| `suite-inputs-check-selftest.sh` | 85 |
 | `suite-inputs-shards-selftest.sh` | 2 |
 | `report-cost-selftest.sh` | 18 |
 | `sqs-terraform-contract-selftest.sh` | 4 |
@@ -157,6 +158,6 @@ master CI evidence (per-shard results.tsv) when it does.
 | `write-mask-check-selftest.sh` | 51 |
 | `yaml-missing-selftest.sh` | 7 |
 | `host-probe-selftest.sh` | 5 |
-| `sqlite-a-selftest.sh` | 14 |
+| `sqlite-a-selftest.sh` | 13 |
 | `sqlite-b-selftest.sh` | 68 |
-| `sqlite-c-selftest.sh` | 55 |
+| `sqlite-c-selftest.sh` | 56 |
