@@ -23,7 +23,6 @@ scripts/tests/monorepo-root-tail-selftest.sh	71	the tail part of the monorepo-ro
 scripts/tests/service-python-gates-selftest.sh	66	assembles service-python in single and monorepo layouts and runs its gates
 # --- over the default, measured in CI (ci-durations.py --write)
 prod-new/modules/db-mysql/scripts/tests/mysql-selftest.sh	68	over R37 budget: debt (CI median of the last 5 master runs)
-prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh	108	over R37 budget: debt (CI median of the last 5 master runs)
 scripts/tests/select-example-selftest.sh	65	measured CI median (12-12 re-weigh); not yet profiled
 _shared/probes/acceptance-audit-selftest.sh	74	CI median of 3 master runs (p117 re-weigh 12-14, 2 suites at once on the runner)
 _shared/probes/single-suite-run-b-selftest.sh	61	CI median of 3 master runs (p117 re-weigh 12-14, 2 suites at once on the runner)

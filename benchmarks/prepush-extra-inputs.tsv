@@ -17,7 +17,9 @@ _shared/probes/skill-weight-selftest.sh	_shared/probes/skill-weight.sh	benchmark
 scripts/tests/undefined-helper-check-selftest.sh	:(glob)**/*-selftest.sh	scripts/undefined-helper-check.py	scripts/undefined-helper-ci-commands.txt	scripts/tests/lib
 # --- derived: reading (2026-12-12, p65): the 30 heaviest `.` suites; each row is what the suite reads/sources/assembles (module dir, shared script, fixture lib), cross-checked
 # with the p55 strace logs where one exists. A READ set, not a strace measurement: narrow/replace with a measured row in suite-inputs.tsv. bash-portability-selftest is not listed: the `portab` job runs it on any _shared|prod-* .sh change.
-prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh	prod-new/modules/db-sqlite
+scripts/tests/sqlite-a-selftest.sh	prod-new/modules/db-sqlite	scripts/tests/lib/sqlite-parts.sh
+scripts/tests/sqlite-b-selftest.sh	prod-new/modules/db-sqlite	scripts/tests/lib/sqlite-parts.sh
+scripts/tests/sqlite-c-selftest.sh	prod-new/modules/db-sqlite	scripts/tests/lib/sqlite-parts.sh
 prod-new/modules/service-java/scripts/tests/service-java-selftest.sh	prod-new/modules/service-java	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest.sh	prod-new/modules/service-kotlin	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
 prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh	prod-new/modules/service-scala	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py

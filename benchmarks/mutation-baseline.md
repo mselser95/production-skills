@@ -151,4 +151,8 @@ master CI evidence (per-shard results.tsv) when it does.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 51 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **10332** |
+| `host-probe-selftest.sh` | 5 |
+| `sqlite-a-selftest.sh` | 14 |
+| `sqlite-b-selftest.sh` | 68 |
+| `sqlite-c-selftest.sh` | 55 |
+| **total** | **10474** |

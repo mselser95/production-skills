@@ -18,7 +18,7 @@
 #
 # HOST-INCAPABLE suites are NOT stamped and NOT trusted: benchmarks/prepush-host-needs.tsv (`suite<TAB>tool...`) plus a `tool:docker` column in
 # suite-inputs.tsv name what a suite needs on the host. When one of those tools is absent, `check` says `host-incapable` and the guard reports
-# "CI runs it" instead of refusing. That is the ONLY escape, it is decided by the host (`command -v`), never by the caller.
+# "CI runs it" instead of refusing. That is the ONLY escape, it is decided by the host (`command -v`, or for a `probe:<name>` need the exit status of scripts/host-probes/<name>.sh: a capability that is not a binary), never by the caller.
 #
 # Usage:  suite-stamp.sh digest <suite>        print the digest
 #         suite-stamp.sh write <suite> <rc> [digest]   record the run (rc = the suite's exit status; digest = the one taken BEFORE it ran)
@@ -98,7 +98,10 @@ case "$cmd" in
   check)
     while IFS= read -r tool; do
       [[ -n "$tool" ]] || continue
-      command -v "$tool" >/dev/null 2>&1 || { echo "host-incapable $tool"; exit 4; }
+      case "$tool" in
+        probe:*) bash "scripts/host-probes/${tool#probe:}.sh" >/dev/null 2>&1 || { echo "host-incapable $tool"; exit 4; } ;;   # a CAPABILITY, not a binary: the repo's own probe script decides
+        *) command -v "$tool" >/dev/null 2>&1 || { echo "host-incapable $tool"; exit 4; } ;;
+      esac
     done < <(needs_of "$s")
     f=$(stamp_file "$s")
     [[ -f "$f" ]] || { echo missing; exit 1; }

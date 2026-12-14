@@ -157,7 +157,6 @@ prod-new/modules/db-postgres/scripts/tests/db-outbox-selftest.sh	16
 prod-new/modules/db-postgres/scripts/tests/db-pin-check-selftest.sh	8
 prod-new/modules/db-postgres/scripts/tests/db-pin-verify-live-selftest.sh	3
 prod-new/modules/db-postgres/scripts/tests/db-sql-text-selftest.sh	41
-prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh	108
 prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh	17
 prod-new/modules/infra-ansible/scripts/tests/infra-ansible-selftest.sh	5
 prod-new/modules/infra-kubernetes/scripts/tests/infra-kubernetes-selftest.sh	19
@@ -182,3 +181,7 @@ prod-new/modules/web-vue/scripts/tests/web-vue-selftest.sh	23
 prod-new/template/scripts/tests/changed-line-coverage-selftest.sh	3
 prod-new/template/scripts/tests/check-template-drift-selftest.sh	17
 prod-new/template/scripts/tests/probe-selftests-skip-selftest.sh	2
+scripts/tests/sqlite-a-selftest.sh	40
+scripts/tests/sqlite-b-selftest.sh	28
+scripts/tests/sqlite-c-selftest.sh	28
+scripts/tests/host-probe-selftest.sh	2
