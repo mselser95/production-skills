@@ -50,7 +50,7 @@ u = U(); u.val = 1234
 print("shmat=%s msgsnd=%d setval=%d" % ("FAIL" if p in (None, bad) else "OK", L.msgsnd(c(L.msgget(c(key), c(mk))), buf, ctypes.c_size_t(6), c(0)), L.semctl(c(L.semget(c(key), c(1), c(mk))), c(0), c(8), u)))'
 s24_prof="$s24/p.sb"
 python3 -I -B "$here/lib/seatbelt.py" "$s24/w" "$s24/home" "$s24/gc" "$s24/tmp" read-only --allow-read "$s24_pyroot" >"$s24_prof" 2>"$s24/p.err"; s24_prc=$?
-s24in() { (cd "$s24/w" && env -i PATH="$PATH" HOME="$s24/home" TMPDIR="$s24/tmp" /usr/bin/sandbox-exec -f "${S24_PROF:-$s24_prof}" "$@" 2>&1 9>&-); }   # run INSIDE the cell
+s24in() { (cd "$s24/w" && env -i PATH="$(dirname "$PYBASE"):$PATH" HOME="$s24/home" TMPDIR="$s24/tmp" /usr/bin/sandbox-exec -f "${S24_PROF:-$s24_prof}" "$@" 2>&1 9>&-); }   # run INSIDE the cell
 s24_sysv_ids() { ipcs -m -s -q 2>/dev/null | awk -v k="$s24_key" '$3 == k {print $1, $2}'; }   # "<m|s|q> <id>" of OUR key only
 s24_clean() {   # idempotent; removes only objects carrying this run's unique names/key/label/domain
   [[ "$PLATFORM" == Darwin ]] || return 0
@@ -142,7 +142,7 @@ cell = subprocess.run(sys.argv[2:], capture_output=True, text=True)
 try: srv.accept(); leaked = "yes"
 except BlockingIOError: leaked = "no"
 c = socket.socket(socket.AF_UNIX); c.connect(p); ctl = "ok"
-os.unlink(p); print("cell-rc=%d leaked=%s control=%s" % (cell.returncode, leaked, ctl))' "$s24/w" /usr/bin/sandbox-exec -f "$s24_prof" "$(command -v python3)" -I -B -c 'import socket; s = socket.socket(socket.AF_UNIX); s.connect("evs24.sock")' 2>&1)"
+os.unlink(p); print("cell-rc=%d leaked=%s control=%s" % (cell.returncode, leaked, ctl))' "$s24/w" /usr/bin/sandbox-exec -f "$s24_prof" "$PYBASE" -I -B -c 'import socket; s = socket.socket(socket.AF_UNIX); s.connect("evs24.sock")' 2>&1)"
   if [[ "$s24h" == "cell-rc=1 leaked=no control=ok" ]]; then ok=0; else ok=1; fi
   note "24h unix socket outside the cell: an in-cell connect fails and nothing reaches the listener (control outside: connects)" $ok "$s24h"
 fi
