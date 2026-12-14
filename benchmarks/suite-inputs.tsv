@@ -79,6 +79,7 @@ scripts/tests/forward-clock-suites-selftest.sh	.
 scripts/tests/gate-cache-wiring-selftest.sh	.
 scripts/tests/gate-run-cached-selftest.sh	.
 scripts/tests/go-unit-root-selftest.sh	.
+scripts/tests/grype-db-pin-selftest.sh	scripts/grype-db-pin.sh	scripts/grype-db-age.sh	scripts/grype-db.pin	scripts/tests/grype-db-pin-selftest.sh
 scripts/tests/host-live-smoke-selftest.sh	.
 scripts/tests/install-hosts-mutations-selftest.sh	.
 scripts/tests/install-hosts-selftest.sh	.
@@ -178,6 +179,7 @@ scripts/tests/doc-templates-selftest.sh	.
 scripts/tests/pin-drift-selftest.sh	scripts/tests/pin-drift-selftest.sh	scripts/pin-drift.py	tool:cksum	tool:seq
 _shared/probes/write-mask-check-selftest.sh	_shared/probes/write-mask-check-selftest.sh	_shared/probes/write-mask-check.sh	tool:env
 scripts/tests/prepush-budget-selftest.sh	.
+scripts/tests/prepush-checkfast-selection-selftest.sh	.
 scripts/tests/prepush-extra-inputs-replay-selftest.sh	scripts/tests/prepush-extra-inputs-replay-selftest.sh	scripts/prepush-guard.sh	benchmarks/eval/selftest.sh	benchmarks/eval/selftest.d	benchmarks/prepush-eval-weights.tsv	benchmarks/prepush-extra-inputs.tsv	benchmarks/selftest-weights.tsv	benchmarks/suite-inputs.tsv	tool:env	tool:mv
 scripts/tests/doctor-selftest.sh	.
 scripts/tests/prepush-guard-selftest.sh	.
