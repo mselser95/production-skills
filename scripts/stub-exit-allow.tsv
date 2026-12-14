@@ -1,0 +1,23 @@
+# stub-exit-allow.tsv -- selftest stubs of a real tool that carry no explicit non-zero exit (scripts/stub-exit-check.py).
+# file<TAB>tool<TAB>reason. Every row needs a reason; a row no flagged stub matches is itself a finding. 2026-12-14 audit: notes/cycles/2026-12-14-stub-contract-audit.md
+_shared/probes/shard-selftest.sh	sleep	a no-op sleep: the real sleep exits 0 after waiting; the case only needs time not to pass
+_shared/probes/skill-sql-live-selftest.sh	docker	case-table stub; the failing fence is injected through SHIM_BAD, which the stub turns into the real docker's non-zero
+_shared/probes/template-digest-selftest.sh	shasum	the degenerate-output stub (a short hash, exit 0) is the case; the failing shasum is its sibling stub exit 1
+benchmarks/eval/selftest.d/g14-g15p.sh	codex	sandbox probe: the verdict is read from the files the stub writes, never from its exit
+benchmarks/eval/selftest.d/g14-g15p.sh	uname	real uname exits 0 and prints the kernel name; the case needs Linux
+benchmarks/eval/selftest.d/g14q-g16.sh	codex	sandbox probe: the verdict is read from the probe.out the stub writes, never from its exit
+benchmarks/eval/selftest.d/g18-g21.sh	codex	sandbox probe: the verdict is read from the stub's mode-driven result file, never from its exit
+prod-new/template/scripts/tests/actionlint-fitness-selftest.sh	shellcheck	presence-only shim: the code under test asks whether shellcheck is on PATH, not what it prints
+scripts/tests/ds-gallery-selftest.sh	pnpm	stands in for the theme build and only has to write files; the code under test reads the files, not the exit. Gap: no failing build case
+scripts/tests/grype-db-pin-selftest.sh	curl	happy-path shim; the real curl's non-zero is covered by stub-contract-selftest.sh (real curl, closed port)
+scripts/tests/grype-db-pin-selftest.sh	grype	happy-path shim of an offline db import; grype-db-pin.sh runs under set -e so any non-zero aborts
+scripts/tests/host-live-smoke-selftest.sh	codex	a fake agent: its result is the files it writes (nonce, marker); a planted binary only proves it is never run
+scripts/tests/lib/assembled-unit.sh	docker	records calls only; the assembled-unit cases assert which calls were made, never a docker verdict
+scripts/tests/monorepo-root-ci-selftest.sh	pnpm	argument recorder for the step-script cases; the failing variants use the FK_RC stubs written elsewhere in this file
+scripts/tests/monorepo-root-ci-selftest.sh	npm	argument recorder for the step-script cases (what npm is asked to install)
+scripts/tests/monorepo-root-ci-selftest.sh	node	argument recorder; real node -p prints the packageManager string the stub echoes
+scripts/tests/suite-inputs-check-selftest.sh	strace	stands in on a host without strace for the @untraceable cases, which never trace; the traced cases need the real one
+scripts/tests/web-e2e-selftest.sh	node	answers node -p process.versions.node, which prints the bare version like the stub does
+scripts/tests/stub-contract-selftest.sh	gh	the probe's own fixtures: stubs that cannot fail ARE the subject of the case
+scripts/tests/stub-contract-selftest.sh	docker	the probe's own fixtures: stubs that cannot fail ARE the subject of the case
+scripts/tests/stub-contract-selftest.sh	node	the probe's own fixtures: stubs that cannot fail ARE the subject of the case

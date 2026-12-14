@@ -176,6 +176,7 @@ scripts/tests/assembled-unit-mysql-verify-selftest.sh	.
 scripts/tests/assembled-unit-sqlite-verify-selftest.sh	.
 scripts/tests/doc-templates-selftest.sh	.
 scripts/tests/pin-drift-selftest.sh	scripts/tests/pin-drift-selftest.sh	scripts/pin-drift.py	tool:cksum	tool:seq
+scripts/tests/stub-contract-selftest.sh	.
 _shared/probes/write-mask-check-selftest.sh	_shared/probes/write-mask-check-selftest.sh	_shared/probes/write-mask-check.sh	tool:env
 scripts/tests/prepush-budget-selftest.sh	.
 scripts/tests/prepush-checkfast-selection-selftest.sh	.
