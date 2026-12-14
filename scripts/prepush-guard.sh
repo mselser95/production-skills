@@ -181,7 +181,7 @@ if has '^[^/]+/SKILL\.md$|^[^/]+/references/|^_shared/|^benchmarks/skill-weight-
   fi
 fi
 # ---- template / assemble golden -------------------------------------------------------------------------------------------------
-if has '^prod-new/template/'; then job template-digest 'bash scripts/template-digest.sh'; fi
+if has '^prod-new/(template/|TEMPLATE-DIGEST$)|^scripts/template-digest\.sh$'; then job template-digest 'bash scripts/template-digest.sh'; fi
 if has '^prod-new/'; then job assemble-golden 'bash scripts/tests/assemble-multi-unit-selftest.sh'; fi
 
 # ---- gates that read a changed file (DATA: `@gate` rows of benchmarks/prepush-extra-inputs.tsv) ------------------------------------
@@ -198,8 +198,20 @@ if [[ -f benchmarks/prepush-extra-inputs.tsv && -f scripts/evidence-record.sh ]]
     git diff --quiet "$base" "$head" -- "${gcols[@]}" 2>/dev/null && continue
     gcmd=$(sed -n "s/^  \"$gid|\(.*\)\"\$/\1/p" scripts/evidence-record.sh | head -n 1)
     [[ -n "$gcmd" ]] || { echo "prepush-guard: @gate $gid is not a gate of scripts/evidence-record.sh (benchmarks/prepush-extra-inputs.tsv)" >&2; exit 2; }
+    # a gate whose tool this host lacks is deferred to CI by name, never refused (`--plan` selects it regardless)
+    if [[ "$plan" == 0 && "$gid" == ci-workflows-valid ]] && ! command -v actionlint >/dev/null 2>&1; then
+      echo "prepush-guard: deferred: gate ci-workflows-valid -- this host lacks 'actionlint'; CI runs it (not refused)" >&2; continue
+    fi
     job "gate-$gid" "$gcmd"
   done < benchmarks/prepush-extra-inputs.tsv
+fi
+# rules-current reads docs/RULES.md AND every path an R row names (a deleted or renamed enforcer is a finding, an exit code in a named script too): that
+# set lives in the document, so it is DERIVED from it, never copied (p138, 2026-12-14). A token is a backticked word with a `/` or a file extension; `:function` is cut.
+if [[ -f docs/RULES.md && -f scripts/rules-check.py ]] && ! grep -q '^gate-rules-current	' "$T/jobs" 2>/dev/null; then
+  grep -oE '`[^` ]+`' docs/RULES.md | tr -d '`' | sed 's/:.*$//' | grep -E '/|\.[a-z]+$' | grep -v '^gate' | sort -u > "$T/rules.paths" || true
+  if [[ -s "$T/rules.paths" ]] && awk 'NR==FNR { p[$0]; next } { for (t in p) if ($0 == t || index($0, t "/") == 1) { found = 1; exit } } END { exit !found }' "$T/rules.paths" "$T/changed"; then
+    job gate-rules-current 'python3 -I -B scripts/rules-check.py'
+  fi
 fi
 
 # ---- eval harness legs that own a changed file (DATA: `@eval` rows of benchmarks/prepush-extra-inputs.tsv) ---------------------------

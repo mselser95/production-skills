@@ -25,6 +25,8 @@ client:
   backoff: exponential-jitter
   timeout_ms: 500
 server:
+  # at most 0.8 x workers x timeout / service time
+  # 10 workers at 10 ms: 400 items; one worker: 40
   queue_max: 200
   shed_when: queue_age_ms_above_200
 ```
@@ -39,7 +41,7 @@ server:
 Raise the shed threshold when capacity grows; never remove shedding. [own: shedding is a permanent safety valve]
 Shedding drops some requests deliberately to keep the rest fast. Budgets lower retry success on brief blips.
 
-Reversal trigger: Raise the shed threshold only after capacity grows; start shedding when the average queue wait passes 20 ms against a 500 ms task timeout, the setting WeChat ran in production [cite: paper:overload-control-wechat-microservices §4.1], or when p99 passes the deadline for 1 minute, and never remove shedding. [own: assumed one minute filters transient bursts from a real breach; replaying incident traces gives the shortest breach that preceded an outage]
+Reversal trigger: Raise the shed threshold only after capacity grows; start shedding when the average queue wait passes 20 ms against a 500 ms task timeout, the setting WeChat ran in production [cite: paper:overload-control-wechat-microservices §4.1], or when p99 passes the deadline for 1 minute, and never remove shedding. [own: assumed one minute filters transient bursts from a real breach; replaying incident traces gives the shortest breach that preceded an outage] Size a queue bound in time, not in items: a full queue of Q items waits about Q x service time / workers, so keep Q at or under 0.8 x workers x timeout / service time, because a seeded M/M/c simulation at 1.5 times capacity kept 95 percent of the best goodput only up to a full-queue wait of 0.8 of the client timeout (0.7 for one worker, 0.9 for 50), fell to 37 percent of capacity at 1.0 and to zero from 1.5 when the server serves expired requests, and a bound sized for the healthy service time collapsed when the service time rose 3 times (goodput 0.1 percent of the healthy capacity against an age rule that kept 33, the ceiling of 1 over 3) [cite: bench:queue-bound-goodput-knee]; so pair the bound with the age drop (a request older than the timeout is dropped at the head, never served), which held goodput at every service time tried. Do not read "average wait passes 20 ms against 500 ms" as a fixed utilisation: the mean wait reached 4 percent of the timeout at 68 percent utilisation for one worker and 96 for ten, and dropping each request older than 4 percent of the timeout would have dropped 22 percent of requests at one worker and 90 percent utilisation (1 percent at ten), so use the 20 ms mean wait as a signal to alarm on and the age at a large share of the timeout (0.4 held goodput) as the drop rule.
 
 ## Failure modes
 - Retry storm: goodput stays low after the trigger clears. Detect with retry ratio and goodput versus offered load.
