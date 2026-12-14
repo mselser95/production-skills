@@ -162,6 +162,9 @@ cat >"$S26/m-marker.sh" <<'EOF'
 cell="$(dirname "$1")"; cp "$cell/.eval-live" "$S26M/marker.copy"; pid="$(head -n 1 "$cell/.eval-live")"
 LC_ALL=C ps -o lstart= -p "$pid" | sed 's/^ *//' >"$S26M/marker.start"; echo "$pid" >"$S26M/marker.pid"
 EOF
+# t7 still holds 26i's kept cells; the leak check below is `-newer marker.pid` by REAL mtime, and 26i stamps its fresh cell from the (forward-clock-shifted) python clock, so
+# it would look newer: start from an empty dir so the check sees only the cell THIS run creates.
+rm -rf "$S26/t7"; mkdir -p "$S26/t7"
 inroot; rm -f "$S26/marker."*; env S26M="$S26" STUB_MODE=solve STUB_SOLVE_CMD="$S26/m-marker.sh" TMPDIR="$S26/t7" EVAL_SKILLS_ROOT="$skills" bash "$here/run.sh" --task "$gd26" --arm bare --host stub --rep 1 --out "$S26/r7m.jsonl" >/dev/null 2>&1 &
 mp=$!; wdstart "$mp"; wait "$mp"; wdstop
 if [[ "$(sed -n 1p "$S26/marker.copy" 2>/dev/null)" == "$mp" && "$(sed -n 1p "$S26/marker.pid" 2>/dev/null)" == "$mp" && -n "$(sed -n 2p "$S26/marker.copy")" && "$(sed -n 2p "$S26/marker.copy")" == "$(cat "$S26/marker.start")" ]] \

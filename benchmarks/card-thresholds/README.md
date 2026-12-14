@@ -83,3 +83,30 @@ adds its load); the pool is one shared queue (real balancers pick a replica, oft
 running loser is never cancelled in `queue` mode (full cancellation lowers the extra load further); the runaway cells are
 finite-run artefacts (latency grows with the run length, so their absolute p99 is not a measurement, only "unstable" is); no
 timeouts, retries, admission control or fan-out. Keep replaying the service's own latency trace before acting on the figure.
+
+## retry_storm_bench.py (`bench:retry-storm-recovery`)
+
+`python3 -I -B benchmarks/card-thresholds/retry_storm_bench.py [--seed N] [--out FILE]` (about 25 s CPU, stdlib only, no
+container, no network). One FIFO pool of 10 servers, Poisson first requests at 60 or 80 percent utilisation, exponential service
+(mean 10 ms); for 10 s the pool's capacity falls to 90, 70 or 50 percent, then returns. The client abandons an attempt after
+200 ms and tries up to 3 attempts, with no wait, 100/200 ms waits, or full jitter, each with or without a retry budget (0.1 token
+per first request, one per retry, at most 10 tokens); the callee either finishes an abandoned attempt (`serve`) or drops it while
+still queued (`shed`). Three replicate seeds per cell; the 3 cells where the outage load exceeds the capacity are the "overload
+cells".
+
+Statistic `overload_cells_recovered_in_25s_serve_jitter_budget_of_3`: 2. The card's "a budget keeps the dependency at 1.1x" holds
+(at most 1.099x across every cell, against 2.6x to 2.9x for 3 attempts without a budget; waits and jitter changed it by under
+0.01x), but the budget is not recovery: with the load above capacity, 3 attempts without a budget never got back to 95 percent
+answered in 25 s after the outage ended (0 of 3 cells on the jitter schedule, with or without shedding; a client that never retries recovered 3 of 3), the budget
+alone recovered 2 of 3 (the 80 percent / 50 percent cell stayed saturated by abandoned work), and budget plus shedding recovered 3
+of 3. Seed 20261212. Tolerance: three reruns on the same Python gave byte-identical results files; seeds 1 and 7 gave the same
+six recovery counts and a budgeted amplification of 1.099; across Python versions or platforms allow 0.01x in the ratios (the
+simulation uses `random.Random(seed)` exponential and uniform draws and IEEE sums). Recovery counts are of 3 cells and 3 replicates,
+read them as a shape, not a rate.
+
+Does not transfer: one client population with one shared budget (real budgets are per process, so the fleet-wide ratio depends
+on how failures spread); arrivals are independent Poisson, so the benefit of jitter against synchronised clients (the card's
+periodic spikes) is not measured, only that it left the amplification unchanged; a fixed 200 ms timeout and a fixed outage
+shape (a capacity loss, not errors or lost connections); one pool, not a chain of retrying layers (the 27-call product is
+arithmetic, not measured here); no admission control, circuit breaker or queue limit, which the card pairs with the budget. Keep
+replaying a failure-injection run on the real call chain before acting on the card's figure.
