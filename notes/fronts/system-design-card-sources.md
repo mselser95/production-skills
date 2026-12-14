@@ -227,5 +227,19 @@ over the mean at 1 token and 8 percent at 512, 95 percent of rings met Dynamo's 
 nodes), and a joining node moved the ideal 1/(N+1) of the keys on average at every token count. The card said "use consistent hashing"
 and "rebalance at 15 percent" without saying the first does not give the second cheaply; its trigger now states the token count and
 the fixed-partition alternative. Does NOT transfer: uniform keys and equal weights (load in requests deviates more), equal nodes, no
-replication placement. Rerun about 11 s CPU, byte-identical on the same Python. Still unmeasured candidates: M/M/c pool sizing, lease
+replication placement. Rerun about 11 s CPU, byte-identical on the same Python. Still unmeasured candidates: lease
 vs clock skew, batch size vs tail latency, queue backpressure thresholds.
+
+## Eighth measurement: queueing-utilisation-and-littles-law pool knee (p130)
+
+A queueing model a stdlib simulation answers, not in the 16-row table. Harness `benchmarks/card-thresholds/pool_knee_bench.py` (M/M/c, one
+FIFO queue, c = 1 / 10 / 50 / 100, utilisation 0.30 to 0.98, 600 000 arrivals per cell, seed 20261212). Statistic
+`c10_max_rho_p99_wait_within_1S = 0.68`. The card's reversal trigger ("p99 wait above the service time at 60 percent") and
+capacity-math's wait table (1, 2.3, 4, 9, 19 service times at 0.5 to 0.95) are one-lane numbers: p99 wait stayed within one service time
+only to 0.28 at c = 1 but to 0.68 at 10, 0.92 at 50 and 0.94 at 100 (exact 0.30 / 0.70 / 0.92 / 0.96), and mean wait at 90 percent was 9.1,
+0.69 and 0.07 service times at c = 1 / 10 / 50. The simulation agreed with Erlang C (means within 2 to 11 percent up to utilisation 0.94, knee within
+one 0.02 step), so capacity-math's M/M/c formula stands and its one-lane table now says so with the c = 10 and 50 columns. The quoted (1 + Cs^2) / 2
+multiplier held at one lane (2.5 to 2.7 for Cs^2 4) and overstated a 10-server pool (1.2 to 1.8). The card's trigger now splits the one-lane
+and pool cases and points to Erlang C. Does NOT transfer: Poisson arrivals, exponential or one lognormal service, one shared queue, no
+failures or abandonment; the knee is where waiting starts, not a safe ceiling (N-1 and service spread still apply). Rerun about 50 s CPU,
+byte-identical on the same Python.
