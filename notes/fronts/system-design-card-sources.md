@@ -180,3 +180,15 @@ held (no false opens at 1 or 5 percent baseline errors over 24 simulated hours) 
 second, 0 at 0.5), and at a 20 percent baseline and 2 calls per second it opened falsely 9 times a day. So the measurement did
 not contradict the trigger's rule; it added a scope the trigger lacked, and the card's trigger now states both. Does NOT transfer:
 independent constant-rate errors and arrivals, no half-open probing. Rerun about 4 s CPU, byte-identical on the same Python.
+
+## Fourth measurement: tail-latency-and-fanout hedging (p94)
+
+Not in the 16-row protocol table either; a queueing model a stdlib simulation answers. Harness
+`benchmarks/card-thresholds/hedge_load_bench.py` (10-server FIFO pool, 2 percent stragglers, hedge after the p95, seed 20261212).
+Statistic `no_cancel_max_rho_with_no_replicate_over_10pct_extra_load = 0.45`. The card's "about 5 percent extra load" held at
+30 to 40 percent utilisation (4 to 5 percent extra, p99 down 81 percent) and was contradicted above it: a hedge whose loser is left
+to finish feeds itself (a queued request hedges, the hedge queues, wait grows, more requests hedge) and by 50 percent utilisation
+6 of 8 replicates sent over 10 percent extra, 8 of 8 at 60. A delay taken from a quiet system's p95 hedged 13 percent at 70
+percent utilisation; with queued losers dropped and the delay re-measured at the load the p99 cut was 73 percent at 70, 33 at 80
+and negative at 90. The card's trigger now states the load ceiling and the cancel and re-measure rules. Does NOT transfer:
+independent attempts, one shared queue, finite-run runaway magnitudes. Rerun about 20 s CPU, byte-identical on the same Python.
