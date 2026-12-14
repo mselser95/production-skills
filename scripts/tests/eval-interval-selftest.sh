@@ -40,7 +40,8 @@ with open(d + "/vrows.jsonl", "w") as fh:
             fh.write(json.dumps({"host": "codex", "skill": "s", "split": "dev", "task": "tv", "arm": "skill",
                                  "skill_sha": "aaaa", "rep": i, "pass": i < k, "prompt_variant": var}) + "\n")
 PY
-if python3 -I -B "$subject" --by-variant "$tmp/vrows.jsonl" 2>&1 | grep -c 'tv@[ab].*ci95=\[' | grep -qx 2
+vout="$(python3 -I -B "$subject" --by-variant "$tmp/vrows.jsonl" 2>&1 | grep -c 'tv@[ab].*ci95=\[')"
+if [[ "$vout" == 2 ]]
 then ok=$((ok + 1)); echo "ok   --by-variant cells print ci95 (tv@a, tv@b)"; else failed=$((failed + 1)); echo "FAIL --by-variant cells lack ci95"; fi
 sed 's/ci95=\[%.2f,%.2f\] //; s/c\["ci95"\]\[0\], c\["ci95"\]\[1\], //' "$subject" >"$tmp/mut-render.py"
 sed 's/return lower, upper$/return k \/ n, k \/ n/' "$subject" >"$tmp/mut-point.py"
