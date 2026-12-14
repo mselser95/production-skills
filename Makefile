@@ -62,6 +62,7 @@ help:
 # The hooks check comes FIRST and is not a recorded gate: it is about THIS clone (core.hooksPath), not about the code, and is skipped under CI.
 check-fast:
 	@bash scripts/hooks-installed-check.sh
+	@bash scripts/mirror-drift-check.sh
 	@bash scripts/evidence-record.sh --run check-fast
 
 # READ-ONLY environment report (never installs): what this machine lacks before a push through the guard. scripts/doctor.sh.
