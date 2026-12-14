@@ -181,6 +181,16 @@ ev_file_parts() { # <selftest.d file or ALL-marker> -> parts, one per line
     echo "$p"
   done
 }
+ev_helpers_of() { # <basename> -> the helper functions of selftest.sh that mention it, when EVERY mention is inside one and no top-level code calls it (else: fail, all parts)
+  local b="$1" names h
+  names=$(awk -v b="(^|[^A-Za-z0-9_.-])$(printf '%s' "$b" | sed 's/[.]/[.]/g')" '/^[A-Za-z_][A-Za-z0-9_]*\(\)[[:space:]]*\{/ {fn=$1; sub(/\(.*/, "", fn); next} /^\}/ {fn=""; next} $0 ~ b && $0 !~ /^[[:space:]]*#/ {print (fn == "" ? "-" : fn)}' benchmarks/eval/selftest.sh | sort -u)
+  [[ -n "$names" ]] || return 1
+  grep -qxF -- '-' <<< "$names" && return 1
+  for h in $names; do
+    [[ "$(grep -cw "$h" benchmarks/eval/selftest.sh)" == 1 ]] || return 1   # called from selftest.sh itself: every part
+  done
+  echo "$names"
+}
 if [[ -f benchmarks/prepush-extra-inputs.tsv && -f benchmarks/eval/selftest.sh ]] && grep -q '^@eval	' benchmarks/prepush-extra-inputs.tsv; then
   evall=$(bash benchmarks/eval/selftest.sh --parts) || { echo "prepush-guard: benchmarks/eval/selftest.sh --parts failed" >&2; exit 2; }
   : > "$T/evparts"
@@ -192,26 +202,59 @@ if [[ -f benchmarks/prepush-extra-inputs.tsv && -f benchmarks/eval/selftest.sh ]
     git diff --name-only --no-renames "$base" "$head" -- "${ecols[@]}" 2>/dev/null > "$T/evfiles"
     [[ -s "$T/evfiles" ]] || continue
     case "$evk" in
-      '*') echo "$evall" | tr ' ' '\n' >> "$T/evparts" ;;
+      '*') echo "$evall" | tr ' ' '\n' | awk '{print $0 "\tS"}' >> "$T/evparts" ;;
       @owner)
         while IFS= read -r ef; do
-          if [[ -f "$ef" ]]; then ev_file_parts "$ef" >> "$T/evparts" || exit 2; else echo "$evall" | tr ' ' '\n' >> "$T/evparts"; fi
+          if [[ -f "$ef" ]]; then
+            evt=S; [[ -n "$(ev_groups "$ef")" ]] && evt=D
+            evo=$(ev_file_parts "$ef") || exit 2; printf '%s\n' "$evo" | awk -v t="$evt" '{print $0 "\t" t}' >> "$T/evparts"
+          else echo "$evall" | tr ' ' '\n' | awk '{print $0 "\tS"}' >> "$T/evparts"; fi
         done < "$T/evfiles" ;;
       @refs)
         while IFS= read -r ef; do
-          refs=$(grep -lF "$(basename "$ef")" benchmarks/eval/selftest.sh benchmarks/eval/selftest.d/*.sh 2>/dev/null)
-          if [[ -z "$refs" ]] || grep -qxF benchmarks/eval/selftest.sh <<< "$refs"; then echo "$evall" | tr ' ' '\n' >> "$T/evparts"; continue; fi
-          while IFS= read -r rf; do ev_file_parts "$rf" >> "$T/evparts" || exit 2; done <<< "$refs"
+          refs=$(grep -lE "(^|[^A-Za-z0-9_.-])$(basename "$ef" | sed 's/[.]/[.]/g')" benchmarks/eval/selftest.sh benchmarks/eval/selftest.d/*.sh 2>/dev/null)
+          # selftest.sh mentioning the file ONLY inside helper functions (lint_case runs lint.sh) selects the callers of those helpers, not every part
+          if grep -qxF benchmarks/eval/selftest.sh <<< "$refs"; then
+            helpers=$(ev_helpers_of "$(basename "$ef")") || helpers=""
+            if [[ -n "$helpers" ]]; then
+              { grep -vxF benchmarks/eval/selftest.sh <<< "$refs"
+                for hf in $helpers; do grep -lw "$hf" benchmarks/eval/selftest.d/*.sh 2>/dev/null; done; } | sed '/^$/d' | sort -u > "$T/evrefs"
+              refs=$(cat "$T/evrefs")
+            fi
+          fi
+          if [[ -z "$refs" ]] || grep -qxF benchmarks/eval/selftest.sh <<< "$refs"; then echo "$evall" | tr ' ' '\n' | awk '{print $0 "\tS"}' >> "$T/evparts"; continue; fi
+          while IFS= read -r rf; do evo=$(ev_file_parts "$rf") || exit 2; printf '%s\n' "$evo" | awk '{print $0 "\tS"}' >> "$T/evparts"; done <<< "$refs"
         done < "$T/evfiles" ;;
-      *) echo "$evk" >> "$T/evparts" ;;
+      *) printf '%s\tD\n' "$evk" >> "$T/evparts" ;;
     esac
   done < benchmarks/prepush-extra-inputs.tsv
-  evsum=0
-  for evp in $(sort -u "$T/evparts"); do
+  # ---- per-push wall budget for the legs (same rule as the suites below; PREPUSH_WALL_BUDGET) ---------------------------------------
+  # A leg is a CATCHER (tag D) when the push touches a group it owns DIRECTLY (a selftest.d file's `if own gN` region, or an explicit part row):
+  # it always runs. A leg selected only through a SHARED file (selftest.sh, lint.sh, lib: tag S) is taken cheapest first while the estimated wall
+  # (max(longest, sum/3 workers)) stays inside the budget; the rest is printed `deferred: eval leg <part> (est N s) -- CI runs it`, never silent.
+  evsum=0; : > "$T/evdefer"
+  sort -u "$T/evparts" | awk -F'\t' '{t[$1]=($2=="D"?"D":(t[$1]=="D"?"D":"S"))} END {for (p in t) print p "\t" t[p]}' > "$T/evparts.u"
+  evwb=${PREPUSH_WALL_BUDGET:-60}; evs=0; evm=0
+  while IFS=$'\t' read -r _ evp evt; do
     evw=$(awk -F'\t' -v p="$evp" '$1==p {print $2; exit}' benchmarks/prepush-eval-weights.tsv 2>/dev/null); evw=${evw:-90}
-    evsum=$((evsum + evw))
-    if [[ "$plan" == 1 ]]; then printf 'select\teval\t%s\t%s\n' "$evp" "$evw" >> "$T/plan.out"; else printf '%s\n' "$evp" >> "$T/evlegs"; fi
-  done
+    keep=0
+    if [[ "$evt" == D ]]; then keep=1
+    else
+      nsum=$((evs + evw)); nmx=$(( evm > evw ? evm : evw )); nest=$(( (nsum + 2) / 3 )); (( nmx > nest )) && nest=$nmx
+      (( nest <= evwb )) && keep=1
+    fi
+    if (( keep )); then
+      evs=$((evs + evw)); (( evw > evm )) && evm=$evw
+      evsum=$((evsum + evw))
+      if [[ "$plan" == 1 ]]; then printf 'select\teval\t%s\t%s\n' "$evp" "$evw" >> "$T/plan.out"; else printf '%s\n' "$evp" >> "$T/evlegs"; fi
+    else
+      printf '%s\t%s\n' "$evp" "$evw" >> "$T/evdefer"
+      if [[ "$plan" == 1 ]]; then printf 'defer\teval\t%s\t%s\tCI runs it\n' "$evp" "$evw" >> "$T/plan.out"
+      else echo "prepush-guard: deferred: eval leg $evp (est ${evw} s) — CI runs it" >&2; fi
+    fi
+  done < <(awk -F'\t' '{print ($2=="D"?0:1) "\t" $1 "\t" $2}' "$T/evparts.u" | while IFS=$'\t' read -r k p t; do
+      w=$(awk -F'\t' -v p="$p" '$1==p {print $2; exit}' benchmarks/prepush-eval-weights.tsv 2>/dev/null); printf '%s\t%s\t%s\t%s\n' "$k" "${w:-90}" "$p" "$t"; done \
+      | sort -t$'\t' -k1,1n -k2,2n -k3,3 | awk -F'\t' '{print $2 "\t" $3 "\t" $4}')
   # ONE job, at most 3 legs at a time: nine legs at once on a busy host ran 3x their CI time and a timing case of leg adapters went red (2026-12-12)
   if [[ -s "$T/evlegs" ]]; then
     job eval "xargs -P 3 -I{} bash -c 'p=\$1; s=\$SECONDS; if o=\$(bash benchmarks/eval/selftest.sh \"\$p\" 2>&1); then echo \"ok   eval leg \$p (\$((SECONDS-s))s)\"; else echo \"FAIL eval leg \$p -- reproduce: bash benchmarks/eval/selftest.sh \$p\"; printf \"%s\\n\" \"\$o\" | grep -v \"^  ok \" | tail -n 25; exit 1; fi' _ {} < '$T/evlegs'"
