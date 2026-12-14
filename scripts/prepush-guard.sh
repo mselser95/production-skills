@@ -33,8 +33,8 @@
 #           mapping data (benchmarks/*.tsv), so it replays any historical diff against today's mapping; the recall measure uses it
 #           (notes/papers/2026-12-12-prepush-selection-recall.md). Exit 0.
 # Exit: 0 clean, 1 a check failed or heavy suites need PREPUSH_HEAVY=ok, 2 the guard itself could not run (never a pass).
-# Red master: a push is REFUSED (exit 1) while the newest CONCLUDED CI run on origin/master's first-parent line (success or failure; cancelled,
-#   pending and run-less commits are walked past, up to PREPUSH_RED_WALK=8) is a failure, because a push onto a red master cannot tell its own
+# Red master: a push is REFUSED (exit 1) while the newest CONCLUDED CI run among ALL ancestors of origin/master, newest first (git rev-list --topo-order, fetched first; NOT the first-parent line,
+#   which merge-landed pushes hide the red on the second parent of; success or failure; cancelled, pending and run-less commits are walked past, up to PREPUSH_RED_WALK=60) is a failure, because a push onto a red master cannot tell its own
 #   red from the inherited one (2026-12-12/14 history, notes/papers/2026-12-13-semantic-merge-conflicts.md: 49 of 61 red heads sat on a red parent).
 #   The fix-forward push says so: PREPUSH_RED_MASTER=fix. Read through scripts/ci-status.sh (shared cache; PREPUSH_CI_STATUS overrides the path);
 #   an unreadable status fails OPEN with a note (CI is the net). Skipped under CI and for --plan.
@@ -70,23 +70,30 @@ fi
 # ---- red master -----------------------------------------------------------------------------------------------------------------
 if [[ "$plan" == 0 && -z "${PREPUSH_IN_WT:-}" && -z "${CI:-}${GITHUB_ACTIONS:-}" ]]; then
   cis="${PREPUSH_CI_STATUS:-scripts/ci-status.sh}"
+  # A stale local origin/master is a hole of its own: fetch it first (a failed fetch keeps the local ref and says so; the verdict is then only as fresh as it).
+  git fetch -q origin master >/dev/null 2>&1 || echo "prepush-guard: note: could not fetch origin/master; judging the red-master check on the local ref" >&2
   tipsha=$(git rev-parse -q --verify origin/master 2>/dev/null || true)
   if [[ -n "$tipsha" && -r "$cis" ]]; then
-    redsha=""; cur="$tipsha"; steps=0; walk="${PREPUSH_RED_WALK:-8}"
-    case "$walk" in ''|*[!0-9]*) walk=8 ;; esac
-    while [[ -n "$cur" && "$steps" -lt "$walk" ]]; do
+    redsha=""; steps=0; walk="${PREPUSH_RED_WALK:-60}"
+    case "$walk" in ''|*[!0-9]*) walk=60 ;; esac
+    # ALL ancestors of origin/master, descendants first (--topo-order), not the first-parent line: agents land by merging origin/master INTO their
+    # branch and pushing that merge, so a tip's first parent is the agent's branch commit (no master run) and the red tip is on the SECOND parent
+    # (2026-12-14: 790e5e1d, 4c06e508 and 09a0f053 landed on a red cc66d07a that way). Every push to master contains the previous tip, so the
+    # tips are a chain by ancestry and --topo-order visits them newest first; a commit with no run of its own is walked past.
+    commits=$(git rev-list --topo-order -n "$walk" "$tipsha" 2>/dev/null || true)
+    for cur in $commits; do
       st=$(bash "$cis" conclusion "$cur" 2>/dev/null | head -n1 | tr -d '[:space:]') || st=""
       case "$st" in
         success) break ;;
         failure) redsha="$cur"; break ;;
       esac
-      cur=$(git rev-parse -q --verify "$cur^1" 2>/dev/null || true); steps=$((steps+1))
+      steps=$((steps+1))
     done
     if [[ -n "$redsha" ]]; then
       if [[ "${PREPUSH_RED_MASTER:-}" == fix ]]; then
         echo "prepush-guard: origin/master is RED at ${redsha:0:8}; PREPUSH_RED_MASTER=fix -- pushing as a fix-forward" >&2
       else
-        echo "prepush-guard: REFUSED -- origin/master's newest concluded CI run is RED at ${redsha:0:8} ($steps commit(s) below the tip)." >&2
+        echo "prepush-guard: REFUSED -- origin/master's newest concluded CI run is RED at ${redsha:0:8} ($steps commit(s) below the tip in topological order)." >&2
         echo "  A push onto a red master hides its own failure in the inherited one. Wait for the fix, or if THIS push is the fix:" >&2
         echo "  PREPUSH_RED_MASTER=fix git push ...   (scripts/ci-status.sh failures ${redsha:0:8} names what is red)" >&2
         exit 1
