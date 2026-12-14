@@ -48,7 +48,7 @@ CNT=${SELFTEST_COUNT_ONLY:-}
 PART=${SQLITE_SELFTEST_PART:-}
 case "$PART" in ""|a|b|c) ;; *) echo "FAIL harness: SQLITE_SELFTEST_PART='$PART' is not a, b or c"; exit 2 ;; esac
 CURPART=a; owner=(); isown=(); kown=(); ownn=0; ownk=0
-CTL_PART=a; BEH_PART=a; HOOK_PART=a   # the three cases that are not a mut/bmut/keep call: the control, the behaviour suite, the count hook
+CTL_PART=a; BEH_PART=c; HOOK_PART=a   # the three cases that are not a mut/bmut/keep call: the control, the behaviour suite (371 cases, the heavy one: in part c since p156), the count hook
 part() { CURPART=$1; }   # every case registered after this line belongs to part $1
 owns() { [ -z "$PART" ] || [ "$PART" = "$1" ]; }
 # claim: register the next mut/bmut/batchpair case with the current part; returns 1 when this run does not execute it (another part's, or count mode)
@@ -287,7 +287,7 @@ bmut seed:plan plan-uses-must-be-an-index-the-plan-names 'sub $G "if u not in us
 bmut seed:plan plan-automatic-index-counts-as-a-scan 'sub $G "auto = \" USING AUTOMATIC \" in p" "auto = False"'
 bmut seed:plan plan-automatic-index-waived-by-scan-ok 'sub $G "if exp.get(\"allow-scan\") == \"yes\" or tab in scanok: continue" "if exp.get(\"allow-scan\") == \"yes\": continue"'
 bmut seed:scanok scan-ok-without-reason-fails 'sub $G "if not why.strip(): fail(" "if False: fail("'
-part a   # the batch-isolation pairs; with the policy group, the control, the behaviour suite, the keeps and the count hook
+part a   # the batch-isolation pairs; with the policy group, the control, the keeps and the count hook (the behaviour suite moved to part c, p156)
 batchpair batch-isolation ':'
 batchpair batch-isolation ':' same patch
 batchpair batch-isolation-in-process 'sub scripts/sqlite-check.sh "FORK = 1" "FORK = 0"' differ imports
