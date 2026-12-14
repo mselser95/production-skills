@@ -20,6 +20,9 @@
 #   2027-11-28  prod-new/modules/db-postgres/db/image.lock (verified_utc 2026-11-27; a pin more than 365 days old is `STALE`) -- the first of
 #   2027-12-05..2027-12-09  every module image.lock (verified_utc 2026-12-04 / -07 / -08): the module selftests below (oracle, mongo, mysql,
 #                       dynamodb, ...) take their `control` case from the real module, so they go red until the pins are re-verified.
+#   2027-01-12  scripts/grype-db.pin (GRYPE_DB_BUILT 2026-12-13): scripts/grype-db-age.sh FAILs at age >= 30 days, a CI STEP of image-scan-proof and
+#                       image-scan-planted (WARN from 2026-12-20), not a suite below: bump with scripts/grype-db-bump.sh and move this line to built + 30.
+#                       grype-db-pin-selftest pins its clock (--today) and stays green at +365; `FAKE_CLOCK_OFFSET_DAYS=31` on the real script is the RED proof.
 #   2027-03-01 .. 2027-06-30  `provenance: candidate (ttl ...)` headers: no gate compares them to the clock today (grep: none), so no flip.
 # Suites that cap at 30 below flip at +365 for the image.lock reason ONLY (proved by their FAIL lines, see the commit message).
 scripts/tests/eval-promotion-selftest.sh
@@ -57,3 +60,4 @@ benchmarks/eval/selftest.sh#kp1
 benchmarks/eval/selftest.sh#kp2
 benchmarks/eval/selftest.sh#kp3
 prod-new/template/scripts/tests/vuln-gate-selftest.sh
+scripts/tests/grype-db-pin-selftest.sh
