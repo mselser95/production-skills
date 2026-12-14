@@ -194,7 +194,7 @@ Measured on GNU make 3.81 (macOS), 4.3 (Debian bookworm) and 4.4.1 (Ubuntu 26.04
 
 In a monorepo the workflows a service unit ships under `services/<id>/.github/` are not read by GitHub, and this root workflow
 runs a SUBSET of what a unit's own workflows run: on a pull request a Go unit gets `make verify` (which includes `check-fast`
-and `e2e`), `make probe-selftests`, `govulncheck ./...` and `gosec -exclude-generated ./...`, each from the unit's directory
+and `e2e`), `make probe-selftests`, `govulncheck ./...`, `make vuln-scan` (grype over the SBOM and base image, judged against `.vuln-allowlist.tsv`) and `gosec -exclude-generated ./...`, each from the unit's directory
 at the version the Go template pins; a Python unit gets `make verify`; a Rust unit gets the gates of its own `rust-unit.yml` INSTEAD of the host `make verify` (`make image`, `make fetch`, `make gates`: the pinned gate image, fmt, clippy, build, tests judged by their summary lines, and the cargo-deny audit; `gates` is a superset of `verify`, which is `check-fast` alone, so the tests run once); a TS package gets its package targets. What a
 unit's workflows run and this one does not is listed BY NAME under "Pinned exceptions" below, and that list is pinned item by
 item by the suite (it compares every workflow file of each unit template, `ci.yaml`, `pr.yaml` and `nightly.yaml` for Go).

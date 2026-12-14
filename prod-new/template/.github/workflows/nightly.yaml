@@ -210,3 +210,23 @@ jobs:
             echo "reproduce locally with: SIM_SEED=<seed> make sim" >&2
             exit 1
           fi
+
+  # Known-vulnerability gate on what ships: grype over the source SBOM (every Go
+  # module) and the final-stage base image, judged by scripts/vuln-gate.sh. High
+  # or Critical that is fixable or known-exploited FAILS unless it is in
+  # .vuln-allowlist.tsv with a reason and an expiry <= 30 days (expired = FAIL).
+  # govulncheck beside it asks whether the code CALLS the vulnerable function;
+  # this asks what is PRESENT (OS packages, unlinked modules). Tools are pinned
+  # inside the script. Read-only: no job-level permissions beyond the default.
+  vuln-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: make vuln-scan
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: vuln-scan-report
+          path: vuln-scan-out/
+          retention-days: 30
+          if-no-files-found: warn
