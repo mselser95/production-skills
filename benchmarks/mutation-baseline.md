@@ -21,6 +21,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `actionlint-pin-check-selftest.sh` | 7 |
 | `agent-dispatch-guard-selftest.sh` | 19 |
 | `agents-budget-selftest.sh` | 16 |
+| `artifact-secret-scan-selftest.sh` | 14 |
 | `bash-portability-selftest.sh` | 112 |
 | `brand-strings-selftest.sh` | 35 |
 | `candidate-lane-selftest.sh` | 46 |
