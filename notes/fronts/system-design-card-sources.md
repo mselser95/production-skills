@@ -254,5 +254,19 @@ the p99 (50 ms) gave 184 false failovers a week against a pause with p99 200 ms,
 gave 7. The network alone failed 2 and 3 times the p99 and two lost renewals in a row failed half the time. The card's trigger now takes the
 floor from the holder's pause tail and the clock step and keeps 5 times the p99 only as a network lower bound, and notes a timestamp lease
 loses the clock offset from its term. Does NOT transfer: pause profile, pause rate, step size and rate and loss are assumptions; independent
-delays; no fencing. Rerun about 8 s CPU, byte-identical on the same Python. Still unmeasured: batch size vs tail latency, queue backpressure
-thresholds, cache TTL vs staleness.
+delays; no fencing. Rerun about 8 s CPU, byte-identical on the same Python. Still unmeasured: batch size vs tail latency, cache TTL vs staleness.
+
+## Tenth measurement: backpressure-and-overload queue bound and queue age vs goodput (p145)
+
+A queue simulation a stdlib harness answers, not in the 16-row table. Harness `benchmarks/card-thresholds/queue_bound_bench.py` (M/M/c, one
+FIFO queue, a client timeout of 50 service times, 1.5 times capacity, c = 10, 150 000 arrivals per cell, seed 20261212). Statistic
+`c10_D50_over1p5_max_f_cap_only_goodput_ge_95pct_of_best = 0.8`: with no deadline check a queue bound kept 95 percent of the best goodput only
+while a full queue waited at most 0.8 of the timeout, collapsed to 37 percent of capacity at 1.0 and to zero from 1.5, and the card's
+`queue_max: 200` (f = 0.4 at 10 workers and 10 ms, f = 4 at one worker) is not a constant: a bound sized for the healthy service time
+collapsed when the service time tripled while an age drop held the ceiling. The card's trigger was extended, not reversed: size the bound as
+0.8 x workers x timeout / service time and pair it with the age drop; its "average wait passes 20 ms against 500 ms" fires at 68 percent
+utilisation for one worker and 96 for ten, and a per-request drop at that age drops 22 percent at one worker and 90 percent utilisation.
+Sensitivity (halving or doubling the service-time spread, overload factor, timeout, worker count) moved the knee by at most one 0.1 step
+(0.7 at one worker); the assumption that moves the item count is the service time itself, Q scaling as 1 / S. Does NOT transfer: Poisson
+arrivals, exponential or gamma service, no retries, abandonment exactly at the timeout, expired work still served, stationary service
+time. Rerun about 25 s CPU, byte-identical on the same Python. Still unmeasured: batch size vs tail latency, cache TTL vs staleness.
