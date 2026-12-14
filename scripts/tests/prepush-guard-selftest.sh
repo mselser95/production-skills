@@ -198,14 +198,20 @@ F2="$T/fx/real"; git init -q -b master "$F2" || exit 2
   cp "$root/scripts/evidence-record.sh" "$root/scripts/prepush-guard.sh" scripts/
   cp "$root/scripts/tests/template-vendored-list-selftest.sh" scripts/tests/
   : > prod-new/template/scripts/stamp-template-provenance.sh
+  for d in cassandra clickhouse dynamodb oracle sqlserver; do : > "scripts/tests/assembled-unit-$d-selftest.sh"; done; : > scripts/tests/prepush-budget-selftest.sh  # stubs: the guard plans a suite only if its file exists
   git add -A && git commit -q --no-verify -m base
   git checkout -q -b newscript; echo '#!/usr/bin/env bash' > prod-new/template/scripts/zz-fitness.sh; git add -A; git commit -q --no-verify -m s
   git checkout -q master; git checkout -q -b reweigh; echo '# x' >> benchmarks/selftest-weights.tsv; git add -A; git commit -q --no-verify -m w
+  git checkout -q master; git checkout -q -b asmsql; mkdir -p prod-new/modules/db-sqlserver/scripts/tests; echo '# x' > prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh; git add -A; git commit -q --no-verify -m a
+  git checkout -q master; git checkout -q -b evalparts; echo '# x' > benchmarks/prepush-eval-weights.tsv; git add -A; git commit -q --no-verify -m e
 ) || exit 2
 plan_of() { ( cd "$F2" && bash scripts/prepush-guard.sh --plan --base master --head "$1" 2>&1 ); }
 plan_of newscript > "$T/plan.new"; plan_of reweigh > "$T/plan.rew"
 check "replay: a new script under prod-new/template/scripts selects the VENDORED-list selftest and the probe-wiring gate (88bfeea4, 48cba2ca)" "yes yes" "$(has "$T/plan.new" 'template-vendored-list-selftest.sh') $(has "$T/plan.new" 'gate-gates-are-driven-template')"
 check "replay: a selftest-weights.tsv change selects the time-budget gate (794fc59f)" "yes" "$(has "$T/plan.rew" 'gate-time-budget')"
+plan_of asmsql > "$T/plan.asm"; plan_of evalparts > "$T/plan.evp"
+check "replay: the real db-sqlserver selftest changed selects the five assembled-unit-<db> selftests that read it (04535396)" "yes yes yes yes yes" "$(for d in cassandra clickhouse dynamodb oracle sqlserver; do has "$T/plan.asm" "assembled-unit-$d-selftest.sh"; done | tr '\n' ' ' | sed 's/ $//')"
+check "replay: the eval weights table changed selects the prepush-budget selftest that counts the eval parts (e8ff9e6e)" "yes" "$(has "$T/plan.evp" 'prepush-budget-selftest.sh')"
 
 # the install check
 cd "$F" || exit 2
