@@ -95,6 +95,29 @@ Keep the four groups in the matrix: the merge takes its group list from the
 probe, so a group dropped from the workflow turns the required check red
 rather than quietly checking less.
 
+## Verifying an image before it runs
+
+`ci.yaml`'s `docker-build` job builds the image with an SBOM and attests its
+provenance by digest; `image-scan` scans that same digest. The template ships no
+deploy pipeline, so the verification is a script a deployer runs:
+
+    make verify-image IMAGE=<registry/name>@sha256:<hex> REPO=<owner>/<repo>
+
+(`scripts/verify-image.sh verify`). It runs `gh attestation verify oci://<image>
+--repo <owner>/<repo> --signer-workflow <owner>/<repo>/.github/workflows/ci.yaml
+--source-ref refs/heads/main --deny-self-hosted-runners --predicate-type https://slsa.dev/provenance/v1` and refuses a tag (mutable),
+an image with no attestation, one signed by another workflow or repository,
+one built from any ref other than the release ref (`VERIFY_SOURCE_REF`, default
+`refs/heads/main`: a branch or PR run of the same workflow is not a release), one
+built on a self-hosted runner, one whose certificate trigger is not a push
+(`pull_request`, `pull_request_target`), and a verdict that does not name the requested digest. Docs:
+<https://cli.github.com/manual/gh_attestation_verify> and
+<https://docs.github.com/en/actions/security-guides/using-artifact-attestations-to-establish-provenance-for-builds>.
+`make check-fast` runs `verify-image-fitness`: the verifier's selftest (stub
+verifier, both directions) and `check-wiring`, which fails if any workflow or
+Makefile `deploy` target in the repo deploys or promotes an image without
+calling `verify-image.sh`. Add a deploy job later and it must call it first.
+
 ## What this template does NOT ship
 
 A real deployment pipeline (progressive delivery, canary analysis,

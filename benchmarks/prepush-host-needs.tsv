@@ -2,4 +2,4 @@
 # `suite<TAB>tool[<TAB>tool...]`. A `tool:docker` column in suite-inputs.tsv counts too. Decided by `command -v` on the host, never by the caller.
 scripts/tests/suite-inputs-check-selftest.sh	strace
 prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest-core.sh	probe:sqlite-ci-behaviour
-scripts/tests/sqlite-a-selftest.sh	probe:sqlite-ci-behaviour
+scripts/tests/sqlite-c-selftest.sh	probe:sqlite-ci-behaviour
