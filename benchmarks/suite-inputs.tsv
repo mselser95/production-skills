@@ -191,6 +191,7 @@ scripts/tests/prepush-extra-inputs-replay-selftest.sh	scripts/tests/prepush-extr
 scripts/tests/doctor-selftest.sh	.
 scripts/tests/prepush-guard-selftest.sh	.
 scripts/tests/prepush-summary-selftest.sh	.
+scripts/tests/shard-model-selftest.sh	.
 scripts/tests/suite-inputs-shards-selftest.sh	scripts/tests/suite-inputs-shards-selftest.sh	scripts/suite-inputs-ci.sh	benchmarks/suite-inputs-shards.tsv	benchmarks/suite-inputs.tsv	tool:uniq	benchmarks/suite-inputs-samples.tsv	scripts/suite-inputs-plan.py	tool:python3
 scripts/tests/report-cost-selftest.sh	.
 scripts/tests/secret-rules-selftest.sh	.
@@ -205,4 +206,5 @@ scripts/tests/suite-stamp-selftest.sh	.
 scripts/tests/suite-stamp-carry-selftest.sh	.
 scripts/tests/host-probe-selftest.sh	.
 scripts/tests/landing-throughput-selftest.sh	benchmarks/landing	scripts/tests/landing-throughput-selftest.sh
+scripts/tests/land-lock-selftest.sh	scripts/land-lock.sh	scripts/tests/land-lock-selftest.sh
 scripts/tests/artifact-secret-scan-selftest.sh	.
