@@ -2930,17 +2930,25 @@ def tool(extra_env, sig, delay, anchor=None, ctx=None):
     p = subprocess.Popen([sys.executable, "-I", "-B", script, "--base", "main", "--repo", caller, "--verify", "true",
                           "--keep", "--log-dir", os.path.join(os.path.dirname(ready), "logs"), "n1"], cwd=wt,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, env=env)
+    stalled = False
     if sig:
-        for _ in range(4000):
-            if os.path.exists(mark) or p.poll() is not None:
+        # Wait for the anchor for the SAME bound as the run's own deadline, never a fixed loop count: a signal sent
+        # before the window it claims to hit (a loaded host needs seconds to start the tool, clone and index) tests
+        # the early handlers instead and reads as a delivery failure. An anchor that never appears is a RED of its own.
+        t_wait = time.time() + float(os.environ.get("DELIV_DEADLINE") or 60)
+        while not os.path.exists(mark) and p.poll() is None:
+            if time.time() > t_wait:
+                stalled = True
                 break
             time.sleep(0.0005)
         time.sleep(delay)
         for one in sig.split("+"):  # "TERM+INT": two DIFFERENT signals back to back
-            if p.poll() is None:
+            if p.poll() is None and not stalled:
                 t_sig = time.time()
                 p.send_signal(getattr(signal, "SIG" + one))
     dead = False
+    if stalled:
+        p.kill()
     try:
         out, err = _bound.call("deliv.py case", float(os.environ.get("DELIV_DEADLINE") or 60), p.communicate)
     except subprocess.TimeoutExpired:  # a hang is a RED of its own, reported by this deadline
@@ -2971,7 +2979,7 @@ def tool(extra_env, sig, delay, anchor=None, ctx=None):
         os.unlink(lk)
     seen = out + err.decode("utf-8", "replace")
     return {"since": since, "errtxt": err.decode("utf-8", "replace"),
-            "rc": "DEADLINE" if dead else p.returncode if not bad_stderr(err) else "STDERR%s" % bad_stderr(err),
+            "rc": "DEADLINE" if dead or stalled else p.returncode if not bad_stderr(err) else "STDERR%s" % bad_stderr(err),
             "fast": int(elapsed < 8), "elapsed": elapsed, "left": left, "unk": int("could NOT be determined" in seen),
             "conf": int("could NOT be confirmed" in seen), "namedb": int("train-hangbr" in seen), "ref": len(rs), "line": len(lines), "lock": len(locks),
             "lockc": int(kept == "planted by another process\n"),

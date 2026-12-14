@@ -65,6 +65,18 @@ sed 's/^| `f-selftest.sh` | 20 |/| `f-selftest.sh` | 15 |/; s/\*\*20\*\*/**15**/
 rc=$(run); check "stale: a row 5 below -> exit stays 0 (warning only)" 0 "$rc"
 check "stale: a row 5 below -> STALE line names the suite" 1 "$(grep -c 'STALE .*f-selftest.sh  recorded 15, measured 20' "$TMP/out")"
 check "stale: a row 5 below -> WARNING summary printed" 1 "$(grep -c 'WARNING 1 row(s) more than 4' "$TMP/out")"
+# tolerance: more than 5 cases AND more than 10 % below FAILS (STALE-FAIL); within it only warns
+sed 's/^| `f-selftest.sh` | 20 |/| `f-selftest.sh` | 14 |/; s/\*\*20\*\*/**14**/' "$TMP/fgood.md" > "$TMP/base.md"
+check "stale: a row 6 below (>5 and >10%) -> FAIL" 1 "$(run)"
+check "stale: ...and STALE-FAIL names the suite" 1 "$(grep -c 'STALE-FAIL .*f-selftest.sh  recorded 14, measured 20' "$TMP/out")"
+check "stale: ...and the last line is the STALE-FAIL summary" 1 "$(tail -n 1 "$TMP/out" | grep -c 'STALE-FAIL f-selftest.sh 14->20')"
+printf '#!/usr/bin/env bash\necho "fake selftest: 100 case(s) passed"\n' > "$TMP/g-selftest.sh"
+MUTATION_BASELINE_SUITES="$TMP/g-selftest.sh"; export MUTATION_BASELINE_SUITES
+run --write >/dev/null; cp "$TMP/base.md" "$TMP/ggood.md"
+sed 's/^| `g-selftest.sh` | 100 |/| `g-selftest.sh` | 92 |/; s/\*\*100\*\*/**92**/' "$TMP/ggood.md" > "$TMP/base.md"
+rc=$(run); check "stale: 8 below but only 8 % (within 10 %) -> warns, exit 0" 0 "$rc"
+check "stale: ...and it still prints the STALE warning" 1 "$(grep -c 'STALE .*g-selftest.sh  recorded 92' "$TMP/out")"
+MUTATION_BASELINE_SUITES="$TMP/f-selftest.sh"; export MUTATION_BASELINE_SUITES
 sed 's/^| `f-selftest.sh` | 20 |/| `f-selftest.sh` | 25 |/; s/\*\*20\*\*/**25**/' "$TMP/fgood.md" > "$TMP/base.md"
 check "stale: a row ABOVE the measured count still FAILS (fall detection)" 1 "$(run)"
 check "stale: a fall prints no STALE" 0 "$(grep -c STALE "$TMP/out")"
