@@ -32,6 +32,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `doc-templates-selftest.sh` | 73 |
 | `eval-promotion-selftest.sh` | 20 |
 | `eval-heldout-seen-selftest.sh` | 25 |
+| `eval-interval-selftest.sh` | 9 |
 | `eval-power-selftest.sh` | 13 |
 | `forward-clock-check-selftest.sh` | 35 |
 | `forward-clock-suites-selftest.sh` | 9 |
@@ -144,4 +145,4 @@ master CI evidence (per-shard results.tsv) when it does.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 51 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **10171** |
+| **total** | **10180** |

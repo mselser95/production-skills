@@ -6,7 +6,7 @@ Usage: python3 -I -B benchmarks/eval/power.py [--json] [--by-variant] [--alpha A
 1. Estimate. Rows are grouped into CELLS by (host, skill, split, task, arm, skill_sha). A cell is the unit
    whose reps are exchangeable: same task, same arm, same skill TREE (skill_sha). A (host, skill, split, task,
    arm) whose rows carry more than one skill_sha is flagged TREE-CHANGED and its cells are NEVER pooled. Per
-   cell: n, k, p_hat = k/n and the unbiased run-to-run variance s2 = n/(n-1) p_hat (1-p_hat) (n >= 2, else n/a).
+   cell: n, k, p_hat = k/n, its exact Clopper-Pearson 95% interval (ci95; a pass rate is never shown without N and interval) and the unbiased run-to-run variance s2 = n/(n-1) p_hat (1-p_hat) (n >= 2, else n/a).
 2. Size. Sizing is per task, two arms, two-sided, alpha (default 0.05), power (default 0.8):
    - UNPAIRED: exact two-sided Fisher test, n reps per arm; power by exact enumeration of the (x, y) outcomes.
    - PAIRED (McNemar, exact): n task-rep pairs; the discordant counts (b, c) are multinomial with
@@ -59,6 +59,31 @@ def load(paths):
 
 # ---- estimation -----------------------------------------------------------------------------------
 
+def cp_interval(n, k, conf=0.95):
+    """Clopper-Pearson exact two-sided interval for k passes in n reps (bisection on the binomial tail; stdlib only).
+    Lower: the p at which P(X >= k) = a/2; upper: the p at which P(X <= k) = a/2. k=0 -> lower 0; k=n -> upper 1."""
+    a = 1 - conf
+
+    def tail_ge(p):
+        return sum(comb(n, i) * p ** i * (1 - p) ** (n - i) for i in range(k, n + 1))
+
+    def tail_le(p):
+        return sum(comb(n, i) * p ** i * (1 - p) ** (n - i) for i in range(0, k + 1))
+
+    def bis(f, target, increasing):
+        lo, hi = 0.0, 1.0
+        for _ in range(60):
+            mid = (lo + hi) / 2
+            if (f(mid) < target) == increasing:
+                lo = mid
+            else:
+                hi = mid
+        return (lo + hi) / 2
+    lower = 0.0 if k == 0 else bis(tail_ge, a / 2, True)
+    upper = 1.0 if k == n else bis(tail_le, a / 2, False)
+    return lower, upper
+
+
 def variant_spread(rows):
     """cells (host, skill, split, task, arm, skill_sha) that ran >= 2 prompt variants: per-variant n/k/p and spread = max p - min p."""
     c = {}
@@ -92,7 +117,7 @@ def cells(rows, by_variant=False):
         p = s / n
         s2 = n / (n - 1) * p * (1 - p) if n >= 2 else None
         out.append({"host": k[0], "skill": k[1], "split": k[2], "task": k[3], "arm": k[4], "tree": k[5],
-                    "n": n, "k": s, "p": p, "s2": s2, "tree_changed": len(trees[k[:5]]) > 1})
+                    "n": n, "k": s, "p": p, "s2": s2, "ci95": list(cp_interval(n, s)), "tree_changed": len(trees[k[:5]]) > 1})
     return out
 
 
@@ -203,9 +228,9 @@ def render(res):
     o = []
     o.append("== cells (host/skill/split/task/arm/tree): n, k, p_hat, s2 ; TREE-CHANGED never pooled ==")
     for c in res["cells"]:
-        o.append("%-8s %-14s %-8s %-28s %-9s %-9s n=%-3d k=%-3d p=%.2f s2=%s%s" % (
+        o.append("%-8s %-14s %-8s %-28s %-9s %-9s n=%-3d k=%-3d p=%.2f ci95=[%.2f,%.2f] s2=%s%s" % (
             c["host"], c["skill"], c["split"], c["task"][:28], c["arm"], str(c["tree"])[:8], c["n"], c["k"], c["p"],
-            "n/a" if c["s2"] is None else "%.3f" % c["s2"], "  TREE-CHANGED" if c["tree_changed"] else ""))
+            c["ci95"][0], c["ci95"][1], "n/a" if c["s2"] is None else "%.3f" % c["s2"], "  TREE-CHANGED" if c["tree_changed"] else ""))
     m = res["mean_within_cell_s2"]
     o.append("mean within-cell run-to-run variance s2 = %s over %d cells with n>=2 (binomial max is 0.250)" % (
         "n/a" if m is None else "%.3f" % m, res["n_cells_with_s2"]))
