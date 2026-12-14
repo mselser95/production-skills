@@ -3746,3 +3746,20 @@ Owner approved all four pending decisions ("si a todo. autorizado").
 - Lessons: (1) ~10 parallel pushers break master repeatedly — every red today came from a change whose cross-cutting checks the
   pusher did not run; (2) a CI-shape change needs its own CI run as proof; (3) host-only failures must be honest skips, never
   overrides; (4) heavy.sh slot limiter + no backgrounded suites; (5) GitHub API rate limit -> shared cache.
+
+## Batch 75 (2026-12-13) — supply chain closed, eval validity, guard budget; master green at 197cd140
+- Security: generated repos went from 21 called vulns / 9 blocking (grype) to 0 / 0 (d06455d2: go 1.26.12, x/net 0.64, otel 1.47,
+  grpc 1.83.2); vuln gate govulncheck + grype/syft with expiring allowlist (a32834c2); image built with SBOM + attested by digest
+  (148e2d3f); dependabot schema-validated (199129ce — first reported landed as 6a01d40b but was NOT on master: "landed" now
+  requires merge-base proof); this repo's workflows strict: no ${{ }} in run: (bf3c8b4c); actionlint in generated check-fast (fffc7113).
+- Eval: Clopper-Pearson intervals per cell (fa524f77) + validity note (8 arXiv ids verified); prompt-paraphrase axis (efab13ca);
+  held-out seen-ledger now bites (requires skill_tree; 16db7004); all eval legs < 90 s (rows split e8ff9e6e).
+- CI/CD: guard per-push wall budget incl. eval legs (7181730e, cbc1ebc7); @eval selection (69bce5f4); closure-keyed lint cache
+  (fast 138->84 s; injection fixed 62404455); 31 read-derived guard rows (baf73207); baseline refreshed from CI + staleness warning
+  (36b2894b); venv-on-PATH vs eval cell fixed (cell runs base interpreter, 24ade397); macOS audit + SEDBSD/TMPSLASH rules.
+- System design: 3 cards measured with stdlib seeded harnesses (`bench:`): cache admission, audit sample (corrected a wrong claim),
+  circuit breaker (blind below 2 calls/s); 15 protocols.
+- Incidents: date time-bomb at 2026-12-14 00:00 UTC (200dc8c2; sweep agent in flight); grade_ops extras flake not reproduced,
+  instrumented (91b154bb); disk fell to 13 GB from other sessions (recovered to 280+); a gitleaks pin dir vanished, restored.
+- Open: prod-new confirmatory run (84 cells, owner decision); align actionlint 1.7.7 (repo) vs 1.7.12 (template); macOS `env
+  --version` in write-mask selftest; image binary layer not scanned; strace @untraceable expires 2026-12-26.
