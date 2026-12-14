@@ -38,7 +38,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `eval-interval-selftest.sh` | 9 |
 | `eval-power-selftest.sh` | 13 |
 | `forward-clock-check-selftest.sh` | 35 |
-| `forward-clock-suites-selftest.sh` | 9 |
+| `forward-clock-suites-selftest.sh` | 7 |
 | `fuzz-row-selftest.sh` | 8 |
 | `gate-hygiene-fitness-selftest.sh` | 73 |
 | `gate-run-selftest.sh` | 17 |
@@ -120,7 +120,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `landing-throughput-selftest.sh` | 7 |
 | `lint-parallel-selftest.sh` | 63 |
 | `module-rules-test-selftest.sh` | 50 |
-| `monorepo-assembly-selftest.sh` | 216 |
+| `monorepo-assembly-selftest.sh` | 246 |
 | `monorepo-root-ci-selftest.sh` | 413 |
 | `monorepo-root-lock-tamper-selftest.sh` | 7 |
 | `monorepo-root-matrix-selftest.sh` | 214 |

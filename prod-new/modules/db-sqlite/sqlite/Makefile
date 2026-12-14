@@ -8,7 +8,7 @@ check-fast:
 	bash $(SCRIPTS)/sqlite-check.sh
 
 verify: check-fast
-	bash $(SCRIPTS)/tests/sqlite-selftest.sh
+	bash $(SCRIPTS)/tests/sqlite-selftest-core.sh
 	docker run --rm --init --cpus 1 --pids-limit 800 --user 65534 -v "$(CURDIR)/observability/alerts:/a:ro" --entrypoint promtool $(PROM) check rules /a/sqlite.rules.yml
 	docker run --rm --init --cpus 1 --pids-limit 800 --user 65534 -v "$(CURDIR)/observability/alerts:/a:ro" --entrypoint promtool $(PROM) test rules /a/sqlite.rules.test.yml
 
