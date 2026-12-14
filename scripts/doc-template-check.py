@@ -12,6 +12,7 @@ KIND adr | pr | runbook. Text inside ``` fences is ignored by every rule below. 
   adr-supersede status superseded without "Superseded by: ADR-NNNN"; a Superseded by:/Supersedes: line not of that form,
                 or pointing at the record's own number
   adr-options   "Options considered" has fewer than two bullets, or a bullet without "rejected because <reason>"
+  adr-level     no "Reversal level: R0..R4 <estimate>" header line (estimate = two or more words), or an option bullet without "(reversal R0..R4)"
   adr-reversal  "Reversal trigger" starts with none/n/a/no/nil/nothing/never/not applicable/tbd/unknown and names no condition
                 (if/when/unless/once/after/before/exceeds/above/below/beyond/more than/less than/over/under/< >)
   fence-open    a ``` fence is still open at the end of the file (everything after it would be hidden)
@@ -119,6 +120,9 @@ def check_adr(text, path, out):
                 out.append("FAIL %s: adr-supersede: '%s' points at the record itself" % (path, key))
     if st == "superseded" and not re.search(r"^Superseded by:[ \t]*ADR-\d{4}\s*$", text, re.M):
         out.append("FAIL %s: adr-supersede: status superseded without 'Superseded by: ADR-NNNN'" % path)
+    lm = re.search(r"^Reversal level:[ \t]*R([0-4])\b[ \t]*(.*?)\s*$", text, re.M)
+    if not lm or len(lm.group(2).split()) < 2:
+        out.append("FAIL %s: adr-level: no 'Reversal level: R0..R4 <estimate>' header line (R0 flag .. R4 data migration)" % path)
     if "Options considered" in got:
         body = COMMENT.sub("", got["Options considered"])
         bullets = re.findall(r"^[-*]\s+(.*)$", body, re.M)
@@ -127,6 +131,8 @@ def check_adr(text, path, out):
         for b in bullets:
             if not re.search(r"rejected because\s+\S", b, re.I):
                 out.append("FAIL %s: adr-options: option without 'rejected because <reason>': %s" % (path, b[:50]))
+            if not re.search(r"\breversal R[0-4]\b", b):
+                out.append("FAIL %s: adr-level: option without '(reversal R0..R4)': %s" % (path, b[:50]))
     if "Reversal trigger" in got:
         raw_t = COMMENT.sub("", got["Reversal trigger"]).strip()
         t = re.sub(r"[^a-z0-9/<> ]", "", raw_t.lower()).strip()
