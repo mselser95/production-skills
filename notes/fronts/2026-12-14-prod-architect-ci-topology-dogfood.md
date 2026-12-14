@@ -44,3 +44,12 @@ Needs the ci-status run cache (`scripts/ci-status.sh` fills `~/.cache/ci-status/
 
 Result 2026-12-14: 75 runs, 6.24 h red of 33.15 h (18.8%). A ratchet or `make ci-red-hours` target would make trigger 1 of the ADR
 a measured number instead of a note; not done here (light front).
+
+## Resolution (p116)
+
+Gap 1: cards `merge-topology-direct-push-queue-or-pr`, `regression-test-selection-recall`, `stop-the-line-and-red-trunk-policy` (sources:
+`paper:keeping-master-green`, `paper:taming-google-scale-continuous-testing`, `doc:github-merge-queue-settings`; measurements as `[own]` with
+the note and section named, since the recall harness writes no `statistic = figure` results file). Gap 2: `outputs.md` now prescribes the
+checker's five sections, the old nine parts are `###` inside them. Gap 3: the modules-empty (process ADR) path in `outputs.md` and SKILL
+Contract. Gap 4: the pipeline rows in `intake.md`. Gap 6: `capacity-math.md` item 9 (M/M/1, M/M/c, Little, blow-up, worked lane example).
+Gap 7: the step 2 wording. Gap 5 (reversal-cost scale for a process change) stays open.

@@ -4,8 +4,8 @@ Status: proposed
 Date: 2026-12-14
 Deciders: production-skills CI owners (the workflow files are theirs; agents cannot edit `.github/**`)
 
-Produced with the `prod-architect` procedure (intake, cards, decision blocks, reversal triggers), run on this repo. Card coverage is
-thin for this topic; every decision below is marked with its card or `[own]`, and the gaps are listed at the end.
+Produced with the `prod-architect` procedure (pipeline intake rows, process cards, decision blocks, reversal triggers), run on this repo on the
+modules-empty path of `prod-architect/references/outputs.md`: no `selection.json`, the format is the one `doc-template-check.py adr` enforces.
 
 ## Context
 
@@ -37,11 +37,11 @@ Decision blocks (prod-architect decision loop):
 
 Concern: merge topology (who may advance master, and on what evidence)
 Options: A bors-style merge queue | B trunk with post-submit only | C branch per task plus PRs | D direct push behind a selected guard, stop-the-line, post-submit CI (chosen)
-Card: `incident-class-triage-and-prevention` (moderate, thresholds derived): classify by change share and turn the top class into a gate that fails before deploy; `backpressure-and-overload` (moderate, thresholds derived): a queue needs a bound and an age alarm; `load-parameters-and-scaling-path` (moderate, thresholds derived): name the load parameter first. The topology choice itself is `[own]`; `card missing: ci-merge-topology-and-test-selection`.
+Card: `merge-topology-direct-push-queue-or-pr` (moderate, thresholds derived): compute lane utilisation first, keep direct push behind a guard while most red is inherited; `regression-test-selection-recall` (moderate, thresholds derived): judge the selector on first-seen recall; `stop-the-line-and-red-trunk-policy` (moderate, thresholds derived): refuse pushes onto a red head, one fix exemption, red-hours as a scheduled number; `queueing-utilisation-and-littles-law` (strong, thresholds derived) for the lane arithmetic.
 Rule applied: the dominant cost is sticky red (80% inherited), a gate that is cheap and enforceable locally attacks it first; a serialising lane is added only when a number forces it.
 Numbers: lane utilisation rho = 3.4/h x 514 s / 3600 = 0.49; mean wait at that load by the single-server formula rho/(1-rho) x service = 0.49/0.51 x 514 = ~490 s on top of the 514 s run; a burst of 10 pushes queues the last one ~10 x 514 s = ~86 min; at 5 pushes/h rho = 0.71 and the mean wait passes 20 min.
 Decision: D   Reversal cost: medium
-Tool: no module: gap (CI topology is not a `prod-new` module)
+Tool: none (process decision, no module applies)
 
 ## Options considered
 
@@ -91,9 +91,6 @@ Reopen this ADR (owner: the CI owners, with the numbers re-measured from the run
 
 ## Gaps and open items
 
-- `card missing: ci-merge-topology-and-test-selection` (queue vs trunk vs branch, speculative batching, culprit finding).
-- `card missing: regression-test-selection-recall` (safe selection, recall as the primary metric).
-- `card missing: stop-the-line-and-red-trunk-policy`.
-- `no module: gap`: CI topology and the pre-push guard are not `prod-new` modules.
+- No module applies: CI topology and the pre-push guard are not `prod-new` modules (process ADR path, no `selection.json`).
 - Human checkpoint (reversal cost medium, not high): not yet answered; status stays `proposed` until the CI owners accept.
 - Assumptions to confirm: push latency (owner: CI owners, measure from the guard's own log); red-hours baseline predates stop-the-line.

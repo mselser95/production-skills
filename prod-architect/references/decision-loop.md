@@ -10,7 +10,7 @@ Rule applied: <the card's Choose/Avoid bullet, in your words>
 Numbers: <intake rows and the values that make it apply>
 Decision: <option>   Reversal cost: low | medium | high
 Reversal trigger: <metric, threshold, window at which you would choose differently>
-Tool: <module ids> | no module: gap
+Tool: <module ids> | no module: gap | none (process)
 ```
 
 ## Concerns and the question each answers
