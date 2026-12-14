@@ -67,6 +67,10 @@ Read `references/preamble.md` first. Inputs are artifacts in
   path is FORBIDDEN. Emit `BAIL` with `blocked_on:` naming the exact TCB
   artifact and the evidence. The framework treats "weaken the check" as the
   attack it is preventing.
+- **RULE FAKE-FIDELITY:** a fake or stub of a real tool must model its exit
+  codes AND its readiness. Per verdict the code under test reads, one
+  contract case runs it through the REAL tool and asserts the stub case's
+  outcome; a stub that can only succeed is not coverage.
 - **RULE EXISTING-TESTS:** you never modify, delete, or weaken an existing
   test — even one that fails because of your change. That situation is a
   finding for a human: emit `BAIL` with `blocked_on: existing-test` naming

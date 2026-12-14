@@ -23,6 +23,10 @@
 #   2027-01-12  scripts/grype-db.pin (GRYPE_DB_BUILT 2026-12-13): scripts/grype-db-age.sh FAILs at age >= 30 days, a CI STEP of image-scan-proof and
 #                       image-scan-planted (WARN from 2026-12-20), not a suite below: bump with scripts/grype-db-bump.sh and move this line to built + 30.
 #                       grype-db-pin-selftest pins its clock (--today) and stays green at +365; `FAKE_CLOCK_OFFSET_DAYS=31` on the real script is the RED proof.
+#   2027-02-18  benchmarks/tool-pins.tsv (actionlint 1.7.12 in the template pr.yaml, pinned_on 2026-08-21; the two template gitleaks 8.21.2 rows 2026-09-14 flip
+#                       on 2027-03-14): scripts/tool-pins-check.py (gate `tool-pins-fresh`) WARNs from 90 days and FAILs at 181 days after pinned_on, a gate of
+#                       check-fast, not a suite below: raise the pin (version AND sha256) and its row, or waive the row with a dated reason.
+#                       tool-pins-check-selftest pins its clock (--today) and stays green at +365; a `date` that says 2027-03-14 in front of PATH on the real script is the RED proof (3 rows FAIL).
 #   2027-03-01 .. 2027-06-30  `provenance: candidate (ttl ...)` headers: no gate compares them to the clock today (grep: none), so no flip.
 # Suites that cap at 30 below flip at +365 for the image.lock reason ONLY (proved by their FAIL lines, see the commit message).
 scripts/tests/eval-promotion-selftest.sh
