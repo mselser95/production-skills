@@ -28,9 +28,9 @@ On the 93-job runs a `mutation-modes` leg (queued 200-290 s, run 40-78 s) is the
 
 ## Levers (estimated)
 
-1. Chain jobs first (APPLIED). The non-chain jobs (~2000 runner-seconds: eval 800, suite-inputs 560, db 190, image-scan 180, scaffold ~120,
+1. Chain jobs first (APPLIED). The non-chain jobs (~1800 runner-seconds queued behind fast: eval 800, suite-inputs 560, image-scan 180, scaffold ~120,
    module-rules ~40) take 13 of the 20 slots at t=0 and push 25 of the 32 shards back; the last shard then starts ~190 s in and
-   the 28 s tail sits behind it. `needs: [fast]` on those seven jobs (no `if`: the graph selftest forbids one on a required job, so a red `fast` skips them and `gates` is red anyway) queues them ~100 s later, behind the
+   the 28 s tail sits behind it. `needs: [fast]` on those six jobs (not `db`: db-ci-wired forbids a `needs` key there) (no `if`: the graph selftest forbids one on a required job, so a red `fast` skips them and `gates` is red anyway) queues them ~100 s later, behind the
    shards (queues are roughly first-come). Estimated saving 30-60 s (the last shard starts ~100 s earlier; the non-chain jobs
    finish by ~250 s anyway). Cost: the non-chain jobs report ~100 s later; they are not slower.
 2. Setup per shard, ~20 s x 32 = 650 runner-seconds (~30 s of wall at cap 20). Not applied: the steps are sha-pinned verified

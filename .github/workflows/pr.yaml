@@ -914,10 +914,6 @@ jobs:
   # Two parallel legs (matrix.variant: plain, timescale), each running only its variant of
   # `make db-test` through DB_VARIANT; scripts db-ci-wired.sh pins both the matrix and the env.
   db:
-    # p187: ordered AFTER `fast` on purpose (not for a result): the 32 selftests shards, then `attest`, then `gates` are the longest chain, and the
-    # runner cap (20) bounds the wall. Jobs queue roughly first-come, so this job joins the queue once `fast` is done and the shards queued at t=0 go
-    # first. No `if` (pr-workflow-graph-selftest: a required job carries none): a red `fast` skips it, and `gates` is red anyway.
-    needs: [fast]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
