@@ -59,7 +59,7 @@ C=$T/c1; mkrun $C 1 aaa 2026-01-01T01 $S 0 k1 ok; mkrun $C 2 bbb 2026-01-01T02 $
 mkrun $C 3 ccc 2026-01-01T03 $S 0 k1 ok; mkrun $C 4 ddd 2026-01-01T04 $S 1 k1 "FAIL case-x boom"
 run build --cache $C --repo "$T/none" --out $T/o1.tsv >$T/o1.log 2>&1
 check "key-flip-row" "$(rows $T/o1.tsv | awk -F'\t' '$1=="'$S'" && $2=="FAIL case-x boom" && $5==3 && $6==4 && $3=="2026-01-01T01" && $4=="2026-01-01T04" && $7=="key" {f=1} END{exit !f}'; echo $?)"
-check "evidence-ids" "$(rows $T/o1.tsv | grep -q 'pass:1;fail:2;pass:3;fail:4'; echo $?)"
+check "evidence-ids" "$(grep -q 'pass:1;fail:2;pass:3;fail:4' <<<"$(rows $T/o1.tsv)"; echo $?)"
 check "summary-printed" "$(grep -q '^FLAKE '"$S"' \[FAIL case-x boom\]: 3 flip' $T/o1.log; echo $?)"
 
 # 2. a different digest between the pass and the fail is a real change
@@ -118,9 +118,9 @@ import importlib.util, sys
 sp = importlib.util.spec_from_file_location("fl", sys.argv[1]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
 for r in m.parse_downloaded(sys.argv[2]): print("|".join(map(str, r)))
 ' "$subject" $D)
-check "parse-failing-line" "$(printf '%s\n' "$out" | grep -qxF "$S|1|abc123abc123|FAIL case-q nope"; echo $?)"
-check "parse-gate-line" "$(printf '%s\n' "$out" | grep -qxF 'gate:lint|0|-|lint ok'; echo $?)"
-check "parse-skips-non-v3" "$(printf '%s\n' "$out" | grep -q 'old'; [ $? -ne 0 ]; echo $?)"
+check "parse-failing-line" "$(grep -qxF "$S|1|abc123abc123|FAIL case-q nope" <<<"$out"; echo $?)"
+check "parse-gate-line" "$(grep -qxF 'gate:lint|0|-|lint ok' <<<"$out"; echo $?)"
+check "parse-skips-non-v3" "$(grep -q 'old' <<<"$out"; [ $? -ne 0 ]; echo $?)"
 
 echo "$ok ok, $bad failed"
 echo "gate-count: $ok"
