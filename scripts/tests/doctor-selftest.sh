@@ -4,6 +4,7 @@
 # Hermetic: a fake PATH made of stub tools plus symlinks to the few real tools doctor itself needs (sed sort head git), a scratch git repo
 # as DOCTOR_ROOT, and a fixture workflow + go.mod carrying the pins. Nothing is installed, nothing outside the scratch dir is touched.
 # DOCTOR_SCRIPT=<path> runs the same cases against a mutant copy (the mutation proofs are in notes/cycles/2026-12-13-make-doctor.md).
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detached git maintenance in a temp repo that is later copied/removed (race-classes-selftest GITMAINT)
 set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 doc="${DOCTOR_SCRIPT:-$root/scripts/doctor.sh}"
