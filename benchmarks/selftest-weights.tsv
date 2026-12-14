@@ -180,7 +180,8 @@ prod-new/modules/queue-postgres-jobs/scripts/tests/jobs-selftest.sh	20
 prod-new/modules/resilience-patterns/scripts/tests/resilience-patterns-selftest.sh	28
 prod-new/modules/service-cpp/scripts/tests/service-cpp-selftest.sh	86
 prod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftest.sh	60
-prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest.sh	82
+prod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftest.sh	45
+prod-new/modules/service-elixir/scripts/tests/service-elixir-b-selftest.sh	38
 prod-new/modules/service-java/scripts/tests/service-java-a-selftest.sh	65
 prod-new/modules/service-java/scripts/tests/service-java-b-selftest.sh	57
 prod-new/modules/service-java/scripts/tests/service-java-c-selftest.sh	37

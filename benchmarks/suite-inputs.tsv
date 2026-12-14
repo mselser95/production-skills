@@ -143,7 +143,8 @@ prod-new/modules/service-php/scripts/tests/service-php-selftest.sh	.	@git	tool:e
 prod-new/modules/service-java/scripts/tests/service-java-a-selftest.sh	.
 prod-new/modules/service-java/scripts/tests/service-java-b-selftest.sh	.
 prod-new/modules/service-java/scripts/tests/service-java-c-selftest.sh	.
-prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest.sh	.	tool:cksum	tool:du	tool:env	tool:getconf	tool:ln	tool:mkfifo	tool:mv	tool:nproc	tool:tar	tool:timeout
+prod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftest.sh	.	tool:cksum	tool:du	tool:env	tool:getconf	tool:ln	tool:mkfifo	tool:mv	tool:nproc	tool:tar	tool:timeout
+prod-new/modules/service-elixir/scripts/tests/service-elixir-b-selftest.sh	.	tool:cksum	tool:du	tool:env	tool:getconf	tool:ln	tool:mkfifo	tool:mv	tool:nproc	tool:tar	tool:timeout
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftest.sh	.	tool:cksum	tool:du	tool:env	tool:getconf	tool:make	tool:mkfifo	tool:mv	tool:nproc	tool:tar	tool:timeout
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-b-selftest.sh	.	tool:cksum	tool:du	tool:env	tool:getconf	tool:make	tool:mkfifo	tool:mv	tool:nproc	tool:tar	tool:timeout
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-c-selftest.sh	.	tool:cksum	tool:du	tool:env	tool:getconf	tool:make	tool:mkfifo	tool:mv	tool:nproc	tool:tar	tool:timeout

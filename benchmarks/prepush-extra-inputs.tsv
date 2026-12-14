@@ -51,7 +51,8 @@ scripts/tests/ds-ui-selftest.sh	prod-new/modules/design-system	prod-new/modules/
 scripts/tests/install-hosts-smoke-selftest.sh	install.sh	agents	.githooks
 _shared/probes/probe-false-fail-selftest.sh	_shared/probes/verify-standard.sh	scripts/verify-standard.sh
 prod-new/modules/service-php/scripts/tests/service-php-selftest.sh	prod-new/modules/service-php	prod-new/modules/monorepo-root
-prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest.sh	prod-new/modules/service-elixir
+prod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftest.sh	prod-new/modules/service-elixir
+prod-new/modules/service-elixir/scripts/tests/service-elixir-b-selftest.sh	prod-new/modules/service-elixir
 prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	prod-new/modules/service-ruby
 scripts/tests/host-live-smoke-selftest.sh	scripts/host-live-smoke.sh	install.sh	benchmarks/eval/hosts	scripts/mutant-shard.sh
 scripts/tests/pr-workflow-graph-selftest.sh	.github/workflows/pr.yaml	Makefile	scripts/module-rules-test.sh	scripts/suite-inputs-ci.sh	scripts/suite-inputs-check.sh	scripts/time-budget-check.py	scripts/run-once.sh	benchmarks/suite-inputs.tsv	prod-new/template/go.mod
