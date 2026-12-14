@@ -339,7 +339,12 @@ check_row() {
   while IFS=' ' read -r k st rp; do
     case $rp in .git|.git/*) gitread=1; continue ;; esac
     if [ "$k" = D ]; then covers "$rp" || echo "$rp" >>"$scratch/u.dirs"
-    elif [ "$st" = miss ]; then covers "$rp" || echo "$rp" >>"$scratch/u.miss"; fi
+    elif [ "$st" = miss ]; then
+      # an option-shaped name (`-c`) that is no repo file is a tool stat-ing its own argument, not a look at a repo path (seen on the
+      # GitHub runner: `python3 -I -c` probes `-c`). A repo file of that name (listed at start) still counts.
+      case ${rp##*/} in -*) grep -qxF -- "$rp" "$scratch/repo" || continue ;; esac
+      covers "$rp" || echo "$rp" >>"$scratch/u.miss"
+    fi
   done < <(LC_ALL=C sort -u "$scratch/rel")
   LC_ALL=C sort -u -o "$scratch/u.dirs" "$scratch/u.dirs"; LC_ALL=C sort -u -o "$scratch/u.miss" "$scratch/u.miss"
   ((usegit)) && gitread=0

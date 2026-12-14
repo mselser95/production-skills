@@ -140,6 +140,20 @@ out=$(run suites/opt.sh); rc=$?
 eq absent_optional_rc 2 "$rc"
 eq absent_optional_out $'suite-inputs: suites/opt.sh: VERDICT=UNDECLARED-READ exit=2 undeclared_reads=1 undeclared_tools=0\nUNDECLARED suites/opt.sh probes data/optional.txt\nFAIL suites/opt.sh: 1 undeclared of 1 repo files read, 0 undeclared tools' "$out"
 
+# an option-shaped name that is no repo file (a tool stat-ing its own `-c` argument) is no input; a repo file of that name still is
+printf '#!/usr/bin/env bash\n[ -e ./-c ]\n[ -e data/-c ]\nexit 0\n' >"$r/suites/dash.sh"
+row "suites/dash.sh${T}suites/dash.sh"
+out=$(run suites/dash.sh); eq dash_nonexistent_ignored $'0|suite-inputs: suites/dash.sh: VERDICT=ok exit=0 reads=1\nok suites/dash.sh: 1 repo files read, all declared, 1 tools declared' "$?|$out"
+echo dashed >"$r/data/-x"
+printf '#!/usr/bin/env bash\ncat data/-x >/dev/null\nexit 0\n' >"$r/suites/dashread.sh"
+row "suites/dashread.sh${T}suites/dashread.sh"
+out=$(run suites/dashread.sh); eq dash_repo_file_read_counts $'2|suite-inputs: suites/dashread.sh: VERDICT=UNDECLARED-READ exit=2 undeclared_reads=1 undeclared_tools=0\nUNDECLARED suites/dashread.sh reads data/-x\nFAIL suites/dashread.sh: 1 undeclared of 2 repo files read, 0 undeclared tools' "$?|$out"
+# a repo file of that name that is probed and found absent (the suite removed it first) is still an input: the exists check, not a blanket ignore
+printf '#!/usr/bin/env bash\nrm -f data/-x\n[ -e data/-x ]\nexit 0\n' >"$r/suites/dashgone.sh"
+row "suites/dashgone.sh${T}suites/dashgone.sh"; printf '@tools%stool:bash%stool:cat%stool:rm\n%s\n' "$T" "$T" "$T" "suites/dashgone.sh${T}suites/dashgone.sh" >"$tsv"
+out=$(run suites/dashgone.sh); eq dash_repo_file_probed_counts $'2|suite-inputs: suites/dashgone.sh: VERDICT=UNDECLARED-READ exit=2 undeclared_reads=2 undeclared_tools=0\nUNDECLARED suites/dashgone.sh reads data/-x\nUNDECLARED suites/dashgone.sh probes data/-x\nFAIL suites/dashgone.sh: 2 undeclared of 2 repo files read, 0 undeclared tools' "$?|$out"
+rm -f "$r/data/-x"
+
 # a directory listing (glob) declares the DIRECTORY: a list of today's files does not cover it
 printf '#!/usr/bin/env bash\nfor f in data/*; do :; done\nexit 0\n' >"$r/suites/glob.sh"
 row "suites/glob.sh${T}suites/glob.sh${T}data/a.txt${T}data/new.txt${T}data/w.txt"
