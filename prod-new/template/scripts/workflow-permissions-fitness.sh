@@ -43,6 +43,14 @@
 # There is no allowlist: a constant needs no expression. A vended repo's own workflows may
 # adopt the flag; production-skills runs its own with it (`make actionlint`).
 #
+# OPT-IN `--require-image-scan` adds an 8th rule: a workflow file with an image build
+# must ALSO scan the BUILT image for known vulnerabilities, by the digest that is
+# attested: (a) the building job exports `outputs: digest: ${{ steps.<id>.outputs.digest }}`,
+# (b) a `run:` calls vuln-scan.sh, and (c) that scan gets
+# `VULN_SCAN_IMAGE_DIGEST: ${{ needs.<job>.outputs.digest }}` (or a `steps.<id>.outputs.digest`).
+# Removing the scan, or feeding it any other value (a sha, a tag), is a FAIL. Opt-in
+# because it is a policy over this template's ci.yaml (vuln-scan.sh `image-scan` job).
+#
 # HONEST SCOPE: a line-oriented text pass over a 2-space-indented workflow, not
 # a YAML parse; flow-style (`{ ... }`) jobs or steps are not understood. It does
 # not look inside `actions/github-script` `script:` blocks, composite actions or
@@ -52,10 +60,19 @@
 #   workflow-permissions-fitness.sh                     scan .github/workflows/*.y*ml
 #   workflow-permissions-fitness.sh dir [...]           scan *.y*ml under those dirs
 #   workflow-permissions-fitness.sh --strict-run-exprs [dir ...]   also rule 7 (no expression in any run:)
+#   workflow-permissions-fitness.sh --require-image-scan [dir ...]  also rule 8 (built image scanned by attested digest)
 set -euo pipefail
 
 strict=0
-if [[ "${1:-}" == "--strict-run-exprs" ]]; then strict=1; shift; fi
+imgscan=0
+while [[ "${1:-}" == --* ]]; do
+  case "$1" in
+    --strict-run-exprs) strict=1 ;;
+    --require-image-scan) imgscan=1 ;;
+    *) printf 'workflow-permissions-fitness: unknown flag %s\n' "$1" >&2; exit 2 ;;
+  esac
+  shift
+done
 dirs=("$@")
 [[ ${#dirs[@]} -gt 0 ]] || dirs=(.github/workflows)
 
@@ -71,7 +88,7 @@ if [[ ${#files[@]} -eq 0 ]]; then
   exit 1
 fi
 
-out=$(awk -v strict="$strict" '
+out=$(awk -v strict="$strict" -v imgscan="$imgscan" '
   function bad(msg) { printf "PERMS %s:%d  %s\n", FILENAME, FNR, msg; nbad++ }
   function reset(a) { split("", a) }
   function allowed(scope, action) { return index(" " ALLOW[scope] " ", " " action " ") > 0 }
@@ -84,6 +101,9 @@ out=$(awk -v strict="$strict" '
       want = "steps." sid[i] ".outputs.digest"; hit = 0
       for (j = 1; j <= stepn; j++) if (isattest[j] && index(attdig[j], want) > 0) hit = 1
       if (!hit) bad("job " job ": image build `" sid[i] "` has no attest step with `subject-digest: ${{ " want " }}` (the shipped image would carry no provenance)")
+      fbuilds++
+      if (imgscan == 1 && index(joboutdig, "steps." sid[i] ".outputs.digest") == 0)
+        bad("job " job ": image build `" sid[i] "` is not exported as `outputs: digest: ${{ steps." sid[i] ".outputs.digest }}`, so no scan job can judge the attested image (--require-image-scan)")
     }
     stepn = 0; reset(sid); reset(isbuild); reset(isattest); reset(attdig)
     for (s in jelev)
@@ -93,10 +113,15 @@ out=$(awk -v strict="$strict" '
         for (a in juses) if (allowed(s, a)) ok = 1
         if (!ok) bad("job " job ": `" s ": write` but no step uses an action that needs it (" ALLOW[s] ")")
       }
-    reset(jelev); reset(juses); job = ""
+    reset(jelev); reset(juses); job = ""; joboutdig = ""
   }
   function endfile() {
     flush_job()
+    if (imgscan == 1 && fbuilds > 0) {
+      if (!scan_run) { printf "PERMS %s:1  has an image build but no `run:` calls vuln-scan.sh: the built image is never scanned for known vulnerabilities (--require-image-scan)\n", curfile; nbad++ }
+      else if (!scan_dig) { printf "PERMS %s:1  vuln-scan.sh runs but no `VULN_SCAN_IMAGE_DIGEST: ${{ ...outputs.digest }}`: the scan is not bound to the attested image digest (--require-image-scan)\n", curfile; nbad++ }
+    }
+    fbuilds = 0; scan_run = 0; scan_dig = 0
     if (!seen_top && FILENAME != "") { printf "PERMS %s:1  no top-level `permissions:` (the token falls back to the repo default)\n", FILENAME; nbad++ }
   }
   function perm_entry(scope, val, where) {
@@ -112,7 +137,7 @@ out=$(awk -v strict="$strict" '
   }
   FNR == 1 {
     if (NR > 1) endfile()
-    nfiles++; seen_top = 0; injobs = 0; jind = 0; inrun = 0; inperm = 0; job = ""; reset(jelev); reset(juses)
+    curfile = FILENAME; nfiles++; seen_top = 0; injobs = 0; jind = 0; inrun = 0; inperm = 0; job = ""; reset(jelev); reset(juses)
   }
   /^[[:space:]]*$/ { next }
   /^[[:space:]]*#/ { next }
@@ -146,6 +171,9 @@ out=$(awk -v strict="$strict" '
         iv = nc; sub(/^[[:space:]]*(-[[:space:]]+)?id:[[:space:]]*/, "", iv); gsub(/["\047[:space:]]/, "", iv); sid[stepn] = iv
       }
       if (job != "" && stepn > 0 && nc ~ /^[[:space:]]*subject-digest:/) attdig[stepn] = nc
+      if (job != "" && nc ~ /^[[:space:]]*digest:[[:space:]]*\$\{\{/) joboutdig = joboutdig " " nc
+      if (nc ~ /vuln-scan\.sh/ && nc ~ /run:/) scan_run = 1
+      if (nc ~ /^[[:space:]]*VULN_SCAN_IMAGE_DIGEST:[[:space:]]*\$\{\{.*\.outputs\.digest/) scan_dig = 1
       if (ind == jind && nc ~ /^[[:space:]]+[A-Za-z0-9_-]+:[[:space:]]*$/) { flush_job(); job = nc; gsub(/[[:space:]:]/, "", job); next }
       if (job != "" && ind == jind + 2 && nc ~ /^[[:space:]]+permissions:/) {
         val = nc; sub(/^[[:space:]]+permissions:[[:space:]]*/, "", val)

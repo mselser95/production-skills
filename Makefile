@@ -86,11 +86,14 @@ prepush-hygiene:
 
 # actionlint FIRST and locally -- see the ordering rule above.
 actionlint:
-	@command -v actionlint >/dev/null || { echo "actionlint missing -- install it: go install github.com/rhysd/actionlint/cmd/actionlint@latest" >&2; exit 2; }
+	@command -v actionlint >/dev/null || { echo "actionlint missing -- install it: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12" >&2; exit 2; }
 	@bash scripts/actionlint-pin-check.sh
 	@actionlint
 	@bash prod-new/template/scripts/workflow-permissions-fitness.sh --strict-run-exprs .github/workflows
-	@echo "actionlint: workflows valid, token least-privilege"
+	@bash prod-new/template/scripts/tool-install-integrity-fitness.sh
+	@bash prod-new/template/scripts/tool-install-integrity-fitness.sh prod-new/template/.github/workflows prod-new/template/scripts prod-new/template/Makefile prod-new/template-crud/Makefile
+	@bash prod-new/template/scripts/tool-install-integrity-fitness.sh $(wildcard prod-new/modules/*/.github/workflows) $(wildcard prod-new/modules/*/scripts) $(wildcard prod-new/modules/*/template/Makefile)
+	@echo "actionlint: workflows valid, token least-privilege, tool installs verified"
 
 # `make lint` is `scripts/lint-parallel.sh`: shellcheck at -S warning, with -x, over the
 # tracked shell scripts, ONE FILE PER shellcheck call, in parallel (LINT_JOBS, default

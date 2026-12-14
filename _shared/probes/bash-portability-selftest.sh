@@ -25,6 +25,7 @@
 #   GNUFLAG a command flag that macOS (BSD) does not have, or that means something ELSE there. Shipped scripts run on a Mac, where the first
 #           such case hid for months: `grep -Z` is NUL on GNU but DECOMPRESS on BSD/ugrep, so a gate "found nothing" (fixed in 342fa73f). The set
 #           below was chosen by RUNNING each flag on macOS /usr/bin and in the Linux image (see GF_AWK); kept = fails or changes meaning on macOS.
+#           `<bsd-core-tool> --version` (env, cat, ls, ...) is in the set too: BSD has no --version there (fixture env-version).
 #           DROPPED because macOS has them (tested): `sed -r`, `xargs -r`, `sort -V`, `readlink -f` (macOS >= 12.3), `find -regextype`,
 #           `xargs --null`, `base64 -d`/`--decode`, bare `realpath FILE`. Exempt, mechanically: a comment; a line, or one of the 8 lines before it, that
 #           names a platform branch (`uname`, `$OSTYPE`, `command -v gsed|gdate|...`, a `g<tool>` call, a BSD fallback `date -j` / `date -r` / `stat -f`);
@@ -199,9 +200,10 @@ BEGIN {
   def("tar",      "--(transform|sort|mtime)",                                   "tar --transform/--sort/--mtime: bsdtar rejects them (python3 tarfile)")
   def("df",       "--output",                                                   "df --output is absent on macOS df")
   def("readlink", "-m",                                                         "readlink -m is absent on macOS readlink")
+  def("(env|cat|ls|cp|mv|rm|mkdir|head|tail|tr|cut|wc|touch|chmod|sleep|basename|dirname|paste|find|awk)", "--version", "<tool> --version is GNU-only: BSD/macOS env, cat, ls ... have no --version and exit non-zero (2026-12-13: a cache key probing `env --version` stopped make selftests on a Mac); test presence with command -v")
   GUARD = "uname|OSTYPE|command -v g(sed|date|stat|grep|base64|mktemp|du|cp|mv|find|head|touch|xargs|tar|cut|df|readlink|realpath)|[^A-Za-z](gsed|gdate|gstat|ggrep|gbase64|gmktemp|gdu|gfind|ghead|gtouch|gxargs|gtar|gcut|gdf|greadlink|grealpath)[[:space:]]|date[[:space:]][^;]*-[A-Za-z]*[jr][[:space:]]|stat -f|docker|dx |dc (run|exec)|bk_in"
 }
-function def(cmd, opt, msg) { n++; re[n] = P cmd "[[:space:]]" A opt; text[n] = msg }
+function def(cmd, opt, msg) { n++; re[n] = P cmd "[[:space:]]" (opt == "--version" ? "" : A) opt; text[n] = msg } # --version is only ever the FIRST word after the tool (`head -n 1) x $(y --version` is not a head flag)
 FNR == 1 { lastguard = -100 }
 /^[ \t]*#/ { next }
 {
@@ -498,6 +500,8 @@ gf_red find-printf 'find . -type f -printf "%p\n"'
 gf_red head-n-neg  'head -n -1 file'
 gf_red head-c-neg  'head -c -1 file'
 gf_red mktemp-suf  'mktemp --suffix=.x'
+gf_red env-version   'env --version >/dev/null'
+gf_red cat-version   'v=$(cat --version 2>&1)'
 gf_red base64-w    'base64 -w0 file'
 gf_red du-b        'du -sb dir'
 gf_red du-maxdepth 'du --max-depth=1 dir'
