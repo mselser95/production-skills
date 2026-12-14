@@ -52,6 +52,24 @@ check "NEG: missing total line -> FAIL" 1 "$(run)"
 sed -e 's/^| `a-selftest.sh` | 3 |/| `a-selftest.sh` | 5 |/' -e 's/^| \*\*total\*\* | \*\*7\*\* |/| **total** | **9** |/' "$TMP/good.md" > "$TMP/base.md"
 check "a consistent baseline whose row FELL still FAILs (existing gate kept)" 1 "$(run)"
 
+# ---- staleness: a row more than 4 below the measured count WARNS (exit unchanged); a fall still FAILS ----
+# provenance: candidate; ttl: 2027-06-30; pinning: true
+printf '#!/usr/bin/env bash\necho "fake selftest: 20 case(s) passed"\n' > "$TMP/f-selftest.sh"
+SAVE_SUITES="$MUTATION_BASELINE_SUITES"; MUTATION_BASELINE_SUITES="$TMP/f-selftest.sh"; export MUTATION_BASELINE_SUITES
+check "stale: --write records the fake suite" 0 "$(run --write)"
+cp "$TMP/base.md" "$TMP/fgood.md"
+check "stale: a fresh row does not warn" 0 "$(run >/dev/null; grep -c STALE "$TMP/out")"
+sed 's/^| `f-selftest.sh` | 20 |/| `f-selftest.sh` | 16 |/; s/\*\*20\*\*/**16**/; s/| 20 |$/| 16 |/' "$TMP/fgood.md" > "$TMP/base.md"
+check "stale: a row 4 below is within the slack -> no warning" 0 "$(run >/dev/null; grep -c STALE "$TMP/out")"
+sed 's/^| `f-selftest.sh` | 20 |/| `f-selftest.sh` | 15 |/; s/\*\*20\*\*/**15**/' "$TMP/fgood.md" > "$TMP/base.md"
+rc=$(run); check "stale: a row 5 below -> exit stays 0 (warning only)" 0 "$rc"
+check "stale: a row 5 below -> STALE line names the suite" 1 "$(grep -c 'STALE .*f-selftest.sh  recorded 15, measured 20' "$TMP/out")"
+check "stale: a row 5 below -> WARNING summary printed" 1 "$(grep -c 'WARNING 1 row(s) more than 4' "$TMP/out")"
+sed 's/^| `f-selftest.sh` | 20 |/| `f-selftest.sh` | 25 |/; s/\*\*20\*\*/**25**/' "$TMP/fgood.md" > "$TMP/base.md"
+check "stale: a row ABOVE the measured count still FAILS (fall detection)" 1 "$(run)"
+check "stale: a fall prints no STALE" 0 "$(grep -c STALE "$TMP/out")"
+MUTATION_BASELINE_SUITES="$SAVE_SUITES"; export MUTATION_BASELINE_SUITES
+
 # Overrides without the test-mode flag are ignored (the real defaults are used) and a warning is
 # printed. Runs a copy of the script in a throwaway root holding one marked suite, so the real
 # suites (this one included) are never re-run.

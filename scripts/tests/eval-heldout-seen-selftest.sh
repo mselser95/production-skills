@@ -2,7 +2,7 @@
 # eval-heldout-seen-selftest.sh -- proves benchmarks/eval/heldout-seen-check.sh: a promotion record whose skill_tree is at-or-after a heldout task's
 # SEEN row is refused; a seen row after the tree, or no row, is allowed; a malformed ledger row is refused; the per-skill unseen count is printed.
 # Hermetic. One line per case, then "N ok, M failed". Exit 0 | 1 | 2.
-# Mutation: a copy of the subject that ignores the ledger (line marked MUT:ledger) must let the seen-before case through.
+# Mutation (two): a copy of the subject that ignores the ledger (line marked MUT:ledger) must let the seen-before case through.
 # provenance: candidate (ttl 2027-03-01) -- pinning: false; the rule is the hypothesis of notes/papers/2026-12-12-heldout-contamination.md
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -37,6 +37,11 @@ sub unseen -; corpus unseen "$P";                                        run uns
 sub norec "$ROW"; corpus norec -;                                        run norec "seen task, no promotion claim on a tree -> GREEN" 0
 sub other "prod-x/t2${T}2026-12-01${T}aaaaaaa${T}x"; corpus other "$P";  run other "another task seen, this one unseen -> GREEN" 0
 sub badtree "$ROW"; corpus badtree '{"skill_tree":{"commit":"zz","date":"2026-12-12"}}'; run badtree "skill_tree malformed -> RED" 1 "skill_tree must be"
+# a seen task's promotion record must state its tree (object without skill_tree -> RED); legacy string and unseen tasks are exempt
+NT='{"host":"claude","n":3,"bare_pass":0,"date":"2026-12-11"}'
+sub notree "$ROW"; corpus notree "$NT";                                 run notree "seen task, promotion without skill_tree -> RED" 1 "states no skill_tree"
+sub legacy "$ROW"; corpus legacy '"legacy"';                             run legacy "seen task, legacy promotion -> GREEN" 0
+sub notree2 "prod-x/t2${T}2026-12-01${T}aaaaaaa${T}x"; corpus notree2 "$NT"; run notree2 "promotion without skill_tree, task unseen -> GREEN" 0
 # malformed ledger rows
 sub m3 "prod-x/t1${T}2026-12-12${T}aaaaaaa"; corpus m3 -;                run m3 "row with 3 fields -> RED" 1 "4 TAB-separated"
 sub mdate "prod-x/t1${T}2026-13-45${T}aaaaaaa${T}x"; corpus mdate -;     run mdate "impossible date -> RED" 1 "real YYYY-MM-DD"
@@ -67,6 +72,11 @@ mut="$tmp/mut/heldout-seen-check.sh"; mkdir -p "$tmp/mut"; sed 's/seen\.get(name
 if [[ "$(grep -c 'for date, commit in \[\]:' "$mut")" -eq 1 ]]; then ok=$((ok + 1)); echo "ok   mutation applied"; else failed=$((failed + 1)); echo "FAIL mutation not applied"; fi
 cp "$tmp/before/s/heldout-seen.tsv" "$tmp/mut/"
 case_ "mutant (ledger ignored) lets the seen-before case through" 0 "$mut" "$tmp/before/c"
+# mutation 2: drop the missing-skill_tree refusal; the notree case must go GREEN
+mut2="$tmp/mut2/heldout-seen-check.sh"; mkdir -p "$tmp/mut2"; sed 's/if name in seen and isinstance(p, dict):/if False:/' "$subject" >"$mut2"
+if [[ "$(grep -c 'if False:' "$mut2")" -eq 1 ]]; then ok=$((ok + 1)); echo "ok   mutation 2 applied"; else failed=$((failed + 1)); echo "FAIL mutation 2 not applied"; fi
+cp "$tmp/notree/s/heldout-seen.tsv" "$tmp/mut2/"
+case_ "mutant (no-skill_tree rule dropped) lets the seen/no-tree case through" 0 "$mut2" "$tmp/notree/c"
 # the real corpus + ledger are clean and record the 2026-12-12 case
 out="$(bash "$subject" 2>&1)"; rc=$?
 if [[ $rc -eq 0 && "$out" == *"heldout-unseen per skill: "* ]] && grep -q "^prod-new/ledger-invariants-ratified${T}2026-12-12${T}71b24f0a${T}" "$here/../../benchmarks/eval/heldout-seen.tsv"; then
