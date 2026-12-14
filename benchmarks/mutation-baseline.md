@@ -25,7 +25,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `brand-strings-selftest.sh` | 35 |
 | `candidate-lane-selftest.sh` | 46 |
 | `check-registries-selftest.sh` | 65 |
-| `ci-duration-report-selftest.sh` | 34 |
+| `ci-duration-report-selftest.sh` | 41 |
 | `ci-durations-selftest.sh` | 25 |
 | `ci-mutation-shard-selftest.sh` | 37 |
 | `counts-selftest.sh` | 17 |
@@ -148,6 +148,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `template-vendored-list-selftest.sh` | 7 |
 | `template-workflow-pins-selftest.sh` | 581 |
 | `time-budget-check-selftest.sh` | 20 |
+| `tool-pins-check-selftest.sh` | 34 |
 | `token-report-selftest.sh` | 20 |
 | `undefined-helper-check-selftest.sh` | 19 |
 | `validate-demo-selftest.sh` | 6 |
