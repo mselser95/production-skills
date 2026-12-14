@@ -38,9 +38,10 @@ run() { seedall; EVIDENCE_RESULTS="$SEEDEV" EVIDENCE_RUN_ID=mbseed bash "$MB" "$
 
 check "--write records a baseline" 0 "$(run --write)"
 check "check mode on a fresh baseline passes" 0 "$(run)"
-check "recorded total equals the row sum (7)" 7 "$(grep -E '^\| \*\*total\*\*' "$TMP/base.md" | grep -oE '[0-9]+' | head -1)"
+check "no stored total row is written (derived, merge-conflict-free)" 0 "$(grep -cE '^\| \*\*total\*\*' "$TMP/base.md")"
 
-cp "$TMP/base.md" "$TMP/good.md"
+# A stored total is no longer written, so each NEG case below reintroduces one (stale) on purpose.
+cp "$TMP/base.md" "$TMP/good.md"; printf '| **total** | **7** |\n' >> "$TMP/good.md"
 sed 's/^| \*\*total\*\* | \*\*7\*\* |/| **total** | **9** |/' "$TMP/good.md" > "$TMP/base.md"
 check "NEG: total inflated above the row sum -> FAIL" 1 "$(run)"
 grep -q 'recorded \*\*total\*\* (9) != sum' "$TMP/out" && r=named || r=unnamed
@@ -48,7 +49,9 @@ check "NEG: the failure names total vs sum" named "$r"
 sed 's/^| \*\*total\*\* | \*\*7\*\* |/| **total** | **5** |/' "$TMP/good.md" > "$TMP/base.md"
 check "NEG: total deflated below the row sum -> FAIL" 1 "$(run)"
 grep -v '^| \*\*total\*\*' "$TMP/good.md" > "$TMP/base.md"
-check "NEG: missing total line -> FAIL" 1 "$(run)"
+check "absent stored total line -> PASS (total is derived)" 0 "$(run)"
+sed 's/^| `a-selftest.sh` | 3 |/| `a-selftest.sh` | 30 |/' "$TMP/good.md" | grep -v '^| \*\*total\*\*' > "$TMP/base.md"
+check "a wrong row (a: 30 recorded, 3 measured) FELL -> FAIL with no stored total" 1 "$(run)"
 sed -e 's/^| `a-selftest.sh` | 3 |/| `a-selftest.sh` | 5 |/' -e 's/^| \*\*total\*\* | \*\*7\*\* |/| **total** | **9** |/' "$TMP/good.md" > "$TMP/base.md"
 check "a consistent baseline whose row FELL still FAILs (existing gate kept)" 1 "$(run)"
 
@@ -108,7 +111,7 @@ MUTATION_BASELINE_SUITES="$TMP/a-selftest.sh $TMP/b-selftest.sh $TMP/e-selftest.
 check "set: a suite that ran with no row (e) -> FAIL" 1 "$(run)"
 check "set: ...and the NEW line names it" 1 "$(grep -c 'NEW      e-selftest.sh' "$TMP/out")"
 check "set: --write re-records exactly the suites that ran (a, b, e)" 0 "$(run --write)"
-check "set: ...three rows plus the total" 4 "$(grep -c '^| ' "$TMP/base.md" | awk '{print $1 - 1}')"
+check "set: ...three rows and no stored total" 3 "$(grep -c '^| ' "$TMP/base.md" | awk '{print $1 - 1}')"
 check "set: ...and check mode then passes" 0 "$(run)"
 MUTATION_BASELINE_SUITES="$TMP/a-selftest.sh $TMP/b-selftest.sh"; export MUTATION_BASELINE_SUITES
 check "set: the baseline now has a row (e) for a suite that is gone -> FAIL" 1 "$(run)"

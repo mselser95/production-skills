@@ -10,7 +10,7 @@
 #
 # WHAT IT RUNS, for the files changed between BASE and HEAD (what the push adds), in parallel, each with its own time:
 #   registry   a selftest added/renamed/changed or a benchmarks registry touched: every suite evidence-record resolves has a row in
-#              selftest-weights.tsv, suite-inputs.tsv and mutation-baseline.md, the baseline total equals its rows, counts.py --check
+#              selftest-weights.tsv, suite-inputs.tsv and mutation-baseline.md, the baseline total is derived from its rows, counts.py --check
 #   portab     a *.sh under _shared/ or prod-*/ changed: _shared/probes/bash-portability-selftest.sh (EMPTYARR, BASH4, PARSE ...)
 #   lint       every changed *.sh / .githooks file, `-x -S warning`, the severity `make lint` uses
 #   hygiene    any shell changed: gate-hygiene-fitness.sh over the repo's script dirs, and prepush-hygiene.sh (GREPQ-UNDER-PIPEFAIL, portable)
@@ -82,7 +82,9 @@ if [[ "$plan" == 0 && -z "${PREPUSH_IN_WT:-}" && -z "${CI:-}${GITHUB_ACTIONS:-}"
     # tips are a chain by ancestry and --topo-order visits them newest first; a commit with no run of its own is walked past.
     commits=$(git rev-list --topo-order -n "$walk" "$tipsha" 2>/dev/null || true)
     for cur in $commits; do
-      st=$(bash "$cis" conclusion "$cur" 2>/dev/null | head -n1 | tr -d '[:space:]') || st=""
+      # ci-status.sh exits 1 for failure and 2 for pending (its documented contract) AND prints the word: under pipefail a `|| st=""` here
+      # wiped the word of every red commit, so this check never refused anything (found 2026-12-14). The word is the verdict, not the rc.
+      st=$(bash "$cis" conclusion "$cur" 2>/dev/null | head -n1 | tr -d '[:space:]' || true)
       case "$st" in
         success) break ;;
         failure) redsha="$cur"; break ;;
@@ -197,6 +199,7 @@ if [[ -f benchmarks/prepush-extra-inputs.tsv && -f scripts/evidence-record.sh ]]
     (( ${#gcols[@]} > 0 )) || { echo "prepush-guard: @gate $gid has no pathspec" >&2; exit 2; }
     git diff --quiet "$base" "$head" -- "${gcols[@]}" 2>/dev/null && continue
     gcmd=$(sed -n "s/^  \"$gid|\(.*\)\"\$/\1/p" scripts/evidence-record.sh | head -n 1)
+    gcmd=$(printf '%s' "$gcmd" | sed 's/\\\([\"$`\\]\)/\1/g')   # the row is a bash double-quoted string: undo its \" \$ \\ \` escapes (gates-are-driven-modules was refused as a syntax error)
     [[ -n "$gcmd" ]] || { echo "prepush-guard: @gate $gid is not a gate of scripts/evidence-record.sh (benchmarks/prepush-extra-inputs.tsv)" >&2; exit 2; }
     # a gate whose tool this host lacks is deferred to CI by name, never refused (`--plan` selects it regardless)
     if [[ "$plan" == 0 && "$gid" == ci-workflows-valid ]] && ! command -v actionlint >/dev/null 2>&1; then
