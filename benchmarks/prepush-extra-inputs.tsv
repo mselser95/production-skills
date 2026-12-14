@@ -110,3 +110,32 @@ prod-new/template/scripts/tests/check-template-drift-selftest.sh	prod-new/templa
 scripts/tests/gate-cache-wiring-selftest.sh	scripts/gate-run-cached.sh	scripts/evidence-record.sh	scripts/run-once.sh	scripts/tests/gate-run-cached-selftest.sh	benchmarks/eval/selftest.sh	benchmarks/routing/selftest.sh
 scripts/tests/assembled-unit-broker-cache-selftest.sh	scripts/tests/lib/assembled-unit.sh	scripts/assemble.py	prod-new/modules/broker-nats	prod-new/modules/broker-rabbitmq	prod-new/modules/broker-sqs	prod-new/modules/cache-redis	prod-new/modules/db-mysql	prod-new/modules/monorepo-root
 _shared/probes/host-vocabulary-selftest.sh	_shared/probes/host-vocabulary.sh	AGENTS.md	_shared/dispatch.md	_shared/formats	_shared/hosts.md	prod-new/modules
+# --- derived: reading (2026-12-14, p138): EVERY gate of `make check-fast` (scripts/evidence-record.sh GATES: the `pre` ids + the `main` ids) maps here or to a dedicated job of
+# scripts/prepush-guard.sh (shell-correctness: the shellcheck job over changed *.sh; skill-weight, gate-hygiene, template-version: their own blocks). Trigger: cards/references/the card
+# index pushed three times on 2026-12-14 and card-coverage (cc66d07a) and skill-audit (215b7ac5) went red on master, neither selected. Each row is the READ SET of the gate's script
+# (what it opens, walks or checks the existence of), cross-checked by scripts/tests/prepush-checkfast-selection-selftest.sh (one representative path per gate, a completeness check
+# against the GATES list). A READ set, not a strace measurement; over-selecting a seconds-long gate is the cheap side.
+@gate	ci-workflows-valid	.github	Makefile	scripts/actionlint-pin-check.sh	prod-new/template/.github	prod-new/template/Makefile	prod-new/template/scripts	prod-new/template-crud/Makefile	:(glob)prod-new/modules/*/.github/**	:(glob)prod-new/modules/*/scripts/**	:(glob)prod-new/modules/*/template/Makefile
+@gate	shell-correctness	:(glob)**/.shellcheckrc	.shellcheckrc	scripts/lint-parallel.sh
+@gate	skills-structural	_shared	:(glob)prod-*/**	install.sh
+@gate	agents-token-budget	agents	_shared/probes/agents-budget.sh
+@gate	host-vocabulary	_shared	agents	:(glob)prod-*/**/*.md	:(glob)prod-*/*.md
+@gate	policy-coverage	_shared/tier-policy.yaml	_shared/probes/verify-standard.sh	_shared/probes/verify-standard.d	_shared/probes/policy-coverage.sh	_shared/probes/probe-wiring.sh
+@gate	row-vacuity	_shared/probes/verify-standard.sh	_shared/probes/verify-standard.d	_shared/probes/row-vacuity-sweep.sh	scripts/verify-standard.sh
+@gate	row-catalogue	_shared/probes/verify-standard.sh	_shared/probes/verify-standard.d	_shared/probes/row-catalogue.sh	scripts/verify-standard.sh
+@gate	liability-registries	registries	_shared/probes/check-registries.sh
+@gate	gates-are-driven	_shared/probes	scripts/evidence-record.sh	Makefile	.github/workflows	.githooks
+@gate	gates-are-driven-modules	:(glob)prod-new/modules/*/scripts/**	_shared/probes/probe-wiring.sh	scripts/evidence-record.sh	Makefile	.github/workflows	.githooks
+@gate	gates-are-driven-ratified	verification/ratified	_shared/probes/probe-wiring.sh	scripts/evidence-record.sh	Makefile	.github/workflows	.githooks
+@gate	db-image-pin	prod-new/modules/db-postgres
+@gate	db-test-ci-wired	prod-new/modules/db-postgres	.github/workflows/pr.yaml
+@gate	db-conf-check	prod-new/modules/db-postgres
+@gate	db-migration-lint	prod-new/modules/db-postgres
+@gate	card-lint	prod-architect	:(glob)prod-new/modules/*/module.json	scripts/card-lint.py
+@gate	card-coverage	prod-architect	:(glob)prod-new/modules/*/module.json	scripts/card-lint.py	scripts/card-coverage.sh
+@gate	skill-audit	:(glob)prod-*/**	_shared	agents	install.sh	benchmarks/skill-audit-ledger.tsv	benchmarks/load/baseline.md	scripts/skill-audit.py	scripts/skill-audit.md
+@gate	counts-current	README.md	INDEX.md	docs	_shared	agents	:(glob)prod-*/SKILL.md	:(glob)prod-new/modules/*/module.json	:(glob)**/*-selftest.sh	registries/waivers.yaml	scripts/counts.py	scripts/evidence-record.sh	.github/workflows/pr.yaml
+@gate	rules-current	docs/RULES.md	scripts/rules-check.py	scripts/evidence-record.sh	.github/workflows/pr.yaml
+@gate	gap-report-consistent	.prod/gap-report.md	scripts/gap-report-consistency.sh
+@gate	template-workflow-pins	prod-new/template/.github	.github	scripts/template-workflow-pins.sh
+scripts/tests/prepush-checkfast-selection-selftest.sh	scripts/prepush-guard.sh	scripts/evidence-record.sh	scripts/rules-check.py	docs/RULES.md	benchmarks/prepush-extra-inputs.tsv	benchmarks/suite-inputs.tsv	benchmarks/selftest-weights.tsv	benchmarks/prepush-eval-weights.tsv	benchmarks/eval/selftest.sh	benchmarks/eval/selftest.d
