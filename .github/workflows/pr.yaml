@@ -87,7 +87,7 @@ jobs:
 
       - name: python + PyYAML (skills-static parses frontmatter as real YAML)
         run: |
-          python3 -m pip install --quiet 'PyYAML==6.0.2'
+          python3 -m pip install --quiet --require-hashes --only-binary=:all: -r ci/pyyaml-requirements.txt
           python3 -c "import yaml; print('PyYAML', yaml.__version__)"
 
       - name: uv (hash-pinned, for the Python service gates selftest)
@@ -98,9 +98,12 @@ jobs:
       - name: shellcheck (pinned)
         run: |
           ver=v0.10.0
-          curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/$ver/shellcheck-$ver.linux.x86_64.tar.xz" \
-            | tar -xJf - -C /tmp
-          sudo install "/tmp/shellcheck-$ver/shellcheck" /usr/local/bin/shellcheck
+          sc_dir=$(mktemp -d)
+          curl -fsSL -o "$sc_dir/shellcheck.tar.xz" "https://github.com/koalaman/shellcheck/releases/download/$ver/shellcheck-$ver.linux.x86_64.tar.xz"
+          # sha256 of the v0.10.0 linux.x86_64 release archive, pinned here: verified BEFORE it is unpacked or run.
+          echo "6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87  $sc_dir/shellcheck.tar.xz" | sha256sum -c -
+          tar -xJf "$sc_dir/shellcheck.tar.xz" -C "$sc_dir"
+          sudo install "$sc_dir/shellcheck-$ver/shellcheck" /usr/local/bin/shellcheck
           command -v shellcheck
           shellcheck --version | grep '^version:'
 
@@ -273,19 +276,19 @@ jobs:
         with:
           fetch-depth: 0
 
-      # PyYAML 6.0.2 has no wheel for this runner's Python, so pip BUILT it from the sdist on every run (16 s).
+      # PyYAML is installed from hash-pinned wheels (ci/pyyaml-requirements.txt); the cache below is what pip keeps.
       # The pip cache holds the built wheel, keyed by the pin; restored everywhere, saved on a master push only.
       - name: restore the pip cache (read-only on PRs)
         id: pipcache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.cache/pip
-          key: fast-pip-v1-${{ runner.os }}-pyyaml-6.0.2
+          key: fast-pip-v1-${{ runner.os }}-pyyaml-6.0.3
 
       # PINNED: the definition of "green" must not move when GitHub rebuilds its image.
       - name: python + PyYAML (skills-static parses frontmatter as real YAML)
         run: |
-          python3 -m pip install --quiet 'PyYAML==6.0.2'
+          python3 -m pip install --quiet --require-hashes --only-binary=:all: -r ci/pyyaml-requirements.txt
           python3 -c "import yaml; print('PyYAML', yaml.__version__)"
 
       # Installed ahead of PATH so `make lint` picks up the pinned binary rather
@@ -293,9 +296,12 @@ jobs:
       - name: shellcheck (pinned)
         run: |
           ver=v0.10.0
-          curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/$ver/shellcheck-$ver.linux.x86_64.tar.xz" \
-            | tar -xJf - -C /tmp
-          sudo install "/tmp/shellcheck-$ver/shellcheck" /usr/local/bin/shellcheck
+          sc_dir=$(mktemp -d)
+          curl -fsSL -o "$sc_dir/shellcheck.tar.xz" "https://github.com/koalaman/shellcheck/releases/download/$ver/shellcheck-$ver.linux.x86_64.tar.xz"
+          # sha256 of the v0.10.0 linux.x86_64 release archive, pinned here: verified BEFORE it is unpacked or run.
+          echo "6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87  $sc_dir/shellcheck.tar.xz" | sha256sum -c -
+          tar -xJf "$sc_dir/shellcheck.tar.xz" -C "$sc_dir"
+          sudo install "$sc_dir/shellcheck-$ver/shellcheck" /usr/local/bin/shellcheck
           command -v shellcheck
           shellcheck --version | grep '^version:'
 
@@ -421,7 +427,7 @@ jobs:
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.cache/pip
-          key: fast-pip-v1-${{ runner.os }}-pyyaml-6.0.2
+          key: fast-pip-v1-${{ runner.os }}-pyyaml-6.0.3
 
       - name: save the pinned tool binaries (master push only)
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.tools.outputs.cache-hit != 'true'
@@ -494,7 +500,7 @@ jobs:
 
       - name: python + PyYAML (the gates `make evidence` may execute parse YAML)
         run: |
-          python3 -m pip install --quiet 'PyYAML==6.0.2'
+          python3 -m pip install --quiet --require-hashes --only-binary=:all: -r ci/pyyaml-requirements.txt
           python3 -c "import yaml; print('PyYAML', yaml.__version__)"
 
       # THE LINES, merged. Each `selftests` shard uploaded its run-once lines (results.tsv)
@@ -830,16 +836,19 @@ jobs:
       - name: python + PyYAML (the --attest of evidence-cache-ci parses YAML, so its control needs it)
         if: steps.gate.outputs.run == 'yes'
         run: |
-          python3 -m pip install --quiet 'PyYAML==6.0.2'
+          python3 -m pip install --quiet --require-hashes --only-binary=:all: -r ci/pyyaml-requirements.txt
           python3 -c "import yaml; print('PyYAML', yaml.__version__)"
 
       - name: shellcheck (pinned) and strace (lint-parallel and evidence-cache-ci mutants run them)
         if: steps.gate.outputs.run == 'yes'
         run: |
           ver=v0.10.0
-          curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/$ver/shellcheck-$ver.linux.x86_64.tar.xz" \
-            | tar -xJf - -C /tmp
-          sudo install "/tmp/shellcheck-$ver/shellcheck" /usr/local/bin/shellcheck
+          sc_dir=$(mktemp -d)
+          curl -fsSL -o "$sc_dir/shellcheck.tar.xz" "https://github.com/koalaman/shellcheck/releases/download/$ver/shellcheck-$ver.linux.x86_64.tar.xz"
+          # sha256 of the v0.10.0 linux.x86_64 release archive, pinned here: verified BEFORE it is unpacked or run.
+          echo "6c881ab0698e4e6ea235245f22832860544f17ba386442fe7e9d629f8cbedf87  $sc_dir/shellcheck.tar.xz" | sha256sum -c -
+          tar -xJf "$sc_dir/shellcheck.tar.xz" -C "$sc_dir"
+          sudo install "$sc_dir/shellcheck-$ver/shellcheck" /usr/local/bin/shellcheck
           shellcheck --version | grep '^version:'
           sudo apt-get install -y --no-install-recommends strace >/dev/null
           command -v strace
@@ -907,7 +916,7 @@ jobs:
       - name: python + PyYAML (parity-check.sh parses YAML)
         if: steps.changed.outputs.run == 'true'
         run: |
-          python3 -m pip install --quiet 'PyYAML==6.0.2'
+          python3 -m pip install --quiet --require-hashes --only-binary=:all: -r ci/pyyaml-requirements.txt
           python3 -c "import yaml; print('PyYAML', yaml.__version__)"
 
       # A cold pull (exporter ~20 MB, Prometheus ~100 MB+) must not count against the scrape
@@ -989,7 +998,8 @@ jobs:
       # The script parses the rules and test YAML (scripts/module-rules-test.sh), so PyYAML must exist; pinned like the `db` job.
       - name: python + PyYAML (the script parses the rules and their tests)
         if: steps.rules-changed.outputs.run == 'true'
-        run: python3 -m pip install --quiet 'PyYAML==6.0.2'
+        run: |
+          python3 -m pip install --quiet --require-hashes --only-binary=:all: -r ci/pyyaml-requirements.txt
 
       - name: real promtool check/test rules, every module
         if: steps.rules-changed.outputs.run == 'true'

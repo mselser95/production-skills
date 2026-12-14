@@ -874,7 +874,7 @@ EXC = {"go": [   # (README name, the item as the reader keys it, file, job, step
         ('install gitleaks', 'install gitleaks', 'ci.yaml', 'secret-scan', 'secret scanning (blocking)'),
         ('install gitleaks', 'install gitleaks', 'pr.yaml', 'secret-scan', 'secret scanning (blocking)'),
         ('install gremlins', 'install gremlins', 'nightly.yaml', 'mutation-baseline', 'Install gremlins'),
-        ('install syft', 'install syft', 'ci.yaml', 'sbom', 'Install syft'),
+        ('install syft', 'install syft', 'ci.yaml', 'sbom', 'Install syft (sha256-pinned release archive)'),
         ('make chaos [CHAOS_COUNT]', 'make chaos [CHAOS_COUNT]', 'nightly.yaml', 'extended-chaos', '#2'),
         ('make fuzz [FUZZTIME]', 'make fuzz [FUZZTIME]', 'nightly.yaml', 'extended-fuzz', '#2'),
         ('make kill-durability', 'make kill-durability', 'pr.yaml', 'kill-durability', '#1'),
@@ -891,6 +891,7 @@ EXC = {"go": [   # (README name, the item as the reader keys it, file, job, step
         ('script scripts/coverage.sh', 'script scripts/coverage.sh', 'pr.yaml', 'changed-line-coverage', '#2'),
         # verify-attestation checks the attestation the root leg never makes (attest-build-provenance is excepted below; its signer workflow is the unit repo's pr.yaml)
         ('script scripts/verify-attestation.sh', 'script scripts/verify-attestation.sh', 'pr.yaml', 'attest-build', '#4'),
+        ('script scripts/vuln-scan.sh', 'script scripts/vuln-scan.sh', 'ci.yaml', 'image-scan', '#2'),
         ('script scripts/verify-standard.sh', 'script scripts/verify-standard.sh', 'pr.yaml', 'verify-standard', 'Merge the groups and decide'),
         ('script scripts/verify-standard.sh', 'script scripts/verify-standard.sh', 'pr.yaml', 'verify-standard-group', 'Verify this group of the production standard'),
         ('uses actions/attest-build-provenance', 'uses actions/attest-build-provenance', 'pr.yaml', 'attest-build', '#3'),
@@ -909,7 +910,21 @@ def argstr(a):
     return (" " + " ".join(t)) if t else ""
 KW = {"if", "then", "do", "else", "elif", "while", "until", "!", "{", "time"}
 END_KW = {"fi", "done", "esac", "}", "for", "case", "select"}
-CURL_RE = re.compile(r"curl -sSfL https://raw\.githubusercontent\.com/([^/\s]+)/([^/\s]+)/[0-9a-f]{40}/install\.sh \| sh -s -- -b \S+ (v[\d.]+)")
+# The one accepted way to install a release tool: the archive by tag, its sha256 checked BEFORE it is unpacked, then
+# unpacked and installed. The old `curl <installer> | sh` shape is deliberately NOT accepted (it is an unknown step shape, RED).
+def verified_archive(lines):
+    """-> (tool, version) when the step's whole run is the curl -o / sha256sum -c / tar / install sequence, else None."""
+    if len(lines) not in (4, 5):
+        return None
+    m = re.fullmatch(r"curl -sSfL -o (\S+) https://github\.com/anchore/([a-z]+)/releases/download/v([\d.]+)/\2_\3_linux_amd64\.tar\.gz", lines[0])
+    if not m:
+        return None
+    f, tool, ver = m.group(1), m.group(2), m.group(3)
+    if not re.fullmatch(r'echo "[0-9a-f]{64}  %s" \| sha256sum -c -' % re.escape(f), lines[1]): return None
+    if lines[2] != "tar -xzf %s %s" % (f, tool): return None
+    if lines[3] != "sudo install %s /usr/local/bin/%s" % (tool, tool): return None
+    if len(lines) == 5 and not re.fullmatch(r"rm -f %s %s( +#.*)?" % (re.escape(tool), re.escape(f)), lines[4]): return None
+    return tool, "v" + ver
 bad = []
 
 def logical_lines(script):
@@ -1057,11 +1072,12 @@ def unit_items(wf, fname):
                     items.append(("setup actions/setup-go", {"ref": ref, "with": dict(st.get("with") or {})}, where))
                 else:
                     items.append(("uses " + name, {}, where))
-            for ln in logical_lines(st.get("run", "")):
-                cm = CURL_RE.fullmatch(ln)
-                if cm:
-                    installed.add(cm.group(2))
-                    items.append(("install " + cm.group(2), {"mod": "curl", "ver": cm.group(3)}, where)); continue
+            lns = logical_lines(st.get("run", ""))
+            va = verified_archive(lns)
+            if va:
+                installed.add(va[0])
+                items.append(("install " + va[0], {"mod": "curl", "ver": va[1]}, where)); continue
+            for ln in lns:
                 for s_ in statements(ln):
                     for key, meta in classify(s_, installed):
                         items.append((key, meta, where))
@@ -1925,6 +1941,9 @@ pmut "a new make step in python-unit.yml" "python: .*make foo" "$PYWF" "        
       - run: make foo"
 pmut "the Go template's verify no longer has check-fast (discovery would drop it for nothing)" "go: discovery runs only .verify." "template/Makefile" "verify: check-fast lint" "verify: lint"
 # the reader is an allow-list: each form it does not parse exactly is RED, or is seen exactly
+SYFTCURL="          curl -sSfL -o syft.tar.gz https://github.com/anchore/syft/releases/download/v1.54.1/syft_1.54.1_linux_amd64.tar.gz"
+pmut "unit reader: the old curl-pipe-sh installer is RED, it cannot creep back" "go: unknown step shape in ci.yaml job sbom" "$GOWF" "$SYFTCURL" "          curl -sSfL https://raw.githubusercontent.com/anchore/syft/b254e6d92f28c3868a755f62fb3ca8f26e9fee76/install.sh | sh -s -- -b /usr/local/bin v1.54.1"
+pmut "unit reader: a syft install with no sha256 check is RED" "go: unknown step shape in ci.yaml job sbom" "$GOWF" "          echo \"c069905b391cc4c20a5ba65ad5c10be2a7ba074f8ea6ad203e24d14e303dad47  syft.tar.gz\" | sha256sum -c -" "          echo checked"
 CIANCHOR="        run: make probe-selftests"
 pmut "unit reader: make a b (the second target is taken too)" "go: .*.make b." "$GOWF" "$CIANCHOR" "$CIANCHOR
       - run: make a b"

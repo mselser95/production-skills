@@ -21,6 +21,7 @@ VENDORED=(
   scripts/error-handling-fitness.sh
   scripts/gate-hygiene-fitness.sh
   scripts/actions-pinned-fitness.sh
+  scripts/tool-install-integrity-fitness.sh
   scripts/actionlint-fitness.sh
   scripts/verify-attestation.sh
   scripts/workflow-permissions-fitness.sh
@@ -76,6 +77,7 @@ VENDORED=(
   scripts/tests/check-registries-selftest.sh
   scripts/tests/error-handling-fitness-selftest.sh
   scripts/tests/actions-pinned-fitness-selftest.sh
+  scripts/tests/tool-install-integrity-fitness-selftest.sh
   scripts/tests/actionlint-fitness-selftest.sh
   scripts/tests/verify-attestation-selftest.sh
   scripts/tests/workflow-permissions-fitness-selftest.sh

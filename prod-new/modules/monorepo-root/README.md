@@ -270,6 +270,7 @@ The root leg does NOT run these, on purpose (the list lives in the selftest; eac
 - `install gitleaks`, `run gitleaks`: a repo-wide secret scan, not a per-unit gate, and the root workflow has no secret-scan job: nothing scans a monorepo pull request for secrets here.
 - `install syft`, `run syft`: the SBOM of a built image; the root leg builds none.
 - `uses docker/build-push-action`: the image build; the root leg builds no image.
+- `script scripts/vuln-scan.sh` (ci.yaml `image-scan`): grype over the BUILT image's OCI tarball, bound to the attested digest; the root leg builds no image, so there is no tarball to scan (its `make vuln-scan` covers the source SBOM and the base image).
 - `uses docker/setup-buildx-action`, and `uses actions/attest-build-provenance` in `ci.yaml`'s `docker-build` job: the image's buildkit setup and its digest-bound provenance attestation; the root leg builds no image, so it has no digest to attest.
 - `make kill-durability`: SIGKILLs a real container (`scripts/kill-durability.sh`), so it needs a docker daemon and the unit's image, which the root leg does not build.
 - `make test-advisory`: advisory in the template (`continue-on-error: true`); this workflow forbids `continue-on-error`, so a blocking run would change its meaning.

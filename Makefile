@@ -25,7 +25,7 @@
 
 SHELL := /usr/bin/env bash
 PROBES := _shared/probes
-.PHONY: help forward-clock pin-drift hooks doctor prepush prepush-registry prepush-hygiene check-fast verify ci-status selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants flake-ledger
+.PHONY: help forward-clock pin-drift hooks doctor prepush prepush-registry prepush-summary prepush-hygiene check-fast verify ci-status selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants flake-ledger
 
 help:
 	@echo "doctor      read-only environment check (python3+PyYAML under -I, shellcheck, actionlint/gitleaks pins, go, hooks, docker/strace/gh/ssh info); one line per item with the fix; exit 1 if a REQUIRED one is missing"
@@ -79,17 +79,23 @@ prepush:
 prepush-registry:
 	@bash scripts/prepush-registry.sh
 
+prepush-summary:
+	@bash scripts/prepush-summary.sh lint
+
 # GREPQ-UNDER-PIPEFAIL, portably (gate-hygiene's own scan is blind on macOS): the guard runs it over the changed shell; this target over the guard itself.
 prepush-hygiene:
 	@bash scripts/prepush-hygiene.sh scripts/prepush-guard.sh
 
 # actionlint FIRST and locally -- see the ordering rule above.
 actionlint:
-	@command -v actionlint >/dev/null || { echo "actionlint missing -- install it: go install github.com/rhysd/actionlint/cmd/actionlint@latest" >&2; exit 2; }
+	@command -v actionlint >/dev/null || { echo "actionlint missing -- install it: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12" >&2; exit 2; }
 	@bash scripts/actionlint-pin-check.sh
 	@actionlint
 	@bash prod-new/template/scripts/workflow-permissions-fitness.sh --strict-run-exprs .github/workflows
-	@echo "actionlint: workflows valid, token least-privilege"
+	@bash prod-new/template/scripts/tool-install-integrity-fitness.sh
+	@bash prod-new/template/scripts/tool-install-integrity-fitness.sh prod-new/template/.github/workflows prod-new/template/scripts prod-new/template/Makefile prod-new/template-crud/Makefile
+	@bash prod-new/template/scripts/tool-install-integrity-fitness.sh $(wildcard prod-new/modules/*/.github/workflows) $(wildcard prod-new/modules/*/scripts) $(wildcard prod-new/modules/*/template/Makefile)
+	@echo "actionlint: workflows valid, token least-privilege, tool installs verified"
 
 # `make lint` is `scripts/lint-parallel.sh`: shellcheck at -S warning, with -x, over the
 # tracked shell scripts, ONE FILE PER shellcheck call, in parallel (LINT_JOBS, default

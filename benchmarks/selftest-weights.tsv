@@ -106,6 +106,7 @@ scripts/tests/prepush-budget-selftest.sh	8
 scripts/tests/prepush-extra-inputs-replay-selftest.sh	15
 scripts/tests/doctor-selftest.sh	2
 scripts/tests/prepush-guard-selftest.sh	7
+scripts/tests/prepush-summary-selftest.sh	8
 scripts/tests/crud-checkfast-parity-selftest.sh	2
 scripts/tests/registration-parity-selftest.sh	11
 scripts/tests/repo-units-selftest.sh	2

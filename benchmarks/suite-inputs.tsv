@@ -172,6 +172,7 @@ scripts/tests/prepush-budget-selftest.sh	.
 scripts/tests/prepush-extra-inputs-replay-selftest.sh	.
 scripts/tests/doctor-selftest.sh	.
 scripts/tests/prepush-guard-selftest.sh	.
+scripts/tests/prepush-summary-selftest.sh	.
 scripts/tests/suite-inputs-shards-selftest.sh	scripts/tests/suite-inputs-shards-selftest.sh	scripts/suite-inputs-ci.sh	benchmarks/suite-inputs-shards.tsv	benchmarks/suite-inputs.tsv	tool:uniq
 scripts/tests/report-cost-selftest.sh	.
 scripts/tests/secret-rules-selftest.sh	.
