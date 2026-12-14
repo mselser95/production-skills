@@ -104,7 +104,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `ds-gallery-selftest.sh` | 220 |
 | `ds-ui-selftest.sh` | 266 |
 | `evidence-cache-ci-selftest.sh` | 86 |
-| `evidence-record-selftest.sh` | 94 |
+| `evidence-record-selftest.sh` | 95 |
 | `evidence-shard-selftest.sh` | 114 |
 | `flake-ledger-selftest.sh` | 17 |
 | `gate-cache-wiring-selftest.sh` | 124 |
