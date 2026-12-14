@@ -1,4 +1,4 @@
-.PHONY: check-registries verify-standard verify-standard-group verify-standard-merge bench lint test race coverage architecture chaos e2e fuzz verify check-fast test-advisory kill-durability error-handling-fitness gate-hygiene-fitness actions-pinned-fitness verify-attestation-selftest workflow-permissions-fitness image-pinned-fitness dependabot-coverage-fitness repro-build-check help template-drift acceptance acceptance-audit probe-selftests acceptance-audit-selftest-run crash-only-selftest sim load soak
+.PHONY: check-registries verify-standard verify-standard-group verify-standard-merge bench lint test race coverage architecture chaos e2e fuzz verify check-fast test-advisory kill-durability error-handling-fitness gate-hygiene-fitness actions-pinned-fitness verify-attestation-selftest workflow-permissions-fitness image-pinned-fitness vuln-gate dependabot-coverage-fitness repro-build-check help template-drift acceptance acceptance-audit probe-selftests acceptance-audit-selftest-run crash-only-selftest sim load soak
 SHELL := /usr/bin/env bash
 
 # The root every gate script operates on: THIS directory. In the single layout
@@ -43,6 +43,7 @@ check-fast:
 	$(MAKE) verify-attestation-selftest
 	$(MAKE) workflow-permissions-fitness
 	$(MAKE) image-pinned-fitness
+	$(MAKE) vuln-gate
 	$(MAKE) dependabot-coverage-fitness
 	$(MAKE) repro-build-check
 	$(MAKE) crash-only-selftest
@@ -318,6 +319,16 @@ workflow-permissions-fitness:
 image-pinned-fitness:
 	bash scripts/tests/image-pinned-fitness-selftest.sh
 	bash scripts/image-pinned-fitness.sh
+
+# The image vulnerability gate's own half that needs no network: the selftest
+# proves scripts/vuln-gate.sh can fail, then the real allowlist
+# (.vuln-allowlist.tsv: id, reason, expiry <= 30 days) is validated, so an
+# expired or reasonless entry breaks check-fast the day it lapses. The scan itself
+# (grype on the built image, then vuln-gate.sh on its report) runs in CI: ci.yaml
+# `vuln-scan` on every push to main, nightly.yaml `vuln-scan` daily.
+vuln-gate:
+	bash scripts/tests/vuln-gate-selftest.sh
+	bash scripts/vuln-gate.sh --check-allowlist .vuln-allowlist.tsv
 
 dependabot-coverage-fitness:
 	bash scripts/tests/dependabot-coverage-fitness-selftest.sh

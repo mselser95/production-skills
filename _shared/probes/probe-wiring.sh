@@ -176,6 +176,8 @@ exc prod-new/template/scripts/actions-pinned-fitness.sh "executed in scaffolded 
 exc prod-new/template/scripts/verify-attestation.sh "executed in scaffolded repos by pr.yaml attest-build and a release/deploy step (selftest: make verify-attestation-selftest, inside check-fast); edited here, not run here"
 exc prod-new/template/scripts/workflow-permissions-fitness.sh "executed in scaffolded repos by the template Makefile (make workflow-permissions-fitness, inside check-fast); edited here, not run here"
 exc prod-new/template/scripts/image-pinned-fitness.sh "executed in scaffolded repos by the template Makefile (make image-pinned-fitness, inside check-fast); edited here, not run here"
+exc prod-new/template/scripts/vuln-gate.sh "executed in scaffolded repos by the template Makefile (make vuln-gate, inside check-fast) and by vuln-scan.sh in ci.yaml / pr.yaml / nightly.yaml; edited here, not run here"
+exc prod-new/template/scripts/vuln-scan.sh "executed in scaffolded repos by the vuln-scan job of ci.yaml, pr.yaml and nightly.yaml (needs network and the grype DB); edited here, not run here"
 exc prod-new/template/scripts/dependabot-coverage-fitness.sh "executed in scaffolded repos by the template Makefile (make dependabot-coverage-fitness, inside check-fast); edited here, not run here"
 exc prod-new/template/scripts/reproducible-build-check.sh "executed in scaffolded repos by the template Makefile (make repro-build-check, inside check-fast); edited here, not run here"
 exc prod-new/template/scripts/kill-durability.sh "executed in scaffolded repos by the template Makefile or its workflows; edited here, not run here"
