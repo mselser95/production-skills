@@ -104,8 +104,9 @@ invalid (`.descriptor.db.status.valid`) exits 1.
   in go1.26.12; golang.org/x/net v0.57.0 -> v0.64.0; otel v1.45.0 -> v1.47.0;
   grpc v1.83.0 -> v1.83.1) with the local toolchain go1.26.6 = go.mod's `go`
   line. So the template's own deps and `go 1.26.6` are stale: a scaffolded repo's
-  existing govulncheck job is red today. Bumping them (go.mod, go.sum, the
-  Dockerfile's golang digest) is a separate change, not made here.
+  existing govulncheck job is red today. Fixed 2026-12-14: template go.mod/go.sum now go 1.26.12, x/net v0.64.0, otel v1.47.0,
+  grpc v1.83.2 (grype blocks 1.83.1); Dockerfile golang:1.26 digest already is 1.26.12.
+  Fresh events+crud: govulncheck 0 called, vuln-scan 0 matches.
 - `scripts/vuln-scan.sh` end to end (real syft/grype, network): 17 matches,
   9 blocking (x/net Critical/High, grpc High), exit 1; with those ids allowlisted
   (10-day expiry) 0 blocking, exit 0.
