@@ -35,6 +35,12 @@
 # suite that ran with no row (a new suite nobody recorded): silently dropping a suite used to
 # pass, and a missing row was only a printed NEW. `--write` rewrites the file from scratch
 # from exactly the suites that ran, so after it rows and suites agree by construction.
+# STALENESS (a warning, never a verdict): a row more than STALE_SLACK (4) cases BELOW the count
+# the pass measured prints `STALE <suite> <row>-><measured>` and one summary line, exit status unchanged.
+# The gate fires only on a fall, so a row left low hides a later drop of the cases added since;
+# a warning (not a failure) because every PR that adds cases would otherwise have to touch this
+# shared table and conflict with its neighbours. Refresh from a green master CI run's evidence
+# (the per-shard results.tsv, the counts this gate itself reads), not from a laptop run.
 # Exit: 0 no regression · 1 a count fell · 2 refused to answer
 set -uo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/.." || exit 2
@@ -150,7 +156,9 @@ if [[ "${1:-}" == "--write" ]]; then
     echo
     echo "**This is a trend, not a target.** The gate fires in one direction only: a"
     echo "count that FALLS. There is no correct number of cases, and a floor invented"
-    echo "here would be a threshold nobody derived."
+    echo "here would be a threshold nobody derived. A row more than 4 cases below the"
+    echo "measured count only WARNS (stale), so refresh the rows from the latest green"
+    echo "master CI evidence (per-shard results.tsv) when it does."
     echo
     echo "| selftest | cases |"
     echo "|---|---|"
@@ -190,13 +198,17 @@ summarize_red() {
   (( ${#line} <= 190 )) || line="${line:0:150}... (+$(( ${#line} - 150 )) chars, see the log)"
   echo "$line" >&2
 }
-fell=0; mismatch=0; FELL_SUM=""; NEW_SUM=""; MISS_SUM=""
+STALE_SLACK=4
+fell=0; mismatch=0; FELL_SUM=""; NEW_SUM=""; MISS_SUM=""; STALE_SUM=""; stale=0
 for i in "${!NAMES[@]}"; do
   was=$(grep -E "^\| \`${NAMES[$i]}\` \|" "$BASELINE" | awk -F'|' '{gsub(/ /,"",$3); print $3}')
   [[ -n "$was" ]] || { echo "  NEW      ${NAMES[$i]} (${COUNTS[$i]} cases) -- ran, but has no row in the baseline (it is regenerated in the Linux container, never on a laptop: make mutation-baseline)" >&2; mismatch=$((mismatch+1)); NEW_SUM+="${NEW_SUM:+, }${NAMES[$i]}"; continue; }
   if (( COUNTS[i] < was )); then
     echo "  FELL     ${NAMES[$i]}  $was -> ${COUNTS[$i]} case(s)" >&2; fell=$((fell+1))
     FELL_SUM+="${FELL_SUM:+; }${NAMES[$i]} $was->${COUNTS[$i]}"
+  elif (( COUNTS[i] - was > STALE_SLACK )); then
+    echo "  STALE    ${NAMES[$i]}  recorded $was, measured ${COUNTS[$i]} (more than $STALE_SLACK below)" >&2; stale=$((stale+1))
+    STALE_SUM+="${STALE_SUM:+, }${NAMES[$i]} $was->${COUNTS[$i]}"
   fi
 done
 # the other direction: a recorded row whose suite did not run in this pass
@@ -230,5 +242,6 @@ if (( fell > 0 )); then
   summarize_red; exit 1
 fi
 
+(( stale == 0 )) || echo "mutation-baseline: WARNING $stale row(s) more than $STALE_SLACK cases below the measured count (a later drop of the new cases would go unseen); refresh from the latest green master CI evidence: $STALE_SUM" >&2
 (( from_pass + from_hit == 0 )) || echo "mutation-baseline: $from_pass suite count(s) from executed lines, $from_hit from cached PASS counts, of ${#NAMES[@]}"
 echo "mutation-baseline: ${#NAMES[@]} suite(s), $total case(s), none fell"

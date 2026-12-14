@@ -46,7 +46,7 @@ PROMOTION_TODAY=2026-12-14 case_ "pending-probe on the expiry date -> RED" 1 "$s
 PROMOTION_TODAY=2027-01-01 case_ "pending-probe after expiry -> RED" 1 "$sd/promotion-check.sh" "$tmp/new"
 mm() { mkdir -p "$tmp/m$1"; cp "$sd/promotion-"*.txt "$tmp/m$1/"; sed "$2" "$subject" >"$tmp/m$1/promotion-check.sh"; }
 mm 1 's/^\( *\)if name in frozen:.*$/\1if True:/'
-case_ "mutant (accept any legacy) lets a new legacy task through" 0 "$tmp/m1/promotion-check.sh" "$tmp/new"
+PROMOTION_TODAY=2026-12-13 case_ "mutant (accept any legacy) lets a new legacy task through" 0 "$tmp/m1/promotion-check.sh" "$tmp/new"
 mm 2 's/ and today < pending\[name\]:.*$/:/'
 PROMOTION_TODAY=2027-01-01 case_ "mutant (ignore expiry) lets an expired entry through" 0 "$tmp/m2/promotion-check.sh" "$tmp/new"
 echo "$ok ok, $failed failed"
