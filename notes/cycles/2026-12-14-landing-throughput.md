@@ -85,6 +85,11 @@ Reading:
   inside a red episode (fixes), 1 was held across one.
 - Landing latency measures commit to master (agents commit once, near the end of their work, so this is the landing pipeline, not task time): p50
   4 min, p90 32 min. The p90 is the retry loop above, not CI.
+  **Survivor bias:** this figure counts only branches that LANDED. Branches that were finished but sat parked for hours (today p117, p124, p125,
+  p127, p139, p141) are absent, so p50/p90 understate the real wait from done to master. The snapshot cannot count them: `git.tsv` is master's
+  history, and a branch that has not landed has no commit reachable from master, so its commits and its `into pNNN/` merges never enter it. The
+  six names above are from the session log, not from the snapshot; a count needs `git for-each-ref refs/remotes/origin` (or the worktree list)
+  captured at snapshot time, which `collect` does not do yet.
 
 ## Queueing: what one merge-queue lane implies
 
