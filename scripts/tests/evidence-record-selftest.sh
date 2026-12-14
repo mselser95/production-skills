@@ -13,6 +13,7 @@
 # only needs a different RESULTS FILE copies one recorded file and edits a column (the matching rules themselves are
 # pinned one by one in run-once-selftest.sh), and cases that share a fixture share a scratch repo.
 # Usage: evidence-record-selftest.sh [--only hostile]   (--only runs just the accident-class cases)
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detached git maintenance in a temp repo that is later copied/removed (race-classes-selftest GITMAINT)
 set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 unset EVIDENCE_RESULTS EVIDENCE_RUN_ID EVIDENCE_MAX_AGE MAKEFLAGS MFLAGS EVIDENCE_CLEAN_ENV CI # CI: the attest is strict under CI + a run id (evidence-shard-selftest.sh pins that); these cases model the local one

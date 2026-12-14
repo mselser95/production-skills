@@ -4,6 +4,7 @@
 # tests the assembler. Hermetic, sequential, no network.
 # ASSEMBLE=<path> runs another copy of the assembler; BASE_FIXTURE=<path> another golden fixture (mutation proofs).
 # Exit: 0 all ok - 1 a case failed - 2 zero cases ran.
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detached git maintenance in a temp repo that is later copied/removed (race-classes-selftest GITMAINT)
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -14,6 +15,7 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/assemble-parity.XXXXXX")" || exit 2
 absd="$(mktemp -d /tmp/aa.XXXXXX)" || exit 2   # a SHORT absolute path: the 64-character cap would refuse a long one first
 trap 'chmod -R u+rwx "$tmp" 2>/dev/null; rm -rf "$tmp" "$absd"' EXIT   # a case may leave a 000 / 500 directory
 mkdir -p "$tmp/dt"; export DIRECT_TMP="$tmp/dt"   # direct.py creates its directories here, so the trap removes them
+mkdir -p "$tmp/tmproot"; export TMPDIR="$tmp/tmproot"   # PRIVATE temp root: the leak check below must see only THIS run's tmp* (a shared-root glob counts a concurrent run's dirs as leaks: race-classes-selftest SHAREDGLOB)
 tmpnames() { local x; for x in "${TMPDIR:-/tmp}"/tmp*; do [[ -e "$x" ]] && echo "${x##*/}"; done | sort; }
 tmp_before="$(tmpnames)"
 

@@ -4,6 +4,7 @@
 # Hermetic. One line per case, then "N ok, M failed". Exit 0 | 1 | 2.
 # Mutation (two): a copy of the subject that ignores the ledger (line marked MUT:ledger) must let the seen-before case through.
 # provenance: candidate (ttl 2027-03-01) -- pinning: false; the rule is the hypothesis of notes/papers/2026-12-12-heldout-contamination.md
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detached git maintenance in a temp repo that is later copied/removed (race-classes-selftest GITMAINT)
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 subject="$here/../../benchmarks/eval/heldout-seen-check.sh"

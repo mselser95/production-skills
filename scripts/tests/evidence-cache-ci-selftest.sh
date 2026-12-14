@@ -9,6 +9,7 @@
 # provenance: candidate; ttl: 2027-03-05; pinning: true
 # Hermetic: scratch git repos holding the REAL run-once.sh and gate-run-cached.sh, a copy of evidence-record.sh whose suite
 # lists are replaced by one fake suite. HOME and XDG_CACHE_HOME are scratch; no network; stdin from /dev/null.
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detached git maintenance in a temp repo that is later copied/removed (race-classes-selftest GITMAINT)
 set -uo pipefail
 
 case ${BASH_SOURCE[0]} in */*) here=$(cd "${BASH_SOURCE[0]%/*}" && pwd) ;; *) here=$(pwd) ;; esac
