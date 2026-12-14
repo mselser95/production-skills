@@ -1,0 +1,2 @@
+# TRACE-FAULT ledger of scripts/suite-inputs-check.sh: `<run id>TAB<suite>TAB<TRACE-FAULT|ok>`, appended BY HAND from the `ledger line:` a CI run prints.
+# The 3rd TRACE-FAULT in a row for one suite FAILs the job (see the script header). Not a suite input.
