@@ -82,7 +82,9 @@ if [[ "$plan" == 0 && -z "${PREPUSH_IN_WT:-}" && -z "${CI:-}${GITHUB_ACTIONS:-}"
     # tips are a chain by ancestry and --topo-order visits them newest first; a commit with no run of its own is walked past.
     commits=$(git rev-list --topo-order -n "$walk" "$tipsha" 2>/dev/null || true)
     for cur in $commits; do
-      st=$(bash "$cis" conclusion "$cur" 2>/dev/null | head -n1 | tr -d '[:space:]') || st=""
+      # ci-status.sh exits 1 for failure and 2 for pending (its documented contract) AND prints the word: under pipefail a `|| st=""` here
+      # wiped the word of every red commit, so this check never refused anything (found 2026-12-14). The word is the verdict, not the rc.
+      st=$(bash "$cis" conclusion "$cur" 2>/dev/null | head -n1 | tr -d '[:space:]' || true)
       case "$st" in
         success) break ;;
         failure) redsha="$cur"; break ;;
