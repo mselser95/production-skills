@@ -85,6 +85,7 @@ scripts/tests/forward-clock-suites-selftest.sh	40
 scripts/tests/gate-cache-wiring-selftest.sh	17
 scripts/tests/gate-run-cached-selftest.sh	35
 scripts/tests/go-unit-root-selftest.sh	29
+scripts/tests/grype-db-pin-selftest.sh	4
 scripts/tests/host-live-smoke-selftest.sh	45
 scripts/tests/install-hosts-mutations-selftest.sh	25
 scripts/tests/install-hosts-selftest.sh	52
