@@ -10,6 +10,7 @@ GITMAINT | _shared/probes/probe-false-fail-selftest.sh | git init -q . && git ad
 GITMAINT | _shared/probes/prove-mutation-selftest.sh | git init -q . && git config user.email t@t && git config use | pending fix: p111 batch N (git repo created without maintenance.auto off)
 GITMAINT | _shared/probes/provenance-headers-selftest.sh | git init -q . && git config user.email t@t && git config use | pending fix: p111 batch N (git repo created without maintenance.auto off)
 GITMAINT | _shared/probes/lib/shard-selftest-core.sh | && git init -q && git add -A && git -c user.email=t@t -c use | pending fix: p111 batch N (git repo created without maintenance.auto off)
+GITMAINT | scripts/tests/shard-model-selftest.sh | git -C "$B" init -q . && git -C "$B" add -A && git -C "$B" -c user.email=t@t | pending fix: p111 batch N (git repo created without maintenance.auto off)
 GITMAINT | _shared/probes/write-mask-check-selftest.sh | git init -q . && git config user.email t@t && git config use | pending fix: p111 batch N (git repo created without maintenance.auto off)
 GITMAINT | benchmarks/eval/corpus/prod-ops/rebase-ejected-pr/reference/solve.sh | git clone -q "$wd" "$tmp/w" | pending fix: p111 batch N (git repo created without maintenance.auto off)
 GITMAINT | benchmarks/eval/corpus/prod-review/_lib/grade_findings_selftest.py | sh(["git", "init", "-q"], d) | pending fix: p111 batch N (git repo created without maintenance.auto off)
