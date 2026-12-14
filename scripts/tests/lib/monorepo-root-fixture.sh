@@ -1437,7 +1437,7 @@ if [[ "${*: -3:1}" == */list.mk ]]; then
   lm="${*: -3:1}"; echo "list" >> "$F2LOG"
   [[ "${F2:-}" == nhang ]] && exec sleep 30
   printf '%s\n' "${*: -5:1}" > "${lm%list.mk}list.tmp$$" && mv "${lm%list.mk}list.tmp$$" "${lm%list.mk}list.out"
-  [[ "${F2:-}" == lhang ]] && exec sleep 30
+  [[ "${F2:-}" == lhang ]] && { echo $$ > "$F2LOG.pid"; exec sleep 30; }
   exit 2
 fi
 [[ "${F2:-}" == qhang && "$last" != __monorepo_probe_* ]] && exec sleep 30
@@ -1452,9 +1452,18 @@ if _fork():
         open(F2LOG, "w").close(); os.environ["F2"] = mode; t = time.time(); o = lpun(FR2); return o, time.time() - t, open(F2LOG).read().split()
     m.MAKE_TIMEOUT = 4.0; m.PROBE_TIMEOUT = 1.0
     out, el, ls = f2("lhang")
-    say(out == [] and 1 <= el < 4 and ls == ["list"],
-        "a list pass that wrote its list and then hangs: it is waited for up to its limit (1 s here, %.1fs), then ended, and the complete list is used (judged from the later questions, no finding)" % el,
-        "%s %s %s" % (out, el, ls))
+    # What it proves: the pass is waited for at least its limit, then ENDED (the process the fake left sleeping is gone: exit evidence, polled
+    # up to 10 s since reaping is not instant), and the complete list is used. No wall-time upper bound at the limit's scale (a shared
+    # runner stretched 1 s to 4.4 s): `el < 25` is only the hang guard, the fake sleeps 30, so a pass that is never ended or waited for in full is RED.
+    pid = int(open(F2LOG + ".pid").read().split()[0]) if os.path.exists(F2LOG + ".pid") else 0; gone = False
+    for _ in range(100):
+        try: os.kill(pid, 0)
+        except (ProcessLookupError, OverflowError, ValueError): gone = True; break
+        except PermissionError: pass
+        time.sleep(0.1)
+    say(out == [] and 1 <= el < 25 and ls == ["list"] and pid > 0 and gone,
+        "a list pass that wrote its list and then hangs: it is waited for up to its limit (1 s here), then ended (its process is gone), and the complete list is used (judged from the later questions, no finding)",
+        "%s %s %s pid=%s gone=%s" % (out, el, ls, pid, gone))
     out, el, ls = f2("chang")
     say(len(out) == 2 and all("did not answer in 1 s" in l for l in out), "a control that hangs: the finding prints the limit that applied, 1 s (PROBE_TIMEOUT), not the 4 s question limit", "\n".join(out))
     out, el, ls = f2("qhang")
