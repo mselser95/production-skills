@@ -53,7 +53,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `pin-drift-selftest.sh` | 32 |
 | `policy-coverage-selftest.sh` | 10 |
 | `prepush-budget-selftest.sh` | 27 |
-| `prepush-checkfast-selection-selftest.sh` | 37 |
+| `prepush-checkfast-selection-selftest.sh` | 38 |
 | `stub-contract-selftest.sh` | 18 |
 | `suite-stamp-selftest.sh` | 15 |
 | `suite-stamp-carry-selftest.sh` | 15 |
