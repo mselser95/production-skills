@@ -154,7 +154,6 @@ prod-new/modules/db-postgres/scripts/tests/db-outbox-selftest.sh	21
 prod-new/modules/db-postgres/scripts/tests/db-pin-check-selftest.sh	8
 prod-new/modules/db-postgres/scripts/tests/db-pin-verify-live-selftest.sh	3
 prod-new/modules/db-postgres/scripts/tests/db-sql-text-selftest.sh	21
-prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh	94
 prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh	18
 prod-new/modules/infra-ansible/scripts/tests/infra-ansible-selftest.sh	6
 prod-new/modules/infra-kubernetes/scripts/tests/infra-kubernetes-selftest.sh	20
@@ -181,4 +180,7 @@ prod-new/template/scripts/tests/check-template-drift-selftest.sh	18
 prod-new/template/scripts/tests/probe-selftests-skip-selftest.sh	1
 scripts/tests/eval-heldout-seen-selftest.sh	1
 scripts/tests/actionlint-pin-check-selftest.sh	10
+scripts/tests/sqlite-a-selftest.sh	40
+scripts/tests/sqlite-b-selftest.sh	28
+scripts/tests/sqlite-c-selftest.sh	28
 scripts/tests/suite-stamp-selftest.sh	8

@@ -138,6 +138,9 @@ master CI evidence (per-shard results.tsv) when it does.
 | `suite-inputs-check-selftest.sh` | 66 |
 | `suite-inputs-shards-selftest.sh` | 2 |
 | `report-cost-selftest.sh` | 18 |
+| `sqlite-a-selftest.sh` | 14 |
+| `sqlite-b-selftest.sh` | 68 |
+| `sqlite-c-selftest.sh` | 55 |
 | `sqs-terraform-contract-selftest.sh` | 4 |
 | `template-vendored-list-selftest.sh` | 7 |
 | `template-workflow-pins-selftest.sh` | 581 |
@@ -151,4 +154,4 @@ master CI evidence (per-shard results.tsv) when it does.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 51 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **10311** |
+| **total** | **10448** |
