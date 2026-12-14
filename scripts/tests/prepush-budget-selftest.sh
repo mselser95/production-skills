@@ -13,6 +13,8 @@ catchers="${CATCHERS_TSV:-$root/benchmarks/prepush-extra-inputs.tsv}"
 for v in $(env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/\1/p'); do case "$v" in GIT_EDITOR|GIT_PAGER|GIT_SSH|GIT_SSH_COMMAND|GIT_ASKPASS|GIT_TERMINAL_PROMPT) ;; *) unset "$v" ;; esac; done
 unset PREPUSH_HEAVY PREPUSH_SUITE_BUDGET PREPUSH_WALL_BUDGET PREPUSH_IN_WT
 T="$(mktemp -d "${TMPDIR:-/tmp}/pe-budget.XXXXXX")" || exit 2
+# hermetic: the guard's red-master check must never read live master state; a green stub (real exit contract) is what it sees. A selftest that tests the check itself lives in prepush-guard-selftest.sh.
+printf '#!/usr/bin/env bash\necho success\nexit 0\n' > "$T/ci-green.sh"; export PREPUSH_CI_STATUS="$T/ci-green.sh" # MUT:hermetic
 trap 'rm -rf "$T"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 CASES=0; FAILED=0
