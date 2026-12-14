@@ -33,6 +33,11 @@
 #           mapping data (benchmarks/*.tsv), so it replays any historical diff against today's mapping; the recall measure uses it
 #           (notes/papers/2026-12-12-prepush-selection-recall.md). Exit 0.
 # Exit: 0 clean, 1 a check failed or heavy suites need PREPUSH_HEAVY=ok, 2 the guard itself could not run (never a pass).
+# Red master: a push is REFUSED (exit 1) while the newest CONCLUDED CI run on origin/master's first-parent line (success or failure; cancelled,
+#   pending and run-less commits are walked past, up to PREPUSH_RED_WALK=8) is a failure, because a push onto a red master cannot tell its own
+#   red from the inherited one (2026-12-12/14 history, notes/papers/2026-12-13-semantic-merge-conflicts.md: 49 of 61 red heads sat on a red parent).
+#   The fix-forward push says so: PREPUSH_RED_MASTER=fix. Read through scripts/ci-status.sh (shared cache; PREPUSH_CI_STATUS overrides the path);
+#   an unreadable status fails OPEN with a note (CI is the net). Skipped under CI and for --plan.
 # bash 3.2 clean (macOS): no mapfile, no associative arrays, no bare empty-array expansion.
 set -uo pipefail
 
@@ -60,6 +65,34 @@ fi
 if [[ "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
   # Unknown remote tip / new branch with no local base: judge against the EMPTY tree -- everything counts as changed (fail closed).
   base=$(git hash-object -t tree /dev/null)
+fi
+
+# ---- red master -----------------------------------------------------------------------------------------------------------------
+if [[ "$plan" == 0 && -z "${PREPUSH_IN_WT:-}" && -z "${CI:-}${GITHUB_ACTIONS:-}" ]]; then
+  cis="${PREPUSH_CI_STATUS:-scripts/ci-status.sh}"
+  tipsha=$(git rev-parse -q --verify origin/master 2>/dev/null || true)
+  if [[ -n "$tipsha" && -r "$cis" ]]; then
+    redsha=""; cur="$tipsha"; steps=0; walk="${PREPUSH_RED_WALK:-8}"
+    case "$walk" in ''|*[!0-9]*) walk=8 ;; esac
+    while [[ -n "$cur" && "$steps" -lt "$walk" ]]; do
+      st=$(bash "$cis" conclusion "$cur" 2>/dev/null | head -n1 | tr -d '[:space:]') || st=""
+      case "$st" in
+        success) break ;;
+        failure) redsha="$cur"; break ;;
+      esac
+      cur=$(git rev-parse -q --verify "$cur^1" 2>/dev/null || true); steps=$((steps+1))
+    done
+    if [[ -n "$redsha" ]]; then
+      if [[ "${PREPUSH_RED_MASTER:-}" == fix ]]; then
+        echo "prepush-guard: origin/master is RED at ${redsha:0:8}; PREPUSH_RED_MASTER=fix -- pushing as a fix-forward" >&2
+      else
+        echo "prepush-guard: REFUSED -- origin/master's newest concluded CI run is RED at ${redsha:0:8} ($steps commit(s) below the tip)." >&2
+        echo "  A push onto a red master hides its own failure in the inherited one. Wait for the fix, or if THIS push is the fix:" >&2
+        echo "  PREPUSH_RED_MASTER=fix git push ...   (scripts/ci-status.sh failures ${redsha:0:8} names what is red)" >&2
+        exit 1
+      fi
+    fi
+  fi
 fi
 
 TMPBASE="${TMPDIR:-/tmp}"
@@ -340,13 +373,41 @@ fi
   elif (( nsuites > 0 )); then
     if (( wsum <= budget )); then
       cut -f1 "$T/suites.run" > "$T/suites.list"
-      job suites "xargs -P 4 -I{} bash -c 'f=\$1; s=\$SECONDS; if o=\$(bash \"\$f\" 2>&1); then if [ -f scripts/prepush-summary.sh ] && grep -qxF \"\$f\" '$T/changed' && ! m=\$(printf \"%s\\n\" \"\$o\" | bash scripts/prepush-summary.sh output \"\$f\" 2>&1); then echo \"FAIL \$f -- summary line not countable by the mutation-trend gate; reproduce: bash \$f | bash scripts/prepush-summary.sh output \$f\"; printf \"%s\\n\" \"\$m\"; exit 1; fi; echo \"ok   \$f (\$((SECONDS-s))s)\"; else echo \"FAIL \$f -- reproduce: bash \$f\"; printf \"%s\\n\" \"\$o\" | tail -n 25; exit 1; fi' _ {} < '$T/suites.list'"
+      job suites "xargs -P 4 -I{} bash -c 'f=\$1; s=\$SECONDS; if o=\$( if [ -f scripts/run-suite.sh ]; then bash scripts/run-suite.sh \"\$f\"; else bash \"\$f\"; fi 2>&1 ); then if [ -f scripts/prepush-summary.sh ] && grep -qxF \"\$f\" '$T/changed' && ! m=\$(printf \"%s\\n\" \"\$o\" | bash scripts/prepush-summary.sh output \"\$f\" 2>&1); then echo \"FAIL \$f -- summary line not countable by the mutation-trend gate; reproduce: bash \$f | bash scripts/prepush-summary.sh output \$f\"; printf \"%s\\n\" \"\$m\"; exit 1; fi; echo \"ok   \$f (\$((SECONDS-s))s)\"; else echo \"FAIL \$f -- reproduce: bash \$f\"; printf \"%s\\n\" \"\$o\" | tail -n 25; exit 1; fi' _ {} < '$T/suites.list'"
     elif [[ "${PREPUSH_HEAVY:-}" == ok ]]; then
-      echo "prepush-guard: PREPUSH_HEAVY=ok -- SKIPPING $nsuites suite(s) of ~${wsum}s weight (budget ${budget}s):"; cut -f1 "$T/suites.run" | sed 's/^/  skipped: /'
+      # PREPUSH_HEAVY=ok is an ACKNOWLEDGEMENT, not a claim: it is accepted per suite only against a PASSING stamp for the CURRENT input digest
+      # (scripts/suite-stamp.sh, written by scripts/run-suite.sh and by this guard's own runs). A suite the host cannot run (a tool it needs is
+      # absent: benchmarks/prepush-host-needs.tsv) is deferred to CI by name, never refused and never stamped.
+      if [[ ! -f scripts/suite-stamp.sh ]]; then
+        echo "prepush-guard: PREPUSH_HEAVY=ok -- WARNING: scripts/suite-stamp.sh is absent from this tree, so NOTHING is checked: SKIPPING $nsuites suite(s) of ~${wsum}s weight (budget ${budget}s):" >&2
+        cut -f1 "$T/suites.run" | sed 's/^/  skipped: /'
+      else
+        : > "$T/hv.bad"; : > "$T/hv.ok"; : > "$T/hv.ci"
+        while IFS=$'\t' read -r s w; do
+          [[ -n "$s" ]] || continue
+          v=$(bash scripts/suite-stamp.sh check "$s" 2>/dev/null); vrc=$?
+          case "$vrc" in
+            0) printf '%s\n' "$s" >> "$T/hv.ok" ;;
+            4) printf '%s\t%s\n' "$s" "${v#host-incapable }" >> "$T/hv.ci" ;;
+            *) printf '%s\t%s\n' "$s" "${v:-unreadable (exit $vrc)}" >> "$T/hv.bad" ;;
+          esac
+        done < "$T/suites.run"
+        while IFS=$'\t' read -r s tool; do
+          echo "prepush-guard: deferred: $s -- this host lacks '$tool'; CI runs it (not stamped, not refused)" >&2
+        done < "$T/hv.ci"
+        if [[ -s "$T/hv.bad" ]]; then
+          echo "prepush-guard: PREPUSH_HEAVY=ok REFUSED: $(wc -l < "$T/hv.bad" | tr -d ' ') listed suite(s) have no passing stamp for the current inputs (the acknowledgement is evidence, not a claim):" >&2
+          awk -F'\t' '{printf "  %s: %s stamp  run: bash scripts/run-suite.sh %s\n", $1, $2, $1}' "$T/hv.bad" >&2
+          echo "BLOCKED" > "$T/heavy"
+        else
+          echo "prepush-guard: PREPUSH_HEAVY=ok -- accepted on evidence: $(wc -l < "$T/hv.ok" | tr -d ' ') suite(s) of ~${wsum}s weight (budget ${budget}s) have a passing stamp for the current inputs, $(wc -l < "$T/hv.ci" | tr -d ' ') deferred to CI (host lacks a tool); SKIPPING $nsuites suite(s):"
+          cut -f1 "$T/suites.run" | sed 's/^/  skipped: /'
+        fi
+      fi
     else
       echo "prepush-guard: $nsuites suite(s) read the changed files, ~${wsum}s of weight, over the ${budget}s budget:" >&2
       awk -F'\t' '{printf "  %s (~%ss)  reproduce: bash %s\n", $1, $2, $1}' "$T/suites.run" >&2
-      echo "prepush-guard: run them, then push with PREPUSH_HEAVY=ok git push ..." >&2
+      echo "prepush-guard: run each with: bash scripts/run-suite.sh <suite> (it stamps the result), then push with PREPUSH_HEAVY=ok git push ... -- the guard accepts the acknowledgement only for suites with a passing stamp" >&2
       echo "BLOCKED" > "$T/heavy"
     fi
   fi
