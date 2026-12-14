@@ -17,7 +17,8 @@ for c in "2030-01-07 ok rc=0" "2030-01-08 WARN rc=0" "2030-01-30 WARN rc=0" "203
 check "age: a bad date is exit 2" "rc=2" "$(a 2030-13-45 | tail -1)"
 check "age: GRYPE_DB_TODAY injects the clock" "FAIL" "$(GRYPE_DB_TODAY=2030-03-01 GRYPE_DB_PIN_FILE="$T/age.pin" bash "$age" 2>&1 | awk '{print $1}')"
 # the live pin: well formed, and not already past its limit on its own build date + 29 days
-check "live pin: sha is 64 hex" "yes" "$(bash "$prep" sha | grep -Eq '^[0-9a-f]{64}$' && echo yes || echo no)"
+livesha="$(bash "$prep" sha)"; [[ "$livesha" =~ ^[0-9a-f]{64}$ ]] && livesha=yes || livesha=no
+check "live pin: sha is 64 hex" "yes" "$livesha"
 built="$(sed -n 's/^GRYPE_DB_BUILT=//p' "$root/scripts/grype-db.pin")"
 d29="$(python3 -I -c 'import sys,datetime as d; print(d.date.fromisoformat(sys.argv[1])+d.timedelta(days=29))' "$built")"
 d31="$(python3 -I -c 'import sys,datetime as d; print(d.date.fromisoformat(sys.argv[1])+d.timedelta(days=31))' "$built")"
