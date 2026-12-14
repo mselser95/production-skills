@@ -176,6 +176,7 @@ exc prod-new/template/scripts/actions-pinned-fitness.sh "executed in scaffolded 
 exc prod-new/template/scripts/tool-install-integrity-fitness.sh "executed in scaffolded repos by the template Makefile (make tool-install-integrity-fitness, inside check-fast); edited here, not run here"
 exc prod-new/template/scripts/actionlint-fitness.sh "executed in scaffolded repos by the template Makefile (make actionlint-fitness, inside check-fast); edited here, not run here"
 exc prod-new/template/scripts/verify-attestation.sh "executed in scaffolded repos by pr.yaml attest-build and a release/deploy step (selftest: make verify-attestation-selftest, inside check-fast); edited here, not run here"
+exc prod-new/template/scripts/verify-image.sh "executed in scaffolded repos by a deploy/promote step and make verify-image; its selftest and wiring fitness run in check-fast (make verify-image-fitness); edited here, not run here"
 exc prod-new/template/scripts/workflow-permissions-fitness.sh "executed in scaffolded repos by the template Makefile (make workflow-permissions-fitness, inside check-fast); edited here, not run here"
 exc prod-new/template/scripts/image-pinned-fitness.sh "executed in scaffolded repos by the template Makefile (make image-pinned-fitness, inside check-fast); edited here, not run here"
 exc prod-new/template/scripts/vuln-gate.sh "executed in scaffolded repos by the template Makefile (make vuln-gate, inside check-fast) and by vuln-scan.sh in ci.yaml / pr.yaml / nightly.yaml; edited here, not run here"

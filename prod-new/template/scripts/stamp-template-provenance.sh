@@ -24,6 +24,7 @@ VENDORED=(
   scripts/tool-install-integrity-fitness.sh
   scripts/actionlint-fitness.sh
   scripts/verify-attestation.sh
+  scripts/verify-image.sh
   scripts/workflow-permissions-fitness.sh
   scripts/image-pinned-fitness.sh
   scripts/vuln-gate.sh
@@ -80,6 +81,7 @@ VENDORED=(
   scripts/tests/tool-install-integrity-fitness-selftest.sh
   scripts/tests/actionlint-fitness-selftest.sh
   scripts/tests/verify-attestation-selftest.sh
+  scripts/tests/verify-image-selftest.sh
   scripts/tests/workflow-permissions-fitness-selftest.sh
   scripts/tests/image-pinned-fitness-selftest.sh
   scripts/tests/vuln-gate-selftest.sh
