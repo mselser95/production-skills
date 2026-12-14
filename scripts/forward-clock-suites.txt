@@ -51,3 +51,4 @@ benchmarks/eval/selftest.sh#kp0
 benchmarks/eval/selftest.sh#kp1
 benchmarks/eval/selftest.sh#kp2
 benchmarks/eval/selftest.sh#kp3
+prod-new/template/scripts/tests/vuln-gate-selftest.sh
