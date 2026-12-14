@@ -104,36 +104,6 @@ small. These rules are what that measurement bought; each names its share.
 - No visible-oracle-only acceptance: a green gate the agent can see is not
   evidence (2605.21384, 2606.28430).
 
-## Landing a fan-out: one at a time per host
-
-When several agents push to the same trunk from ONE host, land them through `scripts/land-lock.sh` (selftest
-`scripts/tests/land-lock-selftest.sh`). Four rules:
-
-1. **One landing at a time per host.** `scripts/land-lock.sh <cmd>` holds a host-wide lock (noclobber file, dead-pid reclaim, a live
-   holder is warned about after `LAND_LOCK_STALE_MIN` minutes, never stolen; `LAND_LOCK_DIR` picks a directory every pusher shares)
-   across fetch, merge, the stale suites and the push. While it is held trunk does not move, so fresh stamps stay fresh.
-2. **Slow work BEFORE the lock.** Tests, lint, your own merges and fixes run outside it; inside, only what the pre-push guard lists as
-   stale, run directly (not behind the slot limiter: the holder must not queue behind non-landing work). A merge conflict means
-   release, resolve outside, retake. Never hold it while waiting on CI. The exit prints the held time; use it to find a slow holder.
-3. **A private `SUITE_STAMP_DIR` per agent.** Stamps live in the git common dir, shared by every worktree; one agent's merge or
-   re-stamp would stale or overwrite another's.
-4. **Measure finished-but-not-landed, not agent count.** The number that says the system is saturated is how many branches are done
-   and parked, and for how long. Ten agents busy is not a symptom; seven done branches waiting hours is.
-
-Why, from `notes/cycles/2026-12-14-landing-throughput.md` (48 h on this repo): 181 pushes, master red 20.1% of the window, 135 re-merges
-of master across 110 branches (up to 8 on one branch). Since stop-the-line the push rate was 8.0/h against a CI service time of 6.8 min,
-a single-lane utilisation of rho = 0.91, where the M/M/1 wait is 72 min and the busiest hour (9/h) is past 1. Landing is a queue near
-saturation: each merge invalidated the heavy-suite stamps of every waiting branch, a re-stamp took (at load 40) about 8 minutes, and
-trunk moved faster than that, so branches never converged (a livelock, not a slowdown). The lock turns that into an ordinary queue:
-the stamps made under it stay valid until the push.
-
-Relation to the literature: Uber's SubmitQueue (`paper:keeping-master-green`, EuroSys 2019) keeps trunk green by testing each change
-against the changes queued ahead of it, speculatively and in parallel, committing in order. Our lock is the degenerate single-lane,
-non-speculative version: it takes the serial order and drops the speculation, which is the right trade while trunk checks are cheap
-to re-run and the landers share one host (so a file lock is a real mutex). It also shows the paper's cost model: with rho near 1 the
-queue wait explodes, so the lever is service time (the stale suites inside the lock) and parallel lanes, not more agents. When
-landers span hosts, or the held section is no longer seconds, the lock should be replaced by a real merge queue.
-
 ## Escalation
 
 A cheap agent that bails with `blocked_on: ambiguity|judgment` escalates to

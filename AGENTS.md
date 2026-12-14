@@ -119,6 +119,10 @@ mutation-proven:
 | `.githooks/pre-commit` | a commit that skips the two above |
 | `.githooks/pre-push` (`scripts/prepush-guard.sh`) | a push of commits made with `--no-verify`: registry rows, portability, shellcheck, template digest + golden, the selftests that read a changed file (`make hooks` installs it; `make check-fast` fails without it; `make doctor` is the read-only report of what else this machine needs to get a push through it: python3 with PyYAML under `python3 -I` (a venv on PATH; `PYTHONPATH` is ignored), shellcheck, actionlint and gitleaks at the CI pins, go vs go.mod, hooks, plus docker/strace/BSD-userland/gh-auth/ssh-keepalive notes, each with its fix command). Heavy suites over its budget: `PREPUSH_HEAVY=ok` is accepted per suite only against a PASSING stamp for the CURRENT input digest, so run each listed suite with `bash scripts/run-suite.sh <suite>` (or `make suite S=<suite>`), which stamps it under `.git/suite-stamps` (never committed; `scripts/suite-stamp.sh`); a stale, failed or missing stamp is refused by name with the command to run it, and a suite whose host tool is absent (`benchmarks/prepush-host-needs.tsv`, or `tool:docker`) is reported as "CI runs it" instead |
 
+Landing several agents from one host: ONE landing at a time (`scripts/land-lock.sh`), slow work before the lock, a private
+`SUITE_STAMP_DIR` per agent, and watch finished-but-not-landed branches, not agent count. Rationale and numbers:
+`docs/landing-lock.md`.
+
 Adding a Go-equivalent gate set for shell is a plan task, not a pretence. Until
 it exists, this table IS the gate — and the honest reading is that this repo is
 verified by instruments it wrote for itself rather than by the one it vends.
