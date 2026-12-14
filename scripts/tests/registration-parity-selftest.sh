@@ -1260,8 +1260,8 @@ MUT += [
     ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "java, kotlin, elixir, scala, cpp |", "java, kotlin, scala |", "elixir", "remove"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "exc prod-new/modules/service-elixir/scripts/service-elixir-check.sh ", "exc prod-new/modules/service-elixir/scripts/service-elixir-checkX.sh ", "service-elixir-check.sh", "key renamed"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "exc prod-new/modules/service-elixir/scripts/tests/service-elixir-neuter.sh ", "exc prod-new/modules/service-elixir/scripts/tests/service-elixir-neuterX.sh ", "service-elixir-neuter.sh", "key renamed"),
-    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-elixir/scripts/tests/service-elixir-selftest.sh\t", "\nprod-new/modules/service-elixir/scripts/tests/service-elixir-selftestX.sh\t", "service-elixir-selftest.sh", "row renamed"),
-    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-elixir/scripts/tests/service-elixir-selftest.sh\t", "\nprod-new/modules/service-elixir/scripts/tests/service-elixir-selftestX.sh\t", "service-elixir-selftest.sh", "row renamed"),
+    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftest.sh\t", "\nprod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftestX.sh\t", "service-elixir-a-selftest.sh", "row renamed"),
+    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftest.sh\t", "\nprod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftestX.sh\t", "service-elixir-a-selftest.sh", "row renamed"),
 ]
 # service-scala: the same tables, one removal mutation each (scala sits before cpp in every list)
 MUT += [
