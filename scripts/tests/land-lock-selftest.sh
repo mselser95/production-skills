@@ -3,7 +3,7 @@
 # critical sections never overlap); (2) a dead holder's lock is reclaimed; (3) the command's exit status passes through; (4) the lock
 # is released on INT and on TERM; (5) the held time is reported; (6) a live holder past LAND_LOCK_STALE_MIN is warned about and NOT
 # stolen. Mutations of a copy must go RED: (7) no noclobber -> the two contenders overlap; (8) no dead-holder reclaim -> the waiter
-# hangs (bounded by a test timeout). LAND_LOCK=<file> swaps the subject. Needs bash 3.2+, no GNU timeout.
+# hangs (bounded by a test timeout); (9) a contender that steals a live lock after the stale time. LAND_LOCK=<file> swaps the subject. Needs bash 3.2+, no GNU timeout.
 # Why: the 2026-12-14 livelock of ~10 agents pushing from one host (notes/cycles/2026-12-14-landing-throughput.md).
 # provenance: candidate; ttl: 2027-03-14; pinning: true
 # Exit: 0 all cases ok - 1 a case failed - 2 cannot run.
@@ -58,8 +58,12 @@ LL bash -c 'exit 7' >/dev/null 2>&1; check "exit status passes through (7)" 7 "$
 LL true >/dev/null 2>&1; check "exit status passes through (0)" 0 "$?"
 
 for sig in INT TERM; do
-  LAND_LOCK_DIR="$T/main" bash "$subject" sleep 30 >/dev/null 2>&1 & pid=$!
-  n=0; while [[ ! -f "$T/main/land.lock" && $n -lt 50 ]]; do sleep 0.1; n=$((n + 1)); done
+  # perl resets INT to default first: a caller that runs this suite with SIGINT ignored (a backgrounded or guard-run shell) would
+  # otherwise hand the subject an ignored INT, and the INT case would see exit 0 instead of 130
+  LAND_LOCK_DIR="$T/main" perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' bash "$subject" sleep 30 >/dev/null 2> "$T/sig.$sig.err" & pid=$!
+  # wait for the "acquired" event, printed AFTER the INT/TERM traps are installed (the lock file appears earlier: a signal
+  # sent in between hits the default disposition and the case flakes under load)
+  n=0; while ! grep -q 'land-lock: acquired' "$T/sig.$sig.err" 2>/dev/null && [[ $n -lt 300 ]]; do sleep 0.1; n=$((n + 1)); done
   held=no; [[ -f "$T/main/land.lock" ]] && held=yes
   kill -"$sig" "$pid"; wait "$pid" 2>/dev/null; rc=$?
   [[ -f "$T/main/land.lock" ]] && left=yes || left=no
@@ -73,13 +77,29 @@ LL sleep 2 >/dev/null 2> "$T/held.err"
 n=$(sed -n 's/.*released; held \([0-9]*\)s.*/\1/p' "$T/held.err")
 check "held time is reported (>= 2 s)" yes "$([[ -n "$n" && "$n" -ge 2 ]] && echo yes || echo no)"
 
-# live holder, old timestamp: warn after STALE_MIN, never steal. holder = a live sleep; waiter bounded 4 s (expected timeout).
-mkdir -p "$T/st"; sleep 30 & live=$!
-echo "$live $(( $(date +%s) - 3600 )) oldjob" > "$T/st/land.lock"
-LAND_LOCK_DIR="$T/st" LAND_LOCK_STALE_MIN=1 LAND_LOCK_POLL=1 bounded 4 bash "$subject" true >/dev/null 2> "$T/st.err"; src=$?
-kill "$live" 2>/dev/null
-check "live stale holder: warning printed" yes "$(grep -q 'WARNING holder' "$T/st.err" && echo yes || echo no)"
-check "live stale holder: not stolen (waiter still waiting at timeout)" 124 "$src"
+# live holder, old timestamp: warn after STALE_MIN, never steal. Event-based (no timeout verdict, so no race between a test
+# timer and other signals): the holder is a live sleep; the contender runs `touch stole` (a marker it writes only if it acquired).
+# We wait for the WARNING event, give it two more polls, then assert at that check point that the lock still names the holder,
+# the contender is still waiting and wrote no marker; only then stop the contender explicitly.
+stale_verdict() {
+  local subj=$1 d n=0 live cp owner
+  d="$(mktemp -d "$T/stv.XXXXXX")"; sleep 30 & live=$!
+  echo "$live $(( $(date +%s) - 3600 )) oldjob" > "$d/land.lock"
+  LAND_LOCK_DIR="$d" LAND_LOCK_STALE_MIN=1 LAND_LOCK_POLL=1 bash "$subj" touch "$d/stole" >/dev/null 2> "$d/err" & cp=$!
+  while ! grep -q 'WARNING holder' "$d/err" 2>/dev/null && [[ $n -lt 600 ]]; do sleep 0.1; n=$((n + 1)); done
+  sleep 3   # past the warning: the contender polls again at least twice
+  owner=$(cat "$d/land.lock" 2>/dev/null || true)
+  if grep -q 'WARNING holder' "$d/err"; then echo warned > "$d/w"; fi
+  if [[ -e "$d/stole" ]]; then echo stolen > "$d/v"
+  elif ! kill -0 "$cp" 2>/dev/null; then echo exited > "$d/v"
+  elif [[ "${owner%% *}" != "$live" ]]; then echo stolen > "$d/v"
+  else echo waiting > "$d/v"; fi
+  kill "$cp" 2>/dev/null; wait "$cp" 2>/dev/null; kill "$live" 2>/dev/null; wait "$live" 2>/dev/null
+  echo "$d"
+}
+d=$(stale_verdict "$subject")
+check "live stale holder: warning printed" warned "$(cat "$d/w" 2>/dev/null || echo none)"
+check "live stale holder: not stolen (lock names holder, waiter still waiting)" waiting "$(cat "$d/v")"
 
 # mutations of a copy
 mut() { sed "$1" "$subject" > "$T/mut.sh"; cmp -s "$subject" "$T/mut.sh" && echo "FAIL: mutation '$1' did not change the subject" >&2 && FAILED=$((FAILED + 1)); }
@@ -88,6 +108,10 @@ check "MUTATION no noclobber: contenders overlap (RED)" overlap "$(overlap_of "$
 # shellcheck disable=SC2016  # sed pattern, no expansion wanted
 mut 's/\[\[ "\$pid" =~ \^\[0-9\]+\$ \]\] \&\& ! kill -0/false \&\& ! kill -0/'
 check "MUTATION no reclaim: waiter hangs (RED)" hung "$(dead_holder_of "$T/mut.sh")"
+# shellcheck disable=SC2016  # sed replacement, no expansion wanted
+mut 's/warned=1/rm -f "$lock"; warned=1/'
+d=$(stale_verdict "$T/mut.sh")
+check "MUTATION steal a live lock after the stale time (RED)" stolen "$(cat "$d/v")"
 
-echo "land-lock-selftest: $CASES cases, $FAILED failed"
-[[ $FAILED -eq 0 ]] && { echo "land-lock-selftest: ok"; exit 0; } || exit 1
+if [[ $FAILED -eq 0 ]]; then echo "land-lock-selftest: ok, $CASES cases, 0 failed"; exit 0; fi
+echo "land-lock-selftest: $CASES cases, $FAILED failed"; exit 1
