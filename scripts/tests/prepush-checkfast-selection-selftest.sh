@@ -112,7 +112,7 @@ check "control: a notes file selects no gate" "" "$(tr ' ' '\n' <<<"$ctl" | grep
 
 # (5) every @gate row's command, extracted by the guard's OWN `gcmd=` line (eval'd here), parses and carries no literal escape: a row that cannot run is caught
 # (2026-12-14: gates-are-driven-modules reached `bash -c` as \"\$d\" and died on a syntax error, blocking every push that touched Makefile/.github)
-gline="$(grep -m1 '^    gcmd=' "${GUARD:-$root/scripts/prepush-guard.sh}")"
+gline="$(grep '^    gcmd=' "${GUARD:-$root/scripts/prepush-guard.sh}")"
 [[ -n "$gline" ]] || { echo "FAIL: no gcmd= line in the guard" >&2; exit 2; }
 bad=""; n=0
 while IFS= read -r gid; do

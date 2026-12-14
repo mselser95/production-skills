@@ -10,7 +10,7 @@
 #
 # WHAT IT RUNS, for the files changed between BASE and HEAD (what the push adds), in parallel, each with its own time:
 #   registry   a selftest added/renamed/changed or a benchmarks registry touched: every suite evidence-record resolves has a row in
-#              selftest-weights.tsv, suite-inputs.tsv and mutation-baseline.md, the baseline total equals its rows, counts.py --check
+#              selftest-weights.tsv, suite-inputs.tsv and mutation-baseline.md, the baseline total is derived from its rows, counts.py --check
 #   portab     a *.sh under _shared/ or prod-*/ changed: _shared/probes/bash-portability-selftest.sh (EMPTYARR, BASH4, PARSE ...)
 #   lint       every changed *.sh / .githooks file, `-x -S warning`, the severity `make lint` uses
 #   hygiene    any shell changed: gate-hygiene-fitness.sh over the repo's script dirs, and prepush-hygiene.sh (GREPQ-UNDER-PIPEFAIL, portable)
@@ -196,7 +196,8 @@ if [[ -f benchmarks/prepush-extra-inputs.tsv && -f scripts/evidence-record.sh ]]
     IFS=$'\t' read -r -a gcols <<< "$specs_rest"
     (( ${#gcols[@]} > 0 )) || { echo "prepush-guard: @gate $gid has no pathspec" >&2; exit 2; }
     git diff --quiet "$base" "$head" -- "${gcols[@]}" 2>/dev/null && continue
-    gcmd=$(sed -n "s/^  \"$gid|\(.*\)\"\$/\1/p" scripts/evidence-record.sh | head -n 1 | sed 's/\\\([\\"$`]\)/\1/g')   # the entry is a double-quoted bash string: undo its escapes (\" \$ \\ \`) as bash does, or a gate with an inline bash -c dies on a syntax error (2026-12-14, gates-are-driven-modules)
+    gcmd=$(sed -n "s/^  \"$gid|\(.*\)\"\$/\1/p" scripts/evidence-record.sh | head -n 1)
+    gcmd=$(printf '%s' "$gcmd" | sed 's/\\\([\"$`\\]\)/\1/g')   # the row is a bash double-quoted string: undo its \" \$ \\ \` escapes (gates-are-driven-modules was refused as a syntax error)
     [[ -n "$gcmd" ]] || { echo "prepush-guard: @gate $gid is not a gate of scripts/evidence-record.sh (benchmarks/prepush-extra-inputs.tsv)" >&2; exit 2; }
     # a gate whose tool this host lacks is deferred to CI by name, never refused (`--plan` selects it regardless)
     if [[ "$plan" == 0 && "$gid" == ci-workflows-valid ]] && ! command -v actionlint >/dev/null 2>&1; then

@@ -79,7 +79,7 @@ scripts/tests/forward-clock-suites-selftest.sh	.
 scripts/tests/gate-cache-wiring-selftest.sh	.
 scripts/tests/gate-run-cached-selftest.sh	.
 scripts/tests/go-unit-root-selftest.sh	.
-scripts/tests/grype-db-pin-selftest.sh	scripts/grype-db-pin.sh	scripts/grype-db-age.sh	scripts/grype-db.pin	scripts/tests/grype-db-pin-selftest.sh
+scripts/tests/grype-db-pin-selftest.sh	.	tool:sha256sum	tool:shasum
 scripts/tests/host-live-smoke-selftest.sh	.
 scripts/tests/install-hosts-mutations-selftest.sh	.
 scripts/tests/install-hosts-selftest.sh	.
@@ -183,7 +183,7 @@ scripts/tests/prepush-extra-inputs-replay-selftest.sh	scripts/tests/prepush-extr
 scripts/tests/doctor-selftest.sh	.
 scripts/tests/prepush-guard-selftest.sh	.
 scripts/tests/prepush-summary-selftest.sh	.
-scripts/tests/suite-inputs-shards-selftest.sh	scripts/tests/suite-inputs-shards-selftest.sh	scripts/suite-inputs-ci.sh	benchmarks/suite-inputs-shards.tsv	benchmarks/suite-inputs.tsv	tool:uniq
+scripts/tests/suite-inputs-shards-selftest.sh	scripts/tests/suite-inputs-shards-selftest.sh	scripts/suite-inputs-ci.sh	benchmarks/suite-inputs-shards.tsv	benchmarks/suite-inputs.tsv	tool:uniq	benchmarks/suite-inputs-samples.tsv	scripts/suite-inputs-plan.py	tool:python3
 scripts/tests/report-cost-selftest.sh	.
 scripts/tests/secret-rules-selftest.sh	.
 scripts/tests/eval-heldout-seen-selftest.sh	.
