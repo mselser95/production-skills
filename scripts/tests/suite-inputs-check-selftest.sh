@@ -269,6 +269,49 @@ for c in "nodate|@untraceable" "noreason|@untraceable:2026-12-20" "emptyreason|@
   eq "untraceable_refused_${c%%|*}" "2" "$rc"
 done
 
+# 9 @warm-go: the suite runs once UNTRACED and once traced, both against ONE private GOCACHE (the traced run hits the cache the
+# warm run filled, so no compile fan-out races strace's group-stop handling); a row without the flag runs once, on the caller's GOCACHE.
+if ((have_strace)); then
+printf '#!/usr/bin/env bash\necho "${GOCACHE:-unset}" >>"$GCLOG"\nexit 0\n' >"$r/suites/gc.sh"
+row "suites/gc.sh${T}suites/gc.sh${T}@warm-go"
+: >"$t/gclog"; out=$(cd "$r" && GCLOG=$t/gclog bash "$subject" --root "$r" suites/gc.sh 2>&1); rc=$?
+eq warm_go_row "0|2|1|0" "$rc|$(grep -c . "$t/gclog")|$(sort -u "$t/gclog" | grep -c .)|$(grep -c '^unset$' "$t/gclog")"
+row "suites/gc.sh${T}suites/gc.sh"
+: >"$t/gclog"; out=$(cd "$r" && GCLOG=$t/gclog bash "$subject" --root "$r" suites/gc.sh 2>&1); rc=$?
+eq warm_go_absent "0|1|1" "$rc|$(grep -c . "$t/gclog")|$(grep -c '^unset$' "$t/gclog")"
+fi
+
+# 10 TRACE-FAULT: strace ITSELF reporting `ptrace(PTRACE_...): Input/output error` is the tracer's fault, not the suite's: the row prints TRACE-FAULT
+# and exits 0 (never "ok": its inputs stay unverified); the 3rd fault in a row (the ledger's last 2 entries for the row are faults) FAILs; an `ok`
+# entry resets the streak; any other non-zero exit stays a FAIL. A stub strace stands in, so the cases run on a host without strace too.
+fb=$t/faultbin; mkdir -p "$fb"
+printf '#!/bin/sh\necho "strace: ptrace(PTRACE_LISTEN,pid:7,sig:0): Input/output error" >&2\nexit 1\n' >"$fb/strace"; chmod +x "$fb/strace"
+row "suites/idle.sh${T}suites/idle.sh"
+led=$t/faults.tsv; rm -f "$led"
+runf() { (cd "$r" && SUITE_INPUTS_FAULT_LEDGER=$led SUITE_INPUTS_RUN_ID=$1 PATH=$2:$PATH bash "$subject" --root "$r" suites/idle.sh 2>&1); }
+out=$(runf r1 "$fb"); rc=$?
+eq trace_fault_no_ledger "0|1|0" "$rc|$(printf '%s\n' "$out" | grep -c '^TRACE-FAULT suites/idle.sh')|$([ -e "$led" ] && echo 1 || echo 0)"
+: >"$led"
+out=$(runf r1 "$fb"); rc=$?
+eq trace_fault_first "0|1|1" "$rc|$(printf '%s\n' "$out" | grep -c '^TRACE-FAULT suites/idle.sh')|$(grep -c TRACE-FAULT "$led")"
+out=$(runf r2 "$fb"); rc=$?
+eq trace_fault_second "0|2" "$rc|$(grep -c TRACE-FAULT "$led")"
+out=$(runf r3 "$fb"); rc=$?
+eq trace_fault_third_fails "1|1|3" "$rc|$(printf '%s\n' "$out" | grep -c '^FAIL suites/idle.sh: TRACE-FAULT again (3 in a row')|$(grep -c TRACE-FAULT "$led")"
+printf 'r1\tsuites/idle.sh\tTRACE-FAULT\nr2\tsuites/idle.sh\tTRACE-FAULT\nr3\tsuites/idle.sh\tok\nr4\tother.sh\tTRACE-FAULT\n' >"$led"
+out=$(runf r5 "$fb"); rc=$?
+eq trace_fault_reset_by_ok "0" "$rc"
+printf 'r1\tother.sh\tTRACE-FAULT\nr2\tother.sh\tTRACE-FAULT\n' >"$led"
+out=$(runf r5 "$fb"); rc=$?
+eq trace_fault_streak_is_per_row "0" "$rc"
+if ((have_strace)); then
+printf '#!/usr/bin/env bash\nexit 3\n' >"$r/suites/fails.sh"
+row "suites/fails.sh${T}suites/fails.sh"
+: >"$led"
+out=$(cd "$r" && SUITE_INPUTS_FAULT_LEDGER=$led bash "$subject" --root "$r" suites/fails.sh 2>&1); rc=$?
+eq tracee_failure_still_fails "1|1|0" "$rc|$(printf '%s\n' "$out" | grep -c '^FAIL suites/fails.sh: the suite exited 3 under strace')|$(grep -c . "$led")"
+fi
+
 echo "$ok ok, $bad failed"
 ((bad == 0)) || exit 1
 exit 0
