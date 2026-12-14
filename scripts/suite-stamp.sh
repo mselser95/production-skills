@@ -59,11 +59,11 @@ digest() { # SUITE
   while IFS= read -r p; do sp+=("$p"); done < <(specs_of "$1")
   [[ -f "$1" ]] || die "no such suite file: $1"
   # `.` already covers the suite file and this script
-  { git ls-files -z --cached --others --exclude-standard -- ${sp[@]+"${sp[@]}"} | sort -z | tr '\0' '\n' | while IFS= read -r p; do
-      [[ -f "$p" ]] || continue
-      case "$p" in *$'\t'*) die "tab in path" ;; esac
-      printf '%s\t%s\n' "$p" "$(git hash-object -- "$p")"
-    done; } | sha
+  # one batched hash-object (a per-file fork made the whole-repo digest take tens of seconds under load)
+  local files; files=$(git ls-files -z --cached --others --exclude-standard -- ${sp[@]+"${sp[@]}"} | sort -z | tr '\0' '\n' | while IFS= read -r p; do [[ -f "$p" ]] && printf '%s\n' "$p"; done)
+  case "$files" in *$'\t'*) die "tab in path" ;; esac
+  [[ -n "$files" ]] || { printf 'empty\n' | sha; return; }
+  paste <(printf '%s\n' "$files") <(printf '%s\n' "$files" | git hash-object --stdin-paths) | sha
 }
 needs_of() { # SUITE: tools the host must have for the suite, one per line
   local s=$1 line flds w
