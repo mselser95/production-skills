@@ -246,8 +246,22 @@ jobs:
           path: ${{ steps.gocache.outputs.dir }}
           key: ${{ steps.gocache-restore.outputs.cache-primary-key }}
 
-      - name: upload this shard's evidence lines and manifest
+      # PUBLIC REPO: a run artifact is downloadable by anyone. Scan exactly what the next step uploads; a finding fails the job
+      # and the upload is gated on this step (pinned gitleaks + env-dump grep; scripts/artifact-secret-scan.sh, values never printed).
+      - name: scan the shard evidence before it is published
+        id: artscan
         if: always()
+        run: |
+          bash scripts/artifact-secret-scan.sh \
+            '.evidence/results.tsv' \
+            '.evidence/results.tsv.unstable' \
+            '.evidence/cache-hits.tsv' \
+            '.evidence/cache-keys.tsv' \
+            '.evidence/cache-counts.tsv' \
+            '.evidence/shard-*.tsv'
+
+      - name: upload this shard's evidence lines and manifest
+        if: always() && steps.artscan.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: shard-${{ matrix.shard }}
@@ -515,8 +529,18 @@ jobs:
           path: ${{ runner.temp }}/xdg-cache
           key: lint-cache-v1-${{ runner.os }}-${{ github.sha }}
 
-      - name: upload the check-fast evidence lines
+      # PUBLIC REPO: a run artifact is downloadable by anyone. Scan exactly what the next step uploads; a finding fails the job
+      # and the upload is gated on this step (pinned gitleaks + env-dump grep; scripts/artifact-secret-scan.sh, values never printed).
+      - name: scan the check-fast evidence lines before they are published
+        id: artscan
         if: always()
+        run: |
+          bash scripts/artifact-secret-scan.sh \
+            '.evidence/results.tsv' \
+            '.evidence/results.tsv.unstable'
+
+      - name: upload the check-fast evidence lines
+        if: always() && steps.artscan.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: fast-lines
@@ -700,8 +724,20 @@ jobs:
           export PATH="$GOBIN:$PATH"
           make evidence
 
-      - name: upload the evidence record
+      # PUBLIC REPO: a run artifact is downloadable by anyone. Scan exactly what the next step uploads; a finding fails the job
+      # and the upload is gated on this step (pinned gitleaks + env-dump grep; scripts/artifact-secret-scan.sh, values never printed).
+      - name: scan the evidence record before it is published
+        id: artscan
         if: always()
+        env:
+          # the attest job has no Go and no tool cache: the scan fetches the pinned gitleaks itself (sha256 checked)
+          ARTIFACT_SCAN_FETCH_GITLEAKS: "1"
+        run: |
+          bash scripts/artifact-secret-scan.sh \
+            '.prod/evidence/*.json'
+
+      - name: upload the evidence record
+        if: always() && steps.artscan.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: evidence-${{ github.sha }}

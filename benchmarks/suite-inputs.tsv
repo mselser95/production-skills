@@ -203,3 +203,4 @@ scripts/tests/suite-stamp-selftest.sh	.
 scripts/tests/suite-stamp-carry-selftest.sh	.
 scripts/tests/host-probe-selftest.sh	.
 scripts/tests/landing-throughput-selftest.sh	benchmarks/landing	scripts/tests/landing-throughput-selftest.sh
+scripts/tests/artifact-secret-scan-selftest.sh	.
