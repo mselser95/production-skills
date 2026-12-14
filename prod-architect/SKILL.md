@@ -87,7 +87,7 @@ The tools are the modules under `prod-new/modules/`. Do not work from a remember
 
 Stop and get an explicit answer from the human before the design leaves your hands on any of:
 the data model (entities, keys, ownership), the consistency model (what may be stale, for how long, which operations
-need transactions), tenancy (isolation level and the boundary), and any decision whose reversal cost you rate high in
+need transactions), tenancy (isolation level and the boundary), and any decision whose reversal cost you rate R3 or R4 (`references/decision-loop.md`) in
 the ADR. Show the decision, the numbers and the reversal trigger; do not show only the conclusion. Record the answer
 (who, what) in the ADR. A silent default on these four is a defect, but a checkpoint is closed by the intake when it already states the numbers that decide it: show them, record "from intake" as the answer, and go on.
 

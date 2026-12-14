@@ -21,7 +21,7 @@ Options: A one relational DB | B document store | C DB per tenant
 Card: [own: transactions over invoice and ledger lines; 5 writes/s far under one node]; card missing: relational capacity of one primary
 Rule applied: stay on one database while writes and data fit one node
 Numbers: 5 writes/s vs 5k/s [own]; 3.0 TB at year 7 vs 5 TB [own]
-Decision: A   Reversal cost: high (human confirmed)
+Decision: A   Reversal cost: R4 (human confirmed)
 Reversal trigger: writes above 1k/s for 1 h, or data above 4 TB (80% of budget)
 Tool: db-postgres
 ```
