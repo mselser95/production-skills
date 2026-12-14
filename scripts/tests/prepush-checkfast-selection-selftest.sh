@@ -110,6 +110,18 @@ check "dac97f86: scripts/suite-inputs-check.sh (named by a RULES.md row) selects
 ctl="$(plan_jobs notes/n.md)"
 check "control: a notes file selects no gate" "" "$(tr ' ' '\n' <<<"$ctl" | grep -E '^gate-|^template-digest$|^skill-weight$' | tr '\n' ' ')"
 
+# (5) every @gate row's command, extracted by the guard's OWN `gcmd=` line (eval'd here), parses and carries no literal escape: a row that cannot run is caught
+# (2026-12-14: gates-are-driven-modules reached `bash -c` as \"\$d\" and died on a syntax error, blocking every push that touched Makefile/.github)
+gline="$(grep -m1 '^    gcmd=' "${GUARD:-$root/scripts/prepush-guard.sh}")"
+[[ -n "$gline" ]] || { echo "FAIL: no gcmd= line in the guard" >&2; exit 2; }
+bad=""; n=0
+while IFS= read -r gid; do
+  [[ -n "$gid" ]] || continue
+  gcmd=""; eval "$gline"; n=$((n + 1))
+  if [[ -z "$gcmd" ]] || ! bash -n -c "$gcmd" 2>/dev/null || grep -q '\\[$"]' <<<"$gcmd"; then bad="$bad $gid"; fi
+done < <(grep '^@gate	' "$extra" | cut -f2 | sort -u)
+check "all $n @gate commands, as the guard reads them, parse and hold no literal backslash escape (bad:${bad:- none})" "" "$bad"
+
 [[ -s "$T/err" ]] && head -5 "$T/err" >&2
 printf 'prepush-checkfast-selection selftest: %s case(s), %s failed\n' "$CASES" "$FAILED"
 [[ "$FAILED" == 0 ]]
