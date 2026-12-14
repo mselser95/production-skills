@@ -1419,15 +1419,18 @@ def check_internal_scope(root, pkgs, f, strict=False):
       scope-pin         the root .npmrc pins every internal scope to a literal https registry, and holds nothing else
       install-script    a package.json install hook, or a lock entry that needs a build and is not in onlyBuiltDependencies
     strict=False is `check` (settings-check): the rules a hand-built tree can already meet. strict=True is `scope` (run by the
-    unit runner before every target, so `make check-fast` and `make verify`): it adds scope-unscoped and the MISSING pin, but only for
-    a tree that has opted into scoping (some member is scoped, or a root .npmrc exists), so a tree of unscoped fakes is not judged."""
+    unit runner before every target, so `make check-fast` and `make verify`): it adds scope-unscoped and the MISSING pin, for every
+    workspace with more than one member, and for a single-member tree that has opted into scoping (a scoped member or a root
+    .npmrc); a lone unscoped package is the one tree not judged."""
     members = [(d, data, text) for d, data, text in pkgs if d != root and isinstance(data, dict)]
     names = {}
     for d, data, text in members:
         if isinstance(data.get("name"), str):
             names[data["name"]] = os.path.relpath(os.path.join(d, "package.json"), root)
     scopes = {}
-    opted = any(n.startswith("@") for n in names) or os.path.lexists(os.path.join(root, ".npmrc"))
+    # strict applies to every assembled workspace with an internal package SET (more than one member), and to a
+    # single-member tree that already opted into scoping; a lone unscoped package has nothing internal to confuse
+    opted = len(names) > 1 or any(n.startswith("@") for n in names) or os.path.lexists(os.path.join(root, ".npmrc"))
     for n, pf in names.items():
         if not n.startswith("@"):
             if strict and opted:

@@ -53,7 +53,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `pin-drift-selftest.sh` | 32 |
 | `policy-coverage-selftest.sh` | 10 |
 | `prepush-budget-selftest.sh` | 27 |
-| `prepush-checkfast-selection-selftest.sh` | 37 |
+| `prepush-checkfast-selection-selftest.sh` | 38 |
 | `stub-contract-selftest.sh` | 18 |
 | `suite-stamp-selftest.sh` | 15 |
 | `suite-stamp-carry-selftest.sh` | 15 |
@@ -121,7 +121,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `landing-throughput-selftest.sh` | 7 |
 | `lint-parallel-selftest.sh` | 63 |
 | `module-rules-test-selftest.sh` | 50 |
-| `monorepo-assembly-selftest.sh` | 246 |
+| `monorepo-assembly-selftest.sh` | 249 |
 | `monorepo-root-ci-selftest.sh` | 413 |
 | `monorepo-root-lock-tamper-selftest.sh` | 7 |
 | `monorepo-root-matrix-selftest.sh` | 214 |
