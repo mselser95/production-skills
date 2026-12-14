@@ -18,6 +18,7 @@ eval_mkworkdir() {
     export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
     cd "$dest" || exit 1
     git init -q . \
+      && git config maintenance.auto false && git config gc.auto 0 && git config gc.autoDetach false \
       && git add -A \
       && git -c user.name=eval -c user.email=eval@example.invalid -c commit.gpgsign=false \
            commit -q --allow-empty -m "fixture"

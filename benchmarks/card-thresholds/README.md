@@ -2,7 +2,7 @@
 
 Harnesses that replace an `[own:]` figure in a `prod-architect` card with a measurement this repo ran. A card cites one as
 `[cite: bench:<id>]`; the id is a row of `prod-architect/cards/index.tsv` (SCHEMA.md "Measured sources"). The protocols for the
-14 triggers still to measure are in `notes/fronts/system-design-card-sources.md`.
+triggers still to measure are in `notes/fronts/system-design-card-sources.md`.
 
 Contract of a harness: stdlib or a named container only; a fixed `--seed`; writes `results/<name>.txt` with `statistic = value`
 lines (the card-lint checks the index row's `statistic = figure` is still a line of that file); states its rerun tolerance and
@@ -58,3 +58,84 @@ Does not transfer: errors are independent and constant (real failures are bursty
 and misses more likely); arrivals are Poisson at a fixed rate (real traffic has diurnal swings, so a breaker blind at night);
 the window is cleared on open and half-open probing is not modelled; a grid statistic, so the true threshold lies between grid
 rates (1 and 2). Keep replaying the dependency's own error trace before acting on the card's figure.
+
+## hedge_load_bench.py (`bench:hedge-load-extra-load`)
+
+`python3 -I -B benchmarks/card-thresholds/hedge_load_bench.py [--seed N] [--out FILE]` (about 20 s CPU, stdlib only, no
+container, no network). One FIFO pool of 10 servers, Poisson arrivals at 30 to 90 percent utilisation, service time a lognormal
+body (median 10 ms) with 2 percent of attempts 20 times slower. A hedge is a second attempt sent when the first has not finished
+after a delay: the p95 of the service time on a quiet system (`idle`) or the p95 of the unhedged latency at that same load
+(`loaded`); the losing copy is left to finish (`none`) or dropped when still queued (`queue`). 60 000 requests per run; a
+second grid replays the no-cancel idle-delay case on 8 replicate seeds at 30 to 60 percent.
+
+Statistic `no_cancel_max_rho_with_no_replicate_over_10pct_extra_load`: 0.45, the highest grid utilisation at which none of 8
+replicates sent more than 10 percent extra server time (0 of 8 at 0.3, 0.4 and 0.45; 6 of 8 at 0.5; 8 of 8 at 0.6). Beside it:
+a p95 hedge costs 4.4 to 4.7 percent extra busy time and cuts p99 by 81 percent at 0.3; with queued losers dropped and the delay
+re-measured at the load, the p99 cut is 73 percent at 0.7, 33 percent at 0.8 and p99 is 53 percent worse at 0.9. The card's
+"about 5 percent extra load" holds only while the hedge is not itself queued behind load. Seed 20261212. Tolerance: three reruns
+on the same Python gave byte-identical results files; across Python versions or platforms allow 0.01 in the shares (the
+simulation uses `random.Random(seed)` Gaussian and exponential draws and IEEE sums). The 0.45 sits at a tipping edge: the same
+grid on the main seed alone puts the tip anywhere between 0.5 and 0.6, hence the 8 replicates; read it as "safe to about 0.4,
+unsafe by 0.5", not as 0.45 exactly.
+
+Does not transfer: attempts are independent (a slow node or a shared lock slows both copies, which erodes the hedge's gain and
+adds its load); the pool is one shared queue (real balancers pick a replica, often the least loaded, which softens the tip); a
+running loser is never cancelled in `queue` mode (full cancellation lowers the extra load further); the runaway cells are
+finite-run artefacts (latency grows with the run length, so their absolute p99 is not a measurement, only "unstable" is); no
+timeouts, retries, admission control or fan-out. Keep replaying the service's own latency trace before acting on the figure.
+
+## retry_storm_bench.py (`bench:retry-storm-recovery`)
+
+`python3 -I -B benchmarks/card-thresholds/retry_storm_bench.py [--seed N] [--out FILE]` (about 25 s CPU, stdlib only, no
+container, no network). One FIFO pool of 10 servers, Poisson first requests at 60 or 80 percent utilisation, exponential service
+(mean 10 ms); for 10 s the pool's capacity falls to 90, 70 or 50 percent, then returns. The client abandons an attempt after
+200 ms and tries up to 3 attempts, with no wait, 100/200 ms waits, or full jitter, each with or without a retry budget (0.1 token
+per first request, one per retry, at most 10 tokens); the callee either finishes an abandoned attempt (`serve`) or drops it while
+still queued (`shed`). Three replicate seeds per cell; the 3 cells where the outage load exceeds the capacity are the "overload
+cells".
+
+Statistic `overload_cells_recovered_in_25s_serve_jitter_budget_of_3`: 2. The card's "a budget keeps the dependency at 1.1x" holds
+(at most 1.099x across every cell, against 2.6x to 2.9x for 3 attempts without a budget; waits and jitter changed it by under
+0.01x), but the budget is not recovery: with the load above capacity, 3 attempts without a budget never got back to 95 percent
+answered in 25 s after the outage ended (0 of 3 cells on the jitter schedule, with or without shedding; a client that never retries recovered 3 of 3), the budget
+alone recovered 2 of 3 (the 80 percent / 50 percent cell stayed saturated by abandoned work), and budget plus shedding recovered 3
+of 3. Seed 20261212. Tolerance: three reruns on the same Python gave byte-identical results files; seeds 1 and 7 gave the same
+six recovery counts and a budgeted amplification of 1.099; across Python versions or platforms allow 0.01x in the ratios (the
+simulation uses `random.Random(seed)` exponential and uniform draws and IEEE sums). Recovery counts are of 3 cells and 3 replicates,
+read them as a shape, not a rate.
+
+Does not transfer: one client population with one shared budget (real budgets are per process, so the fleet-wide ratio depends
+on how failures spread); arrivals are independent Poisson, so the benefit of jitter against synchronised clients (the card's
+periodic spikes) is not measured, only that it left the amplification unchanged; a fixed 200 ms timeout and a fixed outage
+shape (a capacity loss, not errors or lost connections); one pool, not a chain of retrying layers (the 27-call product is
+arithmetic, not measured here); no admission control, circuit breaker or queue limit, which the card pairs with the budget. Keep
+replaying a failure-injection run on the real call chain before acting on the card's figure.
+
+## idempotency_window_bench.py (`bench:idempotency-window-duplicate-share`)
+
+`python3 -I -B benchmarks/card-thresholds/idempotency_window_bench.py [--seed N] [--out FILE]` (about 5 s CPU, stdlib only, no
+container, no network). Only an ambiguous operation can duplicate: its first attempt committed the effect and the key but the
+answer was lost, so the client retries; a retry arriving after the key's window (counted from the first attempt) applies the effect
+again. The client retries with full-jitter backoff (base 1 s, cap 60 s, 7-day deadline) through 10 percent transient failures; for 5
+percent of the operations the dependency is down for a residual time drawn from an exponential, a lognormal (sigma 2) or a Pareto
+(alpha 1.2) tail, all with a 20 s median. 1 M ambiguous operations per shape, 3 replicate seeds; the window is a fixed value (300 s,
+24 h) or a multiple (1 to 10 x) of the measured p99.9 gap.
+
+Statistic `max_dup_share_ppm_at_2x_p99_9_gap`: 414 duplicates per million ambiguous operations, the worst shape (Pareto) at a window of
+twice its p99.9 gap; the lognormal tail gives 400 and the exponential 6. The card's "keep twice that gap" therefore holds only for a
+light tail: at 1x every shape lets about 1000 per million through (by definition of the percentile), and a heavy tail halves that
+only 2.4 times at 2x; the smallest multiple under 100 per million was 2 (exponential), 5 to 10 (lognormal, borderline across seeds) and
+10 (Pareto). A 300 s window (the shipped broker window) let 4 (exponential), 4777 (lognormal) and 1085 (Pareto) per million through;
+24 h let 0 to 1. Seed 20261212. Tolerance: three reruns on the same Python gave byte-identical results files; seeds 1 and 7 gave 413 and
+415 for the headline (allow 5 per million), p99.9 gaps within 4 percent, and the lognormal multiple for 100 per million moved between
+5 and 10 (its 5x value, 93, sits next to the threshold). Across Python versions or platforms allow the same 5 per million (the run uses
+`random.Random(seed)` uniform, exponential and lognormal draws and IEEE sums).
+
+Does not transfer: the outage tail shape and the 5 percent share are assumptions, not measurements (a real gap distribution comes from
+the service's own retry and redelivery trace, and that is what the card tells the reader to use); the residual downtime is the whole
+outage duration, so the inspection bias of landing inside a long outage, which lengthens real gaps, is ignored; one client population
+with one schedule and no jitter correlation; the window starts at the first attempt (a key refreshed on each replay needs a shorter
+one, but not during an outage of the key store itself, where no replay reaches it); no key eviction, clock skew, or a broker
+redelivery path with its own horizon; the ambiguous share is the caller's (here every operation counted is ambiguous, so the figures
+are per ambiguous operation, not per request). Keep replaying the service's own gap trace before acting on the figure.
+

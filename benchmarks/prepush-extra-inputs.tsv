@@ -13,7 +13,6 @@ scripts/tests/template-vendored-list-selftest.sh	prod-new/template/scripts
 # From the 60-head recall measure: skill-weight-selftest (its wiring check pins two lines of pr.yaml, 4d820007), evidence-shard-selftest (reads the weights
 # table and the recorder, 04535396), undefined-helper (a selftest called `xxd`, nothing defines it, 04535396; ~12 s).
 _shared/probes/skill-weight-selftest.sh	_shared/probes/skill-weight.sh	benchmarks/skill-weight-baseline.md	scripts/evidence-record.sh	scripts/run-once.sh	.github/workflows/pr.yaml
-scripts/tests/evidence-shard-selftest.sh	benchmarks/selftest-weights.tsv	scripts/evidence-record.sh	scripts/run-once.sh	scripts/selftest-weights.sh	.github/workflows/pr.yaml
 @gate	undefined-helper	:(glob)**/*-selftest.sh	scripts/undefined-helper-check.py	scripts/undefined-helper-ci-commands.txt	scripts/tests/lib
 scripts/tests/undefined-helper-check-selftest.sh	:(glob)**/*-selftest.sh	scripts/undefined-helper-check.py	scripts/undefined-helper-ci-commands.txt	scripts/tests/lib
 # --- derived: reading (2026-12-12, p65): the 30 heaviest `.` suites; each row is what the suite reads/sources/assembles (module dir, shared script, fixture lib), cross-checked
@@ -48,7 +47,6 @@ prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest.sh	prod-ne
 prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	prod-new/modules/service-ruby
 scripts/tests/host-live-smoke-selftest.sh	scripts/host-live-smoke.sh	install.sh	benchmarks/eval/hosts	scripts/mutant-shard.sh
 scripts/tests/pr-workflow-graph-selftest.sh	.github/workflows/pr.yaml	Makefile	scripts/module-rules-test.sh	scripts/suite-inputs-ci.sh	scripts/suite-inputs-check.sh	scripts/time-budget-check.py	scripts/run-once.sh	benchmarks/suite-inputs.tsv	prod-new/template/go.mod
-scripts/tests/prepush-extra-inputs-replay-selftest.sh	scripts/prepush-guard.sh	benchmarks/prepush-extra-inputs.tsv	benchmarks/suite-inputs.tsv
 # `@eval<TAB><part|*|@owner|@refs><TAB>pathspec...` (p71, 2026-12-12): the eval harness legs (`bash benchmarks/eval/selftest.sh <part>`, CI `eval harness (hermetic)`) are neither suites nor
 # evidence-record gates, so ecc9bdb7 (BSD-only `stat -f` in selftest.d/01-lib-lint.sh, leg `core` red) selected nothing. The part is NEVER hand-listed for a group:
 #   @owner  a changed file under the pathspec selects the parts owning the groups it holds (`if own gN` regions in the file, or the `if owned gN` wrapper around its `source` line in selftest.sh;
@@ -59,7 +57,7 @@ scripts/tests/prepush-extra-inputs-replay-selftest.sh	scripts/prepush-guard.sh	b
 @eval	@owner	benchmarks/eval/selftest.d
 @eval	@refs	benchmarks/eval/lib	benchmarks/eval/hosts	benchmarks/eval/lint.sh	benchmarks/eval/run.sh	benchmarks/eval/report.py	benchmarks/eval/report_cost.py	benchmarks/eval/power.py	benchmarks/eval/promotion-check.sh	benchmarks/eval/sabotage
 @eval	*	benchmarks/eval/selftest.sh
-scripts/tests/prepush-budget-selftest.sh	scripts/prepush-guard.sh	benchmarks/prepush-quick.tsv	benchmarks/selftest-weights.tsv
+scripts/tests/prepush-budget-selftest.sh	scripts/prepush-guard.sh	benchmarks/prepush-quick.tsv	benchmarks/selftest-weights.tsv	benchmarks/prepush-eval-weights.tsv	benchmarks/eval/selftest.sh
 # @catcher rows: suites the pre-push guard never defers under its wall budget (PREPUSH_WALL_BUDGET); each ALONE caught a fault that reached master.
 # `@catcher<TAB>suite<TAB>faults`: fault numbers are rows of notes/papers/2026-12-12-mutant-real-fault-coupling.md, commits those of
 # notes/papers/2026-12-12-prepush-selection-recall.md. A catcher over the budget by itself still runs (the guard says why). Add a row when a
@@ -71,3 +69,44 @@ scripts/tests/prepush-budget-selftest.sh	scripts/prepush-guard.sh	benchmarks/pre
 @catcher	scripts/tests/time-budget-check-selftest.sh	stale time-budget.tsv (coupling #6: c96c48a1)
 @catcher	_shared/probes/skill-weight-selftest.sh	SKILL.md over 500 lines (coupling #1: 0cbebbd1)
 @catcher	prod-new/modules/db-postgres/scripts/tests/db-observability-selftest.sh	db pre-pull loop anchor (coupling #2b: f2df7fb9)
+# Recall re-measure of 2026-12-13 (notes/papers/2026-12-12-prepush-selection-recall.md, second section). Two post-submit misses with a data cause:
+#   04535396: five assembled-unit-<db>-selftests red at once. Each runs the lib's recogniser over the REAL clickhouse and sqlserver module selftests
+#   (au_lib_selftest) and assembles its own module through scripts/assemble.py; the push changed db-sqlserver's selftest and check script.
+#   e8ff9e6e: prepush-budget-selftest counted 10 eval legs where it expected 9: it reads the eval part list (benchmarks/eval/selftest.sh --parts)
+#   and its weights (benchmarks/prepush-eval-weights.tsv), neither of which was among its inputs.
+scripts/tests/assembled-unit-cassandra-selftest.sh	scripts/tests/lib/assembled-unit.sh	scripts/assemble.py	prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh	prod-new/modules/db-cassandra
+scripts/tests/assembled-unit-clickhouse-selftest.sh	scripts/tests/lib/assembled-unit.sh	scripts/assemble.py	prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh	prod-new/modules/db-clickhouse
+scripts/tests/assembled-unit-dynamodb-selftest.sh	scripts/tests/lib/assembled-unit.sh	scripts/assemble.py	prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh	prod-new/modules/db-dynamodb
+scripts/tests/assembled-unit-oracle-selftest.sh	scripts/tests/lib/assembled-unit.sh	scripts/assemble.py	prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh	prod-new/modules/db-oracle
+scripts/tests/assembled-unit-sqlserver-selftest.sh	scripts/tests/lib/assembled-unit.sh	scripts/assemble.py	prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh	prod-new/modules/db-sqlserver
+# --- derived: reading (2026-12-14, p115): the next 30 heaviest `.` suites by selftest-weights (after the p65 30); same READ-set convention as above, not a strace measurement.
+_shared/probes/shard-selftest.sh	_shared/probes/verify-standard.sh
+scripts/tests/assemble-multi-unit-selftest.sh	scripts/assemble.py	scripts/instantiate-template.sh	prod-new/modules	prod-new/template	prod-new/template-crud	scripts/tests/fixtures/assemble-golden-d020897.txt	README.md
+scripts/tests/forward-clock-suites-selftest.sh	scripts/forward-clock-check.sh	scripts/forward-clock-suites.txt	benchmarks/selftest-weights.tsv
+_shared/probes/fuzz-row-selftest.sh	_shared/probes/verify-standard.sh
+_shared/probes/single-suite-run-c-selftest.sh	_shared/probes/single-suite-run-core.sh	_shared/probes/verify-standard.sh
+scripts/tests/gate-run-cached-selftest.sh	scripts/gate-run-cached.sh	scripts/mutant-shard.sh	scripts/run-once.sh
+scripts/tests/eval-power-selftest.sh	benchmarks/eval/power.py
+scripts/tests/go-unit-root-selftest.sh	.github/workflows/pr.yaml	_shared/probes/acceptance-coverage.sh	_shared/probes/check-registries.sh	_shared/probes/verify-standard.sh	prod-new/TEMPLATE-DIGEST	prod-new/template	scripts/instantiate-template.sh
+scripts/tests/assemble-parity-selftest.sh	AGENTS.md	benchmarks/eval/run.sh	scripts/assemble.py	scripts/instantiate-template.sh	prod-new/modules	prod-new/template	prod-new/template-crud	scripts/tests/fixtures/instantiate-template.base.sh.txt
+scripts/tests/monorepo-assembly-selftest.sh	.github/workflows/pr.yaml	AGENTS.md	_shared/probes/verify-standard.sh	scripts/assemble.py	scripts/instantiate-template.sh	prod-new/modules	prod-new/template
+prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	prod-new/modules/db-clickhouse
+_shared/probes/skill-sql-live-selftest.sh	_shared/probes/skill-sql-live.py	_shared/probes/skill-sql-live.sh
+scripts/tests/install-hosts-mutations-selftest.sh	install.sh	scripts/tests/install-hosts-selftest.sh	scripts/tests/fixtures/install.base.sh.txt	scripts/tests/lib/install-baseline-guard.sh	_shared	agents
+scripts/tests/selftest-pool-selftest.sh	scripts/evidence-record.sh	scripts/gate-run-cached.sh	scripts/lint-parallel.sh	scripts/mutant-shard.sh	scripts/run-once.sh	benchmarks/eval/selftest.sh	benchmarks/routing/selftest.sh
+scripts/tests/lint-parallel-selftest.sh	scripts/lint-parallel.sh	scripts/mutant-shard.sh
+scripts/tests/run-once-fail-lines-selftest.sh	scripts/run-once.sh
+scripts/tests/run-once-selftest.sh	scripts/run-once.sh	scripts/forward-clock-check.sh	scripts/mutation-baseline.sh	_shared/probes/check-registries.sh
+prod-new/modules/mobile-react-native/scripts/tests/mobile-react-native-selftest.sh	prod-new/modules/mobile-react-native	prod-new/modules/design-system	prod-new/modules/monorepo-root	prod-new/modules/web-react
+scripts/tests/integration-train-c-selftest.sh	scripts/integration-train.py	scripts/tests/lib/integration-train-fixture.sh
+scripts/tests/template-workflow-pins-selftest.sh	scripts/template-workflow-pins.sh	prod-new/template/.github/workflows	install.sh	benchmarks/eval/run.sh
+scripts/tests/evidence-record-selftest.sh	scripts/evidence-record.sh	scripts/run-once.sh	.github/workflows/pr.yaml	benchmarks/eval/selftest.sh	benchmarks/routing/selftest.sh	_shared/probes/host-vocabulary.sh
+prod-new/modules/db-postgres/scripts/tests/db-sql-text-selftest.sh	prod-new/modules/db-postgres
+prod-new/modules/db-postgres/scripts/tests/db-outbox-selftest.sh	prod-new/modules/db-postgres
+scripts/tests/assembled-unit-mysql-selftest.sh	scripts/tests/lib/assembled-unit.sh	scripts/assemble.py	prod-new/modules/db-mysql	prod-new/modules/monorepo-root	prod-new/modules/infra-kubernetes
+prod-new/modules/cache-redis/scripts/tests/cache-selftest.sh	prod-new/modules/cache-redis
+_shared/probes/probe-wiring-selftest.sh	_shared/probes	prod-new/template/scripts/kill-durability.sh	scripts/evidence-record.sh	benchmarks/eval/selftest.sh	benchmarks/routing/selftest.sh
+prod-new/template/scripts/tests/check-template-drift-selftest.sh	prod-new/template/scripts/check-template-drift.sh
+scripts/tests/gate-cache-wiring-selftest.sh	scripts/gate-run-cached.sh	scripts/evidence-record.sh	scripts/run-once.sh	scripts/tests/gate-run-cached-selftest.sh	benchmarks/eval/selftest.sh	benchmarks/routing/selftest.sh
+scripts/tests/assembled-unit-broker-cache-selftest.sh	scripts/tests/lib/assembled-unit.sh	scripts/assemble.py	prod-new/modules/broker-nats	prod-new/modules/broker-rabbitmq	prod-new/modules/broker-sqs	prod-new/modules/cache-redis	prod-new/modules/db-mysql	prod-new/modules/monorepo-root
+_shared/probes/host-vocabulary-selftest.sh	_shared/probes/host-vocabulary.sh	AGENTS.md	_shared/dispatch.md	_shared/formats	_shared/hosts.md	prod-new/modules

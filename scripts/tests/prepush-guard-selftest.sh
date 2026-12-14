@@ -189,6 +189,38 @@ try gghost ch_gate_ghost;          check "@gate row naming a gate evidence-recor
 GXMARK="$T/gxmark" bash scripts/prepush-guard.sh --plan --base master --head b-gbad > "$T/out.plan" 2>&1; echo $? > "$T/rc.plan"
 check "--plan: exit 0, names the gate and an estimate, and RUNS nothing (the gate left no mark)" "0 yes yes no" "$(rc plan) $(has "$T/out.plan" 'select	job	gate-gx') $(has "$T/out.plan" 'estimate	') $([ -e "$T/gxmark" ] && echo yes || echo no)"
 
+# --- red master (2026-12-13): a push onto a master whose newest concluded CI run is a failure is refused, unless it says it is the fix
+git checkout -q master; echo m2 > notes/m2.md; git add -A; git commit -q --no-verify -m m2; git push -q --no-verify origin master || exit 2
+M2=$(git rev-parse HEAD); M1=$(git rev-parse HEAD^)
+cat > "$T/ci-stub.sh" <<'X'
+#!/usr/bin/env bash
+# stub of scripts/ci-status.sh: `conclusion <sha>` answers from $CI_TSV ("<sha> <state>" lines), else `unknown`
+[ "$1" = conclusion ] || exit 64
+s=$(awk -v k="$2" '$1 == k {print $2}' "$CI_TSV"); echo "${s:-unknown}"
+X
+chmod +x "$T/ci-stub.sh"
+ci() { printf '%s\n' "$@" > "$T/ci.tsv"; }   # ci "<sha> <state>" ...
+RM="PREPUSH_CI_STATUS=$T/ci-stub.sh CI_TSV=$T/ci.tsv"
+ci "$M2 failure"
+try red1 ch_clean $RM;             check "red master (tip failed): push REFUSED, names the red sha" "1 yes yes" "$(rc red1) $(has "$T/out.red1" 'REFUSED') $(has "$T/out.red1" "${M2:0:8}")"
+try red2 ch_clean $RM PREPUSH_RED_MASTER=fix; check "red master + PREPUSH_RED_MASTER=fix: the fix-forward push goes through, loudly" "0 yes" "$(rc red2) $(has "$T/out.red2" 'fix-forward')"
+ci "$M2 success"
+try red3 ch_clean $RM;             check "green master control: the same push is allowed" "0 no" "$(rc red3) $(has "$T/out.red3" 'REFUSED')"
+ci "$M2 cancelled" "$M1 failure"
+try red4 ch_clean $RM;             check "tip cancelled, the commit below it red: the walk passes the cancelled run and REFUSES" "1 yes" "$(rc red4) $(has "$T/out.red4" "${M1:0:8}")"
+ci "$M2 pending" "$M1 failure"
+try red4p ch_clean $RM;            check "tip pending, below it red: refused too (no concluded run newer than the red one)" "1" "$(rc red4p)"
+ci "$M2 success" "$M1 failure"
+try red5 ch_clean $RM;             check "tip green over an older red: allowed (the red is fixed)" "0" "$(rc red5)"
+ci "$M2 failure"
+try red6 ch_clean $RM PREPUSH_RED_WALK=0; check "PREPUSH_RED_WALK=0 reads nothing: allowed (the bound is real)" "0" "$(rc red6)"
+ci "$M2 failure"
+try red7 ch_clean PREPUSH_CI_STATUS=$T/none.sh CI_TSV=$T/ci.tsv; check "ci-status unreadable: fails OPEN (CI is the net), push allowed" "0" "$(rc red7)"
+try red8 ch_clean $RM CI=true;     check "under CI the check is skipped" "0" "$(rc red8)"
+rm -f "$T/ci.tsv"; printf '#!/usr/bin/env bash\necho unknown\n' > "$T/ci-stub.sh"
+try red9 ch_clean $RM;             check "ci-status knows nothing about the tip: allowed" "0" "$(rc red9)"
+git checkout -q master
+
 # the REAL mapping rows, replayed on diffs shaped like the commits that broke master (hermetic: a scratch repo holding the real table,
 # the real evidence-record.sh and the real guard; the changed paths are the ones those commits touched)
 F2="$T/fx/real"; git init -q -b master "$F2" || exit 2
@@ -198,14 +230,20 @@ F2="$T/fx/real"; git init -q -b master "$F2" || exit 2
   cp "$root/scripts/evidence-record.sh" "$root/scripts/prepush-guard.sh" scripts/
   cp "$root/scripts/tests/template-vendored-list-selftest.sh" scripts/tests/
   : > prod-new/template/scripts/stamp-template-provenance.sh
+  for d in cassandra clickhouse dynamodb oracle sqlserver; do : > "scripts/tests/assembled-unit-$d-selftest.sh"; done; : > scripts/tests/prepush-budget-selftest.sh  # stubs: the guard plans a suite only if its file exists
   git add -A && git commit -q --no-verify -m base
   git checkout -q -b newscript; echo '#!/usr/bin/env bash' > prod-new/template/scripts/zz-fitness.sh; git add -A; git commit -q --no-verify -m s
   git checkout -q master; git checkout -q -b reweigh; echo '# x' >> benchmarks/selftest-weights.tsv; git add -A; git commit -q --no-verify -m w
+  git checkout -q master; git checkout -q -b asmsql; mkdir -p prod-new/modules/db-sqlserver/scripts/tests; echo '# x' > prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh; git add -A; git commit -q --no-verify -m a
+  git checkout -q master; git checkout -q -b evalparts; echo '# x' > benchmarks/prepush-eval-weights.tsv; git add -A; git commit -q --no-verify -m e
 ) || exit 2
 plan_of() { ( cd "$F2" && bash scripts/prepush-guard.sh --plan --base master --head "$1" 2>&1 ); }
 plan_of newscript > "$T/plan.new"; plan_of reweigh > "$T/plan.rew"
 check "replay: a new script under prod-new/template/scripts selects the VENDORED-list selftest and the probe-wiring gate (88bfeea4, 48cba2ca)" "yes yes" "$(has "$T/plan.new" 'template-vendored-list-selftest.sh') $(has "$T/plan.new" 'gate-gates-are-driven-template')"
 check "replay: a selftest-weights.tsv change selects the time-budget gate (794fc59f)" "yes" "$(has "$T/plan.rew" 'gate-time-budget')"
+plan_of asmsql > "$T/plan.asm"; plan_of evalparts > "$T/plan.evp"
+check "replay: the real db-sqlserver selftest changed selects the five assembled-unit-<db> selftests that read it (04535396)" "yes yes yes yes yes" "$(for d in cassandra clickhouse dynamodb oracle sqlserver; do has "$T/plan.asm" "assembled-unit-$d-selftest.sh"; done | tr '\n' ' ' | sed 's/ $//')"
+check "replay: the eval weights table changed selects the prepush-budget selftest that counts the eval parts (e8ff9e6e)" "yes" "$(has "$T/plan.evp" 'prepush-budget-selftest.sh')"
 
 # the install check
 cd "$F" || exit 2

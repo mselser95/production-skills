@@ -30,10 +30,14 @@ ENV = {"PATH": os.environ.get("PATH", ""), "LANG": "C", "PYTHONDONTWRITEBYTECODE
        "GIT_AUTHOR_DATE": "2026-12-09T10:00:00Z", "GIT_COMMITTER_DATE": "2026-12-09T10:00:00Z", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
 
 
+
 SBX_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 
 
 sys.path.insert(0, os.path.join(SBX_ROOT, "lib"))
+sys.dont_write_bytecode = True  # a grader run without -B must not leave lib/__pycache__ behind
+import gitenv  # noqa: E402  (git auto-maintenance off: it races the fixture copy/rmtree)
+ENV.update(gitenv.NOMAINT)
 import grader_sandbox  # noqa: E402  (the shared helper; prod-implement's grader uses it too)
 
 
@@ -117,7 +121,7 @@ def pristine(taskdir, dest):
     r = subprocess.run(["bash", "-c", 'source "$1/lib/workdir.sh" && eval_mkworkdir "$2" "$3"', "x", root, taskdir, dest],
                        capture_output=True, text=True, env=ENV)
     if r.returncode:
-        raise RuntimeError("could not rebuild the pristine fixture")
+        raise RuntimeError("could not rebuild the pristine fixture (rc %s): %s" % (r.returncode, (r.stderr or r.stdout)[-300:].strip()))
 
 
 class Scratch:

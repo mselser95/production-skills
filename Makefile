@@ -25,14 +25,19 @@
 
 SHELL := /usr/bin/env bash
 PROBES := _shared/probes
-.PHONY: help forward-clock pin-drift hooks prepush prepush-registry prepush-hygiene check-fast verify ci-status selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants
+.PHONY: help suite suite-status forward-clock pin-drift hooks doctor prepush prepush-registry prepush-summary prepush-hygiene check-fast verify ci-status ci-durations selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants flake-ledger
 
 help:
+	@echo "doctor      read-only environment check (python3+PyYAML under -I, shellcheck, actionlint/gitleaks pins, go, hooks, docker/strace/gh/ssh info); one line per item with the fix; exit 1 if a REQUIRED one is missing"
 	@echo "hooks       install the git hooks (core.hooksPath=.githooks): pre-commit + the pre-push guard; check-fast fails without them"
 	@echo "prepush     run the pre-push guard by hand over HEAD vs origin/master"
 	@echo "check-fast  the cheap local gate (lint + workflow validation + the repo's own probes)"
 	@echo "verify      check-fast + every probe selftest + TCB verification"
+	@echo "ci-durations per-job p50/p90/max + critical path of the last N master runs: make ci-durations ARGS='-n 40' (manual)"
 	@echo "ci-status   CI conclusion of a commit from the shared cache: make ci-status ARGS='conclusion <sha>' (also wait, failures)"
+	@echo "suite       run ONE selftest suite and stamp the result for the pre-push guard's PREPUSH_HEAVY=ok: make suite S=scripts/tests/x-selftest.sh"
+	@echo "suite-status  is the suite's stamp valid for the current inputs (valid|missing|stale|failed|host-incapable): make suite-status S=<suite>"
+	@echo "flake-ledger verdict flips on unchanged inputs over the last RUNS (40) master runs -> benchmarks/flake-ledger.tsv (by hand, weekly)"
 	@echo "selftests   the probe selftests only"
 	@echo "invariants  the ratified invariants in verification/ratified/"
 	@echo "evidence    run every gate and write .prod/evidence/<sha>.json (dimension 11)"
@@ -57,6 +62,10 @@ check-fast:
 	@bash scripts/hooks-installed-check.sh
 	@bash scripts/evidence-record.sh --run check-fast
 
+# READ-ONLY environment report (never installs): what this machine lacks before a push through the guard. scripts/doctor.sh.
+doctor:
+	@bash scripts/doctor.sh
+
 # Install the git hooks in this clone: pre-commit (mirrors + check-fast) and pre-push (scripts/prepush-guard.sh). Worktrees share the setting.
 hooks:
 	@git config core.hooksPath .githooks && chmod +x .githooks/pre-commit .githooks/pre-push && echo "hooks: core.hooksPath=.githooks"
@@ -73,16 +82,23 @@ prepush:
 prepush-registry:
 	@bash scripts/prepush-registry.sh
 
+prepush-summary:
+	@bash scripts/prepush-summary.sh lint
+
 # GREPQ-UNDER-PIPEFAIL, portably (gate-hygiene's own scan is blind on macOS): the guard runs it over the changed shell; this target over the guard itself.
 prepush-hygiene:
 	@bash scripts/prepush-hygiene.sh scripts/prepush-guard.sh
 
 # actionlint FIRST and locally -- see the ordering rule above.
 actionlint:
-	@command -v actionlint >/dev/null || { echo "actionlint missing -- install it: go install github.com/rhysd/actionlint/cmd/actionlint@latest" >&2; exit 2; }
+	@command -v actionlint >/dev/null || { echo "actionlint missing -- install it: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12" >&2; exit 2; }
+	@bash scripts/actionlint-pin-check.sh
 	@actionlint
 	@bash prod-new/template/scripts/workflow-permissions-fitness.sh --strict-run-exprs .github/workflows
-	@echo "actionlint: workflows valid, token least-privilege"
+	@bash prod-new/template/scripts/tool-install-integrity-fitness.sh
+	@bash prod-new/template/scripts/tool-install-integrity-fitness.sh prod-new/template/.github/workflows prod-new/template/scripts prod-new/template/Makefile prod-new/template-crud/Makefile
+	@bash prod-new/template/scripts/tool-install-integrity-fitness.sh $(wildcard prod-new/modules/*/.github/workflows) $(wildcard prod-new/modules/*/scripts) $(wildcard prod-new/modules/*/template/Makefile)
+	@echo "actionlint: workflows valid, token least-privilege, tool installs verified"
 
 # `make lint` is `scripts/lint-parallel.sh`: shellcheck at -S warning, with -x, over the
 # tracked shell scripts, ONE FILE PER shellcheck call, in parallel (LINT_JOBS, default
@@ -233,9 +249,27 @@ unexport WEB_E2E_ONLY
 # Contributor/agent CLI over one shared cache (RUNBOOK.md): never `gh run watch`. Not a gate.
 ci-status:
 	@bash scripts/ci-status.sh $(ARGS)
+# Weekly, BY HAND (no scheduled workflow): rebuild benchmarks/flake-ledger.tsv from the evidence of the last RUNS master runs.
+# One gh download per run not already cached (~/.cache/flake-ledger); never retries a suite. Not a gate; commit the result.
+flake-ledger:
+	@python3 -I -B scripts/flake-ledger.py all --runs $(or $(RUNS),40)
+
+# Manual, never scheduled, never a gate: per-job p50/p90/max over the last N master pr.yaml runs, the jobs over the 120 s
+# budget or trending up, and the critical path (the owner's rule: every CI job under 2 minutes). One API call per run, cached.
+ci-durations:
+	@python3 -I -B scripts/ci-duration-report.py $(ARGS)
 
 selftests:
 	@bash scripts/evidence-record.sh --run selftests
+
+# One suite, stamped (scripts/suite-stamp.sh): the evidence PREPUSH_HEAVY=ok needs. Not a gate.
+suite:
+	@test -n "$(S)" || { echo "usage: make suite S=<suite file>" >&2; exit 2; }
+	@bash scripts/run-suite.sh "$(S)"
+
+suite-status:
+	@test -n "$(S)" || { echo "usage: make suite-status S=<suite file>" >&2; exit 2; }
+	@bash scripts/suite-stamp.sh check "$(S)"
 
 # TCB verification is part of `verify` because the probes above are only
 # meaningful if the installed copy is the one they describe.

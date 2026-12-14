@@ -180,10 +180,12 @@ for mut in '$1="v2"' '$4="zero"' '$4="00"' '$4="01"' '$4="1000"' '$4="-1"' '$4="
   n=$((n+1)); printf '%s\n' "$good" | awk -F'\t' -v OFS='\t' "{ $mut; print }" > "$RES"
   check "resolve: malformed variant $n ($mut) is never attested" "miss malformed-results-file" "$(res2 a1 "$CMD")"
 done
-future=$(( $(date +%s) + 100000 ))
+# run-once.sh runs in a CLEAN env (env -i drops FAKE_CLOCK_OFFSET_DAYS), so the subject always reads the REAL clock: the fixture epochs below are stamped from it too
+# (a no-op unless scripts/forward-clock-check.sh shifts `date`; there, an unpinned fixture would sit a year behind the subject and be refused as stale).
+future=$(( $(FAKE_CLOCK_OFFSET_DAYS=0 date +%s) + 100000 ))
 printf '%s\n' "$good" | awk -F'\t' -v OFS='\t' -v f="$future" '{ $8=f; print }' > "$RES"
 check "resolve: an epoch far in the future (beyond +300 s) is refused, never attested" "miss malformed-results-file" "$(res2 a1 "$CMD")"
-near=$(( $(date +%s) + 100 ))
+near=$(( $(FAKE_CLOCK_OFFSET_DAYS=0 date +%s) + 100 ))
 printf '%s\n' "$good" | awk -F'\t' -v OFS='\t' -v f="$near" '{ $8=f; print }' > "$RES"
 check "resolve: an epoch a little ahead (within +300 s of skew) is still attested" "attested" "$(kind a1 "$CMD")"
 printf '%s\n' "$good" > "$RES"

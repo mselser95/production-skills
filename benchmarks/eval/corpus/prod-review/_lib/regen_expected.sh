@@ -10,6 +10,7 @@ trap 'rm -rf "$d"' EXIT
 cp -R "$task/fixture/." "$d/"
 cd "$d"
 git init -q
+git config maintenance.auto false; git config gc.auto 0; git config gc.autoDetach false
 git add -A
 git -c user.name=corpus -c user.email=corpus@example.invalid commit -qm fixture
 bash "$task/fixture.setup.sh"

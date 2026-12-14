@@ -180,3 +180,40 @@ held (no false opens at 1 or 5 percent baseline errors over 24 simulated hours) 
 second, 0 at 0.5), and at a 20 percent baseline and 2 calls per second it opened falsely 9 times a day. So the measurement did
 not contradict the trigger's rule; it added a scope the trigger lacked, and the card's trigger now states both. Does NOT transfer:
 independent constant-rate errors and arrivals, no half-open probing. Rerun about 4 s CPU, byte-identical on the same Python.
+
+## Fourth measurement: tail-latency-and-fanout hedging (p94)
+
+Not in the 16-row protocol table either; a queueing model a stdlib simulation answers. Harness
+`benchmarks/card-thresholds/hedge_load_bench.py` (10-server FIFO pool, 2 percent stragglers, hedge after the p95, seed 20261212).
+Statistic `no_cancel_max_rho_with_no_replicate_over_10pct_extra_load = 0.45`. The card's "about 5 percent extra load" held at
+30 to 40 percent utilisation (4 to 5 percent extra, p99 down 81 percent) and was contradicted above it: a hedge whose loser is left
+to finish feeds itself (a queued request hedges, the hedge queues, wait grows, more requests hedge) and by 50 percent utilisation
+6 of 8 replicates sent over 10 percent extra, 8 of 8 at 60. A delay taken from a quiet system's p95 hedged 13 percent at 70
+percent utilisation; with queued losers dropped and the delay re-measured at the load the p99 cut was 73 percent at 70, 33 at 80
+and negative at 90. The card's trigger now states the load ceiling and the cancel and re-measure rules. Does NOT transfer:
+independent attempts, one shared queue, finite-run runaway magnitudes. Rerun about 20 s CPU, byte-identical on the same Python.
+
+## Fifth measurement: retry-layering-and-schedule-across-call-chain (p104)
+
+A queueing model a stdlib simulation answers, not in the 16-row table. Harness `benchmarks/card-thresholds/retry_storm_bench.py`
+(10-server FIFO pool, 10 s capacity loss to 90, 70 or 50 percent, 3 attempts, 200 ms timeout, seed 20261212). Statistic
+`overload_cells_recovered_in_25s_serve_jitter_budget_of_3 = 2`. The card's "a failing dependency sees 1.1x rather than 3x" held
+(at most 1.099x against 2.6x to 2.9x), and backoff or jitter moved the ratio by under 0.01x, but the card's trigger judged the
+budget by the load ratio and that was not enough: without a budget no overloaded cell recovered within 25 s of the outage ending
+(0 of 3), the budget alone recovered 2 of 3, budget plus dropping abandoned queued work 3 of 3. The card's trigger now says to
+pair the budget with dropping work nobody waits for and to judge by time to recover. Does NOT transfer: one shared budget, a
+single pool rather than a chain, independent arrivals (jitter's de-synchronising benefit is unmeasured). Rerun about 25 s CPU,
+byte-identical on the same Python.
+
+## Sixth measurement: idempotency-and-retries (p112)
+
+A retry simulation a stdlib harness answers, not in the 16-row table (the card's trigger said "keep twice the p99.9 retry gap").
+Harness `benchmarks/card-thresholds/idempotency_window_bench.py` (ambiguous operations, full-jitter backoff cap 60 s, 7-day deadline,
+outage tails exponential / lognormal / Pareto with a 20 s median, 1 M operations per shape, seed 20261212). Statistic
+`max_dup_share_ppm_at_2x_p99_9_gap = 414`: twice the p99.9 gap leaves 6 duplicates per million for the light tail but 400 to 414 for
+the heavy ones, 2.4 times fewer than at 1x; 5 to 10 times the gap was needed for 100 per million, and the 300 s broker window let 1085
+to 4777 per million through. The card's trigger now says to read the window off the measured gap distribution at the tolerated
+duplicate share, not off a multiple of one percentile. Does NOT transfer: the tail shape and the 5 percent outage share are
+assumptions, the window starts at the first attempt, inspection bias of long outages is ignored. Rerun about 5 s CPU, byte-identical
+on the same Python.
+

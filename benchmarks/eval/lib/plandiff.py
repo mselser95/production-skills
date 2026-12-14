@@ -20,7 +20,11 @@ ACTIONS = ("create", "modify", "delete")
 
 
 def git(wd, *a):
-    env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+    # git auto-maintenance off (lib/gitenv.py, the one definition): lint.sh's selftests copy plandiff.py ALONE into a mutant
+    # dir, so it cannot import a sibling; gitenv_selftest.py asserts these three pairs equal gitenv.KEYS.
+    env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_COUNT="3",
+               GIT_CONFIG_KEY_0="maintenance.auto", GIT_CONFIG_VALUE_0="false", GIT_CONFIG_KEY_1="gc.auto", GIT_CONFIG_VALUE_1="0",
+               GIT_CONFIG_KEY_2="gc.autoDetach", GIT_CONFIG_VALUE_2="false")
     return subprocess.run(["git", "-C", wd, "-c", "core.quotepath=off"] + list(a), capture_output=True, env=env, check=True).stdout
 
 

@@ -18,18 +18,21 @@ master CI evidence (per-shard results.tsv) when it does.
 | `acceptance-audit-selftest.sh` | 140 |
 | `acceptance-coverage-selftest.sh` | 40 |
 | `acceptance-gap-selftest.sh` | 9 |
+| `actionlint-pin-check-selftest.sh` | 7 |
 | `agent-dispatch-guard-selftest.sh` | 19 |
 | `agents-budget-selftest.sh` | 16 |
 | `bash-portability-selftest.sh` | 110 |
 | `brand-strings-selftest.sh` | 35 |
 | `candidate-lane-selftest.sh` | 46 |
 | `check-registries-selftest.sh` | 65 |
+| `ci-duration-report-selftest.sh` | 34 |
 | `ci-durations-selftest.sh` | 20 |
 | `ci-mutation-shard-selftest.sh` | 37 |
 | `counts-selftest.sh` | 17 |
 | `coverage-ratchet-selftest.sh` | 9 |
 | `diagnostic-evidence-selftest.sh` | 4 |
 | `doc-templates-selftest.sh` | 73 |
+| `doctor-selftest.sh` | 28 |
 | `eval-promotion-selftest.sh` | 20 |
 | `eval-heldout-seen-selftest.sh` | 25 |
 | `eval-interval-selftest.sh` | 9 |
@@ -49,8 +52,10 @@ master CI evidence (per-shard results.tsv) when it does.
 | `pin-drift-selftest.sh` | 32 |
 | `policy-coverage-selftest.sh` | 10 |
 | `prepush-budget-selftest.sh` | 19 |
+| `suite-stamp-selftest.sh` | 15 |
 | `prepush-extra-inputs-replay-selftest.sh` | 16 |
-| `prepush-guard-selftest.sh` | 51 |
+| `prepush-guard-selftest.sh` | 63 |
+| `prepush-summary-selftest.sh` | 18 |
 | `probe-excludes-selftest.sh` | 6 |
 | `probe-false-fail-selftest.sh` | 266 |
 | `probe-wiring-selftest.sh` | 77 |
@@ -97,6 +102,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `evidence-cache-ci-selftest.sh` | 86 |
 | `evidence-record-selftest.sh` | 94 |
 | `evidence-shard-selftest.sh` | 114 |
+| `flake-ledger-selftest.sh` | 17 |
 | `gate-cache-wiring-selftest.sh` | 124 |
 | `gate-run-cached-selftest.sh` | 109 |
 | `go-unit-root-selftest.sh` | 145 |
@@ -145,4 +151,4 @@ master CI evidence (per-shard results.tsv) when it does.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 51 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **10180** |
+| **total** | **10311** |
