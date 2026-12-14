@@ -1063,3 +1063,124 @@ jobs:
       - name: the scaffold's own coverage ratchet
         working-directory: ${{ runner.temp }}/scaffold
         run: make coverage
+
+  # THE GENERATED CI's IMAGE SCAN, RUN ON GITHUB. Added 2026-12-14 (p122).
+  #
+  # The template's ci.yaml scans the BUILT image with grype, bound to the digest that is
+  # attested (fd72298a, 148e2d3f), but ci.yaml only ever runs in a generated repo: until this
+  # job, nothing in this repository exercised build -> digest -> scan on a runner, and a
+  # grype that quietly judged nothing, or an index shape that breaks the digest binding,
+  # would have shipped in every scaffold. No schedule: it runs on the PR and on master.
+  #
+  # Two jobs, split so each fits the 120 s job budget (ci-duration-report). Both build the
+  # scaffold's image exactly as ci.yaml's docker-build does (buildx, sbom: true, an OCI
+  # tarball, the digest from the build step) and scan it with the scaffold's own
+  # scripts/vuln-scan.sh. The two mutants run INSIDE the jobs, so a green job IS their proof:
+  #   image-scan-proof    control: the clean image, scanned by its attested digest, PASSES;
+  #                       mutant: the same tarball with a different digest must be REFUSED;
+  #   image-scan-planted  mutant: a vulnerable module version, added at runtime, that the
+  #                       built binary REACHES (grype judges Go modules by reachability: a
+  #                       blank import alone is not matched) must make the scan FAIL, and the
+  #                       finding must sit in the IMAGE report, not the source SBOM (the scan
+  #                       runs from the clean source tree, so only the image carries it).
+  # The base image layers are cached by the Dockerfile's hash, which carries its base digests.
+  image-scan-proof:
+    runs-on: ubuntu-latest
+    # The attest step below is the template's own (ci.yaml docker-build): this is the only
+    # job here that builds an image a step attests, so it is the only one with write scopes.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - name: instantiate the template
+        run: bash scripts/instantiate-template.sh "$RUNNER_TEMP/scaffold" svc mselser95
+      - id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: ${{ runner.temp }}/scaffold
+          file: ${{ runner.temp }}/scaffold/docker/Dockerfile
+          push: false
+          sbom: true
+          tags: svc:proof
+          outputs: type=oci,dest=${{ runner.temp }}/svc-image.oci.tar
+          cache-from: type=gha,scope=image-scan-${{ hashFiles('prod-new/template/docker/Dockerfile') }}
+          cache-to: ${{ github.event_name == 'push' && format('type=gha,mode=max,scope=image-scan-{0}', hashFiles('prod-new/template/docker/Dockerfile')) || '' }}
+      - name: image digest is recorded
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "build produced no image digest: '$DIGEST'" >&2; exit 1; }
+          echo "image digest: $DIGEST"
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+      - uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018 # v1.4.4
+        with:
+          subject-name: svc-image
+          subject-digest: ${{ steps.build.outputs.digest }}
+      - name: control - the clean image, scanned by its attested digest, passes
+        working-directory: ${{ runner.temp }}/scaffold
+        env:
+          VULN_SCAN_IMAGE_TAR: ${{ runner.temp }}/svc-image.oci.tar
+          VULN_SCAN_IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+        run: bash scripts/vuln-scan.sh "$RUNNER_TEMP/out-clean"
+      - name: mutant - a scan bound to a DIFFERENT digest than the attested one is refused
+        working-directory: ${{ runner.temp }}/scaffold
+        env:
+          VULN_SCAN_IMAGE_TAR: ${{ runner.temp }}/svc-image.oci.tar
+          ATTESTED: ${{ steps.build.outputs.digest }}
+        run: |
+          [[ "$ATTESTED" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no attested digest: '$ATTESTED'" >&2; exit 1; }
+          first=${ATTESTED:7:1}; swap=0; [[ "$first" == 0 ]] && swap=1
+          other="sha256:${swap}${ATTESTED:8}"
+          [[ "$other" != "$ATTESTED" ]] || { echo "mutant digest equals the attested one" >&2; exit 1; }
+          if VULN_SCAN_IMAGE_DIGEST="$other" bash scripts/vuln-scan.sh "$RUNNER_TEMP/out-wrong" >"$RUNNER_TEMP/wrong.log" 2>&1; then
+            echo "FAIL: a scan bound to a different digest PASSED" >&2; tail -5 "$RUNNER_TEMP/wrong.log" >&2; exit 1
+          fi
+          grep -q 'refusing to scan a different image' "$RUNNER_TEMP/wrong.log" || { echo "FAIL: it failed, but not on the digest binding" >&2; tail -5 "$RUNNER_TEMP/wrong.log" >&2; exit 1; }
+          echo "mutant RED as required: $(tail -1 "$RUNNER_TEMP/wrong.log")"
+
+  image-scan-planted:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: prod-new/template/go.mod
+          cache: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - name: instantiate the template, clean and planted
+        run: |
+          bash scripts/instantiate-template.sh "$RUNNER_TEMP/scaffold" svc mselser95
+          cp -R "$RUNNER_TEMP/scaffold" "$RUNNER_TEMP/planted"
+          cd "$RUNNER_TEMP/planted"
+          # yaml.v2 2.2.2 (GHSA-6q6q-88xp-6f2r, High, fixed in 2.2.4), called from the binary.
+          go get gopkg.in/yaml.v2@v2.2.2
+          printf 'package main\n\nimport "gopkg.in/yaml.v2"\n\nfunc init() {\n\tvar v any\n\t_ = yaml.Unmarshal([]byte("a: 1"), &v)\n}\n' >cmd/svc/planted.go
+          go build -o /dev/null ./cmd/svc
+      # `docker buildx build`, not the action: this image is a mutant that is never shipped or
+      # attested, so workflow-permissions-fitness rule 6 (a build whose digest nothing attests)
+      # does not apply. The digest is buildx's own metadata, the value the action outputs.
+      - name: build the planted image
+        run: |
+          docker buildx build --sbom=true --provenance=mode=min -f "$RUNNER_TEMP/planted/docker/Dockerfile" \
+            --metadata-file "$RUNNER_TEMP/planted-meta.json" \
+            --output "type=oci,dest=$RUNNER_TEMP/planted-image.oci.tar" "$RUNNER_TEMP/planted"
+          d=$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/planted-meta.json")
+          [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "build produced no image digest: '$d'" >&2; exit 1; }
+          echo "PLANTED_DIGEST=$d" >>"$GITHUB_ENV"
+      - name: mutant - a vulnerable module in the built image fails the scan, from a clean source tree
+        working-directory: ${{ runner.temp }}/scaffold
+        env:
+          VULN_SCAN_IMAGE_TAR: ${{ runner.temp }}/planted-image.oci.tar
+          VULN_SCAN_IMAGE_DIGEST: ${{ env.PLANTED_DIGEST }}
+        run: |
+          out="$RUNNER_TEMP/out-planted"
+          if bash scripts/vuln-scan.sh "$out" >"$RUNNER_TEMP/planted.log" 2>&1; then
+            echo "FAIL: an image carrying a High, fixable vulnerability PASSED the scan" >&2; tail -5 "$RUNNER_TEMP/planted.log" >&2; exit 1
+          fi
+          grep -q '^BLOCK High .*gopkg.in/yaml.v2@v2.2.2' "$RUNNER_TEMP/planted.log" || { echo "FAIL: it failed, but not on the planted module" >&2; tail -8 "$RUNNER_TEMP/planted.log" >&2; exit 1; }
+          n() { jq --arg p gopkg.in/yaml.v2 '[.matches[] | select(.artifact.name == $p)] | length' "$1"; }
+          [[ "$(n "$out/grype-image.json")" -gt 0 ]] || { echo "FAIL: the finding is not in the IMAGE report" >&2; exit 1; }
+          [[ "$(n "$out/grype-sbom.json")" -eq 0 ]] || { echo "FAIL: the source SBOM carries it too: the image scan proved nothing" >&2; exit 1; }
+          echo "mutant RED as required: $(grep '^BLOCK ' "$RUNNER_TEMP/planted.log" | head -1)"
