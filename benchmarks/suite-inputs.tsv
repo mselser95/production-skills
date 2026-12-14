@@ -65,6 +65,8 @@ scripts/tests/ds-gallery-selftest.sh	.
 scripts/tests/ds-ui-selftest.sh	.
 scripts/tests/evidence-record-selftest.sh	.
 scripts/tests/evidence-shard-selftest.sh	.
+scripts/tests/forward-clock-check-selftest.sh	.
+scripts/tests/forward-clock-suites-selftest.sh	.
 scripts/tests/gate-cache-wiring-selftest.sh	.
 scripts/tests/gate-run-cached-selftest.sh	.
 scripts/tests/go-unit-root-selftest.sh	.

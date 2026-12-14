@@ -25,7 +25,7 @@
 
 SHELL := /usr/bin/env bash
 PROBES := _shared/probes
-.PHONY: help pin-drift hooks prepush prepush-registry prepush-hygiene check-fast verify ci-status selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants
+.PHONY: help forward-clock pin-drift hooks prepush prepush-registry prepush-hygiene check-fast verify ci-status selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants
 
 help:
 	@echo "hooks       install the git hooks (core.hooksPath=.githooks): pre-commit + the pre-push guard; check-fast fails without them"
@@ -42,6 +42,7 @@ help:
 	@echo "token-report    agent token cost per (agentType, model) from ~/.claude* transcripts; exit 1 if tokens/completed rose >25%"
 	@echo "token-baseline  re-record benchmarks/token-baseline.md (a trend, not a gate; reads \$$HOME, not in check-fast)"
 	@echo "skill-weight-baseline  re-record benchmarks/skill-weight-baseline.md (the file-list and +5 % ratchet of the EAGER and REACHABLE sets; deliberate, never part of a gate run)"
+	@echo "forward-clock   the date time-bomb guard: every suite of scripts/forward-clock-suites.txt with the clock +30 and +365 days ahead (heavy; its cheap tier is in the selftests)"
 	@echo "pin-drift  MANUAL report: every pinned image digest / action SHA vs what its tag resolves to today (network metadata only, no pulls; never in CI; --json via ARGS=--json)"
 	@echo "eval        skill-eval harness: selftest + corpus lint (hermetic, no agent, not in check-fast)"
 	@echo "db-test     Docker, ~1 min: db-postgres bootstrap test, plain then timescale (not in check-fast; CI job db)"
@@ -277,6 +278,11 @@ mutation-baseline:
 selftest-weights:
 	@test -n "$(RESULTS)" || { echo "usage: make selftest-weights RESULTS=<results.tsv> [RUN_ID=<id>]" >&2; exit 2; }
 	@bash scripts/selftest-weights.sh "$(RESULTS)" $(RUN_ID)
+
+# The date time-bomb guard on every suite of scripts/forward-clock-suites.txt, at +30 and +365 days (heavy: the whole list, twice). Its
+# cheap tier runs at +365 inside the selftests (scripts/tests/forward-clock-suites-selftest.sh), so CI has it; this target is the full run.
+forward-clock:
+	@bash scripts/forward-clock-check.sh
 
 # A MANUAL report, never a gate: it makes network requests (registry metadata over HTTPS, `gh api`), so it is
 # in no CI job, no schedule and not in check-fast. It never edits a pin and always exits 0 (2 on a usage error).

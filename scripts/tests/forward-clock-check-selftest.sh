@@ -39,7 +39,12 @@ for b in bomb-date bomb-date-local bomb-pytoday bomb-pynow bomb-pytime bomb-pyut
 done
 chk "a pinned suite is green on every shifted clock" 0 "$subject" --days 30,365 "$tmp/pinned.sh"
 chk "a far literal is green at +365" 0 "$subject" --days 30,365 "$tmp/far.sh"
-chk "a suite that is red already is reported" 1 "$subject" --days 30 "$tmp/red.sh"
+chk "a suite red on today's clock too is RED0, not a clock verdict" 0 "$subject" --days 30 "$tmp/red.sh"
+red0out="$(bash "$subject" --days 30 "$tmp/red.sh" 2>&1)"
+if grep -q '^RED0 ' <<<"$red0out"; then ok=$((ok + 1)); echo "ok   ... and it is labelled RED0"; else failed=$((failed + 1)); echo "FAIL RED0 label missing"; fi
+printf '%s 30\n' "$tmp/bomb-date.sh" >"$tmp/capped.txt"; chk "a max-days cap skips the horizon past it" 0 "$subject" --days 30,365 --suites "$tmp/capped.txt"
+printf '%s 400\n' "$tmp/bomb-date.sh" >"$tmp/capped2.txt"; chk "a cap past the horizon does not hide the bomb" 1 "$subject" --days 30,365 --suites "$tmp/capped2.txt"
+printf '%s x\n' "$tmp/bomb-date.sh" >"$tmp/capped3.txt"; chk "a bad cap is a usage error" 2 "$subject" --suites "$tmp/capped3.txt"
 chk "a missing suite is a FAIL" 1 "$subject" --days 30 "$tmp/nope.sh"
 chk "bad --days is a usage error" 2 "$subject" --days x "$tmp/pinned.sh"
 chk "no suites is a usage error" 2 "$subject" --suites "$tmp/none.txt"
@@ -48,7 +53,7 @@ printf '%s\n%s\n' "$tmp/pinned.sh" "$tmp/bomb-date.sh" >"$tmp/list2.txt"; chk "o
 
 # mutation: the shifted clock never reaches the suite (the offset the shims apply is forced to 0); every bomb must go GREEN
 mut="$tmp/mut/forward-clock-check.sh"; mkdir -p "$tmp/mut"
-sed 's/FAKE_CLOCK_OFFSET_DAYS="\$d"/FAKE_CLOCK_OFFSET_DAYS=0/' "$subject" >"$mut"  # MUT:no-shift
+sed 's/FAKE_CLOCK_OFFSET_DAYS="\$2"/FAKE_CLOCK_OFFSET_DAYS=0/' "$subject" >"$mut"  # MUT:no-shift
 if [[ "$(grep -c 'FAKE_CLOCK_OFFSET_DAYS=0' "$mut")" -eq 1 ]]; then ok=$((ok + 1)); echo "ok   mutation applied"; else failed=$((failed + 1)); echo "FAIL mutation not applied"; fi
 for b in bomb-date bomb-pytoday bomb-pynow bomb-pytime; do chk "mutant (no shift) lets $b through" 0 "$mut" --days 365 "$tmp/$b.sh"; done
 echo "forward-clock-check-selftest: $ok ok, $failed failed"

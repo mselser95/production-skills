@@ -77,6 +77,8 @@ scripts/tests/eval-promotion-selftest.sh	1
 scripts/tests/evidence-cache-ci-selftest.sh	26
 scripts/tests/evidence-record-selftest.sh	21
 scripts/tests/evidence-shard-selftest.sh	13
+scripts/tests/forward-clock-check-selftest.sh	7
+scripts/tests/forward-clock-suites-selftest.sh	40
 scripts/tests/gate-cache-wiring-selftest.sh	17
 scripts/tests/gate-run-cached-selftest.sh	35
 scripts/tests/go-unit-root-selftest.sh	29
