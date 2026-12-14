@@ -713,9 +713,11 @@ exit 0
             os.makedirs(os.path.join(sd, "mod", "m", "unit"))
             open(os.path.join(sd, "mod", "m", "unit", "Makefile"), "w").write("test:\n\t%s\n" % recipe)
             t0_ = time.time()
-            # a "late" lane decides 0.3 s in; with the 0.6 s cap a loaded runner (make + shell start-up) could pass the cap first and
-            # read undecided -- a race, seen in CI. Late lanes get a cap far above their decision time; the others keep CAP_.
-            cap_c = LATE_CAP if name.endswith(" late") else CAP_
+            # a lane that DECIDES (acts, floods, refuses, passes, and the "late" ones 0.3 s in) must reach its decision before the cap; with
+            # the 0.6 s cap a loaded host (make + shell + shim start-up, load ~60) passes the cap first and reads undecided (rc -9) -- a race,
+            # seen in CI for the late lanes and under load for `acts` / `floods`. Only `sleeps` is ABOUT the cap (it must still be alive at it)
+            # and keeps CAP_; every deciding lane gets a cap far above its decision time (the probe ends the moment it decides or the lane exits).
+            cap_c = CAP_ if name == "sleeps" else LATE_CAP
             rr = exec_lane(sd, os.path.join("m", "unit"), {}, cap=cap_c, ceiling_kb=51200)
             took = time.time() - t0_
             shutil.rmtree(sd, ignore_errors=True)
@@ -733,7 +735,7 @@ exit 0
         def env_case():
             sd = os.path.join(cd_, "syn-env"); os.makedirs(os.path.join(sd, "mod", "m", "unit"))
             open(os.path.join(sd, "mod", "m", "unit", "Makefile"), "w").write("test:\n\t@printf '%s\\n%s\\n' \"$$HOME\" \"$$TMPDIR\" > env.out\n")
-            exec_lane(sd, os.path.join("m", "unit"), {}, cap=CAP_)
+            exec_lane(sd, os.path.join("m", "unit"), {}, cap=LATE_CAP)
             got = open(os.path.join(sd, "mod", "m", "unit", "env.out")).read().split("\n")[:2] if os.path.exists(os.path.join(sd, "mod", "m", "unit", "env.out")) else []
             shutil.rmtree(sd, ignore_errors=True)
             return (len(got) == 2 and all(g.startswith(sd + os.sep) for g in got)), "probe containment: HOME and TMPDIR inside a probe point into its scratch", "probe containment: HOME/TMPDIR of a probe are %r, not inside its scratch" % got
@@ -754,7 +756,7 @@ exit 0
         saved_env_path = os.environ.get("PATH", "")
         os.environ["PATH"] = fake + os.pathsep + saved_env_path   # a fake "real docker" first on the suite's own PATH
         try:
-            rw = exec_lane(sd, os.path.join("m", "unit"), {}, cap=CAP_)
+            rw = exec_lane(sd, os.path.join("m", "unit"), {}, cap=LATE_CAP)
         finally:
             os.environ["PATH"] = saved_env_path
         wf_ = os.path.join(sd, "mod", "m", "unit", "which.out")
@@ -1258,8 +1260,8 @@ MUT += [
     ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "java, kotlin, elixir, scala, cpp |", "java, kotlin, scala |", "elixir", "remove"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "exc prod-new/modules/service-elixir/scripts/service-elixir-check.sh ", "exc prod-new/modules/service-elixir/scripts/service-elixir-checkX.sh ", "service-elixir-check.sh", "key renamed"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "exc prod-new/modules/service-elixir/scripts/tests/service-elixir-neuter.sh ", "exc prod-new/modules/service-elixir/scripts/tests/service-elixir-neuterX.sh ", "service-elixir-neuter.sh", "key renamed"),
-    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-elixir/scripts/tests/service-elixir-selftest.sh\t", "\nprod-new/modules/service-elixir/scripts/tests/service-elixir-selftestX.sh\t", "service-elixir-selftest.sh", "row renamed"),
-    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-elixir/scripts/tests/service-elixir-selftest.sh\t", "\nprod-new/modules/service-elixir/scripts/tests/service-elixir-selftestX.sh\t", "service-elixir-selftest.sh", "row renamed"),
+    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftest.sh\t", "\nprod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftestX.sh\t", "service-elixir-a-selftest.sh", "row renamed"),
+    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftest.sh\t", "\nprod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftestX.sh\t", "service-elixir-a-selftest.sh", "row renamed"),
 ]
 # service-scala: the same tables, one removal mutation each (scala sits before cpp in every list)
 MUT += [
@@ -1286,8 +1288,8 @@ MUT += [
     ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "scala, cpp |", "scala |", "cpp", "remove"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "exc prod-new/modules/service-cpp/scripts/service-cpp-check.sh ", "exc prod-new/modules/service-cpp/scripts/service-cpp-checkX.sh ", "service-cpp-check.sh", "key renamed"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "exc prod-new/modules/service-cpp/scripts/tests/service-cpp-neuter.sh ", "exc prod-new/modules/service-cpp/scripts/tests/service-cpp-neuterX.sh ", "service-cpp-neuter.sh", "key renamed"),
-    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-selftest.sh\t", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-selftestX.sh\t", "service-cpp-selftest.sh", "row renamed"),
-    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-selftest.sh\t", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-selftestX.sh\t", "service-cpp-selftest.sh", "row renamed"),
+    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-a-selftest.sh\t", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-a-selftestX.sh\t", "service-cpp-a-selftest.sh", "row renamed"),
+    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-a-selftest.sh\t", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-a-selftestX.sh\t", "service-cpp-a-selftest.sh", "row renamed"),
 ]
 # rows that mutate the suite's own HERMETIC_LANES table instead of a repo file: (hermetic table the run judges against, entry the failure must name, what it does)
 HMUT = [

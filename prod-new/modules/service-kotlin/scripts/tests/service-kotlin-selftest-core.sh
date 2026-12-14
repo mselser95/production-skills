@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2015,SC2016,SC2030,SC2031
-# service-kotlin-selftest-core.sh (run as service-kotlin-{a,b}-selftest.sh): drives service-kotlin-check.sh against the real template (green control) and
+# service-kotlin-selftest-core.sh (run as service-kotlin-{a,b,c}-selftest.sh): drives service-kotlin-check.sh against the real template (green control) and
 # against one mutation per rule. Every case asserts that the mutation APPLIED (a vacuous edit is a failure)
 # and that the check goes RED with that rule's name AND the failure message. Hermetic, seconds.
 #   SELFTEST_CHECK=PATH      run another copy of the check (the neuter script uses it)
@@ -19,16 +19,16 @@ if [ -f "$MOD/module.json" ]; then MANI=1; echo "manifest cases: run"; else MANI
 [ -z "${SELFTEST_ANNOUNCE_ONLY:-}" ] || exit 0
 CNT=${SELFTEST_COUNT_ONLY:-}; WOULD=0
 TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
-# ---- PARTS. The repo runs this engine as service-kotlin-{a,b}-selftest.sh (the whole took ~84 s on a CI shard, over the 50 s a half may take);
+# ---- PARTS. The repo runs this engine as service-kotlin-{a,b,c}-selftest.sh (the whole took ~166 s of CI median as two parts of 72 s and 94 s, over the 55 s a part may take; p168 cut it in three);
 # each wrapper sets SELFTEST_PART and runs this file. A part runs the rules the table below gives it: every rule (the first word of a
 # case's call text) owned by EXACTLY ONE part. A rule the source runs (a `mut`/`mutfn` first word or a `dispatch "<rule> ..."`) that no row
 # owns, a row whose rule no case uses, and a rule owned twice are each a FAIL in EVERY part, so a rule cannot fall out of the union unnoticed.
 # SELFTEST_ONLY (set, a regex over the call text) wins over SELFTEST_PART; neither set = every case (the module's single suite).
 # `control` runs in every part and is owned by none. SELFTEST_OWNERSHIP_ONLY=1 prints the ownership verdict and stops (the suite runs it on mutated copies of this file).
-#own alert-rules a
+#own alert-rules c
 #own ancestors b
-#own arch-test b
-#own ascii b
+#own arch-test a
+#own ascii a
 #own base-ref b
 #own base-split b
 #own build-argv b
@@ -36,43 +36,43 @@ TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
 #own build-no-version b
 #own build-outputs b
 #own canary b
-#own closed-world b
-#own core-purity b
+#own closed-world c
+#own core-purity c
 #own dependencies-block b
 #own dockerfile b
 #own endpoints b
 #own env-one-place b
 #own exact-pins b
-#own files b
+#own files a
 #own forbidden-deps b
 #own gitignore b
 #own gradle-shape a
-#own harness b
-#own host-guard b
+#own harness a
+#own host-guard c
 #own image-digest b
 #own lock-reach a
 #own locking b
-#own main-purity b
+#own main-purity a
 #own manifest b
-#own native-mode b
+#own native-mode a
 #own observability b
 #own ownership b
 #own packages b
-#own pinned-infrastructure b
+#own pinned-infrastructure c
 #own production-yaml b
 #own readable b
 #own repositories b
-#own secrets b
+#own secrets a
 #own self-count b
 #own service-name b
-#own shipped b
+#own shipped c
 #own static-analysis b
-#own suppressions b
+#own suppressions c
 #own targets b
-#own test-reports b
-#own test-sources a
+#own test-reports c
+#own test-sources c
 #own toolchain b
-#own usage b
+#own usage a
 #own verification b
 #own workflow-paths b
 #own wrapper-pin b
@@ -80,7 +80,7 @@ TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
 # sj_ownership FILE: prints one line per violation; returns 0 when the table and the rules FILE runs agree, one owner each
 sj_ownership() { local src="$1" used owned dup miss extra
   used="$({ grep -oE '^[[:space:]]*(mut|mutfn)[[:space:]]+[a-z0-9-]+' "$src" | awk '{print $2}'; grep -oE '(^|[^a-zA-Z_])dispatch[[:space:]]+"[a-z0-9-]+' "$src" | sed 's/.*"//'; } | grep -vxE 'control|planted' | sort -u)"
-  owned="$(grep -E '^#own [a-z0-9-]+ [ab]$' "$src" | awk '{print $2}' | sort)"
+  owned="$(grep -E '^#own [a-z0-9-]+ [abc]$' "$src" | awk '{print $2}' | sort)"
   dup="$(uniq -d <<<"$owned")"; miss="$(comm -23 <(printf '%s\n' "$used") <(uniq <<<"$owned"))"; extra="$(comm -13 <(printf '%s\n' "$used") <(uniq <<<"$owned"))"
   [ -z "$used" ] && echo "no rule found in $src (the extraction is broken)"
   [ -z "$dup" ] || echo "owned twice: $(tr '\n' ' ' <<<"$dup")"
@@ -91,7 +91,7 @@ if [ -n "${SELFTEST_OWNERSHIP_ONLY:-}" ]; then
   if sj_out="$(sj_ownership "$HERE/service-kotlin-selftest-core.sh")"; then echo "ownership: ok"; exit 0; else echo "FAIL ownership: $sj_out"; exit 1; fi
 fi
 if [ -z "${SELFTEST_ONLY:-}" ] && [ -n "${SELFTEST_PART:-}" ]; then
-  case "$SELFTEST_PART" in a|b) :;; *) echo "service-kotlin-selftest: SELFTEST_PART must be a or b" >&2; exit 2;; esac
+  case "$SELFTEST_PART" in a|b|c) :;; *) echo "service-kotlin-selftest: SELFTEST_PART must be a, b or c" >&2; exit 2;; esac
   sj_rules="$(grep -E "^#own [a-z0-9-]+ $SELFTEST_PART\$" "$HERE/service-kotlin-selftest-core.sh" | awk '{print $2}' | paste -sd'|' -)"
   [ -n "$sj_rules" ] || { echo "service-kotlin-selftest: part $SELFTEST_PART owns no rule" >&2; exit 2; }
   SELFTEST_ONLY="^(control|$sj_rules)( |\$)"
@@ -1470,8 +1470,9 @@ _ownership() {
   own_case "a rule owned by two parts" "owned twice: .*zones" $'s/^#own zones b$/#own zones b\\\n#own zones a/'
   own_case "a row for a rule no case runs" "owned but run by no case: .*no-such-rule" $'s/^#own zones b$/#own zones b\\\n#own no-such-rule a/'
   own_case "a whole part emptied of its rule" "owned by no part: .*gradle-shape" '/^#own gradle-shape a$/d'
+  own_case "a rule of part c dropped from the table" "owned by no part: .*test-sources" '/^#own test-sources c$/d'
 }
-DW=5 dispatch "ownership the parts' table and the rules the cases run agree, one owner each" _ownership
+DW=6 dispatch "ownership the parts' table and the rules the cases run agree, one owner each" _ownership
 # the wrapper removes only the container THIS run created: by id from --cidfile, never by name (a name may be someone else's), also after a
 # timeout (`timeout` kills only the docker CLIENT); the cidfile is in a private directory that no container mounts (code in a container could
 # otherwise write a foreign id there), and its content must be exactly one 64-hex line. Every per-run Gradle home copy and cidfile directory
@@ -1526,6 +1527,8 @@ jwrun() { # <wrapper> <tag> <timeout-secs> <env...>: the wrapper under `timeout`
   if [ -n "${JW_SIGS:-}" ]; then   # signals sent by hand to the async wrapper: "SIG:delay ..."; the time from the LAST one to its exit is in $t/ms
     ( cd "$U" || exit 1; "${ep[@]}" "$w" ${JW_ARGS:-true} </dev/null >/dev/null 2>&1 & p=$!; t0=0; for sg in $JW_SIGS; do jw_ready "$t/docker.log"; /bin/sleep "${sg#*:}"; t0="${EPOCHREALTIME/./}"; kill -"${sg%%:*}" "$p"; done
       r=0; wait "$p" || r=$?; echo "$r" >"$t/rc"; echo $(( (${EPOCHREALTIME/./} - t0) / 1000 )) >"$t/ms" ) 2>/dev/null
+  elif [ -n "${JW_READY_TERM:-}" ]; then   # a `timeout` that fires on an EVENT, not a clock: TERM to `timeout` itself once the fake client is armed (READY), which it forwards to the wrapper and the group exactly as its expiry does
+    ( cd "$U" && { printf 'piped-in' | "${ep[@]}" timeout $fg "$to" "$w" ${JW_ARGS:-true} >/dev/null 2>&1 & p=$!; jw_ready "$t/docker.log"; kill -TERM "$p"; r=0; wait "$p" || r=$?; echo "$r" >"$t/rc"; } ) 2>/dev/null
   else
     ( cd "$U" && printf 'piped-in' | "${ep[@]}" timeout ${JW_PS:+--preserve-status} ${JW_SIG:+-s "$JW_SIG"} $fg "$to" ${JW_SIG:+python3 -I -c 'import os,signal,sys;signal.signal(signal.SIGINT,signal.SIG_DFL);os.execvp(sys.argv[1],sys.argv[1:])'} "$w" ${JW_ARGS:-true} >/dev/null 2>&1; echo "$?" >"$t/rc" )
   fi
@@ -1541,7 +1544,7 @@ jw_cases() { # <label> <wrapper> [quick]: prints each broken behaviour, returns 
   JW_TMPDIR="$W/jwlnk" jwrun "$w" n 5 FAKE_SLEEP=0; if [ "$JWRC" != 2 ] || grep -q '^run ' "$JWLOG"; then echo "$1: a TMPDIR that is a symlink into the unit was not refused (rc $JWRC)"; ok=1; fi
   JW_TMPDIR="rel" jwrun "$w" o 5 FAKE_SLEEP=0; if [ "$JWRC" != 2 ] || grep -q '^run ' "$JWLOG"; then echo "$1: a relative TMPDIR inside the unit was not refused (rc $JWRC)"; ok=1; fi
   [ -z "$q" ] || [ $ok = 0 ] || return 1
-  jwrun "$w" b 4 FAKE_SLEEP=30; if ! { grep -Eq "$id64" "$JWLOG" && [ "$(grep -c '^rm ' "$JWLOG")" = 1 ]; }; then echo "$1: a timed-out run did not remove exactly its own id"; ok=1; fi
+  JW_READY_TERM=1 jwrun "$w" b 120 FAKE_SLEEP=30; if ! { grep -Eq "$id64" "$JWLOG" && [ "$(grep -c '^rm ' "$JWLOG")" = 1 ]; }; then echo "$1: a timed-out run did not remove exactly its own id"; ok=1; fi
   if [ "$(jwleft)" != 0 ]; then echo "$1: a TERM (timeout) left a per-run directory behind: $(find "$JWTMP" -maxdepth 1 -name 'in-jdk-*')"; ok=1; fi
   [ -z "$q" ] || [ $ok = 0 ] || return 1
   # a second signal exits at once (still through the EXIT trap): the client ignores TERM, so the first one only starts the bounded wait

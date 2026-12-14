@@ -21,13 +21,14 @@ master CI evidence (per-shard results.tsv) when it does.
 | `actionlint-pin-check-selftest.sh` | 7 |
 | `agent-dispatch-guard-selftest.sh` | 19 |
 | `agents-budget-selftest.sh` | 16 |
+| `artifact-secret-scan-selftest.sh` | 14 |
 | `bash-portability-selftest.sh` | 112 |
 | `brand-strings-selftest.sh` | 35 |
 | `candidate-lane-selftest.sh` | 46 |
 | `check-registries-selftest.sh` | 65 |
 | `ci-duration-report-selftest.sh` | 41 |
 | `ci-durations-selftest.sh` | 25 |
-| `ci-mutation-shard-selftest.sh` | 37 |
+| `ci-mutation-shard-selftest.sh` | 42 |
 | `counts-selftest.sh` | 17 |
 | `coverage-ratchet-selftest.sh` | 9 |
 | `diagnostic-evidence-selftest.sh` | 4 |
@@ -58,7 +59,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `suite-stamp-selftest.sh` | 15 |
 | `suite-stamp-carry-selftest.sh` | 15 |
 | `prepush-extra-inputs-replay-selftest.sh` | 16 |
-| `prepush-guard-selftest.sh` | 83 |
+| `prepush-guard-selftest.sh` | 88 |
 | `prepush-summary-selftest.sh` | 18 |
 | `probe-excludes-selftest.sh` | 6 |
 | `probe-false-fail-selftest.sh` | 266 |
@@ -69,7 +70,8 @@ master CI evidence (per-shard results.tsv) when it does.
 | `row-catalogue-selftest.sh` | 37 |
 | `row-vacuity-sweep-selftest.sh` | 19 |
 | `sbom-ordering-selftest.sh` | 10 |
-| `shard-selftest.sh` | 43 |
+| `shard-a-selftest.sh` | 27 |
+| `shard-b-selftest.sh` | 16 |
 | `single-suite-run-a-selftest.sh` | 49 |
 | `single-suite-run-b-selftest.sh` | 32 |
 | `single-suite-run-c-selftest.sh` | 25 |
@@ -104,7 +106,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `ds-gallery-selftest.sh` | 220 |
 | `ds-ui-selftest.sh` | 266 |
 | `evidence-cache-ci-selftest.sh` | 86 |
-| `evidence-record-selftest.sh` | 94 |
+| `evidence-record-selftest.sh` | 95 |
 | `evidence-shard-selftest.sh` | 114 |
 | `flake-ledger-selftest.sh` | 17 |
 | `gate-cache-wiring-selftest.sh` | 124 |
@@ -130,7 +132,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `mutation-baseline-selftest.sh` | 72 |
 | `crud-checkfast-parity-selftest.sh` | 10 |
 | `plan-dag-selftest.sh` | 356 |
-| `pr-workflow-graph-selftest.sh` | 95 |
+| `pr-workflow-graph-selftest.sh` | 100 |
 | `registration-parity-selftest.sh` | 293 |
 | `repo-units-selftest.sh` | 67 |
 | `run-once-fail-lines-selftest.sh` | 55 |
@@ -163,3 +165,5 @@ master CI evidence (per-shard results.tsv) when it does.
 | `sqlite-a-selftest.sh` | 13 |
 | `sqlite-b-selftest.sh` | 68 |
 | `sqlite-c-selftest.sh` | 56 |
+| `mongo-a-selftest.sh` | 502 |
+| `mongo-b-selftest.sh` | 451 |

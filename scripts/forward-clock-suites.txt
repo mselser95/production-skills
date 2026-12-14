@@ -45,7 +45,7 @@ _shared/probes/policy-coverage-selftest.sh
 prod-new/modules/db-postgres/scripts/tests/db-pin-check-selftest.sh
 prod-new/template/scripts/tests/check-template-drift-selftest.sh
 prod-new/modules/db-oracle/scripts/tests/oracle-selftest.sh 30
-prod-new/modules/db-mongo/scripts/tests/mongo-selftest.sh 30
+scripts/tests/mongo-a-selftest.sh 30
 prod-new/modules/db-mysql/scripts/tests/mysql-selftest.sh 30
 prod-new/modules/db-dynamodb/scripts/tests/dynamodb-selftest.sh 30
 benchmarks/eval/corpus/prod-ops/_lib/grade_ops-selftest.sh

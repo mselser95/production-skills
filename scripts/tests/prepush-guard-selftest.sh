@@ -305,8 +305,13 @@ F2="$T/fx/real"; git init -q -b master "$F2" || exit 2
   cp "$root/scripts/tests/template-vendored-list-selftest.sh" scripts/tests/
   : > prod-new/template/scripts/stamp-template-provenance.sh
   for d in cassandra clickhouse dynamodb oracle sqlserver; do : > "scripts/tests/assembled-unit-$d-selftest.sh"; done; : > scripts/tests/prepush-budget-selftest.sh  # stubs: the guard plans a suite only if its file exists
+  cp "$root/scripts/mirror-drift-check.sh" scripts/
+  printf 'mirrors=(\n  "prod-new/template/scripts/tests/zz-selftest.sh:_shared/probes/zz-selftest.sh"\n)\n' > install.sh   # the real array's shape, one pair
+  echo 'v1' > _shared/probes/zz-selftest.sh; echo 'v1' > prod-new/template/scripts/tests/zz-selftest.sh
   git add -A && git commit -q --no-verify -m base
-  git checkout -q -b newscript; echo '#!/usr/bin/env bash' > prod-new/template/scripts/zz-fitness.sh; git add -A; git commit -q --no-verify -m s
+  git checkout -q -b mirrorone; echo v2 >> _shared/probes/zz-selftest.sh; git add -A; git commit -q --no-verify -m m1
+  git checkout -q master; git checkout -q -b mirrorboth; echo v2 >> _shared/probes/zz-selftest.sh; echo v2 >> prod-new/template/scripts/tests/zz-selftest.sh; git add -A; git commit -q --no-verify -m m2
+  git checkout -q master; git checkout -q -b newscript; echo '#!/usr/bin/env bash' > prod-new/template/scripts/zz-fitness.sh; git add -A; git commit -q --no-verify -m s
   git checkout -q master; git checkout -q -b reweigh; echo '# x' >> benchmarks/selftest-weights.tsv; git add -A; git commit -q --no-verify -m w
   git checkout -q master; git checkout -q -b asmsql; mkdir -p prod-new/modules/db-sqlserver/scripts/tests; echo '# x' > prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh; git add -A; git commit -q --no-verify -m a
   git checkout -q master; git checkout -q -b evalparts; echo '# x' > benchmarks/prepush-eval-weights.tsv; git add -A; git commit -q --no-verify -m e
@@ -318,6 +323,20 @@ check "replay: a selftest-weights.tsv change selects the time-budget gate (794fc
 plan_of asmsql > "$T/plan.asm"; plan_of evalparts > "$T/plan.evp"
 check "replay: the real db-sqlserver selftest changed selects the five assembled-unit-<db> selftests that read it (04535396)" "yes yes yes yes yes" "$(for d in cassandra clickhouse dynamodb oracle sqlserver; do has "$T/plan.asm" "assembled-unit-$d-selftest.sh"; done | tr '\n' ' ' | sed 's/ $//')"
 check "replay: the eval weights table changed selects the prepush-budget selftest that counts the eval parts (e8ff9e6e)" "yes" "$(has "$T/plan.evp" 'prepush-budget-selftest.sh')"
+
+# mirror drift (057a06b9): a diff touching only the _shared side of a mirrored pair selects the drift check, and the check FAILS naming both paths
+# and the fix; touching both sides with matching content selects it and it PASSES; dropping the mapping from install.sh selects nothing (RED).
+plan_of mirrorone > "$T/plan.m1"; plan_of mirrorboth > "$T/plan.m2"
+check "replay: only the _shared side of a mirrored pair changed selects the mirror-drift check (057a06b9)" "yes" "$(has "$T/plan.m1" 'job	mirror-drift')"
+( cd "$F2" && git checkout -q mirrorone && bash scripts/mirror-drift-check.sh > "$T/md1.out" 2>&1; echo $? > "$T/md1.rc" )
+check "mirror-drift-check on that diff FAILS, names both paths and the fix command" "1 yes yes yes yes" "$(cat "$T/md1.rc") $(has "$T/md1.out" '_shared/probes/zz-selftest.sh') $(has "$T/md1.out" 'prod-new/template/scripts/tests/zz-selftest.sh') $(has "$T/md1.out" 'cp ') $(has "$T/md1.out" 'template-digest.sh --write')"
+check "replay: both sides changed identically selects the check" "yes" "$(has "$T/plan.m2" 'job	mirror-drift')"
+( cd "$F2" && git checkout -q mirrorboth && bash scripts/mirror-drift-check.sh > "$T/md2.out" 2>&1; echo $? > "$T/md2.rc" )
+check "mirror-drift-check with both sides matching PASSES" "0" "$(cat "$T/md2.rc")"
+( cd "$F2" && git checkout -q master && git checkout -q -b nomap && printf 'mirrors=(\n)\n' > install.sh && git add -A && git commit -q --no-verify -m nomap \
+    && git checkout -q -b nomap1 && echo v2 >> _shared/probes/zz-selftest.sh && git add -A && git commit -q --no-verify -m nm1 )
+( cd "$F2" && bash scripts/prepush-guard.sh --plan --base nomap --head nomap1 > "$T/plan.m3" 2>&1 )   # MUT:mirror-map -- mapping dropped: the same edit selects nothing
+check "mutation: with the mapping dropped from install.sh the same _shared-only edit selects no mirror-drift check (the mapping is what selects it)" "no" "$(has "$T/plan.m3" 'job	mirror-drift')"
 
 # hermeticity (meta): every selftest that RUNS the guard in a fixture must not read live master state. With an ambient stub that says `failure`
 # for everything they must still pass (each sets its own green PREPUSH_CI_STATUS). Goes RED if one drops its stub (the `# MUT:hermetic` line).

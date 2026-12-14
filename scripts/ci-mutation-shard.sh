@@ -67,6 +67,26 @@ if [ "${1:-}" = "--gate-check" ]; then # --gate-check "<suites>": prints run=yes
   for x in $2; do would_skip "$x" || r=yes; done
   echo "run=$r"; exit 0
 fi
+if [ "${1:-}" = "--matrix" ]; then # --matrix: prints `matrix=<json>` and `any=yes|no` (GITHUB_OUTPUT lines): the legs the `mutation-plan` job hands to `mutation-modes`
+  [ $# -eq 1 ] || { echo 'usage: ci-mutation-shard.sh --matrix' >&2; exit 2; }
+  # ONLY the legs of a suite whose inputs changed (would_skip is the leg's own gate, so a leg listed here is a leg that would run); a plan row with
+  # N shards lists N legs, each leg is the SAME slice it always was (suite, i, n), so no leg's work grows. When no suite would run, ONE leg (the plan's
+  # first) is listed anyway: it skips on its own gate and passes, so the job never has an empty matrix (GitHub fails that) and never reports skipped
+  # (`gates` counts a skipped job as a failure).
+  cd "$here" || exit 2; compute_gate_base; any=no; items=""; first=""
+  while IFS=$'\t' read -r s _ sh _; do
+    case $sh in ''|*[!0-9]*) die "plan row $s: shards is not an integer" ;; esac
+    i=0
+    while [ "$i" -lt "$sh" ]; do
+      leg=$(printf '{"name":"%s %s/%s","suites":"%s","i":%s,"n":%s}' "$s" "$i" "$sh" "$s" "$i" "$sh")
+      [ -n "$first" ] || first=$leg
+      if ! would_skip "$s"; then any=yes; items="${items:+$items,}$leg"; fi
+      i=$((i + 1))
+    done
+  done < <(grep -v '^#' "$plan" | awk -F'\t' 'NF >= 3')
+  [ -n "$first" ] || die "the plan has no rows"
+  echo "matrix={\"include\":[${items:-$first}]}"; echo "any=$any"; exit 0
+fi
 if [ "${1:-}" = "--plan" ]; then grep -v '^#' "$plan" | awk -F'\t' 'NF >= 3 { print $1 }'; exit 0; fi
 [ $# -eq 3 ] || { echo 'usage: ci-mutation-shard.sh "<suite>..." <i> <n> | --plan' >&2; exit 2; }
 suites=$1; si=$2; sn=$3
