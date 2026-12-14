@@ -70,9 +70,9 @@ if [[ -f docker/Dockerfile ]]; then
   fi
 fi
 
-if [[ -n "${VULN_SCAN_IMAGE_TAR:-}" ]]; then
+if [[ -n "${VULN_SCAN_IMAGE_TAR-}" ]]; then
   [[ -f "$VULN_SCAN_IMAGE_TAR" ]] || { echo "vuln-scan: VULN_SCAN_IMAGE_TAR '$VULN_SCAN_IMAGE_TAR' is not a file" >&2; exit 1; }
-  want="${VULN_SCAN_IMAGE_DIGEST:-}"
+  want="${VULN_SCAN_IMAGE_DIGEST-}"
   [[ "$want" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "vuln-scan: VULN_SCAN_IMAGE_DIGEST must be the attested image digest (sha256:<64 hex>), got '$want'" >&2; exit 1; }
   have=$(tar -xOf "$VULN_SCAN_IMAGE_TAR" index.json | jq -r 'if (.manifests|length)==1 then .manifests[0].digest else "ambiguous-index" end')
   [[ "$have" == "$want" ]] || { echo "vuln-scan: the tarball's image digest '$have' is not the attested digest '$want': refusing to scan a different image" >&2; exit 1; }

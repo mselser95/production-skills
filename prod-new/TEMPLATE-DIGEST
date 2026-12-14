@@ -7,8 +7,8 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: fe6257c135e77e54b6ee28e1170a147e42f5195536abb2357ca844f28ba49a24
-short: fe6257c135e7
+digest: 09871d43f811192c458849831f4eda78dde015f34c80ba300ec557f17774aa17
+short: 09871d43f811
 files: 60
 per_file:
   benchmarks/load/loadgen.go: 2fcb46b5651583525be4bd799422437b5858447b8ff4a5716783b92067799a5f
@@ -69,5 +69,5 @@ per_file:
   scripts/verify-attestation.sh: 049e95816d92339f58a6ce21ef308b769a1a6919e0d8a825642586f8e51f09ac
   scripts/verify-standard.sh: 01d431467a3068b56b9d322228348c657887c059dc8a52c4e47a6932c82d729d
   scripts/vuln-gate.sh: 84bcb84ed2a9b39ec388ea76e30da1f37eb20d3f08a504f0ea3fc5f36317a072
-  scripts/vuln-scan.sh: 01c2ae62e7b57fc6bbc31ed48bf16d179c05d023e30b4a17ac5d083071cd4fec
+  scripts/vuln-scan.sh: f37bd1c6993d3c0a2f2009b61665e94d26db5aae17eda3f7a78e377dbb0d7c4e
   scripts/workflow-permissions-fitness.sh: 016b09befffaee4dca2870e9791455d3776a46e0bb43c2bf00615a51404dc54a
