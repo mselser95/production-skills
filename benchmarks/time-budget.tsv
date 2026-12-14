@@ -15,7 +15,6 @@ shell-correctness	54	shellcheck over every shell file in the repo (scripts/lint-
 _shared/probes/bash-portability-selftest.sh	61	tree sweep forked ~14x per script; batched in 8c2e3a7a (sweep cpu 31->9.5 s), weight not yet re-measured
 prod-new/modules/db-opensearch/scripts/tests/opensearch-selftest.sh	75	one or more mutations per rule of opensearch-check over a scratch copy of the module
 prod-new/modules/service-cpp/scripts/tests/service-cpp-selftest.sh	74	one or more mutations per rule of service-cpp-check over a scratch copy of the module
-prod-new/modules/service-java/scripts/tests/service-java-selftest.sh	93	generates a Java service and runs its gates and mutations
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest.sh	84	generates a Kotlin service and runs its gates and mutations
 prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	72	one or more mutations per rule of service-node-check over a scratch copy of the module
 prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh	81	one or more mutations per rule of service-scala-check over a scratch copy of the module

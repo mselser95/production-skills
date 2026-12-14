@@ -167,7 +167,9 @@ prod-new/modules/resilience-patterns/scripts/tests/resilience-patterns-selftest.
 prod-new/modules/service-cpp/scripts/tests/service-cpp-selftest.sh	74
 prod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftest.sh	31
 prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest.sh	46
-prod-new/modules/service-java/scripts/tests/service-java-selftest.sh	93
+prod-new/modules/service-java/scripts/tests/service-java-a-selftest.sh	45
+prod-new/modules/service-java/scripts/tests/service-java-b-selftest.sh	45
+prod-new/modules/service-java/scripts/tests/service-java-c-selftest.sh	40
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest.sh	84
 prod-new/modules/service-node/scripts/tests/lock-verify-selftest.sh	9
 prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	72
