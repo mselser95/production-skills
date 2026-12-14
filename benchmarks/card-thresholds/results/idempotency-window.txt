@@ -1,0 +1,61 @@
+seed = 20261212
+ambiguous_operations_per_shape_replicate = 1000000
+replicates = 3
+transient_failure_share = 0.1
+outage_share_of_ambiguous = 0.05
+backoff = full jitter base 1s cap 60s deadline 168h
+exponential_p99_9_gap_s = 144.3
+exponential_giveup_share = 0.0
+exponential_dup_share_ppm_at_300s = 4
+exponential_dup_share_ppm_at_24h = 0
+exponential_dup_share_ppm_at_1x_p99_9_gap = 997
+exponential_dup_share_ppm_at_2x_p99_9_gap = 6
+exponential_dup_share_ppm_at_3x_p99_9_gap = 0
+exponential_dup_share_ppm_at_5x_p99_9_gap = 0
+exponential_dup_share_ppm_at_10x_p99_9_gap = 0
+exponential_min_multiple_of_p99_9_gap_for_dup_share_under_100ppm = 2
+lognormal_p99_9_gap_s = 1257.2
+lognormal_giveup_share = 0.0
+lognormal_dup_share_ppm_at_300s = 4777
+lognormal_dup_share_ppm_at_24h = 1
+lognormal_dup_share_ppm_at_1x_p99_9_gap = 995
+lognormal_dup_share_ppm_at_2x_p99_9_gap = 400
+lognormal_dup_share_ppm_at_3x_p99_9_gap = 215
+lognormal_dup_share_ppm_at_5x_p99_9_gap = 93
+lognormal_dup_share_ppm_at_10x_p99_9_gap = 29
+lognormal_min_multiple_of_p99_9_gap_for_dup_share_under_100ppm = 5
+pareto_p99_9_gap_s = 320.1
+pareto_giveup_share = 0.0
+pareto_dup_share_ppm_at_300s = 1085
+pareto_dup_share_ppm_at_24h = 1
+pareto_dup_share_ppm_at_1x_p99_9_gap = 999
+pareto_dup_share_ppm_at_2x_p99_9_gap = 414
+pareto_dup_share_ppm_at_3x_p99_9_gap = 256
+pareto_dup_share_ppm_at_5x_p99_9_gap = 140
+pareto_dup_share_ppm_at_10x_p99_9_gap = 59
+pareto_min_multiple_of_p99_9_gap_for_dup_share_under_100ppm = 10
+max_dup_share_ppm_at_2x_p99_9_gap = 414
+min_dup_share_ppm_at_2x_p99_9_gap = 6
+
+# shape        window   window_s     duplicates_per_million_ambiguous_operations
+# exponential  300s     300.0        4.0
+# exponential  24h      86400.0      0.0
+# exponential  1x       144.3        997.0
+# exponential  2x       288.5        5.7
+# exponential  3x       432.8        0.0
+# exponential  5x       721.3        0.0
+# exponential  10x      1442.7       0.0
+# lognormal    300s     300.0        4776.7
+# lognormal    24h      86400.0      0.7
+# lognormal    1x       1257.2       995.0
+# lognormal    2x       2514.4       400.0
+# lognormal    3x       3771.6       215.0
+# lognormal    5x       6286.0       93.3
+# lognormal    10x      12572.0      29.3
+# pareto       300s     300.0        1084.7
+# pareto       24h      86400.0      1.3
+# pareto       1x       320.1        998.7
+# pareto       2x       640.2        414.3
+# pareto       3x       960.4        256.0
+# pareto       5x       1600.6       139.7
+# pareto       10x      3201.2       59.3
