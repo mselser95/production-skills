@@ -41,7 +41,7 @@ What does the leakage literature say, and what is the smallest mechanism that st
   counted as before: the conservative reading, because a same-day order cannot be recovered from a date.
 - Not done (not proven): no noise/threshold mechanism as in source 1 (our cells are too few for it to help), no model-side contamination probe
   (source 6), and the ledger is honest only if a row is added when a cell drives an edit; nothing detects a forgotten row. A promotion record
-  that carries no `skill_tree` makes no claim, so the rule bites only on records that state their tree.
+  of a task that HAS a ledger row must state its `skill_tree` (2026-12-13: otherwise a silent record never bites); the grandfathered "legacy" string and a task with no row are exempt.
 
 Implementation: `benchmarks/eval/heldout-seen-check.sh` (called by `lint.sh` on the default corpus; prints unseen heldout per skill),
 selftest `scripts/tests/eval-heldout-seen-selftest.sh`.
