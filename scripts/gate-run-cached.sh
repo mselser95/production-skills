@@ -527,7 +527,9 @@ argv_checks() { # THE rule (header: THE COMMAND LINE), from scratch on every cal
     n=$w
     while case $n in *//*) true ;; *) false ;; esac; do n=${n//\/\//\/}; done # MUT:argvslash
     while case $n in ./*) true ;; *) false ;; esac; do n=${n#./}; done # MUT:argvdot
-    if [ -z "$LIST" ]; then LIST=$NL; for f in ${KEPT[@]+"${KEPT[@]}"}; do LIST="$LIST$f$NL"; done; fi
+    # ONE printf builtin, not `LIST="$LIST$f$NL"` per file: that append re-copies the growing string for every file (quadratic; the
+    # 3.4k-file entry of evidence-shard-selftest spent over half its --explain here, ~10 s idle, past a 60 s wall cap on a loaded runner)
+    if [ -z "$LIST" ]; then LIST=$NL; if [ "${#KEPT[@]}" -gt 0 ]; then printf -v f '%s\n' "${KEPT[@]}"; LIST=$LIST$f; fi; fi
     case $LIST in *"$NL$n$NL"*) ;; *) argv_bad "$w" "is not one of the files --inputs keys (ignored by git, dropped by an exclusion pathspec, under no --inputs pathspec, or a special file)"; return 1 ;; esac # MUT:argvmember # MUT:argvrefuseall
   done
   return 0

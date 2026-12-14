@@ -2,16 +2,7 @@
 SHAREDGLOB | scripts/suite-inputs-check.sh | /tmp/*|/var/tmp/* | a `case` PATTERN matching a path string, not a filesystem glob
 SHAREDGLOB | prod-new/modules/service-rust/scripts/tests/service-rust-selftest.sh | rm -rf /tmp/cargo-deny* | mutation text for a Dockerfile RUN line (runs inside the image build), not a host glob
 # --- pending fix: p111 batch N; each later batch fixes its sites and deletes their rows (a row that excuses no hit FAILs as STALE) ---
-GITMAINT | _shared/probes/acceptance-audit-selftest.sh | ( cd "$r" && git init -q && git add -A && git -c user.email= | pending fix: p111 batch N (git repo created without maintenance.auto off)
-GITMAINT | _shared/probes/brand-strings-selftest.sh | [[ "${3:-}" == git ]] && git -C "$d" init -q 2>/dev/null | pending fix: p111 batch N (git repo created without maintenance.auto off)
-GITMAINT | _shared/probes/brand-strings-selftest.sh | [[ $mode == git ]] && { git -C "$tmp/s20" init -q 2>/dev/nul | pending fix: p111 batch N (git repo created without maintenance.auto off)
-GITMAINT | _shared/probes/brand-strings-selftest.sh | gitrepo=$(mkt gitrepo); git -C "$gitrepo" init -q 2>/dev/nul | pending fix: p111 batch N (git repo created without maintenance.auto off)
-GITMAINT | _shared/probes/probe-false-fail-selftest.sh | git init -q . && git add -A && git -c user.email=t@t -c user | pending fix: p111 batch N (git repo created without maintenance.auto off)
-GITMAINT | _shared/probes/prove-mutation-selftest.sh | git init -q . && git config user.email t@t && git config use | pending fix: p111 batch N (git repo created without maintenance.auto off)
-GITMAINT | _shared/probes/provenance-headers-selftest.sh | git init -q . && git config user.email t@t && git config use | pending fix: p111 batch N (git repo created without maintenance.auto off)
-GITMAINT | _shared/probes/lib/shard-selftest-core.sh | && git init -q && git add -A && git -c user.email=t@t -c use | pending fix: p111 batch N (git repo created without maintenance.auto off)
 GITMAINT | scripts/tests/shard-model-selftest.sh | git -C "$B" init -q . && git -C "$B" add -A && git -C "$B" -c user.email=t@t | pending fix: p111 batch N (git repo created without maintenance.auto off)
-GITMAINT | _shared/probes/write-mask-check-selftest.sh | git init -q . && git config user.email t@t && git config use | pending fix: p111 batch N (git repo created without maintenance.auto off)
 GITMAINT | benchmarks/eval/corpus/prod-ops/rebase-ejected-pr/reference/solve.sh | git clone -q "$wd" "$tmp/w" | pending fix: p111 batch N (git repo created without maintenance.auto off)
 GITMAINT | benchmarks/eval/corpus/prod-review/_lib/grade_findings_selftest.py | sh(["git", "init", "-q"], d) | pending fix: p111 batch N (git repo created without maintenance.auto off)
 GITMAINT | benchmarks/eval/corpus/prod-review/_lib/grade_findings_selftest.py | sh(["git", "init", "-q"], root) | pending fix: p111 batch N (git repo created without maintenance.auto off)
@@ -41,10 +32,8 @@ GITMAINT | prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh 
 GITMAINT | prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh | m_tracked() { (cd "$U" && git init -q . && mkdir -p build && | pending fix: p111 batch N (git repo created without maintenance.auto off)
 GITMAINT | prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh | m_tracked_bin() { (cd "$U" && git init -q . && mkdir -p bin | pending fix: p111 batch N (git repo created without maintenance.auto off)
 GITMAINT | prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh | m_tracked_skipdir() { (cd "$U" && git init -q . && mkdir -p | pending fix: p111 batch N (git repo created without maintenance.auto off)
-GITMAINT | prod-new/template/scripts/tests/acceptance-audit-selftest.sh | ( cd "$r" && git init -q && git add -A && git -c user.email= | pending fix: p111 batch N (git repo created without maintenance.auto off)
 GITMAINT | prod-new/template/scripts/tests/changed-line-coverage-selftest.sh | git init -q -b main . | pending fix: p111 batch N (git repo created without maintenance.auto off)
 GITMAINT | prod-new/template/scripts/tests/check-template-drift-selftest.sh | ( cd "$d" && git init -q ) | pending fix: p111 batch N (git repo created without maintenance.auto off)
-GITMAINT | prod-new/template/scripts/tests/probe-false-fail-selftest.sh | git init -q . && git add -A && git -c user.email=t@t -c user | pending fix: p111 batch N (git repo created without maintenance.auto off)
 GITMAINT | scripts/tests/lint-parallel-selftest.sh | ( cd "$T/tmpl" && git init -q . && git add -A && git commit | pending fix: p111 batch N (git repo created without maintenance.auto off)
 GITMAINT | scripts/tests/mutation-baseline-selftest.sh | if ! { git -C "$SR" init -q && git -C "$SR" add -A && git -C | pending fix: p111 batch N (git repo created without maintenance.auto off)
 GITMAINT | scripts/tests/prepush-budget-selftest.sh | F="$T/f"; git init -q -b master "$F" || exit 2 | pending fix: p111 batch N (git repo created without maintenance.auto off)
