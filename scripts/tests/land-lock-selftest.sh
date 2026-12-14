@@ -113,5 +113,5 @@ mut 's/warned=1/rm -f "$lock"; warned=1/'
 d=$(stale_verdict "$T/mut.sh")
 check "MUTATION steal a live lock after the stale time (RED)" stolen "$(cat "$d/v")"
 
-echo "land-lock-selftest: $CASES cases, $FAILED failed"
-[[ $FAILED -eq 0 ]] && { echo "land-lock-selftest: ok"; exit 0; } || exit 1
+if [[ $FAILED -eq 0 ]]; then echo "land-lock-selftest: ok, $CASES cases, 0 failed"; exit 0; fi
+echo "land-lock-selftest: $CASES cases, $FAILED failed"; exit 1
