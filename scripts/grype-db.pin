@@ -1,0 +1,10 @@
+# The grype vulnerability DB the image-scan CI jobs (.github/workflows/pr.yaml: image-scan-proof,
+# image-scan-planted) scan against. A snapshot by CONTENT: the archive is downloaded from URL, must
+# hash to SHA256, and is imported offline (`grype db import`); the imported DB is cached by SHA256.
+# Why: grype's own DB is rebuilt daily, so a per-day cache is cold every day (over the job budget)
+# and the same commit could pass today and fail tomorrow. Bump deliberately: scripts/grype-db-bump.sh.
+# Staleness (BUILT -> today): scripts/grype-db-age.sh WARNs at 7 days and FAILs at 30.
+# Format: KEY=VALUE lines, parsed (not sourced) by scripts/grype-db-pin.sh.
+GRYPE_DB_URL=https://grype.anchore.io/databases/v6/vulnerability-db_v6.1.10_2026-12-13T00:25:47Z_1797142944.tar.zst
+GRYPE_DB_SHA256=310ac765ff213df4ecf3cdde5c5faf52cd177e960e939fd4c8612323b791e419
+GRYPE_DB_BUILT=2026-12-13
