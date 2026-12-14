@@ -33,6 +33,11 @@
 #           mapping data (benchmarks/*.tsv), so it replays any historical diff against today's mapping; the recall measure uses it
 #           (notes/papers/2026-12-12-prepush-selection-recall.md). Exit 0.
 # Exit: 0 clean, 1 a check failed or heavy suites need PREPUSH_HEAVY=ok, 2 the guard itself could not run (never a pass).
+# Red master: a push is REFUSED (exit 1) while the newest CONCLUDED CI run on origin/master's first-parent line (success or failure; cancelled,
+#   pending and run-less commits are walked past, up to PREPUSH_RED_WALK=8) is a failure, because a push onto a red master cannot tell its own
+#   red from the inherited one (2026-12-12/14 history, notes/papers/2026-12-13-semantic-merge-conflicts.md: 49 of 61 red heads sat on a red parent).
+#   The fix-forward push says so: PREPUSH_RED_MASTER=fix. Read through scripts/ci-status.sh (shared cache; PREPUSH_CI_STATUS overrides the path);
+#   an unreadable status fails OPEN with a note (CI is the net). Skipped under CI and for --plan.
 # bash 3.2 clean (macOS): no mapfile, no associative arrays, no bare empty-array expansion.
 set -uo pipefail
 
@@ -60,6 +65,34 @@ fi
 if [[ "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
   # Unknown remote tip / new branch with no local base: judge against the EMPTY tree -- everything counts as changed (fail closed).
   base=$(git hash-object -t tree /dev/null)
+fi
+
+# ---- red master -----------------------------------------------------------------------------------------------------------------
+if [[ "$plan" == 0 && -z "${PREPUSH_IN_WT:-}" && -z "${CI:-}${GITHUB_ACTIONS:-}" ]]; then
+  cis="${PREPUSH_CI_STATUS:-scripts/ci-status.sh}"
+  tipsha=$(git rev-parse -q --verify origin/master 2>/dev/null || true)
+  if [[ -n "$tipsha" && -r "$cis" ]]; then
+    redsha=""; cur="$tipsha"; steps=0; walk="${PREPUSH_RED_WALK:-8}"
+    case "$walk" in ''|*[!0-9]*) walk=8 ;; esac
+    while [[ -n "$cur" && "$steps" -lt "$walk" ]]; do
+      st=$(bash "$cis" conclusion "$cur" 2>/dev/null | head -n1 | tr -d '[:space:]') || st=""
+      case "$st" in
+        success) break ;;
+        failure) redsha="$cur"; break ;;
+      esac
+      cur=$(git rev-parse -q --verify "$cur^1" 2>/dev/null || true); steps=$((steps+1))
+    done
+    if [[ -n "$redsha" ]]; then
+      if [[ "${PREPUSH_RED_MASTER:-}" == fix ]]; then
+        echo "prepush-guard: origin/master is RED at ${redsha:0:8}; PREPUSH_RED_MASTER=fix -- pushing as a fix-forward" >&2
+      else
+        echo "prepush-guard: REFUSED -- origin/master's newest concluded CI run is RED at ${redsha:0:8} ($steps commit(s) below the tip)." >&2
+        echo "  A push onto a red master hides its own failure in the inherited one. Wait for the fix, or if THIS push is the fix:" >&2
+        echo "  PREPUSH_RED_MASTER=fix git push ...   (scripts/ci-status.sh failures ${redsha:0:8} names what is red)" >&2
+        exit 1
+      fi
+    fi
+  fi
 fi
 
 TMPBASE="${TMPDIR:-/tmp}"
