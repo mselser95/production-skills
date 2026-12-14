@@ -97,6 +97,23 @@ def main():
         return 2
     limit = float(argv[0])
     cmd = argv[2:]
+    # Handlers go in BEFORE the child exists: a TERM/INT/HUP that lands between Popen and the install (the child's first
+    # words can reach a test or a terminal that fast) would kill this process by default and leave the child running.
+    # Until the pgid is known the handler only records the signal; it is replayed right after.
+    state = {"pgid": None, "proc": None, "early": None}
+
+    def forward(sig, _frm):
+        # TERM/INT -> 143, HUP (a terminal hangup) -> 129: the child's group is taken down and REAPED either way (kill_group), so a
+        # hangup that reaches only this watchdog cannot leave the CLI running under a cell that is then removed
+        if state["pgid"] is None:
+            state["early"] = sig
+            return
+        kill_group(state["pgid"], leader=state["proc"])
+        os._exit(129 if sig == signal.SIGHUP else 143)
+
+    signal.signal(signal.SIGTERM, forward)
+    signal.signal(signal.SIGINT, forward)
+    signal.signal(signal.SIGHUP, forward)
     try:
         kw = {"stdin": open(sin, "rb") if sin else subprocess.DEVNULL, "start_new_session": True}
         if cap:
@@ -109,16 +126,11 @@ def main():
         print("limited.py: cannot start %s: %s" % (cmd[0], e), file=sys.stderr)
         return 127
     pgid = proc.pid
+    state["proc"] = proc
+    state["pgid"] = pgid
+    if state["early"] is not None:
+        forward(state["early"], None)
 
-    def forward(sig, _frm):
-        # TERM/INT -> 143, HUP (a terminal hangup) -> 129: the child's group is taken down and REAPED either way (kill_group), so a
-        # hangup that reaches only this watchdog cannot leave the CLI running under a cell that is then removed
-        kill_group(pgid, leader=proc)
-        os._exit(129 if sig == signal.SIGHUP else 143)
-
-    signal.signal(signal.SIGTERM, forward)
-    signal.signal(signal.SIGINT, forward)
-    signal.signal(signal.SIGHUP, forward)
     if cap:
         timed_out = capture_loop(proc, pgid, out_fd, limit, orphan)
         if timed_out:
