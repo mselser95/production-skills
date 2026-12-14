@@ -48,8 +48,8 @@ pass=0; fail=0
 ok()   { pass=$((pass + 1)); echo "ok:   $1"; }
 bad()  { fail=$((fail + 1)); echo "FAIL: $1"; }
 eq()   { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (got '$2', want '$3')"; fi; }
-has()  { if printf '%s\n' "$2" | grep -Eq -- "$3"; then ok "$1"; else bad "$1 (no line matches /$3/)"; fi; }
-hasnt() { if printf '%s\n' "$2" | grep -Eq -- "$3"; then bad "$1 (a line matches /$3/)"; else ok "$1"; fi; }
+has()  { if [ -n "$(printf '%s\n' "$2" | grep -E -- "$3" || true)" ]; then ok "$1"; else bad "$1 (no line matches /$3/)"; fi; }
+hasnt() { if [ -n "$(printf '%s\n' "$2" | grep -E -- "$3" || true)" ]; then bad "$1 (a line matches /$3/)"; else ok "$1"; fi; }
 command -v python3 >/dev/null || { echo "python3 missing" >&2; exit 2; }
 
 # the graph: a -> b, a -> m (matrix), b+m -> c; d alone (a matrix with no name: template)
