@@ -3,6 +3,7 @@
 Status: {{proposed|accepted|rejected|deprecated|superseded}}
 Date: {{YYYY-MM-DD}}
 Deciders: {{who has the authority to accept this}}
+Reversal level: R{{0-4}} {{estimate: people-hours, data at risk, blast radius to undo this decision}}
 Supersedes: {{ADR-NNNN, or delete this line}}
 Superseded by: {{ADR-NNNN once replaced and Status is superseded, else delete this line}}
 
@@ -14,10 +15,11 @@ than a default. One screen.}}
 
 ## Options considered
 
-At least two alternatives to the decision below; each says why it was not chosen.
+At least two alternatives to the decision below; each carries its reversal level (R0 config flag to R4 data
+migration with backfill, scale in prod-architect `references/decision-loop.md`) and says why it was not chosen.
 
-- {{option A}}: rejected because {{the reason, with the number or constraint behind it}}
-- {{option B}}: rejected because {{the reason}}
+- {{option A}} (reversal R{{0-4}}): rejected because {{the reason, with the number or constraint behind it}}
+- {{option B}} (reversal R{{0-4}}): rejected because {{the reason}}
 
 ## Decision
 

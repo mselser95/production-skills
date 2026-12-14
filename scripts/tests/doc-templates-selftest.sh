@@ -24,6 +24,7 @@ import re,sys
 t=open(sys.argv[1]).read()
 t=re.sub(r"(?m)^Status: \{\{.*?\}\}", "Status: accepted", t, flags=re.S)
 t=re.sub(r"(?m)^(Supersedes|Superseded by):.*\n", "", t)
+t=re.sub(r"R\{\{0-4\}\}", "R2", t)
 open(sys.argv[2],"w").write(re.sub(r"\{\{.*?\}\}", "filled text", t, flags=re.S))' "$1" "$2"; }
 mkdir -p "$tmp/g"
 fill "$tpl/adr/0000-template.md" "$tmp/g/0001-use-x.md"
@@ -156,10 +157,18 @@ red adr-status-trailing-text "adr-status" adr "$tmp/adr-trailing/0001-use-x.md"
 mut adr-self "$tmp/g/0001-use-x.md" 's/^Status: accepted/Status: superseded\
 Superseded by: ADR-0001/'
 red adr-superseded-by-itself "points at the record itself" adr "$tmp/adr-self/0001-use-x.md"
-mut adr-oneopt "$tmp/g/0001-use-x.md" '/^- filled text: rejected because filled text$/d'
+mut adr-oneopt "$tmp/g/0001-use-x.md" '/^- filled text (reversal R2): rejected because filled text$/d'
 red adr-no-options "fewer than two options" adr "$tmp/adr-oneopt/0001-use-x.md"
 mut adr-noreason "$tmp/g/0001-use-x.md" 's/: rejected because filled text$/: not great/'
 red adr-option-no-reason "without 'rejected because" adr "$tmp/adr-noreason/0001-use-x.md"
+mut adr-nolevel "$tmp/g/0001-use-x.md" '/^Reversal level:/d'
+red adr-level-missing "adr-level: no 'Reversal level" adr "$tmp/adr-nolevel/0001-use-x.md"
+mut adr-badlevel "$tmp/g/0001-use-x.md" 's/^Reversal level: R2/Reversal level: R9/'
+red adr-level-out-of-scale "adr-level: no 'Reversal level" adr "$tmp/adr-badlevel/0001-use-x.md"
+mut adr-bareLevel "$tmp/g/0001-use-x.md" 's/^Reversal level: R2.*$/Reversal level: R2/'
+red adr-level-no-estimate "adr-level: no 'Reversal level" adr "$tmp/adr-bareLevel/0001-use-x.md"
+mut adr-optlevel "$tmp/g/0001-use-x.md" 's/ (reversal R2)//'
+red adr-option-no-level "adr-level: option without '(reversal" adr "$tmp/adr-optlevel/0001-use-x.md"
 mut adr-none "$tmp/g/0001-use-x.md" '/^## Reversal trigger$/,$ s/^filled text$/None/'
 red adr-reversal-none "adr-reversal" adr "$tmp/adr-none/0001-use-x.md"
 
@@ -224,6 +233,8 @@ neuter runbook-entry 'need_sections("## %s' '(lambda *a: None)("## %s' runbook "
 WANT_RC=2 neuter zero-files 'if not files:' 'if False:' alerts --runbook "$tmp/g/RUNBOOK.md"
 neuter options 'if len(bullets) < 2:' 'if False:' adr "$tmp/adr-oneopt/0001-use-x.md"
 neuter fence-open 'if fence_open(raw):' 'if False:' pr "$tmp/fo/pr.md"
+neuter adr-level 'if not lm or len(lm.group(2).split()) < 2:' 'if False:' adr "$tmp/adr-nolevel/0001-use-x.md"
+neuter adr-option-level 'if not re.search(r"\breversal R' 'if False and not re.search(r"\breversal R' adr "$tmp/adr-optlevel/0001-use-x.md"
 neuter reversal 'if raw_t and (not t or' 'if False and (not t or' adr "$tmp/adr-none/0001-use-x.md"
 neuter external-link 'if "://" in val:' 'if False:' alerts "$tmp/ext.rules.yml" --runbook "$tmp/g/RUNBOOK.md"
 neuter annotation-scope 'if k and bi == ci:' 'if k:' alerts "$tmp/scalar.rules.yml" --runbook "$tmp/g/RUNBOOK.md"

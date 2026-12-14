@@ -4,10 +4,10 @@ Files in the directory the human names.
 
 ## ADR: the repo checker's format
 
-File `NNNN-<slug>.md`, default `docs/adr/` (numbering and status words: `_shared/templates/adr/README.md`); run `python3 -I -B scripts/doc-template-check.py adr <file>` before hand-off. Header `# ADR-NNNN: <verb phrase>`, `Status: <bare word>` (the acceptor goes on `Deciders:`), `Date:`, `Deciders:`. Then five `##` sections in order; the other parts are `###` inside them:
+File `NNNN-<slug>.md`, default `docs/adr/` (numbering and status words: `_shared/templates/adr/README.md`); run `python3 -I -B scripts/doc-template-check.py adr <file>` before hand-off. Header `# ADR-NNNN: <verb phrase>`, `Status: <bare word>` (the acceptor goes on `Deciders:`, `Reversal level: R0-R4 <estimate>` (scale in decision-loop.md)), `Date:`, `Deciders:`. Then five `##` sections in order; the other parts are `###` inside them:
 
 1. `## Context`: the paragraph, then `### Inputs` (intake table, `ASSUMED` marked).
-2. `## Options considered`: two or more bullets `<option>: rejected because <number>`.
+2. `## Options considered`: two or more bullets `<option> (reversal R<n>): rejected because <number>`.
 3. `## Decision`: `We will ...`, the decision-loop blocks, `### Selected modules` (id, requires, decisions, card ids), `### Not selected`.
 4. `## Consequences`: `### Gaps`, `### Human checkpoints` (answer, who), `### Assumptions to confirm` (measurement, owner), `### Hand-off` (target, files, open items).
 5. `## Reversal trigger`: per decision, a number, a window, who reopens.
