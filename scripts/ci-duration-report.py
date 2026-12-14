@@ -12,7 +12,7 @@ completed run never changes, so its jobs are cached on disk keyed by run id and 
 A duration is completed_at - started_at of a job that CONCLUDED success: a job that failed early or was skipped or
 cancelled would drag the percentiles down for a reason that is not speed. Runs that were cancelled are not counted.
 
-Usage: ci-duration-report.py [-n RUNS] [--budget SECONDS] [--workflow FILE] [--graph pr.yaml] [--strict] [--flagged-only] [--watch SUBSTR]...
+Usage: ci-duration-report.py [-n RUNS] [--budget SECONDS] [--workflow FILE] [--graph pr.yaml] [--strict] [--flagged-only] [--watch SUBSTR]... [--since-run ID] [--green-only]
        ci-duration-report.py --from-dir DIR       offline: DIR/runs.json + DIR/jobs-<run id>.json (the selftest's fixture)
 Exit:  0 report printed; 3 with --strict and a job is flagged; 2 no data (an empty report is an error, never "ok");
        64 usage.
@@ -287,6 +287,9 @@ def main(argv):
     ap.add_argument("--flagged-only", action="store_true", help="per-name table: only the flagged jobs")
     ap.add_argument("--watch", action="append", default=None, metavar="SUBSTR",
                     help="with --flagged-only also list jobs whose name contains SUBSTR (repeatable; default: %s)" % ", ".join(WATCH))
+    ap.add_argument("--since-run", type=int, default=0, metavar="RUN_ID",
+                    help="only runs whose id is >= RUN_ID (a change's own run and the ones after it: a before/after read)")
+    ap.add_argument("--green-only", action="store_true", help="only runs that concluded success (a failed run lacks jobs)")
     ap.add_argument("--from-dir", default=None)
     skipped = []
     try:
@@ -324,6 +327,8 @@ def main(argv):
                 return []
     runs = [r for r in doc.get("workflow_runs", []) if r.get("status") == "completed"
             and r.get("conclusion") in ("success", "failure")]
+    runs = [r for r in runs if r["id"] >= a.since_run]  # MUT:since
+    runs = [r for r in runs if r.get("conclusion") == "success" or not a.green_only]  # MUT:green
     runs.sort(key=lambda r: r["created_at"], reverse=True)
     runs = runs[:a.n]
     if not runs:

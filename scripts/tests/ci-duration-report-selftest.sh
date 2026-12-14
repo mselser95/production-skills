@@ -21,7 +21,7 @@ SELF="$here/${BASH_SOURCE[0]##*/}"
 if [ "${1:-}" = --mutations ]; then
   W=$(mktemp -d "${TMPDIR:-/tmp}/cidur-mut.XXXXXX"); trap 'rm -rf "$W"' EXIT
   green=0; red=0
-  for m in pct trend budget critical success empty nocache complete suffix watch; do
+  for m in pct trend budget critical success empty nocache complete suffix watch since green; do
     case $m in
       pct) rep='k = max(1, math.ceil(q * n) - 1)' ;;
       trend) rep='up = rm > pm' ;;
@@ -32,6 +32,8 @@ if [ "${1:-}" = --mutations ]; then
       nocache) rep='if False:' ;;
       suffix) rep='suffix = r"(?: X)?"' ;;
       watch) rep='shown = [r for r in rows if r["over"] or r["up"]] if flagged_only else rows' ;;
+      since) rep='runs = [r for r in runs if r["id"] >= 0]' ;;
+      green) rep='runs = [r for r in runs if True]' ;;
       complete) rep='full = [c for c, complete in cps]' ;;
     esac
     sed "/MUT:$m/s/^\\( *\\).*\$/\\1$rep # mutated/" "$subject" >"$W/s.py"
@@ -129,6 +131,9 @@ has "flagged-only also lists a watched name that is under budget (--watch edge)"
 hasnt "and without the watch it stays out" "$(run -n 40 --flagged-only --watch zzz | sed '/PER WORKFLOW JOB/,$d')" '^edge '
 has "the default watch lists db (timescale) while under budget" "$(run -n 40 --flagged-only | sed '/PER WORKFLOW JOB/,$d')" '^db \(timescale\) +20 +50 '
 hasnt "and the full-table-less flagged view of a non-watched fast name stays out" "$(run -n 40 --flagged-only | sed '/PER WORKFLOW JOB/,$d')" '^tiny '
+has "--since-run 1015 --green-only keeps the 3 green runs from id 1015 on (1015, 1017, 1019)" "$(run -n 40 --since-run 1015 --green-only)" '^pr.yaml on master: 3 runs with timings'
+has "--since-run alone keeps the failed ones too (1015..1019 and the lost-jobs run 3000 = 6)" "$(run -n 40 --since-run 1015)" '^pr.yaml on master: 6 runs with timings'
+has "the cut is on the run id: since 1019 keeps 1019 and 3000 only" "$(run -n 40 --since-run 1019)" '^pr.yaml on master: 2 runs with timings'
 has "a matrix job with no name template (\"d (x)\") maps to its key" "$out" '^d +20 +12 +12 +12 *$'
 has "flagged count" "$out" '^flagged jobs: 2$'
 run -n 40 --strict >/dev/null; eq "--strict exits 3 when a job is flagged" "$?" 3
