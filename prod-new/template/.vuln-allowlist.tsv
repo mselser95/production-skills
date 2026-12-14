@@ -1,0 +1,9 @@
+# Accepted image vulnerabilities, judged by scripts/vuln-gate.sh (make vuln-gate in
+# check-fast; the scan itself is ci.yaml / nightly.yaml `vuln-scan`).
+#
+# One entry per line, three TAB-separated columns:
+#   <advisory id: CVE-/GHSA-/GO-/OSV->  <reason: why this is safe or what unblocks it>  <expires YYYY-MM-DD>
+# An entry that has no reason, has an unreal date, is already expired, or expires more
+# than 30 days from today FAILS the build. An exception is a loan: renewing one means
+# re-reading the finding and writing a new date. No globs, no package names.
+# An entry matching no finding is warned about: delete it.

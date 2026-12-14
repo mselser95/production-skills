@@ -254,7 +254,9 @@ fixture/             what the agent sees
 fixture.setup.sh     optional, beside fixture/; runs in the workdir before the agent
 grade.sh             <workdir> <agent-output-file> -> exit 0/1/2 + one JSON line
 reference/solve.sh   <workdir> <agent-output-file> -> a state the grader must accept (a JSON object if schema)
+prompt.variants/     optional: *.md paraphrases of `prompt` (prompt sensitivity: Sclar et al. 2310.11324, Mizrahi et al. 2401.00595)
 ```
+**Prompt variants** (`lib/variant.py`). The pool is `[base, variants sorted by file name]`; rep `r` runs `pool[r mod len(pool)]` (the same wording for the same rep in every arm: paired; a rerun picks the same one) and the row carries `prompt_variant` (`base` or the file stem; absent for a task without the directory). The grader is the task's `grade.sh`, unchanged: a variant is a prompt only. Lint refuses a variant that is not a regular non-empty `*.md` file, an empty directory, a variant equal to the base or to another one after whitespace/case normalisation, a length outside 0.6-1.6 x the base prompt (or under 40 characters), and one that names the skill. A paraphrase keeps every contract fact of the base (paths, make targets, the answer shape) and adds no hint. Read the axis with `report_cost.py --by arm,task,prompt_variant` (a SPREAD line per group: pass rate per variant, max - min in points) and `power.py` (a per-cell variant list; `--by-variant` splits the cells). Reps of one cell that ran different wordings are not exchangeable: size with `--by-variant` or read the spread first.
 The prompt is host-neutral and must not name the skill. JSON only. Every python call is
 `python3 -I -B` and the scripts export `PYTHONDONTWRITEBYTECODE`; the selftest fails on any
 `__pycache__` under `benchmarks/eval/` outside `corpus/`. A `corpus/_*` dir (e.g. `_lib`) is shared
@@ -290,6 +292,12 @@ captures/logs (never `home`, `gocache`, `celltmp`, `sbx.*`, and never a file hol
 seatbelt/keychain print `SKIP <id> (darwin-only)`, never counted as passed). `skill_sha` /
 `harness_sha`: `<sha>` clean, `<sha>+dirty` if it differs from HEAD, `unknown` if never committed.
 Linux check: `docker run --rm -v <repo>:/src:ro golang:1.27-bookworm bash -c 'cp -r /src /w && cd /w && for p in $(bash benchmarks/eval/selftest.sh --parts); do bash benchmarks/eval/selftest.sh $p; done' (one part: `selftest.sh <part>`, `--parts` lists them; no part = exit 2)`.
+
+**Python on PATH (macOS).** The pre-push guard needs a PyYAML python first on PATH (`python3 -m venv $V && $V/bin/pip -q install pyyaml`,
+then `PATH=$V/bin:$PATH git push ...`; `PYTHONPATH` is ignored by `python3 -I`). `selftest.sh` supports that setup: a venv python sits
+under a denied root (`/var/folders`, `/Users`), so inside a seatbelt cell its `pyvenv.cfg` is unreadable and it exits 71. The suite therefore
+runs every in-cell python as `$PYBASE` (`sys._base_executable`, computed once in `selftest.sh`; the same python3 when no venv is active),
+and the profile is NOT widened: the venv stays denied inside the cell. A new in-cell case must use `$PYBASE`, never `python3` from PATH.
 
 ## NOT measured
 - Anything the grader does not check (style, explanation quality, breakage outside graded files).

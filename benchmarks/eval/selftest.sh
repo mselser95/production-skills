@@ -132,6 +132,10 @@ DO_DECL_g26="26l"
 # (declared per group, all together HERE, not in each group's region; the part's accounting (17) wants the ids of the groups it ran, nothing else)
 DARWIN_ONLY_DECLARED=""; for g in $ALL_GROUPS; do v="DO_DECL_$g"; DARWIN_ONLY_DECLARED="$DARWIN_ONLY_DECLARED ${!v:-}"; done
 PLATFORM="$(uname)"; DO_SEEN="" DO_SKIPPED=""
+# The interpreter a sandbox CELL runs. A venv python (the PyYAML one the pre-push guard needs first on PATH) lives under a denied root
+# (/var/folders, /Users), so inside a cell its pyvenv.cfg and symlink are unreadable and it dies (rc 71). The cell is given the BASE
+# interpreter (sys._base_executable: outside every denied root, or re-allowed by --allow-read base_prefix); with no venv it is the same python3.
+PYBASE="$(python3 -I -B -c 'import sys;print(sys._base_executable)')"; export PYBASE
 darwin_only() {
   DO_SEEN="$DO_SEEN $1"
   [[ "$PLATFORM" == Darwin ]] && return 0

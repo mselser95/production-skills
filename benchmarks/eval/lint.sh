@@ -9,6 +9,7 @@
 #
 # task.json needs a non-empty string `kind` and a non-empty string `language`; a skill with _lib/output.schema.json needs a reference
 # that writes a JSON object.
+# A task may carry prompt.variants/*.md (paraphrases; lib/variant.py documents the rule, check lints it).
 # A heldout task also needs a `promotion` record (see promotion-check.sh), checked on the default corpus root.
 # Usage: lint.sh [--allow-empty] [--shard I/N] [corpus-root]    (default root: benchmarks/eval/corpus)
 # --shard I/N (CI runs one leg per I, `make eval-leg LEG=lint<I>`): every task is still VALIDATED (task.json, plan files: cheap) but only the tasks at
@@ -84,6 +85,35 @@ if dskill not in skills.split(): print("parent dir '%s' is not one of the eleven
 if t.get("id") != did: print("id '%s' != dir name '%s'" % (t.get("id"), did))
 p = t.get("prompt")
 if isinstance(p, str) and dskill.lower() in p.lower(): print("prompt names the skill '%s'" % dskill)
+# optional paraphrase axis (lib/variant.py selects, THIS is its lint): <task>/prompt.variants/*.md carry a prompt only (the grader is grade.sh), are
+# distinct from the base and from each other after whitespace/case normalisation, stay within 0.6-1.6 x the base prompt's length (and >= 40 characters),
+# and never name the skill
+import os, re
+vdir = os.path.join(os.path.dirname(os.path.abspath(f)), "prompt.variants")
+if os.path.isdir(vdir):
+    norm = lambda s: re.sub(r"\s+", " ", s).strip().casefold()
+    base = t.get("prompt") if isinstance(t.get("prompt"), str) else ""
+    seen = {norm(base): "the base prompt"}
+    names = []
+    for fn in sorted(os.listdir(vdir)):
+        p = os.path.join(vdir, fn)
+        if not (fn.endswith(".md") and os.path.isfile(p) and not os.path.islink(p)):
+            print("prompt.variants/%s is not a regular *.md file (the grader is the task's grade.sh; a variant carries a prompt only)" % fn)
+            continue
+        names.append(fn[:-3])
+        s = open(p, encoding="utf-8").read()
+        s = s[:-1] if s.endswith("\n") else s
+        n = fn[:-3]
+        if not s.strip():
+            print("variant %s is empty" % n); continue
+        k = norm(s)
+        if k in seen: print("variant %s is identical to %s after whitespace/case normalisation (not a paraphrase)" % (n, seen[k]))
+        else: seen[k] = "variant " + n
+        if len(s) < 40: print("variant %s is shorter than 40 characters" % n)
+        if base and not (0.6 * len(base) <= len(s) <= 1.6 * len(base)):
+            print("variant %s has %d characters, outside 0.6-1.6 x the base prompt's %d" % (n, len(s), len(base)))
+        if dskill.lower() in s.lower(): print("variant %s names the skill '%s'" % (n, dskill))
+    if not names: print("prompt.variants/ has no *.md variant (remove the directory or add the paraphrases)")
 print("SPLIT=%s" % t.get("split"), file=sys.stderr)
 PY
 }

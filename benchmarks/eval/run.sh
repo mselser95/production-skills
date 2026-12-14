@@ -84,6 +84,10 @@ jget() { python3 -I -B "$here/lib/jget.py" "$task/task.json" "$1"; }
 skill="$(jget skill)" || die "task.json has no skill"
 task_id="$(jget id)" || die "task.json has no id"
 prompt_text="$(jget prompt)" || die "task.json has no prompt"
+# OPTIONAL PROMPT-PARAPHRASE AXIS (lib/variant.py): a task with prompt.variants/*.md runs pool[rep mod len(pool)] (pool = base + the variants),
+# the same wording for the same rep in every arm; the row records its name as prompt_variant. No directory: nothing changes, no field.
+prompt_variant="$(python3 -I -B "$here/lib/variant.py" name "$task" "$rep")" || die "prompt.variants of $task cannot be read"
+if [[ -n "$prompt_variant" ]]; then prompt_text="$(python3 -I -B "$here/lib/variant.py" text "$task" "$rep")" || die "prompt.variants of $task cannot be read"; fi
 timeout_s="$(jget timeout_s)" || die "task.json has no timeout_s"
 budget="$(jget max_budget_usd)" || die "task.json has no max_budget_usd"
 agent_mode="$(jget agent_mode)" || die "task.json has no agent_mode"
@@ -412,7 +416,7 @@ make_row() {
   r="$(python3 -I -B "$here/lib/row.py" --task-json "$task/task.json" --task-id "$task_id" --skill "$skill" \
     --arm "$arm" --host "$host" --model "$model" --rep "$rep" --exit "$host_rc" \
     --grade-exit "$grade_rc" --timed-out "$timed_out" --duration "$dur" \
-    --usage-file "$usagef" --grade-file "$gradeo" --sandbox "$sandbox" --order-seed "$order_seed" --skill-sha "$skill_sha" \
+    --usage-file "$usagef" --grade-file "$gradeo" --sandbox "$sandbox" --order-seed "$order_seed" --prompt-variant "$prompt_variant" --skill-sha "$skill_sha" \
     --harness-sha "$harness_sha" --output-file "$outf" --schema "$schema_applies" --ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --error="$err" --out /dev/stdout)" || return 1
   r="$(printf '%s\n' "$r" | python3 -I -B -c 'import json,sys
 d=json.loads(sys.stdin.read()); d["cell_kept"]=sys.argv[1]=="true"; print(json.dumps(d,sort_keys=True))' "$cell_kept")" || return 1   # was the answer kept (false: the credential scan failed or the write did)

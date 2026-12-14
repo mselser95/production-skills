@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """power.py -- how many reps does an eval promotion decision need?  (stdlib only)
 
-Usage: python3 -I -B benchmarks/eval/power.py [--json] [--alpha A] [--power P] FILE...
+Usage: python3 -I -B benchmarks/eval/power.py [--json] [--by-variant] [--alpha A] [--power P] FILE...
 
 1. Estimate. Rows are grouped into CELLS by (host, skill, split, task, arm, skill_sha). A cell is the unit
    whose reps are exchangeable: same task, same arm, same skill TREE (skill_sha). A (host, skill, split, task,
@@ -18,6 +18,10 @@ Usage: python3 -I -B benchmarks/eval/power.py [--json] [--alpha A] [--power P] F
 3. False promotion. A rule "promote when the skill cell passes >= k of n and the bare cell passes <= j of n"
    has, when the skill adds NOTHING (both arms pass with the same probability p0), the false-promotion
    probability P(Bin(n,p0) >= k) * P(Bin(n,p0) <= j) (independent arms).
+4. Prompt sensitivity (rows carry `prompt_variant` only for a task with prompt.variants/, lib/variant.py). Reps of one cell that ran
+   different wordings are not exchangeable, so the cell's variants are listed: per cell with >= 2 variants, n/k/p per variant and the
+   spread max p - min p. `--by-variant` splits the cells by variant instead (each (cell, variant) is then its own cell). Rows without the
+   field behave exactly as before (no section, no JSON key).
 Exit 2 on no readable rows, 1 on bad input.
 """
 import json
@@ -55,10 +59,29 @@ def load(paths):
 
 # ---- estimation -----------------------------------------------------------------------------------
 
-def cells(rows):
+def variant_spread(rows):
+    """cells (host, skill, split, task, arm, skill_sha) that ran >= 2 prompt variants: per-variant n/k/p and spread = max p - min p."""
     c = {}
     for r in rows:
+        if r.get("prompt_variant") is None:
+            continue
         k = (r.get("host"), r.get("skill"), r.get("split"), r["task"], r["arm"], r.get("skill_sha"))
+        c.setdefault(k, {}).setdefault(str(r["prompt_variant"]), []).append(1 if r["pass"] else 0)
+    out = []
+    for k, per in sorted(c.items(), key=lambda kv: tuple(str(x) for x in kv[0])):
+        if len(per) < 2:
+            continue
+        v = {n: {"n": len(x), "k": sum(x), "p": sum(x) / len(x)} for n, x in sorted(per.items())}
+        ps = [e["p"] for e in v.values()]
+        out.append({"host": k[0], "skill": k[1], "split": k[2], "task": k[3], "arm": k[4], "tree": k[5], "variants": v, "spread": max(ps) - min(ps)})
+    return out
+
+
+def cells(rows, by_variant=False):
+    c = {}
+    for r in rows:
+        k = (r.get("host"), r.get("skill"), r.get("split"), r["task"] + ("@" + str(r["prompt_variant"]) if by_variant and r.get("prompt_variant") is not None else ""),
+             r["arm"], r.get("skill_sha"))
         c.setdefault(k, []).append(1 if r["pass"] else 0)
     out = []
     trees = {}
@@ -150,8 +173,8 @@ GRID_BASE = (0.1, 0.3, 0.5)
 GRID_DELTA = (0.2, 0.3, 0.4, 0.5)
 
 
-def analyse(rows, alpha, power):
-    cs = cells(rows)
+def analyse(rows, alpha, power, by_variant=False):
+    cs = cells(rows, by_variant)
     s2s = [c["s2"] for c in cs if c["s2"] is not None and not c["tree_changed"]]
     res = {"alpha": alpha, "power": power, "sides": 2, "cells": cs,
            "mean_within_cell_s2": (sum(s2s) / len(s2s)) if s2s else None, "n_cells_with_s2": len(s2s),
@@ -167,6 +190,9 @@ def analyse(rows, alpha, power):
                            "n_unpaired": size(power_unpaired, p2, p1, alpha, power),
                            "n_paired": size(power_paired, p2, p1, alpha, power)})
     res["sizing"] = sizing
+    vs = variant_spread(rows)
+    if vs:
+        res["variant_spread"] = vs
     res["sym_check"] = [power_unpaired(8, 0.2, 0.7, alpha), power_unpaired(8, 0.7, 0.2, alpha)]
     res["false_promotion"] = [{"rule": r[0], "p0": p0, "risk": false_promotion(r[1], r[2], r[3], p0)}
                               for r in RULES for p0 in (0.1, 0.3, 0.5, 0.7)]
@@ -183,6 +209,12 @@ def render(res):
     m = res["mean_within_cell_s2"]
     o.append("mean within-cell run-to-run variance s2 = %s over %d cells with n>=2 (binomial max is 0.250)" % (
         "n/a" if m is None else "%.3f" % m, res["n_cells_with_s2"]))
+    if res.get("variant_spread"):
+        o.append("")
+        o.append("== prompt sensitivity: cells that ran >= 2 prompt variants (pass rate per variant, spread = max - min) ==")
+        for v in res["variant_spread"]:
+            o.append("%-8s %-14s %-8s %-28s %-9s spread=%.2f  %s" % (v["host"], v["skill"], v["split"], v["task"][:28], v["arm"], v["spread"],
+                     "  ".join("%s %d/%d" % (n, e["k"], e["n"]) for n, e in v["variants"].items())))
     o.append("")
     o.append("== reps needed per task, alpha=%.2f two-sided, power=%.2f (exact) ==" % (res["alpha"], res["power"]))
     o.append("p_bare  p_skill  delta  n/arm(Fisher)  pairs(McNemar)")
@@ -196,11 +228,13 @@ def render(res):
 
 
 def main(argv):
-    alpha, power, js, files = 0.05, 0.8, False, []
+    alpha, power, js, files, by_variant = 0.05, 0.8, False, [], False
     it = iter(argv)
     for a in it:
         if a == "--json":
             js = True
+        elif a == "--by-variant":
+            by_variant = True
         elif a in ("--alpha", "--power"):
             try:
                 v = float(next(it))
@@ -215,7 +249,7 @@ def main(argv):
             files.append(a)
     if not files:
         die("no files")
-    res = analyse(load(files), alpha, power)
+    res = analyse(load(files), alpha, power, by_variant)
     print(json.dumps(res, sort_keys=True) if js else render(res))
     return 0
 
