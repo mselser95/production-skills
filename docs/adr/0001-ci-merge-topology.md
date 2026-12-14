@@ -90,6 +90,8 @@ Reopen this ADR (owner: the CI owners, with the numbers re-measured from the run
 4. Measured push latency p90 exceeds 120 s over a week, or the critical path p90 exceeds 300 s: shrink the guard budget or the shards before anything else.
 5. Arrivals exceed 5 pushes/h sustained over 7 days (rho above 0.71 for a single lane) or more than 20 concurrent agents: a lane of any kind stops being viable; reconsider per-area ownership instead of one master.
 
+Measured 2026-12-14 (`notes/cycles/2026-12-14-landing-throughput.md`, run cache snapshot `benchmarks/landing/data/2026-12-14/`, `benchmarks/landing/landing.py`): no trigger has FIRED by its own window rule; two are at risk. Trigger 1: red 20.1% of the last 48 h (12.4% over 6 d, 34.9% over the 3.4 h since stop-the-line) and 60% of red heads (44 of 73) on a red push, above both thresholds, but the 7-day window after 6c10e54d ends 2026-12-21: re-measure then. Trigger 5: 3.77 pushes/h over 48 h and 3.19/h over 6 d (below 5/h), but 8.0/h since stop-the-line and 18 in the busiest hour (one lane rho 0.52 at the 48 h mean, 0.91 at the current rate, unbounded in the busy hour). Trigger 4: critical path p90 268 s over 3 complete runs, under 300 s and rising (`suite-inputs` p90 246 s); push latency still unmeasured. Triggers 2 and 3 are not measurable from run history.
+
 ## Gaps and open items
 
 - No module applies: CI topology and the pre-push guard are not `prod-new` modules (process ADR path, no `selection.json`).
