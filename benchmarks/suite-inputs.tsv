@@ -193,3 +193,4 @@ scripts/tests/sqlite-b-selftest.sh	.
 scripts/tests/sqlite-c-selftest.sh	.
 scripts/tests/suite-stamp-selftest.sh	.
 scripts/tests/host-probe-selftest.sh	.
+scripts/tests/landing-throughput-selftest.sh	benchmarks/landing	scripts/tests/landing-throughput-selftest.sh
