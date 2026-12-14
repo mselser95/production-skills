@@ -645,10 +645,10 @@ elif dc down >"$scratch/down.log" 2>&1 && dc up -d >"$scratch/up2.log" 2>&1; the
     leakcheck su-restarted postgres db_superuser_password disable /var/run/postgresql
     leakcheck monitor-restarted app_monitor db_monitor_password require 127.0.0.1
     # and no password value anywhere in the data directory (stats files, WAL, catalogs); the first grep
-    # proves the scan can find a string that IS there. One grep per password, all in parallel: the single `-f` pass over the
-    # data directory was the longest step of the timescale leg (24 s of 72); the answer is the same (files matching ANY password)
+    # proves the scan can find a string that IS there. ONE `grep -F -f` pass for all the passwords: a grep per password
+    # in parallel (p118) was 2x SLOWER on the 2-vCPU runner (db job 100 s -> 217 s from 15551ced; local 2 cpu: 2.4-2.9 s parallel vs 1.0-1.2 s single)
     expected=$((expected + 2))
-    out="$(docker exec "$cid" sh -c 'umask 077; for n in superuser migrator app readonly monitor backup; do cat /run/secrets/db_${n}_password; echo; done | grep -v "^$" > /tmp/dbboot_pwpat; s=$(mktemp -d); grep -rlF app_monitor /var/lib/postgresql > "$s/known" & i=0; while IFS= read -r p; do i=$((i + 1)); grep -rlF -e "$p" /var/lib/postgresql > "$s/p$i" & done < /tmp/dbboot_pwpat; wait; echo "known=$(wc -l < "$s/known")"; echo "found=$(cat "$s"/p* | sort -u | wc -l)"; : > /tmp/dbboot_pwpat; rm -rf "$s"' 2>&1)"
+    out="$(docker exec "$cid" sh -c 'umask 077; for n in superuser migrator app readonly monitor backup; do cat /run/secrets/db_${n}_password; echo; done | grep -v "^$" > /tmp/dbboot_pwpat; echo "known=$(grep -rlF app_monitor /var/lib/postgresql | wc -l)"; echo "found=$(grep -rlF -f /tmp/dbboot_pwpat /var/lib/postgresql | wc -l)"; : > /tmp/dbboot_pwpat' 2>&1)"
     if [[ $out == *"known="[1-9]* ]]; then emit PASS data-directory-scan-finds-a-known-string; else emit FAIL data-directory-scan-finds-a-known-string "$out"; fi
     if [[ $out == *"found=0" ]]; then emit PASS no-password-value-in-the-data-directory; else emit FAIL no-password-value-in-the-data-directory "$out"; fi
   else

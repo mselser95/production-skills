@@ -36,5 +36,21 @@ printf 's/x-selftest.sh\tprobe:no-such-probe\n' > benchmarks/prepush-host-needs.
 check "a probe script that does not exist is incapable, never silently capable" "host-incapable probe:no-such-probe rc=4" "$(out)"
 printf 's/x-selftest.sh\tprobe:capable\tzz-no-such-tool-for-this-host\n' > benchmarks/prepush-host-needs.tsv
 check "a passing probe does not hide a missing binary in the same row" "host-incapable zz-no-such-tool-for-this-host rc=4" "$(out)"
+# the REAL row and the REAL probe for the container-only scala suite (a developer host cannot stamp it: the suite refuses outside ps-ci / a GitHub runner)
+scala=prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh
+mkdir -p "${scala%/*}"; cp "$root/scripts/host-probes/ps-ci-container.sh" scripts/host-probes/; printf '#!/usr/bin/env bash\nexit 0\n' > "$scala"
+printf '%s\t.\n' "$scala" >> benchmarks/suite-inputs.tsv
+grep -F "$scala" "$root/benchmarks/prepush-host-needs.tsv" > benchmarks/prepush-host-needs.tsv
+check "the real tsv carries a probe:ps-ci-container row for the scala selftest" "$scala	probe:ps-ci-container" "$(cat benchmarks/prepush-host-needs.tsv)"
+want=1; [[ -e /.dockerenv ]] && want=0
+check "ps-ci-container probe on a hosted runner (GITHUB_ACTIONS=true): capable" "0" "$(env GITHUB_ACTIONS=true bash scripts/host-probes/ps-ci-container.sh >/dev/null 2>&1; echo $?)"
+check "ps-ci-container probe outside a runner: capable only inside a container (/.dockerenv)" "$want" "$(env GITHUB_ACTIONS=false bash scripts/host-probes/ps-ci-container.sh >/dev/null 2>&1; echo $?)"
+if [[ $want -eq 1 ]]; then
+  check "scala row on a host that is no container: host-incapable, the guard defers to CI" "host-incapable probe:ps-ci-container rc=4" "$(env GITHUB_ACTIONS=false bash scripts/suite-stamp.sh check "$scala" 2>&1 | tr '\n' ' ' | sed 's/ $//'; echo " rc=${PIPESTATUS[0]}")"
+fi
+: > benchmarks/prepush-host-needs.tsv
+check "scala row removed: the guard demands the stamp again (missing, exit 1)" "missing rc=1" "$(env GITHUB_ACTIONS=false bash scripts/suite-stamp.sh check "$scala" 2>&1 | tr '\n' ' ' | sed 's/ $//'; echo " rc=${PIPESTATUS[0]}")"
+ex=prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest.sh
+check "the real tsv carries a probe:ps-ci-container row for the elixir selftest too" "$ex	probe:ps-ci-container" "$(grep -F "$ex" "$root/benchmarks/prepush-host-needs.tsv")"
 echo "host-probe-selftest: $CASES cases, $FAILED failed"
 [[ $FAILED -eq 0 ]]
