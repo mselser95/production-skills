@@ -159,6 +159,8 @@ check "the re-exec is bounded: cleaning sabotaged -> exit 2 after ONE attempt, n
 # ---- the fixture shared by the attest cases: two gates, recorded ONCE by `--run gates` (run id r1, clean tree) -------
 S="$T/repo"; build "$S" '"g-one|bash gates/one.sh"' '"g-two|bash gates/two.sh"'
 RES0="$T/res0.tsv"; fresh zero; RES="$RES0"; erd "$S" --run gates >/dev/null 2>&1
+# a gate that is DECLARED (--list main) must be EXECUTED by `--run gates`, and nothing undeclared may run: the sets are equal
+check "run: the gates --run gates executed are exactly the ones --list main declares (declared-not-run and run-not-declared both fail)" "$(cd "$S" && bash scripts/evidence-record.sh --list main | sed 's/^g-//' | sort | tr '\n' ' ')" "$(sort "$LOG" | tr '\n' ' ')"
 use0() { RES="$T/res-$1.tsv"; cp "$RES0" "$RES"; RUN=r1; : > "$LOG"; }
 er() { erd "$S" "$@"; }
 
@@ -365,6 +367,7 @@ grp=$(grep -E '^(PRE_IDS|POST_IDS|AGG_IDS)=\(' "$root/scripts/evidence-record.sh
 check "real GATES: --list all names exactly the gates of the GATES array" "$real_ids" "$all_ids"
 check "real GATES: every PRE/POST/AGG id names a real gate (a typo would silently move a gate to main)" "" "$(for g in $grp; do [[ $'\n'"$all_ids"$'\n' == *$'\n'"$g"$'\n'* ]] || printf '%s ' "$g"; done)"
 check "real GATES: the host-vocabulary entry is exactly id|command, and it is a main gate (a swapped command or gate fails)" "  \"host-vocabulary|bash _shared/probes/host-vocabulary.sh\" main" "$(sed -n '/^GATES=(/,/^)/p' "$root/scripts/evidence-record.sh" | grep -F '"host-vocabulary|') $(printf '%s\n' "$main_ids" | grep -x host-vocabulary | sed 's/.*/main/')"
-check "real GATES: --list main (what make gates runs) is the 29 gates (the 19 of before + card-lint + card-coverage + skill-audit + db-conf-check + db-migration-lint + undefined-helper + counts-current + rules-current + time-budget), and main + pre/post/agg is every gate" "29 $(printf '%s\n' "$all_ids" | grep -c .)" "$(printf '%s\n' "$main_ids" | grep -c .) $(( $(printf '%s\n' "$main_ids" | grep -c .) + $(printf '%s\n' "$grp" | grep -c .) ))"
+n_main=$(printf '%s\n' "$main_ids" | grep -c .); n_grp=$(printf '%s\n' "$grp" | grep -c .); n_decl=$(printf '%s\n' "$real_ids" | grep -c .)
+check "real GATES: --list main (what make gates runs) is every declared gate minus the pre/post/agg ones, and main + pre/post/agg is every declared gate (the count is DERIVED from the GATES array, never a literal)" "$((n_decl - n_grp)) $n_decl" "$n_main $((n_main + n_grp))"
 
 finish
