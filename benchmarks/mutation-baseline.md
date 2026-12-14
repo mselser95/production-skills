@@ -70,7 +70,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `single-suite-run-b-selftest.sh` | 32 |
 | `single-suite-run-c-selftest.sh` | 25 |
 | `skill-sql-live-selftest.sh` | 193 |
-| `skill-weight-selftest.sh` | 183 |
+| `skill-weight-selftest.sh` | 196 |
 | `skills-static-selftest.sh` | 39 |
 | `template-digest-selftest.sh` | 32 |
 | `probe-self-gate-selftest.sh` | 29 |
@@ -94,7 +94,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `assembled-unit-oracle-verify-selftest.sh` | 8 |
 | `assemble-parity-selftest.sh` | 242 |
 | `card-coverage-selftest.sh` | 98 |
-| `card-lint-selftest.sh` | 223 |
+| `card-lint-selftest.sh` | 225 |
 | `changeset-check-selftest.sh` | 49 |
 | `ci-status-selftest.sh` | 36 |
 | `ds-gallery-selftest.sh` | 220 |
@@ -152,4 +152,4 @@ master CI evidence (per-shard results.tsv) when it does.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 51 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **10324** |
+| **total** | **10339** |
