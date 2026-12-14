@@ -11,7 +11,7 @@
 #   --mutations  apply ONE mutation at a time to a scratch COPY of the subject (the lines carrying `# MUT:<id>`) and
 #                require the suite to go RED. Prints one RED/GREEN line each; exit 1 on any GREEN.
 # Env:   CI_DURATION_SUBJECT  script under test (default ../ci-duration-report.py)
-# Output: "N ok, M failed" then "gate-count: N". Exit 0 all ok, 1 any failure.
+# Output: "gate-count: N" then "N ok, M failed". Exit 0 all ok, 1 any failure.
 set -uo pipefail
 case ${BASH_SOURCE[0]} in */*) here=$(cd "${BASH_SOURCE[0]%/*}" && pwd) ;; *) here=$(pwd) ;; esac
 subject=${CI_DURATION_SUBJECT:-$here/../ci-duration-report.py}
@@ -173,6 +173,6 @@ PATH="$T/bin:$PATH" python3 -I -B "$subject" --graph "$T/wf.yaml" -n 40 >/dev/nu
 eq "second run fetches no job list again" "$(grep -c '/jobs' "$FAKE_GH_LOG")" "$first"
 eq "and the run list is cached too (one call in all)" "$(grep -c 'workflows/' "$FAKE_GH_LOG")" 1
 
-echo "$pass ok, $fail failed"
 echo "gate-count: $pass"
+echo "$pass ok, $fail failed"  # LAST: the pre-push summary check and the trend gate read the final line
 [ "$fail" -eq 0 ]
