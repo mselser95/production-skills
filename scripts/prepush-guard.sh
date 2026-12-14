@@ -197,6 +197,7 @@ if [[ -f benchmarks/prepush-extra-inputs.tsv && -f scripts/evidence-record.sh ]]
     (( ${#gcols[@]} > 0 )) || { echo "prepush-guard: @gate $gid has no pathspec" >&2; exit 2; }
     git diff --quiet "$base" "$head" -- "${gcols[@]}" 2>/dev/null && continue
     gcmd=$(sed -n "s/^  \"$gid|\(.*\)\"\$/\1/p" scripts/evidence-record.sh | head -n 1)
+    gcmd=$(printf '%s' "$gcmd" | sed 's/\\\([\"$`\\]\)/\1/g')   # the row is a bash double-quoted string: undo its \" \$ \\ \` escapes (gates-are-driven-modules was refused as a syntax error)
     [[ -n "$gcmd" ]] || { echo "prepush-guard: @gate $gid is not a gate of scripts/evidence-record.sh (benchmarks/prepush-extra-inputs.tsv)" >&2; exit 2; }
     # a gate whose tool this host lacks is deferred to CI by name, never refused (`--plan` selects it regardless)
     if [[ "$plan" == 0 && "$gid" == ci-workflows-valid ]] && ! command -v actionlint >/dev/null 2>&1; then
