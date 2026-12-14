@@ -13,7 +13,7 @@ lint-migrations:
 	python3 -B -I $(SCRIPTS)/mongo_migration_lint.py --declared $(DECLARED) $(MIGRATIONS)
 
 verify: check-fast lint-migrations
-	bash $(SCRIPTS)/tests/mongo-selftest.sh
+	bash $(SCRIPTS)/tests/mongo-selftest-core.sh
 	docker run --rm --init --cpus 1 --pids-limit 800 --user 65534 -v "$(CURDIR)/observability/alerts:/a:ro" --entrypoint promtool $(PROM) check rules /a/mongo.rules.yml
 	docker run --rm --init --cpus 1 --pids-limit 800 --user 65534 -v "$(CURDIR)/observability/alerts:/a:ro" --entrypoint promtool $(PROM) test rules /a/mongo.rules.test.yml
 

@@ -75,6 +75,8 @@ pass=0 bad=0 skipped=0
 # contract wrapper and a ci-tools file so those two copies are observable by cases.
 src="$tmp/src"; mkdir -p "$src/scripts" "$src/.github"
 [[ -d "$root/scripts" ]] && cp -R "$root/scripts/." "$src/scripts/"
+# mkrepo never wants scripts/tests (it used to copy it into every one of ~55 scratch repos and delete it again): drop it once here.
+rm -rf "$src/scripts/tests"
 # A HOST repo may track Go files under scripts/ (e.g. scripts/local/<tool>/main.go). Copied into
 # the scratch repos they would count as tracked non-test .go files and make the catch-all guard
 # ("exclusions must leave at least one tracked non-test .go file") impossible to trigger, so the
@@ -178,6 +180,14 @@ run "0 specs says so, rc0" 0 "0 specs -- nothing to audit yet" "$r" STUB_OUT="0%
 
 r="$(mkrepo noprofile 1)"
 run "no profile written fails" 2 "wrote no coverage profile" "$r" STUB_PROFILE=0 STUB_OUT="100.0% (9/9"
+# SMOKE (argument --smoke, passed only by the nested preamble checks at the bottom): after these two cases (one rc0, one rc2 path through the
+# real Makefile) stop and say so. The nested checks ask "did the preamble let the cases run?", which two cases prove; the full 140 cases run
+# once in the outer run and once more in the stock-matching nested check, which stays full. A smoke exit is labelled "(smoke" and its count is
+# 2, never the full count, so no caller can mistake it for a full run; the real callers pass no argument.
+if [[ "${1:-}" = --smoke ]]; then
+  if (( bad )); then echo "acceptance-audit selftest: $bad of $((pass + bad)) case(s) failed"; exit 1; fi
+  echo "acceptance-audit selftest: ok -- $pass case(s) (smoke: preamble check, not the full set)"; exit 0
+fi
 
 r="$(mkrepo stale 1)"; mkdir -p "$r/.prod/coverage"; echo "mode: atomic" > "$r/.prod/coverage/acceptance.out"
 run "stale profile from an earlier run does not satisfy it" 2 "wrote no coverage profile" "$r" STUB_PROFILE=0 STUB_OUT="100.0% (9/9"
@@ -446,10 +456,10 @@ guard_wait() {
   kill_tree "$wd" KILL; wait "$wd" 2>/dev/null
   return "$grc"
 }
-nested() { # nested <name> <want-rc> <want-substr> <TEMPLATE_DIR>
-  local name="$1" wrc="$2" want="$3" td="$4" out rc pid wd
+nested() { # nested <name> <want-rc> <want-substr> <TEMPLATE_DIR> [--smoke]
+  local name="$1" wrc="$2" want="$3" td="$4" sm="${5:-}" out rc pid wd
   out="$tmp/nested.out"
-  ( cd "$tmp/nrepo" && TEMPLATE_DIR="$td" HOME="$tmp/nhome" bash scripts/tests/acceptance-audit-selftest.sh > "$out" 2>&1 ) & pid=$!
+  ( cd "$tmp/nrepo" && TEMPLATE_DIR="$td" HOME="$tmp/nhome" bash scripts/tests/acceptance-audit-selftest.sh ${sm:+"$sm"} > "$out" 2>&1 ) & pid=$!
   guard_wait "$pid" "${ACCEPTANCE_AUDIT_SELFTEST_WATCHDOG:-300}"; rc=$?
   if [[ "$rc" -eq "$wrc" && "$(cat "$out")" == *"$want"* ]]; then pass=$((pass+1)); echo "  ok   $name"
   else bad=$((bad+1)); echo "  FAIL $name (rc=$rc want $wrc, wanted '$want')"; sed 's/^/       /' "$out"; fi
@@ -474,10 +484,10 @@ if [[ "$own" = 0 ]]; then
   # (i) stock per the stamp, template unresolvable: the cases run, no TEMPLATE_DIR needed.
   printf 'stamped_from: production-skills@abc123def456\nfiles:\n  - path: scripts/changed-line-coverage.sh\n    sha256: x\n    template_sha256: %s\n' \
     "$(shasum -a 256 "$nclc" | awk '{print $1}')" > "$tmp/nrepo/.prod/template-provenance.yaml"
-  nested "stamped-stock changed-line-coverage.sh runs the cases without a template" 0 "ok -- $ncases case(s)" "/nonexistent"
+  nested "stamped-stock changed-line-coverage.sh runs the cases without a template" 0 "ok -- 2 case(s) (smoke" "/nonexistent" --smoke
   # (i-b) stamped stock, an installed template that DIFFERS (older/newer): the stamp is the reference, the cases still run.
   mkdir -p "$tmp/oldtpl/scripts"; echo "# an older template" > "$tmp/oldtpl/scripts/changed-line-coverage.sh"
-  nested "stamped-stock wins over an installed template of a different age: cases run" 0 "ok -- $ncases case(s)" "$tmp/oldtpl"
+  nested "stamped-stock wins over an installed template of a different age: cases run" 0 "ok -- 2 case(s) (smoke" "$tmp/oldtpl" --smoke
   # (ii) one comment line added: differs from the stamped template copy -> SKIPPED (not a pass), rc3, names the stamp.
   echo "# customised" >> "$nclc"
   nested "stamped-customised changed-line-coverage.sh is SKIPPED (not run), rc3, naming the stamp" 3 "SKIPPED (NOT RUN, 0 case(s)) -- scripts/changed-line-coverage.sh differs from the template copy it was stamped from (production-skills@abc123def456)" "/nonexistent"

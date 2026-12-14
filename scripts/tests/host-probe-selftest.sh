@@ -50,7 +50,8 @@ if [[ $want -eq 1 ]]; then
 fi
 : > benchmarks/prepush-host-needs.tsv
 check "scala row removed: the guard demands the stamp again (missing, exit 1)" "missing rc=1" "$(env GITHUB_ACTIONS=false bash scripts/suite-stamp.sh check "$scala" 2>&1 | tr '\n' ' ' | sed 's/ $//'; echo " rc=${PIPESTATUS[0]}")"
-ex=prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest.sh
-check "the real tsv carries a probe:ps-ci-container row for the elixir selftest too" "$ex	probe:ps-ci-container" "$(grep -F "$ex" "$root/benchmarks/prepush-host-needs.tsv")"
+for ex in prod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftest.sh prod-new/modules/service-elixir/scripts/tests/service-elixir-b-selftest.sh; do
+  check "the real tsv carries a probe:ps-ci-container row for the elixir selftest part ${ex##*elixir-}" "$ex	probe:ps-ci-container" "$(grep -F "$ex" "$root/benchmarks/prepush-host-needs.tsv")"
+done
 echo "host-probe-selftest: $CASES cases, $FAILED failed"
 [[ $FAILED -eq 0 ]]

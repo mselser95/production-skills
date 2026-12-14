@@ -20,17 +20,21 @@ scripts/tests/undefined-helper-check-selftest.sh	:(glob)**/*-selftest.sh	scripts
 scripts/tests/sqlite-a-selftest.sh	prod-new/modules/db-sqlite	scripts/tests/lib/sqlite-parts.sh
 scripts/tests/sqlite-b-selftest.sh	prod-new/modules/db-sqlite	scripts/tests/lib/sqlite-parts.sh
 scripts/tests/sqlite-c-selftest.sh	prod-new/modules/db-sqlite	scripts/tests/lib/sqlite-parts.sh
+scripts/tests/mongo-a-selftest.sh	prod-new/modules/db-mongo	scripts/tests/lib/mongo-parts.sh
+scripts/tests/mongo-b-selftest.sh	prod-new/modules/db-mongo	scripts/tests/lib/mongo-parts.sh
 prod-new/modules/service-java/scripts/tests/service-java-a-selftest.sh	prod-new/modules/service-java	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
 prod-new/modules/service-java/scripts/tests/service-java-b-selftest.sh	prod-new/modules/service-java	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
 prod-new/modules/service-java/scripts/tests/service-java-c-selftest.sh	prod-new/modules/service-java	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftest.sh	prod-new/modules/service-kotlin	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-b-selftest.sh	prod-new/modules/service-kotlin	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
+prod-new/modules/service-kotlin/scripts/tests/service-kotlin-c-selftest.sh	prod-new/modules/service-kotlin	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
 prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh	prod-new/modules/service-scala	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
 scripts/tests/integration-train-b-selftest.sh	scripts/integration-train.py	scripts/tests/lib/integration-train-fixture.sh
 scripts/tests/integration-train-a-selftest.sh	scripts/integration-train.py	scripts/tests/lib/integration-train-fixture.sh
 prod-new/modules/db-opensearch/scripts/tests/opensearch-selftest.sh	prod-new/modules/db-opensearch
 scripts/tests/service-python-gates-selftest.sh	prod-new/modules/service-python	scripts/assemble.py
-prod-new/modules/service-cpp/scripts/tests/service-cpp-selftest.sh	prod-new/modules/service-cpp
+prod-new/modules/service-cpp/scripts/tests/service-cpp-a-selftest.sh	prod-new/modules/service-cpp
+prod-new/modules/service-cpp/scripts/tests/service-cpp-b-selftest.sh	prod-new/modules/service-cpp
 prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	prod-new/modules/service-node	prod-new/modules/monorepo-root/scripts/lock-verify.py
 _shared/probes/single-suite-run-a-selftest.sh	_shared/probes/single-suite-run-core.sh	_shared/probes/verify-standard.sh	prod-new/template/scripts/coverage.sh
 _shared/probes/single-suite-run-b-selftest.sh	_shared/probes/single-suite-run-core.sh	_shared/probes/verify-standard.sh	prod-new/template/scripts/coverage.sh
@@ -48,7 +52,8 @@ scripts/tests/ds-ui-selftest.sh	prod-new/modules/design-system	prod-new/modules/
 scripts/tests/install-hosts-smoke-selftest.sh	install.sh	agents	.githooks
 _shared/probes/probe-false-fail-selftest.sh	_shared/probes/verify-standard.sh	scripts/verify-standard.sh
 prod-new/modules/service-php/scripts/tests/service-php-selftest.sh	prod-new/modules/service-php	prod-new/modules/monorepo-root
-prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest.sh	prod-new/modules/service-elixir
+prod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftest.sh	prod-new/modules/service-elixir
+prod-new/modules/service-elixir/scripts/tests/service-elixir-b-selftest.sh	prod-new/modules/service-elixir
 prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	prod-new/modules/service-ruby
 scripts/tests/host-live-smoke-selftest.sh	scripts/host-live-smoke.sh	install.sh	benchmarks/eval/hosts	scripts/mutant-shard.sh
 scripts/tests/pr-workflow-graph-selftest.sh	.github/workflows/pr.yaml	Makefile	scripts/module-rules-test.sh	scripts/suite-inputs-ci.sh	scripts/suite-inputs-check.sh	scripts/time-budget-check.py	scripts/run-once.sh	benchmarks/suite-inputs.tsv	prod-new/template/go.mod
@@ -85,7 +90,8 @@ scripts/tests/assembled-unit-dynamodb-selftest.sh	scripts/tests/lib/assembled-un
 scripts/tests/assembled-unit-oracle-selftest.sh	scripts/tests/lib/assembled-unit.sh	scripts/assemble.py	prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh	prod-new/modules/db-oracle
 scripts/tests/assembled-unit-sqlserver-selftest.sh	scripts/tests/lib/assembled-unit.sh	scripts/assemble.py	prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh	prod-new/modules/db-sqlserver
 # --- derived: reading (2026-12-14, p115): the next 30 heaviest `.` suites by selftest-weights (after the p65 30); same READ-set convention as above, not a strace measurement.
-_shared/probes/shard-selftest.sh	_shared/probes/verify-standard.sh
+_shared/probes/shard-a-selftest.sh	_shared/probes/verify-standard.sh	_shared/probes/lib/shard-selftest-core.sh
+_shared/probes/shard-b-selftest.sh	_shared/probes/verify-standard.sh	_shared/probes/lib/shard-selftest-core.sh
 scripts/tests/assemble-multi-unit-selftest.sh	scripts/assemble.py	scripts/instantiate-template.sh	prod-new/modules	prod-new/template	prod-new/template-crud	scripts/tests/fixtures/assemble-golden-d020897.txt	README.md
 scripts/tests/forward-clock-suites-selftest.sh	scripts/forward-clock-check.sh	scripts/forward-clock-suites.txt	benchmarks/selftest-weights.tsv
 _shared/probes/fuzz-row-selftest.sh	_shared/probes/verify-standard.sh

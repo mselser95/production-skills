@@ -1319,6 +1319,8 @@ jwrun() { # <wrapper> <tag> <timeout-secs> <env...>: the wrapper under `timeout`
   if [ -n "${JW_SIGS:-}" ]; then   # signals sent by hand to the async wrapper: "SIG:delay ..."; the time from the LAST one to its exit is in $t/ms
     ( cd "$U" || exit 1; "${ep[@]}" "$w" ${JW_ARGS:-true} </dev/null >/dev/null 2>&1 & p=$!; t0=0; for sg in $JW_SIGS; do jw_ready "$t/docker.log"; /bin/sleep "${sg#*:}"; t0="${EPOCHREALTIME/./}"; kill -"${sg%%:*}" "$p"; done
       r=0; wait "$p" || r=$?; echo "$r" >"$t/rc"; echo $(( (${EPOCHREALTIME/./} - t0) / 1000 )) >"$t/ms" ) 2>/dev/null
+  elif [ -n "${JW_READY_TERM:-}" ]; then   # a `timeout` that fires on an EVENT, not a clock: TERM to `timeout` itself once the fake client is armed (READY), which it forwards to the wrapper and the group exactly as its expiry does
+    ( cd "$U" && { printf 'piped-in' | "${ep[@]}" timeout $fg "$to" "$w" ${JW_ARGS:-true} >/dev/null 2>&1 & p=$!; jw_ready "$t/docker.log"; kill -TERM "$p"; r=0; wait "$p" || r=$?; echo "$r" >"$t/rc"; } ) 2>/dev/null
   else
     ( cd "$U" && printf 'piped-in' | "${ep[@]}" timeout ${JW_PS:+--preserve-status} ${JW_SIG:+-s "$JW_SIG"} $fg "$to" ${JW_SIG:+python3 -I -c 'import os,signal,sys;signal.signal(signal.SIGINT,signal.SIG_DFL);os.execvp(sys.argv[1],sys.argv[1:])'} "$w" ${JW_ARGS:-true} >/dev/null 2>&1; echo "$?" >"$t/rc" )
   fi
@@ -1334,7 +1336,7 @@ jw_cases() { # <label> <wrapper> [quick]: prints each broken behaviour, returns 
   JW_TMPDIR="$W/jwlnk" jwrun "$w" n 5 FAKE_SLEEP=0; if [ "$JWRC" != 2 ] || grep -q '^run ' "$JWLOG"; then echo "$1: a TMPDIR that is a symlink into the unit was not refused (rc $JWRC)"; ok=1; fi
   JW_TMPDIR="rel" jwrun "$w" o 5 FAKE_SLEEP=0; if [ "$JWRC" != 2 ] || grep -q '^run ' "$JWLOG"; then echo "$1: a relative TMPDIR inside the unit was not refused (rc $JWRC)"; ok=1; fi
   [ -z "$q" ] || [ $ok = 0 ] || return 1
-  jwrun "$w" b 4 FAKE_SLEEP=30; if ! { grep -Eq "$id64" "$JWLOG" && [ "$(grep -c '^rm ' "$JWLOG")" = 1 ]; }; then echo "$1: a timed-out run did not remove exactly its own id"; ok=1; fi
+  JW_READY_TERM=1 jwrun "$w" b 120 FAKE_SLEEP=30; if ! { grep -Eq "$id64" "$JWLOG" && [ "$(grep -c '^rm ' "$JWLOG")" = 1 ]; }; then echo "$1: a timed-out run did not remove exactly its own id"; ok=1; fi
   if [ "$(jwleft)" != 0 ]; then echo "$1: a TERM (timeout) left a per-run directory behind: $(find "$JWTMP" -maxdepth 1 -name 'in-jdk-*')"; ok=1; fi
   [ -z "$q" ] || [ $ok = 0 ] || return 1
   # a second signal exits at once (still through the EXIT trap): the client ignores TERM, so the first one only starts the bounded wait

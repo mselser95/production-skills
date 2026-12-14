@@ -1,4 +1,4 @@
-# suite	mutants	shards	(the plan scripts/ci-mutation-shard.sh enforces and the `mutation-modes` job's matrix must match; pr-workflow-graph-selftest.sh pins both)
+# suite	mutants	shards	(the plan scripts/ci-mutation-shard.sh enforces and the `mutation-plan` job generates the `mutation-modes` matrix from it, `ci-mutation-shard.sh --matrix`; ci-mutation-shard-selftest.sh pins both)
 # mutants = how many mutants the suite's mutation mode defines (a mutant added or dropped without this row = red); shards = how many legs split them.
 # shards > 1 needs the suite to call mutant_shard_take (scripts/mutant-shard.sh); shards = 1 runs the whole mode in one leg.
 # inputs (4th column) = the git pathspecs the suite's mutation mode reads: a leg runs it only when one changed against the merge base (the CONTENT GATE of
@@ -11,5 +11,5 @@ grade-findings-sh	12	1	benchmarks/eval/corpus/prod-review/_lib scripts/mutant-sh
 grade-findings-py	12	1	benchmarks/eval/corpus/prod-review/_lib scripts/mutant-shard.sh scripts/ci-mutation-shard.sh benchmarks/mutation-shards.tsv
 selftest-pool	25	5	scripts/evidence-record.sh scripts/gate-run-cached.sh scripts/run-once.sh scripts/lint-parallel.sh scripts/suite-inputs-check.sh scripts/suite-inputs-ci.sh benchmarks/suite-inputs.tsv benchmarks/selftest-weights.tsv Makefile scripts/tests/selftest-pool-selftest.sh scripts/mutant-shard.sh scripts/ci-mutation-shard.sh benchmarks/mutation-shards.tsv
 gate-run-cached	123	22	scripts/evidence-record.sh scripts/gate-run-cached.sh scripts/run-once.sh scripts/lint-parallel.sh scripts/suite-inputs-check.sh scripts/suite-inputs-ci.sh benchmarks/suite-inputs.tsv benchmarks/selftest-weights.tsv Makefile scripts/tests/gate-run-cached-selftest.sh scripts/mutant-shard.sh scripts/ci-mutation-shard.sh benchmarks/mutation-shards.tsv
-lint-parallel	53	13	scripts/lint-parallel.sh scripts/run-once.sh scripts/tests/lint-parallel-selftest.sh scripts/mutant-shard.sh scripts/ci-mutation-shard.sh benchmarks/mutation-shards.tsv
+lint-parallel	56	13	scripts/lint-parallel.sh scripts/run-once.sh scripts/tests/lint-parallel-selftest.sh scripts/mutant-shard.sh scripts/ci-mutation-shard.sh benchmarks/mutation-shards.tsv
 host-live-smoke	60	60	scripts/host-live-smoke.sh scripts/tests/host-live-smoke-selftest.sh benchmarks/eval install.sh scripts/mutant-shard.sh scripts/ci-mutation-shard.sh benchmarks/mutation-shards.tsv

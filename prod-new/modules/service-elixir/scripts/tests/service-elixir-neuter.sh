@@ -27,7 +27,7 @@ open(dst, "w").write(s)
 PY
   chmod +x "$n"
   if cmp -s "$CHECK" "$n"; then echo "neuter: the edit for $r did not apply" >&2; exit 2; fi
-  out="$(SELFTEST_ONLY="^$r " SELFTEST_CHECK="$n" "$MOD/scripts/tests/service-elixir-selftest.sh" 2>&1)"; rc=$?
+  out="$(SELFTEST_ONLY="^$r " SELFTEST_CHECK="$n" "$MOD/scripts/tests/service-elixir-selftest-core.sh" 2>&1)"; rc=$?
   cases="$(grep -c 'stayed green' <<<"$out")"
   if [ $rc -ne 0 ] && [ "$cases" -ge 1 ]; then killed=$((killed + 1)); echo "killed   $r ($cases case(s) went green-instead-of-red)"
   else survived=$((survived + 1)); echo "SURVIVED $r"; fi
@@ -44,7 +44,7 @@ assert s.count(old) == 1, "anchor missing or ambiguous"
 open(dst, "w").write(s.replace(old, new, 1))
 PY
   chmod +x "$f"
-  out="$(SELFTEST_ONLY="^$1 " SELFTEST_CHECK="$f" "$MOD/scripts/tests/service-elixir-selftest.sh" 2>&1)"; rc=$?
+  out="$(SELFTEST_ONLY="^$1 " SELFTEST_CHECK="$f" "$MOD/scripts/tests/service-elixir-selftest-core.sh" 2>&1)"; rc=$?
   if [ $rc -ne 0 ] && grep -q -e 'stayed green' -e 'a crashing rule' <<<"$out"; then cm_killed=$((cm_killed + 1)); echo "killed   check mutant: $2"; else echo "SURVIVED check mutant: $2"; fi
 }
 cmut crash "self-count no longer requires the end markers" 'if r != "self-count" and r not in RAN_END:' 'if False:'

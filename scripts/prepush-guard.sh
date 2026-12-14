@@ -194,6 +194,15 @@ if has '^[^/]+/SKILL\.md$|^[^/]+/references/|^_shared/|^benchmarks/skill-weight-
     echo "prepush-guard: skill-weight not run: PyYAML missing (python3 -c 'import yaml' fails); pip install pyyaml, or push with PREPUSH_SKILLWEIGHT=skip" >&2; exit 2
   fi
 fi
+# ---- mirror drift (057a06b9: _shared side edited, template mirror not, install.sh refused SOURCE DRIFT, 3 shards red) -------------
+# The pairs are DERIVED from install.sh's `mirrors=(` array by scripts/mirror-drift-check.sh --pairs; a push touching EITHER side of any pair
+# (or install.sh / the checker) selects the cheap cmp check, which names both paths and the fix.
+if [[ -f scripts/mirror-drift-check.sh && -f install.sh ]]; then
+  bash scripts/mirror-drift-check.sh --pairs 2>/dev/null | tr '\t' '\n' | sort -u > "$T/mirror.paths" || true   # not a grep -q at the end of a pipe: SIGPIPE under pipefail
+  if has '^(install\.sh|scripts/mirror-drift-check\.sh)$' || { [[ -s "$T/mirror.paths" ]] && grep -qxFf "$T/mirror.paths" "$T/changed"; }; then
+    job mirror-drift 'bash scripts/mirror-drift-check.sh'
+  fi
+fi
 # ---- template / assemble golden -------------------------------------------------------------------------------------------------
 if has '^prod-new/(template/|TEMPLATE-DIGEST$)|^scripts/template-digest\.sh$'; then job template-digest 'bash scripts/template-digest.sh'; fi
 if has '^prod-new/'; then job assemble-golden 'bash scripts/tests/assemble-multi-unit-selftest.sh'; fi
