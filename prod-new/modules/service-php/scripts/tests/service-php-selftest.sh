@@ -280,7 +280,11 @@ if [ -z "${ONLY_RULE:-}" ] || [ "$ONLY_RULE" = workflow-caller ]; then
   o="$(wcall)"; grep -q "^FAIL workflow-caller" <<<"$o" && no "a listed unit with an enabled root workflow is red: $(head -c 200 <<<"$o")" || ok "a listed unit with the root monorepo-ci.yml units job -> workflow-caller satisfied"
   # the root's own matrix script: unpatched (php not a registered language) -> RED; patched the way registration will patch it -> green
   rootmod="$here/../monorepo-root"
-  if [ -d "$rootmod/scripts" ]; then
+  # the root matrix script parses repo.yaml with PyYAML and exits "PARSER: PyYAML is not importable" without it: the RED case would then
+  # pass for that reason and the registered case fail with a misleading "does not include this unit" -- name the missing capability instead
+  if ! python3 -I -B -c 'import yaml' 2>/dev/null; then
+    no "prerequisite: python3 with PyYAML is required for the root-matrix cases (pip install PyYAML; CI installs it hash-pinned from ci/pyyaml-requirements.txt): without it the root matrix script cannot parse repo.yaml and these cases prove nothing"
+  elif [ -d "$rootmod/scripts" ]; then
     mkdir -p "$nr/scripts"; cp "$rootmod"/scripts/*.py "$nr/scripts/"
     # the root module may already carry the registration: strip php from the copy, so the "unregistered" case stays meaningful
     sed -i.b -e 's/, "php"//' "$nr/scripts/monorepo_check.py" "$nr/scripts/monorepo-ci-matrix.py"
