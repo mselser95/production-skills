@@ -1,0 +1,3 @@
+# Suites that need a tool on the HOST: when it is absent, the pre-push guard does not refuse PREPUSH_HEAVY=ok for them, it reports "CI runs it" (scripts/suite-stamp.sh check -> host-incapable).
+# `suite<TAB>tool[<TAB>tool...]`. A `tool:docker` column in suite-inputs.tsv counts too. Decided by `command -v` on the host, never by the caller.
+scripts/tests/suite-inputs-check-selftest.sh	strace

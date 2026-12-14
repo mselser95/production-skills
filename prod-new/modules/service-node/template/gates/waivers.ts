@@ -59,9 +59,28 @@ export function toOsvConfig(waivers: readonly Waiver[]): string {
     .join("\n");
 }
 
+// The CLI's "today", read ONCE. FAKE_NOW (an ISO instant) moves it so a forward-clock run can prove a dated waiver
+// still behaves a year on; it can only move it FORWARD: an instant before the real clock would revive an expired
+// waiver, so it is refused rather than honoured (the gate must not be weakenable by an env).
+export function resolveNow(env: Record<string, string | undefined>, real: Date = new Date()): Date {
+  const raw = env.FAKE_NOW;
+  if (raw === undefined || raw === "") return real;
+  const fake = new Date(raw);
+  if (Number.isNaN(fake.getTime())) throw new Error(`FAKE_NOW is not a date: ${raw}`);
+  if (fake.getTime() < real.getTime()) throw new Error(`FAKE_NOW ${raw} is before the real clock: it may only move the clock forward`);
+  return fake;
+}
+
 if (import.meta.main) {
   const file = process.argv[2] ?? "";
-  const { waivers, problems } = parseWaivers(readFileSync(file, "utf8"), new Date());
+  let now: Date;
+  try {
+    now = resolveNow(process.env);
+  } catch (e) {
+    process.stderr.write(`${(e as Error).message}\n`);
+    process.exit(1);
+  }
+  const { waivers, problems } = parseWaivers(readFileSync(file, "utf8"), now);
   if (problems.length > 0) {
     process.stderr.write(`audit waivers refused:\n${problems.map((p) => `  ${p}`).join("\n")}\n`);
     process.exit(1);

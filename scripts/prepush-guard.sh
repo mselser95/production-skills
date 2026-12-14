@@ -340,13 +340,41 @@ fi
   elif (( nsuites > 0 )); then
     if (( wsum <= budget )); then
       cut -f1 "$T/suites.run" > "$T/suites.list"
-      job suites "xargs -P 4 -I{} bash -c 'f=\$1; s=\$SECONDS; if o=\$(bash \"\$f\" 2>&1); then if [ -f scripts/prepush-summary.sh ] && grep -qxF \"\$f\" '$T/changed' && ! m=\$(printf \"%s\\n\" \"\$o\" | bash scripts/prepush-summary.sh output \"\$f\" 2>&1); then echo \"FAIL \$f -- summary line not countable by the mutation-trend gate; reproduce: bash \$f | bash scripts/prepush-summary.sh output \$f\"; printf \"%s\\n\" \"\$m\"; exit 1; fi; echo \"ok   \$f (\$((SECONDS-s))s)\"; else echo \"FAIL \$f -- reproduce: bash \$f\"; printf \"%s\\n\" \"\$o\" | tail -n 25; exit 1; fi' _ {} < '$T/suites.list'"
+      job suites "xargs -P 4 -I{} bash -c 'f=\$1; s=\$SECONDS; if o=\$( if [ -f scripts/run-suite.sh ]; then bash scripts/run-suite.sh \"\$f\"; else bash \"\$f\"; fi 2>&1 ); then if [ -f scripts/prepush-summary.sh ] && grep -qxF \"\$f\" '$T/changed' && ! m=\$(printf \"%s\\n\" \"\$o\" | bash scripts/prepush-summary.sh output \"\$f\" 2>&1); then echo \"FAIL \$f -- summary line not countable by the mutation-trend gate; reproduce: bash \$f | bash scripts/prepush-summary.sh output \$f\"; printf \"%s\\n\" \"\$m\"; exit 1; fi; echo \"ok   \$f (\$((SECONDS-s))s)\"; else echo \"FAIL \$f -- reproduce: bash \$f\"; printf \"%s\\n\" \"\$o\" | tail -n 25; exit 1; fi' _ {} < '$T/suites.list'"
     elif [[ "${PREPUSH_HEAVY:-}" == ok ]]; then
-      echo "prepush-guard: PREPUSH_HEAVY=ok -- SKIPPING $nsuites suite(s) of ~${wsum}s weight (budget ${budget}s):"; cut -f1 "$T/suites.run" | sed 's/^/  skipped: /'
+      # PREPUSH_HEAVY=ok is an ACKNOWLEDGEMENT, not a claim: it is accepted per suite only against a PASSING stamp for the CURRENT input digest
+      # (scripts/suite-stamp.sh, written by scripts/run-suite.sh and by this guard's own runs). A suite the host cannot run (a tool it needs is
+      # absent: benchmarks/prepush-host-needs.tsv) is deferred to CI by name, never refused and never stamped.
+      if [[ ! -f scripts/suite-stamp.sh ]]; then
+        echo "prepush-guard: PREPUSH_HEAVY=ok -- WARNING: scripts/suite-stamp.sh is absent from this tree, so NOTHING is checked: SKIPPING $nsuites suite(s) of ~${wsum}s weight (budget ${budget}s):" >&2
+        cut -f1 "$T/suites.run" | sed 's/^/  skipped: /'
+      else
+        : > "$T/hv.bad"; : > "$T/hv.ok"; : > "$T/hv.ci"
+        while IFS=$'\t' read -r s w; do
+          [[ -n "$s" ]] || continue
+          v=$(bash scripts/suite-stamp.sh check "$s" 2>/dev/null); vrc=$?
+          case "$vrc" in
+            0) printf '%s\n' "$s" >> "$T/hv.ok" ;;
+            4) printf '%s\t%s\n' "$s" "${v#host-incapable }" >> "$T/hv.ci" ;;
+            *) printf '%s\t%s\n' "$s" "${v:-unreadable (exit $vrc)}" >> "$T/hv.bad" ;;
+          esac
+        done < "$T/suites.run"
+        while IFS=$'\t' read -r s tool; do
+          echo "prepush-guard: deferred: $s -- this host lacks '$tool'; CI runs it (not stamped, not refused)" >&2
+        done < "$T/hv.ci"
+        if [[ -s "$T/hv.bad" ]]; then
+          echo "prepush-guard: PREPUSH_HEAVY=ok REFUSED: $(wc -l < "$T/hv.bad" | tr -d ' ') listed suite(s) have no passing stamp for the current inputs (the acknowledgement is evidence, not a claim):" >&2
+          awk -F'\t' '{printf "  %s: %s stamp  run: bash scripts/run-suite.sh %s\n", $1, $2, $1}' "$T/hv.bad" >&2
+          echo "BLOCKED" > "$T/heavy"
+        else
+          echo "prepush-guard: PREPUSH_HEAVY=ok -- accepted on evidence: $(wc -l < "$T/hv.ok" | tr -d ' ') suite(s) of ~${wsum}s weight (budget ${budget}s) have a passing stamp for the current inputs, $(wc -l < "$T/hv.ci" | tr -d ' ') deferred to CI (host lacks a tool); SKIPPING $nsuites suite(s):"
+          cut -f1 "$T/suites.run" | sed 's/^/  skipped: /'
+        fi
+      fi
     else
       echo "prepush-guard: $nsuites suite(s) read the changed files, ~${wsum}s of weight, over the ${budget}s budget:" >&2
       awk -F'\t' '{printf "  %s (~%ss)  reproduce: bash %s\n", $1, $2, $1}' "$T/suites.run" >&2
-      echo "prepush-guard: run them, then push with PREPUSH_HEAVY=ok git push ..." >&2
+      echo "prepush-guard: run each with: bash scripts/run-suite.sh <suite> (it stamps the result), then push with PREPUSH_HEAVY=ok git push ... -- the guard accepts the acknowledgement only for suites with a passing stamp" >&2
       echo "BLOCKED" > "$T/heavy"
     fi
   fi
