@@ -1,4 +1,4 @@
-.PHONY: check-registries verify-standard verify-standard-group verify-standard-merge bench lint test race coverage architecture chaos e2e fuzz verify check-fast test-advisory kill-durability error-handling-fitness gate-hygiene-fitness actions-pinned-fitness actionlint-fitness verify-attestation-selftest workflow-permissions-fitness image-pinned-fitness vuln-gate vuln-scan dependabot-coverage-fitness repro-build-check help template-drift acceptance acceptance-audit probe-selftests acceptance-audit-selftest-run crash-only-selftest sim load soak
+.PHONY: check-registries verify-standard verify-standard-group verify-standard-merge bench lint test race coverage architecture chaos e2e fuzz verify check-fast test-advisory kill-durability error-handling-fitness gate-hygiene-fitness actions-pinned-fitness tool-install-integrity-fitness actionlint-fitness verify-attestation-selftest workflow-permissions-fitness image-pinned-fitness vuln-gate vuln-scan dependabot-coverage-fitness repro-build-check help template-drift acceptance acceptance-audit probe-selftests acceptance-audit-selftest-run crash-only-selftest sim load soak
 SHELL := /usr/bin/env bash
 
 # The root every gate script operates on: THIS directory. In the single layout
@@ -40,6 +40,7 @@ check-fast:
 	$(MAKE) error-handling-fitness
 	$(MAKE) gate-hygiene-fitness
 	$(MAKE) actions-pinned-fitness
+	$(MAKE) tool-install-integrity-fitness
 	$(MAKE) actionlint-fitness
 	$(MAKE) verify-attestation-selftest
 	$(MAKE) workflow-permissions-fitness
@@ -309,6 +310,14 @@ gate-hygiene-fitness:
 actions-pinned-fitness:
 	bash scripts/tests/actions-pinned-fitness-selftest.sh
 	bash scripts/actions-pinned-fitness.sh
+
+# Supply chain, the install side: every tool the pipeline fetches at run time is verified by
+# something other than the server that sends it: no `curl | sh`, pip with --require-hashes,
+# a downloaded archive checked against a sha256 written in the repo before it is unpacked,
+# no `go install pkg@latest`. The selftest runs first and proves the gate can fail.
+tool-install-integrity-fitness:
+	bash scripts/tests/tool-install-integrity-fitness-selftest.sh
+	bash scripts/tool-install-integrity-fitness.sh
 
 # Workflow lint: the workflows this repo runs go through a PINNED actionlint WITH shellcheck
 # (SC2016 etc. in `run:`), so its own workflow edits are red here and not first on GitHub.
