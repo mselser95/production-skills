@@ -611,7 +611,8 @@ expect "control: the same locked build dependency IS allowlisted in onlyBuiltDep
 t="$tmp/sc-mut"; cp -R "$tmp/s7-tc-ctl" "$t"
 "$py" -c 'import json,sys;p=sys.argv[1];d=json.load(open(p));d["dependencies"]["@demo/ui"]="^1.0.0";json.dump(d,open(p,"w"),indent=2)' "$t/apps/web/package.json"
 sed -i.bak 's/if name in names and ver != "workspace:\*":/if False:/' "$t/scripts/monorepo_check.py" && rm -f "$t/scripts/monorepo_check.py.bak"
-if grep -q 'if False:' "$t/scripts/monorepo_check.py" && ! check "$t" 2>&1 | grep -q 'internal-dep-range'; then pass "mutant: the workspace-protocol rule dropped: the ^1.0.0 fixture no longer reports internal-dep-range (the guarding case goes RED)"
+mut_out="$(check "$t" 2>&1 || true)"
+if grep -q 'if False:' "$t/scripts/monorepo_check.py" && ! grep -q 'internal-dep-range' <<<"$mut_out"; then pass "mutant: the workspace-protocol rule dropped: the ^1.0.0 fixture no longer reports internal-dep-range (the guarding case goes RED)"
 else fail "mutant: dropping the workspace-protocol rule still reports internal-dep-range, or the edit changed nothing"; fi
 for tsp in format tokens; do
   cp -R "$tmp/s7-tc-ctl" "$tmp/s7-no-tc-$tsp"
