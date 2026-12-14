@@ -1,4 +1,4 @@
-# suite	mutants	shards	(the plan scripts/ci-mutation-shard.sh enforces and the `mutation-modes` job's matrix must match; pr-workflow-graph-selftest.sh pins both)
+# suite	mutants	shards	(the plan scripts/ci-mutation-shard.sh enforces and the `mutation-plan` job generates the `mutation-modes` matrix from it, `ci-mutation-shard.sh --matrix`; ci-mutation-shard-selftest.sh pins both)
 # mutants = how many mutants the suite's mutation mode defines (a mutant added or dropped without this row = red); shards = how many legs split them.
 # shards > 1 needs the suite to call mutant_shard_take (scripts/mutant-shard.sh); shards = 1 runs the whole mode in one leg.
 # inputs (4th column) = the git pathspecs the suite's mutation mode reads: a leg runs it only when one changed against the merge base (the CONTENT GATE of
