@@ -35,7 +35,7 @@ about whether those bytes contain a published flaw. Three tool families answer
 | Layer | Tool | Where | Verdict rule |
 |---|---|---|---|
 | Go code, reachability | `govulncheck ./...` v1.7.0 | `pr.yaml` + `ci.yaml` `govulncheck`, verify-standard `vuln-scan` row (unchanged) | any CALLED vulnerability FAILs |
-| Presence: Go modules (source SBOM) + final-stage base image | grype v0.122.1 over syft v1.54.1 CycloneDX, via `scripts/vuln-scan.sh` | `vuln-scan` job in `pr.yaml`, `ci.yaml` and `nightly.yaml` | `scripts/vuln-gate.sh` |
+| Presence: Go modules (source SBOM) + final-stage base image | grype v0.122.1 over syft v1.54.1 CycloneDX, via `scripts/vuln-scan.sh` | `make vuln-scan` in the `vuln-scan` job of `pr.yaml`, `ci.yaml`, `nightly.yaml`, and the monorepo root workflow's Go leg (the parity selftest demands it: the leg keys on `make <target>`) | `scripts/vuln-gate.sh` |
 
 Why grype and not osv-scanner/trivy: syft is already pinned here and the two
 share a vendor and format; its JSON has fix state and KEV without a second data
@@ -96,3 +96,18 @@ invalid (`.descriptor.db.status.valid`) exits 1.
 - Only the final `FROM` of `docker/Dockerfile` is scanned.
 - Severity is the DB's (grype picks one per advisory), not a CVSS recomputed
   for our deployment.
+
+## Measured on the instantiated template (2026-12-14)
+
+- `govulncheck ./...` v1.7.0 on a fresh instantiation: REAL findings, not green:
+  21 called vulnerabilities (stdlib net/http, crypto/tls, html/template ... fixed
+  in go1.26.12; golang.org/x/net v0.57.0 -> v0.64.0; otel v1.45.0 -> v1.47.0;
+  grpc v1.83.0 -> v1.83.1) with the local toolchain go1.26.6 = go.mod's `go`
+  line. So the template's own deps and `go 1.26.6` are stale: a scaffolded repo's
+  existing govulncheck job is red today. Bumping them (go.mod, go.sum, the
+  Dockerfile's golang digest) is a separate change, not made here.
+- `scripts/vuln-scan.sh` end to end (real syft/grype, network): 17 matches,
+  9 blocking (x/net Critical/High, grpc High), exit 1; with those ids allowlisted
+  (10-day expiry) 0 blocking, exit 0.
+- Selftest mutations (each turned the named case RED): expiry check, 30-day cap,
+  blank reason, fixed-blocks, KEV-blocks, DB-valid, severity filter.

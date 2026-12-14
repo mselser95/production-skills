@@ -1,4 +1,4 @@
-.PHONY: verify-attestation-selftest check-registries verify-standard verify-standard-group verify-standard-merge bench lint test race coverage architecture chaos e2e fuzz verify check-fast test-advisory kill-durability error-handling-fitness gate-hygiene-fitness actions-pinned-fitness workflow-permissions-fitness image-pinned-fitness vuln-gate dependabot-coverage-fitness repro-build-check help template-drift acceptance acceptance-audit probe-selftests acceptance-audit-selftest-run crash-only-selftest sim load soak
+.PHONY: verify-attestation-selftest check-registries verify-standard verify-standard-group verify-standard-merge bench lint test race coverage architecture chaos e2e fuzz verify check-fast test-advisory kill-durability error-handling-fitness gate-hygiene-fitness actions-pinned-fitness workflow-permissions-fitness image-pinned-fitness vuln-gate vuln-scan dependabot-coverage-fitness repro-build-check help template-drift acceptance acceptance-audit probe-selftests acceptance-audit-selftest-run crash-only-selftest sim load soak
 SHELL := /usr/bin/env bash
 
 # The root every gate script operates on: THIS directory. In the single layout
@@ -345,6 +345,12 @@ image-pinned-fitness:
 vuln-gate:
 	bash scripts/tests/vuln-gate-selftest.sh
 	bash scripts/vuln-gate.sh --check-allowlist .vuln-allowlist.tsv
+
+# The scan itself (needs network: installs pinned syft + grype, fetches grype's
+# DB). NOT in check-fast; the vuln-scan jobs of pr.yaml, ci.yaml and
+# nightly.yaml run this target, and so does the monorepo root workflow's Go leg.
+vuln-scan:
+	bash scripts/vuln-scan.sh vuln-scan-out
 
 # Supply chain: the pins above never move by themselves, so every ecosystem the
 # repo uses (go.mod, package.json, Dockerfile, the workflows) needs a Dependabot
