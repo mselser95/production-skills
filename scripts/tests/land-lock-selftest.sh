@@ -58,7 +58,9 @@ LL bash -c 'exit 7' >/dev/null 2>&1; check "exit status passes through (7)" 7 "$
 LL true >/dev/null 2>&1; check "exit status passes through (0)" 0 "$?"
 
 for sig in INT TERM; do
-  LAND_LOCK_DIR="$T/main" bash "$subject" sleep 30 >/dev/null 2> "$T/sig.$sig.err" & pid=$!
+  # perl resets INT to default first: a caller that runs this suite with SIGINT ignored (a backgrounded or guard-run shell) would
+  # otherwise hand the subject an ignored INT, and the INT case would see exit 0 instead of 130
+  LAND_LOCK_DIR="$T/main" perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' bash "$subject" sleep 30 >/dev/null 2> "$T/sig.$sig.err" & pid=$!
   # wait for the "acquired" event, printed AFTER the INT/TERM traps are installed (the lock file appears earlier: a signal
   # sent in between hits the default disposition and the case flakes under load)
   n=0; while ! grep -q 'land-lock: acquired' "$T/sig.$sig.err" 2>/dev/null && [[ $n -lt 300 ]]; do sleep 0.1; n=$((n + 1)); done
