@@ -594,7 +594,8 @@ jobs:
           PY
 
       # Full depth: the tree identity of every line and the tcb gate read git.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - id: checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -730,9 +731,12 @@ jobs:
 
       # PUBLIC REPO: a run artifact is downloadable by anyone. Scan exactly what the next step uploads; a finding fails the job
       # and the upload is gated on this step (pinned gitleaks + env-dump grep; scripts/artifact-secret-scan.sh, values never printed).
+      # `always()` alone ran this step on a path where the first step had failed and the checkout was SKIPPED: no
+      # scripts/ in the workspace, bash exit 127 (run 49404304272). The checkout conjunct skips the scan there; the upload
+      # below requires the scan's success, so nothing is ever published unscanned (pr-workflow-graph-selftest pins it).
       - name: scan the evidence record before it is published
         id: artscan
-        if: always()
+        if: always() && steps.checkout.outcome == 'success'
         env:
           # the attest job has no Go and no tool cache: the scan fetches the pinned gitleaks itself (sha256 checked)
           ARTIFACT_SCAN_FETCH_GITLEAKS: "1"
