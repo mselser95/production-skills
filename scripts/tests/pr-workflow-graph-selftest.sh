@@ -324,6 +324,34 @@ def problems(text, execute=False):
         p.append("attest does not run scripts/time-budget-check.py over the merged results of THIS run (--results .evidence/results.tsv --run $EVIDENCE_RUN_ID)")
     elif "continue-on-error" in tb[0]:
         p.append("attest time budget step is continue-on-error (it could never fail)")
+    # EVERY artifact upload (public repo) is preceded, in its job, by a scan step (scripts/artifact-secret-scan.sh) that runs on
+    # every path the upload can run on: `if: always()`, optionally narrowed ONLY by the job's own checkout having succeeded
+    # (no checkout = no scripts/ = exit 127, run 49404304272); with no such conjunct no run step may precede the checkout. The
+    # upload requires that scan's success, so a skipped or failed scan never publishes.
+    for _j, _job in jobs.items():
+        _st = _job.get("steps") or []
+        for _i, _s in enumerate(_st):
+            if not str(_s.get("uses", "")).startswith("actions/upload-artifact"):
+                continue
+            _w = "%s: upload step %r" % (_j, _s.get("name"))
+            _c = [x for x in _st[:_i] if "artifact-secret-scan.sh" in str(x.get("run", "")) and x.get("id")]
+            if not _c:
+                p.append(_w + " is not preceded by an artifact-secret-scan.sh step with an id")
+                continue
+            _sc = _c[-1]
+            _ck = [x for x in _st[:_i] if str(x.get("uses", "")).startswith("actions/checkout@")]
+            if "continue-on-error" in _sc:
+                p.append(_w + ": its scan step is continue-on-error")
+            if "steps.%s.outcome == 'success'" % _sc["id"] not in str(_s.get("if", "")) or "always()" not in str(_s.get("if", "")):
+                p.append(_w + " does not require always() and its scan's outcome == 'success'")
+            _m = re.fullmatch(r"always\(\)(?: && steps\.([\w-]+)\.outcome == 'success')?", str(_sc.get("if", "")).strip())
+            if not _m:
+                p.append(_w + ": its scan step's if must be always() (plus at most the checkout's success), is %r" % _sc.get("if"))
+            elif _m.group(1):
+                if not any(x.get("id") == _m.group(1) for x in _ck):
+                    p.append(_w + ": its scan's if names %r, which is not a preceding checkout step" % _m.group(1))
+            elif not _ck or any("run" in x for x in _st[:_st.index(_ck[0])]):
+                p.append(_w + ": its scan is bare always() but a run step precedes the checkout (the scripts may be absent)")
     # the Go build cache of `selftests` (S28): restored everywhere, saved only by shard 0 of a push to master, keyed by content
     st = jobs["selftests"]["steps"]
     def idx(pred):
@@ -332,8 +360,12 @@ def problems(text, execute=False):
         return str(s.get("uses", ""))
     def gate(s):  # the content-keyed GATE cache steps (batch 8), told apart from the GOCACHE ones by their path
         return "gate-cache" in str((s.get("with") or {}).get("path", ""))
-    ri = idx(lambda s: use(s).startswith("actions/cache/restore@") and not gate(s))
-    si = idx(lambda s: use(s).startswith("actions/cache/save@") and not gate(s))
+    def tool(s):  # the Go TOOLCHAIN cache steps (p194), told apart by their path (the runner tool cache)
+        return "tool_cache" in str((s.get("with") or {}).get("path", ""))
+    ri = idx(lambda s: use(s).startswith("actions/cache/restore@") and not gate(s) and not tool(s))
+    si = idx(lambda s: use(s).startswith("actions/cache/save@") and not gate(s) and not tool(s))
+    tri = idx(lambda s: use(s).startswith("actions/cache/restore@") and tool(s))
+    tsi = idx(lambda s: use(s).startswith("actions/cache/save@") and tool(s))
     gri = idx(lambda s: use(s).startswith("actions/cache/restore@") and gate(s))
     gsi = idx(lambda s: use(s).startswith("actions/cache/save@") and gate(s))
     if idx(lambda s: use(s).startswith("actions/cache@")):
@@ -349,6 +381,29 @@ def problems(text, execute=False):
             p.append("selftests: actions/setup-node is not pinned by a 40-hex commit SHA: %r" % _ref)
         if not (re.fullmatch(r"[0-9]+(\.[0-9]+){0,2}", _nv) and int(_nv.split(".")[0]) >= 24):
             p.append("selftests: setup-node node-version %r is not a number >= 24" % _nv)
+    # THE TOOLCHAIN CACHE TRUST RULE (p194): same as the build cache. One restore before setup-go, one save after it; the save only by shard 0 of a
+    # push to master, only on a miss; the key carries the exact Go release read from go.mod; both pinned by a full SHA; setup-go stays (it verifies and links).
+    if len(tri) != 1 or len(tsi) != 1:
+        p.append("selftests: needs exactly one Go-toolchain cache restore and one save step (path under runner.tool_cache)")
+    else:
+        tr, ts = st[tri[0]], st[tsi[0]]
+        sgi = idx(lambda s: use(s).startswith("actions/setup-go@"))
+        want_t = "success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.%s.outputs.cache-hit != 'true'" % tr.get("id")
+        if not tr.get("id") or str(ts.get("if", "")).strip() != want_t:
+            p.append("selftests: the Go-toolchain save `if` must be exactly %r, is %r" % (want_t, ts.get("if")))
+        if not sgi or not (tri[0] < sgi[0] < tsi[0]):
+            p.append("selftests: the Go-toolchain restore must precede setup-go and the save must follow it")
+        if str((ts.get("with") or {}).get("path")) != str((tr.get("with") or {}).get("path", "x")):
+            p.append("selftests: the Go-toolchain save path must equal its restore path")
+        if str((ts.get("with") or {}).get("key", "")) != "${{ steps.%s.outputs.cache-primary-key }}" % tr.get("id"):
+            p.append("selftests: the Go-toolchain save key must be the restore step's cache-primary-key")
+        if "steps.gover.outputs.v" not in str((tr.get("with") or {}).get("key", "")) or "steps.gover.outputs.v" not in str((tr.get("with") or {}).get("path", "")):
+            p.append("selftests: the Go-toolchain cache key and path must carry the exact Go release (steps.gover.outputs.v)")
+        if "restore-keys" in (tr.get("with") or {}):
+            p.append("selftests: the Go-toolchain restore must not fall back to another release (no restore-keys)")
+        for g in (tr, ts):
+            if not re.fullmatch(r"[0-9a-f]{40}", use(g).split("@", 1)[1].split()[0]):
+                p.append("selftests: a Go-toolchain cache step is not pinned by a 40-hex commit SHA: %r" % use(g))
     if len(ri) != 1 or len(si) != 1:
         p.append("selftests: needs exactly one actions/cache/restore and one actions/cache/save step")
         return p
@@ -477,6 +532,10 @@ mutants = {
     "selftests save drops the cache-hit guard": mutate("if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gocache-restore.outputs.cache-hit != 'true'\n        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4", "if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gocache-restore.outputs.cache-hit != 'true'\n        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4".replace(" && steps.gocache-restore.outputs.cache-hit != 'true'", "")),
     "selftests save key is a constant": mutate("key: ${{ steps.gocache-restore.outputs.cache-primary-key }}", "key: gobuild-const"),
     "selftests save path is not the GOCACHE output": mutate("          path: ${{ steps.gocache.outputs.dir }}\n          key: ${{ steps.gocache-restore.outputs.cache-primary-key }}", "          path: ~/go\n          key: ${{ steps.gocache-restore.outputs.cache-primary-key }}"),
+    "selftests toolchain save runs on PRs": mutate("if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gotool-restore.outputs.cache-hit != 'true'", "if: success() && matrix.shard == 0 && steps.gotool-restore.outputs.cache-hit != 'true'"),
+    "selftests toolchain restore falls back to another release": mutate("          key: gotoolchain-${{ runner.os }}-${{ runner.arch }}-${{ steps.gover.outputs.v }}\n", "          key: gotoolchain-${{ runner.os }}-${{ runner.arch }}-${{ steps.gover.outputs.v }}\n          restore-keys: gotoolchain-\n"),
+    "selftests toolchain key loses the Go release": mutate("key: gotoolchain-${{ runner.os }}-${{ runner.arch }}-${{ steps.gover.outputs.v }}", "key: gotoolchain-const"),
+    "selftests toolchain save placed before setup-go": mutate("      - name: Go toolchain (version from prod-new/template/go.mod, setup-go cache off)", "      - name: save the Go toolchain (early)\n        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gotool-restore.outputs.cache-hit != 'true'\n        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4\n        with:\n          path: ${{ runner.tool_cache }}/go/${{ steps.gover.outputs.v }}\n          key: ${{ steps.gotool-restore.outputs.cache-primary-key }}\n\n      - name: Go toolchain (version from prod-new/template/go.mod, setup-go cache off)"),
     "selftests drops the go clean -testcache step": mutate("        run: go clean -testcache", "        run: true"),
     "selftests save placed before the suites step": mutate("      - name: make selftests, shard", "      - name: save the Go build cache (early)\n        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4\n        with:\n          path: x\n          key: y\n\n      - name: make selftests, shard"),
     "selftests cache key loses the content hash": mutate("-${{ hashFiles('**/go.mod', '**/go.sum') }}\n", "\n"),
@@ -484,7 +543,7 @@ mutants = {
     "selftests cache restore has no fallback": mutate("          restore-keys: |\n            gobuild-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-\n", ""),
     "selftests loses the cache restore step": mutate("uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4", "uses: actions/checkout@v4"),
     "selftests uses the PR-saving actions/cache": mutate("uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4", "uses: actions/cache@v4"),
-    "selftests setup-go turns its own cache on": mutate("go-version-file: prod-new/template/go.mod\n          cache: false\n\n      - name: Go build cache path", "go-version-file: prod-new/template/go.mod\n          cache: true\n\n      - name: Go build cache path"),
+    "selftests setup-go turns its own cache on": mutate("go-version-file: prod-new/template/go.mod\n          cache: false\n\n      - name: save the Go toolchain", "go-version-file: prod-new/template/go.mod\n          cache: true\n\n      - name: save the Go toolchain"),
     "scaffold setup-go keeps the default cache": mutate("      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5\n        with:\n          go-version-file: prod-new/template/go.mod\n          cache: false\n", "      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5\n        with:\n          go-version-file: prod-new/template/go.mod\n"),
     "selftests loses its setup-node step": mutate("uses: actions/setup-node@", "uses: actions/checkout@"),
     "selftests setup-node pinned by a tag": mutate("actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1", "actions/setup-node@v7"),
@@ -536,6 +595,11 @@ mutants = {
     "attest stops running the time budget": mutate("python3 -I -B scripts/time-budget-check.py --results", "echo skipped # "),
     "attest time budget loses its run id": mutate(' --run "$EVIDENCE_RUN_ID" --tolerance 2', ' --tolerance 2'),
     "attest time budget step is continue-on-error": mutate("      - name: time budget (gates fail over 2x, suites advisory)\n", "      - name: time budget (gates fail over 2x, suites advisory)\n        continue-on-error: true\n"),
+    "attest scan loses its checkout conjunct while a run step precedes the checkout": mutate("if: always() && steps.checkout.outcome == 'success'\n        env:\n          # the attest job has no Go", "if: always()\n        env:\n          # the attest job has no Go"),
+    "attest scan narrowed to success()": mutate("if: always() && steps.checkout.outcome == 'success'\n        env:\n          # the attest job has no Go", "if: success()\n        env:\n          # the attest job has no Go"),
+    "shard evidence scan narrowed to success()": mutate("      - name: scan the shard evidence before it is published\n        id: artscan\n        if: always()", "      - name: scan the shard evidence before it is published\n        id: artscan\n        if: success()"),
+    "fast-lines scan narrowed to failure()": mutate("      - name: scan the check-fast evidence lines before they are published\n        id: artscan\n        if: always()", "      - name: scan the check-fast evidence lines before they are published\n        id: artscan\n        if: failure()"),
+    "fast-lines upload stops requiring its scan": mutate("        if: always() && steps.artscan.outcome == 'success'\n        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n        with:\n          name: fast-lines", "        if: always()\n        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n        with:\n          name: fast-lines"),
     "attest stops merging the fast lines": mutate('f="$RUNNER_TEMP/fast/results.tsv"', 'f="$RUNNER_TEMP/none/results.tsv"'),
 }
 check("control: an unmutated re-parse of the same text is green", problems(src) == [])

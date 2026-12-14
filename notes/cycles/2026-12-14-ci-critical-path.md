@@ -42,3 +42,14 @@ On the 93-job runs a `mutation-modes` leg (queued 200-290 s, run 40-78 s) is the
 
 Not proven here: the queue split is inferred from start times (no job `createdAt`); the saving of lever 1 is measured below once two
 master runs are on the change.
+
+## Lever 2 measured and partly applied (p194)
+
+Setup steps per selftests shard, mean of 96 shard-runs (master runs 49394422047, 49398848855, 49409031125), seconds:
+set up job 1.5, checkout (depth 0) 3.2, setup-node 1.2, pip PyYAML 1.7, pip uv 1.3, shellcheck 0.4, pnpm 0.8, **setup-go 6.9**, Go build-cache restore 2.0,
+actionlint 0.2, gitleaks 0.2, gate-cache restore 0.5: ~19.9 s in all. Applied: (a) the two pip runs are one run over both hash-pinned files
+(`--require-hashes` unchanged); (b) the Go toolchain tree is restored from `actions/cache/restore` (key = exact Go release read from go.mod, no
+restore-keys) and saved by shard 0 of a master push only; setup-go still runs and finds it in the tool cache instead of downloading it (~7 s -> ~1-2 s on a hit).
+pr-workflow-graph-selftest pins the new pair (4 mutants). NOT cut: checkout depth 0 (the cache-aware shard plan reads the base sha and some suites read
+history), setup-node (web-e2e can land on any shard), the sha256-pinned downloads (0.2-0.8 s, verified every run, left as they were).
+The first master push after this saves the toolchain; the second is the first hit.

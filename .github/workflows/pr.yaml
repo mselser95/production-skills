@@ -85,14 +85,12 @@ jobs:
             exit 1
           fi
 
-      - name: python + PyYAML (skills-static parses frontmatter as real YAML)
+      # ONE pip run for both hash-pinned requirement files (p194: two runs paid the interpreter start and the resolver twice, ~1.3 s per shard).
+      # --require-hashes still applies to every requirement of both files.
+      - name: python + PyYAML (skills-static parses frontmatter as real YAML) and uv (hash-pinned, for the Python service gates selftest)
         run: |
-          python3 -m pip install --quiet --require-hashes --only-binary=:all: -r ci/pyyaml-requirements.txt
+          python3 -m pip install --quiet --require-hashes --only-binary=:all: -r ci/pyyaml-requirements.txt -r prod-new/modules/service-python/template/ci/uv-requirements.txt
           python3 -c "import yaml; print('PyYAML', yaml.__version__)"
-
-      - name: uv (hash-pinned, for the Python service gates selftest)
-        run: |
-          python3 -m pip install --quiet --require-hashes --only-binary=:all: -r prod-new/modules/service-python/template/ci/uv-requirements.txt
           uv --version
 
       - name: shellcheck (pinned)
@@ -127,12 +125,38 @@ jobs:
       # shared by all shards (Go's cache is content-addressed, the key only decides the hit rate)
       # and exactly ONE writer. Key = OS + go version + hash of every go.mod/go.sum; restore-keys
       # fall back to the newest older entry for the same OS and Go version.
+      # GO TOOLCHAIN CACHE (p194). setup-go downloaded and unpacked the same Go release on every one of the 32 shards (~7 s each, 224 shard-seconds a run).
+      # The toolchain tree setup-go leaves in the runner tool cache is restored read-only on every run and saved by shard 0 of a push to master ONLY
+      # (same trust rule as the Go build cache: a PR can never write what master or another PR reads). setup-go below still runs, pins the same
+      # go-version-file and finds the restored tree in the tool cache instead of downloading it; on a miss it downloads exactly as before. The key is the
+      # exact Go release read from go.mod, so a new release is a miss, never a stale hit. Nothing here is a sha256-pinned binary; those steps are untouched.
+      - name: Go release (from prod-new/template/go.mod, for the toolchain cache key)
+        id: gover
+        run: |
+          v=$(sed -n 's/^go \([0-9][0-9.]*\)$/\1/p' prod-new/template/go.mod)
+          test -n "$v"
+          echo "v=$v" >> "$GITHUB_OUTPUT"
+
+      - name: restore the Go toolchain (read-only on PRs)
+        id: gotool-restore
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.tool_cache }}/go/${{ steps.gover.outputs.v }}
+          key: gotoolchain-${{ runner.os }}-${{ runner.arch }}-${{ steps.gover.outputs.v }}
+
       - name: Go toolchain (version from prod-new/template/go.mod, setup-go cache off)
         id: go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: prod-new/template/go.mod
           cache: false
+
+      - name: save the Go toolchain (master push only)
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gotool-restore.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.tool_cache }}/go/${{ steps.gover.outputs.v }}
+          key: ${{ steps.gotool-restore.outputs.cache-primary-key }}
 
       - name: Go build cache path
         id: gocache
@@ -594,7 +618,8 @@ jobs:
           PY
 
       # Full depth: the tree identity of every line and the tcb gate read git.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - id: checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -730,9 +755,12 @@ jobs:
 
       # PUBLIC REPO: a run artifact is downloadable by anyone. Scan exactly what the next step uploads; a finding fails the job
       # and the upload is gated on this step (pinned gitleaks + env-dump grep; scripts/artifact-secret-scan.sh, values never printed).
+      # `always()` alone ran this step on a path where the first step had failed and the checkout was SKIPPED: no
+      # scripts/ in the workspace, bash exit 127 (run 49404304272). The checkout conjunct skips the scan there; the upload
+      # below requires the scan's success, so nothing is ever published unscanned (pr-workflow-graph-selftest pins it).
       - name: scan the evidence record before it is published
         id: artscan
-        if: always()
+        if: always() && steps.checkout.outcome == 'success'
         env:
           # the attest job has no Go and no tool cache: the scan fetches the pinned gitleaks itself (sha256 checked)
           ARTIFACT_SCAN_FETCH_GITLEAKS: "1"
