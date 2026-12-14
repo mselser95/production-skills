@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # sqlite-parts.sh -- the body of scripts/tests/sqlite-{a,b,c}-selftest.sh: the db-sqlite selftest
-# (prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh) cut into three parts so no single CI suite is the shard floor.
+# (prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest-core.sh) cut into three parts so no single CI suite is the shard floor.
 # The core keeps every case and runs ALL of them when SQLITE_SELFTEST_PART is unset (a generated repo's `make verify` runs it
 # whole); under SQLITE_SELFTEST_PART=a|b|c it runs only the cases registered after its `part <x>` marker. The wrapper sets
 # SQLITE_PART and sources this file. Final line: `<N> ok, <M> failed` (the core's, plus ONE case: the ownership check).
@@ -15,7 +15,7 @@
 set -uo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$HERE/../../.." && pwd)
-CORE=${SQLITE_SELFTEST_CORE:-$REPO/prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh}
+CORE=${SQLITE_SELFTEST_CORE:-$REPO/prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest-core.sh}
 WRAPPERS_DIR=${SQLITE_WRAPPERS_DIR:-$REPO/scripts/tests}
 PARTS="a b c"
 [ -f "$CORE" ] || { echo "sqlite parts: the core selftest is missing: $CORE" >&2; exit 2; }

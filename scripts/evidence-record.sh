@@ -308,10 +308,9 @@ SUITE_TEMPLATE=(
   prod-new/template/scripts/tests/probe-selftests-skip-selftest.sh
 )
 # A suite listed here is NOT run by `--run selftests` (nor planned into a shard): the repo-side parts named in its row run it instead, each owning a
-# disjoint share of its cases (see scripts/tests/lib/sqlite-parts.sh, which checks that the parts together own every case once). The file stays in the
-# module because a generated repo runs it whole (`make verify`). Row: `suite part part ...`; a part must exist and be among the suites that ran.
+# disjoint share of its cases (see scripts/tests/lib/sqlite-parts.sh, which checks that the parts together own every case once). The db-sqlite core is
+# now `sqlite-selftest-core.sh` (outside the `*-selftest.sh` glob, like service-java's), run whole by a generated repo (`make verify`); its parts are plain suites, so no row is needed today. Row: `suite part part ...`; a part must exist and be among the suites that ran.
 SUITE_PARTS=(
-  'prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh scripts/tests/sqlite-a-selftest.sh scripts/tests/sqlite-b-selftest.sh scripts/tests/sqlite-c-selftest.sh'
 )
 # Each of these must exist AND be among the suites that ran, or the target exits 2 -- so deleting,
 # renaming or un-globbing one is loud (a glob over a renamed directory reports success over nothing).
