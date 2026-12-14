@@ -284,3 +284,15 @@ consumer takes only what is queued. Sensitivity (mean, p99, deadline, fetch cost
 slowdown 3 to 12 and the best B 2 to 8. Does NOT transfer: independent lognormal times with one common slowdown, sequential handling, deadline
 from the fetch and no prefetch queue, Poisson arrivals, no linger window. Rerun about 26 s CPU, byte-identical on the same Python. Still
 unmeasured: cache TTL vs staleness.
+
+## Twelfth measurement: ttl-budget-and-jitter cache TTL vs staleness and hit rate (p167)
+
+Harness `benchmarks/card-thresholds/cache_ttl_bench.py` (2000 keys, Zipf exponent 1.0, 20 reads per second, one write per key per 300 s,
+5 s lag, 1 s refill, seed 20261214). Statistic `expiry_only_hit_rate_at_card_ttl54_budget60_lag5_refill1 = 0.6503`. The card's TTL rule held
+as a bound (oldest stale read 59.2 s at 54 s, 65.9 s at 60 s) but left the hit rate under the card's own 80 percent reversal line; 80
+percent took 300 s with 33 percent stale reads. Delete on write with fills from the primary reached 80 percent at 900 s with 1.3 percent
+stale; with fills from the lagging replica it was worse than expiry alone (44 percent), a second delete after lag plus refill gave 2
+percent. The card now says to check the hit ratio the budget TTL leaves and to add a primary-read delete rather than lengthen it.
+Sensitivity (Zipf 0.5 and 2, write rate, read rate, lag, delete loss halved and doubled): headline hit 0.41 to 0.95. Does NOT transfer:
+clean Zipf, equal write rate per key, Poisson arrivals, no eviction or stampede, constant lag. Rerun about 13 s CPU, byte-identical on
+the same Python.

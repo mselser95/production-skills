@@ -77,5 +77,26 @@ expect "--write deletes an exception whose median is under 60 s" 0 "# bcomment" 
 expect "--write keeps a budget row with no CI data" 0 $'gone-selftest.sh\t90' 0 "$bt"
 expect "--write adds a debt row for a suite over 60 s" 0 $'big-selftest.sh\t101\tover R37 budget: debt' 0 "$bt"
 
+# --artifacts: the artifacts' own shape (DIR/<run>/<shard>/results.tsv, v3 lines): median over runs, a suite no artifact has is
+# MISSING, and a FAILED line (exit != 0) is not a measurement. Mutation: failed lines counted -> the failed lines win the median.
+art="$tmp/art"; mkdir -p "$art/r1/shard-0" "$art/r2/shard-0" "$art/r3/shard-0" "$art/r3/shard-1" "$tmp/aroot/benchmarks"
+line() { printf 'v3\tselftest:%s\tbash x\t%s\t%s\tsha\tutc\t1\ttree\trun\t1 ok\tev\tenv\trunner\n' "$1" "$2" "$3"; }
+{ line med-selftest.sh 0 10000; line kot-selftest.sh 0 50000; } > "$art/r1/shard-0/results.tsv"
+{ line med-selftest.sh 0 12000; line kot-selftest.sh 1 400000; } > "$art/r2/shard-0/results.tsv"
+{ line med-selftest.sh 0 90000; line kot-selftest.sh 1 500000; } > "$art/r3/shard-0/results.tsv"
+line kot-selftest.sh 0 54000 > "$art/r3/shard-1/results.tsv"
+printf '# w\nmed-selftest.sh\t12\nkot-selftest.sh\t52\nabsent-selftest.sh\t9\n' > "$tmp/aroot/benchmarks/selftest-weights.tsv"
+printf '# b\n*gate\t15\n*suite\t60\n' > "$tmp/aroot/benchmarks/time-budget.tsv"
+arun() { python3 -I -B "${1:-$script}" --root "$tmp/aroot" --artifacts "$art" 2>&1; }
+out=$(arun); rc=$?
+expect "artifacts: the median across runs (12, not the 37.3 mean)" 1 $'ok\tmed-selftest.sh\t12.0' "$rc" "$out"
+expect "artifacts: a failed line is excluded (kot: 50 and 54 pass, 400 and 500 failed -> 52)" 1 $'ok\tkot-selftest.sh\t52.0' "$rc" "$out"
+expect "artifacts: a suite in no artifact is MISSING" 1 $'MISSING\tabsent-selftest.sh' "$rc" "$out"
+sed 's/ and f\[3\] == "0"//' "$script" > "$tmp/mut2.py"
+cmp -s "$script" "$tmp/mut2.py" && fail "failed-line mutation did not change the script (stale anchor)"
+out=$(arun "$tmp/mut2.py"); rc=$?
+[[ "$out" == *$'ok\tkot-selftest.sh\t52.0'* ]] && fail "mutation: failed line included but the median is still 52" || pass
+expect "mutation: a failed 500 s line is counted (kot becomes STALE at 54)" 1 $'STALE\tkot-selftest.sh' "$rc" "$out"
+
 printf '%d ok\n' "$ok"
 [[ "$bad" -eq 0 ]] || { printf '%d FAILED\n' "$bad"; exit 1; }
