@@ -2,7 +2,7 @@
 
 Harnesses that replace an `[own:]` figure in a `prod-architect` card with a measurement this repo ran. A card cites one as
 `[cite: bench:<id>]`; the id is a row of `prod-architect/cards/index.tsv` (SCHEMA.md "Measured sources"). The protocols for the
-15 triggers still to measure are in `notes/fronts/system-design-card-sources.md`.
+14 triggers still to measure are in `notes/fronts/system-design-card-sources.md`.
 
 Contract of a harness: stdlib or a named container only; a fixed `--seed`; writes `results/<name>.txt` with `statistic = value`
 lines (the card-lint checks the index row's `statistic = figure` is still a line of that file); states its rerun tolerance and
@@ -39,3 +39,22 @@ Does not transfer: the sample is uniform random and the drifted rows are indepen
 that samples by recent key or by a hot range, or a check that compares only counts and sums, detects less. Row count is fixed at
 1 M (detection depends on the drifted count, not the table size, once the table is large). The card's production gate stays the
 service's own audit job.
+
+## breaker_window_bench.py (`bench:breaker-window-outage-detection`)
+
+`python3 -I -B benchmarks/card-thresholds/breaker_window_bench.py [--seed N] [--out FILE]` (about 4 s CPU, stdlib only, no
+container, no network). Poisson call arrivals at 0.5 to 50 calls per second, constant error probability, a sliding 10 s window
+re-evaluated at every call; the breaker opens at more than 50 percent failures with at least N calls (N = 3, 5, 10, 20).
+Two runs: 24 simulated hours at 1, 5 and 20 percent baseline errors (opens per day), and 1000 total outages per rate (share that
+open within 30 s).
+
+Statistic `card_rule_min_rate_for_95pct_open_in_30s`: 2 calls per second, the smallest grid rate where the card's rule (N = 20)
+opens in at least 95 percent of total outages (99.1 percent at 2, 5.6 percent at 1, 0 at 0.5; N = 10 reaches 97.3 percent at 1).
+No false opens at 1 or 5 percent baseline; 9 a day at a 20 percent baseline and 2 calls per second. Seed 20261212. Tolerance:
+three reruns on the same Python gave byte-identical results files; the outage shares carry about 1.5 points of sampling error at
+1000 trials and the false-open counts are one simulated day each (a count of 9 is one draw, not a rate).
+
+Does not transfer: errors are independent and constant (real failures are bursty and correlated, which makes both false opens
+and misses more likely); arrivals are Poisson at a fixed rate (real traffic has diurnal swings, so a breaker blind at night);
+the window is cleared on open and half-open probing is not modelled; a grid statistic, so the true threshold lies between grid
+rates (1 and 2). Keep replaying the dependency's own error trace before acting on the card's figure.
