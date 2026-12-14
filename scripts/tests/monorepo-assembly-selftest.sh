@@ -609,7 +609,7 @@ t="$tmp/sc-allunscoped"; cp -R "$tmp/s7-tc-ctl" "$t"; rm "$t/.npmrc"; unscope_al
 expect "mutation (p155): an all-unscoped multi-package workspace with no .npmrc: RED scope-unscoped (strict scope, always)" 1 "scope-unscoped internal package 'format'" scopechk "$t"
 expect "mutation (p155): the same tree: the unit runner stops before any unit runs" 1 "the scope check failed.*no unit ran" bash "$t/scripts/monorepo-run.sh" check-fast
 t="$tmp/sc-single"; cp -R "$tmp/s7-tc-ctl" "$t"; rm "$t/.npmrc"; unscope_all "$t"
-for m in $(ls -d "$t"/*/* | grep -v '/packages/format$'); do [ -f "$m/package.json" ] && rm -rf "$m"; done
+for m in "$t"/*/*; do [ "${m%/packages/format}" = "$m" ] && [ -f "$m/package.json" ] && rm -rf "$m"; done
 expect "control (p155): a single-member unscoped workspace with no .npmrc has no internal package set: the strict scope rule does not apply" 0 "" scopechk "$t"
 for v in 'registry=https://evil.example/' '@demo:registry=http://registry.example/' '@demo:registry=${REG}' '//registry.npmjs.org/:_authToken=abc' '@demo:registry=https://registry.npmjs.org/'$'\n''@demo:registry=https://other.example/'; do
   t="$tmp/sc-npmrc-$RANDOM"; cp -R "$tmp/s7-tc-ctl" "$t"; printf '%s\n' "$v" >> "$t/.npmrc"
