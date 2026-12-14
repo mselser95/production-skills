@@ -25,7 +25,7 @@
 
 SHELL := /usr/bin/env bash
 PROBES := _shared/probes
-.PHONY: help suite suite-status forward-clock pin-drift hooks doctor prepush prepush-registry prepush-hygiene check-fast verify ci-status selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants
+.PHONY: help suite suite-status forward-clock pin-drift hooks doctor prepush prepush-registry prepush-summary prepush-hygiene check-fast verify ci-status selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants
 
 help:
 	@echo "doctor      read-only environment check (python3+PyYAML under -I, shellcheck, actionlint/gitleaks pins, go, hooks, docker/strace/gh/ssh info); one line per item with the fix; exit 1 if a REQUIRED one is missing"
@@ -79,6 +79,9 @@ prepush:
 # Registry completeness alone (weights, suite-inputs for added suites, baseline + total, counts): the guard's cheapest check.
 prepush-registry:
 	@bash scripts/prepush-registry.sh
+
+prepush-summary:
+	@bash scripts/prepush-summary.sh lint
 
 # GREPQ-UNDER-PIPEFAIL, portably (gate-hygiene's own scan is blind on macOS): the guard runs it over the changed shell; this target over the guard itself.
 prepush-hygiene:

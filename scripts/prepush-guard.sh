@@ -340,7 +340,7 @@ fi
   elif (( nsuites > 0 )); then
     if (( wsum <= budget )); then
       cut -f1 "$T/suites.run" > "$T/suites.list"
-      job suites "xargs -P 4 -I{} bash -c 'f=\$1; s=\$SECONDS; if o=\$( if [ -f scripts/run-suite.sh ]; then bash scripts/run-suite.sh \"\$f\"; else bash \"\$f\"; fi 2>&1 ); then echo \"ok   \$f (\$((SECONDS-s))s)\"; else echo \"FAIL \$f -- reproduce: bash \$f\"; printf \"%s\\n\" \"\$o\" | tail -n 25; exit 1; fi' _ {} < '$T/suites.list'"
+      job suites "xargs -P 4 -I{} bash -c 'f=\$1; s=\$SECONDS; if o=\$( if [ -f scripts/run-suite.sh ]; then bash scripts/run-suite.sh \"\$f\"; else bash \"\$f\"; fi 2>&1 ); then if [ -f scripts/prepush-summary.sh ] && grep -qxF \"\$f\" '$T/changed' && ! m=\$(printf \"%s\\n\" \"\$o\" | bash scripts/prepush-summary.sh output \"\$f\" 2>&1); then echo \"FAIL \$f -- summary line not countable by the mutation-trend gate; reproduce: bash \$f | bash scripts/prepush-summary.sh output \$f\"; printf \"%s\\n\" \"\$m\"; exit 1; fi; echo \"ok   \$f (\$((SECONDS-s))s)\"; else echo \"FAIL \$f -- reproduce: bash \$f\"; printf \"%s\\n\" \"\$o\" | tail -n 25; exit 1; fi' _ {} < '$T/suites.list'"
     elif [[ "${PREPUSH_HEAVY:-}" == ok ]]; then
       # PREPUSH_HEAVY=ok is an ACKNOWLEDGEMENT, not a claim: it is accepted per suite only against a PASSING stamp for the CURRENT input digest
       # (scripts/suite-stamp.sh, written by scripts/run-suite.sh and by this guard's own runs). A suite the host cannot run (a tool it needs is

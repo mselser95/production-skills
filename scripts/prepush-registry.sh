@@ -25,6 +25,7 @@ sum=$(awk -F'|' '/^\| `[^`]+` \| [0-9]+ \|/ {gsub(/ /,"",$3); s+=$3} END {print 
 tot=$(awk -F'|' '/^\| \*\*total\*\*/ {gsub(/[ *]/,"",$3); print $3}' "$M")
 [[ -n "$tot" ]] || { echo "prepush-registry: no **total** row in $M" >&2; rc=1; }
 [[ "$tot" == "$sum" ]] || { echo "MISMATCH $M: **total** row says ${tot:-none}, the rows sum to $sum" >&2; rc=1; }
+[[ -f scripts/prepush-summary.sh ]] && { bash scripts/prepush-summary.sh lint >&2 || rc=1; }   # every registered selftest ends in a summary the trend gate counts (incident 2026-12-13 x2)
 python3 -I -B scripts/counts.py --check >&2 || { echo "counts.py --check failed: python3 -I -B scripts/counts.py --write" >&2; rc=1; }
 (( rc == 0 )) && echo "prepush-registry: $n suite(s) have weights, suite-inputs and baseline rows; total $tot = rows; counts current"
 exit "$rc"
