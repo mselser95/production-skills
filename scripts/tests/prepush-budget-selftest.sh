@@ -77,5 +77,32 @@ check "real crowd push: catcher template-vendored-list-selftest stays selected (
 check "real crowd push: non-catchers ARE deferred, each printed as a defer line" yes "$([[ "$(count "$T/real.plan" '^defer	suite	')" -ge 3 ]] && echo yes)"
 check "real crowd push: the plan's non-catcher selection fits the 60 s wall budget" yes "$(awk -F'\t' '$1=="select"&&$2=="suite"{print $3 "\t" $4}' "$T/real.plan" | while IFS=$'\t' read -r s w; do
   grep -qF "@catcher	$s" benchmarks/prepush-extra-inputs.tsv || echo "$w"; done | awk '{t+=$1; if($1>m)m=$1} END {e=int((t+3)/4); print ((e<=60||m>60)?"yes":"no")}')"
+# ---- block 3: eval legs under the same budget (p84): catchers = a leg owning a touched group directly; shared-file legs deferred beyond the budget ----
+# A synthetic commit (git commit-tree on a private index: the working tree is never touched) on top of the REAL repo's HEAD.
+cd "$root" || exit 2
+evprobe() { # <file>... -> sha of a commit that appends a line to each
+  local ix="$T/ev.idx" b t f bl; rm -f "$ix"; b=$(git rev-parse HEAD)
+  GIT_INDEX_FILE="$ix" git read-tree "$b" || return 1
+  for f in "$@"; do bl=$( { git show "$b:$f"; echo "# x"; } | git hash-object -w --stdin); GIT_INDEX_FILE="$ix" git update-index --cacheinfo "100644,$bl,$f"; done
+  t=$(GIT_INDEX_FILE="$ix" git write-tree); git commit-tree "$t" -p "$b" -m probe
+}
+evplan() { PREPUSH_WALL_BUDGET="${WB:-60}" bash "$guard" --plan --base "$(git rev-parse HEAD)" --head "$1" 2>&1; }
+evsel() { awk -F'\t' '$1=="select"&&$2=="eval"{s+=$4; if($4>m)m=$4; n++} END {e=int((s+2)/3); if(m>e)e=m; print n+0, e+0}' "$1"; }
+h1=$(evprobe benchmarks/eval/selftest.sh); evplan "$h1" > "$T/ev1"
+read -r n1 e1 <<< "$(evsel "$T/ev1")"
+check "eval: a push touching only selftest.sh keeps at most the budget's worth of legs (estimated wall <= 60 s)" yes "$([[ "$e1" -le 60 && "$n1" -ge 1 ]] && echo yes)"
+check "eval: ... and defers the other legs, each with its estimate and 'CI runs it'" yes "$([[ "$(count "$T/ev1" '^defer	eval	[a-z0-9]+	[0-9]+	CI runs it')" -ge 3 ]] && echo yes)"
+check "eval: ... selected + deferred = every part of selftest.sh (nothing silently dropped)" "$(bash benchmarks/eval/selftest.sh --parts | wc -w | tr -d ' ')" "$(count "$T/ev1" '^(select|defer)	eval	')"
+h2=$(evprobe benchmarks/eval/selftest.d/01-lib-lint.sh); evplan "$h2" > "$T/ev2"
+check "eval: a push touching a group's own file (01-lib-lint.sh, the ecc9bdb7 replay) runs the owning leg as a catcher: core" "1 0" "$(count "$T/ev2" '^select	eval	core	') $(count "$T/ev2" '^defer	eval	')"
+WB=1 evplan "$h1" > "$T/ev3"
+check "eval: budget 1 with only shared-file legs: every leg deferred, none selected" "0 9" "$(count "$T/ev3" '^select	eval	') $(count "$T/ev3" '^defer	eval	')"
+WB=1 evplan "$h2" > "$T/ev4"
+check "eval: budget 1 never defers a catcher (core still selected)" "1" "$(count "$T/ev4" '^select	eval	core	')"
+h3=$(evprobe benchmarks/eval/lint.sh); evplan "$h3" > "$T/ev5"
+check "eval: lint.sh selects only the legs that run it (not all 9 parts)" yes "$([[ "$(count "$T/ev5" '^(select|defer)	eval	')" -lt 9 && "$(count "$T/ev5" '^(select|defer)	eval	')" -ge 1 ]] && echo yes)"
+h4=$(evprobe benchmarks/eval/lib/libtests.sh)
+PREPUSH_WALL_BUDGET=1 bash "$guard" --base "$(git rev-parse HEAD)" --head "$h4" > "$T/ev6" 2>&1
+check "eval run: a deferred leg is printed 'deferred: eval leg <part> (est N s) — CI runs it' and its leg does not run" "yes yes" "$(grep -qE 'deferred: eval leg [a-z0-9]+ \(est [0-9]+ s\) — CI runs it' "$T/ev6" && echo yes) $(! grep -qE 'eval leg [a-z0-9]+ \(' <(grep '^prepush-guard: ok\|^ok ' "$T/ev6") && echo yes)"
 printf 'prepush-budget selftest: %s case(s), %s failed\n' "$CASES" "$FAILED"
 [[ "$FAILED" == 0 ]]

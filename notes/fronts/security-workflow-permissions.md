@@ -95,19 +95,23 @@ command string and tree per line.
 
 Findings and fixes:
 1. `${{ strategy.job-total }}` in the shard-count step of `selftests` moved to
-   `env:`. `${{ github.base_ref }}` / `github.event_name` / `matrix.shard` in
-   the suite-inputs trace step are NOT moved: `pr-workflow-graph-selftest.sh`
-   pins that step's text (it substitutes those exact expressions to execute
-   it) and an existing test may not be edited here. They are not exploitable
-   (the base branch is chosen by the repo's writers, a fork cannot set it),
-   so this is a follow-up for the selftest's owner, not a hole.
+   `env:`. `${{ github.base_ref }}` / `github.event_name` / `matrix.shard`
+   in the suite-inputs trace step, `matrix.shard` in the selftests step,
+   `matrix.leg` (eval) and `matrix.suites|i|n` (mutation-modes) were moved to
+   `env:` too (p81); `pr-workflow-graph-selftest.sh` now binds the step env
+   itself to execute the step, pins the env map, and fails on ANY `${{` in a
+   `run:`.
 2. The fitness script was never run on this repo. `make actionlint` (the
    `ci-workflows-valid` gate, run by `make check-fast` in the `fast` job) now
    also runs `prod-new/template/scripts/workflow-permissions-fitness.sh
-   .github/workflows`.
+   --strict-run-exprs .github/workflows`.
 
-Left, on purpose: `${{ matrix.* }}` in `run:` (values are literals in the same
-file, not event data; the script does not flag them); `go install
+Strictness (p81): `workflow-permissions-fitness.sh --strict-run-exprs` makes
+ANY `${{ }}` inside a `run:` a finding (no allowlist: a constant needs none);
+`make actionlint` runs it that way on this repo. The default mode still lets
+a non-event expression through, for vended repos that have not adopted it.
+
+Left, on purpose: `go install
 actionlint@v1.7.7` is a tag, not a digest (fallback path only; the cached
 binary is keyed by pin); action SHA comments carry only the major (`# v4`).
 
