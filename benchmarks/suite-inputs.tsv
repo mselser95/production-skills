@@ -6,6 +6,8 @@
 # `.` on a MEASURED row is a finding, not a gap: python3 started in the repo root lists the root and probes `-`, so the suites that run python3 declare the whole tree.
 # `@untraceable:<YYYY-MM-DD>:<reason>` (a row column): do not trace this suite (strace itself dies on it); date mandatory, <= 2026-12-26, FAIL after it; prints `UNTRACED`; the declared inputs still key the cache and the pre-push guard.
 # `@plain-strace` (a row column): trace this suite without `--seccomp-bpf`. Needed by a suite that runs a multi-threaded toolchain (go build): under the filter strace died with `ptrace(PTRACE_LISTEN): Input/output error` on a group-stop race (notes/cycles/2026-12-12-ci-job-budget.md). Every other row keeps the filter.
+# `@warm-go` (a row column): run the suite once UNTRACED against a private GOCACHE, then trace it against that warmed cache (GOCACHE exported to both). strace dies with `ptrace(PTRACE_LISTEN): Input/output error` when a Go process exits while a thread is still starting; a cold go build/vet/test is a fan-out of such processes, a warm one is a handful of `go` runs. The cache is outside the repo (no declared input); the warm run's verdict is ignored. Costs one extra untraced run of the suite. Rows that run `go`: declare it.
+# `TRACE-FAULT` (an outcome, not a column): when strace ITSELF reports `ptrace(PTRACE_...): Input/output error` (a race of strace with multi-threaded tracees; no strace option avoids it, and it hit a suite with no Go build of its own) the row prints `TRACE-FAULT`, exits 0 (NOT a pass: its inputs are unverified this run; not a suite failure: the selftests shards run the suite) and prints the ledger line to add to benchmarks/suite-inputs-faults.tsv (by hand; a CI run appends only to its own checkout). The suite is never re-run in the job. The 3rd TRACE-FAULT in a row for one row FAILs. Any other non-zero exit of the suite is a FAIL as before.
 # `@tools` is the shared row: programs executed from outside the repo (by basename) that every measured suite may run; a row may add its own
 # `tool:<name>` columns. suite-inputs-check.sh fails on an executed program that is not declared. The cache wrapper must key each declared tool
 # version (--tool) and the environment (--env PATH, image digest): strace cannot see those.
@@ -100,7 +102,7 @@ scripts/tests/pr-workflow-graph-selftest.sh	scripts/tests/pr-workflow-graph-self
 scripts/tests/registration-parity-selftest.sh	.
 scripts/tests/run-once-fail-lines-selftest.sh	.
 scripts/tests/run-once-selftest.sh	.
-scripts/tests/select-example-selftest.sh	scripts/tests/select-example-selftest.sh	prod-new/template	prod-new/template-crud	prod-new/scripts	tool:mv	tool:tar	@untraceable:2026-12-26:strace PTRACE_LISTEN EIO on go build (plain and seccomp-bpf), see notes/cycles/2026-12-12-ci-job-budget.md
+scripts/tests/select-example-selftest.sh	scripts/tests/select-example-selftest.sh	prod-new/template	prod-new/template-crud	prod-new/scripts	tool:mv	tool:tar	@warm-go
 scripts/tests/selftest-pool-selftest.sh	.
 scripts/tests/service-python-gates-selftest.sh	.
 scripts/tests/template-vendored-list-selftest.sh	.
