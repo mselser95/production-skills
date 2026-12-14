@@ -9,7 +9,7 @@
 #     cache MISS anyway, so tracing it costs one more run of that suite).
 # With benchmarks/suite-inputs-shards.tsv present, --shard uses ITS suite->shard plan (balanced by measured seconds; scripts/tests/suite-inputs-shards-selftest.sh pins that
 # every traced suite is in it exactly once); without the file (a scratch repo) it is the round-robin above.
-# Missing strace is exit 2 from the tracer, passed on: never a pass. Nothing to trace prints it and exits 0.
+# Missing strace is exit 64 (usage/environment) from the tracer, passed on: never a pass. The tracer exits 0 ok, 1 suite failed, 2 undeclared read or tool, 3 trace could not verify the row, 64 usage; each row leads with `suite-inputs: <row>: VERDICT=<class>`; any non-zero fails the step. Nothing to trace prints it and exits 0.
 # --shard I/N keeps every N-th traced suite starting at I (0-based, in table order), so the job can be a matrix: the worst case (every row traced)
 # is split across N runners, and a suite lands in exactly one shard. A shard with no suites says so and exits 0.
 # Usage: suite-inputs-ci.sh [--tracer SCRIPT] [--base REF] [--all] [--list] [--shard I/N]   (--base default origin/master; --list prints the suites that WOULD be traced)
