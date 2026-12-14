@@ -90,8 +90,8 @@ jobs:
       - name: python + PyYAML (skills-static parses frontmatter as real YAML) and uv (hash-pinned, for the Python service gates selftest)
         run: |
           python3 -m pip install --quiet --require-hashes --only-binary=:all: -r ci/pyyaml-requirements.txt -r prod-new/modules/service-python/template/ci/uv-requirements.txt
-          python3 -c "import yaml; print('PyYAML', yaml.__version__)"
           uv --version
+          python3 -c "import yaml; print('PyYAML', yaml.__version__)"
 
       - name: shellcheck (pinned)
         run: |
