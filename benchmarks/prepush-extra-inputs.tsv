@@ -33,7 +33,8 @@ scripts/tests/integration-train-b-selftest.sh	scripts/integration-train.py	scrip
 scripts/tests/integration-train-a-selftest.sh	scripts/integration-train.py	scripts/tests/lib/integration-train-fixture.sh
 prod-new/modules/db-opensearch/scripts/tests/opensearch-selftest.sh	prod-new/modules/db-opensearch
 scripts/tests/service-python-gates-selftest.sh	prod-new/modules/service-python	scripts/assemble.py
-prod-new/modules/service-cpp/scripts/tests/service-cpp-selftest.sh	prod-new/modules/service-cpp
+prod-new/modules/service-cpp/scripts/tests/service-cpp-a-selftest.sh	prod-new/modules/service-cpp
+prod-new/modules/service-cpp/scripts/tests/service-cpp-b-selftest.sh	prod-new/modules/service-cpp
 prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	prod-new/modules/service-node	prod-new/modules/monorepo-root/scripts/lock-verify.py
 _shared/probes/single-suite-run-a-selftest.sh	_shared/probes/single-suite-run-core.sh	_shared/probes/verify-standard.sh	prod-new/template/scripts/coverage.sh
 _shared/probes/single-suite-run-b-selftest.sh	_shared/probes/single-suite-run-core.sh	_shared/probes/verify-standard.sh	prod-new/template/scripts/coverage.sh
