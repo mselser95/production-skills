@@ -3,6 +3,10 @@
 # MUTATIONS PER RULE. Each mutation is asserted APPLIED (an absent anchor is a failure, never a silent pass) and must
 # make the check exit non-zero with a `FAIL <RULE>:` line naming its rule. The unmutated control must be green.
 # Needs bash, python3 and coreutils only. Prints `N ok, M failed`; exit 1 on any failure.
+# PARTS (CI): SQLITE_SELFTEST_PART=a|b|c runs only the cases registered after its `part <x>` marker below (every case belongs to exactly one part, by
+# construction: a case takes the part current where its call stands). Unset = every case, which is what a generated repo's `make verify` runs.
+# scripts/tests/sqlite-{a,b,c}-selftest.sh (repo-side) drive the parts and check that the three own every case once (SQLITE_SELFTEST_OWNERS=1 with
+# SELFTEST_COUNT_ONLY=1 prints `owner <case> <part>` for each).
 # shellcheck disable=SC2016,SC2034
 export PYTHONDONTWRITEBYTECODE=1
 set -uo pipefail
@@ -41,7 +45,15 @@ throttle() { while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do sleep 0.01; done; }
 # SELFTEST_COUNT_ONLY=1: print `would run: N ok` (the number of cases the full run counts as ok, counted by the SAME mut/bmut calls that drive it, with the
 # same --manifest gate) and exit before any case executes; the repo-side guard compares it with the assembled run. Unset, nothing here changes.
 CNT=${SELFTEST_COUNT_ONLY:-}
-if [ -z "$CNT" ]; then
+PART=${SQLITE_SELFTEST_PART:-}
+case "$PART" in ""|a|b|c) ;; *) echo "FAIL harness: SQLITE_SELFTEST_PART='$PART' is not a, b or c"; exit 2 ;; esac
+CURPART=a; owner=(); isown=(); kown=(); ownn=0; ownk=0
+CTL_PART=a; BEH_PART=a; HOOK_PART=a   # the three cases that are not a mut/bmut/keep call: the control, the behaviour suite, the count hook
+part() { CURPART=$1; }   # every case registered after this line belongs to part $1
+owns() { [ -z "$PART" ] || [ "$PART" = "$1" ]; }
+# claim: register the next mut/bmut/batchpair case with the current part; returns 1 when this run does not execute it (another part's, or count mode)
+claim() { idx=$((idx+1)); owner[idx]=$CURPART; owns "$CURPART" || return 1; isown[idx]=1; ownn=$((ownn+1)); [ -z "$CNT" ]; }
+if [ -z "$CNT" ] && owns "$CTL_PART"; then
 out=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$MOD" 2>&1); rc=$?
 if [ "$rc" = 0 ] && grep -q '^FAIL 0$' <<<"$out"; then ok=$((ok+1)); echo "PASS control: the real module is green"
 else failed=$((failed+1)); echo "FAIL control: $(head -n 6 <<<"$out")"; fi
@@ -49,7 +61,7 @@ fi
 # the full behaviour suite on the real module runs in the background alongside the mutations
 # BEHAVIOUR_CASES is hard-coded on purpose: a suite that silently loses (or gains) cases makes this selftest fail until the number is updated.
 BEHAVIOUR_CASES=371
-if [ -z "$CNT" ]; then
+if [ -z "$CNT" ] && owns "$BEH_PART"; then
 ( ob=$(python3 -I -B "$MOD/scripts/tests/sqlite-behaviour-test.py" 2>&1); orc=$?
   last=$(tail -n 1 <<<"$ob")
   if [ "$orc" = 0 ] && [ "$last" = "behaviour: $BEHAVIOUR_CASES ok, 0 failed" ]; then echo "PASS behaviour: $last" > "$T/resB"
@@ -61,7 +73,7 @@ mutpids=()
 # batchpair NAME 'mutation of the check': the batch verdict of every line must equal its separate-run verdict. Line 1 is a copy whose migrate.validate_file
 # returns [] (so a leaked module would hide line 2's problem), line 2 a clean copy plus a migration holding COMMIT; (FAIL 2 run alone).
 batchpair() {  # batchpair NAME 'mutation of the check' [same|differ] [kind]: kind imports (b1 neuters migrate.validate_file) or patch (b3 monkey-patches os.path.isfile at import)
-  idx=$((idx+1)); [ -z "$CNT" ] || return 0; local i=$idx; mutnames[i]="$1"; throttle
+  claim || return 0; local i=$idx; mutnames[i]="$1"; throttle
   (
     fresh "$i"; if ! (cd "$T/m$i" && eval "$2") 2>"$T/err$i"; then echo "FAIL $1: mutation did not apply: $(head -c 150 "$T/err$i")" > "$T/res$i"; exit 0; fi
     local c=$T/m$i/scripts/sqlite-check.sh p=$T/p$i want rule; mkdir -p "$p"; cp -R "$T/m$i" "$p/b1"; cp -R "$T/m$i" "$p/b2"
@@ -87,7 +99,7 @@ batchpair() {  # batchpair NAME 'mutation of the check' [same|differ] [kind]: ki
 # start-up per half, not one per mutation), each with `--only RULE`; the first mutation of each rule is ALSO run in full (a third line of the
 # batch) and must agree with its --only run.
 mut() { # mut RULE 'shell mutation'
-  idx=$((idx+1)); [ -z "$CNT" ] || return 0; local i=$idx full=0; mutnames[i]="$1"; throttle
+  claim || return 0; local i=$idx full=0; mutnames[i]="$1"; throttle
   case "$seen" in *" $1 "*) ;; *) full=1; seen="$seen$1 " ;; esac
   (
     [ "${SELFTEST_KILL_MUTATION:-}" = "$i" ] && kill -9 "$(sh -c 'echo $PPID')"   # test hook: prove a dead mutation job cannot vanish
@@ -124,7 +136,7 @@ batch_judge() {
 # The policy group is the longest single job (~12 s each): it is registered FIRST so the bounded pool starts it at once instead of last.
 bt=$MOD/scripts/tests/sqlite-behaviour-test.py
 bmut() { # bmut GROUP CASE-PREFIX 'shell mutation of migrate.py / collect.py / explain-check.py'
-  idx=$((idx+1)); [ -z "$CNT" ] || return 0; local i=$idx; mutnames[i]="$2"; throttle
+  claim || return 0; local i=$idx; mutnames[i]="$2"; throttle
   (
     [ "${SELFTEST_KILL_MUTATION:-}" = "$i" ] && kill -9 "$(sh -c 'echo $PPID')"
     fresh "$i"
@@ -138,6 +150,7 @@ bmut policy policy-row-s-bom 'sub sqlite/bootstrap/migrate_policy.py "if \"\\ufe
 bmut policy policy-harness-control-every-row-ok 'sub sqlite/bootstrap/migrate_policy.py "if \"\\ufeff\" in text: probs.append(" "if False: probs.append("'
 bmut policy policy-mutant-guard-allows-pragma 'sub scripts/tests/sqlite-policy-mutants.py "\"g-pragma\")," "\"g-function-allowed\"),"'
 bmut policy policy-harness-selfcheck-noop-edit-is-reported-survived 'sub scripts/tests/sqlite-policy-mutants.py "\"P = _load_policy()  \", \"s-bom\")" "\"P = None\", \"s-bom\")"'
+part c   # the check mutations, first half (rules up to repo.yaml), then the collector and EXPLAIN-gate seed groups
 [ -z "$MANI" ] || mut MODULE-JSON 'sub module.json "\"language\":\"sqlite\"" "\"language\":\"sql\""'
 mut PRAGMAS 'sub sqlite/pragmas.sql "PRAGMA foreign_keys = ON;" "PRAGMA foreign_keys = OFF;"'
 mut PRAGMAS 'sub sqlite/pragmas.sql "PRAGMA busy_timeout = 5000;" "PRAGMA busy_timeout = 0;"'
@@ -186,6 +199,7 @@ mut REPO-YAML 'printf "units:\n  - &u { id: sqlite, kind: database, language: sq
 mut REPO-YAML 'printf "units: []\n" > repo.yaml && rm scripts/repo_units.py'
 mut REPO-YAML 'printf "\xef\xbb\xbfunits:\n  - id: other\n" > repo.yaml'
 mut REPO-YAML 'printf "units:\n  - id: sqlite\n      x\n    kind: database\n    language: sqlite\n    path: sqlite\n" > repo.yaml'
+part b   # the check mutations, second half, then the behaviour-group mutations of the runner (drop, refuse, rebuild, race)
 # --- rules that introspect: new objects added by a mutated migration (ALTER, quoting, schema prefix, table-level FK)
 mut MIGRATION 'printf "CREATE TABLE zz (id INTEGER PRIMARY KEY) STRICT;\nCOMMIT;\n" > sqlite/migrations/0004_zz.sql'
 mut MIGRATION 'printf "PRAGMA foreign_keys = OFF;\nCREATE TABLE zz (id INTEGER PRIMARY KEY) STRICT;\n" > sqlite/migrations/0004_zz.sql'
@@ -262,6 +276,7 @@ bmut race:park park-b-migrates-fully-while-a-is-parked 'sub scripts/tests/sqlite
 bmut race:retry retry-recovers-after-busy 'sub $M "def retry(fn, what, limit=30.0):" "def retry(fn, what, limit=30.0):
     return fn()"'
 bmut race:retry retry-gives-up-with-a-clean-message 'sub $M "raise SystemExit(\"migrate: %s: the database stayed locked" "raise RuntimeError(\"migrate: %s: the database stayed locked"'
+part c   # the collector and the EXPLAIN-gate seed groups
 bmut collector collector-missing-db-up-0 'sub sqlite/observability/collect.py "?mode=ro" "?mode=rwc"'
 # the policy group: a rule broken in the module turns its row red; a mutant that is not caught, a broken control and a no-op edit are all caught by the harness itself
 bmut seed:hard seed-hard-schema-seeded 'sub $G "if r[6] == 0]" "if True]"'
@@ -272,6 +287,7 @@ bmut seed:plan plan-uses-must-be-an-index-the-plan-names 'sub $G "if u not in us
 bmut seed:plan plan-automatic-index-counts-as-a-scan 'sub $G "auto = \" USING AUTOMATIC \" in p" "auto = False"'
 bmut seed:plan plan-automatic-index-waived-by-scan-ok 'sub $G "if exp.get(\"allow-scan\") == \"yes\" or tab in scanok: continue" "if exp.get(\"allow-scan\") == \"yes\": continue"'
 bmut seed:scanok scan-ok-without-reason-fails 'sub $G "if not why.strip(): fail(" "if False: fail("'
+part a   # the batch-isolation pairs; with the policy group, the control, the behaviour suite, the keeps and the count hook
 batchpair batch-isolation ':'
 batchpair batch-isolation ':' same patch
 batchpair batch-isolation-in-process 'sub scripts/sqlite-check.sh "FORK = 1" "FORK = 0"' differ imports
@@ -279,33 +295,46 @@ batchpair batch-isolation-in-process 'sub scripts/sqlite-check.sh "FORK = 1" "FO
 # keeps: a LEGITIMATE edit must stay green (run serially, counted like a mutation)
 keeps=0
 keep() { # keep 'shell edit'
-  keeps=$((keeps+1)); [ -z "$CNT" ] || return 0; local d="$T/k$keeps" o; rm -rf "$d"; mkdir -p "$d"; cp -R "$MOD/." "$d/"
+  keeps=$((keeps+1)); kown[keeps]=$CURPART; owns "$CURPART" || return 0; ownk=$((ownk+1)); [ -z "$CNT" ] || return 0; local d="$T/k$keeps" o; rm -rf "$d"; mkdir -p "$d"; cp -R "$MOD/." "$d/"
   if ! (cd "$d" && eval "$1") 2>"$T/kerr"; then echo "FAIL keep: edit did not apply: $(head -c 150 "$T/kerr")"; failed=$((failed+1)); rm -rf "$d"; return; fi
   o=$(bash "$CHECK" ${MANI:+"$MANI"} --root "$d" 2>&1)
   if grep -q '^FAIL 0$' <<<"$o"; then ok=$((ok+1)); echo "GREEN ok-edit"; else failed=$((failed+1)); echo "FAIL keep: a legitimate edit went red: $(head -n 2 <<<"$o" | head -c 200)"; fi
   rm -rf "$d"
 }
+part a   # the keeps run serially after the batch
 keep 'sub sqlite/observability/alerts/sqlite.rules.test.yml "exp_alerts: []" "exp_alerts: [ ]" all'
 keep 'sub sqlite/observability/alerts/sqlite.rules.test.yml "exp_alerts: []" "exp_alerts: []  # quiet" all'
-[ -z "$CNT" ] || { echo "would run: $((3 + idx + keeps)) ok"; exit 0; }   # control + behaviour suite + every mut/bmut + the count-hook case
+fixedn=0; for _p in "$CTL_PART" "$BEH_PART" "$HOOK_PART"; do ! owns "$_p" || fixedn=$((fixedn+1)); done
+if [ -n "$CNT" ]; then
+  if [ -n "${SQLITE_SELFTEST_OWNERS:-}" ]; then
+    echo "owner control $CTL_PART"; echo "owner behaviour $BEH_PART"; echo "owner selftest-count $HOOK_PART"
+    for _i in $(seq 1 "$idx"); do echo "owner case$_i ${owner[_i]}"; done
+    for _i in $(seq 1 "$keeps"); do echo "owner keep$_i ${kown[_i]}"; done
+  fi
+  echo "would run: $((fixedn + ownn + ownk)) ok"; exit 0   # control + behaviour suite + every owned mut/bmut/keep + the count-hook case
+fi
 wait ${mutpids[@]+"${mutpids[@]}"}       # the mutated copies are built; the behaviour suite and the bmut jobs keep running while the batch checks them
 batch_judge
 wait
 # tally: every launched job must have produced a verdict; a job that died without a result file is a failure naming it
-launched=$((2 + idx + keeps))                       # control + behaviour suite + every mutation
+launched=$((ownn + ownk))                           # every owned mutation and keep, plus the control and the behaviour suite when this part owns them
+! owns "$CTL_PART" || launched=$((launched+1))
+! owns "$BEH_PART" || launched=$((launched+1))
 failnames=()
 res_of() { # res_of FILE LABEL: one verdict per job
   if [ ! -s "$1" ]; then echo "FAIL $2: no result (the job died before writing one)"; failed=$((failed+1)); failnames+=("$2: no result"); return; fi
   cat "$1"
   if grep -q '^FAIL' "$1"; then failed=$((failed+1)); failnames+=("$2: $(grep -m1 '^FAIL' "$1" | cut -c1-110)"); else ok=$((ok+1)); fi
 }
-res_of "$T/resB" behaviour
-for r in $(seq 1 "$idx"); do res_of "$T/res$r" "mutation #$r (${mutnames[$r]})"; done
+! owns "$BEH_PART" || res_of "$T/resB" behaviour
+for r in $(seq 1 "$idx"); do [ -n "${isown[r]:-}" ] || continue; res_of "$T/res$r" "mutation #$r (${mutnames[$r]})"; done
 if [ $((ok + failed)) != "$launched" ]; then echo "FAIL tally: $ok ok + $failed failed != $launched launched"; failed=$((failed+1)); fi
 # the count hook is this run: a nested COUNT_ONLY run (it executes no case) must report as many cases as this run reported, itself included
+if owns "$HOOK_PART"; then
 _hook=$(SELFTEST_COUNT_ONLY=1 bash "${BASH_SOURCE[0]}" 2>&1 | sed -n 's/^would run: \([0-9][0-9]*\) ok$/\1/p')
 if [ "$_hook" = "$((ok + failed + 1))" ]; then ok=$((ok+1)); echo "PASS selftest-count: the count hook equals this run, every case reported once"
 else failed=$((failed+1)); echo "FAIL selftest-count: hook says '$_hook', this run reported $((ok + failed))"; fi
+fi
 # the last lines name every failing job, so a bare "N ok, 1 failed" never has to be chased through the log
 for n in ${failnames[@]+"${failnames[@]}"}; do echo "failed: $n"; done
 echo "$ok ok, $failed failed"
