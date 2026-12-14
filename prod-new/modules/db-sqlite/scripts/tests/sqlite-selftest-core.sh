@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# sqlite-selftest.sh - hermetic: drives scripts/sqlite-check.sh over a scratch copy of the real module, ONE OR MORE
+# sqlite-selftest-core.sh - hermetic: drives scripts/sqlite-check.sh over a scratch copy of the real module, ONE OR MORE
 # MUTATIONS PER RULE. Each mutation is asserted APPLIED (an absent anchor is a failure, never a silent pass) and must
 # make the check exit non-zero with a `FAIL <RULE>:` line naming its rule. The unmutated control must be green.
 # Needs bash, python3 and coreutils only. Prints `N ok, M failed`; exit 1 on any failure.

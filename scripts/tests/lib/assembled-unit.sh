@@ -41,7 +41,7 @@ PY
 # are skipped (a string without `|`; `norepo:<reason>` for a unit whose check never reads repo.yaml: it skips all four repo.yaml cases, each visibly): each skipped case prints `skip <module>: <case>: <reason>` and counts in the final `skipped` total. A bare `0`
 # or an empty field is a FAIL: a skip with no stated reason is silent by another name.
 RUN=(
- "db-sqlite|sqlite|sqlite-check.sh|sqlite-selftest.sh|^FAIL 0\$|pragmas.sql|ONLY=\"\"; MANIFEST=\"\"|ONLY=\"\"; MANIFEST=1|\"language\":\"sqlite\"|\"language\":\"zz\"|flag|database|sqlite|1"
+ "db-sqlite|sqlite|sqlite-check.sh|sqlite-selftest-core.sh|^FAIL 0\$|pragmas.sql|ONLY=\"\"; MANIFEST=\"\"|ONLY=\"\"; MANIFEST=1|\"language\":\"sqlite\"|\"language\":\"zz\"|flag|database|sqlite|1"
  "db-mongo|mongo|mongo-check.sh|mongo-selftest.sh|^FAIL 0\$|image.lock|MANIFEST=\"\"|MANIFEST=1|\"language\": \"mongodb\"|\"language\": \"zz\"|flag|database|mongodb|1"
  "broker-nats|nats|nats-check.sh|nats-selftest.sh|^nats-check: FAIL 0\$|README.md|manifest=\"\"; dir=\"\"|manifest=1; dir=\"\"|\"kind\": \"broker\"|\"kind\": \"zz\"|pos|broker|nats|1"
  "broker-rabbitmq|rabbitmq|rabbitmq-check.sh|rabbitmq-selftest.sh|^rabbitmq-check: FAIL 0\$|README.md|manifest=\"\"; dir=\"\"|manifest=--manifest; dir=\"\"|\"kind\": \"broker\"|\"kind\": \"zz\"|pos|broker|rabbitmq|1"
@@ -290,7 +290,7 @@ facts() { local h=SELFTEST_ANNOUNCE_ONLY; [ "$3" = 0 ] || h=SELFTEST_COUNT_ONLY;
 
 # module|unit|module selftest|lock (relative to the unit)|verify under the shim (1)|verify runs the module selftest (1)|counts differ (1)
 ROWS=(
- "db-sqlite|sqlite|sqlite-selftest.sh|image.lock|1|1|1"
+ "db-sqlite|sqlite|sqlite-selftest-core.sh|image.lock|1|1|1"
  "db-mongo|mongo|mongo-selftest.sh|observability/image.lock|1|1|1"
  "broker-nats|nats|nats-selftest.sh||0|0|0"
  "broker-rabbitmq|rabbitmq|rabbitmq-selftest.sh||0|0|0"
