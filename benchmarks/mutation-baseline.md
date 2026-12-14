@@ -9,8 +9,8 @@ what a static count would miss.
 
 **This is a trend, not a target.** The gate fires in one direction only: a
 count that FALLS. There is no correct number of cases, and a floor invented
-here would be a threshold nobody derived. A row more than 4 cases below the
-measured count only WARNS (stale), so refresh the rows from the latest green
+here would be a threshold nobody derived. A row more than 5 cases AND 10% below the
+measured count FAILS (a smaller gap only warns), so refresh the rows from the latest green
 master CI evidence (per-shard results.tsv) when it does.
 
 | selftest | cases |
@@ -21,7 +21,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `actionlint-pin-check-selftest.sh` | 7 |
 | `agent-dispatch-guard-selftest.sh` | 19 |
 | `agents-budget-selftest.sh` | 16 |
-| `bash-portability-selftest.sh` | 110 |
+| `bash-portability-selftest.sh` | 112 |
 | `brand-strings-selftest.sh` | 35 |
 | `candidate-lane-selftest.sh` | 46 |
 | `check-registries-selftest.sh` | 65 |
@@ -51,10 +51,10 @@ master CI evidence (per-shard results.tsv) when it does.
 | `observability-provenance-selftest.sh` | 33 |
 | `pin-drift-selftest.sh` | 32 |
 | `policy-coverage-selftest.sh` | 10 |
-| `prepush-budget-selftest.sh` | 19 |
+| `prepush-budget-selftest.sh` | 27 |
 | `suite-stamp-selftest.sh` | 15 |
 | `prepush-extra-inputs-replay-selftest.sh` | 16 |
-| `prepush-guard-selftest.sh` | 63 |
+| `prepush-guard-selftest.sh` | 69 |
 | `prepush-summary-selftest.sh` | 18 |
 | `probe-excludes-selftest.sh` | 6 |
 | `probe-false-fail-selftest.sh` | 266 |
@@ -115,15 +115,15 @@ master CI evidence (per-shard results.tsv) when it does.
 | `integration-train-c-selftest.sh` | 568 |
 | `lint-parallel-selftest.sh` | 63 |
 | `module-rules-test-selftest.sh` | 50 |
-| `monorepo-assembly-selftest.sh` | 213 |
-| `monorepo-root-ci-selftest.sh` | 411 |
+| `monorepo-assembly-selftest.sh` | 216 |
+| `monorepo-root-ci-selftest.sh` | 413 |
 | `monorepo-root-matrix-selftest.sh` | 214 |
 | `monorepo-root-rules-selftest.sh` | 293 |
 | `monorepo-root-tail-selftest.sh` | 239 |
-| `mutation-baseline-selftest.sh` | 67 |
+| `mutation-baseline-selftest.sh` | 72 |
 | `crud-checkfast-parity-selftest.sh` | 10 |
 | `plan-dag-selftest.sh` | 356 |
-| `pr-workflow-graph-selftest.sh` | 90 |
+| `pr-workflow-graph-selftest.sh` | 95 |
 | `registration-parity-selftest.sh` | 293 |
 | `repo-units-selftest.sh` | 67 |
 | `run-once-fail-lines-selftest.sh` | 55 |
@@ -135,7 +135,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `service-python-gates-selftest.sh` | 177 |
 | `secret-rules-selftest.sh` | 37 |
 | `skill-audit-selftest.sh` | 173 |
-| `suite-inputs-check-selftest.sh` | 66 |
+| `suite-inputs-check-selftest.sh` | 75 |
 | `suite-inputs-shards-selftest.sh` | 2 |
 | `report-cost-selftest.sh` | 18 |
 | `sqs-terraform-contract-selftest.sh` | 4 |
@@ -151,4 +151,4 @@ master CI evidence (per-shard results.tsv) when it does.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 51 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **10332** |
+| **total** | **10372** |

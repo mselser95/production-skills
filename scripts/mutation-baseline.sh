@@ -35,12 +35,14 @@
 # suite that ran with no row (a new suite nobody recorded): silently dropping a suite used to
 # pass, and a missing row was only a printed NEW. `--write` rewrites the file from scratch
 # from exactly the suites that ran, so after it rows and suites agree by construction.
-# STALENESS (a warning, never a verdict): a row more than STALE_SLACK (4) cases BELOW the count
-# the pass measured prints `STALE <suite> <row>-><measured>` and one summary line, exit status unchanged.
+# STALENESS: a row more than STALE_FAIL_ABS (5) cases AND more than STALE_FAIL_PCT (10) percent BELOW the count
+# the pass measured FAILS (`STALE-FAIL`, exit 1), so drift cannot accumulate. A row more than STALE_SLACK (4) cases
+# below (within that tolerance) is a warning only: it prints `STALE <suite> <row>-><measured>` and one summary line, exit status unchanged.
 # The gate fires only on a fall, so a row left low hides a later drop of the cases added since;
 # a warning (not a failure) because every PR that adds cases would otherwise have to touch this
 # shared table and conflict with its neighbours. Refresh from a green master CI run's evidence
 # (the per-shard results.tsv, the counts this gate itself reads), not from a laptop run.
+# (Warning tier, as before: exit status unchanged.)
 # Exit: 0 no regression · 1 a count fell · 2 refused to answer
 set -uo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/.." || exit 2
@@ -156,8 +158,8 @@ if [[ "${1:-}" == "--write" ]]; then
     echo
     echo "**This is a trend, not a target.** The gate fires in one direction only: a"
     echo "count that FALLS. There is no correct number of cases, and a floor invented"
-    echo "here would be a threshold nobody derived. A row more than 4 cases below the"
-    echo "measured count only WARNS (stale), so refresh the rows from the latest green"
+    echo "here would be a threshold nobody derived. A row more than 5 cases AND 10% below the"
+    echo "measured count FAILS (a smaller gap only warns), so refresh the rows from the latest green"
     echo "master CI evidence (per-shard results.tsv) when it does."
     echo
     echo "| selftest | cases |"
@@ -199,6 +201,10 @@ summarize_red() {
   echo "$line" >&2
 }
 STALE_SLACK=4
+# a row left below the measured count by MORE than STALE_FAIL_ABS cases AND more than STALE_FAIL_PCT percent of itself FAILS:
+# drift cannot accumulate (a suite could lose cases down to the stale number unseen). Between STALE_SLACK and that it only warns.
+STALE_FAIL_ABS=5; STALE_FAIL_PCT=10
+stalefail=0; STALEFAIL_SUM=""
 fell=0; mismatch=0; FELL_SUM=""; NEW_SUM=""; MISS_SUM=""; STALE_SUM=""; stale=0
 for i in "${!NAMES[@]}"; do
   was=$(grep -E "^\| \`${NAMES[$i]}\` \|" "$BASELINE" | awk -F'|' '{gsub(/ /,"",$3); print $3}')
@@ -206,6 +212,9 @@ for i in "${!NAMES[@]}"; do
   if (( COUNTS[i] < was )); then
     echo "  FELL     ${NAMES[$i]}  $was -> ${COUNTS[$i]} case(s)" >&2; fell=$((fell+1))
     FELL_SUM+="${FELL_SUM:+; }${NAMES[$i]} $was->${COUNTS[$i]}"
+  elif (( COUNTS[i] - was > STALE_FAIL_ABS && (COUNTS[i] - was) * 100 > was * STALE_FAIL_PCT )); then
+    echo "  STALE-FAIL ${NAMES[$i]}  recorded $was, measured ${COUNTS[$i]} (more than $STALE_FAIL_ABS cases AND $STALE_FAIL_PCT% below)" >&2; stalefail=$((stalefail+1))
+    STALEFAIL_SUM+="${STALEFAIL_SUM:+; }${NAMES[$i]} $was->${COUNTS[$i]}"
   elif (( COUNTS[i] - was > STALE_SLACK )); then
     echo "  STALE    ${NAMES[$i]}  recorded $was, measured ${COUNTS[$i]} (more than $STALE_SLACK below)" >&2; stale=$((stale+1))
     STALE_SUM+="${STALE_SUM:+, }${NAMES[$i]} $was->${COUNTS[$i]}"
@@ -234,6 +243,11 @@ if (( mismatch > 0 )); then
   summarize_red; exit 1
 fi
 
+if (( stalefail > 0 )); then
+  echo "mutation-baseline: $stalefail row(s) STALE beyond tolerance (more than $STALE_FAIL_ABS cases and $STALE_FAIL_PCT% below the measured count)." >&2
+  echo "  Raise them from a green master CI run's results.tsv (never lower a row): $STALEFAIL_SUM" >&2
+  echo "mutation-baseline: STALE-FAIL $STALEFAIL_SUM" >&2; exit 1
+fi
 if (( fell > 0 )); then
   echo "mutation-baseline: $fell suite(s) demonstrate FEWER mutations than recorded." >&2
   echo "  Cases disappear silently and the suite still says ok. If the removal was" >&2

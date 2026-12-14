@@ -220,6 +220,31 @@ try red8 ch_clean $RM CI=true;     check "under CI the check is skipped" "0" "$(
 rm -f "$T/ci.tsv"; printf '#!/usr/bin/env bash\necho unknown\n' > "$T/ci-stub.sh"
 try red9 ch_clean $RM;             check "ci-status knows nothing about the tip: allowed" "0" "$(rc red9)"
 git checkout -q master
+# merge-landed tips (2026-12-14, 790e5e1d / 4c06e508 / 09a0f053): an agent merges origin/master INTO its branch and pushes that merge, so the
+# tip's FIRST parent is the agent's branch commit (no master CI run) and the red master tip is its SECOND parent. A first-parent walk never sees it.
+cp "$T/ci-stub.sh" "$T/ci-stub.sh.keep"
+printf '#!/usr/bin/env bash\n[ "$1" = conclusion ] || exit 64\ns=$(awk -v k="$2" '"'"'$1 == k {print $2}'"'"' "$CI_TSV"); echo "${s:-unknown}"\n' > "$T/ci-stub.sh"
+echo r > notes/r.md; git add -A; git commit -q --no-verify -m R; git push -q --no-verify origin master || exit 2
+RR=$(git rev-parse HEAD)
+git checkout -q -b tb "$M1"; echo b > notes/b.md; git add -A; git commit -q --no-verify -m B; BB=$(git rev-parse HEAD)
+git merge -q --no-edit master; TT=$(git rev-parse HEAD); git push -q --no-verify origin "tb:refs/heads/master" || exit 2
+git checkout -q master; git merge -q --ff-only tb; git branch -q -D tb
+[ "$(git rev-parse HEAD^1)" = "$BB" ] && [ "$(git rev-parse HEAD^2)" = "$RR" ] || { echo "fixture: tip is not the merge shape" >&2; exit 2; }
+ci "$RR failure"
+try mp1 ch_clean $RM;              check "merge-landed tip: the red commit is the SECOND parent, the first is a run-less branch commit: push REFUSED, names the red sha" "1 yes yes" "$(rc mp1) $(has "$T/out.mp1" 'REFUSED') $(has "$T/out.mp1" "${RR:0:8}")"
+ci "$TT pending" "$RR failure"
+try mp2 ch_clean $RM;              check "same, the tip's own run still pending: REFUSED" "1" "$(rc mp2)"
+try mp3 ch_clean $RM PREPUSH_RED_MASTER=fix; check "same + PREPUSH_RED_MASTER=fix: the fix-forward push goes through" "0 yes" "$(rc mp3) $(has "$T/out.mp3" 'fix-forward')"
+ci "$RR success"
+try mp4 ch_clean $RM;              check "control: the second-parent commit is green: allowed" "0" "$(rc mp4)"
+ci "$TT success" "$RR failure"
+try mp5 ch_clean $RM;              check "control: the merge tip is green over the red second parent (fixed): allowed" "0" "$(rc mp5)"
+# a stale local origin/master: the remote moved to a red tip the clone has not fetched; the guard fetches first
+echo s > notes/s.md; git add -A; git commit -q --no-verify -m S; git push -q --no-verify "$R" HEAD:refs/heads/master || exit 2
+SS=$(git rev-parse HEAD); git update-ref refs/remotes/origin/master "$TT"; ci "$SS failure"
+try mp6 ch_clean $RM;              check "stale local origin/master (the remote tip is red, never fetched): the guard fetches first and REFUSES" "1 yes" "$(rc mp6) $(has "$T/out.mp6" "${SS:0:8}")"
+mv "$T/ci-stub.sh.keep" "$T/ci-stub.sh"
+git checkout -q master
 
 # the REAL mapping rows, replayed on diffs shaped like the commits that broke master (hermetic: a scratch repo holding the real table,
 # the real evidence-record.sh and the real guard; the changed paths are the ones those commits touched)
