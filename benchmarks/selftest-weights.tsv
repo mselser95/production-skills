@@ -100,6 +100,7 @@ scripts/tests/lint-parallel-selftest.sh	38
 scripts/tests/module-rules-test-selftest.sh	18
 scripts/tests/monorepo-assembly-selftest.sh	34
 scripts/tests/monorepo-root-ci-selftest.sh	72
+scripts/tests/monorepo-root-lock-tamper-selftest.sh	5
 scripts/tests/monorepo-root-matrix-selftest.sh	43
 scripts/tests/monorepo-root-rules-selftest.sh	47
 scripts/tests/monorepo-root-tail-selftest.sh	71

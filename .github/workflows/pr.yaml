@@ -107,6 +107,17 @@ jobs:
           command -v shellcheck
           shellcheck --version | grep '^version:'
 
+      # monorepo-root-lock-tamper-selftest runs the real pnpm offline; the version is the one monorepo-root pins (packageManager).
+      # The standalone linux-x64 release binary, sha256 pinned here and verified BEFORE it is made executable or run.
+      - name: pnpm (pinned release binary)
+        run: |
+          ver=10.34.3
+          pm_dir=$(mktemp -d)
+          curl -fsSL -o "$pm_dir/pnpm" "https://github.com/pnpm/pnpm/releases/download/v$ver/pnpm-linux-x64"
+          echo "d2529ffa064e08237a6d8344a3c54e12800a663d9976d481b2c441c10e914fc9  $pm_dir/pnpm" | sha256sum -c -
+          sudo install "$pm_dir/pnpm" /usr/local/bin/pnpm
+          test "$(pnpm -v)" = "$ver"
+
       # GO TOOLCHAIN + BUILD CACHE (S28). Each shard used to pay a cold `go test -race` build (the
       # race-instrumented stdlib included) on its own runner, 55-64 s per single-suite part.
       # The toolchain comes from a real go.mod, not the runner image. setup-go's own cache is OFF.

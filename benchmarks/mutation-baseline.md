@@ -117,6 +117,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `module-rules-test-selftest.sh` | 50 |
 | `monorepo-assembly-selftest.sh` | 213 |
 | `monorepo-root-ci-selftest.sh` | 411 |
+| `monorepo-root-lock-tamper-selftest.sh` | 7 |
 | `monorepo-root-matrix-selftest.sh` | 214 |
 | `monorepo-root-rules-selftest.sh` | 293 |
 | `monorepo-root-tail-selftest.sh` | 239 |
@@ -155,4 +156,4 @@ master CI evidence (per-shard results.tsv) when it does.
 | `sqlite-a-selftest.sh` | 14 |
 | `sqlite-b-selftest.sh` | 68 |
 | `sqlite-c-selftest.sh` | 55 |
-| **total** | **10474** |
+| **total** | **10481** |

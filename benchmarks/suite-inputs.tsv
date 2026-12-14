@@ -92,6 +92,7 @@ scripts/tests/eval-interval-selftest.sh	.
 scripts/tests/eval-power-selftest.sh	.
 scripts/tests/monorepo-assembly-selftest.sh	.
 scripts/tests/monorepo-root-ci-selftest.sh	.	tool:cksum	tool:getconf	tool:ln	tool:mkfifo	tool:nproc	tool:sh
+scripts/tests/monorepo-root-lock-tamper-selftest.sh	.
 scripts/tests/monorepo-root-matrix-selftest.sh	.	tool:echo	tool:env	tool:false	tool:ln	tool:make	tool:mv	tool:sh	tool:tar	tool:true
 scripts/tests/monorepo-root-rules-selftest.sh	.	tool:env	tool:ln	tool:make	tool:mv	tool:seq	tool:sh	tool:tar	tool:true
 scripts/tests/monorepo-root-tail-selftest.sh	.	tool:env	tool:ln	tool:make	tool:mv	tool:seq	tool:sh	tool:tar
