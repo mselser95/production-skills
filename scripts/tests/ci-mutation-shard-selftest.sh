@@ -17,19 +17,27 @@ pass() { ok=$((ok + 1)); echo "ok   $1"; }
 fail() { bad=$((bad + 1)); echo "FAIL $1"; }
 check() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (want $2, got $3)"; fi; }
 
-# ---- 1. the real plan and the workflow matrix agree
+# ---- 1. the real plan and the workflow matrix agree: the matrix of `mutation-modes` is GENERATED (job mutation-plan, `--matrix`), so pin the
+# wiring (needs, fromJSON of the plan job's output, the plan step runs --matrix) and that `--matrix` with the gate off lists exactly the plan's legs
 py=$(python3 - "$here" <<'PY'
-import re, sys
+import json, re, subprocess, sys
 here = sys.argv[1]
 plan = {}
 for l in open(here + "/benchmarks/mutation-shards.tsv"):
     if l.startswith("#") or not l.strip(): continue
     f = l.rstrip("\n").split("\t"); plan[f[0]] = (int(f[1]), int(f[2]))
-legs = {}
-for m in re.finditer(r'\{name: "[^"]*", suites: "([^"]+)", i: (\d+), n: (\d+)\}', open(here + "/.github/workflows/pr.yaml").read()):
-    for s in m.group(1).split():
-        legs.setdefault(s, []).append((int(m.group(2)), int(m.group(3))))
 bad = []
+wf = open(here + "/.github/workflows/pr.yaml").read()
+if re.search(r'\{name: "[^"]*", suites:', wf): bad.append("pr.yaml still hand-lists matrix legs")
+for want in ("include: ${{ fromJSON(needs.mutation-plan.outputs.matrix).include }}", "needs: [mutation-plan]", "matrix: ${{ steps.plan.outputs.matrix }}", 'bash scripts/ci-mutation-shard.sh --matrix | tee -a "$GITHUB_OUTPUT"'):
+    if wf.count(want) != 1: bad.append("pr.yaml lacks exactly one %r" % want)
+env = dict(__import__("os").environ, MUT_GATE="0")
+out = subprocess.run(["bash", here + "/scripts/ci-mutation-shard.sh", "--matrix"], env=env, capture_output=True, text=True).stdout.splitlines()
+kv = dict(l.split("=", 1) for l in out if "=" in l)
+if kv.get("any") != "yes": bad.append("--matrix with the gate off: any=%s" % kv.get("any"))
+legs = {}
+for m in json.loads(kv.get("matrix", '{"include":[]}'))["include"]:
+    legs.setdefault(m["suites"], []).append((m["i"], m["n"]))
 for s, (cnt, sh) in plan.items():
     got = sorted(legs.get(s, []))
     if got != [(i, sh) for i in range(sh)]: bad.append("%s: matrix legs %s, plan %d shard(s)" % (s, got, sh))
@@ -38,7 +46,7 @@ for s in legs:
 print("; ".join(bad) or "agree")
 PY
 )
-check "plan and pr.yaml matrix list the same legs" agree "$py"
+check "plan, the generated matrix and the pr.yaml wiring list the same legs" agree "$py"
 
 # ---- fake suites: a TSV of suite, fmt, command; each prints its results and writes nothing else
 mkdir -p "$tmp/fake"
@@ -122,6 +130,14 @@ check "gate-check: inputs unchanged -> run=no" "run=no" "$(gc MUT_BASE="$(gg rev
 check "gate-check: an input changed -> run=yes" "run=yes" "$(gc MUT_BASE="$c2")"
 check "gate-check: no usable base -> run=yes (fails open)" "run=yes" "$(gc MUT_BASE=deadbeefdeadbeef)"
 o=$(rs env MUTATION_PLAN="$tmp/gplan.tsv" MUT_BASE="$c2" bash "$gr/scripts/always-skip.sh" --gate-check good 2>&1); check "gate-check MUTANT always-skip is caught (says run=no for a changed input)" "run=no" "$o"
+# --matrix: the legs the `mutation-plan` job hands to `mutation-modes`: only a suite whose inputs changed; ONE sentinel leg when none did
+printf 'good\t6\t2\tin.txt\n' > "$tmp/gplan1.tsv"
+mx() { local plan=$1; shift; rs env MUTATION_PLAN="$plan" "$@" bash "${MX_SCRIPT:-$gs}" --matrix 2>&1 | tr '\n' ' '; }
+o=$(mx "$tmp/gplan.tsv" MUT_BASE="$(gg rev-parse HEAD)"); check "matrix: unchanged input = only the always-run suite's legs, any=yes" "yes no yes" "$(has "$o" '"suites":"goodnoin","i":1') $(has "$o" '"suites":"good"') $(has "$o" 'any=yes')"
+o=$(mx "$tmp/gplan1.tsv" MUT_BASE="$(gg rev-parse HEAD)"); check "matrix: nothing changed = ONE sentinel leg, any=no (never empty)" "1 yes" "$(printf '%s' "$o" | grep -o '"suites"' | wc -l | tr -d ' ') $(has "$o" 'any=no')"
+o=$(mx "$tmp/gplan1.tsv" MUT_BASE="$c2"); check "matrix: a changed input lists every leg of its suite, any=yes" "2 yes" "$(printf '%s' "$o" | grep -o '"suites"' | wc -l | tr -d ' ') $(has "$o" 'any=yes')"
+o=$(mx "$tmp/gplan1.tsv" MUT_BASE=deadbeefdeadbeef); check "matrix: an unknown base fails OPEN (every leg listed)" "2 yes" "$(printf '%s' "$o" | grep -o '"suites"' | wc -l | tr -d ' ') $(has "$o" 'any=yes')"
+o=$(MX_SCRIPT="$gr/scripts/always-skip.sh" mx "$tmp/gplan1.tsv" MUT_BASE="$c2"); check "matrix MUTANT always-skip is caught (a changed suite's legs vanish, any=no)" "1 yes" "$(printf '%s' "$o" | grep -o '"suites"' | wc -l | tr -d ' ') $(has "$o" 'any=no')"
 # ---- known-GREEN (plan column 5): tolerated only on Linux, only for the named mutant, and a stale exemption is RED
 cat > "$tmp/fake/green1.sh" <<EOS
 #!/usr/bin/env bash
