@@ -37,7 +37,7 @@ CREATE TABLE applied_request (
 ## Trade-offs
 A durable key table adds a write and an index per request. A cache-only key is fast but lossy.
 
-Reversal trigger: Keep idempotency keys 24 hours, the age at which Stripe removes an API v1 key [cite: doc:stripe-api-idempotent-requests §Idempotent requests]; shorten the window when the key table grows above 10% of the database. [own: assumed 10 percent of database bytes is where key upkeep outweighs replay safety; measure the key table share and the p99.9 gap between first attempt and last retry, and keep twice that gap]
+Reversal trigger: Keep idempotency keys 24 hours, the age at which Stripe removes an API v1 key [cite: doc:stripe-api-idempotent-requests §Idempotent requests]; shorten the window when the key table grows above 10% of the database [own: assumed 10 percent of database bytes is where key upkeep outweighs replay safety; measure the key table share]. Do not size the window as twice the p99.9 gap between first attempt and last retry unless the tail is light: in a seeded retry-with-backoff simulation a window of twice the p99.9 gap still let 6 duplicates per million ambiguous operations through for an exponential outage tail but 400 to 414 per million for lognormal and Pareto tails (only 2.4 times fewer than the 1000 per million at 1x), the multiple that got a heavy tail under 100 per million was 5 to 10 times the gap, and a 300 s broker window let 1085 to 4777 per million through [cite: bench:idempotency-window-duplicate-share]; read the window off the measured gap distribution at the duplicate share you tolerate, not off a multiple of one percentile
 
 ## Failure modes
 - Duplicate effects after retry. Detect it with a reconciliation query counting effects per key above 1.
