@@ -169,3 +169,14 @@ trials per cell, seed 20261212). Statistic `drift0p1_sample_for_95pct_detection 
 drift 37.3 percent of the time (simulated; exact 36.8), so the card's assumed "cannot see" was an overstatement and its trigger
 now cites the measurement. Does NOT transfer: uniform random sampling of independent drifted rows; clustered drift or a biased
 audit key detects less. Rerun about 8 s CPU, byte-identical on the same Python.
+
+## Third measurement: circuit-breaker-and-bulkhead-isolation (p83)
+
+Not in the 16-row protocol table (that card's trigger is one of the other `[own:]` ones); chosen because a stdlib model answers it.
+Harness `benchmarks/card-thresholds/breaker_window_bench.py` (Poisson arrivals, sliding 10 s window, open at more than 50 percent
+failures of at least N calls, seed 20261212). Statistic `card_rule_min_rate_for_95pct_open_in_30s = 2`. The card's noise claim
+held (no false opens at 1 or 5 percent baseline errors over 24 simulated hours) but the card was silent on the cost of the
+20-call floor: below 2 calls per second the breaker is blind (a total outage opened it in 5.6 percent of runs at 1 call per
+second, 0 at 0.5), and at a 20 percent baseline and 2 calls per second it opened falsely 9 times a day. So the measurement did
+not contradict the trigger's rule; it added a scope the trigger lacked, and the card's trigger now states both. Does NOT transfer:
+independent constant-rate errors and arrivals, no half-open probing. Rerun about 4 s CPU, byte-identical on the same Python.
