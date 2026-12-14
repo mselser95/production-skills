@@ -62,7 +62,7 @@ if [[ ${#paths[@]} -eq 0 ]]; then
   [[ -d scripts ]] && for f in scripts/*.sh; do [[ -f "$f" ]] && files+=("$f"); done
   [[ -z "$allow" && -f tool-install-integrity-allowlist.tsv ]] && allow=tool-install-integrity-allowlist.tsv
 else
-  for p in "${paths[@]}"; do
+  for p in ${paths[@]+"${paths[@]}"}; do
     if [[ -d "$p" ]]; then add_dir "$p"; elif [[ -f "$p" ]]; then files+=("$p"); fi
   done
 fi
@@ -172,7 +172,7 @@ FNR == 1 {
   pend = ""
 }
 END { flush() }
-' "${files[@]}")
+' ${files[@]+"${files[@]}"})
 
 # apply the allowlist
 bad=0
