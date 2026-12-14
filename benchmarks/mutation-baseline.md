@@ -58,7 +58,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `suite-stamp-selftest.sh` | 15 |
 | `suite-stamp-carry-selftest.sh` | 15 |
 | `prepush-extra-inputs-replay-selftest.sh` | 16 |
-| `prepush-guard-selftest.sh` | 83 |
+| `prepush-guard-selftest.sh` | 88 |
 | `prepush-summary-selftest.sh` | 18 |
 | `probe-excludes-selftest.sh` | 6 |
 | `probe-false-fail-selftest.sh` | 266 |
