@@ -19,10 +19,19 @@
 # a git pathspec relative to the root and may not start with `-`.
 #
 # TRACE-FAULT: when strace itself reports `ptrace(PTRACE_...): Input/output error` (a race it has with multi-threaded tracees, no option avoids it)
-# the row is printed `TRACE-FAULT`, exits 0 (not a pass: unverified; not a suite failure), and is logged in the ledger; the 3rd in a row FAILs.
-# Exit: 0 every suite's reads are declared (or a TRACE-FAULT, see above); 1 an undeclared read, or a suite that failed (a trace of
-# a failed run is incomplete, so it never counts as a pass); 2 usage, a malformed or duplicated row,
-# an unknown suite, a missing suite file, or strace missing. A missing strace is NEVER a pass.
+# the row is printed `TRACE-FAULT`, exits 0 (not a pass: unverified; not a suite failure), and is logged in the ledger; the 3rd in a row FAILs (exit 3).
+# EXIT CODES, one per verdict class (a reader of "exit 1" must never have to guess which failure it was):
+#   0   ok: every suite's reads are declared; an UNTRACED row and a TRACE-FAULT (see above) also exit 0 (not a pass, not a failure)
+#   1   VERDICT=SUITE-FAILED: the suite itself exited non-zero under strace (a trace of a failed run is incomplete, so it never counts as a pass)
+#   2   VERDICT=UNDECLARED-READ or UNDECLARED-TOOL: the suite reads a path, or runs a tool, that no pathspec / `tool:` column of its row covers
+#   3   VERDICT=TRACE-FAULT-LIMIT (3rd TRACE-FAULT in a row), EXPIRED-UNTRACEABLE (an @untraceable past its date) or NO-TRACE (strace left no read):
+#       the tracer could not verify the row
+#   64  usage or environment: a bad flag, a malformed or duplicated row, an unknown suite, a missing suite file, strace or git missing.
+#       A missing strace is NEVER a pass.
+# With several rows the exit is the HIGHEST code of any row (so any non-zero fails a caller that only tests `!= 0`).
+# SUMMARY LINE: each row prints ONE line first, then its detail lines:
+#   suite-inputs: <row>: VERDICT=<ok|UNTRACED|TRACE-FAULT|SUITE-FAILED|UNDECLARED-READ|UNDECLARED-TOOL|TRACE-FAULT-LIMIT|EXPIRED-UNTRACEABLE|NO-TRACE> exit=<code> ...
+# SUITE-FAILED carries the failing case, taken from the suite's own output (its first FAIL / not ok line): `case=<text>`.
 #
 # TOOLS ARE INPUTS TOO. Every program the run executes from OUTSIDE the repo (execve, by basename: perl,
 # cat, git, sha256sum ...) must be declared, as a `tool:<name>` column of the row or of the shared row
@@ -59,7 +68,7 @@
 set -uo pipefail
 
 case ${BASH_SOURCE[0]} in */*) here=$(cd "${BASH_SOURCE[0]%/*}" && pwd) ;; *) here=$(pwd) ;; esac
-die() { echo "suite-inputs-check: $*" >&2; exit 2; }
+die() { echo "suite-inputs-check: $*" >&2; exit 64; }
 
 root=''; tsv=''; all=0; suites=()
 while (($#)); do
@@ -82,7 +91,7 @@ command -v git >/dev/null 2>&1 || die "git is not installed"
 [ -r "$tsv" ] || die "no declaration at $tsv"
 git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "$root is not a git work tree"
 
-# Parse the tsv into parallel arrays; every malformed row is exit 2.
+# Parse the tsv into parallel arrays; every malformed row is exit 64.
 ids=(); specs=(); n=0; shared_tools=''
 while IFS= read -r line || [ -n "$line" ]; do
   n=$((n + 1))
@@ -212,7 +221,10 @@ covers() {
 
 ledger=${SUITE_INPUTS_FAULT_LEDGER:-$root/benchmarks/suite-inputs-faults.tsv}
 rc=0
-for suite in ${suites[@]+"${suites[@]}"}; do
+# check_row <suite>: runs in a subshell (its stdout is buffered so the summary line leads); prints the detail lines, leaves the
+# verdict class in $scratch/cls and the summary tail in $scratch/sum, and returns the row's exit code.
+check_row() {
+  local suite=$1
   row=''
   for ((i = 0; i < ${#ids[@]}; i++)); do [ "${ids[i]}" = "$suite" ] && row=${specs[i]}; done
   [ -n "$row" ] || die "no row for $suite in $tsv"
@@ -231,11 +243,13 @@ for suite in ${suites[@]+"${suites[@]}"}; do
     [[ $u_date > 2026-12-26 ]] && die "$suite: @untraceable date $u_date is past the 2026-12-26 cap"
     if [[ ${SUITE_INPUTS_TODAY:-$(date +%F)} > $u_date ]]; then
       echo "FAIL $suite: @untraceable expired on $u_date ($u_reason): trace it again or move the date with a new reason"
-      rc=1
+      echo EXPIRED-UNTRACEABLE >"$scratch/cls"; echo "expired=$u_date" >"$scratch/sum"
+      return 3
     else
       echo "UNTRACED $suite until $u_date: $u_reason"
+      echo UNTRACED >"$scratch/cls"; echo "until=$u_date" >"$scratch/sum"
     fi
-    continue
+    return 0
   fi
   printf '%s\n' "$tools" | LC_ALL=C sort -u >"$scratch/dtools"
   git -C "$root" ls-files -z --cached --others --exclude-standard -- ${paths[@]+"${paths[@]}"} | tr '\0' '\n' | LC_ALL=C sort -u >"$scratch/declared" || die "git ls-files failed for $suite"
@@ -269,17 +283,18 @@ for suite in ${suites[@]+"${suites[@]}"}; do
     line=$(printf '%s\t%s\tTRACE-FAULT' "${SUITE_INPUTS_RUN_ID:-${GITHUB_RUN_ID:-local}}" "$suite")
     if ((streak >= 2)); then
       echo "FAIL $suite: TRACE-FAULT again ($((streak + 1)) in a row in $ledger): strace cannot trace this row, its inputs have not been verified for $((streak + 1)) runs"
-      rc=1
+      echo TRACE-FAULT-LIMIT >"$scratch/cls"; echo "in_a_row=$((streak + 1))" >"$scratch/sum"; fcode=3
     else
       echo "TRACE-FAULT $suite: strace itself failed (${streak} earlier in a row), inputs NOT verified this run; ledger line: ${line//$'\t'/ | }"
+      echo TRACE-FAULT >"$scratch/cls"; echo "in_a_row=$((streak + 1))" >"$scratch/sum"; fcode=0
     fi
     [ -f "$ledger" ] && printf '%s\n' "$line" >>"$ledger"
-    continue
+    return "$fcode"
   fi
   for f in "$scratch"/trace.*; do echo "${f##*.} $f"; done | LC_ALL=C sort -n | cut -d' ' -f2- >"$scratch/tlist"
   mapfile -t tfiles <"$scratch/tlist"
   awk -v ROOT="$root" -v SUITE="$suite" "$AWK" ${tfiles[@]+"${tfiles[@]}"} >"$scratch/reads" 2>/dev/null || die "awk failed parsing the trace of $suite"
-  [ -s "$scratch/reads" ] || { echo "FAIL $suite: the trace holds no read at all (strace did not trace the run)"; rc=1; continue; }
+  [ -s "$scratch/reads" ] || { echo "FAIL $suite: the trace holds no read at all (strace did not trace the run)"; echo NO-TRACE >"$scratch/cls"; return 3; }
   # tools: every executed file is resolved first. A repo file or a script under /tmp is no tool, but its #! interpreter
   # is; anything else is a tool by the name it was run as (toolchain internals count as go). A symlink in a /tmp
   # shim dir therefore still names the real tool.
@@ -333,7 +348,10 @@ for suite in ${suites[@]+"${suites[@]}"}; do
   nbad=$(wc -l <"$scratch/badtools" | tr -d ' ')
   if ((srv != 0)); then
     echo "FAIL $suite: the suite exited $srv under strace, so its trace is incomplete (last output: $(tail -n 3 "$scratch/out" | tr '\n' '|'))"
-    rc=1
+    # the failing case, from the suite's own output: its first FAIL / not ok line (selftests print `FAIL <case>` or `  FAIL <case> ...`)
+    fcase=$(grep -aEm1 '^[[:space:]]*(FAIL|not ok|RED)[[:space:]]' "$scratch/out" | sed -E 's/^[[:space:]]+//' | cut -c1-120 | tr '\t' ' ')
+    echo SUITE-FAILED >"$scratch/cls"; echo "suite_exit=$srv case=${fcase:-<none printed>}" >"$scratch/sum"
+    return 1
   elif ((nund + nbad > 0)); then
     while IFS= read -r u; do echo "UNDECLARED-TOOL $suite runs $u"; done <"$scratch/badtools"
     ((gitread)) && echo "UNDECLARED-GIT $suite reads .git (declare @git)"
@@ -343,10 +361,24 @@ for suite in ${suites[@]+"${suites[@]}"}; do
     while IFS= read -r u; do echo "UNDECLARED $suite looks at directory $u"; done <"$scratch/u.looks"
     while IFS= read -r u; do echo "UNRESOLVED $suite $u"; done <"$scratch/u.unres"
     echo "FAIL $suite: $nund undeclared of $nread repo files read, $nbad undeclared tools"
-    rc=1
+    if ((nund == 0)); then echo UNDECLARED-TOOL >"$scratch/cls"; else echo UNDECLARED-READ >"$scratch/cls"; fi
+    echo "undeclared_reads=$nund undeclared_tools=$nbad" >"$scratch/sum"
+    return 2
   else
     [ -f "$ledger" ] && grep -qF "$(printf '\t%s\tTRACE-FAULT' "$suite")" "$ledger" && printf '%s\t%s\tok\n' "${SUITE_INPUTS_RUN_ID:-${GITHUB_RUN_ID:-local}}" "$suite" >>"$ledger"
     echo "ok $suite: $nread repo files read, all declared, $(wc -l <"$scratch/rtools" | tr -d ' ') tools declared"
+    echo ok >"$scratch/cls"; echo "reads=$nread" >"$scratch/sum"
+    return 0
   fi
+}
+rc=0
+for suite in ${suites[@]+"${suites[@]}"}; do
+  : >"$scratch/cls"; : >"$scratch/sum"
+  rowout=$(check_row "$suite"); rrc=$?
+  ((rrc == 64)) && exit 64
+  cls=$(<"$scratch/cls"); sum=$(<"$scratch/sum")
+  echo "suite-inputs: $suite: VERDICT=$cls exit=$rrc${sum:+ $sum}"
+  [ -z "$rowout" ] || printf '%s\n' "$rowout"
+  ((rrc > rc)) && rc=$rrc
 done
 exit "$rc"
