@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# suite-stamp-carry-selftest.sh -- a suite stamp (scripts/suite-stamp.sh) stays valid across UPSTREAM-ONLY changes, and ONLY those.
+# Rule (header of suite-stamp.sh, notes/cycles/2026-12-14-stamp-upstream-carry.md): the stamp records its commit C; with the digest changed it is
+# still valid iff C is an ancestor of HEAD, every differing input path was changed upstream (merge-base(C,origin/master)..origin/master), none of
+# them was also changed by the branch up to C, and each holds exactly the upstream content the branch has merged. Residual risk (a semantic
+# interaction of disjoint upstream and branch changes) is post-push CI's, documented, not tested here.
+# STAMP=<file> swaps suite-stamp.sh for a mutation proof. The p117 replay drives the REAL pre-push guard.
+# Provenance: derived from the task "carry stamps across upstream-only merges" of 2026-12-14 (one agent re-ran ~8 min of suites 4 times in ~70 min).
+# provenance: candidate; ttl: 2027-03-14; pinning: true
+# Exit: 0 all cases ok - 1 a case failed - 2 cannot run.
+set -uo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+stampsh="${STAMP:-$root/scripts/suite-stamp.sh}"
+guard="$root/scripts/prepush-guard.sh"
+[[ -f "$guard" && -f "$stampsh" && -f "$root/scripts/run-suite.sh" ]] || { echo "FAIL: missing scripts" >&2; exit 2; }
+for v in $(env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/\1/p'); do case "$v" in GIT_EDITOR|GIT_PAGER|GIT_SSH|GIT_SSH_COMMAND|GIT_ASKPASS|GIT_TERMINAL_PROMPT) ;; *) unset "$v" ;; esac; done
+unset PREPUSH_HEAVY PREPUSH_SUITE_BUDGET PREPUSH_WALL_BUDGET PREPUSH_IN_WT SUITE_STAMP_DIR SUITE_STAMP_UPSTREAM CI GITHUB_ACTIONS
+T="$(mktemp -d "${TMPDIR:-/tmp}/suite-carry.XXXXXX")" || exit 2
+trap '[ -n "${KEEP:-}" ] || rm -rf "$T"' EXIT
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+CASES=0; FAILED=0
+check() { CASES=$((CASES + 1)); if [[ "$2" == "$3" ]]; then printf '  ok   %-92s %s\n' "$1" "$3"; else printf '  FAIL %-92s expected=%s actual=%s\n' "$1" "$2" "$3"; FAILED=$((FAILED + 1)); fi; }
+
+F="$T/f"; git init -q -b master "$F" || exit 2
+cd "$F" || exit 2
+mkdir -p scripts benchmarks s
+cp "$guard" scripts/prepush-guard.sh; cp "$stampsh" scripts/suite-stamp.sh; cp "$root/scripts/run-suite.sh" scripts/
+printf 's/w-selftest.sh\t999\n' > benchmarks/selftest-weights.tsv
+printf 's/w-selftest.sh\t.\n' > benchmarks/suite-inputs.tsv      # whole tree: the case that made every merge stale
+printf 's/w-selftest.sh\ta.txt\tb.txt\tc.txt\td.txt\n' > benchmarks/prepush-extra-inputs.tsv   # the guard LISTS it for these files; its stamp stays keyed on `.`
+printf '#!/usr/bin/env bash\nexit 0\n' > s/w-selftest.sh
+for f in a b c d; do printf "%s1\n%s2\n%s3\n" $f $f $f > "$f.txt"; done
+git add -A && git commit -q -m base || exit 2
+base=$(git rev-parse HEAD)
+commit() { git add -A && git commit -q -m "$1"; }
+upstream() { git update-ref refs/remotes/origin/master "$1"; }       # origin/master := that commit
+stamp() { bash scripts/run-suite.sh s/w-selftest.sh >/dev/null 2>&1; }
+verdict() { bash scripts/suite-stamp.sh check s/w-selftest.sh 2>/dev/null; }
+# upm "file" "text": a master commit changing one file, built on master's tip without disturbing the branch checkout
+master_commit() { local br; br=$(git rev-parse --abbrev-ref HEAD); git checkout -q master && echo "$2" > "$1" && commit "up $1 $2" && upstream master; git checkout -q "$br"; }
+upstream "$base"
+
+echo "-- case 1: stamp, then an upstream-only merge"
+git checkout -q -b feat; echo br > b.txt; commit branchedit; stamp
+check "freshly stamped: valid" valid "$(verdict)"
+master_commit a.txt up1; git merge -q --no-edit origin/master
+check "upstream changed a.txt, merged into the branch: the stamp is still VALID (carried)" valid "$(verdict)"
+
+echo "-- case 2: stamp, then a branch edit"
+echo more >> b.txt; commit afterstamp
+check "the branch edited b.txt after stamping (committed): STALE" stale "$(verdict)"
+git reset -q --hard HEAD~1
+check "back to the stamped state plus the merge: valid again" valid "$(verdict)"
+echo dirty >> b.txt
+check "an UNCOMMITTED branch edit: STALE" stale "$(verdict)"
+git checkout -q -- b.txt
+echo new > e.txt
+check "a new untracked file on the branch: STALE" stale "$(verdict)"
+rm e.txt
+
+echo "-- case 3: upstream and branch both changed one path"
+git checkout -q master; git checkout -q -B feat3 "$base"; echo X > a.txt; commit branchA; stamp
+check "stamped on a branch that already edited a.txt: valid" valid "$(verdict)"
+git checkout -q master; echo Y > a.txt; commit upY; upstream master; git checkout -q feat3; git merge -q --no-edit -X theirs origin/master
+check "upstream also rewrote a.txt, conflict resolved to upstream's content (overlap with the branch's own edit): STALE" stale "$(verdict)"
+git checkout -q master; git reset -q --hard "$base"; upstream "$base"; git checkout -q -B feat3b "$base"; echo br > b.txt; commit br; stamp
+sed -i.bak 1s/.*/late/ a.txt; rm a.txt.bak; commit branchAlate            # the branch edits a.txt AFTER stamping...
+git checkout -q master; sed -i.bak 3s/.*/up/ a.txt; rm a.txt.bak; commit upA; upstream master; git checkout -q feat3b; git merge -q --no-edit origin/master
+check "a.txt edited by the branch after stamping AND upstream: STALE (content is not upstream's)" stale "$(verdict)"
+
+echo "-- case 4: a stamp on a tree that is not in the branch's history"
+git checkout -q master; git reset -q --hard "$base"; upstream "$base"
+git checkout -q -B other "$base"; echo o > c.txt; commit other; stamp
+git checkout -q -B feat4 "$base"; echo br > b.txt; commit br4
+check "stamp taken on a commit that is not an ancestor: STALE" stale "$(verdict)"
+
+echo "-- case 5: a failed stamp is never carried"
+git checkout -q master; git reset -q --hard "$base"; upstream "$base"; git checkout -q -B feat5 "$base"; echo br > b.txt; commit br5
+printf '#!/usr/bin/env bash\nexit 3\n' > s/w-selftest.sh; commit failing; bash scripts/run-suite.sh s/w-selftest.sh >/dev/null 2>&1
+printf '#!/usr/bin/env bash\nexit 0\n' > s/w-selftest.sh; git checkout -q -- s/w-selftest.sh 2>/dev/null; git reset -q --hard HEAD
+git checkout -q master; echo u > d.txt; commit up5; upstream master; git checkout -q feat5; git merge -q --no-edit origin/master
+check "a stamp with rc 3 stays refused after an upstream merge (stale, never valid)" stale "$(verdict)"
+git checkout -q master; git reset -q --hard "$base"; upstream "$base"
+
+echo "-- p117 replay: stamp, merge 3 later master commits, the REAL guard accepts without re-running"
+git checkout -q -B p117 "$base"; echo shard > b.txt; commit shardrebalance; stamp
+git checkout -q master; echo 1 > a.txt; commit m1; echo 2 > c.txt; commit m2; echo 3 > d.txt; commit m3; upstream master
+git checkout -q p117; git merge -q --no-edit origin/master
+PREPUSH_SUITE_BUDGET=120 PREPUSH_HEAVY=ok bash scripts/prepush-guard.sh --base "$(git merge-base HEAD "$base")" --head HEAD > "$T/g" 2>&1; echo $? > "$T/g.rc"
+check "guard with PREPUSH_HEAVY=ok after 3 upstream commits merged: accepted on evidence, exit 0" "0 yes" "$(cat "$T/g.rc") $(grep -qF 'accepted on evidence: 1 suite(s)' "$T/g" && echo yes || echo no)"
+echo more >> b.txt; commit lateedit
+PREPUSH_SUITE_BUDGET=120 PREPUSH_HEAVY=ok bash scripts/prepush-guard.sh --base "$base" --head HEAD > "$T/g2" 2>&1; echo $? > "$T/g2.rc"
+check "the same push after one more BRANCH edit: the guard refuses (stale stamp)" "1 yes" "$(cat "$T/g2.rc") $(grep -qF 's/w-selftest.sh: stale stamp' "$T/g2" && echo yes || echo no)"
+
+echo
+echo "suite-stamp-carry-selftest: $CASES cases, $FAILED failed"
+[[ $FAILED == 0 ]]

@@ -182,3 +182,4 @@ prod-new/template/scripts/tests/probe-selftests-skip-selftest.sh	1
 scripts/tests/eval-heldout-seen-selftest.sh	1
 scripts/tests/actionlint-pin-check-selftest.sh	10
 scripts/tests/suite-stamp-selftest.sh	8
+scripts/tests/suite-stamp-carry-selftest.sh	8
