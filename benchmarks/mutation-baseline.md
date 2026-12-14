@@ -70,7 +70,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `single-suite-run-b-selftest.sh` | 32 |
 | `single-suite-run-c-selftest.sh` | 25 |
 | `skill-sql-live-selftest.sh` | 193 |
-| `skill-weight-selftest.sh` | 183 |
+| `skill-weight-selftest.sh` | 196 |
 | `skills-static-selftest.sh` | 39 |
 | `template-digest-selftest.sh` | 32 |
 | `probe-self-gate-selftest.sh` | 29 |
@@ -151,4 +151,4 @@ master CI evidence (per-shard results.tsv) when it does.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 51 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **10317** |
+| **total** | **10330** |
