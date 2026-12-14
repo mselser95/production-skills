@@ -32,7 +32,8 @@ _shared/probes/replay-corpus-shape-selftest.sh	1
 _shared/probes/row-catalogue-selftest.sh	2
 _shared/probes/row-vacuity-sweep-selftest.sh	2
 _shared/probes/sbom-ordering-selftest.sh	1
-_shared/probes/shard-selftest.sh	79
+_shared/probes/shard-a-selftest.sh	50
+_shared/probes/shard-b-selftest.sh	29
 _shared/probes/single-suite-run-a-selftest.sh	32
 _shared/probes/single-suite-run-b-selftest.sh	55
 _shared/probes/single-suite-run-c-selftest.sh	49

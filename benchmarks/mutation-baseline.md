@@ -70,7 +70,8 @@ master CI evidence (per-shard results.tsv) when it does.
 | `row-catalogue-selftest.sh` | 37 |
 | `row-vacuity-sweep-selftest.sh` | 19 |
 | `sbom-ordering-selftest.sh` | 10 |
-| `shard-selftest.sh` | 43 |
+| `shard-a-selftest.sh` | 27 |
+| `shard-b-selftest.sh` | 16 |
 | `single-suite-run-a-selftest.sh` | 49 |
 | `single-suite-run-b-selftest.sh` | 32 |
 | `single-suite-run-c-selftest.sh` | 25 |
