@@ -24,7 +24,7 @@ Y
 printf 'module x\n\ngo 1.26.12\n' >"$repo/prod-new/template/go.mod"
 stub() { printf '#!/bin/sh\n%s\n' "$2" >"$S/bin/$1"; chmod +x "$S/bin/$1"; }
 mkbin() { # all-present stubs; cases delete or alter one
-  rm -rf "$S/bin"; mkdir -p "$S/bin"
+  rm -rf "${S:?}/bin"; mkdir -p "$S/bin"
   stub python3 '[ "$1" = -I ] && [ "${FAKE_YAML:-1}" != 1 ] && exit 1; exit 0'
   stub shellcheck 'echo "version: 0.11.0"'
   stub actionlint 'echo "${FAKE_AL:-1.7.7}"'

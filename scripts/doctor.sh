@@ -28,7 +28,7 @@ elif python3 -I -c 'import yaml' >/dev/null 2>&1; then row OK pyyaml "python3 -I
 else row MISSING pyyaml "python3 -I cannot import yaml (PYTHONPATH is ignored by -I: a venv on PATH is required)" \
   'python3 -m venv ~/.venvs/prodskills && ~/.venvs/prodskills/bin/pip -q install pyyaml && export PATH=$HOME/.venvs/prodskills/bin:$PATH'; fi
 
-# shellcheck
+# the linter: shellcheck on PATH
 if have shellcheck; then row OK shellcheck "$(shellcheck --version 2>/dev/null | sed -n 's/^version: //p')"
 else row MISSING shellcheck "not on PATH" "brew install shellcheck  (or apt-get install shellcheck)"; fi
 
