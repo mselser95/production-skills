@@ -1,0 +1,74 @@
+seed = 20261212
+window_s = 10.0
+threshold_ratio = 0.5
+outage_trials = 1000
+card_rule_false_opens_per_day_err1pct_rate1 = 0
+card_rule_false_opens_per_day_err1pct_rate2 = 0
+card_rule_false_opens_per_day_err1pct_rate5 = 0
+card_rule_false_opens_per_day_err5pct_rate1 = 0
+card_rule_false_opens_per_day_err5pct_rate2 = 0
+card_rule_false_opens_per_day_err5pct_rate5 = 0
+card_rule_false_opens_per_day_err20pct_rate1 = 0
+card_rule_false_opens_per_day_err20pct_rate2 = 9
+card_rule_false_opens_per_day_err20pct_rate5 = 0
+card_rule_min_rate_for_95pct_open_in_30s = 2
+card_rule_open_share_at_1_call_per_s = 0.056
+card_rule_open_share_at_2_calls_per_s = 0.991
+
+# false opens per day: baseline_err  calls_per_s  min_calls  opens_per_day
+# 0.01  1    3   0
+# 0.01  1    5   0
+# 0.01  1    10  0
+# 0.01  1    20  0
+# 0.01  2    3   0
+# 0.01  2    5   0
+# 0.01  2    10  0
+# 0.01  2    20  0
+# 0.01  5    3   0
+# 0.01  5    5   0
+# 0.01  5    10  0
+# 0.01  5    20  0
+# 0.05  1    3   4
+# 0.05  1    5   3
+# 0.05  1    10  0
+# 0.05  1    20  0
+# 0.05  2    3   0
+# 0.05  2    5   0
+# 0.05  2    10  0
+# 0.05  2    20  0
+# 0.05  5    3   0
+# 0.05  5    5   0
+# 0.05  5    10  0
+# 0.05  5    20  0
+# 0.2   1    3   384
+# 0.2   1    5   421
+# 0.2   1    10  107
+# 0.2   1    20  0
+# 0.2   2    3   70
+# 0.2   2    5   67
+# 0.2   2    10  73
+# 0.2   2    20  9
+# 0.2   5    3   0
+# 0.2   5    5   2
+# 0.2   5    10  2
+# 0.2   5    20  0
+
+# outage opens within 30 s: min_calls  calls_per_s  share_of_runs_opened
+# 20  0.5   0.000
+# 20  1     0.056
+# 20  2     0.991
+# 20  3     1.000
+# 20  4     1.000
+# 20  5     1.000
+# 20  10    1.000
+# 20  20    1.000
+# 20  50    1.000
+# 10  0.5   0.260
+# 10  1     0.973
+# 10  2     1.000
+# 10  3     1.000
+# 10  4     1.000
+# 10  5     1.000
+# 10  10    1.000
+# 10  20    1.000
+# 10  50    1.000
