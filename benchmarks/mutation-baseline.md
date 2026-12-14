@@ -65,6 +65,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `probe-wiring-selftest.sh` | 77 |
 | `prove-mutation-selftest.sh` | 22 |
 | `provenance-headers-selftest.sh` | 12 |
+| `race-classes-selftest.sh` | 29 |
 | `replay-corpus-shape-selftest.sh` | 7 |
 | `row-catalogue-selftest.sh` | 37 |
 | `row-vacuity-sweep-selftest.sh` | 19 |
