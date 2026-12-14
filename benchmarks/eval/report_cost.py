@@ -8,6 +8,8 @@ tokens_out, tokens_cached; cached is a subset of tokens_in, the cell shows `N (P
 before the field existed carry no tokens_cached and print n/a. A missing or null field prints `n/a`, never 0.
 Cost is estimated ONLY with --rates FILE (JSON: {"in": usd_per_Mtok,
 "out": usd_per_Mtok[, "cached": usd_per_Mtok]}); there are no built-in prices.
+`--by arm,task,prompt_variant` groups by the paraphrase a cell ran (benchmarks/eval/lib/variant.py; rows of a task without variants print n/a) and
+adds a SPREAD section: for each group of the other --by fields that ran >= 2 variants, the pass rate of each and max - min in points.
 Exit 2 on no readable rows (empty input is never a silent ok), 1 on bad input.
 """
 import json
@@ -97,6 +99,29 @@ def line(label, a):
                        fmt(a["out"], 0), cached, fmt(a["cost"], 4) if a["cost"] is not None else NA])
 
 
+def spread_lines(rows, by):
+    """prompt sensitivity: per group of the other --by fields, the pass rate of each prompt_variant and the max - min spread (points)."""
+    others = [k for k in by if k != "prompt_variant"]
+    groups = {}
+    for r in rows:
+        if r.get("prompt_variant") is None:
+            continue
+        key = tuple(str(r.get(k)) if r.get(k) is not None else NA for k in others)
+        groups.setdefault(key, {}).setdefault(str(r["prompt_variant"]), []).append(r)
+    out = []
+    for key in sorted(groups):
+        per = groups[key]
+        if len(per) < 2:
+            continue
+        rates = {v: 100.0 * sum(1 for r in rs if r.get("pass") is True) / len(rs) for v, rs in per.items()}
+        out.append("SPREAD %s: %s | max-min = %s points over %d variants" % (
+            "/".join(key) or "all", ", ".join("%s %d/%d" % (v, sum(1 for r in per[v] if r.get("pass") is True), len(per[v])) for v in sorted(per)),
+            fmt(max(rates.values()) - min(rates.values()), 1), len(per)))
+    if not out:
+        out.append("SPREAD: no group ran two or more prompt variants (n/a)")
+    return out
+
+
 def main(argv):
     rates, paths, by = None, [], ["arm", "task", "host"]
     it = iter(argv)
@@ -130,6 +155,9 @@ def main(argv):
     for key in sorted(groups):
         print(line("/".join(key), agg(groups[key], rates)))
     print(line("TOTAL", agg(rows, rates)))
+    if "prompt_variant" in by:
+        for l in spread_lines(rows, by):
+            print(l)
     if not rates:
         print("est_cost_usd is n/a: pass --rates FILE (no built-in prices)")
     return 0

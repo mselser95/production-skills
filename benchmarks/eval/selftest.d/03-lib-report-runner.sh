@@ -224,3 +224,104 @@ if [[ "$mk_eval" == *'for p in $(EVAL_PARTS); do bash benchmarks/eval/selftest.s
    && "$mk_parts" == "$(bash "$here/selftest.sh" --parts)" ]]; then ok=0; else ok=1; fi
 note "13i make eval runs EVERY selftest part (Makefile EVAL_PARTS == selftest.sh --parts), then libtests and lint (eval-extras); eval-leg runs one" $ok "eval: $mk_eval | extras: $mk_extras | leg: $mk_leg | parts: $mk_parts"
 
+
+# ---- 7pv: the optional prompt-paraphrase axis (lib/variant.py; prompt.variants/*.md): selection by rep, the row field, the lint refusals, the grouping ----
+# A task with 2 variants has the pool [base, a, b]; rep r runs pool[r mod 3], the same for every arm, and the row names it. Mutants (ONE exact replacement of
+# the guarded code, asserted applied) must turn each case RED.
+PV="$tmp/pv"; rm -rf "$PV"; mkdir -p "$PV"
+pv_base="Create done.txt in the repo, please. This is the base wording of the task; it is long enough to leave room for a paraphrase."
+pv_task() { # pv_task <root> <id>: a dev task with two variants (rewordings of the base, in the length bounds)
+  local d; d="$(mktask "$1" prod-review "$2" dev good "$pv_base")"; mkdir -p "$d/prompt.variants"
+  printf 'Please make a file called done.txt in the repository. This is the first rewording of the task, with enough text for a check.\n' >"$d/prompt.variants/a.md"
+  printf 'In the repo, add done.txt. This is the second rewording of the same task, written the way another requester might.\n' >"$d/prompt.variants/b.md"
+  echo "$d"
+}
+pvt="$(pv_task "$PV/c" pv-t)"
+pv_pick() { # pv_pick <variant.py> <task> -> "name:first-words" per rep 0..5, space separated
+  local r o=""; for r in 0 1 2 3 4 5; do o="$o $(python3 -I -B "$1" name "$2" "$r"):$(python3 -I -B "$1" text "$2" "$r" | cut -c1-12 | tr ' ' '_')"; done; echo "${o# }"; }
+pv_want="base:Create_done. a:Please_make_ b:In_the_repo, base:Create_done. a:Please_make_ b:In_the_repo,"
+kp="$(pv_pick "$here/lib/variant.py" "$pvt")"; if [[ "$kp" == "$pv_want" ]]; then ok=0; else ok=1; fi
+note "7pv1 variant.py picks pool[rep mod 3] (base, a, b, base, a, b), the text matching the name" $ok "got: $kp"
+mkdir -p "$PV/m1"; sed 's/names\[rep % len(names)\]/XX/;s/i = rep % len(names)/i = 0/' "$here/lib/variant.py" >"$PV/m1/variant.py"
+if cmp -s "$here/lib/variant.py" "$PV/m1/variant.py"; then note "7pv1-m mutation applied" 1 "sed changed nothing"
+else kp="$(pv_pick "$PV/m1/variant.py" "$pvt")"; if [[ "$kp" != "$pv_want" ]]; then ok=0; else ok=1; fi
+  note "7pv1-m mutant (always variant 0) is RED on the selection case" $ok "got: $kp"; fi
+# the runner: the host receives the picked wording and the row names it; a task with no variants gets no field and the unchanged prompt
+for rp in 0 1 2 3; do
+  mkdir -p "$PV/t$rp"; inroot
+  env STUB_MODE=solve STUB_SOLVE_CMD="$pvt/reference/solve.sh" EVAL_SKILLS_ROOT="$skills" EVAL_KEEP=1 TMPDIR="$PV/t$rp" \
+    "$GUARD" bash "$here/run.sh" --task "$pvt" --arm skill --host stub --rep "$rp" --out "$PV/r.jsonl" >/dev/null 2>&1
+done
+kp="$(python3 -I -B -c 'import json,sys; print(" ".join(str(json.loads(l).get("prompt_variant")) for l in open(sys.argv[1])))' "$PV/r.jsonl")"
+if [[ "$kp" == "base a b base" ]]; then ok=0; else ok=1; fi; note "7pv2 run.sh rep 0..3 writes prompt_variant base a b base into the rows" $ok "got: $kp"
+rec="$(find "$PV/t1" -name stub-record.txt | head -1)"; if [[ -n "$rec" ]] && section "$rec" prompt | grep -q 'first rewording' && ! section "$rec" prompt | grep -q 'base wording'; then ok=0; else ok=1; fi
+note "7pv3 the host of rep 1 receives variant a's text, not the base prompt" $ok "prompt: $([[ -n "$rec" ]] && section "$rec" prompt | head -c 120)"
+rec="$(find "$PV/t3" -name stub-record.txt | head -1)"; if [[ -n "$rec" ]] && section "$rec" prompt | grep -q 'base wording'; then ok=0; else ok=1; fi
+note "7pv3b rep 3 (3 mod 3) wraps to the base prompt" $ok "prompt: $([[ -n "$rec" ]] && section "$rec" prompt | head -c 120)"
+r="$tmp/r7pv.jsonl"; cell "$r" "$good" skill solve
+if [[ "$(rowval "$r" prompt_variant)" == "<absent>" ]]; then ok=0; else ok=1; fi; note "7pv4 a task without prompt.variants/ writes no prompt_variant field" $ok "row: $(cut -c1-200 "$r" 2>&1)"
+# lint: one fixture corpus per refusal; each must exit 1 naming the problem, and the good one must exit 0
+pv_lint() { # pv_lint <lint dir> <corpus> -> exit code and output of lint.sh
+  bash "$1/lint.sh" "$2" 2>&1; echo "rc=$?"; }
+pv_corpus() { # pv_corpus <name> <mutator: a command run with the task dir>: a corpus with a heldout task and the variant task, then the mutation of the variant task
+  local c="$PV/c-$1" d; rm -rf "$c"; mktask "$c" prod-review pv-h heldout good >/dev/null; d="$(pv_task "$c" pv-t)"; shift; "$@" "$d"; }
+pv_same() { printf '%s\n' "$pv_base" >"$1/prompt.variants/a.md"; }
+pv_wsonly() { printf '%s  \n\n' "${pv_base/ please. / please.  }" >"$1/prompt.variants/a.md"; }
+pv_long() { python3 -I -B -c 'import sys; print(sys.argv[1] * 3)' "$pv_base" >"$1/prompt.variants/a.md"; }
+pv_short() { echo "Make done.txt now please ok" >"$1/prompt.variants/a.md"; }
+pv_leak() { printf 'Please make a file called done.txt in the repository; use prod-review for it. First rewording, with enough text here.\n' >"$1/prompt.variants/a.md"; }
+pv_grader() { sed 's/second/third/' "$1/prompt.variants/b.md" >"$1/prompt.variants/grade.sh"; }
+pv_empty() { rm -f "$1"/prompt.variants/*; }
+pv_blank() { printf '\n\n' >"$1/prompt.variants/a.md"; }
+pv_nop() { :; }
+pv_corpus ok pv_nop; kp="$(pv_lint "$here" "$PV/c-ok")"; if [[ "$kp" == *"lint: ok"* && "$kp" == *"rc=0" ]]; then ok=0; else ok=1; fi
+note "7pv5 lint.sh accepts a task whose two variants are distinct, in the length bounds, with the one grader" $ok "got: $(printf '%s' "$kp" | tail -n 4)"
+for m in "same:pv_same:identical" "wsonly:pv_wsonly:identical" "long:pv_long:outside" "short:pv_short:shorter" "leak:pv_leak:names the skill" "grader:pv_grader:not a regular" "empty:pv_empty:no \*.md variant" "blank:pv_blank:is empty"; do
+  mid="${m%%:*}"; rest="${m#*:}"; fn="${rest%%:*}"; want="${rest#*:}"
+  pv_corpus "$mid" "$fn"; kp="$(pv_lint "$here" "$PV/c-$mid")"
+  if [[ "$kp" == *"$(printf '%s' "$want" | sed 's/\\//g')"* && "$kp" == *"rc=1" ]]; then ok=0; else ok=1; fi
+  note "7pv6-$mid lint.sh refuses a variant that is '$mid' (exit 1, names '$want')" $ok "got: $(printf '%s' "$kp" | tail -n 3)"
+done
+# mutants of the lint (lint.sh validate): identical accepted; length unbounded; the grader file tolerated; lint.sh no longer calls the check
+pv_mut() { # pv_mut <file> <exact old> <exact new> <out>: ONE exact replacement; exit 1 when the old text is absent (mutation not applied)
+  python3 -I -B -c 'import sys
+s=open(sys.argv[1]).read()
+if sys.argv[2] not in s: sys.exit(1)
+open(sys.argv[4],"w").write(s.replace(sys.argv[2],sys.argv[3],1))' "$@"; }
+pv_mutlint() { # pv_mutlint <id> <corpus id> <old> <new>: lint dir with variant.py mutated; case RED iff that corpus then exits 0
+  local mid="$1" cs="$2" md="$PV/ml-$1"
+  rm -rf "$md"; mkdir -p "$md"; cp -R "$here/lint.sh" "$here/promotion-check.sh" "$here/lib" "$md/"
+  if ! pv_mut "$here/lint.sh" "$3" "$4" "$md/lint.sh"; then note "7pv6-$mid-m mutation applied" 1 "old text not found"; return; fi
+  kp="$(pv_lint "$md" "$PV/c-$cs")"; if [[ "$kp" == *"rc=0" ]]; then ok=0; else ok=1; fi
+  note "7pv6-$mid-m mutant lint.sh ($mid) lets the '$cs' variant through (lint exit 0 = the case above is RED)" $ok "got: $(printf '%s' "$kp" | tail -n 3)"
+}
+pv_mutlint ident same 'if k in seen:' 'if False:'
+pv_mutlint norm wsonly 'norm = lambda s: re.sub(r"\s+", " ", s).strip().casefold()' 'norm = lambda s: s'
+pv_mutlint len long 'if base and not (0.6' 'if False and not (0.6'
+pv_mutlint file grader 'if not (fn.endswith(".md") and os.path.isfile(p) and not os.path.islink(p)):' 'if False:'
+pv_mutlint leak leak 'if dskill.lower() in s.lower():' 'if False:'
+pv_mutlint off same 'if os.path.isdir(vdir):' 'if False:'
+# grouping: report_cost --by prompt_variant and power.py list the variants and the spread; rows without the field print n/a / add no section
+cat >"$PV/rows.jsonl" <<'ROWS'
+{"task":"t","arm":"skill","host":"stub","skill":"s","split":"dev","pass":true,"prompt_variant":"base","skill_sha":"a"}
+{"task":"t","arm":"skill","host":"stub","skill":"s","split":"dev","pass":true,"prompt_variant":"base","skill_sha":"a"}
+{"task":"t","arm":"skill","host":"stub","skill":"s","split":"dev","pass":false,"prompt_variant":"a","skill_sha":"a"}
+{"task":"t","arm":"skill","host":"stub","skill":"s","split":"dev","pass":true,"prompt_variant":"a","skill_sha":"a"}
+ROWS
+kp="$(python3 -I -B "$here/report_cost.py" --by arm,task,prompt_variant "$PV/rows.jsonl" 2>&1)"
+if [[ "$kp" == *"skill/t/base | 2 | 2/2 (100%)"* && "$kp" == *"skill/t/a | 2 | 1/2 (50%)"* && "$kp" == *"SPREAD skill/t: a 1/2, base 2/2 | max-min = 50.0 points over 2 variants"* ]]; then ok=0; else ok=1; fi
+note "7pv7 report_cost --by arm,task,prompt_variant groups per variant and prints the spread (50.0 points)" $ok "got: $kp"
+kp="$(python3 -I -B "$here/report_cost.py" "$PV/rows.jsonl" 2>&1)"; if [[ "$kp" != *SPREAD* && "$kp" == *"skill/t/stub | 4 | 3/4 (75%)"* ]]; then ok=0; else ok=1; fi
+note "7pv7b report_cost without prompt_variant in --by pools the cells and prints no SPREAD line" $ok "got: $kp"
+kp="$(python3 -I -B "$here/power.py" "$PV/rows.jsonl" 2>&1 | grep -A2 'prompt sensitivity')"; if [[ "$kp" == *"spread=0.50"*"a 1/2"*"base 2/2"* ]]; then ok=0; else ok=1; fi
+note "7pv8 power.py lists the cell's variants with n/k and the spread 0.50" $ok "got: $kp"
+kp="$(python3 -I -B "$here/power.py" --by-variant "$PV/rows.jsonl" 2>&1 | grep -c ' t@')"; if [[ "$kp" == 2 ]]; then ok=0; else ok=1; fi
+note "7pv8b power.py --by-variant splits the cell into t@base and t@a" $ok "t@ lines: $kp"
+sed 's/,"prompt_variant":"[a-z]*"//' "$PV/rows.jsonl" >"$PV/rows0.jsonl"; kp="$(python3 -I -B "$here/power.py" "$PV/rows0.jsonl" 2>&1)"
+if [[ "$kp" != *"prompt sensitivity"* && "$(python3 -I -B "$here/power.py" --json "$PV/rows0.jsonl" | grep -c variant_spread)" == 0 ]]; then ok=0; else ok=1; fi
+note "7pv8c power.py on rows without prompt_variant adds no section and no JSON key" $ok "got: $(printf '%s' "$kp" | head -n 3)"
+mkdir -p "$PV/mr"
+if ! pv_mut "$here/power.py" 'c.setdefault(k, {}).setdefault(str(r["prompt_variant"]), []).append' 'c.setdefault(k, {}).setdefault("x", []).append' "$PV/mr/power.py"; then note "7pv8-m mutation applied" 1 "old text not found"
+else kp="$(python3 -I -B "$PV/mr/power.py" "$PV/rows.jsonl" 2>&1 | grep -c 'prompt sensitivity')"; if [[ "$kp" == 0 ]]; then ok=0; else ok=1; fi
+  note "7pv8-m mutant power.py (all rows folded into one variant) is RED on the variant-list case" $ok "sections: $kp"; fi
+rm -rf "$PV"
