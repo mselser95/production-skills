@@ -123,12 +123,14 @@ check "shard: bad --shard values and a non-selftests target are refused (exit 2)
 cat "$T/res0.tsv" "$T/res1.tsv" > "$T/resfull.tsv"
 awk 'NR == 1' "$T/res0.tsv" > "$T/line1"
 # ---- the weight generator (scripts/selftest-weights.sh): results TSV -> one row per suite, resolve order, seconds rounded UP ----
+# EVERY duration fed to the generator below is pinned (resround.tsv): the suites' own measured wall time (res0/res1) varies with the runner
+# (CI measured f and g at 3 s on 9eb12498 where the row expects 1), so no weight row may depend on it.
 G="$T/gen"; mkdir -p "$G"; cp -R "$B/scripts" "$B/benchmarks" "$G/"; rm -f "$G/benchmarks/selftest-weights.tsv"
 gen() { (cd "$G" && bash scripts/selftest-weights.sh "$@" 2>&1); }
 rows() { awk -F'\t' '!/^#/ && NF { printf "%s%s:%s", (n++ ? " " : ""), substr($1, 15, 1), $2 } END { print "" }' "$G/benchmarks/selftest-weights.tsv"; }
-awk -F'\t' -v OFS='\t' '$2 == "selftest:scripts/tests/a-selftest.sh" { $5 = 1001 } $2 == "selftest:scripts/tests/b-selftest.sh" { $5 = 2000 } $2 == "selftest:scripts/tests/c-selftest.sh" { $5 = 0 } { print }' "$T/resfull.tsv" > "$T/resround.tsv"
+awk -F'\t' -v OFS='\t' '$2 == "selftest:scripts/tests/a-selftest.sh" { $5 = 1001 } $2 == "selftest:scripts/tests/b-selftest.sh" { $5 = 2000 } $2 == "selftest:scripts/tests/c-selftest.sh" { $5 = 0 } $2 == "selftest:scripts/tests/d-selftest.sh" { $5 = 1 } $2 == "selftest:scripts/tests/e-selftest.sh" { $5 = 1000 } $2 == "selftest:scripts/tests/f-selftest.sh" { $5 = 999 } $2 == "selftest:scripts/tests/g-selftest.sh" { $5 = 1 } { print }' "$T/resfull.tsv" > "$T/resround.tsv"
 gen "$T/resround.tsv" rA >/dev/null; rc=$?
-check "weights generator: exit 0; one row per suite in resolve order; seconds rounded UP, at least 1 (1001 ms -> 2, 2000 -> 2, 0 -> 1)" "0 a:2 b:2 c:1 d:1 e:1 f:1 g:1" "$rc $(rows)"
+check "weights generator: exit 0; one row per suite in resolve order; seconds rounded UP, at least 1 (1001 ms -> 2, 2000 -> 2, 0 -> 1, 1 -> 1, 999 -> 1, 1000 -> 1)" "0 a:2 b:2 c:1 d:1 e:1 f:1 g:1" "$rc $(rows)"
 check "weights generator: the generated table makes the plan work (exit 0)" "0" "$(cd "$G" && bash scripts/evidence-record.sh --shard-plan 3 >/dev/null 2>&1; echo $?)"
 cp "$G/benchmarks/selftest-weights.tsv" "$T/gen.ok"
 grep -v 'g-selftest' "$T/resfull.tsv" > "$T/resnog.tsv"; out=$(gen "$T/resnog.tsv" rA); rc=$?
