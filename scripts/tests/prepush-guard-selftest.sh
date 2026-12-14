@@ -189,6 +189,38 @@ try gghost ch_gate_ghost;          check "@gate row naming a gate evidence-recor
 GXMARK="$T/gxmark" bash scripts/prepush-guard.sh --plan --base master --head b-gbad > "$T/out.plan" 2>&1; echo $? > "$T/rc.plan"
 check "--plan: exit 0, names the gate and an estimate, and RUNS nothing (the gate left no mark)" "0 yes yes no" "$(rc plan) $(has "$T/out.plan" 'select	job	gate-gx') $(has "$T/out.plan" 'estimate	') $([ -e "$T/gxmark" ] && echo yes || echo no)"
 
+# --- red master (2026-12-13): a push onto a master whose newest concluded CI run is a failure is refused, unless it says it is the fix
+git checkout -q master; echo m2 > notes/m2.md; git add -A; git commit -q --no-verify -m m2; git push -q --no-verify origin master || exit 2
+M2=$(git rev-parse HEAD); M1=$(git rev-parse HEAD^)
+cat > "$T/ci-stub.sh" <<'X'
+#!/usr/bin/env bash
+# stub of scripts/ci-status.sh: `conclusion <sha>` answers from $CI_TSV ("<sha> <state>" lines), else `unknown`
+[ "$1" = conclusion ] || exit 64
+s=$(awk -v k="$2" '$1 == k {print $2}' "$CI_TSV"); echo "${s:-unknown}"
+X
+chmod +x "$T/ci-stub.sh"
+ci() { printf '%s\n' "$@" > "$T/ci.tsv"; }   # ci "<sha> <state>" ...
+RM="PREPUSH_CI_STATUS=$T/ci-stub.sh CI_TSV=$T/ci.tsv"
+ci "$M2 failure"
+try red1 ch_clean $RM;             check "red master (tip failed): push REFUSED, names the red sha" "1 yes yes" "$(rc red1) $(has "$T/out.red1" 'REFUSED') $(has "$T/out.red1" "${M2:0:8}")"
+try red2 ch_clean $RM PREPUSH_RED_MASTER=fix; check "red master + PREPUSH_RED_MASTER=fix: the fix-forward push goes through, loudly" "0 yes" "$(rc red2) $(has "$T/out.red2" 'fix-forward')"
+ci "$M2 success"
+try red3 ch_clean $RM;             check "green master control: the same push is allowed" "0 no" "$(rc red3) $(has "$T/out.red3" 'REFUSED')"
+ci "$M2 cancelled" "$M1 failure"
+try red4 ch_clean $RM;             check "tip cancelled, the commit below it red: the walk passes the cancelled run and REFUSES" "1 yes" "$(rc red4) $(has "$T/out.red4" "${M1:0:8}")"
+ci "$M2 pending" "$M1 failure"
+try red4p ch_clean $RM;            check "tip pending, below it red: refused too (no concluded run newer than the red one)" "1" "$(rc red4p)"
+ci "$M2 success" "$M1 failure"
+try red5 ch_clean $RM;             check "tip green over an older red: allowed (the red is fixed)" "0" "$(rc red5)"
+ci "$M2 failure"
+try red6 ch_clean $RM PREPUSH_RED_WALK=0; check "PREPUSH_RED_WALK=0 reads nothing: allowed (the bound is real)" "0" "$(rc red6)"
+ci "$M2 failure"
+try red7 ch_clean PREPUSH_CI_STATUS=$T/none.sh CI_TSV=$T/ci.tsv; check "ci-status unreadable: fails OPEN (CI is the net), push allowed" "0" "$(rc red7)"
+try red8 ch_clean $RM CI=true;     check "under CI the check is skipped" "0" "$(rc red8)"
+rm -f "$T/ci.tsv"; printf '#!/usr/bin/env bash\necho unknown\n' > "$T/ci-stub.sh"
+try red9 ch_clean $RM;             check "ci-status knows nothing about the tip: allowed" "0" "$(rc red9)"
+git checkout -q master
+
 # the REAL mapping rows, replayed on diffs shaped like the commits that broke master (hermetic: a scratch repo holding the real table,
 # the real evidence-record.sh and the real guard; the changed paths are the ones those commits touched)
 F2="$T/fx/real"; git init -q -b master "$F2" || exit 2

@@ -15,12 +15,16 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.dont_write_bytecode = True  # a grader run without -B must not leave lib/__pycache__ behind
+import gitenv  # noqa: E402
+
 PLAN = ".prod/context/change-plan.yaml"
 ACTIONS = ("create", "modify", "delete")
 
 
 def git(wd, *a):
-    env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+    env = gitenv.with_nomaint(dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1"))
     return subprocess.run(["git", "-C", wd, "-c", "core.quotepath=off"] + list(a), capture_output=True, env=env, check=True).stdout
 
 

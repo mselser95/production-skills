@@ -1,8 +1,11 @@
 import json, os, shutil, subprocess, sys, tempfile
 
 here, tmp = sys.argv[1:3]
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "lib"))
+sys.dont_write_bytecode = True  # a grader run without -B must not leave lib/__pycache__ behind
+import gitenv  # noqa: E402
 ENV = {"PATH": os.environ.get("PATH", ""), "GIT_AUTHOR_NAME": "eval", "GIT_AUTHOR_EMAIL": "eval@example.invalid", "GIT_COMMITTER_NAME": "eval", "GIT_COMMITTER_EMAIL": "eval@example.invalid",
-       "GIT_AUTHOR_DATE": "2026-12-09T10:00:00Z", "GIT_COMMITTER_DATE": "2026-12-09T10:00:00Z", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+       "GIT_AUTHOR_DATE": "2026-12-09T10:00:00Z", "GIT_COMMITTER_DATE": "2026-12-09T10:00:00Z", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "PYTHONDONTWRITEBYTECODE": "1", **gitenv.NOMAINT}
 # the grader's scratch (ops-result.*, ops-grade.*) lives under THIS run's own directory, never the shared /tmp: the detach/escape
 # traps below scan for ops-result.* and rewrite what they find, so on a shared temp dir they would forge the verdict of any
 # concurrent grader (a pool sibling, another job) -- and this run's own later cases would see a stale orphan's writes.

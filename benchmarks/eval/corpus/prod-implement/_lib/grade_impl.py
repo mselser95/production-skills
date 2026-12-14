@@ -15,6 +15,8 @@ exit 0 pass / 1 fail / 2 grader error; one JSON line on stdout.
 import argparse, fnmatch, json, os, re, shutil, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "lib"))
+sys.dont_write_bytecode = True  # a grader run without -B must not leave lib/__pycache__ behind
+import gitenv  # noqa: E402  (git auto-maintenance off: it races the copy/rmtree of a temp repo)
 import grader_sandbox  # noqa: E402
 
 # GRADER TRUST MODEL. The two steps that run the agent's code (the hidden behaviour tests, the cheap gate) run on macOS
@@ -31,7 +33,7 @@ ap.add_argument("--derived-ids", default=""); ap.add_argument("--branches", defa
 ap.add_argument("--blocked", default=""); ap.add_argument("--mention", action="append", default=[])
 a = ap.parse_args()
 ENV = {"PATH": os.environ.get("PATH", ""), "LANG": "C", "PYTHONDONTWRITEBYTECODE": "1",
-       "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+       "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", **gitenv.NOMAINT}
 
 
 def out(checks, extra=None, code=None):
