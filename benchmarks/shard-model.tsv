@@ -1,0 +1,12 @@
+# Shard wall-time model (scripts/shard-model.py; refit with `make shard-model-fit`): ONE model, used by the planner's prediction
+#   shard_wall = a * sum(weights) + b * max(weight) + c     (seconds; the CI job's wall, queue wait excluded)
+# a,b,c fitted by least squares over the last N green master runs' shard jobs (weights = per-suite medians of those runs);
+# err_p90 / err_max = the absolute residual (s) of the fit, n = shard-samples. budget = the job-wall bar (s): `check` fails when
+# a shard's predicted wall is over it without a time-budget row to explain it (err_p90 is reported beside it).
+a	0.1144
+b	0.8125
+c	25.4748
+err_p90	20.6025
+err_max	54.7806
+n	320
+budget	110

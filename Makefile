@@ -25,7 +25,7 @@
 
 SHELL := /usr/bin/env bash
 PROBES := _shared/probes
-.PHONY: help suite suite-status forward-clock grype-db-bump pin-drift hooks doctor prepush prepush-registry prepush-summary prepush-hygiene check-fast verify ci-status ci-durations weights-from-ci selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants flake-ledger
+.PHONY: help suite suite-status forward-clock grype-db-bump pin-drift hooks doctor prepush prepush-registry prepush-summary prepush-hygiene check-fast verify ci-status ci-durations shard-model-fit shard-plan-check weights-from-ci selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants flake-ledger
 
 help:
 	@echo "doctor      read-only environment check (python3+PyYAML under -I, shellcheck, actionlint/gitleaks pins, go, hooks, docker/strace/gh/ssh info); one line per item with the fix; exit 1 if a REQUIRED one is missing"
@@ -34,6 +34,7 @@ help:
 	@echo "check-fast  the cheap local gate (lint + workflow validation + the repo's own probes)"
 	@echo "verify      check-fast + every probe selftest + TCB verification"
 	@echo "weights-from-ci per-suite CI median of the last RUNS green master runs vs the weights table: make weights-from-ci RUNS=5 [ARGS=--write]"
+	@echo "shard-model-fit   refit the shard wall-time model (benchmarks/shard-model.tsv) from CI: make shard-model-fit RUNS=10 ARGS=\"--write --holdout\"; shard-plan-check N=32 predicts the plan"
 	@echo "ci-durations per-job p50/p90/max + critical path of the last N master runs: make ci-durations ARGS='-n 40' (manual)"
 	@echo "ci-status   CI conclusion of a commit from the shared cache: make ci-status ARGS='conclusion <sha>' (also wait, failures)"
 	@echo "suite       run ONE selftest suite and stamp the result for the pre-push guard's PREPUSH_HEAVY=ok: make suite S=scripts/tests/x-selftest.sh"
@@ -266,6 +267,16 @@ weights-from-ci:
 
 ci-durations:
 	@python3 -I -B scripts/ci-duration-report.py $(ARGS)
+
+# ONE model of a selftests shard's wall time (benchmarks/shard-model.tsv: wall = a*sum(weights) + b*max(weight) + c), refit from the last RUNS green
+# master runs' shard jobs and artifacts (cached under ~/.cache/shard-model). Without ARGS it only prints the fit and its error;
+# `make shard-model-fit ARGS="--write --holdout"` also reports the error on the newest run unseen, and rewrites the model file.
+# `make shard-plan-check N=32` predicts every shard of the plan and fails when the largest plus the fit's error is over the 110 s budget.
+shard-model-fit:
+	@python3 -I -B scripts/shard-model.py fit-live --runs $(or $(RUNS),10) $(ARGS)
+
+shard-plan-check:
+	@bash scripts/evidence-record.sh --shard-plan $(or $(N),32) | python3 -I -B scripts/shard-model.py check -
 
 selftests:
 	@bash scripts/evidence-record.sh --run selftests

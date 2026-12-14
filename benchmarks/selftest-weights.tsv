@@ -129,6 +129,7 @@ scripts/tests/select-example-selftest.sh	78
 scripts/tests/selection-to-assemble-selftest.sh	24
 scripts/tests/selftest-pool-selftest.sh	21
 scripts/tests/service-python-gates-selftest.sh	76
+scripts/tests/shard-model-selftest.sh	10
 scripts/tests/skill-audit-selftest.sh	13
 scripts/tests/sqlite-a-selftest.sh	70
 scripts/tests/sqlite-b-selftest.sh	38

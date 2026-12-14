@@ -1,0 +1,138 @@
+#!/usr/bin/env bash
+# shard-model-selftest.sh -- the ONE shard wall-time model (scripts/shard-model.py, benchmarks/shard-model.tsv):
+#   shard_wall = a * sum(weights) + b * max(weight) + c
+# Cases: synthetic CI data with KNOWN coefficients is recovered by `fit`; a held-out run is predicted within the fit's error; `predict` over a hand
+# plan gives the hand-computed seconds; `check` is red over the budget and green under it; the committed model parses and the committed plan at 32
+# shards passes `check`; mutations (drop the overhead term, drop the tail term, ignore the budget) each turn a case RED.
+# Usage: shard-model-selftest.sh      (hermetic: no network; the gh-backed `fetch` is not run)
+# provenance: candidate; ttl: 2027-06-30; pinning: false
+set -uo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+sm=$here/scripts/shard-model.py
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/shard-model.XXXXXX") || exit 2
+trap 'rm -rf -- "$tmp"' EXIT
+ok=0 bad=0
+check() { if [ "$2" = "$3" ]; then ok=$((ok + 1)); echo "ok   $1"; else bad=$((bad + 1)); echo "FAIL $1 -- want [$2] got [$3]"; fi; }
+py() { python3 -I -B "$@"; }
+
+# ---- synthetic CI data: 6 runs x 8 shards, wall = 0.25 * sum + 0.5 * max + 30 EXACTLY (known coefficients) ----
+gen() { # gen DIR NRUNS [NOISE]: NOISE = a deterministic +-NOISE s wobble per shard job (0 = exact)
+  py - "$1" "$2" "${3:-0}" <<'PY'
+import json, os, sys, datetime
+root, nruns, noise = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+t0 = datetime.datetime(2026, 12, 1, 10, 0, 0)
+f = lambda t: t.strftime("%Y-%m-%dT%H:%M:%SZ")
+for r in range(nruns):
+    d = os.path.join(root, str(1000 + r)); os.makedirs(d)
+    jobs = []
+    for sh in range(8):
+        # shard sh: suites of seconds 4+sh, 9, 3*(sh%4)+2, 7 (sums and maxima differ across shards, so the 3 coefficients are determined)
+        su = {"s%d/a" % sh: 4 + 3 * sh, "s%d/b" % sh: 9 + (sh % 3) * 11, "s%d/c" % sh: 3 * (sh % 4) + 2, "s%d/d" % sh: 7 + (sh * sh) % 5}
+        wall = 0.25 * sum(su.values()) + 0.5 * max(su.values()) + 30 + (((r * 7 + sh * 3) % (2 * noise + 1)) - noise if noise else 0)
+        with open(os.path.join(d, "results-%d.tsv" % sh), "w") as fh:
+            for k, v in su.items():
+                fh.write("\t".join(["v3", "selftest:" + k, "bash " + k, "0", str(int(v * 1000))] + ["x"] * 9) + "\n")
+        jobs.append({"n": "selftests (shard %d)" % sh, "s": f(t0), "c": f(t0 + datetime.timedelta(seconds=wall))})
+    with open(os.path.join(d, "jobs.jsonl"), "w") as fh:
+        fh.write("\n".join(json.dumps(j) for j in jobs) + "\n")
+PY
+}
+gen "$tmp/runs" 6
+fit_out=$(py "$sm" fit "$tmp/runs" 2>&1); rc=$?
+coef=$(printf '%s' "$fit_out" | sed -n 's/^fit on .*: a=\([0-9.-]*\) b=\([0-9.-]*\) c=\([0-9.-]*\)$/\1 \2 \3/p')
+check "fit: exit 0 on synthetic data" 0 "$rc"
+check "fit: the known coefficients a=0.25 b=0.50 c=30 are recovered (job walls are whole seconds: within 0.05, 1.0)" "ok" "$(py -c 'import sys; a,b,c=map(float,sys.argv[1:4]); print("ok" if abs(a-0.25)<0.05 and abs(b-0.5)<0.05 and abs(c-30)<1.0 else "off %s %s %s"%(a,b,c))' $coef)"
+ho=$(py "$sm" fit "$tmp/runs" --holdout 2 2>&1)
+check "fit --holdout: the held-out runs are reported with predicted and measured maxima" 1 "$(printf '%s' "$ho" | grep -c '^HELD-OUT 2 run(s): .*predicted max .* vs measured max')"
+check "fit --holdout: the held-out p90 error is within 2 s on exact data (the fit's own error bound)" "ok" "$(printf '%s' "$ho" | sed -n 's/^HELD-OUT .*abs error mean [0-9.]* s, p90 \([0-9.]*\) s.*/\1/p' | py -c 'import sys; print("ok" if float(sys.stdin.read())<2 else "wide")')"
+printf '%s\n' "$fit_out" > "$tmp/fit.out"
+py "$sm" fit "$tmp/runs" --write "$tmp/model.tsv" >/dev/null 2>&1
+check "fit --write: the model file carries every key" "a b c err_p90 err_max n budget" "$(grep -v '^#' "$tmp/model.tsv" | cut -f1 | tr '\n' ' ' | sed 's/ $//')"
+
+# ---- held-out, noisy data: 10 runs with a +-6 s wobble; fit on 7, predict the 3 unseen: predicted max and p90 land within twice the fit's own max error of the measured ----
+gen "$tmp/noisy" 10 6
+ho=$(py "$sm" fit "$tmp/noisy" --holdout 3 2>&1)
+err_max=$(printf '%s' "$ho" | sed -n 's/^in-sample abs error: .*max \([0-9.]*\) s$/\1/p')
+verdict=$(printf '%s' "$ho" | py -c '
+import re, sys
+t = sys.stdin.read(); em = 2 * float(sys.argv[1])
+m = re.search(r"predicted max ([0-9.]+) vs measured max ([0-9.]+); predicted p90 ([0-9.]+) vs measured p90 ([0-9.]+)", t)
+pm, mm, pp, mp = map(float, m.groups())
+print("within" if abs(pm - mm) <= em and abs(pp - mp) <= em else "off %s" % (m.groups(),))' "$err_max")
+check "held-out noisy runs: predicted max and p90 are within twice the fit's max error (2 x $err_max s: the max of a sample is an extreme) of the measured" within "$verdict"
+
+# ---- predict / check on a hand plan: shard 0 = {40, 20} -> 0.25*60 + 0.5*40 + 30 = 65; shard 1 = {10, 10, 10} -> 7.5 + 5 + 30 = 42.5 ----
+printf '# m\na\t0.25\nb\t0.5\nc\t30\nerr_p90\t5\nerr_max\t9\nn\t10\nbudget\t110\n' > "$tmp/hand.model"
+printf 'x/big.sh\t40\nx/mid.sh\t20\nx/t1.sh\t10\nx/t2.sh\t10\nx/t3.sh\t10\n' > "$tmp/hand.weights"
+printf '0\tx/big.sh\n0\tx/mid.sh\n1\tx/t1.sh\n1\tx/t2.sh\n1\tx/t3.sh\n' > "$tmp/hand.plan"
+pr() { py "${1:-$sm}" predict "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "$tmp/hand.model" 2>&1; }
+check "predict: shard 0 {40,20} is 65.0 s and shard 1 {10,10,10} is 42.5 s (a*sum + b*max + c)" "0	60	40	65.0 1	30	10	42.5" "$(pr | sed -n '1,2p' | tr '\n' ' ' | sed 's/ $//')"
+check "predict: the summary line names the max (65.0), p90 and the budget" "max	65.0	p90	65.0	budget	110	err_p90	5.0" "$(pr | tail -n 1)"
+py "$sm" check "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "$tmp/hand.model" >"$tmp/c.out" 2>&1; rc=$?
+check "check: 65 <= 110 is green (exit 0)" 0 "$rc"
+sed 's/^budget.*/budget\t64/' "$tmp/hand.model" > "$tmp/tight.model"
+printf '*suite\t60\n' > "$tmp/nodebt.tsv"; printf '*suite\t60\nx/big.sh\t40\tdebt\n' > "$tmp/debt.tsv"
+py "$sm" check "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "$tmp/tight.model" --debt "$tmp/nodebt.tsv" >"$tmp/c.out" 2>&1; rc=$?
+check "check: a shard predicted at 65 s over a 64 s budget is red (exit 1) and names shard 0" "1 1" "$rc $(grep -c '^FAIL shard 0: predicted 65 s > budget 64 s (sum 60, longest suite 40; fit error p90 5 s)' "$tmp/c.out")"
+py "$sm" check "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "$tmp/tight.model" --debt "$tmp/debt.tsv" >"$tmp/c.out" 2>&1; rc=$?
+check "check: the same shard holding a suite with a time-budget row is DEBT, printed, exit 0" "0 1" "$rc $(grep -c '^DEBT shard 0: .* -- holds x/big.sh' "$tmp/c.out")"
+printf '0\tx/nope.sh\n' > "$tmp/unk.plan"
+py "$sm" check "$tmp/unk.plan" --weights "$tmp/hand.weights" --model "$tmp/hand.model" >/dev/null 2>&1; rc=$?
+check "check: a suite with no weight row is exit 2 (nothing checked, never a pass)" 2 "$rc"
+printf '' > "$tmp/empty.plan"
+py "$sm" check "$tmp/empty.plan" --model "$tmp/hand.model" >/dev/null 2>&1; rc=$?
+check "check: an empty plan is exit 2" 2 "$rc"
+printf '0\tx/big.sh\n0\tx/mid.sh\n' | py "$sm" check - --weights "$tmp/hand.weights" --model "$tmp/hand.model" >/dev/null 2>&1; rc=$?
+check "check: the plan can come on stdin (the make target pipes the planner into it)" 0 "$rc"
+
+# ---- the committed artefacts: the model parses, and the REAL plan at 32 shards passes the check ----
+check "committed model: benchmarks/shard-model.tsv has every key and a budget of 110" "110" "$(py "$sm" predict "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "$here/benchmarks/shard-model.tsv" 2>&1 | tail -n 1 | cut -f6)"
+bash "$here/scripts/evidence-record.sh" --shard-plan 32 > "$tmp/real.plan" 2>/dev/null
+out=$(py "$sm" check "$tmp/real.plan" 2>&1); rc=$?
+check "committed plan: evidence-record.sh --shard-plan 32 predicted by the committed model: no shard over the budget except time-budget debt ($(printf '%s' "$out" | tail -n 1))" 0 "$rc"
+check "committed plan: all 32 shards are predicted (the planner and the model see the same bins)" 32 "$(py "$sm" predict "$tmp/real.plan" | grep -c '^[0-9]')"
+
+# ---- the PLANNER uses the model: a scratch tree of six fake suites (weights a20 b18 c3 d3 e3 f3), N=2, model a=0.2 b=1.0 ----
+# plain LPT (no model file):   {a d f} 26 | {b c e} 24 -> predicted max 0.2*26 + 20 = 25.2
+# model-aware (the model file): {a} | {b c d e f}        -> predicted max max(0.2*20 + 20, 0.2*30 + 18) = 24: the heavy suite is alone, the light ones share
+B="$tmp/repo"; mkdir -p "$B/scripts/tests" "$B/benchmarks" "$B/gates"; printf '#!/usr/bin/env bash\nexit 0\n' > "$B/gates/agg.sh"
+cp "$here/scripts/run-once.sh" "$B/scripts/run-once.sh"
+R_GATES='  "probe-selftests|bash gates/agg.sh"' R_SUITE_GLOBS="  'scripts/tests/*-selftest.sh'" R_SUITE_TEMPLATE='' R_SUITE_REQUIRED='' R_PRE_IDS='' R_POST_IDS='' R_AGG_IDS='probe-selftests' \
+awk '
+  /^(GATES|SUITE_GLOBS|SUITE_TEMPLATE|SUITE_REQUIRED)=\(/ { match($0, /^[A-Z_]+/); n = substr($0, 1, RLENGTH); print n "=("; t = ENVIRON["R_" n]; if (t != "") print t; print ")"; skip = 1; next }
+  skip { if ($0 ~ /^\)/) skip = 0; next }
+  /^(PRE_IDS|POST_IDS|AGG_IDS)=\(/ { match($0, /^[A-Z_]+/); n = substr($0, 1, RLENGTH); print n "=(" ENVIRON["R_" n] ")"; next }
+  { print }' "$here/scripts/evidence-record.sh" > "$B/scripts/evidence-record.sh"
+for x in a b c d e f; do printf '#!/usr/bin/env bash\nexit 0\n' > "$B/scripts/tests/$x-selftest.sh"; done
+printf 'scripts/tests/a-selftest.sh\t20\nscripts/tests/b-selftest.sh\t18\nscripts/tests/c-selftest.sh\t3\nscripts/tests/d-selftest.sh\t3\nscripts/tests/e-selftest.sh\t3\nscripts/tests/f-selftest.sh\t3\n' > "$B/benchmarks/selftest-weights.tsv"
+git -C "$B" init -q . && git -C "$B" add -A && git -C "$B" -c user.email=t@t -c user.name=t commit -q -m base
+shape() { (cd "$B" && bash scripts/evidence-record.sh --shard-plan 2 2>&1 | awk -F'\t' 'BEGIN { prev = "x" } { printf "%s%s", ($1 == prev ? " " : (NR > 1 ? " | " : "")), substr($2, 15, 1); prev = $1 } END { print "" }'); }
+check "planner without a model file is the plain LPT: a d f | b c e" "a d f | b c e" "$(shape)"
+printf 'a\t0.2\nb\t1.0\nc\t10\nerr_p90\t5\nerr_max\t9\nn\t10\nbudget\t110\n' > "$B/benchmarks/shard-model.tsv"
+check "planner with the model packs by the model: a | b c d e f (the heavy suite alone)" "a | b c d e f" "$(shape)"
+(cd "$B" && bash scripts/evidence-record.sh --shard-plan 2 > "$tmp/m.plan" 2>/dev/null)
+(cd "$B" && mv benchmarks/shard-model.tsv "$tmp/m.model" && bash scripts/evidence-record.sh --shard-plan 2 > "$tmp/p.plan" 2>/dev/null; mv "$tmp/m.model" benchmarks/shard-model.tsv)
+pm=$(py "$sm" predict "$tmp/m.plan" --weights "$B/benchmarks/selftest-weights.tsv" --model "$B/benchmarks/shard-model.tsv" | tail -n 1 | cut -f2)
+pp=$(py "$sm" predict "$tmp/p.plan" --weights "$B/benchmarks/selftest-weights.tsv" --model "$B/benchmarks/shard-model.tsv" | tail -n 1 | cut -f2)
+check "planner: the model-aware plan's predicted max (34.0) is below the plain plan's (35.2) under the same model (c = 10)" "34.0 35.2" "$pm $pp"
+sed 's/^b\t1.0$/b\t-1/' "$B/benchmarks/shard-model.tsv" > "$tmp/bad.model"; cp "$tmp/bad.model" "$B/benchmarks/shard-model.tsv"
+check "planner: an invalid model (b < 0) is ignored, never trusted: the plain plan a d f | b c e" "a d f | b c e" "$(shape)"
+
+# ---- mutations: break the model, the same cases must go RED ----
+mut() { # mut NAME SED-EXPR  -> prints RED when the pr() case differs from the good run
+  sed "$2" "$sm" > "$tmp/mut-$1.py"
+  if cmp -s "$sm" "$tmp/mut-$1.py"; then echo "NOOP"; return; fi
+  [ "$(pr "$tmp/mut-$1.py" | sed -n '1,2p' | tr '\n' ' ')" != "$(pr | sed -n '1,2p' | tr '\n' ' ')" ] && echo RED || echo GREEN
+}
+check "mutation: dropping the overhead term (+ c) makes predict RED" RED "$(mut overhead 's/ + model\["c"\]$/ + 0/')"
+check "mutation: dropping the tail term (b * max) makes predict RED" RED "$(mut tail 's/ + model\["b"\] \* max(ws)//')"
+check "mutation: dropping the sum term makes predict RED" RED "$(mut sum 's/return model\["a"\] \* sum(ws) + /return /')"
+sed 's/if bad:/if False:/' "$sm" > "$tmp/mut-budget.py"
+py "$tmp/mut-budget.py" check "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "$tmp/tight.model" --debt "$tmp/nodebt.tsv" >/dev/null 2>&1; rc=$?
+check "mutation: a check that ignores the budget passes the tight model (exit 0), the real one is exit 1 -> RED" 0 "$rc"
+sed 's/ + model\["c"\]$/ + 0/' "$sm" > "$tmp/mut-fitc.py"
+printf '0\tx/big.sh\n' > "$tmp/one.plan"
+check "mutation: the overhead-less model under-predicts the real plan (check would pass what the good model fails)" "differs" "$([ "$(py "$tmp/mut-fitc.py" predict "$tmp/real.plan" --weights "$here/benchmarks/selftest-weights.tsv" --model "$here/benchmarks/shard-model.tsv" | tail -n 1 | cut -f2)" != "$(py "$sm" predict "$tmp/real.plan" | tail -n 1 | cut -f2)" ] && echo differs || echo same)"
+
+echo "shard-model-selftest: $ok ok, $bad failed"
+[ "$bad" -eq 0 ]
