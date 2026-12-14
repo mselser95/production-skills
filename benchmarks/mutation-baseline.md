@@ -54,7 +54,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `policy-coverage-selftest.sh` | 10 |
 | `prepush-budget-selftest.sh` | 27 |
 | `prepush-checkfast-selection-selftest.sh` | 38 |
-| `stub-contract-selftest.sh` | 4 |
+| `stub-contract-selftest.sh` | 18 |
 | `suite-stamp-selftest.sh` | 15 |
 | `suite-stamp-carry-selftest.sh` | 15 |
 | `prepush-extra-inputs-replay-selftest.sh` | 16 |
@@ -141,7 +141,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `service-python-gates-selftest.sh` | 177 |
 | `secret-rules-selftest.sh` | 37 |
 | `skill-audit-selftest.sh` | 173 |
-| `suite-inputs-check-selftest.sh` | 75 |
+| `suite-inputs-check-selftest.sh` | 85 |
 | `suite-inputs-shards-selftest.sh` | 2 |
 | `report-cost-selftest.sh` | 18 |
 | `sqs-terraform-contract-selftest.sh` | 4 |
