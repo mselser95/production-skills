@@ -42,6 +42,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `fuzz-row-selftest.sh` | 8 |
 | `gate-hygiene-fitness-selftest.sh` | 73 |
 | `gate-run-selftest.sh` | 17 |
+| `grype-db-pin-selftest.sh` | 18 |
 | `host-vocabulary-selftest.sh` | 62 |
 | `integration-lane-selftest.sh` | 38 |
 | `load-rows-selftest.sh` | 60 |
@@ -152,4 +153,4 @@ master CI evidence (per-shard results.tsv) when it does.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 51 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **10379** |
+| **total** | **10397** |
