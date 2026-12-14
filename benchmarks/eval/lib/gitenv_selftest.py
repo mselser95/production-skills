@@ -8,6 +8,7 @@ git env no gc is spawned and no iteration raises. argv[1]: scratch dir. Exit 0 o
 import os, shutil, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.dont_write_bytecode = True
 import gitenv
 
 ITERS, FILES = 20, 300
@@ -59,6 +60,7 @@ def main():
         print("FAIL control: the race did not reproduce, the proof is vacuous"); return 1
     if after:
         print("FAIL NOMAINT did not prevent the race"); return 1
+    print("%d ok, 0 failed" % 2)
     return 0
 
 

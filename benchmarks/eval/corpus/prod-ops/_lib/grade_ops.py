@@ -35,6 +35,7 @@ SBX_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 
 
 sys.path.insert(0, os.path.join(SBX_ROOT, "lib"))
+sys.dont_write_bytecode = True  # a grader run without -B must not leave lib/__pycache__ behind
 import gitenv  # noqa: E402  (git auto-maintenance off: it races the fixture copy/rmtree)
 ENV.update(gitenv.NOMAINT)
 import grader_sandbox  # noqa: E402  (the shared helper; prod-implement's grader uses it too)
