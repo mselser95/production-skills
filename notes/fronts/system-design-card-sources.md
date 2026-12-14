@@ -217,3 +217,15 @@ duplicate share, not off a multiple of one percentile. Does NOT transfer: the ta
 assumptions, the window starts at the first attempt, inspection bias of long outages is ignored. Rerun about 5 s CPU, byte-identical
 on the same Python.
 
+
+## Seventh measurement: partitioning-and-rebalancing consistent-hash tokens (p119)
+
+A ring simulation a stdlib harness answers, not in the 16-row table (the card's trigger gave the 15 percent line but no token count).
+Harness `benchmarks/card-thresholds/consistent_hash_bench.py` (10 and 100 equal nodes, 1 to 1024 random tokens per node, 400 or 60
+rings per cell, seed 20261212). Statistic `min_vnodes_at_10_nodes_for_95pct_within_15pct = 512`: the mean worst node was 196 percent
+over the mean at 1 token and 8 percent at 512, 95 percent of rings met Dynamo's 15 percent only from 512 tokens (512 to 1024 at 100
+nodes), and a joining node moved the ideal 1/(N+1) of the keys on average at every token count. The card said "use consistent hashing"
+and "rebalance at 15 percent" without saying the first does not give the second cheaply; its trigger now states the token count and
+the fixed-partition alternative. Does NOT transfer: uniform keys and equal weights (load in requests deviates more), equal nodes, no
+replication placement. Rerun about 11 s CPU, byte-identical on the same Python. Still unmeasured candidates: M/M/c pool sizing, lease
+vs clock skew, batch size vs tail latency, queue backpressure thresholds.
