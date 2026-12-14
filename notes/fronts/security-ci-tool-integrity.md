@@ -50,7 +50,7 @@ version that was already published.
 | 1 | `.github/workflows/pr.yaml` (3 jobs) | shellcheck v0.10.0 | `curl -fsSL <release tarball> \| tar -xJf -` | NONE (TLS to GitHub only; piped straight into tar) | sha256 pinned in the step, `sha256sum -c` before `tar` |
 | 2 | `.github/workflows/pr.yaml` (6 steps) | PyYAML 6.0.2 | `pip install 'PyYAML==6.0.2'` | WEAK (version pinned, files not) | `--require-hashes --only-binary=:all: -r ci/pyyaml-requirements.txt`, 12 wheel digests |
 | 3 | `.github/workflows/pr.yaml` | uv 0.13.7 | `pip install --require-hashes -r ...uv-requirements.txt` | OK (hash pinned) | unchanged |
-| 4 | `.github/workflows/pr.yaml` | actionlint v1.7.7, gitleaks v8.21.2 | `go install pkg@vX` | OK (Go sum database) | unchanged |
+| 4 | `.github/workflows/pr.yaml` | actionlint v1.7.12, gitleaks v8.21.2 | `go install pkg@vX` | OK (Go sum database) | unchanged |
 | 5 | `.github/workflows/pr.yaml`, template workflows | `actions/*` (checkout, setup-go, setup-node, cache, upload/download-artifact, attest) | `uses: o/r@<40-hex SHA>` | OK (all 27 `uses:` of this repo's workflow pass `actions-pinned-fitness`; the template's run it in `check-fast`; see notes/fronts/security-actions-pinning.md) | unchanged |
 | 6 | `actions/setup-go`, `actions/setup-node` toolchains | Go and Node distributions | the action downloads from the vendors' manifests | RESIDUAL: the action is SHA-pinned, the toolchain archive is not hash-pinned by us (setup-go's own manifest, TLS). Go itself re-verifies modules and the `toolchain` line through the sum database | unchanged, accepted and named here |
 | 7 | pr.yaml (`strace`), template | strace | `apt-get install` | OK (signed distribution index) | unchanged |
@@ -58,7 +58,7 @@ version that was already published.
 | 9 | `prod-new/template/scripts/vuln-scan.sh` | syft v1.54.1, grype v0.122.1 | the same two `curl \| sh` installers | WEAK, as 8 | archives by version, sha256 pinned in the script, verified before unpack |
 | 10 | template `ci.yaml`, `pr.yaml`, `nightly.yaml` | golangci-lint, gosec, govulncheck, gitleaks, gremlins, actionlint | `bash scripts/retry.sh go install pkg@vX` | OK (Go sum database; retry.sh sets no `GOSUMDB`/`GOFLAGS`) | unchanged |
 | 11 | `prod-new/modules/monorepo-root/.github/workflows/monorepo-ci.yml` | pnpm | `npm install --global "${pm%%+*}"` (version from `packageManager`, the `+sha512` suffix is cut off) | RESIDUAL WEAK: version-pinned, the registry is trusted; the hash that `packageManager` carries is discarded | not changed here (see open items) |
-| 12 | `Makefile` (error message) | actionlint | text `go install ...actionlint@latest` shown to a developer | not a CI install, but it taught an unpinned install | message now says `@v1.7.7` |
+| 12 | `Makefile` (error message) | actionlint | text `go install ...actionlint@latest` shown to a developer | not a CI install, but it taught an unpinned install | message now says `@v1.7.12` (the pin of actionlint-pin-check) |
 
 Other module workflows and Makefiles (172 files scanned with the new check, plus
 the template and the repo's own) hold no `curl | sh`, no un-hashed pip and no unverified
