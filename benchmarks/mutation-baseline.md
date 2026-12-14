@@ -29,7 +29,7 @@ here would be a threshold nobody derived.
 | `diagnostic-evidence-selftest.sh` | 4 |
 | `doc-templates-selftest.sh` | 73 |
 | `eval-promotion-selftest.sh` | 13 |
-| `eval-heldout-seen-selftest.sh` | 20 |
+| `eval-heldout-seen-selftest.sh` | 25 |
 | `eval-power-selftest.sh` | 13 |
 | `fuzz-row-selftest.sh` | 8 |
 | `gate-hygiene-fitness-selftest.sh` | 23 |
@@ -140,4 +140,4 @@ here would be a threshold nobody derived.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 19 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **9083** |
+| **total** | **9088** |
