@@ -13,7 +13,6 @@ scripts/tests/template-vendored-list-selftest.sh	prod-new/template/scripts
 # From the 60-head recall measure: skill-weight-selftest (its wiring check pins two lines of pr.yaml, 4d820007), evidence-shard-selftest (reads the weights
 # table and the recorder, 04535396), undefined-helper (a selftest called `xxd`, nothing defines it, 04535396; ~12 s).
 _shared/probes/skill-weight-selftest.sh	_shared/probes/skill-weight.sh	benchmarks/skill-weight-baseline.md	scripts/evidence-record.sh	scripts/run-once.sh	.github/workflows/pr.yaml
-scripts/tests/evidence-shard-selftest.sh	benchmarks/selftest-weights.tsv	scripts/evidence-record.sh	scripts/run-once.sh	scripts/selftest-weights.sh	.github/workflows/pr.yaml
 @gate	undefined-helper	:(glob)**/*-selftest.sh	scripts/undefined-helper-check.py	scripts/undefined-helper-ci-commands.txt	scripts/tests/lib
 scripts/tests/undefined-helper-check-selftest.sh	:(glob)**/*-selftest.sh	scripts/undefined-helper-check.py	scripts/undefined-helper-ci-commands.txt	scripts/tests/lib
 # --- derived: reading (2026-12-12, p65): the 30 heaviest `.` suites; each row is what the suite reads/sources/assembles (module dir, shared script, fixture lib), cross-checked
@@ -48,7 +47,6 @@ prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest.sh	prod-ne
 prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	prod-new/modules/service-ruby
 scripts/tests/host-live-smoke-selftest.sh	scripts/host-live-smoke.sh	install.sh	benchmarks/eval/hosts	scripts/mutant-shard.sh
 scripts/tests/pr-workflow-graph-selftest.sh	.github/workflows/pr.yaml	Makefile	scripts/module-rules-test.sh	scripts/suite-inputs-ci.sh	scripts/suite-inputs-check.sh	scripts/time-budget-check.py	scripts/run-once.sh	benchmarks/suite-inputs.tsv	prod-new/template/go.mod
-scripts/tests/prepush-extra-inputs-replay-selftest.sh	scripts/prepush-guard.sh	benchmarks/prepush-extra-inputs.tsv	benchmarks/suite-inputs.tsv
 # `@eval<TAB><part|*|@owner|@refs><TAB>pathspec...` (p71, 2026-12-12): the eval harness legs (`bash benchmarks/eval/selftest.sh <part>`, CI `eval harness (hermetic)`) are neither suites nor
 # evidence-record gates, so ecc9bdb7 (BSD-only `stat -f` in selftest.d/01-lib-lint.sh, leg `core` red) selected nothing. The part is NEVER hand-listed for a group:
 #   @owner  a changed file under the pathspec selects the parts owning the groups it holds (`if own gN` regions in the file, or the `if owned gN` wrapper around its `source` line in selftest.sh;
