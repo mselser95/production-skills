@@ -50,6 +50,12 @@ claim.
    failure was anything but a floor, and a real-lane row that blamed the lane
    for a failure elsewhere in the repo.
 
+8. **A fake of a real tool models its exit codes AND its readiness.** A stub that exits 0 for every verdict made the pre-push stop-the-line
+   check inert for its whole life, and a fake that is "ready" at once hid the real service's start-up ordering (the kotlin/scala/java/elixir
+   flakes). For every verdict the consumer branches on, keep one contract case that runs the consumer through the REAL tool and asserts
+   what the stub case asserts; a fake that models start-up prints a READY line the test waits for. Sources and the map to the stub probe:
+   `notes/papers/2026-12-14-test-double-fidelity.md`.
+
 ## Known-unreliable inputs
 
 **Go's test cache could decide a coverage verdict — FIXED 2026-08-19.**

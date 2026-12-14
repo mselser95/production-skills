@@ -97,6 +97,7 @@ gates-are-driven-ratified|verification/ratified/x.md|gate-gates-are-driven-ratif
 template-version|prod-new/TEMPLATE-DIGEST|template-digest
 gap-report-consistent|.prod/gap-report.md|gate-gap-report-consistent
 template-workflow-pins|prod-new/template/.github/workflows/ci.yaml|gate-template-workflow-pins
+tool-pins-fresh|benchmarks/tool-pins.tsv|gate-tool-pins-fresh
 ROWS
 
 # (3) the replayed fault: a reference file of the architect selects card-coverage AND skill-audit (and card-lint, which reads sources.tsv)

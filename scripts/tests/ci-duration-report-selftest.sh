@@ -11,7 +11,7 @@
 #   --mutations  apply ONE mutation at a time to a scratch COPY of the subject (the lines carrying `# MUT:<id>`) and
 #                require the suite to go RED. Prints one RED/GREEN line each; exit 1 on any GREEN.
 # Env:   CI_DURATION_SUBJECT  script under test (default ../ci-duration-report.py)
-# Output: "N ok, M failed" then "gate-count: N". Exit 0 all ok, 1 any failure.
+# Output: "gate-count: N" then "N ok, M failed". Exit 0 all ok, 1 any failure.
 set -uo pipefail
 case ${BASH_SOURCE[0]} in */*) here=$(cd "${BASH_SOURCE[0]%/*}" && pwd) ;; *) here=$(pwd) ;; esac
 subject=${CI_DURATION_SUBJECT:-$here/../ci-duration-report.py}
@@ -21,7 +21,7 @@ SELF="$here/${BASH_SOURCE[0]##*/}"
 if [ "${1:-}" = --mutations ]; then
   W=$(mktemp -d "${TMPDIR:-/tmp}/cidur-mut.XXXXXX"); trap 'rm -rf "$W"' EXIT
   green=0; red=0
-  for m in pct trend budget critical success empty nocache complete suffix; do
+  for m in pct trend budget critical success empty nocache complete suffix watch since green; do
     case $m in
       pct) rep='k = max(1, math.ceil(q * n) - 1)' ;;
       trend) rep='up = rm > pm' ;;
@@ -31,6 +31,9 @@ if [ "${1:-}" = --mutations ]; then
       empty) rep='return 0' ;;
       nocache) rep='if False:' ;;
       suffix) rep='suffix = r"(?: X)?"' ;;
+      watch) rep='shown = [r for r in rows if r["over"] or r["up"]] if flagged_only else rows' ;;
+      since) rep='runs = [r for r in runs if r["id"] >= 0]' ;;
+      green) rep='runs = [r for r in runs if True]' ;;
       complete) rep='full = [c for c, complete in cps]' ;;
     esac
     sed "/MUT:$m/s/^\\( *\\).*\$/\\1$rep # mutated/" "$subject" >"$W/s.py"
@@ -89,6 +92,7 @@ for i in range(20):
             job("slow", 130), job("edge", 120), job("up", 20 if i < 10 else 40), job("tiny", 2 if i < 10 else 3),
             job("failing", 999, "failure"), job("skipped", 0, "skipped")]
     jobs.append(job("d (x)", 12))
+    jobs.append(job("db (timescale)", 50))
     if i >= 15:
         jobs.append(job("young", [10, 20, 40, 70, 100][i - 15]))
     json.dump(jobs, open("%s/jobs-%d.json" % (d, rid), "w"))
@@ -123,6 +127,13 @@ has "critical path p50 across runs (a is 10..100 twice, +55)" "$out" 'critical p
 has "the collapsed table counts a matrix as its slowest shard per run (m: 50 s)" "$out" '^m +20 +50 +50 +50 *$'
 has "flagged-only prints the flagged names and not the fast ones" "$(run -n 40 --flagged-only)" '^slow '
 hasnt "flagged-only drops the fast names" "$(run -n 40 --flagged-only | sed '/PER WORKFLOW JOB/,$d')" '^b '
+has "flagged-only also lists a watched name that is under budget (--watch edge)" "$(run -n 40 --flagged-only --watch edge | sed '/PER WORKFLOW JOB/,$d')" '^edge '
+hasnt "and without the watch it stays out" "$(run -n 40 --flagged-only --watch zzz | sed '/PER WORKFLOW JOB/,$d')" '^edge '
+has "the default watch lists db (timescale) while under budget" "$(run -n 40 --flagged-only | sed '/PER WORKFLOW JOB/,$d')" '^db \(timescale\) +20 +50 '
+hasnt "and the full-table-less flagged view of a non-watched fast name stays out" "$(run -n 40 --flagged-only | sed '/PER WORKFLOW JOB/,$d')" '^tiny '
+has "--since-run 1015 --green-only keeps the 3 green runs from id 1015 on (1015, 1017, 1019)" "$(run -n 40 --since-run 1015 --green-only)" '^pr.yaml on master: 3 runs with timings'
+has "--since-run alone keeps the failed ones too (1015..1019 and the lost-jobs run 3000 = 6)" "$(run -n 40 --since-run 1015)" '^pr.yaml on master: 6 runs with timings'
+has "the cut is on the run id: since 1019 keeps 1019 and 3000 only" "$(run -n 40 --since-run 1019)" '^pr.yaml on master: 2 runs with timings'
 has "a matrix job with no name template (\"d (x)\") maps to its key" "$out" '^d +20 +12 +12 +12 *$'
 has "flagged count" "$out" '^flagged jobs: 2$'
 run -n 40 --strict >/dev/null; eq "--strict exits 3 when a job is flagged" "$?" 3
@@ -167,6 +178,6 @@ PATH="$T/bin:$PATH" python3 -I -B "$subject" --graph "$T/wf.yaml" -n 40 >/dev/nu
 eq "second run fetches no job list again" "$(grep -c '/jobs' "$FAKE_GH_LOG")" "$first"
 eq "and the run list is cached too (one call in all)" "$(grep -c 'workflows/' "$FAKE_GH_LOG")" 1
 
-echo "$pass ok, $fail failed"
 echo "gate-count: $pass"
+echo "$pass ok, $fail failed"  # LAST: the pre-push summary check and the trend gate read the final line
 [ "$fail" -eq 0 ]
