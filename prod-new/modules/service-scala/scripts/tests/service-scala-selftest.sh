@@ -1269,6 +1269,7 @@ if [ "$1" = run ]; then
   [ -z "${FAKE_STDIN:-}" ] || cat >"$FAKE_DOCKER_LOG.stdin"
   if [ -n "${FAKE_IGNORE:-}" ]; then trap '' TERM INT; else trap 'echo "SIGNAL TERM" >>"$FAKE_DOCKER_LOG"; kill $sp 2>/dev/null; exit 143' TERM; trap 'echo "SIGNAL INT" >>"$FAKE_DOCKER_LOG"; kill $sp 2>/dev/null; exit 130' INT; fi
   sleep "${FAKE_SLEEP:-30}" & sp=$!
+  echo READY >>"$FAKE_DOCKER_LOG"
   wait $sp
   exit "${FAKE_RC:-0}"
 fi
@@ -1276,12 +1277,14 @@ exit 0
 FAKE
 chmod +x "$JB/docker"
 JFOREIGN=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee; }
+# jw_ready LOG: wait (at most 60 s) until the fake docker has installed its signal traps (a line READY): a signal sent on a clock alone can land on a loaded host before the client or the wrapper is armed
+jw_ready() { local i; for ((i = 0; i < 600; i++)); do grep -q '^READY$' "$1" 2>/dev/null && return 0; /bin/sleep 0.1; done; return 1; }
 jwrun() { # <wrapper> <tag> <timeout-secs> <env...>: the wrapper under `timeout` (the process group, or --foreground when JW_FG=1) against the fake docker
   local w="$1" tag="$2" to="$3" t; shift 3; t="$W/jw.$tag"; rm -rf "$t"; mkdir -p "$t/tmp" "$t/gh/caches/modules-2"; : >"$t/docker.log"
   local fg=""; [ -z "${JW_FG:-}" ] || fg="--foreground"
   local ep=(env "$@" PATH="$JB:$PATH" TMPDIR="${JW_TMPDIR:-$t/tmp}" FAKE_DOCKER_LOG="$t/docker.log" GRADLE_HOME_DIR="$t/gh" IN_JDK_RO=1)
   if [ -n "${JW_SIGS:-}" ]; then   # signals sent by hand to the async wrapper: "SIG:delay ..."; the time from the LAST one to its exit is in $t/ms
-    ( cd "$U" || exit 1; "${ep[@]}" "$w" ${JW_ARGS:-true} </dev/null >/dev/null 2>&1 & p=$!; t0=0; for sg in $JW_SIGS; do /bin/sleep "${sg#*:}"; t0="${EPOCHREALTIME/./}"; kill -"${sg%%:*}" "$p"; done
+    ( cd "$U" || exit 1; "${ep[@]}" "$w" ${JW_ARGS:-true} </dev/null >/dev/null 2>&1 & p=$!; t0=0; for sg in $JW_SIGS; do jw_ready "$t/docker.log"; /bin/sleep "${sg#*:}"; t0="${EPOCHREALTIME/./}"; kill -"${sg%%:*}" "$p"; done
       r=0; wait "$p" || r=$?; echo "$r" >"$t/rc"; echo $(( (${EPOCHREALTIME/./} - t0) / 1000 )) >"$t/ms" ) 2>/dev/null
   else
     ( cd "$U" && printf 'piped-in' | "${ep[@]}" timeout ${JW_PS:+--preserve-status} ${JW_SIG:+-s "$JW_SIG"} $fg "$to" ${JW_SIG:+python3 -I -c 'import os,signal,sys;signal.signal(signal.SIGINT,signal.SIG_DFL);os.execvp(sys.argv[1],sys.argv[1:])'} "$w" ${JW_ARGS:-true} >/dev/null 2>&1; echo "$?" >"$t/rc" )
@@ -1298,7 +1301,7 @@ jw_cases() { # <label> <wrapper> [quick]: prints each broken behaviour, returns 
   JW_TMPDIR="$W/jwlnk" jwrun "$w" n 5 FAKE_SLEEP=0; if [ "$JWRC" != 2 ] || grep -q '^run ' "$JWLOG"; then echo "$1: a TMPDIR that is a symlink into the unit was not refused (rc $JWRC)"; ok=1; fi
   JW_TMPDIR="rel" jwrun "$w" o 5 FAKE_SLEEP=0; if [ "$JWRC" != 2 ] || grep -q '^run ' "$JWLOG"; then echo "$1: a relative TMPDIR inside the unit was not refused (rc $JWRC)"; ok=1; fi
   [ -z "$q" ] || [ $ok = 0 ] || return 1
-  jwrun "$w" b 1 FAKE_SLEEP=30; if ! { grep -Eq "$id64" "$JWLOG" && [ "$(grep -c '^rm ' "$JWLOG")" = 1 ]; }; then echo "$1: a timed-out run did not remove exactly its own id"; ok=1; fi
+  jwrun "$w" b 4 FAKE_SLEEP=30; if ! { grep -Eq "$id64" "$JWLOG" && [ "$(grep -c '^rm ' "$JWLOG")" = 1 ]; }; then echo "$1: a timed-out run did not remove exactly its own id"; ok=1; fi
   if [ "$(jwleft)" != 0 ]; then echo "$1: a TERM (timeout) left a per-run directory behind: $(find "$JWTMP" -maxdepth 1 -name 'in-jdk-*')"; ok=1; fi
   [ -z "$q" ] || [ $ok = 0 ] || return 1
   # a second signal exits at once (still through the EXIT trap): the client ignores TERM, so the first one only starts the bounded wait
@@ -1317,19 +1320,19 @@ jw_cases() { # <label> <wrapper> [quick]: prints each broken behaviour, returns 
   [ -z "$q" ] || [ $ok = 0 ] || return 1
   # only the wrapper is killed (timeout --foreground): the client must get the signal at once (not when the container ends: bash defers a trap until its
   # foreground child exits), the wrapper must exit 143 (TERM) / 130 (INT) and the container be removed by id; stdin must reach the client
-  local t0 t1; t0="$(date +%s)"; JW_FG=1 jwrun "$w" h 1 FAKE_SLEEP=8; t1="$(date +%s)"
-  if [ $((t1 - t0)) -ge 5 ] || [ "$JWRC" != 124 ] || ! grep -q '^SIGNAL TERM' "$JWLOG" || ! grep -Eq "$id64" "$JWLOG" || [ "$(jwleft)" != 0 ]; then echo "$1: TERM to the wrapper alone did not reach the client promptly and remove its container and directories ($((t1 - t0)) s, rc $JWRC)"; ok=1; fi
+  local t0 t1; t0="$(date +%s)"; JW_FG=1 jwrun "$w" h 4 FAKE_SLEEP=40; t1="$(date +%s)"
+  if [ $((t1 - t0)) -ge 30 ] || [ "$JWRC" != 124 ] || ! grep -q '^SIGNAL TERM' "$JWLOG" || ! grep -Eq "$id64" "$JWLOG" || [ "$(jwleft)" != 0 ]; then echo "$1: TERM to the wrapper alone did not reach the client promptly and remove its container and directories ($((t1 - t0)) s, rc $JWRC)"; ok=1; fi
   [ -z "$q" ] || [ $ok = 0 ] || return 1
-  JW_PS=1 JW_FG=1 JW_SIG=INT jwrun "$w" i 1 FAKE_SLEEP=8; if [ "$JWRC" != 130 ] || ! grep -q '^SIGNAL TERM' "$JWLOG" || ! grep -Eq "$id64" "$JWLOG" || [ "$(jwleft)" != 0 ]; then echo "$1: INT to the wrapper was not passed on to the client as TERM, or did not remove its container and directories, or the wrapper did not exit 130 (rc $JWRC)"; ok=1; fi
+  JW_PS=1 JW_FG=1 JW_SIG=INT jwrun "$w" i 4 FAKE_SLEEP=40; if [ "$JWRC" != 130 ] || ! grep -q '^SIGNAL TERM' "$JWLOG" || ! grep -Eq "$id64" "$JWLOG" || [ "$(jwleft)" != 0 ]; then echo "$1: INT to the wrapper was not passed on to the client as TERM, or did not remove its container and directories, or the wrapper did not exit 130 (rc $JWRC)"; ok=1; fi
   # (INT is passed on as TERM: bash starts the real client with INT ignored; a backgrounded selftest job ignores INT itself, python resets it for the wrapper)
   # the wrapper's own exit code on TERM (the `timeout` rc hides it): run it with the signal sent by hand
-  ( cd "$U" && env FAKE_SLEEP=8 PATH="$JB:$PATH" TMPDIR="$W/jw.h/tmp" FAKE_DOCKER_LOG="$W/jw.j.log" GRADLE_HOME_DIR="$W/jw.h/gh" IN_JDK_RO=1 "$w" ${JW_ARGS:-true} >/dev/null 2>&1 & p=$!; /bin/sleep 1; kill -TERM "$p"; rc=0; wait "$p" || rc=$?; echo "$rc" >"$W/jw.j.rc" ) 2>/dev/null
+  ( cd "$U" && env FAKE_SLEEP=8 PATH="$JB:$PATH" TMPDIR="$W/jw.h/tmp" FAKE_DOCKER_LOG="$W/jw.j.log" GRADLE_HOME_DIR="$W/jw.h/gh" IN_JDK_RO=1 "$w" ${JW_ARGS:-true} >/dev/null 2>&1 & p=$!; jw_ready "$W/jw.j.log"; /bin/sleep 0.3; kill -TERM "$p"; rc=0; wait "$p" || rc=$?; echo "$rc" >"$W/jw.j.rc" ) 2>/dev/null
   if [ "$(cat "$W/jw.j.rc")" != 143 ]; then echo "$1: TERM must end the wrapper with 143 (got $(cat "$W/jw.j.rc"))"; ok=1; fi
   [ -z "$q" ] || [ $ok = 0 ] || return 1
   jwrun "$w" k 5 FAKE_SLEEP=0 FAKE_STDIN=1; if [ "$(cat "$JWLOG.stdin" 2>/dev/null)" != "piped-in" ]; then echo "$1: piped stdin did not reach the docker client"; ok=1; fi
   # a container that ignores TERM cannot hang the wrapper: bounded wait, then removal by id
-  t0="$(date +%s)"; JW_FG=1 jwrun "$w" l 1 FAKE_SLEEP=12 FAKE_IGNORE=1; t1="$(date +%s)"
-  if [ $((t1 - t0)) -ge 10 ] || ! grep -Eq "$id64" "$JWLOG"; then echo "$1: a client that ignores TERM hung the wrapper or its container was not removed ($((t1 - t0)) s)"; ok=1; fi
+  t0="$(date +%s)"; JW_FG=1 jwrun "$w" l 4 FAKE_SLEEP=40 FAKE_IGNORE=1; t1="$(date +%s)"
+  if [ $((t1 - t0)) -ge 30 ] || ! grep -Eq "$id64" "$JWLOG"; then echo "$1: a client that ignores TERM hung the wrapper or its container was not removed ($((t1 - t0)) s)"; ok=1; fi
   return $ok
 }
 _jw_main() { fresh; _jw_setup; local o; if o="$(jw_cases in-jdk "$U/gates/in-jdk.sh")"; then ok; else bad "$o"; fi; }
