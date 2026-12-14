@@ -96,11 +96,11 @@ check "eval: ... selected + deferred = every part of selftest.sh (nothing silent
 h2=$(evprobe benchmarks/eval/selftest.d/01-lib-lint.sh); evplan "$h2" > "$T/ev2"
 check "eval: a push touching a group's own file (01-lib-lint.sh, the ecc9bdb7 replay) runs the owning leg as a catcher: core" "1 0" "$(count "$T/ev2" '^select	eval	core	') $(count "$T/ev2" '^defer	eval	')"
 WB=1 evplan "$h1" > "$T/ev3"
-check "eval: budget 1 with only shared-file legs: every leg deferred, none selected" "0 9" "$(count "$T/ev3" '^select	eval	') $(count "$T/ev3" '^defer	eval	')"
+check "eval: budget 1 with only shared-file legs: every leg deferred, none selected" "0 $(bash benchmarks/eval/selftest.sh --parts | wc -w | tr -d ' ')" "$(count "$T/ev3" '^select	eval	') $(count "$T/ev3" '^defer	eval	')"
 WB=1 evplan "$h2" > "$T/ev4"
 check "eval: budget 1 never defers a catcher (core still selected)" "1" "$(count "$T/ev4" '^select	eval	core	')"
 h3=$(evprobe benchmarks/eval/lint.sh); evplan "$h3" > "$T/ev5"
-check "eval: lint.sh selects only the legs that run it (not all 9 parts)" yes "$([[ "$(count "$T/ev5" '^(select|defer)	eval	')" -lt 9 && "$(count "$T/ev5" '^(select|defer)	eval	')" -ge 1 ]] && echo yes)"
+check "eval: lint.sh selects only the legs that run it (not all 9 parts)" yes "$([[ "$(count "$T/ev5" '^(select|defer)	eval	')" -lt $(bash benchmarks/eval/selftest.sh --parts | wc -w | tr -d ' ') && "$(count "$T/ev5" '^(select|defer)	eval	')" -ge 1 ]] && echo yes)"
 h4=$(evprobe benchmarks/eval/lib/libtests.sh)
 PREPUSH_WALL_BUDGET=1 bash "$guard" --base "$(git rev-parse HEAD)" --head "$h4" > "$T/ev6" 2>&1
 check "eval run: a deferred leg is printed 'deferred: eval leg <part> (est N s) — CI runs it' and its leg does not run" "yes yes" "$(grep -qE 'deferred: eval leg [a-z0-9]+ \(est [0-9]+ s\) — CI runs it' "$T/ev6" && echo yes) $(! grep -qE 'eval leg [a-z0-9]+ \(' <(grep '^prepush-guard: ok\|^ok ' "$T/ev6") && echo yes)"
