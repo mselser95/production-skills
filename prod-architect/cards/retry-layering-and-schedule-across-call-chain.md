@@ -24,7 +24,7 @@ Scale: Attempts multiply down a chain, so 3 layers that each allow 3 tries send 
 ## Trade-offs
 One retrying layer is easy to reason about and concentrates the policy, but deep layers lose the chance to recover quickly from a local blip. A budget caps the extra load and also caps recovery of a genuinely flaky dependency, so a failing call surfaces to the user earlier.
 
-Reversal trigger: Allow retries at one layer only, with at most 3 attempts and a budget of 10% extra load; add a second layer never without a measured loss above that. [own: a tenth extra load is the common retry budget]
+Reversal trigger: Allow retries at one layer only, with at most 3 attempts and a budget of 10% extra load; add a second layer never without a measured loss above that [own: a tenth extra load is the common retry budget]; in a seeded 10-server queue simulation of a partial outage the budget held the dependency to at most 1.10x its normal load against 2.6x to 2.9x for 3 attempts with no budget (backoff and jitter left that ratio unchanged), but the load ratio is not recovery: with the outage load above capacity, 3 attempts without a budget never recovered within 25 s of the outage ending (0 of 3 cells), the budget alone recovered 2 of 3 (one cell still saturated by abandoned work), and the budget plus dropping abandoned still-queued requests at the callee recovered 3 of 3, so pair the budget with dropping work nobody waits for and judge a change by time to recover, not by the load ratio [cite: bench:retry-storm-recovery].
 
 ## Failure modes
 - Retry storm during a partial outage. Detect with the ratio of attempts to first tries per hop and with dependency request rate versus user request rate.

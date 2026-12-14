@@ -276,14 +276,14 @@ jobs:
         with:
           fetch-depth: 0
 
-      # PyYAML 6.0.2 has no wheel for this runner's Python, so pip BUILT it from the sdist on every run (16 s).
+      # PyYAML is installed from hash-pinned wheels (ci/pyyaml-requirements.txt); the cache below is what pip keeps.
       # The pip cache holds the built wheel, keyed by the pin; restored everywhere, saved on a master push only.
       - name: restore the pip cache (read-only on PRs)
         id: pipcache
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.cache/pip
-          key: fast-pip-v1-${{ runner.os }}-pyyaml-6.0.2
+          key: fast-pip-v1-${{ runner.os }}-pyyaml-6.0.3
 
       # PINNED: the definition of "green" must not move when GitHub rebuilds its image.
       - name: python + PyYAML (skills-static parses frontmatter as real YAML)
@@ -427,7 +427,7 @@ jobs:
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.cache/pip
-          key: fast-pip-v1-${{ runner.os }}-pyyaml-6.0.2
+          key: fast-pip-v1-${{ runner.os }}-pyyaml-6.0.3
 
       - name: save the pinned tool binaries (master push only)
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.tools.outputs.cache-hit != 'true'

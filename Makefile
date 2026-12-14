@@ -25,7 +25,7 @@
 
 SHELL := /usr/bin/env bash
 PROBES := _shared/probes
-.PHONY: help forward-clock pin-drift hooks doctor prepush prepush-registry prepush-hygiene check-fast verify ci-status selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants
+.PHONY: help forward-clock pin-drift hooks doctor prepush prepush-registry prepush-summary prepush-hygiene check-fast verify ci-status selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants flake-ledger
 
 help:
 	@echo "doctor      read-only environment check (python3+PyYAML under -I, shellcheck, actionlint/gitleaks pins, go, hooks, docker/strace/gh/ssh info); one line per item with the fix; exit 1 if a REQUIRED one is missing"
@@ -34,6 +34,7 @@ help:
 	@echo "check-fast  the cheap local gate (lint + workflow validation + the repo's own probes)"
 	@echo "verify      check-fast + every probe selftest + TCB verification"
 	@echo "ci-status   CI conclusion of a commit from the shared cache: make ci-status ARGS='conclusion <sha>' (also wait, failures)"
+	@echo "flake-ledger verdict flips on unchanged inputs over the last RUNS (40) master runs -> benchmarks/flake-ledger.tsv (by hand, weekly)"
 	@echo "selftests   the probe selftests only"
 	@echo "invariants  the ratified invariants in verification/ratified/"
 	@echo "evidence    run every gate and write .prod/evidence/<sha>.json (dimension 11)"
@@ -77,6 +78,9 @@ prepush:
 # Registry completeness alone (weights, suite-inputs for added suites, baseline + total, counts): the guard's cheapest check.
 prepush-registry:
 	@bash scripts/prepush-registry.sh
+
+prepush-summary:
+	@bash scripts/prepush-summary.sh lint
 
 # GREPQ-UNDER-PIPEFAIL, portably (gate-hygiene's own scan is blind on macOS): the guard runs it over the changed shell; this target over the guard itself.
 prepush-hygiene:
@@ -242,6 +246,10 @@ unexport WEB_E2E_ONLY
 # Contributor/agent CLI over one shared cache (RUNBOOK.md): never `gh run watch`. Not a gate.
 ci-status:
 	@bash scripts/ci-status.sh $(ARGS)
+# Weekly, BY HAND (no scheduled workflow): rebuild benchmarks/flake-ledger.tsv from the evidence of the last RUNS master runs.
+# One gh download per run not already cached (~/.cache/flake-ledger); never retries a suite. Not a gate; commit the result.
+flake-ledger:
+	@python3 -I -B scripts/flake-ledger.py all --runs $(or $(RUNS),40)
 
 selftests:
 	@bash scripts/evidence-record.sh --run selftests

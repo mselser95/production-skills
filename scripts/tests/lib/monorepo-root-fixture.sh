@@ -26,7 +26,7 @@ py=""
 for c in "${PYTHON:-}" python3 python3.14 python3.13 python3.12; do
   [[ -n "$c" ]] && command -v "$c" >/dev/null 2>&1 && "$c" -c 'import yaml' 2>/dev/null && { py="$c"; break; }
 done
-[[ -n "$py" ]] || { echo "FAIL: no python3 with PyYAML found (CI installs PyYAML==6.0.2); set PYTHON=" >&2; exit 2; }
+[[ -n "$py" ]] || { echo "FAIL: no python3 with PyYAML found (CI installs PyYAML==6.0.3); set PYTHON=" >&2; exit 2; }
 export PYTHON="$py"
 echo "make: $(make --version 2>&1 | head -n 1) ($(command -v make))"
 

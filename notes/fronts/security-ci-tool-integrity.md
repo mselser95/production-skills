@@ -48,7 +48,7 @@ version that was already published.
 | # | Where | Tool | How it arrives | Integrity before | Integrity now |
 |---|---|---|---|---|---|
 | 1 | `.github/workflows/pr.yaml` (3 jobs) | shellcheck v0.10.0 | `curl -fsSL <release tarball> \| tar -xJf -` | NONE (TLS to GitHub only; piped straight into tar) | sha256 pinned in the step, `sha256sum -c` before `tar` |
-| 2 | `.github/workflows/pr.yaml` (6 steps) | PyYAML 6.0.2 | `pip install 'PyYAML==6.0.2'` | WEAK (version pinned, files not) | `--require-hashes --only-binary=:all: -r ci/pyyaml-requirements.txt`, 12 wheel digests |
+| 2 | `.github/workflows/pr.yaml` (6 steps) | PyYAML | `pip install PyYAML==6.0.2` | WEAK (version pinned, files not) | `--require-hashes --only-binary=:all: -r ci/pyyaml-requirements.txt`, 16 wheel digests |
 | 3 | `.github/workflows/pr.yaml` | uv 0.13.7 | `pip install --require-hashes -r ...uv-requirements.txt` | OK (hash pinned) | unchanged |
 | 4 | `.github/workflows/pr.yaml` | actionlint v1.7.12, gitleaks v8.21.2 | `go install pkg@vX` | OK (Go sum database) | unchanged |
 | 5 | `.github/workflows/pr.yaml`, template workflows | `actions/*` (checkout, setup-go, setup-node, cache, upload/download-artifact, attest) | `uses: o/r@<40-hex SHA>` | OK (all 27 `uses:` of this repo's workflow pass `actions-pinned-fitness`; the template's run it in `check-fast`; see notes/fronts/security-actions-pinning.md) | unchanged |
@@ -71,8 +71,8 @@ archive. `docker pull`/`FROM` images are covered by `image-pinned-fitness` (dige
   `6c881ab0...cbedf87`; syft 1.54.1 `linux_amd64.tar.gz` `c069905b...dad47`; grype 0.122.1
   `linux_amd64.tar.gz` `f1ba7e29...37538` (full values in the files; syft and grype
   archives were re-downloaded and hashed locally and match the vendors' checksums files).
-- Row 2: `ci/pyyaml-requirements.txt`, the Linux x86_64 wheel digests (CPython 3.8 to 3.13,
-  manylinux and musllinux) of PyYAML 6.0.2 from PyPI's JSON API; the cp312 wheel was
+- Row 2: `ci/pyyaml-requirements.txt`, the Linux x86_64 wheel digests (CPython 3.8 to 3.14,
+  manylinux and musllinux) of PyYAML 6.0.3 from PyPI's JSON API; the cp314 wheel (the runner's python; 6.0.2 has none and CI failed on it, hence 6.0.3) was
   downloaded with `pip download --require-hashes` to prove the file works.
 - Row 12: the message.
 - `scripts/template-workflow-pins.sh` (existing) keeps judging the template workflows

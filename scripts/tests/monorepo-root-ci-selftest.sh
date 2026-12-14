@@ -891,6 +891,7 @@ EXC = {"go": [   # (README name, the item as the reader keys it, file, job, step
         ('script scripts/coverage.sh', 'script scripts/coverage.sh', 'pr.yaml', 'changed-line-coverage', '#2'),
         # verify-attestation checks the attestation the root leg never makes (attest-build-provenance is excepted below; its signer workflow is the unit repo's pr.yaml)
         ('script scripts/verify-attestation.sh', 'script scripts/verify-attestation.sh', 'pr.yaml', 'attest-build', '#4'),
+        ('script scripts/vuln-scan.sh', 'script scripts/vuln-scan.sh', 'ci.yaml', 'image-scan', '#2'),
         ('script scripts/verify-standard.sh', 'script scripts/verify-standard.sh', 'pr.yaml', 'verify-standard', 'Merge the groups and decide'),
         ('script scripts/verify-standard.sh', 'script scripts/verify-standard.sh', 'pr.yaml', 'verify-standard-group', 'Verify this group of the production standard'),
         ('uses actions/attest-build-provenance', 'uses actions/attest-build-provenance', 'pr.yaml', 'attest-build', '#3'),

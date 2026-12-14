@@ -4,12 +4,15 @@
 # (date, python datetime/time) -- a dated fixture, an expiry, an age. A suite that pins its clock stays green and is the proof the pin works.
 #
 # NOT here, and why:
-#   scripts/tests/run-once-selftest.sh  builds its fixtures from bash's EPOCHREALTIME, which no shim can move: the shifted `date` of the
-#                                       subject disagrees with the unshifted fixture (a harness artifact, not a verdict on a date).
-#   benchmarks/eval/selftest.sh#adapters2, #rows2  compare process start times / file ages (real, from ps and the file system) with the shifted `date`:
-#                                       cases 26j and 21h flip at any shift (a harness artifact: an age against a real mtime, not a dated literal).
 #   benchmarks/eval/selftest.sh#core, #adapters  NOT VALIDATED: on the dev host they are red with the clock unshifted (macOS sandbox cases 24a/24b/15q)
 #                                       or outrun 270 s; run them with `bash scripts/forward-clock-check.sh "benchmarks/eval/selftest.sh#core"` on a Linux runner and add them.
+#   node/TS: not shifted by this script (no node shim). prod-new/modules/service-node/template/gates/waivers.ts reads its "today" once through
+#                                       FAKE_NOW (forward only) and its own vitest case (tests/unit/waivers.test.ts, "under a forward clock") runs it a year on;
+#                                       the other `new Date()` in vended templates are the injected Clock port (src/platform/clock.ts) and a bootstrap timestamp stamp
+#                                       (db-mongo migrate.js), neither compares a date to a literal.
+# EPOCHREALTIME (scripts/run-once.sh now_ms) is a DURATION meter (t1 - t0 around one command), not a date dependency; the dated reads of that
+# script use `date`, which the shim moves. run-once-selftest.sh is IN the list below (its subject cleans the env, so it reads the real clock;
+# the selftest stamps its two fixture epochs from the real clock too, `FAKE_CLOCK_OFFSET_DAYS=0 date`).
 # A new suite that reads the clock: add it here, run `bash scripts/forward-clock-check.sh <suite>`, and pin its clock if it flips.
 #
 # CALENDAR of the real-clock-by-design dates (a live gate that is MEANT to bite on a date; the suite below runs it on the repo's own
@@ -29,6 +32,7 @@ scripts/tests/card-coverage-selftest.sh
 scripts/tests/skill-audit-selftest.sh
 scripts/tests/gate-run-cached-selftest.sh
 scripts/tests/template-workflow-pins-selftest.sh
+scripts/tests/run-once-selftest.sh
 _shared/probes/candidate-lane-selftest.sh
 _shared/probes/check-registries-selftest.sh
 _shared/probes/load-rows-selftest.sh
@@ -46,6 +50,8 @@ benchmarks/eval/corpus/prod-implement/_lib/grade_impl-selftest.sh
 benchmarks/eval/corpus/prod-review/_lib/grade_findings-selftest.sh
 benchmarks/eval/corpus/prod-new/_lib/newcheck-selftest.sh
 benchmarks/eval/selftest.sh#rows
+benchmarks/eval/selftest.sh#rows2
+benchmarks/eval/selftest.sh#adapters2
 benchmarks/eval/selftest.sh#g23
 benchmarks/eval/selftest.sh#kp0
 benchmarks/eval/selftest.sh#kp1
