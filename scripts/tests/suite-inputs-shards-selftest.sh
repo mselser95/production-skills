@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # suite-inputs-shards-selftest.sh -- the suite-inputs shard plan (benchmarks/suite-inputs-shards.tsv) covers every traced suite EXACTLY once, and
-# scripts/suite-inputs-ci.sh follows it: the union of `--shard I/4` over the matrix is every traced suite, each in one shard; a plan with a row dropped,
+# scripts/suite-inputs-ci.sh follows it: the union of `--shard I/N` over the matrix is every traced suite, each in one shard; a plan with a row dropped,
 # duplicated, stale, or on a shard outside the run is red (a dropped row is a suite nobody traces).
 # Usage: suite-inputs-shards-selftest.sh [--mutations]   (--mutations: each broken plan below must turn the check RED)
 # provenance: candidate; ttl: 2027-06-30; pinning: false
@@ -8,7 +8,7 @@ set -uo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 plan=$here/benchmarks/suite-inputs-shards.tsv
 ci=$here/scripts/suite-inputs-ci.sh
-N=4
+N=6
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/suite-shards.XXXXXX") || exit 2
 trap 'rm -rf -- "$tmp"' EXIT
 ok=0 bad=0
@@ -35,8 +35,8 @@ coverage() {
 }
 
 check "the committed plan covers every traced suite exactly once" covered "$(coverage "$plan")"
-sec=$(grep -v '^#' "$plan" | awk -F'\t' '{s[$2]+=$3} END {m=0; for (i in s) if (s[i]>m) m=s[i]; print (m <= 110 ? "balanced" : "max shard " m "s")}')
-check "no shard's measured seconds exceed 110 (the job adds ~10 s; every job < 2 min)" balanced "$sec"
+sec=$(grep -v '^#' "$plan" | awk -F'\t' '{s[$2]+=$3} END {m=0; for (i in s) if (s[i]>m) m=s[i]; print (m <= 75 ? "balanced" : "max shard " m "s")}')
+check "no shard's measured seconds exceed 75 (the job adds 5-17 s and p90 runs ~1.2x nominal; every job p90 < 110 s)" balanced "$sec"
 if [ "${1:-}" = --mutations ]; then
   first=$(grep -v '^#' "$plan" | head -1)
   grep -vF -- "$first" "$plan" > "$tmp/drop.tsv"
