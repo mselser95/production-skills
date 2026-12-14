@@ -592,6 +592,25 @@ t="$tmp/sc-nopin"; cp -R "$tmp/s7-tc-ctl" "$t"; rm "$t/.npmrc"
 expect "mutation: no .npmrc (the scope pin is missing): RED scope-pin (strict scope)" 1 "\.npmrc:1: scope-pin internal scope @demo is not pinned" scopechk "$t"
 expect "mutation: no .npmrc: the unit runner stops before any unit runs (make check-fast / verify)" 1 "the scope check failed.*no unit ran" bash "$t/scripts/monorepo-run.sh" check-fast
 expect "control: the settings check alone does not judge a tree with scoped members and no .npmrc (the hand-built trees of the root suite)" 0 "^OK monorepo-settings-check" check "$t"
+# p155: strict applies to EVERY workspace with more than one member, not only to one that opted into scoping. The all-unscoped tree with no
+# .npmrc is the most exposed case: RED. A workspace with ONE member and nothing scoped has no internal package set: not judged.
+unscope_all() { "$py" - "$1" <<'PYE'
+import json,glob,os,sys
+r=sys.argv[1]
+for p in glob.glob(r+"/*/*/package.json"):
+    d=json.load(open(p))
+    d["name"]=d["name"].replace("@demo/","")
+    for k in ("dependencies","devDependencies","peerDependencies","optionalDependencies"):
+        if k in d: d[k]={n.replace("@demo/",""):v for n,v in d[k].items()}
+    json.dump(d,open(p,"w"),indent=2)
+PYE
+}
+t="$tmp/sc-allunscoped"; cp -R "$tmp/s7-tc-ctl" "$t"; rm "$t/.npmrc"; unscope_all "$t"
+expect "mutation (p155): an all-unscoped multi-package workspace with no .npmrc: RED scope-unscoped (strict scope, always)" 1 "scope-unscoped internal package 'format'" scopechk "$t"
+expect "mutation (p155): the same tree: the unit runner stops before any unit runs" 1 "the scope check failed.*no unit ran" bash "$t/scripts/monorepo-run.sh" check-fast
+t="$tmp/sc-single"; cp -R "$tmp/s7-tc-ctl" "$t"; rm "$t/.npmrc"; unscope_all "$t"
+for m in "$t"/*/*; do [ "${m%/packages/format}" = "$m" ] && [ -f "$m/package.json" ] && rm -rf "$m"; done
+expect "control (p155): a single-member unscoped workspace with no .npmrc has no internal package set: the strict scope rule does not apply" 0 "" scopechk "$t"
 for v in 'registry=https://evil.example/' '@demo:registry=http://registry.example/' '@demo:registry=${REG}' '//registry.npmjs.org/:_authToken=abc' '@demo:registry=https://registry.npmjs.org/'$'\n''@demo:registry=https://other.example/'; do
   t="$tmp/sc-npmrc-$RANDOM"; cp -R "$tmp/s7-tc-ctl" "$t"; printf '%s\n' "$v" >> "$t/.npmrc"
   expect "mutation: .npmrc gains ${v%%$'\n'*}: RED (supply-override, or scope-pin for a repeated pin)" 1 "\.npmrc:[0-9]+: (supply-override|scope-pin)" check "$t"
