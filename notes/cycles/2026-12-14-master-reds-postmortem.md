@@ -87,3 +87,5 @@ How each column was derived:
   isolated fix, which is evidence of non-determinism, not a root cause. No mutation or rerun was done to confirm them.
 - Episodes before 2026-12-13T00:00Z (the 2026-12-12 evening reds) are out of scope by the task's window.
 - "Prevented" columns are counted on this window only; none of the four fixes was re-run against the episodes with the fix applied.
+
+p148 (red-check fix) landed as 682b3095 at ~08:57Z; from then on the guard refuses non-fix pushes onto a red master.
