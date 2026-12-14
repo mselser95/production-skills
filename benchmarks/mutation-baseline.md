@@ -18,6 +18,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `acceptance-audit-selftest.sh` | 140 |
 | `acceptance-coverage-selftest.sh` | 40 |
 | `acceptance-gap-selftest.sh` | 9 |
+| `actionlint-pin-check-selftest.sh` | 7 |
 | `agent-dispatch-guard-selftest.sh` | 19 |
 | `agents-budget-selftest.sh` | 16 |
 | `bash-portability-selftest.sh` | 110 |
@@ -146,4 +147,4 @@ master CI evidence (per-shard results.tsv) when it does.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 51 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **10192** |
+| **total** | **10199** |
