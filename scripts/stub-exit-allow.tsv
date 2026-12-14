@@ -1,6 +1,6 @@
 # stub-exit-allow.tsv -- selftest stubs of a real tool that carry no explicit non-zero exit (scripts/stub-exit-check.py).
 # file<TAB>tool<TAB>reason. Every row needs a reason; a row no flagged stub matches is itself a finding. 2026-12-14 audit: notes/cycles/2026-12-14-stub-contract-audit.md
-_shared/probes/shard-selftest.sh	sleep	a no-op sleep: the real sleep exits 0 after waiting; the case only needs time not to pass
+_shared/probes/lib/shard-selftest-core.sh	sleep	a no-op sleep: the real sleep exits 0 after waiting; the case only needs time not to pass
 _shared/probes/skill-sql-live-selftest.sh	docker	case-table stub; the failing fence is injected through SHIM_BAD, which the stub turns into the real docker's non-zero
 _shared/probes/template-digest-selftest.sh	shasum	the degenerate-output stub (a short hash, exit 0) is the case; the failing shasum is its sibling stub exit 1
 benchmarks/eval/selftest.d/g14-g15p.sh	codex	sandbox probe: the verdict is read from the files the stub writes, never from its exit
