@@ -136,7 +136,7 @@ GNUFLAG_DEBT=(
 GNUFLAG_TEXT_ONLY=(
   "prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh | Dockerfile fixture text: 'RUN true; sed -i ...' is the mutation under test"
   "prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh | Dockerfile fixture text (mutation under test)"
-  "prod-new/modules/service-java/scripts/tests/service-java-selftest.sh | Dockerfile fixture text (mutation under test)"
+  "prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh | Dockerfile fixture text (mutation under test)"
   "prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh | Dockerfile fixture text (mutation under test)"
   "prod-new/modules/service-dotnet/template/gates/canary.sh | runs INSIDE the pinned SDK image through gates/in-dotnet.sh: Linux only"
   "prod-new/modules/mobile-flutter/apps/mobile-flutter/image/precache-verify.sh | #!/bin/sh run by image/Dockerfile as the build user: Linux only"
