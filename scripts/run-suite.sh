@@ -9,6 +9,7 @@ cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)" || exit 2
 s=${1:-}
 [[ -n "$s" && -f "$s" ]] || { echo "usage: scripts/run-suite.sh <suite file, repo-relative>" >&2; exit 2; }
 d=$(bash scripts/suite-stamp.sh digest "$s") || exit 2   # BEFORE the run: an edit made while it runs must not be stamped as tested
+c=$(bash scripts/suite-stamp.sh anchor "$s") || exit 2     # HEAD the stamp is anchored to (empty when the inputs were dirty: no upstream carry)
 bash "$s"; rc=$?
-bash scripts/suite-stamp.sh write "$s" "$rc" "$d" || { echo "run-suite: the suite exited $rc but its stamp could not be written" >&2; exit 2; }
+bash scripts/suite-stamp.sh write "$s" "$rc" "$d" "$c" || { echo "run-suite: the suite exited $rc but its stamp could not be written" >&2; exit 2; }
 exit "$rc"
