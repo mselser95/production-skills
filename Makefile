@@ -25,7 +25,7 @@
 
 SHELL := /usr/bin/env bash
 PROBES := _shared/probes
-.PHONY: help forward-clock pin-drift hooks doctor prepush prepush-registry prepush-hygiene check-fast verify ci-status selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants
+.PHONY: help suite forward-clock pin-drift hooks doctor prepush prepush-registry prepush-hygiene check-fast verify ci-status selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants
 
 help:
 	@echo "doctor      read-only environment check (python3+PyYAML under -I, shellcheck, actionlint/gitleaks pins, go, hooks, docker/strace/gh/ssh info); one line per item with the fix; exit 1 if a REQUIRED one is missing"
@@ -34,6 +34,7 @@ help:
 	@echo "check-fast  the cheap local gate (lint + workflow validation + the repo's own probes)"
 	@echo "verify      check-fast + every probe selftest + TCB verification"
 	@echo "ci-status   CI conclusion of a commit from the shared cache: make ci-status ARGS='conclusion <sha>' (also wait, failures)"
+	@echo "suite       run ONE selftest suite and stamp the result for the pre-push guard's PREPUSH_HEAVY=ok: make suite S=scripts/tests/x-selftest.sh"
 	@echo "selftests   the probe selftests only"
 	@echo "invariants  the ratified invariants in verification/ratified/"
 	@echo "evidence    run every gate and write .prod/evidence/<sha>.json (dimension 11)"
@@ -242,6 +243,11 @@ ci-status:
 
 selftests:
 	@bash scripts/evidence-record.sh --run selftests
+
+# One suite, stamped (scripts/suite-stamp.sh): the evidence PREPUSH_HEAVY=ok needs. Not a gate.
+suite:
+	@test -n "$(S)" || { echo "usage: make suite S=<suite file>" >&2; exit 2; }
+	@bash scripts/run-suite.sh "$(S)"
 
 # TCB verification is part of `verify` because the probes above are only
 # meaningful if the installed copy is the one they describe.
