@@ -412,11 +412,11 @@ if (( BASH_VERSINFO[0] < 4 )); then echo 'needs bash >= 4' >&2; exit 2; fi
 declare -A M
 mapfile -t a < f"
 expect refuses-unlisted BASH4 "$REFUSER"
-DEBT=("_shared/x.sh | fixture | 2027-03-31")
+DEBT=("_shared/x.sh | fixture | 2099-12-31")
 expect refuses-listed   clean "$REFUSER"
 DEBT=("_shared/x.sh | fixture | 2020-01-01")
 expect refuses-expired  "expired" "$REFUSER"
-DEBT=("_shared/x.sh | fixture | 2027-03-31")
+DEBT=("_shared/x.sh | fixture | 2099-12-31")
 expect debt-stale       "STALE" "$SH
 echo ok"
 DEBT=()
@@ -455,7 +455,7 @@ set -u
 f() { for x in \"$EA\"; do echo \"\$x\"; done; }
 a=()
 f"
-EMPTYARR_DEBT=("_shared/x.sh | fixture | 2027-03-31")
+EMPTYARR_DEBT=("_shared/x.sh | fixture | 2099-12-31")
 expect emptyarr-listed     clean "$SH
 set -u
 a=()
@@ -465,7 +465,7 @@ expect emptyarr-expired    "EMPTYARR_DEBT entry expired" "$SH
 set -u
 a=()
 echo \"$EA\""
-EMPTYARR_DEBT=("_shared/x.sh | fixture | 2027-03-31")
+EMPTYARR_DEBT=("_shared/x.sh | fixture | 2099-12-31")
 expect emptyarr-stale      "STALE EMPTYARR_DEBT" "$SH
 set -u
 echo ok"
@@ -546,11 +546,11 @@ stat -c %a f"
 # the debt ratchet: listed = green, expired = RED, stale (no hit left) = RED
 GFBODY="$SH
 stat -c %a f"
-GNUFLAG_DEBT=("_shared/x.sh | fixture | 2027-03-31")
+GNUFLAG_DEBT=("_shared/x.sh | fixture | 2099-12-31")
 expect gnuflag-debt-listed   clean "$GFBODY"
 GNUFLAG_DEBT=("_shared/x.sh | fixture | 2020-01-01")
 expect gnuflag-debt-expired  "GNUFLAG_DEBT entry expired" "$GFBODY"
-GNUFLAG_DEBT=("_shared/x.sh | fixture | 2027-03-31")
+GNUFLAG_DEBT=("_shared/x.sh | fixture | 2099-12-31")
 expect gnuflag-debt-stale    "STALE GNUFLAG entry" "$SH
 echo ok"
 GNUFLAG_DEBT=()
