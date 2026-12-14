@@ -54,7 +54,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `policy-coverage-selftest.sh` | 10 |
 | `prepush-budget-selftest.sh` | 27 |
 | `prepush-checkfast-selection-selftest.sh` | 37 |
-| `stub-contract-selftest.sh` | 4 |
+| `stub-contract-selftest.sh` | 18 |
 | `suite-stamp-selftest.sh` | 15 |
 | `suite-stamp-carry-selftest.sh` | 15 |
 | `prepush-extra-inputs-replay-selftest.sh` | 16 |
