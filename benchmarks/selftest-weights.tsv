@@ -183,8 +183,8 @@ prod-new/modules/resilience-patterns/scripts/tests/resilience-patterns-selftest.
 prod-new/modules/service-cpp/scripts/tests/service-cpp-a-selftest.sh	23
 prod-new/modules/service-cpp/scripts/tests/service-cpp-b-selftest.sh	27
 prod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftest.sh	37
-prod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftest.sh	45
-prod-new/modules/service-elixir/scripts/tests/service-elixir-b-selftest.sh	38
+prod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftest.sh	55
+prod-new/modules/service-elixir/scripts/tests/service-elixir-b-selftest.sh	57
 prod-new/modules/service-java/scripts/tests/service-java-a-selftest.sh	99
 prod-new/modules/service-java/scripts/tests/service-java-b-selftest.sh	96
 prod-new/modules/service-java/scripts/tests/service-java-c-selftest.sh	37
