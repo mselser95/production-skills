@@ -20,6 +20,8 @@ scripts/tests/undefined-helper-check-selftest.sh	:(glob)**/*-selftest.sh	scripts
 scripts/tests/sqlite-a-selftest.sh	prod-new/modules/db-sqlite	scripts/tests/lib/sqlite-parts.sh
 scripts/tests/sqlite-b-selftest.sh	prod-new/modules/db-sqlite	scripts/tests/lib/sqlite-parts.sh
 scripts/tests/sqlite-c-selftest.sh	prod-new/modules/db-sqlite	scripts/tests/lib/sqlite-parts.sh
+scripts/tests/mongo-a-selftest.sh	prod-new/modules/db-mongo	scripts/tests/lib/mongo-parts.sh
+scripts/tests/mongo-b-selftest.sh	prod-new/modules/db-mongo	scripts/tests/lib/mongo-parts.sh
 prod-new/modules/service-java/scripts/tests/service-java-a-selftest.sh	prod-new/modules/service-java	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
 prod-new/modules/service-java/scripts/tests/service-java-b-selftest.sh	prod-new/modules/service-java	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
 prod-new/modules/service-java/scripts/tests/service-java-c-selftest.sh	prod-new/modules/service-java	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py

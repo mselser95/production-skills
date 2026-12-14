@@ -130,6 +130,8 @@ scripts/tests/service-python-gates-selftest.sh	76
 scripts/tests/skill-audit-selftest.sh	13
 scripts/tests/sqlite-a-selftest.sh	70
 scripts/tests/sqlite-b-selftest.sh	38
+scripts/tests/mongo-a-selftest.sh	42
+scripts/tests/mongo-b-selftest.sh	39
 scripts/tests/sqlite-c-selftest.sh	47
 scripts/tests/sqs-terraform-contract-selftest.sh	1
 scripts/tests/stub-contract-selftest.sh	4
@@ -159,7 +161,6 @@ prod-new/modules/cache-redis/scripts/tests/cache-selftest.sh	39
 prod-new/modules/db-cassandra/scripts/tests/cassandra-selftest.sh	33
 prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	35
 prod-new/modules/db-dynamodb/scripts/tests/dynamodb-selftest.sh	45
-prod-new/modules/db-mongo/scripts/tests/mongo-selftest.sh	81
 prod-new/modules/db-mysql/scripts/tests/mysql-selftest.sh	57
 prod-new/modules/db-opensearch/scripts/tests/opensearch-selftest.sh	74
 prod-new/modules/db-oracle/scripts/tests/oracle-selftest.sh	26
