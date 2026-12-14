@@ -124,7 +124,8 @@ jobs:
   # or Critical that is fixable or known-exploited FAILS unless it is in
   # .vuln-allowlist.tsv with a reason and an expiry <= 30 days (expired = FAIL).
   # govulncheck beside it asks whether the code CALLS the vulnerable function;
-  # this asks what is PRESENT (OS packages, unlinked modules). Tools are pinned
+  # this asks what is PRESENT (OS packages, unlinked modules). The BUILT image
+  # is judged by image-scan below. Tools are pinned
   # inside the script. Read-only: no job-level permissions beyond the default.
   vuln-scan:
     runs-on: ubuntu-latest
@@ -142,6 +143,10 @@ jobs:
   docker-build:
     needs: [production-gates]
     runs-on: ubuntu-latest
+    # The digest the build step produced, handed to image-scan so it judges the
+    # image that is attested, not whatever tarball happens to be at hand.
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     # The ONLY job with write scopes: id-token (Sigstore OIDC) and attestations
     # (store the attestation) are what actions/attest-build-provenance needs, and
     # nothing else here may use them (workflow-permissions-fitness enforces both).
@@ -189,6 +194,40 @@ jobs:
         with:
           subject-name: svc-image
           subject-digest: ${{ steps.build.outputs.digest }}
+      # The same OCI tarball, for image-scan (a read-only job: the write scopes
+      # above stay in this one).
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: svc-image-oci
+          path: /tmp/svc-image.oci.tar
+          retention-days: 7
+          if-no-files-found: error
+
+  # grype over the BUILT image (the OCI tarball docker-build exported), by the
+  # digest that is attested, through the same vuln-gate.sh allowlist rules as
+  # vuln-scan. This is the layer vuln-scan cannot see: the linked binary's
+  # embedded Go modules and the OS packages as shipped. scripts/vuln-scan.sh
+  # refuses a tarball whose index digest is not the attested one.
+  image-scan:
+    needs: [docker-build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: svc-image-oci
+          path: ${{ runner.temp }}/image
+      - run: bash scripts/vuln-scan.sh image-scan-out
+        env:
+          VULN_SCAN_IMAGE_TAR: ${{ runner.temp }}/image/svc-image.oci.tar
+          VULN_SCAN_IMAGE_DIGEST: ${{ needs.docker-build.outputs.digest }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: image-scan-report
+          path: image-scan-out/
+          retention-days: 30
+          if-no-files-found: warn
 
   sbom:
     needs: [docker-build]

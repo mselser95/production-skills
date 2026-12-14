@@ -58,3 +58,28 @@ Does not transfer: errors are independent and constant (real failures are bursty
 and misses more likely); arrivals are Poisson at a fixed rate (real traffic has diurnal swings, so a breaker blind at night);
 the window is cleared on open and half-open probing is not modelled; a grid statistic, so the true threshold lies between grid
 rates (1 and 2). Keep replaying the dependency's own error trace before acting on the card's figure.
+
+## hedge_load_bench.py (`bench:hedge-load-extra-load`)
+
+`python3 -I -B benchmarks/card-thresholds/hedge_load_bench.py [--seed N] [--out FILE]` (about 20 s CPU, stdlib only, no
+container, no network). One FIFO pool of 10 servers, Poisson arrivals at 30 to 90 percent utilisation, service time a lognormal
+body (median 10 ms) with 2 percent of attempts 20 times slower. A hedge is a second attempt sent when the first has not finished
+after a delay: the p95 of the service time on a quiet system (`idle`) or the p95 of the unhedged latency at that same load
+(`loaded`); the losing copy is left to finish (`none`) or dropped when still queued (`queue`). 60 000 requests per run; a
+second grid replays the no-cancel idle-delay case on 8 replicate seeds at 30 to 60 percent.
+
+Statistic `no_cancel_max_rho_with_no_replicate_over_10pct_extra_load`: 0.45, the highest grid utilisation at which none of 8
+replicates sent more than 10 percent extra server time (0 of 8 at 0.3, 0.4 and 0.45; 6 of 8 at 0.5; 8 of 8 at 0.6). Beside it:
+a p95 hedge costs 4.4 to 4.7 percent extra busy time and cuts p99 by 81 percent at 0.3; with queued losers dropped and the delay
+re-measured at the load, the p99 cut is 73 percent at 0.7, 33 percent at 0.8 and p99 is 53 percent worse at 0.9. The card's
+"about 5 percent extra load" holds only while the hedge is not itself queued behind load. Seed 20261212. Tolerance: three reruns
+on the same Python gave byte-identical results files; across Python versions or platforms allow 0.01 in the shares (the
+simulation uses `random.Random(seed)` Gaussian and exponential draws and IEEE sums). The 0.45 sits at a tipping edge: the same
+grid on the main seed alone puts the tip anywhere between 0.5 and 0.6, hence the 8 replicates; read it as "safe to about 0.4,
+unsafe by 0.5", not as 0.45 exactly.
+
+Does not transfer: attempts are independent (a slow node or a shared lock slows both copies, which erodes the hedge's gain and
+adds its load); the pool is one shared queue (real balancers pick a replica, often the least loaded, which softens the tip); a
+running loser is never cancelled in `queue` mode (full cancellation lowers the extra load further); the runaway cells are
+finite-run artefacts (latency grows with the run length, so their absolute p99 is not a measurement, only "unstable" is); no
+timeouts, retries, admission control or fan-out. Keep replaying the service's own latency trace before acting on the figure.
