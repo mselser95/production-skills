@@ -5,7 +5,8 @@
 # pushes used it by agents that had NOT run every listed suite (a suite skipped because it took ~50 s or timed out under load).
 # The guard now accepts the acknowledgement only for suites that have a PASSING stamp for the CURRENT input digest.
 #
-# A STAMP is one small file per suite under ${SUITE_STAMP_DIR:-<git common dir>/suite-stamps}: inside .git, so never committed, ignored by
+# A STAMP is one small file per (suite, input digest) -- the 12 newest per suite are kept, so the same suite stamped from two worktrees on different
+# trees keeps BOTH (one slot per suite let a run in one worktree overwrite another's) -- under ${SUITE_STAMP_DIR:-<git common dir>/suite-stamps}: inside .git, so never committed, ignored by
 # every tool, and shared by all linked worktrees of the clone. It holds the suite, its input digest, the exit status and the UTC time.
 # It is written by scripts/run-suite.sh (the documented way to run one suite; `make suite S=<suite>` calls it) and by the pre-push guard
 # for every suite it runs itself. Nothing else writes one.
@@ -52,7 +53,10 @@ stamp_dir() {
   case "$c" in /*) ;; *) c="$PWD/$c" ;; esac
   printf '%s/suite-stamps\n' "$c"
 }
-stamp_file() { printf '%s/%s.stamp\n' "$(stamp_dir)" "$(printf '%s' "$1" | sha)"; }
+# ONE FILE PER (suite, digest): stamps live in the clone's .git, shared by every linked worktree, so a suite stamped on two trees keeps both
+# (a per-suite slot let one worktree's run overwrite another's; 2026-12-14). stamp_file SUITE DIGEST; stamp_glob SUITE = every stamp of the suite.
+stamp_file() { printf '%s/%s.%s.stamp\n' "$(stamp_dir)" "$(printf '%s' "$1" | sha)" "$2"; }
+stamp_glob() { printf '%s/%s.*.stamp\n' "$(stamp_dir)" "$(printf '%s' "$1" | sha)"; }
 
 specs_of() { # SUITE: its pathspecs, one per line; `.` when unmeasured
   local s=$1 f line flds w n=0 whole=0
@@ -136,25 +140,35 @@ case "$cmd" in
     d=${4:-$(digest "$s")} || exit 2; [[ ${#d} == 64 ]] || die "could not compute the digest"
     ac=${5-$(anchor "$s")}
     dir=$(stamp_dir); mkdir -p "$dir" || die "cannot create $dir"
-    f=$(stamp_file "$s"); t=$(mktemp "$dir/.w.XXXXXX") || die "cannot write in $dir"
+    f=$(stamp_file "$s" "$d"); t=$(mktemp "$dir/.w.XXXXXX") || die "cannot write in $dir"
     printf 'suite\t%s\ndigest\t%s\nrc\t%s\nutc\t%s\ncommit\t%s\n' "$s" "$d" "$rc" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ac" > "$t" && mv -f "$t" "$f" || die "cannot write $f"
+    # keep the 12 newest stamps of this suite
+    # shellcheck disable=SC2012,SC2046
+    rm -f -- $(ls -t $(stamp_glob "$s") 2>/dev/null | tail -n +13)
     ;;
   check)
     while IFS= read -r tool; do
       [[ -n "$tool" ]] || continue
       command -v "$tool" >/dev/null 2>&1 || { echo "host-incapable $tool"; exit 4; }
     done < <(needs_of "$s")
-    f=$(stamp_file "$s")
-    [[ -f "$f" ]] || { echo missing; exit 1; }
-    sd=$(awk -F'\t' '$1=="digest" {print $2; exit}' "$f"); src=$(awk -F'\t' '$1=="rc" {print $2; exit}' "$f")
     d=$(digest "$s") || exit 2
-    if [[ "$sd" != "$d" ]]; then
-      scm=$(awk -F'\t' '$1=="commit" {print $2; exit}' "$f")
-      if [[ "$src" != 0 ]] || ! carry_ok "$s" "$scm"; then echo stale; exit 1; fi
-      echo "suite-stamp: $s: stamp carried across upstream-only changes (commit $scm)" >&2
+    f=$(stamp_file "$s" "$d")
+    if [[ -f "$f" ]]; then
+      src=$(awk -F'\t' '$1=="rc" {print $2; exit}' "$f")
+      [[ "$src" == 0 ]] || { echo failed; exit 1; }
       echo valid; exit 0
     fi
-    [[ "$src" == 0 ]] || { echo failed; exit 1; }
-    echo valid ;;
+    seen=0
+    for f in $(stamp_glob "$s"); do
+      [[ -f "$f" ]] || continue
+      seen=1
+      src=$(awk -F'\t' '$1=="rc" {print $2; exit}' "$f"); scm=$(awk -F'\t' '$1=="commit" {print $2; exit}' "$f")
+      if [[ "$src" == 0 ]] && carry_ok "$s" "$scm"; then
+        echo "suite-stamp: $s: stamp carried across upstream-only changes (commit $scm)" >&2
+        echo valid; exit 0
+      fi
+    done
+    (( seen )) && echo stale || echo missing
+    exit 1 ;;
   *) die "unknown command $cmd" ;;
 esac

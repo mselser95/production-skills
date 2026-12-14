@@ -35,6 +35,7 @@ base=$(git rev-parse HEAD)
 commit() { git add -A && git commit -q -m "$1"; }
 upstream() { git update-ref refs/remotes/origin/master "$1"; }       # origin/master := that commit
 stamp() { bash scripts/run-suite.sh s/w-selftest.sh >/dev/null 2>&1; }
+clear() { rm -rf "$(git rev-parse --git-common-dir)/suite-stamps"; }   # each case starts with no stamps: any stamp of the suite may carry
 verdict() { bash scripts/suite-stamp.sh check s/w-selftest.sh 2>/dev/null; }
 # upm "file" "text": a master commit changing one file, built on master's tip without disturbing the branch checkout
 master_commit() { local br; br=$(git rev-parse --abbrev-ref HEAD); git checkout -q master && echo "$2" > "$1" && commit "up $1 $2" && upstream master; git checkout -q "$br"; }
@@ -58,6 +59,7 @@ echo new > e.txt
 check "a new untracked file on the branch: STALE" stale "$(verdict)"
 rm e.txt
 
+clear
 echo "-- case 3: upstream and branch both changed one path"
 git checkout -q master; git checkout -q -B feat3 "$base"; echo X > a.txt; commit branchA; stamp
 check "stamped on a branch that already edited a.txt: valid" valid "$(verdict)"
@@ -68,12 +70,14 @@ sed -i.bak 1s/.*/late/ a.txt; rm a.txt.bak; commit branchAlate            # the 
 git checkout -q master; sed -i.bak 3s/.*/up/ a.txt; rm a.txt.bak; commit upA; upstream master; git checkout -q feat3b; git merge -q --no-edit origin/master
 check "a.txt edited by the branch after stamping AND upstream: STALE (content is not upstream's)" stale "$(verdict)"
 
+clear
 echo "-- case 4: a stamp on a tree that is not in the branch's history"
 git checkout -q master; git reset -q --hard "$base"; upstream "$base"
 git checkout -q -B other "$base"; echo o > c.txt; commit other; stamp
 git checkout -q -B feat4 "$base"; echo br > b.txt; commit br4
 check "stamp taken on a commit that is not an ancestor: STALE" stale "$(verdict)"
 
+clear
 echo "-- case 5: a failed stamp is never carried"
 git checkout -q master; git reset -q --hard "$base"; upstream "$base"; git checkout -q -B feat5 "$base"; echo br > b.txt; commit br5
 printf '#!/usr/bin/env bash\nexit 3\n' > s/w-selftest.sh; commit failing; bash scripts/run-suite.sh s/w-selftest.sh >/dev/null 2>&1
@@ -82,6 +86,7 @@ git checkout -q master; echo u > d.txt; commit up5; upstream master; git checkou
 check "a stamp with rc 3 stays refused after an upstream merge (stale, never valid)" stale "$(verdict)"
 git checkout -q master; git reset -q --hard "$base"; upstream "$base"
 
+clear
 echo "-- p117 replay: stamp, merge 3 later master commits, the REAL guard accepts without re-running"
 git checkout -q -B p117 "$base"; echo shard > b.txt; commit shardrebalance; stamp
 git checkout -q master; echo 1 > a.txt; commit m1; echo 2 > c.txt; commit m2; echo 3 > d.txt; commit m3; upstream master
@@ -91,6 +96,16 @@ check "guard with PREPUSH_HEAVY=ok after 3 upstream commits merged: accepted on 
 echo more >> b.txt; commit lateedit
 PREPUSH_SUITE_BUDGET=120 PREPUSH_HEAVY=ok bash scripts/prepush-guard.sh --base "$base" --head HEAD > "$T/g2" 2>&1; echo $? > "$T/g2.rc"
 check "the same push after one more BRANCH edit: the guard refuses (stale stamp)" "1 yes" "$(cat "$T/g2.rc") $(grep -qF 's/w-selftest.sh: stale stamp' "$T/g2" && echo yes || echo no)"
+
+clear
+echo "-- two worktrees stamp one suite on different trees (stamps live in the shared .git)"
+git checkout -q master; git reset -q --hard "$base"; upstream "$base"; git checkout -q -B wtA "$base"; echo A > b.txt; commit wtA
+WT="$T/wt"; git worktree add -q -b wtB "$WT" "$base" || exit 2
+stamp
+( cd "$WT" && echo B > c.txt && git add -A && git commit -q -m wtB && bash scripts/run-suite.sh s/w-selftest.sh >/dev/null 2>&1 )
+check "worktree A's stamp survives worktree B stamping the same suite on another tree" valid "$(verdict)"
+check "worktree B's stamp is valid for B's own tree" valid "$(cd "$WT" && bash scripts/suite-stamp.sh check s/w-selftest.sh 2>/dev/null)"
+git worktree remove --force "$WT"
 
 echo
 echo "suite-stamp-carry-selftest: $CASES cases, $FAILED failed"

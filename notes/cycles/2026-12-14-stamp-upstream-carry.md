@@ -23,3 +23,8 @@ stale; upstream change on a path the branch also changed stale; stamp on a non-a
 REAL guard (3 later master commits merged, accepted on evidence without re-running; one more branch edit refused). Mutants via `STAMP=<copy>`, RED:
 carry anything after the ancestor check (6 cases), drop the overlap check (1), drop the content check (1). Dropping only the "in upstream diff" check or
 only the ancestor check stays green: the content check (4) and the overlap/upstream checks cover each other, so those two are defence in depth.
+
+Stamp keying (coordinator finding, same day): stamps sit in `<git common dir>/suite-stamps`, shared by every worktree, and were one file per suite, so
+a run of the same suite on another tree overwrote them. Now one file per (suite, digest), 12 newest kept per suite; `check` tries the exact digest,
+then every stamp of the suite for the upstream carry. Selftest case: two worktrees stamp one suite on different trees, both stay valid; mutant keeping
+only the newest stamp per suite is RED. The carry selftest clears the stamp dir between cases because any stamp of the suite may now carry.
