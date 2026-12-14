@@ -28,23 +28,22 @@ Tool: db-postgres
 Second trigger (replication): standby lag over 60 s for 5 min puts the 5-min loss budget at risk: go synchronous.
 
 ## ADR headings
-Status; Inputs; Decisions; Selected modules; Not selected; Gaps; Human checkpoints; Assumptions to confirm; Hand-off (outputs.md).
+The five checker sections of outputs.md, `docs/adr/0001-invoicing.md`.
 
 ## selection.json
 ```json
-{"schema_version": 1, "service": "invoicing", "layout": "single", "adr": "docs/design/adr-invoicing.md",
+{"schema_version": 1, "service": "invoicing", "layout": "single", "adr": "docs/adr/0001-invoicing.md",
  "slots": {"OWNER": "billing"},
  "modules": [
   {"id": "service-go", "reason": "one deployable", "own": "no card covers service shape; team knows the language"},
   {"id": "db-postgres", "reason": "one relational database", "own": "no card yet; see the decision block above"}],
  "rejected": [{"id": "cache-redis", "reason": "no read number needs it"}, {"id": "broker-kafka", "reason": "no stream workload"}]}
 ```
-Validate: `python3 -I -B scripts/selection-to-assemble.py --selection docs/design/selection.json --dest /tmp/x --cards-dir prod-architect/cards` (exit 0, argv on stdout; 2 fix the selection, 3 report a tool bug).
+Validate: SKILL step 6 (exit 0 passes).
 
 ## Gaps (paste-ready) and risks
-- `card missing: multi-tenant isolation`; `card missing: relational capacity of one primary` (the `card missing:` line is the fallback form allowed by outputs.md until the ledger file exists).
+- `card missing: multi-tenant isolation`; `card missing: relational capacity of one primary`.
 
 | Risk | Failure mode | Detection signal | Decision | Mitigation |
 |------|--------------|------------------|----------|------------|
 | Cross-tenant read | a query without the tenant filter leaks invoices | alert on any query with no tenant predicate; test over every table | tenancy | enforced filter |
-| Standby lag | loss above 5 min on failover | replication lag over 60 s for 5 min | replication | go synchronous |

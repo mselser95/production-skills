@@ -24,6 +24,10 @@ Ask all rows in one batch. Record each as `value | source (human / measured / AS
 | Reporting load | queries per day that scan a large share of rows; tolerated impact on writes | separate read path |
 | Existing state | current stores, contracts, clients that cannot change | migration path, reversibility |
 
+## Pipeline question (merge topology, CI)
+
+Use these rows instead of the service rows, same form: arrival rate (pushes/h, average and burst), verdict mix (green, red, cancelled), red lineage (red heads on a red parent versus originating), red-hours (share of time the newest run is red), time-to-green (p50, p90), push latency (p50, p90), selection recall (first-seen), concurrent pushers, write mask (who may edit workflows).
+
 ## When the human cannot answer
 
 1. Write the assumption in one sentence with a number (`ASSUMED: 200 QPS peak`).
