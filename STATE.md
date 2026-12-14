@@ -3788,3 +3788,25 @@ Owner approved all four pending decisions ("si a todo. autorizado").
   "monorepo-root-tail fails under strace" was an UNDECLARED-TOOL verdict, not a suite failure.
 - Open: train p137 (32 shards + java/sqlite splits + pnpm tamper test) landing; p111 race audit, p118 suite-inputs 8 shards, p131
   grype pin, p141 verify-image landing; stamp carry across upstream-only changes (p133); prod-new confirmatory run (owner decision).
+
+## Batch 77 (2026-12-14 afternoon) — guard really enforces, landing pipeline drained, CI p90 192 -> 106 s
+- Stop-the-line had NEVER refused a real red: `$(ci-status … | head) || st=""` under pipefail wiped "failure" (ci-status exits 1),
+  selftest stub exited 0 for every verdict. Fixed 682b3095 + real-tool contract test; first real refusal ~09:00Z. Window between
+  start-of-guard check and push (~100 s) closed by an end-of-guard fresh re-check (df177f8d). Stub audit: 104 stubs, 1 verdict-
+  changing divergence (that one), probe for new stubs (fcba7258). Lesson saved: stubs must honour the real exit contract.
+- Landing: host land-lock (job tmp; productizing in repo, p144 still conflicting on shared tables) + private SUITE_STAMP_DIR +
+  stamp carry across upstream-only changes (9eb12498) drained ~12 parked branches. Lock etiquette: only fixes take the lock on red.
+- Reds today, each fixed forward (user authorised PREPUSH_RED_MASTER=fix for fix-forwards only; the classifier refused it for a
+  non-fix guard push, correctly): sqlite core rename (5f636c39), baseline rows (f7cdd157, f2aca757, bc6a66c6/9c196d48, 90cdd4c7
+  — one was MINE: added tracer cases without raising the row), gitleaks go-install network blip -> pinned binaries (48cc5f12),
+  tracer counting `python3 -I -c`'s own "-c" probe (9c196d48).
+- CI durations: selftests shard job p90 192 s (12-13) -> 114 s (train, 32 shards) -> 106 s (retune 7c81d965); max 161 -> 129 -> 123 s
+  (kotlin split + READY-based signal fixes). Real kotlin medians 73/94 s vs guessed 43/45 -> refresh in flight (p168).
+- Security: verify-image (pinned source ref, no self-hosted, trigger check fails closed; 2ffbb51e); npm dependency-confusion rules,
+  strict for every multi-member workspace (ae50284a, 58f8bbd0); grype DB pinned by sha256 (1336c4c8).
+- System design: cards 10-12 measured (queue bound 0.8 x timeout; batch size from mean x slowdown; cache TTL 54 s = 65 % hits,
+  delete-on-write from primary); 11 of 12 measurements changed their card.
+- Flakes found and fixed at the root (no retries): signal-on-a-clock fakes in kotlin (c9565893), scala/java/elixir (p162, landing via
+  host-needs, a hand-written stamp was refused); evidence-shard real-time weights (dda9e6d0).
+- Open: race-classes audit p111 (53 scripts) landing in slices (probe first, p161); pin staleness registry (p166); weights from CI
+  medians (p168); prod-new confirmatory run (owner decision).
