@@ -11,7 +11,7 @@
 # deploy / promote / pull-for-run, e.g. `make verify-image IMAGE=<ref>@sha256:<hex>`.
 #
 # `verify` runs `gh attestation verify oci://<ref>@<digest> --repo R
-# --signer-workflow W --predicate-type https://slsa.dev/provenance/v1 --format json`
+# --signer-workflow W --source-ref $VERIFY_SOURCE_REF (default refs/heads/main) --deny-self-hosted-runners --predicate-type https://slsa.dev/provenance/v1 --format json`
 # ($ATTEST_VERIFIER replaces `gh attestation verify`, so the selftest drives the
 # real script with a stub). Refused (exit 1): the verifier rejecting the image
 # (wrong signer workflow, other repo, bad signature), no attestation at all, an
@@ -19,6 +19,7 @@
 # usage / verifier missing, never a pass. The image must be given BY DIGEST: a
 # tag is mutable and would verify one image and run another. --signer-workflow
 # defaults to <repo>/.github/workflows/ci.yaml (the workflow that builds+attests).
+# --source-ref / --deny-self-hosted-runners are documented in `gh attestation verify --help`.
 # Docs: https://cli.github.com/manual/gh_attestation_verify and GitHub's
 # "Using artifact attestations to establish provenance for builds".
 # SBOM: the SPDX SBOM is embedded in the image by buildkit (`sbom: true`) and is
@@ -72,6 +73,10 @@ done
 [[ -n "$image" && -n "$repo" ]] || usage
 [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "verify-image: --repo must be OWNER/REPO, got '$repo'" >&2; exit 2; }
 [[ -n "$signer" ]] || signer="$repo/.github/workflows/ci.yaml"
+# The release ref: an attestation from the same workflow on ANY other ref (a PR
+# or feature branch anyone can push) is not a release and is refused.
+ref=${VERIFY_SOURCE_REF:-refs/heads/main}
+[[ "$ref" =~ ^refs/(heads|tags)/[^[:space:]]+$ ]] || { echo "verify-image: VERIFY_SOURCE_REF must be refs/heads/<x> or refs/tags/<x>, got '$ref'" >&2; exit 2; }
 image=${image#oci://}
 [[ "$image" =~ ^[^@[:space:]]+@(sha256:[0-9a-f]{64})$ ]] || { echo "verify-image: '$image' is not <ref>@sha256:<64 hex>; a tag is mutable and is refused" >&2; exit 2; }
 digest=${BASH_REMATCH[1]}
@@ -81,7 +86,7 @@ verifier=(${ATTEST_VERIFIER:-gh attestation verify})
 command -v "${verifier[0]}" >/dev/null 2>&1 || [[ -x "${verifier[0]}" ]] || { echo "verify-image: verifier '${verifier[0]}' not found" >&2; exit 2; }
 
 rc=0
-out=$("${verifier[@]}" "oci://$image" --repo "$repo" --signer-workflow "$signer" --predicate-type https://slsa.dev/provenance/v1 --format json 2>&1) || rc=$?
+out=$("${verifier[@]}" "oci://$image" --repo "$repo" --signer-workflow "$signer" --source-ref "$ref" --deny-self-hosted-runners --predicate-type https://slsa.dev/provenance/v1 --format json 2>&1) || rc=$?
 if [[ "$rc" -ne 0 ]]; then
   if grep -qiE 'no attestations? found|no attestations' <<<"$out"; then
     echo "verify-image: NO attestation found for $image (repo $repo)" >&2
@@ -99,4 +104,11 @@ if ! grep -qF -- "${digest#sha256:}" <<<"$out"; then
   echo "verify-image: verdict does not name requested digest $digest -- refusing (digest mismatch)" >&2
   exit 1
 fi
-echo "verify-image: OK $image attested by $repo via $signer"
+# The cert's build trigger, when the verdict carries it: only a push (or a manual
+# dispatch of the release ref) may mint a release; pull_request[_target] never.
+trig=$(grep -oE '"buildTrigger"[[:space:]]*:[[:space:]]*"[^"]*"' <<<"$out" | sed -E 's/.*"([^"]*)"$/\1/' | sort -u || true)
+if [[ -n "$trig" && "$trig" != push && "$trig" != workflow_dispatch ]]; then
+  echo "verify-image: attestation built by trigger '$trig', not a push to $ref -- refusing" >&2
+  exit 1
+fi
+echo "verify-image: OK $image attested by $repo via $signer at $ref"

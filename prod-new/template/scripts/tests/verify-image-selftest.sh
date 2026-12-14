@@ -13,10 +13,13 @@ IDENT="o/r/.github/workflows/ci.yaml"
 cat > "$tmp/stub" <<STUB
 #!/usr/bin/env bash
 subj=\$1; shift
-signer=""; while [ \$# -gt 0 ]; do [ "\$1" = --signer-workflow ] && signer=\$2; shift; done
+signer=""; sref=""; deny=0; while [ \$# -gt 0 ]; do case "\$1" in --signer-workflow) signer=\$2;; --source-ref) sref=\$2;; --deny-self-hosted-runners) deny=1;; esac; shift; done
 [ "\${STUB_EMPTY:-}" = 1 ] && exit 0
 case "\$subj" in *@sha256:$D1) ;; *@sha256:*) echo "no attestations found for subject \$subj" >&2; exit 1 ;; esac
 [ "\$signer" = "$IDENT" ] || { echo "verification failed: signer workflow \$signer does not match" >&2; exit 1; }
+[ "\$sref" = "\${STUB_ATT_REF:-refs/heads/main}" ] || { echo "verification failed: source ref \$sref does not match" >&2; exit 1; }
+[ "\${STUB_SELFHOSTED:-}" = 1 ] && [ "\$deny" = 1 ] && { echo "verification failed: self-hosted runner" >&2; exit 1; }
+[ -n "\${STUB_TRIGGER:-}" ] && { echo '[{"verificationResult":{"signature":{"certificate":{"buildTrigger":"'\$STUB_TRIGGER'"}},"subject":"sha256:$D1"}}]'; exit 0; }
 [ "\${STUB_LIAR:-}" = 1 ] && { echo '[{"digest":"sha256:$D2"}]'; exit 0; }
 echo '[{"verificationResult":{"subject":"sha256:$D1"}}]'
 STUB
@@ -38,6 +41,13 @@ case_ other-repo-default 1 "FAILED"     -            verify "$img" --repo x/y
 case_ no-attestation     1 "NO attestation" -        verify "ghcr.io/o/r@sha256:$D2" --repo o/r
 case_ digest-mismatch    1 "digest mismatch" STUB_LIAR=1 verify "$img" --repo o/r
 case_ silent-pass        1 "empty verdict" STUB_EMPTY=1 verify "$img" --repo o/r
+case_ other-ref          1 "FAILED"     STUB_ATT_REF=refs/heads/feature verify "$img" --repo o/r
+case_ release-ref-set    0 -            "VERIFY_SOURCE_REF=refs/heads/rel STUB_ATT_REF=refs/heads/rel" verify "$img" --repo o/r
+case_ self-hosted        1 "FAILED"     STUB_SELFHOSTED=1 verify "$img" --repo o/r
+case_ pr-trigger         1 "trigger 'pull_request'" STUB_TRIGGER=pull_request verify "$img" --repo o/r
+case_ prt-trigger        1 "pull_request_target" STUB_TRIGGER=pull_request_target verify "$img" --repo o/r
+case_ push-trigger       0 -            STUB_TRIGGER=push verify "$img" --repo o/r
+case_ bad-ref            2 "VERIFY_SOURCE_REF" VERIFY_SOURCE_REF=main verify "$img" --repo o/r
 case_ tag-refused        2 "mutable"    -            verify ghcr.io/o/r:latest --repo o/r
 case_ no-repo            2 -            -            verify "$img"
 # the verifier must be handed the signer pin and the digest subject
@@ -45,6 +55,8 @@ printf '#!/usr/bin/env bash\necho "$*" | tee "$0.args"\n' > "$tmp/rec"; chmod +x
 ATTEST_VERIFIER="$tmp/rec" bash "$gate" verify "$img" --repo o/r >/dev/null 2>&1 || true
 args_seen=$(cat "$tmp/rec.args")
 grep -q -- "oci://$img" <<<"$args_seen" || { echo "FAIL  subject-forwarded" >&2; fails=$((fails+1)); }
+grep -q -- "--source-ref refs/heads/main" <<<"$args_seen" || { echo "FAIL  source-ref-forwarded" >&2; fails=$((fails+1)); }
+grep -q -- "--deny-self-hosted-runners" <<<"$args_seen" || { echo "FAIL  deny-flag-forwarded" >&2; fails=$((fails+1)); }
 grep -q -- "--signer-workflow $IDENT" <<<"$args_seen" || { echo "FAIL  default-signer-forwarded" >&2; fails=$((fails+1)); }
 
 # check-wiring over fixture trees
