@@ -3763,3 +3763,28 @@ Owner approved all four pending decisions ("si a todo. autorizado").
   instrumented (91b154bb); disk fell to 13 GB from other sessions (recovered to 280+); a gitleaks pin dir vanished, restored.
 - Open: prod-new confirmatory run (84 cells, owner decision); align actionlint 1.7.7 (repo) vs 1.7.12 (template); macOS `env
   --version` in write-mask selftest; image binary layer not scanned; strace @untraceable expires 2026-12-26.
+
+## Batch 76 (2026-12-14) — races closed, stop-the-line hole fixed, landing livelock found and unblocked; master green at 8aa2e66b
+- Races: grade_ops = git auto-maintenance vs copytree (gitenv NOMAINT, ef98387a); rows2 watchdog = signal handlers installed
+  after Popen in limited.py (1/150 -> 0/300 under load, 19d36fe3); integration-train-a = fixture waited only ~2.3 s for the
+  delivery anchor (0/20 -> 20/20 with a 6 s stall, 74b22fe6); strace PTRACE_LISTEN made its own outcome TRACE-FAULT, FAIL only
+  3-in-a-row (0648727a); tracer exit codes per verdict class (ea78e5ee + R31 exception b719d37f).
+- Stop-the-line hole: the red walk followed first parents, but every landing is "merge origin/master into branch", so the red
+  commit sat on the 2nd parent; 2 non-fix pushes landed on red. Now fetch + all-ancestor topo walk (082d7493; mutation RED, 3 fails).
+- Landing livelock (the day's main finding): ~10 pushers from one host staled each other's whole-tree suite stamps (shared in
+  .git) faster than re-stamping (~8 min at load 40) -> 7-9 finished branches parked for hours. Fix: host land-lock.sh held across
+  fetch+merge+stale suites+push, private SUITE_STAMP_DIR; first landing through it 8aa2e66b. Productizing in the repo (p144).
+  Landing data (48 h): 3.8 pushes/h (8/h after stop-the-line), red 20 % in 14 episodes, TTG p50 14 / p90 64 min; one merge-queue
+  lane would be rho 0.91 at 8/h (8aa2e66b).
+- System design: cards 6-9 measured (idempotency window, consistent-hash tokens, M/M/c pool knee, lease vs pause/clock step);
+  8 of 9 measurements changed their card. prod-architect dogfooded on this repo's CI (ADR 0001, 2d39d326) -> 3 new cards, queueing
+  math, reversal-cost scale R0-R4 enforced in ADRs (ff1c3aee), sources verified (Reinertsen claim dropped; fddf73cc).
+- Security: image scan proven on a GitHub runner with planted-vuln + wrong-digest mutations (b23fb3d1); pnpm root lock sha512 rule
+  (abfa7198); verify-image with pinned source ref / no self-hosted / no PR trigger (landing); grype DB pinned by sha256 (landing).
+- CI/CD: CI duration report (09a0f053: selftests p90 192 s); 4 measured suite-input rows; check-fast selection miss for
+  card-coverage/skill-audit (2 reds) -> mapping in flight; skill-weight re-record scoped (dac97f86); mutation-baseline stale rows
+  raised + tolerance FAIL (e9a8cdf4); predictive test selection does NOT beat the guard (31 % vs 14-17 %, 24988821).
+- Corrections of my own: "pnpm sha512 stripped" was wrong (it was never stripped; check-fast just did not cover the root lock);
+  "monorepo-root-tail fails under strace" was an UNDECLARED-TOOL verdict, not a suite failure.
+- Open: train p137 (32 shards + java/sqlite splits + pnpm tamper test) landing; p111 race audit, p118 suite-inputs 8 shards, p131
+  grype pin, p141 verify-image landing; stamp carry across upstream-only changes (p133); prod-new confirmatory run (owner decision).
