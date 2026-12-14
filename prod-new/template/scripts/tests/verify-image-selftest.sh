@@ -19,9 +19,11 @@ case "\$subj" in *@sha256:$D1) ;; *@sha256:*) echo "no attestations found for su
 [ "\$signer" = "$IDENT" ] || { echo "verification failed: signer workflow \$signer does not match" >&2; exit 1; }
 [ "\$sref" = "\${STUB_ATT_REF:-refs/heads/main}" ] || { echo "verification failed: source ref \$sref does not match" >&2; exit 1; }
 [ "\${STUB_SELFHOSTED:-}" = 1 ] && [ "\$deny" = 1 ] && { echo "verification failed: self-hosted runner" >&2; exit 1; }
-[ -n "\${STUB_TRIGGER:-}" ] && { echo '[{"verificationResult":{"signature":{"certificate":{"buildTrigger":"'\$STUB_TRIGGER'"}},"subject":"sha256:$D1"}}]'; exit 0; }
-[ "\${STUB_LIAR:-}" = 1 ] && { echo '[{"digest":"sha256:$D2"}]'; exit 0; }
-echo '[{"verificationResult":{"subject":"sha256:$D1"}}]'
+cert='"certificate":{"buildTrigger":"'\${STUB_TRIGGER:-push}'","sourceRepositoryRef":"refs/heads/main"}'
+[ "\${STUB_LEGACY:-}" = 1 ] && cert='"certificate":{"githubWorkflowTrigger":"'\${STUB_TRIGGER:-push}'"}'
+[ "\${STUB_NOTRIG:-}" = 1 ] && cert='"certificate":{"issuer":"https://token.actions.githubusercontent.com"}'
+[ "\${STUB_LIAR:-}" = 1 ] && { echo '[{"verificationResult":{"statement":{"subject":[{"digest":{"sha256":"$D2"}}]},"signature":{'"\$cert"'}}}]'; exit 0; }
+echo '[{"attestation":{},"verificationResult":{"mediaType":"application/vnd.dev.sigstore.verificationresult+json;version=0.1","statement":{"subject":[{"name":"ghcr.io/o/r","digest":{"sha256":"$D1"}}]},"signature":{'"\$cert"'},"verifiedTimestamps":[]}}]'
 STUB
 chmod +x "$tmp/stub"
 
@@ -47,6 +49,10 @@ case_ self-hosted        1 "FAILED"     STUB_SELFHOSTED=1 verify "$img" --repo o
 case_ pr-trigger         1 "trigger 'pull_request'" STUB_TRIGGER=pull_request verify "$img" --repo o/r
 case_ prt-trigger        1 "pull_request_target" STUB_TRIGGER=pull_request_target verify "$img" --repo o/r
 case_ push-trigger       0 -            STUB_TRIGGER=push verify "$img" --repo o/r
+case_ no-trigger-field   1 "no buildTrigger" STUB_NOTRIG=1 verify "$img" --repo o/r
+case_ no-trigger-optout  0 "WARNING"    "STUB_NOTRIG=1 VERIFY_ALLOW_MISSING_TRIGGER=1" verify "$img" --repo o/r
+case_ legacy-trig-push   0 -            STUB_LEGACY=1 verify "$img" --repo o/r
+case_ legacy-trig-pr     1 "pull_request" "STUB_LEGACY=1 STUB_TRIGGER=pull_request" verify "$img" --repo o/r
 case_ bad-ref            2 "VERIFY_SOURCE_REF" VERIFY_SOURCE_REF=main verify "$img" --repo o/r
 case_ tag-refused        2 "mutable"    -            verify ghcr.io/o/r:latest --repo o/r
 case_ no-repo            2 -            -            verify "$img"

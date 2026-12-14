@@ -104,11 +104,24 @@ if ! grep -qF -- "${digest#sha256:}" <<<"$out"; then
   echo "verify-image: verdict does not name requested digest $digest -- refusing (digest mismatch)" >&2
   exit 1
 fi
-# The cert's build trigger, when the verdict carries it: only a push (or a manual
+# The Fulcio cert's build trigger. gh's `--format json` verdict is an array of
+# {attestation, verificationResult:{statement, signature:{certificate:{...}}}};
+# the certificate summary (sigstore-go pkg/fulcio/certificate/extensions.go, the
+# type gh serialises) carries "buildTrigger" (OID 1.3.6.1.4.1.57264.1.20) and the
+# deprecated "githubWorkflowTrigger" (OID ...1.2). Only a push (or a manual
 # dispatch of the release ref) may mint a release; pull_request[_target] never.
-trig=$(grep -oE '"buildTrigger"[[:space:]]*:[[:space:]]*"[^"]*"' <<<"$out" | sed -E 's/.*"([^"]*)"$/\1/' | sort -u || true)
-if [[ -n "$trig" && "$trig" != push && "$trig" != workflow_dispatch ]]; then
-  echo "verify-image: attestation built by trigger '$trig', not a push to $ref -- refusing" >&2
+# FAIL CLOSED: a verdict that carries neither field is refused, unless the
+# operator sets VERIFY_ALLOW_MISSING_TRIGGER=1 (the source-ref pin still holds).
+trig=$(grep -oE '"(buildTrigger|githubWorkflowTrigger)"[[:space:]]*:[[:space:]]*"[^"]*"' <<<"$out" | sed -E 's/.*"([^"]*)"$/\1/' | sort -u || true)
+if [[ -z "$trig" ]]; then
+  if [[ "${VERIFY_ALLOW_MISSING_TRIGGER:-}" == 1 ]]; then
+    echo "verify-image: WARNING verdict carries no buildTrigger/githubWorkflowTrigger; VERIFY_ALLOW_MISSING_TRIGGER=1 accepts it" >&2
+  else
+    echo "verify-image: verdict carries no buildTrigger/githubWorkflowTrigger -- cannot prove the build was a push; refusing (set VERIFY_ALLOW_MISSING_TRIGGER=1 to accept, relying on --source-ref alone)" >&2
+    exit 1
+  fi
+elif [[ "$trig" != push && "$trig" != workflow_dispatch ]]; then
+  echo "verify-image: attestation built by trigger '${trig//$'\n'/,}', not a push to $ref -- refusing" >&2
   exit 1
 fi
 echo "verify-image: OK $image attested by $repo via $signer at $ref"
