@@ -183,3 +183,4 @@ scripts/tests/eval-heldout-seen-selftest.sh	1
 scripts/tests/actionlint-pin-check-selftest.sh	10
 scripts/tests/suite-stamp-selftest.sh	8
 scripts/tests/landing-throughput-selftest.sh	3
+scripts/tests/land-lock-selftest.sh	20

@@ -29,3 +29,4 @@ scripts/tests/pr-workflow-graph-selftest.sh	1	5.0
 scripts/tests/evidence-shard-selftest.sh	2	5.0
 scripts/tests/prepush-extra-inputs-replay-selftest.sh	3	5.0
 scripts/tests/landing-throughput-selftest.sh	2	1.0
+scripts/tests/land-lock-selftest.sh	1	12.0
