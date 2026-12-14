@@ -135,7 +135,7 @@ GNUFLAG_DEBT=(
 # expiry, but stale-checked ("path | reason"): an entry whose file has no hit any more is a FAIL.
 GNUFLAG_TEXT_ONLY=(
   "prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh | Dockerfile fixture text: 'RUN true; sed -i ...' is the mutation under test"
-  "prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest.sh | Dockerfile fixture text (mutation under test)"
+  "prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh | Dockerfile fixture text (mutation under test)"
   "prod-new/modules/service-java/scripts/tests/service-java-selftest.sh | Dockerfile fixture text (mutation under test)"
   "prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh | Dockerfile fixture text (mutation under test)"
   "prod-new/modules/service-dotnet/template/gates/canary.sh | runs INSIDE the pinned SDK image through gates/in-dotnet.sh: Linux only"

@@ -19,7 +19,8 @@ scripts/tests/undefined-helper-check-selftest.sh	:(glob)**/*-selftest.sh	scripts
 # with the p55 strace logs where one exists. A READ set, not a strace measurement: narrow/replace with a measured row in suite-inputs.tsv. bash-portability-selftest is not listed: the `portab` job runs it on any _shared|prod-* .sh change.
 prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh	prod-new/modules/db-sqlite
 prod-new/modules/service-java/scripts/tests/service-java-selftest.sh	prod-new/modules/service-java	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
-prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest.sh	prod-new/modules/service-kotlin	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
+prod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftest.sh	prod-new/modules/service-kotlin	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
+prod-new/modules/service-kotlin/scripts/tests/service-kotlin-b-selftest.sh	prod-new/modules/service-kotlin	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
 prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh	prod-new/modules/service-scala	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
 scripts/tests/integration-train-b-selftest.sh	scripts/integration-train.py	scripts/tests/lib/integration-train-fixture.sh
 scripts/tests/integration-train-a-selftest.sh	scripts/integration-train.py	scripts/tests/lib/integration-train-fixture.sh
