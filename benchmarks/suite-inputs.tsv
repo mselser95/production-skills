@@ -79,6 +79,7 @@ scripts/tests/forward-clock-suites-selftest.sh	.
 scripts/tests/gate-cache-wiring-selftest.sh	.
 scripts/tests/gate-run-cached-selftest.sh	.
 scripts/tests/go-unit-root-selftest.sh	.
+scripts/tests/grype-db-pin-selftest.sh	scripts/grype-db-pin.sh	scripts/grype-db-age.sh	scripts/grype-db.pin	scripts/tests/grype-db-pin-selftest.sh
 scripts/tests/host-live-smoke-selftest.sh	.
 scripts/tests/install-hosts-mutations-selftest.sh	.
 scripts/tests/install-hosts-selftest.sh	.
@@ -188,3 +189,4 @@ scripts/tests/secret-rules-selftest.sh	.
 scripts/tests/eval-heldout-seen-selftest.sh	.
 scripts/tests/actionlint-pin-check-selftest.sh	.
 scripts/tests/suite-stamp-selftest.sh	.
+scripts/tests/landing-throughput-selftest.sh	benchmarks/landing	scripts/tests/landing-throughput-selftest.sh

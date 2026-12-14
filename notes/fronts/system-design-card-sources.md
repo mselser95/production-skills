@@ -227,8 +227,8 @@ over the mean at 1 token and 8 percent at 512, 95 percent of rings met Dynamo's 
 nodes), and a joining node moved the ideal 1/(N+1) of the keys on average at every token count. The card said "use consistent hashing"
 and "rebalance at 15 percent" without saying the first does not give the second cheaply; its trigger now states the token count and
 the fixed-partition alternative. Does NOT transfer: uniform keys and equal weights (load in requests deviates more), equal nodes, no
-replication placement. Rerun about 11 s CPU, byte-identical on the same Python. Still unmeasured candidates: lease
-vs clock skew, batch size vs tail latency, queue backpressure thresholds.
+replication placement. Rerun about 11 s CPU, byte-identical on the same Python. Still unmeasured candidates: batch size vs
+tail latency, queue backpressure thresholds, cache TTL vs staleness.
 
 ## Eighth measurement: queueing-utilisation-and-littles-law pool knee (p130)
 
@@ -243,3 +243,16 @@ multiplier held at one lane (2.5 to 2.7 for Cs^2 4) and overstated a 10-server p
 and pool cases and points to Erlang C. Does NOT transfer: Poisson arrivals, exponential or one lognormal service, one shared queue, no
 failures or abandonment; the knee is where waiting starts, not a safe ceiling (N-1 and service spread still apply). Rerun about 50 s CPU,
 byte-identical on the same Python.
+
+## Ninth measurement: consensus-timeouts-leases-and-coordination-service lease vs pause and clock step (p140)
+
+A renewal simulation a stdlib harness answers, not in the 16-row table. Harness `benchmarks/card-thresholds/lease_skew_bench.py` (renew every
+third of the term, lease T = k times the round-trip p99 with P = 1, 10, 150 ms, lognormal delay with 1e-3 loss, six holder pauses an hour,
+seven forward clock steps a week, seed 20261212). Statistic `profileA_p99_10ms_min_k_pause_and_step_le_1_per_week = 100`. The card's trigger
+("lengthen when timeouts sit under 5 times the p99" and "5 times leaves slack for a pause") was contradicted: at a 10 ms round trip 5 times
+the p99 (50 ms) gave 184 false failovers a week against a pause with p99 200 ms, 1 a week needed 100 times (1 s), and at 150 ms 5 times still
+gave 7. The network alone failed 2 and 3 times the p99 and two lost renewals in a row failed half the time. The card's trigger now takes the
+floor from the holder's pause tail and the clock step and keeps 5 times the p99 only as a network lower bound, and notes a timestamp lease
+loses the clock offset from its term. Does NOT transfer: pause profile, pause rate, step size and rate and loss are assumptions; independent
+delays; no fencing. Rerun about 8 s CPU, byte-identical on the same Python. Still unmeasured: batch size vs tail latency, queue backpressure
+thresholds, cache TTL vs staleness.

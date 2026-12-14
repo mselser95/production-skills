@@ -189,3 +189,28 @@ Does not transfer: Poisson arrivals and exponential (or one lognormal) service, 
 per-worker affinity; one shared queue (a queue per worker behaves as c = 1); no failures, timeouts, abandonment or warm-up; and the
 unit is S, so a latency target needs the real service time. The knee says where waiting starts, not what is safe: a pool also needs its
 N-1 case checked (a lost server of 10 lifts 0.68 to 0.76) and a margin for service-time spread. Keep reading the pool's own queue wait.
+
+## lease_skew_bench.py (`bench:lease-false-failover-pause-tail`)
+
+`python3 -I -B benchmarks/card-thresholds/lease_skew_bench.py [--seed N] [--out FILE]` (about 8 s CPU, stdlib only, no container, no
+network). A holder renews a leader lease every third of its term T and the granter extends it to receipt plus T; a false failover is a gap
+above T between two renewals the granter gets while the holder is alive. T is k times the round-trip p99 P (k = 2 to 1000, P = 1, 10, 150 ms).
+Three disturbances: lognormal network delay (sigma 0.6) with 1e-3 loss over 2 000 000 renewals per k, holder pauses (six an hour, lognormal;
+profile A p50 5 ms / p99 200 ms, profile B p50 1 ms / p99 20 ms; 400 000 sampled per cell) and granter forward clock steps (seven a week,
+lognormal p50 5 ms, sigma 1.5). A second table shortens the term by a static offset, which is what a lease stored as a timestamp suffers.
+
+Statistic `profileA_p99_10ms_min_k_pause_and_step_le_1_per_week`: 100. With a 10 ms round-trip p99 and profile A, a lease of 5 times the p99
+(50 ms) saw 184 false failovers a week (93 pause, 0.6 clock step, 91 network loss), the pause and step rate fell to 1 a week only at 100 times
+(1 s; 0.63), and 10 times sufficed only for profile B (0.5) or a 150 ms round trip (profile A 0.23 pause, 5 times gave 1.25). The network alone
+failed a lease of 2 and 3 times the p99 at 1,010 and 110 per million renewals, and two lost renewals in a row failed about half the time
+(5e-7 per renewal at 1e-3 loss, the single event in 2 000 000 at larger k, so read the network column above k = 5 as that floor, not a
+measured tail). A 50 ms offset took the 5 times case from 93 to 1,010 pause failovers a week. Seed 20261212. Tolerance: three reruns on the
+same Python gave byte-identical results files; the pause figures rest on 400 000 samples (about 6 percent standard error at 0.6 a week, the
+statistic sits a grid step above the point where the rate crosses 1), and across Python versions or platforms allow the minimum k to move one
+grid step.
+
+Does not transfer: the pause profile, its six-an-hour rate, the clock-step size and rate and the 1e-3 loss are assumptions, not
+measurements (the figure scales linearly with the pause and step rates, and the minimum k with the pause tail); delays are independent, so no
+correlated congestion or partition; one holder, one granter, a challenger that takes the lease the instant it expires; no real GC, scheduler,
+renewal retries within a cycle, or fencing (which makes the false failover harmless to correctness, not to availability). Keep replacing the
+profile with the service's own measured pause and skew tail before acting on a card figure.
