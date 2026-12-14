@@ -165,3 +165,27 @@ load deviation is in requests) deviates more, not less; equal nodes (a heterogen
 no replication, zone-aware placement or successor-list preference lists, which change which nodes share an arc; a ring that pins
 tokens by an assignment algorithm (Cassandra's allocator, Dynamo's equal-size partitions) balances far better than random draws, which
 is the card's reason to prefer fixed partitions. Keep reading the real ring's per-node request rate before acting on the figure.
+
+## pool_knee_bench.py (`bench:pool-knee-wait-vs-utilisation`)
+
+`python3 -I -B benchmarks/card-thresholds/pool_knee_bench.py [--seed N] [--out FILE]` (about 50 s CPU, stdlib only, no container, no
+network). Open Poisson arrivals into c identical servers behind one FIFO queue, mean service time S = 1, exponential service, c = 1 / 10 /
+50 / 100, utilisation 0.30 to 0.98 in steps of 0.02, 600 000 arrivals per cell (first 10 percent dropped). Per cell the simulated mean
+wait, p99 wait and P(wait > 0) are written beside the exact Erlang C values. A second table reruns c = 1 and 10 with lognormal service
+(Cs squared 4) on the same arrival stream and reports its mean wait over the exponential one, against the (1 + Cs squared) / 2 = 2.5 the
+card quotes.
+
+Statistic `c10_max_rho_p99_wait_within_1S`: 0.68. Highest grid utilisation at which the p99 wait stays within one service time was 0.28 at
+c = 1, 0.68 at 10, 0.92 at 50 and 0.94 at 100 (exact 0.30 / 0.70 / 0.92 / 0.96). Mean wait at 90 percent utilisation was 9.1, 0.69, 0.07
+and 0.02 service times at c = 1 / 10 / 50 / 100 (exact 9.0, 0.67, 0.073, 0.022), so capacity-math's "1, 2.3, 4, 9, 19" and the card's
+"p99 wait above the service time at 60 percent" are one-lane numbers, and a 10-server pool at 60 percent has a p99 wait of zero.
+Lognormal service with Cs squared 4 multiplied the mean wait by 2.5 to 2.7 at c = 1 (the card's 2.5) but only 1.2 to 1.8 at c = 10, so the
+multiplier is a one-lane figure that overstates a pool. Seed 20261212. Tolerance: three reruns on the same Python gave byte-identical
+results files; simulated means above 0.05 S ran within 2 percent (c = 1), 7 (10), 8 (50) and 11 (100) of exact up to rho 0.94, and up to 24 percent
+away at rho 0.98 where the queue relaxes slowly, the p99 knee within one grid step (0.02) of the exact knee, and the c = 100 knee 0.94 sits one step under the exact 0.96.
+Across Python versions or platforms the run uses `random.Random(seed)` and IEEE arithmetic: allow the knees to move by one grid step.
+
+Does not transfer: Poisson arrivals and exponential (or one lognormal) service, so no bursts, retries, correlated load or a pool with
+per-worker affinity; one shared queue (a queue per worker behaves as c = 1); no failures, timeouts, abandonment or warm-up; and the
+unit is S, so a latency target needs the real service time. The knee says where waiting starts, not what is safe: a pool also needs its
+N-1 case checked (a lost server of 10 lifts 0.68 to 0.76) and a margin for service-time spread. Keep reading the pool's own queue wait.
