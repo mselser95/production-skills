@@ -17,7 +17,7 @@ mk() { # fresh fixture root $T/r: the real registry and a copy of every file it 
   while IFS= read -r f; do mkdir -p "$T/r/$(dirname "$f")"; cp "$root/$f" "$T/r/$f"; done < <(grep -v '^#' "$reg" | cut -f4 | sort -u)
 }
 run() { # [extra args] -> "rc|first FAIL/WARN/ok/WAIVED word counts" into $T/o
-  python3 -I -B "$chk" --root "$T/r" --today "${TODAY_OVR:-$TODAY}" "$@" >"$T/o" 2>&1; echo $?
+  env -u GITHUB_ACTIONS python3 -I -B "$chk" --root "$T/r" --today "${TODAY_OVR:-$TODAY}" "$@" >"$T/o" 2>&1; echo $?
 }
 nlines() { grep -c "$1" "$T/o"; }
 rowfile=$T/r/benchmarks/tool-pins.tsv
@@ -59,11 +59,11 @@ check "bad pinned_on: exit 1" 1 "$(run)"
 check "  names the bad date" 1 "$(nlines 'FAIL .*pinned_on .not-a-date. is not YYYY-MM-DD')"
 # --- age, one row (grype) moved; the other rows keep their recorded dates (all <= 115 days at $TODAY, so they WARN but never FAIL)
 mk; setrow "$(daysago 90)"; check "age 90: exit 0" 0 "$(run)"
-check "  no WARN for grype" 0 "$(nlines 'WARN grype')"
+check "  no WARN for grype" 0 "$(nlines '^WARN grype')"
 mk; setrow "$(daysago 91)"; check "age 91: exit 0" 0 "$(run)"
-check "  WARN for grype" 1 "$(nlines 'WARN grype 0.122.1 .* 91 days old')"
+check "  WARN for grype" 1 "$(nlines '^WARN grype 0.122.1 .* 91 days old')"
 mk; setrow "$(daysago 180)"; check "age 180: exit 0 (still WARN)" 0 "$(run)"
-check "  WARN, no FAIL" 1 "$(nlines 'WARN grype 0.122.1 .* 180 days old')"
+check "  WARN, no FAIL" 1 "$(nlines '^WARN grype 0.122.1 .* 180 days old')"
 mk; setrow "$(daysago 181)"; check "age 181: exit 1" 1 "$(run)"
 check "  FAIL names the pin and the limit" 1 "$(nlines 'FAIL .*grype 0.122.1 pinned .* 181 days old .*(limit 180)')"
 # --- waivers
