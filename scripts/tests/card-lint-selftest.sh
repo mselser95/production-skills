@@ -42,6 +42,14 @@ refuse index-unreadable "unreadable" "$fx" --index "$tmp/none.tsv"
 refuse usage-no-dir "usage: card-lint.py" "$tmp/no-such-dir" --index "$idx"
 printf 'paper:other\tx\n' > "$tmp/idx2.tsv"
 expect cite-not-in-index2 "is not a row of the index" "$fx" --index "$tmp/idx2.tsv"
+# a [cite:] in a sibling references/*.md must be a row of the index (the reference file may not name an unregistered source)
+mkdir -p "$tmp/refgood/cards" "$tmp/refgood/references" "$tmp/refbad/cards" "$tmp/refbad/references"
+cp "$fx"/*.md "$tmp/refgood/cards/"; cp "$fx"/*.md "$tmp/refbad/cards/"
+first_id="$(cut -f1 "$idx" | grep -v '^#' | grep -m1 .)"
+printf 'A claim [cite: %s].\n' "$first_id" > "$tmp/refgood/references/r.md"
+printf 'A claim [cite: paper:no-such-row].\n' > "$tmp/refbad/references/r.md"
+accepts reference-cite-registered "$tmp/refgood/cards" --index "$idx"
+expect reference-cite-unregistered "references/r.md: cite paper:no-such-row is not a row of the index" "$tmp/refbad/cards" --index "$idx"
 
 # doc: sources (vendor documentation): row = id title vendor version url accessed section authoritative_for figure
 DT=$'\t'
