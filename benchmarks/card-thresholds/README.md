@@ -285,3 +285,43 @@ batch time by up to N); the ack deadline is measured from the fetch and nothing 
 prefetch time counts against the deadline); no rebalance, no heartbeats, no extend-deadline call; arrivals Poisson, load constant; the
 fetch never waits for a batch to fill (a linger window would add its length to every latency). Keep reading the real batch duration
 histogram against the deadline.
+
+## cache_ttl_bench.py (`bench:cache-ttl-staleness-hit-rate`)
+
+`python3 -I -B benchmarks/card-thresholds/cache_ttl_bench.py [--seed N] [--out FILE]` (about 13 s CPU, stdlib only, no container, no
+network). 2000 keys, reads Poisson per key with rates Zipf with exponent 1.0 over the rank (20 reads per second in all), writes Poisson at
+1 per 300 s per key, 5 hours simulated and the last 4 measured. A miss starts one fill; the fill reads the origin as of 5 s before it
+starts when it goes through a lagging replica, becomes usable 1 s later and lives one TTL from then. A read is stale when a write landed
+after the entry's snapshot; its staleness age runs from the first such write. Four modes on TTL 1, 5, 15, 30, 54, 60, 300, 900, 3600 s:
+expiry only; delete on write (0.5 s mean delay, 1 percent lost) with fills from the lagging replica; the same with fills from the
+primary; the same with a second delete 6 s after the write.
+
+Statistic `expiry_only_hit_rate_at_card_ttl54_budget60_lag5_refill1`: 0.6503. The card's TTL rule holds as a bound (the oldest stale read
+was 59.2 s at 54 s and 65.9 s at 60 s, against the 60 s budget) but it leaves the hit rate at 65 percent, under the card's own 80 percent
+reversal line; 80 percent took 300 s (hit 0.837) where 33 percent of reads were stale and the oldest was 304 s. Delete on write with
+fills from the primary: stale 0.4 percent at 54 s, 80 percent hits at 900 s (hit 0.833, stale 1.3 percent, origin loads 3.3 per second
+against 3.2 for expiry at 300 s, and 6.6 deletes per second); no TTL beyond 900 gave more than 0.838 because each write is a miss. Delete
+on write with fills from the replica: stale 44 percent at 900 s, worse than expiry alone (33 percent at 300 s; at 54 s 8.7 against 7.4
+percent), because a fill inside the lag window stores the old row for a full TTL; the second delete brought it to 2 percent. The p99 age
+of a stale read stayed at or above 5 s at every TTL of 5 s and up in every mode with 1 percent of deletes lost (the lost ones age out by
+TTL); only the primary fill at TTL 1 gave 1.7 s (5.6 s at TTL 5). Simulator check (no lag, no refill, TTL 60): hit 0.6726 against 0.6723 analytic, stale
+0.0625 against 0.063.
+
+SENSITIVITY (each assumed parameter halved or doubled; expiry-only hit at 54 s / stale at 54 s / smallest TTL on 54, 300, 900, 3600 with
+80 percent hits: expiry, primary-fill delete; headline 0.65 / 0.074 / 300, 900): Zipf exponent 0.5 gave 0.41 / 0.050 / 900, none;
+exponent 2.0 gave 0.95 / 0.110 / 54, 54 (the budget TTL is enough). Write rate 1 per 600 s gave 0.65 / 0.039 / 300, 300; 1 per 150 s gave
+0.65 / 0.138 / 300, none (the delete cap fell under 80 percent). Read rate 10 per second gave 0.57 / 0.063 / 900, none; 40 per second gave
+0.73 / 0.079 / 300, 300. Replica lag 2.5 s gave 0.65 / 0.066 / 300, 900; 10 s gave 0.65 / 0.088 / 300, 900 (the oldest stale read 64.7 s at
+a 54 s TTL: the card's subtraction of the lag is what holds the bound). Lost deletes 0.5 and 2 percent changed stale under 1 point. In
+every row the primary-fill delete left 20 to 25 times fewer stale reads than expiry at 54 s, and the replica-fill delete left more than
+expiry in 8 of the 10 rows (not at Zipf 0.5 or lag 2.5 s). What moves the answer is the popularity skew and the read rate (together the per-key reuse interval), then the write
+rate; the headline hit rate ranges 0.41 to 0.95.
+Tolerance: three reruns on the same Python gave byte-identical results files (seed 20261214); across Python versions allow 0.01 on hit
+rates and 0.01 on stale shares at TTLs up to 60 s (longer TTLs rest on about 12 writes per key per hour, so a stale share can move 0.03).
+The 80 percent TTLs sit on a coarse grid; the truth lies between 60 and 300 s for expiry (hit 0.66 and 0.84).
+
+Does not transfer: popularity is a clean Zipf and every key is written at the same rate (real writes concentrate on hot keys, which lowers
+what a delete saves), reads and writes are Poisson (no bursts, no diurnal curve), the cache never evicts (a capacity limit lowers hit
+rate and hits the tail keys first), no stampede on a hot expiry or negative caching, lag and refill are constants (real lag has a tail),
+the fill of a delete race reads exactly one snapshot, a delete is lost with a fixed probability, and no jitter (the card's spread would
+move the peak age to TTL x 1.2). Read the real age-at-read samples against the budget.
