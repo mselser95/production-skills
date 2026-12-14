@@ -1772,12 +1772,12 @@ ciw() { bash "$ciwired" "$1" >/dev/null 2>&1; }          # green = the workflow 
 if [[ -r $workflow ]]; then
   defer expect_ok "CI: job db is wired (make db-test, PyYAML install and image pre-pull before it, timeout >= 10)" ciw "$workflow"
   WFA="$tmp/wf-nopyyaml.yaml"; WFB="$tmp/wf-pyyaml-late.yaml"; WFC="$tmp/wf-noprepull.yaml"; WFD="$tmp/wf-short.yaml"
-  cp "$workflow" "$WFA"; replace_in "$WFA" "python3 -m pip install --quiet 'PyYAML==6.0.2'" "true" || flunk "CI scenario: no-PyYAML copy"
-  LATEPIP=$'        run: make db-test\n\n      - name: late PyYAML\n        if: steps.changed.outputs.run == \'true\'\n        run: python3 -m pip install --quiet \'PyYAML==6.0.2\'\n'
-  cp "$workflow" "$WFB"; replace_in "$WFB" "python3 -m pip install --quiet 'PyYAML==6.0.2'" "true" && replace_in "$WFB" $'        run: make db-test\n' "$LATEPIP" || flunk "CI scenario: late-PyYAML copy"
+  cp "$workflow" "$WFA"; replace_in "$WFA" "python3 -m pip install --quiet --require-hashes --only-binary=:all: -r ci/pyyaml-requirements.txt" "true" || flunk "CI scenario: no-PyYAML copy"
+  LATEPIP=$'        run: make db-test\n\n      - name: late PyYAML\n        if: steps.changed.outputs.run == \'true\'\n        run: |\n          python3 -m pip install --quiet --require-hashes --only-binary=:all: -r ci/pyyaml-requirements.txt\n'
+  cp "$workflow" "$WFB"; replace_in "$WFB" "python3 -m pip install --quiet --require-hashes --only-binary=:all: -r ci/pyyaml-requirements.txt" "true" && replace_in "$WFB" $'        run: make db-test\n' "$LATEPIP" || flunk "CI scenario: late-PyYAML copy"
   cp "$workflow" "$WFC"; replace_in "$WFC" 'docker pull --quiet "$image@$digest"' 'true' || flunk "CI scenario: no-prepull copy"
   cp "$workflow" "$WFD"; replace_in "$WFD" $'    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n        with:\n          fetch-depth: 0\n          persist-credentials: false\n\n      - name: did the database module' $'    timeout-minutes: 5\n    steps:\n      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4\n        with:\n          fetch-depth: 0\n          persist-credentials: false\n\n      - name: did the database module' || flunk "CI scenario: short-timeout copy"
-  vmut "CI: the PyYAML install step removed from job db" "$workflow" "python3 -m pip install --quiet 'PyYAML==6.0.2'" "true" ciw
+  vmut "CI: the PyYAML install step removed from job db" "$workflow" "python3 -m pip install --quiet --require-hashes --only-binary=:all: -r ci/pyyaml-requirements.txt" "true" ciw
   # the pre-pull must also pull the plain postgres ref (the scrape test starts it on both legs)
   vmut "CI: the postgres ref dropped from the db pre-pull" "$workflow" '"$d/image.lock postgres" ' '' ciw
   vmut "CI: the image pre-pull removed from job db" "$workflow" 'docker pull --quiet "$image@$digest"' 'true' ciw
@@ -1789,7 +1789,7 @@ if [[ -r $workflow ]]; then
   vmut "db-ci-wired: the pre-pull requirement removed" "$ciwired" 'if not before(lambda l: re.match(r"docker\s+pull\b", l)):' 'if False:' ciw_refuses "$WFC"
   vmut "db-ci-wired: the timeout requirement removed" "$ciwired" 'or tm < 10:' 'or tm < 0:' ciw_refuses "$WFD"
   # fourth review: a line that merely MENTIONS pip install, and a step that is switched off by another `if`
-  PIPL="python3 -m pip install --quiet 'PyYAML==6.0.2'"
+  PIPL="python3 -m pip install --quiet --require-hashes --only-binary=:all: -r ci/pyyaml-requirements.txt"
   PIPSTEP=$'name: python + PyYAML (parity-check.sh parses YAML)\n        if: steps.changed.outputs.run == \'true\'\n'
   PULLSTEP=$'name: pre-pull the observability images\n        if: steps.changed.outputs.run == \'true\'\n'
   WFE="$tmp/wf-echo-pip.yaml"; WFF="$tmp/wf-pip-if-false.yaml"; WFG="$tmp/wf-pull-coe.yaml"; WFH="$tmp/wf-echo-pull.yaml"; WFI="$tmp/wf-sudo-pip.yaml"
@@ -1819,7 +1819,7 @@ if [[ -r $workflow ]]; then
   cw jobif $'  db:\n    runs-on: ubuntu-latest\n' $'  db:\n    if: ${{ always() && false }}\n    runs-on: ubuntu-latest\n'; W5="$CWF"
   cw stepif "$STEPIF" $'        if: always() && false\n'; W6="$CWF"
   cw typespip "$PIPL" "python3 -m pip install --quiet types-PyYAML"; W7="$CWF"
-  cw dryrun "$PIPL" "python3 -m pip install --quiet --dry-run 'PyYAML==6.0.2'"; W8="$CWF"
+  cw dryrun "$PIPL" "python3 -m pip install --quiet --dry-run --require-hashes --only-binary=:all: -r ci/pyyaml-requirements.txt"; W8="$CWF"
   cw piportrue "$PIPL" "pip install PyYAML || true"; W9="$CWF"
   defer expect_ok "CI: 'set +e' / make db-test / 'exit 0' in one run block is refused" ciw_refuses "$ciwired" "$W1"
   defer expect_ok "CI: 'shell: true {0}' on the db-test step is refused" ciw_refuses "$ciwired" "$W2"

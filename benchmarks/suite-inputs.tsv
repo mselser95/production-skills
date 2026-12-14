@@ -66,6 +66,7 @@ scripts/tests/ds-gallery-selftest.sh	.
 scripts/tests/ds-ui-selftest.sh	.
 scripts/tests/evidence-record-selftest.sh	.
 scripts/tests/evidence-shard-selftest.sh	.
+scripts/tests/flake-ledger-selftest.sh	.
 scripts/tests/forward-clock-check-selftest.sh	.
 scripts/tests/forward-clock-suites-selftest.sh	.
 scripts/tests/gate-cache-wiring-selftest.sh	.
@@ -172,6 +173,7 @@ scripts/tests/prepush-budget-selftest.sh	.
 scripts/tests/prepush-extra-inputs-replay-selftest.sh	.
 scripts/tests/doctor-selftest.sh	.
 scripts/tests/prepush-guard-selftest.sh	.
+scripts/tests/prepush-summary-selftest.sh	.
 scripts/tests/suite-inputs-shards-selftest.sh	scripts/tests/suite-inputs-shards-selftest.sh	scripts/suite-inputs-ci.sh	benchmarks/suite-inputs-shards.tsv	benchmarks/suite-inputs.tsv	tool:uniq
 scripts/tests/report-cost-selftest.sh	.
 scripts/tests/secret-rules-selftest.sh	.
