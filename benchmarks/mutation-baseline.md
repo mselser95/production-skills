@@ -25,7 +25,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `brand-strings-selftest.sh` | 35 |
 | `candidate-lane-selftest.sh` | 46 |
 | `check-registries-selftest.sh` | 65 |
-| `ci-duration-report-selftest.sh` | 34 |
+| `ci-duration-report-selftest.sh` | 38 |
 | `ci-durations-selftest.sh` | 20 |
 | `ci-mutation-shard-selftest.sh` | 37 |
 | `counts-selftest.sh` | 17 |

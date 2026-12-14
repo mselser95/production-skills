@@ -12,7 +12,7 @@ completed run never changes, so its jobs are cached on disk keyed by run id and 
 A duration is completed_at - started_at of a job that CONCLUDED success: a job that failed early or was skipped or
 cancelled would drag the percentiles down for a reason that is not speed. Runs that were cancelled are not counted.
 
-Usage: ci-duration-report.py [-n RUNS] [--budget SECONDS] [--workflow FILE] [--graph pr.yaml] [--strict] [--flagged-only]
+Usage: ci-duration-report.py [-n RUNS] [--budget SECONDS] [--workflow FILE] [--graph pr.yaml] [--strict] [--flagged-only] [--watch SUBSTR]...
        ci-duration-report.py --from-dir DIR       offline: DIR/runs.json + DIR/jobs-<run id>.json (the selftest's fixture)
 Exit:  0 report printed; 3 with --strict and a job is flagged; 2 no data (an empty report is an error, never "ok");
        64 usage.
@@ -163,8 +163,13 @@ def run_durations(jobs, graph, matchers):
     return by_key, by_name
 
 
-def table(rows, budget, flagged_only=False):
-    shown = [r for r in rows if r["over"] or r["up"]] if flagged_only else rows
+# Names always listed in the flagged-only table, flagged or not: a job that sits just under the budget (db (timescale) at
+# 112 s, the image-scan pair) vanished from it, so its distance to the line could not be read (2026-12-14).
+WATCH = ("db (", "image-scan")
+
+
+def table(rows, budget, flagged_only=False, watch=WATCH):
+    shown = [r for r in rows if r["over"] or r["up"] or any(w in r["job"] for w in watch)] if flagged_only else rows  # MUT:watch
     if not shown:
         return ["(none)"]
     w = max(len(r["job"]) for r in shown)
@@ -179,7 +184,7 @@ def table(rows, budget, flagged_only=False):
     return out
 
 
-def report(runs, jobs_of, graph, budget, flagged_only=False):
+def report(runs, jobs_of, graph, budget, flagged_only=False, watch=WATCH):
     """runs newest first; jobs_of(run) -> job list. Returns (text, flagged count, run count used)."""
     matchers = {k: name_matcher(k, v["name"]) for k, v in graph.items()}
     per_job, per_key, cps = {}, {}, []
@@ -200,7 +205,7 @@ def report(runs, jobs_of, graph, budget, flagged_only=False):
     basis, label = (full, "complete runs") if full else ([c for c, _ in cps], "runs (none complete: every chain is short)")
     rows = stats(per_job, budget)
     krows = stats(per_key, budget)
-    out = ["PER JOB NAME" + (" (flagged only)" if flagged_only else ""), ""] + table(rows, budget, flagged_only)
+    out = ["PER JOB NAME" + (" (flagged only)" if flagged_only else ""), ""] + table(rows, budget, flagged_only, watch)
     out += ["", "PER WORKFLOW JOB (a matrix is its slowest shard in each run)", ""] + table(krows, budget)
     cs = sorted(c[0] for c in basis)
     out.append("")
@@ -280,6 +285,8 @@ def main(argv):
     ap.add_argument("--graph", default=None, help="workflow file for the needs: edges (default .github/workflows/<workflow>)")
     ap.add_argument("--strict", action="store_true")
     ap.add_argument("--flagged-only", action="store_true", help="per-name table: only the flagged jobs")
+    ap.add_argument("--watch", action="append", default=None, metavar="SUBSTR",
+                    help="with --flagged-only also list jobs whose name contains SUBSTR (repeatable; default: %s)" % ", ".join(WATCH))
     ap.add_argument("--from-dir", default=None)
     skipped = []
     try:
@@ -322,7 +329,7 @@ def main(argv):
     if not runs:
         sys.stderr.write("ci-duration-report: no completed runs: nothing to report\n")
         return 2  # MUT:empty
-    text, flagged, used = report(runs, jobs_of, graph, a.budget, a.flagged_only)
+    text, flagged, used = report(runs, jobs_of, graph, a.budget, a.flagged_only, tuple(a.watch) if a.watch is not None else WATCH)
     if text is None:
         sys.stderr.write("ci-duration-report: the runs carry no successful job with timings: nothing to report\n")
         return 2

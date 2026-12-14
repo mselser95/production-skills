@@ -21,7 +21,7 @@ SELF="$here/${BASH_SOURCE[0]##*/}"
 if [ "${1:-}" = --mutations ]; then
   W=$(mktemp -d "${TMPDIR:-/tmp}/cidur-mut.XXXXXX"); trap 'rm -rf "$W"' EXIT
   green=0; red=0
-  for m in pct trend budget critical success empty nocache complete suffix; do
+  for m in pct trend budget critical success empty nocache complete suffix watch; do
     case $m in
       pct) rep='k = max(1, math.ceil(q * n) - 1)' ;;
       trend) rep='up = rm > pm' ;;
@@ -31,6 +31,7 @@ if [ "${1:-}" = --mutations ]; then
       empty) rep='return 0' ;;
       nocache) rep='if False:' ;;
       suffix) rep='suffix = r"(?: X)?"' ;;
+      watch) rep='shown = [r for r in rows if r["over"] or r["up"]] if flagged_only else rows' ;;
       complete) rep='full = [c for c, complete in cps]' ;;
     esac
     sed "/MUT:$m/s/^\\( *\\).*\$/\\1$rep # mutated/" "$subject" >"$W/s.py"
@@ -89,6 +90,7 @@ for i in range(20):
             job("slow", 130), job("edge", 120), job("up", 20 if i < 10 else 40), job("tiny", 2 if i < 10 else 3),
             job("failing", 999, "failure"), job("skipped", 0, "skipped")]
     jobs.append(job("d (x)", 12))
+    jobs.append(job("db (timescale)", 50))
     if i >= 15:
         jobs.append(job("young", [10, 20, 40, 70, 100][i - 15]))
     json.dump(jobs, open("%s/jobs-%d.json" % (d, rid), "w"))
@@ -123,6 +125,10 @@ has "critical path p50 across runs (a is 10..100 twice, +55)" "$out" 'critical p
 has "the collapsed table counts a matrix as its slowest shard per run (m: 50 s)" "$out" '^m +20 +50 +50 +50 *$'
 has "flagged-only prints the flagged names and not the fast ones" "$(run -n 40 --flagged-only)" '^slow '
 hasnt "flagged-only drops the fast names" "$(run -n 40 --flagged-only | sed '/PER WORKFLOW JOB/,$d')" '^b '
+has "flagged-only also lists a watched name that is under budget (--watch edge)" "$(run -n 40 --flagged-only --watch edge | sed '/PER WORKFLOW JOB/,$d')" '^edge '
+hasnt "and without the watch it stays out" "$(run -n 40 --flagged-only --watch zzz | sed '/PER WORKFLOW JOB/,$d')" '^edge '
+has "the default watch lists db (timescale) while under budget" "$(run -n 40 --flagged-only | sed '/PER WORKFLOW JOB/,$d')" '^db \(timescale\) +20 +50 '
+hasnt "and the full-table-less flagged view of a non-watched fast name stays out" "$(run -n 40 --flagged-only | sed '/PER WORKFLOW JOB/,$d')" '^tiny '
 has "a matrix job with no name template (\"d (x)\") maps to its key" "$out" '^d +20 +12 +12 +12 *$'
 has "flagged count" "$out" '^flagged jobs: 2$'
 run -n 40 --strict >/dev/null; eq "--strict exits 3 when a job is flagged" "$?" 3
