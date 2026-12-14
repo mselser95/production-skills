@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """ci-durations.py -- compare the repo's time-budget rows with what CI measured, per suite and gate.
 
-Usage: python3 -I -B scripts/ci-durations.py [--runs N] [--repo OWNER/NAME] [--fixture FILE] [--dump FILE]
+Usage: python3 -I -B scripts/ci-durations.py [--runs N] [--repo OWNER/NAME] [--fixture FILE | --artifacts DIR] [--cache DIR] [--dump FILE]
                                               [--ratio R] [--min-diff S] [--root DIR] [--write]
 
 Source of truth for "reality": the run-once results lines (v3, `duration_ms` in column 5, id in column 2) that every
 CI job uploads as an artifact (`shard-<i>` and `fast-lines`), for the last N successful master pushes. The medians
 across runs are machine-measured on one runner class, unlike a host run under unknown load.
   --fixture FILE  read {"runs":[{"id":"1","durations":{"<id>":<seconds>,...}}]} instead of calling `gh api` (hermetic).
+  --artifacts DIR read DIR/<run>/**/results*.tsv (one subdir per run, the artifacts' own shape; a line with exit != 0 is NOT a
+                  measurement and is dropped) instead of calling `gh api`. Live runs are cached per run id under --cache
+                  (default ~/.cache/ci-durations): a finished run is downloaded once. `make weights-from-ci RUNS=N [ARGS=--write]`.
   --dump FILE     write the live data in that fixture shape (so a fixture can be captured once).
   --ratio R       a row is STALE when it differs from the CI median by more than R x either way (default 1.5).
   --min-diff S    ...and by more than S seconds (default 5), so a 2 s gate never flags on noise.
@@ -49,7 +52,8 @@ def parse_results(text):
     out = {}
     for raw in text.splitlines():
         f = raw.split("\t")
-        if len(f) == 14 and f[0] == "v3" and f[4].isdigit():
+        # a FAILED line (exit != 0) is not a measurement of the suite: it may have died early
+        if len(f) == 14 and f[0] == "v3" and f[3] == "0" and f[4].isdigit():
             out[f[1]] = max(out.get(f[1], 0.0), int(f[4]) / 1000.0)
     return out
 
@@ -61,19 +65,41 @@ def gh(args, binary=False):
     return r.stdout if binary else r.stdout.decode()
 
 
-def live_runs(repo, n):
+def default_cache():
+    return os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"), "ci-durations")
+
+
+def load_run_dir(path):
+    """A run's artifacts on disk: every results*.tsv under path is a run-once results file."""
+    dur = {}
+    for dp, _, fns in sorted(os.walk(path)):
+        for fn in sorted(fns):
+            if fn.endswith(".tsv") and fn.startswith("results"):
+                with open(os.path.join(dp, fn), encoding="utf-8", errors="replace") as fh:
+                    for k, v in parse_results(fh.read()).items():
+                        dur[k] = max(dur.get(k, 0.0), v)
+    return dur
+
+
+def live_runs(repo, n, cache):
     ids = gh(["repos/%s/actions/runs?branch=master&status=success&event=push&per_page=%d" % (repo, n),
               "--jq", ".workflow_runs[].id"]).split()
     runs = []
     for rid in ids[:n]:
-        arts = json.loads(gh(["repos/%s/actions/runs/%s/artifacts?per_page=100" % (repo, rid)]))["artifacts"]
-        dur = {}
-        for a in arts:
-            if a["expired"] or not (a["name"].startswith("shard-") or a["name"] == "fast-lines"):
-                continue
-            z = zipfile.ZipFile(io.BytesIO(gh(["repos/%s/actions/artifacts/%d/zip" % (repo, a["id"])], True)))
-            if "results.tsv" in z.namelist():
-                dur.update(parse_results(z.read("results.tsv").decode("utf-8", "replace")))
+        rdir = os.path.join(cache, str(rid))
+        if not os.path.isdir(rdir):  # a finished run's artifacts never change: download once
+            arts = json.loads(gh(["repos/%s/actions/runs/%s/artifacts?per_page=100" % (repo, rid)]))["artifacts"]
+            tmp = rdir + ".part"
+            os.makedirs(tmp, exist_ok=True)
+            for a in arts:
+                if a["expired"] or not (a["name"].startswith("shard-") or a["name"] == "fast-lines"):
+                    continue
+                z = zipfile.ZipFile(io.BytesIO(gh(["repos/%s/actions/artifacts/%d/zip" % (repo, a["id"])], True)))
+                if "results.tsv" in z.namelist():
+                    with open(os.path.join(tmp, "results-%d.tsv" % a["id"]), "wb") as fh:
+                        fh.write(z.read("results.tsv"))
+            os.replace(tmp, rdir)
+        dur = load_run_dir(rdir)
         if dur:
             runs.append({"id": str(rid), "durations": dur})
     return runs
@@ -176,7 +202,7 @@ def write_rows(runs, root, ratio, min_diff):
 def main(argv):
     write = "--write" in argv
     argv = [a for a in argv if a != "--write"]
-    opts = {"--runs": "5", "--repo": "mselser95/production-skills", "--fixture": None, "--dump": None,
+    opts = {"--runs": "5", "--repo": "mselser95/production-skills", "--fixture": None, "--artifacts": None, "--cache": default_cache(), "--dump": None,
             "--ratio": "1.5", "--min-diff": "5", "--root": os.path.dirname(os.path.dirname(os.path.abspath(__file__)))}
     i = 0
     while i < len(argv):
@@ -192,8 +218,15 @@ def main(argv):
             runs = json.load(open(opts["--fixture"], encoding="utf-8"))["runs"]
         except (OSError, ValueError, KeyError) as e:
             die("bad fixture: %s" % e)
+    elif opts["--artifacts"]:  # DIR/<run>/<anything>/results*.tsv, one subdir per run
+        try:
+            runs = [{"id": d, "durations": load_run_dir(os.path.join(opts["--artifacts"], d))}
+                    for d in sorted(os.listdir(opts["--artifacts"])) if os.path.isdir(os.path.join(opts["--artifacts"], d))]
+        except OSError as e:
+            die("bad artifacts dir: %s" % e)
+        runs = [r for r in runs if r["durations"]]
     else:
-        runs = live_runs(opts["--repo"], int(opts["--runs"]))
+        runs = live_runs(opts["--repo"], int(opts["--runs"]), opts["--cache"])
     if not runs:
         die("no run with durations (nothing was checked)")
     if opts["--dump"]:
