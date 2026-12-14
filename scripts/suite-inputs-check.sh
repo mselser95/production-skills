@@ -18,7 +18,9 @@
 # The tsv: `<suite>TAB<pathspec>[TAB<pathspec>...]`, `#` lines and blank lines ignored. A pathspec is
 # a git pathspec relative to the root and may not start with `-`.
 #
-# Exit: 0 every suite's reads are declared; 1 an undeclared read, or a suite that failed (a trace of
+# TRACE-FAULT: when strace itself reports `ptrace(PTRACE_...): Input/output error` (a race it has with multi-threaded tracees, no option avoids it)
+# the row is printed `TRACE-FAULT`, exits 0 (not a pass: unverified; not a suite failure), and is logged in the ledger; the 3rd in a row FAILs.
+# Exit: 0 every suite's reads are declared (or a TRACE-FAULT, see above); 1 an undeclared read, or a suite that failed (a trace of
 # a failed run is incomplete, so it never counts as a pass); 2 usage, a malformed or duplicated row,
 # an unknown suite, a missing suite file, or strace missing. A missing strace is NEVER a pass.
 #
@@ -208,6 +210,7 @@ covers() {
   return 1
 }
 
+ledger=${SUITE_INPUTS_FAULT_LEDGER:-$root/benchmarks/suite-inputs-faults.tsv}
 rc=0
 for suite in ${suites[@]+"${suites[@]}"}; do
   row=''
@@ -215,8 +218,8 @@ for suite in ${suites[@]+"${suites[@]}"}; do
   [ -n "$row" ] || die "no row for $suite in $tsv"
   [ -f "$root/$suite" ] || die "the suite file $suite does not exist under $root"
   IFS=$'\t' read -r -a ps <<<"$row"
-  paths=(); tools=$shared_tools; usegit=0; bpf=--seccomp-bpf; untr=''
-  for e in "${ps[@]}"; do case $e in tool:*) tools=$tools$'\n'${e#tool:} ;; @git) usegit=1 ;; @plain-strace) bpf='' ;; @untraceable*) untr=$e ;; *) paths+=("$e") ;; esac; done
+  paths=(); tools=$shared_tools; usegit=0; bpf=--seccomp-bpf; untr=''; warm=0
+  for e in "${ps[@]}"; do case $e in tool:*) tools=$tools$'\n'${e#tool:} ;; @git) usegit=1 ;; @plain-strace) bpf='' ;; @warm-go) warm=1 ;; @untraceable*) untr=$e ;; *) paths+=("$e") ;; esac; done
   ((${#paths[@]})) || die "the row for $suite declares no pathspec"
   if [ -n "$untr" ]; then
     # `@untraceable:<YYYY-MM-DD>:<reason>`: the tracer cannot trace this suite today. Dated (<= 2026-12-26) and reasoned, or refused; past its date it FAILS.
@@ -237,8 +240,42 @@ for suite in ${suites[@]+"${suites[@]}"}; do
   printf '%s\n' "$tools" | LC_ALL=C sort -u >"$scratch/dtools"
   git -C "$root" ls-files -z --cached --others --exclude-standard -- ${paths[@]+"${paths[@]}"} | tr '\0' '\n' | LC_ALL=C sort -u >"$scratch/declared" || die "git ls-files failed for $suite"
   rm -f "$scratch"/trace.* "$scratch"/reads* "$scratch/rel" "$scratch"/u.*
-  (cd "$root" && strace -ff ${bpf:+$bpf} -qq -y -s 4096 -e 'trace=%file,%process,getdents64,?getdents' -o "$scratch/trace" -- bash "$suite" </dev/null >"$scratch/out" 2>&1)
+  gocache_env=()
+  if ((warm)); then
+    # `@warm-go`: strace dies with `ptrace(PTRACE_LISTEN): Input/output error` when a Go process exits while a thread is still starting
+    # (exit_group racing a new thread's first stop), and a COLD Go build/vet/test is a fan-out of such processes. Run the suite once
+    # UNTRACED against a private GOCACHE, then trace it against the warmed cache: build, vet and test hit the cache, so the traced run
+    # starts one `go` per command and no compile/link/test-binary fan-out. The cache lives outside the repo, so it adds no read to the
+    # declared set; the warm run only fills it and its verdict is ignored (the traced run is the verdict).
+    rm -rf "$scratch/gocache"; mkdir -p "$scratch/gocache"
+    (cd "$root" && GOCACHE="$scratch/gocache" bash "$suite" </dev/null >"$scratch/warm.out" 2>&1) || true
+    gocache_env=(env "GOCACHE=$scratch/gocache")
+  fi
+  (cd "$root" && ${gocache_env[@]+"${gocache_env[@]}"} strace -ff ${bpf:+$bpf} -qq -y -s 4096 -e 'trace=%file,%process,getdents64,?getdents' -o "$scratch/trace" -- bash "$suite" </dev/null >"$scratch/out" 2>&1)
   srv=$?
+  fault=0
+  if ((srv != 0)) && grep -aqE '^strace: ptrace\(PTRACE_[A-Z_]+.*\): Input/output error' "$scratch/out"; then fault=1; fi
+  if ((fault)); then
+    # TRACE-FAULT: strace ITSELF died (`ptrace(PTRACE_LISTEN): Input/output error`, an exit_group racing a new thread's first stop; no strace
+    # option avoids it). That is the tracer's fault, not the suite's (the selftests shards run the suite), and it is not a pass: this run's
+    # inputs stay UNVERIFIED. The suite is NOT re-run here (a retry would hide the rate). Bound: a row whose last 2 ledger entries are
+    # TRACE-FAULT too (3 in a row) FAILs, so a tracer that cannot trace a row never passes by repetition. Ledger: SUITE_INPUTS_FAULT_LEDGER
+    # (default benchmarks/suite-inputs-faults.tsv), lines `<run id><TAB><suite><TAB>TRACE-FAULT|ok`, committed by hand; a CI run prints the line to add
+    # and appends it only to its own checkout. Any other non-zero exit is a FAIL exactly as before.
+    streak=0
+    if [ -f "$ledger" ]; then
+      streak=$(awk -F'\t' -v S="$suite" '/^#/ || $2 != S {next} $3 == "TRACE-FAULT" {n++; next} {n = 0} END {print n + 0}' "$ledger")
+    fi
+    line=$(printf '%s\t%s\tTRACE-FAULT' "${SUITE_INPUTS_RUN_ID:-${GITHUB_RUN_ID:-local}}" "$suite")
+    if ((streak >= 2)); then
+      echo "FAIL $suite: TRACE-FAULT again ($((streak + 1)) in a row in $ledger): strace cannot trace this row, its inputs have not been verified for $((streak + 1)) runs"
+      rc=1
+    else
+      echo "TRACE-FAULT $suite: strace itself failed (${streak} earlier in a row), inputs NOT verified this run; ledger line: ${line//$'\t'/ | }"
+    fi
+    [ -f "$ledger" ] && printf '%s\n' "$line" >>"$ledger"
+    continue
+  fi
   for f in "$scratch"/trace.*; do echo "${f##*.} $f"; done | LC_ALL=C sort -n | cut -d' ' -f2- >"$scratch/tlist"
   mapfile -t tfiles <"$scratch/tlist"
   awk -v ROOT="$root" -v SUITE="$suite" "$AWK" ${tfiles[@]+"${tfiles[@]}"} >"$scratch/reads" 2>/dev/null || die "awk failed parsing the trace of $suite"
@@ -308,6 +345,7 @@ for suite in ${suites[@]+"${suites[@]}"}; do
     echo "FAIL $suite: $nund undeclared of $nread repo files read, $nbad undeclared tools"
     rc=1
   else
+    [ -f "$ledger" ] && grep -qF "$(printf '\t%s\tTRACE-FAULT' "$suite")" "$ledger" && printf '%s\t%s\tok\n' "${SUITE_INPUTS_RUN_ID:-${GITHUB_RUN_ID:-local}}" "$suite" >>"$ledger"
     echo "ok $suite: $nread repo files read, all declared, $(wc -l <"$scratch/rtools" | tr -d ' ') tools declared"
   fi
 done

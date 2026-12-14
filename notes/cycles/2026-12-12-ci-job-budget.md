@@ -194,3 +194,16 @@ compile fan-out under the tracer), or under another tracer (`bpftrace` or fanoti
 the flag.
 
 Mutation: deleting the select-example exception row makes time-budget-check FAIL (1 failure); restored, 0 failures.
+
+## suite inputs: TRACE-FAULT and `@warm-go` (cycle p95, 2026-12-14)
+
+Measured in a Linux container (alpine, strace 7.2, `--cpus 2`, 4 concurrent workers, no network, 20 traced runs per cell):
+select-example before: 1/20 `ptrace(PTRACE_LISTEN): Input/output error` (plus 4 failures of a timing-sensitive `go test`
+under load, TestRun_DividesThroughputByTheFullOfferedWindow, not the tracer); after `@warm-go`: 0/20 PTRACE_LISTEN (1 run failed on that same timing test). coverage-ratchet:
+0/20 before and 0/20 after, so `@warm-go` is NOT declared there (no evidence it matters). A synthetic go-only loop never reproduced it (0/180). Cause (strace source reading, not proven here): strace
+resumes a thread in an initial group-stop with PTRACE_LISTEN; if exit_group kills the thread first, the kernel answers EIO and strace
+aborts. No strace option avoids it (`-b execve` detaches every exec; fanotify cannot see failed lookups and needs root).
+Rule: `@warm-go` (select-example only) lowers the odds; the tracer's own fault is a distinct outcome, `TRACE-FAULT`, not a pass and
+not a suite failure; the job FAILs on the 3rd in a row for one row (ledger benchmarks/suite-inputs-faults.tsv, by hand) and on any other
+non-zero exit as before. No re-run inside the job: a retry would hide the rate. Cases trace_fault_* in suite-inputs-check-selftest.sh;
+mutations (silent TRACE-FAULT; bound 2 -> 99) go RED.
