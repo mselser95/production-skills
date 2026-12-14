@@ -10,7 +10,8 @@
 # the corpus. A promotion record (task.json `promotion` object) may carry `skill_tree: {"commit": hex, "date": "YYYY-MM-DD"}`: the skill tree it
 # is evidence for. REFUSED when a ledger row for that task is at-or-before that tree: when the row's commit and the tree's commit both resolve in the repo
 # next to this script, the row's commit is the tree's commit or an ancestor of it; otherwise the row's date <= the tree's date (same day counts as before).
-# A seen row AFTER the tree (not an ancestor / later date), or no row, is allowed. Prints per skill how many heldout tasks stay unseen.
+# A task WITH a ledger row must state its tree: a promotion record (an object; the grandfathered string "legacy" and a missing record are promotion-check.sh's, not this check's) without `skill_tree` is refused, else
+# the rule would never bite on a record that is silent. A task with no row is not asked for a tree. A seen row AFTER the tree (not an ancestor / later date), or no row, is allowed. Prints per skill how many heldout tasks stay unseen.
 # Usage: heldout-seen-check.sh [corpus-root]   Exit: 0 ok | 1 refused | 2 ledger missing
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -64,6 +65,8 @@ for name, t in sorted(held.items()):
     p = t.get("promotion")
     tree = p.get("skill_tree") if isinstance(p, dict) else None
     if tree is None:
+        if name in seen and isinstance(p, dict):      # a seen task's promotion record must state its tree, or the rule never bites
+            fail(name, "has a SEEN ledger row but its promotion record states no skill_tree: add promotion.skill_tree {commit, date} (the grandfathered \"legacy\" string is exempt)")
         continue
     tc, td = (tree.get("commit"), tree.get("date")) if isinstance(tree, dict) else (None, None)
     if not (isinstance(tc, str) and re.fullmatch(r"[0-9a-f]{7,40}", tc) and isdate(td)):
