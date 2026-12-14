@@ -188,3 +188,4 @@ scripts/tests/secret-rules-selftest.sh	.
 scripts/tests/eval-heldout-seen-selftest.sh	.
 scripts/tests/actionlint-pin-check-selftest.sh	.
 scripts/tests/suite-stamp-selftest.sh	.
+scripts/tests/landing-throughput-selftest.sh	benchmarks/landing	scripts/tests/landing-throughput-selftest.sh

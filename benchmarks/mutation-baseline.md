@@ -114,6 +114,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `integration-train-a-selftest.sh` | 40 |
 | `integration-train-b-selftest.sh` | 89 |
 | `integration-train-c-selftest.sh` | 568 |
+| `landing-throughput-selftest.sh` | 7 |
 | `lint-parallel-selftest.sh` | 63 |
 | `module-rules-test-selftest.sh` | 50 |
 | `monorepo-assembly-selftest.sh` | 216 |
@@ -152,4 +153,4 @@ master CI evidence (per-shard results.tsv) when it does.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 51 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **10390** |
+| **total** | **10397** |
