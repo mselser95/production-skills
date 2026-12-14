@@ -28,7 +28,7 @@ A MongoDB "migration" is a mongosh script of index and collection operations (`m
 marker inside a string, a `/*` inside a regex or a call inside a template therefore cannot hide an operation, and text in a comment or a string never triggers a rule. `mongo-check.sh` runs it over `mongo/migrations/`
 with `indexes/*.json` as the declared-index reference (rule `MIGRATION-LINT`); a service's gate runs it over its own directory and must NOT pass `--allow-empty` (zero files scanned is a failure). One finding is
 silenced by `// ddl-lint: allow <RULE> <reason of 10+ characters>`, which covers ONE rule on ONE statement (the one on the comment's own line, or the next one); every suppression that silenced something is printed and counted, an unused one is a finding. Every rule has a bad and a good fixture in
-`scripts/tests/mongo-js-lint-fixtures/`, plus mutants of the lint itself, all counted by `mongo-selftest.sh`.
+`scripts/tests/mongo-js-lint-fixtures/`, plus mutants of the lint itself, all counted by `mongo-selftest-core.sh`.
 
 | rule | what it refuses | why (MongoDB 8.0.34, seen unless marked documented) |
 |---|---|---|

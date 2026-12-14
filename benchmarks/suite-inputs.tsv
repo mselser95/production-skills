@@ -134,7 +134,6 @@ prod-new/modules/cache-patterns/scripts/tests/patterns-selftest.sh	.
 prod-new/modules/resilience-patterns/scripts/tests/resilience-patterns-selftest.sh	.	tool:gcc
 prod-new/modules/queue-postgres-jobs/scripts/tests/jobs-selftest.sh	.	tool:gcc	tool:shellcheck
 prod-new/modules/cache-redis/scripts/tests/cache-selftest.sh	.
-prod-new/modules/db-mongo/scripts/tests/mongo-selftest.sh	prod-new/modules/db-mongo	tool:mv
 prod-new/modules/infra-ansible/scripts/tests/infra-ansible-selftest.sh	prod-new/modules/infra-ansible
 prod-new/modules/infra-kubernetes/scripts/tests/infra-kubernetes-selftest.sh	prod-new/modules/infra-kubernetes	tool:env	tool:ln	tool:mv	tool:sha256sum
 prod-new/modules/infra-terraform/scripts/tests/infra-terraform-selftest.sh	prod-new/modules/infra-terraform	tool:mv	tool:tar
@@ -197,6 +196,8 @@ scripts/tests/actionlint-pin-check-selftest.sh	.
 scripts/tests/sqlite-a-selftest.sh	.
 scripts/tests/sqlite-b-selftest.sh	.
 scripts/tests/sqlite-c-selftest.sh	.
+scripts/tests/mongo-a-selftest.sh	.
+scripts/tests/mongo-b-selftest.sh	.
 scripts/tests/suite-stamp-selftest.sh	.
 scripts/tests/suite-stamp-carry-selftest.sh	.
 scripts/tests/host-probe-selftest.sh	.
