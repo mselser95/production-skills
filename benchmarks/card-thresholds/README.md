@@ -139,3 +139,29 @@ one, but not during an outage of the key store itself, where no replay reaches i
 redelivery path with its own horizon; the ambiguous share is the caller's (here every operation counted is ambiguous, so the figures
 are per ambiguous operation, not per request). Keep replaying the service's own gap trace before acting on the figure.
 
+
+## consistent_hash_bench.py (`bench:consistent-hash-token-balance`)
+
+`python3 -I -B benchmarks/card-thresholds/consistent_hash_bench.py [--seed N] [--out FILE]` (about 11 s CPU, stdlib only, no container,
+no network). A ring of N equal nodes with V uniform random tokens each; a node holds the sum of the arcs its tokens own, which is its
+exact share of uniformly hashed keys. Per cell the ring is redrawn 400 times (10 nodes) or 60 times (100 nodes); a ring's deviation is
+its worst node's distance from the mean, and the card's 15 percent out-of-balance line (Dynamo, 6.2) is the pass mark. Adding a node
+moves exactly the new node's arc total; the harness reports it over the ideal 1/(N+1). A fixed-partition row (P equal partitions dealt
+round-robin) is arithmetic and printed for comparison.
+
+Statistic `min_vnodes_at_10_nodes_for_95pct_within_15pct`: 512 tokens per node. At 10 nodes the mean worst-node deviation was 196
+percent (1 token), 22 (64), 10.7 (256), 7.9 (512) and 5.5 (1024), and the share of rings within 15 percent was 0.000, 0.113, 0.905,
+0.998 and 1.000. At 100 nodes it was 435, 35, 17, 12 and 8.6 percent and the first V with 95 percent of rings in range was 1024 (512
+gave 0.933). The mean share moved by a joining node was 1.00 times the ideal at every V (0.96 to 1.08), but one ring in the batch
+moved 5.0 times the ideal at 1 token and 1.1 times at 1024. Fixed partitions at a multiple of N were exactly even; 64 partitions on
+10 nodes left the most-loaded node 9.4 percent over, on 100 nodes 56 percent. Seed 20261212. Tolerance: three reruns on the same Python
+gave byte-identical results files; seeds 1 and 7 gave the same 512 for 10 nodes (256-token within-share 0.915 and 0.882, so the
+256-versus-512 line sits near the 95 percent mark) and 1024 and 512 for 100 nodes (its 512 within-share was 0.933 and 0.950, on the
+mark), so read the 100-node answer as 512 to 1024. Across Python versions or platforms the run uses `random.Random(seed).random()` and
+IEEE sums: allow the 10-node figure to stay on 512 and the within-shares to move by 0.03.
+
+Does not transfer: key hashes and tokens are uniform and every key weighs the same, so a hot key or skewed request mix (the card's
+load deviation is in requests) deviates more, not less; equal nodes (a heterogeneous fleet gives tokens in proportion to capacity);
+no replication, zone-aware placement or successor-list preference lists, which change which nodes share an arc; a ring that pins
+tokens by an assignment algorithm (Cassandra's allocator, Dynamo's equal-size partitions) balances far better than random draws, which
+is the card's reason to prefer fixed partitions. Keep reading the real ring's per-node request rate before acting on the figure.

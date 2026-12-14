@@ -15,7 +15,6 @@
 #
 # CALENDAR of the real-clock-by-design dates (a live gate that is MEANT to bite on a date; the suite below runs it on the repo's own
 # data, so it flips on that date until the data is refreshed; each such suite carries `30` as its cap). Written 2026-12-13:
-#   2026-12-26  benchmarks/suite-inputs.tsv `@untraceable:2026-12-26` (select-example-selftest.sh): scripts/suite-inputs-check.sh FAILs after it.
 #   2027-01-31  registries/waivers.yaml skill-weight-* x4 (expires 2027-01-31): verify-standard's live-waiver check FAILs after it.
 #   2027-05-31  registries/waivers.yaml pg19-reevaluate (expires 2027-05-31).
 #   2027-11-28  prod-new/modules/db-postgres/db/image.lock (verified_utc 2026-11-27; a pin more than 365 days old is `STALE`) -- the first of

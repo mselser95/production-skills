@@ -8,7 +8,7 @@ Options: A <one line> | B <one line> | C <one line>
 Card: <card id(s)> (evidence, thresholds as printed) | [own: reasoning] + card missing: <topic>
 Rule applied: <the card's Choose/Avoid bullet, in your words>
 Numbers: <intake rows and the values that make it apply>
-Decision: <option>   Reversal cost: low | medium | high
+Decision: <option>   Reversal cost: R0 | R1 | R2 | R3 | R4 (scale below; the ADR carries it per option)
 Reversal trigger: <metric, threshold, window at which you would choose differently>
 Tool: <module ids> | no module: gap | none (process)
 ```
@@ -41,5 +41,19 @@ Tool: <module ids> | no module: gap | none (process)
 2. The card decides, not preference. If two cards disagree, say so and let the numbers choose.
 3. A number must appear in "Numbers" for any option that adds a moving part. No number, no added part.
 4. The reversal trigger is measurable and has a window; "if it gets slow" is not a trigger.
-5. Reversal cost `high` makes the decision a step-5 checkpoint.
+5. Reversal cost R3 or R4 makes the decision a step-5 checkpoint; R0 to R2 is cheap to try: short trigger window, no checkpoint.
 6. Decisions that depend on each other (consistency and replication, topology and tenancy) are written side by side and checked for contradiction before the ADR is final.
+
+## Reversal cost scale
+
+Level = the HIGHEST of: people-hours to undo after the trigger window (steps x people x hours, review and deploy waits included), data at risk (records written in the new shape by then), blast radius (who must act). No tested undo path: R4.
+
+| Level | Decision kind | Undo cost | Data at risk |
+|---|---|---|---|
+| R0 | config flag, env var, threshold | under 1 person-hour | none |
+| R1 | code or deploy change, no new state shape | up to 1 person-day | none |
+| R2 | process or topology: CI merge policy, team workflow, a queue, an ownership split | 1-5 person-days, grows with headcount | in-flight work |
+| R3 | contract or schema with a way back: API version, expand-contract step, new replica | 1-4 person-weeks | recoverable |
+| R4 | data migration with backfill, key change, destructive step | over 4 person-weeks or none | lost or rewritten |
+
+R0-R2 is a two-way door: try it, measure. R3-R4 is near a one-way door: long window, human checkpoint. A heavy-feeling process change is still R2 (only time is lost). Sources, from memory: Amazon 2015 shareholder letter (one-way vs two-way doors); Nygard 2011 "Documenting Architecture Decisions" and MADR (options with downsides); Reinertsen on cost of delay and Matts/Maassen on real options (an option has a price and an expiry).

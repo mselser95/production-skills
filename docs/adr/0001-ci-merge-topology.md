@@ -3,6 +3,7 @@
 Status: proposed
 Date: 2026-12-14
 Deciders: production-skills CI owners (the workflow files are theirs; agents cannot edit `.github/**`)
+Reversal level: R2 about 2 person-days to undo (drop the guard hook and stop-the-line check, update the dispatch rules and docs that name them), no data at risk, blast radius every agent that pushes (about 10)
 
 Produced with the `prod-architect` procedure (pipeline intake rows, process cards, decision blocks, reversal triggers), run on this repo on the
 modules-empty path of `prod-architect/references/outputs.md`: no `selection.json`, the format is the one `doc-template-check.py adr` enforces.
@@ -40,14 +41,14 @@ Options: A bors-style merge queue | B trunk with post-submit only | C branch per
 Card: `merge-topology-direct-push-queue-or-pr` (moderate, thresholds derived): compute lane utilisation first, keep direct push behind a guard while most red is inherited; `regression-test-selection-recall` (moderate, thresholds derived): judge the selector on first-seen recall; `stop-the-line-and-red-trunk-policy` (moderate, thresholds derived): refuse pushes onto a red head, one fix exemption, red-hours as a scheduled number; `queueing-utilisation-and-littles-law` (strong, thresholds derived) for the lane arithmetic.
 Rule applied: the dominant cost is sticky red (80% inherited), a gate that is cheap and enforceable locally attacks it first; a serialising lane is added only when a number forces it.
 Numbers: lane utilisation rho = 3.4/h x 514 s / 3600 = 0.49; mean wait at that load by the single-server formula rho/(1-rho) x service = 0.49/0.51 x 514 = ~490 s on top of the 514 s run; a burst of 10 pushes queues the last one ~10 x 514 s = ~86 min; at 5 pushes/h rho = 0.71 and the mean wait passes 20 min.
-Decision: D   Reversal cost: medium
+Decision: D   Reversal cost: R2
 Tool: none (process decision, no module applies)
 
 ## Options considered
 
-- Merge queue, bors style (A): rejected because it needs a CI workflow under `.github/**` plus a merge robot (neither exists, both outside an agent's mask), one lane at ~514 s runs at rho 0.49 and puts the tenth push of a burst ~86 min behind, and it would remove only the part of red that the cheaper guard does not: at most 6 of 10 originating reds (1 confirmed) plus the 71% of inherited reds pushed blind inside the parent's window. Kept as the next step, not now.
-- Trunk with post-submit only, no guard (B): rejected because the guard exists for four breakages that a seconds-long local check would have stopped (a SKILL.md over 500 lines, two scripts missing from `VENDORED`, a stale time-budget table), and with 49 of 61 red heads already inheriting red, removing the cheap local refusal raises red-hours above the measured 18.8%; its push latency of ~0 s buys nothing agents are waiting on.
-- Branch per task plus PRs (C): rejected because without a queue it adds a PR round trip (run wall p50 416 s) and still merges onto a moving tip: with strict up-to-date merging, P(another push lands during one 514 s run) = 1 - exp(-3.4 x 514 / 3600) = 38%, so about 4 in 10 PRs rebase and re-run, which is a queue done by hand with the same lane arithmetic and no robot.
+- Merge queue, bors style (A) (reversal R2): rejected because it needs a CI workflow under `.github/**` plus a merge robot (neither exists, both outside an agent's mask), one lane at ~514 s runs at rho 0.49 and puts the tenth push of a burst ~86 min behind, and it would remove only the part of red that the cheaper guard does not: at most 6 of 10 originating reds (1 confirmed) plus the 71% of inherited reds pushed blind inside the parent's window. Kept as the next step, not now.
+- Trunk with post-submit only, no guard (B) (reversal R1): rejected because the guard exists for four breakages that a seconds-long local check would have stopped (a SKILL.md over 500 lines, two scripts missing from `VENDORED`, a stale time-budget table), and with 49 of 61 red heads already inheriting red, removing the cheap local refusal raises red-hours above the measured 18.8%; its push latency of ~0 s buys nothing agents are waiting on.
+- Branch per task plus PRs (C) (reversal R2): rejected because without a queue it adds a PR round trip (run wall p50 416 s) and still merges onto a moving tip: with strict up-to-date merging, P(another push lands during one 514 s run) = 1 - exp(-3.4 x 514 / 3600) = 38%, so about 4 in 10 PRs rebase and re-run, which is a queue done by hand with the same lane arithmetic and no robot.
 
 ## Decision
 
@@ -92,5 +93,5 @@ Reopen this ADR (owner: the CI owners, with the numbers re-measured from the run
 ## Gaps and open items
 
 - No module applies: CI topology and the pre-push guard are not `prod-new` modules (process ADR path, no `selection.json`).
-- Human checkpoint (reversal cost medium, not high): not yet answered; status stays `proposed` until the CI owners accept.
+- Human checkpoint (reversal level R2, below the R3 checkpoint line): not yet answered; status stays `proposed` until the CI owners accept.
 - Assumptions to confirm: push latency (owner: CI owners, measure from the guard's own log); red-hours baseline predates stop-the-line.
