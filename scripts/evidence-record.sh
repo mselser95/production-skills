@@ -246,7 +246,7 @@ GATES=(
   "gates-are-driven-template|bash _shared/probes/probe-wiring.sh prod-new/template/scripts"
   "gates-are-driven|bash _shared/probes/probe-wiring.sh"
   "gates-are-driven-scripts|bash _shared/probes/probe-wiring.sh scripts"
-  "gates-are-driven-modules|bash -c 'rc=0; n=0; for d in prod-new/modules/*/scripts; do [ -d \"\$d\" ] || continue; bash _shared/probes/probe-wiring.sh \"\$d\" || rc=1; n=\$((n+1)); done; [ \"\$n\" -gt 0 ] && [ \"\$rc\" = 0 ]'"
+  "gates-are-driven-modules|ls -d prod-new/modules/*/scripts >/dev/null && ls -d prod-new/modules/*/scripts | xargs -n1 bash _shared/probes/probe-wiring.sh"
   "db-image-pin|bash prod-new/modules/db-postgres/scripts/db-pin-check.sh prod-new/modules/db-postgres/db/image.lock --compose prod-new/modules/db-postgres/db/compose.yml prod-new/modules/db-postgres/db/compose.timescale.yml"
   "db-test-ci-wired|bash prod-new/modules/db-postgres/scripts/db-ci-wired.sh .github/workflows/pr.yaml"
   "db-conf-check|bash prod-new/modules/db-postgres/scripts/db-conf-check.sh"
@@ -840,6 +840,11 @@ run_suites_pool() { # JOBS: pool_main, then the directory and the traps are gone
 # Every shard computes the same plan from the same checkout (fetch-depth 0 + the same SHARD_BASE); a wrong prediction costs balance only,
 # never a suite: the accounting (each suite in exactly one bin) is the same code path.
 SHARD_WEIGHTS=benchmarks/selftest-weights.tsv
+# THE MODEL (benchmarks/shard-model.tsv, fitted by scripts/shard-model.py, `make shard-model-fit`): shard wall = a * sum(weights) + b * max(weight) + c.
+# The packing minimises the model's wall instead of the plain sum: each suite goes to the bin where a * (load + w) + b * max(bin max, w) is lowest
+# (lowest index on a tie). An absent or unreadable model file, or a = 1 and b = 0: the plain LPT above, byte for byte. The model's own check is
+# `scripts/shard-model.py check` (make shard-plan-check): ONE model for the packing and the budget.
+SHARD_MODEL_FILE=benchmarks/shard-model.tsv
 shard_hits() { # prints the predicted-hit suites, one per line; nothing when SHARD_BASE is unset (or does not resolve: then the plain plan)
   local t w ins
   if [[ -n "${SHARD_HITS_FILE:-}" ]]; then cat -- "$SHARD_HITS_FILE" 2>/dev/null; return 0; fi # the explicit list (tests, simulation): one suite per line, used as given
@@ -855,8 +860,17 @@ shard_hits() { # prints the predicted-hit suites, one per line; nothing when SHA
 }
 shard_plan() { # N: prints `index<TAB>suite` for every suite of SUITES, grouped by index, resolve order within one index
   local hits; hits=$(shard_hits)
-  printf '%s\n' ${SUITES[@]+"${SUITES[@]}"} | SHARD_HITS_LIST="$hits" awk -v n="$1" -v wf="$SHARD_WEIGHTS" -v hitw="${SHARD_HIT_WEIGHT:-1}" '
+  printf '%s\n' ${SUITES[@]+"${SUITES[@]}"} | SHARD_HITS_LIST="$hits" awk -v n="$1" -v wf="$SHARD_WEIGHTS" -v hitw="${SHARD_HIT_WEIGHT:-1}" -v mf="$SHARD_MODEL_FILE" '
+    function cost(bb, ww) { return ma * (load[bb] + ww) + mb * ((mx[bb] > ww ? mx[bb] : ww)) }
+    function put(ii, bb) { asg[ii] = bb; load[bb] += wt[ii]; if (wt[ii] > mx[bb]) mx[bb] = wt[ii] }
     BEGIN {
+      ma = 1; mb = 0
+      if (mf != "" && (getline l < mf) >= 0) { # the model: a and b; a missing or unreadable file is the plain plan
+        do { split(l, g, "\t"); if (g[1] == "a" && g[2] ~ /^-?[0-9.]+$/) { ma = g[2] + 0; hasa = 1 } else if (g[1] == "b" && g[2] ~ /^-?[0-9.]+$/) { mb = g[2] + 0; hasb = 1 } } while ((getline l < mf) > 0)
+        close(mf)
+        if (!hasa || !hasb || ma <= 0 || mb < 0) { ma = 1; mb = 0 }
+      }
+
       while ((getline l < wf) > 0) {
         if (l ~ /^[[:space:]]*(#|$)/) continue
         if (split(l, f, "\t") != 2 || f[1] == "" || f[2] !~ /^[0-9]+(\.[0-9]+)?$/) { print "evidence-record: " wf ": malformed row: " l > "/dev/stderr"; bad = 1; exit 2 }
@@ -873,22 +887,22 @@ shard_plan() { # N: prints `index<TAB>suite` for every suite of SUITES, grouped 
         while (j >= 1 && (wt[o[j]] < wt[x] || (wt[o[j]] == wt[x] && s[o[j]] > s[x]))) { o[j+1] = o[j]; j-- }
         o[j+1] = x
       }
-      for (b = 0; b < n; b++) load[b] = 0
+      for (b = 0; b < n; b++) { load[b] = 0; mx[b] = 0 }
       for (i = 1; i <= m; i++) {
         best = 0
-        for (b = 1; b < n; b++) if (load[b] < load[best]) best = b
-        asg[o[i]] = best; load[best] += wt[o[i]]
+        for (b = 1; b < n; b++) if (cost(b, wt[o[i]]) < cost(best, wt[o[i]])) best = b
+        put(o[i], best)
       }
       hits = ENVIRON["SHARD_HITS_LIST"] # newline-separated; an awk -v cannot carry a newline portably
       if (hits != "") { # cache-aware second pass: predicted hits keep their bin at hitw, the rest is re-packed onto what they leave
         nh = split(hits, hl, "\n"); for (i = 1; i <= nh; i++) ish[hl[i]] = 1
-        for (b = 0; b < n; b++) load[b] = 0
+        for (b = 0; b < n; b++) { load[b] = 0; mx[b] = 0 }
         for (i = 1; i <= m; i++) if (s[i] in ish) load[asg[i]] += hitw
         for (i = 1; i <= m; i++) {
           if (s[o[i]] in ish) continue
           best = 0
-          for (b = 1; b < n; b++) if (load[b] < load[best]) best = b
-          asg[o[i]] = best; load[best] += wt[o[i]]
+          for (b = 1; b < n; b++) if (cost(b, wt[o[i]]) < cost(best, wt[o[i]])) best = b
+          put(o[i], best)
         }
       }
       for (b = 0; b < n; b++) for (i = 1; i <= m; i++) if (asg[i] == b) print b "\t" s[i]
