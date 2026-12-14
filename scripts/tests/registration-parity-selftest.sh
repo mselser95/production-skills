@@ -1244,8 +1244,8 @@ MUT += [
     ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "ruby, java, kotlin, elixir, scala, cpp |", "ruby, java, elixir |", "kotlin", "remove"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "exc prod-new/modules/service-kotlin/scripts/service-kotlin-check.sh ", "exc prod-new/modules/service-kotlin/scripts/service-kotlin-checkX.sh ", "service-kotlin-check.sh", "key renamed"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "exc prod-new/modules/service-kotlin/scripts/tests/service-kotlin-neuter.sh ", "exc prod-new/modules/service-kotlin/scripts/tests/service-kotlin-neuterX.sh ", "service-kotlin-neuter.sh", "key renamed"),
-    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest.sh\t", "\nprod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftestX.sh\t", "service-kotlin-selftest.sh", "row renamed"),
-    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest.sh\t", "\nprod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftestX.sh\t", "service-kotlin-selftest.sh", "row renamed"),
+    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftest.sh\t", "\nprod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftestX.sh\t", "service-kotlin-a-selftest.sh", "row renamed"),
+    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftest.sh\t", "\nprod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftestX.sh\t", "service-kotlin-a-selftest.sh", "row renamed"),
 ]
 # service-elixir: the same tables, one removal mutation each (elixir is the last service language in every list)
 MUT += [
