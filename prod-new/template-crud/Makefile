@@ -1,4 +1,4 @@
-.PHONY: check-registries verify-standard verify-standard-group verify-standard-merge bench lint test race coverage architecture chaos e2e fuzz verify check-fast test-advisory kill-durability error-handling-fitness gate-hygiene-fitness actions-pinned-fitness tool-install-integrity-fitness actionlint-fitness verify-attestation-selftest workflow-permissions-fitness image-pinned-fitness vuln-gate vuln-scan dependabot-coverage-fitness repro-build-check help template-drift acceptance acceptance-audit probe-selftests acceptance-audit-selftest-run crash-only-selftest sim load soak
+.PHONY: check-registries verify-standard verify-standard-group verify-standard-merge bench lint test race coverage architecture chaos e2e fuzz verify check-fast test-advisory kill-durability error-handling-fitness gate-hygiene-fitness actions-pinned-fitness tool-install-integrity-fitness actionlint-fitness verify-attestation-selftest verify-image-fitness verify-image workflow-permissions-fitness image-pinned-fitness vuln-gate vuln-scan dependabot-coverage-fitness repro-build-check help template-drift acceptance acceptance-audit probe-selftests acceptance-audit-selftest-run crash-only-selftest sim load soak
 SHELL := /usr/bin/env bash
 
 # The root every gate script operates on: THIS directory. In the single layout
@@ -43,6 +43,7 @@ check-fast:
 	$(MAKE) tool-install-integrity-fitness
 	$(MAKE) actionlint-fitness
 	$(MAKE) verify-attestation-selftest
+	$(MAKE) verify-image-fitness
 	$(MAKE) workflow-permissions-fitness
 	$(MAKE) image-pinned-fitness
 	$(MAKE) vuln-gate
@@ -328,6 +329,18 @@ actionlint-fitness:
 
 verify-attestation-selftest:
 	bash scripts/tests/verify-attestation-selftest.sh
+
+# Supply chain: refuse an image whose digest has no provenance attestation from
+# THIS repo's ci.yaml. The fitness proves the verifier can fail (stub verifier)
+# and that every deploy/promote path in this tree calls it. Deployers run
+#   make verify-image IMAGE=<registry/name>@sha256:<hex> REPO=<owner/repo>
+verify-image-fitness:
+	bash scripts/tests/verify-image-selftest.sh
+	bash scripts/verify-image.sh check-wiring .
+
+verify-image:
+	@test -n "$(IMAGE)" -a -n "$(REPO)" || { echo "usage: make verify-image IMAGE=<ref>@sha256:<hex> REPO=<owner/repo>" >&2; exit 2; }
+	bash scripts/verify-image.sh verify "$(IMAGE)" --repo "$(REPO)"
 
 workflow-permissions-fitness:
 	bash scripts/tests/workflow-permissions-fitness-selftest.sh
