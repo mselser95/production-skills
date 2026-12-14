@@ -165,7 +165,6 @@ if [[ "${1:-}" == "--write" ]]; then
     echo "| selftest | cases |"
     echo "|---|---|"
     for i in "${!NAMES[@]}"; do printf '| `%s` | %s |\n' "${NAMES[$i]}" "${COUNTS[$i]}"; done
-    printf '| **total** | **%d** |\n' "$total"
   } > "$BASELINE"
   echo "mutation-baseline: wrote $BASELINE -- ${#NAMES[@]} suite(s), $total case(s)"
   exit 0
@@ -177,15 +176,14 @@ if [[ ! -f "$BASELINE" ]]; then
   exit 1
 fi
 
-# The recorded `**total**` line must equal the sum of the recorded rows. Per-suite comparison
-# alone lets a hand-edited (or half-regenerated) total drift from its rows unnoticed.
+# The total is DERIVED (the sum of the rows), never stored: a stored `**total**` row was the one line every
+# branch adding a selftest edited, so nearly every merge conflicted on it. A stale stored row, if one is
+# reintroduced, still FAILS here: it must equal the sum of the recorded rows. An absent row is correct.
 rec_sum=$(grep -E '^\| `[^`]+` \|' "$BASELINE" | awk -F'|' '{gsub(/ /,"",$3); s+=$3} END {print s+0}')
 rec_total=$(grep -E '^\| \*\*total\*\* \|' "$BASELINE" | awk -F'|' '{gsub(/[ *]/,"",$3); print $3}')
-if [[ -z "$rec_total" ]]; then
-  echo "mutation-baseline: $BASELINE has no **total** line -- cannot verify it against the rows" >&2; exit 1
-elif (( rec_total != rec_sum )); then
+if [[ -n "$rec_total" ]] && (( rec_total != rec_sum )); then
   echo "mutation-baseline: recorded **total** ($rec_total) != sum of recorded rows ($rec_sum) in $BASELINE." >&2
-  echo "  Do not hand-edit it; run \`make mutation-baseline\`." >&2; exit 1
+  echo "  The total is derived; delete the stored row (or run \`make mutation-baseline\`)." >&2; exit 1
 fi
 
 # The LAST unindented line is what scripts/run-once.sh records as the gate's evidence (cut at 200

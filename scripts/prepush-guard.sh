@@ -10,7 +10,7 @@
 #
 # WHAT IT RUNS, for the files changed between BASE and HEAD (what the push adds), in parallel, each with its own time:
 #   registry   a selftest added/renamed/changed or a benchmarks registry touched: every suite evidence-record resolves has a row in
-#              selftest-weights.tsv, suite-inputs.tsv and mutation-baseline.md, the baseline total equals its rows, counts.py --check
+#              selftest-weights.tsv, suite-inputs.tsv and mutation-baseline.md, the baseline total is derived from its rows, counts.py --check
 #   portab     a *.sh under _shared/ or prod-*/ changed: _shared/probes/bash-portability-selftest.sh (EMPTYARR, BASH4, PARSE ...)
 #   lint       every changed *.sh / .githooks file, `-x -S warning`, the severity `make lint` uses
 #   hygiene    any shell changed: gate-hygiene-fitness.sh over the repo's script dirs, and prepush-hygiene.sh (GREPQ-UNDER-PIPEFAIL, portable)
