@@ -33,6 +33,8 @@ def grade(case, task, **kw):
                        capture_output=True, text=True, env=ENV)
     if os.environ.get("SELFTEST_VERBOSE"):
         print(r.stdout.strip())
+    if r.returncode not in (0, 1):  # exit 2 is a grader fault (its generic except): say which case and WHY, not just the code
+        print("grade_ops-selftest: %s on %s exited %s: stdout=%r stderr=%r" % (case, task, r.returncode, r.stdout[-400:], r.stderr[-400:]))
     return r.returncode
 
 

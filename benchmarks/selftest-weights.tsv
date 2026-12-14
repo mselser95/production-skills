@@ -181,3 +181,4 @@ prod-new/template/scripts/tests/check-template-drift-selftest.sh	18
 prod-new/template/scripts/tests/probe-selftests-skip-selftest.sh	1
 scripts/tests/eval-heldout-seen-selftest.sh	1
 scripts/tests/actionlint-pin-check-selftest.sh	10
+scripts/tests/suite-stamp-selftest.sh	8

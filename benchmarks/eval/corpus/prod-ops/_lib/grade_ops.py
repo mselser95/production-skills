@@ -117,7 +117,7 @@ def pristine(taskdir, dest):
     r = subprocess.run(["bash", "-c", 'source "$1/lib/workdir.sh" && eval_mkworkdir "$2" "$3"', "x", root, taskdir, dest],
                        capture_output=True, text=True, env=ENV)
     if r.returncode:
-        raise RuntimeError("could not rebuild the pristine fixture")
+        raise RuntimeError("could not rebuild the pristine fixture (rc %s): %s" % (r.returncode, (r.stderr or r.stdout)[-300:].strip()))
 
 
 class Scratch:
