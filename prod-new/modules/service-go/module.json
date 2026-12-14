@@ -21,6 +21,7 @@
     "AGENTS.md": "unit",
     ".gitignore": "unit",
     ".gitleaks.toml": "unit",
+    ".vuln-allowlist.tsv": "unit",
     "registries/**": "unit",
     ".prod/**": "unit",
     "docs/**": "unit",

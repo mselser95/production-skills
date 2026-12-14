@@ -11,7 +11,7 @@
 # The units strategy is fail-fast: false, so one red unit does not cancel the other legs' evidence;
 # `required` still fails, because `needs.units.result` is `failure` when any leg failed.
 # What a unit's gates do on a pull request here: a Go unit runs `make verify` once (it includes
-# check-fast and e2e), `make probe-selftests`, govulncheck and gosec, from the unit's directory with
+# check-fast and e2e), `make probe-selftests`, govulncheck, the vuln-scan gate and gosec, from the unit's directory with
 # the template's pinned tool versions; Python and Rust run `make verify`; TS runs its type check (the package script `typecheck`, tsc) and then its tests
 # (`test`), once each; the matrix lists those script names, so the run step below maps nothing.
 # Inside a Go unit's `make verify`, `acceptance-audit` measures the unit's changed lines per unit
@@ -305,6 +305,11 @@ jobs:
         run: |
           cd "${UNIT_PATH:?}"
           govulncheck ./...
+      - name: go vuln-scan (as ci.yaml, pr.yaml and nightly.yaml run it)
+        if: matrix.language == 'go'
+        env:
+          UNIT_PATH: ${{ matrix.path }}
+        run: make -C "$UNIT_PATH" vuln-scan
       - name: go gosec (as pr.yaml runs it)
         if: matrix.language == 'go'
         env:
