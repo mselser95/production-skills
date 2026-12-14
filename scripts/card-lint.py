@@ -777,6 +777,16 @@ def ref_cite_checks(cards_dir, index, findings):
     rdir = os.path.join(os.path.dirname(os.path.abspath(cards_dir)), "references")
     if not os.path.isdir(rdir):
         return
+    index = dict(index)  # plus the reference-only sources: references/sources.tsv, same row shape, first column = id
+    try:
+        with open(os.path.join(rdir, "sources.tsv"), encoding="utf-8") as f:
+            for l in f.read().split("\n"):
+                if l.strip() and not l.startswith("#"):
+                    index.setdefault(l.split("\t")[0].strip(), None)
+    except FileNotFoundError:
+        pass
+    except (OSError, UnicodeDecodeError):
+        findings.append("references/sources.tsv: unreadable")
     for name in sorted(os.listdir(rdir)):
         if not name.endswith(".md"):
             continue
