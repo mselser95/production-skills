@@ -7,8 +7,8 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: b426e643d860e6e8ebf450311fdb8ad602583ffd8d5cfd7c309074c9baf7b1fa
-short: b426e643d860
+digest: 300b54fdebf8f1530e1527c12f046ad1f11cc69e918507184df9028c18351154
+short: 300b54fdebf8
 files: 64
 per_file:
   benchmarks/load/loadgen.go: 2fcb46b5651583525be4bd799422437b5858447b8ff4a5716783b92067799a5f
@@ -33,7 +33,7 @@ per_file:
   scripts/retry.sh: cc42a3d9eaae04ecb029505c1e98d39a3019121495684a70c6319daab21dbb46
   scripts/row-vacuity-sweep.sh: b36a7658274fb1820c03bf35f56f500c7ebda6f990231cd9adc4e980fe8c06a3
   scripts/stamp-template-provenance.sh: 9afbd3e42d90017e9c2df3d65a52b4f1edb6de477d45ff88dbb5fabec6446628
-  scripts/tests/acceptance-audit-selftest.sh: fb4eef3228d12fe04538520167cea4602968a1e63b86297f60bcf678bdc0a62d
+  scripts/tests/acceptance-audit-selftest.sh: 6b91eb28c3bb8a2647152bac9ca9f4b518ed46487d95f99bfc316185e4b9c499
   scripts/tests/acceptance-coverage-selftest.sh: abb710964fcfb4f49e7b5eb8e13ab5344b871ebf6ead218b842276b3334868b7
   scripts/tests/acceptance-gap-selftest.sh: 0a38728f0df1887681ad5b88f6222e7fd8e2ca7af29d1f848b0ee3ef03d7e770
   scripts/tests/actionlint-fitness-selftest.sh: 007a6ffa11691719cf1013e34643df49ad99e63436b44d9d9d4e14df768ffee0
@@ -56,7 +56,7 @@ per_file:
   scripts/tests/load-rows-selftest.sh: bdf8b5e22570884769e1765c2ccbb5fd0ac5e137964a8f91c30ea00b1298b198
   scripts/tests/non-vacuity-selftest.sh: 086198defe7f2369ecc05807e44b34e95e84db56a86077805f632f3f8c2e369e
   scripts/tests/observability-provenance-selftest.sh: 2da7bf00839774de17ab0b5fa69622593d4ad09dd3db023848cc7e97b6f5b8b5
-  scripts/tests/probe-false-fail-selftest.sh: 015b91b04ad7858d1e9c0e32b88dac4efecd41498b1db59ce2a95e03b6418999
+  scripts/tests/probe-false-fail-selftest.sh: cc7f6729c60cd4ea14c8f5ac2fce21dd291cf761064c003b8f81db994641b4f6
   scripts/tests/probe-self-gate-selftest.sh: cee9417e48c2d910a054ca37574cc95debc2c3c52dc29e0c312aa93f9ae415c9
   scripts/tests/probe-selftests-skip-selftest.sh: cee5f1c38345cf72e62dc49ceeeb356932fde832b42f1c37079591d754d936f8
   scripts/tests/reproducible-build-check-selftest.sh: a231819a6d097f77a727c89023d8095bf73d7752084a446a8f97287069ce4509
