@@ -32,7 +32,7 @@
 #       the WORKFLOW has no top-level `env` and no `defaults`;
 #   - `timeout-minutes` of the job is an integer >= 10;
 #   - before it, a live step whose run has a line matching one anchored pattern for installing
-#     PyYAML (`pip install [--quiet] [quote]PyYAML[==x.y][quote]`, nothing after it), and one with
+#     PyYAML (`pip install [--quiet] [quote]PyYAML[==x.y][quote]`, or the hash-pinned `pip install [--quiet] --require-hashes --only-binary=:all: -r <..>pyyaml-requirements.txt`, nothing after it), and one with
 #     a `docker pull` line; each has no continue-on-error other than false and the SAME `if`
 #     as the `make db-test` step (compared as strings).
 # Exit: 0 wired / 1 not wired / 2 python3 or PyYAML missing, file unreadable
@@ -172,7 +172,7 @@ def before(pred):
     return [i for i, s in enumerate(steps[:first]) if isinstance(s, dict) and live_step(s) and any(pred(l) for l in lines_of(s))]
 
 
-PIP = re.compile(r"(sudo )?(python3 -m )?pip install( --quiet| -q)? ['\"]?PyYAML(==[0-9.]+)?['\"]?\Z")
+PIP = re.compile(r"(sudo )?(python3 -m )?pip install( --quiet| -q)? (['\"]?PyYAML(==[0-9.]+)?['\"]?|--require-hashes --only-binary=:all: -r \S*pyyaml-requirements\.txt)\Z")
 if not before(lambda l: PIP.match(l)):
     refuse("job `db` has no live step before `make db-test` with a line that is exactly a `pip install` of PyYAML (parity-check.sh needs it)")
 if not before(lambda l: re.match(r"docker\s+pull\b", l)):
