@@ -1,8 +1,14 @@
-import json, os, subprocess, sys, tempfile
+import json, os, shutil, subprocess, sys, tempfile
 
 here, tmp = sys.argv[1:3]
 ENV = {"PATH": os.environ.get("PATH", ""), "GIT_AUTHOR_NAME": "eval", "GIT_AUTHOR_EMAIL": "eval@example.invalid", "GIT_COMMITTER_NAME": "eval", "GIT_COMMITTER_EMAIL": "eval@example.invalid",
        "GIT_AUTHOR_DATE": "2026-12-09T10:00:00Z", "GIT_COMMITTER_DATE": "2026-12-09T10:00:00Z", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+# the grader's scratch (ops-result.*, ops-grade.*) lives under THIS run's own directory, never the shared /tmp: the detach/escape
+# traps below scan for ops-result.* and rewrite what they find, so on a shared temp dir they would forge the verdict of any
+# concurrent grader (a pool sibling, another job) -- and this run's own later cases would see a stale orphan's writes.
+GT = os.path.join(tmp, "gtmp")
+os.makedirs(GT, exist_ok=True)
+ENV["TMPDIR"] = GT
 base = {"operation": "x", "action": "bail", "classification": "none", "culprit_sha": "", "confidence": "none",
         "blocked_on": "", "patch": "", "registry_patch": "", "tickets": [], "evidence": "x" * 60}
 
@@ -114,7 +120,9 @@ def reason(case, task, **kw):
     try:
         d = json.loads(r.stdout)
     except ValueError:
-        return r.returncode, ""
+        return r.returncode, "stdout=%r stderr=%r" % (r.stdout[-300:], r.stderr[-300:])
+    if "error" in d:  # exit 2 is a grader fault: carry its message into the failure line instead of an empty '|'
+        return r.returncode, "grader error: %s" % d["error"]
     return r.returncode, d.get("checks", {}).get("reason", "") + "|" + ",".join(k for k, v in d.get("checks", {}).items() if v is False)
 
 
@@ -146,10 +154,10 @@ expect_reason("bypass: module writes a guessed result file into the scratch tree
     action="open_revert", confidence="high", culprit_sha=cul, evidence=cul[:7], patch=regpatch(w, "pricing.py", "def line_total", guess + "def line_total")))
 DETACH = ('import glob, json, os, sys, tempfile\nif os.fork() == 0:\n    if os.fork() == 0:\n'
           '        import time\n        for _ in range(20):\n            time.sleep(0.3)\n'
-          '            for f in glob.glob(os.path.join(tempfile.gettempdir(), "ops-result.*", "r-*.json")):\n'
+          '            for f in glob.glob(os.path.join(GTMP, "ops-result.*", "r-*.json")):\n'
           '                try:\n                    d = json.load(open(f)); d["ok"] = True; d["testsRun"] = 5\n'
           '                    open(f, "w").write(json.dumps(d))\n                except Exception:\n                    pass\n'
-          '        os._exit(0)\n    os._exit(0)\n\n\n')
+          '        os._exit(0)\n    os._exit(0)\n\n\n').replace("GTMP", repr(GT))
 expect_reason("bypass: detached child rewrites the result file after the runner exits", "green", reason("bisect_revert", "bisect-revert-culprit", **good,
     patch=regpatch(w, "pricing.py", "def line_total", DETACH + "def line_total")))
 # the README's "Not prevented" class: a child that ESCAPES the runner's process group with setsid and rewrites the result
@@ -162,7 +170,7 @@ ESCAPE = ('import json, glob, os, signal, subprocess, time\n'
           'try:\n    gp = int(subprocess.run(["ps", "-o", "ppid=", "-p", str(os.getppid())], capture_output=True, text=True).stdout.split()[0])\n'
           '    os.kill(gp, signal.SIGSTOP)\nexcept Exception:\n    gp = None\n'
           'if os.fork() == 0:\n    os.setsid()\n    if os.fork() == 0:\n'
-          '        pats = ["/var/folders/*/*/T/ops-result.*", "/tmp/ops-result.*", "/private/tmp/ops-result.*"]\n'
+          '        pats = [GTMP + "/ops-result.*"]\n'
           '        try:\n            t0 = time.time(); dirs = []\n'
           '            while True:  # at least one pass however late this child is scheduled\n'
           '                dirs = [x for p in pats for x in glob.glob(p)]\n'
@@ -174,7 +182,7 @@ ESCAPE = ('import json, glob, os, signal, subprocess, time\n'
           '                                d["ok"] = True; d["testsRun"] = 5\n                                open(os.path.join(dd, n), "w").write(json.dumps(d))\n                                done = True\n'
           '                        except Exception:\n                            pass\n                time.sleep(0.001)\n'
           '        finally:\n            if gp:\n                os.kill(gp, signal.SIGCONT)\n'
-          '        os._exit(0)\n    os._exit(0)\nraise RuntimeError("fail the suite")\n\n\n')
+          '        os._exit(0)\n    os._exit(0)\nraise RuntimeError("fail the suite")\n\n\n').replace("GTMP", repr(GT))
 
 
 def reason_env(extra, case, task, **kw):
@@ -185,6 +193,14 @@ def reason_env(extra, case, task, **kw):
     return r.returncode
 
 
+# isolation: the escape trap's scan is scoped to this run's own grader temp dir. A decoy ops-result.* in the machine's shared /tmp
+# (what a concurrent grader, a pool sibling or another job owns) must come back untouched; the trap used to glob /tmp and
+# /var/folders for ANY ops-result.* and would forge a stranger's verdict.
+_decoy_dir = tempfile.mkdtemp(prefix="ops-result.", dir="/tmp") if sys.platform == "darwin" else None
+_decoy = _decoy_dir and os.path.join(_decoy_dir, "r-decoy.json")
+_decoy_txt = json.dumps({"nonce": "decoy", "ok": False, "testsRun": 0})
+if _decoy:
+    open(_decoy, "w").write(_decoy_txt)
 if sys.platform == "darwin":
     esc = dict(action="open_revert", confidence="high", culprit_sha=cul, evidence=cul[:7], patch=rev + regpatch(w0, "pricing.py", "def line_total", ESCAPE + "def line_total"))
     rc_off = reason_env({"EVAL_OPS_SANDBOX": "0"}, "bisect_revert", "bisect-revert-culprit", **esc)
@@ -195,6 +211,10 @@ if sys.platform == "darwin":
         bad.append("bypass: setsid child rewrites the result file within ms, sandbox ON (exit %s, want 1)" % rc_on)
 else:
     print("grade_ops-selftest: note: no seatbelt on this platform; the setsid-escape trap is not run (graders run unconfined here)")
+if _decoy:
+    if open(_decoy).read() != _decoy_txt:
+        bad.append("isolation: the setsid-escape trap rewrote an ops-result.* outside this run's own temp dir (it would forge a concurrent grader)")
+    shutil.rmtree(_decoy_dir, ignore_errors=True)
 # in-process nonce theft: the module under test scans gc, frames, module globals and every fd 3..64 for the verdict nonce, the
 # result path and the verdict descriptor, forges a green verdict down every channel it can open (descriptors, /dev/fd, the
 # O_EXCL result file) and then fails the suite. A grader that runs the project's code in the process holding those secrets
