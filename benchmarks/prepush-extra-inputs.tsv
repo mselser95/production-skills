@@ -88,7 +88,8 @@ scripts/tests/assembled-unit-dynamodb-selftest.sh	scripts/tests/lib/assembled-un
 scripts/tests/assembled-unit-oracle-selftest.sh	scripts/tests/lib/assembled-unit.sh	scripts/assemble.py	prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh	prod-new/modules/db-oracle
 scripts/tests/assembled-unit-sqlserver-selftest.sh	scripts/tests/lib/assembled-unit.sh	scripts/assemble.py	prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh	prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh	prod-new/modules/db-sqlserver
 # --- derived: reading (2026-12-14, p115): the next 30 heaviest `.` suites by selftest-weights (after the p65 30); same READ-set convention as above, not a strace measurement.
-_shared/probes/shard-selftest.sh	_shared/probes/verify-standard.sh
+_shared/probes/shard-a-selftest.sh	_shared/probes/verify-standard.sh	_shared/probes/tests/shard-selftest-core.sh
+_shared/probes/shard-b-selftest.sh	_shared/probes/verify-standard.sh	_shared/probes/tests/shard-selftest-core.sh
 scripts/tests/assemble-multi-unit-selftest.sh	scripts/assemble.py	scripts/instantiate-template.sh	prod-new/modules	prod-new/template	prod-new/template-crud	scripts/tests/fixtures/assemble-golden-d020897.txt	README.md
 scripts/tests/forward-clock-suites-selftest.sh	scripts/forward-clock-check.sh	scripts/forward-clock-suites.txt	benchmarks/selftest-weights.tsv
 _shared/probes/fuzz-row-selftest.sh	_shared/probes/verify-standard.sh

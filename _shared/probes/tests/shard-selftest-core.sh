@@ -33,8 +33,44 @@
 # The fixture is a tiny Go module in a throwaway git repo. Most rows FAIL there
 # (no spec, no CI, no registries) -- which is fine: the property under test is
 # that sharding reproduces the full run, row for row, whatever the verdicts.
+#
+# PARTS (CI): SHARD_SELFTEST_PART=a|b runs only the scenarios the table below gives it (wrappers shard-a-selftest.sh and
+# shard-b-selftest.sh set it and source this core; this file is outside the *-selftest.sh glob, so it is not a suite itself).
+# Unset = every scenario (the whole suite). Every scenario id is owned by EXACTLY ONE part: each part runs the ownership check
+# below (a table row for every `if own <id>; then` gate and none extra, one owner each, both wrappers present), so a scenario
+# nobody owns, or two parts owning it, goes RED. Part a is the full run and the merge/lock checks, part b the crafted sets and
+# the declaration checks; the one-time group runs the crafted sets need are produced in each part that needs them.
+#own A a
+#own B a
+#own C a
+#own D b
+#own E1 b
+#own E2 a
+#own F b
+#own G b
+#own H b
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PART="${SHARD_SELFTEST_PART:-}"
+case "$PART" in ""|a|b) ;; *) echo "shard-selftest: SHARD_SELFTEST_PART='$PART' is not a or b" >&2; exit 2 ;; esac
+own() { [[ -z "$PART" || "$(sed -n "s/^#own $1 //p" "${BASH_SOURCE[0]}")" == "$PART" ]]; }
+# The ownership check (run by every part, and alone under SHARD_SELFTEST_OWNERSHIP_ONLY=1). TEST ONLY: SHARD_SELFTEST_OWN_SRC names another
+# copy of this core and SHARD_WRAPPERS_DIR another wrapper directory (how it was proven RED: a table row dropped, one duplicated, a wrapper missing).
+own_check() {
+  local src="${SHARD_SELFTEST_OWN_SRC:-${BASH_SOURCE[0]}}" wd="${SHARD_WRAPPERS_DIR:-$here/..}" used tab dup bad2 why="" p
+  used="$(grep -oE '^if own [A-Za-z0-9]+; then' "$src" | awk '{sub(/;/,"",$3); print $3}' | sort -u)"
+  tab="$(grep -E '^#own [A-Za-z0-9]+ ' "$src")"
+  [[ -n "$used" ]] || why="$why no 'if own <id>; then' gate found (the extraction is broken);"
+  dup="$(awk '{print $2}' <<<"$tab" | sort | uniq -d | tr '\n' ' ')"; [[ -z "$dup" ]] || why="$why owned twice: $dup;"
+  bad2="$(awk '$3!="a" && $3!="b"{print $2"="$3}' <<<"$tab" | tr '\n' ' ')"; [[ -z "$bad2" ]] || why="$why owned by no part: $bad2;"
+  p="$(comm -23 <(echo "$used") <(awk '{print $2}' <<<"$tab" | sort -u) | tr '\n' ' ')"; [[ -z "$p" ]] || why="$why gated but in no table row: $p;"
+  p="$(comm -13 <(echo "$used") <(awk '{print $2}' <<<"$tab" | sort -u) | tr '\n' ' ')"; [[ -z "$p" ]] || why="$why in the table but gated by no scenario: $p;"
+  for p in a b; do [[ -f "$wd/shard-$p-selftest.sh" ]] || why="$why wrapper shard-$p-selftest.sh is missing;"; done
+  if [[ -z "$why" ]]; then echo "  ok   ownership: $(wc -w <<<"$used" | tr -d ' ') scenarios, each owned by exactly one of the two parts"; return 0; fi
+  echo "  FAIL ownership:$why" >&2; return 1
+}
+own_check || exit 1
+[[ -z "${SHARD_SELFTEST_OWNERSHIP_ONLY:-}" ]] || exit 0
 probe=""
 for c in "${here}/verify-standard.sh" "${here}/../verify-standard.sh"; do [[ -f "$c" ]] && { probe="$c"; break; }; done
 [[ -n "$probe" ]] || { echo "shard-selftest: FAIL -- cannot locate verify-standard.sh" >&2; exit 1; }
@@ -68,6 +104,7 @@ runp() { ( cd "$fx" && PATH="$work/shim:$PATH" bash "${PROBE:-$probe}" "$@" ); }
 clear_records() { rm -rf "$fx/.prod/evidence"; }
 
 # --- produce: a full run, then every group ---------------------------------------
+if own A; then
 : > "$GO_LOG"
 runp > "$work/full.out" 2>&1
 full_rec="$(ls -t "$fx"/.prod/evidence/*.json 2>/dev/null | head -1)"
@@ -76,6 +113,7 @@ cp "$full_rec" "$work/full-record.json"
 # Removed so a merge that writes NO record cannot be mistaken for one that wrote
 # an identical one (a clean tree names both <sha>.json).
 clear_records
+fi   # own A
 groups="$(sed -n 's/^# @shard-groups //p' "$probe" | head -1)"
 [[ -n "$groups" ]] || { echo "shard-selftest: FAIL -- no '# @shard-groups' declaration in $probe" >&2; exit 1; }
 for g in $groups; do
@@ -86,6 +124,7 @@ done
 for g in $groups; do [[ -s "$work/res/$g.json" ]] || { echo "shard-selftest: FAIL -- group '$g' wrote no results file" >&2; tail -5 "$work/g-$g.out" >&2; exit 1; }; done
 res_files() { for g in $groups; do echo "$work/res/$g.json"; done; }
 
+if own A; then
 scenario "A. full run == every group + merge (same rows, order, verdicts, totals)"
 clear_records
 # shellcheck disable=SC2046  # one argument per results file is the point
@@ -108,6 +147,8 @@ PY
 frc_line="$(grep -E '^VERDICT:' "$work/full.out" | cut -c1-22)"; mrc_line="$(grep -E '^VERDICT:' "$work/merge.out" | cut -c1-22)"
 if [[ -n "$frc_line" && "$frc_line" == "$mrc_line" ]]; then ok "A same verdict line as the full run ($mrc_line..., merge exit $mrc)"; else bad "A verdict lines differ: full '$frc_line' merge '$mrc_line'"; fi
 
+fi   # own A
+if own B; then
 scenario "B. a group run skips other groups' expensive work"
 for g in $groups; do
   n="$(grep -cE '^test \./\.\.\. .*-race' "$work/gotest-$g.log" 2>/dev/null || true)"; n="${n:-0}"
@@ -127,6 +168,7 @@ for g in $groups; do
   fi
 done
 
+fi   # own B
 # --- C/D: crafted result sets -----------------------------------------------------
 mut() { # mut <name> <python-body operating on dict `docs` {group: doc}>  -> dir $work/m-<name>
   local d="$work/m-$1"; rm -rf "$d"; mkdir -p "$d"; cp "$work"/res/*.json "$d/"
@@ -147,6 +189,7 @@ refused() { # refused <label> <needle> <files...>
      && ! ls "$fx"/.prod/evidence/*.json >/dev/null 2>&1; then ok "$label"
   else bad "$label: rc=$rc, wanted a refusal naming '$needle' and no record (got: $(grep -m3 -E 'REFUSED|^  - ' <<<"$out" | tr '\n' ' '))"; fi
 }
+if own C; then
 scenario "C. the merge refuses, naming the cause"
 d="$work/m-missing"; rm -rf "$d"; mkdir -p "$d"; cp "$work"/res/*.json "$d/"; rm -f "$d/static.json"
 refused "C a missing group" "group 'static' is MISSING" "$d"/*.json
@@ -193,6 +236,8 @@ if (( rc != 0 )) && grep -qF "results from a different commit" <<<"$out" && ! gr
 else bad "C (real) empty commit: rc=$rc ($(grep -m3 -E 'REFUSED|^  - ' <<<"$out" | tr '\n' ' '))"; fi
 git -C "$fx" reset -q --hard "$c1"
 
+fi   # own C
+if own D; then
 scenario "D. green only at zero FAIL"
 mut allpass 'for g in docs:
     for r in docs[g]["rows"]:
@@ -210,6 +255,8 @@ docs['$g']['rows'][0]['verdict']='FAIL'"
   if (( rc == 1 )) && grep -q 'VERDICT: INCOMPLETE' <<<"$out" && grep -qE 'FAIL 1 ' <<<"$out"; then ok "D one FAIL in group '$g' -> INCOMPLETE, exit 1"; else bad "D one FAIL in '$g': rc=$rc ($(tail -2 <<<"$out" | tr '\n' ' '))"; fi
 done
 
+fi   # own D
+if own E1; then
 scenario "E. non-vacuity is owned by dynamic, once; one checkout never runs two probes"
 owners_of_nv="$(python3 - "$work/res" "$groups" <<'PY'
 import json,sys
@@ -228,6 +275,8 @@ if (( rc == 2 )) && grep -qF "refusing to run beside it" <<<"$out" && [[ ! -e "$
 else bad "E held lock: rc=$rc, results written: $([[ -e "$work/locked.json" ]] && echo yes || echo no), lock still there: $([[ -f "$lock" ]] && echo yes || echo no)"; fi
 rm -f "$lock"
 
+fi   # own E1
+if own E2; then
 # E2. the lock is ATOMIC: N racers, exactly one winner, repeated. `mkdir` from
 # uutils coreutils (the CI image's) reported success to several racers (46 of 100
 # rounds had 2+ winners), so two probes mutated one tree at once. The acquire is
@@ -261,12 +310,16 @@ else
   rm -f "$ffo"
 fi
 
+fi   # own E2
+if own F; then
 scenario "F. bad flags are refused"
 out="$(runp --group bogus 2>&1)"; rc=$?
 if (( rc == 2 )) && grep -q "unknown group 'bogus'" <<<"$out"; then ok "F --group bogus -> exit 2, names the known groups"; else bad "F --group bogus: rc=$rc"; fi
 out="$(runp --group suite --group static 2>&1)"; rc=$?
 if (( rc == 2 )) && grep -q "given twice" <<<"$out"; then ok "F --group twice -> exit 2 (one invocation runs ONE group)"; else bad "F --group twice: rc=$rc"; fi
 
+fi   # own F
+if own G; then
 scenario "G. contradictory ownership declarations refuse to shard"
 pdir="$work/probe-copy"; mkdir -p "$pdir"
 declared() { # declared <label> <needle> <python edit of `s`>
@@ -298,6 +351,8 @@ declared "G a @shard-rows id that is also literal" "literal AND declared" \
 declared "G a row literal only in a comment (derivation parity)" "differ from the full run" \
   "s=s.replace('# @shard-groups ','# a comment naming row \"comment-only-row\"\n# @shard-groups ',1)"
 
+fi   # own G
+if own H; then
 scenario "H. an undeclared row fails closed"
 python3 - "$probe" "$pdir/verify-standard.sh" <<'PY'
 import sys
@@ -315,5 +370,6 @@ out="$(PROBE="$pdir/verify-standard.sh" runp --merge "$work"/res-h/*.json 2>&1)"
 if (( rc != 0 )) && grep -qF "unknown row 'undeclared-x'" <<<"$out" && [[ "$n_in" -ge 1 ]]; then ok "H an undeclared variable-named row reaches $n_in shard(s) and the merge refuses it"
 else bad "H undeclared row: rc=$rc, in $n_in shard(s) ($(grep -m2 -E 'REFUSED|^  - ' <<<"$out" | tr '\n' ' '))"; fi
 
+fi   # own H
 if [[ "$failures" -ne 0 ]]; then echo "shard-selftest: FAIL -- ${failures} assertion(s) failed" >&2; exit 1; fi
 echo "shard-selftest: PASS -- ${CASES} case(s) over ${SCEN} scenarios against the probe's real sharding"
