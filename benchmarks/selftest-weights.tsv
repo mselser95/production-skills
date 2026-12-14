@@ -178,7 +178,8 @@ prod-new/modules/mobile-react-native/scripts/tests/mobile-react-native-selftest.
 prod-new/modules/mobile-swift/scripts/tests/mobile-swift-selftest.sh	34
 prod-new/modules/queue-postgres-jobs/scripts/tests/jobs-selftest.sh	20
 prod-new/modules/resilience-patterns/scripts/tests/resilience-patterns-selftest.sh	28
-prod-new/modules/service-cpp/scripts/tests/service-cpp-selftest.sh	86
+prod-new/modules/service-cpp/scripts/tests/service-cpp-a-selftest.sh	43
+prod-new/modules/service-cpp/scripts/tests/service-cpp-b-selftest.sh	43
 prod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftest.sh	60
 prod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftest.sh	45
 prod-new/modules/service-elixir/scripts/tests/service-elixir-b-selftest.sh	38

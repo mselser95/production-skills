@@ -1286,8 +1286,8 @@ MUT += [
     ("repo-schema.md service row (languages)", MR + "/docs/repo-schema.md", "scala, cpp |", "scala |", "cpp", "remove"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "exc prod-new/modules/service-cpp/scripts/service-cpp-check.sh ", "exc prod-new/modules/service-cpp/scripts/service-cpp-checkX.sh ", "service-cpp-check.sh", "key renamed"),
     ("probe-wiring.EXCEPT", "_shared/probes/probe-wiring.sh", "exc prod-new/modules/service-cpp/scripts/tests/service-cpp-neuter.sh ", "exc prod-new/modules/service-cpp/scripts/tests/service-cpp-neuterX.sh ", "service-cpp-neuter.sh", "key renamed"),
-    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-selftest.sh\t", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-selftestX.sh\t", "service-cpp-selftest.sh", "row renamed"),
-    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-selftest.sh\t", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-selftestX.sh\t", "service-cpp-selftest.sh", "row renamed"),
+    ("suite-inputs.tsv", "benchmarks/suite-inputs.tsv", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-a-selftest.sh\t", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-a-selftestX.sh\t", "service-cpp-a-selftest.sh", "row renamed"),
+    ("selftest-weights.tsv", "benchmarks/selftest-weights.tsv", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-a-selftest.sh\t", "\nprod-new/modules/service-cpp/scripts/tests/service-cpp-a-selftestX.sh\t", "service-cpp-a-selftest.sh", "row renamed"),
 ]
 # rows that mutate the suite's own HERMETIC_LANES table instead of a repo file: (hermetic table the run judges against, entry the failure must name, what it does)
 HMUT = [

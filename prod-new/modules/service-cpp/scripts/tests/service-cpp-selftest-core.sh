@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2015,SC2016,SC2030,SC2031
-# service-cpp-selftest.sh: drives service-cpp-check.sh against the real template (green control) and
+# service-cpp-selftest-core.sh (run as service-cpp-{a,b}-selftest.sh): drives service-cpp-check.sh against the real template (green control) and
 # against one mutation per rule. Every case asserts that the mutation APPLIED (a vacuous edit is a failure)
 # and that the check goes RED with that rule's name AND the failure message. Hermetic, seconds.
 #   SELFTEST_CHECK=PATH      run another copy of the check (the neuter script uses it)
 #   SELFTEST_ONLY=REGEX      run only the cases whose call text (rule and label) matches; fails when it matches none
+#   SELFTEST_PART=a|b        run the cases of the rules the ownership table below gives that part (set by the wrappers; SELFTEST_ONLY wins)
 #   SELFTEST_JOBS=N          pool width (default nproc, at most 4; 1 = serial)
 #   The pool's control lock is a noclobber file create, not `mkdir`: the CI image's mkdir (uutils coreutils 0.10.0) is not atomic under parallel callers.
 #   SELFTEST_ANNOUNCE_ONLY=1 print the `manifest cases:` line and stop
@@ -17,6 +18,76 @@ if [ -f "$MOD/module.json" ]; then MANI=1; echo "manifest cases: run"; else MANI
 [ -z "${SELFTEST_ANNOUNCE_ONLY:-}" ] || exit 0
 CNT=${SELFTEST_COUNT_ONLY:-}
 TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
+# ---- PARTS. The repo runs this engine as service-cpp-{a,b}-selftest.sh (the whole took ~86 s of CI median, over the 60 s a suite may take);
+# each wrapper sets SELFTEST_PART and runs this file. A part runs the rules the table below gives it: every rule (the first word of a
+# case's call text) owned by EXACTLY ONE part. A rule the source runs (a `mut`/`mutfn` first word or a `dispatch "<rule> ..."`) that no row
+# owns, a row whose rule no case uses, and a rule owned twice are each a FAIL in EVERY part, so a rule cannot fall out of the union unnoticed.
+# SELFTEST_ONLY (set, a regex over the call text) wins over SELFTEST_PART; neither set = every case (the module's single suite).
+# `control` runs in every part and is owned by none. SELFTEST_OWNERSHIP_ONLY=1 prints the ownership verdict and stops (the suite runs it on mutated copies of this file).
+#own arch-test b
+#own ascii b
+#own build-outputs b
+#own closed-world b
+#own copy b
+#own crash b
+#own dockerfile a
+#own endpoints a
+#own env-one-place b
+#own exhaustive-kind b
+#own files b
+#own gate-copy b
+#own gitignore b
+#own green a
+#own hardening a
+#own harness b
+#own http-limits b
+#own image-digest b
+#own isolation a
+#own manifest b
+#own noexec b
+#own observability a
+#own only b
+#own ownership b
+#own presets b
+#own production-yaml b
+#own readable b
+#own recovery-rules a
+#own rules b
+#own sanitizers b
+#own secrets b
+#own service-name b
+#own sources-listed b
+#own standard b
+#own suppressions b
+#own targets a
+#own test-sources a
+#own tests-judged b
+#own toolchain b
+#own usage b
+#own warnings a
+#own workflow-paths b
+#own wrapper b
+#own zero-deps a
+#own zones b
+# sj_ownership FILE: prints one line per violation; returns 0 when the table and the rules FILE runs agree, one owner each
+sj_ownership() { local src="$1" used owned dup miss extra
+  used="$({ grep -oE '^[[:space:]]*(mut|mutfn)[[:space:]]+[a-z0-9-]+' "$src" | awk '{print $2}'; grep -oE '(^|[^a-zA-Z_])dispatch[[:space:]]+"[a-z0-9-]+' "$src" | sed 's/.*"//'; } | grep -vxE 'control|planted' | sort -u)"
+  owned="$(grep -E '^#own [a-z0-9-]+ [ab]$' "$src" | awk '{print $2}' | sort)"
+  dup="$(uniq -d <<<"$owned")"; miss="$(comm -23 <(printf '%s\n' "$used") <(uniq <<<"$owned"))"; extra="$(comm -13 <(printf '%s\n' "$used") <(uniq <<<"$owned"))"
+  [ -z "$used" ] && echo "no rule found in $src (the extraction is broken)"
+  [ -z "$dup" ] || echo "owned twice: $(tr '\n' ' ' <<<"$dup")"
+  [ -z "$miss" ] || echo "owned by no part: $(tr '\n' ' ' <<<"$miss")"
+  [ -z "$extra" ] || echo "owned but run by no case: $(tr '\n' ' ' <<<"$extra")"
+  [ -n "$used" ] && [ -z "$dup$miss$extra" ]; }
+if [ -n "${SELFTEST_OWNERSHIP_ONLY:-}" ]; then
+  if sj_out="$(sj_ownership "$HERE/service-cpp-selftest-core.sh")"; then echo "ownership: ok"; exit 0; else echo "FAIL ownership: $sj_out"; exit 1; fi
+fi
+if [ -z "${SELFTEST_ONLY:-}" ] && [ -n "${SELFTEST_PART:-}" ]; then
+  case "$SELFTEST_PART" in a|b) :;; *) echo "service-cpp-selftest: SELFTEST_PART must be a or b" >&2; exit 2;; esac
+  sj_rules="$(grep -E "^#own [a-z0-9-]+ $SELFTEST_PART\$" "$HERE/service-cpp-selftest-core.sh" | awk '{print $2}' | paste -sd'|' -)"
+  [ -n "$sj_rules" ] || { echo "service-cpp-selftest: part $SELFTEST_PART owns no rule" >&2; exit 2; }
+  SELFTEST_ONLY="^(control|$sj_rules)( |\$)"
+fi
 # Cases are hermetic and tiny: never run on the host (a runaway must die with a container).
 if [ -z "$CNT" ] && [ ! -e /.dockerenv ] && [ -z "${SELFTEST_ALLOW_HOST:-}" ] && [ "${GITHUB_ACTIONS:-}" != true ]; then echo "service-cpp-selftest: run it inside ps-ci:26.04 with -e TMPDIR=/tmp (SELFTEST_ALLOW_HOST=1 overrides; a hosted GitHub runner is a throwaway VM and is let through)" >&2; exit 2; fi
 W="$(mktemp -d "${TMPDIR:-/tmp}/service-cpp-selftest.XXXXXX")"
@@ -879,7 +950,7 @@ _rule_coverage() {
   local r missing=""
   for r in $(sed -n 's/^#   \([a-z][a-z-]*\)  .*/\1/p' "$CHECK" | sort -u); do
     [ "$r" = self-count ] && continue
-    grep -Eq "^[[:space:]]*(mut|mutfn|manifest) \"?$r\"? " "$HERE/service-cpp-selftest.sh" || missing="$missing $r"
+    grep -Eq "^[[:space:]]*(mut|mutfn|manifest) \"?$r\"? " "$HERE/service-cpp-selftest-core.sh" || missing="$missing $r"
   done
   if [ -z "$missing" ]; then ok; else bad "rules with no mutation case:$missing"; fi; }
 dispatch "rules every rule has a mutation case" _rule_coverage
@@ -896,6 +967,29 @@ _collect_meta() { local o me; me="$HERE/$(basename "${BASH_SOURCE[0]}")"
   grep -q "FAIL harness: the job for 'usage an unknown flag is exit 2' ended without a result" <<<"$o" || { bad "a result that never arrives did not turn the run red: $(tail -c 300 <<<"$o")"; return; }
   ok; }
 dispatch "harness collection: a case launched after the last collection and a result that never arrives are both red" _collect_meta
+
+# ownership: the parts' table must be the union of the rules the cases run, one owner each. SELFTEST_OWNERSHIP_ONLY runs the check alone on a
+# mutated copy of this file; every mutation must APPLY (the copy differs) and turn the verdict RED with its own message, the control stays green.
+# The whole case is ONE ok (every dispatch is exactly one).
+_ownership() {
+  local me="$HERE/service-cpp-selftest-core.sh" errs="" d o rc name want sedx i=0
+  while IFS='|' read -r name want sedx; do
+    i=$((i + 1)); d="$W/own.$i"; mkdir -p "$d"
+    if [ -n "$sedx" ]; then sed -e "$sedx" "$me" >"$d/service-cpp-selftest-core.sh"; cmp -s "$me" "$d/service-cpp-selftest-core.sh" && { errs="$errs [$name: the mutation did not apply]"; continue; }
+    else cp "$me" "$d/service-cpp-selftest-core.sh"; fi
+    o="$(SELFTEST_OWNERSHIP_ONLY=1 bash "$d/service-cpp-selftest-core.sh" 2>&1)"; rc=$?
+    if [ -z "$want" ]; then { [ "$rc" -eq 0 ] && grep -qx "ownership: ok" <<<"$o"; } || errs="$errs [control is not green: $o]"
+    else { [ "$rc" -ne 0 ] && grep -q "FAIL ownership: .*$want" <<<"$(tr '\n' ' ' <<<"$o")"; } || errs="$errs [$name stayed green or lost its message ($want): $o]"; fi
+  done <<'OWN'
+control||
+a rule dropped from the table|owned by no part: .*zones|/^#own zones b$/d
+a rule owned by two parts|owned twice: .*zones|/^#own zones b$/p
+a row for a rule no case runs|owned but run by no case: .*no-such-rule|s/^#own zones b$/#own no-such-rule a/
+a rule of part a dropped from the table|owned by no part: .*endpoints|/^#own endpoints a$/d
+OWN
+  if [ -z "$errs" ]; then ok; else bad "ownership:$errs"; fi
+}
+dispatch "ownership the parts' table and the rules the cases run agree, one owner each" _ownership
 flush_jobs
 if [ "${SELFTEST_PLANT:-}" = late ]; then dispatch "planted late case" _planted_late; fi
 if [ -n "$CNT" ]; then echo "would run: $((JN + 1)) ok"; exit 0; fi

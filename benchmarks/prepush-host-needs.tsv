@@ -6,3 +6,5 @@ scripts/tests/sqlite-c-selftest.sh	probe:sqlite-ci-behaviour
 prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh	probe:ps-ci-container
 prod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftest.sh	probe:ps-ci-container
 prod-new/modules/service-elixir/scripts/tests/service-elixir-b-selftest.sh	probe:ps-ci-container
+prod-new/modules/service-cpp/scripts/tests/service-cpp-a-selftest.sh	probe:ps-ci-container
+prod-new/modules/service-cpp/scripts/tests/service-cpp-b-selftest.sh	probe:ps-ci-container
