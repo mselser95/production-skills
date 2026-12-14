@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# verify-image.sh -- refuse a container image whose DIGEST has no valid build
+# provenance attestation from THIS repository's build workflow.
+#
+#   verify-image.sh verify <registry/name@sha256:DIGEST> --repo OWNER/REPO [--signer-workflow OWNER/REPO/.github/workflows/ci.yaml]
+#   verify-image.sh check-wiring [DIR]
+#
+# WHY. ci.yaml's docker-build job attests the image by digest
+# (actions/attest-build-provenance); the grype scan is bound to that same digest.
+# An attestation nobody verifies protects nothing: run this in front of every
+# deploy / promote / pull-for-run, e.g. `make verify-image IMAGE=<ref>@sha256:<hex>`.
+#
+# `verify` runs `gh attestation verify oci://<ref>@<digest> --repo R
+# --signer-workflow W --predicate-type https://slsa.dev/provenance/v1 --format json`
+# ($ATTEST_VERIFIER replaces `gh attestation verify`, so the selftest drives the
+# real script with a stub). Refused (exit 1): the verifier rejecting the image
+# (wrong signer workflow, other repo, bad signature), no attestation at all, an
+# empty verdict, or a verdict that does not name the REQUESTED digest. Exit 2 =
+# usage / verifier missing, never a pass. The image must be given BY DIGEST: a
+# tag is mutable and would verify one image and run another. --signer-workflow
+# defaults to <repo>/.github/workflows/ci.yaml (the workflow that builds+attests).
+# Docs: https://cli.github.com/manual/gh_attestation_verify and GitHub's
+# "Using artifact attestations to establish provenance for builds".
+# SBOM: the SPDX SBOM is embedded in the image by buildkit (`sbom: true`) and is
+# covered by the same digest, so the provenance check binds it too.
+#
+# `check-wiring` is the fitness: any workflow under DIR/.github/workflows (or a
+# Makefile `deploy` target) that deploys or promotes an image (kubectl apply,
+# helm upgrade|install, docker push, crane copy|push, skopeo copy, oras push,
+# a `deploy`/`release` job) must call verify-image.sh. No deploy path -> ok.
+set -euo pipefail
+
+usage() { echo "usage: verify-image.sh verify <ref@sha256:hex> --repo OWNER/REPO [--signer-workflow PATH] | check-wiring [DIR]" >&2; exit 2; }
+[[ $# -ge 1 ]] || usage
+mode=$1; shift
+
+if [[ "$mode" == check-wiring ]]; then
+  root=${1:-.}
+  bad=0
+  marker='kubectl[[:space:]]+(apply|set[[:space:]]+image|rollout)|helm[[:space:]]+(upgrade|install)|docker[[:space:]]+push|crane[[:space:]]+(copy|cp|push)|skopeo[[:space:]]+copy|oras[[:space:]]+push|^[[:space:]]*(deploy|release|promote)[A-Za-z0-9_-]*:[[:space:]]*$'
+  files=()
+  while IFS= read -r f; do files+=("$f"); done < <(find "$root/.github/workflows" -maxdepth 1 -type f \( -name '*.yaml' -o -name '*.yml' \) 2>/dev/null | sort)
+  [[ -f "$root/Makefile" ]] && files+=("$root/Makefile")
+  for f in "${files[@]}"; do
+    # strip comment lines: a comment that mentions `kubectl apply` deploys nothing
+    body=$(grep -vE '^[[:space:]]*#' "$f" || true)
+    if [[ "$f" == */Makefile ]]; then
+      body=$(awk '/^deploy[A-Za-z0-9_-]*:/{p=1;print;next} /^[^[:space:]#]/{p=0} p' <<<"$body")
+      [[ -n "$body" ]] || continue
+    fi
+    if grep -qE "$marker" <<<"$body"; then
+      if ! grep -qE 'verify-image(\.sh)?([[:space:]]|$)' <<<"$body"; then
+        echo "verify-image: FAIL $f deploys/promotes an image but never calls verify-image.sh" >&2; bad=1
+      fi
+    fi
+  done
+  [[ "$bad" -eq 0 ]] || exit 1
+  echo "verify-image: check-wiring OK (every deploy path verifies the image attestation, or there is none)"
+  exit 0
+fi
+
+[[ "$mode" == verify ]] || usage
+image="" repo="" signer=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --repo) [[ $# -ge 2 ]] || usage; repo=$2; shift 2 ;;
+    --signer-workflow) [[ $# -ge 2 ]] || usage; signer=$2; shift 2 ;;
+    -*) usage ;;
+    *) [[ -z "$image" ]] || usage; image=$1; shift ;;
+  esac
+done
+[[ -n "$image" && -n "$repo" ]] || usage
+[[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "verify-image: --repo must be OWNER/REPO, got '$repo'" >&2; exit 2; }
+[[ -n "$signer" ]] || signer="$repo/.github/workflows/ci.yaml"
+image=${image#oci://}
+[[ "$image" =~ ^[^@[:space:]]+@(sha256:[0-9a-f]{64})$ ]] || { echo "verify-image: '$image' is not <ref>@sha256:<64 hex>; a tag is mutable and is refused" >&2; exit 2; }
+digest=${BASH_REMATCH[1]}
+
+# shellcheck disable=SC2206 # the verifier is a command line on purpose
+verifier=(${ATTEST_VERIFIER:-gh attestation verify})
+command -v "${verifier[0]}" >/dev/null 2>&1 || [[ -x "${verifier[0]}" ]] || { echo "verify-image: verifier '${verifier[0]}' not found" >&2; exit 2; }
+
+rc=0
+out=$("${verifier[@]}" "oci://$image" --repo "$repo" --signer-workflow "$signer" --predicate-type https://slsa.dev/provenance/v1 --format json 2>&1) || rc=$?
+if [[ "$rc" -ne 0 ]]; then
+  if grep -qiE 'no attestations? found|no attestations' <<<"$out"; then
+    echo "verify-image: NO attestation found for $image (repo $repo)" >&2
+  else
+    echo "verify-image: verification FAILED for $image (verifier rc=$rc; signer must be $signer)" >&2
+  fi
+  printf '%s\n' "$out" | tail -n 10 >&2
+  exit 1
+fi
+if [[ -z "${out//[[:space:]]/}" ]]; then
+  echo "verify-image: verifier exited 0 with no output for $image -- refusing an empty verdict" >&2
+  exit 1
+fi
+if ! grep -qF -- "${digest#sha256:}" <<<"$out"; then
+  echo "verify-image: verdict does not name requested digest $digest -- refusing (digest mismatch)" >&2
+  exit 1
+fi
+echo "verify-image: OK $image attested by $repo via $signer"
