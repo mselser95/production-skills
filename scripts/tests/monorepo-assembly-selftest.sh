@@ -549,6 +549,17 @@ E
 cp -R "$S7" "$tmp/s7-tc-ctl"
 printf "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n" > "$tmp/s7-tc-ctl/pnpm-lock.yaml"
 expect "control: the settings check on a copy of the assembled tree S7 with a minimal lockfile is OK (every TS package has its typecheck script)" 0 "^OK monorepo-settings-check" check "$tmp/s7-tc-ctl"
+# lock-integrity (root pnpm-lock.yaml): GREEN with sha512 on every package entry; RED on an entry with no integrity and on a sha1 one
+# (a stripped or weak hash lets a tampered tarball install). The lockfiles are hand-written fixtures, only `packages:` is read.
+lkint() { # $1 dir  $2 integrity line (empty = none)
+  cp -R "$tmp/s7-tc-ctl" "$1"
+  { printf "lockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n\npackages:\n\n  zod@4.6.7:\n    resolution: {%s}\n" "$2"; } > "$1/pnpm-lock.yaml"; }
+lkint "$tmp/s7-lk-ok" "integrity: sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+expect "lock-integrity control: a root lockfile whose package has a sha512 integrity raises no lock-integrity finding" 0 "^OK monorepo-settings-check" check "$tmp/s7-lk-ok"
+lkint "$tmp/s7-lk-none" ""
+expect "mutation: a package entry with no integrity: the settings check is RED lock-integrity" 1 "pnpm-lock.yaml:1: lock-integrity package zod@4.6.7" check "$tmp/s7-lk-none"
+lkint "$tmp/s7-lk-sha1" "integrity: sha1-AAAAAAAAAAAAAAAAAAAAAAAAAAA="
+expect "mutation: a package entry with a sha1 integrity: the settings check is RED lock-integrity" 1 "pnpm-lock.yaml:1: lock-integrity package zod@4.6.7" check "$tmp/s7-lk-sha1"
 for tsp in format tokens; do
   cp -R "$tmp/s7-tc-ctl" "$tmp/s7-no-tc-$tsp"
   jedit_pkg() { "$py" -c 'import json,sys;p=sys.argv[1];d=json.load(open(p));del d["scripts"]["typecheck"];json.dump(d,open(p,"w"),indent=2)' "$1"; }
