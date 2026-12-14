@@ -23,8 +23,8 @@ TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
 # owns, a row whose rule no case uses, and a rule owned twice are each a FAIL in EVERY part, so a rule cannot fall out of the union unnoticed.
 # SELFTEST_ONLY (set, a regex over the call text) wins over SELFTEST_PART; neither set = every case (the module's single suite).
 # `control` runs in every part and is owned by none. SELFTEST_OWNERSHIP_ONLY=1 prints the ownership verdict and stops (the suite runs it on mutated copies of this file).
-#own alert-rules a
-#own arch-test a
+#own alert-rules b
+#own arch-test b
 #own ascii a
 #own build-outputs a
 #own closed-world a
