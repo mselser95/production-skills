@@ -24,3 +24,7 @@ scripts/tests/pin-drift-selftest.sh	2	3.6
 _shared/probes/candidate-lane-selftest.sh	2	2.1
 prod-new/modules/db-mongo/scripts/tests/mongo-selftest.sh	3	93.5
 prod-new/modules/cache-memcached/scripts/tests/cache-memcached-selftest.sh	3	10.3
+_shared/probes/acceptance-audit-selftest.sh	0	5.0
+scripts/tests/pr-workflow-graph-selftest.sh	1	5.0
+scripts/tests/evidence-shard-selftest.sh	2	5.0
+scripts/tests/prepush-extra-inputs-replay-selftest.sh	3	5.0
