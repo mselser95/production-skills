@@ -391,5 +391,46 @@ jobs:
       - run: bash x.sh "\${{ matrix.shard }}/4"
 EOF2
 
+# --require-image-scan (rule 8): the built image must be scanned by the attested digest.
+scan_() {
+  local name=$1 want=$2 d="$tmp/$1" rc=0
+  mkdir -p "$d"; cat > "$d/w.yaml"
+  bash "$gate" --require-image-scan "$d" >/dev/null 2>&1 || rc=$?
+  if [[ "$rc" -ne "$want" ]]; then printf 'FAIL  %s: want rc=%s got rc=%s\n' "$name" "$want" "$rc" >&2; fails=$((fails+1)); else printf 'ok    %s\n' "$name"; fi
+}
+scan_wf() { # scan_wf <outputs-block> <run> <digest-env-value>
+cat <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  build:
+    outputs:
+$1
+    permissions:
+      id-token: write
+      attestations: write
+      contents: read
+    steps:
+      - id: b
+        uses: docker/build-push-action@${sha}
+      - uses: actions/attest-build-provenance@${sha}
+        with:
+          subject-digest: \${{ steps.b.outputs.digest }}
+  scan:
+    needs: [build]
+    steps:
+      - run: $2
+        env:
+          VULN_SCAN_IMAGE_DIGEST: $3
+EOF2
+}
+scan_ scan-wired-green 0 < <(scan_wf '      digest: ${{ steps.b.outputs.digest }}' 'bash scripts/vuln-scan.sh out' '${{ needs.build.outputs.digest }}')
+scan_ scan-run-missing-red 1 < <(scan_wf '      digest: ${{ steps.b.outputs.digest }}' 'echo skip' '${{ needs.build.outputs.digest }}')
+scan_ scan-digest-is-sha-red 1 < <(scan_wf '      digest: ${{ steps.b.outputs.digest }}' 'bash scripts/vuln-scan.sh out' '${{ github.sha }}')
+scan_ scan-job-output-missing-red 1 < <(scan_wf '      other: x' 'bash scripts/vuln-scan.sh out' '${{ needs.build.outputs.digest }}')
+# without the flag the same unscanned workflow is accepted (rule 8 is opt-in)
+case_ scan-flag-off-green 0 < <(scan_wf '      other: x' 'echo skip' '${{ github.sha }}')
+
 [[ "$fails" -eq 0 ]] || { printf 'workflow-permissions-fitness-selftest: %d FAIL\n' "$fails" >&2; exit 1; }
 echo "workflow-permissions-fitness-selftest: all cases behaved"

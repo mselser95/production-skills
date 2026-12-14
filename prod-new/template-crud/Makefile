@@ -322,7 +322,7 @@ verify-attestation-selftest:
 
 workflow-permissions-fitness:
 	bash scripts/tests/workflow-permissions-fitness-selftest.sh
-	bash scripts/workflow-permissions-fitness.sh
+	bash scripts/workflow-permissions-fitness.sh --require-image-scan
 
 image-pinned-fitness:
 	bash scripts/tests/image-pinned-fitness-selftest.sh
