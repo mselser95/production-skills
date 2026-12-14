@@ -1,0 +1,444 @@
+expiry_only_hit_rate_at_card_ttl54_budget60_lag5_refill1 = 0.6503
+seed = 20261214
+keys = 2000
+zipf_s = 1
+reads_per_s = 20
+writes_per_key_per_s = 0.0033
+replica_lag_s = 5
+refill_s = 1
+ttl_ttl1_hit = 0.1379
+ttl_ttl1_stale = 0.0172
+ttl_ttl1_maxage = 6.8101
+ttl_ttl1_p99 = 6.1256
+ttl_ttl1_origin = 14.5442
+ttl_ttl1_dels = 0
+ttl_ttl5_hit = 0.3349
+ttl_ttl5_stale = 0.0204
+ttl_ttl5_maxage = 10.8511
+ttl_ttl5_p99 = 9.8559
+ttl_ttl5_origin = 12.0161
+ttl_ttl5_dels = 0
+ttl_ttl15_hit = 0.4861
+ttl_ttl15_stale = 0.0301
+ttl_ttl15_maxage = 20.97
+ttl_ttl15_p99 = 18.7521
+ttl_ttl15_origin = 9.6766
+ttl_ttl15_dels = 0
+ttl_ttl30_hit = 0.5776
+ttl_ttl30_stale = 0.0471
+ttl_ttl30_maxage = 35.6322
+ttl_ttl30_p99 = 32.3172
+ttl_ttl30_origin = 8.1084
+ttl_ttl30_dels = 0
+ttl_ttl54_hit = 0.6503
+ttl_ttl54_stale = 0.0742
+ttl_ttl54_maxage = 59.1973
+ttl_ttl54_p99 = 53.6694
+ttl_ttl54_origin = 6.7831
+ttl_ttl54_dels = 0
+ttl_ttl60_hit = 0.6633
+ttl_ttl60_stale = 0.0826
+ttl_ttl60_maxage = 65.8633
+ttl_ttl60_p99 = 59.5796
+ttl_ttl60_origin = 6.5431
+ttl_ttl60_dels = 0
+ttl_ttl300_hit = 0.8368
+ttl_ttl300_stale = 0.3326
+ttl_ttl300_maxage = 303.8449
+ttl_ttl300_p99 = 279.3944
+ttl_ttl300_origin = 3.222
+ttl_ttl300_dels = 0
+ttl_ttl900_hit = 0.9199
+ttl_ttl900_stale = 0.6344
+ttl_ttl900_maxage = 904.0488
+ttl_ttl900_p99 = 839.0231
+ttl_ttl900_origin = 1.5892
+ttl_ttl900_dels = 0
+ttl_ttl3600_hit = 0.9732
+ttl_ttl3600_stale = 0.8969
+ttl_ttl3600_maxage = 3603.1194
+ttl_ttl3600_p99 = 3449.625
+ttl_ttl3600_origin = 0.5327
+ttl_ttl3600_dels = 0
+inv_ttl1_hit = 0.1378
+inv_ttl1_stale = 0.0172
+inv_ttl1_maxage = 6.7947
+inv_ttl1_p99 = 6.1263
+inv_ttl1_origin = 14.5461
+inv_ttl1_dels = 6.5952
+inv_ttl5_hit = 0.3343
+inv_ttl5_stale = 0.02
+inv_ttl5_maxage = 10.8192
+inv_ttl5_p99 = 8.8459
+inv_ttl5_origin = 12.0347
+inv_ttl5_dels = 6.5952
+inv_ttl15_hit = 0.4826
+inv_ttl15_stale = 0.0351
+inv_ttl15_maxage = 20.8592
+inv_ttl15_p99 = 18.661
+inv_ttl15_origin = 9.7335
+inv_ttl15_dels = 6.5952
+inv_ttl30_hit = 0.5718
+inv_ttl30_stale = 0.0561
+inv_ttl30_maxage = 35.7337
+inv_ttl30_p99 = 33.2335
+inv_ttl30_origin = 8.2188
+inv_ttl30_dels = 6.5952
+inv_ttl54_hit = 0.6397
+inv_ttl54_stale = 0.0865
+inv_ttl54_maxage = 59.6296
+inv_ttl54_p99 = 56.4047
+inv_ttl54_origin = 6.9835
+inv_ttl54_dels = 6.5952
+inv_ttl60_hit = 0.6516
+inv_ttl60_stale = 0.094
+inv_ttl60_maxage = 65.8397
+inv_ttl60_p99 = 61.9809
+inv_ttl60_origin = 6.7649
+inv_ttl60_dels = 6.5952
+inv_ttl300_hit = 0.7928
+inv_ttl300_stale = 0.2984
+inv_ttl300_maxage = 305.4745
+inv_ttl300_p99 = 297.6266
+inv_ttl300_origin = 4.0828
+inv_ttl300_dels = 6.5952
+inv_ttl900_hit = 0.833
+inv_ttl900_stale = 0.4361
+inv_ttl900_maxage = 905.3486
+inv_ttl900_p99 = 835.7071
+inv_ttl900_origin = 3.3015
+inv_ttl900_dels = 6.5952
+inv_ttl3600_hit = 0.8379
+inv_ttl3600_stale = 0.453
+inv_ttl3600_maxage = 2237.3646
+inv_ttl3600_p99 = 1345.6026
+inv_ttl3600_origin = 3.2051
+inv_ttl3600_dels = 6.5952
+inv_primary_ttl1_hit = 0.1378
+inv_primary_ttl1_stale = 0.0007
+inv_primary_ttl1_maxage = 1.8621
+inv_primary_ttl1_p99 = 1.7468
+inv_primary_ttl1_origin = 14.5461
+inv_primary_ttl1_dels = 6.5952
+inv_primary_ttl5_hit = 0.3343
+inv_primary_ttl5_stale = 0.0014
+inv_primary_ttl5_maxage = 5.9308
+inv_primary_ttl5_p99 = 5.6055
+inv_primary_ttl5_origin = 12.0347
+inv_primary_ttl5_dels = 6.5952
+inv_primary_ttl15_hit = 0.4826
+inv_primary_ttl15_stale = 0.0018
+inv_primary_ttl15_maxage = 15.9313
+inv_primary_ttl15_p99 = 15.3031
+inv_primary_ttl15_origin = 9.7335
+inv_primary_ttl15_dels = 6.5952
+inv_primary_ttl30_hit = 0.5718
+inv_primary_ttl30_stale = 0.0025
+inv_primary_ttl30_maxage = 30.6
+inv_primary_ttl30_p99 = 30.2173
+inv_primary_ttl30_origin = 8.2188
+inv_primary_ttl30_dels = 6.5952
+inv_primary_ttl54_hit = 0.6397
+inv_primary_ttl54_stale = 0.0036
+inv_primary_ttl54_maxage = 54.5928
+inv_primary_ttl54_p99 = 53.3295
+inv_primary_ttl54_origin = 6.9835
+inv_primary_ttl54_dels = 6.5952
+inv_primary_ttl60_hit = 0.6516
+inv_primary_ttl60_stale = 0.0039
+inv_primary_ttl60_maxage = 60.9106
+inv_primary_ttl60_p99 = 59.5386
+inv_primary_ttl60_origin = 6.7649
+inv_primary_ttl60_dels = 6.5952
+inv_primary_ttl300_hit = 0.7928
+inv_primary_ttl300_stale = 0.0063
+inv_primary_ttl300_maxage = 300.0507
+inv_primary_ttl300_p99 = 290.2938
+inv_primary_ttl300_origin = 4.0828
+inv_primary_ttl300_dels = 6.5952
+inv_primary_ttl900_hit = 0.833
+inv_primary_ttl900_stale = 0.0126
+inv_primary_ttl900_maxage = 891.952
+inv_primary_ttl900_p99 = 707.9511
+inv_primary_ttl900_origin = 3.3015
+inv_primary_ttl900_dels = 6.5952
+inv_primary_ttl3600_hit = 0.8379
+inv_primary_ttl3600_stale = 0.0144
+inv_primary_ttl3600_maxage = 2028.9877
+inv_primary_ttl3600_p99 = 1378.7971
+inv_primary_ttl3600_origin = 3.2051
+inv_primary_ttl3600_dels = 6.5952
+inv_repeat_ttl1_hit = 0.1375
+inv_repeat_ttl1_stale = 0.0171
+inv_repeat_ttl1_maxage = 6.6782
+inv_repeat_ttl1_p99 = 5.9062
+inv_repeat_ttl1_origin = 14.5477
+inv_repeat_ttl1_dels = 13.189
+inv_repeat_ttl5_hit = 0.3332
+inv_repeat_ttl5_stale = 0.0184
+inv_repeat_ttl5_maxage = 8.6171
+inv_repeat_ttl5_p99 = 6.4039
+inv_repeat_ttl5_origin = 12.0502
+inv_repeat_ttl5_dels = 13.189
+inv_repeat_ttl15_hit = 0.479
+inv_repeat_ttl15_stale = 0.0187
+inv_repeat_ttl15_maxage = 19.2778
+inv_repeat_ttl15_p99 = 7.5604
+inv_repeat_ttl15_origin = 9.7908
+inv_repeat_ttl15_dels = 13.189
+inv_repeat_ttl30_hit = 0.5658
+inv_repeat_ttl30_stale = 0.0188
+inv_repeat_ttl30_maxage = 33.5616
+inv_repeat_ttl30_p99 = 10.647
+inv_repeat_ttl30_origin = 8.306
+inv_repeat_ttl30_dels = 13.189
+inv_repeat_ttl54_hit = 0.6332
+inv_repeat_ttl54_stale = 0.0189
+inv_repeat_ttl54_maxage = 56.5642
+inv_repeat_ttl54_p99 = 28.693
+inv_repeat_ttl54_origin = 7.0909
+inv_repeat_ttl54_dels = 13.189
+inv_repeat_ttl60_hit = 0.6444
+inv_repeat_ttl60_stale = 0.019
+inv_repeat_ttl60_maxage = 63.4418
+inv_repeat_ttl60_p99 = 37.6345
+inv_repeat_ttl60_origin = 6.878
+inv_repeat_ttl60_dels = 13.189
+inv_repeat_ttl300_hit = 0.7833
+inv_repeat_ttl300_stale = 0.0199
+inv_repeat_ttl300_maxage = 304.9765
+inv_repeat_ttl300_p99 = 202.3291
+inv_repeat_ttl300_origin = 4.2447
+inv_repeat_ttl300_dels = 13.189
+inv_repeat_ttl900_hit = 0.8224
+inv_repeat_ttl900_stale = 0.02
+inv_repeat_ttl900_maxage = 486.8284
+inv_repeat_ttl900_p99 = 259.0276
+inv_repeat_ttl900_origin = 3.4843
+inv_repeat_ttl900_dels = 13.189
+inv_repeat_ttl3600_hit = 0.8271
+inv_repeat_ttl3600_stale = 0.02
+inv_repeat_ttl3600_maxage = 486.8284
+inv_repeat_ttl3600_p99 = 259.0276
+inv_repeat_ttl3600_origin = 3.3921
+inv_repeat_ttl3600_dels = 13.189
+check_ttl60_noLag_sim_hit = 0.6726
+check_ttl60_noLag_analytic_hit = 0.6723
+check_ttl60_noLag_sim_stale = 0.0625
+check_ttl60_noLag_analytic_stale = 0.063
+ttl_largest_ttl_maxage_le_budget = 54
+ttl_largest_ttl_p99age_le_5s = none
+ttl_smallest_ttl_hit_ge_target = 300
+inv_largest_ttl_maxage_le_budget = 54
+inv_largest_ttl_p99age_le_5s = none
+inv_smallest_ttl_hit_ge_target = 900
+inv_primary_largest_ttl_maxage_le_budget = 54
+inv_primary_largest_ttl_p99age_le_5s = 1
+inv_primary_smallest_ttl_hit_ge_target = 900
+inv_repeat_largest_ttl_maxage_le_budget = 54
+inv_repeat_largest_ttl_p99age_le_5s = none
+inv_repeat_smallest_ttl_hit_ge_target = 900
+ttl_at_smallest_ttl_hit_ge_target_stale = 0.3326
+ttl_at_smallest_ttl_hit_ge_target_origin_loads_per_s = 3.222
+inv_at_smallest_ttl_hit_ge_target_stale = 0.4361
+inv_at_smallest_ttl_hit_ge_target_origin_loads_per_s = 3.3015
+inv_primary_at_smallest_ttl_hit_ge_target_stale = 0.0126
+inv_primary_at_smallest_ttl_hit_ge_target_origin_loads_per_s = 3.3015
+inv_repeat_at_smallest_ttl_hit_ge_target_stale = 0.02
+inv_repeat_at_smallest_ttl_hit_ge_target_origin_loads_per_s = 3.4843
+sens_zipf_s_0.5_ttl_ttl54_hit = 0.4085
+sens_zipf_s_0.5_ttl_ttl54_stale = 0.0502
+sens_zipf_s_0.5_ttl_ttl54_maxage = 59.6114
+sens_zipf_s_0.5_inv_ttl54_hit = 0.3906
+sens_zipf_s_0.5_inv_ttl54_stale = 0.03
+sens_zipf_s_0.5_inv_ttl54_maxage = 59.6999
+sens_zipf_s_0.5_inv_repeat_ttl54_hit = 0.3844
+sens_zipf_s_0.5_inv_repeat_ttl54_stale = 0.0167
+sens_zipf_s_0.5_inv_repeat_ttl54_maxage = 58.9485
+sens_zipf_s_0.5_inv_primary_ttl54_hit = 0.3906
+sens_zipf_s_0.5_inv_primary_ttl54_stale = 0.0016
+sens_zipf_s_0.5_inv_primary_ttl54_maxage = 54.7614
+sens_zipf_s_0.5_ttl_smallest_ttl_hit_ge_target = 900
+sens_zipf_s_0.5_inv_primary_smallest_ttl_hit_ge_target = none
+sens_zipf_s_2_ttl_ttl54_hit = 0.9466
+sens_zipf_s_2_ttl_ttl54_stale = 0.1102
+sens_zipf_s_2_ttl_ttl54_maxage = 59.4125
+sens_zipf_s_2_inv_ttl54_hit = 0.9431
+sens_zipf_s_2_inv_ttl54_stale = 0.1638
+sens_zipf_s_2_inv_ttl54_maxage = 59.744
+sens_zipf_s_2_inv_repeat_ttl54_hit = 0.9388
+sens_zipf_s_2_inv_repeat_ttl54_stale = 0.0222
+sens_zipf_s_2_inv_repeat_ttl54_maxage = 59.4028
+sens_zipf_s_2_inv_primary_ttl54_hit = 0.9431
+sens_zipf_s_2_inv_primary_ttl54_stale = 0.0044
+sens_zipf_s_2_inv_primary_ttl54_maxage = 54.3238
+sens_zipf_s_2_ttl_smallest_ttl_hit_ge_target = 54
+sens_zipf_s_2_inv_primary_smallest_ttl_hit_ge_target = 54
+sens_write_rate_per_key_s_0.00166667_ttl_ttl54_hit = 0.6503
+sens_write_rate_per_key_s_0.00166667_ttl_ttl54_stale = 0.0392
+sens_write_rate_per_key_s_0.00166667_ttl_ttl54_maxage = 59.3761
+sens_write_rate_per_key_s_0.00166667_inv_ttl54_hit = 0.6449
+sens_write_rate_per_key_s_0.00166667_inv_ttl54_stale = 0.0455
+sens_write_rate_per_key_s_0.00166667_inv_ttl54_maxage = 59.5878
+sens_write_rate_per_key_s_0.00166667_inv_repeat_ttl54_hit = 0.6412
+sens_write_rate_per_key_s_0.00166667_inv_repeat_ttl54_stale = 0.0098
+sens_write_rate_per_key_s_0.00166667_inv_repeat_ttl54_maxage = 59.5568
+sens_write_rate_per_key_s_0.00166667_inv_primary_ttl54_hit = 0.6449
+sens_write_rate_per_key_s_0.00166667_inv_primary_ttl54_stale = 0.0017
+sens_write_rate_per_key_s_0.00166667_inv_primary_ttl54_maxage = 54.3795
+sens_write_rate_per_key_s_0.00166667_ttl_smallest_ttl_hit_ge_target = 300
+sens_write_rate_per_key_s_0.00166667_inv_primary_smallest_ttl_hit_ge_target = 300
+sens_write_rate_per_key_s_0.00666667_ttl_ttl54_hit = 0.6503
+sens_write_rate_per_key_s_0.00666667_ttl_ttl54_stale = 0.1384
+sens_write_rate_per_key_s_0.00666667_ttl_ttl54_maxage = 59.7317
+sens_write_rate_per_key_s_0.00666667_inv_ttl54_hit = 0.6294
+sens_write_rate_per_key_s_0.00666667_inv_ttl54_stale = 0.1611
+sens_write_rate_per_key_s_0.00666667_inv_ttl54_maxage = 59.9382
+sens_write_rate_per_key_s_0.00666667_inv_repeat_ttl54_hit = 0.6162
+sens_write_rate_per_key_s_0.00666667_inv_repeat_ttl54_stale = 0.0389
+sens_write_rate_per_key_s_0.00666667_inv_repeat_ttl54_maxage = 56.5822
+sens_write_rate_per_key_s_0.00666667_inv_primary_ttl54_hit = 0.6294
+sens_write_rate_per_key_s_0.00666667_inv_primary_ttl54_stale = 0.0057
+sens_write_rate_per_key_s_0.00666667_inv_primary_ttl54_maxage = 54.4404
+sens_write_rate_per_key_s_0.00666667_ttl_smallest_ttl_hit_ge_target = 300
+sens_write_rate_per_key_s_0.00666667_inv_primary_smallest_ttl_hit_ge_target = none
+sens_read_rate_s_10_ttl_ttl54_hit = 0.5721
+sens_read_rate_s_10_ttl_ttl54_stale = 0.0632
+sens_read_rate_s_10_ttl_ttl54_maxage = 59.37
+sens_read_rate_s_10_inv_ttl54_hit = 0.5612
+sens_read_rate_s_10_inv_ttl54_stale = 0.0655
+sens_read_rate_s_10_inv_ttl54_maxage = 59.7257
+sens_read_rate_s_10_inv_repeat_ttl54_hit = 0.5548
+sens_read_rate_s_10_inv_repeat_ttl54_stale = 0.0179
+sens_read_rate_s_10_inv_repeat_ttl54_maxage = 57.3266
+sens_read_rate_s_10_inv_primary_ttl54_hit = 0.5612
+sens_read_rate_s_10_inv_primary_ttl54_stale = 0.0024
+sens_read_rate_s_10_inv_primary_ttl54_maxage = 54.3447
+sens_read_rate_s_10_ttl_smallest_ttl_hit_ge_target = 900
+sens_read_rate_s_10_inv_primary_smallest_ttl_hit_ge_target = none
+sens_read_rate_s_40_ttl_ttl54_hit = 0.7255
+sens_read_rate_s_40_ttl_ttl54_stale = 0.0786
+sens_read_rate_s_40_ttl_ttl54_maxage = 59.7244
+sens_read_rate_s_40_inv_ttl54_hit = 0.7153
+sens_read_rate_s_40_inv_ttl54_stale = 0.0965
+sens_read_rate_s_40_inv_ttl54_maxage = 59.7993
+sens_read_rate_s_40_inv_repeat_ttl54_hit = 0.7084
+sens_read_rate_s_40_inv_repeat_ttl54_stale = 0.0199
+sens_read_rate_s_40_inv_repeat_ttl54_maxage = 58.2426
+sens_read_rate_s_40_inv_primary_ttl54_hit = 0.7153
+sens_read_rate_s_40_inv_primary_ttl54_stale = 0.0031
+sens_read_rate_s_40_inv_primary_ttl54_maxage = 54.6742
+sens_read_rate_s_40_ttl_smallest_ttl_hit_ge_target = 300
+sens_read_rate_s_40_inv_primary_smallest_ttl_hit_ge_target = 300
+sens_replica_lag_s_2.5_ttl_ttl54_hit = 0.6503
+sens_replica_lag_s_2.5_ttl_ttl54_stale = 0.0662
+sens_replica_lag_s_2.5_ttl_ttl54_maxage = 56.9846
+sens_replica_lag_s_2.5_inv_ttl54_hit = 0.6397
+sens_replica_lag_s_2.5_inv_ttl54_stale = 0.0636
+sens_replica_lag_s_2.5_inv_ttl54_maxage = 57.4246
+sens_replica_lag_s_2.5_inv_repeat_ttl54_hit = 0.6353
+sens_replica_lag_s_2.5_inv_repeat_ttl54_stale = 0.0104
+sens_replica_lag_s_2.5_inv_repeat_ttl54_maxage = 55.3287
+sens_replica_lag_s_2.5_inv_primary_ttl54_hit = 0.6397
+sens_replica_lag_s_2.5_inv_primary_ttl54_stale = 0.0036
+sens_replica_lag_s_2.5_inv_primary_ttl54_maxage = 54.5928
+sens_replica_lag_s_2.5_ttl_smallest_ttl_hit_ge_target = 300
+sens_replica_lag_s_2.5_inv_primary_smallest_ttl_hit_ge_target = 900
+sens_replica_lag_s_10_ttl_ttl54_hit = 0.6503
+sens_replica_lag_s_10_ttl_ttl54_stale = 0.0876
+sens_replica_lag_s_10_ttl_ttl54_maxage = 64.6758
+sens_replica_lag_s_10_inv_ttl54_hit = 0.6397
+sens_replica_lag_s_10_inv_ttl54_stale = 0.1086
+sens_replica_lag_s_10_inv_ttl54_maxage = 64.6758
+sens_replica_lag_s_10_inv_repeat_ttl54_hit = 0.6305
+sens_replica_lag_s_10_inv_repeat_ttl54_stale = 0.0356
+sens_replica_lag_s_10_inv_repeat_ttl54_maxage = 60.0816
+sens_replica_lag_s_10_inv_primary_ttl54_hit = 0.6397
+sens_replica_lag_s_10_inv_primary_ttl54_stale = 0.0036
+sens_replica_lag_s_10_inv_primary_ttl54_maxage = 54.5928
+sens_replica_lag_s_10_ttl_smallest_ttl_hit_ge_target = 300
+sens_replica_lag_s_10_inv_primary_smallest_ttl_hit_ge_target = 900
+sens_delete_loss_0.005_ttl_ttl54_hit = 0.6503
+sens_delete_loss_0.005_ttl_ttl54_stale = 0.0742
+sens_delete_loss_0.005_ttl_ttl54_maxage = 59.1973
+sens_delete_loss_0.005_inv_ttl54_hit = 0.6396
+sens_delete_loss_0.005_inv_ttl54_stale = 0.0867
+sens_delete_loss_0.005_inv_ttl54_maxage = 59.6296
+sens_delete_loss_0.005_inv_repeat_ttl54_hit = 0.6331
+sens_delete_loss_0.005_inv_repeat_ttl54_stale = 0.0185
+sens_delete_loss_0.005_inv_repeat_ttl54_maxage = 49.7965
+sens_delete_loss_0.005_inv_primary_ttl54_hit = 0.6396
+sens_delete_loss_0.005_inv_primary_ttl54_stale = 0.0035
+sens_delete_loss_0.005_inv_primary_ttl54_maxage = 54.5928
+sens_delete_loss_0.005_ttl_smallest_ttl_hit_ge_target = 300
+sens_delete_loss_0.005_inv_primary_smallest_ttl_hit_ge_target = 900
+sens_delete_loss_0.02_ttl_ttl54_hit = 0.6503
+sens_delete_loss_0.02_ttl_ttl54_stale = 0.0742
+sens_delete_loss_0.02_ttl_ttl54_maxage = 59.1973
+sens_delete_loss_0.02_inv_ttl54_hit = 0.6397
+sens_delete_loss_0.02_inv_ttl54_stale = 0.0861
+sens_delete_loss_0.02_inv_ttl54_maxage = 59.7766
+sens_delete_loss_0.02_inv_repeat_ttl54_hit = 0.6334
+sens_delete_loss_0.02_inv_repeat_ttl54_stale = 0.0201
+sens_delete_loss_0.02_inv_repeat_ttl54_maxage = 58.8353
+sens_delete_loss_0.02_inv_primary_ttl54_hit = 0.6397
+sens_delete_loss_0.02_inv_primary_ttl54_stale = 0.0036
+sens_delete_loss_0.02_inv_primary_ttl54_maxage = 54.5928
+sens_delete_loss_0.02_ttl_smallest_ttl_hit_ge_target = 300
+sens_delete_loss_0.02_inv_primary_smallest_ttl_hit_ge_target = 900
+
+# table ttl: TTL hit stale max_age_s p99_age_s origin_loads_per_s deletes_per_s
+# 1     0.1379  0.0172   6.8101   6.1256   14.5442  0
+# 5     0.3349  0.0204   10.8511  9.8559   12.0161  0
+# 15    0.4861  0.0301   20.97    18.7521  9.6766   0
+# 30    0.5776  0.0471   35.6322  32.3172  8.1084   0
+# 54    0.6503  0.0742   59.1973  53.6694  6.7831   0
+# 60    0.6633  0.0826   65.8633  59.5796  6.5431   0
+# 300   0.8368  0.3326   303.8449 279.3944 3.222    0
+# 900   0.9199  0.6344   904.0488 839.0231 1.5892   0
+# 3600  0.9732  0.8969   3603.1194 3449.625 0.5327   0
+
+# table inv: TTL hit stale max_age_s p99_age_s origin_loads_per_s deletes_per_s
+# 1     0.1378  0.0172   6.7947   6.1263   14.5461  6.5952
+# 5     0.3343  0.02     10.8192  8.8459   12.0347  6.5952
+# 15    0.4826  0.0351   20.8592  18.661   9.7335   6.5952
+# 30    0.5718  0.0561   35.7337  33.2335  8.2188   6.5952
+# 54    0.6397  0.0865   59.6296  56.4047  6.9835   6.5952
+# 60    0.6516  0.094    65.8397  61.9809  6.7649   6.5952
+# 300   0.7928  0.2984   305.4745 297.6266 4.0828   6.5952
+# 900   0.833   0.4361   905.3486 835.7071 3.3015   6.5952
+# 3600  0.8379  0.453    2237.3646 1345.6026 3.2051   6.5952
+
+# table inv_primary: TTL hit stale max_age_s p99_age_s origin_loads_per_s deletes_per_s
+# 1     0.1378  0.0007   1.8621   1.7468   14.5461  6.5952
+# 5     0.3343  0.0014   5.9308   5.6055   12.0347  6.5952
+# 15    0.4826  0.0018   15.9313  15.3031  9.7335   6.5952
+# 30    0.5718  0.0025   30.6     30.2173  8.2188   6.5952
+# 54    0.6397  0.0036   54.5928  53.3295  6.9835   6.5952
+# 60    0.6516  0.0039   60.9106  59.5386  6.7649   6.5952
+# 300   0.7928  0.0063   300.0507 290.2938 4.0828   6.5952
+# 900   0.833   0.0126   891.952  707.9511 3.3015   6.5952
+# 3600  0.8379  0.0144   2028.9877 1378.7971 3.2051   6.5952
+
+# table inv_repeat: TTL hit stale max_age_s p99_age_s origin_loads_per_s deletes_per_s
+# 1     0.1375  0.0171   6.6782   5.9062   14.5477  13.189
+# 5     0.3332  0.0184   8.6171   6.4039   12.0502  13.189
+# 15    0.479   0.0187   19.2778  7.5604   9.7908   13.189
+# 30    0.5658  0.0188   33.5616  10.647   8.306    13.189
+# 54    0.6332  0.0189   56.5642  28.693   7.0909   13.189
+# 60    0.6444  0.019    63.4418  37.6345  6.878    13.189
+# 300   0.7833  0.0199   304.9765 202.3291 4.2447   13.189
+# 900   0.8224  0.02     486.8284 259.0276 3.4843   13.189
+# 3600  0.8271  0.02     486.8284 259.0276 3.3921   13.189
+
+# table S (sensitivity, TTL 54 s): parameter value | ttl hit stale maxage | inv stale | inv_repeat stale | inv_primary stale | smallest TTL (of 54 300 900 3600) with hit >= 0.8: ttl, inv_primary
+# zipf_s                 0.5      | 0.4085 0.0502 59.6114 | 0.03 | 0.0167 | 0.0016 | 900 none
+# zipf_s                 2        | 0.9466 0.1102 59.4125 | 0.1638 | 0.0222 | 0.0044 | 54 54
+# write_rate_per_key_s   0.00166667 | 0.6503 0.0392 59.3761 | 0.0455 | 0.0098 | 0.0017 | 300 300
+# write_rate_per_key_s   0.00666667 | 0.6503 0.1384 59.7317 | 0.1611 | 0.0389 | 0.0057 | 300 none
+# read_rate_s            10       | 0.5721 0.0632 59.37 | 0.0655 | 0.0179 | 0.0024 | 900 none
+# read_rate_s            40       | 0.7255 0.0786 59.7244 | 0.0965 | 0.0199 | 0.0031 | 300 300
+# replica_lag_s          2.5      | 0.6503 0.0662 56.9846 | 0.0636 | 0.0104 | 0.0036 | 300 900
+# replica_lag_s          10       | 0.6503 0.0876 64.6758 | 0.1086 | 0.0356 | 0.0036 | 300 900
+# delete_loss            0.005    | 0.6503 0.0742 59.1973 | 0.0867 | 0.0185 | 0.0035 | 300 900
+# delete_loss            0.02     | 0.6503 0.0742 59.1973 | 0.0861 | 0.0201 | 0.0036 | 300 900
