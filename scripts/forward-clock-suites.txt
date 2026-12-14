@@ -4,8 +4,6 @@
 # (date, python datetime/time) -- a dated fixture, an expiry, an age. A suite that pins its clock stays green and is the proof the pin works.
 #
 # NOT here, and why:
-#   benchmarks/eval/selftest.sh#core, #adapters  NOT VALIDATED: on the dev host they are red with the clock unshifted (macOS sandbox cases 24a/24b/15q)
-#                                       or outrun 270 s; run them with `bash scripts/forward-clock-check.sh "benchmarks/eval/selftest.sh#core"` on a Linux runner and add them.
 #   node/TS: not shifted by this script (no node shim). prod-new/modules/service-node/template/gates/waivers.ts reads its "today" once through
 #                                       FAKE_NOW (forward only) and its own vitest case (tests/unit/waivers.test.ts, "under a forward clock") runs it a year on;
 #                                       the other `new Date()` in vended templates are the injected Clock port (src/platform/clock.ts) and a bootstrap timestamp stamp
@@ -49,6 +47,8 @@ benchmarks/eval/corpus/prod-test-synth/_lib/grade_synth-selftest.sh
 benchmarks/eval/corpus/prod-implement/_lib/grade_impl-selftest.sh
 benchmarks/eval/corpus/prod-review/_lib/grade_findings-selftest.sh
 benchmarks/eval/corpus/prod-new/_lib/newcheck-selftest.sh
+benchmarks/eval/selftest.sh#core
+benchmarks/eval/selftest.sh#adapters
 benchmarks/eval/selftest.sh#rows
 benchmarks/eval/selftest.sh#rows2
 benchmarks/eval/selftest.sh#adapters2
