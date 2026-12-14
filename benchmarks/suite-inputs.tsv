@@ -93,6 +93,7 @@ scripts/tests/eval-interval-selftest.sh	.
 scripts/tests/eval-power-selftest.sh	.
 scripts/tests/monorepo-assembly-selftest.sh	.
 scripts/tests/monorepo-root-ci-selftest.sh	.	tool:cksum	tool:getconf	tool:ln	tool:mkfifo	tool:nproc	tool:sh
+scripts/tests/monorepo-root-lock-tamper-selftest.sh	.
 scripts/tests/monorepo-root-matrix-selftest.sh	.	tool:echo	tool:env	tool:false	tool:ln	tool:make	tool:mv	tool:sh	tool:tar	tool:true
 scripts/tests/monorepo-root-rules-selftest.sh	.	tool:env	tool:ln	tool:make	tool:mv	tool:seq	tool:sh	tool:tar	tool:true
 scripts/tests/monorepo-root-tail-selftest.sh	.	tool:env	tool:ln	tool:make	tool:mv	tool:seq	tool:sh	tool:tar
@@ -139,7 +140,9 @@ prod-new/modules/infra-terraform/scripts/tests/infra-terraform-selftest.sh	prod-
 prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	.
 prod-new/modules/service-node/scripts/tests/lock-verify-selftest.sh	prod-new/modules/service-node
 prod-new/modules/service-php/scripts/tests/service-php-selftest.sh	.	@git	tool:env	tool:make	tool:mv	tool:tar
-prod-new/modules/service-java/scripts/tests/service-java-selftest.sh	.
+prod-new/modules/service-java/scripts/tests/service-java-a-selftest.sh	.
+prod-new/modules/service-java/scripts/tests/service-java-b-selftest.sh	.
+prod-new/modules/service-java/scripts/tests/service-java-c-selftest.sh	.
 prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest.sh	.	tool:cksum	tool:du	tool:env	tool:getconf	tool:ln	tool:mkfifo	tool:mv	tool:nproc	tool:tar	tool:timeout
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest.sh	.	tool:cksum	tool:du	tool:env	tool:getconf	tool:make	tool:mkfifo	tool:mv	tool:nproc	tool:tar	tool:timeout
 prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh	.	tool:cksum	tool:du	tool:env	tool:getconf	tool:ln	tool:make	tool:mkfifo	tool:mv	tool:nproc	tool:tar	tool:timeout
@@ -166,7 +169,6 @@ prod-new/modules/db-cassandra/scripts/tests/cassandra-selftest.sh	.	tool:ln	tool
 prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh	.	tool:docker	tool:env
 prod-new/modules/db-oracle/scripts/tests/oracle-selftest.sh	.
 prod-new/modules/db-mysql/scripts/tests/mysql-selftest.sh	.
-prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh	.
 prod-new/modules/db-dynamodb/scripts/tests/dynamodb-selftest.sh	.	tool:cksum	tool:getconf	tool:mkfifo	tool:nproc
 scripts/tests/assembled-unit-broker-cache-selftest.sh	.
 scripts/tests/assembled-unit-db-selftest.sh	.
@@ -188,6 +190,10 @@ scripts/tests/report-cost-selftest.sh	.
 scripts/tests/secret-rules-selftest.sh	.
 scripts/tests/eval-heldout-seen-selftest.sh	.
 scripts/tests/actionlint-pin-check-selftest.sh	.
+scripts/tests/sqlite-a-selftest.sh	.
+scripts/tests/sqlite-b-selftest.sh	.
+scripts/tests/sqlite-c-selftest.sh	.
 scripts/tests/suite-stamp-selftest.sh	.
 scripts/tests/suite-stamp-carry-selftest.sh	.
+scripts/tests/host-probe-selftest.sh	.
 scripts/tests/landing-throughput-selftest.sh	benchmarks/landing	scripts/tests/landing-throughput-selftest.sh

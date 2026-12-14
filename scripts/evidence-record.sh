@@ -307,6 +307,12 @@ SUITE_TEMPLATE=(
   prod-new/template/scripts/tests/check-template-drift-selftest.sh
   prod-new/template/scripts/tests/probe-selftests-skip-selftest.sh
 )
+# A suite listed here is NOT run by `--run selftests` (nor planned into a shard): the repo-side parts named in its row run it instead, each owning a
+# disjoint share of its cases (see scripts/tests/lib/sqlite-parts.sh, which checks that the parts together own every case once). The file stays in the
+# module because a generated repo runs it whole (`make verify`). Row: `suite part part ...`; a part must exist and be among the suites that ran.
+SUITE_PARTS=(
+  'prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest.sh scripts/tests/sqlite-a-selftest.sh scripts/tests/sqlite-b-selftest.sh scripts/tests/sqlite-c-selftest.sh'
+)
 # Each of these must exist AND be among the suites that ran, or the target exits 2 -- so deleting,
 # renaming or un-globbing one is loud (a glob over a renamed directory reports success over nothing).
 SUITE_REQUIRED=(
@@ -336,7 +342,23 @@ resolve_suites() {
       case "$seen" in *" $w "*) ;; *) SUITES+=("$w"); seen="$seen$w " ;; esac
     done
   done
-  ran=" ${SUITES[*]+"${SUITES[*]}"} "
+  # a split suite is replaced by its parts: a row applies when its suite resolved; the suite is dropped and every part must have resolved too
+  # (a deleted part would otherwise take its share of the cases out of the plan silently)
+  local row sp keep=() e dropped=()
+  for e in ${SUITES[@]+"${SUITES[@]}"}; do
+    sp=""
+    for row in ${SUITE_PARTS[@]+"${SUITE_PARTS[@]}"}; do case "$row " in "$e "*) sp=1 ;; esac; done
+    if [[ -n "$sp" ]]; then dropped+=("$e"); else keep+=("$e"); fi
+  done
+  ran=" ${keep[*]+"${keep[*]}"} "
+  for row in ${SUITE_PARTS[@]+"${SUITE_PARTS[@]}"}; do
+    case " ${dropped[*]+"${dropped[*]}"} " in *" ${row%% *} "*) ;; *) continue ;; esac
+    for w in $row; do
+      [[ "$w" == "${row%% *}" ]] && continue
+      case "$ran" in *" $w "*) ;; *) SUITES=(); SUITE_ERR="selftests: $w is a part of ${row%% *} but the glob did not run it"; return 1 ;; esac
+    done
+  done
+  SUITES=(${keep[@]+"${keep[@]}"})
   for w in ${SUITE_REQUIRED[@]+"${SUITE_REQUIRED[@]}"}; do
     case "$ran" in *" $w "*) ;; *) SUITES=(); SUITE_ERR="selftests: $w exists but the glob did not run it"; return 1 ;; esac
   done
