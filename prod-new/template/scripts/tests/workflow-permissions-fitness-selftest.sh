@@ -336,5 +336,60 @@ if bash "$gate" "$tmp/empty" >/dev/null 2>&1; then printf 'FAIL  zero-files gree
 mkdir -p "$tmp/nojobs"; printf 'on: push\npermissions:\n  contents: read\n' > "$tmp/nojobs/w.yaml"
 if bash "$gate" "$tmp/nojobs" >/dev/null 2>&1; then printf 'FAIL  zero-jobs green\n' >&2; fails=$((fails+1)); else printf 'ok    zero-jobs red\n'; fi
 
+# --strict-run-exprs: ANY ${{ }} in a run: is a finding; the default mode leaves a non-event expression alone; env: use is clean
+strict_() {
+  local name=$1 want=$2 d="$tmp/$1" rc=0
+  mkdir -p "$d"; cat > "$d/w.yaml"
+  bash "$gate" --strict-run-exprs "$d" >/dev/null 2>&1 || rc=$?
+  if [[ "$rc" -ne "$want" ]]; then printf 'FAIL  %s: want rc=%s got rc=%s\n' "$name" "$want" "$rc" >&2; fails=$((fails+1)); else printf 'ok    %s\n' "$name"; fi
+}
+strict_ strict-matrix-in-run-red 1 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    strategy:
+      matrix:
+        shard: [0, 1]
+    steps:
+      - run: bash x.sh "\${{ matrix.shard }}/4"
+EOF2
+strict_ strict-matrix-in-block-run-red 1 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    steps:
+      - run: |
+          if [ "\${{ github.event_name }}" = push ]; then echo hi; fi
+EOF2
+strict_ strict-env-bound-clean 0 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    strategy:
+      matrix:
+        shard: [0, 1]
+    steps:
+      - name: shard \${{ matrix.shard }}
+        if: \${{ matrix.shard == 0 }}
+        env:
+          SHARD: \${{ matrix.shard }}
+        run: bash x.sh "\$SHARD/4"
+EOF2
+case_ nonstrict-matrix-in-run-green 0 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  a:
+    steps:
+      - run: bash x.sh "\${{ matrix.shard }}/4"
+EOF2
+
 [[ "$fails" -eq 0 ]] || { printf 'workflow-permissions-fitness-selftest: %d FAIL\n' "$fails" >&2; exit 1; }
 echo "workflow-permissions-fitness-selftest: all cases behaved"

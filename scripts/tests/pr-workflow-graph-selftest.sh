@@ -40,11 +40,14 @@ def run_trace_step(text, base_ref):
     st = trace_step(yaml.safe_load(text).get("jobs", {}))
     if len(st) != 1:
         return (99, "no single trace step")
-    run = st[0]["run"].replace("${{ github.event_name }}", "pull_request").replace("${{ github.base_ref }}", base_ref).replace("${{ matrix.shard }}", "0")
+    run = st[0]["run"]
+    # the expressions live in the step's env: (never in run:); bind each env entry the way the runner would, from the matching literal
+    _sub = {"${{ github.event_name }}": "pull_request", "${{ github.base_ref }}": base_ref, "${{ matrix.shard }}": "0"}
+    step_env = {k: _sub.get(str(v), str(v)) for k, v in (st[0].get("env") or {}).items()}
     d = tempfile.mkdtemp(prefix="prwg.")
     env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
-    def sh(cmd, cwd=d + "/w"):
-        return subprocess.run(cmd, shell=True, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    def sh(cmd, cwd=d + "/w", e=env):
+        return subprocess.run(cmd, shell=True, cwd=cwd, env=e, stdin=subprocess.DEVNULL, capture_output=True, text=True)
     try:
         sh("git init -q --bare -b main o.git", d)
         sh("git init -q -b main w", d)
@@ -57,7 +60,7 @@ def run_trace_step(text, base_ref):
         open(d + "/w/benchmarks/suite-inputs.tsv", "w").write("%s/a-selftest.sh\t%s/a-selftest.sh\tdata/in.txt\n" % (m, m))
         sh("git add -A && git commit -qm base && git remote add origin ../o.git && git push -q origin main")
         sh("git checkout -q --orphan other && git commit -q --allow-empty -m unrelated && git push -q origin other && git checkout -q main")
-        r = sh("bash -e -c '%s'" % run.replace("'", "'\\''"))
+        r = sh("bash -e -c '%s'" % run.replace("'", "'\\''"), e=dict(env, **step_env))
         return (r.returncode, r.stdout + r.stderr)
     finally:
         shutil.rmtree(d, ignore_errors=True)
@@ -70,18 +73,20 @@ def run_argv_step(text, event, base_ref):
     st = trace_step(yaml.safe_load(text).get("jobs", {}))
     if len(st) != 1:
         return (99, "no single trace step")
-    run = st[0]["run"].replace("${{ github.event_name }}", event).replace("${{ github.base_ref }}", base_ref).replace("${{ matrix.shard }}", "2")
+    run = st[0]["run"]
+    _sub = {"${{ github.event_name }}": event, "${{ github.base_ref }}": base_ref, "${{ matrix.shard }}": "2"}
+    step_env = {k: _sub.get(str(v), str(v)) for k, v in (st[0].get("env") or {}).items()}
     d = tempfile.mkdtemp(prefix="prwa.")
     env = dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
-    def sh(cmd, cwd=d + "/w"):
-        return subprocess.run(cmd, shell=True, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    def sh(cmd, cwd=d + "/w", e=env):
+        return subprocess.run(cmd, shell=True, cwd=cwd, env=e, stdin=subprocess.DEVNULL, capture_output=True, text=True)
     try:
         sh("git init -q --bare -b main o.git", d)
         sh("git init -q -b main w", d)
         os.makedirs(d + "/w/scripts")
         open(d + "/w/scripts/suite-inputs-ci.sh", "w").write('#!/usr/bin/env bash\nprintf "%s\\n" "$@" > "' + d + '/argv.txt"\n')
         sh("git add -A && git commit -qm base && git remote add origin ../o.git && git push -q origin main")
-        r = sh("bash -e -c '%s'" % run.replace("'", "'\\''"))
+        r = sh("bash -e -c '%s'" % run.replace("'", "'\\''"), e=dict(env, **step_env))
         got = open(d + "/argv.txt").read() if os.path.exists(d + "/argv.txt") else "(the stand-in was never called)"
         return (r.returncode, got)
     finally:
@@ -166,9 +171,12 @@ def si_problems(jobs, text, execute):
     if "exec bash scripts/suite-inputs-ci.sh" not in r or "mapfile" in r or "< <(" in r or "|| true" in r or "| " in r:
         p.append("suite-inputs: the trace step must `exec bash scripts/suite-inputs-ci.sh` (no pipe, no process substitution: the exit status must be the script's)")
     _m = ((job.get("strategy") or {}).get("matrix") or {}).get("shard")
-    _n = re.search(r'--shard "\$\{\{ matrix\.shard \}\}/(\d+)"', r)
+    _n = re.search(r'--shard "\$SHARD/(\d+)"', r)
     if not _n or _m != list(range(int(_n.group(1)))):
         p.append("suite-inputs: the matrix shard list must be exactly 0..N-1 for the N of `--shard I/N` in the trace step (is %r, N %r)" % (_m, _n and _n.group(1)))
+    _want_env = {"EVENT_NAME": "${{ github.event_name }}", "BASE_REF": "${{ github.base_ref }}", "SHARD": "${{ matrix.shard }}"}
+    if {k: str(v) for k, v in (st[0].get("env") or {}).items()} != _want_env:
+        p.append("suite-inputs: the trace step's env must be exactly %r (the expressions live in env:, never in run:)" % _want_env)
     if (job.get("strategy") or {}).get("fail-fast") is not False:
         p.append("suite-inputs: the shards must not be fail-fast (a red shard must not hide another shard's finding)")
     if not any("strace" in str(x.get("run", "")) for x in (job.get("steps") or [])):
@@ -194,6 +202,11 @@ def problems(text, execute=False):
         p += filter_problems(text)
     if execute:
         p += argv_problems(text)
+    # STRICT: no job's run: carries a ${{ }} expression at all (workflow-permissions-fitness.sh --strict-run-exprs says the same on the text)
+    for _j, _job in jobs.items():
+        for _s in (_job.get("steps") or []):
+            if "${{" in str(_s.get("run", "")):
+                p.append("%s: step %r has a ${{ }} expression inside run: -- bind it in env: and use \"$VAR\"" % (_j, _s.get("name")))
     for j in ("selftests", "eval", "fast", "attest", "gates"):
         if j not in jobs:
             p.append("job %s missing" % j)
@@ -226,8 +239,9 @@ def problems(text, execute=False):
     legs = ((jobs["eval"].get("strategy") or {}).get("matrix") or {}).get("leg")
     if not isinstance(legs, list) or sorted(legs) != sorted(EVAL_LEGS) or len(set(legs)) != len(legs):
         p.append("eval: matrix.leg is %r, want exactly the Makefile EVAL_PARTS %s + one lint<I> leg per EVAL_LINT_N shard %s + extras" % (legs, EVAL_PARTS, EVAL_LINT_LEGS))
-    if "make eval-leg LEG=${{ matrix.leg }}" not in runs("eval"):
-        p.append("eval: the step must run `make eval-leg LEG=${{ matrix.leg }}`")
+    _ev = [x for x in (jobs["eval"].get("steps") or []) if "make eval-leg" in str(x.get("run", ""))]
+    if len(_ev) != 1 or 'make eval-leg LEG="$LEG"' not in str(_ev[0].get("run", "")) or str((_ev[0].get("env") or {}).get("LEG")) != "${{ matrix.leg }}":
+        p.append("eval: the step must run `make eval-leg LEG=\"$LEG\"` with env LEG: ${{ matrix.leg }} (no expression inside run:)")
     if "make check-fast" not in runs("fast"):
         p.append("fast does not run make check-fast")
     # the db job is a two-leg matrix (plain, timescale), fail-fast off, whose leg reaches make through DB_VARIANT
@@ -410,7 +424,7 @@ mutants = {
     "eval matrix misses a lint shard leg": mutate(LEGS_SRC, LEGS_SRC.replace(" lint0,", "", 1)),
     "eval matrix misses the extras leg": mutate(LEGS_SRC, LEGS_SRC.replace(", extras", "", 1)),
     "eval matrix names a part the Makefile lacks": mutate(LEGS_SRC, LEGS_SRC.replace(", extras", ", extras, ghost", 1)),
-    "eval leg ignores the matrix": mutate("make eval-leg LEG=${{ matrix.leg }}", "make eval-leg LEG=core"),
+    "eval leg ignores the matrix": mutate('make eval-leg LEG="$LEG"', "make eval-leg LEG=core"),
     "db matrix loses the timescale leg": mutate("variant: [plain, timescale]", "variant: [plain]"),
     "db matrix loses the plain leg": mutate("variant: [plain, timescale]", "variant: [timescale]"),
     "db matrix turns fail-fast on": mutate("      fail-fast: false\n      matrix:\n        variant:", "      fail-fast: true\n      matrix:\n        variant:"),
@@ -478,7 +492,12 @@ mutants = {
     "suite-inputs master push traces against a base (--base HEAD)": ("EXEC", mutate("args=(--all)", "args=(--all --base HEAD)")),
     "suite-inputs matrix loses a shard": mutate("        shard: [0, 1, 2, 3]\n    timeout-minutes: 15", "        shard: [0, 1, 2]\n    timeout-minutes: 15"),
     "suite-inputs shards turn fail-fast on": mutate("      fail-fast: false\n      matrix:\n        shard: [0, 1, 2, 3]", "      fail-fast: true\n      matrix:\n        shard: [0, 1, 2, 3]"),
-    "suite-inputs trace step runs the wrong shard count": ("EXEC", mutate('--shard "${{ matrix.shard }}/4"', '--shard "${{ matrix.shard }}/3"')),
+    "suite-inputs trace step interpolates matrix.shard in run": mutate('--shard "$SHARD/4"', '--shard "${{ matrix.shard }}/4"'),
+    "suite-inputs trace step interpolates base_ref in run": mutate('git fetch --no-tags origin "$BASE_REF"', 'git fetch --no-tags origin "${{ github.base_ref }}"'),
+    "suite-inputs SHARD env bound to the wrong expression": mutate("          SHARD: ${{ matrix.shard }}\n        run: |\n          if [", "          SHARD: ${{ strategy.job-index }}\n        run: |\n          if ["),
+    "selftests shard interpolated in run": mutate('--shard "$SHARD/$EVIDENCE_SHARDS"', '--shard "${{ matrix.shard }}/$EVIDENCE_SHARDS"'),
+    "mutation-modes suites interpolated in run": mutate('ci-mutation-shard.sh "$SUITES" "$LEG_I" "$LEG_N"', 'ci-mutation-shard.sh "${{ matrix.suites }}" "$LEG_I" "$LEG_N"'),
+    "suite-inputs trace step runs the wrong shard count": ("EXEC", mutate('--shard "$SHARD/4"', '--shard "$SHARD/3"')),
     "suite-inputs master push loses --all": ("EXEC", mutate("args=(--all)", "args=()")),
     "suite-inputs tracer call loses --tracer": ("EXEC", mutate('--tracer scripts/suite-inputs-check.sh "${args[@]}"', '"${args[@]}"')),
     "gates.needs drops suite-inputs": mutate("needs: [selftests, eval, fast, attest, suite-inputs, module-rules, mutation-modes]", "needs: [selftests, eval, fast, attest, module-rules]"),

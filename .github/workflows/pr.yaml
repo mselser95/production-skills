@@ -171,10 +171,11 @@ jobs:
           # cache-aware shard plan: on a PR the suites whose declared inputs the PR left alone are predicted hits (sticky bin, ~0 weight).
           # Every shard computes the same plan from the same base sha (fetch-depth 0); on a master push (verify: every hit re-runs) it is empty = the plain plan.
           SHARD_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+          SHARD: ${{ matrix.shard }}
         run: |
           GOBIN="$(go env GOPATH)/bin"
           export PATH="$GOBIN:$PATH"
-          bash scripts/evidence-record.sh --run selftests --shard "${{ matrix.shard }}/$EVIDENCE_SHARDS"
+          bash scripts/evidence-record.sh --run selftests --shard "$SHARD/$EVIDENCE_SHARDS"
 
       # A LIE (a cached entry the verify re-run contradicts) fails the run once; the wrapper has already repaired the entry in the cache dir and
       # left the marker `<cache dir>.lie`. Without the next two pieces the repaired bundle would never be saved (the save needs a green job),
@@ -243,7 +244,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: eval harness (hermetic) -- ${{ matrix.leg }}
-        run: make eval-leg LEG=${{ matrix.leg }}
+        env:
+          LEG: ${{ matrix.leg }}
+        run: make eval-leg LEG="$LEG"
 
   # EVERYTHING THAT DOES NOT NEED THE SHARDS' EVIDENCE, from t=0 (S23). It used to run in the
   # aggregator after the shards finished, adding ~65 s to the critical path. Each gate still
@@ -653,14 +656,18 @@ jobs:
         run: sudo apt-get install -y --no-install-recommends strace
       - name: trace the cached rows
         # ONE exec, no pipe and no process substitution: the step's exit status IS the script's (a missing base, an unreadable tsv or a missing strace is exit 2 = red)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          SHARD: ${{ matrix.shard }}
         run: |
-          if [ "${{ github.event_name }}" = pull_request ]; then
-            git fetch --no-tags origin "${{ github.base_ref }}"
-            args=(--base "origin/${{ github.base_ref }}")
+          if [ "$EVENT_NAME" = pull_request ]; then
+            git fetch --no-tags origin "$BASE_REF"
+            args=(--base "origin/$BASE_REF")
           else
             args=(--all)
           fi
-          exec bash scripts/suite-inputs-ci.sh --tracer scripts/suite-inputs-check.sh "${args[@]}" --shard "${{ matrix.shard }}/4"
+          exec bash scripts/suite-inputs-ci.sh --tracer scripts/suite-inputs-check.sh "${args[@]}" --shard "$SHARD/4"
 
   # THE REQUIRED CHECK, and the job named `gates` on purpose: a required status check keys on
   # this name. It does no work of its own: it fails unless EVERY job it needs succeeded.
@@ -817,7 +824,8 @@ jobs:
         id: gate
         env:
           MUT_BASE: ${{ github.event_name == 'push' && github.event.before || '' }}
-        run: bash scripts/ci-mutation-shard.sh --gate-check "${{ matrix.suites }}" | tee -a "$GITHUB_OUTPUT"
+          SUITES: ${{ matrix.suites }}
+        run: bash scripts/ci-mutation-shard.sh --gate-check "$SUITES" | tee -a "$GITHUB_OUTPUT"
 
       - name: python + PyYAML (the --attest of evidence-cache-ci parses YAML, so its control needs it)
         if: steps.gate.outputs.run == 'yes'
@@ -842,7 +850,10 @@ jobs:
         # `before`, else (a pull request) the merge base with origin/master. An unchanged suite prints "skipped: inputs unchanged (<key>)" and passes.
         env:
           MUT_BASE: ${{ github.event_name == 'push' && github.event.before || '' }}
-        run: bash scripts/ci-mutation-shard.sh "${{ matrix.suites }}" "${{ matrix.i }}" "${{ matrix.n }}"
+          SUITES: ${{ matrix.suites }}
+          LEG_I: ${{ matrix.i }}
+          LEG_N: ${{ matrix.n }}
+        run: bash scripts/ci-mutation-shard.sh "$SUITES" "$LEG_I" "$LEG_N"
 
   # THE DATABASE MODULE'S BOOTSTRAP TEST, on a real PostgreSQL (Docker is preinstalled
   # on ubuntu-latest). Before this job the 107-assertion test existed and nothing ran
