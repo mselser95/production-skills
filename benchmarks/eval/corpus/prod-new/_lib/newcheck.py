@@ -5,6 +5,8 @@ directory and checked: structure by parsing, behaviour by running `make` there (
 -> gate must go red; pristine -> green). Exit 0 pass / 1 fail / 2 grader error; one JSON line."""
 import atexit, os, re, shutil, subprocess, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "lib"))
+import gitenv  # noqa: E402
 from common import top_blocks, has_items, materialise, run_checks
 
 _TMPS = []
@@ -31,7 +33,7 @@ def _scratch(ctx):
     _TMPS.append(d)
     materialise(ctx["files"], d)
     subprocess.run(["git", "init", "-q", d], capture_output=True,
-                   env={"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"})
+                   env={"PATH": os.environ.get("PATH", ""), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", **gitenv.NOMAINT})
     return d
 
 

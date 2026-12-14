@@ -20,6 +20,9 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "lib"))
+import gitenv  # noqa: E402
+
 SLACK = 3
 MAX_FP_SEEDED = 5
 MAX_SPECIFIC_WIDTH = 12   # a finding wider than this earns no credit
@@ -57,7 +60,7 @@ def fail_error(msg, kind):
 
 def git(workdir, *args):
     return subprocess.run(["git", "-C", workdir] + list(args), check=True,
-                          stdout=subprocess.PIPE).stdout
+                          stdout=subprocess.PIPE, env=gitenv.with_nomaint()).stdout
 
 
 HOST_DIRS = (".claude/", ".codex/", ".agents/")
