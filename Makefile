@@ -25,7 +25,7 @@
 
 SHELL := /usr/bin/env bash
 PROBES := _shared/probes
-.PHONY: help suite suite-status forward-clock pin-drift hooks doctor prepush prepush-registry prepush-summary prepush-hygiene check-fast verify ci-status ci-durations selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants flake-ledger
+.PHONY: help suite suite-status forward-clock grype-db-bump pin-drift hooks doctor prepush prepush-registry prepush-summary prepush-hygiene check-fast verify ci-status ci-durations selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants flake-ledger
 
 help:
 	@echo "doctor      read-only environment check (python3+PyYAML under -I, shellcheck, actionlint/gitleaks pins, go, hooks, docker/strace/gh/ssh info); one line per item with the fix; exit 1 if a REQUIRED one is missing"
@@ -47,6 +47,7 @@ help:
 	@echo "token-report    agent token cost per (agentType, model) from ~/.claude* transcripts; exit 1 if tokens/completed rose >25%"
 	@echo "token-baseline  re-record benchmarks/token-baseline.md (a trend, not a gate; reads \$$HOME, not in check-fast)"
 	@echo "skill-weight-baseline  re-record benchmarks/skill-weight-baseline.md for the skills whose files changed (SKILLS=a,b names them, ALL=1 all) (the file-list and +5 % ratchet of the EAGER and REACHABLE sets; deliberate, never part of a gate run)"
+	@echo "grype-db-bump   bump the pinned grype DB (scripts/grype-db.pin) of the image-scan jobs to the current one, checksum-verified"
 	@echo "forward-clock   the date time-bomb guard: every suite of scripts/forward-clock-suites.txt with the clock +30 and +365 days ahead (heavy; its cheap tier is in the selftests)"
 	@echo "pin-drift  MANUAL report: every pinned image digest / action SHA vs what its tag resolves to today (network metadata only, no pulls; never in CI; --json via ARGS=--json)"
 	@echo "eval        skill-eval harness: selftest + corpus lint (hermetic, no agent, not in check-fast)"
@@ -317,6 +318,10 @@ selftest-weights:
 # cheap tier runs at +365 inside the selftests (scripts/tests/forward-clock-suites-selftest.sh), so CI has it; this target is the full run.
 forward-clock:
 	@bash scripts/forward-clock-check.sh
+
+# Bump the pinned grype DB of the image-scan CI jobs (scripts/grype-db.pin) to anchore's current one, checksum-verified. Deliberate: commit the result.
+grype-db-bump:
+	@bash scripts/grype-db-bump.sh
 
 # A MANUAL report, never a gate: it makes network requests (registry metadata over HTTPS, `gh api`), so it is
 # in no CI job, no schedule and not in check-fast. It never edits a pin and always exits 0 (2 on a usage error).

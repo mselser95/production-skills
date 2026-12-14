@@ -1097,6 +1097,10 @@ jobs:
   # The base image layers are cached by the Dockerfile's hash, which carries its base digests.
   image-scan-proof:
     runs-on: ubuntu-latest
+    # The pinned DB is the only DB: no fetch on scan, and no 5-day built-age refusal (grype-db-age.sh owns staleness).
+    env:
+      GRYPE_DB_AUTO_UPDATE: "false"
+      GRYPE_DB_VALIDATE_AGE: "false"
     # The attest step below is the template's own (ci.yaml docker-build): this is the only
     # job here that builds an image a step attests, so it is the only one with write scopes.
     permissions:
@@ -1105,13 +1109,19 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      # grype's vulnerability DB is ~60 s of a cold run: cached per UTC day (it is rebuilt daily).
-      - id: day
-        run: echo "day=$(date -u +%F)" >>"$GITHUB_OUTPUT"
+      # grype's vulnerability DB is PINNED by content (scripts/grype-db.pin: URL + sha256), not fetched
+      # daily: the imported DB is cached by that sha256, so a commit scans the same DB tomorrow and the
+      # first run of a day is not cold. Staleness: grype-db-age.sh WARNs at 7 days, FAILs at 30.
+      - id: dbpin
+        run: echo "sha=$(bash scripts/grype-db-pin.sh sha)" >>"$GITHUB_OUTPUT"
       - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: ${{ runner.temp }}/grype-db
-          key: grype-db-${{ steps.day.outputs.day }}
+          key: grype-db-${{ steps.dbpin.outputs.sha }}
+      - name: the pinned grype DB - fresh enough, hashes to the pin, imported offline
+        run: |
+          bash scripts/grype-db-age.sh
+          bash scripts/grype-db-pin.sh prepare "$RUNNER_TEMP/grype-db" prod-new/template/scripts/vuln-scan.sh
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - name: instantiate the template
         run: bash scripts/instantiate-template.sh "$RUNNER_TEMP/scaffold" svc mselser95
@@ -1162,15 +1172,25 @@ jobs:
 
   image-scan-planted:
     runs-on: ubuntu-latest
+    # The pinned DB is the only DB: no fetch on scan, and no 5-day built-age refusal (grype-db-age.sh owns staleness).
+    env:
+      GRYPE_DB_AUTO_UPDATE: "false"
+      GRYPE_DB_VALIDATE_AGE: "false"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      # grype's vulnerability DB is ~60 s of a cold run: cached per UTC day (it is rebuilt daily).
-      - id: day
-        run: echo "day=$(date -u +%F)" >>"$GITHUB_OUTPUT"
+      # grype's vulnerability DB is PINNED by content (scripts/grype-db.pin: URL + sha256), not fetched
+      # daily: the imported DB is cached by that sha256, so a commit scans the same DB tomorrow and the
+      # first run of a day is not cold. Staleness: grype-db-age.sh WARNs at 7 days, FAILs at 30.
+      - id: dbpin
+        run: echo "sha=$(bash scripts/grype-db-pin.sh sha)" >>"$GITHUB_OUTPUT"
       - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: ${{ runner.temp }}/grype-db
-          key: grype-db-${{ steps.day.outputs.day }}
+          key: grype-db-${{ steps.dbpin.outputs.sha }}
+      - name: the pinned grype DB - fresh enough, hashes to the pin, imported offline
+        run: |
+          bash scripts/grype-db-age.sh
+          bash scripts/grype-db-pin.sh prepare "$RUNNER_TEMP/grype-db" prod-new/template/scripts/vuln-scan.sh
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: prod-new/template/go.mod
@@ -1184,13 +1204,12 @@ jobs:
           # yaml.v2 2.2.2 (GHSA-6q6q-88xp-6f2r, High, fixed in 2.2.4), called from the binary.
           go get gopkg.in/yaml.v2@v2.2.2
           printf 'package main\n\nimport "gopkg.in/yaml.v2"\n\nfunc init() {\n\tvar v any\n\t_ = yaml.Unmarshal([]byte("a: 1"), &v)\n}\n' >cmd/svc/planted.go
-          go build -o /dev/null ./cmd/svc
       # `docker buildx build`, not the action: this image is a mutant that is never shipped or
       # attested, so workflow-permissions-fitness rule 6 (a build whose digest nothing attests)
       # does not apply. The digest is buildx's own metadata, the value the action outputs.
       - name: build the planted image
         run: |
-          docker buildx build --sbom=true --provenance=mode=min -f "$RUNNER_TEMP/planted/docker/Dockerfile" \
+          docker buildx build --sbom=false --provenance=false -f "$RUNNER_TEMP/planted/docker/Dockerfile" \
             --metadata-file "$RUNNER_TEMP/planted-meta.json" \
             --output "type=oci,dest=$RUNNER_TEMP/planted-image.oci.tar" "$RUNNER_TEMP/planted"
           d=$(jq -r '."containerimage.digest"' "$RUNNER_TEMP/planted-meta.json")
