@@ -42,7 +42,7 @@ if [[ "$mode" == check-wiring ]]; then
   files=()
   while IFS= read -r f; do files+=("$f"); done < <(find "$root/.github/workflows" -maxdepth 1 -type f \( -name '*.yaml' -o -name '*.yml' \) 2>/dev/null | sort)
   [[ -f "$root/Makefile" ]] && files+=("$root/Makefile")
-  for f in "${files[@]}"; do
+  for f in ${files[@]+"${files[@]}"}; do
     # strip comment lines: a comment that mentions `kubectl apply` deploys nothing
     body=$(grep -vE '^[[:space:]]*#' "$f" || true)
     if [[ "$f" == */Makefile ]]; then
