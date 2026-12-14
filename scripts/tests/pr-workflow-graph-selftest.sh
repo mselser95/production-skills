@@ -324,6 +324,34 @@ def problems(text, execute=False):
         p.append("attest does not run scripts/time-budget-check.py over the merged results of THIS run (--results .evidence/results.tsv --run $EVIDENCE_RUN_ID)")
     elif "continue-on-error" in tb[0]:
         p.append("attest time budget step is continue-on-error (it could never fail)")
+    # EVERY artifact upload (public repo) is preceded, in its job, by a scan step (scripts/artifact-secret-scan.sh) that runs on
+    # every path the upload can run on: `if: always()`, optionally narrowed ONLY by the job's own checkout having succeeded
+    # (no checkout = no scripts/ = exit 127, run 49404304272); with no such conjunct no run step may precede the checkout. The
+    # upload requires that scan's success, so a skipped or failed scan never publishes.
+    for _j, _job in jobs.items():
+        _st = _job.get("steps") or []
+        for _i, _s in enumerate(_st):
+            if not str(_s.get("uses", "")).startswith("actions/upload-artifact"):
+                continue
+            _w = "%s: upload step %r" % (_j, _s.get("name"))
+            _c = [x for x in _st[:_i] if "artifact-secret-scan.sh" in str(x.get("run", "")) and x.get("id")]
+            if not _c:
+                p.append(_w + " is not preceded by an artifact-secret-scan.sh step with an id")
+                continue
+            _sc = _c[-1]
+            _ck = [x for x in _st[:_i] if str(x.get("uses", "")).startswith("actions/checkout@")]
+            if "continue-on-error" in _sc:
+                p.append(_w + ": its scan step is continue-on-error")
+            if "steps.%s.outcome == 'success'" % _sc["id"] not in str(_s.get("if", "")) or "always()" not in str(_s.get("if", "")):
+                p.append(_w + " does not require always() and its scan's outcome == 'success'")
+            _m = re.fullmatch(r"always\(\)(?: && steps\.([\w-]+)\.outcome == 'success')?", str(_sc.get("if", "")).strip())
+            if not _m:
+                p.append(_w + ": its scan step's if must be always() (plus at most the checkout's success), is %r" % _sc.get("if"))
+            elif _m.group(1):
+                if not any(x.get("id") == _m.group(1) for x in _ck):
+                    p.append(_w + ": its scan's if names %r, which is not a preceding checkout step" % _m.group(1))
+            elif not _ck or any("run" in x for x in _st[:_st.index(_ck[0])]):
+                p.append(_w + ": its scan is bare always() but a run step precedes the checkout (the scripts may be absent)")
     # the Go build cache of `selftests` (S28): restored everywhere, saved only by shard 0 of a push to master, keyed by content
     st = jobs["selftests"]["steps"]
     def idx(pred):
@@ -536,6 +564,11 @@ mutants = {
     "attest stops running the time budget": mutate("python3 -I -B scripts/time-budget-check.py --results", "echo skipped # "),
     "attest time budget loses its run id": mutate(' --run "$EVIDENCE_RUN_ID" --tolerance 2', ' --tolerance 2'),
     "attest time budget step is continue-on-error": mutate("      - name: time budget (gates fail over 2x, suites advisory)\n", "      - name: time budget (gates fail over 2x, suites advisory)\n        continue-on-error: true\n"),
+    "attest scan loses its checkout conjunct while a run step precedes the checkout": mutate("if: always() && steps.checkout.outcome == 'success'\n        env:\n          # the attest job has no Go", "if: always()\n        env:\n          # the attest job has no Go"),
+    "attest scan narrowed to success()": mutate("if: always() && steps.checkout.outcome == 'success'\n        env:\n          # the attest job has no Go", "if: success()\n        env:\n          # the attest job has no Go"),
+    "shard evidence scan narrowed to success()": mutate("      - name: scan the shard evidence before it is published\n        id: artscan\n        if: always()", "      - name: scan the shard evidence before it is published\n        id: artscan\n        if: success()"),
+    "fast-lines scan narrowed to failure()": mutate("      - name: scan the check-fast evidence lines before they are published\n        id: artscan\n        if: always()", "      - name: scan the check-fast evidence lines before they are published\n        id: artscan\n        if: failure()"),
+    "fast-lines upload stops requiring its scan": mutate("        if: always() && steps.artscan.outcome == 'success'\n        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n        with:\n          name: fast-lines", "        if: always()\n        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n        with:\n          name: fast-lines"),
     "attest stops merging the fast lines": mutate('f="$RUNNER_TEMP/fast/results.tsv"', 'f="$RUNNER_TEMP/none/results.tsv"'),
 }
 check("control: an unmutated re-parse of the same text is green", problems(src) == [])

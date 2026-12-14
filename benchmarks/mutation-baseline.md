@@ -133,7 +133,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `mutation-baseline-selftest.sh` | 72 |
 | `crud-checkfast-parity-selftest.sh` | 10 |
 | `plan-dag-selftest.sh` | 356 |
-| `pr-workflow-graph-selftest.sh` | 100 |
+| `pr-workflow-graph-selftest.sh` | 105 |
 | `registration-parity-selftest.sh` | 293 |
 | `repo-units-selftest.sh` | 67 |
 | `run-once-fail-lines-selftest.sh` | 55 |
