@@ -80,3 +80,77 @@ static jobs; the 120 s weight budget and the heavy refusal are unchanged). A typ
 `evidence-shard`, `skill-weight` and `undefined-helper-check` selftests (the last also pinned to the gate input). Gates: `gates-are-driven-template`, `gates-are-driven-scripts`,
 `time-budget`, `undefined-helper`. `scripts/tests/prepush-guard-selftest.sh` pins the mechanism (51 ok) and replays the REAL rows.
 Mutation: deleting the time-budget, gates-are-driven-template or template-vendored-list row turns its replay case RED.
+
+## Re-measure 2026-12-13 (second section; the numbers above stay as measured)
+
+Since the first measure the guard gained 31 read-derived rows (baf73207), `@eval` leg selection (69bce5f4), a per-push wall budget with
+deferral (7181730e, cbc1ebc7) and `@catcher` rows. Same method, same ground truth (CI failures per head), with the three changes below.
+
+### Method, and how it differs from the first section (honest)
+
+- Heads: the newest 100 master pushes that have a `pr.yaml` run, 2026-12-12 15:54Z to 12-14 01:21Z (the shared `scripts/ci-status.sh` cache holds
+  exactly the newest 100 runs; the task asked for ~120, paging for more was outside "cached API use only"). A head is a PUSH TIP, not a
+  first-parent commit: most pushes are merges of `origin/master` into a branch, so the first-parent walk of the first section follows the branch
+  side and misses most pushes (12 of 120 first-parent commits had a run, 100 of 100 tips do).
+- Diff of a head: `merge-base(head, previous push tip)..head`, i.e. what the guard computes at push time over the master tip. Plan:
+  `prepush-guard.sh --plan` against TODAY's mapping tables (so the heads are judged by the current rows).
+- Ground truth: 27 success, 44 failure, 29 cancelled (no verdict). Failures from `scripts/ci-status.sh failures <sha>` (cached per run id).
+  Items: 122 failing items over the 44 failed runs. A red master is inherited by every later head until fixed, so the new `first-seen` view
+  counts an item only at the first failing run it appears in (30 items): that is the head that most likely introduced it, and it is the
+  recall that answers "would the guard have stopped the push that broke master". The first section's `own head` view is the all-items row
+  (it was 29 items in 11 runs then; 122 in 44 now, mostly inherited, so the two all-items figures are NOT like for like).
+- Verdicts: `selected` = the head's own plan has a `select` line for the failing suite / gate job / eval leg; `deferred` = a `defer` line
+  (the guard names it, CI runs it); `missed` = neither.
+- Reproduce (everything under `benchmarks/prepush-recall/`; needs the ci-status cache of 100 runs, no network beyond it):
+  `bash scripts/ci-status.sh failures <sha>` for each failed sha in `jq -r '.workflow_runs[]|select(.conclusion=="failure")|.head_sha' ~/.cache/ci-status/runs.json`
+  (fills `failures-<run id>.txt`), then `bash benchmarks/prepush-recall/plans.sh ~/.cache/ci-status/runs.json <outdir>` and
+  `python3 -I benchmarks/prepush-recall/classify.py <outdir> ~/.cache/ci-status`. A later run sees later heads: the window slides.
+
+### Result
+
+| view | items | selected | deferred | missed | recall (selected) | recall (selected+deferred) |
+|---|---|---|---|---|---|---|
+| all items, own head, mapping as of this measure | 122 | 24 | 2 | 96 | 20% | 21% |
+| first-seen items (the introducing head), same mapping | 30 | 10 | 1 | 19 | 33% | 37% |
+| first-seen, with the two data fixes below | 30 | 16 | 1 | 13 | 53% | 57% |
+| first-seen, excluding the 8 environment-only items | 22 | 16 | 1 | 5 | 73% | 77% |
+
+Then -> now, on the first section's own-head view: 24% -> 41% -> 20% (all items) is a change of population, not of guard (see method); on the
+introducing-head view the first section had no such cut. Plan cost (estimate = suite weight / 4 workers, the 120 s weight budget and the 60 s
+wall budget unchanged): median 17 s, p90 45 s, max 67 s over the 100 heads (first section: 6 s / 43 s over a different head population; these
+heads carry more selftest and pr.yaml changes). Wall time of `--plan` itself: median 2 s, p90 3 s. 39 of 100 plans print at least one `defer`.
+
+### Every remaining miss (first-seen items, after the fixes)
+
+| head | failing check | why the guard cannot select it |
+|---|---|---|
+| e766e498, c24e2d95, 2a6caee0, cbbfba6f | CI job `suite inputs (trace the cached rows, shard 2 of 4)`: `select-example-selftest.sh` exited 1 under strace | ENVIRONMENT-ONLY and CI-only: `strace: ptrace(PTRACE_LISTEN): Input/output error` on the runner; the guard runs no strace leg. Four heads, one cause: a flake finding for `scripts/suite-inputs-ci.sh`, not a mapping gap |
+| 65691850 (kp1, kp2, kp3) | eval harness legs kp1/kp2/kp3: `7ax/7ay mutant RED on 'slow' -- timed out` | ENVIRONMENT-ONLY: a timeout under runner load; the head changed no eval input (the same case failed in `core` at ba40e970 and kp1 at 04535396) |
+| 16db7004 | `eval-promotion-selftest.sh`: `pending-probe allowance expired (2026-12-14)` | ENVIRONMENT-ONLY: the clock; no push changed anything, CI crossed the date at 00:05Z |
+| 672adb83 | `mutation-modes (lint-parallel 0..12/13)` | CI-ONLY leg: mutation modes cost minutes; the guard runs default modes (unchanged from the first section) |
+| a3099d4c | `monorepo-root-ci-selftest.sh` (parity: the go root leg lacks the unit's `go build -trimpath` step) | no mapping can help: the head's own diff is `benchmarks/eval/selftest.sh`; the break came with the master side of the merge (semantic merge conflict). `monorepo-root-ci` IS a `@catcher` and was selected at 40476c9c, where it was the head's own change |
+| e766e498 | eval leg `core`, case `7ev1 failed grader check keeps g.out + meta` | unclassified: no `benchmarks/eval` input in the diff (suite-inputs-ci.sh, weights, baseline); repeats at c96c48a1; most likely load or `/tmp` |
+| 6e0357f4 | CI job `fast gates` | unclassified: the cached log slice holds no FAIL line (diff is pr.yaml + a note); would need the raw job log |
+| bf3c8b4c | eval leg `extras`: `grade_ops-selftest: FAIL 1` | unclassified: the diff touches no prod-ops input; no detail in the cached slice |
+| fab84e08 (DEFERRED, counted apart) | `evidence-shard-selftest.sh` | the guard named it and left it to CI under the wall budget; it is the only deferred item |
+
+Three of the 13 misses are unclassified because the cached failure slice keeps only `FAIL` lines. 8 are environment-only, 1 CI-only, 1 a merge interaction.
+
+### What the re-measure fixed (data rows + replay cases)
+
+Two misses had a data cause and 6 items between them (`benchmarks/prepush-extra-inputs.tsv`, bottom, with the evidence in a comment):
+- 04535396: five `assembled-unit-<db>-selftest.sh` (cassandra, clickhouse, dynamodb, oracle, sqlserver) failed at once. Each runs the lib's recogniser
+  over the REAL clickhouse and sqlserver module selftests and assembles its own module; the push changed the sqlserver selftest and check script.
+  All five were `.` rows with no extras row: five rows now name the lib, `scripts/assemble.py`, the two module selftests and their module dir.
+- e8ff9e6e (and its inherited a32834c2): `prepush-budget-selftest.sh` counted 10 eval parts where it expected 9; it reads the part list
+  (`benchmarks/eval/selftest.sh`) and weights (`benchmarks/prepush-eval-weights.tsv`), neither among its inputs. Both appended to its row.
+
+`scripts/tests/prepush-guard-selftest.sh` gained two replay cases (04535396 selects the five suites; the eval-weights change selects the budget
+selftest), 53 ok. Mutation: restoring the old table turns exactly those two cases RED (51 ok, 2 failed); revert GREEN.
+
+### Not proven
+
+- Recall is over failures CI saw: 29 of 100 heads were cancelled by a newer push and carry no verdict, so a failure on them is invisible.
+- The three unclassified misses may be selectable; the cached failure slice cannot say.
+- The window is 100 tips, 44 failed runs, about 1.5 days of master during a very busy run of pushes; the percentages move by several points per item.
+- Heads are judged against today's tables: a miss that an older table also had counts the same; a row added since counts as a catch the guard did not make at the time.
