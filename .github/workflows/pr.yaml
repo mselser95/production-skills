@@ -1094,6 +1094,13 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # grype's vulnerability DB is ~60 s of a cold run: cached per UTC day (it is rebuilt daily).
+      - id: day
+        run: echo "day=$(date -u +%F)" >>"$GITHUB_OUTPUT"
+      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ${{ runner.temp }}/grype-db
+          key: grype-db-${{ steps.day.outputs.day }}
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - name: instantiate the template
         run: bash scripts/instantiate-template.sh "$RUNNER_TEMP/scaffold" svc mselser95
@@ -1123,12 +1130,14 @@ jobs:
         env:
           VULN_SCAN_IMAGE_TAR: ${{ runner.temp }}/svc-image.oci.tar
           VULN_SCAN_IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-db
         run: bash scripts/vuln-scan.sh "$RUNNER_TEMP/out-clean"
       - name: mutant - a scan bound to a DIFFERENT digest than the attested one is refused
         working-directory: ${{ runner.temp }}/scaffold
         env:
           VULN_SCAN_IMAGE_TAR: ${{ runner.temp }}/svc-image.oci.tar
           ATTESTED: ${{ steps.build.outputs.digest }}
+          GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-db
         run: |
           [[ "$ATTESTED" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no attested digest: '$ATTESTED'" >&2; exit 1; }
           first=${ATTESTED:7:1}; swap=0; [[ "$first" == 0 ]] && swap=1
@@ -1144,6 +1153,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # grype's vulnerability DB is ~60 s of a cold run: cached per UTC day (it is rebuilt daily).
+      - id: day
+        run: echo "day=$(date -u +%F)" >>"$GITHUB_OUTPUT"
+      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ${{ runner.temp }}/grype-db
+          key: grype-db-${{ steps.day.outputs.day }}
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: prod-new/template/go.mod
@@ -1174,6 +1190,7 @@ jobs:
         env:
           VULN_SCAN_IMAGE_TAR: ${{ runner.temp }}/planted-image.oci.tar
           VULN_SCAN_IMAGE_DIGEST: ${{ env.PLANTED_DIGEST }}
+          GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-db
         run: |
           out="$RUNNER_TEMP/out-planted"
           if bash scripts/vuln-scan.sh "$out" >"$RUNNER_TEMP/planted.log" 2>&1; then
