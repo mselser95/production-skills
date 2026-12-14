@@ -53,6 +53,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `pin-drift-selftest.sh` | 32 |
 | `policy-coverage-selftest.sh` | 10 |
 | `prepush-budget-selftest.sh` | 27 |
+| `prepush-checkfast-selection-selftest.sh` | 37 |
 | `suite-stamp-selftest.sh` | 15 |
 | `prepush-extra-inputs-replay-selftest.sh` | 16 |
 | `prepush-guard-selftest.sh` | 69 |
@@ -158,4 +159,4 @@ master CI evidence (per-shard results.tsv) when it does.
 | `sqlite-a-selftest.sh` | 14 |
 | `sqlite-b-selftest.sh` | 68 |
 | `sqlite-c-selftest.sh` | 55 |
-| **total** | **10546** |
+| **total** | **10583** |
