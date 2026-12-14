@@ -270,3 +270,17 @@ Sensitivity (halving or doubling the service-time spread, overload factor, timeo
 (0.7 at one worker); the assumption that moves the item count is the service time itself, Q scaling as 1 / S. Does NOT transfer: Poisson
 arrivals, exponential or gamma service, no retries, abandonment exactly at the timeout, expired work still served, stationary service
 time. Rerun about 25 s CPU, byte-identical on the same Python. Still unmeasured: batch size vs tail latency, cache TTL vs staleness.
+
+## Eleventh measurement: consumer-fetch-batching-and-inflight-cap batch size vs redelivery and tail latency (p163)
+
+A simulation a stdlib harness answers, not in the 16-row table. Harness `benchmarks/card-thresholds/batch_size_bench.py` (one consumer,
+lognormal handling time mean 0.1 s p99 0.5 s, 0.05 s fetch, 60 s ack deadline, a common downstream slowdown factor, seed 20261212).
+Statistic `card_B60_max_slowdown_x_batch_time_over_deadline_le_1pct = 6`: the card's 60-message batch rode out a 6 times slowdown with
+under 1 percent of batches redelivered (4.2 percent at 8); independent batch time p99 was 8.2 s against the rule's 30 s. The card's rule was
+corrected, not reversed: batch size times the p99 is the same as batch times mean times 5 only when the p99 is 5 times the mean (mean 0.2 s
+gave 4 times, 0.05 s gave 8); the card now sizes from mean times a named slowdown. Tail latency: at 0.9 of the B = 1 capacity the p99 was
+minimised at B = 4 with a batch ack and 16 with a per-message ack (27 percent lower p99), and nothing was bought past that because the
+consumer takes only what is queued. Sensitivity (mean, p99, deadline, fetch cost halved and doubled, utilisation 0.45 to 0.95) moved the
+slowdown 3 to 12 and the best B 2 to 8. Does NOT transfer: independent lognormal times with one common slowdown, sequential handling, deadline
+from the fetch and no prefetch queue, Poisson arrivals, no linger window. Rerun about 26 s CPU, byte-identical on the same Python. Still
+unmeasured: cache TTL vs staleness.

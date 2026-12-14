@@ -182,7 +182,8 @@ prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest.sh	49
 prod-new/modules/service-java/scripts/tests/service-java-a-selftest.sh	57
 prod-new/modules/service-java/scripts/tests/service-java-b-selftest.sh	57
 prod-new/modules/service-java/scripts/tests/service-java-c-selftest.sh	58
-prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest.sh	127
+prod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftest.sh	43
+prod-new/modules/service-kotlin/scripts/tests/service-kotlin-b-selftest.sh	45
 prod-new/modules/service-node/scripts/tests/lock-verify-selftest.sh	16
 prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	66
 prod-new/modules/service-php/scripts/tests/service-php-selftest.sh	41

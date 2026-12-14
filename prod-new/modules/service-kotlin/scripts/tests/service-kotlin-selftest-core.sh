@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2015,SC2016,SC2030,SC2031
-# service-kotlin-selftest.sh: drives service-kotlin-check.sh against the real template (green control) and
+# service-kotlin-selftest-core.sh (run as service-kotlin-{a,b}-selftest.sh): drives service-kotlin-check.sh against the real template (green control) and
 # against one mutation per rule. Every case asserts that the mutation APPLIED (a vacuous edit is a failure)
 # and that the check goes RED with that rule's name AND the failure message. Hermetic, seconds.
 #   SELFTEST_CHECK=PATH      run another copy of the check (the neuter script uses it)
@@ -19,6 +19,83 @@ if [ -f "$MOD/module.json" ]; then MANI=1; echo "manifest cases: run"; else MANI
 [ -z "${SELFTEST_ANNOUNCE_ONLY:-}" ] || exit 0
 CNT=${SELFTEST_COUNT_ONLY:-}; WOULD=0
 TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
+# ---- PARTS. The repo runs this engine as service-kotlin-{a,b}-selftest.sh (the whole took ~84 s on a CI shard, over the 50 s a half may take);
+# each wrapper sets SELFTEST_PART and runs this file. A part runs the rules the table below gives it: every rule (the first word of a
+# case's call text) owned by EXACTLY ONE part. A rule the source runs (a `mut`/`mutfn` first word or a `dispatch "<rule> ..."`) that no row
+# owns, a row whose rule no case uses, and a rule owned twice are each a FAIL in EVERY part, so a rule cannot fall out of the union unnoticed.
+# SELFTEST_ONLY (set, a regex over the call text) wins over SELFTEST_PART; neither set = every case (the module's single suite).
+# `control` runs in every part and is owned by none. SELFTEST_OWNERSHIP_ONLY=1 prints the ownership verdict and stops (the suite runs it on mutated copies of this file).
+#own alert-rules a
+#own ancestors b
+#own arch-test b
+#own ascii b
+#own base-ref b
+#own base-split b
+#own build-argv b
+#own build-files b
+#own build-no-version b
+#own build-outputs b
+#own canary b
+#own closed-world b
+#own core-purity b
+#own dependencies-block b
+#own dockerfile b
+#own endpoints b
+#own env-one-place b
+#own exact-pins b
+#own files b
+#own forbidden-deps b
+#own gitignore b
+#own gradle-shape a
+#own harness b
+#own host-guard b
+#own image-digest b
+#own lock-reach a
+#own locking b
+#own main-purity b
+#own manifest b
+#own native-mode b
+#own observability b
+#own ownership b
+#own packages b
+#own pinned-infrastructure b
+#own production-yaml b
+#own readable b
+#own repositories b
+#own secrets b
+#own self-count b
+#own service-name b
+#own shipped b
+#own static-analysis b
+#own suppressions b
+#own targets b
+#own test-reports b
+#own test-sources a
+#own toolchain b
+#own usage b
+#own verification b
+#own workflow-paths b
+#own wrapper-pin b
+#own zones b
+# sj_ownership FILE: prints one line per violation; returns 0 when the table and the rules FILE runs agree, one owner each
+sj_ownership() { local src="$1" used owned dup miss extra
+  used="$({ grep -oE '^[[:space:]]*(mut|mutfn)[[:space:]]+[a-z0-9-]+' "$src" | awk '{print $2}'; grep -oE '(^|[^a-zA-Z_])dispatch[[:space:]]+"[a-z0-9-]+' "$src" | sed 's/.*"//'; } | grep -vxE 'control|planted' | sort -u)"
+  owned="$(grep -E '^#own [a-z0-9-]+ [ab]$' "$src" | awk '{print $2}' | sort)"
+  dup="$(uniq -d <<<"$owned")"; miss="$(comm -23 <(printf '%s\n' "$used") <(uniq <<<"$owned"))"; extra="$(comm -13 <(printf '%s\n' "$used") <(uniq <<<"$owned"))"
+  [ -z "$used" ] && echo "no rule found in $src (the extraction is broken)"
+  [ -z "$dup" ] || echo "owned twice: $(tr '\n' ' ' <<<"$dup")"
+  [ -z "$miss" ] || echo "owned by no part: $(tr '\n' ' ' <<<"$miss")"
+  [ -z "$extra" ] || echo "owned but run by no case: $(tr '\n' ' ' <<<"$extra")"
+  [ -n "$used" ] && [ -z "$dup$miss$extra" ]; }
+if [ -n "${SELFTEST_OWNERSHIP_ONLY:-}" ]; then
+  if sj_out="$(sj_ownership "$HERE/service-kotlin-selftest-core.sh")"; then echo "ownership: ok"; exit 0; else echo "FAIL ownership: $sj_out"; exit 1; fi
+fi
+if [ -z "${SELFTEST_ONLY:-}" ] && [ -n "${SELFTEST_PART:-}" ]; then
+  case "$SELFTEST_PART" in a|b) :;; *) echo "service-kotlin-selftest: SELFTEST_PART must be a or b" >&2; exit 2;; esac
+  sj_rules="$(grep -E "^#own [a-z0-9-]+ $SELFTEST_PART\$" "$HERE/service-kotlin-selftest-core.sh" | awk '{print $2}' | paste -sd'|' -)"
+  [ -n "$sj_rules" ] || { echo "service-kotlin-selftest: part $SELFTEST_PART owns no rule" >&2; exit 2; }
+  SELFTEST_ONLY="^(control|$sj_rules)( |\$)"
+fi
 # Cases are hermetic and tiny: never run on the host (a runaway must die with a container).
 if [ -z "$CNT" ] && [ ! -e /.dockerenv ] && [ -z "${SELFTEST_ALLOW_HOST:-}" ] && [ "${GITHUB_ACTIONS:-}" != true ]; then echo "service-kotlin-selftest: run it inside ps-ci:26.04 with -e TMPDIR=/tmp (SELFTEST_ALLOW_HOST=1 overrides; a hosted GitHub runner is a throwaway VM and is let through)" >&2; exit 2; fi
 W="$(mktemp -d "${TMPDIR:-/tmp}/service-kotlin-selftest.XXXXXX")"
@@ -1370,7 +1447,7 @@ dispatch "native-mode CI=true is refused" _native
 # the host guard: with no /.dockerenv (simulated by pointing the test at a path that does not exist) and no override it refuses
 # (exit 2); GITHUB_ACTIONS=true (a throwaway hosted runner) and SELFTEST_ALLOW_HOST=1 let it through
 _hostguard() {
-  gsrc="$(sed -e 's#/\.dockerenv#/.no-such-dockerenv#' -e "s#^HERE=.*#HERE=\"$HERE\"#" "$HERE/service-kotlin-selftest.sh")"
+  gsrc="$(sed -e 's#/\.dockerenv#/.no-such-dockerenv#' -e "s#^HERE=.*#HERE=\"$HERE\"#" "$HERE/service-kotlin-selftest-core.sh")"
   if grep -q 'no-such-dockerenv' <<<"$gsrc"; then
     env -u GITHUB_ACTIONS -u SELFTEST_ALLOW_HOST SELFTEST_ONLY='^control$' SELFTEST_JOBS=1 bash <(printf '%s\n' "$gsrc") >/dev/null 2>&1; [ $? -eq 2 ] && ok || bad "host guard: no container and no override must exit 2"
     # "let through" = the guard does not fire AND the suite runs its control case and prints its own summary (SELFTEST_ONLY='^control$' keeps the nested run to that one case)
@@ -1380,6 +1457,21 @@ _hostguard() {
 }
 DW=2 dispatch "host-guard the guard refuses, a hosted runner and the override pass" _hostguard
 
+# ownership: the parts' table must be the union of the rules the cases run, one owner each. SELFTEST_OWNERSHIP_ONLY runs the check alone on a
+# mutated copy of this file; every mutation must APPLY (the copy differs) and turn the verdict RED with its own message, the control stays green.
+_ownership() {
+  own_case() { local name="$1" want="$2" sedx="$3" d="$W/own.$RANDOM" o rc; mkdir -p "$d"; cp "$HERE/service-kotlin-selftest-core.sh" "$d/"
+    if [ -n "$sedx" ]; then sed -e "$sedx" "$HERE/service-kotlin-selftest-core.sh" >"$d/service-kotlin-selftest-core.sh"; cmp -s "$HERE/service-kotlin-selftest-core.sh" "$d/service-kotlin-selftest-core.sh" && { bad "ownership $name: the mutation did not apply"; return; }; fi
+    o="$(SELFTEST_OWNERSHIP_ONLY=1 bash "$d/service-kotlin-selftest-core.sh" 2>&1)"; rc=$?
+    if [ -z "$want" ]; then if [ "$rc" -eq 0 ] && grep -qx "ownership: ok" <<<"$o"; then ok; else bad "ownership control is not green: $o"; fi
+    elif [ "$rc" -ne 0 ] && grep -q "^FAIL ownership: .*$want" <<<"$o"; then ok; else bad "ownership $name stayed green or lost its message ($want): $o"; fi; }
+  own_case "control" "" ""
+  own_case "a rule dropped from the table" "owned by no part: .*zones" '/^#own zones b$/d'
+  own_case "a rule owned by two parts" "owned twice: .*zones" $'s/^#own zones b$/#own zones b\\\n#own zones a/'
+  own_case "a row for a rule no case runs" "owned but run by no case: .*no-such-rule" $'s/^#own zones b$/#own zones b\\\n#own no-such-rule a/'
+  own_case "a whole part emptied of its rule" "owned by no part: .*gradle-shape" '/^#own gradle-shape a$/d'
+}
+DW=5 dispatch "ownership the parts' table and the rules the cases run agree, one owner each" _ownership
 # the wrapper removes only the container THIS run created: by id from --cidfile, never by name (a name may be someone else's), also after a
 # timeout (`timeout` kills only the docker CLIENT); the cidfile is in a private directory that no container mounts (code in a container could
 # otherwise write a foreign id there), and its content must be exactly one 64-hex line. Every per-run Gradle home copy and cidfile directory

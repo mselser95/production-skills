@@ -68,6 +68,13 @@ if [[ "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
 fi
 
 # ---- red master -----------------------------------------------------------------------------------------------------------------
+# Run TWICE: at the START (fail fast) and again as the LAST thing before the guard exits 0 (2026-12-14: 8416ba9b's CI failed at 09:03:01Z and the
+# push e685cce9 was created at 09:03:57Z, after ~100 s of suites; its start check had seen the run still pending). The end check reads fresh:
+# CI_STATUS_TTL=0 for that one call bypasses the 60 s cache age (the conditional ETag request and the fetch lock stay: the rate-limit protection).
+# red_master_check <start|end>: exits 1 when refused (names which check), returns otherwise.
+red_master_check() {
+  local when="$1" ttl="" cis tipsha redsha steps walk commits cur st
+  [[ "$when" == end ]] && ttl=0
 if [[ "$plan" == 0 && -z "${PREPUSH_IN_WT:-}" && -z "${CI:-}${GITHUB_ACTIONS:-}" ]]; then
   cis="${PREPUSH_CI_STATUS:-scripts/ci-status.sh}"
   # A stale local origin/master is a hole of its own: fetch it first (a failed fetch keeps the local ref and says so; the verdict is then only as fresh as it).
@@ -84,7 +91,7 @@ if [[ "$plan" == 0 && -z "${PREPUSH_IN_WT:-}" && -z "${CI:-}${GITHUB_ACTIONS:-}"
     for cur in $commits; do
       # ci-status.sh exits 1 for failure and 2 for pending (its documented contract) AND prints the word: under pipefail a `|| st=""` here
       # wiped the word of every red commit, so this check never refused anything (found 2026-12-14). The word is the verdict, not the rc.
-      st=$(bash "$cis" conclusion "$cur" 2>/dev/null | head -n1 | tr -d '[:space:]' || true)
+      st=$(CI_STATUS_TTL="${ttl:-${CI_STATUS_TTL:-60}}" bash "$cis" conclusion "$cur" 2>/dev/null | head -n1 | tr -d '[:space:]' || true)
       case "$st" in
         success) break ;;
         failure) redsha="$cur"; break ;;
@@ -93,9 +100,9 @@ if [[ "$plan" == 0 && -z "${PREPUSH_IN_WT:-}" && -z "${CI:-}${GITHUB_ACTIONS:-}"
     done
     if [[ -n "$redsha" ]]; then
       if [[ "${PREPUSH_RED_MASTER:-}" == fix ]]; then
-        echo "prepush-guard: origin/master is RED at ${redsha:0:8}; PREPUSH_RED_MASTER=fix -- pushing as a fix-forward" >&2
+        [[ "$when" == start ]] && echo "prepush-guard: origin/master is RED at ${redsha:0:8}; PREPUSH_RED_MASTER=fix -- pushing as a fix-forward" >&2
       else
-        echo "prepush-guard: REFUSED -- origin/master's newest concluded CI run is RED at ${redsha:0:8} ($steps commit(s) below the tip in topological order)." >&2
+        echo "prepush-guard: REFUSED at the $when check -- origin/master's newest concluded CI run is RED at ${redsha:0:8} ($steps commit(s) below the tip in topological order)." >&2
         echo "  A push onto a red master hides its own failure in the inherited one. Wait for the fix, or if THIS push is the fix:" >&2
         echo "  PREPUSH_RED_MASTER=fix git push ...   (scripts/ci-status.sh failures ${redsha:0:8} names what is red)" >&2
         exit 1
@@ -103,6 +110,9 @@ if [[ "$plan" == 0 && -z "${PREPUSH_IN_WT:-}" && -z "${CI:-}${GITHUB_ACTIONS:-}"
     fi
   fi
 fi
+}
+red_master_check start
+
 
 TMPBASE="${TMPDIR:-/tmp}"
 T=$(mktemp -d "${TMPBASE%/}/prepush.XXXXXX") || { echo "prepush-guard: mktemp failed" >&2; exit 2; }
@@ -117,14 +127,16 @@ if [[ -z "${PREPUSH_IN_WT:-}" && "$plan" == 0 ]]; then
     WT="$T/wt"
     git worktree add -q --detach "$WT" "$head" >/dev/null 2>&1 || { echo "prepush-guard: cannot check out $head to check it" >&2; exit 2; }
     ( cd "$WT" && PREPUSH_IN_WT=1 bash "$self" --base "$base" --head "$head" )
-    exit $?
+    wtrc=$?
+    [[ "$wtrc" == 0 ]] && red_master_check end   # the inner run skips the check (PREPUSH_IN_WT); the outer one owns it
+    exit "$wtrc"
   fi
 fi
 
 t0=$SECONDS
 git diff --name-only --no-renames "$base" "$head" > "$T/changed" || { echo "prepush-guard: git diff failed" >&2; exit 2; }
 nchanged=$(wc -l < "$T/changed" | tr -d ' ')
-if [[ "$nchanged" == 0 ]]; then echo "prepush-guard: no changed files, nothing to check"; exit 0; fi
+if [[ "$nchanged" == 0 ]]; then red_master_check end; echo "prepush-guard: no changed files, nothing to check"; exit 0; fi
 has() { grep -Eq "$1" "$T/changed"; }
 : > "$T/jobs"   # NAME<TAB>REPRODUCE
 
@@ -462,5 +474,6 @@ while IFS=$'\t' read -r name cmd; do
   fi
 done < "$T/jobs"
 [[ -f "$T/heavy" ]] && fail=1
+[[ "$fail" == 0 ]] && red_master_check end   # MUT:noendcheck
 printf 'prepush-guard: %s changed file(s), %ss total%s\n' "$nchanged" $((SECONDS - t0)) "$([[ $fail == 0 ]] && echo ', push allowed' || echo ', PUSH BLOCKED (git push --no-verify skips this guard; CI will not)')"
 exit "$fail"
