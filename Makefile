@@ -25,9 +25,10 @@
 
 SHELL := /usr/bin/env bash
 PROBES := _shared/probes
-.PHONY: help forward-clock pin-drift hooks prepush prepush-registry prepush-hygiene check-fast verify ci-status selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants
+.PHONY: help forward-clock pin-drift hooks doctor prepush prepush-registry prepush-hygiene check-fast verify ci-status selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants
 
 help:
+	@echo "doctor      read-only environment check (python3+PyYAML under -I, shellcheck, actionlint/gitleaks pins, go, hooks, docker/strace/gh/ssh info); one line per item with the fix; exit 1 if a REQUIRED one is missing"
 	@echo "hooks       install the git hooks (core.hooksPath=.githooks): pre-commit + the pre-push guard; check-fast fails without them"
 	@echo "prepush     run the pre-push guard by hand over HEAD vs origin/master"
 	@echo "check-fast  the cheap local gate (lint + workflow validation + the repo's own probes)"
@@ -56,6 +57,10 @@ help:
 check-fast:
 	@bash scripts/hooks-installed-check.sh
 	@bash scripts/evidence-record.sh --run check-fast
+
+# READ-ONLY environment report (never installs): what this machine lacks before a push through the guard. scripts/doctor.sh.
+doctor:
+	@bash scripts/doctor.sh
 
 # Install the git hooks in this clone: pre-commit (mirrors + check-fast) and pre-push (scripts/prepush-guard.sh). Worktrees share the setting.
 hooks:
