@@ -1,0 +1,6 @@
+# flake ledger: suites whose verdict flipped between master runs on the SAME inputs (scripts/flake-ledger.py).
+# Evidence only: nothing was retried. A row is a finding to root-cause, not a suite to skip.
+# window: 39 runs (49033205406 .. 49191215104), 205 suites observed, 6218 observations; 10 suites failed with no green counterpart (not counted).
+# 5 verdict change(s) across a change of inputs (a fix or a regression, not counted); 155 observed suites declare no narrower input than the whole tree (`.`), so only a re-run of the SAME commit or a recorded digest can show a flake in them.
+# flaky (suite, case) rows: 0
+suite	case	first_seen	last_seen	flips	runs	basis	evidence_run_ids

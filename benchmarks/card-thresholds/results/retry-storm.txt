@@ -1,0 +1,195 @@
+seed = 20261212
+servers = 10
+timeout_ms = 200.0
+replicates = 3
+rho0.6_cap0.9_single_outage_amplification = 1.0
+rho0.6_cap0.9_single_after_amplification = 1.0
+rho0.6_cap0.9_single_after_ok_share = 1.0
+rho0.6_cap0.9_none_outage_amplification = 1.0
+rho0.6_cap0.9_none_after_amplification = 1.0
+rho0.6_cap0.9_none_after_ok_share = 1.0
+rho0.6_cap0.9_expo_outage_amplification = 1.0
+rho0.6_cap0.9_expo_after_amplification = 1.0
+rho0.6_cap0.9_expo_after_ok_share = 1.0
+rho0.6_cap0.9_jitter_outage_amplification = 1.0
+rho0.6_cap0.9_jitter_after_amplification = 1.0
+rho0.6_cap0.9_jitter_after_ok_share = 1.0
+rho0.6_cap0.9_none_budget_outage_amplification = 1.0
+rho0.6_cap0.9_none_budget_after_amplification = 1.0
+rho0.6_cap0.9_none_budget_after_ok_share = 1.0
+rho0.6_cap0.9_jitter_budget_outage_amplification = 1.0
+rho0.6_cap0.9_jitter_budget_after_amplification = 1.0
+rho0.6_cap0.9_jitter_budget_after_ok_share = 1.0
+rho0.6_cap0.7_single_outage_amplification = 1.0
+rho0.6_cap0.7_single_after_amplification = 1.0
+rho0.6_cap0.7_single_after_ok_share = 1.0
+rho0.6_cap0.7_none_outage_amplification = 1.0
+rho0.6_cap0.7_none_after_amplification = 1.0
+rho0.6_cap0.7_none_after_ok_share = 1.0
+rho0.6_cap0.7_expo_outage_amplification = 1.0
+rho0.6_cap0.7_expo_after_amplification = 1.0
+rho0.6_cap0.7_expo_after_ok_share = 1.0
+rho0.6_cap0.7_jitter_outage_amplification = 1.0
+rho0.6_cap0.7_jitter_after_amplification = 1.0
+rho0.6_cap0.7_jitter_after_ok_share = 1.0
+rho0.6_cap0.7_none_budget_outage_amplification = 1.0
+rho0.6_cap0.7_none_budget_after_amplification = 1.0
+rho0.6_cap0.7_none_budget_after_ok_share = 1.0
+rho0.6_cap0.7_jitter_budget_outage_amplification = 1.0
+rho0.6_cap0.7_jitter_budget_after_amplification = 1.0
+rho0.6_cap0.7_jitter_budget_after_ok_share = 1.0
+rho0.6_cap0.5_single_outage_amplification = 1.0
+rho0.6_cap0.5_single_after_amplification = 1.0
+rho0.6_cap0.5_single_after_ok_share = 0.906
+rho0.6_cap0.5_none_outage_amplification = 2.806
+rho0.6_cap0.5_none_after_amplification = 3.0
+rho0.6_cap0.5_none_after_ok_share = 0.0
+rho0.6_cap0.5_expo_outage_amplification = 2.801
+rho0.6_cap0.5_expo_after_amplification = 3.0
+rho0.6_cap0.5_expo_after_ok_share = 0.0
+rho0.6_cap0.5_jitter_outage_amplification = 2.814
+rho0.6_cap0.5_jitter_after_amplification = 3.0
+rho0.6_cap0.5_jitter_after_ok_share = 0.0
+rho0.6_cap0.5_none_budget_outage_amplification = 1.094
+rho0.6_cap0.5_none_budget_after_amplification = 1.019
+rho0.6_cap0.5_none_budget_after_ok_share = 0.815
+rho0.6_cap0.5_jitter_budget_outage_amplification = 1.094
+rho0.6_cap0.5_jitter_budget_after_amplification = 1.018
+rho0.6_cap0.5_jitter_budget_after_ok_share = 0.824
+rho0.8_cap0.9_single_outage_amplification = 1.0
+rho0.8_cap0.9_single_after_amplification = 1.0
+rho0.8_cap0.9_single_after_ok_share = 1.0
+rho0.8_cap0.9_none_outage_amplification = 1.0
+rho0.8_cap0.9_none_after_amplification = 1.0
+rho0.8_cap0.9_none_after_ok_share = 1.0
+rho0.8_cap0.9_expo_outage_amplification = 1.0
+rho0.8_cap0.9_expo_after_amplification = 1.0
+rho0.8_cap0.9_expo_after_ok_share = 1.0
+rho0.8_cap0.9_jitter_outage_amplification = 1.0
+rho0.8_cap0.9_jitter_after_amplification = 1.0
+rho0.8_cap0.9_jitter_after_ok_share = 1.0
+rho0.8_cap0.9_none_budget_outage_amplification = 1.0
+rho0.8_cap0.9_none_budget_after_amplification = 1.0
+rho0.8_cap0.9_none_budget_after_ok_share = 1.0
+rho0.8_cap0.9_jitter_budget_outage_amplification = 1.0
+rho0.8_cap0.9_jitter_budget_after_amplification = 1.0
+rho0.8_cap0.9_jitter_budget_after_ok_share = 1.0
+rho0.8_cap0.7_single_outage_amplification = 1.0
+rho0.8_cap0.7_single_after_amplification = 1.0
+rho0.8_cap0.7_single_after_ok_share = 0.85
+rho0.8_cap0.7_none_outage_amplification = 2.676
+rho0.8_cap0.7_none_after_amplification = 3.0
+rho0.8_cap0.7_none_after_ok_share = 0.0
+rho0.8_cap0.7_expo_outage_amplification = 2.666
+rho0.8_cap0.7_expo_after_amplification = 3.0
+rho0.8_cap0.7_expo_after_ok_share = 0.0
+rho0.8_cap0.7_jitter_outage_amplification = 2.685
+rho0.8_cap0.7_jitter_after_amplification = 3.0
+rho0.8_cap0.7_jitter_after_ok_share = 0.0
+rho0.8_cap0.7_none_budget_outage_amplification = 1.087
+rho0.8_cap0.7_none_budget_after_amplification = 1.052
+rho0.8_cap0.7_none_budget_after_ok_share = 0.485
+rho0.8_cap0.7_jitter_budget_outage_amplification = 1.087
+rho0.8_cap0.7_jitter_budget_after_amplification = 1.05
+rho0.8_cap0.7_jitter_budget_after_ok_share = 0.5
+rho0.8_cap0.5_single_outage_amplification = 1.0
+rho0.8_cap0.5_single_after_amplification = 1.0
+rho0.8_cap0.5_single_after_ok_share = 0.422
+rho0.8_cap0.5_none_outage_amplification = 2.928
+rho0.8_cap0.5_none_after_amplification = 3.0
+rho0.8_cap0.5_none_after_ok_share = 0.0
+rho0.8_cap0.5_expo_outage_amplification = 2.928
+rho0.8_cap0.5_expo_after_amplification = 3.0
+rho0.8_cap0.5_expo_after_ok_share = 0.0
+rho0.8_cap0.5_jitter_outage_amplification = 2.93
+rho0.8_cap0.5_jitter_after_amplification = 3.0
+rho0.8_cap0.5_jitter_after_ok_share = 0.0
+rho0.8_cap0.5_none_budget_outage_amplification = 1.098
+rho0.8_cap0.5_none_budget_after_amplification = 1.099
+rho0.8_cap0.5_none_budget_after_ok_share = 0.0
+rho0.8_cap0.5_jitter_budget_outage_amplification = 1.099
+rho0.8_cap0.5_jitter_budget_after_amplification = 1.099
+rho0.8_cap0.5_jitter_budget_after_ok_share = 0.0
+overload_cells = 3
+budget_max_outage_amplification = 1.099
+no_budget_min_outage_amplification_in_overload = 2.612
+overload_cells_recovered_in_25s_serve_single_of_3 = 3
+overload_cells_recovered_in_25s_serve_jitter_of_3 = 0
+overload_cells_recovered_in_25s_serve_jitter_budget_of_3 = 2
+overload_cells_recovered_in_25s_shed_single_of_3 = 3
+overload_cells_recovered_in_25s_shed_jitter_of_3 = 0
+overload_cells_recovered_in_25s_shed_jitter_budget_of_3 = 3
+
+# rho0  cap  server policy         amp_outage amp_after ok_pre ok_outage ok_after  seconds_to_recover(per replicate)
+# 0.6   0.9  serve  single         1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.6   0.9  serve  none           1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.6   0.9  serve  expo           1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.6   0.9  serve  jitter         1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.6   0.9  serve  none+budget    1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.6   0.9  serve  jitter+budget  1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.6   0.9  shed   single         1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.6   0.9  shed   none           1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.6   0.9  shed   expo           1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.6   0.9  shed   jitter         1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.6   0.9  shed   none+budget    1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.6   0.9  shed   jitter+budget  1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.6   0.7  serve  single         1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.6   0.7  serve  none           1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.6   0.7  serve  expo           1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.6   0.7  serve  jitter         1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.6   0.7  serve  none+budget    1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.6   0.7  serve  jitter+budget  1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.6   0.7  shed   single         1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.6   0.7  shed   none           1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.6   0.7  shed   expo           1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.6   0.7  shed   jitter         1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.6   0.7  shed   none+budget    1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.6   0.7  shed   jitter+budget  1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.6   0.5  serve  single         1.000      1.000     1.000  0.105     0.906    3 2 3
+# 0.6   0.5  serve  none           2.806      3.000     1.000  0.098     0.000    never never never
+# 0.6   0.5  serve  expo           2.801      3.000     1.000  0.100     0.000    never never never
+# 0.6   0.5  serve  jitter         2.814      3.000     1.000  0.093     0.000    never never never
+# 0.6   0.5  serve  none+budget    1.094      1.019     1.000  0.098     0.815    5 4 5
+# 0.6   0.5  serve  jitter+budget  1.094      1.018     1.000  0.095     0.824    5 5 4
+# 0.6   0.5  shed   single         1.000      1.000     1.000  0.353     1.000    0 0 0
+# 0.6   0.5  shed   none           2.767      2.075     1.000  0.136     0.541    5 15 never
+# 0.6   0.5  shed   expo           2.756      2.736     1.000  0.141     0.256    never never never
+# 0.6   0.5  shed   jitter         2.778      2.770     1.000  0.130     0.226    never never never
+# 0.6   0.5  shed   none+budget    1.093      1.000     1.000  0.287     1.000    0 0 0
+# 0.6   0.5  shed   jitter+budget  1.092      1.000     1.000  0.287     1.000    0 0 0
+# 0.8   0.9  serve  single         1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.8   0.9  serve  none           1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.8   0.9  serve  expo           1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.8   0.9  serve  jitter         1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.8   0.9  serve  none+budget    1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.8   0.9  serve  jitter+budget  1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.8   0.9  shed   single         1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.8   0.9  shed   none           1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.8   0.9  shed   expo           1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.8   0.9  shed   jitter         1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.8   0.9  shed   none+budget    1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.8   0.9  shed   jitter+budget  1.000      1.000     1.000  1.000     1.000    0 0 0
+# 0.8   0.7  serve  single         1.000      1.000     1.000  0.174     0.850    4 3 5
+# 0.8   0.7  serve  none           2.676      3.000     1.000  0.162     0.000    never never never
+# 0.8   0.7  serve  expo           2.666      3.000     1.000  0.167     0.000    never never never
+# 0.8   0.7  serve  jitter         2.685      3.000     1.000  0.158     0.000    never never never
+# 0.8   0.7  serve  none+budget    1.087      1.052     1.000  0.162     0.485    13 9 14
+# 0.8   0.7  serve  jitter+budget  1.087      1.050     1.000  0.158     0.500    12 12 11
+# 0.8   0.7  shed   single         1.000      1.000     1.000  0.473     1.000    0 0 0
+# 0.8   0.7  shed   none           2.631      2.902     1.000  0.202     0.101    never never never
+# 0.8   0.7  shed   expo           2.612      2.904     1.000  0.213     0.105    never never never
+# 0.8   0.7  shed   jitter         2.647      2.913     1.000  0.195     0.097    never never never
+# 0.8   0.7  shed   none+budget    1.086      1.001     1.000  0.382     0.999    0 0 1
+# 0.8   0.7  shed   jitter+budget  1.086      1.000     1.000  0.358     1.000    0 0 0
+# 0.8   0.5  serve  single         1.000      1.000     1.000  0.036     0.422    13 14 14
+# 0.8   0.5  serve  none           2.928      3.000     1.000  0.036     0.000    never never never
+# 0.8   0.5  serve  expo           2.928      3.000     1.000  0.036     0.000    never never never
+# 0.8   0.5  serve  jitter         2.930      3.000     1.000  0.035     0.000    never never never
+# 0.8   0.5  serve  none+budget    1.098      1.099     1.000  0.036     0.000    never never never
+# 0.8   0.5  serve  jitter+budget  1.099      1.099     1.000  0.035     0.000    never never never
+# 0.8   0.5  shed   single         1.000      1.000     1.000  0.133     1.000    0 0 0
+# 0.8   0.5  shed   none           2.908      2.900     1.000  0.055     0.102    never never never
+# 0.8   0.5  shed   expo           2.904      2.904     1.000  0.059     0.107    never never never
+# 0.8   0.5  shed   jitter         2.909      2.912     1.000  0.056     0.098    never never never
+# 0.8   0.5  shed   none+budget    1.098      1.001     1.000  0.121     1.000    0 0 0
+# 0.8   0.5  shed   jitter+budget  1.098      1.000     1.000  0.120     1.000    0 0 0

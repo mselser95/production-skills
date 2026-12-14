@@ -405,6 +405,9 @@ ln -s "$SW/target" "$SW/eval-cell.link"
 echo "$S21CRED" >"$SW/eval-cell.stale1/home/auth.json"; chmod 600 "$SW/eval-cell.stale1/home/auth.json"; echo "$S21CRED" >"$SW/eval-cell.stale1/celltmp/stash"
 chmod 000 "$SW/eval-cell.stale1/home/sub" "$SW/eval-cell.stale1/celltmp"; chmod 500 "$SW/eval-cell.stale1/home"
 touch -t 202001010000 "$SW/eval-cell.stale1" "$SW/other-old" "$SW/eval-cell.keep" "$SW/target"   # the symlink target is OLD too: only the link-vs-dir check keeps it out
+# the fresh cell's age is judged against the CLOCK run.sh reads (python time.time): stamp it from that same clock, not from the real file-system "now"
+# (forward-clock-check.sh shifts python's clock, so a real-mtime "fresh" cell would be a year old to the sweep; unshifted this is today's mtime).
+python3 -I -B -c 'import os, sys, time; t = time.time(); os.utime(sys.argv[1], (t, t))' "$SW/eval-cell.fresh"
 inroot "$SW"
 env TMPDIR="$SW" "$GUARD" bash "$here/run.sh" --task "$good" --arm bare --host stub --rep 1 --out "$SC/r21h.jsonl" >"$SC/r21h.out" 2>"$SC/r21h.err"; rc=$?
 if [[ $rc -eq 0 && ! -e "$SW/eval-cell.stale1" && -f "$SW/other-old/f" && -f "$SW/eval-cell.keep/f" && -d "$SW/eval-cell.fresh" && -L "$SW/eval-cell.link" \

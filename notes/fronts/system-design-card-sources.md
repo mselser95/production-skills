@@ -192,3 +192,16 @@ to finish feeds itself (a queued request hedges, the hedge queues, wait grows, m
 percent utilisation; with queued losers dropped and the delay re-measured at the load the p99 cut was 73 percent at 70, 33 at 80
 and negative at 90. The card's trigger now states the load ceiling and the cancel and re-measure rules. Does NOT transfer:
 independent attempts, one shared queue, finite-run runaway magnitudes. Rerun about 20 s CPU, byte-identical on the same Python.
+
+## Fifth measurement: retry-layering-and-schedule-across-call-chain (p104)
+
+A queueing model a stdlib simulation answers, not in the 16-row table. Harness `benchmarks/card-thresholds/retry_storm_bench.py`
+(10-server FIFO pool, 10 s capacity loss to 90, 70 or 50 percent, 3 attempts, 200 ms timeout, seed 20261212). Statistic
+`overload_cells_recovered_in_25s_serve_jitter_budget_of_3 = 2`. The card's "a failing dependency sees 1.1x rather than 3x" held
+(at most 1.099x against 2.6x to 2.9x), and backoff or jitter moved the ratio by under 0.01x, but the card's trigger judged the
+budget by the load ratio and that was not enough: without a budget no overloaded cell recovered within 25 s of the outage ending
+(0 of 3), the budget alone recovered 2 of 3, budget plus dropping abandoned queued work 3 of 3. The card's trigger now says to
+pair the budget with dropping work nobody waits for and to judge by time to recover. Does NOT transfer: one shared budget, a
+single pool rather than a chain, independent arrivals (jitter's de-synchronising benefit is unmeasured). Rerun about 25 s CPU,
+byte-identical on the same Python.
+
