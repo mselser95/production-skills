@@ -760,6 +760,7 @@ def run(argv, findings):
                 findings.append("%s: superseded_by is itself or forms a cycle" % rel)
                 break
     if index is not None:
+        ref_cite_checks(args[0], index, findings)
         doc_checks(index, parsed, set(seen), findings)
         bench_checks(index, parsed, set(seen), findings)
     if n == 0:
@@ -768,6 +769,27 @@ def run(argv, findings):
         library_own_checks(args[0], parsed, findings)
         near_copy_check(parsed, findings)
     return n
+
+
+def ref_cite_checks(cards_dir, index, findings):
+    """A `[cite: id]` in a sibling references/*.md (prod-architect/references next to prod-architect/cards) must be a row of the
+    index: a reference file may not name a source nobody registered. No sibling references dir = nothing to check."""
+    rdir = os.path.join(os.path.dirname(os.path.abspath(cards_dir)), "references")
+    if not os.path.isdir(rdir):
+        return
+    for name in sorted(os.listdir(rdir)):
+        if not name.endswith(".md"):
+            continue
+        try:
+            with open(os.path.join(rdir, name), encoding="utf-8") as f:
+                text = f.read()
+        except (OSError, UnicodeDecodeError):
+            findings.append("references/%s: unreadable" % name)
+            continue
+        for m in re.finditer(r"\[cite: ([^\]]+)\]", text):
+            for c in (x.strip() for x in m.group(1).split(",")):
+                if c not in index:
+                    findings.append("references/%s: cite %s is not a row of the index" % (name, c))
 
 
 def doc_checks(index, parsed, allids, findings):
