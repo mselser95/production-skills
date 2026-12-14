@@ -1372,6 +1372,30 @@ def check_node_lock(root, d, f):
 
 
 
+def check_root_lock_integrity(root, f):
+    """The ROOT pnpm-lock.yaml (one lockfile for every TS package and web app): every `packages:` entry carries
+    `resolution.integrity`, and it is a sha512 SRI string. Offline and fast; lock-verify (network) then proves the
+    value against the registry. pnpm verifies the downloaded tarball against exactly this field and its store
+    (`verify-store-integrity`, default true, not settable here: the workspace allow-list refuses the key)."""
+    path = os.path.join(root, "pnpm-lock.yaml")
+    if not os.path.isfile(path):
+        return
+    lk, err = load_yaml(path)
+    if err or not isinstance(lk, dict):
+        f.append(("pnpm-lock.yaml", 1, "lock-integrity", err or "must be a mapping"))
+        return
+    pk = lk.get("packages") or {}
+    if not isinstance(pk, dict):
+        f.append(("pnpm-lock.yaml", 1, "lock-integrity", "packages must be a mapping"))
+        return
+    for name, ent in pk.items():
+        res = ent.get("resolution") if isinstance(ent, dict) else None
+        integ = res.get("integrity") if isinstance(res, dict) else None
+        if not isinstance(integ, str) or not NODE_LOCK_INTEGRITY_RX.fullmatch(integ):
+            f.append(("pnpm-lock.yaml", 1, "lock-integrity",
+                      "package %s: resolution.integrity missing or not sha512-<base64> (a stripped or weak hash lets a tampered tarball install)" % (name,)))
+
+
 def check_files(root, pkg_dirs, f):
     """Existence rules by file name, over every file below root (only node_modules/ and .git/ are skipped).
     A package.json outside the root and the workspace packages is `stray-package-json`."""
@@ -1450,6 +1474,7 @@ def check(root):
             and not os.path.isfile(os.path.join(root, "pnpm-lock.yaml")):
         f.append(("pnpm-lock.yaml", 1, "lockfile-missing",
                   "the workspace has JS packages but the root has no pnpm-lock.yaml: run `make lock` and commit the result"))
+    check_root_lock_integrity(root, f)
     check_tracked_node_modules(root, f)
 
     # --- repo.yaml and the units
