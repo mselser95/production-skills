@@ -54,7 +54,7 @@ row() { printf '@tools%stool:bash%stool:cat\n%s\n' "$T" "$T" "$1" >"$tsv"; }
 
 if ((!have_strace)); then
   # no strace on this host (macOS): the strace-driven cases are CI's (Linux); the @untraceable cases never trace, a stub is enough
-  echo "skip: no strace on this host; CI (Linux) runs these 58 cases"
+  echo "skip: no strace on this host; CI (Linux) runs these cases"
   mkdir -p "$t/stubbin"; printf '#!/bin/sh\nexit 0\n' >"$t/stubbin/strace"; chmod +x "$t/stubbin/strace"; PATH=$t/stubbin:$PATH
 fi
 if ((have_strace)); then
@@ -62,90 +62,90 @@ if ((have_strace)); then
 row "suites/ok.sh${T}suites/ok.sh${T}data${T}lib${T}tools"
 out=$(run suites/ok.sh); rc=$?
 eq control_rc 0 "$rc"
-eq control_line "ok suites/ok.sh: 4 repo files read, all declared, 2 tools declared" "$out"
+eq control_line $'suite-inputs: suites/ok.sh: VERDICT=ok exit=0 reads=4\nok suites/ok.sh: 4 repo files read, all declared, 2 tools declared' "$out"
 
 # 2 mutants: drop one declared input at a time, each RED with the exact report
 row "suites/ok.sh${T}suites/ok.sh${T}lib${T}tools"
 out=$(run suites/ok.sh); rc=$?
-eq mutant_drop_data_rc 1 "$rc"
-eq mutant_drop_data_out $'UNDECLARED suites/ok.sh reads data/a.txt\nFAIL suites/ok.sh: 1 undeclared of 4 repo files read, 0 undeclared tools' "$out"
+eq mutant_drop_data_rc 2 "$rc"
+eq mutant_drop_data_out $'suite-inputs: suites/ok.sh: VERDICT=UNDECLARED-READ exit=2 undeclared_reads=1 undeclared_tools=0\nUNDECLARED suites/ok.sh reads data/a.txt\nFAIL suites/ok.sh: 1 undeclared of 4 repo files read, 0 undeclared tools' "$out"
 row "suites/ok.sh${T}suites/ok.sh${T}data${T}tools"
 out=$(run suites/ok.sh); rc=$?
-eq mutant_drop_lib_rc 1 "$rc"
-eq mutant_drop_lib_out $'UNDECLARED suites/ok.sh reads lib/l.sh\nFAIL suites/ok.sh: 1 undeclared of 4 repo files read, 0 undeclared tools' "$out"
+eq mutant_drop_lib_rc 2 "$rc"
+eq mutant_drop_lib_out $'suite-inputs: suites/ok.sh: VERDICT=UNDECLARED-READ exit=2 undeclared_reads=1 undeclared_tools=0\nUNDECLARED suites/ok.sh reads lib/l.sh\nFAIL suites/ok.sh: 1 undeclared of 4 repo files read, 0 undeclared tools' "$out"
 row "suites/ok.sh${T}suites/ok.sh${T}data${T}lib"
 out=$(run suites/ok.sh); rc=$?
-eq mutant_drop_exec_rc 1 "$rc"
-eq mutant_drop_exec_out $'UNDECLARED suites/ok.sh reads tools/t.sh\nFAIL suites/ok.sh: 1 undeclared of 4 repo files read, 0 undeclared tools' "$out"
+eq mutant_drop_exec_rc 2 "$rc"
+eq mutant_drop_exec_out $'suite-inputs: suites/ok.sh: VERDICT=UNDECLARED-READ exit=2 undeclared_reads=1 undeclared_tools=0\nUNDECLARED suites/ok.sh reads tools/t.sh\nFAIL suites/ok.sh: 1 undeclared of 4 repo files read, 0 undeclared tools' "$out"
 row "suites/ok.sh${T}data${T}lib${T}tools"
 out=$(run suites/ok.sh); rc=$?
-eq mutant_drop_suite_rc 1 "$rc"
-eq mutant_drop_suite_out $'UNDECLARED suites/ok.sh reads suites/ok.sh\nFAIL suites/ok.sh: 1 undeclared of 4 repo files read, 0 undeclared tools' "$out"
+eq mutant_drop_suite_rc 2 "$rc"
+eq mutant_drop_suite_out $'suite-inputs: suites/ok.sh: VERDICT=UNDECLARED-READ exit=2 undeclared_reads=1 undeclared_tools=0\nUNDECLARED suites/ok.sh reads suites/ok.sh\nFAIL suites/ok.sh: 1 undeclared of 4 repo files read, 0 undeclared tools' "$out"
 
 # 3 an untracked, not-ignored file counts as a repo file; an ignored one does not (asserted limit)
 echo new >"$r/data/new.txt"; echo ig >"$r/ignored.txt"
 printf '#!/usr/bin/env bash\ncat data/new.txt ignored.txt >/dev/null\nexit 0\n' >"$r/suites/u.sh"
 row "suites/u.sh${T}suites/u.sh"
 out=$(run suites/u.sh); rc=$?
-eq untracked_rc 1 "$rc"
-eq untracked_out $'UNDECLARED suites/u.sh reads data/new.txt\nFAIL suites/u.sh: 1 undeclared of 2 repo files read, 0 undeclared tools' "$out"
+eq untracked_rc 2 "$rc"
+eq untracked_out $'suite-inputs: suites/u.sh: VERDICT=UNDECLARED-READ exit=2 undeclared_reads=1 undeclared_tools=0\nUNDECLARED suites/u.sh reads data/new.txt\nFAIL suites/u.sh: 1 undeclared of 2 repo files read, 0 undeclared tools' "$out"
 row "suites/u.sh${T}suites/u.sh${T}data"
 out=$(run suites/u.sh); rc=$?
-eq dir_pathspec_covers_new_file "0|ok suites/u.sh: 2 repo files read, all declared, 2 tools declared" "$rc|$out"
+eq dir_pathspec_covers_new_file $'0|suite-inputs: suites/u.sh: VERDICT=ok exit=0 reads=2\nok suites/u.sh: 2 repo files read, all declared, 2 tools declared' "$rc|$out"
 
 # a write-only open is not a read: no declaration needed (control: the suite itself is declared)
 row "suites/w.sh${T}suites/w.sh"
 out=$(run suites/w.sh); rc=$?
-eq write_only_is_not_a_read "0|ok suites/w.sh: 1 repo files read, all declared, 1 tools declared" "$rc|$out"
+eq write_only_is_not_a_read $'0|suite-inputs: suites/w.sh: VERDICT=ok exit=0 reads=1\nok suites/w.sh: 1 repo files read, all declared, 1 tools declared' "$rc|$out"
 
 # an executed program from outside the repo is an input: undeclared fails, declared passes
 printf '#!/usr/bin/env bash\nuname >/dev/null\nexit 0\n' >"$r/suites/tool.sh"
 row "suites/tool.sh${T}suites/tool.sh"
 out=$(run suites/tool.sh); rc=$?
-eq undeclared_tool_rc 1 "$rc"
-eq undeclared_tool_out $'UNDECLARED-TOOL suites/tool.sh runs uname\nFAIL suites/tool.sh: 0 undeclared of 1 repo files read, 1 undeclared tools' "$out"
+eq undeclared_tool_rc 2 "$rc"
+eq undeclared_tool_out $'suite-inputs: suites/tool.sh: VERDICT=UNDECLARED-TOOL exit=2 undeclared_reads=0 undeclared_tools=1\nUNDECLARED-TOOL suites/tool.sh runs uname\nFAIL suites/tool.sh: 0 undeclared of 1 repo files read, 1 undeclared tools' "$out"
 row "suites/tool.sh${T}suites/tool.sh${T}tool:uname"
-out=$(run suites/tool.sh); eq declared_tool_passes "0|ok suites/tool.sh: 1 repo files read, all declared, 2 tools declared" "$?|$out"
+out=$(run suites/tool.sh); eq declared_tool_passes $'0|suite-inputs: suites/tool.sh: VERDICT=ok exit=0 reads=1\nok suites/tool.sh: 1 repo files read, all declared, 2 tools declared' "$?|$out"
 
 # a FAILED open is an input too (the path may appear later); a name or a covering directory declares it
 row "suites/f.sh${T}suites/f.sh"
 out=$(run suites/f.sh); rc=$?
-eq failed_open_rc 1 "$rc"
-eq failed_open_out $'UNDECLARED suites/f.sh probes lib/dangling\nFAIL suites/f.sh: 1 undeclared of 1 repo files read, 0 undeclared tools' "$out"
+eq failed_open_rc 2 "$rc"
+eq failed_open_out $'suite-inputs: suites/f.sh: VERDICT=UNDECLARED-READ exit=2 undeclared_reads=1 undeclared_tools=0\nUNDECLARED suites/f.sh probes lib/dangling\nFAIL suites/f.sh: 1 undeclared of 1 repo files read, 0 undeclared tools' "$out"
 row "suites/f.sh${T}suites/f.sh${T}lib"
-out=$(run suites/f.sh); eq failed_open_declared "0|ok suites/f.sh: 1 repo files read, all declared, 1 tools declared" "$?|$out"
+out=$(run suites/f.sh); eq failed_open_declared $'0|suite-inputs: suites/f.sh: VERDICT=ok exit=0 reads=1\nok suites/f.sh: 1 repo files read, all declared, 1 tools declared' "$?|$out"
 
 # a relative open after cd is resolved against the real cwd, not the root
 printf '#!/usr/bin/env bash\ncd lib && cat l.sh >/dev/null\nexit 0\n' >"$r/suites/cd.sh"
 row "suites/cd.sh${T}suites/cd.sh"
 out=$(run suites/cd.sh); rc=$?
-eq cd_relative_rc 1 "$rc"
-eq cd_relative_out $'UNDECLARED suites/cd.sh reads lib/l.sh\nUNDECLARED suites/cd.sh looks at directory lib\nFAIL suites/cd.sh: 2 undeclared of 2 repo files read, 0 undeclared tools' "$out"
+eq cd_relative_rc 2 "$rc"
+eq cd_relative_out $'suite-inputs: suites/cd.sh: VERDICT=UNDECLARED-READ exit=2 undeclared_reads=2 undeclared_tools=0\nUNDECLARED suites/cd.sh reads lib/l.sh\nUNDECLARED suites/cd.sh looks at directory lib\nFAIL suites/cd.sh: 2 undeclared of 2 repo files read, 0 undeclared tools' "$out"
 row "suites/cd.sh${T}suites/cd.sh${T}lib"
-out=$(run suites/cd.sh); eq cd_relative_declared "0|ok suites/cd.sh: 2 repo files read, all declared, 2 tools declared" "$?|$out"
+out=$(run suites/cd.sh); eq cd_relative_declared $'0|suite-inputs: suites/cd.sh: VERDICT=ok exit=0 reads=2\nok suites/cd.sh: 2 repo files read, all declared, 2 tools declared' "$?|$out"
 
 # a stat-only probe is an input, present or absent
 printf '#!/usr/bin/env bash\n[ -f data/a.txt ]\n[ -f data/optional.txt ]\nexit 0\n' >"$r/suites/stat.sh"
 row "suites/stat.sh${T}suites/stat.sh"
 out=$(run suites/stat.sh); rc=$?
-eq stat_only_rc 1 "$rc"
-eq stat_only_out $'UNDECLARED suites/stat.sh reads data/a.txt\nUNDECLARED suites/stat.sh probes data/optional.txt\nFAIL suites/stat.sh: 2 undeclared of 2 repo files read, 0 undeclared tools' "$out"
+eq stat_only_rc 2 "$rc"
+eq stat_only_out $'suite-inputs: suites/stat.sh: VERDICT=UNDECLARED-READ exit=2 undeclared_reads=2 undeclared_tools=0\nUNDECLARED suites/stat.sh reads data/a.txt\nUNDECLARED suites/stat.sh probes data/optional.txt\nFAIL suites/stat.sh: 2 undeclared of 2 repo files read, 0 undeclared tools' "$out"
 row "suites/stat.sh${T}suites/stat.sh${T}data/a.txt${T}data/optional.txt"
-out=$(run suites/stat.sh); eq stat_only_declared "0|ok suites/stat.sh: 2 repo files read, all declared, 1 tools declared" "$?|$out"
+out=$(run suites/stat.sh); eq stat_only_declared $'0|suite-inputs: suites/stat.sh: VERDICT=ok exit=0 reads=2\nok suites/stat.sh: 2 repo files read, all declared, 1 tools declared' "$?|$out"
 
 # an optional file that is absent: its creation would change the result
 printf '#!/usr/bin/env bash\ncat data/optional.txt 2>/dev/null\nexit 0\n' >"$r/suites/opt.sh"
 row "suites/opt.sh${T}suites/opt.sh"
 out=$(run suites/opt.sh); rc=$?
-eq absent_optional_rc 1 "$rc"
-eq absent_optional_out $'UNDECLARED suites/opt.sh probes data/optional.txt\nFAIL suites/opt.sh: 1 undeclared of 1 repo files read, 0 undeclared tools' "$out"
+eq absent_optional_rc 2 "$rc"
+eq absent_optional_out $'suite-inputs: suites/opt.sh: VERDICT=UNDECLARED-READ exit=2 undeclared_reads=1 undeclared_tools=0\nUNDECLARED suites/opt.sh probes data/optional.txt\nFAIL suites/opt.sh: 1 undeclared of 1 repo files read, 0 undeclared tools' "$out"
 
 # a directory listing (glob) declares the DIRECTORY: a list of today's files does not cover it
 printf '#!/usr/bin/env bash\nfor f in data/*; do :; done\nexit 0\n' >"$r/suites/glob.sh"
 row "suites/glob.sh${T}suites/glob.sh${T}data/a.txt${T}data/new.txt${T}data/w.txt"
 out=$(run suites/glob.sh | grep ' lists '); eq glob_listed_dir_needs_dir_pathspec "UNDECLARED suites/glob.sh lists data" "$out"
 row "suites/glob.sh${T}suites/glob.sh${T}data"
-out=$(run suites/glob.sh); eq glob_dir_declared "0|ok" "$?|${out%%[: ]suites*}"
+out=$(run suites/glob.sh); eq glob_dir_declared "0|ok" "$?|$(printf '%s\n' "$out" | sed -n 's/^suite-inputs: [^ ]*: VERDICT=\([^ ]*\) .*/\1/p')"
 
 # git state needs @git; without it the suite is RED, with it green
 printf '#!/usr/bin/env bash\ngit rev-parse HEAD >/dev/null\nexit 0\n' >"$r/suites/git.sh"
@@ -157,29 +157,29 @@ out=$(run suites/git.sh | grep -c '^UNDECLARED-GIT'); eq git_state_declared 0 "$
 # programs run from /tmp (the suite's own fixtures) are not tools
 printf '#!/usr/bin/env bash\nd=$(mktemp -d)\ncp /bin/true "$d/zz"\n"$d/zz"\nrm -rf "$d"\nexit 0\n' >"$r/suites/tmpx.sh"
 row "suites/tmpx.sh${T}suites/tmpx.sh${T}tool:mktemp${T}tool:cp${T}tool:rm"
-out=$(run suites/tmpx.sh); eq tmp_executable_is_not_a_tool "0|ok suites/tmpx.sh: 1 repo files read, all declared, 4 tools declared" "$?|$out"
+out=$(run suites/tmpx.sh); eq tmp_executable_is_not_a_tool $'0|suite-inputs: suites/tmpx.sh: VERDICT=ok exit=0 reads=1\nok suites/tmpx.sh: 1 repo files read, all declared, 4 tools declared' "$?|$out"
 
 # KNOWN LIMITS, pinned: today's behaviour is that these tools are NOT reported. A future fix flips these
 # two cases visibly. Both are safe only when the cache key includes the image digest.
 printf '#!/usr/bin/env bash\nd=$(mktemp -d)\nprintf "#!/bin/sh\\nexit 0\\n" >"$d/s"\nchmod +x "$d/s"\n"$d/s"\nrm -rf "$d"\nexit 0\n' >"$r/suites/lima.sh"
 row "suites/lima.sh${T}suites/lima.sh${T}tool:mktemp${T}tool:chmod${T}tool:rm"
-out=$(run suites/lima.sh); eq "KNOWN-LIMIT (a) deleted /tmp script: its #! interpreter sh is not reported" "0|ok suites/lima.sh: 1 repo files read, all declared, 4 tools declared" "$?|$out"
+out=$(run suites/lima.sh); eq "KNOWN-LIMIT (a) deleted /tmp script: its #! interpreter sh is not reported" $'0|suite-inputs: suites/lima.sh: VERDICT=ok exit=0 reads=1\nok suites/lima.sh: 1 repo files read, all declared, 4 tools declared' "$?|$out"
 printf '#!/usr/bin/env bash\nd=$(mktemp -d)\ncp "$(command -v uname)" "$d/uname"\n"$d/uname" >/dev/null\nrm -rf "$d"\nexit 0\n' >"$r/suites/limb.sh"
 row "suites/limb.sh${T}suites/limb.sh${T}tool:mktemp${T}tool:cp${T}tool:rm"
-out=$(run suites/limb.sh); eq "KNOWN-LIMIT (b) tool copied into /tmp: uname is not reported" "0|ok suites/limb.sh: 1 repo files read, all declared, 4 tools declared" "$?|$out"
+out=$(run suites/limb.sh); eq "KNOWN-LIMIT (b) tool copied into /tmp: uname is not reported" $'0|suite-inputs: suites/limb.sh: VERDICT=ok exit=0 reads=1\nok suites/limb.sh: 1 repo files read, all declared, 4 tools declared' "$?|$out"
 
 # pathspec magic is refused
 row "suites/idle.sh${T}:(top)suites"
-out=$(run suites/idle.sh); eq pathspec_magic "2|suite-inputs-check: $tsv:2: pathspec magic is not supported: :(top)suites" "$?|$out"
+out=$(run suites/idle.sh); eq pathspec_magic "64|suite-inputs-check: $tsv:2: pathspec magic is not supported: :(top)suites" "$?|$out"
 
 # a directory looked up (`[ -d lib ]`) is an input: covered by a pathspec for it or by a declared file inside it
 printf '#!/usr/bin/env bash\n[ -d lib ]\nexit 0\n' >"$r/suites/dirp.sh"
 row "suites/dirp.sh${T}suites/dirp.sh"
 out=$(run suites/dirp.sh); rc=$?
-eq dir_lookup_rc 1 "$rc"
-eq dir_lookup_out $'UNDECLARED suites/dirp.sh looks at directory lib\nFAIL suites/dirp.sh: 1 undeclared of 1 repo files read, 0 undeclared tools' "$out"
+eq dir_lookup_rc 2 "$rc"
+eq dir_lookup_out $'suite-inputs: suites/dirp.sh: VERDICT=UNDECLARED-READ exit=2 undeclared_reads=1 undeclared_tools=0\nUNDECLARED suites/dirp.sh looks at directory lib\nFAIL suites/dirp.sh: 1 undeclared of 1 repo files read, 0 undeclared tools' "$out"
 row "suites/dirp.sh${T}suites/dirp.sh${T}lib/l.sh"
-out=$(run suites/dirp.sh); eq dir_lookup_declared "0|ok suites/dirp.sh: 1 repo files read, all declared, 1 tools declared" "$?|$out"
+out=$(run suites/dirp.sh); eq dir_lookup_declared $'0|suite-inputs: suites/dirp.sh: VERDICT=ok exit=0 reads=1\nok suites/dirp.sh: 1 repo files read, all declared, 1 tools declared' "$?|$out"
 
 # the interpreter of an executed #! script is a tool even though execve never names it
 printf '#!/usr/bin/env bash\n./tools/s.sh\nexit 0\n' >"$r/suites/shebang.sh"
@@ -208,23 +208,23 @@ eq cwd_inherited_or_unresolved $'E ok /rt/tools/x\nE ok /usr/bin/bash\nR miss ./
 row "suites/bad.sh${T}suites/bad.sh${T}data"
 out=$(run suites/bad.sh); rc=$?
 eq failing_suite_rc 1 "$rc"
-eq failing_suite_out "FAIL suites/bad.sh: the suite exited 3 under strace, so its trace is incomplete (last output: )" "$out"
+eq failing_suite_out $'suite-inputs: suites/bad.sh: VERDICT=SUITE-FAILED exit=1 suite_exit=3 case=<none printed>\nFAIL suites/bad.sh: the suite exited 3 under strace, so its trace is incomplete (last output: )' "$out"
 
 # 5 usage and row errors are exit 2, each with its own message
 row "suites/idle.sh${T}suites/idle.sh"
-out=$(run); eq no_args "2|suite-inputs-check: name a suite or pass --all" "$?|$out"
-out=$(run suites/nope.sh); eq unknown_suite "2|suite-inputs-check: no row for suites/nope.sh in $tsv" "$?|$out"
+out=$(run); eq no_args "64|suite-inputs-check: name a suite or pass --all" "$?|$out"
+out=$(run suites/nope.sh); eq unknown_suite "64|suite-inputs-check: no row for suites/nope.sh in $tsv" "$?|$out"
 row "suites/ok.sh${T}suites/ok.sh"$'\n'"suites/ok.sh${T}data"
-out=$(run suites/ok.sh); eq duplicate_row "2|suite-inputs-check: $tsv:3: duplicate row for suites/ok.sh" "$?|$out"
+out=$(run suites/ok.sh); eq duplicate_row "64|suite-inputs-check: $tsv:3: duplicate row for suites/ok.sh" "$?|$out"
 row "suites/idle.sh${T}-bad"
-out=$(run suites/idle.sh); eq dash_pathspec "2|suite-inputs-check: $tsv:2: pathspec starts with '-': -bad" "$?|$out"
+out=$(run suites/idle.sh); eq dash_pathspec "64|suite-inputs-check: $tsv:2: pathspec starts with '-': -bad" "$?|$out"
 row "suites/idle.sh"
-out=$(run suites/idle.sh); eq one_column "2|suite-inputs-check: $tsv:2: a row needs a suite and at least one pathspec" "$?|$out"
+out=$(run suites/idle.sh); eq one_column "64|suite-inputs-check: $tsv:2: a row needs a suite and at least one pathspec" "$?|$out"
 row "suites/gone.sh${T}suites"
-out=$(run suites/gone.sh); eq missing_suite_file "2|suite-inputs-check: the suite file suites/gone.sh does not exist under $r" "$?|$out"
+out=$(run suites/gone.sh); eq missing_suite_file "64|suite-inputs-check: the suite file suites/gone.sh does not exist under $r" "$?|$out"
 row "suites/idle.sh${T}suites/idle.sh"
-out=$(run --all suites/idle.sh); eq all_with_names "2|suite-inputs-check: --all takes no suite names" "$?|$out"
-out=$(run --all); eq all_runs_every_row "0|ok suites/idle.sh: 1 repo files read, all declared, 1 tools declared" "$?|$out"
+out=$(run --all suites/idle.sh); eq all_with_names "64|suite-inputs-check: --all takes no suite names" "$?|$out"
+out=$(run --all); eq all_runs_every_row $'0|suite-inputs: suites/idle.sh: VERDICT=ok exit=0 reads=1\nok suites/idle.sh: 1 repo files read, all declared, 1 tools declared' "$?|$out"
 
 # 6 strace missing: exit 2 with the reason, never a pass. Control: the same PATH plus strace passes.
 bin=$t/bin; mkdir -p "$bin"
@@ -233,10 +233,10 @@ for c in bash git tr sort comm awk sed grep mktemp rm wc tail head cat cut dirna
 done
 row "suites/idle.sh${T}suites/idle.sh"
 out=$(cd "$r" && PATH=$bin "$bin/bash" "$subject" --root "$r" suites/idle.sh 2>&1); rc=$?
-eq no_strace "2|suite-inputs-check: strace is not installed: this check cannot run, and a check that cannot run never passes" "$rc|$out"
+eq no_strace "64|suite-inputs-check: strace is not installed: this check cannot run, and a check that cannot run never passes" "$rc|$out"
 ln -s "$(command -v strace)" "$bin/strace"
 out=$(cd "$r" && PATH=$bin "$bin/bash" "$subject" --root "$r" suites/idle.sh 2>&1); rc=$?
-eq no_strace_control "0|ok suites/idle.sh: 1 repo files read, all declared, 0 tools declared" "$rc|$out"
+eq no_strace_control $'0|suite-inputs: suites/idle.sh: VERDICT=ok exit=0 reads=1\nok suites/idle.sh: 1 repo files read, all declared, 0 tools declared' "$rc|$out"
 
 # 7 @plain-strace: a row that declares it is traced WITHOUT --seccomp-bpf (a multi-threaded toolchain dies with
 # `ptrace(PTRACE_LISTEN): Input/output error` under it); every other row keeps the filter. A logging shim records argv.
@@ -258,15 +258,15 @@ fi
 U='@untraceable:2026-12-20:strace dies on go build'
 row "suites/idle.sh${T}suites/idle.sh${T}${U}"
 : >"$shim/argv"; out=$(cd "$r" && SUITE_INPUTS_TODAY=2026-12-12 PATH=$shim:$PATH bash "$subject" --root "$r" suites/idle.sh 2>&1); rc=$?
-eq untraceable_row "0|UNTRACED suites/idle.sh until 2026-12-20: strace dies on go build|0" "$rc|$out|$(grep -c . "$shim/argv")"
+eq untraceable_row $'0|suite-inputs: suites/idle.sh: VERDICT=UNTRACED exit=0 until=2026-12-20\nUNTRACED suites/idle.sh until 2026-12-20: strace dies on go build|0' "$rc|$out|$(grep -c . "$shim/argv")"
 out=$(cd "$r" && SUITE_INPUTS_TODAY=2026-12-20 bash "$subject" --root "$r" suites/idle.sh 2>&1); rc=$?
 eq untraceable_last_day "0" "$rc"
 out=$(cd "$r" && SUITE_INPUTS_TODAY=2026-12-21 bash "$subject" --root "$r" suites/idle.sh 2>&1); rc=$?
-eq untraceable_expired "1|FAIL suites/idle.sh: @untraceable expired on 2026-12-20 (strace dies on go build): trace it again or move the date with a new reason" "$rc|$out"
+eq untraceable_expired $'3|suite-inputs: suites/idle.sh: VERDICT=EXPIRED-UNTRACEABLE exit=3 expired=2026-12-20\nFAIL suites/idle.sh: @untraceable expired on 2026-12-20 (strace dies on go build): trace it again or move the date with a new reason' "$rc|$out"
 for c in "nodate|@untraceable" "noreason|@untraceable:2026-12-20" "emptyreason|@untraceable:2026-12-20:" "baddate|@untraceable:soon:why" "pastcap|@untraceable:2027-01-01:why"; do
   row "suites/idle.sh${T}suites/idle.sh${T}${c#*|}"
   out=$(cd "$r" && SUITE_INPUTS_TODAY=2026-12-12 bash "$subject" --root "$r" suites/idle.sh 2>&1); rc=$?
-  eq "untraceable_refused_${c%%|*}" "2" "$rc"
+  eq "untraceable_refused_${c%%|*}" "64" "$rc"
 done
 
 # 9 @warm-go: the suite runs once UNTRACED and once traced, both against ONE private GOCACHE (the traced run hits the cache the
@@ -297,7 +297,7 @@ eq trace_fault_first "0|1|1" "$rc|$(printf '%s\n' "$out" | grep -c '^TRACE-FAULT
 out=$(runf r2 "$fb"); rc=$?
 eq trace_fault_second "0|2" "$rc|$(grep -c TRACE-FAULT "$led")"
 out=$(runf r3 "$fb"); rc=$?
-eq trace_fault_third_fails "1|1|3" "$rc|$(printf '%s\n' "$out" | grep -c '^FAIL suites/idle.sh: TRACE-FAULT again (3 in a row')|$(grep -c TRACE-FAULT "$led")"
+eq trace_fault_third_fails "3|1|3" "$rc|$(printf '%s\n' "$out" | grep -c '^FAIL suites/idle.sh: TRACE-FAULT again (3 in a row')|$(grep -c TRACE-FAULT "$led")"
 printf 'r1\tsuites/idle.sh\tTRACE-FAULT\nr2\tsuites/idle.sh\tTRACE-FAULT\nr3\tsuites/idle.sh\tok\nr4\tother.sh\tTRACE-FAULT\n' >"$led"
 out=$(runf r5 "$fb"); rc=$?
 eq trace_fault_reset_by_ok "0" "$rc"
@@ -311,6 +311,36 @@ row "suites/fails.sh${T}suites/fails.sh"
 out=$(cd "$r" && SUITE_INPUTS_FAULT_LEDGER=$led bash "$subject" --root "$r" suites/fails.sh 2>&1); rc=$?
 eq tracee_failure_still_fails "1|1|0" "$rc|$(printf '%s\n' "$out" | grep -c '^FAIL suites/fails.sh: the suite exited 3 under strace')|$(grep -c . "$led")"
 fi
+
+# 11 one exit code per verdict class, and ONE summary line first (`suite-inputs: <row>: VERDICT=<class> exit=<code> ...`): a reader of the exit
+# code must never guess which failure it was (a suite that failed and an undeclared tool both used to be 1). The classes and their codes are
+# documented in the script header; the mutation that collapses them all to 1 turns every case below RED.
+if ((have_strace)); then
+printf '#!/usr/bin/env bash\necho "FAIL my_case_name: boom"\necho "FAIL second_case: boom"\nexit 1\n' >"$r/suites/named.sh"
+row "suites/named.sh${T}suites/named.sh"
+out=$(run suites/named.sh); rc=$?
+eq verdict_suite_failed_code_and_line "1|suite-inputs: suites/named.sh: VERDICT=SUITE-FAILED exit=1 suite_exit=1 case=FAIL my_case_name: boom" "$rc|$(printf '%s\n' "$out" | head -1)"
+row "suites/tool.sh${T}suites/tool.sh${T}data"
+out=$(run suites/tool.sh); rc=$?
+eq verdict_undeclared_tool_code_and_line "2|suite-inputs: suites/tool.sh: VERDICT=UNDECLARED-TOOL exit=2 undeclared_reads=0 undeclared_tools=1" "$rc|$(printf '%s\n' "$out" | head -1)"
+row "suites/ok.sh${T}suites/ok.sh${T}lib${T}tools"
+out=$(run suites/ok.sh); rc=$?
+eq verdict_undeclared_read_code_and_line "2|suite-inputs: suites/ok.sh: VERDICT=UNDECLARED-READ exit=2 undeclared_reads=1 undeclared_tools=0" "$rc|$(printf '%s\n' "$out" | head -1)"
+row "suites/ok.sh${T}suites/ok.sh${T}data${T}lib${T}tools"
+out=$(run suites/ok.sh); rc=$?
+eq verdict_ok_code_and_line "0|suite-inputs: suites/ok.sh: VERDICT=ok exit=0 reads=4" "$rc|$(printf '%s\n' "$out" | head -1)"
+# several rows: every row has its own summary line, the exit is the highest code (undeclared 2 beats suite-failed 1)
+printf '@tools%stool:bash%stool:cat\nsuites/named.sh%ssuites/named.sh\nsuites/ok.sh%ssuites/ok.sh%slib%stools\n' "$T" "$T" "$T" "$T" "$T" "$T" >"$tsv"
+out=$(run suites/named.sh suites/ok.sh); rc=$?
+eq verdict_highest_code_wins "2|2|SUITE-FAILED,UNDECLARED-READ" "$rc|$(printf '%s\n' "$out" | grep -c '^suite-inputs: ')|$(printf '%s\n' "$out" | sed -n 's/^suite-inputs: [^ ]*: VERDICT=\([A-Z-]*\) .*/\1/p' | paste -sd, -)"
+fi
+row "suites/idle.sh${T}suites/idle.sh"
+led=$t/faults2.tsv; : >"$led"
+out=$(runf r1 "$fb"); rc=$?
+eq verdict_trace_fault_code_and_line "0|suite-inputs: suites/idle.sh: VERDICT=TRACE-FAULT exit=0 in_a_row=1" "$rc|$(printf '%s\n' "$out" | head -1)"
+printf 'r1\tsuites/idle.sh\tTRACE-FAULT\nr2\tsuites/idle.sh\tTRACE-FAULT\n' >"$led"
+out=$(runf r3 "$fb"); rc=$?
+eq verdict_trace_fault_limit_code_and_line "3|suite-inputs: suites/idle.sh: VERDICT=TRACE-FAULT-LIMIT exit=3 in_a_row=3" "$rc|$(printf '%s\n' "$out" | head -1)"
 
 echo "$ok ok, $bad failed"
 ((bad == 0)) || exit 1

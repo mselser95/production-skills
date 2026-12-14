@@ -220,7 +220,7 @@ t_dguard() { # (d) the guard for (c): suite-inputs-check fails a suite that read
   newcase2 dguard
   printf '#!/usr/bin/env bash\nread -r _ < data/in.txt\nread -r _ < data/other.txt\necho "3 ok, 0 failed"\n' > "$R/prod-new/modules/m1/scripts/tests/fake-selftest.sh"; printf '# test table\nprod-new/modules/m1/scripts/tests/fake-selftest.sh\tprod-new/modules/m1/scripts/tests/fake-selftest.sh\tdata/in.txt\ttool:bash\n' > "$R/benchmarks/suite-inputs.tsv"; commit2 reads-other
   local o rc; o=$(cd "$R" && capped 120 bash scripts/suite-inputs-check.sh prod-new/modules/m1/scripts/tests/fake-selftest.sh </dev/null 2>&1); rc=$?
-  check "suite-inputs-check: an undeclared read of data/other.txt fails the row" "1 yes" "$rc $([[ "$o" == *UNDECLARED*data/other.txt* ]] && echo yes || echo no)"
+  check "suite-inputs-check: an undeclared read of data/other.txt fails the row" "2 yes" "$rc $([[ "$o" == *UNDECLARED*data/other.txt* ]] && echo yes || echo no)"
   printf '# test table\nprod-new/modules/m1/scripts/tests/fake-selftest.sh\tprod-new/modules/m1/scripts/tests/fake-selftest.sh\tdata/in.txt\tdata/other.txt\ttool:bash\n' > "$R/benchmarks/suite-inputs.tsv"
   o=$(cd "$R" && capped 120 bash scripts/suite-inputs-check.sh prod-new/modules/m1/scripts/tests/fake-selftest.sh </dev/null 2>&1); rc=$?
   check "contrast: declaring it makes the same suite pass the check" "0" "$rc"
@@ -364,7 +364,7 @@ t_citrace() { # the step is RED naming the file when a suite reads something its
   newcase4 citrace
   printf '#!/usr/bin/env bash\nread -r _ < data/in.txt\nread -r _ < data/other.txt\necho "3 ok, 0 failed"\nexit 0\n' > "$R/prod-new/modules/m1/scripts/tests/a-selftest.sh"; ( cd "$R" && git commit -qam leak ) >/dev/null 2>&1
   local o rc; o=$(cd "$R" && capped 120 bash scripts/suite-inputs-ci.sh --base base 2>&1 </dev/null); rc=$?
-  check "a changed cached suite that reads an undeclared file: RED, names the file" "1 yes" "$rc $([[ "$o" == *UNDECLARED*data/other.txt* ]] && echo yes || echo no)"
+  check "a changed cached suite that reads an undeclared file: RED, names the file" "2 yes" "$rc $([[ "$o" == *UNDECLARED*data/other.txt* ]] && echo yes || echo no)"
 }
 
 t_shardbig() { # an oversized I or N is the script's own message and exit 2, not bash's "integer expected"
