@@ -4,6 +4,7 @@
 # changed-line-coverage.sh, so every branch of the floor logic is shown
 # firing: 0 specs, no profile, 0/0 over a real diff, below/at floor.
 set -uo pipefail
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detach
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mk="$here/../../Makefile"; own=1

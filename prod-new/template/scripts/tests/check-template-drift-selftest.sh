@@ -9,6 +9,7 @@
 # template retired is named; --local needs no template and says nothing about the list;
 # and no readable template list is "could not compare", never "0 missing".
 set -uo pipefail
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detach
 # Every case builds its own scratch repo and runs the script from inside it. The Makefile
 # exports PROD_UNIT_ROOT (this repo), and the script cd's there when it is set, so under
 # `make probe-selftests` every case would judge the REAL repo against the scratch template.
