@@ -7,8 +7,8 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: ed68b793e52815f0ec7ca2ffb687ef86f58d7790f3197202785c3a5247a1bafe
-short: ed68b793e528
+digest: 0ed18ab2763f7952218cf3aec0c860fff4ceaa40bb9f6c0cf7ee6e2b2af94de8
+short: 0ed18ab2763f
 files: 62
 per_file:
   benchmarks/load/loadgen.go: 2fcb46b5651583525be4bd799422437b5858447b8ff4a5716783b92067799a5f
@@ -66,10 +66,10 @@ per_file:
   scripts/tests/tool-install-integrity-fitness-selftest.sh: 0d5791e2ef98c9e450c02437e2d61d6e4388ec7a42a5312f77b03abae64c7c2d
   scripts/tests/verify-attestation-selftest.sh: 4eb3493d5a96c504c245ca3aceed2163f318c9063b2b4db4a6dd4dab21b246f2
   scripts/tests/vuln-gate-selftest.sh: 410a1b26710ba2a50f211d4ac14ee0e2203ae7e060f893e836cf7f932ebad5ed
-  scripts/tests/workflow-permissions-fitness-selftest.sh: a0ff74a2c68632d90cb0a74959f4e5e6f97b065e885b072d0b727f8a13c51af1
+  scripts/tests/workflow-permissions-fitness-selftest.sh: fd8354529d918743128cb1b451ada2974ccd4a5963ea1438a7814eef2c2cbd89
   scripts/tool-install-integrity-fitness.sh: 26fc14208b577a8d06414990dc71a6ff63b3198e41c2ce4636813ac5634dcbba
   scripts/verify-attestation.sh: 049e95816d92339f58a6ce21ef308b769a1a6919e0d8a825642586f8e51f09ac
   scripts/verify-standard.sh: 01d431467a3068b56b9d322228348c657887c059dc8a52c4e47a6932c82d729d
   scripts/vuln-gate.sh: 84bcb84ed2a9b39ec388ea76e30da1f37eb20d3f08a504f0ea3fc5f36317a072
-  scripts/vuln-scan.sh: 4a440195b6de632f641aa34f63afc4bdcd3100acac4962ba146ac85c11e87112
-  scripts/workflow-permissions-fitness.sh: b09a88df3a358ad28cd46548bf1ba2040a99bc9749aadb1a7b2da9411f0db0aa
+  scripts/vuln-scan.sh: e68858d5748029f10963a6abb1d4ba036ba9f25e96e21b2e6c2eba476e2ad85f
+  scripts/workflow-permissions-fitness.sh: 016b09befffaee4dca2870e9791455d3776a46e0bb43c2bf00615a51404dc54a

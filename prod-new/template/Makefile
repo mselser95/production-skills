@@ -344,7 +344,7 @@ verify-attestation-selftest:
 # `${{ github.event.* }}` inside `run:`. Selftest first, as above.
 workflow-permissions-fitness:
 	bash scripts/tests/workflow-permissions-fitness-selftest.sh
-	bash scripts/workflow-permissions-fitness.sh
+	bash scripts/workflow-permissions-fitness.sh --require-image-scan
 
 # Every Dockerfile FROM and compose image: pinned by @sha256:<64 hex> (a tag is
 # mutable; a moved one changes the build's base silently). The selftest runs
@@ -358,7 +358,10 @@ image-pinned-fitness:
 # (.vuln-allowlist.tsv: id, reason, expiry <= 30 days) is validated, so an
 # expired or reasonless entry breaks check-fast the day it lapses. The scan itself
 # (grype on the built image, then vuln-gate.sh on its report) runs in CI: ci.yaml
-# `vuln-scan` on every push to main, nightly.yaml `vuln-scan` daily.
+# `vuln-scan` on every push to main, nightly.yaml `vuln-scan` daily; ci.yaml
+# `image-scan` judges the BUILT image (docker-build's OCI tarball, bound to the
+# attested digest) through the same gate. `workflow-permissions-fitness`
+# --require-image-scan fails if that wiring is removed.
 vuln-gate:
 	bash scripts/tests/vuln-gate-selftest.sh
 	bash scripts/vuln-gate.sh --check-allowlist .vuln-allowlist.tsv

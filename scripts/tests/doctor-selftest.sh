@@ -8,7 +8,7 @@ set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 doc="${DOCTOR_SCRIPT:-$root/scripts/doctor.sh}"
 S=$(mktemp -d "${TMPDIR:-/tmp}/doctor-selftest.XXXXXX"); trap 'rm -rf "$S"' EXIT
-fails=0; bad() { echo "doctor-selftest: FAIL -- $*" >&2; fails=$((fails+1)); }
+fails=0; cases=0; bad() { echo "doctor-selftest: FAIL -- $*" >&2; fails=$((fails+1)); }
 realsed=$(command -v sed)
 core="$S/core"; mkdir -p "$core"
 for t in sort head git bash dirname; do ln -s "$(command -v "$t")" "$core/$t"; done
@@ -39,6 +39,7 @@ run() { # run [VAR=val ...] : out in $S/out, rc in $rc
   env -i HOME="$S" PATH="$S/bin:$core" DOCTOR_ROOT="$repo" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null "$@" bash "$doc" >"$S/out" 2>&1; rc=$?; }
 line() { grep "^$1 " "$S/out" 2>/dev/null | head -1; }
 expect() { # expect <label> <status> <item> [fix-substring]
+  cases=$((cases+1))
   local l; l=$(grep -E "^[A-Z]+ +$3 " "$S/out" | head -1)
   [[ "$l" == "$2 "* ]] || bad "$1: item $3 wanted $2, got: ${l:-<no line>}"
   [[ -z "${4:-}" || "$l" == *"$4"* ]] || bad "$1: item $3 line lacks fix '$4': $l"
@@ -80,4 +81,4 @@ mkbin; run FAKE_GNU=0; expect "BSD userland" WARN userland 'gnu-sed'
 # read-only: the run changed nothing in the repo
 [[ -z "$(git -C "$repo" status --porcelain)" || "$(git -C "$repo" status --porcelain)" == "?? "* ]] || bad "doctor modified the repo"
 if (( fails )); then echo "doctor-selftest: $fails FAIL"; exit 1; fi
-echo "doctor-selftest: ok (every required item missing/wrong -> MISSING + fix + rc 1; present -> OK; informational never fail)"
+echo "doctor-selftest: $cases ok (every required item missing/wrong -> MISSING + fix + rc 1; present -> OK; informational never fail)"
