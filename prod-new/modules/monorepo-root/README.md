@@ -41,7 +41,7 @@ constructs; dependency specs are an allow-list too (only the three spec forms be
   (no `*`, no glob), each with a `# reason: <why>` comment on its own line. `packages` holds only `apps/*` and
   `packages/*`. A duplicate key is refused. `catalog-spec`: every catalog entry is an exact version.
 - Files refused by existence anywhere in the repository (only `node_modules/` and `.git/` are not walked; `dist/`,
-  `coverage/` and `target/` are): `.npmrc`, `.pnpmfile.*` / `pnpmfile.*`, `package.yaml`, `package.json5`,
+  `coverage/` and `target/` are): `.npmrc` (except the ROOT one, which rule `scope-pin` holds to registry pins, see "Dependency confusion"), `.pnpmfile.*` / `pnpmfile.*`, `package.yaml`, `package.json5`,
   a nested `pnpm-workspace.yaml` (rule `supply-override`); `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`,
   `bun.lock`, `bun.lockb`, `deno.lock`, a nested `pnpm-lock.yaml` (rule `second-lockfile`).
 - The root `pnpm-lock.yaml` (rule `lock-integrity`, offline): every `packages:` entry carries `resolution.integrity` as a `sha512-` SRI string; a stripped or sha1/sha256 hash is refused. pnpm checks each downloaded tarball against it (`verify-store-integrity` defaults to true, and the workspace allow-list refuses the key, so it cannot be turned off); `--frozen-lockfile` is how CI installs. See pnpm docs, settings `verify-store-integrity` and `pnpm install --frozen-lockfile`.
@@ -430,6 +430,40 @@ may carry its own nested suffix, which is that snapshot's own business) or a pee
 snapshot's reachable subtree and resolved there to the same `name@version`. A name declared as both a dependency and a peer must satisfy BOTH ranges (the
 lock's own key never picks the looser one). It does NOT prove that pnpm would resolve the same graph today (no re-resolution), advisories (that is the `audit` job), or tarball contents beyond the
 integrity string. It prints every finding up to 40 and the real total (`showing 40 of N`). Its selftest carries the two real peer shapes, minimised from locks of the web-vue and mobile assemblies.
+
+## Dependency confusion (rules `scope-unscoped`, `scope-mixed`, `internal-dep-range`, `workspace-dangling`, `scope-pin`, `install-script`)
+
+The lockfile check proves WHAT is installed. This section is about WHERE a name could be fetched from. An internal package name
+(`@scope/ui`) that the public registry could also serve is a dependency-confusion hole: if the workspace link breaks (a typo, a
+renamed package, a semver range the workspace does not satisfy), the package manager can quietly fetch a same-named package an
+attacker published. Six rules close it, all offline and in `make check-fast` (well under a second). Two entry points read the same function: `make settings-check` (`monorepo_check.py check`) runs the rules a hand-built tree can already meet, and `monorepo_check.py scope` (STRICT) is run by `monorepo-run.sh` before every target, so `make check-fast` and `make verify` stop on it with no unit run. Strict adds `scope-unscoped`, the missing pin and `workspace-dangling`, and applies only to a tree that has opted into scoping (some member is scoped, or a root `.npmrc` exists): a tree whose members are ALL unscoped and which has no `.npmrc` is not judged, which is the limit of that rule (every assembled repository has scoped members and the pin).
+
+- `scope-unscoped` / `scope-mixed`: every workspace package (`apps/*`, `packages/*`) is named `@<one scope>/<name>`. An unscoped
+  name is claimable by anyone on the public registry; a scope can be reserved by its owner (npm docs, "About scopes", and the
+  registry's own guidance on scoped packages as the way to keep internal names out of the public namespace). One scope per repository.
+- `internal-dep-range`: a dependency on a workspace package is exactly `workspace:*` (any field), never a semver range, `latest`
+  or `catalog:`. pnpm's `workspace:` protocol makes the install fail instead of falling back to the registry when no workspace
+  package matches (pnpm docs, "Workspace protocol"); a plain range falls back whenever the setting `linkWorkspacePackages` is
+  off (its default) or the range is not satisfied by the workspace copy. The workspace allow-list refuses the key
+  `linkWorkspacePackages`, so nobody flips it, and `resolutionMode` (default `highest`; `time-based` / `lowest-direct` change which
+  version a range picks, they do not stop a range from reaching the registry) is refused the same way: neither can be used to
+  paper over a range. `workspace-dangling` (strict) is the other half: `workspace:*` that names no member, or a dependency inside the internal
+  scope that no member provides, would be an unclaimed internal name.
+- `scope-pin`: the ROOT `.npmrc` pins every internal scope with `@scope:registry=https://<registry>/` (pnpm docs, ".npmrc",
+  `<scope>:registry`: every package of that scope is fetched from that registry and no other). The file may hold nothing but those
+  lines and comments (anything else is `supply-override`, as is an empty file): no `registry=` (a global redirect), no token or other URL-scoped key, no `${...}` (pnpm ignores
+  environment expansion in a committed registry URL, since 10.34.2, so a placeholder would silently not pin), no second pin of one scope.
+  The `design-system` module (which every other scope-carrying module requires: `web-react`, `web-vue`, `mobile-react-native`) places the
+  `.npmrc`, with its SCOPE slot substituted like the package names; a second module placing the same file would collide the moment
+  one of them loses its slot. The shipped registry is the public one: if the scope is not on a private registry, reserve it
+  (create the org) on the public registry before the first publish, or change the URL to your registry.
+- `install-script`: no package.json `preinstall`/`install`/`postinstall`/`prepare`/`pack`/`publish` hook in any manifest, and a locked
+  dependency whose lock entry says `requiresBuild: true` must be an `onlyBuiltDependencies` entry (already a reviewed list: a plain
+  name with a `# reason:` comment; pnpm docs, `onlyBuiltDependencies`, blocks every install script that is not listed). CI installs with
+  `--ignore-scripts`, and `strictDepBuilds: true` makes pnpm fail rather than skip a build it was not told to run.
+
+Scope of the claim: these rules read the files in the repository. They do not prove that the scope is reserved on a registry, nor that the
+registry honours the pin; the pin is what tells pnpm where to look, the reservation is what stops anyone else answering there.
 
 ## Not here
 

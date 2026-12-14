@@ -560,6 +560,59 @@ lkint "$tmp/s7-lk-none" ""
 expect "mutation: a package entry with no integrity: the settings check is RED lock-integrity" 1 "pnpm-lock.yaml:1: lock-integrity package zod@4.6.7" check "$tmp/s7-lk-none"
 lkint "$tmp/s7-lk-sha1" "integrity: sha1-AAAAAAAAAAAAAAAAAAAAAAAAAAA="
 expect "mutation: a package entry with a sha1 integrity: the settings check is RED lock-integrity" 1 "pnpm-lock.yaml:1: lock-integrity package zod@4.6.7" check "$tmp/s7-lk-sha1"
+# dependency confusion (p146): internal names are scoped under ONE scope, referenced `workspace:*`, the scope is pinned in the root
+# .npmrc, install scripts stay off. The control is the assembled tree with its minimal lockfile; each mutation breaks ONE rule.
+expect "scope control: the assembled tree ships a root .npmrc pinning @demo and is GREEN" 0 "^OK monorepo-settings-check" check "$tmp/s7-tc-ctl"
+grep -q '^@demo:registry=https://' "$tmp/s7-tc-ctl/.npmrc" && pass "scope control: .npmrc carries the @demo registry pin" || fail "scope control: .npmrc has no @demo pin"
+# `check` is settings-check (the rules a hand-built tree can meet); `scopechk` is the STRICT `scope` subcommand the unit runner runs before every
+# target (it adds scope-unscoped and the missing pin, for a tree that opted into scoping).
+scopechk() { "$py" -B "$1/scripts/monorepo_check.py" scope "$1"; }
+SCOPE_CMD=check
+scopecase() { # name rule-pattern  edit-python  [file-relative-to-tree]  -> a copy of the control with ONE edit, expected RED
+  local n="$1" pat="$2" py_edit="$3" file="${4:-packages/format/package.json}" t="$tmp/sc-$RANDOM$RANDOM"
+  cp -R "$tmp/s7-tc-ctl" "$t"
+  "$py" -c 'import json,sys;p=sys.argv[1];d=json.load(open(p));exec(sys.argv[2]);json.dump(d,open(p,"w"),indent=2)' "$t/$file" "$py_edit" \
+    && expect "$n" 1 "$pat" "$SCOPE_CMD" "$t" || fail "$n: could not apply the edit"
+}
+scopecase "mutation: an internal dep with a ^1.0.0 range: RED internal-dep-range" "apps/web/package.json:[0-9]+: internal-dep-range dependencies @demo/ui" \
+  'd["dependencies"]["@demo/ui"]="^1.0.0"' apps/web/package.json
+scopecase "mutation: an internal dep through catalog: RED internal-dep-range" "apps/web/package.json:[0-9]+: internal-dep-range dependencies @demo/ui" \
+  'd["dependencies"]["@demo/ui"]="catalog:"' apps/web/package.json
+SCOPE_CMD=scopechk
+scopecase "mutation: an unscoped internal package: RED scope-unscoped (strict scope)" "packages/format/package.json:1: scope-unscoped internal package 'format'" 'd["name"]="format"'
+SCOPE_CMD=check
+scopecase "mutation: a second internal scope: RED scope-mixed" "scope-mixed internal packages use 2 scopes" 'd["name"]="@other/format"'
+SCOPE_CMD=scopechk
+scopecase "mutation: a dependency inside the internal scope with no workspace package: RED workspace-dangling (strict scope)" "workspace-dangling dependencies @demo/ghost" \
+  'd["dependencies"]["@demo/ghost"]="1.0.0"' apps/web/package.json
+scopecase "mutation: workspace:* naming no package: RED workspace-dangling (strict scope)" "workspace-dangling dependencies leftpad" 'd["dependencies"]["leftpad"]="workspace:*"' apps/web/package.json
+SCOPE_CMD=check
+scopecase "mutation: a postinstall script in a workspace package: RED install-script" "packages/format/package.json:[0-9]+: install-script scripts.postinstall" 'd["scripts"]["postinstall"]="node x.js"'
+t="$tmp/sc-nopin"; cp -R "$tmp/s7-tc-ctl" "$t"; rm "$t/.npmrc"
+expect "mutation: no .npmrc (the scope pin is missing): RED scope-pin (strict scope)" 1 "\.npmrc:1: scope-pin internal scope @demo is not pinned" scopechk "$t"
+expect "mutation: no .npmrc: the unit runner stops before any unit runs (make check-fast / verify)" 1 "the scope check failed.*no unit ran" bash "$t/scripts/monorepo-run.sh" check-fast
+expect "control: the settings check alone does not judge a tree with scoped members and no .npmrc (the hand-built trees of the root suite)" 0 "^OK monorepo-settings-check" check "$t"
+for v in 'registry=https://evil.example/' '@demo:registry=http://registry.example/' '@demo:registry=${REG}' '//registry.npmjs.org/:_authToken=abc' '@demo:registry=https://registry.npmjs.org/'$'\n''@demo:registry=https://other.example/'; do
+  t="$tmp/sc-npmrc-$RANDOM"; cp -R "$tmp/s7-tc-ctl" "$t"; printf '%s\n' "$v" >> "$t/.npmrc"
+  expect "mutation: .npmrc gains ${v%%$'\n'*}: RED (supply-override, or scope-pin for a repeated pin)" 1 "\.npmrc:[0-9]+: (supply-override|scope-pin)" check "$t"
+done
+t="$tmp/sc-lkbuild"; cp -R "$tmp/s7-tc-ctl" "$t"
+printf "lockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n\npackages:\n\n  evilbuild@1.0.0:\n    resolution: {integrity: sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==}\n    requiresBuild: true\n" > "$t/pnpm-lock.yaml"
+expect "mutation: a locked dependency that runs an install script and is not allowlisted: RED install-script" 1 "pnpm-lock.yaml:1: install-script package evilbuild " check "$t"
+"$py" - "$t/pnpm-workspace.yaml" <<'E'
+import re,sys
+p=sys.argv[1]; s=open(p).read()
+s=s.replace("onlyBuiltDependencies: []", "onlyBuiltDependencies:\n  - evilbuild # reason: fixture, allowlisted on purpose")
+open(p,"w").write(s)
+E
+expect "control: the same locked build dependency IS allowlisted in onlyBuiltDependencies: no install-script finding" 0 "^OK monorepo-settings-check" check "$t"
+# the mutation proof of the rule itself: with the workspace-protocol rule dropped from a COPY of the checker, the same ^1.0.0 fixture no longer
+# reports internal-dep-range (the case above would go RED), so the case is not vacuous.
+t="$tmp/sc-mut"; cp -R "$tmp/s7-tc-ctl" "$t"
+"$py" -c 'import json,sys;p=sys.argv[1];d=json.load(open(p));d["dependencies"]["@demo/ui"]="^1.0.0";json.dump(d,open(p,"w"),indent=2)' "$t/apps/web/package.json"
+sed -i.bak 's/if name in names and ver != "workspace:\*":/if False:/' "$t/scripts/monorepo_check.py" && rm -f "$t/scripts/monorepo_check.py.bak"
+if grep -q 'if False:' "$t/scripts/monorepo_check.py" && ! check "$t" 2>&1 | grep -q 'internal-dep-range'; then pass "mutant: the workspace-protocol rule dropped: the ^1.0.0 fixture no longer reports internal-dep-range (the guarding case goes RED)"
+else fail "mutant: dropping the workspace-protocol rule still reports internal-dep-range, or the edit changed nothing"; fi
 for tsp in format tokens; do
   cp -R "$tmp/s7-tc-ctl" "$tmp/s7-no-tc-$tsp"
   jedit_pkg() { "$py" -c 'import json,sys;p=sys.argv[1];d=json.load(open(p));del d["scripts"]["typecheck"];json.dump(d,open(p,"w"),indent=2)' "$1"; }
