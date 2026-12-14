@@ -4,6 +4,7 @@ import datetime
 import hashlib
 import os
 import re
+import subprocess
 import sys
 
 import yaml
@@ -263,8 +264,133 @@ def checksum(lines):
     return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
 
 
-def write_baseline(root, rows, path, skills=SKILLS):
+# ---- scoped re-record and the raise-without-touch guard ------------------------------------
+BASELINE_REL = "benchmarks/skill-weight-baseline.md"
+NUMERIC = HEADER[1:9]  # lines, SKILL.md bytes, eager/reachable bytes, probe bytes, tokens
+
+
+def raw_rows(text):
+    """baseline text -> {skill: (raw stripped line, cells)}; header, rule and junk rows skipped."""
+    out = {}
+    for ln in text.splitlines():
+        st = ln.strip()
+        if not st.startswith("|"):
+            continue
+        cells = [c.strip() for c in st.strip("|").split("|")]
+        if cells[0] == "skill" or all(re.fullmatch(r":?-+:?", c) for c in cells) or len(cells) != len(HEADER):
+            continue
+        out.setdefault(cells[0], (st, cells))
+    return out
+
+
+def touched_files(root, skill, files):
+    """The repo-relative paths whose change counts as touching `skill`: each reachable file
+    and, for a link (a probe), its real target too."""
+    paths = set()
+    for f in files:
+        rel = os.path.normpath(os.path.join(skill, f))
+        paths.add(rel)
+        real = os.path.realpath(os.path.join(root, rel))
+        paths.add(os.path.relpath(real, os.path.realpath(root)))
+    return paths
+
+
+def skill_touched(root, skill, files, changed):
+    return bool(touched_files(root, skill, files) & changed)
+
+
+def git_diff_context(root, base=None):
+    """-> (old_baseline_text|None, changed_paths set, base_rev|None, note). base: a rev; default env
+    SKILL_WEIGHT_BASE, else merge-base of HEAD and origin/master, else (HEAD is that merge-base: this IS
+    master) the first parent. No git, no base, no parent: (None, set(), None, why) -- the caller says so."""
+    def git(*a):
+        r = subprocess.run(("git",) + a, cwd=root, capture_output=True, text=True)
+        return r.returncode, r.stdout
+    base = base or os.environ.get("SKILL_WEIGHT_BASE")
+    if not base:
+        rc, head = git("rev-parse", "HEAD")
+        if rc:
+            return None, set(), None, "not a git checkout"
+        rc, mb = git("merge-base", "HEAD", "origin/master")
+        base = mb.strip() if rc == 0 else None
+        if base and base == head.strip():
+            rc, par = git("rev-parse", "HEAD^1")
+            base = par.strip() if rc == 0 else None
+        if not base:
+            return None, set(), None, "no origin/master merge-base and no first parent"
+    rc, names = git("diff", "--name-only", "--relative", base)
+    if rc:
+        return None, set(), None, "git diff against %s failed" % base
+    rc, old = git("show", "%s:./%s" % (base, BASELINE_REL))
+    return (old if rc == 0 else None), set(n for n in names.splitlines() if n), base, ""
+
+
+def default_select(root, skills=SKILLS, base=None):
+    """-> (skills whose reachable files changed vs the base, base rev|None, why-not). A skill with no
+    baseline row is always selected: it has nothing to keep."""
+    _, changed, base, why = git_diff_context(root, base)
+    if base is None:
+        return [], None, why
+    rows, _, _ = measure(root, skills)
+    bp = os.path.join(root, BASELINE_REL)
+    old_rows = raw_rows(slurp(bp)) if os.path.exists(bp) else {}
+    sel = []
+    for s in skills:
+        if s not in rows:
+            continue
+        files = set(rows[s]["reachable"]) | {"SKILL.md"}
+        if s in old_rows:
+            files |= set(x for x in old_rows[s][1][10].split(", ") if x)
+        if s not in old_rows or skill_touched(root, s, files, changed):
+            sel.append(s)
+    return sel, base, ""
+
+
+def load_rerecord_waivers(path, today):
+    """Live `obligation: skill-weight-rerecord` entries -> {skill: id}. Each needs skill, a non-empty
+    reason, a YYYY-MM-DD created and a YYYY-MM-DD expires not before today; anything else excuses nothing."""
+    out = {}
+    try:
+        data = yaml.safe_load(slurp(path)) or {}
+        for e in data.get("entries") or []:
+            if not isinstance(e, dict) or e.get("obligation") != "skill-weight-rerecord":
+                continue
+            ex, cr = e.get("expires"), e.get("created")
+            ex = ex.date() if isinstance(ex, datetime.datetime) else ex
+            cr = cr.date() if isinstance(cr, datetime.datetime) else cr
+            if (isinstance(e.get("skill"), str) and str(e.get("reason") or "").strip()
+                    and isinstance(cr, datetime.date) and isinstance(ex, datetime.date) and ex >= today):
+                out[e["skill"]] = e.get("id")
+    except Exception:
+        return {}
+    return out
+
+
+def raised_without_touch(root, rows, old_text, new_text, changed, waived, skills):
+    """-> [(skill, message)] for each row the diff raised although none of the skill's reachable
+    files changed in it (and no live waiver)."""
+    old, new, errs = raw_rows(old_text or ""), raw_rows(new_text or ""), []
+    for s in skills:
+        if s not in old or s not in new or s not in rows or s in waived:
+            continue
+        up = [(n, int(o), int(c)) for n, o, c in zip(NUMERIC, old[s][1][1:9], new[s][1][1:9])
+              if o.isdigit() and c.isdigit() and int(c) > int(o)]
+        files = set(rows[s]["reachable"]) | set(rows[s]["eager"]) | set(new[s][1][10].split(", ")) | set(old[s][1][10].split(", "))
+        files = {f for f in files if f} | {"SKILL.md"}
+        if up and not skill_touched(root, s, files, changed):
+            errs.append((s, "baseline row RAISED (%s) in a diff that changes none of its reachable files: a re-record cannot "
+                            "raise a skill nobody touched; restore the row, or record a dated `obligation: skill-weight-rerecord` "
+                            "waiver (skill, reason, created, expires) in registries/waivers.yaml"
+                         % ", ".join("%s %d -> %d" % u for u in up)))
+    return errs
+
+
+def write_baseline(root, rows, path, skills=SKILLS, keep=None):
+    """keep: {skill: raw baseline line} -- those rows are copied byte-for-byte, only the others are
+    re-rendered from `rows`; the checksum is recomputed over the whole table."""
     tl = table_lines(rows, skills)
+    if keep:
+        tl = tl[:2] + [keep.get(s_, ln) for s_, ln in zip(skills, tl[2:])]
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp_path = path + ".tmp"
     with open(tmp_path, "w", encoding="utf-8") as f:
@@ -349,9 +475,11 @@ def load_liabilities(path):
     return liab, errs, reg_err
 
 
-def run(mode, root, baseline_path=None, registry=None, today=None, skills=SKILLS):
+def run(mode, root, baseline_path=None, registry=None, today=None, skills=SKILLS, select=None, diff=None):
     """Pure core: returns (exit_code, stdout_lines, stderr_lines). `today` and `skills` are
-    injectable (the selftest uses a small skill set; the CLI always uses the eleven)."""
+    injectable (the selftest uses a small skill set; the CLI always uses the eleven).
+    select: write mode only, the skills to re-record (None = all); every other row is kept byte-identical.
+    diff: check mode only, (old_baseline_text, changed_paths) of the push; enables the raise-without-touch guard."""
     baseline_path = baseline_path or os.path.join(root, "benchmarks", "skill-weight-baseline.md")
     registry = registry or os.path.join(root, "registries", "waivers.yaml")
     fails = 0
@@ -368,15 +496,27 @@ def run(mode, root, baseline_path=None, registry=None, today=None, skills=SKILLS
         return 2, out, err
 
     if mode == "write":
-        bad = [s for s in skills if problems[s] and not (len(problems[s]) == 1 and "SKILL.md is" in problems[s][0])]
-        if bad or len(rows) != len(skills):
-            for s in skills:
+        chosen = list(skills) if select is None else [s for s in skills if s in select]
+        unknown = [s for s in (select or []) if s not in skills]
+        if unknown:
+            err.append("skill-weight: unknown skill(s) to re-record: %s" % ", ".join(unknown))
+            return 2, out, err
+        keep = None
+        if select is not None:
+            ex = raw_rows(slurp(baseline_path)) if os.path.exists(baseline_path) else {}
+            ok_fmt = os.path.exists(baseline_path) and FORMAT_ERR not in load_baseline(baseline_path, skills)[1]
+            keep = {s: ex[s][0] for s in skills if s not in chosen and s in ex} if ok_fmt else {}
+            chosen = [s for s in skills if s in chosen or s not in keep]  # a skill with no kept row must be recorded
+        bad = [s for s in chosen if problems[s] and not (len(problems[s]) == 1 and "SKILL.md is" in problems[s][0])]
+        if bad or any(s not in rows for s in chosen):
+            for s in chosen:
                 for m in problems[s]:
                     fail(s, m)
             err.append("skill-weight: refusing to record a baseline from a measurement that failed")
             return 1, out, err
-        write_baseline(root, rows, baseline_path, skills)
-        out.append("skill-weight: baseline recorded -- %s (%d skills)" % (os.path.relpath(baseline_path, root), len(skills)))
+        write_baseline(root, rows, baseline_path, skills, keep)
+        out.append("skill-weight: baseline recorded -- %s (%d of %d skills: %s)"
+                   % (os.path.relpath(baseline_path, root), len(chosen), len(skills), ", ".join(chosen)))
         return 0, out, err
 
     base, base_errs = load_baseline(baseline_path, skills)
@@ -437,6 +577,15 @@ def run(mode, root, baseline_path=None, registry=None, today=None, skills=SKILLS
         fail("registry", "registries/waivers.yaml does not parse as skill-weight liabilities (%s)" % reg_err)
     for m in base_errs:
         fail("baseline", m)
+    if diff is not None:
+        old_text, changed = diff
+        waived = load_rerecord_waivers(registry, today) if os.path.exists(registry) else {}
+        try:
+            new_text = slurp(baseline_path)
+        except OSError:
+            new_text = ""
+        for sk_, m in raised_without_touch(root, rows, old_text, new_text, changed, waived, skills):
+            problems[sk_].append(m)
     for s in skills:
         if problems[s]:
             for m in problems[s]:
@@ -462,7 +611,33 @@ def run(mode, root, baseline_path=None, registry=None, today=None, skills=SKILLS
 
 
 def main():
-    rc, out, err = run(sys.argv[1], sys.argv[2])
+    mode, root, extra = sys.argv[1], sys.argv[2], sys.argv[3:]
+    select = diff = None
+    out_pre = []
+    if mode == "write":
+        if extra[:1] == ["--all"]:
+            select = None
+        elif extra[:1] == ["--skill"] and len(extra) == 2:
+            select = [x for x in extra[1].replace(",", " ").split() if x]
+        else:
+            select, base, why = default_select(root)
+            if base is None and why == "not a git checkout":
+                select = None  # an installed copy or a fixture has no history to scope by: record every row
+                print("skill-weight: note -- not a git checkout, so no scope can be derived; recording ALL skills", file=sys.stderr)
+            elif base is None:
+                print("skill-weight: FAIL -- cannot tell which skills changed (%s); name them with --skill a,b or use --all" % why, file=sys.stderr)
+                return 2
+            if base is not None and not select:
+                print("skill-weight: nothing to re-record -- no skill's reachable files changed vs %s" % base[:12])
+                return 0
+    elif mode == "check":
+        old, changed, base, why = git_diff_context(root)
+        if base is None:
+            out_pre.append("  note: raise-without-touch guard NOT run (%s)" % why)
+        else:
+            diff = (old, changed)
+    rc, out, err = run(mode, root, select=select, diff=diff)
+    out = out_pre + out
     for ln in out:
         print(ln)
     for ln in err:
