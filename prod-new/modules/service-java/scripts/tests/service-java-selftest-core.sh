@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2015,SC2016,SC2030,SC2031
-# service-java-selftest.sh: drives service-java-check.sh against the real template (green control) and
+# service-java-selftest-core.sh (run as service-java-{a,b,c}-selftest.sh): drives service-java-check.sh against the real template (green control) and
 # against one mutation per rule. Every case asserts that the mutation APPLIED (a vacuous edit is a failure)
 # and that the check goes RED with that rule's name AND the failure message. Hermetic, seconds.
 #   SELFTEST_CHECK=PATH      run another copy of the check (the neuter script uses it)
-#   SELFTEST_ONLY=RULE       run only the cases of one rule (plus the control)
+#   SELFTEST_ONLY=RULE[,RULE...]  run only the cases of those rules (plus the control); `unscoped` = the cases that belong to no rule
 #   SELFTEST_ANNOUNCE_ONLY=1 print the `manifest cases:` line and stop
 set -uo pipefail
 shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2: `&` in a ${x/pat/rep} replacement is literal, as in 3.2
@@ -14,6 +14,80 @@ CHECK="${SELFTEST_CHECK:-$MOD/scripts/service-java-check.sh}"
 if [ -f "$MOD/module.json" ]; then MANI=1; echo "manifest cases: run"; else MANI=0; echo "manifest cases: skipped (no module.json: assembled repository)"; fi
 [ -z "${SELFTEST_ANNOUNCE_ONLY:-}" ] || exit 0
 TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
+# ---- PARTS. The repo runs this engine as service-java-{a,b,c}-selftest.sh (the whole took 119 s on a CI shard and was the selftest
+# floor); each wrapper sets SELFTEST_PART and runs this file. A part runs the rules the table below gives it: every rule owned
+# by EXACTLY ONE part. A rule the source runs (a `mut`/`mutfn` first word, or a section selector) that no row owns, a row whose
+# rule no case uses, and a rule owned twice are each a FAIL in EVERY part, so a rule cannot fall out of the union unnoticed.
+# SELFTEST_ONLY (set) wins over SELFTEST_PART; neither set = every rule (the module's single suite). `unscoped` = the cases of no rule.
+# SELFTEST_OWNERSHIP_ONLY=1 prints the ownership verdict and stops (the suite runs it on mutated copies of this file).
+#own gradle-shape a
+#own gradle-wrappers b
+#own lock-reach b
+#own alert-rules b
+#own ancestors c
+#own arch-test c
+#own ascii c
+#own base-ref c
+#own base-split c
+#own build-argv c
+#own build-files c
+#own build-no-version c
+#own build-outputs c
+#own canary c
+#own closed-world c
+#own core-purity c
+#own dependencies-block c
+#own dockerfile c
+#own endpoints c
+#own env-one-place c
+#own exact-pins c
+#own files c
+#own forbidden-deps c
+#own gitignore c
+#own host-guard c
+#own image-digest c
+#own locking c
+#own main-purity c
+#own manifest c
+#own observability c
+#own packages c
+#own pinned-infrastructure c
+#own production-yaml c
+#own readable c
+#own repositories c
+#own secrets c
+#own self-count c
+#own service-name c
+#own shipped c
+#own static-analysis c
+#own suppressions c
+#own targets c
+#own test-reports c
+#own test-sources b
+#own toolchain c
+#own unscoped c
+#own verification c
+#own workflow-paths c
+#own wrapper-pin c
+#own zones c
+# sj_ownership FILE: prints one line per violation; returns 0 when the table and the rules FILE runs agree, one owner each
+sj_ownership() { local src="$1" used owned dup miss extra
+  used="$({ grep -oE '^[[:space:]]*(mut|mutfn) +[a-z0-9-]+' "$src" | awk '{print $2}'; grep -oE '(^|[^a-z_])sel +[a-z0-9-]+' "$src" | awk '{print $NF}'; } | sort -u)"
+  owned="$(grep -E '^#own [a-z0-9-]+ [abc]$' "$src" | awk '{print $2}' | sort)"
+  dup="$(uniq -d <<<"$owned")"; miss="$(comm -23 <(printf '%s\n' "$used") <(uniq <<<"$owned"))"; extra="$(comm -13 <(printf '%s\n' "$used") <(uniq <<<"$owned"))"
+  [ -z "$used" ] && echo "no rule found in $src (the extraction is broken)"
+  [ -z "$dup" ] || echo "owned twice: $(tr '\n' ' ' <<<"$dup")"
+  [ -z "$miss" ] || echo "owned by no part: $(tr '\n' ' ' <<<"$miss")"
+  [ -z "$extra" ] || echo "owned but run by no case: $(tr '\n' ' ' <<<"$extra")"
+  [ -n "$used" ] && [ -z "$dup$miss$extra" ]; }
+if [ -n "${SELFTEST_OWNERSHIP_ONLY:-}" ]; then
+  if sj_out="$(sj_ownership "$HERE/service-java-selftest-core.sh")"; then echo "ownership: ok"; exit 0; else echo "FAIL ownership: $sj_out"; exit 1; fi
+fi
+if [ -z "${SELFTEST_ONLY:-}" ] && [ -n "${SELFTEST_PART:-}" ]; then
+  case "$SELFTEST_PART" in a|b|c) :;; *) echo "service-java-selftest: SELFTEST_PART must be a, b or c" >&2; exit 2;; esac
+  SELFTEST_ONLY="$(grep -E "^#own [a-z0-9-]+ $SELFTEST_PART\$" "$HERE/service-java-selftest-core.sh" | awk '{print $2}' | paste -sd, -)"
+  [ -n "$SELFTEST_ONLY" ] || { echo "service-java-selftest: part $SELFTEST_PART owns no rule" >&2; exit 2; }
+fi
 # Cases are hermetic and tiny: never run on the host (a runaway must die with a container).
 if [ ! -e /.dockerenv ] && [ -z "${SELFTEST_ALLOW_HOST:-}" ] && [ "${GITHUB_ACTIONS:-}" != true ]; then echo "service-java-selftest: run it inside ps-ci:26.04 with -e TMPDIR=/tmp (SELFTEST_ALLOW_HOST=1 overrides; a hosted GitHub runner is a throwaway VM and is let through)" >&2; exit 2; fi
 W="$(mktemp -d "${TMPDIR:-/tmp}/service-java-selftest.XXXXXX")"; trap 'rm -rf "$W"' EXIT
@@ -28,6 +102,7 @@ FIX="$W/fixture"; mkdir "$FIX"; ( cd "$TPL" && tar -c --exclude=.gradle-home --e
 pass=0; failed=0
 ok() { pass=$((pass + 1)); }
 bad() { failed=$((failed + 1)); echo "FAIL $1"; }
+sj_out="$(sj_ownership "$HERE/service-java-selftest-core.sh")" || bad "ownership: $sj_out"
 
 U="$W/u0"
 # sub1_ <text> <old> <new>: REPLY = text with the first literal old replaced (bash 3.2's ${t/"old"/new} is pathologically slow on file-sized texts under UTF-8; prefix/suffix cuts are not).
@@ -46,6 +121,9 @@ body = body.replace(old, new) if sys.argv[5] else body.replace(old, new, 1)
 open(f, "wb").write(body + b"\n")
 ' "$f" "$2" "$3" "$1" "${4:-}"; }
 runcheck() { timeout 60 "$CHECK" "$U" 2>&1 || true; }
+# sel RULE: is RULE selected? SELFTEST_ONLY unset = every rule; else a comma list of rules (the wrapper suites service-java-selftest-{a,b,c}.sh each own a list).
+# `unscoped` names the cases that belong to no rule (the shipped-preflight byte copy, the declared-set parser, the read-only mode, native mode).
+sel() { [ -z "${SELFTEST_ONLY:-}" ] && return 0; case ",$SELFTEST_ONLY," in *",$1,"*) return 0;; esac; return 1; }
 
 fresh; out="$(runcheck)"
 if [ "$out" = "service-java-check: ok" ]; then ok; else bad "control: the template is not green: $out"; fi
@@ -55,7 +133,7 @@ n=0
 batch() { n=$((n + 1)); if [ $((n % ${SELFTEST_JOBS:-16})) -eq 0 ]; then wait; rm -rf "$W"/c[0-9]* "$W"/guh*; fi; }
 # mut RULE NAME MESSAGE-REGEX FILE OLD NEW [all]
 mut() { local rule="$1" name="$2" msg="$3"; shift 3
-  [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = "$rule" ] || return 0
+  sel "$rule" || return 0
   batch; local id=$n
   ( U="$W/c$id"; fresh
     if ! sub "$@"; then echo "FAIL $name: mutation did not apply" >"$W/r$id"; exit 0; fi
@@ -63,7 +141,7 @@ mut() { local rule="$1" name="$2" msg="$3"; shift 3
     if grep -Eq "^FAIL $rule: .*$msg" <<<"$out"; then echo ok >"$W/r$id"; else echo "FAIL $name stayed green or lost its message ($rule / $msg): $(head -c 300 <<<"$out")" >"$W/r$id"; fi ) & }
 # mutfn RULE NAME MESSAGE-REGEX SHELL-FUNCTION: the function edits $U and must return 0 when it applied
 mutfn() { local rule="$1" name="$2" msg="$3" fn="$4"
-  [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = "$rule" ] || return 0
+  sel "$rule" || return 0
   batch; local id=$n
   ( U="$W/c$id"; fresh
     if ! "$fn"; then echo "FAIL $name: mutation did not apply" >"$W/r$id"; exit 0; fi
@@ -224,7 +302,7 @@ mut observability "span not in file" "is not named in" observability/spans.yaml 
 # alert-rules: literal replacements asserted APPLIED (a mutation that changed nothing is a failure); an honest variant must stay GREEN
 # okmut NAME FILE OLD NEW: an honest variant (the literal replacement APPLIES) must stay GREEN; it runs through the same batch pool as mut
 okmut() { local name="$1"; shift
-  [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = alert-rules ] || return 0
+  sel alert-rules || return 0
   batch; local id=$n
   ( U="$W/c$id"; fresh
     if ! sub "$@"; then echo "FAIL $name: mutation did not apply" >"$W/r$id"; exit 0; fi
@@ -247,7 +325,7 @@ mutfn alert-rules "runbook heading only in a code fence" "has no ## SvcMetricsAb
 mutfn alert-rules "runbook heading only in a tilde fence" "has no ## SvcMetricsAbsent heading" m_rb_tilde
 # okfn NAME SHELL-FUNCTION: the function edits $U (returns 0 when applied) and the check must stay GREEN
 okfn() { local name="$1" fn="$2"
-  [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = alert-rules ] || return 0
+  sel alert-rules || return 0
   batch; local id=$n
   ( U="$W/c$id"; fresh
     if ! "$fn"; then echo "FAIL $name: mutation did not apply" >"$W/r$id"; exit 0; fi
@@ -611,7 +689,7 @@ import java.sql.*;'
 mut main-purity "main code registers a shutdown hook outside Main" "registers a shutdown hook" src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
 class Evil { void w() { Runtime.getRuntime().addShutdownHook(null); } }'
 # clean row: a string literal that only NAMES a class is not code (the allowlist reads stripped sources)
-if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = main-purity ]; then
+if sel main-purity; then
   fresh
   if sub src/main/java/service/shell/Config.java 'package service.shell;' 'package service.shell;
 class Named { static final String N = "jdk.jshell.JShell and com.sun.tools.attach.VirtualMachine"; }'; then
@@ -619,7 +697,7 @@ class Named { static final String N = "jdk.jshell.JShell and com.sun.tools.attac
   else bad "main-purity: the string-literal clean row did not apply"; fi
 fi
 # self-count: a rule section that reassigns the --only filter silently skips every later rule (the check must say so)
-if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = self-count ]; then
+if sel self-count; then
   fresh; stray="$W/stray-check.sh"
   if python3 -I -B - "$CHECK" "$stray" <<'PY'
 import sys
@@ -671,7 +749,7 @@ mkrep() { local tests="$2" fl="$3" er="$4" sk="$5" names="${6:-all}" dir="$U/bui
         printf '<testcase classname="%s" name="%s()"/>\n' "$cls" "$m"; done <"$EXP"; fi
     printf '</testsuite>\n'; } >"$dir/TEST-s.xml"; }
 mutrep() { local name="$1" msg="$2" fn="$3" good="${4:-}"
-  [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = test-reports ] || return 0
+  sel test-reports || return 0
   batch; local id=$n
   ( U="$W/c$id"; fresh; mkdir -p "$W/sn$id"; "$CHECK" --snapshot "$W/sn$id" "$U" >/dev/null 2>&1; EXP="$W/sn$id/expected.txt"; "$fn"
     if [ -f "$W/sn$id/unit-check.sh" ]; then out="$("$W/sn$id/unit-check.sh" --test-reports --expected "${EXPOVERRIDE:-$EXP}" ${RESULTSDIR:+--results "$RESULTSDIR"} "$U" 2>&1 || true)"; else out="no snapshot copy"; fi
@@ -779,7 +857,7 @@ mut lock-reach "known-bad: the metadata still trusts a listed version" "known-ba
 mut lock-reach "known-bad: the metadata still trusts the formatter's 33.6.0-jre" "known-bad: verification-metadata.xml still trusts com.google.guava:guava:33.6.0-jre" gradle/verification-metadata.xml '<components>' "${_KB_STALE//33.7.1-jre/33.6.0-jre}"
 mut lock-reach "known-bad: the metadata still trusts a listed -android version" "known-bad: verification-metadata.xml still trusts com.google.guava:guava:33.7.1-android" gradle/verification-metadata.xml '<components>' "${_KB_STALE//33.7.1-jre/33.7.1-android}"
 # green controls: a listed version that no lock pins, and the same stale component once its version is off the list
-if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = lock-reach ]; then
+if sel lock-reach; then
   batch; _id=$n
   ( U="$W/c$_id"; fresh
     if ! sub security/known-bad-versions.tsv '33.7.1-jre,33.7.1-android' '9.9.9'; then echo "FAIL known-bad green: mutation did not apply" >"$W/r$_id"; exit 0; fi
@@ -862,7 +940,7 @@ batch; _id=$n
   out="$(runcheck)"
   if [ ! -e "$W/c$_id.m/marker" ] && [ "$(grep -c '^FAIL ' <<<"$out")" -ge 1 ] && [ "$(grep -c '^FAIL pinned-infrastructure: gates/audit-components.py differs from its pin' <<<"$out")" = 1 ] && ! grep -q '^FAIL lock-reach' <<<"$out"; then echo ok >"$W/r$_id"; else echo "FAIL audit: the check ran or mis-reported a tampered generator: $(head -c 300 <<<"$out")" >"$W/r$_id"; fi ) &
 # generator cases, run directly: the planted JAR component is in the list, the planted pom-only component is not, and the output is deterministic
-if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = lock-reach ]; then
+if sel lock-reach; then
   fresh; _gd="$W/aud"; mkdir -p "$_gd"
   if sub gradle/verification-metadata.xml '<components>' "$_AU_PLANT"; then
     python3 -I "$U/gates/audit-components.py" "$U/gradle/verification-metadata.xml" "$_gd/a.lockfile" 2>"$_gd/err"; _rc=$?
@@ -891,7 +969,7 @@ mutfn service-name "illegal service name" "not lowercase kebab-case" m_name_bad
 # ---- fourth pass: one parser for the pin table, tests that cannot forge, packages, origins, the canary
 # base-ref comparison on REAL two-commit repositories: base = the template's check (the copy under test), PR = the mutation
 bcase() { local name="$1" want="$2" rx="$3" fn="$4" pre="${5:-}"
-  [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = base-split ] || return 0
+  sel base-split || return 0
   batch; local id=$n
   ( U="$W/c$id"; fresh; cp "$CHECK" "$U/gates/unit-check.sh"; chmod +x "$U"/gates/*.sh
     g() { git -C "$U" -c user.name=t -c user.email=t@t "$@"; }
@@ -969,7 +1047,7 @@ mut verification "trusted-keys" "trusted-keys" gradle/verification-metadata.xml 
 
 # canary: the fixed edit must apply, and a run that never fails is red
 mutcan() { local name="$1" mode="$2" want="$3" fn="$4" good="${5:-}"
-  [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = canary ] || return 0
+  sel canary || return 0
   batch; local id=$n
   ( U="$W/c$id"; fresh; "$fn"; out="$("$CHECK" "$mode" "$U" 2>&1 || true)"
     if [ -n "$good" ]; then [ "$out" = "service-java-check: canary ok" ] && echo ok >"$W/r$id" || echo "FAIL $name should be green: $(head -c 300 <<<"$out")" >"$W/r$id"
@@ -998,7 +1076,7 @@ for ((_i = 1; _i <= n; _i++)); do [ -f "$W/r$_i" ] || { failed=$((failed + 1)); 
 
 # the SHIPPED check (gates/unit-check.sh) end to end, and the shipped gate runner's environment hygiene
 SHIPPED="${SELFTEST_SHIPPED:-$TPL/gates/unit-check.sh}"
-if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = shipped ]; then
+if sel shipped; then
   sfresh() { rm -rf "${W:?}/$1"; cp -R "$FIX" "$W/$1"; cp "$SHIPPED" "$W/$1/gates/unit-check.sh"; chmod +x "$W/$1/gates/unit-check.sh"; }
   expect() { # NAME WANT-RC WANT-REGEX-OR-EMPTY CMD...
     local name="$1" want="$2" rx="$3"; shift 3; local o rc; o="$("$@" 2>&1)"; rc=$?
@@ -1020,7 +1098,7 @@ if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = shipped ]; then
 fi
 
 # manifest cases: the module tree only (module.json is never placed into an assembled repository)
-if [ "$MANI" = 1 ] && { [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = manifest ]; }; then
+if [ "$MANI" = 1 ] && { sel manifest; }; then
   mfresh() { rm -rf "$W/m"; mkdir "$W/m"; cp -R "$FIX" "$W/m/template"; cp -R "$MOD/scripts" "$W/m/scripts"; cp "$MOD/module.json" "$W/m/module.json"; cp "$CHECK" "$W/m/scripts/service-java-check.sh"; }
   mout() { "$W/m/scripts/service-java-check.sh" --manifest 2>&1 || true; }
   mfresh
@@ -1042,12 +1120,12 @@ if [ "$MANI" = 1 ] && { [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = mani
 fi
 
 # the shipped preflight is a byte copy of the module check
-if [ -z "${SELFTEST_ONLY:-}" ]; then
+if sel unscoped; then
   cmp -s "$MOD/scripts/service-java-check.sh" "$TPL/gates/unit-check.sh" && ok || bad "gates/unit-check.sh drifted from scripts/service-java-check.sh"
 fi
 
 # a LEGAL service name must produce a green unit, including names that collide with pinned text
-if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = service-name ]; then
+if sel service-name; then
   for nm in app gradle build lib install x1 a-b; do
     fresh; (cd "$U" && grep -rlF "<SERVICE>" . 2>/dev/null | while read -r f; do sed "s/<SERVICE>/$nm/g" "$f" >"$f.n" && mv "$f.n" "$f"; done)
     chmod +x "$U/gradlew" "$U/gates/"*.sh
@@ -1057,7 +1135,7 @@ fi
 
 # a freshly assembled repository, in both layouts and with a sibling Go service in the monorepo, passes the unit's own gate
 ASM="$MOD/../../../scripts/assemble.py"
-if [ -f "$ASM" ] && { [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = ancestors ]; }; then
+if [ -f "$ASM" ] && { sel ancestors; }; then
   for lay in single monorepo; do
     rm -rf "${W:?}/asm-$lay"
     if [ "$lay" = monorepo ]; then
@@ -1074,7 +1152,7 @@ else
 fi
 
 # the declared-set parser ignores a @Test in a comment and counts a real one after a block comment
-if [ -z "${SELFTEST_ONLY:-}" ]; then
+if sel unscoped; then
   fresh; f="$U/src/test/java/service/core/LedgerTest.java"
   python3 -I - "$f" <<'PY'
 import sys
@@ -1102,7 +1180,7 @@ PY
 fi
 
 # the read-only mode of gates/in-jdk.sh: unit read-only, build/ and .gradle/ writable, throwaway Gradle home; absent without IN_JDK_RO
-if [ -z "${SELFTEST_ONLY:-}" ]; then
+if sel unscoped; then
   fresh; mkdir -p "$U/gh"
   ro="$(cd "$U" && GRADLE_HOME_DIR="$U/gh" IN_JDK_DRY=1 IN_JDK_RO=1 ./gates/in-jdk.sh true 2>&1)"
   rw="$(cd "$U" && GRADLE_HOME_DIR="$U/gh" IN_JDK_DRY=1 ./gates/in-jdk.sh true 2>&1)"
@@ -1110,7 +1188,7 @@ if [ -z "${SELFTEST_ONLY:-}" ]; then
 fi
 
 # the container, not a Gradle flag, cuts the network and the throwaway Gradle home never outlives the call
-if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = gradle-shape ]; then
+if sel gradle-shape; then
   fresh; mkdir -p "$U/gh"
   d_ro="$(cd "$U" && GRADLE_HOME_DIR="$U/gh" IN_JDK_DRY=1 IN_JDK_RO=1 ./gates/in-jdk.sh true 2>&1)"
   d_off="$(cd "$U" && GRADLE_HOME_DIR="$U/gh" IN_JDK_DRY=1 GRADLE_OFFLINE=1 ./gates/in-jdk.sh true 2>&1)"
@@ -1152,15 +1230,15 @@ if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = gradle-shape ]; then
 fi
 
 # native mode never produces a verdict that counts: advisory, and refused under CI=true
-if [ -z "${SELFTEST_ONLY:-}" ] && command -v make >/dev/null 2>&1; then
+if sel unscoped && command -v make >/dev/null 2>&1; then
   fresh; o="$(cd "$U" && JAVA_NATIVE=1 CI=true make check-fast 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ] && grep -q "ADVISORY" <<<"$o" && grep -q "refused under CI=true" <<<"$o"; then ok; else bad "native mode under CI=true is not refused (rc=$rc): $(head -c 300 <<<"$o")"; fi
 fi
 
 # the host guard: with no /.dockerenv (simulated by pointing the test at a path that does not exist) and no override it refuses
 # (exit 2); GITHUB_ACTIONS=true (a throwaway hosted runner) and SELFTEST_ALLOW_HOST=1 let it through
-if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = host-guard ]; then
-  gsrc="$(sed -e 's#/\.dockerenv#/.no-such-dockerenv#' -e "s#^HERE=.*#HERE=\"$HERE\"#" "$HERE/service-java-selftest.sh")"
+if sel host-guard; then
+  gsrc="$(sed -e 's#/\.dockerenv#/.no-such-dockerenv#' -e "s#^HERE=.*#HERE=\"$HERE\"#" "$HERE/service-java-selftest-core.sh")"
   if grep -q 'no-such-dockerenv' <<<"$gsrc"; then
     env -u GITHUB_ACTIONS -u SELFTEST_ALLOW_HOST SELFTEST_ONLY=zzz bash <(printf '%s\n' "$gsrc") >/dev/null 2>&1; [ $? -eq 2 ] && ok || bad "host guard: no container and no override must exit 2"
     # "let through" = the guard does not fire AND the suite runs its control case and prints its own summary (SELFTEST_ONLY=zzz keeps the nested run to that one case)
@@ -1169,13 +1247,27 @@ if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = host-guard ]; then
   else bad "host guard: the guard mutation did not apply"; fi
 fi
 
+# ownership: the parts' table must be the union of the rules the cases run, one owner each. SELFTEST_OWNERSHIP_ONLY runs the check alone on a
+# mutated copy of this file; every mutation must APPLY (the copy differs) and turn the verdict RED with its own message, the control stays green.
+if sel unscoped; then
+  own_case() { local name="$1" want="$2" sedx="$3" d="$W/own.$n.$RANDOM" o rc; mkdir -p "$d"; cp "$HERE/service-java-selftest-core.sh" "$d/"
+    if [ -n "$sedx" ]; then sed -e "$sedx" "$HERE/service-java-selftest-core.sh" >"$d/service-java-selftest-core.sh"; cmp -s "$HERE/service-java-selftest-core.sh" "$d/service-java-selftest-core.sh" && { bad "ownership $name: the mutation did not apply"; return; }; fi
+    o="$(SELFTEST_OWNERSHIP_ONLY=1 bash "$d/service-java-selftest-core.sh" 2>&1)"; rc=$?
+    if [ -z "$want" ]; then if [ "$rc" -eq 0 ] && grep -qx "ownership: ok" <<<"$o"; then ok; else bad "ownership control is not green: $o"; fi
+    elif [ "$rc" -ne 0 ] && grep -q "^FAIL ownership: .*$want" <<<"$o"; then ok; else bad "ownership $name stayed green or lost its message ($want): $o"; fi; }
+  own_case "control" "" ""
+  own_case "a rule dropped from the table" "owned by no part: .*zones" '/^#own zones c$/d'
+  own_case "a rule owned by two parts" "owned twice: .*zones" $'s/^#own zones c$/#own zones c\\\n#own zones a/'
+  own_case "a row for a rule no case runs" "owned but run by no case: .*no-such-rule" $'s/^#own zones c$/#own zones c\\\n#own no-such-rule a/'
+  own_case "a whole part emptied of its only rule" "owned by no part: .*gradle-shape" '/^#own gradle-shape a$/d'
+fi
 # the wrapper removes only the container THIS run created: by id from --cidfile, never by name (a name may be someone else's), also after a
 # timeout (`timeout` kills only the docker CLIENT); the cidfile is in a private directory that no container mounts (code in a container could
 # otherwise write a foreign id there), and its content must be exactly one 64-hex line. Every per-run Gradle home copy and cidfile directory
 # is gone after a normal exit, a failing command and a TERM. A fake `docker` on PATH records its calls and honours --cidfile (an id only on a
 # successful create; refuses an existing file); FAKE_CONFLICT=1 is a name conflict (rc 125, no cidfile); FAKE_FOREIGN=<id> makes the
 # "container" write that id into every mounted path it can see; FAKE_CIDCONTENT=garbage|two corrupts the cidfile; FAKE_RC is its exit code.
-if [ -z "${SELFTEST_ONLY:-}" ] || [ "$SELFTEST_ONLY" = gradle-shape ]; then
+if sel gradle-wrappers || sel gradle-shape; then
 JB="$W/jwbin"; mkdir -p "$JB"
 cat >"$JB/docker" <<'FAKE'
 #!/bin/sh

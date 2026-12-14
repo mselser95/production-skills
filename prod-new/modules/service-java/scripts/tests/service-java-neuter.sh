@@ -28,7 +28,7 @@ PY
   chmod +x "$n"
   if cmp -s "$CHECK" "$n"; then echo "neuter: the edit for $r did not apply" >&2; exit 2; fi
   # the neutered copy must not be a no-op: it must still be green on the template
-  out="$(SELFTEST_ONLY="$r" SELFTEST_CHECK="$n" "$MOD/scripts/tests/service-java-selftest.sh" 2>&1)"; rc=$?
+  out="$(SELFTEST_ONLY="$r" SELFTEST_CHECK="$n" "$MOD/scripts/tests/service-java-selftest-core.sh" 2>&1)"; rc=$?
   cases="$(grep -c 'stayed green' <<<"$out")"
   if [ $rc -ne 0 ] && [ "$cases" -ge 1 ]; then killed=$((killed + 1)); echo "killed   $r ($cases case(s) went green-instead-of-red)"
   else survived=$((survived + 1)); echo "SURVIVED $r"; fi
@@ -45,7 +45,7 @@ assert old in s, "anchor missing"
 open(dst, "w").write(s.replace(old, new, 1))
 PY
   chmod +x "$f"
-  out="$(SELFTEST_ONLY=shipped SELFTEST_SHIPPED="$f" "$MOD/scripts/tests/service-java-selftest.sh" 2>&1)"; rc=$?
+  out="$(SELFTEST_ONLY=shipped SELFTEST_SHIPPED="$f" "$MOD/scripts/tests/service-java-selftest-core.sh" 2>&1)"; rc=$?
   if [ $rc -ne 0 ] && grep -q '^FAIL shipped:' <<<"$out"; then wm_killed=$((wm_killed + 1)); echo "killed   wrapper mutant: $1"; else echo "SURVIVED wrapper mutant: $1"; fi
 }
 wmut "swallows the failure exit code" 'sys.exit(0 if not fails else 1)
@@ -68,7 +68,7 @@ assert s.count(old) == 1, "anchor missing or ambiguous"
 open(dst, "w").write(s.replace(old, new, 1))
 PY
   chmod +x "$f"
-  out="$(SELFTEST_ONLY="$1" SELFTEST_CHECK="$f" "$MOD/scripts/tests/service-java-selftest.sh" 2>&1)"; rc=$?
+  out="$(SELFTEST_ONLY="$1" SELFTEST_CHECK="$f" "$MOD/scripts/tests/service-java-selftest-core.sh" 2>&1)"; rc=$?
   if [ $rc -ne 0 ] && grep -q 'stayed green' <<<"$out"; then cm_killed=$((cm_killed + 1)); echo "killed   check mutant: $2"; else echo "SURVIVED check mutant: $2"; fi
 }
 cmut gradle-shape "--offline no longer required" 'if "--offline" not in _t:' 'if False:'
