@@ -55,6 +55,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `prepush-budget-selftest.sh` | 27 |
 | `prepush-checkfast-selection-selftest.sh` | 37 |
 | `suite-stamp-selftest.sh` | 15 |
+| `suite-stamp-carry-selftest.sh` | 15 |
 | `prepush-extra-inputs-replay-selftest.sh` | 16 |
 | `prepush-guard-selftest.sh` | 69 |
 | `prepush-summary-selftest.sh` | 18 |
@@ -154,4 +155,4 @@ master CI evidence (per-shard results.tsv) when it does.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 51 |
 | `yaml-missing-selftest.sh` | 7 |
-| **total** | **10434** |
+| **total** | **10449** |
