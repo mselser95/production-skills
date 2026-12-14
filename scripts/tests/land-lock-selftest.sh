@@ -58,8 +58,10 @@ LL bash -c 'exit 7' >/dev/null 2>&1; check "exit status passes through (7)" 7 "$
 LL true >/dev/null 2>&1; check "exit status passes through (0)" 0 "$?"
 
 for sig in INT TERM; do
-  LAND_LOCK_DIR="$T/main" bash "$subject" sleep 30 >/dev/null 2>&1 & pid=$!
-  n=0; while [[ ! -f "$T/main/land.lock" && $n -lt 50 ]]; do sleep 0.1; n=$((n + 1)); done
+  LAND_LOCK_DIR="$T/main" bash "$subject" sleep 30 >/dev/null 2> "$T/sig.$sig.err" & pid=$!
+  # wait for the "acquired" event, printed AFTER the INT/TERM traps are installed (the lock file appears earlier: a signal
+  # sent in between hits the default disposition and the case flakes under load)
+  n=0; while ! grep -q 'land-lock: acquired' "$T/sig.$sig.err" 2>/dev/null && [[ $n -lt 300 ]]; do sleep 0.1; n=$((n + 1)); done
   held=no; [[ -f "$T/main/land.lock" ]] && held=yes
   kill -"$sig" "$pid"; wait "$pid" 2>/dev/null; rc=$?
   [[ -f "$T/main/land.lock" ]] && left=yes || left=no
