@@ -192,7 +192,7 @@ check "13 without --refresh: released and refused (exit 3, command not run, 1 lo
 
 d=$(fx a); fx_run "$d" "$subject" --refresh touch "$d/ran" >/dev/null
 ln=$(tail -n1 "$d/ll/land-lock.log")
-check "14 log line: start= wait= hold= outcome=" yes "$(echo "$ln" | grep -Eq '^start=[0-9T:Z-]+ wait=[0-9]+s hold=[0-9]+s outcome=rc=0 attempt=1 ' && echo yes || echo no)"
+check "14 log line: start= wait= hold= outcome=" yes "$([[ "$ln" =~ ^start=[0-9T:Z-]+\ wait=[0-9]+s\ hold=[0-9]+s\ outcome=rc=0\ attempt=1\  ]] && echo yes || echo no)"
 check "14 exactly one line per acquisition" 1 "$(loglines "$d")"
 
 # 15: the REAL guard's two new read-only modes (verdict code untouched; its own selftest is a separate suite)
@@ -205,7 +205,7 @@ if [[ -f "$realg" ]]; then
   gl() { ( cd "$root" && SUITE_STAMP_DIR="$1" bash "${2:-$realg}" --list-stale --base HEAD --head "$sh_head" 2>/dev/null ); }
   mkdir -p "$T/gst"; before=$(cd "$root" && git status --porcelain | shasum)
   all=$(gl "$T/gst"); first=$(printf '%s\n' "$all" | awk -F'\t' '$1=="stale" {print $2; exit}')
-  check "15 --list-stale: lists stale suites as 'stale<TAB>suite' (empty stamp dir)" yes "$([[ -n "$first" ]] && ! printf '%s\n' "$all" | grep -qv '^stale	' && echo yes || echo no)"
+  check "15 --list-stale: lists stale suites as 'stale<TAB>suite' (empty stamp dir)" yes "$([[ -n "$first" && "$(printf '%s\n' "$all" | grep -cv '^stale	')" == 0 ]] && echo yes || echo no)"
   check "15 --list-stale is read-only (no stamp written, tree unchanged)" "0 $before" "$(find "$T/gst" -type f | wc -l | tr -d ' ') $(cd "$root" && git status --porcelain | shasum)"
   ( cd "$root" && SUITE_STAMP_DIR="$T/gst" bash scripts/suite-stamp.sh write "$first" 0 ) >/dev/null 2>&1
   check "15 --list-stale: a passing stamp removes the suite from the list" gone "$(gl "$T/gst" | awk -F'\t' -v f="$first" '$2==f {f="still"} END {print (f=="still") ? "still" : "gone"}')"
