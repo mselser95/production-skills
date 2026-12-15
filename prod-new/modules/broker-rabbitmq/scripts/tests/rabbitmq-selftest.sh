@@ -489,15 +489,22 @@ case_ alert-block-undecl-tilde   $RT "@sub:$RQ=>$RQ${NL}$(bi '        exp_alerts
 green_ ctl-alert-block-quiet         $RT "@sub:$RQ=>$RQ${NL}$(bi '        exp_alerts: []')"
 green_ ctl-alert-block-quiet-space   $RT "@sub:$RQ=>$RQ${NL}$(bi '        exp_alerts: [ ]')"
 green_ ctl-alert-block-quiet-comment $RT "@sub:$RQ=>$RQ${NL}$(bi '        exp_alerts: []  # c')"
-green_ ctl-alert-block-fire-flow     $RT "@sub:$RQ=>$RQ${NL}$(bi '        exp_alerts: [{exp_labels: {a: b}}]')"
-green_ ctl-alert-block-fire-block    $RT "@sub:$RQ=>$RQ${NL}$(bi "        exp_alerts:${NL}          - exp_labels: {a: b}")"
-green_ ctl-alert-block-fire-comment  $RT "@sub:$RQ=>$RQ${NL}$(bi "        exp_alerts: # c${NL}          - exp_labels: {a: b}")"
+green_ ctl-alert-block-fire-flow     $RT "@sub:$RQ=>$RQ${NL}$(bi '        exp_alerts: [{exp_labels: {severity: page}}]')"
+green_ ctl-alert-block-fire-block    $RT "@sub:$RQ=>$RQ${NL}$(bi "        exp_alerts:${NL}          - exp_labels: {severity: page}")"
+green_ ctl-alert-block-fire-comment  $RT "@sub:$RQ=>$RQ${NL}$(bi "        exp_alerts: # c${NL}          - exp_labels: {severity: page}")"
 # non-vacuity of the block reader: with the flow cases of RabbitDown renamed away, a block firing case + a block quiet case satisfy the rule
 # (green), and the block quiet case ALONE leaves it with no FIRING case (red)
 BQ="      - eval_time: 4m\\${NL}        alertname: RabbitDown\\${NL}        exp_alerts: []"
-BF="      - eval_time: 4m\\${NL}        alertname: RabbitDown\\${NL}        exp_alerts: # c\\${NL}          - exp_labels: {a: b}"
+BF="      - eval_time: 4m\\${NL}        alertname: RabbitDown\\${NL}        exp_alerts: # c\\${NL}          - exp_labels: {severity: page}"
 RN='s/alertname: RabbitDown,/alertname: Other,/g'
 green_ ctl-alert-block-only-cases $RT "$RN;/alertname: Other, exp_alerts: \[\]}\$/a\\${NL}$BQ\\${NL}$BF"
+# a FIRING exp_alerts entry must carry the rule's severity in exp_labels (RabbitDown's rule says page): wrong, omitted, null and ~ are each one finding
+SV='does not carry the rule'"'"'s severity in exp_labels'
+case_ alert-sev-wrong    $RT "@sub:$RQ=>$RQ${NL}$(bi "        exp_alerts:${NL}          - exp_labels: {severity: ticket}")" "$SV"
+case_ alert-sev-omitted  $RT "@sub:$RQ=>$RQ${NL}$(bi "        exp_alerts:${NL}          - exp_labels: {job: rabbitmq}")" "$SV"
+case_ alert-sev-null     $RT "@sub:$RQ=>$RQ${NL}$(bi "        exp_alerts:${NL}          - exp_labels: null")" "$SV"
+case_ alert-sev-tilde    $RT "@sub:$RQ=>$RQ${NL}$(bi "        exp_alerts:${NL}          - exp_labels: ~")" "$SV"
+green_ ctl-alert-sev-order-quoted $RT "@sub:$RQ=>$RQ${NL}$(bi "        exp_alerts:${NL}          - exp_labels: {job: rabbitmq, severity: 'page'}")"
 case_ alert-block-only-quiet $RT "$RN;/alertname: Other, exp_alerts: \[\]}\$/a\\${NL}$BQ" 'RED alert-tested: RabbitDown has no FIRING'
 # staleness of the server and client pins: 365 days (UTC) is the last green day, 366 the first red one; every date is computed from today
 case_ pins-stale-edge-over $LK "$(lockdates 366)" 'RED pins: image.lock verified_utc is 366 days old (limit 365)'
