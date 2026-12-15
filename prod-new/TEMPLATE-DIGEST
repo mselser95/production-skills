@@ -7,11 +7,11 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: 01847cad19448ca95fac57a8068f727483bf804ef6e1e2411c14e30835d3c47c
-short: 01847cad1944
+digest: ec10ff4314aa34c10ca6c99724c6265fb5542f78ca30a8f28b3371903cd3c076
+short: ec10ff4314aa
 files: 64
 per_file:
-  benchmarks/load/loadgen.go: 2fcb46b5651583525be4bd799422437b5858447b8ff4a5716783b92067799a5f
+  benchmarks/load/loadgen.go: 4cf5d2a010c986c1397a000b57d5f67ec123895b1561bb858355224d64307856
   scripts/acceptance-coverage.sh: 2b190b383dc407482d9cecea8c88d74d77917c196f3d34c9a00a947b80348a31
   scripts/acceptance-gap.sh: e9a1b187c4de2e924621e9cf94dab2ad23697c3a61493b91f4934a0c725f9bc2
   scripts/actionlint-fitness.sh: ccdb479f3bb9b86a5ae199f516bef67fad18fc2cd991f21e3c17b53b6d3f7e52
