@@ -323,7 +323,7 @@ launch() {
     python3 -I -B -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp("bash", ["bash"] + sys.argv[1:])' "$U/gates/in-rust.sh" "$@" >"$W/out" 2>&1 &
   LPID=$!; }
 fresh_wrapper() { fresh; mkfake; rm -f "${W:?}/fake.log" "${W:?}/ready" "${W:?}/fake.pid"; : >"$W/fake.log"; rm -rf "${W:?}/tmp"; mkdir "$W/tmp"; }
-await_ready() { local i; for ((i = 0; i < 100; i++)); do [ -e "$W/ready" ] && return 0; /bin/sleep 0.1; done; return 1; }
+await_ready() { local i; for ((i = 0; i < 100; i++)); do [ -e "$W/ready" ] && return 0; kill -0 "$LPID" 2>/dev/null || { [ -e "$W/ready" ]; return; }; /bin/sleep 0.1; done; return 1; }   # stops once the wrapper is gone, after one final look
 reap() { local p; p="$(cat "$W/fake.pid" 2>/dev/null)"; if [[ $p =~ ^[0-9]+$ ]] && kill -0 "$p" 2>/dev/null; then kill -KILL "$p" 2>/dev/null; fi; true; }
 leftovers() { find "$W/tmp" -mindepth 1 -maxdepth 1 | head -n 1; }
 removed_by_id() { [ "$(grep -c "^rm -f $FAKE_ID\$" "$W/fake.log")" = 1 ] && [ "$(grep -c '^rm ' "$W/fake.log")" = 1 ]; }
@@ -345,7 +345,7 @@ dyn_second() { # a second signal while the client ignores the first: the wrapper
   FAKE_TICKS="$W/ticks" FAKE_MODE=ignore FAKE_READY="$W/ready" launch true
   if ! await_ready; then kill -KILL "$LPID" 2>/dev/null; reap; return 2; fi
   kill -INT "$LPID"
-  for ((i = 0; i < 200; i++)); do [ -s "$W/ticks" ] && break; /bin/sleep 0.1; done
+  for ((i = 0; i < 200; i++)); do [ -s "$W/ticks" ] && break; kill -0 "$LPID" 2>/dev/null || break; /bin/sleep 0.1; done   # a dead wrapper ends the wait; the check below is the final look
   [ -s "$W/ticks" ] || { kill -KILL "$LPID" 2>/dev/null; reap; return 2; }
   kill -TERM "$LPID"; : >"$W/ticks.go"
   for ((i = 0; i < 200; i++)); do

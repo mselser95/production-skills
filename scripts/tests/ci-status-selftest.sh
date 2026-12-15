@@ -115,9 +115,12 @@ t_concurrent_waiters() {
   local pids="" i; mkdir -p "$T/w/out"
   for i in $(seq 1 20); do S wait aaaaaaaa --timeout 600 >"$T/w/out/$i" 2>/dev/null & pids="$pids $!"; done
   local t=1000 n lap=0
+  local p up
   while :; do
+    up=0; for p in $pids; do kill -0 "$p" 2>/dev/null && up=1; done   # sampled BEFORE the count: a waiter that exits after it is seen by the count
     n=0; for i in $(seq 1 20); do [ -s "$T/w/out/$i" ] && n=$((n + 1)); done
     [ $n -eq 20 ] && break
+    [ $up -eq 0 ] && break   # every waiter is gone: nothing more will be written
     # the clock stops at 1500 (inside every waiter's timeout) and the driver waits in REAL time for slow waiters
     if [ $t -lt 1500 ]; then sleep 0.03; t=$((t + 5)); echo $t >"$K.n"; mv -f "$K.n" "$K"; else sleep 0.1; lap=$((lap + 1)); [ $lap -gt 150 ] && break; fi
     [ $t -eq 1290 ] && echo "completed success v2 aaaaaaaa" >"$F/run"
