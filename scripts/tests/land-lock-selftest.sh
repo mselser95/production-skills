@@ -15,6 +15,7 @@
 set -uo pipefail
 # Cases 1-9 below test the lock alone; the landing PREFLIGHT (merge, guard, refresh) is off for them and on, in a fixture repo, for cases 10+.
 export LAND_LOCK_PREFLIGHT=off
+unset PREPUSH_RED_MASTER   # a fix-forward landing exports it; cases 12/15 must see the red master refused unless they set it themselves
 export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detached git maintenance in the fixture clones (race-classes-selftest GITMAINT)
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 subject="${LAND_LOCK:-$root/scripts/land-lock.sh}"
