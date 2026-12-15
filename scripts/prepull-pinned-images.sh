@@ -23,8 +23,8 @@ if [ -z "$refs" ]; then echo "module-rules: no pinned prometheus image in any lo
 
 # classify TEXT -> "network" | "permanent"
 classify() {
-  if printf '%s' "$1" | grep -Eiq 'digest.*(mismatch|did not match)|manifest unknown|unauthorized|denied|not found'; then echo permanent
-  elif printf '%s' "$1" | grep -Eiq 'i/o timeout|dial tcp|connection reset|connection refused|TLS handshake timeout|(status|error|code|HTTP)[^0-9]{0,12}(5[0-9][0-9]|429)|too many requests'; then echo network
+  if grep -Eiq 'digest.*(mismatch|did not match)|manifest unknown|unauthorized|denied|not found' <<<"$1"; then echo permanent
+  elif grep -Eiq 'i/o timeout|dial tcp|connection reset|connection refused|TLS handshake timeout|(status|error|code|HTTP)[^0-9]{0,12}(5[0-9][0-9]|429)|too many requests' <<<"$1"; then echo network
   else echo permanent; fi
 }
 
