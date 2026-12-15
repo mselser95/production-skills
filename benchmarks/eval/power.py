@@ -51,6 +51,8 @@ def load(paths):
                 except ValueError:
                     die("%s:%d: not json" % (p, i))
                 if isinstance(d, dict) and isinstance(d.get("pass"), bool) and d.get("task") and d.get("arm"):
+                    if d.get("skill_tree_sha"):   # the content hash of the tree actually loaded outranks the repo-history skill_sha (MUT:no-tree-sha)
+                        d["skill_sha"] = d["skill_tree_sha"]
                     rows.append(d)
     if not rows:
         die("no readable rows", 2)

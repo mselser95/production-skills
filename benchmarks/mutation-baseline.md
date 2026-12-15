@@ -37,7 +37,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `eval-promotion-selftest.sh` | 20 |
 | `eval-heldout-seen-selftest.sh` | 25 |
 | `eval-interval-selftest.sh` | 9 |
-| `eval-power-selftest.sh` | 13 |
+| `eval-power-selftest.sh` | 19 |
 | `forward-clock-check-selftest.sh` | 35 |
 | `forward-clock-suites-selftest.sh` | 7 |
 | `fuzz-row-selftest.sh` | 8 |
@@ -148,7 +148,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `skill-audit-selftest.sh` | 173 |
 | `suite-inputs-check-selftest.sh` | 85 |
 | `suite-inputs-shards-selftest.sh` | 2 |
-| `shard-model-selftest.sh` | 26 |
+| `shard-model-selftest.sh` | 29 |
 | `report-cost-selftest.sh` | 18 |
 | `sqs-terraform-contract-selftest.sh` | 4 |
 | `template-vendored-list-selftest.sh` | 7 |

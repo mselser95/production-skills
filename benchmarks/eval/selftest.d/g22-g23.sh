@@ -266,7 +266,7 @@ note "23-5a a 15-char JSON value is NOT treated as a secret: its text stays, no 
 for h in codex claude; do
   t23 "$h" clean "$good" EVAL_KEEP=1
   if [[ $T23RC -eq 0 && "$(v23 error)" == grader-skipped ]] && ! grep -q 'REDACTED\|error_before\|credential_paths' "$R23" && python3 -I -B -c 'import json,sys
-need = set("task skill split kind language output_valid arm host model rep pass metrics tokens_in tokens_out cost_usd duration_s exit timed_out sandbox order_seed skill_sha harness_sha ts error cell_kept".split())
+need = set("task skill split kind language output_valid arm host model rep pass metrics tokens_in tokens_out cost_usd duration_s exit timed_out sandbox order_seed skill_sha skill_tree_sha harness_sha ts error cell_kept".split())
 sys.exit(0 if set(json.loads(open(sys.argv[1]).readline())) == need else 1)' "$R23"; then ok=0; else ok=1; fi
   note "23-5b/$h a clean run: the row has exactly the pre-change keys (no error_before, no credential_paths), no [REDACTED]" $ok "rc=$T23RC row=$(cut -c1-200 "$R23")"
 done
