@@ -188,9 +188,9 @@ prod-new/modules/service-cpp/scripts/tests/service-cpp-b-selftest.sh	27
 prod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftest.sh	37
 prod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftest.sh	87
 prod-new/modules/service-elixir/scripts/tests/service-elixir-b-selftest.sh	84
-prod-new/modules/service-java/scripts/tests/service-java-a-selftest.sh	40
-prod-new/modules/service-java/scripts/tests/service-java-b-selftest.sh	42
-prod-new/modules/service-java/scripts/tests/service-java-c-selftest.sh	43
+prod-new/modules/service-java/scripts/tests/service-java-a-selftest.sh	87
+prod-new/modules/service-java/scripts/tests/service-java-b-selftest.sh	89
+prod-new/modules/service-java/scripts/tests/service-java-c-selftest.sh	48
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftest.sh	107
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-b-selftest.sh	47
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-c-selftest.sh	46

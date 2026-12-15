@@ -244,6 +244,15 @@ cl21 '' 1; e4="$c_rc|$c_err|$c_out"
 rm -f "$frec/claude.out" "$frec/claude.rc"
 if [[ "$e1" == "6|host-error: is_error (error_max_budget_usd): budget exceeded|" && "$e2" == "6|host-error: is_error (success): API Error|" && "$e3" == "5|stream-invalid|" && "$e4" == "1|stream-incomplete|" ]]; then ok=0; else ok=1; fi
 note "21cl claude: CLI exit 1 with an is_error result -> adapter exit 6 (host-error, message kept); a multi-document stream -> 5; empty output stays the CLI exit 1 (a bare host exit); no answer, usage error class in the usage file" $ok "e1=$e1 e2=$e2 e3=$e3 e4=$e4"
+# 21cl-b every error subtype the CLI emits (error_max_turns, error_during_execution, error_max_structured_output_retries; error_max_budget_usd is above)
+# with the CLI's real exit 1 and is_error true -> 6 with the subtype named; an error subtype whose is_error is (wrongly) false is still a host-error, never a pass
+cl21 '{"type":"result","subtype":"error_max_turns","is_error":true,"num_turns":9,"usage":{"input_tokens":1,"output_tokens":2}}' 1; f1="$c_rc|$c_err|$c_out"
+cl21 '{"type":"result","subtype":"error_during_execution","is_error":true,"usage":{"input_tokens":1,"output_tokens":2}}' 1; f2="$c_rc|$c_err|$c_out"
+cl21 '{"type":"result","subtype":"error_max_structured_output_retries","is_error":true,"usage":{"input_tokens":1,"output_tokens":2}}' 1; f3="$c_rc|$c_err|$c_out"
+cl21 '{"type":"result","subtype":"error_max_turns","is_error":false,"result":"partial","usage":{"input_tokens":1,"output_tokens":2}}' 1; f4="$c_rc|$c_err|$c_out"
+rm -f "$frec/claude.out" "$frec/claude.rc"
+if [[ "$f1" == "6|host-error: is_error (error_max_turns)|" && "$f2" == "6|host-error: is_error (error_during_execution)|" && "$f3" == "6|host-error: is_error (error_max_structured_output_retries)|" && "$f4" == "6|host-error: is_error (error_max_turns): partial|" ]]; then ok=0; else ok=1; fi
+note "21cl-b claude: error_max_turns / error_during_execution / error_max_structured_output_retries with CLI exit 1 -> adapter exit 6 naming the subtype; an error subtype with is_error false is still 6" $ok "f1=$f1 f2=$f2 f3=$f3 f4=$f4"
 # the removal seam of the harness is `python3 .../lib/scrub.py rmcell` (run.sh calls the interpreter by NAME, so a stub python3 first on PATH is the seam):
 # the stub execs the real interpreter (absolute path resolved HERE, before PATH changes: no recursion) for everything but that one argv
 REALPY="$(command -v python3)"
