@@ -119,6 +119,15 @@ check "planner: the model-aware plan's predicted max (34.0) is below the plain p
 sed 's/^b\t1.0$/b\t-1/' "$B/benchmarks/shard-model.tsv" > "$tmp/bad.model"; cp "$tmp/bad.model" "$B/benchmarks/shard-model.tsv"
 check "planner: an invalid model (b < 0) is ignored, never trusted: the plain plan a d f | b c e" "a d f | b c e" "$(shape)"
 
+# ---- Makefile wiring: shard-plan-check prices CI's shard count, never eval-live's N ----
+ci_shards=$(sed -n 's/^ *EVIDENCE_SHARDS: *"\([0-9][0-9]*\)".*/\1/p' "$here/.github/workflows/pr.yaml" | head -n 1)
+plan_n() { make -n -C "$here" ${2:+-f "$2"} shard-plan-check N=3 2>&1 | sed -n 's/.*--shard-plan \([0-9][0-9]*\).*/\1/p' | head -n 1; }
+check "make: pr.yaml carries a numeric EVIDENCE_SHARDS" yes "$([ -n "$ci_shards" ] && echo yes || echo no)"
+check "make: shard-plan-check plans pr.yaml's EVIDENCE_SHARDS ($ci_shards) even with N=3 on the command line" "$ci_shards" "$(plan_n)"
+sed 's/--shard-plan \$(SHARDS)/--shard-plan $(or $(N),32)/; $a\
+N ?= 3' "$here/Makefile" > "$tmp/Makefile.mut"
+check "mutation: shard-plan-check reading \$(N) (N ?= 3) plans 3 shards, not CI's -> RED" 3 "$(plan_n x "$tmp/Makefile.mut")"
+
 # ---- mutations: break the model, the same cases must go RED ----
 mut() { # mut NAME SED-EXPR  -> prints RED when the pr() case differs from the good run
   sed "$2" "$sm" > "$tmp/mut-$1.py"
