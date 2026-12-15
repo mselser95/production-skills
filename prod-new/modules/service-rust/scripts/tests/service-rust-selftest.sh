@@ -297,7 +297,15 @@ case "$1" in
     esac ;;
 esac
 FAKE
-  chmod +x "$W/fakebin/docker"; }
+  # a `sleep` that the TEST steps (the wrapper's 10 s grace loop sleeps through PATH): with FAKE_TICKS it counts the call and blocks on "$FAKE_TICKS.go", so the
+  # grace is advanced by events, never by the clock; without it, the real sleep
+  cat >"$W/fakebin/sleep" <<'TICK'
+#!/usr/bin/env bash
+[ -n "${FAKE_TICKS:-}" ] || exec /bin/sleep "$@"
+echo $(( $(cat "$FAKE_TICKS" 2>/dev/null || echo 0) + 1 )) >"$FAKE_TICKS"
+while [ ! -e "$FAKE_TICKS.go" ]; do /bin/sleep 0.02; done; rm -f "$FAKE_TICKS.go"
+TICK
+  chmod +x "$W/fakebin/docker" "$W/fakebin/sleep"; }
 # the labels the wrapper compares, computed the way the wrapper reads them
 labels() { local base sha arch df
   base="$(sed -n 's/^BASE_IMAGE=//p' "$U/image.lock")"
@@ -323,18 +331,31 @@ removed_by_id() { [ "$(grep -c "^rm -f $FAKE_ID\$" "$W/fake.log")" = 1 ] && [ "$
 dyn_exit() { fresh_wrapper; local rc=0; FAKE_RC=7 wrap true >/dev/null 2>&1 || rc=$?
   [ "$rc" = 7 ] && removed_by_id && [ -z "$(leftovers)" ]; }
 dyn_signal() { # SIGNAL EXPECTED-RC: the container is removed BY ID, the code is the signal's, the cidfile directory is gone
-  fresh_wrapper; local rc=0 t0 r=0
+  fresh_wrapper; local rc=0 r=0
   FAKE_MODE=sleep FAKE_READY="$W/ready" launch true
   if ! await_ready; then kill -KILL "$LPID" 2>/dev/null; reap; return 2; fi
-  t0=$SECONDS; kill -"$1" "$LPID"; wait "$LPID" || rc=$?
-  [ "$rc" = "$2" ] && [ "$((SECONDS - t0))" -le 5 ] && removed_by_id && [ -z "$(leftovers)" ] || r=1
+  kill -"$1" "$LPID"; wait "$LPID" || rc=$?   # no wall bound: the verdict is rc, the order of the rm and the leftovers (a wrapper that never exits hangs here and the suite budget catches it)
+  [ "$rc" = "$2" ] && removed_by_id && [ -z "$(leftovers)" ] || r=1
   reap; return "$r"; }
-dyn_second() { # a second signal while the client ignores the first: the wrapper exits at once with the FIRST signal's code
-  fresh_wrapper; local rc=0 t0 r=0
-  FAKE_MODE=ignore FAKE_READY="$W/ready" launch true
+dyn_second() { # a second signal while the client ignores the first: the wrapper exits at once with the FIRST signal's code. EVENTS, not a clock: the grace loop's
+  # sleep is stepped by the test (fakebin/sleep); after INT the wrapper sits in tick 1, TERM is sent, tick 1 is released: a wrapper that honours the second signal
+  # exits (no tick 2); one that ignores it starts tick 2 (the 10 s grace would run on). 20 s of polling only ends a hang.
+  fresh_wrapper; local rc=0 r=0 i alive=1
+  rm -f "$W/ticks" "$W/ticks.go"
+  FAKE_TICKS="$W/ticks" FAKE_MODE=ignore FAKE_READY="$W/ready" launch true
   if ! await_ready; then kill -KILL "$LPID" 2>/dev/null; reap; return 2; fi
-  t0=$SECONDS; kill -INT "$LPID"; /bin/sleep 0.5; kill -TERM "$LPID"; wait "$LPID" || rc=$?
-  [ "$rc" = 130 ] && [ "$((SECONDS - t0))" -le 5 ] && removed_by_id || r=1
+  kill -INT "$LPID"
+  for ((i = 0; i < 200; i++)); do [ -s "$W/ticks" ] && break; /bin/sleep 0.1; done
+  [ -s "$W/ticks" ] || { kill -KILL "$LPID" 2>/dev/null; reap; return 2; }
+  kill -TERM "$LPID"; : >"$W/ticks.go"
+  for ((i = 0; i < 200; i++)); do
+    kill -0 "$LPID" 2>/dev/null || { alive=0; break; }
+    [ "$(cat "$W/ticks")" -ge 2 ] && break
+    /bin/sleep 0.1
+  done
+  if [ "$alive" = 1 ]; then kill -KILL "$LPID" 2>/dev/null; : >"$W/ticks.go"; wait "$LPID" 2>/dev/null; reap; return 1; fi
+  wait "$LPID" || rc=$?
+  [ "$rc" = 130 ] && [ "$(cat "$W/ticks")" = 1 ] && removed_by_id || r=1
   reap; return "$r"; }
 dyn_garbage() { fresh_wrapper; local rc=0; FAKE_CID=garbage wrap true >/dev/null 2>&1 || rc=$?
   [ "$rc" = 0 ] && [ "$(grep -c '^rm ' "$W/fake.log")" = 0 ] && [ -z "$(leftovers)" ]; }

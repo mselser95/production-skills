@@ -28,7 +28,7 @@ sha_d="$(printf 'd%.0s' $(seq 40))"; sha_e="$(printf 'e%.0s' $(seq 40))"; sha_f=
 
 # ---- the fake registry -------------------------------------------------------------------------------------------
 cat >"$tmp/srv.py" <<PY
-import http.server, json, sys, time
+import http.server, json, os, sys, time
 tmp = sys.argv[1]
 HEADS = {
  "app/cur:1.2.3": "$d_cur", "app/moved:1.2.3": "$d_moved_new", "app/patch:1.2.3": "$d_patch", "app/minor:1.2.3": "$d_minor",
@@ -66,7 +66,11 @@ class H(http.server.BaseHTTPRequestHandler):
             i = parts.index("manifests"); repo = "/".join(parts[2:i]); ref = parts[i + 1]
             if repo.startswith("ratelimit/"): return self.send(429, b"{}", {"Retry-After": "60"})
             if repo.startswith("slow/"):
-                time.sleep(6)
+                # hold the request until the test releases it (EVENT, not clock): the client's 1 s timeout must fire while we hold; 30 s only ends a hang
+                open(tmp + "/slow.arrived", "w").close()
+                end = time.time() + 30
+                while not os.path.exists(tmp + "/slow.release") and time.time() < end: time.sleep(0.05)
+                open(tmp + "/slow.answered", "w").close()
             d = HEADS.get(repo + ":" + ref)
             if d is None: return self.send(404, b"{}")
             return self.send(200, b"{}", {"Docker-Content-Digest": d})
@@ -198,13 +202,13 @@ P --json --timeout 8 --root "$fx2" >"$tmp/rl.json" 2>/dev/null
 expect "$tmp/rl.json" ratelimit/x 1.0.0 unknown
 grep -q '429' <<<"$(fld "$tmp/rl.json" ratelimit/x 1.0.0 note)" && pass "429 reason is printed" || fail "429 reason is printed"
 
-# timeout -> unknown, and bounded in time (the fake server sleeps 6 s; --timeout 1)
-t0=$SECONDS
+# timeout -> unknown, and bounded (the fake server HOLDS the request until released; --timeout 1: the client must give up while it is held)
 P --json --timeout 1 --root "$fx3" >"$tmp/slow.json" 2>/dev/null
-el=$((SECONDS - t0))
+held=1; [[ -e "$tmp/slow.arrived" && ! -e "$tmp/slow.answered" ]] && held=0
+: >"$tmp/slow.release"
 expect "$tmp/slow.json" slow/x 1.0.0 unknown
 grep -q 'timeout' <<<"$(fld "$tmp/slow.json" slow/x 1.0.0 note)" && pass "timeout reason is printed" || fail "timeout reason is printed" "$(fld "$tmp/slow.json" slow/x 1.0.0 note)"
-[[ $el -le 5 ]] && pass "a timeout is bounded (${el}s, server sleeps 6s)" || fail "a timeout is bounded" "took ${el}s"
+[[ $held -eq 0 ]] && pass "a timeout is bounded (the client gave up while the server still held the request)" || fail "a timeout is bounded" "arrived=$([[ -e "$tmp/slow.arrived" ]] && echo y || echo n) answered=$([[ -e "$tmp/slow.answered" ]] && echo y || echo n)"
 
 # request cap
 P --json --max-requests 1 --root "$fx" >"$tmp/cap.json" 2>/dev/null

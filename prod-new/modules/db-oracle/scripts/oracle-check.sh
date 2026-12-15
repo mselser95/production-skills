@@ -380,6 +380,10 @@ def run(R, MANIFEST, ONLY):
         fires = [b for b in blocks if "exp_labels" in b]; quiets = [b for b in blocks if b.strip() == "[]"]
         if not fires: fail("ALERT-TEST", "%s has no firing case" % name)
         if not quiets: fail("ALERT-TEST", "%s has no quiet case with an explicit `exp_alerts: []`" % name)
+        for b in [b for b in blocks if b.strip() != "[]"]:   # one finding per firing entry that lacks the rule's severity (wrong, omitted, null, ~); key order free
+            for ent in re.split(r"\n\s*- (?=exp_)", b)[1:]:
+                lab = re.match(r"exp_labels:[ \t]*\n((?:[ \t]+\w+:[^\n]*\n?)+)", ent)
+                if not lab or not re.search(r"(?m)^\s*severity:\s*%s\s*$" % re.escape(sev), lab.group(1)): fail("ALERT-TEST", "%s: a firing exp_alerts entry does not carry the rule's severity (%s) in exp_labels" % (name, sev))
         for b in fires:
             for a in ("summary", "description", "runbook"):
                 if a + ":" not in b: fail("ALERT-TEST", "%s: a firing case does not assert the %s annotation" % (name, a))
