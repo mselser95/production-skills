@@ -401,6 +401,121 @@ for b in blocks:
 for mt, dash in req.items():
     if mt not in used and not dash: fail("ORPHAN-METRIC", "%s is used by no alert and is not marked dashboard-only" % mt)
 for mt in sorted(ext - used): fail("ORPHAN-METRIC", "%s (external-metrics.txt) is used by no alert" % mt)
+# a strict YAML subset (block maps, block lists, flow lists/maps, scalars); anything else raises (same parser as db-sqlserver)
+class YErr(Exception): pass
+def ycut(line):
+    q = None
+    for i, ch in enumerate(line):
+        if q:
+            if ch == q: q = None
+        elif ch in "\"'": q = ch
+        elif ch == "#" and (i == 0 or line[i-1] in " \t"): return line[:i]
+    return line
+def yscalar(t):
+    t = t.strip()
+    if t[:1] == '"':
+        if len(t) < 2 or t[-1] != '"': raise YErr("bad double quote: " + t)
+        return re.sub(r'\\(["\\])', r"\1", t[1:-1])
+    if t[:1] == "'":
+        if len(t) < 2 or t[-1] != "'": raise YErr("bad single quote: " + t)
+        return t[1:-1].replace("''", "'")
+    if t == "" or t[0] in "&*!|>%@`" or " #" in t: raise YErr("unsupported scalar: " + t)
+    if t in ("true", "false"): return t == "true"
+    if t in ("null", "~"): return None
+    if re.fullmatch(r"-?\d+", t): return int(t)
+    if re.fullmatch(r"-?\d+\.\d+", t): return float(t)
+    return t
+def yflow(s, i, key=False):
+    while i < len(s) and s[i] == " ": i += 1
+    if i >= len(s): raise YErr("unexpected end of flow value")
+    c = s[i]
+    if c == "[":
+        i += 1; out = []
+        while True:
+            while s[i] == " ": i += 1
+            if s[i] == "]": return out, i + 1
+            v, i = yflow(s, i); out.append(v)
+            while s[i] == " ": i += 1
+            if s[i] == ",": i += 1
+            elif s[i] != "]": raise YErr("bad flow list")
+    if c == "{":
+        i += 1; out = {}
+        while True:
+            while s[i] == " ": i += 1
+            if s[i] == "}": return out, i + 1
+            k, i = yflow(s, i, True)
+            while s[i] == " ": i += 1
+            if s[i] != ":": raise YErr("bad flow map")
+            v, i = yflow(s, i + 1); out[k] = v
+            while s[i] == " ": i += 1
+            if s[i] == ",": i += 1
+            elif s[i] != "}": raise YErr("bad flow map")
+    if c in "\"'":
+        j = i + 1
+        while j < len(s) and s[j] != c:
+            j += 2 if (c == '"' and s[j] == "\\") else 1
+        return yscalar(s[i:j+1]), j + 1
+    j = i
+    while j < len(s) and s[j] not in ",]}" and not (key and s[j] == ":"): j += 1
+    return yscalar(s[i:j]), j
+def yvalue(rest):
+    if rest[0] in "[{":
+        v, i = yflow(rest, 0)
+        if rest[i:].strip(): raise YErr("trailing text after flow value: " + rest)
+        return v
+    return yscalar(rest)
+def ykv(c):
+    q = None
+    for i, ch in enumerate(c):
+        if q:
+            if ch == q: q = None
+        elif ch in "\"'": q = ch
+        elif ch == ":" and (i + 1 == len(c) or c[i+1] == " "): return yscalar(c[:i]), c[i+1:].strip()
+    return None
+def ymap(L, i, ind):
+    d = {}
+    while i < len(L) and L[i][0] == ind:
+        c = L[i][1]
+        if c.startswith("- ") or c == "-": raise YErr("list item inside a mapping: " + c)
+        kv = ykv(c)
+        if not kv: raise YErr("not a key: value line: " + c)
+        k, rest = kv
+        if k in d: raise YErr("duplicate key " + str(k))
+        if rest == "":
+            if i + 1 < len(L) and L[i+1][0] > ind: v, i = yblock(L, i + 1, L[i+1][0])
+            elif i + 1 < len(L) and L[i+1][0] == ind and L[i+1][1].startswith("- "): v, i = yseq(L, i + 1, ind)
+            else: v = None; i += 1
+        else: v = yvalue(rest); i += 1
+        d[k] = v
+    if i < len(L) and L[i][0] > ind: raise YErr("bad indentation near: " + L[i][1])
+    return d, i
+def yseq(L, i, ind):
+    out = []
+    while i < len(L) and L[i][0] == ind and (L[i][1].startswith("- ") or L[i][1] == "-"):
+        rest = L[i][1][1:].strip()
+        if rest == "":
+            if i + 1 < len(L) and L[i+1][0] > ind: v, i = yblock(L, i + 1, L[i+1][0])
+            else: v = None; i += 1
+        elif rest[0] not in "\"'[{" and ykv(rest):
+            L[i] = (ind + 2, rest); v, i = ymap(L, i, ind + 2)
+        else: v = yvalue(rest); i += 1
+        out.append(v)
+    return out, i
+def yblock(L, i, ind):
+    return yseq(L, i, ind) if (L[i][1].startswith("- ") or L[i][1] == "-") else ymap(L, i, ind)
+def yaml_load(text):
+    L = []
+    for raw in text.split("\n"):
+        c = ycut(raw).rstrip()
+        if not c.strip(): continue
+        lead = c[:len(c) - len(c.lstrip())]
+        if "\t" in lead: raise YErr("tab indentation")
+        if c.strip() in ("---", "..."): raise YErr("document markers are outside the subset")
+        L.append((len(lead), c.strip()))
+    if not L: return {}
+    v, i = yblock(L, 0, L[0][0])
+    if i != len(L): raise YErr("unparsed lines from: " + L[i][1])
+    return v
 def alert_cases(src):
     """(alertname, state) per alert_rule_test item, keys in any order; state is quiet (`[]`, `[ ]`, comment cut first), fire (a non-empty flow
     list, or a block list under the key, also with a comment on the key line) or undecl (omitted key, bare key, null, ~: the pinned rule tool
@@ -443,6 +558,19 @@ def alert_cases(src):
 ac_ = alert_cases(tests)
 cases = [(an_, st_ == "quiet") for an_, st_ in ac_ if st_ != "undecl"]
 for an_ in sorted({an_ for an_, st_ in ac_ if st_ == "undecl"}): fail("NO-QUIET-TEST", "the alert_rule_test for %s has no exp_alerts value in mongo.rules.test.yml (omitted, bare, null and ~ all read as []): add `exp_alerts: []` (a quiet case) or `exp_alerts:` with the expected alerts (a firing case)" % an_)
+try:  # a firing exp_alerts entry must carry the rule's severity in exp_labels (structured parse, any key order or quoting)
+    sev_ = {}
+    for g_ in (yaml_load(rules).get("groups") or []):
+        for r_ in (g_.get("rules") or []):
+            if isinstance(r_, dict) and "alert" in r_: sev_[r_["alert"]] = (r_.get("labels") or {}).get("severity")
+    for t_ in (yaml_load(tests).get("tests") or []):
+        for c_ in ((t_ or {}).get("alert_rule_test") or []):
+            ea_l = c_.get("exp_alerts") if isinstance(c_, dict) else None
+            if not isinstance(ea_l, list): continue
+            for e_ in ea_l:
+                got_ = (e_.get("exp_labels") or {}).get("severity") if isinstance(e_, dict) and isinstance(e_.get("exp_labels") or {}, dict) else None
+                if got_ != sev_.get(c_.get("alertname")): fail("ANNOTATION", "%s: a firing exp_alerts entry does not carry the rule's severity in exp_labels (%r, the rule says %r)" % (c_.get("alertname"), got_, sev_.get(c_.get("alertname"))))
+except (YErr, AttributeError, TypeError) as e_: fail("ANNOTATION", "mongo.rules(.test).yml is outside the supported YAML subset or malformed: %s" % e_)
 for n in names:
     if not any(a == n and not q for a, q in cases): fail("NO-FIRING-TEST", "%s has no test where it fires" % n)
     if not any(a == n and q for a, q in cases): fail("NO-QUIET-TEST", "%s has no test where it stays quiet" % n)
