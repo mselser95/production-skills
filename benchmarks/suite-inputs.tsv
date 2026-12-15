@@ -75,7 +75,7 @@ scripts/tests/ci-status-selftest.sh	.
 scripts/tests/ds-gallery-selftest.sh	.
 scripts/tests/ds-ui-selftest.sh	.
 scripts/tests/evidence-record-selftest.sh	.
-scripts/tests/evidence-shard-selftest.sh	scripts/tests/evidence-shard-selftest.sh	benchmarks/selftest-weights.tsv	benchmarks/shard-model.tsv	scripts/evidence-record.sh	scripts/run-once.sh	scripts/selftest-weights.sh	_shared/probes	prod-new/modules	prod-new/template/scripts/tests/changed-line-coverage-selftest.sh	prod-new/template/scripts/tests/check-template-drift-selftest.sh	prod-new/template/scripts/tests/probe-selftests-skip-selftest.sh	scripts/tests	tool:env	tool:getconf	tool:mkfifo	tool:mv	tool:sha256sum	tool:tee
+scripts/tests/evidence-shard-selftest.sh	scripts/tests/evidence-shard-selftest.sh	benchmarks/selftest-weights.tsv	benchmarks/shard-model.tsv	scripts/evidence-record.sh	scripts/run-once.sh	scripts/selftest-weights.sh	_shared/probes	prod-new/modules	prod-new/template/scripts/tests/changed-line-coverage-selftest.sh	prod-new/template/scripts/tests/check-template-drift-selftest.sh	prod-new/template/scripts/tests/probe-selftests-skip-selftest.sh	scripts/tests	tool:env	tool:getconf	tool:mkfifo	tool:mv	tool:sha256sum	tool:tee	scripts/private-gocache.sh
 scripts/tests/flake-ledger-selftest.sh	.
 scripts/tests/forward-clock-check-selftest.sh	.
 scripts/tests/forward-clock-suites-selftest.sh	.
@@ -213,6 +213,6 @@ scripts/tests/suite-stamp-selftest.sh	.
 scripts/tests/suite-stamp-carry-selftest.sh	.
 scripts/tests/host-probe-selftest.sh	.
 scripts/tests/landing-throughput-selftest.sh	benchmarks/landing	scripts/tests/landing-throughput-selftest.sh
-scripts/tests/land-lock-selftest.sh	.
+scripts/tests/land-lock-selftest.sh	.	@git	tool:env	tool:git-receive-pack	tool:git-upload-pack	tool:gzip	tool:mv	tool:sh	tool:sha256sum	tool:shasum
 scripts/tests/artifact-secret-scan-selftest.sh	.
 scripts/tests/prepull-pinned-images-selftest.sh	.
