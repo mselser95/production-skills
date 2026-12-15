@@ -11,22 +11,23 @@
 *suite	60
 # --- gates over the default (measured on CI, `fast` job, three master runs: 40-50 s / 16-24 s / 14-18 s)
 # --- selftest suites over the default (seconds from benchmarks/selftest-weights.tsv)
-_shared/probes/bash-portability-selftest.sh	92	tree sweep forked ~14x per script; batched in 8c2e3a7a (sweep cpu 31->9.5 s), weight not yet re-measured
-prod-new/modules/db-opensearch/scripts/tests/opensearch-selftest.sh	99	one or more mutations per rule of opensearch-check over a scratch copy of the module
-prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	67	one or more mutations per rule of service-node-check over a scratch copy of the module
-scripts/tests/monorepo-root-ci-selftest.sh	73	assembles a full monorepo and executes its generated CI; 43-53 s locally on two CPUs since #310, but 132 s on the first hosted run after it
-scripts/tests/monorepo-root-tail-selftest.sh	65	the tail part of the monorepo-root suite: assembles a monorepo and runs its generated rules
-scripts/tests/service-python-gates-selftest.sh	69	assembles service-python in single and monorepo layouts and runs its gates
+prod-new/modules/db-opensearch/scripts/tests/opensearch-selftest.sh	80	one or more mutations per rule of opensearch-check over a scratch copy of the module
+prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	68	one or more mutations per rule of service-node-check over a scratch copy of the module
+scripts/tests/monorepo-root-tail-selftest.sh	67	the tail part of the monorepo-root suite: assembles a monorepo and runs its generated rules
+scripts/tests/service-python-gates-selftest.sh	70	assembles service-python in single and monorepo layouts and runs its gates
 # --- over the default, measured in CI (ci-durations.py --write)
 # --- over the default, measured in CI (ci-durations.py --write)
-prod-new/modules/service-java/scripts/tests/service-java-a-selftest.sh	99	over R37 budget: debt (CI median of the last 5 master runs)
-prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh	81	over R37 budget: debt (CI median of the last 5 master runs)
-scripts/tests/sqlite-a-selftest.sh	77	over R37 budget: debt (CI median of the last 5 master runs)
+prod-new/modules/service-java/scripts/tests/service-java-a-selftest.sh	163	over R37 budget: debt (CI median of the last 5 master runs)
+prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh	134	over R37 budget: debt (CI median of the last 5 master runs)
 # --- over the default, measured in CI (ci-durations.py --write)
-prod-new/modules/db-mysql/scripts/tests/mysql-selftest.sh	68	over R37 budget: debt (CI median of the last 5 master runs)
-prod-new/modules/service-java/scripts/tests/service-java-b-selftest.sh	96	over R37 budget: debt (CI median of the last 5 master runs)
-prod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftest.sh	67	over R37 budget: debt (CI median of the last 5 master runs)
-scripts/tests/gate-cache-wiring-selftest.sh	77	over R37 budget: debt (CI median of the last 5 master runs)
-scripts/tests/integration-train-a-selftest.sh	65	over R37 budget: debt (CI median of the last 5 master runs)
-scripts/tests/monorepo-root-rules-selftest.sh	68	over R37 budget: debt (CI median of the last 5 master runs)
-scripts/tests/select-example-selftest.sh	79	over R37 budget: debt (CI median of the last 5 master runs)
+prod-new/modules/db-mysql/scripts/tests/mysql-selftest.sh	65	over R37 budget: debt (CI median of the last 5 master runs)
+prod-new/modules/service-java/scripts/tests/service-java-b-selftest.sh	162	over R37 budget: debt (CI median of the last 5 master runs)
+prod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftest.sh	107	over R37 budget: debt (CI median of the last 5 master runs)
+# --- over the default, measured in CI (ci-durations.py --write)
+_shared/probes/single-suite-run-a-selftest.sh	69	over R37 budget: debt (CI median of the last 5 master runs)
+_shared/probes/single-suite-run-b-selftest.sh	63	over R37 budget: debt (CI median of the last 5 master runs)
+prod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftest.sh	87	over R37 budget: debt (CI median of the last 5 master runs)
+prod-new/modules/service-elixir/scripts/tests/service-elixir-b-selftest.sh	84	over R37 budget: debt (CI median of the last 5 master runs)
+prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	62	over R37 budget: debt (CI median of the last 5 master runs)
+scripts/tests/pr-workflow-graph-selftest.sh	66	over R37 budget: debt (CI median of the last 5 master runs)
+scripts/tests/prepush-guard-selftest.sh	81	over R37 budget: debt (CI median of the last 5 master runs)
