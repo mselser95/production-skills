@@ -362,6 +362,12 @@ def rule_alerts(r, out):
             out.append("ALERTS: %s has no promtool test" % n)
         if not re.search(r"alertname:\s*%s\b[^\n]*\n\s*exp_alerts:\n\s*- exp_labels" % n, tests):
             out.append("ALERTS: %s has no test where it FIRES (only the quiet case)" % n)
+        sev = re.search(r"- alert: %s\b.*?labels:\s*\{[^}]*\bseverity:\s*(\w+)" % n, rules, re.S)
+        for body in re.findall(r"alertname:\s*%s\b[^\n]*\n\s*exp_alerts:([^\n]*(?:\n(?!\s*- eval_time|\s*- name:)[^\n]*)*)" % n, tests):
+            for ent in re.split(r"\n\s*- (?=exp_)", body)[1:]:   # one entry per firing alert; key order inside exp_labels does not matter
+                lab = re.match(r"exp_labels:\s*(\{[^}]*\}|(?:\n\s+\w+:[^\n]*)+)", ent)
+                if not sev or not lab or not re.search(r"(?:[{,\s])severity:\s*%s\s*(?:[,}\n]|$)" % sev.group(1), lab.group(1)):
+                    out.append("ALERTS: a firing exp_alerts entry of %s has no exp_labels severity equal to the rule's (%s)" % (n, sev.group(1) if sev else "?"))
     for m in re.finditer(r"runbook: \"jobs/OPERATIONS\.md#(\w+)\"", rules):
         if m.group(1) not in anchors:
             out.append("ALERTS: runbook anchor #%s is not a heading of OPERATIONS.md" % m.group(1))
