@@ -1,57 +1,164 @@
 #!/usr/bin/env bash
-# land-lock.sh -- ONE landing at a time per host. Usage: land-lock.sh <cmd> [args...]
+# land-lock.sh -- ONE landing at a time per host. Usage: land-lock.sh [--refresh] <cmd> [args...]
 # Hold it across the WHOLE landing (fetch + merge origin/master + stale suites + git push) so master does not move under
-# you and your fresh suite stamps stay fresh. Do ALL slow work BEFORE taking it. Never hold it while waiting on CI.
+# you and your fresh suite stamps stay fresh. Do ALL slow work first. Never hold it while waiting on CI.
+# PREFLIGHT (before the lock is ever taken; measured 2026-12-15: 14 of 17 in-lock guard runs were blocked, 91 % of the lock
+# time went to attempts that did not land): in the current worktree (1) merge origin/master, (2) refuse while master is red
+# unless PREPUSH_RED_MASTER=fix (the guard's own check: prepush-guard.sh --red-only), (3) ask the guard which suites have no
+# fresh passing stamp (prepush-guard.sh --list-stale, read-only) and, if any, REFUSE with the list (exit 3), or with --refresh run
+# them through run-suite.sh with the caller's SUITE_STAMP_DIR, still OUTSIDE the lock, and re-list. Only then wait for the lock.
+# Inside the lock: if master moved since the preflight, re-merge and re-list; anything stale -> release, go back to the preflight
+# (so --refresh re-stamps outside, the default refuses), at most LAND_LOCK_RETRIES (default 3) times.
+# Log: ONE line per acquisition, appended when the lock is released:  start=<utc> wait=<s> hold=<s> outcome=<..> attempt=<n> who=<dir>
 # Mechanism: a lock file created with noclobber (atomic create) holding "<pid> <time> <dir>". A holder whose pid is dead is
 # reclaimed. A LIVE holder is never stolen: after LAND_LOCK_STALE_MIN minutes held, the waiter only prints a warning.
 # On exit (also INT/TERM) the lock is released if still ours, and the held time is printed. Exit status is the command's.
-# Env: LAND_LOCK_DIR   directory of the lock file (default ${TMPDIR:-/tmp}; use a path shared by every pusher of the host)
-#      LAND_LOCK_NAME  lock file name (default land.lock)
+# Env: LAND_LOCK_DIR   directory of the lock file + log (default: the directory of this script when it is NOT a repo `scripts/`
+#                      dir, else ${TMPDIR:-/tmp}; use a path shared by every pusher of the host)
+#      LAND_LOCK_NAME  lock file name (default land.lock)      LAND_LOCK_LOG  log file (default $LAND_LOCK_DIR/land-lock.log)
 #      LAND_LOCK_STALE_MIN  warn when the holder has held longer than this many minutes (default 15)
-#      LAND_LOCK_POLL  seconds between attempts (default 5)
-# Exit: command's status - 2 usage - 130/143 interrupted while waiting or holding.
+#      LAND_LOCK_POLL  seconds between attempts (default 5)    LAND_LOCK_RETRIES  preflight/lock rounds (default 3)
+#      LAND_LOCK_PREFLIGHT=off  skip the preflight and the in-lock re-check (not a landing: plain mutual exclusion)
+#      LAND_LOCK_GUARD / LAND_LOCK_RUN_SUITE  guard and suite runner (default scripts/prepush-guard.sh, scripts/run-suite.sh)
+#      LAND_LOCK_REMOTE  remote and branch to merge (default "origin master")
+# Exit: command's status - 2 usage/guard unreadable - 3 stale suites (refused) - 4 master red (refused) - 5 merge conflict
+#       - 6 retries exhausted - 8 a refresh suite failed - 130/143 interrupted while waiting or holding.
 set -u
-[[ $# -ge 1 ]] || { echo "usage: land-lock.sh <cmd> [args...]" >&2; exit 2; }
-dir="${LAND_LOCK_DIR:-${TMPDIR:-/tmp}}"
+refresh=0
+while [[ "${1:-}" == --* ]]; do
+  case "$1" in
+    --refresh) refresh=1; shift ;;
+    --) shift; break ;;
+    *) echo "land-lock: unknown option $1" >&2; exit 2 ;;
+  esac
+done
+[[ $# -ge 1 ]] || { echo "usage: land-lock.sh [--refresh] <cmd> [args...]" >&2; exit 2; }
+sd=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+if [[ "${sd##*/}" == scripts ]]; then defdir="${TMPDIR:-/tmp}"; else defdir="$sd"; fi
+dir="${LAND_LOCK_DIR:-$defdir}"
 lock="${dir%/}/${LAND_LOCK_NAME:-land.lock}"
+log="${LAND_LOCK_LOG:-${dir%/}/land-lock.log}"
 stale_s=$(( ${LAND_LOCK_STALE_MIN:-15} * 60 ))
 poll="${LAND_LOCK_POLL:-5}"
+max_rounds="${LAND_LOCK_RETRIES:-3}"
+guard="${LAND_LOCK_GUARD:-scripts/prepush-guard.sh}"
+runsuite="${LAND_LOCK_RUN_SUITE:-scripts/run-suite.sh}"
+remote="${LAND_LOCK_REMOTE:-origin master}"
 mkdir -p "$dir" || exit 2
 now() { date +%s; }
 me="$$ $(now) ${PWD##*/}"
-waited=0; warned=0
+held=0; outcome=""; child=; t_req=$(now); t0=0; waited=0; round=0
+mref="${remote%% *}/${remote##* }"
 
-create() { ( set -C; echo "$me" > "$lock" ) 2>/dev/null; }
-while ! create; do
-  owner=$(cat "$lock" 2>/dev/null || true)
-  pid=${owner%% *}
-  if [[ "$pid" =~ ^[0-9]+$ ]] && ! kill -0 "$pid" 2>/dev/null; then
-    echo "land-lock: reclaiming lock of dead holder: $owner" >&2
-    rm -f "$lock"; continue
-  fi
-  if (( waited % 60 == 0 )); then echo "land-lock: waiting; held by: $owner" >&2; fi
-  since=$(echo "$owner" | cut -d" " -f2)
-  if [[ "$since" =~ ^[0-9]+$ ]] && (( $(now) - since > stale_s )) && (( warned == 0 )); then
-    echo "land-lock: WARNING holder ($owner) has held the lock over $((stale_s / 60)) min; NOT stealing a live pid" >&2
-    warned=1
-  fi
-  sleep "$poll"; waited=$((waited + poll))
-done
-t0=$(now)
-release() {
+do_release() { # <outcome>: append the log line, drop the lock if still ours
+  local oc="$1" hold=$(( $(now) - t0 ))
+  if [[ "$(cat "$lock" 2>/dev/null)" == "$me" ]]; then rm -f "$lock"; fi
+  printf 'start=%s wait=%ss hold=%ss outcome=%s attempt=%s who=%s\n' "$(date -u -r "$t_req" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "$t_req")" \
+    "$waited" "$hold" "$oc" "$round" "${PWD##*/}" >> "$log" 2>/dev/null
+  echo "land-lock: released; held ${hold}s" >&2
+  held=0
+}
+on_exit() {
   local rc=$?
   trap - EXIT
-  if [[ "$(cat "$lock" 2>/dev/null)" == "$me" ]]; then rm -f "$lock"; fi
-  echo "land-lock: released; held $(( $(now) - t0 ))s" >&2
+  if (( held )); then do_release "${outcome:-interrupted rc=$rc}"; fi
   exit "$rc"
 }
-trap release EXIT
-child=
+trap on_exit EXIT
 stop() { [[ -n "$child" ]] && kill "$child" 2>/dev/null; exit "$1"; }
 trap 'stop 130' INT
 trap 'stop 143' TERM
-echo "land-lock: acquired after ${waited}s ($me)" >&2
-# The command runs in the background + wait so a signal reaches our trap at once (bash defers traps until a foreground child ends).
-"$@" <&0 &
-child=$!
-wait "$child"
+
+# ---- preflight (outside the lock) -------------------------------------------------------------------------------------------------
+merge_master() { # fetch + merge; a conflict is aborted so the worktree is left clean
+  # shellcheck disable=SC2086  # $remote is "<remote> <branch>"
+  git fetch -q $remote >/dev/null 2>&1 || { echo "land-lock: cannot fetch $remote" >&2; return 1; }
+  git merge --no-edit "$mref" >/dev/null 2>&1 || { git merge --abort >/dev/null 2>&1; return 1; }
+}
+list_stale() { # prints the stale suites, one per line; rc 2 when the guard cannot answer
+  local out rc
+  out=$(bash "$guard" --list-stale 2>/dev/null); rc=$?
+  (( rc == 0 )) || return 2
+  printf '%s\n' "$out" | awk -F'\t' '$1=="stale" {print $2}'
+}
+preflight() { # sets pre_tip; returns the exit code to refuse with, 0 to go on
+  local stale s rc
+  merge_master || { echo "land-lock: REFUSED before the lock: merging $mref conflicts or fails; resolve outside, retry" >&2; return 5; }
+  # The tip HEAD now contains, read BEFORE any guard call: the guard fetches too (its red-master check), which moves $mref without
+  # a merge; reading the tip after that would call an unmerged master "the preflight's" and the in-lock check would not see it move.
+  pre_tip=$(git rev-parse -q --verify "$mref" 2>/dev/null || echo none)
+  bash "$guard" --red-only >/dev/null 2>&1; rc=$?
+  if (( rc == 1 )); then echo "land-lock: REFUSED before the lock: master is RED (prepush-guard --red-only); only a fix may land (PREPUSH_RED_MASTER=fix)" >&2; return 4; fi
+  (( rc == 0 )) || { echo "land-lock: REFUSED before the lock: the guard's red check could not run (exit $rc)" >&2; return 2; }
+  stale=$(list_stale) || { echo "land-lock: REFUSED before the lock: $guard --list-stale failed" >&2; return 2; }
+  if [[ -n "$stale" && "$refresh" == 1 ]]; then
+    for s in $stale; do
+      echo "land-lock: preflight refresh (outside the lock): $s" >&2
+      bash "$runsuite" "$s" >&2 || { echo "land-lock: REFUSED before the lock: refresh of $s failed" >&2; return 8; }
+    done
+    stale=$(list_stale) || return 2
+  fi
+  if [[ -n "$stale" ]]; then
+    echo "land-lock: REFUSED before the lock: $(printf '%s\n' "$stale" | wc -l | tr -d ' ') suite(s) have no fresh passing stamp (re-run with --refresh, or: bash scripts/run-suite.sh <suite>):" >&2
+    # shellcheck disable=SC2086
+    printf '  %s\n' $stale >&2
+    return 3
+  fi
+  echo "land-lock: preflight ok (master ${pre_tip:0:8})" >&2
+  return 0
+}
+
+# ---- the lock ---------------------------------------------------------------------------------------------------------------------
+create() { ( set -C; echo "$me" > "$lock" ) 2>/dev/null; }
+acquire() {
+  local owner pid since warned=0
+  t_req=$(now); waited=0
+  while ! create; do
+    owner=$(cat "$lock" 2>/dev/null || true)
+    pid=${owner%% *}
+    if [[ "$pid" =~ ^[0-9]+$ ]] && ! kill -0 "$pid" 2>/dev/null; then
+      echo "land-lock: reclaiming lock of dead holder: $owner" >&2
+      rm -f "$lock"; continue
+    fi
+    if (( waited % 60 == 0 )); then echo "land-lock: waiting; held by: $owner" >&2; fi
+    since=$(echo "$owner" | cut -d" " -f2)
+    if [[ "$since" =~ ^[0-9]+$ ]] && (( $(now) - since > stale_s )) && (( warned == 0 )); then
+      echo "land-lock: WARNING holder ($owner) has held the lock over $((stale_s / 60)) min; NOT stealing a live pid" >&2
+      warned=1
+    fi
+    sleep "$poll"; waited=$((waited + poll))
+  done
+  t0=$(now); held=1; outcome=""
+  echo "land-lock: acquired after ${waited}s ($me)" >&2
+}
+
+pre_tip=none
+while :; do
+  round=$((round + 1))
+  if (( round > max_rounds )); then echo "land-lock: REFUSED: $max_rounds rounds of preflight + lock ended stale (master keeps moving); retry later" >&2; exit 6; fi
+  if [[ "${LAND_LOCK_PREFLIGHT:-on}" != off ]]; then
+    preflight || exit $?   # MUT:nopreflight
+  fi
+  acquire
+  if [[ "${LAND_LOCK_PREFLIGHT:-on}" != off ]]; then
+    # shellcheck disable=SC2086
+    git fetch -q $remote >/dev/null 2>&1
+    cur=$(git rev-parse -q --verify "$mref" 2>/dev/null || echo none)
+    if [[ "$cur" != "$pre_tip" ]]; then
+      echo "land-lock: master moved since the preflight (${pre_tip:0:8} -> ${cur:0:8}); re-merging inside the lock" >&2
+      if ! merge_master; then outcome="conflict"; echo "land-lock: merge conflict inside the lock; released, resolve outside" >&2; exit 5; fi
+      stale=$(list_stale) || { outcome="guard-unreadable"; exit 2; }
+      if [[ -n "$stale" ]]; then
+        echo "land-lock: master moved and made suite(s) stale; releasing to refresh outside: $(echo $stale)" >&2
+        do_release "retry-stale"
+        continue
+      fi
+    fi
+  fi
+  # The command runs in the background + wait so a signal reaches our trap at once (bash defers traps until a foreground child ends).
+  "$@" <&0 &
+  child=$!
+  wait "$child"; rc=$?
+  outcome="rc=$rc"
+  exit "$rc"
+done
