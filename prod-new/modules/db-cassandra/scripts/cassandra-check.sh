@@ -607,6 +607,7 @@ f866d21a3f0d92a35d8be326fbd988e4231cfd897d26c21cbb81e4003b2d5ed0  scripts/tests/
                         fire += 1
                         if mins(c_.get("eval_time")) < mins(a.get("for", "0m")): fail("OBS", "%s: the firing case evaluates before the `for` elapses" % n)
                         if any((e_.get("exp_annotations") or {}) != (a.get("annotations") or {}) for e_ in ex): fail("OBS", "%s: the firing case does not carry the rule's annotations" % n)
+                        if any(((e_.get("exp_labels") or {}).get("severity") if isinstance(e_, dict) else None) != (a.get("labels") or {}).get("severity") for e_ in ex): fail("OBS", "%s: a firing exp_alerts entry does not carry the rule's severity in exp_labels" % n)
                     elif ex == []: quiet += 1
         if not fire: fail("OBS", "%s has no FIRING case in cassandra.rules.test.yml (a rules test that never fires proves nothing)" % n)
         if undecl: fail("OBS", "%s: %d alert_rule_test case(s) in cassandra.rules.test.yml with no exp_alerts value: add `exp_alerts: []` (a quiet case) or `exp_alerts:` with the expected alerts (a firing case)" % (n, undecl))

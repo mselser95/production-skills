@@ -256,6 +256,10 @@ OBS|no exp_alerts value|add_case $AT ''
 OBS|no exp_alerts value|add_case $AT 'exp_alerts:'
 OBS|no exp_alerts value|add_case $AT 'exp_alerts: null'
 OBS|no exp_alerts value|add_case $AT 'exp_alerts: ~'
+OBS|does not carry the rule's severity|sub $AT $'exp_labels:\n              severity: critical\n              instance: a\n' $'exp_labels:\n              severity: warning\n              instance: a\n'
+OBS|does not carry the rule's severity|sub $AT $'exp_labels:\n              severity: critical\n              instance: a\n            exp_annotations:' $'exp_annotations:'
+OBS|does not carry the rule's severity|sub $AT $'exp_labels:\n              severity: critical\n              instance: a\n' $'exp_labels: null\n'
+OBS|does not carry the rule's severity|sub $AT $'exp_labels:\n              severity: critical\n              instance: a\n' $'exp_labels: ~\n'
 R:GREEN|a quiet case written exp_alerts: [ ]|sub $AT 'exp_alerts: []' 'exp_alerts: [ ]'; bash scripts/cassandra-check.sh --root . --repin >/dev/null
 R:GREEN|a quiet case with a trailing comment|sub $AT 'exp_alerts: []' 'exp_alerts: []  # quiet'; bash scripts/cassandra-check.sh --root . --repin >/dev/null
 MIGRATION-LINT|NOT-IDEMPOTENT|printf 'CREATE TABLE app.w (id uuid PRIMARY KEY);\n' > $C/migrations/0006_w.cql

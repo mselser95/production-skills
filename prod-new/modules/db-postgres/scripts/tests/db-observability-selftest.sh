@@ -451,6 +451,14 @@ pc "an exp_alerts left out of a case -> NO-QUIET-TEST" "NO-QUIET-TEST: 1 alert_r
 pc "a null exp_alerts -> NO-QUIET-TEST" "NO-QUIET-TEST: 1 alert_rule_test case(s) for PostgresDown have no exp_alerts value" "$T" "$PQ" "$PQ"$'\n      - {eval_time: 4m, alertname: PostgresDown, exp_alerts: null}'
 pc "a ~ exp_alerts -> NO-QUIET-TEST" "NO-QUIET-TEST: 1 alert_rule_test case(s) for PostgresDown have no exp_alerts value" "$T" "$PQ" "$PQ"$'\n      - {eval_time: 4m, alertname: PostgresDown, exp_alerts: ~}'
 pc "two undeclared cases of one alert -> ONE finding naming 2" "NO-QUIET-TEST: 2 alert_rule_test case(s) for PostgresDown have no exp_alerts value" "$T" "$PQ" "$PQ"$'\n      - {eval_time: 4m, alertname: PostgresDown}\n      - {eval_time: 5m, alertname: PostgresDown, exp_alerts: null}'
+# every firing entry carries the rule's severity: wrong, omitted exp_labels, null and ~ are each a finding
+FE=$'          - exp_labels: {severity: critical, instance: db}'
+pc "a firing entry with the wrong severity -> NO-FIRING-TEST" "NO-FIRING-TEST: a firing exp_alerts entry of PostgresDown has exp_labels severity 'warning'" "$T" "$FE" $'          - exp_labels: {severity: warning, instance: db}'
+pc "a firing entry with no exp_labels -> NO-FIRING-TEST" "NO-FIRING-TEST: a firing exp_alerts entry of PostgresDown has exp_labels severity 'none'" "$T" "$FE" $'          - exp_annotations: {summary: x}\n          - exp_labels: {severity: critical, instance: db}'
+pc "a firing entry with exp_labels null -> NO-FIRING-TEST" "NO-FIRING-TEST: a firing exp_alerts entry of PostgresDown has exp_labels severity 'none'" "$T" "$FE" $'          - exp_labels: null'
+pc "a firing entry with exp_labels ~ -> NO-FIRING-TEST" "NO-FIRING-TEST: a firing exp_alerts entry of PostgresDown has exp_labels severity 'none'" "$T" "$FE" $'          - exp_labels: ~'
+pc "a firing entry with a null severity -> NO-FIRING-TEST" "NO-FIRING-TEST: a firing exp_alerts entry of PostgresDown has exp_labels severity 'none'" "$T" "$FE" $'          - exp_labels: {severity: ~}'
+pc "two tiers under one name -> refused as a duplicate" "ANNOTATION: alert PostgresDown is defined twice" "$R" $'      - alert: PostgresDown\n' $'      - alert: PostgresDown\n        expr: pg_up == 0\n        for: 5m\n        labels: {severity: warning}\n        annotations: {summary: s, description: d, runbook: "db/observability/RUNBOOK.md#postgresdown"}\n      - alert: PostgresDown\n'
 pc "a quiet case written exp_alerts: [ ] stays green" OK "$T" "$PQ" "{eval_time: 3m, alertname: PostgresDown, exp_alerts: [ ]}"
 pc "alert without severity -> ANNOTATION" "ANNOTATION: alert PostgresDown has no severity" "$R" $'        labels:\n          severity: critical\n        annotations:\n          summary: "PostgreSQL is not' $'        labels: {}\n        annotations:\n          summary: "PostgreSQL is not'
 pc "alert with an unknown severity -> ANNOTATION" "ANNOTATION: alert PostgresDown has no severity" "$R" "severity: critical
@@ -681,6 +689,8 @@ PMX_ORPHAN=("ORPHAN-METRIC" "$RM" "pg_up  " $'pg_orphan_x # nothing uses it\npg_
 PMX_NAME=("EXPR-NAME-MATCHER" "$R" "expr: pg_up == 0" "expr: 'pg_up == 0 or {__name__=\"pg_bogus\"} > 0'")
 PMX_INF=(OK "$R" "expr: pg_up == 0" "expr: 'pg_up == 0 and pg_up < Inf and pg_up != NaN and pg_up > -inf and pg_up < 1e9'")
 PMX_SSL=("OVERLAY-TLS" "$EV" "sslmode=verify-full&" "sslmode=verify-fullx&")
+PMX_SEV=("NO-FIRING-TEST: a firing exp_alerts entry of PostgresDown has exp_labels severity 'warning'" "$T" "$FE" $'          - exp_labels: {severity: warning, instance: db}')
+pmx "parity rule 'firing entry carries the rule severity' removed" '            if n in alerts and sv_ != ' '            if False and sv_ != ' -- "${PMX_SEV[@]}"
 pmx "parity rule 'alert has a firing test' removed" '    if name not in fires:' '    if False:' -- "${PMX_FIRE[@]}"
 pmx "parity rule 'alert has a non-firing test' removed" '    if name not in quiet:' '    if False:' -- "${PMX_QUIET[@]}"
 pmx "parity digest check removed" 'if not re.fullmatch(r"[^@\s]+:[^@\s:/]+@sha256:[0-9a-f]{64}", image) or ":latest@" in image:' 'if False:' 'if image != want:' 'if False:' -- "OVERLAY-DIGEST: exporter image" "$OV" "@$DIG" ""
