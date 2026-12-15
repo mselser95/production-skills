@@ -113,6 +113,7 @@ scripts/tests/monorepo-root-rules-selftest.sh	56
 scripts/tests/monorepo-root-tail-selftest.sh	57
 scripts/tests/mutation-baseline-selftest.sh	18
 scripts/tests/pin-drift-selftest.sh	8
+scripts/tests/prepull-pinned-images-selftest.sh	3
 scripts/tests/plan-dag-selftest.sh	9
 scripts/tests/pr-workflow-graph-selftest.sh	27
 scripts/tests/prepush-budget-selftest.sh	27
@@ -193,10 +194,10 @@ prod-new/modules/service-java/scripts/tests/service-java-a-selftest.sh	22
 prod-new/modules/service-java/scripts/tests/service-java-b-selftest.sh	42
 prod-new/modules/service-java/scripts/tests/service-java-c-selftest.sh	51
 prod-new/modules/service-node/scripts/tests/lock-verify-selftest.sh	8
-prod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftest.sh	40
-prod-new/modules/service-kotlin/scripts/tests/service-kotlin-b-selftest.sh	40
-prod-new/modules/service-kotlin/scripts/tests/service-kotlin-c-selftest.sh	42
-prod-new/modules/service-kotlin/scripts/tests/service-kotlin-d-selftest.sh	30
+prod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftest.sh	31
+prod-new/modules/service-kotlin/scripts/tests/service-kotlin-b-selftest.sh	62
+prod-new/modules/service-kotlin/scripts/tests/service-kotlin-c-selftest.sh	39
+prod-new/modules/service-kotlin/scripts/tests/service-kotlin-d-selftest.sh	24
 prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	66
 prod-new/modules/service-php/scripts/tests/service-php-selftest.sh	46
 prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	42
