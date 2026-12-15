@@ -21,8 +21,6 @@ prod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftest.sh	100	o
 # --- over the default, measured in CI (ci-durations.py --write)
 prod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftest.sh	70	over R37 budget: debt (CI median of the last 5 master runs)
 prod-new/modules/service-elixir/scripts/tests/service-elixir-b-selftest.sh	79	over R37 budget: debt (CI median of the last 5 master runs)
-prod-new/modules/service-java/scripts/tests/service-java-a-selftest.sh	85	over R37 budget: debt (CI median of the last 2 master runs, after 5367414c)
-prod-new/modules/service-java/scripts/tests/service-java-b-selftest.sh	88	over R37 budget: debt (CI median of the last 2 master runs, after 5367414c)
 # --- over the default, measured in CI (ci-durations.py --write)
 _shared/probes/bash-portability-selftest.sh	121	over R37 budget: debt (CI median of the last 3 master runs)
 prod-new/modules/broker-kafka/scripts/tests/kafka-check-selftest.sh	72	over R37 budget: debt (CI median of the last 3 master runs)
