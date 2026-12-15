@@ -34,7 +34,7 @@ help:
 	@echo "check-fast  the cheap local gate (lint + workflow validation + the repo's own probes)"
 	@echo "verify      check-fast + every probe selftest + TCB verification"
 	@echo "weights-from-ci per-suite CI median of the last RUNS green master runs vs the weights table: make weights-from-ci RUNS=5 [ARGS=--write]"
-	@echo "shard-model-fit   refit the shard wall-time model (benchmarks/shard-model.tsv) from CI: make shard-model-fit RUNS=10 ARGS=\"--write --holdout\"; shard-plan-check N=32 predicts the plan"
+	@echo "shard-model-fit   refit the shard wall-time model (benchmarks/shard-model.tsv) from CI: make shard-model-fit RUNS=10 ARGS=\"--write --holdout\"; shard-plan-check [SHARDS=n] predicts (default: pr.yaml EVIDENCE_SHARDS) the plan"
 	@echo "ci-durations per-job p50/p90/max + critical path of the last N master runs: make ci-durations ARGS='-n 40' (manual)"
 	@echo "ci-status   CI conclusion of a commit from the shared cache: make ci-status ARGS='conclusion <sha>' (also wait, failures)"
 	@echo "suite       run ONE selftest suite and stamp the result for the pre-push guard's PREPUSH_HEAVY=ok: make suite S=scripts/tests/x-selftest.sh"
@@ -274,12 +274,16 @@ ci-durations:
 # ONE model of a selftests shard's wall time (benchmarks/shard-model.tsv: wall = a*sum(weights) + b*max(weight) + c), refit from the last RUNS green
 # master runs' shard jobs and artifacts (cached under ~/.cache/shard-model). Without ARGS it only prints the fit and its error;
 # `make shard-model-fit ARGS="--write --holdout"` also reports the error on the newest run unseen, and rewrites the model file.
-# `make shard-plan-check N=32` predicts every shard of the plan and fails when the largest plus the fit's error is over the 110 s budget.
+# `make shard-plan-check` (SHARDS defaults to pr.yaml's EVIDENCE_SHARDS) predicts every shard of the plan and fails when the largest plus the fit's error is over the 110 s budget.
 shard-model-fit:
 	@python3 -I -B scripts/shard-model.py fit-live --runs $(or $(RUNS),10) $(ARGS)
 
+# SHARDS is the CI shard count, read from pr.yaml's EVIDENCE_SHARDS (single source). It is NOT `N` (eval-live's run count, N ?= 3): a shared
+# variable once made this check price a 3-shard plan. An absent EVIDENCE_SHARDS fails loudly.
+SHARDS ?= $(shell sed -n 's/^ *EVIDENCE_SHARDS: *"\([0-9][0-9]*\)".*/\1/p' .github/workflows/pr.yaml | head -n 1)
 shard-plan-check:
-	@bash scripts/evidence-record.sh --shard-plan $(or $(N),32) | python3 -I -B scripts/shard-model.py check -
+	@test -n "$(SHARDS)" || { echo "FAIL: EVIDENCE_SHARDS not found in .github/workflows/pr.yaml and SHARDS not given" >&2; exit 1; }
+	@bash scripts/evidence-record.sh --shard-plan $(SHARDS) | python3 -I -B scripts/shard-model.py check -
 
 selftests:
 	@bash scripts/evidence-record.sh --run selftests

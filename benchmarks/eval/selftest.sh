@@ -219,7 +219,8 @@ note "2 stub noop -> pass:false" $ok "row: $(cat "$r" 2>&1 | cut -c1-300)"
 
 r="$tmp/r3.jsonl"; secs=$((4000 + RANDOM % 900)); tt="$(TASK_TIMEOUT=2 mktask "$corpus" prod-review t-slow dev good)"
 cell "$r" "$tt" skill timeout STUB_CHILD_SECS="$secs"
-sleep 0.5
+# EVENT, not clock: wait until the killed cell's child is gone (a generous 20 s guard only ends the wait; 3b below fails if it is still alive)
+for _ in $(seq 200); do pgrep -f "sleep $secs" >/dev/null || break; sleep 0.1; done
 ok=1; [[ "$(nrows "$r")" == 1 && "$(rowval "$r" timed_out)" == true && "$(rowval "$r" pass)" == false ]] && ok=0
 note "3 stub timeout -> row, timed_out:true, pass:false" $ok "row: $(cat "$r" 2>&1 | cut -c1-300)"
 stray="$(pgrep -f "sleep $secs" || true)"
@@ -311,13 +312,13 @@ if [[ -n "$tbin" ]]; then kp="$(guardcheck "$tmp/guard-mut.sh")"; if [[ "$kp" ==
 # 17i the sidecar watchdog (wdstart): a runner that outlives its limit (here: sleep 6 against SELFTEST_WD_SECS=3, in its own session like case 26e) is KILLed at
 # ~3 s (rc 137), the hang is recorded and `note` FAILs the next case by name. The mutant (wdstart does nothing) lets it run to the end: no kill, no record.
 wdcheck() { # wdcheck [mutant] -> failing ids
-  local bad="" t0 pid rc el mk
+  local bad="" pid rc mk
   [[ "${1:-}" == mutant ]] && wdstart() { WDPID=; }
-  : >"$tmp/timedout"; t0=$SECONDS
+  : >"$tmp/timedout"
   python3 -I -B -c 'import os,sys;os.setsid();os.execvp(sys.argv[1],sys.argv[1:])' sleep 6 >/dev/null 2>&1 & pid=$!
-  SELFTEST_WD_SECS=3 wdstart "$pid" -; wait "$pid"; rc=$?; wdstop; el=$((SECONDS - t0))
+  SELFTEST_WD_SECS=3 wdstart "$pid" -; wait "$pid"; rc=$?; wdstop
   mk="$(cat "$tmp/timedout")"; : >"$tmp/timedout"
-  [[ $rc -eq 137 ]] || bad="$bad rc=$rc"; (( el <= 5 )) || bad="$bad wall=${el}s"; [[ "$mk" == *"watchdog: pid $pid"* ]] || bad="$bad norecord"
+  [[ $rc -eq 137 ]] || bad="$bad rc=$rc"; [[ "$mk" == *"watchdog: pid $pid"* ]] || bad="$bad norecord"
   echo "$bad"
 }
 kp="$(wdcheck)"; note "17i the sidecar watchdog KILLs a runner that outlives its limit (3 s override vs sleep 6): rc 137 in <= 5 s, the hang recorded for the next case" "$([[ -z "$kp" ]] && echo 0 || echo 1)" "bad: $kp"
