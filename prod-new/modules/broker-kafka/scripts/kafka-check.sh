@@ -390,7 +390,7 @@ done
 for ((ui = 0; ui < ${#kvk[@]}; ui++)); do [[ ${kvk[ui]} == U* ]] || continue; a="${kvk[ui]#U}"; fail ALERT-RUNBOOK "$rt_file: ${kvv[ui]} alert_rule_test case(s) for $a have no exp_alerts: add \`exp_alerts: []\` (a quiet case) or \`exp_alerts:\` with the list of expected alerts (a firing case)"; done
 for a in $rb_seen; do [[ $ta_fired == *" $a "* ]] || fail ALERT-RUNBOOK "kafka.rules.test.yml has no firing case carrying runbook_url for alert $a"; done
 for t in $TIERS; do a="${t%%|*}"; [[ $ta_fired == *" $a "* && $FIRED_SEV != *" $t "* ]] && fail ALERT-RUNBOOK "$rt_file: alert $a has a rule with severity ${t#*|} but no firing case carrying that severity (one per tier)"; done
-for a in $ta_fired; do [[ $rb_seen == *" $a "* ]] || fail ALERT-RUNBOOK "kafka.rules.test.yml has a firing case for alert $a, which kafka.rules.yml does not define"; done
+for a in $ta_fired; do [[ $rb_seen == *" $a "* ]] || fail ALERT-RUNBOOK "$rt_file: exp_alerts names an alert with no rule: $a"; done
 
 [[ $reqnames == *" kafka_consumergroup_lag "* && $reqnames == *" kafka_server_under_min_isr_partitions "* ]] || fail PARITY "required-metrics.txt is empty or lost its core metrics"
 [[ $rules == *"- alert: "* ]] || fail ALERT-RUNBOOK "kafka.rules.yml has no alerts"
