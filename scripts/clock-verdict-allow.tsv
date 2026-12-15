@@ -23,7 +23,5 @@ prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest-core.sh	el
 prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	elapsed-cmp	-ge 40	guard: a generous bound (30/40 s) on a client that ignores TERM; the verdict is rc 143 and the log, the clock only catches a hang
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	elapsed-cmp	-ge 40	guard: a generous bound (30/40 s) on a client that ignores TERM; the verdict is rc 143 and the log, the clock only catches a hang
 prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	elapsed-cmp	-ge 40	guard: a generous bound (30/40 s) on a client that ignores TERM; the verdict is rc 143 and the log, the clock only catches a hang
-scripts/tests/ds-gallery-selftest.sh	poll-no-liveness	seq 1 150	debt: 15 s wait for a helper's pid file; the helper's own process is not passed in (the caller could hand its pid)
-scripts/tests/ds-ui-selftest.sh	poll-no-liveness	probe_wait() {	debt: 30 s barrier on two lane marker files; the lane processes are not checked for exit
 scripts/tests/land-lock-selftest.sh	poll-no-liveness	land-lock: acquired	debt: 30 s wait for the acquired line; the subject ($pid) is known but not checked for exit
 scripts/tests/land-lock-selftest.sh	poll-no-liveness	WARNING holder	debt: 60 s wait for the warning line; the contender ($cp) is known but not checked for exit
