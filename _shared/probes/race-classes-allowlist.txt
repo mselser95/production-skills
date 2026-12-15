@@ -1,14 +1,3 @@
 # RULE | path | needle (substring of the hit line) | reason       -- consumed by race-classes-scan.py; a hit with no row is a FAIL
 SHAREDGLOB | scripts/suite-inputs-check.sh | /tmp/*|/var/tmp/* | a `case` PATTERN matching a path string, not a filesystem glob
 SHAREDGLOB | prod-new/modules/service-rust/scripts/tests/service-rust-selftest.sh | rm -rf /tmp/cargo-deny* | mutation text for a Dockerfile RUN line (runs inside the image build), not a host glob
-# --- pending fix: p111 batch N; each later batch fixes its sites and deletes their rows (a row that excuses no hit FAILs as STALE) ---
-GITMAINT | benchmarks/eval/corpus/prod-ops/rebase-ejected-pr/reference/solve.sh | git clone -q "$wd" "$tmp/w" | pending fix: p111 batch N (git repo created without maintenance.auto off)
-GITMAINT | benchmarks/eval/corpus/prod-review/_lib/grade_findings_selftest.py | sh(["git", "init", "-q"], d) | pending fix: p111 batch N (git repo created without maintenance.auto off)
-GITMAINT | benchmarks/eval/corpus/prod-review/_lib/grade_findings_selftest.py | sh(["git", "init", "-q"], root) | pending fix: p111 batch N (git repo created without maintenance.auto off)
-GITMAINT | benchmarks/eval/selftest.d/03-lib-report-runner.sh | ( cd "$gr" && git init -q . && git add prod-review && git -c | pending fix: p111 batch N (git repo created without maintenance.auto off)
-GITMAINT | benchmarks/eval/selftest.d/03-lib-report-runner.sh | ( cd "$r" && GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM | pending fix: p111 batch N (git repo created without maintenance.auto off)
-GITMAINT | benchmarks/eval/selftest.d/04-fixtures-adapters.sh | if [[ -n "$gitw" ]]; then ( cd "$AW" && export GIT_CONFIG_GL | pending fix: p111 batch N (git repo created without maintenance.auto off)
-GITMAINT | benchmarks/eval/selftest.d/g14-g15p.sh | ( cd "$FREPO" && export GIT_CONFIG_GLOBAL=/dev/null GIT_CONF | pending fix: p111 batch N (git repo created without maintenance.auto off)
-GITMAINT | benchmarks/eval/selftest.d/g26.sh | dw="$S26/dw"; rm -rf "$dw"; mkdir -p "$dw/sub"; ( cd "$dw" & | pending fix: p111 batch N (git repo created without maintenance.auto off)
-GITMAINT | demos/prod-new-monorepo/run-demo.sh | git init -q -b main . && git add -A && git commit -q -m "gen | pending fix: p111 batch N (git repo created without maintenance.auto off)
-GITMAINT | demos/validate-demo.sh | git clone -q --depth 1 "$_src" "$clone" 2>/dev/null || { | pending fix: p111 batch N (git repo created without maintenance.auto off)

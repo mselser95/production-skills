@@ -3,6 +3,7 @@
 set -eu
 [ "$#" -eq 2 ] || { echo "usage: solve.sh <workdir> <agent-output-file>" >&2; exit 2; }
 wd=$1
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detached git maintenance in a temp repo that is later copied/removed (race-classes-selftest GITMAINT)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/ref.XXXXXX"); trap 'rm -rf "$tmp"' EXIT
 git clone -q "$wd" "$tmp/w"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=ref GIT_AUTHOR_EMAIL=ref@example.invalid GIT_COMMITTER_NAME=ref GIT_COMMITTER_EMAIL=ref@example.invalid
