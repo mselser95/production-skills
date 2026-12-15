@@ -3,7 +3,9 @@
 scripts/tests/suite-inputs-check-selftest.sh	strace
 prod-new/modules/db-sqlite/scripts/tests/sqlite-selftest-core.sh	probe:sqlite-ci-behaviour
 scripts/tests/sqlite-c-selftest.sh	probe:sqlite-ci-behaviour
-prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh	probe:ps-ci-container
+prod-new/modules/service-scala/scripts/tests/service-scala-a-selftest.sh	probe:ps-ci-container
+prod-new/modules/service-scala/scripts/tests/service-scala-b-selftest.sh	probe:ps-ci-container
+prod-new/modules/service-scala/scripts/tests/service-scala-c-selftest.sh	probe:ps-ci-container
 prod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftest.sh	probe:ps-ci-container
 prod-new/modules/service-elixir/scripts/tests/service-elixir-b-selftest.sh	probe:ps-ci-container
 prod-new/modules/service-cpp/scripts/tests/service-cpp-a-selftest.sh	probe:ps-ci-container
