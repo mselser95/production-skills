@@ -497,7 +497,9 @@ green_ ctl-alert-block-fire-comment  $RT "@sub:$RQ=>$RQ${NL}$(bi "        exp_al
 BQ="      - eval_time: 4m\\${NL}        alertname: RabbitDown\\${NL}        exp_alerts: []"
 BF="      - eval_time: 4m\\${NL}        alertname: RabbitDown\\${NL}        exp_alerts: # c\\${NL}          - exp_labels: {severity: page}"
 RN='s/alertname: RabbitDown,/alertname: Other,/g'
-green_ ctl-alert-block-only-cases $RT "$RN;/alertname: Other, exp_alerts: \[\]}\$/a\\${NL}$BQ\\${NL}$BF"
+# intended contract change: the control renames RabbitDown's flow cases to Other, which has NO rule; a firing entry for an alert with no rule is now its own
+# finding (exp_alerts names an alert with no rule), so the control asserts that finding instead of green
+case_ ctl-alert-block-only-cases $RT "$RN;/alertname: Other, exp_alerts: \[\]}\$/a\\${NL}$BQ\\${NL}$BF" 'RED alert-tested: exp_alerts names an alert with no rule: Other'
 # a FIRING exp_alerts entry must carry the rule's severity in exp_labels (RabbitDown's rule says page): wrong, omitted, null and ~ are each one finding
 SV='does not carry the rule'"'"'s severity in exp_labels'
 case_ alert-sev-wrong    $RT "@sub:$RQ=>$RQ${NL}$(bi "        exp_alerts:${NL}          - exp_labels: {severity: ticket}")" "$SV"

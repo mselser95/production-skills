@@ -298,6 +298,7 @@ RED += [
  ("a firing entry with exp_labels omitted", "ALERT-TEST", sub(OT, "exp_labels:\n              instance: a\n              job: mssql\n              severity: critical\n", ""), "does not carry the rule's severity in exp_labels", False),
  ("a firing entry with exp_labels null", "ALERT-TEST", sub(OT, "exp_labels:\n              instance: a\n              job: mssql\n              severity: critical\n", "exp_labels: null\n"), "does not carry the rule's severity in exp_labels", False),
  ("a firing entry with exp_labels ~", "ALERT-TEST", sub(OT, "exp_labels:\n              instance: a\n              job: mssql\n              severity: critical\n", "exp_labels: ~\n"), "does not carry the rule's severity in exp_labels", False),
+ ("a firing entry for an alert with no rule", "ALERT-TEST", sub(OT, "alertname: MssqlDown\n        exp_alerts: []\n", "alertname: MssqlDown\n        exp_alerts: []\n      - eval_time: 10m\n        alertname: GhostAlert\n        exp_alerts:\n          - exp_labels:\n              severity: critical\n"), "exp_alerts names an alert with no rule: GhostAlert", False),
  ("an alert whose runbook anchor is gone", "RUNBOOK", sub(RB, "## mssqlquerystoreoff", "## querystoreoff"), "runbook anchor", False),
  ("observability image on latest", "IMAGE-PIN", sub(OL, "prometheus.tag = v3.16.0", "prometheus.tag = latest"), "prometheus", False),
  ("overlay image drifts from the lock", "IMAGE-PIN", sub(OC, "prometheus:v3.16.0@", "prometheus:v3.15.0@"), "overlay prometheus image", False),
