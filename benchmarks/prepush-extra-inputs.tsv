@@ -128,7 +128,7 @@ _shared/probes/host-vocabulary-selftest.sh	_shared/probes/host-vocabulary.sh	AGE
 # index pushed three times on 2026-12-14 and card-coverage (cc66d07a) and skill-audit (215b7ac5) went red on master, neither selected. Each row is the READ SET of the gate's script
 # (what it opens, walks or checks the existence of), cross-checked by scripts/tests/prepush-checkfast-selection-selftest.sh (one representative path per gate, a completeness check
 # against the GATES list). A READ set, not a strace measurement; over-selecting a seconds-long gate is the cheap side.
-@gate	ci-workflows-valid	.github	Makefile	scripts/actionlint-pin-check.sh	prod-new/template/.github	prod-new/template/Makefile	prod-new/template/scripts	prod-new/template-crud/Makefile	:(glob)prod-new/modules/*/.github/**	:(glob)prod-new/modules/*/scripts/**	:(glob)prod-new/modules/*/template/Makefile
+@gate	ci-workflows-valid	.github	Makefile	scripts/actionlint-pin-check.sh	scripts/checkout-persist-credentials-check.sh	prod-new/template/.github	prod-new/template/Makefile	prod-new/template/scripts	prod-new/template-crud/Makefile	:(glob)prod-new/modules/*/.github/**	:(glob)prod-new/modules/*/scripts/**	:(glob)prod-new/modules/*/template/Makefile
 @gate	shell-correctness	:(glob)**/.shellcheckrc	.shellcheckrc	scripts/lint-parallel.sh
 @gate	skills-structural	_shared	:(glob)prod-*/**	install.sh
 @gate	agents-token-budget	agents	_shared/probes/agents-budget.sh
