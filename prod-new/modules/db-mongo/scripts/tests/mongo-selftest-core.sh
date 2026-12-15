@@ -151,6 +151,28 @@ keep 'sub mongo/observability/alerts/mongo.rules.test.yml "exp_alerts: []" "exp_
 keep 'sub mongo/observability/alerts/mongo.rules.test.yml "exp_alerts: []" "exp_alerts: []  # quiet" all'
 keep 'sub mongo/observability/alerts/mongo.rules.test.yml "exp_alerts: []" "exp_alerts: [] # quiet" all'
 mut ANNOTATION     'sub mongo/observability/alerts/mongo.rules.yml "summary:" "sumary:"'
+# a FIRING exp_alerts entry must carry the rule's severity in exp_labels: wrong, exp_labels omitted, null and ~ (one finding per entry)
+mutm ANNOTATION "does not carry the rule's severity" 'sub mongo/observability/alerts/mongo.rules.test.yml "exp_labels:
+              severity: critical
+              instance: a
+" "exp_labels:
+              severity: warning
+              instance: a
+"'
+mutm ANNOTATION "does not carry the rule's severity" 'sub mongo/observability/alerts/mongo.rules.test.yml "exp_labels:
+              severity: critical
+              instance: a
+" ""'
+mutm ANNOTATION "does not carry the rule's severity" 'sub mongo/observability/alerts/mongo.rules.test.yml "exp_labels:
+              severity: critical
+              instance: a
+" "exp_labels: null
+"'
+mutm ANNOTATION "does not carry the rule's severity" 'sub mongo/observability/alerts/mongo.rules.test.yml "exp_labels:
+              severity: critical
+              instance: a
+" "exp_labels: ~
+"'
 mut RUNBOOK-ANCHOR 'sub mongo/observability/RUNBOOK.md "## MongoDown" "## MongoDownn"'
 mut RUNBOOK-BACKUP 'sub mongo/observability/RUNBOOK.md "--oplog" "--nope" all'
 mut EXPORTER-PIN   'sub mongo/compose.observability.yml "sha256:9703" "sha256:9704"'
