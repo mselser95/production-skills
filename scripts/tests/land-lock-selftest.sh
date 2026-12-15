@@ -3,11 +3,18 @@
 # critical sections never overlap); (2) a dead holder's lock is reclaimed; (3) the command's exit status passes through; (4) the lock
 # is released on INT and on TERM; (5) the held time is reported; (6) a live holder past LAND_LOCK_STALE_MIN is warned about and NOT
 # stolen. Mutations of a copy must go RED: (7) no noclobber -> the two contenders overlap; (8) no dead-holder reclaim -> the waiter
-# hangs (bounded by a test timeout); (9) a contender that steals a live lock after the stale time. LAND_LOCK=<file> swaps the subject. Needs bash 3.2+, no GNU timeout.
+# hangs (bounded by a test timeout); (9) a contender that steals a live lock after the stale time. PREFLIGHT cases, event-based, in a
+# fixture clone with a stub guard and stub run-suite (10) a stale suite is refused BEFORE the lock (exit 3, lock never taken, no log line);
+# (11) --refresh runs it OUTSIDE the lock, then lands; (12) a red master is refused before the lock, PREPUSH_RED_MASTER=fix passes;
+# (13) master moving between the preflight and the acquire: release, refresh outside, retry; without --refresh: release and refuse;
+# (14) one log line per acquisition (start, wait, hold, outcome); (15) the REAL guard's --list-stale / --red-only (read-only; verdicts
+# untouched); mutations: no preflight -> the stale case acquires (RED); the guard's stamp test removed -> nothing listed (RED). LAND_LOCK=<file> swaps the subject. Needs bash 3.2+, no GNU timeout.
 # Why: the 2026-12-14 livelock of ~10 agents pushing from one host (notes/cycles/2026-12-14-landing-throughput.md).
 # provenance: candidate; ttl: 2027-03-14; pinning: true
 # Exit: 0 all cases ok - 1 a case failed - 2 cannot run.
 set -uo pipefail
+# Cases 1-9 below test the lock alone; the landing PREFLIGHT (merge, guard, refresh) is off for them and on, in a fixture repo, for cases 10+.
+export LAND_LOCK_PREFLIGHT=off
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 subject="${LAND_LOCK:-$root/scripts/land-lock.sh}"
 [[ -f "$subject" ]] || { echo "FAIL: missing $subject" >&2; exit 2; }
@@ -112,6 +119,127 @@ check "MUTATION no reclaim: waiter hangs (RED)" hung "$(dead_holder_of "$T/mut.s
 mut 's/warned=1/rm -f "$lock"; warned=1/'
 d=$(stale_verdict "$T/mut.sh")
 check "MUTATION steal a live lock after the stale time (RED)" stolen "$(cat "$d/v")"
+
+# ---- PREFLIGHT cases (10-15) ----------------------------------------------------------------------------------------------------
+# Fixture: a bare origin, a worktree clone `wt` holding needs-<suite> files, a stub guard (--list-stale: every needs-X without a stamp
+# $SUITE_STAMP_DIR/X; --red-only: red iff $FX_RED exists and PREPUSH_RED_MASTER is not fix) and a stub run-suite (stamps, and records
+# whether the lock file existed at that moment: the "outside the lock" event).
+mkdir -p "$T/stub"
+cat > "$T/stub/guard.sh" <<'STUB'
+#!/usr/bin/env bash
+case "${1:-}" in
+  --list-stale) for f in needs-*; do [[ -e "$f" ]] || continue; n=${f#needs-}; [[ -e "$SUITE_STAMP_DIR/$n" ]] || printf 'stale\t%s\n' "$n"; done; exit 0 ;;
+  --red-only) if [[ -n "${FX_GUARD_PUSH:-}" && ! -e "$FX_GUARD_PUSH/pushed" ]]; then : > "$FX_GUARD_PUSH/pushed"   # the real guard fetches here (red-master check): master moves, nothing merges it
+                ( cd "$FX_GUARD_PUSH/other" && git fetch -q origin && git checkout -q -B master origin/master && echo x > needs-b && git add needs-b && git commit -q -m moved && git push -q origin master ) >/dev/null 2>&1
+                git fetch -q origin master >/dev/null 2>&1; fi
+              [[ -e "${FX_RED:-/nonexistent}" && "${PREPUSH_RED_MASTER:-}" != fix ]] && exit 1; exit 0 ;;
+esac
+exit 2
+STUB
+cat > "$T/stub/run-suite.sh" <<'STUB'
+#!/usr/bin/env bash
+state=outside; grep -q " ${PWD##*/}\$" "$LAND_LOCK_DIR/land.lock" 2>/dev/null && state=INLOCK   # the lock names THIS worktree (a foreign holder is not us)
+echo "$1 $state" >> "$FX_RUNS"; touch "$SUITE_STAMP_DIR/$1"
+STUB
+fx() { # fx <needs...> : build fixture $T/fxN (origin, wt, other clone), print its dir
+  local d needs=$*; d=$(mktemp -d "$T/fx.XXXXXX"); mkdir -p "$d/stamps"
+  git init -q --bare "$d/origin.git" && git clone -q "$d/origin.git" "$d/wt" 2>/dev/null && git clone -q "$d/origin.git" "$d/other" 2>/dev/null
+  ( cd "$d/wt" && git config user.email t@t && git config user.name t && git checkout -q -b master 2>/dev/null; echo base > base; git add base
+    git commit -q -m base && git push -q origin master 2>/dev/null; git checkout -q -b feature
+    for n in $needs; do echo x > "needs-$n"; git add "needs-$n"; done; git commit -q -m feature --allow-empty ) >/dev/null 2>&1
+  ( cd "$d/other" && git config user.email t@t && git config user.name t && git checkout -q master 2>/dev/null ) >/dev/null 2>&1
+  : > "$d/runs"; mkdir -p "$d/ll"; echo "$d"
+}
+fx_run() { # fx_run <fxdir> <lock-subject> [subject args...] : run in wt with the stubs; stderr -> <fxdir>/err ; rc printed
+  local d=$1 s=$2; shift 2
+  ( cd "$d/wt" && LAND_LOCK_PREFLIGHT=on LAND_LOCK_DIR="$d/ll" LAND_LOCK_POLL=1 LAND_LOCK_GUARD="$T/stub/guard.sh" LAND_LOCK_RUN_SUITE="$T/stub/run-suite.sh" \
+      SUITE_STAMP_DIR="$d/stamps" FX_RUNS="$d/runs" FX_RED="$d/red" bash "$s" "$@" >/dev/null 2>"$d/err" ); echo $?
+}
+loglines() { [[ -f "$1/ll/land-lock.log" ]] && wc -l < "$1/ll/land-lock.log" | tr -d ' ' || echo 0; }
+# stale_case SUBJECT : stale suite, no --refresh. prints refused (exit 3, no lock event, no log line, command not run) or acquired
+stale_case() {
+  local s=$1 d rc; d=$(fx a); rc=$(fx_run "$d" "$s" touch "$d/ran")
+  if [[ "$rc" == 3 && ! -e "$d/ran" && "$(loglines "$d")" == 0 ]] && ! grep -q 'land-lock: acquired' "$d/err"; then echo refused; else echo acquired; fi
+}
+check "10 stale suite: refused before the lock (exit 3, never acquired, no log line)" refused "$(stale_case "$subject")"
+d=$(fx a); fx_run "$d" "$subject" touch "$d/ran" >/dev/null
+check "10 the refusal names the stale suite" yes "$(grep -q '^  a$' "$d/err" && echo yes || echo no)"
+
+d=$(fx a b); rc=$(fx_run "$d" "$subject" --refresh touch "$d/ran")
+check "11 --refresh: lands (exit 0, command ran)" "0 yes" "$rc $([[ -e "$d/ran" ]] && echo yes || echo no)"
+check "11 --refresh: both suites ran OUTSIDE the lock (stub run-suite saw no lock file)" "a outside|b outside" "$(sort "$d/runs" | paste -sd'|' -)"
+
+d=$(fx); touch "$d/red"; rc=$(fx_run "$d" "$subject" touch "$d/ran")
+check "12 red master: refused before the lock (exit 4, not acquired, no log line)" "4 no 0" "$rc $(grep -q 'land-lock: acquired' "$d/err" && echo yes || echo no) $(loglines "$d")"
+d=$(fx); touch "$d/red"; rc=$( PREPUSH_RED_MASTER=fix fx_run "$d" "$subject" touch "$d/ran" )
+check "12 red master + PREPUSH_RED_MASTER=fix: lands" "0 yes" "$rc $([[ -e "$d/ran" ]] && echo yes || echo no)"
+
+# 13: master moves between the preflight and the acquire. A live holder keeps the lock; once the subject printed "preflight ok" (the
+# event) another clone pushes a commit that adds needs-b, and the holder lets go.
+move_case() { # move_case <fixture dir> <subject> <args...> : prints the subject's rc
+  local d=$1 s=$2 live n=0 sp; shift 2
+  sleep 60 & live=$!; echo "$live $(date +%s) holder" > "$d/ll/land.lock"
+  ( cd "$d/wt" && LAND_LOCK_PREFLIGHT=on LAND_LOCK_DIR="$d/ll" LAND_LOCK_POLL=1 LAND_LOCK_GUARD="$T/stub/guard.sh" LAND_LOCK_RUN_SUITE="$T/stub/run-suite.sh" \
+      SUITE_STAMP_DIR="$d/stamps" FX_RUNS="$d/runs" bash "$s" "$@" touch "$d/ran" >/dev/null 2>"$d/err" ) & sp=$!
+  while ! grep -q 'preflight ok' "$d/err" 2>/dev/null && [[ $n -lt 600 ]]; do sleep 0.1; n=$((n + 1)); done
+  ( cd "$d/other" && git fetch -q origin && git checkout -q -B master origin/master && echo x > needs-b && git add needs-b && git commit -q -m moved && git push -q origin master ) >/dev/null 2>&1
+  kill "$live" 2>/dev/null; wait "$live" 2>/dev/null; rm -f "$d/ll/land.lock"
+  wait "$sp"; echo $?
+}
+d=$(fx a); rc=$(move_case "$d" "$subject" --refresh)
+check "13 master moved: released, refreshed outside, retried, landed (exit 0, command ran)" "0 yes" "$rc $([[ -e "$d/ran" ]] && echo yes || echo no)"
+check "13 the log shows the retry then the landing (2 lines)" "retry-stale rc=0" "$(sed -n 's/.*outcome=\([^ ]*\) attempt.*/\1/p' "$d/ll/land-lock.log" | paste -sd' ' -)"
+check "13 the new suite b ran OUTSIDE the lock" "a outside|b outside" "$(sort "$d/runs" | paste -sd'|' -)"
+# 13c: the guard's own fetch moves master during the preflight (the real guard does, in its red-master check): the tip recorded for the
+# in-lock comparison must be the one HEAD was merged with, so the lock still notices and re-merges.
+guard_fetch_case() { # prints "<rc> <moved-notice yes|no> <has needs-b yes|no>"
+  local d rc; d=$(fx a); touch "$d/stamps/a"
+  rc=$( cd "$d/wt" && FX_GUARD_PUSH="$d" LAND_LOCK_PREFLIGHT=on LAND_LOCK_DIR="$d/ll" LAND_LOCK_POLL=1 LAND_LOCK_GUARD="$T/stub/guard.sh" LAND_LOCK_RUN_SUITE="$T/stub/run-suite.sh" \
+      SUITE_STAMP_DIR="$d/stamps" FX_RUNS="$d/runs" FX_RED="$d/red" bash "$1" --refresh bash -c 'test -e needs-b' >/dev/null 2>"$d/err"; echo $? )
+  echo "$rc $(grep -q 'master moved since the preflight' "$d/err" && echo yes || echo no)"
+}
+check "13c guard's own fetch moves master: the lock notices, re-merges, lands (rc 0, notice printed)" "0 yes" "$(guard_fetch_case "$subject")"
+python3 -I -c 'import sys,re; t=open(sys.argv[1]).read(); r="  pre_tip=$(git rev-parse -q --verify \"$mref\" 2>/dev/null || echo none)\n"; assert t.count(r)==1; t=t.replace(r,"",1).replace("  echo \"land-lock: preflight ok", r+"  echo \"land-lock: preflight ok",1); open(sys.argv[2],"w").write(t)' "$subject" "$T/mut.sh"
+cmp -s "$subject" "$T/mut.sh" && { echo "FAIL: pre_tip mutation did not change the subject" >&2; FAILED=$((FAILED + 1)); }
+check "MUTATION tip read after the guard calls: the guard-fetch move goes unnoticed (RED)" "1 no" "$(guard_fetch_case "$T/mut.sh")"
+d=$(fx a); touch "$d/stamps/a"; rc=$(move_case "$d" "$subject")   # a is fresh, so only the moved master (needs-b) makes it stale
+check "13 without --refresh: released and refused (exit 3, command not run, 1 log line)" "3 no 1" "$rc $([[ -e "$d/ran" ]] && echo yes || echo no) $(loglines "$d")"
+
+d=$(fx a); fx_run "$d" "$subject" --refresh touch "$d/ran" >/dev/null
+ln=$(tail -n1 "$d/ll/land-lock.log")
+check "14 log line: start= wait= hold= outcome=" yes "$([[ "$ln" =~ ^start=[0-9T:Z-]+\ wait=[0-9]+s\ hold=[0-9]+s\ outcome=rc=0\ attempt=1\  ]] && echo yes || echo no)"
+check "14 exactly one line per acquisition" 1 "$(loglines "$d")"
+
+# 15: the REAL guard's two new read-only modes (verdict code untouched; its own selftest is a separate suite)
+realg="$root/scripts/prepush-guard.sh"
+# a synthetic one-file diff (a few suites selected; the empty-tree base would select every suite, ~10 minutes of stamp checks under load)
+sh_idx="$T/idx15"; sh_blob=$(git hash-object -w --stdin <<<'# x')
+sh_head=$( export GIT_INDEX_FILE="$sh_idx"; git read-tree HEAD && git update-index --add --cacheinfo "100644,$sh_blob,scripts/tests/zz-new-selftest.sh" \
+  && git commit-tree "$(git write-tree)" -p HEAD -m x 2>/dev/null )
+if [[ -f "$realg" ]]; then
+  gl() { ( cd "$root" && SUITE_STAMP_DIR="$1" bash "${2:-$realg}" --list-stale --base HEAD --head "$sh_head" 2>/dev/null ); }
+  mkdir -p "$T/gst"; before=$(cd "$root" && git status --porcelain | shasum)
+  all=$(gl "$T/gst"); first=$(printf '%s\n' "$all" | awk -F'\t' '$1=="stale" {print $2; exit}')
+  check "15 --list-stale: lists stale suites as 'stale<TAB>suite' (empty stamp dir)" yes "$([[ -n "$first" && "$(printf '%s\n' "$all" | grep -cv '^stale	')" == 0 ]] && echo yes || echo no)"
+  check "15 --list-stale is read-only (no stamp written, tree unchanged)" "0 $before" "$(find "$T/gst" -type f | wc -l | tr -d ' ') $(cd "$root" && git status --porcelain | shasum)"
+  ( cd "$root" && SUITE_STAMP_DIR="$T/gst" bash scripts/suite-stamp.sh write "$first" 0 ) >/dev/null 2>&1
+  check "15 --list-stale: a passing stamp removes the suite from the list" gone "$(gl "$T/gst" | awk -F'\t' -v f="$first" '$2==f {f="still"} END {print (f=="still") ? "still" : "gone"}')"
+  sed 's/\[\[ "\$strc" == 0 || "\$strc" == 4 \]\] ||/true ||/' "$realg" > "$T/pg-mut.sh"
+  cmp -s "$realg" "$T/pg-mut.sh" && { echo "FAIL: guard mutation did not change the guard" >&2; FAILED=$((FAILED + 1)); }
+  check "15 MUTATION guard without its stamp test: nothing listed (RED)" empty "$([[ -z "$(gl "$T/gst2" "$T/pg-mut.sh")" ]] && echo empty || echo listed)"
+  # --red-only against stub ci-status
+  printf '#!/usr/bin/env bash\necho "${FX_CI:-success}"\n' > "$T/stub/ci.sh"
+  d=$(fx)
+  ro() { ( cd "$d/wt" && env -u CI -u GITHUB_ACTIONS PREPUSH_CI_STATUS="$T/stub/ci.sh" FX_CI="$1" ${2:+PREPUSH_RED_MASTER=$2} bash "$realg" --red-only 2>/dev/null ); echo "rc=$?"; }
+  check "15 --red-only: red master refused (rc 1)" "rc=1" "$(ro failure | tail -n1)"
+  check "15 --red-only: green master passes silently (rc 0, nothing else run)" "rc=0" "$(ro success)"
+  check "15 --red-only: fix declared passes (rc 0)" "rc=0" "$(ro failure fix | tail -n1)"
+fi
+
+# mutation: no preflight -> the stale case takes the lock
+# shellcheck disable=SC2016  # sed pattern, no expansion wanted
+mut 's/preflight || exit \$?   # MUT:nopreflight/true/'
+check "MUTATION no preflight: the stale case acquires the lock (RED)" acquired "$(stale_case "$T/mut.sh")"
 
 if [[ $FAILED -eq 0 ]]; then echo "land-lock-selftest: ok, $CASES cases, 0 failed"; exit 0; fi
 echo "land-lock-selftest: $CASES cases, $FAILED failed"; exit 1
