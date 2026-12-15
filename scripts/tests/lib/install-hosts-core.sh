@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install-hosts-selftest.sh -- install.sh --host claude|codex|both, hermetically: BEHAVIOUR cases.
+# install-hosts-core.sh (run as install-hosts-{a,b}-selftest.sh) -- install.sh --host claude|codex|both, hermetically: BEHAVIOUR cases.
 # (The mutation proofs live in install-hosts-mutations-selftest.sh, one targeted probe per mutant.)
 #
 # Everything runs against a COPY of this repo or a MINI tree under a temp dir, with HOME,
@@ -19,7 +19,90 @@
 # Sequential; the only background process is the first of the two concurrent installs in
 # the lock case, waited for.
 set -uo pipefail
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ih_own_bad=0
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# ---- PARTS. The repo runs this engine as install-hosts-{a,b}-selftest.sh (the whole took 88 s of CI median, over the 55 s a part may take);
+# each wrapper sets SELFTEST_PART and runs this file. A part runs the cases the table below gives it: every case (the function a `check` names)
+# owned by EXACTLY ONE part. A case the source checks that no row owns, a row whose case no `check` runs, and a case owned twice are each a FAIL in
+# EVERY part, so a case cannot fall out of the union unnoticed. Each part builds the shared setup (the mini tree, the pre-built installs) once; the
+# FULL-tree copy of the repo is built only by the part that owns the full-tree case. `c_home_clean` runs in every part and is owned by none.
+# SELFTEST_ONLY (set, a comma list of case names) wins over SELFTEST_PART; neither set = every case (the single suite).
+# SELFTEST_OWNERSHIP_ONLY=1 prints the ownership verdict and stops (the suite runs it on mutated copies of this file).
+#own c_baseline b
+#own c_both a
+#own c_both_claude_only b
+#own c_cd b
+#own c_claude_leaf b
+#own c_codex_role_tamper b
+#own c_cs b
+#own c_cw b
+#own c_dangling b
+#own c_default_identical a
+#own c_default_roots b
+#own c_foreign b
+#own c_isolation b
+#own c_manifest_symlink_claude b
+#own c_nested_base b
+#own c_nonprod b
+#own c_ownership b
+#own c_role_consistent_tamper b
+#own c_roles b
+#own c_skill_consistent_tamper a
+#own c_source_agent_edited b
+#own c_structure b
+#own c_usage b
+#own c_xd b
+#own c_xs b
+#own c_xw b
+#own p_both_fail b
+#own p_flows a
+#own p_foreign a
+#own p_inject a
+#own p_lock a
+#own p_lock_create b
+#own p_modes b
+#own p_name_traversal b
+#own p_nested b
+#own p_pidfiles b
+#own p_planted b
+#own p_planted_trash_codex b
+#own p_sig_claude b
+#own p_sig_hup a
+#own p_sig_int a
+#own p_sig_term a
+#own p_stale_work b
+#own p_sym_dirs b
+#own p_sym_leaf b
+#own p_toml_big b
+#own p_toml_refusals b
+#own p_toml_roundtrip b
+#own p_toml_utf8 b
+#own p_trash_fail b
+#own p_verify_paths a
+#own p_work_create b
+# ih_ownership FILE: prints one line per violation; returns 0 when the table and the cases FILE runs agree, one owner each
+ih_ownership() { local src="$1" used owned dup miss extra
+  used="$(grep -E '^[[:space:]]*check ".*" [a-z_0-9]+$' "$src" | awk '{print $NF}' | grep -vxE 'c_home_clean' | sort -u)"
+  owned="$(grep -E '^#own [a-z_0-9]+ [ab]$' "$src" | awk '{print $2}' | sort)"
+  dup="$(uniq -d <<<"$owned")"; miss="$(comm -23 <(printf '%s\n' "$used") <(uniq <<<"$owned"))"; extra="$(comm -13 <(printf '%s\n' "$used") <(uniq <<<"$owned"))"
+  [ -z "$used" ] && echo "no case found in $src (the extraction is broken)"
+  [ -z "$dup" ] || echo "owned twice: $(tr '\n' ' ' <<<"$dup")"
+  [ -z "$miss" ] || echo "owned by no part: $(tr '\n' ' ' <<<"$miss")"
+  [ -z "$extra" ] || echo "owned but run by no case: $(tr '\n' ' ' <<<"$extra")"
+  [ -n "$used" ] && [ -z "$dup$miss$extra" ]; }
+if [ -n "${SELFTEST_OWNERSHIP_ONLY:-}" ]; then
+  if ih_out="$(ih_ownership "$HERE/install-hosts-core.sh")"; then echo "ownership: ok"; exit 0; else echo "FAIL ownership: $ih_out"; exit 1; fi
+fi
+ih_own_out=""; ih_own_out="$(ih_ownership "$HERE/install-hosts-core.sh")" || ih_own_bad=1   # every part judges the real table, so a case cannot fall out of the union unseen
+if [ -z "${SELFTEST_ONLY:-}" ] && [ -n "${SELFTEST_PART:-}" ]; then
+  case "$SELFTEST_PART" in a|b) :;; *) echo "install-hosts-selftest: SELFTEST_PART must be a or b" >&2; exit 2;; esac
+  ih_cases="$(grep -E "^#own [a-z_0-9]+ $SELFTEST_PART\$" "$HERE/install-hosts-core.sh" | awk '{print $2}' | paste -sd, -)"
+  [ -n "$ih_cases" ] || { echo "install-hosts-selftest: part $SELFTEST_PART owns no case" >&2; exit 2; }
+  SELFTEST_ONLY="c_home_clean,$ih_cases"
+fi
+# sel CASE: is CASE selected? SELFTEST_ONLY unset = every case; else a comma list of case names
+sel() { [ -z "${SELFTEST_ONLY:-}" ] && return 0; case ",$SELFTEST_ONLY," in *",$1,"*) return 0;; esac; return 1; }
+root="$(cd "$HERE/../../.." && pwd)"
 REAL_HOME="${HOME:-}"
 T="$(mktemp -d "${TMPDIR:-/tmp}/install-hosts.XXXXXX")" || exit 1
 trap 'chmod -R u+w "$T" 2>/dev/null; rm -rf "$T"' EXIT      # only the directory this run created
@@ -29,7 +112,10 @@ REALPY="$(command -v python3)"
 
 GREEN=" "; HAVE_TOML=0; python3 -I -c 'import tomllib' 2>/dev/null && HAVE_TOML=1
 ok=0; bad=0; skipped=0
-check() { # check <name> <fn> ; fn returns 0 when the property holds
+selected=0
+check() { # check <name> <fn> ; fn returns 0 when the property holds; a case the part does not own is not run
+  sel "$2" || return 0
+  selected=$((selected+1))
   if "$2"; then ok=$((ok+1)); GREEN=" $GREEN$2 "; echo "ok   - $1 [${SECONDS}s]"; else bad=$((bad+1)); echo "FAIL - $1 [${SECONDS}s]"; fi
 }
 installs=0   # counted by run(): every installer invocation without --verify
@@ -180,13 +266,15 @@ tamper_file() { chmod u+w "$1"; echo tamper >> "$1"; chmod a-w "$1"; }
 host_cfg() { [[ $1 == claude ]] && echo "$CL" || echo "$CX"; }
 
 # --- scratch FULL tree (the one full-tree case) + the frozen baseline installer ----------------------
-S="$T/src"; mkdir -p "$S"
-if command -v rsync >/dev/null 2>&1; then rsync -a --exclude .git --exclude .wt "$root"/ "$S"/ || exit 1
-else ( cd "$root" && tar --exclude=./.git --exclude=./.wt -cf - . ) | ( cd "$S" && tar -xf - ) || exit 1; fi
 FIXTURE="$root/scripts/tests/fixtures/install.base.sh.txt"
-cp "$FIXTURE" "$S/install.orig.sh" || exit 1
-cp "$root/install.sh" "$S/install.sh"
-NEW="$S/install.sh"; ORIG="$S/install.orig.sh"
+S="$T/src"; NEW="$S/install.sh"; ORIG="$S/install.orig.sh"
+if sel c_default_identical; then   # the FULL tree is the one case that needs it: only its part pays the copy
+  S="$T/src"; mkdir -p "$S"
+  if command -v rsync >/dev/null 2>&1; then rsync -a --exclude .git --exclude .wt "$root"/ "$S"/ || exit 1
+  else ( cd "$root" && tar --exclude=./.git --exclude=./.wt -cf - . ) | ( cd "$S" && tar -xf - ) || exit 1; fi
+  cp "$FIXTURE" "$S/install.orig.sh" || exit 1
+  cp "$root/install.sh" "$S/install.sh"
+fi
 
 # --- shared installed bases: built ONCE; every read-only case works on a cp -R COPY ------------------
 newhomes; BASE_C="$CL"; BASE_X="$CX"; run "$MNEW" --host both; BASE_RC=$RC
@@ -350,7 +438,7 @@ c_default_roots() { # no CODEX_HOME / CLAUDE_CONFIG_DIR: roots fall back to $HOM
 check "default roots are \$HOME/.codex and \$HOME/.claude (temp HOME); the env-named dirs stay empty" c_default_roots
 
 # --- baseline fixture guard ---------------------------------------------------------------------------
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/install-baseline-guard.sh"   # guard_baseline, baseline_matches
+. "$HERE/install-baseline-guard.sh"   # guard_baseline, baseline_matches
 c_baseline() { guard_baseline "$FIXTURE"; }
 check "baseline fixture differs from install.sh and equals install.sh at its named commit (when reachable)" c_baseline
 
@@ -757,6 +845,35 @@ check "a frontmatter name with / or .., or upper case, is refused before any pat
 check "invalid UTF-8 (a stray byte, a surrogate, an overlong) in a role is refused, with AND without tomllib; nothing written" p_toml_utf8
 check "a 2.3 MB role body installs (texts travel in files, not argv) and parses back" p_toml_big
 
+# --- ownership: the parts' table must be the union of the cases the checks run, one owner each. SELFTEST_OWNERSHIP_ONLY runs the check alone on a
+# copy of this file, so no installer runs here: the control is green, and each of four mutations of the copy (a row dropped, a row doubled, a row for
+# a case nothing runs, the case's own `check` line dropped) is RED with its message.
+c_ownership() { local d="$T/own" o rc name want
+  mkdir -p "$d"
+  while IFS='|' read -r name want; do
+    cp "$HERE/install-hosts-core.sh" "$d/install-hosts-core.sh"
+    case "$name" in
+      control) ;;
+      dropped)  awk '!/^#own c_usage /' "$HERE/install-hosts-core.sh" > "$d/install-hosts-core.sh" ;;
+      twice)    awk '{print} /^#own c_usage /{print}' "$HERE/install-hosts-core.sh" > "$d/install-hosts-core.sh" ;;
+      stray)    awk '{print} /^#own c_usage /{print "#own c_no_such_case a"}' "$HERE/install-hosts-core.sh" > "$d/install-hosts-core.sh" ;;
+      uncheck)  awk '!/^check .* c_usage$/' "$HERE/install-hosts-core.sh" > "$d/install-hosts-core.sh" ;;
+    esac
+    if [[ $name != control ]]; then cmp -s "$HERE/install-hosts-core.sh" "$d/install-hosts-core.sh" && { echo "     ownership $name: the mutation did not apply"; return 1; }; fi
+    o="$(SELFTEST_OWNERSHIP_ONLY=1 SELFTEST_PART='' SELFTEST_ONLY='' bash "$d/install-hosts-core.sh" 2>&1)"; rc=$?
+    if [[ -z $want ]]; then [[ $rc == 0 && "$o" == "ownership: ok" ]] || { echo "     ownership control is not green: $o"; return 1; }
+    else [[ $rc != 0 ]] && grep -q "^FAIL ownership: .*$want" <<<"$o" || { echo "     ownership $name stayed green or lost its message ($want): $o"; return 1; }; fi
+  done <<'EOF'
+control|
+dropped|owned by no part: c_usage
+twice|owned twice: c_usage
+stray|owned but run by no case: c_no_such_case
+uncheck|owned but run by no case: c_usage
+EOF
+  return 0
+}
+check "ownership: the parts' table and the cases the checks run agree, one owner each (a row dropped, doubled, stray, or its check dropped is RED)" c_ownership
+
 # --- nothing escaped to the real home ---------------------------------------------------------------
 c_home_clean() { # every run had HOME under $T; the only things ever created there are the default-root case's
   [[ -z "$(find "$T"/h*/home -mindepth 1 -not -path '*/.codex*' -not -path '*/.claude*' 2>/dev/null)" ]]
@@ -764,5 +881,7 @@ c_home_clean() { # every run had HOME under $T; the only things ever created the
 check "HOME stayed empty except the default-roots case's .codex/.claude" c_home_clean
 
 echo "installer runs (without --verify): $installs"
+if [ "$ih_own_bad" = 1 ]; then bad=$((bad+1)); echo "FAIL ownership: $ih_own_out"; fi
+if [ -n "${SELFTEST_ONLY:-}" ] && [ "$selected" = 0 ]; then bad=$((bad+1)); echo "FAIL harness: SELFTEST_ONLY='$SELFTEST_ONLY' matched no case"; fi
 echo "$ok ok, $bad failed, $skipped skipped"
 [[ $bad == 0 ]]

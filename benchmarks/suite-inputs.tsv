@@ -85,8 +85,9 @@ scripts/tests/gate-run-cached-selftest.sh	.
 scripts/tests/go-unit-root-selftest.sh	.
 scripts/tests/grype-db-pin-selftest.sh	scripts/tests/grype-db-pin-selftest.sh	scripts/grype-db-age.sh	scripts/grype-db-pin.sh	scripts/grype-db.pin	tool:sha256sum	tool:shasum
 scripts/tests/host-live-smoke-selftest.sh	.
+scripts/tests/install-hosts-a-selftest.sh	.
+scripts/tests/install-hosts-b-selftest.sh	.
 scripts/tests/install-hosts-mutations-selftest.sh	.
-scripts/tests/install-hosts-selftest.sh	.
 scripts/tests/install-hosts-smoke-selftest.sh	.
 scripts/tests/integration-train-a-selftest.sh	.
 scripts/tests/integration-train-b-selftest.sh	.
