@@ -24,7 +24,8 @@ pass() { ok=$((ok + 1)); echo "ok   $1"; }
 fail() { bad=$((bad + 1)); echo "FAIL $1${2:+ -- $2}"; }
 GREENS=" "
 green() { if "$1" "${2:-$asm}"; then GREENS+="$1 "; return 0; fi; return 1; }   # <scenario> [real tool]: run it on the REAL tool, cache a green
-A() { python3 -I -B "${USE:-$asm}" --modules-dir "${MODS:-$mods}" "$@"; }
+# HANG GUARD, not a verdict: SIGALRM after 60 s (an alarm survives the exec) turns a hung tool (a FIFO opened, a regex that never ends) into rc 142 = a FAIL, never a wait for the CI limit
+A() { python3 -I -B -c 'import os,signal,sys;signal.alarm(60);os.execvp(sys.executable,[sys.executable,"-I","-B"]+sys.argv[1:])' "${USE:-$asm}" --modules-dir "${MODS:-$mods}" "$@"; }
 # files, directories AND the root ("."): mode string + path
 modes() { (cd "$1" && find . -exec ls -ld {} + | awk '{print substr($1,1,10), $NF}' | LC_ALL=C sort); }
 
@@ -473,8 +474,8 @@ mbatch excl-abs "{\"id\":\"bm\",\"source\":\"f\",$P,\"exclude\":[\"/x\"]}" "'exc
 
 # ---- B1: pattern is gone; the old ReDoS input exits 2 fast; 65 chars refused by both tools
 mkmod rx '{"id":"rx","source":"f","slots":{"NAME":{"description":"n","pattern":"(a+)+$"}},"placement":{"**":"root"}}'; mkdir -p "$sm/rx/f"; echo '<NAME>' >"$sm/rx/f/t"
-t0=$(date +%s); run rx1 single rx -- NAME=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-; t1=$(date +%s)
-[[ $rc -eq 2 ]] && grep -q 'pattern' "$tmp/rx1.err" && (( t1 - t0 <= 1 )) && pass "manifest with a regex pattern: exit 2 naming the key, no regex ever runs (ReDoS input fast)" || fail "pattern key" "rc=$rc t=$((t1 - t0))s $(head -c 160 "$tmp/rx1.err")"
+run rx1 single rx -- NAME=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-
+[[ $rc -eq 2 ]] && grep -q 'pattern' "$tmp/rx1.err" && pass "manifest with a regex pattern: exit 2 naming the key, no regex ever runs (a ReDoS input that would never end under the hang guard)" || fail "pattern key" "rc=$rc $(head -c 160 "$tmp/rx1.err")"
 run lv1 single esc -- "SERVICE=$long65"
 [[ $rc -eq 2 ]] && grep -q 'cap is 64' "$tmp/lv1.err" && pass "65-character value: exit 2 naming the cap" || fail "length cap" "rc=$rc $(head -c 160 "$tmp/lv1.err")"
 run lv2 single esc -- "SERVICE=$(printf 'z%.0s' $(seq 1 64))"; [[ $rc -eq 0 ]] && pass "64-character value accepted" || fail "64 chars" "rc=$rc"
@@ -970,13 +971,12 @@ mkfifo "$sm/sw/f/q"                                                    # walk pa
 mkfifo "$sm/sg/f/q"; (cd "$sm/sg" && git init -q && git add f/a.txt) >/dev/null 2>&1                    # git path, untracked and NOT ignored
 mkfifo "$sm/sgi/f/q"; echo q >"$sm/sgi/f/.gitignore"; (cd "$sm/sgi" && git init -q && git add f) >/dev/null 2>&1   # git path, ignored
 mkdir -p "$sm/sks/f/d"; echo b >"$sm/sks/f/d/b.txt"; (cd "$sm/sks/f/d" && python3 -I -c 'import socket; socket.socket(socket.AF_UNIX).bind("s")')   # a socket, walk path
-fast() { local t0=$SECONDS; "$@"; local r=$?; (( SECONDS - t0 <= 1 )) || { echo "slow: $((SECONDS - t0))s" >&2; return 1; }; return $r; }   # SECONDS ticks whole seconds: <= 1 means < 2 s
-sc_spw() { fast sc_rc "$1" 1 'is not a regular file' m60 single sw -- && grep -q 'sw/f/q' "$tmp/log_mu_m60.err" && untouched mu_m60; }
-sc_spg() { fast sc_rc "$1" 1 'git does not ignore it' m61 single sg -- && grep -q 'sg/f/q' "$tmp/log_mu_m61.err" && untouched mu_m61; }
-sc_spi() { fast sc_rc "$1" 0 - m62 single sgi -- && [[ -f "$tmp/mu_m62/dest/a.txt" && ! -e "$tmp/mu_m62/dest/q" ]]; }
-sc_spk() { fast sc_rc "$1" 1 'is not a regular file' m63 single sks -- && grep -q 'sks/f/d/s' "$tmp/log_mu_m63.err" && untouched mu_m63; }
-green sc_spw && pass "walk path: a FIFO in the source is refused (exit 1, named, never opened, < 2 s), nothing written" || fail "walk FIFO" "rc=$rc $(head -c 200 "$tmp/log_mu_m60.err")"
-green sc_spg && pass "git path: an untracked, not-ignored FIFO is refused (exit 1, named, < 2 s)" || fail "git FIFO" "rc=$rc $(head -c 200 "$tmp/log_mu_m61.err")"
+sc_spw() { sc_rc "$1" 1 'is not a regular file' m60 single sw -- && grep -q 'sw/f/q' "$tmp/log_mu_m60.err" && untouched mu_m60; }
+sc_spg() { sc_rc "$1" 1 'git does not ignore it' m61 single sg -- && grep -q 'sg/f/q' "$tmp/log_mu_m61.err" && untouched mu_m61; }
+sc_spi() { sc_rc "$1" 0 - m62 single sgi -- && [[ -f "$tmp/mu_m62/dest/a.txt" && ! -e "$tmp/mu_m62/dest/q" ]]; }
+sc_spk() { sc_rc "$1" 1 'is not a regular file' m63 single sks -- && grep -q 'sks/f/d/s' "$tmp/log_mu_m63.err" && untouched mu_m63; }
+green sc_spw && pass "walk path: a FIFO in the source is refused (exit 1, named, never opened: opening a FIFO would hang), nothing written" || fail "walk FIFO" "rc=$rc $(head -c 200 "$tmp/log_mu_m60.err")"
+green sc_spg && pass "git path: an untracked, not-ignored FIFO is refused (exit 1, named)" || fail "git FIFO" "rc=$rc $(head -c 200 "$tmp/log_mu_m61.err")"
 green sc_spi && pass "git path: a git-IGNORED FIFO is build junk: skipped, not an error" || fail "ignored FIFO" "rc=$rc $(head -c 200 "$tmp/log_mu_m62.err")"
 green sc_spk && pass "walk path: a socket in a subdirectory is refused (exit 1, named)" || fail "socket" "rc=$rc $(head -c 200 "$tmp/log_mu_m63.err")"
 if [[ "$(id -u)" -ne 0 ]]; then

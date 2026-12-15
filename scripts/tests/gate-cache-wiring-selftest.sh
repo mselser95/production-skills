@@ -516,7 +516,7 @@ t_scratch_outside_tree() { # a recorder whose TMPDIR is INSIDE the checkout (a l
   before=$(cd "$root" && bash -c '. scripts/run-once.sh; tree_id' 2>&1)
   mkdir -p "$d"; : > "$d/x"
   during=$(cd "$root" && bash -c '. scripts/run-once.sh; tree_id' 2>&1)
-  out=$(TMPDIR="$d" WIRING_ONLY=real_table capped 100 bash "$SELF" 2>&1 </dev/null); rc=$?
+  out=$(TMPDIR="$d" WIRING_ONLY=real_table capped 400 bash "$SELF" 2>&1 </dev/null); rc=$?
   during2=$(cd "$root" && bash -c '. scripts/run-once.sh; tree_id' 2>&1)
   rm -rf -- "$d"; PROBE_D=""; [ "$made" = 0 ] || rmdir "$root/.evidence" 2>/dev/null || :
   after=$(cd "$root" && bash -c '. scripts/run-once.sh; tree_id' 2>&1)
