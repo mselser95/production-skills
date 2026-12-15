@@ -51,6 +51,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `no-unfilled-slots-selftest.sh` | 6 |
 | `non-vacuity-selftest.sh` | 57 |
 | `observability-provenance-selftest.sh` | 33 |
+| `own-workflow-pins-selftest.sh` | 12 |
 | `pin-drift-selftest.sh` | 32 |
 | `policy-coverage-selftest.sh` | 10 |
 | `prepush-budget-selftest.sh` | 27 |

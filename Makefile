@@ -99,6 +99,8 @@ actionlint:
 	@bash scripts/actionlint-pin-check.sh
 	@actionlint
 	@bash prod-new/template/scripts/workflow-permissions-fitness.sh --strict-run-exprs .github/workflows
+	@bash prod-new/template/scripts/actions-pinned-fitness.sh .github/workflows
+	@bash scripts/checkout-persist-credentials-check.sh .github/workflows
 	@bash prod-new/template/scripts/tool-install-integrity-fitness.sh
 	@bash prod-new/template/scripts/tool-install-integrity-fitness.sh prod-new/template/.github/workflows prod-new/template/scripts prod-new/template/Makefile prod-new/template-crud/Makefile
 	@bash prod-new/template/scripts/tool-install-integrity-fitness.sh $(wildcard prod-new/modules/*/.github/workflows) $(wildcard prod-new/modules/*/scripts) $(wildcard prod-new/modules/*/template/Makefile)
