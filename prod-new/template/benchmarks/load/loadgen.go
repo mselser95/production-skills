@@ -279,6 +279,23 @@ func (r report) lagShareOfTail() float64 {
 // `start`; nothing in this function reads a completion before deciding when to
 // issue the next request. That is the structural form of vacuous form 1.
 func run(cfg config, do sender) report {
+	return runOn(realClock, cfg, do)
+}
+
+// clock is the one seam run() reads time through: what the schedule is paced
+// against and what the throughput window is measured with. Production is
+// realClock; a test supplies a virtual one so the window arithmetic is asserted
+// exactly instead of through the scheduler's mood. measure() keeps the real
+// clock: it times a request from its due instant, which is not part of this
+// seam.
+type clock struct {
+	now   func() time.Time
+	sleep func(time.Duration)
+}
+
+var realClock = clock{now: time.Now, sleep: time.Sleep}
+
+func runOn(clk clock, cfg config, do sender) report {
 	total := int(cfg.rate * cfg.duration.Seconds())
 
 	var (
@@ -290,7 +307,7 @@ func run(cfg config, do sender) report {
 	)
 	interval := time.Duration(float64(time.Second) / cfg.rate)
 
-	start := time.Now()
+	start := clk.now()
 	for i := range total {
 		due := arrivalAt(start, i, cfg.rate)
 
@@ -314,14 +331,14 @@ func run(cfg config, do sender) report {
 		// host did not allow it, which is what the lag accounting below and
 		// generatorSuspect are for. Adding the spin would have bought a slower,
 		// more complicated generator and the same verdicts.
-		if wait := time.Until(due); wait > 0 {
-			time.Sleep(wait)
+		if wait := due.Sub(clk.now()); wait > 0 {
+			clk.sleep(wait)
 		}
 		// Read the lag AFTER the sleep and before dispatch: this is how late
 		// this loop actually is, which is the only part of the delay that
 		// belongs to the generator. Written only here, on the single
 		// scheduling goroutine, so it needs no lock.
-		lag := time.Since(due)
+		lag := clk.now().Sub(due)
 		if lag < 0 {
 			lag = 0
 		}
@@ -367,7 +384,7 @@ func run(cfg config, do sender) report {
 	// when the system stalls and responses are still outstanding after the
 	// schedule runs out, elapsed exceeds duration and the larger number wins —
 	// which is precisely the saturation signal this tool exists to produce.
-	wall := max(cfg.duration, time.Since(start))
+	wall := max(cfg.duration, clk.now().Sub(start))
 
 	return summarize(cfg, samples, total, gen, wall)
 }
