@@ -21,6 +21,7 @@
 # gate that reads a file no --inputs names still HITs after that file changes. Only
 # GATE_CACHE=verify catches it. Also asserted: a git-IGNORED file under an input dir
 # is not an input (a change to it still HITs).
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detached git maintenance in a temp repo that is later copied/removed (race-classes-selftest GITMAINT)
 set -uo pipefail
 
 case ${BASH_SOURCE[0]} in */*) here=$(cd "${BASH_SOURCE[0]%/*}" && pwd) ;; *) here=$(pwd) ;; esac

@@ -35,6 +35,7 @@
 #                unmutated copy, placed the same way, must pass them first.
 # Env (TEST ONLY): POOL_ER_SUBJECT / POOL_RO_SUBJECT  the evidence-record.sh / run-once.sh under test
 #                  POOL_ONLY  space-separated case names to run (used by --mutations)
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detached git maintenance in a temp repo that is later copied/removed (race-classes-selftest GITMAINT)
 set -uo pipefail
 
 case ${BASH_SOURCE[0]} in */*) here=$(cd "${BASH_SOURCE[0]%/*}" && pwd) ;; *) here=$(pwd) ;; esac
@@ -315,13 +316,15 @@ t_guard_never() {
   check "guard (control): the same directory WITH the stop marker is clean (rc 0, nothing printed)" "rc=0" "$out2"
 }
 # ---- signals. The recorder runs in the background in a process group of its own (job control for this one command, or a
-# background command of a script starts with INT ignored and the recorder could not trap it); the case waits for each handshake
+# background command of a script starts with INT ignored and the recorder could not trap it); the perl helper also resets INT and
+# TERM to SIG_DFL before the exec, because a caller that ignores SIGINT (an xargs / background run, a tool shell) hands that
+# disposition down, and a signal ignored on entry cannot be trapped again by a non-interactive bash (see t_sigign); the case waits for each handshake
 # file, sends ONE signal to the recorder alone, and waits (bounded; a hang is a verdict, "hung") for it to leave.
 sigrun() { # SIGNAL HANDSHAKE-FILE...: SRC = the recorder's exit status, or hung
   local sig=$1 rp n f
   shift
   set -m
-  ( cd "$R" && exec perl -e 'alarm shift; exec @ARGV' 90 env -u EVIDENCE_RUN_ID -u EVIDENCE_RESULTS SELFTEST_JOBS=2 bash scripts/evidence-record.sh --run selftests ) </dev/null >"$C/out" 2>"$C/err" &
+  ( cd "$R" && exec perl -e '$SIG{INT} = $SIG{TERM} = "DEFAULT"; alarm shift; exec @ARGV' 90 env -u EVIDENCE_RUN_ID -u EVIDENCE_RESULTS SELFTEST_JOBS=2 bash scripts/evidence-record.sh --run selftests ) </dev/null >"$C/out" 2>"$C/err" &
   rp=$!; LIVE="$LIVE $rp"
   set +m
   for f in "$@"; do n=0; while [ ! -e "$C/$f" ]; do n=$((n+1)); [ $n -le 500 ] || break; sleep 0.02; done; done
@@ -363,6 +366,18 @@ t_grace() {
   sigrun INT started.01 started.02
   local left; left=$(leftpids pid.01 cpid.01 pid.02 cpid.02)
   check "grace: INT: exit 130 and the suite's own TERM handler ran to its end (cleaned), nothing left" "130 yes none" "$SRC $([ -e "$C/cleaned" ] && echo yes || echo no) ${left:-none}"
+}
+# the same INT scenario from a parent that IGNORES SIGINT (the pre-push guard's xargs / background run does): the recorder must still
+# take the INT. `trap '' INT` in the subshell makes the ignore inherited by everything below it, as perl's IGNORE would.
+t_sigign() {
+  newcase sigign
+  stubborn 01; stubborn 02; simple 03
+  commit
+  local res left o
+  res=$( trap '' INT; sigrun INT started.01 started.02; echo "$SRC" )
+  o=$(<"$C/out"); left=$(leftpids pid.01 cpid.01 pid.02 cpid.02)
+  check "sigign: INT to a recorder started under a caller that ignores SIGINT: exit 130, no suite and no grandchild is left" "130 none" "${res##*$'\n'} ${left:-none}"
+  check "sigign: the summary says it was interrupted by INT" "yes" "$(has "$o" 'selftests: interrupted by INT')"
 }
 t_tmpdir() {
   newcase tmpdir
@@ -463,7 +478,7 @@ t_cache_collide() {
   check "cache collision: and each is then served from its own entry (two HITs)" "0 0 yes yes" "$ra $rb $(has "$(<"$C/w.na")" 'gate-cache: HIT') $(has "$(<"$C/w.nb")" 'gate-cache: HIT')"
 }
 
-CASE_LIST="t_wake t_order t_bound t_once_and_runid t_seq t_fail t_dead t_outgone t_guard_missing t_guard_dup t_guard_extra t_guard_never t_signals t_grace t_tmpdir t_jobs_invalid t_cpu_pin t_optlocks t_concurrent_runonce t_reclen t_cache_collide"
+CASE_LIST="t_wake t_order t_bound t_once_and_runid t_seq t_fail t_dead t_outgone t_guard_missing t_guard_dup t_guard_extra t_guard_never t_signals t_sigign t_grace t_tmpdir t_jobs_invalid t_cpu_pin t_optlocks t_concurrent_runonce t_reclen t_cache_collide"
 run_cases() {
   local c n
   for c in $CASE_LIST; do

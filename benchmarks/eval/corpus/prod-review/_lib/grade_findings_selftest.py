@@ -38,6 +38,7 @@ RESULTS = []   # (name, ok, detail)
 
 
 def sh(cmd, cwd, env=None):
+    env = G.gitenv.with_nomaint(env)  # no detached git maintenance in a temp repo that is later copied/removed
     subprocess.run(cmd, cwd=cwd, check=True, env=env, stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL)
 

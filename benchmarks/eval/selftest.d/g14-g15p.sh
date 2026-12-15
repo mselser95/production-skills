@@ -3,6 +3,7 @@
 : "${nosb_default[*]-}"  # an array, possibly empty: referenced only
 # selftest.d/g14-g15p.sh -- groups g14 g15 g15p of ../selftest.sh, moved out VERBATIM and sourced by it in file order (never run alone).
 # Why a file of its own: one 3.5k-line selftest.sh cost shellcheck ~5 GB and ~12 s; small files stay small.
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detached git maintenance in a temp repo that is later copied/removed (race-classes-selftest GITMAINT)
 if own g14; then
 for h in claude codex; do
   cfgvar=CLAUDE_CONFIG_DIR; [[ $h == codex ]] && cfgvar=CODEX_HOME

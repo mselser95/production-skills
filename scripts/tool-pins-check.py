@@ -36,6 +36,7 @@ DETECTORS = [
     ("uv", "prod-new/modules/infra-ansible/infra/ansible/ci/uv-requirements.txt", r"^uv==" + V, "hash-pinned requirement"),
     ("PyYAML", "ci/pyyaml-requirements.txt", r"^PyYAML==" + V, "hash-pinned requirement"),
     ("go", "prod-new/template/go.mod", r"^go " + V + r"$", "go directive of the template module"),
+    ("go-archive", "scripts/go-toolchain-install.sh", r"^GO_VERSION=" + V, "GO_VERSION + GO_SHA256 of the go.dev linux-amd64 archive (sha256-verified on every run)"),
 ]
 COLS = ["tool", "version", "pinned_on", "file", "line", "source", "waiver_until", "waiver_reason"]
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")

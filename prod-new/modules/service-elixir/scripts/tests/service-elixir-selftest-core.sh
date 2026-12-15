@@ -10,6 +10,7 @@
 #   SELFTEST_ANNOUNCE_ONLY=1 print the `manifest cases:` line and stop
 #   SELFTEST_COUNT_ONLY=1    print `would run: N ok` (the number of cases the full run counts as ok: every dispatch below is exactly one, plus the scratch-size case) and stop; counted by the SAME dispatch calls
 set -uo pipefail
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detach
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MOD="$(cd "$HERE/../.." && pwd)"
 CHECK="${SELFTEST_CHECK:-$MOD/scripts/service-elixir-check.sh}"

@@ -7,6 +7,7 @@
 # ONLY_RULE=RULE runs only that rule's mutations (scripts/tests/cassandra-neuter.sh uses it).
 # shellcheck disable=SC2016,SC2034  # the mutation strings (and the variables they name) are single-quoted on purpose: they are eval-ed inside the scratch copy
 set -uo pipefail
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detach
 shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2: `&` in a ${x/pat/rep} replacement is literal, as in 3.2
 HERE=$(cd "$(dirname "$0")" && pwd)
 MOD=$(cd "$HERE/../.." && pwd)

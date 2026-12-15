@@ -4,6 +4,7 @@
 # per rule that must turn it RED with the rule's own message: missing changeset, unknown package, invalid bump, malformed
 # frontmatter, duplicated package, empty summary. A `ignore` entry in config.json must exempt a package (green).
 # Hermetic: no network, no docker; git (and make, when present) on PATH. Needs node >=24. Final line: `<N> ok, <M> failed`. Exit 0 ok (or SKIP without node outside CI), 1 failed (also: no node under CI=true).
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detached git maintenance in a temp repo that is later copied/removed (race-classes-selftest GITMAINT)
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 mod="$here/prod-new/modules/monorepo-root"

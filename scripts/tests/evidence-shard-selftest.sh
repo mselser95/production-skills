@@ -10,6 +10,7 @@
 # seven fake suites. Mutants are IGNORED copies (scripts/ev-*.sh, in .git/info/exclude) so the tree identity the recorded lines
 # carry is the same for the control and the mutant; every mutant has a control copy placed the same way that must behave as
 # the real script before the mutant counts.
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detached git maintenance in a temp repo that is later copied/removed (race-classes-selftest GITMAINT)
 set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 unset EVIDENCE_RESULTS EVIDENCE_RUN_ID EVIDENCE_MAX_AGE MAKEFLAGS MFLAGS EVIDENCE_CLEAN_ENV CI SELFTEST_JOBS GATE_CACHE

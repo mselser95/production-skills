@@ -2,6 +2,7 @@
 # card-coverage-selftest.sh -- scripts/card-coverage.sh over hermetic fixture trees (the card-lint fixtures + a 4-module tree),
 # one RED case per rule, then one mutation of the script per rule (asserted applied; the targeted case must go RED).
 # Optional $1 = another copy of card-coverage.sh. Final line: "<N> ok" (exit 0), else "<M> failed" and exit 1.
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detached git maintenance in a temp repo that is later copied/removed (race-classes-selftest GITMAINT)
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 script="${1:-$here/scripts/card-coverage.sh}"

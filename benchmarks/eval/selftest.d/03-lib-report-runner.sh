@@ -2,6 +2,7 @@
 : "${corpus?}" "${good?}" "${here?}" "${skills?}" "${tmp?}" "${tt?}"  # the contract: shared variables the entry (selftest.sh) or an earlier part assigns; a typo or a lost part fails here, and the linter sees them as assigned
 # selftest.d/03-lib-report-runner.sh -- helpers and cases of sections 7-13 (report, runner semantics); inside `if owned g1` of ../selftest.sh, moved out VERBATIM and sourced by it in file order (never run alone).
 # Why a file of its own: one 3.5k-line selftest.sh cost shellcheck ~5 GB and ~12 s; small files stay small.
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detached git maintenance in a temp repo that is later copied/removed (race-classes-selftest GITMAINT)
 # 7ak: results/ is git-ignored (a hermetic temp repo holding the real .gitignore; the mutant drops the results line)
 igcheck() { local r="$1" rc; rm -rf "$r"; mkdir -p "$r/benchmarks/eval"; cp "$2" "$r/benchmarks/eval/.gitignore"
   ( cd "$r" && GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git init -q . && git check-ignore -q benchmarks/eval/results/run1/cells/a.txt \

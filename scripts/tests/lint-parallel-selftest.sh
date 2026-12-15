@@ -25,6 +25,7 @@
 #        LINT_SELFTEST_RUNS      set: append the number of subject runs to each case line
 #        LINT_SELFTEST_FORCE_RCF set: the abbreviated-option probe reports "supported"
 #                                (it can only make a case RUN; nothing in the environment skips one)
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detached git maintenance in a temp repo that is later copied/removed (race-classes-selftest GITMAINT)
 set -uo pipefail
 
 case ${BASH_SOURCE[0]} in */*) here=$(cd "${BASH_SOURCE[0]%/*}" && pwd) ;; *) here=$(pwd) ;; esac
