@@ -244,6 +244,11 @@ sha_of() {
 }
 skill_sha="$(sha_of "$skill")"
 harness_sha="$(sha_of benchmarks/eval)"
+# skill_tree_sha: content hash of the tree actually LOADED (only when EVAL_SKILLS_ROOT names it); skill_sha stays the repo-history hash
+skill_tree_sha=""
+if [[ -n "${EVAL_SKILLS_ROOT:-}" && -d "$skills_root/$skill" ]]; then
+  skill_tree_sha="$(python3 -I -B "$here/lib/treesha.py" "$skills_root/$skill" 2>/dev/null)" || skill_tree_sha=""
+fi
 now() { python3 -I -B -c 'import time;print(time.time())'; }
 
 err="" host_rc=-1 timed_out=0 grade_rc=-1 can_grade=0 auth_fail=0 t0="$(now)"
@@ -416,7 +421,7 @@ make_row() {
   r="$(python3 -I -B "$here/lib/row.py" --task-json "$task/task.json" --task-id "$task_id" --skill "$skill" \
     --arm "$arm" --host "$host" --model "$model" --rep "$rep" --exit "$host_rc" \
     --grade-exit "$grade_rc" --timed-out "$timed_out" --duration "$dur" \
-    --usage-file "$usagef" --grade-file "$gradeo" --sandbox "$sandbox" --order-seed "$order_seed" --prompt-variant "$prompt_variant" --skill-sha "$skill_sha" \
+    --usage-file "$usagef" --grade-file "$gradeo" --sandbox "$sandbox" --order-seed "$order_seed" --prompt-variant "$prompt_variant" --skill-sha "$skill_sha" --skill-tree-sha "$skill_tree_sha" \
     --harness-sha "$harness_sha" --output-file "$outf" --schema "$schema_applies" --ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --error="$err" --out /dev/stdout)" || return 1
   r="$(printf '%s\n' "$r" | python3 -I -B -c 'import json,sys
 d=json.loads(sys.stdin.read()); d["cell_kept"]=sys.argv[1]=="true"; print(json.dumps(d,sort_keys=True))' "$cell_kept")" || return 1   # was the answer kept (false: the credential scan failed or the write did)

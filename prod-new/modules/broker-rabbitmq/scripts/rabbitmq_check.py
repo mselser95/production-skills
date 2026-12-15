@@ -704,6 +704,27 @@ if live_ok:
             red("live-wiring", "rabbitmq-live.sh no longer runs %s" % why)
 
 
+# ---- the live script must be able to RUN what it names: syntax (`bash -n`) and a call graph over its own d_* / part_* functions ----
+if live_ok and live_raw:
+    try:
+        _np = subprocess.run([shutil.which("bash") or "/bin/bash", "-n"], input=live_raw, stdin=None, capture_output=True, text=True, timeout=20, env={"PATH": "/usr/bin:/bin"})
+        if _np.returncode != 0:
+            red("live-wiring", "scripts/rabbitmq-live.sh does not parse (bash -n): %s" % (_np.stderr.strip().splitlines() or ["?"])[0][:160])
+    except (OSError, subprocess.SubprocessError):
+        red("live-wiring", "scripts/rabbitmq-live.sh could not be syntax-checked: bash -n did not run")
+    _defs = set(re.findall(r"(?m)^[ \t]*(?:function[ \t]+)?((?:d|part)_[A-Za-z0-9_]+)[ \t]*(?:\([ \t]*\))?\s*\{", lives))
+    _refs = {}
+    for _m in re.finditer(r"(?<![A-Za-z0-9_$])((?:d|part)_[A-Za-z0-9_]+)(?![A-Za-z0-9_])", lives):
+        _line_start = lives.rfind("\n", 0, _m.start()) + 1
+        _is_def = re.match(r"[ \t]*(?:function[ \t]+)?%s[ \t]*(?:\([ \t]*\))?\s*\{" % re.escape(_m.group(1)), lives[_line_start:]) is not None
+        if not _is_def:
+            _refs[_m.group(1)] = _refs.get(_m.group(1), 0) + 1
+    for _n in sorted(set(_refs) - _defs):
+        red("live-wiring", "rabbitmq-live.sh calls %s, which it does not define (a drill that cannot run)" % _n)
+    for _n in sorted(_defs - set(_refs)):
+        red("live-wiring", "rabbitmq-live.sh defines %s but never invokes it (a drill that never runs)" % _n)
+
+
 def fn_body(text, name):
     """Body of `name() {` up to its matching `}`; the brace may sit on the next line."""
     m = re.search(r"(?m)^%s\(\)\s*\{" % re.escape(name), text)
