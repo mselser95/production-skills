@@ -1363,7 +1363,7 @@ FAKE
 chmod +x "$JB/docker"
 JFOREIGN=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee; }
 # jw_ready LOG: wait (at most 60 s) until the fake docker has installed its signal traps (a line READY): a signal sent on a clock alone can land on a loaded host before the client or the wrapper is armed
-jw_ready() { local i; for ((i = 0; i < 600; i++)); do grep -q '^READY$' "$1" 2>/dev/null && return 0; /bin/sleep 0.1; done; return 1; }
+jw_ready() { local i; for ((i = 0; i < 600; i++)); do grep -q '^READY$' "$1" 2>/dev/null && return 0; [ -z "${2:-}" ] || kill -0 "$2" 2>/dev/null || { grep -q '^READY$' "$1" 2>/dev/null; return; }; /bin/sleep 0.1; done; return 1; }   # optional PID: the process that would emit the line; once it has exited, ONE final grep decides (the 60 s bound is only a hang guard)
 jw_line() { local i; for ((i = 0; i < 600; i++)); do grep -q "$2" "$1" 2>/dev/null && return 0; if [ -n "${3:-}" ] && ! kill -0 "$3" 2>/dev/null; then grep -q "$2" "$1" 2>/dev/null; return; fi; /bin/sleep 0.1; done; return 1; }   # jw_line LOG REGEX [PID]: wait for an event line; once PID (the emitting wrapper) has exited, one last grep and stop, the 60 s is only a hang guard
 # jw_wait PID: `wait` for the wrapper with a HANG GUARD, not an assertion: a watchdog KILLs it after 120 s (rc 137), so a wrapper that hangs cannot hang the suite; a healthy one never gets near it
 jw_wait() { local p="$1" wd r=0; ( trap 'kill "$sl" 2>/dev/null; exit 0' TERM; /bin/sleep 120 & sl=$!; wait "$sl"; kill -KILL "$p" 2>/dev/null ) >/dev/null 2>&1 & wd=$!; wait "$p" || r=$?; kill "$wd" 2>/dev/null; wait "$wd" 2>/dev/null || true; return $r; }
@@ -1375,12 +1375,12 @@ jwrun() { # <wrapper> <tag> <timeout-secs> <env...>: the wrapper under `timeout`
   local fg=""; [ -z "${JW_FG:-}" ] || fg="--foreground"
   local ep=(env "$@" PATH="$JB:$PATH" TMPDIR="${JW_TMPDIR:-$t/tmp}" FAKE_DOCKER_LOG="$t/docker.log" GRADLE_HOME_DIR="$t/gh" IN_JDK_RO=1)
   if [ -n "${JW_TERM2:-}" ]; then   # two TERMs by hand to the async wrapper, each on an EVENT: the first once the client is armed (READY), the second once the client has logged the forwarded one (the wrapper is then inside its bounded wait). What the wrapper did is read from the log at its exit: how many TERMs the client got, and whether the client was still running (no END)
-    ( cd "$U" || exit 1; "${ep[@]}" "$w" ${JW_ARGS:-true} </dev/null >/dev/null 2>&1 & p=$!; jw_ready "$t/docker.log"; kill -TERM "$p"; jw_line "$t/docker.log" '^SIGNAL TERM$' "$p"; kill -TERM "$p"
+    ( cd "$U" || exit 1; "${ep[@]}" "$w" ${JW_ARGS:-true} </dev/null >/dev/null 2>&1 & p=$!; jw_ready "$t/docker.log" "$p"; kill -TERM "$p"; jw_line "$t/docker.log" '^SIGNAL TERM$' "$p"; kill -TERM "$p"
       r=0; wait "$p" || r=$?; echo "$r" >"$t/rc"; grep -c '^SIGNAL TERM$' "$t/docker.log" >"$t/terms"; if grep -q '^END$' "$t/docker.log"; then echo 1; else echo 0; fi >"$t/ended" ) 2>/dev/null
   elif [ -n "${JW_HAND:-}" ]; then   # the signal `timeout` would send, by hand to the wrapper ALONE (what `timeout --foreground` does) once the client is armed (READY): an event, not a clock
-    ( cd "$U" && { printf 'piped-in' | "${ep[@]}" ${JW_SHIM:+python3 -I -c 'import os,signal,sys;signal.signal(signal.SIGINT,signal.SIG_DFL);os.execvp(sys.argv[1],sys.argv[1:])'} "$w" ${JW_ARGS:-true} >/dev/null 2>&1 & p=$!; jw_ready "$t/docker.log"; cpid=""; [ -z "${JW_ALIVE:-}" ] || cpid="$(jw_clientpid "$t/tmp")"; kill -"$JW_HAND" "$p"; r=0; jw_wait "$p" || r=$?; echo "$r" >"$t/rc"; jw_alive "$cpid" >"$t/alive"; } ) 2>/dev/null
+    ( cd "$U" && { printf 'piped-in' | "${ep[@]}" ${JW_SHIM:+python3 -I -c 'import os,signal,sys;signal.signal(signal.SIGINT,signal.SIG_DFL);os.execvp(sys.argv[1],sys.argv[1:])'} "$w" ${JW_ARGS:-true} >/dev/null 2>&1 & p=$!; jw_ready "$t/docker.log" "$p"; cpid=""; [ -z "${JW_ALIVE:-}" ] || cpid="$(jw_clientpid "$t/tmp")"; kill -"$JW_HAND" "$p"; r=0; jw_wait "$p" || r=$?; echo "$r" >"$t/rc"; jw_alive "$cpid" >"$t/alive"; } ) 2>/dev/null
   elif [ -n "${JW_READY_TERM:-}" ]; then   # a `timeout` that fires on an EVENT, not a clock: TERM to `timeout` itself once the fake client is armed (READY), which it forwards to the wrapper and the group exactly as its expiry does
-    ( cd "$U" && { printf 'piped-in' | "${ep[@]}" timeout $fg "$to" "$w" ${JW_ARGS:-true} >/dev/null 2>&1 & p=$!; jw_ready "$t/docker.log"; kill -TERM "$p"; r=0; wait "$p" || r=$?; echo "$r" >"$t/rc"; } ) 2>/dev/null
+    ( cd "$U" && { printf 'piped-in' | "${ep[@]}" timeout $fg "$to" "$w" ${JW_ARGS:-true} >/dev/null 2>&1 & p=$!; jw_ready "$t/docker.log" "$p"; kill -TERM "$p"; r=0; wait "$p" || r=$?; echo "$r" >"$t/rc"; } ) 2>/dev/null
   else
     ( cd "$U" && printf 'piped-in' | "${ep[@]}" timeout ${JW_PS:+--preserve-status} ${JW_SIG:+-s "$JW_SIG"} $fg "$to" ${JW_SIG:+python3 -I -c 'import os,signal,sys;signal.signal(signal.SIGINT,signal.SIG_DFL);os.execvp(sys.argv[1],sys.argv[1:])'} "$w" ${JW_ARGS:-true} >/dev/null 2>&1; echo "$?" >"$t/rc" )
   fi
@@ -1426,7 +1426,7 @@ jw_cases() { # <label> <wrapper> [quick]: prints each broken behaviour, returns 
   JW_HAND=INT JW_SHIM=1 jwrun "$w" i 120 FAKE_SLEEP=40; if [ "$JWRC" != 130 ] || ! grep -q '^SIGNAL TERM' "$JWLOG" || ! grep -Eq "$id64" "$JWLOG" || [ "$(jwleft)" != 0 ]; then echo "$1: INT to the wrapper was not passed on to the client as TERM, or did not remove its container and directories, or the wrapper did not exit 130 (rc $JWRC)"; ok=1; fi
   # (INT is passed on as TERM: bash starts the real client with INT ignored; a backgrounded selftest job ignores INT itself, python resets it for the wrapper)
   # the wrapper's own exit code on TERM (the `timeout` rc hides it): run it with the signal sent by hand
-  ( cd "$U" && env FAKE_SLEEP=8 PATH="$JB:$PATH" TMPDIR="$W/jw.h/tmp" FAKE_DOCKER_LOG="$W/jw.j.log" GRADLE_HOME_DIR="$W/jw.h/gh" IN_JDK_RO=1 "$w" ${JW_ARGS:-true} >/dev/null 2>&1 & p=$!; jw_ready "$W/jw.j.log"; /bin/sleep 0.3; kill -TERM "$p"; rc=0; wait "$p" || rc=$?; echo "$rc" >"$W/jw.j.rc" ) 2>/dev/null
+  ( cd "$U" && env FAKE_SLEEP=8 PATH="$JB:$PATH" TMPDIR="$W/jw.h/tmp" FAKE_DOCKER_LOG="$W/jw.j.log" GRADLE_HOME_DIR="$W/jw.h/gh" IN_JDK_RO=1 "$w" ${JW_ARGS:-true} >/dev/null 2>&1 & p=$!; jw_ready "$W/jw.j.log" "$p"; /bin/sleep 0.3; kill -TERM "$p"; rc=0; wait "$p" || rc=$?; echo "$rc" >"$W/jw.j.rc" ) 2>/dev/null
   if [ "$(cat "$W/jw.j.rc")" != 143 ]; then echo "$1: TERM must end the wrapper with 143 (got $(cat "$W/jw.j.rc"))"; ok=1; fi
   [ -z "$q" ] || [ $ok = 0 ] || return 1
   jwrun "$w" k 120 FAKE_SLEEP=0 FAKE_STDIN=1; if [ "$(cat "$JWLOG.stdin" 2>/dev/null)" != "piped-in" ]; then echo "$1: piped stdin did not reach the docker client"; ok=1; fi
