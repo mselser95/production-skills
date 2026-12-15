@@ -284,6 +284,7 @@ AGG_IDS=(probe-selftests)
 RUNNER_HELPERS=(
   scripts/run-once.sh
   scripts/gate-run-cached.sh
+  scripts/private-gocache.sh
 )
 (( ${#GATES[@]} > 0 )) || { echo "evidence-record: ZERO gates declared -- a record over nothing attests nothing" >&2; exit 2; }
 

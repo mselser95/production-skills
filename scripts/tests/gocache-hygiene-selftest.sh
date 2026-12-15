@@ -26,7 +26,7 @@ CMDPOS='(^|[;&|]|\$\(|[[:space:]]\(|[[:space:]](then|do))[[:space:]]*([A-Za-z_][
 flag_suites() {
   local list=$1 f reason; shift
   for f in "$@"; do
-    reason=""; code=$(code_lines "$f")   # a variable and here-strings, never `code_lines | grep -q`: grep -q exits at the first match, the writer gets SIGPIPE and pipefail turns that race into a false "no match"
+    reason=""; code=$(code_lines "$f")   # a variable and here-strings, never a pipe into the quiet grep: it exits at the first match, the writer gets SIGPIPE and pipefail turns that race into a false "no match"
     if grep -qE "(${CMDPOS}(unset[[:space:]]+GOCACHE|env[[:space:]]+-u[[:space:]]+GOCACHE|go[[:space:]]+clean[[:space:]]+-(testcache|cache))|(^|[[:space:];])(export[[:space:]]+)?GOCACHE=(\"?\\\$HOME|\"?~|\"?\\\$\\{HOME\\}|[^ ]*/Library/Caches|[^ ]*/\\.cache/go-build))" <<<"$code"; then
       reason="points go at a shared cache, unsets GOCACHE or cleans a cache"
     elif grep -qE "${CMDPOS}go[[:space:]]+(build|test|vet|run|install)([[:space:]]|\$)" <<<"$code" \
@@ -47,9 +47,9 @@ if command -v go >/dev/null 2>&1; then
   for tp in "" "-trimpath"; do
     gc="$tmp/gc$tp"; mkdir -p "$gc"
     mk "$tmp/a1$tp"; mk "$tmp/a2$tp"
-    (cd "$tmp/a1$tp" && GOCACHE="$gc" CGO_ENABLED=0 GOFLAGS= GOTOOLCHAIN=local GOPROXY=off go build $tp -o /dev/null . ) >/dev/null 2>&1 || { echo "gocache-hygiene: go build failed"; exit 2; }
+    (cd "$tmp/a1$tp" && GOCACHE="$gc" CGO_ENABLED=0 GOFLAGS='' GOTOOLCHAIN=local GOPROXY=off go build $tp -o /dev/null . ) >/dev/null 2>&1 || { echo "gocache-hygiene: go build failed"; exit 2; }
     n1=$(nfiles "$gc")
-    (cd "$tmp/a2$tp" && GOCACHE="$gc" CGO_ENABLED=0 GOFLAGS= GOTOOLCHAIN=local GOPROXY=off go build $tp -o /dev/null . ) >/dev/null 2>&1 || { echo "gocache-hygiene: go build failed"; exit 2; }
+    (cd "$tmp/a2$tp" && GOCACHE="$gc" CGO_ENABLED=0 GOFLAGS='' GOTOOLCHAIN=local GOPROXY=off go build $tp -o /dev/null . ) >/dev/null 2>&1 || { echo "gocache-hygiene: go build failed"; exit 2; }
     n2=$(nfiles "$gc")
     if [[ -z "$tp" ]]; then
       if (( n2 > n1 )); then ok "A cause: without -trimpath a second temp dir writes new cache objects ($n1 -> $n2)"; else bad "A cause: no growth without -trimpath ($n1 -> $n2)"; fi
@@ -72,14 +72,14 @@ helper_run() { # helper_run ENV... -- prints "<private dir>|<during>|<after>|<di
       pgc_leave
       printf "%s|%s|%s|%s\n" "$d" "$during" "${GOCACHE-unset}" "$([[ -e "$d" ]] && echo yes || echo no)"' _ "$repo" 2>/dev/null )
 }
-out=$(helper_run env CI= PGC_KEEP=); IFS='|' read -r d during after exists <<<"$out"
+out=$(helper_run env CI= PGC_KEEP=); IFS='|' read -r _ during after exists <<<"$out"
 [[ "$during" == "$tmp/tdir/gocache."* && "$during" != "$shared" ]] && ok "B private: GOCACHE is a fresh dir under TMPDIR, not the shared one" || bad "B private: GOCACHE during = '$during'"
 chk "B private: removed at exit even with read-only entries (go writes them 0444)" "$exists" "no"
 chk "B private: the caller's GOCACHE is restored" "$after" "$shared"
 chk "B private: the shared cache is byte-identical (never written, never deleted from)" "$(find "$shared" | sort | shasum | cut -c1-40)" "$before"
-out=$(helper_run env CI=1 PGC_KEEP=); IFS='|' read -r d during after exists <<<"$out"
+out=$(helper_run env CI=1 PGC_KEEP=); IFS='|' read -r _ during after exists <<<"$out"
 chk "B ci: CI keeps the runner's own (throwaway) cache" "$during" "$shared"
-out=$(helper_run env CI= PGC_KEEP=1); IFS='|' read -r d during after exists <<<"$out"
+out=$(helper_run env CI= PGC_KEEP=1); IFS='|' read -r _ during after exists <<<"$out"
 chk "B keep: PGC_KEEP=1 keeps the caller's deliberate cache" "$during" "$shared"
 [[ -f "$shared/sentinel" ]] && ok "B ci/keep: a kept cache is never removed (its sentinel survives pgc_leave)" || bad "B ci/keep: the kept cache lost its sentinel"
 
