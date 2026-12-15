@@ -209,4 +209,4 @@ prod-new/modules/web-vue/scripts/tests/web-vue-selftest.sh	18
 prod-new/template/scripts/tests/changed-line-coverage-selftest.sh	2
 prod-new/template/scripts/tests/check-template-drift-selftest.sh	6
 prod-new/template/scripts/tests/probe-selftests-skip-selftest.sh	1
-scripts/tests/land-lock-selftest.sh	20
+scripts/tests/land-lock-selftest.sh	40
