@@ -28,6 +28,5 @@ _shared/probes/candidate-lane-selftest.sh	4	1.9
 _shared/probes/gate-run-selftest.sh	6	1.0
 scripts/tests/grype-db-pin-selftest.sh	3	1.0
 scripts/tests/landing-throughput-selftest.sh	6	0.5
-scripts/tests/land-lock-selftest.sh	5	12.0
 _shared/probes/diagnostic-evidence-selftest.sh	3	0.3
 scripts/tests/suite-inputs-shards-selftest.sh	3	0.3
