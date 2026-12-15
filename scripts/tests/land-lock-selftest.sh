@@ -13,6 +13,7 @@
 # provenance: candidate; ttl: 2027-03-14; pinning: true
 # Exit: 0 all cases ok - 1 a case failed - 2 cannot run.
 set -uo pipefail
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detached git maintenance in a temp repo that is later copied/removed (race-classes-selftest GITMAINT)
 # Cases 1-9 below test the lock alone; the landing PREFLIGHT (merge, guard, refresh) is off for them and on, in a fixture repo, for cases 10+.
 export LAND_LOCK_PREFLIGHT=off
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -139,7 +140,7 @@ STUB
 cat > "$T/stub/run-suite.sh" <<'STUB'
 #!/usr/bin/env bash
 state=outside; grep -q " ${PWD##*/}\$" "$LAND_LOCK_DIR/land.lock" 2>/dev/null && state=INLOCK   # the lock names THIS worktree (a foreign holder is not us)
-echo "$1 $state" >> "$FX_RUNS"; touch "$SUITE_STAMP_DIR/$1"
+echo "$1 $state" >> "$FX_RUNS"; sleep "${FX_SLEEP:-0}"; touch "$SUITE_STAMP_DIR/$1"
 STUB
 fx() { # fx <needs...> : build fixture $T/fxN (origin, wt, other clone), print its dir
   local d needs=$*; d=$(mktemp -d "$T/fx.XXXXXX"); mkdir -p "$d/stamps"
@@ -235,6 +236,28 @@ if [[ -f "$realg" ]]; then
   check "15 --red-only: green master passes silently (rc 0, nothing else run)" "rc=0" "$(ro success)"
   check "15 --red-only: fix declared passes (rc 0)" "rc=0" "$(ro failure fix | tail -n1)"
 fi
+
+# 16: INSIDE REFRESH. The moved master makes suite b stale; its weight decides. Event-based: the stub run-suite records INLOCK/outside.
+inside_case() { # inside_case <weight of b> [extra env assignments...] [-- subject args]: prints "<rc> <runs> <log outcomes> <fields of line 1>"
+  local w=$1 d rc; shift; d=$(fx a); touch "$d/stamps/a"; printf 'a\t10\nb\t%s\n' "$w" > "$d/weights.tsv"
+  rc=$( export LAND_LOCK_WEIGHTS="$d/weights.tsv" "$@"; move_case "$d" "${INSIDE_SUBJECT:-$subject}" --refresh )
+  echo "$rc|$(sort "$d/runs" | paste -sd, -)|$(sed -n 's/.*outcome=\([^ ]*\) attempt.*/\1/p' "$d/ll/land-lock.log" | paste -sd' ' -)|$(head -n1 "$d/ll/land-lock.log" | sed -n 's/.*attempt=\([0-9]*\) refresh=\([^ ]*\) refresh_s=\([0-9]*\)s.*/\1 \2 \3/p')|$([[ -e "$d/ran" ]] && echo ran || echo noran)"
+}
+check "16 small stale set: refreshed INSIDE the lock, lands in ONE acquisition" "0|b INLOCK|rc=0|1 inside 0|ran" "$(inside_case 10 LAND_LOCK_INSIDE_CAP_S=90)"
+check "16 large stale set (200 s > cap): released, refreshed outside, retried" "0|b outside|retry-stale rc=0|1 over-cap 0|ran" "$(inside_case 200 LAND_LOCK_INSIDE_CAP_S=90)"
+check "16 unknown weight counts as over the cap: released and retried" "0|b outside|retry-stale rc=0|1 over-cap 0|ran" "$(inside_case x LAND_LOCK_INSIDE_CAP_S=90)"
+check "16 max hold exceeded during the inside refresh: released, logged (retry-maxhold, refresh=maxhold), then lands" "0|b INLOCK|retry-maxhold rc=0|1 maxhold 3|ran" "$(inside_case 10 LAND_LOCK_MAX_HOLD_S=2 FX_SLEEP=3)"
+d=$(fx a); touch "$d/stamps/a"; printf 'b\t10\n' > "$d/weights.tsv"; rc=$( export LAND_LOCK_WEIGHTS="$d/weights.tsv"; move_case "$d" "$subject" --refresh )
+ln=$(head -n1 "$d/ll/land-lock.log")
+check "16 log line fields: start wait hold outcome attempt refresh refresh_s who" yes "$([[ "$ln" =~ ^start=[0-9T:Z-]+\ wait=[0-9]+s\ hold=[0-9]+s\ outcome=rc=0\ attempt=1\ refresh=inside\ refresh_s=[0-9]+s\ who=wt$ ]] && echo yes || echo no)"
+mut 's/^inside_cap=.*/inside_cap=0/'
+check "16 MUTATION cap zero: the small set is released (RED)" "retry-stale" "$(INSIDE_SUBJECT=$T/mut.sh inside_case 10 | cut -d'|' -f3 | cut -d' ' -f1)"
+mut 's/(( wsum <= inside_cap )); then   # MUT:insidecap/false; then/'
+check "16 MUTATION always release: the small set is released (RED)" "retry-stale" "$(INSIDE_SUBJECT=$T/mut.sh inside_case 10 | cut -d'|' -f3 | cut -d' ' -f1)"
+mut 's/(( wsum <= inside_cap )); then   # MUT:insidecap/true; then/'
+check "16 MUTATION cap ignored (never over): the large set is refreshed inside (RED)" "b INLOCK" "$(INSIDE_SUBJECT=$T/mut.sh inside_case 200 | cut -d'|' -f2)"
+mut 's/^max_hold=.*/max_hold=999999999/'
+check "16 MUTATION hold never capped: the over-long refresh is not released (RED)" "rc=0" "$(INSIDE_SUBJECT=$T/mut.sh inside_case 10 LAND_LOCK_MAX_HOLD_S=2 FX_SLEEP=3 | cut -d'|' -f3)"
 
 # mutation: no preflight -> the stale case takes the lock
 # shellcheck disable=SC2016  # sed pattern, no expansion wanted

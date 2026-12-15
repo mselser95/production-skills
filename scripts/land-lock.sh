@@ -9,7 +9,12 @@
 # them through run-suite.sh with the caller's SUITE_STAMP_DIR, still OUTSIDE the lock, and re-list. Only then wait for the lock.
 # Inside the lock: if master moved since the preflight, re-merge and re-list; anything stale -> release, go back to the preflight
 # (so --refresh re-stamps outside, the default refuses), at most LAND_LOCK_RETRIES (default 3) times.
-# Log: ONE line per acquisition, appended when the lock is released:  start=<utc> wait=<s> hold=<s> outcome=<..> attempt=<n> who=<dir>
+# INSIDE REFRESH: when that re-merge leaves a SMALL stale set (sum of its weights in LAND_LOCK_WEIGHTS <= LAND_LOCK_INSIDE_CAP_S, default
+# 90; a suite with no weight row counts as over the cap), the suites run INSIDE the lock (the lock is already ours, so master cannot
+# move again), the set is re-listed and the command runs: one acquisition lands. A larger set keeps the release-and-retry above.
+# LAND_LOCK_MAX_HOLD_S (default 300) bounds the hold: past it the lock is released (outcome retry-maxhold) and the round retried.
+# Log: ONE line per acquisition, appended when the lock is released:
+#   start=<utc> wait=<s> hold=<s> outcome=<..> attempt=<n> refresh=<none|inside|over-cap|maxhold|failed> refresh_s=<s> who=<dir>
 # Mechanism: a lock file created with noclobber (atomic create) holding "<pid> <time> <dir>". A holder whose pid is dead is
 # reclaimed. A LIVE holder is never stolen: after LAND_LOCK_STALE_MIN minutes held, the waiter only prints a warning.
 # On exit (also INT/TERM) the lock is released if still ours, and the held time is printed. Exit status is the command's.
@@ -20,6 +25,8 @@
 #      LAND_LOCK_POLL  seconds between attempts (default 5)    LAND_LOCK_RETRIES  preflight/lock rounds (default 3)
 #      LAND_LOCK_PREFLIGHT=off  skip the preflight and the in-lock re-check (not a landing: plain mutual exclusion)
 #      LAND_LOCK_GUARD / LAND_LOCK_RUN_SUITE  guard and suite runner (default scripts/prepush-guard.sh, scripts/run-suite.sh)
+#      LAND_LOCK_INSIDE_CAP_S  weight sum (s) up to which stale suites are refreshed inside the lock (default 90)
+#      LAND_LOCK_MAX_HOLD_S    hard cap on the hold (s, default 300)    LAND_LOCK_WEIGHTS  weights tsv (default benchmarks/selftest-weights.tsv)
 #      LAND_LOCK_REMOTE  remote and branch to merge (default "origin master")
 # Exit: command's status - 2 usage/guard unreadable - 3 stale suites (refused) - 4 master red (refused) - 5 merge conflict
 #       - 6 retries exhausted - 8 a refresh suite failed - 130/143 interrupted while waiting or holding.
@@ -43,18 +50,21 @@ poll="${LAND_LOCK_POLL:-5}"
 max_rounds="${LAND_LOCK_RETRIES:-3}"
 guard="${LAND_LOCK_GUARD:-scripts/prepush-guard.sh}"
 runsuite="${LAND_LOCK_RUN_SUITE:-scripts/run-suite.sh}"
+inside_cap="${LAND_LOCK_INSIDE_CAP_S:-90}"
+max_hold="${LAND_LOCK_MAX_HOLD_S:-300}"   # MUT:maxhold
+weights="${LAND_LOCK_WEIGHTS:-benchmarks/selftest-weights.tsv}"
 remote="${LAND_LOCK_REMOTE:-origin master}"
 mkdir -p "$dir" || exit 2
 now() { date +%s; }
 me="$$ $(now) ${PWD##*/}"
-held=0; outcome=""; child=; t_req=$(now); t0=0; waited=0; round=0
+held=0; outcome=""; rf_out=none; rf_s=0; child=; t_req=$(now); t0=0; waited=0; round=0
 mref="${remote%% *}/${remote##* }"
 
 do_release() { # <outcome>: append the log line, drop the lock if still ours
   local oc="$1" hold=$(( $(now) - t0 ))
   if [[ "$(cat "$lock" 2>/dev/null)" == "$me" ]]; then rm -f "$lock"; fi
-  printf 'start=%s wait=%ss hold=%ss outcome=%s attempt=%s who=%s\n' "$(date -u -r "$t_req" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "$t_req")" \
-    "$waited" "$hold" "$oc" "$round" "${PWD##*/}" >> "$log" 2>/dev/null
+  printf 'start=%s wait=%ss hold=%ss outcome=%s attempt=%s refresh=%s refresh_s=%ss who=%s\n' "$(date -u -r "$t_req" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "$t_req")" \
+    "$waited" "$hold" "$oc" "$round" "$rf_out" "$rf_s" "${PWD##*/}" >> "$log" 2>/dev/null
   echo "land-lock: released; held ${hold}s" >&2
   held=0
 }
@@ -108,6 +118,27 @@ preflight() { # sets pre_tip; returns the exit code to refuse with, 0 to go on
   return 0
 }
 
+stale_weight() { # sum of the weights of the given suites; "unknown" when one has no row
+  local s w sum=0
+  for s in "$@"; do
+    w=$(awk -F'\t' -v s="$s" '$1==s {print $2; exit}' "$weights" 2>/dev/null)
+    [[ "$w" =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo unknown; return; }
+    sum=$(awk -v a="$sum" -v b="$w" 'BEGIN {printf "%d", a + b + 0.999}')   # round up
+  done
+  echo "$sum"
+}
+refresh_inside() { # run the suites inside the lock; 0 ok, 8 a suite failed, 9 past LAND_LOCK_MAX_HOLD_S (hold cap)
+  local s r0; r0=$(now); rf_out=inside
+  for s in "$@"; do
+    if (( $(now) - t0 >= max_hold )); then rf_out=maxhold; rf_s=$(( $(now) - r0 )); echo "land-lock: hold cap ${max_hold}s reached during the inside refresh; releasing" >&2; return 9; fi   # MUT:holdcap-before
+    echo "land-lock: inside refresh: $s" >&2
+    bash "$runsuite" "$s" >&2 || { rf_out=failed; rf_s=$(( $(now) - r0 )); echo "land-lock: inside refresh of $s failed" >&2; return 8; }
+  done
+  rf_s=$(( $(now) - r0 ))
+  if (( $(now) - t0 > max_hold )); then rf_out=maxhold; echo "land-lock: hold cap ${max_hold}s exceeded by the inside refresh; releasing" >&2; return 9; fi   # MUT:holdcap-after
+  return 0
+}
+
 # ---- the lock ---------------------------------------------------------------------------------------------------------------------
 create() { ( set -C; echo "$me" > "$lock" ) 2>/dev/null; }
 acquire() {
@@ -149,9 +180,21 @@ while :; do
       if ! merge_master; then outcome="conflict"; echo "land-lock: merge conflict inside the lock; released, resolve outside" >&2; exit 5; fi
       stale=$(list_stale) || { outcome="guard-unreadable"; exit 2; }
       if [[ -n "$stale" ]]; then
-        echo "land-lock: master moved and made suite(s) stale; releasing to refresh outside: $(echo $stale)" >&2
-        do_release "retry-stale"
-        continue
+        wsum=$(stale_weight $stale)
+        if [[ "$wsum" =~ ^[0-9]+$ ]] && (( wsum <= inside_cap )); then   # MUT:insidecap
+          echo "land-lock: master moved and made suite(s) stale (weight ${wsum}s <= ${inside_cap}s); refreshing INSIDE the lock: $(echo $stale)" >&2
+          refresh_inside $stale; rc=$?
+          if (( rc == 8 )); then outcome="refresh-failed"; exit 8; fi
+          if (( rc == 9 )); then do_release "retry-maxhold"; rf_out=none; rf_s=0; continue; fi
+          stale=$(list_stale) || { outcome="guard-unreadable"; exit 2; }
+        else
+          rf_out=over-cap
+        fi
+        if [[ -n "$stale" ]]; then
+          echo "land-lock: master moved and made suite(s) stale; releasing to refresh outside: $(echo $stale)" >&2
+          do_release "retry-stale"; rf_out=none; rf_s=0
+          continue
+        fi
       fi
     fi
   fi
