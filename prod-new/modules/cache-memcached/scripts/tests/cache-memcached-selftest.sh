@@ -144,6 +144,11 @@ green() { # green label file old new: a LEGITIMATE respelling; the check must st
   reg_ "GREEN $1" || return 0; reset; rep "$2" "$3" "$4"; local out last; out="$(run)"; total=$((total + 1)); last=$(echo "$out" | tail -1)
   if grep -q ": OK$" <<<"$last"; then pass=$((pass + 1)); echo "GREEN $1"; else bad=$((bad + 1)); echo "NOT-GREEN $1"; echo "$out" | tail -3; fi; }
 green "a reworded CLIENT.md retry row" memcached/CLIENT.md '| Retries | none on a read;' '| Retries | none on a read, and'
+# every firing entry carries the rule's severity (wrong, omitted exp_labels, null, ~)
+mut NO-FIRING-TEST "a firing entry with the wrong severity" memcached/observability/alerts/memcached.rules.test.yml $'    - exp_labels:\n        severity: page\n        instance: mc:9150\n' $'    - exp_labels:\n        severity: warning\n        instance: mc:9150\n'
+mut NO-FIRING-TEST "a firing entry with no exp_labels" memcached/observability/alerts/memcached.rules.test.yml $'    - exp_labels:\n        severity: page\n        instance: mc:9150\n' $'    - exp_annotations: {}\n'
+mut NO-FIRING-TEST "a firing entry with exp_labels null" memcached/observability/alerts/memcached.rules.test.yml $'    - exp_labels:\n        severity: page\n        instance: mc:9150\n' $'    - exp_labels: null\n'
+mut NO-FIRING-TEST "a firing entry with exp_labels ~" memcached/observability/alerts/memcached.rules.test.yml $'    - exp_labels:\n        severity: page\n        instance: mc:9150\n' $'    - exp_labels: ~\n'
 green "a quiet case written exp_alerts: [ ]" memcached/observability/alerts/memcached.rules.test.yml 'exp_alerts: []' 'exp_alerts: [ ]'
 green "a quiet case with a trailing comment" memcached/observability/alerts/memcached.rules.test.yml 'exp_alerts: []' 'exp_alerts: []  # quiet'
 

@@ -309,13 +309,18 @@ for r in rules:
         fail("RUNBOOK-ANCHOR", f"{r['alert']} runbook must be RUNBOOK.md#<heading>")
     elif rb and rb.split("#", 1)[1] not in anchors:
         fail("RUNBOOK-ANCHOR", f"{r['alert']} points at {rb}, no such heading")
+sev_of = {r["alert"]: (r.get("labels") or {}).get("severity") for r in rules}
 for t in tests:
     for a in t.get("alert_rule_test") or []:
         if a["alertname"] not in known:
             fail("TEST-ORPHAN", f"test {t.get('name')} names unknown alert {a['alertname']}")
         ex = a.get("exp_alerts")
         if ex is None: undecl.add(a["alertname"])   # omitted key, bare key, null and ~ all read as [] to the rule tool: the case must be STATED
-        else: (fires if ex else quiet).add(a["alertname"])
+        else:
+            (fires if ex else quiet).add(a["alertname"])
+            for e_ in ex:   # a firing entry carries the rule's own severity, else it cannot match what the rule raises
+                if ((e_ or {}).get("exp_labels") or {}).get("severity") != sev_of.get(a["alertname"]) and a["alertname"] in known:
+                    fail("NO-FIRING-TEST", f"a firing exp_alerts entry of {a['alertname']} has no exp_labels severity equal to the rule's ({sev_of.get(a['alertname'])})")
 for al in sorted(undecl):
     fail("NO-QUIET-TEST", f"the alert_rule_test for {al} has no exp_alerts value in memcached.rules.test.yml: add `exp_alerts: []` (a quiet case) or `exp_alerts:` with the expected alerts (a firing case)")
 for al in sorted(known):
