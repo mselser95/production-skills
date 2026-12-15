@@ -201,6 +201,10 @@ echo b >>"$gr/prod-review/SKILL.md"; cell "$r" "$good" bare noop EVAL_REPO_ROOT=
 sha1="$(rowval "$r" skill_sha 0)"; sha2="$(rowval "$r" skill_sha 1)"; sh1="$(rowval "$r" harness_sha 0)"
 if [[ "$sha1" =~ ^[0-9a-f]{4,}$ && "$sha2" == "$sha1+dirty" && "$sh1" == unknown ]]; then ok=0; else ok=1; fi
 note "13e sha fields: <sha> clean, <sha>+dirty edited, unknown never committed" $ok "clean=$sha1 edited=$sha2 harness=$sh1"
+# 13e2: skill_tree_sha is the content hash of the tree EVAL_SKILLS_ROOT loaded (never the repo-history sha); the two arms' roots differ -> different hashes
+tsa="$(python3 -I -B "$here/lib/treesha.py" "$skills/prod-review")"; tsr="$(rowval "$r" skill_tree_sha 0)"
+if [[ -n "$tsr" && "$tsr" == "$tsa" && "$tsr" != "$sha1" ]]; then ok=0; else ok=1; fi
+note "13e2 skill_tree_sha is the content hash of the loaded skill tree, not the git sha" $ok "row=$tsr tree=$tsa git=$sha1"
 # agent_mode is required
 mktask "$tmp/l-nomode" prod-review t-nomode heldout good >/dev/null
 python3 -I -B - "$tmp/l-nomode/prod-review/t-nomode/task.json" <<'PY'

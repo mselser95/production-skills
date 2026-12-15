@@ -38,7 +38,7 @@ check "a probe script that does not exist is incapable, never silently capable" 
 printf 's/x-selftest.sh\tprobe:capable\tzz-no-such-tool-for-this-host\n' > benchmarks/prepush-host-needs.tsv
 check "a passing probe does not hide a missing binary in the same row" "host-incapable zz-no-such-tool-for-this-host rc=4" "$(out)"
 # the REAL row and the REAL probe for the container-only scala suite (a developer host cannot stamp it: the suite refuses outside ps-ci / a GitHub runner)
-scala=prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh
+scala=prod-new/modules/service-scala/scripts/tests/service-scala-a-selftest.sh
 mkdir -p "${scala%/*}"; cp "$root/scripts/host-probes/ps-ci-container.sh" scripts/host-probes/; printf '#!/usr/bin/env bash\nexit 0\n' > "$scala"
 printf '%s\t.\n' "$scala" >> benchmarks/suite-inputs.tsv
 grep -F "$scala" "$root/benchmarks/prepush-host-needs.tsv" > benchmarks/prepush-host-needs.tsv

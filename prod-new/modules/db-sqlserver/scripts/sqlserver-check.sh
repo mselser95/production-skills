@@ -742,6 +742,19 @@ def _main(R, MANIFEST, ONLY):
     ac_ = alert_cases(tests)
     cases = [(an_, st_ == "quiet") for an_, st_ in ac_ if st_ != "undecl"]
     for an_ in sorted({an_ for an_, st_ in ac_ if st_ == "undecl"}): fail("ALERT-TEST", "the alert_rule_test for %s has no exp_alerts value in mssql.rules.test.yml (omitted, bare, null and ~ all read as []): add `exp_alerts: []` (a quiet case) or `exp_alerts:` with the expected alerts (a firing case)" % an_)
+    try:  # a firing exp_alerts entry must carry the rule's severity in exp_labels (structured parse, any key order or quoting)
+        sev_ = {}
+        for g_ in (yaml_load(rules).get("groups") or []):
+            for r_ in (g_.get("rules") or []):
+                if isinstance(r_, dict) and "alert" in r_: sev_[r_["alert"]] = (r_.get("labels") or {}).get("severity")
+        for t_ in (yaml_load(tests).get("tests") or []):
+            for c_ in ((t_ or {}).get("alert_rule_test") or []):
+                ea_l = c_.get("exp_alerts") if isinstance(c_, dict) else None
+                if not isinstance(ea_l, list): continue
+                for e_ in ea_l:
+                    got_ = (e_.get("exp_labels") or {}).get("severity") if isinstance(e_, dict) and isinstance(e_.get("exp_labels") or {}, dict) else None
+                    if got_ != sev_.get(c_.get("alertname")): fail("ALERT-TEST", "%s: a firing exp_alerts entry does not carry the rule's severity in exp_labels (%r, the rule says %r)" % (c_.get("alertname"), got_, sev_.get(c_.get("alertname"))))
+    except (YErr, AttributeError, TypeError) as e_: fail("ALERT-TEST", "mssql.rules(.test).yml is outside the supported YAML subset or malformed: %s" % e_)
     for n_ in names:
         if not any(a_ == n_ and not qq for a_, qq in cases): fail("ALERT-TEST", "%s has no test where it fires" % n_)
         if not any(a_ == n_ and qq for a_, qq in cases): fail("ALERT-TEST", "%s has no test where it stays quiet" % n_)
