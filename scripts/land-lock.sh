@@ -84,6 +84,9 @@ list_stale() { # prints the stale suites, one per line; rc 2 when the guard cann
 preflight() { # sets pre_tip; returns the exit code to refuse with, 0 to go on
   local stale s rc
   merge_master || { echo "land-lock: REFUSED before the lock: merging $mref conflicts or fails; resolve outside, retry" >&2; return 5; }
+  # The tip HEAD now contains, read BEFORE any guard call: the guard fetches too (its red-master check), which moves $mref without
+  # a merge; reading the tip after that would call an unmerged master "the preflight's" and the in-lock check would not see it move.
+  pre_tip=$(git rev-parse -q --verify "$mref" 2>/dev/null || echo none)
   bash "$guard" --red-only >/dev/null 2>&1; rc=$?
   if (( rc == 1 )); then echo "land-lock: REFUSED before the lock: master is RED (prepush-guard --red-only); only a fix may land (PREPUSH_RED_MASTER=fix)" >&2; return 4; fi
   (( rc == 0 )) || { echo "land-lock: REFUSED before the lock: the guard's red check could not run (exit $rc)" >&2; return 2; }
@@ -101,7 +104,6 @@ preflight() { # sets pre_tip; returns the exit code to refuse with, 0 to go on
     printf '  %s\n' $stale >&2
     return 3
   fi
-  pre_tip=$(git rev-parse -q --verify "$mref" 2>/dev/null || echo none)
   echo "land-lock: preflight ok (master ${pre_tip:0:8})" >&2
   return 0
 }

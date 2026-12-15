@@ -129,7 +129,10 @@ cat > "$T/stub/guard.sh" <<'STUB'
 #!/usr/bin/env bash
 case "${1:-}" in
   --list-stale) for f in needs-*; do [[ -e "$f" ]] || continue; n=${f#needs-}; [[ -e "$SUITE_STAMP_DIR/$n" ]] || printf 'stale\t%s\n' "$n"; done; exit 0 ;;
-  --red-only) [[ -e "${FX_RED:-/nonexistent}" && "${PREPUSH_RED_MASTER:-}" != fix ]] && exit 1; exit 0 ;;
+  --red-only) if [[ -n "${FX_GUARD_PUSH:-}" && ! -e "$FX_GUARD_PUSH/pushed" ]]; then : > "$FX_GUARD_PUSH/pushed"   # the real guard fetches here (red-master check): master moves, nothing merges it
+                ( cd "$FX_GUARD_PUSH/other" && git fetch -q origin && git checkout -q -B master origin/master && echo x > needs-b && git add needs-b && git commit -q -m moved && git push -q origin master ) >/dev/null 2>&1
+                git fetch -q origin master >/dev/null 2>&1; fi
+              [[ -e "${FX_RED:-/nonexistent}" && "${PREPUSH_RED_MASTER:-}" != fix ]] && exit 1; exit 0 ;;
 esac
 exit 2
 STUB
@@ -187,6 +190,18 @@ d=$(fx a); rc=$(move_case "$d" "$subject" --refresh)
 check "13 master moved: released, refreshed outside, retried, landed (exit 0, command ran)" "0 yes" "$rc $([[ -e "$d/ran" ]] && echo yes || echo no)"
 check "13 the log shows the retry then the landing (2 lines)" "retry-stale rc=0" "$(sed -n 's/.*outcome=\([^ ]*\) attempt.*/\1/p' "$d/ll/land-lock.log" | paste -sd' ' -)"
 check "13 the new suite b ran OUTSIDE the lock" "a outside|b outside" "$(sort "$d/runs" | paste -sd'|' -)"
+# 13c: the guard's own fetch moves master during the preflight (the real guard does, in its red-master check): the tip recorded for the
+# in-lock comparison must be the one HEAD was merged with, so the lock still notices and re-merges.
+guard_fetch_case() { # prints "<rc> <moved-notice yes|no> <has needs-b yes|no>"
+  local d rc; d=$(fx a); touch "$d/stamps/a"
+  rc=$( cd "$d/wt" && FX_GUARD_PUSH="$d" LAND_LOCK_PREFLIGHT=on LAND_LOCK_DIR="$d/ll" LAND_LOCK_POLL=1 LAND_LOCK_GUARD="$T/stub/guard.sh" LAND_LOCK_RUN_SUITE="$T/stub/run-suite.sh" \
+      SUITE_STAMP_DIR="$d/stamps" FX_RUNS="$d/runs" FX_RED="$d/red" bash "$1" --refresh bash -c 'test -e needs-b' >/dev/null 2>"$d/err"; echo $? )
+  echo "$rc $(grep -q 'master moved since the preflight' "$d/err" && echo yes || echo no)"
+}
+check "13c guard's own fetch moves master: the lock notices, re-merges, lands (rc 0, notice printed)" "0 yes" "$(guard_fetch_case "$subject")"
+python3 -I -c 'import sys,re; t=open(sys.argv[1]).read(); r="  pre_tip=$(git rev-parse -q --verify \"$mref\" 2>/dev/null || echo none)\n"; assert t.count(r)==1; t=t.replace(r,"",1).replace("  echo \"land-lock: preflight ok", r+"  echo \"land-lock: preflight ok",1); open(sys.argv[2],"w").write(t)' "$subject" "$T/mut.sh"
+cmp -s "$subject" "$T/mut.sh" && { echo "FAIL: pre_tip mutation did not change the subject" >&2; FAILED=$((FAILED + 1)); }
+check "MUTATION tip read after the guard calls: the guard-fetch move goes unnoticed (RED)" "1 no" "$(guard_fetch_case "$T/mut.sh")"
 d=$(fx a); touch "$d/stamps/a"; rc=$(move_case "$d" "$subject")   # a is fresh, so only the moved master (needs-b) makes it stale
 check "13 without --refresh: released and refused (exit 3, command not run, 1 log line)" "3 no 1" "$rc $([[ -e "$d/ran" ]] && echo yes || echo no) $(loglines "$d")"
 
