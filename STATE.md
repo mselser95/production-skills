@@ -3828,3 +3828,31 @@ Owner approved all four pending decisions ("si a todo. autorizado").
   an agent, then allowed it for others). Fix-forwards under the user's PREPUSH_RED_MASTER=fix authorisation: 6a49c3a7.
 - Open: race-audit probe slice (p161) + batches 2-4; evidence-shard exit-142 timeout; CI critical path (~355 s, queue-bound);
   other `timeout 5`/8 s cases in the service selftests; prod-new confirmatory run (owner decision).
+
+## Batch 79 (2026-12-14 night .. 2026-12-15) — floors gone, landing queue rebuilt, 7 master reds fixed forward; master green at 76696206
+- CI/CD floors: the 60 s `jw_line`/`jw_ready` poll without liveness was the real cost of the wrapper harness in java/kotlin/scala/
+  elixir. java 87/89/48 -> 22/42/51 s (1d8f31a1, 623cc56f); scala 133 s -> 43/29/23 (a42e21fe); kotlin 105 -> 31/62/39/24
+  (0ad8699e, 0395503a); opensearch 80 -> 23 s (pool, d3e2d4a3); gate-cache-wiring real_table 85 -> 30 s (8cc52367).
+  `shard-plan-check` was pricing a 3-shard plan (global Makefile N=3) — fixed to read EVIDENCE_SHARDS (111ba43e). Re-weigh 3
+  (75b354e0): DEBT list empty at 32 shards; measured selftest shard max 132-156 s, p90 104-110 s. Wall-only shard model got
+  WORSE on refit (err_p90 15.5 -> 29.3 s): co-scheduled suites compete for CPU -> cpu.tsv sidecar in flight (p241).
+- Clock: EVENT-NOT-CLOCK probe (5be7e51b) + poll-no-liveness rule (3847bfd3, 15 debt hits) -> 13 fixed (8625c2bc, 9020bff8,
+  bbf913bf, 2cfde814), ds pair parked (p235). Race audit complete (99719f95).
+- Landing queue: measured 14 of 17 in-lock guard runs blocked, 91% of lock time wasted (landing-queue-report.md; SubmitQueue,
+  TAP, bors, GitHub MQ, Chromium CQ cited). Built: content-addressed stamp carry (56db3cfc), land-lock preflight with --refresh
+  + per-acquisition log (4b25c043, now the shared copy), inside-lock refresh parked (p233). LAND.md: no short timeouts around
+  land-lock; derived registries in the same commit.
+- Alerts: exp_alerts severity parity closed in 9 modules (0cf63928, 4b8b4bee, 0c765a31, 592d991d, 216fa603); no-rule-alert
+  finding unified (p236 landing).
+- Security: secret scanning + push protection enabled on the repo (owner chose: no ruleset). Own workflows held to SHA pins
+  (50486163); persist-credentials:false on 10 checkouts + strict check parked (p231). Supply-chain gap report: generated repos
+  are SLSA Build L2 not L3, no registry digest/release/verify-image wiring (supply-chain-report.md) — open.
+- Eval: skill_tree_sha (1ef0daa9), lint evidence file:line (2d32e782), claude is_error subtypes (89d13edc).
+- Infra: prometheus pre-pull retries network-class errors only (46896fe6); private GOCACHE per suite (ff980804; cause only
+  partly proven); papers registry links (63caf874); rabbitmq live-wiring call-graph rule (9e28af7f).
+- Master reds today (all fixed forward): quay.io timeout (transient), stale clock allowlist x2, baseline row not raised,
+  preflight (git identity missing on CI, GITMAINT, poll loop), bash TMPSLASH, suite-inputs rows + trace plan. Root pattern:
+  derived registries not updated in the same commit -> prepush check parked (p232).
+- Open: land parked p236/p235/p231/p232/p233 one at a time; cpu.tsv (p241) then CPU-aware packer; forward-clock-suites 95 s and
+  install-hosts 88 s floors (p238, p239); kotlin-b 61.6 s (p240); supply-chain L3 + verify-image for generated repos; 2
+  suite-inputs rows need strace on Linux; prod-new confirmatory run (owner decision).
