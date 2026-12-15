@@ -1226,42 +1226,57 @@ def run(check, pristine, work, mf):
     row = next(c for c in CHECKS if c[0] == "b120_delete_body")  # the self-check of the check-driven rows: a no-op "un-fix" must be reported as NOT having removed the refusal
     lines = check_case(check, pristine, work, mf, "b123_selfcheck_noop", row[1], row[2], [(CL, 'bad("a DELETE carries no body")', 'bad("a DELETE carries no body")')])
     print("ok  b123_check_selfcheck_noop -> a no-op edit that applies is reported as survived (the refusal stayed)" if len(lines) == 2 and lines[0].startswith("ok") and "stayed" in lines[1] else "BAD b123_check_selfcheck_noop: %s" % lines)
+    # the runner part: every item below is independent (its own copy under work/, its own case process) and prints ONE group of lines, so the items run
+    # in a pool and are printed in submission order (one item's output never interleaves with another's); the order of the printed lines is the old order.
     boot = unit_copy(pristine, os.path.join(work, "unit_green"))
-    for name in sorted(RUNNER):
+    cboot, _ = apply_row(work, pristine, "unit_mut_control", [])
+    nboot, _ = apply_row(work, pristine, "unit_mut_noop", [(MG, "if not files:", "if not files:")])
+
+    def runner_green(name):
         rc, out, err = run_case(boot, name, tempfile.mkdtemp(dir=work))
         if rc != 0 or out is None:
-            print("BAD runner_%s: the case crashed (a harness failure): %s" % (name, err[-200:].replace("\n", " ")))
-        elif out["problems"] or out["tb"]:
-            print("BAD runner_%s: the runner misbehaved: %s %s" % (name, "; ".join(out["problems"])[:300], out["tb"]))
-        else:
-            print("ok  runner_%s -> the runner behaves" % name)
-    # the permanent CONTROL: an unmutated copy in the same placement as every mutant must give the right verdict on EVERY case, else the harness itself is broken
-    cboot, _ = apply_row(work, pristine, "unit_mut_control", [])
-    broken = []
-    for name in sorted(RUNNER):
+            return ["BAD runner_%s: the case crashed (a harness failure): %s" % (name, err[-200:].replace("\n", " "))]
+        if out["problems"] or out["tb"]:
+            return ["BAD runner_%s: the runner misbehaved: %s %s" % (name, "; ".join(out["problems"])[:300], out["tb"])]
+        return ["ok  runner_%s -> the runner behaves" % name]
+
+    def control_case(name):  # an unmutated copy in the same placement as every mutant must give the right verdict on EVERY case, else the harness itself is broken
         rc, out, err = run_case(cboot, name, tempfile.mkdtemp(dir=work))
         v = judge(name, rc, out, err, None)
-        if v[0] != "survived":
-            broken.append("%s: %s %s" % (name, v[0], v[1]))
-    print(("ok  runner_mut_control -> an unmutated copy in the mutants' placement is green on all %d cases" % len(RUNNER)) if not broken else "BAD runner_mut_control: the mutation harness is broken: %s" % "; ".join(broken)[:300])
-    # the SELF-CHECK: an edit that applies and changes nothing must be reported as SURVIVED, or a mutation row could never fail
-    boot, _ = apply_row(work, pristine, "unit_mut_noop", [(MG, "if not files:", "if not files:")])
-    rc, out, err = run_case(boot, "empty_dir", tempfile.mkdtemp(dir=work))
-    v = judge("noop", rc, out, err, None)
-    print("ok  runner_mut_selfcheck_noop -> a no-op edit that applies is reported as survived" if v[0] == "survived" else "BAD runner_mut_selfcheck_noop: a no-op edit was judged %s (%s)" % v)
-    for i, (name, subs, exc) in enumerate(RMUT):
-        boot, changed = apply_row(work, pristine, "unit_mut%d" % i, subs)
+        return None if v[0] == "survived" else "%s: %s %s" % (name, v[0], v[1])
+
+    def selfcheck_noop():  # an edit that applies and changes nothing must be reported as SURVIVED, or a mutation row could never fail
+        rc, out, err = run_case(nboot, "empty_dir", tempfile.mkdtemp(dir=work))
+        v = judge("noop", rc, out, err, None)
+        return ["ok  runner_mut_selfcheck_noop -> a no-op edit that applies is reported as survived" if v[0] == "survived" else "BAD runner_mut_selfcheck_noop: a no-op edit was judged %s (%s)" % v]
+
+    def runner_mut(i, name, subs, exc):
+        mboot, changed = apply_row(work, pristine, "unit_mut%d" % i, subs)
         if not changed:
-            print("BAD runner_mut_%s#%d: the un-fix changed nothing" % (name, i))
-            continue
-        rc, out, err = run_case(boot, name, tempfile.mkdtemp(dir=work))
+            return ["BAD runner_mut_%s#%d: the un-fix changed nothing" % (name, i)]
+        rc, out, err = run_case(mboot, name, tempfile.mkdtemp(dir=work))
         v = judge(name, rc, out, err, exc)
         if v[0] == "killed":
-            print("ok  runner_mut_%s#%d -> RED without the guard: %s" % (name, i, v[1]))
-        elif v[0] == "harness":
-            print("BAD runner_mut_%s#%d: a harness failure, not a kill: %s" % (name, i, v[1]))
-        else:
-            print("BAD runner_mut_%s#%d: the mutant SURVIVED (%s)" % (name, i, v[1]))
+            return ["ok  runner_mut_%s#%d -> RED without the guard: %s" % (name, i, v[1])]
+        if v[0] == "harness":
+            return ["BAD runner_mut_%s#%d: a harness failure, not a kill: %s" % (name, i, v[1])]
+        return ["BAD runner_mut_%s#%d: the mutant SURVIVED (%s)" % (name, i, v[1])]
+
+    with concurrent.futures.ThreadPoolExecutor(4) as ex:
+        greens = [ex.submit(runner_green, n) for n in sorted(RUNNER)]
+        ctrls = [ex.submit(control_case, n) for n in sorted(RUNNER)]
+        noop = ex.submit(selfcheck_noop)
+        muts = [ex.submit(runner_mut, i, *r) for i, r in enumerate(RMUT)]
+        for g in greens:
+            for line in g.result():
+                print(line)
+        broken = [b for b in (c.result() for c in ctrls) if b]
+        print(("ok  runner_mut_control -> an unmutated copy in the mutants' placement is green on all %d cases" % len(RUNNER)) if not broken else "BAD runner_mut_control: the mutation harness is broken: %s" % "; ".join(broken)[:300])
+        for line in noop.result():
+            print(line)
+        for m in muts:
+            for line in m.result():
+                print(line)
 
 
 if __name__ == "__main__":
@@ -1280,14 +1295,18 @@ if __name__ == "__main__":
 PYB
 B120_N=$(python3 -I "$T/b120_cases.py" count) || { echo "BAD b120: the case driver cannot count"; exit 1; }
 if [ "${SELFTEST_COUNT_ONLY:-}" = 1 ]; then echo "would run: $(( $(grep -c . <<<"$MUTS") + $(grep -c . <<<"$SIBS") + $(grep -c . <<<"$GREENS") + $(grep -c . <<<"$ALERTGREENS") + 4 + DRILL_N + B120_N + 1 )) ok"; exit 0; fi   # + the count-hook case
+# the case driver is the longest single mechanism (its runner part is ~110 child processes), so it starts FIRST and the bash cases below fill the other CPU
+mkdir -p "$T/m" "$T/b120work"
+{ python3 -I "$T/b120_cases.py" run "$CHECK" "$T/pristine" "$T/b120work" "$([ "${#MF[@]}" -gt 0 ] && echo 1 || echo 0)" || echo "BAD b120: the case driver crashed"
+} >"$T/m/b120.res" 2>&1 &
 run_green() {  # run_green NAME OLD NEW
   local d=$T/m/$1 out; mkdir -p "$d"; cp -R "$T/pristine/." "$d/"
   sub "$d/opensearch/gates/restore_drill.py" "$2" "$3" || { echo "BAD $1: the respelling could not be applied"; return 1; }
   out=$(bash "$CHECK" --root "$d" ${MF[@]+"${MF[@]}"} 2>&1)
   if [ "$out" = "FAIL 0" ]; then echo "ok  $1 -> an honest spelling stays green"; else echo "BAD $1: an honest spelling turned red: $(head -c 200 <<<"$out")"; return 1; fi
 }
-while IFS='|' read -r name old new; do [ -n "$name" ] || continue; eval "run_green $name $old $new" >"$T/m/$name.res" 2>&1; done <<<"$GREENS"
-while IFS='|' read -r name old new; do [ -n "$name" ] || continue; run_green_t "$name" "$old" "$new" >"$T/m/$name.res" 2>&1; done <<<"$ALERTGREENS"
+while IFS='|' read -r name old new; do [ -n "$name" ] || continue; { eval "run_green $name $old $new"; } >"$T/m/$name.res" 2>&1 & done <<<"$GREENS"
+while IFS='|' read -r name old new; do [ -n "$name" ] || continue; run_green_t "$name" "$old" "$new" >"$T/m/$name.res" 2>&1 & done <<<"$ALERTGREENS"
 # a migrate.py that does not parse gives ONE 'does not parse' finding from the token rule and no "lost <token>" cascade (the loader rule reports its own, separate load failure)
 run_parse() {
   local d=$T/m/parse_one_finding out; mkdir -p "$d"; cp -R "$T/pristine/." "$d/"
@@ -1295,17 +1314,17 @@ run_parse() {
   out=$(bash "$CHECK" --root "$d" ${MF[@]+"${MF[@]}"} 2>&1)
   if [ "$(grep -cF 'migrate.py does not parse' <<<"$out")" = 1 ] && ! grep -qF ' lost ' <<<"$out"; then echo "ok  parse_one_finding -> one 'does not parse' finding, no lost-token cascade"; else echo "BAD parse_one_finding: $(head -c 300 <<<"$out")"; return 1; fi
 }
-run_parse >"$T/m/parse_one_finding.res" 2>&1
+run_parse >"$T/m/parse_one_finding.res" 2>&1 &
 # the REAL locks (not the copy with LOCKDATE): red when either is older than 365 days, so a stale real lock is still caught
 run_real_lock() { local out; out=$(bash "$CHECK" --root "$MOD" ${MF[@]+"${MF[@]}"} 2>&1); if [ "$out" = "FAIL 0" ]; then echo "ok  real_lock_fresh -> the real image.lock files are not stale"; else echo "BAD real_lock_fresh: $(head -c 200 <<<"$out")"; return 1; fi; }
-run_real_lock >"$T/m/real_lock_fresh.res" 2>&1
+run_real_lock >"$T/m/real_lock_fresh.res" 2>&1 &
 ctl=$(bash "$CHECK" --root "$T/pristine" ${MF[@]+"${MF[@]}"} 2>&1); [ "$ctl" = "FAIL 0" ] && echo "ok  control is green" || echo "BAD control: $ctl"
 run_sib() {  # run_sib NAME RELPATH LINE: the pristine unit plus one offending file in a sibling directory must stay green
   local d=$T/m/$1 out; mkdir -p "$d"; cp -R "$T/pristine/." "$d/"; mkdir -p "$d/$(dirname "$2")"; printf '%s\n' "$3" > "$d/$2"
   out=$(bash "$CHECK" --root "$d" 2>&1)  # no --manifest: a monorepo carries no module.json, and root scripts/ is other modules' files
   if [ "$out" = "FAIL 0" ]; then echo "ok  $1 -> a sibling's $(basename "$2") does not turn the unit red"; else echo "BAD $1: a sibling file turned the unit red: $(head -c 200 <<<"$out")"; return 1; fi
 }
-while IFS='|' read -r name rel line; do [ -n "$name" ] && { run_sib "$name" "$rel" "$line" >"$T/m/$name.res" 2>&1; }; done <<<"$SIBS"
+while IFS='|' read -r name rel line; do [ -n "$name" ] && { run_sib "$name" "$rel" "$line" >"$T/m/$name.res" 2>&1 & }; done <<<"$SIBS"
 # STALE edges, TIGHT. The check's rule (opensearch-check.sh, IMAGE-PIN): age = UTC today - verified_utc in whole days; STALE iff age > 365. So 365 days ago is the
 # LAST day that must stay green (stale_edge_under) and 366 the FIRST that must be red (stale_edge_over, in MUTS). Both are computed from today in UTC by utc_minus
 # (python3 datetime, the same clock the check reads; no GNU/BSD date, so it runs on Linux and macOS). Assumption: the check and this suite run within the same UTC
@@ -1316,7 +1335,7 @@ run_fresh() {
   out=$(bash "$CHECK" --root "$d" ${MF[@]+"${MF[@]}"} 2>&1)
   if [ "$out" = "FAIL 0" ]; then echo "ok  stale_edge_under -> a lock 365 days old (the last day inside the limit) is not STALE"; else echo "BAD stale_edge_under: a lock inside the limit turned red: $(head -c 200 <<<"$out")"; return 1; fi
 }
-run_fresh >"$T/m/stale_edge_under.res" 2>&1
+run_fresh >"$T/m/stale_edge_under.res" 2>&1 &
 N=0
 while IFS='|' read -r name rule msg cmd; do
   [ -n "$name" ] || continue
@@ -1390,9 +1409,6 @@ PYD
     mkdrill noshards 'if (r.get("_shards") or {}).get("failed"):' 'if False:' >&2
     DRILL="$T/dm/noshards/gates/restore_drill.py" python3 -I "$T/drivehttp.py" "$T/dh3" drill_mut_noshards shards || echo "BAD drill_mut_noshards: the driver crashed"; } >"$T/m/drill_http.res" 2>&1
 else echo "skip drill_http: openssl not installed (6 cases skipped, counted)"; fi
-mkdir -p "$T/b120work"
-{ python3 -I "$T/b120_cases.py" run "$CHECK" "$T/pristine" "$T/b120work" "$([ "${#MF[@]}" -gt 0 ] && echo 1 || echo 0)" || echo "BAD b120: the case driver crashed"
-} >"$T/m/b120.res" 2>&1 &
 wait
 [ "$(grep -c '^ok' "$T/m/b120.res")" -eq "$B120_N" ] || echo "BAD b120_count: $(grep -c '^ok' "$T/m/b120.res") of $B120_N cases are ok" >>"$T/m/b120.res"
 cat "$T"/m/*.res | sort

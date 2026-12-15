@@ -139,6 +139,7 @@ scripts/tests/mongo-b-selftest.sh	27
 scripts/tests/sqlite-c-selftest.sh	58
 scripts/tests/sqs-terraform-contract-selftest.sh	1
 scripts/tests/stub-contract-selftest.sh	4
+scripts/tests/clock-verdict-selftest.sh	5
 scripts/tests/suite-inputs-check-selftest.sh	15
 scripts/tests/suite-inputs-shards-selftest.sh	1
 scripts/tests/suite-stamp-carry-selftest.sh	3
