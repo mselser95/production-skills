@@ -95,7 +95,7 @@ Not set on purpose: `loopback_users` (the `guest` user does not exist: definitio
 Proven on RabbitMQ 4.4.1-alpine (see `image.lock`), one broker, by HAND-RUN live lanes (`scripts/rabbitmq-live.sh`, the parts
 `auth`, `delivery`, `alarm`, `drills`, and the manual mutant lanes `mutants`, `mutants-drills`, `mutants-prefetch`,
 `mutants-consumers`, `mutants-authz`), last run 2026-12-08. No CI workflow runs `rabbitmq-live.sh` or the mutants: CI runs only the hermetic
-check and selftest, so a regression in these lanes is found when someone runs them again:
+check and selftest (which does run `bash -n` on the script and a call-graph rule: every `d_*`/`part_*` it calls is defined and every one it defines is invoked, so a drill that names a function it cannot run is RED, but not that the drill passes on a broker), so a regression in these lanes is found when someone runs them again:
 
 - TLS is enforced: no listener on 5672; a plaintext AMQP header on the TLS port gets no handshake.
 - `guest` and a wrong password are refused; `guest` does not exist; the only vhost is `app`.
