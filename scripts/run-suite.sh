@@ -10,6 +10,11 @@ s=${1:-}
 [[ -n "$s" && -f "$s" ]] || { echo "usage: scripts/run-suite.sh <suite file, repo-relative>" >&2; exit 2; }
 d=$(bash scripts/suite-stamp.sh digest "$s") || exit 2   # BEFORE the run: an edit made while it runs must not be stamped as tested
 c=$(bash scripts/suite-stamp.sh anchor "$s") || exit 2     # HEAD the stamp is anchored to (empty when the inputs were dirty: no upstream carry)
-bash "$s"; rc=$?
-bash scripts/suite-stamp.sh write "$s" "$rc" "$d" "$c" || { echo "run-suite: the suite exited $rc but its stamp could not be written" >&2; exit 2; }
+# the suite's own case count rides on the stamp (prepush-guard.sh reads it for the mutation-baseline row check, so nothing runs twice); the
+# output passes through unchanged, and the count is the very expression mutation-baseline.sh / run-once.sh use
+out=$(mktemp "${TMPDIR:-/tmp}/run-suite.XXXXXX") || exit 2
+bash "$s" | tee "$out"; rc=${PIPESTATUS[0]}
+cnt=$(grep -oE '[0-9]+ (ok|case)' "$out" | tail -1 | grep -oE '^[0-9]+' || true); rm -f "$out"
+(( rc == 0 )) || cnt=""
+bash scripts/suite-stamp.sh write "$s" "$rc" "$d" "$c" "$cnt" || { echo "run-suite: the suite exited $rc but its stamp could not be written" >&2; exit 2; }
 exit "$rc"
