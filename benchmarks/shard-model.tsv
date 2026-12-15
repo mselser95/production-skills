@@ -3,10 +3,10 @@
 # a,b,c fitted by least squares over the last N green master runs' shard jobs (weights = per-suite medians of those runs);
 # err_p90 / err_max = the absolute residual (s) of the fit, n = shard-samples. budget = the job-wall bar (s): `check` fails when
 # a shard's predicted wall is over it without a time-budget row to explain it (err_p90 is reported beside it).
-a	0.1144
-b	0.8125
-c	25.4748
-err_p90	20.6025
-err_max	54.7806
-n	320
+a	0.0642
+b	0.9152
+c	24.3808
+err_p90	15.4594
+err_max	41.2758
+n	288
 budget	110

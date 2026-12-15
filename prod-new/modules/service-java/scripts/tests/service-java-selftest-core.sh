@@ -25,6 +25,7 @@ TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
 #own gradle-shape a
 #own gradle-shape.2 c
 #own gradle-wrappers b
+#own gradle-wrappers.2 a
 #own lock-reach b
 #own alert-rules b
 #own ancestors c
@@ -76,7 +77,7 @@ TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
 #own zones c
 # sj_ownership FILE: prints one line per violation; returns 0 when the table and the rules FILE runs agree, one owner each
 sj_ownership() { local src="$1" used owned dup miss extra
-  used="$({ grep -oE '^[[:space:]]*(mut|mutfn) +[a-z0-9.-]+' "$src" | awk '{print $2}'; grep -oE '(^|[^a-z_])sel +[a-z0-9-]+' "$src" | awk '{print $NF}'; } | sort -u)"
+  used="$({ grep -oE '^[[:space:]]*(mut|mutfn) +[a-z0-9.-]+' "$src" | awk '{print $2}'; grep -oE '(^|[^a-z_])sel +[a-z0-9.-]+' "$src" | awk '{print $NF}'; } | sort -u)"
   owned="$(grep -E '^#own [a-z0-9.-]+ [abc]$' "$src" | awk '{print $2}' | sort)"
   dup="$(uniq -d <<<"$owned")"; miss="$(comm -23 <(printf '%s\n' "$used") <(uniq <<<"$owned"))"; extra="$(comm -13 <(printf '%s\n' "$used") <(uniq <<<"$owned"))"
   [ -z "$used" ] && echo "no rule found in $src (the extraction is broken)"
@@ -1264,6 +1265,9 @@ if sel unscoped; then
   own_case "a rule owned by two parts" "owned twice: .*zones" $'s/^#own zones c$/#own zones c\\\n#own zones a/'
   own_case "a row for a rule no case runs" "owned but run by no case: .*no-such-rule" $'s/^#own zones c$/#own zones c\\\n#own no-such-rule a/'
   own_case "a whole part emptied of its only rule" "owned by no part: .*gradle-shape" '/^#own gradle-shape a$/d'
+  own_case "a wrapper unit dropped from the table" "owned by no part: .*gradle-wrappers\\.2" '/^#own gradle-wrappers.2 a$/d'
+  own_case "a wrapper unit no case selects any more" "owned by no part: .*gradle-nine" 's/\(se\)l gradle-wrappers\.2/\1l gradle-nine/g'
+  own_case "a wrapper unit owned by two parts" "owned twice: .*gradle-wrappers\\.2" $'s/^#own gradle-wrappers.2 a$/#own gradle-wrappers.2 a\\\n#own gradle-wrappers.2 b/'
 fi
 # the wrapper removes only the container THIS run created: by id from --cidfile, never by name (a name may be someone else's), also after a
 # timeout (`timeout` kills only the docker CLIENT); the cidfile is in a private directory that no container mounts (code in a container could
@@ -1271,7 +1275,7 @@ fi
 # is gone after a normal exit, a failing command and a TERM. A fake `docker` on PATH records its calls and honours --cidfile (an id only on a
 # successful create; refuses an existing file); FAKE_CONFLICT=1 is a name conflict (rc 125, no cidfile); FAKE_FOREIGN=<id> makes the
 # "container" write that id into every mounted path it can see; FAKE_CIDCONTENT=garbage|two corrupts the cidfile; FAKE_RC is its exit code.
-if sel gradle-wrappers || sel gradle-shape; then
+if sel gradle-wrappers || sel gradle-wrappers.2; then
 JB="$W/jwbin"; mkdir -p "$JB"
 cat >"$JB/docker" <<'FAKE'
 #!/bin/sh
@@ -1389,7 +1393,7 @@ jw_cases() { # <label> <wrapper> [quick]: prints each broken behaviour, returns 
   return $ok
 }
 fresh
-if o="$(jw_cases in-jdk "$U/gates/in-jdk.sh")"; then ok; else bad "$o"; fi
+if ! sel gradle-wrappers; then :; elif o="$(jw_cases in-jdk "$U/gates/in-jdk.sh")"; then ok; else bad "$o"; fi
 # mutations of the wrapper: each must turn a case red (the removal by name, the cidfile under a mount, no validation, no trap, the Gradle home kept, a foreground container, no TERM trap)
 # the mutants run 4 at a time, each in its own scratch copy and its own docker log (a result file per mutant, counted after the last one)
 JWN=0; JWRES="$W"
@@ -1403,23 +1407,23 @@ jw_mut() { # <name> <sed-expression...>; JW_T=<gate script> (default in-jdk.sh),
   [ $((id % 4)) -ne 0 ] || wait
 }
 jw_mut_done() { local f _i; wait; for ((_i = 1; _i <= JWN; _i++)); do [ -f "$JWRES/jmr$_i" ] || bad "harness: wrapper mutant #$_i was launched and never reported a verdict"; done; for f in "$JWRES"/jmr[0-9]*; do if [ "$(cat "$f")" = ok ]; then ok; else bad "$(cat "$f")"; fi; done; _jwn1=$JWN; }
-jw_mut "remove by name" 's/docker rm -f "\$id"/docker rm -f "in-jdk-$$"/'
-jw_mut "cidfile under the mounted unit" 's/--cidfile "\$cidd\/cid"/--cidfile "$unit\/cid"/'
-jw_mut "no 64-hex validation" 's/\[\[ \$id =~ \^\[0-9a-f\]{64}\$ \]\]/true/'
-jw_mut "no cleanup trap" "/^trap 'cleanup_cid; /d"
-jw_mut "Gradle home kept" 's/rm -rf "\$ghrun"/true "$ghrun"/g'
-jw_mut "container in the foreground" -e 's/^"\${cmd\[@\]}" <&0 &$/"${cmd[@]}"; :/' -e 's/^child=\$!$/child=$$/'
-jw_mut "signal not forwarded" 's/if kill -"\$1" "\$child" 2>\/dev\/null; then :; fi/:/'
-jw_mut "no TERM trap" "/^trap 'fwd TERM 143' TERM\$/d"
-jw_mut "second signal not immediate" '/^  trap .exit "\$2". TERM INT/d'
-jw_mut "INT forwarded as INT" "s/^trap 'fwd TERM 130' INT\$/trap 'fwd INT 130' INT/"
-jw_mut "TMPDIR guard not canonical" 's/pwd -P/pwd/g'
+sel gradle-wrappers && jw_mut "remove by name" 's/docker rm -f "\$id"/docker rm -f "in-jdk-$$"/'
+sel gradle-wrappers && jw_mut "cidfile under the mounted unit" 's/--cidfile "\$cidd\/cid"/--cidfile "$unit\/cid"/'
+sel gradle-wrappers && jw_mut "no 64-hex validation" 's/\[\[ \$id =~ \^\[0-9a-f\]{64}\$ \]\]/true/'
+sel gradle-wrappers && jw_mut "no cleanup trap" "/^trap 'cleanup_cid; /d"
+sel gradle-wrappers && jw_mut "Gradle home kept" 's/rm -rf "\$ghrun"/true "$ghrun"/g'
+sel gradle-wrappers && jw_mut "container in the foreground" -e 's/^"\${cmd\[@\]}" <&0 &$/"${cmd[@]}"; :/' -e 's/^child=\$!$/child=$$/'
+sel gradle-wrappers && jw_mut "signal not forwarded" 's/if kill -"\$1" "\$child" 2>\/dev\/null; then :; fi/:/'
+sel gradle-wrappers && jw_mut "no TERM trap" "/^trap 'fwd TERM 143' TERM\$/d"
+sel gradle-wrappers && jw_mut "second signal not immediate" '/^  trap .exit "\$2". TERM INT/d'
+sel gradle-wrappers && jw_mut "INT forwarded as INT" "s/^trap 'fwd TERM 130' INT\$/trap 'fwd INT 130' INT/"
+sel gradle-wrappers && jw_mut "TMPDIR guard not canonical" 's/pwd -P/pwd/g'
 fresh
-if o="$(JW_ARGS=--lockfile=/src/gradle.lockfile jw_cases audit "$U/gates/audit.sh")"; then ok; else bad "$o"; fi
-JW_T=audit.sh JW_ARGS=--lockfile=/src/gradle.lockfile jw_mut "audit: remove by name" 's/docker rm -f "\$id"/docker rm -f "audit-$$"/'
-JW_T=audit.sh JW_ARGS=--lockfile=/src/gradle.lockfile jw_mut "audit: no 64-hex validation" 's/\[\[ \$id =~ \^\[0-9a-f\]{64}\$ \]\]/true/'
-JW_T=audit.sh JW_ARGS=--lockfile=/src/gradle.lockfile jw_mut "audit: no cleanup trap" "/^trap cleanup_cid EXIT\$/d"
-JW_T=audit.sh JW_ARGS=--lockfile=/src/gradle.lockfile jw_mut "audit: signal not forwarded" 's/if kill -"\$1" "\$child" 2>\/dev\/null; then :; fi/:/'
+if ! sel gradle-wrappers.2; then :; elif o="$(JW_ARGS=--lockfile=/src/gradle.lockfile jw_cases audit "$U/gates/audit.sh")"; then ok; else bad "$o"; fi
+sel gradle-wrappers.2 && JW_T=audit.sh JW_ARGS=--lockfile=/src/gradle.lockfile jw_mut "audit: remove by name" 's/docker rm -f "\$id"/docker rm -f "audit-$$"/'
+sel gradle-wrappers.2 && JW_T=audit.sh JW_ARGS=--lockfile=/src/gradle.lockfile jw_mut "audit: no 64-hex validation" 's/\[\[ \$id =~ \^\[0-9a-f\]{64}\$ \]\]/true/'
+sel gradle-wrappers.2 && JW_T=audit.sh JW_ARGS=--lockfile=/src/gradle.lockfile jw_mut "audit: no cleanup trap" "/^trap cleanup_cid EXIT\$/d"
+sel gradle-wrappers.2 && JW_T=audit.sh JW_ARGS=--lockfile=/src/gradle.lockfile jw_mut "audit: signal not forwarded" 's/if kill -"\$1" "\$child" 2>\/dev\/null; then :; fi/:/'
 au_arg_cases() { # <wrapper>: every bad argument list is refused with rc 2 before any container starts; a valid one is not
   local w="$1" ok=0 t="$W/au" rc
   au_one() { # <label> <args...>
@@ -1438,16 +1442,16 @@ au_arg_cases() { # <wrapper>: every bad argument list is refused with rc 2 befor
   if [ "$rc" != 0 ] || ! grep -q '^run ' "$t/log"; then echo "audit: a valid --lockfile argument was refused (rc $rc)"; ok=1; fi
   return $ok
 }
-JW_T=audit.sh JW_ARGS=--lockfile=/src/gradle.lockfile jw_mut "audit: TMPDIR guard not canonical" 's/pwd -P/pwd/g'
+sel gradle-wrappers.2 && JW_T=audit.sh JW_ARGS=--lockfile=/src/gradle.lockfile jw_mut "audit: TMPDIR guard not canonical" 's/pwd -P/pwd/g'
 fresh
-if o="$(au_arg_cases "$U/gates/audit.sh")"; then ok; else bad "$o"; fi
+if ! sel gradle-wrappers.2; then :; elif o="$(au_arg_cases "$U/gates/audit.sh")"; then ok; else bad "$o"; fi
 au_mut() { # <name> <sed expression>: a mutated audit.sh must fail the argument cases
   fresh; sed "$2" "$U/gates/audit.sh" >"$U/gates/audit-mut.sh"; chmod +x "$U/gates/audit-mut.sh"
   if cmp -s "$U/gates/audit.sh" "$U/gates/audit-mut.sh"; then bad "audit.sh mutation '$1' did not apply"
   elif au_arg_cases "$U/gates/audit-mut.sh" >/dev/null; then bad "audit.sh mutation '$1' stayed green"; else ok; fi
 }
-au_mut "audit: no argument count check" '/^\[ "\$#" -ge 1 \]/d'
-au_mut "audit: no per-argument validation" '/^for a in "\$@"; do$/,/^done$/d'
+sel gradle-wrappers.2 && au_mut "audit: no argument count check" '/^\[ "\$#" -ge 1 \]/d'
+sel gradle-wrappers.2 && au_mut "audit: no per-argument validation" '/^for a in "\$@"; do$/,/^done$/d'
 jw_mut_done
 fi
 mut gradle-shape "in-jdk.sh docker run without --cidfile" "docker run. without --cidfile" gates/in-jdk.sh '--cidfile "$cidd/cid" --cap-drop ALL' '--cap-drop ALL'
