@@ -419,15 +419,35 @@ t_real_table() {
   rm -rf "$e"; mkdir -p "$e/home" "$e/xdg"
   out=$(cd "$root" && capped 30 bash "$ER_SUBJECT" --list cached </dev/null 2>"$e/lerr"); lrc=$?
   check "real table: evidence-record.sh --list cached exits 0" 0 "$lrc"
+  # The entries are independent and each --explain is ~1-3 s of key computation (git ls-files + hashing the inputs): 28 of them
+  # serially were ~90 s idle on a loaded host. They run in a POOL of 4 (each writes its own rc/err files under $e/r.<n>), then
+  # the verdict is read back in table order, so every entry is still checked and reported exactly as before.
+  local -a suites=() argsl=()
   while IFS="$TAB" read -r suite args; do
     [ -n "$suite" ] || continue
-    n=$((n + 1))
-    [ -f "$root/$suite" ] || { nmiss=$((nmiss + 1)); printf '  note real table: suite %s does not exist\n' "$suite"; }
-    read -ra av <<<"$args"
-    ( cd "$root" && capped 60 env HOME="$e/home" XDG_CACHE_HOME="$e/xdg" bash "$WRAPPER" --explain ${av[@]+"${av[@]}"} ) </dev/null >"$e/out" 2>"$e/err"; rc=$?
-    printf '  note real table: %s -> --explain exit %s: %s\n' "$suite" "$rc" "$(head -n 1 "$e/err" | cut -c1-160)"
-    [ "$rc" = 119 ] || bad="$bad $suite=$rc"
+    suites+=("$suite"); argsl+=("$args")
   done <<<"$out"
+  n=${#suites[@]}
+  # static striping like run_cases (no `wait -n`, no polling): worker w takes entries w, w+4, ...
+  local i w p jobs=4; local -a pids=()
+  for ((w = 0; w < jobs; w++)); do
+    (
+      for ((i = w; i < n; i += jobs)); do
+        read -ra av <<<"${argsl[$i]}"
+        ( cd "$root" && capped 60 env HOME="$e/home" XDG_CACHE_HOME="$e/xdg" bash "$WRAPPER" --explain ${av[@]+"${av[@]}"} ) </dev/null >"$e/r.$i.out" 2>"$e/r.$i.err"
+        echo $? >"$e/r.$i.rc"
+      done
+    ) </dev/null &
+    pids+=($!)
+  done
+  for p in "${pids[@]}"; do wait "$p"; done
+  for ((i = 0; i < n; i++)); do
+    suite=${suites[$i]}
+    [ -f "$root/$suite" ] || { nmiss=$((nmiss + 1)); printf '  note real table: suite %s does not exist\n' "$suite"; }
+    rc=$(cat "$e/r.$i.rc" 2>/dev/null || echo missing)
+    printf '  note real table: %s -> --explain exit %s: %s\n' "$suite" "$rc" "$(head -n 1 "$e/r.$i.err" | cut -c1-160)"
+    [ "$rc" = 119 ] || bad="$bad $suite=$rc"
+  done
   check "real table: at least one entry was listed (the check is not vacuous)" yes "$([ "$n" -gt 0 ] && echo yes || echo no)"
   check "real table: every suite named in the table exists" 0 "$nmiss"
   if [ "$noprobe" = 1 ]; then skip "real table: --explain on every real entry exits 119" "this host's env has no --version (BSD): the tool-version key cannot be probed, Linux only"
@@ -516,7 +536,7 @@ t_scratch_outside_tree() { # a recorder whose TMPDIR is INSIDE the checkout (a l
   before=$(cd "$root" && bash -c '. scripts/run-once.sh; tree_id' 2>&1)
   mkdir -p "$d"; : > "$d/x"
   during=$(cd "$root" && bash -c '. scripts/run-once.sh; tree_id' 2>&1)
-  out=$(TMPDIR="$d" WIRING_ONLY=real_table capped 400 bash "$SELF" 2>&1 </dev/null); rc=$?
+  out=$(TMPDIR="$d" WIRING_ONLY=real_table capped 200 bash "$SELF" 2>&1 </dev/null); rc=$?
   during2=$(cd "$root" && bash -c '. scripts/run-once.sh; tree_id' 2>&1)
   rm -rf -- "$d"; PROBE_D=""; [ "$made" = 0 ] || rmdir "$root/.evidence" 2>/dev/null || :
   after=$(cd "$root" && bash -c '. scripts/run-once.sh; tree_id' 2>&1)
