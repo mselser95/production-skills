@@ -28,6 +28,7 @@ prod-new/modules/service-java/scripts/tests/service-java-c-selftest.sh	prod-new/
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftest.sh	prod-new/modules/service-kotlin	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-b-selftest.sh	prod-new/modules/service-kotlin	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-c-selftest.sh	prod-new/modules/service-kotlin	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
+prod-new/modules/service-kotlin/scripts/tests/service-kotlin-d-selftest.sh	prod-new/modules/service-kotlin	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
 prod-new/modules/service-scala/scripts/tests/service-scala-a-selftest.sh	prod-new/modules/service-scala	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
 prod-new/modules/service-scala/scripts/tests/service-scala-b-selftest.sh	prod-new/modules/service-scala	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
 prod-new/modules/service-scala/scripts/tests/service-scala-c-selftest.sh	prod-new/modules/service-scala	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
