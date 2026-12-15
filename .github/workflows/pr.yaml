@@ -125,37 +125,39 @@ jobs:
       # shared by all shards (Go's cache is content-addressed, the key only decides the hit rate)
       # and exactly ONE writer. Key = OS + go version + hash of every go.mod/go.sum; restore-keys
       # fall back to the newest older entry for the same OS and Go version.
-      # GO TOOLCHAIN CACHE (p194). setup-go downloaded and unpacked the same Go release on every one of the 32 shards (~7 s each, 224 shard-seconds a run).
-      # The toolchain tree setup-go leaves in the runner tool cache is restored read-only on every run and saved by shard 0 of a push to master ONLY
-      # (same trust rule as the Go build cache: a PR can never write what master or another PR reads). setup-go below still runs, pins the same
-      # go-version-file and finds the restored tree in the tool cache instead of downloading it; on a miss it downloads exactly as before. The key is the
-      # exact Go release read from go.mod, so a new release is a miss, never a stale hit. Nothing here is a sha256-pinned binary; those steps are untouched.
-      - name: Go release (from prod-new/template/go.mod, for the toolchain cache key)
+      # GO TOOLCHAIN (p194, p195). setup-go downloaded and unpacked the same Go release on every one of the 32 shards (~7 s each, 224 shard-seconds a run),
+      # and neither it nor a restored toolchain TREE was ever verified. Now only the release ARCHIVE is cached: restored read-only on every run and saved by
+      # shard 0 of a push to master ONLY (same trust rule as the Go build cache: a PR can never write what master or another PR reads). The install step
+      # below checks the archive against the sha256 pinned in scripts/go-toolchain-install.sh BEFORE unpacking, on a cache hit too (a poisoned cache entry
+      # fails the step); on a miss it downloads from go.dev. The key is the exact Go release read from go.mod, so a new release is a miss, never a stale hit.
+      - name: Go release (from prod-new/template/go.mod, for the toolchain archive cache key)
         id: gover
         run: |
           v=$(sed -n 's/^go \([0-9][0-9.]*\)$/\1/p' prod-new/template/go.mod)
           test -n "$v"
           echo "v=$v" >> "$GITHUB_OUTPUT"
 
-      - name: restore the Go toolchain (read-only on PRs)
+      - name: restore the Go toolchain archive (read-only on PRs)
         id: gotool-restore
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: ${{ runner.tool_cache }}/go/${{ steps.gover.outputs.v }}
-          key: gotoolchain-${{ runner.os }}-${{ runner.arch }}-${{ steps.gover.outputs.v }}
+          path: ${{ runner.tool_cache }}/go-archive/${{ steps.gover.outputs.v }}
+          key: gotoolarchive-${{ runner.os }}-${{ runner.arch }}-${{ steps.gover.outputs.v }}
 
-      - name: Go toolchain (version from prod-new/template/go.mod, setup-go cache off)
+      - name: Go toolchain (sha256-verified go.dev archive, version pinned to prod-new/template/go.mod)
         id: go
-        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version-file: prod-new/template/go.mod
-          cache: false
+        env:
+          GO_REL: ${{ steps.gover.outputs.v }}
+        run: |
+          out=$(bash scripts/go-toolchain-install.sh prod-new/template/go.mod "$RUNNER_TOOL_CACHE/go-archive/$GO_REL" "$RUNNER_TEMP/go-toolchain")
+          echo "$out" >> "$GITHUB_OUTPUT"
+          echo "$RUNNER_TEMP/go-toolchain/go/bin" >> "$GITHUB_PATH"
 
-      - name: save the Go toolchain (master push only)
+      - name: save the Go toolchain archive (master push only)
         if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gotool-restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: ${{ runner.tool_cache }}/go/${{ steps.gover.outputs.v }}
+          path: ${{ runner.tool_cache }}/go-archive/${{ steps.gover.outputs.v }}
           key: ${{ steps.gotool-restore.outputs.cache-primary-key }}
 
       - name: Go build cache path

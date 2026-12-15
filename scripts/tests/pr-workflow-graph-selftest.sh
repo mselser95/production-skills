@@ -381,18 +381,18 @@ def problems(text, execute=False):
             p.append("selftests: actions/setup-node is not pinned by a 40-hex commit SHA: %r" % _ref)
         if not (re.fullmatch(r"[0-9]+(\.[0-9]+){0,2}", _nv) and int(_nv.split(".")[0]) >= 24):
             p.append("selftests: setup-node node-version %r is not a number >= 24" % _nv)
-    # THE TOOLCHAIN CACHE TRUST RULE (p194): same as the build cache. One restore before setup-go, one save after it; the save only by shard 0 of a
-    # push to master, only on a miss; the key carries the exact Go release read from go.mod; both pinned by a full SHA; setup-go stays (it verifies and links).
+    # THE TOOLCHAIN CACHE TRUST RULE (p194): same as the build cache. One restore before the verified install, one save after it; the save only by shard 0 of a
+    # push to master, only on a miss; the key carries the exact Go release read from go.mod; both pinned by a full SHA; the cache holds the ARCHIVE only and the install step (scripts/go-toolchain-install.sh) sha256-verifies it before unpacking (p195).
     if len(tri) != 1 or len(tsi) != 1:
         p.append("selftests: needs exactly one Go-toolchain cache restore and one save step (path under runner.tool_cache)")
     else:
         tr, ts = st[tri[0]], st[tsi[0]]
-        sgi = idx(lambda s: use(s).startswith("actions/setup-go@"))
+        sgi = idx(lambda s: "scripts/go-toolchain-install.sh" in str(s.get("run", "")))
         want_t = "success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.%s.outputs.cache-hit != 'true'" % tr.get("id")
         if not tr.get("id") or str(ts.get("if", "")).strip() != want_t:
             p.append("selftests: the Go-toolchain save `if` must be exactly %r, is %r" % (want_t, ts.get("if")))
         if not sgi or not (tri[0] < sgi[0] < tsi[0]):
-            p.append("selftests: the Go-toolchain restore must precede setup-go and the save must follow it")
+            p.append("selftests: the Go-toolchain restore must precede the verified install step (scripts/go-toolchain-install.sh) and the save must follow it")
         if str((ts.get("with") or {}).get("path")) != str((tr.get("with") or {}).get("path", "x")):
             p.append("selftests: the Go-toolchain save path must equal its restore path")
         if str((ts.get("with") or {}).get("key", "")) != "${{ steps.%s.outputs.cache-primary-key }}" % tr.get("id"):
@@ -462,8 +462,11 @@ def problems(text, execute=False):
         p.append("selftests: the restore must precede the suites step and the save must follow it")
     if len(trims) != 1 or not (suites and trims[0] > suites[0] and trims[0] < si[0]):
         p.append("selftests: `go clean -testcache` (same if) must run between the suites and the save")
-    if not any(use(s).startswith("actions/setup-go@") and (s.get("with") or {}).get("go-version-file") and (s.get("with") or {}).get("cache") is False for s in st):
-        p.append("selftests: setup-go must pin go-version-file and keep its own cache off")
+    if any(use(s).startswith("actions/setup-go@") for s in st):
+        p.append("selftests: setup-go is back: the toolchain must come from scripts/go-toolchain-install.sh (sha256-verified archive)")
+    gi = [s for s in st if "scripts/go-toolchain-install.sh" in str(s.get("run", ""))]
+    if len(gi) != 1 or gi[0].get("id") != "go" or "prod-new/template/go.mod" not in str(gi[0].get("run", "")) or "GITHUB_PATH" not in str(gi[0].get("run", "")):
+        p.append("selftests: needs exactly one step (id: go) running scripts/go-toolchain-install.sh over prod-new/template/go.mod and adding the tree to GITHUB_PATH")
     if not any(use(s).startswith("actions/setup-go@") and (s.get("with") or {}).get("go-version-file") and (s.get("with") or {}).get("cache") is False for s in jobs["scaffold"]["steps"]):
         p.append("scaffold: setup-go must pin go-version-file and keep its cache off (the default saves from PR runs)")
     return p
@@ -533,9 +536,9 @@ mutants = {
     "selftests save key is a constant": mutate("key: ${{ steps.gocache-restore.outputs.cache-primary-key }}", "key: gobuild-const"),
     "selftests save path is not the GOCACHE output": mutate("          path: ${{ steps.gocache.outputs.dir }}\n          key: ${{ steps.gocache-restore.outputs.cache-primary-key }}", "          path: ~/go\n          key: ${{ steps.gocache-restore.outputs.cache-primary-key }}"),
     "selftests toolchain save runs on PRs": mutate("if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gotool-restore.outputs.cache-hit != 'true'", "if: success() && matrix.shard == 0 && steps.gotool-restore.outputs.cache-hit != 'true'"),
-    "selftests toolchain restore falls back to another release": mutate("          key: gotoolchain-${{ runner.os }}-${{ runner.arch }}-${{ steps.gover.outputs.v }}\n", "          key: gotoolchain-${{ runner.os }}-${{ runner.arch }}-${{ steps.gover.outputs.v }}\n          restore-keys: gotoolchain-\n"),
-    "selftests toolchain key loses the Go release": mutate("key: gotoolchain-${{ runner.os }}-${{ runner.arch }}-${{ steps.gover.outputs.v }}", "key: gotoolchain-const"),
-    "selftests toolchain save placed before setup-go": mutate("      - name: Go toolchain (version from prod-new/template/go.mod, setup-go cache off)", "      - name: save the Go toolchain (early)\n        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gotool-restore.outputs.cache-hit != 'true'\n        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4\n        with:\n          path: ${{ runner.tool_cache }}/go/${{ steps.gover.outputs.v }}\n          key: ${{ steps.gotool-restore.outputs.cache-primary-key }}\n\n      - name: Go toolchain (version from prod-new/template/go.mod, setup-go cache off)"),
+    "selftests toolchain restore falls back to another release": mutate("          key: gotoolarchive-${{ runner.os }}-${{ runner.arch }}-${{ steps.gover.outputs.v }}\n", "          key: gotoolarchive-${{ runner.os }}-${{ runner.arch }}-${{ steps.gover.outputs.v }}\n          restore-keys: gotoolarchive-\n"),
+    "selftests toolchain key loses the Go release": mutate("key: gotoolarchive-${{ runner.os }}-${{ runner.arch }}-${{ steps.gover.outputs.v }}", "key: gotoolarchive-const"),
+    "selftests toolchain save placed before the verified install": mutate("      - name: Go toolchain (sha256-verified go.dev archive, version pinned to prod-new/template/go.mod)", "      - name: save the Go toolchain (early)\n        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/master' && matrix.shard == 0 && steps.gotool-restore.outputs.cache-hit != 'true'\n        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4\n        with:\n          path: ${{ runner.tool_cache }}/go-archive/${{ steps.gover.outputs.v }}\n          key: ${{ steps.gotool-restore.outputs.cache-primary-key }}\n\n      - name: Go toolchain (sha256-verified go.dev archive, version pinned to prod-new/template/go.mod)"),
     "selftests drops the go clean -testcache step": mutate("        run: go clean -testcache", "        run: true"),
     "selftests save placed before the suites step": mutate("      - name: make selftests, shard", "      - name: save the Go build cache (early)\n        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4\n        with:\n          path: x\n          key: y\n\n      - name: make selftests, shard"),
     "selftests cache key loses the content hash": mutate("-${{ hashFiles('**/go.mod', '**/go.sum') }}\n", "\n"),
@@ -543,7 +546,8 @@ mutants = {
     "selftests cache restore has no fallback": mutate("          restore-keys: |\n            gobuild-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-\n", ""),
     "selftests loses the cache restore step": mutate("uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4", "uses: actions/checkout@v4"),
     "selftests uses the PR-saving actions/cache": mutate("uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4", "uses: actions/cache@v4"),
-    "selftests setup-go turns its own cache on": mutate("go-version-file: prod-new/template/go.mod\n          cache: false\n\n      - name: save the Go toolchain", "go-version-file: prod-new/template/go.mod\n          cache: true\n\n      - name: save the Go toolchain"),
+    "selftests setup-go comes back": mutate("      - name: Go build cache path", "      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5\n        with:\n          go-version-file: prod-new/template/go.mod\n          cache: false\n\n      - name: Go build cache path"),
+    "selftests install step drops the verified script": mutate("bash scripts/go-toolchain-install.sh prod-new", "bash scripts/other.sh prod-new"),
     "scaffold setup-go keeps the default cache": mutate("      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5\n        with:\n          go-version-file: prod-new/template/go.mod\n          cache: false\n", "      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5\n        with:\n          go-version-file: prod-new/template/go.mod\n"),
     "selftests loses its setup-node step": mutate("uses: actions/setup-node@", "uses: actions/checkout@"),
     "selftests setup-node pinned by a tag": mutate("actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1", "actions/setup-node@v7"),
