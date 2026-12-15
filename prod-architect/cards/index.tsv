@@ -191,7 +191,7 @@ paper:zab-primary-backup-broadcast	Zab: High-performance Broadcast for Primary-B
 paper:vector-timestamps-fidge	Timestamps in Message-Passing Systems That Preserve the Partial Ordering	Fidge	1988	Australian Computer Science Conference	https://zoo.cs.yale.edu/classes/cs426/2012/lab/bib/fidge88timestamps.pdf	distributed	replication
 paper:virtual-time-global-states-mattern	Virtual Time and Global States of Distributed Systems	Mattern	1989	Workshop on Parallel and Distributed Algorithms (North-Holland)	https://courses.csail.mit.edu/6.895/fall02/papers/Mattern/VirtTime_GlobState.pdf	distributed	replication
 paper:eventually-consistent-vogels	Eventually Consistent	Vogels	2009	Communications of the ACM	https://doi.org/10.1145/1435417.1435432	distributed	replication
-paper:fail-stutter-fault-tolerance	Fail-Stutter Fault Tolerance	Arpaci-Dusseau and Arpaci-Dusseau	2001	HotOS	n/a (no stable direct link verified)	distributed	reliability/ops
+paper:fail-stutter-fault-tolerance	Fail-Stutter Fault Tolerance	Arpaci-Dusseau and Arpaci-Dusseau	2001	HotOS VIII: Workshop on Hot Topics in Operating Systems	https://doi.org/10.1109/HOTOS.2001.990058	distributed	reliability/ops
 paper:canopy-performance-tracing	Canopy: An End-to-End Performance Tracing and Analysis System	Kaldor et al.	2017	SOSP	https://doi.org/10.1145/3132747.3132749	distributed	observability
 paper:bw-tree	The Bw-Tree: A B-tree for New Hardware Platforms	Levandoski, Lomet and Sengupta	2013	ICDE	https://doi.org/10.1109/ICDE.2013.6544834	monolith	storage
 paper:hekaton-memory-optimized-oltp	Hekaton: SQL Server's Memory-Optimized OLTP Engine	Diaconu et al.	2013	SIGMOD	https://doi.org/10.1145/2463676.2463710	monolith	transactions
