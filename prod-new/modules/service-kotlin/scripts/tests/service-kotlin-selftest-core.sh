@@ -1475,7 +1475,7 @@ _ownership() {
   own_case "a rule of part c dropped from the table" "owned by no part: .*test-sources" '/^#own test-sources c$/d'
   own_case "a wrapper unit dropped from the table" "owned by no part: .*gradle-shape\\.2" '/^#own gradle-shape.2 d$/d'
   own_case "a wrapper unit owned by two parts" "owned twice: .*gradle-shape\\.2" $'s/^#own gradle-shape.2 d$/#own gradle-shape.2 d\\\n#own gradle-shape.2 a/'
-  own_case "a wrapper unit no case runs any more" "owned but run by no case: .*gradle-shape\\.2" 's/\(dispatch "gradle-shape\)\.2 /\1-x /'
+  own_case "a wrapper unit no case runs any more" "owned but run by no case: .*gradle-shape\\.2" 's/\(dispatch "gradle-shape\)\.2 /\1 /'
 }
 DW=9 dispatch "ownership the parts' table and the rules the cases run agree, one owner each" _ownership
 # the wrapper removes only the container THIS run created: by id from --cidfile, never by name (a name may be someone else's), also after a
