@@ -29,12 +29,7 @@ prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest-core.sh	po
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	poll-no-liveness	jw_ready() {	debt: the 60 s poll for READY without the emitter pid (p205 in flight fixes it: drop this row there)
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	poll-no-liveness	jw_line() {	debt: same, jw_line (p205 in flight: drop this row there)
 prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	poll-no-liveness	jw_ready() {	debt: the 60 s poll for READY without the emitter pid (java 1d8f31a1 shape)
-prod-new/modules/service-rust/scripts/tests/service-rust-selftest.sh	poll-no-liveness	await_ready() {	debt: 10 s poll for the ready file; the wrapper pid ($LPID) is known to every caller but the loop never checks it
-prod-new/modules/service-rust/scripts/tests/service-rust-selftest.sh	poll-no-liveness	-s "$W/ticks"	debt: 20 s poll for the first tick after INT; $LPID is known but the loop does not check it
-scripts/tests/ci-status-selftest.sh	poll-no-liveness	while :; do	debt: 15 s real-time driver loop waiting for 20 waiter outputs; the waiter pids ($pids) are known but not checked
 scripts/tests/ds-gallery-selftest.sh	poll-no-liveness	seq 1 150	debt: 15 s wait for a helper's pid file; the helper's own process is not passed in (the caller could hand its pid)
 scripts/tests/ds-ui-selftest.sh	poll-no-liveness	probe_wait() {	debt: 30 s barrier on two lane marker files; the lane processes are not checked for exit
 scripts/tests/land-lock-selftest.sh	poll-no-liveness	land-lock: acquired	debt: 30 s wait for the acquired line; the subject ($pid) is known but not checked for exit
 scripts/tests/land-lock-selftest.sh	poll-no-liveness	WARNING holder	debt: 60 s wait for the warning line; the contender ($cp) is known but not checked for exit
-scripts/tests/registration-parity-selftest.sh	poll-no-liveness	scratch/x	debt: 10 s wait for the child's scratch dir; the child ($hpid) is known but not checked for exit
-scripts/tests/registration-parity-selftest.sh	poll-no-liveness	unit/up	debt: 10 s wait for the sleeper lane; the child ($hpid) is known but not checked for exit
