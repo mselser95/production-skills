@@ -58,10 +58,11 @@ master CI evidence (per-shard results.tsv) when it does.
 | `stub-contract-selftest.sh` | 18 |
 | `clock-verdict-selftest.sh` | 66 |
 | `suite-stamp-selftest.sh` | 15 |
-| `suite-stamp-carry-selftest.sh` | 15 |
+| `suite-stamp-carry-selftest.sh` | 29 |
 | `prepush-extra-inputs-replay-selftest.sh` | 16 |
 | `prepush-guard-selftest.sh` | 88 |
 | `prepush-summary-selftest.sh` | 18 |
+| `prepull-pinned-images-selftest.sh` | 13 |
 | `probe-excludes-selftest.sh` | 6 |
 | `probe-false-fail-selftest.sh` | 266 |
 | `probe-wiring-selftest.sh` | 77 |
