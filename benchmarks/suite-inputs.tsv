@@ -79,6 +79,7 @@ scripts/tests/evidence-shard-selftest.sh	scripts/tests/evidence-shard-selftest.s
 scripts/tests/flake-ledger-selftest.sh	.
 scripts/tests/forward-clock-check-selftest.sh	.
 scripts/tests/forward-clock-suites-selftest.sh	.
+scripts/tests/gocache-hygiene-selftest.sh	.
 scripts/tests/gate-cache-wiring-selftest.sh	.
 scripts/tests/gate-run-cached-selftest.sh	.
 scripts/tests/go-unit-root-selftest.sh	.
