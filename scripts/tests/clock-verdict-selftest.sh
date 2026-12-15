@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # clock-verdict-selftest.sh -- scripts/clock-verdict-check.py, the static probe that flags a selftest whose verdict depends on the
 # wall clock: (1) `timeout <N>` with N < 30 whose rc 124/137/143 is read, (2) `sleep <N>` then an assertion with no wait loop,
-# (3) a numeric elapsed-time comparison. Fixtures per pattern (flagged and clean), the allowlist rules, the repo itself, and one
+# (3) a numeric elapsed-time comparison, (4) a bounded (>= 10 s) poll loop for a file/line with no liveness check of the emitting process. Fixtures per pattern (flagged and clean), the allowlist rules, the repo itself, and one
 # mutant per pattern (dropping it must turn the matching fixture RED).
 # Why: on 2026-12-14 about ten flakes shared one root cause, a verdict on a wall-clock bound that load breaks (`timeout 4` before a fake
 # was ready, a 0.6 s cap, a 700 ms "exits at once"); the fixes were event-based. This keeps NEW ones out.
@@ -125,6 +125,73 @@ X
 chk "a comment mentioning SECONDS -lt is clean" clean elapsed-cmp <<'X'
 # [ $((SECONDS - t0)) -lt 12 ]
 X
+# ---- rule 4: poll-no-liveness
+chk "a 60 s poll for a log line with no liveness check is flagged" flagged poll-no-liveness <<'X'
+for ((i = 0; i < 600; i++)); do
+  grep -q '^READY$' "$log" 2>/dev/null && break
+  sleep 0.1
+done
+X
+chk "the one-line helper with /bin/sleep (the java jw_ready shape) is flagged" flagged poll-no-liveness <<'X'
+jw_ready() { local i; for ((i = 0; i < 600; i++)); do grep -q '^READY$' "$1" 2>/dev/null && return 0; /bin/sleep 0.1; done; return 1; }
+X
+chk "a seq-bounded poll for a file (-s), 50 s, is flagged" flagged poll-no-liveness <<'X'
+for i in $(seq 1 100); do [ -s "$f" ] && break; sleep 0.5; done
+X
+chk "a while-loop poll with a counter bound (-lt 300 x 0.1 s) is flagged" flagged poll-no-liveness <<'X'
+n=0
+while ! grep -q 'acquired' "$err" 2>/dev/null && [[ $n -lt 300 ]]; do sleep 0.1; n=$((n + 1)); done
+X
+chk "a poll whose only liveness is a different loop's kill -0 is flagged" flagged poll-no-liveness <<'X'
+while kill -0 "$a" 2>/dev/null; do sleep 1; done
+for i in $(seq 100); do [ -e "$f" ] && break; sleep 0.2; done
+X
+chk "a poll with kill -0 on the emitter and one final check is clean" clean poll-no-liveness <<'X'
+for ((i = 0; i < 600; i++)); do grep -q READY "$log" && break; kill -0 "$pid" 2>/dev/null || { grep -q READY "$log"; break; }; sleep 0.1; done
+X
+chk "a poll with wait -n in the body is clean" clean poll-no-liveness <<'X'
+for i in $(seq 200); do [ -s "$f" ] && break; wait -n 2>/dev/null; sleep 0.1; done
+X
+chk "a poll that reads /proc/<pid> is clean" clean poll-no-liveness <<'X'
+while [ ! -s "$f" ] && [ -d "/proc/$pid" ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n + 1)); done
+X
+chk "a poll with ps -p is clean" clean poll-no-liveness <<'X'
+for i in $(seq 100); do [ -e "$f" ] && break; ps -p "$pid" >/dev/null || break; sleep 0.2; done
+X
+chk "a poll through a *_alive helper is clean" clean poll-no-liveness <<'X'
+for i in $(seq 100); do [ -e "$f" ] && break; proc_alive "$pid" || break; sleep 0.2; done
+X
+chk "a multi-line poll with kill -0 on its own line is clean" clean poll-no-liveness <<'X'
+for i in $(seq 100); do
+  [ -e "$f" ] && break
+  kill -0 "$pid" 2>/dev/null || break
+  sleep 0.2
+done
+X
+chk "a poll bounded under 10 s (50 x 0.1 s) is clean" clean poll-no-liveness <<'X'
+for i in $(seq 50); do [ -e "$f" ] && break; sleep 0.1; done
+X
+chk "a loop with no file or line condition (a pace) is clean" clean poll-no-liveness <<'X'
+for i in $(seq 100); do echo "$i"; sleep 1; done
+X
+chk "a loop with no derivable bound is clean (not guessed)" clean poll-no-liveness <<'X'
+while ! grep -q READY "$log"; do sleep 1; done
+X
+chk "a poll loop inside a quoted string handed to another shell is clean" clean poll-no-liveness <<'X'
+bash -c 'for i in $(seq 600); do grep -q READY "$1" && break; sleep 0.1; done' _ "$log"
+echo "for i in $(seq 600); do grep -q x f; sleep 1; done"
+X
+chk "a poll loop in a trailing comment is clean" clean poll-no-liveness <<'X'
+echo ready   # for i in $(seq 600); do grep -q x f; sleep 1; done
+X
+chk "a poll loop written into a fake by heredoc is clean" clean poll-no-liveness <<'X'
+cat >"$d/fake" <<'F'
+for i in $(seq 600); do grep -q x f && break; sleep 0.1; done
+F
+X
+chk "a full-line comment holding a poll loop is clean" clean poll-no-liveness <<'X'
+# for i in $(seq 600); do grep -q x f && break; sleep 0.1; done
+X
 # ---- allowlist
 mk; put <<'X'
 [ $((SECONDS - t0)) -lt 12 ] || fail slow
@@ -141,6 +208,11 @@ printf 'scripts/tests/x-selftest.sh\tbogus-rule\t-lt 12\tr\n' >"$tmp/t/scripts/c
 run_probe "$probe" --root "$tmp/t"; want "an unknown rule in the allowlist is refused (exit 2)" 2 "$rc" "$out"
 printf 'scripts/tests/gone-selftest.sh\telapsed-cmp\tx\tr\n' >"$tmp/t/scripts/clock-verdict-allow.tsv"
 run_probe "$probe" --root "$tmp/t"; want "an allowlist row nothing matches is a finding (stale)" 1 "$rc" "$out" "stale allowlist row"
+mk; put <<'X'
+for i in $(seq 100); do [ -e "$f" ] && break; sleep 0.2; done
+X
+printf 'scripts/tests/x-selftest.sh\tpoll-no-liveness\tseq 100\tdebt: the emitter pid is known\n' >"$tmp/t/scripts/clock-verdict-allow.tsv"
+run_probe "$probe" --root "$tmp/t"; want "a poll-no-liveness hit is allowlistable by file + rule + fragment + reason" 0 "$rc" "$out" "1 allowlisted"
 # ---- the repo itself
 run_probe "$probe" --root "$here"; want "the repo's own selftests: every hit is allowlisted with a reason" 0 "$rc" "$out" "0 findings"
 n="$(grep -oE '[0-9]+ files' <<<"$out" | grep -oE '[0-9]+')"
@@ -151,7 +223,9 @@ if [[ "${h:-0}" -ge 1 ]]; then pass "the scan finds the known exceptions ($h hit
 # ---- mutants of the probe: dropping a pattern must flip its fixture from flagged to clean (RED here)
 mut() { # <name> <sed expr> <rule> <fixture text> [clean]: the fixture is flagged by the real probe (default) or clean (then the mutant must flag it)
   sed "$2" "$probe" >"$tmp/mut.py"; cmp -s "$probe" "$tmp/mut.py" && { fail "mutant $1: the patch did not apply"; return; }
-  mk; printf '%s\n' "$4" | put; run_probe "$tmp/mut.py" --root "$tmp/t"
+  mk; printf '%s\n' "$4" | put; run_probe "$probe" --root "$tmp/t"   # precondition: the REAL probe gives the verdict the mutant must flip (a fixture neither flagged nor clean would pass vacuously)
+  if [[ "${5:-}" == clean ]]; then [[ $rc -eq 0 ]] || { fail "mutant $1: its fixture is not clean under the real probe" "rc=$rc"; return; }; else [[ $rc -eq 1 ]] || { fail "mutant $1: its fixture is not flagged under the real probe" "rc=$rc"; return; }; fi
+  run_probe "$tmp/mut.py" --root "$tmp/t"
   if [[ "${5:-}" == clean ]]; then want "mutant $1 is RED (its clean fixture is now flagged)" 1 "$rc" "$out"
   elif [[ $rc -eq 0 ]]; then pass "mutant $1 is RED (its fixture is no longer flagged)"; else fail "mutant $1 survived" "rc=$rc"; fi
 }
@@ -165,6 +239,14 @@ read -r -d '' fx_cmp <<'F'
 F
 mut "elapsed-cmp dropped" 's/if CMP.search(seg) and/if False and/' elapsed-cmp "$fx_cmp"
 mut "clock-variable tracking dropped" 's/clock_vars.add(m.group(1))/pass/' elapsed-cmp $'t0=$SECONDS\nel=$((SECONDS - t0))\n[[ $el -le 5 ]] && ok'
+mut "poll-no-liveness dropped" 's/    out += poll_loops(rows)/    pass/' poll-no-liveness 'for i in $(seq 100); do [ -e "$f" ] && break; sleep 0.2; done'
+mut "liveness check ignored" 's/ or LIVENESS.search(loop)//' poll-no-liveness 'for i in $(seq 100); do [ -e "$f" ] && break; kill -0 "$p" 2>/dev/null || break; sleep 0.2; done' clean
+mut "10 s bound raised to 1000 s" 's/^POLL_MIN_SECONDS = 10/POLL_MIN_SECONDS = 1000/' poll-no-liveness 'for i in $(seq 100); do [ -e "$f" ] && break; sleep 0.2; done'
+mut "10 s bound dropped" 's/^POLL_MIN_SECONDS = 10/POLL_MIN_SECONDS = 0/' poll-no-liveness 'for i in $(seq 10); do [ -e "$f" ] && break; sleep 0.2; done' clean
+mut "file/line condition not required" 's/not POLL_COND.search(own) or //' poll-no-liveness 'for i in $(seq 100); do echo x; sleep 1; done' clean
+mut "quote and comment guard dropped" 's/^def _unq(text, pos):/def _unq(text, pos):\n    return True/' poll-no-liveness 'echo "x; for i in $(seq 100); do [ -e "$f" ] && break; sleep 1; done"' clean
+mut "sleep not recognised (the /bin/sleep spelling)" 's/sleep\\s+(/slxp\\s+(/' poll-no-liveness 'for i in $(seq 100); do [ -e "$f" ] && break; /bin/sleep 0.2; done'
+mut "seq bound not read" 's/\\bseq\\s+/\\bSEQ\\s+/' poll-no-liveness 'for i in $(seq 100); do [ -e "$f" ] && break; sleep 0.2; done'
 # a mutant that stops the allowlist from matching must turn the repo case RED
 sed 's/r\[2\] in ln/False/' "$probe" >"$tmp/mut.py"
 if cmp -s "$probe" "$tmp/mut.py"; then fail "mutant allowlist: the patch did not apply"
