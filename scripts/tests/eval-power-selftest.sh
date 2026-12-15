@@ -58,9 +58,10 @@ for d in ra rb rd; do printf 'hello\n' >"$tmp/$d/x/SKILL.md"; done; printf 'hell
 printf 'hellp\n' >"$tmp/rb/x/SKILL.md"; echo junk >"$tmp/rd/x/.git/HEAD"
 ta="$(python3 -I -B "$ts" "$tmp/ra")"; tb="$(python3 -I -B "$ts" "$tmp/rb")"; tc="$(python3 -I -B "$ts" "$tmp/rc/deep")"; td="$(python3 -I -B "$ts" "$tmp/rd")"
 tcase() { if [[ $2 -eq 0 ]]; then ok=$((ok + 1)); echo "ok   $1"; else failed=$((failed + 1)); echo "FAIL $1 ($ta $tb $tc $td)"; fi; }
-[[ "$ta" =~ ^[0-9a-f]{12}$ && "$ta" != "$tb" ]]; tcase "two roots differing by one byte hash differently" $?
-cp -R "$tmp/ra" "$tmp/re"; [[ "$(python3 -I -B "$ts" "$tmp/re")" == "$ta" ]]; tcase "same content at two paths hashes the same" $?
-[[ "$td" == "$ta" ]]; tcase "VCS metadata dirs are ignored" $?
+if [[ "$ta" =~ ^[0-9a-f]{12}$ && "$ta" != "$tb" ]]; then tcase "two roots differing by one byte hash differently" 0; else tcase "two roots differing by one byte hash differently" 1; fi
+cp -R "$tmp/ra" "$tmp/re"
+if [[ "$(python3 -I -B "$ts" "$tmp/re")" == "$ta" ]]; then tcase "same content at two paths hashes the same" 0; else tcase "same content at two paths hashes the same" 1; fi
+if [[ "$td" == "$ta" ]]; then tcase "VCS metadata dirs are ignored" 0; else tcase "VCS metadata dirs are ignored" 1; fi
 # run.sh records it only from EVAL_SKILLS_ROOT (a mutation setting it from the git sha is caught by the row selftest)
 # mutations
 sed 's/r.get("skill_sha"))$/None)/' "$subject" >"$tmp/mut-pool.py"
@@ -68,7 +69,7 @@ sed 's/for a in range(lo, hi + 1) if pm(a) <= pobs \* (1 + 1e-9))  # MUT:two-sid
 sed 's/d\["skill_sha"\] = d\["skill_tree_sha"\]/pass/' "$subject" >"$tmp/mut-tree.py"
 cmp -s "$subject" "$tmp/mut-tree.py" && { failed=$((failed + 1)); echo "FAIL mutation no-tree-sha did not apply"; }
 sed 's/h.update(data)/pass/' "$ts" >"$tmp/mut-ts.py"; ta2="$(python3 -I -B "$tmp/mut-ts.py" "$tmp/ra")"; tb2="$(python3 -I -B "$tmp/mut-ts.py" "$tmp/rb")"
-[[ "$ta2" == "$tb2" ]]; tcase "MUT treesha ignoring bytes -> one-byte case RED" $?
+if [[ "$ta2" == "$tb2" ]]; then tcase "MUT treesha ignoring bytes -> one-byte case RED" 0; else tcase "MUT treesha ignoring bytes -> one-byte case RED" 1; fi
 cmp -s "$subject" "$tmp/mut-pool.py" && { failed=$((failed + 1)); echo "FAIL mutation pool-trees did not apply"; }
 cmp -s "$subject" "$tmp/mut-side.py" && { failed=$((failed + 1)); echo "FAIL mutation two-sided did not apply"; }
 chk_red() { local out; out="$(python3 -I -B "$3" --json "$2" 2>&1)"
