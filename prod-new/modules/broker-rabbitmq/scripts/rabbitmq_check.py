@@ -531,6 +531,144 @@ def alert_cases(src):
     return found
 
 
+# ---- a strict YAML subset (block maps/lists, flow lists/maps, scalars); anything else raises (same reader as db-sqlserver)
+class YErr(Exception): pass
+def ycut(line):
+    q = None
+    for i, ch in enumerate(line):
+        if q:
+            if ch == q: q = None
+        elif ch in "\"'": q = ch
+        elif ch == "#" and (i == 0 or line[i-1] in " \t"): return line[:i]
+    return line
+def yscalar(t):
+    t = t.strip()
+    if t[:1] == '"':
+        if len(t) < 2 or t[-1] != '"': raise YErr("bad double quote: " + t)
+        return re.sub(r'\\(["\\])', r"\1", t[1:-1])
+    if t[:1] == "'":
+        if len(t) < 2 or t[-1] != "'": raise YErr("bad single quote: " + t)
+        return t[1:-1].replace("''", "'")
+    if t == "" or t[0] in "&*!|>%@`" or " #" in t: raise YErr("unsupported scalar: " + t)
+    if t in ("true", "false"): return t == "true"
+    if t in ("null", "~"): return None
+    if re.fullmatch(r"-?\d+", t): return int(t)
+    if re.fullmatch(r"-?\d+\.\d+", t): return float(t)
+    return t
+def yflow(s, i, key=False):
+    while i < len(s) and s[i] == " ": i += 1
+    if i >= len(s): raise YErr("unexpected end of flow value")
+    c = s[i]
+    if c == "[":
+        i += 1; out = []
+        while True:
+            while s[i] == " ": i += 1
+            if s[i] == "]": return out, i + 1
+            v, i = yflow(s, i); out.append(v)
+            while s[i] == " ": i += 1
+            if s[i] == ",": i += 1
+            elif s[i] != "]": raise YErr("bad flow list")
+    if c == "{":
+        i += 1; out = {}
+        while True:
+            while s[i] == " ": i += 1
+            if s[i] == "}": return out, i + 1
+            k, i = yflow(s, i, True)
+            while s[i] == " ": i += 1
+            if s[i] != ":": raise YErr("bad flow map")
+            v, i = yflow(s, i + 1); out[k] = v
+            while s[i] == " ": i += 1
+            if s[i] == ",": i += 1
+            elif s[i] != "}": raise YErr("bad flow map")
+    if c in "\"'":
+        j = i + 1
+        while j < len(s) and s[j] != c:
+            j += 2 if (c == '"' and s[j] == "\\") else 1
+        return yscalar(s[i:j+1]), j + 1
+    j = i
+    while j < len(s) and s[j] not in ",]}" and not (key and s[j] == ":"): j += 1
+    return yscalar(s[i:j]), j
+def yvalue(rest):
+    if rest[0] in "[{":
+        v, i = yflow(rest, 0)
+        if rest[i:].strip(): raise YErr("trailing text after flow value: " + rest)
+        return v
+    return yscalar(rest)
+def ykv(c):
+    q = None
+    for i, ch in enumerate(c):
+        if q:
+            if ch == q: q = None
+        elif ch in "\"'": q = ch
+        elif ch == ":" and (i + 1 == len(c) or c[i+1] == " "): return yscalar(c[:i]), c[i+1:].strip()
+    return None
+def ymap(L, i, ind):
+    d = {}
+    while i < len(L) and L[i][0] == ind:
+        c = L[i][1]
+        if c.startswith("- ") or c == "-": raise YErr("list item inside a mapping: " + c)
+        kv = ykv(c)
+        if not kv: raise YErr("not a key: value line: " + c)
+        k, rest = kv
+        if k in d: raise YErr("duplicate key " + str(k))
+        if rest == "":
+            if i + 1 < len(L) and L[i+1][0] > ind: v, i = yblock(L, i + 1, L[i+1][0])
+            elif i + 1 < len(L) and L[i+1][0] == ind and L[i+1][1].startswith("- "): v, i = yseq(L, i + 1, ind)
+            else: v = None; i += 1
+        else: v = yvalue(rest); i += 1
+        d[k] = v
+    if i < len(L) and L[i][0] > ind: raise YErr("bad indentation near: " + L[i][1])
+    return d, i
+def yseq(L, i, ind):
+    out = []
+    while i < len(L) and L[i][0] == ind and (L[i][1].startswith("- ") or L[i][1] == "-"):
+        rest = L[i][1][1:].strip()
+        if rest == "":
+            if i + 1 < len(L) and L[i+1][0] > ind: v, i = yblock(L, i + 1, L[i+1][0])
+            else: v = None; i += 1
+        elif rest[0] not in "\"'[{" and ykv(rest):
+            L[i] = (ind + 2, rest); v, i = ymap(L, i, ind + 2)
+        else: v = yvalue(rest); i += 1
+        out.append(v)
+    return out, i
+def yblock(L, i, ind):
+    return yseq(L, i, ind) if (L[i][1].startswith("- ") or L[i][1] == "-") else ymap(L, i, ind)
+def yaml_load(text):
+    L = []
+    for raw in text.split("\n"):
+        c = ycut(raw).rstrip()
+        if not c.strip(): continue
+        lead = c[:len(c) - len(c.lstrip())]
+        if "\t" in lead: raise YErr("tab indentation")
+        if c.strip() in ("---", "..."): raise YErr("document markers are outside the subset")
+        L.append((len(lead), c.strip()))
+    if not L: return {}
+    v, i = yblock(L, 0, L[0][0])
+    if i != len(L): raise YErr("unparsed lines from: " + L[i][1])
+    return v
+
+# NOTE: only alerts that HAVE a rule are compared; a firing entry for a name with no rule is not policed here (db-sqlserver 0c765a31 flags it as a
+# severity mismatch: the two modules differ on that edge, a follow-up finding).
+# a FIRING exp_alerts entry must carry the rule's severity in exp_labels: a structured parse (any key order, any quoting, flow or block), one finding per entry
+try:
+    sev_ = {}
+    for g_ in (yaml_load(rules).get("groups") or []):
+        for r_ in (g_.get("rules") or []):
+            if isinstance(r_, dict) and "alert" in r_:
+                sev_[r_["alert"]] = (r_.get("labels") or {}).get("severity") if isinstance(r_.get("labels") or {}, dict) else None
+    for t_ in (yaml_load(tests_raw).get("tests") or []):
+        for c_ in ((t_ or {}).get("alert_rule_test") or []):
+            ea_ = c_.get("exp_alerts") if isinstance(c_, dict) else None
+            if not isinstance(ea_, list):
+                continue
+            for e_ in ea_:
+                lb_ = e_.get("exp_labels") if isinstance(e_, dict) else None
+                got_ = lb_.get("severity") if isinstance(lb_, dict) else None
+                if c_.get("alertname") in sev_ and got_ != sev_[c_.get("alertname")]:
+                    red("alert-tested", "%s: a firing exp_alerts entry does not carry the rule's severity in exp_labels (%r, the rule says %r)" % (c_.get("alertname"), got_, sev_.get(c_.get("alertname"))))
+except (YErr, AttributeError, TypeError, IndexError) as e_:
+    red("alert-tested", "rabbitmq.rules(.test).yml is outside the supported YAML subset or malformed: %s" % e_)
+
 case_state = {}
 for an, kind in alert_cases(tests_raw):
     case_state.setdefault(an, {}).setdefault(kind, 0)
