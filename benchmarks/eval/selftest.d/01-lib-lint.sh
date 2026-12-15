@@ -220,3 +220,41 @@ for m in "drop:s/(( (checked - 1) % shard_n != shard_i ))/(( (checked - 1) % sha
   if cmp -s "$here/lint.sh" "$lsh/m-$mid/lint.sh"; then note "7sh-$mid mutation applied" 1 "sed changed nothing"; continue; fi
   kp="$(lshard "$lsh/m-$mid" "$lsh/c")"; if [[ "$kp" == *"$want"* ]]; then r=0; else r=1; fi; note "7sh-$mid mutant lint.sh (a shard $([[ $mid == drop ]] && echo drops a task || echo double-runs a task)) is RED on '$want'" "$r" "got: $kp"
 done
+# 7ln: every lint failure prints the evidence line `<file>:<line>: <rule>: <reason>` after its FAIL line (a red eval lint must be diagnosable from a CI log),
+# one case per failure class on a planted bad fixture; exit codes are the 7a-7f cases' (unchanged). A mutant lint.sh without the evidence printf is RED.
+ln_case() { # name root want_rc ERE-for-the-evidence-line
+  local out rc; out="$(bash "$here/lint.sh" "$2" 2>&1)"; rc=$?
+  if [[ $rc -eq $3 ]] && grep -Eq -- "$4" <<<"$out"; then r=0; else r=1; fi; note "$1" "$r" "rc=$rc want=$3, wanted /$4/ in: $(echo "$out" | tail -n 4 | tr '\n' ' ')"
+}
+# missing key
+mktask "$tmp/ln-key" prod-review t-key heldout good >/dev/null
+python3 -I -B -c 'import json,sys; p=sys.argv[1]; t=json.load(open(p)); del t["kind"]; json.dump(t,open(p,"w"),indent=2)' "$tmp/ln-key/prod-review/t-key/task.json"
+ln_case "7ln1 key missing: evidence line names task.json:<line>: task-json-key-missing" "$tmp/ln-key" 1 "task\.json:[0-9]+: task-json-key-missing: task\.json missing key 'kind'"
+# wrong type on a pretty-printed task.json: the line is the key's own line, the value is a bare number (never a string)
+mktask "$tmp/ln-type" prod-review t-type heldout good >/dev/null
+python3 -I -B -c 'import json,sys; p=sys.argv[1]; t=json.load(open(p)); t["timeout_s"]=-5; json.dump(t,open(p,"w"),indent=2)' "$tmp/ln-type/prod-review/t-type/task.json"
+want_ln="$(grep -n '"timeout_s"' "$tmp/ln-type/prod-review/t-type/task.json" | head -n 1 | cut -d: -f1)"
+ln_case "7ln2 wrong type: evidence line carries the key's own line ($want_ln) and the value" "$tmp/ln-type" 1 "task\.json:$want_ln: task-json-key-type: task\.json key 'timeout_s' has the wrong type/value \[value=-5\]"
+# a string value is never echoed (could be secret-shaped): only its type
+mktask "$tmp/ln-sec" prod-review t-sec heldout good >/dev/null
+python3 -I -B -c 'import json,sys; p=sys.argv[1]; t=json.load(open(p)); t["timeout_s"]="ghp_PLANTEDNOTASECRET0000000000000000000"; json.dump(t,open(p,"w"))' "$tmp/ln-sec/prod-review/t-sec/task.json"
+secout="$(bash "$here/lint.sh" "$tmp/ln-sec" 2>&1)"; if grep -q 'value=<str>' <<<"$secout" && ! grep -q 'PLANTEDNOTASECRET' <<<"$secout"; then r=0; else r=1; fi; note "7ln3 a string value is printed as its type only, never the value" "$r" "$(echo "$secout" | tail -n 3 | tr '\n' ' ')"
+mktask "$tmp/ln-leak" prod-review t-leak heldout good "Please run prod-review on this repo." >/dev/null
+ln_case "7ln4 skill leak: task.json:<line>: prompt-names-skill" "$tmp/ln-leak" 1 "task\.json:[0-9]+: prompt-names-skill: prompt names the skill 'prod-review'"
+mktask "$tmp/ln-vac" prod-review t-vac heldout always0 >/dev/null
+ln_case "7ln5 vacuous grader: grade.sh:<line>: grader-not-red" "$tmp/ln-vac" 1 "t-vac/grade\.sh:[0-9]+: grader-not-red: grader exit 0 on the UNSOLVED"
+mktask "$tmp/ln-nev" prod-review t-nev heldout always1 >/dev/null
+ln_case "7ln6 grader always red: grade.sh:<line>: grader-not-green" "$tmp/ln-nev" 1 "t-nev/grade\.sh:[0-9]+: grader-not-green: grader exit 1 on the REFERENCE"
+mktask "$tmp/ln-nohold" prod-review t-dev dev good >/dev/null
+ln_case "7ln7 no heldout: <skill dir>:<line>: heldout-missing" "$tmp/ln-nohold" 1 "prod-review:[0-9]+: heldout-missing: no heldout task for this skill"
+mktask "$tmp/ln-var" prod-review t-var heldout good >/dev/null
+mkdir -p "$tmp/ln-var/prod-review/t-var/prompt.variants"; echo "too short" >"$tmp/ln-var/prod-review/t-var/prompt.variants/v1.md"
+ln_case "7ln8 variant: prompt.variants/v1.md:<line>: variant-short" "$tmp/ln-var" 1 "prompt\.variants/v1\.md:[0-9]+: variant-short: variant v1 is shorter than 40 characters"
+mktask "$tmp/ln-nox" prod-review t-nox heldout good >/dev/null; chmod -x "$tmp/ln-nox/prod-review/t-nox/grade.sh"
+ln_case "7ln9 grade.sh not executable: grade.sh:<line>: task-script-missing" "$tmp/ln-nox" 1 "t-nox/grade\.sh:[0-9]+: task-script-missing: grade\.sh missing or not executable"
+# mutant: the evidence printf removed -> the same planted fixtures lose their evidence line (RED), the FAIL line and the exit code stay
+m="$tmp/mut-lnev"; rm -rf "$m"; mkdir -p "$m/lib"; cp "$here/lint.sh" "$m/"; cp "$here/lib/workdir.sh" "$here/lib/plandiff.py" "$here/lib/keepcell.py" "$m/lib/"
+sed -i.bak "/^  printf '        %s:%s: %s: %s%s/d" "$m/lint.sh"; rm -f "$m/lint.sh.bak"
+if cmp -s "$m/lint.sh" "$here/lint.sh"; then r=1; else r=0; fi; note "7ln10 evidence-drop mutation applied" "$r" "sed changed nothing"
+mout="$(bash "$m/lint.sh" "$tmp/ln-key" 2>&1)"; mrc=$?
+if [[ $mrc -eq 1 && "$mout" == *"missing key 'kind'"* ]] && ! grep -Eq "task\.json:[0-9]+: task-json-key-missing" <<<"$mout"; then r=0; else r=1; fi; note "7ln11 mutant lint.sh (no evidence line) loses the file:line:rule line; FAIL line and exit 1 stay, so 7ln1 is RED on it" "$r" "rc=$mrc $(echo "$mout" | tail -n 3 | tr '\n' ' ')"
