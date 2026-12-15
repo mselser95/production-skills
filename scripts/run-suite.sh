@@ -10,6 +10,10 @@ s=${1:-}
 [[ -n "$s" && -f "$s" ]] || { echo "usage: scripts/run-suite.sh <suite file, repo-relative>" >&2; exit 2; }
 d=$(bash scripts/suite-stamp.sh digest "$s") || exit 2   # BEFORE the run: an edit made while it runs must not be stamped as tested
 c=$(bash scripts/suite-stamp.sh anchor "$s") || exit 2     # HEAD the stamp is anchored to (empty when the inputs were dirty: no upstream carry)
+# shellcheck source=private-gocache.sh
+if [[ -r scripts/private-gocache.sh ]]; then . scripts/private-gocache.sh; else pgc_enter() { :; }; pgc_leave() { :; }; fi   # a fixture repo (suite-stamp-selftest) copies only this file + suite-stamp.sh; gocache-hygiene-selftest (C) fails a real checkout without the helper
+pgc_enter || exit 2   # p225: the suite builds Go in temp trees; its cache is private and removed below, the shared one is never written
 bash "$s"; rc=$?
+pgc_leave
 bash scripts/suite-stamp.sh write "$s" "$rc" "$d" "$c" || { echo "run-suite: the suite exited $rc but its stamp could not be written" >&2; exit 2; }
 exit "$rc"

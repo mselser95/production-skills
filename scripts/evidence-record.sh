@@ -172,6 +172,10 @@ IFS=$' \t\n'
 _cs_d=.; [[ "$0" == */* ]] && _cs_d=${0%/*}
 # shellcheck source=run-once.sh
 \. "$_cs_d/run-once.sh"
+# shellcheck source=private-gocache.sh
+# A fixture repo that copies only run-once.sh + evidence-record.sh (scripts/tests/evidence-record-selftest.sh) has no helper: its suites run on the caller's
+# GOCACHE, as before. A real checkout always has it; scripts/tests/gocache-hygiene-selftest.sh (C) fails when the file is absent or this line is not its source.
+if [[ -r "$_cs_d/private-gocache.sh" ]]; then \. "$_cs_d/private-gocache.sh"; else pgc_enter() { :; }; pgc_leave() { :; }; fi
 # GATE_CACHE (the cache mode: on | readonly | verify | off; unset or empty = on) must survive the clean start, or
 # `GATE_CACHE=off make selftests` would be ignored and the suite served from the cache anyway. GATE_CACHE_DIR (where the
 # cache lives) must too: the wrapper's refusal message advises it when there is no usable HOME or XDG_CACHE_HOME. This
@@ -280,6 +284,7 @@ AGG_IDS=(probe-selftests)
 RUNNER_HELPERS=(
   scripts/run-once.sh
   scripts/gate-run-cached.sh
+  scripts/private-gocache.sh
 )
 (( ${#GATES[@]} > 0 )) || { echo "evidence-record: ZERO gates declared -- a record over nothing attests nothing" >&2; exit 2; }
 
@@ -527,7 +532,14 @@ record_cache_hit() { # SUITE HITLINE: a CI-mode HIT is ATTESTED, never executed:
   cnt=$(printf '%s\n' "$2" | sed -n 's/^gate-cache: COUNT \([0-9]\{1,9\}\)$/\1/p' | tail -n 1)
   if [[ -n "$cnt" ]]; then printf 'v1\t%s\t%s\t%s\t%s\n' "$1" "$key" "${EVIDENCE_RUN_ID:-}" "$cnt" >>"${f%cache-hits.tsv}cache-counts.tsv"; fi # MUT:cicount
 }
-suite_step() { # SUITE: ONE suite, the way `--run selftests` has always run it (the sequential loop and every pool worker call this one function). Prints what follows the name on stdout: ok | cached + the wrapper's line | FAIL + the detail. Returns 0 (passed or served from the cache: SS_CACHED says which) or 1 (FAIL)
+suite_step() { # SUITE: suite_step_run inside ONE private GOCACHE (scripts/private-gocache.sh, p225): a suite that builds Go in a temp tree never writes the shared cache
+  local t=$1 rc
+  pgc_enter || return 1
+  suite_step_run "$t"; rc=$?
+  pgc_leave
+  return "$rc"
+}
+suite_step_run() { # SUITE: ONE suite, the way `--run selftests` has always run it (the sequential loop and every pool worker call this one function). Prints what follows the name on stdout: ok | cached + the wrapper's line | FAIL + the detail. Returns 0 (passed or served from the cache: SS_CACHED says which) or 1 (FAIL)
   local t=$1 tl rc cached ef plain
   cached=0
   if cache_allowed && cache_wrapper_args "$t"; then
