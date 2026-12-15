@@ -32,6 +32,10 @@
 #           `estimate<TAB>seconds` (suite weight / 4 workers + the static checks). It reads git objects and the CURRENT tree's
 #           mapping data (benchmarks/*.tsv), so it replays any historical diff against today's mapping; the recall measure uses it
 #           (notes/papers/2026-12-12-prepush-selection-recall.md). Exit 0.
+#   --list-stale  READ-ONLY, runs nothing (a --plan): print `stale<TAB><suite>` for every suite this push would run whose passing stamp for the
+#           current inputs (scripts/suite-stamp.sh check; SUITE_STAMP_DIR honoured) is missing or stale; a host-incapable suite (rc 4) is not stale.
+#           scripts/land-lock.sh's preflight uses it to refresh those OUTSIDE the lock. Exit 0.
+#   --red-only  run ONLY the red-master check (the verdict code below, unchanged) and exit: 0 not red / fix declared, 1 REFUSED. Same env.
 # Exit: 0 clean, 1 a check failed or heavy suites need PREPUSH_HEAVY=ok, 2 the guard itself could not run (never a pass).
 # Red master: a push is REFUSED (exit 1) while the newest CONCLUDED CI run among ALL ancestors of origin/master, newest first (git rev-list --topo-order, fetched first; NOT the first-parent line,
 #   which merge-landed pushes hide the red on the second parent of; success or failure; cancelled, pending and run-less commits are walked past, up to PREPUSH_RED_WALK=60) is a failure, because a push onto a red master cannot tell its own
@@ -42,12 +46,14 @@
 set -uo pipefail
 
 self=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")
-base=""; head=""; plan=0
+base=""; head=""; plan=0; liststale=0; redonly=0
 while (( $# )); do
   case "$1" in
     --base) base="${2:-}"; shift 2 ;;
     --head) head="${2:-}"; shift 2 ;;
     --plan) plan=1; shift ;;
+    --list-stale) plan=1; liststale=1; shift ;;
+    --red-only) redonly=1; shift ;;
     *) echo "prepush-guard: unknown argument '$1'" >&2; exit 2 ;;
   esac
 done
@@ -112,6 +118,7 @@ if [[ "$plan" == 0 && -z "${PREPUSH_IN_WT:-}" && -z "${CI:-}${GITHUB_ACTIONS:-}"
 fi
 }
 red_master_check start
+[[ "$redonly" == 1 ]] && exit 0
 
 
 TMPBASE="${TMPDIR:-/tmp}"
@@ -458,6 +465,16 @@ fi
 wait
 
 # ---- plan: print, run nothing -------------------------------------------------------------------------------------------------------
+if [[ "$plan" == 1 && "$liststale" == 1 ]]; then
+  if [[ -f scripts/suite-stamp.sh && -f "$T/plan.out" ]]; then
+    while IFS=$'\t' read -r kind what s _; do
+      [[ "$kind" == select && "$what" == suite ]] || continue
+      bash scripts/suite-stamp.sh check "$s" >/dev/null 2>&1; strc=$?
+      [[ "$strc" == 0 || "$strc" == 4 ]] || printf 'stale\t%s\n' "$s"
+    done < "$T/plan.out"
+  fi
+  exit 0
+fi
 if [[ "$plan" == 1 ]]; then
   { while IFS=$'\t' read -r name _; do [[ -n "$name" ]] && printf 'select\tjob\t%s\t5\n' "$name"; done < "$T/jobs"; [[ -f "$T/plan.out" ]] && cat "$T/plan.out"; } 
   wsum=$(cat "$T/plan.wsum" 2>/dev/null || echo 0)
