@@ -939,6 +939,10 @@ def rule_obs():
             if "exp_alerts" not in c or not isinstance(c["exp_alerts"], list):
                 fail("OBS", rel(tp), "a case for %s at %s has an omitted, bare or null exp_alerts: undeclared (use [] for quiet)" % (an, c.get("eval_time")))
                 continue
+            for e_ in c["exp_alerts"]:   # a firing entry carries the rule's own severity, else it cannot match what the rule raises
+                sv_ = ((e_ or {}).get("exp_labels") or {}).get("severity") if isinstance(e_, dict) else None
+                if an in alerts and sv_ != (alerts[an].get("labels") or {}).get("severity"):
+                    fail("OBS", rel(tp), "a firing exp_alerts entry of %s has exp_labels severity %r, the rule's is %r" % (an, sv_, (alerts[an].get("labels") or {}).get("severity")))
             tgt = firing if c["exp_alerts"] else quiet
             tgt[an] = tgt.get(an, 0) + 1
     for name in alerts:
