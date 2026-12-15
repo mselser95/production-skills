@@ -28,7 +28,9 @@ prod-new/modules/service-java/scripts/tests/service-java-c-selftest.sh	prod-new/
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftest.sh	prod-new/modules/service-kotlin	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-b-selftest.sh	prod-new/modules/service-kotlin	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-c-selftest.sh	prod-new/modules/service-kotlin	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
-prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh	prod-new/modules/service-scala	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
+prod-new/modules/service-scala/scripts/tests/service-scala-a-selftest.sh	prod-new/modules/service-scala	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
+prod-new/modules/service-scala/scripts/tests/service-scala-b-selftest.sh	prod-new/modules/service-scala	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
+prod-new/modules/service-scala/scripts/tests/service-scala-c-selftest.sh	prod-new/modules/service-scala	prod-new/modules/service-go	prod-new/modules/monorepo-root	scripts/assemble.py
 scripts/tests/integration-train-b-selftest.sh	scripts/integration-train.py	scripts/tests/lib/integration-train-fixture.sh
 scripts/tests/integration-train-a-selftest.sh	scripts/integration-train.py	scripts/tests/lib/integration-train-fixture.sh
 prod-new/modules/db-opensearch/scripts/tests/opensearch-selftest.sh	prod-new/modules/db-opensearch

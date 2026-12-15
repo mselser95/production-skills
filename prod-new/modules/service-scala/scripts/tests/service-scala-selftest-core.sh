@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2015,SC2016,SC2030,SC2031
-# service-scala-selftest.sh: drives service-scala-check.sh against the real template (green control) and
+# service-scala-selftest-core.sh (run as service-scala-{a,b}-selftest.sh): drives service-scala-check.sh against the real template (green control) and
 # against one mutation per rule. Every case asserts that the mutation APPLIED (a vacuous edit is a failure)
 # and that the check goes RED with that rule's name AND the failure message. Hermetic, seconds.
 #   SELFTEST_CHECK=PATH      run another copy of the check (the neuter script uses it)
 #   SELFTEST_ONLY=REGEX      run only the cases whose call text (rule and label) matches; fails when it matches none
+#   SELFTEST_PART=a|b|c       run the rules the #own table gives that part (SELFTEST_ONLY wins when set)
+#   SELFTEST_OWNERSHIP_ONLY=1 print the ownership verdict and stop
 #   SELFTEST_JOBS=N          pool width (default nproc, at most 4; 1 = serial)
 #   The pool's control lock is a noclobber file create, not `mkdir`: the CI image's mkdir (uutils coreutils 0.10.0) is not atomic under parallel callers.
 #   SELFTEST_COUNT_ONLY=1    print `would run: N ok` (the number of cases the full run counts as ok: every dispatch is exactly one, plus the scratch-size case) and stop; counted by the SAME dispatch calls
@@ -19,6 +21,86 @@ if [ -f "$MOD/module.json" ]; then MANI=1; echo "manifest cases: run"; else MANI
 [ -z "${SELFTEST_ANNOUNCE_ONLY:-}" ] || exit 0
 CNT=${SELFTEST_COUNT_ONLY:-}
 TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
+# ---- PARTS. The repo runs this engine as service-scala-{a,b,c}-selftest.sh (the whole took ~133 s of CI median, over the 55 s a part may take);
+# each wrapper sets SELFTEST_PART and runs this file. A part runs the rules the table below gives it: every rule (the first word of a
+# case's call text) owned by EXACTLY ONE part. A rule the source runs (a `mut`/`mutfn` first word or a `dispatch "<rule> ..."`) that no row
+# owns, a row whose rule no case uses, and a rule owned twice are each a FAIL in EVERY part, so a rule cannot fall out of the union unnoticed.
+# The wrapper harness is ONE rule per wrapper (`wrapper` = the in-jdk.sh cases, `wrapper-audit` = the audit.sh cases), each owned by one part: a harness two parts run is paid twice.
+# SELFTEST_ONLY (set, a regex over the call text) wins over SELFTEST_PART; neither set = every case (the module's single suite).
+# `control` runs in every part and is owned by none. SELFTEST_OWNERSHIP_ONLY=1 prints the ownership verdict and stops (the suite runs it on mutated copies of this file).
+#own alert-rules a
+#own ancestors c
+#own arch-test c
+#own ascii c
+#own base-ref c
+#own base-split c
+#own build-argv c
+#own build-files c
+#own build-no-version c
+#own build-outputs c
+#own canary c
+#own closed-world b
+#own core-purity c
+#own dependencies-block c
+#own dockerfile c
+#own endpoints c
+#own env-one-place c
+#own exact-pins c
+#own files c
+#own forbidden-deps c
+#own gitignore c
+#own gradle-shape a
+#own harness a
+#own host-guard a
+#own image-digest c
+#own lock-reach c
+#own locking c
+#own main-purity b
+#own manifest c
+#own native-mode a
+#own observability c
+#own ownership a
+#own packages c
+#own pinned-infrastructure b
+#own production-yaml c
+#own readable c
+#own repositories c
+#own secrets c
+#own self-count c
+#own service-name c
+#own shipped c
+#own static-analysis c
+#own suppressions b
+#own targets c
+#own test-reports c
+#own test-sources b
+#own toolchain c
+#own usage a
+#own verification c
+#own workflow-paths c
+#own wrapper a
+#own wrapper-audit b
+#own wrapper-pin c
+#own zones b
+# sj_ownership FILE: prints one line per violation; returns 0 when the table and the rules FILE runs agree, one owner each
+sj_ownership() { local src="$1" used owned dup miss extra
+  used="$({ grep -oE '^[[:space:]]*(mut|mutfn)[[:space:]]+[a-z0-9-]+' "$src" | awk '{print $2}'; grep -oE '(^|[^a-zA-Z_])dispatch[[:space:]]+"[a-z0-9-]+' "$src" | sed 's/.*"//'; } | grep -vxE 'control|planted' | sort -u)"
+  owned="$(grep -E '^#own [a-z0-9-]+ [abc]$' "$src" | awk '{print $2}' | sort)"
+  dup="$(uniq -d <<<"$owned")"; miss="$(comm -23 <(printf '%s\n' "$used") <(uniq <<<"$owned"))"; extra="$(comm -13 <(printf '%s\n' "$used") <(uniq <<<"$owned"))"
+  [ -z "$used" ] && echo "no rule found in $src (the extraction is broken)"
+  [ -z "$dup" ] || echo "owned twice: $(tr '\n' ' ' <<<"$dup")"
+  [ -z "$miss" ] || echo "owned by no part: $(tr '\n' ' ' <<<"$miss")"
+  [ -z "$extra" ] || echo "owned but run by no case: $(tr '\n' ' ' <<<"$extra")"
+  [ -n "$used" ] && [ -z "$dup$miss$extra" ]; }
+if [ -n "${SELFTEST_OWNERSHIP_ONLY:-}" ]; then
+  if sj_out="$(sj_ownership "$HERE/service-scala-selftest-core.sh")"; then echo "ownership: ok"; exit 0; else echo "FAIL ownership: $sj_out"; exit 1; fi
+fi
+if [ -z "${SELFTEST_ONLY:-}" ] && [ -n "${SELFTEST_PART:-}" ]; then
+  case "$SELFTEST_PART" in a|b|c) :;; *) echo "service-scala-selftest: SELFTEST_PART must be a, b or c" >&2; exit 2;; esac
+  sj_rules="$(grep -E "^#own [a-z0-9-]+ $SELFTEST_PART\$" "$HERE/service-scala-selftest-core.sh" | awk '{print $2}' | paste -sd'|' -)"
+  [ -n "$sj_rules" ] || { echo "service-scala-selftest: part $SELFTEST_PART owns no rule" >&2; exit 2; }
+  SELFTEST_ONLY="^(control|$sj_rules)( |\$)"
+fi
 # Cases are hermetic and tiny: never run on the host (a runaway must die with a container).
 if [ -z "$CNT" ] && [ ! -e /.dockerenv ] && [ -z "${SELFTEST_ALLOW_HOST:-}" ] && [ "${GITHUB_ACTIONS:-}" != true ]; then echo "service-scala-selftest: run it inside ps-ci:26.04 with -e TMPDIR=/tmp (SELFTEST_ALLOW_HOST=1 overrides; a hosted GitHub runner is a throwaway VM and is let through)" >&2; exit 2; fi
 W="$(mktemp -d "${TMPDIR:-/tmp}/service-scala-selftest.XXXXXX")"
@@ -1223,7 +1305,7 @@ dispatch "native-mode CI=true is refused" _native
 # the host guard: with no /.dockerenv (simulated by pointing the test at a path that does not exist) and no override it refuses
 # (exit 2); GITHUB_ACTIONS=true (a throwaway hosted runner) and SELFTEST_ALLOW_HOST=1 let it through
 _hostguard() {
-  gsrc="$(sed -e 's#/\.dockerenv#/.no-such-dockerenv#' -e "s#^HERE=.*#HERE=\"$HERE\"#" "$HERE/service-scala-selftest.sh")"
+  gsrc="$(sed -e 's#/\.dockerenv#/.no-such-dockerenv#' -e "s#^HERE=.*#HERE=\"$HERE\"#" "$HERE/service-scala-selftest-core.sh")"
   if grep -q 'no-such-dockerenv' <<<"$gsrc"; then
     env -u GITHUB_ACTIONS -u SELFTEST_ALLOW_HOST SELFTEST_ONLY='^control$' SELFTEST_JOBS=1 bash <(printf '%s\n' "$gsrc") >/dev/null 2>&1; [ $? -eq 2 ] && ok || bad "host guard: no container and no override must exit 2"
     # "let through" = the guard does not fire AND the suite runs its control case and prints its own summary (SELFTEST_ONLY='^control$' keeps the nested run to that one case)
@@ -1282,7 +1364,7 @@ chmod +x "$JB/docker"
 JFOREIGN=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee; }
 # jw_ready LOG: wait (at most 60 s) until the fake docker has installed its signal traps (a line READY): a signal sent on a clock alone can land on a loaded host before the client or the wrapper is armed
 jw_ready() { local i; for ((i = 0; i < 600; i++)); do grep -q '^READY$' "$1" 2>/dev/null && return 0; /bin/sleep 0.1; done; return 1; }
-jw_line() { local i; for ((i = 0; i < 600; i++)); do grep -q "$2" "$1" 2>/dev/null && return 0; /bin/sleep 0.1; done; return 1; }   # jw_line LOG REGEX: wait (at most 60 s) for an event line
+jw_line() { local i; for ((i = 0; i < 600; i++)); do grep -q "$2" "$1" 2>/dev/null && return 0; if [ -n "${3:-}" ] && ! kill -0 "$3" 2>/dev/null; then grep -q "$2" "$1" 2>/dev/null; return; fi; /bin/sleep 0.1; done; return 1; }   # jw_line LOG REGEX [PID]: wait for an event line; once PID (the emitting wrapper) has exited, one last grep and stop, the 60 s is only a hang guard
 # jw_wait PID: `wait` for the wrapper with a HANG GUARD, not an assertion: a watchdog KILLs it after 120 s (rc 137), so a wrapper that hangs cannot hang the suite; a healthy one never gets near it
 jw_wait() { local p="$1" wd r=0; ( trap 'kill "$sl" 2>/dev/null; exit 0' TERM; /bin/sleep 120 & sl=$!; wait "$sl"; kill -KILL "$p" 2>/dev/null ) >/dev/null 2>&1 & wd=$!; wait "$p" || r=$?; kill "$wd" 2>/dev/null; wait "$wd" 2>/dev/null || true; return $r; }
 # jw_clientpid TMPDIR: the pid of the fake client (its cidfile carries it in the last 16 hex digits); jw_alive PID: prints 1 when it still runs (and ends it), 0 when it is gone, nothing for no pid
@@ -1293,7 +1375,7 @@ jwrun() { # <wrapper> <tag> <timeout-secs> <env...>: the wrapper under `timeout`
   local fg=""; [ -z "${JW_FG:-}" ] || fg="--foreground"
   local ep=(env "$@" PATH="$JB:$PATH" TMPDIR="${JW_TMPDIR:-$t/tmp}" FAKE_DOCKER_LOG="$t/docker.log" GRADLE_HOME_DIR="$t/gh" IN_JDK_RO=1)
   if [ -n "${JW_TERM2:-}" ]; then   # two TERMs by hand to the async wrapper, each on an EVENT: the first once the client is armed (READY), the second once the client has logged the forwarded one (the wrapper is then inside its bounded wait). What the wrapper did is read from the log at its exit: how many TERMs the client got, and whether the client was still running (no END)
-    ( cd "$U" || exit 1; "${ep[@]}" "$w" ${JW_ARGS:-true} </dev/null >/dev/null 2>&1 & p=$!; jw_ready "$t/docker.log"; kill -TERM "$p"; jw_line "$t/docker.log" '^SIGNAL TERM$'; kill -TERM "$p"
+    ( cd "$U" || exit 1; "${ep[@]}" "$w" ${JW_ARGS:-true} </dev/null >/dev/null 2>&1 & p=$!; jw_ready "$t/docker.log"; kill -TERM "$p"; jw_line "$t/docker.log" '^SIGNAL TERM$' "$p"; kill -TERM "$p"
       r=0; wait "$p" || r=$?; echo "$r" >"$t/rc"; grep -c '^SIGNAL TERM$' "$t/docker.log" >"$t/terms"; if grep -q '^END$' "$t/docker.log"; then echo 1; else echo 0; fi >"$t/ended" ) 2>/dev/null
   elif [ -n "${JW_HAND:-}" ]; then   # the signal `timeout` would send, by hand to the wrapper ALONE (what `timeout --foreground` does) once the client is armed (READY): an event, not a clock
     ( cd "$U" && { printf 'piped-in' | "${ep[@]}" ${JW_SHIM:+python3 -I -c 'import os,signal,sys;signal.signal(signal.SIGINT,signal.SIG_DFL);os.execvp(sys.argv[1],sys.argv[1:])'} "$w" ${JW_ARGS:-true} >/dev/null 2>&1 & p=$!; jw_ready "$t/docker.log"; cpid=""; [ -z "${JW_ALIVE:-}" ] || cpid="$(jw_clientpid "$t/tmp")"; kill -"$JW_HAND" "$p"; r=0; jw_wait "$p" || r=$?; echo "$r" >"$t/rc"; jw_alive "$cpid" >"$t/alive"; } ) 2>/dev/null
@@ -1360,25 +1442,25 @@ _jw_mut() { local name="$1"; shift; fresh; _jw_setup
   sed "$@" "$U/gates/${JW_T:-in-jdk.sh}" >"$U/gates/in-jdk-mut.sh"; chmod +x "$U/gates/in-jdk-mut.sh"
   if cmp -s "$U/gates/${JW_T:-in-jdk.sh}" "$U/gates/in-jdk-mut.sh"; then bad "in-jdk.sh mutation '$name' did not apply"
   elif jw_cases ${JW_T:-in-jdk} "$U/gates/in-jdk-mut.sh" quick >/dev/null; then bad "in-jdk.sh mutation '$name' stayed green"; else ok; fi; }
-dispatch "gradle-shape in-jdk removes only its own container by id" _jw_main
-dispatch "gradle-shape in-jdk mutation remove by name" _jw_mut "remove by name" 's/docker rm -f "\$id"/docker rm -f "in-jdk-$$"/'
-dispatch "gradle-shape in-jdk mutation cidfile under the mounted unit" _jw_mut "cidfile under the mounted unit" 's/--cidfile "\$cidd\/cid"/--cidfile "$unit\/cid"/'
-dispatch "gradle-shape in-jdk mutation no 64-hex validation" _jw_mut "no 64-hex validation" 's/\[\[ \$id =~ \^\[0-9a-f\]{64}\$ \]\]/true/'
-dispatch "gradle-shape in-jdk mutation no cleanup trap" _jw_mut "no cleanup trap" "/^trap 'cleanup_cid; /d"
-dispatch "gradle-shape in-jdk mutation Gradle home kept" _jw_mut "Gradle home kept" 's/rm -rf "\$ghrun"/true "$ghrun"/g'
-dispatch "gradle-shape in-jdk mutation container in the foreground" _jw_mut "container in the foreground" -e 's/^"\${cmd\[@\]}" <&0 &$/"${cmd[@]}"; :/' -e 's/^child=\$!$/child=$$/'
-dispatch "gradle-shape in-jdk mutation signal not forwarded" _jw_mut "signal not forwarded" 's/if kill -"\$1" "\$child" 2>\/dev\/null; then :; fi/:/'
-dispatch "gradle-shape in-jdk mutation no TERM trap" _jw_mut "no TERM trap" "/^trap 'fwd TERM 143' TERM\$/d"
-dispatch "gradle-shape in-jdk mutation second signal not immediate" _jw_mut "second signal not immediate" '/^  trap .exit "\$2". TERM INT/d'
-dispatch "gradle-shape in-jdk mutation INT forwarded as INT" _jw_mut "INT forwarded as INT" "s/^trap 'fwd TERM 130' INT\$/trap 'fwd INT 130' INT/"
-dispatch "gradle-shape in-jdk mutation TMPDIR guard not canonical" _jw_mut "TMPDIR guard not canonical" 's/pwd -P/pwd/g'
+dispatch "wrapper in-jdk removes only its own container by id" _jw_main
+dispatch "wrapper in-jdk mutation remove by name" _jw_mut "remove by name" 's/docker rm -f "\$id"/docker rm -f "in-jdk-$$"/'
+dispatch "wrapper in-jdk mutation cidfile under the mounted unit" _jw_mut "cidfile under the mounted unit" 's/--cidfile "\$cidd\/cid"/--cidfile "$unit\/cid"/'
+dispatch "wrapper in-jdk mutation no 64-hex validation" _jw_mut "no 64-hex validation" 's/\[\[ \$id =~ \^\[0-9a-f\]{64}\$ \]\]/true/'
+dispatch "wrapper in-jdk mutation no cleanup trap" _jw_mut "no cleanup trap" "/^trap 'cleanup_cid; /d"
+dispatch "wrapper in-jdk mutation Gradle home kept" _jw_mut "Gradle home kept" 's/rm -rf "\$ghrun"/true "$ghrun"/g'
+dispatch "wrapper in-jdk mutation container in the foreground" _jw_mut "container in the foreground" -e 's/^"\${cmd\[@\]}" <&0 &$/"${cmd[@]}"; :/' -e 's/^child=\$!$/child=$$/'
+dispatch "wrapper in-jdk mutation signal not forwarded" _jw_mut "signal not forwarded" 's/if kill -"\$1" "\$child" 2>\/dev\/null; then :; fi/:/'
+dispatch "wrapper in-jdk mutation no TERM trap" _jw_mut "no TERM trap" "/^trap 'fwd TERM 143' TERM\$/d"
+dispatch "wrapper in-jdk mutation second signal not immediate" _jw_mut "second signal not immediate" '/^  trap .exit "\$2". TERM INT/d'
+dispatch "wrapper in-jdk mutation INT forwarded as INT" _jw_mut "INT forwarded as INT" "s/^trap 'fwd TERM 130' INT\$/trap 'fwd INT 130' INT/"
+dispatch "wrapper in-jdk mutation TMPDIR guard not canonical" _jw_mut "TMPDIR guard not canonical" 's/pwd -P/pwd/g'
 _jwa_main() { fresh; _jw_setup; local o; if o="$(JW_ARGS=--lockfile=/src/gradle.lockfile jw_cases audit "$U/gates/audit.sh")"; then ok; else bad "$o"; fi; }
 _jwa_mut() { JW_T=audit.sh JW_ARGS=--lockfile=/src/gradle.lockfile _jw_mut "$@"; }
-dispatch "gradle-shape in-jdk audit.sh removes only its own container by id" _jwa_main
-dispatch "gradle-shape in-jdk audit.sh mutation remove by name" _jwa_mut "audit: remove by name" 's/docker rm -f "\$id"/docker rm -f "audit-$$"/'
-dispatch "gradle-shape in-jdk audit.sh mutation no 64-hex validation" _jwa_mut "audit: no 64-hex validation" 's/\[\[ \$id =~ \^\[0-9a-f\]{64}\$ \]\]/true/'
-dispatch "gradle-shape in-jdk audit.sh mutation no cleanup trap" _jwa_mut "audit: no cleanup trap" "/^trap cleanup_cid EXIT\$/d"
-dispatch "gradle-shape in-jdk audit.sh mutation signal not forwarded" _jwa_mut "audit: signal not forwarded" 's/if kill -"\$1" "\$child" 2>\/dev\/null; then :; fi/:/'
+dispatch "wrapper-audit in-jdk audit.sh removes only its own container by id" _jwa_main
+dispatch "wrapper-audit in-jdk audit.sh mutation remove by name" _jwa_mut "audit: remove by name" 's/docker rm -f "\$id"/docker rm -f "audit-$$"/'
+dispatch "wrapper-audit in-jdk audit.sh mutation no 64-hex validation" _jwa_mut "audit: no 64-hex validation" 's/\[\[ \$id =~ \^\[0-9a-f\]{64}\$ \]\]/true/'
+dispatch "wrapper-audit in-jdk audit.sh mutation no cleanup trap" _jwa_mut "audit: no cleanup trap" "/^trap cleanup_cid EXIT\$/d"
+dispatch "wrapper-audit in-jdk audit.sh mutation signal not forwarded" _jwa_mut "audit: signal not forwarded" 's/if kill -"\$1" "\$child" 2>\/dev\/null; then :; fi/:/'
 au_arg_cases() { # <wrapper>: every bad argument list is refused with rc 2 before any container starts; a valid one is not
   local w="$1" ok=0 t="$W/au" rc
   au_one() { # <label> <args...>
@@ -1402,10 +1484,10 @@ _jwa_argmut() { local name="$1"; shift; fresh; _jw_setup
   sed "$@" "$U/gates/audit.sh" >"$U/gates/audit-mut.sh"; chmod +x "$U/gates/audit-mut.sh"
   if cmp -s "$U/gates/audit.sh" "$U/gates/audit-mut.sh"; then bad "audit.sh mutation '$name' did not apply"
   elif au_arg_cases "$U/gates/audit-mut.sh" >/dev/null; then bad "audit.sh mutation '$name' stayed green"; else ok; fi; }
-dispatch "gradle-shape in-jdk audit.sh argument validation" _jwa_args
-dispatch "gradle-shape in-jdk audit.sh mutation no argument count check" _jwa_argmut "audit: no argument count check" '/^\[ "\$#" -ge 1 \]/d'
-dispatch "gradle-shape in-jdk audit.sh mutation no per-argument validation" _jwa_argmut "audit: no per-argument validation" '/^for a in "\$@"; do$/,/^done$/d'
-dispatch "gradle-shape in-jdk audit.sh mutation TMPDIR guard not canonical" _jwa_mut "audit: TMPDIR guard not canonical" 's/pwd -P/pwd/g'
+dispatch "wrapper-audit in-jdk audit.sh argument validation" _jwa_args
+dispatch "wrapper-audit in-jdk audit.sh mutation no argument count check" _jwa_argmut "audit: no argument count check" '/^\[ "\$#" -ge 1 \]/d'
+dispatch "wrapper-audit in-jdk audit.sh mutation no per-argument validation" _jwa_argmut "audit: no per-argument validation" '/^for a in "\$@"; do$/,/^done$/d'
+dispatch "wrapper-audit in-jdk audit.sh mutation TMPDIR guard not canonical" _jwa_mut "audit: TMPDIR guard not canonical" 's/pwd -P/pwd/g'
 mut gradle-shape "in-jdk.sh docker run without --cidfile" "docker run. without --cidfile" gates/in-jdk.sh '--cidfile "$cidd/cid" --cap-drop ALL' '--cap-drop ALL'
 mut gradle-shape "in-jdk.sh cidfile under the mounted unit" "under a mounted directory" gates/in-jdk.sh '--cidfile "$cidd/cid"' '--cidfile "$unit/cid"'
 mut gradle-shape "in-jdk.sh removes a container by name" "removes a docker object other than the id" gates/in-jdk.sh 'docker rm -f "$id" >/dev/null' 'docker rm -f "in-jdk-$$" >/dev/null'
@@ -1520,6 +1602,24 @@ mut core-purity "opcode scan removed" "does not scan opcodes" $CPF 'Opcodes.forb
 mut core-purity "a family not asserted" "does not assert the clock family" src/test/scala/service/architecture/PurityNegativeSuite.scala '"clock" ->' '"clokk" ->'
 m_rm_family_dir() { mkdir -p "$U/src/test/scala/service/archfixtures/zzz" && printf 'package service.archfixtures.zzz\n\nobject Bad:\n  val x = 1\n' >"$U/src/test/scala/service/archfixtures/zzz/Bad.scala"; }
 mutfn core-purity "a fixture directory without a family" "has no family in the pinned list" m_rm_family_dir
+
+# ownership: the parts' table must be the union of the rules the cases run, one owner each. SELFTEST_OWNERSHIP_ONLY runs the check alone on a
+# mutated copy of this file; every mutation must APPLY (the copy differs) and turn the verdict RED with its own message, the control stays green.
+_ownership() {
+  own_case() { local name="$1" want="$2" sedx="$3" d="$W/own.$RANDOM" o rc; mkdir -p "$d"; cp "$HERE/service-scala-selftest-core.sh" "$d/"
+    if [ -n "$sedx" ]; then sed -e "$sedx" "$HERE/service-scala-selftest-core.sh" >"$d/service-scala-selftest-core.sh"; cmp -s "$HERE/service-scala-selftest-core.sh" "$d/service-scala-selftest-core.sh" && { bad "ownership $name: the mutation did not apply"; return; }; fi
+    o="$(SELFTEST_OWNERSHIP_ONLY=1 bash "$d/service-scala-selftest-core.sh" 2>&1)"; rc=$?
+    if [ -z "$want" ]; then if [ "$rc" -eq 0 ] && grep -qx "ownership: ok" <<<"$o"; then ok; else bad "ownership control is not green: $o"; fi
+    elif [ "$rc" -ne 0 ] && grep -q "^FAIL ownership: .*$want" <<<"$o"; then ok; else bad "ownership $name stayed green or lost its message ($want): $o"; fi; }
+  own_case "control" "" ""
+  own_case "a rule dropped from the table" "owned by no part: .*zones" '/^#own zones [abc]$/d'
+  own_case "a rule owned by two parts" "owned twice: .*zones" $'s/^#own zones \\([abc]\\)$/#own zones \\1\\\n#own zones a/'
+  own_case "a row for a rule no case runs" "owned but run by no case: .*no-such-rule" $'s/^#own zones \\([abc]\\)$/#own zones \\1\\\n#own no-such-rule a/'
+  own_case "the wrapper harness dropped from the table" "owned by no part: .*wrapper " '/^#own wrapper [abc]$/d'
+  own_case "the wrapper harness owned by two parts" "owned twice: .*wrapper " $'s/^#own wrapper \\([abc]\\)$/#own wrapper \\1\\\n#own wrapper b/'
+}
+dispatch "ownership the parts' table and the rules the cases run agree, one owner each" _ownership
+flush_jobs
 
 # selftest-of-the-selftest: a case launched after the last collection (never read, never counted) and a job whose result never arrives must both turn the run RED,
 # naming the case. The nested runs plant exactly that (SELFTEST_PLANT, read nowhere else) and run one cheap case.
