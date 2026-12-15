@@ -284,6 +284,7 @@ jobs:
             '.evidence/cache-hits.tsv' \
             '.evidence/cache-keys.tsv' \
             '.evidence/cache-counts.tsv' \
+            '.evidence/cpu.tsv' \
             '.evidence/shard-*.tsv'
 
       - name: upload this shard's evidence lines and manifest
@@ -297,6 +298,7 @@ jobs:
             .evidence/cache-hits.tsv
             .evidence/cache-keys.tsv
             .evidence/cache-counts.tsv
+            .evidence/cpu.tsv
             .evidence/shard-*.tsv
           include-hidden-files: true
           if-no-files-found: error
