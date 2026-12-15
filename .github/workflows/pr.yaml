@@ -69,6 +69,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       # the web-e2e selftest runs `node *.ts` (type stripping): the runner's own node is not that, so pin one
@@ -324,6 +325,8 @@ jobs:
         leg: [adapters, adapters2, core, rows, rows2, g23, kp0, kp1, kp2, kp3, lint0, lint1, lint2, extras]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: eval harness (hermetic) -- ${{ matrix.leg }}
         env:
           LEG: ${{ matrix.leg }}
@@ -352,6 +355,7 @@ jobs:
       # single commit is the zero-inputs shape wearing a green check.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       # PyYAML is installed from hash-pinned wheels (ci/pyyaml-requirements.txt); the cache below is what pip keeps.
@@ -623,6 +627,7 @@ jobs:
       - id: checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: python + PyYAML (the gates `make evidence` may execute parse YAML)
@@ -803,6 +808,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           fetch-depth: 0
       - name: strace (the tracer needs it)
         run: sudo apt-get install -y --no-install-recommends strace
@@ -864,6 +870,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           fetch-depth: 0
       - name: plan the legs (content gate, the same one every leg re-checks)
         id: plan
@@ -891,6 +898,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       - name: content gate (any input of this leg's suites changed since the base? the tools below install only then)
@@ -1089,6 +1097,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
@@ -1168,6 +1178,8 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       # grype's vulnerability DB is PINNED by content (scripts/grype-db.pin: URL + sha256), not fetched
       # daily: the imported DB is cached by that sha256, so a commit scans the same DB tomorrow and the
       # first run of a day is not cold. Staleness: grype-db-age.sh WARNs at 7 days, FAILs at 30.
@@ -1241,6 +1253,8 @@ jobs:
       GRYPE_DB_VALIDATE_AGE: "false"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       # grype's vulnerability DB is PINNED by content (scripts/grype-db.pin: URL + sha256), not fetched
       # daily: the imported DB is cached by that sha256, so a commit scans the same DB tomorrow and the
       # first run of a day is not cold. Staleness: grype-db-age.sh WARNs at 7 days, FAILs at 30.
