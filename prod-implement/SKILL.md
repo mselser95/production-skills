@@ -71,6 +71,10 @@ Read `references/preamble.md` first. Inputs are artifacts in
   codes AND its readiness. Per verdict the code under test reads, one
   contract case runs it through the REAL tool and asserts the stub case's
   outcome; a stub that can only succeed is not coverage.
+- **RULE EVENT-NOT-CLOCK:** a selftest verdict never rests on elapsed time.
+  Wait for READY or a state change, then act; assert on order and rc; a
+  `timeout`/`sleep` is a generous hang guard, never the verdict.
+  `scripts/clock-verdict-check.py` flags a new one.
 - **RULE EXISTING-TESTS:** you never modify, delete, or weaken an existing
   test — even one that fails because of your change. That situation is a
   finding for a human: emit `BAIL` with `blocked_on: existing-test` naming
