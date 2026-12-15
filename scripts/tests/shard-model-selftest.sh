@@ -5,6 +5,7 @@
 # plan gives the hand-computed seconds; `check` is red over the budget and green under it; the committed model parses and the committed plan at 32
 # shards passes `check`; mutations (drop the overhead term, drop the tail term, ignore the budget) each turn a case RED.
 # Usage: shard-model-selftest.sh      (hermetic: no network; the gh-backed `fetch` is not run)
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detached git maintenance in a temp repo that is later copied/removed (race-classes-selftest GITMAINT)
 # provenance: candidate; ttl: 2027-06-30; pinning: false
 set -uo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
