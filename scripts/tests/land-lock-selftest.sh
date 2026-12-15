@@ -15,6 +15,7 @@
 set -uo pipefail
 # Cases 1-9 below test the lock alone; the landing PREFLIGHT (merge, guard, refresh) is off for them and on, in a fixture repo, for cases 10+.
 export LAND_LOCK_PREFLIGHT=off
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detached git maintenance in the fixture clones (race-classes-selftest GITMAINT)
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 subject="${LAND_LOCK:-$root/scripts/land-lock.sh}"
 [[ -f "$subject" ]] || { echo "FAIL: missing $subject" >&2; exit 2; }
@@ -181,7 +182,7 @@ move_case() { # move_case <fixture dir> <subject> <args...> : prints the subject
   sleep 60 & live=$!; echo "$live $(date +%s) holder" > "$d/ll/land.lock"
   ( cd "$d/wt" && LAND_LOCK_PREFLIGHT=on LAND_LOCK_DIR="$d/ll" LAND_LOCK_POLL=1 LAND_LOCK_GUARD="$T/stub/guard.sh" LAND_LOCK_RUN_SUITE="$T/stub/run-suite.sh" \
       SUITE_STAMP_DIR="$d/stamps" FX_RUNS="$d/runs" bash "$s" "$@" touch "$d/ran" >/dev/null 2>"$d/err" ) & sp=$!
-  while ! grep -q 'preflight ok' "$d/err" 2>/dev/null && [[ $n -lt 600 ]]; do sleep 0.1; n=$((n + 1)); done
+  while ! grep -q 'preflight ok' "$d/err" 2>/dev/null && kill -0 "$sp" 2>/dev/null && [[ $n -lt 600 ]]; do sleep 0.1; n=$((n + 1)); done
   ( cd "$d/other" && git fetch -q origin && git checkout -q -B master origin/master && echo x > needs-b && git add needs-b && git commit -q -m moved && git push -q origin master ) >/dev/null 2>&1
   kill "$live" 2>/dev/null; wait "$live" 2>/dev/null; rm -f "$d/ll/land.lock"
   wait "$sp"; echo $?
@@ -214,7 +215,7 @@ check "14 exactly one line per acquisition" 1 "$(loglines "$d")"
 realg="$root/scripts/prepush-guard.sh"
 # a synthetic one-file diff (a few suites selected; the empty-tree base would select every suite, ~10 minutes of stamp checks under load)
 sh_idx="$T/idx15"; sh_blob=$(git hash-object -w --stdin <<<'# x')
-sh_head=$( export GIT_INDEX_FILE="$sh_idx"; git read-tree HEAD && git update-index --add --cacheinfo "100644,$sh_blob,scripts/tests/zz-new-selftest.sh" \
+sh_head=$( export GIT_INDEX_FILE="$sh_idx" GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t; git read-tree HEAD && git update-index --add --cacheinfo "100644,$sh_blob,scripts/tests/zz-new-selftest.sh" \
   && git commit-tree "$(git write-tree)" -p HEAD -m x 2>/dev/null )
 if [[ -f "$realg" ]]; then
   gl() { ( cd "$root" && SUITE_STAMP_DIR="$1" bash "${2:-$realg}" --list-stale --base HEAD --head "$sh_head" 2>/dev/null ); }
