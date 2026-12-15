@@ -54,7 +54,7 @@ if [[ -z "${REGPARITY_CHILD:-}" ]]; then
   done
   REGPARITY_CHILD=1 REGPARITY_QUICK=hold TMPDIR="$priv" bash "${BASH_SOURCE[0]}" >/dev/null 2>&1 &
   hpid=$!
-  for ((n = 0; n < 100; n++)); do compgen -G "$priv/regparity.*/scratch/x" >/dev/null && break; sleep 0.1; done   # the child has made its scratch
+  for ((n = 0; n < 100; n++)); do compgen -G "$priv/regparity.*/scratch/x" >/dev/null && break; kill -0 "$hpid" 2>/dev/null || break; sleep 0.1; done   # the child has made its scratch
   kill -TERM "$hpid" 2>/dev/null; wait "$hpid" 2>/dev/null
   left="$(find "$priv" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
   if [[ "$left" == 0 ]]; then echo "ok   scratch: a run killed with SIGTERM leaves no regparity.* directory" >> "$leak"
@@ -62,7 +62,7 @@ if [[ -z "${REGPARITY_CHILD:-}" ]]; then
   # orphans: SIGKILL the wrapper while a probe is running: the python child and every process of the probe must be gone within 2 s (nothing whose cwd or argv is in the scratch)
   REGPARITY_CHILD=1 REGPARITY_QUICK=orphan TMPDIR="$priv" bash "${BASH_SOURCE[0]}" >/dev/null 2>&1 &
   hpid=$!
-  for ((n = 0; n < 100; n++)); do compgen -G "$priv/regparity.*/*/mod/m/unit/up" >/dev/null && break; sleep 0.1; done   # the sleeper lane is running
+  for ((n = 0; n < 100; n++)); do compgen -G "$priv/regparity.*/*/mod/m/unit/up" >/dev/null && break; kill -0 "$hpid" 2>/dev/null || break; sleep 0.1; done   # the sleeper lane is running
   if [[ -d /proc/self ]]; then
     started=0; compgen -G "$priv/regparity.*/*/mod/m/unit/up" >/dev/null && started=1
     kill -KILL "$hpid" 2>/dev/null; wait "$hpid" 2>/dev/null

@@ -142,7 +142,7 @@ scripts/tests/stub-contract-selftest.sh	4
 scripts/tests/clock-verdict-selftest.sh	5
 scripts/tests/suite-inputs-check-selftest.sh	9
 scripts/tests/suite-inputs-shards-selftest.sh	1
-scripts/tests/suite-stamp-carry-selftest.sh	8
+scripts/tests/suite-stamp-carry-selftest.sh	30
 scripts/tests/suite-stamp-selftest.sh	6
 scripts/tests/template-vendored-list-selftest.sh	3
 scripts/tests/template-workflow-pins-selftest.sh	41
