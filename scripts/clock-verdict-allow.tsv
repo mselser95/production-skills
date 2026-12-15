@@ -23,10 +23,6 @@ prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest-core.sh	el
 prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	elapsed-cmp	-ge 40	guard: a generous bound (30/40 s) on a client that ignores TERM; the verdict is rc 143 and the log, the clock only catches a hang
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	elapsed-cmp	-ge 40	guard: a generous bound (30/40 s) on a client that ignores TERM; the verdict is rc 143 and the log, the clock only catches a hang
 prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	elapsed-cmp	-ge 40	guard: a generous bound (30/40 s) on a client that ignores TERM; the verdict is rc 143 and the log, the clock only catches a hang
-prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest-core.sh	poll-no-liveness	jw_ready() {	debt: the 60 s poll for READY never checks that the wrapper/fake that would emit it is alive (java 1d8f31a1 fix: optional PID, kill -0, one final grep)
-prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest-core.sh	poll-no-liveness	jw_line() {	debt: same as jw_ready: a 60 s poll for an event line without the emitter pid (java 1d8f31a1 shape)
-prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest-core.sh	poll-no-liveness	FAKE_MKTEMP_HOLD="$t/hold"	debt: the 60 s wait for hold.held does not stop when the wrapper ($p, known) exits; add kill -0 "$p" and one final test
-prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	poll-no-liveness	jw_ready() {	debt: the 60 s poll for READY without the emitter pid (java 1d8f31a1 shape)
 scripts/tests/ds-gallery-selftest.sh	poll-no-liveness	seq 1 150	debt: 15 s wait for a helper's pid file; the helper's own process is not passed in (the caller could hand its pid)
 scripts/tests/ds-ui-selftest.sh	poll-no-liveness	probe_wait() {	debt: 30 s barrier on two lane marker files; the lane processes are not checked for exit
 scripts/tests/land-lock-selftest.sh	poll-no-liveness	land-lock: acquired	debt: 30 s wait for the acquired line; the subject ($pid) is known but not checked for exit
