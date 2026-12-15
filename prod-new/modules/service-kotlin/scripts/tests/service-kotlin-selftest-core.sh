@@ -40,7 +40,7 @@ TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
 #own closed-world c
 #own core-purity c
 #own dependencies-block b
-#own dockerfile d
+#own dockerfile a
 #own endpoints b
 #own env-one-place b
 #own exact-pins b
@@ -54,7 +54,7 @@ TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
 #own image-digest b
 #own lock-reach c
 #own locking b
-#own main-purity d
+#own main-purity c
 #own manifest b
 #own native-mode a
 #own observability b
