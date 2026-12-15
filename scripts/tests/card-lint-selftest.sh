@@ -42,6 +42,16 @@ refuse index-unreadable "unreadable" "$fx" --index "$tmp/none.tsv"
 refuse usage-no-dir "usage: card-lint.py" "$tmp/no-such-dir" --index "$idx"
 printf 'paper:other\tx\n' > "$tmp/idx2.tsv"
 expect cite-not-in-index2 "is not a row of the index" "$fx" --index "$tmp/idx2.tsv"
+# a full paper: registry row (more than id+title) needs a direct link in column 6: an https URL or doi:10.x
+pr() { printf 'paper:memcache-at-scale\tScaling Memcache\tNishtala et al.\t2013\tNSDI\t%s\tdistributed\tcaching\n' "$1"; }
+{ printf 'ddia2:ch05\tReplication\n'; pr 'n/a (no stable direct link verified)'; } > "$tmp/idx-nolink.tsv"
+expect paper-row-no-direct-link "paper row paper:memcache-at-scale has no direct link in column 6" "$fx" --index "$tmp/idx-nolink.tsv"
+{ printf 'ddia2:ch05\tReplication\n'; pr 'https://doi.org/10.1109/HOTOS.2001.990058'; } > "$tmp/idx-url.tsv"
+accepts paper-row-https-link "$fx" --index "$tmp/idx-url.tsv"
+{ printf 'ddia2:ch05\tReplication\n'; pr 'doi:10.1109/HOTOS.2001.990058'; } > "$tmp/idx-doi.tsv"
+accepts paper-row-doi-link "$fx" --index "$tmp/idx-doi.tsv"
+{ printf 'ddia2:ch05\tReplication\n'; printf 'paper:memcache-at-scale\tScaling Memcache\tNishtala\n'; } > "$tmp/idx-short.tsv"
+expect paper-row-short-no-link "has no direct link in column 6" "$fx" --index "$tmp/idx-short.tsv"
 # a [cite:] in a sibling references/*.md must be a row of the index (the reference file may not name an unregistered source)
 mkdir -p "$tmp/refgood/cards" "$tmp/refgood/references" "$tmp/refbad/cards" "$tmp/refbad/references"
 cp "$fx"/*.md "$tmp/refgood/cards/"; cp "$fx"/*.md "$tmp/refbad/cards/"

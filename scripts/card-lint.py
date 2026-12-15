@@ -700,6 +700,9 @@ def run(argv, findings):
                     if l.strip() and not l.startswith("#"):
                         fl = [x.strip() for x in l.split("\t")]
                         index.setdefault(fl[0], fl)
+                        # a paper: row with more than id+title is a full registry row: column 6 is a direct link (https URL or doi:)
+                        if fl[0].startswith("paper:") and len(fl) > 2 and not (len(fl) > 5 and re.match(r"(https?://|doi:10\.)\S+$", fl[5])):
+                            findings.append("index %s: paper row %s has no direct link in column 6 (https URL or doi:10.x)" % (os.path.basename(idx), fl[0]))
         except (OSError, UnicodeDecodeError):
             refuse(findings, "index %s unreadable" % idx)
             return 0
