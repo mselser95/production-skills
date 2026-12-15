@@ -29,20 +29,20 @@ TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
 # SELFTEST_ONLY (set, a regex over the call text) wins over SELFTEST_PART; neither set = every case (the module's single suite).
 # `control` runs in every part and is owned by none. SELFTEST_OWNERSHIP_ONLY=1 prints the ownership verdict and stops (the suite runs it on mutated copies of this file).
 #own alert-rules a
-#own ancestors c
+#own ancestors b
 #own arch-test c
 #own ascii c
 #own base-ref c
-#own base-split c
+#own base-split b
 #own build-argv c
 #own build-files c
 #own build-no-version c
 #own build-outputs c
 #own canary c
 #own closed-world b
-#own core-purity c
+#own core-purity b
 #own dependencies-block c
-#own dockerfile c
+#own dockerfile b
 #own endpoints c
 #own env-one-place c
 #own exact-pins c
@@ -52,8 +52,8 @@ TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
 #own gradle-shape a
 #own harness a
 #own host-guard a
-#own image-digest c
-#own lock-reach c
+#own image-digest b
+#own lock-reach b
 #own locking c
 #own main-purity b
 #own manifest c
