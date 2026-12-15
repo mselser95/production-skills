@@ -199,7 +199,9 @@ prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	66
 prod-new/modules/service-php/scripts/tests/service-php-selftest.sh	46
 prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	42
 prod-new/modules/service-rust/scripts/tests/service-rust-selftest.sh	32
-prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh	133
+prod-new/modules/service-scala/scripts/tests/service-scala-a-selftest.sh	45
+prod-new/modules/service-scala/scripts/tests/service-scala-b-selftest.sh	40
+prod-new/modules/service-scala/scripts/tests/service-scala-c-selftest.sh	40
 prod-new/modules/web-vue/scripts/tests/web-vue-selftest.sh	18
 prod-new/template/scripts/tests/changed-line-coverage-selftest.sh	2
 prod-new/template/scripts/tests/check-template-drift-selftest.sh	6

@@ -15,7 +15,6 @@ prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	62	one or m
 scripts/tests/service-python-gates-selftest.sh	70	assembles service-python in single and monorepo layouts and runs its gates
 # --- over the default, measured in CI (ci-durations.py --write)
 # --- over the default, measured in CI (ci-durations.py --write)
-prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh	120	over R37 budget: debt (CI median of the last 5 master runs)
 # --- over the default, measured in CI (ci-durations.py --write)
 prod-new/modules/db-mysql/scripts/tests/mysql-selftest.sh	63	over R37 budget: debt (CI median of the last 5 master runs)
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftest.sh	100	over R37 budget: debt (CI median of the last 5 master runs)
