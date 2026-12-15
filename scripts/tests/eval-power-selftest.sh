@@ -42,9 +42,33 @@ rc=0; python3 -I -B "$subject" "$tmp/nonexistent.jsonl" >/dev/null 2>&1 || rc=$?
 if [[ $rc -eq 1 ]]; then ok=$((ok + 1)); echo "ok   unreadable file -> exit 1"; else failed=$((failed + 1)); echo "FAIL unreadable file rc=$rc"; fi
 printf '{"x":1}\n' >"$tmp/empty.jsonl"; rc=0; python3 -I -B "$subject" "$tmp/empty.jsonl" >/dev/null 2>&1 || rc=$?
 if [[ $rc -eq 2 ]]; then ok=$((ok + 1)); echo "ok   no usable rows -> exit 2"; else failed=$((failed + 1)); echo "FAIL no rows rc=$rc"; fi
+# skill_tree_sha: rows that share a repo-history skill_sha but carry different loaded-tree hashes are split
+python3 -I -B - "$tmp" <<'PY'
+import json, sys
+with open(sys.argv[1] + "/tree.jsonl", "w") as fh:
+    for t in ("t1111", "t2222"):
+        for i in range(10):
+            fh.write(json.dumps({"host": "codex", "skill": "s", "split": "dev", "task": "t1", "arm": "skill", "skill_sha": "same", "skill_tree_sha": t, "rep": i, "pass": i % 2 == 0}) + "\n")
+PY
+chk "shared skill_sha, different skill_tree_sha: two cells, flagged, none pooled" "len(j['cells'])==2 and all(c['tree_changed'] and c['n']==10 for c in j['cells'])" "$tmp/tree.jsonl"
+# the tree hash itself (lib/treesha.py)
+ts="$here/../../benchmarks/eval/lib/treesha.py"
+mkdir -p "$tmp/ra/x" "$tmp/rb/x" "$tmp/rc/deep/x" "$tmp/rd/x/.git"
+for d in ra rb rd; do printf 'hello\n' >"$tmp/$d/x/SKILL.md"; done; printf 'hello\n' >"$tmp/rc/deep/x/SKILL.md"
+printf 'hellp\n' >"$tmp/rb/x/SKILL.md"; echo junk >"$tmp/rd/x/.git/HEAD"
+ta="$(python3 -I -B "$ts" "$tmp/ra")"; tb="$(python3 -I -B "$ts" "$tmp/rb")"; tc="$(python3 -I -B "$ts" "$tmp/rc/deep")"; td="$(python3 -I -B "$ts" "$tmp/rd")"
+tcase() { if [[ $2 -eq 0 ]]; then ok=$((ok + 1)); echo "ok   $1"; else failed=$((failed + 1)); echo "FAIL $1 ($ta $tb $tc $td)"; fi; }
+[[ "$ta" =~ ^[0-9a-f]{12}$ && "$ta" != "$tb" ]]; tcase "two roots differing by one byte hash differently" $?
+cp -R "$tmp/ra" "$tmp/re"; [[ "$(python3 -I -B "$ts" "$tmp/re")" == "$ta" ]]; tcase "same content at two paths hashes the same" $?
+[[ "$td" == "$ta" ]]; tcase "VCS metadata dirs are ignored" $?
+# run.sh records it only from EVAL_SKILLS_ROOT (a mutation setting it from the git sha is caught by the row selftest)
 # mutations
 sed 's/r.get("skill_sha"))$/None)/' "$subject" >"$tmp/mut-pool.py"
 sed 's/for a in range(lo, hi + 1) if pm(a) <= pobs \* (1 + 1e-9))  # MUT:two-sided/for a in range(x, hi + 1))/' "$subject" >"$tmp/mut-side.py"
+sed 's/d\["skill_sha"\] = d\["skill_tree_sha"\]/pass/' "$subject" >"$tmp/mut-tree.py"
+cmp -s "$subject" "$tmp/mut-tree.py" && { failed=$((failed + 1)); echo "FAIL mutation no-tree-sha did not apply"; }
+sed 's/h.update(data)/pass/' "$ts" >"$tmp/mut-ts.py"; ta2="$(python3 -I -B "$tmp/mut-ts.py" "$tmp/ra")"; tb2="$(python3 -I -B "$tmp/mut-ts.py" "$tmp/rb")"
+[[ "$ta2" == "$tb2" ]]; tcase "MUT treesha ignoring bytes -> one-byte case RED" $?
 cmp -s "$subject" "$tmp/mut-pool.py" && { failed=$((failed + 1)); echo "FAIL mutation pool-trees did not apply"; }
 cmp -s "$subject" "$tmp/mut-side.py" && { failed=$((failed + 1)); echo "FAIL mutation two-sided did not apply"; }
 chk_red() { local out; out="$(python3 -I -B "$3" --json "$2" 2>&1)"
@@ -52,4 +76,5 @@ chk_red() { local out; out="$(python3 -I -B "$3" --json "$2" 2>&1)"
   then failed=$((failed + 1)); echo "FAIL $1: mutation stayed GREEN"; else ok=$((ok + 1)); echo "ok   $1"; fi; }
 chk_red "MUT pool-trees -> mixed-tree case RED" "$tmp/mixed.jsonl" "$tmp/mut-pool.py" "len(j['cells'])==2 and all(c['tree_changed'] and c['n']==200 for c in j['cells'])"
 chk_red "MUT one-sided -> symmetry case RED" "$tmp/known.jsonl" "$tmp/mut-side.py" "abs(j['sym_check'][0]-j['sym_check'][1])<1e-12"
+chk_red "MUT no-tree-sha grouping -> shared-skill_sha split case RED" "$tmp/tree.jsonl" "$tmp/mut-tree.py" "len(j['cells'])==2 and all(c['tree_changed'] and c['n']==10 for c in j['cells'])"
 echo "$ok ok, $failed failed"; [[ $failed -eq 0 ]]

@@ -37,7 +37,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `eval-promotion-selftest.sh` | 20 |
 | `eval-heldout-seen-selftest.sh` | 25 |
 | `eval-interval-selftest.sh` | 9 |
-| `eval-power-selftest.sh` | 13 |
+| `eval-power-selftest.sh` | 19 |
 | `forward-clock-check-selftest.sh` | 35 |
 | `forward-clock-suites-selftest.sh` | 7 |
 | `fuzz-row-selftest.sh` | 8 |

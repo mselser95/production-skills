@@ -25,7 +25,7 @@ def main():
     a.add_argument("--task-json", required=True)
     a.add_argument("--task-id", required=True)
     a.add_argument("--skill", required=True)
-    for k in ("arm", "host", "model", "skill_sha", "harness_sha", "ts", "error", "sandbox", "order_seed", "prompt_variant"):
+    for k in ("arm", "host", "model", "skill_sha", "skill_tree_sha", "harness_sha", "ts", "error", "sandbox", "order_seed", "prompt_variant"):
         a.add_argument("--" + k.replace("_", "-"), default="", dest=k)
     a.add_argument("--rep", type=int, default=0)
     a.add_argument("--exit", type=int, default=-1, dest="host_exit")
@@ -89,6 +89,8 @@ def main():
     }
     if num("tokens_cached") is not None:   # unknown stays ABSENT (reads as n/a), never 0; a known value is a subset of tokens_in
         row["tokens_cached"] = num("tokens_cached")
+    if a.skill_tree_sha:   # content hash of the loaded tree (lib/treesha.py); absent when EVAL_SKILLS_ROOT was not set
+        row["skill_tree_sha"] = a.skill_tree_sha
     if a.prompt_variant:   # only a task with prompt.variants/ carries it (lib/variant.py); absent otherwise
         row["prompt_variant"] = a.prompt_variant
     if err:
