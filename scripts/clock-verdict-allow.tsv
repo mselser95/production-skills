@@ -23,8 +23,6 @@ prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest-core.sh	el
 prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	elapsed-cmp	-ge 40	guard: a generous bound (30/40 s) on a client that ignores TERM; the verdict is rc 143 and the log, the clock only catches a hang
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	elapsed-cmp	-ge 40	guard: a generous bound (30/40 s) on a client that ignores TERM; the verdict is rc 143 and the log, the clock only catches a hang
 prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	elapsed-cmp	-ge 40	guard: a generous bound (30/40 s) on a client that ignores TERM; the verdict is rc 143 and the log, the clock only catches a hang
-prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	poll-no-liveness	jw_ready() {	debt: the 60 s poll for READY without the emitter pid (p205 in flight fixes it: drop this row there)
-prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	poll-no-liveness	jw_line() {	debt: same, jw_line (p205 in flight: drop this row there)
 prod-new/modules/service-rust/scripts/tests/service-rust-selftest.sh	poll-no-liveness	await_ready() {	debt: 10 s poll for the ready file; the wrapper pid ($LPID) is known to every caller but the loop never checks it
 prod-new/modules/service-rust/scripts/tests/service-rust-selftest.sh	poll-no-liveness	-s "$W/ticks"	debt: 20 s poll for the first tick after INT; $LPID is known but the loop does not check it
 scripts/tests/ci-status-selftest.sh	poll-no-liveness	while :; do	debt: 15 s real-time driver loop waiting for 20 waiter outputs; the waiter pids ($pids) are known but not checked
