@@ -12,6 +12,12 @@ fake, are skipped):
                clock fired is the expected outcome.
   sleep-assert `sleep <N>` outside any while/until/for loop, followed within 3 lines by an assertion (`[[`, `[`, `test`,
                grep, cmp, want/pass/fail/assert ...): the state is asserted after a guess, not after a condition.
+  poll-no-liveness  a `for`/`while`/`until` loop that polls a file or line (grep, cat, tail, wc, `-f`/`-s`/`-e` ...) with a `sleep`, bounded
+               to >= 10 s in total (iterations x sleep, from seq N, {a..b}, `i < N`, `-lt N`, `-ge N`, a literal word list), whose
+               loop has NO liveness check (`kill -0`, `wait -n`, /proc/, jobs, ps -p, pgrep, pidof, an *_alive helper): when the process
+               that would emit the awaited line is dead, the loop still waits the whole bound (60 s a part in the java/kotlin
+               selftests). Fix: also end when the emitter pid exits, then do ONE final check. Unbounded or short (< 10 s) polls,
+               quoted strings, comments and heredoc bodies are not flagged.
   elapsed-cmp  a numeric comparison (`(( ))`, `-lt/-le/-gt/-ge`, `<`, `>`) of `$SECONDS`, `EPOCHREALTIME`, `date +%s`
                or a variable assigned from one of them.
 
@@ -38,7 +44,12 @@ CLOCK_RE = re.compile(CLOCK)
 ASSIGN = re.compile(r"""(?<![-\w])([A-Za-z_]\w*)=("?\$(?:\{?SECONDS\b|\{?EPOCHREALTIME\b|\(\(\s*\$?\{?SECONDS|\(\s*date\s+\+%s)[^\s]*)""")
 SEG = re.compile(r"""\(\(([^()]*(?:\([^()]*\)[^()]*)*)\)\)|\[\[\s(.*?)\s\]\]|\[\s(.*?)\s\]""")
 CMP = re.compile(r"""\s-(?:lt|le|gt|ge)\s|\s[<>]=?\s""")
-RULES = ("timeout-rc", "sleep-assert", "elapsed-cmp")
+RULES = ("timeout-rc", "sleep-assert", "elapsed-cmp", "poll-no-liveness")
+LOOP_TOK = re.compile(r"""(?<![\w./$-])(for|while|until|do|done)(?![\w-])""")
+POLL_SLEEP = re.compile(r"""(?<![\w.-])sleep\s+(\d+(?:\.\d+)?)\b""")
+POLL_COND = re.compile(r"""\b(?:grep|egrep|fgrep|cat|tail|head|wc|ls|stat|cmp|diff|find|compgen)\b|(?:^|\s)-[fsdeprSLwx]\s+["$/]""")
+LIVENESS = re.compile(r"""\bkill\s+(?:-0|-n\s*0|-s\s*0)\b|\bwait\s+-n\b|/proc/|\bjobs\b|\bps\s+(?:-\w+\s+)*-p\b|\bpgrep\b|\bpidof\b|\b\w*(?:_alive|alive_|is_running|proc_running|still_running)\w*\b""")
+POLL_MIN_SECONDS = 10
 
 
 def code_lines(text):
@@ -66,6 +77,87 @@ def bare_sleep(ln):
     return False
 
 
+def _unq(text, pos):
+    """True when text[pos] is code: outside quotes and outside a trailing comment on its own line"""
+    pre = re.sub(r"\\.", "", text[text.rfind("\n", 0, pos) + 1:pos])
+    q = None
+    for i, c in enumerate(pre):
+        if q:
+            if c == q:
+                q = None
+        elif c in "'\"":
+            q = c
+        elif c == "#" and (i == 0 or pre[i - 1] in " \t;"):
+            return False
+    return q is None
+
+
+def _cmdpos(text, pos):
+    """True when the keyword at pos starts a command: after a line start, ; & | ( { !, or then/do/else"""
+    pre = text[:pos].rstrip(" \t")
+    return pre == "" or pre[-1] in "\n;&|({!`" or re.search(r"(?<![\w-])(?:then|do|else|elif)$", pre) is not None
+
+
+def _iterations(hdr, body):
+    for src in (hdr, body):
+        n = []
+        for m in re.finditer(r"\bseq\s+(\d+)(?:\s+(\d+))?(?!\s+\d)", src):
+            n.append(int(m.group(2) or m.group(1)))
+        n += [int(b) - int(a) + 1 for a, b in re.findall(r"\{(\d+)\.\.(\d+)\}", src)]
+        if src is hdr:
+            n += [int(x) for x in re.findall(r"<\s*=?\s*(\d+)\b|-l[te]\s+(\d+)\b", src) for x in x if x]
+            m = re.search(r"\bin\s+((?:\d+\s+)+)(?:;|\n|do\b)", src)
+            if m:
+                n.append(len(m.group(1).split()))
+        else:
+            n += [int(x) for x in re.findall(r"-g[te]\s+\"?(\d+)\b|>=?\s*(\d+)\b", src) for x in x if x]
+        if n:
+            return max(n)
+    return None
+
+
+def poll_loops(rows):
+    """(lineno, line) of every bounded poll loop (>= POLL_MIN_SECONDS of sleeps, a file/line condition) whose body never checks that
+    the process that would emit the awaited event is still alive."""
+    out = []
+    for i, (n, ln) in enumerate(rows):
+        text = "\n".join(r[1] for r in rows[i:i + 40])
+        for om in LOOP_TOK.finditer(ln):
+            if om.group(1) in ("do", "done") or not _unq(ln, om.start()) or not _cmdpos(ln, om.start()):
+                continue
+            stack, nested, do_pos, end = [], [], None, None
+            for tm in LOOP_TOK.finditer(text, om.start()):
+                k, at = tm.group(1), tm.start()
+                if not _unq(text, at) or not _cmdpos(text, at):
+                    continue
+                if k in ("for", "while", "until"):
+                    stack.append(at)
+                elif k == "do" and len(stack) == 1 and do_pos is None:
+                    do_pos = at
+                elif k == "done":
+                    if not stack:
+                        break
+                    st = stack.pop()
+                    if not stack:
+                        end = tm.end()
+                        break
+                    if len(stack) == 1:
+                        nested.append((st, tm.end()))
+            if end is None or do_pos is None:
+                continue
+            hdr, loop = text[om.start():do_pos], text[om.start():end]
+            own = "".join(c if not any(a <= j < b for a, b in nested) else " " for j, c in enumerate(text[om.start():end], om.start()))
+            body = own[do_pos - om.start():]
+            sl = [float(m.group(1)) for m in POLL_SLEEP.finditer(body) if _unq(own, m.start() + (do_pos - om.start()))]
+            if not sl or not POLL_COND.search(own) or LIVENESS.search(loop):
+                continue
+            it = _iterations(hdr, body)
+            total = it * max(sl) if it else 0
+            if total >= POLL_MIN_SECONDS:
+                out.append((n, "poll-no-liveness", ln))
+    return out
+
+
 def scan(text):
     rows = list(code_lines(text))
     clock_vars = set()
@@ -88,6 +180,7 @@ def scan(text):
             if CMP.search(seg) and (CLOCK_RE.search(seg) or any(re.search(r"\$\{?%s\b|(?<![-\w])%s\b" % (v, v) if sg.group(1) is not None or "$((" in seg else r"\$\{?%s\b" % v, seg) for v in clock_vars)):
                 out.append((n, "elapsed-cmp", ln))
                 break
+    out += poll_loops(rows)
     return out, len(rows)
 
 
