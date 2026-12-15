@@ -39,6 +39,12 @@ root="${root:-$here/corpus}"
 skills="prod-bootstrap prod-curate prod-implement prod-incident prod-new prod-ops prod-review prod-spec prod-test-synth prod-architect prod-db-expert"
 fails=0 checked=0 ran=0
 fail() { printf '  FAIL  %-34s %s\n' "$1" "$2"; fails=$((fails + 1)); }
+# failx <task> <file> <line> <rule> <reason> [value]: the FAIL line, then the evidence line a CI log can be diagnosed from: <file>:<line>: <rule>: <reason>
+# [value=<offending value, <= 40 chars, from task.json only>]. Never a grader's or a fixture's raw output (keep_evidence holds that, scrubbed).
+failx() {
+  fail "$1" "$5"
+  printf '        %s:%s: %s: %s%s\n' "$2" "$3" "$4" "$5" "${6:+ [value=$6]}"
+}
 
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/eval-lint.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
@@ -63,12 +69,22 @@ validate() {
   python3 -I -B - "$1" "$2" "$3" "$skills" <<'PY'
 import json, sys
 f, dskill, did, skills = sys.argv[1:5]
+_txt = open(f, encoding="utf-8", errors="replace").read() if __import__("os").path.isfile(f) else ""
+def P(rule, msg, key=None, file=None, val=None):
+    # one problem = "rule<TAB>file<TAB>line<TAB>reason<TAB>value": lint.sh prints the FAIL line and then <file>:<line>: <rule>: <reason>
+    line = 1
+    if key is not None:
+        for i, l in enumerate(_txt.splitlines(), 1):
+            if '"%s"' % key in l: line = i; break
+    # the offending value only when it cannot carry a secret: a number/bool/null, or the TYPE of anything else
+    v = "" if val is None else (repr(val)[:20] if isinstance(val, (int, float, bool)) else "<%s>" % type(val).__name__)
+    sys.stdout.write("\t".join([rule, file or f, str(line), msg.replace("\t", " ").replace("\n", " "), v]) + "\n")
 try:
     t = json.load(open(f))
 except Exception as e:
-    print("task.json does not parse: %s" % e); sys.exit(0)
+    P("task-json-parse", "task.json does not parse: %s" % e); sys.exit(0)
 if not isinstance(t, dict):
-    print("task.json is not an object"); sys.exit(0)
+    P("task-json-shape", "task.json is not an object"); sys.exit(0)
 num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
 spec = {"id": lambda v: isinstance(v, str) and v, "skill": lambda v: isinstance(v, str) and v,
         "split": lambda v: v in ("dev", "heldout"), "prompt": lambda v: isinstance(v, str) and v.strip(),
@@ -78,13 +94,13 @@ spec = {"id": lambda v: isinstance(v, str) and v, "skill": lambda v: isinstance(
         "kind": lambda v: isinstance(v, str) and v.strip(),
         "language": lambda v: isinstance(v, str) and v.strip()}
 for k, ok in spec.items():
-    if k not in t: print("task.json missing key '%s'" % k)
-    elif not ok(t[k]): print("task.json key '%s' has the wrong type/value" % k)
-if t.get("skill") != dskill: print("skill '%s' != parent dir '%s'" % (t.get("skill"), dskill))
-if dskill not in skills.split(): print("parent dir '%s' is not one of the eleven skills" % dskill)
-if t.get("id") != did: print("id '%s' != dir name '%s'" % (t.get("id"), did))
+    if k not in t: P("task-json-key-missing", "task.json missing key '%s'" % k)
+    elif not ok(t[k]): P("task-json-key-type", "task.json key '%s' has the wrong type/value" % k, k, val=t[k])
+if t.get("skill") != dskill: P("skill-dir-mismatch", "skill '%s' != parent dir '%s'" % (t.get("skill"), dskill), "skill")
+if dskill not in skills.split(): P("skill-unknown", "parent dir '%s' is not one of the eleven skills" % dskill, "skill")
+if t.get("id") != did: P("id-dir-mismatch", "id '%s' != dir name '%s'" % (t.get("id"), did), "id")
 p = t.get("prompt")
-if isinstance(p, str) and dskill.lower() in p.lower(): print("prompt names the skill '%s'" % dskill)
+if isinstance(p, str) and dskill.lower() in p.lower(): P("prompt-names-skill", "prompt names the skill '%s'" % dskill, "prompt")
 # optional paraphrase axis (lib/variant.py selects, THIS is its lint): <task>/prompt.variants/*.md carry a prompt only (the grader is grade.sh), are
 # distinct from the base and from each other after whitespace/case normalisation, stay within 0.6-1.6 x the base prompt's length (and >= 40 characters),
 # and never name the skill
@@ -98,22 +114,22 @@ if os.path.isdir(vdir):
     for fn in sorted(os.listdir(vdir)):
         p = os.path.join(vdir, fn)
         if not (fn.endswith(".md") and os.path.isfile(p) and not os.path.islink(p)):
-            print("prompt.variants/%s is not a regular *.md file (the grader is the task's grade.sh; a variant carries a prompt only)" % fn)
+            P("variant-not-md", "prompt.variants/%s is not a regular *.md file (the grader is the task's grade.sh; a variant carries a prompt only)" % fn, file=p)
             continue
         names.append(fn[:-3])
         s = open(p, encoding="utf-8").read()
         s = s[:-1] if s.endswith("\n") else s
         n = fn[:-3]
         if not s.strip():
-            print("variant %s is empty" % n); continue
+            P("variant-empty", "variant %s is empty" % n, file=p); continue
         k = norm(s)
-        if k in seen: print("variant %s is identical to %s after whitespace/case normalisation (not a paraphrase)" % (n, seen[k]))
+        if k in seen: P("variant-identical", "variant %s is identical to %s after whitespace/case normalisation (not a paraphrase)" % (n, seen[k]), file=p)
         else: seen[k] = "variant " + n
-        if len(s) < 40: print("variant %s is shorter than 40 characters" % n)
+        if len(s) < 40: P("variant-short", "variant %s is shorter than 40 characters" % n, file=p)
         if base and not (0.6 * len(base) <= len(s) <= 1.6 * len(base)):
-            print("variant %s has %d characters, outside 0.6-1.6 x the base prompt's %d" % (n, len(s), len(base)))
-        if dskill.lower() in s.lower(): print("variant %s names the skill '%s'" % (n, dskill))
-    if not names: print("prompt.variants/ has no *.md variant (remove the directory or add the paraphrases)")
+            P("variant-length", "variant %s has %d characters, outside 0.6-1.6 x the base prompt's %d" % (n, len(s), len(base)), file=p)
+        if dskill.lower() in s.lower(): P("variant-names-skill", "variant %s names the skill '%s'" % (n, dskill), file=p)
+    if not names: P("variant-none", "prompt.variants/ has no *.md variant (remove the directory or add the paraphrases)", file=vdir)
 print("SPLIT=%s" % t.get("split"), file=sys.stderr)
 PY
 }
@@ -129,59 +145,59 @@ if [[ -d "$root" ]]; then
       t="$s/$(basename "$tdir")"; have_task=1; checked=$((checked + 1))
       probs="$(validate "$tdir/task.json" "$s" "$(basename "$tdir")" 2>"$tmp/split")"
       if [[ -n "$probs" ]]; then
-        while IFS= read -r l; do fail "$t" "$l"; done <<<"$probs"
+        while IFS=$'\t' read -r pr pf pl pm pv; do failx "$t" "$pf" "$pl" "$pr" "$pm" "$pv"; done <<<"$probs"
       fi
       grep -q '^SPLIT=heldout$' "$tmp/split" && have_held=1
       bad=0
       for x in grade.sh reference/solve.sh; do
-        [[ -x "$tdir/$x" ]] || { fail "$t" "$x missing or not executable"; bad=1; }
+        [[ -x "$tdir/$x" ]] || { failx "$t" "$tdir/$x" 1 task-script-missing "$x missing or not executable"; bad=1; }
       done
       [[ $bad -eq 0 ]] || continue
       # (a0) prod-curate screening needs >= 5 behaviour-preserving refactor revisions (prod-curate/SKILL.md: "PROD_REFACTOR_CORPUS < 5 commits ...
       # blocks the WHOLE batch"): a fixture that ships fewer never reaches the step it was built to test (cur-14, 4/4 cells bailed on every hold)
       if [[ "$s" == prod-curate && -d "$tdir/fixture/refactor_corpus" ]]; then
         nref="$(find "$tdir/fixture/refactor_corpus" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
-        (( nref >= 5 )) || fail "$t" "refactor_corpus has $nref revision(s), prod-curate needs >= 5 or it blocks the whole batch"
+        (( nref >= 5 )) || failx "$t" "$tdir/fixture/refactor_corpus" 1 refactor-corpus-short "refactor_corpus has $nref revision(s), prod-curate needs >= 5 or it blocks the whole batch"
       fi
       # SHARD: the validation above ran for every task; the grader runs below belong to the one shard whose index matches this task's position
       if (( shard_n > 0 )) && (( (checked - 1) % shard_n != shard_i )); then continue; fi
       ran=$((ran + 1)); (( shard_n == 0 )) || echo "lint-shard-ran: $t"
       # (a) RED on the unsolved fixture: empty agent output must FAIL the grader
       w="$tmp/a-work"; rm -rf "$w"; : >"$tmp/empty.txt"
-      if ! eval_mkworkdir "$tdir" "$w"; then fail "$t" "fixture/setup could not build a workdir"; continue; fi
+      if ! eval_mkworkdir "$tdir" "$w"; then failx "$t" "$tdir/fixture" 1 fixture-workdir "fixture/setup could not build a workdir"; continue; fi
       # (a2) PLAN/DIFF: a fixture that carries a change plan must have the diff do exactly what the plan declares (lib/plandiff.py),
       # on the very workdir a cell starts from: a review obeys its rules on a plan that lies, so every clean cell would be a false positive
-      pd="$(python3 -I -B "$here/lib/plandiff.py" "$w" 2>/dev/null)" || fail "$t" "plan/diff check could not run"
-      if [[ -n "$pd" ]]; then while IFS= read -r l; do fail "$t" "plan/diff: $l"; done <<<"$pd"; fi
+      pd="$(python3 -I -B "$here/lib/plandiff.py" "$w" 2>/dev/null)" || failx "$t" "$tdir/fixture" 1 plan-diff-unrunnable "plan/diff check could not run"
+      if [[ -n "$pd" ]]; then while IFS= read -r l; do failx "$t" "$tdir/fixture" 1 plan-diff "plan/diff: $l"; done <<<"$pd"; fi
       t0=$SECONDS
       (cd "$tmp" && bash "$tdir/grade.sh" "$w" "$tmp/empty.txt") >"$tmp/g.out" 2>"$tmp/g.err"; rc=$?
       if [[ $rc -ne 1 ]]; then
         kd="$(keep_evidence "$t" unsolved "$rc" "$((SECONDS - t0))" "$tmp/g.out" "$tmp/g.err")"
-        fail "$t" "grader exit $rc on the UNSOLVED fixture, want 1 (vacuous or broken grader) [evidence: $kd]"
+        failx "$t" "$tdir/grade.sh" 1 grader-not-red "grader exit $rc on the UNSOLVED fixture, want 1 (vacuous or broken grader) [evidence: $kd]"
       fi
       # (b) GREEN on the reference solution
       w="$tmp/b-work"; rm -rf "$w"; : >"$tmp/ref.txt"
-      eval_mkworkdir "$tdir" "$w" || { fail "$t" "fixture/setup could not build a workdir"; continue; }
+      eval_mkworkdir "$tdir" "$w" || { failx "$t" "$tdir/fixture" 1 fixture-workdir "fixture/setup could not build a workdir"; continue; }
       t0=$SECONDS
       (cd "$w" && bash "$tdir/reference/solve.sh" "$w" "$tmp/ref.txt") >/dev/null 2>"$tmp/solve.err" \
-        || { kd="$(keep_evidence "$t" solve "$?" "$((SECONDS - t0))" "$tmp/solve.err")"; fail "$t" "reference/solve.sh failed [evidence: $kd]"; continue; }
+        || { kd="$(keep_evidence "$t" solve "$?" "$((SECONDS - t0))" "$tmp/solve.err")"; failx "$t" "$tdir/reference/solve.sh" 1 reference-solve-failed "reference/solve.sh failed [evidence: $kd]"; continue; }
       if [[ -f "$sdir/_lib/output.schema.json" ]]; then   # the agent must answer under a schema: so must the reference
         python3 -I -B -c 'import json,sys; assert isinstance(json.load(open(sys.argv[1])),dict)' "$tmp/ref.txt" 2>/dev/null \
-          || { fail "$t" "reference/solve.sh did not write a JSON object to the output file (the skill has $s/_lib/output.schema.json)"; continue; }
+          || { failx "$t" "$tdir/reference/solve.sh" 1 reference-output-not-json "reference/solve.sh did not write a JSON object to the output file (the skill has $s/_lib/output.schema.json)"; continue; }
       fi
       t0=$SECONDS
       (cd "$tmp" && bash "$tdir/grade.sh" "$w" "$tmp/ref.txt") >"$tmp/g.out" 2>"$tmp/g.err"; rc=$?
       if [[ $rc -ne 0 ]]; then
         kd="$(keep_evidence "$t" reference "$rc" "$((SECONDS - t0))" "$tmp/g.out" "$tmp/g.err" "$tmp/solve.err")"
-        fail "$t" "grader exit $rc on the REFERENCE solution, want 0 [evidence: $kd]"
+        failx "$t" "$tdir/grade.sh" 1 grader-not-green "grader exit $rc on the REFERENCE solution, want 0 [evidence: $kd]"
       fi
       tail -n 1 "$tmp/g.out" | python3 -I -B -c 'import json,sys; assert isinstance(json.loads(sys.stdin.read()),dict)' 2>/dev/null \
-        || fail "$t" "grader did not print one JSON object line"
+        || failx "$t" "$tdir/grade.sh" 1 grader-no-json "grader did not print one JSON object line"
     done
-    if [[ $have_task -eq 1 && $have_held -eq 0 ]]; then fail "$s" "no heldout task for this skill"; fi
+    if [[ $have_task -eq 1 && $have_held -eq 0 ]]; then failx "$s" "${sdir%/}" 1 heldout-missing "no heldout task for this skill"; fi
     # the answer schema goes to Codex as its structured-output schema: outside the strict subset the API refuses the cell
     if [[ -f "$sdir/_lib/output.schema.json" ]] && ! serr=$(python3 -I -B "$here/lib/strict_schema.py" "$sdir/_lib/output.schema.json" 2>&1); then
-      fail "$s" "_lib/output.schema.json is not strict-structured-output compatible: $(printf '%s' "$serr" | head -n 1)"
+      failx "$s" "$sdir/_lib/output.schema.json" 1 schema-not-strict "_lib/output.schema.json is not strict-structured-output compatible: $(printf '%s' "$serr" | head -n 1)"
     fi
   done
 fi
