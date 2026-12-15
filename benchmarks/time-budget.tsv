@@ -19,12 +19,10 @@ scripts/tests/monorepo-root-tail-selftest.sh	65	the tail part of the monorepo-ro
 scripts/tests/service-python-gates-selftest.sh	69	assembles service-python in single and monorepo layouts and runs its gates
 # --- over the default, measured in CI (ci-durations.py --write)
 # --- over the default, measured in CI (ci-durations.py --write)
-prod-new/modules/service-java/scripts/tests/service-java-a-selftest.sh	99	over R37 budget: debt (CI median of the last 5 master runs)
 prod-new/modules/service-scala/scripts/tests/service-scala-selftest.sh	81	over R37 budget: debt (CI median of the last 5 master runs)
 scripts/tests/sqlite-a-selftest.sh	77	over R37 budget: debt (CI median of the last 5 master runs)
 # --- over the default, measured in CI (ci-durations.py --write)
 prod-new/modules/db-mysql/scripts/tests/mysql-selftest.sh	68	over R37 budget: debt (CI median of the last 5 master runs)
-prod-new/modules/service-java/scripts/tests/service-java-b-selftest.sh	96	over R37 budget: debt (CI median of the last 5 master runs)
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftest.sh	67	over R37 budget: debt (CI median of the last 5 master runs)
 scripts/tests/gate-cache-wiring-selftest.sh	77	over R37 budget: debt (CI median of the last 5 master runs)
 scripts/tests/integration-train-a-selftest.sh	65	over R37 budget: debt (CI median of the last 5 master runs)
