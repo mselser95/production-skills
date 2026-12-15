@@ -31,6 +31,14 @@
 #   3. P does not overlap B = diff(merge-base(COMMIT, UPSTREAM)..COMMIT), the branch's own changes at stamp time (an upstream + branch edit of one path);
 #   4. each P's current content is exactly its content at merge-base(HEAD, UPSTREAM), the upstream commit the branch holds: any edit the branch made
 #      AFTER stamping (or an uncommitted one) therefore invalidates the stamp.
+# CONTENT CARRY (2026-12-15, p219): the rules above need history, so a rebase/squash (COMMIT not an ancestor), a dirty or untracked file under a `.` row
+# at stamp time (no COMMIT), or a stale local origin/master defeated them: 14 of 17 refused guard runs. A stamp therefore ALSO keeps its input MANIFEST
+# (path<TAB>blob, the very text the digest hashes; stored once per digest as <stamp dir>/manifests/<digest>.man.gz) and BRANCH = the input paths the branch
+# owned at stamp time (working tree vs merge-base(HEAD, UPSTREAM), plus untracked). When the commit rule fails and the digest differs, the stamp stays valid
+# iff EVERY path whose blob differs from the manifest (added and removed count) has (a) its CURRENT blob (or absence) equal to its blob at UPSTREAM's tip,
+# (b) is not in BRANCH, and (c) is not in the branch's own diff NOW (working tree vs merge-base(HEAD, UPSTREAM), plus untracked). No ancestry, no clean
+# anchor. The commit rule stays as the fast path; a stamp written before this (no manifest file, no `bset` line) is judged by the commit rule alone.
+# A STALE local UPSTREAM only makes it refuse (current content is not the old tip's), never accept. Residual risk below is unchanged.
 # RESIDUAL RISK: the carry does not re-run anything, so a SEMANTIC interaction between disjoint upstream and branch changes (each green alone, red
 # together) is not caught by the guard; post-push CI is the catch. Measured in notes/papers/2026-12-13-semantic-merge-conflicts.md: ~1 of 10
 # combination reds are semantic. Rule + risk: notes/cycles/2026-12-14-stamp-upstream-carry.md.
@@ -73,7 +81,7 @@ specs_of() { # SUITE: its pathspecs, one per line; `.` when unmeasured
   done
   if (( whole || n == 0 )); then echo .; else printf '%s\n' "$s" scripts/suite-stamp.sh; fi
 }
-digest() { # SUITE
+manifest() { # SUITE: `path<TAB>blob` of every input file in the WORKING TREE, sorted; its sha256 IS the digest
   local sp=() p
   while IFS= read -r p; do sp+=("$p"); done < <(specs_of "$1")
   [[ -f "$1" ]] || die "no such suite file: $1"
@@ -81,8 +89,12 @@ digest() { # SUITE
   # one batched hash-object (a per-file fork made the whole-repo digest take tens of seconds under load)
   local files; files=$(git ls-files -z --cached --others --exclude-standard -- ${sp[@]+"${sp[@]}"} | sort -z | tr '\0' '\n' | while IFS= read -r p; do [[ -f "$p" ]] && printf '%s\n' "$p"; done)
   case "$files" in *$'\t'*) die "tab in path" ;; esac
-  [[ -n "$files" ]] || { printf 'empty\n' | sha; return; }
-  paste <(printf '%s\n' "$files") <(printf '%s\n' "$files" | git hash-object --stdin-paths) | sha
+  [[ -n "$files" ]] || return 0
+  paste <(printf '%s\n' "$files") <(printf '%s\n' "$files" | git hash-object --stdin-paths)
+}
+digest() { # SUITE
+  local m; m=$(manifest "$1") || exit 2
+  if [[ -n "$m" ]]; then printf '%s\n' "$m" | sha; else printf 'empty\n' | sha; fi
 }
 anchor() { # SUITE: HEAD when the suite's inputs are clean against it (the stamp's tree IS that commit), else nothing
   local sp=() p c; while IFS= read -r p; do sp+=("$p"); done < <(specs_of "$1")
@@ -109,6 +121,31 @@ carry_ok() { # SUITE STAMPED_COMMIT: may a stamp taken at that commit stand acro
     mh=$(git rev-parse -q --verify "$m:$p" 2>/dev/null) || mh=absent
     [[ "$wh" == "$mh" ]] || return 1                                          # not the upstream content the branch holds
   done < <({ git diff --no-renames --name-only "$sc" -- ${sp[@]+"${sp[@]}"}; git ls-files --others --exclude-standard -- ${sp[@]+"${sp[@]}"}; } | sort -u)
+  return 0
+}
+branch_paths() { # SUITE: the input paths the BRANCH owns right now = working tree vs merge-base(HEAD, UPSTREAM), plus untracked; fails when there is no upstream
+  local up=${SUITE_STAMP_UPSTREAM:-origin/master} sp=() p mb
+  git rev-parse -q --verify "$up^{commit}" >/dev/null || return 1
+  mb=$(git merge-base HEAD "$up") || return 1
+  while IFS= read -r p; do sp+=("$p"); done < <(specs_of "$1")
+  { git diff --no-renames --name-only "$mb" -- ${sp[@]+"${sp[@]}"}; git ls-files --others --exclude-standard -- ${sp[@]+"${sp[@]}"}; } | sort -u
+}
+mandir() { printf '%s/manifests\n' "$(stamp_dir)"; }
+carry_content() { # SUITE STAMPFILE CURMANIFEST: CONTENT carry (rule in the header); needs the stamp's stored manifest and branch set
+  local s=$1 f=$2 cur=$3 up=${SUITE_STAMP_UPSTREAM:-origin/master} d mf bs bn p cb ub
+  git rev-parse -q --verify "$up^{commit}" >/dev/null || return 1
+  d=$(awk -F'\t' '$1=="digest" {print $2; exit}' "$f"); mf="$(mandir)/$d.man.gz"
+  [[ -f "$mf" ]] || return 1                                                   # an old stamp: no manifest, the commit rule decides
+  grep -q '^bset' "$f" || return 1
+  bs=$(awk -F'\t' '$1=="b" {print $2}' "$f")
+  bn=$(branch_paths "$s") || return 1
+  while IFS=$'\t' read -r p cb; do
+    [[ -n "$p" ]] || continue
+    ub=$(git rev-parse -q --verify "$up:$p" 2>/dev/null) || ub=absent
+    [[ "$cb" == "$ub" ]] || return 1                                           # CHK:upstream-content -- the current content is not upstream's
+    if [[ -n "$bs" ]]; then ! grep -Fxq -- "$p" <<<"$bs" || return 1; fi      # CHK:stamp-branch -- the branch owned this path when stamped
+    if [[ -n "$bn" ]]; then ! grep -Fxq -- "$p" <<<"$bn" || return 1; fi      # CHK:now-branch -- the branch owns it now
+  done < <(awk -F'\t' 'FILENAME==ARGV[1] {M[$1]=$2; next} {C[$1]=$2} END {for (p in M) if (!(p in C)) print p "\tabsent"; else if (C[p]!=M[p]) print p "\t" C[p]; for (p in C) if (!(p in M)) print p "\t" C[p]}' <(gzip -dc "$mf" 2>/dev/null) "$cur")
   return 0
 }
 needs_of() { # SUITE: tools the host must have for the suite, one per line
@@ -141,7 +178,17 @@ case "$cmd" in
     ac=${5-$(anchor "$s")}
     dir=$(stamp_dir); mkdir -p "$dir" || die "cannot create $dir"
     f=$(stamp_file "$s" "$d"); t=$(mktemp "$dir/.w.XXXXXX") || die "cannot write in $dir"
-    printf 'suite\t%s\ndigest\t%s\nrc\t%s\nutc\t%s\ncommit\t%s\n' "$s" "$d" "$rc" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ac" > "$t" && mv -f "$t" "$f" || die "cannot write $f"
+    # CONTENT CARRY: keep the manifest (path<TAB>blob, content-addressed by the digest it hashes to, so every suite stamped on one tree shares it)
+    # and the branch's own input paths; only when the manifest taken NOW is the one the digest was taken on (the tree did not move under the run)
+    bl=""; man=$(manifest "$s") || exit 2
+    if [[ -n "$man" && "$(printf '%s\n' "$man" | sha)" == "$d" ]] && bp=$(branch_paths "$s" 2>/dev/null); then
+      md=$(mandir); mkdir -p "$md" && [[ -f "$md/$d.man.gz" ]] || { mt=$(mktemp "$md/.m.XXXXXX") && printf '%s\n' "$man" | gzip -c > "$mt" && mv -f "$mt" "$md/$d.man.gz"; } || die "cannot write the manifest in $md"
+      bl=$(printf 'bset\t1\n'; [[ -z "$bp" ]] || printf '%s\n' "$bp" | sed 's/^/b\t/')
+      # keep the 40 newest manifests
+      # shellcheck disable=SC2012,SC2046
+      rm -f -- $(ls -t "$md"/*.man.gz 2>/dev/null | tail -n +41)
+    fi
+    { printf 'suite\t%s\ndigest\t%s\nrc\t%s\nutc\t%s\ncommit\t%s\n' "$s" "$d" "$rc" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ac"; [[ -z "$bl" ]] || printf '%s\n' "$bl"; } > "$t" && mv -f "$t" "$f" || die "cannot write $f"
     # keep the 12 newest stamps of this suite
     # shellcheck disable=SC2012,SC2046
     rm -f -- $(ls -t $(stamp_glob "$s") 2>/dev/null | tail -n +13)
@@ -170,7 +217,15 @@ case "$cmd" in
         echo "suite-stamp: $s: stamp carried across upstream-only changes (commit $scm)" >&2
         echo valid; exit 0
       fi
+      if [[ "$src" == 0 ]]; then
+        [[ -n "${cur:-}" ]] || { cur=$(mktemp "${TMPDIR:-/tmp}/suite-stamp-cur.XXXXXX") && manifest "$s" > "$cur"; }
+        if carry_content "$s" "$f" "$cur"; then
+          echo "suite-stamp: $s: stamp carried by CONTENT (every changed input is upstream's, none the branch's)" >&2
+          rm -f "$cur"; echo valid; exit 0
+        fi
+      fi
     done
+    [[ -z "${cur:-}" ]] || rm -f "$cur"
     (( seen )) && echo stale || echo missing
     exit 1 ;;
   *) die "unknown command $cmd" ;;

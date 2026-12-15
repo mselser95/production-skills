@@ -110,6 +110,67 @@ check "worktree A's stamp survives worktree B stamping the same suite on another
 check "worktree B's stamp is valid for B's own tree" valid "$(cd "$WT" && bash scripts/suite-stamp.sh check s/w-selftest.sh 2>/dev/null)"
 git worktree remove --force "$WT"
 
+clear
+reset_master() { git checkout -q master; git reset -q --hard "$base"; upstream "$base"; }
+echo "-- CONTENT carry (p219): no ancestry, no clean anchor; every differing input must be upstream's tip content and not the branch's"
+reset_master; git checkout -q -B r1 "$base"; echo br > b.txt; commit br; stamp
+master_commit a.txt up1
+git rebase -q origin/master
+check "REBASED onto the new master (the stamped commit is no longer an ancestor): still VALID" valid "$(verdict)"
+echo more >> b.txt
+check "rebased, then an UNCOMMITTED edit of an input: STALE" stale "$(verdict)"
+git checkout -q -- b.txt; commit_msg=late; echo more >> b.txt; commit "$commit_msg"
+check "rebased, then a COMMITTED branch edit of an input: STALE" stale "$(verdict)"
+
+clear
+reset_master; git checkout -q -B u1 "$base"; echo br > b.txt; commit bru; echo scratch > scratch.log   # untracked, under the `.` row, at stamp time: no clean anchor, no commit rule
+stamp
+master_commit a.txt up2; git merge -q --no-edit origin/master
+check "an UNTRACKED file present at stamp time, then an upstream-only merge: VALID (the commit rule alone would refuse)" valid "$(verdict)"
+echo mine > e.txt
+check "... and a NEW untracked input file after stamping: STALE" stale "$(verdict)"
+rm e.txt scratch.log
+check "... the scratch file removed again: STALE (its removal is a change the branch made)" stale "$(verdict)"
+
+clear
+reset_master; git checkout -q -B s1 "$base"; echo br > b.txt; commit s1a; echo br2 >> b.txt; commit s1b; stamp
+master_commit c.txt up3; git reset -q --soft "$base"; commit squashed; git merge -q --no-edit origin/master
+check "SQUASHED branch plus an upstream-only change: VALID" valid "$(verdict)"
+
+clear
+reset_master; git checkout -q -B both1 "$base"; echo X > a.txt; echo br > b.txt; commit both; stamp
+master_commit a.txt Y
+git rebase -q -X ours origin/master 2>/dev/null
+check "a.txt edited upstream AND on the branch, rebase resolved to upstream's content (a.txt == upstream tip): STALE" "stale $(git show HEAD:a.txt)" "$(verdict) $(cat a.txt)"
+
+clear
+reset_master; git checkout -q -B now1 "$base"; echo br > b.txt; commit now1; stamp
+master_commit a.txt Y2; echo Y2 > a.txt
+check "the branch writes upstream's NEW a.txt content by hand (uncommitted, upstream not merged): STALE (the branch owns that path)" stale "$(verdict)"
+git checkout -q -- a.txt
+
+clear
+reset_master; git checkout -q -B drop1 "$base"; echo br > b.txt; commit drop1; pre=$(git rev-parse HEAD)
+master_commit a.txt Y3; git merge -q --no-edit origin/master; stamp
+check "stamped with upstream's a.txt change merged: valid" valid "$(verdict)"
+git checkout -q -B drop1b "$pre"
+check "the branch no longer holds upstream's a.txt change (old foreign content present): STALE" stale "$(verdict)"
+
+clear
+reset_master; git checkout -q -B drop2 "$base"; echo br > b.txt; commit drop2; pre=$(git rev-parse HEAD)
+master_commit n.txt new; git merge -q --no-edit origin/master; stamp
+git checkout -q -B drop2b "$pre"
+check "the branch no longer holds a file upstream added (it is absent here, present upstream): STALE" stale "$(verdict)"
+
+clear
+echo "-- backwards compatibility: a stamp without a manifest is judged by the commit rule alone"
+reset_master; git checkout -q -B old1 "$base"; echo br > b.txt; commit old1; stamp
+rm -rf "$(git rev-parse --git-common-dir)/suite-stamps/manifests"
+master_commit a.txt up4; git merge -q --no-edit origin/master
+check "an OLD-format stamp (no manifest), upstream-only merge: VALID by the commit rule" valid "$(verdict)"
+git checkout -q -B old1b "$base"; echo br > b.txt; commit old1b2; master_commit a.txt up5; git rebase -q origin/master
+check "an OLD-format stamp after a rebase: STALE (no content carry without a manifest)" stale "$(verdict)"
+
 echo
 echo "suite-stamp-carry-selftest: $CASES cases, $FAILED failed"
 [[ $FAILED == 0 ]]
