@@ -35,6 +35,7 @@ DETECTORS = [
     ("uv", "prod-new/modules/service-python/template/ci/uv-requirements.txt", r"^uv==" + V, "hash-pinned requirement"),
     ("uv", "prod-new/modules/infra-ansible/infra/ansible/ci/uv-requirements.txt", r"^uv==" + V, "hash-pinned requirement"),
     ("PyYAML", "ci/pyyaml-requirements.txt", r"^PyYAML==" + V, "hash-pinned requirement"),
+    ("buildkit", ".github/workflows/pr.yaml", r"mirror\.gcr\.io/moby/buildkit:buildx-stable-1@(sha256:[0-9a-f]{64})", "image= driver-opt of setup-buildx, by digest"),
     ("go", "prod-new/template/go.mod", r"^go " + V + r"$", "go directive of the template module"),
     ("go-archive", "scripts/go-toolchain-install.sh", r"^GO_VERSION=" + V, "GO_VERSION + GO_SHA256 of the go.dev linux-amd64 archive (sha256-verified on every run)"),
 ]

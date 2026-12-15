@@ -1184,6 +1184,10 @@ jobs:
           bash scripts/grype-db-age.sh
           bash scripts/grype-db-pin.sh prepare "$RUNNER_TEMP/grype-db" prod-new/template/scripts/vuln-scan.sh
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          # buildkit from mirror.gcr.io BY DIGEST: the default docker.io/moby/buildkit pull was refused anonymously (403 on
+          # auth.docker.io/token) on two master runs. The docker driver cannot do sbom/OCI output/gha cache, so the driver stays.
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
       - name: instantiate the template
         run: bash scripts/instantiate-template.sh "$RUNNER_TEMP/scaffold" svc mselser95
       - id: build
@@ -1261,6 +1265,10 @@ jobs:
           go-version-file: prod-new/template/go.mod
           cache: false
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          # buildkit from mirror.gcr.io BY DIGEST: the default docker.io/moby/buildkit pull was refused anonymously (403 on
+          # auth.docker.io/token) on two master runs. The docker driver cannot do sbom/OCI output/gha cache, so the driver stays.
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
       - name: instantiate the template, clean and planted
         run: |
           bash scripts/instantiate-template.sh "$RUNNER_TEMP/scaffold" svc mselser95
