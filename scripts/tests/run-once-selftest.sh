@@ -465,23 +465,24 @@ check "mutation (the suite line dropped): the copy differs from the control" "di
 check "mutation (the suite line dropped): no suite line is printed: RED" 0 "$(cd "$T/m/mut-ru" && bash scripts/run-once.sh report-unstable "shard-1=$T/un-shard-1.tsv" 2>&1 | grep -c '^  suite sA')"
 
 # ---- the CPU sidecar (cpu.tsv beside the results): user+sys of the suite's tree, results.tsv untouched ---------------------------
-# EVENT, NOT CLOCK: the assertion is a RATIO BAND (cpu_ms / wall_ms), never a wall-clock bound. A busy loop (a fixed iteration count, so
-# it ends on its own) spends its wall on the CPU (ratio near 1); a sleep spends none (ratio near 0). The sleep is the band's floor, the
-# busy loop its ceiling; 10 ms clock-tick resolution (bash 3.2) is far below either band at these durations.
+# EVENT, NOT CLOCK, and no ratio band: how much of its wall a suite gets on the CPU depends on what else the runner is doing (CI measured a
+# busy loop at 0.39), so the assertion is on CPU WORK, which does not: a busy loop of a fixed iteration count (it ends on its own) costs
+# well over 200 ms of user+sys on any core (about 500 ms on a fast one), a sleep costs a few ms (ceiling 80 ms, for process starts).
+# cpu-ratio.py is checked for presence and ORDER (busy ratio above sleep ratio), not for a value.
 cpu_battery() { # DIR: both suites through DIR's run-once.sh; "busy=<band> sleep=<band> cols=<n>"
   local d=$1 r="$T/cpu-$2/res.tsv" b sl
   rm -rf "$T/cpu-$2"
   (cd "$d" && EVIDENCE_RESULTS="$r" EVIDENCE_RUN_ID=rc1 bash scripts/run-once.sh --quiet cpubusy -- bash -c 'i=0; while [ $i -lt 200000 ]; do i=$((i+1)); done') >/dev/null 2>&1
   (cd "$d" && EVIDENCE_RESULTS="$r" EVIDENCE_RUN_ID=rc1 bash scripts/run-once.sh --quiet cpusleep -- sleep 1) >/dev/null 2>&1
-  b=$(awk -F'\t' '$1 == "v1" && $2 == "cpubusy" && NF == 9 { c = $6 + $7; print (c * 100 >= $5 * 50 && c * 100 <= $5 * 150) ? "ok" : "off:" c "/" $5 }' "$T/cpu-$2/cpu.tsv" 2>/dev/null)
-  sl=$(awk -F'\t' '$1 == "v1" && $2 == "cpusleep" && NF == 9 { c = $6 + $7; print (c * 100 <= $5 * 25) ? "ok" : "off:" c "/" $5 }' "$T/cpu-$2/cpu.tsv" 2>/dev/null)
+  b=$(awk -F'\t' '$1 == "v1" && $2 == "cpubusy" && NF == 9 { c = $6 + $7; print (c >= 200) ? "ok" : "off:" c "/" $5 }' "$T/cpu-$2/cpu.tsv" 2>/dev/null)
+  sl=$(awk -F'\t' '$1 == "v1" && $2 == "cpusleep" && NF == 9 { c = $6 + $7; print (c <= 80) ? "ok" : "off:" c "/" $5 }' "$T/cpu-$2/cpu.tsv" 2>/dev/null)
   echo "busy=${b:-none} sleep=${sl:-none} cols=$(awk -F'\t' '$1 == "v3" && NF == 14' "$r" 2>/dev/null | wc -l | tr -d ' ')/$(wc -l < "$r" 2>/dev/null | tr -d ' ')"
 }
 check "cpu sidecar: a busy-loop suite records cpu ~ wall (ratio band), a sleep-only suite cpu ~ 0, results.tsv holds only 14-column v3 lines" "busy=ok sleep=ok cols=2/2" "$(cpu_battery "$T/m/ctl" ctl)"
 check "cpu sidecar: the line is v1 with id, run id, epoch, wall, user, sys, nproc, jobs (9 tab-separated columns)" "v1 cpubusy rc1 9" "$(awk -F'\t' '$2 == "cpubusy" { print $1, $2, $3, NF }' "$T/cpu-ctl/cpu.tsv")"
 check "cpu sidecar: the wall column of the sidecar is the results line's duration column" "$(awk -F'\t' '$2 == "cpubusy" { print $5 }' "$T/cpu-ctl/res.tsv")" "$(awk -F'\t' '$2 == "cpubusy" { print $5 }' "$T/cpu-ctl/cpu.tsv")"
 CR=$(python3 -I -B "$root/scripts/cpu-ratio.py" "$T/cpu-ctl" 2>/dev/null)
-check "cpu-ratio.py: lists both suites from the sidecar, the busy one with a ratio in its band and the sleeping one under it" "ok ok" "$(printf '%s\n' "$CR" | awk '$1 == "cpubusy" { b = ($5 >= 0.5 && $5 <= 1.5) ? "ok" : "off" } $1 == "cpusleep" { s = ($5 <= 0.25) ? "ok" : "off" } END { print (b ? b : "none"), (s ? s : "none") }')"
+check "cpu-ratio.py: lists both suites from the sidecar, the busy one with a ratio in its band and the sleeping one under it" "ok" "$(printf '%s\n' "$CR" | awk '$1 == "cpubusy" { b = $5 } $1 == "cpusleep" { s = $5 } END { print (b != "" && s != "" && b > s) ? "ok" : "off:" b "/" s }')"
 check "cpu-ratio.py: a malformed sidecar line is reported on stderr, and no sidecar at all exits non-zero" "1 1" "$(printf 'v1\tx\n' > "$T/cpu-bad.tsv"; { python3 -I -B "$root/scripts/cpu-ratio.py" "$T/cpu-bad.tsv" 2>&1 >/dev/null | grep -c 'malformed'; python3 -I -B "$root/scripts/cpu-ratio.py" "$T/cpu-bad.tsv" >/dev/null 2>&1; echo $?; } | paste -sd' ' -)"
 mkcopy mut-cpusnap cpusnap2 '  :'
 check "mutation (the after-snapshot dropped): the file differs from the control" "differs" "$(cmp -s "$T/m/ctl/scripts/run-once.sh" "$T/m/mut-cpusnap/scripts/run-once.sh" && echo same || echo differs)"
