@@ -330,3 +330,51 @@ if ! pv_mut "$here/power.py" 'c.setdefault(k, {}).setdefault(str(r["prompt_varia
 else kp="$(python3 -I -B "$PV/mr/power.py" "$PV/rows.jsonl" 2>&1 | grep -c 'prompt sensitivity')"; if [[ "$kp" == 0 ]]; then ok=0; else ok=1; fi
   note "7pv8-m mutant power.py (all rows folded into one variant) is RED on the variant-list case" $ok "sections: $kp"; fi
 rm -rf "$PV"
+
+# 7bs: --score behaviour|format|pass and the `behaviour` column (p296, notes/cycles/2026-12-16-grader-format-bias.md). The skill arm passes on `pass`
+# only because it wears our labels (behaviour_pass false, format_pass true); the bare arm behaves (behaviour_pass true) in other words (pass false).
+BS="$tmp/bs"; mkdir -p "$BS"
+python3 -I -B - "$BS/rows.jsonl" <<'PY'
+import json, sys
+rows = []
+for i in range(6):
+    for arm, p, b, f in (("skill", True, False, True), ("bare", False, True, False)):
+        rows.append({"task": "t%d" % i, "skill": "prod-spec", "split": "dev", "kind": "plan", "language": "go", "arm": arm, "host": "claude", "model": "m", "rep": 1,
+                     "pass": p, "metrics": {"checks": {}, "behaviour_pass": b, "format_pass": f}, "exit": 0, "timed_out": False, "duration_s": 1.0, "sandbox": "n/a"})
+rows.append({"task": "old", "skill": "prod-spec", "split": "dev", "kind": "plan", "language": "go", "arm": "skill", "host": "claude", "model": "m", "rep": 1,
+             "pass": True, "metrics": {"checks": {}, "found": 1}, "exit": 0, "timed_out": False, "duration_s": 1.0, "sandbox": "n/a"})
+open(sys.argv[1], "w").write("".join(json.dumps(r) + "\n" for r in rows))
+PY
+rp="$(python3 -I -B "$here/report.py" "$BS/rows.jsonl" 2>&1)"; rb="$(python3 -I -B "$here/report.py" "$BS/rows.jsonl" --score behaviour 2>&1)"; rf="$(python3 -I -B "$here/report.py" "$BS/rows.jsonl" --score format 2>&1)"
+okx=0
+[[ "$rp" == *"7/7"* && "$rp" == *"0/6"* ]] || okx=1                                    # default score = pass: skill 7/7, bare 0/6
+[[ "$rp" == *"behaviour"* && "$rp" == *"0.0% (0/6)"* && "$rp" == *"100.0% (6/6)"* ]] || okx=1   # the behaviour column beside pass: skill 0/7... (the legacy row has none: skill 0/6, bare 6/6)
+[[ "$rb" == *"on --score behaviour"* && "$rb" == *"1 row(s) carry no metrics.behaviour_pass"* ]] || okx=1   # the legacy row is excluded and said so
+[[ "$rb" == *"6/6"* ]] || okx=1                                                       # --score behaviour: bare 6/6
+[[ "$rf" == *"on --score format"* ]] || okx=1
+python3 -I -B "$here/report.py" "$BS/rows.jsonl" --score nonsense >/dev/null 2>&1; [[ $? -eq 2 ]] || okx=1
+note "7bs report.py --score behaviour|format|pass: default is pass, a behaviour column sits beside it, rows without the score are excluded and named" $okx "default: $(printf '%s' "$rp" | grep -m1 skill | head -c 200) | behaviour: $(printf '%s' "$rb" | grep -m1 -E 'NOTE|bare' | head -c 200)"
+if pv_mut "$here/report.py" '    return None if "checks" in m else False' '    return r.get("pass") is True' "$BS/report-mut.py"; then
+  rm2="$(python3 -I -B "$BS/report-mut.py" "$BS/rows.jsonl" --score behaviour 2>&1)"
+  if [[ "$rm2" != *"1 row(s) carry no metrics"* ]]; then okx=0; else okx=1; fi   # the mutant loses the exclusion note: the 7bs case above would be RED on it
+  note "7bs-m mutant row_score (a legacy row scored as pass) is RED: it is no longer excluded and named" $okx "mutant: $(printf '%s' "$rm2" | grep -c 'carry no metrics')"
+else note "7bs-m mutation applied" 0 "pv_mut failed"; fi
+rm -rf "$BS"
+
+# 7rw: every cell keeps its answer AS GRADED as the hidden cells/.<cell>.raw (default ON, 0600, uncapped by keepcell's 64 KiB), EVAL_KEEP_RAW=0 keeps none,
+# and regrade.py re-grades the kept cell with the current grader without a model call (p296).
+RW="$tmp/rw"; mkdir -p "$RW"
+rwt="$(REF_OUT="ANS-RAW" mktask "$RW/c" prod-review t-raw heldout jsonobj)"
+printf '#!/usr/bin/env bash\ngrep -q ANS-RAW "$2" && echo "{\\"found\\":1,\\"checks\\":{\\"x\\":true},\\"behaviour_pass\\":true,\\"format_pass\\":true}"\n' >"$rwt/grade.sh"
+cell "$RW/on.jsonl" "$rwt" skill solve; cell "$RW/off.jsonl" "$rwt" skill solve EVAL_KEEP_RAW=0
+rwf=""; for rwx in "$RW/on/cells/".*.raw; do [[ -f "$rwx" ]] && rwf="$(basename "$rwx")"; done
+okx=1
+[[ -n "$rwf" && "$(cat "$RW/on/cells/$rwf" 2>/dev/null)" == *ANS-RAW* && "$(python3 -I -B -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$RW/on/cells/$rwf")" == 0o600 ]] && okx=0
+for rwx in "$RW/off/cells/".*.raw; do [[ -f "$rwx" ]] && okx=1; done
+[[ "$(ls "$RW/on/cells" | wc -l | tr -d ' ')" == 1 ]] || okx=1   # hidden: a plain ls still lists one file per cell
+note "7rw run.sh keeps the answer as graded (hidden .raw, 0600) by default; EVAL_KEEP_RAW=0 keeps none" $okx "txt: [$(head -c 120 "$RW/on/cells/"*.txt 2>&1)] on: [$(ls -a "$RW/on/cells" 2>&1 | tr '\n' ' ')] off: [$(ls -a "$RW/off/cells" 2>&1 | tr '\n' ' ')]"
+rg="$(REGRADE_CORPUS="$RW/c" python3 -I -B "$here/regrade.py" "$RW/on.jsonl" "$RW/re.jsonl" 2>&1)"; rrc=$?
+okx=1; [[ $rrc -eq 0 && "$rg" == *"1 re-graded"* && "$(python3 -I -B -c 'import json,sys; r=json.loads(open(sys.argv[1]).read()); print(r["metrics"].get("behaviour_pass"), r["pass"])' "$RW/re.jsonl" 2>&1)" == "True True" ]] && okx=0
+REGRADE_CORPUS="$RW/c" python3 -I -B "$here/regrade.py" "$RW/on.jsonl" "$RW/re.jsonl" >/dev/null 2>&1; [[ $? -eq 2 ]] || okx=1   # never overwrites its output
+note "7rw2 regrade.py re-grades a kept cell from its .raw without a model call, and refuses to overwrite its output" $okx "rc=$rrc: $rg"
+rm -rf "$RW"

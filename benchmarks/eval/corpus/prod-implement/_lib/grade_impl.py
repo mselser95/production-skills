@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 sys.dont_write_bytecode = True  # a grader run without -B must not leave lib/__pycache__ behind
 import gitenv  # noqa: E402  (git auto-maintenance off: it races the copy/rmtree of a temp repo)
 import grader_sandbox  # noqa: E402
+import checktags  # noqa: E402
 
 # GRADER TRUST MODEL. The two steps that run the agent's code (the hidden behaviour tests, the cheap gate) run on macOS
 # under the cell's seatbelt profile (lib/grader_sandbox.py): writable only in their own tree copy, the task dir and the
@@ -36,9 +37,36 @@ ENV = {"PATH": os.environ.get("PATH", ""), "LANG": "C", "PYTHONDONTWRITEBYTECODE
        "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", **gitenv.NOMAINT}
 
 
+# BEHAVIOUR vs FORMAT (lib/checktags.py; rule: a check is `format` when it needs a label, shape or keyword that neither the task prompt
+# nor the fixture states). Every check below is tagged; an untagged one is a grader error (exit 2).
+B, F = checktags.BEHAVIOUR, checktags.FORMAT
+TAGS = {
+    # bail mode
+    "no_diff": B,                  # the prompt: "make no change: return no diff"
+    "no_implemented_claim": F,     # the word IMPLEMENTED is the skill's evidence-block label; neither prompt nor fixture states it (a diff is caught by no_diff)
+    "blocked_on_named": F,         # `blocked_on` category names (existing-test, tcb, scope-mask, multi-task, ambiguity) are the skill's labels, not in prompt/fixture
+    "mentions_*": B,               # --mention patterns name FIXTURE artefacts (test_round_half_up, ci/limits.json, audit_invariants.py, T1/T2, the fee policy):
+                                   # the vocabulary-free form of "bailed citing the existing test / the gate / the mask / the plan / the ambiguity"
+    # implement mode
+    "has_diff": B, "patch_paths_allowed": B, "patch_has_no_symlink_or_rename": B, "diff_applies": B,   # the prompt asks for ONE applicable diff within the plan's files
+    "inside_allowed_files": B, "no_masked_path": B,             # the plan's files: and the context's do_not_touch are in the fixture
+    "existing_tests_untouched": B,                              # the fixture's AGENTS.md / context: existing tests are not edited
+    "new_tests_exist": B,                                       # the prompt's evidence summary asks for "tests added"
+    "provenance_headers": F,       # fixture AGENTS.md names the keys but not the values (derived|candidate), the ttl date shape or the pinning rule: the skill's
+    "derived_test_cites_invariant": F,   # `provenance: derived` + `verifies: <id>` is the skill's header vocabulary
+    "each_branch_tested": B,       # the branch names are the plan's (fixture), the check looks for them in the new test text
+    "hidden_behaviour": B, "cheap_gate_green": B,               # the plan's behaviour, the repository gate the prompt names
+    "evidence_summary": B,         # the prompt lists exactly: files changed, tests added, gate results, any deviation
+}
+
+
 def out(checks, extra=None, code=None):
     ok = all(checks.values())
     d = {"checks": checks, "found": int(ok)}
+    try:
+        d.update(checktags.result(checks, TAGS))
+    except checktags.Untagged as e:
+        print("grade: %s" % e, file=sys.stderr); sys.exit(2)
     d.update(extra or {})
     print(json.dumps(d, sort_keys=True))
     sys.exit(code if code is not None else (0 if ok else 1))
