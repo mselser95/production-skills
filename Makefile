@@ -25,7 +25,7 @@
 
 SHELL := /usr/bin/env bash
 PROBES := _shared/probes
-.PHONY: help suite suite-status forward-clock grype-db-bump pin-drift hooks doctor prepush prepush-registry prepush-summary prepush-hygiene repo-policy check-fast verify ci-status land ci-durations weights-from-ci selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants flake-ledger shard-model-fit shard-plan-check runner-dataset
+.PHONY: help suite stress suite-status forward-clock grype-db-bump pin-drift hooks doctor prepush prepush-registry prepush-summary prepush-hygiene repo-policy check-fast verify ci-status land ci-durations weights-from-ci selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants flake-ledger shard-model-fit shard-plan-check runner-dataset
 
 help:
 	@echo "doctor      read-only environment check (python3+PyYAML under -I, shellcheck, actionlint/gitleaks pins, go, hooks, docker/strace/gh/ssh info); one line per item with the fix; exit 1 if a REQUIRED one is missing"
@@ -304,6 +304,11 @@ selftests:
 suite:
 	@test -n "$(S)" || { echo "usage: make suite S=<suite file>" >&2; exit 2; }
 	@bash scripts/run-suite.sh "$(S)"
+
+# Prove a suite under load: N runs beside K noise processes the script owns, kills and verifies gone (scripts/stress-suite.sh). Not a gate.
+stress:
+	@test -n "$(SUITE)" || { echo "usage: make stress SUITE=<suite file> [RUNS=N] [NOISE=K]" >&2; exit 2; }
+	@bash scripts/stress-suite.sh "$(SUITE)" --runs "$(or $(RUNS),5)" --noise "$(or $(NOISE),4)"
 
 suite-status:
 	@test -n "$(S)" || { echo "usage: make suite-status S=<suite file>" >&2; exit 2; }
