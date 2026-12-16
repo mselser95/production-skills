@@ -1514,7 +1514,7 @@ if [ "$1" = run ]; then
   fi
   [ -z "${FAKE_STDIN:-}" ] || cat >"$FAKE_DOCKER_LOG.stdin"
   if [ -n "${FAKE_IGNORE:-}" ]; then trap '' TERM INT; elif [ -n "${FAKE_STUBBORN:-}" ]; then trap 'echo "SIGNAL TERM" >>"$FAKE_DOCKER_LOG"' TERM INT; else trap 'echo "SIGNAL TERM" >>"$FAKE_DOCKER_LOG"; kill $sp 2>/dev/null; exit 143' TERM; trap 'echo "SIGNAL INT" >>"$FAKE_DOCKER_LOG"; kill $sp 2>/dev/null; exit 130' INT; fi
-  if [ -n "${FAKE_STUBBORN:-}" ]; then ( trap '' TERM INT; exec sleep "${FAKE_SLEEP:-30}" ) & sp=$!   # its own sleep outlives a signal sent to the whole group (audit.sh runs the client under `timeout`)
+  if [ -n "${FAKE_STUBBORN:-}" ]; then ( trap '' TERM INT; i=0; while [ ! -e "$FAKE_DOCKER_LOG.release" ] && [ "$i" -lt 1200 ]; do /bin/sleep 0.05; i=$((i + 1)); done ) & sp=$!   # its own sleep outlives a signal sent to the whole group (audit.sh runs the client under `timeout`)
   else sleep "${FAKE_SLEEP:-30}" & sp=$!; fi
   echo READY >>"$FAKE_DOCKER_LOG"
   if [ -n "${FAKE_STUBBORN:-}" ]; then while kill -0 $sp 2>/dev/null; do wait $sp; done; echo END >>"$FAKE_DOCKER_LOG"; exit "${FAKE_RC:-0}"; fi   # a client that logs each signal and keeps going until its own sleep is over (END)
@@ -1546,7 +1546,7 @@ jwrun() { # <wrapper> <tag> <timeout-secs> <env...>: the wrapper under `timeout`
   local ep=(env "$@" PATH="$JB:$PATH" TMPDIR="${JW_TMPDIR:-$t/tmp}" FAKE_DOCKER_LOG="$t/docker.log" GRADLE_HOME_DIR="$t/gh" IN_JDK_RO=1)
   if [ -n "${JW_TERM2:-}" ]; then   # two TERMs by hand to the async wrapper, each on an EVENT: the first once the client is armed (READY), the second once the client has logged the forwarded one (the wrapper is then inside its bounded wait). What the wrapper did is read from the log at its exit: how many TERMs the client got, and whether the client was still running (no END)
     ( cd "$U" || exit 1; "${ep[@]}" "$w" ${JW_ARGS:-true} </dev/null >/dev/null 2>&1 & p=$!; jw_ready "$t/docker.log" "$p"; kill -TERM "$p"; jw_line "$t/docker.log" '^SIGNAL TERM$' "$p"; kill -TERM "$p"
-      r=0; wait "$p" || r=$?; echo "$r" >"$t/rc"; grep -c '^SIGNAL TERM$' "$t/docker.log" >"$t/terms"; if grep -q '^END$' "$t/docker.log"; then echo 1; else echo 0; fi >"$t/ended" ) 2>/dev/null
+      r=0; wait "$p" || r=$?; echo "$r" >"$t/rc"; grep -c '^SIGNAL TERM$' "$t/docker.log" >"$t/terms"; if grep -q '^END$' "$t/docker.log"; then echo 1; else echo 0; fi >"$t/ended"; : >"$t/docker.log.release" ) 2>/dev/null
   elif [ -n "${JW_HAND:-}" ]; then   # the signal `timeout` would send, by hand to the wrapper ALONE (what `timeout --foreground` does) once the client is armed (READY): an event, not a clock
     ( cd "$U" && { printf 'piped-in' | "${ep[@]}" ${JW_SHIM:+python3 -I -c 'import os,signal,sys;signal.signal(signal.SIGINT,signal.SIG_DFL);os.execvp(sys.argv[1],sys.argv[1:])'} "$w" ${JW_ARGS:-true} >/dev/null 2>&1 & p=$!; jw_ready "$t/docker.log" "$p"; cpid=""; [ -z "${JW_ALIVE:-}" ] || cpid="$(jw_clientpid "$t/tmp")"; kill -"$JW_HAND" "$p"; r=0; jw_wait "$p" || r=$?; echo "$r" >"$t/rc"; jw_alive "$cpid" >"$t/alive"; } ) 2>/dev/null
   elif [ -n "${JW_CLEAN2:-}" ]; then   # a SECOND TERM that lands INSIDE the cleanup (`timeout` signals the child and then its group): the first on READY, the second once the fake `cat` holds the wrapper at the cidfile read (HOLD), then the hold is released. Every step is an event
@@ -1573,9 +1573,9 @@ jw_cases() { # <label> <wrapper> [quick]: prints each broken behaviour, returns 
   JW_CLEAN2=1 jwrun "$w" h 120 FAKE_SLEEP=30 FAKE_HOLD=1; if ! { grep -Eq "$id64" "$JWLOG" && [ "$(grep -c '^rm ' "$JWLOG")" = 1 ]; } || [ "$(jwleft)" != 0 ]; then echo "$1: a second TERM during the cleanup left the container (or its directory) behind: $(grep '^rm ' "$JWLOG" | tr '\n' '|')"; ok=1; fi
   [ -z "$q" ] || [ $ok = 0 ] || return 1
   # a second signal exits at once (still through the EXIT trap): the client ignores TERM, so the first one only starts the bounded wait
-  # ORDER, not a clock: the client forwards-and-survives (FAKE_STUBBORN: it logs each signal and runs on for its whole 20 s sleep); the wrapper gets TERM, the client logs it, the wrapper gets a second TERM. A wrapper that exits at once
+  # ORDER, not a clock: the client forwards-and-survives (FAKE_STUBBORN: it logs each signal and runs on until the TEST releases it, never on its own: no clock decides who ends first); the wrapper gets TERM, the client logs it, the wrapper gets a second TERM. A wrapper that exits at once
   # forwarded exactly ONE TERM (a second one is exit, not another forward) and is gone while the client is still running (no END): it ended BEFORE the client's own sleep, not after a bounded wait or a deferred handler (which forward again)
-  JW_TERM2=1 jwrun "$w" m 30 FAKE_SLEEP=20 FAKE_STUBBORN=1
+  JW_TERM2=1 jwrun "$w" m 30 FAKE_STUBBORN=1
   if [ "$JWRC" != 143 ] || [ "$(cat "$W/jw.m/terms")" != 1 ] || [ "$(cat "$W/jw.m/ended")" != 0 ] || ! grep -Eq "$id64" "$JWLOG" || [ "$(jwleft)" != 0 ]; then echo "$1: a second TERM did not end the wrapper at once (before the client's own end, forwarding once) with its container removed by id (rc $JWRC, $(cat "$W/jw.m/terms") TERMs forwarded, client ended first: $(cat "$W/jw.m/ended"))"; ok=1; fi
   [ -z "$q" ] || [ $ok = 0 ] || return 1
   jwrun "$w" c 120 FAKE_SLEEP=0; if ! { [ "$JWRC" = 0 ] && grep -Eq "$id64" "$JWLOG" && [ "$(grep -c '^rm ' "$JWLOG")" = 1 ]; }; then echo "$1: a normal exit did not remove exactly its id (rc $JWRC)"; ok=1; fi
