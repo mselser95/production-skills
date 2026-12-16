@@ -13,6 +13,10 @@ SKILLS = ["prod-spec", "prod-review", "prod-incident", "prod-implement",
           "prod-test-synth", "prod-ops", "prod-curate", "prod-bootstrap", "prod-new",
           "prod-architect", "prod-db-expert"]
 MAX_LINES, RATCHET_PCT = 500, 5
+# Claude Code truncates a skill to 20,000 characters after a conversation compacts, so text past that
+# silently vanishes mid-task (obra/superpowers fails any SKILL.md >= 20,000 for the same reason).
+# An absolute ceiling, independent of the baseline ratchet: FAIL at MAX_CHARS, warn from WARN_CHARS.
+MAX_CHARS, WARN_CHARS = 20000, 16000
 CEILINGS = {"eager": 64000, "reachable": 128000}
 SETS = ("eager", "reachable")
 ANCHOR = "Read `references/preamble.md` first"
@@ -155,8 +159,17 @@ def measure(root, skills=SKILLS):
         found += 1
         text = slurp(md)
         lines = len(text.splitlines())
+        chars = len(text)
+        size_note = None
         text = WRAP_RE.sub(r"\1", text)
         size = os.path.getsize(md)
+        if chars >= MAX_CHARS:
+            problems[s].append("SKILL.md is %d characters, at or over the %d-character ceiling: Claude Code truncates a skill to %d characters "
+                               "after a conversation compacts, so the rest silently vanishes mid-task; move self-contained sections to references/"
+                               % (chars, MAX_CHARS, MAX_CHARS))
+        elif chars >= WARN_CHARS:
+            size_note = ("note: %s SKILL.md is %d characters, in the warning band (>= %d; FAIL at %d, the post-compaction truncation limit)"
+                         % (s, chars, WARN_CHARS, MAX_CHARS))
         if lines > MAX_LINES:
             problems[s].append("SKILL.md is %d lines, over the %d-line ceiling (agentskills.io/specification)" % (lines, MAX_LINES))
         fences = [(m.start(), m.end()) for m in FENCE_RE.finditer(text)]
@@ -181,7 +194,7 @@ def measure(root, skills=SKILLS):
             if p not in mentioned:
                 mentioned.append(p)
         seen, reach, unresolved = {os.path.realpath(md)}, ["SKILL.md"], []
-        reach_bytes, rprobes, notes, noted = size, 0, [], set()
+        reach_bytes, rprobes, notes, noted = size, 0, ([size_note] if size_note else []), set()
         for m in DIR_TOKEN_RE.finditer(text):
             tok = m.group(1) or m.group(2)
             problems[s].append("mentioned %s names the whole references directory, which orders every file in it read and cannot be measured: name the files explicitly" % tok)

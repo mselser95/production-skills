@@ -823,5 +823,32 @@ if base2 is None and sel2 == []:
 else:
     bad("default scope bad base", "%s %s" % (sel2, base2))
 
+# ---- absolute SKILL.md character ceiling (post-compaction truncation at 20,000 characters) ----
+def sized_skill(name, chars):
+    """A fixture whose SKILL.md is exactly `chars` characters (some multibyte, so bytes != characters), re-recorded."""
+    r = mk(name)
+    put(sk(r, "prod-ops", "SKILL.md"), "")
+    skill_md(r, "prod-ops", P0, "")
+    have = len(open(sk(r, "prod-ops", "SKILL.md"), encoding="utf-8").read())
+    skill_md(r, "prod-ops", P0, "\u00e9" * (chars - have))
+    got = len(open(sk(r, "prod-ops", "SKILL.md"), encoding="utf-8").read())
+    if got != chars:
+        bad("fixture size", "want %d chars got %d" % (chars, got))
+    rec(r)
+    return r
+
+
+r = sized_skill("chars-over", 20001)
+case("a 20,001-character SKILL.md is RED, citing the post-compaction truncation", r, 1,
+     ("20001 characters", "20000-character ceiling", "truncates a skill", "after a conversation compacts"))
+r = sized_skill("chars-edge", 20000)
+case("a 20,000-character SKILL.md is RED (the ceiling is >=, as the truncation point)", r, 1, "20000 characters")
+r = sized_skill("chars-under", 15999)
+case("a 15,999-character SKILL.md is GREEN with no warning", r, 0, "skill-weight: ok", ("warning band", "characters, in"))
+r = sized_skill("chars-warn", 16500)
+case("a 16,500-character SKILL.md passes and warns", r, 0, ("skill-weight: ok", "16500 characters, in the warning band"))
+r = sized_skill("chars-warn-edge", 16000)
+case("a 16,000-character SKILL.md is the first to warn", r, 0, "16000 characters, in the warning band")
+
 print("DRIVER %d %d" % (res["pass"], res["bad"]))
 sys.exit(1 if res["bad"] else 0)

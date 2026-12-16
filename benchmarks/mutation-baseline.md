@@ -84,7 +84,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `single-suite-run-b-selftest.sh` | 32 |
 | `single-suite-run-c-selftest.sh` | 25 |
 | `skill-sql-live-selftest.sh` | 193 |
-| `skill-weight-selftest.sh` | 196 |
+| `skill-weight-selftest.sh` | 201 |
 | `skills-static-selftest.sh` | 39 |
 | `template-digest-selftest.sh` | 32 |
 | `probe-self-gate-selftest.sh` | 29 |
