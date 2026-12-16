@@ -22,11 +22,7 @@ if [[ "$want" != "$GO_VERSION" ]]; then
 fi
 mkdir -p "$adir" "$idir"
 ar="$adir/go$GO_VERSION.linux-amd64.tar.gz"
-if ! echo "$GO_SHA256  $ar" | sha256sum -c - >/dev/null 2>&1; then
-  rm -f "$ar"
-  curl -fsSL --retry 5 --retry-all-errors -o "$ar" "https://go.dev/dl/go$GO_VERSION.linux-amd64.tar.gz"
-  echo "$GO_SHA256  $ar" | sha256sum -c - >&2
-fi
+bash "$(dirname "${BASH_SOURCE[0]}")/fetch-pinned.sh" "https://go.dev/dl/go$GO_VERSION.linux-amd64.tar.gz" "$GO_SHA256" "$ar" >&2
 rm -rf "$idir/go"
 tar -xzf "$ar" -C "$idir"
 "$idir/go/bin/go" version >&2
