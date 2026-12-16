@@ -3,8 +3,8 @@
 The hand-off from `prod-review` to `prod-implement` (or a human). Produced by
 `prod-review` at the end of its audit; consumed by `prod-implement` as the
 optional remediation input (`prod-implement/SKILL.md:29-31`) and by
-`prod-review` itself at the verdict (`prod-review/SKILL.md:172-185`, `197`).
-`prod-review` fixes nothing (`prod-review/SKILL.md:197`).
+`prod-review` itself at the verdict (`prod-review/SKILL.md:172-185`, `227`).
+`prod-review` fixes nothing (`prod-review/SKILL.md:227`).
 
 ## Text block (what prod-review/SKILL.md:172-185 prints today)
 
@@ -32,29 +32,26 @@ Rules the SKILL states and this format keeps:
   (`prod-review/SKILL.md:50-56`, `146`).
 - The middle verdict is not a courtesy: zero blockers with warnings or
   missing-tests is `contract-satisfied-with-findings`, never
-  `contract-satisfied` (`prod-review/SKILL.md:198-202`).
+  `contract-satisfied` (`prod-review/SKILL.md:232-234`).
 - An undeclared deviation from the IMPLEMENTED block is a DIVERGENCE blocker
   (`prod-implement/SKILL.md:152-154`; see `implemented-report.md`).
 
 ## Machine form
 
 `_shared/formats/review-findings.schema.json` (p287) is the machine-checkable
-form of this block, validated by `scripts/validate-findings.py`. It has landed;
-this file does not restate it. The two are NOT the same shape today. Gaps, so
-no reader assumes they match:
+form of this block, validated by `scripts/validate-findings.py`. The SKILL
+(`prod-review/SKILL.md`, "Records and validation") emits it as ONE fenced
+`json` block after the VERDICT line, beside the prose, and runs the validator
+before reporting; a finding that fails is fixed or dropped.
 
-- The schema's `class` enum is `BLOCKER|WARNING|MISSING TESTS|NOT VALIDATED`
-  (the text block's `severity` values, with a space in `MISSING TESTS` where
-  the text has `MISSING-TESTS`, plus `NOT VALIDATED`). The text block's
-  `class` values (`DIVERGENCE|GAP|PROVENANCE|EVIDENCE|CORRECTNESS`) and its
-  `severity` key have no field in the schema.
-- The schema requires `fingerprint`, `file`, `rule`, `symbol`, `verdict`
-  (`confirmed|needs_validation|rejected`) and an `evidence` list of
-  `{path, line, quote}`; the text block has none of these and carries a
-  single `where` and a `required` field.
-- The schema's `required` and `actual` are optional properties; the text
-  block prints them per finding.
-- Nothing in `prod-review/SKILL.md` says which form the skill emits or runs
-  `validate-findings.py`. Until the SKILL says so, the text block above is
-  the contract between review and implement, and the schema is a candidate
-  (`provenance: candidate`, in its `$comment`).
+Field map, text block -> record (one vocabulary, prod-review's names):
+
+- text `severity` -> record `class`: `BLOCKER|WARNING|MISSING TESTS` (the text
+  spells the last `MISSING-TESTS`; the record spells it with a space). A
+  `NOT VALIDATED` entry is `class: NOT VALIDATED`, `verdict: needs_validation`.
+- text `class` (`DIVERGENCE|GAP|PROVENANCE|EVIDENCE|CORRECTNESS`) -> record
+  optional `kind`.
+- text `where` (`file:line`) -> `file` plus an `evidence` record
+  `{path, line, quote}`; `claim`, `actual`, `required` carry over by name.
+- the record adds `fingerprint`, `rule`, `symbol` and `verdict`
+  (`confirmed` for a held finding), which the prose does not print.

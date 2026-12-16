@@ -13,16 +13,27 @@ Usage:
                                                        K newest runs and reports the error ON those. --write rewrites the model file.
   shard-model.py fetch DIR [--runs N] [--repo O/R]     downloads the last N green master push runs (gh api) into DIR (a finished run once).
   shard-model.py fit-live [--runs N] [--write]         fetch into the cache dir, then fit (`make shard-model-fit`).
-  shard-model.py predict PLAN [--weights F] [--model F] PLAN (`-` = stdin) = `evidence-record.sh --shard-plan N` output (`index<TAB>suite`): one line per
-                                                       shard: `shard<TAB>sum<TAB>max<TAB>predicted`, then a `max`/`p90`/`budget` summary.
-  shard-model.py check PLAN [--weights F] [--model F] [--debt F]  exit 1 when a shard's PREDICTED wall is over the budget (110 s) and it holds no
+  shard-model.py predict PLAN [--weights F] [--model F] [--strict] [--run] [--slots K] [--reweigh-date D] PLAN (`-` = stdin) = `evidence-record.sh --shard-plan N` output (`index<TAB>suite`): one line per
+                                                       shard: `shard<TAB>sum<TAB>max<TAB>predicted`, then (with --run) a `run` line (floor / queue / phase / slots) and a `max`/`p90`/`budget` summary.
+  shard-model.py check PLAN [--weights F] [--model F] [--debt F] [--strict]  exit 1 when a shard's PREDICTED wall is over the budget (110 s) and it holds no
                                                        suite with a row in benchmarks/time-budget.tsv (that is DEBT, printed, not a finding).
 Exit 0 ok, 1 a finding, 2 usage or unreadable input (nothing checked: never a pass).
+
+EXTRAPOLATION GUARD (p305): the model is fitted in ONE regime of shard count N (the comment line `# fitted-shards: MIN..MAX` of the model file is the range
+of N the fit saw; `fit` writes it). The 16-shard prediction of 108 s was a 32-shard fit extrapolated: it measured 244 s. `predict` / `check` count the
+shards of the PLAN and, when that N is outside [n_min, n_max], print a loud `WARNING ... EXTRAPOLATION` on stderr; with --strict it is exit 2
+(nothing predicted). A model file without that line has no range and is not guarded.
+Beside N: `# fitted-sum: MIN..MAX` (the per-shard weight sums, s) is read the same way and warns `SUM RANGE` (+-25%; --strict refuses) when a shard of the plan
+carries a sum outside it, whatever N is; `# fitted: YYYY-MM-DD` (the fit's UTC day) prints `WARN ... STALE FIT` when selftest-weights.tsv's newest commit
+(git log; not in a shallow clone) is a later day. MAKESPAN FLOOR: every shard is at least c + sum / POOL(4), and the `run` line is the shard phase
+of the whole plan on min(20, N) granted slots (--slots K): floor = max(total predicted work / slots, longest shard), queue = the longest wait of a shard FIFO in plan
+order, phase = the FIFO end (>= floor). Not modelled: the jobs after the shard phase, and any contention (a shard's wall at a sum outside the fit).
 """
 import datetime
 import io
 import json
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -34,6 +45,12 @@ WEIGHTS = os.path.join(ROOT, "benchmarks", "selftest-weights.tsv")
 DEBT = os.path.join(ROOT, "benchmarks", "time-budget.tsv")
 A_FLOOR = 0.02
 KEYS = ("a", "b", "c", "err_p90", "err_max", "n", "budget")
+RUNNER_CAP = 20  # hosted-runner jobs the repo may run at once (queue term); `--slots K` = the slots the shard phase is actually granted
+POOL = 4  # suites a shard runs at once (SELFTEST_JOBS default min(4, CPUs)): a shard cannot finish before its sum / POOL
+SUM_SLACK = 0.25  # a shard's weight sum may sit this far outside the fitted sums before the guard speaks (the plan drifts a little each time a suite is added)
+SUM_RE = re.compile(r"^# fitted-sum: (\d+)\.\.(\d+)\s*$", re.M)  # optional comment line: the range of per-shard weight SUMS the fit saw
+DATE_RE = re.compile(r"^# fitted: (\d{4}-\d{2}-\d{2})\s*$", re.M)  # optional comment line: the UTC day the fit was made
+RANGE_RE = re.compile(r"^# fitted-shards: (\d+)\.\.(\d+)\s*$", re.M)  # optional comment line: the range of shard counts the fit saw (a comment, so the key set is unchanged)
 
 
 def die(msg, code=2):
@@ -60,7 +77,64 @@ def read_kv(path):
     for k in KEYS:
         if k not in kv:
             die("%s: missing key %s" % (path, k))
+    text = open(path, encoding="utf-8").read()
+    rng = RANGE_RE.search(text)
+    if rng:
+        kv["n_min"], kv["n_max"] = float(rng.group(1)), float(rng.group(2))
+    sm = SUM_RE.search(text)
+    if sm:
+        kv["sum_min"], kv["sum_max"] = float(sm.group(1)), float(sm.group(2))
+    dt = DATE_RE.search(text)
+    if dt:
+        kv["fitted"] = dt.group(1)
     return kv
+
+
+def range_warning(model, n_shards):
+    """None when N is inside the fitted range (or the model has none), else the warning text."""
+    if "n_min" not in model or n_shards == 0:
+        return None
+    if model["n_min"] <= n_shards <= model["n_max"]:
+        return None
+    return ("WARNING shard-model: EXTRAPOLATION: the plan has %d shards but the model was fitted on %d..%d shards; the prediction is NOT a "
+            "measurement (the 32-shard fit predicted 108 s at 16 shards, 244 s was measured). Refit on runs at this N first."
+            % (n_shards, model["n_min"], model["n_max"]))
+
+
+def sum_warning(model, sums):
+    """None when every shard's weight sum is inside the fitted sums (+- SUM_SLACK) or the model has no sum range, else the warning text."""
+    if "sum_min" not in model or not sums:
+        return None
+    lo, hi = model["sum_min"] * (1 - SUM_SLACK), model["sum_max"] * (1 + SUM_SLACK)
+    out = [s for s in sums if s < lo or s > hi]
+    if not out:
+        return None
+    return ("WARNING shard-model: SUM RANGE: %d of %d shards carry a weight sum outside %.0f..%.0f s (the fitted sums %d..%d s, +-%d%%; plan sums %.0f..%.0f s); "
+            "the linear fit is not a measurement there (the 16-shard sums 110-374 s against a fit on 100-190 s measured 244 s, not the predicted 108 s). Refit on runs "
+            "with these sums first." % (len(out), len(sums), lo, hi, model["sum_min"], model["sum_max"], SUM_SLACK * 100, min(sums), max(sums)))
+
+
+def reweigh_date(weights_path):
+    """The UTC day of the newest commit that touched the weights file (git log), or None when git cannot say (not a repo, shallow clone, no history)."""
+    d, f = os.path.split(os.path.abspath(weights_path))
+    try:
+        if subprocess.run(["git", "-C", d, "rev-parse", "--is-shallow-repository"], capture_output=True, text=True).stdout.strip() != "false":
+            return None
+        r = subprocess.run(["git", "-C", d, "log", "-1", "--format=%ct", "--", f], capture_output=True, text=True)
+        if r.returncode != 0 or not r.stdout.strip().isdigit():
+            return None
+        return datetime.datetime.fromtimestamp(int(r.stdout.strip()), datetime.timezone.utc).strftime("%Y-%m-%d")
+    except OSError:
+        return None
+
+
+def stale_warning(model, reweighed):
+    """None unless the fit is stamped and the weights were changed on a later day than the fit (the weights the fit used are no longer the weights the plan uses).
+    Not spelled WARNING on purpose: it fires on a day-to-day basis whenever a suite is (re)weighed, and must not read as a range violation."""
+    if "fitted" not in model or not reweighed or reweighed <= model["fitted"]:
+        return None
+    return ("WARN shard-model: STALE FIT: the model was fitted on %s but selftest-weights.tsv was reweighed on %s; the coefficients were fitted on other weights. "
+            "Refit (make shard-model-fit ARGS=\"--write --holdout\")." % (model["fitted"], reweighed))
 
 
 def read_weights(path, strict=True):
@@ -84,6 +158,30 @@ def predict_one(model, ws):
     if not ws:
         return model["c"]
     return model["a"] * sum(ws) + model["b"] * max(ws) + model["c"]
+
+
+def shard_floor(model, ws):
+    """A shard cannot finish before its sum / POOL (its suites run POOL at a time) plus the fixed overhead. The longest suite is the model's own b term."""
+    if not ws:
+        return model["c"]
+    return sum(ws) / POOL + model["c"]
+
+
+def run_floor(preds, slots=RUNNER_CAP):
+    """-> (floor, queue, phase, granted): the shard phase of one run on `slots` runner slots.
+    floor = max(total predicted work / slots actually granted, longest shard) (Graham: no schedule is shorter);
+    queue = the longest wait before a shard starts when the shards run FIFO in plan order on the granted slots (0 while N <= slots);
+    phase = the end of the last shard in that FIFO schedule (>= floor)."""
+    import heapq
+    granted = max(1, min(int(slots), len(preds)))
+    floor = max(sum(preds) / granted, max(preds))
+    free, queue, end = [0.0] * granted, 0.0, 0.0
+    for p in preds:
+        t = heapq.heappop(free)
+        queue = max(queue, t)
+        end = max(end, t + p)
+        heapq.heappush(free, t + p)
+    return floor, queue, max(floor, end), granted
 
 
 def solve(rows, ys):
@@ -215,6 +313,11 @@ def cmd_fit(argv):
     m, w, xs, ys = fit(train)
     e = errors(m, xs, ys)
     m["err_p90"], m["err_max"], m["n"] = pct(e, 0.9), max(e), float(len(e))
+    counts = [len(sh) for _, sh in train]
+    m["n_min"], m["n_max"] = float(min(counts)), float(max(counts))
+    m["sum_min"], m["sum_max"] = float(int(min(x[0] for x in xs))), float(int(max(x[0] for x in xs)) + 1)
+    m["fitted"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    print("fitted on shard counts %d..%d, weight sums %d..%d s, on %s" % (min(counts), max(counts), m["sum_min"], m["sum_max"], m["fitted"]))
     print("fit on %d runs, %d shard-samples: a=%.4f b=%.4f c=%.2f" % (len(train), len(e), m["a"], m["b"], m["c"]))
     print("in-sample abs error: mean %.1f s, p90 %.1f s, max %.1f s" % (statistics.mean(e), m["err_p90"], m["err_max"]))
     if test:
@@ -235,12 +338,23 @@ HEADER = """# Shard wall-time model (scripts/shard-model.py; refit with `make sh
 # a,b,c fitted by least squares over the last N green master runs' shard jobs (weights = per-suite medians of those runs);
 # err_p90 / err_max = the absolute residual (s) of the fit, n = shard-samples. budget = the job-wall bar (s): `check` fails when
 # a shard's predicted wall is over it without a time-budget row to explain it (err_p90 is reported beside it).
+# `# fitted-shards: MIN..MAX` = the range of shard counts N the fit saw: `predict` / `check` warn (--strict: refuse) outside it, because a fit in one regime
+# does not hold in another (p305: a at 32 shards 0.13, at 16 shards 0.32 per second of weight).
+# `# fitted-sum: MIN..MAX` = the range of per-shard weight SUMS (s) the fit saw: a plan whose shards carry sums outside it (+-25%) warns (--strict: refuses)
+# even at an in-range N. `# fitted: YYYY-MM-DD` = the UTC day of the fit: `predict` / `check` print WARN ... STALE FIT when selftest-weights.tsv was reweighed
+# (git log) on a later day, because the coefficients were fitted on other weights.
 """
 
 
 def write_model(path, m):
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(HEADER)
+        if "n_min" in m:
+            fh.write("# fitted-shards: %d..%d\n" % (m["n_min"], m["n_max"]))
+        if "sum_min" in m:
+            fh.write("# fitted-sum: %d..%d\n" % (m["sum_min"], m["sum_max"]))
+        if "fitted" in m:
+            fh.write("# fitted: %s\n" % m["fitted"])
         for k in KEYS:
             fh.write("%s\t%s\n" % (k, ("%d" % m[k]) if k in ("n", "budget") else ("%.4f" % m[k])))
 
@@ -311,20 +425,45 @@ def parse_plan(path):
 
 
 def summarise(argv):
-    wf, mf, df, rest = WEIGHTS, MODEL, DEBT, []
+    wf, mf, df, rest, strict, slots, rwd = WEIGHTS, MODEL, DEBT, [], False, RUNNER_CAP, None
     it = iter(argv)
     for x in it:
-        if x == "--debt":
+        if x == "--strict":
+            strict = True
+        elif x == "--run":
+            pass  # read by cmd_predict: print the `run` line
+        elif x == "--debt":
             df = next(it, df)
         elif x == "--weights":
             wf = next(it, wf)
         elif x == "--model":
             mf = next(it, mf)
+        elif x == "--slots":
+            slots = int(next(it, str(slots)))
+        elif x == "--reweigh-date":
+            rwd = next(it, rwd)
         else:
             rest.append(x)
     if len(rest) != 1:
         die("PLAN is required")
     model, w, bins = read_kv(mf), read_weights(wf), parse_plan(rest[0])
+    warn = range_warning(model, len(bins))
+    if warn:
+        print(warn, file=sys.stderr)
+        if strict:
+            die("--strict: refusing to predict outside the fitted range of N")
+    for s in bins.values():
+        for x in s:
+            if x not in w:
+                die("no weight for %s" % x)
+    swarn = sum_warning(model, [sum(w[x] for x in bins[i]) for i in sorted(bins)])
+    if swarn:
+        print(swarn, file=sys.stderr)
+        if strict:
+            die("--strict: refusing to predict outside the fitted weight sums")
+    stale = stale_warning(model, rwd or reweigh_date(wf))
+    if stale:
+        print(stale, file=sys.stderr)
     debt = set(k for k in read_weights(df, strict=False) if k not in ("*gate", "*suite")) if os.path.exists(df) else set()
     rows, preds = [], []
     for i in sorted(bins):
@@ -332,16 +471,18 @@ def summarise(argv):
         if miss:
             die("no weight for %s" % miss[0])
         ws = [w[s] for s in bins[i]]
-        p = predict_one(model, ws)
+        p = max(predict_one(model, ws), shard_floor(model, ws))
         rows.append((i, sum(ws), max(ws), p, sorted(set(bins[i]) & debt)))
         preds.append(p)
-    return model, rows, preds
+    return model, rows, preds, run_floor(preds, slots)
 
 
 def cmd_predict(argv):
-    model, rows, preds = summarise(argv)
+    model, rows, preds, run = summarise(argv)
     for i, s, m, p, _ in rows:
         print("%d\t%.0f\t%.0f\t%.1f" % (i, s, m, p))
+    if "--run" in argv:
+        print("run\tfloor\t%.1f\tqueue\t%.1f\tphase\t%.1f\tslots\t%d" % run)
     print("max\t%.1f\tp90\t%.1f\tbudget\t%d\terr_p90\t%.1f" % (max(preds), pct(preds, 0.9), model["budget"], model["err_p90"]))
     return 0
 
@@ -349,7 +490,7 @@ def cmd_predict(argv):
 def cmd_check(argv):
     """A shard whose PREDICTED wall is over the budget is a finding, unless it holds a suite with a row in time-budget.tsv: that suite's
     own debt is already visible there and no packing can lower the shard under it (reported as DEBT, not hidden)."""
-    model, rows, preds = summarise(argv)
+    model, rows, preds, run = summarise(argv)
     over = [r for r in rows if r[3] > model["budget"]]
     bad = [r for r in over if not r[4]]
     for r in over:

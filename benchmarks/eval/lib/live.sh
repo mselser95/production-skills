@@ -20,8 +20,23 @@ case "$split" in dev|heldout|all) ;; *) echo "eval-live: SPLIT must be dev|heldo
 if [[ "${EVAL_LIVE:-0}" == 1 && " $hosts " == *" stub "* && "$(cd "$corpus" 2>/dev/null && pwd -P)" == "$(cd "$here/corpus" && pwd -P)" ]]; then
   echo "eval-live: REFUSING -- EVAL_HOSTS includes the stub host: a paid run on a fake host measures nothing" >&2; exit 2
 fi
+# PREREGISTRATION (rule 3, lib/prereg.py): a live run on the REAL corpus needs EVAL_PREREG=<prereg.yaml> whose grader digests match the current graders;
+# the tasks (EVAL_TASKS=<skill>/<task>,... picks them), n, host and arms of the run must equal the file's. A throwaway corpus (the selftests') is exempt.
+prereg_req=0; arms_list="skill bare sabotaged"; only_tasks=""
+real_corp="$(cd "$here/corpus" 2>/dev/null && pwd -P)"
+if [[ -n "$real_corp" && "$(cd "$corpus" 2>/dev/null && pwd -P)" == "$real_corp" ]]; then prereg_req=1; fi
+if (( prereg_req )) && [[ "${EVAL_LIVE:-0}" == 1 ]]; then
+  if [[ -z "${EVAL_PREREG:-}" ]]; then
+    echo "eval-live: REFUSING -- no preregistration: set EVAL_PREREG=<prereg.yaml> (hypothesis, contrast, arms, tasks, n and the grader digests, written BEFORE the first live call; lib/prereg.py template)" >&2; exit 2
+  fi
+  [[ "$hosts" == "$(python3 -I -B "$here/lib/prereg.py" get "$EVAL_PREREG" host 2>/dev/null)" ]] \
+    || { echo "eval-live: REFUSING -- EVAL_HOSTS ($hosts) is not the preregistered host" >&2; exit 2; }
+  only_tasks="$(python3 -I -B "$here/lib/prereg.py" get "$EVAL_PREREG" tasks 2>/dev/null)" || { echo "eval-live: REFUSING -- unreadable preregistration $EVAL_PREREG" >&2; exit 2; }
+  arms_list="skill bare"
+fi
 for t in "$corpus"/*/*/; do
   [[ -f "$t/task.json" ]] || continue
+  if [[ -n "$only_tasks" && " $only_tasks " != *" $(basename "$(dirname "${t%/}")")/$(basename "${t%/}") "* ]]; then continue; fi
   if [[ "$split" != all ]]; then
     [[ "$(python3 -I -B "$here/lib/jget.py" "$t/task.json" split 2>/dev/null)" == "$split" ]] || continue
   fi
@@ -41,6 +56,12 @@ if [[ "${EVAL_LIVE:-0}" != 1 ]]; then
   exit 2
 fi
 if (( ${#tasks[@]} == 0 )); then echo "eval-live: no tasks under corpus/ -- nothing to run" >&2; exit 2; fi
+if (( prereg_req )); then
+  echo "eval-live prereg plan: ${#tasks[@]} task(s) x hosts [$hosts] x arms [$arms_list] x $n rep(s) = $(( ${#tasks[@]} * $(wc -w <<<"$hosts") * $(wc -w <<<"$arms_list") * n )) cell(s) under $EVAL_PREREG"
+  rel=""; for t in ${tasks[@]+"${tasks[@]}"}; do rel="${rel:+$rel,}$(basename "$(dirname "$t")")/$(basename "$t")"; done
+  python3 -I -B "$here/lib/prereg.py" check "$EVAL_PREREG" --corpus "$corpus" --tasks "$rel" --n "$n" --arms "${arms_list// /,}" \
+    || { echo "eval-live: REFUSING -- the preregistration does not cover this run (see above); no model call was made" >&2; exit 2; }
+fi
 # A3: one credential check per host BEFORE the paid loop (prints ok/missing, never a secret)
 for h in $hosts; do
   if [[ "$(bash "$here/lib/authcheck.sh" "$h" 2>/dev/null)" != ok ]]; then
@@ -72,6 +93,7 @@ for t in ${tasks[@]+"${tasks[@]}"}; do
     while (( r <= n )); do
       # keyed by <skill>/<id>, never by the checkout path: the same seed gives the same order anywhere
       for arm in $(python3 -I -B "$here/lib/armorder.py" "$seed" "$(basename "$(dirname "$t")")/$(basename "$t")" "$h" "$r"); do
+        [[ " $arms_list " == *" $arm "* ]] || continue
         bash "$here/run.sh" --task "$t" --arm "$arm" --host "$h" --rep "$r" --out "$res" --model "$m" --order-seed "$seed"
         rc=$?
         if [[ $rc -eq 3 ]]; then echo "eval-live: STOP -- host $h cannot run here (credential or sandbox failure, row recorded)" >&2; exit 3; fi

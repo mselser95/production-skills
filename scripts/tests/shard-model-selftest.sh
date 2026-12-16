@@ -128,6 +128,25 @@ sed 's/--shard-plan \$(SHARDS)/--shard-plan $(or $(N),32)/; $a\
 N ?= 3' "$here/Makefile" > "$tmp/Makefile.mut"
 check "mutation: shard-plan-check reading \$(N) (N ?= 3) plans 3 shards, not CI's -> RED" 3 "$(plan_n x "$tmp/Makefile.mut")"
 
+# ---- the extrapolation guard (p305): a model fitted at one shard count N does not hold at another (32-shard fit: 108 s predicted at 16, 244 s measured) ----
+sed 's/^# m$/# m\n# fitted-shards: 32..32/' "$tmp/hand.model" > "$tmp/ranged.model"
+guard_rc() { py "${1:-$sm}" predict "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "$tmp/ranged.model" ${2:-} 2>"$tmp/g.err" >"$tmp/g.out"; echo $?; }
+check "guard: a plan of 2 shards against a model fitted on 32..32 prints a loud EXTRAPOLATION warning on stderr and still predicts (exit 0)" "0 1 3" "$(guard_rc) $(grep -c '^WARNING shard-model: EXTRAPOLATION: the plan has 2 shards but the model was fitted on 32..32 shards' "$tmp/g.err") $(wc -l < "$tmp/g.out" | tr -d ' ')"
+check "guard: --strict refuses it (exit 2) and prints no prediction" "2 0" "$(guard_rc "$sm" --strict) $(wc -l < "$tmp/g.out" | tr -d ' ')"
+sed 's/^# fitted-shards: 32..32$/# fitted-shards: 2..2/' "$tmp/ranged.model" > "$tmp/in.model"
+py "$sm" check "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "$tmp/in.model" --strict >"$tmp/g.out" 2>"$tmp/g.err"; rc=$?
+check "guard: a plan inside the fitted range (2..2) gives no warning, even with --strict (exit 0)" "0 0" "$rc $(grep -c WARNING "$tmp/g.err")"
+py "$sm" check "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "$tmp/hand.model" --strict >"$tmp/g.out" 2>"$tmp/g.err"; rc=$?
+check "guard: a model without a range line is not guarded (exit 0, no warning)" "0 0" "$rc $(grep -c WARNING "$tmp/g.err")"
+py "$sm" check "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "$tmp/ranged.model" >"$tmp/g.out" 2>"$tmp/g.err"; rc=$?
+check "guard: check warns too (exit 0, the warning on stderr)" "0 1" "$rc $(grep -c EXTRAPOLATION "$tmp/g.err")"
+py "$sm" fit "$tmp/runs" --write "$tmp/model8.tsv" >/dev/null 2>&1
+check "fit --write: records the shard counts it saw (6 runs of 8 shards -> 8..8) as a comment line" "# fitted-shards: 8..8" "$(grep '^# fitted-shards' "$tmp/model8.tsv")"
+check "committed model: carries a fitted-shards range line (the guard is armed on the real model)" 1 "$(grep -c '^# fitted-shards: [0-9]*\.\.[0-9]*$' "$here/benchmarks/shard-model.tsv")"
+bash "$here/scripts/evidence-record.sh" --shard-plan 16 2>/dev/null | py "$sm" predict - 2>"$tmp/g.err" >/dev/null
+check "guard on the REAL model: the 16-shard plan warns (the model was fitted at 32)" 1 "$(grep -c EXTRAPOLATION "$tmp/g.err")"
+check "guard on the REAL model: the 32-shard plan does not warn" 0 "$(py "$sm" predict "$tmp/real.plan" 2>&1 >/dev/null | grep -c WARNING)"
+
 # ---- mutations: break the model, the same cases must go RED ----
 mut() { # mut NAME SED-EXPR  -> prints RED when the pr() case differs from the good run
   sed "$2" "$sm" > "$tmp/mut-$1.py"
@@ -144,5 +163,66 @@ sed 's/ + model\["c"\]$/ + 0/' "$sm" > "$tmp/mut-fitc.py"
 printf '0\tx/big.sh\n' > "$tmp/one.plan"
 check "mutation: the overhead-less model under-predicts the real plan (check would pass what the good model fails)" "differs" "$([ "$(py "$tmp/mut-fitc.py" predict "$tmp/real.plan" --weights "$here/benchmarks/selftest-weights.tsv" --model "$here/benchmarks/shard-model.tsv" | tail -n 1 | cut -f2)" != "$(py "$sm" predict "$tmp/real.plan" | tail -n 1 | cut -f2)" ] && echo differs || echo same)"
 
+sed 's/^    if "n_min" not in model or n_shards == 0:$/    if True:/' "$sm" > "$tmp/mut-guard.py"
+cmp -s "$sm" "$tmp/mut-guard.py" && check "mutation: guard sed is a NOOP" differs same
+py "$tmp/mut-guard.py" predict "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "$tmp/ranged.model" >/dev/null 2>"$tmp/g.err"
+check "mutation: a guard that never fires (no warning at an unseen N) leaves the stderr empty, the real one warns -> RED" 0 "$(grep -c EXTRAPOLATION "$tmp/g.err")"
+# ---- p315: the fitted weight SUMS, the makespan floor + queue term, the fit date (cards ci-model-fitted-range-gate, ci-shard-count-queue-and-makespan-floor, ci-model-refit-window-and-variance) ----
+# hand plan: shard 0 predicts 65.0 s (sum 60), shard 1 predicts 42.5 s (sum 30). Slack is 25%: a fitted-sum of 60..60 accepts 45..75, so shard 1 (30) is outside.
+sed 's/^# m$/# m\n# fitted-sum: 60..60/' "$tmp/hand.model" > "$tmp/sum.model"
+sumw() { py "${1:-$sm}" predict "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "${2:-$tmp/sum.model}" ${3:-} 2>"$tmp/s.err" >"$tmp/s.out"; echo $?; }
+check "sum guard: a shard whose weight sum (30) is outside the fitted sums 60..60 (+-25%) prints one SUM RANGE warning naming 1 of 2 shards, and still predicts (exit 0)" "0 1 1" "$(sumw) $(grep -c '^WARNING shard-model: SUM RANGE: 1 of 2 shards carry a weight sum outside 45..75 s' "$tmp/s.err") $(grep -c '^max' "$tmp/s.out")"
+check "sum guard: --strict refuses (exit 2) and prints no prediction" "2 0" "$(sumw "$sm" "$tmp/sum.model" --strict) $(wc -l < "$tmp/s.out" | tr -d ' ')"
+sed 's/^# fitted-sum: 60..60$/# fitted-sum: 30..60/' "$tmp/sum.model" > "$tmp/sumin.model"
+check "sum guard: sums 30 and 60 inside the fitted 30..60 give no warning, even with --strict (exit 0)" "0 0" "$(sumw "$sm" "$tmp/sumin.model" --strict) $(grep -c WARNING "$tmp/s.err")"
+check "sum guard: a model without a fitted-sum line is not sum-guarded (exit 0, no warning)" "0 0" "$(sumw "$sm" "$tmp/hand.model" --strict) $(grep -c WARNING "$tmp/s.err")"
+check "sum guard: it is independent of N (this model has no fitted-shards line: only the sum range speaks)" 0 "$(sumw "$sm" "$tmp/sum.model" >/dev/null; grep -c EXTRAPOLATION "$tmp/s.err")"
+bash "$here/scripts/evidence-record.sh" --shard-plan 16 2>/dev/null | py "$sm" predict - 2>"$tmp/s.err" >/dev/null
+check "sum guard on the REAL model: the 16-shard plan (sums up to 362 s against a fit on 76..232) warns SUM RANGE" 1 "$(grep -c '^WARNING shard-model: SUM RANGE' "$tmp/s.err")"
+check "sum guard on the REAL model: the 32-shard plan does not warn SUM RANGE" 0 "$(py "$sm" predict "$tmp/real.plan" 2>&1 >/dev/null | grep -c 'SUM RANGE')"
+check "committed model: carries a fitted-sum range and a fit date" "1 1" "$(grep -c '^# fitted-sum: [0-9]*\.\.[0-9]*$' "$here/benchmarks/shard-model.tsv") $(grep -c '^# fitted: [0-9]\{4\}-[0-9][0-9]-[0-9][0-9]$' "$here/benchmarks/shard-model.tsv")"
+py "$sm" fit "$tmp/runs" --write "$tmp/model8.tsv" >/dev/null 2>&1
+check "fit --write: records the sums it saw as an integer range and today's UTC date as comment lines" "1 $(date -u +%Y-%m-%d)" "$(grep -c '^# fitted-sum: [0-9]*\.\.[0-9]*$' "$tmp/model8.tsv") $(sed -n 's/^# fitted: //p' "$tmp/model8.tsv")"
+check "fit --write: the key set is unchanged by the new comment lines" "a b c err_p90 err_max n budget" "$(grep -v '^#' "$tmp/model8.tsv" | cut -f1 | tr '\n' ' ' | sed 's/ $//')"
+
+# makespan floor + queue: the run line = floor / queue / phase / slots
+runline() { py "${1:-$sm}" predict "${3:-$tmp/hand.plan}" --run --weights "$tmp/hand.weights" --model "$tmp/hand.model" ${2:-} 2>&1 | grep '^run'; }
+check "floor: two shards (65.0, 42.5) on 2 slots: work/slots 53.8 < the longest shard 65.0, so the floor is the longest shard (one shard dominates), no queue" "run	floor	65.0	queue	0.0	phase	65.0	slots	2" "$(runline)"
+check "floor: on 1 granted slot the floor is the total work 107.5 (> the longest 65.0), shard 1 waits 65.0 behind shard 0" "run	floor	107.5	queue	65.0	phase	107.5	slots	1" "$(runline "$sm" '--slots 1')"
+printf '0\tx/big.sh\n1\tx/mid.sh\n2\tx/t1.sh\n3\tx/t2.sh\n4\tx/t3.sh\n' > "$tmp/five.plan"
+# per shard: big {40} 0.25*40+0.5*40+30 = 60; mid {20} 45; t1..t3 {10} 37.5 each. FIFO on 2 slots: big@0 -> 60, mid@0 -> 45, t1@45 -> 82.5, t2@60 -> 97.5, t3@82.5 -> 120
+check "queue: five shards (60, 45, 37.5 x3) FIFO on 2 slots: the last starts after 82.5 s in the queue, the phase ends at 120.0, above the floor 108.8 (work 217.5 / 2)" "run	floor	108.8	queue	82.5	phase	120.0	slots	2" "$(runline "$sm" '--slots 2' "$tmp/five.plan")"
+printf '# m\na\t0.01\nb\t0.01\nc\t5\nerr_p90\t5\nerr_max\t9\nn\t10\nbudget\t110\n' > "$tmp/pool.model"
+printf '0\tx/big.sh\n0\tx/mid.sh\n' | py "$sm" predict - --weights "$tmp/hand.weights" --model "$tmp/pool.model" 2>&1 | head -n 1 > "$tmp/pool.out"
+check "pool floor: the model alone says 0.01*60 + 0.01*40 + 5 = 6.0 s for a shard of sum 60; 60 s of suites in a pool of 4 cannot take less than 60/4 + 5 = 20.0 s" "0	60	40	20.0" "$(cat "$tmp/pool.out")"
+
+# fit date: a reweigh after the fit warns (the day, from --reweigh-date or git log of the weights file)
+sed 's/^# m$/# m\n# fitted: 2026-12-01/' "$tmp/hand.model" > "$tmp/dated.model"
+stalew() { py "$sm" predict "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "$tmp/dated.model" --reweigh-date "$1" ${2:-} 2>"$tmp/d.err" >"$tmp/d.out"; echo $?; }
+check "stale: a reweigh on 2026-12-02 of a fit dated 2026-12-01 prints one STALE FIT warning naming both days, and still predicts (exit 0)" "0 1 1" "$(stalew 2026-12-02) $(grep -c '^WARN shard-model: STALE FIT: the model was fitted on 2026-12-01 but selftest-weights.tsv was reweighed on 2026-12-02' "$tmp/d.err") $(grep -c '^max' "$tmp/d.out")"
+check "stale: a reweigh on the day of the fit (or before it) is not stale" "0 0" "$(stalew 2026-12-01) $(grep -c STALE "$tmp/d.err")"
+check "stale: a model without a fit date is never stale" "0" "$(py "$sm" predict "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "$tmp/hand.model" --reweigh-date 2030-01-01 2>&1 >/dev/null | grep -c STALE)"
+G="$tmp/gitw"; mkdir -p "$G"; cp "$tmp/hand.weights" "$G/w.tsv"
+git -C "$G" init -q . && git -C "$G" add w.tsv && GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t GIT_COMMITTER_DATE="2026-12-10T12:00:00Z" git -C "$G" commit -q -m w
+py "$sm" predict "$tmp/hand.plan" --weights "$G/w.tsv" --model "$tmp/dated.model" 2>&1 >/dev/null | grep STALE | sed 's/.*reweighed on \([0-9-]*\);.*/\1/' > "$tmp/g.day"
+check "stale: with no --reweigh-date the day comes from the weights file's newest commit (git log, UTC): 2026-12-10" "2026-12-10" "$(cat "$tmp/g.day")"
+
+# ---- mutations, one per feature: each must turn its case RED ----
+sed 's/^    if "sum_min" not in model or not sums:$/    if True:/' "$sm" > "$tmp/mut-sum.py"
+cmp -s "$sm" "$tmp/mut-sum.py" && check "mutation: sum guard sed is a NOOP" differs same
+check "mutation: a sum guard that never fires leaves 0 SUM RANGE warnings where the real one prints 1 -> RED" 0 "$(py "$tmp/mut-sum.py" predict "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "$tmp/sum.model" 2>&1 >/dev/null | grep -c 'SUM RANGE')"
+sed 's/^    floor = max(sum(preds) \/ granted, max(preds))$/    floor = 0.0/' "$sm" > "$tmp/mut-floor.py"
+cmp -s "$sm" "$tmp/mut-floor.py" && check "mutation: floor sed is a NOOP" differs same
+check "mutation: a run floor of 0 (no work/slots, no longest shard) changes the run line -> RED" "differs" "$([ "$(runline "$tmp/mut-floor.py")" != "$(runline)" ] && echo differs || echo same)"
+sed 's/^        queue = max(queue, t)$/        pass/' "$sm" > "$tmp/mut-queue.py"
+cmp -s "$sm" "$tmp/mut-queue.py" && check "mutation: queue sed is a NOOP" differs same
+check "mutation: a model with no queue term reports 0.0 where the real one says 65.0 on one slot -> RED" "differs" "$([ "$(runline "$tmp/mut-queue.py" '--slots 1')" != "$(runline "$sm" '--slots 1')" ] && echo differs || echo same)"
+sed 's/^    return sum(ws) \/ POOL + model\["c"\]$/    return 0.0/' "$sm" > "$tmp/mut-pool.py"
+cmp -s "$sm" "$tmp/mut-pool.py" && check "mutation: pool-floor sed is a NOOP" differs same
+printf '0\tx/big.sh\n0\tx/mid.sh\n' | py "$tmp/mut-pool.py" predict - --weights "$tmp/hand.weights" --model "$tmp/pool.model" 2>&1 | head -n 1 > "$tmp/pool.mut"
+check "mutation: a pool floor of 0 leaves the model's 6.0 s where the real floor says 20.0 s -> RED" "0	60	40	6.0" "$(cat "$tmp/pool.mut")"
+sed 's/^    if "fitted" not in model or not reweighed or reweighed <= model\["fitted"\]:$/    if True:/' "$sm" > "$tmp/mut-stale.py"
+cmp -s "$sm" "$tmp/mut-stale.py" && check "mutation: stale sed is a NOOP" differs same
+check "mutation: a stale check that never fires prints 0 STALE FIT lines for a reweigh the day after the fit (the real one prints 1) -> RED" 0 "$(py "$tmp/mut-stale.py" predict "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "$tmp/dated.model" --reweigh-date 2026-12-02 2>&1 >/dev/null | grep -c STALE)"
 echo "shard-model-selftest: $ok ok, $bad failed"
 [ "$bad" -eq 0 ]

@@ -97,6 +97,12 @@ caller on the host (`CI_STATUS_CACHE_DIR`, default `~/.cache/ci-status`; refused
 
 `make ci-status ARGS='conclusion <sha>'` runs it. Every call prints the remaining rate budget to stderr. Proof: `scripts/tests/ci-status-selftest.sh [--mutations]`.
 
+`ci-status.sh conclusion` answers for the newest run whose head IS the sha, else the newest whose head CONTAINS it: a green answer of the second
+kind proves the combined tree, not the sha. To say which one a landing report has, run `python3 -I scripts/ci-verified-by.py verdict <sha>` (one
+paginated `gh api` call, once per landed sha, never in a poll loop): `OWN-GREEN` (exit 0), `OWN-RED` (1), `PENDING` (2), `UNVERIFIED` (3) or
+`VERIFIED-BY <descendant sha>` (10: the sha's own run was cancelled, a green descendant carries it). `measure --days N` prints the coverage. Proof:
+`scripts/tests/ci-verified-by-selftest.sh [--mutations]`; numbers and the concurrency finding: `notes/cycles/2026-12-16-verified-by-descendant.md`.
+
 ## What is NOT enforced
 
 **The forge requires no status check on `master`.** Measured: `branch protection`

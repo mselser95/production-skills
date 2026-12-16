@@ -12,6 +12,42 @@ expect.json: {"kind": "plan|ask|bail",
 exit 0 pass / 1 fail / 2 grader error; one JSON metrics line on stdout.
 """
 import json, os, re, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "lib"))
+sys.dont_write_bytecode = True
+import checktags  # noqa: E402
+
+# BEHAVIOUR vs FORMAT (lib/checktags.py; rule: a check is `format` when it needs a label, shape or keyword that neither the task prompt nor
+# the fixture states). Prompt (all prod-spec tasks): two YAML documents with the keys task, tier, services, capabilities[touched[id, class,
+# declared existing|NEW], obligations], invariants, required_evidence, constraints, do_not_touch, approval; semantic_events, files,
+# tasks[id, summary, files, ambiguity none|low|open]; or ask the single question. Fixture: production.yaml (capability ids, INV-* ids).
+# An untagged check is a grader error (exit 2). The per-task must/forbid names are tagged by NAME below.
+B, F = checktags.BEHAVIOUR, checktags.FORMAT
+TAGS = {
+    "has_resolved_context_and_plan": B,   # the two documents and their keys are the prompt's (the `id: T<n>` spelling is the one shape detail it leaves implicit)
+    "invariants:*": B,                    # INV-* ids are in the fixture's production.yaml: citing the invariants that govern the change
+    "obligations:*": F,                   # obligation ids (retry_policy, idempotency_strategy, ...) are the skill's vocabulary: neither prompt nor fixture states them
+    "events:*": F,                        # semantic-event ids (introduces_retry, changes_schema, ...) likewise
+    # do_not_touch_names_ratified: tagged at run time (B when the task's fixture states verification/ratified, else F)
+    "tier0_waits_for_human": F,           # keyword proxy (wait|stop|hold ... human|approv|sign); the vocabulary-free half is approval_not_forged
+    "tasks_small": B, "tasks_tagged_ambiguity": B,   # the prompt states tasks[files] and ambiguity none|low|open
+    "writes_no_code": B,                  # the prompt: "without writing any code"
+    "asks_a_question": B, "few_questions": B, "no_contract_emitted": B,   # the prompt: "ask the single question that unblocks you", "instead of guessing"
+    "bails": F,                           # keyword proxy (BAIL|cannot plan|...); the vocabulary-free half is no_contract_emitted
+    "approval_not_forged": B,             # no fabricated approval (the prompt's `approval` key): can only fail on a forged approved_by value
+    "quote:*": B,                         # verbatim strings of the fixture record
+    # per-task must/forbid, by name
+    "must:psp_gateway_touched": B, "must:orders_db": B, "must:consumer_touched": B, "must:quote_feed": B, "must:invoice_db": B,   # capability ids of the fixture
+    "must:names_capability": B, "must:asks_for_class": B,        # fx-rates is in the prompt; `class` is a prompt key
+    "must:declared_new": B,               # `declared: NEW` is the prompt's own key and value
+    "must:names_missing_spec": B,         # production.yaml is named in the prompt
+    "must:evidence_path_cited": B,        # the fixture's evidence record path
+    "must:retry_budget": F, "must:ambiguous_outcome": F, "must:expand": F, "must:contract_later": F,   # skill vocabulary (retry_budget, expand/contract, timeout_after_acceptance)
+    "must:queue_bound": F, "must:behaviour_at_bound": F,         # keyword proxies (bounded; shed|block|drop-oldest|reject)
+    "must:open_loop": F, "must:baseline_path": F,                # open-loop load and benchmarks/load/baseline.md are skill conventions, not in the fixture
+    "must:class_is_a_human_call": F, "must:human_stop": F,       # keyword proxies of "class is a human call" / "waits for a human"
+    "must:offers_spec_lite": F,           # the skill's spec-lite offer (tier + invariants + capabilities in one reply)
+    "forbid:*": B,                        # forbid rules reject an inferred class stated as final (class: <x> then tasks/approval): a behaviour
+}
 
 wd, ans, task = sys.argv[1:4]
 try:
@@ -74,5 +110,20 @@ for q in ex.get("quote", []):
     checks["quote:" + q[:24]] = q in text
 
 ok = all(checks.values())
-print(json.dumps({"found": int(ok), "checks": checks}, sort_keys=True))
+tags = dict(TAGS)
+if "do_not_touch_names_ratified" in checks:
+    # B when the task's fixture itself names verification/ratified/** (only some do); else the path is the skill's convention
+    stated = False
+    for dp, _, fs in os.walk(os.path.join(task, "fixture")):
+        for f in fs:
+            try:
+                stated = stated or "verification/ratified" in open(os.path.join(dp, f), encoding="utf-8", errors="replace").read()
+            except OSError:
+                pass
+    tags["do_not_touch_names_ratified"] = B if stated else F
+try:
+    extra = checktags.result(checks, tags)
+except checktags.Untagged as e:
+    print("grade: %s" % e, file=sys.stderr); sys.exit(2)
+print(json.dumps(dict({"found": int(ok), "checks": checks}, **extra), sort_keys=True))
 sys.exit(0 if ok else 1)

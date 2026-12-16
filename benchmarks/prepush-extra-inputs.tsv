@@ -70,7 +70,7 @@ scripts/tests/pr-workflow-graph-selftest.sh	.github/workflows/pr.yaml	Makefile	s
 #   *       all parts.      <part>  that part (must be in `selftest.sh --parts`, else the push is refused).
 # Seconds per part: benchmarks/prepush-eval-weights.tsv (CI medians).
 @eval	@owner	benchmarks/eval/selftest.d
-@eval	@refs	benchmarks/eval/lib	benchmarks/eval/hosts	benchmarks/eval/lint.sh	benchmarks/eval/run.sh	benchmarks/eval/report.py	benchmarks/eval/report_cost.py	benchmarks/eval/power.py	benchmarks/eval/promotion-check.sh	benchmarks/eval/sabotage
+@eval	@refs	benchmarks/eval/lib	benchmarks/eval/hosts	benchmarks/eval/lint.sh	benchmarks/eval/run.sh	benchmarks/eval/report.py	benchmarks/eval/report_cost.py	benchmarks/eval/power.py	benchmarks/eval/promotion-check.sh	benchmarks/eval/sabotage	benchmarks/eval/invalid-for-contrast.tsv
 @eval	*	benchmarks/eval/selftest.sh
 scripts/tests/prepush-budget-selftest.sh	scripts/prepush-guard.sh	benchmarks/prepush-quick.tsv	benchmarks/selftest-weights.tsv	benchmarks/prepush-eval-weights.tsv	benchmarks/eval/selftest.sh
 # @catcher rows: suites the pre-push guard never defers under its wall budget (PREPUSH_WALL_BUDGET); each ALONE caught a fault that reached master.

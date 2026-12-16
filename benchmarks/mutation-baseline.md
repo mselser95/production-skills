@@ -32,7 +32,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `ci-mutation-shard-selftest.sh` | 42 |
 | `counts-selftest.sh` | 17 |
 | `coverage-ratchet-selftest.sh` | 9 |
-| `destructive-guard-selftest.sh` | 774 |
+| `destructive-guard-selftest.sh` | 812 |
 | `diagnostic-evidence-selftest.sh` | 4 |
 | `doc-templates-selftest.sh` | 79 |
 | `doctor-selftest.sh` | 28 |
@@ -40,6 +40,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `eval-heldout-seen-selftest.sh` | 25 |
 | `eval-interval-selftest.sh` | 9 |
 | `eval-power-selftest.sh` | 19 |
+| `eval-validity-gates-selftest.sh` | 57 |
 | `forward-clock-check-selftest.sh` | 35 |
 | `forward-clock-suites-selftest.sh` | 7 |
 | `fuzz-row-selftest.sh` | 8 |
@@ -115,6 +116,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `card-lint-selftest.sh` | 229 |
 | `changeset-check-selftest.sh` | 49 |
 | `ci-status-selftest.sh` | 36 |
+| `ci-verified-by-selftest.sh` | 24 |
 | `ds-gallery-selftest.sh` | 220 |
 | `ds-ui-selftest.sh` | 266 |
 | `evidence-cache-ci-selftest.sh` | 86 |
@@ -161,7 +163,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `skill-audit-selftest.sh` | 173 |
 | `suite-inputs-check-selftest.sh` | 85 |
 | `suite-inputs-shards-selftest.sh` | 2 |
-| `shard-model-selftest.sh` | 29 |
+| `shard-model-selftest.sh` | 62 |
 | `report-cost-selftest.sh` | 18 |
 | `sqs-terraform-contract-selftest.sh` | 4 |
 | `template-vendored-list-selftest.sh` | 7 |
@@ -171,7 +173,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `token-report-selftest.sh` | 20 |
 | `undefined-helper-check-selftest.sh` | 19 |
 | `validate-demo-selftest.sh` | 6 |
-| `validate-findings-selftest.sh` | 44 |
+| `validate-findings-selftest.sh` | 46 |
 | `web-api-client-selftest.sh` | 131 |
 | `web-app-selftest.sh` | 173 |
 | `web-e2e-selftest.sh` | 204 |
