@@ -85,5 +85,49 @@ wire unverified-deploy 1 t_unverified
 wire verified-deploy 0 t_verified
 wire makefile-deploy-unverified 1 t_mk_bad
 wire makefile-deploy-verified 0 t_mk_ok
+# RELEASE PATH: a workflow that pushes an image needs a verify job AND a scan job bound to the pushed digest,
+# every later job needs both, and a TAG-triggered one needs a reachability gate before the push. rel_good is
+# the shape release.yaml has; each other fixture breaks ONE thing.
+SIGNER='--signer-workflow o/r/.github/workflows/build-attest.yaml'
+rel() { # tag(1|0) push gate(1|0) verify-needs verify-binding verify-flag scan-binding publish-needs
+  local tag=$1 push=$2 gate=$3 vn=$4 vb=$5 vf=$6 sb=$7 pn=$8
+  if [[ "$tag" == 1 ]]; then printf 'on:\n  push:\n    tags: ["v*"]\n'; else printf 'on:\n  push:\n    branches: [main]\n'; fi
+  printf 'jobs:\n'
+  if [[ "$gate" == 1 ]]; then printf '  gate:\n    steps:\n      - run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main\n'; fi
+  printf '  build:\n'; [[ "$gate" == 1 ]] && printf '    needs: [gate]\n'
+  printf '    uses: ./.github/workflows/build-attest.yaml\n    with:\n      push: %s\n' "$push"
+  printf '  verify:\n    needs: %s\n    steps:\n      - run: bash scripts/verify-image.sh verify "ghcr.io/x@${DIGEST}" --repo o/r %s\n        env:\n          DIGEST: ${{ %s }}\n' "$vn" "$vf" "$vb"
+  printf '  scan:\n    needs: [build]\n    steps:\n      - run: bash scripts/vuln-scan.sh out\n        env:\n          VULN_SCAN_IMAGE_DIGEST: ${{ %s }}\n' "$sb"
+  printf '  publish:\n    needs: %s\n    steps:\n      - run: echo ship\n' "$pn"
+}
+GOODPN='[build, verify, scan]'
+t_rel_good()      { rel 1 true 1 '[build]' needs.build.outputs.digest "$SIGNER" needs.build.outputs.digest "$GOODPN" > "$1/.github/workflows/release.yaml"; }
+t_rel_noverify()  { printf 'jobs:\n  build:\n    uses: ./.github/workflows/build-attest.yaml\n    with:\n      push: true\n  publish:\n    needs: [build]\n    steps:\n      - run: echo ship\n' > "$1/.github/workflows/release.yaml"; }
+t_rel_wrongdig()  { rel 1 true 1 '[build]' github.sha "$SIGNER" needs.build.outputs.digest "$GOODPN" > "$1/.github/workflows/release.yaml"; }
+t_rel_nosigner()  { rel 1 true 1 '[build]' needs.build.outputs.digest '' needs.build.outputs.digest "$GOODPN" > "$1/.github/workflows/release.yaml"; }
+t_rel_pubskipsv() { rel 1 true 1 '[build]' needs.build.outputs.digest "$SIGNER" needs.build.outputs.digest '[build, scan]' > "$1/.github/workflows/release.yaml"; }
+t_rel_pubskipss() { rel 1 true 1 '[build]' needs.build.outputs.digest "$SIGNER" needs.build.outputs.digest '[build, verify]' > "$1/.github/workflows/release.yaml"; }
+t_rel_verifyfree(){ rel 1 true 1 '[]' needs.build.outputs.digest "$SIGNER" needs.build.outputs.digest "$GOODPN" > "$1/.github/workflows/release.yaml"; }
+t_rel_scanwrong() { rel 1 true 1 '[build]' needs.build.outputs.digest "$SIGNER" github.sha "$GOODPN" > "$1/.github/workflows/release.yaml"; }
+t_rel_nogate()    { rel 1 true 0 '[build]' needs.build.outputs.digest "$SIGNER" needs.build.outputs.digest "$GOODPN" > "$1/.github/workflows/release.yaml"; }
+t_rel_nopush()    { rel 1 false 0 '[build]' needs.build.outputs.digest "$SIGNER" needs.build.outputs.digest '[build]' > "$1/.github/workflows/release.yaml"; }
+t_rel_branch()    { rel 0 true 0 '[build]' needs.build.outputs.digest "$SIGNER" needs.build.outputs.digest "$GOODPN" > "$1/.github/workflows/release.yaml"; }
+t_rel_listneeds() { rel 1 true 1 '[build]' needs.build.outputs.digest "$SIGNER" needs.build.outputs.digest "$GOODPN" | sed 's/^    needs: \[build, verify, scan\]$/    needs:\n      - build\n      - verify\n      - scan/' > "$1/.github/workflows/release.yaml"; }
+t_rel_pkgwrite()  { printf 'on:\n  push:\n    tags: ["v*"]\njobs:\n  build:\n    permissions:\n      packages: write\n    uses: ./.github/workflows/release-build.yaml\n  publish:\n    needs: [build]\n    steps:\n      - run: echo ship\n' > "$1/.github/workflows/release.yaml"; }
+t_rel_dockerpush(){ printf 'jobs:\n  ship:\n    steps:\n      - run: docker push ghcr.io/x:1\n' > "$1/.github/workflows/release.yaml"; }
+wire release-verified 0 t_rel_good
+wire release-block-needs-list 0 t_rel_listneeds
+wire release-branch-push-needs-no-tag-gate 0 t_rel_branch
+wire release-no-verify-job 1 t_rel_noverify
+wire release-verify-wrong-digest 1 t_rel_wrongdig
+wire release-verify-no-signer-workflow 1 t_rel_nosigner
+wire release-publish-skips-verify 1 t_rel_pubskipsv
+wire release-publish-skips-scan 1 t_rel_pubskipss
+wire release-verify-not-after-build 1 t_rel_verifyfree
+wire release-scan-not-bound-to-pushed-digest 1 t_rel_scanwrong
+wire release-tag-without-reachability-gate 1 t_rel_nogate
+wire release-no-push-needs-nothing 0 t_rel_nopush
+wire release-docker-push-unverified 1 t_rel_dockerpush
+wire release-packages-write-caller-unverified 1 t_rel_pkgwrite
 [[ "$fails" -eq 0 ]] || { printf 'verify-image-selftest: %s FAIL\n' "$fails" >&2; exit 1; }
 echo "verify-image-selftest: all cases ok"
