@@ -15,6 +15,15 @@
 # LAND_LOCK_MAX_HOLD_S (default 300) bounds the hold: past it the lock is released (outcome retry-maxhold) and the round retried.
 # Log: ONE line per acquisition, appended when the lock is released:
 #   start=<utc> wait=<s> hold=<s> outcome=<..> attempt=<n> refresh=<none|inside|over-cap|maxhold|failed> refresh_s=<s> who=<dir>
+# DETAIL log (land-lock-detail.log, LAND_LOCK_DETAIL_LOG): ONE line per acquisition AND per pre-lock refusal, joined to the two logs above by
+#   the same start= and who= values; the two logs keep their shape byte for byte. Fields (never env values or command output, only sha/suite names):
+#   start=<utc> who=<dir> kind=<acquisition|refusal> master_sha_preflight=<12 hex|none> master_sha_acquire=<12 hex|none|-> refreshed=<suites|none>
+#   stale_inside=<suites|none> [cause=<guard-refused|push-failed|merge-conflict|other|guard-unreadable|refresh-failed|<refusal cause>>]
+#   refreshed = suites run by the preflight (outside the lock) and by the inside refresh, stale_inside = suites found stale in the lock after the
+#   re-merge (a refusal: the suites it listed). Lists are comma-joined, capped at 8 names (+N more). cause on an rc!=0 acquisition is classified
+#   from the inner command's output (merge CONFLICT > prepush-guard REFUSED/BLOCKED > failed to push / rejected > other); the output is
+#   teed through and scanned line by line, only the derived cause WORDS are kept (a 0600 mktemp file, removed on EXIT/INT/TERM), never a line
+#   of it; the exit code is the command's.
 # Mechanism: a lock file created with noclobber (atomic create) holding "<pid> <time> <dir>". A holder whose pid is dead is
 # reclaimed. A LIVE holder is never stolen: after LAND_LOCK_STALE_MIN minutes held, the waiter only prints a warning.
 # On exit (also INT/TERM) the lock is released if still ours, and the held time is printed. Exit status is the command's.
@@ -59,13 +68,31 @@ max_hold="${LAND_LOCK_MAX_HOLD_S:-300}"   # MUT:maxhold
 weights="${LAND_LOCK_WEIGHTS:-benchmarks/selftest-weights.tsv}"
 remote="${LAND_LOCK_REMOTE:-origin master}"
 mkdir -p "$dir" || exit 2
+dlog="${LAND_LOCK_DETAIL_LOG:-${dir%/}/land-lock-detail.log}"
+outf=""   # private mktemp (0600) holding ONLY derived cause words, made at the acquisition, removed on every exit
 now() { date +%s; }
+cap_list() { # comma-join its words, at most 8 names, "+N" for the rest; "none" when empty
+  local n=0 out="" w; for w in "$@"; do n=$((n + 1)); (( n <= 8 )) && out="${out:+$out,}$w"; done
+  (( n > 8 )) && out="$out,+$((n - 8))"; echo "${out:-none}"
+}
+scan_cause() { # stdin: the inner command's output, line by line; appends ONLY derived cause words to $outf (never a line of the output)
+  awk '/CONFLICT \(|Automatic merge failed/ {print "merge-conflict"; fflush()} /prepush-guard: .*(REFUSED|BLOCKED)|PUSH BLOCKED/ {print "guard-refused"; fflush()} /failed to push|\[(remote )?rejected\]|remote rejected/ {print "push-failed"; fflush()}' >> "$outf"
+}
+classify_cmd_failure() { # the cause words -> one cause (merge-conflict > guard-refused > push-failed > other)
+  local w; for w in merge-conflict guard-refused push-failed; do grep -qx "$w" "$outf" 2>/dev/null && { echo "$w"; return; }; done; echo other
+}
+detail_line() { # <kind> <start> <acquire sha> <cause>
+  printf 'start=%s who=%s kind=%s master_sha_preflight=%s master_sha_acquire=%s refreshed=%s stale_inside=%s%s\n' "$2" "${PWD##*/}" "$1" \
+    "${pre_tip:0:12}" "$3" "$(cap_list $pf_refreshed $in_refreshed)" "$(cap_list $pf_stale $in_stale)" "${4:+ cause=$4}" >> "$dlog" 2>/dev/null   # MUT:detailfield
+}
 me="$$ $(now) ${PWD##*/}"
+pf_refreshed=""; in_refreshed=""; pf_stale=""; in_stale=""; acq_sha=-; dcause=""
 held=0; outcome=""; cause=""; rf_out=none; rf_s=0; child=; t_req=$(now); t0=0; waited=0; round=0
 mref="${remote%% *}/${remote##* }"
 
 do_release() { # <outcome>: append the log line, drop the lock if still ours
   local oc="$1" hold=$(( $(now) - t0 ))
+  detail_line acquisition "$(date -u -r "$t_req" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "$t_req")" "${acq_sha:0:12}" "${dcause:-$cause}"
   if [[ "$(cat "$lock" 2>/dev/null)" == "$me" ]]; then rm -f "$lock"; fi
   printf 'start=%s wait=%ss hold=%ss outcome=%s attempt=%s refresh=%s refresh_s=%ss who=%s%s\n' "$(date -u -r "$t_req" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "$t_req")" \
     "$waited" "$hold" "$oc" "$round" "$rf_out" "$rf_s" "${PWD##*/}" "${cause:+ cause=$cause}" >> "$log" 2>/dev/null
@@ -73,12 +100,14 @@ do_release() { # <outcome>: append the log line, drop the lock if still ours
   held=0
 }
 refuse_line() { # <rc> <cause>: one line in the REFUSALS log for a refusal BEFORE the lock (no acquisition, so land-lock.log has none)
-  printf 'start=%s cause=%s rc=%s attempt=%s who=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" "$1" "$round" "${PWD##*/}" >> "$rlog" 2>/dev/null   # MUT:refusalline
+  local ts; ts=$(date -u +%Y-%m-%dT%H:%M:%SZ); detail_line refusal "$ts" - "$2"
+  printf 'start=%s cause=%s rc=%s attempt=%s who=%s\n' "$ts" "$2" "$1" "$round" "${PWD##*/}" >> "$rlog" 2>/dev/null   # MUT:refusalline
 }
 refuse() { refuse_line "$1" "$2"; exit "$1"; }
 on_exit() {
   local rc=$?
   trap - EXIT
+  if [[ -n "$outf" && -f "$outf" ]]; then (( held && rc != 0 )) && [[ "$outcome" == rc=* ]] && dcause=$(classify_cmd_failure); rm -f "$outf"; fi
   if (( held && rc != 0 )) && [[ -z "$cause" && "$outcome" == rc=* ]]; then cause=command-failed; fi
   if (( held )); then do_release "${outcome:-interrupted rc=$rc}"; fi
   exit "$rc"
@@ -107,6 +136,7 @@ preflight() { # logs every refusal (refusals log), then returns its code
 }
 preflight_checks() { # sets pre_tip; returns the exit code to refuse with, 0 to go on
   local stale s rc
+  pre_tip=none; pf_stale=""
   merge_master || { echo "land-lock: REFUSED before the lock: merging $mref conflicts or fails; resolve outside, retry" >&2; return 5; }
   # The tip HEAD now contains, read BEFORE any guard call: the guard fetches too (its red-master check), which moves $mref without
   # a merge; reading the tip after that would call an unmerged master "the preflight's" and the in-lock check would not see it move.
@@ -115,12 +145,15 @@ preflight_checks() { # sets pre_tip; returns the exit code to refuse with, 0 to 
   if (( rc == 1 )); then echo "land-lock: REFUSED before the lock: master is RED (prepush-guard --red-only); only a fix may land (PREPUSH_RED_MASTER=fix)" >&2; return 4; fi
   (( rc == 0 )) || { echo "land-lock: REFUSED before the lock: the guard's red check could not run (exit $rc)" >&2; return 2; }
   stale=$(list_stale) || { echo "land-lock: REFUSED before the lock: $guard --list-stale failed" >&2; return 2; }
+  pf_stale=$stale
   if [[ -n "$stale" && "$refresh" == 1 ]]; then
     for s in $stale; do
       echo "land-lock: preflight refresh (outside the lock): $s" >&2
+      pf_refreshed="$pf_refreshed $s"
       bash "$runsuite" "$s" >&2 || { echo "land-lock: REFUSED before the lock: refresh of $s failed" >&2; return 8; }
     done
     stale=$(list_stale) || return 2
+    pf_stale=$stale
   fi
   if [[ -n "$stale" ]]; then
     echo "land-lock: REFUSED before the lock: $(printf '%s\n' "$stale" | wc -l | tr -d ' ') suite(s) have no fresh passing stamp (re-run with --refresh, or: bash scripts/run-suite.sh <suite>):" >&2
@@ -146,6 +179,7 @@ refresh_inside() { # run the suites inside the lock; 0 ok, 8 a suite failed, 9 p
   for s in "$@"; do
     if (( $(now) - t0 >= max_hold )); then rf_out=maxhold; rf_s=$(( $(now) - r0 )); echo "land-lock: hold cap ${max_hold}s reached during the inside refresh; releasing" >&2; return 9; fi   # MUT:holdcap-before
     echo "land-lock: inside refresh: $s" >&2
+    in_refreshed="$in_refreshed $s"
     bash "$runsuite" "$s" >&2 || { rf_out=failed; rf_s=$(( $(now) - r0 )); echo "land-lock: inside refresh of $s failed" >&2; return 8; }
   done
   rf_s=$(( $(now) - r0 ))
@@ -173,7 +207,7 @@ acquire() {
     fi
     sleep "$poll"; waited=$((waited + poll))
   done
-  t0=$(now); held=1; outcome=""
+  t0=$(now); held=1; outcome=""; in_refreshed=""; in_stale=""; outf=$(umask 077; mktemp "${dir%/}/.land-lock-out.XXXXXX") || outf=""
   echo "land-lock: acquired after ${waited}s ($me)" >&2
 }
 
@@ -188,11 +222,13 @@ while :; do
   if [[ "${LAND_LOCK_PREFLIGHT:-on}" != off ]]; then
     # shellcheck disable=SC2086
     git fetch -q $remote >/dev/null 2>&1
-    cur=$(git rev-parse -q --verify "$mref" 2>/dev/null || echo none)
+    cur=$(git rev-parse -q --verify "$mref" 2>/dev/null || echo none); acq_sha=$cur
     if [[ "$cur" != "$pre_tip" ]]; then
       echo "land-lock: master moved since the preflight (${pre_tip:0:8} -> ${cur:0:8}); re-merging inside the lock" >&2
       if ! merge_master; then outcome="conflict"; cause=merge-conflict; echo "land-lock: merge conflict inside the lock; released, resolve outside" >&2; exit 5; fi
+      acq_sha=$(git rev-parse -q --verify "$mref" 2>/dev/null || echo none)
       stale=$(list_stale) || { outcome="guard-unreadable"; cause="guard-unreadable"; exit 2; }
+      in_stale=$stale
       if [[ -n "$stale" ]]; then
         wsum=$(stale_weight $stale)
         if [[ "$wsum" =~ ^[0-9]+$ ]] && (( wsum <= inside_cap )); then   # MUT:insidecap
@@ -213,9 +249,10 @@ while :; do
     fi
   fi
   # The command runs in the background + wait so a signal reaches our trap at once (bash defers traps until a foreground child ends).
-  "$@" <&0 &
+  if [[ -n "$outf" ]]; then "$@" <&0 > >(tee >(scan_cause)) 2> >(tee >(scan_cause) >&2) & else "$@" <&0 & fi
   child=$!
   wait "$child"; rc=$?
+  sz=-1; same=0; for _ in $(seq 1 40); do n=$(wc -c < "$outf" 2>/dev/null | tr -d ' '); if [[ "$n" == "$sz" ]]; then same=$((same + 1)); (( same >= 3 )) && break; else same=0; fi; sz=$n; sleep 0.1; done   # let the tees drain
   outcome="rc=$rc"
   exit "$rc"
 done
