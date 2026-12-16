@@ -1,0 +1,91 @@
+# Reusable build-and-attest workflow (SLSA Build L3 shape). ci.yaml CALLS this
+# workflow and passes nothing but the image tag inputs: the build steps, the
+# digest check and the attestation live HERE, so the caller's job cannot add a
+# step that runs next to the OIDC token, and the Sigstore certificate names THIS
+# file as the signer workflow (job_workflow_ref). A consumer pins it with
+#   gh attestation verify oci://<ref>@<digest> --repo R \
+#     --signer-workflow R/.github/workflows/build-attest.yaml
+# (scripts/verify-image.sh defaults to exactly that path.)
+#
+# What keeps the build away from the signing path: the build is
+# docker/build-push-action (buildkit; the Dockerfile's RUN lines execute inside
+# the builder, which never sees the runner's OIDC token) and no `run:` step in
+# this job builds anything. workflow-permissions-fitness rule 9 refuses a job
+# that holds an attest step AND a `run:` build step (go build, docker build, make,
+# npm, ...).
+#
+# NOT L3 yet: the job runs on GitHub-hosted runners (ubuntu-latest) only; a repo
+# that moves it to a self-hosted runner loses the isolation claim, and
+# `gh attestation verify --deny-self-hosted-runners` (verify-image.sh) refuses it.
+# See notes/fronts/security-slsa-mapping.md in production-skills.
+name: Build and attest
+on:
+  workflow_call:
+    inputs:
+      image-tag:
+        description: Local tag of the image inside the OCI archive (not pushed).
+        type: string
+        required: true
+    outputs:
+      digest:
+        description: sha256 digest of the built image, the identity that is attested.
+        value: ${{ jobs.build-attest.outputs.digest }}
+permissions:
+  contents: read
+
+jobs:
+  build-attest:
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    # The ONLY job with write scopes: id-token (Sigstore OIDC) and attestations
+    # (store the attestation) are what actions/attest needs, and nothing else
+    # here may use them (workflow-permissions-fitness enforces both).
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # SBOM attestations need buildkit, not the classic docker builder.
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      # `push: false`: the template configures no registry, so the image is
+      # exported as an OCI layout tarball and its DIGEST is the identity that is
+      # attested. `sbom: true` embeds an SPDX SBOM of the IMAGE. `id: build` is
+      # load-bearing: the attest step consumes steps.build.outputs.digest
+      # (workflow-permissions-fitness rule 6).
+      - id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: docker/Dockerfile
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+            BUILD_TIME=${{ github.event.head_commit.timestamp }}
+          push: false
+          sbom: true
+          tags: ${{ inputs.image-tag }}
+          outputs: type=oci,dest=/tmp/svc-image.oci.tar
+      # Fail closed: an empty or malformed digest would attest nothing real.
+      - name: image digest is recorded
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "build produced no image digest: '$DIGEST'" >&2; exit 1; }
+          echo "image digest: $DIGEST"
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+      # Provenance of the IMAGE, by digest. A service that pushes sets `push: true`
+      # above, `subject-name` to the registry reference (no tag) and
+      # `push-to-registry: true`.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: svc-image
+          subject-digest: ${{ steps.build.outputs.digest }}
+      # The same OCI tarball, for image-scan (a read-only job in the caller).
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: svc-image-oci
+          path: /tmp/svc-image.oci.tar
+          retention-days: 7
+          if-no-files-found: error

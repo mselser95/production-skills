@@ -2,7 +2,7 @@
 # verify-image.sh -- refuse a container image whose DIGEST has no valid build
 # provenance attestation from THIS repository's build workflow.
 #
-#   verify-image.sh verify <registry/name@sha256:DIGEST> --repo OWNER/REPO [--signer-workflow OWNER/REPO/.github/workflows/ci.yaml]
+#   verify-image.sh verify <registry/name@sha256:DIGEST> --repo OWNER/REPO [--signer-workflow OWNER/REPO/.github/workflows/build-attest.yaml]
 #   verify-image.sh check-wiring [DIR]
 #
 # WHY. ci.yaml's docker-build job attests the image by digest
@@ -18,7 +18,8 @@
 # empty verdict, or a verdict that does not name the REQUESTED digest. Exit 2 =
 # usage / verifier missing, never a pass. The image must be given BY DIGEST: a
 # tag is mutable and would verify one image and run another. --signer-workflow
-# defaults to <repo>/.github/workflows/ci.yaml (the workflow that builds+attests).
+# defaults to <repo>/.github/workflows/build-attest.yaml (the REUSABLE workflow that builds+attests;
+# ci.yaml only calls it, so the signer identity is the isolated workflow, SLSA L3 shape).
 # --source-ref / --deny-self-hosted-runners are documented in `gh attestation verify --help`.
 # Docs: https://cli.github.com/manual/gh_attestation_verify and GitHub's
 # "Using artifact attestations to establish provenance for builds".
@@ -72,7 +73,7 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n "$image" && -n "$repo" ]] || usage
 [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "verify-image: --repo must be OWNER/REPO, got '$repo'" >&2; exit 2; }
-[[ -n "$signer" ]] || signer="$repo/.github/workflows/ci.yaml"
+[[ -n "$signer" ]] || signer="$repo/.github/workflows/build-attest.yaml"
 # The release ref: an attestation from the same workflow on ANY other ref (a PR
 # or feature branch anyone can push) is not a release and is refused.
 ref=${VERIFY_SOURCE_REF:-refs/heads/main}

@@ -327,12 +327,16 @@ jobs:
   # attestation of the binary this PR would ship (tier-policy.yaml:
   # supply_chain.artifact_provenance = required). Runs on every PR so a
   # broken build step is caught before merge, not just on release.
-  attest-build:
+  # TWO jobs: `build-binary` runs the build with a read-only token and hands the
+  # binary over as an artifact; `attest-build` holds the OIDC + attestations
+  # scopes and runs NO build step (workflow-permissions-fitness rule 9), so
+  # the build cannot reach the signing path. The signer workflow is still this
+  # file (pr.yaml), editable by the PR author: Build L2 for the binary; the
+  # image path (ci.yaml -> build-attest.yaml) is the isolated one.
+  build-binary:
     runs-on: ubuntu-latest
     permissions:
-      id-token: write
       contents: read
-      attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
@@ -340,7 +344,27 @@ jobs:
           go-version-file: go.mod
           cache: true
       - run: CGO_ENABLED=0 go build -trimpath -o svc-bin ./cmd/<SERVICE>
-      - uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018 # v1.4.4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: svc-bin
+          path: svc-bin
+          retention-days: 1
+          if-no-files-found: error
+
+  attest-build:
+    needs: [build-binary]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: svc-bin
+          path: .
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: svc-bin
       # The consumer side: refuse the artifact unless its attestation verifies
