@@ -12,12 +12,15 @@
 #
 # Row also carries kind and language (task.json) and output_valid (null without a schema, else: did the agent's
 #   output parse as a JSON object).
-# Usage: run.sh --task <task-dir> --arm skill|bare|sabotaged --host claude|codex|stub
+# Usage: run.sh --task <task-dir> --arm skill|bare|sabotaged|ext-<label> --host claude|codex|stub
 #               --rep N --out <results.jsonl> [--model M]
 # Env:   EVAL_KEEP=1          keep the cell's `work` and the harness's own captures/logs (printed to stderr). The agent-writable
 #                             areas (home, gocache, celltmp, sbx.*) are removed as in any run, and `work` is scanned first: a file
 #                             holding the staged credential (raw, base64, url-safe base64, hex) is DELETED (lib/redact.py)
 #        EVAL_SKILLS_ROOT     where <skill>/ dirs live (default: repo root)
+#                             arm ext-<label>: EVAL_SKILLS_ROOT is a THIRD-PARTY skill set (untrusted text), installed as skills only by
+#                             lib/extinstall.py (text files of SKILL.md dirs; hooks/commands/scripts dropped, never run); the prompt
+#                             does not name a skill. skill_tree_sha = hash of what was installed.
 #        EVAL_REPO_ROOT       repo whose git history yields skill_sha/harness_sha (tests)
 #        EVAL_SKIP_GRADER=1  run the host WITHOUT grading (row error "grader-skipped", pass:false): for tests of the host
 #                            wiring only; live.sh refuses to run with it set
@@ -64,7 +67,7 @@ while [[ $# -gt 0 ]]; do
 done
 die() { echo "run.sh: $*" >&2; exit 2; }
 [[ -d "$task" && -f "$task/task.json" ]] || die "--task must be a task dir with task.json"
-[[ "$arm" == skill || "$arm" == bare || "$arm" == sabotaged ]] || die "--arm must be skill|bare|sabotaged"
+[[ "$arm" == skill || "$arm" == bare || "$arm" == sabotaged || "$arm" =~ ^ext-[a-z0-9]+(-[a-z0-9]+)*$ ]] || die "--arm must be skill|bare|sabotaged|ext-<label>"
 # HOSTS ARE AN EXPLICIT LIST, never a lookup of whatever file the name happens to reach (`--host ../lib/live` is a path; `CODEX` is
 # hosts/codex.sh on a case-insensitive filesystem): the shape is checked first, then membership. Nothing has run or been created yet.
 HOSTS="stub codex claude"
@@ -246,7 +249,9 @@ skill_sha="$(sha_of "$skill")"
 harness_sha="$(sha_of benchmarks/eval)"
 # skill_tree_sha: content hash of the tree actually LOADED (only when EVAL_SKILLS_ROOT names it); skill_sha stays the repo-history hash
 skill_tree_sha=""
-if [[ -n "${EVAL_SKILLS_ROOT:-}" && -d "$skills_root/$skill" ]]; then
+if [[ "$arm" == ext-* ]]; then
+  : # set after the install below, from the installed tree
+elif [[ -n "${EVAL_SKILLS_ROOT:-}" && -d "$skills_root/$skill" ]]; then
   skill_tree_sha="$(python3 -I -B "$here/lib/treesha.py" "$skills_root/$skill" 2>/dev/null)" || skill_tree_sha=""
 fi
 now() { python3 -I -B -c 'import time;print(time.time())'; }
@@ -270,6 +275,15 @@ else
       printf '\nUse the %s skill for this.\n' "$skill" >>"$promptf"
     else
       err="skill dir $skill/SKILL.md not found under $skills_root"
+    fi
+  elif [[ "$arm" == ext-* ]]; then
+    # a third-party set: installed as skills only (no hooks, commands or scripts), never run; EVAL_SKILLS_ROOT must name it
+    if [[ -z "${EVAL_SKILLS_ROOT:-}" || ! -d "$skills_root" ]]; then err="ext arm needs EVAL_SKILLS_ROOT"
+    else
+      mkdir -p "$home/skills"
+      python3 -I -B "$here/lib/extinstall.py" "$skills_root" "$home/skills" >"$tmp/extinstall.txt" 2>&1 || err="cannot install the external skills"
+      [[ -z "$err" ]] && { skill_tree_sha="$(python3 -I -B "$here/lib/treesha.py" "$home/skills" 2>/dev/null)" || skill_tree_sha=""; cat "$tmp/extinstall.txt" >&2; }
+      printf '\nUse whichever of the installed skills help with this.\n' >>"$promptf"
     fi
   elif [[ "$arm" == sabotaged ]]; then
     # same install path as skill, but the installed copy is the sabotaged one (lib/sabotage.py: the real frontmatter + sabotage/<skill>.md,
