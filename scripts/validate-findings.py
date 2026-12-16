@@ -8,7 +8,8 @@ exit 0 = valid, 1 = violations (one line each on stdout), 2 = usage / unreadable
 Dependency-free (stdlib only). Repo checks, per evidence record:
   - path is relative, has no NUL, and its REAL path (symlinks resolved) is a regular file inside the real DIR;
   - line is within the file (1-based);
-  - quote (whitespace-collapsed) occurs on that line or within +-2 lines of it.
+  - quote (whitespace-collapsed, case-folded) is at least MIN_QUOTE characters (a shorter one must be the whole cited line),
+    and occurs on that line or within +-2 lines of it, on token boundaries (no match inside a longer word).
 Limits: input size, JSON depth, findings count, cited file size (see constants).
 provenance: candidate  ttl: 2027-06-30  pinning: false
 """
@@ -22,6 +23,8 @@ MAX_INPUT_BYTES = 1 << 20
 MAX_DEPTH = 8
 MAX_CITED_BYTES = 8 << 20
 WINDOW = 2
+MIN_QUOTE = 8
+WORD = r"[A-Za-z0-9_]"
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_SCHEMA = os.path.join(HERE, "..", "_shared", "formats", "review-findings.schema.json")
 
@@ -150,10 +153,17 @@ def check_evidence(repo_real, fid, i, ev, out, cache):
     if line > nlines:  # MUT:line-range
         out.append("%s: line %d is past the end of %s (%d lines)" % (at, line, ev["path"], nlines))
         return
-    lo, hi = max(1, line - WINDOW), min(nlines, line + WINDOW)
+    lo, hi = min(max(1, line - WINDOW), nlines), min(nlines, line + WINDOW)
     want = norm(ev["quote"])
-    if not any(want in norm(lines[n - 1]) for n in range(lo, hi + 1)):
-        out.append("%s: quote not found within %d lines of %s:%d" % (at, WINDOW, ev["path"], line))
+    if not want:  # MUT:quote-empty
+        out.append("%s: quote is empty after whitespace normalisation" % at)
+        return
+    if len(want) < MIN_QUOTE and want != (norm(lines[line - 1]) if line <= nlines else ""):  # MUT:quote-min
+        out.append("%s: quote shorter than %d characters must be the whole cited line %s:%d" % (at, MIN_QUOTE, ev["path"], line))
+        return
+    pat = ("(?<!%s)" % WORD if re.match(WORD, want[:1]) else "") + re.escape(want) + ("(?!%s)" % WORD if re.match(WORD, want[-1:]) else "")
+    if not any(re.search(pat, norm(lines[n - 1])) for n in range(lo, hi + 1)):  # MUT:token-boundary
+        out.append("%s: quote not found on token boundaries within %d lines of %s:%d" % (at, WINDOW, ev["path"], line))
 
 
 def main(argv):
