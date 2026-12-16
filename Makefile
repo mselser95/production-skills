@@ -25,7 +25,7 @@
 
 SHELL := /usr/bin/env bash
 PROBES := _shared/probes
-.PHONY: help suite suite-status forward-clock grype-db-bump pin-drift hooks doctor prepush prepush-registry prepush-summary prepush-hygiene check-fast verify ci-status land ci-durations weights-from-ci selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants flake-ledger shard-model-fit shard-plan-check
+.PHONY: help suite suite-status forward-clock grype-db-bump pin-drift hooks doctor prepush prepush-registry prepush-summary prepush-hygiene repo-policy check-fast verify ci-status land ci-durations weights-from-ci selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants flake-ledger shard-model-fit shard-plan-check
 
 help:
 	@echo "doctor      read-only environment check (python3+PyYAML under -I, shellcheck, actionlint/gitleaks pins, go, hooks, docker/strace/gh/ssh info); one line per item with the fix; exit 1 if a REQUIRED one is missing"
@@ -93,6 +93,10 @@ prepush-summary:
 prepush-hygiene:
 	@bash scripts/prepush-hygiene.sh scripts/prepush-guard.sh
 
+# SECURITY.md and .github/dependabot.yml exist; dependabot parses and covers github-actions.
+repo-policy:
+	@bash scripts/repo-policy-check.sh
+
 # actionlint FIRST and locally -- see the ordering rule above.
 actionlint:
 	@command -v actionlint >/dev/null || { echo "actionlint missing -- install it: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12" >&2; exit 2; }
@@ -101,6 +105,7 @@ actionlint:
 	@bash prod-new/template/scripts/workflow-permissions-fitness.sh --strict-run-exprs .github/workflows
 	@bash prod-new/template/scripts/actions-pinned-fitness.sh .github/workflows
 	@bash scripts/checkout-persist-credentials-check.sh .github/workflows --strict
+	@bash scripts/repo-policy-check.sh
 	@bash prod-new/template/scripts/tool-install-integrity-fitness.sh
 	@bash prod-new/template/scripts/tool-install-integrity-fitness.sh prod-new/template/.github/workflows prod-new/template/scripts prod-new/template/Makefile prod-new/template-crud/Makefile
 	@bash prod-new/template/scripts/tool-install-integrity-fitness.sh $(wildcard prod-new/modules/*/.github/workflows) $(wildcard prod-new/modules/*/scripts) $(wildcard prod-new/modules/*/template/Makefile)
