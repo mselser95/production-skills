@@ -38,6 +38,31 @@ o=$(call Bash 'bash -c "bash -c '"'"'rm -rf ~'"'"'"'); [[ "$o" == *'"ask"'* ]] &
 # an unbalanced quote must not crash
 o=$(call Bash "echo 'unbalanced; rm -rf /"); [[ $? -eq 0 ]] && ok "unbalanced quote -> no crash" || fail "unbalanced quote crashed"
 
+# 3. one end-to-end case per reviewed bypass: each must ASK through the real stdin -> stdout contract
+asks() { local o; o=$(call Bash "$2"); [[ "$o" == *'"permissionDecision": "ask"'* ]] && ok "bypass asks: $1" || fail "bypass did not ask: $1 -> ${o:-<silent>}"; }
+asks "path: \$HOME/.."              'rm -rf $HOME/..'
+asks "path: ~/../"                  'rm -rf ~/../'
+asks "path: /usr/../"               'rm -rf /usr/../'
+asks "path: ./../.."                'rm -rf ./../..'
+asks "unparsable: trailing backslash" 'rm -rf /tmp/x\'
+asks "unparsable: unbalanced quote" "git status 'x"
+asks "heredoc: bash <<EOF"          $'bash <<EOF\nrm -rf /\nEOF'
+asks "heredoc: after a <<< string"  $'cat <<< x; rm -rf /'
+asks "heredoc: delimiter in quotes" $'echo "<<EOF" ; rm -rf /'
+asks "depth: nine nested bash -c"   "$(python3 -I -c 'import shlex; c="rm -rf /"
+for _ in range(9): c="bash -c "+shlex.quote(c)
+print(c)')"
+asks "subshell: process substitution <(" 'diff <(rm -rf /) b'
+asks "subshell: nested \$( \$( )"  'echo $(echo $(rm -rf /))'
+asks "subshell: >( )"               'tee >(rm -rf ~) < x'
+asks "find -delete from ."          'find . -name x -delete'
+asks "find -delete from /"          'find / -name core -delete'
+asks "cd to an unresolved dir, then push" 'cd "$X" && git push'
+asks "git -C unresolved, then push"  'git -C "$X" push'
+asks "git -C a missing repo, then push" 'git -C /nonexistent/repo push'
+o=$(call Bash 'find build -name x -delete'); [[ -z "$o" ]] && ok "find -delete under build/ passes" || fail "find build: $o"
+o=$(call Bash $'cat <<< x\nls'); [[ -z "$o" ]] && ok "here-string alone passes" || fail "here-string: $o"
+
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
 echo "destructive-guard selftest: ok -- $pass case(s)"

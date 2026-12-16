@@ -30,7 +30,7 @@ for ln, line in enumerate(open(corpus), 1):
     if not line.strip() or line.startswith("#"):
         continue
     expect, cat, br, cmd = line.rstrip("\n").split("\t", 3)
-    cmd = cmd.replace("\\n", "\n")
+    cmd = cmd.replace("\\n", "\n").replace("@MAIN@", repos["main"]).replace("@FEAT@", repos["feature"])
     why = mod.decide(cmd, repos[br])
     asked = why is not None
     if expect == "ask":

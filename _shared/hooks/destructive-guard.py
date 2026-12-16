@@ -10,8 +10,9 @@ Contract (Claude Code hooks reference, https://code.claude.com/docs/en/hooks.md)
            "permissionDecision": "ask", "permissionDecisionReason": "..."}}
           permissionDecision is allow | deny | ask | defer; "ask" hands the call to the user.
   A hook that prints nothing and exits 0 leaves the normal permission flow untouched.
-A malformed input fails OPEN (one line on stderr, exit 0): a guard that blocks on its own
-parse error would be switched off by the first user it annoyed.
+Invalid hook JSON on stdin fails OPEN (one line on stderr, exit 0): there is no command to judge.
+A COMMAND the guard cannot analyse (unparsable, nested too deeply, an internal error, a repository or
+directory it cannot resolve) fails CLOSED: it asks.
 
 Run it as `python3 -I destructive-guard.py` (isolated: no cwd or PYTHONPATH import, no
 dependency beyond the standard library). Idea adopted from gstack's careful hook; the
@@ -46,24 +47,51 @@ SYSTEM_TOP = re.compile(r"^/[^/]*/?$")  # "/" or one component: /usr, /tmp, /hom
 
 # ---------------------------------------------------------------- parsing
 
+def find_heredoc(line):
+    """First `<<[-]DELIM` OUTSIDE quotes and not a `<<<` here-string: (start, delim) or None."""
+    q, i = None, 0
+    while i < len(line):
+        c = line[i]
+        if q:
+            if c == q:
+                q = None
+            elif c == "\\" and q == '"':
+                i += 1
+        elif c == "\\":
+            i += 1
+        elif c in "'\"":
+            q = c
+        elif line.startswith("<<<", i):
+            i += 3
+            continue
+        elif line.startswith("<<", i):
+            m = re.match(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1", line[i:])
+            if m:
+                return i, m.group(2)
+            i += 2
+            continue
+        i += 1
+    return None
+
+
 def strip_heredocs(text):
     """Return (text without heredoc bodies, [(header_prefix, body)])."""
     lines = text.split("\n")
     out, bodies, i = [], [], 0
-    pat = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
     while i < len(lines):
         line = lines[i]
         out.append(line)
-        m = pat.search(line)
+        hd = find_heredoc(line)
         i += 1
-        if not m:
+        if not hd:
             continue
-        delim, body = m.group(2), []
+        start, delim = hd
+        body = []
         while i < len(lines) and lines[i].strip() != delim:
             body.append(lines[i])
             i += 1
         i += 1  # the delimiter line
-        bodies.append((line[:m.start()], "\n".join(body)))
+        bodies.append((line[:start], "\n".join(body)))
     return "\n".join(out), bodies
 
 
@@ -179,12 +207,48 @@ def positionals(args):
     return out
 
 
-def rm_target_reason(t, assigned):
+def home_dir():
+    return os.path.normpath(os.environ.get("HOME") or os.path.expanduser("~") or "/")
+
+
+def expand_home(t):
+    h = home_dir()
+    for pre in ("$HOME", "${HOME}"):
+        if t == pre or t.startswith(pre + "/"):
+            return h + t[len(pre):]
+    if t == "~" or t.startswith("~/"):
+        return h + t[1:]
+    return t
+
+
+def resolve_dir(arg, base_dir):
+    """A directory named by `cd`/`git -C`, resolved against base_dir; None when it cannot be known."""
+    if arg is None:
+        return home_dir()
+    if arg == "-" or any(c in arg for c in "$`*?[") or (arg.startswith("~") and arg != "~" and not arg.startswith("~/")):
+        return None
+    arg = expand_home(arg)
+    if arg.startswith("/"):
+        return os.path.normpath(arg)
+    if base_dir is None:
+        return None
+    return os.path.normpath(os.path.join(base_dir, arg))
+
+
+def rm_target_reason(t, assigned, cwd=None):
+    e = expand_home(t)
+    if not any(c in e for c in "$`*?[") and (e.startswith("/") or ".." in e.split("/")):
+        if not e.startswith("/") and cwd is None:
+            return "a relative path with .. that cannot be resolved"
+        n = os.path.normpath(e if e.startswith("/") else os.path.join(cwd, e))
+        h = home_dir()
+        if n == "/" or n == h or h.startswith(n.rstrip("/") + "/") or n.count("/") <= 1:
+            return "a path that resolves to %s (root, home, an ancestor of home or a top-level directory)" % n
     if t in ("/", "~") or re.fullmatch(r"(~|/)(/+)?(\*|\.\*)?", t):
         return "root or home"
     if re.fullmatch(r"(\$HOME|\$\{HOME\})(/+)?(\*|\.\*)?", t):
         return "$HOME"
-    if re.fullmatch(r"(\.\./?)+(\*)?|\.|\./?\*?|\.\*", t):
+    if re.fullmatch(r"(\./)*(\.\./?)+(\*)?|\.|\./?\*?|\.\*", t):
         return "the current or a parent directory"
     if any(c in GLOB_CHARS for c in t):
         return "a glob"
@@ -194,12 +258,10 @@ def rm_target_reason(t, assigned):
         if re.match(r"(\$HOME|\$\{HOME\})/[^$*?\[]", t):
             return None
         return "an unset or unknowable variable"
-    if t.startswith("/") and SYSTEM_TOP.match(t):
-        return "a top-level system directory"
     return None
 
 
-def check_rm(args, via_xargs, assigned):
+def check_rm(args, via_xargs, assigned, cwd=None):
     longs, shorts = flags_of(args)
     recursive = "r" in shorts or "R" in shorts or "--recursive" in longs
     if "--no-preserve-root" in longs:
@@ -210,19 +272,24 @@ def check_rm(args, via_xargs, assigned):
     if via_xargs and not targets:
         return "rm -r on paths read from stdin"
     for t in targets:
-        why = rm_target_reason(t, assigned)
+        why = rm_target_reason(t, assigned, cwd)
         if why:
             return "rm -r on %s (%s)" % (t, why)
     return None
 
 
-def current_branch(cwd):
+def current_branch(cwd, gitdir=False):
+    """The checked-out branch ("" when detached), or None when the repository cannot be resolved."""
+    if cwd is None or gitdir is None:
+        return None
+    cmd = ["git"] + (["--git-dir", gitdir] if gitdir else []) + ["-C", cwd, "symbolic-ref", "--short", "-q", "HEAD"]
     try:
-        r = subprocess.run(["git", "-C", cwd or ".", "symbolic-ref", "--short", "-q", "HEAD"],
-                           capture_output=True, text=True, timeout=3)
-        return r.stdout.strip()
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=3)
     except Exception:
-        return ""
+        return None
+    if r.returncode == 0:
+        return r.stdout.strip()
+    return "" if r.returncode == 1 and not r.stderr.strip() else None
 
 
 def ref_is_protected(ref):
@@ -232,7 +299,7 @@ def ref_is_protected(ref):
     return dst in PROTECTED
 
 
-def check_git_push(args, cwd):
+def check_git_push(args, cwd, gitdir=False):
     longs, shorts = flags_of(args)
     if "--force" in longs or "--force-with-lease" in longs or "--force-if-includes" in longs \
             or "--mirror" in longs or "f" in shorts:
@@ -250,22 +317,39 @@ def check_git_push(args, cwd):
         return "git push --all"
     # No explicit destination: the push goes where HEAD is. Ask only if HEAD is protected.
     implicit = not refs or all(r == "HEAD" or r == "@" for r in refs)
-    if implicit and current_branch(cwd) in PROTECTED:
-        return "git push from the %s branch" % current_branch(cwd)
+    if implicit:
+        b = current_branch(cwd, gitdir)
+        if b is None:
+            return "git push whose repository or branch cannot be resolved"
+        if b in PROTECTED:
+            return "git push from the %s branch" % b
     return None
 
 
 def check_git(args, cwd, via_xargs):
-    i = 0
-    while i < len(args) and args[i].startswith("-"):  # git global options
-        i += 2 if args[i] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path") else 1
+    i, gitdir = 0, False
+    while i < len(args) and args[i].startswith("-"):  # git global options; -C / --work-tree / --git-dir move the repo
+        a = args[i]
+        if a in ("-C", "--work-tree", "--git-dir"):
+            val = args[i + 1] if i + 1 < len(args) else ""
+            i += 2
+        elif a.startswith(("--work-tree=", "--git-dir=")):
+            a, val = a.split("=", 1)
+            i += 1
+        else:
+            i += 2 if a in ("-c", "--namespace", "--exec-path") else 1
+            continue
+        if a == "--git-dir":
+            gitdir = resolve_dir(val, cwd)
+        else:
+            cwd = resolve_dir(val, cwd)
     if i >= len(args):
         return None
     sub, rest = args[i], args[i + 1:]
     longs, shorts = flags_of(rest)
     pos = positionals(rest)
     if sub == "push":
-        return check_git_push(rest, cwd)
+        return check_git_push(rest, cwd, gitdir)
     if sub == "reset":
         if "--hard" in longs:
             return "git reset --hard"
@@ -345,7 +429,7 @@ def check_program(argv, cwd, via_xargs, assigned):
         return None
     prog, args = base(argv[0]), argv[1:]
     if prog == "rm":
-        return check_rm(args, via_xargs, assigned)
+        return check_rm(args, via_xargs, assigned, cwd)
     if prog == "git":
         return check_git(args, cwd, via_xargs)
     if prog in ("docker", "podman", "nerdctl"):
@@ -374,20 +458,64 @@ def check_program(argv, cwd, via_xargs, assigned):
 # ---------------------------------------------------------------- driver
 
 def find_subshells(text):
-    out = re.findall(r"\$\(([^()]*)\)", text)
-    out += re.findall(r"`([^`]*)`", text)
+    """Bodies of $( ), <( ), >( ) (balanced, quote-aware) and backticks; nested ones are found on recursion."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "`":
+            j = text.find("`", i + 1)
+            out.append(text[i + 1:] if j < 0 else text[i + 1:j])
+            i = n if j < 0 else j + 1
+        elif c in "$<>" and text.startswith("(", i + 1):
+            depth, j, q = 1, i + 2, None
+            while j < n and depth:
+                d = text[j]
+                if q:
+                    if d == q:
+                        q = None
+                    elif d == "\\" and q == '"':
+                        j += 1
+                elif d == "\\":
+                    j += 1
+                elif d in "'\"":
+                    q = d
+                elif d == "(":
+                    depth += 1
+                elif d == ")":
+                    depth -= 1
+                j += 1
+            out.append(text[i + 2:j - 1] if depth == 0 else text[i + 2:])
+            i = j
+        else:
+            i += 1
     return out
+
+
+def find_roots(argv, end):
+    roots = []
+    for a in argv[1:end]:
+        if a.startswith(("-", "!", "(")):
+            break
+        roots.append(a)
+    return roots or ["."]
 
 
 def analyze(text, cwd, depth=0):
     """Return the first reason string for a destructive command in `text`, or None."""
-    if depth > MAX_DEPTH or not text.strip():
+    if not text.strip():
         return None
+    if depth > MAX_DEPTH:
+        return "command nested too deeply to analyse"
     body, heredocs = strip_heredocs(text)
+    unparsed = False
     try:
         segs = tokenize(body)
     except ValueError:  # unbalanced quote: drop the quote marks and split again
-        segs = tokenize(body.replace("'", " ").replace('"', " "))
+        try:
+            segs = tokenize(body.replace("'", " ").replace('"', " "))
+        except ValueError:
+            return "command could not be parsed"
+        unparsed = True
     env = {}
     db_gate = False
     for seg in segs:
@@ -406,9 +534,16 @@ def analyze(text, cwd, depth=0):
         argv, via_xargs = unwrap(seg)
         if argv and ASSIGN_RE.match(argv[0]) and not argv[1:]:
             continue
+        if argv and base(argv[0]) in ("cd", "pushd"):
+            cwd = resolve_dir(next((a for a in argv[1:] if not a.startswith("-")), None), cwd)
+            continue
         why = check_program(argv, cwd, via_xargs, env)
         if why:
             return why
+        if argv and base(argv[0]) == "find" and "-delete" in argv:
+            for root in find_roots(argv, len(argv)):
+                if rm_target_reason(root, env, cwd):
+                    return "find -delete rooted at %s" % root
         if argv and base(argv[0]) == "ssh":
             host = None
             j = 1
@@ -434,13 +569,8 @@ def analyze(text, cwd, depth=0):
                 return why
             if inner and base(inner[0]) == "rm" and {"r", "R"} & set(flags_of(inner[1:])[1]):
                 # an unbounded recursive delete: judge it by where find starts
-                roots = []
-                for a in argv[1:k]:
-                    if a.startswith(("-", "!", "(")):
-                        break
-                    roots.append(a)
-                for root in roots or ["."]:
-                    if rm_target_reason(root, env):
+                for root in find_roots(argv, k):
+                    if rm_target_reason(root, env, cwd):
                         return "find -exec rm -r rooted at %s" % root
         # shells run with -c, at any position (docker exec c bash -c '...', sudo -u x sh -c '...')
         for k, t in enumerate(argv):
@@ -464,15 +594,14 @@ def analyze(text, cwd, depth=0):
             return why
     for prefix, hbody in heredocs:
         pw = prefix.split()
-        if pw and base(pw[-1]) in SHELLS:
-            why = analyze(hbody, cwd, depth + 1)
-            if why:
-                return why
+        why = analyze(hbody, cwd, depth + 1)  # whatever command it feeds
+        if why:
+            return why
         if any(base(w) in DB_CLIENTS for w in pw):
             db_gate = True
     if db_gate and SQL_RE.search(text):
         return "destructive SQL (DROP/TRUNCATE) through a database client"
-    return None
+    return "command could not be parsed (unbalanced quote)" if unparsed else None
 
 
 def decide(command, cwd=None):
@@ -497,9 +626,9 @@ def main():
         return 0
     try:
         why = decide(cmd, data.get("cwd"))
-    except Exception as e:  # a bug here must never block the user's shell
-        sys.stderr.write("destructive-guard: internal error (%s: %s); allowing\n" % (type(e).__name__, e))
-        return 0
+    except Exception as e:  # a guard fails CLOSED on what it cannot analyse
+        sys.stderr.write("destructive-guard: internal error (%s: %s); asking\n" % (type(e).__name__, e))
+        why = "internal analysis error (%s)" % type(e).__name__
     if why:
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
