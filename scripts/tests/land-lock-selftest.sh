@@ -328,10 +328,10 @@ check "18 success: no cause field on the detail line" no "$(grep -q 'cause=' "$d
 d=$(fx); ( export SECRET_TOKEN=hunter2zz; fx_run "$d" "$subject" bash -c 'echo hunter2zz; exit 3' >/dev/null )
 check "18 neither env values nor command output reach the detail line" no "$(grep -q 'hunter2zz' "$d/ll/land-lock-detail.log" && echo yes || echo no)"
 # 18 capture file (security finding): mktemp 0600, holds only derived cause words, gone after the run (also on INT), a planted symlink is not followed
-mode_of() { stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1"; }
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 cap_case() { # prints "<mode> <content> <left-after>" for an inner command that emits a secret-looking line and a push failure
   local s=$1 d=$T/cap.$RANDOM; mkdir -p "$d"
-  LAND_LOCK_PREFLIGHT=off LAND_LOCK_DIR="$d" LAND_LOCK_POLL=1 bash "$s" bash -c 'echo "token=hunter2zz failed to push"; sleep 1; f=$(ls "$LAND_LOCK_DIR"/.land-lock-out.* | head -n1); (stat -f %Lp "$f" 2>/dev/null || stat -c %a "$f") > "$LAND_LOCK_DIR/m"; cat "$f" > "$LAND_LOCK_DIR/c"; exit 1' >/dev/null 2>&1
+  LAND_LOCK_PREFLIGHT=off LAND_LOCK_DIR="$d" LAND_LOCK_POLL=1 bash "$s" bash -c 'echo "token=hunter2zz failed to push"; sleep 1; f=$(ls "$LAND_LOCK_DIR"/.land-lock-out.* | head -n1); (stat -c %a "$f" 2>/dev/null || stat -f %Lp "$f") > "$LAND_LOCK_DIR/m"; cat "$f" > "$LAND_LOCK_DIR/c"; exit 1' >/dev/null 2>&1
   echo "$(cat "$d/m" 2>/dev/null) $(paste -sd, "$d/c" 2>/dev/null) $(ls "$d"/.land-lock-out.* 2>/dev/null | wc -l | tr -d ' ')"
 }
 check "18 capture file: mode 600, only the derived cause word (no raw line), removed after the run" "600 push-failed 0" "$(cap_case "$subject")"
