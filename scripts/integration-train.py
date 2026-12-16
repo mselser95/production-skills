@@ -9,6 +9,15 @@ Python 3 standard library only. It NEVER pushes, merges or touches a remote.
 # traceback from this file. Nothing exists yet to clean up, so an immediate exit is right; main() replaces these handlers.
 import os as _os_early
 import signal as _signal_early
+# PRE-HANDLER HOOK BEGIN (honoured only under the selftest's variable): hold the process BEFORE the early handlers exist, where
+# CPython's default SIGINT disposition raises KeyboardInterrupt at the script's own module level and nothing of ours can
+# catch it. Write the ready file, then sleep: a test signals that window on an event, not on a clock.
+if _os_early.environ.get("TRAIN_SELFTEST") and _os_early.environ.get("TRAIN_TEST_PREHANDLER_READY_FILE"):
+    with open(_os_early.environ["TRAIN_TEST_PREHANDLER_READY_FILE"], "w") as _fh_pre:
+        _fh_pre.write("ready\n")
+    import time as _time_pre
+    _time_pre.sleep(60)
+# PRE-HANDLER HOOK END
 
 
 def _pre_main_exit(signum, frame):
