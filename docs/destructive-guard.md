@@ -35,9 +35,12 @@ adversarial command. A guard that parses shell text can always be evaded (`eval`
 functions, a script written to disk and run, `python -c` doing the deletion itself), so never present it as
 protection against a hostile agent; use permissions, sandboxes and least-privilege credentials for that. What
 it does promise: anything it cannot analyse (unparsable, nested too deeply, a working directory or repository
-it cannot resolve, an internal error) ASKS instead of passing. `cd` binds later segments only when joined by
-`&&`, `;` or a newline at the top level; after `||`, a pipe or inside `( )` / `$( )` the directory is unknown.
-`--git-dir`, `--work-tree`, `GIT_DIR=` and `GIT_WORK_TREE=` make the repository unknown.
+it cannot resolve, an internal error) ASKS instead of passing. Tracking state is deliberately NOT attempted:
+any `cd` / `pushd` / `popd` anywhere in the command makes the working directory unknown for the whole command
+(an implicit `git push` and a relative `rm -r` then ask); any `-C`, `--git-dir`, `--work-tree`, `GIT_DIR` or
+`GIT_WORK_TREE` anywhere in the text makes every `git push` ask; a punctuation token that is not exactly one
+known operator (`);`, `))`, `((`), or unbalanced parentheses, ask as "too complex". The price is false asks on
+cd-chained and nested-`$( )` commands, which is the right trade for a mistake guard.
 
 Known limits: a best-effort screen, not a sandbox. It cannot see a script it does not read (`bash cleanup.sh`),
 a variable set in an earlier call, or a command built at runtime. `DESTRUCTIVE_GUARD_DISABLE=1` turns it off.
@@ -70,6 +73,6 @@ rules above, the real incident shapes (`git push origin HEAD` on main, a worktre
 a shared tmp, `git reset --soft origin/main`), near-misses that must pass (`rm -rf ./build`, `git push origin
 feature`, `git reset --soft HEAD~1`) and obfuscations (quotes, variables, `bash -c`, `eval`, `$( )`).
 `_shared/probes/destructive-guard-selftest.sh` replays it and prints the catch rate (labelled-ask commands that
-asked) and the false-ask rate (labelled-allow commands that asked). On the corpus as committed: 295/295 caught,
-0/217 false asks. The corpus was authored together with the hook, so it measures the rules as written, not the
+asked) and the false-ask rate (labelled-allow commands that asked). On the corpus as committed: 350/350 caught,
+17/217 false asks (7.8%, every one a legitimate `cd`/`-C`/`GIT_DIR`/nested `$( )` command labelled `allow!` in the corpus: asked by design). The corpus was authored together with the hook, so it measures the rules as written, not the
 field: gstack publishes 98.1% / 0.39% on 254k replayed commands, a number this corpus does not claim.
