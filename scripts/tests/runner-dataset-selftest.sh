@@ -16,6 +16,7 @@ mk() { # <dir>
   local D="$1"; mkdir -p "$D/100" "$D/90"
   printf '{"n":"selftests (shard 0)","s":"2026-12-15T10:00:00Z","c":"2026-12-15T10:01:30Z"}\n{"n":"selftests (shard 1)","s":"2026-12-15T10:00:00Z","c":"2026-12-15T10:02:00Z"}\n' > "$D/100/jobs.jsonl"
   cp "$D/100/jobs.jsonl" "$D/90/jobs.jsonl"
+  printf '{"conclusion":"success","evidence_shards":2}\n' > "$D/100/meta.json"; printf '{"conclusion":"failure","evidence_shards":16}\n' > "$D/90/meta.json"
   line() { printf 'v3\tselftest:%s\tbash x\t%s\t%s\tabc\tu\t1\tt\tr\t1\te\tv\tr\n' "$1" "$2" "$3"; }
   { line a.sh 0 40000; line b.sh 0 20500; line c.sh 1 99000; } > "$D/100/results-0.tsv"   # c.sh failed: not a suite wall
   { line d.sh 0 70000; } > "$D/100/results-1.tsv"
@@ -28,11 +29,11 @@ OUT="$T/out/runner-shards.tsv"
 has() { grep -qxF -- "$1" "$OUT"; }
 
 python3 -I -B "$RD" collect "$T/in" --out "$OUT" >"$T/o1" 2>"$T/e1"; check "first collect exits 0" $?
-h="$(head -1 "$OUT")"; eq "$h" $'run_id\tshard\tcpu_model\tcalib_ms\tjob_wall_s\tsuite_wall_sum_s\tsuite_wall_max_s' "schema: the header names the seven columns"
+h="$(head -1 "$OUT")"; eq "$h" $'run_id\tshard\tcpu_model\tcalib_ms\tjob_wall_s\tsuite_wall_sum_s\tsuite_wall_max_s\tconclusion\tevidence_shards' "schema: the header names the nine columns"
 nl="$(wc -l < "$OUT" | tr -d ' ')"; eq "$nl" 3 "one header and two rows (the run without runner.tsv adds none)"
-awk -F'\t' 'NR>1 && NF!=7 {bad=1} END {exit bad}' "$OUT"; check "schema: every row has seven columns" $?
-has $'100\t0\tIntel(R) Xeon(R) Platinum 8272CL\t3300\t90\t60.5\t40.0'; check "row (100, 0): calib 3300, wall 90 s, suite sum 60.5 (the failed suite excluded), max 40.0" $?
-has $'100\t1\tAMD EPYC 7763 64-Core Processor\t2100\t120\t70.0\t70.0'; check "row (100, 1) carries its own runner and wall" $?
+awk -F'\t' 'NR>1 && NF!=9 {bad=1} END {exit bad}' "$OUT"; check "schema: every row has nine columns" $?
+has $'100\t0\tIntel(R) Xeon(R) Platinum 8272CL\t3300\t90\t60.5\t40.0\tsuccess\t2'; check "row (100, 0): calib 3300, wall 90 s, suite sum 60.5 (the failed suite excluded), max 40.0" $?
+has $'100\t1\tAMD EPYC 7763 64-Core Processor\t2100\t120\t70.0\t70.0\tsuccess\t2'; check "row (100, 1) carries its own runner and wall" $?
 grep -q 'run 90 shard 0: no usable runner.tsv, skipped' "$T/e1"; check "a missing runner.tsv is skipped WITH a note" $?
 ! grep -q '^90\b' "$OUT"; check "no row is invented for the run without runner.tsv" $?
 
@@ -42,9 +43,14 @@ cmp -s "$OUT" "$T/before"; check "idempotence: collecting the same input again l
 grep -q '0 new row' "$T/o2"; check "idempotence: the second run reports 0 new rows" $?
 
 # append-only: a new run adds rows after the existing ones, the old lines are untouched
-mkdir -p "$T/in/110"; cp "$T/in/100/jobs.jsonl" "$T/in/100/results-0.tsv" "$T/in/110/"; printf 'v1\t0\t110\t1\tIntel(R) Xeon(R) Platinum 8272CL\t4\t20260101\tubuntu24\t1024\t3000\n' > "$T/in/110/runner-0.tsv"
+mkdir -p "$T/in/110"; cp "$T/in/100/jobs.jsonl" "$T/in/100/results-0.tsv" "$T/in/110/"; printf '{"conclusion":"cancelled","evidence_shards":16}\n' > "$T/in/110/meta.json"; printf 'v1\t0\t110\t1\tIntel(R) Xeon(R) Platinum 8272CL\t4\t20260101\tubuntu24\t1024\t3000\n' > "$T/in/110/runner-0.tsv"
 python3 -I -B "$RD" collect "$T/in" --out "$OUT" >/dev/null 2>&1
 [[ "$(head -3 "$OUT")" == "$(cat "$T/before")" && "$(wc -l < "$OUT" | tr -d ' ')" == 4 ]]; check "append-only: the old lines stay first, the new run's row is added" $?
+
+has $'110\t0\tIntel(R) Xeon(R) Platinum 8272CL\t3000\t90\t60.5\t40.0\tcancelled\t16'; check "a cancelled run whose shard finished is recorded with its conclusion and its EVIDENCE_SHARDS regime" $?
+mkdir -p "$T/in/120"; cp "$T/in/100/jobs.jsonl" "$T/in/100/results-0.tsv" "$T/in/100/runner-0.tsv" "$T/in/120/"
+python3 -I -B "$RD" collect "$T/in" --out "$OUT" >/dev/null 2>"$T/e3"; ! grep -q '^120\b' "$OUT"; check "a run without meta.json adds no row (conclusion and regime are never guessed)" $?
+grep -q 'run 120: no usable meta.json' "$T/e3"; check "a run without meta.json is skipped WITH a note" $?
 
 # a hand-damaged dataset is refused, not repaired
 printf 'bogus\n' > "$T/bad.tsv"; python3 -I -B "$RD" collect "$T/in" --out "$T/bad.tsv" >/dev/null 2>&1; [[ $? == 1 ]]; check "a file with a foreign header is refused (rc 1)" $?
