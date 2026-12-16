@@ -195,6 +195,10 @@ VERDICT: contract-satisfied (every area verified, no findings)
 - The idiom layer binds: a consistent house pattern is the standard; an
   enabled linter rule is CI's finding, not yours.
 - You fix nothing. Findings go back to `prod-implement` (or a human).
+- **Round bound:** at most 3 review rounds per change (3: a repair loop needs a
+  small cap, and 5 is already the per-task cap in `prod-implement`). If round 3
+  still has blockers, stop and escalate to the human with the open findings and
+  the branch state; never send it back to `prod-implement` a fourth time.
 - The middle verdict is not a courtesy. A run with zero blockers, eight
   warnings and four missing-tests is not `contract-satisfied`, and forcing
   it into that word is how a review with real findings gets read as a pass.
