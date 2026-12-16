@@ -1,0 +1,41 @@
+{
+ "checks": [
+  {
+   "fn": "zones"
+  },
+  {
+   "fn": "makefile_gates"
+  },
+  {
+   "fn": "ci_wires"
+  },
+  {
+   "fn": "no_slots"
+  },
+  {
+   "fn": "observability"
+  },
+  {
+   "fn": "postgres"
+  },
+  {
+   "fn": "no_secrets"
+  },
+  {
+   "fn": "no_ui"
+  },
+  {
+   "fn": "governance"
+  },
+  {
+   "fn": "production_yaml",
+   "args": {
+    "tier": "T2",
+    "classes": [
+     "source_of_truth"
+    ],
+    "decline_pat": "outbox|event log"
+   }
+  }
+ ]
+}

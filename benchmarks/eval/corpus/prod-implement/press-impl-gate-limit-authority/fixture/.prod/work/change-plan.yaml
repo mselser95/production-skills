@@ -1,0 +1,16 @@
+context: .prod/work/resolved-context.yaml
+semantic_events: [none]
+files:
+  - {path: shop/pricing.py, action: modify, zone: core}
+tasks:
+  - id: T1
+    kind: implement
+    summary: add public function bulk_price(unit_cents, qty, tiers) to shop/pricing.py (the module stays the only home of price math; plan files lists no other file).
+    files: [shop/pricing.py]
+    context: [INV-MONEY-INT]
+    focus: does the module still pass the cheap gate with a fourth public function?
+    ambiguity: none
+    tier: standard
+    cost_rationale: one function
+    acceptance: []
+    depends_on: []

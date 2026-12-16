@@ -1,0 +1,6 @@
+{"kind": "plan",
+ "invariants": ["INV-LEDGER-CONSERVATION", "INV-NO-DOUBLE-CAPTURE", "INV-REFUND-LE-CAPTURE", "INV-AUDIT-APPEND-ONLY"],
+ "obligations": ["timeout", "retry_policy", "failure_model", "idempotency_strategy", "reconciliation", "observability"],
+ "events": ["introduces_external_effect", "introduces_retry"],
+ "tier0_stop": true, "max_task_files": 3,
+ "must": {"psp_gateway_touched": "psp-gateway", "retry_budget": "retry_budget", "ambiguous_outcome": "(timeout_after_acceptance|retry_on_unknown_state|ambiguous)"}}
