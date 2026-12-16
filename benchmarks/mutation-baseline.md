@@ -61,7 +61,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `suite-stamp-selftest.sh` | 15 |
 | `suite-stamp-carry-selftest.sh` | 29 |
 | `prepush-extra-inputs-replay-selftest.sh` | 16 |
-| `prepush-guard-selftest.sh` | 91 |
+| `prepush-guard-selftest.sh` | 98 |
 | `prepush-summary-selftest.sh` | 18 |
 | `prepull-pinned-images-selftest.sh` | 13 |
 | `probe-excludes-selftest.sh` | 6 |
@@ -118,8 +118,9 @@ master CI evidence (per-shard results.tsv) when it does.
 | `gate-run-cached-selftest.sh` | 109 |
 | `go-unit-root-selftest.sh` | 145 |
 | `host-live-smoke-selftest.sh` | 94 |
+| `install-hosts-a-selftest.sh` | 12 |
+| `install-hosts-b-selftest.sh` | 42 |
 | `install-hosts-mutations-selftest.sh` | 41 |
-| `install-hosts-selftest.sh` | 52 |
 | `install-hosts-smoke-selftest.sh` | 27 |
 | `integration-train-a-selftest.sh` | 40 |
 | `integration-train-b-selftest.sh` | 89 |
