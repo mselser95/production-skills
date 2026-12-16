@@ -477,10 +477,15 @@ def check_git(args, cwd, via_xargs):
             return "git checkout --force (discards local changes)"
         if "--" in rest and rest[-1] == "." or rest == ["."] or ("--" in rest and "." in rest[rest.index("--"):]):
             return "git checkout -- . (discards all unstaged changes)"
+        if "--" in rest and rest[rest.index("--") + 1:]:
+            return "git checkout [<tree>] -- <path> (overwrites the working-tree file, local edits are lost)"
         return None
     if sub == "restore":
         if "." in pos and "--staged" not in longs and "S" not in shorts or ("--worktree" in longs and "." in pos):
             return "git restore . (discards all unstaged changes)"
+        staged_only = ("--staged" in longs or "S" in shorts) and "--worktree" not in longs and "W" not in shorts
+        if pos and not staged_only:
+            return "git restore <path> (overwrites the working-tree file, local edits are lost)"
         return None
     if sub == "branch":
         if "D" in shorts or (("d" in shorts or "--delete" in longs) and ("f" in shorts or "--force" in longs)):

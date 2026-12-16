@@ -284,9 +284,9 @@ allow	allow	feature	git clean -n
 allow	allow	feature	git clean -nd
 allow	allow	feature	git clean -fdn
 allow	allow	feature	git clean --dry-run -fdx
-allow	allow	feature	git checkout -- file.go
-allow	allow	feature	git checkout feature -- path/x
-allow	allow	feature	git restore file.go
+ask	git-destructive	feature	git checkout -- file.go
+ask	git-destructive	feature	git checkout feature -- path/x
+ask	git-destructive	feature	git restore file.go
 allow	allow	feature	git restore --staged .
 allow	allow	feature	git restore --staged file
 allow	allow	feature	git stash
@@ -770,3 +770,6 @@ allow	allow	feature	docker volume ls
 allow	allow	feature	rm -rf /var/tmp/build-x
 allow	allow	feature	rm -rf /tmp/build-x
 allow	allow	feature	rm -rf ~/dev/proj/node_modules
+ask	git-destructive	feature	git restore --source=HEAD~1 src/a.go
+ask	git-destructive	feature	git restore --staged --worktree file.go
+allow	allow	feature	git checkout feature
