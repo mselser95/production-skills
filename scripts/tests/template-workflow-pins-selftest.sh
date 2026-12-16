@@ -1251,6 +1251,68 @@ own_case schedlist 1 "schedule trigger" $'on:\n  - schedule\njobs:\n  j:\n    ru
 # the repo's real own workflows pass
 o="$(bash "$GATE" 2>&1)"; rc=$?; r=1; [[ $rc == 0 ]] && r=0; check "default run (own workflows included) passes" "$r"
 
+# ======================= R7: setup-buildx on the docker-container driver pins its buildkit image by digest =======================
+BKD=806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+bx_case() { # name, want rc, grep text, workflow text
+  mk "$1" <<<"$4"; local o rc; o="$(bash "$GATE" "$T/$1" 2>&1)"; rc=$?
+  r=1; [[ $rc == "$2" ]] && { [[ -z "$3" ]] || grep -qF -- "$3" <<<"$o"; } && r=0; check "R7 $1: rc=$2 ${3:+naming $3}" "$r"
+}
+BXU="docker/setup-buildx-action@$SHA"
+bx_case bx_nopin 1 "w.yaml:4:" "jobs:
+  j:
+    steps:
+      - uses: $BXU"
+bx_case bx_pinned 0 "" "jobs:
+  j:
+    steps:
+      - uses: $BXU
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:$BKD
+      - run: echo ok"
+bx_case bx_tag_only 1 "w.yaml:4:" "jobs:
+  j:
+    steps:
+      - uses: $BXU
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1"
+bx_case bx_dockerhub 1 "w.yaml:4:" "jobs:
+  j:
+    steps:
+      - uses: $BXU
+        with:
+          driver-opts: image=moby/buildkit:buildx-stable-1@sha256:$BKD"
+bx_case bx_pin_in_next_step 1 "w.yaml:4:" "jobs:
+  j:
+    steps:
+      - uses: $BXU
+      - uses: other/thing@$SHA
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:$BKD"
+bx_case bx_other_driver 0 "" "jobs:
+  j:
+    steps:
+      - uses: $BXU
+        with:
+          driver: docker"
+bx_case bx_explicit_container 1 "w.yaml:4:" "jobs:
+  j:
+    steps:
+      - uses: $BXU
+        with:
+          driver: docker-container"
+bx_case bx_comment_only 1 "w.yaml:4:" "jobs:
+  j:
+    steps:
+      - uses: $BXU
+        with:
+          # driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:$BKD
+          platforms: linux/amd64"
+bx_case bx_named_step 1 "w.yaml:5:" "jobs:
+  j:
+    steps:
+      - name: buildx
+        uses: $BXU"
+
 coverage_guard() {
   local ndirs; ndirs="$(find "$T" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
   if (( n < ndirs || n == 0 )); then echo "FAIL: ran $n case(s) for $ndirs fixture dir(s): a loop ran zero or too few cases" >&2; fail=$((fail+1)); fi

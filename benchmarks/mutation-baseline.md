@@ -155,7 +155,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `report-cost-selftest.sh` | 18 |
 | `sqs-terraform-contract-selftest.sh` | 4 |
 | `template-vendored-list-selftest.sh` | 7 |
-| `template-workflow-pins-selftest.sh` | 581 |
+| `template-workflow-pins-selftest.sh` | 590 |
 | `time-budget-check-selftest.sh` | 20 |
 | `tool-pins-check-selftest.sh` | 34 |
 | `token-report-selftest.sh` | 20 |
