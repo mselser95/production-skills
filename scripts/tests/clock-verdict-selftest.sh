@@ -112,6 +112,15 @@ chk "an EPOCHREALTIME comparison is flagged" flagged elapsed-cmp <<'X'
 s=$EPOCHREALTIME
 [[ $EPOCHREALTIME < 9999999999 ]] && ok
 X
+chk "a test with the clock difference inside \$(( )) and the comparison outside is flagged" flagged elapsed-cmp <<'X'
+T1=$SECONDS
+run
+T2=$SECONDS
+check "took about a second" test $((T2 - T1)) -le 4
+X
+chk "a test with a non-clock \$(( )) and the comparison outside is clean" clean elapsed-cmp <<'X'
+check "count" test $((N + 1)) -le 4
+X
 chk "a counter compared -lt (not a clock) is clean" clean elapsed-cmp <<'X'
 n=0; while [ "$n" -lt 60 ]; do n=$((n + 1)); done
 [ "$n" -ge 60 ] && ok
@@ -239,6 +248,8 @@ read -r -d '' fx_cmp <<'F'
 F
 mut "elapsed-cmp dropped" 's/if CMP.search(seg) and/if False and/' elapsed-cmp "$fx_cmp"
 mut "clock-variable tracking dropped" 's/clock_vars.add(m.group(1))/pass/' elapsed-cmp $'t0=$SECONDS\nel=$((SECONDS - t0))\n[[ $el -le 5 ]] && ok'
+fx_out=$'T1=$SECONDS\nrun\nT2=$SECONDS\ncheck x test \x24((T2 - T1)) -le 4'
+mut "outside-comparison form dropped" 's/for am in ARITH_CMP.finditer(ln):/for am in []:/' elapsed-cmp "$fx_out"
 mut "poll-no-liveness dropped" 's/    out += poll_loops(rows)/    pass/' poll-no-liveness 'for i in $(seq 100); do [ -e "$f" ] && break; sleep 0.2; done'
 mut "liveness check ignored" 's/ or LIVENESS.search(loop)//' poll-no-liveness 'for i in $(seq 100); do [ -e "$f" ] && break; kill -0 "$p" 2>/dev/null || break; sleep 0.2; done' clean
 mut "10 s bound raised to 1000 s" 's/^POLL_MIN_SECONDS = 10/POLL_MIN_SECONDS = 1000/' poll-no-liveness 'for i in $(seq 100); do [ -e "$f" ] && break; sleep 0.2; done'
