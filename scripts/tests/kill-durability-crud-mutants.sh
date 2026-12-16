@@ -10,7 +10,8 @@
 # inserted after the restart, before the verdict, which injects a corruption at the DB level
 # ($KD_INJECT, shell). The service is not changed. Mutants: (1) wrong amount, (2) issued with version 0
 # (half-applied move), (3) 'issued' row whose move was never attempted (phantom), (4) a row id never
-# attempted. Each must exit 1 and name its violation; the control must exit 0 and each run is timed.
+# attempted, (5) an acked create deleted, (6) the in-flight evidence (a request whose connection the kill broke, curl 52/56) erased: the
+# in-flight assertion is event-based, not attempts-minus-acks. Each must exit 1 and name its violation; the control must exit 0 and each run is timed.
 #
 # MANUAL docker lane, deliberately NOT a *-selftest.sh: the CI selftest image has no docker, so the suite lists
 # (mutation-baseline, weights, suite-inputs) do not pick it up, like `make kill-durability` itself.
@@ -59,7 +60,7 @@ sed "/$anchor/i\\
 run() {
   local name=$1 want=$2 frag=$3 inj=$4 t0 t1 out rc
   t0=$(date +%s)
-  out=$(cd "$d" && KD_INJECT="$inj" bash scripts/kd-mutant.sh 2>&1); rc=$?
+  out=$(cd "$d" && KD_INJECT="$inj" KD_INJECT_PRE="${PRE:-}" bash scripts/kd-mutant.sh 2>&1); rc=$?
   t1=$(date +%s)
   if [ "$rc" != "$want" ]; then fail "$name: rc=$rc want $want: $(printf '%s' "$out" | tail -n 3 | tr '\n' '|' | cut -c1-240)"; return; fi
   case "$out" in *"$frag"*) ;; *) fail "$name: output does not name '$frag'"; return ;; esac
@@ -76,6 +77,13 @@ run "mutant 3: phantom issued row, move never attempted" 1 "issued but no move w
   "echo 'create kd-9-1' >>\"\$WORK/attempts.txt\"; psql_q -c \"INSERT INTO invoices VALUES ('kd-9-1','1.50','issued',1)\" >/dev/null"
 run "mutant 4: row id never attempted" 1 "phantom or malformed row" \
   "psql_q -c \"INSERT INTO invoices VALUES ('kd-9-77','77.50','draft',0)\" >/dev/null"
+
+run "mutant 5: an acknowledged create is lost" 1 "strict durability violation" \
+  "psql_q -c \"DELETE FROM invoices WHERE id=$first\" >/dev/null"
+# the in-flight check: erase the evidence that a connection was open at the kill (as if the kill landed between requests)
+PRE="sed -i.bak -E '/ curl=(52|56)\$/d' \"\$WORK/results.txt\""
+run "mutant 6: no request in flight at the kill" 1 "no request was in flight" ""
+PRE=""
 
 echo "kill-durability-crud-mutants: $CASES cases, $FAILED failed"
 [ "$FAILED" = 0 ]
