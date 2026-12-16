@@ -206,8 +206,8 @@ This repo is shell, Python and markdown; its gates run from the checkout.
 
 | command | what it runs |
 |---|---|
-| `make check-fast` | the cheap gate: `actionlint`, shellcheck, then the repo's own probes (<!-- counts:gates -->35<!-- /counts --> gates are declared in `scripts/evidence-record.sh`, the one list of them) |
-| `make selftests` | every probe selftest (<!-- counts:selftests -->213<!-- /counts --> suites) |
+| `make check-fast` | the cheap gate: `actionlint`, shellcheck, then the repo's own probes (<!-- counts:gates -->36<!-- /counts --> gates are declared in `scripts/evidence-record.sh`, the one list of them) |
+| `make selftests` | every probe selftest (<!-- counts:selftests -->214<!-- /counts --> suites) |
 | `make verify` | check-fast, the selftests with the mutation trend, the ratified invariants, and the TCB check |
 | `make eval` | the skill-evaluation harness, hermetic (selftest and corpus lint); `make eval-live` spends money and needs `EVAL_LIVE=1` |
 | `make db-test` | the database module's bootstrap test on real PostgreSQL in Docker; not in `check-fast` |
@@ -232,6 +232,12 @@ This repo is shell, Python and markdown; its gates run from the checkout.
   is `make verify`, the install exit codes, adding a probe, changing the
   template). `STATE.md` is the running log of the long-lived goal for this repo.
   `QUICKSTART.md` is the short path for a newcomer.
+
+## License
+
+All rights reserved. This repository is proprietary: nobody may use, copy,
+modify or distribute it without the owner's prior written permission. See
+[`LICENSE`](LICENSE); enquiries via https://github.com/mselser95.
 
 ## Counts are generated
 
