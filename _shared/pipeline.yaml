@@ -1,0 +1,115 @@
+# pipeline.yaml -- the prod-* pipeline as a graph, linted by scripts/pipeline-lint.py (gate `pipeline-graph`).
+#
+# The order and the hand-offs of the skills used to live only in prose spread over the SKILL.md files. This file is the machine-readable
+# copy of THAT prose: every entry is derived from the SKILL.md / _shared text it cites, in the trailing comment of its line
+# (`path:line` or `path:from-to`, repo-relative; the lint checks that the file exists and the line is inside it, and that every
+# entry carries at least one citation). When the prose changes, this file changes with it; when they disagree, the lint or a review
+# of the citation shows it. It is a derived index of the prose, never a second source of truth: nothing reads it to decide a verdict.
+#
+# Syntax: the subset the lint parses with no dependencies and PyYAML also reads: `key: scalar`, and sections of `  - {flow map}`
+# lines, one entry per line (nested `[a, b]` lists allowed). Comments are `# ...`.
+#
+#   external   a human or repo input; no stage has to produce it.
+#   artifacts  every artifact a stage consumes or produces. `format:` names _shared/formats/<format>.md or <format>.schema.json.
+#   stages     id (<skill-dir>.<step>), back (a transition that returns to earlier work, carries no data), skill (a directory), entry (a skill's start: a human or a schedule invokes it),
+#              exit (the chain may end here), consumes / consumes_optional / produces (artifact ids), next (transitions).
+#   gates      a loop with a verdict: at (the stage that judges), retry (the stage the work goes back to), max_iterations
+#              (an integer, or `human` when a human decides each round). The retry edge counts as a transition.
+#   known:     "<rule> F<n>" on an entry: the lint finds a REAL inconsistency in the prose there. It stays green, the finding is
+#              listed in notes/cycles/2026-12-16-pipeline-graph.md, and a `known:` whose rule no longer fires fails (stale).
+version: 1
+
+external:
+  - {id: intent}                    # prod-spec/SKILL.md:33-34, prod-architect/SKILL.md:26 (a free-text task from a human)
+  - {id: repo-checkout}             # prod-spec/SKILL.md:33-34, prod-bootstrap/SKILL.md:46, prod-incident/SKILL.md:30
+  - {id: production-spec}           # prod-spec/SKILL.md:34-35 (the repo's own production.yaml, present before a task)
+  - {id: ratified-invariants}       # prod-test-synth/SKILL.md:26-28, prod-curate/SKILL.md:93-97 (the ratified set, human-owned)
+  - {id: workload-numbers}          # prod-architect/SKILL.md:26 (numbers from the human)
+  - {id: service-brief}             # prod-new/SKILL.md:33-34 (name, purpose, four answers)
+  - {id: human-answers}             # prod-bootstrap/SKILL.md:46, prod-bootstrap/SKILL.md:149 (the one batched Q&A)
+  - {id: incident-analysis}         # prod-incident/SKILL.md:29-30 (the finished analysis)
+  - {id: trunk-signal}              # prod-ops/SKILL.md:13 (a red trunk or a flaked test)
+  - {id: liability-registries}      # prod-ops/SKILL.md:25-27 (flags, waivers, quarantine, contract-debt registries)
+  - {id: ejected-pr}                # prod-ops/SKILL.md:148-149 (a PR the merge queue ejected)
+  - {id: curate-corpora}            # prod-curate/SKILL.md:19-24 (the refactor corpus and the kata dir)
+
+artifacts:
+  - {id: resolved-context, format: resolved-context}           # _shared/formats/resolved-context.md:3-4
+  - {id: change-plan, format: change-plan}                      # _shared/formats/change-plan.md:3-5
+  - {id: acceptance-spec, format: acceptance-spec}              # _shared/formats/acceptance-spec.md:4-7
+  - {id: candidate-invariant-package, format: incident-fixture} # _shared/formats/incident-fixture.md:1-3, prod-curate/SKILL.md:6-8
+  - {id: regression-fixture, format: incident-fixture}          # _shared/formats/incident-fixture.md:3-4
+  - {id: test-files, format: test-provenance}                   # prod-implement/SKILL.md:32-33, _shared/formats/test-provenance.md:1-4
+  - {id: candidate-tests, format: test-provenance}              # prod-test-synth/SKILL.md:29-31
+  - {id: module-selection, format: module-selection}            # prod-architect/SKILL.md:27, _shared/formats/module-selection.schema.json:1-5
+  - {id: adr, format: adr, known: "format-exists F3"}           # prod-architect/SKILL.md:27 (the ADR; no file under _shared/formats)
+  - {id: findings, format: findings, known: "format-exists F1"} # prod-review/SKILL.md:36, prod-review/SKILL.md:172-182 (inline), prod-implement/SKILL.md:30-31
+  - {id: implemented-report, format: implemented-report, known: "format-exists F2"} # prod-implement/SKILL.md:137-150, prod-implement/SKILL.md:157-159
+  - {id: risks}                                                 # prod-architect/SKILL.md:27
+  - {id: implementation-branch}                                 # prod-implement/SKILL.md:32
+  - {id: gap-report}                                            # prod-bootstrap/SKILL.md:62, prod-bootstrap/SKILL.md:214-222
+  - {id: agents-md}                                             # prod-bootstrap/SKILL.md:55-58
+  - {id: new-repo}                                              # prod-new/SKILL.md:35-38
+  - {id: missing-signal-report}                                 # prod-incident/SKILL.md:36
+  - {id: gate-attribution}                                      # prod-incident/SKILL.md:37
+  - {id: synthesis-report}                                      # prod-test-synth/SKILL.md:81-88
+  - {id: promotion-batch}                                       # prod-curate/SKILL.md:78-81
+  - {id: ratification-package}                                  # prod-curate/SKILL.md:86-114
+  - {id: culprit-report}                                        # prod-ops/SKILL.md:71
+  - {id: revert-pr}                                             # prod-ops/SKILL.md:77-79
+  - {id: flake-classification}                                  # prod-ops/SKILL.md:112
+  - {id: quarantine-entry}                                      # prod-ops/SKILL.md:117-119
+  - {id: sweep-report}                                          # prod-ops/SKILL.md:138
+
+stages:
+  # ---- prod-architect: intent + numbers -> ADR, selection, risks, then prod-new or prod-spec
+  - {id: prod-architect.design, skill: prod-architect, entry: true, consumes: [intent, workload-numbers], consumes_optional: [repo-checkout], next: [prod-architect.checkpoint]}   # prod-architect/SKILL.md:26, 32-85
+  - {id: prod-architect.checkpoint, skill: prod-architect, next: [prod-architect.emit]}   # prod-architect/SKILL.md:86-93
+  - {id: prod-architect.emit, skill: prod-architect, produces: [adr, module-selection, risks], next: [prod-new.design-input, prod-spec.resolve]}   # prod-architect/SKILL.md:27, 94-113
+
+  # ---- prod-new: greenfield; hands the empty service to prod-spec
+  - {id: prod-new.design-input, skill: prod-new, entry: true, consumes: [service-brief], consumes_optional: [adr, module-selection], next: [prod-new.scaffold]}   # prod-new/SKILL.md:33-34, 99-107
+  - {id: prod-new.scaffold, skill: prod-new, consumes: [service-brief], consumes_optional: [adr], produces: [production-spec, new-repo], next: [prod-new.prove]}   # prod-new/SKILL.md:35-38, 182-227
+  - {id: prod-new.prove, skill: prod-new, consumes: [new-repo], next: [prod-spec.resolve]}   # prod-new/SKILL.md:396-401, 461-462
+
+  # ---- prod-bootstrap: existing repo -> spec, gap report, refactor plan, work handed to prod-implement
+  - {id: prod-bootstrap.inventory, skill: prod-bootstrap, entry: true, consumes: [repo-checkout, human-answers], next: [prod-bootstrap.scaffold]}   # prod-bootstrap/SKILL.md:46, 76, 149
+  - {id: prod-bootstrap.scaffold, skill: prod-bootstrap, consumes: [repo-checkout, human-answers], produces: [production-spec, agents-md], next: [prod-bootstrap.gap-report]}   # prod-bootstrap/SKILL.md:49-58, 192
+  - {id: prod-bootstrap.gap-report, skill: prod-bootstrap, consumes: [production-spec], produces: [gap-report], next: [prod-bootstrap.plan]}   # prod-bootstrap/SKILL.md:62, 214
+  - {id: prod-bootstrap.plan, skill: prod-bootstrap, consumes: [gap-report], produces: [change-plan], next: [prod-bootstrap.execute]}   # prod-bootstrap/SKILL.md:63-65, 248
+  - {id: prod-bootstrap.execute, skill: prod-bootstrap, consumes: [change-plan], next: [prod-implement.iterate], exit: true}   # prod-bootstrap/SKILL.md:274, 285-290
+
+  # ---- prod-spec -> prod-implement -> prod-review (AGENTS.md:20-33)
+  - {id: prod-spec.resolve, skill: prod-spec, entry: true, consumes: [intent, production-spec, repo-checkout], produces: [resolved-context], next: [prod-spec.plan]}   # prod-spec/SKILL.md:33-37, 45-59
+  - {id: prod-spec.plan, skill: prod-spec, consumes: [resolved-context], produces: [change-plan, acceptance-spec, candidate-invariant-package], next: [prod-spec.approve, prod-curate.ratify-queue]}   # prod-spec/SKILL.md:36-41, 145-168
+  - {id: prod-spec.approve, skill: prod-spec, consumes: [resolved-context, change-plan, acceptance-spec], next: [prod-implement.iterate]}   # prod-spec/SKILL.md:169-181
+  - {id: prod-implement.iterate, skill: prod-implement, entry: true, consumes: [resolved-context, change-plan], consumes_optional: [acceptance-spec, findings], produces: [implementation-branch, test-files], next: [prod-implement.presubmit], back: [prod-spec.resolve], known: "consumes F5"}   # prod-implement/SKILL.md:29-34, 52-60, 85, 131-134
+  - {id: prod-implement.presubmit, skill: prod-implement, consumes: [implementation-branch], produces: [implemented-report], next: [prod-review.audit]}   # prod-implement/SKILL.md:135-150, AGENTS.md:30-31
+  - {id: prod-review.audit, skill: prod-review, entry: true, consumes: [implementation-branch, resolved-context, change-plan], consumes_optional: [acceptance-spec, implemented-report], produces: [findings], next: [prod-review.verdict]}   # prod-review/SKILL.md:33-37, 58-74, 137-139, prod-implement/SKILL.md:157-159
+  - {id: prod-review.verdict, skill: prod-review, consumes: [findings], next: [prod-review.done]}   # prod-review/SKILL.md:172-185, 197, AGENTS.md:30-33
+  - {id: prod-review.done, skill: prod-review, consumes: [findings], exit: true}   # AGENTS.md:31-33 ("done" means the verdict is contract-satisfied)
+
+  # ---- prod-incident -> prod-curate; prod-test-synth -> prod-curate
+  - {id: prod-incident.reproduce, skill: prod-incident, entry: true, consumes: [incident-analysis, repo-checkout], next: [prod-incident.package]}   # prod-incident/SKILL.md:29-30, 83
+  - {id: prod-incident.package, skill: prod-incident, consumes: [incident-analysis], produces: [regression-fixture, candidate-invariant-package, missing-signal-report, gate-attribution], next: [prod-incident.verify]}   # prod-incident/SKILL.md:31-37, 101-116
+  - {id: prod-incident.verify, skill: prod-incident, consumes: [regression-fixture, candidate-invariant-package], next: [prod-curate.ratify-queue]}   # prod-incident/SKILL.md:42-48, 117-119
+  - {id: prod-test-synth.generate, skill: prod-test-synth, entry: true, consumes: [production-spec, repo-checkout], consumes_optional: [ratified-invariants], produces: [candidate-tests, synthesis-report], next: [prod-curate.screen-tests]}   # prod-test-synth/SKILL.md:26-31, 81-88
+  - {id: prod-curate.screen-tests, skill: prod-curate, entry: true, consumes: [candidate-tests, curate-corpora], produces: [promotion-batch], exit: true}   # prod-curate/SKILL.md:55-81
+  - {id: prod-curate.ratify-queue, skill: prod-curate, entry: true, consumes: [candidate-invariant-package, ratified-invariants], produces: [ratification-package], exit: true}   # prod-curate/SKILL.md:86-114
+
+  # ---- prod-ops: mechanical trunk operations; a T0 flake escalates to prod-incident
+  - {id: prod-ops.bisect, skill: prod-ops, entry: true, consumes: [trunk-signal], produces: [culprit-report], next: [prod-ops.revert, prod-ops.classify-flake]}   # prod-ops/SKILL.md:59-71, 76
+  - {id: prod-ops.revert, skill: prod-ops, consumes: [culprit-report], produces: [revert-pr], exit: true}   # prod-ops/SKILL.md:75-80
+  - {id: prod-ops.classify-flake, skill: prod-ops, entry: true, consumes: [trunk-signal], produces: [flake-classification], next: [prod-ops.quarantine, prod-incident.reproduce]}   # prod-ops/SKILL.md:94-112, 14, 37-40
+  - {id: prod-ops.quarantine, skill: prod-ops, consumes: [flake-classification], produces: [quarantine-entry], exit: true}   # prod-ops/SKILL.md:115-121
+  - {id: prod-ops.sweep, skill: prod-ops, entry: true, consumes: [liability-registries], produces: [sweep-report], exit: true}   # prod-ops/SKILL.md:123-138
+  - {id: prod-ops.rebase, skill: prod-ops, entry: true, consumes: [ejected-pr], exit: true}   # prod-ops/SKILL.md:148-153
+
+gates:
+  - {id: spec-approval, at: prod-spec.approve, retry: prod-spec.plan, max_iterations: human}   # prod-spec/SKILL.md:169-181 (a human approves; tier 0 or a NEW capability or any acceptance spec)
+  - {id: implement-cheap-gate, at: prod-implement.iterate, retry: prod-implement.iterate, max_iterations: 5}   # prod-implement/SKILL.md:61-64, 131-134, prod-implement/config.example.yml:8
+  - {id: review-verdict, at: prod-review.verdict, retry: prod-implement.iterate, known: "gate-bound F4"}   # prod-review/SKILL.md:197, AGENTS.md:31-33 (findings go back to implement; no round bound stated)
+  - {id: architect-checkpoint, at: prod-architect.checkpoint, retry: prod-architect.design, max_iterations: human}   # prod-architect/SKILL.md:86-93, 116-120
+  - {id: incident-two-colors, at: prod-incident.verify, retry: prod-incident.reproduce, known: "gate-bound F6"}   # prod-incident/SKILL.md:42-48, 117-119
+  - {id: new-verify-standard, at: prod-new.prove, retry: prod-new.scaffold, known: "gate-bound F7"}   # prod-new/SKILL.md:399-401, 396-398
+  - {id: ops-rebase-retries, at: prod-ops.rebase, retry: prod-ops.rebase, max_iterations: 2}   # prod-ops/SKILL.md:150-153 (cap 2 retries)
