@@ -337,7 +337,7 @@ cap_case() { # prints "<mode> <content> <left-after>" for an inner command that 
 check "18 capture file: mode 600, only the derived cause word (no raw line), removed after the run" "600 push-failed 0" "$(cap_case "$subject")"
 d=$T/capint; mkdir -p "$d"
 LAND_LOCK_PREFLIGHT=off LAND_LOCK_DIR="$d" perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' bash "$subject" sleep 30 >/dev/null 2> "$d/err" & pid=$!
-n=0; while ! ls "$d"/.land-lock-out.* >/dev/null 2>&1 && [[ $n -lt 300 ]]; do sleep 0.1; n=$((n + 1)); done
+n=0; while ! ls "$d"/.land-lock-out.* >/dev/null 2>&1 && [[ $n -lt 300 ]] && kill -0 "$pid" 2>/dev/null; do sleep 0.1; n=$((n + 1)); done
 n=0; while ! grep -q 'land-lock: acquired' "$d/err" 2>/dev/null && [[ $n -lt 300 ]]; do sleep 0.1; n=$((n + 1)); done
 had=$(ls "$d"/.land-lock-out.* 2>/dev/null | wc -l | tr -d ' '); kill -INT "$pid"; wait "$pid" 2>/dev/null
 check "18 capture file exists while held and is gone after INT" "1 0" "$had $(ls "$d"/.land-lock-out.* 2>/dev/null | wc -l | tr -d ' ')"
