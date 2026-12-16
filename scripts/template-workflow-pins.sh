@@ -722,6 +722,35 @@ uout="$(awk '
     if (!(length(ref) == 40 && ref ~ /^[0-9a-f]+$/)) printf "%s:%d: third-party action not pinned to a 40-hex commit SHA: uses: %s\n", FILENAME, FNR, l
   }
 ' ${files[@]+"${files[@]}"} 2>&1)"
+# R7: a `docker/setup-buildx-action` step on the docker-container driver (the default) pulls docker.io/moby/buildkit anonymously, and
+# Docker Hub refused that (403 on auth.docker.io/token; the repo's own pr.yaml hit it, 63b3ca65). The step must carry
+# `driver-opts: image=mirror.gcr.io/moby/buildkit:<tag>@sha256:<64 hex>`. A `driver:` other than docker-container is not judged.
+bout="$(awk '
+  function fin() {
+    if (inbx && !(drv_other) && !(hasopts && hasimg))
+      printf "%s:%d: setup-buildx on the docker-container driver without driver-opts: image=mirror.gcr.io/moby/buildkit:<tag>@sha256:<64 hex> (Docker Hub refuses anonymous pulls; pin the buildkit image by digest)\n", bxfile, bxln
+    inbx = 0
+  }
+  FNR == 1 { fin() }
+  {
+    l = $0
+    if (l ~ /^[ \t]*#/) next
+    ind = match(l, /[^ ]/) - 1
+    if (inbx && l ~ /[^ \t]/ && ind < keycol) fin()
+    t = l; sub(/^[ \t]*-?[ \t]*/, "", t)
+    if (t ~ /^"?uses"?[ \t]*:[ \t]*"?\047?docker\/setup-buildx-action(@|[ \t"\047]|$)/) {
+      fin(); inbx = 1; bxfile = FILENAME; bxln = FNR; hasopts = hasimg = drv_other = 0
+      keycol = match(l, /uses/) - 1; next
+    }
+    if (inbx) {
+      if (t ~ /^"?driver-opts"?[ \t]*:/) hasopts = 1
+      if (t ~ /image=mirror\.gcr\.io\/moby\/buildkit:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}/) hasimg = 1
+      if (t ~ /^"?driver"?[ \t]*:/) { v = t; sub(/^"?driver"?[ \t]*:[ \t]*/, "", v); gsub(/["\047 \t]/, "", v); sub(/#.*/, "", v); if (v != "" && v != "docker-container") drv_other = 1 }
+    }
+  }
+  END { fin() }
+' ${files[@]+"${files[@]}"} 2>&1)"
+if [[ -n "$bout" ]]; then uout="${uout:+$uout$'\n'}$bout"; fi
 # R6: this repository's OWN workflows (.github/workflows, PINS_OWN_DIR overrides): every non-local `uses:` is pinned to a
 # 40-hex commit SHA with a trailing `# <version>` comment, and no workflow has a schedule trigger (any YAML form).
 # Scanned when no directory argument is given (the gate run) or PINS_OWN_DIR is set; a missing own dir is a finding.

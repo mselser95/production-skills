@@ -24,6 +24,7 @@ prod-new/modules/service-node/scripts/tests/lock-verify-selftest.sh	11.8,8.1,7.6
 scripts/tests/evidence-shard-selftest.sh	15.4
 scripts/tests/pin-drift-selftest.sh	4.3,3.3,3.3
 scripts/tests/pr-workflow-graph-selftest.sh	76.1
+scripts/tests/prepush-checkfast-selection-selftest.sh	60.0
 scripts/tests/prepush-extra-inputs-replay-selftest.sh	24.6
 scripts/tests/suite-inputs-shards-selftest.sh	0.3,0.4,0.2
 scripts/tests/select-example-selftest.sh	66.3
