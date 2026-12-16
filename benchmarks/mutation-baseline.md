@@ -115,6 +115,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `card-lint-selftest.sh` | 229 |
 | `changeset-check-selftest.sh` | 49 |
 | `ci-status-selftest.sh` | 36 |
+| `ci-verified-by-selftest.sh` | 24 |
 | `ds-gallery-selftest.sh` | 220 |
 | `ds-ui-selftest.sh` | 266 |
 | `evidence-cache-ci-selftest.sh` | 86 |

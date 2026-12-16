@@ -7,6 +7,8 @@
 # Exit:  0 success, 1 concluded but not success, 2 pending, 3 no run for the sha, 124 wait timed out, 64 usage.
 # <sha> is a commit; the run is the newest whose head IS the sha, else the newest whose head CONTAINS it
 # (git merge-base --is-ancestor, local).
+# A green answer through a containing head proves that tree, not the sha alone: `python3 -I scripts/ci-verified-by.py verdict <sha>` says
+# OWN-GREEN / OWN-RED / VERIFIED-BY <descendant> / UNVERIFIED (a landing report names which).
 #
 # One cache for every caller on the host: CI_STATUS_CACHE_DIR (default ${TMPDIR:-/tmp}/ci-status-cache-<uid>) holds the
 # workflow's run list, its ETag and the time of the last fetch. A refresh happens at most once per CI_STATUS_TTL (60 s) across
