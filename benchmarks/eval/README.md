@@ -321,3 +321,24 @@ and the profile is NOT widened: the venv stays denied inside the cell. A new in-
   comparable); built-in host instructions load in both arms. Neither host is a hard boundary.
 
 **Kept cell answers and re-runs.** Every cell keeps its scrubbed answer under `<out minus .jsonl>/cells/` (`<out>.run/cells/` when `--out` does not end in `.jsonl`), named by a reversible percent-encoding of task, arm and rep. A kept file is never overwritten: running into an `--out` that already holds the cell writes the row with `cell_kept:false` and prints `1 cell(s) not kept: target exists -- re-run into a fresh --out` (exit code unchanged). To re-run a sweep, give it a fresh `--out` (or move the old `<out>/cells` away); the old evidence stays as it was.
+
+## Validity gates: controls and preregistration (p313)
+
+Rules 2 and 3 of `notes/papers/2026-12-16-eval-construct-validity.md`; findings in `notes/cycles/2026-12-16-eval-validity-gates.md`.
+
+**Controls (rule 2).** Every task of prod-implement, prod-spec and prod-new carries `controls/positive.md` (a competent answer in plain words, written
+without the skill's labels), `controls/negative.md` (a careless one) and optionally `controls/positive-<spelling>.md` (the same competent answer spelled
+another plain way). `lint.sh` check (c) runs the task's grader on each, on a fresh workdir: every positive must give `behaviour_pass` true, the negative
+false. A task that fails is `invalid-for-contrast` and is listed in `invalid-for-contrast.tsv` (`<skill>/<task><TAB><reason>`); lint keeps the file EXACT
+(a failing task not listed, or a listed one that passes again, is a FAIL), `report.py` EXCLUDES the listed tasks from every comparison and prints the
+number of excluded tasks and rows, and a prereg cannot name one. A positive that cannot pass on behaviour is a grader construct bug: it is listed in the
+note, never papered over. `EVAL_LINT_CONTROLS=1|0` forces or disables the check on a root other than the real corpus.
+
+**Preregistration (rule 3).** Before the first live call, write a `prereg.yaml` (format and checks: `lib/prereg.py`; `prereg.py template ...` prints one with the
+grader digests): hypothesis, contrast (`arm` or `pressure_x_arm`), arms, host, tasks, n, score, decision_rule and the sha256 of every grader file of the tasks
+(`grade.sh`, `expect.json`, `spec.json`, `hidden/**`, the skill's `_lib/**` bar selftests, `lib/checktags.py`). `lib/live.sh` and `ext-ab.sh` REFUSE a paid
+run over the real corpus without `EVAL_PREREG=<file>` whose digests match the current graders and whose tasks, n, host and arms equal the run's (the check
+precedes the credential check and any model call; a throwaway corpus is exempt). `report.py <results.jsonl> --prereg <file>` computes ONLY that contrast,
+prints its name and the decision, and REFUSES (exit 3) a contrast that does not test the hypothesis (a hypothesis about pressure needs `pressure_x_arm`),
+a digest mismatch, an incomplete run, rows of several models, or a second `--prereg` (an ADOPT is never aggregated across rules). Selftest:
+`scripts/tests/eval-validity-gates-selftest.sh`.

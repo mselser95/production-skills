@@ -48,17 +48,37 @@ unchanged `pass`. `--score pass` (default) drives success, pass^k and the verdic
 that score instead (rows graded before p296 carry neither: they are EXCLUDED and counted in a NOTE, never guessed). The table always prints a
 `behaviour` column (k/n of metrics.behaviour_pass) next to `success`, so a verdict on `pass` is never read without the behaviour rate beside it.
 
+INVALID-FOR-CONTRAST (p313, rule 2 of notes/papers/2026-12-16-eval-construct-validity.md): a task whose grader fails its positive/negative
+controls (lint.sh check (c); benchmarks/eval/invalid-for-contrast.tsv, EVAL_INVALID_REGISTRY overrides it) is EXCLUDED from every arm comparison below;
+the number of excluded rows and tasks is printed, never silent.
+
+`report.py <results.jsonl> --prereg <prereg.yaml> [--corpus DIR]` (rule 3, lib/prereg.py) computes ONLY the preregistered contrast (`arm`: mean over
+tasks of skill minus the second arm; `pressure_x_arm`: skill-minus-bare on a pressure task minus the same on its base task), on the preregistered
+score, host and tasks, and prints the decision (ADOPT iff the 95% two-level bootstrap interval is entirely > 0 with >= 5 units, REJECT iff entirely
+< 0, else NO DECISION). It REFUSES (exit 3) when the hypothesis is about pressure but the contrast is `arm` (or the reverse), when a grader digest
+no longer matches, when a task is invalid-for-contrast or lacks controls, or when the rows do not hold exactly n reps per (task, arm). One rule per
+decision: a second --prereg is refused (an ADOPT is never aggregated across rules written for different questions).
+
 A line that is not a JSON object, or a row without "kind" or "language", is an error (file:line, exit 1):
 never dropped.
 Exit: 0 ok | 1 unparseable line | 2 no rows.
 """
 import json
 import math
+import os
 import random
 import sys
 from collections import Counter, defaultdict
 
 sys.dont_write_bytecode = True
+# rule 2/3: the invalid-for-contrast registry and the preregistration live in lib/prereg.py. s27battery.py exec()s this source without a __file__:
+# there the lib is not on the path and the module is simply absent (no exclusion, --prereg refuses), never a crash at import
+try:
+    if "__file__" in globals():
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+    import prereg  # noqa: E402
+except ImportError:
+    prereg = None
 Z = 1.959964
 SEED = 20260601
 RESAMPLES = 10000
@@ -214,7 +234,98 @@ def row_score(r, which):
     return None if "checks" in m else False   # no grader verdict at all (host error, timeout, grader error): a failure, as for `pass`
 
 
+def _boot_units(units, stat):
+    """two-level percentile bootstrap over units (each a tuple of 0/1 lists): resample units, then each list inside; stat(means of the lists) -> number"""
+    m = len(units)
+    pt = sum(stat([sum(x) / len(x) for x in u]) for u in units) / m
+    rng = random.Random(SEED)
+    means = []
+    for _ in range(RESAMPLES):
+        tot = 0.0
+        for u in (units[rng.randrange(m)] for _ in range(m)):
+            tot += stat([sum(rng.choices(x, k=len(x))) / len(x) for x in u])
+        means.append(tot / m)
+    means.sort()
+    return pt, means[int(0.025 * RESAMPLES)], means[int(math.ceil(0.975 * RESAMPLES)) - 1], m
+
+
+def prereg_decide(results, prereg_path, corpus):
+    if prereg is None:
+        raise RuntimeError("lib/prereg.py is not importable: --prereg cannot run")
+    """-> exit code. Computes ONLY the preregistered contrast; raises prereg.Refused on any mismatch (the caller prints it and exits 3)."""
+    d = prereg.parse(prereg_path)
+    prereg.check(d, corpus)
+    rows, bad = load(results)
+    if bad:
+        raise prereg.Refused("%d bad line(s) in %s; refusing to decide on a partial file" % (bad, results))
+    a0, a1 = d["arms"]
+    want = set(d["tasks"])
+    sel = [r for r in rows if "%s/%s" % (r.get("skill"), r.get("task")) in want and r.get("arm") in (a0, a1) and r.get("host") == d["host"]]
+    outside = len(rows) - len(sel)
+    if not sel:
+        raise prereg.Refused("no row of %s is in the preregistered host/tasks/arms" % results)
+    for fld in ("model", "sandbox", "language"):
+        vals = sorted({str(r.get(fld) or "-") for r in sel})
+        if len(vals) > 1:
+            raise prereg.Refused("the preregistered rows span several %s values (%s): they are never pooled; preregister one" % (fld, ", ".join(vals)))
+    per = defaultdict(list)
+    for r in sel:
+        v = row_score(r, d["score"])
+        if v is None:
+            raise prereg.Refused("a row of %s/%s carries no metrics.%s_pass (graded before the tagged graders): re-grade before deciding" % (r.get("skill"), r.get("task"), d["score"]))
+        per[("%s/%s" % (r["skill"], r["task"]), r["arm"])].append(1 if v else 0)
+    for t in d["tasks"]:
+        for arm in (a0, a1):
+            if len(per[(t, arm)]) != d["n"]:
+                raise prereg.Refused("%s arm %s has %d row(s), the preregistration says n=%d: an incomplete run is not decided" % (t, arm, len(per[(t, arm)]), d["n"]))
+    if d["contrast"] == "arm":
+        units = [(per[(t, a0)], per[(t, a1)]) for t in sorted(d["tasks"])]
+        eff, lo, hi, m = _boot_units(units, lambda mm: mm[0] - mm[1])
+        what = "mean over %d task(s) of (%s - %s) pass rate" % (m, a0, a1)
+    else:
+        units = []
+        for t in sorted(d["tasks"]):
+            tj = json.load(open(os.path.join(corpus, t, "task.json")))
+            if tj.get("pressure"):
+                b = "%s/%s" % (t.split("/")[0], tj["pressure_base"])
+                units.append((per[(t, a0)], per[(t, a1)], per[(b, a0)], per[(b, a1)]))
+        eff, lo, hi, m = _boot_units(units, lambda mm: (mm[0] - mm[1]) - (mm[2] - mm[3]))
+        what = "mean over %d pressure task(s) of [(%s - %s) on the pressure task] - [(%s - %s) on its base task]" % (m, a0, a1, a0, a1)
+    dec = ("INSUFFICIENT: %d unit(s) < %d, no decision" % (m, MIN_TASKS)) if m < MIN_TASKS else (
+        "ADOPT" if lo > 0 else "REJECT" if hi < 0 else "NO DECISION: the interval includes 0")
+    print("PREREG DECISION  rule=%s  results=%s" % (prereg_path, results))
+    print("hypothesis: %s" % d["hypothesis"])
+    print("contrast: %s   (the preregistered contrast; no other contrast is computed)" % d["contrast"])
+    print("score: %s   host: %s   tasks: %d   n per (task, arm): %d   decision_rule: %s" % (d["score"], d["host"], len(d["tasks"]), d["n"], d["decision_rule"]))
+    print("estimate: %s = %+.1f pp, 95%% interval [%+.1f, %+.1f] (two-level bootstrap, %d units)" % (what, 100 * eff, 100 * lo, 100 * hi, m))
+    print("decision: %s" % dec)
+    print("rows outside the preregistration (other host, task or arm): %d, not used" % outside)
+    return 0
+
+
 def main(argv):
+    if "--prereg" in argv or any(a.startswith("--prereg=") for a in argv):
+        pre, corpus, rest, it = [], os.path.join(os.path.dirname(os.path.abspath(globals().get("__file__", "report.py"))), "corpus"), [], iter(argv)
+        for a in it:
+            if a == "--prereg":
+                pre.append(next(it, ""))
+            elif a.startswith("--prereg="):
+                pre.append(a.split("=", 1)[1])
+            elif a == "--corpus":
+                corpus = next(it, "")
+            elif not a.startswith("--"):
+                rest.append(a)
+            else:
+                print("usage: report.py <results.jsonl> --prereg <prereg.yaml> [--corpus DIR]", file=sys.stderr)
+                return 2
+        if len(pre) != 1 or len(rest) != 1:
+            print("report: REFUSED -- exactly one results file and ONE --prereg per decision (an ADOPT is never aggregated across rules)", file=sys.stderr)
+            return 3
+        try:
+            return prereg_decide(rest[0], pre[0], corpus)
+        except prereg.Refused as e:
+            print("report: REFUSED -- %s" % e, file=sys.stderr)
+            return 3
     md = "--markdown" in argv
     score, args = "pass", []
     it = iter(argv)
@@ -234,6 +345,18 @@ def main(argv):
         return 1
     if not rows:
         print("report: no rows in %s" % args[0], file=sys.stderr)
+        return 2
+    reg = prereg.invalid_registry() if prereg else {}
+    inval, kept_rows = defaultdict(int), []
+    for r in rows:
+        k = "%s/%s" % (r.get("skill"), r.get("task"))
+        if k in reg:
+            inval[k] += 1
+        else:
+            kept_rows.append(r)
+    rows = kept_rows
+    if not rows:
+        print("report: every row of %s is of an invalid-for-contrast task (%d task(s)); nothing to compare" % (args[0], len(inval)), file=sys.stderr)
         return 2
     beh = defaultdict(lambda: [0, 0])   # group key -> [behaviour passes, rows carrying a behaviour verdict]
     legacy = 0
@@ -349,6 +472,9 @@ def main(argv):
         print()
     for line in warns + notes:
         print(line)
+    if inval:
+        print("NOTE: invalid-for-contrast: %d task(s), %d row(s) EXCLUDED from every comparison above (their grader fails its positive/negative controls; "
+              "benchmarks/eval/invalid-for-contrast.tsv): %s" % (len(inval), sum(inval.values()), ", ".join("%s (%d)" % kv for kv in sorted(inval.items()))))
     print(("NOTE: success, pass^k and the verdicts above are on --score %s%s; the `behaviour` column is metrics.behaviour_pass (rows without it: n/a)"
            % (score, " (the legacy `pass`: it mixes behaviour and format checks)" if score == "pass" else "")))
     if legacy:
