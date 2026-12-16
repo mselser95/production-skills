@@ -184,11 +184,14 @@ E
 # The answer is a pure function of (the file's bytes, job, name), so it is computed once per distinct input across all jobs and replayed from $SCD
 # (the rc file is written last and is the commit mark; a racing job writes the same bytes). A changed workflow (every mutant) is a different key.
 SCD="$JD/sc"; mkdir -p "$SCD"
-step_cached() { local fn="$1" h d rc; shift
+step_cached() { local fn="$1" h d rc to tr; shift
   h="$({ cat "$1/$WF"; printf '\0%s\0%s\0%s' "$fn" "$2" "$3"; } | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-40)"; d="$SCD/$h"
   if [[ ! -e "$d.rc" ]]; then
-    "$fn" "$@" >"$d.out.$$" 2>/dev/null; rc=$?
-    mv "$d.out.$$" "$d.out"; printf '%s' "$rc" >"$d.rc.$$" && mv "$d.rc.$$" "$d.rc"
+    # a private temp name per call: `$$` is the PARENT's pid in every pooled subshell, so two jobs racing on one key shared one file, truncated
+    # each other's answer and the loser's `mv` failed or committed an empty .out (the run step then ran an empty script: exit 1, no output)
+    to="$(mktemp "$d.out.XXXXXX")" && tr="$(mktemp "$d.rc.XXXXXX")" || return 99
+    "$fn" "$@" >"$to" 2>/dev/null; rc=$?
+    mv "$to" "$d.out"; printf '%s' "$rc" >"$tr" && mv "$tr" "$d.rc"
   fi
   cat "$d.out"; return "$(cat "$d.rc")"; }
 # yc.load(text): yaml.safe_load, cached on disk by the text's hash and shared by every job ($YC): the parse is pure Python (no libyaml in the CI image) and the same
