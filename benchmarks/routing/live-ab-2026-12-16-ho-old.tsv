@@ -1,0 +1,17 @@
+# live trigger eval 2026-12-16 split=heldout model=haiku prompt=v1 spent_usd=0.0181 calls=40
+kind	key	n	tp	pred	right	recall	precision
+skill	prod-architect	3	3	3	3	1.000	1.000
+skill	prod-bootstrap	3	3	3	3	1.000	1.000
+skill	prod-curate	3	3	3	3	1.000	1.000
+skill	prod-db-expert	3	3	3	3	1.000	1.000
+skill	prod-implement	3	3	3	3	1.000	1.000
+skill	prod-incident	3	3	3	3	1.000	1.000
+skill	prod-new	3	3	3	3	1.000	1.000
+skill	prod-ops	3	3	3	3	1.000	1.000
+skill	prod-review	3	3	3	3	1.000	1.000
+skill	prod-spec	4	4	4	4	1.000	1.000
+skill	prod-test-synth	3	3	3	3	1.000	1.000
+skill	none	6	6	6	6	1.000	1.000
+rate	under_trigger	34	0	-	-	0.000	-
+rate	over_trigger	6	0	-	-	0.000	-
+agree	lexical_vs_live	40	31	-	-	0.775	-
