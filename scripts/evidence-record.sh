@@ -261,6 +261,7 @@ GATES=(
   "undefined-helper|python3 -I -B scripts/undefined-helper-check.py"
   "counts-current|python3 -I -B scripts/counts.py --check"
   "rules-current|python3 -I -B scripts/rules-check.py"
+  "pipeline-graph|python3 -I -B scripts/pipeline-lint.py"
   "time-budget|python3 -I -B scripts/time-budget-check.py --weights"
   "gates-are-driven-ratified|bash _shared/probes/probe-wiring.sh verification/ratified"
   "template-version|bash scripts/template-digest.sh"
