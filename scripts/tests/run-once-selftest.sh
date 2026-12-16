@@ -464,6 +464,33 @@ check "report-unstable: always exits 0 (diagnostics never change a verdict)" 0 "
 check "mutation (the suite line dropped): the copy differs from the control" "differs" "$(cmp -s "$T/m/ctl/scripts/run-once.sh" "$T/m/mut-ru/scripts/run-once.sh" && echo same || echo differs)"
 check "mutation (the suite line dropped): no suite line is printed: RED" 0 "$(cd "$T/m/mut-ru" && bash scripts/run-once.sh report-unstable "shard-1=$T/un-shard-1.tsv" 2>&1 | grep -c '^  suite sA')"
 
+# ---- the CPU sidecar (cpu.tsv beside the results): user+sys of the suite's tree, results.tsv untouched ---------------------------
+# EVENT, NOT CLOCK, and no ratio band: how much of its wall a suite gets on the CPU depends on what else the runner is doing (CI measured a
+# busy loop at 0.39), so the assertion is on CPU WORK, which does not: a busy loop of a fixed iteration count (it ends on its own) costs
+# well over 200 ms of user+sys on any core (about 500 ms on a fast one), a sleep costs a few ms (ceiling 80 ms, for process starts).
+# cpu-ratio.py is checked for presence and ORDER (busy ratio above sleep ratio), not for a value.
+cpu_battery() { # DIR: both suites through DIR's run-once.sh; "busy=<band> sleep=<band> cols=<n>"
+  local d=$1 r="$T/cpu-$2/res.tsv" b sl
+  rm -rf "$T/cpu-$2"
+  (cd "$d" && EVIDENCE_RESULTS="$r" EVIDENCE_RUN_ID=rc1 bash scripts/run-once.sh --quiet cpubusy -- bash -c 'i=0; while [ $i -lt 200000 ]; do i=$((i+1)); done') >/dev/null 2>&1
+  (cd "$d" && EVIDENCE_RESULTS="$r" EVIDENCE_RUN_ID=rc1 bash scripts/run-once.sh --quiet cpusleep -- sleep 1) >/dev/null 2>&1
+  b=$(awk -F'\t' '$1 == "v1" && $2 == "cpubusy" && NF == 9 { c = $6 + $7; print (c >= 200) ? "ok" : "off:" c "/" $5 }' "$T/cpu-$2/cpu.tsv" 2>/dev/null)
+  sl=$(awk -F'\t' '$1 == "v1" && $2 == "cpusleep" && NF == 9 { c = $6 + $7; print (c <= 80) ? "ok" : "off:" c "/" $5 }' "$T/cpu-$2/cpu.tsv" 2>/dev/null)
+  echo "busy=${b:-none} sleep=${sl:-none} cols=$(awk -F'\t' '$1 == "v3" && NF == 14' "$r" 2>/dev/null | wc -l | tr -d ' ')/$(wc -l < "$r" 2>/dev/null | tr -d ' ')"
+}
+check "cpu sidecar: a busy-loop suite records cpu ~ wall (ratio band), a sleep-only suite cpu ~ 0, results.tsv holds only 14-column v3 lines" "busy=ok sleep=ok cols=2/2" "$(cpu_battery "$T/m/ctl" ctl)"
+check "cpu sidecar: the line is v1 with id, run id, epoch, wall, user, sys, nproc, jobs (9 tab-separated columns)" "v1 cpubusy rc1 9" "$(awk -F'\t' '$2 == "cpubusy" { print $1, $2, $3, NF }' "$T/cpu-ctl/cpu.tsv")"
+check "cpu sidecar: the wall column of the sidecar is the results line's duration column" "$(awk -F'\t' '$2 == "cpubusy" { print $5 }' "$T/cpu-ctl/res.tsv")" "$(awk -F'\t' '$2 == "cpubusy" { print $5 }' "$T/cpu-ctl/cpu.tsv")"
+CR=$(python3 -I -B "$root/scripts/cpu-ratio.py" "$T/cpu-ctl" 2>/dev/null)
+check "cpu-ratio.py: lists both suites from the sidecar, the busy one with a ratio in its band and the sleeping one under it" "ok" "$(printf '%s\n' "$CR" | awk '$1 == "cpubusy" { b = $5 } $1 == "cpusleep" { s = $5 } END { print (b != "" && s != "" && b > s) ? "ok" : "off:" b "/" s }')"
+check "cpu-ratio.py: a malformed sidecar line is reported on stderr, and no sidecar at all exits non-zero" "1 1" "$(printf 'v1\tx\n' > "$T/cpu-bad.tsv"; { python3 -I -B "$root/scripts/cpu-ratio.py" "$T/cpu-bad.tsv" 2>&1 >/dev/null | grep -c 'malformed'; python3 -I -B "$root/scripts/cpu-ratio.py" "$T/cpu-bad.tsv" >/dev/null 2>&1; echo $?; } | paste -sd' ' -)"
+mkcopy mut-cpusnap cpusnap2 '  :'
+check "mutation (the after-snapshot dropped): the file differs from the control" "differs" "$(cmp -s "$T/m/ctl/scripts/run-once.sh" "$T/m/mut-cpusnap/scripts/run-once.sh" && echo same || echo differs)"
+check "mutation (the after-snapshot dropped): the busy suite leaves its band: RED" "red" "$([ "$(cpu_battery "$T/m/mut-cpusnap" snap | cut -d' ' -f1)" != "busy=ok" ] && echo red || echo green)"
+mkcopy mut-cpufile cpufile '    cpu_out="$RESULTS"'
+check "mutation (the cpu line written into results.tsv): the file differs from the control" "differs" "$(cmp -s "$T/m/ctl/scripts/run-once.sh" "$T/m/mut-cpufile/scripts/run-once.sh" && echo same || echo differs)"
+check "mutation (the cpu line written into results.tsv): a 9-column line sits among the v3 lines, the strict 14-column readers reject the file: RED" "red" "$([ "$(cpu_battery "$T/m/mut-cpufile" file | sed 's/.*cols=//')" != "2/2" ] && echo red || echo green)"
+
 # ---- the trust model is stated in the header -----------------------------------------------------
 check "header: the trust model says this is an accident guard, not a tamper guard (run-once.sh)" 1 "$(grep -c 'It is an accident guard, not a tamper guard' "$root/scripts/run-once.sh")"
 check "header: ...and no claim of resistance to a hostile Makefile or caller is left" 0 "$(grep -ciE 'whatever Makefile|out of the trust path|same-job tampering|whoever calls this script' "$root/scripts/run-once.sh")"
