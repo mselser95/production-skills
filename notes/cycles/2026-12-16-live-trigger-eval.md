@@ -72,3 +72,36 @@ should-not-trigger queries, not with a lexical proxy.
 
 One model, one prompt wording, one run, dev only. The list shown to the model has only the 11 `prod-*` skills; a real session
 carries many more skills competing, which this does not model.
+
+## A/B of the two proposed edits (p300)
+
+### Preregistered rule (written BEFORE any run of the new text)
+
+Adopt the new `prod-test-synth` and `prod-db-expert` descriptions only if, on the held-out split, run once for current and once
+for new with the same model (haiku), prompt v1 and the same items:
+1. overall held-out top-1 of new >= top-1 of current (does not drop), AND
+2. held-out recall of prod-test-synth and of prod-db-expert, each, of new >= current (does not drop).
+Precision is reported (per skill and for none) but is not a gate. Dev is run first only to confirm direction and is not part of
+the rule. Held-out is run once per variant; no re-run, no tuning after seeing it. If the rule fails, the descriptions are
+reverted and only the results and this note land. Budget: USD 1 total.
+
+### Result (haiku, prompt v1; files `benchmarks/routing/live-ab-2026-12-16-{dev,ho}-{old,new}.tsv`)
+
+| split | variant | top-1 | test-synth recall/prec | db-expert recall/prec | under / over-trigger |
+|---|---|---|---|---|---|
+| dev (97) | current | 0.918 | 0.625 / 1.000 | 0.857 / 1.000 | 6/83, 2/14 |
+| dev (97) | new | 0.938 | 0.750 / 1.000 | 0.857 / 1.000 | 4/83, 2/14 |
+| held-out (40) | current | 1.000 | 1.000 / 1.000 | 1.000 / 1.000 | 0/34, 0/6 |
+| held-out (40) | new | 0.975 | 1.000 / 1.000 | 1.000 / 0.750 | 1/34, 0/6 |
+
+Spend: USD 0.1244 measured (four runs, 274 calls). Note the current descriptions scored 0.918 on dev here against 0.948 in
+the first run: the same model on the same text varies by about 3 items between runs, so a dev difference of 2 items
+(0.918 to 0.938) is inside that noise.
+
+### Decision: REJECTED by the preregistered rule
+
+Held-out top-1 dropped 1.000 to 0.975 (one prod-review item went to prod-db-expert, whose precision fell to 0.750).
+Condition 1 fails, so the descriptions are reverted; only this note and the results land. The recall condition would have
+passed (both skills held at 1.000), and dev moved the intended way for prod-test-synth only (+1 item). Held-out is now spent
+for this edit pair: a rewritten variant needs a fresh held-out or a fresh preregistration, not a re-run.
+`benchmarks/skill-impact.tsv` is absent on master, so the row is this section.

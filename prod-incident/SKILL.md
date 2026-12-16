@@ -47,6 +47,9 @@ candidate invariant, and the gate attribution stay on the session model. Dispatc
   place this framework cannot afford decoration. Park it in
   `PROD_RATIFY_QUEUE_DIR` with the color it is missing named, and it enters the
   corpus when somebody produces the red.
+  **Bound:** at most 3 minimize/reproduce rounds (3: the small default cap for a
+  repair loop) to show the missing color. After round 3, stop, park it as above
+  and escalate to the human with the state; never loop again.
 - **RULE NOT-REPRODUCIBLE:** if the failure cannot be reproduced after real
   minimization effort, the close-out does NOT stall and does NOT get waved
   through. **The four-artifact contract still holds, re-expressed** — "become"
