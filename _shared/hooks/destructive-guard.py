@@ -33,7 +33,12 @@ import sys
 
 MAX_DEPTH = 6
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "ash", "fish"}
-SPLIT = {";", "&&", "||", "|", "&", "(", ")", "|&", ";;", ";&", ";;&"}
+class TooComplex(Exception):
+    """The command uses shell syntax this guard does not model: it asks instead of guessing."""
+
+
+REDIRECTS = {">", ">>", "<", ">&", "<&", "&>", "&>>", "<<", "<<-", "<<<", ">|", "<>"}
+SPLIT = {";", "&&", "||", "|", "&", "(", ")", "|&", ";;", ";&", ";;&", "<(", ">("}
 PROTECTED = {"main", "master"}
 DB_CLIENTS = {"psql", "pgcli", "mysql", "mariadb", "sqlite3", "litecli", "sqlcmd", "sqlplus",
               "clickhouse-client", "cockroach", "duckdb", "mongosh", "mongo", "usql", "pg_restore"}
@@ -101,24 +106,22 @@ def tokenize(text):
     lex.whitespace_split = True
     lex.commenters = ""
     toks = list(lex)
-    segs, cur, sep, depth = [], [], None, 0
+    segs, cur, depth = [], [], 0
     for t in toks:
-        if t not in SPLIT and re.fullmatch(r"[();&|]+", t):  # `);`, `)&&` ... glued by shlex
-            if cur:
-                segs.append((sep, depth, cur))
-            depth = max(depth + t.count("(") - t.count(")"), 0)
-            cur, sep = [], ";"
-            continue
+        if re.fullmatch(r"[();<>|&]+", t) and t not in SPLIT and t not in REDIRECTS:
+            raise TooComplex("unknown operator %r" % t)
         if t in SPLIT:
-            if cur:
-                segs.append((sep, depth, cur))
-            cur, sep = [], t
-            depth += 1 if t == "(" else -1 if t == ")" else 0
+            segs.append(cur)
+            cur = []
+            depth += 1 if t in ("(", "<(", ">(") else -1 if t == ")" else 0
+            if depth < 0:
+                raise TooComplex("unbalanced )")
         else:
             cur.append(t)
-    if cur:
-        segs.append((sep, depth, cur))
-    return segs
+    segs.append(cur)
+    if depth != 0:
+        raise TooComplex("unbalanced (")
+    return [sg for sg in segs if sg]
 
 
 def drop_redirects(seg):
@@ -233,20 +236,6 @@ def expand_home(t):
     return t
 
 
-def resolve_dir(arg, base_dir):
-    """A directory named by `cd`/`git -C`, resolved against base_dir; None when it cannot be known."""
-    if arg is None:
-        return home_dir()
-    if arg == "-" or any(c in arg for c in "$`*?[") or (arg.startswith("~") and arg != "~" and not arg.startswith("~/")):
-        return None
-    arg = expand_home(arg)
-    if arg.startswith("/"):
-        return norm(arg)
-    if base_dir is None:
-        return None
-    return norm(os.path.join(base_dir, arg))
-
-
 def rm_target_reason(t, assigned, cwd=None):
     e = expand_home(t)
     if not any(c in e for c in "$`*?["):
@@ -290,13 +279,20 @@ def check_rm(args, via_xargs, assigned, cwd=None):
     return None
 
 
-def current_branch(cwd, gitdir=False):
+# Set once per command by decide(): the command moves the working directory (cd / pushd / popd) or the
+# repository (-C, --git-dir, --work-tree, GIT_DIR, GIT_WORK_TREE) anywhere in its text, nested included.
+# Tracking those is a state machine a review kept breaking, so the guard stops trying: the cwd becomes
+# unknown and an implicit `git push` asks; with a moved repository EVERY `git push` asks.
+CTX = {"git_moved": False}
+
+
+def current_branch(cwd):
     """The checked-out branch ("" when detached), or None when the repository cannot be resolved."""
-    if cwd is None or gitdir is None:
+    if cwd is None:
         return None
-    cmd = ["git"] + (["--git-dir", gitdir] if gitdir else []) + ["-C", cwd, "symbolic-ref", "--short", "-q", "HEAD"]
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=3)
+        r = subprocess.run(["git", "-C", cwd, "symbolic-ref", "--short", "-q", "HEAD"],
+                           capture_output=True, text=True, timeout=3)
     except Exception:
         return None
     if r.returncode == 0:
@@ -311,7 +307,7 @@ def ref_is_protected(ref):
     return dst in PROTECTED
 
 
-def check_git_push(args, cwd, gitdir=False):
+def check_git_push(args, cwd):
     longs, shorts = flags_of(args)
     if "--force" in longs or "--force-with-lease" in longs or "--force-if-includes" in longs \
             or "--mirror" in longs or "f" in shorts:
@@ -329,8 +325,10 @@ def check_git_push(args, cwd, gitdir=False):
         return "git push --all"
     # No explicit destination: the push goes where HEAD is. Ask only if HEAD is protected.
     implicit = not refs or all(r == "HEAD" or r == "@" for r in refs)
+    if CTX["git_moved"]:
+        return "git push while the repository may have been moved (-C, --git-dir, --work-tree, GIT_DIR)"
     if implicit:
-        b = current_branch(cwd, gitdir)
+        b = current_branch(cwd)
         if b is None:
             return "git push whose repository or branch cannot be resolved"
         if b in PROTECTED:
@@ -339,29 +337,16 @@ def check_git_push(args, cwd, gitdir=False):
 
 
 def check_git(args, cwd, via_xargs):
-    i, gitdir = 0, False
-    while i < len(args) and args[i].startswith("-"):  # git global options; -C / --work-tree / --git-dir move the repo
-        a = args[i]
-        if a in ("-C", "--work-tree", "--git-dir"):
-            val = args[i + 1] if i + 1 < len(args) else ""
-            i += 2
-        elif a.startswith(("--work-tree=", "--git-dir=")):
-            a, val = a.split("=", 1)
-            i += 1
-        else:
-            i += 2 if a in ("-c", "--namespace", "--exec-path") else 1
-            continue
-        if a == "-C":
-            cwd = resolve_dir(val, cwd)
-        else:  # --git-dir / --work-tree move the repository away from where we can see it
-            cwd, gitdir = None, None
+    i = 0
+    while i < len(args) and args[i].startswith("-"):  # git global options (their values are skipped)
+        i += 2 if args[i] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path") else 1
     if i >= len(args):
         return None
     sub, rest = args[i], args[i + 1:]
     longs, shorts = flags_of(rest)
     pos = positionals(rest)
     if sub == "push":
-        return check_git_push(rest, cwd, gitdir)
+        return check_git_push(rest, cwd)
     if sub == "reset":
         if "--hard" in longs:
             return "git reset --hard"
@@ -522,23 +507,20 @@ def analyze(text, cwd, depth=0):
     unparsed = False
     try:
         segs = tokenize(body)
+    except TooComplex as e:
+        return "command too complex to analyze (%s)" % e
     except ValueError:  # unbalanced quote: drop the quote marks and split again
         try:
             segs = tokenize(body.replace("'", " ").replace('"', " "))
+        except TooComplex as e:
+            return "command too complex to analyze (%s)" % e
         except ValueError:
             return "command could not be parsed"
         unparsed = True
     env = {}
     db_gate = False
-    git_moved, chain_or = False, False
-    for idx, (sep, pdepth, seg) in enumerate(segs):
+    for seg in segs:
         seg = drop_redirects(seg)
-        if any(re.match(r"GIT_(DIR|WORK_TREE)=", t) for t in seg):
-            git_moved = True
-        if sep in (None, ";"):
-            chain_or = False
-        elif sep == "||":
-            chain_or = True
         # same-command literal assignments, applied to everything after them
         for t in seg:
             m = ASSIGN_RE.match(t)
@@ -553,13 +535,7 @@ def analyze(text, cwd, depth=0):
         argv, via_xargs = unwrap(seg)
         if argv and ASSIGN_RE.match(argv[0]) and not argv[1:]:
             continue
-        if argv and base(argv[0]) in ("cd", "pushd"):
-            # a cd binds the later segments only when it is certain to have run in this shell
-            nxt = segs[idx + 1][0] if idx + 1 < len(segs) else None
-            clean = pdepth == 0 and sep in (None, ";", "&&") and not chain_or and nxt not in ("||", "|", "|&", "&")
-            cwd = resolve_dir(next((a for a in argv[1:] if not a.startswith("-")), None), cwd) if clean else None
-            continue
-        why = check_program(argv, None if git_moved and base(argv[0]) == "git" else cwd, via_xargs, env)
+        why = check_program(argv, cwd, via_xargs, env)
         if why:
             return why
         if argv and base(argv[0]) == "find" and "-delete" in argv:
@@ -629,7 +605,9 @@ def analyze(text, cwd, depth=0):
 def decide(command, cwd=None):
     if os.environ.get("DESTRUCTIVE_GUARD_DISABLE") == "1":
         return None
-    return analyze(command, cwd or os.getcwd())
+    CTX["git_moved"] = bool(re.search(r"GIT_DIR|GIT_WORK_TREE|(?<![\w-])-C(?![\w-])|--git-dir|--work-tree", command))
+    moved_cwd = re.search(r"""(^|[\s;&|(){}`'"]|\$\()(cd|pushd|popd)(?![\w./-])""", command)
+    return analyze(command, None if moved_cwd else (cwd or os.getcwd()))
 
 
 def main():

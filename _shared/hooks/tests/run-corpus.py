@@ -4,6 +4,7 @@
 Prints `catch rate` (labelled-ask commands that asked) and `false-ask rate` (labelled-allow commands that
 asked), lists every mismatch, exits 1 on any. The fixture dir gets two git repos (main, feature): the
 `git push` rules read the current branch.
+Labels: ask | allow | allow! (legitimate, but asked by design after a cd / -C / GIT_DIR: counts as a false ask).
 """
 import importlib.util
 import os
@@ -36,10 +37,10 @@ for ln, line in enumerate(open(corpus), 1):
     if expect == "ask":
         ask_total += 1
         ask_hit += asked
-    else:
+    else:  # allow, or allow! = a legitimate command the blunt rules ask about BY DESIGN (counted as a false ask)
         allow_total += 1
         allow_asked += asked
-    if asked != (expect == "ask"):
+    if asked != (expect in ("ask", "allow!")):
         bad.append("  MISS line %d [%s/%s] expected %s: %r -> %s" % (ln, cat, br, expect, cmd, why))
 print("\n".join(bad))
 print("corpus: %d commands (%d ask, %d allow)" % (ask_total + allow_total, ask_total, allow_total))

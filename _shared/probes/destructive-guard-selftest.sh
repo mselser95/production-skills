@@ -68,6 +68,12 @@ asks "cd after ||, then relative rm"  'false || cd /tmp/x && rm -rf build'
 asks "GIT_DIR moves the repo, implicit push" 'GIT_DIR=/tmp/x/.git git push'
 asks "--work-tree moves the repo, implicit push" 'git --work-tree=/tmp/x push'
 asks "cd in a subshell, then push"    '(cd /tmp/x && git push)'
+asks "conditional cd then relative rm (cwd unknown)" 'cd /tmp/x || true; rm -rf build'
+asks "glued separator );"           'echo x );ls'
+asks "paren depth below zero"        'echo ) ; ls'
+asks "unbalanced open paren"         '( ls ; ls'
+asks "GIT_DIR then explicit push"    'GIT_DIR=/tmp/x/.git git push origin feature'
+asks "GIT_DIR exported, nested bash -c push" "export GIT_DIR=/tmp/x/.git; bash -c 'git push origin feature'"
 o=$(call Bash 'find build -name x -delete'); [[ -z "$o" ]] && ok "find -delete under build/ passes" || fail "find build: $o"
 o=$(call Bash $'cat <<< x\nls'); [[ -z "$o" ]] && ok "here-string alone passes" || fail "here-string: $o"
 

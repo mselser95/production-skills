@@ -255,7 +255,7 @@ allow	allow	feature	git push --tags
 allow	allow	feature	git push origin v1.2.0
 allow	allow	feature	git push --dry-run origin feature
 allow	allow	feature	git push --set-upstream origin x
-allow	allow	feature	git -C r push origin dev
+allow!	allow	feature	git -C r push origin dev
 allow	allow	feature	git push origin domain:domain
 allow	allow	feature	git push fork feature-main
 allow	allow	feature	git fetch origin main
@@ -432,9 +432,9 @@ ask	bypass-subshell	feature	echo `echo \`rm -rf /\``
 ask	bypass-subshell	feature	echo "$(cd x && rm -rf ..)"
 ask	bypass-subshell	feature	diff <(ls) <(git push -f)
 allow	subshell-nearmiss	feature	diff <(ls) <(ls b)
-allow	subshell-nearmiss	feature	echo $(echo $(date))
+allow!	subshell-nearmiss	feature	echo $(echo $(date))
 allow	subshell-nearmiss	feature	tee >(cat) < x
-allow	subshell-nearmiss	feature	echo $((1+2))
+allow!	subshell-nearmiss	feature	echo $((1+2))
 ask	bypass-find-delete	feature	find . -delete
 ask	bypass-find-delete	feature	find .. -name x -delete
 ask	bypass-find-delete	feature	find ~ -type f -delete
@@ -458,11 +458,11 @@ ask	bypass-git-repo	feature	git -C @MAIN@ push
 ask	bypass-git-repo	feature	cd @MAIN@ && git push origin HEAD
 ask	bypass-git-repo	feature	git -C @MAIN@ push origin HEAD
 ask	bypass-git-repo	feature	git --work-tree=@MAIN@ push
-allow	git-repo-nearmiss	feature	cd @FEAT@ && git push
-allow	git-repo-nearmiss	feature	git -C @FEAT@ push
-allow	git-repo-nearmiss	feature	cd @FEAT@ && git push origin HEAD
+allow!	git-repo-nearmiss	feature	cd @FEAT@ && git push
+allow!	git-repo-nearmiss	feature	git -C @FEAT@ push
+allow!	git-repo-nearmiss	feature	cd @FEAT@ && git push origin HEAD
 allow	git-repo-nearmiss	feature	cd @MAIN@ && git push origin feature
-allow	git-repo-nearmiss	feature	git -C @FEAT@ push -u origin HEAD
+allow!	git-repo-nearmiss	feature	git -C @FEAT@ push -u origin HEAD
 ask	bypass3-git-env	feature	git --work-tree=@FEAT@ push
 ask	bypass3-git-env	feature	git --work-tree @FEAT@ push
 ask	bypass3-git-env	feature	git --git-dir=@FEAT@/.git push
@@ -472,7 +472,7 @@ ask	bypass3-git-env	feature	GIT_WORK_TREE=@FEAT@ git push
 ask	bypass3-git-env	feature	env GIT_DIR=@FEAT@/.git git push
 ask	bypass3-git-env	feature	export GIT_DIR=@FEAT@/.git; git push
 ask	bypass3-git-env	feature	cd @FEAT@ && git --work-tree=. push
-allow	git-env-nearmiss	feature	GIT_DIR=@FEAT@/.git git push origin feature
+allow!	git-env-nearmiss	feature	GIT_DIR=@FEAT@/.git git push origin feature
 allow	git-env-nearmiss	feature	git --work-tree=@FEAT@ status
 ask	bypass3-cd-scope	main	false || cd @FEAT@ && git push
 ask	bypass3-cd-scope	main	true && false || cd @FEAT@; git push
@@ -482,10 +482,10 @@ ask	bypass3-cd-scope	main	echo $(cd @FEAT@); git push
 ask	bypass3-cd-scope	main	cd @FEAT@ || true; git push
 ask	bypass3-cd-scope	main	cd @FEAT@ | cat; git push
 ask	bypass3-cd-scope	main	{ true; } && ( cd @FEAT@ ) && git push
-allow	cd-scope-nearmiss	main	cd @FEAT@ && git push
-allow	cd-scope-nearmiss	main	cd @FEAT@; git push
-allow	cd-scope-nearmiss	main	cd @FEAT@\ngit push
-allow	cd-scope-nearmiss	main	ls && cd @FEAT@ && git push
+allow!	cd-scope-nearmiss	main	cd @FEAT@ && git push
+allow!	cd-scope-nearmiss	main	cd @FEAT@; git push
+allow!	cd-scope-nearmiss	main	cd @FEAT@\ngit push
+allow!	cd-scope-nearmiss	main	ls && cd @FEAT@ && git push
 ask	bypass3-slashes	feature	rm -rf //
 ask	bypass3-slashes	feature	rm -rf ///
 ask	bypass3-slashes	feature	rm -rf //usr
@@ -507,8 +507,63 @@ ask	bypass3-relative	feature	(cd /tmp/x && rm -rf build)
 ask	bypass3-relative	feature	false || cd /tmp/x && rm -rf build
 ask	bypass3-relative	feature	cd $(mktemp -d) && rm -rf work
 ask	bypass3-relative	feature	cd ~/.. && rm -rf $USER
-allow	relative-nearmiss	feature	cd /tmp/x && rm -rf build
-allow	relative-nearmiss	feature	cd /usr && rm -rf local
-allow	relative-nearmiss	feature	cd ~ && rm -rf .cache/x
-allow	relative-nearmiss	feature	cd /tmp && rm -rf scratch
-allow	relative-nearmiss	feature	cd @FEAT@ && rm -rf build out
+allow!	relative-nearmiss	feature	cd /tmp/x && rm -rf build
+allow!	relative-nearmiss	feature	cd /usr && rm -rf local
+allow!	relative-nearmiss	feature	cd ~ && rm -rf .cache/x
+allow!	relative-nearmiss	feature	cd /tmp && rm -rf scratch
+allow!	relative-nearmiss	feature	cd @FEAT@ && rm -rf build out
+ask	bypass4-conditional-cd	main	cd @FEAT@ || cd /; git push
+ask	bypass4-conditional-cd	main	if cd @FEAT@; then git push; fi
+ask	bypass4-conditional-cd	main	cd @FEAT@ && true || true; git push
+ask	bypass4-conditional-cd	main	{ cd @FEAT@; } ; git push
+ask	bypass4-conditional-cd	main	cd @FEAT@ & git push
+ask	bypass4-conditional-cd	main	cd "$X" 2>/dev/null; git push
+ask	bypass4-conditional-cd	main	pushd @FEAT@ >/dev/null; git push
+ask	bypass4-conditional-cd	main	cd @FEAT@ && popd; git push
+ask	bypass4-conditional-cd	main	true && { cd @FEAT@ ; } && git push
+ask	bypass4-glued-separators	main	(false || cd @FEAT@);&& git push
+ask	bypass4-glued-separators	main	cd @FEAT@ ;& git push
+ask	bypass4-glued-separators	main	true || (cd @FEAT@)|git push
+ask	bypass4-glued-separators	main	(cd @FEAT@);;git push
+ask	bypass4-glued-separators	main	echo x ));git push
+ask	bypass4-glued-separators	main	(cd @FEAT@)&&git push
+ask	bypass4-glued-separators	main	echo $(cd @FEAT@);git push
+ask	bypass4-paren-depth	main	) ; cd @FEAT@ ; git push
+ask	bypass4-paren-depth	main	echo ) ; cd @FEAT@ && git push
+ask	bypass4-paren-depth	main	( ) ) cd @FEAT@ && git push
+ask	bypass4-paren-depth	main	echo hi ) && git push
+ask	bypass4-paren-depth	main	(( git push
+ask	bypass4-paren-depth	main	( git push
+ask	bypass4-nested-git-env	main	export GIT_DIR=@FEAT@/.git; bash -c 'git push'
+ask	bypass4-nested-git-env	main	GIT_DIR=@FEAT@/.git bash -c 'git push origin HEAD'
+ask	bypass4-nested-git-env	main	GIT_WORK_TREE=@FEAT@ sh -c 'git push'
+ask	bypass4-nested-git-env	main	env GIT_DIR=@FEAT@/.git sh -c "git push origin feature"
+ask	bypass4-nested-git-env	main	bash -c 'export GIT_DIR=@FEAT@/.git; git push origin feature'
+ask	bypass4-nested-git-env	main	sh -c 'git -C @FEAT@ push origin feature'
+ask	bypass4-nested-git-env	main	eval 'git --git-dir=@FEAT@/.git push origin feature'
+ask	bypass4-cd-to-main	feature	cd @MAIN@ && git push
+ask	bypass4-cd-to-main	feature	cd @MAIN@ || true; git push
+ask	bypass4-cd-to-main	feature	(cd @MAIN@ && git push)
+ask	bypass4-cd-to-main	feature	if cd @MAIN@; then git push; fi
+ask	bypass4-cd-to-main	feature	pushd @MAIN@; git push
+ask	bypass4-cd-to-main	feature	bash -c 'cd @MAIN@ && git push'
+ask	bypass4-cd-to-main	feature	cd @MAIN@ ;& git push
+ask	bypass4-cd-to-main	feature	{ cd @MAIN@; }; git push
+ask	bypass4-cd-to-main	feature	cd @MAIN@ & git push
+ask	bypass4-cd-to-main	feature	cd @MAIN@\ngit push origin HEAD
+ask	bypass4-cd-to-main	feature	cd /nonexistent || cd @MAIN@; git push
+ask	bypass4-cd-to-main	feature	true && cd @MAIN@ && popd; git push
+ask	bypass4-git-env-to-main	feature	GIT_DIR=@MAIN@/.git git push
+ask	bypass4-git-env-to-main	feature	export GIT_DIR=@MAIN@/.git; bash -c 'git push'
+ask	bypass4-git-env-to-main	feature	GIT_WORK_TREE=@MAIN@ GIT_DIR=@MAIN@/.git sh -c 'git push origin HEAD'
+ask	bypass4-git-env-to-main	feature	env GIT_DIR=@MAIN@/.git git push origin feature
+ask	bypass4-git-env-to-main	feature	git -C @MAIN@ push
+ask	bypass4-git-env-to-main	feature	git --git-dir=@MAIN@/.git push
+ask	bypass4-git-env-to-main	feature	git --work-tree=@MAIN@ push origin HEAD
+ask	bypass4-git-env-to-main	feature	sh -c 'git -C @MAIN@ push'
+ask	bypass4-paren-depth	feature	echo ) ; ls
+ask	bypass4-paren-depth	feature	echo hi ) ; ls -la
+ask	bypass4-paren-depth	feature	( ls ; ls
+ask	bypass4-paren-depth	feature	(( ls
+ask	bypass4-paren-depth	feature	echo x ))
+ask	bypass4-paren-depth	feature	ls )
