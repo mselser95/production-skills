@@ -422,13 +422,27 @@ func TestRun_DividesThroughputByTheFullOfferedWindow(t *testing.T) {
 		rate     = 100.0
 	)
 
-	r := run(config{target: "stub", rate: rate, duration: duration}, func() outcome { return served })
+	// A virtual clock: sleeping advances it exactly to the due instant, so the
+	// run finishes one arrival interval short of the window on every host and
+	// under any load. The verdict no longer depends on how late the scheduler
+	// woke this goroutine.
+	now := time.Unix(1_000_000, 0)
+	clk := clock{
+		now:   func() time.Time { return now },
+		sleep: func(d time.Duration) { now = now.Add(d) },
+	}
 
+	r := runOn(clk, config{target: "stub", rate: rate, duration: duration}, func() outcome { return served })
+
+	if r.wall != duration {
+		t.Fatalf("wall = %v, want exactly the offered %v: the last arrival is due one interval before the window closes, "+
+			"so the elapsed time is shorter and the window is the divisor", r.wall, duration)
+	}
+	if want := float64(r.served) / duration.Seconds(); r.achievedRate() != want {
+		t.Fatalf("achievedRate = %v, want served/window = %v", r.achievedRate(), want)
+	}
 	if r.served != r.scheduled {
 		t.Fatalf("served = %d of %d scheduled against an instantaneous stub", r.served, r.scheduled)
-	}
-	if r.wall < duration {
-		t.Fatalf("wall = %v, below the %v of load that was offered", r.wall, duration)
 	}
 	if got := r.achievedRate(); got > rate {
 		t.Fatalf("achievedRate = %.2f against an offered %.2f: nothing can be served faster than it was offered, "+

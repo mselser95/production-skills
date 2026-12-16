@@ -173,6 +173,17 @@ mutm ANNOTATION "does not carry the rule's severity" 'sub mongo/observability/al
               instance: a
 " "exp_labels: ~
 "'
+# a firing entry for an alert no rule defines: its own finding (exp_alerts names an alert with no rule), never the severity one
+mutm ANNOTATION "exp_alerts names an alert with no rule: GhostAlert" 'sub mongo/observability/alerts/mongo.rules.test.yml "alertname: MongoDown
+        exp_alerts: []
+" "alertname: MongoDown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: GhostAlert
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+"'
 mut RUNBOOK-ANCHOR 'sub mongo/observability/RUNBOOK.md "## MongoDown" "## MongoDownn"'
 mut RUNBOOK-BACKUP 'sub mongo/observability/RUNBOOK.md "--oplog" "--nope" all'
 mut EXPORTER-PIN   'sub mongo/compose.observability.yml "sha256:9703" "sha256:9704"'

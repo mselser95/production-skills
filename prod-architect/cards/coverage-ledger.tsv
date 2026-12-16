@@ -1,4 +1,5 @@
 # max-rows: 0
 # max-rows is a pin: it equals the number of rows below and may fall, never rise past the base ref without a raise line
 # raise: max-rows 7->60 the 2026-12-07 coverage rule uncovered 53 sources that now carry staggered expiries
+# raise: max-rows 0->12 2026-12-15 twelve papers registered with their research notes (notes/papers/2026-12-15-*.md); the cards that cite them are a later wave
 # kind	item	owner	reason	expiry (<= 90 days; a covered item makes its row stale = RED)
