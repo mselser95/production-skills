@@ -16,9 +16,26 @@ for _i, (_k, _v) in enumerate(KEYS):
 
 
 def with_nomaint(env=None):
-    """env (default: os.environ) plus the NOMAINT keys; a caller's own GIT_CONFIG_COUNT is a bug here, so it is refused."""
+    """env (default: os.environ) plus the NOMAINT keys. A caller that already uses GIT_CONFIG_COUNT (run.sh's grader env does:
+    it neutralises executing keys that way) keeps its own pairs; the NOMAINT pairs it does not already carry are APPENDED after
+    them. A malformed caller count is a bug and is refused (it was the whole of the old rule, which crashed every grader under
+    run.sh: exit 1, no JSON, indistinguishable from a graded fail)."""
     e = dict(os.environ if env is None else env)
-    if "GIT_CONFIG_COUNT" in e and e["GIT_CONFIG_COUNT"] != NOMAINT["GIT_CONFIG_COUNT"]:
-        raise RuntimeError("GIT_CONFIG_COUNT already set by the caller; merge it into gitenv.KEYS")
-    e.update(NOMAINT)
+    raw = e.get("GIT_CONFIG_COUNT")
+    if raw is None:
+        e.update(NOMAINT)
+        return e
+    try:
+        n = int(raw)
+        if n < 0 or str(n) != raw.strip():
+            raise ValueError
+    except ValueError:
+        raise RuntimeError("GIT_CONFIG_COUNT is not a non-negative integer: %r" % raw)
+    have = {(e.get("GIT_CONFIG_KEY_%d" % i), e.get("GIT_CONFIG_VALUE_%d" % i)) for i in range(n)}
+    for k, v in KEYS:
+        if (k, v) not in have:
+            e["GIT_CONFIG_KEY_%d" % n] = k
+            e["GIT_CONFIG_VALUE_%d" % n] = v
+            n += 1
+    e["GIT_CONFIG_COUNT"] = str(n)
     return e
