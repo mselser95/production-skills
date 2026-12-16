@@ -627,3 +627,8 @@ allow	test-builtin-nearmiss	feature	if [ -d build ]; then ls; fi
 allow	test-builtin-nearmiss	feature	{ ls; }
 allow	test-builtin-nearmiss	feature	[[ -n $x ]] && ls
 allow	test-builtin-nearmiss	feature	[ -z "$x" ] || ls
+ask	bypass6-hidden-chdir	feature	env -C /tmp/x rm -rf build
+ask	bypass6-hidden-chdir	feature	sudo -D /tmp/x rm -rf build
+ask	bypass6-hidden-chdir	feature	env --chdir=/tmp/x rm -rf build
+ask	bypass6-hidden-chdir	feature	env --chdir /tmp/x rm -rf build
+ask	bypass6-hidden-chdir	feature	find /tmp -execdir rm -rf build \;

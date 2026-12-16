@@ -88,6 +88,9 @@ asks "brace command name"             '{rm,-rf,x}'
 asks "env -C hides a cd"              'env -C /tmp/x git push'
 asks "sudo --chdir hides a cd"        'sudo --chdir=/tmp/x git push'
 asks "find -execdir hides a cd"       'find /tmp -maxdepth 0 -execdir git push \;'
+asks "env -C then a relative rm"      'env -C /tmp/x rm -rf build'
+asks "sudo -D then a relative rm"     'sudo -D /tmp/x rm -rf build'
+asks "env --chdir then a relative rm" 'env --chdir=/tmp/x rm -rf build'
 o=$(call Bash '[ -f x ] && echo ok'); [[ -z "$o" ]] && ok "test builtin [ passes" || fail "[: $o"
 o=$(call Bash 'find build -name x -delete'); [[ -z "$o" ]] && ok "find -delete under build/ passes" || fail "find build: $o"
 o=$(call Bash $'cat <<< x\nls'); [[ -z "$o" ]] && ok "here-string alone passes" || fail "here-string: $o"
