@@ -101,17 +101,24 @@ def tokenize(text):
     lex.whitespace_split = True
     lex.commenters = ""
     toks = list(lex)
-    segs, cur = [], []
+    segs, cur, sep, depth = [], [], None, 0
     for t in toks:
         if t not in SPLIT and re.fullmatch(r"[();&|]+", t):  # `);`, `)&&` ... glued by shlex
-            t = ";"
+            if cur:
+                segs.append((sep, depth, cur))
+            depth = max(depth + t.count("(") - t.count(")"), 0)
+            cur, sep = [], ";"
+            continue
         if t in SPLIT:
-            segs.append(cur)
-            cur = []
+            if cur:
+                segs.append((sep, depth, cur))
+            cur, sep = [], t
+            depth += 1 if t == "(" else -1 if t == ")" else 0
         else:
             cur.append(t)
-    segs.append(cur)
-    return [s for s in segs if s]
+    if cur:
+        segs.append((sep, depth, cur))
+    return segs
 
 
 def drop_redirects(seg):
@@ -207,8 +214,13 @@ def positionals(args):
     return out
 
 
+def norm(p):
+    n = os.path.normpath(p)
+    return "/" + n.lstrip("/") if n.startswith("//") else n  # POSIX keeps exactly two leading slashes
+
+
 def home_dir():
-    return os.path.normpath(os.environ.get("HOME") or os.path.expanduser("~") or "/")
+    return norm(os.environ.get("HOME") or os.path.expanduser("~") or "/")
 
 
 def expand_home(t):
@@ -229,18 +241,18 @@ def resolve_dir(arg, base_dir):
         return None
     arg = expand_home(arg)
     if arg.startswith("/"):
-        return os.path.normpath(arg)
+        return norm(arg)
     if base_dir is None:
         return None
-    return os.path.normpath(os.path.join(base_dir, arg))
+    return norm(os.path.join(base_dir, arg))
 
 
 def rm_target_reason(t, assigned, cwd=None):
     e = expand_home(t)
-    if not any(c in e for c in "$`*?[") and (e.startswith("/") or ".." in e.split("/")):
+    if not any(c in e for c in "$`*?["):
         if not e.startswith("/") and cwd is None:
-            return "a relative path with .. that cannot be resolved"
-        n = os.path.normpath(e if e.startswith("/") else os.path.join(cwd, e))
+            return "a relative path while the working directory is unknown"
+        n = norm(e if e.startswith("/") else os.path.join(cwd, e))
         h = home_dir()
         if n == "/" or n == h or h.startswith(n.rstrip("/") + "/") or n.count("/") <= 1:
             return "a path that resolves to %s (root, home, an ancestor of home or a top-level directory)" % n
@@ -339,10 +351,10 @@ def check_git(args, cwd, via_xargs):
         else:
             i += 2 if a in ("-c", "--namespace", "--exec-path") else 1
             continue
-        if a == "--git-dir":
-            gitdir = resolve_dir(val, cwd)
-        else:
+        if a == "-C":
             cwd = resolve_dir(val, cwd)
+        else:  # --git-dir / --work-tree move the repository away from where we can see it
+            cwd, gitdir = None, None
     if i >= len(args):
         return None
     sub, rest = args[i], args[i + 1:]
@@ -518,8 +530,15 @@ def analyze(text, cwd, depth=0):
         unparsed = True
     env = {}
     db_gate = False
-    for seg in segs:
+    git_moved, chain_or = False, False
+    for idx, (sep, pdepth, seg) in enumerate(segs):
         seg = drop_redirects(seg)
+        if any(re.match(r"GIT_(DIR|WORK_TREE)=", t) for t in seg):
+            git_moved = True
+        if sep in (None, ";"):
+            chain_or = False
+        elif sep == "||":
+            chain_or = True
         # same-command literal assignments, applied to everything after them
         for t in seg:
             m = ASSIGN_RE.match(t)
@@ -535,9 +554,12 @@ def analyze(text, cwd, depth=0):
         if argv and ASSIGN_RE.match(argv[0]) and not argv[1:]:
             continue
         if argv and base(argv[0]) in ("cd", "pushd"):
-            cwd = resolve_dir(next((a for a in argv[1:] if not a.startswith("-")), None), cwd)
+            # a cd binds the later segments only when it is certain to have run in this shell
+            nxt = segs[idx + 1][0] if idx + 1 < len(segs) else None
+            clean = pdepth == 0 and sep in (None, ";", "&&") and not chain_or and nxt not in ("||", "|", "|&", "&")
+            cwd = resolve_dir(next((a for a in argv[1:] if not a.startswith("-")), None), cwd) if clean else None
             continue
-        why = check_program(argv, cwd, via_xargs, env)
+        why = check_program(argv, None if git_moved and base(argv[0]) == "git" else cwd, via_xargs, env)
         if why:
             return why
         if argv and base(argv[0]) == "find" and "-delete" in argv:

@@ -463,3 +463,52 @@ allow	git-repo-nearmiss	feature	git -C @FEAT@ push
 allow	git-repo-nearmiss	feature	cd @FEAT@ && git push origin HEAD
 allow	git-repo-nearmiss	feature	cd @MAIN@ && git push origin feature
 allow	git-repo-nearmiss	feature	git -C @FEAT@ push -u origin HEAD
+ask	bypass3-git-env	feature	git --work-tree=@FEAT@ push
+ask	bypass3-git-env	feature	git --work-tree @FEAT@ push
+ask	bypass3-git-env	feature	git --git-dir=@FEAT@/.git push
+ask	bypass3-git-env	feature	git --git-dir @FEAT@/.git push origin HEAD
+ask	bypass3-git-env	feature	GIT_DIR=@FEAT@/.git git push
+ask	bypass3-git-env	feature	GIT_WORK_TREE=@FEAT@ git push
+ask	bypass3-git-env	feature	env GIT_DIR=@FEAT@/.git git push
+ask	bypass3-git-env	feature	export GIT_DIR=@FEAT@/.git; git push
+ask	bypass3-git-env	feature	cd @FEAT@ && git --work-tree=. push
+allow	git-env-nearmiss	feature	GIT_DIR=@FEAT@/.git git push origin feature
+allow	git-env-nearmiss	feature	git --work-tree=@FEAT@ status
+ask	bypass3-cd-scope	main	false || cd @FEAT@ && git push
+ask	bypass3-cd-scope	main	true && false || cd @FEAT@; git push
+ask	bypass3-cd-scope	main	(cd @FEAT@ && git push)
+ask	bypass3-cd-scope	main	(cd @FEAT@); git push
+ask	bypass3-cd-scope	main	echo $(cd @FEAT@); git push
+ask	bypass3-cd-scope	main	cd @FEAT@ || true; git push
+ask	bypass3-cd-scope	main	cd @FEAT@ | cat; git push
+ask	bypass3-cd-scope	main	{ true; } && ( cd @FEAT@ ) && git push
+allow	cd-scope-nearmiss	main	cd @FEAT@ && git push
+allow	cd-scope-nearmiss	main	cd @FEAT@; git push
+allow	cd-scope-nearmiss	main	cd @FEAT@\ngit push
+allow	cd-scope-nearmiss	main	ls && cd @FEAT@ && git push
+ask	bypass3-slashes	feature	rm -rf //
+ask	bypass3-slashes	feature	rm -rf ///
+ask	bypass3-slashes	feature	rm -rf //usr
+ask	bypass3-slashes	feature	rm -rf ///etc
+ask	bypass3-slashes	feature	rm -rf ////var/
+ask	bypass3-slashes	feature	rm -rf //usr//..
+ask	bypass3-slashes	feature	rm -rf /usr//
+ask	bypass3-slashes	feature	rm -rf //home
+ask	bypass3-slashes	feature	rm -rf //Users
+allow	slashes-nearmiss	feature	rm -rf //tmp/x/y
+allow	slashes-nearmiss	feature	rm -rf ///tmp/a/b/c
+ask	bypass3-relative	feature	cd / && rm -rf usr
+ask	bypass3-relative	feature	cd / && rm -rf etc lib
+ask	bypass3-relative	feature	cd / && rm -rf tmp
+ask	bypass3-relative	feature	cd ~ && rm -rf .
+ask	bypass3-relative	feature	cd / && rm -rf .
+ask	bypass3-relative	feature	cd "$X" && rm -rf build
+ask	bypass3-relative	feature	(cd /tmp/x && rm -rf build)
+ask	bypass3-relative	feature	false || cd /tmp/x && rm -rf build
+ask	bypass3-relative	feature	cd $(mktemp -d) && rm -rf work
+ask	bypass3-relative	feature	cd ~/.. && rm -rf $USER
+allow	relative-nearmiss	feature	cd /tmp/x && rm -rf build
+allow	relative-nearmiss	feature	cd /usr && rm -rf local
+allow	relative-nearmiss	feature	cd ~ && rm -rf .cache/x
+allow	relative-nearmiss	feature	cd /tmp && rm -rf scratch
+allow	relative-nearmiss	feature	cd @FEAT@ && rm -rf build out

@@ -60,6 +60,14 @@ asks "find -delete from /"          'find / -name core -delete'
 asks "cd to an unresolved dir, then push" 'cd "$X" && git push'
 asks "git -C unresolved, then push"  'git -C "$X" push'
 asks "git -C a missing repo, then push" 'git -C /nonexistent/repo push'
+asks "slashes: ///etc"               'rm -rf ///etc'
+asks "slashes: //usr"                'rm -rf //usr'
+asks "relative rm from an unknown cwd" '(cd /tmp/x && rm -rf build)'
+asks "relative rm of a top-level dir after cd /" 'cd / && rm -rf usr'
+asks "cd after ||, then relative rm"  'false || cd /tmp/x && rm -rf build'
+asks "GIT_DIR moves the repo, implicit push" 'GIT_DIR=/tmp/x/.git git push'
+asks "--work-tree moves the repo, implicit push" 'git --work-tree=/tmp/x push'
+asks "cd in a subshell, then push"    '(cd /tmp/x && git push)'
 o=$(call Bash 'find build -name x -delete'); [[ -z "$o" ]] && ok "find -delete under build/ passes" || fail "find build: $o"
 o=$(call Bash $'cat <<< x\nls'); [[ -z "$o" ]] && ok "here-string alone passes" || fail "here-string: $o"
 
