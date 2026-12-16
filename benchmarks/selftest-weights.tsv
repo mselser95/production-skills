@@ -195,10 +195,10 @@ prod-new/modules/service-java/scripts/tests/service-java-a-selftest.sh	22
 prod-new/modules/service-java/scripts/tests/service-java-b-selftest.sh	42
 prod-new/modules/service-java/scripts/tests/service-java-c-selftest.sh	51
 prod-new/modules/service-node/scripts/tests/lock-verify-selftest.sh	8
-prod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftest.sh	31
-prod-new/modules/service-kotlin/scripts/tests/service-kotlin-b-selftest.sh	29
-prod-new/modules/service-kotlin/scripts/tests/service-kotlin-c-selftest.sh	39
-prod-new/modules/service-kotlin/scripts/tests/service-kotlin-d-selftest.sh	24
+prod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftest.sh	34
+prod-new/modules/service-kotlin/scripts/tests/service-kotlin-b-selftest.sh	35
+prod-new/modules/service-kotlin/scripts/tests/service-kotlin-c-selftest.sh	41
+prod-new/modules/service-kotlin/scripts/tests/service-kotlin-d-selftest.sh	49
 prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	56
 prod-new/modules/service-php/scripts/tests/service-php-selftest.sh	46
 prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	42

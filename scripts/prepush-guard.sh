@@ -38,7 +38,7 @@
 #           mapping data (benchmarks/*.tsv), so it replays any historical diff against today's mapping; the recall measure uses it
 #           (notes/papers/2026-12-12-prepush-selection-recall.md). Exit 0.
 #   --list-stale  READ-ONLY, runs nothing (a --plan): print `stale<TAB><suite>` for every suite this push would run whose passing stamp for the
-#           current inputs (scripts/suite-stamp.sh check; SUITE_STAMP_DIR honoured) is missing or stale; a host-incapable suite (rc 4) is not stale.
+#           current inputs (scripts/suite-stamp.sh check; SUITE_STAMP_DIR honoured) is missing or stale; a host-incapable suite (rc 4, the check the PREPUSH_HEAVY=ok branch uses) is printed `deferred<TAB><suite>` instead: CI runs it, never refresh it here.
 #           scripts/land-lock.sh's preflight uses it to refresh those OUTSIDE the lock. Exit 0.
 #   --red-only  run ONLY the red-master check (the verdict code below, unchanged) and exit: 0 not red / fix declared, 1 REFUSED. Same env.
 # Exit: 0 clean, 1 a check failed or heavy suites need PREPUSH_HEAVY=ok, 2 the guard itself could not run (never a pass).
@@ -479,7 +479,9 @@ if [[ "$plan" == 1 && "$liststale" == 1 ]]; then
     while IFS=$'\t' read -r kind what s _; do
       [[ "$kind" == select && "$what" == suite ]] || continue
       bash scripts/suite-stamp.sh check "$s" >/dev/null 2>&1; strc=$?
-      [[ "$strc" == 0 || "$strc" == 4 ]] || printf 'stale\t%s\n' "$s"
+      # ONE predicate for push time and for this list: scripts/suite-stamp.sh check (rc 4 = host-incapable, see benchmarks/prepush-host-needs.tsv),
+      # the same call the PREPUSH_HEAVY=ok branch above makes. A suite the guard would defer to CI is `deferred`, never `stale`.
+      if [[ "$strc" == 4 ]]; then printf 'deferred\t%s\n' "$s"; elif [[ "$strc" != 0 ]]; then printf 'stale\t%s\n' "$s"; fi
     done < "$T/plan.out"
   fi
   exit 0

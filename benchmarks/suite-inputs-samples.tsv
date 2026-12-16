@@ -27,6 +27,5 @@ scripts/tests/pr-workflow-graph-selftest.sh	76.1
 scripts/tests/prepush-extra-inputs-replay-selftest.sh	24.6
 scripts/tests/suite-inputs-shards-selftest.sh	0.3,0.4,0.2
 scripts/tests/select-example-selftest.sh	66.3
-scripts/tests/land-lock-selftest.sh	12.0
 scripts/tests/landing-throughput-selftest.sh	0.5
 scripts/tests/grype-db-pin-selftest.sh	1.0

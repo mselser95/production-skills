@@ -752,6 +752,7 @@ def _main(R, MANIFEST, ONLY):
                 ea_l = c_.get("exp_alerts") if isinstance(c_, dict) else None
                 if not isinstance(ea_l, list): continue
                 for e_ in ea_l:
+                    if c_.get("alertname") not in sev_: fail("ALERT-TEST", "exp_alerts names an alert with no rule: %s" % c_.get("alertname")); continue
                     got_ = (e_.get("exp_labels") or {}).get("severity") if isinstance(e_, dict) and isinstance(e_.get("exp_labels") or {}, dict) else None
                     if got_ != sev_.get(c_.get("alertname")): fail("ALERT-TEST", "%s: a firing exp_alerts entry does not carry the rule's severity in exp_labels (%r, the rule says %r)" % (c_.get("alertname"), got_, sev_.get(c_.get("alertname"))))
     except (YErr, AttributeError, TypeError) as e_: fail("ALERT-TEST", "mssql.rules(.test).yml is outside the supported YAML subset or malformed: %s" % e_)

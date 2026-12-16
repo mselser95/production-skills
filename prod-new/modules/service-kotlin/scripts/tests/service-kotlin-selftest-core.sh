@@ -27,11 +27,11 @@ TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
 # SELFTEST_ONLY (set, a regex over the call text) wins over SELFTEST_PART; neither set = every case (the module's single suite).
 # `control` runs in every part and is owned by none. SELFTEST_OWNERSHIP_ONLY=1 prints the ownership verdict and stops (the suite runs it on mutated copies of this file).
 #own alert-rules c
-#own ancestors b
+#own ancestors d
 #own arch-test a
 #own ascii a
 #own base-ref b
-#own base-split b
+#own base-split d
 #own build-argv b
 #own build-files b
 #own build-no-version b
@@ -40,7 +40,7 @@ TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
 #own closed-world c
 #own core-purity c
 #own dependencies-block b
-#own dockerfile b
+#own dockerfile a
 #own endpoints b
 #own env-one-place b
 #own exact-pins b
@@ -54,7 +54,7 @@ TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
 #own image-digest b
 #own lock-reach c
 #own locking b
-#own main-purity b
+#own main-purity c
 #own manifest b
 #own native-mode a
 #own observability b
@@ -66,11 +66,11 @@ TPL="$MOD/template"; [ -d "$TPL" ] || TPL="$MOD"
 #own repositories b
 #own secrets a
 #own self-count b
-#own service-name b
+#own service-name a
 #own shipped c
 #own static-analysis b
 #own suppressions c
-#own targets b
+#own targets a
 #own test-reports c
 #own test-sources c
 #own toolchain b

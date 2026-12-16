@@ -11,7 +11,7 @@
 # Usage: bash scripts/tests/gocache-hygiene-selftest.sh      Exit: 0 all cases behaved; 1 a case failed; 2 cannot run.
 set -uo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/gocache-hygiene.XXXXXX")" || exit 2
+_td=${TMPDIR:-/tmp}; tmp="$(mktemp -d "${_td%/}/gocache-hygiene.XXXXXX")" || exit 2
 trap 'chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
 CASES=0; FAILED=0
 ok()  { CASES=$((CASES+1)); printf '  ok   %s\n' "$1"; }
