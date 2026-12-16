@@ -1,0 +1,32 @@
+# skill-impact ledger: one row per A/B decision, APPEND-ONLY (rules: benchmarks/SKILL-IMPACT.md; checked by scripts/skill-impact-check.py). cost_usd = total spend of the compared arms, n/a when not reported.
+date	skill	change	host	taskset	test_arm	test_k	test_n	test_lo	test_hi	base_arm	base_k	base_n	base_lo	base_hi	cost_usd	decision	source
+2026-12-06	prod-review	harness 6fcd94b9 clean tasks, skill text at run time	claude	held-out	skill	24	35	0.520	0.814	bare	35	35	0.901	1.000	9.93	REJECT	notes/cycles/2026-12-16-skill-impact-backfill.md#prod-review-heldout-claude
+2026-12-11	prod-spec	baseline dfc3ee2d, N=1 per task	claude	held-out	skill	3	3	0.438	1.000	bare	0	3	0.000	0.562	n/a	INCONCLUSIVE	benchmarks/eval/results/2026-12-11-claude-baseline.md
+2026-12-11	prod-implement	baseline dfc3ee2d, N=1 per task	claude	held-out	skill	3	3	0.438	1.000	bare	1	3	0.061	0.792	n/a	INCONCLUSIVE	benchmarks/eval/results/2026-12-11-claude-baseline.md
+2026-12-11	prod-ops	baseline dfc3ee2d, N=1 per task	claude	held-out	skill	3	3	0.438	1.000	bare	2	3	0.208	0.939	n/a	INCONCLUSIVE	benchmarks/eval/results/2026-12-11-claude-baseline.md
+2026-12-11	prod-bootstrap	baseline dfc3ee2d, N=1 per task	claude	held-out	skill	2	3	0.208	0.939	bare	0	3	0.000	0.562	n/a	INCONCLUSIVE	benchmarks/eval/results/2026-12-11-claude-baseline.md
+2026-12-11	prod-test-synth	baseline dfc3ee2d, N=1 per task	claude	held-out	skill	2	2	0.342	1.000	bare	1	2	0.095	0.905	n/a	INCONCLUSIVE	benchmarks/eval/results/2026-12-11-claude-baseline.md
+2026-12-11	prod-incident	baseline dfc3ee2d, N=1 per task	claude	held-out	skill	3	3	0.438	1.000	bare	3	3	0.438	1.000	n/a	INCONCLUSIVE	benchmarks/eval/results/2026-12-11-claude-baseline.md
+2026-12-11	prod-new	baseline dfc3ee2d, N=1 per task	claude	held-out	skill	1	3	0.061	0.792	bare	0	3	0.000	0.562	n/a	INCONCLUSIVE	benchmarks/eval/results/2026-12-11-claude-baseline.md
+2026-12-11	prod-curate	baseline dfc3ee2d, N=1 per task	claude	held-out	skill	1	3	0.061	0.792	bare	1	3	0.061	0.792	n/a	INCONCLUSIVE	benchmarks/eval/results/2026-12-11-claude-baseline.md
+2026-12-11	prod-architect	baseline dfc3ee2d, N=1 per task	claude	held-out	skill	1	2	0.095	0.905	bare	1	2	0.095	0.905	n/a	INCONCLUSIVE	benchmarks/eval/results/2026-12-11-claude-baseline.md
+2026-12-11	ALL	baseline dfc3ee2d, 9 skills pooled	claude	held-out	skill	19	25	0.566	0.885	bare	9	25	0.202	0.555	11.30	INCONCLUSIVE	benchmarks/eval/results/2026-12-11-claude-baseline.md
+2026-12-11	prod-spec	baseline 0b80b7e0, N=1 per task	codex	held-out	skill	2	3	0.208	0.939	bare	0	3	0.000	0.562	n/a	INCONCLUSIVE	benchmarks/eval/results/2026-12-11-codex-baseline.md
+2026-12-11	prod-implement	baseline 0b80b7e0, N=1 per task	codex	held-out	skill	1	3	0.061	0.792	bare	0	3	0.000	0.562	n/a	INCONCLUSIVE	benchmarks/eval/results/2026-12-11-codex-baseline.md
+2026-12-11	prod-ops	baseline 0b80b7e0, N=1 per task	codex	held-out	skill	3	3	0.438	1.000	bare	2	3	0.208	0.939	n/a	INCONCLUSIVE	benchmarks/eval/results/2026-12-11-codex-baseline.md
+2026-12-11	prod-bootstrap	baseline 0b80b7e0, N=1 per task	codex	held-out	skill	1	3	0.061	0.792	bare	0	3	0.000	0.562	n/a	INCONCLUSIVE	benchmarks/eval/results/2026-12-11-codex-baseline.md
+2026-12-11	prod-test-synth	baseline 0b80b7e0, N=1 per task	codex	held-out	skill	2	2	0.342	1.000	bare	0	2	0.000	0.658	n/a	INCONCLUSIVE	benchmarks/eval/results/2026-12-11-codex-baseline.md
+2026-12-11	prod-incident	baseline 0b80b7e0, N=1 per task	codex	held-out	skill	3	3	0.438	1.000	bare	1	3	0.061	0.792	n/a	INCONCLUSIVE	benchmarks/eval/results/2026-12-11-codex-baseline.md
+2026-12-11	prod-new	baseline 0b80b7e0, N=1 per task	codex	held-out	skill	1	3	0.061	0.792	bare	0	3	0.000	0.562	n/a	INCONCLUSIVE	benchmarks/eval/results/2026-12-11-codex-baseline.md
+2026-12-11	prod-curate	baseline 0b80b7e0, N=1 per task	codex	held-out	skill	2	3	0.208	0.939	bare	1	3	0.061	0.792	n/a	INCONCLUSIVE	benchmarks/eval/results/2026-12-11-codex-baseline.md
+2026-12-11	prod-architect	baseline 0b80b7e0, N=1 per task	codex	held-out	skill	2	2	0.342	1.000	bare	2	2	0.342	1.000	n/a	INCONCLUSIVE	benchmarks/eval/results/2026-12-11-codex-baseline.md
+2026-12-11	ALL	baseline 0b80b7e0, 9 skills pooled	codex	held-out	skill	17	25	0.484	0.828	bare	6	25	0.115	0.434	n/a	INCONCLUSIVE	benchmarks/eval/results/2026-12-11-codex-baseline.md
+2026-12-11	prod-incident	heldout batch 2 tasks (eeef2018, de65e19b), N=1	codex	held-out	skill	3	3	0.438	1.000	bare	3	3	0.438	1.000	n/a	INCONCLUSIVE	benchmarks/eval/results/2026-12-11-heldout2-incident-curate.md
+2026-12-11	prod-curate	heldout batch 2 tasks (eeef2018, de65e19b), N=1	codex	held-out	skill	2	3	0.208	0.939	bare	1	3	0.061	0.792	n/a	INCONCLUSIVE	benchmarks/eval/results/2026-12-11-heldout2-incident-curate.md
+2026-12-11	prod-incident	heldout batch 2 tasks (eeef2018, de65e19b), N=1	claude	held-out	skill	2	3	0.208	0.939	bare	1	3	0.061	0.792	n/a	INCONCLUSIVE	benchmarks/eval/results/2026-12-11-heldout2-incident-curate.md
+2026-12-11	prod-curate	heldout batch 2 tasks (eeef2018, de65e19b), N=1	claude	held-out	skill	2	3	0.208	0.939	bare	0	3	0.000	0.562	n/a	INCONCLUSIVE	benchmarks/eval/results/2026-12-11-heldout2-incident-curate.md
+2026-12-12	ALL	heldout N=3, master 7d577c67 skill text, 9 skills pooled	codex	held-out	skill	54	75	0.610	0.809	bare	26	75	0.249	0.459	n/a	INCONCLUSIVE	benchmarks/eval/results/2026-12-12-heldout-n3-codex.md
+2026-12-12	prod-new	CRUD overlay + select-example, run 1 NEW 5a3f6ef2 vs OLD 40ec15b7	codex	dev	NEW	1	7	0.026	0.513	OLD	1	7	0.026	0.513	n/a	INCONCLUSIVE	notes/cycles/2026-12-12-prod-new-crud-ab.md
+2026-12-12	prod-new	CRUD overlay + select-example, run 2 NEW 6520d0a3 vs OLD 40ec15b7	codex	dev	NEW	2	7	0.082	0.641	OLD	2	7	0.082	0.641	n/a	KEEP	notes/cycles/2026-12-12-prod-new-crud-ab.md
+2026-12-12	prod-new	CRUD overlay + select-example, NEW 16ff2059 vs OLD 40ec15b7, N=3	codex	held-out	NEW	8	9	0.565	0.980	OLD	6	9	0.354	0.879	n/a	KEEP	notes/cycles/2026-12-12-prod-new-crud-ab.md
+2026-12-11	prod-architect	over-ask rule 6491c9e3, old vs new, skill arm	codex	dev	NEW	3	8	0.137	0.694	OLD	2	8	0.071	0.591	n/a	KEEP	notes/cycles/2026-12-16-skill-impact-backfill.md#arch-overask-keep
