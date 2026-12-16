@@ -38,6 +38,8 @@ done
 root="${root:-$here/corpus}"
 skills="prod-bootstrap prod-curate prod-implement prod-incident prod-new prod-ops prod-review prod-spec prod-test-synth prod-architect prod-db-expert"
 fails=0 checked=0 ran=0
+controls_skills="prod-implement prod-spec prod-new"; invalid_reg="${EVAL_INVALID_REGISTRY:-$here/invalid-for-contrast.tsv}"; invalid_seen=0
+controls_on="${EVAL_LINT_CONTROLS:-$default_root}"
 fail() { printf '  FAIL  %-34s %s\n' "$1" "$2"; fails=$((fails + 1)); }
 # failx <task> <file> <line> <rule> <reason> [value]: the FAIL line, then the evidence line a CI log can be diagnosed from: <file>:<line>: <rule>: <reason>
 # [value=<offending value, <= 40 chars, from task.json only>]. Never a grader's or a fixture's raw output (keep_evidence holds that, scrubbed).
@@ -193,6 +195,40 @@ if [[ -d "$root" ]]; then
       fi
       tail -n 1 "$tmp/g.out" | python3 -I -B -c 'import json,sys; assert isinstance(json.loads(sys.stdin.read()),dict)' 2>/dev/null \
         || failx "$t" "$tdir/grade.sh" 1 grader-no-json "grader did not print one JSON object line"
+      # (c) CONTROLS (rule 2, notes/papers/2026-12-16-eval-construct-validity.md): a task enters an arm contrast only if its grader PASSES ON BEHAVIOUR a
+      # competent answer written in plain words (controls/positive.md, no skill label) and FAILS on behaviour a careless one (controls/negative.md).
+      # Both are graded on a fresh workdir. A task that fails either is `invalid-for-contrast`: it must be listed in invalid-for-contrast.tsv (report.py
+      # excludes it and counts it); a failing task NOT listed, or a listed one that now passes, is a lint FAIL. A missing control is a FAIL on the
+      # controlled skills of the real corpus (EVAL_LINT_CONTROLS=1 forces the check on another root; EVAL_LINT_CONTROLS=0 turns it off).
+      if (( controls_on )) && [[ " $controls_skills " == *" $s "* || -d "$tdir/controls" ]]; then
+        cwhy=""
+        # positive.md is required, and every further positive-*.md (the same competent answer spelled another plain way) must pass too: a
+        # grader that only accepts ONE spelling of a behaviour is a construct bug the variants expose
+        cfiles=("$tdir/controls/positive.md"); for cv in "$tdir"/controls/positive-*.md; do [[ -f "$cv" ]] && cfiles+=("$cv"); done
+        cfiles+=("$tdir/controls/negative.md")
+        for cf in "${cfiles[@]}"; do
+          cc="$(basename "$cf" .md)"
+          if [[ ! -f "$cf" ]]; then
+            if [[ " $controls_skills " == *" $s "* ]]; then failx "$t" "$cf" 1 control-missing "controls/$cc.md is missing: no task enters a contrast without both controls"; fi
+            continue
+          fi
+          w="$tmp/c-work"; rm -rf "$w"
+          eval_mkworkdir "$tdir" "$w" || { failx "$t" "$tdir/fixture" 1 fixture-workdir "fixture/setup could not build a workdir"; continue; }
+          (cd "$tmp" && bash "$tdir/grade.sh" "$w" "$cf") >"$tmp/c.out" 2>"$tmp/c.err"; crc=$?
+          cb="$(tail -n 1 "$tmp/c.out" | python3 -I -B -c 'import json,sys
+try: v=json.loads(sys.stdin.read()).get("behaviour_pass")
+except Exception: v=None
+print({True: "true", False: "false"}.get(v, "none"))' 2>/dev/null)"
+          if [[ "$cc" == negative ]]; then want=false; else want=true; fi
+          if [[ "$cb" != "$want" ]]; then cwhy="${cwhy:+$cwhy; }$cc control: behaviour_pass=$cb (grader exit $crc), want $want"; fi
+        done
+        if [[ -n "$cwhy" ]]; then
+          if grep -q "^$t	" "$invalid_reg" 2>/dev/null; then echo "  INVALID-FOR-CONTRAST  $t ($cwhy)"; invalid_seen=$((invalid_seen + 1))
+          else failx "$t" "$tdir/controls" 1 control-failed "$cwhy; fix the grader or list the task in invalid-for-contrast.tsv"; fi
+        elif grep -q "^$t	" "$invalid_reg" 2>/dev/null; then
+          failx "$t" "$invalid_reg" 1 control-stale-invalid "task passes both controls but is still listed invalid-for-contrast: drop the row"
+        fi
+      fi
     done
     if [[ $have_task -eq 1 && $have_held -eq 0 ]]; then failx "$s" "${sdir%/}" 1 heldout-missing "no heldout task for this skill"; fi
     # the answer schema goes to Codex as its structured-output schema: outside the strict subset the API refuses the cell
@@ -218,4 +254,5 @@ fi
 if (( fails )); then echo "lint: $fails failure(s) across $checked task(s)" >&2; exit 1; fi
 (( shard_n == 0 )) || echo "lint: shard $shard_i/$shard_n ran $ran of $checked task(s); the other shards run the rest"
 [[ -z "${seen_summary:-}" ]] || printf '%s\n' "$seen_summary"
+(( invalid_seen == 0 )) || echo "lint: $invalid_seen task(s) invalid-for-contrast (listed in invalid-for-contrast.tsv; excluded from arm contrasts by report.py)"
 echo "lint: ok -- $checked task(s): schema, no skill leak, plan matches diff, grader RED on unsolved + GREEN on reference, heldout present, heldout promotion recorded"

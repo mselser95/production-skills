@@ -86,6 +86,7 @@ scripts/tests/eval-heldout-seen-selftest.sh	2
 scripts/tests/eval-interval-selftest.sh	28
 scripts/tests/eval-power-selftest.sh	27
 scripts/tests/eval-promotion-selftest.sh	1
+scripts/tests/eval-validity-gates-selftest.sh	2
 scripts/tests/evidence-cache-ci-selftest.sh	44
 scripts/tests/evidence-record-selftest.sh	11
 scripts/tests/evidence-shard-selftest.sh	19

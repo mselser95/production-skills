@@ -18,7 +18,6 @@ while [[ $# -gt 0 && "$1" != -- ]]; do
 done
 shift || true
 tasks=("$@"); (( ${#tasks[@]} )) || { echo "ext-ab: no tasks" >&2; exit 2; }
-[[ "$(bash "$here/lib/authcheck.sh" claude 2>/dev/null)" == ok ]] || { echo "ext-ab: REFUSING -- no usable claude credential" >&2; exit 2; }
 spent() { python3 -I -B -c 'import json,sys
 t=0.0
 try:
@@ -29,6 +28,18 @@ try:
 except OSError: pass
 print("%.4f" % t)' "$out"; }
 arms=(skill bare); for l in "${labels[@]}"; do arms+=("ext-$l"); done
+# PREREGISTRATION (rule 3, lib/prereg.py): a paid run over tasks of the REAL corpus needs EVAL_PREREG=<prereg.yaml> (host claude, the run's tasks and n, its
+# arms among ours, grader digests matching the current graders), checked BEFORE any model call. Throwaway task dirs (the selftests') are exempt.
+real_corpus="$(cd "$here/corpus" 2>/dev/null && pwd -P)"; prereg_req=0
+for t in "${tasks[@]}"; do case "$(cd "$t" 2>/dev/null && pwd -P)" in "$real_corpus"/*) prereg_req=1 ;; esac; done
+if (( prereg_req )); then
+  [[ -n "${EVAL_PREREG:-}" ]] || { echo "ext-ab: REFUSING -- no preregistration: set EVAL_PREREG=<prereg.yaml> (hypothesis, contrast, arms, tasks, n and grader digests, written before the first live call)" >&2; exit 2; }
+  [[ "$(python3 -I -B "$here/lib/prereg.py" get "$EVAL_PREREG" host 2>/dev/null)" == claude ]] || { echo "ext-ab: REFUSING -- the preregistration is missing or not for host claude" >&2; exit 2; }
+  rel=""; for t in "${tasks[@]}"; do rel="${rel:+$rel,}$(basename "$(dirname "$(cd "$t" && pwd -P)")")/$(basename "$t")"; done
+  python3 -I -B "$here/lib/prereg.py" check "$EVAL_PREREG" --corpus "$here/corpus" --tasks "$rel" --n "$n" --arms "$(IFS=,; echo "${arms[*]}")" \
+    || { echo "ext-ab: REFUSING -- the preregistration does not cover this run (see above); no model call was made" >&2; exit 2; }
+fi
+[[ "$(bash "$here/lib/authcheck.sh" claude 2>/dev/null)" == ok ]] || { echo "ext-ab: REFUSING -- no usable claude credential" >&2; exit 2; }
 echo "ext-ab plan: ${#tasks[@]} task(s) x arms [${arms[*]}] x $n rep(s) = $(( ${#tasks[@]} * ${#arms[@]} * n )) cell(s), cap USD $cap, results $out"
 i=0
 for t in "${tasks[@]}"; do
