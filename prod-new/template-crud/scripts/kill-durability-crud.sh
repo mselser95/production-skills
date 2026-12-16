@@ -76,21 +76,33 @@ start_svc() {
 
 step "start the service and run the write loop (${WORKERS} workers)"
 start_svc
-: >"$WORK/acks.txt"; : >"$WORK/attempts.txt"
+: >"$WORK/acks.txt"; : >"$WORK/attempts.txt"; : >"$WORK/results.txt"
 worker() {
-  local w=$1 n=0 code
+  local w=$1 n=0 code crc
   while :; do
     n=$((n + 1)); local id="kd-$w-$n"
     echo "create $id" >>"$WORK/attempts.txt"
-    code="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${API_AUTH_TOKENS}" -X POST "http://127.0.0.1:${API_PORT}/invoices" -d "{\"id\":\"$id\",\"amount\":\"$n.50\"}" || true)"
+    crc=0; code="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${API_AUTH_TOKENS}" -X POST "http://127.0.0.1:${API_PORT}/invoices" -d "{\"id\":\"$id\",\"amount\":\"$n.50\"}")" || crc=$?
+    echo "create $id curl=$crc" >>"$WORK/results.txt"
     [ "$code" = 201 ] && echo "create $id" >>"$WORK/acks.txt"
     echo "move $id" >>"$WORK/attempts.txt"
-    code="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${API_AUTH_TOKENS}" -X POST "http://127.0.0.1:${API_PORT}/invoices/$id/status" -d '{"status":"issued"}' || true)"
+    crc=0; code="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${API_AUTH_TOKENS}" -X POST "http://127.0.0.1:${API_PORT}/invoices/$id/status" -d '{"status":"issued"}')" || crc=$?
+    echo "move $id curl=$crc" >>"$WORK/results.txt"
     [ "$code" = 200 ] && echo "move $id" >>"$WORK/acks.txt"
   done
 }
 for w in $(seq 1 "$WORKERS"); do worker "$w" 2>/dev/null & WORKER_PIDS+=($!); done
 sleep "$RUN_SECONDS"
+# An open request at the kill is made certain by an EVENT, not by luck of timing: freeze the service (SIGSTOP; the kernel still
+# accepts and queues connections for it), then wait until a request is hung against it (an attempt with no recorded result
+# that is still unanswered a beat later). The SIGKILL below then lands on a service with requests open. Bounded: 5 s.
+kill -STOP "$SVC_PID"
+for _ in $(seq 1 50); do
+  if [ "$(wc -l <"$WORK/attempts.txt")" -gt "$(wc -l <"$WORK/results.txt")" ]; then sleep 0.3
+    [ "$(wc -l <"$WORK/attempts.txt")" -gt "$(wc -l <"$WORK/results.txt")" ] && break
+  fi
+  sleep 0.1
+done
 
 step "SIGKILL the service mid-loop (kill -9, no graceful stop)"
 kill -9 "$SVC_PID"; wait "$SVC_PID" 2>/dev/null || true; SVC_PID=""
@@ -102,8 +114,14 @@ step "writes attempted=$attempts acknowledged=$acks"
 if [ "$acks" -lt "$MIN_ACKS" ]; then
   bad "only $acks acknowledged writes (< $MIN_ACKS): the loop proved nothing (API not serving?)"; tail -10 "$WORK/svc.log" >&2; exit 1
 fi
-if [ "$attempts" -le "$acks" ]; then
-  bad "no write was in flight at the kill (attempts=$attempts acks=$acks): the kill was not mid-write"; exit 1
+[ -z "${KD_INJECT_PRE:-}" ] || eval "$KD_INJECT_PRE"   # test hook (kill-durability-crud-mutants.sh): never set in a real run
+# The EXACT in-flight property: a request whose connection was OPEN when the kill landed ends with curl exit 52 (empty reply) or
+# 56 (receive failure). A request started after the kill ends 7 (refused), so a count of attempts-minus-acks (which post-kill
+# refusals and non-2xx replies inflate) proves nothing; only a broken open connection proves the kill was mid-write.
+inflight="$(grep -c -E ' curl=(52|56)$' "$WORK/results.txt" || true)"
+step "requests in flight at the kill (connection broken mid-request, curl 52/56): $inflight (results by curl exit: $(sed -n 's/.* curl=//p' "$WORK/results.txt" | sort | uniq -c | tr -s ' \n' ' '))"
+if [ "$inflight" -lt 1 ]; then
+  bad "no request was in flight at the kill (attempts=$attempts acks=$acks, none ended curl 52/56): the kill was not mid-write"; exit 1
 fi
 
 step "restart the service and verify every acknowledged write"
