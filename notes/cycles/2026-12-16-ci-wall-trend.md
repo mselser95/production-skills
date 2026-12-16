@@ -57,3 +57,21 @@ Model: wall(N) = list schedule on 20 slots (FIFO by creation, `needs` as in pr.y
 
 Decision: `EVIDENCE_SHARDS` 32 -> 16 (predicted p90 -20% with no competing runs, -15% with 4 slots taken; N=12 is no better and its largest shard is over the 110 s budget). Everything that reads it follows pr.yaml: the matrix, both env entries, `make shard-plan-check` (largest predicted 108 s at 16). The suite-inputs shards (8) are a separate plan and unchanged.
 Prediction to check: run wall median about 270 s (from 330), p90 about 340 s (from ~440), queue median under 10 s.
+
+## Measured: 16 shards were worse than 32 (p299, 2026-12-16)
+
+Runs of master pr.yaml since 14a1c379 with all 16 selftests shards completed: 7 (49899196317, 49899442688, 49902531082, 49904263635, 49905483189, 49905962684, 49908005198; 4 green, 3 red for non-selftest reasons, their shard timings kept; 3 cancelled runs excluded). Baseline: the last 12 green 32-shard runs. n is small (7 / 4 / 12): the intervals are wide.
+
+| | predicted | 32 shards, last 12 green | 16 shards, 4 green (7 all) |
+|---|---|---|---|
+| run wall median | ~270 s | 334 s (bootstrap 95% CI 319-364) | 385 s (348-418) (7 all: 418 s) |
+| max shard median | 108 s | 163 s (142-223) | 244 s (233-254) (7 all: 242 s) |
+| queue median | < 10 s | 40-170 s per run | 84-139 s per run (5 s in the first run only) |
+
+Mann-Whitney U (16 vs 32, U/(n1*n2)): wall 36/48 and 68/84, max shard 38.5/48 and 67.5/84, i.e. 16 shards are slower in about 80% of pairs (one-sided p about 0.1 at n=4, 0.07 at n=7). The prediction was wrong: the wall is +50 s over 32, not -60 s under it, and the largest shard is 2.2x the 108 s predicted (1.5x the 32-shard shard). Queue did not drop: the cap-of-20 model assumed the slots freed by fewer shards would go unused, but the other 100+ jobs queue behind the same 20 slots whatever N is.
+
+Cause of the 2x shard (4 green runs, 64 shard jobs, results.tsv per suite vs `selftest-weights.tsv`):
+- Not one mis-weighted suite and not the runner CPU (the runner mix is the same Azure EPYC / Xeon spread as at 32 shards; no CPU model is slow-only). Measured suite medians sum to 1.12x the weights (5189 s vs 4633 s), a few suites 2-3x light (service-java-b 42 -> 126, service-kotlin-d 28 -> 111, service-elixir-a 26 -> 102, service-scala-a 45 -> 112, land-lock 40 -> 96), a re-weigh item but not the main cause.
+- The main cause is the shard model. Job wall = about 52 s + (sum of measured suite seconds) / 4 (pool of 4 on a 4-vCPU runner); the model has a = 0.0814 on the weight sum and b = 0.67 on the max, fitted at 32 shards where sums were 100-190. At 16 shards the sums are 110-374 per shard, the plan equalizes the PREDICTED wall by trading sum against max (shard 0: sum 110 / max 93; shard 15: sum 374 / max 61, all predicted 108 s), and the real cost sits in the sum. Job wall median 129 s (predicted 108), max 254 s. The linear fit was extrapolated past the range it was fitted on; the 108 s was never a measurement.
+
+Decision: EVIDENCE_SHARDS back to 32 (the pr.yaml edits of 4851e0f0 reverted: matrix, both env entries, the comments). Not tried here: a refit of shard-model on the 16-shard data (a near 0.25) and a re-plan at 16 or 20 shards, which needs its own runs.
