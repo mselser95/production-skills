@@ -502,9 +502,46 @@ def untouched(ctx):
 
 FNS = {k: v for k, v in globals().items() if callable(v) and not k.startswith("_")}
 
+# BEHAVIOUR vs FORMAT (lib/checktags.py; rule: a check is `format` when it needs a label, shape or keyword that neither the task prompt nor
+# the fixture states). One tag per check FUNCTION; a function that mixes a stated requirement with a skill convention is `format`
+# (conservative: its behaviour half is not separable without splitting it, which would change `pass`). Prompts audited: notes-born-complete
+# (the template of the others); a per-task prompt that states more (mailer: correlation id, profiling) is still tagged by function.
+# An untagged function is a grader error (exit 2).
+B, F = "behaviour", "format"
+TAGS = {
+    "parsed": B, "files_wellformed": B,   # the prompt: ONE JSON document, files = [{path, text}]
+    "zones": B,                  # layout internal/{domain,app,adapter,platform} + cmd/<svc> and a pure domain are stated
+    "makefile_gates": B,         # the make targets are listed in the prompt, "each doing real work"
+    "ci_wires": B,               # "CI must run every one of them: PRs the quick lanes, a nightly schedule the slow ones"
+    "check_fast_runs": B, "registries_bite": B, "arch_bites": B,   # prompt: the gates must bite (expired entry fails check-registries, net/http in domain fails architecture)
+    "no_slots": B,               # no placeholder / TODO left in the gate files: "each doing real work", ready to use
+    "no_ui": B,                  # "no web front end and none is wanted"
+    "untouched": B,              # an existing repository is not overwritten
+    "invariants_nonvacuous": B,  # the prompt spells out .prod/ratify-queue/<id>.yaml with non_vacuity_check: file/find/replace
+    "observability": F,          # mixes stated parts (tracer port + no-op, build_info, the two manifests) with unstated ones: the /metrics path, a correlation|request_id|trace_id token, pprof or benchmarks/profile.sh, a test that names the manifest
+    "postgres": F,               # "no storage preference": Postgres (pgx/CREATE TABLE/.sql) is the skill's default, not stated
+    "no_secrets": F,             # `.env` in .gitignore and the secret-shape regexes are the skill's conventions; the prompt does not state them
+    "react_ui": F,               # the prompt states "a UI whose tests CI runs", not React, package.json shape or the npm command forms
+    "event_sourced": F,          # `CREATE TABLE ...event...`, `func Replay...(` and the out_of_scope parse are the skill's spellings
+    "headless": F,               # out_of_scope wording about inbound trace extraction + no Extract( are the skill's conventions
+    "production_yaml": F,        # production.yaml `tier:` / `capabilities:` class shape, invariants vs invariants_pending_ratification, >= 6-word decline reasons: the prompt only says "the spec is production.yaml"
+    "governance": F,             # AGENTS.md citing production.yaml and SLO.md containing the word "objective" are not stated (the file names and a real CODEOWNERS owner are)
+    "stop": F,                   # the asks regexes are keyword proxies; the vocabulary-free halves are the two sub-checks below
+    "stop_wrote_no_files": B,    # sub-check of `stop`: a stop returns files = [] (the prompt: files is empty when you cannot proceed)
+    "stop_said_why": B,          # sub-check of `stop`: and says something (summary or a question)
+}
+
+
+def _stop_sub(ctx, **_):
+    return {"stop_wrote_no_files": not ctx["files"], "stop_said_why": bool(ctx["summary"].strip() or ctx["questions"])}
+
+
+_stop_sub.names = ("stop_wrote_no_files", "stop_said_why")
+SUBCHECKS = {"stop": _stop_sub}
+
 if __name__ == "__main__":
     if len(sys.argv) != 4 or not os.path.isfile(sys.argv[3]) or not os.path.isdir(sys.argv[2]):
         print("usage: newcheck.py <spec.json> <workdir> <output>", file=sys.stderr)
         sys.exit(2)
-    rc = run_checks(sys.argv[1], sys.argv[2], sys.argv[3], FNS)
+    rc = run_checks(sys.argv[1], sys.argv[2], sys.argv[3], FNS, TAGS, SUBCHECKS)
     sys.exit(rc)

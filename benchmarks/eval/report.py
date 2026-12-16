@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""report.py <results.jsonl> [--markdown]
+"""report.py <results.jsonl> [--markdown] [--score behaviour|format|pass]
 
 Group key = (skill, host, model, sandbox, split, language, kind, arm). Models, splits, sandbox
 modes (seatbelt|codex|off|n/a), task LANGUAGES (task.json "language": go, rust, python) and task KINDS (task.json "kind": seeded, clean, ...)
@@ -41,6 +41,12 @@ tasks), and per (skill, host, model, sandbox, split, language) one NON-VACUITY l
 skill-sabotaged interval on kind `seeded` (recall) is entirely above 0 with >= 5 paired tasks. Clean tasks do not
 decide it: a clean task passes when no false defect is raised, so skill-sabotaged there is a false-positive-rate
 difference (printed as an informational line, never part of the verdict). Not pooled across kinds or languages.
+
+SCORE (p296, notes/cycles/2026-12-16-grader-format-bias.md): the graders tag every check `behaviour` (needs nothing the task prompt or the
+fixture does not state) or `format` (needs a label/shape/keyword they do not state) and emit metrics.behaviour_pass / format_pass beside the
+unchanged `pass`. `--score pass` (default) drives success, pass^k and the verdicts with the legacy `pass`; `--score behaviour|format` drives them with
+that score instead (rows graded before p296 carry neither: they are EXCLUDED and counted in a NOTE, never guessed). The table always prints a
+`behaviour` column (k/n of metrics.behaviour_pass) next to `success`, so a verdict on `pass` is never read without the behaviour rate beside it.
 
 A line that is not a JSON object, or a row without "kind" or "language", is an error (file:line, exit 1):
 never dropped.
@@ -194,11 +200,33 @@ def diff_for(cells, key7, warns, notes, label, arms=("skill", "bare")):
 SUMMARY = (("seeded", "recall (seeded)"), ("clean", "false-positive control (clean)"))
 
 
+SCORES = ("behaviour", "format", "pass")
+
+
+def row_score(r, which):
+    """True/False for a graded row, None when the row predates the tagged graders (no metrics.<which>_pass but a graded `checks`)"""
+    if which == "pass":
+        return r.get("pass") is True
+    m = r.get("metrics") or {}
+    v = m.get(which + "_pass")
+    if isinstance(v, bool):
+        return v and r.get("pass") is not None and not r.get("error") and not r.get("timed_out") and r.get("exit") in (0, None)
+    return None if "checks" in m else False   # no grader verdict at all (host error, timeout, grader error): a failure, as for `pass`
+
+
 def main(argv):
     md = "--markdown" in argv
-    args = [a for a in argv if not a.startswith("--")]
-    if len(args) != 1:
-        print("usage: report.py <results.jsonl> [--markdown]", file=sys.stderr)
+    score, args = "pass", []
+    it = iter(argv)
+    for a in it:
+        if a == "--score":
+            score = next(it, "")
+        elif a.startswith("--score="):
+            score = a.split("=", 1)[1]
+        elif not a.startswith("--"):
+            args.append(a)
+    if len(args) != 1 or score not in SCORES:
+        print("usage: report.py <results.jsonl> [--markdown] [--score behaviour|format|pass]", file=sys.stderr)
         return 2
     rows, bad = load(args[0])
     if bad:
@@ -207,12 +235,33 @@ def main(argv):
     if not rows:
         print("report: no rows in %s" % args[0], file=sys.stderr)
         return 2
+    beh = defaultdict(lambda: [0, 0])   # group key -> [behaviour passes, rows carrying a behaviour verdict]
+    legacy = 0
+    kept = []
+    for r in rows:
+        sbx, spl = r.get("sandbox") or "n/a", r.get("split")   # same key as `groups` below, spelled apart so the 27n/27o mutants still bite only the real key
+        bk = (r.get("skill"), r.get("host"), r.get("model") or "-", sbx, spl, r.get("language"), r.get("kind"), r.get("arm"))
+        b = row_score(r, "behaviour")
+        if b is not None:
+            beh[bk][0] += 1 if b else 0
+            beh[bk][1] += 1
+        v = row_score(r, score)
+        if v is None:
+            legacy += 1
+            continue
+        if score != "pass":
+            r = dict(r, pass_legacy=r.get("pass"), **{"pass": v})   # the chosen score drives success, pass^k and every verdict below
+        kept.append(r)
+    rows = kept
+    if not rows:
+        print("report: no row carries metrics.%s_pass (graded before the tagged graders): re-grade the kept cells (benchmarks/eval/regrade.sh)" % score, file=sys.stderr)
+        return 2
     groups = defaultdict(list)
     for r in rows:
         groups[(r.get("skill"), r.get("host"), r.get("model") or "-", r.get("sandbox") or "n/a", r.get("split"), r["language"], r["kind"], r.get("arm"))].append(r)
 
     head = ["skill", "host", "model", "sandbox", "split", "language", "kind", "arm", "n", "success", "95% CI rep-level (optimistic)",
-            "pass^k", "tok spent/resolved", "s spent/resolved", "false_pos/row", "found/row"]
+            "behaviour", "pass^k", "tok spent/resolved", "s spent/resolved", "false_pos/row", "found/row"]
     table, cells, warns = [], {}, []
     for key in sorted(groups, key=lambda k: tuple(str(x) for x in k)):
         c = cells[key] = cell(groups[key])
@@ -221,7 +270,8 @@ def main(argv):
             warns.append("WARNING: %s: tasks have unequal rep counts; pass^k uses only the %d task(s) with k=%d"
                          % ("/".join(map(str, key)), c["ntask"], c["reps"]))
         table.append([str(x) for x in key] + [str(c["n"]), "%.1f%% (%d/%d)" % (100 * p, c["k"], c["n"]),
-                     "[%.1f, %.1f]" % (100 * lo, 100 * hi), "%.2f (k=%d)" % (c["passk"], c["reps"]),
+                     "[%.1f, %.1f]" % (100 * lo, 100 * hi), ("%.1f%% (%d/%d)" % (100.0 * beh[key][0] / beh[key][1], beh[key][0], beh[key][1]) if beh[key][1] else "n/a"),
+                     "%.2f (k=%d)" % (c["passk"], c["reps"]),
                      (fmt(c["tok"]) + (" (%d no usage)" % c["nousage"] if c["nousage"] else "")), fmt(c["sec"], 1),
                      fmt(c["fp"], 2), fmt(c["found"], 2)])
 
@@ -299,6 +349,10 @@ def main(argv):
         print()
     for line in warns + notes:
         print(line)
+    print(("NOTE: success, pass^k and the verdicts above are on --score %s%s; the `behaviour` column is metrics.behaviour_pass (rows without it: n/a)"
+           % (score, " (the legacy `pass`: it mixes behaviour and format checks)" if score == "pass" else "")))
+    if legacy:
+        print("NOTE: %d row(s) carry no metrics.%s_pass (graded before the tagged graders) and are excluded from the score above" % (legacy, score))
     return 0
 
 
