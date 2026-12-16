@@ -1900,13 +1900,20 @@ PY
     # ---- the lane engine itself, each case run through the SAME engine on two lanes (forced, whatever the CPU count) and judged on the captured lines
     probe_leak() { printf 'left behind\n' > "$pk/src/zz-probe-leak.txt"; pass "probe leak"; }
     probe_bar="$tmp/probe-barrier"; mkdir -p "$probe_bar"
-    probe_wait() { local k=0; while [[ ! ( -e "$probe_bar/$1.A" && -e "$probe_bar/$1.B" ) && $k -lt 300 ]]; do sleep 0.1; k=$((k + 1)); done; }
+    probe_wait() { # <stage> <my marker>: wait (bounded, 30 s: the hang guard) until both lanes' markers of the stage exist; stop at once when the OTHER lane's case has exited (it wrote its pid file first), the caller then judges what it can read
+      local k=0 o=A opid; [[ "$2" == A ]] && o=B
+      while [[ ! ( -e "$probe_bar/$1.A" && -e "$probe_bar/$1.B" ) && $k -lt 300 ]]; do
+        if [[ -s "$probe_bar/pid.$o" ]]; then read -r opid <"$probe_bar/pid.$o"; kill -0 "$opid" 2>/dev/null || break; fi
+        sleep 0.1; k=$((k + 1))
+      done
+    }
     probe_same_file() { # <marker>: write a marker into Button.tsx, wait until BOTH lanes have written theirs (a file barrier, not a sleep), read it back, restore
       local f="$pk/$B" mine="$1" seen
+      printf '%s\n' "$BASHPID" >"$probe_bar/pid.$mine"
       cp "$f" "$tmp/probe.bak"; printf '// lane marker %s\n' "$mine" >> "$f"
-      : > "$probe_bar/wrote.$mine"; probe_wait wrote
+      : > "$probe_bar/wrote.$mine"; probe_wait wrote "$mine"
       seen="$(grep -c 'lane marker' "$f")"
-      : > "$probe_bar/read.$mine"; probe_wait read
+      : > "$probe_bar/read.$mine"; probe_wait read "$mine"
       grep -q "lane marker $mine\$" "$f" && [[ "$seen" -eq 1 ]] && pass "probe same file $mine: only my change" || fail "probe same file $mine: saw $seen marker lines"
       cp "$tmp/probe.bak" "$f"
     }
