@@ -28,6 +28,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `check-registries-selftest.sh` | 65 |
 | `ci-duration-report-selftest.sh` | 41 |
 | `ci-durations-selftest.sh` | 25 |
+| `ci-wall-trend-selftest.sh` | 36 |
 | `ci-mutation-shard-selftest.sh` | 42 |
 | `counts-selftest.sh` | 17 |
 | `coverage-ratchet-selftest.sh` | 9 |
