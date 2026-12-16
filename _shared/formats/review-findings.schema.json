@@ -1,0 +1,54 @@
+{
+  "$comment": "Machine-checkable form of prod-review's FINDINGS block. Validated by scripts/validate-findings.py (a dependency-free interpreter of exactly the keywords used here: type, enum, const, required, properties, additionalProperties, items, minItems, maxItems, minLength, maxLength, pattern, minimum, allOf, if, then). fingerprint = first 16 hex of sha256 over normalise(file)|normalise(rule)|normalise(symbol), NO line number; the validator recomputes it. provenance: candidate  ttl: 2027-06-30  pinning: false",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "findings"],
+  "properties": {
+    "schema_version": {"const": 1},
+    "findings": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {"$ref": "#/definitions/finding"}
+    }
+  },
+  "definitions": {
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "line", "quote"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1, "maxLength": 512},
+        "line": {"type": "integer", "minimum": 1},
+        "quote": {"type": "string", "minLength": 1, "maxLength": 500, "pattern": "\\S"}
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "fingerprint", "file", "rule", "symbol", "class", "verdict", "claim", "evidence"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^F[0-9]{1,6}$"},
+        "fingerprint": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+        "file": {"type": "string", "minLength": 1, "maxLength": 512},
+        "rule": {"type": "string", "minLength": 1, "maxLength": 200},
+        "symbol": {"type": "string", "minLength": 1, "maxLength": 200},
+        "class": {"enum": ["BLOCKER", "WARNING", "MISSING TESTS", "NOT VALIDATED"]},
+        "verdict": {"enum": ["confirmed", "needs_validation", "rejected"]},
+        "claim": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "actual": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "required": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "validation_needed": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "rejection_reason": {"type": "string", "minLength": 1, "maxLength": 4000},
+        "evidence": {"type": "array", "maxItems": 20, "items": {"$ref": "#/definitions/evidence"}}
+      },
+      "allOf": [
+        {"if": {"properties": {"verdict": {"const": "confirmed"}}},
+         "then": {"required": ["actual", "required"], "properties": {"evidence": {"minItems": 1}}}},
+        {"if": {"properties": {"verdict": {"const": "needs_validation"}}},
+         "then": {"required": ["validation_needed"]}},
+        {"if": {"properties": {"verdict": {"const": "rejected"}}},
+         "then": {"required": ["rejection_reason"]}}
+      ]
+    }
+  }
+}

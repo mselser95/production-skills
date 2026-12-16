@@ -36,3 +36,24 @@ started_at - created_at. Wall = updatedAt - createdAt of the run (a re-run attem
 - Queue wait median was 2 s on 12-09 and 12-11, then 110, 183, 150 and 80 s on 12-12 .. 12-15, the days with 24 and 32 shards.
 - Green % was 30.0 and 26.2 on 12-11 and 12-12 with 41 and 44 cancelled runs; 77.4 on 12-15. Reruns (attempt > 1): 3 in the window.
 - One red in the window is classified transient (12-11). The classifier is conservative: a signature must sit in the error window of every failed job's log. A red with no match counts as red other, so the transient count is a floor.
+
+## Shard count vs the hosted-runner cap (p281, 2026-12-16)
+
+Measured on the last 12 green master pr.yaml runs (jobs API created/started/completed of every job; 67-126 jobs per run):
+
+- Max concurrent running jobs of one run: 20 in all 12 runs, the free-tier hosted-runner cap. Median queue of a selftests shard 2-20 s, max 98-124 s: the later shards wait for a slot.
+- Critical path: the 32 shards finish at 216-303 s (median 232) after creation; the run ends 35-211 s later (median 90 s) on whatever still holds slots: `gates` (waits for everything), `image-scan-proof`/`image-scan-planted`/`scaffold`, the 8 suite-inputs shards and 14 eval jobs, all started only after `fast` and queued behind the shards. Wall 285-444 s, median 330 s.
+- The wall is therefore slot-seconds / 20, not max shard: 32 shards of ~88 s are ~2800 slot-seconds of which ~1150 are per-shard fixed overhead (c = 36.5 s each).
+
+Model: wall(N) = list schedule on 20 slots (FIFO by creation, `needs` as in pr.yaml) of the shard plan `evidence-record.sh --shard-plan N` priced by `shard-model.py` (a=0.0814, b=0.6719, c=36.5, noise sigma 22 s) plus the other jobs' durations sampled from the 12 runs; 1500 draws each. Calibration at N=32: predicted median 309 s, p90 339 s vs measured median 330 s (the model has no other runs competing for slots; the "bg 4" row removes 4 slots).
+
+| N | max shard (pred) | wall med / p90, no other runs | wall med / p90, 4 slots taken |
+|---|---|---|---|
+| 12 | 118 s | 252 / 272 | 275 / 296 |
+| 16 | 108 s | 250 / 270 | 293 / 336 |
+| 20 | 107 s | 266 / 297 | 314 / 359 |
+| 24 | 107 s | 283 / 322 | 334 / 367 |
+| 32 | 107 s | 309 / 339 | 365 / 394 |
+
+Decision: `EVIDENCE_SHARDS` 32 -> 16 (predicted p90 -20% with no competing runs, -15% with 4 slots taken; N=12 is no better and its largest shard is over the 110 s budget). Everything that reads it follows pr.yaml: the matrix, both env entries, `make shard-plan-check` (largest predicted 108 s at 16). The suite-inputs shards (8) are a separate plan and unchanged.
+Prediction to check: run wall median about 270 s (from 330), p90 about 340 s (from ~440), queue median under 10 s.
