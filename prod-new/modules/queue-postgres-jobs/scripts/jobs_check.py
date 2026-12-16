@@ -368,6 +368,10 @@ def rule_alerts(r, out):
                 lab = re.match(r"exp_labels:\s*(\{[^}]*\}|(?:\n\s+\w+:[^\n]*)+)", ent)
                 if not sev or not lab or not re.search(r"(?:[{,\s])severity:\s*%s\s*(?:[,}\n]|$)" % sev.group(1), lab.group(1)):
                     out.append("ALERTS: a firing exp_alerts entry of %s has no exp_labels severity equal to the rule's (%s)" % (n, sev.group(1) if sev else "?"))
+    for an_, body in re.findall(r"alertname:\s*(\w+)\b[^\n]*\n\s*exp_alerts:([^\n]*(?:\n(?!\s*- eval_time|\s*- name:)[^\n]*)*)", tests):
+        if an_ not in names:   # a firing entry naming an alert with no rule: its own finding, never a severity one
+            for ent in re.split(r"\n\s*- (?=exp_)", body)[1:]:
+                out.append("ALERTS: exp_alerts names an alert with no rule: %s" % an_)
     for m in re.finditer(r"runbook: \"jobs/OPERATIONS\.md#(\w+)\"", rules):
         if m.group(1) not in anchors:
             out.append("ALERTS: runbook anchor #%s is not a heading of OPERATIONS.md" % m.group(1))

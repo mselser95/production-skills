@@ -285,6 +285,7 @@ red("a firing entry with the wrong severity", "ALERTS", lambda d: sub(d, TE, r"(
 red("a firing entry with no exp_labels", "ALERTS", lambda d: sub(d, TE, r"(alertname: JobsOldestReadyAgeCritical\n\s*exp_alerts:\n\s*)- exp_labels: \{severity: page, queue: mail\}", r"\1- exp_annotations: {}"))
 red("a firing entry with exp_labels null", "ALERTS", lambda d: sub(d, TE, r"(alertname: JobsOldestReadyAgeCritical\n\s*exp_alerts:\n\s*)- exp_labels: \{severity: page, queue: mail\}", r"\1- exp_labels: null"))
 red("a firing entry with exp_labels ~", "ALERTS", lambda d: sub(d, TE, r"(alertname: JobsOldestReadyAgeCritical\n\s*exp_alerts:\n\s*)- exp_labels: \{severity: page, queue: mail\}", r"\1- exp_labels: ~"))
+red("a firing entry for an alert with no rule", "ALERTS", lambda d: sub(d, TE, r"(alertname: JobsOldestReadyAgeCritical\n\s*exp_alerts:\n\s*)- exp_labels: \{severity: page, queue: mail\}", r"\1- exp_labels: {severity: page, queue: mail}\n      - eval_time: 1m\n        alertname: GhostAlert\n        exp_alerts:\n          - exp_labels: {severity: page}"))
 red("an alert's runbook anchor is not a heading", "ALERTS", lambda d: edit(d, RU, "OPERATIONS.md#jobsdeadjobs", "OPERATIONS.md#nowhere"))
 red("an alert reads a metric nobody emits", "ALERTS", lambda d: edit(d, RU, "jobs_dead_total[15m])) > 0", "jobs_zombie_total[15m])) > 0"))
 red("an alert is removed", "ALERTS", lambda d: sub(d, RU, r"      - alert: JobsDeadRateHigh.*?(?=      - alert: JobsLeaseExpiryRate)", "", re.S))

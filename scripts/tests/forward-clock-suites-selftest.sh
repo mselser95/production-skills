@@ -15,6 +15,17 @@ while IFS= read -r l; do
   [[ -n "$w" && "$w" -le 12 ]] && { echo "$path${cap:+ $cap}" >>"$tmp/fast.txt"; n=$((n + 1)); }
 done <"$here/../forward-clock-suites.txt"
 [[ $n -ge 5 ]] || { echo "FAIL the cheap tier has $n suites (want >= 5): the list or the weights moved"; echo "forward-clock-suites-selftest: 0 ok, 1 failed"; exit 1; }
-out="$(bash "$here/../forward-clock-check.sh" --days 365 --suites "$tmp/fast.txt" 2>&1)"; rc=$?
-grep -E '^(ok|FAIL|RED0|skip) ' <<<"$out" | cut -c1-200
-if [[ $rc -eq 0 ]]; then echo "forward-clock-suites-selftest: $n ok, 0 failed"; else echo "forward-clock-suites-selftest: 0 ok, 1 failed"; exit 1; fi
+# One forward-clock-check per suite in a bounded pool (FWDCLOCK_JOBS, default min(4, cpus)); each has its own shim dir and log, and the
+# blocks are printed in LIST order, so the verdict lines are those of the serial run. A suite the pool lost (no rc file) is a FAIL.
+jobs="${FWDCLOCK_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"; [[ "$jobs" =~ ^[1-9][0-9]?$ ]] || jobs=2; [[ $jobs -le 4 ]] || jobs=4
+mkdir "$tmp/r"; i=0
+while IFS= read -r l; do i=$((i + 1)); printf '%s\n' "$l" >"$tmp/r/$i.suite"; done <"$tmp/fast.txt"
+export tmp here; printf '%s\n' $(seq 1 "$i") | xargs -P "$jobs" -I{} bash -c \
+  'bash "$here/../forward-clock-check.sh" --days 365 --suites "$tmp/r/{}.suite" >"$tmp/r/{}.out" 2>&1; echo $? >"$tmp/r/{}.rc"'
+bad=0
+for k in $(seq 1 "$i"); do
+  rc="$(cat "$tmp/r/$k.rc" 2>/dev/null || echo lost)"
+  grep -E '^(ok|FAIL|RED0|skip) ' "$tmp/r/$k.out" 2>/dev/null | cut -c1-200
+  [[ "$rc" == 0 ]] || { bad=1; [[ "$rc" != lost ]] || echo "FAIL suite $k: the pool lost it (no verdict)"; }
+done
+if [[ $bad -eq 0 ]]; then echo "forward-clock-suites-selftest: $n ok, 0 failed"; else echo "forward-clock-suites-selftest: 0 ok, 1 failed"; exit 1; fi

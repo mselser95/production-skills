@@ -261,6 +261,24 @@ sha256() { local h; if command -v sha256sum >/dev/null 2>&1; then h=$(sha256sum)
 
 now_ms() { if [[ -n "${EPOCHREALTIME:-}" ]]; then local t=${EPOCHREALTIME/[.,]/}; echo "${t:0:13}"; else echo "$(date +%s)000"; fi; }
 
+# CPU OF THE SUITE'S TREE (sidecar cpu.tsv, never results.tsv): the bash builtin `times` prints this shell's own user/sys on line 1 and
+# the CUMULATIVE user/sys of every child it has reaped on line 2 (`NmN.NNNs NmN.NNNs`); no fork, bash 3.2 and 5. It must run in THIS
+# shell: `$(times)` is a subshell with no reaped children. cpu_snap FILE sets CPU_MS="<user_ms> <sys_ms>" (children, cumulative);
+# two snapshots around the exec, subtracted, exclude the tree_id git calls that ran before it.
+cpu_snap() {
+  local f=$1 l2 u s
+  times >"$f" 2>/dev/null
+  { IFS= read -r _; IFS= read -r l2; } <"$f"
+  u=${l2%% *}; s=${l2#* }
+  CPU_MS="$(tms "$u") $(tms "$s")"
+}
+tms() { # NmN.NNNs -> integer ms
+  local m=${1%%m*} r=${1#*m} sec frac
+  r=${r%s}; sec=${r%%[.,]*}; frac=${r#*[.,]}; [[ "$r" == *[.,]* ]] || frac=000
+  frac="${frac}000"; frac=${frac:0:3}
+  echo $(( 10#${m:-0} * 60000 + 10#${sec:-0} * 1000 + 10#$frac ))
+}
+
 # git with the user's and the system's configuration neutralised: a textconv or an external
 # diff driver in ~/.gitconfig must not decide what "the tree" is.
 #
@@ -524,11 +542,14 @@ run_mode() {
   local tmp t0 t1 rc tree_a="" porc_a="" porc_b changed tree_b tree cnt="" ev osha now
   tmp=$(mktemp "${TMPDIR:-/tmp}/run-once.XXXXXX") || exit 2
   if (( record )); then tree_a=$(tree_id) || { rm -f "$tmp"; exit 2; }; porc_a=$(dirty_list); contract; fi
+  local cpu_f="$tmp.times" cpu_a="0 0" cpu_b="0 0"
+  if (( record )); then cpu_snap "$cpu_f"; cpu_a=$CPU_MS; fi # MUT:cpusnap
   t0=$(now_ms)
   # THE EXECUTION: the one place a gate runs, in the allowlisted environment and nowhere else.
   if (( quiet )); then /usr/bin/env -i ${CENV[@]+"${CENV[@]}"} "$@" >"$tmp" 2>&1; rc=$?
   else /usr/bin/env -i ${CENV[@]+"${CENV[@]}"} "$@" 2>&1 | tee "$tmp"; rc=${PIPESTATUS[0]}; fi
   t1=$(now_ms)
+  if (( record )); then cpu_snap "$cpu_f"; cpu_b=$CPU_MS; rm -f "$cpu_f"; fi # MUT:cpusnap2
   if (( record )); then
     tree_b=$(tree_id) || tree_b="gone"
     if [[ "$tree_a" == "$tree_b" ]]; then tree="$tree_a"; else
@@ -548,6 +569,13 @@ run_mode() {
     now=$(date -u '+%Y-%m-%dT%H:%M:%SZ %s')  # one process for the two time columns
     printf 'v3\t%s\t%s\t%d\t%d\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n' \
       "$id" "$cmd" "$rc" "$((t1 - t0))" "$osha" "${now% *}" "${now#* }" "$tree" "$RUN_ID" "$cnt" "$ev" "$ENV_SIG" "$RUNNER_SHA" >>"$RESULTS"
+    # THE CPU SIDECAR (v1, 9 columns, beside the results file; joins to the v3 line on id+run+epoch). A separate file: the v3 line is
+    # exactly 14 columns for seven strict readers. A failed write here never changes a verdict.
+    local cu cs nproc_n
+    cu=$(( ${cpu_b% *} - ${cpu_a% *} )); cs=$(( ${cpu_b#* } - ${cpu_a#* } ))
+    nproc_n=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 0)
+    case "$RESULTS" in */*) cpu_out="${RESULTS%/*}/cpu.tsv" ;; *) cpu_out=cpu.tsv ;; esac # MUT:cpufile
+    printf 'v1\t%s\t%s\t%s\t%d\t%d\t%d\t%s\t%s\n' "$id" "$RUN_ID" "${now#* }" "$((t1 - t0))" "$cu" "$cs" "$nproc_n" "${SELFTEST_JOBS:-}" >>"$cpu_out" 2>/dev/null || true
   fi
   # A quiet counted PASS says its count on stdout, ONE line, so a caller that caches the run (scripts/gate-run-cached.sh)
   # stores the count with the verdict and a later HIT can hand it to the trend gate without executing the suite.

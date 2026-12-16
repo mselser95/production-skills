@@ -534,6 +534,8 @@ for t in (tests_doc or {}).get("tests") or []:
         ex = c.get("exp_alerts")
         for e_ in (ex if isinstance(ex, list) else []):   # a firing entry must carry the rule's own severity, else it cannot match what the rule raises
             sv_ = ((e_ or {}).get("exp_labels") or {}).get("severity") if isinstance(e_, dict) else None
+            if n not in alerts:
+                fail("NO-FIRING-TEST", f"exp_alerts names an alert with no rule: {n}")
             if n in alerts and sv_ != (alerts[n].get("labels") or {}).get("severity"):
                 fail("NO-FIRING-TEST", f"a firing exp_alerts entry of {n} has exp_labels severity '{sv_ or 'none'}', the rule's is '{(alerts[n].get('labels') or {}).get('severity')}'")
         if ex is None:   # omitted key, bare key, null and ~ all read as [] to the rule tool: the case must be STATED
