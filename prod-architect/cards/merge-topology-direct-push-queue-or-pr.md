@@ -6,7 +6,7 @@ thresholds: derived
 decision: who may advance the trunk and on what evidence: direct push behind a guard, a serialising merge queue, or a pull request per change
 tools: none
 alternatives: none
-related: regression-test-selection-recall, stop-the-line-and-red-trunk-policy, queueing-utilisation-and-littles-law, landing-serialisation-lock-train-or-queue
+related: regression-test-selection-recall, stop-the-line-and-red-trunk-policy, queueing-utilisation-and-littles-law, landing-serialisation-lock-train-or-queue, ci-concurrency-on-the-trunk-cancel-queue-or-run-every-commit
 ---
 ## When
 Preconditions: You have the push arrival rate per hour, the CI run time in seconds from push to last job, the verdict mix of recent trunk heads (green, red, cancelled), the share of red heads whose parent was already red, and who owns the workflow files and any merge robot. [own: the lane arithmetic needs a rate and a service time measured over one window]
