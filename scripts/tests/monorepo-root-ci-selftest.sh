@@ -48,7 +48,15 @@ ok=0; bad=0; skipped=0
 JD="$tmp/jobs"; mkdir -p "$JD/ctl"; CTL_WHY=""
 FARM="$JD/farm"; FSTAMP="$JD/farm.stamp"; CTLD="$JD/ctl"
 [[ -z "${SELFTEST_TIMING:-}" || -n "${EPOCHREALTIME:-}" ]] || { echo "selftest: SELFTEST_TIMING needs bash 5 (EPOCHREALTIME)" >&2; exit 2; }
-INJOB=0; JN=0; QK=(T); QV=(""); QP=1; JP=(); JDESC=(); JMS=(); T0="${EPOCHREALTIME:-0}"
+# PARTS. The suite ran 105 s of CI median on one shard, over the 55 s a suite may take, and its work is already a saturated pool (400 jobs, nothing waits),
+# so it is two suites: this file is part a, monorepo-root-ci-b-selftest.sh runs it as part b. Pooled call number DN (1, 2, ... in source order) belongs to
+# part a when odd and to part b when even, so each call has exactly one owner by construction and neighbours (which cost alike) alternate. SELFTEST_PART=a|b|all
+# (default a; `all` = the whole suite, for a local complete run); SELFTEST_ONLY set means all. The inline cases (about ten, cheap) run in every part.
+# A part that ran a number of jobs other than its share of the calls fails (a rule edited so that a call has two owners or none); SELFTEST_DRY=1
+# numbers and assigns the calls without running them (the check on a mutated copy of this file).
+PART="${SELFTEST_PART:-a}"; [[ -z "${SELFTEST_ONLY:-}" ]] || PART=all
+case "$PART" in a|b|all) ;; *) echo "monorepo-root-ci-selftest: SELFTEST_PART must be a, b or all" >&2; exit 2;; esac
+INJOB=0; JN=0; DN=0; OWNL=""; QK=(T); QV=(""); QP=1; JP=(); JDESC=(); JMS=(); T0="${EPOCHREALTIME:-0}"
 width="${SELFTEST_JOBS:-}"
 if [[ ! "$width" =~ ^[1-9][0-9]*$ ]]; then
   width="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
@@ -100,7 +108,11 @@ take_token() { local v
   done; }
 # dispatch <function> <args...>: in a job, call it; in the parent, start it as a pooled job (blocks while the pool is full)
 dispatch() { if [[ $INJOB == 1 ]]; then "$@"; return; fi
+  DN=$((DN + 1))   # every pooled call is numbered, owned or not: the part that owns it is a function of its number alone
+  case "$PART" in all) ;; a) (( DN % 2 == 1 )) || return 0;; b) (( DN % 2 == 0 )) || return 0;; esac
+  OWNL+="$DN "
   [[ -z "${SELFTEST_ONLY:-}" || "$*" =~ $SELFTEST_ONLY ]] || return 0
+  [[ -z "${SELFTEST_DRY:-}" ]] || { JN=$((JN + 1)); return 0; }
   local n=$JN; JN=$((n + 1)); QK+=(J); QV+=("$n"); JDESC[n]="${2:-$1}"
   drain 0
   take_token
@@ -2669,6 +2681,10 @@ is "VERIFY_RUNS_CHECK_FAST pin: redis verify without check-fast is RED" 1 vrcf_m
 is "VERIFY_RUNS_CHECK_FAST pin: terraform verify without check-fast is RED" 1 vrcf_mutated_tf "$R"
 
 drain 1
+if [[ "$PART" != all ]]; then   # the numbers this part took must be exactly its own arithmetic progression (a: 1 3 5 ..., b: 2 4 6 ...), restated here from nothing the rule uses
+  first=2; [[ $PART != a ]] || first=1; want=""; for ((tokn = first; tokn <= DN; tokn += 2)); do want+="$tokn "; done
+  if [[ "$OWNL" == "$want" && $DN -gt 0 ]]; then pass "ownership: part $PART ran its $JN of the $DN pooled cases (its own numbers and no other)"; else fail "ownership: part $PART took the wrong pooled cases" "took: ${OWNL:0:60}... expected: ${want:0:60}..."; fi
+fi
 [[ -z "${SELFTEST_ONLY:-}" || $JN -gt 0 ]] || { bad=$((bad + 1)); echo "FAIL harness: SELFTEST_ONLY matched no case"; }
 if [[ -n "${SELFTEST_TIMING:-}" ]]; then
   sum=0; for v in "${!JMS[@]}"; do sum=$((sum + JMS[v])); done

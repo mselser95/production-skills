@@ -108,7 +108,8 @@ scripts/tests/landing-throughput-selftest.sh	1
 scripts/tests/lint-parallel-selftest.sh	34
 scripts/tests/module-rules-test-selftest.sh	9
 scripts/tests/monorepo-assembly-selftest.sh	34
-scripts/tests/monorepo-root-ci-selftest.sh	105
+scripts/tests/monorepo-root-ci-selftest.sh	52
+scripts/tests/monorepo-root-ci-b-selftest.sh	52
 scripts/tests/monorepo-root-lock-tamper-selftest.sh	6
 scripts/tests/monorepo-root-matrix-selftest.sh	58
 scripts/tests/monorepo-root-rules-selftest.sh	56

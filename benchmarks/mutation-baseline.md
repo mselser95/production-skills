@@ -130,7 +130,8 @@ master CI evidence (per-shard results.tsv) when it does.
 | `lint-parallel-selftest.sh` | 63 |
 | `module-rules-test-selftest.sh` | 50 |
 | `monorepo-assembly-selftest.sh` | 249 |
-| `monorepo-root-ci-selftest.sh` | 413 |
+| `monorepo-root-ci-selftest.sh` | 211 |
+| `monorepo-root-ci-b-selftest.sh` | 211 |
 | `monorepo-root-lock-tamper-selftest.sh` | 7 |
 | `monorepo-root-matrix-selftest.sh` | 214 |
 | `monorepo-root-rules-selftest.sh` | 293 |

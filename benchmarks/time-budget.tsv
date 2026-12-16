@@ -24,7 +24,6 @@ prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	82	over R37
 scripts/tests/ds-gallery-selftest.sh	69	over R37 budget: debt (CI median of the last 3 master runs)
 scripts/tests/install-hosts-b-selftest.sh	65	over R37 budget: debt (CI median of the last 3 master runs)
 scripts/tests/integration-train-a-selftest.sh	62	over R37 budget: debt (CI median of the last 3 master runs)
-scripts/tests/monorepo-root-ci-selftest.sh	105	over R37 budget: debt (CI median of the last 3 master runs)
 scripts/tests/prepush-checkfast-selection-selftest.sh	72	over R37 budget: debt (CI median of the last 3 master runs)
 scripts/tests/select-example-selftest.sh	93	over R37 budget: debt (CI median of the last 3 master runs)
 scripts/tests/sqlite-a-selftest.sh	66	over R37 budget: debt (CI median of the last 3 master runs)

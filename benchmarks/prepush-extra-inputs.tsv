@@ -43,6 +43,7 @@ _shared/probes/single-suite-run-a-selftest.sh	_shared/probes/single-suite-run-co
 _shared/probes/single-suite-run-b-selftest.sh	_shared/probes/single-suite-run-core.sh	_shared/probes/verify-standard.sh	prod-new/template/scripts/coverage.sh
 prod-new/modules/db-mysql/scripts/tests/mysql-selftest.sh	prod-new/modules/db-mysql
 scripts/tests/monorepo-root-ci-selftest.sh	prod-new/modules/monorepo-root	scripts/assemble.py	prod-new/template/.github/workflows	prod-new/template/Makefile	prod-new/modules/service-rust	prod-new/modules/service-python	prod-new/modules/service-node/template	:(glob)prod-new/modules/**/Makefile	:(glob)prod-new/modules/**/.github/workflows/*
+scripts/tests/monorepo-root-ci-b-selftest.sh	prod-new/modules/monorepo-root	scripts/assemble.py	prod-new/template/.github/workflows	prod-new/template/Makefile	prod-new/modules/service-rust	prod-new/modules/service-python	prod-new/modules/service-node/template	:(glob)prod-new/modules/**/Makefile	:(glob)prod-new/modules/**/.github/workflows/*
 scripts/tests/monorepo-root-tail-selftest.sh	prod-new/modules/monorepo-root	prod-new/modules/design-system	prod-new/modules/service-python	prod-new/modules/service-rust	scripts/assemble.py	scripts/tests/lib/monorepo-root-fixture.sh	prod-new/template/Makefile	prod-new/template/.github/workflows
 scripts/tests/monorepo-root-rules-selftest.sh	prod-new/modules/monorepo-root	prod-new/modules/design-system	prod-new/modules/service-python	prod-new/modules/service-rust	scripts/assemble.py	scripts/tests/lib/monorepo-root-fixture.sh	prod-new/template/Makefile	prod-new/template/.github/workflows
 scripts/tests/monorepo-root-matrix-selftest.sh	prod-new/modules/monorepo-root	prod-new/modules/design-system	prod-new/modules/service-python	prod-new/modules/service-rust	scripts/assemble.py	scripts/tests/lib/monorepo-root-fixture.sh	prod-new/template/Makefile	prod-new/template/.github/workflows
@@ -78,6 +79,7 @@ scripts/tests/prepush-budget-selftest.sh	scripts/prepush-guard.sh	benchmarks/pre
 # post-submit failure shows one suite alone would have caught it.
 @catcher	scripts/tests/pr-workflow-graph-selftest.sh	f2df7fb9 pr.yaml job graph (coupling #2)
 @catcher	scripts/tests/monorepo-root-ci-selftest.sh	2e14680b, 0ee04062 template pr.yaml / Makefile
+@catcher	scripts/tests/monorepo-root-ci-b-selftest.sh	2e14680b, 0ee04062 template pr.yaml / Makefile
 @catcher	_shared/probes/acceptance-audit-selftest.sh	88bfeea4 template Makefile
 @catcher	scripts/tests/template-vendored-list-selftest.sh	VENDORED list (coupling #3, #5: 40476c9c, fab84e08)
 @catcher	scripts/tests/time-budget-check-selftest.sh	stale time-budget.tsv (coupling #6: c96c48a1)
