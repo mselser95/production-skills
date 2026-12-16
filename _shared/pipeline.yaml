@@ -42,9 +42,9 @@ artifacts:
   - {id: test-files, format: test-provenance}                   # prod-implement/SKILL.md:32-33, _shared/formats/test-provenance.md:1-4
   - {id: candidate-tests, format: test-provenance}              # prod-test-synth/SKILL.md:29-31
   - {id: module-selection, format: module-selection}            # prod-architect/SKILL.md:27, _shared/formats/module-selection.schema.json:1-5
-  - {id: adr, format: adr, known: "format-exists F3"}           # prod-architect/SKILL.md:27 (the ADR; no file under _shared/formats)
-  - {id: findings, format: findings, known: "format-exists F1"} # prod-review/SKILL.md:36, prod-review/SKILL.md:172-182 (inline), prod-implement/SKILL.md:30-31
-  - {id: implemented-report, format: implemented-report, known: "format-exists F2"} # prod-implement/SKILL.md:137-150, prod-implement/SKILL.md:157-159
+  - {id: adr, format: adr}           # prod-architect/SKILL.md:27 (the ADR), _shared/formats/adr.md:1-8
+  - {id: findings, format: findings} # prod-review/SKILL.md:36, prod-review/SKILL.md:172-182 (inline), prod-implement/SKILL.md:30-31, _shared/formats/findings.md:1-8
+  - {id: implemented-report, format: implemented-report} # prod-implement/SKILL.md:137-150, prod-implement/SKILL.md:157-159, _shared/formats/implemented-report.md:1-6
   - {id: risks}                                                 # prod-architect/SKILL.md:27
   - {id: implementation-branch}                                 # prod-implement/SKILL.md:32
   - {id: gap-report}                                            # prod-bootstrap/SKILL.md:62, prod-bootstrap/SKILL.md:214-222
