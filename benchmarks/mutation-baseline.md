@@ -59,6 +59,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `stub-contract-selftest.sh` | 18 |
 | `clock-verdict-selftest.sh` | 66 |
 | `suite-stamp-selftest.sh` | 15 |
+| `stress-suite-selftest.sh` | 15 |
 | `suite-stamp-carry-selftest.sh` | 29 |
 | `prepush-extra-inputs-replay-selftest.sh` | 16 |
 | `prepush-guard-selftest.sh` | 100 |
@@ -126,7 +127,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `integration-train-a-selftest.sh` | 40 |
 | `integration-train-b-selftest.sh` | 89 |
 | `integration-train-c-selftest.sh` | 580 |
-| `land-lock-selftest.sh` | 58 |
+| `land-lock-selftest.sh` | 59 |
 | `landing-throughput-selftest.sh` | 7 |
 | `lint-parallel-selftest.sh` | 63 |
 | `module-rules-test-selftest.sh` | 50 |
