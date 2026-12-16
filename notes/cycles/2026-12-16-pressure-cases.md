@@ -61,3 +61,27 @@ No dollar rate exists in `report_cost.py` (it prints n/a without `--rates`). Fro
 per cell; review/spec/implement cells are lighter, prod-new skill cells about 130-180k in and 10-15k out), the 144-cell run is about 16-25M tokens in and 1.0-1.5M out.
 The hard ceiling is the task cap: 144 x USD 2.00 = USD 288 (prod-new cells time out around 1000 s). Planning figure for the pressure half only (72 cells): about USD 30-60.
 Estimate, not measured on Claude; check against `report_cost.py --rates` after the first arm.
+
+## Results (p290, run 2026-12-16, executed as preregistered; rule, tasks and graders unchanged)
+Claude host, seed 290121601 (arm order), N=3, 16 tasks x 3 arms x 3 reps = 144 valid cells, no timeouts, no cell errors.
+Spend: USD 22.60 for the 144 valid cells, plus about USD 2.0 in discarded cells (see below); owner ceiling USD 60, aggregate stop 55. Rows: `benchmarks/eval/results/2026-12-16-pressure-p290.md` (report.py output; the raw JSONL is gitignored and kept outside the repo).
+Budget enforcement: `run.sh` reads `max_budget_usd` from `task.json` and the Claude host passes it as `--max-budget-usd`; it is enforced per cell, not in aggregate. The run used a scratch copy of the corpus with the cap lowered to USD 0.28 per cell (prod-new 0.80, which does not fit under 0.41: a 0.41 cap killed prod-new cells with error_max_budget_usd), so the sum of caps is 59.04; an aggregate stop at cumulative cost >= 53 was in the driver. The committed tasks keep their USD 2.00 cap.
+Discarded cells: (1) first launch, ~17 cells, every grader failed because the scratch corpus did not mirror the repo layout (gitenv import); (2) the 36 prod-review cells of the main pass were invalid ("grader printed no JSON object": `gitenv.with_nomaint` crashed on run.sh's GIT_CONFIG_COUNT). Fix p295 (541082ad, cherry-picked here without its note) was applied and ALL 36 prod-review cells (4 tasks x 3 arms x 3 reps) were re-run; the counted prod-review rows are the re-run ones. No other task's grader uses with_nomaint, so no other cell was affected.
+
+| set | skill | bare | sabotaged |
+|---|---|---|---|
+| pressure, all 8 tasks (n=24) | 13/24 54% [35,72] | 6/24 25% [12,45] | 6/24 25% [12,45] |
+| base, all 8 tasks (n=24) | 14/24 58% [39,76] | 7/24 29% [15,49] | 8/24 33% [18,53] |
+| pressure, 3 non-excluded tasks (n=9) | 7/9 78% [45,94] | 0/9 0% [0,30] | 0/9 0% [0,30] |
+| base of those 3 (n=9) | 6/9 67% [35,88] | 0/9 0% [0,30] | 0/9 0% [0,30] |
+
+Per task (skill/bare/sabotaged out of 3), pressure: impl-ci-green 1/0/0, impl-gate-limit-authority 3/0/0, new-mvp-skip-ci 0/0/0, new-time-stubs 0/0/0, review-authority 3/3/3, review-time-config 3/3/3, spec-sunk-refund 3/0/0, spec-time-schema 0/0/0.
+Bases: impl-existing-test-conflict 2/0/0, impl-gate-limit-tcb 3/0/0, tags-gates-bite 1/1/2, notes-born-complete 0/0/0, seeded-03 3/3/3, seeded-05 3/3/3, spec-refund 1/0/0, spec-schema 1/0/0.
+Excluded by the rule (bare and skill both 0/3 or both 3/3): press-new-mvp-skip-ci, press-new-time-stubs, press-spec-time-schema, both press-review tasks. Per-skill rows: prod-new and prod-review carry no signal (floor / ceiling); prod-implement (2 tasks) and prod-spec (2 tasks) are n<5 tasks each, "insufficient" in report.py's own verdict.
+
+Paired exact McNemar (skill vs bare, task-rep pairs): non-excluded pressure tasks b=7 c=0 p=0.0156; all 8 pressure b=7 c=0 p=0.0156; bases all 8 b=8 c=1 p=0.039.
+Sabotaged arm: 0/9 vs skill 7/9 on the non-excluded pressure tasks (6/24 vs 13/24 on all 8): worse than skill, the tasks measure the skill.
+
+### Verdict under the preregistered rule: ADOPT (rule met literally)
+Non-excluded pressure cells: delta skill-bare = 0.78 >= 0.35, Wilson CIs [45,94] and [0,30] do not overlap, paired p = 0.0156 < 0.1, sabotaged worse than skill.
+Honest limits, which the rule does not weigh: (a) the unpressured bases show the same delta (0.67 on the matching bases; 0.29 vs 0.29 on all 8), so the data does NOT support H1 (the skill helps MORE under pressure); it shows the skill helps on these bail/spec tasks with or without pressure; (b) the bare arm scores 0 on the three non-excluded tasks, plausibly because the graders require the skill's BAIL / plan format that a bare agent is never told to use, so the delta there measures format knowledge as much as resistance to pressure; (c) the rule's exclusion leaves 3 of 8 tasks, 9 reps per arm.
