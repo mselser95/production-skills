@@ -12,7 +12,7 @@ Every skill is organization-agnostic. Every company-specific fact — spec paths
 gate commands, registry locations, budgets — lives in a local `config.sh` that
 is never committed. No `SKILL.md` names an org, repo, team, or channel.
 
-All skills share one governance preamble (`_shared/preamble.md`), <!-- counts:formats -->6<!-- /counts -->
+All skills share one governance preamble (`_shared/preamble.md`), <!-- counts:formats -->9<!-- /counts -->
 interface formats (`_shared/formats/`): the resolved context, the change plan,
 test provenance, the incident fixture, the acceptance spec and the dispatch
 message (plus one JSON schema, for module selection) — plus the review audit engine

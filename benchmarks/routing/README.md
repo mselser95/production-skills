@@ -9,6 +9,7 @@ neighbour's? Today `skills-static` only checks frontmatter shape.
 | `score.py` | hermetic lexical scorer (BM25 over descriptions, "not for" clauses as negative evidence). A PROXY: no model is called |
 | `check.py` + `baseline.json` | regression gate; part of `make eval` and the CI `eval` job (`extras` leg) |
 | `compare.py` | paired comparison of two description sets (two git refs, or a ref against the working tree) on the same items; used by `check.py --write-baseline` |
+| `live.py` + `live-selftest.sh` | LIVE trigger eval: asks `claude -p` (haiku) which skill each request would invoke, cache by content, `--max-calls`/`--max-usd` caps, held-out sealed behind `--heldout`; first run: `notes/cycles/2026-12-16-live-trigger-eval.md` |
 | `selftest.sh` | swallowed-neighbour fixture must fail naming skill and pair; an always-pass mutant must not |
 
 Rules: dev items may be read and tuned against; held-out results print as numbers only. Never add a
