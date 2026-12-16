@@ -224,3 +224,4 @@ scripts/tests/stress-suite-selftest.sh	.
 scripts/tests/runner-dataset-selftest.sh	.
 scripts/tests/fetch-pinned-selftest.sh	.
 scripts/tests/skill-impact-selftest.sh	.
+scripts/tests/validate-findings-selftest.sh	.

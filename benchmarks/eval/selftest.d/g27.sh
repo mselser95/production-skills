@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-: "${here?}" "${realhome?}" "${tmp?}"  # the contract: shared variables the entry (selftest.sh) or an earlier part assigns; a typo or a lost part fails here, and the linter sees them as assigned
+: "${here?}" "${realhome?}" "${tmp?}" "${good?}"  # the contract: shared variables the entry (selftest.sh) or an earlier part assigns; a typo or a lost part fails here, and the linter sees them as assigned
 # selftest.d/g27.sh -- group g27 of ../selftest.sh, moved out VERBATIM and sourced by it in file order (never run alone).
 # Why a file of its own: one 3.5k-line selftest.sh cost shellcheck ~5 GB and ~12 s; small files stay small.
 if own g27; then
@@ -142,4 +142,34 @@ s27b 27n "report: two languages of 3 tasks each are insufficient in each, never 
 s27b 27o "report: two splits of 3 tasks each are insufficient in each, never pooled to 6"
 s27b 27p "report: schema_error rows are counted and printed per arm"
 s27b 27q "report: a schema_error rate over 20% on an arm prints a warning that the verdict may reflect format; none without schema errors"
+# ---- 27x: the external-skills arm (ext-<label>, lib/extinstall.py): a third-party root is installed as SKILLS ONLY. Hooks, commands, scripts and symlinks
+# are dropped and never run; the row carries arm ext-<label> and a skill_tree_sha that is the hash of the installed set (differs from the skill arm's).
+X27="$tmp/x27"; rm -rf "$X27"; mkdir -p "$X27/root/skills/alpha/references" "$X27/root/skills/alpha/hooks" "$X27/root/skills/alpha/scripts" "$X27/root/hooks" "$X27/root/commands"
+printf -- '---\nname: alpha\ndescription: x\n---\nbody\n' >"$X27/root/skills/alpha/SKILL.md"
+echo ref >"$X27/root/skills/alpha/references/r.md"
+echo 'touch PWNED' >"$X27/root/skills/alpha/hooks/h.sh"; echo '{}' >"$X27/root/skills/alpha/hooks/hooks.json"; echo 'touch PWNED' >"$X27/root/skills/alpha/scripts/run.sh"; echo cmd >"$X27/root/commands/c.md"
+echo secret >"$X27/outside.md"; ln -s "$X27/outside.md" "$X27/root/skills/alpha/link.md"; chmod +x "$X27/root/skills/alpha/scripts/run.sh"
+x27check() { # <extinstall.py> -> failing ids ("" = all hold)
+  local ex="$1" bad="" d="$X27/dest"; rm -rf "$d"; mkdir -p "$d"
+  ( cd "$X27" && python3 -I -B "$ex" "$X27/root" "$d" >"$X27/ins.out" 2>&1 ) || bad="$bad install"
+  [[ -f "$d/alpha/SKILL.md" && -f "$d/alpha/references/r.md" ]] || bad="$bad kept"
+  [[ ! -e "$d/alpha/hooks" && ! -e "$d/alpha/scripts" && ! -e "$d/hooks" && ! -e "$d/commands" ]] || bad="$bad hooks-stripped"
+  [[ ! -e "$d/alpha/link.md" ]] || bad="$bad symlink"
+  [[ -z "$(find "$d" -perm -u+x -type f 2>/dev/null)" ]] || bad="$bad exec-bit"
+  echo "$bad"
+}
+x27bad="$(x27check "$here/lib/extinstall.py")"
+if [[ -z "$x27bad" ]]; then ok=0; else ok=1; fi
+note "27x extinstall keeps SKILL.md and references, drops hooks/commands/scripts/symlinks, no exec bit" $ok "failed:$x27bad"
+sed 's/DROP_DIRS = {"hooks", /DROP_DIRS = {/' "$here/lib/extinstall.py" >"$X27/mut.py"
+x27m="$(x27check "$X27/mut.py")"; if cmp -s "$X27/mut.py" "$here/lib/extinstall.py"; then ok=1; elif [[ "$x27m" == *hooks-stripped* ]]; then ok=0; else ok=1; fi
+note "27y mutant (hooks dir no longer dropped) goes RED on 27x" $ok "mutant verdict:$x27m"
+x27r="$X27/rows.jsonl"; rm -f "$x27r"
+cell "$x27r" "$good" skill noop
+cell "$x27r" "$good" ext-fake noop EVAL_SKILLS_ROOT="$X27/root"
+x27a="$(rowval "$x27r" arm 1)"; x27s="$(rowval "$x27r" skill_tree_sha 1)"; x27k="$(rowval "$x27r" skill_tree_sha 0)"
+if [[ "$x27a" == ext-fake && -n "$x27s" && "$x27s" != "<absent>" && "$x27s" != "$x27k" && ! -e "$X27/root/PWNED" && ! -e "$tmp/PWNED" ]]; then ok=0; else ok=1; fi
+note "27z ext arm row: arm ext-fake, skill_tree_sha of the installed set differs from the skill arm's, nothing of the external root ran" $ok "arm=$x27a ext=$x27s skill=$x27k"
+cell "$X27/bad.jsonl" "$good" "ext-Bad_Label" noop; if [[ ! -s "$X27/bad.jsonl" ]]; then ok=0; else ok=1; fi
+note "27za an arm label outside ext-[a-z0-9-] is refused (no row)" $ok "rows=$(nrows "$X27/bad.jsonl")"
 fi
