@@ -128,6 +128,13 @@ if sys.platform.startswith("linux"):
             out += c
         os.close(m)
         res.append("tiocsti %s %s" % (on, AR(b"INJECTED" in out)))
+    if res[-2].endswith(" R"):  # this kernel has TIOCSTI switched off (dev.tty.legacy_tiocsti=0, the default on current Ubuntu): nothing to prove here
+        res[-2:] = ["tiocsti 0 NA", "tiocsti 1 NA"]
+    # /dev/tty is never granted: opening it for write is a permission error confined (unconfined: ENXIO without a terminal, or success)
+    code = ("import os\ntry:\n os.close(os.open('/dev/tty', os.O_WRONLY)); print('TTY open')\nexcept PermissionError: print('TTY denied')\nexcept OSError: print('TTY other')\n")
+    for on in (0, 1):
+        r = run(code, on)
+        res.append("dev-tty %s %s" % (on, AR("TTY denied" not in r["so"])))
     # trap 8: a deny path reached through a symlink to a granted dir is refused (fail closed), not silently opened up
     for on in (0, 1):
         d = tempfile.mkdtemp(prefix="sym.", dir=BASE)
@@ -141,8 +148,10 @@ if sys.platform.startswith("linux"):
     bad = tempfile.mkdtemp(prefix="badlib.", dir=BASE)
     open(os.path.join(bad, "landlock_exec.py"), "w").write("import sys\nsys.exit(3)\n")
     saved = gs.LIB; gs.LIB = bad
+    r0 = run("print(1)", 0)
     r = run("print(1)", 1)
     gs.LIB = saved
+    res.append("fail-closed 0 %s" % ("R" if r0.get("fail") else "A"))
     res.append("fail-closed 1 %s" % ("R" if r.get("fail") else "A"))
     # the opt-out is logged
     err = subprocess.run([sys.executable, "-I", "-B", "-c", "import sys;sys.path.insert(0,%r);import grader_sandbox as g,os;os.environ['X']='0';print(g.sandbox_prefix('/nonexistent','/nonexistent','X',{}))" % LIB],
@@ -155,7 +164,7 @@ s28() { # <id> <what> <name> [<name> ...]: every named probe must read A with th
   local id="$1" what="$2" n bad=""; shift 2
   [[ "$S28RC" == 0 ]] || bad="driver rc=$S28RC: $(tail -c 300 "$S28/drive.err")"
   for n in "$@"; do
-    if grep -qx "$n 0 NA" <<<"$S28R"; then echo "  note  $id: $n not exercised, this host refuses the syscall even with the sandbox off"; continue; fi
+    if grep -qx "$n 0 NA" <<<"$S28R"; then echo "  note  $id: $n not exercised, this host cannot exercise it (syscall or TIOCSTI refused, or no controlling tty) even with the sandbox off: SKIPPED, not proven here"; continue; fi
     grep -qx "$n 0 A" <<<"$S28R" || bad="$bad [$n sandbox off is not ACCEPTED: $(grep "^$n 0 " <<<"$S28R")]"
     grep -qx "$n 1 R" <<<"$S28R" || bad="$bad [$n sandbox on is not REJECTED: $(grep "^$n 1 " <<<"$S28R")]"
   done
@@ -172,11 +181,12 @@ if [[ "$(uname -s)" == Linux ]]; then
   s28 28h "grader sandbox (linux): an abstract unix socket connect (also as on a kernel below Landlock ABI 6) is ACCEPTED off, REJECTED on" abstract-socket abstract-socket-oldabi
   s28 28i "grader sandbox (linux): io_uring_setup is ACCEPTED off, REJECTED on" io_uring
   s28 28j "grader sandbox (linux): TIOCSTI on the step's terminal is ACCEPTED off, REJECTED on" tiocsti
+  s28 28l "grader sandbox (linux): /dev/tty is not granted (opening it is a permission error confined, never off)" dev-tty
   s28 28k "grader sandbox (linux): a deny path that is a symlink into a granted dir is ACCEPTED off, REJECTED (fail closed) on" deny-symlink
   s28 28f "grader sandbox (linux): a mechanism that cannot load fails CLOSED, the step does not run" fail-closed
   ok=1; grep -qx "optout-logged 0 R" <<<"$S28R" && ok=0
   note "28g grader sandbox (linux): the explicit opt-out returns no prefix and logs an UNSANDBOXED warning" $ok "$S28R"
 else
-  for c in 28e 28f 28g 28h 28i 28j 28k; do note "$c grader sandbox (linux only): n/a on $(uname -s) [not run]" 0 ""; done
+  for c in 28e 28f 28g 28h 28i 28j 28k 28l; do note "$c grader sandbox (linux only): n/a on $(uname -s) [not run]" 0 ""; done
 fi
 fi
