@@ -70,6 +70,42 @@ ls "${TMPDIR:-/tmp}"/tmp*' a.sh)"
 red "sh: /tmp glob BEFORE any private TMPDIR is not excused by a later export" SHAREDGLOB "$(fx s10 'ls /tmp/x*
 export TMPDIR=/x' a.sh)"
 
+# 3b. POOLPID fixtures (a `$$`-named file in a script that runs background-subshell jobs)
+PP='$$'
+POOL='( job ) &'
+red "sh: >file.\$\$ in a pooled script" POOLPID "$(fx p1 "$POOL
+fn >\"\$d.out.$PP\" 2>/dev/null; mv \"\$d.out.$PP\" \"\$d.out\"" a.sh)"
+red "sh: tmp=\$d/.e.\$\$ assignment in a pooled script" POOLPID "$(fx p2 "$POOL
+  tmp=\$cdir/.e.$PP" a.sh)"
+green "sh: mktemp per call" "$(fx p3 "$POOL
+to=\$(mktemp \"\$d.out.XXXXXX\"); fn >\"\$to\"" a.sh)"
+green "sh: BASHPID in the name" "$(fx p4 "$POOL
+fn >\"\$d.out.\${BASHPID}\"; me=\${BASHPID:-$PP}" a.sh)"
+green "sh: \$\$ file in a script with no pooled jobs" "$(fx p5 "fn >\"\$d.out.$PP\"" a.sh)"
+green "sh: \$\$ inside a quoted string is data" "$(fx p6 "$POOL
+mut 'x >/dev/null' 'proj=\"p-$PP\"'" a.sh)"
+
+# 3c. the REAL race, forced: two pooled jobs asking step_cached for one key while its answer is slow. `$$` is the parent's pid in both, so
+# they shared one temp file and each saw the other's truncation (monorepo-root-ci part a, 2026-12-16: empty script, exit 1, no output).
+# The function text is read from the script itself.
+repro() { local src="$1" w="$T/repro.$2"; rm -rf "$w"; mkdir -p "$w/m"; echo "wf: x" > "$w/m/wf.yml"
+  ( export SCD="$w/sc" WF=wf.yml; mkdir -p "$SCD"
+    eval "$(awk '/^step_cached\(\)/{p=1} p{print} p&&/; }$/{exit}' "$src")"
+    # mv is held until B's answer function has started (B has opened its temp file): A has written its answer and not yet committed it when B (no verdict yet) truncates the shared name
+    mv() { : > "$w/atmv"; local n=0; until [[ -e "$w/bstart" || $((n += 1)) -gt 5000 ]]; do :; done; command mv "$@"; }
+    slow() { if [[ -e "$w/started" ]]; then : > "$w/bstart"; sleep 1; else : > "$w/started"; fi; echo answer; }
+    one() { step_cached slow "$w/m" j n >"$w/$1.out" 2>/dev/null; }
+    one A & n=0; until [[ -e "$w/atmv" || $((n += 1)) -gt 5000 ]]; do :; done; one B & wait ) 2>/dev/null
+  [[ "$(cat "$w/A.out" 2>/dev/null)" == answer && "$(cat "$w/B.out" 2>/dev/null)" == answer ]]; }
+tgt="$root/scripts/tests/monorepo-root-ci-selftest.sh"
+if [[ -f "$tgt" ]] && grep -q '^step_cached()' "$tgt"; then
+  if repro "$tgt" real; then pass "step_cached: two racing jobs on one key both get the whole answer"; else fail "step_cached race" "a racing job saw a truncated or empty answer"; fi
+  sed 's/mktemp "\$d.out.XXXXXX"/echo "$d.out.$$"/; s/mktemp "\$d.rc.XXXXXX"/echo "$d.rc.$$"/' "$tgt" > "$T/prefix.sh"
+  if grep -q 'echo "\$d.out.\$\$"' "$T/prefix.sh" && ! repro "$T/prefix.sh" mut; then pass "RED   step_cached with the shared \$\$ name loses the answer"; else fail "RED   step_cached mutation did not reproduce the race"; fi
+else
+  fail "step_cached repro: monorepo-root-ci-selftest.sh has no step_cached"
+fi
+
 # 4. allowlist semantics
 d="$(fx a1 'rm -rf /tmp/run-*' a.sh)"
 printf '%s\n' 'SHAREDGLOB | a.sh | /tmp/run- | fixture: text only' > "$T/al.ok"
