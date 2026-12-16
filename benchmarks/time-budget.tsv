@@ -23,7 +23,6 @@ prod-new/modules/service-elixir/scripts/tests/service-elixir-b-selftest.sh	77	ov
 # --- over the default, measured in CI (ci-durations.py --write)
 _shared/probes/single-suite-run-b-selftest.sh	79	over R37 budget: debt (CI median of the last 3 master runs)
 _shared/probes/single-suite-run-c-selftest.sh	63	over R37 budget: debt (CI median of the last 3 master runs)
-scripts/tests/install-hosts-selftest.sh	88	over R37 budget: debt (CI median of the last 3 master runs)
 scripts/tests/monorepo-assembly-selftest.sh	63	over R37 budget: debt (CI median of the last 3 master runs)
 scripts/tests/monorepo-root-tail-selftest.sh	69	over R37 budget: debt (CI median of the last 3 master runs)
 scripts/tests/pr-workflow-graph-selftest.sh	65	over R37 budget: debt (CI median of the last 3 master runs)

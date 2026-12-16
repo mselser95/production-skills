@@ -118,8 +118,9 @@ master CI evidence (per-shard results.tsv) when it does.
 | `gate-run-cached-selftest.sh` | 109 |
 | `go-unit-root-selftest.sh` | 145 |
 | `host-live-smoke-selftest.sh` | 94 |
+| `install-hosts-a-selftest.sh` | 12 |
+| `install-hosts-b-selftest.sh` | 42 |
 | `install-hosts-mutations-selftest.sh` | 41 |
-| `install-hosts-selftest.sh` | 52 |
 | `install-hosts-smoke-selftest.sh` | 27 |
 | `integration-train-a-selftest.sh` | 40 |
 | `integration-train-b-selftest.sh` | 89 |
