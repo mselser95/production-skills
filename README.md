@@ -233,6 +233,12 @@ This repo is shell, Python and markdown; its gates run from the checkout.
   template). `STATE.md` is the running log of the long-lived goal for this repo.
   `QUICKSTART.md` is the short path for a newcomer.
 
+## License
+
+All rights reserved. This repository is proprietary: nobody may use, copy,
+modify or distribute it without the owner's prior written permission. See
+[`LICENSE`](LICENSE); enquiries via https://github.com/mselser95.
+
 ## Counts are generated
 
 Every number in this file that comes from the tree sits inside a marked
