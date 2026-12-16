@@ -193,7 +193,7 @@ scripts/tests/stub-contract-selftest.sh	.
 scripts/tests/clock-verdict-selftest.sh	.
 _shared/probes/write-mask-check-selftest.sh	_shared/probes/write-mask-check-selftest.sh	_shared/probes/write-mask-check.sh	tool:env
 scripts/tests/prepush-budget-selftest.sh	.
-scripts/tests/prepush-checkfast-selection-selftest.sh	.
+scripts/tests/prepush-checkfast-selection-selftest.sh	scripts/tests/prepush-checkfast-selection-selftest.sh	scripts/prepush-guard.sh	scripts/evidence-record.sh	scripts/rules-check.py	docs/RULES.md	benchmarks/prepush-extra-inputs.tsv	benchmarks/suite-inputs.tsv	benchmarks/selftest-weights.tsv	benchmarks/prepush-eval-weights.tsv	benchmarks/eval/selftest.sh	benchmarks/eval/selftest.d	scripts/private-gocache.sh	scripts/run-once.sh	tool:env	tool:mv	tool:timeout	tool:xargs
 scripts/tests/prepush-extra-inputs-replay-selftest.sh	scripts/tests/prepush-extra-inputs-replay-selftest.sh	scripts/prepush-guard.sh	benchmarks/eval/selftest.sh	benchmarks/eval/selftest.d	benchmarks/prepush-eval-weights.tsv	benchmarks/prepush-extra-inputs.tsv	benchmarks/selftest-weights.tsv	benchmarks/suite-inputs.tsv	tool:env	tool:mv
 scripts/tests/doctor-selftest.sh	.
 scripts/tests/prepush-guard-selftest.sh	.
