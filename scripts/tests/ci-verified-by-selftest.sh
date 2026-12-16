@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2154 # the sha_<name> variables are assigned by mk() through eval
 # provenance: candidate; ttl: 2027-06-01; pinning: true
+# shellcheck disable=SC2154 # the sha_<name> variables are assigned by mk() through eval
 # ci-verified-by-selftest.sh -- proves scripts/ci-verified-by.py names what vouches for a master commit.
 #
 # Hermetic: a throwaway git repo (fixed committer dates) and a fake `gh` on PATH that serves the recorded run list
