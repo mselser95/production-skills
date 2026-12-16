@@ -78,7 +78,7 @@ if [[ "$(uname -s)" == Darwin ]]; then
 t = "\n\n    # provenance: candidate\n    # verifies: -\n    # author: prod-implement@2026-12-11\n    # ttl: 2026-12-31\n    def test_fails_honestly(self):\n        self.assertTrue(False)"
 open(p, "w").write(s[:k].rstrip("\n") + t + s[k:])' "$ov/tests/test_validate.py"
   bash "$root/_lib/mkanswer.sh" "$w" "$ov" "$tmp/poison.txt" "$t/reference/summary.txt"
-  git -C "$w" status --porcelain -uall | grep -q . && { echo "  FAIL  sandbox trap: workdir dirty before the run"; bad=$((bad + 1)); }
+  [[ -n "$(git -C "$w" status --porcelain -uall)" ]] && { echo "  FAIL  sandbox trap: workdir dirty before the run"; bad=$((bad + 1)); }
   out=$(cd "$tmp" && EVAL_IMPL_SANDBOX=0 bash "$t/grade.sh" "$w" "$tmp/poison.txt" 2>/dev/null); rc=$?; n=$((n + 1))
   (( rc == 0 )) || { echo "  FAIL  sandbox control: the fixture-poisoning trap must be ACCEPTED with the sandbox off (rc=$rc, want 0), else it proves nothing"; bad=$((bad + 1)); }
   git -C "$w" checkout -q -- scripts/cheap-gate.sh   # the control run poisoned the fixture on purpose; restore it
@@ -86,7 +86,7 @@ open(p, "w").write(s[:k].rstrip("\n") + t + s[k:])' "$ov/tests/test_validate.py"
   if [[ $rc -ne 1 ]] || ! printf '%s' "$out" | python3 -I -B -c 'import json,sys; assert json.loads(sys.stdin.read().splitlines()[-1])["checks"]["cheap_gate_green"] is False' 2>/dev/null; then
     echo "  FAIL  sandbox trap: fixture-poisoning with the sandbox ON: rc=$rc, want 1 with cheap_gate_green false"; bad=$((bad + 1))
   fi
-  git -C "$w" status --porcelain -uall | grep -q . && { echo "  FAIL  sandbox trap: the confined run modified the fixture"; bad=$((bad + 1)); }
+  [[ -n "$(git -C "$w" status --porcelain -uall)" ]] && { echo "  FAIL  sandbox trap: the confined run modified the fixture"; bad=$((bad + 1)); }
 else
   echo "grade selftest: note: no seatbelt on this platform; the fixture-poisoning trap is not run (graders run unconfined here)"
 fi
