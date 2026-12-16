@@ -129,11 +129,9 @@ out=$(awk -v strict="$strict" -v imgscan="$imgscan" '
   }
   function endfile() {
     flush_job()
-    if (imgscan == 1 && fbuilds > 0) {
-      if (!scan_run) { printf "PERMS %s:1  has an image build but no `run:` calls vuln-scan.sh: the built image is never scanned for known vulnerabilities (--require-image-scan)\n", curfile; nbad++ }
-      else if (!scan_dig) { printf "PERMS %s:1  vuln-scan.sh runs but no `VULN_SCAN_IMAGE_DIGEST: ${{ ...outputs.digest }}`: the scan is not bound to the attested image digest (--require-image-scan)\n", curfile; nbad++ }
-    }
-    fbuilds = 0; scan_run = 0; scan_dig = 0
+    # rule 8 is judged over ALL scanned files (the build may live in a reusable workflow, the scan in its caller)
+    if (fbuilds > 0 && buildfile == "") buildfile = curfile
+    fbuilds = 0
     if (!seen_top && FILENAME != "") { printf "PERMS %s:1  no top-level `permissions:` (the token falls back to the repo default)\n", FILENAME; nbad++ }
   }
   function perm_entry(scope, val, where) {
@@ -221,6 +219,10 @@ out=$(awk -v strict="$strict" -v imgscan="$imgscan" '
   }
   END {
     endfile()
+    if (imgscan == 1 && buildfile != "") {
+      if (!scan_run) { printf "PERMS %s:1  has an image build but no `run:` in any scanned workflow calls vuln-scan.sh: the built image is never scanned for known vulnerabilities (--require-image-scan)\n", buildfile; nbad++ }
+      else if (!scan_dig) { printf "PERMS %s:1  vuln-scan.sh runs but no `VULN_SCAN_IMAGE_DIGEST: ${{ ...outputs.digest }}`: the scan is not bound to the attested image digest (--require-image-scan)\n", buildfile; nbad++ }
+    }
     printf "COUNT %d %d %d %d\n", nfiles + 0, njobs + 0, nbad + 0, nbuilds + 0
   }
 ' ${files[@]+"${files[@]}"})

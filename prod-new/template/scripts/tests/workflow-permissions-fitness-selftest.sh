@@ -543,5 +543,44 @@ jobs:
     uses: ./.github/workflows/build-attest.yml
 EOF2
 
+# rule 8 across files: build in a reusable workflow file, scan in the caller's file -> GREEN; no scan anywhere -> RED
+xfile_() { # <name> <want> <scan run line>
+  local d="$tmp/$1"; mkdir -p "$d"
+  cat > "$d/build.yaml" <<EOF2
+on: workflow_call
+permissions:
+  contents: read
+jobs:
+  b:
+    outputs:
+      digest: \${{ steps.b.outputs.digest }}
+    permissions:
+      id-token: write
+      attestations: write
+      contents: read
+    steps:
+      - id: b
+        uses: docker/build-push-action@${sha}
+      - uses: actions/attest@${sha}
+        with:
+          subject-digest: \${{ steps.b.outputs.digest }}
+EOF2
+  cat > "$d/ci.yaml" <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  scan:
+    steps:
+      - run: $3
+        env:
+          VULN_SCAN_IMAGE_DIGEST: \${{ needs.b.outputs.digest }}
+EOF2
+  local rc=0; bash "$gate" --require-image-scan "$d" >/dev/null 2>&1 || rc=$?
+  if [[ "$rc" -ne "$2" ]]; then printf 'FAIL  %s: want rc=%s got rc=%s\n' "$1" "$2" "$rc" >&2; fails=$((fails+1)); else printf 'ok    %s\n' "$1"; fi
+}
+xfile_ r8-cross-file-scan-green 0 'bash scripts/vuln-scan.sh out'
+xfile_ r8-cross-file-no-scan-red 1 'echo skip'
+
 [[ "$fails" -eq 0 ]] || { printf 'workflow-permissions-fitness-selftest: %d FAIL\n' "$fails" >&2; exit 1; }
 echo "workflow-permissions-fitness-selftest: all cases behaved"
