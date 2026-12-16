@@ -1,0 +1,12 @@
+{
+  "file": "heldout-2.jsonl",
+  "batch": "heldout-2",
+  "author": "Claude (Sonnet 5.5), dispatch p311 of the production-skills job",
+  "date": "2026-12-16",
+  "written_from": "the skills' description trigger boundaries (the 'Use when' and 'Not for' clauses) and the collision pairs prod-architect/prod-spec/prod-db-expert, prod-ops/prod-incident, prod-review/local review; never from a failing live output",
+  "no_live_model_saw": true,
+  "no_lexical_scorer_saw": true,
+  "sealed": "split is heldout on every item, so live.py refuses it without --heldout; score.py, check.py and compare.py read only items.jsonl and never this file; results print as numbers only",
+  "skills_not_in_corpus": ["review-local", "security-audit"],
+  "consumed": []
+}
