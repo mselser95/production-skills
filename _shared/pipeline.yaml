@@ -86,7 +86,7 @@ stages:
   - {id: prod-implement.iterate, skill: prod-implement, entry: true, consumes: [resolved-context, change-plan], consumes_optional: [acceptance-spec, findings], produces: [implementation-branch, test-files], next: [prod-implement.presubmit], back: [prod-spec.resolve]}   # prod-implement/SKILL.md:29-34, 52-60, 85, 131-134
   - {id: prod-implement.presubmit, skill: prod-implement, consumes: [implementation-branch], produces: [implemented-report], next: [prod-review.audit]}   # prod-implement/SKILL.md:135-150, AGENTS.md:30-31
   - {id: prod-review.audit, skill: prod-review, entry: true, consumes: [implementation-branch, resolved-context, change-plan], consumes_optional: [acceptance-spec, implemented-report], produces: [findings], next: [prod-review.verdict]}   # prod-review/SKILL.md:33-37, 58-74, 137-139, prod-implement/SKILL.md:157-159
-  - {id: prod-review.verdict, skill: prod-review, consumes: [findings], next: [prod-review.done]}   # prod-review/SKILL.md:172-185, 197, AGENTS.md:30-33
+  - {id: prod-review.verdict, skill: prod-review, consumes: [findings], next: [prod-review.done]}   # prod-review/SKILL.md:172-185, 227, AGENTS.md:30-33
   - {id: prod-review.done, skill: prod-review, consumes: [findings], exit: true}   # AGENTS.md:31-33 ("done" means the verdict is contract-satisfied)
 
   # ---- prod-incident -> prod-curate; prod-test-synth -> prod-curate
@@ -108,7 +108,7 @@ stages:
 gates:
   - {id: spec-approval, at: prod-spec.approve, retry: prod-spec.plan, max_iterations: human}   # prod-spec/SKILL.md:169-181 (a human approves; tier 0 or a NEW capability or any acceptance spec)
   - {id: implement-cheap-gate, at: prod-implement.iterate, retry: prod-implement.iterate, max_iterations: 5}   # prod-implement/SKILL.md:61-64, 131-134, prod-implement/config.example.yml:8
-  - {id: review-verdict, at: prod-review.verdict, retry: prod-implement.iterate, max_iterations: 3}   # prod-review/SKILL.md:198-201, AGENTS.md:31-33 (round bound 3, then escalate to the human)
+  - {id: review-verdict, at: prod-review.verdict, retry: prod-implement.iterate, max_iterations: 3}   # prod-review/SKILL.md:228-231, AGENTS.md:31-33 (round bound 3, then escalate to the human)
   - {id: architect-checkpoint, at: prod-architect.checkpoint, retry: prod-architect.design, max_iterations: human}   # prod-architect/SKILL.md:86-93, 116-120
   - {id: incident-two-colors, at: prod-incident.verify, retry: prod-incident.reproduce, max_iterations: 3}   # prod-incident/SKILL.md:41-52, 120-122 (round bound 3, then park and escalate)
   - {id: new-verify-standard, at: prod-new.prove, retry: prod-new.scaffold, max_iterations: 5}   # prod-new/SKILL.md:213-215, 210-212

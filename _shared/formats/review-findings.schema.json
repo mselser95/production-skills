@@ -33,6 +33,7 @@
         "rule": {"type": "string", "minLength": 1, "maxLength": 200},
         "symbol": {"type": "string", "minLength": 1, "maxLength": 200},
         "class": {"enum": ["BLOCKER", "WARNING", "MISSING TESTS", "NOT VALIDATED"]},
+        "kind": {"enum": ["DIVERGENCE", "GAP", "PROVENANCE", "EVIDENCE", "CORRECTNESS"]},
         "verdict": {"enum": ["confirmed", "needs_validation", "rejected"]},
         "claim": {"type": "string", "minLength": 1, "maxLength": 4000},
         "actual": {"type": "string", "minLength": 1, "maxLength": 4000},
