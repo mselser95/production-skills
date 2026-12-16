@@ -5,6 +5,9 @@ description: >
   writing code. Use when starting a task in a repo with a production spec ("plan this change", "break this into
   tasks"); first step of every prod-* change. Not for choosing an architecture (prod-architect), writing code
   (prod-implement), repos without a spec (prod-bootstrap).
+license: Proprietary. LICENSE at the repository root has complete terms
+metadata:
+  version: "1.0"
 ---
 ## When to use
 
