@@ -1172,41 +1172,15 @@ jobs:
   # The base image layers are cached by the Dockerfile's hash, which carries its base digests.
   # SLSA Build L3 split (rule 9 of workflow-permissions-fitness): the job that attests holds the
   # signing scopes and runs NO repo script and downloads NO tooling. Three jobs:
-  #   image-scan-scaffold  (read-only)  instantiate the template (a repo script), hand it over as a tar;
-  #   image-scan-build     (id-token + attestations write)  build, digest, attest; nothing else;
-  #   image-scan-proof     (read-only)  the scan control + mutant, bound by needs.image-scan-build.outputs.digest.
-  image-scan-scaffold:
+  #   image-scan-build   (read-only)  instantiate the template, build, digest, hand the image over as an artifact;
+  #   image-scan-attest  (id-token + attestations write)  attest the digest, nothing else;
+  #   image-scan-proof   (read-only)  the scan control + mutant, bound by needs.image-scan-build.outputs.digest.
+  # Build and digest, read-only. The attesting job below binds to this job's digest output.
+  image-scan-build:
     # p187: ordered AFTER `fast` on purpose (not for a result): the 32 selftests shards, then `attest`, then `gates` are the longest chain, and the
     # runner cap (20) bounds the wall. Jobs queue roughly first-come, so this job joins the queue once `fast` is done and the shards queued at t=0 go
     # first. No `if` (pr-workflow-graph-selftest: a required job carries none): a red `fast` skips it, and `gates` is red anyway.
     needs: [fast]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - name: instantiate the template
-        run: bash scripts/instantiate-template.sh "$RUNNER_TEMP/scaffold" svc mselser95
-      - name: pack the scaffold (hidden files included)
-        run: tar -C "$RUNNER_TEMP" -cf "$RUNNER_TEMP/scaffold.tar" scaffold
-      # PUBLIC REPO: scan exactly what the next step uploads (scripts/artifact-secret-scan.sh); the upload requires it.
-      - name: scan the scaffold tar before it is published
-        id: artscan
-        if: always()
-        run: bash scripts/artifact-secret-scan.sh "$RUNNER_TEMP/scaffold.tar"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always() && steps.artscan.outcome == 'success'
-        with:
-          name: image-scan-scaffold
-          path: ${{ runner.temp }}/scaffold.tar
-          retention-days: 1
-          if-no-files-found: error
-
-  # Build and digest, read-only. The attesting job below binds to this job's digest output.
-  image-scan-build:
-    needs: [image-scan-scaffold]
     runs-on: ubuntu-latest
     outputs:
       digest: ${{ steps.build.outputs.digest }}
@@ -1217,12 +1191,22 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: image-scan-scaffold
-          path: ${{ runner.temp }}/in
-      - name: unpack the scaffold
-        run: tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/in/scaffold.tar"
+      # gitleaks, the pinned release archive `fast` uses (v8.21.2), for scripts/artifact-secret-scan.sh below.
+      - name: gitleaks (pinned release binary)
+        run: |
+          bin="$(go env GOPATH)/bin"
+          tc="$HOME/.tool-cache"
+          mkdir -p "$bin" "$tc"
+          gl="$tc/gitleaks_8.21.2_linux_x64.tar.gz"
+          gl_sha=5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba
+          if ! echo "$gl_sha  $gl" | sha256sum -c - >/dev/null 2>&1; then
+            curl -fsSL --retry 5 --retry-all-errors -o "$gl" "https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz"
+            echo "$gl_sha  $gl" | sha256sum -c -
+          fi
+          tar -xzf "$gl" -C "$bin" gitleaks
+          "$bin/gitleaks" version
+      - name: instantiate the template
+        run: bash scripts/instantiate-template.sh "$RUNNER_TEMP/scaffold" svc mselser95
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
         with:
           # buildkit from mirror.gcr.io BY DIGEST: the default docker.io/moby/buildkit pull was refused anonymously (403 on
@@ -1305,14 +1289,10 @@ jobs:
           bash scripts/grype-db-pin.sh prepare "$RUNNER_TEMP/grype-db" prod-new/template/scripts/vuln-scan.sh
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: image-scan-scaffold
-          path: ${{ runner.temp }}/in
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
           name: image-scan-oci
           path: ${{ runner.temp }}
-      - name: unpack the scaffold
-        run: tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/in/scaffold.tar"
+      - name: instantiate the template
+        run: bash scripts/instantiate-template.sh "$RUNNER_TEMP/scaffold" svc mselser95
       - name: control - the clean image, scanned by its attested digest, passes
         working-directory: ${{ runner.temp }}/scaffold
         env:
