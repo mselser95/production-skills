@@ -62,10 +62,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
     env:
       EVIDENCE_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
-      EVIDENCE_SHARDS: "16"
+      EVIDENCE_SHARDS: "32"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -315,7 +315,7 @@ jobs:
   # `eval`, so `gates` needs it unchanged and a red or cancelled leg makes the whole job non-success.
   eval:
     name: eval harness (hermetic)
-    # p187: ordered AFTER `fast` on purpose (not for a result): the 16 selftests shards, then `attest`, then `gates` are the longest chain, and the
+    # p187: ordered AFTER `fast` on purpose (not for a result): the 32 selftests shards, then `attest`, then `gates` are the longest chain, and the
     # runner cap (20) bounds the wall. Jobs queue roughly first-come, so this job joins the queue once `fast` is done and the shards queued at t=0 go
     # first. No `if` (pr-workflow-graph-selftest: a required job carries none): a red `fast` skips it, and `gates` is red anyway.
     needs: [fast]
@@ -595,7 +595,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      EVIDENCE_SHARDS: "16"
+      EVIDENCE_SHARDS: "32"
       # Same id as the producers: `make evidence` attests only to lines carrying it, so a
       # stale results file (a re-run on a reused workspace, a cache) can never be attested.
       EVIDENCE_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
@@ -788,7 +788,7 @@ jobs:
   # it the tracer exits 2 = RED, never a pass.
   suite-inputs:
     name: suite inputs (trace the cached rows, shard ${{ matrix.shard }} of 8)
-    # p187: ordered AFTER `fast` on purpose (not for a result): the 16 selftests shards, then `attest`, then `gates` are the longest chain, and the
+    # p187: ordered AFTER `fast` on purpose (not for a result): the 32 selftests shards, then `attest`, then `gates` are the longest chain, and the
     # runner cap (20) bounds the wall. Jobs queue roughly first-come, so this job joins the queue once `fast` is done and the shards queued at t=0 go
     # first. No `if` (pr-workflow-graph-selftest: a required job carries none): a red `fast` skips it, and `gates` is red anyway.
     needs: [fast]
@@ -1051,7 +1051,7 @@ jobs:
   # rules/lock/script change it says so on one line and ends green; on a push to master it always runs.
   module-rules:
     runs-on: ubuntu-latest
-    # p187: ordered AFTER `fast` on purpose (not for a result): the 16 selftests shards, then `attest`, then `gates` are the longest chain, and the
+    # p187: ordered AFTER `fast` on purpose (not for a result): the 32 selftests shards, then `attest`, then `gates` are the longest chain, and the
     # runner cap (20) bounds the wall. Jobs queue roughly first-come, so this job joins the queue once `fast` is done and the shards queued at t=0 go
     # first. No `if` (pr-workflow-graph-selftest: a required job carries none): a red `fast` skips it, and `gates` is red anyway.
     needs: [fast]
@@ -1112,7 +1112,7 @@ jobs:
   # Its own job, not a step, so a red scaffold is distinguishable at a glance
   # from a red framework.
   scaffold:
-    # p187: ordered AFTER `fast` on purpose (not for a result): the 16 selftests shards, then `attest`, then `gates` are the longest chain, and the
+    # p187: ordered AFTER `fast` on purpose (not for a result): the 32 selftests shards, then `attest`, then `gates` are the longest chain, and the
     # runner cap (20) bounds the wall. Jobs queue roughly first-come, so this job joins the queue once `fast` is done and the shards queued at t=0 go
     # first. No `if` (pr-workflow-graph-selftest: a required job carries none): a red `fast` skips it, and `gates` is red anyway.
     needs: [fast]
@@ -1189,7 +1189,7 @@ jobs:
   #   image-scan-proof   (read-only)  the scan control + mutant, bound by needs.image-scan-build.outputs.digest.
   # Build and digest, read-only. The attesting job below binds to this job's digest output.
   image-scan-build:
-    # p187: ordered AFTER `fast` on purpose (not for a result): the 16 selftests shards, then `attest`, then `gates` are the longest chain, and the
+    # p187: ordered AFTER `fast` on purpose (not for a result): the 32 selftests shards, then `attest`, then `gates` are the longest chain, and the
     # runner cap (20) bounds the wall. Jobs queue roughly first-come, so this job joins the queue once `fast` is done and the shards queued at t=0 go
     # first. No `if` (pr-workflow-graph-selftest: a required job carries none): a red `fast` skips it, and `gates` is red anyway.
     needs: [fast]
@@ -1272,7 +1272,7 @@ jobs:
           subject-digest: ${{ needs.image-scan-build.outputs.digest }}
 
   image-scan-proof:
-    # p187: ordered AFTER `fast` on purpose (not for a result): the 16 selftests shards, then `attest`, then `gates` are the longest chain, and the
+    # p187: ordered AFTER `fast` on purpose (not for a result): the 32 selftests shards, then `attest`, then `gates` are the longest chain, and the
     # runner cap (20) bounds the wall. Jobs queue roughly first-come, so this job joins the queue once `fast` is done and the shards queued at t=0 go
     # first. No `if` (pr-workflow-graph-selftest: a required job carries none): a red `fast` skips it, and `gates` is red anyway.
     needs: [image-scan-build, image-scan-attest]
@@ -1331,7 +1331,7 @@ jobs:
           echo "mutant RED as required: $(tail -1 "$RUNNER_TEMP/wrong.log")"
 
   image-scan-planted:
-    # p187: ordered AFTER `fast` on purpose (not for a result): the 16 selftests shards, then `attest`, then `gates` are the longest chain, and the
+    # p187: ordered AFTER `fast` on purpose (not for a result): the 32 selftests shards, then `attest`, then `gates` are the longest chain, and the
     # runner cap (20) bounds the wall. Jobs queue roughly first-come, so this job joins the queue once `fast` is done and the shards queued at t=0 go
     # first. No `if` (pr-workflow-graph-selftest: a required job carries none): a red `fast` skips it, and `gates` is red anyway.
     needs: [fast]
