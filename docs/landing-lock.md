@@ -35,3 +35,5 @@ it keeps the serial order and drops the speculation, which is right while lander
 and the held section is seconds. The paper's lesson still applies: with rho near 1 the wait explodes, so the levers are service time
 (keep the held section short) and parallel lanes, not more agents. When landers span hosts, or the held section stops being short,
 replace the lock with a real merge queue (see `docs/adr/0001-ci-merge-topology.md`).
+
+Refusals before the lock (red master, stale suites, merge conflict, rounds exhausted) write one line to `land-lock-refusals.log` (`LAND_LOCK_REFUSALS_LOG`): `start cause=<red|stale-after-N-rounds|other> rc attempt who`. A non-zero in-lock exit adds `cause=<command-failed|merge-conflict|guard-unreadable|refresh-failed>` to its `land-lock.log` line.
