@@ -16,6 +16,7 @@ gitleaks	8.21.2	2026-12-14	.github/workflows/pr.yaml	176	release archive, sha256
 gitleaks	8.21.2	2026-09-14	prod-new/template/.github/workflows/ci.yaml	108	go install, Go sum database		
 gitleaks	8.21.2	2026-09-14	prod-new/template/.github/workflows/pr.yaml	185	go install, Go sum database		
 buildkit	sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c	2026-12-14	.github/workflows/pr.yaml	1187	image= driver-opt of setup-buildx, by digest		
+buildkit	sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c	2026-12-14	prod-new/template/.github/workflows/ci.yaml	164	image= driver-opt of setup-buildx, by digest		
 go	1.26.12	2026-12-13	prod-new/template/go.mod	34	go directive of the template module		
 go-archive	1.26.12	2026-12-14	scripts/go-toolchain-install.sh	15	GO_VERSION + GO_SHA256 of the go.dev linux-amd64 archive (sha256-verified on every run)		
 grype	0.122.1	2026-12-13	prod-new/template/scripts/vuln-scan.sh	41	GRYPE_VERSION + GRYPE_SHA256		
