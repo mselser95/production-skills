@@ -230,7 +230,9 @@ it bind even if you do not:
 
 Check the scaffold against `references/acceptance.md` (27 mechanism rows, 10 traps).
 
-1. Run `make verify` and `make verify-standard`. **The standard's own probe
+1. Run `make verify` and `make verify-standard`, at most `PROD_MAX_ITERATIONS`
+   (default 5) fix-and-rerun rounds; a FAIL after the last → STOP, escalate
+   to the human with state (probe table, branch). **The standard's own probe
    must report zero FAIL on the empty service** — the SERVICE, after this phase
    completes, not the template directory it was copied from. Two rows are
    legitimately red until this phase does its work, and knowing which is the
