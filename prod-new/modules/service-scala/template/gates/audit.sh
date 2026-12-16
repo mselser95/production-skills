@@ -24,6 +24,7 @@ cidc="$(cd "$cidd" && pwd -P)/"   # canonical: a symlinked or relative TMPDIR ca
 case "$cidc" in "$(cd "$unit" && pwd -P)"/*) echo "audit: TMPDIR is inside a mounted directory: refusing" >&2; rm -rf "$cidd"; exit 2 ;; esac
 # shellcheck disable=SC2317  # run from the EXIT trap
 cleanup_cid() {
+  trap '' TERM INT   # a second signal (`timeout` signals the child AND its group: two TERMs back to back) must not abort the removal half-way
   local id=""
   if [ -s "$cidd/cid" ]; then id="$(cat "$cidd/cid" 2>/dev/null)" || id=""; fi
   if [[ $id =~ ^[0-9a-f]{64}$ ]]; then if docker rm -f "$id" >/dev/null 2>&1; then :; fi; fi

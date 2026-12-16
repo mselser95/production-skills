@@ -61,7 +61,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `suite-stamp-selftest.sh` | 15 |
 | `suite-stamp-carry-selftest.sh` | 29 |
 | `prepush-extra-inputs-replay-selftest.sh` | 16 |
-| `prepush-guard-selftest.sh` | 98 |
+| `prepush-guard-selftest.sh` | 100 |
 | `prepush-summary-selftest.sh` | 18 |
 | `prepull-pinned-images-selftest.sh` | 13 |
 | `probe-excludes-selftest.sh` | 6 |
@@ -137,7 +137,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `monorepo-root-matrix-selftest.sh` | 214 |
 | `monorepo-root-rules-selftest.sh` | 293 |
 | `monorepo-root-tail-selftest.sh` | 239 |
-| `mutation-baseline-selftest.sh` | 72 |
+| `mutation-baseline-selftest.sh` | 77 |
 | `crud-checkfast-parity-selftest.sh` | 10 |
 | `plan-dag-selftest.sh` | 356 |
 | `pr-workflow-graph-selftest.sh` | 105 |

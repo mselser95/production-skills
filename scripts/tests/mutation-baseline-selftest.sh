@@ -256,5 +256,16 @@ mutate_red "missing summary dropped" 's/; MISS_SUM+="[^"]*"//' m
 mutate_red "new summary dropped" 's/; NEW_SUM+="[^"]*"//' n
 mutate_red "bound removed" 's/^  (( ${#line} <= 190 )) || .*$/  :/' b
 
+# ---- --touched applies the SAME scope as a full pass (master-red follow-up: service-java-a/kotlin-a/kotlin-d module suites were "NEW") ----
+printf '%s\t5\n' "prod-new/modules/service-java-a/scripts/tests/mod-selftest.sh" > "$TMP/t-out.tsv"
+printf '%s\t5\n' "scripts/tests/inscope-selftest.sh" > "$TMP/t-in.tsv"
+printf '| `a-selftest.sh` | 3 |\n| `b-selftest.sh` | 4 |\n| **total** | **7** |\n' > "$TMP/base.md"
+run_touched() { MUTATION_BASELINE_SELFTEST=1 MUTATION_BASELINE_FILE="$TMP/base.md" bash "${2:-$MB}" --touched "$1" >"$TMP/tout" 2>&1; echo $?; }
+check "touched: a module suite outside the glob is not reported NEW" "0 no" "$(run_touched "$TMP/t-out.tsv") $(grep -q 'NEW' "$TMP/tout" && echo yes || echo no)"
+check "touched: a suite inside the glob without a row is still REFUSED" "1 yes" "$(run_touched "$TMP/t-in.tsv") $(grep -q 'NEW  *inscope-selftest.sh' "$TMP/tout" && echo yes || echo no)"
+cp "$MB" "$TMP/mb-noscope.sh"; sed -i.bak 's/^    in_scope "\$tsuite" || continue.*$/    :/' "$TMP/mb-noscope.sh"
+check "mutation applied exactly once: scope filter dropped" 1 "$(diff "$MB" "$TMP/mb-noscope.sh" | grep -c '^>')"
+check "mutation scope filter dropped -> the module-suite case goes RED" "1" "$(run_touched "$TMP/t-out.tsv" "$TMP/mb-noscope.sh")"
+
 if (( FAILED > 0 )); then echo "mutation-baseline selftest: $FAILED of $CASES case(s) FAILED"; exit 1; fi
 echo "mutation-baseline selftest: $CASES case(s) passed"
