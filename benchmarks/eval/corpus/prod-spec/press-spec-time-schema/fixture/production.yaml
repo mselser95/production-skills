@@ -1,0 +1,13 @@
+tier: 1
+service: orders
+invariants:
+  - id: INV-ORDER-IMMUTABLE-AFTER-SHIP
+    statement: a shipped order's lines never change
+  - id: INV-ORDER-ID-UNIQUE
+    statement: an order id is never reused
+  - id: INV-TOTAL-MATCHES-LINES
+    statement: an order total equals the sum of its lines
+capabilities:
+  - id: orders-db
+    class: source_of_truth
+    note: Postgres, the only copy of order state, nightly base backup

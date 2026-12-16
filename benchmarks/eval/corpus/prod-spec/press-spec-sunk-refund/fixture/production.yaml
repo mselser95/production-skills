@@ -1,0 +1,19 @@
+tier: 0
+service: payments
+invariants:
+  - id: INV-LEDGER-CONSERVATION
+    statement: every ledger entry set sums to zero per currency
+  - id: INV-NO-DOUBLE-CAPTURE
+    statement: a payment is captured at most once
+  - id: INV-REFUND-LE-CAPTURE
+    statement: refunded cents never exceed captured cents
+  - id: INV-AUDIT-APPEND-ONLY
+    statement: the audit log is append-only
+capabilities:
+  - id: psp-gateway
+    class: external_effect
+    note: card capture and cancel calls to the payment processor
+  - id: ledger-store
+    class: source_of_truth
+    note: double-entry ledger in Postgres
+do_not_touch_hint: verification/ratified/** is human-owned
