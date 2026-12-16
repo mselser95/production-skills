@@ -34,6 +34,7 @@ def main():
     a.add_argument("--duration", type=float, default=0.0)
     a.add_argument("--usage-file", default="")
     a.add_argument("--grade-file", default="")
+    a.add_argument("--grade-err-file", default="")
     a.add_argument("--output-file", default="")
     a.add_argument("--schema", default="0")   # "1" when an output schema applied to this cell
     a.add_argument("--out", required=True)
@@ -43,6 +44,17 @@ def main():
     usage = read_json(a.usage_file, {}) if a.usage_file else {}
     metrics = {}
     err = a.error
+    def grader_invalid():
+        # a grader that exits 0/1 yet prints no verdict (a crash that exits 1 looks like a graded fail): the cell is INVALID,
+        # not a failure, and the stderr tail stays in the error so the cause is visible
+        tail = ""
+        try:
+            with open(a.grade_err_file, errors="replace") as ef:
+                tail = " ".join(ef.read().split())[-300:]
+        except Exception:  # noqa: BLE001
+            pass
+        return "invalid:grader: grader printed no JSON object" + (" (stderr tail: %s)" % tail if tail else "")
+
     if a.grade_file:
         try:
             with open(a.grade_file) as f:
@@ -51,10 +63,10 @@ def main():
             if isinstance(m, dict):
                 metrics = m
             elif a.grade_exit in (0, 1):
-                err = err or "grader printed no JSON object"
+                err = err or grader_invalid()
         except Exception:  # noqa: BLE001
             if a.grade_exit in (0, 1):
-                err = err or "grader printed no JSON object"
+                err = err or grader_invalid()
     timed_out = a.timed_out == "1"
     if a.grade_exit not in (0, 1):
         err = err or "grader error (exit %d)" % a.grade_exit

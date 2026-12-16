@@ -446,4 +446,23 @@ env EVAL_LIVE=1 N=1 EVAL_HOSTS=codex EVAL_CORPUS="$SC/lcorp" EVAL_RESULTS_DIR="$
 if [[ ! -e "$fx/bin/invoked" && "$(cat "$SC/live.err")" == *"SKIP prod-review/t-pfw on codex"* && -z "$(cat "$SC/lres"/*.jsonl 2>/dev/null)" && $lrc -eq 2 && "$(cat "$SC/live2.err")" == *EVAL_SKIP_GRADER* ]]; then ok=0; else ok=1; fi
 note "21j live.sh pre-flight skips an ungradeable cell with a reason before run.sh (host invoked: 0 times, no row), and refuses EVAL_SKIP_GRADER=1" $ok "invoked=$([[ -e "$fx/bin/invoked" ]] && echo yes || echo no) live.err: $(head -c 300 "$SC/live.err")"
 
+
+# 21k a grader that CALLS lib/gitenv.py under run.sh's own grader env (GIT_CONFIG_COUNT=8 is set there) must still produce its verdict. Before the fix
+# gitenv refused the caller's count, every prod-review grader died with a traceback and exit 1 (no JSON), and the row said "grader printed no JSON object"
+# (all 20 prod-review cells of the 2026-12-16 external-skills A/B). Grader verdict logic is the fake's; only the git env path is the real lib.
+mkdir -p "$SC/kcorp"; kt="$(mktask "$SC/kcorp" prod-review t-gitenvcount dev always0)"
+printf '#!/usr/bin/env bash\npython3 -I -B -c %q || exit 1\necho "{\\"found\\":1}"; exit 0\n' \
+  "import sys; sys.path.insert(0, '$here/lib'); import gitenv, subprocess; e = gitenv.with_nomaint(); assert e['GIT_CONFIG_KEY_0'] == 'core.fsmonitor' and e['GIT_CONFIG_COUNT'] == '11', e['GIT_CONFIG_COUNT']; subprocess.run(['git', '--version'], env=e, check=True, capture_output=True)" >"$kt/grade.sh"
+inroot
+"$GUARD" bash "$here/run.sh" --task "$kt" --arm bare --host stub --rep 1 --out "$SC/r21k1.jsonl" >/dev/null 2>&1; rc=$?
+if [[ $rc -eq 0 && "$(rowval "$SC/r21k1.jsonl" pass)" == true && "$(rowval "$SC/r21k1.jsonl" error)" == "<absent>" ]]; then ok=0; else ok=1; fi
+note "21k a grader using gitenv.with_nomaint under run.sh's GIT_CONFIG_COUNT=8 grader env keeps the caller's keys, appends the 3 maintenance keys and grades" $ok "rc=$rc pass=$(rowval "$SC/r21k1.jsonl" pass) error=$(rowval "$SC/r21k1.jsonl" error)"
+# 21l guard: a grader that exits 1 with no JSON (a crash looks like a graded fail) is recorded invalid:grader with its stderr tail, never a plain fail
+printf '#!/usr/bin/env bash\necho "Traceback: boom-21l-marker" >&2; exit 1\n' >"$kt/grade.sh"
+inroot
+"$GUARD" bash "$here/run.sh" --task "$kt" --arm bare --host stub --rep 1 --out "$SC/r21l1.jsonl" >/dev/null 2>&1; rc=$?
+le="$(rowval "$SC/r21l1.jsonl" error)"
+if [[ $rc -eq 0 && "$(rowval "$SC/r21l1.jsonl" pass)" == false && "$le" == "invalid:grader: grader printed no JSON object"*"boom-21l-marker"* ]]; then ok=0; else ok=1; fi
+note "21l a grader that prints no JSON (exit 0/1) is recorded invalid:grader with the grader's stderr tail" $ok "rc=$rc error=$le"
+
 fi
