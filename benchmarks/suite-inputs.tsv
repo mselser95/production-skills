@@ -71,6 +71,7 @@ scripts/tests/undefined-helper-check-selftest.sh	.	tool:ln
 scripts/tests/assemble-parity-selftest.sh	.
 scripts/tests/changeset-check-selftest.sh	.
 scripts/tests/ci-duration-report-selftest.sh	.
+scripts/tests/ci-wall-trend-selftest.sh	.
 scripts/tests/ci-status-selftest.sh	.
 scripts/tests/ds-gallery-selftest.sh	.
 scripts/tests/ds-ui-selftest.sh	.
