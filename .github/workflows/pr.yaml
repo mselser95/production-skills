@@ -1220,17 +1220,18 @@ jobs:
         env:
           PULL_PINNED_LOCAL_TAG: localhost/buildkit:pinned
         run: bash scripts/pull-pinned-image.sh moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-        with:
-          # buildkit by digest, mirror.gcr.io first and docker.io when the mirror fails FOR ANY REASON (its per-project request quota is shared
-          # with every other user of the mirror and ran out on master, fec925ba). setup-buildx always tries to pull first and only falls
-          # back to a LOCAL image, so it is pointed at a local tag of the digest-verified pre-pull; a 403 on Docker Hub's anonymous token
-          # (63b3ca65) is why the image is not simply left at the default.
-          driver-opts: image=localhost/buildkit:pinned
-          # FROM images (docker.io/library/golang@sha256:...) go through mirror.gcr.io first, then Docker Hub; the digest stays the binding. A mirror error (quota, 429, 5xx) falls through to docker.io: the resolver tries the next host on any error (containerd remotes/docker/resolver.go, "try another host"; moby/buildkit docs/buildkitd.toml.md, registry mirrors).
-          buildkitd-config-inline: |
-            [registry."docker.io"]
-              mirrors = ["mirror.gcr.io"]
+      # docker/setup-buildx-action is NOT used here: it runs its own `docker pull` of the driver image (5 tries, fatal) and cannot take a
+      # local-only image, so a mirror.gcr.io quota error (fec925ba) failed the job. The builder is created by buildx itself over the digest-verified
+      # pre-pull: buildx tries a pull of localhost/buildkit:pinned, which fails at once, and then uses the LOCAL image (docker/buildx
+      # driver/docker-container/driver.go: pullErr, then ImageInspect, then "using local image"). The driver stays docker-container (the docker
+      # driver cannot do sbom/OCI output/gha cache). FROM images (docker.io/library/golang@sha256:...) go through mirror.gcr.io first, then Docker
+      # Hub; the digest stays the binding. A mirror error (quota, 429, 5xx) falls through to docker.io: the resolver tries the next host on any
+      # error (containerd remotes/docker/resolver.go, "try another host"; moby/buildkit docs/buildkitd.toml.md, registry mirrors).
+      - name: create the buildx builder on the pre-pulled buildkit
+        run: |
+          printf '[registry."docker.io"]\n  mirrors = ["mirror.gcr.io"]\n' >"$RUNNER_TEMP/buildkitd.toml"
+          docker buildx create --name pinned --driver docker-container --driver-opt image=localhost/buildkit:pinned \
+            --buildkitd-config "$RUNNER_TEMP/buildkitd.toml" --use --bootstrap
       - id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
@@ -1371,17 +1372,18 @@ jobs:
         env:
           PULL_PINNED_LOCAL_TAG: localhost/buildkit:pinned
         run: bash scripts/pull-pinned-image.sh moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-        with:
-          # buildkit by digest, mirror.gcr.io first and docker.io when the mirror fails FOR ANY REASON (its per-project request quota is shared
-          # with every other user of the mirror and ran out on master, fec925ba). setup-buildx always tries to pull first and only falls
-          # back to a LOCAL image, so it is pointed at a local tag of the digest-verified pre-pull; a 403 on Docker Hub's anonymous token
-          # (63b3ca65) is why the image is not simply left at the default.
-          driver-opts: image=localhost/buildkit:pinned
-          # FROM images (docker.io/library/golang@sha256:...) go through mirror.gcr.io first, then Docker Hub; the digest stays the binding. A mirror error (quota, 429, 5xx) falls through to docker.io: the resolver tries the next host on any error (containerd remotes/docker/resolver.go, "try another host"; moby/buildkit docs/buildkitd.toml.md, registry mirrors).
-          buildkitd-config-inline: |
-            [registry."docker.io"]
-              mirrors = ["mirror.gcr.io"]
+      # docker/setup-buildx-action is NOT used here: it runs its own `docker pull` of the driver image (5 tries, fatal) and cannot take a
+      # local-only image, so a mirror.gcr.io quota error (fec925ba) failed the job. The builder is created by buildx itself over the digest-verified
+      # pre-pull: buildx tries a pull of localhost/buildkit:pinned, which fails at once, and then uses the LOCAL image (docker/buildx
+      # driver/docker-container/driver.go: pullErr, then ImageInspect, then "using local image"). The driver stays docker-container (the docker
+      # driver cannot do sbom/OCI output/gha cache). FROM images (docker.io/library/golang@sha256:...) go through mirror.gcr.io first, then Docker
+      # Hub; the digest stays the binding. A mirror error (quota, 429, 5xx) falls through to docker.io: the resolver tries the next host on any
+      # error (containerd remotes/docker/resolver.go, "try another host"; moby/buildkit docs/buildkitd.toml.md, registry mirrors).
+      - name: create the buildx builder on the pre-pulled buildkit
+        run: |
+          printf '[registry."docker.io"]\n  mirrors = ["mirror.gcr.io"]\n' >"$RUNNER_TEMP/buildkitd.toml"
+          docker buildx create --name pinned --driver docker-container --driver-opt image=localhost/buildkit:pinned \
+            --buildkitd-config "$RUNNER_TEMP/buildkitd.toml" --use --bootstrap
       - name: instantiate the template, clean and planted
         run: |
           bash scripts/instantiate-template.sh "$RUNNER_TEMP/scaffold" svc mselser95
