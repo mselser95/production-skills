@@ -228,6 +228,18 @@ HD_RE='\$\([[:space:]]*cat[[:space:]]+<<-?[[:space:]]*(\\|["'"'"'])'
 
 in_list() { local x=$1 e; shift; for e in "$@"; do [[ $e == "$x" ]] && return 0; done; return 1; }
 
+# shfind ROOT... -> the shell scripts under the roots, one per line, relative to the cwd. With SCAN_FILES set (the `--files` mode below) it is
+# those files only (the ones that exist under a root), so every rule of scan_tree below runs unchanged on a push's changed files.
+SCAN_FILES=()
+shfind() {
+  local f r
+  if (( ${#SCAN_FILES[@]} == 0 )); then find "$@" -name '*.sh' -type f -not -path '*/node_modules/*' 2>/dev/null; return 0; fi
+  for f in "${SCAN_FILES[@]}"; do
+    [[ $f == *.sh && -f $f && $f != */node_modules/* ]] || continue
+    for r in "$@"; do case "$f" in "$r"/*) printf '%s\n' "$f"; break ;; esac; done
+  done
+}
+
 # scan_tree DIR -> prints one finding per line, returns the count in $FINDINGS (a global: no subshell)
 FINDINGS=0; FILES=0; OUT=""
 scan_tree() {
@@ -237,7 +249,7 @@ scan_tree() {
   # bulk of the suite). Each pattern now runs ONCE over the whole file list and yields the FIRST non-comment hit of each file, in
   # file-list order, so the loop below merge-joins the streams (fds 3-7) instead of forking: same rules, same findings, same order.
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/bash-portability-scan.XXXXXX") || return 2
-  (cd "$dir" && find _shared prod-* -name '*.sh' -type f -not -path '*/node_modules/*' 2>/dev/null | sort | sed "s|^|$dir/|") > "$tmp/files"
+  (cd "$dir" && shfind _shared prod-* | sort | sed "s|^|$dir/|") > "$tmp/files"
   tr '\n' '\0' < "$tmp/files" > "$tmp/files0"
   cm='^[^:]+:[0-9]+:[[:space:]]*#'
   xargs -0 grep -nHE "$HD_RE" < "$tmp/files0" 2>/dev/null | grep -vE "$cm" | awk -F: '!s[$1]++' > "$tmp/hd"
@@ -294,8 +306,9 @@ scan_tree() {
       ea_seen+="$rel "
       for e in ${EMPTYARR_DEBT[@]+"${EMPTYARR_DEBT[@]}"}; do [[ ${e%% | *} == "$rel" ]] && continue 2; done
       FINDINGS=$((FINDINGS + 1)); OUT+="EMPTYARR $rel:$ea_l: unguarded \"\${${ea_n}[@]}\" but $ea_n=() in a set -u file: bash 3.2 aborts on the empty array; write \${${ea_n}[@]+\"\${${ea_n}[@]}\"}"$'\n'
-    done < <(cd "$dir" && find _shared prod-* -name '*.sh' -type f -not -path '*/node_modules/*' -print0 2>/dev/null | xargs -0 awk "$EA_AWK" 2>/dev/null | sed "s|^|$dir/|")
+    done < <(cd "$dir" && shfind _shared prod-* | tr '\n' '\0' | xargs -0 awk "$EA_AWK" 2>/dev/null | sed "s|^|$dir/|")
     for e in ${EMPTYARR_DEBT[@]+"${EMPTYARR_DEBT[@]}"}; do
+      (( ${#SCAN_FILES[@]} )) && break
       [[ -f $dir/${e%% | *} ]] || continue
       [[ $ea_seen == *" ${e%% | *} "* ]] || { FINDINGS=$((FINDINGS + 1)); OUT+="EMPTYARR ${e%% | *}: STALE EMPTYARR_DEBT entry, the file has no unguarded empty-able expansion any more: remove the entry"$'\n'; }
       [[ ${e##* | } < $TODAY ]] && { FINDINGS=$((FINDINGS + 1)); OUT+="EMPTYARR ${e%% | *}: EMPTYARR_DEBT entry expired ${e##* | }: guard the expansion"$'\n'; }
@@ -309,12 +322,14 @@ scan_tree() {
       gf_seen+="$rel "
       for e in ${GNUFLAG_DEBT[@]+"${GNUFLAG_DEBT[@]}"} ${GNUFLAG_TEXT_ONLY[@]+"${GNUFLAG_TEXT_ONLY[@]}"}; do [[ ${e%% | *} == "$rel" ]] && continue 2; done
       FINDINGS=$((FINDINGS + 1)); OUT+="GNUFLAG $rel:$gf_l: $gf_m; or guard it with a uname / command -v gsed branch, or add a dated GNUFLAG_DEBT entry"$'\n'
-    done < <(cd "$dir" && find _shared prod-* -name '*.sh' -type f -not -path '*/node_modules/*' -print0 2>/dev/null | xargs -0 awk "$GF_AWK" 2>/dev/null | sed "s|^|$dir/|")
+    done < <(cd "$dir" && shfind _shared prod-* | tr '\n' '\0' | xargs -0 awk "$GF_AWK" 2>/dev/null | sed "s|^|$dir/|")
     for e in ${GNUFLAG_DEBT[@]+"${GNUFLAG_DEBT[@]}"} ${GNUFLAG_TEXT_ONLY[@]+"${GNUFLAG_TEXT_ONLY[@]}"}; do
+      (( ${#SCAN_FILES[@]} )) && break
       [[ -f $dir/${e%% | *} ]] || continue
       [[ $gf_seen == *" ${e%% | *} "* ]] || { FINDINGS=$((FINDINGS + 1)); OUT+="GNUFLAG ${e%% | *}: STALE GNUFLAG entry, the file has no unguarded GNU-only flag any more: remove the entry"$'\n'; }
     done
     for e in ${GNUFLAG_DEBT[@]+"${GNUFLAG_DEBT[@]}"}; do
+      (( ${#SCAN_FILES[@]} )) && break
       [[ ${e##* | } < $TODAY ]] && { FINDINGS=$((FINDINGS + 1)); OUT+="GNUFLAG ${e%% | *}: GNUFLAG_DEBT entry expired ${e##* | }: port the flag"$'\n'; }
     done
   fi
@@ -324,7 +339,7 @@ scan_tree() {
       rel=${so_f#"$dir"/}
       in_list "$rel" ${TEXT_ONLY[@]+"${TEXT_ONLY[@]}"} && continue
       FINDINGS=$((FINDINGS + 1)); OUT+="STATORDER $rel:$so_l: $so_m: on Linux 'stat -f' is the filesystem report and exits 0, so the '|| stat -c' fallback never runs; put 'stat -c %a P 2>/dev/null' FIRST"$'\n'
-    done < <(cd "$dir" && find _shared prod-* scripts benchmarks -name '*.sh' -type f -not -path '*/node_modules/*' -print0 2>/dev/null | xargs -0 awk "$SO_AWK" 2>/dev/null | sed "s|^|$dir/|")
+    done < <(cd "$dir" && shfind _shared prod-* scripts benchmarks | tr '\n' '\0' | xargs -0 awk "$SO_AWK" 2>/dev/null | sed "s|^|$dir/|")
   fi
   if [[ $SEDBSD_RULE == on ]]; then
     local sb_f sb_l sb_m
@@ -332,7 +347,7 @@ scan_tree() {
       rel=${sb_f#"$dir"/}
       in_list "$rel" ${TEXT_ONLY[@]+"${TEXT_ONLY[@]}"} && continue
       FINDINGS=$((FINDINGS + 1)); OUT+="SEDBSD  $rel:$sb_l: $sb_m: BSD sed (macOS) rejects it; write '{cmd;}' / use awk for a first-match edit"$'\n'
-    done < <(cd "$dir" && find _shared prod-* scripts benchmarks -name '*.sh' -type f -not -path '*/node_modules/*' -print0 2>/dev/null | xargs -0 awk "$SB_AWK" 2>/dev/null | sed "s|^|$dir/|")
+    done < <(cd "$dir" && shfind _shared prod-* scripts benchmarks | tr '\n' '\0' | xargs -0 awk "$SB_AWK" 2>/dev/null | sed "s|^|$dir/|")
   fi
   if [[ $TMPSLASH_RULE == on ]]; then
     local ts_f ts_l ts_m
@@ -340,15 +355,29 @@ scan_tree() {
       rel=${ts_f#"$dir"/}
       in_list "$rel" ${TEXT_ONLY[@]+"${TEXT_ONLY[@]}"} && continue
       FINDINGS=$((FINDINGS + 1)); OUT+="TMPSLASH $rel:$ts_l: $ts_m: strip the trailing slash first: _td=\${TMPDIR:-/tmp}; v=\$(mktemp -d \"\${_td%/}/x.XXXXXX\")"$'\n'
-    done < <(cd "$dir" && find _shared prod-* scripts benchmarks -name '*.sh' -type f -not -path '*/node_modules/*' -print0 2>/dev/null | xargs -0 awk "$TS_AWK" 2>/dev/null | sed "s|^|$dir/|")
+    done < <(cd "$dir" && shfind _shared prod-* scripts benchmarks | tr '\n' '\0' | xargs -0 awk "$TS_AWK" 2>/dev/null | sed "s|^|$dir/|")
   fi
   local e p x
   for e in ${DEBT[@]+"${DEBT[@]}"}; do
+    (( ${#SCAN_FILES[@]} )) && break   # --files: the debt lists' staleness is a whole-tree fact (the full selftest, CI)
     p=${e%% | *}; x=${e##* | }
     if [[ $x < $TODAY ]]; then FINDINGS=$((FINDINGS + 1)); OUT+="BASH4   $p: BASH4_REFUSAL_DEBT entry expired $x: port the script"$'\n'; fi
     if [[ -f $dir/$p ]] && ! refuses "$dir/$p"; then FINDINGS=$((FINDINGS + 1)); OUT+="BASH4   $p: STALE BASH4_REFUSAL_DEBT entry, the file no longer refuses: remove the entry"$'\n'; fi
   done
 }
+
+# `--files F...`: run every rule above on JUST these files (the prepush guard's fast gate on the shell a push changes; root = BASH32_ROOT or the
+# repo). Prints one finding per line, `RULE file:line: ...`, and exits 1 on any; no fixtures, no whole-tree facts (debt staleness, the sweep floor).
+if [[ ${1:-} == --files ]]; then
+  shift
+  for f in "$@"; do SCAN_FILES+=("${f#./}"); done
+  (( ${#SCAN_FILES[@]} )) || { echo "bash-portability-selftest: --files needs at least one file" >&2; exit 2; }
+  scan_tree "$root"
+  printf '%s' "$OUT"
+  echo "bash-portability-selftest --files: $FINDINGS finding(s) in ${#SCAN_FILES[@]} named file(s)"
+  (( FINDINGS == 0 ))
+  exit $?
+fi
 
 pass=0; bad=0
 ok() { printf '  ok    %s\n' "$1"; pass=$((pass + 1)); }
