@@ -73,3 +73,12 @@ P(20 faster) = 0.94: small, and the interval touches zero. 16 is slower than 32 
 shard at 20 is 131 s, over the 110 s budget (`make shard-plan-check SHARDS=20` fails on shard 19, 111 s, and warns EXTRAPOLATION: the committed model was fitted at 32 only). The
 part of the wall after the shard phase (the 90-140 s of `gates`, scans, evals queued behind the shards) is not modelled. Do not change `EVIDENCE_SHARDS`
 on this: run N = 20 for at least 5 master runs, refit with them (`make shard-model-fit`), and decide on the measured wall, not on this prediction.
+
+## Follow-ups (from the model-extrapolation papers note; NOT done here, out of this task's scope)
+
+1. Record the min and max of the fit's weight sum (and max weight) beside the range of N, and have the guard read them: today only N is guarded, so a
+   plan at an in-range N whose shards carry sums outside the fitted sums (a plan packed differently) is not flagged.
+2. Floor the wall prediction at max(sum of work / slots actually granted, longest shard) plus a queue term from the 20-runner cap. This changes the
+   model form (and the packer's cost function in `evidence-record.sh`), so it needs its own change and a held-out check; section 1 shows why: `a`
+   is where the regimes differ and the floor is the physical reason.
+3. Date-stamp the fit (`# fitted: <UTC date>` and the run ids) so a refit window can be read off the model file.
