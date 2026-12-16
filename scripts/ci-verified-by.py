@@ -3,6 +3,7 @@
 
 Usage: python3 -I scripts/ci-verified-by.py [opts] verdict <sha>     one line: OWN-GREEN | OWN-RED | VERIFIED-BY <sha> | UNVERIFIED | PENDING
        python3 -I scripts/ci-verified-by.py [opts] measure [--days N]  coverage of the first-parent chain (see below)
+       python3 -I scripts/ci-verified-by.py [opts] bisect <sha>        the suspects of a red sha and the commands that would settle them (printed, never run)
 
 Verdicts (the workflow is pr.yaml, push events on the branch; one GitHub run per head sha, the newest attempt):
   OWN-GREEN        a run whose head IS the sha concluded success: this commit alone was green.
@@ -20,6 +21,10 @@ failure); for each without one, the next green descendant (first-parent), the ga
 creation, else its commit time, to the descendant run's completion); and the red ONSETS (an own-red whose nearest older own-verdict is
 green): how many had k > 1 suspects (commits since the last own-green, the culprit among them with no verdict of its own) and the
 bisect runs that costs (ceil(log2 k)).
+bisect: the master tips that are ancestors of <sha>, newer than the newest OWN-GREEN ancestor, and have no own verdict (cancelled while
+pending, or no run): one of them may be the culprit. Prints them oldest first, then one `gh workflow run pr.yaml --ref master -f sha=<tip>`
+line each (the dispatch trigger of pr.yaml, its `guard` job accepts only an ancestor of master). It NEVER dispatches: a human runs the
+lines, middle first (ceil(log2 k) runs). Window: 3 days before <sha>, widened to 7 and 14 while no OWN-GREEN ancestor is in it.
 Env: CI_VERIFIED_BY_NOW (test hook: the ISO time measure uses as now), CI_VERIFIED_BY_REPO (owner/name; default parsed from origin), CI_VERIFIED_BY_WORKFLOW (pr.yaml). Needs `gh` and git; the chain
 is `git log --first-parent <ref>` of the current directory.
 """
@@ -111,6 +116,37 @@ def verdict(runs, sha):
         if contains(sha, r["head_sha"]):  # MUT:nocontain
             return "VERIFIED-BY", r["head_sha"]
     return "UNVERIFIED", None
+
+
+def suspects(runs, sha):
+    """[(tip sha, 'cancelled'|'no run'|'pending')] oldest first, and whether an own-green ancestor bounded the list."""
+    order = [t for t, _ in reversed(tips(runs))]  # oldest first
+    greens = [t for t in order if t != sha and own_state(runs, t)[0] == "green" and contains(t, sha)]
+    out = []
+    for t in order:
+        if t == sha:
+            continue
+        if not contains(t, sha):  # MUT:bisectanc
+            continue
+        if any(contains(t, g) for g in greens):  # MUT:bisectgreen
+            continue  # at or below an own-green ancestor: verified by its own run
+        st, run = own_state(runs, t)
+        if st in ("green", "red"):  # MUT:bisectown
+            continue
+        out.append((t, st or ("cancelled" if run else "no run")))
+    return out, bool(greens)
+
+
+def bisect_report(sha, runs, bounded):
+    sus, _ = suspects(runs, sha)
+    st, _ = own_state(runs, sha)
+    out = ["bisect %s: own state %s; %d unverified master tip(s) since the last OWN-GREEN ancestor%s"
+           % (sha, st or "none", len(sus), "" if bounded else " (NO OWN-GREEN ancestor in the window: every unverified tip in it)")]
+    out += ["  %s  %s" % (t, why) for t, why in sus]
+    if sus:
+        out.append("# printed, not run (a human dispatches; middle first, %d run(s) at most):" % math.ceil(math.log2(len(sus) + 1)))
+        out += ["gh workflow run %s --ref master -f sha=%s" % (WF, t) for t, _ in sus]
+    return "\n".join(out)
 
 
 EXIT = {"OWN-GREEN": 0, "OWN-RED": 1, "PENDING": 2, "UNVERIFIED": 3, "VERIFIED-BY": 10}
@@ -232,6 +268,20 @@ def main(argv):
         v, by = verdict(fetch_runs(branch, since), full)
         print(v + (" " + by if by else ""))
         sys.exit(EXIT[v])
+    if cmd == "bisect":
+        if len(a) != 1:
+            die(USAGE)
+        rc, full = git("rev-parse", "--verify", a[0] + "^{commit}")
+        if rc != 0:
+            die("unknown commit " + a[0])
+        rc, cd = git("log", "-1", "--format=%cI", full)
+        for days in (3, 7, 14):
+            runs = fetch_runs(branch, (parse_ts(cd) - timedelta(days=days)).strftime("%Y-%m-%d"))
+            sus, bounded = suspects(runs, full)
+            if bounded:
+                break
+        print(bisect_report(full, runs, bounded))
+        return
     if cmd == "measure":
         days = 7
         if a[:1] == ["--days"] and len(a) == 2 and a[1].isdigit():

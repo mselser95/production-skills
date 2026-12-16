@@ -3,8 +3,19 @@ on:
   pull_request:
   push:
     branches: [master]
+  # A run on ONE named commit, for resolving the culprit of a red whose suspects had no CI verdict of their own (their runs were
+  # cancelled while pending; notes/cycles/2026-12-16-verified-by-descendant.md). Started by hand only:
+  #   gh workflow run pr.yaml --ref master -f sha=<40-hex>      (scripts/ci-bisect.sh prints these lines, it never runs them)
+  # The `guard` job refuses a sha that is not 40 hex or not an ancestor of master; every other job then runs on that commit.
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "40-hex commit to check out and run on; must be an ancestor of master"
+        required: true
+        type: string
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # a dispatched run has its own group per sha: it never cancels, and is never cancelled by, a trunk or PR run
+  group: ${{ github.event_name == 'workflow_dispatch' && format('bisect-{0}', inputs.sha) || format('{0}-{1}', github.workflow, github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -45,6 +56,36 @@ permissions:
 # wiring probe (db-ci-wired.sh) refuses a top-level `env`.
 
 jobs:
+  # THE DISPATCH GUARD. A push or pull_request run passes through it in seconds (its one step is skipped). A workflow_dispatch run
+  # is refused unless `sha` is 40 lowercase hex and an ancestor of (or equal to) master. The jobs with no other dependency
+  # (selftests, fast, mutation-plan, db) need it, and everything else needs one of those, so a refused sha runs nothing and `gates`
+  # fails (a skipped needed job is not a success). Read-only token; the input is bound through env:, never interpolated into run:
+  # (GitHub, "Security hardening for GitHub Actions" > "Understanding the risk of script injections").
+  guard:
+    name: guard (a dispatched sha is 40-hex and an ancestor of master)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: validate the dispatched sha
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          SHA: ${{ inputs.sha }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "guard: sha must be exactly 40 lowercase hex characters" >&2
+            exit 1
+          fi
+          # compare base...head: head (master) ahead of base (sha) or identical <=> sha is an ancestor of master
+          status=$(gh api "repos/$REPO/compare/$SHA...master" --jq .status) || { echo "guard: cannot compare $SHA with master" >&2; exit 1; }
+          case "$status" in
+            ahead|identical) echo "guard: $SHA is an ancestor of master ($status)" ;;
+            *) echo "guard: $SHA is not an ancestor of master (compare status: $status)" >&2; exit 1 ;;
+          esac
+
   # ONE SHARD of `make selftests`: scripts/evidence-record.sh --run selftests --shard i/N
   # runs the suites of shard i through scripts/run-once.sh and leaves their run-once lines
   # in .evidence/results.tsv plus a manifest .evidence/shard-<i>-of-<N>.tsv. The suites of
@@ -57,6 +98,7 @@ jobs:
   # runs in `fast`.
   selftests:
     name: selftests (shard ${{ matrix.shard }})
+    needs: [guard]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -69,6 +111,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}
           persist-credentials: false
           fetch-depth: 0
 
@@ -228,8 +271,8 @@ jobs:
         env:
           GATE_CACHE_CI: "1"
           GATE_CACHE_DIR: ${{ runner.temp }}/gate-cache
-          # push to master: verify (every hit re-executed, writes the store); everything else: readonly (never writes)
-          GATE_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && 'verify' || 'readonly' }}
+          # push to master or a dispatched run: verify (every hit re-executed, writes the store); everything else: readonly (never writes)
+          GATE_CACHE: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/master') && 'verify' || github.event_name == 'workflow_dispatch' && 'verify' || 'readonly' }}
           # cache-aware shard plan: on a PR the suites whose declared inputs the PR left alone are predicted hits (sticky bin, ~0 weight).
           # Every shard computes the same plan from the same base sha (fetch-depth 0); on a master push (verify: every hit re-runs) it is empty = the plain plan.
           SHARD_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
@@ -328,6 +371,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}
           persist-credentials: false
       - name: eval harness (hermetic) -- ${{ matrix.leg }}
         env:
@@ -344,6 +388,7 @@ jobs:
   # they read the suite counts or need the installer step.
   fast:
     name: fast gates (secret scan, lint, check-fast)
+    needs: [guard]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -357,6 +402,7 @@ jobs:
       # single commit is the zero-inputs shape wearing a green check.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}
           persist-credentials: false
           fetch-depth: 0
 
@@ -518,7 +564,7 @@ jobs:
       - name: make check-fast (each gate runs once, here)
         env:
           GATE_CACHE_DIR: ${{ runner.temp }}/gate-cache
-          GATE_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && 'on' || 'readonly' }}
+          GATE_CACHE: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/master') && 'on' || github.event_name == 'workflow_dispatch' && 'on' || 'readonly' }}
           XDG_CACHE_HOME: ${{ runner.temp }}/xdg-cache
         run: |
           GOBIN="$(go env GOPATH)/bin"
@@ -622,6 +668,7 @@ jobs:
       - id: checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}
           persist-credentials: false
           fetch-depth: 0
 
@@ -803,6 +850,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}
           persist-credentials: false
           fetch-depth: 0
       - name: strace (the tracer needs it)
@@ -858,6 +906,7 @@ jobs:
   # If this job fails, `mutation-modes` is skipped and `gates` is red, so the plan cannot be lost silently.
   mutation-plan:
     name: mutation plan (which legs have work)
+    needs: [guard]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -865,6 +914,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}
           persist-credentials: false
           fetch-depth: 0
       - name: plan the legs (content gate, the same one every leg re-checks)
@@ -893,6 +943,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}
           persist-credentials: false
           fetch-depth: 0
 
@@ -946,6 +997,7 @@ jobs:
   # Two parallel legs (matrix.variant: plain, timescale), each running only its variant of
   # `make db-test` through DB_VARIANT; scripts db-ci-wired.sh pins both the matrix and the env.
   db:
+    needs: [guard]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -958,6 +1010,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -1059,6 +1112,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -1120,6 +1174,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}
           persist-credentials: false
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
@@ -1202,6 +1257,7 @@ jobs:
       - id: checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}
           persist-credentials: false
       # gitleaks, the pinned release archive `fast` uses (v8.21.2), for scripts/artifact-secret-scan.sh below.
       - name: gitleaks (pinned release binary)
@@ -1293,6 +1349,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}
           persist-credentials: false
       # grype's vulnerability DB is PINNED by content (scripts/grype-db.pin: URL + sha256), not fetched
       # daily: the imported DB is cached by that sha256, so a commit scans the same DB tomorrow and the
@@ -1350,6 +1407,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}
           persist-credentials: false
       # grype's vulnerability DB is PINNED by content (scripts/grype-db.pin: URL + sha256), not fetched
       # daily: the imported DB is cached by that sha256, so a commit scans the same DB tomorrow and the

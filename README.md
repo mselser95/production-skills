@@ -215,7 +215,7 @@ This repo is shell, Python and markdown; its gates run from the checkout.
 | `make help` | the rest, with one line each |
 
 - **CI:** `.github/workflows/pr.yaml` is the one workflow (<!-- counts:workflows -->1<!-- /counts -->). It has
-  <!-- counts:ci_jobs -->15<!-- /counts --> jobs: `fast` runs `make check-fast`, `selftests` shards the suites,
+  <!-- counts:ci_jobs -->16<!-- /counts --> jobs: `fast` runs `make check-fast`, `selftests` shards the suites,
   `attest` checks that every gate ran, and the others cover the eval harness,
   the database module, module rules, the scaffold and the suite-input
   declarations. `scripts/evidence-record.sh` owns the gate list; nothing else

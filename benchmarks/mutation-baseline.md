@@ -116,7 +116,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `card-lint-selftest.sh` | 229 |
 | `changeset-check-selftest.sh` | 49 |
 | `ci-status-selftest.sh` | 36 |
-| `ci-verified-by-selftest.sh` | 24 |
+| `ci-verified-by-selftest.sh` | 35 |
 | `ds-gallery-selftest.sh` | 220 |
 | `ds-ui-selftest.sh` | 266 |
 | `evidence-cache-ci-selftest.sh` | 86 |
@@ -149,7 +149,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `mutation-baseline-selftest.sh` | 77 |
 | `crud-checkfast-parity-selftest.sh` | 10 |
 | `plan-dag-selftest.sh` | 356 |
-| `pr-workflow-graph-selftest.sh` | 105 |
+| `pr-workflow-graph-selftest.sh` | 126 |
 | `registration-parity-selftest.sh` | 293 |
 | `repo-units-selftest.sh` | 67 |
 | `run-once-fail-lines-selftest.sh` | 55 |

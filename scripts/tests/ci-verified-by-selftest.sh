@@ -26,7 +26,7 @@ FX="$here/fixtures/ci-verified-by/runs.jsonl"
 if [ "${1:-}" = --mutations ]; then
   W=$(mktemp -d "${TMPDIR:-/tmp}/civby-mut.XXXXXX"); trap 'rm -rf "$W"' EXIT
   green=0; red=0
-  for m in oldest cancelledown nopending anyconclusion nocontain inherited; do
+  for m in oldest cancelledown nopending anyconclusion nocontain inherited bisectanc bisectgreen bisectown; do
     case $m in
       oldest) sed "/MUT:oldest/s/^.*\$/    mine = sorted((r for r in runs if r[\"head_sha\"] == sha), key=lambda r: r[\"created_at\"])  # mutated/" "$subject" >"$W/s.py" ;;
       cancelledown) sed "/MUT:cancelledown/s/^.*\$/        if r.get(\"status\") == \"completed\" and r.get(\"conclusion\") in (\"success\", \"failure\", \"cancelled\"):  # mutated/" "$subject" >"$W/s.py" ;;
@@ -34,6 +34,9 @@ if [ "${1:-}" = --mutations ]; then
       anyconclusion) sed "/MUT:anyconclusion/s/^.*\$/    greens = sorted((r for r in runs if r.get(\"status\") == \"completed\"  # mutated/" "$subject" >"$W/s.py" ;;
       nocontain) sed "/MUT:nocontain/s/^.*\$/        if True:  # mutated/" "$subject" >"$W/s.py" ;;
       inherited) sed "/MUT:inherited/s/^.*\$/        if False:  # mutated/" "$subject" >"$W/s.py" ;;
+      bisectanc) sed "/MUT:bisectanc/s/^.*\$/        if False:  # mutated/" "$subject" >"$W/s.py" ;;
+      bisectgreen) sed "/MUT:bisectgreen/s/^.*\$/        if False:  # mutated/" "$subject" >"$W/s.py" ;;
+      bisectown) sed "/MUT:bisectown/s/^.*\$/        if False:  # mutated/" "$subject" >"$W/s.py" ;;
     esac
     cmp -s "$subject" "$W/s.py" && { echo "UNAPPLIED $m"; green=$((green + 1)); continue; }
     out=$(CI_VERIFIED_BY_SUBJECT="$W/s.py" bash "$SELF" 2>&1); rc=$?
@@ -116,6 +119,27 @@ has "tips: the gap to the next green descendant" "$tipsblk" "gap to next green d
 has "tips: red onsets, one with 2 suspects, one bisect run" "$tipsblk" "red onsets: 2; with k>1 suspects (culprit had no own verdict among them): 1; max k 2; extra bisect runs sum ceil(log2 k) = 1"
 has "first-parent: 10 commits, 6 with an own run" "$fpblk" "1 days, 10 first-parent commits"
 has "first-parent: own concluded 6 of 10" "$fpblk" "own concluded run: 6 (60.0%)"
+
+# ---- bisect: the unverified ancestors of a red sha since its last OWN-GREEN ancestor, and the printed (never run) dispatch lines
+B() { (cd "$R" && python3 -I -B "$subject" bisect "$1" 2>&1); }
+b7=$(B "$sha_c7")
+has "bisect c7: one suspect, the cancelled c6 (c5 is its own green, c2 and c4 are own-red)" "$b7" "1 unverified master tip(s) since the last OWN-GREEN ancestor"
+has "bisect c7: c6 is listed as cancelled" "$b7" "$sha_c6  cancelled"
+has "bisect c7: the dispatch line for c6 is printed" "$b7" "gh workflow run pr.yaml --ref master -f sha=$sha_c6"
+case $b7 in *"$sha_c5  "*|*"$sha_c4  "*|*"-f sha=$sha_c5"*) bad "bisect c7 lists a tip with its own verdict" ;; *) ok "bisect c7 lists no tip with its own verdict" ;; esac
+case $b7 in *"-f sha=$sha_c9"*|*"-f sha=$sha_c10"*|*"-f sha=$sha_x"*) bad "bisect c7 lists a non-ancestor" ;; *) ok "bisect c7 lists no non-ancestor (c9, c10, x)" ;; esac
+has "bisect says the lines are printed, not run" "$b7" "# printed, not run"
+grep -q 'subprocess.run(\["gh", "workflow"' "$subject" && bad "the subject calls gh workflow itself" || ok "the subject never calls gh workflow (it only prints the lines)"
+has "bisect c2 (own-red, c1 own-green right below): nothing to settle" "$(B "$sha_c2")" "0 unverified master tip(s)"
+# a variant where c4 and c5 were cancelled too: c7's suspects widen to c3 c4 c5 c6 (c1 is the last own-green, c2 own-red)
+cp "$T/runs.jsonl" "$T/runs.keep"
+sed -e '/"head_sha": "'"$sha_c4"'"/s/"conclusion": "failure"/"conclusion": "cancelled"/;/"head_sha": "'"$sha_c5"'"/s/"conclusion": "success"/"conclusion": "cancelled"/' "$T/runs.keep" >"$T/runs.jsonl"
+b7=$(B "$sha_c7")
+has "bisect c7 with c4 and c5 cancelled: four suspects" "$b7" "4 unverified master tip(s)"
+lines=$(printf '%s\n' "$b7" | grep '^gh workflow run' | sed 's/.*sha=//' | tr '\n' ' ')
+eq "bisect c7: the four dispatch lines are c3 c4 c5 c6 oldest first" "$lines" "$sha_c3 $sha_c4 $sha_c5 $sha_c6 "
+cp "$T/runs.keep" "$T/runs.jsonl"
+(cd "$R" && python3 -I -B "$subject" bisect >/dev/null 2>&1); eq "bisect with no sha exits 64" "$?" 64
 
 echo "$pass ok, $fail failed"; echo "gate-count: $pass"
 [ "$fail" -eq 0 ] && [ "$pass" -gt 0 ]

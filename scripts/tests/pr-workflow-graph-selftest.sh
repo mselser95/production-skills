@@ -190,6 +190,53 @@ def si_problems(jobs, text, execute):
             p.append("suite-inputs: with a valid base and nothing changed the step must exit 0 and say `nothing to trace` (rc %s: %s)" % (rc, out[-160:].strip()))
     return p
 
+def dispatch_problems(wf, jobs, text):
+    """The workflow_dispatch path (p323): a run on ONE sha, own concurrency group, refused unless 40-hex and an ancestor of master, read-only."""
+    p = []
+    on = wf.get(True, wf.get("on")) or {}
+    inp = (((on.get("workflow_dispatch") or {}).get("inputs") or {}).get("sha")) if isinstance(on, dict) else None
+    if not (isinstance(inp, dict) and inp.get("required") is True and inp.get("type") == "string"):
+        p.append("on.workflow_dispatch must take a required string input `sha`")
+    grp = str((wf.get("concurrency") or {}).get("group"))
+    if "workflow_dispatch" not in grp or "bisect-{0}" not in grp or "inputs.sha" not in grp:
+        p.append("concurrency.group must be its own `bisect-<sha>` group for a dispatched run, is %r" % grp)
+    if "github.event_name == 'pull_request'" not in str((wf.get("concurrency") or {}).get("cancel-in-progress")):
+        p.append("concurrency.cancel-in-progress must stay pull-request only (a dispatched run never cancels)")
+    if wf.get("permissions") != {"contents": "read"}:
+        p.append("the workflow-level permissions stay exactly {contents: read}, is %r" % (wf.get("permissions"),))
+    g = jobs.get("guard")
+    if not isinstance(g, dict):
+        return p + ["job guard missing"]
+    if g.get("permissions") != {"contents": "read"}:
+        p.append("guard: permissions are exactly {contents: read} (no write token), is %r" % (g.get("permissions"),))
+    if g.get("continue-on-error") or g.get("if"):
+        p.append("guard: no if / continue-on-error on the job (it must always run and fail closed)")
+    st = [x for x in (g.get("steps") or []) if "compare/$SHA...master" in str(x.get("run", ""))]
+    if len(st) != 1:
+        return p + ["guard: needs exactly one step comparing $SHA with master"]
+    st = st[0]
+    r = str(st.get("run", ""))
+    if str(st.get("if", "")) != "github.event_name == 'workflow_dispatch'" or st.get("continue-on-error"):
+        p.append("guard: the validate step runs exactly on workflow_dispatch and is not continue-on-error")
+    if (st.get("env") or {}).get("SHA") != "${{ inputs.sha }}":
+        p.append("guard: the sha reaches the step through env SHA: ${{ inputs.sha }}")
+    if "^[0-9a-f]{40}$" not in r:
+        p.append("guard: the sha must be matched against ^[0-9a-f]{40}$")
+    if "ahead|identical)" not in r or "exit 1" not in r or "|| true" in r:
+        p.append("guard: only ahead|identical (an ancestor of master) passes, every other status exits 1")
+    if "inputs.sha" in r or "${{" in r:
+        p.append("guard: no ${{ }} expression inside run:")
+    for j in ("selftests", "fast", "mutation-plan", "db"):
+        n = (jobs.get(j) or {}).get("needs", [])
+        if "guard" not in ([n] if isinstance(n, str) else n):
+            p.append("%s must need guard (a refused sha runs nothing)" % j)
+    want_ref = "${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}"
+    for jn, jb in jobs.items():
+        for sx in (jb.get("steps") or []):
+            if str(sx.get("uses", "")).startswith("actions/checkout@") and (sx.get("with") or {}).get("ref") != want_ref:
+                p.append("%s: a checkout without ref: %s (a dispatched run would test the wrong commit)" % (jn, want_ref))
+    return p
+
 def problems(text, execute=False):
     p = []
     try:
@@ -207,6 +254,7 @@ def problems(text, execute=False):
         for _s in (_job.get("steps") or []):
             if "${{" in str(_s.get("run", "")):
                 p.append("%s: step %r has a ${{ }} expression inside run: -- bind it in env: and use \"$VAR\"" % (_j, _s.get("name")))
+    p += dispatch_problems(wf, jobs, text)
     for j in ("selftests", "eval", "fast", "attest", "gates"):
         if j not in jobs:
             p.append("job %s missing" % j)
@@ -605,6 +653,22 @@ mutants = {
     "fast-lines scan narrowed to failure()": mutate("      - name: scan the check-fast evidence lines before they are published\n        id: artscan\n        if: always()", "      - name: scan the check-fast evidence lines before they are published\n        id: artscan\n        if: failure()"),
     "fast-lines upload stops requiring its scan": mutate("        if: always() && steps.artscan.outcome == 'success'\n        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n        with:\n          name: fast-lines", "        if: always()\n        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4\n        with:\n          name: fast-lines"),
     "attest stops merging the fast lines": mutate('f="$RUNNER_TEMP/fast/results.tsv"', 'f="$RUNNER_TEMP/none/results.tsv"'),
+    "dispatch: guard interpolates the sha input in run": mutate('if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then', 'if ! [[ "${{ inputs.sha }}" =~ ^[0-9a-f]{40}$ ]]; then'),
+    "dispatch: guard compare interpolates the sha input in run": mutate('compare/$SHA...master', 'compare/${{ inputs.sha }}...master'),
+    "dispatch: guard validate step is skipped (if: false)": mutate("        if: github.event_name == 'workflow_dispatch'\n        env:\n          SHA:", "        if: false\n        env:\n          SHA:"),
+    "dispatch: guard validate step is continue-on-error": mutate("        if: github.event_name == 'workflow_dispatch'\n        env:\n          SHA:", "        if: github.event_name == 'workflow_dispatch'\n        continue-on-error: true\n        env:\n          SHA:"),
+    "dispatch: guard drops the 40-hex check": mutate("^[0-9a-f]{40}$", "^[0-9a-f]+$"),
+    "dispatch: guard accepts any compare status": mutate("ahead|identical) echo", "*) echo"),
+    "dispatch: guard swallows a failed compare": mutate('|| { echo "guard: cannot compare $SHA with master" >&2; exit 1; }', "|| true"),
+    "dispatch: guard job gains write permission": mutate("    permissions:\n      contents: read\n    steps:\n      - name: validate the dispatched sha", "    permissions:\n      contents: write\n    steps:\n      - name: validate the dispatched sha"),
+    "dispatch: workflow-level permissions gain write": mutate("permissions:\n  contents: read\n", "permissions:\n  contents: write\n"),
+    "dispatch: sha input is optional": mutate("        required: true\n        type: string", "        required: false\n        type: string"),
+    "dispatch: concurrency group is the trunk group for a dispatched run": mutate("format('bisect-{0}', inputs.sha)", "format('{0}', github.ref)"),
+    "dispatch: a dispatched run may cancel (cancel-in-progress true)": mutate("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", "cancel-in-progress: true"),
+    "dispatch: selftests no longer needs guard": mutate("    name: selftests (shard ${{ matrix.shard }})\n    needs: [guard]\n", "    name: selftests (shard ${{ matrix.shard }})\n"),
+    "dispatch: db no longer needs guard": mutate("  db:\n    needs: [guard]\n", "  db:\n"),
+    "dispatch: one checkout loses the sha ref": mutate("          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}\n", "", 1),
+    "dispatch: guard job is optional (job if)": mutate("    timeout-minutes: 5\n    permissions:\n      contents: read\n", "    timeout-minutes: 5\n    if: github.event_name == 'workflow_dispatch'\n    permissions:\n      contents: read\n"),
 }
 check("control: an unmutated re-parse of the same text is green", problems(src) == [])
 check("control: the module-rules path filter, EXECUTED on the real workflow text, is green", problems(src, execute=True) == [], str(problems(src, execute=True)))
