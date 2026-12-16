@@ -146,5 +146,34 @@ py -c 'import json, sys; d = json.load(open(sys.argv[1])); d.pop("ref", None); j
 out="$(py "$check" --skills-dir "$tmp/sA" --items "$items" --baseline "$tmp/b-noref.json" --write-baseline 2>&1)"; rc=$?
 [[ $rc -eq 2 && "$out" == *"records no \`ref\`"* ]] && ok_ "--write-baseline over a baseline with no ref and no --prev-ref exits 2" || bad_ "no ref and no --prev-ref exits 2" "rc=$rc: $out"
 
+# 6. the sealed held-out batch (heldout-2.jsonl): lint passes on the real files, each way of breaking the seal
+#    or the size is RED, and live.py refuses the batch without --heldout (exit 2, no model call)
+hl="$here/heldout-lint.py"
+hd="$tmp/hd"; mkdir "$hd" "$tmp/notes"; cp "$here/heldout-2.jsonl" "$here/heldout-2.provenance.json" "$here/items.jsonl" "$hd/"
+hrun() { py "$hl" --dir "$hd" --skills-dir "$root" --notes-dir "$tmp/notes" 2>&1; }
+out="$(hrun)"; rc=$?
+[[ $rc -eq 0 ]] && ok_ "heldout-2: lint passes ($(printf '%s' "$out" | tail -1))" || bad_ "heldout-2 lint passes" "rc=$rc: $out"
+hmut() {  # <name> <expected text> <python edit on dir hd>
+  cp "$here/heldout-2.jsonl" "$here/heldout-2.provenance.json" "$hd/"; rm -rf "$tmp/notes"; mkdir "$tmp/notes" "$tmp/notes/cycles"
+  py -c "$3" "$hd" "$tmp/notes"
+  local o r; o="$(hrun)"; r=$?
+  if [[ $r -eq 1 && "$o" == *"$2"* ]]; then ok_ "heldout-2: $1 is RED"; else bad_ "heldout-2: $1 is RED" "rc=$r: $(printf '%s' "$o" | head -3 | tr '\n' '|')"; fi
+}
+hmut "a skill under 10 items" "need >= 10" 'import sys,json
+p=sys.argv[1]+"/heldout-2.jsonl"; L=open(p).read().splitlines(); i=[k for k,l in enumerate(L) if "\"expected\": \"prod-ops\"" in l][0]; del L[i]; open(p,"w").write("\n".join(L)+"\n")'
+hmut "an unsealed split" "split must be heldout" 'import sys
+p=sys.argv[1]+"/heldout-2.jsonl"; t=open(p).read().replace("\"heldout\"","\"dev\"",1); open(p,"w").write(t)'
+hmut "a request copied from the dev items" "duplicates an items.jsonl request" 'import sys,json
+d=sys.argv[1]; r=json.loads(open(d+"/items.jsonl").readline())["request"]; L=[json.loads(l) for l in open(d+"/heldout-2.jsonl")]; L[0]["request"]=r; open(d+"/heldout-2.jsonl","w").write("".join(json.dumps(o)+"\n" for o in L))'
+hmut "a live result that prints a batch id" "seen:" 'import sys
+open(sys.argv[1]+"/live-x.tsv","w").write("h2-007\tprod-ops\n")'
+hmut "an A/B consumed twice" "consumed twice" 'import sys,json
+d=sys.argv[1]; p=json.load(open(d+"/heldout-2.provenance.json")); r={"ab":"x","date":"2026-12-17","commit":"abc1234"}; p["consumed"]=[r,r]; json.dump(p,open(d+"/heldout-2.provenance.json","w"))'
+hmut "a batch claimed unseen without the claim" "no_live_model_saw must be true" 'import sys,json
+d=sys.argv[1]; p=json.load(open(d+"/heldout-2.provenance.json")); p["no_live_model_saw"]=False; json.dump(p,open(d+"/heldout-2.provenance.json","w"))'
+mkdir -p "$tmp/hl"; cp "$here/live.py" "$here/score.py" "$tmp/hl/"
+out="$(py "$tmp/hl/live.py" --skills-dir "$tmp/skills" --items "$here/heldout-2.jsonl" --split heldout --model-cmd false --cache-dir "$tmp/hl/c" --dry-run 2>&1)"; rc=$?
+[[ $rc -eq 2 && "$out" == *"sealed"* && ! -d "$tmp/hl/c" ]] && ok_ "heldout-2: live.py refuses the batch without --heldout (exit 2, no cache, no call)" || bad_ "heldout-2 sealed without the flag" "rc=$rc: $out"
+
 echo "routing selftest: $pass ok, $bad bad"
 [[ $bad -eq 0 ]]

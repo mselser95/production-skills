@@ -18,7 +18,7 @@
   "review_areas": 10,
   "selftests": 218,
   "skill_optimizer_dirs": 9,
-  "skill_weight_waivers": 4,
+  "skill_weight_waivers": 2,
   "skills": 11,
   "skills_without_optimizer": 2,
   "workflows": 1
