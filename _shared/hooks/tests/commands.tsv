@@ -567,3 +567,37 @@ ask	bypass4-paren-depth	feature	( ls ; ls
 ask	bypass4-paren-depth	feature	(( ls
 ask	bypass4-paren-depth	feature	echo x ))
 ask	bypass4-paren-depth	feature	ls )
+ask	bypass5-cd-obfuscated	feature	c"d" @MAIN@ && git push
+ask	bypass5-cd-obfuscated	feature	'cd' @MAIN@ && git push
+ask	bypass5-cd-obfuscated	feature	\cd @MAIN@ && git push
+ask	bypass5-cd-obfuscated	feature	c\d @MAIN@; git push
+ask	bypass5-cd-obfuscated	feature	${X}d @MAIN@; git push
+ask	bypass5-cd-obfuscated	feature	"cd" @MAIN@;git push
+ask	bypass5-cd-obfuscated	feature	builtin cd @MAIN@ && git push
+ask	bypass5-cd-obfuscated	feature	command cd @MAIN@ && git push
+ask	bypass5-cd-obfuscated	feature	bash -c 'c"d" @MAIN@ && git push'
+ask	bypass5-cd-obfuscated	feature	$'cd' @MAIN@ ; git push
+ask	bypass5-cd-obfuscated	feature	p"ush"d @MAIN@; git push
+ask	bypass5-cd-obfuscated	feature	$CMD @MAIN@; git push
+ask	bypass5-cd-obfuscated	feature	`echo cd` @MAIN@; git push
+ask	bypass5-git-obfuscated	feature	git "-C" @MAIN@ push
+ask	bypass5-git-obfuscated	feature	git '--git-dir=@MAIN@/.git' push
+ask	bypass5-git-obfuscated	feature	git --git-dir=@MAIN@/.git push origin feature
+ask	bypass5-git-obfuscated	feature	git --work-tree="@MAIN@" push
+ask	bypass5-git-obfuscated	feature	git -"C" @MAIN@ push
+ask	bypass5-git-obfuscated	feature	"export" GIT_DIR=@MAIN@/.git; git push origin feature
+ask	bypass5-git-obfuscated	feature	export "GIT_DIR"=@MAIN@/.git; git push
+ask	bypass5-git-obfuscated	feature	GIT_"DIR"=@MAIN@/.git git push
+ask	bypass5-git-obfuscated	feature	declare -x GIT_DIR=@MAIN@/.git; git push
+ask	bypass5-git-obfuscated	feature	export GIT_WORK_TREE=@MAIN@; git push
+ask	bypass5-git-obfuscated	feature	sudo git "--git-dir=@MAIN@/.git" push
+ask	bypass5-git-obfuscated	feature	xargs git -C @MAIN@ push
+ask	bypass5-git-obfuscated	feature	bash -c 'export "GIT_DIR"=@MAIN@/.git; git push'
+ask	bypass5-nonliteral-command	feature	"rm" -rf /
+ask	bypass5-nonliteral-command	feature	$X -rf /tmp/a
+ask	bypass5-nonliteral-command	feature	${CMD}
+ask	bypass5-nonliteral-command	feature	"$TOOL" run
+ask	bypass5-nonliteral-command	feature	`which rm` -rf build
+allow	nonliteral-nearmiss	feature	echo "cd is a builtin"
+allow	nonliteral-nearmiss	feature	git commit -m "avoid git -C"
+allow	nonliteral-nearmiss	feature	ls "$HOME"

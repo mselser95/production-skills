@@ -74,6 +74,13 @@ asks "paren depth below zero"        'echo ) ; ls'
 asks "unbalanced open paren"         '( ls ; ls'
 asks "GIT_DIR then explicit push"    'GIT_DIR=/tmp/x/.git git push origin feature'
 asks "GIT_DIR exported, nested bash -c push" "export GIT_DIR=/tmp/x/.git; bash -c 'git push origin feature'"
+asks "quoted cd: c\"d\""             'c"d" /tmp && git push'
+asks "quoted cd: 'cd'"               "'cd' /tmp && git push"
+asks "backslash cd"                  '\cd /tmp && git push'
+asks "variable-built command name"   '${X}d /tmp; git push'
+asks "--git-dir= form"               'git --git-dir=/tmp/x/.git push origin feature'
+asks "export GIT_DIR (quoted export)" '"export" GIT_DIR=/tmp/x/.git; git push origin feature'
+asks "non-literal command name"      '"$TOOL" run'
 o=$(call Bash 'find build -name x -delete'); [[ -z "$o" ]] && ok "find -delete under build/ passes" || fail "find build: $o"
 o=$(call Bash $'cat <<< x\nls'); [[ -z "$o" ]] && ok "here-string alone passes" || fail "here-string: $o"
 

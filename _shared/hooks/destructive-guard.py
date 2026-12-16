@@ -283,7 +283,7 @@ def check_rm(args, via_xargs, assigned, cwd=None):
 # repository (-C, --git-dir, --work-tree, GIT_DIR, GIT_WORK_TREE) anywhere in its text, nested included.
 # Tracking those is a state machine a review kept breaking, so the guard stops trying: the cwd becomes
 # unknown and an implicit `git push` asks; with a moved repository EVERY `git push` asks.
-CTX = {"git_moved": False}
+CTX = {"git_moved": False, "cwd_moved": False}
 
 
 def current_branch(cwd):
@@ -533,6 +533,15 @@ def analyze(text, cwd, depth=0):
                 env.pop(name, None)
         seg = [subst(t, env) for t in seg]
         argv, via_xargs = unwrap(seg)
+        # What the PARSED words say (quotes and backslashes already removed): a cd, a moved repository.
+        if any(re.match(r"GIT_(DIR|WORK_TREE)(=|$)", t) for t in seg):
+            CTX["git_moved"] = True
+        if argv and base(argv[0]) in ("cd", "pushd", "popd"):
+            CTX["cwd_moved"] = True
+        if argv and base(argv[0]) == "git" and any(a == "-C" or re.match(r"--(git-dir|work-tree)(=|$)", a) for a in argv[1:]):
+            CTX["git_moved"] = True
+        if argv and not ASSIGN_RE.match(argv[0]) and re.search(r"[$`\\'\"]", argv[0]):
+            return "command name not literal (%s)" % argv[0]
         if argv and ASSIGN_RE.match(argv[0]) and not argv[1:]:
             continue
         why = check_program(argv, cwd, via_xargs, env)
@@ -605,9 +614,16 @@ def analyze(text, cwd, depth=0):
 def decide(command, cwd=None):
     if os.environ.get("DESTRUCTIVE_GUARD_DISABLE") == "1":
         return None
+    cwd = cwd or os.getcwd()
+    # Raw-text triggers (an EXTRA trigger, ORed with the parsed ones the analysis sets as it walks the command).
     CTX["git_moved"] = bool(re.search(r"GIT_DIR|GIT_WORK_TREE|(?<![\w-])-C(?![\w-])|--git-dir|--work-tree", command))
-    moved_cwd = re.search(r"""(^|[\s;&|(){}`'"]|\$\()(cd|pushd|popd)(?![\w./-])""", command)
-    return analyze(command, None if moved_cwd else (cwd or os.getcwd()))
+    CTX["cwd_moved"] = bool(re.search(r"""(^|[\s;&|(){}`'"\\]|\$\()(cd|pushd|popd)(?![\w./-])""", command))
+    # Pass 1 walks the whole command (nested bodies included) and sets the flags; every flag only ADDS asks,
+    # so a reason found here is final, and a clean pass 1 is re-run once with the flags it found.
+    why = analyze(command, None if CTX["cwd_moved"] else cwd)
+    if why or not (CTX["cwd_moved"] or CTX["git_moved"]):
+        return why
+    return analyze(command, None if CTX["cwd_moved"] else cwd)
 
 
 def main():
