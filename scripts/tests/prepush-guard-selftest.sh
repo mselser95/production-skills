@@ -25,6 +25,7 @@ printf '#!/bin/sh\nexit 1\n' > "$T/nopy/python3"
 printf '#!/bin/sh\n[ "$1 $2" = "-c import yaml" ] && exit 0\nexec %s "$@"\n' "$REALPY" > "$T/yespy/python3"
 chmod +x "$T/nopy/python3" "$T/yespy/python3"
 export PATH="$T/yespy:$PATH"
+export PORTAB_REAL="$root/_shared/probes/bash-portability-selftest.sh"
 check() { CASES=$((CASES+1)); if [ "$2" = "$3" ]; then printf '  ok   %-84s %s\n' "$1" "$3"
   else printf '  FAIL %-84s expected=%s actual=%s\n' "$1" "$2" "$3"; FAILED=$((FAILED+1)); fi; }
 has() { grep -qF -e "$2" "$1" && echo yes || echo no; }
@@ -57,6 +58,7 @@ printf '#!/usr/bin/env python3\nimport sys\nprint("counts: ok")\n' > scripts/cou
 cat > _shared/probes/bash-portability-selftest.sh <<'X'
 #!/usr/bin/env bash
 # stub of the EMPTYARR rule: an expansion of "${items[@]}" where items=() is assigned in the same file
+[ "${1:-}" = --files ] && exec env BASH32_ROOT="$PWD" bash "$PORTAB_REAL" "$@"   # the guard's changed-files gate runs the REAL checker (its own suite tests the rules)
 bad=$(grep -l '"${items\[@\]}"' _shared/probes/*.sh 2>/dev/null | grep -v bash-portability-selftest || true)
 [ -z "$bad" ] || { echo "FAIL EMPTYARR: $bad"; exit 1; }
 X
@@ -426,6 +428,15 @@ try modsuite ch_mod_suite
 check "a touched MODULE suite outside the baseline glob: it ran, not refused as NEW" "yes no" "$(has "$T/out.modsuite" 'modules/m1/scripts/tests/mod-selftest.sh (') $(has "$T/out.modsuite" 'mod-selftest.sh (4 cases) -- ran, but has no row')"
 try newsuite ch_new_suite
 check "a touched suite inside the glob without a row: REFUSED by baseline-rows" "yes" "$(has "$T/out.newsuite" 'fresh-selftest.sh (4 cases) -- ran, but has no row')"   # MUT:noscope
+# (d) the portability CHECKER on the shell a push changes (4608a911: a BSD-first `stat -f ... || stat -c` line under scripts/ went through the guard; CI went red twice)
+ch_stat_bad() { printf '#!/usr/bin/env bash\nm=$(stat -f %%Lp x 2>/dev/null %s stat -c %%a x)\necho "$m"\n' '||' > scripts/newstat.sh; }   # the operator is an argument: this file must not trip the checker itself
+ch_stat_ok() { printf '#!/usr/bin/env bash\nm=$(stat -c %%a x 2>/dev/null || stat -f %%Lp x)\necho "$m"\n' > scripts/newstat.sh; }
+try statbad ch_stat_bad
+check "a push adds a BSD-first stat chain (STATORDER): REFUSED, names file:line and the rule" "1 yes yes yes" "$(rc statbad) $(has "$T/out.statbad" 'FAIL  portab-files') $(has "$T/out.statbad" 'STATORDER scripts/newstat.sh:2:') $(has "$T/out.statbad" 'bash _shared/probes/bash-portability-selftest.sh --files scripts/newstat.sh')"   # MUT:noportabfiles
+try statok ch_stat_ok
+check "control: a clean shell change (the GNU-first chain): allowed, the gate ran" "0 yes" "$(rc statok) $(has "$T/out.statok" 'ok    portab-files')"
+try noshell ch_clean
+check "a push touching no shell file: allowed, the portab-files gate is skipped" "0 no" "$(rc noshell) $(has "$T/out.noshell" 'portab-files')"
 try unrel ch_clean
 check "an unrelated push (a notes file): allowed, neither new check ran" "0 no no" "$(rc unrel) $(has "$T/out.unrel" 'baseline-rows') $(has "$T/out.unrel" 'clock-stale')"
 cd "$root" || exit 2

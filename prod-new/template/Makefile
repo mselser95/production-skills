@@ -1,4 +1,4 @@
-.PHONY: verify-attestation-selftest verify-image-fitness verify-image check-registries verify-standard verify-standard-group verify-standard-merge bench lint test race coverage architecture chaos e2e fuzz verify check-fast test-advisory kill-durability error-handling-fitness gate-hygiene-fitness actions-pinned-fitness tool-install-integrity-fitness actionlint-fitness workflow-permissions-fitness image-pinned-fitness vuln-gate vuln-scan dependabot-coverage-fitness repro-build-check help template-drift acceptance acceptance-audit probe-selftests acceptance-audit-selftest-run crash-only-selftest sim load soak
+.PHONY: verify-attestation-selftest verify-image-fitness verify-image check-registries verify-standard verify-standard-group verify-standard-merge bench lint test race coverage architecture chaos e2e fuzz verify check-fast test-advisory kill-durability error-handling-fitness gate-hygiene-fitness actions-pinned-fitness checkout-persist-credentials-fitness tool-install-integrity-fitness actionlint-fitness workflow-permissions-fitness image-pinned-fitness vuln-gate vuln-scan dependabot-coverage-fitness repro-build-check help template-drift acceptance acceptance-audit probe-selftests acceptance-audit-selftest-run crash-only-selftest sim load soak
 SHELL := /usr/bin/env bash
 
 # The root every gate script operates on: THIS directory. In the single layout
@@ -40,6 +40,7 @@ check-fast:
 	$(MAKE) error-handling-fitness
 	$(MAKE) gate-hygiene-fitness
 	$(MAKE) actions-pinned-fitness
+	$(MAKE) checkout-persist-credentials-fitness
 	$(MAKE) tool-install-integrity-fitness
 	$(MAKE) actionlint-fitness
 	$(MAKE) verify-attestation-selftest
@@ -316,6 +317,12 @@ gate-hygiene-fitness:
 actions-pinned-fitness:
 	bash scripts/tests/actions-pinned-fitness-selftest.sh
 	bash scripts/actions-pinned-fitness.sh
+
+# Supply chain: every actions/checkout sets persist-credentials: false (or is justified inline), so the job
+# token does not stay in .git/config for later steps. The selftest proves the gate can fail.
+checkout-persist-credentials-fitness:
+	bash scripts/tests/checkout-persist-fitness-selftest.sh
+	bash scripts/checkout-persist-fitness.sh --strict
 
 # Supply chain, the install side: every tool the pipeline fetches at run time is verified by
 # something other than the server that sends it: no `curl | sh`, pip with --require-hashes,

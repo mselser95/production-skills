@@ -28,6 +28,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `check-registries-selftest.sh` | 65 |
 | `ci-duration-report-selftest.sh` | 41 |
 | `ci-durations-selftest.sh` | 25 |
+| `ci-wall-trend-selftest.sh` | 36 |
 | `ci-mutation-shard-selftest.sh` | 42 |
 | `counts-selftest.sh` | 17 |
 | `coverage-ratchet-selftest.sh` | 9 |
@@ -62,7 +63,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `stress-suite-selftest.sh` | 15 |
 | `suite-stamp-carry-selftest.sh` | 29 |
 | `prepush-extra-inputs-replay-selftest.sh` | 16 |
-| `prepush-guard-selftest.sh` | 100 |
+| `prepush-guard-selftest.sh` | 103 |
 | `prepush-summary-selftest.sh` | 18 |
 | `prepull-pinned-images-selftest.sh` | 13 |
 | `fetch-pinned-selftest.sh` | 16 |
@@ -127,7 +128,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `install-hosts-smoke-selftest.sh` | 27 |
 | `integration-train-a-selftest.sh` | 40 |
 | `integration-train-b-selftest.sh` | 89 |
-| `integration-train-c-selftest.sh` | 580 |
+| `integration-train-c-selftest.sh` | 578 |
 | `land-lock-selftest.sh` | 78 |
 | `landing-throughput-selftest.sh` | 7 |
 | `lint-parallel-selftest.sh` | 63 |

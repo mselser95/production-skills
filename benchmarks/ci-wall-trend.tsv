@@ -1,0 +1,8 @@
+# ci-wall-trend.py: one row per UTC day of master pr.yaml runs, append-only (columns in the script header). Not a gate.
+day	runs	green	green_pct	reruns	red_transient	red_other	cancelled	wall_med_s	wall_p90_s	shardmax_med_s	shardmax_p90_s	queue_med_s
+2026-12-09	60	43	71.7	0	0	4	13	536	815	376	435	2
+2026-12-11	90	27	30.0	0	1	21	41	442	778	331	414	2
+2026-12-12	141	37	26.2	0	0	60	44	477	794	246	305	110
+2026-12-13	14	11	78.6	0	0	1	2	422	592	174	192	183
+2026-12-14	134	69	51.5	2	0	50	15	372	634	155	186	150
+2026-12-15	62	48	77.4	1	0	12	2	372	581	146	180	80

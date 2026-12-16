@@ -1,6 +1,6 @@
 # Frozen output digests of the real service-go, service-rust and service-python modules. Re-recorded on the joined tree each time module content changed on purpose (template, service-rust, service-python); the assembler's output for unchanged input was verified identical. Regenerate on Linux with: bash scripts/tests/assemble-multi-unit-selftest.sh --print-golden (keep this line and the digest rows only).
-service-go single 211 208f671cea322964948b43a36a8968994aa6606c092fc51cefede8a4df8cb272
-service-go monorepo 211 4d6a1e24017dfc7f8069ff62594e6fe60db600f2100712dff9dbdc58368cbacf
+service-go single 213 fb55bfc45fe8c33e0fb336a666b678d4d9d2701e3598c520ebaf9845fdc0bccf
+service-go monorepo 213 071b938894222e5025dab484c88f87071c06e1f035b13f630c44570bac67f18e
 service-rust single 64 61384bebedabe445aa9a014fc99a0f4209c1859f8f14a45b266c613307ca8e95
 service-rust monorepo 64 283dd45db00be3f1c3b8079c97d990a5133ef172e64c36cdb22027c6879931af
 service-python single 69 679ab1c44d41f15cd24a9fdeaee4399b64350d32f5aef29be064e8737594faed
