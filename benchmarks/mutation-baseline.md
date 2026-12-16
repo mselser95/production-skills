@@ -73,6 +73,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `replay-corpus-shape-selftest.sh` | 7 |
 | `row-catalogue-selftest.sh` | 37 |
 | `row-vacuity-sweep-selftest.sh` | 19 |
+| `runner-dataset-selftest.sh` | 16 |
 | `sbom-ordering-selftest.sh` | 10 |
 | `shard-a-selftest.sh` | 27 |
 | `shard-b-selftest.sh` | 16 |
