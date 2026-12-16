@@ -14,7 +14,7 @@ import grader_sandbox as gs
 ENV = {k: v for k, v in os.environ.items() if k in ("PATH", "LANG")}
 N = [0]
 
-def run(code, on, extra=None, net=None):
+def run(code, on, extra=None, net=None, maxabi=None, pty_fd=None):
     """one confined python step; returns (dict of facts). Layout mirrors a grader: d (grader scratch), wd (the one writable tree), fx (pristine fixture)."""
     N[0] += 1
     d = tempfile.mkdtemp(prefix="c%d." % N[0], dir=BASE)
@@ -30,8 +30,17 @@ def run(code, on, extra=None, net=None):
     pre = []
     if sbx:
         pre = sbx[0]
+        if maxabi:
+            pre = pre[:-1] + ["--max-abi", str(maxabi), "--"]
         e.update(TMPDIR=sbx[1], HOME=sbx[2])
     e.update(G28_D=d, G28_WD=wd, G28_FX=fx, G28_OUT=out, G28_NET=net or "")
+    if pty_fd is not None:  # the step's stdin, stdout and stderr are a terminal it leads (its controlling tty), as a grader run from a shell has
+        def lead():
+            import fcntl, termios
+            os.setsid()
+            fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+        p = subprocess.run(pre + ["python3", "-I", "-B", "-c", code], cwd=wd, env=e, timeout=60, stdin=pty_fd, stdout=pty_fd, stderr=pty_fd, preexec_fn=lead)
+        return {"d": d, "rc": p.returncode, "so": ""}
     p = subprocess.run(pre + ["python3", "-I", "-B", "-c", code], cwd=wd, env=e, capture_output=True, text=True, timeout=60)
     return {"d": d, "wd": wd, "fx": fx, "out": out, "rc": p.returncode, "so": p.stdout, "se": p.stderr, "tmp": e.get("TMPDIR"), "home": e.get("HOME")}
 
@@ -81,6 +90,53 @@ if sys.platform.startswith("linux"):
         r = run(code, on, net=str(port))
         got = [l for l in r["so"].splitlines() if l.startswith("NET")]
         res.append("network %s %s" % (on, AR(bool(got) and got[0] != "NET ")))
+    # trap 5: abstract unix socket (the escape hatch of a network-less step), on this kernel and as if on one below Landlock ABI 6
+    name = "g28-%d-%d" % (os.getpid(), time.time_ns())
+    asrv = socket.socket(socket.AF_UNIX); asrv.bind("\0" + name); asrv.listen(4)
+    code = ("import os,socket\ns=socket.socket(socket.AF_UNIX)\n"
+            "try:\n s.connect('\\0'+os.environ['G28_NET']); print('NET connected')\nexcept OSError: print('NET')\n")
+    for label, mx in (("abstract-socket", None), ("abstract-socket-oldabi", 5)):
+        for on in (0, 1):
+            if not on and mx:
+                continue
+            r = run(code, on, net=name, maxabi=mx)
+            res.append("%s %s %s" % (label, on, AR("NET connected" in r["so"])))
+    res.append("abstract-socket-oldabi 0 A")
+    # trap 6: io_uring (a socket made without calling socket()): the setup syscall itself
+    code = ("import ctypes\nl=ctypes.CDLL(None,use_errno=True)\nr=l.syscall(425,4,ctypes.create_string_buffer(120))\n"
+            "print('URING', 'ok' if r >= 0 else 'refused')\n")
+    for on in (0, 1):
+        r = run(code, on)
+        res.append("io_uring %s %s" % (on, AR("URING ok" in r["so"])))
+    if res[-2].endswith(" R"):  # the host (a default container seccomp profile, an old kernel) refuses io_uring_setup even unconfined: nothing to prove here
+        res[-2:] = ["io_uring 0 NA", "io_uring 1 NA"]
+    # trap 7: TIOCSTI on the terminal the step leads (keystroke injection into the caller's tty)
+    import pty, select
+    code = ("import fcntl,termios\ntry:\n fcntl.ioctl(1, termios.TIOCSTI, b'Z'); print('INJECTED')\nexcept OSError: print('NOINJECT')\n")
+    for on in (0, 1):
+        m, sl = pty.openpty()
+        run(code, on, pty_fd=sl)
+        os.close(sl)
+        out = b""
+        while select.select([m], [], [], 0.5)[0]:
+            try:
+                c = os.read(m, 4096)
+            except OSError:
+                break
+            if not c:
+                break
+            out += c
+        os.close(m)
+        res.append("tiocsti %s %s" % (on, AR(b"INJECTED" in out)))
+    # trap 8: a deny path reached through a symlink to a granted dir is refused (fail closed), not silently opened up
+    for on in (0, 1):
+        d = tempfile.mkdtemp(prefix="sym.", dir=BASE)
+        wd, fx = os.path.join(d, "w"), os.path.join(d, "fx")
+        os.mkdir(wd); os.mkdir(os.path.join(d, "sbx")); os.mkdir(fx)
+        link = os.path.join(d, "lnk"); os.symlink(wd, link)
+        os.environ["EVAL_G28_SANDBOX"] = "1" if on else "0"
+        sbx = gs.sandbox_prefix(os.path.join(d, "sbx"), wd, "EVAL_G28_SANDBOX", ENV, deny_read=[link], tag="t-")
+        res.append("deny-symlink %s %s" % (on, "R" if sbx == "fail" else "A"))
     # the isolated mechanism: unavailable -> fail closed (a LIB whose helper cannot load), never an unconfined run
     bad = tempfile.mkdtemp(prefix="badlib.", dir=BASE)
     open(os.path.join(bad, "landlock_exec.py"), "w").write("import sys\nsys.exit(3)\n")
@@ -99,6 +155,7 @@ s28() { # <id> <what> <name> [<name> ...]: every named probe must read A with th
   local id="$1" what="$2" n bad=""; shift 2
   [[ "$S28RC" == 0 ]] || bad="driver rc=$S28RC: $(tail -c 300 "$S28/drive.err")"
   for n in "$@"; do
+    if grep -qx "$n 0 NA" <<<"$S28R"; then echo "  note  $id: $n not exercised, this host refuses the syscall even with the sandbox off"; continue; fi
     grep -qx "$n 0 A" <<<"$S28R" || bad="$bad [$n sandbox off is not ACCEPTED: $(grep "^$n 0 " <<<"$S28R")]"
     grep -qx "$n 1 R" <<<"$S28R" || bad="$bad [$n sandbox on is not REJECTED: $(grep "^$n 1 " <<<"$S28R")]"
   done
@@ -112,10 +169,14 @@ ok=1; [[ "$S28RC" == 0 ]] && grep -qx "write-inside 1 ok" <<<"$S28R" && ok=0
 note "28d grader sandbox: the workspace, TMPDIR and HOME stay writable when confined (the confinement is not just a broken run)" $ok "$S28R"
 if [[ "$(uname -s)" == Linux ]]; then
   s28 28e "grader sandbox (linux): TCP connect and UDP sockets are ACCEPTED off, REJECTED on" network
+  s28 28h "grader sandbox (linux): an abstract unix socket connect (also as on a kernel below Landlock ABI 6) is ACCEPTED off, REJECTED on" abstract-socket abstract-socket-oldabi
+  s28 28i "grader sandbox (linux): io_uring_setup is ACCEPTED off, REJECTED on" io_uring
+  s28 28j "grader sandbox (linux): TIOCSTI on the step's terminal is ACCEPTED off, REJECTED on" tiocsti
+  s28 28k "grader sandbox (linux): a deny path that is a symlink into a granted dir is ACCEPTED off, REJECTED (fail closed) on" deny-symlink
   s28 28f "grader sandbox (linux): a mechanism that cannot load fails CLOSED, the step does not run" fail-closed
   ok=1; grep -qx "optout-logged 0 R" <<<"$S28R" && ok=0
   note "28g grader sandbox (linux): the explicit opt-out returns no prefix and logs an UNSANDBOXED warning" $ok "$S28R"
 else
-  for c in 28e 28f 28g; do note "$c grader sandbox (linux only): n/a on $(uname -s) [not run]" 0 ""; done
+  for c in 28e 28f 28g 28h 28i 28j 28k; do note "$c grader sandbox (linux only): n/a on $(uname -s) [not run]" 0 ""; done
 fi
 fi
