@@ -6,10 +6,13 @@ sandbox_prefix(d, wd, env_var, env, allow_read=(), deny_read=(), protect=(), tag
   env_var    name of the control variable; "0" turns the sandbox off (the selftests' control run only)
   env        env for the helper subprocesses
   deny_read  paths the step may neither read nor write (the task dir, the pristine fixture ...)
-Returns None where there is no seatbelt (non-macOS, or env_var=0): the caller runs unconfined, as before;
-"fail" where macOS has one but the profile does not load (fail closed: the caller must NOT run the step);
-else ([sandbox-exec, -f, profile], tmpdir, homedir). The profile is built by lib/seatbelt.py, the one the
-cells use. Used by prod-ops (EVAL_OPS_SANDBOX) and prod-implement (EVAL_IMPL_SANDBOX).
+Returns None where there is no sandbox for the platform (neither macOS nor Linux) or env_var=0: the caller runs unconfined,
+as before; on Linux the env_var=0 opt-out is the ONE logged exception (a WARNING line on stderr, every time);
+"fail" where the platform has a mechanism but it does not load (fail closed: the caller must NOT run the step);
+else (argv prefix, tmpdir, homedir). macOS: [sandbox-exec, -f, profile], the profile built by lib/seatbelt.py, the one
+the cells use. Linux: [python3, -I, -B, lib/landlock_exec.py, ...grants, --], Landlock + a seccomp no-network filter,
+unprivileged (no root, no user namespace: a default container refuses those). Same traps on both: a setsid child that
+outlives the step, a rewrite of the fixture, a write outside the scratch; Linux adds no network (seatbelt leaves TCP open). Used by prod-ops (EVAL_OPS_SANDBOX) and prod-implement (EVAL_IMPL_SANDBOX).
 """
 import os, shutil, subprocess, sys
 
@@ -17,6 +20,8 @@ LIB = os.path.dirname(os.path.abspath(__file__))
 
 
 def sandbox_prefix(d, wd, env_var, env, allow_read=(), deny_read=(), protect=(), tag="sbx-"):
+    if sys.platform.startswith("linux"):
+        return _linux_prefix(d, wd, env_var, env, allow_read, deny_read, protect, tag)
     if sys.platform != "darwin" or os.environ.get(env_var) == "0":
         return None
     sbx = shutil.which("sandbox-exec", path="/usr/bin:/usr/sbin")
@@ -39,3 +44,25 @@ def sandbox_prefix(d, wd, env_var, env, allow_read=(), deny_read=(), protect=(),
     if r.returncode or subprocess.run([sbx, "-f", prof, "/usr/bin/true"], env=env, capture_output=True).returncode:
         return "fail"
     return [sbx, "-f", prof], dirs["tmp"], dirs["home"]
+
+
+def _linux_prefix(d, wd, env_var, env, allow_read, deny_read, protect, tag):
+    if os.environ.get(env_var) == "0":
+        sys.stderr.write("grader_sandbox: WARNING %s=0: the grader step that runs untrusted code is UNSANDBOXED (explicit opt-out)\n" % env_var)
+        return None
+    dirs = {k: os.path.join(d, tag + k) for k in ("home", "gocache", "tmp")}
+    for v in dirs.values():
+        os.mkdir(v)
+    py = os.path.realpath(sys.executable)
+    args = ["python3", "-I", "-B", os.path.join(LIB, "landlock_exec.py"), "--rw", wd] + [x for v in dirs.values() for x in ("--rw", v)]
+    for p in list(allow_read) + [os.path.dirname(py), os.path.realpath(sys.base_prefix)]:
+        args += ["--ro", p]
+    for p in list(deny_read) + list(protect):
+        args += ["--deny", p]
+    args.append("--")
+    r = subprocess.run(args + [py, "-I", "-B", "-c", "pass"], env=env, capture_output=True)
+    if r.returncode:
+        sys.stderr.write("grader_sandbox: the Linux sandbox is unavailable, the step will NOT run (fail closed; %s=0 is the explicit opt-out): %s\n"
+                         % (env_var, (r.stderr or b"").decode(errors="replace").strip()[-300:]))
+        return "fail"
+    return args, dirs["tmp"], dirs["home"]
