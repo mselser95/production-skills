@@ -417,6 +417,14 @@ try clkstale ch_clk_stale
 check "an allowlist row made stale by the push: REFUSED, names the row" "1 yes yes" "$(rc clkstale) $(has "$T/out.clkstale" 'FAIL  clock-stale') $(has "$T/out.clkstale" 'stale allowlist row scripts/tests/clk-selftest.sh elapsed-cmp')"   # MUT:noclock
 try clkdrop ch_clk_dropped
 check "control: the row dropped in the same push: allowed" "0 yes" "$(rc clkdrop) $(has "$T/out.clkdrop" 'ok    clock-stale')"
+# (c) the baseline's scope: a MODULE suite (prod-new/modules/*) is not in benchmarks/mutation-baseline.md's glob and must not be refused as NEW;
+#     a suite inside the glob without a row still is. (master red e1b5107c fix; the guard refused service-java-a/kotlin-a/kotlin-d.)
+ch_mod_suite() { mkdir -p prod-new/modules/m1/scripts/tests; printf '#!/usr/bin/env bash\necho "4 ok, 0 failed"\n' > prod-new/modules/m1/scripts/tests/mod-selftest.sh; }
+ch_new_suite() { printf '#!/usr/bin/env bash\necho "4 ok, 0 failed"\n' > scripts/tests/fresh-selftest.sh; printf 'scripts/tests/fresh-selftest.sh\t10\n' >> benchmarks/selftest-weights.tsv; printf 'scripts/tests/fresh-selftest.sh\t.\n' >> benchmarks/suite-inputs.tsv; }
+try modsuite ch_mod_suite
+check "a touched MODULE suite outside the baseline glob: it ran, not refused as NEW" "yes no" "$(has "$T/out.modsuite" 'modules/m1/scripts/tests/mod-selftest.sh (') $(has "$T/out.modsuite" 'mod-selftest.sh (4 cases) -- ran, but has no row')"
+try newsuite ch_new_suite
+check "a touched suite inside the glob without a row: REFUSED by baseline-rows" "yes" "$(has "$T/out.newsuite" 'fresh-selftest.sh (4 cases) -- ran, but has no row')"   # MUT:noscope
 try unrel ch_clean
 check "an unrelated push (a notes file): allowed, neither new check ran" "0 no no" "$(rc unrel) $(has "$T/out.unrel" 'baseline-rows') $(has "$T/out.unrel" 'clock-stale')"
 cd "$root" || exit 2

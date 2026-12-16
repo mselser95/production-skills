@@ -106,12 +106,22 @@ if [[ "${1:-}" != "--write" ]] && (( ! touched )); then
   fi
 fi
 # MUTATION_BASELINE_SUITES (selftest only) is a word list of suite paths
-SUITES=(_shared/probes/*-selftest.sh _shared/probes/tests/*-selftest.sh scripts/tests/*-selftest.sh)
+# THE SCOPE (one definition, used by the full pass AND by --touched): the selftests of these directories. A module suite
+# (prod-new/modules/*, a template's) is outside it on purpose, so it has no row and must not be reported NEW by --touched.
+SCOPE_DIRS=(_shared/probes _shared/probes/tests scripts/tests)
+in_scope() { # PATH: 0 when PATH is a baseline suite
+  local d
+  case "${1##*/}" in *-selftest.sh) ;; *) return 1 ;; esac
+  for d in "${SCOPE_DIRS[@]}"; do [[ "${1%/*}" == "$d" ]] && return 0; done
+  return 1
+}
+SUITES=(); for d in "${SCOPE_DIRS[@]}"; do SUITES+=("$d"/*-selftest.sh); done; unset d
 [[ -n "${MUTATION_BASELINE_SUITES:-}" ]] && read -ra SUITES <<<"$MUTATION_BASELINE_SUITES"
 if (( touched )); then
   SUITES=()
   while IFS=$'\t' read -r tsuite tcount; do
     [[ -n "$tsuite" && "$tcount" =~ ^[0-9]+$ ]] || continue
+    in_scope "$tsuite" || continue   # outside the baseline's own scope (a module suite): no row exists or may exist
     NAMES+=("$(basename "$tsuite")"); COUNTS+=("$tcount"); total=$((total + tcount))
   done < "$TOUCHED_FILE"
   if (( ${#NAMES[@]} == 0 )); then echo "mutation-baseline: --touched: no suite with a count, nothing to judge"; exit 0; fi
