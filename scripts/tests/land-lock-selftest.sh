@@ -253,6 +253,7 @@ fi
 # 16: INSIDE REFRESH. The moved master makes suite b stale; its weight decides. Event-based: the stub run-suite records INLOCK/outside.
 inside_case() { # inside_case <weight of b> [extra env assignments...] [-- subject args]: prints "<rc> <runs> <log outcomes> <fields of line 1>"
   local w=$1 d rc; shift; d=$(fx a); touch "$d/stamps/a"; printf 'a\t10\nb\t%s\n' "$w" > "$d/weights.tsv"
+  # shellcheck disable=SC2163  # "$@" are NAME=value assignments: export handles them
   rc=$( export LAND_LOCK_WEIGHTS="$d/weights.tsv" "$@"; move_case "$d" "${INSIDE_SUBJECT:-$subject}" --refresh )
   echo "$rc|$(sort "$d/runs" | paste -sd, -)|$(sed -n 's/.*outcome=\([^ ]*\) attempt.*/\1/p' "$d/ll/land-lock.log" | paste -sd' ' -)|$(head -n1 "$d/ll/land-lock.log" | sed -n 's/.*attempt=\([0-9]*\) refresh=\([^ ]*\) refresh_s=\([0-9]*\)s.*/\1 \2 \3/p')|$([[ -e "$d/ran" ]] && echo ran || echo noran)"
 }

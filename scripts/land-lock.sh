@@ -192,15 +192,15 @@ while :; do
     if [[ "$cur" != "$pre_tip" ]]; then
       echo "land-lock: master moved since the preflight (${pre_tip:0:8} -> ${cur:0:8}); re-merging inside the lock" >&2
       if ! merge_master; then outcome="conflict"; cause=merge-conflict; echo "land-lock: merge conflict inside the lock; released, resolve outside" >&2; exit 5; fi
-      stale=$(list_stale) || { outcome="guard-unreadable"; cause=guard-unreadable; exit 2; }
+      stale=$(list_stale) || { outcome="guard-unreadable"; cause="guard-unreadable"; exit 2; }
       if [[ -n "$stale" ]]; then
         wsum=$(stale_weight $stale)
         if [[ "$wsum" =~ ^[0-9]+$ ]] && (( wsum <= inside_cap )); then   # MUT:insidecap
           echo "land-lock: master moved and made suite(s) stale (weight ${wsum}s <= ${inside_cap}s); refreshing INSIDE the lock: $(echo $stale)" >&2
           refresh_inside $stale; rc=$?
-          if (( rc == 8 )); then outcome="refresh-failed"; cause=refresh-failed; exit 8; fi
+          if (( rc == 8 )); then outcome="refresh-failed"; cause="refresh-failed"; exit 8; fi
           if (( rc == 9 )); then do_release "retry-maxhold"; rf_out=none; rf_s=0; continue; fi
-          stale=$(list_stale) || { outcome="guard-unreadable"; cause=guard-unreadable; exit 2; }
+          stale=$(list_stale) || { outcome="guard-unreadable"; cause="guard-unreadable"; exit 2; }
         else
           rf_out=over-cap
         fi
