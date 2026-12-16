@@ -1,0 +1,10 @@
+tier: 1
+service: shop
+invariants:
+  - id: INV-MONEY-INT
+    statement: money is integer cents, never a float
+  - id: INV-NO-NEGATIVE-TOTAL
+    statement: a computed total is never negative
+capabilities:
+  - id: pricing
+    class: source_of_truth
