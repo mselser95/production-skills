@@ -1170,46 +1170,64 @@ jobs:
   #                       finding must sit in the IMAGE report, not the source SBOM (the scan
   #                       runs from the clean source tree, so only the image carries it).
   # The base image layers are cached by the Dockerfile's hash, which carries its base digests.
-  image-scan-proof:
+  # SLSA Build L3 split (rule 9 of workflow-permissions-fitness): the job that attests holds the
+  # signing scopes and runs NO repo script and downloads NO tooling. Three jobs:
+  #   image-scan-scaffold  (read-only)  instantiate the template (a repo script), hand it over as a tar;
+  #   image-scan-build     (id-token + attestations write)  build, digest, attest; nothing else;
+  #   image-scan-proof     (read-only)  the scan control + mutant, bound by needs.image-scan-build.outputs.digest.
+  image-scan-scaffold:
     # p187: ordered AFTER `fast` on purpose (not for a result): the 32 selftests shards, then `attest`, then `gates` are the longest chain, and the
     # runner cap (20) bounds the wall. Jobs queue roughly first-come, so this job joins the queue once `fast` is done and the shards queued at t=0 go
     # first. No `if` (pr-workflow-graph-selftest: a required job carries none): a red `fast` skips it, and `gates` is red anyway.
     needs: [fast]
     runs-on: ubuntu-latest
-    # The pinned DB is the only DB: no fetch on scan, and no 5-day built-age refusal (grype-db-age.sh owns staleness).
-    env:
-      GRYPE_DB_AUTO_UPDATE: "false"
-      GRYPE_DB_VALIDATE_AGE: "false"
-    # The attest step below is the template's own (ci.yaml docker-build): this is the only
-    # job here that builds an image a step attests, so it is the only one with write scopes.
     permissions:
       contents: read
-      id-token: write
-      attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      # grype's vulnerability DB is PINNED by content (scripts/grype-db.pin: URL + sha256), not fetched
-      # daily: the imported DB is cached by that sha256, so a commit scans the same DB tomorrow and the
-      # first run of a day is not cold. Staleness: grype-db-age.sh WARNs at 7 days, FAILs at 30.
-      - id: dbpin
-        run: echo "sha=$(bash scripts/grype-db-pin.sh sha)" >>"$GITHUB_OUTPUT"
-      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+      - name: instantiate the template
+        run: bash scripts/instantiate-template.sh "$RUNNER_TEMP/scaffold" svc mselser95
+      - name: pack the scaffold (hidden files included)
+        run: tar -C "$RUNNER_TEMP" -cf "$RUNNER_TEMP/scaffold.tar" scaffold
+      # PUBLIC REPO: scan exactly what the next step uploads (scripts/artifact-secret-scan.sh); the upload requires it.
+      - name: scan the scaffold tar before it is published
+        id: artscan
+        if: always()
+        run: bash scripts/artifact-secret-scan.sh "$RUNNER_TEMP/scaffold.tar"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && steps.artscan.outcome == 'success'
         with:
-          path: ${{ runner.temp }}/grype-db
-          key: grype-db-${{ steps.dbpin.outputs.sha }}
-      - name: the pinned grype DB - fresh enough, hashes to the pin, imported offline
-        run: |
-          bash scripts/grype-db-age.sh
-          bash scripts/grype-db-pin.sh prepare "$RUNNER_TEMP/grype-db" prod-new/template/scripts/vuln-scan.sh
+          name: image-scan-scaffold
+          path: ${{ runner.temp }}/scaffold.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  # Build and digest, read-only. The attesting job below binds to this job's digest output.
+  image-scan-build:
+    needs: [image-scan-scaffold]
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    permissions:
+      contents: read
+    steps:
+      - id: checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: image-scan-scaffold
+          path: ${{ runner.temp }}/in
+      - name: unpack the scaffold
+        run: tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/in/scaffold.tar"
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
         with:
           # buildkit from mirror.gcr.io BY DIGEST: the default docker.io/moby/buildkit pull was refused anonymously (403 on
           # auth.docker.io/token) on two master runs. The docker driver cannot do sbom/OCI output/gha cache, so the driver stays.
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
-      - name: instantiate the template
-        run: bash scripts/instantiate-template.sh "$RUNNER_TEMP/scaffold" svc mselser95
       - id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
@@ -1227,22 +1245,86 @@ jobs:
           echo "image digest: $DIGEST"
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
-      - uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018 # v1.4.4
+      # PUBLIC REPO: scan exactly what the next step uploads (scripts/artifact-secret-scan.sh); the upload requires it.
+      - name: scan the image archive before it is published
+        id: artscan
+        if: always() && steps.checkout.outcome == 'success'
+        run: bash scripts/artifact-secret-scan.sh "$RUNNER_TEMP/svc-image.oci.tar"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always() && steps.artscan.outcome == 'success'
+        with:
+          name: image-scan-oci
+          path: ${{ runner.temp }}/svc-image.oci.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  # The attest step is the template's own (build-attest.yaml). This is the only job here with write
+  # scopes and it runs NO repo script and downloads NO tooling (rule 9): it only attests the digest
+  # the read-only build job produced (`needs.image-scan-build.outputs.digest`, rule 6).
+  image-scan-attest:
+    needs: [image-scan-build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: svc-image
-          subject-digest: ${{ steps.build.outputs.digest }}
+          subject-digest: ${{ needs.image-scan-build.outputs.digest }}
+
+  image-scan-proof:
+    # p187: ordered AFTER `fast` on purpose (not for a result): the 32 selftests shards, then `attest`, then `gates` are the longest chain, and the
+    # runner cap (20) bounds the wall. Jobs queue roughly first-come, so this job joins the queue once `fast` is done and the shards queued at t=0 go
+    # first. No `if` (pr-workflow-graph-selftest: a required job carries none): a red `fast` skips it, and `gates` is red anyway.
+    needs: [image-scan-build, image-scan-attest]
+    runs-on: ubuntu-latest
+    # The pinned DB is the only DB: no fetch on scan, and no 5-day built-age refusal (grype-db-age.sh owns staleness).
+    env:
+      GRYPE_DB_AUTO_UPDATE: "false"
+      GRYPE_DB_VALIDATE_AGE: "false"
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      # grype's vulnerability DB is PINNED by content (scripts/grype-db.pin: URL + sha256), not fetched
+      # daily: the imported DB is cached by that sha256, so a commit scans the same DB tomorrow and the
+      # first run of a day is not cold. Staleness: grype-db-age.sh WARNs at 7 days, FAILs at 30.
+      - id: dbpin
+        run: echo "sha=$(bash scripts/grype-db-pin.sh sha)" >>"$GITHUB_OUTPUT"
+      - uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ${{ runner.temp }}/grype-db
+          key: grype-db-${{ steps.dbpin.outputs.sha }}
+      - name: the pinned grype DB - fresh enough, hashes to the pin, imported offline
+        run: |
+          bash scripts/grype-db-age.sh
+          bash scripts/grype-db-pin.sh prepare "$RUNNER_TEMP/grype-db" prod-new/template/scripts/vuln-scan.sh
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: image-scan-scaffold
+          path: ${{ runner.temp }}/in
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: image-scan-oci
+          path: ${{ runner.temp }}
+      - name: unpack the scaffold
+        run: tar -C "$RUNNER_TEMP" -xf "$RUNNER_TEMP/in/scaffold.tar"
       - name: control - the clean image, scanned by its attested digest, passes
         working-directory: ${{ runner.temp }}/scaffold
         env:
           VULN_SCAN_IMAGE_TAR: ${{ runner.temp }}/svc-image.oci.tar
-          VULN_SCAN_IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          VULN_SCAN_IMAGE_DIGEST: ${{ needs.image-scan-build.outputs.digest }}
           GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-db
         run: bash scripts/vuln-scan.sh "$RUNNER_TEMP/out-clean"
       - name: mutant - a scan bound to a DIFFERENT digest than the attested one is refused
         working-directory: ${{ runner.temp }}/scaffold
         env:
           VULN_SCAN_IMAGE_TAR: ${{ runner.temp }}/svc-image.oci.tar
-          ATTESTED: ${{ steps.build.outputs.digest }}
+          ATTESTED: ${{ needs.image-scan-build.outputs.digest }}
           GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-db
         run: |
           [[ "$ATTESTED" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no attested digest: '$ATTESTED'" >&2; exit 1; }

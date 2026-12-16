@@ -650,5 +650,34 @@ EOF2
 rc=0; bash "$gate" --require-image-scan "$d" >/dev/null 2>&1 || rc=$?
 if [[ "$rc" -ne 1 ]]; then printf 'FAIL  r8-scan-in-other-file-red: want rc=1 got rc=%s\n' "$rc" >&2; fails=$((fails+1)); else echo "ok    r8-scan-in-other-file-red"; fi
 
+# rule 6, cross-job form: read-only build job, separate attesting job bound by needs.<build>.outputs.digest
+r6x() { # <name> <want> <attest subject-digest value>
+case_ "$1" "$2" <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  build:
+    outputs:
+      digest: \${{ steps.b1.outputs.digest }}
+    steps:
+      - id: b1
+        uses: docker/build-push-action@${sha}
+  attest:
+    needs: [build]
+    permissions:
+      id-token: write
+      attestations: write
+      contents: read
+    steps:
+      - uses: actions/attest@${sha}
+        with:
+          subject-digest: $3
+EOF2
+}
+r6x r6-cross-job-attest-by-needs-green 0 '${{ needs.build.outputs.digest }}'
+r6x r6-cross-job-attest-other-digest-red 1 '${{ github.sha }}'
+r6x r6-cross-job-attest-other-job-red 1 '${{ needs.other.outputs.digest }}'
+
 [[ "$fails" -eq 0 ]] || { printf 'workflow-permissions-fitness-selftest: %d FAIL\n' "$fails" >&2; exit 1; }
 echo "workflow-permissions-fitness-selftest: all cases behaved"

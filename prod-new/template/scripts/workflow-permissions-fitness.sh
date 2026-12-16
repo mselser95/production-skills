@@ -113,7 +113,7 @@ out=$(awk -v strict="$strict" -v imgscan="$imgscan" '
       if (sid[i] == "") { bad("job " job ": docker/build-push-action step has no `id:` -- its digest output cannot be attested"); continue }
       want = "steps." sid[i] ".outputs.digest"; hit = 0
       for (j = 1; j <= stepn; j++) if (isattest[j] && index(attdig[j], want) > 0) hit = 1
-      if (!hit) bad("job " job ": image build `" sid[i] "` has no attest step with `subject-digest: ${{ " want " }}` (the shipped image would carry no provenance)")
+      if (!hit) { npend++; pjob[npend] = job; psid[npend] = sid[i] }
       fbuilds++
       nbld++; bjob[nbld] = job; bsid[nbld] = sid[i]
       if (imgscan == 1 && index(joboutdig, "steps." sid[i] ".outputs.digest") == 0)
@@ -124,6 +124,7 @@ out=$(awk -v strict="$strict" -v imgscan="$imgscan" '
       bad("job " job ": an attest step shares the job with a `run:` build step -- the build could tamper with what is attested (SLSA Build L3): build in a separate job or reusable workflow and attest there (rule 9)")
     if ((hasattest || ("id-token" in jelev)) && tolower(jobrun) ~ EXECRE)
       bad("job " job ": a job that attests or holds `id-token: write` runs a repo script or downloads tooling in a `run:` step -- untrusted code beside the signing credential (SLSA Build L3): move that step to a separate read-only job bound by `needs.<job>.outputs.digest` (rule 9)")
+    for (i = 1; i <= stepn; i++) if (isattest[i]) { nat++; atxt[nat] = attdig[i] }
     hasattest = 0; jobrun = ""
     el = 0; for (s in jelev) el = 1
     for (i = 1; i <= stepn; i++) if (sscan[i] && sdig[i] != "") { nscan++; sjob[nscan] = job; sdg[nscan] = sdig[i]; selev[nscan] = el }
@@ -140,6 +141,15 @@ out=$(awk -v strict="$strict" -v imgscan="$imgscan" '
   }
   function endfile() {
     flush_job()
+    # rule 6, second form: the attest step may sit in ANOTHER job of the same file (the build job is
+    # read-only; the attesting job holds the signing scopes and runs no build), bound by
+    # `subject-digest: ${{ needs.<build-job>.outputs.digest }}`.
+    for (pi = 1; pi <= npend; pi++) {
+      ok6 = 0
+      for (ai = 1; ai <= nat; ai++) if (index(atxt[ai], "needs." pjob[pi] ".outputs.digest") > 0) ok6 = 1
+      if (!ok6) { printf "PERMS %s:1  job %s: image build `%s` has no attest step with `subject-digest: ${{ steps.%s.outputs.digest }}` (same job) or `${{ needs.%s.outputs.digest }}` (attesting job): the shipped image would carry no provenance\n", curfile, pjob[pi], psid[pi], psid[pi], pjob[pi]; nbad++ }
+    }
+    npend = 0; nat = 0
     # rule 8, PER FILE and PER BUILD: every image build needs a vuln-scan.sh `run:` STEP whose own
     # VULN_SCAN_IMAGE_DIGEST is the digest of that build (`steps.<id>.outputs.digest` in the same job, or
     # `needs.<build-job>.outputs.digest`). One scan never covers two builds; a scan of another digest covers none.
