@@ -13,16 +13,22 @@ Usage:
                                                        K newest runs and reports the error ON those. --write rewrites the model file.
   shard-model.py fetch DIR [--runs N] [--repo O/R]     downloads the last N green master push runs (gh api) into DIR (a finished run once).
   shard-model.py fit-live [--runs N] [--write]         fetch into the cache dir, then fit (`make shard-model-fit`).
-  shard-model.py predict PLAN [--weights F] [--model F] PLAN (`-` = stdin) = `evidence-record.sh --shard-plan N` output (`index<TAB>suite`): one line per
+  shard-model.py predict PLAN [--weights F] [--model F] [--strict] PLAN (`-` = stdin) = `evidence-record.sh --shard-plan N` output (`index<TAB>suite`): one line per
                                                        shard: `shard<TAB>sum<TAB>max<TAB>predicted`, then a `max`/`p90`/`budget` summary.
-  shard-model.py check PLAN [--weights F] [--model F] [--debt F]  exit 1 when a shard's PREDICTED wall is over the budget (110 s) and it holds no
+  shard-model.py check PLAN [--weights F] [--model F] [--debt F] [--strict]  exit 1 when a shard's PREDICTED wall is over the budget (110 s) and it holds no
                                                        suite with a row in benchmarks/time-budget.tsv (that is DEBT, printed, not a finding).
 Exit 0 ok, 1 a finding, 2 usage or unreadable input (nothing checked: never a pass).
+
+EXTRAPOLATION GUARD (p305): the model is fitted in ONE regime of shard count N (the comment line `# fitted-shards: MIN..MAX` of the model file is the range
+of N the fit saw; `fit` writes it). The 16-shard prediction of 108 s was a 32-shard fit extrapolated: it measured 244 s. `predict` / `check` count the
+shards of the PLAN and, when that N is outside [n_min, n_max], print a loud `WARNING ... EXTRAPOLATION` on stderr; with --strict it is exit 2
+(nothing predicted). A model file without that line has no range and is not guarded.
 """
 import datetime
 import io
 import json
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -34,6 +40,7 @@ WEIGHTS = os.path.join(ROOT, "benchmarks", "selftest-weights.tsv")
 DEBT = os.path.join(ROOT, "benchmarks", "time-budget.tsv")
 A_FLOOR = 0.02
 KEYS = ("a", "b", "c", "err_p90", "err_max", "n", "budget")
+RANGE_RE = re.compile(r"^# fitted-shards: (\d+)\.\.(\d+)\s*$", re.M)  # optional comment line: the range of shard counts the fit saw (a comment, so the key set is unchanged)
 
 
 def die(msg, code=2):
@@ -60,7 +67,21 @@ def read_kv(path):
     for k in KEYS:
         if k not in kv:
             die("%s: missing key %s" % (path, k))
+    rng = RANGE_RE.search(open(path, encoding="utf-8").read())
+    if rng:
+        kv["n_min"], kv["n_max"] = float(rng.group(1)), float(rng.group(2))
     return kv
+
+
+def range_warning(model, n_shards):
+    """None when N is inside the fitted range (or the model has none), else the warning text."""
+    if "n_min" not in model or n_shards == 0:
+        return None
+    if model["n_min"] <= n_shards <= model["n_max"]:
+        return None
+    return ("WARNING shard-model: EXTRAPOLATION: the plan has %d shards but the model was fitted on %d..%d shards; the prediction is NOT a "
+            "measurement (the 32-shard fit predicted 108 s at 16 shards, 244 s was measured). Refit on runs at this N first."
+            % (n_shards, model["n_min"], model["n_max"]))
 
 
 def read_weights(path, strict=True):
@@ -215,6 +236,9 @@ def cmd_fit(argv):
     m, w, xs, ys = fit(train)
     e = errors(m, xs, ys)
     m["err_p90"], m["err_max"], m["n"] = pct(e, 0.9), max(e), float(len(e))
+    counts = [len(sh) for _, sh in train]
+    m["n_min"], m["n_max"] = float(min(counts)), float(max(counts))
+    print("fitted on shard counts %d..%d" % (min(counts), max(counts)))
     print("fit on %d runs, %d shard-samples: a=%.4f b=%.4f c=%.2f" % (len(train), len(e), m["a"], m["b"], m["c"]))
     print("in-sample abs error: mean %.1f s, p90 %.1f s, max %.1f s" % (statistics.mean(e), m["err_p90"], m["err_max"]))
     if test:
@@ -235,12 +259,16 @@ HEADER = """# Shard wall-time model (scripts/shard-model.py; refit with `make sh
 # a,b,c fitted by least squares over the last N green master runs' shard jobs (weights = per-suite medians of those runs);
 # err_p90 / err_max = the absolute residual (s) of the fit, n = shard-samples. budget = the job-wall bar (s): `check` fails when
 # a shard's predicted wall is over it without a time-budget row to explain it (err_p90 is reported beside it).
+# `# fitted-shards: MIN..MAX` = the range of shard counts N the fit saw: `predict` / `check` warn (--strict: refuse) outside it, because a fit in one regime
+# does not hold in another (p305: a at 32 shards 0.13, at 16 shards 0.32 per second of weight).
 """
 
 
 def write_model(path, m):
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(HEADER)
+        if "n_min" in m:
+            fh.write("# fitted-shards: %d..%d\n" % (m["n_min"], m["n_max"]))
         for k in KEYS:
             fh.write("%s\t%s\n" % (k, ("%d" % m[k]) if k in ("n", "budget") else ("%.4f" % m[k])))
 
@@ -311,10 +339,12 @@ def parse_plan(path):
 
 
 def summarise(argv):
-    wf, mf, df, rest = WEIGHTS, MODEL, DEBT, []
+    wf, mf, df, rest, strict = WEIGHTS, MODEL, DEBT, [], False
     it = iter(argv)
     for x in it:
-        if x == "--debt":
+        if x == "--strict":
+            strict = True
+        elif x == "--debt":
             df = next(it, df)
         elif x == "--weights":
             wf = next(it, wf)
@@ -325,6 +355,11 @@ def summarise(argv):
     if len(rest) != 1:
         die("PLAN is required")
     model, w, bins = read_kv(mf), read_weights(wf), parse_plan(rest[0])
+    warn = range_warning(model, len(bins))
+    if warn:
+        print(warn, file=sys.stderr)
+        if strict:
+            die("--strict: refusing to predict outside the fitted range of N")
     debt = set(k for k in read_weights(df, strict=False) if k not in ("*gate", "*suite")) if os.path.exists(df) else set()
     rows, preds = [], []
     for i in sorted(bins):

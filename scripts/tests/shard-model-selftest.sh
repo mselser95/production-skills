@@ -128,6 +128,25 @@ sed 's/--shard-plan \$(SHARDS)/--shard-plan $(or $(N),32)/; $a\
 N ?= 3' "$here/Makefile" > "$tmp/Makefile.mut"
 check "mutation: shard-plan-check reading \$(N) (N ?= 3) plans 3 shards, not CI's -> RED" 3 "$(plan_n x "$tmp/Makefile.mut")"
 
+# ---- the extrapolation guard (p305): a model fitted at one shard count N does not hold at another (32-shard fit: 108 s predicted at 16, 244 s measured) ----
+sed 's/^# m$/# m\n# fitted-shards: 32..32/' "$tmp/hand.model" > "$tmp/ranged.model"
+guard_rc() { py "${1:-$sm}" predict "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "$tmp/ranged.model" ${2:-} 2>"$tmp/g.err" >"$tmp/g.out"; echo $?; }
+check "guard: a plan of 2 shards against a model fitted on 32..32 prints a loud EXTRAPOLATION warning on stderr and still predicts (exit 0)" "0 1 3" "$(guard_rc) $(grep -c '^WARNING shard-model: EXTRAPOLATION: the plan has 2 shards but the model was fitted on 32..32 shards' "$tmp/g.err") $(wc -l < "$tmp/g.out" | tr -d ' ')"
+check "guard: --strict refuses it (exit 2) and prints no prediction" "2 0" "$(guard_rc "$sm" --strict) $(wc -l < "$tmp/g.out" | tr -d ' ')"
+sed 's/^# fitted-shards: 32..32$/# fitted-shards: 2..2/' "$tmp/ranged.model" > "$tmp/in.model"
+py "$sm" check "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "$tmp/in.model" --strict >"$tmp/g.out" 2>"$tmp/g.err"; rc=$?
+check "guard: a plan inside the fitted range (2..2) gives no warning, even with --strict (exit 0)" "0 0" "$rc $(grep -c WARNING "$tmp/g.err")"
+py "$sm" check "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "$tmp/hand.model" --strict >"$tmp/g.out" 2>"$tmp/g.err"; rc=$?
+check "guard: a model without a range line is not guarded (exit 0, no warning)" "0 0" "$rc $(grep -c WARNING "$tmp/g.err")"
+py "$sm" check "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "$tmp/ranged.model" >"$tmp/g.out" 2>"$tmp/g.err"; rc=$?
+check "guard: check warns too (exit 0, the warning on stderr)" "0 1" "$rc $(grep -c EXTRAPOLATION "$tmp/g.err")"
+py "$sm" fit "$tmp/runs" --write "$tmp/model8.tsv" >/dev/null 2>&1
+check "fit --write: records the shard counts it saw (6 runs of 8 shards -> 8..8) as a comment line" "# fitted-shards: 8..8" "$(grep '^# fitted-shards' "$tmp/model8.tsv")"
+check "committed model: carries a fitted-shards range line (the guard is armed on the real model)" 1 "$(grep -c '^# fitted-shards: [0-9]*\.\.[0-9]*$' "$here/benchmarks/shard-model.tsv")"
+bash "$here/scripts/evidence-record.sh" --shard-plan 16 2>/dev/null | py "$sm" predict - 2>"$tmp/g.err" >/dev/null
+check "guard on the REAL model: the 16-shard plan warns (the model was fitted at 32)" 1 "$(grep -c EXTRAPOLATION "$tmp/g.err")"
+check "guard on the REAL model: the 32-shard plan does not warn" 0 "$(py "$sm" predict "$tmp/real.plan" 2>&1 >/dev/null | grep -c WARNING)"
+
 # ---- mutations: break the model, the same cases must go RED ----
 mut() { # mut NAME SED-EXPR  -> prints RED when the pr() case differs from the good run
   sed "$2" "$sm" > "$tmp/mut-$1.py"
@@ -144,5 +163,9 @@ sed 's/ + model\["c"\]$/ + 0/' "$sm" > "$tmp/mut-fitc.py"
 printf '0\tx/big.sh\n' > "$tmp/one.plan"
 check "mutation: the overhead-less model under-predicts the real plan (check would pass what the good model fails)" "differs" "$([ "$(py "$tmp/mut-fitc.py" predict "$tmp/real.plan" --weights "$here/benchmarks/selftest-weights.tsv" --model "$here/benchmarks/shard-model.tsv" | tail -n 1 | cut -f2)" != "$(py "$sm" predict "$tmp/real.plan" | tail -n 1 | cut -f2)" ] && echo differs || echo same)"
 
+sed 's/^    if "n_min" not in model or n_shards == 0:$/    if True:/' "$sm" > "$tmp/mut-guard.py"
+cmp -s "$sm" "$tmp/mut-guard.py" && check "mutation: guard sed is a NOOP" differs same
+py "$tmp/mut-guard.py" predict "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "$tmp/ranged.model" >/dev/null 2>"$tmp/g.err"
+check "mutation: a guard that never fires (no warning at an unseen N) leaves the stderr empty, the real one warns -> RED" 0 "$(grep -c EXTRAPOLATION "$tmp/g.err")"
 echo "shard-model-selftest: $ok ok, $bad failed"
 [ "$bad" -eq 0 ]
