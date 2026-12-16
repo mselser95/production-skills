@@ -4,13 +4,16 @@
 
 CI artifacts expire, so the covariate data of notes/cycles/2026-12-14-shard-time-model.md (runner.tsv: CPU model, sha256 calibration ms)
 must be copied out while it exists. One row per (run_id, shard) is APPENDED to benchmarks/runner-shards.tsv (never rewritten):
-  run_id shard cpu_model calib_ms job_wall_s suite_wall_sum_s suite_wall_max_s
+  run_id shard cpu_model calib_ms job_wall_s suite_wall_sum_s suite_wall_max_s conclusion evidence_shards
 job_wall_s = the shard job's completed_at - started_at (gh api .../jobs); suite walls = the exit-0 `selftest:` lines of the shard's
 results.tsv (duration_ms / 1000), summed and maximum. A (run, shard) already in the file is skipped (idempotent); a shard with no
 runner.tsv (a run older than the fingerprint), no job wall or no suite line is skipped with a note on stderr, never invented.
+conclusion = the master run's conclusion (success, failure or cancelled: a red or cancelled run counts when its shard finished and
+uploaded its artifacts); evidence_shards = the run's EVIDENCE_SHARDS, the number of `selftests (shard N)` matrix jobs it created
+(the regime: 32 or 16). A run dir without meta.json (fetched by an older version) is skipped with a note, never guessed.
 
 usage:
-  runner-dataset.py live --runs N --out FILE [--since SHA] [--repo O/R]   fetch the last N green master push runs into a scratch dir
+  runner-dataset.py live --runs N --out FILE [--since SHA] [--repo O/R]   fetch the last N concluded master PR-workflow runs (success|failure|cancelled) into a scratch dir
                                                                           (deleted afterwards), append the new rows to FILE
   runner-dataset.py fetch DIR --runs N [--since SHA] [--repo O/R]         only download: DIR/<run>/{jobs.jsonl,results-<shard>.tsv,runner-<shard>.tsv}
   runner-dataset.py collect DIR --out FILE                                no network: append the rows of such a DIR to FILE
@@ -26,7 +29,7 @@ import subprocess
 import sys
 import tempfile
 
-HEADER = ["run_id", "shard", "cpu_model", "calib_ms", "job_wall_s", "suite_wall_sum_s", "suite_wall_max_s"]
+HEADER = ["run_id", "shard", "cpu_model", "calib_ms", "job_wall_s", "suite_wall_sum_s", "suite_wall_max_s", "conclusion", "evidence_shards"]
 
 
 def die(msg, rc=1):
@@ -72,7 +75,8 @@ def read_walls(path):
         for line in open(path, encoding="utf-8"):
             if line.strip():
                 j = json.loads(line)
-                walls[j["n"].split()[-1].rstrip(")")] = ts(j["c"]) - ts(j["s"])
+                if j.get("c") and j.get("s"):  # a job cancelled before it ran has no wall
+                    walls[j["n"].split()[-1].rstrip(")")] = ts(j["c"]) - ts(j["s"])
     except (OSError, ValueError, KeyError):
         return {}
     return walls
@@ -94,11 +98,17 @@ def existing_keys(out):
     return keys
 
 
-def rows_of(root):
+def rows_of(root, only=None):
     """Yield (run_id, shard, row) for every complete (run, shard) of a fetched directory; note the incomplete ones."""
-    for run in sorted(os.listdir(root)):
+    for run in sorted(os.listdir(root) if only is None else [only]):
         d = os.path.join(root, run)
         if not os.path.isdir(d):
+            continue
+        try:
+            meta = json.load(open(os.path.join(d, "meta.json")))
+            concl, evs = str(meta["conclusion"]), str(int(meta["evidence_shards"]))
+        except (OSError, ValueError, KeyError, TypeError):
+            note("run %s: no usable meta.json (conclusion, evidence_shards), skipped" % run)
             continue
         walls = read_walls(os.path.join(d, "jobs.jsonl"))
         shards = sorted({fn[len("results-"):-4] for fn in os.listdir(d) if fn.startswith("results-") and fn.endswith(".tsv")},
@@ -115,13 +125,13 @@ def rows_of(root):
             if not su:
                 note("run %s shard %s: no suite line, skipped" % (run, sh))
                 continue
-            yield run, sh, [run, sh, rn[0], str(rn[1]), "%.0f" % walls[sh], "%.1f" % sum(su.values()), "%.1f" % max(su.values())]
+            yield run, sh, [run, sh, rn[0], str(rn[1]), "%.0f" % walls[sh], "%.1f" % sum(su.values()), "%.1f" % max(su.values()), concl, evs]
 
 
-def cmd_collect(root, out):
+def cmd_collect(root, out, only=None, quiet=False):
     keys = existing_keys(out)
     new = []
-    for run, sh, row in rows_of(root):
+    for run, sh, row in rows_of(root, only):
         if (run, sh) in keys:  # IDEMPOTENCE: a (run, shard) already recorded is never written twice
             continue
         keys.add((run, sh))
@@ -134,7 +144,8 @@ def cmd_collect(root, out):
                 fh.write("\t".join(HEADER) + "\n")
             for r in new:
                 fh.write("\t".join(r) + "\n")
-    print("runner-dataset: %d new row(s), %d (run, shard) row(s) in %s" % (len(new), len(keys), out))
+    if not quiet:
+        print("runner-dataset: %d new row(s), %d (run, shard) row(s) in %s" % (len(new), len(keys), out))
     return 0
 
 
@@ -145,22 +156,26 @@ def gh(args, binary=False):
     return r.stdout if binary else r.stdout.decode()
 
 
-def cmd_fetch(root, n, repo, since):
+def cmd_fetch(root, n, repo, since, known=frozenset(), on_run=None):
     import zipfile
     if not repo:
         repo = subprocess.run(["gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], capture_output=True, text=True).stdout.strip()
     if not repo:
         die("no repo (pass --repo)")
-    lst = gh(["repos/%s/actions/runs?branch=master&status=success&event=push&per_page=%d" % (repo, min(100, n)), "--jq",
-              '.workflow_runs[]|"\\(.id) \\(.head_sha)"']).split("\n")
+    lst = gh(["repos/%s/actions/runs?branch=master&status=completed&event=push&per_page=%d" % (repo, min(100, n)), "--jq",
+              '.workflow_runs[]|select(.name=="PR" and (.conclusion=="success" or .conclusion=="failure" or .conclusion=="cancelled"))|"\\(.id) \\(.head_sha) \\(.conclusion)"']).split("\n")
     for line in [x for x in lst if x][:n]:
-        rid, sha = line.split()
+        rid, sha, concl = line.split()
+        if rid in known:  # already in the dataset: no API calls for it
+            continue
         if since and subprocess.run(["git", "merge-base", "--is-ancestor", since, sha], capture_output=True).returncode != 0:
             continue
         d = os.path.join(root, rid)
         os.makedirs(d, exist_ok=True)
         jq = '.jobs[]|select(.name|startswith("selftests (shard"))|{n:.name,s:.started_at,c:.completed_at}'
-        open(os.path.join(d, "jobs.jsonl"), "w").write(gh(["repos/%s/actions/runs/%s/jobs?per_page=100" % (repo, rid), "--paginate", "--jq", jq]))
+        jobs = gh(["repos/%s/actions/runs/%s/jobs?per_page=100" % (repo, rid), "--paginate", "--jq", jq])
+        open(os.path.join(d, "jobs.jsonl"), "w").write(jobs)
+        json.dump({"conclusion": concl, "evidence_shards": len([x for x in jobs.split("\n") if x.strip()])}, open(os.path.join(d, "meta.json"), "w"))
         for a in json.loads(gh(["repos/%s/actions/runs/%s/artifacts?per_page=100" % (repo, rid)]))["artifacts"]:
             if a["name"].startswith("shard-") and not a["expired"]:
                 sh = a["name"][len("shard-"):]
@@ -168,6 +183,8 @@ def cmd_fetch(root, n, repo, since):
                 for member, dest in (("results.tsv", "results-%s.tsv"), ("runner.tsv", "runner-%s.tsv")):
                     if member in z.namelist():
                         open(os.path.join(d, dest % sh), "wb").write(z.read(member))
+        if on_run:
+            on_run(rid)  # rows land per run, so a kill or a timeout keeps what was fetched
     return 0
 
 
@@ -197,7 +214,8 @@ def main(argv):
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # the scratch dir is deleted on a kill too
     scratch = tempfile.mkdtemp(prefix="runner-dataset.")
     try:
-        cmd_fetch(scratch, n, opt["--repo"], opt["--since"])
+        cmd_fetch(scratch, n, opt["--repo"], opt["--since"], {k[0] for k in existing_keys(opt["--out"])},
+                  lambda rid: cmd_collect(scratch, opt["--out"], rid, True))
         return cmd_collect(scratch, opt["--out"])
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

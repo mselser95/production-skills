@@ -6,7 +6,7 @@ thresholds: derived
 decision: whether pushes to trunk are refused while the newest concluded trunk run is red, who may push the fix, and how the red state is measured and alarmed
 tools: none
 alternatives: none
-related: merge-topology-direct-push-queue-or-pr, regression-test-selection-recall, queueing-utilisation-and-littles-law
+related: merge-topology-direct-push-queue-or-pr, regression-test-selection-recall, queueing-utilisation-and-littles-law, ci-concurrency-on-the-trunk-cancel-queue-or-run-every-commit
 ---
 ## When
 Preconditions: Trunk runs CI on every push, the conclusion of each run is readable by the pusher within seconds, and you have counted red heads by whether their parent was already red. [own: the rule is only enforceable if the red state is readable at push time]
