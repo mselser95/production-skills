@@ -26,7 +26,7 @@ external:
   - {id: ratified-invariants}       # prod-test-synth/SKILL.md:26-28, prod-curate/SKILL.md:93-97 (the ratified set, human-owned)
   - {id: workload-numbers}          # prod-architect/SKILL.md:26 (numbers from the human)
   - {id: service-brief}             # prod-new/SKILL.md:33-34 (name, purpose, four answers)
-  - {id: human-answers}             # prod-bootstrap/SKILL.md:46, prod-bootstrap/SKILL.md:149 (the one batched Q&A)
+  - {id: human-answers}             # prod-bootstrap/SKILL.md:46, prod-bootstrap/SKILL.md:130 (the one batched Q&A)
   - {id: incident-analysis}         # prod-incident/SKILL.md:29-30 (the finished analysis)
   - {id: trunk-signal}              # prod-ops/SKILL.md:13 (a red trunk or a flaked test)
   - {id: liability-registries}      # prod-ops/SKILL.md:25-27 (flags, waivers, quarantine, contract-debt registries)
@@ -47,7 +47,7 @@ artifacts:
   - {id: implemented-report, format: implemented-report, known: "format-exists F2"} # prod-implement/SKILL.md:137-150, prod-implement/SKILL.md:157-159
   - {id: risks}                                                 # prod-architect/SKILL.md:27
   - {id: implementation-branch}                                 # prod-implement/SKILL.md:32
-  - {id: gap-report}                                            # prod-bootstrap/SKILL.md:62, prod-bootstrap/SKILL.md:214-222
+  - {id: gap-report}                                            # prod-bootstrap/SKILL.md:62, prod-bootstrap/SKILL.md:187-195
   - {id: agents-md}                                             # prod-bootstrap/SKILL.md:55-58
   - {id: new-repo}                                              # prod-new/SKILL.md:35-38
   - {id: missing-signal-report}                                 # prod-incident/SKILL.md:36
@@ -68,16 +68,16 @@ stages:
   - {id: prod-architect.emit, skill: prod-architect, produces: [adr, module-selection, risks], next: [prod-new.design-input, prod-spec.resolve]}   # prod-architect/SKILL.md:27, 94-113
 
   # ---- prod-new: greenfield; hands the empty service to prod-spec
-  - {id: prod-new.design-input, skill: prod-new, entry: true, consumes: [service-brief], consumes_optional: [adr, module-selection], next: [prod-new.scaffold]}   # prod-new/SKILL.md:33-34, 99-107
-  - {id: prod-new.scaffold, skill: prod-new, consumes: [service-brief], consumes_optional: [adr], produces: [production-spec, new-repo], next: [prod-new.prove]}   # prod-new/SKILL.md:35-38, 182-227
-  - {id: prod-new.prove, skill: prod-new, consumes: [new-repo], next: [prod-spec.resolve]}   # prod-new/SKILL.md:396-401, 461-462
+  - {id: prod-new.design-input, skill: prod-new, entry: true, consumes: [service-brief], consumes_optional: [adr, module-selection], next: [prod-new.scaffold]}   # prod-new/SKILL.md:33-34, 86-94
+  - {id: prod-new.scaffold, skill: prod-new, consumes: [service-brief], consumes_optional: [adr], produces: [production-spec, new-repo], next: [prod-new.prove]}   # prod-new/SKILL.md:35-38, 159-194
+  - {id: prod-new.prove, skill: prod-new, consumes: [new-repo], next: [prod-spec.resolve]}   # prod-new/SKILL.md:229-234, 268-269
 
   # ---- prod-bootstrap: existing repo -> spec, gap report, refactor plan, work handed to prod-implement
-  - {id: prod-bootstrap.inventory, skill: prod-bootstrap, entry: true, consumes: [repo-checkout, human-answers], next: [prod-bootstrap.scaffold]}   # prod-bootstrap/SKILL.md:46, 76, 149
-  - {id: prod-bootstrap.scaffold, skill: prod-bootstrap, consumes: [repo-checkout, human-answers], produces: [production-spec, agents-md], next: [prod-bootstrap.gap-report]}   # prod-bootstrap/SKILL.md:49-58, 192
-  - {id: prod-bootstrap.gap-report, skill: prod-bootstrap, consumes: [production-spec], produces: [gap-report], next: [prod-bootstrap.plan]}   # prod-bootstrap/SKILL.md:62, 214
-  - {id: prod-bootstrap.plan, skill: prod-bootstrap, consumes: [gap-report], produces: [change-plan], next: [prod-bootstrap.execute]}   # prod-bootstrap/SKILL.md:63-65, 248
-  - {id: prod-bootstrap.execute, skill: prod-bootstrap, consumes: [change-plan], next: [prod-implement.iterate], exit: true}   # prod-bootstrap/SKILL.md:274, 285-290
+  - {id: prod-bootstrap.inventory, skill: prod-bootstrap, entry: true, consumes: [repo-checkout, human-answers], next: [prod-bootstrap.scaffold]}   # prod-bootstrap/SKILL.md:46, 76, 130
+  - {id: prod-bootstrap.scaffold, skill: prod-bootstrap, consumes: [repo-checkout, human-answers], produces: [production-spec, agents-md], next: [prod-bootstrap.gap-report]}   # prod-bootstrap/SKILL.md:49-58, 169
+  - {id: prod-bootstrap.gap-report, skill: prod-bootstrap, consumes: [production-spec], produces: [gap-report], next: [prod-bootstrap.plan]}   # prod-bootstrap/SKILL.md:62, 187
+  - {id: prod-bootstrap.plan, skill: prod-bootstrap, consumes: [gap-report], produces: [change-plan], next: [prod-bootstrap.execute]}   # prod-bootstrap/SKILL.md:63-65, 216
+  - {id: prod-bootstrap.execute, skill: prod-bootstrap, consumes: [change-plan], next: [prod-implement.iterate], exit: true}   # prod-bootstrap/SKILL.md:226, 232-237
 
   # ---- prod-spec -> prod-implement -> prod-review (AGENTS.md:20-33)
   - {id: prod-spec.resolve, skill: prod-spec, entry: true, consumes: [intent, production-spec, repo-checkout], produces: [resolved-context], next: [prod-spec.plan]}   # prod-spec/SKILL.md:33-37, 45-59
@@ -111,5 +111,5 @@ gates:
   - {id: review-verdict, at: prod-review.verdict, retry: prod-implement.iterate, known: "gate-bound F4"}   # prod-review/SKILL.md:197, AGENTS.md:31-33 (findings go back to implement; no round bound stated)
   - {id: architect-checkpoint, at: prod-architect.checkpoint, retry: prod-architect.design, max_iterations: human}   # prod-architect/SKILL.md:86-93, 116-120
   - {id: incident-two-colors, at: prod-incident.verify, retry: prod-incident.reproduce, known: "gate-bound F6"}   # prod-incident/SKILL.md:42-48, 117-119
-  - {id: new-verify-standard, at: prod-new.prove, retry: prod-new.scaffold, known: "gate-bound F7"}   # prod-new/SKILL.md:399-401, 396-398
+  - {id: new-verify-standard, at: prod-new.prove, retry: prod-new.scaffold, known: "gate-bound F7"}   # prod-new/SKILL.md:232-234, 229-231
   - {id: ops-rebase-retries, at: prod-ops.rebase, retry: prod-ops.rebase, max_iterations: 2}   # prod-ops/SKILL.md:150-153 (cap 2 retries)
