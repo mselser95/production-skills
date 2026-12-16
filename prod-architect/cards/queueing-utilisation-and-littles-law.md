@@ -5,7 +5,7 @@ evidence: strong
 thresholds: derived
 decision: how to size concurrency limits, pools and queue bounds from arrival rate and time in system, and which utilisation ceiling a latency target allows
 tools: service-go
-related: merge-topology-direct-push-queue-or-pr, regression-test-selection-recall, stop-the-line-and-red-trunk-policy, backpressure-and-overload, queue-delay-target-and-drop-policy, latency-percentiles-and-slo-budgets, autoscaling-and-resource-limits, load-parameters-and-scaling-path, circuit-breaker-and-bulkhead-isolation
+related: merge-topology-direct-push-queue-or-pr, regression-test-selection-recall, stop-the-line-and-red-trunk-policy, backpressure-and-overload, queue-delay-target-and-drop-policy, latency-percentiles-and-slo-budgets, autoscaling-and-resource-limits, load-parameters-and-scaling-path, circuit-breaker-and-bulkhead-isolation, ci-concurrency-on-the-trunk-cancel-queue-or-run-every-commit
 ---
 ## When
 Preconditions: You know the arrival rate in requests per second, the mean and tail time a request spends in the service (queue plus work), whether load is open (arrivals ignore your speed) or closed (a fixed set of callers wait for answers), and a latency target. [own: the law needs a long-run average, so both rate and time must be measured over the same window]
