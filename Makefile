@@ -25,7 +25,7 @@
 
 SHELL := /usr/bin/env bash
 PROBES := _shared/probes
-.PHONY: help suite stress suite-status forward-clock grype-db-bump pin-drift hooks doctor prepush prepush-registry prepush-summary prepush-hygiene repo-policy check-fast verify ci-status land ci-durations weights-from-ci selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants flake-ledger shard-model-fit shard-plan-check runner-dataset
+.PHONY: help suite stress suite-status forward-clock grype-db-bump pin-drift hooks doctor prepush prepush-registry prepush-summary prepush-hygiene repo-policy check-fast verify ci-status land ci-durations ci-wall-trend weights-from-ci selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants flake-ledger shard-model-fit shard-plan-check runner-dataset
 
 help:
 	@echo "doctor      read-only environment check (python3+PyYAML under -I, shellcheck, actionlint/gitleaks pins, go, hooks, docker/strace/gh/ssh info); one line per item with the fix; exit 1 if a REQUIRED one is missing"
@@ -36,6 +36,7 @@ help:
 	@echo "weights-from-ci per-suite CI median of the last RUNS green master runs vs the weights table: make weights-from-ci RUNS=5 [ARGS=--write]"
 	@echo "shard-model-fit   refit the shard wall-time model (benchmarks/shard-model.tsv) from CI: make shard-model-fit RUNS=10 ARGS=\"--write --holdout\"; shard-plan-check [SHARDS=n] predicts (default: pr.yaml EVIDENCE_SHARDS) the plan"
 	@echo "runner-dataset  append the runner-speed rows (runner.tsv + job wall + suite walls) of the last RUNS green master runs to benchmarks/runner-shards.tsv: make runner-dataset RUNS=30 [SINCE=<sha>]"
+	@echo "ci-wall-trend  per-day master CI wall trend appended to benchmarks/ci-wall-trend.tsv: make ci-wall-trend DAYS=7 (manual)"
 	@echo "ci-durations per-job p50/p90/max + critical path of the last N master runs: make ci-durations ARGS='-n 40' (manual)"
 	@echo "ci-status   CI conclusion of a commit from the shared cache: make ci-status ARGS='conclusion <sha>' (also wait, failures)"
 	@echo "suite       run ONE selftest suite and stamp the result for the pre-push guard's PREPUSH_HEAVY=ok: make suite S=scripts/tests/x-selftest.sh"
@@ -283,6 +284,10 @@ runner-dataset:
 
 ci-durations:
 	@python3 -I -B scripts/ci-duration-report.py $(ARGS)
+
+# Manual, never a gate: per-day runs, green %, reruns, transient reds, run wall and max selftest shard p50/p90, queue wait of the master pr.yaml runs; appends the complete days not yet in benchmarks/ci-wall-trend.tsv (idempotent).
+ci-wall-trend:
+	@python3 -I -B scripts/ci-wall-trend.py --days $(or $(DAYS),7)
 
 # ONE model of a selftests shard's wall time (benchmarks/shard-model.tsv: wall = a*sum(weights) + b*max(weight) + c), refit from the last RUNS green
 # master runs' shard jobs and artifacts (cached under ~/.cache/shard-model). Without ARGS it only prints the fit and its error;
