@@ -3,10 +3,13 @@
 # a,b,c fitted by least squares over the last N green master runs' shard jobs (weights = per-suite medians of those runs);
 # err_p90 / err_max = the absolute residual (s) of the fit, n = shard-samples. budget = the job-wall bar (s): `check` fails when
 # a shard's predicted wall is over it without a time-budget row to explain it (err_p90 is reported beside it).
-a	0.0814
-b	0.6719
-c	36.5316
-err_p90	29.2759
-err_max	98.7565
-n	736
+# `# fitted-shards: MIN..MAX` = the range of shard counts N the fit saw: `predict` / `check` warn (--strict: refuse) outside it, because a fit in one regime
+# does not hold in another (p305: a at 32 shards 0.13, at 16 shards 0.32 per second of weight).
+# fitted-shards: 32..32
+a	0.1289
+b	0.8126
+c	23.0518
+err_p90	24.9857
+err_max	125.8107
+n	320
 budget	110

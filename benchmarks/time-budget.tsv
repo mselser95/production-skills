@@ -28,3 +28,6 @@ scripts/tests/prepush-checkfast-selection-selftest.sh	72	over R37 budget: debt (
 scripts/tests/select-example-selftest.sh	93	over R37 budget: debt (CI median of the last 3 master runs)
 scripts/tests/sqlite-a-selftest.sh	66	over R37 budget: debt (CI median of the last 3 master runs)
 scripts/tests/template-workflow-pins-selftest.sh	63	over R37 budget: debt (CI median of the last 3 master runs)
+prod-new/modules/service-java/scripts/tests/service-java-b-selftest.sh	78	over R37 budget: debt (CI median of 10 master runs at 32 shards, p305 re-weigh; was weighted 42)
+scripts/tests/land-lock-selftest.sh	70	over R37 budget: debt (CI median of 10 master runs at 32 shards, p305 re-weigh; was weighted 40)
+prod-new/modules/service-scala/scripts/tests/service-scala-a-selftest.sh	63	over R37 budget: debt (CI median of 10 master runs at 32 shards, p305 re-weigh; was weighted 45)
