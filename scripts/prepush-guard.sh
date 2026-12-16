@@ -17,6 +17,7 @@
 #              against benchmarks/mutation-baseline.md through scripts/mutation-baseline.sh --touched: a row more than 5 cases AND 10% below the count
 #              REFUSES (bf2f5166: 56db3cfc added 11 cases without raising the row, `attest` went red on master). A suite with no count is not judged.
 #   portab     a *.sh under _shared/ or prod-*/ changed: _shared/probes/bash-portability-selftest.sh (EMPTYARR, BASH4, PARSE ...)
+#   portab-files  any changed *.sh: the checker alone (`bash-portability-selftest.sh --files`: STATORDER, SEDBSD, GNUFLAG, BASH4 ...) on those files
 #   lint       every changed *.sh / .githooks file, `-x -S warning`, the severity `make lint` uses
 #   hygiene    any shell changed: gate-hygiene-fitness.sh over the repo's script dirs, and prepush-hygiene.sh (GREPQ-UNDER-PIPEFAIL, portable)
 #   skill-weight  a */SKILL.md, */references/**, _shared/**, the skill-weight baseline or registries/waivers.yaml changed: _shared/probes/skill-weight.sh
@@ -172,6 +173,17 @@ fi
 # ---- bash portability -----------------------------------------------------------------------------------------------------------
 if has '^(_shared|prod-[^/]+)/.*\.sh$' && [[ -f _shared/probes/bash-portability-selftest.sh ]]; then
   job portab 'bash _shared/probes/bash-portability-selftest.sh'
+fi
+# ---- bash portability on the shell this push CHANGES (4608a911: a BSD-first `stat -f ... || stat -c` line under scripts/ went through; CI went red twice) ----
+# The portab job above runs the whole selftest and only for _shared/ and prod-*/; this one runs the CHECKER (the selftest's `--files` mode, the same
+# rules, never a copy of them) on exactly the changed *.sh of any directory. Seconds, no fixtures.
+: > "$T/pt.files"
+while IFS= read -r f; do
+  case "$f" in *.sh) [[ -f "$f" ]] && printf '%s\n' "$f" >> "$T/pt.files" ;; esac
+done < "$T/changed"
+if [[ -s "$T/pt.files" && -f _shared/probes/bash-portability-selftest.sh ]]; then
+  ptfiles=""; while IFS= read -r f; do ptfiles="$ptfiles $(printf '%q' "$f")"; done < "$T/pt.files"
+  job portab-files "bash _shared/probes/bash-portability-selftest.sh --files$ptfiles"
 fi
 # ---- shellcheck -----------------------------------------------------------------------------------------------------------------
 : > "$T/sc.files"

@@ -63,7 +63,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `stress-suite-selftest.sh` | 15 |
 | `suite-stamp-carry-selftest.sh` | 29 |
 | `prepush-extra-inputs-replay-selftest.sh` | 16 |
-| `prepush-guard-selftest.sh` | 100 |
+| `prepush-guard-selftest.sh` | 103 |
 | `prepush-summary-selftest.sh` | 18 |
 | `prepull-pinned-images-selftest.sh` | 13 |
 | `fetch-pinned-selftest.sh` | 16 |
