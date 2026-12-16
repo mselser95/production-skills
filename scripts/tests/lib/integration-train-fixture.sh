@@ -1635,7 +1635,7 @@ done
 CUR='' STK='' # the loop entered sections without running their blocks
 if [ -n "$NEW" ]; then
 cat >"$S/helper.py" <<'PYEOF'
-import hashlib, json, os, random, signal, subprocess, sys, time
+import hashlib, json, os, random, re, signal, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _bound
 
@@ -1694,6 +1694,24 @@ def git(repo, *a, check=True):
                           text=True, env=env, check=check, stdin=subprocess.DEVNULL).stdout
 
 
+def pre_handler_only(out):
+    """True when every frame of integration-train.py in a traceback is module level and sits at or before the line that
+    installs the first handler (the _pre_main_exit loop): a KeyboardInterrupt raised by CPython at the script's first
+    bytecode checks, before any statement of ours could arm a handler. Nothing in the file can run earlier than its own
+    first statement, so this window is the interpreter's, like the start-up one. The file named by the traceback is READ to
+    find that line: a frame whose file cannot be read, or that sits past the install line or inside a function, is the
+    program's own traceback and fails."""
+    for path, line, name in re.findall(r'File "([^"]*integration-train\.py)", line ([0-9]+), in (\S+)', out):
+        try:
+            lines = open(path).read().split("\n")
+        except OSError:
+            return False
+        last = [i + 1 for i, ln in enumerate(lines) if ln.startswith("    _signal_early.signal(_sig_early, _pre_main_exit)")]
+        if len(last) != 1 or name != "<module>" or int(line) > last[0]:
+            return False
+    return True
+
+
 def early_rc_ok(sig, rc, out):
     """Exit statuses a signal may leave BEFORE the ready file exists. The program has installed no handler yet:
     the interpreter is still bootstrapping (zipimport / site / imports), where CPython's own default SIGINT
@@ -1706,7 +1724,7 @@ def early_rc_ok(sig, rc, out):
         return True
     return (sig == signal.SIGINT and rc == 1
             and ("Traceback (most recent call last)" in out or "Fatal Python error: init_" in out)
-            and "KeyboardInterrupt" in out and "integration-train.py" not in out
+            and "KeyboardInterrupt" in out and ("integration-train.py" not in out or pre_handler_only(out))
             and not any(ln.startswith("error:") for ln in out.splitlines()))
 
 
@@ -2354,6 +2372,38 @@ check "early signal: exit 1 from the program's own traceback is still a failure"
 check "early signal: exit 1 with a program error line is still a failure" eq "$("${HELPER[@]}" classify INT 1 "$S/err1.out" >/dev/null 2>&1; echo $?)" 1
 check "early signal: exit 1 after SIGTERM is still a failure" eq "$("${HELPER[@]}" classify TERM 1 "$S/ki.out" >/dev/null 2>&1; echo $?)" 1
 check "early signal: 130 and death by the signal stay accepted" "${HELPER[@]}" classify INT 130 "$S/err1.out"
+# the window BEFORE the program's first handler, on an EVENT: the script (under the selftest's variable) writes a ready file
+# before arming anything and sleeps; the SIGINT is sent once that file exists, so CPython's default disposition raises
+# KeyboardInterrupt at the script's own module level, with a traceback that names the script (CI run 49710621027: exit 1
+# at 0.106 s before ready). The traceback of the real process is classified; nothing here waits on a clock.
+cat >"$S/prehandler.py" <<'PYEOF'
+import os, signal, subprocess, sys, time
+script, ready, outfile = sys.argv[1:4]
+env = dict(os.environ, TRAIN_SELFTEST="1", TRAIN_TEST_PREHANDLER_READY_FILE=ready)
+p = subprocess.Popen([sys.executable, "-I", "-B", script], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env,
+                     preexec_fn=lambda: signal.signal(signal.SIGINT, signal.default_int_handler))
+end = time.monotonic() + 60
+while not os.path.exists(ready):
+    if p.poll() is not None or time.monotonic() > end:
+        p.kill()
+        break
+    time.sleep(0.001)
+else:
+    p.send_signal(signal.SIGINT)
+out = p.communicate(timeout=60)[0].decode("utf-8", "replace")
+open(outfile, "w").write(out)
+print(p.returncode)
+PYEOF
+PHRC=$(python3 -I -B "$S/prehandler.py" "$SCRIPT" "$S/prehandler-ready" "$S/ki-pre.out" 2>&1 | tail -n 1)
+check "early signal: SIGINT before the first handler leaves the program's own KeyboardInterrupt traceback (exit 1, 130 or death by SIGINT; got $PHRC)" has " 1 130 -2 " " $PHRC "
+check "early signal: that traceback names the program and KeyboardInterrupt (the case is the window, not an empty output)" bash -c "grep -q 'integration-train.py' '$S/ki-pre.out' && grep -q '^KeyboardInterrupt' '$S/ki-pre.out'"
+check "early signal: exit 1 with the program's module-level KeyboardInterrupt before its first handler is accepted" "${HELPER[@]}" classify INT 1 "$S/ki-pre.out"
+check "early signal: that exit 1 after SIGTERM is still a failure" eq "$("${HELPER[@]}" classify TERM 1 "$S/ki-pre.out" >/dev/null 2>&1; echo $?)" 1
+SLINE=$(grep -n '^    _signal_early.signal(_sig_early, _pre_main_exit)' "$SCRIPT" | cut -d: -f1)
+printf 'Traceback (most recent call last):\n  File "%s", line %s, in <module>\nKeyboardInterrupt\n' "$SCRIPT" "$((SLINE + 1))" >"$S/ki-pre-late.out"
+printf 'Traceback (most recent call last):\n  File "%s", line %s, in main\nKeyboardInterrupt\n' "$SCRIPT" "$SLINE" >"$S/ki-pre-fn.out"
+check "early signal: a traceback past the first handler's install line is still a failure" eq "$("${HELPER[@]}" classify INT 1 "$S/ki-pre-late.out" >/dev/null 2>&1; echo $?)" 1
+check "early signal: a traceback from inside a function of the program is still a failure" eq "$("${HELPER[@]}" classify INT 1 "$S/ki-pre-fn.out" >/dev/null 2>&1; echo $?)" 1
 # mutation proofs of the classifier, permanent: each mutant is a copy of the helper with ONE edit at an anchor that must
 # occur exactly once and must change the file; the cases above are re-run against it and must go RED (a verdict of 0 or
 # 1, never a crash), and a control that must stay accepted proves the mutant still runs to a normal verdict.
@@ -2386,6 +2436,13 @@ check "mutant widened: still a normal verdict (the accept case stays accepted)" 
 check "mutant no-init_: the init_ alternative dropped applies (unique anchor, file changed)" mkmut noinit ' or "Fatal Python error: init_" in out)' ')'
 check "mutant no-init_: the fatal start-up case goes RED" eq "$(mrc noinit INT 1 "$S/ki-fatal.out")" 1
 check "mutant no-init_: still a normal verdict (the traceback case stays accepted)" eq "$(mrc noinit INT 1 "$S/ki.out")" 0
+PH='("integration-train.py" not in out or pre_handler_only(out))'
+check "mutant pre-handler-off: the program-frame allowance removed applies (unique anchor, file changed)" mkmut prehoff "$PH" '("integration-train.py" not in out)'
+check "mutant pre-handler-off: the real pre-handler traceback goes RED" eq "$(mrc prehoff INT 1 "$S/ki-pre.out")" 1
+check "mutant pre-handler-off: still a normal verdict (the start-up case stays accepted)" eq "$(mrc prehoff INT 1 "$S/ki.out")" 0
+check "mutant pre-handler-any: any program frame accepted applies (unique anchor, file changed)" mkmut prehany "$PH" 'True'
+check "mutant pre-handler-any: the late-line case goes RED" eq "$(mrc prehany INT 1 "$S/ki-pre-late.out")" 0
+check "mutant pre-handler-any: the program's own traceback case goes RED" eq "$(mrc prehany INT 1 "$S/ki-ours.out")" 0
 NSW=4
 [ -n "${TRAIN_ORACLE_FULL:-}" ] && NSW=20
 SWO=$("${HELPER[@]}" sweep "$SCRIPT" "$AC" "$S/tmp" "$NSW" 7 'sleep 0.05; sh '"$S"'/verify.sh' "$S/logs" hg hx hms g2 2>&1); SWRC=$?
