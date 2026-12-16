@@ -14,8 +14,8 @@ An unreadable input fails open with one line on stderr.
 
 | Family | Asks on |
 |---|---|
-| `rm` | recursive `rm` of `/`, `~`, `$HOME`, `..`, `.`, a glob, a top-level system dir (`/usr`, `/tmp`), an unset variable, `--no-preserve-root`, or paths read from `xargs` / `find -exec` rooted at `.` |
-| `git push` | a push to `main` / `master` (also `HEAD:main`, `:main`), `--force` / `-f` / `--force-with-lease` / `--mirror`, a `+refspec`, and a bare `git push` / `git push origin HEAD` while the checked-out branch is `main` or `master` |
+| `rm` | recursive `rm` of `/`, `~`, `$HOME`, `..`, `.`, a glob, a top-level system dir (`/usr`, `/tmp`), an unset variable, `--no-preserve-root`, `..` paths normalised against home and cwd (`$HOME/..`, `~/../`, `/usr/../`), paths read from `xargs`, `find -exec rm -r` or `find -delete` rooted at `.`, `..`, `~`, `/` |
+| `git push` | a push to `main` / `master` (also `HEAD:main`, `:main`), `--force` / `-f` / `--force-with-lease` / `--mirror`, a `+refspec`, and a bare `git push` / `git push origin HEAD` while the checked-out branch is `main` or `master`, or when the repository cannot be resolved (`cd "$X" && git push`, `git -C "$X" push`); `cd <dir>` and `git -C` / `--git-dir` / `--work-tree` are followed |
 | `git` local | `reset --hard`, `reset --soft\|--mixed origin/...`, `clean -f` with `-d` or `-x`, `checkout -- .`, `restore .`, `branch -D`, `stash drop` / `clear`, `worktree remove` with `--force`, a pattern, a variable or paths from `xargs` |
 | containers | `docker system prune` (and `image` / `volume` / `container` prune), `docker rm -f` / `kill` of anything not named by a 12+ hex ID |
 | infra | `kubectl delete`, `terraform destroy` (and `apply -destroy`, `tofu`, `terragrunt run-all destroy`) |
@@ -23,7 +23,8 @@ An unreadable input fails open with one line on stderr.
 | disk | `chmod -R 777`, `mkfs*`, `dd of=/dev/...` (not `/dev/null`) |
 
 It parses with `shlex`: `&&`, `||`, `;`, `|`, newlines, `$( )`, backticks, heredocs, `env X=1`, `sudo`, `nohup`,
-`timeout`, `nice`, `xargs`, `ssh host '...'`, `eval`, and `bash -c '...'` at any depth (also behind `docker exec`).
+`timeout`, `nice`, `xargs`, `ssh host '...'`, `eval`, and `bash -c '...'` at any depth (also behind `docker exec`), `$( )` / `<( )` / `>( )` (balanced) and every heredoc body.
+It fails CLOSED: a command it cannot parse, nests deeper than 6, or trips an internal error asks. Only invalid hook JSON fails open.
 A literal assignment in the same command is resolved (`d=/; rm -rf $d` asks, `d=build; rm -rf $d` passes).
 
 Known limits: a best-effort screen, not a sandbox. It cannot see a script it does not read (`bash cleanup.sh`),
@@ -57,6 +58,6 @@ rules above, the real incident shapes (`git push origin HEAD` on main, a worktre
 a shared tmp, `git reset --soft origin/main`), near-misses that must pass (`rm -rf ./build`, `git push origin
 feature`, `git reset --soft HEAD~1`) and obfuscations (quotes, variables, `bash -c`, `eval`, `$( )`).
 `_shared/probes/destructive-guard-selftest.sh` replays it and prints the catch rate (labelled-ask commands that
-asked) and the false-ask rate (labelled-allow commands that asked). On the corpus as committed: 202/202 caught,
-0/188 false asks. The corpus was authored together with the hook, so it measures the rules as written, not the
+asked) and the false-ask rate (labelled-allow commands that asked). On the corpus as committed: 259/259 caught,
+0/204 false asks. The corpus was authored together with the hook, so it measures the rules as written, not the
 field: gstack publishes 98.1% / 0.39% on 254k replayed commands, a number this corpus does not claim.
