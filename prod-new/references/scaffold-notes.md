@@ -145,3 +145,27 @@ NA where the spec declines rather than a shorter report with rows missing.
    baseline ships in the template, because a number measured on somebody else's
    laptop is the one artifact people quote in design reviews without ever having
    measured it), 
+
+## Moved out of SKILL.md (prod-new, FLX headroom p303): rationale and examples, verbatim
+
+The thesis this skill exists to serve: **retrofitting the standard costs weeks; being born with it costs an afternoon.** Everything the brownfield path has to negotiate — a core that already does I/O, a test suite with no provenance, a CI that runs one lane, a manifest nobody checks — is free if it is there from the first commit. So this skill installs the whole machine, not a starting point to grow into it.
+
+Elaboration (tracing is derived in both directions: a headless service owes no inbound extraction, but span emission, egress injection and a correlation id stay; and the mechanism is derived while the DIMENSION is not, so declining the event log does not decline `bounded_boot`): `references/scaffold-notes.md`, read when you record a decline for any of them.
+
+Each gets a class (`external_effect`, `source_of_truth`, `event_consumer`, `event_producer`, `external_read`, `connection`, `signer`, `domain_gateway`) — and the class carries its obligations and scenario checklist automatically.
+
+If several services in a row overturn the same verdict, the property that produced it is wrong — fix it in the reference, not with a special case here.
+
+Phase 2 then scaffolds the derived set, not the full one.
+
+Both kinds start from a full, working tree, so later removal is checkable and nothing is assembled from parts.
+
+The derivation reference's "What removal actually costs" table says which of three shapes each mechanism has — **package + wiring**, **wiring only**, or **declaration only** — and the nine-item debris list says what a package-shaped removal leaves behind.
+
+A scaffold that ships red teaches that red is normal.
+
+`bash -n` executes nothing, so a script that dies on its first line still "passes".
+
+The two-hash form is load-bearing because `<OWNER>`/`<SERVICE>` substitution makes the repo copy differ legitimately from the template (`references/scaffold-notes.md`).
+
+This is not hypothetical: it broke the first bootstrap run after read-only landed.

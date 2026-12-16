@@ -22,12 +22,7 @@ never the report). If `_shared/domain-topology.yaml` exists, also read
 `references/domain-boundaries.md` before Phase 1 — it decides whether Q3
 carries a domain sub-question at all.
 
-The thesis this skill exists to serve: **retrofitting the standard costs
-weeks; being born with it costs an afternoon.** Everything the brownfield path
-has to negotiate — a core that already does I/O, a test suite with no
-provenance, a CI that runs one lane, a manifest nobody checks — is free if it
-is there from the first commit. So this skill installs the whole machine, not
-a starting point to grow into it.
+Why the whole machine ships at once (the thesis): `references/scaffold-notes.md`, read when the scope of the scaffold is questioned.
 
 ## Contract
 
@@ -59,11 +54,7 @@ a starting point to grow into it.
   derived NOT WARRANTED is left out with its deriving property recorded in
   `out_of_scope`.
 
-  Elaboration (tracing is derived in both directions: a headless service owes no
-  inbound extraction, but span emission, egress injection and a correlation id
-  stay; and the mechanism is derived while the DIMENSION is not, so declining the
-  event log does not decline `bounded_boot`): `references/scaffold-notes.md`,
-  read when you record a decline for any of them.
+  Elaboration on tracing and on mechanism vs dimension: `references/scaffold-notes.md`, read when you record a decline for any of them.
 - **RULE EMPTY-BUT-REAL:** the scaffold's example capability, invariant,
   fixture, kit and span are REAL and exercised by the gates, not TODOs. A
   scaffold whose tests pass because they assert nothing teaches the opposite
@@ -111,10 +102,7 @@ Everything else is derived. Ask:
    benchmarks on purpose rather than a repo whose tier looks mislabelled.
 3. **Boundaries**, proposed as a capability list with classes from the purpose
    line: which external systems it calls, is called by, reads, consumes, or
-   holds state in. Each gets a class (`external_effect`, `source_of_truth`,
-   `event_consumer`, `event_producer`, `external_read`, `connection`,
-   `signer`, `domain_gateway`) — and the class carries its obligations and
-   scenario checklist automatically.
+   holds state in. Each gets a class from `tier-policy.yaml` `capability_classes`, which carries its obligations and scenario checklist automatically.
 
    **When `_shared/domain-topology.yaml` exists, Q3 also carries the domain classification**
    (same batched line, never a fifth question): propose `owning_domain` and `domain_role` from the purpose
@@ -150,11 +138,9 @@ becoming another round trip.
 
 Present the verdicts WITH their properties. A verdict is a proposal: the human
 may overturn any of them, and an override is recorded with THEIR reason, not
-yours. If several services in a row overturn the same verdict, the property
-that produced it is wrong — fix it in the reference, not with a special case
-here.
+yours. On repeated overturns of one verdict: `references/scaffold-notes.md`.
 
-Phase 2 then scaffolds the derived set, not the full one.
+
 
 ## Phase 2 — Scaffold (the derived machine)
 
@@ -173,9 +159,7 @@ must land on the same tree, so the order is fixed and each step is checkable:
    fold) selects `crud`; any other role selects `events`. Run
    `scripts/select-example.sh <events|crud> <dest>` from the installed skill
    directory (the one holding `template/` and `template-crud/`). `<dest>` must
-   be new or empty; `crud` needs network once, to pin pgx. Both kinds start
-   from a full, working tree, so later removal is checkable and nothing is
-   assembled from parts. The script does not fill slots.
+   be new or empty; `crud` needs network once, to pin pgx.  The script does not fill slots.
 
    **Slots live in PATHS as well as in file contents, and `sed` only rewrites
    contents** (`cmd/<SERVICE>` is a directory): why and the measured failure are
@@ -186,10 +170,7 @@ must land on the same tree, so the order is fixed and each step is checkable:
    removal shape — and for the event log, note that the ROLE decides what
    comes out even when the log itself stays. The event log and its example
    are not trimmed by hand: the unselected example's removal set lives in
-   `select-example.sh`. The derivation reference's "What removal actually costs"
-   table says which of three shapes each mechanism has —
-   **package + wiring**, **wiring only**, or **declaration only** — and the
-   nine-item debris list says what a package-shaped removal leaves behind.
+   `select-example.sh`. Shapes and debris: the derivation reference's "What removal actually costs".
    Items 7 and 8 bite (stale `coverage-floors.txt` line; `Fuzz*`/e2e `Makefile` guards): see `references/scaffold-notes.md`.
 3. Record every verdict in `production.yaml` — warranted ones as capability
    entries, not-warranted ones under `out_of_scope` with the DERIVING
@@ -237,22 +218,19 @@ Check the scaffold against `references/acceptance.md` (27 mechanism rows, 10 tra
    completes, not the template directory it was copied from. Two rows are
    legitimately red until this phase does its work, and knowing which is the
    difference between finishing the scaffold and softening the probe:
-   `load-baseline` until `make load` mints a measurement ON THIS HARDWARE (none ships in the template), and `provenance-headers` until the first commit exists. A scaffold that ships red
-   teaches that red is normal. MINT the load baseline: run `make load` once against the scaffolded service so `benchmarks/load/baseline.md` is measured on
+   `load-baseline` until `make load` mints a measurement ON THIS HARDWARE (none ships in the template), and `provenance-headers` until the first commit exists.  MINT the load baseline: run `make load` once against the scaffolded service so `benchmarks/load/baseline.md` is measured on
    the machine that will run it. Never invent a capacity number (`references/scaffold-notes.md`).
 2. Verify non-vacuity of what you shipped: each seed invariant observed RED
    under its recorded mutation, each fuzz target executed, the replay fixture
    red on a deliberately broken variant. Record the evidence where the
    artifact lives.
 3. **RUN every gate script you authored, then break what it guards and watch
-   it go red**, including with an empty input set (preamble §4b): `bash -n`
-   executes nothing, so a script that dies on its first line still "passes".
+   it go red**, including with an empty input set (preamble §4b): 
    An unrun gate is an ungated dimension (`references/scaffold-notes.md`).
 4. **Stamp the scaffold provenance**: run `scripts/stamp-template-provenance.sh`
    so `.prod/template-provenance.yaml` records every vendored file with BOTH
    hashes — this repo's instantiated copy and the template file it came from.
-   Without the stamp `scripts/check-template-drift.sh` cannot tell a repo never scaffolded from one whose stamp was lost. The two-hash
-   form is load-bearing because `<OWNER>`/`<SERVICE>` substitution makes the repo copy differ legitimately from the template (`references/scaffold-notes.md`).
+   Without the stamp `scripts/check-template-drift.sh` cannot tell a repo never scaffolded from one whose stamp was lost. Why two hashes: `references/scaffold-notes.md`.
 4b. **Ratify the SLO objectives with the human.** `docs/SLO.md` ships every objective as
    `**Proposed objective:**`. Walk each SLI, get a number, rewrite the line as `**Objective:**` with who
    ratified it and when. `slo-objectives-ratified` FAILS until one is, by design: the number is not the
@@ -298,5 +276,4 @@ template is Go today — say so rather than improvising a half-scaffold).
 installed TCB is left read-only by `install.sh` (so an incidental write to a
 trusted file fails loudly instead of silently), and `cp` preserves mode — so a
 template copied into the target repo arrives read-only and the first edit that
-fills its slots dies with EACCES. Copy, make writable, then fill. This is not
-hypothetical: it broke the first bootstrap run after read-only landed.
+fills its slots dies with EACCES. Copy, make writable, then fill. 
