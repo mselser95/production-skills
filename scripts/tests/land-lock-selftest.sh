@@ -300,6 +300,63 @@ mut 's/ >> "\$rlog" 2>\/dev\/null   # MUT:refusalline/ >\/dev\/null/'
 check "17 MUTATION no refusal line: the stale refusal leaves no line (RED)" "" "$(refusal_stale "$T/mut.sh")"
 check "17 MUTATION no refusal line: the red refusal leaves no line (RED)" "" "$(refusal_red "$T/mut.sh")"
 
+# 18: DETAIL LOG (land-lock-detail.log): one line per acquisition and per refusal, joined to the main logs by start= + who=; the main logs'
+# shape is pinned by 10-17 and untouched. Event-based: shas are compared to the fixture origin's own tip, suites to the stub run-suite's record.
+df() { sed -n "s/.*[ ]$2=\\([^ ]*\\).*/\\1/p" "$1" | head -n1; }   # df <file> <field> : value of the first line
+otip() { git -C "$1/origin.git" rev-parse master | cut -c1-12; }
+d=$(fx a b); fx_run "$d" "$subject" --refresh touch "$d/ran" >/dev/null; dl="$d/ll/land-lock-detail.log"; ml="$d/ll/land-lock.log"
+check "18 acquisition: one detail line, same start= and who= as the land-lock.log line (join key)" "1 yes" "$(wc -l < "$dl" | tr -d ' ') $([[ "$(sed -n 's/^start=\([^ ]*\) .*/\1/p' "$dl")" == "$(sed -n 's/^start=\([^ ]*\) .*/\1/p' "$ml")" && "$(df "$dl" who)" == "$(df "$ml" who)" ]] && echo yes || echo no)"
+check "18 acquisition: master sha at the preflight and at the acquire are the origin tip" "$(otip "$d") $(otip "$d")" "$(df "$dl" master_sha_preflight) $(df "$dl" master_sha_acquire)"
+check "18 acquisition: preflight-refreshed suites listed, none stale inside, kind, no cause" "a,b none acquisition no" "$(df "$dl" refreshed) $(df "$dl" stale_inside) $(df "$dl" kind) $(grep -q 'cause=' "$dl" && echo yes || echo no)"
+# inside refresh: master moves, b goes stale and is refreshed inside the lock; the acquire sha is the NEW tip, the preflight sha the old one
+d=$(fx a); touch "$d/stamps/a"; printf 'b\t10\n' > "$d/weights.tsv"; old=$(otip "$d"); ( export LAND_LOCK_WEIGHTS="$d/weights.tsv"; move_case "$d" "$subject" --refresh ) >/dev/null; dl="$d/ll/land-lock-detail.log"
+check "18 moved master, inside refresh: preflight sha = old tip, acquire sha = new tip, stale_inside=b, refreshed=b" "$old $(otip "$d") b b" "$(df "$dl" master_sha_preflight) $(df "$dl" master_sha_acquire) $(df "$dl" stale_inside) $(df "$dl" refreshed)"
+# refusal: stale suite, joined to the refusals log
+d=$(fx a b); fx_run "$d" "$subject" touch "$d/ran" >/dev/null; dl="$d/ll/land-lock-detail.log"; rlg="$d/ll/land-lock-refusals.log"
+check "18 refusal: detail line kind=refusal, stale list a,b, cause as in the refusals log, same start= and who=" "refusal a,b stale-after-1-rounds yes" "$(df "$dl" kind) $(df "$dl" stale_inside) $(df "$dl" cause) $([[ "$(sed -n 's/^start=\([^ ]*\) .*/\1/p' "$dl")" == "$(sed -n 's/^start=\([^ ]*\) .*/\1/p' "$rlg")" && "$(df "$dl" who)" == "$(df "$rlg" who)" ]] && echo yes || echo no)"
+d=$(fx a b c d e f g h i j); fx_run "$d" "$subject" touch "$d/ran" >/dev/null
+check "18 a long list is capped at 8 names + a count" "a,b,c,d,e,f,g,h,+2" "$(df "$d/ll/land-lock-detail.log" stale_inside)"
+# cause of an rc!=0: classified from the inner command's output; the exit code is untouched, the main line keeps cause=command-failed
+cause_case() { local d rc; d=$(fx); rc=$(fx_run "$d" "${3:-$subject}" bash -c "$1; exit $2"); echo "$rc $(df "$d/ll/land-lock-detail.log" cause) $(grep -c 'cause=command-failed$' "$d/ll/land-lock.log")"; }
+check "18 cause guard-refused (prepush-guard REFUSED in the output); exit code 1 kept; main line unchanged" "1 guard-refused 1" "$(cause_case 'echo "prepush-guard: REFUSED at the end check -- x" >&2' 1)"
+check "18 cause push-failed (failed to push); exit code 1 kept" "1 push-failed 1" "$(cause_case 'echo "error: failed to push some refs to x" >&2' 1)"
+check "18 cause merge-conflict (CONFLICT on stdout); exit code 1 kept" "1 merge-conflict 1" "$(cause_case 'echo "CONFLICT (content): Merge conflict in f"' 1)"
+check "18 cause other (any other failure); exit code 7 kept" "7 other 1" "$(cause_case 'echo boom' 7)"
+check "18 a guard refusal that also failed the push is guard-refused (the guard is the cause)" "1 guard-refused 1" "$(cause_case 'echo "prepush-guard: PUSH BLOCKED" >&2; echo "error: failed to push some refs" >&2' 1)"
+d=$(fx); fx_run "$d" "$subject" true >/dev/null
+check "18 success: no cause field on the detail line" no "$(grep -q 'cause=' "$d/ll/land-lock-detail.log" && echo yes || echo no)"
+d=$(fx); ( export SECRET_TOKEN=hunter2zz; fx_run "$d" "$subject" bash -c 'echo hunter2zz; exit 3' >/dev/null )
+check "18 neither env values nor command output reach the detail line" no "$(grep -q 'hunter2zz' "$d/ll/land-lock-detail.log" && echo yes || echo no)"
+# 18 capture file (security finding): mktemp 0600, holds only derived cause words, gone after the run (also on INT), a planted symlink is not followed
+mode_of() { stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1"; }
+cap_case() { # prints "<mode> <content> <left-after>" for an inner command that emits a secret-looking line and a push failure
+  local s=$1 d=$T/cap.$RANDOM; mkdir -p "$d"
+  LAND_LOCK_PREFLIGHT=off LAND_LOCK_DIR="$d" LAND_LOCK_POLL=1 bash "$s" bash -c 'echo "token=hunter2zz failed to push"; sleep 1; f=$(ls "$LAND_LOCK_DIR"/.land-lock-out.* | head -n1); (stat -f %Lp "$f" 2>/dev/null || stat -c %a "$f") > "$LAND_LOCK_DIR/m"; cat "$f" > "$LAND_LOCK_DIR/c"; exit 1' >/dev/null 2>&1
+  echo "$(cat "$d/m" 2>/dev/null) $(paste -sd, "$d/c" 2>/dev/null) $(ls "$d"/.land-lock-out.* 2>/dev/null | wc -l | tr -d ' ')"
+}
+check "18 capture file: mode 600, only the derived cause word (no raw line), removed after the run" "600 push-failed 0" "$(cap_case "$subject")"
+d=$T/capint; mkdir -p "$d"
+LAND_LOCK_PREFLIGHT=off LAND_LOCK_DIR="$d" perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' bash "$subject" sleep 30 >/dev/null 2> "$d/err" & pid=$!
+n=0; while ! ls "$d"/.land-lock-out.* >/dev/null 2>&1 && [[ $n -lt 300 ]] && kill -0 "$pid" 2>/dev/null; do sleep 0.1; n=$((n + 1)); done
+n=0; while ! grep -q 'land-lock: acquired' "$d/err" 2>/dev/null && [[ $n -lt 300 ]]; do sleep 0.1; n=$((n + 1)); done
+had=$(ls "$d"/.land-lock-out.* 2>/dev/null | wc -l | tr -d ' '); kill -INT "$pid"; wait "$pid" 2>/dev/null
+check "18 capture file exists while held and is gone after INT" "1 0" "$had $(ls "$d"/.land-lock-out.* 2>/dev/null | wc -l | tr -d ' ')"
+d=$T/capsym; mkdir -p "$d"; echo keep > "$d/victim"
+for g in 1 2 3; do ln -s "$d/victim" "$d/.land-lock-out.$g"; done; ln -s "$d/victim" "$d/.land-lock-out.XXXXXX"
+LAND_LOCK_PREFLIGHT=off LAND_LOCK_DIR="$d" LAND_LOCK_POLL=1 bash "$subject" bash -c 'echo "failed to push"; sleep 1; exit 1' >/dev/null 2>&1
+check "18 planted symlinks at guessable names are not followed (target untouched)" keep "$(cat "$d/victim")"
+mut 's/mktemp "\${dir%\/}\/.land-lock-out.XXXXXX"/echo "${dir%\/}\/.land-lock-out.fixed"/'
+check "18 MUTATION predictable capture path: the planted symlink is followed (RED)" "keep,push-failed" "$( d=$T/capsym2; mkdir -p "$d"; echo keep > "$d/victim"; ln -s "$d/victim" "$d/.land-lock-out.fixed"; LAND_LOCK_PREFLIGHT=off LAND_LOCK_DIR="$d" LAND_LOCK_POLL=1 bash "$T/mut.sh" bash -c 'echo "failed to push"; sleep 1; exit 1' >/dev/null 2>&1; paste -sd, "$d/victim" )"
+# mutations: drop one field -> the line lacks it (RED)
+mut 's/master_sha_acquire=/x_acquire=/'
+d=$(fx a); fx_run "$d" "$T/mut.sh" --refresh touch "$d/ran" >/dev/null
+check "18 MUTATION master_sha_acquire dropped: the field is gone (RED)" "" "$(df "$d/ll/land-lock-detail.log" master_sha_acquire)"
+mut 's/stale_inside=/x_stale=/'
+d=$(fx a); fx_run "$d" "$T/mut.sh" touch "$d/ran" >/dev/null
+check "18 MUTATION stale_inside dropped: the refusal line lacks it (RED)" "" "$(df "$d/ll/land-lock-detail.log" stale_inside)"
+mut 's/prepush-guard: \.\*(REFUSED|BLOCKED)|PUSH BLOCKED/NOMATCH/'
+check "18 MUTATION guard classification removed: guard refusal reads other (RED)" "1 other 1" "$(cause_case 'echo "prepush-guard: REFUSED at the end check -- x" >&2' 1 "$T/mut.sh")"
+
 # mutation: no preflight -> the stale case takes the lock
 # shellcheck disable=SC2016  # sed pattern, no expansion wanted
 mut 's/preflight || exit \$?   # MUT:nopreflight/true/'
