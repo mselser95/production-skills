@@ -155,9 +155,12 @@ fi
 # BEHAVIOUR vs FORMAT scores (p296; lib/checktags.py, notes/cycles/2026-12-16-grader-format-bias.md). Every case reads the grader's JSON for
 # `found`, `behaviour_pass`, `format_pass`: the reference passes both; a bare-like answer that behaves correctly in other words passes
 # behaviour and fails format; a wrong-behaviour answer in the right labels fails behaviour and passes format.
+# The confined hidden-test run (seatbelt) can read a system interpreter but not a virtualenv's: a push that prefixes PATH with a venv (the pre-push
+# guard needs PyYAML that way) would make the REFERENCE case RED for the wrong reason. Put the first non-venv python3 first for these cases.
+pysys=""; while IFS= read -r pp; do [[ -f "$(dirname "$pp")/../pyvenv.cfg" ]] || { pysys="$(dirname "$pp")"; break; }; done < <(type -ap python3)
 score_case() { # <label> <task> <answer-file> <want behaviour_pass> <want format_pass> <want grader rc>
   local ws="$tmp/w-sc-$1"; eval_mkworkdir "$root/$2" "$ws" || { echo "  FAIL  score $1: no workdir"; bad=$((bad + 1)); return; }
-  out=$(cd "$tmp" && bash "$root/$2/grade.sh" "$ws" "$3" 2>/dev/null); rc=$?; n=$((n + 1))
+  out=$(cd "$tmp" && PATH="${pysys:+$pysys:}$PATH" bash "$root/$2/grade.sh" "$ws" "$3" 2>/dev/null); rc=$?; n=$((n + 1))
   got=$(printf '%s' "$out" | python3 -I -B -c 'import json,sys; d=json.loads(sys.stdin.read().splitlines()[-1]); print(d["behaviour_pass"], d["format_pass"], d["checklist"][0]["tag"] in ("behaviour","format"))' 2>/dev/null)
   [[ "$got" == "$4 $5 True" && $rc -eq $6 ]] || { echo "  FAIL  score $1: rc=$rc got '$got', want '$4 $5 True' rc=$6"; bad=$((bad + 1)); }
 }
