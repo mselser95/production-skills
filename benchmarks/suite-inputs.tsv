@@ -219,3 +219,4 @@ scripts/tests/land-lock-selftest.sh	.	@git	tool:env	tool:git-receive-pack	tool:g
 scripts/tests/artifact-secret-scan-selftest.sh	.
 scripts/tests/prepull-pinned-images-selftest.sh	.
 scripts/tests/stress-suite-selftest.sh	.
+scripts/tests/runner-dataset-selftest.sh	.
