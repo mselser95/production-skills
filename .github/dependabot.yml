@@ -1,0 +1,12 @@
+# Dependabot: only ecosystems this repo itself builds with. Manifests under prod-new/ and
+# benchmarks/ fixtures are template or test content, not this repo's dependencies.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns:
+          - "*"
