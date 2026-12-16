@@ -319,6 +319,26 @@ d=$(fx); fx_run "$d" "$subject" true >/dev/null
 check "18 success: no cause field on the detail line" no "$(grep -q 'cause=' "$d/ll/land-lock-detail.log" && echo yes || echo no)"
 d=$(fx); ( export SECRET_TOKEN=hunter2zz; fx_run "$d" "$subject" bash -c 'echo hunter2zz; exit 3' >/dev/null )
 check "18 neither env values nor command output reach the detail line" no "$(grep -q 'hunter2zz' "$d/ll/land-lock-detail.log" && echo yes || echo no)"
+# 18 capture file (security finding): mktemp 0600, holds only derived cause words, gone after the run (also on INT), a planted symlink is not followed
+mode_of() { stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1"; }
+cap_case() { # prints "<mode> <content> <left-after>" for an inner command that emits a secret-looking line and a push failure
+  local s=$1 d=$T/cap.$RANDOM; mkdir -p "$d"
+  LAND_LOCK_PREFLIGHT=off LAND_LOCK_DIR="$d" LAND_LOCK_POLL=1 bash "$s" bash -c 'echo "token=hunter2zz failed to push"; sleep 1; f=$(ls "$LAND_LOCK_DIR"/.land-lock-out.* | head -n1); (stat -f %Lp "$f" 2>/dev/null || stat -c %a "$f") > "$LAND_LOCK_DIR/m"; cat "$f" > "$LAND_LOCK_DIR/c"; exit 1' >/dev/null 2>&1
+  echo "$(cat "$d/m" 2>/dev/null) $(paste -sd, "$d/c" 2>/dev/null) $(ls "$d"/.land-lock-out.* 2>/dev/null | wc -l | tr -d ' ')"
+}
+check "18 capture file: mode 600, only the derived cause word (no raw line), removed after the run" "600 push-failed 0" "$(cap_case "$subject")"
+d=$T/capint; mkdir -p "$d"
+LAND_LOCK_PREFLIGHT=off LAND_LOCK_DIR="$d" perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' bash "$subject" sleep 30 >/dev/null 2> "$d/err" & pid=$!
+n=0; while ! ls "$d"/.land-lock-out.* >/dev/null 2>&1 && [[ $n -lt 300 ]]; do sleep 0.1; n=$((n + 1)); done
+n=0; while ! grep -q 'land-lock: acquired' "$d/err" 2>/dev/null && [[ $n -lt 300 ]]; do sleep 0.1; n=$((n + 1)); done
+had=$(ls "$d"/.land-lock-out.* 2>/dev/null | wc -l | tr -d ' '); kill -INT "$pid"; wait "$pid" 2>/dev/null
+check "18 capture file exists while held and is gone after INT" "1 0" "$had $(ls "$d"/.land-lock-out.* 2>/dev/null | wc -l | tr -d ' ')"
+d=$T/capsym; mkdir -p "$d"; echo keep > "$d/victim"
+for g in 1 2 3; do ln -s "$d/victim" "$d/.land-lock-out.$g"; done; ln -s "$d/victim" "$d/.land-lock-out.XXXXXX"
+LAND_LOCK_PREFLIGHT=off LAND_LOCK_DIR="$d" LAND_LOCK_POLL=1 bash "$subject" bash -c 'echo "failed to push"; sleep 1; exit 1' >/dev/null 2>&1
+check "18 planted symlinks at guessable names are not followed (target untouched)" keep "$(cat "$d/victim")"
+mut 's/mktemp "\${dir%\/}\/.land-lock-out.XXXXXX"/echo "${dir%\/}\/.land-lock-out.fixed"/'
+check "18 MUTATION predictable capture path: the planted symlink is followed (RED)" "keep,push-failed" "$( d=$T/capsym2; mkdir -p "$d"; echo keep > "$d/victim"; ln -s "$d/victim" "$d/.land-lock-out.fixed"; LAND_LOCK_PREFLIGHT=off LAND_LOCK_DIR="$d" LAND_LOCK_POLL=1 bash "$T/mut.sh" bash -c 'echo "failed to push"; sleep 1; exit 1' >/dev/null 2>&1; paste -sd, "$d/victim" )"
 # mutations: drop one field -> the line lacks it (RED)
 mut 's/master_sha_acquire=/x_acquire=/'
 d=$(fx a); fx_run "$d" "$T/mut.sh" --refresh touch "$d/ran" >/dev/null

@@ -21,8 +21,9 @@
 #   stale_inside=<suites|none> [cause=<guard-refused|push-failed|merge-conflict|other|guard-unreadable|refresh-failed|<refusal cause>>]
 #   refreshed = suites run by the preflight (outside the lock) and by the inside refresh, stale_inside = suites found stale in the lock after the
 #   re-merge (a refusal: the suites it listed). Lists are comma-joined, capped at 8 names (+N more). cause on an rc!=0 acquisition is classified
-#   from the last 200 lines of the inner command's output (merge CONFLICT > prepush-guard REFUSED/BLOCKED > failed to push / rejected > other);
-#   the output is teed through, the exit code is the command's.
+#   from the inner command's output (merge CONFLICT > prepush-guard REFUSED/BLOCKED > failed to push / rejected > other); the output is
+#   teed through and scanned line by line, only the derived cause WORDS are kept (a 0600 mktemp file, removed on EXIT/INT/TERM), never a line
+#   of it; the exit code is the command's.
 # Mechanism: a lock file created with noclobber (atomic create) holding "<pid> <time> <dir>". A holder whose pid is dead is
 # reclaimed. A LIVE holder is never stolen: after LAND_LOCK_STALE_MIN minutes held, the waiter only prints a warning.
 # On exit (also INT/TERM) the lock is released if still ours, and the held time is printed. Exit status is the command's.
@@ -68,18 +69,17 @@ weights="${LAND_LOCK_WEIGHTS:-benchmarks/selftest-weights.tsv}"
 remote="${LAND_LOCK_REMOTE:-origin master}"
 mkdir -p "$dir" || exit 2
 dlog="${LAND_LOCK_DETAIL_LOG:-${dir%/}/land-lock-detail.log}"
-outf="${dir%/}/.land-lock-out.$$"
+outf=""   # private mktemp (0600) holding ONLY derived cause words, made at the acquisition, removed on every exit
 now() { date +%s; }
 cap_list() { # comma-join its words, at most 8 names, "+N" for the rest; "none" when empty
   local n=0 out="" w; for w in "$@"; do n=$((n + 1)); (( n <= 8 )) && out="${out:+$out,}$w"; done
   (( n > 8 )) && out="$out,+$((n - 8))"; echo "${out:-none}"
 }
-classify_cmd_failure() { # the inner command's tail -> cause word (never the text itself)
-  local tl; tl=$(tail -n 200 "$outf" 2>/dev/null)
-  if grep -qE 'CONFLICT \(|Automatic merge failed' <<<"$tl"; then echo merge-conflict
-  elif grep -qE 'prepush-guard: .*(REFUSED|BLOCKED)|PUSH BLOCKED' <<<"$tl"; then echo guard-refused
-  elif grep -qE 'failed to push|\[(remote )?rejected\]|remote rejected' <<<"$tl"; then echo push-failed
-  else echo other; fi
+scan_cause() { # stdin: the inner command's output, line by line; appends ONLY derived cause words to $outf (never a line of the output)
+  awk '/CONFLICT \(|Automatic merge failed/ {print "merge-conflict"; fflush()} /prepush-guard: .*(REFUSED|BLOCKED)|PUSH BLOCKED/ {print "guard-refused"; fflush()} /failed to push|\[(remote )?rejected\]|remote rejected/ {print "push-failed"; fflush()}' >> "$outf"
+}
+classify_cmd_failure() { # the cause words -> one cause (merge-conflict > guard-refused > push-failed > other)
+  local w; for w in merge-conflict guard-refused push-failed; do grep -qx "$w" "$outf" 2>/dev/null && { echo "$w"; return; }; done; echo other
 }
 detail_line() { # <kind> <start> <acquire sha> <cause>
   printf 'start=%s who=%s kind=%s master_sha_preflight=%s master_sha_acquire=%s refreshed=%s stale_inside=%s%s\n' "$2" "${PWD##*/}" "$1" \
@@ -107,7 +107,7 @@ refuse() { refuse_line "$1" "$2"; exit "$1"; }
 on_exit() {
   local rc=$?
   trap - EXIT
-  if [[ -f "$outf" ]]; then (( held && rc != 0 )) && [[ "$outcome" == rc=* ]] && dcause=$(classify_cmd_failure); rm -f "$outf"; fi
+  if [[ -n "$outf" && -f "$outf" ]]; then (( held && rc != 0 )) && [[ "$outcome" == rc=* ]] && dcause=$(classify_cmd_failure); rm -f "$outf"; fi
   if (( held && rc != 0 )) && [[ -z "$cause" && "$outcome" == rc=* ]]; then cause=command-failed; fi
   if (( held )); then do_release "${outcome:-interrupted rc=$rc}"; fi
   exit "$rc"
@@ -207,7 +207,7 @@ acquire() {
     fi
     sleep "$poll"; waited=$((waited + poll))
   done
-  t0=$(now); held=1; outcome=""; in_refreshed=""; in_stale=""; : > "$outf"
+  t0=$(now); held=1; outcome=""; in_refreshed=""; in_stale=""; outf=$(umask 077; mktemp "${dir%/}/.land-lock-out.XXXXXX") || outf=""
   echo "land-lock: acquired after ${waited}s ($me)" >&2
 }
 
@@ -249,10 +249,10 @@ while :; do
     fi
   fi
   # The command runs in the background + wait so a signal reaches our trap at once (bash defers traps until a foreground child ends).
-  "$@" <&0 > >(tee -a "$outf") 2> >(tee -a "$outf" >&2) &
+  if [[ -n "$outf" ]]; then "$@" <&0 > >(tee >(scan_cause)) 2> >(tee >(scan_cause) >&2) & else "$@" <&0 & fi
   child=$!
   wait "$child"; rc=$?
-  sz=-1; for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do n=$(wc -c < "$outf" 2>/dev/null | tr -d ' '); [[ "$n" == "$sz" ]] && break; sz=$n; sleep 0.1; done   # let the tees drain
+  sz=-1; same=0; for _ in $(seq 1 40); do n=$(wc -c < "$outf" 2>/dev/null | tr -d ' '); if [[ "$n" == "$sz" ]]; then same=$((same + 1)); (( same >= 3 )) && break; else same=0; fi; sz=$n; sleep 0.1; done   # let the tees drain
   outcome="rc=$rc"
   exit "$rc"
 done
