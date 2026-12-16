@@ -66,6 +66,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `prepush-guard-selftest.sh` | 100 |
 | `prepush-summary-selftest.sh` | 18 |
 | `prepull-pinned-images-selftest.sh` | 13 |
+| `fetch-pinned-selftest.sh` | 16 |
 | `probe-excludes-selftest.sh` | 6 |
 | `probe-false-fail-selftest.sh` | 266 |
 | `probe-wiring-selftest.sh` | 77 |
@@ -116,7 +117,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `evidence-record-selftest.sh` | 95 |
 | `evidence-shard-selftest.sh` | 114 |
 | `flake-ledger-selftest.sh` | 17 |
-| `gocache-hygiene-selftest.sh` | 15 |
+| `gocache-hygiene-selftest.sh` | 22 |
 | `gate-cache-wiring-selftest.sh` | 124 |
 | `gate-run-cached-selftest.sh` | 109 |
 | `go-unit-root-selftest.sh` | 145 |
@@ -128,7 +129,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `integration-train-a-selftest.sh` | 40 |
 | `integration-train-b-selftest.sh` | 89 |
 | `integration-train-c-selftest.sh` | 580 |
-| `land-lock-selftest.sh` | 59 |
+| `land-lock-selftest.sh` | 79 |
 | `landing-throughput-selftest.sh` | 7 |
 | `lint-parallel-selftest.sh` | 63 |
 | `module-rules-test-selftest.sh` | 50 |

@@ -49,6 +49,11 @@
 #      read-only job bound by `needs.<job>.outputs.digest`; rule 8 accepts a same-job
 #      `steps.<id>.outputs.digest` scan binding only in a job with no write scope.
 #
+#  10. `packages: write` OUTSIDE THE RELEASE PATH: held by (or granted, by a caller job, to a reusable workflow in)
+#      any workflow not triggered by a tag push or a release. A reusable workflow holding it passes only when it
+#      has at least one local caller and every caller is tag/release triggered. A PR/push/schedule run must not
+#      be able to push an image.
+#
 # OPT-IN `--strict-run-exprs` adds a 7th rule: NO `${{ ... }}` of any kind inside a
 # `run:` value or block (a matrix value, `github.base_ref`, `github.event_name` are
 # not attacker-controlled today, but an expression pasted into a script is the injection
@@ -260,6 +265,38 @@ nj=$(printf '%s' "$count_line" | cut -d' ' -f3)
 bad=$(printf '%s' "$count_line" | cut -d' ' -f4)
 nb=$(printf '%s' "$count_line" | cut -d' ' -f5)
 printf '%s\n' "$out" | grep -v '^COUNT ' >&2 || true
+
+# Rule 10 (always on): `packages: write` is the registry push scope. It belongs to the RELEASE path only: a file
+# that holds it must be triggered by a tag push or a release, or be a workflow_call-only file whose every local
+# caller is such a workflow (and has at least one). A CI/PR/branch/schedule workflow that holds it, directly or by
+# granting it to a reusable workflow it calls, FAILS (a PR run must not be able to push an image).
+strip_c() { sed -E 's/[[:space:]]+#.*$//; /^[[:space:]]*#/d' "$1"; }
+on_region() { strip_c "$1" | awk '/^jobs:/{exit} {print}'; }
+rel_trig() { local r; r=$(on_region "$1"); grep -qE '^[[:space:]]+tags:|^[[:space:]]*release:|^on:.*(release|tags)' <<<"$r"; }
+pk_bad=0
+for f in ${files[@]+"${files[@]}"}; do
+  ftxt=$(strip_c "$f")
+  grep -qE '^[[:space:]]+packages:[[:space:]]*write' <<<"$ftxt" || continue
+  rel_trig "$f" && continue
+  fon=$(on_region "$f")
+  if grep -qE 'workflow_call' <<<"$fon"; then
+    base=$(basename "$f"); ncall=0; badcall=""
+    for g in ${files[@]+"${files[@]}"}; do
+      [[ "$g" == "$f" ]] && continue
+      gtxt=$(strip_c "$g")
+      grep -qE "uses:[[:space:]]*\./\.github/workflows/$base([[:space:]]|$)" <<<"$gtxt" || continue
+      ncall=$((ncall+1)); rel_trig "$g" || badcall="$badcall $g"
+    done
+    if [[ "$ncall" -eq 0 ]]; then
+      printf 'PERMS %s:1  `packages: write` in a reusable workflow that no tag/release workflow calls (the registry push scope belongs to the release path only)\n' "$f" >&2; pk_bad=$((pk_bad+1))
+    elif [[ -n "$badcall" ]]; then
+      printf 'PERMS %s:1  `packages: write` in a reusable workflow also called by a workflow that is not tag/release-triggered:%s\n' "$f" "$badcall" >&2; pk_bad=$((pk_bad+1))
+    fi
+  else
+    printf 'PERMS %s:1  `packages: write` in a workflow that is not triggered by a tag push or a release (the registry push scope belongs to the release path only)\n' "$f" >&2; pk_bad=$((pk_bad+1))
+  fi
+done
+bad=$((bad + pk_bad))
 
 if [[ -z "$nj" || "$nj" -eq 0 ]]; then
   printf 'workflow-permissions-fitness: no job found in %d workflow file(s) -- a scan of nothing is not a clean scan.\n' "${#files[@]}" >&2

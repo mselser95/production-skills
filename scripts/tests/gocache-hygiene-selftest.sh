@@ -93,6 +93,47 @@ if grep -q 'pgc_enter' <<<"$body" && grep -q 'suite_step_run "\$t"' <<<"$body" &
 n=$(grep -cE 'suite_step_run "' "$er" | tr -d ' '); chk "C evidence-record.sh: suite_step_run is called from suite_step only" "$n" "1"
 if [[ -r "$repo/scripts/private-gocache.sh" ]] && grep -qF '\. "$_cs_d/private-gocache.sh"' "$er"; then ok "C evidence-record.sh sources private-gocache.sh, and the file exists"; else bad "C evidence-record.sh does not source private-gocache.sh, or the file is missing"; fi
 
+# The suite may itself run inside a private-gocache runner (land-lock refresh): start the E cases without its GOTMPDIR/GOCACHE.
+unset GOTMPDIR GOCACHE PGC_DIR 2>/dev/null
+# ---- E: GOTMPDIR (p273). A go child killed before it can clean up leaves its go-build<N> WORK dir; it must land inside the private dir, which every
+# exit path (normal, TERM, the runner's timeout) removes -- never in the real TMPDIR. A fake `go` makes the dir and blocks; no real build.
+etmp() { # etmp HELPER MODE -> "<go-build* left in TMPDIR>|<gocache.* left in TMPDIR>|<ran>"; MODE = term | timeout | normal
+  local helper=$1 mode=$2 w rt pid kids k
+  w=$(mktemp -d "$tmp/e.XXXXXX"); rt="$w/tdir"; mkdir -p "$rt" "$w/bin"
+  printf '#!/bin/bash\nmkdir "${GOTMPDIR:-$TMPDIR}/go-buildX" && : >"%s/started"\n[ "$1" = quick ] && exit 0\nexec sleep 30\n' "$w" >"$w/bin/go"; chmod +x "$w/bin/go"
+  printf '#!/bin/bash\n. "%s"\npgc_enter || exit 9\ngo %s\nrc=$?\npgc_leave\nexit $rc\n' "$helper" "$([[ $mode == normal ]] && echo quick || echo block)" >"$w/runner.sh"
+  # Event-based: the fake go writes "started"; we wait for it (and stop if the runner died), then send TERM ourselves -- through `timeout` in
+  # timeout mode, so its signal forwarding is what is exercised -- and assert on what is left behind, never on timeout's rc or a clock.
+  if [[ $mode == timeout ]]; then
+    TMPDIR="$rt" PATH="$w/bin:$PATH" CI='' PGC_KEEP='' timeout 60 bash "$w/runner.sh" >/dev/null 2>&1 </dev/null &
+  else
+    TMPDIR="$rt" PATH="$w/bin:$PATH" CI='' PGC_KEEP='' bash "$w/runner.sh" >/dev/null 2>&1 </dev/null &
+  fi
+  pid=$!
+  for _ in $(seq 100); do [[ -e "$w/started" ]] && break; kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+  if [[ $mode == term ]]; then
+    kids=$(pgrep -P "$pid"); for k in $kids; do kill -TERM "$k" 2>/dev/null; done; kill -TERM "$pid" 2>/dev/null
+  elif [[ $mode == timeout ]]; then
+    kill -TERM "$pid" 2>/dev/null
+  fi
+  wait "$pid" 2>/dev/null
+  sleep 0.3
+  printf '%s|%s|%s\n' "$(find "$rt" -maxdepth 1 -name 'go-build*' | wc -l | tr -d ' ')" "$(find "$rt" -maxdepth 1 -name 'gocache.*' | wc -l | tr -d ' ')" "$([[ -e "$w/started" ]] && echo yes || echo no)"
+}
+realhelper="$repo/scripts/private-gocache.sh"
+chk "E term: TERM-killed suite leaves no go-build* in TMPDIR and no private dir" "$(etmp "$realhelper" term)" "0|0|yes"
+chk "E timeout: a suite stopped by timeout leaves no go-build* in TMPDIR and no private dir" "$(etmp "$realhelper" timeout)" "0|0|yes"
+chk "E normal: a finished suite leaves nothing" "$(etmp "$realhelper" normal)" "0|0|yes"
+gt=$( export TMPDIR="$tmp/tdir2"; mkdir -p "$TMPDIR"; env CI='' PGC_KEEP='' bash -c '. "$1"; pgc_enter; stat -c %a "$GOTMPDIR" 2>/dev/null || stat -f %Lp "$GOTMPDIR"; [[ "$GOTMPDIR" == "$PGC_DIR"/* ]] && echo inside; pgc_leave; echo "${GOTMPDIR-unset}"' _ "$realhelper" )
+chk "E private: GOTMPDIR is 0700, inside the private dir, and unset again after pgc_leave" "$(tr '\n' ' ' <<<"$gt")" "700 inside unset "
+# mutations of the helper: each must turn the matching case RED
+mut() { sed "$1" "$realhelper" >"$tmp/mut-$2.sh"; }
+mut 's/^  export GOTMPDIR=.*$/  :/' notmp
+r=$(etmp "$tmp/mut-notmp.sh" term); [[ "$r" == 0\|* ]] && bad "E mutation: dropping the GOTMPDIR export is not caught ($r)" || ok "E mutation: without the GOTMPDIR export the orphan lands in TMPDIR (RED: $r)"
+mut 's/^  _pgc_chain EXIT; _pgc_chain INT; _pgc_chain TERM$/  :/' notrap
+r=$(etmp "$tmp/mut-notrap.sh" term); [[ "$r" == 0\|0\|* ]] && bad "E mutation: dropping the trap is not caught ($r)" || ok "E mutation: without the trap a killed runner leaves its private dir (RED: $r)"
+r=$(etmp "$tmp/mut-notrap.sh" timeout); [[ "$r" == 0\|0\|* ]] && bad "E mutation: dropping the trap is not caught on timeout ($r)" || ok "E mutation: without the trap a timed-out runner leaves its private dir (RED: $r)"
+
 # ---- D: the check, on fixtures (each must flag / pass as named) and on the real tree (must be clean).
 fx="$tmp/fx"; mkdir -p "$fx"
 printf 'x-selftest.sh\n' >"$fx/list"

@@ -1,0 +1,128 @@
+# Reusable PUSH-AND-ATTEST workflow, called ONLY by release.yaml (on a version tag). It is the
+# registry-pushing twin of build-attest.yaml and exists so `packages: write` lives on the release path
+# alone: ci.yaml / pr.yaml call build-attest.yaml (no registry scope), and workflow-permissions-fitness
+# refuses `packages: write` in any workflow not triggered by tags or a release (or called only by one).
+# Same L3 shape as build-attest.yaml: the caller passes inputs only, the build is docker/build-push-action
+# (buildkit), no repo script or download runs beside the OIDC token (rule 9), and the Sigstore certificate
+# names THIS file as the signer workflow. A consumer verifies a release with
+#   gh attestation verify oci://ghcr.io/<repo>@<digest> --repo R \
+#     --signer-workflow R/.github/workflows/release-build.yaml
+# One build, two exporters (buildkit >= 0.13): the registry image and the OCI tarball of THAT SAME build, so
+# release.yaml's scan judges exactly what was pushed (vuln-scan.sh refuses a tarball whose index digest is not
+# the pushed digest). NOT run on GitHub yet: it only runs on a tag.
+name: Push and attest
+on:
+  workflow_call:
+    inputs:
+      image-tag:
+        description: Local tag recorded in the OCI tarball (the pushed image is named by digest).
+        type: string
+        required: true
+    outputs:
+      digest:
+        description: sha256 REGISTRY digest of the pushed image, the identity that is attested.
+        value: ${{ jobs.build-attest.outputs.digest }}
+permissions:
+  contents: read
+
+jobs:
+  build-attest:
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    # The ONLY job with write scopes: id-token (Sigstore OIDC) and attestations
+    # (store the attestation) are what actions/attest needs, and nothing else
+    # here may use them (workflow-permissions-fitness enforces both).
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      # Registry push: the one write scope that exists only on the release path. The scan job below stays read-only.
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # SBOM attestations need buildkit, not the classic docker builder.
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          # buildkit from mirror.gcr.io BY DIGEST: the default docker.io/moby/buildkit pull is refused anonymously (403 on
+          # auth.docker.io/token). template-workflow-pins.sh (R7) enforces it.
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+      # `push: false` (ci.yaml): the image is exported as an OCI layout tarball and its
+      # DIGEST is the identity that is attested. `push: true` (release.yaml): the image goes to
+      # ghcr.io/<repo> and the digest is the REGISTRY digest a verifier is given. `sbom: true` embeds an SPDX SBOM of the IMAGE. `id: build` is
+      # load-bearing: the attest step consumes steps.build.outputs.digest
+      # (workflow-permissions-fitness rule 6).
+      - id: image
+        name: registry image name (lower-case, no tag)
+        run: echo "name=ghcr.io/${REPO,,}" >> "$GITHUB_OUTPUT"
+        env:
+          REPO: ${{ github.repository }}
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: docker/Dockerfile
+          build-args: |
+            GIT_SHA=${{ github.sha }}
+            BUILD_TIME=${{ github.event.head_commit.timestamp }}
+          # Pushed: ONE build, two exporters (buildkit >= 0.13): the registry image and the OCI tarball of
+          # that same build, so the release scan judges exactly what was pushed (vuln-scan.sh refuses a
+          # tarball whose index digest is not the pushed digest). The explicit exporter replaces `push:`.
+          push: false
+          sbom: true
+          tags: ${{ inputs.image-tag }}
+          outputs: ${{ format('type=image,name={0},push=true{1}type=oci,dest=/tmp/svc-image.oci.tar', steps.image.outputs.name, fromJSON('"\n"')) }}
+      # Fail closed: an empty or malformed digest would attest nothing real.
+      - name: image digest is recorded
+        run: |
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "build produced no image digest: '$DIGEST'" >&2; exit 1; }
+          echo "image digest: $DIGEST"
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+      # Provenance of the IMAGE, by digest. Pushed: the subject is the registry reference (no
+      # tag) and the attestation is stored in the registry next to the image.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.image.outputs.name }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+      # The same OCI tarball, for image-scan (a read-only job in the caller).
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: svc-image-oci
+          path: /tmp/svc-image.oci.tar
+          retention-days: 7
+          if-no-files-found: error
+
+  # grype over the BUILT image, in a SEPARATE read-only job: it runs repo code
+  # (scripts/vuln-scan.sh) and downloads tooling, which must never share a job
+  # with the signing credential (workflow-permissions-fitness rule 9). Bound by
+  # `needs.build-attest.outputs.digest` (rule 8): vuln-scan.sh refuses a tarball
+  # whose index digest is not the attested one. A push/deploy step added to this
+  # workflow must `needs: [scan]` so an unscanned image never ships.
+  # release.yaml ALSO runs its own `scan` over the same tarball, bound to this workflow's digest output (the
+  # check-wiring rule that gates its publish step); this one makes the workflow rule-8 complete on its own.
+  scan:
+    needs: [build-attest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: svc-image-oci
+          path: ${{ runner.temp }}/image
+      - run: bash scripts/vuln-scan.sh image-scan-out
+        env:
+          VULN_SCAN_IMAGE_TAR: ${{ runner.temp }}/image/svc-image.oci.tar
+          VULN_SCAN_IMAGE_DIGEST: ${{ needs.build-attest.outputs.digest }}

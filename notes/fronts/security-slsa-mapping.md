@@ -92,8 +92,11 @@ for the PR-built binary.** The image path (build and attest in the reusable
 pinned, self-hosted runners denied) has the structure L3 needs. Still NOT earned
 as a complete L3 claim: (a) the reusable workflow lives in the same repo, so its
 integrity rests on review/branch protection of `.github/workflows/`, which the
-template cannot enforce (no ruleset as code); (b) `push: false` means the image
-has no registry digest, so nothing deployable is verified yet (gap 2); (c) the
+template cannot enforce (no ruleset as code); (b) the image now has a registry digest
+only on a version tag (2026-12-16: `release.yaml` calls `build-attest.yaml` with `push: true`;
+`ci.yaml` still passes `push: false`), and the template ships no deploy, so what a tag
+release verifies is the pushed digest, not a running workload (gap 2 is closed for the tag
+path only); (c) the
 isolation of runs and no cache poisoning are GitHub-hosted-runner properties we
 rely on, not prove: a repo that moves the job to a self-hosted runner loses the
 claim (`--deny-self-hosted-runners` refuses it at verify time); (d) the
@@ -113,7 +116,29 @@ minimums across all requirements.
    A deploy cannot verify what it runs. Fix: build-and-push by digest on the main
    push and attest the image digest (`subject-name` + `subject-digest`,
    `push-to-registry`), verify with `gh attestation verify oci://IMAGE@sha256:...`.
-3. **No release workflow.** Provenance is produced on `pull_request`, not on the
+3. **No release workflow.** CLOSED for the image (2026-12-16, template only, NOT yet run on
+   GitHub: no generated repo has pushed a tag): `prod-new/template/.github/workflows/release.yaml`
+   on `v*.*.*` tags calls the reusable `release-build.yaml` (the push-and-attest twin of `build-attest.yaml`, GHCR; `packages: write`
+   sits in that one signing job, so `ci.yaml`/`pr.yaml`, which call only `build-attest.yaml`, never hold it; fitness rule 10 refuses it in any workflow not tag/release-triggered, RED fixture: ci.yaml granting it), outputs the registry digest,
+   and a separate read-only `verify` job runs `verify-image.sh verify ghcr.io/<repo>@<digest>
+   --signer-workflow <repo>/.github/workflows/release-build.yaml` with `VERIFY_SOURCE_REF=github.ref`
+   (the certificate records the TAG ref the build ran at; pinning refs/heads/main would refuse every
+   release), a read-only `scan` job runs grype over the OCI tarball exported by the SAME build as the push, bound to
+   the pushed digest, and a first read-only `gate` job fails unless the tagged commit is an ancestor of
+   origin/main (review finding 2026-12-16, HIGH: a tag on an unreviewed branch tip would otherwise be built,
+   signed and verified against its own tag); `publish` `needs: [build, verify, scan]`. `verify-image.sh check-wiring` (in `make check-fast`) now
+   REQUIRES, for any workflow that pushes an image (literal `push: true`, or docker/crane/skopeo/oras
+   push), a verify job that needs the pusher, passes `--signer-workflow` and is bound to
+   `needs.<pusher>.outputs.digest`, a scan job bound the same way, that every job running after the push
+   needs both, and (tag-triggered) that the pusher needs a reachability gate
+   (selftest: 13 fixtures, one RED per missing piece). `v*` tags should also be protected by a tag
+   ruleset, a repo setting the template documents but cannot apply. Limits, stated plainly: a text pass,
+   so `push: ${{ expr }}` is not judged; the two-exporter build (registry image + OCI tarball in one buildx
+   invocation) is not run anywhere yet and relies on buildkit >= 0.13, vuln-scan.sh fails closed on a digest
+   mismatch; release-build.yaml duplicates ~60 lines of build-attest.yaml on purpose (a callee cannot
+   exceed its caller, so one shared file would force `packages: write` onto ci.yaml; the two must be kept in
+   step by hand) and its scan runs twice on a release; still no deploy step and no ruleset forcing tags to come from protected refs.
+   Original gap, kept for the record: provenance is produced on `pull_request`, not on the
    main-branch build that would be released; a verifier at deploy has no main
    attestation to find. Fix: a `release.yaml` on tag/main push, verified with
    `--source-ref refs/heads/main` (a documented flag; a PR attestation carries a
