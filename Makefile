@@ -404,6 +404,7 @@ eval-extras:
 	@bash benchmarks/eval/lib/libtests.sh
 	@if [ -n "$(EVAL_LINT_SKIP)" ]; then echo "eval-extras: corpus lint skipped here (the lint<I> legs run it, sharded)"; elif [ -d benchmarks/eval/corpus ]; then bash benchmarks/eval/lint.sh; else bash benchmarks/eval/lint.sh --allow-empty; fi
 	@python3 -I -B benchmarks/routing/check.py
+	@python3 -I -B benchmarks/routing/heldout-lint.py
 	@bash benchmarks/routing/selftest.sh
 	@bash benchmarks/routing/live-selftest.sh
 

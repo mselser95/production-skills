@@ -104,4 +104,23 @@ python3 -I "$val" "$S/f.json" >"$S/o" 2>&1; rc=$?
 if [[ $rc -eq 1 ]]; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL schema-whitespace-quote-red (rc=$rc)"; fi
 python3 -I "$val" "$S/f.json" --schema "$S/m/nopattern.json" >"$S/o" 2>&1; rc=$?
 if [[ $rc -eq 0 ]]; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL mutant-schema-pattern (rc=$rc want 0)"; fi
+# the example record printed in prod-review/SKILL.md validates (fingerprint and line are filled from the real tree, the rest is the text as printed)
+root="$here/../.."
+python3 -I - "$root" "$S/ex.json" <<'PY'
+import hashlib, json, re, sys
+root, out = sys.argv[1], sys.argv[2]
+txt = open(root + "/prod-review/SKILL.md").read()
+m = re.search(r"Example \(F1.*?```json\n(.*?)\n```", txt, re.S)
+r = json.loads(m.group(1))
+r["fingerprint"] = hashlib.sha256("|".join([r["file"], r["rule"], r["symbol"]]).lower().encode()).hexdigest()[:16]
+lines = open(root + "/" + r["file"]).read().split("\n")
+r["evidence"][0]["line"] = next(i + 1 for i, l in enumerate(lines) if r["evidence"][0]["quote"] in l)
+json.dump({"schema_version": 1, "findings": [r]}, open(out, "w"))
+PY
+python3 -I "$val" --repo "$root" "$S/ex.json" >"$S/o" 2>&1; rc=$?
+if [[ $rc -eq 0 ]]; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL skill-example-record-green (rc=$rc)"; cat "$S/o"; fi
+python3 -I -c "
+import json,sys; d=json.load(open(sys.argv[1])); d['findings'][0]['kind']='MAJOR'; json.dump(d,open(sys.argv[1],'w'))" "$S/ex.json"
+python3 -I "$val" --repo "$root" "$S/ex.json" >"$S/o" 2>&1; rc=$?
+if [[ $rc -eq 1 ]]; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL bad-kind-red (rc=$rc)"; fi
 echo "validate-findings-selftest: $ok ok, $fail failed"; [[ $fail -eq 0 ]]
