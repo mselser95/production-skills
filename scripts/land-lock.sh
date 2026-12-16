@@ -133,11 +133,11 @@ preflight_checks() { # sets pre_tip; returns the exit code to refuse with, 0 to 
 }
 
 stale_weight() { # sum of the weights of the given suites; "unknown" when one has no row
-  local s w sum=0
+  local s w nsum sum=0
   for s in "$@"; do
     w=$(awk -F'\t' -v s="$s" '$1==s {print $2; exit}' "$weights" 2>/dev/null)
     [[ "$w" =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo unknown; return; }
-    sum=$(awk -v a="$sum" -v b="$w" 'BEGIN {printf "%d", a + b + 0.999}')   # round up
+    nsum=$(awk -v a="$sum" -v b="$w" 'BEGIN {printf "%d", a + b + 0.999}'); sum=$nsum   # round up
   done
   echo "$sum"
 }
