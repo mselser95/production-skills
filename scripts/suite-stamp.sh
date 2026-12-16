@@ -44,8 +44,10 @@
 # combination reds are semantic. Rule + risk: notes/cycles/2026-12-14-stamp-upstream-carry.md.
 #
 # Usage:  suite-stamp.sh digest <suite>        print the digest
-#         suite-stamp.sh write <suite> <rc> [digest] [commit]   record the run (rc = the suite's exit status; digest and commit = the ones taken BEFORE it ran)
+#         suite-stamp.sh write <suite> <rc> [digest] [commit] [count]   record the run (rc = the suite's exit status; digest and commit = the ones taken BEFORE it ran)
 #         suite-stamp.sh anchor <suite>        print HEAD when the suite's inputs are clean against it, else nothing
+#         suite-stamp.sh count <suite>         print the case count recorded with a VALID stamp (the exact-digest one, else the newest passing stamp
+#                                              that has one); nothing and exit 1 when the stamp is not valid or carries no count. Read by prepush-guard.sh.
 #         suite-stamp.sh check <suite>         exit 0 and print `valid` | exit 1 `missing` | `stale` | `failed` | exit 4 `host-incapable <tool>`
 # Exit 2: the script itself could not run (never a pass).
 # provenance: candidate; ttl: 2027-03-13; pinning: true
@@ -176,6 +178,7 @@ case "$cmd" in
     rc=${3:-}; case $rc in '' | *[!0-9]*) die "write wants the suite's numeric exit status" ;; esac
     d=${4:-$(digest "$s")} || exit 2; [[ ${#d} == 64 ]] || die "could not compute the digest"
     ac=${5-$(anchor "$s")}
+    cnt=${6:-}; case $cnt in *[!0-9]*) cnt="" ;; esac   # the suite's own case count (run-suite.sh, from its output); absent = none recorded
     dir=$(stamp_dir); mkdir -p "$dir" || die "cannot create $dir"
     f=$(stamp_file "$s" "$d"); t=$(mktemp "$dir/.w.XXXXXX") || die "cannot write in $dir"
     # CONTENT CARRY: keep the manifest (path<TAB>blob, content-addressed by the digest it hashes to, so every suite stamped on one tree shares it)
@@ -188,11 +191,25 @@ case "$cmd" in
       # shellcheck disable=SC2012,SC2046
       rm -f -- $(ls -t "$md"/*.man.gz 2>/dev/null | tail -n +41)
     fi
-    { printf 'suite\t%s\ndigest\t%s\nrc\t%s\nutc\t%s\ncommit\t%s\n' "$s" "$d" "$rc" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ac"; [[ -z "$bl" ]] || printf '%s\n' "$bl"; } > "$t" && mv -f "$t" "$f" || die "cannot write $f"
+    { printf 'suite\t%s\ndigest\t%s\nrc\t%s\nutc\t%s\ncommit\t%s\n' "$s" "$d" "$rc" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$ac"; [[ -z "$cnt" ]] || printf 'count\t%s\n' "$cnt"; [[ -z "$bl" ]] || printf '%s\n' "$bl"; } > "$t" && mv -f "$t" "$f" || die "cannot write $f"
     # keep the 12 newest stamps of this suite
     # shellcheck disable=SC2012,SC2046
     rm -f -- $(ls -t $(stamp_glob "$s") 2>/dev/null | tail -n +13)
     ;;
+  count)
+    bash scripts/suite-stamp.sh check "$s" >/dev/null 2>&1 || exit 1
+    d=$(digest "$s") || exit 2
+    f=$(stamp_file "$s" "$d"); n=""
+    [[ ! -f "$f" ]] || n=$(awk -F'\t' '$1=="count" {print $2; exit}' "$f")
+    if [[ -z "$n" ]]; then
+      # shellcheck disable=SC2045,SC2046
+      for f in $(ls -t $(stamp_glob "$s") 2>/dev/null); do
+        [[ "$(awk -F'\t' '$1=="rc" {print $2; exit}' "$f")" == 0 ]] || continue
+        n=$(awk -F'\t' '$1=="count" {print $2; exit}' "$f"); [[ -z "$n" ]] || break
+      done
+    fi
+    [[ -n "$n" ]] || exit 1
+    echo "$n" ;;
   check)
     while IFS= read -r tool; do
       [[ -n "$tool" ]] || continue

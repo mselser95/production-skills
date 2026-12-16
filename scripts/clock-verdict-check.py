@@ -25,7 +25,11 @@ An exception (a selftest of a timeout MECHANISM, a hang guard that is not the ve
 clock-verdict-allow.tsv: file<TAB>rule<TAB>fragment of the flagged line<TAB>reason. A row without a reason exits 2; a row
 nothing matches is itself a finding.
 
-Usage: clock-verdict-check.py [--root DIR] [--allow FILE] [--list]   exit 0 clean - 1 findings - 2 usage/IO error.
+--stale-only: judge ONLY the allowlist's stale rows (a row nothing flagged matches); a flagged line without a row is printed as a
+note and does not fail. scripts/prepush-guard.sh runs it: a fix that makes a row obsolete must drop the row in the same commit
+(af205efb/5992250c went red on master after landing), while a finding another commit owns is not this push's to refuse.
+
+Usage: clock-verdict-check.py [--root DIR] [--allow FILE] [--list] [--stale-only]   exit 0 clean - 1 findings - 2 usage/IO error.
 """
 import os
 import re
@@ -207,7 +211,7 @@ def load_allow(path):
 
 
 def main(argv):
-    root, allow, listing = ".", None, False
+    root, allow, listing, stale_only = ".", None, False, False
     a = iter(argv)
     for x in a:
         if x == "--root":
@@ -216,6 +220,8 @@ def main(argv):
             allow = next(a, None)
         elif x == "--list":
             listing = True
+        elif x == "--stale-only":
+            stale_only = True
         else:
             print(__doc__, file=sys.stderr)
             return 2
@@ -246,6 +252,12 @@ def main(argv):
     for r in rows:
         if r[3] == 0:
             bad.append(f"{os.path.relpath(allow, root)}: stale allowlist row {r[0]} {r[1]} '{r[2]}' (nothing flagged matches)")
+    if stale_only:
+        stale = [b for b in bad if "stale allowlist row" in b]
+        for b in stale:
+            print(b)
+        print(f"clock-verdict-check --stale-only: {files} files, {len(rows)} allowlist rows, {len(stale)} stale")
+        return 1 if stale else 0
     for b in bad:
         print(b)
     print(f"clock-verdict-check: {files} files, {hits} hits, {allowed} allowlisted, {len(bad)} findings")

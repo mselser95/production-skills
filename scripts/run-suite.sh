@@ -13,7 +13,12 @@ c=$(bash scripts/suite-stamp.sh anchor "$s") || exit 2     # HEAD the stamp is a
 # shellcheck source=private-gocache.sh
 if [[ -r scripts/private-gocache.sh ]]; then . scripts/private-gocache.sh; else pgc_enter() { :; }; pgc_leave() { :; }; fi   # a fixture repo (suite-stamp-selftest) copies only this file + suite-stamp.sh; gocache-hygiene-selftest (C) fails a real checkout without the helper
 pgc_enter || exit 2   # p225: the suite builds Go in temp trees; its cache is private and removed below, the shared one is never written
-bash "$s"; rc=$?
+# the suite's own case count rides on the stamp (prepush-guard.sh reads it for the mutation-baseline row check, so nothing runs twice); the
+# output passes through unchanged, and the count is the very expression mutation-baseline.sh / run-once.sh use
+out=$(mktemp "${TMPDIR:-/tmp}/run-suite.XXXXXX") || exit 2
+bash "$s" | tee "$out"; rc=${PIPESTATUS[0]}
 pgc_leave
-bash scripts/suite-stamp.sh write "$s" "$rc" "$d" "$c" || { echo "run-suite: the suite exited $rc but its stamp could not be written" >&2; exit 2; }
+cnt=$(grep -oE '[0-9]+ (ok|case)' "$out" | tail -1 | grep -oE '^[0-9]+' || true); rm -f "$out"
+(( rc == 0 )) || cnt=""
+bash scripts/suite-stamp.sh write "$s" "$rc" "$d" "$c" "$cnt" || { echo "run-suite: the suite exited $rc but its stamp could not be written" >&2; exit 2; }
 exit "$rc"

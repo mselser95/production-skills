@@ -1630,14 +1630,21 @@ wmut_attr() { # <name> <sed expression over wrap_run>: the attribution mutant mu
 wmut_attr "the attribution reversed" 's/if is_runner_limit_line "\$o"/if ! is_runner_limit_line "$o"/'
 wmut_attr "the recogniser not consulted" 's/if is_runner_limit_line "\$o"/if false/'
 # a child that IGNORES TERM (the ignore is inherited by what it execs): without -k the wrapper waits for it; with -k it is gone within limit + grace. The child would sleep 8 s; the wrapper's time is 2 s + grace 1 s, and the assertion is an upper bound of 7 s on a KILL (about 3 s in practice, 4 s of margin), never a wait for something to finish, so it cannot flake short of a host stalled for seconds; a child that survives is killed here
-wwait_pid() { # <pid file>: prints the pid once the file holds one (bounded wait, 15 s: a helper that is slow to start under load is waited for, never read as absent); status 1 when it never did
-  local i; for i in $(seq 1 150); do [[ -s "$1" ]] && { cat "$1"; return 0; }; sleep 0.1; done; return 1
+wwait_pid() { # <pid file> <emitter pid, or - when none is left to write it>: prints the pid once the file holds one (bounded wait, 15 s: a helper that is slow to start under load is waited for, never read as absent); the wait stops as soon as the emitter has exited, then ONE final look (a file written just before the exit still counts); status 1 when it never held one
+  local i
+  for i in $(seq 1 150); do
+    [[ -s "$1" ]] && { cat "$1"; return 0; }
+    [[ "$2" == - ]] && break
+    wrap_alive "$2" || break
+    sleep 0.1
+  done
+  [[ -s "$1" ]] && { cat "$1"; return 0; }; return 1
 }
 wcase_term() { # prints "<rc> <seconds> <alive|gone|nopid>"; the child sleeps 12 s and the wrapper's time is 2 s + grace 1 s: a KILL is back in about 3 s, the missing -k only after the child's 12 s, the bound (8 s, whole-second clock) sits between with 5 s of margin on the left
   local pf="$tmp/term-pid" t0=$SECONDS r pid alive=gone; rm -f "$pf"
   ( WRAP_HEADROOM_S=2; WRAP_KILL_S=1; wrap_run 0 bash -c 'echo $$ >"$1"; trap "" TERM; exec sleep 12' _ "$pf" ) >/dev/null; r=$?
   local s=$((SECONDS - t0))
-  if pid="$(wwait_pid "$pf")"; then wrap_alive "$pid" && { alive=alive; kill -KILL "$pid" 2>/dev/null; }; else alive=nopid; fi
+  if pid="$(wwait_pid "$pf" -)"; then wrap_alive "$pid" && { alive=alive; kill -KILL "$pid" 2>/dev/null; }; else alive=nopid; fi
   echo "$r $s $alive"
 }
 read -r t_rc t_s t_alive < <(wcase_term)
@@ -1659,7 +1666,7 @@ wspawn_pv() { # <pid file> <working directory>: a detached process whose command
 wcase_sweep() { # prints "<detached: alive|gone> <bystander: alive|gone>"
   local pf="$tmp/sweep-mark" d=gone b=gone dpid bpid
   rm -f "$pf"; sleep 20 & bpid=$!; wspawn_scratch "$pf"
-  if dpid="$(wwait_pid "$pf")"; then
+  if dpid="$(wwait_pid "$pf" $!)"; then
     ( WRAP_HEADROOM_S=1; WRAP_KILL_S=1; wrap_run 0 sleep 6 ) >/dev/null
     wrap_alive "$dpid" && { d=alive; kill -KILL "$dpid" 2>/dev/null; }   # wrap_alive: a zombie (reparented to a pid 1 that does not reap) is gone
   else d=nopid; fi
@@ -1670,7 +1677,7 @@ wcase_pv() { # <with|without: the preview-port argument> <working directory of t
   local pf="$tmp/pv-mark.$RANDOM" pid st=gone a=()
   [[ "$1" == with ]] && a=(--preview-port="$PV_TEST_PORT")
   wspawn_pv "$pf" "$2"
-  if pid="$(wwait_pid "$pf")"; then
+  if pid="$(wwait_pid "$pf" $!)"; then
     sleep 0.3   # the pid is written just before the exec that drops the launcher's own arguments (the pid file path, under the scratch directory): let the exec happen
     ( WRAP_HEADROOM_S=1; WRAP_KILL_S=1; wrap_run ${a[@]+"${a[@]}"} 0 sleep 6 ) >/dev/null
     wrap_alive "$pid" && { st=alive; kill -KILL "$pid" 2>/dev/null; }
