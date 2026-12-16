@@ -77,13 +77,13 @@ stages:
   - {id: prod-bootstrap.scaffold, skill: prod-bootstrap, consumes: [repo-checkout, human-answers], produces: [production-spec, agents-md], next: [prod-bootstrap.gap-report]}   # prod-bootstrap/SKILL.md:49-58, 169
   - {id: prod-bootstrap.gap-report, skill: prod-bootstrap, consumes: [production-spec], produces: [gap-report], next: [prod-bootstrap.plan]}   # prod-bootstrap/SKILL.md:62, 187
   - {id: prod-bootstrap.plan, skill: prod-bootstrap, consumes: [gap-report], produces: [change-plan], next: [prod-bootstrap.execute]}   # prod-bootstrap/SKILL.md:63-65, 216
-  - {id: prod-bootstrap.execute, skill: prod-bootstrap, consumes: [change-plan], next: [prod-implement.iterate], exit: true}   # prod-bootstrap/SKILL.md:226, 232-237
+  - {id: prod-bootstrap.execute, skill: prod-bootstrap, consumes: [change-plan], next: [prod-spec.resolve], exit: true}   # prod-bootstrap/SKILL.md:226, 232-237
 
   # ---- prod-spec -> prod-implement -> prod-review (AGENTS.md:20-33)
   - {id: prod-spec.resolve, skill: prod-spec, entry: true, consumes: [intent, production-spec, repo-checkout], produces: [resolved-context], next: [prod-spec.plan]}   # prod-spec/SKILL.md:33-37, 45-59
   - {id: prod-spec.plan, skill: prod-spec, consumes: [resolved-context], produces: [change-plan, acceptance-spec, candidate-invariant-package], next: [prod-spec.approve, prod-curate.ratify-queue]}   # prod-spec/SKILL.md:36-41, 145-168
   - {id: prod-spec.approve, skill: prod-spec, consumes: [resolved-context, change-plan, acceptance-spec], next: [prod-implement.iterate]}   # prod-spec/SKILL.md:169-181
-  - {id: prod-implement.iterate, skill: prod-implement, entry: true, consumes: [resolved-context, change-plan], consumes_optional: [acceptance-spec, findings], produces: [implementation-branch, test-files], next: [prod-implement.presubmit], back: [prod-spec.resolve], known: "consumes F5"}   # prod-implement/SKILL.md:29-34, 52-60, 85, 131-134
+  - {id: prod-implement.iterate, skill: prod-implement, entry: true, consumes: [resolved-context, change-plan], consumes_optional: [acceptance-spec, findings], produces: [implementation-branch, test-files], next: [prod-implement.presubmit], back: [prod-spec.resolve]}   # prod-implement/SKILL.md:29-34, 52-60, 85, 131-134
   - {id: prod-implement.presubmit, skill: prod-implement, consumes: [implementation-branch], produces: [implemented-report], next: [prod-review.audit]}   # prod-implement/SKILL.md:135-150, AGENTS.md:30-31
   - {id: prod-review.audit, skill: prod-review, entry: true, consumes: [implementation-branch, resolved-context, change-plan], consumes_optional: [acceptance-spec, implemented-report], produces: [findings], next: [prod-review.verdict]}   # prod-review/SKILL.md:33-37, 58-74, 137-139, prod-implement/SKILL.md:157-159
   - {id: prod-review.verdict, skill: prod-review, consumes: [findings], next: [prod-review.done]}   # prod-review/SKILL.md:172-185, 197, AGENTS.md:30-33
@@ -111,5 +111,5 @@ gates:
   - {id: review-verdict, at: prod-review.verdict, retry: prod-implement.iterate, known: "gate-bound F4"}   # prod-review/SKILL.md:197, AGENTS.md:31-33 (findings go back to implement; no round bound stated)
   - {id: architect-checkpoint, at: prod-architect.checkpoint, retry: prod-architect.design, max_iterations: human}   # prod-architect/SKILL.md:86-93, 116-120
   - {id: incident-two-colors, at: prod-incident.verify, retry: prod-incident.reproduce, known: "gate-bound F6"}   # prod-incident/SKILL.md:42-48, 117-119
-  - {id: new-verify-standard, at: prod-new.prove, retry: prod-new.scaffold, known: "gate-bound F7"}   # prod-new/SKILL.md:232-234, 229-231
+  - {id: new-verify-standard, at: prod-new.prove, retry: prod-new.scaffold, max_iterations: 5}   # prod-new/SKILL.md:232-234, 229-231
   - {id: ops-rebase-retries, at: prod-ops.rebase, retry: prod-ops.rebase, max_iterations: 2}   # prod-ops/SKILL.md:150-153 (cap 2 retries)
