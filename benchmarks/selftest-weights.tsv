@@ -222,5 +222,6 @@ scripts/tests/land-lock-selftest.sh	70
 scripts/tests/stress-suite-selftest.sh	5
 scripts/tests/runner-dataset-selftest.sh	1
 scripts/tests/fetch-pinned-selftest.sh	3
+scripts/tests/skill-frontmatter-lint-selftest.sh	3
 scripts/tests/skill-impact-selftest.sh	3
 scripts/tests/validate-findings-selftest.sh	1

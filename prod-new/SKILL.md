@@ -5,6 +5,9 @@ description: >
   registries, every gate wired in CI and Makefile), deriving only the machinery needed. Use when no repo or code
   exists yet ("create a new service", "start a repo for X"); existing repo: prod-bootstrap. Storage or topology
   undecided: prod-architect first.
+license: Proprietary. LICENSE at the repository root has complete terms
+metadata:
+  version: "1.0"
 ---
 ## When to use
 
