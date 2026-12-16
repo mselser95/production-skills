@@ -94,3 +94,17 @@ Where a decline comes
    source_of_truth or external_read, so nothing leaves this process that a
    crash could lose" is a decline a future reader can check against the
    capability list. "No outbox — N/A" is one they can only trust.
+
+## Moved out of SKILL.md (prod-bootstrap, p303): rationale and measurements, verbatim
+
+Both lists carry the property that decided them, so a reader can disagree with the reasoning rather than just the conclusion.
+
+Deleting working machinery is a bigger decision than adding some, the repo may know something the derivation does not, and preamble §3 keeps you out of existing code regardless.
+
+Invariants are the one item with no sound default: "what must never happen" cannot be inferred from an inventory, and a seed list accepted by silence puts the framework's most load-bearing artifact into the spec on the strength of nobody objecting.
+
+A gap identified and left as a plan item is a bootstrap that did half its job.
+
+About sixty of its lines are `go build ./...`, `go test`, `--include='*.go'`, `//go:build` tags, golangci-lint and Go coverage profiles.
+
+Measured against a C++/CMake repo with the guard disabled: `PASS 3 FAIL 52 NA 2`. Fifty-two rows saying nothing about the code, and the one real finding among them unfindable.

@@ -118,12 +118,9 @@ alone.** Brownfield is the only place both are visible:
 - **PRESENT but not warranted** — ceremony the repo is already paying for: an
   outbox nothing external needs, an event log over state that is just arbitrary
   writes. Report these as PROPOSALS with the property that produced them, never
-  as automatic removal tasks. Deleting working machinery is a bigger decision
-  than adding some, the repo may know something the derivation does not, and
-  preamble §3 keeps you out of existing code regardless.
+  as automatic removal tasks. 
 
-Both lists carry the property that decided them, so a reader can disagree with
-the reasoning rather than just the conclusion.
+
 
 **If a removal proposal is accepted, price it honestly**: the derivation reference's "What removal actually costs" classifies each mechanism (package + wiring, wiring only, declaration only) and lists the nine kinds of debris a package-shaped removal leaves, two of which fail LATER and blame something else. Brownfield is where package-shaped removal is executable; do not carry `prod-new`'s blocker over (`references/bootstrap-notes.md`).
 
@@ -155,10 +152,7 @@ already holds.
 **Silence ratifies items 1, 2 and 4 — never item 3.** Tier, capability classes
 and declines are proposed from evidence, defaulted soundly and reversible, so
 "dale" or no answer accepts them and the spec records `ratified_by: silence`.
-Invariants are the one item with no sound default: "what must never happen"
-cannot be inferred from an inventory, and a seed list accepted by silence puts
-the framework's most load-bearing artifact into the spec on the strength of
-nobody objecting. If item 3 goes unanswered, the bootstrap completes with an
+Why invariants have no sound default: `references/bootstrap-notes.md`. If item 3 goes unanswered, the bootstrap completes with an
 EMPTY invariant set and that gap named in the report — honest, and better than
 invariants nobody ratified.
 
@@ -231,7 +225,7 @@ does NOT cover and why.
 **A load or chaos gap is closed by the procedure in `references/chaos-load-framework.md`, never by an improvised script** (faults are DERIVED from the capability class's scenario checklist).
 
 ### Phase 6 — EXECUTE (the default; planning alone is not a deliverable)
-A gap identified and left as a plan item is a bootstrap that did half its job.
+
 Every task from Phase 5 whose `ambiguity` is `none` or `low` is DISPATCHED and
 driven to completion in this same run, per `references/dispatch.md`: one
 `prod-implementer` per task in its own git worktree branched from the default
@@ -262,14 +256,10 @@ Rules for this phase:
 
 ## Toolchain support — check this BEFORE promising a gate
 
-`_shared/probes/verify-standard.sh` implements the **Go** toolchain only. About
-sixty of its lines are `go build ./...`, `go test`, `--include='*.go'`,
-`//go:build` tags, golangci-lint and Go coverage profiles.
+`_shared/probes/verify-standard.sh` implements the **Go** toolchain only. 
 
 It now REFUSES to run on anything else (`PROD_LANG` detection, exit 2) rather
-than emitting rows that measure its own blind spot. Measured against a C++/CMake
-repo with the guard disabled: `PASS 3  FAIL 52  NA 2`. Fifty-two rows saying
-nothing about the code, and the one real finding among them unfindable.
+than emitting rows that measure its own blind spot. 
 
 So on a non-Go repo, phase 1 of this skill still works — the inventory, the
 Q&A, the gap report and the plan are language-agnostic, and so is most of the
