@@ -127,7 +127,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `install-hosts-smoke-selftest.sh` | 27 |
 | `integration-train-a-selftest.sh` | 40 |
 | `integration-train-b-selftest.sh` | 89 |
-| `integration-train-c-selftest.sh` | 580 |
+| `integration-train-c-selftest.sh` | 578 |
 | `land-lock-selftest.sh` | 79 |
 | `landing-throughput-selftest.sh` | 7 |
 | `lint-parallel-selftest.sh` | 63 |
