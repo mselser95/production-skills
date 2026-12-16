@@ -14,14 +14,13 @@ description: >
 
 # prod-bootstrap — bring a repo to standard
 
-Read `references/preamble.md` first, and `references/mechanism-derivation.md`
-before Phase 1b (which mechanisms this service warrants — the inventory shows
-what it HAS, the derivation says what it should have). If
-`_shared/domain-topology.yaml` exists, also read `references/domain-
-boundaries.md` before Phase 1b — same phase, one more thing to check for.
-Outputs use `references/resolved-context.md` conventions for the spec fields
-and `references/change-plan.md` for the refactor plan. Registry and path
-names come from `config.sh`.
+Read `references/preamble.md` first. The rest loads on demand, at the phase that needs it (each
+pointer repeats in that phase): at Phase 1b, also read `references/mechanism-derivation.md` (which mechanisms
+this service warrants — the inventory shows what it HAS, the derivation says what it should have). If
+`_shared/domain-topology.yaml` exists, also read `references/domain-boundaries.md` before Phase 1b — same
+phase, one more thing to check for. At Phase 3, also read `references/resolved-context.md` (conventions for
+the spec fields); at Phase 5, also read `references/change-plan.md` (the refactor-plan format). Registry and
+path names come from `config.sh`.
 
 Three rules frame everything:
 
@@ -86,6 +85,9 @@ Detect and record, without judging:
   patterns on external effects, reconciliation jobs, registries.
 
 ### Phase 1b — Derive everything derivable (no human involved)
+
+First read `references/mechanism-derivation.md`.
+
 Before formulating a single question, resolve from the policy files:
 - tier requirements, thresholds, and gate/signal/trend labels →
   `references/tier-policy.yaml` (`tiers.<k>`);
@@ -164,7 +166,7 @@ requirements — is DERIVED and merely REPORTED in the gap report. Do not ask.
 
 **`chmod u+w` anything copied out of the installed skill directory** (the installed TCB is read-only and `cp` preserves mode, so the next slot fill fails with EACCES): copy, make writable, then fill.
 
-Write the spec, directories, and the AGENTS.md routing contract (Contract
+First read `references/resolved-context.md`. Write the spec, directories, and the AGENTS.md routing contract (Contract
 output 1–2b) — every `<slot>` in the template filled from a ratified Phase-2
 answer, per the template's instantiation rules. Everything written is
 additive — bootstrap never edits existing code, tests, or CI config
@@ -208,6 +210,9 @@ embarrassing, and "not applicable" is a legal state ONLY with its reason.
 **A gap whose mechanism this org has never run is a demo before it is a plan task** (`demos/INDEX.md`; a [B] row is a participation in a control installed elsewhere, never a per-repo task; `references/bootstrap-notes.md`).
 
 ### Phase 5 — Refactor plan (the ratchet, auto-populated)
+
+First read `references/change-plan.md`.
+
 Every dimension whose Phase-4 row shows a gap MUST produce a task — the plan
 is generated from the gap report, not from recollection. Baseline task set,
 ordered by leverage:

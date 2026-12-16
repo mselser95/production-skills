@@ -310,7 +310,7 @@ Two GATEs, and they check different things. Run both.
   each FILE LIST (a change fails until re-recorded; growth above 5 % fails), for the skills whose
   reachable files changed only (`SKILLS=a,b` names them, `ALL=1` is the wholesale form); a diff that
   raises the row of a skill none of whose files changed fails unless a dated
-  `obligation: skill-weight-rerecord` waiver names it. <!-- counts:skill_weight_waivers -->4<!-- /counts -->
+  `obligation: skill-weight-rerecord` waiver names it. <!-- counts:skill_weight_waivers -->2<!-- /counts -->
   liabilities in `registries/waivers.yaml`, each with its own expiry, excuse a
   ceiling. It cannot see paths outside `references/` (`demos/INDEX.md` is
   uncounted), transitive reads, or whether a model obeys.
