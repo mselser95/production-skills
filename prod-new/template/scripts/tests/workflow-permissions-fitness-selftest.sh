@@ -454,7 +454,11 @@ EOF2
 case_ r9-go-build-with-attest-red 1 < <(att9 'go build -o svc-bin ./cmd/x')
 case_ r9-make-with-attest-red 1 < <(att9 'make build')
 case_ r9-docker-build-with-attest-red 1 < <(att9 'docker build -t x .')
-case_ r9-verify-run-with-attest-green 0 < <(att9 'bash scripts/verify-attestation.sh svc-bin --repo o/r')
+case_ r9-script-run-with-attest-red 1 < <(att9 'bash scripts/verify-attestation.sh svc-bin --repo o/r')
+case_ r9-scan-run-with-attest-red 1 < <(att9 'bash scripts/vuln-scan.sh out')
+case_ r9-curl-with-attest-red 1 < <(att9 'curl -sSfL https://example.invalid/x -o x')
+case_ r9-make-target-with-idtoken-red 1 < <(att9 'make verify')
+case_ r9-inline-digest-check-with-attest-green 0 < <(att9 '[[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1')
 case_ r9-split-jobs-green 0 <<EOF2
 on: push
 permissions:
@@ -569,10 +573,30 @@ EOF2
   local rc=0; bash "$gate" --require-image-scan "$d" >/dev/null 2>&1 || rc=$?
   if [[ "$rc" -ne "$2" ]]; then printf 'FAIL  %s: want rc=%s got rc=%s\n' "$1" "$2" "$rc" >&2; fails=$((fails+1)); else printf 'ok    %s\n' "$1"; fi
 }
-r8_ r8-reusable-build-with-own-scan-green 0 <<'EOF2'
+r8_ r8-same-job-scan-in-write-job-red 1 <<'EOF2'
       - run: bash scripts/vuln-scan.sh out
         env:
           VULN_SCAN_IMAGE_DIGEST: ${{ steps.b1.outputs.digest }}
+EOF2
+r8_ r8-separate-read-only-scan-job-green 0 <<'EOF2'
+  scan:
+    needs: [b]
+    permissions:
+      contents: read
+    steps:
+      - run: bash scripts/vuln-scan.sh out
+        env:
+          VULN_SCAN_IMAGE_DIGEST: ${{ needs.b.outputs.digest }}
+EOF2
+r8_ r8-scan-job-bound-to-another-digest-red 1 <<'EOF2'
+  scan:
+    needs: [b]
+    permissions:
+      contents: read
+    steps:
+      - run: bash scripts/vuln-scan.sh out
+        env:
+          VULN_SCAN_IMAGE_DIGEST: ${{ github.sha }}
 EOF2
 r8_ r8-reusable-build-without-scan-red 1 <<'EOF2'
       - run: echo nothing

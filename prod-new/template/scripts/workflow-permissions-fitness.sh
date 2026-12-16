@@ -42,7 +42,12 @@
 #      cargo build, pip install, mvn, gradle, bazel, cmake, ...) is a FAIL: build in
 #      one job (or a reusable workflow, build-attest.yaml) and attest in another.
 #      `docker/build-push-action` (a `uses:` step) in the attesting job is the one
-#      sanctioned shape: buildkit never sees the runner's token.
+#      sanctioned shape: buildkit never sees the runner token.
+#      Also refused in a job that attests OR holds `id-token: write`: ANY `run:` that executes a repo
+#      script (`scripts/...`, `./x`, `make`) or downloads tooling (curl, wget, go install/run/get,
+#      pip install, npm/pnpm/yarn, apt/brew install, sudo). Scans and verifiers run in a separate
+#      read-only job bound by `needs.<job>.outputs.digest`; rule 8 accepts a same-job
+#      `steps.<id>.outputs.digest` scan binding only in a job with no write scope.
 #
 # OPT-IN `--strict-run-exprs` adds a 7th rule: NO `${{ ... }}` of any kind inside a
 # `run:` value or block (a matrix value, `github.base_ref`, `github.event_name` are
@@ -117,8 +122,11 @@ out=$(awk -v strict="$strict" -v imgscan="$imgscan" '
     for (i = 1; i <= stepn; i++) if (isattest[i]) hasattest = 1
     if (hasattest && tolower(jobrun) ~ BUILDRE)
       bad("job " job ": an attest step shares the job with a `run:` build step -- the build could tamper with what is attested (SLSA Build L3): build in a separate job or reusable workflow and attest there (rule 9)")
+    if ((hasattest || ("id-token" in jelev)) && tolower(jobrun) ~ EXECRE)
+      bad("job " job ": a job that attests or holds `id-token: write` runs a repo script or downloads tooling in a `run:` step -- untrusted code beside the signing credential (SLSA Build L3): move that step to a separate read-only job bound by `needs.<job>.outputs.digest` (rule 9)")
     hasattest = 0; jobrun = ""
-    for (i = 1; i <= stepn; i++) if (sscan[i] && sdig[i] != "") { nscan++; sjob[nscan] = job; sdg[nscan] = sdig[i] }
+    el = 0; for (s in jelev) el = 1
+    for (i = 1; i <= stepn; i++) if (sscan[i] && sdig[i] != "") { nscan++; sjob[nscan] = job; sdg[nscan] = sdig[i]; selev[nscan] = el }
     reset(sscan); reset(sdig)
     stepn = 0; reset(sid); reset(isbuild); reset(isattest); reset(attdig)
     for (s in jelev)
@@ -139,7 +147,7 @@ out=$(awk -v strict="$strict" -v imgscan="$imgscan" '
       hit = 0; anyscan = 0
       for (si = 1; si <= nscan; si++) {
         anyscan = 1
-        if ((sjob[si] == bjob[bi] && index(sdg[si], "steps." bsid[bi] ".outputs.digest") > 0) || index(sdg[si], "needs." bjob[bi] ".outputs.digest") > 0) hit = 1
+        if ((sjob[si] == bjob[bi] && !selev[si] && index(sdg[si], "steps." bsid[bi] ".outputs.digest") > 0) || index(sdg[si], "needs." bjob[bi] ".outputs.digest") > 0) hit = 1
       }
       if (!hit) { printf "PERMS %s:1  image build `%s` (job %s) has no `run:` step calling vuln-scan.sh with VULN_SCAN_IMAGE_DIGEST bound to ITS digest: the built image is never scanned for known vulnerabilities (--require-image-scan)\n", curfile, bsid[bi], bjob[bi]; nbad++ }
     }
@@ -159,6 +167,7 @@ out=$(awk -v strict="$strict" -v imgscan="$imgscan" '
     # A JOB-level `uses: ./.github/workflows/<x>.y(a)ml` (full value, no path segments) is a local reusable
     # workflow: its OWN jobs are scanned by this same pass, the caller only grants (jlocal). Never a step-level
     # allowance: a local composite action (`uses: ./.github/actions/x`) in a write job stays refused.
+    EXECRE = "(scripts/[a-z0-9_.-]+|(^|[[:space:];&|(])\\.\\/[a-z0-9_.-]+|curl|wget|go[[:space:]]+(install|run|get)|pip[0-9]?[[:space:]]+install|npm|pnpm|yarn|apt(-get)?[[:space:]]+install|brew[[:space:]]+install|sudo|(^|[^a-z0-9_-])make([^a-z0-9_-]|$))"
     BUILDRE = "(^|[^a-z0-9_-])(go[[:space:]]+(build|install)|docker[[:space:]]+(build|buildx)|make|npm[[:space:]]+(run|ci|install|build)|pnpm|yarn|cargo[[:space:]]+build|pip[0-9]?[[:space:]]+(install|wheel)|python[0-9]?[[:space:]]+-m[[:space:]]+build|mvn|gradle|bazel|cmake|tsc|webpack)([^a-z0-9_-]|$)"
   }
   FNR == 1 {

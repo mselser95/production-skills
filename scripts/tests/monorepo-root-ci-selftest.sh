@@ -890,15 +890,15 @@ EXC = {"go": [   # (README name, the item as the reader keys it, file, job, step
         ('script scripts/changed-line-coverage.sh', 'script scripts/changed-line-coverage.sh', 'pr.yaml', 'changed-line-coverage', '#3'),
         ('script scripts/coverage.sh', 'script scripts/coverage.sh', 'pr.yaml', 'changed-line-coverage', '#2'),
         # verify-attestation checks the attestation the root leg never makes (attest-build-provenance is excepted below; its signer workflow is the unit repo's pr.yaml)
-        ('script scripts/verify-attestation.sh', 'script scripts/verify-attestation.sh', 'pr.yaml', 'attest-build', '#3'),
+        ('script scripts/verify-attestation.sh', 'script scripts/verify-attestation.sh', 'pr.yaml', 'verify-attest', '#2'),
         ('script scripts/vuln-scan.sh', 'script scripts/vuln-scan.sh', 'ci.yaml', 'image-scan', '#2'),
         ('script scripts/verify-standard.sh', 'script scripts/verify-standard.sh', 'pr.yaml', 'verify-standard', 'Merge the groups and decide'),
         ('script scripts/verify-standard.sh', 'script scripts/verify-standard.sh', 'pr.yaml', 'verify-standard-group', 'Verify this group of the production standard'),
         ('uses actions/attest', 'uses actions/attest', 'pr.yaml', 'attest-build', '#2'),
         ('uses docker/build-push-action', 'uses docker/build-push-action', 'build-attest.yaml', 'build-attest', '#2'),
         ('uses docker/setup-buildx-action', 'uses docker/setup-buildx-action', 'build-attest.yaml', 'build-attest', '#1'),
-        ('uses actions/attest', 'uses actions/attest', 'build-attest.yaml', 'build-attest', '#5'),
-        ('script scripts/vuln-scan.sh', 'script scripts/vuln-scan.sh', 'build-attest.yaml', 'build-attest', '#4'),
+        ('uses actions/attest', 'uses actions/attest', 'build-attest.yaml', 'build-attest', '#4'),
+        ('script scripts/vuln-scan.sh', 'script scripts/vuln-scan.sh', 'build-attest.yaml', 'scan', '#2'),
         ], "python": [], "rust": []}
 # actions/cache/restore and /save: the Rust unit workflow caches its fetched crates between runs; the root leg refetches (make fetch) every time, which changes the time and no verdict
 PLUMB_USES = {"actions/checkout", "actions/upload-artifact", "actions/download-artifact", "actions/cache", "actions/cache/restore", "actions/cache/save"}

@@ -97,10 +97,11 @@ has no registry digest, so nothing deployable is verified yet (gap 2); (c) the
 isolation of runs and no cache poisoning are GitHub-hosted-runner properties we
 rely on, not prove: a repo that moves the job to a self-hosted runner loses the
 claim (`--deny-self-hosted-runners` refuses it at verify time); (d) the
-PR binary stays L2 (signer `pr.yaml`); (e) the pre-attest grype scan step
-(`scripts/vuln-scan.sh`, repo code) runs in the same job as the attest step, so a
-PR that edits that script runs code beside the OIDC token: splitting the scan into
-a job BEFORE the attest job (attest by `needs.<job>.outputs.digest`) would close it. Do not claim more: the levels are
+PR binary stays L2 (signer `pr.yaml`); (e) the grype scan and the
+attestation verifier run repo scripts, so they sit in separate read-only jobs
+(`scan`, `verify-attest`) and never share a job with the attest step (rule 9);
+the scan runs AFTER the attest job, so the attestation exists for an image the
+scan may later reject: any push/deploy step must `needs: [scan]`. Do not claim more: the levels are
 minimums across all requirements.
 
 ## Gaps to L3 and beyond (ranked by value per cost)
