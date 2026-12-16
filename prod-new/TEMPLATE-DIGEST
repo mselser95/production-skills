@@ -7,8 +7,8 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: 186e2a97ed08f2846ff0769fe76cabf13143d17e00a6f9560c674ee2b8d1ef7f
-short: 186e2a97ed08
+digest: 90a73846dab6426c3bf823f7ee4f82b53f46e198a866d311644de89ae39ba630
+short: 90a73846dab6
 files: 64
 per_file:
   benchmarks/load/loadgen.go: 4cf5d2a010c986c1397a000b57d5f67ec123895b1561bb858355224d64307856
@@ -70,7 +70,7 @@ per_file:
   scripts/tests/workflow-permissions-fitness-selftest.sh: b14483aee04028d3875ffbd182f9723d9078de7884e9e8c6fefdd20a12cd3920
   scripts/tool-install-integrity-fitness.sh: 26fc14208b577a8d06414990dc71a6ff63b3198e41c2ce4636813ac5634dcbba
   scripts/verify-attestation.sh: 049e95816d92339f58a6ce21ef308b769a1a6919e0d8a825642586f8e51f09ac
-  scripts/verify-image.sh: 3511d67e04e391beea766211936d97d5d1c09c929653189e0b76202ad131dcc1
+  scripts/verify-image.sh: 145144524859be850c20c6e969ba82da7dc7d64e65e14bfa6a48fe335ac368bd
   scripts/verify-standard.sh: 5ec581d13910bafcbebbf61bc43e528df7ee47102cc3bd5bdbfdabd1634f8b25
   scripts/vuln-gate.sh: 84bcb84ed2a9b39ec388ea76e30da1f37eb20d3f08a504f0ea3fc5f36317a072
   scripts/vuln-scan.sh: afb4f4d22e8877c70e8ce3358fff9af1a2d6bdb44b058f938647b132b9d30044

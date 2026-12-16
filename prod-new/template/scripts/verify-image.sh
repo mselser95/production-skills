@@ -69,7 +69,7 @@ if [[ "$mode" == check-wiring ]]; then
   # the permissions fitness; a `push: ${{ inputs.x }}` expression is not literal and is not judged here.
   for f in ${files[@]+"${files[@]}"}; do
     [[ "$f" == */Makefile ]] && continue
-    grep -vE '^[[:space:]]*#' "$f" | awk -v file="$f" '
+    { grep -vE '^[[:space:]]*#' "$f" || true; } | awk -v file="$f" '
       function fin(   k) { if (j == "") return; n++; nm[n] = j; bd[n] = b; nd[n] = " " needs " "; j = "" }
       !inj && /^[[:space:]]+tags:/ { tagtrig = 1 }
       /^jobs:/ { inj = 1; next }
