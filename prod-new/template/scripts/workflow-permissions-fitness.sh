@@ -110,6 +110,7 @@ out=$(awk -v strict="$strict" -v imgscan="$imgscan" '
       for (j = 1; j <= stepn; j++) if (isattest[j] && index(attdig[j], want) > 0) hit = 1
       if (!hit) bad("job " job ": image build `" sid[i] "` has no attest step with `subject-digest: ${{ " want " }}` (the shipped image would carry no provenance)")
       fbuilds++
+      nbld++; bjob[nbld] = job; bsid[nbld] = sid[i]
       if (imgscan == 1 && index(joboutdig, "steps." sid[i] ".outputs.digest") == 0)
         bad("job " job ": image build `" sid[i] "` is not exported as `outputs: digest: ${{ steps." sid[i] ".outputs.digest }}`, so no scan job can judge the attested image (--require-image-scan)")
     }
@@ -117,6 +118,8 @@ out=$(awk -v strict="$strict" -v imgscan="$imgscan" '
     if (hasattest && tolower(jobrun) ~ BUILDRE)
       bad("job " job ": an attest step shares the job with a `run:` build step -- the build could tamper with what is attested (SLSA Build L3): build in a separate job or reusable workflow and attest there (rule 9)")
     hasattest = 0; jobrun = ""
+    for (i = 1; i <= stepn; i++) if (sscan[i] && sdig[i] != "") { nscan++; sjob[nscan] = job; sdg[nscan] = sdig[i] }
+    reset(sscan); reset(sdig)
     stepn = 0; reset(sid); reset(isbuild); reset(isattest); reset(attdig)
     for (s in jelev)
       if (!(s in ALLOW)) bad("job " job ": `" s ": write` has no row in the allowlist (never allowed here)")
@@ -129,9 +132,18 @@ out=$(awk -v strict="$strict" -v imgscan="$imgscan" '
   }
   function endfile() {
     flush_job()
-    # rule 8 is judged over ALL scanned files (the build may live in a reusable workflow, the scan in its caller)
-    if (fbuilds > 0 && buildfile == "") buildfile = curfile
-    fbuilds = 0
+    # rule 8, PER FILE and PER BUILD: every image build needs a vuln-scan.sh `run:` STEP whose own
+    # VULN_SCAN_IMAGE_DIGEST is the digest of that build (`steps.<id>.outputs.digest` in the same job, or
+    # `needs.<build-job>.outputs.digest`). One scan never covers two builds; a scan of another digest covers none.
+    if (imgscan == 1) for (bi = 1; bi <= nbld; bi++) {
+      hit = 0; anyscan = 0
+      for (si = 1; si <= nscan; si++) {
+        anyscan = 1
+        if ((sjob[si] == bjob[bi] && index(sdg[si], "steps." bsid[bi] ".outputs.digest") > 0) || index(sdg[si], "needs." bjob[bi] ".outputs.digest") > 0) hit = 1
+      }
+      if (!hit) { printf "PERMS %s:1  image build `%s` (job %s) has no `run:` step calling vuln-scan.sh with VULN_SCAN_IMAGE_DIGEST bound to ITS digest: the built image is never scanned for known vulnerabilities (--require-image-scan)\n", curfile, bsid[bi], bjob[bi]; nbad++ }
+    }
+    nbld = 0; nscan = 0; fbuilds = 0
     if (!seen_top && FILENAME != "") { printf "PERMS %s:1  no top-level `permissions:` (the token falls back to the repo default)\n", FILENAME; nbad++ }
   }
   function perm_entry(scope, val, where) {
@@ -186,8 +198,8 @@ out=$(awk -v strict="$strict" -v imgscan="$imgscan" '
       }
       if (job != "" && stepn > 0 && nc ~ /^[[:space:]]*subject-digest:/) attdig[stepn] = nc
       if (job != "" && nc ~ /^[[:space:]]*digest:[[:space:]]*\$\{\{/) joboutdig = joboutdig " " nc
-      if (nc ~ /vuln-scan\.sh/ && nc ~ /run:/) scan_run = 1
-      if (nc ~ /^[[:space:]]*VULN_SCAN_IMAGE_DIGEST:[[:space:]]*\$\{\{.*\.outputs\.digest/) scan_dig = 1
+      if (job != "" && stepn > 0 && nc ~ /vuln-scan\.sh/ && nc ~ /run:/) sscan[stepn] = 1
+      if (job != "" && stepn > 0 && nc ~ /^[[:space:]]*VULN_SCAN_IMAGE_DIGEST:[[:space:]]*\$\{\{.*\.outputs\.digest/) sdig[stepn] = nc
       if (ind == jind && nc ~ /^[[:space:]]+[A-Za-z0-9_-]+:[[:space:]]*$/) { flush_job(); job = nc; gsub(/[[:space:]:]/, "", job); next }
       if (job != "" && ind == jind + 2 && nc ~ /^[[:space:]]+permissions:/) {
         val = nc; sub(/^[[:space:]]+permissions:[[:space:]]*/, "", val)
@@ -219,10 +231,6 @@ out=$(awk -v strict="$strict" -v imgscan="$imgscan" '
   }
   END {
     endfile()
-    if (imgscan == 1 && buildfile != "") {
-      if (!scan_run) { printf "PERMS %s:1  has an image build but no `run:` in any scanned workflow calls vuln-scan.sh: the built image is never scanned for known vulnerabilities (--require-image-scan)\n", buildfile; nbad++ }
-      else if (!scan_dig) { printf "PERMS %s:1  vuln-scan.sh runs but no `VULN_SCAN_IMAGE_DIGEST: ${{ ...outputs.digest }}`: the scan is not bound to the attested image digest (--require-image-scan)\n", buildfile; nbad++ }
-    }
     printf "COUNT %d %d %d %d\n", nfiles + 0, njobs + 0, nbad + 0, nbuilds + 0
   }
 ' ${files[@]+"${files[@]}"})

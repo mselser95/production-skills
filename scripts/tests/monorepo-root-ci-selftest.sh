@@ -897,7 +897,8 @@ EXC = {"go": [   # (README name, the item as the reader keys it, file, job, step
         ('uses actions/attest', 'uses actions/attest', 'pr.yaml', 'attest-build', '#2'),
         ('uses docker/build-push-action', 'uses docker/build-push-action', 'build-attest.yaml', 'build-attest', '#2'),
         ('uses docker/setup-buildx-action', 'uses docker/setup-buildx-action', 'build-attest.yaml', 'build-attest', '#1'),
-        ('uses actions/attest', 'uses actions/attest', 'build-attest.yaml', 'build-attest', '#4'),
+        ('uses actions/attest', 'uses actions/attest', 'build-attest.yaml', 'build-attest', '#5'),
+        ('script scripts/vuln-scan.sh', 'script scripts/vuln-scan.sh', 'build-attest.yaml', 'build-attest', '#4'),
         ], "python": [], "rust": []}
 # actions/cache/restore and /save: the Rust unit workflow caches its fetched crates between runs; the root leg refetches (make fetch) every time, which changes the time and no verdict
 PLUMB_USES = {"actions/checkout", "actions/upload-artifact", "actions/download-artifact", "actions/cache", "actions/cache/restore", "actions/cache/save"}

@@ -79,6 +79,15 @@ jobs:
           echo "image digest: $DIGEST"
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
+      # grype over the BUILT image, by the digest that is about to be attested, BEFORE
+      # the attestation (workflow-permissions-fitness rule 8: the scan step carries
+      # its own VULN_SCAN_IMAGE_DIGEST bound to this build). vuln-scan.sh refuses a
+      # tarball whose index digest is not that one, so the scanned image IS the
+      # attested one. NOTE for the L3 claim: this repo script runs in the attesting job.
+      - run: bash scripts/vuln-scan.sh image-scan-out
+        env:
+          VULN_SCAN_IMAGE_TAR: /tmp/svc-image.oci.tar
+          VULN_SCAN_IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
       # Provenance of the IMAGE, by digest. A service that pushes sets `push: true`
       # above, `subject-name` to the registry reference (no tag) and
       # `push-to-registry: true`.
