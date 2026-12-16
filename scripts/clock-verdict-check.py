@@ -47,6 +47,7 @@ CLOCK = r"""(?:\$SECONDS|\bSECONDS\b|EPOCHREALTIME|\$\(\s*date\s+\+%s[^)]*\))"""
 CLOCK_RE = re.compile(CLOCK)
 ASSIGN = re.compile(r"""(?<![-\w])([A-Za-z_]\w*)=("?\$(?:\{?SECONDS\b|\{?EPOCHREALTIME\b|\(\(\s*\$?\{?SECONDS|\(\s*date\s+\+%s)[^\s]*)""")
 SEG = re.compile(r"""\(\(([^()]*(?:\([^()]*\)[^()]*)*)\)\)|\[\[\s(.*?)\s\]\]|\[\s(.*?)\s\]""")
+ARITH_CMP = re.compile(r"""(?:^|[\s;&|(])test\s+\$\(\(([^()]*)\)\)\s+-(?:lt|le|gt|ge)\s""")  # `test $((T2 - T1)) -le 4` (the `test` form only; `[ ]`/`[[ ]]` are SEG's): the comparison sits OUTSIDE the arithmetic
 CMP = re.compile(r"""\s-(?:lt|le|gt|ge)\s|\s[<>]=?\s""")
 RULES = ("timeout-rc", "sleep-assert", "elapsed-cmp", "poll-no-liveness")
 LOOP_TOK = re.compile(r"""(?<![\w./$-])(for|while|until|do|done)(?![\w-])""")
@@ -184,6 +185,12 @@ def scan(text):
             if CMP.search(seg) and (CLOCK_RE.search(seg) or any(re.search(r"\$\{?%s\b|(?<![-\w])%s\b" % (v, v) if sg.group(1) is not None or "$((" in seg else r"\$\{?%s\b" % v, seg) for v in clock_vars)):
                 out.append((n, "elapsed-cmp", ln))
                 break
+        if not out or out[-1][:2] != (n, "elapsed-cmp"):
+            for am in ARITH_CMP.finditer(ln):
+                inner = am.group(1)
+                if CLOCK_RE.search(inner) or any(re.search(r"(?<![-\w])%s\b" % v, inner) for v in clock_vars):
+                    out.append((n, "elapsed-cmp", ln))
+                    break
     out += poll_loops(rows)
     return out, len(rows)
 
