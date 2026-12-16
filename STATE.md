@@ -3856,3 +3856,28 @@ Owner approved all four pending decisions ("si a todo. autorizado").
 - Open: land parked p236/p235/p231/p232/p233 one at a time; cpu.tsv (p241) then CPU-aware packer; forward-clock-suites 95 s and
   install-hosts 88 s floors (p238, p239); kotlin-b 61.6 s (p240); supply-chain L3 + verify-image for generated repos; 2
   suite-inputs rows need strace on Linux; prod-new confirmatory run (owner decision).
+
+## Batch 80 (2026-12-15 night .. 2026-12-16) — no single-suite floor left, SLSA L3 shape, runner heterogeneity measured; master green at 858f3bbd
+- CI/CD floors gone: forward-clock-suites 95 -> 12 s (pool, 51ff0a07); install-hosts split 62/54 s (eea9fccf, 58dedf1f); kotlin
+  b 61.6 -> 35 s (00cc7d38); monorepo-root-ci 105 s -> 50/53 s by parity ownership (858f3bbd). Re-weigh 4 (3520aca3): 41 STALE
+  rows were the weights-from-ci exit 1 (by design). Measured shard max 127-140 s, p90 101-108 s.
+- Benchmarking: cpu.tsv (c4d718d0) — slow suites CPU-bound (0.56-1.42). CPU-term shard model FALSIFIED on holdout (6f4ad0ad:
+  err_p90 19.3 -> 26.4 s). runner.tsv fingerprint (f218df34): same image, 6 CPU models, sha256 1 GiB calibration 634-1035 ms
+  (1.63x) -> runner heterogeneity explains the max underprediction; refit with the covariate after >=30 runs.
+- Landing: preflight + content carry + inside-lock refresh + refusals log (4b25c043, 56db3cfc, 0d9ba069); --list-stale defers
+  container-only suites (d2c793ed). Measured on 35 acquisitions: not-landed 82% -> 34%, lock waste 91% -> 22%, lock-min per
+  landing ~11 -> 2.6; landings/h not shown to change (card landing-serialisation-lock-train-or-queue, a7caf6ac).
+- Security: SLSA Build L3 shape for template image + this repo's image path (c13e8d08: reusable build-attest, read-only scan
+  job, fitness rules 8/9 forbid repo scripts/downloads beside id-token, exact job-level reusable path). Three automated
+  security-review findings fixed (446626c5, b41a9d6d..c13e8d08) — one came from MY wrong steer (scan inside the signing job).
+  Buildkit off anonymous Docker Hub (63b3ca65, template 6ab05448 + R7). persist-credentials:false strict (aa6da342).
+  SECURITY.md + dependabot + repo-policy check (1b74e478); private vulnerability reporting is OFF (owner decision pending).
+- Alerts: no-rule-alert finding unified across modules (d32f7281). Template loadgen test on a virtual clock (32ec1c21).
+  integration-train SIGINT-before-ready window accepted as KeyboardInterrupt with a deterministic fixture (ff1f6882).
+- Papers/design: 12 papers registered with verified DOIs (54e7dd4a); 4 ci-* cards cite them (ce14253e); landing card.
+- Reds this batch (all fixed forward, never re-run except one violation): kotlin agent re-ran a failed job (gh run rerun) —
+  recorded as a rule breach. Duplicate red fixes happened twice (orchestrator + causing agent) -> LAND.md rule.
+- Open: 32 orphaned `perl -e 1 while 1` busy-loops (from a load test, ~4 h old) keep host load ~230-290; killing them was
+  denied by the safety classifier -> owner decision. Intermittent "per-language branches" failure in monorepo-root-ci part a
+  under load (unreproduced). Runner-speed covariate refit (>=30 runs). Private vulnerability reporting (owner).
+  prod-new confirmatory run (owner).
