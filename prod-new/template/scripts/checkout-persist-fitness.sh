@@ -11,7 +11,7 @@ strict=0; dirs=()
 for a in "$@"; do if [[ $a == --strict ]]; then strict=1; else dirs+=("$a"); fi; done
 [[ ${#dirs[@]} -gt 0 ]] || dirs=(.github/workflows)
 files=()
-for d in "${dirs[@]}"; do
+for d in ${dirs[@]+"${dirs[@]}"}; do
   [[ -d "$d" ]] || continue
   for f in "$d"/*.yaml "$d"/*.yml; do [[ -f "$f" ]] && files+=("$f"); done
 done
@@ -37,7 +37,7 @@ out=$(awk '
     if ($0 ~ /#[[:space:]]*persist-credentials-ok:[[:space:]]*[^[:space:]]/) ok = 1
   }
   END { flush(); printf "COUNT %d %d\n", n + 0, bad + 0 }
-' "${files[@]}")
+' ${files[@]+"${files[@]}"})
 printf '%s\n' "$out" | grep -v '^COUNT ' >&2 || true
 n=$(printf '%s\n' "$out" | awk '/^COUNT /{print $2}'); bad=$(printf '%s\n' "$out" | awk '/^COUNT /{print $3}')
 if [[ -z "$n" || "$n" -eq 0 ]]; then

@@ -7,8 +7,8 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: 5aa0f2a548a2bcc31c7e04f6a1722cb6d7fe4de49cef86e431e90d75f1013357
-short: 5aa0f2a548a2
+digest: 7676dfd4dd2d370a0548710a42c3afed507553a8f774db02753f975a4c017dfb
+short: 7676dfd4dd2d
 files: 66
 per_file:
   benchmarks/load/loadgen.go: 4cf5d2a010c986c1397a000b57d5f67ec123895b1561bb858355224d64307856
@@ -19,7 +19,7 @@ per_file:
   scripts/changed-line-coverage.sh: be57f5cf26a980e32ee507565247dd7e484700357a5e3ec033a82941b8643e7f
   scripts/check-registries.sh: e7ff0d459fb6455cb77f78808bcd6968f4f9c43155a96e30119e644719464978
   scripts/check-template-drift.sh: d464482a9786e0864330098f5bf9fa87f15a9a70c03b0b56c57d4af9b1299246
-  scripts/checkout-persist-fitness.sh: 65493a4b716f398eb8cdfdec02d8c7f2efc09f748091e6ae6e4a871d7a9705d0
+  scripts/checkout-persist-fitness.sh: 2cc7cc81b7f8823751c3d7f3528f641bfb407d424638d92f3deeff6123aa78c1
   scripts/coverage.sh: 23bae47778d57a76fd25c704e241082ecb4d48902d17b4c4c6e7acc9836fb13b
   scripts/dependabot-2.0.schema.json: 891027089ecaeaf235ba78fa6ec255542a49465e6cb71ffb92606a2d9edbc1ea
   scripts/dependabot-coverage-fitness.sh: 13059486a5b8d28fae31e7324424e685c85a62ba91961482815c84433915ebe6
