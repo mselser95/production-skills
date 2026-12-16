@@ -454,7 +454,11 @@ EOF2
 case_ r9-go-build-with-attest-red 1 < <(att9 'go build -o svc-bin ./cmd/x')
 case_ r9-make-with-attest-red 1 < <(att9 'make build')
 case_ r9-docker-build-with-attest-red 1 < <(att9 'docker build -t x .')
-case_ r9-verify-run-with-attest-green 0 < <(att9 'bash scripts/verify-attestation.sh svc-bin --repo o/r')
+case_ r9-script-run-with-attest-red 1 < <(att9 'bash scripts/verify-attestation.sh svc-bin --repo o/r')
+case_ r9-scan-run-with-attest-red 1 < <(att9 'bash scripts/vuln-scan.sh out')
+case_ r9-curl-with-attest-red 1 < <(att9 'curl -sSfL https://example.invalid/x -o x')
+case_ r9-make-target-with-idtoken-red 1 < <(att9 'make verify')
+case_ r9-inline-digest-check-with-attest-green 0 < <(att9 '[[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1')
 case_ r9-split-jobs-green 0 <<EOF2
 on: push
 permissions:
@@ -542,6 +546,138 @@ jobs:
       contents: read
     uses: ./.github/workflows/build-attest.yml
 EOF2
+
+# rule 8, per build and per STEP (the scan-run and its digest binding are one step)
+r8_() { # <name> <want> <scan step lines, indented 6, on stdin>
+  local d="$tmp/$1"; mkdir -p "$d"
+  { cat <<EOF2
+on: workflow_call
+permissions:
+  contents: read
+jobs:
+  b:
+    outputs:
+      digest: \${{ steps.b1.outputs.digest }}
+    permissions:
+      id-token: write
+      attestations: write
+      contents: read
+    steps:
+      - id: b1
+        uses: docker/build-push-action@${sha}
+      - uses: actions/attest@${sha}
+        with:
+          subject-digest: \${{ steps.b1.outputs.digest }}
+EOF2
+  cat; } > "$d/w.yaml"
+  local rc=0; bash "$gate" --require-image-scan "$d" >/dev/null 2>&1 || rc=$?
+  if [[ "$rc" -ne "$2" ]]; then printf 'FAIL  %s: want rc=%s got rc=%s\n' "$1" "$2" "$rc" >&2; fails=$((fails+1)); else printf 'ok    %s\n' "$1"; fi
+}
+r8_ r8-same-job-scan-in-write-job-red 1 <<'EOF2'
+      - run: bash scripts/vuln-scan.sh out
+        env:
+          VULN_SCAN_IMAGE_DIGEST: ${{ steps.b1.outputs.digest }}
+EOF2
+r8_ r8-separate-read-only-scan-job-green 0 <<'EOF2'
+  scan:
+    needs: [b]
+    permissions:
+      contents: read
+    steps:
+      - run: bash scripts/vuln-scan.sh out
+        env:
+          VULN_SCAN_IMAGE_DIGEST: ${{ needs.b.outputs.digest }}
+EOF2
+r8_ r8-scan-job-bound-to-another-digest-red 1 <<'EOF2'
+  scan:
+    needs: [b]
+    permissions:
+      contents: read
+    steps:
+      - run: bash scripts/vuln-scan.sh out
+        env:
+          VULN_SCAN_IMAGE_DIGEST: ${{ github.sha }}
+EOF2
+r8_ r8-reusable-build-without-scan-red 1 <<'EOF2'
+      - run: echo nothing
+EOF2
+r8_ r8-scan-bound-to-another-step-red 1 <<'EOF2'
+      - run: bash scripts/vuln-scan.sh out
+        env:
+          VULN_SCAN_IMAGE_DIGEST: ${{ steps.other.outputs.digest }}
+EOF2
+r8_ r8-scan-run-and-digest-in-different-steps-red 1 <<'EOF2'
+      - run: bash scripts/vuln-scan.sh out
+      - run: echo unrelated
+        env:
+          VULN_SCAN_IMAGE_DIGEST: ${{ steps.b1.outputs.digest }}
+EOF2
+r8_ r8-two-builds-one-scan-red 1 <<'EOF2'
+      - id: b2
+        uses: docker/build-push-action@0123456789abcdef0123456789abcdef01234567
+      - uses: actions/attest@0123456789abcdef0123456789abcdef01234567
+        with:
+          subject-digest: ${{ steps.b2.outputs.digest }}
+      - run: bash scripts/vuln-scan.sh out
+        env:
+          VULN_SCAN_IMAGE_DIGEST: ${{ steps.b1.outputs.digest }}
+EOF2
+# the scan lives in ANOTHER file than the build: not accepted (per-file rule)
+d="$tmp/r8-scan-in-other-file-red"; mkdir -p "$d"
+cat > "$d/build.yaml" <<EOF2
+on: workflow_call
+permissions:
+  contents: read
+jobs:
+  b:
+    outputs:
+      digest: \${{ steps.b1.outputs.digest }}
+    steps:
+      - id: b1
+        uses: docker/build-push-action@${sha}
+EOF2
+cat > "$d/ci.yaml" <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  scan:
+    steps:
+      - run: bash scripts/vuln-scan.sh out
+        env:
+          VULN_SCAN_IMAGE_DIGEST: \${{ needs.b.outputs.digest }}
+EOF2
+rc=0; bash "$gate" --require-image-scan "$d" >/dev/null 2>&1 || rc=$?
+if [[ "$rc" -ne 1 ]]; then printf 'FAIL  r8-scan-in-other-file-red: want rc=1 got rc=%s\n' "$rc" >&2; fails=$((fails+1)); else echo "ok    r8-scan-in-other-file-red"; fi
+
+# rule 6, cross-job form: read-only build job, separate attesting job bound by needs.<build>.outputs.digest
+r6x() { # <name> <want> <attest subject-digest value>
+case_ "$1" "$2" <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  build:
+    outputs:
+      digest: \${{ steps.b1.outputs.digest }}
+    steps:
+      - id: b1
+        uses: docker/build-push-action@${sha}
+  attest:
+    needs: [build]
+    permissions:
+      id-token: write
+      attestations: write
+      contents: read
+    steps:
+      - uses: actions/attest@${sha}
+        with:
+          subject-digest: $3
+EOF2
+}
+r6x r6-cross-job-attest-by-needs-green 0 '${{ needs.build.outputs.digest }}'
+r6x r6-cross-job-attest-other-digest-red 1 '${{ github.sha }}'
+r6x r6-cross-job-attest-other-job-red 1 '${{ needs.other.outputs.digest }}'
 
 [[ "$fails" -eq 0 ]] || { printf 'workflow-permissions-fitness-selftest: %d FAIL\n' "$fails" >&2; exit 1; }
 echo "workflow-permissions-fitness-selftest: all cases behaved"

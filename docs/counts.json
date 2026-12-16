@@ -1,7 +1,7 @@
 {
   "agents": 5,
   "chaos_steps": 9,
-  "ci_jobs": 13,
+  "ci_jobs": 15,
   "demos": 35,
   "formats": 6,
   "gates": 35,

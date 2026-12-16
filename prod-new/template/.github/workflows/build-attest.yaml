@@ -93,3 +93,27 @@ jobs:
           path: /tmp/svc-image.oci.tar
           retention-days: 7
           if-no-files-found: error
+
+  # grype over the BUILT image, in a SEPARATE read-only job: it runs repo code
+  # (scripts/vuln-scan.sh) and downloads tooling, which must never share a job
+  # with the signing credential (workflow-permissions-fitness rule 9). Bound by
+  # `needs.build-attest.outputs.digest` (rule 8): vuln-scan.sh refuses a tarball
+  # whose index digest is not the attested one. A push/deploy step added to this
+  # workflow must `needs: [scan]` so an unscanned image never ships.
+  scan:
+    needs: [build-attest]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: svc-image-oci
+          path: ${{ runner.temp }}/image
+      - run: bash scripts/vuln-scan.sh image-scan-out
+        env:
+          VULN_SCAN_IMAGE_TAR: ${{ runner.temp }}/image/svc-image.oci.tar
+          VULN_SCAN_IMAGE_DIGEST: ${{ needs.build-attest.outputs.digest }}
