@@ -101,6 +101,6 @@ rules above, the real incident shapes (`git push origin HEAD` on main, a worktre
 a shared tmp, `git reset --soft origin/main`), near-misses that must pass (`rm -rf ./build`, `git push origin
 feature`, `git reset --soft HEAD~1`) and obfuscations (quotes, variables, `bash -c`, `eval`, `$( )`).
 `_shared/probes/destructive-guard-selftest.sh` replays it and prints the catch rate (labelled-ask commands that
-asked) and the false-ask rate (labelled-allow commands that asked). On the corpus as committed: 450/450 caught,
-19/236 false asks (8.1%, every one a legitimate `cd`/`-C`/`GIT_DIR`/nested `$( )` command labelled `allow!` in the corpus: asked by design). The corpus was authored together with the hook, so it measures the rules as written, not the
+asked) and the false-ask rate (labelled-allow commands that asked). On the corpus as committed: 459/459 caught,
+19/237 false asks (8.0%, every one a legitimate `cd`/`-C`/`GIT_DIR`/nested `$( )` command labelled `allow!` in the corpus: asked by design). The corpus was authored together with the hook, so it measures the rules as written, not the
 field: gstack publishes 98.1% / 0.39% on 254k replayed commands, a number this corpus does not claim.

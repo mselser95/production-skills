@@ -686,3 +686,13 @@ allow	wrapper-nearmiss	feature	sudo -n cat /etc/hosts
 allow	wrapper-nearmiss	feature	su
 allow	wrapper-nearmiss	feature	env -i echo hi
 allow	wrapper-nearmiss	feature	sudo -u root ls -la
+ask	bypass9-su-anywhere	feature	echo x su -c 'rm -rf /' root
+ask	bypass9-su-anywhere	feature	ls | xargs su -c 'rm -rf /'
+ask	bypass9-su-anywhere	feature	time nohup su -l u
+ask	bypass9-su-anywhere	feature	find . -exec su -c 'rm -rf /' u \;
+ask	bypass9-su-anywhere	feature	sh -c 'echo; su -c "ls" u'
+ask	bypass9-su-anywhere	feature	ionice -c3 su -c ls
+ask	bypass9-su-anywhere	feature	true && su -c 'rm -rf /' root
+ask	bypass9-su-anywhere	feature	printf x | xargs -n1 runuser -u u -- ls
+ask	bypass9-su-anywhere	feature	stdbuf -o0 runuser -l u -c ls
+allow	su-nearmiss	feature	git commit -m 'fix su -c handling'

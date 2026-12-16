@@ -595,6 +595,10 @@ def analyze(text, cwd, depth=0):
             why = check_program(alt, cwd, via_xargs, env)
         if why:
             return why
+        # su / runuser anywhere in the segment (not only where unwrap() reached them): any option after it asks
+        for k, t in enumerate(seg):
+            if base(t) in ("su", "runuser") and any(x.startswith("-") for x in seg[k + 1:]):
+                return "%s with options (it may run a command string or a login shell)" % base(t)
         orig_argv = argv
         if alt:  # the structured checks below read argv[0]: give them the re-aligned words (orig_argv keeps the rest)
             argv = alt

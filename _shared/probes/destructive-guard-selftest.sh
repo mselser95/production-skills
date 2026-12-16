@@ -103,6 +103,9 @@ asks "su --command= form"             "su --command='ls' u"
 asks "runuser with options"           'runuser -u u -- ls'
 asks "ambiguous wrapper option"       'sudo -iu root ./deploy.sh'
 o=$(call Bash 'sudo -n ls'); [[ -z "$o" ]] && ok "sudo -n ls passes (known read-only program)" || fail "sudo -n ls: $o"
+asks "su behind another command word"  "echo x su -c 'rm -rf /' root"
+asks "su behind xargs"                 "ls | xargs su -c 'rm -rf /'"
+asks "su behind ionice"                'ionice -c3 su -c ls'
 o=$(call Bash '[ -f x ] && echo ok'); [[ -z "$o" ]] && ok "test builtin [ passes" || fail "[: $o"
 o=$(call Bash 'find build -name x -delete'); [[ -z "$o" ]] && ok "find -delete under build/ passes" || fail "find build: $o"
 o=$(call Bash $'cat <<< x\nls'); [[ -z "$o" ]] && ok "here-string alone passes" || fail "here-string: $o"
