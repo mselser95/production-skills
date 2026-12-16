@@ -679,5 +679,38 @@ r6x r6-cross-job-attest-by-needs-green 0 '${{ needs.build.outputs.digest }}'
 r6x r6-cross-job-attest-other-digest-red 1 '${{ github.sha }}'
 r6x r6-cross-job-attest-other-job-red 1 '${{ needs.other.outputs.digest }}'
 
+
+# rule 10: `packages: write` only on the release path (tag/release trigger, or a reusable called only by one)
+pk_case() { # name want trigger-block
+  local name=$1 want=$2 trig=$3
+  case_ "$name" "$want" <<EOF2
+$trig
+permissions:
+  contents: read
+jobs:
+  push:
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/login-action@${sha}
+EOF2
+}
+pk_case r10-packages-write-on-tag-green 0 $'on:\n  push:\n    tags: ["v*"]'
+pk_case r10-packages-write-on-release-green 0 $'on:\n  release:\n    types: [published]'
+pk_case r10-packages-write-on-push-branch-red 1 $'on:\n  push:\n    branches: [main]'
+pk_case r10-packages-write-on-pull-request-red 1 $'on: pull_request'
+pk_case r10-packages-write-on-workflow-call-without-caller-red 1 $'on:\n  workflow_call:'
+# a reusable holding it: green when ONLY a tag workflow calls it, red when ci.yaml also grants it (the regression this rule exists for)
+rd="$tmp/r10-reusable"; mkdir -p "$rd"
+printf 'on:\n  workflow_call:\npermissions:\n  contents: read\njobs:\n  push:\n    permissions:\n      packages: write\n    runs-on: ubuntu-latest\n    steps:\n      - uses: docker/login-action@%s\n' "$sha" > "$rd/rb.yaml"
+printf 'on:\n  push:\n    tags: ["v*"]\npermissions:\n  contents: read\njobs:\n  b:\n    permissions:\n      packages: write\n    uses: ./.github/workflows/rb.yaml\n' > "$rd/release.yaml"
+rc=0; bash "$gate" "$rd" >/dev/null 2>&1 || rc=$?
+if [[ "$rc" -eq 0 ]]; then echo "ok    r10-reusable-called-by-tag-only-green"; else echo "FAIL  r10-reusable-called-by-tag-only-green: rc=$rc" >&2; fails=$((fails+1)); fi
+printf 'on:\n  push:\n    branches: [main]\npermissions:\n  contents: read\njobs:\n  b:\n    permissions:\n      packages: write\n    uses: ./.github/workflows/rb.yaml\n' > "$rd/ci.yaml"
+rc=0; bash "$gate" "$rd" >/dev/null 2>&1 || rc=$?
+if [[ "$rc" -eq 1 ]]; then echo "ok    r10-ci-grants-packages-write-to-reusable-red"; else echo "FAIL  r10-ci-grants-packages-write-to-reusable-red: want rc=1 got $rc" >&2; fails=$((fails+1)); fi
+
 [[ "$fails" -eq 0 ]] || { printf 'workflow-permissions-fitness-selftest: %d FAIL\n' "$fails" >&2; exit 1; }
 echo "workflow-permissions-fitness-selftest: all cases behaved"

@@ -118,10 +118,10 @@ minimums across all requirements.
    `push-to-registry`), verify with `gh attestation verify oci://IMAGE@sha256:...`.
 3. **No release workflow.** CLOSED for the image (2026-12-16, template only, NOT yet run on
    GitHub: no generated repo has pushed a tag): `prod-new/template/.github/workflows/release.yaml`
-   on `v*.*.*` tags calls the reusable `build-attest.yaml` with `push: true` (GHCR; `packages: write`
-   sits in that one signing job and is granted by its callers), outputs the registry digest,
+   on `v*.*.*` tags calls the reusable `release-build.yaml` (the push-and-attest twin of `build-attest.yaml`, GHCR; `packages: write`
+   sits in that one signing job, so `ci.yaml`/`pr.yaml`, which call only `build-attest.yaml`, never hold it; fitness rule 10 refuses it in any workflow not tag/release-triggered, RED fixture: ci.yaml granting it), outputs the registry digest,
    and a separate read-only `verify` job runs `verify-image.sh verify ghcr.io/<repo>@<digest>
-   --signer-workflow <repo>/.github/workflows/build-attest.yaml` with `VERIFY_SOURCE_REF=github.ref`
+   --signer-workflow <repo>/.github/workflows/release-build.yaml` with `VERIFY_SOURCE_REF=github.ref`
    (the certificate records the TAG ref the build ran at; pinning refs/heads/main would refuse every
    release), a read-only `scan` job runs grype over the OCI tarball exported by the SAME build as the push, bound to
    the pushed digest, and a first read-only `gate` job fails unless the tagged commit is an ancestor of
@@ -135,9 +135,9 @@ minimums across all requirements.
    ruleset, a repo setting the template documents but cannot apply. Limits, stated plainly: a text pass,
    so `push: ${{ expr }}` is not judged; the two-exporter build (registry image + OCI tarball in one buildx
    invocation) is not run anywhere yet and relies on buildkit >= 0.13, vuln-scan.sh fails closed on a digest
-   mismatch; `ci.yaml`'s call must grant
-   `packages: write` because a callee cannot exceed its caller (never used with push: false);
-   still no deploy step and no ruleset forcing tags to come from protected refs.
+   mismatch; release-build.yaml duplicates ~60 lines of build-attest.yaml on purpose (a callee cannot
+   exceed its caller, so one shared file would force `packages: write` onto ci.yaml; the two must be kept in
+   step by hand) and its scan runs twice on a release; still no deploy step and no ruleset forcing tags to come from protected refs.
    Original gap, kept for the record: provenance is produced on `pull_request`, not on the
    main-branch build that would be released; a verifier at deploy has no main
    attestation to find. Fix: a `release.yaml` on tag/main push, verified with

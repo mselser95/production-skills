@@ -121,10 +121,10 @@ calling `verify-image.sh`. Add a deploy job later and it must call it first.
 ### Releasing
 
 `release.yaml` (on a `v*.*.*` tag) is the one path that pushes. Jobs: `gate` (read-only; fails unless the tagged commit is
-reachable from `origin/main`, so a tag on an unreviewed branch tip releases nothing) -> `build` (calls `build-attest.yaml`
-with `push: true`: ghcr.io/<owner>/<repo>, `packages: write` only in that signing job; exports the pushed image AND the OCI
+reachable from `origin/main`, so a tag on an unreviewed branch tip releases nothing) -> `build` (calls `release-build.yaml`, the
+push-and-attest twin of `build-attest.yaml` that only `release.yaml` calls: ghcr.io/<owner>/<repo>, `packages: write` only in that signing job and `workflow-permissions-fitness` rule 10 refuses it in any workflow not triggered by a tag or release; exports the pushed image AND the OCI
 tarball of the same build) -> `verify` (read-only: `verify-image.sh verify` on `ghcr.io/<repo>@<registry digest>` with
-`--signer-workflow`; the source ref is the tag, because the certificate records the ref the build ran at) and `scan`
+`--signer-workflow <repo>/.github/workflows/release-build.yaml`; the source ref is the tag, because the certificate records the ref the build ran at) and `scan`
 (read-only: grype over that tarball, refused unless its digest is the pushed one) -> `publish` (`needs: [build, verify,
 scan]`; put the deploy here). `check-wiring` fails a workflow that pushes an image without a verify job and a scan job bound
 to `needs.<pusher>.outputs.digest`, whose later jobs do not `needs:` both, or (tag-triggered) whose pusher does not `needs:`

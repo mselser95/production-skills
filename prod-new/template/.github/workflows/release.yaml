@@ -4,8 +4,8 @@
 #              default branch (origin/main). Anyone who can push a tag on an unreviewed branch tip would
 #              otherwise get an image built, signed and published whose attestation names that very tag.
 #              `build` needs it, and every later job needs `build`.
-#   build   -> the reusable build-attest.yaml with push: true. It is the ONLY job here holding
-#              packages/id-token/attestations write, and it outputs the REGISTRY digest. It exports the
+#   build   -> the reusable release-build.yaml (the push-and-attest twin of build-attest.yaml, called only
+#              from here). It is the ONLY job in the template holding packages: write, and it outputs the REGISTRY digest. It exports the
 #              pushed image AND the OCI tarball of that same build (one build, two exporters).
 #   verify  -> a SEPARATE read-only job: scripts/verify-image.sh verify ghcr.io/<repo>@<digest>
 #              --signer-workflow <repo>/.github/workflows/build-attest.yaml, bound to
@@ -53,10 +53,9 @@ jobs:
       id-token: write
       attestations: write
       packages: write
-    uses: ./.github/workflows/build-attest.yaml
+    uses: ./.github/workflows/release-build.yaml
     with:
       image-tag: svc:${{ github.sha }}
-      push: true
 
   verify:
     needs: [build]
@@ -77,7 +76,7 @@ jobs:
       - name: verify the pushed image's provenance (digest, signer workflow, tag ref)
         run: |
           bash scripts/verify-image.sh verify "ghcr.io/${REPO,,}@${DIGEST}" --repo "$REPO" \
-            --signer-workflow "$REPO/.github/workflows/build-attest.yaml"
+            --signer-workflow "$REPO/.github/workflows/release-build.yaml"
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}

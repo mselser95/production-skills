@@ -7,8 +7,8 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: 90a73846dab6426c3bf823f7ee4f82b53f46e198a866d311644de89ae39ba630
-short: 90a73846dab6
+digest: 5c9f6248aac0ad719dada35ab9b2b412565569142c689a451ed5cdcdf05b3001
+short: 5c9f6248aac0
 files: 64
 per_file:
   benchmarks/load/loadgen.go: 4cf5d2a010c986c1397a000b57d5f67ec123895b1561bb858355224d64307856
@@ -65,13 +65,13 @@ per_file:
   scripts/tests/single-suite-run-selftest.sh: 274b0d9421bee500f1aa81b8ab2865c65dd916998d69be813ad7c01adcf20b5f
   scripts/tests/tool-install-integrity-fitness-selftest.sh: 0d5791e2ef98c9e450c02437e2d61d6e4388ec7a42a5312f77b03abae64c7c2d
   scripts/tests/verify-attestation-selftest.sh: 4eb3493d5a96c504c245ca3aceed2163f318c9063b2b4db4a6dd4dab21b246f2
-  scripts/tests/verify-image-selftest.sh: eaaae1a90e4b8f7736409e3bf87ca3651b7a6e88f9cd64cd31241beea941a411
+  scripts/tests/verify-image-selftest.sh: 2076a205ec8e84c8088e81fd30d4b24a21a36ffcd3b523b4c405f09781c7e6fe
   scripts/tests/vuln-gate-selftest.sh: 410a1b26710ba2a50f211d4ac14ee0e2203ae7e060f893e836cf7f932ebad5ed
-  scripts/tests/workflow-permissions-fitness-selftest.sh: b14483aee04028d3875ffbd182f9723d9078de7884e9e8c6fefdd20a12cd3920
+  scripts/tests/workflow-permissions-fitness-selftest.sh: ab598308789510a6e74abc5d763dd8966884bbb0dcd324aabbf4527f38d30efd
   scripts/tool-install-integrity-fitness.sh: 26fc14208b577a8d06414990dc71a6ff63b3198e41c2ce4636813ac5634dcbba
   scripts/verify-attestation.sh: 049e95816d92339f58a6ce21ef308b769a1a6919e0d8a825642586f8e51f09ac
-  scripts/verify-image.sh: 145144524859be850c20c6e969ba82da7dc7d64e65e14bfa6a48fe335ac368bd
+  scripts/verify-image.sh: f91e064f9064a9f94315411183b9db8537a34c01121d210a5c6dcbf10186ca83
   scripts/verify-standard.sh: 5ec581d13910bafcbebbf61bc43e528df7ee47102cc3bd5bdbfdabd1634f8b25
   scripts/vuln-gate.sh: 84bcb84ed2a9b39ec388ea76e30da1f37eb20d3f08a504f0ea3fc5f36317a072
   scripts/vuln-scan.sh: afb4f4d22e8877c70e8ce3358fff9af1a2d6bdb44b058f938647b132b9d30044
-  scripts/workflow-permissions-fitness.sh: 8a60c34bd9f97edf4415b27a09a8122691c892dd93babe2d6d722f370437a5a8
+  scripts/workflow-permissions-fitness.sh: 36e8808b25929faabee02e37adbd93212c6c97cb82e30d5e6cd952364ea4ecf6

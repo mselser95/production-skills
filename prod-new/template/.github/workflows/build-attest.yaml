@@ -26,13 +26,6 @@ on:
         description: Local tag of the image inside the OCI archive (not pushed).
         type: string
         required: true
-      push:
-        description: >-
-          Push the image to ghcr.io/<owner>/<repo> (release.yaml sets it on a version tag). The digest
-          output is then the REGISTRY digest, and the attestation is stored with the image. False (the
-          default, ci.yaml): the image is only exported as an OCI tarball.
-        type: boolean
-        default: false
     outputs:
       digest:
         description: sha256 digest of the built image, the identity that is attested.
@@ -52,10 +45,6 @@ jobs:
       contents: read
       id-token: write
       attestations: write
-      # Registry push, used ONLY when `push: true` (release.yaml). A callee cannot exceed its caller's
-      # permissions, so every caller of this workflow grants it; ci.yaml passes push: false and never
-      # uses it. The scan job below stays read-only.
-      packages: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -66,22 +55,11 @@ jobs:
           # buildkit from mirror.gcr.io BY DIGEST: the default docker.io/moby/buildkit pull is refused anonymously (403 on
           # auth.docker.io/token). template-workflow-pins.sh (R7) enforces it.
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
-      # `push: false` (ci.yaml): the image is exported as an OCI layout tarball and its
-      # DIGEST is the identity that is attested. `push: true` (release.yaml): the image goes to
-      # ghcr.io/<repo> and the digest is the REGISTRY digest a verifier is given. `sbom: true` embeds an SPDX SBOM of the IMAGE. `id: build` is
+      # `push: false`: the template configures no registry, so the image is
+      # exported as an OCI layout tarball and its DIGEST is the identity that is
+      # attested. `sbom: true` embeds an SPDX SBOM of the IMAGE. `id: build` is
       # load-bearing: the attest step consumes steps.build.outputs.digest
       # (workflow-permissions-fitness rule 6).
-      - id: image
-        name: registry image name (lower-case, no tag)
-        run: echo "name=ghcr.io/${REPO,,}" >> "$GITHUB_OUTPUT"
-        env:
-          REPO: ${{ github.repository }}
-      - if: ${{ inputs.push }}
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
       - id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
@@ -90,13 +68,10 @@ jobs:
           build-args: |
             GIT_SHA=${{ github.sha }}
             BUILD_TIME=${{ github.event.head_commit.timestamp }}
-          # Pushed: ONE build, two exporters (buildkit >= 0.13): the registry image and the OCI tarball of
-          # that same build, so the release scan judges exactly what was pushed (vuln-scan.sh refuses a
-          # tarball whose index digest is not the pushed digest). The explicit exporter replaces `push:`.
           push: false
           sbom: true
           tags: ${{ inputs.image-tag }}
-          outputs: ${{ inputs.push && format('type=image,name={0},push=true{1}type=oci,dest=/tmp/svc-image.oci.tar', steps.image.outputs.name, fromJSON('"\n"')) || 'type=oci,dest=/tmp/svc-image.oci.tar' }}
+          outputs: type=oci,dest=/tmp/svc-image.oci.tar
       # Fail closed: an empty or malformed digest would attest nothing real.
       - name: image digest is recorded
         run: |
@@ -104,13 +79,13 @@ jobs:
           echo "image digest: $DIGEST"
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
-      # Provenance of the IMAGE, by digest. Pushed: the subject is the registry reference (no
-      # tag) and the attestation is stored in the registry next to the image.
+      # Provenance of the IMAGE, by digest. A service that pushes sets `push: true`
+      # above, `subject-name` to the registry reference (no tag) and
+      # `push-to-registry: true`.
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-name: ${{ inputs.push && steps.image.outputs.name || 'svc-image' }}
+          subject-name: svc-image
           subject-digest: ${{ steps.build.outputs.digest }}
-          push-to-registry: ${{ inputs.push }}
       # The same OCI tarball, for image-scan (a read-only job in the caller).
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -125,11 +100,8 @@ jobs:
   # `needs.build-attest.outputs.digest` (rule 8): vuln-scan.sh refuses a tarball
   # whose index digest is not the attested one. A push/deploy step added to this
   # workflow must `needs: [scan]` so an unscanned image never ships.
-  # Skipped on a push: release.yaml runs its own `scan` job over the same tarball (plus verify-image.sh),
-  # and its publish step needs both.
   scan:
     needs: [build-attest]
-    if: ${{ !inputs.push }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

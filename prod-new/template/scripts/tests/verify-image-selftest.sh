@@ -113,6 +113,7 @@ t_rel_nogate()    { rel 1 true 0 '[build]' needs.build.outputs.digest "$SIGNER" 
 t_rel_nopush()    { rel 1 false 0 '[build]' needs.build.outputs.digest "$SIGNER" needs.build.outputs.digest '[build]' > "$1/.github/workflows/release.yaml"; }
 t_rel_branch()    { rel 0 true 0 '[build]' needs.build.outputs.digest "$SIGNER" needs.build.outputs.digest "$GOODPN" > "$1/.github/workflows/release.yaml"; }
 t_rel_listneeds() { rel 1 true 1 '[build]' needs.build.outputs.digest "$SIGNER" needs.build.outputs.digest "$GOODPN" | sed 's/^    needs: \[build, verify, scan\]$/    needs:\n      - build\n      - verify\n      - scan/' > "$1/.github/workflows/release.yaml"; }
+t_rel_pkgwrite()  { printf 'on:\n  push:\n    tags: ["v*"]\njobs:\n  build:\n    permissions:\n      packages: write\n    uses: ./.github/workflows/release-build.yaml\n  publish:\n    needs: [build]\n    steps:\n      - run: echo ship\n' > "$1/.github/workflows/release.yaml"; }
 t_rel_dockerpush(){ printf 'jobs:\n  ship:\n    steps:\n      - run: docker push ghcr.io/x:1\n' > "$1/.github/workflows/release.yaml"; }
 wire release-verified 0 t_rel_good
 wire release-block-needs-list 0 t_rel_listneeds
@@ -127,5 +128,6 @@ wire release-scan-not-bound-to-pushed-digest 1 t_rel_scanwrong
 wire release-tag-without-reachability-gate 1 t_rel_nogate
 wire release-no-push-needs-nothing 0 t_rel_nopush
 wire release-docker-push-unverified 1 t_rel_dockerpush
+wire release-packages-write-caller-unverified 1 t_rel_pkgwrite
 [[ "$fails" -eq 0 ]] || { printf 'verify-image-selftest: %s FAIL\n' "$fails" >&2; exit 1; }
 echo "verify-image-selftest: all cases ok"

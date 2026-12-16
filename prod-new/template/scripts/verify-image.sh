@@ -59,7 +59,7 @@ if [[ "$mode" == check-wiring ]]; then
     fi
   done
   # RELEASE PATH. A workflow that PUSHES an image (a job calling a local reusable workflow with a literal
-  # `push: true`, a docker/build-push-action with `push: true`, or `docker push` / `crane push` ...) must
+  # `push: true` or holding `packages: write`, a docker/build-push-action with `push: true`, or `docker push` / `crane push` ...) must
   # have a VERIFY job: it needs the pushing job, runs `verify-image.sh verify ... --signer-workflow ...`
   # and binds the image to `${{ needs.<pusher>.outputs.digest }}`. Every job that comes after the push
   # (it needs the pusher, is named deploy/release/publish/promote, or deploys/promotes) must `needs:` that
@@ -86,6 +86,7 @@ if [[ "$mode" == check-wiring ]]; then
         for (i = 1; i <= n; i++) { gsub(/[\[\],"\047]/, " ", nd[i]); nd[i] = " " nd[i] " " }
         for (p = 1; p <= n; p++) {
           pushes = (bd[p] ~ /push:[[:space:]]*["\047]?true["\047]?([[:space:]]|$)/ && (bd[p] ~ /uses:[[:space:]]*\.\/\.github\/workflows\// || bd[p] ~ /docker\/build-push-action/)) \
+                || (bd[p] ~ /uses:[[:space:]]*\.\/\.github\/workflows\// && bd[p] ~ /packages:[[:space:]]*write/) \
                 || bd[p] ~ /docker[[:space:]]+push|crane[[:space:]]+(copy|cp|push)|skopeo[[:space:]]+copy|oras[[:space:]]+push/
           if (!pushes) continue
           nv = 0; delete vn

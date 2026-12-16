@@ -151,11 +151,9 @@ jobs:
       contents: read
       id-token: write
       attestations: write
-      packages: write # the callee's push path (release.yaml); this call passes push: false and never uses it
     uses: ./.github/workflows/build-attest.yaml
     with:
       image-tag: svc:${{ github.sha }}
-      push: false
 
   # grype over the BUILT image (the OCI tarball docker-build exported), by the
   # digest that is attested, through the same vuln-gate.sh allowlist rules as
