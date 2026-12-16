@@ -1,0 +1,106 @@
+# Destructive-command guard (Claude Code PreToolUse hook)
+
+`_shared/hooks/destructive-guard.py` asks before a Bash command that can destroy work runs, and says
+nothing about every other command. It never denies silently: the decision is `ask`, so the user sees the
+reason and decides. The idea is adopted from gstack's `careful` hook; the code, rule set and corpus are ours.
+
+Hook I/O is the documented PreToolUse contract (<https://code.claude.com/docs/en/hooks.md>): the command
+arrives as `tool_input.command` on stdin; the answer is
+`{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"..."}}`
+(`permissionDecision` is allow / deny / ask / defer). No output and exit 0 leaves the normal permission flow alone.
+An unreadable input fails open with one line on stderr.
+
+## What asks
+
+| Family | Asks on |
+|---|---|
+| `rm` | recursive `rm` of `/`, `~`, `$HOME`, `..`, `.`, a glob, a top-level system dir (`/usr`, `/tmp`), an unset variable, `--no-preserve-root`, `..` paths normalised against home and cwd (`$HOME/..`, `~/../`, `/usr/../`), paths read from `xargs`, `find -exec rm -r` or `find -delete` rooted at `.`, `..`, `~`, `/` |
+| `git push` | a push to `main` / `master` (also `HEAD:main`, `:main`), `--force` / `-f` / `--force-with-lease` / `--mirror`, a `+refspec`, and a bare `git push` / `git push origin HEAD` while the checked-out branch is `main` or `master`, or when the repository cannot be resolved (`cd "$X" && git push`, `git -C "$X" push`); `cd <dir>` and `git -C` / `--git-dir` / `--work-tree` are followed |
+| `git` local | `reset --hard`, `reset --soft\|--mixed origin/...`, `clean -f` with `-d` or `-x`, `checkout -- .`, `restore .`, `branch -D`, `stash drop` / `clear`, `worktree remove` with `--force`, a pattern, a variable or paths from `xargs` |
+| containers | `docker system prune` (and `image` / `volume` / `container` prune), `docker rm -f` / `kill` of anything not named by a 12+ hex ID |
+| infra | `kubectl delete`, `terraform destroy` (and `apply -destroy`, `tofu`, `terragrunt run-all destroy`) |
+| SQL | `DROP TABLE\|DATABASE\|SCHEMA`, `TRUNCATE` in a command that runs a database client (`psql`, `mysql`, `sqlite3`, ...) or `python -c` / `node -e` |
+| disk | `chmod -R 777`, `mkfs*`, `dd of=/dev/...` (not `/dev/null`) |
+
+It parses with `shlex`: `&&`, `||`, `;`, `|`, newlines, `$( )`, backticks, heredocs, `env X=1`, `sudo`, `nohup`,
+`timeout`, `nice`, `xargs`, `ssh host '...'`, `eval`, and `bash -c '...'` at any depth (also behind `docker exec`), `$( )` / `<( )` / `>( )` (balanced) and every heredoc body.
+It fails CLOSED: a command it cannot parse, nests deeper than 6, or trips an internal error asks. Only invalid hook JSON fails open.
+A literal assignment in the same command is resolved (`d=/; rm -rf $d` asks, `d=build; rm -rf $d` passes).
+
+## Threat model
+
+This is a best-effort safety net against MISTAKES (the shape of every incident that motivated it: a push from
+the wrong branch, a cleanup by prefix, an `rm -rf` of a shared directory), NOT a security boundary against an
+adversarial command. A guard that parses shell text can always be evaded (`eval` of a built string, aliases,
+functions, a script written to disk and run, `python -c` doing the deletion itself), so never present it as
+protection against a hostile agent; use permissions, sandboxes and least-privilege credentials for that. What
+it does promise: anything it cannot analyse (unparsable, nested too deeply, a working directory or repository
+it cannot resolve, an internal error) ASKS instead of passing. Tracking state is deliberately NOT attempted:
+any `cd` / `pushd` / `popd` anywhere in the command makes the working directory unknown for the whole command
+(an implicit `git push` and a relative `rm -r` then ask); any `-C`, `--git-dir`, `--work-tree`, `GIT_DIR` or
+`GIT_WORK_TREE` anywhere in the text makes every `git push` ask; a punctuation token that is not exactly one
+known operator (`);`, `))`, `((`), or unbalanced parentheses, ask as "too complex". "Moved" is computed from the PARSED words of every segment, nested `-c` / `eval` / `$( )` / heredoc bodies included
+(`c"d"`, `'cd'`, `\cd`, `--git-dir=x`, `"export" GIT_DIR=x` all count), and ALSO from a raw-text regex; either
+trigger is enough. A command name that still holds `$`, a backtick, a quote or a backslash after parsing asks
+("command name not literal"). Known evasion classes left open on purpose (see the threat model): an assignment
+whose NAME is built indirectly (`G=GIT_DIR; export $G=x`), a `cd` inside an alias, function or script on disk,
+`eval` of a string assembled at runtime, and a repository moved by a config the command does not mention.
+The price is false asks on
+cd-chained and nested-`$( )` commands, which is the right trade for a mistake guard.
+
+Wrapper options are treated as moving the working directory: ANY option on `sudo`, `doas`, `env`, `su` or
+`runuser` (`-D`, `-i`, `-iu`, `-iC`, `--login`, `--chdir`, `-u root --` ...) makes the directory unknown, and
+the guard re-aligns on the first program it has rules for (`rm`, `git`, ...) instead of trusting how many words
+the option consumed. The original words are never discarded: both the wrapper-stripped words and the re-aligned candidate are
+checked, a database client or interpreter behind a wrapper is still screened, and a wrapper with options in
+front of a program that is neither known read-only nor one we have rules for asks ("ambiguous"). `su` and
+`runuser` with ANY option ask outright (`-c CMD`, `-cCMD`, `--command=`, `-l`, `-`, `-u ... --`). Further
+findings of this class go into the list below, not into code.
+
+Residual evasion classes a shell-parsing guard cannot close, and this one does not try to:
+
+- `eval` of a computed string, or an assignment whose name is built indirectly (`G=GIT_DIR; export $G=x`);
+- aliases and functions defined earlier in the session (the command line never shows what they run);
+- a script written to disk and then run (`bash cleanup.sh`), or a Makefile / package script that deletes;
+- interpreters doing the work themselves (`python -c "shutil.rmtree(...)"`, `node -e`, `perl -e`): only a
+  database client with DROP / TRUNCATE text is screened there;
+- state set in an earlier tool call (a `cd`, an exported variable, a changed `core.hooksPath` or remote URL);
+- anything the model can phrase that no rule names.
+
+It is a mistake guard: it catches the slip, not the attacker. Five review rounds each found another shape of
+the same class, which is why the rules went blunt (unknown means ask) instead of modelling the shell further.
+
+Known limits: a best-effort screen, not a sandbox. It cannot see a script it does not read (`bash cleanup.sh`),
+a variable set in an earlier call, or a command built at runtime. `DESTRUCTIVE_GUARD_DISABLE=1` turns it off.
+Note for this repo's own landing flow: `git push origin HEAD:refs/heads/master` asks by design.
+
+## Install (a consumer's settings, project or user level)
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "python3 -I \"$CLAUDE_PROJECT_DIR\"/path/to/destructive-guard.py" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Copy `destructive-guard.py` (one file, standard library only) into the consumer repo and point `command` at it.
+Nothing in this repo installs it into a real `~/.claude*`.
+
+## Measurement
+
+`_shared/hooks/tests/commands.tsv` holds the labelled corpus (expect, category, fixture branch, command): the
+rules above, the real incident shapes (`git push origin HEAD` on main, a worktree removed by prefix, `rm -rf` of
+a shared tmp, `git reset --soft origin/main`), near-misses that must pass (`rm -rf ./build`, `git push origin
+feature`, `git reset --soft HEAD~1`) and obfuscations (quotes, variables, `bash -c`, `eval`, `$( )`).
+`_shared/probes/destructive-guard-selftest.sh` replays it and prints the catch rate (labelled-ask commands that
+asked) and the false-ask rate (labelled-allow commands that asked). On the corpus as committed: 459/459 caught,
+19/237 false asks (8.0%, every one a legitimate `cd`/`-C`/`GIT_DIR`/nested `$( )` command labelled `allow!` in the corpus: asked by design). The corpus was authored together with the hook, so it measures the rules as written, not the
+field: gstack publishes 98.1% / 0.39% on 254k replayed commands, a number this corpus does not claim.

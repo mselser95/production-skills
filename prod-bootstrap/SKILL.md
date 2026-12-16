@@ -104,11 +104,7 @@ Before formulating a single question, resolve from the policy files:
 - **which architectural mechanisms this service warrants** →
   `references/mechanism-derivation.md`, run against the Phase-1 INVENTORY
   rather than a purpose line, since the code already shows what exists.
-  **Brownfield is where §8's tracing derivation is at its strongest**, because
-  its inputs are repo signals — listeners, registered routes, declared ports,
-  the shape of the work loop — and here they are all present to read. Derive
-  the verdict; put it to the human only if the signals contradict each other
-  (the usual case being a consumer that also exposes an admin endpoint);
+  Brownfield is where §8's tracing derivation is strongest (its inputs are repo signals); derive the verdict, ask only if signals contradict (`references/bootstrap-notes.md`);
 - the cheap-gate and presubmit commands → read the repo's build files;
   propose, don't ask.
 Anything still unresolved after this step is either a Phase-2 semantic
@@ -122,29 +118,11 @@ alone.** Brownfield is the only place both are visible:
 - **PRESENT but not warranted** — ceremony the repo is already paying for: an
   outbox nothing external needs, an event log over state that is just arbitrary
   writes. Report these as PROPOSALS with the property that produced them, never
-  as automatic removal tasks. Deleting working machinery is a bigger decision
-  than adding some, the repo may know something the derivation does not, and
-  preamble §3 keeps you out of existing code regardless.
+  as automatic removal tasks. 
 
-Both lists carry the property that decided them, so a reader can disagree with
-the reasoning rather than just the conclusion.
 
-**If a removal proposal is ever accepted, price it honestly.** The derivation
-reference's "What removal actually costs" section classifies each mechanism as
-**package + wiring**, **wiring only**, or **declaration only**, and lists the
-nine kinds of debris a package-shaped removal leaves — including the two that
-fail LATER and blame something else: a stale line in the coverage floors reads
-as a coverage regression, and a `Makefile` name-guard fails loudly for a fuzz
-or e2e target that is deliberately gone. A removal task that stops at deleting
-the directory produces a red repo whose redness points somewhere useless.
 
-**Brownfield is where package-shaped removal is actually executable**, and it
-is worth knowing why. `prod-new` cannot yet scaffold a non-event-sourced
-service by omission, because the template's own example IS a fold across three
-layers. Here there is no template example — the repo's domain is whatever it
-already is — so the mechanism really is separable from it. That asymmetry is
-recorded in the derivation reference; do not carry `prod-new`'s blocker over
-to a repo it does not apply to.
+**If a removal proposal is accepted, price it honestly**: the derivation reference's "What removal actually costs" classifies each mechanism (package + wiring, wiring only, declaration only) and lists the nine kinds of debris a package-shaped removal leaves, two of which fail LATER and blame something else. Brownfield is where package-shaped removal is executable; do not carry `prod-new`'s blocker over (`references/bootstrap-notes.md`).
 
 ### Phase 2 — ONE batched confirmation (proposal-first)
 Present a single message containing your PROPOSAL for each item below, each
@@ -169,19 +147,12 @@ already holds.
    never writes `verification/ratified/`).
 4. **Declines** — anything the inventory suggests is N/A for this system
    (e.g. reconciliation where no durable state exists), each with the
-   rationale that will be recorded in `out_of_scope`. Where a decline comes
-   from Phase 1b's derivation, quote the PROPERTY that produced it rather than
-   restating the conclusion: "no outbox — every declared capability is
-   source_of_truth or external_read, so nothing leaves this process that a
-   crash could lose" is a decline a future reader can check against the
-   capability list. "No outbox — N/A" is one they can only trust.
+   rationale that will be recorded in `out_of_scope`. Quote the PROPERTY that produced a decline,
+   not the conclusion (`references/bootstrap-notes.md`).
 **Silence ratifies items 1, 2 and 4 — never item 3.** Tier, capability classes
 and declines are proposed from evidence, defaulted soundly and reversible, so
 "dale" or no answer accepts them and the spec records `ratified_by: silence`.
-Invariants are the one item with no sound default: "what must never happen"
-cannot be inferred from an inventory, and a seed list accepted by silence puts
-the framework's most load-bearing artifact into the spec on the strength of
-nobody objecting. If item 3 goes unanswered, the bootstrap completes with an
+Why invariants have no sound default: `references/bootstrap-notes.md`. If item 3 goes unanswered, the bootstrap completes with an
 EMPTY invariant set and that gap named in the report — honest, and better than
 invariants nobody ratified.
 
@@ -191,11 +162,7 @@ requirements — is DERIVED and merely REPORTED in the gap report. Do not ask.
 
 ### Phase 3 — Scaffold
 
-**`chmod u+w` anything copied out of the installed skill directory.** The
-installed TCB is read-only (install.sh leaves it that way so an incidental write
-fails loudly instead of silently), and `cp` preserves mode — so a template
-copied into the target repo arrives read-only and the very next edit to fill its
-slots fails with EACCES. Copy, then make writable, then fill.
+**`chmod u+w` anything copied out of the installed skill directory** (the installed TCB is read-only and `cp` preserves mode, so the next slot fill fails with EACCES): copy, make writable, then fill.
 
 Write the spec, directories, and the AGENTS.md routing contract (Contract
 output 1–2b) — every `<slot>` in the template filled from a ratified Phase-2
@@ -238,61 +205,32 @@ that ships to it, or the fact that it has none (§8).
 Severity is impact-based for the tier. Nothing is omitted for being
 embarrassing, and "not applicable" is a legal state ONLY with its reason.
 
-**A gap whose mechanism this org has never run is a demo before it is a plan
-task.** `demos/INDEX.md` lists the properties already made executable and the
-vehicle each travels by ([A] per repo, [B] once per org). A [B] row is not a
-repo task at all — the repo only owes participation in a control installed
-elsewhere, and writing it as a per-repo task produces a plan the team cannot
-execute.
+**A gap whose mechanism this org has never run is a demo before it is a plan task** (`demos/INDEX.md`; a [B] row is a participation in a control installed elsewhere, never a per-repo task; `references/bootstrap-notes.md`).
 
 ### Phase 5 — Refactor plan (the ratchet, auto-populated)
 Every dimension whose Phase-4 row shows a gap MUST produce a task — the plan
 is generated from the gap report, not from recollection. Baseline task set,
 ordered by leverage:
-1. fitness checks (import bans, forbidden calls in core) — days of work,
-   permanent payoff, zero behavior change;
-2. clock/random/ID injection on critical paths;
-3. extract the first pure decision core (the highest-risk calculation);
-4. outbox/journal on external effects + table-driven recovery tests;
-5. provenance headers + advisory lane wiring;
-6. seed the incident-fixture corpus from the last known incidents;
-7. reconciliation job for the primary source-of-truth pair;
-8. fuzz targets on every decode/parse boundary (checked-in seed corpus,
-   wired into the repo's fuzz lane);
-9. mutation advisory baseline over the core packages (TREND, never a gate);
-10. benchmark baseline of the hot path with a versioned workload (relative
-    regression only — SIGNAL);
-11. open-loop load baseline + soak lane (dimension 25) — `benchmarks/load/baseline.md`
-    with the MEASURED saturation point, wired as `make load` / `make soak`.
-    Item 10 measures the delta, this measures the ceiling: a relative check on
-    a hot path nobody has driven to saturation reports a healthy percentage
-    right up to the knee, and the soak lane is the only one of the two that
-    can see a degradation whose unit is hours.
+Read `references/baseline-plan-tasks.md` for the eleven-item list (fitness
+checks first ... open-loop load baseline + soak lane last); every item is owed
+unless declined with a rationale.
 This list is the MINIMUM: a plan that omits any dimension without an
 explicit declined-with-rationale entry is an incomplete bootstrap — the
 human should never have to ask "where is the fuzzing?". Tasks a cheap model
-can do are tagged `ambiguity: none` and handed to `prod-implement`; design
-decisions stay `open` with the human. State explicitly which gaps the plan
+can do are tagged `ambiguity: none` and go to `prod-spec`, which resolves the plan task into the
+`resolved-context` (`_shared/formats/resolved-context.md`) `prod-implement`
+requires; bootstrap writes none. Design decisions stay `open` with the human. State explicitly which gaps the plan
 does NOT cover and why.
 
-**A load or chaos gap is closed by the procedure, never by a script somebody
-improvises.** `references/chaos-load-framework.md` is what a §25 or §26 plan
-task executes: the steady state declared first, the detector calibrated before
-the subject, and the controls that make the result falsifiable. Its step 5 is
-the one that saves the most time here — the faults are DERIVED from the
-capability class's scenario checklist, so nobody has to invent a fault list.
+**A load or chaos gap is closed by the procedure in `references/chaos-load-framework.md`, never by an improvised script** (faults are DERIVED from the capability class's scenario checklist).
 
 ### Phase 6 — EXECUTE (the default; planning alone is not a deliverable)
-A gap identified and left as a plan item is a bootstrap that did half its job.
+
 Every task from Phase 5 whose `ambiguity` is `none` or `low` is DISPATCHED and
 driven to completion in this same run, per `references/dispatch.md`: one
 `prod-implementer` per task in its own git worktree branched from the default
 branch (parallel where independent), `prod-mechanic` for the mechanical
-baselines. What is missing gets BUILT — the scenario tests for every untested
-checklist entry, the fuzz targets on every decode boundary, the mutation
-baseline, the missing security gates, the benchmark baseline and its versioned
-workload, the tracing/observability wiring, the integration lane, the
-compatibility check, the runbooks.
+baselines. What is missing gets BUILT (scenario tests, fuzz targets, mutation and benchmark baselines, security gates, tracing, the integration lane, runbooks; `references/bootstrap-notes.md`).
 
 Rules for this phase:
 - **Only `ambiguity: open` reaches the human**, and only as a decision with a
@@ -318,33 +256,21 @@ Rules for this phase:
 
 ## Toolchain support — check this BEFORE promising a gate
 
-`_shared/probes/verify-standard.sh` implements the **Go** toolchain only. About
-sixty of its lines are `go build ./...`, `go test`, `--include='*.go'`,
-`//go:build` tags, golangci-lint and Go coverage profiles.
+`_shared/probes/verify-standard.sh` implements the **Go** toolchain only. 
 
 It now REFUSES to run on anything else (`PROD_LANG` detection, exit 2) rather
-than emitting rows that measure its own blind spot. Measured against a C++/CMake
-repo with the guard disabled: `PASS 3  FAIL 52  NA 2`. Fifty-two rows saying
-nothing about the code, and the one real finding among them unfindable.
+than emitting rows that measure its own blind spot. 
 
 So on a non-Go repo, phase 1 of this skill still works — the inventory, the
 Q&A, the gap report and the plan are language-agnostic, and so is most of the
 standard (liability registries with owner+expiry, the scenario matrix, runbook
 citations that resolve, SLOs, observability contracts, ratification packages,
-workflow validation, secret scanning, SBOM, the per-commit evidence record).
-What does NOT exist yet is the executable gate.
+workflow validation, secret scanning, SBOM, the per-commIt REFUSES to run on anything else (`PROD_LANG` detection, exit 2) rather than emitting rows that measure its own blind spot (`references/bootstrap-notes.md`).
 
-**Do not scaffold a `scripts/verify-standard.sh` into a non-Go repo.** A vendored
-probe that refuses to run is a gate the repo believes it has and does not. Say
-so in the gap report as its own row, at the severity it deserves, and make the
+
 toolchain a plan task.
 
-Adding a toolchain means giving it the equivalent of every language-bound row —
-build, unit tests, race (TSan for C++), coverage plus the per-package ratchet,
-lint (clang-tidy), fuzz (libFuzzer), benchmarks (google-benchmark) — and wiring
-them in. A row with no equivalent becomes an explicit, ratified N/A with a
-reason. Never a silent skip: that is the one change that would make the probe
-worse than absent.
+Adding a toolchain means an equivalent for every language-bound row (build, tests, race, coverage ratchet, lint, fuzz, benchmarks). A row with no equivalent becomes an explicit, ratified N/A with a reason, never a silent skip: that would make the probe worse than absent (`references/bootstrap-notes.md`).
 
 ## Guardrails
 
@@ -356,71 +282,17 @@ worse than absent.
   - If the human is absent or answers stall, park everything produced so far
     in a branch and BAIL with state — a half-ratified spec is not a spec.
 
-## Field notes — five repos, one session (2026-08-23)
+## Field notes — read `references/field-notes.md` when installing a gate or its CI job
 
-Every line below was paid for once. None of it is theory.
-
-### The warn-first gate, without creating a fail-open
-
-A bootstrap installs a gate that measures ~30 real failures on day one, and the
-guardrail above forbids reddening anything. That is a fail-open by
-construction, so build it honestly:
-
-- **The job NAME says it gates nothing** (`verify-standard-report-only`).
-  Hiding `continue-on-error: true` behind a reassuring name is the defect.
-- **Register the fail-open as debt with an owner and an expiry**, and make the
-  expiry redden something that ACTUALLY BLOCKS — the registry checker runs in
-  the REQUIRED lane, so a lapsed entry turns a required check red on its own.
-  Without that, the "temporary" report is permanent and nothing notices.
-- **Never `|| true` to make the check green.** A green check over a failing
-  probe is a fail-open that also LOOKS clean, which is strictly worse.
-- **`continue-on-error: true` does NOT render the check neutral.** Measured:
-  the PR list shows a red X and `gh pr checks` reports `bucket=fail`. It does
-  not block, but a reviewer sees red — so the PR body MUST say the red is
-  expected and why, or the work reads as broken.
-
-### Measuring the baseline
-
-**Never measure the "before" in the working repo after vendoring the probe.**
-The before-tree then contains part of the after, and the probe's own file is
-exactly what makes some rows pass. Use a clean worktree of the base branch.
-This was caught in review on one repo and had silently inflated its reported
-improvement by a row.
-
-### Do not re-author the selftests
-
-Vendor `_shared/probes/non-vacuity-selftest.sh`. Three repos wrote their own in
-one session and all three shipped the SAME defect — a control case asserting
-with `grep -qF ""`, which matches every input, so the control of the
-non-vacuity checker was itself vacuous in both directions.
-
-### CI jobs a bootstrap adds
-
-- **Pool**: anything that does not talk to a Docker daemon belongs on the
-  medium pool. `clc-ci-large` is 3 nodes at one runner each, org-wide; parking
-  non-docker work there starves the fleet. One repo's bootstrap copied the
-  local pattern and put three jobs on a three-slot pool.
-- **`timeout-minutes`**: declare it. Measured, the full probe takes 19-29 min
-  on a ~1 vCPU runner; with no bound the job inherits GitHub's 6-hour default,
-  and while it runs it BLOCKS `gh run rerun --failed` for every other job in
-  that workflow.
-- **Lint budgets**: a `timeout: 5m` over a lint that takes 25s warm is not the
-  margin it looks like — the budget covers package LOADING, which any cache
-  invalidation blows.
-
-### A toolchain bump is not a one-line change to CI
-
-Changing go.mod's `go` directive invalidates `actions/setup-go`'s cache key, so
-the FIRST run recompiles everything. Measured on one repo: every job 2-4x
-slower and lint timing out at 5m01s, then **25s** on rerun with a warm cache.
-Before touching any config when a bump reddens CI, compare job durations
-PR-to-PR: if EVERY job slowed, it is the cache, and a rerun is the experiment.
-
-Separately: **a vulnerability count is a property of the toolchain.** Same tree
-measured 22 / 6 / 0 called vulnerabilities under go1.26.0 / .5 / .6, and CI
-installs whatever literal sits in go.mod. Never quote a count without naming
-the version beside it — the probe's `vuln-scan` row now does this and flags a
-mismatch between the running toolchain and the pinned one.
+Standing rules from five measured repos: the warn-first job NAME says it
+gates nothing (`verify-standard-report-only`), its fail-open is registered as
+debt whose expiry reddens a REQUIRED check, and `|| true` is never used to make
+it green; never measure the "before" in the working repo after vendoring the
+probe (use a clean worktree of the base); vendor
+`_shared/probes/non-vacuity-selftest.sh`, never re-author it; declare
+`timeout-minutes` and put non-docker jobs on the medium pool; and name the
+toolchain version beside any vulnerability count. The reasoning and the
+measurements are in the file.
 
 ## Bail
 

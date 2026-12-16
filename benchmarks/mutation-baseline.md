@@ -32,6 +32,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `ci-mutation-shard-selftest.sh` | 42 |
 | `counts-selftest.sh` | 17 |
 | `coverage-ratchet-selftest.sh` | 9 |
+| `destructive-guard-selftest.sh` | 774 |
 | `diagnostic-evidence-selftest.sh` | 4 |
 | `doc-templates-selftest.sh` | 79 |
 | `doctor-selftest.sh` | 28 |
@@ -67,7 +68,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `prepush-guard-selftest.sh` | 103 |
 | `prepush-summary-selftest.sh` | 18 |
 | `prepull-pinned-images-selftest.sh` | 13 |
-| `pull-pinned-image-selftest.sh` | 15 |
+| `pull-pinned-image-selftest.sh` | 20 |
 | `fetch-pinned-selftest.sh` | 16 |
 | `probe-excludes-selftest.sh` | 6 |
 | `probe-false-fail-selftest.sh` | 266 |
@@ -85,8 +86,9 @@ master CI evidence (per-shard results.tsv) when it does.
 | `single-suite-run-a-selftest.sh` | 49 |
 | `single-suite-run-b-selftest.sh` | 32 |
 | `single-suite-run-c-selftest.sh` | 25 |
+| `skill-impact-selftest.sh` | 39 |
 | `skill-sql-live-selftest.sh` | 193 |
-| `skill-weight-selftest.sh` | 196 |
+| `skill-weight-selftest.sh` | 201 |
 | `skills-static-selftest.sh` | 39 |
 | `template-digest-selftest.sh` | 32 |
 | `probe-self-gate-selftest.sh` | 29 |
