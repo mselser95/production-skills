@@ -432,5 +432,116 @@ scan_ scan-job-output-missing-red 1 < <(scan_wf '      other: x' 'bash scripts/v
 # without the flag the same unscanned workflow is accepted (rule 8 is opt-in)
 case_ scan-flag-off-green 0 < <(scan_wf '      other: x' 'echo skip' '${{ github.sha }}')
 
+# rule 9: an attest step never shares a job with a `run:` build step (SLSA Build L3)
+att9() { # <run line> -> one job holding the write scopes, a run step, and the attest step
+cat <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  b:
+    permissions:
+      id-token: write
+      attestations: write
+      contents: read
+    steps:
+      - run: $1
+      - uses: actions/attest@${sha}
+        with:
+          subject-path: svc-bin
+EOF2
+}
+case_ r9-go-build-with-attest-red 1 < <(att9 'go build -o svc-bin ./cmd/x')
+case_ r9-make-with-attest-red 1 < <(att9 'make build')
+case_ r9-docker-build-with-attest-red 1 < <(att9 'docker build -t x .')
+case_ r9-verify-run-with-attest-green 0 < <(att9 'bash scripts/verify-attestation.sh svc-bin --repo o/r')
+case_ r9-split-jobs-green 0 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  build:
+    steps:
+      - run: go build -o svc-bin ./cmd/x
+  attest:
+    needs: [build]
+    permissions:
+      id-token: write
+      attestations: write
+      contents: read
+    steps:
+      - uses: actions/attest@${sha}
+        with:
+          subject-path: svc-bin
+EOF2
+case_ r9-block-run-build-red 1 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  b:
+    permissions:
+      id-token: write
+      attestations: write
+      contents: read
+    steps:
+      - run: |
+          set -e
+          CGO_ENABLED=0 go build -trimpath -o svc-bin ./cmd/x
+      - uses: actions/attest-build-provenance@${sha}
+        with:
+          subject-path: svc-bin
+EOF2
+case_ r9-local-reusable-caller-green 0 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  docker-build:
+    permissions:
+      id-token: write
+      attestations: write
+      contents: read
+    uses: ./.github/workflows/build-attest.yaml
+EOF2
+
+# local reusable workflow: accepted ONLY at job level with the exact workflows/<f>.y(a)ml shape
+case_ r9-step-level-local-action-red 1 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  b:
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: ./.github/actions/x
+EOF2
+case_ r9-job-level-traversal-red 1 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  b:
+    permissions:
+      id-token: write
+      attestations: write
+      contents: read
+    uses: ./.github/workflows/../../evil.yml
+EOF2
+case_ r9-job-level-yml-green 0 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  b:
+    permissions:
+      id-token: write
+      attestations: write
+      contents: read
+    uses: ./.github/workflows/build-attest.yml
+EOF2
+
 [[ "$fails" -eq 0 ]] || { printf 'workflow-permissions-fitness-selftest: %d FAIL\n' "$fails" >&2; exit 1; }
 echo "workflow-permissions-fitness-selftest: all cases behaved"

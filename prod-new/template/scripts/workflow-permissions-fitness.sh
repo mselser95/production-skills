@@ -34,7 +34,15 @@
 #      `steps.<id>.outputs.digest`. The shipped image, not only a PR binary, must
 #      carry provenance bound to its digest (SLSA gap 1,
 #      notes/fronts/security-image-attestation.md); a build whose digest nothing
-#      consumes attests nothing.
+#      consumes attests nothing;
+#   9. AN ATTEST STEP IN THE SAME JOB AS A `run:` BUILD STEP (SLSA Build L3: the
+#      build must not share a job, so not the OIDC token path, with the attestation).
+#      A job holding `actions/attest` / `actions/attest-build-provenance` and a
+#      `run:` that builds (go build/install, docker build, make, npm/pnpm/yarn,
+#      cargo build, pip install, mvn, gradle, bazel, cmake, ...) is a FAIL: build in
+#      one job (or a reusable workflow, build-attest.yaml) and attest in another.
+#      `docker/build-push-action` (a `uses:` step) in the attesting job is the one
+#      sanctioned shape: buildkit never sees the runner's token.
 #
 # OPT-IN `--strict-run-exprs` adds a 7th rule: NO `${{ ... }}` of any kind inside a
 # `run:` value or block (a matrix value, `github.base_ref`, `github.event_name` are
@@ -105,15 +113,19 @@ out=$(awk -v strict="$strict" -v imgscan="$imgscan" '
       if (imgscan == 1 && index(joboutdig, "steps." sid[i] ".outputs.digest") == 0)
         bad("job " job ": image build `" sid[i] "` is not exported as `outputs: digest: ${{ steps." sid[i] ".outputs.digest }}`, so no scan job can judge the attested image (--require-image-scan)")
     }
+    for (i = 1; i <= stepn; i++) if (isattest[i]) hasattest = 1
+    if (hasattest && tolower(jobrun) ~ BUILDRE)
+      bad("job " job ": an attest step shares the job with a `run:` build step -- the build could tamper with what is attested (SLSA Build L3): build in a separate job or reusable workflow and attest there (rule 9)")
+    hasattest = 0; jobrun = ""
     stepn = 0; reset(sid); reset(isbuild); reset(isattest); reset(attdig)
     for (s in jelev)
       if (!(s in ALLOW)) bad("job " job ": `" s ": write` has no row in the allowlist (never allowed here)")
       else {
-        ok = 0
+        ok = jlocal
         for (a in juses) if (allowed(s, a)) ok = 1
         if (!ok) bad("job " job ": `" s ": write` but no step uses an action that needs it (" ALLOW[s] ")")
       }
-    reset(jelev); reset(juses); job = ""; joboutdig = ""
+    reset(jelev); reset(juses); job = ""; joboutdig = ""; jlocal = 0
   }
   function endfile() {
     flush_job()
@@ -134,6 +146,10 @@ out=$(awk -v strict="$strict" -v imgscan="$imgscan" '
     ALLOW["id-token"]     = "actions/attest-build-provenance actions/attest aws-actions/configure-aws-credentials google-github-actions/auth azure/login"
     ALLOW["attestations"] = "actions/attest-build-provenance actions/attest"
     ALLOW["packages"]     = "docker/login-action docker/build-push-action"
+    # A JOB-level `uses: ./.github/workflows/<x>.y(a)ml` (full value, no path segments) is a local reusable
+    # workflow: its OWN jobs are scanned by this same pass, the caller only grants (jlocal). Never a step-level
+    # allowance: a local composite action (`uses: ./.github/actions/x`) in a write job stays refused.
+    BUILDRE = "(^|[^a-z0-9_-])(go[[:space:]]+(build|install)|docker[[:space:]]+(build|buildx)|make|npm[[:space:]]+(run|ci|install|build)|pnpm|yarn|cargo[[:space:]]+build|pip[0-9]?[[:space:]]+(install|wheel)|python[0-9]?[[:space:]]+-m[[:space:]]+build|mvn|gradle|bazel|cmake|tsc|webpack)([^a-z0-9_-]|$)"
   }
   FNR == 1 {
     if (NR > 1) endfile()
@@ -143,7 +159,7 @@ out=$(awk -v strict="$strict" -v imgscan="$imgscan" '
   /^[[:space:]]*#/ { next }
   {
     ind = match($0, /[^ ]/) - 1
-    if (inrun) { if (ind > runind) { chk_inject($0); next } else inrun = 0 }
+    if (inrun) { if (ind > runind) { chk_inject($0); if (job != "") jobrun = jobrun "\n" $0; next } else inrun = 0 }
     if (inperm) {
       if (ind > permind) {
         v = $0; sub(/[[:space:]]+#.*$/, "", v)
@@ -182,6 +198,7 @@ out=$(awk -v strict="$strict" -v imgscan="$imgscan" '
       }
       if (nc ~ /^[[:space:]]*(-[[:space:]]+)?uses:/) {
         u = nc; sub(/^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*/, "", u); gsub(/["\047]/, "", u); sub(/@.*$/, "", u)
+        if (job != "" && ind == jind + 2 && nc !~ /^[[:space:]]*-/ && u ~ /^\.\/\.github\/workflows\/[^\/]+\.ya?ml$/ && u !~ /\.\./) jlocal = 1
         split(u, seg, "/"); if (job != "") juses[seg[1] "/" seg[2]] = 1
         if (job != "" && stepn > 0) {
           if (seg[1] "/" seg[2] == "docker/build-push-action") isbuild[stepn] = 1
@@ -195,7 +212,7 @@ out=$(awk -v strict="$strict" -v imgscan="$imgscan" '
       runind = ind + (($0 ~ /^[[:space:]]*-[[:space:]]+run:/) ? 2 : 0)
       sub(/[[:space:]]+#.*$/, "", nc); rv = nc; sub(/^[[:space:]]*(-[[:space:]]+)?run:[[:space:]]*/, "", rv)
       if (rv ~ /^[|>][-+0-9]*$/) inrun = 1
-      else chk_inject($0)
+      else { chk_inject($0); if (job != "") jobrun = jobrun "\n" rv }
     }
   }
   function chk_inject(l) {

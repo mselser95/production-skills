@@ -864,11 +864,11 @@ WFTEXT = open(m + "/.github/workflows/monorepo-ci.yml").read()
 root = load_yaml(WFTEXT)
 DIRS = {"go": "template/.github/workflows", "python": "modules/service-python/template/.github/workflows",
         "rust": "modules/service-rust/.github/workflows"}
-EXPECT = {"go": ["ci.yaml", "nightly.yaml", "pr.yaml"], "python": ["python-unit.yml"], "rust": ["rust-unit.yml"]}
+EXPECT = {"go": ["build-attest.yaml", "ci.yaml", "nightly.yaml", "pr.yaml"], "python": ["python-unit.yml"], "rust": ["rust-unit.yml"]}
 MAKEFILE = {"go": "template/Makefile", "python": "modules/service-python/template/Makefile", "rust": "modules/service-rust/Makefile"}
 TARGETS = {"go": "verify", "python": "verify", "rust": "image fetch gates", "ts": "test"}
 EXC = {"go": [   # (README name, the item as the reader keys it, file, job, step): ONE occurrence each
-        ('go build', 'go build -trimpath -o svc-bin ./cmd/<SERVICE>', 'pr.yaml', 'attest-build', '#2'),
+        ('go build', 'go build -trimpath -o svc-bin ./cmd/<SERVICE>', 'pr.yaml', 'build-binary', '#2'),
         ('go test', 'go test -race -count=25 -timeout=20m ./...', 'nightly.yaml', 'soak', '#2'),
         ('install actionlint', 'install actionlint', 'pr.yaml', 'verify-standard-group', 'Install probe tooling (static group)'),
         ('install gitleaks', 'install gitleaks', 'ci.yaml', 'secret-scan', 'secret scanning (blocking)'),
@@ -890,14 +890,14 @@ EXC = {"go": [   # (README name, the item as the reader keys it, file, job, step
         ('script scripts/changed-line-coverage.sh', 'script scripts/changed-line-coverage.sh', 'pr.yaml', 'changed-line-coverage', '#3'),
         ('script scripts/coverage.sh', 'script scripts/coverage.sh', 'pr.yaml', 'changed-line-coverage', '#2'),
         # verify-attestation checks the attestation the root leg never makes (attest-build-provenance is excepted below; its signer workflow is the unit repo's pr.yaml)
-        ('script scripts/verify-attestation.sh', 'script scripts/verify-attestation.sh', 'pr.yaml', 'attest-build', '#4'),
+        ('script scripts/verify-attestation.sh', 'script scripts/verify-attestation.sh', 'pr.yaml', 'attest-build', '#3'),
         ('script scripts/vuln-scan.sh', 'script scripts/vuln-scan.sh', 'ci.yaml', 'image-scan', '#2'),
         ('script scripts/verify-standard.sh', 'script scripts/verify-standard.sh', 'pr.yaml', 'verify-standard', 'Merge the groups and decide'),
         ('script scripts/verify-standard.sh', 'script scripts/verify-standard.sh', 'pr.yaml', 'verify-standard-group', 'Verify this group of the production standard'),
-        ('uses actions/attest-build-provenance', 'uses actions/attest-build-provenance', 'pr.yaml', 'attest-build', '#3'),
-        ('uses docker/build-push-action', 'uses docker/build-push-action', 'ci.yaml', 'docker-build', '#2'),
-        ('uses docker/setup-buildx-action', 'uses docker/setup-buildx-action', 'ci.yaml', 'docker-build', '#1'),
-        ('uses actions/attest-build-provenance', 'uses actions/attest-build-provenance', 'ci.yaml', 'docker-build', '#4'),
+        ('uses actions/attest', 'uses actions/attest', 'pr.yaml', 'attest-build', '#2'),
+        ('uses docker/build-push-action', 'uses docker/build-push-action', 'build-attest.yaml', 'build-attest', '#2'),
+        ('uses docker/setup-buildx-action', 'uses docker/setup-buildx-action', 'build-attest.yaml', 'build-attest', '#1'),
+        ('uses actions/attest', 'uses actions/attest', 'build-attest.yaml', 'build-attest', '#4'),
         ], "python": [], "rust": []}
 # actions/cache/restore and /save: the Rust unit workflow caches its fetched crates between runs; the root leg refetches (make fetch) every time, which changes the time and no verdict
 PLUMB_USES = {"actions/checkout", "actions/upload-artifact", "actions/download-artifact", "actions/cache", "actions/cache/restore", "actions/cache/save"}
@@ -1055,11 +1055,16 @@ def classify(stmt, installed):
 def W(where):
     return "%s job %s step %s" % where
 
-def unit_items(wf, fname):
+def unit_items(wf, fname, local=()):
     items = []
     for jn, job in wf["jobs"].items():
         where = (fname, jn, "-")
         if "uses" in job:
+            # a LOCAL reusable workflow that is itself one of this unit's workflow files: its steps are read
+            # (and compared) as that file's own items, so the calling job adds none (an absent file stays unknown)
+            lu = str(job["uses"])
+            if lu.startswith("./.github/workflows/") and lu[len("./.github/workflows/"):] in local:
+                continue
             items.append(("step job-level uses " + str(job["uses"]), {"unknown": True}, where)); continue
         installed = set()
         for si, st in enumerate(job.get("steps", [])):
@@ -1216,7 +1221,7 @@ for lang, d in DIRS.items():
             bad.append("%s: the expected unit workflow %s/%s is missing: renamed or removed, decide its items" % (lang, d, f))
     items = []
     for f in files:
-        items += unit_items(load_yaml(open(os.path.join(full, f)).read()), f)
+        items += unit_items(load_yaml(open(os.path.join(full, f)).read()), f, files)
     units[lang] = items
     mk = os.path.join(pn, MAKEFILE[lang])
     rules, risky = prereqs(mk) if os.path.exists(mk) else ({}, {})

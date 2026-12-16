@@ -140,72 +140,20 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
 
+  # Build + attest run in the REUSABLE workflow build-attest.yaml (SLSA Build L3
+  # shape): the caller passes inputs only and cannot put a step beside the OIDC
+  # token; the attestation's signer workflow is build-attest.yaml. This job only
+  # grants the scopes the callee may use (a callee cannot exceed its caller's
+  # permissions) and republishes its digest output for image-scan.
   docker-build:
     needs: [production-gates]
-    runs-on: ubuntu-latest
-    # The digest the build step produced, handed to image-scan so it judges the
-    # image that is attested, not whatever tarball happens to be at hand.
-    outputs:
-      digest: ${{ steps.build.outputs.digest }}
-    # The ONLY job with write scopes: id-token (Sigstore OIDC) and attestations
-    # (store the attestation) are what actions/attest-build-provenance needs, and
-    # nothing else here may use them (workflow-permissions-fitness enforces both).
     permissions:
       contents: read
       id-token: write
       attestations: write
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      # SBOM attestations need buildkit, not the classic docker builder.
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-        with:
-          # buildkit from mirror.gcr.io BY DIGEST: the default docker.io/moby/buildkit pull is refused anonymously (403 on
-          # auth.docker.io/token). template-workflow-pins.sh (R7) enforces it.
-          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
-      # Third-party action: pinned to a full commit SHA (template-workflow-pins.sh
-      # enforces it). `push: false`: the template configures no registry, so the
-      # image is exported as an OCI layout tarball and its DIGEST is the identity
-      # that is attested. `sbom: true` embeds an SPDX SBOM of the IMAGE (not the
-      # source tree, which the `sbom` job covers) as an attestation manifest.
-      # `id: build` is load-bearing: the attest step below consumes
-      # steps.build.outputs.digest (workflow-permissions-fitness rule 6: a build step whose
-      # digest nothing attests is a FAIL).
-      - id: build
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: docker/Dockerfile
-          build-args: |
-            GIT_SHA=${{ github.sha }}
-            BUILD_TIME=${{ github.event.head_commit.timestamp }}
-          push: false
-          sbom: true
-          tags: svc:${{ github.sha }}
-          outputs: type=oci,dest=/tmp/svc-image.oci.tar
-      # Fail closed: an empty or malformed digest would attest nothing real.
-      - name: image digest is recorded
-        run: |
-          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "build produced no image digest: '$DIGEST'" >&2; exit 1; }
-          echo "image digest: $DIGEST"
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-      # Provenance of the IMAGE, by digest (SLSA gap 1: what is attested is what
-      # ships). No push-to-registry: no registry is configured here. A service
-      # that pushes sets `push: true` above, `subject-name` to the registry
-      # reference (no tag) and `push-to-registry: true`, and a deploy step runs
-      # `gh attestation verify oci://<ref>@<digest> --repo <owner/repo>`.
-      - uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018 # v1.4.4
-        with:
-          subject-name: svc-image
-          subject-digest: ${{ steps.build.outputs.digest }}
-      # The same OCI tarball, for image-scan (a read-only job: the write scopes
-      # above stay in this one).
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: svc-image-oci
-          path: /tmp/svc-image.oci.tar
-          retention-days: 7
-          if-no-files-found: error
+    uses: ./.github/workflows/build-attest.yaml
+    with:
+      image-tag: svc:${{ github.sha }}
 
   # grype over the BUILT image (the OCI tarball docker-build exported), by the
   # digest that is attested, through the same vuln-gate.sh allowlist rules as

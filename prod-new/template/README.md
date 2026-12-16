@@ -97,14 +97,14 @@ rather than quietly checking less.
 
 ## Verifying an image before it runs
 
-`ci.yaml`'s `docker-build` job builds the image with an SBOM and attests its
+`ci.yaml`'s `docker-build` job calls the reusable `build-attest.yaml`, which builds the image with an SBOM and attests its
 provenance by digest; `image-scan` scans that same digest. The template ships no
 deploy pipeline, so the verification is a script a deployer runs:
 
     make verify-image IMAGE=<registry/name>@sha256:<hex> REPO=<owner>/<repo>
 
 (`scripts/verify-image.sh verify`). It runs `gh attestation verify oci://<image>
---repo <owner>/<repo> --signer-workflow <owner>/<repo>/.github/workflows/ci.yaml
+--repo <owner>/<repo> --signer-workflow <owner>/<repo>/.github/workflows/build-attest.yaml
 --source-ref refs/heads/main --deny-self-hosted-runners --predicate-type https://slsa.dev/provenance/v1` and refuses a tag (mutable),
 an image with no attestation, one signed by another workflow or repository,
 one built from any ref other than the release ref (`VERIFY_SOURCE_REF`, default

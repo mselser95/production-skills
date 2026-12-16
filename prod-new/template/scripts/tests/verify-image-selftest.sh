@@ -9,7 +9,7 @@ gate="${VERIFY_IMAGE_GATE:-$here/verify-image.sh}"
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 fails=0
 D1=$(printf 'a%.0s' $(seq 64)); D2=$(printf 'b%.0s' $(seq 64))
-IDENT="o/r/.github/workflows/ci.yaml"
+IDENT="o/r/.github/workflows/build-attest.yaml"
 cat > "$tmp/stub" <<STUB
 #!/usr/bin/env bash
 subj=\$1; shift

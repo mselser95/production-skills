@@ -4666,7 +4666,7 @@ PYSBOM
   # this file refuses elsewhere. A granted waiver is a human exemption from the
   # obligation, so it outranks every diagnostic FAIL below it; only real
   # provenance (PASS) outranks it.
-  if grep -qE "cosign[[:space:]]+attest|--provenance=true|actions/attest-build-provenance" <<<"$wf_exec"; then
+  if grep -qE "cosign[[:space:]]+attest|--provenance=true|actions/attest(-build-provenance)?@" <<<"$wf_exec"; then
     row "artifact-provenance" PASS "an attestation-PRODUCING step is present (signing alone does not satisfy this row)"
   elif waived artifact-provenance-signing; then
     row "artifact-provenance" NA "live waiver with owner+expiry in registries/waivers.yaml"

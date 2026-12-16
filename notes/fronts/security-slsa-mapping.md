@@ -82,13 +82,23 @@ Evidence paths are relative to `prod-new/template/`.
 | B-L2.4 | (hardening, not a SLSA requirement) least privilege on the build token | MET | top-level `permissions: contents: read` (`ci.yaml:8`, `pr.yaml:8`, `nightly.yaml:12`), elevated scopes only on the attest job; enforced by `scripts/workflow-permissions-fitness.sh` |
 | B-L2.5 | (hardening, not a SLSA requirement) build deps pinned | MET | every action at a 40-hex SHA (`ci.yaml:18`, `pr.yaml:323`), enforced by `scripts/actions-pinned-fitness.sh`; base images by digest (`docker/Dockerfile:4,30`, `scripts/image-pinned-fitness.sh`) |
 | B-L3.1 | Requirement "Isolated": runs isolated, ephemeral, no cache poisoning | PLATFORM-MET for GitHub-hosted runners (a platform property; GitHub's page says attestation alone is L2, so I do not credit L3 here); no self-hosted runners in the template. Watch item: the attest job uses `setup-go` `cache: true`, and the spec's no-cache-poisoning clause is the platform's to guarantee, not the template's |
-| B-L3.2 | Signing secrets unreachable from user build steps | NOT MET | the attest step runs inside the same job and VM as the user's `go build` (`pr.yaml:310-325`): user steps share the job's OIDC token ability. Needs the reusable-workflow shape |
-| B-L3.3 | Requirement "Provenance is Unforgeable" (user steps cannot alter provenance fields) | NOT MET | same cause; a modified workflow in a PR can attest anything it builds, and verification pins the caller workflow path, which the PR itself controls |
+| B-L3.2 | Signing secrets unreachable from user build steps | MET for the IMAGE (2026-12-15); NOT MET for the PR binary | the image is built and attested by the reusable `.github/workflows/build-attest.yaml` (called from `ci.yaml` `docker-build`): the caller supplies inputs only, the build is `docker/build-push-action` (buildkit, which never sees the runner's OIDC token) and no `run:` build step shares the attesting job (workflow-permissions-fitness rule 9, fixture-proven RED). The PR binary's `attest-build` job is split from its build (`build-binary`) so no build step runs beside the OIDC token, but its signer workflow is `pr.yaml` itself |
+| B-L3.3 | Requirement "Provenance is Unforgeable" (user steps cannot alter provenance fields) | MET for the image when verified with `--signer-workflow <owner>/<repo>/.github/workflows/build-attest.yaml` (`verify-image.sh` default); NOT MET for the binary | a PR can still edit `build-attest.yaml` in the same repo (a local reusable workflow is only as trusted as the repo's review of that file), so the L3 claim holds only with branch protection / CODEOWNERS on `.github/workflows/` and `--source-ref refs/heads/main`; the binary's verifier still pins `pr.yaml`, which the PR controls |
 | S-L1..L4 | Source track | NOT ASSESSED by the template | branch protection is a repo setting, not template content; no source attestation is produced or verified |
 
-**Level achieved: Build L2 for the PR-built binary**, with the consumer-side
-check now present. Not L3. Do not claim more: the levels are minimums across all
-requirements.
+**Level achieved (2026-12-15): Build L3 shape for the container image, Build L2
+for the PR-built binary.** The image path (build and attest in the reusable
+`build-attest.yaml`, verified with `--signer-workflow` on that path, release ref
+pinned, self-hosted runners denied) has the structure L3 needs. Still NOT earned
+as a complete L3 claim: (a) the reusable workflow lives in the same repo, so its
+integrity rests on review/branch protection of `.github/workflows/`, which the
+template cannot enforce (no ruleset as code); (b) `push: false` means the image
+has no registry digest, so nothing deployable is verified yet (gap 2); (c) the
+isolation of runs and no cache poisoning are GitHub-hosted-runner properties we
+rely on, not prove: a repo that moves the job to a self-hosted runner loses the
+claim (`--deny-self-hosted-runners` refuses it at verify time); (d) the
+PR binary stays L2 (signer `pr.yaml`). Do not claim more: the levels are
+minimums across all requirements.
 
 ## Gaps to L3 and beyond (ranked by value per cost)
 
@@ -104,10 +114,11 @@ requirements.
    attestation to find. Fix: a `release.yaml` on tag/main push, verified with
    `--source-ref refs/heads/main` (a documented flag; a PR attestation carries a
    pull-request ref, so the pin would refuse it, which is the point).
-4. **Same-job signing (L3).** Move build + attest into a reusable workflow
-   (`workflow_call`), call it from the repo, and verify with
-   `--signer-workflow` pointing at the reusable workflow's path. The caller can
-   no longer rewrite the signing step.
+4. **Same-job signing (L3).** DONE for the image (2026-12-15): `build-attest.yaml`
+   (`workflow_call`), called from `ci.yaml`, verified with `--signer-workflow` on
+   its path; `workflow-permissions-fitness` rule 9 keeps an attest step out of any
+   job that runs a build. Remaining: the PR binary (`pr.yaml`) and a reusable
+   workflow hosted in a separate, protected repo (the strongest form).
 5. **Verification at deploy.** The template has no deploy path to hook; the
    script is written to be called there. A cluster admission policy (Sigstore
    policy-controller, Kyverno `verifyImages`) is the durable form.
@@ -115,10 +126,10 @@ requirements.
    covers reproducible builds, deliberately not touched here.
 7. **Source track:** require branch protection / rulesets with review on main and
    record it; no verifier exists in the template.
-8. Attest action version is old (`v1.4.4`). The action's README says that from
-   v4 it is only a wrapper over `actions/attest` and that new implementations
-   should use `actions/attest`; the bump (and the choice between the two) is
-   for the dependency owner, not changed here.
+8. Attest action version was old (`v1.4.4`). DONE in the template (2026-12-15): both
+   attest steps use `actions/attest` v4.2.2 at its full commit SHA (tag verified
+   against the GitHub API). `prod-new`'s own repo pr.yaml (proof image) is not
+   changed here.
 
 ## What was implemented
 
