@@ -75,6 +75,7 @@ scripts/tests/changeset-check-selftest.sh	.
 scripts/tests/ci-duration-report-selftest.sh	.
 scripts/tests/ci-wall-trend-selftest.sh	.
 scripts/tests/ci-status-selftest.sh	.
+scripts/tests/ci-verified-by-selftest.sh	.
 scripts/tests/ds-gallery-selftest.sh	.
 scripts/tests/ds-ui-selftest.sh	.
 scripts/tests/evidence-record-selftest.sh	.

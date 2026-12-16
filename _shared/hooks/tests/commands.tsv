@@ -696,3 +696,41 @@ ask	bypass9-su-anywhere	feature	true && su -c 'rm -rf /' root
 ask	bypass9-su-anywhere	feature	printf x | xargs -n1 runuser -u u -- ls
 ask	bypass9-su-anywhere	feature	stdbuf -o0 runuser -l u -c ls
 allow	su-nearmiss	feature	git commit -m 'fix su -c handling'
+ask	narrow-funcbody	feature	f() { rm -rf /; }
+ask	narrow-funcbody	feature	f() { rm -rf /; }; f
+ask	narrow-funcbody	feature	function f() { rm -rf ~; }
+ask	narrow-funcbody	feature	function f { rm -rf /; }
+ask	narrow-funcbody	feature	a=(); f() { rm -rf /; }
+ask	narrow-funcbody	feature	x=() && rm -rf /
+ask	narrow-funcbody	feature	f() { cd /tmp/x; rm -rf build; }
+ask	narrow-funcbody	feature	f() { git reset --hard; }
+ask	narrow-funcbody	feature	f() { echo a; }; g() { rm -rf $HOME; }
+ask	narrow-funcbody	feature	f()\n{\n  rm -rf /\n}
+allow	narrow-funcbody	feature	f() { echo hi; }
+allow	narrow-funcbody	feature	x=(); echo done
+allow	narrow-funcbody	feature	log() { echo "$1" >&2; }; log start
+ask	narrow-trap	feature	trap 'rm -rf /' EXIT
+ask	narrow-trap	feature	trap "rm -rf ~" INT TERM
+ask	narrow-trap	feature	trap -- 'rm -rf "$T"' EXIT
+ask	narrow-trap	feature	trap 'bash -c "rm -rf /"' EXIT
+ask	narrow-trap	feature	trap 'git reset --hard' ERR
+ask	narrow-trap	feature	T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+ask	narrow-trap	feature	trap 'cd /tmp/x; git push' EXIT
+ask	narrow-trap	feature	builtin trap 'rm -rf /' EXIT
+allow	narrow-trap	feature	trap 'rm -rf ./build' EXIT
+allow	narrow-trap	feature	trap 'echo done' EXIT
+allow	narrow-trap	feature	trap - EXIT
+allow	narrow-trap	feature	trap '' INT
+ask	narrow-varpath	feature	"$bin/rm" -rf /
+ask	narrow-varpath	feature	"$bin/git" reset --hard
+ask	narrow-varpath	feature	"${bin}/sudo" git reset --hard
+ask	narrow-varpath	feature	"$bin/tool" run; $bin/tool run
+ask	narrow-varpath	feature	$bin/tool run
+ask	narrow-varpath	feature	"$bin/$name" run
+ask	narrow-varpath	feature	"$bin/*" run
+ask	narrow-varpath	feature	"$bin/r?" -rf /tmp/x
+allow	narrow-varpath	feature	"$bin/actionlint" .
+allow	narrow-varpath	feature	"$GOBIN/gitleaks" detect
+allow	narrow-varpath	feature	"$idir/go/bin/go" build ./...
+allow	narrow-funcbody	feature	function f() { echo hi; }
+allow	narrow-funcbody	feature	function g { echo hi; }
