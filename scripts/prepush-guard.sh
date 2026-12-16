@@ -11,6 +11,11 @@
 # WHAT IT RUNS, for the files changed between BASE and HEAD (what the push adds), in parallel, each with its own time:
 #   registry   a selftest added/renamed/changed or a benchmarks registry touched: every suite evidence-record resolves has a row in
 #              selftest-weights.tsv, suite-inputs.tsv and mutation-baseline.md, the baseline total is derived from its rows, counts.py --check
+#   clock-stale  any *.sh, or the clock-verdict checker / its allowlist, changed: scripts/clock-verdict-check.py --stale-only (a fix that makes an
+#              allowlist row obsolete must drop the row in the same commit: af205efb/5992250c; only STALE rows refuse, a finding is CI's)
+#   baseline-rows  the suites above that ran (or hold a passing stamp): their case count (the stamp's, scripts/suite-stamp.sh count; nothing runs twice)
+#              against benchmarks/mutation-baseline.md through scripts/mutation-baseline.sh --touched: a row more than 5 cases AND 10% below the count
+#              REFUSES (bf2f5166: 56db3cfc added 11 cases without raising the row, `attest` went red on master). A suite with no count is not judged.
 #   portab     a *.sh under _shared/ or prod-*/ changed: _shared/probes/bash-portability-selftest.sh (EMPTYARR, BASH4, PARSE ...)
 #   lint       every changed *.sh / .githooks file, `-x -S warning`, the severity `make lint` uses
 #   hygiene    any shell changed: gate-hygiene-fitness.sh over the repo's script dirs, and prepush-hygiene.sh (GREPQ-UNDER-PIPEFAIL, portable)
@@ -159,6 +164,10 @@ job() {
 if has '(^|/)[^/]*-selftest\.sh$|^benchmarks/(selftest-weights\.tsv|suite-inputs\.tsv|mutation-baseline\.md|prepush-extra-inputs\.tsv)$|^scripts/(evidence-record|counts)\.'; then
   git diff --name-only --no-renames --diff-filter=A "$base" "$head" | grep -E '(^|/)[^/]*-selftest\.sh$' > "$T/added" || true
   job registry "bash scripts/prepush-registry.sh $(tr '\n' ' ' < "$T/added")" 
+fi
+# ---- clock-verdict allowlist: a stale row (af205efb/5992250c) -----------------------------------------------------------------------
+if has '\.sh$|^scripts/clock-verdict-(allow\.tsv|check\.py)$' && [[ -f scripts/clock-verdict-check.py ]]; then
+  job clock-stale 'python3 -I -B scripts/clock-verdict-check.py --stale-only'
 fi
 # ---- bash portability -----------------------------------------------------------------------------------------------------------
 if has '^(_shared|prod-[^/]+)/.*\.sh$' && [[ -f _shared/probes/bash-portability-selftest.sh ]]; then
@@ -484,6 +493,20 @@ if [[ "$plan" == 1 ]]; then
   est=$(( (wsum + 3) / 4 )); (( est < 5 )) && est=5
   printf 'estimate\t%s\t%s changed file(s), suite weight %ss over 4 workers (budget %ss%s)\n' "$est" "$nchanged" "$wsum" "${PREPUSH_SUITE_BUDGET:-120}" "$( (( wsum > ${PREPUSH_SUITE_BUDGET:-120} )) && echo ', OVER: the push is refused until PREPUSH_HEAVY=ok')"
   exit 0
+fi
+
+# ---- mutation-baseline rows of the suites this push ran (bf2f5166): the count comes from the suite's stamp, nothing runs twice -------
+if [[ -s "$T/suites.run" && -f scripts/suite-stamp.sh && -f scripts/mutation-baseline.sh ]]; then
+  : > "$T/touched.tsv"
+  while IFS=$'\t' read -r s _; do
+    n=$(bash scripts/suite-stamp.sh count "$s" 2>/dev/null) && printf '%s\t%s\n' "$s" "$n" >> "$T/touched.tsv"
+  done < "$T/suites.run"
+  if [[ -s "$T/touched.tsv" ]]; then
+    printf 'baseline-rows\tbash scripts/mutation-baseline.sh --touched <suite<TAB>count of the stamps>\n' >> "$T/jobs"
+    bs=$SECONDS
+    bash scripts/mutation-baseline.sh --touched "$T/touched.tsv" > "$T/baseline-rows.log" 2>&1; echo $? > "$T/baseline-rows.rc"
+    echo $((SECONDS - bs)) > "$T/baseline-rows.sec"
+  fi
 fi
 
 # ---- verdict --------------------------------------------------------------------------------------------------------------------
