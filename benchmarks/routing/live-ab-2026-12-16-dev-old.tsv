@@ -1,0 +1,116 @@
+# live trigger eval 2026-12-16 split=dev model=haiku prompt=v1 spent_usd=0.0438 calls=97
+kind	key	n	tp	pred	right	recall	precision
+skill	prod-architect	8	7	7	7	0.875	1.000
+skill	prod-bootstrap	7	7	7	7	1.000	1.000
+skill	prod-curate	6	6	7	6	1.000	0.857
+skill	prod-db-expert	7	6	6	6	0.857	1.000
+skill	prod-implement	8	7	7	7	0.875	1.000
+skill	prod-incident	7	7	8	7	1.000	0.875
+skill	prod-new	9	9	9	9	1.000	1.000
+skill	prod-ops	8	8	9	8	1.000	0.889
+skill	prod-review	6	6	7	6	1.000	0.857
+skill	prod-spec	9	9	9	9	1.000	1.000
+skill	prod-test-synth	8	5	5	5	0.625	1.000
+skill	none	14	12	16	12	0.857	0.750
+rate	under_trigger	83	6	-	-	0.072	-
+rate	over_trigger	14	2	-	-	0.143	-
+agree	lexical_vs_live	97	80	-	-	0.825	-
+# item rows: id expected live lexical
+kind	key	expected	live	lexical
+item	r001	prod-architect	prod-architect	prod-architect
+item	r002	prod-architect	prod-architect	prod-new
+item	r004	prod-architect	prod-architect	prod-architect
+item	r005	prod-architect	prod-architect	prod-architect
+item	r007	prod-architect	prod-architect	prod-architect
+item	r008	prod-architect	prod-architect	prod-architect
+item	r010	prod-architect	prod-architect	prod-architect
+item	r011	prod-architect	none	prod-test-synth
+item	r012	prod-spec	prod-spec	prod-spec
+item	r013	prod-spec	prod-spec	prod-spec
+item	r015	prod-spec	prod-spec	prod-spec
+item	r016	prod-spec	prod-spec	prod-implement
+item	r018	prod-spec	prod-spec	prod-spec
+item	r019	prod-spec	prod-spec	prod-spec
+item	r021	prod-spec	prod-spec	prod-spec
+item	r022	prod-spec	prod-spec	prod-implement
+item	r023	prod-spec	prod-spec	prod-spec
+item	r025	prod-new	prod-new	prod-new
+item	r026	prod-new	prod-new	prod-new
+item	r028	prod-new	prod-new	prod-new
+item	r029	prod-new	prod-new	prod-new
+item	r031	prod-new	prod-new	prod-new
+item	r032	prod-new	prod-new	prod-new
+item	r034	prod-new	prod-new	prod-new
+item	r035	prod-new	prod-new	prod-new
+item	r036	prod-new	prod-new	prod-new
+item	r037	prod-bootstrap	prod-bootstrap	prod-bootstrap
+item	r038	prod-bootstrap	prod-bootstrap	prod-bootstrap
+item	r040	prod-bootstrap	prod-bootstrap	prod-bootstrap
+item	r041	prod-bootstrap	prod-bootstrap	prod-bootstrap
+item	r043	prod-bootstrap	prod-bootstrap	prod-bootstrap
+item	r044	prod-bootstrap	prod-bootstrap	prod-new
+item	r046	prod-bootstrap	prod-bootstrap	prod-spec
+item	r047	prod-implement	prod-implement	prod-implement
+item	r048	prod-implement	prod-implement	prod-implement
+item	r050	prod-implement	prod-implement	prod-implement
+item	r051	prod-implement	prod-implement	prod-implement
+item	r053	prod-implement	prod-implement	prod-implement
+item	r054	prod-implement	prod-implement	prod-implement
+item	r056	prod-implement	prod-review	prod-implement
+item	r057	prod-implement	prod-implement	prod-implement
+item	r058	prod-test-synth	prod-test-synth	prod-test-synth
+item	r059	prod-test-synth	prod-test-synth	prod-test-synth
+item	r061	prod-test-synth	prod-test-synth	prod-test-synth
+item	r062	prod-test-synth	none	prod-test-synth
+item	r064	prod-test-synth	prod-test-synth	prod-test-synth
+item	r065	prod-test-synth	none	prod-test-synth
+item	r067	prod-test-synth	prod-incident	prod-ops
+item	r068	prod-test-synth	prod-test-synth	prod-test-synth
+item	r069	prod-review	prod-review	prod-review
+item	r070	prod-review	prod-review	prod-review
+item	r072	prod-review	prod-review	prod-review
+item	r073	prod-review	prod-review	prod-review
+item	r075	prod-review	prod-review	prod-review
+item	r076	prod-review	prod-review	prod-review
+item	r078	prod-db-expert	prod-db-expert	prod-db-expert
+item	r079	prod-db-expert	prod-db-expert	prod-db-expert
+item	r081	prod-db-expert	prod-db-expert	prod-db-expert
+item	r082	prod-db-expert	none	prod-db-expert
+item	r084	prod-db-expert	prod-db-expert	prod-db-expert
+item	r085	prod-db-expert	prod-db-expert	prod-db-expert
+item	r087	prod-db-expert	prod-db-expert	prod-architect
+item	r088	prod-incident	prod-incident	prod-incident
+item	r089	prod-incident	prod-incident	prod-incident
+item	r091	prod-incident	prod-incident	prod-incident
+item	r092	prod-incident	prod-incident	prod-incident
+item	r094	prod-incident	prod-incident	prod-incident
+item	r095	prod-incident	prod-incident	prod-incident
+item	r097	prod-incident	prod-incident	prod-incident
+item	r098	prod-ops	prod-ops	prod-ops
+item	r099	prod-ops	prod-ops	prod-ops
+item	r101	prod-ops	prod-ops	prod-ops
+item	r102	prod-ops	prod-ops	prod-ops
+item	r104	prod-ops	prod-ops	prod-ops
+item	r105	prod-ops	prod-ops	none
+item	r107	prod-ops	prod-ops	prod-ops
+item	r108	prod-ops	prod-ops	prod-ops
+item	r109	prod-curate	prod-curate	prod-curate
+item	r110	prod-curate	prod-curate	prod-curate
+item	r112	prod-curate	prod-curate	prod-curate
+item	r113	prod-curate	prod-curate	prod-curate
+item	r115	prod-curate	prod-curate	prod-curate
+item	r116	prod-curate	prod-curate	prod-curate
+item	r118	none	none	none
+item	r119	none	none	none
+item	r121	none	none	prod-new
+item	r122	none	none	none
+item	r124	none	none	none
+item	r125	none	none	none
+item	r127	none	none	none
+item	r128	none	prod-curate	prod-test-synth
+item	r129	none	prod-ops	prod-review
+item	r131	none	none	none
+item	r132	none	none	none
+item	r134	none	none	none
+item	r135	none	none	none
+item	r137	none	none	prod-test-synth
