@@ -16,8 +16,8 @@ GL="${GITLEAKS:-$(command -v gitleaks || true)}"
 if [[ -z "$GL" && "${ARTIFACT_SCAN_FETCH_GITLEAKS:-}" == 1 ]]; then
   # a job with no Go and no tool cache (attest): fetch the pinned release, sha256 checked BEFORE it is unpacked (same pin as pr.yaml).
   fd="$(mktemp -d)"; gl_sha=5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba
-  if curl -fsSL --retry 5 --retry-all-errors -o "$fd/gl.tgz" "https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz" \
-     && echo "$gl_sha  $fd/gl.tgz" | sha256sum -c - >/dev/null && tar -xzf "$fd/gl.tgz" -C "$fd" gitleaks; then GL="$fd/gitleaks"; fi
+  if bash "$here/fetch-pinned.sh" "https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz" "$gl_sha" "$fd/gl.tgz" >&2 \
+     && tar -xzf "$fd/gl.tgz" -C "$fd" gitleaks; then GL="$fd/gitleaks"; fi
 fi
 if [[ -z "$GL" || ! -x "$GL" ]]; then echo "artifact-secret-scan: gitleaks not found (fail closed)" >&2; exit 2; fi
 [[ $# -gt 0 ]] || { echo "usage: artifact-secret-scan.sh PATH..." >&2; exit 2; }
