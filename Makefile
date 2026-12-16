@@ -405,6 +405,7 @@ eval-extras:
 	@if [ -n "$(EVAL_LINT_SKIP)" ]; then echo "eval-extras: corpus lint skipped here (the lint<I> legs run it, sharded)"; elif [ -d benchmarks/eval/corpus ]; then bash benchmarks/eval/lint.sh; else bash benchmarks/eval/lint.sh --allow-empty; fi
 	@python3 -I -B benchmarks/routing/check.py
 	@bash benchmarks/routing/selftest.sh
+	@bash benchmarks/routing/live-selftest.sh
 
 # One CI leg: LEG is a selftest part, `lint<I>` (shard I of EVAL_LINT_N of the corpus lint) or `extras` (eval-extras minus the lint: libtests + the routing gate and its selftest, benchmarks/routing/README.md). Anything else is refused by selftest.sh (exit 2): never a silent pass.
 eval-leg:
