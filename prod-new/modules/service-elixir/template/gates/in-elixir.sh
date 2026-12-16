@@ -39,6 +39,7 @@ case "${IN_ELIXIR_NAME:-x}" in *[!A-Za-z0-9_.-]*) echo "in-elixir: IN_ELIXIR_NAM
 cidd=""   # the traps below are armed BEFORE the directory exists: a TERM (a caller's `timeout`) landing between mktemp and the trap left it behind
 # shellcheck disable=SC2317  # run from the EXIT trap
 cleanup_cid() {
+  trap '' TERM INT   # a second signal (`timeout` signals the child AND its group: two TERMs back to back) must not abort the removal half-way
   local id=""
   [ -n "$cidd" ] || return 0
   if [ -s "$cidd/cid" ]; then id="$(cat "$cidd/cid" 2>/dev/null)" || id=""; fi

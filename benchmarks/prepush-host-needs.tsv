@@ -11,3 +11,10 @@ prod-new/modules/service-elixir/scripts/tests/service-elixir-b-selftest.sh	probe
 prod-new/modules/service-cpp/scripts/tests/service-cpp-a-selftest.sh	probe:ps-ci-container
 prod-new/modules/service-cpp/scripts/tests/service-cpp-b-selftest.sh	probe:ps-ci-container
 prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh	probe:ps-ci-container
+prod-new/modules/service-java/scripts/tests/service-java-a-selftest.sh	probe:ps-ci-container
+prod-new/modules/service-java/scripts/tests/service-java-b-selftest.sh	probe:ps-ci-container
+prod-new/modules/service-java/scripts/tests/service-java-c-selftest.sh	probe:ps-ci-container
+prod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftest.sh	probe:ps-ci-container
+prod-new/modules/service-kotlin/scripts/tests/service-kotlin-b-selftest.sh	probe:ps-ci-container
+prod-new/modules/service-kotlin/scripts/tests/service-kotlin-c-selftest.sh	probe:ps-ci-container
+prod-new/modules/service-kotlin/scripts/tests/service-kotlin-d-selftest.sh	probe:ps-ci-container
