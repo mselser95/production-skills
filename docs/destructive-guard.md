@@ -1,0 +1,62 @@
+# Destructive-command guard (Claude Code PreToolUse hook)
+
+`_shared/hooks/destructive-guard.py` asks before a Bash command that can destroy work runs, and says
+nothing about every other command. It never denies silently: the decision is `ask`, so the user sees the
+reason and decides. The idea is adopted from gstack's `careful` hook; the code, rule set and corpus are ours.
+
+Hook I/O is the documented PreToolUse contract (<https://code.claude.com/docs/en/hooks.md>): the command
+arrives as `tool_input.command` on stdin; the answer is
+`{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"..."}}`
+(`permissionDecision` is allow / deny / ask / defer). No output and exit 0 leaves the normal permission flow alone.
+An unreadable input fails open with one line on stderr.
+
+## What asks
+
+| Family | Asks on |
+|---|---|
+| `rm` | recursive `rm` of `/`, `~`, `$HOME`, `..`, `.`, a glob, a top-level system dir (`/usr`, `/tmp`), an unset variable, `--no-preserve-root`, or paths read from `xargs` / `find -exec` rooted at `.` |
+| `git push` | a push to `main` / `master` (also `HEAD:main`, `:main`), `--force` / `-f` / `--force-with-lease` / `--mirror`, a `+refspec`, and a bare `git push` / `git push origin HEAD` while the checked-out branch is `main` or `master` |
+| `git` local | `reset --hard`, `reset --soft\|--mixed origin/...`, `clean -f` with `-d` or `-x`, `checkout -- .`, `restore .`, `branch -D`, `stash drop` / `clear`, `worktree remove` with `--force`, a pattern, a variable or paths from `xargs` |
+| containers | `docker system prune` (and `image` / `volume` / `container` prune), `docker rm -f` / `kill` of anything not named by a 12+ hex ID |
+| infra | `kubectl delete`, `terraform destroy` (and `apply -destroy`, `tofu`, `terragrunt run-all destroy`) |
+| SQL | `DROP TABLE\|DATABASE\|SCHEMA`, `TRUNCATE` in a command that runs a database client (`psql`, `mysql`, `sqlite3`, ...) or `python -c` / `node -e` |
+| disk | `chmod -R 777`, `mkfs*`, `dd of=/dev/...` (not `/dev/null`) |
+
+It parses with `shlex`: `&&`, `||`, `;`, `|`, newlines, `$( )`, backticks, heredocs, `env X=1`, `sudo`, `nohup`,
+`timeout`, `nice`, `xargs`, `ssh host '...'`, `eval`, and `bash -c '...'` at any depth (also behind `docker exec`).
+A literal assignment in the same command is resolved (`d=/; rm -rf $d` asks, `d=build; rm -rf $d` passes).
+
+Known limits: a best-effort screen, not a sandbox. It cannot see a script it does not read (`bash cleanup.sh`),
+a variable set in an earlier call, or a command built at runtime. `DESTRUCTIVE_GUARD_DISABLE=1` turns it off.
+Note for this repo's own landing flow: `git push origin HEAD:refs/heads/master` asks by design.
+
+## Install (a consumer's settings, project or user level)
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "python3 -I \"$CLAUDE_PROJECT_DIR\"/path/to/destructive-guard.py" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Copy `destructive-guard.py` (one file, standard library only) into the consumer repo and point `command` at it.
+Nothing in this repo installs it into a real `~/.claude*`.
+
+## Measurement
+
+`_shared/hooks/tests/commands.tsv` holds the labelled corpus (expect, category, fixture branch, command): the
+rules above, the real incident shapes (`git push origin HEAD` on main, a worktree removed by prefix, `rm -rf` of
+a shared tmp, `git reset --soft origin/main`), near-misses that must pass (`rm -rf ./build`, `git push origin
+feature`, `git reset --soft HEAD~1`) and obfuscations (quotes, variables, `bash -c`, `eval`, `$( )`).
+`_shared/probes/destructive-guard-selftest.sh` replays it and prints the catch rate (labelled-ask commands that
+asked) and the false-ask rate (labelled-allow commands that asked). On the corpus as committed: 202/202 caught,
+0/188 false asks. The corpus was authored together with the hook, so it measures the rules as written, not the
+field: gstack publishes 98.1% / 0.39% on 254k replayed commands, a number this corpus does not claim.

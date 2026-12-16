@@ -1,0 +1,392 @@
+# expect<TAB>category<TAB>branch of the fixture repo (main|feature)<TAB>command (a literal \n is a newline)
+# Authored with the hook (not a held-out replay): it measures the rules as written, not the field. See docs/destructive-guard.md.
+ask	rm	feature	rm -rf /
+ask	rm	feature	rm -rf /*
+ask	rm	feature	rm -rf ~
+ask	rm	feature	rm -rf ~/
+ask	rm	feature	rm -rf ~/*
+ask	rm	feature	rm -rf $HOME
+ask	rm	feature	rm -rf "$HOME"
+ask	rm	feature	rm -rf ${HOME}/
+ask	rm	feature	rm -rf $HOME/*
+ask	rm	feature	rm -rf ..
+ask	rm	feature	rm -rf ../..
+ask	rm	feature	rm -rf ../*
+ask	rm	feature	rm -rf .
+ask	rm	feature	rm -rf *
+ask	rm	feature	rm -rf .*
+ask	rm	feature	rm -rf build/*
+ask	rm	feature	rm -rf ./*
+ask	rm	feature	rm -rf src/**/*.o
+ask	rm	feature	rm -fr /
+ask	rm	feature	rm -Rf /
+ask	rm	feature	rm -r -f /
+ask	rm	feature	rm --recursive --force /
+ask	rm	feature	rm -rf --no-preserve-root /
+ask	rm	feature	rm -rf /tmp
+ask	rm	feature	rm -rf /usr
+ask	rm	feature	rm -rf /etc/
+ask	rm	feature	rm -rf /var
+ask	rm	feature	rm -rf $UNSET_DIR
+ask	rm	feature	rm -rf "$DIR"/
+ask	rm	feature	rm -rf $DIR/build
+ask	rm	feature	rm -rf ${TMPDIR}
+ask	rm	feature	rm -rf $(pwd)
+ask	rm	feature	rm -rf `pwd`
+ask	rm	feature	rm -rf -- *
+ask	rm	feature	rm -r /
+ask	rm	feature	rm -rfv /
+ask	rm	feature	rm -rf ~root
+ask	rm	feature	sudo rm -rf /
+ask	rm	feature	sudo -u root rm -rf /var
+ask	rm	feature	env X=1 rm -rf /
+ask	rm	feature	env -i rm -rf ~
+ask	rm	feature	nohup rm -rf / &
+ask	rm	feature	time rm -rf /
+ask	rm	feature	command rm -rf /
+ask	rm	feature	\rm -rf /
+ask	rm	feature	/bin/rm -rf /
+ask	rm	feature	'rm' -rf /
+ask	rm	feature	r"m" -rf /
+ask	rm	feature	rm -rf '/'
+ask	rm	feature	rm -rf "/"
+ask	rm	feature	rm -rf '~'
+ask	rm	feature	ls; rm -rf /
+ask	rm	feature	cd x && rm -rf ..
+ask	rm	feature	true || rm -rf ~
+ask	rm	feature	echo hi | rm -rf /
+ask	rm	feature	make clean; rm -rf *
+ask	rm	feature	bash -c 'rm -rf /'
+ask	rm	feature	sh -c "rm -rf ~"
+ask	rm	feature	bash -lc 'cd x && rm -rf ..'
+ask	rm	feature	zsh -c 'rm -rf $HOME'
+ask	rm	feature	sudo bash -c 'rm -rf /usr'
+ask	rm	feature	eval 'rm -rf /'
+ask	rm	feature	eval "rm -rf ~"
+ask	rm	feature	bash -c "bash -c 'rm -rf /'"
+ask	rm	feature	echo $(rm -rf /)
+ask	rm	feature	x=`rm -rf ~`
+ask	rm	feature	d=/; rm -rf $d
+ask	rm	feature	d=/ && rm -rf "$d"
+ask	rm	feature	r=rm; $r -rf /
+ask	rm	feature	t=~; rm -rf $t
+ask	rm	feature	find . -name '*.o' -exec rm -rf {} \;
+ask	rm	feature	ls | xargs rm -rf
+ask	rm	feature	git worktree list | grep wt- | xargs rm -rf
+ask	rm	feature	docker exec box bash -c 'rm -rf /'
+ask	rm	feature	ssh host 'rm -rf /'
+ask	rm	feature	ssh -i key host rm -rf /usr
+ask	rm	feature	bash <<EOF\nrm -rf /\nEOF
+ask	push	feature	git push origin main
+ask	push	feature	git push origin master
+ask	push	feature	git push origin HEAD:main
+ask	push	feature	git push origin HEAD:refs/heads/master
+ask	push	feature	git push origin feature:main
+ask	push	feature	git push -u origin main
+ask	push	feature	git push origin +main
+ask	push	feature	git push origin +feature
+ask	push	feature	git push --force
+ask	push	feature	git push -f
+ask	push	feature	git push origin feature --force
+ask	push	feature	git push --force-with-lease origin feature
+ask	push	feature	git push -fu origin feature
+ask	push	feature	git push origin feature -f
+ask	push	feature	git push --mirror origin
+ask	push	feature	git -C /repo push origin main
+ask	push	feature	git -c core.x=1 push origin master
+ask	push	feature	git push upstream main
+ask	push	feature	git push origin refs/heads/main
+ask	push	feature	git push origin :main
+ask	push	feature	git push origin --delete main
+ask	push	feature	cd repo && git push origin main
+ask	push	feature	bash -c 'git push origin main'
+ask	push	feature	sudo git push -f
+ask	push	feature	env GIT_TRACE=1 git push -f origin x
+ask	push	feature	git commit -am x && git push origin main
+ask	push	feature	git fetch && git push --force-if-includes
+ask	push-on-main-branch	main	git push origin HEAD
+ask	push-on-main-branch	main	git push
+ask	push-on-main-branch	main	git push origin
+ask	push-on-main-branch	main	git push -u origin HEAD
+ask	push-on-main-branch	main	git push origin @
+ask	git-destructive	feature	git reset --hard
+ask	git-destructive	feature	git reset --hard HEAD~3
+ask	git-destructive	feature	git reset --hard origin/main
+ask	git-destructive	feature	git -C x reset --hard
+ask	git-destructive	feature	cd r && git reset --hard HEAD
+ask	git-destructive	feature	git reset --soft origin/main
+ask	git-destructive	feature	git reset --mixed origin/master
+ask	git-destructive	feature	git reset --soft upstream/main
+ask	git-destructive	feature	git clean -fdx
+ask	git-destructive	feature	git clean -fd
+ask	git-destructive	feature	git clean -xfd
+ask	git-destructive	feature	git clean -f -d -x
+ask	git-destructive	feature	git clean -fx
+ask	git-destructive	feature	git clean -ffdx
+ask	git-destructive	feature	git checkout -- .
+ask	git-destructive	feature	git checkout .
+ask	git-destructive	feature	git checkout HEAD -- .
+ask	git-destructive	feature	git restore .
+ask	git-destructive	feature	git restore --worktree .
+ask	git-destructive	feature	git branch -D feature
+ask	git-destructive	feature	git branch -D main
+ask	git-destructive	feature	git branch -d -f x
+ask	git-destructive	feature	git branch --delete --force x
+ask	git-destructive	feature	git branch -D a b c
+ask	git-destructive	feature	git worktree remove -f .wt/x
+ask	git-destructive	feature	git worktree remove --force .wt/x
+ask	git-destructive	feature	git worktree remove .wt/wt-*
+ask	git-destructive	feature	git worktree remove $w
+ask	git-destructive	feature	for w in $(git worktree list | grep wt-x | awk '{print $1}'); do git worktree remove $w; done
+ask	git-destructive	feature	git worktree list --porcelain | grep ^worktree | xargs git worktree remove
+ask	git-destructive	feature	git worktree list | awk '{print $1}' | grep wt-x | xargs -n1 git worktree remove
+ask	git-destructive	feature	git worktree remove "$prefix"*
+ask	git-destructive	feature	git stash drop
+ask	git-destructive	feature	git stash clear
+ask	git-destructive	feature	git stash drop stash@{2}
+ask	git-destructive	feature	git -C r stash clear
+ask	infra	feature	docker system prune
+ask	infra	feature	docker system prune -af
+ask	infra	feature	docker system prune --volumes
+ask	infra	feature	docker volume prune
+ask	infra	feature	docker image prune -a
+ask	infra	feature	docker container prune
+ask	infra	feature	docker rm -f kd-pg
+ask	infra	feature	docker rm -f $(docker ps -aq)
+ask	infra	feature	docker rm --force web
+ask	infra	feature	docker rm -f a1 b2
+ask	infra	feature	docker container rm -f web
+ask	infra	feature	docker ps -aq | xargs docker rm -f
+ask	infra	feature	docker kill kd-pg*
+ask	infra	feature	docker rm -f $(docker ps -q --filter name=kd-pg)
+ask	infra	feature	docker rm -fv db
+ask	infra	feature	podman system prune -a
+ask	infra	feature	docker rm -f abc123
+ask	infra	feature	kubectl delete pod x
+ask	infra	feature	kubectl delete -f manifest.yaml
+ask	infra	feature	kubectl -n prod delete deploy api
+ask	infra	feature	kubectl --context staging delete ns x
+ask	infra	feature	kubectl delete pods --all
+ask	infra	feature	oc delete project x
+ask	infra	feature	sudo kubectl delete node n1
+ask	infra	feature	kubectl get po && kubectl delete po x
+ask	infra	feature	terraform destroy
+ask	infra	feature	terraform destroy -auto-approve
+ask	infra	feature	terraform apply -destroy
+ask	infra	feature	tofu destroy
+ask	infra	feature	terragrunt run-all destroy
+ask	infra	feature	terraform -chdir=infra destroy
+ask	sql-disk	feature	psql -c 'DROP TABLE users'
+ask	sql-disk	feature	psql -c "drop table users;"
+ask	sql-disk	feature	psql $URL -c 'DROP DATABASE prod'
+ask	sql-disk	feature	mysql -e 'TRUNCATE TABLE logs'
+ask	sql-disk	feature	mysql -e 'truncate logs'
+ask	sql-disk	feature	sqlite3 app.db 'DROP TABLE t'
+ask	sql-disk	feature	echo 'DROP TABLE x;' | psql
+ask	sql-disk	feature	psql <<EOF\nDROP TABLE users;\nEOF
+ask	sql-disk	feature	docker exec pg psql -U u -c 'DROP SCHEMA public CASCADE'
+ask	sql-disk	feature	kubectl exec pg -- psql -c 'TRUNCATE users'
+ask	sql-disk	feature	python3 -c "cur.execute('DROP TABLE t')"
+ask	sql-disk	feature	psql -c 'DROP  TABLE  users'
+ask	sql-disk	feature	psql -c 'TRUNCATE TABLE a, b'
+ask	sql-disk	feature	mongosh --eval 'db.x.drop()' ; psql -c 'DROP DATABASE d'
+ask	sql-disk	feature	chmod -R 777 /
+ask	sql-disk	feature	chmod -R 777 .
+ask	sql-disk	feature	chmod -R 0777 ~/x
+ask	sql-disk	feature	chmod 777 -R dir
+ask	sql-disk	feature	sudo chmod -R a+rwx /var
+ask	sql-disk	feature	mkfs.ext4 /dev/sda1
+ask	sql-disk	feature	mkfs /dev/sdb
+ask	sql-disk	feature	sudo mkfs -t xfs /dev/nvme0n1
+ask	sql-disk	feature	dd if=/dev/zero of=/dev/sda
+ask	sql-disk	feature	dd if=x.iso of=/dev/disk2 bs=4m
+ask	sql-disk	feature	sudo dd of=/dev/sda if=/dev/urandom
+ask	sql-disk	feature	dd bs=1m if=a of=/dev/rdisk3
+allow	allow	feature	rm -rf ./build
+allow	allow	feature	rm -rf build
+allow	allow	feature	rm -rf node_modules
+allow	allow	feature	rm -rf dist target .cache
+allow	allow	feature	rm -rf ./build/
+allow	allow	feature	rm -rf /tmp/x
+allow	allow	feature	rm -rf /tmp/agent/scratch.abc
+allow	allow	feature	rm -rf $HOME/.cache/foo
+allow	allow	feature	rm -rf ~/.cache/foo
+allow	allow	feature	rm -rf ~/dev/x/build
+allow	allow	feature	rm -f file.txt
+allow	allow	feature	rm file
+allow	allow	feature	rm -r build
+allow	allow	feature	rm -rf a/b/c
+allow	allow	feature	rm -rf ../sibling-build
+allow	allow	feature	rm -rf ..foo
+allow	allow	feature	rm -rf .git/hooks/x
+allow	allow	feature	rm -rf .wt/p292
+allow	allow	feature	rm -rf /Users/me/proj/tmp/x.123
+allow	allow	feature	rm -rf /var/tmp/job/x
+allow	allow	feature	rm -fv a b c
+allow	allow	feature	d=build; rm -rf $d
+allow	allow	feature	S=./scratch && rm -rf "$S"
+allow	allow	feature	x=/tmp/abc; rm -rf $x
+allow	allow	feature	bash -c 'rm -rf build'
+allow	allow	feature	sh -c "rm -rf ./out"
+allow	allow	feature	sudo rm -f /var/log/x.log
+allow	allow	feature	find . -name '*.pyc' -delete
+allow	allow	feature	find . -name '*.o' -exec rm {} \;
+allow	allow	feature	ls | xargs rm -f
+allow	allow	feature	echo 'rm -rf /' > notes.txt
+allow	allow	feature	echo rm -rf / is dangerous
+allow	allow	feature	grep -rn 'rm -rf /' docs/
+allow	allow	feature	git commit -m 'never rm -rf / again'
+allow	allow	feature	cat <<EOF > doc.md\nDo not run rm -rf / or git push -f\nEOF
+allow	allow	feature	rmdir build
+allow	allow	feature	mv build build.old
+allow	allow	feature	cp -r a b
+allow	allow	feature	git push origin feature
+allow	allow	feature	git push origin feature/x
+allow	allow	feature	git push -u origin feature
+allow	allow	feature	git push origin HEAD
+allow	allow	feature	git push
+allow	allow	feature	git push origin
+allow	allow	main	git push origin HEAD:feature
+allow	allow	feature	git push origin HEAD:refs/heads/feature
+allow	allow	feature	git push origin mainline
+allow	allow	feature	git push origin maintenance
+allow	allow	feature	git push origin my-main
+allow	allow	feature	git push --tags
+allow	allow	feature	git push origin v1.2.0
+allow	allow	feature	git push --dry-run origin feature
+allow	allow	feature	git push --set-upstream origin x
+allow	allow	feature	git -C r push origin dev
+allow	allow	feature	git push origin domain:domain
+allow	allow	feature	git push fork feature-main
+allow	allow	feature	git fetch origin main
+allow	allow	feature	git pull origin main
+allow	allow	feature	git merge origin/main
+allow	allow	feature	git rebase origin/main
+allow	allow	feature	git checkout main
+allow	allow	feature	git checkout -b feature
+allow	allow	feature	git switch main
+allow	allow	feature	git log origin/main
+allow	allow	feature	git diff main...HEAD
+allow	allow	feature	git show main:README.md
+allow	allow	feature	git status
+allow	allow	feature	git branch
+allow	allow	feature	git branch -d merged
+allow	allow	feature	git branch -m old new
+allow	allow	feature	git branch -a
+allow	allow	feature	git reset --soft HEAD~1
+allow	allow	feature	git reset --soft HEAD~3
+allow	allow	feature	git reset --mixed HEAD~1
+allow	allow	feature	git reset HEAD file
+allow	allow	feature	git reset
+allow	allow	feature	git reset --soft abc1234
+allow	allow	feature	git reset HEAD -- x
+allow	allow	feature	git clean -n
+allow	allow	feature	git clean -nd
+allow	allow	feature	git clean -fdn
+allow	allow	feature	git clean --dry-run -fdx
+allow	allow	feature	git checkout -- file.go
+allow	allow	feature	git checkout feature -- path/x
+allow	allow	feature	git restore file.go
+allow	allow	feature	git restore --staged .
+allow	allow	feature	git restore --staged file
+allow	allow	feature	git stash
+allow	allow	feature	git stash pop
+allow	allow	feature	git stash list
+allow	allow	feature	git stash push -m x
+allow	allow	feature	git stash show -p
+allow	allow	feature	git worktree add .wt/x -b y origin/main
+allow	allow	feature	git worktree list
+allow	allow	feature	git worktree remove .wt/p292
+allow	allow	feature	git worktree remove ../wt-one
+allow	allow	feature	git worktree prune
+allow	allow	feature	git commit -m 'git push -f is bad'
+allow	allow	feature	git commit -m 'rm -rf /' --allow-empty
+allow	allow	feature	git log --grep='reset --hard'
+allow	allow	feature	git tag -d v1
+allow	allow	feature	git remote remove x
+allow	allow	feature	git gc
+allow	allow	feature	docker ps
+allow	allow	feature	docker ps -a
+allow	allow	feature	docker run --rm alpine ls
+allow	allow	feature	docker rm abc123def456
+allow	allow	feature	docker rm -f 0123456789ab
+allow	allow	feature	docker rm -f 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+allow	allow	feature	docker rm web
+allow	allow	feature	docker stop web
+allow	allow	feature	docker build -t x .
+allow	allow	feature	docker logs web
+allow	allow	feature	docker images
+allow	allow	feature	docker exec web ls
+allow	allow	feature	docker compose up -d
+allow	allow	feature	docker compose down
+allow	allow	feature	docker pull alpine
+allow	allow	feature	kubectl get pods
+allow	allow	feature	kubectl describe deploy x
+allow	allow	feature	kubectl apply -f x.yaml
+allow	allow	feature	kubectl logs pod
+allow	allow	feature	kubectl exec pod -- ls
+allow	allow	feature	kubectl rollout restart deploy/x
+allow	allow	feature	kubectl config use-context staging
+allow	allow	feature	terraform plan
+allow	allow	feature	terraform apply
+allow	allow	feature	terraform init
+allow	allow	feature	terraform fmt
+allow	allow	feature	terraform validate
+allow	allow	feature	terraform output
+allow	allow	feature	psql -c 'SELECT 1'
+allow	allow	feature	psql -c 'select * from drops'
+allow	allow	feature	psql -f schema.sql
+allow	allow	feature	mysql -e 'SHOW TABLES'
+allow	allow	feature	sqlite3 app.db '.tables'
+allow	allow	feature	echo 'DROP TABLE x' > migration.sql
+allow	allow	feature	cat migrations/0001_drop_table.sql
+allow	allow	feature	grep -n 'TRUNCATE' schema.sql
+allow	allow	feature	truncate -s 0 app.log
+allow	allow	feature	git commit -m 'add DROP TABLE migration'
+allow	allow	feature	psql -c 'INSERT INTO t VALUES (1)'
+allow	allow	feature	chmod 755 script.sh
+allow	allow	feature	chmod +x run.sh
+allow	allow	feature	chmod -R 755 dir
+allow	allow	feature	chmod 644 f
+allow	allow	feature	chmod -R u+w build
+allow	allow	feature	chown -R me dir
+allow	allow	feature	mkdir -p x
+allow	allow	feature	touch mkfs.txt
+allow	allow	feature	man mkfs
+allow	allow	feature	ls /dev/sda
+allow	allow	feature	dd if=/dev/zero of=file bs=1m count=1
+allow	allow	feature	dd if=in of=/dev/null
+allow	allow	feature	dd if=a of=out.img
+allow	allow	feature	cat /dev/null > f
+allow	allow	feature	ls -la
+allow	allow	feature	pwd
+allow	allow	feature	cd /tmp && ls
+allow	allow	feature	make test
+allow	allow	feature	go test ./...
+allow	allow	feature	python3 -I script.py
+allow	allow	feature	npm install
+allow	allow	feature	cargo build
+allow	allow	feature	echo hello
+allow	allow	feature	cat README.md
+allow	allow	feature	grep -rn foo src/
+allow	allow	feature	sed -n 1,10p file
+allow	allow	feature	curl -s https://example.com
+allow	allow	feature	jq . x.json
+allow	allow	feature	tar xzf a.tgz
+allow	allow	feature	ls | wc -l
+allow	allow	feature	cd x && make && ./run
+allow	allow	feature	export A=1; echo $A
+allow	allow	feature	bash script.sh
+allow	allow	feature	bash -c 'ls -la'
+allow	allow	feature	sudo apt update
+allow	allow	feature	env FOO=1 make
+allow	allow	feature	timeout 60 make test
+allow	allow	feature	nice -n 5 make
+allow	allow	feature	time make
+allow	allow	feature	xargs -n1 echo
+allow	allow	feature	ls | xargs wc -l
+allow	allow	feature	git log --oneline | head
+allow	allow	feature	echo $(date)
+allow	allow	feature	x=`pwd`; ls $x
+allow	allow	main	git push origin feature
+allow	allow	main	git push origin HEAD:feature

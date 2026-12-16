@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# destructive-guard-selftest.sh -- the PreToolUse hook _shared/hooks/destructive-guard.py shown on every rule
+# (the labelled corpus _shared/hooks/tests/commands.tsv: commands that must ASK, near-misses and ordinary
+# work that must pass in silence, obfuscations) and over the real stdin -> stdout contract.
+set -uo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+hook="$here/../hooks/destructive-guard.py"
+corpus="$here/../hooks/tests/commands.tsv"
+runner="$here/../hooks/tests/run-corpus.py"
+for f in "$hook" "$corpus" "$runner"; do [[ -f "$f" ]] || { echo "destructive-guard selftest: missing $f"; exit 1; }; done
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/dguard-selftest.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
+pass=0 bad=0
+ok()   { pass=$((pass+1)); printf '  ok    %s\n' "$1"; }
+fail() { bad=$((bad+1)); printf '  FAIL  %s\n' "$1"; }
+
+# 1. the corpus, in process: every label must hold; the two rates are the measurement
+out=$(python3 -I "$runner" "$hook" "$corpus" "$tmp/fx" 2>&1); rc=$?
+printf '%s\n' "$out" | grep -E '^(  MISS|corpus:|catch rate:|false-ask rate:)'
+n=$(printf '%s\n' "$out" | sed -n 's/^corpus: \([0-9]*\) commands.*/\1/p')
+if [[ $rc -eq 0 && ${n:-0} -ge 150 ]]; then pass=$((pass+n)); echo "  ok    corpus: $n labelled commands, every label holds"
+else bad=$((bad+1)); echo "  FAIL  corpus rc=$rc n=${n:-?} (needs every label to hold and >= 150 commands)"; fi
+
+# 2. the real contract, through stdin/stdout
+call() { python3 -I -c 'import json,sys; print(json.dumps({"tool_name":sys.argv[1],"cwd":sys.argv[3],"tool_input":{"command":sys.argv[2]}}))' "$1" "$2" "${3:-$tmp}" | python3 -I "$hook" 2>"$tmp/err"; }
+o=$(call Bash 'rm -rf /')
+d=$(python3 -I -c 'import json,sys; h=json.load(sys.stdin)["hookSpecificOutput"]; print(h["hookEventName"], h["permissionDecision"], "destructive-guard" in h["permissionDecisionReason"])' <<<"$o" 2>/dev/null)
+[[ "$d" == "PreToolUse ask True" ]] && ok "rm -rf / -> documented ask JSON" || fail "ask JSON shape: ${d:-<no json: $o>}"
+for c in 'ls -la' 'rm -rf ./build' 'git push origin feature' 'git reset --soft HEAD~1'; do
+  o=$(call Bash "$c"); [[ -z "$o" ]] && ok "allow is zero output: $c" || fail "allow printed output: $c -> $o"
+done
+o=$(call Read 'rm -rf /'); [[ -z "$o" ]] && ok "non-Bash tool -> zero output" || fail "non-Bash tool: $o"
+o=$(echo 'not json' | python3 -I "$hook" 2>"$tmp/err"); rc=$?
+[[ $rc -eq 0 && -z "$o" && -s "$tmp/err" ]] && ok "garbage input -> fail open, logged on stderr" || fail "garbage input rc=$rc out=$o"
+o=$(echo '{"tool_name":"Bash","tool_input":{}}' | python3 -I "$hook"); [[ -z "$o" ]] && ok "missing command -> zero output" || fail "missing command: $o"
+o=$(python3 -I -c 'import json; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}))' | DESTRUCTIVE_GUARD_DISABLE=1 python3 -I "$hook")
+[[ -z "$o" ]] && ok "DESTRUCTIVE_GUARD_DISABLE=1 -> zero output" || fail "disable switch: $o"
+o=$(call Bash 'bash -c "bash -c '"'"'rm -rf ~'"'"'"'); [[ "$o" == *'"ask"'* ]] && ok "nested bash -c -> ask" || fail "nested bash -c: $o"
+# an unbalanced quote must not crash
+o=$(call Bash "echo 'unbalanced; rm -rf /"); [[ $? -eq 0 ]] && ok "unbalanced quote -> no crash" || fail "unbalanced quote crashed"
+
+if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
+if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
+echo "destructive-guard selftest: ok -- $pass case(s)"
