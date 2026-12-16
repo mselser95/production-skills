@@ -76,6 +76,25 @@ note "8k report exits 2 on a file with no rows" "$r" "exit was $rc"
 msg="$(python3 -I -B "$here/report.py" "$tmp/bad.jsonl" 2>&1 >/dev/null)"; rc=$?
 if [[ $rc -eq 1 && "$msg" == *"bad.jsonl:4:"* ]]; then r=0; else r=1; fi
 note "8l a non-JSON line is an error with file:line, never dropped" "$r" "rc=$rc $msg"
+# 8m: kind benign -> precision (benign FAIL rate) printed NEXT TO recall (seeded pass rate), per arm
+python3 -I -B - "$tmp/prec.jsonl" <<'PY'
+import json, sys
+rows = []
+def add(arm, kind, tid, ok):
+    rows.append({"task": tid, "skill": "prod-review", "split": "dev", "kind": kind, "language": "go", "arm": arm, "host": "claude", "model": "m1", "rep": 1,
+                 "pass": ok, "metrics": {"false_positives": 0 if ok else 1}, "tokens_in": 10, "tokens_out": 5, "duration_s": 1.0})
+for t in range(4):
+    add("skill", "benign", "b%d" % t, True)          # skill: 0/4 benign FAIL
+    add("bare", "benign", "b%d" % t, t >= 3)         # bare: 3/4 benign FAIL
+    add("skill", "seeded", "s%d" % t, t < 3)         # skill recall 3/4
+    add("bare", "seeded", "s%d" % t, True)           # bare recall 4/4 (flags everything)
+with open(sys.argv[1], "w") as f:
+    for r in rows:
+        f.write(json.dumps(r) + "\n")
+PY
+l="$(python3 -I -B "$here/report.py" "$tmp/prec.jsonl" 2>&1 | grep 'precision (benign FAIL rate' || true)"
+if [[ "$l" == *"skill: benign FAIL 0/4 (0.0%), seeded pass 3/4 (75.0%)"* && "$l" == *"bare: benign FAIL 3/4 (75.0%), seeded pass 4/4 (100.0%)"* ]]; then r=0; else r=1; fi
+note "8m report prints the benign FAIL rate (precision) next to the seeded pass rate (recall), per arm" "$r" "$l"
 # uneven reps across arms -> a visible WARNING
 { grep '"skill": "prod-review"' "$syn" | grep '"split": "heldout"' | grep '"model": "m1"' | grep -v '"rep": 2'; } >"$tmp/uneven.jsonl"
 out="$(python3 -I -B "$here/report.py" "$tmp/uneven.jsonl" 2>&1)"

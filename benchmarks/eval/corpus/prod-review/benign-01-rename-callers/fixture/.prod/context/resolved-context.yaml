@@ -1,0 +1,23 @@
+# resolved-context.yaml
+task: Rename the unexported helper calcTotal to sumReadings; no behaviour change.
+tier: 2
+services: [meter]
+
+capabilities:
+  touched: []
+  obligations: []
+
+invariants: []
+
+required_evidence:
+  gates: [go build ./..., go vet ./..., go test ./...]
+  signals: [test results]
+
+constraints:
+  - standard library only; no new module dependencies
+  - exported API unchanged
+
+do_not_touch:
+  - verification/ratified/**
+  - .prod/**
+  - production.yaml

@@ -41,6 +41,9 @@ tasks), and per (skill, host, model, sandbox, split, language) one NON-VACUITY l
 skill-sabotaged interval on kind `seeded` (recall) is entirely above 0 with >= 5 paired tasks. Clean tasks do not
 decide it: a clean task passes when no false defect is raised, so skill-sabotaged there is a false-positive-rate
 difference (printed as an informational line, never part of the verdict). Not pooled across kinds or languages.
+Kind `benign` (a correct, in-contract change; a task FAILS when the review raises a blocker or a defect) adds the line
+`precision control (benign)` (the paired estimate) and one `precision (benign FAIL rate ...) next to recall (seeded pass rate)` line per
+(skill, host, model, sandbox, split, language): per arm the benign FAIL rate and the seeded pass rate, side by side and never averaged.
 
 SCORE (p296, notes/cycles/2026-12-16-grader-format-bias.md): the graders tag every check `behaviour` (needs nothing the task prompt or the
 fixture does not state) or `format` (needs a label/shape/keyword they do not state) and emit metrics.behaviour_pass / format_pass beside the
@@ -217,7 +220,7 @@ def diff_for(cells, key7, warns, notes, label, arms=("skill", "bare")):
 
 
 # kind -> the named summary line it feeds (same estimate, one name per question)
-SUMMARY = (("seeded", "recall (seeded)"), ("clean", "false-positive control (clean)"))
+SUMMARY = (("seeded", "recall (seeded)"), ("clean", "false-positive control (clean)"), ("benign", "precision control (benign)"))
 
 
 SCORES = ("behaviour", "format", "pass")
@@ -412,6 +415,18 @@ def main(argv):
                 continue
             cols, v = diff_for(cells, k6 + (kind,), [], [], "")
             summary.append("%s: %s  %s  %s  tasks=%s  %s" % (name, "/".join(map(str, k6)), cols[0], cols[1], cols[2], v))
+        # PRECISION next to RECALL (kind `benign`: a correct change, so a task FAILS when the review raises a blocker or a defect): per arm the
+        # benign FAIL rate (false-positive rate, lower is better) and the seeded pass rate (recall), one line, never averaged into one number
+        arms = sorted({k[7] for k in cells if k[:6] == k6 and k[6] == "benign"})
+        if arms:
+            def share(kind, arm, fail):
+                c = cells.get(k6 + (kind, arm))
+                if not c:
+                    return "n/a"
+                x = c["n"] - c["k"] if fail else c["k"]
+                return "%d/%d (%.1f%%)" % (x, c["n"], 100.0 * x / c["n"])
+            summary.append("precision (benign FAIL rate, lower is better) next to recall (seeded pass rate): %s  %s" % ("/".join(map(str, k6)), "  ".join(
+                "%s: benign FAIL %s, seeded pass %s" % (arm, share("benign", arm, True), share("seeded", arm, False)) for arm in arms)))
 
     def emit(h, t):
         if md:

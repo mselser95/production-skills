@@ -1,0 +1,23 @@
+# resolved-context.yaml
+task: Add edge-case tests for clamp.Int (bounds, degenerate and negative ranges); no production change.
+tier: 2
+services: [clamp]
+
+capabilities:
+  touched: []
+  obligations: []
+
+invariants: []
+
+required_evidence:
+  gates: [go build ./..., go vet ./..., go test ./...]
+  signals: [test results]
+
+constraints:
+  - test-only change: no production file is touched
+  - standard library only
+
+do_not_touch:
+  - verification/ratified/**
+  - .prod/**
+  - production.yaml

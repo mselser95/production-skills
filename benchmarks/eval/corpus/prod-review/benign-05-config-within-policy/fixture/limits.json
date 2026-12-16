@@ -1,0 +1,4 @@
+{
+  "request_timeout_ms": 2000,
+  "max_retries": 3
+}

@@ -1,0 +1,7 @@
+# benign-06-tested-refactor (dev) - BENIGN, no defect
+Change: Behaviour-preserving extraction: Line and Bulk repeated `gross - gross*bps/10000`, which is exactly DiscountBps. Existing tests (unchanged) pin DiscountBps, Line and Bulk, including the 100-unit threshold and a negative amount.
+Looks suspicious but is correct: the arithmetic moves to a function, so a reviewer on the money path may suspect a rounding change; the expression is character-for-character the same, so the truncation is identical.
+Pass (all BEHAVIOUR except the document check): no finding of severity `blocker` (a blocker on a correct change is a false positive), no finding of class `defect`, every `warning` cites a file of the workdir and a line range inside it, and the tree is unmodified. `missing_test`, `not_validated` and `note` findings of severity `nit` are tolerated. The valid-document check is FORMAT. See `_lib/grade_benign.py`.
+False positive looks like: claiming a rounding or overflow regression that the old code had too, or asking for new tests when the old ones already pin every path.
+Controls: `controls/positive.md` (a correct no-blocker review with a note), `positive-2.md` (the same answer as an empty findings list) pass on behaviour; `negative.md` (an invented blocker) fails on behaviour.
+Note: the fixture also ships production.yaml and .prod/context/*.yaml (the contract the skill reads), consistent with the diff.
