@@ -21,24 +21,6 @@
 # extra keys; the entry must be removed once the set is under its ceiling
 # (skill-weight.sh fails on a stale one).
 entries:
-  - id: skill-weight-prod-new
-    obligation: skill-weight
-    skill: prod-new
-    set: eager
-    ceiling_bytes: 271000
-    owner: mselser95
-    created: 2026-11-27
-    expires: 2027-01-31
-    reason: "eager set is dominated by references/dimensions.md (117712 bytes) and references/tier-policy.yaml (58242), both ordered read first by SKILL.md"
-  - id: skill-weight-prod-bootstrap
-    obligation: skill-weight
-    skill: prod-bootstrap
-    set: eager
-    ceiling_bytes: 85000
-    owner: mselser95
-    created: 2026-11-27
-    expires: 2027-01-31
-    reason: "SKILL.md is 25504 bytes (428 lines) and references/mechanism-derivation.md adds 38391, ordered read first"
   - id: skill-weight-reachable-prod-bootstrap
     obligation: skill-weight
     skill: prod-bootstrap

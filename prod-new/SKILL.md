@@ -14,13 +14,14 @@ description: >
 
 # prod-new — a repo born at the standard
 
-Read `references/preamble.md` first, then `references/tier-policy.yaml` (every
-threshold and class checklist), `references/dimensions.md` (the completeness
-list), `references/mechanism-derivation.md` (which machinery this service
-actually needs) and `references/verification-probes.md` (verify the effect,
-never the report). If `_shared/domain-topology.yaml` exists, also read
-`references/domain-boundaries.md` before Phase 1 — it decides whether Q3
-carries a domain sub-question at all.
+Read `references/preamble.md` first. Everything else loads on demand, at the phase that needs it (each
+pointer repeats in that phase): at Phase 1, before proposing the tier and the capability classes, also read
+`references/tier-policy.yaml` (every threshold and class checklist); at Phase 1b, also read
+`references/mechanism-derivation.md` (which machinery this service actually needs); at the start of Phase 2,
+also read `references/dimensions.md` (the completeness list); at Phase 3, also read
+`references/verification-probes.md` (verify the effect, never the report). If `_shared/domain-topology.yaml`
+exists, also read `references/domain-boundaries.md` before Phase 1 — it decides whether Q3 carries a domain
+sub-question at all.
 
 Why the whole machine ships at once (the thesis): `references/scaffold-notes.md`, read when the scope of the scaffold is questioned.
 
@@ -86,7 +87,7 @@ cannot replace any argv. What IS consumed, and nothing more:
 
 ## Phase 1 — The four questions (one message, proposals pre-filled)
 
-Everything else is derived. Ask:
+First read `references/tier-policy.yaml` (the tier thresholds and `capability_classes` the proposals below use). Everything else is derived. Ask:
 
 1. **What does it do, and what does it own?** (one line each) — this is the
    only genuinely free-form input; it drives your proposals for the rest.
@@ -126,7 +127,7 @@ durable engine).
 
 ## Phase 1b — Derive the mechanism set (no new questions)
 
-Run `references/mechanism-derivation.md` against the four answers. It takes the
+Read and run `references/mechanism-derivation.md` against the four answers. It takes the
 purpose line, what the service OWNS, and the declared capability classes, and
 returns per mechanism `warranted` / `not warranted` / `needs one more
 question` — **each naming the property that decided it.**
@@ -144,7 +145,7 @@ yours. On repeated overturns of one verdict: `references/scaffold-notes.md`.
 
 ## Phase 2 — Scaffold (the derived machine)
 
-Run the derivation FIRST (`references/mechanism-derivation.md`), then scaffold
+First read `references/dimensions.md` (the completeness list: every dimension is implemented or a ratified decline). Run the derivation FIRST (`references/mechanism-derivation.md`), then scaffold
 the set it returns. The four Phase-1 answers are its whole input; it is not a
 fifth question.
 
@@ -209,7 +210,7 @@ it bind even if you do not:
 
 ## Phase 3 — Prove it, then hand it over
 
-Check the scaffold against `references/acceptance.md` (27 mechanism rows, 10 traps).
+First read `references/verification-probes.md` (verify the effect, never the report). Check the scaffold against `references/acceptance.md` (27 mechanism rows, 10 traps).
 
 1. Run `make verify` and `make verify-standard`, at most `PROD_MAX_ITERATIONS`
    (default 5) fix-and-rerun rounds; a FAIL after the last → STOP, escalate
