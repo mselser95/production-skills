@@ -495,5 +495,24 @@ check "mutation (the cpu line written into results.tsv): a 9-column line sits am
 check "header: the trust model says this is an accident guard, not a tamper guard (run-once.sh)" 1 "$(grep -c 'It is an accident guard, not a tamper guard' "$root/scripts/run-once.sh")"
 check "header: ...and no claim of resistance to a hostile Makefile or caller is left" 0 "$(grep -ciE 'whatever Makefile|out of the trust path|same-job tampering|whoever calls this script' "$root/scripts/run-once.sh")"
 
+# ---- the runner fingerprint (runner.tsv beside the results; scripts/runner-fingerprint.sh), joined by cpu-ratio.py --------------
+# EVENT, NOT CLOCK: the calibration field must be a positive integer; no case bounds how long it took.
+rf() { rm -rf "$T/rf"; mkdir -p "$T/rf"; printf 'v1\tfp\trf1\t1\t50\t40\t5\t2\t\n' >"$T/rf/cpu.tsv"
+  (cd "$T" && env "$@" EVIDENCE_RESULTS="$T/rf/res.tsv" RUNNER_CAL_MIB=8 bash "$root/scripts/runner-fingerprint.sh"); }
+rf SHARD=7 ImageVersion=20261201.1 ImageOS=ubuntu24
+check "runner.tsv: ONE v1 line of 10 tab-separated columns beside the results file" "1 v1 10" "$(awk -F'\t' 'END { print NR, $1, NF }' "$T/rf/runner.tsv")"
+check "runner.tsv: shard, image version and image os are recorded as given" "7 20261201.1 ubuntu24" "$(awk -F'\t' '{ print $2, $7, $8 }' "$T/rf/runner.tsv")"
+check "runner.tsv: the calibration size is the requested MiB and the calibration ms is a positive integer" "8 ok" "$(awk -F'\t' '{ print $9, ($10 ~ /^[1-9][0-9]*$/) ? "ok" : "off:" $10 }' "$T/rf/runner.tsv")"
+check "runner.tsv: the cpu model and nproc are present (never empty)" "ok" "$(awk -F'\t' '{ print ($5 != "" && $6 ~ /^[0-9]+$/) ? "ok" : "off" }' "$T/rf/runner.tsv")"
+check "runner.tsv: cpu.tsv is untouched (still its one 9-column line) and results.tsv is not created" "1 9 0" "$(awk -F'\t' 'END { print NR, NF }' "$T/rf/cpu.tsv") $([ -e "$T/rf/res.tsv" ] && echo 1 || echo 0)"
+rf -u ImageVersion -u ImageOS -u SHARD
+check "runner.tsv: absent image env and shard are 'unknown', never an empty column" "unknown unknown unknown 10" "$(awk -F'\t' '{ print $2, $7, $8, NF }' "$T/rf/runner.tsv")"
+CRJ=$(python3 -I -B "$root/scripts/cpu-ratio.py" "$T/rf" 2>&1)
+check "cpu-ratio.py: the shard's runner line is joined to its cpu.tsv (calibration ms and summed wall)" "ok" "$(printf '%s\n' "$CRJ" | awk '$1 ~ /rf$/ && $(NF-2) ~ /^[1-9][0-9]*$/ && $(NF-1) == "0.1" { f = 1 } END { print f ? "ok" : "off" }')"
+printf 'v1\tonly\n' >>"$T/rf/runner.tsv"
+check "cpu-ratio.py: a malformed runner line is counted on stderr and the good one still joins" "1 ok" "$(python3 -I -B "$root/scripts/cpu-ratio.py" "$T/rf" 2>&1 >/dev/null | grep -c 'malformed') $(python3 -I -B "$root/scripts/cpu-ratio.py" "$T/rf" 2>/dev/null | awk 'NF > 3 && $(NF-2) ~ /^[1-9][0-9]*$/ { f = 1 } END { print f ? "ok" : "off" }')"
+rm -f "$T/rf/runner.tsv"
+check "cpu-ratio.py: a cpu.tsv with no runner.tsv still lists its suites and prints no runner table" "1 0" "$(python3 -I -B "$root/scripts/cpu-ratio.py" "$T/rf" 2>/dev/null | grep -c '^fp ') $(python3 -I -B "$root/scripts/cpu-ratio.py" "$T/rf" 2>/dev/null | grep -c 'cal_ms')"
+
 echo "$((CASES-FAILED)) ok, $FAILED failed"
 (( FAILED == 0 ))

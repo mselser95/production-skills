@@ -226,6 +226,12 @@ jobs:
           restore-keys: |
             gate-cache-v1-${{ runner.os }}-shard${{ matrix.shard }}-
 
+      # ONE runner fingerprint per shard job (CPU model, nproc, image, a fixed sha256 calibration): .evidence/runner.tsv, capture only.
+      - name: runner fingerprint (capture only, never fails the job)
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: bash scripts/runner-fingerprint.sh || true
+
       - name: make selftests, shard ${{ matrix.shard }} of ${{ env.EVIDENCE_SHARDS }} (each suite runs once)
         env:
           GATE_CACHE_CI: "1"
@@ -286,6 +292,7 @@ jobs:
             '.evidence/cache-keys.tsv' \
             '.evidence/cache-counts.tsv' \
             '.evidence/cpu.tsv' \
+            '.evidence/runner.tsv' \
             '.evidence/shard-*.tsv'
 
       - name: upload this shard's evidence lines and manifest
@@ -300,6 +307,7 @@ jobs:
             .evidence/cache-keys.tsv
             .evidence/cache-counts.tsv
             .evidence/cpu.tsv
+            .evidence/runner.tsv
             .evidence/shard-*.tsv
           include-hidden-files: true
           if-no-files-found: error
