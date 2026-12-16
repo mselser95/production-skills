@@ -6,6 +6,9 @@ description: >
   an honest bail. Use when a change plan task is approved and its code must be
   written ("implement task T3", "make these acceptance cases green"); not for
   planning, review, or test generation.
+license: Proprietary. LICENSE at the repository root has complete terms
+metadata:
+  version: "1.0"
 ---
 ## When to use
 

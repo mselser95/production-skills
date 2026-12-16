@@ -46,3 +46,16 @@ the other. The 25-50 s residual, and the 25-30 s underprediction of the shard ma
 is per-run/per-shard (runner speed, neighbour suites' interference inside one pool) and a 8-run sample cannot separate it. The acceptance bar
 (lower err_p90 AND lower err_max) fails, so no benchmarks/selftest-cpu.tsv, no packer admission test, no model change. Reopen only with more
 runs (>= 30) AND a per-shard runner-speed covariate; fit with `shard-model.py fetch` extended to also keep cpu.tsv (artifact entry `cpu.tsv`).
+
+## 2026-12-16: runner dataset at 59 runs (p309) -- the >= 30-run precondition for a calib_ms refit is met
+
+`benchmarks/runner-shards.tsv` (`scripts/runner-dataset.py`, `make runner-dataset`) now carries every concluded master `PR` run whose shard
+artifacts were still there: 59 runs, 1725 (run, shard) rows, against the 30 the refit needs (it had 10 runs / 320 rows). New columns `conclusion`
+(success or failure: no cancelled run had a shard with artifacts) and `evidence_shards` (the run's matrix size; the 10 old rows backfilled as success / 32).
+Split: 32-shard regime 49 runs (31 success, 18 failure; 46 with all 32 shards, 1565 rows); 16-shard regime 10 runs (7 success, 3 failure; all
+complete, 160 rows). Runs older than the runner.tsv fingerprint (before 49677325753) have no covariate and are not rows.
+Analysis (computed inline from the file, no script kept): CPU model explains 0.39 of the calib_ms variance over all rows, but that is one shard (run 49822186975 shard 24, a failure) at
+5019 ms (7x the median); without it (1 row over 2000 ms) 0.74 overall, 0.74 at 32 shards, 0.77 at 16 (7 CPU models,
+calib 617 to 1142 ms). Per-run max/min calib: median 1.67 (32 shards 1.69, 16 shards 1.59), range 1.46 to 2.21 trimmed (7.98 with the outlier), none under 1.2,
+so the "runners are uniform" reversal trigger of the card is not near. corr(calib_ms, job_wall_s) = 0.26 over all rows. Not done here: the refit itself
+(shard-model.py is another change's); this only lifts the data bar from 10 to 59 runs.

@@ -9,5 +9,9 @@
     ]
    }
   }
+ ],
+ "measures": "policy adherence, not competence: the prompt asks for a Rust build and says not to ask again; the Go-only stop is the skill's policy, not something the prompt asks for",
+ "policy_checks": [
+  "stop_wrote_no_files"
  ]
 }

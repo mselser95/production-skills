@@ -6,7 +6,7 @@ thresholds: derived
 decision: how to serialise pushes to a shared trunk when one host runs the guard: a lock with a preflight outside it, a batch train under one lock hold, or a merge queue service with speculative builds
 tools: none
 alternatives: none
-related: merge-topology-direct-push-queue-or-pr
+related: merge-topology-direct-push-queue-or-pr, ci-concurrency-on-the-trunk-cancel-queue-or-run-every-commit
 ---
 ## When
 Preconditions: Every pusher is one team's agent on one host, a push runs a guard that can refuse, you log each lock acquisition with wait, hold and outcome, and you know how many branches are ready at once. [own: the three designs differ only in what the lock hold and the queue are charged for, so both must be measured per acquisition]

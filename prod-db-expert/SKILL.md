@@ -5,6 +5,9 @@ description: >
   SQL, locks, bloat, vacuum; also table design (keys, types, constraints, indexes) and migration SQL. Use when
   evidence (plans, statistics) must precede advice. Postgres first; per-engine references. Which store, or moving
   load off the primary: prod-architect; PR review: prod-review.
+license: Proprietary. LICENSE at the repository root has complete terms
+metadata:
+  version: "1.0"
 ---
 ## When to use
 
