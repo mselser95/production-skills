@@ -90,9 +90,9 @@ stages:
   - {id: prod-review.done, skill: prod-review, consumes: [findings], exit: true}   # AGENTS.md:31-33 ("done" means the verdict is contract-satisfied)
 
   # ---- prod-incident -> prod-curate; prod-test-synth -> prod-curate
-  - {id: prod-incident.reproduce, skill: prod-incident, entry: true, consumes: [incident-analysis, repo-checkout], next: [prod-incident.package]}   # prod-incident/SKILL.md:29-30, 83
-  - {id: prod-incident.package, skill: prod-incident, consumes: [incident-analysis], produces: [regression-fixture, candidate-invariant-package, missing-signal-report, gate-attribution], next: [prod-incident.verify]}   # prod-incident/SKILL.md:31-37, 101-116
-  - {id: prod-incident.verify, skill: prod-incident, consumes: [regression-fixture, candidate-invariant-package], next: [prod-curate.ratify-queue]}   # prod-incident/SKILL.md:42-48, 117-119
+  - {id: prod-incident.reproduce, skill: prod-incident, entry: true, consumes: [incident-analysis, repo-checkout], next: [prod-incident.package]}   # prod-incident/SKILL.md:29-30, 86
+  - {id: prod-incident.package, skill: prod-incident, consumes: [incident-analysis], produces: [regression-fixture, candidate-invariant-package, missing-signal-report, gate-attribution], next: [prod-incident.verify]}   # prod-incident/SKILL.md:31-37, 104-119
+  - {id: prod-incident.verify, skill: prod-incident, consumes: [regression-fixture, candidate-invariant-package], next: [prod-curate.ratify-queue]}   # prod-incident/SKILL.md:41-52, 120-122
   - {id: prod-test-synth.generate, skill: prod-test-synth, entry: true, consumes: [production-spec, repo-checkout], consumes_optional: [ratified-invariants], produces: [candidate-tests, synthesis-report], next: [prod-curate.screen-tests]}   # prod-test-synth/SKILL.md:26-31, 81-88
   - {id: prod-curate.screen-tests, skill: prod-curate, entry: true, consumes: [candidate-tests, curate-corpora], produces: [promotion-batch], exit: true}   # prod-curate/SKILL.md:55-81
   - {id: prod-curate.ratify-queue, skill: prod-curate, entry: true, consumes: [candidate-invariant-package, ratified-invariants], produces: [ratification-package], exit: true}   # prod-curate/SKILL.md:86-114
@@ -108,8 +108,8 @@ stages:
 gates:
   - {id: spec-approval, at: prod-spec.approve, retry: prod-spec.plan, max_iterations: human}   # prod-spec/SKILL.md:169-181 (a human approves; tier 0 or a NEW capability or any acceptance spec)
   - {id: implement-cheap-gate, at: prod-implement.iterate, retry: prod-implement.iterate, max_iterations: 5}   # prod-implement/SKILL.md:61-64, 131-134, prod-implement/config.example.yml:8
-  - {id: review-verdict, at: prod-review.verdict, retry: prod-implement.iterate, known: "gate-bound F4"}   # prod-review/SKILL.md:197, AGENTS.md:31-33 (findings go back to implement; no round bound stated)
+  - {id: review-verdict, at: prod-review.verdict, retry: prod-implement.iterate, max_iterations: 3}   # prod-review/SKILL.md:198-201, AGENTS.md:31-33 (round bound 3, then escalate to the human)
   - {id: architect-checkpoint, at: prod-architect.checkpoint, retry: prod-architect.design, max_iterations: human}   # prod-architect/SKILL.md:86-93, 116-120
-  - {id: incident-two-colors, at: prod-incident.verify, retry: prod-incident.reproduce, known: "gate-bound F6"}   # prod-incident/SKILL.md:42-48, 117-119
+  - {id: incident-two-colors, at: prod-incident.verify, retry: prod-incident.reproduce, max_iterations: 3}   # prod-incident/SKILL.md:41-52, 120-122 (round bound 3, then park and escalate)
   - {id: new-verify-standard, at: prod-new.prove, retry: prod-new.scaffold, known: "gate-bound F7"}   # prod-new/SKILL.md:232-234, 229-231
   - {id: ops-rebase-retries, at: prod-ops.rebase, retry: prod-ops.rebase, max_iterations: 2}   # prod-ops/SKILL.md:150-153 (cap 2 retries)
