@@ -259,6 +259,25 @@ check "16 MUTATION cap ignored (never over): the large set is refreshed inside (
 mut 's/^max_hold=.*/max_hold=999999999/'
 check "16 MUTATION hold never capped: the over-long refresh is not released (RED)" "rc=0" "$(INSIDE_SUBJECT=$T/mut.sh inside_case 10 LAND_LOCK_MAX_HOLD_S=2 FX_SLEEP=3 | cut -d'|' -f3)"
 
+# 17: REFUSALS LOG. A refusal BEFORE the lock writes one line to land-lock-refusals.log (cause + rc); land-lock.log stays untouched (10, 12).
+rl() { sed -n "s/.*cause=\\([^ ]*\\) rc=\\([0-9]*\\) attempt=\\([0-9]*\\) who=wt\$/\\1 \\2 \\3/p" "$1/ll/land-lock-refusals.log" 2>/dev/null | paste -sd'|' -; }
+refusal_stale() { local d; d=$(fx a); fx_run "$d" "${1:-$subject}" touch "$d/ran" >/dev/null; rl "$d"; }
+refusal_red() { local d; d=$(fx); touch "$d/red"; fx_run "$d" "${1:-$subject}" touch "$d/ran" >/dev/null; rl "$d"; }
+check "17 stale refusal: one refusals line (cause stale-after-1-rounds, rc 3)" "stale-after-1-rounds 3 1" "$(refusal_stale)"
+check "17 red refusal: one refusals line (cause red, rc 4)" "red 4 1" "$(refusal_red)"
+d=$(fx); ( cd "$d/wt" && echo c1 > base && git commit -qam c1 ) >/dev/null 2>&1
+( cd "$d/other" && git fetch -q origin && git checkout -q -B master origin/master && echo c2 > base && git commit -qam c2 && git push -q origin master ) >/dev/null 2>&1
+fx_run "$d" "$subject" touch "$d/ran" >/dev/null
+check "17 merge-conflict refusal: other, rc 5" "other 5 1" "$(rl "$d")"
+check "17 refusals do not touch land-lock.log" 0 "$(loglines "$d")"
+d=$(fx); fx_run "$d" "$subject" bash -c 'exit 7' >/dev/null
+check "17 non-zero in-lock exit: cause=command-failed on the acquisition line" yes "$(grep -q 'outcome=rc=7 .* who=wt cause=command-failed$' "$d/ll/land-lock.log" && echo yes || echo no)"
+d=$(fx); fx_run "$d" "$subject" true >/dev/null
+check "17 zero exit: no cause field on the acquisition line" no "$(grep -q 'cause=' "$d/ll/land-lock.log" && echo yes || echo no)"
+mut 's/ >> "\$rlog" 2>\/dev\/null   # MUT:refusalline/ >\/dev\/null/'
+check "17 MUTATION no refusal line: the stale refusal leaves no line (RED)" "" "$(refusal_stale "$T/mut.sh")"
+check "17 MUTATION no refusal line: the red refusal leaves no line (RED)" "" "$(refusal_red "$T/mut.sh")"
+
 # mutation: no preflight -> the stale case takes the lock
 # shellcheck disable=SC2016  # sed pattern, no expansion wanted
 mut 's/preflight || exit \$?   # MUT:nopreflight/true/'

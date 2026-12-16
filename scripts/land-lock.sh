@@ -28,6 +28,9 @@
 #      LAND_LOCK_INSIDE_CAP_S  weight sum (s) up to which stale suites are refreshed inside the lock (default 90)
 #      LAND_LOCK_MAX_HOLD_S    hard cap on the hold (s, default 300)    LAND_LOCK_WEIGHTS  weights tsv (default benchmarks/selftest-weights.tsv)
 #      LAND_LOCK_REMOTE  remote and branch to merge (default "origin master")
+# REFUSALS (before the lock, no acquisition, so no land-lock.log line): one line in land-lock-refusals.log (LAND_LOCK_REFUSALS_LOG):
+#   start=<utc> cause=<red|stale-after-N-rounds|other> rc=<3|4|5|6|8|2> attempt=<n> who=<dir>
+# A non-zero in-lock exit adds ` cause=<command-failed|merge-conflict|guard-unreadable|refresh-failed>` to its land-lock.log line.
 # Exit: command's status - 2 usage/guard unreadable - 3 stale suites (refused) - 4 master red (refused) - 5 merge conflict
 #       - 6 retries exhausted - 8 a refresh suite failed - 130/143 interrupted while waiting or holding.
 set -u
@@ -45,6 +48,7 @@ if [[ "${sd##*/}" == scripts ]]; then defdir="${TMPDIR:-/tmp}"; else defdir="$sd
 dir="${LAND_LOCK_DIR:-$defdir}"
 lock="${dir%/}/${LAND_LOCK_NAME:-land.lock}"
 log="${LAND_LOCK_LOG:-${dir%/}/land-lock.log}"
+rlog="${LAND_LOCK_REFUSALS_LOG:-${dir%/}/land-lock-refusals.log}"
 stale_s=$(( ${LAND_LOCK_STALE_MIN:-15} * 60 ))
 poll="${LAND_LOCK_POLL:-5}"
 max_rounds="${LAND_LOCK_RETRIES:-3}"
@@ -57,20 +61,25 @@ remote="${LAND_LOCK_REMOTE:-origin master}"
 mkdir -p "$dir" || exit 2
 now() { date +%s; }
 me="$$ $(now) ${PWD##*/}"
-held=0; outcome=""; rf_out=none; rf_s=0; child=; t_req=$(now); t0=0; waited=0; round=0
+held=0; outcome=""; cause=""; rf_out=none; rf_s=0; child=; t_req=$(now); t0=0; waited=0; round=0
 mref="${remote%% *}/${remote##* }"
 
 do_release() { # <outcome>: append the log line, drop the lock if still ours
   local oc="$1" hold=$(( $(now) - t0 ))
   if [[ "$(cat "$lock" 2>/dev/null)" == "$me" ]]; then rm -f "$lock"; fi
-  printf 'start=%s wait=%ss hold=%ss outcome=%s attempt=%s refresh=%s refresh_s=%ss who=%s\n' "$(date -u -r "$t_req" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "$t_req")" \
-    "$waited" "$hold" "$oc" "$round" "$rf_out" "$rf_s" "${PWD##*/}" >> "$log" 2>/dev/null
+  printf 'start=%s wait=%ss hold=%ss outcome=%s attempt=%s refresh=%s refresh_s=%ss who=%s%s\n' "$(date -u -r "$t_req" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "$t_req")" \
+    "$waited" "$hold" "$oc" "$round" "$rf_out" "$rf_s" "${PWD##*/}" "${cause:+ cause=$cause}" >> "$log" 2>/dev/null
   echo "land-lock: released; held ${hold}s" >&2
   held=0
 }
+refuse_line() { # <rc> <cause>: one line in the REFUSALS log for a refusal BEFORE the lock (no acquisition, so land-lock.log has none)
+  printf 'start=%s cause=%s rc=%s attempt=%s who=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$2" "$1" "$round" "${PWD##*/}" >> "$rlog" 2>/dev/null   # MUT:refusalline
+}
+refuse() { refuse_line "$1" "$2"; exit "$1"; }
 on_exit() {
   local rc=$?
   trap - EXIT
+  if (( held && rc != 0 )) && [[ -z "$cause" && "$outcome" == rc=* ]]; then cause=command-failed; fi
   if (( held )); then do_release "${outcome:-interrupted rc=$rc}"; fi
   exit "$rc"
 }
@@ -91,7 +100,12 @@ list_stale() { # prints the stale suites, one per line; rc 2 when the guard cann
   (( rc == 0 )) || return 2
   printf '%s\n' "$out" | awk -F'\t' '$1=="stale" {print $2}'
 }
-preflight() { # sets pre_tip; returns the exit code to refuse with, 0 to go on
+preflight() { # logs every refusal (refusals log), then returns its code
+  local rc; preflight_checks; rc=$?
+  case "$rc" in 0) ;; 4) refuse_line 4 red ;; 3) refuse_line 3 "stale-after-${round}-rounds" ;; *) refuse_line "$rc" other ;; esac
+  return "$rc"
+}
+preflight_checks() { # sets pre_tip; returns the exit code to refuse with, 0 to go on
   local stale s rc
   merge_master || { echo "land-lock: REFUSED before the lock: merging $mref conflicts or fails; resolve outside, retry" >&2; return 5; }
   # The tip HEAD now contains, read BEFORE any guard call: the guard fetches too (its red-master check), which moves $mref without
@@ -166,7 +180,7 @@ acquire() {
 pre_tip=none
 while :; do
   round=$((round + 1))
-  if (( round > max_rounds )); then echo "land-lock: REFUSED: $max_rounds rounds of preflight + lock ended stale (master keeps moving); retry later" >&2; exit 6; fi
+  if (( round > max_rounds )); then echo "land-lock: REFUSED: $max_rounds rounds of preflight + lock ended stale (master keeps moving); retry later" >&2; refuse 6 "stale-after-${max_rounds}-rounds"; fi
   if [[ "${LAND_LOCK_PREFLIGHT:-on}" != off ]]; then
     preflight || exit $?   # MUT:nopreflight
   fi
@@ -177,16 +191,16 @@ while :; do
     cur=$(git rev-parse -q --verify "$mref" 2>/dev/null || echo none)
     if [[ "$cur" != "$pre_tip" ]]; then
       echo "land-lock: master moved since the preflight (${pre_tip:0:8} -> ${cur:0:8}); re-merging inside the lock" >&2
-      if ! merge_master; then outcome="conflict"; echo "land-lock: merge conflict inside the lock; released, resolve outside" >&2; exit 5; fi
-      stale=$(list_stale) || { outcome="guard-unreadable"; exit 2; }
+      if ! merge_master; then outcome="conflict"; cause=merge-conflict; echo "land-lock: merge conflict inside the lock; released, resolve outside" >&2; exit 5; fi
+      stale=$(list_stale) || { outcome="guard-unreadable"; cause=guard-unreadable; exit 2; }
       if [[ -n "$stale" ]]; then
         wsum=$(stale_weight $stale)
         if [[ "$wsum" =~ ^[0-9]+$ ]] && (( wsum <= inside_cap )); then   # MUT:insidecap
           echo "land-lock: master moved and made suite(s) stale (weight ${wsum}s <= ${inside_cap}s); refreshing INSIDE the lock: $(echo $stale)" >&2
           refresh_inside $stale; rc=$?
-          if (( rc == 8 )); then outcome="refresh-failed"; exit 8; fi
+          if (( rc == 8 )); then outcome="refresh-failed"; cause=refresh-failed; exit 8; fi
           if (( rc == 9 )); then do_release "retry-maxhold"; rf_out=none; rf_s=0; continue; fi
-          stale=$(list_stale) || { outcome="guard-unreadable"; exit 2; }
+          stale=$(list_stale) || { outcome="guard-unreadable"; cause=guard-unreadable; exit 2; }
         else
           rf_out=over-cap
         fi
