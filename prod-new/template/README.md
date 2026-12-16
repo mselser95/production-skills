@@ -118,11 +118,21 @@ verifier, both directions) and `check-wiring`, which fails if any workflow or
 Makefile `deploy` target in the repo deploys or promotes an image without
 calling `verify-image.sh`. Add a deploy job later and it must call it first.
 
-`release.yaml` (on a `v*.*.*` tag) is the one path that pushes: it calls `build-attest.yaml` with `push: true`
-(ghcr.io/<owner>/<repo>, `packages: write` only there), a separate read-only `verify` job runs `verify-image.sh verify`
-on `ghcr.io/<repo>@<registry digest>` with `--signer-workflow`, and `publish` `needs: [build, verify]`. `check-wiring`
-also fails a workflow that pushes an image without such a verify job, or whose later jobs do not `needs:` it.
-The pushed image is not grype-scanned in the release run (ci.yaml's `image-scan` judges the same commit's build).
+### Releasing
+
+`release.yaml` (on a `v*.*.*` tag) is the one path that pushes. Jobs: `gate` (read-only; fails unless the tagged commit is
+reachable from `origin/main`, so a tag on an unreviewed branch tip releases nothing) -> `build` (calls `build-attest.yaml`
+with `push: true`: ghcr.io/<owner>/<repo>, `packages: write` only in that signing job; exports the pushed image AND the OCI
+tarball of the same build) -> `verify` (read-only: `verify-image.sh verify` on `ghcr.io/<repo>@<registry digest>` with
+`--signer-workflow`; the source ref is the tag, because the certificate records the ref the build ran at) and `scan`
+(read-only: grype over that tarball, refused unless its digest is the pushed one) -> `publish` (`needs: [build, verify,
+scan]`; put the deploy here). `check-wiring` fails a workflow that pushes an image without a verify job and a scan job bound
+to `needs.<pusher>.outputs.digest`, whose later jobs do not `needs:` both, or (tag-triggered) whose pusher does not `needs:`
+a reachability gate.
+
+**Protect the `v*` tags with a tag ruleset** (Settings, Rules, Rulesets: target tags `v*`, restrict creation/update/deletion
+to the release maintainers). That is a repository setting this template cannot apply; the gate limits WHICH commit a tag can
+release, the ruleset limits WHO can cut one. Not run on GitHub yet: no generated repo has pushed a tag.
 
 ## What this template does NOT ship
 

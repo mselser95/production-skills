@@ -1,17 +1,28 @@
-# Release: build, push to GHCR, attest, VERIFY, then publish. Triggered by a version tag.
+# Release: gate -> build (push to GHCR, attest) -> verify + scan -> publish. Triggered by a version tag.
 #
+#   gate    -> FIRST and read-only: fails the release unless the tagged commit is reachable from the
+#              default branch (origin/main). Anyone who can push a tag on an unreviewed branch tip would
+#              otherwise get an image built, signed and published whose attestation names that very tag.
+#              `build` needs it, and every later job needs `build`.
 #   build   -> the reusable build-attest.yaml with push: true. It is the ONLY job here holding
-#              packages/id-token/attestations write, and it outputs the REGISTRY digest.
+#              packages/id-token/attestations write, and it outputs the REGISTRY digest. It exports the
+#              pushed image AND the OCI tarball of that same build (one build, two exporters).
 #   verify  -> a SEPARATE read-only job: scripts/verify-image.sh verify ghcr.io/<repo>@<digest>
 #              --signer-workflow <repo>/.github/workflows/build-attest.yaml, bound to
-#              `needs.build.outputs.digest` (what was pushed, never a tag). The attestation was minted
-#              at this tag, so the source ref is github.ref.
-#   publish -> `needs: [build, verify]`. Put your deploy / promote / release step HERE (a step added
-#              to any other job, or a job that does not need `verify`, is refused by
-#              `scripts/verify-image.sh check-wiring`, which `make check-fast` runs), and deploy the
-#              pinned ref it prints, never a tag.
-# The signing job runs no repo script and downloads nothing (workflow-permissions-fitness rule 9);
-# the verifier runs here, in a read-only job, with the repo's own script.
+#              `needs.build.outputs.digest` (what was pushed, never a tag). The build ran AT the tag, so
+#              the certificate's source ref is the tag (github.ref): pinning refs/heads/main here would
+#              refuse every release. "Built from main" is `gate`'s job, not the certificate's.
+#   scan    -> a SEPARATE read-only job: grype over the OCI tarball of the pushed build; vuln-scan.sh
+#              refuses a tarball whose index digest is not `needs.build.outputs.digest`.
+#   publish -> `needs: [build, verify, scan]`. Put your deploy / promote / release step HERE (a job that
+#              pushes an image without this gate/verify/scan shape, or a later job that does not need
+#              verify and scan, is refused by `scripts/verify-image.sh check-wiring`, which
+#              `make check-fast` runs), and deploy the pinned ref it prints, never a tag.
+# The signing job runs no repo script and downloads nothing (workflow-permissions-fitness rule 9).
+#
+# PROTECT THE TAGS: `v*` tags must be protected by a tag ruleset (repository setting: restrict who can
+# create/update/delete `v*`). The gate narrows what a tag can release; the ruleset says who may cut one.
+# See README.md, "Releasing".
 name: Release
 on:
   push:
@@ -21,7 +32,22 @@ permissions:
   contents: read
 
 jobs:
+  gate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # fetch-depth 0: the full history and every branch, so origin/main can be compared with the tag.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: the tagged commit is on the default branch
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "release refused: $GITHUB_SHA is not reachable from origin/main" >&2; exit 1; }
+
   build:
+    needs: [gate]
     permissions:
       contents: read
       id-token: write
@@ -58,8 +84,26 @@ jobs:
           DIGEST: ${{ needs.build.outputs.digest }}
           VERIFY_SOURCE_REF: ${{ github.ref }}
 
+  scan:
+    needs: [build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: svc-image-oci
+          path: ${{ runner.temp }}/image
+      - run: bash scripts/vuln-scan.sh image-scan-out
+        env:
+          VULN_SCAN_IMAGE_TAR: ${{ runner.temp }}/image/svc-image.oci.tar
+          VULN_SCAN_IMAGE_DIGEST: ${{ needs.build.outputs.digest }}
+
   publish:
-    needs: [build, verify]
+    needs: [build, verify, scan]
     runs-on: ubuntu-latest
     permissions:
       contents: read

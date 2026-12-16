@@ -121,15 +121,21 @@ minimums across all requirements.
    on `v*.*.*` tags calls the reusable `build-attest.yaml` with `push: true` (GHCR; `packages: write`
    sits in that one signing job and is granted by its callers), outputs the registry digest,
    and a separate read-only `verify` job runs `verify-image.sh verify ghcr.io/<repo>@<digest>
-   --signer-workflow <repo>/.github/workflows/build-attest.yaml` with `VERIFY_SOURCE_REF=github.ref`;
-   `publish` `needs: [build, verify]`. `verify-image.sh check-wiring` (in `make check-fast`) now
+   --signer-workflow <repo>/.github/workflows/build-attest.yaml` with `VERIFY_SOURCE_REF=github.ref`
+   (the certificate records the TAG ref the build ran at; pinning refs/heads/main would refuse every
+   release), a read-only `scan` job runs grype over the OCI tarball exported by the SAME build as the push, bound to
+   the pushed digest, and a first read-only `gate` job fails unless the tagged commit is an ancestor of
+   origin/main (review finding 2026-12-16, HIGH: a tag on an unreviewed branch tip would otherwise be built,
+   signed and verified against its own tag); `publish` `needs: [build, verify, scan]`. `verify-image.sh check-wiring` (in `make check-fast`) now
    REQUIRES, for any workflow that pushes an image (literal `push: true`, or docker/crane/skopeo/oras
    push), a verify job that needs the pusher, passes `--signer-workflow` and is bound to
-   `needs.<pusher>.outputs.digest`, and that every job running after the push needs it
-   (selftest: 9 fixtures, RED without the verify job). Limits, stated plainly: a text pass,
-   so `push: ${{ expr }}` is not judged; the pushed image is NOT grype-scanned in the release
-   run (the scan job needs the OCI tarball; `scan` is skipped on push), only ci.yaml's
-   image-scan judged the same commit's separate build; `ci.yaml`'s call must grant
+   `needs.<pusher>.outputs.digest`, a scan job bound the same way, that every job running after the push
+   needs both, and (tag-triggered) that the pusher needs a reachability gate
+   (selftest: 13 fixtures, one RED per missing piece). `v*` tags should also be protected by a tag
+   ruleset, a repo setting the template documents but cannot apply. Limits, stated plainly: a text pass,
+   so `push: ${{ expr }}` is not judged; the two-exporter build (registry image + OCI tarball in one buildx
+   invocation) is not run anywhere yet and relies on buildkit >= 0.13, vuln-scan.sh fails closed on a digest
+   mismatch; `ci.yaml`'s call must grant
    `packages: write` because a callee cannot exceed its caller (never used with push: false);
    still no deploy step and no ruleset forcing tags to come from protected refs.
    Original gap, kept for the record: provenance is produced on `pull_request`, not on the

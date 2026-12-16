@@ -910,6 +910,8 @@ EXC = {"go": [   # (README name, the item as the reader keys it, file, job, step
         ('uses docker/build-push-action', 'uses docker/build-push-action', 'build-attest.yaml', 'build-attest', '#4'),
         ('uses docker/login-action', 'uses docker/login-action', 'build-attest.yaml', 'build-attest', '#3'),
         ('uses docker/login-action', 'uses docker/login-action', 'release.yaml', 'verify', '#1'),
+        ('git merge-base --is-ancestor', 'git merge-base --is-ancestor', 'release.yaml', 'gate', 'the tagged commit is on the default branch'),
+        ('script scripts/vuln-scan.sh', 'script scripts/vuln-scan.sh', 'release.yaml', 'scan', '#2'),
         ('script scripts/verify-image.sh', 'script scripts/verify-image.sh', 'release.yaml', 'verify', "verify the pushed image's provenance (digest, signer workflow, tag ref)"),
         ('uses docker/setup-buildx-action', 'uses docker/setup-buildx-action', 'build-attest.yaml', 'build-attest', '#1'),
         ('uses actions/attest', 'uses actions/attest', 'build-attest.yaml', 'build-attest', '#6'),
@@ -1060,6 +1062,8 @@ def classify(stmt, installed):
         if re.fullmatch(r"scripts/[\w./-]+\.sh", a[0]):
             return [("script " + a[0], {})]
         return unk
+    if w == "git" and a == ["merge-base", "--is-ancestor", "$GITHUB_SHA", "origin/main"]:
+        return [("git merge-base --is-ancestor", {})]   # release.yaml's reachability gate: this ONE exact command, no other git
     if w == "python3" and len(a) == 3 and a[:2] == ["-m", "venv"]:
         return [("venv", {})]
     if re.fullmatch(r"(\$RUNNER_TEMP/uv-venv/bin/)?pip", w) and a and a[0] == "install" and "-r" in a[:-1]:

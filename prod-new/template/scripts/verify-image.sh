@@ -63,12 +63,15 @@ if [[ "$mode" == check-wiring ]]; then
   # have a VERIFY job: it needs the pushing job, runs `verify-image.sh verify ... --signer-workflow ...`
   # and binds the image to `${{ needs.<pusher>.outputs.digest }}`. Every job that comes after the push
   # (it needs the pusher, is named deploy/release/publish/promote, or deploys/promotes) must `needs:` that
-  # verify job, so an unverified image never ships. Line-oriented text pass over a 2-space workflow, like
+  # verify job AND the scan job, so an unverified or unscanned image never ships. A TAG-triggered release must also
+  # have its pusher `needs:` a gate job proving the tagged commit is reachable from the default branch
+  # (`git merge-base --is-ancestor "$GITHUB_SHA" origin/<branch>`): a tag on an unreviewed commit releases nothing. Line-oriented text pass over a 2-space workflow, like
   # the permissions fitness; a `push: ${{ inputs.x }}` expression is not literal and is not judged here.
   for f in ${files[@]+"${files[@]}"}; do
     [[ "$f" == */Makefile ]] && continue
     grep -vE '^[[:space:]]*#' "$f" | awk -v file="$f" '
       function fin(   k) { if (j == "") return; n++; nm[n] = j; bd[n] = b; nd[n] = " " needs " "; j = "" }
+      !inj && /^[[:space:]]+tags:/ { tagtrig = 1 }
       /^jobs:/ { inj = 1; next }
       inj && /^[^ #]/ { fin(); inj = 0 }
       inj && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { fin(); j = $0; gsub(/[ :]/, "", j); b = ""; needs = ""; inneeds = 0; next }
@@ -94,15 +97,36 @@ if [[ "$mode" == check-wiring ]]; then
             if (index(bd[v], "needs." nm[p] ".outputs.digest") == 0) continue
             nv++; vn[nv] = nm[v]
           }
+          # the SCAN job: needs the pusher, runs vuln-scan.sh with VULN_SCAN_IMAGE_DIGEST bound to the pushed digest
+          ns = 0; delete sn
+          for (v = 1; v <= n; v++) {
+            if (v == p || index(nd[v], " " nm[p] " ") == 0) continue
+            if (bd[v] !~ /vuln-scan\.sh/) continue
+            if (bd[v] !~ ("VULN_SCAN_IMAGE_DIGEST:[^\n]*needs[.]" nm[p] "[.]outputs[.]digest")) continue
+            ns++; sn[ns] = nm[v]
+          }
+          if (ns == 0) { printf "verify-image: FAIL %s: job %s pushes an image but no job that `needs: %s` runs vuln-scan.sh with VULN_SCAN_IMAGE_DIGEST bound to `${{ needs.%s.outputs.digest }}` (the pushed image is never scanned)\n", file, nm[p], nm[p], nm[p] > "/dev/stderr"; bad = 1 }
+          # the REACHABILITY GATE: a tag-triggered release must first prove the tagged commit is on the default branch
+          if (tagtrig) {
+            gok = 0
+            for (v = 1; v <= n; v++) {
+              if (v == p || index(nd[p], " " nm[v] " ") == 0) continue
+              if (bd[v] ~ /merge-base[[:space:]]+--is-ancestor/ && bd[v] ~ /origin\//) gok = 1
+            }
+            if (!gok) { printf "verify-image: FAIL %s: tag-triggered job %s pushes an image but needs no gate job that runs `git merge-base --is-ancestor \"$GITHUB_SHA\" origin/<default branch>` (a tag on an unreviewed commit would release)\n", file, nm[p] > "/dev/stderr"; bad = 1 }
+          }
           if (nv == 0) { printf "verify-image: FAIL %s: job %s pushes an image but no job that `needs: %s` runs verify-image.sh verify --signer-workflow on `${{ needs.%s.outputs.digest }}`\n", file, nm[p], nm[p], nm[p] > "/dev/stderr"; bad = 1; continue }
           for (q = 1; q <= n; q++) {
             if (q == p) continue
             isv = 0; for (k = 1; k <= nv; k++) if (vn[k] == nm[q]) isv = 1
+            for (k = 1; k <= ns; k++) if (sn[k] == nm[q]) isv = 1
             if (isv) continue
             after = index(nd[q], " " nm[p] " ") > 0 || nm[q] ~ /^(deploy|release|publish|promote)/ || bd[q] ~ /kubectl[[:space:]]+(apply|set[[:space:]]+image|rollout)|helm[[:space:]]+(upgrade|install)|docker[[:space:]]+push|crane[[:space:]]+(copy|cp|push)|skopeo[[:space:]]+copy|oras[[:space:]]+push/
             if (!after) continue
             ok = 0; for (k = 1; k <= nv; k++) if (index(nd[q], " " vn[k] " ") > 0) ok = 1
             if (!ok) { printf "verify-image: FAIL %s: job %s runs after the push of %s but does not `needs:` the verify job (%s)\n", file, nm[q], nm[p], vn[1] > "/dev/stderr"; bad = 1 }
+            if (ns > 0) { ok = 0; for (k = 1; k <= ns; k++) if (index(nd[q], " " sn[k] " ") > 0) ok = 1
+              if (!ok) { printf "verify-image: FAIL %s: job %s runs after the push of %s but does not `needs:` the scan job (%s)\n", file, nm[q], nm[p], sn[1] > "/dev/stderr"; bad = 1 } }
           }
         }
         exit bad

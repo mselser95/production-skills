@@ -90,10 +90,13 @@ jobs:
           build-args: |
             GIT_SHA=${{ github.sha }}
             BUILD_TIME=${{ github.event.head_commit.timestamp }}
-          push: ${{ inputs.push }}
+          # Pushed: ONE build, two exporters (buildkit >= 0.13): the registry image and the OCI tarball of
+          # that same build, so the release scan judges exactly what was pushed (vuln-scan.sh refuses a
+          # tarball whose index digest is not the pushed digest). The explicit exporter replaces `push:`.
+          push: false
           sbom: true
-          tags: ${{ inputs.push && steps.image.outputs.name || inputs.image-tag }}
-          outputs: ${{ inputs.push && '' || 'type=oci,dest=/tmp/svc-image.oci.tar' }}
+          tags: ${{ inputs.image-tag }}
+          outputs: ${{ inputs.push && format('type=image,name={0},push=true{1}type=oci,dest=/tmp/svc-image.oci.tar', steps.image.outputs.name, fromJSON('"\n"')) || 'type=oci,dest=/tmp/svc-image.oci.tar' }}
       # Fail closed: an empty or malformed digest would attest nothing real.
       - name: image digest is recorded
         run: |
@@ -109,8 +112,7 @@ jobs:
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: ${{ inputs.push }}
       # The same OCI tarball, for image-scan (a read-only job in the caller).
-      - if: ${{ !inputs.push }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: svc-image-oci
           path: /tmp/svc-image.oci.tar
@@ -123,8 +125,8 @@ jobs:
   # `needs.build-attest.outputs.digest` (rule 8): vuln-scan.sh refuses a tarball
   # whose index digest is not the attested one. A push/deploy step added to this
   # workflow must `needs: [scan]` so an unscanned image never ships.
-  # Skipped on a push: there is no tarball (the image is in the registry); the release gate is
-  # verify-image.sh in release.yaml, and ci.yaml's image-scan judged the same commit's build.
+  # Skipped on a push: release.yaml runs its own `scan` job over the same tarball (plus verify-image.sh),
+  # and its publish step needs both.
   scan:
     needs: [build-attest]
     if: ${{ !inputs.push }}
