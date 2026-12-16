@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# ext-ab.sh -- the paid head-to-head of OUR skill against third-party skill sets, claude host only (its --max-budget-usd is the per-cell cap).
+# Usage: EVAL_LIVE=1 ext-ab.sh <out.jsonl> <cap-usd> <n-reps> <label=root>... -- <task-dir>...
+#   arms run per task and rep: skill (ours, repo root), bare, and ext-<label> for every label=root (a read-only third-party snapshot,
+#   installed as skills only by lib/extinstall.py). The cell that would take the spend past <cap-usd> (spent + that task's max_budget_usd)
+#   is NOT started: the loop ends and says so. Arm order is rotated per task/rep so no arm always goes first. The grader is unchanged.
+set -uo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[[ "${EVAL_LIVE:-0}" == 1 ]] || { echo "ext-ab: REFUSING -- this spends real money (EVAL_LIVE=1)" >&2; exit 2; }
+[[ "${EVAL_SKIP_GRADER:-0}" != 1 ]] || { echo "ext-ab: REFUSING -- EVAL_SKIP_GRADER=1" >&2; exit 2; }
+out="${1:-}" cap="${2:-}" n="${3:-}"; shift 3 || { echo "usage: ext-ab.sh <out.jsonl> <cap-usd> <n> <label=root>... -- <task-dir>..." >&2; exit 2; }
+[[ "$cap" =~ ^[0-9]+([.][0-9]+)?$ && "$n" =~ ^[0-9]+$ ]] || { echo "ext-ab: bad cap/n" >&2; exit 2; }
+labels=() roots=()
+while [[ $# -gt 0 && "$1" != -- ]]; do
+  [[ "$1" =~ ^([a-z0-9]+(-[a-z0-9]+)*)=(/.+)$ ]] || { echo "ext-ab: bad label=root '$1'" >&2; exit 2; }
+  [[ -d "${BASH_REMATCH[3]}" ]] || { echo "ext-ab: no such root ${BASH_REMATCH[3]}" >&2; exit 2; }
+  labels+=("${BASH_REMATCH[1]}"); roots+=("${BASH_REMATCH[3]}"); shift
+done
+shift || true
+tasks=("$@"); (( ${#tasks[@]} )) || { echo "ext-ab: no tasks" >&2; exit 2; }
+[[ "$(bash "$here/lib/authcheck.sh" claude 2>/dev/null)" == ok ]] || { echo "ext-ab: REFUSING -- no usable claude credential" >&2; exit 2; }
+spent() { python3 -I -B -c 'import json,sys
+t=0.0
+try:
+    for l in open(sys.argv[1]):
+        try: c=json.loads(l).get("cost_usd")
+        except Exception: continue
+        if isinstance(c,(int,float)): t+=c
+except OSError: pass
+print("%.4f" % t)' "$out"; }
+arms=(skill bare); for l in "${labels[@]}"; do arms+=("ext-$l"); done
+echo "ext-ab plan: ${#tasks[@]} task(s) x arms [${arms[*]}] x $n rep(s) = $(( ${#tasks[@]} * ${#arms[@]} * n )) cell(s), cap USD $cap, results $out"
+i=0
+for t in "${tasks[@]}"; do
+  tb="$(python3 -I -B "$here/lib/jget.py" "$t/task.json" max_budget_usd)" || exit 2
+  for ((r = 1; r <= n; r++)); do
+    k=${#arms[@]}
+    for ((j = 0; j < k; j++)); do
+      arm="${arms[$(( (i + j) % k ))]}"
+      sp="$(spent)"
+      if python3 -I -B -c 'import sys;sys.exit(0 if float(sys.argv[1])+float(sys.argv[2])<=float(sys.argv[3]) else 1)' "$sp" "$tb" "$cap"; then :; else
+        echo "ext-ab: STOP -- spent USD $sp + this cell's cap USD $tb would pass USD $cap; not started: $(basename "$t") $arm rep $r" >&2; echo "spent=$sp"; exit 0; fi
+      env_root=()
+      if [[ "$arm" == ext-* ]]; then for ((q = 0; q < ${#labels[@]}; q++)); do [[ "$arm" == "ext-${labels[$q]}" ]] && env_root=(EVAL_SKILLS_ROOT="${roots[$q]}"); done; fi
+      env ${env_root[@]+"${env_root[@]}"} bash "$here/run.sh" --task "$t" --arm "$arm" --host claude --rep "$r" --out "$out" --model "${EVAL_MODEL_CLAUDE:-}" --order-seed "ext-ab"
+      rc=$?
+      if [[ $rc -eq 3 || $rc -eq 4 ]]; then echo "ext-ab: STOP -- run.sh rc $rc (credential or sandbox), row recorded" >&2; exit "$rc"; fi
+      [[ $rc -eq 0 ]] || echo "ext-ab: run.sh could not start $t $arm $r (rc $rc)" >&2
+    done
+    i=$((i + 1))
+  done
+done
+echo "spent=$(spent)"

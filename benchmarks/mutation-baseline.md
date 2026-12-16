@@ -168,6 +168,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `token-report-selftest.sh` | 20 |
 | `undefined-helper-check-selftest.sh` | 19 |
 | `validate-demo-selftest.sh` | 6 |
+| `validate-findings-selftest.sh` | 44 |
 | `web-api-client-selftest.sh` | 131 |
 | `web-app-selftest.sh` | 173 |
 | `web-e2e-selftest.sh` | 204 |
