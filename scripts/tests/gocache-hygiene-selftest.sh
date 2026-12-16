@@ -124,7 +124,7 @@ realhelper="$repo/scripts/private-gocache.sh"
 chk "E term: TERM-killed suite leaves no go-build* in TMPDIR and no private dir" "$(etmp "$realhelper" term)" "0|0|yes"
 chk "E timeout: a suite stopped by timeout leaves no go-build* in TMPDIR and no private dir" "$(etmp "$realhelper" timeout)" "0|0|yes"
 chk "E normal: a finished suite leaves nothing" "$(etmp "$realhelper" normal)" "0|0|yes"
-gt=$( export TMPDIR="$tmp/tdir2"; mkdir -p "$TMPDIR"; env CI='' PGC_KEEP='' bash -c '. "$1"; pgc_enter; stat -f %Lp "$GOTMPDIR" 2>/dev/null || stat -c %a "$GOTMPDIR"; [[ "$GOTMPDIR" == "$PGC_DIR"/* ]] && echo inside; pgc_leave; echo "${GOTMPDIR-unset}"' _ "$realhelper" )
+gt=$( export TMPDIR="$tmp/tdir2"; mkdir -p "$TMPDIR"; env CI='' PGC_KEEP='' bash -c '. "$1"; pgc_enter; stat -c %a "$GOTMPDIR" 2>/dev/null || stat -f %Lp "$GOTMPDIR"; [[ "$GOTMPDIR" == "$PGC_DIR"/* ]] && echo inside; pgc_leave; echo "${GOTMPDIR-unset}"' _ "$realhelper" )
 chk "E private: GOTMPDIR is 0700, inside the private dir, and unset again after pgc_leave" "$(tr '\n' ' ' <<<"$gt")" "700 inside unset "
 # mutations of the helper: each must turn the matching case RED
 mut() { sed "$1" "$realhelper" >"$tmp/mut-$2.sh"; }
