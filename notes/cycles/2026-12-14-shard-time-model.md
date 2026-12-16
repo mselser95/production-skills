@@ -24,3 +24,25 @@ Lowering those four needs the suites split (the weight, not the packing, is the 
 
 Not proven: the model-aware plan's measured walls (it lands with this change; CI will say). The sample is one runner class on one day.
 Refit: `make shard-model-fit RUNS=10 ARGS="--write --holdout"`; check a plan: `make shard-plan-check N=32`.
+
+## 2026-12-15: CPU term (cpu.tsv sidecar, c4d718d0 + 1d8b3b03) -- FALSIFIED, no planner change
+
+Hypothesis: shard wall is CPU-bound, so `a*sum(cpu) + b*max(wall) + c` (or a roofline `max(max wall, sum(cpu)/4/eta) + c`, or both sums)
+predicts a shard better than `a*sum(wall) + b*max(wall) + c`. Data: the 8 green master push runs after 1d8b3b03 (49671971353 ..
+49678830160, 32 shards each, 256 shard samples; every shard artifact carried cpu.tsv; the 1d8b3b03 run itself had none). 1102 suite
+samples over 5 s: cpu/wall median 0.83, p90 1.95, max 3.14 (cpu_ms = user+sys of the suite's reaped children).
+Held-out (fit on the 6 older runs, score on the 2 newest; weights = training medians), abs error of the job wall:
+
+| model | holdout p90 | holdout max | predicted max / measured max | predicted p90 / measured p90 |
+|---|---|---|---|---|
+| old: sum(wall), max(wall), c | 19.3 s | 49.7 s | 145 / 172 | 117 / 120 |
+| new: sum(cpu), max(wall), c | 26.4 s | 46.9 s | 148 / 172 | 121 / 120 |
+| both sums | 21.2 s | 58.7 s | 142 / 172 | 115 / 120 |
+| roofline max(max wall, sum(cpu)/4)*s + c | 24.6 s | 54.0 s | 142 / 172 | 115 / 120 |
+
+Leave-one-run-out over all 8 runs (mean per-run p90 / mean per-run max): old 22.2 / 44.0, cpu 24.5 / 44.4, both 21.9 / 45.6, roofline 23.6 / 46.1.
+Verdict: the CPU term does not lower err_p90 (worse on the holdout and leave-one-out) and err_max moves by 3 s on one split and the wrong way on
+the other. The 25-50 s residual, and the 25-30 s underprediction of the shard max, are not carried by a per-shard CPU sum: the unexplained part
+is per-run/per-shard (runner speed, neighbour suites' interference inside one pool) and a 8-run sample cannot separate it. The acceptance bar
+(lower err_p90 AND lower err_max) fails, so no benchmarks/selftest-cpu.tsv, no packer admission test, no model change. Reopen only with more
+runs (>= 30) AND a per-shard runner-speed covariate; fit with `shard-model.py fetch` extended to also keep cpu.tsv (artifact entry `cpu.tsv`).

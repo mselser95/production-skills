@@ -89,7 +89,7 @@ scripts/tests/evidence-record-selftest.sh	17
 scripts/tests/evidence-shard-selftest.sh	19
 scripts/tests/flake-ledger-selftest.sh	1
 scripts/tests/forward-clock-check-selftest.sh	2
-scripts/tests/forward-clock-suites-selftest.sh	95
+scripts/tests/forward-clock-suites-selftest.sh	16
 scripts/tests/gocache-hygiene-selftest.sh	30
 scripts/tests/gate-cache-wiring-selftest.sh	38
 scripts/tests/gate-run-cached-selftest.sh	38
