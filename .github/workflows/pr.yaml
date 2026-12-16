@@ -988,6 +988,34 @@ jobs:
           python3 -m pip install --quiet --require-hashes --only-binary=:all: -r ci/pyyaml-requirements.txt
           python3 -c "import yaml; print('PyYAML', yaml.__version__)"
 
+      # Docker Hub refused or dropped digest pulls on master CI (180d796a: "failed to resolve reference docker.io/library/postgres@sha256:...").
+      # The daemon tries mirror.gcr.io FIRST for every docker.io pull and falls back to Docker Hub; the digest still binds the content,
+      # so the mirror cannot substitute it. Covers the pull below and the compose pulls inside `make db-test`.
+      - name: docker daemon - mirror.gcr.io first for Docker Hub
+        if: steps.changed.outputs.run == 'true'
+        run: |
+          f=/etc/docker/daemon.json
+          [ -s "$f" ] || echo '{}' | sudo tee "$f" >/dev/null
+          sudo jq '. + {"registry-mirrors": ["https://mirror.gcr.io"]}' "$f" | sudo tee "$f.new" >/dev/null
+          sudo mv "$f.new" "$f"
+          sudo systemctl restart docker
+          docker info --format 'mirrors: {{json .RegistryConfig.Mirrors}}'
+
+      # The same pins through scripts/pull-pinned-image.sh: mirror first by digest, then docker.io, transient failures retried (3 attempts
+      # per source, 9 s of backoff at most), a digest mismatch or manifest unknown failing at once. Warms the images before the next step.
+      - name: pull the pinned db images (mirror first, bounded retry)
+        if: steps.changed.outputs.run == 'true'
+        run: |
+          d=prod-new/modules/db-postgres/db
+          TS=; [ "$DB_VARIANT" = timescale ] && TS=1
+          for spec in "$d/image.lock postgres" "$d/observability/image.lock exporter" "$d/observability/image.lock prometheus" ${TS:+"$d/image.lock timescaledb"}; do
+            lock=${spec% *}; k=${spec#* }
+            image=$(sed -n "s/^$k\.image = //p" "$lock"); tag=$(sed -n "s/^$k\.tag = //p" "$lock"); digest=$(sed -n "s/^$k\.digest = //p" "$lock")
+            if [ -z "$image" ] || [ -z "$tag" ] || [ -z "$digest" ]; then echo "db: no $k image in $lock" >&2; exit 1; fi
+            bash scripts/pull-pinned-image.sh "$image:$tag@$digest" &
+          done
+          for pid in $(jobs -p); do wait "$pid" || { echo "db: a pinned image pull failed" >&2; exit 1; }; done
+
       # A cold pull (exporter ~20 MB, Prometheus ~100 MB+) must not count against the scrape
       # test's 45 s start cap. The digests come from the same lock the overlay is checked against.
       - name: pre-pull the observability images
@@ -1193,6 +1221,10 @@ jobs:
           # buildkit from mirror.gcr.io BY DIGEST: the default docker.io/moby/buildkit pull was refused anonymously (403 on
           # auth.docker.io/token) on two master runs. The docker driver cannot do sbom/OCI output/gha cache, so the driver stays.
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+          # FROM images (docker.io/library/golang@sha256:...) go through mirror.gcr.io first, then Docker Hub; the digest stays the binding.
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
       - id: build
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
@@ -1334,6 +1366,10 @@ jobs:
           # buildkit from mirror.gcr.io BY DIGEST: the default docker.io/moby/buildkit pull was refused anonymously (403 on
           # auth.docker.io/token) on two master runs. The docker driver cannot do sbom/OCI output/gha cache, so the driver stays.
           driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+          # FROM images (docker.io/library/golang@sha256:...) go through mirror.gcr.io first, then Docker Hub; the digest stays the binding.
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
       - name: instantiate the template, clean and planted
         run: |
           bash scripts/instantiate-template.sh "$RUNNER_TEMP/scaffold" svc mselser95
