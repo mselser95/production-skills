@@ -272,16 +272,19 @@ printf '%s\n' "$out" | grep -v '^COUNT ' >&2 || true
 # granting it to a reusable workflow it calls, FAILS (a PR run must not be able to push an image).
 strip_c() { sed -E 's/[[:space:]]+#.*$//; /^[[:space:]]*#/d' "$1"; }
 on_region() { strip_c "$1" | awk '/^jobs:/{exit} {print}'; }
-rel_trig() { on_region "$1" | grep -qE '^[[:space:]]+tags:|^[[:space:]]*release:|^on:.*(release|tags)'; }
+rel_trig() { local r; r=$(on_region "$1"); grep -qE '^[[:space:]]+tags:|^[[:space:]]*release:|^on:.*(release|tags)' <<<"$r"; }
 pk_bad=0
 for f in ${files[@]+"${files[@]}"}; do
-  strip_c "$f" | grep -qE '^[[:space:]]+packages:[[:space:]]*write' || continue
+  ftxt=$(strip_c "$f")
+  grep -qE '^[[:space:]]+packages:[[:space:]]*write' <<<"$ftxt" || continue
   rel_trig "$f" && continue
-  if on_region "$f" | grep -qE 'workflow_call'; then
+  fon=$(on_region "$f")
+  if grep -qE 'workflow_call' <<<"$fon"; then
     base=$(basename "$f"); ncall=0; badcall=""
     for g in ${files[@]+"${files[@]}"}; do
       [[ "$g" == "$f" ]] && continue
-      strip_c "$g" | grep -qE "uses:[[:space:]]*\./\.github/workflows/$base([[:space:]]|$)" || continue
+      gtxt=$(strip_c "$g")
+      grep -qE "uses:[[:space:]]*\./\.github/workflows/$base([[:space:]]|$)" <<<"$gtxt" || continue
       ncall=$((ncall+1)); rel_trig "$g" || badcall="$badcall $g"
     done
     if [[ "$ncall" -eq 0 ]]; then
