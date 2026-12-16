@@ -68,7 +68,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `prepush-guard-selftest.sh` | 103 |
 | `prepush-summary-selftest.sh` | 18 |
 | `prepull-pinned-images-selftest.sh` | 13 |
-| `pull-pinned-image-selftest.sh` | 15 |
+| `pull-pinned-image-selftest.sh` | 20 |
 | `fetch-pinned-selftest.sh` | 16 |
 | `probe-excludes-selftest.sh` | 6 |
 | `probe-false-fail-selftest.sh` | 266 |

@@ -6,7 +6,7 @@
 # succeeds; a transient failure then success (retried, 1 backoff); a permanent failure on both sources exits after exactly 2 pulls and
 # no backoff; a digest mismatch on both fails and is never retried; 3 transient failures on a source stop at 3 attempts with backoff
 # 3 6; a non-Hub image never touches the mirror; a ref that is not digest-pinned is refused. Mutants: no retry, retry everything,
-# no mirror fallthrough, mirror skipped. Each must turn at least one case RED.
+# no mirror fallthrough, mirror skipped, quota not classified (the mirror is retried). Each must turn at least one case RED.
 # provenance: candidate; ttl: 2027-06-30; pinning: false
 # Final line: "<N> ok, <M> failed". Exit: 0 ok - 1 a case failed.
 set -uo pipefail
@@ -39,6 +39,8 @@ printf '#!/usr/bin/env bash\necho "$*" >>"$NAP_CALLS"\n' >"$tmp/nap"; chmod +x "
 TRANSIENT='Error response from daemon: error from registry: failed to resolve reference "docker.io/library/postgres@sha256:1111": dial tcp 1.2.3.4:443: i/o timeout'
 R503='Error response from daemon: received unexpected HTTP status: 503 Service Unavailable'
 UNKNOWN='Error response from daemon: manifest for mirror.gcr.io/library/postgres@sha256:1111 not found: manifest unknown: manifest unknown'
+QUOTA="ERROR: error from registry: Quota exceeded for quota metric 'Requests per project in the US multi-region' of service 'artifactregistry.googleapis.com'"
+RESEX='Error response from daemon: rpc error: code = ResourceExhausted desc = RESOURCE_EXHAUSTED: too many requests'
 MISMATCH='Error response from daemon: error pulling image configuration: Digest did not match, expected sha256:1111, got sha256:2222'
 
 # run SCRIPT REF SCRIPTLINES... -> sets rc, out, ndock (pulls), nnap (backoffs)
@@ -46,7 +48,7 @@ run() {
   local sc="$1" ref="$2"; shift 2
   printf '%s\n' "$@" >"$tmp/shim.script"; : >"$tmp/calls"; : >"$tmp/naps"
   out=$(PATH="$tmp/bin:$PATH" SHIM_CALLS="$tmp/calls" SHIM_SCRIPT="$tmp/shim.script" NAP_CALLS="$tmp/naps" \
-    PULL_PINNED_SLEEP="$tmp/nap" bash "$sc" "$ref" 2>&1); rc=$?
+    PULL_PINNED_SLEEP="$tmp/nap" PULL_PINNED_LOCAL_TAG="${PULL_PINNED_LOCAL_TAG:-}" bash "$sc" "$ref" 2>&1); rc=$?
   ndock=$(grep -c '^pull' "$tmp/calls"); nnap=$(wc -l <"$tmp/naps" | tr -d ' ')
 }
 pull_n() { grep '^pull' "$tmp/calls" | sed -n "${1}p"; }
@@ -65,6 +67,15 @@ cases() { # cases PREFIX SCRIPT
     "$([ $rc = 0 ] && [ $ndock = 2 ] && [ $nnap = 1 ] && [ "$(pull_n 1)" = "$(pull_n 2)" ] && echo 0 || echo 1)" "rc=$rc pulls=$ndock naps=$nnap"
   run "$sc" "$HUB" "$R503" ok
   check "$p HTTP 503 is transient" "$([ $rc = 0 ] && [ $ndock = 2 ] && [ $nnap = 1 ] && echo 0 || echo 1)"
+  run "$sc" "$HUB" "$QUOTA" ok
+  check "$p quota exceeded on the mirror: docker.io succeeds, exactly 2 pulls, mirror pulled ONCE (not retried), no backoff" \
+    "$([ $rc = 0 ] && [ $ndock = 2 ] && [ $nnap = 0 ] && [ "$(grep -c 'mirror.gcr.io' "$tmp/calls")" = 1 ] && [ "$(pull_n 2)" = "pull --quiet $HUB" ] && echo 0 || echo 1)" "rc=$rc pulls=$ndock naps=$nnap"
+  run "$sc" "$HUB" "$RESEX" ok
+  check "$p RESOURCE_EXHAUSTED on the mirror moves to docker.io at once: 2 pulls, no backoff" \
+    "$([ $rc = 0 ] && [ $ndock = 2 ] && [ $nnap = 0 ] && echo 0 || echo 1)" "rc=$rc pulls=$ndock naps=$nnap"
+  run "$sc" "$HUB" "$QUOTA" "$QUOTA"
+  check "$p quota on the LAST source is still retried: mirror 1 pull, docker.io 3 pulls, backoff 3 6" \
+    "$([ $rc != 0 ] && [ $ndock = 4 ] && [ "$(tr '\n' ' ' <"$tmp/naps")" = '3 6 ' ] && echo 0 || echo 1)" "rc=$rc pulls=$ndock naps=$(tr '\n' ' ' <"$tmp/naps")"
   run "$sc" "$HUB" "$UNKNOWN" "$UNKNOWN"
   check "$p permanent failure on both sources: RED fast, exactly 2 pulls, no backoff" \
     "$([ $rc != 0 ] && [ $ndock = 2 ] && [ $nnap = 0 ] && grep -q 'permanent failure, not retried' <<<"$out" && echo 0 || echo 1)" "rc=$rc pulls=$ndock naps=$nnap"
@@ -80,6 +91,8 @@ cases() { # cases PREFIX SCRIPT
   run "$sc" "timescale/timescaledb:2.32.1-pg18@$D" ok
   check "$p a namespaced Hub image maps to mirror.gcr.io/<ns>/<name>@digest" \
     "$([ "$(pull_n 1)" = "pull --quiet mirror.gcr.io/timescale/timescaledb@$D" ] && echo 0 || echo 1)"
+  PULL_PINNED_LOCAL_TAG=localhost/x:pinned run "$sc" "$HUB" "$QUOTA" ok
+  check "$p PULL_PINNED_LOCAL_TAG tags the image from the docker.io fallback source" "$(grep -q "^tag $HUB localhost/x:pinned" "$tmp/calls" && echo 0 || echo 1)"
   run "$sc" "postgres:18.7-alpine"
   check "$p a ref without a digest is refused (exit 2), nothing pulled" "$([ $rc = 2 ] && [ $ndock = 0 ] && echo 0 || echo 1)"
 }
@@ -106,6 +119,7 @@ mutant() { # mutant NAME OLD NEW
 mutant no-retry 'if [ "$attempt" -ge 3 ]; then' 'if [ "$attempt" -ge 1 ]; then'
 mutant retry-everything 'if [ "$class" != transient ]; then' 'if false; then'
 mutant no-fallthrough 'if [ "$si" -lt "$n" ]; then echo "pull-pinned-image: $src: permanent, falling back to the next source" >&2; break; fi' 'echo x >&2; exit 1'
+mutant no-quota-skip 'if [ "$class" = transient ] && is_quota "$err" && [ "$si" -lt "$n" ]; then' 'if false; then'
 mutant mirror-skipped 'if [ -n "$hub_path" ] && [ -n "$mirror" ]; then' 'if false; then'
 
 echo "$ok ok, $bad failed"
