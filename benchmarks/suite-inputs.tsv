@@ -104,7 +104,7 @@ scripts/tests/monorepo-root-matrix-selftest.sh	.	tool:echo	tool:env	tool:false	t
 scripts/tests/monorepo-root-rules-selftest.sh	.	tool:env	tool:ln	tool:make	tool:mv	tool:seq	tool:sh	tool:tar	tool:true
 scripts/tests/monorepo-root-tail-selftest.sh	.	tool:env	tool:ln	tool:make	tool:mv	tool:seq	tool:sh	tool:tar
 scripts/tests/crud-checkfast-parity-selftest.sh	.
-scripts/tests/mutation-baseline-selftest.sh	.
+scripts/tests/mutation-baseline-selftest.sh	scripts/tests/mutation-baseline-selftest.sh	scripts/mutation-baseline.sh	scripts/run-once.sh	tool:env	tool:getconf	tool:make	tool:mv	tool:seq	tool:sha256sum	tool:tee
 scripts/tests/plan-dag-selftest.sh	.
 scripts/tests/pr-workflow-graph-selftest.sh	scripts/tests/pr-workflow-graph-selftest.sh	.github/workflows/pr.yaml	Makefile	scripts/suite-inputs-check.sh	scripts/suite-inputs-ci.sh	tool:git-receive-pack	tool:git-upload-pack	tool:sh
 scripts/tests/registration-parity-selftest.sh	.
