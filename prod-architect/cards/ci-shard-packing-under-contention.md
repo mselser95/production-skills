@@ -6,7 +6,7 @@ thresholds: derived
 decision: how to assign test suites to parallel CI runners when suites running together slow each other down, so that a wall-time sum is not the right input
 tools: none
 alternatives: none
-related: ci-colocation-interference-profiling
+related: ci-colocation-interference-profiling, ci-shard-sizing-when-runners-differ-in-speed
 ---
 ## When
 Preconditions: Suites are packed onto a fixed number of runners by a model of their wall seconds, you can record user and system CPU seconds per suite beside the wall, and the observed shard wall exceeds the model's prediction for some shards. [own: the packer needs a measured input, so first check whether CPU time is recorded]
