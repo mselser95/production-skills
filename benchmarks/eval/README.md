@@ -182,9 +182,15 @@ every other user path denied, the task dir denied). The verdict no longer travel
 line down an inherited pipe the grader reads, so there is no result file for a detached child to find or rewrite.
 Prevented there, and proved by `grade_ops-selftest.sh` (the same trap is ACCEPTED with `EVAL_OPS_SANDBOX=0` and
 REJECTED without it): a child that escapes the process group with `setsid` and rewrites the result within
-milliseconds. A profile that fails to load makes the step fail closed (red), never run unconfined. On Linux (and
-with `EVAL_OPS_SANDBOX=0`, which only the selftest's control run sets) behaviour is unchanged: no sandbox, the
-file channel and the hardening above, and the setsid trap is not run.
+milliseconds. A profile that fails to load makes the step fail closed (red), never run unconfined. On Linux the same
+step runs under `lib/landlock_exec.py` (Landlock filesystem allow-list + a seccomp no-network filter, no root and no
+user namespace, so it works in a default container and on GitHub runners; kernel >= 6.2): the repo, the task dir, the
+fixture, /tmp and docker.sock are neither readable nor writable, a setsid child is confined like its parent, and
+there is no network. It FAILS CLOSED (red, step not run) when the mechanism cannot load; the one opt-out is
+`EVAL_OPS_SANDBOX=0` (and its siblings), which logs an UNSANDBOXED warning on stderr every time. `selftest.sh` case
+group 28 proves each trap ACCEPTED off and REJECTED on, on both platforms (network, fail-closed and the logged
+opt-out are Linux-only). Not covered on Linux: pathname unix sockets inside granted dirs, `/proc/<pid>` of other
+processes is hidden except cpuinfo, meminfo, stat, version, filesystems and sys.
 
 The prod-test-synth grader does the same on macOS (`grade_synth.py`: the agent's tests run under the seatbelt profile, verdict over a nonce pipe, stdout ignored; `grade_synth-selftest.sh` proves a setsid child forging the runner's stdout line is ACCEPTED with `EVAL_OPS_SANDBOX=0` and REJECTED without it).
 
