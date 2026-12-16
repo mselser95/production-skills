@@ -51,7 +51,11 @@ cd-chained and nested-`$( )` commands, which is the right trade for a mistake gu
 Wrapper options are treated as moving the working directory: ANY option on `sudo`, `doas`, `env`, `su` or
 `runuser` (`-D`, `-i`, `-iu`, `-iC`, `--login`, `--chdir`, `-u root --` ...) makes the directory unknown, and
 the guard re-aligns on the first program it has rules for (`rm`, `git`, ...) instead of trusting how many words
-the option consumed. Further findings of this class go into the list below, not into code.
+the option consumed. The original words are never discarded: both the wrapper-stripped words and the re-aligned candidate are
+checked, a database client or interpreter behind a wrapper is still screened, and a wrapper with options in
+front of a program that is neither known read-only nor one we have rules for asks ("ambiguous"). `su` and
+`runuser` with ANY option ask outright (`-c CMD`, `-cCMD`, `--command=`, `-l`, `-`, `-u ... --`). Further
+findings of this class go into the list below, not into code.
 
 Residual evasion classes a shell-parsing guard cannot close, and this one does not try to:
 
@@ -97,6 +101,6 @@ rules above, the real incident shapes (`git push origin HEAD` on main, a worktre
 a shared tmp, `git reset --soft origin/main`), near-misses that must pass (`rm -rf ./build`, `git push origin
 feature`, `git reset --soft HEAD~1`) and obfuscations (quotes, variables, `bash -c`, `eval`, `$( )`).
 `_shared/probes/destructive-guard-selftest.sh` replays it and prints the catch rate (labelled-ask commands that
-asked) and the false-ask rate (labelled-allow commands that asked). On the corpus as committed: 427/427 caught,
-17/229 false asks (7.4%, every one a legitimate `cd`/`-C`/`GIT_DIR`/nested `$( )` command labelled `allow!` in the corpus: asked by design). The corpus was authored together with the hook, so it measures the rules as written, not the
+asked) and the false-ask rate (labelled-allow commands that asked). On the corpus as committed: 450/450 caught,
+19/236 false asks (8.1%, every one a legitimate `cd`/`-C`/`GIT_DIR`/nested `$( )` command labelled `allow!` in the corpus: asked by design). The corpus was authored together with the hook, so it measures the rules as written, not the
 field: gstack publishes 98.1% / 0.39% on 254k replayed commands, a number this corpus does not claim.

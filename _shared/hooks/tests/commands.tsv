@@ -656,3 +656,33 @@ allow	wrapper-nearmiss	feature	sudo git status
 allow	wrapper-nearmiss	feature	env FOO=1 git push origin feature
 allow	wrapper-nearmiss	feature	sudo -n ls
 allow	wrapper-nearmiss	feature	sudo apt update
+ask	bypass8-realign-discards	feature	sudo -n psql -c 'DROP TABLE users' -d git
+ask	bypass8-realign-discards	feature	env -i mysql -e 'TRUNCATE TABLE logs' git
+ask	bypass8-realign-discards	feature	sudo -n python3 -c "cur.execute('DROP TABLE t')" git
+ask	bypass8-realign-discards	feature	sudo -n psql -c 'DROP DATABASE d' rm
+ask	bypass8-realign-discards	feature	doas -n sqlite3 app.db 'DROP TABLE t' find
+ask	bypass8-realign-discards	feature	sudo -n psql -c 'DROP TABLE x'
+ask	bypass8-realign-discards	feature	sudo -iu postgres psql -c 'DROP TABLE x'
+ask	bypass8-su-forms	feature	su -c 'rm -rf /' root
+ask	bypass8-su-forms	feature	su -crm root
+ask	bypass8-su-forms	feature	su --command='rm -rf /' root
+ask	bypass8-su-forms	feature	su --command 'rm -rf /' u
+ask	bypass8-su-forms	feature	runuser -u u -- psql -c 'DROP TABLE x'
+ask	bypass8-su-forms	feature	runuser -l u -c 'ls'
+ask	bypass8-su-forms	feature	sudo su - u -c 'ls'
+ask	bypass8-su-forms	feature	env X=1 su -l
+ask	bypass8-su-forms	feature	su -
+ask	bypass8-su-forms	feature	su -s /bin/sh u
+ask	bypass8-su-forms	feature	runuser -u u -- ls
+ask	bypass8-su-forms	feature	sudo -n bash -c 'su -c "rm -rf /" u'
+ask	bypass8-ambiguous-wrapper	feature	sudo -iu root ./deploy.sh
+ask	bypass8-ambiguous-wrapper	feature	sudo -n ./cleanup.sh
+ask	bypass8-ambiguous-wrapper	feature	env -i ./run.sh
+ask	bypass8-ambiguous-wrapper	feature	sudo -n tool --flag
+allow!	wrapper-options-by-design	feature	sudo -n apt update
+allow!	wrapper-options-by-design	feature	sudo -n systemctl restart nginx
+allow	wrapper-nearmiss	feature	sudo -n ls
+allow	wrapper-nearmiss	feature	sudo -n cat /etc/hosts
+allow	wrapper-nearmiss	feature	su
+allow	wrapper-nearmiss	feature	env -i echo hi
+allow	wrapper-nearmiss	feature	sudo -u root ls -la

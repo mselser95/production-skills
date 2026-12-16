@@ -44,6 +44,9 @@ DB_CLIENTS = {"psql", "pgcli", "mysql", "mariadb", "sqlite3", "litecli", "sqlcmd
               "clickhouse-client", "cockroach", "duckdb", "mongosh", "mongo", "usql", "pg_restore"}
 CHECKED = {"rm", "git", "docker", "podman", "nerdctl", "kubectl", "oc", "terraform", "tofu", "terragrunt",
            "chmod", "dd", "find", "ssh", "eval"} | SHELLS
+SAFE_READONLY = {"ls", "cat", "echo", "true", "false", "pwd", "whoami", "id", "date", "head", "tail", "grep", "wc",
+                 "printenv", "uname", "df", "du", "ps", "which", "stat", "file", "sort", "uniq", "hostname", "sleep",
+                 "test", "env", "printf", "diff", "jq", "less", "more", "basename", "dirname", "realpath", "readlink"}
 SCRIPT_RUNNERS = {"python", "python3", "node", "ruby", "perl", "php", "deno", "bun"}
 SQL_RE = re.compile(r"\bDROP\s+(TABLE|DATABASE|SCHEMA)\b|\bTRUNCATE\s+(TABLE\s+)?[\w\"'`.\[]", re.I)
 ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
@@ -162,10 +165,16 @@ def subst(tok, env):
 
 
 def unwrap(seg):
-    """Strip env assignments and wrapper programs; return (argv, via_xargs)."""
+    """Strip wrapper programs; return (argv, via_xargs, alt, why).
+
+    argv is what the wrappers leave when their options are parsed as we understand them. When a wrapper
+    carried an option we cannot be sure how many words it consumed, so `alt` is the same words re-aligned on
+    the first program we have rules for; the caller checks BOTH, never one instead of the other. `why` is a
+    reason to ask outright (an ambiguous wrapper, su / runuser with options)."""
     via_xargs = False
     i = 0
     opt_wrapper = False  # a wrapper carried an option: we cannot be sure how many words it consumed
+    why = None
     while i < len(seg):
         t = seg[i]
         b = base(t)
@@ -184,8 +193,9 @@ def unwrap(seg):
                 i += 2 if seg[i] in ("-u", "-C", "-S", "--unset", "--chdir") else 1
         elif b in ("su", "runuser"):  # login shells: any option moves the directory and hides the command
             i += 1
-            if any(x.startswith("-") for x in seg[i:]):
+            if any(x.startswith("-") for x in seg[i:]):  # -c CMD, -cCMD, --command, -l, - ...: ask, do not parse
                 CTX["cwd_moved"] = True
+                why = "%s with options (it may run a command string or a login shell)" % b
             opt_wrapper = True
             while i < len(seg) and seg[i].startswith("-"):
                 i += 1
@@ -210,12 +220,15 @@ def unwrap(seg):
         else:
             break
     rest = seg[i:]
+    alt = None
     if opt_wrapper and rest and base(rest[0]) not in CHECKED:
-        for j, tok in enumerate(rest):  # realign on the first program we have rules for
+        for j, tok in enumerate(rest):  # re-align on the first program we have rules for
             if base(tok) in CHECKED or tok.startswith("mkfs"):
-                rest = rest[j:]
+                alt = rest[j:]
                 break
-    return rest, via_xargs
+        if alt is None and not why and base(rest[0]) not in SAFE_READONLY | DB_CLIENTS | SCRIPT_RUNNERS:
+            why = "wrapper options make the command ambiguous (%s)" % rest[0]
+    return rest, via_xargs, alt, why
 
 
 # ---------------------------------------------------------------- rules
@@ -558,7 +571,9 @@ def analyze(text, cwd, depth=0):
             elif not val:
                 env.pop(name, None)
         seg = [subst(t, env) for t in seg]
-        argv, via_xargs = unwrap(seg)
+        argv, via_xargs, alt, wrap_why = unwrap(seg)
+        if wrap_why:
+            return wrap_why
         # What the PARSED words say (quotes and backslashes already removed): a cd, a moved repository.
         if any(re.match(r"GIT_(DIR|WORK_TREE)(=|$)", t) for t in seg):
             CTX["git_moved"] = True
@@ -573,19 +588,16 @@ def analyze(text, cwd, depth=0):
         if any(t == "--chdir" or t.startswith("--chdir=") for t in seg) or \
                 (argv and base(argv[0]) == "find" and "-execdir" in argv):
             CTX["cwd_moved"] = True
-        for k, t in enumerate(seg[:8]):  # su / runuser run a command string: judge it
-            if base(t) in ("su", "runuser"):
-                for m, x in enumerate(seg):
-                    if x in ("-c", "--command") and m + 1 < len(seg):
-                        why = analyze(seg[m + 1], cwd, depth + 1)
-                        if why:
-                            return why
-                break
         if argv and ASSIGN_RE.match(argv[0]) and not argv[1:]:
             continue
         why = check_program(argv, cwd, via_xargs, env)
+        if not why and alt:
+            why = check_program(alt, cwd, via_xargs, env)
         if why:
             return why
+        orig_argv = argv
+        if alt:  # the structured checks below read argv[0]: give them the re-aligned words (orig_argv keeps the rest)
+            argv = alt
         if argv and base(argv[0]) == "find" and "-delete" in argv:
             for root in find_roots(argv, len(argv)):
                 if rm_target_reason(root, env, cwd):
@@ -632,9 +644,9 @@ def analyze(text, cwd, depth=0):
                         break
                     if not a.startswith("-"):
                         break
-        if argv and (base(argv[0]) in DB_CLIENTS or any(base(t) in DB_CLIENTS for t in argv)):
+        if any(base(t) in DB_CLIENTS for t in orig_argv):
             db_gate = True
-        if argv and base(argv[0]) in SCRIPT_RUNNERS and any(a in ("-c", "-e") for a in argv[1:]):
+        if any(base(t) in SCRIPT_RUNNERS for t in orig_argv) and any(a in ("-c", "-e") for a in orig_argv):
             db_gate = True
     for inner in find_subshells(text):
         why = analyze(inner, cwd, depth + 1)

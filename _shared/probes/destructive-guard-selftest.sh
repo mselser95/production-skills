@@ -96,6 +96,13 @@ asks "env -iC dir, relative rm"       'env -iC /tmp/x rm -rf build'
 asks "runuser -u root --, relative rm" 'runuser -u root -- rm -rf out'
 asks "su - user -c 'rm -rf /'"        "su - u -c 'rm -rf /'"
 asks "sudo --login, relative rm"      'sudo --login rm -rf build'
+asks "realign must not drop psql"     "sudo -n psql -c 'DROP TABLE users' -d git"
+asks "realign must not drop python -c" "sudo -n python3 -c \"cur.execute('DROP TABLE t')\" git"
+asks "su -crm (cluster with c)"       'su -crm root'
+asks "su --command= form"             "su --command='ls' u"
+asks "runuser with options"           'runuser -u u -- ls'
+asks "ambiguous wrapper option"       'sudo -iu root ./deploy.sh'
+o=$(call Bash 'sudo -n ls'); [[ -z "$o" ]] && ok "sudo -n ls passes (known read-only program)" || fail "sudo -n ls: $o"
 o=$(call Bash '[ -f x ] && echo ok'); [[ -z "$o" ]] && ok "test builtin [ passes" || fail "[: $o"
 o=$(call Bash 'find build -name x -delete'); [[ -z "$o" ]] && ok "find -delete under build/ passes" || fail "find build: $o"
 o=$(call Bash $'cat <<< x\nls'); [[ -z "$o" ]] && ok "here-string alone passes" || fail "here-string: $o"
