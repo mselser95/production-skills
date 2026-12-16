@@ -323,6 +323,19 @@ check "replay: a new script under prod-new/template/scripts selects the VENDORED
 check "replay: a selftest-weights.tsv change selects the time-budget gate (794fc59f)" "yes" "$(has "$T/plan.rew" 'gate-time-budget')"
 plan_of asmsql > "$T/plan.asm"; plan_of evalparts > "$T/plan.evp"
 check "replay: the real db-sqlserver selftest changed selects the five assembled-unit-<db> selftests that read it (04535396)" "yes yes yes yes yes" "$(for d in cassandra clickhouse dynamodb oracle sqlserver; do has "$T/plan.asm" "assembled-unit-$d-selftest.sh"; done | tr '\n' ' ' | sed 's/ $//')"
+# --list-stale agrees with the push-time decision (p243): a selected suite whose host needs are unmet is `deferred<TAB>suite` (what the PREPUSH_HEAVY=ok branch
+# defers to CI), never `stale`; one whose needs are met and has no stamp is `stale`. Same scratch repo, the real suite-stamp.sh and a private stamp dir.
+SQ=prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh
+cp "$root/scripts/suite-stamp.sh" "$F2/scripts/"
+ls_of() { ( cd "$F2" && git checkout -q asmsql && printf '%s\t%s\n' "$SQ" "$1" > benchmarks/prepush-host-needs.tsv && SUITE_STAMP_DIR="$T/ls-stamps" bash scripts/prepush-guard.sh --list-stale --base master --head asmsql 2>/dev/null | grep -F "$SQ"; rm -f benchmarks/prepush-host-needs.tsv; git checkout -q master ); }
+check "list-stale: a selected suite whose host need is unmet is listed deferred, not stale" "deferred	$SQ" "$(ls_of zz-no-such-tool-for-this-host)"
+check "list-stale: the same suite with its need met and no stamp is stale (refreshed as before)" "stale	$SQ" "$(ls_of sh)"
+sed 's/if \[\[ "\$strc" == 4 \]\]; then printf .deferred/if [[ "$strc" == 4 ]]; then printf '"'"'stale/' "$root/scripts/prepush-guard.sh" > "$T/pg-lsmut.sh"
+cmp -s "$root/scripts/prepush-guard.sh" "$T/pg-lsmut.sh" && { echo "FAIL: list-stale mutation did not change the guard"; FAILED=$((FAILED+1)); }
+cp "$F2/scripts/prepush-guard.sh" "$T/pg-real.sh"; cp "$T/pg-lsmut.sh" "$F2/scripts/prepush-guard.sh"
+check "list-stale MUTATION deferred printed as stale again (RED)" "stale	$SQ" "$(ls_of zz-no-such-tool-for-this-host)"
+cp "$T/pg-real.sh" "$F2/scripts/prepush-guard.sh"
+
 check "replay: the eval weights table changed selects the prepush-budget selftest that counts the eval parts (e8ff9e6e)" "yes" "$(has "$T/plan.evp" 'prepush-budget-selftest.sh')"
 
 # mirror drift (057a06b9): a diff touching only the _shared side of a mirrored pair selects the drift check, and the check FAILS naming both paths

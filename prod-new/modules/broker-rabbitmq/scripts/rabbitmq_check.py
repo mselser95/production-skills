@@ -647,8 +647,7 @@ def yaml_load(text):
     if i != len(L): raise YErr("unparsed lines from: " + L[i][1])
     return v
 
-# NOTE: only alerts that HAVE a rule are compared; a firing entry for a name with no rule is not policed here (db-sqlserver 0c765a31 flags it as a
-# severity mismatch: the two modules differ on that edge, a follow-up finding).
+# A firing entry for a name with NO rule gets its own finding ("exp_alerts names an alert with no rule"), never the severity-mismatch one.
 # a FIRING exp_alerts entry must carry the rule's severity in exp_labels: a structured parse (any key order, any quoting, flow or block), one finding per entry
 try:
     sev_ = {}
@@ -664,7 +663,10 @@ try:
             for e_ in ea_:
                 lb_ = e_.get("exp_labels") if isinstance(e_, dict) else None
                 got_ = lb_.get("severity") if isinstance(lb_, dict) else None
-                if c_.get("alertname") in sev_ and got_ != sev_[c_.get("alertname")]:
+                if c_.get("alertname") not in sev_:
+                    red("alert-tested", "exp_alerts names an alert with no rule: %s" % c_.get("alertname"))
+                    continue
+                if got_ != sev_[c_.get("alertname")]:
                     red("alert-tested", "%s: a firing exp_alerts entry does not carry the rule's severity in exp_labels (%r, the rule says %r)" % (c_.get("alertname"), got_, sev_.get(c_.get("alertname"))))
 except (YErr, AttributeError, TypeError, IndexError) as e_:
     red("alert-tested", "rabbitmq.rules(.test).yml is outside the supported YAML subset or malformed: %s" % e_)

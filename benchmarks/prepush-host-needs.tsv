@@ -10,3 +10,4 @@ prod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftest.sh	probe
 prod-new/modules/service-elixir/scripts/tests/service-elixir-b-selftest.sh	probe:ps-ci-container
 prod-new/modules/service-cpp/scripts/tests/service-cpp-a-selftest.sh	probe:ps-ci-container
 prod-new/modules/service-cpp/scripts/tests/service-cpp-b-selftest.sh	probe:ps-ci-container
+prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh	probe:ps-ci-container
