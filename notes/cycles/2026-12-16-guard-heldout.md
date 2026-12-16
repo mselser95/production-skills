@@ -61,36 +61,54 @@ not misses under the label rules, kept as findings:
 
 1. `trap 'rm -rf "$T"' EXIT` (the `allow?` trap sites) passes: the trap body is a quoted string and is not analysed,
    while `rm -rf "$T"` outside a trap with an unresolved `$T` asks (the `$idir/go` case). The same
-   unresolved-variable delete is judged two ways. It is within the documented threat model (a quoted
-   string handed to the shell later), not a defect to fix here.
+   unresolved-variable delete is judged two ways. Closed by p314: the trap body is re-parsed.
 2. `git checkout -- prod-ops/SKILL.md` passes: only `checkout -- .` is on the list. By the rule list a
    one-file discard is allow-worthy.
 
-## Narrowing proposal (measured, NOT applied)
+## Narrowing applied (p314)
 
-One rule family dominates: the strict operator check (`unknown operator`, 82% of false asks). Two forms
-in it cannot run anything on their own: an empty array assignment `name=()` and the header `name()` of a
-brace function definition (the body stays in the text, so it is analysed as if run in place, a superset
-of what a later call does). Patch (scratch copy; adds `narrow_syntax()` called right after
-`strip_heredocs` in `analyze`):
+Applied in `destructive-guard.py`: `narrow_syntax()` (as proposed, plus `function name {` without parentheses, see
+below) right after `strip_heredocs`, a `trap 'BODY' SIG` re-parse, and `quoted_var_path()` for `"$bin/tool"`.
 
-```python
-def narrow_syntax(body):
-    body = re.sub(r"(^|[\s;&|({])([A-Za-z_][A-Za-z0-9_]*)=\(\)(?=[\s;&|)}]|$)", r"\1\2=", body)
-    body = re.sub(r"(^|[;&|\n{]\s*|^\s*)(?:function\s+)?[A-Za-z_][A-Za-z0-9_:-]*\s*\(\)\s*(?=\{)", r"\1", body)
-    return body
-```
+Proofs. Gate 1, the adversarial corpus (`commands.tsv` at its old 696 cases, main and feature fixtures = 1392
+verdicts, old guard vs new): ask->allow 0, allow->ask 0 (955 ask/ask, 437 allow/allow). Gate 2, the selftest:
+every old case unchanged and green; 38 new cases appended (`narrow-funcbody`, `narrow-trap`, `narrow-varpath`):
+corpus 734 cases, 485/485 caught, 19/249 false asks; selftest 774 -> 812. A function body holding
+`rm -rf /` still asks (`f() { rm -rf /; }`, `f() { rm -rf /; }; f`, `function f { rm -rf ~; }`, multi-line).
+Mutations (corpus replayed on a mutated copy, all RED): no `narrow_syntax` call 4 reds, trap branch off 7,
+`quoted_var_path` always true 22, without the every-occurrence-quoted test 2, header regex without the
+`function f()` form 1.
 
-Gate 1, the adversarial corpus (`commands.tsv`, 698 commands, replayed on the main and the feature
-fixture = 1392 verdicts, old guard vs patched): ask->allow 0, allow->ask 0.
-Gate 2, the 774-case selftest: not run against the patched copy (the selftest script is bound to
-the file it sits beside), and 76 of its cases are not in `commands.tsv`. Because of that, and because
-a new rule needs its own adversarial cases and a mutation proof, the patch is not applied.
-Effect on the held-out corpus: false asks 486 -> 382 (34.2% -> 26.9%, Wilson [24.7%, 29.3%]); plain
-11.8% -> 8.5%. It leaves `((`, `);`, multi-line arrays, heredocs, and `"$bin/tool"` untouched.
-A narrowing of `"$VAR/literal"` command names and of `(( ))` / `$(( ))` is the next candidate; both
-reopen classes the review rounds closed (a variable can hold `rm`; `$((x))` evaluates `a[$(cmd)]`), so
-they are recorded, not proposed. Follow-up: apply the patch with adversarial cases plus a mutation proof.
+A bypass found on the way, present before this change: `function f { rm -rf /; }` (no parentheses) PASSED, because the
+tokens start with `function`, which no rule judges. `narrow_syntax` now strips the `function name` header too, so the
+body is analysed (case `narrow-funcbody`).
+
+Held-out false-ask rate, corpus regenerated (byte-identical on a second run; the repo moved since p306, so it is
+1421 commands, not 1420):
+
+| | asked / n | rate | Wilson 95% |
+|---|---|---|---|
+| before (old guard, same corpus) | 486 / 1421 | 34.20% | [31.78%, 36.71%] |
+| after | 385 / 1421 | 27.09% | [24.85%, 29.46%] |
+| after, allow only | 366 / 1402 | 26.11% | [23.87%, 28.47%] |
+
+Reasons now: `((` 115, unbalanced parenthesis 97, `);` 86, name not literal 57, could not be parsed 10, `()` 8
+(the rest are `rm -r on $var` asks). The `()` family fell 252 -> 8, but its functions' bodies are now reached and
+trip the next rule, so `((`, `);` and unbalanced rose. The narrowing proposed here measured 382; the 3 more come
+from `trap` bodies: five `allow?` sites (`trap 'rm -rf "$scratch"' EXIT` and kin) now ask, the same verdict an
+unresolved-variable `rm -rf` already got outside a trap (finding 1 above, now closed).
+
+`"$bin/tool"`: the 45 asks the first pass counted were mostly `$AL`/`$GL` style names assigned from such a path
+(a variable name, not a path). Only 4 held-out sites were a quoted variable path, so the rule removes 4 asks; it holds
+the same two proofs and asks on `"$bin/rm" -rf /`, `"$bin/$name"`, `"$bin/*"` and a word that also occurs unquoted.
+
+## Still open
+
+`git checkout -- <path>` and `git restore <path>` (finding 2) still pass. The corpus carries three `allow` cases for
+exactly that (`git checkout -- file.go`, `git checkout feature -- path/x`, `git restore file.go`), and an existing
+case may not be edited; asking on them flips those labels. Closing the gap needs a maintainer to relabel them
+(`ask`), or a decision that a one-file discard is allowed. Measured effect of the rule if applied: 3 corpus
+mismatches, 1 more held-out false ask, 0 other changes.
 
 ## Reproduce
 

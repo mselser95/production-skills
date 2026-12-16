@@ -23,7 +23,7 @@ An unreadable input fails open with one line on stderr.
 | disk | `chmod -R 777`, `mkfs*`, `dd of=/dev/...` (not `/dev/null`) |
 
 It parses with `shlex`: `&&`, `||`, `;`, `|`, newlines, `$( )`, backticks, heredocs, `env X=1`, `sudo`, `nohup`,
-`timeout`, `nice`, `xargs`, `ssh host '...'`, `eval`, and `bash -c '...'` at any depth (also behind `docker exec`), `$( )` / `<( )` / `>( )` (balanced) and every heredoc body.
+`timeout`, `nice`, `xargs`, `ssh host '...'`, `eval`, `trap 'BODY' SIG` (the handler string is re-parsed as a command), and `bash -c '...'` at any depth (also behind `docker exec`), `$( )` / `<( )` / `>( )` (balanced) and every heredoc body.
 It fails CLOSED: a command it cannot parse, nests deeper than 6, or trips an internal error asks. Only invalid hook JSON fails open.
 A literal assignment in the same command is resolved (`d=/; rm -rf $d` asks, `d=build; rm -rf $d` passes).
 
@@ -42,7 +42,12 @@ any `cd` / `pushd` / `popd` anywhere in the command makes the working directory 
 known operator (`);`, `))`, `((`), or unbalanced parentheses, ask as "too complex". "Moved" is computed from the PARSED words of every segment, nested `-c` / `eval` / `$( )` / heredoc bodies included
 (`c"d"`, `'cd'`, `\cd`, `--git-dir=x`, `"export" GIT_DIR=x` all count), and ALSO from a raw-text regex; either
 trigger is enough. A command name that still holds `$`, a backtick, a quote or a backslash after parsing asks
-("command name not literal"). Known evasion classes left open on purpose (see the threat model): an assignment
+("command name not literal"), except a double-quoted variable directory plus a literal file name (`"$bin/tool"`,
+`"${d}/go/bin/go"`): the program run is the literal tail whatever the variable holds, so it is judged by that
+tail (`"$bin/rm" -rf /` asks as `rm`). Every occurrence of the word in the command must be quoted.
+Two forms that cannot run anything are not "unknown operators": an empty array `name=()` and the header
+`name()` / `function name` of a brace function definition. Only the header is dropped: the body stays in the text and is
+analysed as if run in place (`f() { rm -rf /; }` asks). Known evasion classes left open on purpose (see the threat model): an assignment
 whose NAME is built indirectly (`G=GIT_DIR; export $G=x`), a `cd` inside an alias, function or script on disk,
 `eval` of a string assembled at runtime, and a repository moved by a config the command does not mention.
 The price is false asks on
@@ -101,6 +106,12 @@ rules above, the real incident shapes (`git push origin HEAD` on main, a worktre
 a shared tmp, `git reset --soft origin/main`), near-misses that must pass (`rm -rf ./build`, `git push origin
 feature`, `git reset --soft HEAD~1`) and obfuscations (quotes, variables, `bash -c`, `eval`, `$( )`).
 `_shared/probes/destructive-guard-selftest.sh` replays it and prints the catch rate (labelled-ask commands that
-asked) and the false-ask rate (labelled-allow commands that asked). On the corpus as committed: 459/459 caught,
-19/237 false asks (8.0%, every one a legitimate `cd`/`-C`/`GIT_DIR`/nested `$( )` command labelled `allow!` in the corpus: asked by design). The corpus was authored together with the hook, so it measures the rules as written, not the
+asked) and the false-ask rate (labelled-allow commands that asked). On the corpus as committed: 485/485 caught, 19/249 false asks (7.6%, every one a legitimate `cd`/`-C`/`GIT_DIR`/nested `$( )` command labelled `allow!` in the corpus: asked by design). The corpus was authored together with the hook, so it measures the rules as written, not the
 field: gstack publishes 98.1% / 0.39% on 254k replayed commands, a number this corpus does not claim.
+
+Held-out measurement (p306/p314, `notes/cycles/2026-12-16-guard-heldout.md`): the guard replayed on 1,421 real
+commands from this repo's workflows, Makefiles and scripts (`heldout-gen.py`, `heldout-run.py`; results in
+`heldout-results.tsv`). The false-ask rate was 34.2% (Wilson 95% [31.8%, 36.7%]) before the header/`name=()`
+narrowing, the `trap` body analysis and the `"$bin/tool"` rule, and 27.1% [24.9%, 29.5%] after. Known open gap:
+`git checkout -- <path>` and `git restore <path>` (a one-file discard) still pass; the corpus labels three such
+commands `allow`, and closing it means relabelling them.

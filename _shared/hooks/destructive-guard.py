@@ -105,6 +105,15 @@ def strip_heredocs(text):
     return "\n".join(out), bodies
 
 
+def narrow_syntax(body):
+    """Drop two forms that cannot run anything by themselves, so the strict operator check does not ask on them:
+    an empty array `name=()` and the header `name()` / `function name()` of a brace function definition. Only
+    the HEADER goes: the body stays in the text and is analysed as if run in place (a superset of a later call)."""
+    body = re.sub(r"(^|[\s;&|({])([A-Za-z_][A-Za-z0-9_]*)=\(\)(?=[\s;&|)}]|$)", r"\1\2=", body)
+    body = re.sub(r"(^|[;&|\n{]\s*|^\s*)(?:function\s+[A-Za-z_][A-Za-z0-9_:-]*(?:\s*\(\))?|[A-Za-z_][A-Za-z0-9_:-]*\s*\(\))\s*(?=\{)", r"\1", body)
+    return body
+
+
 def tokenize(text):
     text = text.replace("\\\n", " ").replace("\n", " ; ")
     lex = shlex.shlex(text, posix=True, punctuation_chars=True)
@@ -134,6 +143,16 @@ def not_literal(word):
     if word in ("[", "[[", "]]", "}", "{"):  # test and group builtins
         return False
     return bool(re.search(r"[$`\\'\"*?\[\]{}~]", word))
+
+
+VAR_PATH = re.compile(r"\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)(?:/[A-Za-z0-9_.+-]+)+")
+
+
+def quoted_var_path(word, text):
+    """`"$bin/tool"`: a command name that is a variable directory plus a literal file name. The program run is the
+    literal tail whatever the variable holds, so it is judged by that tail (base()). Only when every occurrence of
+    the word in the command is inside double quotes: unquoted, the variable could split into words."""
+    return bool(VAR_PATH.fullmatch(word)) and text.count(word) == text.count('"' + word + '"') > 0
 
 
 def drop_redirects(seg):
@@ -543,6 +562,7 @@ def analyze(text, cwd, depth=0):
     if depth > MAX_DEPTH:
         return "command nested too deeply to analyse"
     body, heredocs = strip_heredocs(text)
+    body = narrow_syntax(body)
     unparsed = False
     try:
         segs = tokenize(body)
@@ -581,7 +601,7 @@ def analyze(text, cwd, depth=0):
             CTX["cwd_moved"] = True
         if argv and base(argv[0]) == "git" and any(a == "-C" or re.match(r"--(git-dir|work-tree)(=|$)", a) for a in argv[1:]):
             CTX["git_moved"] = True
-        if argv and not ASSIGN_RE.match(argv[0]) and not_literal(argv[0]):
+        if argv and not ASSIGN_RE.match(argv[0]) and not_literal(argv[0]) and not quoted_var_path(argv[0], body):
             return "command name not literal (%s)" % argv[0]
         # a cwd change hidden in a wrapper's option: unwrap() flags ANY option of sudo / doas / env / su / runuser;
         # find -execdir runs in each directory it visits
@@ -623,6 +643,13 @@ def analyze(text, cwd, depth=0):
             why = analyze(" ".join(argv[1:]), cwd, depth + 1)
             if why:
                 return why
+        if argv and base(argv[0]) == "trap":  # the handler is a command string the shell runs later: analyse it
+            for a in argv[1:]:
+                if not a.startswith("-"):
+                    why = analyze(a, cwd, depth + 1)
+                    if why:
+                        return why
+                    break
         if "-exec" in argv or "-execdir" in argv:
             k = argv.index("-exec") if "-exec" in argv else argv.index("-execdir")
             inner = argv[k + 1:]
