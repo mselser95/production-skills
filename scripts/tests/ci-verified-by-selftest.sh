@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2154 # the sha_<name> variables are assigned by mk() through eval
 # provenance: candidate; ttl: 2027-06-01; pinning: true
 # ci-verified-by-selftest.sh -- proves scripts/ci-verified-by.py names what vouches for a master commit.
 #
@@ -14,7 +15,6 @@
 # Env:   CI_VERIFIED_BY_SUBJECT  script under test (default ../ci-verified-by.py)
 # Output: "N ok, M failed" then "gate-count: N". Exit 0 all ok, 1 any failure.
 export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false
-# shellcheck disable=SC2154  # sha_<name> variables are assigned by mk() through eval
 set -uo pipefail
 case ${BASH_SOURCE[0]} in */*) here=$(cd "${BASH_SOURCE[0]%/*}" && pwd) ;; *) here=$(pwd) ;; esac
 subject=${CI_VERIFIED_BY_SUBJECT:-$here/../ci-verified-by.py}
