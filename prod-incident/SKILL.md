@@ -7,6 +7,9 @@ description: >
   when an incident analysis is done and must become permanent verification
   ("turn this incident into a fixture", "materialize the regression for the
   outage"); not for live debugging.
+license: Proprietary. LICENSE at the repository root has complete terms
+metadata:
+  version: "1.0"
 ---
 ## When to use
 

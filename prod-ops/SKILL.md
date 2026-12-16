@@ -6,6 +6,9 @@ description: >
   flaky T0 invariant test is an incident, never a quarantine. Use when trunk
   is red or a test flaked ("bisect and revert", "classify this flake", "clean
   up expired flags"); not for feature work.
+license: Proprietary. LICENSE at the repository root has complete terms
+metadata:
+  version: "1.0"
 ---
 ## When to use
 

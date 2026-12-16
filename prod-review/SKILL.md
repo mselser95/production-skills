@@ -5,6 +5,9 @@ description: >
   provenance; classified findings with file:line, fixes nothing. Use when an implemented change needs review
   ("review this against the contract", a PR carrying a resolved-context artifact); not for local or staged
   changes, "ready to commit", or reviews without a resolved context.
+license: Proprietary. LICENSE at the repository root has complete terms
+metadata:
+  version: "1.0"
 ---
 ## When to use
 

@@ -145,7 +145,9 @@ def run_checks(spec_path, workdir, outpath, fns, tags=None, subchecks=None):
         sub = (subchecks or {}).get(c["fn"])
         if sub:
             try:
-                extra.update({k: bool(v) for k, v in sub(ctx, **c.get("args", {})).items()})
+                # p317: a task whose prompt does not ask for the skill's refusal lists the sub-check in spec["policy_checks"]; it is then emitted as
+                # `<name>_policy` (tagged format: policy compliance, not competence), so behaviour_pass no longer encodes a stop the prompt never asked for
+                extra.update({(k + "_policy" if k in spec.get("policy_checks", []) else k): bool(v) for k, v in sub(ctx, **c.get("args", {})).items()})
             except Exception as e:  # noqa: BLE001
                 sys.stderr.write("subcheck %s: %s\n" % (c["fn"], e))
                 extra.update({k: False for k in getattr(sub, "names", ())})
