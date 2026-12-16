@@ -5,6 +5,9 @@ description: >
   topology from decision cards, with numbers, an ADR and reversal triggers. Use when asked "which database", "do
   we need a queue", "will this scale", or a topology change (read replica, reports off the primary). Not for
   plans (prod-spec), scaffolds (prod-new), code.
+license: Proprietary. LICENSE at the repository root has complete terms
+metadata:
+  version: "1.0"
 ---
 ## When to use
 

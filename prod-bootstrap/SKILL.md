@@ -5,6 +5,9 @@ description: >
   with the human, spec scaffold, gap report, ratchet plan. Use when asked "bootstrap this repo", "bring X to
   standard", "set up production.yaml for this service", adopting the gates; not for a service with no repo yet
   (prod-new), a task in a repo with a spec (prod-spec), or headless runs.
+license: Proprietary. LICENSE at the repository root has complete terms
+metadata:
+  version: "1.0"
 ---
 ## When to use
 

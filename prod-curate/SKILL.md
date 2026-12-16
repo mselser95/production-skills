@@ -6,6 +6,9 @@ description: >
   for humans; proposes only, the human ratifies. Use when a promotion batch is
   due ("curate the candidate lane", "prepare the ratification queue") or
   invariant candidates have piled up; not for promoting one test ad hoc.
+license: Proprietary. LICENSE at the repository root has complete terms
+metadata:
+  version: "1.0"
 ---
 ## When to use
 

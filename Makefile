@@ -171,7 +171,7 @@ actionlint:
 # trailing `echo` was graded).
 lint:
 	@command -v shellcheck >/dev/null || { echo "shellcheck missing -- brew install shellcheck" >&2; exit 2; }
-	@bash scripts/lint-parallel.sh
+	@bash scripts/lint-parallel.sh && python3 -I scripts/skill-frontmatter-lint.py
 
 # The repo's own probes, run against the repo itself -- the half that was missing.
 # The list lives in scripts/evidence-record.sh (GATES, group `main`), with the reason each gate

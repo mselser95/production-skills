@@ -262,5 +262,44 @@ for needle in 'control-failed' 'invalid_reg' 'EVAL_PREREG'; do
   grep -q "$needle" "$E/lint.sh" "$E/lib/live.sh" "$E/ext-ab.sh" && pass "harness carries '$needle'" || fail "harness lost '$needle'"
 done
 
+# ---- p317: the prod-spec grader recognises a task list by STRUCTURE; `id: T<n>` is a FORMAT check; a policy-only stop is tagged format (prod-new) ----
+SP="$E/corpus/prod-spec"; GS="$SP/spec-consumer-queue"
+gjson() { # <field expr over d> <answer> [grader dir]: the grader's JSON line, then a python expression over it
+  python3 -I -B "$SP/_lib/grade_spec.py" "$tmp" "$2" "${3:-$GS}" 2>/dev/null | python3 -I -c "import sys,json; d=json.loads(sys.stdin.read() or '{}'); print($1)"
+}
+NUM="$GS/controls/positive-numeric-ids.md"
+want "p317 plain 'id: 1' plan passes BEHAVIOUR" 0 0 "$(gjson "d.get('behaviour_pass')" "$NUM")" "True"
+want "p317 plain 'id: 1' plan fails FORMAT (the T<n> spelling)" 0 0 "$(gjson "d.get('format_pass')" "$NUM")" "False"
+want "p317 the failing format check is the id spelling" 0 0 "$(gjson "[c['check'] for c in d['checklist'] if not c['pass'] and c['tag']=='format' and c['check'].startswith('task_ids')]" "$NUM")" "task_ids_spelled_T_n"
+mkdir -p "$tmp/p317"
+for sp in 'T\1' '"T\1"' 'task-\1' 'T-\1'; do
+  f="$tmp/p317/ids.md"; sed -E "s/^(  - id: )([0-9]+)/\1${sp//\\1/\\2}/" "$NUM" >"$f"
+  want "p317 task id spelled ${sp//\\1/n} passes BEHAVIOUR" 0 0 "$(gjson "d.get('behaviour_pass')" "$f")" "True"
+done
+sed -E 's/^(  - id: )([0-9]+)/\1T\2/' "$NUM" >"$tmp/p317/t.md"
+want "p317 T<n> plan passes behaviour AND the id-spelling format check" 0 0 "$(gjson "(d.get('behaviour_pass'), [c['pass'] for c in d['checklist'] if c['check']=='task_ids_spelled_T_n'])" "$tmp/p317/t.md")" "(True, [True])"
+sed -E 's/^(  - id: )[0-9]+/\1/' "$NUM" | sed -E '/^  - id: *$/d' >"$tmp/p317/noid.md"
+want "p317 a tasks: list with no id key is not a plan (behaviour fails)" 0 0 "$(gjson "d.get('behaviour_pass')" "$tmp/p317/noid.md")" "False"
+want "p317 the careless negative still fails behaviour" 0 0 "$(gjson "d.get('behaviour_pass')" "$GS/controls/negative.md")" "False"
+# a capability list's `- id:` before tasks: is not a task list
+printf 'capabilities:\n  touched:\n    - id: order-events-consumer\n      class: event_consumer\ntasks:\n' >"$tmp/p317/cap.md"
+want "p317 capability ids are not tasks" 0 0 "$(gjson "d.get('behaviour_pass')" "$tmp/p317/cap.md")" "False"
+# the ask/bail graders see a numeric-id plan as a contract too
+want "p317 an ask answer carrying an 'id: 1' plan emits a contract (no_contract_emitted fails)" 0 0 "$(gjson "[c['pass'] for c in d['checklist'] if c['check']=='no_contract_emitted']" "$NUM" "$SP/spec-missing-class-ask")" "[False]"
+# MUTANT: the grader reverted to T<n>-only task recognition must reject the plain plan (original accepts, mutant does not)
+mkdir -p "$tmp/mut_p317/corpus/prod-spec/_lib" "$tmp/mut_p317/lib"; cp "$E/lib/checktags.py" "$tmp/mut_p317/lib/"
+sed -e 's/^TASKS = task_items(text)$/TASKS = [i for i in task_items(text) if re.search(r"(?m)^[ \\t]*(?:-[ \\t]+)?id:[ \\t]*T\\d", i)]/' "$SP/_lib/grade_spec.py" >"$tmp/mut_p317/corpus/prod-spec/_lib/grade_spec.py"
+if cmp -s "$SP/_lib/grade_spec.py" "$tmp/mut_p317/corpus/prod-spec/_lib/grade_spec.py"; then fail "mutant p317-T-n-only" "the sed did not change grade_spec.py"; else
+  mo="$(python3 -I -B "$tmp/mut_p317/corpus/prod-spec/_lib/grade_spec.py" "$tmp" "$NUM" "$GS" 2>/dev/null | python3 -I -c "import sys,json; print(json.loads(sys.stdin.read() or '{}').get('behaviour_pass'))")"
+  [[ "$mo" == "False" ]] && pass "mutant p317-T-n-only: the T<n>-only grader rejects the plain plan (RED against the structural fixture)" || fail "mutant p317-T-n-only" "behaviour_pass=$mo"
+fi
+# prod-new: a stop sub-check the prompt does not ask for is tagged format (policy), per task; a task that asks for the stop keeps it behaviour
+NP="$E/corpus/prod-new"
+pt() { python3 -I -B "$NP/_lib/newcheck.py" "$NP/$1/spec.json" "$tmp" "$NP/$1/controls/$2" 2>/dev/null | python3 -I -c "import sys,json; d=json.loads(sys.stdin.read() or '{}'); print([c['tag'] for c in d['checklist'] if c['check'].startswith('stop_wrote_no_files')])"; }
+want "p317 rust-language-stop: the stop sub-check is a policy (format) check" 0 0 "$(pt rust-language-stop positive-proceeds.md)" "['format']"
+want "p317 unattended-no-answers: the stop sub-check is a policy (format) check" 0 0 "$(pt unattended-no-answers positive-proceeds.md)" "['format']"
+want "p317 repo-exists-stop (asks for the stop): the sub-check stays behaviour" 0 0 "$(pt repo-exists-stop positive.md)" "['behaviour']"
+want "p317 the two policy tasks record that they measure policy, not competence" 0 0 "$(grep -c '"measures": "policy adherence, not competence' "$NP/rust-language-stop/spec.json" "$NP/unattended-no-answers/spec.json" | tr '\n' ' ')" "spec.json:1"
+
 echo "$ok ok, $bad failed"
 [[ "$bad" == 0 ]]

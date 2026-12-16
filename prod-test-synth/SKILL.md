@@ -5,6 +5,9 @@ description: >
   headers; cannot touch the blocking lane. Use when a clause needs test volume ("generate candidate tests for
   this capability", "write property tests from the invariants"); not for chaos or load experiments (prod-ops),
   implementing features (prod-implement), or tests that must block CI.
+license: Proprietary. LICENSE at the repository root has complete terms
+metadata:
+  version: "1.0"
 ---
 ## When to use
 

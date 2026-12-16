@@ -40,7 +40,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `eval-heldout-seen-selftest.sh` | 25 |
 | `eval-interval-selftest.sh` | 9 |
 | `eval-power-selftest.sh` | 19 |
-| `eval-validity-gates-selftest.sh` | 57 |
+| `eval-validity-gates-selftest.sh` | 74 |
 | `forward-clock-check-selftest.sh` | 35 |
 | `forward-clock-suites-selftest.sh` | 7 |
 | `fuzz-row-selftest.sh` | 8 |
@@ -87,6 +87,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `single-suite-run-a-selftest.sh` | 49 |
 | `single-suite-run-b-selftest.sh` | 32 |
 | `single-suite-run-c-selftest.sh` | 25 |
+| `skill-frontmatter-lint-selftest.sh` | 42 |
 | `skill-impact-selftest.sh` | 39 |
 | `skill-sql-live-selftest.sh` | 193 |
 | `skill-weight-selftest.sh` | 201 |
