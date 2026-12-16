@@ -32,7 +32,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `ci-mutation-shard-selftest.sh` | 42 |
 | `counts-selftest.sh` | 17 |
 | `coverage-ratchet-selftest.sh` | 9 |
-| `destructive-guard-selftest.sh` | 774 |
+| `destructive-guard-selftest.sh` | 812 |
 | `diagnostic-evidence-selftest.sh` | 4 |
 | `doc-templates-selftest.sh` | 79 |
 | `doctor-selftest.sh` | 28 |
@@ -115,6 +115,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `card-lint-selftest.sh` | 229 |
 | `changeset-check-selftest.sh` | 49 |
 | `ci-status-selftest.sh` | 36 |
+| `ci-verified-by-selftest.sh` | 24 |
 | `ds-gallery-selftest.sh` | 220 |
 | `ds-ui-selftest.sh` | 266 |
 | `evidence-cache-ci-selftest.sh` | 86 |
