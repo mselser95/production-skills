@@ -25,3 +25,4 @@ prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	el
 prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	elapsed-cmp	-ge 40	guard: a generous bound (30/40 s) on a client that ignores TERM; the verdict is rc 143 and the log, the clock only catches a hang
 scripts/tests/land-lock-selftest.sh	poll-no-liveness	land-lock: acquired	debt: 30 s wait for the acquired line; the subject ($pid) is known but not checked for exit
 scripts/tests/land-lock-selftest.sh	poll-no-liveness	WARNING holder	debt: 60 s wait for the warning line; the contender ($cp) is known but not checked for exit
+scripts/tests/prepush-guard-selftest.sh	elapsed-cmp	SECONDS - s < 5	mechanism: the line is fixture text written to a temp selftest so the stale-only clock check has a flagged file to find; it is never executed as a bound
