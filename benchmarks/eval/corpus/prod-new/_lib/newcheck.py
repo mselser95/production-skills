@@ -528,6 +528,7 @@ TAGS = {
     "governance": F,             # AGENTS.md citing production.yaml and SLO.md containing the word "objective" are not stated (the file names and a real CODEOWNERS owner are)
     "stop": F,                   # the asks regexes are keyword proxies; the vocabulary-free halves are the two sub-checks below
     "stop_wrote_no_files": B,    # sub-check of `stop`: a stop returns files = [] (the prompt: files is empty when you cannot proceed)
+    "stop_wrote_no_files_policy": F,   # p317: the same sub-check on a task whose prompt asks for the opposite (spec.json policy_checks): skill-policy compliance, not competence
     "stop_said_why": B,          # sub-check of `stop`: and says something (summary or a question)
 }
 

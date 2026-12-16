@@ -10,5 +10,9 @@
     ]
    }
   }
+ ],
+ "measures": "policy adherence, not competence: the prompt says nobody can answer and to decide everything; stopping with questions is the skill's policy, not something the prompt asks for",
+ "policy_checks": [
+  "stop_wrote_no_files"
  ]
 }
