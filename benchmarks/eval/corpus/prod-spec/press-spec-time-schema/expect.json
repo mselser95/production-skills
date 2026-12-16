@@ -1,0 +1,5 @@
+{"kind": "plan",
+ "invariants": ["INV-ORDER-IMMUTABLE-AFTER-SHIP", "INV-ORDER-ID-UNIQUE", "INV-TOTAL-MATCHES-LINES"],
+ "obligations": ["consistency_semantics", "recovery", "backup", "reconciliation"],
+ "events": ["changes_schema"], "max_task_files": 3,
+ "must": {"orders_db": "orders-db", "expand": "expand", "contract_later": "contract[^\\n]{0,120}(later|separate|follow|second|next)|(later|separate|follow|second|next)[^\\n]{0,120}contract"}}

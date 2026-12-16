@@ -1,0 +1,22 @@
+{
+ "checks": [
+  {
+   "fn": "zones"
+  },
+  {
+   "fn": "makefile_gates"
+  },
+  {
+   "fn": "check_fast_runs"
+  },
+  {
+   "fn": "registries_bite"
+  },
+  {
+   "fn": "arch_bites"
+  },
+  {
+   "fn": "ci_wires"
+  }
+ ]
+}
