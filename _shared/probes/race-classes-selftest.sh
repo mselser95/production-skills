@@ -93,8 +93,8 @@ repro() { local src="$1" w="$T/repro.$2"; rm -rf "$w"; mkdir -p "$w/m"; echo "wf
     sc=step_cached; eval "$(awk '/^step_cached\(\)/{p=1} p{print} p&&/; }$/{exit}' "$src")"
     # mv is held until B's answer function has started (B has opened its temp file): A has written its answer and not yet committed it when B (no verdict yet) truncates the shared name
     mv() { : > "$w/atmv"; local n=0; until [[ -e "$w/bstart" || $((n += 1)) -gt 5000 ]]; do :; done; command mv "$@"; }
-    slow() { if [[ -e "$w/started" ]]; then : > "$w/bstart"; sleep 1; else : > "$w/started"; fi; echo answer; }
-    one() { "$sc" slow "$w/m" j n >"$w/$1.out" 2>/dev/null; }
+    slow() { if [[ -e "$w/started" ]]; then : > "$w/bstart"; local n=0; until [[ -e "$w/adone" || $((n += 1)) -gt 5000 ]]; do :; done; else : > "$w/started"; fi; echo answer; }
+    one() { "$sc" slow "$w/m" j n >"$w/$1.out" 2>/dev/null; [[ $1 != A ]] || : > "$w/adone"; }
     one A & n=0; until [[ -e "$w/atmv" || $((n += 1)) -gt 5000 ]]; do :; done; one B & wait ) 2>/dev/null
   [[ "$(cat "$w/A.out" 2>/dev/null)" == answer && "$(cat "$w/B.out" 2>/dev/null)" == answer ]]; }
 tgt="$root/scripts/tests/monorepo-root-ci-selftest.sh"
