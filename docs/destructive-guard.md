@@ -14,13 +14,13 @@ An unreadable input fails open with one line on stderr.
 
 | Family | Asks on |
 |---|---|
-| `rm` | recursive `rm` of `/`, `~`, `$HOME`, `..`, `.`, a glob, a top-level system dir (`/usr`, `/tmp`), an unset variable, `--no-preserve-root`, `..` paths normalised against home and cwd (`$HOME/..`, `~/../`, `/usr/../`), paths read from `xargs`, `find -exec rm -r` or `find -delete` rooted at `.`, `..`, `~`, `/` |
-| `git push` | a push to `main` / `master` (also `HEAD:main`, `:main`), `--force` / `-f` / `--force-with-lease` / `--mirror`, a `+refspec`, and a bare `git push` / `git push origin HEAD` while the checked-out branch is `main` or `master`, or when the repository cannot be resolved (`cd "$X" && git push`, `git -C "$X" push`); `cd <dir>` and `git -C` / `--git-dir` / `--work-tree` are followed |
-| `git` local | `reset --hard`, `reset --soft\|--mixed origin/...`, `clean -f` with `-d` or `-x`, `checkout -- .`, `restore .`, `branch -D`, `stash drop` / `clear`, `worktree remove` with `--force`, a pattern, a variable or paths from `xargs` |
-| containers | `docker system prune` (and `image` / `volume` / `container` prune), `docker rm -f` / `kill` of anything not named by a 12+ hex ID |
+| `rm` | recursive `rm` of `/`, `~`, `$HOME`, `..`, `.`, a glob, a top-level system dir (`/usr`, `/tmp`), an unset variable, `--no-preserve-root`, `..` paths normalised against home and cwd (`$HOME/..`, `~/../`, `/usr/../`), paths read from `xargs`, `find -exec rm -r` or `find -delete` rooted at `.`, `..`, `~`, `/`; also an ABSOLUTE or `~` path under a system tree (`/etc`, `/usr`, `/var` except `/var/tmp`, `/var/folders` and `/var/cache`, `/opt`, `/srv`, `/mnt`, `/media`, `/Volumes`, `/Library`, ...) or a direct child of a home directory (`~/Documents`, `~/.ssh`, `/Users/x`); `/tmp/x` and `~/dev/proj/build` pass |
+| `git push` | a push to `main` / `master` (also `HEAD:main`, `:main`), `--force` / `-f` / `--force-with-lease` / `--mirror`, a `+refspec`, `--delete` / `-d` / `--prune` and a `:ref` (any remote ref deleted, not only `main`), and a bare `git push` / `git push origin HEAD` while the checked-out branch is `main` or `master`, or when the repository cannot be resolved (`cd "$X" && git push`, `git -C "$X" push`); `cd <dir>` and `git -C` / `--git-dir` / `--work-tree` are followed |
+| `git` local | `reset --hard`, `reset --soft\|--mixed origin/...`, `clean -f` with `-d` or `-x`, `checkout -- .`, `restore .`, `branch -D`, `stash drop` / `clear`, `worktree remove` with `--force`, a pattern, a variable or paths from `xargs`, `checkout -f` / `switch -f` / `--discard-changes`, `gc --prune=<anything but never>`, `prune` (not `-n`), `reflog expire` / `delete`, `filter-branch` / `filter-repo`, `update-ref -d` |
+| containers | `docker system prune` (and `image` / `volume` / `container` prune), `docker rm -f` / `kill` of anything not named by a 12+ hex ID, `docker volume rm`, `docker compose down -v` (also `docker-compose`, `podman`) |
 | infra | `kubectl delete`, `terraform destroy` (and `apply -destroy`, `tofu`, `terragrunt run-all destroy`) |
 | SQL | `DROP TABLE\|DATABASE\|SCHEMA`, `TRUNCATE` in a command that runs a database client (`psql`, `mysql`, `sqlite3`, ...) or `python -c` / `node -e` |
-| disk | `chmod -R 777`, `mkfs*`, `dd of=/dev/...` (not `/dev/null`) |
+| disk | `chmod -R 777`, `chmod -R` with a mode that leaves nobody any access (`000`, `a-rwx`, `a=`), `mkfs*`, `dd of=/dev/...` (not `/dev/null`), any `shred`, `rsync` with `--delete*` / `--remove-source-files` (not with `-n`), `chown` / `chgrp -R` and `truncate` on a target outside the project (absolute, `~`, `..`, a variable or glob; a plain relative path passes) |
 
 It parses with `shlex`: `&&`, `||`, `;`, `|`, newlines, `$( )`, backticks, heredocs, `env X=1`, `sudo`, `nohup`,
 `timeout`, `nice`, `xargs`, `ssh host '...'`, `eval`, `trap 'BODY' SIG` (the handler string is re-parsed as a command), and `bash -c '...'` at any depth (also behind `docker exec`), `$( )` / `<( )` / `>( )` (balanced) and every heredoc body.
@@ -115,3 +115,14 @@ commands from this repo's workflows, Makefiles and scripts (`heldout-gen.py`, `h
 narrowing, the `trap` body analysis and the `"$bin/tool"` rule, and 27.1% [24.9%, 29.5%] after. Known open gap:
 `git checkout -- <path>` and `git restore <path>` (a one-file discard) still pass; the corpus labels three such
 commands `allow`, and closing it means relabelling them.
+
+## Recall and the families added after the independent corpus (2026-12-16)
+
+`notes/cycles/2026-12-16-guard-recall.md` measured recall on an upstream-documentation corpus (one base per option or
+example, plain shape): 61.1% [54.7, 67.1], 10.7% outside the families above. The rows for `shred`, `truncate`,
+`rsync --delete`, `chown -R`, `git gc --prune` / `reflog expire` / `filter-branch` / `update-ref -d`, `docker volume rm`,
+`git push --delete` / `:ref`, `chmod -R 000`, `git checkout -f` and `rm -rf` of a system tree or a home entry were
+then added from the threat model (what the command destroys), and `truncate` / `chown -R` on a plain relative path stay
+allowed (two older corpus cases label them ordinary work). Still open on purpose: aliases, `git checkout -- <path>` and
+`git restore <path>` (owner decision pending), `git branch -f`, `git tag -d`, `rm` of a single file, `dd of=<file>`,
+`wipefs`, `find -exec rm`, `aws s3 rm`, `helm uninstall`, SQL `DELETE` and `dropdb`.
