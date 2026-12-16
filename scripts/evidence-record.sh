@@ -260,6 +260,7 @@ GATES=(
   "skill-audit|python3 -I -B scripts/skill-audit.py"
   "undefined-helper|python3 -I -B scripts/undefined-helper-check.py"
   "counts-current|python3 -I -B scripts/counts.py --check"
+  "skill-impact|python3 -I -B scripts/skill-impact-check.py"
   "rules-current|python3 -I -B scripts/rules-check.py"
   "pipeline-graph|python3 -I -B scripts/pipeline-lint.py"
   "time-budget|python3 -I -B scripts/time-budget-check.py --weights"
