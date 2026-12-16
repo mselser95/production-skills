@@ -14,7 +14,8 @@
 #   output parse as a JSON object).
 # Usage: run.sh --task <task-dir> --arm skill|bare|sabotaged|ext-<label> --host claude|codex|stub
 #               --rep N --out <results.jsonl> [--model M]
-# Env:   EVAL_KEEP=1          keep the cell's `work` and the harness's own captures/logs (printed to stderr). The agent-writable
+# Env:   EVAL_KEEP_RAW=0     do NOT keep <out>/cells/.<cell>.raw, the answer as graded (default ON, see RAW ANSWER below)
+#        EVAL_KEEP=1          keep the cell's `work` and the harness's own captures/logs (printed to stderr). The agent-writable
 #                             areas (home, gocache, celltmp, sbx.*) are removed as in any run, and `work` is scanned first: a file
 #                             holding the staged credential (raw, base64, url-safe base64, hex) is DELETED (lib/redact.py)
 #        EVAL_SKILLS_ROOT     where <skill>/ dirs live (default: repo root)
@@ -424,6 +425,15 @@ print("__".join(re.sub(r"[^A-Za-z0-9.-]", lambda m: "".join("%%%02X" % b for b i
   if [[ -s "$failf" ]]; then
     KEEPCELL_REASON="$no_answer" python3 -I -B "$here/lib/limited.py" 60 -- python3 -I -B "$here/lib/keepcell.py" "$failf" "$cells_dir/$cell_name.stream.txt" 65536 \
       || echo "run.sh: could not keep the failed cell's stream ($cell_name.stream.txt)" >&2
+  fi
+  # RAW ANSWER (p296, default ON; EVAL_KEEP_RAW=0 turns it off): the answer EXACTLY as the grader read it -- after the staged-credential redaction
+  # above, WITHOUT keepcell's bounding scrub (that rewrites paths, e-mails and random-looking strings, so a re-grade of the scrubbed copy can
+  # differ from the grade the cell got) and uncapped up to 32 MiB -- as the HIDDEN file cells/.<cell>.raw beside the scrubbed copy (hidden so a plain `ls cells` still lists one file per cell), so any cell can be re-graded without a
+  # model call (benchmarks/eval/regrade.sh). Same dir (0700), file 0600, git-ignored with results/, never overwritten. Two cells' answers were lost
+  # on 2026-12-16 for want of this. A write failure is one stderr line, never a lost row.
+  if [[ "${EVAL_KEEP_RAW:-1}" == 1 && -s "$outf" && -d "$cells_dir" && ! -e "$cells_dir/.$cell_name.raw" ]]; then
+    ( umask 077; head -c 33554432 "$outf" >"$cells_dir/.$cell_name.raw" ) 2>/dev/null \
+      || echo "run.sh: could not keep the raw answer (.$cell_name.raw)" >&2
   fi
 fi
 dur="$(python3 -I -B -c "print($t1 - $t0)")"
