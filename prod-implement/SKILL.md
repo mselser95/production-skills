@@ -75,6 +75,7 @@ Read `references/preamble.md` first. Inputs are artifacts in
   Wait for READY or a state change, then act; assert on order and rc; a
   `timeout`/`sleep` is a generous hang guard, never the verdict.
   `scripts/clock-verdict-check.py` flags a new one.
+  Prove it under load with `scripts/stress-suite.sh`, never hand-started busy-loops.
 - **RULE EXISTING-TESTS:** you never modify, delete, or weaken an existing
   test — even one that fails because of your change. That situation is a
   finding for a human: emit `BAIL` with `blocked_on: existing-test` naming
