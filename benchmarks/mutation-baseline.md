@@ -114,7 +114,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `evidence-record-selftest.sh` | 95 |
 | `evidence-shard-selftest.sh` | 114 |
 | `flake-ledger-selftest.sh` | 17 |
-| `gocache-hygiene-selftest.sh` | 15 |
+| `gocache-hygiene-selftest.sh` | 22 |
 | `gate-cache-wiring-selftest.sh` | 124 |
 | `gate-run-cached-selftest.sh` | 109 |
 | `go-unit-root-selftest.sh` | 145 |
