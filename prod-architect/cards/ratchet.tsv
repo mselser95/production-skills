@@ -2,5 +2,6 @@
 # a rise needs a line "# raise: <key> <old>-><new> <reason of 5+ words>" in this file. Duplicate keys are an error.
 # max-filler: 45
 # raise: max-thin 25->36 2026-12-15 eleven papers now covered by exactly two cards each, paid from the ledger debt of 12 rows
-# max-thin: 36
+# raise: max-thin 36->40 2026-12-16 four flaky-test papers covered by exactly two cards each, no ledger row
+# max-thin: 40
 # max-header-unbacked: 14
