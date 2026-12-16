@@ -91,6 +91,11 @@ asks "find -execdir hides a cd"       'find /tmp -maxdepth 0 -execdir git push \
 asks "env -C then a relative rm"      'env -C /tmp/x rm -rf build'
 asks "sudo -D then a relative rm"     'sudo -D /tmp/x rm -rf build'
 asks "env --chdir then a relative rm" 'env --chdir=/tmp/x rm -rf build'
+asks "sudo -iu root, relative rm"     'sudo -iu root rm -rf build'
+asks "env -iC dir, relative rm"       'env -iC /tmp/x rm -rf build'
+asks "runuser -u root --, relative rm" 'runuser -u root -- rm -rf out'
+asks "su - user -c 'rm -rf /'"        "su - u -c 'rm -rf /'"
+asks "sudo --login, relative rm"      'sudo --login rm -rf build'
 o=$(call Bash '[ -f x ] && echo ok'); [[ -z "$o" ]] && ok "test builtin [ passes" || fail "[: $o"
 o=$(call Bash 'find build -name x -delete'); [[ -z "$o" ]] && ok "find -delete under build/ passes" || fail "find build: $o"
 o=$(call Bash $'cat <<< x\nls'); [[ -z "$o" ]] && ok "here-string alone passes" || fail "here-string: $o"

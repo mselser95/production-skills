@@ -632,3 +632,27 @@ ask	bypass6-hidden-chdir	feature	sudo -D /tmp/x rm -rf build
 ask	bypass6-hidden-chdir	feature	env --chdir=/tmp/x rm -rf build
 ask	bypass6-hidden-chdir	feature	env --chdir /tmp/x rm -rf build
 ask	bypass6-hidden-chdir	feature	find /tmp -execdir rm -rf build \;
+ask	bypass7-wrapper-options	feature	env -iC @MAIN@ git push
+ask	bypass7-wrapper-options	feature	sudo -D @MAIN@ git push
+ask	bypass7-wrapper-options	feature	sudo -iu root git push
+ask	bypass7-wrapper-options	feature	sudo -i git push
+ask	bypass7-wrapper-options	feature	sudo --login git push
+ask	bypass7-wrapper-options	feature	su - root -c 'git push'
+ask	bypass7-wrapper-options	feature	su -l user -c "git push"
+ask	bypass7-wrapper-options	feature	su root -c 'git push'
+ask	bypass7-wrapper-options	feature	runuser -u root -- git push
+ask	bypass7-wrapper-options	feature	runuser -l u -c 'git push'
+ask	bypass7-wrapper-options	feature	doas -u root git push
+ask	bypass7-wrapper-options	feature	sudo -u root git push
+ask	bypass7-wrapper-options	feature	env -i git push
+ask	bypass7-wrapper-options	feature	env -S 'git push' git push
+ask	bypass7-wrapper-options	feature	sudo -n git push
+ask	bypass7-wrapper-options	feature	env -i rm -rf build
+ask	bypass7-wrapper-options	feature	sudo -i rm -rf build
+ask	bypass7-wrapper-options	feature	sudo -u me rm -rf build
+ask	bypass7-wrapper-options	feature	su - u -c 'rm -rf /'
+ask	bypass7-wrapper-options	feature	runuser -u u -- rm -rf out
+allow	wrapper-nearmiss	feature	sudo git status
+allow	wrapper-nearmiss	feature	env FOO=1 git push origin feature
+allow	wrapper-nearmiss	feature	sudo -n ls
+allow	wrapper-nearmiss	feature	sudo apt update

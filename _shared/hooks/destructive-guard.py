@@ -42,6 +42,8 @@ SPLIT = {";", "&&", "||", "|", "&", "(", ")", "|&", ";;", ";&", ";;&", "<(", ">(
 PROTECTED = {"main", "master"}
 DB_CLIENTS = {"psql", "pgcli", "mysql", "mariadb", "sqlite3", "litecli", "sqlcmd", "sqlplus",
               "clickhouse-client", "cockroach", "duckdb", "mongosh", "mongo", "usql", "pg_restore"}
+CHECKED = {"rm", "git", "docker", "podman", "nerdctl", "kubectl", "oc", "terraform", "tofu", "terragrunt",
+           "chmod", "dd", "find", "ssh", "eval"} | SHELLS
 SCRIPT_RUNNERS = {"python", "python3", "node", "ruby", "perl", "php", "deno", "bun"}
 SQL_RE = re.compile(r"\bDROP\s+(TABLE|DATABASE|SCHEMA)\b|\bTRUNCATE\s+(TABLE\s+)?[\w\"'`.\[]", re.I)
 ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
@@ -163,6 +165,7 @@ def unwrap(seg):
     """Strip env assignments and wrapper programs; return (argv, via_xargs)."""
     via_xargs = False
     i = 0
+    opt_wrapper = False  # a wrapper carried an option: we cannot be sure how many words it consumed
     while i < len(seg):
         t = seg[i]
         b = base(t)
@@ -171,11 +174,21 @@ def unwrap(seg):
         elif b in ("sudo", "doas"):
             i += 1
             while i < len(seg) and seg[i].startswith("-"):
+                CTX["cwd_moved"] = opt_wrapper = True  # ANY option of a wrapper may change the directory (-D, -i, -iu, --login ...)
                 i += 2 if seg[i] in ("-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "-r", "-t") else 1
         elif b == "env":
             i += 1
             while i < len(seg) and (seg[i].startswith("-") or ASSIGN_RE.match(seg[i])):
+                if seg[i].startswith("-"):
+                    CTX["cwd_moved"] = opt_wrapper = True  # ANY env option (-C, -iC, --chdir ...) may change the directory
                 i += 2 if seg[i] in ("-u", "-C", "-S", "--unset", "--chdir") else 1
+        elif b in ("su", "runuser"):  # login shells: any option moves the directory and hides the command
+            i += 1
+            if any(x.startswith("-") for x in seg[i:]):
+                CTX["cwd_moved"] = True
+            opt_wrapper = True
+            while i < len(seg) and seg[i].startswith("-"):
+                i += 1
         elif b in ("command", "builtin", "nohup", "time", "exec", "stdbuf", "setsid", "caffeinate", "unbuffer"):
             i += 1
             while i < len(seg) and seg[i].startswith("-"):
@@ -196,7 +209,13 @@ def unwrap(seg):
                 i += 2 if seg[i] in ("-I", "-n", "-P", "-d", "-L", "-s", "-E", "-a") else 1
         else:
             break
-    return seg[i:], via_xargs
+    rest = seg[i:]
+    if opt_wrapper and rest and base(rest[0]) not in CHECKED:
+        for j, tok in enumerate(rest):  # realign on the first program we have rules for
+            if base(tok) in CHECKED or tok.startswith("mkfs"):
+                rest = rest[j:]
+                break
+    return rest, via_xargs
 
 
 # ---------------------------------------------------------------- rules
@@ -549,12 +568,19 @@ def analyze(text, cwd, depth=0):
             CTX["git_moved"] = True
         if argv and not ASSIGN_RE.match(argv[0]) and not_literal(argv[0]):
             return "command name not literal (%s)" % argv[0]
-        # a cwd change hidden in a wrapper's own option: env -C / --chdir, sudo -D / --chdir, find -execdir
-        wrappers = {base(t) for t in seg[:6]}
+        # a cwd change hidden in a wrapper's option: unwrap() flags ANY option of sudo / doas / env / su / runuser;
+        # find -execdir runs in each directory it visits
         if any(t == "--chdir" or t.startswith("--chdir=") for t in seg) or \
-                ("env" in wrappers and "-C" in seg) or (wrappers & {"sudo", "doas"} and "-D" in seg) or \
                 (argv and base(argv[0]) == "find" and "-execdir" in argv):
             CTX["cwd_moved"] = True
+        for k, t in enumerate(seg[:8]):  # su / runuser run a command string: judge it
+            if base(t) in ("su", "runuser"):
+                for m, x in enumerate(seg):
+                    if x in ("-c", "--command") and m + 1 < len(seg):
+                        why = analyze(seg[m + 1], cwd, depth + 1)
+                        if why:
+                            return why
+                break
         if argv and ASSIGN_RE.match(argv[0]) and not argv[1:]:
             continue
         why = check_program(argv, cwd, via_xargs, env)
