@@ -108,7 +108,7 @@ grep -q "workflows/pr.yaml/runs?branch=master&event=push" "$T/calls" && ok "the 
 M=$(cd "$R" && CI_VERIFIED_BY_NOW=2026-12-16T12:00:00Z python3 -I -B "$subject" measure --days 1 2>&1)
 tipsblk=$(printf '%s\n' "$M" | sed -n '1,/^$/p')
 fpblk=$(printf '%s\n' "$M" | sed '1,/^$/d')
-has() { printf '%s\n' "$2" | grep -qF "$3" && ok "$1" || bad "$1 (no '$3' in: $(printf '%s' "$2" | head -c 300 | tr '\n' '|'))"; }
+has() { [[ "$2" == *"$3"* ]] && ok "$1" || bad "$1 (no '$3' in: $(printf '%s' "$2" | head -c 300 | tr '\n' '|'))"; }
 has "tips: 11 pushed tips in the window" "$tipsblk" "1 days, 11 pushed master tips"
 has "tips: own concluded 7 of 11, own-green 4, own-red 3" "$tipsblk" "own concluded run: 7 (63.6%); own-green 4, own-red 3"
 has "tips: 4 without own verdict, 3 of them cancelled" "$tipsblk" "no own verdict: 4 (36.4%); of which cancelled 3, no run at all 0; still without a green descendant: 0"
