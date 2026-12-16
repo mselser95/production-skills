@@ -39,7 +39,13 @@ it cannot resolve, an internal error) ASKS instead of passing. Tracking state is
 any `cd` / `pushd` / `popd` anywhere in the command makes the working directory unknown for the whole command
 (an implicit `git push` and a relative `rm -r` then ask); any `-C`, `--git-dir`, `--work-tree`, `GIT_DIR` or
 `GIT_WORK_TREE` anywhere in the text makes every `git push` ask; a punctuation token that is not exactly one
-known operator (`);`, `))`, `((`), or unbalanced parentheses, ask as "too complex". The price is false asks on
+known operator (`);`, `))`, `((`), or unbalanced parentheses, ask as "too complex". "Moved" is computed from the PARSED words of every segment, nested `-c` / `eval` / `$( )` / heredoc bodies included
+(`c"d"`, `'cd'`, `\cd`, `--git-dir=x`, `"export" GIT_DIR=x` all count), and ALSO from a raw-text regex; either
+trigger is enough. A command name that still holds `$`, a backtick, a quote or a backslash after parsing asks
+("command name not literal"). Known evasion classes left open on purpose (see the threat model): an assignment
+whose NAME is built indirectly (`G=GIT_DIR; export $G=x`), a `cd` inside an alias, function or script on disk,
+`eval` of a string assembled at runtime, and a repository moved by a config the command does not mention.
+The price is false asks on
 cd-chained and nested-`$( )` commands, which is the right trade for a mistake guard.
 
 Known limits: a best-effort screen, not a sandbox. It cannot see a script it does not read (`bash cleanup.sh`),
@@ -73,6 +79,6 @@ rules above, the real incident shapes (`git push origin HEAD` on main, a worktre
 a shared tmp, `git reset --soft origin/main`), near-misses that must pass (`rm -rf ./build`, `git push origin
 feature`, `git reset --soft HEAD~1`) and obfuscations (quotes, variables, `bash -c`, `eval`, `$( )`).
 `_shared/probes/destructive-guard-selftest.sh` replays it and prints the catch rate (labelled-ask commands that
-asked) and the false-ask rate (labelled-allow commands that asked). On the corpus as committed: 350/350 caught,
-17/217 false asks (7.8%, every one a legitimate `cd`/`-C`/`GIT_DIR`/nested `$( )` command labelled `allow!` in the corpus: asked by design). The corpus was authored together with the hook, so it measures the rules as written, not the
+asked) and the false-ask rate (labelled-allow commands that asked). On the corpus as committed: 381/381 caught,
+17/220 false asks (7.7%, every one a legitimate `cd`/`-C`/`GIT_DIR`/nested `$( )` command labelled `allow!` in the corpus: asked by design). The corpus was authored together with the hook, so it measures the rules as written, not the
 field: gstack publishes 98.1% / 0.39% on 254k replayed commands, a number this corpus does not claim.
