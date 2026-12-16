@@ -737,6 +737,19 @@ dispatch "rules every rule has a mutation case" _rule_coverage
 # successful create; refuses an existing file); FAKE_CONFLICT=1 is a name conflict (rc 125, no cidfile); FAKE_FOREIGN=<id> makes the "container"
 # write that id into every mounted path it can see; FAKE_CIDCONTENT=garbage|two corrupts the cidfile; FAKE_RC is its exit code.
 _ew_setup() { JB="$W/jwbin"; mkdir -p "$JB"
+# a fake `timeout` for the two-TERM case ONLY (FWD_LOG set; any other run execs the real one): GNU `timeout` hands a TERM to the client TWICE (the child, then its group), and the client's own log counts that burst once or twice by host load, so the client cannot tell how many TERMs the WRAPPER forwarded
+# this stand-in logs one FWD per TERM it receives from the wrapper (before it passes it on to the real timeout), so the count is the wrapper's, exactly
+cat >"$JB/timeout" <<'SHIM'
+#!/bin/bash
+d="$(dirname "$0")"; real="$(PATH="${PATH#"$d:"}" command -v timeout)"
+[ -n "${FWD_LOG:-}" ] || exec "$real" "$@"
+trap 'echo FWD >>"$FWD_LOG"; kill -TERM "$rp" 2>/dev/null' TERM
+"$real" "$@" <&0 & rp=$!
+rc=0; wait "$rp" || rc=$?
+while kill -0 "$rp" 2>/dev/null; do wait "$rp" || rc=$?; done
+exit "$rc"
+SHIM
+chmod +x "$JB/timeout"
 cat >"$JB/docker" <<'FAKE'
 #!/bin/sh
 echo "$*" >>"$FAKE_DOCKER_LOG"
@@ -808,8 +821,8 @@ jwrun() { # <wrapper> <tag> <timeout-secs> <env...>: the wrapper under `timeout`
   if [ -n "${JW_MKT:-}" ]; then   # TERM by hand to the wrapper once its mktemp has made the directory and is holding (the EVENT is <hold>.held), then release the hold: the TERM lands between mktemp and the cleanup trap by construction, on any host load
     ( cd "$U" && { "${ep[@]}" FAKE_MKTEMP_HOLD="$t/hold" "$w" ${JW_ARGS:-true} </dev/null >/dev/null 2>&1 & p=$!; for ((i = 0; i < 600; i++)); do [ ! -e "$t/hold.held" ] || break; kill -0 "$p" 2>/dev/null || { [ -e "$t/hold.held" ]; break; }; /bin/sleep 0.1; done; kill -TERM "$p"; : >"$t/hold.go"; r=0; jw_wait "$p" || r=$?; echo "$r" >"$t/rc"; } ) 2>/dev/null
   elif [ -n "${JW_TERM2:-}" ]; then   # two TERMs by hand to the async wrapper, each on an EVENT: the first once the client is armed (READY), the second once the client has logged the forwarded one (the wrapper is then inside its bounded wait). What the wrapper did is read from the log at its exit: how many TERMs the client got, and whether the client was still running (no END)
-    ( cd "$U" || exit 1; "${ep[@]}" "$w" ${JW_ARGS:-true} </dev/null >/dev/null 2>&1 & p=$!; jw_ready "$t/docker.log" "$p"; kill -TERM "$p"; jw_line "$t/docker.log" '^SIGNAL TERM$' "$p"; kill -TERM "$p"
-      r=0; wait "$p" || r=$?; echo "$r" >"$t/rc"; grep -c '^SIGNAL TERM$' "$t/docker.log" >"$t/terms"; if grep -q '^END$' "$t/docker.log"; then echo 1; else echo 0; fi >"$t/ended"; : >"$t/docker.log.release" ) 2>/dev/null
+    ( cd "$U" || exit 1; "${ep[@]}" FWD_LOG="$t/fwd.log" "$w" ${JW_ARGS:-true} </dev/null >/dev/null 2>&1 & p=$!; jw_ready "$t/docker.log" "$p"; kill -TERM "$p"; jw_line "$t/docker.log" '^SIGNAL TERM$' "$p"; kill -TERM "$p"
+      r=0; wait "$p" || r=$?; echo "$r" >"$t/rc"; { if [ -e "$t/fwd.log" ]; then grep -c '^FWD$' "$t/fwd.log" || true; else grep -c '^SIGNAL TERM$' "$t/docker.log" || true; fi; } >"$t/terms"; if grep -q '^END$' "$t/docker.log"; then echo 1; else echo 0; fi >"$t/ended"; : >"$t/docker.log.release" ) 2>/dev/null
   elif [ -n "${JW_HAND:-}" ]; then   # the signal `timeout` would send, by hand to the wrapper ALONE (what `timeout --foreground` does) once the client is armed (READY): an event, not a clock
     ( cd "$U" && { printf 'piped-in' | "${ep[@]}" ${JW_SHIM:+python3 -I -c 'import os,signal,sys;signal.signal(signal.SIGINT,signal.SIG_DFL);os.execvp(sys.argv[1],sys.argv[1:])'} "$w" ${JW_ARGS:-true} >/dev/null 2>&1 & p=$!; jw_ready "$t/docker.log" "$p"; cpid=""; [ -z "${JW_ALIVE:-}" ] || cpid="$(jw_clientpid "$t/tmp")"; kill -"$JW_HAND" "$p"; r=0; jw_wait "$p" || r=$?; echo "$r" >"$t/rc"; jw_alive "$cpid" >"$t/alive"; } ) 2>/dev/null
   elif [ -n "${JW_CLEAN2:-}" ]; then   # a SECOND TERM that lands INSIDE the cleanup (`timeout` signals the child and then its group): the first on READY, the second once the fake `cat` holds the wrapper at the cidfile read (HOLD), then the hold is released. Every step is an event
