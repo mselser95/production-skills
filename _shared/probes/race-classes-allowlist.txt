@@ -1,3 +1,6 @@
 # RULE | path | needle (substring of the hit line) | reason       -- consumed by race-classes-scan.py; a hit with no row is a FAIL
 SHAREDGLOB | scripts/suite-inputs-check.sh | /tmp/*|/var/tmp/* | a `case` PATTERN matching a path string, not a filesystem glob
 SHAREDGLOB | prod-new/modules/service-rust/scripts/tests/service-rust-selftest.sh | rm -rf /tmp/cargo-deny* | mutation text for a Dockerfile RUN line (runs inside the image build), not a host glob
+POOLPID | scripts/lint-parallel.sh | tmp=$cdir/.e.$$.$i | the name also carries the entry index $i, unique per job: two jobs never share it
+POOLPID | scripts/tests/gate-run-cached-selftest.sh | grc-tmpdir-probe.$$ | one probe in the main shell (not inside a pooled job)
+POOLPID | prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh | PROJ=${SQLSERVER_LIVE_PREFIX | a compose project name set once by the one live script, not a file shared by pooled jobs
