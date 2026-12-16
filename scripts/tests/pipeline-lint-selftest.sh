@@ -54,7 +54,7 @@ red() { local rc; rc=$(run); check "$2: exit 1" 1 "$rc"; check "$2: names [$1]" 
 
 mk; rc=$(python3 -I -B "$lint" --root "$root" >"$T/real" 2>&1; echo $?)
 check "the real graph: exit 0" 0 "$rc"; check "the real graph: 0 findings" 1 "$(grep -c '^pipeline-lint: 0 finding' "$T/real")"
-check "the real graph: every known F is a KNOWN line" 2 "$(grep -c '^KNOWN F' "$T/real")"
+check "the real graph: every known F is a KNOWN line" 0 "$(grep -c '^KNOWN F' "$T/real")"
 
 mk; check "clean fixture: exit 0" 0 "$(run)"
 mk; sub 'retry: prod-x.one, ' ''; red gate-retry "gate with its retry target removed"

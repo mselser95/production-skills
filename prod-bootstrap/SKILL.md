@@ -223,8 +223,9 @@ unless declined with a rationale.
 This list is the MINIMUM: a plan that omits any dimension without an
 explicit declined-with-rationale entry is an incomplete bootstrap — the
 human should never have to ask "where is the fuzzing?". Tasks a cheap model
-can do are tagged `ambiguity: none` and handed to `prod-implement`; design
-decisions stay `open` with the human. State explicitly which gaps the plan
+can do are tagged `ambiguity: none` and go to `prod-spec`, which resolves the plan task into the
+`resolved-context` (`_shared/formats/resolved-context.md`) `prod-implement`
+requires; bootstrap writes none. Design decisions stay `open` with the human. State explicitly which gaps the plan
 does NOT cover and why.
 
 **A load or chaos gap is closed by the procedure in `references/chaos-load-framework.md`, never by an improvised script** (faults are DERIVED from the capability class's scenario checklist).
