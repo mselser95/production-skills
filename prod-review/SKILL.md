@@ -186,6 +186,36 @@ VERDICT: contract-satisfied (every area verified, no findings)
        | blocked (<n> blockers)
 ```
 
+### Records and validation (before you report)
+
+The prose above stays for humans. After the VERDICT line, emit the same
+findings as ONE fenced `json` block, an object `{"schema_version": 1,
+"findings": [...]}` matching `_shared/formats/review-findings.schema.json`,
+one record per FINDINGS entry and per NOT VALIDATED entry. Field map:
+`severity` -> `class` (`MISSING-TESTS` is spelled `MISSING TESTS` in the
+record; a NOT VALIDATED entry is `class: NOT VALIDATED`, `verdict:
+needs_validation`); text `class` -> `kind`; `where` -> `file` plus one
+`evidence` record `{path, line, quote}` (the quote is copied from that line);
+`rule` and `symbol` name the broken rule and the code symbol; `fingerprint` is
+the first 16 hex of sha256 of `file|rule|symbol` (lowercased, whitespace
+collapsed, no line number). A finding you hold is `verdict: confirmed`.
+
+Example (F1 above, as a record):
+
+```json
+{"id": "F1", "fingerprint": "<16 hex>", "file": "prod-review/SKILL.md",
+ "kind": "EVIDENCE", "class": "WARNING", "verdict": "confirmed",
+ "rule": "evidence gate has no result", "symbol": "Phase 5",
+ "claim": "Every entry in required_evidence.gates has a green result",
+ "actual": "gate X has no result for this diff", "required": "run gate X",
+ "evidence": [{"path": "prod-review/SKILL.md", "line": 1, "quote": "### Phase 5"}]}
+```
+
+Write the block to a scratch file and run
+`python3 -I scripts/validate-findings.py --repo <repo> <file>`. A finding
+that fails validation is fixed or dropped, and a record that cannot be made to
+validate moves to NOT VALIDATED. Never report an unvalidated finding.
+
 ## Guardrails
 
 - The Hard Rules of `review-depth.md` bind: default to findings; cite

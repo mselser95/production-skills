@@ -300,6 +300,8 @@ rate); it is printed as a separate informational `false-positive control (clean,
 credentials, and writes `results/<UTC date>T<HHMMSS>Z-<harness_sha>.jsonl` (one file per run)
 plus the markdown report. Arm order is shuffled per (task, host, rep) from the seed
 (`order_seed` in every row). A cell that cannot run here (auth or sandbox) stops the loop (exit 3); so does one whose credential handling failed (exit 4: `live.sh` names the row's error class only).
+**Behaviour vs format (p296).** The prod-implement, prod-spec and prod-new graders tag every check `behaviour` (needs nothing the task prompt or the fixture does not state) or `format` (needs a label, shape or keyword they do not state) and emit `behaviour_pass`, `format_pass` and a `checklist` beside the unchanged `pass`; an untagged check is a grader error (`lib/checktags.py`). `report.py --score behaviour|format|pass` (default `pass`) picks the score behind success, pass^k and the verdicts, and always prints a `behaviour` column. `run.sh` keeps the answer as graded in the hidden `cells/.<cell>.raw` (default on; `EVAL_KEEP_RAW=0` off) and `regrade.py <results.jsonl> <out.jsonl>` re-grades kept cells with no model call. See `notes/cycles/2026-12-16-grader-format-bias.md`.
+
 Pin models with `EVAL_MODEL_CLAUDE` / `EVAL_MODEL_CODEX`; `EVAL_KEEP=1` keeps a cell's `work` and the harness's own
 captures/logs (never `home`, `gocache`, `celltmp`, `sbx.*`, and never a file holding the credential: see **Credential in what the harness keeps**). Not in CI; hermetic `make eval` runs in `pr.yaml` `gates` (cases needing
 seatbelt/keychain print `SKIP <id> (darwin-only)`, never counted as passed). `skill_sha` /
