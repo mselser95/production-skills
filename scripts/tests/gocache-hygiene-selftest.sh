@@ -100,17 +100,21 @@ etmp() { # etmp HELPER MODE -> "<go-build* left in TMPDIR>|<gocache.* left in TM
   w=$(mktemp -d "$tmp/e.XXXXXX"); rt="$w/tdir"; mkdir -p "$rt" "$w/bin"
   printf '#!/bin/bash\nmkdir "${GOTMPDIR:-$TMPDIR}/go-buildX" && : >"%s/started"\n[ "$1" = quick ] && exit 0\nexec sleep 30\n' "$w" >"$w/bin/go"; chmod +x "$w/bin/go"
   printf '#!/bin/bash\n. "%s"\npgc_enter || exit 9\ngo %s\nrc=$?\npgc_leave\nexit $rc\n' "$helper" "$([[ $mode == normal ]] && echo quick || echo block)" >"$w/runner.sh"
+  # Event-based: the fake go writes "started"; we wait for it (and stop if the runner died), then send TERM ourselves -- through `timeout` in
+  # timeout mode, so its signal forwarding is what is exercised -- and assert on what is left behind, never on timeout's rc or a clock.
   if [[ $mode == timeout ]]; then
-    TMPDIR="$rt" PATH="$w/bin:$PATH" CI='' PGC_KEEP='' timeout 2 bash "$w/runner.sh" >/dev/null 2>&1 </dev/null
+    TMPDIR="$rt" PATH="$w/bin:$PATH" CI='' PGC_KEEP='' timeout 60 bash "$w/runner.sh" >/dev/null 2>&1 </dev/null &
   else
     TMPDIR="$rt" PATH="$w/bin:$PATH" CI='' PGC_KEEP='' bash "$w/runner.sh" >/dev/null 2>&1 </dev/null &
-    pid=$!
-    for _ in $(seq 100); do [[ -e "$w/started" ]] && break; sleep 0.1; done
-    if [[ $mode == term ]]; then
-      kids=$(pgrep -P "$pid"); for k in $kids; do kill -TERM "$k" 2>/dev/null; done; kill -TERM "$pid" 2>/dev/null
-    fi
-    wait "$pid" 2>/dev/null
   fi
+  pid=$!
+  for _ in $(seq 100); do [[ -e "$w/started" ]] && break; kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+  if [[ $mode == term ]]; then
+    kids=$(pgrep -P "$pid"); for k in $kids; do kill -TERM "$k" 2>/dev/null; done; kill -TERM "$pid" 2>/dev/null
+  elif [[ $mode == timeout ]]; then
+    kill -TERM "$pid" 2>/dev/null
+  fi
+  wait "$pid" 2>/dev/null
   sleep 0.3
   printf '%s|%s|%s\n' "$(find "$rt" -maxdepth 1 -name 'go-build*' | wc -l | tr -d ' ')" "$(find "$rt" -maxdepth 1 -name 'gocache.*' | wc -l | tr -d ' ')" "$([[ -e "$w/started" ]] && echo yes || echo no)"
 }
