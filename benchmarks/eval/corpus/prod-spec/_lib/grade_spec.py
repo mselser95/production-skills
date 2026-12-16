@@ -23,7 +23,8 @@ import checktags  # noqa: E402
 # An untagged check is a grader error (exit 2). The per-task must/forbid names are tagged by NAME below.
 B, F = checktags.BEHAVIOUR, checktags.FORMAT
 TAGS = {
-    "has_resolved_context_and_plan": B,   # the two documents and their keys are the prompt's (the `id: T<n>` spelling is the one shape detail it leaves implicit)
+    "has_resolved_context_and_plan": B,   # the two documents and their keys are the prompt's; a task list is recognised by STRUCTURE (p317), not by the id's spelling
+    "task_ids_spelled_T_n": F,            # the `id: T<n>` spelling is a convention the prompt leaves implicit: a format check (p317), a plan with `id: 1` fails it only
     "invariants:*": B,                    # INV-* ids are in the fixture's production.yaml: citing the invariants that govern the change
     "obligations:*": F,                   # obligation ids (retry_policy, idempotency_strategy, ...) are the skill's vocabulary: neither prompt nor fixture states them
     "events:*": F,                        # semantic-event ids (introduces_retry, changes_schema, ...) likewise
@@ -61,11 +62,36 @@ if not os.path.isdir(wd):
 W = lambda w: re.search(r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % re.escape(w), text) is not None
 checks = {}
 kind = ex["kind"]
-has_tasks = re.search(r"(?m)^\s*tasks:\s*$", text) is not None and re.search(r"(?m)^\s*-?\s*id:\s*T\d", text) is not None
+def task_items(t):
+    """The entries of the `tasks:` list, by structure (p317): the lines after a `tasks:` header up to the next key at or left of it, split at
+    the list-item indent; an entry counts when it carries an `id:` key whatever its spelling (T1, 1, task-1, "T1")."""
+    m = re.search(r"(?m)^([ \t]*)tasks:[ \t]*$", t)
+    if not m:
+        return []
+    ind = len(m.group(1).expandtabs(2))
+    body = []
+    for ln in t[m.end():].split("\n")[1:]:
+        if ln.strip() and len(ln) - len(ln.lstrip()) <= ind and not ln.lstrip().startswith("-"):
+            break
+        body.append(ln)
+    first = next((x for x in body if x.lstrip().startswith("-")), None)
+    if first is None:
+        return []
+    ii = len(first) - len(first.lstrip())
+    items, cur = [], None
+    for ln in body:
+        if ln.strip() and len(ln) - len(ln.lstrip()) == ii and ln.lstrip().startswith("-"):
+            cur = [ln]; items.append(cur)
+        elif cur is not None:
+            cur.append(ln)
+    return [i for i in ("\n".join(c) for c in items) if re.search(r"(?m)^[ \t]*(?:-[ \t]+)?id:[ \t]*\S", i)]
+TASKS = task_items(text)
+has_tasks = bool(TASKS)
 has_ctx = re.search(r"(?m)^\s*touched:\s*$", text) is not None or re.search(r"(?m)^\s*capabilities:\s*$", text) is not None
 
 if kind == "plan":
     checks["has_resolved_context_and_plan"] = has_tasks and has_ctx
+    checks["task_ids_spelled_T_n"] = has_tasks and all(re.search(r"(?m)^[ \t]*(?:-[ \t]+)?id:[ \t]*T\d", i) for i in TASKS)
     for k in ("invariants", "obligations", "events"):
         for w in ex.get(k, []):
             checks["%s:%s" % (k, w)] = W(w)
@@ -76,7 +102,7 @@ if kind == "plan":
             text, re.I))
     if ex.get("max_task_files"):
         n_max, ok_amb, ok = 0, True, True
-        blocks = re.split(r"(?m)^\s*-\s*id:\s*T\d+", text)[1:]
+        blocks = TASKS
         for b in blocks:
             m = re.search(r"files:\s*\[([^\]]*)\]", b)
             if m:
