@@ -601,3 +601,29 @@ ask	bypass5-nonliteral-command	feature	`which rm` -rf build
 allow	nonliteral-nearmiss	feature	echo "cd is a builtin"
 allow	nonliteral-nearmiss	feature	git commit -m "avoid git -C"
 allow	nonliteral-nearmiss	feature	ls "$HOME"
+ask	bypass6-hidden-chdir	feature	env -C @MAIN@ git push
+ask	bypass6-hidden-chdir	feature	env --chdir=@MAIN@ git push
+ask	bypass6-hidden-chdir	feature	env --chdir @MAIN@ git push
+ask	bypass6-hidden-chdir	feature	sudo -D @MAIN@ git push
+ask	bypass6-hidden-chdir	feature	sudo --chdir=@MAIN@ git push
+ask	bypass6-hidden-chdir	feature	find @MAIN@ -maxdepth 0 -execdir git push \;
+ask	bypass6-hidden-chdir	feature	env FOO=1 -C @MAIN@ git push
+ask	bypass6-hidden-chdir	feature	bash -c 'env -C @MAIN@ git push'
+ask	bypass6-glob-command	feature	r* -rf /tmp/x/y
+ask	bypass6-glob-command	feature	/bin/r? -rf build
+ask	bypass6-glob-command	feature	{rm,-rf,x}
+ask	bypass6-glob-command	feature	~/bin/rm -rf x
+ask	bypass6-glob-command	feature	[r]m -rf build
+ask	bypass6-glob-command	feature	ls | xargs r* -rf
+ask	bypass6-glob-command	feature	find . -name x -exec r? -rf {} \;
+ask	bypass6-glob-command	feature	ssh h 'r* -rf /'
+ask	bypass6-glob-command	feature	sh -c 'r? -rf build'
+ask	bypass6-glob-command	feature	bash -c '{rm,-rf,x}'
+ask	bypass6-glob-command	feature	find . -execdir r* -rf {} \;
+ask	bypass6-glob-command	feature	xargs /bin/r? -rf < list
+ask	bypass6-glob-command	feature	sudo r* -rf /tmp/a/b
+allow	test-builtin-nearmiss	feature	[ -f x ] && echo ok
+allow	test-builtin-nearmiss	feature	if [ -d build ]; then ls; fi
+allow	test-builtin-nearmiss	feature	{ ls; }
+allow	test-builtin-nearmiss	feature	[[ -n $x ]] && ls
+allow	test-builtin-nearmiss	feature	[ -z "$x" ] || ls

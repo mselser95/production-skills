@@ -124,6 +124,13 @@ def tokenize(text):
     return [sg for sg in segs if sg]
 
 
+def not_literal(word):
+    """A program word that is still a pattern, expansion or quoted after parsing is not a name we can judge."""
+    if word in ("[", "[[", "]]", "}", "{"):  # test and group builtins
+        return False
+    return bool(re.search(r"[$`\\'\"*?\[\]{}~]", word))
+
+
 def drop_redirects(seg):
     out, skip = [], False
     for t in seg:
@@ -159,7 +166,7 @@ def unwrap(seg):
     while i < len(seg):
         t = seg[i]
         b = base(t)
-        if ASSIGN_RE.match(t) or t in ("do", "then", "else", "elif", "if", "while", "until", "!", "{"):
+        if ASSIGN_RE.match(t) or t in ("do", "then", "else", "elif", "if", "while", "until", "!", "{", "}"):
             i += 1
         elif b in ("sudo", "doas"):
             i += 1
@@ -540,8 +547,14 @@ def analyze(text, cwd, depth=0):
             CTX["cwd_moved"] = True
         if argv and base(argv[0]) == "git" and any(a == "-C" or re.match(r"--(git-dir|work-tree)(=|$)", a) for a in argv[1:]):
             CTX["git_moved"] = True
-        if argv and not ASSIGN_RE.match(argv[0]) and re.search(r"[$`\\'\"]", argv[0]):
+        if argv and not ASSIGN_RE.match(argv[0]) and not_literal(argv[0]):
             return "command name not literal (%s)" % argv[0]
+        # a cwd change hidden in a wrapper's own option: env -C / --chdir, sudo -D / --chdir, find -execdir
+        wrappers = {base(t) for t in seg[:6]}
+        if any(t == "--chdir" or t.startswith("--chdir=") for t in seg) or \
+                ("env" in wrappers and "-C" in seg) or (wrappers & {"sudo", "doas"} and "-D" in seg) or \
+                (argv and base(argv[0]) == "find" and "-execdir" in argv):
+            CTX["cwd_moved"] = True
         if argv and ASSIGN_RE.match(argv[0]) and not argv[1:]:
             continue
         why = check_program(argv, cwd, via_xargs, env)
@@ -571,6 +584,8 @@ def analyze(text, cwd, depth=0):
         if "-exec" in argv or "-execdir" in argv:
             k = argv.index("-exec") if "-exec" in argv else argv.index("-execdir")
             inner = argv[k + 1:]
+            if inner and not_literal(inner[0]):
+                return "command name not literal (%s)" % inner[0]
             why = check_program(inner, cwd, False, env)
             if why:
                 return why
@@ -617,7 +632,7 @@ def decide(command, cwd=None):
     cwd = cwd or os.getcwd()
     # Raw-text triggers (an EXTRA trigger, ORed with the parsed ones the analysis sets as it walks the command).
     CTX["git_moved"] = bool(re.search(r"GIT_DIR|GIT_WORK_TREE|(?<![\w-])-C(?![\w-])|--git-dir|--work-tree", command))
-    CTX["cwd_moved"] = bool(re.search(r"""(^|[\s;&|(){}`'"\\]|\$\()(cd|pushd|popd)(?![\w./-])""", command))
+    CTX["cwd_moved"] = bool(re.search(r"""(^|[\s;&|(){}`'"\\]|\$\()(cd|pushd|popd)(?![\w./-])""", command)) or "chdir" in command
     # Pass 1 walks the whole command (nested bodies included) and sets the flags; every flag only ADDS asks,
     # so a reason found here is final, and a clean pass 1 is re-run once with the flags it found.
     why = analyze(command, None if CTX["cwd_moved"] else cwd)

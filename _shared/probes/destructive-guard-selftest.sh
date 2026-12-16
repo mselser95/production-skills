@@ -81,6 +81,14 @@ asks "variable-built command name"   '${X}d /tmp; git push'
 asks "--git-dir= form"               'git --git-dir=/tmp/x/.git push origin feature'
 asks "export GIT_DIR (quoted export)" '"export" GIT_DIR=/tmp/x/.git; git push origin feature'
 asks "non-literal command name"      '"$TOOL" run'
+asks "glob command name"              'r* -rf /tmp/x/y'
+asks "glob command name behind xargs" 'ls | xargs /bin/r? -rf'
+asks "glob command name in find -exec" 'find . -name x -exec r? -rf {} \;'
+asks "brace command name"             '{rm,-rf,x}'
+asks "env -C hides a cd"              'env -C /tmp/x git push'
+asks "sudo --chdir hides a cd"        'sudo --chdir=/tmp/x git push'
+asks "find -execdir hides a cd"       'find /tmp -maxdepth 0 -execdir git push \;'
+o=$(call Bash '[ -f x ] && echo ok'); [[ -z "$o" ]] && ok "test builtin [ passes" || fail "[: $o"
 o=$(call Bash 'find build -name x -delete'); [[ -z "$o" ]] && ok "find -delete under build/ passes" || fail "find build: $o"
 o=$(call Bash $'cat <<< x\nls'); [[ -z "$o" ]] && ok "here-string alone passes" || fail "here-string: $o"
 
