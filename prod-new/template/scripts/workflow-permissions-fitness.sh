@@ -121,11 +121,11 @@ out=$(awk -v strict="$strict" -v imgscan="$imgscan" '
     for (s in jelev)
       if (!(s in ALLOW)) bad("job " job ": `" s ": write` has no row in the allowlist (never allowed here)")
       else {
-        ok = 0
+        ok = jlocal
         for (a in juses) if (allowed(s, a)) ok = 1
         if (!ok) bad("job " job ": `" s ": write` but no step uses an action that needs it (" ALLOW[s] ")")
       }
-    reset(jelev); reset(juses); job = ""; joboutdig = ""
+    reset(jelev); reset(juses); job = ""; joboutdig = ""; jlocal = 0
   }
   function endfile() {
     flush_job()
@@ -146,9 +146,9 @@ out=$(awk -v strict="$strict" -v imgscan="$imgscan" '
     ALLOW["id-token"]     = "actions/attest-build-provenance actions/attest aws-actions/configure-aws-credentials google-github-actions/auth azure/login"
     ALLOW["attestations"] = "actions/attest-build-provenance actions/attest"
     ALLOW["packages"]     = "docker/login-action docker/build-push-action"
-    # A job-level `uses: ./.github/workflows/<x>` is a local reusable workflow: its OWN jobs are
-    # scanned by this same pass (their scopes, their attest step), the caller only grants.
-    ALLOW["id-token"] = ALLOW["id-token"] " ./.github"; ALLOW["attestations"] = ALLOW["attestations"] " ./.github"
+    # A JOB-level `uses: ./.github/workflows/<x>.y(a)ml` (full value, no path segments) is a local reusable
+    # workflow: its OWN jobs are scanned by this same pass, the caller only grants (jlocal). Never a step-level
+    # allowance: a local composite action (`uses: ./.github/actions/x`) in a write job stays refused.
     BUILDRE = "(^|[^a-z0-9_-])(go[[:space:]]+(build|install)|docker[[:space:]]+(build|buildx)|make|npm[[:space:]]+(run|ci|install|build)|pnpm|yarn|cargo[[:space:]]+build|pip[0-9]?[[:space:]]+(install|wheel)|python[0-9]?[[:space:]]+-m[[:space:]]+build|mvn|gradle|bazel|cmake|tsc|webpack)([^a-z0-9_-]|$)"
   }
   FNR == 1 {
@@ -198,6 +198,7 @@ out=$(awk -v strict="$strict" -v imgscan="$imgscan" '
       }
       if (nc ~ /^[[:space:]]*(-[[:space:]]+)?uses:/) {
         u = nc; sub(/^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*/, "", u); gsub(/["\047]/, "", u); sub(/@.*$/, "", u)
+        if (job != "" && ind == jind + 2 && nc !~ /^[[:space:]]*-/ && u ~ /^\.\/\.github\/workflows\/[^\/]+\.ya?ml$/ && u !~ /\.\./) jlocal = 1
         split(u, seg, "/"); if (job != "") juses[seg[1] "/" seg[2]] = 1
         if (job != "" && stepn > 0) {
           if (seg[1] "/" seg[2] == "docker/build-push-action") isbuild[stepn] = 1

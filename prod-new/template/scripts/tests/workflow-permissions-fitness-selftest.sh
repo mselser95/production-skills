@@ -505,5 +505,43 @@ jobs:
     uses: ./.github/workflows/build-attest.yaml
 EOF2
 
+# local reusable workflow: accepted ONLY at job level with the exact workflows/<f>.y(a)ml shape
+case_ r9-step-level-local-action-red 1 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  b:
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: ./.github/actions/x
+EOF2
+case_ r9-job-level-traversal-red 1 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  b:
+    permissions:
+      id-token: write
+      attestations: write
+      contents: read
+    uses: ./.github/workflows/../../evil.yml
+EOF2
+case_ r9-job-level-yml-green 0 <<EOF2
+on: push
+permissions:
+  contents: read
+jobs:
+  b:
+    permissions:
+      id-token: write
+      attestations: write
+      contents: read
+    uses: ./.github/workflows/build-attest.yml
+EOF2
+
 [[ "$fails" -eq 0 ]] || { printf 'workflow-permissions-fitness-selftest: %d FAIL\n' "$fails" >&2; exit 1; }
 echo "workflow-permissions-fitness-selftest: all cases behaved"
