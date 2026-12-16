@@ -93,6 +93,8 @@ if grep -q 'pgc_enter' <<<"$body" && grep -q 'suite_step_run "\$t"' <<<"$body" &
 n=$(grep -cE 'suite_step_run "' "$er" | tr -d ' '); chk "C evidence-record.sh: suite_step_run is called from suite_step only" "$n" "1"
 if [[ -r "$repo/scripts/private-gocache.sh" ]] && grep -qF '\. "$_cs_d/private-gocache.sh"' "$er"; then ok "C evidence-record.sh sources private-gocache.sh, and the file exists"; else bad "C evidence-record.sh does not source private-gocache.sh, or the file is missing"; fi
 
+# The suite may itself run inside a private-gocache runner (land-lock refresh): start the E cases without its GOTMPDIR/GOCACHE.
+unset GOTMPDIR GOCACHE PGC_DIR 2>/dev/null
 # ---- E: GOTMPDIR (p273). A go child killed before it can clean up leaves its go-build<N> WORK dir; it must land inside the private dir, which every
 # exit path (normal, TERM, the runner's timeout) removes -- never in the real TMPDIR. A fake `go` makes the dir and blocks; no real build.
 etmp() { # etmp HELPER MODE -> "<go-build* left in TMPDIR>|<gocache.* left in TMPDIR>|<ran>"; MODE = term | timeout | normal
