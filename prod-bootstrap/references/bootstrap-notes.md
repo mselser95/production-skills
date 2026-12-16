@@ -1,6 +1,6 @@
 # prod-bootstrap notes: pricing a removal, and the non-Go measurement
 
-Moved out of `prod-bootstrap/SKILL.md` (Claude Code truncates a skill to 20,000 characters after a conversation compacts). The rules stay in SKILL.md.
+Moved out of `prod-bootstrap/SKILL.md` (the host truncates a skill to 20,000 characters after a conversation compacts). The rules stay in SKILL.md.
 
 ## Phase 1b: if a removal proposal is accepted (full text)
 

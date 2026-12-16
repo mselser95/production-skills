@@ -1,6 +1,6 @@
 # prod-new notes: why the derived-mechanisms rule and the slot rename are what they are
 
-Moved out of `prod-new/SKILL.md` (Claude Code truncates a skill to 20,000 characters after a conversation compacts). The rules stay in SKILL.md; this is the reasoning and the measured incident behind them.
+Moved out of `prod-new/SKILL.md` (the host truncates a skill to 20,000 characters after a conversation compacts). The rules stay in SKILL.md; this is the reasoning and the measured incident behind them.
 
 ## RULE DERIVED-MECHANISMS, elaborated
 

@@ -1,6 +1,6 @@
 # Field notes — five repos, one session (2026-08-23)
 
-Moved out of `prod-bootstrap/SKILL.md` (Claude Code truncates a skill to 20,000 characters after a conversation compacts). The rules stay in SKILL.md; this is the measured detail behind them.
+Moved out of `prod-bootstrap/SKILL.md` (the host truncates a skill to 20,000 characters after a conversation compacts). The rules stay in SKILL.md; this is the measured detail behind them.
 
 Every line below was paid for once. None of it is theory.
 

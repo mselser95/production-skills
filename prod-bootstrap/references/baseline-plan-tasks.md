@@ -1,6 +1,6 @@
 # Phase 5 baseline task set, ordered by leverage
 
-Moved out of `prod-bootstrap/SKILL.md` (Claude Code truncates a skill to 20,000 characters after a conversation compacts). It is the MINIMUM: SKILL.md's Phase 5 rule (every gap row yields a task; an omitted dimension needs a declined-with-rationale entry) still binds.
+Moved out of `prod-bootstrap/SKILL.md` (the host truncates a skill to 20,000 characters after a conversation compacts). It is the MINIMUM: SKILL.md's Phase 5 rule (every gap row yields a task; an omitted dimension needs a declined-with-rationale entry) still binds.
 
 1. fitness checks (import bans, forbidden calls in core) — days of work,
    permanent payoff, zero behavior change;

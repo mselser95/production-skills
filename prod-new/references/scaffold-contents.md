@@ -1,6 +1,6 @@
 # What the scaffold ships, mechanism by mechanism (prod-new Phase 2)
 
-Moved out of `prod-new/SKILL.md` so that file stays under the 20,000-character limit Claude Code truncates a skill to after a conversation compacts. The rules of Phase 2 (the ordered steps, the stop condition, the two homes for an invariant) stay in SKILL.md; this is the catalogue behind them, with the reasoning.
+Moved out of `prod-new/SKILL.md` so that file stays under the 20,000-character limit the host truncates a skill to after a conversation compacts. The rules of Phase 2 (the ordered steps, the stop condition, the two homes for an invariant) stay in SKILL.md; this is the catalogue behind them, with the reasoning.
 
 What ships, for the mechanisms that survive derivation:
 
