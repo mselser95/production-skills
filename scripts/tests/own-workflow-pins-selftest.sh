@@ -5,7 +5,7 @@
 # provenance: candidate  ttl: 2027-06-30  pinning: false
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); repo="$here/../.."
-pin="$repo/prod-new/template/scripts/actions-pinned-fitness.sh"; per="$repo/scripts/checkout-persist-credentials-check.sh"
+pin="$repo/prod-new/template/scripts/actions-pinned-fitness.sh"; per="$repo/prod-new/template/scripts/checkout-persist-fitness.sh"
 S="$(mktemp -d "${TMPDIR:-/tmp}/ownpins.XXXXXX")"; trap 'rm -rf "$S"' EXIT
 ok=0 fail=0
 t() { # name want(0|1) cmd...
@@ -37,5 +37,5 @@ rm -rf "$S/w"; mkdir "$S/w"; printf 'on: push\n' >"$S/w/x.yaml"; t no-checkout-r
 mk() { awk '/^actionlint:/{f=1;next} f&&/^[^\t]/{f=0} f' "$repo/Makefile"; }
 mk >"$S/target"
 t wiring-pin 0 grep -q 'actions-pinned-fitness.sh .github/workflows' "$S/target"
-t wiring-persist 0 grep -q 'checkout-persist-credentials-check.sh .github/workflows' "$S/target"
+t wiring-persist 0 grep -q 'checkout-persist-fitness.sh .github/workflows' "$S/target"
 echo "own-workflow-pins-selftest: $ok ok, $fail failed"; [[ $fail -eq 0 ]]

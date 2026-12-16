@@ -105,7 +105,8 @@ actionlint:
 	@actionlint
 	@bash prod-new/template/scripts/workflow-permissions-fitness.sh --strict-run-exprs .github/workflows
 	@bash prod-new/template/scripts/actions-pinned-fitness.sh .github/workflows
-	@bash scripts/checkout-persist-credentials-check.sh .github/workflows --strict
+	@bash prod-new/template/scripts/checkout-persist-fitness.sh .github/workflows --strict
+	@bash prod-new/template/scripts/checkout-persist-fitness.sh prod-new/template/.github/workflows --strict
 	@bash scripts/repo-policy-check.sh
 	@bash prod-new/template/scripts/tool-install-integrity-fitness.sh
 	@bash prod-new/template/scripts/tool-install-integrity-fitness.sh prod-new/template/.github/workflows prod-new/template/scripts prod-new/template/Makefile prod-new/template-crud/Makefile
