@@ -1,0 +1,72 @@
+# Release: build, push to GHCR, attest, VERIFY, then publish. Triggered by a version tag.
+#
+#   build   -> the reusable build-attest.yaml with push: true. It is the ONLY job here holding
+#              packages/id-token/attestations write, and it outputs the REGISTRY digest.
+#   verify  -> a SEPARATE read-only job: scripts/verify-image.sh verify ghcr.io/<repo>@<digest>
+#              --signer-workflow <repo>/.github/workflows/build-attest.yaml, bound to
+#              `needs.build.outputs.digest` (what was pushed, never a tag). The attestation was minted
+#              at this tag, so the source ref is github.ref.
+#   publish -> `needs: [build, verify]`. Put your deploy / promote / release step HERE (a step added
+#              to any other job, or a job that does not need `verify`, is refused by
+#              `scripts/verify-image.sh check-wiring`, which `make check-fast` runs), and deploy the
+#              pinned ref it prints, never a tag.
+# The signing job runs no repo script and downloads nothing (workflow-permissions-fitness rule 9);
+# the verifier runs here, in a read-only job, with the repo's own script.
+name: Release
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+permissions:
+  contents: read
+
+jobs:
+  build:
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      packages: write
+    uses: ./.github/workflows/build-attest.yaml
+    with:
+      image-tag: svc:${{ github.sha }}
+      push: true
+
+  verify:
+    needs: [build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # gh reads the image manifest from the registry to find its attestation.
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: verify the pushed image's provenance (digest, signer workflow, tag ref)
+        run: |
+          bash scripts/verify-image.sh verify "ghcr.io/${REPO,,}@${DIGEST}" --repo "$REPO" \
+            --signer-workflow "$REPO/.github/workflows/build-attest.yaml"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+          VERIFY_SOURCE_REF: ${{ github.ref }}
+
+  publish:
+    needs: [build, verify]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # The immutable reference a deploy uses. Replace/extend this step with the deploy.
+      - name: verified image reference
+        run: echo "ghcr.io/${REPO,,}@${DIGEST}" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          REPO: ${{ github.repository }}
+          DIGEST: ${{ needs.build.outputs.digest }}

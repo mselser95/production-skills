@@ -876,7 +876,7 @@ WFTEXT = open(m + "/.github/workflows/monorepo-ci.yml").read()
 root = load_yaml(WFTEXT)
 DIRS = {"go": "template/.github/workflows", "python": "modules/service-python/template/.github/workflows",
         "rust": "modules/service-rust/.github/workflows"}
-EXPECT = {"go": ["build-attest.yaml", "ci.yaml", "nightly.yaml", "pr.yaml"], "python": ["python-unit.yml"], "rust": ["rust-unit.yml"]}
+EXPECT = {"go": ["build-attest.yaml", "ci.yaml", "nightly.yaml", "pr.yaml", "release.yaml"], "python": ["python-unit.yml"], "rust": ["rust-unit.yml"]}
 MAKEFILE = {"go": "template/Makefile", "python": "modules/service-python/template/Makefile", "rust": "modules/service-rust/Makefile"}
 TARGETS = {"go": "verify", "python": "verify", "rust": "image fetch gates", "ts": "test"}
 EXC = {"go": [   # (README name, the item as the reader keys it, file, job, step): ONE occurrence each
@@ -907,9 +907,12 @@ EXC = {"go": [   # (README name, the item as the reader keys it, file, job, step
         ('script scripts/verify-standard.sh', 'script scripts/verify-standard.sh', 'pr.yaml', 'verify-standard', 'Merge the groups and decide'),
         ('script scripts/verify-standard.sh', 'script scripts/verify-standard.sh', 'pr.yaml', 'verify-standard-group', 'Verify this group of the production standard'),
         ('uses actions/attest', 'uses actions/attest', 'pr.yaml', 'attest-build', '#2'),
-        ('uses docker/build-push-action', 'uses docker/build-push-action', 'build-attest.yaml', 'build-attest', '#2'),
+        ('uses docker/build-push-action', 'uses docker/build-push-action', 'build-attest.yaml', 'build-attest', '#4'),
+        ('uses docker/login-action', 'uses docker/login-action', 'build-attest.yaml', 'build-attest', '#3'),
+        ('uses docker/login-action', 'uses docker/login-action', 'release.yaml', 'verify', '#1'),
+        ('script scripts/verify-image.sh', 'script scripts/verify-image.sh', 'release.yaml', 'verify', "verify the pushed image's provenance (digest, signer workflow, tag ref)"),
         ('uses docker/setup-buildx-action', 'uses docker/setup-buildx-action', 'build-attest.yaml', 'build-attest', '#1'),
-        ('uses actions/attest', 'uses actions/attest', 'build-attest.yaml', 'build-attest', '#4'),
+        ('uses actions/attest', 'uses actions/attest', 'build-attest.yaml', 'build-attest', '#6'),
         ('script scripts/vuln-scan.sh', 'script scripts/vuln-scan.sh', 'build-attest.yaml', 'scan', '#2'),
         ], "python": [], "rust": []}
 # actions/cache/restore and /save: the Rust unit workflow caches its fetched crates between runs; the root leg refetches (make fetch) every time, which changes the time and no verdict

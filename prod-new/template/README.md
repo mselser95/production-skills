@@ -118,6 +118,12 @@ verifier, both directions) and `check-wiring`, which fails if any workflow or
 Makefile `deploy` target in the repo deploys or promotes an image without
 calling `verify-image.sh`. Add a deploy job later and it must call it first.
 
+`release.yaml` (on a `v*.*.*` tag) is the one path that pushes: it calls `build-attest.yaml` with `push: true`
+(ghcr.io/<owner>/<repo>, `packages: write` only there), a separate read-only `verify` job runs `verify-image.sh verify`
+on `ghcr.io/<repo>@<registry digest>` with `--signer-workflow`, and `publish` `needs: [build, verify]`. `check-wiring`
+also fails a workflow that pushes an image without such a verify job, or whose later jobs do not `needs:` it.
+The pushed image is not grype-scanned in the release run (ci.yaml's `image-scan` judges the same commit's build).
+
 ## What this template does NOT ship
 
 A real deployment pipeline (progressive delivery, canary analysis,

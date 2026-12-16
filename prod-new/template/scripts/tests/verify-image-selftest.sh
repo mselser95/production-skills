@@ -85,5 +85,31 @@ wire unverified-deploy 1 t_unverified
 wire verified-deploy 0 t_verified
 wire makefile-deploy-unverified 1 t_mk_bad
 wire makefile-deploy-verified 0 t_mk_ok
+# RELEASE PATH: a workflow that pushes an image needs a verify job bound to the pushed digest, and
+# every later job needs it. rel_good is the shape release.yaml has; each other fixture breaks ONE thing.
+rel() { # verify-needs verify-binding verify-flag publish-needs push
+  local vn=$1 vb=$2 vf=$3 pn=$4 push=$5
+  printf 'on:\n  push:\n    tags: ["v*"]\njobs:\n  build:\n    uses: ./.github/workflows/build-attest.yaml\n    with:\n      push: %s\n' "$push"
+  printf '  verify:\n    needs: %s\n    steps:\n      - run: bash scripts/verify-image.sh verify "ghcr.io/x@${DIGEST}" --repo o/r %s\n        env:\n          DIGEST: ${{ %s }}\n' "$vn" "$vf" "$vb"
+  printf '  publish:\n    needs: %s\n    steps:\n      - run: echo ship\n' "$pn"
+}
+t_rel_good()      { rel '[build]' needs.build.outputs.digest '--signer-workflow o/r/.github/workflows/build-attest.yaml' '[build, verify]' true > "$1/.github/workflows/release.yaml"; }
+t_rel_noverify()  { printf 'jobs:\n  build:\n    uses: ./.github/workflows/build-attest.yaml\n    with:\n      push: true\n  publish:\n    needs: [build]\n    steps:\n      - run: echo ship\n' > "$1/.github/workflows/release.yaml"; }
+t_rel_wrongdig()  { rel '[build]' github.sha '--signer-workflow o/r/.github/workflows/build-attest.yaml' '[build, verify]' true > "$1/.github/workflows/release.yaml"; }
+t_rel_nosigner()  { rel '[build]' needs.build.outputs.digest '' '[build, verify]' true > "$1/.github/workflows/release.yaml"; }
+t_rel_pubskips()  { rel '[build]' needs.build.outputs.digest '--signer-workflow o/r/.github/workflows/build-attest.yaml' '[build]' true > "$1/.github/workflows/release.yaml"; }
+t_rel_verifyfree(){ rel '[]' needs.build.outputs.digest '--signer-workflow o/r/.github/workflows/build-attest.yaml' '[build, verify]' true > "$1/.github/workflows/release.yaml"; }
+t_rel_nopush()    { rel '[build]' needs.build.outputs.digest '--signer-workflow o/r/.github/workflows/build-attest.yaml' '[build]' false > "$1/.github/workflows/release.yaml"; }
+t_rel_listneeds() { rel '[build]' needs.build.outputs.digest '--signer-workflow o/r/.github/workflows/build-attest.yaml' '[build, verify]' true | sed 's/^    needs: \[build, verify\]$/    needs:\n      - build\n      - verify/' > "$1/.github/workflows/release.yaml"; }
+t_rel_dockerpush(){ printf 'jobs:\n  ship:\n    steps:\n      - run: docker push ghcr.io/x:1\n' > "$1/.github/workflows/release.yaml"; }
+wire release-verified 0 t_rel_good
+wire release-block-needs-list 0 t_rel_listneeds
+wire release-no-verify-job 1 t_rel_noverify
+wire release-verify-wrong-digest 1 t_rel_wrongdig
+wire release-verify-no-signer-workflow 1 t_rel_nosigner
+wire release-publish-skips-verify 1 t_rel_pubskips
+wire release-verify-not-after-build 1 t_rel_verifyfree
+wire release-no-push-needs-nothing 0 t_rel_nopush
+wire release-docker-push-unverified 1 t_rel_dockerpush
 [[ "$fails" -eq 0 ]] || { printf 'verify-image-selftest: %s FAIL\n' "$fails" >&2; exit 1; }
 echo "verify-image-selftest: all cases ok"

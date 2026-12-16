@@ -30,6 +30,8 @@
 # Makefile `deploy` target) that deploys or promotes an image (kubectl apply,
 # helm upgrade|install, docker push, crane copy|push, skopeo copy, oras push,
 # a `deploy`/`release` job) must call verify-image.sh. No deploy path -> ok.
+# A workflow that PUSHES an image must also have a verify job bound to the pushed digest that every
+# later job needs (RELEASE PATH below).
 set -euo pipefail
 
 usage() { echo "usage: verify-image.sh verify <ref@sha256:hex> --repo OWNER/REPO [--signer-workflow PATH] | check-wiring [DIR]" >&2; exit 2; }
@@ -55,6 +57,56 @@ if [[ "$mode" == check-wiring ]]; then
         echo "verify-image: FAIL $f deploys/promotes an image but never calls verify-image.sh" >&2; bad=1
       fi
     fi
+  done
+  # RELEASE PATH. A workflow that PUSHES an image (a job calling a local reusable workflow with a literal
+  # `push: true`, a docker/build-push-action with `push: true`, or `docker push` / `crane push` ...) must
+  # have a VERIFY job: it needs the pushing job, runs `verify-image.sh verify ... --signer-workflow ...`
+  # and binds the image to `${{ needs.<pusher>.outputs.digest }}`. Every job that comes after the push
+  # (it needs the pusher, is named deploy/release/publish/promote, or deploys/promotes) must `needs:` that
+  # verify job, so an unverified image never ships. Line-oriented text pass over a 2-space workflow, like
+  # the permissions fitness; a `push: ${{ inputs.x }}` expression is not literal and is not judged here.
+  for f in ${files[@]+"${files[@]}"}; do
+    [[ "$f" == */Makefile ]] && continue
+    grep -vE '^[[:space:]]*#' "$f" | awk -v file="$f" '
+      function fin(   k) { if (j == "") return; n++; nm[n] = j; bd[n] = b; nd[n] = " " needs " "; j = "" }
+      /^jobs:/ { inj = 1; next }
+      inj && /^[^ #]/ { fin(); inj = 0 }
+      inj && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ { fin(); j = $0; gsub(/[ :]/, "", j); b = ""; needs = ""; inneeds = 0; next }
+      inj && j != "" {
+        b = b "\n" $0
+        if ($0 ~ /^    needs:/) { v = $0; sub(/^    needs:[[:space:]]*/, "", v); needs = needs " " v; inneeds = 1; next }
+        if (inneeds && $0 ~ /^      -[[:space:]]/) { v = $0; sub(/^      -[[:space:]]*/, "", v); needs = needs " " v; next }
+        if ($0 ~ /^    [A-Za-z]/) inneeds = 0
+      }
+      END {
+        fin(); bad = 0
+        for (i = 1; i <= n; i++) { gsub(/[\[\],"\047]/, " ", nd[i]); nd[i] = " " nd[i] " " }
+        for (p = 1; p <= n; p++) {
+          pushes = (bd[p] ~ /push:[[:space:]]*["\047]?true["\047]?([[:space:]]|$)/ && (bd[p] ~ /uses:[[:space:]]*\.\/\.github\/workflows\// || bd[p] ~ /docker\/build-push-action/)) \
+                || bd[p] ~ /docker[[:space:]]+push|crane[[:space:]]+(copy|cp|push)|skopeo[[:space:]]+copy|oras[[:space:]]+push/
+          if (!pushes) continue
+          nv = 0; delete vn
+          for (v = 1; v <= n; v++) {
+            if (v == p) continue
+            if (index(nd[v], " " nm[p] " ") == 0) continue
+            if (bd[v] !~ /verify-image(\.sh)?[[:space:]]+verify/) continue
+            if (bd[v] !~ /--signer-workflow/) continue
+            if (index(bd[v], "needs." nm[p] ".outputs.digest") == 0) continue
+            nv++; vn[nv] = nm[v]
+          }
+          if (nv == 0) { printf "verify-image: FAIL %s: job %s pushes an image but no job that `needs: %s` runs verify-image.sh verify --signer-workflow on `${{ needs.%s.outputs.digest }}`\n", file, nm[p], nm[p], nm[p] > "/dev/stderr"; bad = 1; continue }
+          for (q = 1; q <= n; q++) {
+            if (q == p) continue
+            isv = 0; for (k = 1; k <= nv; k++) if (vn[k] == nm[q]) isv = 1
+            if (isv) continue
+            after = index(nd[q], " " nm[p] " ") > 0 || nm[q] ~ /^(deploy|release|publish|promote)/ || bd[q] ~ /kubectl[[:space:]]+(apply|set[[:space:]]+image|rollout)|helm[[:space:]]+(upgrade|install)|docker[[:space:]]+push|crane[[:space:]]+(copy|cp|push)|skopeo[[:space:]]+copy|oras[[:space:]]+push/
+            if (!after) continue
+            ok = 0; for (k = 1; k <= nv; k++) if (index(nd[q], " " vn[k] " ") > 0) ok = 1
+            if (!ok) { printf "verify-image: FAIL %s: job %s runs after the push of %s but does not `needs:` the verify job (%s)\n", file, nm[q], nm[p], vn[1] > "/dev/stderr"; bad = 1 }
+          }
+        }
+        exit bad
+      }' || bad=1
   done
   [[ "$bad" -eq 0 ]] || exit 1
   echo "verify-image: check-wiring OK (every deploy path verifies the image attestation, or there is none)"

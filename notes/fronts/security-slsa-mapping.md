@@ -92,8 +92,11 @@ for the PR-built binary.** The image path (build and attest in the reusable
 pinned, self-hosted runners denied) has the structure L3 needs. Still NOT earned
 as a complete L3 claim: (a) the reusable workflow lives in the same repo, so its
 integrity rests on review/branch protection of `.github/workflows/`, which the
-template cannot enforce (no ruleset as code); (b) `push: false` means the image
-has no registry digest, so nothing deployable is verified yet (gap 2); (c) the
+template cannot enforce (no ruleset as code); (b) the image now has a registry digest
+only on a version tag (2026-12-16: `release.yaml` calls `build-attest.yaml` with `push: true`;
+`ci.yaml` still passes `push: false`), and the template ships no deploy, so what a tag
+release verifies is the pushed digest, not a running workload (gap 2 is closed for the tag
+path only); (c) the
 isolation of runs and no cache poisoning are GitHub-hosted-runner properties we
 rely on, not prove: a repo that moves the job to a self-hosted runner loses the
 claim (`--deny-self-hosted-runners` refuses it at verify time); (d) the
@@ -113,7 +116,23 @@ minimums across all requirements.
    A deploy cannot verify what it runs. Fix: build-and-push by digest on the main
    push and attest the image digest (`subject-name` + `subject-digest`,
    `push-to-registry`), verify with `gh attestation verify oci://IMAGE@sha256:...`.
-3. **No release workflow.** Provenance is produced on `pull_request`, not on the
+3. **No release workflow.** CLOSED for the image (2026-12-16, template only, NOT yet run on
+   GitHub: no generated repo has pushed a tag): `prod-new/template/.github/workflows/release.yaml`
+   on `v*.*.*` tags calls the reusable `build-attest.yaml` with `push: true` (GHCR; `packages: write`
+   sits in that one signing job and is granted by its callers), outputs the registry digest,
+   and a separate read-only `verify` job runs `verify-image.sh verify ghcr.io/<repo>@<digest>
+   --signer-workflow <repo>/.github/workflows/build-attest.yaml` with `VERIFY_SOURCE_REF=github.ref`;
+   `publish` `needs: [build, verify]`. `verify-image.sh check-wiring` (in `make check-fast`) now
+   REQUIRES, for any workflow that pushes an image (literal `push: true`, or docker/crane/skopeo/oras
+   push), a verify job that needs the pusher, passes `--signer-workflow` and is bound to
+   `needs.<pusher>.outputs.digest`, and that every job running after the push needs it
+   (selftest: 9 fixtures, RED without the verify job). Limits, stated plainly: a text pass,
+   so `push: ${{ expr }}` is not judged; the pushed image is NOT grype-scanned in the release
+   run (the scan job needs the OCI tarball; `scan` is skipped on push), only ci.yaml's
+   image-scan judged the same commit's separate build; `ci.yaml`'s call must grant
+   `packages: write` because a callee cannot exceed its caller (never used with push: false);
+   still no deploy step and no ruleset forcing tags to come from protected refs.
+   Original gap, kept for the record: provenance is produced on `pull_request`, not on the
    main-branch build that would be released; a verifier at deploy has no main
    attestation to find. Fix: a `release.yaml` on tag/main push, verified with
    `--source-ref refs/heads/main` (a documented flag; a PR attestation carries a
