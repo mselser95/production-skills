@@ -8,6 +8,7 @@
 # Each blocking case has a control (the same change done right pushes), so a RED is the guard's verdict and not a broken fixture.
 export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detached git maintenance in a temp repo that is later copied/removed (race-classes-selftest GITMAINT)
 set -uo pipefail
+unset PREPUSH_RED_MASTER   # the fix-forward landing exports it for ITS push; the red-master cases below must not inherit it (they set it per case)
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # run from inside a git hook, GIT_DIR and friends are exported: a fixture repo must never see them
 for v in $(env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/\1/p'); do case "$v" in GIT_EDITOR|GIT_PAGER|GIT_SSH|GIT_SSH_COMMAND|GIT_ASKPASS|GIT_TERMINAL_PROMPT) ;; *) unset "$v" ;; esac; done
