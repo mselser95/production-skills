@@ -119,6 +119,7 @@ scripts/tests/mutation-baseline-selftest.sh	18
 scripts/tests/pin-drift-selftest.sh	8
 scripts/tests/pipeline-lint-selftest.sh	3
 scripts/tests/prepull-pinned-images-selftest.sh	3
+scripts/tests/pull-pinned-image-selftest.sh	3
 scripts/tests/plan-dag-selftest.sh	10
 scripts/tests/pr-workflow-graph-selftest.sh	26
 scripts/tests/prepush-budget-selftest.sh	18
