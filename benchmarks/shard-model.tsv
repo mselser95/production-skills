@@ -5,7 +5,11 @@
 # a shard's predicted wall is over it without a time-budget row to explain it (err_p90 is reported beside it).
 # `# fitted-shards: MIN..MAX` = the range of shard counts N the fit saw: `predict` / `check` warn (--strict: refuse) outside it, because a fit in one regime
 # does not hold in another (p305: a at 32 shards 0.13, at 16 shards 0.32 per second of weight).
+# `# fitted-sum: MIN..MAX` = the range of per-shard weight sums (s): a shard outside it (+-25%) warns SUM RANGE at any N. `# fitted: DATE` = the UTC day of the fit:
+# a later reweigh of selftest-weights.tsv prints WARN STALE FIT.
 # fitted-shards: 32..32
+# fitted-sum: 76..232
+# fitted: 2026-12-16
 a	0.1289
 b	0.8126
 c	23.0518
