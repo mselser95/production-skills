@@ -29,6 +29,11 @@
 # Usage:
 #   mutation-baseline.sh          compare against the recorded counts (gate)
 #   mutation-baseline.sh --write  re-record, after a deliberate change
+#   mutation-baseline.sh --touched FILE  judge ONLY the suites in FILE (`<suite path><TAB><measured count>` lines): STALE-FAIL (a row left
+#                                 more than STALE_FAIL_ABS cases AND STALE_FAIL_PCT percent below the count) and NEW (no row) fail; a count that
+#                                 FELL is printed, not enforced (a laptop may lack a tool the CI shard has); suites not in FILE are not judged
+#                                 (no MISSING). Runs nothing. scripts/prepush-guard.sh feeds it the counts suite-stamp.sh recorded (2026-12-15:
+#                                 56db3cfc added 11 cases without raising the row, attest went red on master after the push).
 #
 # CHECK MODE ALSO COMPARES THE SET OF SUITES. A row in the baseline for a suite that did not
 # run in this pass (a suite dropped from the glob, renamed or deleted) FAILS, and so does a
@@ -57,6 +62,11 @@ if [[ "${MUTATION_BASELINE_SELFTEST:-}" != 1 ]]; then
   unset MUTATION_BASELINE_FILE MUTATION_BASELINE_SUITES
 fi
 BASELINE="${MUTATION_BASELINE_FILE:-benchmarks/mutation-baseline.md}"
+touched=0; TOUCHED_FILE=""
+if [[ "${1:-}" == --touched ]]; then
+  touched=1; TOUCHED_FILE="${2:-}"
+  [[ -f "$TOUCHED_FILE" ]] || { echo "mutation-baseline: --touched wants a file of <suite><TAB><count> lines" >&2; exit 2; }
+fi
 
 # Counts come from RUNNING each selftest, never from grepping it for `check`
 # calls: a case that is present in the source and never reached is exactly what
@@ -78,7 +88,7 @@ BASELINE="${MUTATION_BASELINE_FILE:-benchmarks/mutation-baseline.md}"
 declare -a NAMES=() COUNTS=() TID=() TCNT=()
 total=0; nt=0; from_pass=0; from_hit=0; NOCOUNT_SUM=""; NOCOUNT_LIST=" "
 HIT_COUNTS=""
-if [[ "${1:-}" != "--write" ]]; then
+if [[ "${1:-}" != "--write" ]] && (( ! touched )); then
   while IFS=$'\t' read -r cid ccmd ccnt; do
     # the recorded command is the canonical (printf %q) form of the argv `bash <suite>`
     printf -v want_cmd 'bash %q' "${cid#selftest:}"
@@ -98,6 +108,14 @@ fi
 # MUTATION_BASELINE_SUITES (selftest only) is a word list of suite paths
 SUITES=(_shared/probes/*-selftest.sh _shared/probes/tests/*-selftest.sh scripts/tests/*-selftest.sh)
 [[ -n "${MUTATION_BASELINE_SUITES:-}" ]] && read -ra SUITES <<<"$MUTATION_BASELINE_SUITES"
+if (( touched )); then
+  SUITES=()
+  while IFS=$'\t' read -r tsuite tcount; do
+    [[ -n "$tsuite" && "$tcount" =~ ^[0-9]+$ ]] || continue
+    NAMES+=("$(basename "$tsuite")"); COUNTS+=("$tcount"); total=$((total + tcount))
+  done < "$TOUCHED_FILE"
+  if (( ${#NAMES[@]} == 0 )); then echo "mutation-baseline: --touched: no suite with a count, nothing to judge"; exit 0; fi
+fi
 for t in ${SUITES[@]+"${SUITES[@]}"}; do
   [[ -f "$t" ]] || continue
   name="$(basename "$t")"
@@ -220,7 +238,7 @@ for i in "${!NAMES[@]}"; do
 done
 # the other direction: a recorded row whose suite did not run in this pass
 ran_names=" ${NAMES[*]} "
-while IFS= read -r row; do
+while (( ! touched )) && IFS= read -r row; do
   [[ -n "$row" ]] || continue
   case "$ran_names" in
     *" $row "*) ;;
@@ -245,6 +263,9 @@ if (( stalefail > 0 )); then
   echo "mutation-baseline: $stalefail row(s) STALE beyond tolerance (more than $STALE_FAIL_ABS cases and $STALE_FAIL_PCT% below the measured count)." >&2
   echo "  Raise them from a green master CI run's results.tsv (never lower a row): $STALEFAIL_SUM" >&2
   echo "mutation-baseline: STALE-FAIL $STALEFAIL_SUM" >&2; exit 1
+fi
+if (( touched && fell > 0 )); then
+  echo "mutation-baseline: --touched: $fell suite(s) measured FEWER cases than recorded (not enforced here, CI's attest judges it): $FELL_SUM" >&2; fell=0
 fi
 if (( fell > 0 )); then
   echo "mutation-baseline: $fell suite(s) demonstrate FEWER mutations than recorded." >&2

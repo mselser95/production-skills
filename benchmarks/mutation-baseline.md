@@ -61,7 +61,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `suite-stamp-selftest.sh` | 15 |
 | `suite-stamp-carry-selftest.sh` | 29 |
 | `prepush-extra-inputs-replay-selftest.sh` | 16 |
-| `prepush-guard-selftest.sh` | 88 |
+| `prepush-guard-selftest.sh` | 98 |
 | `prepush-summary-selftest.sh` | 18 |
 | `prepull-pinned-images-selftest.sh` | 13 |
 | `probe-excludes-selftest.sh` | 6 |
@@ -113,6 +113,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `evidence-record-selftest.sh` | 95 |
 | `evidence-shard-selftest.sh` | 114 |
 | `flake-ledger-selftest.sh` | 17 |
+| `gocache-hygiene-selftest.sh` | 15 |
 | `gate-cache-wiring-selftest.sh` | 124 |
 | `gate-run-cached-selftest.sh` | 109 |
 | `go-unit-root-selftest.sh` | 145 |
@@ -141,7 +142,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `repo-units-selftest.sh` | 67 |
 | `run-once-fail-lines-selftest.sh` | 55 |
 | `rules-check-selftest.sh` | 23 |
-| `run-once-selftest.sh` | 202 |
+| `run-once-selftest.sh` | 211 |
 | `selection-to-assemble-selftest.sh` | 89 |
 | `select-example-selftest.sh` | 11 |
 | `selftest-pool-selftest.sh` | 69 |
@@ -170,5 +171,5 @@ master CI evidence (per-shard results.tsv) when it does.
 | `sqlite-a-selftest.sh` | 13 |
 | `sqlite-b-selftest.sh` | 68 |
 | `sqlite-c-selftest.sh` | 56 |
-| `mongo-a-selftest.sh` | 502 |
+| `mongo-a-selftest.sh` | 507 |
 | `mongo-b-selftest.sh` | 451 |

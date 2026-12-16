@@ -387,6 +387,9 @@ def run(R, MANIFEST, ONLY):
         for b in fires:
             for a in ("summary", "description", "runbook"):
                 if a + ":" not in b: fail("ALERT-TEST", "%s: a firing case does not assert the %s annotation" % (name, a))
+    for an_, b_ in re.findall(r"(?s)alertname: (\w+)\n\s+exp_alerts:(.*?)(?=\n\s{6}- eval_time|\n  - interval|\Z)", tests):   # a firing entry naming an alert with no rule: its own finding, never a severity one
+        if an_ not in {a_[0] for a_ in alerts} and b_.strip() != "[]":
+            for ent in re.split(r"\n\s*- (?=exp_)", b_)[1:]: fail("ALERT-TEST", "exp_alerts names an alert with no rule: %s" % an_)
     crit = {}
     for name, expr, fo, sev, *_ in alerts:
         if sev == "critical": crit.setdefault(expr, []).append(name)

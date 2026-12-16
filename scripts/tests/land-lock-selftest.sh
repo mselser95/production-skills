@@ -16,6 +16,8 @@ set -uo pipefail
 export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detached git maintenance in a temp repo that is later copied/removed (race-classes-selftest GITMAINT)
 # Cases 1-9 below test the lock alone; the landing PREFLIGHT (merge, guard, refresh) is off for them and on, in a fixture repo, for cases 10+.
 export LAND_LOCK_PREFLIGHT=off
+unset PREPUSH_RED_MASTER   # a fix-forward landing exports it; cases 12/15 must see the red master refused unless they set it themselves
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false  # no detached git maintenance in the fixture clones (race-classes-selftest GITMAINT)
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 subject="${LAND_LOCK:-$root/scripts/land-lock.sh}"
 [[ -f "$subject" ]] || { echo "FAIL: missing $subject" >&2; exit 2; }
@@ -129,7 +131,8 @@ mkdir -p "$T/stub"
 cat > "$T/stub/guard.sh" <<'STUB'
 #!/usr/bin/env bash
 case "${1:-}" in
-  --list-stale) for f in needs-*; do [[ -e "$f" ]] || continue; n=${f#needs-}; [[ -e "$SUITE_STAMP_DIR/$n" ]] || printf 'stale\t%s\n' "$n"; done; exit 0 ;;
+  --list-stale) for f in needs-*; do [[ -e "$f" ]] || continue; n=${f#needs-}; [[ -e "$SUITE_STAMP_DIR/$n" ]] || printf 'stale\t%s\n' "$n"; done
+                for f in defer-*; do [[ -e "$f" ]] || continue; printf 'deferred\t%s\n' "${f#defer-}"; done; exit 0 ;;   # a host-incapable suite: the real guard says deferred, CI runs it
   --red-only) if [[ -n "${FX_GUARD_PUSH:-}" && ! -e "$FX_GUARD_PUSH/pushed" ]]; then : > "$FX_GUARD_PUSH/pushed"   # the real guard fetches here (red-master check): master moves, nothing merges it
                 ( cd "$FX_GUARD_PUSH/other" && git fetch -q origin && git checkout -q -B master origin/master && echo x > needs-b && git add needs-b && git commit -q -m moved && git push -q origin master ) >/dev/null 2>&1
                 git fetch -q origin master >/dev/null 2>&1; fi
@@ -170,6 +173,16 @@ d=$(fx a b); rc=$(fx_run "$d" "$subject" --refresh touch "$d/ran")
 check "11 --refresh: lands (exit 0, command ran)" "0 yes" "$rc $([[ -e "$d/ran" ]] && echo yes || echo no)"
 check "11 --refresh: both suites ran OUTSIDE the lock (stub run-suite saw no lock file)" "a outside|b outside" "$(sort "$d/runs" | paste -sd'|' -)"
 
+# 11b: a suite the guard DEFERS to CI (host needs unmet) is neither refused nor refreshed; a stale one beside it is refreshed as before
+d=$(fx a); : > "$d/wt/defer-c"; rc=$(fx_run "$d" "$subject" --refresh touch "$d/ran")
+check "11b deferred suite: not run by the preflight, the stale one is; lands (exit 0, command ran)" "0 yes a outside" "$rc $([[ -e "$d/ran" ]] && echo yes || echo no) $(paste -sd'|' "$d/runs")"
+d=$(fx); : > "$d/wt/defer-c"; rc=$(fx_run "$d" "$subject" touch "$d/ran")
+check "11b deferred suite alone, without --refresh: not refused (exit 0, command ran, nothing run)" "0 yes 0" "$rc $([[ -e "$d/ran" ]] && echo yes || echo no) $(wc -l < "$d/runs" | tr -d ' ')"
+# shellcheck disable=SC2016  # sed pattern, no expansion wanted
+mut 's/\$1=="stale" {print \$2}/$1=="stale" || $1=="deferred" {print $2}/'
+d=$(fx); : > "$d/wt/defer-c"; rc=$(fx_run "$d" "$T/mut.sh" --refresh touch "$d/ran")
+check "11b MUTATION deferred listed as stale: the preflight runs it (RED)" "c outside" "$(paste -sd'|' "$d/runs")"
+
 d=$(fx); touch "$d/red"; rc=$(fx_run "$d" "$subject" touch "$d/ran")
 check "12 red master: refused before the lock (exit 4, not acquired, no log line)" "4 no 0" "$rc $(grep -q 'land-lock: acquired' "$d/err" && echo yes || echo no) $(loglines "$d")"
 d=$(fx); touch "$d/red"; rc=$( PREPUSH_RED_MASTER=fix fx_run "$d" "$subject" touch "$d/ran" )
@@ -182,7 +195,7 @@ move_case() { # move_case <fixture dir> <subject> <args...> : prints the subject
   sleep 60 & live=$!; echo "$live $(date +%s) holder" > "$d/ll/land.lock"
   ( cd "$d/wt" && LAND_LOCK_PREFLIGHT=on LAND_LOCK_DIR="$d/ll" LAND_LOCK_POLL=1 LAND_LOCK_GUARD="$T/stub/guard.sh" LAND_LOCK_RUN_SUITE="$T/stub/run-suite.sh" \
       SUITE_STAMP_DIR="$d/stamps" FX_RUNS="$d/runs" bash "$s" "$@" touch "$d/ran" >/dev/null 2>"$d/err" ) & sp=$!
-  while ! grep -q 'preflight ok' "$d/err" 2>/dev/null && [[ $n -lt 600 ]]; do sleep 0.1; n=$((n + 1)); done
+  while ! grep -q 'preflight ok' "$d/err" 2>/dev/null && kill -0 "$sp" 2>/dev/null && [[ $n -lt 600 ]]; do sleep 0.1; n=$((n + 1)); done
   ( cd "$d/other" && git fetch -q origin && git checkout -q -B master origin/master && echo x > needs-b && git add needs-b && git commit -q -m moved && git push -q origin master ) >/dev/null 2>&1
   kill "$live" 2>/dev/null; wait "$live" 2>/dev/null; rm -f "$d/ll/land.lock"
   wait "$sp"; echo $?
@@ -215,7 +228,7 @@ check "14 exactly one line per acquisition" 1 "$(loglines "$d")"
 realg="$root/scripts/prepush-guard.sh"
 # a synthetic one-file diff (a few suites selected; the empty-tree base would select every suite, ~10 minutes of stamp checks under load)
 sh_idx="$T/idx15"; sh_blob=$(git hash-object -w --stdin <<<'# x')
-sh_head=$( export GIT_INDEX_FILE="$sh_idx"; git read-tree HEAD && git update-index --add --cacheinfo "100644,$sh_blob,scripts/tests/zz-new-selftest.sh" \
+sh_head=$( export GIT_INDEX_FILE="$sh_idx" GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t; git read-tree HEAD && git update-index --add --cacheinfo "100644,$sh_blob,scripts/tests/zz-new-selftest.sh" \
   && git commit-tree "$(git write-tree)" -p HEAD -m x 2>/dev/null )
 if [[ -f "$realg" ]]; then
   gl() { ( cd "$root" && SUITE_STAMP_DIR="$1" bash "${2:-$realg}" --list-stale --base HEAD --head "$sh_head" 2>/dev/null ); }
@@ -225,7 +238,7 @@ if [[ -f "$realg" ]]; then
   check "15 --list-stale is read-only (no stamp written, tree unchanged)" "0 $before" "$(find "$T/gst" -type f | wc -l | tr -d ' ') $(cd "$root" && git status --porcelain | shasum)"
   ( cd "$root" && SUITE_STAMP_DIR="$T/gst" bash scripts/suite-stamp.sh write "$first" 0 ) >/dev/null 2>&1
   check "15 --list-stale: a passing stamp removes the suite from the list" gone "$(gl "$T/gst" | awk -F'\t' -v f="$first" '$2==f {f="still"} END {print (f=="still") ? "still" : "gone"}')"
-  sed 's/\[\[ "\$strc" == 0 || "\$strc" == 4 \]\] ||/true ||/' "$realg" > "$T/pg-mut.sh"
+  sed 's/elif \[\[ "\$strc" != 0 \]\]; then/elif false; then/' "$realg" > "$T/pg-mut.sh"
   cmp -s "$realg" "$T/pg-mut.sh" && { echo "FAIL: guard mutation did not change the guard" >&2; FAILED=$((FAILED + 1)); }
   check "15 MUTATION guard without its stamp test: nothing listed (RED)" empty "$([[ -z "$(gl "$T/gst2" "$T/pg-mut.sh")" ]] && echo empty || echo listed)"
   # --red-only against stub ci-status

@@ -89,7 +89,8 @@ scripts/tests/evidence-record-selftest.sh	17
 scripts/tests/evidence-shard-selftest.sh	19
 scripts/tests/flake-ledger-selftest.sh	1
 scripts/tests/forward-clock-check-selftest.sh	2
-scripts/tests/forward-clock-suites-selftest.sh	95
+scripts/tests/forward-clock-suites-selftest.sh	16
+scripts/tests/gocache-hygiene-selftest.sh	30
 scripts/tests/gate-cache-wiring-selftest.sh	38
 scripts/tests/gate-run-cached-selftest.sh	38
 scripts/tests/go-unit-root-selftest.sh	12
@@ -194,10 +195,10 @@ prod-new/modules/service-java/scripts/tests/service-java-a-selftest.sh	22
 prod-new/modules/service-java/scripts/tests/service-java-b-selftest.sh	42
 prod-new/modules/service-java/scripts/tests/service-java-c-selftest.sh	51
 prod-new/modules/service-node/scripts/tests/lock-verify-selftest.sh	8
-prod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftest.sh	31
-prod-new/modules/service-kotlin/scripts/tests/service-kotlin-b-selftest.sh	29
-prod-new/modules/service-kotlin/scripts/tests/service-kotlin-c-selftest.sh	39
-prod-new/modules/service-kotlin/scripts/tests/service-kotlin-d-selftest.sh	24
+prod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftest.sh	34
+prod-new/modules/service-kotlin/scripts/tests/service-kotlin-b-selftest.sh	35
+prod-new/modules/service-kotlin/scripts/tests/service-kotlin-c-selftest.sh	41
+prod-new/modules/service-kotlin/scripts/tests/service-kotlin-d-selftest.sh	49
 prod-new/modules/service-node/scripts/tests/service-node-selftest.sh	56
 prod-new/modules/service-php/scripts/tests/service-php-selftest.sh	46
 prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	42

@@ -323,6 +323,19 @@ check "replay: a new script under prod-new/template/scripts selects the VENDORED
 check "replay: a selftest-weights.tsv change selects the time-budget gate (794fc59f)" "yes" "$(has "$T/plan.rew" 'gate-time-budget')"
 plan_of asmsql > "$T/plan.asm"; plan_of evalparts > "$T/plan.evp"
 check "replay: the real db-sqlserver selftest changed selects the five assembled-unit-<db> selftests that read it (04535396)" "yes yes yes yes yes" "$(for d in cassandra clickhouse dynamodb oracle sqlserver; do has "$T/plan.asm" "assembled-unit-$d-selftest.sh"; done | tr '\n' ' ' | sed 's/ $//')"
+# --list-stale agrees with the push-time decision (p243): a selected suite whose host needs are unmet is `deferred<TAB>suite` (what the PREPUSH_HEAVY=ok branch
+# defers to CI), never `stale`; one whose needs are met and has no stamp is `stale`. Same scratch repo, the real suite-stamp.sh and a private stamp dir.
+SQ=prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh
+cp "$root/scripts/suite-stamp.sh" "$F2/scripts/"
+ls_of() { ( cd "$F2" && git checkout -q asmsql && printf '%s\t%s\n' "$SQ" "$1" > benchmarks/prepush-host-needs.tsv && SUITE_STAMP_DIR="$T/ls-stamps" bash scripts/prepush-guard.sh --list-stale --base master --head asmsql 2>/dev/null | grep -F "$SQ"; rm -f benchmarks/prepush-host-needs.tsv; git checkout -q master ); }
+check "list-stale: a selected suite whose host need is unmet is listed deferred, not stale" "deferred	$SQ" "$(ls_of zz-no-such-tool-for-this-host)"
+check "list-stale: the same suite with its need met and no stamp is stale (refreshed as before)" "stale	$SQ" "$(ls_of sh)"
+sed 's/if \[\[ "\$strc" == 4 \]\]; then printf .deferred/if [[ "$strc" == 4 ]]; then printf '"'"'stale/' "$root/scripts/prepush-guard.sh" > "$T/pg-lsmut.sh"
+cmp -s "$root/scripts/prepush-guard.sh" "$T/pg-lsmut.sh" && { echo "FAIL: list-stale mutation did not change the guard"; FAILED=$((FAILED+1)); }
+cp "$F2/scripts/prepush-guard.sh" "$T/pg-real.sh"; cp "$T/pg-lsmut.sh" "$F2/scripts/prepush-guard.sh"
+check "list-stale MUTATION deferred printed as stale again (RED)" "stale	$SQ" "$(ls_of zz-no-such-tool-for-this-host)"
+cp "$T/pg-real.sh" "$F2/scripts/prepush-guard.sh"
+
 check "replay: the eval weights table changed selects the prepush-budget selftest that counts the eval parts (e8ff9e6e)" "yes" "$(has "$T/plan.evp" 'prepush-budget-selftest.sh')"
 
 # mirror drift (057a06b9): a diff touching only the _shared side of a mirrored pair selects the drift check, and the check FAILS naming both paths
@@ -363,6 +376,50 @@ cd "$root" || exit 2
 check "real Makefile: check-fast calls hooks-installed-check.sh before the recorder" "yes" "$(awk '/^check-fast:/ {f=1; next} f && /hooks-installed-check/ {a=1} f && /evidence-record/ {print (a ? "yes" : "no"); exit}' Makefile)"
 check "real Makefile: a hooks target sets core.hooksPath" "yes" "$(has Makefile 'git config core.hooksPath .githooks')"
 check "real repo: .githooks/pre-push is tracked and executable" "yes" "$([ -x .githooks/pre-push ] && git ls-files --error-unmatch .githooks/pre-push >/dev/null 2>&1 && echo yes || echo no)"
+
+# ---- p232 (2026-12-15): the two registries a suite derives, checked BEFORE the push (both went red on master AFTER landing) -----------------------
+# (a) bf2f5166: 56db3cfc added 11 cases to suite-stamp-carry-selftest.sh without raising its row of benchmarks/mutation-baseline.md, `attest` said
+#     `STALE-FAIL ... 18->29` on master. The guard now reads the suite's count from its stamp (scripts/suite-stamp.sh count, written by run-suite.sh) and
+#     judges it with scripts/mutation-baseline.sh --touched. (b) af205efb/5992250c: an allowlist row of clock-verdict-allow.tsv left stale by a fix.
+# A third fixture repo, so the cases above keep their stubs: the REAL run-suite.sh, suite-stamp.sh, mutation-baseline.sh and clock-verdict-check.py.
+F3="$T/fx/f3"
+git clone -q "$R" "$F3" 2>/dev/null || exit 2
+cd "$F3" || exit 2
+git config core.hooksPath .githooks
+cp "$root/scripts/run-suite.sh" "$root/scripts/suite-stamp.sh" "$root/scripts/mutation-baseline.sh" "$root/scripts/clock-verdict-check.py" scripts/
+cp "$root/scripts/prepush-guard.sh" scripts/
+printf '#!/usr/bin/env bash\necho "3 ok, 0 failed"\n' > scripts/tests/grow-selftest.sh
+printf '#!/usr/bin/env bash\ns=$SECONDS\nif (( SECONDS - s < 5 )); then echo "1 ok, 0 failed"; fi\n' > scripts/tests/clk-selftest.sh
+printf 'scripts/tests/grow-selftest.sh\t10\nscripts/tests/clk-selftest.sh\t10\n' >> benchmarks/selftest-weights.tsv
+printf 'scripts/tests/grow-selftest.sh\t.\nscripts/tests/clk-selftest.sh\t.\n' >> benchmarks/suite-inputs.tsv
+printf 'scripts/tests/clk-selftest.sh\telapsed-cmp\tSECONDS - s < 5\tmechanism: the fixture row\n' > scripts/clock-verdict-allow.tsv
+setrows() { # GROW-COUNT: rewrite the baseline rows (and the derived total) with grow-selftest at that count
+  { grep -vE 'grow-selftest|clk-selftest|\*\*total\*\*' benchmarks/mutation-baseline.md; echo "| \`grow-selftest.sh\` | $1 |"; echo '| `clk-selftest.sh` | 1 |'; } > "$T/m3.md"
+  sum=$(awk -F'|' '/^\| `[^`]+` \| [0-9]+ \|/ {gsub(/ /,"",$3); s+=$3} END {print s+0}' "$T/m3.md")
+  { cat "$T/m3.md"; echo "| **total** | **$sum** |"; } > benchmarks/mutation-baseline.md; }
+setrows 3
+git add -A && git commit -q --no-verify -m base3 || exit 2
+git push -q --no-verify origin HEAD:refs/heads/master || exit 2
+git fetch -q origin
+ch_grow_noraise() { printf '#!/usr/bin/env bash\necho "20 ok, 0 failed"\n' > scripts/tests/grow-selftest.sh; }                 # 17 cases added, row still 3
+ch_grow_raised() { ch_grow_noraise; setrows 20; }                                                                                  # control: the row raised in the same push
+ch_grow_small() { printf '#!/usr/bin/env bash\necho "5 ok, 0 failed"\n' > scripts/tests/grow-selftest.sh; }                        # 2 cases: within the tolerance
+ch_clk_stale() { printf '#!/usr/bin/env bash\necho "1 ok, 0 failed"\n' > scripts/tests/clk-selftest.sh; }                          # the fix removed the clock comparison; the row is now obsolete
+ch_clk_dropped() { ch_clk_stale; : > scripts/clock-verdict-allow.tsv; }                                                            # control: the row dropped in the same push
+try growno ch_grow_noraise
+check "a push adds cases to a suite without raising its row: REFUSED" "1 yes" "$(rc growno) $(has "$T/out.growno" 'FAIL  baseline-rows')"
+check "that refusal names the suite and the counts (recorded 3, measured 20)" "yes" "$(has "$T/out.growno" 'grow-selftest.sh  recorded 3, measured 20')"   # MUT:nobaseline
+try growok ch_grow_raised
+check "control: the same push with the row raised: allowed, the row check ran" "0 yes" "$(rc growok) $(has "$T/out.growok" 'ok    baseline-rows')"
+try growsm ch_grow_small
+check "control: 2 cases added (within the tolerance): allowed" "0" "$(rc growsm)"
+try clkstale ch_clk_stale
+check "an allowlist row made stale by the push: REFUSED, names the row" "1 yes yes" "$(rc clkstale) $(has "$T/out.clkstale" 'FAIL  clock-stale') $(has "$T/out.clkstale" 'stale allowlist row scripts/tests/clk-selftest.sh elapsed-cmp')"   # MUT:noclock
+try clkdrop ch_clk_dropped
+check "control: the row dropped in the same push: allowed" "0 yes" "$(rc clkdrop) $(has "$T/out.clkdrop" 'ok    clock-stale')"
+try unrel ch_clean
+check "an unrelated push (a notes file): allowed, neither new check ran" "0 no no" "$(rc unrel) $(has "$T/out.unrel" 'baseline-rows') $(has "$T/out.unrel" 'clock-stale')"
+cd "$root" || exit 2
 
 echo "$((CASES-FAILED)) ok, $FAILED failed"
 (( FAILED == 0 ))
