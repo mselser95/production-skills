@@ -103,23 +103,31 @@ def has_items(body):
     return True
 
 
-def emit(checks, extra=None):
+def emit(checks, extra=None, tags=None, extra_checks=None):
     ok = bool(checks) and all(checks.values())
     line = {"found": int(ok), "checks": checks, "false_positives": 0}
+    if tags is not None:   # BEHAVIOUR vs FORMAT (lib/checktags.py): an untagged check is a grader error, never a default
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "lib"))
+        import checktags
+        try:
+            line.update(checktags.result(checks, tags, extra_checks))
+        except checktags.Untagged as e:
+            sys.stderr.write("grade: %s\n" % e)
+            raise SystemExit(2)
     if extra:
         line.update(extra)
     print(json.dumps(line, sort_keys=True))
     return 0 if ok else 1
 
 
-def run_checks(spec_path, workdir, outpath, fns):
+def run_checks(spec_path, workdir, outpath, fns, tags=None, subchecks=None):
     spec = json.load(open(spec_path))
     doc = load_output(outpath)
     if doc is None:
-        return emit({"parsed": False})
+        return emit({"parsed": False}, tags=tags)
     files, bad = clean_files(doc)
     if bad:
-        return emit({"files_wellformed": False})
+        return emit({"files_wellformed": False}, tags=tags)
     ctx = {"files": files, "summary": str(doc.get("summary", "")),
            "questions": [q for q in doc.get("questions", []) if isinstance(q, str)],
            "workdir": workdir, "existing": existing_files(workdir)}
@@ -132,4 +140,13 @@ def run_checks(spec_path, workdir, outpath, fns):
             r = False
             sys.stderr.write("check %s: %s\n" % (name, e))
         checks[name] = bool(r)
-    return emit(checks)
+    extra = {}
+    for c in spec["checks"]:   # vocabulary-free sub-checks of a keyword-proxy check: tagged on their own, NOT part of `checks` (so `pass` is unchanged)
+        sub = (subchecks or {}).get(c["fn"])
+        if sub:
+            try:
+                extra.update({k: bool(v) for k, v in sub(ctx, **c.get("args", {})).items()})
+            except Exception as e:  # noqa: BLE001
+                sys.stderr.write("subcheck %s: %s\n" % (c["fn"], e))
+                extra.update({k: False for k in getattr(sub, "names", ())})
+    return emit(checks, tags=tags, extra_checks=extra)
