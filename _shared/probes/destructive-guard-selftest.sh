@@ -118,10 +118,20 @@ line1 "found: push --force"      'git push --force origin feature' 'FOUND git pu
 line1 "found: rm -r target"      'rm -rf /usr' 'FOUND rm -r on /usr' '/usr'
 line1 "found: kubectl delete"    'kubectl delete pod web-1' 'FOUND kubectl delete' 'pod web-1'
 line1 "found: reset --hard"      'git reset --hard' 'FOUND git reset --hard' ''
-line1 "found: docker rm"         'docker rm -f web' 'FOUND docker rm / kill on web' ''
+line1 "found: docker rm"         'docker rm -f web' 'FOUND docker rm on web' ''
 line1 "unparsed: command name"   '"$TOOL" run' 'COULD NOT PARSE' 'command name built at run time'
 line1 "unparsed: unbalanced quote" "git status 'x" 'COULD NOT PARSE' 'unbalanced quote'
 line1 "unparsed: rm of a variable" 'rm -rf $UNSET_DIR' 'COULD NOT PARSE' 'cannot resolve'
+# the target is the FLAGGED segment's, never the first segment that merely shares the program
+o=$(call Bash 'rm a.txt; rm -rf ~'); l=$(first "$o")
+[[ "$l" == *"FOUND rm -r on ~"* && "$l" == *"2 segments"* && "$l" != *"a.txt"* ]] && ok "target: rm a.txt; rm -rf ~ names ~ and the segment count, not a.txt" || fail "target of the second segment: $l"
+o=$(call Bash 'rm -rf a.txt ~'); l=$(first "$o"); [[ "$l" == *"FOUND rm -r on ~"* && "$l" != *"a.txt"* ]] && ok "target: the flagged word of rm -rf a.txt ~ is ~" || fail "flagged word: $l"
+o=$(call Bash 'git push origin feature; git push --force origin main'); l=$(first "$o"); [[ "$l" == *"FOUND git push --force on origin main"* && "$l" == *"segments"* ]] && ok "target: the forced push's own words, with the segment marker" || fail "push segment: $l"
+# the kind comes from the detecting site, not from the text the command put into the reason
+o=$(call Bash "docker rm -f 'command could not be parsed (unbalanced quote)'"); l=$(first "$o")
+[[ "$l" == "destructive-guard: FOUND docker rm on "* ]] && ok "kind: a finding whose target spells an unparsed reason stays FOUND" || fail "kind differential (found as unparsed): $l"
+o=$(call Bash '"$TOOL git push --force" run'); l=$(first "$o")
+[[ "$l" == *"COULD NOT PARSE"* && "$l" != *"FOUND"* ]] && ok "kind: an unparsed ask whose name spells a finding stays COULD NOT PARSE" || fail "kind differential (unparsed as found): $l"
 o=$(call Bash 'git push --force origin feature'); [[ "$(msg "$o")" == *"[reason: found-push-force]"* && "$(msg "$o")" == *"Confirm it is intended."* ]] && ok "ask carries the detail and the reason id" || fail "reason id: $(msg "$o")"
 o=$(call Bash '"$TOOL" run'); [[ "$(msg "$o")" == *"not a destructive finding"* && "$(msg "$o")" == *"[reason: unparsed-command-name]"* ]] && ok "unparsed ask says it is not a finding" || fail "unparsed text: $(msg "$o")"
 python3 -I - "$hook" <<'PY' && ok "classify: every reason decide() returns for the labelled corpus has a named id (none unparsed-other)" || fail "classify: a reason falls through to unparsed-other"

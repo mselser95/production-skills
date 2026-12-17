@@ -95,8 +95,11 @@ An ask must mean one of two different things, and the text says which
   the verb is known, the target is not.
 
 Line 2 repeats the guard's detail and closes with `[reason: <id>]` (`found-push-force`, `unparsed-command-name`, ...;
-the table is `REASONS` in `destructive-guard.py`). The wording is a pure function of the reason `decide()` returns
-(`classify`, `ask_message`): it cannot move an allow or an ask. `_shared/hooks/tests/verdict-digests.tsv` freezes the
+each is set where the construct is detected). `decide()` returns a `Reason`, a `str` subclass that is the same text as
+before and carries the id, the kind, the verb and the target OF THE FLAGGED SEGMENT; the wording and the log read those
+fields and never re-parse the text or the command, so a path that spells another reason cannot flip found / unparsed,
+and `rm a.txt; rm -rf ~` names `~`. A command of several segments adds `[command has N segments: this names the first
+finding, check the rest]`. The wording cannot move an allow or an ask. `_shared/hooks/tests/verdict-digests.tsv` freezes the
 verdict and the reason string over `commands.tsv`, `heldout-commands.tsv` and `recall-heldout.tsv` (7,733 commands,
 `verdict-digest.py`, `--rows` for the full per-command diff); the selftest fails when any digest moves.
 
