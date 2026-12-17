@@ -9,7 +9,7 @@ alternatives: none
 related: guard-parse-tree-differential-is-the-bug-class, guard-recognize-before-judging, guard-judge-the-parse-tree-not-the-string, guard-differential-test-against-real-shells, guard-parse-failure-asks-are-false-alarms
 ---
 ## When
-Preconditions: `_shared/hooks/destructive-guard.py` runs under an isolated Python interpreter on the standard library only, on every Bash tool call, and is widened to constructs (`$'...'`, `[[ ]]`, `((`, heredocs, `$( )`) that `shlex` does not model.
+Preconditions: `_shared/hooks/destructive-guard.py` runs under an isolated Python interpreter on the standard library only, before every shell command the agent runs, and is widened to constructs (`$'...'`, `[[ ]]`, `((`, heredocs, `$( )`) that `shlex` does not model.
 Scale: 12 bypasses in one day against `tokenize`/`find_subshells`. [own: the count is from the 2026-12-16 review]
 Cost: `shlex.split` took 0.015 ms and a `dash -n` or `bash -n` spawn took 2.8 to 9 ms per call, measured locally on a loaded shared host and not budget evidence. [own: timings from a 50-call local loop on 2026-12-16]
 ## Choose
