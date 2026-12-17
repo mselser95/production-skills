@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# measure.sh [--reveal] [--seed N] [--n N] SCANNER_CMD -- generate the held-out corpus into a tmp dir (gen.py), run SCANNER_CMD once per case
+# with the case's FILES (absolute paths, sorted) appended as arguments; a NON-ZERO exit = the case was flagged. Print recall and precision with Wilson 95% CIs per
+# class family. AGGREGATE ONLY: which case missed is never printed. --reveal lists them and refuses unless HELDOUT_OWNER=1.
+# The scanner's own output is discarded. Values are random per seed, generated at run time, removed on exit.
+# provenance: candidate (ttl 2027-06-30) -- pinning: false.
+set -uo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+reveal=(); seed=""; n=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --reveal) reveal=(--reveal); shift ;;
+    --seed) seed="$2"; shift 2 ;;
+    --n) n="$2"; shift 2 ;;
+    --) shift; break ;;
+    *) break ;;
+  esac
+done
+[[ $# -ge 1 ]] || { echo "usage: measure.sh [--reveal] [--seed N] [--n N] SCANNER_CMD" >&2; exit 2; }
+cmd="$*"
+if [[ ${#reveal[@]} -gt 0 && "${HELDOUT_OWNER:-}" != "1" ]]; then
+  echo "measure: --reveal refused: the corpus is sealed against rule writers (HELDOUT_OWNER=1 is the owner's switch)" >&2; exit 3
+fi
+T="$(mktemp -d "${TMPDIR:-/tmp}/heldout.XXXXXX")"; trap 'rm -rf "$T"' EXIT
+args=(--out "$T"); [[ -n "$seed" ]] && args+=(--seed "$seed"); [[ -n "$n" ]] && args+=(--n "$n")
+python3 -I -B "$here/gen.py" "${args[@]}" || exit 2
+: > "$T/flagged.txt"; errs=0
+for d in "$T"/corpus/*/; do
+  c="$(basename "$d")"
+  # run from outside the corpus; the case id is the only name the scanner is given
+  files=(); while IFS= read -r f; do files+=("$f"); done < <(find "$d" -type f | sort)
+  bash -c "$cmd \"\$@\"" scanner "${files[@]}" >/dev/null 2>&1; r=$?
+  [[ "$r" -eq 0 ]] || echo "$c" >> "$T/flagged.txt"
+  [[ "$r" -le 1 ]] || errs=$((errs + 1))   # rc 0 clean, 1 flagged, anything else is a scanner fault: counted, never attributed
+done
+[[ "$errs" -eq 0 ]] || echo "measure: WARNING $errs case(s) ended in a scanner fault (exit > 1); they count as flagged, read the numbers with that in mind" >&2
+python3 -I -B "$here/score.py" --labels "$T/labels.tsv" --flagged "$T/flagged.txt" "${reveal[@]}"

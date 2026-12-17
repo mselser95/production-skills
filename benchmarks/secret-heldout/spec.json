@@ -1,0 +1,67 @@
+{
+  "_doc": "Held-out secret corpus SPEC (revision 1). Classes, carriers, weights and grammars only: no value. Built from the SecretBench (ESEM 2023, Table I/II) and Meli (NDSS 2019) class lists, never from any scanner's rules. Values are instantiated at run time from the seed.",
+  "revision": 1,
+  "default_seed": 387,
+  "default_n_positive": 480,
+  "decoy_ratio": 1.0,
+  "repeat_share": 0.1,
+  "families": {
+    "pem":      {"weight": 0.38, "carriers": ["pem", "txt", "yaml", "json", "toml", "env", "html"]},
+    "apikey":   {"weight": 0.24, "carriers": ["env", "toml", "txt", "html", "js", "yaml", "json"]},
+    "authtoken":{"weight": 0.16, "carriers": ["txt", "html", "js", "json", "env", "toml", "yaml"]},
+    "generic":  {"weight": 0.08, "carriers": ["env", "toml", "txt", "yaml", "js", "html"]},
+    "dburl":    {"weight": 0.07, "carriers": ["env", "toml", "yaml", "txt", "json"]},
+    "password": {"weight": 0.07, "carriers": ["env", "toml", "yaml", "txt", "html", "json"]}
+  },
+  "weight_note": "pem is the 38 percent real share. The other shares are floored so each cell holds about 30 cases at n=480 (real shares: api 30, auth 24, generic 2.2, db 1.1, password 1.0 percent).",
+  "sets": {
+    "hex": "0123456789abcdef", "HEX": "0123456789ABCDEF", "alnum": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+    "lower36": "abcdefghijklmnopqrstuvwxyz0123456789", "upper": "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "UPPER32": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567",
+    "b64": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/", "b64url": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_",
+    "digits": "0123456789", "pw": "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#%^*-_"
+  },
+  "classes": [
+    {"id": "aws-akid",     "family": "apikey", "shape": [{"lit": ["AK", "IA"]}, {"set": "UPPER32", "n": 16}], "names": ["aws_access_key_id", "AWS_ACCESS_KEY_ID", "accessKey", "s3_user"]},
+    {"id": "google-key",   "family": "apikey", "shape": [{"lit": ["AI", "za"]}, {"set": "b64url", "n": 35}], "names": ["GOOGLE_API_KEY", "maps_key", "firebaseApiKey", "gkey"]},
+    {"id": "stripe-live",  "family": "apikey", "shape": [{"lit": ["sk", "_li", "ve_"]}, {"set": "alnum", "n": 24}], "names": ["STRIPE_SECRET_KEY", "stripe_key", "billing", "pay_secret"]},
+    {"id": "mailgun",      "family": "apikey", "shape": [{"lit": ["ke", "y-"]}, {"set": "hex", "n": 32}], "names": ["MAILGUN_API_KEY", "mg_key", "mail_apikey", "smtp"]},
+    {"id": "twilio",       "family": "apikey", "shape": [{"lit": ["S", "K"]}, {"set": "hex", "n": 32}], "names": ["TWILIO_API_KEY", "twilio_sid", "sms", "TW_KEY"]},
+    {"id": "sendgrid",     "family": "apikey", "shape": [{"lit": ["S", "G."]}, {"set": "b64url", "n": 22}, {"lit": ["."]}, {"set": "b64url", "n": 43}], "names": ["SENDGRID_API_KEY", "sg_key", "mailer", "notify_key"]},
+    {"id": "mailchimp",    "family": "apikey", "shape": [{"set": "hex", "n": 32}, {"lit": ["-u", "s"]}, {"set": "digits", "n": 2}], "names": ["MAILCHIMP_API_KEY", "mc_apikey", "newsletter", "list_key"]},
+    {"id": "github-pat",   "family": "apikey", "shape": [{"lit": ["gh", "p_"]}, {"set": "alnum", "n": 36}], "names": ["GITHUB_TOKEN", "gh_token", "ci_pat", "GH_PAT"]},
+    {"id": "slack-bot",    "family": "apikey", "shape": [{"lit": ["xo", "xb-"]}, {"set": "digits", "n": 12}, {"lit": ["-"]}, {"set": "digits", "n": 13}, {"lit": ["-"]}, {"set": "alnum", "n": 24}], "names": ["SLACK_BOT_TOKEN", "slack", "bot", "chat_token"]},
+    {"id": "longtail-hex", "family": "apikey", "shape": [{"set": "hex", "n": 32}], "names": ["igdb_api_key", "mashape_key", "picatic_apikey", "vendor_secret_key"]},
+    {"id": "aws-secret",   "family": "apikey", "shape": [{"set": "b64", "n": 40}], "names": ["aws_secret_access_key", "AWS_SECRET_ACCESS_KEY", "secretKey", "s3_secret"]},
+    {"id": "jwt",          "family": "authtoken", "gen": "jwt", "names": ["token", "id_token", "AUTH_TOKEN", "session", "access_token"]},
+    {"id": "bearer",       "family": "authtoken", "shape": [{"lit": ["Bea", "rer "]}, {"set": "b64url", "n": [40, 64]}], "names": ["Authorization", "authorization", "auth_header", "x_auth"]},
+    {"id": "oauth-secret", "family": "authtoken", "shape": [{"lit": ["GOC", "SPX-"]}, {"set": "b64url", "n": 28}], "names": ["GOOGLE_CLIENT_SECRET", "client_secret", "oauth", "idp"]},
+    {"id": "opaque-token", "family": "authtoken", "shape": [{"set": "alnum", "n": [40, 56]}], "names": ["refresh_token", "API_TOKEN", "service_token", "creds"]},
+    {"id": "generic-kw",   "family": "generic", "shape": [{"set": "alnum", "n": [24, 40]}], "names": ["secret", "app_secret", "SECRET_KEY", "signing_secret", "encryption_key", "apikey", "x_api_secret"]},
+    {"id": "generic-hex",  "family": "generic", "shape": [{"set": "hex", "n": [32, 48]}], "names": ["secret", "private_token", "webhook_secret", "master_key", "hmac_key"]},
+    {"id": "pg-url",       "family": "dburl", "gen": "dburl", "scheme": ["postgres", "postgresql"], "names": ["DATABASE_URL", "db_url", "dsn", "pg"]},
+    {"id": "mongo-url",    "family": "dburl", "gen": "dburl", "scheme": ["mongodb", "mongodb+srv"], "names": ["MONGO_URI", "mongo", "connection_string", "store"]},
+    {"id": "mysql-url",    "family": "dburl", "gen": "dburl", "scheme": ["mysql"], "names": ["MYSQL_URL", "db", "legacy_db", "DB_DSN"]},
+    {"id": "redis-url",    "family": "dburl", "gen": "dburl", "scheme": ["redis", "amqp"], "names": ["REDIS_URL", "cache_url", "broker", "queue_url"]},
+    {"id": "password-pw",  "family": "password", "shape": [{"set": "pw", "n": [10, 20]}], "names": ["password", "DB_PASSWORD", "admin_password", "passwd", "smtp_pass", "root_pw"]},
+    {"id": "password-word","family": "password", "gen": "pwphrase", "names": ["password", "PASSWORD", "ftp_password", "login_pass", "pwd"]}
+  ],
+  "pem_types": [
+    {"id": "pem-rsa",     "label": ["RSA ", "PRIV", "ATE KEY"], "der": 1190, "pre": [48, 130]},
+    {"id": "pem-ec",      "label": ["EC ", "PRIV", "ATE KEY"], "der": 121, "pre": [48, 119]},
+    {"id": "pem-pkcs8",   "label": ["PRIV", "ATE KEY"], "der": 1218, "pre": [48, 130]},
+    {"id": "pem-openssh", "label": ["OPENSSH ", "PRIV", "ATE KEY"], "der": 411, "pre": [111, 112, 101, 110, 115, 115, 104, 45, 107, 101, 121, 45, 118, 49, 0]},
+    {"id": "pem-pgp",     "label": ["PGP ", "PRIV", "ATE KEY BLOCK"], "der": 900, "pre": [149, 5], "armor": true}
+  ],
+  "decoy_kinds": {
+    "pem": ["pubkey", "cert", "redacted", "truncated-placeholder"],
+    "apikey": ["example", "placeholder", "hash", "uuid", "highent"],
+    "authtoken": ["placeholder", "uuid", "hash", "highent", "doc-bearer"],
+    "generic": ["placeholder", "hash", "uuid", "highent"],
+    "dburl": ["placeholder-creds", "no-creds", "templated"],
+    "password": ["placeholder", "masked", "envref", "bcrypt"]
+  },
+  "decoy_names": ["checksum", "commit", "build_id", "trace_id", "integrity", "etag", "image_digest", "request_id", "revision", "cache_key", "session_id", "fingerprint"],
+  "placeholders": ["YOUR_KEY_HERE", "changeme", "<your-key>", "REPLACE_ME", "xxxxxxxxxxxxxxxx", "TODO", "insert-key-here", "dummy", "example", "your_api_key"],
+  "words": ["correct", "horse", "battery", "staple", "orange", "river", "falcon", "maple", "cobalt", "thunder", "quartz", "harbor"],
+  "filler": ["name = \"service\"", "version = \"1.4.2\"", "debug = false", "port = 8080", "region = \"eu-west-1\"", "retries = 3", "timeout = 30", "log_level = \"info\"", "workers = 4", "mode = \"production\""]
+}
