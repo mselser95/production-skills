@@ -553,6 +553,16 @@ jobs:
           done
           "$AL" -color /tmp/tmpl-wf/ci.yaml /tmp/tmpl-wf/pr.yaml /tmp/tmpl-wf/nightly.yaml
 
+      # zizmor's ONLINE audits (p337, notes/cycles/2026-12-16-zizmor-audit.md): impostor-commit (a SHA pin that points at a fork commit, which
+      # the pin-shape check cannot see), ref-confusion, known-vulnerable-actions, stale-action-refs, archived-uses, ref-version-mismatch. The
+      # offline run already sits in the selftests; these need the API. Token: this job's read-only GITHUB_TOKEN (workflow-level contents: read,
+      # nothing else), bound through env and never printed. Fails only on a finding outside benchmarks/zizmor-baseline.tsv plus
+      # benchmarks/zizmor-online-baseline.tsv; the new findings and their fingerprints are in this step's log. Pinned zizmor: ci/zizmor-requirements.txt (hashes).
+      - name: zizmor online audits (blocking on a finding outside the baselines)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/zizmor-check.sh --online
+
       # THE REPO'S OWN ENTRYPOINT: `make check-fast` is also what the pre-commit hook runs, so
       # running it here keeps the two from drifting. It runs the `pre` + `main` gates (about 26,
       # incl. shellcheck over the tracked scripts, the vacuity sweep, the registry check). It

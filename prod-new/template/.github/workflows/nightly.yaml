@@ -12,6 +12,12 @@ on:
 permissions:
   contents: read
 
+# Overlapping runs (a slow soak still going at the next tick, or a manual dispatch on top of the schedule) are queued, never
+# cancelled: a nightly trend point must complete, so cancel-in-progress is false.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   extended-fuzz:
     runs-on: ubuntu-latest

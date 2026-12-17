@@ -95,7 +95,7 @@ prepush-summary:
 prepush-hygiene:
 	@bash scripts/prepush-hygiene.sh scripts/prepush-guard.sh
 
-# MANUAL lane, not a gate of check-fast or CI (wiring it into pr.yaml is a follow-up, notes/cycles/2026-12-16-zizmor-audit.md): zizmor over our workflows and the template's, failing on a finding outside benchmarks/zizmor-baseline.tsv.
+# MANUAL lane, not a gate of check-fast or CI (CI runs the ONLINE variant in pr.yaml `fast`: scripts/zizmor-check.sh --online, p337; notes/cycles/2026-12-16-zizmor-audit.md): zizmor over our workflows and the template's, failing on a finding outside benchmarks/zizmor-baseline.tsv.
 zizmor:
 	@bash scripts/zizmor-check.sh
 
@@ -175,7 +175,7 @@ actionlint:
 # trailing `echo` was graded).
 lint:
 	@command -v shellcheck >/dev/null || { echo "shellcheck missing -- brew install shellcheck" >&2; exit 2; }
-	@bash scripts/lint-parallel.sh && python3 -I scripts/skill-frontmatter-lint.py
+	@bash scripts/lint-parallel.sh && python3 -I scripts/skill-frontmatter-lint.py && python3 -I scripts/citation-check.py >/dev/null
 
 # The repo's own probes, run against the repo itself -- the half that was missing.
 # The list lives in scripts/evidence-record.sh (GATES, group `main`), with the reason each gate

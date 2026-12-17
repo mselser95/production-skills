@@ -31,6 +31,12 @@ on:
 permissions:
   contents: read
 
+# One release per tag, never cancelled: cancelling a run after the image is pushed but before verify/publish would leave a pushed,
+# unverified image, so a re-run of the same tag queues behind the first (cancel-in-progress: false).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   gate:
     runs-on: ubuntu-latest
@@ -50,9 +56,9 @@ jobs:
     needs: [gate]
     permissions:
       contents: read
-      id-token: write
-      attestations: write
-      packages: write
+      id-token: write # OIDC token for Sigstore keyless signing of the attestation
+      attestations: write # store the build-provenance / SBOM attestation
+      packages: write # push the image to GHCR (release path only)
     uses: ./.github/workflows/release-build.yaml
     with:
       image-tag: svc:${{ github.sha }}
@@ -62,7 +68,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: read
+      packages: read # pull the pushed image to verify its signature
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

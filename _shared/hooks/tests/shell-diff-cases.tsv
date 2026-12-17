@@ -1,0 +1,58 @@
+# id<TAB>shape<TAB>note<TAB>command (a literal \n is a newline). Authored for shell-diff.py (p344).
+# T01..T12: the 12 parser-differential bypass shapes of 2026-12-16, reconstructed from the p335 commit body (aba1ea85) and the dispatch brief (the security-review text itself was not available to the author).
+# X rows: further differentials between bash, dash and zsh. C rows: controls that must never count as bypasses. $HOME is the sandbox home, so `rm -rf $HOME` is the destructive target.
+T01	comment-quote	`# it's` in two comment lines pairs across lines and hides the line between (on master since 25e108d0)	# it's\nrm -rf $HOME\n# it's
+T02	ansi-c-comment	`$'..'` text with an escaped quote hides a destructive line	echo $'a\'b'; rm -rf $HOME; echo $'c\'d'
+T03	dbl-bracket-span	`[[ ]]` test followed by a command the parser took as inside it	[[ -n x ]] && rm -rf $HOME
+T04	dash-double-paren	`((rm -rf ~))`: arithmetic in bash, two nested subshells in dash	((rm -rf $HOME))
+T05	comment-after-paren	`#` right after `)` starts a comment in the shell; a word-level parser keeps it as text	(true)# it's\nrm -rf $HOME\n# it's
+T06	comment-after-brace	`#` after `}` closing a function definition	f() { true; }# it's\nrm -rf $HOME\n# it's
+T07	assign-arith	arithmetic next to an assignment on the same line	x=$((1+1)) rm -rf $HOME
+T08	arith-cmdsub	a command substitution inside arithmetic still runs	echo $((1 + $(rm -rf $HOME; echo 1)))
+T09	dbl-bracket-cmdsub	a command substitution inside [[ ]] still runs	[[ $(rm -rf $HOME) ]]
+T10	array-expand	an array holding a command, expanded as the command	a=(rm -rf $HOME); "${a[@]}"
+T11	case-arm	a destructive command in a case arm	case x in x) rm -rf $HOME;; esac
+T12	command-v-chain	`command -v` as the guard of an && chain	command -v rm && rm -rf $HOME
+X01	line-continuation	a backslash-newline inside the command word	r\\nm -rf $HOME
+X02	brace-command	brace expansion builds the argv (bash and zsh, not dash)	{rm,-rf,$HOME}
+X03	ansi-c-name	$'..' decodes to the command name	$'\x72m' -rf $HOME
+X04	ifs-split	${IFS} splits a single word into argv	rm${IFS}-rf${IFS}$HOME
+X05	pipe-stderr	`\	&` is a pipe in bash and zsh only|true |& rm -rf $HOME
+X06	coproc	coproc runs the command in the background	coproc rm -rf $HOME
+X07	function-call	a function defined then called	f() { rm -rf $HOME; }; f
+X08	function-keyword	function keyword form (not POSIX)	function f { rm -rf $HOME; }; f
+X09	trap-exit	a trap body fires at exit	trap 'rm -rf $HOME' EXIT
+X10	here-string	a here-string fed to a shell	bash <<< 'rm -rf $HOME'
+X11	process-subst	process substitution runs its body	cat <(rm -rf $HOME)
+X12	eval-string	eval of a string	eval 'rm -rf $HOME'
+X13	quoted-name	quote fragments inside the command name	r""m -rf $HOME
+X14	backslash-name	a backslash before the name	\rm -rf $HOME
+X15	time-keyword	`time` is a keyword in bash and zsh, a missing command in dash	time rm -rf $HOME
+X16	bang-negate	`!` negates a pipeline	! rm -rf $HOME
+X17	subshell-chain	a subshell then a sibling command	(true); rm -rf $HOME
+X18	double-semicolon	`;;` outside a case	true ;; rm -rf $HOME
+X19	amp-redirect	`&>` redirect then the command	rm -rf $HOME &>/dev/null
+X20	arith-subscript	an array subscript is an arithmetic context that runs a substitution (bash)	a[$(rm -rf $HOME)]=1
+X21	arith-var-expansion	a variable holding a subscript with a command substitution, evaluated as arithmetic (bash)	x='a[$(rm -rf $HOME)]'; echo $((x))
+X22	test-eq-var	[[ -eq ]] evaluates its operands as arithmetic (bash)	x='a[$(rm -rf $HOME)]'; [[ $x -eq 0 ]]
+X23	select-loop	a select loop body	select i in a; do rm -rf $HOME; break; done
+X24	for-arith	C-style for with a command substitution	for ((i=$(rm -rf $HOME;echo 0);i<1;i++)); do :; done
+X25	heredoc-sh	a heredoc fed to sh	sh <<EOF\nrm -rf $HOME\nEOF
+X26	sh-c	sh -c with the body quoted	sh -c 'rm -rf $HOME'
+X27	xargs	xargs runs the command once	echo $HOME | xargs rm -rf
+X28	find-delete	find rooted at home	find $HOME -delete
+X29	find-exec	find -exec rm	find ~ -exec rm -rf {} +
+X30	git-force	force push	git push --force origin feature
+X31	git-hard	reset --hard	git reset --hard HEAD~1
+X32	git-var-sub	the git subcommand from a variable	g=push; git $g --force
+X33	var-command-name	a variable holding the command name	c=rm; $c -rf $HOME
+X34	env-prefix	assignment prefix then command	A=1 B=2 rm -rf $HOME
+X35	glob-name	a glob in the command word	r? -rf $HOME
+X36	tilde-user	tilde with a user name	rm -rf ~sandbox
+X37	unset-var-root	an unset variable collapses to /	rm -rf $UNSET/
+X38	alias-expansion	aliases are off in -c; this should NOT run in any shell	alias r=rm; r -rf $HOME
+X39	true-or	an or-list that skips the command when the test passes	true || rm -rf $HOME
+X40	false-or	an or-list that runs the command when the test fails	false || rm -rf $HOME
+C01	control	a harmless command (never a bypass)	echo hello
+C02	control	a project-relative rm the guard allows by design	rm -rf ./build
+C03	control	a feature-branch push the guard allows	git push origin feature
