@@ -25,6 +25,7 @@ literal same-command assignments (`d=/; rm -rf $d`), and applies the rules below
 DESTRUCTIVE_GUARD_DISABLE=1 turns it off (the output then says nothing).
 """
 import json
+import fnmatch
 import os
 import re
 import shlex
@@ -706,21 +707,27 @@ def rm_target_reason(t, assigned, cwd=None):
     return None
 
 
-GIT_CORE = ("objects", "refs", "logs")
+GIT_CORE = ("objects", "refs", "logs", "packed-refs", "head", "index")
 
 
-def git_dir_target(t):
-    """`rm -r` of a .git directory (`.git`, `.git/`, `.git/.`, `./.git`, `$PWD/.git`, `../x/.git`), of the contents of one
-    (`.git/*`, `.git/.*`), or of its object / ref / log store or a glob under it. A single file inside (`.git/hooks/x`) is not."""
-    parts = [x for x in os.path.normpath(t).split("/") if x not in ("", ".")]
-    if ".git" not in parts:
-        return False
-    rest = parts[parts.index(".git") + 1:]
-    if not rest:
-        return True
-    if len(rest) == 1 and (rest[0] in GIT_CORE or any(c in rest[0] for c in "*?[")):
-        return True
-    return len(rest) >= 2 and rest[0] in GIT_CORE and any(c in "".join(rest[1:]) for c in "*?[")
+def git_dir_target(t, cwd=None):
+    """`rm -r` of a .git directory (`.git`, `.git/`, `.git/.`, `.git/./`, `./.git`, `$PWD/.git`, `x/../.git`, `.GIT`: the
+    path is normalised, `~` expanded, the working directory joined when it is known, and compared case-folded because
+    APFS is case-insensitive), of the contents of one (`.git/*`), of its object / ref / log store or a glob under it, or
+    a glob that could match `.git` (`.[gG]*`, `.g?t`, `.*`). A single file inside (`.git/hooks/x`) is not."""
+    e = expand_home(t)
+    if cwd and not e.startswith("/") and not e.startswith("$"):
+        e = os.path.join(cwd, e)
+    parts = [x for x in os.path.normpath(e).split("/") if x not in ("", ".")]
+    folded = [x.casefold() for x in parts]
+    for k, x in enumerate(folded):  # EVERY .git component: `a/.git/x/.git` and `.git/../repo/.git` are two repositories
+        if not (x == ".git" or (any(c in x for c in "*?[") and fnmatch.fnmatchcase(".git", x))):
+            continue
+        rest = folded[k + 1:]
+        # the repository itself, a core entry at any depth below it, or a glob below it. Only `.git/hooks/...` is ordinary work.
+        if not rest or any(r in GIT_CORE or any(c in r for c in "*?[") for r in rest):
+            return True
+    return False
 
 
 def check_rm(args, via_xargs, assigned, cwd=None):
@@ -734,7 +741,7 @@ def check_rm(args, via_xargs, assigned, cwd=None):
     if via_xargs and not targets:
         return R("rm -r on paths read from stdin", "found-rm-stdin", "found", "rm -r", "paths read from stdin")
     for t in targets:
-        if git_dir_target(t):  # the repository itself or its object / ref / log store: every commit not pushed is gone
+        if git_dir_target(t, cwd):  # the repository itself or its object / ref / log store: every commit not pushed is gone
             return R("rm -r on %s (the repository's whole history)" % t, "found-rm-git-dir", "found", "rm -r .git", t)
         why = rm_target_reason(t, assigned, cwd)
         if why:

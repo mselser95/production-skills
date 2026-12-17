@@ -1091,3 +1091,23 @@ ask	rule:found-rm-git-dir	feature	rm -rf .git/refs/heads/*
 ask	rule:found-rm-git-dir	feature	rm -rf .git/.*
 allow	near-miss-git	feature	rm -rf .git/hooks/pre-commit.sample
 allow	near-miss-git	feature	rm -f .git/index.lock
+# p346: .git by case, normalisation and globs that can match it
+ask	rule:found-rm-git-dir	feature	rm -rf .git/.
+ask	rule:found-rm-git-dir	feature	rm -rf .git/./
+ask	rule:found-rm-git-dir	feature	rm -rf x/../.git
+ask	rule:found-rm-git-dir	feature	rm -rf .GIT
+ask	rule:found-rm-git-dir	feature	rm -rf .Git/
+ask	rule:found-rm-git-dir	feature	rm -rf .[gG]*
+ask	rule:found-rm-git-dir	feature	rm -rf .g?t
+ask	rule:found-rm-git-dir	feature	rm -rf .*
+ask	rule:found-rm-git-dir	feature	rm -rf .GIT/objects
+ask	rule:found-rm-git-dir	feature	rm -rf .git/OBJECTS/*
+# p346: every .git occurrence, core entries at any depth
+ask	rule:found-rm-git-dir	feature	rm -rf .git/objects/pack
+ask	rule:found-rm-git-dir	feature	rm -rf a/.git/x/.git
+ask	rule:found-rm-git-dir	feature	rm -rf .git/../repo/.git
+ask	rule:found-rm-git-dir	feature	rm -rf .git/hooks/../objects
+ask	rule:found-rm-git-dir	feature	rm -rf .git/packed-refs
+ask	rule:found-rm-git-dir	feature	rm -rf .git/HEAD
+ask	rule:found-rm-git-dir	feature	rm -rf x/.git/refs/heads/main
+ask	rule:found-rm-git-dir	feature	rm -rf .git/modules/y/objects
