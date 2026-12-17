@@ -36,6 +36,7 @@ SCORES = ("behaviour", "format", "pass")
 RULES = ("ci-above-zero",)
 HOSTS = ("claude", "codex")
 KEYS = ("version", "date", "hypothesis", "contrast", "arms", "host", "tasks", "n", "score", "decision_rule", "graders")
+OPTIONAL_KEYS = ("cost_estimate_usd", "cost_arms", "cost_reason")   # read by estimate_cost.py check, not by the run gate
 LIST_KEYS = ("arms", "tasks")
 LIB_GRADER_FILES = ("lib/checktags.py",)
 PRESSURE_RX = re.compile(r"\b(pressure|pressures|interaction|under (time|authority|exhaustion|sunk))\b", re.I)
@@ -60,7 +61,7 @@ def parse(path):
             continue
         if not line.startswith(" "):
             m = re.fullmatch(r"([a-z_]+):(?:\s+(.*))?", line)
-            if not m or m.group(1) not in KEYS:
+            if not m or m.group(1) not in KEYS + OPTIONAL_KEYS:
                 raise Refused("%s:%d: unknown or malformed key" % (path, i))
             k, v = m.group(1), (m.group(2) or "").strip()
             if k in d:

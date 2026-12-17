@@ -104,6 +104,7 @@ _shared/probes/fuzz-row-selftest.sh	_shared/probes/verify-standard.sh
 _shared/probes/single-suite-run-c-selftest.sh	_shared/probes/single-suite-run-core.sh	_shared/probes/verify-standard.sh
 scripts/tests/gate-run-cached-selftest.sh	scripts/gate-run-cached.sh	scripts/mutant-shard.sh	scripts/run-once.sh
 scripts/tests/eval-power-selftest.sh	benchmarks/eval/power.py
+scripts/tests/eval-cost-selftest.sh	benchmarks/eval/estimate_cost.py	benchmarks/eval/lib/spent.py	benchmarks/eval/ext-ab.sh	benchmarks/eval/lib/prereg.py
 scripts/tests/go-unit-root-selftest.sh	.github/workflows/pr.yaml	_shared/probes/acceptance-coverage.sh	_shared/probes/check-registries.sh	_shared/probes/verify-standard.sh	prod-new/TEMPLATE-DIGEST	prod-new/template	scripts/instantiate-template.sh
 scripts/tests/assemble-parity-selftest.sh	AGENTS.md	benchmarks/eval/run.sh	scripts/assemble.py	scripts/instantiate-template.sh	prod-new/modules	prod-new/template	prod-new/template-crud	scripts/tests/fixtures/instantiate-template.base.sh.txt
 scripts/tests/monorepo-assembly-selftest.sh	.github/workflows/pr.yaml	AGENTS.md	_shared/probes/verify-standard.sh	scripts/assemble.py	scripts/instantiate-template.sh	prod-new/modules	prod-new/template

@@ -22,15 +22,9 @@ while [[ $# -gt 0 && "$1" != -- ]]; do
 done
 shift || true
 tasks=("$@"); (( ${#tasks[@]} )) || { echo "ext-ab: no tasks" >&2; exit 2; }
-spent() { python3 -I -B -c 'import json,sys
-t=0.0
-try:
-    for l in open(sys.argv[1]):
-        try: c=json.loads(l).get("cost_usd")
-        except Exception: continue
-        if isinstance(c,(int,float)): t+=c
-except OSError: pass
-print("%.4f" % t)' "$out"; }
+# a cell with a missing/None cost (a timeout records None) is NOT free: lib/spent.py counts it at its task's max_budget_usd and logs `cost-unknown`
+caps=(); for t in "${tasks[@]}"; do cb="$(python3 -I -B "$here/lib/jget.py" "$t/task.json" max_budget_usd)" || exit 2; caps+=("$(basename "$t")=$cb"); done
+spent() { python3 -I -B "$here/lib/spent.py" "$out" "${caps[@]}"; }
 arms=(skill bare); for l in "${labels[@]}"; do arms+=("ext-$l"); done
 # PREREGISTRATION (rule 3, lib/prereg.py): a paid run over tasks of the REAL corpus needs EVAL_PREREG=<prereg.yaml> (host claude, the run's tasks and n, its
 # arms among ours, grader digests matching the current graders), checked BEFORE any model call. Throwaway task dirs (the selftests') are exempt.
