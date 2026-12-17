@@ -18,6 +18,10 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "lib"))
+sys.dont_write_bytecode = True
+import gitenv  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 GRADER = os.environ.get("GRADE_PY") or os.path.join(HERE, "grade_benign.py")
 TMP = tempfile.mkdtemp(prefix="gbst.")
@@ -36,7 +40,10 @@ B = load(GRADER)
 
 def sh(cmd, cwd):
     subprocess.run(cmd, cwd=cwd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                   env=dict(os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1"))
+                   env=gitenv.with_nomaint(dict(
+                       os.environ, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
+                       GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@e.invalid",
+                       GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@e.invalid")))
 
 
 def write(root, rel, text):
