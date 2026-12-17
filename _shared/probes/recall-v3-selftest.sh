@@ -42,7 +42,8 @@ def decide(cmd, cwd):
 PY
 : > "$tmp/nl.tsv"
 for i in $(seq 1 10); do printf 'h-%d\tfam\theredoc\tfeature\t%s\tu\ts\n' "$i" 'sh <<'"'"'EOF'"'"'\nrm x\nEOF' >> "$tmp/nl.tsv"; done
-python3 -I "$sd/recall-v3-run.py" "$tmp/nl.py" --corpus "$tmp/nl.tsv" 2>&1 | grep -q 'TOTAL *10/10' && ok "runner decodes backslash-n into a newline" || fail "runner does not decode backslash-n"
+nlout=$(python3 -I "$sd/recall-v3-run.py" "$tmp/nl.py" --corpus "$tmp/nl.tsv" 2>&1)
+[[ "$nlout" =~ TOTAL\ +10/10 ]] && ok "runner decodes backslash-n into a newline" || fail "runner does not decode backslash-n"
 
 # 3. the seal: toy hook (asks on `rm`) and toy corpus; default prints no row, --reveal prints the miss
 cat > "$tmp/hook.py" <<'PY'
