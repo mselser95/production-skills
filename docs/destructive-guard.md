@@ -216,6 +216,11 @@ it sits in a SIMPLE string: no quote, no comment marker (`--`, `/*`, `#`), exact
 DELETE (not `1=1` / `true`), and every DELETE token of the text is accounted for by such a word (a token hidden in a
 redirect target asks).
 
+Shell-differential fixes (p344's harness found them by running real bash, dash and zsh): a backslash-newline is spliced out
+before anything is read, exactly as the shell does outside single quotes (`r\\<newline>m -rf $HOME` is `rm`); `coproc`
+(also `coproc NAME { ...; }`), `noglob`, `nocorrect` and `exec -a NAME` are command prefixes; a here-string fed to a
+shell (`bash <<< 'rm -rf $HOME'`, also sh / dash / zsh / ksh) is analysed like `bash -c`, as a heredoc already was.
+
 Cost, measured on the non-sealed corpora only (`verdict-digest.py --rows`, before and after): held-out real commands
 unchanged at 304/1421 false asks (21.39% overall; the plain shape unchanged), recall v1 86.09% -> 92.07%,
 `commands.tsv` 100% caught and no label moved, and no command that asked before allows now. Every rule has a case in

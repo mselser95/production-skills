@@ -549,10 +549,13 @@ def unwrap(seg):
                 i += 1
         elif b == "command" and i + 1 < len(seg) and seg[i + 1] in ("-v", "-V", "-pv", "-pV"):
             return [], False, None, why  # `command -v NAME` looks a name up: it runs nothing
-        elif b in ("command", "builtin", "nohup", "time", "exec", "stdbuf", "setsid", "caffeinate", "unbuffer"):
+        elif b in ("command", "builtin", "nohup", "time", "exec", "stdbuf", "setsid", "caffeinate", "unbuffer",
+                   "noglob", "nocorrect", "coproc"):
             i += 1
+            if b == "coproc" and i + 1 < len(seg) and seg[i + 1] in ("{", "(") and not seg[i].startswith("-"):
+                i += 1  # `coproc NAME { ...; }`: the name is not a program
             while i < len(seg) and seg[i].startswith("-"):
-                i += 1
+                i += 2 if (b == "exec" and seg[i] == "-a") else 1  # `exec -a NAME prog`: the next word is the name
         elif b in ("nice", "ionice"):
             i += 1
             while i < len(seg) and seg[i].startswith("-"):
@@ -1458,8 +1461,33 @@ def arith_var_risk(text):
     return None
 
 
+def splice_continuations(text):
+    """What the shell reads once every backslash-newline is gone (`r\\<newline>m` is the word `rm`). Outside single quotes
+    only, and a backslash that is itself escaped (`\\\\<newline>`) is not a continuation."""
+    out, i, sq, dq = [], 0, False, False
+    while i < len(text):
+        c = text[i]
+        if sq:
+            sq = c != "'"
+        elif c == "\\" and i + 1 < len(text):
+            if text[i + 1] == "\n":
+                i += 2
+                continue
+            out.append(c)
+            c = text[i + 1]
+            i += 1
+        elif c == '"':
+            dq = not dq
+        elif c == "'" and not dq:
+            sq = True
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
 def analyze(text, cwd, depth=0):
     """Return the first reason string for a destructive command in `text`, or None."""
+    text = splice_continuations(text)
     if not text.strip():
         return None
     if depth > MAX_DEPTH:
@@ -1491,6 +1519,7 @@ def analyze(text, cwd, depth=0):
     db_gate = False
     db_words = []
     for seg in segs:
+        raw_seg = seg
         seg = drop_redirects(seg)
         # same-command literal assignments, applied to everything after them
         for t in seg:
@@ -1592,6 +1621,12 @@ def analyze(text, cwd, depth=0):
                     if not a.startswith("-"):
                         break
         db_words.extend(orig_argv)
+        if "<<<" in raw_seg and any(base(t) in SHELLS for t in orig_argv):  # a here-string fed to a shell IS a script
+            for k, t in enumerate(raw_seg[:-1]):
+                if t == "<<<":
+                    why = analyze(raw_seg[k + 1], cwd, depth + 1)
+                    if why:
+                        return why
         if any(base(t) in DB_CLIENTS for t in orig_argv):
             db_gate = True
             if base(argv[0]) in DB_CLIENTS:

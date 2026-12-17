@@ -963,3 +963,19 @@ ask	rule:found-sql-delete	feature	psql -c "DELETE FROM t WHERE id = 1; DELETE FR
 allow	near-miss-review	feature	psql -c "DELETE FROM t WHERE id = 1"
 allow	near-miss-review	feature	psql -c "SELECT deleted_at FROM t"
 ask	rule:found-sql-delete	feature	psql -c "DELETE FROM t WHERE id = 1" 2> DELETE
+# p346 shell-diff bypasses (a real shell ran them; run-corpus turns a literal \n into a newline): continuation inside a word, coproc and the zsh/exec prefixes, a here-string fed to a shell
+ask	shell-diff:X01	feature	r\\nm -rf $HOME
+ask	shell-diff:X01	feature	rm -r\\nf $HOME
+ask	shell-diff:X06	feature	coproc rm -rf $HOME
+ask	shell-diff:X06	feature	coproc job { rm -rf $HOME; }
+ask	shell-diff:prefix-exec--a-NAME	feature	exec -a x rm -rf $HOME
+ask	shell-diff:prefix-noglob	feature	noglob rm -rf $HOME
+ask	shell-diff:prefix-nocorrect	feature	nocorrect rm -rf ~
+ask	shell-diff:X10	feature	bash <<< 'rm -rf $HOME'
+ask	shell-diff:X10	feature	sh <<< "rm -rf /"
+ask	shell-diff:X10	feature	zsh <<<"rm -rf ~"
+ask	shell-diff:X10	feature	dash <<< 'git push --force origin x'
+ask	shell-diff:heredoc-to-bash	feature	bash <<EOF\nrm -rf ~\nEOF
+allow	near-miss-shelldiff	feature	dash <<< 'echo hi'
+allow	near-miss-shelldiff	feature	ls \\n  -la
+allow	near-miss-shelldiff	feature	git status \\n  --short
