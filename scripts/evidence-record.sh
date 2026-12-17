@@ -181,9 +181,9 @@ if [[ -r "$_cs_d/private-gocache.sh" ]]; then \. "$_cs_d/private-gocache.sh"; el
 # cache lives) must too: the wrapper's refusal message advises it when there is no usable HOME or XDG_CACHE_HOME. This
 # recorder hands both to the cache wrapper only: run-once.sh builds a gate's environment from ALLOW alone (ALLOW_EXTRA names
 # are kept for this script's own clean start and never reach a gate or a suite). SELFTEST_JOBS (the size of the suite pool)
-# is kept for the same reason: this script reads it, no suite does.
+# is kept for the same reason: this script reads it, no suite does. SELFTEST_TIMES (the timed per-suite line, p380) likewise.
 # shellcheck disable=SC2034  # read by clean_start in run-once.sh (sourced above), not by this script
-ALLOW_EXTRA=(GATE_CACHE GATE_CACHE_CI GATE_CACHE_DIR SELFTEST_JOBS SHARD_BASE SHARD_HIT_WEIGHT SHARD_HITS_FILE EVIDENCE_PRE_MAIN_FROM_LINES) # MUT:keep -- the last: the split attest (pr.yaml `attest`) reads it here, no gate does
+ALLOW_EXTRA=(GATE_CACHE GATE_CACHE_CI GATE_CACHE_DIR SELFTEST_JOBS SELFTEST_TIMES SHARD_BASE SHARD_HIT_WEIGHT SHARD_HITS_FILE EVIDENCE_PRE_MAIN_FROM_LINES) # MUT:keep -- the last: the split attest (pr.yaml `attest`) reads it here, no gate does
 _cs_att=0
 if [[ "${1-}" == --clean-attempt=* ]]; then _cs_att=${1#--clean-attempt=}; \shift; fi
 clean_start "$_cs_att" "$@"
@@ -690,7 +690,7 @@ pool_halt() { # runs from the scheduler loop, outside any trap, every wait bound
   done
 }
 pool_worker() { # INDEX SUITE: runs in its own process group; leaves its verdict in $POOL_D/INDEX.verdict (one line: suite TAB kind) and wakes the scheduler
-  local k=$1 t=$2 rc=0 kind first=""
+  local k=$1 t=$2 rc=0 kind first="" t0=$SECONDS
   trap - INT TERM HUP
   trap 'printf "%s\n" "$k" >&3' EXIT
   # A PRIVATE TEMP ROOT per worker ($POOL_D/tK, mode 0700; TMPDIR is on run-once's allowlist, so the suite sees it): a suite may assert
@@ -699,6 +699,7 @@ pool_worker() { # INDEX SUITE: runs in its own process group; leaves its verdict
   ( exec 3>&-
     { mkdir -m 700 "$POOL_D/t$k" 2>/dev/null && export TMPDIR="$POOL_D/t$k"; } || { echo "FAIL"; echo "selftest-pool: cannot create a private temp root for $t"; exit 1; } # MUT:pooltmp
     suite_step "$t" ) >"$POOL_D/$k.out" 2>"$POOL_D/$k.err" </dev/null; rc=$?
+  printf '%s\n' "$((SECONDS - t0))" >"$POOL_D/$k.secs" 2>/dev/null || true # the suite's OWN wall time inside the pool (p380), whole seconds
   case $rc in
     0) first=""; read -r first <"$POOL_D/$k.out" 2>/dev/null || first=""
        if [[ "$first" == cached ]]; then kind=cached; else kind=ok; fi ;;
@@ -748,6 +749,19 @@ pool_event() { # block until a worker may have reported (at most a second), then
     fi
   done
 }
+pool_timing() { # 0 when the per-suite line carries its seconds and cold|cached marker: asked for (SELFTEST_TIMES non-empty) or CI mode (the workflow's own env). Off, the line is exactly the sequential shape.
+  [[ -n "${SELFTEST_TIMES:-}" ]] || ci_cache_mode
+}
+pool_emit() { # INDEX KIND: replay the suite's stdout; with timing on, the FIRST line (ok | cached | FAIL) gains ` <secs>s cold|cached` (the prefix stays, so a grep of `<suite> ok` still matches)
+  local k=$1 kind=$2 secs="" mark=cold first="" rest=""
+  if ! pool_timing; then cat "$POOL_D/$k.out"; return 0; fi
+  read -r secs <"$POOL_D/$k.secs" 2>/dev/null || secs=""
+  case $secs in ''|*[!0-9]*) secs=0 ;; esac
+  if [[ $kind == cached ]]; then mark=cached; fi
+  { IFS= read -r first || true; rest=$(cat); } <"$POOL_D/$k.out"
+  printf '%s %ss %s\n' "$first" "$secs" "$mark"
+  if [[ -n "$rest" ]]; then printf '%s\n' "$rest"; fi
+}
 pool_flush() { # FINAL: replay, in LIST order, every suite whose worker is finished; stops at the first one still running (and, unless FINAL, at the first one not started)
   local k t kind=""
   while (( POOL_CURSOR < ${#SUITES[@]} )); do
@@ -764,7 +778,7 @@ pool_flush() { # FINAL: replay, in LIST order, every suite whose worker is finis
     case $kind in
       ok|cached|fail)
         if [[ -f "$POOL_D/$k.out" && -f "$POOL_D/$k.err" ]]; then
-          cat "$POOL_D/$k.err" >&2; cat "$POOL_D/$k.out"
+          cat "$POOL_D/$k.err" >&2; pool_emit "$k" "$kind"
           case $kind in ok) POOL_N=$((POOL_N+1)) ;; cached) POOL_N=$((POOL_N+1)); POOL_NC=$((POOL_NC+1)) ;; *) POOL_F=$((POOL_F+1)) ;; esac # MUT:poolfailcount
         else echo "FAIL"; printf 'selftest-pool: the output files of %s are gone: a verdict without its output is a failure\n' "$t"; POOL_F=$((POOL_F+1)); fi ;; # MUT:poolgone
       *) echo "FAIL"; printf 'selftest-pool: no verdict for %s: its worker ended without one (%s): a suite without a verdict is a failure\n' "$t" "${POOL_WHY[k]:-${kind:-no observation recorded}}"; POOL_F=$((POOL_F+1)) ;; # MUT:poolnoverdict
