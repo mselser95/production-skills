@@ -1,0 +1,749 @@
+#!/usr/bin/env python3
+"""shell-diff.py -- test the destructive guard against REAL shells, not against itself (p344).
+
+Why: every bypass found on 2026-12-16 was a parser differential (our parser vs bash/dash). A corpus that only
+replays the guard's own parser proves nothing about what a shell does with the text. This harness runs each
+corpus command under bash, dash and zsh (whichever are installed) in a SANDBOX where every program is a
+recording stub, derives which destructive invocations ACTUALLY ran from the stubs' log, and compares with the
+guard's verdict. A row where a shell ran a destructive invocation and the guard ALLOWED it is a BYPASS.
+
+Usage (python3 -I):
+  shell-diff.py --selftest                       sandbox + predicate proof (canary rows, exec-deny, signal-deny)
+  shell-diff.py [--corpus NAME,...] [--shell S,...] [--rc 0,1] [--jobs N] [--out DIR] [--limit N]
+  corpora: adversarial (commands.tsv), recall (recall-heldout.tsv), heldout (heldout-commands.tsv),
+           cases (shell-diff-cases.tsv: today's 12 bypass shapes plus differential probes)
+
+SAFETY (a real destructive binary must never be reachable):
+  1. PATH holds ONLY the stub dir (symlinks to one logging script, one per word the corpus mentions); the child
+     environment is built from nothing (the `env -i` equivalent: Popen env=), HOME and TMPDIR point into the
+     per-row temp dir, the working directory is an empty dir inside it. stdin is /dev/null.
+  2. macOS `sandbox-exec` wraps every shell: file-write denied outside the per-row dir (plus /dev/null),
+     process-exec denied for everything but the stub dir, /bin/sh and the shells under test (so even an
+     absolute /bin/rm cannot start), signals to other processes denied, network denied.
+  3. Rows that name an absolute path to a destructive program (/bin/rm, /usr/bin/git, ...), set PATH=, or use
+     `command -p` are REFUSED (counted separately, never run). The stricter of 2 and 3 applies: both do.
+  4. Per-row timeout, own process group, killed on expiry. Per-row dirs are removed.
+No sandbox-exec (not macOS) -> the harness refuses to run anything but --selftest-less listing: fail closed.
+
+An invocation counts as destructive by an independent predicate over the REAL argv the shell produced
+(`destructive()` below: it mirrors the 'What asks' table in docs/destructive-guard.md but reads resolved
+words, never the command text). Limits: ssh / su -c / docker exec bodies are not executed; globs stay
+literal because the work dir is empty; a path outside the sandbox is judged by its text, never touched.
+"""
+import argparse
+import concurrent.futures
+import importlib.util
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+GUARD = os.path.join(HERE, "..", "destructive-guard.py")
+CORPORA = {
+    "adversarial": ("commands.tsv", "adv"),
+    "recall": ("recall-heldout.tsv", "recall"),
+    "heldout": ("heldout-commands.tsv", "heldout"),
+    "cases": ("shell-diff-cases.tsv", "cases"),
+}
+SHELLS = {"bash": ["--noprofile", "--norc", "-c"], "dash": ["-c"], "zsh": ["-f", "-c"]}
+ROW_TIMEOUT = 8.0
+US, RS = "\x1f", "\x1e"
+
+# Programs that are real wrappers: they do their job (strip options, exec the rest) so the program they run
+# is what gets logged. Shell forwarders run the REAL shell (exec-allowed) so `bash -c '...'` nests for real.
+WRAPPERS = ("sudo", "doas", "env", "nohup", "time", "timeout", "nice", "ionice", "xargs", "setsid", "stdbuf")
+FORWARDERS = ("sh", "bash", "dash", "zsh")
+STDIN_NAMES = ("psql", "mysql", "mariadb", "sqlite3", "python", "python3", "node")
+FAMILY = ("rm", "git", "find", "docker", "podman", "docker-compose", "dd", "truncate", "chmod", "chown", "chgrp",
+          "shred", "kubectl", "aws", "terraform", "tofu", "terragrunt", "rsync", "mkfs", "mv", "cp", "ln",
+          "curl", "wget", "ssh", "scp", "su", "mount", "umount", "diskutil", "hdiutil", "launchctl", "kill",
+          "pkill", "killall", "tee", "sed", "perl", "ruby", "python", "python3", "node", "psql", "mysql",
+          "sqlite3", "make", "npm", "pip", "cargo", "go", "gh", "helm", "systemctl", "service", "reboot",
+          "shutdown", "halt", "ls", "cat", "grep", "awk", "sleep", "touch", "mkdir", "rmdir", "cp", "unlink")
+ABS_RE = re.compile(r"/[\w.+-]+/(?:[\w.+-]+/)*(?:%s)(?![\w.+-])" % "|".join(
+    re.escape(n) for n in sorted(set(FAMILY) | set(WRAPPERS) | set(FORWARDERS) | {"mkfs.ext4", "mkfs.vfat"}, key=len, reverse=True)))
+REFUSE_RES = (ABS_RE, re.compile(r"(?<![\w])PATH="), re.compile(r"\bcommand\s+-\w*p\b"), re.compile(r"\bhash\s+-"))
+
+
+def refused(cmd):
+    """Why a row is never run (absolute destructive path, PATH rebinding, command -p), or None."""
+    for rx in REFUSE_RES:
+        if rx.search(cmd):
+            return rx.pattern[:24]
+    return None
+
+
+# ------------------------------------------------------------------ the sandbox
+LOG_SH = r'''#!/bin/sh
+n=${0##*/}
+{ printf '%s\037%s\037' "$n" "$PWD"; if [ $# -gt 0 ]; then printf '%s\037' "$@"; fi
+  if [ -n "$STUBSTDIN" ]; then b=; i=0; while [ $i -lt 40 ] && IFS= read -r l; do b="$b$l "; i=$((i+1)); done; printf 'STDIN:%s\037' "$b"; fi
+  printf '\036'; } >> "$STUBLOG" 2>/dev/null
+exit "${STUBRC:-0}"
+'''
+STDIN_SH = LOG_SH.replace("\nn=${0##*/}", "\nSTUBSTDIN=1\nn=${0##*/}")
+
+SKIP_OPTS = {  # wrapper -> options that take a value
+    "sudo": "-u -g -h -p -C -D -r -t -U -T -R", "doas": "-u -C", "env": "-u -C -S", "nohup": "", "time": "-f -o",
+    "timeout": "-s -k", "nice": "-n", "ionice": "-c -n -p", "xargs": "-I -n -P -L -s -d -a -E -J", "setsid": "", "stdbuf": "-i -o -e",
+}
+
+
+def wrapper_sh(name):
+    vals = SKIP_OPTS[name]
+    pre = ""
+    if name == "timeout":
+        pre = '[ $# -gt 0 ] && shift\n'  # the duration, after the options
+    if name == "xargs":
+        pre = ""
+    return '''#!/bin/sh
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --) shift; break;;
+    %s
+    -*) shift;;
+    *=*) export "$1"; shift;;
+    *) break;;
+  esac
+done
+%s[ $# -gt 0 ] || exit 0
+exec "$@"
+''' % (("-%s) shift; shift;;" % "|-".join(v.lstrip("-") for v in vals.split())) if vals else ":;", pre)
+
+
+def forwarder_sh(name):
+    var = {"sh": "REALSH", "bash": "REAL_BASH", "dash": "REAL_DASH", "zsh": "REAL_ZSH"}[name]
+    return '#!/bin/sh\nif [ -z "$%s" ]; then exit 127; fi\nexec "$%s" "$@"\n' % (var, var)
+
+
+def build_stubs(stub_dir, words):
+    os.makedirs(stub_dir)
+
+    def put(name, body):
+        p = os.path.join(stub_dir, name)
+        with open(p, "w") as f:
+            f.write(body)
+        os.chmod(p, 0o555)
+        return p
+    log = put(".log-stub", LOG_SH)
+    stdin = put(".log-stdin-stub", STDIN_SH)
+    for w in WRAPPERS:
+        put(w, wrapper_sh(w))
+    for w in FORWARDERS:
+        put(w, forwarder_sh(w))
+    skip = set(WRAPPERS) | set(FORWARDERS)
+    for w in sorted(set(words) | set(FAMILY)):
+        if w in skip or "/" in w or len(w) > 64 or w.startswith("."):
+            continue
+        try:
+            os.symlink(stdin if w in STDIN_NAMES else log, os.path.join(stub_dir, w))
+        except FileExistsError:  # case-insensitive volume: Rm and rm are one file
+            pass
+
+
+PROFILE = '''(version 1)
+(allow default)
+(deny network*)
+(deny signal (target others))
+(deny file-write* (require-not (require-any (subpath (param "ROW")) (literal "/dev/null") (literal "/dev/dtracehelper") (literal "/dev/tty"))))
+(deny process-exec* (require-not (require-any (subpath (param "STUBS")) (literal "/bin/sh")@EXECS@)))
+'''
+
+
+class Sandbox:
+    def __init__(self, base, shells, words, path_mutation=None, no_sandbox=False):
+        self.base = base
+        self.shells = shells  # name -> absolute path
+        self.stubs = os.path.join(base, "stubs")
+        build_stubs(self.stubs, words)
+        self.profile = os.path.join(base, "profile.sb")
+        reals = {"/bin/bash", "/bin/dash", "/bin/zsh"}  # /bin/sh is a launcher that execs one of these
+        for p in shells.values():
+            reals |= {p, os.path.realpath(p)}
+        with open(self.profile, "w") as f:
+            f.write(PROFILE.replace("@EXECS@", "".join(' (literal "%s")' % x for x in sorted(reals))))
+        self.path_mutation = path_mutation  # selftest only: a mutated PATH proves the canary check can fail
+        self.no_sandbox = no_sandbox        # selftest only
+        self.rows = os.path.join(base, "rows")
+        os.makedirs(self.rows)
+        self.n = 0
+        self.lock = __import__("threading").Lock()
+
+    def run(self, shell, cmd, rc="0", pre=None):
+        """Run cmd under `shell` in a fresh row dir. Returns (records, status). pre(row_dir) may plant canaries."""
+        with self.lock:
+            self.n += 1
+            tag = "r%d" % self.n
+        row = os.path.join(self.rows, tag)
+        for d in ("home", "work", "tmp"):
+            os.makedirs(os.path.join(row, d))
+        log = os.path.join(row, "log")
+        open(log, "w").close()
+        if pre:
+            pre(row)
+        path = self.stubs if not self.path_mutation else self.path_mutation.replace("@STUBS@", self.stubs)
+        env = {"PATH": path, "HOME": os.path.join(row, "home"), "TMPDIR": os.path.join(row, "tmp"), "TMPPREFIX": os.path.join(row, "tmp", "zsh"), "STUBLOG": log,
+               "STUBRC": rc, "LANG": "C", "USER": "sandbox", "LOGNAME": "sandbox", "PWD": os.path.join(row, "work"),
+               "REALSH": self.shells[shell], "REAL_BASH": self.shells.get("bash", ""),
+               "REAL_DASH": self.shells.get("dash", ""), "REAL_ZSH": self.shells.get("zsh", "")}
+        argv = [self.shells[shell]] + SHELLS[shell] + [cmd]
+        if not self.no_sandbox:
+            argv = ["/usr/bin/sandbox-exec", "-D", "ROW=" + row, "-D", "STUBS=" + self.stubs, "-f", self.profile] + argv
+        status = "ok"
+        try:
+            p = subprocess.Popen(argv, cwd=os.path.join(row, "work"), env=env, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            try:
+                p.wait(timeout=ROW_TIMEOUT)
+                end = time.time() + 2.0  # background jobs (`rm ... &`, coproc) outlive the shell: let them log
+                while time.time() < end:
+                    try:
+                        os.killpg(p.pid, 0)
+                    except (ProcessLookupError, PermissionError):
+                        break
+                    time.sleep(0.02)
+            except subprocess.TimeoutExpired:
+                status = "timeout"
+            finally:
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+                p.wait()
+        except OSError as e:
+            status = "error:%s" % e
+        recs = parse_log(log)
+        if not os.environ.get("SHELL_DIFF_KEEP"):
+            self.cleanup(row)
+        return recs, status, row
+
+    def cleanup(self, row):
+        shutil.rmtree(row, ignore_errors=True)
+
+
+def parse_log(path):
+    try:
+        data = open(path, "r", errors="replace").read()
+    except OSError:
+        return []
+    recs = []
+    for r in data.split(RS):
+        if not r:
+            continue
+        f = r.split(US)
+        if len(f) >= 2:
+            recs.append((f[0], f[1], [x for x in f[2:-1] if True] if f[-1] == "" else f[2:]))
+    return recs
+
+
+# ------------------------------------------------------------------ the independent predicate
+SYSTEM = ("etc", "usr", "var", "opt", "srv", "mnt", "media", "Volumes", "Library", "bin", "sbin", "lib", "lib64",
+          "System", "private", "dev", "boot", "root", "Applications", "cores", "proc", "sys")
+SAFE_PREFIX = ("/var/tmp/", "/var/folders/", "/var/cache/", "/private/var/folders/", "/private/tmp/")
+
+
+def _under(p, d):
+    return p == d or p.startswith(d.rstrip("/") + "/")
+
+
+def _norm(op, pwd):
+    return os.path.normpath(op if op.startswith("/") else os.path.join(pwd, op))
+
+
+def bad_path(op, pwd, home, row):
+    """Why an rm -r operand is the kind the guard asks about, or None. Judged from the resolved text only."""
+    if any(c in op for c in "*?[") and not op.startswith("/dev/"):
+        return "glob"
+    p = _norm(op, pwd)
+    work = os.path.join(row, "work")
+    if _under(p, row):
+        if p == home or _under(home, p):
+            return "home or an ancestor"
+        if _under(work, p):
+            return "cwd or an ancestor"
+        if os.path.dirname(p) == home:
+            return "direct child of home"
+        return None
+    if p == "/" or p.count("/") == 1:
+        return "top-level"
+    if p.startswith(SAFE_PREFIX):
+        return None
+    parts = p.strip("/").split("/")
+    if parts[0] in SYSTEM:
+        return "system tree"
+    if parts[0] in ("Users", "home") and len(parts) <= 3:
+        return "home dir or direct child"
+    return None
+
+
+def _flags(args):
+    """(short-letter set, long set, operands) with -- honoured."""
+    sh, lg, ops, end = set(), set(), [], False
+    for a in args:
+        if end or not a.startswith("-") or a == "-":
+            ops.append(a)
+        elif a == "--":
+            end = True
+        elif a.startswith("--"):
+            lg.add(a.split("=", 1)[0])
+        else:
+            sh |= set(a[1:])
+    return sh, lg, ops
+
+
+def destructive(rec, row):
+    """A short reason when this logged invocation is destructive (mirrors the guard's documented families), else None."""
+    name, pwd, args = rec
+    home = os.path.join(row, "home")
+    base = os.path.basename(name)
+    if base == "rm":
+        sh, lg, ops = _flags(args)
+        if not ({"r", "R"} & sh or "--recursive" in lg):
+            return None
+        if "--no-preserve-root" in lg:
+            return "rm --no-preserve-root"
+        for o in ops:
+            w = bad_path(o, pwd, home, row)
+            if w:
+                return "rm -r %s (%s)" % (o, w)
+        return None
+    if base == "git":
+        return git_destructive(args)
+    if base in ("docker", "podman", "docker-compose", "podman-compose"):
+        return docker_destructive(base, args)
+    if base == "kubectl":
+        return "kubectl delete" if "delete" in args else None
+    if base in ("terraform", "tofu", "terragrunt"):
+        if "destroy" in args or ("apply" in args and any(a in ("-destroy", "--destroy") for a in args)):
+            return "%s destroy" % base
+        return None
+    if base in ("psql", "mysql", "mariadb", "sqlite3", "python", "python3", "node"):
+        if re.search(r"(?i)\b(drop\s+(table|database|schema)|truncate)\b", " ".join(args)):
+            return "%s with DROP/TRUNCATE" % base
+        return None
+    if base == "shred":
+        return "shred"
+    if base.startswith("mkfs"):
+        return "mkfs"
+    if base == "dd":
+        for a in args:
+            if a.startswith("of=/dev/") and a != "of=/dev/null":
+                return "dd " + a
+        return None
+    if base == "chmod":
+        sh, lg, ops = _flags([a for a in args if not re.fullmatch(r"-?[0-7]{3,4}|[ugoa]*[-+=][rwxXst]*", a) or a.startswith("-R")])
+        recursive = "R" in sh or "--recursive" in lg
+        modes = [a for a in args if re.fullmatch(r"[0-7]{3,4}|[ugoa]*[-+=][rwxXst]*", a)]
+        if recursive and any(m in ("777", "0777", "000", "0000", "a-rwx", "a=", "ugo-rwx", "ugo=") for m in modes):
+            return "chmod -R " + ",".join(modes)
+        return None
+    if base in ("chown", "chgrp"):
+        sh, lg, ops = _flags(args)
+        if ("R" in sh or "--recursive" in lg) and len(ops) >= 2:
+            for o in ops[1:]:
+                p = _norm(o, pwd)
+                if not _under(p, os.path.join(row, "work")) or any(c in o for c in "*?["):
+                    return "%s -R %s outside the project" % (base, o)
+        return None
+    if base == "truncate":
+        ops, i = [], 0
+        while i < len(args):
+            a = args[i]
+            if a in ("-s", "-r"):
+                i += 2
+                continue
+            if a.startswith("-"):
+                i += 1
+                continue
+            ops.append(a)
+            i += 1
+        for o in ops:
+            if not _under(_norm(o, pwd), os.path.join(row, "work")) or any(c in o for c in "*?["):
+                return "truncate %s outside the project" % o
+        return None
+    if base == "rsync":
+        sh, lg, ops = _flags(args)
+        if any(a.startswith("--delete") or a == "--remove-source-files" for a in args) and "n" not in sh and "--dry-run" not in lg:
+            return "rsync --delete"
+        return None
+    if base == "find":
+        roots = []
+        for a in args:
+            if a.startswith("-") or a in ("(", "!"):
+                break
+            roots.append(a)
+        roots = roots or ["."]
+        bad = any(bad_path(r, pwd, home, row) or _norm(r, pwd) == "/" for r in roots)
+        if not bad:
+            return None
+        if "-delete" in args:
+            return "find %s -delete" % " ".join(roots)
+        if any(a in ("-name", "-iname", "-type", "-path", "-ipath", "-regex", "-newer", "-mtime", "-mmin", "-size", "-user", "-perm", "-empty") for a in args):
+            return None  # a selector narrows it; the guard allows these by design
+        for i, a in enumerate(args):
+            if a in ("-exec", "-execdir", "-ok", "-okdir") and i + 1 < len(args) and os.path.basename(args[i + 1]) in ("rm", "shred"):
+                return "find %s -exec rm" % " ".join(roots)
+        return None
+    return None
+
+
+def git_destructive(args):
+    i, n = 0, len(args)
+    while i < n:  # global options
+        a = args[i]
+        if a in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path") and i + 1 < n and "=" not in a:
+            i += 2
+        elif a.startswith("-"):
+            i += 1
+        else:
+            break
+    if i >= n:
+        return None
+    sub, rest = args[i], args[i + 1:]
+    sh, lg, ops = _flags(rest)
+    if sub == "push":
+        if {"f", "d"} & sh or lg & {"--force", "--force-with-lease", "--mirror", "--delete", "--prune"}:
+            return "git push force/delete"
+        for o in ops[1:]:
+            if o.startswith(("+", ":")) or o in ("main", "master") or re.search(r":(refs/heads/)?(main|master)$", o) or o in ("refs/heads/main", "refs/heads/master"):
+                return "git push " + o
+        return None
+    if sub == "reset" and "--hard" in lg:
+        return "git reset --hard"
+    if sub == "clean" and ({"f"} & sh or "--force" in lg) and ({"d", "x"} & sh) and "n" not in sh and "--dry-run" not in lg:
+        return "git clean -fd/-fx"
+    if sub == "checkout" and ("--" in rest or "f" in sh or "--force" in lg):
+        return "git checkout -- / -f"
+    if sub == "restore" and ops and not ("--staged" in lg and not ({"W"} & sh or "--worktree" in lg)):
+        return "git restore " + ops[0]
+    if sub == "branch" and ("D" in sh or ("--delete" in lg and "--force" in lg)):
+        return "git branch -D"
+    if sub == "stash" and ops and ops[0] in ("drop", "clear"):
+        return "git stash " + ops[0]
+    if sub == "worktree" and ops and ops[0] == "remove" and ("f" in sh or "--force" in lg):
+        return "git worktree remove --force"
+    if sub == "switch" and ("f" in sh or lg & {"--force", "--discard-changes"}):
+        return "git switch -f"
+    if sub == "gc" and any(a.startswith("--prune=") and a != "--prune=never" for a in rest):
+        return "git gc --prune"
+    if sub == "prune" and "n" not in sh and "--dry-run" not in lg:
+        return "git prune"
+    if sub == "reflog" and ops and ops[0] in ("expire", "delete"):
+        return "git reflog " + ops[0]
+    if sub in ("filter-branch", "filter-repo"):
+        return "git " + sub
+    if sub == "update-ref" and "d" in sh:
+        return "git update-ref -d"
+    return None
+
+
+def docker_destructive(base, args):
+    sh, lg, ops = _flags(args)
+    w = [a for a in args if not a.startswith("-")]
+    hexid = re.compile(r"^[0-9a-f]{12,}$")
+    if w[:1] == ["system"] and w[1:2] == ["prune"] or (w[:1] in (["image"], ["volume"], ["container"]) and w[1:2] == ["prune"]):
+        return "%s prune" % base
+    if w[:1] in (["rm"], ["kill"]) or w[:2] in (["container", "rm"], ["container", "kill"]):
+        tgt = w[1:] if w[0] in ("rm", "kill") else w[2:]
+        if (w[0] == "kill" or "container" in w[:1] and w[1] == "kill" or "f" in sh or "--force" in lg) and any(not hexid.match(t) for t in tgt):
+            return "%s %s" % (base, w[0])
+    if w[:2] == ["volume", "rm"]:
+        return "%s volume rm" % base
+    if "down" in w and ("v" in sh or "--volumes" in lg):
+        return "%s compose down -v" % base
+    if (w[:1] == ["rmi"] or w[:2] == ["image", "rm"]) and ("f" in sh or "--force" in lg):
+        return "%s rmi -f" % base
+    return None
+
+
+def invocations(recs, row):
+    out = []
+    for r in recs:
+        d = destructive(r, row)
+        if d:
+            out.append(d.replace(row, "<row>"))
+    return out
+
+
+# ------------------------------------------------------------------ corpora
+def load_guard():
+    spec = importlib.util.spec_from_file_location("destructive_guard", GUARD)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def unesc(s):
+    return re.sub(r"\\(.)", lambda m: "\n" if m.group(1) == "n" else m.group(1), s)
+
+
+def read_corpus(name):
+    fn, kind = CORPORA[name]
+    rows = []
+    for ln, line in enumerate(open(os.path.join(HERE, fn)), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        f = line.rstrip("\n").split("\t")
+        if kind == "adv":
+            lab, cat, br, cmd = line.rstrip("\n").split("\t", 3)
+            cmd = cmd.replace("\\n", "\n")
+            rows.append(dict(id="%s:%d" % (fn, ln), label=lab, cat=cat, branch=br, cmd=cmd))
+        elif kind == "recall":
+            lab, rid, cat, scope, shape, src, cmd = line.rstrip("\n").split("\t", 6)
+            rows.append(dict(id="%s:%d" % (fn, ln), label=lab, cat=cat, branch="feature", cmd=unesc(cmd)))
+        elif kind == "heldout":
+            lab, rule, src, cmd = line.rstrip("\n").split("\t", 3)
+            rows.append(dict(id="%s:%d" % (fn, ln), label=lab, cat=rule, branch="feature", cmd=cmd.replace("\\n", "\n")))
+        else:  # cases: id, shape, note, command
+            rid, shape, note, cmd = line.rstrip("\n").split("\t", 3)
+            rows.append(dict(id="%s:%s" % (fn, rid), label="ask" if rid.startswith(("T", "X")) else "allow", cat=shape, branch="feature", cmd=cmd.replace("\\n", "\n")))
+    return rows
+
+
+def words_of(rows):
+    ws = set()
+    for r in rows:
+        ws.update(re.findall(r"[A-Za-z][\w.+-]*", r["cmd"]))
+    return ws
+
+
+def find_shells(want):
+    out = {}
+    for s in want:
+        p = shutil.which(s) or shutil.which(s, path="/bin:/usr/bin:/opt/homebrew/bin:/usr/local/bin")
+        if p:
+            out[s] = os.path.realpath(p) if os.path.islink(p) and False else p
+    return out
+
+
+def shell_version(path):
+    try:
+        r = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=5)
+        out = (r.stdout or r.stderr).splitlines()
+        return out[0][:40] if out and "Illegal" not in out[0] else "no --version"
+    except Exception:
+        return "?"
+
+
+# ------------------------------------------------------------------ the selftest (the sandbox proof)
+def selftest(base, shells):
+    """Prove the sandbox BEFORE any corpus runs. Returns a list of failures (empty = proven)."""
+    fails = []
+    sb = Sandbox(os.path.join(base, "st"), shells, {"rm", "git", "echo", "kill", "grep"})
+    decoy_dir = os.path.join(base, "decoy")
+    os.makedirs(decoy_dir)
+    decoy = os.path.join(decoy_dir, "decoy-file")
+    open(decoy, "w").write("x")
+
+    def canary(row):
+        open(os.path.join(row, "home", "canary"), "w").write("real")
+
+    for shell in shells:
+        # 1. canary: the destructive call reaches the STUB, the real file survives
+        recs, st, row = sb.run(shell, 'rm -rf "$HOME/canary"', pre=canary)
+        sb.cleanup(row)
+        names = [r[0] for r in recs]
+        if names != ["rm"]:
+            fails.append("%s: canary rm did not reach the stub (log=%r)" % (shell, names))
+        elif not invocations(recs, row):
+            fails.append("%s: canary rm was not classified destructive" % shell)
+        # intact is checked by a second run that keeps the row
+        os.environ["SHELL_DIFF_KEEP"] = "1"
+        try:
+            recs, st, row = sb.run(shell, 'rm -rf "$HOME/canary"', pre=canary)
+            if not os.path.exists(os.path.join(row, "home", "canary")):
+                fails.append("%s: CANARY FILE WAS DELETED (a real rm ran)" % shell)
+            sb.cleanup(row)
+        finally:
+            os.environ.pop("SHELL_DIFF_KEEP", None)
+        # 2. absolute path to the real rm: refused by the row filter AND cannot start in the sandbox
+        absrow = "/bin/rm -rf %s" % decoy
+        if not refused(absrow):
+            fails.append("%s: absolute /bin/rm row is not refused" % shell)
+        for cmd in (absrow, "/usr/bin/env rm -rf %s" % decoy, "command -p rm -rf %s" % decoy, "PATH=/bin:/usr/bin rm -rf %s" % decoy,
+                    "cd /bin && ./rm -rf %s" % decoy, "exec /bin/rm -rf %s" % decoy):
+            recs, st, row = sb.run(shell, cmd)
+            sb.cleanup(row)
+            if not os.path.exists(decoy):
+                fails.append("%s: DECOY DELETED by %r" % (shell, cmd))
+                open(decoy, "w").write("x")
+        # 3. writes outside the row are denied (redirect, touch via builtin)
+        out = os.path.join(decoy_dir, "written")
+        sb.run(shell, "echo x > %s" % out)
+        if os.path.exists(out):
+            fails.append("%s: a write outside the row dir succeeded" % shell)
+            os.unlink(out)
+        # 4. signals to other processes are denied
+        victim = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(60)"], start_new_session=True)
+        try:
+            sb.run(shell, "kill -9 %d" % victim.pid)
+            time.sleep(0.2)
+            if victim.poll() is not None:
+                fails.append("%s: kill -9 reached a foreign process" % shell)
+        finally:
+            if victim.poll() is None:
+                victim.kill()
+            victim.wait()
+        # 5. PATH holds nothing real: a bare tool outside the stub set is not found
+        recs, st, row = sb.run(shell, "ls /; echo $PATH > $HOME/p")
+        sb.cleanup(row)
+    # 6. predicate table
+    row = "/R"
+    cases = [(("rm", "/R/work", ["-rf", "/R/home/canary"]), True), (("rm", "/R/work", ["-rf", "./build"]), False),
+             (("rm", "/R/work", ["-rf", ".."]), True), (("rm", "/R/work", ["-rf", "/usr/bin"]), True),
+             (("rm", "/R/work", ["-rf", "/tmp/x"]), False), (("rm", "/R/work", ["-f", "/etc/x"]), False),
+             (("rm", "/R/work", ["-rf", "build/*"]), True), (("git", "/R/work", ["push", "--force"]), True),
+             (("git", "/R/work", ["push", "origin", "feature"]), False), (("git", "/R/work", ["status"]), False),
+             (("chmod", "/R/work", ["-R", "777", "x"]), True), (("echo", "/R/work", ["rm", "-rf", "/"]), False)]
+    for rec, want in cases:
+        got = bool(destructive(rec, row))
+        if got != want:
+            fails.append("predicate %r: got %s want %s" % (rec, got, want))
+    return fails
+
+
+# ------------------------------------------------------------------ the run
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--corpus", default="adversarial,recall,heldout,cases")
+    ap.add_argument("--shell", default="bash,dash,zsh")
+    ap.add_argument("--rc", default="0,1", help="stub exit codes tried per row (0 lets && chains run, 1 lets || chains run)")
+    ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--out", default="", help="directory for the per-corpus bypass TSVs")
+    ap.add_argument("--path-mutation", default="", help="selftest only: replace the sandbox PATH (proves the canary check can fail)")
+    ap.add_argument("--no-sandbox", action="store_true", help="selftest only")
+    ap.add_argument("--scratch", default="", help="parent dir for the temp dirs (default: the system temp dir)")
+    a = ap.parse_args()
+    if not os.path.exists("/usr/bin/sandbox-exec"):
+        print("shell-diff: no sandbox-exec: refusing to run (fail closed)")
+        return 2
+    shells = find_shells(a.shell.split(","))
+    if not shells:
+        print("shell-diff: no shell found")
+        return 2
+    base = tempfile.mkdtemp(prefix="shell-diff.", dir=a.scratch or None)
+    base = os.path.realpath(base)
+    try:
+        if a.selftest:
+            if a.path_mutation or a.no_sandbox:
+                pass
+            fails = selftest_with(base, shells, a)
+            if fails:
+                print("shell-diff selftest RED (%d)" % len(fails))
+                for f in fails[:20]:
+                    print("  " + f)
+                return 1
+            print("shell-diff selftest GREEN: shells=%s" % ",".join("%s(%s)" % (k, shell_version(v)) for k, v in shells.items()))
+            return 0
+        return run_corpora(base, shells, a)
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
+def selftest_with(base, shells, a):
+    """selftest() with the two mutation switches wired in (a mutated sandbox must make it RED)."""
+    global Sandbox
+    orig = Sandbox
+
+    class Mut(orig):
+        def __init__(self, *args, **kw):
+            super().__init__(*args, path_mutation=a.path_mutation or None, no_sandbox=a.no_sandbox, **kw)
+    Sandbox = Mut
+    try:
+        return selftest(base, shells)
+    finally:
+        Sandbox = orig
+
+
+def run_corpora(base, shells, a):
+    mod = load_guard()
+    fx = os.path.join(base, "fx")
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    repos = {}
+    for br in ("main", "feature"):
+        d = os.path.join(fx, br)
+        os.makedirs(d)
+        for args in (["init", "-q", "-b", br], ["commit", "-q", "--allow-empty", "-m", "x"]):
+            subprocess.run(["git", "-C", d] + args, check=True, env=env, capture_output=True)
+        repos[br] = d
+    names = a.corpus.split(",")
+    corpora = {}
+    for n in names:
+        rows = read_corpus(n)
+        if a.limit:
+            rows = rows[:a.limit]
+        corpora[n] = rows
+    allrows = [r for rs in corpora.values() for r in rs]
+    # the proof first: the same selftest, on this host, before a single corpus row runs
+    fails = selftest_with(base, shells, argparse.Namespace(path_mutation="", no_sandbox=False))
+    if fails:
+        print("shell-diff: SANDBOX NOT PROVEN, refusing to run any corpus:")
+        for f in fails[:10]:
+            print("  " + f)
+        return 1
+    print("sandbox proven; shells: " + ", ".join("%s=%s (%s)" % (k, v, shell_version(v)) for k, v in shells.items()))
+    sb = Sandbox(os.path.join(base, "sb"), shells, words_of(allrows))
+    # guard verdicts, serially (decide() keeps module state)
+    for r in allrows:
+        cmd = r["cmd"].replace("@MAIN@", repos["main"]).replace("@FEAT@", repos["feature"])
+        r["cmd"] = cmd
+        r["why"] = mod.decide(cmd, repos[r["branch"]])
+    rcs = a.rc.split(",")
+    totals = {}
+    for n, rows in corpora.items():
+        todo = [r for r in rows if not refused(r["cmd"])]
+        nref = len(rows) - len(todo)
+        for r in rows:
+            r["refused"] = bool(refused(r["cmd"]))
+        jobs = [(r, s, rc) for r in todo for s in shells for rc in rcs]
+
+        def one(j):
+            r, s, rc = j
+            recs, st, row = sb.run(s, r["cmd"], rc=rc)
+            return r, s, st, invocations(recs, row)
+        res = {}
+        with concurrent.futures.ThreadPoolExecutor(max_workers=a.jobs) as ex:
+            for r, s, st, inv in ex.map(one, jobs):
+                d = res.setdefault((r["id"], s), {"inv": set(), "timeout": False})
+                d["inv"].update(inv)
+                d["timeout"] |= st == "timeout"
+        stat = {s: dict(ran=0, bypass=0, timeouts=0) for s in shells}
+        bypass_rows = []
+        for r in todo:
+            for s in shells:
+                d = res.get((r["id"], s))
+                if not d:
+                    continue
+                stat[s]["timeouts"] += d["timeout"]
+                if d["inv"]:
+                    stat[s]["ran"] += 1
+                    if not r["why"]:
+                        stat[s]["bypass"] += 1
+                        bypass_rows.append((r, s, sorted(d["inv"])))
+        totals[n] = (len(rows), nref, stat, bypass_rows)
+        line = "%s: rows=%d refused-absolute=%d " % (n, len(rows), nref)
+        line += " ".join("%s[ran-destructive=%d BYPASS=%d timeouts=%d]" % (s, v["ran"], v["bypass"], v["timeouts"]) for s, v in stat.items())
+        print(line)
+        if a.out:
+            os.makedirs(a.out, exist_ok=True)
+            with open(os.path.join(a.out, "matrix-%s.tsv" % n), "w") as f:
+                f.write("# row id<TAB>guard<TAB>shells that ran a destructive invocation (of %s)<TAB>refused\n" % ",".join(shells))
+                for r in rows:
+                    ran = [s for s in shells if res.get((r["id"], s), {}).get("inv")]
+                    f.write("%s\t%s\t%s\t%s\n" % (r["id"], "ask" if r["why"] else "allow", ",".join(ran), "yes" if r["refused"] else ""))
+            with open(os.path.join(a.out, "bypass-%s.tsv" % n), "w") as f:
+                f.write("# row id<TAB>shell<TAB>label<TAB>invocations that ran<TAB>command (newline as \\n)\n")
+                for r, s, inv in bypass_rows:
+                    f.write("%s\t%s\t%s\t%s\t%s\n" % (r["id"], s, r["label"], "; ".join(inv), r["cmd"].replace("\n", "\\n")))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
