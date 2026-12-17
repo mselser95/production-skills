@@ -8,6 +8,10 @@
 #   EVAL_HOSTS="claude codex"              hosts to run
 #   SPLIT=dev|heldout|all                  which tasks (task.json "split"); default all; anything else exits 2
 set -uo pipefail
+# the host CLI's version is captured once per run (lib/provenance.py), not once per cell
+EVAL_PROV_CACHE="$(mktemp "${TMPDIR:-/tmp}/eval-prov.XXXXXX")" || exit 2
+export EVAL_PROV_CACHE
+trap 'rm -f "$EVAL_PROV_CACHE"' EXIT
 export PYTHONDONTWRITEBYTECODE=1
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 repo="$(cd "$here/../.." && pwd)"
@@ -85,9 +89,13 @@ for t in ${tasks[@]+"${tasks[@]}"}; do
 done
 rm -f "$pf"
 echo "eval-live: pre-flight skipped $skipped cell group(s) (host x task) that could not be graded"
+captured=""   # provenance: each host CLI's version is read once for the whole run, when its first cell is about to run (a cell never executes the CLI for it)
 for t in ${tasks[@]+"${tasks[@]}"}; do
   for h in $hosts; do
     if [[ "$skiplist" == *" $h:$t "* ]]; then continue; fi
+    if [[ " $captured " != *" $h "* ]]; then
+      captured="$captured $h"; [[ "$h" == claude || "$h" == codex ]] && python3 -I -B "$here/lib/provenance.py" capture "$EVAL_PROV_CACHE" "$h" 2>/dev/null
+    fi
     m=""; [[ "$h" == claude ]] && m="${EVAL_MODEL_CLAUDE:-}"; [[ "$h" == codex ]] && m="${EVAL_MODEL_CODEX:-}"
     r=1
     while (( r <= n )); do

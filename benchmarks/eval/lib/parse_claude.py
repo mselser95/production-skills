@@ -31,6 +31,7 @@ ERROR CLASSES (stdout: the class name; usage file: nulls + "error": "<class>[: t
 Precedence: stream-invalid > host-error > usage-invalid.
 """
 import json
+import re
 import sys
 
 LIMIT = 2 ** 53
@@ -90,8 +91,11 @@ def parse(src):
         if type(cost) not in (int, float) or not (0 <= cost < float("inf")):   # NaN fails the comparison too
             return None, text, None, "total_cost_usd is not a finite number >= 0", ""
     tin = u["input_tokens"] + u.get("cache_creation_input_tokens", 0) + u.get("cache_read_input_tokens", 0)
-    return None, text, {"tokens_in": tin, "tokens_out": u["output_tokens"],
-                                "tokens_cached": u.get("cache_read_input_tokens"), "cost_usd": cost}, None, ""
+    res = {"tokens_in": tin, "tokens_out": u["output_tokens"], "tokens_cached": u.get("cache_read_input_tokens"), "cost_usd": cost}
+    mu = d.get("modelUsage")   # the models the CLI says it used (p343); absent when it does not report them
+    if isinstance(mu, dict) and mu and all(isinstance(k, str) and re.fullmatch(r"[A-Za-z0-9._:\[\]-]{1,80}", k) for k in mu):
+        res["model_used"] = ",".join(sorted(mu))
+    return None, text, res, None, ""
 
 
 def main():

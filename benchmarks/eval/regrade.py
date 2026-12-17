@@ -4,9 +4,13 @@
 For every row of <results.jsonl> it takes <results minus .jsonl>/cells/.<cell>.raw (the answer as the grader read it; run.sh keeps it by
 default, EVAL_KEEP_RAW=0 turns that off) or, for an older run, the scrubbed <cell>.txt (a NOTE: the scrub may change what a check sees),
 builds a fresh workdir from the task's fixture (lib/workdir.sh), runs the task's grade.sh and writes the row with `metrics` and `pass`
-recomputed (pass = grader exit 0 and the host row was ok) to <out.jsonl>, which report.py reads. A row without a kept answer is copied
+recomputed (pass = grader exit 0 and the host row was ok) to <out.jsonl>, its provenance.grader_digest(s) stamped with the current grader and the
+original digest kept in `regraded_from` (p343), which report.py reads. A row without a kept answer is copied
 unchanged and counted. Exit 0 ok, 2 usage.  Never overwrites <out.jsonl>."""
 import json, os, re, subprocess, sys, tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+import provenance  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -47,6 +51,11 @@ def main(argv):
                 m = None
             if g.returncode in (0, 1) and isinstance(m, dict):
                 r = dict(r, metrics=m, **{"pass": g.returncode == 0 and r.get("exit") == 0 and not r.get("timed_out")})
+                # p343: the row now carries the CURRENT grader's digest; the one it was first graded with stays in regraded_from
+                old = r.get("provenance") if isinstance(r.get("provenance"), dict) else {}
+                digs = provenance.grader_digests(corpus, "%s/%s" % (r.get("skill"), r["task"]))
+                r["regraded_from"] = old.get("grader_digest")
+                r["provenance"] = dict(old, grader_digests=digs, grader_digest=provenance.combined(digs), regraded=True)
             out.write(json.dumps(r, sort_keys=True) + "\n")
     print("regrade: %d re-graded, %d copied unchanged (no kept answer / error row / not gradable)" % (n, missing), file=sys.stderr)
     return 0

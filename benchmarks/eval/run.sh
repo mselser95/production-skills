@@ -446,7 +446,7 @@ make_row() {
     --arm "$arm" --host "$host" --model "$model" --rep "$rep" --exit "$host_rc" \
     --grade-exit "$grade_rc" --timed-out "$timed_out" --duration "$dur" \
     --usage-file "$usagef" --grade-file "$gradeo" --grade-err-file "$gradee" --sandbox "$sandbox" --order-seed "$order_seed" --prompt-variant "$prompt_variant" --skill-sha "$skill_sha" --skill-tree-sha "$skill_tree_sha" \
-    --harness-sha "$harness_sha" --output-file "$outf" --schema "$schema_applies" --ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --error="$err" --out /dev/stdout)" || return 1
+    --harness-sha "$harness_sha" --provenance-json "$prov_json" --output-file "$outf" --schema "$schema_applies" --ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --error="$err" --out /dev/stdout)" || return 1
   r="$(printf '%s\n' "$r" | python3 -I -B -c 'import json,sys
 d=json.loads(sys.stdin.read()); d["cell_kept"]=sys.argv[1]=="true"; print(json.dumps(d,sort_keys=True))' "$cell_kept")" || return 1   # was the answer kept (false: the credential scan failed or the write did)
   if [[ -n "$uerr" && -z "$ucls" ]]; then   # a valid answer with unreadable usage: the row says so (tokens/cost are already null)
@@ -464,6 +464,12 @@ d=json.loads(sys.stdin.read()); d["usage_error"]=sys.argv[1]; print(json.dumps(d
   ROW="$r"
 }
 row_hit=0
+# provenance (lib/provenance.py, p343): what produced this row -- repo commit, grader digests, skill tree, CLI, model, prereg. Once per cell.
+prov_tree="$skill_tree_sha"
+if [[ "$arm" != bare && "$arm" != ext-* && -z "$prov_tree" && -d "$skills_root/$skill" ]]; then prov_tree="$(python3 -I -B "$here/lib/treesha.py" "$skills_root/$skill" 2>/dev/null)" || prov_tree=""; fi
+[[ "$arm" == bare ]] && prov_tree=""
+prov_json="$(python3 -I -B "$here/lib/provenance.py" cell --repo "$repo" --task-dir "$task" --host "$host" --arm "$arm" --model "$model" --skill-tree "$prov_tree" --prereg "${EVAL_PREREG:-}" 2>/dev/null)" || prov_json=""
+[[ "${EVAL_SKIP_GRADER:-0}" == 1 ]] && prov_json=""   # a wiring-test cell (live.sh refuses it): no grader ran, so there is no grader digest to record
 make_row || { echo "run.sh: could not write the row" >&2; exit 1; }
 if (( row_hit )) && (( cred_places == 0 && cred_kept == 0 )); then   # the secret was only in the row (e.g. a metric or a name): same finding
   cred_places=1; cred_error; make_row || { echo "run.sh: could not write the row" >&2; exit 1; }

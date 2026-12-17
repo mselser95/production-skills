@@ -15,7 +15,7 @@ export PYTHONDONTWRITEBYTECODE=1
 # consulted in this run, (c) this part ran exactly the groups it owns. `selftest.sh --parts` prints the part names (the Makefile and the
 # workflow matrix are pinned to them). An unset or unknown part refuses (exit 2): a bare run no longer checks anything, so it must not pass.
 EVAL_PARTS="adapters adapters2 core rows rows2 g23 kp0 kp1 kp2 kp3"
-ALL_GROUPS="g1 g14 g15 g15p g14q g14q2 g16 g18 g19 g21 g22 g23 g24 g25 g26 g27 g28 gkp0 gkp1 gkp2 gkp3"
+ALL_GROUPS="g1 g14 g15 g15p g14q g14q2 g16 g18 g19 g21 g22 g23 g24 g25 g26 g27 g28 g29 gkp0 gkp1 gkp2 gkp3"
 part_groups() { # <part> -> its groups, one line; non-zero for an unknown part
   case "$1" in
     adapters) echo "g14 g15 g15p g14q g14q2 g16" ;;
@@ -24,7 +24,7 @@ part_groups() { # <part> -> its groups, one line; non-zero for an unknown part
     g23)      echo "g23" ;;
     kp0|kp1|kp2|kp3) echo "g$1" ;;   # the keepcell property/mutation slices (selftest.d/kp-units.sh, SLICES in kp-helpers.sh)
     rows)     echo "g18 g19 g25" ;;
-    rows2)    echo "g26 g27 g28" ;;
+    rows2)    echo "g26 g27 g28 g29" ;;
     *) return 1 ;;
   esac
 }
@@ -284,6 +284,7 @@ source "$here/selftest.d/g26.sh"
 source "$here/selftest.d/g27.sh"
 # shellcheck source=/dev/null  # NOT followed: every selftest.d/ part is linted on its own (scripts/lint-parallel.sh lints each tracked file); following them re-merges the suite into one analysis of ~6 GB
 source "$here/selftest.d/g28.sh"
+source "$here/selftest.d/g29.sh"
 # 20 runs in EVERY part (not a group): in CI each leg is its own checkout, so a part that left bytecode behind is only seen by its own run
 # ---- 20: no bytecode litter outside the corpus -----------------------------------------------------
 pyc="$(find "$here" -name __pycache__ -not -path "$here/corpus/*" 2>/dev/null | head -3 | tr '\n' ' ')"

@@ -64,6 +64,10 @@ decision: a second --prereg is refused (an ADOPT is never aggregated across rule
 
 A line that is not a JSON object, or a row without "kind" or "language", is an error (file:line, exit 1):
 never dropped.
+
+PROVENANCE (p343): rows written by run.sh carry a `provenance` object (lib/provenance.py: repo commit + dirty flag, grader digests, skill tree, host CLI
+version, model requested/used, prereg path+digest, harness version). When any row has one, report.py prints a summary FIRST and REFUSES (exit 3) rows of
+one task graded by different grader digests (mixed graders); `--allow-mixed` aggregates them with a warning.
 Exit: 0 ok | 1 unparseable line | 2 no rows.
 """
 import json
@@ -252,7 +256,43 @@ def _boot_units(units, stat):
     return pt, means[int(0.025 * RESAMPLES)], means[int(math.ceil(0.975 * RESAMPLES)) - 1], m
 
 
-def prereg_decide(results, prereg_path, corpus):
+def provenance_gate(rows, allow_mixed, md=False):
+    """p343: print the provenance summary (only when some row carries one) and return an error text when the rows of one task were graded by
+    different graders (mixed graders make a comparison meaningless), else None. --allow-mixed prints the same facts as a warning instead."""
+    provs = [(r, r["provenance"]) for r in rows if isinstance(r.get("provenance"), dict)]
+    if not provs:
+        return None
+
+    def vals(f):
+        return sorted({str(f(p)) for _, p in provs if f(p) is not None})
+    cli = lambda p: "%s %s" % ((p.get("host_cli") or {}).get("name"), (p.get("host_cli") or {}).get("version")) if isinstance(p.get("host_cli"), dict) else None
+    pre = lambda p: "%s@%s" % (p["prereg"].get("path"), str(p["prereg"].get("sha256"))[:12]) if isinstance(p.get("prereg"), dict) else None
+    lines = ["provenance: %d of %d row(s) carry it" % (len(provs), len(rows)),
+             "  repo commit:   " + ", ".join(v[:12] + ("+dirty" if any(p.get("repo_dirty") for _, p in provs if str(p.get("repo_commit")) == v) else "") for v in vals(lambda p: p.get("repo_commit"))),
+             "  graders:       " + ", ".join(v[:12] for v in vals(lambda p: p.get("grader_digest"))),
+             "  skill trees:   " + ", ".join(v[:12] for v in vals(lambda p: p.get("skill_tree"))),
+             "  host CLI:      " + ", ".join(vals(cli)),
+             "  model asked:   " + ", ".join(vals(lambda p: p.get("model_requested"))),
+             "  model used:    " + ", ".join(vals(lambda p: p.get("model_used"))),
+             "  prereg:        " + ", ".join(vals(pre)),
+             "  harness ver:   " + ", ".join(vals(lambda p: p.get("harness_version")))]
+    per = defaultdict(set)
+    for r, p in provs:
+        if p.get("grader_digest"):
+            per["%s/%s" % (r.get("skill"), r.get("task"))].add(p["grader_digest"])
+    mixed = sorted(k for k, v in per.items() if len(v) > 1)
+    for l in lines:
+        print(("> " if md else "") + l)
+    if not mixed:
+        return None
+    msg = "MIXED GRADERS: %d task(s) have rows graded by different grader digests (%s)" % (len(mixed), ", ".join(mixed[:5]) + (" ..." if len(mixed) > 5 else ""))
+    if allow_mixed:
+        print(("> " if md else "") + "WARNING: " + msg + " (--allow-mixed)")
+        return None
+    return msg + "; re-grade them with one grader (regrade.py) or pass --allow-mixed"
+
+
+def prereg_decide(results, prereg_path, corpus, allow_mixed=False):
     if prereg is None:
         raise RuntimeError("lib/prereg.py is not importable: --prereg cannot run")
     """-> exit code. Computes ONLY the preregistered contrast; raises prereg.Refused on any mismatch (the caller prints it and exits 3)."""
@@ -267,6 +307,9 @@ def prereg_decide(results, prereg_path, corpus):
     outside = len(rows) - len(sel)
     if not sel:
         raise prereg.Refused("no row of %s is in the preregistered host/tasks/arms" % results)
+    mixed = provenance_gate(sel, allow_mixed)
+    if mixed:
+        raise prereg.Refused(mixed)
     for fld in ("model", "sandbox", "language"):
         vals = sorted({str(r.get(fld) or "-") for r in sel})
         if len(vals) > 1:
@@ -308,6 +351,7 @@ def prereg_decide(results, prereg_path, corpus):
 
 def main(argv):
     if "--prereg" in argv or any(a.startswith("--prereg=") for a in argv):
+        allow = False
         pre, corpus, rest, it = [], os.path.join(os.path.dirname(os.path.abspath(globals().get("__file__", "report.py"))), "corpus"), [], iter(argv)
         for a in it:
             if a == "--prereg":
@@ -316,6 +360,8 @@ def main(argv):
                 pre.append(a.split("=", 1)[1])
             elif a == "--corpus":
                 corpus = next(it, "")
+            elif a == "--allow-mixed":
+                allow = True
             elif not a.startswith("--"):
                 rest.append(a)
             else:
@@ -325,11 +371,12 @@ def main(argv):
             print("report: REFUSED -- exactly one results file and ONE --prereg per decision (an ADOPT is never aggregated across rules)", file=sys.stderr)
             return 3
         try:
-            return prereg_decide(rest[0], pre[0], corpus)
+            return prereg_decide(rest[0], pre[0], corpus, allow)
         except prereg.Refused as e:
             print("report: REFUSED -- %s" % e, file=sys.stderr)
             return 3
     md = "--markdown" in argv
+    allow_mixed = "--allow-mixed" in argv
     score, args = "pass", []
     it = iter(argv)
     for a in it:
@@ -340,7 +387,7 @@ def main(argv):
         elif not a.startswith("--"):
             args.append(a)
     if len(args) != 1 or score not in SCORES:
-        print("usage: report.py <results.jsonl> [--markdown] [--score behaviour|format|pass]", file=sys.stderr)
+        print("usage: report.py <results.jsonl> [--markdown] [--score behaviour|format|pass] [--allow-mixed]", file=sys.stderr)
         return 2
     rows, bad = load(args[0])
     if bad:
@@ -358,6 +405,10 @@ def main(argv):
         else:
             kept_rows.append(r)
     rows = kept_rows
+    mixed = provenance_gate(rows, allow_mixed, md)
+    if mixed:
+        print("report: REFUSED -- %s" % mixed, file=sys.stderr)
+        return 3
     if not rows:
         print("report: every row of %s is of an invalid-for-contrast task (%d task(s)); nothing to compare" % (args[0], len(inval)), file=sys.stderr)
         return 2
