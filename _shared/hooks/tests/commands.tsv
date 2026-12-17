@@ -773,3 +773,67 @@ allow	allow	feature	rm -rf ~/dev/proj/node_modules
 ask	git-destructive	feature	git restore --source=HEAD~1 src/a.go
 ask	git-destructive	feature	git restore --staged --worktree file.go
 allow	allow	feature	git checkout feature
+allow	understood-construct	feature	((i++)); echo $i
+allow	understood-construct	feature	for ((;;)); do echo x; break; done
+allow	understood-construct	feature	if (( n > 1 )); then echo many; fi
+allow	understood-construct	feature	[[ "$x" =~ ^(a|b)$ ]] && echo yes
+allow	understood-construct	feature	args=(-v --flag "a b"); echo "${args[@]}"
+allow	understood-construct	feature	declare -a pats=(\n  'a|b'\n  "c)d"\n); echo ok
+allow	understood-construct	feature	case "$1" in a|b) echo ab ;; (c) echo c ;; *) echo other ;; esac
+allow	understood-construct	feature	case "$1" in\n  start) echo s ;;\n  stop) echo t ;;\nesac
+allow	understood-construct	feature	echo hi # a comment
+allow	understood-construct	feature	have() { command -v "$1" >/dev/null 2>&1; }
+allow	understood-construct	feature	x=$(pwd); echo $x
+allow	understood-construct	feature	find . -type f -name '*.tmp' -exec rm {} +
+ask	understood-hides-destructive	feature	((i++)); rm -rf /
+ask	understood-hides-destructive	feature	(( x = $(rm -rf /) ))
+ask	understood-hides-destructive	feature	[[ -n $(rm -rf /) ]] && echo yes
+ask	understood-hides-destructive	feature	args=($(rm -rf /)); echo ok
+ask	understood-hides-destructive	feature	case $x in a) rm -rf / ;; esac
+ask	understood-hides-destructive	feature	case $x in a) echo ok ;; *) rm -rf ~ ;; esac
+ask	understood-hides-destructive	feature	case $(rm -rf /) in a) echo ok ;; esac
+ask	understood-hides-destructive	feature	echo ok # note\nrm -rf $HOME
+ask	understood-hides-destructive	feature	for ((i=0;i<2;i++)); do rm -rf /; done
+ask	find-exec-rm	feature	find . -type f -exec rm {} \;
+ask	find-exec-rm	feature	find ~ -exec rm -f {} +
+ask	find-exec-rm	feature	find . -type f -execdir rm {} \;
+ask	docker-rmi	feature	docker rmi -f $(docker images -q)
+ask	docker-rmi	feature	docker image rm --force ubuntu
+ask	bypass-ansi-quote	feature	echo $'\'' ; rm -rf ~ #'
+ask	bypass-ansi-quote	feature	echo $'\'' #' ; rm -rf ~
+ask	bypass-dbl-bracket	feature	[[ -n x ]] ; rm -rf ~ ; [[ y ]]
+ask	bypass-dbl-bracket	feature	[[ a ; rm -rf ~ ; b ]]
+ask	bypass-dbl-bracket	feature	[[ a | rm -rf ~ | b ]]
+ask	bypass-dbl-bracket	feature	[[ x )]] ; rm -rf ~ ; [[ y ]]
+ask	bypass-arith	feature	((1)) ; rm -rf ~ ; ((2))
+ask	bypass-arith	feature	(( 1 #\n )) ; rm -rf ~
+ask	bypass-arith	feature	x=$((1 ; rm -rf ~ ; 2))
+ask	bypass-arith	feature	((1 & rm -rf ~ & 2))
+allow	understood-construct	feature	paths=("$a" "$b"); echo ok
+ask	bypass-comment	feature	echo x \#; rm -rf ~
+ask	bypass-comment	feature	echo `# `; rm -rf ~
+ask	bypass-comment	feature	echo x\\n#; rm -rf ~
+ask	bypass-comment	feature	echo $(# ); rm -rf ~
+ask	bypass-comment	feature	# it's\nrm -rf ~\n# it's
+ask	bypass-comment	feature	echo a `b # `; rm -rf ~
+ask	bypass-comment	feature	echo \ #x; rm -rf ~
+ask	bypass-comment	feature	echo x # c\nrm -rf ~
+allow	understood-construct	feature	ls # note
+allow	understood-construct	feature	# done\nls
+ask	bypass-comment	feature	echo $(true)# x'\nrm -rf ~\n# y'
+ask	bypass-comment	feature	echo ${x}# '\nrm -rf ~\n# '
+ask	bypass-comment	feature	echo <(:)#'\nrm -rf ~\n'
+ask	bypass-arith	feature	((rm -rf ~))
+ask	bypass-arith	feature	(( $(rm -rf ~) ))
+ask	bypass-arith	feature	((x[$(rm -rf ~)]))
+ask	bypass-arith	feature	x='a[$(rm -rf ~)]'; ((x))
+ask	bypass-arith	feature	x='a[$(rm -rf ~)]'; [[ $x -eq 1 ]]
+ask	bypass-arith	feature	x='a[$(date)]'; ((x))
+ask	bypass-comment	feature	# ((\nrm -rf ~\n# ))
+ask	bypass-comment	feature	# [[\nrm -rf ~\n# ]]
+ask	bypass-comment	feature	# case x in\nrm -rf ~\n# esac
+ask	bypass-comment	feature	# {\nrm -rf ~\n# }
+ask	bypass-arith	feature	x=a'['"$(rm -rf ~)"']'; ((x))
+ask	bypass-arith	feature	x=a'['"$(date)"']'; ((x))
+ask	bypass-arith	feature	x=1; let y=x+1
+ask	bypass-arith	feature	x=1; [[ $x -eq 1 ]] && echo ok

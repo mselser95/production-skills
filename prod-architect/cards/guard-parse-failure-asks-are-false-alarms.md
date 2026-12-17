@@ -6,7 +6,7 @@ thresholds: derived
 decision: whether a command the guard cannot parse or classify is asked about, and how the false alarms of a static shell check are triaged by reason
 tools: none
 alternatives: none
-related: guard-measure-overrefusal-on-real-commands, guard-false-ask-rate-budget, guard-repeat-ask-habituation, guard-heldout-corpus-hygiene
+related: guard-measure-overrefusal-on-real-commands, guard-false-ask-rate-budget, guard-repeat-ask-habituation, guard-heldout-corpus-hygiene, guard-recognize-before-judging, guard-delegate-parsing-to-a-real-shell-grammar, guard-fail-closed-on-the-undecided
 ---
 ## When
 Preconditions: the guard in `_shared/hooks/destructive-guard.py` is a static check over shell text and answers ask when it meets syntax it does not model (parentheses, `((`, a command name that is not literal).
