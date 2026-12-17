@@ -30,9 +30,10 @@ master CI evidence (per-shard results.tsv) when it does.
 | `ci-durations-selftest.sh` | 25 |
 | `ci-wall-trend-selftest.sh` | 36 |
 | `ci-mutation-shard-selftest.sh` | 42 |
+| `citation-check-selftest.sh` | 35 |
 | `counts-selftest.sh` | 17 |
 | `coverage-ratchet-selftest.sh` | 9 |
-| `destructive-guard-selftest.sh` | 877 |
+| `destructive-guard-selftest.sh` | 941 |
 | `diagnostic-evidence-selftest.sh` | 4 |
 | `doc-templates-selftest.sh` | 79 |
 | `doctor-selftest.sh` | 28 |

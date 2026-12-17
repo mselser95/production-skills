@@ -32,6 +32,10 @@ import subprocess
 import sys
 
 MAX_DEPTH = 6
+# Arithmetic EXPANSION `$(( ))` and a command substitution nested in another are still refused as unparsed until
+# the owner relabels the two pinned corpus rows (commands.tsv `echo $((1+2))`, `echo $(echo $(date))`):
+# True is the one-line flip, the relabel is the other.
+UNDERSTAND_ARITH_EXPANSION = False
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "ash", "fish"}
 class TooComplex(Exception):
     """The command uses shell syntax this guard does not model: it asks instead of guessing."""
@@ -48,6 +52,8 @@ CHECKED = {"rm", "git", "docker", "podman", "nerdctl", "kubectl", "oc", "terrafo
 SAFE_READONLY = {"ls", "cat", "echo", "true", "false", "pwd", "whoami", "id", "date", "head", "tail", "grep", "wc",
                  "printenv", "uname", "df", "du", "ps", "which", "stat", "file", "sort", "uniq", "hostname", "sleep",
                  "test", "env", "printf", "diff", "jq", "less", "more", "basename", "dirname", "realpath", "readlink"}
+FIND_UNFILTERED = {"-type", "-maxdepth", "-mindepth", "-depth", "-xdev", "-mount", "-L", "-P", "-H", "-follow",
+                   "-print", "-print0", "-true", "-d", "-a", "-and"}
 SCRIPT_RUNNERS = {"python", "python3", "node", "ruby", "perl", "php", "deno", "bun"}
 SQL_RE = re.compile(r"\bDROP\s+(TABLE|DATABASE|SCHEMA)\b|\bTRUNCATE\s+(TABLE\s+)?[\w\"'`.\[]", re.I)
 ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
@@ -136,12 +142,300 @@ def narrow_syntax(body):
     return body
 
 
+OPERATORS = sorted(SPLIT | REDIRECTS, key=len, reverse=True)
+
+
+def split_operators(t):
+    """A run of operator characters cut into operators the guard models (longest first), or the run itself
+    when some part is not one (the caller then refuses it as an unknown operator)."""
+    parts, i = [], 0
+    while i < len(t):
+        for op in OPERATORS:
+            if t.startswith(op, i):
+                parts.append(op)
+                i += len(op)
+                break
+        else:
+            return [t]
+    return parts
+
+
+class _Bail(Exception):
+    """A construct `understand` could not read to its end: the text stays as it was."""
+
+
+_AFTER_KW = re.compile(r"(?:^|[\s;&|({])(?:then|do|else|elif|if|while|until|!|time)$")
+_ARRAY_ASSIGN = re.compile(r"[A-Za-z_]\w*(?:\[[^\]\n]*\])?\+?=\(")
+
+
+def understand(s, judge=None):
+    """Read the constructs the tokenizer cannot, and say what they run. Arithmetic (`$(( ))`, `(( ))`),
+    `[[ ]]`, array assignments (`a=(...)`) and `case` heads and patterns never run anything themselves, so they
+    are replaced by a no-op word; the commands INSIDE a `case` clause stay in the text, in place. A command
+    substitution inside any of them is still found by find_subshells() on the original text, so what they
+    hold is judged by the normal rules. A construct that does not read to its end stays verbatim and the
+    tokenizer asks, as before."""
+    n = len(s)
+    if "$'" in s:  # ANSI-C quoting ends a quote where bash does and this scanner does not: read nothing
+        return s
+
+    def dq_end(j):
+        k = j + 1
+        while k < n:
+            if s[k] == "\\":
+                k += 2
+            elif s[k] == '"':
+                return k + 1
+            else:
+                k += 1
+        return -1
+
+    def sq_end(j):
+        k = s.find("'", j + 1)
+        return -1 if k < 0 else k + 1
+
+    def pmatch(i):
+        depth, j = 0, i
+        while j < n:
+            c = s[j]
+            if c == "\\":
+                j += 2
+                continue
+            if c == "'":
+                j = sq_end(j)
+                if j < 0:
+                    return -1
+                continue
+            if c == '"':
+                j = dq_end(j)
+                if j < 0:
+                    return -1
+                continue
+            if c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+                if depth == 0:
+                    return j
+            j += 1
+        return -1
+
+    def cmdpos(i):
+        j = i
+        while j > 0 and s[j - 1] in " \t\n":
+            if s[j - 1] == "\n":
+                return True
+            j -= 1
+        return j == 0 or s[j - 1] in ";&|({" or bool(_AFTER_KW.search(s[:j]))
+
+    def boundary(j):
+        return j >= n or s[j] in " \t\n;&|)}"
+
+    def plain_match(i):
+        """The ')' matching s[i] == '(' counting parentheses only (no quote or comment handling), else -1."""
+        depth = 0
+        for j in range(i, n):
+            if s[j] == "(":
+                depth += 1
+            elif s[j] == ")":
+                depth -= 1
+                if depth == 0:
+                    return j
+        return -1
+
+    def arith_end(i, is_for=False):
+        """s[i:i+2] == '((' : the index of the last ')' of an arithmetic `(( ... ))` whose body provably holds no
+        command (no '#', newline, ';' (a `for ((a;b;c))` header excepted), '&', '|', quote with a parenthesis in
+        it, single quote or backslash), else -1 (a nested subshell, or text kept verbatim)."""
+        m = plain_match(i)
+        if m < 0 or plain_match(i + 1) != m - 1:
+            return -1
+        body = s[i + 2:m - 1]
+        # strictly arithmetic: names, numbers, operators; `$name` / `${name}`; no quote, backtick, `$(`, `[`, `]`
+        # (an array subscript is evaluated as arithmetic and may run a command substitution)
+        if not re.fullmatch(r"[\w\s+\-*/%<>=!^~?:,()]*", re.sub(r"\$(?:\w+|\{\w+\})", "0", body)) and not (
+                is_for and ";" in body and re.fullmatch(r"[\w\s+\-*/%<>=!^~?:,();]*", re.sub(r"\$(?:\w+|\{\w+\})", "0", body))):
+            return -1
+        if judge and judge(body):  # sh / dash / ash read `((cmd))` as a nested subshell: it must be harmless as one
+            return -1
+        return m
+
+    def dbl_bracket_end(j):
+        """Index after the `]]` closing a `[[ ... ]]` that starts its interior at j, or -1 when the interior could
+        hold more than a test: an unquoted ';', newline, backtick, a '&' or '|' that is not `&&` / `||` (or a '|'
+        inside a regex group), an unbalanced ')'. The FIRST `]]` after blank or ')' closes it."""
+        depth = 0
+        while j < n:
+            c = s[j]
+            if c == "\\":
+                j += 2
+                continue
+            if c in "'\"":
+                j = sq_end(j) if c == "'" else dq_end(j)
+                if j < 0:
+                    return -1
+                continue
+            if c in ";\n`":
+                return -1
+            if c == "&" and s[j:j + 2] != "&&" and s[j - 1:j + 1] != "&&":
+                return -1
+            if c == "|" and depth == 0 and s[j:j + 2] != "||" and s[j - 1:j + 1] != "||":
+                return -1
+            if c == "(":
+                depth += 1
+            elif c == ")":
+                if depth == 0:
+                    return -1
+                depth -= 1
+            elif c == "]" and s.startswith("]]", j) and (s[j - 1] in " \t)") and boundary(j + 2) and depth == 0:
+                return j + 2
+            j += 1
+        return -1
+
+    def parse_case(i):
+        j = i + 4
+        while j < n and s[j] in " \t\n":
+            j += 1
+        while j < n and s[j] not in " \t\n":  # the word being matched
+            c = s[j]
+            if c == "\\":
+                j += 2
+            elif c == "'":
+                j = sq_end(j)
+            elif c == '"':
+                j = dq_end(j)
+            elif c == "$" and s.startswith("(", j + 1):
+                j = pmatch(j + 1) + 1
+                if j <= 0:
+                    raise _Bail()
+            elif c in ";&|()<>":
+                raise _Bail()
+            else:
+                j += 1
+            if j < 0:
+                raise _Bail()
+        while j < n and s[j] in " \t\n":
+            j += 1
+        if not (s.startswith("in", j) and boundary(j + 2)):
+            raise _Bail()
+        j += 2
+        bodies = []
+        while True:
+            while j < n and s[j] in " \t\n":
+                j += 1
+            if j >= n:
+                raise _Bail()
+            if s.startswith("esac", j) and boundary(j + 4):
+                return "true ; " + " ; ".join(bodies) + " ;", j + 4
+            if s[j] == "(":
+                j += 1
+            start, d = j, 0
+            while j < n:
+                c = s[j]
+                if c == "\\":
+                    j += 2
+                    continue
+                if c == "'" or c == '"':
+                    j = sq_end(j) if c == "'" else dq_end(j)
+                    if j < 0:
+                        raise _Bail()
+                    continue
+                if c == "(":
+                    d += 1
+                elif c == ")":
+                    if d == 0:
+                        break
+                    d -= 1
+                elif d == 0 and c in ";\n&<>":
+                    raise _Bail()
+                j += 1
+            if j >= n:
+                raise _Bail()
+            bare = re.sub(r"""'[^']*'|"(?:\\.|[^"\\])*\"""", "", re.sub(r"\s*\|\s*", "|", s[start:j].strip()))
+            if re.search(r"\s", bare):  # a pattern has no unquoted blanks: this is not one
+                raise _Bail()
+            body, j, term = run(j + 1, True)
+            if term is None:
+                raise _Bail()
+            bodies.append(body)
+
+    def run(i, in_case):
+        out, depth = [], 0
+        while i < n:
+            c = s[i]
+            if c == "\\":
+                out.append(s[i:i + 2])
+                i += 2
+            elif c == "'" or c == '"':
+                k = sq_end(i) if c == "'" else dq_end(i)
+                k = n if k < 0 else k
+                out.append(s[i:k])
+                i = k
+            elif UNDERSTAND_ARITH_EXPANSION and s.startswith("$((", i) and arith_end(i + 1) > 0:
+                out.append("0")
+                i = plain_match(i + 1) + 1
+            elif s.startswith("((", i) and (cmdpos(i) or re.search(r"(?:^|[\s;&|({])for\s*$", s[:i])) and \
+                    arith_end(i, bool(re.search(r"(?:^|[\s;&|({])for\s*$", s[:i]))) > 0:
+                out.append("true")
+                i = plain_match(i) + 1
+            elif s.startswith("[[", i) and cmdpos(i) and i + 2 < n and s[i + 2] in " \t\n":
+                k = dbl_bracket_end(i + 2)
+                if k > 0:
+                    out.append("true")
+                    i = k
+                else:
+                    out.append("[[")
+                    i += 2
+            elif (i == 0 or s[i - 1] in " \t\n;&|({") and (m := _ARRAY_ASSIGN.match(s, i)):
+                k = pmatch(m.end() - 1)
+                if k < 0:
+                    out.append(c)
+                    i += 1
+                else:
+                    out.append(s[i:m.end() - 2].rstrip("+") + "=")
+                    i = k + 1
+            elif s.startswith("case", i) and i + 4 < n and s[i + 4] in " \t\n" and cmdpos(i):
+                try:
+                    text, k = parse_case(i)
+                except _Bail:
+                    out.append("case")
+                    i += 4
+                else:
+                    out.append(text)
+                    i = k
+            elif in_case and depth == 0 and (s.startswith(";;", i) or s.startswith(";&", i)):
+                return "".join(out), i + (3 if s.startswith(";;&", i) else 2), "sep"
+            elif in_case and depth == 0 and s.startswith("esac", i) and boundary(i + 4) and cmdpos(i):
+                return "".join(out), i, "esac"
+            else:
+                if c == "(":
+                    depth += 1
+                elif c == ")":
+                    depth = max(0, depth - 1)
+                out.append(c)
+                i += 1
+        return "".join(out), i, None
+
+    try:
+        return run(0, False)[0]
+    except (_Bail, RecursionError):
+        return s
+
+
+
 def tokenize(text):
     text = text.replace("\\\n", " ").replace("\n", " ; ")
     lex = shlex.shlex(text, posix=True, punctuation_chars=True)
     lex.whitespace_split = True
     lex.commenters = ""
-    toks = list(lex)
+    toks = []
+    for t in lex:
+        if re.fullmatch(r"[();<>|&]+", t) and t not in SPLIT and t not in REDIRECTS:
+            if not UNDERSTAND_ARITH_EXPANSION and ("((" in t or "))" in t):
+                raise TooComplex("unknown operator %r" % t)
+            toks.extend(split_operators(t))  # `);` `))` `()` `(<`: runs of operators the guard knows one by one
+        else:
+            toks.append(t)
     segs, cur, depth = [], [], 0
     for t in toks:
         if re.fullmatch(r"[();<>|&]+", t) and t not in SPLIT and t not in REDIRECTS:
@@ -240,6 +534,8 @@ def unwrap(seg):
             opt_wrapper = True
             while i < len(seg) and seg[i].startswith("-"):
                 i += 1
+        elif b == "command" and i + 1 < len(seg) and seg[i + 1] in ("-v", "-V", "-pv", "-pV"):
+            return [], False, None, why  # `command -v NAME` looks a name up: it runs nothing
         elif b in ("command", "builtin", "nohup", "time", "exec", "stdbuf", "setsid", "caffeinate", "unbuffer"):
             i += 1
             while i < len(seg) and seg[i].startswith("-"):
@@ -549,6 +845,8 @@ def check_docker(args, via_xargs):
         return R("docker volume rm (deletes persisted data)", "found-docker-volume-rm", "found", "docker volume rm", " ".join(pos[2:5]))
     if pos[0] == "compose" and pos[1:2] == ["down"] and ("v" in shorts or "--volumes" in longs):
         return R("docker compose down --volumes (deletes persisted data)", "found-docker-compose-down", "found", "docker compose down --volumes", "")
+    if (pos[0] == "rmi" or pos[:2] in (["image", "rm"], ["image", "remove"])) and ("f" in shorts or "--force" in longs):
+        return R("docker image removal with --force (images in use are removed too)", "found-docker-rmi", "found", "docker rmi -f", " ".join(pos[1:5]) or "images read from stdin")
     verb = pos[0]
     rest = pos[1:]
     if verb == "container" and rest[:1] in (["rm"], ["kill"]):
@@ -662,6 +960,18 @@ def check_program(argv, cwd, via_xargs, assigned):
 
 # ---------------------------------------------------------------- driver
 
+def is_arith_body(body):
+    """`(...)`: the body of a `$(( ))` whose first parenthesis closes at its very last character."""
+    if not (body.startswith("(") and body.endswith(")")):
+        return False
+    depth = 0
+    for k, ch in enumerate(body):
+        depth += 1 if ch == "(" else -1 if ch == ")" else 0
+        if depth == 0:
+            return k == len(body) - 1
+    return False
+
+
 def find_subshells(text):
     """Bodies of $( ), <( ), >( ) (balanced, quote-aware) and backticks; nested ones are found on recursion."""
     out, i, n = [], 0, len(text)
@@ -689,7 +999,11 @@ def find_subshells(text):
                 elif d == ")":
                     depth -= 1
                 j += 1
-            out.append(text[i + 2:j - 1] if depth == 0 else text[i + 2:])
+            body = text[i + 2:j - 1] if depth == 0 else text[i + 2:]
+            if UNDERSTAND_ARITH_EXPANSION and c == "$" and depth == 0 and is_arith_body(body):
+                i += 3  # `$(( ))` is arithmetic: look inside it for command substitutions, not for a command
+                continue
+            out.append(body)
             i = j
         else:
             i += 1
@@ -712,14 +1026,63 @@ def TOO_COMPLEX(e):
     return R("command too complex to analyze (%s)" % e, "unparsed-parenthesis", "unparsed", "unbalanced parentheses")
 
 
+def comment_risk(text):
+    """A reason to ask when a `#` that COULD start a comment (the start of the text, or after a blank, a separator,
+    `)` or `}`; outside the plain quotes) has anything on its line but letters, digits and `. , : _ / = + @ % -`:
+    shlex does not know comments, bash does, and a quote or a bracket opened there can pair with one on a later line
+    and hide the lines between (`# it's` ... `# it's`, `# ((` ... `# ))`). Comment text is NEVER deleted: it stays
+    in the input and is read like any other text, and a comment of plain words cannot open anything."""
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "\\":
+            i += 2
+        elif c in "'\"":
+            j = i + 1
+            while j < n and text[j] != c:
+                j += 2 if (c == '"' and text[j] == "\\") else 1
+            i = j + 1
+        elif c == "#" and (i == 0 or text[i - 1] in " \t\n;&|()}"):
+            j = text.find("\n", i)
+            if not re.fullmatch(r"[A-Za-z0-9 \t.,:_/=+@%-]*", text[i + 1:n if j < 0 else j]):
+                return R("a comment holding more than words (it can open a quote or a construct the next lines close)", "unparsed-comment", "unparsed", "a # whose line holds anything but letters, digits and . , : _ / = + @ % -")
+            i += 1
+        else:
+            i += 1
+    return None
+
+
+ASSIGNMENT = re.compile(r"(?:^|[\s;&|(])[A-Za-z_]\w*\+?=")
+ARITH_TEST = re.compile(r"\[\[[^\n]*?\s-(?:eq|ne|lt|le|gt|ge)\s")
+LET_WORD = re.compile(r"(?:^|[\s;&|(])let\s")
+
+
+def arith_var_risk(text):
+    """bash evaluates a variable named in `(( ))`, `let` or an arithmetic `[[ a -eq b ]]` as an expression, and
+    `a[$(cmd)]` in its value runs cmd. The guard does not follow values: a command line that has ANY assignment AND any
+    arithmetic context asks (so arithmetic is never read as harmless next to an assignment). A value set elsewhere
+    (the environment, an earlier command) is out of scope: this is a mistake-guard, not a boundary."""
+    if (("((" in text or LET_WORD.search(text) or ARITH_TEST.search(text))) and ASSIGNMENT.search(text):
+        return R("an assignment on a line with arithmetic (the variable may hold a command substitution)", "unparsed-arith-var", "unparsed", "arithmetic on a line that assigns a variable")
+    return None
+
+
 def analyze(text, cwd, depth=0):
     """Return the first reason string for a destructive command in `text`, or None."""
     if not text.strip():
         return None
     if depth > MAX_DEPTH:
         return R("command nested too deeply to analyse", "unparsed-depth", "unparsed", "nested more than %d levels deep" % MAX_DEPTH)
+    if re.search(r"\$'[^']*\\'", text):  # `$'\''`: bash ends the quote where shlex does not, so what follows is hidden from us
+        return R("ANSI-C quote with an escaped quote (the guard and the shell read it differently)", "unparsed-quote", "unparsed", "a $'...\\'...' quote it cannot read as the shell does")
     body, heredocs = strip_heredocs(text)
-    body = narrow_syntax(body)
+    why_comment = comment_risk(body)
+    if why_comment:
+        return why_comment
+    why_arith = arith_var_risk(body)
+    if why_arith:
+        return why_arith
+    body = narrow_syntax(understand(body, lambda b: analyze(b, cwd, depth + 1)))
     unparsed = False
     try:
         segs = tokenize(body)
@@ -815,6 +1178,10 @@ def analyze(text, cwd, depth=0):
             why = check_program(inner, cwd, False, env)
             if why:
                 return why
+            if inner and base(inner[0]) == "rm" and not any(
+                    a.startswith("-") and a not in FIND_UNFILTERED for a in argv[1:k]):
+                # `find ... -exec rm` with nothing to select by (no -name, -path, -newer, -mtime ...) deletes every file
+                return R("find -exec rm (deletes every match)", "found-find-exec-rm", "found", "find -exec rm", " ".join(find_roots(argv, k)))
             if inner and base(inner[0]) == "rm" and {"r", "R"} & set(flags_of(inner[1:])[1]):
                 # an unbounded recursive delete: judge it by where find starts
                 for root in find_roots(argv, k):

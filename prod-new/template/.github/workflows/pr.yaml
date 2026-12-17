@@ -376,9 +376,9 @@ jobs:
     needs: [build-binary]
     runs-on: ubuntu-latest
     permissions:
-      id-token: write
+      id-token: write # OIDC token for Sigstore keyless signing of the attestation
       contents: read
-      attestations: write
+      attestations: write # store the build-provenance / SBOM attestation
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -398,7 +398,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      attestations: read
+      attestations: read # fetch the attestation to verify it
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

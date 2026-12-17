@@ -115,11 +115,18 @@ found vs unparsed, and per session the top reason's share; `--check` exits 1 whe
 `--min-asks` asks has one reason above 25% of them (the budget of the paper's rule 3). The hash of a short, guessable
 command can be brute-forced: treat the log as local data, not for sharing.
 
-Held-out result with the split (`heldout-run.py`, 1,421 labelled-allow commands, false asks by kind): found 2
-(0.14%, Wilson 95% [0.04%, 0.51%]), unparsed 384 (27.02% [24.78%, 29.39%]); on the `plain` stratum (950 commands)
-found 1 (0.11% [0.02%, 0.59%]), unparsed 84 (8.84% [7.20%, 10.82%]). Of the 386 false asks 99.5% are the guard giving
-up, not a destructive construct. The 5% budget on plain commands is therefore a parser-coverage problem (operators,
-parentheses, non-literal command names), not a rule problem.
+Held-out result with the split (`heldout-run.py`, 1,421 labelled-allow commands, false asks by kind), before and
+after the parser learned `(( ))`, `[[ ]]`, array assignments, `case` blocks, operator runs (`);`) and
+`command -v` (p335): before, 386 false asks (27.16%, Wilson 95% [24.92%, 29.54%]; 384 unparsed) and on the `plain`
+stratum (950 commands) 85 (8.95% [7.29%, 10.93%]); after, 304 (21.39% [19.34%, 23.60%]) and on `plain` 68 (7.16%
+[5.69%, 8.98%], over the 5% budget). With `UNDERSTAND_ARITH_EXPANSION` on (one line, after the owner relabels two
+pinned corpus rows): 300 (21.11%), `plain` 67 (7.05%). The parser only removes text it can prove holds no command: a
+`[[ ]]` or `(( ))` body with a `;`, `&`, `|`, newline or `#` stays verbatim, a `(( ))` body must be strictly
+arithmetic AND harmless read as a subshell, and a text with `$'..\'..'` asks. Comment text is never deleted: a
+word-start `#` whose line holds anything but letters, digits and `. , : _ / = + @ % -` asks (`unparsed-comment`),
+because shlex ignores comments and a quote or bracket opened there pairs with one on a later line (`# it's` ...
+`# it's` hid the lines between, already so on master before p335). Arithmetic next to any assignment on the same
+line asks (`unparsed-arith-var`). Every understood construct still has its contents judged.
 
 ## Install (a consumer's settings, project or user level)
 
@@ -181,3 +188,10 @@ aggregate by re-running it; a rule is added from the threat model, and the numbe
 spends the corpus (the next corpus is v3). First measurement and its comparison with v1's 88%:
 `notes/cycles/2026-12-16-guard-recall-v2.md`.
 
+
+Known non-goal (p335): bash evaluates a variable named in `(( ))` or `[[ -eq ]]` as an arithmetic expression, and an
+array subscript in it runs a command substitution (`x='a[$(rm -rf ~)]'; ((x))`). The guard asks only when the SAME
+command line assigns a value holding `$(`, a backtick or `[` and also has such a context (`unparsed-arith-var`). A
+value set elsewhere (the environment, an earlier command, a file that is sourced) is outside its threat model: it is a
+mistake-guard, not a boundary. In sh / dash / ash `((cmd))` is a nested subshell, so an elided `(( ))` body is also
+analysed as a command and kept verbatim (an ask) when that finds anything.
