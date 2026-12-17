@@ -3881,3 +3881,83 @@ Owner approved all four pending decisions ("si a todo. autorizado").
   denied by the safety classifier -> owner decision. Intermittent "per-language branches" failure in monorepo-root-ci part a
   under load (unreproduced). Runner-speed covariate refit (>=30 runs). Private vulnerability reporting (owner).
   prod-new confirmatory run (owner).
+
+## Batch 81 (2026-12-16 morning .. 15:50) — runner dataset started, grader sandbox on Linux, private GOTMPDIR, five master reds fixed forward
+Source: master log 858f3bbd..origin/master (no merges) and the 2026-12-16 notes. Times are commit times of 12-16.
+- CI/CD: runner-dataset.py accumulates runner.tsv + job wall + suite walls per (run, shard) (5a2f5459: 128 rows, 4 runs; then
+  fdce86dc +32 rows, 8263c5d7 5 -> 8 runs 96 rows, 2c2d698a 16 runs 320 rows). ci-wall-trend.py (42390bdc): per-day runs, green %,
+  reruns, transient reds, run wall and max shard p50/p90, queue wait; rows 12-09..12-15; green % was 30.0 and 26.2 on 12-11 and 12-12
+  with 41 and 44 cancelled runs, 77.4 on 12-15 (note ci-wall-trend). Private GOTMPDIR per suite beside the private GOCACHE
+  (d554cd00, 4608a911, 9a2f0040). make stress / stress-suite.sh proves a suite under owned, verified-killed CPU noise (f4a1b016).
+  Pinned-tool downloads retry transient failures (1f779d05). Decision card ci-shard-sizing-when-runners-differ-in-speed (6f7d5cbe).
+  Cards: Gonzalez-Ibarra-Sahni LPT on uniform processors, Blumofe-Leiserson work stealing, DOIs Crossref-verified (c43f823c).
+  suite-inputs: mutation-baseline-selftest narrowed to 3 traced files + tools (a1469fb7). Master reds fixed forward: e1b5107c
+  (java-b timeout id race, 07b18064; guard scope bug blocking its own fix, ddb03bb8; PREPUSH_RED_MASTER leak, 90f2e397), 8c2a03e9
+  (land-lock case 16 whole-second boundary, 8eacea01), 05431daf (fetch-pinned retries), fd1f67db (integration-train part c count,
+  b344ea0d), bash-portability-selftest red from 4608a911 (STATORDER, a21bbedf). Clock-verdict: race-classes selftest event-ordered
+  (b443f9a4), land-lock capture wait polls liveness (90f95f2f).
+- Security: grader sandbox Linux parity via Landlock + seccomp, no root, fail closed, logged opt-out (9f075db1); 4 review findings
+  closed before landing (abstract unix sockets, io_uring denied, no /dev/tty grant: 2b4df8cf). Template: release gate bypass via any
+  v* tag (HIGH) fixed by a reachability gate + pushed-digest scan (4f86e493); release.yaml pushes to GHCR, verify job bound to the
+  pushed digest (fb5c27d9, SLSA gap 1); packages: write only on the release path (e567f701); persist-credentials: false on every
+  template checkout, strict check vendored (fa3b7f10). land-lock capture file is a private 0600 mktemp, cause words only
+  (9e9a1aa9, MEDIUM finding). Lint rules: no grep -q under pipefail (40ccdae5).
+- Papers: five flaky-test sources registered (survey, FlakeFlagger, iDFlakies, Shaker, DeFlaker), card ci-flaky-detection-under-load,
+  note flaky-tests-under-load (e1b5107c).
+- Open: see "Open debt" under batch 82.
+
+## Batch 82 (2026-12-16 16:16 .. 21:03) — destructive-guard graded on unseen commands, eval validity gates, shard-count reversal; master tip efa52b73
+Source: master log through efa52b73 and notes/cycles + notes/papers 2026-12-16-*. Only numbers present in a note or commit.
+- SE papers: five flaky-test sources (note flaky-tests-under-load); seven eval construct-validity sources (Bean, Zhu, Zheng, Sclar,
+  Nosek, Simmons, Golchin; abstracts fetched), four eval cards, note eval-construct-validity (eae1cd71); four model-validity sources
+  (Calotoiu, McIntosh-Kamei, Schermann, Leitner-Cito; DOIs Crossref-verified), four cards, note model-extrapolation (3344dce5);
+  five guardrail false-positive sources (OR-Bench, Johnson, Akhawe-Felt, Anderson, Allamanis), five guard cards, note: grade the
+  guard on unseen commands, ask means a destructive construct, budget and vary rep (e273f3e9).
+- System design: pipeline graph `_shared/pipeline.yaml` (every edge cited) + pipeline-lint.py gate, R42 (9b40fe57); review and
+  incident repair loops bounded at 3 rounds (2871400c); bootstrap -> prod-spec hand-off and prod-new verify loop bounded at
+  PROD_MAX_ITERATIONS with escalation (00bd1903). Review-findings schema + validate-findings.py (2d9a6a26); validator rejects
+  empty/short/in-word quotes (74565d50); prod-review emits schema records after the prose and validates before reporting (6b34cf08);
+  formats for findings report, IMPLEMENTED block, ADR (8dc60572). SKILL.md ceiling 20,000 chars (warn 16,000) (5c926dc2);
+  eager load prod-new 62027 -> 7351 tokens, prod-bootstrap 18393 -> 7382 (ee631b46, note eager-load); SKILL.md headroom moves
+  prod-new 19973 -> 18550 chars, prod-bootstrap 19857 -> 18981 (56724a37; 16,000 target not reachable without moving rules).
+  skill-frontmatter-lint + license/metadata.version on every skill (1cdf2df9). Decision cards: ci-fetching-pinned-artifacts-from-
+  third-party-registries (44f5b0d2), CI concurrency on the trunk (1b248058).
+- Security: destructive-command guard hook (1c4c46de), then 9 hardening rounds on p292 (blunt fail-closed rules, parsed-argv move
+  detection, su/runuser, 6b3083f5..1fd9921e). Held-out corpus p306 (9bc9b599): 1423 real commands, 34.2% false asks [31.8,36.7],
+  0 misses (strata: plain single 11.8%, compound 62.0%, function defs 100%); the in-house 8% was not reproduced. Narrowing
+  (1e794502) 34.2% -> 27.1%. Independent recall corpus p318 (9614fa73): 234 bases from upstream docs, 5536 rows, recall 61.1%
+  [54.7,67.1] per base (scope listed 89.3%, scope unlisted 10.7%; alias 0 of 220 asked, open by design). Rules added for the missed
+  families (c984f112) and `git checkout -- <path>` / `git restore <path>` ask (c0f33ea5). Proprietary LICENSE (d4f21464).
+- CI/CD: EVIDENCE_SHARDS 32 -> 16 (4851e0f0) MEASURED SLOWER and reverted (87c83063): run wall median 385 s (348-418) at 16 vs
+  334 s (319-364) at 32; 16 shards slower in about 80% of pairs. Shard model per regime + extrapolation guard (24b84d39, note
+  shard-model-regimes: recommended N 20, shard-phase end 198 s (155..221) vs 207 s (188..304) at 32; paired gain -10 s (-21..+2)),
+  fitted weight sums guarded, makespan floor, fit age-checked (38d3d61a). Runner dataset to 59 runs, 1725 rows (49 at 32 shards,
+  10 at 16), calib refit data bar (30) met (3a62cfd2). ci-verified-by.py (e55af9cf): 77.8% of master pushes have their own verdict
+  (400 of 514), 22.2% do not; 9 of 54 red onsets (17%) had 2-3 suspects; bisect via pr.yaml workflow_dispatch with own
+  bisect-<sha> group (00074863); db job takes no needs, guard gates selftests/fast/mutation-plan (efa52b73). Reds fixed forward:
+  fec925ba (buildkit pre-pull mirror fallback 4781789e, 42678ceb, 6edf479d), 180d796a (Docker Hub via mirror.gcr.io + retry,
+  8a41e769), 3fbf2c3d and 4b896775 (skill-impact-selftest git identity / GITMAINT), 3059c501 (elixir-b 2-TERM count, e431df5c: stress
+  30 runs / 24 noise, 0 failed), 4add5c76 (kotlin-d stubborn client, e8d0b1e8).
+- Benchmarking / eval: eight DEV pressure tasks + preregistered note (b937f6cd); p290 run (f51201e7): USD 22.60 for 144 valid cells,
+  verdict ADOPT by the rule met literally, H1 vs bases not supported; skill 7/9 vs bare 0/9 on the 3 non-excluded tasks. Grader
+  format bias (9ca50d24): that verdict is on `pass` (includes format), re-grade pending; checks tagged behaviour|format, regrade.py,
+  raw answers kept. External-skills A/B (2c3346a0): 48 cells USD 5.68, 20 prod-review cells invalid (grader exit 1, cause
+  with_nomaint refusing GIT_CONFIG_COUNT, fixed 541082ad); valid cells 7 per arm overlap, no conclusion. Live trigger eval
+  (5c4b7a6c) and live A/B of test-synth/db-expert description edits REJECTED, held-out top-1 1.000 -> 0.975, descriptions unchanged
+  (16bbff0a). Sealed routing held-out batch 2: 136 items (d2db64cd). Eval validity gates: controls + preregistration (f16635a2):
+  26 of 36 tasks pass their controls (prod-implement 11/11, prod-spec 2/10, prod-new 13/15). Grader construct fixes (069dda97).
+  skill-impact ledger, 30 backfilled A/B rows, CUT rule, 39-case selftest (efcd8805); R43 (77b377e7). Benign precision tasks: six
+  prod-review benign tasks, benign FAIL rate shown next to recall (166e9039). p326 preregistration of the 4-arm remeasure written
+  before any live call (7c5b7804).
+- Open debt:
+  - template build/attest split;
+  - guard families not covered (alias by design; unlisted-scope families such as shred, truncate, rsync --delete, git reflog
+    expire, filter-branch, docker volume rm, wipefs per the recall note, c984f112 added rules for some only);
+  - recall corpus v1 spent (the held-out corpus cannot be reused to tune the rules);
+  - the elixir-b cause not reproduced locally (e431df5c is a test-count fix, stress 0 of 30 failed);
+  - the 2 prod-new tasks invalid-for-contrast (10 of 36 tasks fail controls; 8 are prod-spec grader construct bugs, 069dda97 fixes
+    the plan-task and policy-stop ones);
+  - the live re-measure in progress (p326, preregistered 7c5b7804, no result yet);
+  - the db dispatch guard (efa52b73 / 00074863, p323: db job without needs, bisect dispatch);
+  - past pressure verdict (skill 7/9 vs bare 0/9, p = 0.016) to re-grade on behaviour; description edits need a fresh held-out
+    (batch 2 is sealed, unspent); SKILL.md prod-new headroom 16,000 target not reached.
