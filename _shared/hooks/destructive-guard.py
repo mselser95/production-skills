@@ -1642,13 +1642,13 @@ def analyze(text, cwd, depth=0):
         # a here-string may be a script whatever reads it (a shell, `source`, `busybox sh`, `xargs sh`); only a reader that
         # just shows or filters it is exempt (the corpus labels `cat <<< 'rm -rf /' > notes.txt` allow)
         if "<<<" in raw_seg and not (orig_argv and base(orig_argv[0]) in HERESTRING_READERS):
-            if orig_argv and base(orig_argv[0]) in SCRIPT_RUNNERS and not any(x.startswith("-") and x != "-" for x in orig_argv[1:2]):
-                return R("a script fed on stdin to an interpreter (%s)" % base(orig_argv[0]), "unparsed-herestring-script", "unparsed", "a here-string script for an interpreter it cannot read", base(orig_argv[0]))
             for k, t in enumerate(raw_seg[:-1]):
                 if t == "<<<":
                     why = analyze(raw_seg[k + 1], cwd, depth + 1)
-                    if why:  # found or unparsed: whatever reads it (source, `.`, eval, xargs, an interpreter, a command it does not know)
+                    if why:
                         return why
+            # whatever reads it and is not a plain filter may run it: no argv shape excuses it, an interpreter's language is not read here
+            return R("a here-string fed to a program that may run it (%s)" % (base(orig_argv[0]) if orig_argv else "?"), "unparsed-herestring-script", "unparsed", "a here-string for a program that may run it as a script", base(orig_argv[0]) if orig_argv else "")
         if any(base(t) in DB_CLIENTS for t in orig_argv):
             db_gate = True
             if base(argv[0]) in DB_CLIENTS:
@@ -1664,6 +1664,8 @@ def analyze(text, cwd, depth=0):
     for prefix, hbody in heredocs:
         pw = prefix.split()
         db_words.append(hbody)
+        if any(base(w) in SCRIPT_RUNNERS | {"source", ".", "eval", "xargs", "busybox", "env"} for w in pw):
+            return R("a heredoc script fed to an interpreter or a runner (%s)" % " ".join(pw[:2]), "unparsed-heredoc-script", "unparsed", "a heredoc script for a program that runs it and whose language is not read here", " ".join(pw[:2]))
         why = analyze(hbody, cwd, depth + 1)  # whatever command it feeds
         if why:
             return why

@@ -955,7 +955,7 @@ allow	near-miss-review	feature	aws --foo bar s3 ls
 allow	near-miss-review	feature	helm --foo bar list
 allow	near-miss-review	feature	kubectl --foo bar get pods
 # p346 blunt DELETE rule: a DELETE asks unless its string is simple (no quote, no comment marker, one statement, a WHERE after it)
-ask	rule:found-sql-delete	feature	psql <<< "DELETE FROM t"
+ask	shell-diff:herestring-psql	feature	psql <<< "DELETE FROM t"
 ask	rule:found-sql-delete	feature	psql -c "DELETE" -c "FROM t"
 ask	rule:found-sql-delete	feature	psql -c "DELETE FROM t WHERE x = '--'"
 ask	rule:found-sql-delete	feature	psql -c "DELETE FROM t WHERE y = '/*'"
@@ -976,7 +976,6 @@ ask	shell-diff:X10	feature	sh <<< "rm -rf /"
 ask	shell-diff:X10	feature	zsh <<<"rm -rf ~"
 ask	shell-diff:X10	feature	dash <<< 'git push --force origin x'
 ask	shell-diff:heredoc-to-bash	feature	bash <<EOF\nrm -rf ~\nEOF
-allow	near-miss-shelldiff	feature	dash <<< 'echo hi'
 allow	near-miss-shelldiff	feature	ls \\n  -la
 allow	near-miss-shelldiff	feature	git status \\n  --short
 # p346 third-review shapes: a comment ending in a backslash, exec with combined options, a here-string read by anything
@@ -1004,3 +1003,9 @@ ask	shell-diff:heredoc-xargs	feature	xargs sh -c <<EOF\nrm -rf ~\nEOF
 ask	shell-diff:herestring-eval	feature	eval <<< 'rm -rf ~'
 allow	near-miss-shelldiff	feature	wc -w <<< "a b"
 allow	near-miss-shelldiff	feature	jq . <<< "$JSON"
+# p346 fifth review: no option excuses an interpreter reading a here-string or a heredoc
+ask	shell-diff:herestring-python-u	feature	python3 -u <<< 'import shutil; shutil.rmtree("/")'
+ask	shell-diff:herestring-perl-w	feature	perl -w <<< 'system("rm -rf ~")'
+ask	shell-diff:herestring-node	feature	node --no-warnings <<< 'require("fs").rmSync("/")'
+ask	shell-diff:herestring-ruby	feature	ruby -W0 <<< 'FileUtils.rm_rf("/")'
+ask	shell-diff:heredoc-python	feature	python3 -u <<EOF\nimport shutil\nshutil.rmtree('/')\nEOF

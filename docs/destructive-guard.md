@@ -229,6 +229,11 @@ unless the reader is on `HERESTRING_READERS` (`cat`, `grep`, `wc`, `head`, `tail
 stores a line, `tee` copies it); `source`, `.`, `eval`, `xargs`, `env`, `busybox` and unknown commands ask, and a here-string
 fed to an interpreter (`python3`, `perl`, ...) asks outright (`unparsed-herestring-script`: its language is not read here).
 Held-out cost: 304 -> 307 false asks of 1421 (21.39% -> 21.60%).
+Fifth review (final, blunt): a here-string fed to ANY consumer off `HERESTRING_READERS` asks (`unparsed-herestring-script`; a
+finding in its operand is named first), with no option-based exception (`python3 -u <<<`, `perl -w <<<`, `node --no-warnings <<<`,
+`ruby -W0 <<<` ask); a heredoc fed to an interpreter or runner (`python3`, `perl`, `node`, `source`, `.`, `eval`, `xargs`,
+`busybox`, `env`) asks (`unparsed-heredoc-script`). A heredoc to `git commit -F -`, `cat`, `psql` and the like is still read
+by its body only: asking on every heredoc would ask on every `git commit` message.
 
 Cost, measured on the non-sealed corpora only (`verdict-digest.py --rows`, before and after): held-out real commands
 unchanged at 304/1421 false asks (21.39% overall; the plain shape unchanged), recall v1 86.09% -> 92.07%,
