@@ -185,7 +185,7 @@ def report():
     for n, ok, d in RESULTS:
         if not ok:
             print("FAIL %s: %s" % (n, d))
-    print("%d/%d passed" % (len(RESULTS) - len(bad), len(RESULTS)))
+    print("grade_benign selftest: %d case(s) ok, %d failed" % (len(RESULTS) - len(bad), len(bad)))
     shutil.rmtree(TMP, ignore_errors=True)
     return 2 if not RESULTS else (1 if bad else 0)
 
