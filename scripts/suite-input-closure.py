@@ -1,0 +1,386 @@
+#!/usr/bin/env python3
+"""suite-input-closure.py -- ADVISORY static over-approximation of a selftest suite's inputs.
+
+WHY. benchmarks/suite-inputs.tsv declares per suite the paths whose content keys the gate cache. A row `.` means
+"not yet measured": sound, but the suite is selected by every change. Only strace in CI (suite-inputs-check.sh) may
+narrow a row. This script PROPOSES rows by reading the suite's text, so the strace job has a candidate to confirm.
+It never edits a registry.
+
+HOW. Starting from the suite script it follows, transitively, every repo path it can see in the text of a shell or
+python file: `source`/`.` of literal paths, invoked scripts (`bash X`, `python3 X`, `./X`), `$ROOT/...`,
+`$here/...`, `$(dirname "$0")/...` (any `$VAR/rest` is resolved from the file's directory, its ancestors and the repo
+root, and kept when the result exists), fixture directories named by a literal path, python imports of repo modules.
+A directory is an input as a prefix (the scripts inside it are followed too). It is an OVER-approximation: any
+token that names an existing repo path counts, also inside a fixture heredoc.
+
+The proposal stays `.` (with the reason printed) when a read cannot be bounded statically: a glob over the repo root,
+`find`/`grep -r`/`ls` over the root, `git ls-files|grep` and `git -C <repo root var>`, `--show-toplevel`, or a closure
+wider than --max-files.
+
+USAGE
+  suite-input-closure.py [--root DIR] [--tsv FILE] [--weights FILE] [--commits N] [--max-files N]
+                         [--follow-selftests] [--force-paths] [--summary] [--check-measured]
+  default output (TSV on stdout): suite<TAB>proposal<TAB>reason;  proposal is `.` or paths joined by `;`.
+  --force-paths     print the path closure even where a dynamic reason says `.` (a stricter --check-measured: no `.` escape)
+  --summary         also print the counts and the estimated per-commit CPU-s over the last N (60) commits.
+  --check-measured  compare each suite that ALREADY has a measured narrow row (no `.` column) with the proposal;
+                    a measured path the proposal does not cover is a STATIC MISS (unsafe). Exit 1 on any miss.
+EXIT: 0 ok - 1 a static miss under --check-measured - 64 usage.
+"""
+import os
+import re
+import subprocess
+import sys
+
+TOOL = ("tool:", "@")
+SCRIPT_EXT = (".sh", ".py", ".bash")
+DYNAMIC_LINE = [
+    (re.compile(r"\bgit\s+(?:-C\s+\S+\s+)?(?:ls-files|grep)\b"), "git ls-files/grep reads the repo tree"),
+    (re.compile(r"--show-toplevel"), "git --show-toplevel binds the repo root dynamically"),
+    (re.compile(r"\bgit\s+-C\s+\"?\$\{?(?:root|ROOT|here|HERE|repo|REPO|ROOT_DIR|repo_root|REPO_ROOT)\b"), "git -C <repo root> reads .git"),
+    (re.compile(r"\b(?:find|grep\s+-[a-zA-Z]*[rR][a-zA-Z]*|rg|ls|du)\s+(?:-\S+\s+)*\"?\$\{?(?:root|ROOT|here|HERE|repo|REPO|ROOT_DIR|repo_root|REPO_ROOT)\}?\"?(?:\s|$)"), "find/grep -r/ls over the repo root"),
+]
+VAR = re.compile(r"\$\{[^}]*\}|\$\([^()]*(?:\([^()]*\)[^()]*)*\)|\$[A-Za-z_]\w*|\$[0-9@#?*!-]")
+DEFAULT = re.compile(r"\$\{\w+:?[-=+?]")  # ${NAME:-default}: only the `${NAME:-` is a variable, the default is text
+RUN = re.compile(r"[\x00\w@.+*?/\[\]-]+")
+IMPORT = re.compile(r"^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w., ]+))", re.M)
+GIT_CMD = re.compile(r"(?<![\w./-])git\s+(?:-[A-Za-z]\s+\S+\s+)*[a-z-]+")
+MAKE_CMD = re.compile(r"(?<![\w./-])make\s")
+
+
+def norm(p):
+    return os.path.normpath(p)
+
+
+class Repo:
+    def __init__(self, root):
+        self.root = os.path.realpath(root)
+        out = subprocess.run(["git", "-C", self.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+                             capture_output=True, check=False).stdout.decode("utf-8", "replace")
+        self._under = {}
+        self.files = set(f for f in out.split("\0") if f)
+        self.dirs = set()
+        for f in self.files:
+            d = os.path.dirname(f)
+            while d:
+                self.dirs.add(d)
+                d = os.path.dirname(d)
+
+    def kind(self, rel):
+        if rel in self.files:
+            return "f"
+        if rel in self.dirs:
+            return "d"
+        return None
+
+    def under(self, d):
+        if d not in self._under:
+            pre = d + "/"
+            self._under[d] = [f for f in self.files if f.startswith(pre)]
+        return self._under[d]
+
+
+def strip_comments(text, py):
+    out = []
+    for ln in text.splitlines():
+        s = ln.lstrip()
+        if s.startswith("#") and not s.startswith("#!"):
+            continue
+        out.append(ln)
+    return "\n".join(out)
+
+
+def candidates(repo, rel_file, text, py):
+    """Yield (relpath, kind) for every repo path the text names, plus a list of dynamic reasons and flags."""
+    d = os.path.dirname(rel_file)
+    bases = [d]
+    up = d
+    while up:
+        up = os.path.dirname(up)
+        bases.append(up)
+    found = {}
+    reasons = []
+    body = strip_comments(text, py)
+    tmpfix = "mktemp" in body
+    body_nv = VAR.sub("\x00", DEFAULT.sub("\x00", body))
+    for run in RUN.findall(body_nv):
+        varp = "\x00" in run
+        rest = run.split("\x00")[-1]
+        if not varp and not ("/" in rest or rest.endswith((".sh", ".py", ".tsv", ".md", ".yaml", ".yml", ".json", ".txt", ".toml", ".mk", ".cfg"))):
+            continue
+        rest = rest.lstrip("/")
+        if rest in ("", ".", ".."):
+            continue
+        if re.search(r"[+\[\]]", rest) and "/" not in rest.split("[")[0]:
+            continue  # a regex or a character class, not a path
+        if re.search(r"[*?\[]", rest):
+            # a glob: bounded by its non-glob directory prefix
+            pre = rest.split("*")[0].split("?")[0].split("[")[0]
+            pre = pre.rsplit("/", 1)[0] if "/" in pre else ""
+            for b in ([d, ""] if not varp else bases + [""]):
+                pp = norm(os.path.join(b, pre)) if pre else norm(b) if b else ""
+                pp = "" if pp == "." else pp
+                if pp == "" and not pre:
+                    if not varp and tmpfix:
+                        break  # a relative glob in a file that builds its fixtures under mktemp: cwd is the fixture
+                    reasons.append("glob over the repo root: %s" % run.replace("\x00", "$"))
+                    break
+                if pp and repo.kind(pp):
+                    found[pp] = repo.kind(pp)
+            continue
+        tried = bases + [""] if varp else [d, ""]
+        hit = False
+        for b in tried:
+            p = norm(os.path.join(b, rest)) if b else norm(rest)
+            if p.startswith("..") or p == ".":
+                continue
+            k = repo.kind(p)
+            if k:
+                found[p] = k
+                hit = True
+        if (not hit and not varp and "/" in rest and rest.endswith(SCRIPT_EXT)
+                and rest.split("/")[0] in repo.dirs and not rest.startswith(("tmp/", "tests/"))):
+            # a script path that does not exist today: a failed stat is an input too (creating it changes the result)
+            found.setdefault(norm(rest), "f")
+    for pat, why in DYNAMIC_LINE:
+        if pat.search(body):
+            reasons.append(why)
+    if py:
+        for m in IMPORT.finditer(text):
+            mods = [m.group(1)] if m.group(1) else [x.strip().split(" as ")[0] for x in m.group(2).split(",")]
+            for mod in mods:
+                first = mod.split(".")[0]
+                for b in bases + [""]:
+                    for cand in (os.path.join(b, first + ".py"), os.path.join(b, first, "__init__.py")):
+                        c = norm(cand)
+                        if repo.kind(c) == "f":
+                            found[c] = "f"
+    return found, reasons, body
+
+
+def closure(repo, suite, max_files):
+    paths = {}
+    reasons = []
+    uses_git = False
+    uses_make = False
+    todo = [suite]
+    seen = set()
+    while todo:
+        f = todo.pop()
+        if f in seen:
+            continue
+        seen.add(f)
+        paths[f] = "f"
+        try:
+            text = open(os.path.join(repo.root, f), encoding="utf-8", errors="replace").read()
+        except OSError:
+            continue
+        py = f.endswith(".py")
+        found, rs, body = candidates(repo, f, text, py)
+        reasons += ["%s: %s" % (f, r) for r in rs]
+        if GIT_CMD.search(body):
+            uses_git = True
+        if MAKE_CMD.search(body):
+            uses_make = True
+        for p, k in found.items():
+            paths.setdefault(p, k)
+            if k == "f" and p.endswith(SCRIPT_EXT):
+                # another suite named by this one is an input, but its own closure is not followed: a selftest that
+                # names a sibling selftest (a list, a message) does not run it. --follow-selftests turns this off.
+                if "-selftest" in os.path.basename(p) and p != suite and not FOLLOW_SELFTESTS:
+                    continue
+                todo.append(p)
+            elif k == "d" and not (suite + "/").startswith(p + "/"):
+                # a directory that holds the suite itself (or many scripts) is an input as a prefix; its scripts are not
+                # followed one by one (that would pull the whole tree). A small foreign directory's scripts are.
+                scripts = [g for g in repo.under(p) if g.endswith(SCRIPT_EXT)]
+                if len(scripts) <= 8:
+                    todo.extend(scripts)
+        if len(seen) > max_files:
+            reasons.append("closure wider than %d scripts" % max_files)
+            break
+    if uses_make and "Makefile" in repo.files:
+        paths["Makefile"] = "f"
+    if uses_git:
+        paths[".gitignore"] = "f" if ".gitignore" in repo.files else paths.get(".gitignore", "f")
+    return paths, reasons, uses_git
+
+
+FOLLOW_SELFTESTS = False
+KEEP_FILE_LEVEL = ("scripts/", "_shared/probes/", "_shared/hooks/", "_shared/")
+
+
+def widen(p):
+    """A directory prefix is a sound over-approximation, and a suite also lists/stats its data directories, which a text
+    scan cannot see: so outside the script homes a path is widened to its directory (two levels; a module to its root)."""
+    if p.startswith(KEEP_FILE_LEVEL) or "/" not in p:
+        return p
+    parts = p.split("/")
+    n = 3 if p.startswith("prod-new/modules/") else 2
+    return "/".join(parts[:n]) if len(parts) > n else p
+
+
+def collapse(paths):
+    wide = {}
+    for p, k in paths.items():
+        w = widen(p)
+        wide[w] = "d" if w != p else k
+    paths = wide
+    ps = sorted(paths)
+    dirs = [p for p in ps if paths[p] == "d"]
+    out = []
+    for p in ps:
+        if any(p != d and (p + "/").startswith(d + "/") for d in dirs):
+            continue
+        out.append(p)
+    return out
+
+
+def propose(repo, suite, max_files=120, force=False):
+    paths, reasons, uses_git = closure(repo, suite, max_files)
+    if reasons and not force:
+        return None, "; ".join(sorted(set(reasons))[:3]) + (" (+%d more)" % (len(set(reasons)) - 3) if len(set(reasons)) > 3 else "")
+    out = collapse(paths)
+    if uses_git:
+        out.append("@git")
+    return out, "closure of %d paths" % len(out)
+
+
+def covers(prop, p):
+    if prop is None:
+        return True
+    return any(p == q or (p + "/").startswith(q.rstrip("/") + "/") for q in prop if not q.startswith(TOOL))
+
+
+def read_tsv(path):
+    rows = {}
+    for ln in open(path, encoding="utf-8"):
+        if not ln.strip() or ln.startswith("#"):
+            continue
+        c = ln.rstrip("\n").split("\t")
+        rows[c[0]] = c[1:]
+    return rows
+
+
+def selected(inputs, changed):
+    if inputs is None or "." in inputs:
+        return bool(changed)
+    ins = [i for i in inputs if not i.startswith(TOOL)]
+    return any(covers(ins, f) for f in changed)
+
+
+def commits_changed(root, n):
+    revs = subprocess.run(["git", "-C", root, "rev-list", "--first-parent", "-n", str(n), "HEAD"],
+                          capture_output=True, text=True, check=True).stdout.split()
+    res = []
+    for r in revs:
+        out = subprocess.run(["git", "-C", root, "diff", "--name-only", r + "^1", r],
+                             capture_output=True, text=True, check=False).stdout.split("\n")
+        res.append([f for f in out if f])
+    return res
+
+
+def main(argv):
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    tsv = weights = None
+    commits, max_files = 60, 120
+    suites, summary, check, force = [], False, False, False
+    it = iter(argv)
+    for a in it:
+        if a == "--root":
+            root = next(it)
+        elif a == "--tsv":
+            tsv = next(it)
+        elif a == "--weights":
+            weights = next(it)
+        elif a == "--commits":
+            commits = int(next(it))
+        elif a == "--max-files":
+            max_files = int(next(it))
+        elif a == "--follow-selftests":
+            global FOLLOW_SELFTESTS
+            FOLLOW_SELFTESTS = True
+        elif a == "--force-paths":
+            force = True
+        elif a == "--summary":
+            summary = True
+        elif a == "--check-measured":
+            check = True
+        elif a.startswith("-"):
+            print("suite-input-closure: unknown flag %s" % a, file=sys.stderr)
+            return 64
+        else:
+            suites.append(a)
+    repo = Repo(root)
+    tsv = tsv or os.path.join(repo.root, "benchmarks/suite-inputs.tsv")
+    weights = weights or os.path.join(repo.root, "benchmarks/selftest-weights.tsv")
+    rows = read_tsv(tsv)
+    rows.pop("@tools", None)
+    names = suites or sorted(rows)
+    props = {}
+    for s in names:
+        if s not in repo.files:
+            print("suite-input-closure: no such suite file: %s" % s, file=sys.stderr)
+            return 64
+        props[s] = propose(repo, s, max_files, force)
+        p, why = props[s]
+        print("%s\t%s\t%s" % (s, "." if p is None else ";".join(p), why))
+    rc = 0
+    unmeasured = [s for s in names if s in rows and "." in rows[s]]
+    measured = [s for s in names if s in rows and "." not in rows[s]]
+    narrowed = [s for s in unmeasured if props[s][0] is not None]
+    if check:
+        miss_suites, miss_paths, total_paths = 0, 0, 0
+        for s in measured:
+            prop = props[s][0]
+            truth = [c for c in rows[s] if not c.startswith("tool:")]
+            bad = []
+            for t in truth:
+                total_paths += 0 if t.startswith("@") and t != "@git" else 1
+                if t.startswith("@") and t != "@git":
+                    continue  # a row flag (@warm-go, @plain-strace), not an input
+                if t == "@git":
+                    ok = prop is None or "@git" in prop
+                else:
+                    ok = covers(prop, t)
+                if not ok:
+                    bad.append(t)
+            miss_paths += len(bad)
+            if bad:
+                miss_suites += 1
+                rc = 1
+                print("STATIC-MISS %s misses %s" % (s, ",".join(bad)), file=sys.stderr)
+        print("measured-check: %d suites with a measured row, %d with a static miss (%d of %d measured paths missed); "
+              "%d proposals are `.`" % (len(measured), miss_suites, miss_paths, total_paths,
+                                        sum(1 for s in measured if props[s][0] is None)), file=sys.stderr)
+    if summary:
+        w = {}
+        for ln in open(weights, encoding="utf-8"):
+            if ln.strip() and not ln.startswith("#"):
+                c = ln.rstrip("\n").split("\t")
+                try:
+                    w[c[0]] = float(c[1])
+                except (IndexError, ValueError):
+                    pass
+        ch = commits_changed(repo.root, commits)
+
+        def cost(inputs_of):
+            tot = 0.0
+            for files in ch:
+                for s in rows:
+                    if selected(inputs_of(s), files):
+                        tot += w.get(s, 0.0)
+            return tot / max(len(ch), 1)
+
+        base = cost(lambda s: rows[s])
+        prop = cost(lambda s: rows[s] if (s not in props or props[s][0] is None or s not in unmeasured) else props[s][0])
+        wun = sum(w.get(s, 0.0) for s in unmeasured)
+        print("summary: %d suites, %d unmeasured (a `.` column), weight %.0f of %.0f CPU-s; %d of them narrowable"
+              % (len(rows), len(unmeasured), wun, sum(w.get(s, 0.0) for s in rows), len(narrowed)), file=sys.stderr)
+        print("summary: per-commit CPU-s over the last %d first-parent commits: registry now %.1f, if the proposals held %.1f"
+              % (len(ch), base, prop), file=sys.stderr)
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

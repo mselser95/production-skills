@@ -1,0 +1,39 @@
+# 2026-12-17 -- static input closure for suite-inputs rows (p390)
+
+## Finding (scout, last 60 master commits)
+188 of 217 suites in `benchmarks/suite-inputs.tsv` carry a `.` column (not yet measured), weight 4193 of ~4700 CPU-s. The content
+gate therefore selects about 87% of the CPU on every commit and saves about 13%. The 29 narrow rows cost a median of 19 CPU-s per commit.
+
+## What landed
+`scripts/suite-input-closure.py` is an ADVISORY static over-approximation. It never edits a registry: only strace in CI
+(`suite-inputs-check.sh`) may narrow a row. For each suite it follows, transitively, `source`/`.`, invoked repo scripts
+(`bash X`, `python3 X`, `./X`, `$here/..`, `${VAR:-$here/..}`), fixture paths named literally, python imports of repo modules.
+A path outside `scripts/` and `_shared/` is widened to its directory (two levels, a module to its root) because a suite also
+lists and stats its data directories. A script path that does not exist today is kept (a failed stat is an input). `make` adds
+`Makefile`; any `git` adds `.gitignore` and `@git`. A sibling selftest it names is an input but is not followed (a list or a message is
+not a run; `--follow-selftests` turns that off). It stays `.` with a printed reason on: a glob over the repo root, find/grep -r/ls over
+the root, `git ls-files|grep`, `git -C <root var>`, `--show-toplevel`, a closure wider than 120 scripts.
+`scripts/tests/suite-input-closure-selftest.sh` (13 cases: source chain, invoke, fixture dir, python import, three dynamic
+cases, sibling, check-measured, a mutation that drops the transitive step -> RED).
+
+Run: `python3 -I -B scripts/suite-input-closure.py --check-measured --summary > proposals.tsv` (about 35 s, no strace).
+
+## Numbers (master 388940f0, 60 first-parent commits, changed files = `git diff <c>^1 <c>`, weights from selftest-weights.tsv)
+- Narrowable of the 188 unmeasured: 49 (the other 139 stay `.`; the top reasons are a glob over the repo root, `--show-toplevel`
+  in a shared probe, `git ls-files`). 56 of 217 suites have a narrow proposal counting the measured ones.
+- Per-commit CPU-s over the last 60 commits: registry now 4269, if the 49 proposals held 3294 (-23%). The big mass is still `.`: the
+  closure of the shared probes (check-registries, acceptance-coverage, assemble.py) reads the repo tree.
+- SAFETY: 29 suites already have a measured narrow row, 94 measured paths. Static misses (a measured path the proposal does not
+  cover): 0 of 29 suites, 0 of 94 paths. Only 7 of the 29 get a non-`.` proposal, so that check alone is weak; the stricter
+  `--check-measured --force-paths` (print the path closure even where a reason says `.`) is also 0 of 94. One miss showed up on the
+  way (a failed stat of `scripts/check-registries.sh`, which does not exist in this tree) and the missing-script rule fixed it.
+  The bar "zero misses" holds, but 29 rows is a small sample and the registry's narrow rows are the easy suites: the confirmation
+  below is what makes a proposal usable.
+
+## Next step (human only: `.github/**`)
+A CI job that straces the PROPOSED suites to confirm. Per shard, for each suite with a proposal: write the proposed row to a scratch
+tsv (path columns + the shared `@tools` row), run `scripts/suite-inputs-check.sh --tsv <scratch> <suite>` in the trace-shard plan; the
+verdicts are `ok` (the proposal covers every read: it may be committed as the row), `UNDECLARED-READ` (the proposal is too narrow, the
+output names the missing paths: widen it, and count it as a static miss in the next version of this script), `UNTRACED`/`TRACE-FAULT`
+(no verdict). Commit only rows with `ok`; copy the TOOL columns from that CI trace output, never from the local run. Order the job by
+`weight x (rate of selection)` so the heaviest suites are confirmed first.
