@@ -25,7 +25,7 @@
 
 SHELL := /usr/bin/env bash
 PROBES := _shared/probes
-.PHONY: help suite stress suite-status forward-clock grype-db-bump pin-drift hooks doctor prepush prepush-registry prepush-summary prepush-hygiene repo-policy check-fast verify ci-status land ci-durations ci-wall-trend weights-from-ci selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants flake-ledger shard-model-fit shard-plan-check runner-dataset
+.PHONY: help suite stress suite-status forward-clock grype-db-bump pin-drift hooks doctor prepush prepush-registry prepush-summary prepush-hygiene repo-policy zizmor check-fast verify ci-status land ci-durations ci-wall-trend weights-from-ci selftests lint actionlint gates tcb evidence template-digest mutation mutation-baseline selftest-weights invariants token-report token-baseline skill-weight-baseline eval eval-extras eval-leg eval-live db-test host-live-smoke kill-durability-crud-mutants flake-ledger shard-model-fit shard-plan-check runner-dataset
 
 help:
 	@echo "doctor      read-only environment check (python3+PyYAML under -I, shellcheck, actionlint/gitleaks pins, go, hooks, docker/strace/gh/ssh info); one line per item with the fix; exit 1 if a REQUIRED one is missing"
@@ -94,6 +94,10 @@ prepush-summary:
 # GREPQ-UNDER-PIPEFAIL, portably (gate-hygiene's own scan is blind on macOS): the guard runs it over the changed shell; this target over the guard itself.
 prepush-hygiene:
 	@bash scripts/prepush-hygiene.sh scripts/prepush-guard.sh
+
+# MANUAL lane, not a gate of check-fast or CI (wiring it into pr.yaml is a follow-up, notes/cycles/2026-12-16-zizmor-audit.md): zizmor over our workflows and the template's, failing on a finding outside benchmarks/zizmor-baseline.tsv.
+zizmor:
+	@bash scripts/zizmor-check.sh
 
 # SECURITY.md and .github/dependabot.yml exist; dependabot parses and covers github-actions.
 repo-policy:
