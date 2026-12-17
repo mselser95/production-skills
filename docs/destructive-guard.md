@@ -181,3 +181,16 @@ aggregate by re-running it; a rule is added from the threat model, and the numbe
 spends the corpus (the next corpus is v3). First measurement and its comparison with v1's 88%:
 `notes/cycles/2026-12-16-guard-recall-v2.md`.
 
+
+## Sealed recall corpus v3 (guard-tuning rule)
+
+v2 is half-spent: its per-family results are published (`notes/cycles/2026-12-16-guard-recall-v2.md`) and the next
+rules target those families, so the after-fix measurement needs a corpus nobody tuning the guard has seen.
+`_shared/hooks/tests/sealed/v3/` is that corpus. It adds families v1 and v2 lacked (containers and orchestration,
+package managers removing system packages, git history rewriting, filesystem attributes and ACLs, cron and systemd
+deletions, archive extraction overwriting, Windows paths from WSL) and nine shapes (plain, env prefix, `time`,
+`nice`, `xargs -I{}`, here-doc to `sh`, `eval`, a function, `$( )` capture), each row with a URL and section from
+official docs or tldr-pages. The same rule holds: v3 may only be RUN, by a measuring agent, never by the agent that
+edits the rules; the rule-writer never reads `recall-v3.tsv` or `gen-recall-v3.py`, never passes `--reveal`, never
+tunes against the aggregate. The baseline on master's guard: `notes/cycles/2026-12-16-guard-recall-v3.md`; the
+claim of a later measurement is the delta, not the level.
