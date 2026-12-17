@@ -30,6 +30,7 @@ _shared/probes/probe-wiring-selftest.sh	33
 _shared/probes/prove-mutation-selftest.sh	8
 _shared/probes/provenance-headers-selftest.sh	2
 _shared/probes/race-classes-selftest.sh	3
+_shared/probes/recall-v2-selftest.sh	3
 _shared/probes/replay-corpus-shape-selftest.sh	1
 _shared/probes/row-catalogue-selftest.sh	2
 _shared/probes/row-vacuity-sweep-selftest.sh	2
