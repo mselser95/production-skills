@@ -95,7 +95,7 @@ prepush-summary:
 prepush-hygiene:
 	@bash scripts/prepush-hygiene.sh scripts/prepush-guard.sh
 
-# MANUAL lane, not a gate of check-fast or CI (wiring it into pr.yaml is a follow-up, notes/cycles/2026-12-16-zizmor-audit.md): zizmor over our workflows and the template's, failing on a finding outside benchmarks/zizmor-baseline.tsv.
+# MANUAL lane, not a gate of check-fast or CI (CI runs the ONLINE variant in pr.yaml `fast`: scripts/zizmor-check.sh --online, p337; notes/cycles/2026-12-16-zizmor-audit.md): zizmor over our workflows and the template's, failing on a finding outside benchmarks/zizmor-baseline.tsv.
 zizmor:
 	@bash scripts/zizmor-check.sh
 

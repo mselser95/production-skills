@@ -58,4 +58,12 @@ t nothing-analysed-red 1 --baseline "$S/empty.tsv" "$S/none"
 t real-tree-green 0
 # CI forces colour (GITHUB_ACTIONS); the analysed-file count must not depend on it (master red fdef8f94: ANSI codes hid "audit: zizmor:")
 CLICOLOR_FORCE=1 GITHUB_ACTIONS=true t forced-colour-green 0 --baseline "$S/empty.tsv" "$S/clean"
+# --online (p337) needs a token: without one it is exit 2, never a silent offline run (the online audits are what it exists for); the
+# network audits themselves are proven by hand with a read-only token (notes/cycles/2026-12-16-zizmor-audit.md), CI has no token here.
+env -u GH_TOKEN -u GITHUB_TOKEN bash "$chk" --online --baseline "$S/empty.tsv" "$S/clean" >"$S/o" 2>&1; rc=$?
+if [[ $rc -eq 2 ]] && grep -q "needs GH_TOKEN" "$S/o"; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL online-without-token-exit-2 (rc=$rc)"; cat "$S/o"; fi
+env -u GH_TOKEN -u GITHUB_TOKEN bash "$chk" --online --update --baseline "$S/empty.tsv" "$S/clean" >"$S/o" 2>&1; rc=$?
+if [[ $rc -eq 2 ]]; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL online-update-without-token-exit-2 (rc=$rc)"; cat "$S/o"; fi
+env -u GH_TOKEN -u GITHUB_TOKEN bash "$chk" --baseline "$S/empty.tsv" "$S/clean" >"$S/o" 2>&1; rc=$?
+if [[ $rc -eq 0 ]]; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL offline-needs-no-token (rc=$rc)"; cat "$S/o"; fi
 echo "zizmor-check-selftest: $ok ok, $fail failed"; [[ $fail -eq 0 ]]
