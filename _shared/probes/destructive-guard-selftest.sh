@@ -164,7 +164,7 @@ print(r[0]["decision"], r[0]["kind"], r[0]["reason"], len(r[0]["cmd_sha256"]) ==
 PY
 )
 [[ "$d" == "ask found found-push-force True allow none unparsed True True" ]] && ok "log fields: decision, kind, reason id, hashes, session" || fail "log fields: $d"
-printf '{"tool_name":"Bash","cwd":"%s","tool_input":{"command":"rm -rf /"}}' "$tmp" | DESTRUCTIVE_GUARD_LOG="$tmp/no/such/dir/g.jsonl" python3 -I "$hook" 2>"$tmp/err" | grep -q '"ask"' && ok "unwritable log: still asks" || fail "unwritable log changed the decision"
+o=$(printf '{"tool_name":"Bash","cwd":"%s","tool_input":{"command":"rm -rf /"}}' "$tmp" | DESTRUCTIVE_GUARD_LOG="$tmp/no/such/dir/g.jsonl" python3 -I "$hook" 2>"$tmp/err"); [[ "$o" == *'"ask"'* ]] && ok "unwritable log: still asks" || fail "unwritable log changed the decision"
 n0=$(wc -l < "$tmp/g.jsonl"); printf '{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}' | DESTRUCTIVE_GUARD_DISABLE=1 DESTRUCTIVE_GUARD_LOG="$tmp/g.jsonl" python3 -I "$hook"; [[ $(wc -l < "$tmp/g.jsonl") -eq $n0 ]] && ok "DISABLE=1 logs nothing" || fail "disabled guard logged"
 
 # 6. the report: per-reason counts and the 25% per-session budget
