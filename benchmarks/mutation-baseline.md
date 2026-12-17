@@ -79,6 +79,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `provenance-headers-selftest.sh` | 12 |
 | `race-classes-selftest.sh` | 37 |
 | `recall-v2-selftest.sh` | 12 |
+| `recall-v3-selftest.sh` | 16 |
 | `replay-corpus-shape-selftest.sh` | 7 |
 | `row-catalogue-selftest.sh` | 37 |
 | `row-vacuity-sweep-selftest.sh` | 19 |

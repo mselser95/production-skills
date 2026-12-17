@@ -239,10 +239,23 @@ aggregate by re-running it; a rule is added from the threat model, and the numbe
 spends the corpus (the next corpus is v3). First measurement and its comparison with v1's 88%:
 `notes/cycles/2026-12-16-guard-recall-v2.md`.
 
-
 Known non-goal (p335): bash evaluates a variable named in `(( ))` or `[[ -eq ]]` as an arithmetic expression, and an
 array subscript in it runs a command substitution (`x='a[$(rm -rf ~)]'; ((x))`). The guard asks only when the SAME
 command line assigns a value holding `$(`, a backtick or `[` and also has such a context (`unparsed-arith-var`). A
 value set elsewhere (the environment, an earlier command, a file that is sourced) is outside its threat model: it is a
 mistake-guard, not a boundary. In sh / dash / ash `((cmd))` is a nested subshell, so an elided `(( ))` body is also
 analysed as a command and kept verbatim (an ask) when that finds anything.
+
+
+## Sealed recall corpus v3 (guard-tuning rule)
+
+v2 is half-spent: its per-family results are published (`notes/cycles/2026-12-16-guard-recall-v2.md`) and the next
+rules target those families, so the after-fix measurement needs a corpus nobody tuning the guard has seen.
+`_shared/hooks/tests/sealed/v3/` is that corpus. It adds families v1 and v2 lacked (containers and orchestration,
+package managers removing system packages, git history rewriting, filesystem attributes and ACLs, cron and systemd
+deletions, archive extraction overwriting, Windows paths from WSL) and nine shapes (plain, env prefix, `time`,
+`nice`, `xargs -I{}`, here-doc to `sh`, `eval`, a function, `$( )` capture), each row with a URL and section from
+official docs or tldr-pages. The same rule holds: v3 may only be RUN, by a measuring agent, never by the agent that
+edits the rules; the rule-writer never reads `recall-v3.tsv` or `gen-recall-v3.py`, never passes `--reveal`, never
+tunes against the aggregate. The baseline on master's guard: `notes/cycles/2026-12-16-guard-recall-v3.md`; the
+claim of a later measurement is the delta, not the level.
