@@ -155,8 +155,8 @@ jobs:
     needs: [production-gates]
     permissions:
       contents: read
-      id-token: write
-      attestations: write
+      id-token: write # OIDC token for Sigstore keyless signing of the attestation
+      attestations: write # store the build-provenance / SBOM attestation
     uses: ./.github/workflows/build-attest.yaml
     with:
       image-tag: svc:${{ github.sha }}

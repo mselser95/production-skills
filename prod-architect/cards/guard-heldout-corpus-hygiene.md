@@ -6,7 +6,7 @@ thresholds: derived
 decision: how the corpus that grades the guard is built so that it is not the corpus the rules were written against, and not full of near duplicates
 tools: none
 alternatives: none
-related: guard-measure-overrefusal-on-real-commands, guard-false-ask-rate-budget, guard-repeat-ask-habituation, guard-parse-failure-asks-are-false-alarms
+related: guard-measure-overrefusal-on-real-commands, guard-false-ask-rate-budget, guard-repeat-ask-habituation, guard-parse-failure-asks-are-false-alarms, guard-differential-test-against-real-shells
 ---
 ## When
 Preconditions: a rule of `_shared/hooks/destructive-guard.py` is tuned on one corpus and the result is reported on another, and the second corpus is extracted from this repository's own workflows, Makefiles and scripts.

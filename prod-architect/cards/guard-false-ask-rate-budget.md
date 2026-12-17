@@ -6,7 +6,7 @@ thresholds: derived
 decision: what false-ask rate the guard may have before its asks stop being read, and which share of asks must be real
 tools: none
 alternatives: none
-related: guard-measure-overrefusal-on-real-commands, guard-repeat-ask-habituation, guard-parse-failure-asks-are-false-alarms, guard-heldout-corpus-hygiene
+related: guard-measure-overrefusal-on-real-commands, guard-repeat-ask-habituation, guard-parse-failure-asks-are-false-alarms, guard-heldout-corpus-hygiene, guard-fail-closed-on-the-undecided
 ---
 ## When
 Preconditions: a human answers each ask of `_shared/hooks/destructive-guard.py` in a coding session, and the guard's rate of asks on harmless commands is measured by `_shared/hooks/tests/heldout-run.py`.
