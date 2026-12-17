@@ -5,7 +5,7 @@
 # thought of; zizmor is a second opinion from a maintained rule set (notes/cycles/2026-12-16-zizmor-audit.md has the triage).
 #   zizmor-check.sh [--baseline FILE] [--update] [--online] [PATH...]
 # --online (p337): drop --offline so zizmor's network audits run too (impostor-commit, ref-confusion, known-vulnerable-actions,
-# stale-action-refs, archived-uses, ref-version-mismatch). They need a token: GH_TOKEN (else GITHUB_TOKEN) from the environment, read-only is
+# stale-action-refs, archived-uses, ref-version-mismatch). They need a token: GH_TOKEN from the environment, read-only is
 # enough; it is exported to zizmor as GH_TOKEN and never printed. No token -> exit 2 (an online check that silently went offline is a check of
 # less). A finding the offline baseline lacks is accepted only by benchmarks/zizmor-online-baseline.tsv (the online-only rows; --online --update
 # rewrites that file with exactly the findings the main baseline does not accept). Offline runs ignore that file.
@@ -55,8 +55,8 @@ fi
 
 zflags=(--offline)
 if [[ $online -eq 1 ]]; then
-  tok="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
-  [[ -n "$tok" ]] || { echo "zizmor-check: --online needs GH_TOKEN or GITHUB_TOKEN in the environment (read-only is enough)" >&2; exit 2; }
+  tok="${GH_TOKEN:-}"
+  [[ -n "$tok" ]] || { echo "zizmor-check: --online needs GH_TOKEN in the environment (read-only is enough)" >&2; exit 2; }
   export GH_TOKEN="$tok"; unset tok; zflags=()
 fi
 out=$(mktemp "${TMPDIR:-/tmp}/zizmor-out.XXXXXX"); trap 'rm -f "$out"' EXIT
