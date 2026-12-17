@@ -168,3 +168,16 @@ then added from the threat model (what the command destroys), and `truncate` / `
 allowed (two older corpus cases label them ordinary work). The owner then decided `git checkout -- <path>` and
 `git restore <path>` ask (three corpus cases relabelled allow to ask). Still open on purpose: aliases, `git branch -f`, `git tag -d`, `rm` of a single file, `dd of=<file>`,
 `wipefs`, `find -exec rm`, `aws s3 rm`, `helm uninstall`, SQL `DELETE` and `dropdb`.
+
+## Sealed recall corpus v2 (guard-tuning rule)
+
+`_shared/hooks/tests/sealed/` holds a recall corpus built from sources v1 did not use (tldr-pages, the PostgreSQL /
+MySQL / Redis docs, the AWS / gcloud / Azure CLI references, kubectl / helm / terraform, the Arch wiki, man pages),
+including the families v1 lacked (`git branch -f/-D`, `git tag -d`, `dd of=`, `wipefs`, `mkfs`, `find -exec rm`).
+It is sealed: v2 may only be RUN, by a measuring agent, never by the agent that edits the rules. The agent that
+edits a rule never reads `recall-v2.tsv` or `gen-recall-v2.py`, never passes `--reveal`, and never tunes against the
+aggregate by re-running it; a rule is added from the threat model, and the number is re-measured by someone else.
+`recall-v2-run.py` prints aggregates only (Wilson 95% per family) and prints a row only behind `--reveal`, which
+spends the corpus (the next corpus is v3). First measurement and its comparison with v1's 88%:
+`notes/cycles/2026-12-16-guard-recall-v2.md`.
+
