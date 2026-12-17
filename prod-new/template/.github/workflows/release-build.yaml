@@ -35,10 +35,10 @@ jobs:
     # here may use them (workflow-permissions-fitness enforces both).
     permissions:
       contents: read
-      id-token: write
-      attestations: write
+      id-token: write # OIDC token for Sigstore keyless signing of the attestation
+      attestations: write # store the build-provenance / SBOM attestation
       # Registry push: the one write scope that exists only on the release path. The scan job below stays read-only.
-      packages: write
+      packages: write # push the image to GHCR (release path only)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -82,7 +82,9 @@ jobs:
           push: false
           sbom: true
           tags: ${{ inputs.image-tag }}
-          outputs: ${{ format('type=image,name={0},push=true{1}type=oci,dest=/tmp/svc-image.oci.tar', steps.image.outputs.name, fromJSON('"\n"')) }}
+          outputs: |
+            type=image,name=${{ steps.image.outputs.name }},push=true
+            type=oci,dest=/tmp/svc-image.oci.tar
       # Fail closed: an empty or malformed digest would attest nothing real.
       - name: image digest is recorded
         run: |
