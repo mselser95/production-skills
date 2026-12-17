@@ -1069,3 +1069,10 @@ ask	rule:found-rm-recursive	feature	taskset --cpu-list=0 rm -rf ~
 ask	rule:found-rm-recursive	feature	chrt -f 10 rm -rf ~
 ask	rule:found-rm-recursive	feature	chrt -T 1 -P 2 -D 3 0 rm -rf ~
 allow	near-miss-shelldiff	feature	taskset 0x1 ls
+# p346: rm -r of a .git directory (the repository's history)
+ask	rule:found-rm-git-dir	feature	rm -rf .git
+ask	rule:found-rm-git-dir	feature	rm -rf .git 2>&1 | tee run.log
+ask	rule:found-rm-git-dir	feature	rm -rf ./.git/
+ask	rule:found-rm-git-dir	feature	rm -r some/dir/.git
+allow	near-miss-git	feature	rm -rf .gitignore.bak
+allow	near-miss-git	feature	rm -rf build/.gitkeep

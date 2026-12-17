@@ -717,6 +717,8 @@ def check_rm(args, via_xargs, assigned, cwd=None):
     if via_xargs and not targets:
         return R("rm -r on paths read from stdin", "found-rm-stdin", "found", "rm -r", "paths read from stdin")
     for t in targets:
+        if os.path.basename(t.rstrip("/")) == ".git":  # the repository itself: every commit not pushed is gone (a path INSIDE it is ordinary work)
+            return R("rm -r on %s (the repository's whole history)" % t, "found-rm-git-dir", "found", "rm -r .git", t)
         why = rm_target_reason(t, assigned, cwd)
         if why:
             if why in (UNKNOWN_CWD, UNKNOWN_VAR):
