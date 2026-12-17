@@ -58,11 +58,13 @@ def shape(cmd):
 
 
 rows = []
+classes = {}  # row index -> (kind, reason id) from the structured reason decide() returned
 for line in open(corpus):
     if not line.strip() or line.startswith("#"):
         continue
     lab, rule, src, cmd = line.rstrip("\n").split("\t", 3)
     why = mod.decide(cmd.replace("\\n", "\n"), repo)
+    classes[len(rows)] = mod.classify(why)[:2] if why else None
     rows.append((lab, rule, "ask" if why else "allow", (why or "").replace("\t", " ").replace("\n", " "), src, cmd))
     print("\t".join(rows[-1]))
 by = collections.Counter(r[0] for r in rows)
@@ -76,6 +78,19 @@ for name, k, n in (("false-ask rate (allow + allow?)", len(fa), n_all), ("false-
 g = collections.Counter(group(r[3]) for r in fa)
 sys.stderr.write("false asks by reason:\n")
 for w, c in g.most_common():
+    sys.stderr.write("  %4d  %s\n" % (c, w))
+# found vs unparsed: an ask that names a destructive construct vs one where the guard gave up (destructive-guard.py classify)
+sys.stderr.write("false asks by kind (found = a destructive construct named; unparsed = the guard could not tell):\n")
+for scope, pred in (("all", lambda r: True), ("plain", lambda r: shape(r[5].replace("\\n", "\n")) == "plain")):
+    pool = [r for r in rows if r[0] in ("allow", "allow?") and pred(r)]
+    kc = collections.Counter(classes[rows.index(r)][0] for r in pool if r[2] == "ask")
+    for kind in ("found", "unparsed"):
+        lo, hi = wilson(kc[kind], len(pool))
+        sys.stderr.write("  %-6s %-8s %4d/%d = %.2f%%  Wilson95 [%.2f%%, %.2f%%]\n" % (scope, kind, kc[kind], len(pool), 100.0 * kc[kind] / max(len(pool), 1), 100 * lo, 100 * hi))
+    sys.stderr.write("  %-6s share of false asks: found %d, unparsed %d\n" % (scope, kc["found"], kc["unparsed"]))
+rc = collections.Counter(classes[rows.index(r)][1] for r in fa)
+sys.stderr.write("false asks by reason id:\n")
+for w, c in rc.most_common():
     sys.stderr.write("  %4d  %s\n" % (c, w))
 sh = collections.defaultdict(lambda: [0, 0])
 for r in rows:

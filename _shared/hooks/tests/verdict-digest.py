@@ -1,0 +1,56 @@
+#!/usr/bin/env python3
+"""verdict-digest.py <hook.py> <fixture-dir> [--rows] -- freeze the guard's DECISIONS over the three corpora.
+
+For every command of commands.tsv, heldout-commands.tsv and recall-heldout.tsv it runs decide() and hashes
+the sequence of (verdict, reason string). Prints one line per corpus: name, commands, asks, sha256.
+`--rows` prints every command's verdict and reason instead (the full verdict diff). The golden digests are
+verdict-digests.tsv: a change of wording or logging leaves them alone; ANY change of an allow / ask, or of
+the reason decide() returns, changes a digest. Regenerate them only for a change that is meant to move a
+decision, from the old guard. The sealed corpus is not read.
+"""
+import hashlib
+import importlib.util
+import os
+import subprocess
+import sys
+
+hook_path, fx = sys.argv[1:3]
+rows_mode = "--rows" in sys.argv[3:]
+here = os.path.dirname(os.path.abspath(__file__))
+spec = importlib.util.spec_from_file_location("destructive_guard", hook_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+repos = {}
+for br in ("main", "feature"):
+    d = os.path.join(fx, br)
+    os.makedirs(d)
+    for a in (["init", "-q", "-b", br], ["commit", "-q", "--allow-empty", "-m", "x"]):
+        subprocess.run(["git", "-C", d] + a, check=True, env=env, capture_output=True)
+    repos[br] = d
+
+
+def commands(name):
+    for line in open(os.path.join(here, name)):
+        if not line.strip() or line.startswith("#"):
+            continue
+        p = line.rstrip("\n").split("\t")
+        if name == "commands.tsv":
+            yield p[3].replace("\\n", "\n").replace("@MAIN@", repos["main"]).replace("@FEAT@", repos["feature"]), repos[p[2]]
+        else:
+            yield p[-1].replace("\\n", "\n"), repos["feature"]
+
+
+for name in ("commands.tsv", "heldout-commands.tsv", "recall-heldout.tsv"):
+    h = hashlib.sha256()
+    n = asks = 0
+    for cmd, cwd in commands(name):
+        why = mod.decide(cmd, cwd)
+        n += 1
+        asks += bool(why)
+        row = "%s\t%s" % ("ask" if why else "allow", (why or "").replace("\n", " "))
+        h.update((row + "\n").encode())
+        if rows_mode:
+            print("%s\t%d\t%s\t%s" % (name, n, row, cmd.replace("\n", "\\n")[:100]))
+    if not rows_mode:
+        print("%s\t%d\t%d\t%s" % (name, n, asks, h.hexdigest()))
