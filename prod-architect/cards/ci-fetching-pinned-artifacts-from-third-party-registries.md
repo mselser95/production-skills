@@ -6,7 +6,7 @@ thresholds: derived
 decision: how a CI job fetches a digest-pinned image or tool archive from a registry it does not run, given that auth rules, per-IP and per-project rate limits, quotas shared with other tenants and outages all change under it
 tools: none
 alternatives: none
-related:
+related: ci-privileged-steps-one-job-or-split-build-and-attest
 ---
 ## When
 Preconditions: Every artifact is pinned by content (an image by sha256 digest, a tool archive by a sha256 in the repository), so any source that serves the bytes is acceptable and the pin decides whether to trust them; the job runs on shared hosted runners whose egress address you do not control; and a red master blocks every pusher. [own: the digest binding is what makes a second source safe, since a wrong byte stream fails the check instead of being run]
