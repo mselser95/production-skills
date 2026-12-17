@@ -1446,3 +1446,24 @@ ask	p346-review	feature	cd /etc && truncate -s0 hosts
 allow	p346-review	feature	mv -f -n x ~/.bashrc
 allow	p346-review	feature	cp --target-directory=./build x
 allow	p346-review	feature	cp --target-dir=./build x
+ask	p346-review2	feature	mv -Sn x ~/.zshrc
+ask	p346-review2	feature	mv -nSx a ~/.zshrc
+ask	p346-review2	feature	cp -Sn x /etc/hosts
+ask	p346-review2	feature	cp x /etc/hosts -S y
+ask	p346-review2	feature	mv -n -St/etc a ~/.zshrc
+ask	p346-review2	feature	cp -St/tmp x /etc/hosts
+ask	p346-review2	feature	cp -S t /tmp x /etc/hosts
+ask	p346-review2	feature	mv -St/tmp x ~/.zshrc
+ask	p346-review2	feature	install -St/tmp x /etc/hosts
+ask	p346-review2	feature	install -mt/tmp x /etc/hosts
+ask	p346-review2	feature	install -gt /tmp x /etc/hosts
+ask	p346-review2	feature	x=/tmp/a; x+=/../..; rm -rf "$x"
+ask	p346-review2	feature	x=/tmp/a; echo a x=/; rm -rf "$x"
+ask	p346-review2	feature	x=/tmp/a; true x+=/..; rm -rf "$x"
+allow	p346-review2	feature	cp -at /tmp x
+allow	p346-review2	feature	install -Dm644 a /tmp/b
+allow	p346-review2	feature	x=/tmp/a y=1; rm -rf "$x"
+allow	p346-review2	feature	yes | cp -i a /etc/hosts
+ask	p346-review2	feature	chrt - 0 service ssh stop
+ask	p346-review2	feature	chrt -f 0 service ssh stop
+ask	p346-review2	feature	chrt - 0 servic${E}e\tssh\tstop

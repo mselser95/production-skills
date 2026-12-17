@@ -520,6 +520,13 @@ def forget_rebound(seg, env):
     keep its old literal: pop every name such a segment mentions (all of them after an eval or a source), so a
     later use is unknown and asks."""
     words = [t for t in seg if isinstance(t, str)]
+    lead = 0
+    while lead < len(words) and ASSIGN_RE.match(words[lead]):
+        lead += 1
+    for t in words[lead:]:  # `NAME=` / `NAME+=` / `NAME[i]=` in ANY later word: some builtin or wrapper may bind it
+        m = re.match(r"([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?=", t)
+        if m:
+            env.pop(m.group(1), None)
     heads = {base(t) for t in words}
     if "eval" in heads or "source" in heads or "." in heads:
         env.clear()
@@ -625,6 +632,8 @@ def unwrap(seg):
     alt = None
     if opt_wrapper and rest and base(rest[0]) not in CHECKED:
         for j, tok in enumerate(rest):  # re-align on the first program we have rules for
+            if base(tok) in ("systemctl", "service") or not_literal(tok):  # re-aligning past a word we cannot name would judge a LATER word (`ssh`) and miss the real program
+                break
             if base(tok) in CHECKED or tok.startswith("mkfs"):
                 alt = rest[j:]
                 break
@@ -1539,51 +1548,101 @@ CP_LONGS = frozenset("""--no-clobber --interactive --force --backup --suffix --u
 --preserve-timestamps --target-directory --keep-directory-symlink --exchange --noreplace""".split())
 
 
-def dest_of(args):
-    """(destination, odd) for cp / mv / install: the -t / --target-directory value (GNU takes any unambiguous
-    abbreviation: `--target-dir=/etc`, `--targ /etc`), else the last positional. `odd` names a long option the
-    guard does not know before the operands: it may be an abbreviation of anything, so the caller asks."""
-    odd = None
-    for i, a in enumerate(args):
+CP_SHORT = {"cp": ("abdfHiLlnPpRrsTuvxZz", "St"), "mv": ("abdfHiLlnPpRrsTuvxZz", "St"),
+            "install": ("bCcdDpsTvZ", "Smogt")}
+CP_LONG_VALUE = frozenset(("--suffix", "--mode", "--owner", "--group", "--strip-program"))
+
+
+def cp_walk(prog, args):
+    """Walk the operands of cp / mv / install the way getopt does: a short cluster is read letter by letter,
+    a value-taking letter (cp / mv: S t; install: S m o g t) swallows the rest of the cluster or the next
+    word, so its value is never read as an option letter or as an operand. Returns (target, pos, odd, opts):
+    `target` the -t / --target-directory value, `pos` the operands, `odd` the first option the guard does not
+    model (an unknown letter, a digit option, an unknown long): the caller asks. `opts` is the ordered list of
+    option letters / long names that really are options."""
+    plain, valued = CP_SHORT[prog]
+    odd, target, pos, opts = None, None, [], []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        i += 1
         if a == "--":
+            pos.extend(args[i:])
             break
         if a.startswith("--"):
             name, eq, val = a.partition("=")
             if len(name) >= 3 and "--target-directory".startswith(name):
                 if eq:
-                    return val, odd
-                if i + 1 < len(args):
-                    return args[i + 1], odd
-            elif name not in CP_LONGS and odd is None:
+                    target = val
+                elif i < len(args):
+                    target = args[i]
+                    i += 1
+                opts.append("t")
+            elif name in CP_LONGS:
+                opts.append(name)
+                if name in CP_LONG_VALUE and not eq and i < len(args):
+                    i += 1
+            elif odd is None:
                 odd = a
-        elif re.fullmatch(r"-[A-Za-z]*t", a) and i + 1 < len(args):
-            return args[i + 1], odd
-        elif re.fullmatch(r"-[A-Za-z]*t.+", a):
-            return a[a.index("t") + 1:], odd
-    pos = positionals(args)
+        elif a.startswith("-") and len(a) > 1:
+            j = 1
+            while j < len(a):
+                c = a[j]
+                j += 1
+                if c in valued:
+                    opts.append(c)
+                    val = a[j:]
+                    if not val and i < len(args):
+                        val = args[i]
+                        i += 1
+                    if c == "t":
+                        target = val
+                    break
+                if c in plain:
+                    opts.append(c)
+                elif odd is None:
+                    odd = a
+        else:
+            pos.append(a)
+    return target, pos, odd, opts
+
+
+def dest_of(args, prog="cp"):
+    """(destination, odd) for cp / mv / install: the -t / --target-directory value (GNU takes any unambiguous
+    abbreviation: `--target-dir=/etc`, `--targ /etc`), else the last operand. `odd` names an option the guard
+    does not model (see cp_walk): the caller asks."""
+    target, pos, odd, _ = cp_walk(prog, args)
+    if target is not None:
+        return target, odd
     return (pos[-1] if pos else None), odd
 
 
-def clobber_exempt(args):
+def clobber_exempt(args, prog="mv"):
     """mv is exempt only when the LAST of -f / -i / -n is -n / --no-clobber (GNU: the
-    last one wins; `-i` is answered by `yes |` or a non-tty, so it never exempts)."""
+    last one wins; `-i` is answered by `yes |` or a non-tty, so it never exempts). Only real option letters
+    count (cp_walk): a letter inside a value-taking option's value is not one, and a command with a
+    value-taking option letter (S, t) in it is never exempt."""
+    _, _, odd, opts = cp_walk(prog, args)
+    if odd or "S" in opts or "t" in opts:
+        return False
     last = None
-    for a in args:
-        if a == "--":
-            break
-        if a.startswith("--"):
-            n = a.split("=", 1)[0]
-            if n == "--force":
-                last = "f"
-            elif n == "--interactive":
-                last = "i"
-            elif n == "--no-clobber":
-                last = "n"
-        elif a.startswith("-") and len(a) > 1 and not a[1].isdigit():
-            for c in a[1:]:
-                if c in "fin":
-                    last = c
+    for o in opts:
+        if o in ("f", "--force"):
+            last = "f"
+        elif o in ("i", "--interactive"):
+            last = "i"
+        elif o in ("n", "--no-clobber"):
+            last = "n"
     return last == "n"
+
+
+def cp_exempt(args):
+    """cp -n / -i (any, as before) when it is a real option letter and the command has no value-taking
+    letter (S, t) and nothing unmodelled."""
+    _, _, odd, opts = cp_walk("cp", args)
+    if odd or "S" in opts or "t" in opts:
+        return False
+    return bool({"n", "i", "--no-clobber", "--interactive"} & set(opts))
 
 
 def check_pkg(prog, args, assigned):
@@ -1683,10 +1742,10 @@ def check_files(prog, args, assigned):
                 return R("truncate of %s (%s)" % (t, why), "found-truncate-protected", "found", "truncate", t)
         return None
     if prog == "cp":
-        d, odd = dest_of(args)
+        d, odd = dest_of(args, "cp")
         if odd:
             return R("cp with the option %s (it may name the target directory)" % odd, "found-cp-longopt", "found", "cp", odd)
-        if "n" in shorts or "i" in shorts or {"--no-clobber", "--interactive"} & longs:
+        if cp_exempt(args):
             return None
         why = protected_reason(d) if d else None
         if why:
@@ -1695,7 +1754,7 @@ def check_files(prog, args, assigned):
     if prog == "mv":
         if any(t == "/dev/null" for t in pos):
             return R("mv to /dev/null (the data is discarded)", "found-mv-devnull", "found", "mv", "/dev/null")
-        d, odd = dest_of(args)
+        d, odd = dest_of(args, "mv")
         if odd:
             return R("mv with the option %s (it may name the target directory)" % odd, "found-mv-longopt", "found", "mv", odd)
         if clobber_exempt(args):
@@ -1705,9 +1764,10 @@ def check_files(prog, args, assigned):
             return R("mv onto %s (overwrites it silently: %s)" % (d, why), "found-mv-overwrite", "found", "mv", d)
         return None
     if prog == "install":
-        if "d" in shorts or "--directory" in longs or "C" in shorts or "--compare" in longs:
+        _, _, iodd, iopts = cp_walk("install", args)
+        if not iodd and ({"d", "C", "--directory", "--compare"} & set(iopts)) and not {"S", "m", "o", "g", "t"} & set(iopts):
             return None
-        d, odd = dest_of(args)
+        d, odd = dest_of(args, "install")
         if odd:
             return R("install with the option %s (it may name the target directory)" % odd, "found-install-longopt", "found", "install", odd)
         why = protected_reason(d, INSTALL_TREES) if d else None

@@ -275,8 +275,9 @@ def mutate(reps):
     return t
 P = "/Users/x/proj"
 M1 = [('return "a relative path (%s) with the working directory unknown" % t', 'return None')]
-M2A = [('"--target-directory".startswith(name)', 'name == "--target-directory"'), ('elif name not in CP_LONGS and odd is None:', 'elif False:')]
-M2B = [('elif name not in CP_LONGS and odd is None:', 'elif False:')]
+ODD_LONG = ('            elif odd is None:\n                odd = a\n        elif a.startswith("-") and len(a) > 1:', '            elif False:\n                odd = a\n        elif a.startswith("-") and len(a) > 1:')
+M2A = [('"--target-directory".startswith(name)', 'name == "--target-directory"'), ODD_LONG]
+M2B = [ODD_LONG]
 M3A = [('return last == "n"', 'return last in ("n", "i")')]
 M3B = [('return last == "n"', 'return "n" in "".join(a for a in args if a.startswith("-") and not a.startswith("--"))')]
 M4A = [('        forget_rebound(seg, env)\n', '')]
@@ -315,6 +316,67 @@ n5=$(printf '%s\n' "$fail5" | grep -c '^OK ')
 if ! printf '%s\n' "$fail5" | grep -q '^BAD\|Traceback' && (( n5 == 21 )); then
   pass=$((pass+n5)); echo "  ok    p346 review fail-opens: $n5 cases (15 rows ask, each is muted by reverting its fix in the source; 6 ordinary or documented uses as expected)"
 else bad=$((bad+1)); echo "  FAIL  p346 review fail-opens ($n5 ok): $(printf '%s\n' "$fail5" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
+
+# 11. p346 second review: three more fail-open paths (the short-cluster scan of mv -n / cp -n, `-t` read out of another option's
+# value, a non-leading or appending assignment that left a stale literal). Each row allowed BEFORE the fix, asks now, and is
+# allowed again when its fix is reverted in the SOURCE of the hook.
+fail6=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg6_good")
+def mutate(reps):
+    t = src
+    for new, old in reps:
+        assert t.count(new) == 1, "fix text not found exactly once: %r" % new
+        t = t.replace(new, old)
+    return t
+P = "/Users/x/proj"
+G1 = [('    _, _, odd, opts = cp_walk(prog, args)\n    if odd or "S" in opts or "t" in opts:\n        return False\n    last = None',
+       '    opts = [c for a in args if a.startswith("-") and not a.startswith("--") for c in a[1:]]\n    last = None')]
+G1B = [('    _, _, odd, opts = cp_walk("cp", args)\n    if odd or "S" in opts or "t" in opts:\n        return False\n    return bool({',
+        '    opts = [c for a in args if a.startswith("-") and not a.startswith("--") for c in a[1:]]\n    return bool({')]
+G2 = [('                    if c == "t":\n                        target = val', '                    if "t" in a:\n                        target = a[a.index("t") + 1:] or val')]
+G2B = [('                    if not val and i < len(args):\n                        val = args[i]\n                        i += 1', '                    if False:\n                        pass')]
+G3 = [('    for t in words[lead:]:', '    for t in []:')]
+G4 = [('            if base(tok) in ("systemctl", "service") or not_literal(tok):  # re-aligning past a word we cannot name would judge a LATER word (`ssh`) and miss the real program\n                break\n', '')]
+rows = [("1 mv -Sn: n is -S's value", "mv -Sn x ~/.zshrc", G1),
+        ("1 mv -n -St/etc", "mv -n -St/etc a ~/.zshrc", G1),
+        ("1 cp -Sn: n is -S's value", "cp -Sn x /etc/hosts", G1B),
+        ("2 cp -St/tmp: t is -S's value", "cp -St/tmp x /etc/hosts", G2),
+        ("2 mv -St/tmp", "mv -St/tmp x ~/.zshrc", G2),
+        ("2 install -St/tmp", "install -St/tmp x /etc/hosts", G2),
+        ("2 install -mt/tmp", "install -mt/tmp x /etc/hosts", G2),
+        ("2 install -gt /tmp", "install -gt /tmp x /etc/hosts", G2),
+        ("2 option after the operands swallows the last word", "cp x /etc/hosts -S y", G2B),
+        ("3 NAME= in a later word", 'x=/tmp/a; echo a x=/; rm -rf "$x"', G3),
+        ("3 NAME+= appends", 'x=/tmp/a; x+=/../..; rm -rf "$x"', G3),
+        ("3 NAME+= in a later word", 'x=/tmp/a; true x+=/..; rm -rf "$x"', G3),
+        ("fuzz seed 17: chrt option hides service behind ssh", "chrt - 0 service ssh stop", G4),
+        ("fuzz seed 17: the same with a word built by an expansion", "chrt - 0 servic${E}e ssh stop", G4)]
+muts = {}
+for name, cmd, reps in rows:
+    key = id(reps)
+    if key not in muts:
+        muts[key] = load(mutate(reps), "dg6_mut%d" % len(muts))
+    base_ok = good.decide(cmd, P) is not None
+    red = muts[key].decide(cmd, P) is None
+    print("%s %s base-asks=%s fix-reverted-allows=%s" % ("OK" if base_ok and red else "BAD", name, base_ok, red))
+for cmd in ["mv -n a ~/.zshrc", "mv -f -n x ~/.bashrc", "cp -n a /etc/hosts", "yes | cp -i a /etc/hosts", "cp -at /tmp x", "install -Dm644 a /tmp/b",
+            'x=/tmp/a y=1; rm -rf "$x"']:
+    print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
+PY
+)
+n6=$(printf '%s\n' "$fail6" | grep -c '^OK ')
+if ! printf '%s\n' "$fail6" | grep -q '^BAD\|Traceback' && (( n6 == 21 )); then
+  pass=$((pass+n6)); echo "  ok    p346 second review: $n6 cases (14 rows ask, each is muted by reverting its fix in the source; 7 ordinary or owner-gated uses allow)"
+else bad=$((bad+1)); echo "  FAIL  p346 second review ($n6 ok): $(printf '%s\n' "$fail6" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi

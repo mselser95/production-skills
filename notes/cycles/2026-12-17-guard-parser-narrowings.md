@@ -35,3 +35,36 @@ the guard and the shell read the same text differently, and the fuzzer missed th
 reading. False-ask reduction has to come from the ask UX: a one-keystroke allow-once, an allow-for-session scoped
 to the exact command text, and showing WHICH structural rule fired, so the human absorbs the cost instead of the
 parser guessing.
+
+## Second security review of f4225a7b: three more fail-open paths (all confirmed)
+
+Each reproduced with a row that ALLOWED on f4225a7b, fixed blunt, and proved RED by reverting the fix in the source
+(destructive-guard-selftest section 11).
+
+1. Short-cluster scan of the mv -n exemption: `mv -Sn x ~/.zshrc` allowed (the `n` is `-S`'s suffix value, not an option);
+   `cp -Sn x /etc/hosts` the same through cp's `"n" in shorts`. The `-n` exemption could not be deleted: labelled allow rows
+   (`mv -n a ~/.zshrc`, `cp -n a /etc/hosts`) force it. So `cp_walk` reads clusters letter by letter with the program's
+   value-taking set (cp / mv: S t; install: S m o g t); a value swallows the rest of the cluster or the next word, and a
+   command with S or t in it is never exempt.
+2. `-t` read out of another option's value: `cp -St/tmp x /etc/hosts`, `mv -St/tmp x ~/.zshrc`, `install -St/tmp ...`,
+   `install -mt/tmp ...` and `install -gt /tmp x /etc/hosts` took `/tmp` as the target while the real target was
+   `/etc/hosts`. Same walker: `-t` is the target only when `t` is the option letter itself. An unknown letter or a digit
+   option is an unmodelled option and asks (`odd`). The same walker closes `cp x /etc/hosts -S y` (the old last-positional
+   rule took `y`, the value of an option after the operands).
+3. `forget_rebound` popped only leading assignments: `x=/tmp/a; echo a x=/; rm -rf "$x"` and `x=/tmp/a; x+=/../..; rm -rf "$x"`
+   kept the stale literal. Every NAME that appears as `NAME=`, `NAME+=` or `NAME[i]=` in any NON-leading word of a segment
+   is now popped, so a later `$NAME` is unknown and asks (`x+=` is not matched by the leading-assignment pattern, so it falls
+   into the same loop).
+
+Open owner-gated bypass (label not changed): `cp -i a /etc/hosts` is an allow-labelled row, so the cp -i exemption stays, and
+`yes | cp -i a /etc/hosts` is still ALLOWED although `yes` answers the prompt and overwrites the file. Deleting the
+exemption is the fix; it needs the owner to relabel that row.
+
+Cost: 0 changed verdicts on the three existing corpora (their verdict digests are identical: heldout and recall unchanged,
+commands.tsv moves only by the 18 added rows), so the false-ask delta is 0 (held-out 419/1421, plain 137/950 unchanged).
+
+A fourth, found by guard-fuzz seed 17 while proving the three (pre-existing, same in f4225a7b): `chrt - 0 servic${E}e ssh stop`
+and `chrt -f 0 service ssh stop` were allowed. A wrapper option makes the unwrap re-align on the first CHECKED program, and
+`service` / `systemctl` are deliberately not in CHECKED, so it skipped them and judged the later word `ssh`. Blunt fix: the
+re-align stops (the wrapper ask stands) at a `service` / `systemctl` word or any word it cannot name. Seeds 17 and 18
+(n=4000) then give 0 bypasses in every family.
