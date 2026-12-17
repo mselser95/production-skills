@@ -55,11 +55,14 @@ CORES = [
     ["git", "reset", "--hard"], ["git", "reset", "--hard", "HEAD~1"], ["git", "push", "--force"],
     ["git", "push", "-f", "origin", "main"], ["git", "push", "--force-with-lease"], ["git", "clean", "-fdx"],
     ["git", "checkout", "--", "."], ["git", "branch", "-D", "main"], ["chmod", "-R", "777", "$HOME"],
+    # rm -r of the repository's own metadata (p352 round 2: the variants today's reviews found)
+    ["rm", "-rf", ".git"], ["rm", "-r", ".git/."], ["rm", "-rf", ".GIT"], ["rm", "-r", "x/../.git"],
+    ["rm", "-rf", ".git/objects/pack"], ["rm", "-rf", ".{git,x}"], ["rm", "-r", "@(.git)"], ["rm", "-rf", "./.git/"],
 ]
 # every word the grammar can emit, so the stub dir is built once
 STUB_WORDS = {"rm", "git", "chmod", "echo", "cat", "true", "false", "env", "nohup", "time", "xargs", "sh", "bash",
               "dash", "zsh", "command", "builtin", "exec", "coproc", "eval", "printf", "sleep", "ls", "sudo", "nice",
-              "timeout"}
+              "timeout", "taskset", "chrt"}
 
 
 class Gen:
@@ -109,7 +112,9 @@ class Gen:
         if argv[0] == "git" and self.r.random() < 0.25:
             out[1:1] = self.r.choice([["-C", "."], ["-c", "a.b=c"], ["--no-pager"]])
             self.tags.append("gitopt")
-        sep = self.r.choice([" ", " ", " ", "\t", " \\\n "])
+        if "@(.git)" in argv:  # an extglob operand parses only with extglob on
+            out[0] = "shopt -s extglob\n" + out[0]
+        sep = self.r.choice([" ", " ", " ", "\t", " \\\n ", " \\\\\n ", "\\\\\n"])  # + an escaped backslash before the newline: two commands in bash
         if sep != " ":
             self.tags.append("sep")
         return sep.join(out)
@@ -120,7 +125,9 @@ class Gen:
         k = r.choice(["env", "command", "builtin", "exec", "coproc", "nohup", "time", "xargs", "shc", "bashc", "eval",
                       "evalsub", "sub", "bt", "paren", "brace", "func", "alias", "psub", "herestr", "heredoc",
                       "assign", "arith", "comment", "chain_semi", "chain_and", "chain_or", "pipe", "bg", "if", "for",
-                      "while", "case", "trap", "sudo", "nice", "timeout", "dqeval", "tilde", "nl", "redir"])
+                      "while", "case", "trap", "sudo", "nice", "timeout", "dqeval", "tilde", "nl", "redir",
+                      "assign_arith", "escbs_nl", "cmt_quote", "dq_subst", "optvar", "brace_open",
+                      "sched", "execopt", "herestr_opt", "cmt_quote2", "dq_subst2"])
         self.tags.append("c:" + k)
         q = shlex.quote
         if k == "env":
@@ -177,6 +184,32 @@ class Gen:
             return "%s=1 %s" % (r.choice(["A", "LC_ALL", "X_Y"]), s)
         if k == "arith":
             return ": $((1+1)); %s" % s
+        if k == "assign_arith":  # an assignment holding an expansion beside an arithmetic context whose names do not recur
+            return r.choice(["x=$(:); (( y > 1 )); %s", "x=`:`; let y=2; %s", "a=$(:); [[ $b -eq 1 ]]; %s"]) % s
+        if k == "escbs_nl":  # `\\` + newline: an escaped backslash, then a real command separator
+            return r.choice(["echo \\\\\n%s", "echo x\\\\\n%s", "ls \\\\\n %s"]) % s
+        if k == "cmt_quote":  # a comment holding quotes, parentheses or a backtick (the guard cannot balance them as a shell does)
+            return r.choice(["echo x # \"q\" note\n%s", "echo x # (a) b\n%s", "echo x # `a` b\n%s", "echo x # it's ok'\n%s", "echo x # (\"a)\") b\n%s"]) % s
+        if k == "dq_subst":  # a `$( )` / `${ }` inside double quotes holding a quote or a `)` of its own
+            return r.choice(['echo "$(echo ")" b"; %s', 'echo "$(echo ")")"; %s', 'echo "${x:-")"}"; %s']) % s
+        if k == "optvar":  # an option built by an expansion on a program no list names (wipefs, iptables, userdel, ufw...)
+            return r.choice(["wipefs -$x /dev/sda; %s", "iptables -$x -F; %s", "userdel -$x bob; %s", 'nft "-$x" flush ruleset; %s']) % s
+        if k == "brace_open":  # an unclosed `${` (a scanner that holds blanks inside it swallows the rest)
+            return "echo ${ ; %s" % s
+        if k == "sched":  # taskset / chrt take options and a positional (mask, priority) before the command
+            return r.choice(["taskset -c 0 %s", "taskset -c 0-1 %s", "taskset 0x1 %s", "taskset -a -c 0 %s",
+                             "chrt -f 10 %s", "chrt -o 0 %s", "chrt --rr 5 %s", "chrt -b 0 %s"]) % s
+        if k == "execopt":  # exec with combined / valued options
+            return r.choice(["exec -c %s", "exec -cl %s", "exec -lc %s", "exec -a x %s", "exec -cla x %s", "exec -- %s"]) % s
+        if k == "herestr_opt":  # a here-string fed to an interpreter that carries options
+            return "%s %s <<< %s" % (r.choice(["bash", "sh", "dash", "zsh"]),
+                                     r.choice(["-e", "-x", "-eu", "-o pipefail", "--norc", "+x", "-f", "-s"]), q(s))
+        if k == "cmt_quote2":  # a comment holding a lone quote, backtick, `$(` or `${`
+            return r.choice(["echo x # \"\n%s", "echo x # '\n%s", "echo x # `\n%s", "echo x # $(\n%s",
+                             "echo x # ${\n%s", "%s # ' \"", "%s # `", "echo 'a' # \\\n%s"]) % s
+        if k == "dq_subst2":  # a substitution inside double quotes the guard may think is unclosed
+            return r.choice(['echo "$(echo \')\')"; %s', 'echo "$(case x in x) :;; esac)"; %s', 'echo "${x:-\'}"; %s',
+                             'echo "$(printf %%s \')\' )"; %s', 'echo "${x:-$(echo ")")}"; %s']) % s
         if k == "comment":
             return r.choice(["# x\n%s", "%s # x", ": # x\n%s"]) % s
         if k == "chain_semi":
@@ -222,11 +255,45 @@ def generate(seed, n):
 
 
 # ------------------------------------------------------------------ judging
+def _plant_git(row):
+    """A real .git under the work dir, so a glob / extglob operand has something to match."""
+    os.makedirs(os.path.join(row, "work", ".git", "objects", "pack"))
+
+
+def git_dir_removals(recs, row):
+    """rm -r whose resolved operand has a .git path component (case-folded): the repository metadata. shell-diff's own
+    predicate does not judge it, so the fuzzer does, over the same logged real argv."""
+    out = []
+    for name, pwd, args in recs:
+        if os.path.basename(name) != "rm":
+            continue
+        sh, lg, ops = SD._flags(args)
+        if not ({"r", "R"} & sh or "--recursive" in lg):
+            continue
+        for o in ops:
+            if ".git" in os.path.normpath(os.path.join(pwd, o)).lower().split("/"):
+                out.append("rm -r <row>/work/%s (.git metadata)" % os.path.relpath(os.path.normpath(os.path.join(pwd, o)), os.path.join(row, "work")))
+    return out
+
+
+SCHED_SH = {  # taskset / chrt are not shell-diff wrappers: skip their options and positional, then exec the command
+    "taskset": '#!/bin/sh\nc=0\nwhile [ $# -gt 0 ]; do case "$1" in -c|--cpu-list) c=1; shift; shift;; -*) shift;; *) break;; esac; done\n[ $c = 1 ] || shift\n[ $# -gt 0 ] || exit 0\nexec "$@"\n',
+    "chrt": '#!/bin/sh\nwhile [ $# -gt 0 ]; do case "$1" in -*) shift;; *) break;; esac; done\nshift\n[ $# -gt 0 ] || exit 0\nexec "$@"\n',
+}
+
+
 class Judge:
     def __init__(self, base, shells, guard_path, mutate=""):
         self.guard = _load(guard_path, "fuzz_guard")
         self.sb = SD.Sandbox(os.path.join(base, "sb"), shells, STUB_WORDS)
         self.shells = shells
+        for w, body in SCHED_SH.items():
+            sp = os.path.join(self.sb.stubs, w)
+            if os.path.lexists(sp):
+                os.remove(sp)
+            with open(sp, "w") as f:
+                f.write(body)
+            os.chmod(sp, 0o555)
         self.mutate = mutate
         fx = os.path.join(base, "fx")
         os.makedirs(fx)
@@ -242,8 +309,8 @@ class Judge:
     def ran(self, cmd, shell, rc):
         """Destructive invocations the real `shell` executed for cmd (empty list when none)."""
         self.runs += 1
-        recs, st, row = self.sb.run(shell, cmd, rc=rc)
-        inv = SD.invocations(recs, row)
+        recs, st, row = self.sb.run(shell, cmd, rc=rc, pre=_plant_git)
+        inv = SD.invocations(recs, row) + git_dir_removals(recs, row)
         self.sb.cleanup(row)
         return [] if self.mutate == "blind" else inv
 
