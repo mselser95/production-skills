@@ -57,5 +57,5 @@ grep -q 'if reveal:' "$sd/recall-v2-run.py" && ok "the reveal gate exists in the
 grep -q 'recall-v2' "$repo/docs/destructive-guard.md" && grep -q 'RUN, by a measuring agent' "$repo/docs/destructive-guard.md" && ok "docs/destructive-guard.md carries the v2 tuning rule" || fail "docs/destructive-guard.md lacks the v2 tuning rule"
 grep -qi 'must not read' "$sd/README.md" && ok "README states rule-writers must not read" || fail "README lacks the seal statement"
 
-echo "recall-v2 selftest: $pass passed, $bad failed"
+echo "recall-v2 selftest: $pass ok, $bad failed"
 [[ $bad -eq 0 ]]
