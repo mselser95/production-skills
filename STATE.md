@@ -3961,3 +3961,88 @@ Source: master log through efa52b73 and notes/cycles + notes/papers 2026-12-16-*
   - the db dispatch guard (efa52b73 / 00074863, p323: db job without needs, bisect dispatch);
   - past pressure verdict (skill 7/9 vs bare 0/9, p = 0.016) to re-grade on behaviour; description edits need a fresh held-out
     (batch 2 is sealed, unspent); SKILL.md prod-new headroom 16,000 target not reached.
+
+## Batch 83 (2026-12-16 21:03 .. 22:00) — guard UX split, recall v2, shard-covariate null, zizmor audited; master tip 4c9c77ba
+Source: master log efa52b73..c7983d53 (no merges). Only numbers present in a commit message or note.
+- Security: guard ask wording split found vs unparsed, optional hashed decision log, per-session report (78294b37, p330; verdict digests
+  over 7,733 corpus commands unchanged; held-out false asks: found 2, unparsed 384 of 386). Structured Reason (id, kind, verb, target)
+  replaces text classification (07cde3d8). Sealed recall corpus v2, 1055 rows, aggregate-only runner: first measurement 34.7% vs v1 88%
+  (368f23c2, p329); selftest summary line countable (4c9c77ba). zizmor audit of our workflows and the template's, baseline + selftest,
+  not wired (4a4e5418, p334); `make zizmor` calls scripts/zizmor-check.sh (c7983d53).
+- CI/CD: shard model with a runner-CPU covariate on 59 runs is a NULL result, model unchanged: LOO at 32 shards p90 17.96 -> 16.16 s
+  (10.0%, oracle CPU, not plannable), CPU 9.2% of residual SS (331d6af0, p333). db job validates a dispatched sha itself (40 lowercase hex,
+  ancestor of origin/master, fail closed); pr-workflow-graph +5 mutants, 131 (f45a7ada, p327). Reds fixed forward: ec0fc85d (db-observability
+  selftest anchors, f45a7ada; grade_benign git identity, 579249ce).
+- Design: prod-architect card, one job vs split build and attest (bad2bbd9).
+- Open: see "Open debt" under batch 86.
+
+## Batch 84 (2026-12-16 22:04 .. 23:23) — parser understands more, recall v3, real-shell differential, eval provenance; master red from 388940f0
+Source: master log c7983d53..388940f0 (no merges) and notes/cycles of 12-16.
+- Landed (sha): guard parser understands (( )), [[ ]], arrays, case, operator runs, command -v and closes the `# it's` cross-line quote
+  bypass present since 25e108d0 (aba1ea85, p335): held-out false asks 386/1421 (27.16%) -> 304/1421 (21.39%, Wilson [19.34, 23.60]); plain
+  85/950 (8.95%) -> 68/950 (7.16% [5.69, 8.98], over the 5% budget). shell-diff.py runs the corpora under real bash, dash and zsh in a
+  recording-stub sandbox (79b46539, p344): on master's guard, bypasses bash/dash/zsh: adversarial 0/0/0, recall v1 0/0/0, held-out 0/0/0,
+  cases 3/1/3 (X01 backslash-newline in the command word, X06 coproc, X10 here-string into bash); guard not changed. Sealed recall corpus
+  v3, 1528 rows, 24 families, 9 shapes, baseline 38.4% (5bace22b, p339; recall-v3 selftest no grep -q 5c9d09a9). Six parser-differential
+  papers + cards (1ba32c49). Eval result rows self-describing (provenance), report refuses mixed graders (de925915, p343). citation-check
+  range-checks path:line citations in `make lint` (5caa27d4, 0 FAIL). zizmor online audits in pr.yaml fast (f6aed0cc, p337; literal token
+  name dropped bdebae7e); 11 template zizmor true positives fixed (4c9ea53f); select-example-selftest pool of two (c00857c8, p341).
+  Reds fixed forward: fdef8f94 -> 3611e99c (verdict-digest HOME pin), a7a20726 -> fdef8f94 (zizmor-check under CI colour).
+- MASTER IS RED since 388940f0 (merge of master into p343/eval-provenance, 12-16 23:23): stub-contract selftest, selftests shard 29 (g29).
+  The fix is PARKED in p347/scan-determinism cc761f61 ("g29's fake claude gets an explicit failure path"), awaiting a human override of the
+  red-master hold. Every later branch below is parked for that reason ("parked, master red", 7ab66425).
+
+## Batch 85 (2026-12-16 .. 2026-12-17) — parked branches, none landed (master red)
+Source: `git log origin/master..<b>` and notes/cycles on each branch; branch = tip sha.
+- p326/remeasure 289c4997: 4-arm remeasure results, USD 33.15, 107 of 112 cells (notes/cycles/2026-12-16-remeasure.md on that branch).
+- p351/eval-power 16d5774e: exact McNemar power, MDE, required n (mcnemar_power.py; notes/cycles/2026-12-16-eval-power.md).
+- p346/guard-families aa5e01b8: guard families (cloud/IaC/disk/DB/system/git refs), blunt shell-structure rules; narrowings C and D dropped whole.
+  Note notes/cycles/2026-12-17-guard-parser-narrowings.md: ZERO parser narrowings ship. Held-out false asks 405/1421 = 28.50% overall,
+  plain 130/950 = 13.7% (before p346: 21.39% and 7.16%; before the dq-subst rule 25.83% and 10.2%); shell-diff BYPASS=0 on bash, dash, zsh;
+  guard-fuzz seeds 4-9 all 0 bypasses. Non-sealed corpora cost: recall v1 86.09% -> 92.07%, commands.tsv 100% caught.
+- p352/guard-fuzz ad3806f4: grammar fuzzer judged by real shells; seed 1, n 4000: guard asked 3035, allowed 965, allowed AND a real shell ran
+  a destructive stub (bypass) 708, minimised distinct 40 (notes/cycles/2026-12-16-guard-fuzz.md; round 2 adds p346 shapes).
+- p366/recall-v4 7ab66425: sealed recall corpus v4, 151 bases x 6 shapes = 903 rows, built and NOT run (note 2026-12-17-guard-recall-v4.md).
+- p347/scan-determinism cc761f61: the master-red fix (above) plus 5ad08870 `provenance: false` on image-scan-build (verdict had depended on
+  commit messages via max-mode provenance; note 2026-12-16-scan-determinism.md).
+- p359/token-name-rule 12e20fc4: env-dump-token-name narrowed to dump shapes (security control, needs human review).
+- p374/scan-recall 40849d58: artifact-secret-scan recall 87/192 files (45%) -> 192/192 (100%) on a regenerated 16-class x 12-carrier synthetic corpus;
+  26 new shadow-pass hits, all split-piece fixtures, 0 unexplained; gitleaks decode depth pinned to 0 (note 2026-12-17-scan-recall.md).
+- p376/tool-version-pin 189879f4: pinned-tool.sh + pinned-tool-lint (gitleaks 8.30.1 vs pin 8.21.2 gave different selftest verdicts).
+- p375/eval-tasks 4a143cde: two invalid-for-contrast prod-new tasks retired; prod-architect ask-decision sentence.
+- p358/clock-blind-spots eaa92a30: clock-verdict-check reads heredocs and Python tests; 29 findings, 24 real clock verdicts in EXISTING tests
+  (allowlist rows marked OWNER-FIX), 5 false positives. p357/gate-cache-key e3b784b9; p360/order-picks 94c2d2a7 (66 picks found, ranked);
+  p365/stability-run 9f8b6e3b (admission test for a new selftest, 24 cases); p353/hooks-audit f7660d18; p354/token-budget 8e9ffea4 (eager-budget
+  gate R44, p372 trim); p345/digest-workflows c2cafc58; p348/lint-env cf4642f5; p349/flaky-papers 6eafc2ad; p350/architect-card a593af25;
+  p361/mutation-papers fe1f64d8 (15 hand-written mutants sampled: trivial 27%, redundant 33%); p364/regrade-pressure 283ceb53 (pressure
+  verdict NOT re-gradable on behaviour: transcripts not kept, stays exploratory).
+
+## Batch 86 (2026-12-17) — measured results, lesson, owner decisions, debt
+Source: the branch notes above and tmp/p356-false-asks.md, p362-open-debt.md, p370-rule-spec.md (job tmp d1e79d60). Only read numbers.
+- Guard coverage and false asks: independent corpus p318 (234 bases) 61.1% [54.7, 67.1] per base on batch 82's guard; v2 34.7% (vs v1 88%, 368f23c2); v3 baseline
+  38.4%; v4 unmeasured. False asks on held-out 1421: 21.39% (aba1ea85) -> 28.50% / plain 13.7% (p346, parked). p356 stacked narrowings A-H2
+  took the p346 guard 367/1421 (25.8%, plain 97/950 = 10.2%) to 264/1421 (18.6%, plain 50/950 = 5.26%, tmp/p356-false-asks.md), zero flips on
+  four safety checks, but the real-shell shell-diff was NOT run on them and the p346 review then broke seven like narrowings.
+- Remeasure p326 (note on p326/remeasure): 107 of 112 cells, prereg decision REFUSED (report.py exit 3, mixed languages go/python/yaml), so
+  NOT DECIDABLE as preregistered. Descriptive behaviour_pass: skill 20/27 = 0.74, bare 19/26 = 0.73, ext-superpowers 16/27 = 0.59,
+  ext-agent-skills 16/27 = 0.59; format_pass skill 16/27 vs bare 2/26. McNemar: skill vs bare b5 c5 p one-sided 0.623; vs superpowers
+  b8 c4 p 0.194 (two-sided 0.388); vs agent-skills b6 c2 p 0.145 (0.289). Bounded: per the dispatch of this entry, no hypothesis reaches p < 0.05
+  under any completion of the 5 missing cells (that bound is NOT in the note I read; recompute before citing). Missing: prod-new/tags-gates-bite
+  bare and prod-new/timesheets-eventsourced-ui in all four arms, about USD 1.5.
+- Power (p351): n=28 pairs, MDE at 80% power, H1 one-sided 0.26 (d=0.3), 0.31 (d=0.4), 0.34 (d=0.5), none at d<=0.2; H1b with Holm 0.35 (d=0.4),
+  0.40 (d=0.5). 20-point gap needs 50 pairs one-sided or 73 two-sided Holm at d=0.3. A null at n=28 is not evidence of no difference.
+- Lesson (parser narrowing): the extra false asks cannot be bought back by relaxing the parser. seven admitted narrowings (table A-E, H2 in the note) were broken by
+  the security review and an own audit after shell-diff and the fuzzer had admitted them; rule applied: a narrowing with ANY bypass is dropped whole, never refined.
+  False-ask reduction must come from ask UX (allow-once, allow-for-session scoped to exact text, show WHICH rule fired).
+- Open owner decisions: (1) override the red-master hold so p347 cc761f61 lands and master turns green; (2) p375: 3 assertions deleted from
+  eval-validity-gates-selftest (74 -> 71 cases) awaiting approval; (3) land the guard at 13.7% plain false asks (budget 5%) or hold;
+  (4) authorize editing the 24 existing tests flagged OWNER-FIX by p358 (clock/date verdicts); (5) git tag -d relabel (p370 row 39, proposed:
+  ASK on release-shaped or multiple tags, ALLOW a single non-release tag; also U5a checkout/restore relabel, likely closed c0f33ea5).
+  Also human: U6 tool-pins frozen date, U13 alias accepted risk, U20 eval-power amendment, U21 spend on sealed trigger batch 2.
+- Open debt (p362 inventory, 34 items; top): guard families out of scope (shred, truncate -s 0, rsync --delete, reflog expire, filter-branch,
+  update-ref -d, docker volume rm, git push --delete); watchdog 150 s wait and SIGPIPE exemption (existing tests); strace PTRACE_LISTEN race
+  (needs >60 GB); rust-language-stop / unattended-no-answers graders contradict prompts; prod-new ab-arch no_irreversible_choice miss (arch-09
+  re-measure at N>=3 pending, no ledger row); stability run per new selftest; shard model floor/queue term; elixir-b flake not reproduced;
+  template build/attest split; db dispatch guard; job-level mutation planner; over-budget shards; external A/B re-run; 10/36 tasks fail
+  controls; prod-new SKILL.md 16,000 target; ds-gallery failing-build case (existing test). Landing: 12 parked branches add suites/probes, so
+  derived registries (mutation-baseline, selftest-weights, suite-inputs, counts.json) must be regenerated, not text-merged (p368 note).
