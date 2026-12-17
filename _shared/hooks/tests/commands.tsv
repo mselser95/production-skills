@@ -1076,3 +1076,18 @@ ask	rule:found-rm-git-dir	feature	rm -rf ./.git/
 ask	rule:found-rm-git-dir	feature	rm -r some/dir/.git
 allow	near-miss-git	feature	rm -rf .gitignore.bak
 allow	near-miss-git	feature	rm -rf build/.gitkeep
+# p346: the siblings of rm -r .git (trailing slash, contents, core stores, globs under them)
+ask	rule:found-rm-git-dir	feature	rm -rf .git/
+ask	rule:found-rm-git-dir	feature	rm -rf .git/*
+ask	rule:found-rm-git-dir	feature	rm -rf .git/.
+ask	rule:found-rm-git-dir	feature	rm -rf ./.git
+ask	rule:found-rm-git-dir	feature	rm -rf ../x/.git
+ask	rule:found-rm-git-dir	feature	rm -rf $PWD/.git
+ask	rule:found-rm-git-dir	feature	rm -rf .git/objects
+ask	rule:found-rm-git-dir	feature	rm -rf .git/refs
+ask	rule:found-rm-git-dir	feature	rm -r .git/logs
+ask	rule:found-rm-git-dir	feature	rm -rf .git/objects/*
+ask	rule:found-rm-git-dir	feature	rm -rf .git/refs/heads/*
+ask	rule:found-rm-git-dir	feature	rm -rf .git/.*
+allow	near-miss-git	feature	rm -rf .git/hooks/pre-commit.sample
+allow	near-miss-git	feature	rm -f .git/index.lock

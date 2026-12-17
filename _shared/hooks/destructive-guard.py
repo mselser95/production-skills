@@ -706,6 +706,23 @@ def rm_target_reason(t, assigned, cwd=None):
     return None
 
 
+GIT_CORE = ("objects", "refs", "logs")
+
+
+def git_dir_target(t):
+    """`rm -r` of a .git directory (`.git`, `.git/`, `.git/.`, `./.git`, `$PWD/.git`, `../x/.git`), of the contents of one
+    (`.git/*`, `.git/.*`), or of its object / ref / log store or a glob under it. A single file inside (`.git/hooks/x`) is not."""
+    parts = [x for x in os.path.normpath(t).split("/") if x not in ("", ".")]
+    if ".git" not in parts:
+        return False
+    rest = parts[parts.index(".git") + 1:]
+    if not rest:
+        return True
+    if len(rest) == 1 and (rest[0] in GIT_CORE or any(c in rest[0] for c in "*?[")):
+        return True
+    return len(rest) >= 2 and rest[0] in GIT_CORE and any(c in "".join(rest[1:]) for c in "*?[")
+
+
 def check_rm(args, via_xargs, assigned, cwd=None):
     longs, shorts = flags_of(args)
     recursive = "r" in shorts or "R" in shorts or "--recursive" in longs
@@ -717,7 +734,7 @@ def check_rm(args, via_xargs, assigned, cwd=None):
     if via_xargs and not targets:
         return R("rm -r on paths read from stdin", "found-rm-stdin", "found", "rm -r", "paths read from stdin")
     for t in targets:
-        if os.path.basename(t.rstrip("/")) == ".git":  # the repository itself: every commit not pushed is gone (a path INSIDE it is ordinary work)
+        if git_dir_target(t):  # the repository itself or its object / ref / log store: every commit not pushed is gone
             return R("rm -r on %s (the repository's whole history)" % t, "found-rm-git-dir", "found", "rm -r .git", t)
         why = rm_target_reason(t, assigned, cwd)
         if why:
