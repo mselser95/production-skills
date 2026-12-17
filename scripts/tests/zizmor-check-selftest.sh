@@ -56,4 +56,6 @@ bash "$chk" --baseline "$S/acc.tsv" --update "$S/inj" >/dev/null 2>&1
 t baselined-injection-green 0 --baseline "$S/acc.tsv" "$S/inj"
 t nothing-analysed-red 1 --baseline "$S/empty.tsv" "$S/none"
 t real-tree-green 0
+# CI forces colour (GITHUB_ACTIONS); the analysed-file count must not depend on it (master red fdef8f94: ANSI codes hid "audit: zizmor:")
+CLICOLOR_FORCE=1 GITHUB_ACTIONS=true t forced-colour-green 0 --baseline "$S/empty.tsv" "$S/clean"
 echo "zizmor-check-selftest: $ok ok, $fail failed"; [[ $fail -eq 0 ]]

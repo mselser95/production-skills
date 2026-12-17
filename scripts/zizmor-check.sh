@@ -47,7 +47,7 @@ fi
 
 out=$(mktemp "${TMPDIR:-/tmp}/zizmor-out.XXXXXX"); trap 'rm -f "$out"' EXIT
 cd "$root" || exit 2
-"$bin" --offline --no-progress --no-ignores --persona regular --format json --no-exit-codes "${paths[@]}" >"$out" 2>"$out.err"
+"$bin" --offline --no-progress --color never --no-ignores --persona regular --format json --no-exit-codes "${paths[@]}" >"$out" 2>"$out.err"
 rc=$?
 if [[ $rc -eq 3 ]]; then echo "zizmor-check: FAIL: zizmor collected no workflow under ${paths[*]} (a check of nothing)" >&2; rm -f "$out.err"; exit 1; fi
 [[ $rc -eq 0 ]] || { echo "zizmor-check: zizmor exited $rc" >&2; tail -n 5 "$out.err" >&2; rm -f "$out.err"; exit 2; }
