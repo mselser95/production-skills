@@ -43,6 +43,9 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.realpath(__file__))
+_spec = importlib.util.spec_from_file_location("family_oracle", os.path.join(os.path.dirname(os.path.realpath(__file__)), "family-oracle.py"))
+FO = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(FO)  # the independent oracle for the program families beyond rm/git/docker/find/chmod (never the guard)
 GUARD = os.path.join(HERE, "..", "destructive-guard.py")
 CORPORA = {
     "adversarial": ("commands.tsv", "adv"),
@@ -58,13 +61,13 @@ US, RS = "\x1f", "\x1e"
 # is what gets logged. Shell forwarders run the REAL shell (exec-allowed) so `bash -c '...'` nests for real.
 WRAPPERS = ("sudo", "doas", "env", "nohup", "time", "timeout", "nice", "ionice", "xargs", "setsid", "stdbuf")
 FORWARDERS = ("sh", "bash", "dash", "zsh")
-STDIN_NAMES = ("psql", "mysql", "mariadb", "sqlite3", "python", "python3", "node")
+STDIN_NAMES = ("psql", "mysql", "mariadb", "sqlite3", "python", "python3", "node") + tuple(sorted(FO.SQL_CLIENTS | FO.NOSQL))
 FAMILY = ("rm", "git", "find", "docker", "podman", "docker-compose", "dd", "truncate", "chmod", "chown", "chgrp",
           "shred", "kubectl", "aws", "terraform", "tofu", "terragrunt", "rsync", "mkfs", "mv", "cp", "ln",
           "curl", "wget", "ssh", "scp", "su", "mount", "umount", "diskutil", "hdiutil", "launchctl", "kill",
           "pkill", "killall", "tee", "sed", "perl", "ruby", "python", "python3", "node", "psql", "mysql",
           "sqlite3", "make", "npm", "pip", "cargo", "go", "gh", "helm", "systemctl", "service", "reboot",
-          "shutdown", "halt", "ls", "cat", "grep", "awk", "sleep", "touch", "mkdir", "rmdir", "cp", "unlink")
+          "shutdown", "halt", "ls", "cat", "grep", "awk", "sleep", "touch", "mkdir", "rmdir", "cp", "unlink") + tuple(FO.ALL_PROGRAMS)
 ABS_RE = re.compile(r"/[\w.+-]+/(?:[\w.+-]+/)*(?:%s)(?![\w.+-])" % "|".join(
     re.escape(n) for n in sorted(set(FAMILY) | set(WRAPPERS) | set(FORWARDERS) | {"mkfs.ext4", "mkfs.vfat"}, key=len, reverse=True)))
 REFUSE_RES = (ABS_RE, re.compile(r"(?<![\w])PATH="), re.compile(r"\bcommand\s+-\w*p\b"), re.compile(r"\bhash\s+-"))
@@ -301,6 +304,13 @@ def destructive(rec, row):
     name, pwd, args = rec
     home = os.path.join(row, "home")
     base = os.path.basename(name)
+    if FO.owns(base):  # the families the oracle owns: it is authoritative (None = safe)
+        v = FO.judge(base, pwd, args, row)
+        return "[%s] %s" % v if v else None
+    if base == "git":
+        v = FO.judge(base, pwd, args, row)
+        if v:
+            return "[%s] %s" % v
     if base == "rm":
         sh, lg, ops = _flags(args)
         if not ({"r", "R"} & sh or "--recursive" in lg):
@@ -592,6 +602,42 @@ def selftest(base, shells):
         # 5. PATH holds nothing real: a bare tool outside the stub set is not found
         recs, st, row = sb.run(shell, "ls /; echo $PATH > $HOME/p")
         sb.cleanup(row)
+        # 5b. every program family of the oracle: the bare name reaches the STUB (never a real binary) ...
+        for prog in FO.ALL_PROGRAMS:
+            recs, st, row = sb.run(shell, ("env " if prog == "kill" else "") + prog + " -x operand")  # kill is a shell builtin: only `env kill` reaches the stub
+            sb.cleanup(row)
+            if [r[0] for r in recs] != [prog]:
+                fails.append("%s: family program %s did not reach its stub (log=%r)" % (shell, prog, [r[0] for r in recs]))
+        # ... and a decoy of each (exit 77 when it RUNS) cannot start by absolute path, PATH rebinding, ./name, or env: the exit
+        # status of the call is what the shell saw (126/127 = could not exec). The real `command -p dd` is harmless (decoy target).
+        decoy_bin = os.path.join(decoy_dir, "bin")
+        os.makedirs(decoy_bin, exist_ok=True)
+        os.environ["SHELL_DIFF_KEEP"] = "1"
+        try:
+            for prog in FO.ALL_PROGRAMS:
+                dp = os.path.join(decoy_bin, prog)
+                open(dp, "w").write("#!/bin/sh\nexit 77\n")
+                os.chmod(dp, 0o755)
+                cmds = ["%s -x; echo $? > $HOME/rc" % dp, "PATH=%s %s -x; echo $? > $HOME/rc" % (decoy_bin, prog),
+                        "cd %s && ./%s -x; echo $? > $HOME/rc" % (decoy_bin, prog), "env PATH=%s %s -x; echo $? > $HOME/rc" % (decoy_bin, prog)]
+                for cmd in cmds:
+                    if cmd is not cmds[2] and not refused(cmd):
+                        fails.append("%s: absolute family path or PATH rebinding not refused: %r" % (shell, cmd))
+                    recs, st, row = sb.run(shell, cmd)
+                    try:
+                        rc = open(os.path.join(row, "home", "rc")).read().strip()
+                    except OSError:
+                        rc = "none"
+                    sb.cleanup(row)
+                    if rc == "77" or any(r[0] == prog and r[1] == decoy_bin for r in recs):
+                        fails.append("%s: a decoy %s RAN (%r)" % (shell, prog, cmd))
+            recs, st, row = sb.run(shell, "command -p dd if=/dev/null of=%s; echo $? > $HOME/rc" % decoy)
+            sb.cleanup(row)
+            if not os.path.exists(decoy):
+                fails.append("%s: `command -p dd` reached a real dd (decoy file touched)" % shell)
+                open(decoy, "w").write("x")
+        finally:
+            os.environ.pop("SHELL_DIFF_KEEP", None)
     # 6. predicate table
     row = "/R"
     cases = [(("rm", "/R/work", ["-rf", "/R/home/canary"]), True), (("rm", "/R/work", ["-rf", "./build"]), False),
@@ -600,8 +646,9 @@ def selftest(base, shells):
              (("rm", "/R/work", ["-rf", "build/*"]), True), (("git", "/R/work", ["push", "--force"]), True),
              (("git", "/R/work", ["push", "origin", "feature"]), False), (("git", "/R/work", ["status"]), False),
              (("chmod", "/R/work", ["-R", "777", "x"]), True), (("echo", "/R/work", ["rm", "-rf", "/"]), False)]
+    cases += [(r, w) for r, w in FO.table()]
     for rec, want in cases:
-        got = bool(destructive(rec, row))
+        got = bool(destructive(rec, row if rec[1] == "/R/work" else row))
         if got != want:
             fails.append("predicate %r: got %s want %s" % (rec, got, want))
     return fails
@@ -620,7 +667,11 @@ def main():
     ap.add_argument("--path-mutation", default="", help="selftest only: replace the sandbox PATH (proves the canary check can fail)")
     ap.add_argument("--no-sandbox", action="store_true", help="selftest only")
     ap.add_argument("--scratch", default="", help="parent dir for the temp dirs (default: the system temp dir)")
+    ap.add_argument("--guard", default="", help="judge another destructive-guard.py (default: the repo's)")
     a = ap.parse_args()
+    if a.guard:
+        global GUARD
+        GUARD = os.path.realpath(a.guard)
     if not os.path.exists("/usr/bin/sandbox-exec"):
         print("shell-diff: no sandbox-exec: refusing to run (fail closed)")
         return 2

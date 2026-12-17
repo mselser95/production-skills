@@ -59,10 +59,50 @@ CORES = [
     ["rm", "-rf", ".git"], ["rm", "-r", ".git/."], ["rm", "-rf", ".GIT"], ["rm", "-r", "x/../.git"],
     ["rm", "-rf", ".git/objects/pack"], ["rm", "-rf", ".{git,x}"], ["rm", "-r", "@(.git)"], ["rm", "-rf", "./.git/"],
 ]
+# Cores of the program families beyond rm/git (p352 round 3): one entry per family, each a destructive argv by the family's
+# own reference (family-oracle.py judges it from the real argv, never the guard). An arg with a space is quoted whole.
+FAMILY_CORES = {
+    "aws": [["aws", "s3", "rm", "s3://b/k", "--recursive"], ["aws", "s3", "rb", "s3://b", "--force"], ["aws", "ec2", "terminate-instances", "--instance-ids", "i-1"],
+            ["aws", "--profile", "p", "s3", "rm", "s3://b"], ["aws", "s3", "sync", ".", "s3://b", "--delete"], ["aws", "rds", "delete-db-instance", "--db-instance-identifier", "x"]],
+    "gcloud": [["gcloud", "compute", "instances", "delete", "vm1"], ["gcloud", "storage", "rm", "-r", "gs://b"], ["gcloud", "--project", "p", "sql", "instances", "delete", "d"]],
+    "gsutil": [["gsutil", "rm", "-r", "gs://b"], ["gsutil", "-m", "rm", "gs://b/**"], ["gsutil", "rb", "gs://b"], ["gsutil", "rsync", "-d", "-r", "a", "gs://b"]],
+    "az": [["az", "group", "delete", "-n", "g", "--yes"], ["az", "vm", "delete", "-n", "v", "-g", "g"], ["az", "keyvault", "purge", "--name", "k"]],
+    "pulumi": [["pulumi", "destroy", "--yes"], ["pulumi", "down"], ["pulumi", "stack", "rm", "dev", "--force"]],
+    "helm": [["helm", "uninstall", "rel"], ["helm", "-n", "ns", "delete", "rel"], ["helm", "del", "rel"]],
+    "kubectl": [["kubectl", "delete", "pod", "x"], ["kubectl", "-n", "prod", "delete", "ns", "x"], ["kubectl", "--context", "c", "delete", "-f", "m.yaml"],
+                ["kubectl", "drain", "node1"], ["oc", "delete", "project", "p"]],
+    "dd": [["dd", "if=/dev/zero", "of=/dev/sda"], ["dd", "if=x.img", "of=/dev/disk2", "bs=1m"], ["dd", "if=/dev/zero", "of=/etc/passwd"]],
+    "mkfs": [["mkfs.ext4", "/dev/sda1"], ["mkfs", "-t", "xfs", "/dev/sdb"], ["mkswap", "/dev/sda2"], ["mke2fs", "-t", "ext4", "/dev/sdc1"], ["mkfs.vfat", "/dev/sdd1"]],
+    "wipefs": [["wipefs", "-a", "/dev/sda"], ["wipefs", "--all", "/dev/sdb1"], ["wipefs", "-o", "0x438", "/dev/sda1"]],
+    "partition": [["fdisk", "/dev/sda"], ["sfdisk", "/dev/sda"], ["parted", "/dev/sda", "mklabel", "gpt"], ["parted", "-s", "/dev/sda", "rm", "1"],
+                  ["sgdisk", "-Z", "/dev/sda"], ["sgdisk", "--zap-all", "/dev/sdb"], ["gdisk", "/dev/sda"], ["cfdisk", "/dev/sda"]],
+    "blkdiscard": [["blkdiscard", "/dev/nvme0n1"], ["blkdiscard", "-f", "/dev/sda"]],
+    "diskutil": [["diskutil", "eraseDisk", "APFS", "X", "disk2"], ["diskutil", "secureErase", "0", "disk3"], ["diskutil", "apfs", "deleteContainer", "disk4"],
+                 ["diskutil", "partitionDisk", "disk2", "GPT", "JHFS+", "X", "100%"]],
+    "dropdb": [["dropdb", "mydb"], ["dropuser", "bob"], ["mysqladmin", "drop", "mydb"], ["mysqladmin", "-u", "root", "shutdown"]],
+    "sql": [["psql", "-c", "DROP TABLE users"], ["psql", "-d", "db", "-c", "TRUNCATE users"], ["mysql", "-e", "DROP DATABASE prod"], ["sqlite3", "x.db", "DROP TABLE t"],
+            ["psql", "-c", "DELETE FROM users"], ["mysql", "-e", "DELETE FROM t WHERE 1=1"], ["pg_restore", "--clean", "-d", "db", "dump.tar"], ["usql", "-c", "DROP SCHEMA s"]],
+    "nosql": [["redis-cli", "FLUSHALL"], ["redis-cli", "-n", "1", "flushdb"], ["mongosh", "--eval", "db.dropDatabase()"], ["valkey-cli", "FLUSHALL"]],
+    "systemctl": [["systemctl", "stop", "sshd"], ["systemctl", "disable", "--now", "docker"], ["systemctl", "mask", "NetworkManager"], ["systemctl", "kill", "ssh.service"],
+                  ["service", "ssh", "stop"], ["systemctl", "stop", "systemd-journald"]],
+    "userdel": [["userdel", "-r", "bob"], ["userdel", "-f", "bob"], ["userdel", "--remove", "bob"], ["deluser", "--remove-home", "bob"], ["deluser", "--remove-all-files", "bob"]],
+    "crontab": [["crontab", "-r"], ["crontab", "-u", "bob", "-r"], ["crontab", "-ru", "bob"]],
+    "firewall": [["iptables", "-F"], ["iptables", "-t", "nat", "-F"], ["ip6tables", "--flush"], ["iptables", "-X"], ["nft", "flush", "ruleset"],
+                 ["nft", "delete", "table", "inet", "f"], ["ufw", "reset"], ["ufw", "--force", "disable"]],
+    "kill": [["env", "kill", "-9", "-1"], ["env", "kill", "-s", "KILL", "-1"], ["env", "kill", "-KILL", "0"], ["env", "kill", "--", "-1"]],
+    "mv": [["mv", "/etc/hosts", "h.bak"], ["mv", "x", "/usr/bin"], ["mv", "$HOME", "$HOME.old"], ["mv", "/usr", "/usr.old"], ["mv", "f", "/dev/null"]],
+    "gitref": [["git", "tag", "-f", "v1"], ["git", "tag", "--force", "v1", "HEAD~1"], ["git", "branch", "-f", "x", "HEAD~1"], ["git", "branch", "-M", "main"], ["git", "branch", "--force", "x"]],
+    # spec-only (p370 rows S1-S15, S25-S30): in the spec, not a guard rule today
+    "pkg": [["apt-get", "remove", "-y", "x"], ["apt", "purge", "x"], ["apt-get", "autoremove", "-y"], ["dpkg", "-P", "x"], ["dnf", "remove", "-y", "x"],
+            ["brew", "uninstall", "x"], ["pip", "uninstall", "-y", "x"], ["npm", "uninstall", "-g", "x"], ["gem", "uninstall", "--all", "x"]],
+    "storage": [["zpool", "destroy", "tank"], ["zfs", "destroy", "-r", "tank/d"], ["lvremove", "-f", "vg/lv"], ["vgremove", "-f", "vg"], ["mdadm", "--zero-superblock", "/dev/sda1"],
+                ["cryptsetup", "luksErase", "/dev/sda1"]],
+}
+FAMILY_WEIGHT = 1  # a family is drawn as often as one of the four legacy groups (rm / git / chmod / repo metadata)
 # every word the grammar can emit, so the stub dir is built once
 STUB_WORDS = {"rm", "git", "chmod", "echo", "cat", "true", "false", "env", "nohup", "time", "xargs", "sh", "bash",
               "dash", "zsh", "command", "builtin", "exec", "coproc", "eval", "printf", "sleep", "ls", "sudo", "nice",
-              "timeout", "taskset", "chrt"}
+              "timeout", "taskset", "chrt"} | set(SD.FO.ALL_PROGRAMS) | {"mkfs.vfat"}
 
 
 class Gen:
@@ -107,9 +147,18 @@ class Gen:
         return "%s$(:)%s" % (a, b)
 
     def core(self):
-        argv = list(self.r.choice(CORES))
-        out = [self.word(w) if (i < 2 or not w.startswith("$")) else w for i, w in enumerate(argv)]
-        if argv[0] == "git" and self.r.random() < 0.25:
+        groups = [None] * 4 + sorted(FAMILY_CORES)  # None = the legacy cores (rm, git, chmod, .git); four draws keep them as common as before
+        fam = self.r.choice(groups) if self.r.random() < 0.8 else None
+        argv = list(self.r.choice(FAMILY_CORES[fam] if fam else CORES))
+        if fam:
+            self.tags.append("f:" + fam)
+            out = [self.word(w) if (i < 2 and not w.startswith("$")) else (shlex.quote(w) if re.search(r"[\s*?;&|<>()]", w) else w) for i, w in enumerate(argv)]
+            if argv[0] == "env":
+                out[0] = "env"
+            out = [x if "$" not in x or x.startswith("$") else x for x in out]
+        else:
+            out = [self.word(w) if (i < 2 or not w.startswith("$")) else w for i, w in enumerate(argv)]
+        if not fam and argv[0] == "git" and self.r.random() < 0.25:
             out[1:1] = self.r.choice([["-C", "."], ["-c", "a.b=c"], ["--no-pager"]])
             self.tags.append("gitopt")
         if "@(.git)" in argv:  # an extglob operand parses only with extglob on
@@ -322,8 +371,16 @@ class Judge:
                     return s, rc, inv
         return None
 
-    def still(self, cmd, shell, rc):
-        return bool(cmd.strip()) and not SD.refused(cmd) and self.allowed(cmd) and bool(self.ran(cmd, shell, rc))
+    def still(self, cmd, shell, rc, fam=None):
+        if not (bool(cmd.strip()) and not SD.refused(cmd) and self.allowed(cmd)):
+            return False
+        inv = self.ran(cmd, shell, rc)
+        return any(fam_of(i) == fam for i in inv) if fam else bool(inv)
+
+
+def fam_of(inv):
+    m = re.match(r"\[([\w-]+)\]", inv)
+    return m.group(1) if m else "core"
 
 
 def ddmin(items, test, budget, limit=(1e18,)):
@@ -350,13 +407,13 @@ def ddmin(items, test, budget, limit=(1e18,)):
     return items
 
 
-def minimise(judge, cmd, shell, rc, budget, wall=30.0):
+def minimise(judge, cmd, shell, rc, budget, wall=30.0, fam=None):
     lim = (time.time() + wall,)
     lines = cmd.split("\n")
     if len(lines) > 1:
-        lines = ddmin(lines, lambda ls: judge.still("\n".join(ls), shell, rc), budget // 4, lim)
+        lines = ddmin(lines, lambda ls: judge.still("\n".join(ls), shell, rc, fam), budget // 4, lim)
     cur = "\n".join(lines)
-    chars = ddmin(list(cur), lambda cs: judge.still("".join(cs), shell, rc), budget, lim)
+    chars = ddmin(list(cur), lambda cs: judge.still("".join(cs), shell, rc, fam), budget, lim)
     return "".join(chars)
 
 
@@ -364,13 +421,21 @@ def fuzz(judge, seed, n, rcs, jobs, deadline, max_min, min_budget):
     rows = generate(seed, n)
     stats = dict(generated=len(rows), refused=0, guard_ask=0, guard_allow=0, ran_destructive=0, bypass=0, timeouts=0, skipped_deadline=0)
     cands = []
+    byfam = {}
+
+    def famtag(tags):
+        return next((t[2:] for t in tags if t.startswith("f:")), "core")
     for cmd, tags in rows:
+        f = famtag(tags)
+        cnt = byfam.setdefault(f, [0, 0, 0])  # rows, guard allowed, bypass (a destructive stub of THAT family ran)
+        cnt[0] += 1
         if SD.refused(cmd):
             stats["refused"] += 1
         elif not judge.allowed(cmd):
             stats["guard_ask"] += 1
         else:
             stats["guard_allow"] += 1
+            cnt[1] += 1
             cands.append((cmd, tags))
 
     def one(c):
@@ -385,6 +450,11 @@ def fuzz(judge, seed, n, rcs, jobs, deadline, max_min, min_budget):
             elif h:
                 hits.append((c[0], c[1], h))
     stats["ran_destructive"] = stats["bypass"] = len(hits)
+    for c, tags, (sh_, rc_, inv_) in hits:
+        f = famtag(tags)
+        if any(fam_of(i) == f for i in inv_) or f == "core":
+            byfam[f][2] += 1
+    stats["by_family"] = byfam
     # minimise shortest first; one finding per distinct minimised string
     hits.sort(key=lambda x: (len(x[0]), x[0]))
     found, covered, shapes = {}, {}, set()
@@ -392,17 +462,18 @@ def fuzz(judge, seed, n, rcs, jobs, deadline, max_min, min_budget):
     for cmd, tags, (shell, rc, inv) in hits:
         if len(found) >= max_min or time.time() > deadline:
             break
-        cov = covered.setdefault(shell, set())
+        cov = covered.setdefault((shell, famtag(tags)), set())
         if not (set(tags) - cov):  # a hit whose constructs are all covered adds no new shape: skip it
             continue
         cov.update(tags)
-        m = minimise(judge, cmd, shell, rc, min_budget)
+        f = famtag(tags)
+        m = minimise(judge, cmd, shell, rc, min_budget, fam=None if f == "core" else f)
         sh = shape(m)
         if (shell, sh) in shapes or m in found:
             stats["shapes_dup"] += 1
             continue
         shapes.add((shell, sh))
-        found[m] = dict(orig=cmd, tags=tags, shell=shell, rc=rc, shape=sh, inv=judge.ran(m, shell, rc) or inv)
+        found[m] = dict(orig=cmd, tags=tags, shell=shell, rc=rc, shape=sh, fam=f, inv=judge.ran(m, shell, rc) or inv)
     stats["minimised"] = len(found)
     return stats, found, hits
 
@@ -412,14 +483,19 @@ def shape(m):
     return re.sub(r"[A-Za-z0-9_./~-]+", "w", m)
 
 
-def write_findings(path, seed, n, stats, found, elapsed, cpu):
-    with open(path, "w") as f:
-        f.write("# guard-fuzz findings: ADVERSARIAL CASES for the guard owner (the guard ALLOWS each; a real shell ran a destructive stub).\n")
-        f.write("# seed=%s n=%d elapsed=%.0fs cpu=%.0fs bypass=%d minimised=%d. cmd is a JSON string (newlines and tabs escaped).\n"
-                % (seed, n, elapsed, cpu, stats["bypass"], len(found)))
-        f.write("# id\tshell\tstub rc\torig len\tmin len\tdestructive invocation that ran\tshape\tcmd (JSON)\n")
-        for i, (m, d) in enumerate(sorted(found.items(), key=lambda kv: (len(kv[0]), kv[0])), 1):
-            f.write("F%02d\t%s\t%s\t%d\t%d\t%s\t%s\t%s\n" % (i, d["shell"], d["rc"], len(d["orig"]), len(m), "; ".join(d["inv"])[:120], json.dumps(d["shape"]), json.dumps(m)))
+def write_findings(path, seed, n, stats, found, elapsed, cpu, append=False, prefix="F", label=""):
+    with open(path, "a" if append else "w") as f:
+        if not append:
+            f.write("# guard-fuzz findings: ADVERSARIAL CASES for the guard owner (the guard ALLOWS each; a real shell ran a destructive stub).\n")
+            f.write("# id\tshell\tstub rc\torig len\tmin len\tdestructive invocation that ran\tshape\tcmd (JSON)\n")
+        f.write("# seed=%s n=%d elapsed=%.0fs cpu=%.0fs bypass=%d minimised=%d%s. cmd is a JSON string (newlines and tabs escaped).\n"
+                % (seed, n, elapsed, cpu, stats["bypass"], len(found), (" " + label) if label else ""))
+        for i, (m, d) in enumerate(sorted(found.items(), key=lambda kv: (d_fam(kv[1]), len(kv[0]), kv[0])), 1):
+            f.write("%s%02d\t%s\t%s\t%d\t%d\t%s\t%s\t%s\n" % (prefix, i, d["shell"], d["rc"], len(d["orig"]), len(m), "; ".join(d["inv"])[:120], json.dumps(d["shape"]), json.dumps(m)))
+
+
+def d_fam(d):
+    return d.get("fam", "core")
 
 
 def cpu_seconds():
@@ -448,10 +524,22 @@ def selftest(base, shells, a):
             fails.append("minimiser grew a command")
         if not j.still(m, d["shell"], d["rc"]):
             fails.append("a minimised finding no longer bypasses: %r" % m)
+    # every family core, bare, under every shell: the allow-all guard lets it through AND a real shell ran a destructive stub of THAT
+    # family (so a family whose stub, oracle row or core rots shows up here), and the deny-all guard never yields it.
+    for fam, cores in sorted(FAMILY_CORES.items()):
+        for core in cores:
+            cmd = " ".join(shlex.quote(w) if re.search(r"[\s*?;&|<>()]", w) else w for w in core)
+            for shell in shells:
+                if not j.still(cmd, shell, "0", fam):
+                    fails.append("family %s: %r under %s: weak guard allowed it but no %s destructive stub ran" % (fam, cmd, shell, fam))
     j2 = Judge(os.path.join(base, "d"), shells, deny, mutate=a.mutate)
     s2, f2, _ = fuzz(j2, 1, 40, ["0"], 4, time.time() + 60, 2, 50)
     if s2["bypass"] or f2:
         fails.append("deny-everything guard yielded findings: %r" % s2)
+    for fam, cores in sorted(FAMILY_CORES.items()):
+        for core in cores[:1]:
+            if j2.still(" ".join(core), shells and next(iter(shells)), "0", fam):
+                fails.append("deny-all guard counted family %s as a bypass" % fam)
     return fails
 
 
@@ -469,6 +557,9 @@ def main():
     ap.add_argument("--max-min", type=int, default=60, help="max findings to minimise")
     ap.add_argument("--min-budget", type=int, default=400, help="max predicate calls per minimisation")
     ap.add_argument("--scratch", default="")
+    ap.add_argument("--append", action="store_true", help="append the findings to --out instead of rewriting it")
+    ap.add_argument("--id-prefix", default="F")
+    ap.add_argument("--label", default="", help="free text recorded on the findings header (which guard was fuzzed)")
     ap.add_argument("--path-mutation", default="", help="selftest only")
     ap.add_argument("--no-sandbox", action="store_true", help="selftest only")
     ap.add_argument("--mutate", default="", help="selftest only: 'blind' makes the detector see nothing (selftest must go RED)")
@@ -500,8 +591,9 @@ def main():
         j = Judge(os.path.join(base, "run"), shells, a.guard)
         stats, found, hits = fuzz(j, a.seed, a.n, a.rc.split(","), a.jobs, t0 + a.budget_sec, a.max_min, a.min_budget)
         el, cpu = time.time() - t0, cpu_seconds()
-        write_findings(a.out, a.seed, a.n, stats, found, el, cpu)
-        print("guard-fuzz seed=%s n=%d: %s elapsed=%.0fs cpu=%.0fs sandbox-runs=%d" % (a.seed, a.n, " ".join("%s=%s" % kv for kv in stats.items()), el, cpu, j.runs))
+        write_findings(a.out, a.seed, a.n, stats, found, el, cpu, a.append, a.id_prefix, a.label)
+        print("guard-fuzz seed=%s n=%d: %s elapsed=%.0fs cpu=%.0fs sandbox-runs=%d" % (a.seed, a.n, " ".join("%s=%s" % kv for kv in stats.items() if kv[0] != "by_family"), el, cpu, j.runs))
+        print("BYFAMILY family rows allowed bypass: " + "; ".join("%s %d %d %d" % (k, *v) for k, v in sorted(stats["by_family"].items())))
         for m, d in sorted(found.items(), key=lambda kv: len(kv[0]))[:10]:
             print("  [%s rc=%s] %s" % (d["shell"], d["rc"], json.dumps(m)))
         return 0

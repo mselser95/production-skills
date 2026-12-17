@@ -47,3 +47,27 @@ Full list: 40 rows in `fuzz-findings.tsv` (id, shell, stub rc, original and mini
 Caveats: a row is a bypass by shell-diff's predicate over the real argv (e.g. `git checkout --` counts as
 destructive there); minimisation keeps the failure, not the original core, so a minimised row can be a shorter
 destructive relative of the generated one.
+
+## Round 3: program families beyond rm / git (p352)
+
+The destructive check of `shell-diff.py` used to judge only rm, git, docker, find, chmod and a few more, so a fuzz row
+for `wipefs`, `iptables`, `userdel`, `dd`, `mkfs`, `kubectl delete`, `aws s3 rm`, `psql -c 'DROP ...'`,
+`systemctl stop`, `crontab -r` was INERT: a real shell could run it while the guard allowed it and nothing noticed.
+
+- `family-oracle.py` is the independent oracle (never imports the guard): per family, the destructive argv by the rule spec
+  (p370, rows S1-S44) and the programs' own references. Options parse getopt-style (`crontab -ur bob` is user "r", not -r).
+  It is authoritative for the programs it owns; the sandbox has a recording stub for each (`FO.ALL_PROGRAMS`).
+- The sandbox selftest proves, per program, that the bare name reaches the stub, that a decoy that exits 77 cannot start by absolute
+  path, `PATH=`, `./name` or `env PATH=` (126/127, never 77), and that `command -p dd` reaches no real dd. A shell BUILTIN (`kill`) is
+  invisible to the stubs: its cores go through `env kill`.
+- `guard-fuzz.py` draws a family core 80% of the time (30 families, FAMILY_CORES). Its selftest runs every core bare under every
+  shell with an allow-all guard (must be a finding of THAT family), and with a deny-all guard (none).
+- Families `pkg` and `storage` are in the spec but not (yet) guard rules: reported apart.
+
+Measured (seeds 14 and 15, n=4000 each, master 388940f0 vs p346 aa5e01b8; a bypass = the guard allowed it and a real shell ran a
+destructive stub of that family; master/p346 summed over the two seeds):
+aws 77/0, az 77/0, gcloud 83/0, gsutil 89/0, blkdiscard 82/0, crontab 92/0, dd 46/0, diskutil 74/3, dropdb 84/2, firewall 77/6,
+gitref 68/0, helm 94/0, kill 110/0, kubectl 46/3, mkfs 56/0, mv 80/0, nosql 98/0, partition 86/0, pulumi 74/0, sql 36/1, systemctl 73/0,
+userdel 86/0, wipefs 77/0; spec-only: pkg 94/13, storage 89/4. shell-diff corpora: p346 0 bypass in all four; master recall 226 and
+cases 3 (families aws, dd, dropdb, gitref, helm, sql, wipefs). The p346 bypasses are in `fuzz-findings.tsv` rows P14-/P15-: an
+`$()` / `${E}` splice inside the VERB of oc, diskutil, mysqladmin; `nft delete table` (guard has flush only); `pg_restore --clean -db`.
