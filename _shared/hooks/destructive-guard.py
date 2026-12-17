@@ -573,9 +573,12 @@ def unwrap(seg):
                 i += 1
         elif b in ("chrt", "taskset"):  # chrt PRIO cmd / taskset MASK cmd (or -c LIST cmd)
             i += 1
-            while i < len(seg) and seg[i].startswith("-"):
-                i += 2 if seg[i] in ("-c", "--cpu-list") else 1
-            i += 1
+            if i < len(seg) and seg[i].startswith("-"):  # any option: how many words it takes is not ours to guess
+                CTX["cwd_moved"] = opt_wrapper = True
+                while i < len(seg) and seg[i].startswith("-"):
+                    i += 1
+            else:
+                i += 1  # the plain form: MASK / PRIO, then the command
         elif b in ("nice", "ionice"):
             i += 1
             while i < len(seg) and seg[i].startswith("-"):

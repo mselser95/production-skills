@@ -1063,3 +1063,9 @@ ask	rule:unparsed-continuation	feature	coproc(eval "\"git\" res\\\net --hard")
 ask	rule:unparsed-option	feature	t "$(case x in x)"git" pus''h -f"";esac)"
 ask	rule:unparsed-continuation	feature	while true; do eval "g\\\nit  branch -\\Dn"; k; done
 ask	rule:unparsed-command-name	feature	trap 'while true; do gi\t - pus${NOPE:-h} --force; b; done' EXIT
+# p346 chrt/taskset with any option is an ambiguous wrapper
+ask	rule:found-rm-recursive	feature	taskset -c 0 rm -rf ~
+ask	rule:found-rm-recursive	feature	taskset --cpu-list=0 rm -rf ~
+ask	rule:found-rm-recursive	feature	chrt -f 10 rm -rf ~
+ask	rule:found-rm-recursive	feature	chrt -T 1 -P 2 -D 3 0 rm -rf ~
+allow	near-miss-shelldiff	feature	taskset 0x1 ls
