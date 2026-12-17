@@ -954,3 +954,12 @@ allow	near-miss-review	feature	redis-cli -h $HOST GET k
 allow	near-miss-review	feature	aws --foo bar s3 ls
 allow	near-miss-review	feature	helm --foo bar list
 allow	near-miss-review	feature	kubectl --foo bar get pods
+# p346 blunt DELETE rule: a DELETE asks unless its string is simple (no quote, no comment marker, one statement, a WHERE after it)
+ask	rule:found-sql-delete	feature	psql <<< "DELETE FROM t"
+ask	rule:found-sql-delete	feature	psql -c "DELETE" -c "FROM t"
+ask	rule:found-sql-delete	feature	psql -c "DELETE FROM t WHERE x = '--'"
+ask	rule:found-sql-delete	feature	psql -c "DELETE FROM t WHERE y = '/*'"
+ask	rule:found-sql-delete	feature	psql -c "DELETE FROM t WHERE id = 1; DELETE FROM u"
+allow	near-miss-review	feature	psql -c "DELETE FROM t WHERE id = 1"
+allow	near-miss-review	feature	psql -c "SELECT deleted_at FROM t"
+ask	rule:found-sql-delete	feature	psql -c "DELETE FROM t WHERE id = 1" 2> DELETE

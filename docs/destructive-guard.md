@@ -210,6 +210,12 @@ comment, in a subquery or in another statement does not count); a `-c` / `-e` va
 (`psql -c"DROP ..."`, `mysql -e"DELETE ..."`) is read like a separate one; `redis-cli` / `valkey-cli` / `keydb-cli`
 command words built at run time ask.
 
+Blunt DELETE rule (second review): SQL quoting and comments are the server's grammar, so the guard stops parsing them.
+In a database-client command (here-strings and heredocs included) every `DELETE` token of the whole text asks, unless
+it sits in a SIMPLE string: no quote, no comment marker (`--`, `/*`, `#`), exactly one statement, a `WHERE` after the
+DELETE (not `1=1` / `true`), and every DELETE token of the text is accounted for by such a word (a token hidden in a
+redirect target asks).
+
 Cost, measured on the non-sealed corpora only (`verdict-digest.py --rows`, before and after): held-out real commands
 unchanged at 304/1421 false asks (21.39% overall; the plain shape unchanged), recall v1 86.09% -> 92.07%,
 `commands.tsv` 100% caught and no label moved, and no command that asked before allows now. Every rule has a case in

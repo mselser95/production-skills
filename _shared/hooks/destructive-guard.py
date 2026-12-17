@@ -1149,29 +1149,32 @@ def db_statement_unreadable(argv):
     return None
 
 
-def sql_statements(word):
-    """The statements of one SQL string: an attached `-c` / `-e` option prefix and the comments removed, split on `;`."""
-    if re.match(r"-[ce][^-]", word):
-        word = word[2:]
-    word = re.sub(r"/\*.*?(\*/|$)", " ", word, flags=re.S)  # an unterminated comment hides the rest: that asks
-    word = re.sub(r"--[^\n]*|#[^\n]*", " ", word)
-    return word.split(";")
+DELETE_TOKEN = re.compile(r"(?<![A-Za-z0-9_])DELETE(?![A-Za-z0-9_])", re.I)
 
 
-def delete_without_where(words):
-    for word in words:
-        for stmt in sql_statements(word):
-            m = DELETE_RE.search(stmt)
-            if not m:
-                continue
-            rest = stmt[m.end():]
-            while True:  # a WHERE inside a subquery is not the DELETE's own
-                inner = re.sub(r"\([^()]*\)", " ", rest)
-                if inner == rest:
-                    break
-                rest = inner
-            if not WHERE_RE.search(rest):
-                return m.group(0)[:60]
+def simple_delete(word):
+    """A string whose every DELETE the guard can judge with confidence: no quote, no comment marker, one statement, a
+    WHERE after the DELETE that is not always true. Anything else is not read (SQL quoting and comments are the
+    server's grammar, not ours), so a DELETE in it asks."""
+    if re.search(r"['\"`]|--|/\*|#", word):
+        return False
+    stmts = [x for x in word.split(";") if x.strip()]
+    if len(stmts) != 1:
+        return False
+    m = DELETE_TOKEN.search(stmts[0])
+    return bool(m) and bool(WHERE_RE.search(stmts[0][m.end():]))
+
+
+def delete_unjudged(text, words):
+    """The DELETE the guard cannot show is simple: any DELETE token of the whole command text (here-strings and heredocs
+    included) that is not inside exactly one simple word of the command, or any DELETE-bearing word that is not simple."""
+    in_text = len(DELETE_TOKEN.findall(text))
+    if not in_text:
+        return None
+    bearing = [re.sub(r"^-[ce](?=[^-])", "", w) for w in words]
+    bearing = [w for w in bearing if DELETE_TOKEN.search(w)]
+    if sum(len(DELETE_TOKEN.findall(w)) for w in bearing) != in_text or not all(simple_delete(w) for w in bearing):
+        return DELETE_TOKEN.search(text).group(0)
     return None
 
 
@@ -1179,7 +1182,7 @@ def sql_destructive(text, words=()):
     """DROP / TRUNCATE / FLUSH / dropDatabase, or a DELETE FROM with no WHERE (or a WHERE that is always true)."""
     if SQL_RE.search(text) or any(SQL_RE.search(re.sub(r"^-[ce](?=[^-])", "", w)) for w in words):
         return R("destructive SQL (DROP/TRUNCATE) through a database client", "found-sql-drop", "found", "DROP / TRUNCATE through a database client")
-    hit = delete_without_where(words)
+    hit = delete_unjudged(text, words)
     if hit:
         return R("DELETE FROM with no WHERE through a database client (every row goes)", "found-sql-delete", "found", "DELETE without WHERE through a database client", hit)
     return None
