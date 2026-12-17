@@ -13,8 +13,10 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$here/../.."
 CFG="${SECRET_RULES_CONFIG:-$ROOT/.gitleaks.toml}"
 TPL="$ROOT/prod-new/template/.gitleaks.toml"
-GL="${GITLEAKS:-$(command -v gitleaks || true)}"
-[[ -z "$GL" && -x "$(go env GOPATH 2>/dev/null)/bin/gitleaks" ]] && GL="$(go env GOPATH)/bin/gitleaks"
+# the PINNED gitleaks (scripts/pinned-tool.sh): absent -> the SKIP below; present at another version -> FAIL loudly (never a verdict from it)
+GL="$(bash "$ROOT/scripts/pinned-tool.sh" gitleaks)"; GLRC=$?
+if [[ $GLRC -ne 0 && $GLRC -ne 3 ]]; then echo "FAIL: no gitleaks at the CI pin (pinned-tool.sh rc=$GLRC, see above)" >&2; exit 1; fi
+[[ $GLRC -eq 0 ]] || GL=""
 if [[ -z "$GL" ]]; then
   if [[ "${REQUIRE_GITLEAKS:-}" == 1 ]]; then echo "FAIL: gitleaks not found and REQUIRE_GITLEAKS=1" >&2; exit 1; fi
   echo "SKIP: gitleaks not installed (REQUIRE_GITLEAKS=1 makes this a failure)"; exit 0

@@ -1,0 +1,17 @@
+# Allowlist of bare-name calls of a PINNED tool (gitleaks, actionlint, shellcheck) outside scripts/pinned-tool.sh, CHECKED by scripts/pinned-tool-lint.sh
+# (gate `pinned-tool-lint`, selftest scripts/tests/pinned-tool-lint-selftest.sh). Columns (TAB): file, tool, reason. A reason is required;
+# a row that no longer matches a bare call is a FAIL (drop it). A suite whose VERDICT depends on the tool's version must resolve it through
+# scripts/pinned-tool.sh instead of being listed here (secret-rules-selftest, monorepo-root-ci-selftest, service-python-gates-selftest and `make actionlint` do).
+Makefile	shellcheck	presence probe of the lint target: scripts/lint-parallel.sh keys every cached verdict by the shellcheck version, so a different version is never a stale verdict; the CI pin (0.10.0) is not installable on a dev machine (follow-up: pin it locally)
+scripts/lint-parallel.sh	shellcheck	the linter itself: its cache key includes `shellcheck --version`, so verdicts never cross versions; lint-parallel-selftest puts a FAKE shellcheck first on PATH by design
+scripts/tests/lint-parallel-selftest.sh	shellcheck	the fake shellcheck on PATH is the fixture of this suite; real-shellcheck cases SKIP when absent and compare real-vs-recipe verdicts of the same binary
+scripts/doctor.sh	shellcheck	diagnostic: reports the installed shellcheck version against the pin, it never lints with it
+scripts/doctor.sh	actionlint	diagnostic: compares the installed actionlint with the CI pin and prints the install hint
+scripts/doctor.sh	gitleaks	diagnostic: compares the installed gitleaks with the CI pin and prints the install hint
+scripts/prepush-guard.sh	shellcheck	presence probe that decides whether the shellcheck stage is offered; the stage itself runs scripts/lint-parallel.sh (version-keyed)
+scripts/prepush-guard.sh	actionlint	presence probe that decides whether the ci-workflows-valid gate can run; the gate runs make actionlint, which resolves the pin
+scripts/tests/prepush-guard-selftest.sh	shellcheck	presence probe: the shellcheck cases SKIP when it is absent; they assert the guard's own routing, not a shellcheck verdict
+scripts/tests/monorepo-root-ci-selftest.sh	shellcheck	actionlint (resolved through pinned-tool.sh) shells out to shellcheck on PATH; these lines probe its presence and hide it, and mutants key on a rule the case checks for (SC2015) with a skip when absent. Several hits are text inside Python/workflow strings, not calls
+scripts/tests/monorepo-root-ci-selftest.sh	gitleaks	workflow text inside a mutation fixture (`run gitleaks detect ...` as a step of a generated ci.yaml), not a call
+scripts/artifact-secret-scan.sh	gitleaks	OWNED BY ANOTHER BRANCH (artifact-secret-scan rework): migrate to scripts/pinned-tool.sh there
+scripts/tests/artifact-secret-scan-selftest.sh	gitleaks	OWNED BY ANOTHER BRANCH (artifact-secret-scan rework): migrate to scripts/pinned-tool.sh there

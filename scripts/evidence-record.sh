@@ -269,6 +269,7 @@ GATES=(
   "gap-report-consistent|bash scripts/gap-report-consistency.sh"
   "template-workflow-pins|bash scripts/template-workflow-pins.sh"
   "tool-pins-fresh|python3 -I -B scripts/tool-pins-check.py"
+  "pinned-tool-lint|bash scripts/pinned-tool-lint.sh"
   "mutation-trend|bash scripts/mutation-baseline.sh"
   "ratified-invariants|make --no-print-directory invariants"
   "probe-selftests|make --no-print-directory selftests"
