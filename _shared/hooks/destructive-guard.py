@@ -510,6 +510,31 @@ def base(tok):
     return os.path.basename(tok.rstrip("/")) if "/" in tok else tok
 
 
+REBINDERS = {"export", "declare", "local", "readonly", "typeset", "read", "mapfile", "readarray", "getopts", "let", "unset",
+             "for", "select", "printf", "eval", "source", "."}
+
+
+def forget_rebound(seg, env):
+    """A variable rebound by means the guard cannot read (export / declare / local / readonly / typeset / read /
+    mapfile / for / select / getopts / printf -v / let / unset, a `${X:=v}`, an eval or a sourced file) must not
+    keep its old literal: pop every name such a segment mentions (all of them after an eval or a source), so a
+    later use is unknown and asks."""
+    words = [t for t in seg if isinstance(t, str)]
+    heads = {base(t) for t in words}
+    if "eval" in heads or "source" in heads or "." in heads:
+        env.clear()
+        return
+    if heads & REBINDERS:
+        for t in words:
+            for m in re.finditer(r"[A-Za-z_]\w*", t.split("=", 1)[0]):
+                env.pop(m.group(0), None)
+    for t in words:
+        for m in re.finditer(r"\$\{([A-Za-z_]\w*)(?::?[=+?-]|\[)", t):
+            env.pop(m.group(1), None)
+        for m in re.finditer(r"\$\(\(\s*([A-Za-z_]\w*)\s*[-+*/%&|^]?=", t):
+            env.pop(m.group(1), None)
+
+
 def subst(tok, env):
     """Replace $NAME / ${NAME} the same command assigned to a literal."""
     def rep(m):
@@ -1473,12 +1498,20 @@ def protected_reason(t, trees=None):
     e = expand_home(t)
     if not nonlit(e):
         n = norm(e)
-        if n.startswith("/"):
-            if any(n == s or n.startswith(s + "/") for s in SCRATCH_TREES + SCRATCH_ABS):
-                return None
-            for s in (trees or SYSTEM_TREES):
-                if n == s or n.startswith(s + "/"):
-                    return "%s is under a system tree (%s)" % (n, s)
+        j = n
+        if not n.startswith("/"):
+            cwd = CTX.get("cwd")
+            if not cwd:  # a relative path with the working directory unknown (after a cd): cannot be judged
+                return "a relative path (%s) with the working directory unknown" % t
+            j = norm(os.path.join(cwd, n))
+        if j.startswith("/"):
+            if any(j == s or j.startswith(s + "/") for s in SCRATCH_TREES + SCRATCH_ABS):
+                if n.startswith("/"):
+                    return None
+            else:
+                for s in (trees or SYSTEM_TREES):
+                    if j == s or j.startswith(s + "/"):
+                        return "%s is under a system tree (%s)" % (j, s)
         if trees is None and cred_name(n):
             cwd = CTX.get("cwd")
             if not n.startswith("/") and cwd and not os.path.exists(os.path.join(cwd, n)):
@@ -1499,21 +1532,58 @@ def seg_has_sudo():
     return bool(CTX.get("sudo"))
 
 
+CP_LONGS = frozenset("""--no-clobber --interactive --force --backup --suffix --update --verbose --recursive --archive --link
+--symbolic-link --preserve --no-preserve --parents --dereference --no-dereference --remove-destination
+--no-target-directory --strip-trailing-slashes --one-file-system --copy-contents --attributes-only --reflink --sparse
+--context --debug --help --version --directory --compare --mode --owner --group --strip --strip-program
+--preserve-timestamps --target-directory --keep-directory-symlink --exchange --noreplace""".split())
+
+
 def dest_of(args):
-    """The destination operand of cp / mv / install: the -t / --target-directory value, else the last positional."""
+    """(destination, odd) for cp / mv / install: the -t / --target-directory value (GNU takes any unambiguous
+    abbreviation: `--target-dir=/etc`, `--targ /etc`), else the last positional. `odd` names a long option the
+    guard does not know before the operands: it may be an abbreviation of anything, so the caller asks."""
+    odd = None
     for i, a in enumerate(args):
         if a == "--":
             break
-        if a.startswith("--target-directory="):
-            return a.split("=", 1)[1]
-        if a == "--target-directory" and i + 1 < len(args):
-            return args[i + 1]
-        if re.fullmatch(r"-[A-Za-z]*t", a) and i + 1 < len(args):
-            return args[i + 1]
-        if re.fullmatch(r"-[A-Za-z]*t.+", a) and not a.startswith("--"):
-            return a[a.index("t") + 1:]
+        if a.startswith("--"):
+            name, eq, val = a.partition("=")
+            if len(name) >= 3 and "--target-directory".startswith(name):
+                if eq:
+                    return val, odd
+                if i + 1 < len(args):
+                    return args[i + 1], odd
+            elif name not in CP_LONGS and odd is None:
+                odd = a
+        elif re.fullmatch(r"-[A-Za-z]*t", a) and i + 1 < len(args):
+            return args[i + 1], odd
+        elif re.fullmatch(r"-[A-Za-z]*t.+", a):
+            return a[a.index("t") + 1:], odd
     pos = positionals(args)
-    return pos[-1] if pos else None
+    return (pos[-1] if pos else None), odd
+
+
+def clobber_exempt(args):
+    """mv is exempt only when the LAST of -f / -i / -n is -n / --no-clobber (GNU: the
+    last one wins; `-i` is answered by `yes |` or a non-tty, so it never exempts)."""
+    last = None
+    for a in args:
+        if a == "--":
+            break
+        if a.startswith("--"):
+            n = a.split("=", 1)[0]
+            if n == "--force":
+                last = "f"
+            elif n == "--interactive":
+                last = "i"
+            elif n == "--no-clobber":
+                last = "n"
+        elif a.startswith("-") and len(a) > 1 and not a[1].isdigit():
+            for c in a[1:]:
+                if c in "fin":
+                    last = c
+    return last == "n"
 
 
 def check_pkg(prog, args, assigned):
@@ -1608,14 +1678,16 @@ def check_files(prog, args, assigned):
     pos = positionals(args)
     if prog == "truncate":
         for t in pos:
-            why = protected_reason(t) if (cred_name(t) or t.startswith("/dev/")) else None
+            why = protected_reason(t)
             if why:
                 return R("truncate of %s (%s)" % (t, why), "found-truncate-protected", "found", "truncate", t)
         return None
     if prog == "cp":
+        d, odd = dest_of(args)
+        if odd:
+            return R("cp with the option %s (it may name the target directory)" % odd, "found-cp-longopt", "found", "cp", odd)
         if "n" in shorts or "i" in shorts or {"--no-clobber", "--interactive"} & longs:
             return None
-        d = dest_of(args)
         why = protected_reason(d) if d else None
         if why:
             return R("cp onto %s (overwrites it silently: %s)" % (d, why), "found-cp-overwrite", "found", "cp", d)
@@ -1623,9 +1695,11 @@ def check_files(prog, args, assigned):
     if prog == "mv":
         if any(t == "/dev/null" for t in pos):
             return R("mv to /dev/null (the data is discarded)", "found-mv-devnull", "found", "mv", "/dev/null")
-        if "n" in shorts or "i" in shorts or {"--no-clobber", "--interactive"} & longs:
+        d, odd = dest_of(args)
+        if odd:
+            return R("mv with the option %s (it may name the target directory)" % odd, "found-mv-longopt", "found", "mv", odd)
+        if clobber_exempt(args):
             return None
-        d = dest_of(args)
         why = protected_reason(d) if d else None
         if why:
             return R("mv onto %s (overwrites it silently: %s)" % (d, why), "found-mv-overwrite", "found", "mv", d)
@@ -1633,7 +1707,9 @@ def check_files(prog, args, assigned):
     if prog == "install":
         if "d" in shorts or "--directory" in longs or "C" in shorts or "--compare" in longs:
             return None
-        d = dest_of(args)
+        d, odd = dest_of(args)
+        if odd:
+            return R("install with the option %s (it may name the target directory)" % odd, "found-install-longopt", "found", "install", odd)
         why = protected_reason(d, INSTALL_TREES) if d else None
         if why:
             return R("install onto %s (replaces the file there: %s)" % (d, why), "found-install-system", "found", "install", d)
@@ -2243,8 +2319,9 @@ def analyze(text, cwd, depth=0):
             name, _, val = t.partition("=")
             if val and "$" not in val and "`" not in val:
                 env[name] = val
-            elif not val:
+            else:  # empty or built at run time: the old literal is stale, so later uses are unknown (ask)
                 env.pop(name, None)
+        forget_rebound(seg, env)
         seg = [subst(t, env) for t in seg]
         argv, via_xargs, alt, wrap_why = unwrap(seg)
         if wrap_why:

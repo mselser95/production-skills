@@ -1427,3 +1427,22 @@ ask	rule:unparsed-cli-verb	feature	mysqladmin d${E}rop
 ask	rule:unparsed-cli-verb	feature	(oc dele$()te)
 ask	rule:unparsed-cli-verb	feature	pip uninsta${N-ll} -y
 allow	near-miss-p370	feature	kubectl -n $NS get pods
+ask	p346-review	feature	cd / && cp x etc/hosts
+ask	p346-review	feature	cd / && tee etc/hosts
+ask	p346-review	feature	cd /srv/x && cp x ../../etc/hosts
+ask	p346-review	feature	cp --target-dir=/etc x
+ask	p346-review	feature	cp --targ /etc x
+ask	p346-review	feature	install --targ /etc x
+ask	p346-review	feature	cp --bogus x ./y
+ask	p346-review	feature	mv -i x ~/.bashrc
+ask	p346-review	feature	mv -n -f x ~/.bashrc
+ask	p346-review	feature	X=/tmp/a; export X=/etc/hosts; cp x $X
+ask	p346-review	feature	X=/tmp/a; declare X=/etc/hosts; cp x $X
+ask	p346-review	feature	X=/tmp/a; read X; cp x $X
+ask	p346-review	feature	X=/tmp/a; X=$Y; cp x $X
+ask	p346-review	feature	X=/tmp/a; eval 'X=/etc/hosts'; cp x $X
+ask	p346-review	feature	X=/tmp/a; for X in /etc/hosts; do cp x $X; done
+ask	p346-review	feature	cd /etc && truncate -s0 hosts
+allow	p346-review	feature	mv -f -n x ~/.bashrc
+allow	p346-review	feature	cp --target-directory=./build x
+allow	p346-review	feature	cp --target-dir=./build x

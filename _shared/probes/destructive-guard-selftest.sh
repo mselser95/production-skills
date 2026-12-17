@@ -254,6 +254,68 @@ if ! printf '%s\n' "$cwdmut" | grep -q '^BAD\|Traceback' && (( nc == 10 )); then
   pass=$((pass+nc)); echo "  ok    cwd-dependent p370 rules: $nc cases (5 rules ask, are muted by their removal; 5 ordinary uses stay silent)"
 else bad=$((bad+1)); echo "  FAIL  cwd-dependent p370 rules ($nc ok): $(printf '%s\n' "$cwdmut" | grep '^BAD\|Traceback\|Error' | head -3 | tr '\n' ' ')"; fi
 
+# 10. p346 security review: five fail-open paths, each a row that asked NOTHING before the fix. Every row must ask now, and
+# must stop asking when its fix is reverted in the SOURCE of the hook (the mutated copy is loaded, not a patched function).
+fail5=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg_good")
+def mutate(reps):
+    t = src
+    for new, old in reps:
+        assert t.count(new) == 1, "fix text not found exactly once: %r" % new
+        t = t.replace(new, old)
+    return t
+P = "/Users/x/proj"
+M1 = [('return "a relative path (%s) with the working directory unknown" % t', 'return None')]
+M2A = [('"--target-directory".startswith(name)', 'name == "--target-directory"'), ('elif name not in CP_LONGS and odd is None:', 'elif False:')]
+M2B = [('elif name not in CP_LONGS and odd is None:', 'elif False:')]
+M3A = [('return last == "n"', 'return last in ("n", "i")')]
+M3B = [('return last == "n"', 'return "n" in "".join(a for a in args if a.startswith("-") and not a.startswith("--"))')]
+M4A = [('        forget_rebound(seg, env)\n', '')]
+M4B = [('            else:  # empty or built at run time: the old literal is stale, so later uses are unknown (ask)\n                env.pop(name, None)', '            elif not val:\n                env.pop(name, None)')]
+M5 = [('why = protected_reason(t)\n            if why:\n                return R("truncate of', 'why = protected_reason(t) if (cred_name(t) or t.startswith("/dev/")) else None\n            if why:\n                return R("truncate of')]
+rows = [("1 relative path, cwd unknown (cd /)", "cd / && cp x etc/hosts", P, M1),
+        ("1 relative path, cwd unknown (tee)", "cd / && tee etc/hosts", P, M1),
+        ("2 --target-dir= abbreviation", "cp --target-dir=/etc x", P, M2A),
+        ("2 --targ abbreviation, separate value", "cp --targ /etc x", P, M2A),
+        ("2 install --targ", "install --targ /etc x", P, M2A),
+        ("2 unrecognised long option", "cp --bogus x ./y", P, M2B),
+        ("3 mv -i is never an exemption", "mv -i x ~/.bashrc", P, M3A),
+        ("3 mv -n -f: the last one wins", "mv -n -f x ~/.bashrc", P, M3B),
+        ("4 export rebinds", "X=/tmp/a; export X=/etc/hosts; cp x $X", P, M4A),
+        ("4 declare rebinds", "X=/tmp/a; declare X=/etc/hosts; cp x $X", P, M4A),
+        ("4 read rebinds", "X=/tmp/a; read X; cp x $X", P, M4A),
+        ("4 eval rebinds", "X=/tmp/a; eval 'X=/etc/hosts'; cp x $X", P, M4A),
+        ("4 for rebinds", "X=/tmp/a; for X in /etc/hosts; do cp x $X; done", P, M4A),
+        ("4 non-literal value rebinds", "X=/tmp/a; X=$Y; cp x $X", P, M4B),
+        ("5 truncate judges every operand", "truncate -s0 hosts", "/etc", M5)]
+muts = {}
+for name, cmd, cwd, reps in rows:
+    key = id(reps)
+    if key not in muts:
+        muts[key] = load(mutate(reps), "dg_mut%d" % len(muts))
+    base_ok = good.decide(cmd, cwd) is not None
+    red = muts[key].decide(cmd, cwd) is None
+    print("%s %s base-asks=%s fix-reverted-allows=%s" % ("OK" if base_ok and red else "BAD", name, base_ok, red))
+for cmd, cwd in [("mv -f -n x ~/.bashrc", P), ("mv -n x ~/.bashrc", P), ("cp --target-directory=./build x", P), ("cp --target-dir=./build x", P),
+                 ("truncate -s0 build.log", P), ("cd build && cp a b", P)]:
+    r = good.decide(cmd, cwd)
+    print("%s expected: %s -> %s" % ("OK" if (r is None) == (not cmd.startswith("cd build")) else "BAD", cmd, "ask" if r else "allow"))
+PY
+)
+n5=$(printf '%s\n' "$fail5" | grep -c '^OK ')
+if ! printf '%s\n' "$fail5" | grep -q '^BAD\|Traceback' && (( n5 == 21 )); then
+  pass=$((pass+n5)); echo "  ok    p346 review fail-opens: $n5 cases (15 rows ask, each is muted by reverting its fix in the source; 6 ordinary or documented uses as expected)"
+else bad=$((bad+1)); echo "  FAIL  p346 review fail-opens ($n5 ok): $(printf '%s\n' "$fail5" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
+
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
 echo "destructive-guard selftest: ok -- $pass case(s)"
