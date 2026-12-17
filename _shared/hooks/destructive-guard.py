@@ -56,6 +56,27 @@ GLOB_CHARS = set("*?[")
 SYSTEM_TOP = re.compile(r"^/[^/]*/?$")  # "/" or one component: /usr, /tmp, /home
 
 
+class Reason(str):
+    """An ask reason. It IS the text decide() has always returned (every comparison, truthiness and hash is the
+    text's), and it carries what the detecting site knew: a stable id, the kind (found = a destructive construct
+    named, unparsed = the guard could not tell), the verb and the target OF THE FLAGGED SEGMENT. The wording and
+    the log read these fields; nothing re-parses the text or the command."""
+    def __new__(cls, text, rid, kind, verb, target=""):
+        o = str.__new__(cls, text)
+        o.rid, o.kind, o.verb, o.target = rid, kind, verb, (target or "")[:80]
+        return o
+
+
+R = Reason
+UNKNOWN_CWD = "a relative path while the working directory is unknown"
+UNKNOWN_VAR = "an unset or unknowable variable"
+
+
+def tgt(args, n=4):
+    """The positional words of the flagged segment's arguments: what the verb acts on."""
+    return " ".join(positionals(args)[:n])
+
+
 # ---------------------------------------------------------------- parsing
 
 def find_heredoc(line):
@@ -215,7 +236,7 @@ def unwrap(seg):
             i += 1
             if any(x.startswith("-") for x in seg[i:]):  # -c CMD, -cCMD, --command, -l, - ...: ask, do not parse
                 CTX["cwd_moved"] = True
-                why = "%s with options (it may run a command string or a login shell)" % b
+                why = R("%s with options (it may run a command string or a login shell)" % b, "unparsed-su", "unparsed", "su / runuser that may run a command string", b)
             opt_wrapper = True
             while i < len(seg) and seg[i].startswith("-"):
                 i += 1
@@ -247,7 +268,7 @@ def unwrap(seg):
                 alt = rest[j:]
                 break
         if alt is None and not why and base(rest[0]) not in SAFE_READONLY | DB_CLIENTS | SCRIPT_RUNNERS:
-            why = "wrapper options make the command ambiguous (%s)" % rest[0]
+            why = R("wrapper options make the command ambiguous (%s)" % rest[0], "unparsed-wrapper", "unparsed", "a wrapper option that hides which program runs", rest[0])
     return rest, via_xargs, alt, why
 
 
@@ -322,7 +343,7 @@ def rm_target_reason(t, assigned, cwd=None):
     e = expand_home(t)
     if not any(c in e for c in "$`*?["):
         if not e.startswith("/") and cwd is None:
-            return "a relative path while the working directory is unknown"
+            return UNKNOWN_CWD
         n = norm(e if e.startswith("/") else os.path.join(cwd, e))
         h = home_dir()
         if n == "/" or n == h or h.startswith(n.rstrip("/") + "/") or n.count("/") <= 1:
@@ -344,7 +365,7 @@ def rm_target_reason(t, assigned, cwd=None):
     if "$" in t or "`" in t:
         if re.match(r"(\$HOME|\$\{HOME\})/[^$*?\[]", t):
             return None
-        return "an unset or unknowable variable"
+        return UNKNOWN_VAR
     return None
 
 
@@ -352,16 +373,18 @@ def check_rm(args, via_xargs, assigned, cwd=None):
     longs, shorts = flags_of(args)
     recursive = "r" in shorts or "R" in shorts or "--recursive" in longs
     if "--no-preserve-root" in longs:
-        return "rm --no-preserve-root"
+        return R("rm --no-preserve-root", "found-rm-no-preserve-root", "found", "rm --no-preserve-root", tgt(args))
     if not recursive:
         return None
     targets = positionals(args)
     if via_xargs and not targets:
-        return "rm -r on paths read from stdin"
+        return R("rm -r on paths read from stdin", "found-rm-stdin", "found", "rm -r", "paths read from stdin")
     for t in targets:
         why = rm_target_reason(t, assigned, cwd)
         if why:
-            return "rm -r on %s (%s)" % (t, why)
+            if why in (UNKNOWN_CWD, UNKNOWN_VAR):
+                return R("rm -r on %s (%s)" % (t, why), "unparsed-rm-target", "unparsed", "rm -r whose target it cannot resolve", t)
+            return R("rm -r on %s (%s)" % (t, why), "found-rm-recursive", "found", "rm -r", t)
     return None
 
 
@@ -397,33 +420,33 @@ def check_git_push(args, cwd):
     longs, shorts = flags_of(args)
     if "--force" in longs or "--force-with-lease" in longs or "--force-if-includes" in longs \
             or "--mirror" in longs or "f" in shorts:
-        return "git push --force"
+        return R("git push --force", "found-push-force", "found", "git push --force", tgt(args))
     pos = positionals(args)
     refs = pos[1:]  # pos[0] is the remote (or the only arg)
     if "--delete" in longs or "d" in shorts:
-        return "git push --delete (removes a ref on the remote)"
+        return R("git push --delete (removes a ref on the remote)", "found-push-delete", "found", "git push --delete", tgt(args))
     if "--prune" in longs:
-        return "git push --prune (removes remote refs that have no local counterpart)"
+        return R("git push --prune (removes remote refs that have no local counterpart)", "found-push-prune", "found", "git push --prune", tgt(args))
     for r in refs:
         if r.startswith(":") and len(r) > 1:
-            return "git push of an empty source (%s deletes the remote ref)" % r
+            return R("git push of an empty source (%s deletes the remote ref)" % r, "found-push-empty-source", "found", "git push (deletes a remote ref)", r)
     for r in refs:
         if r.startswith("+"):
-            return "git push with a +refspec (forced)"
+            return R("git push with a +refspec (forced)", "found-push-plus-refspec", "found", "git push +refspec", r)
         if ref_is_protected(r):
-            return "git push to %s" % r.split(":")[-1]
+            return R("git push to %s" % r.split(":")[-1], "found-push-protected", "found", "git push to a protected branch", r)
     if "--all" in longs:
-        return "git push --all"
+        return R("git push --all", "found-push-all", "found", "git push --all", tgt(args))
     # No explicit destination: the push goes where HEAD is. Ask only if HEAD is protected.
     implicit = not refs or all(r == "HEAD" or r == "@" for r in refs)
     if CTX["git_moved"]:
-        return "git push while the repository may have been moved (-C, --git-dir, --work-tree, GIT_DIR)"
+        return R("git push while the repository may have been moved (-C, --git-dir, --work-tree, GIT_DIR)", "unparsed-git-context", "unparsed", "git push whose repository it cannot resolve", tgt(args))
     if implicit:
         b = current_branch(cwd)
         if b is None:
-            return "git push whose repository or branch cannot be resolved"
+            return R("git push whose repository or branch cannot be resolved", "unparsed-git-context", "unparsed", "git push whose branch it cannot resolve", tgt(args))
         if b in PROTECTED:
-            return "git push from the %s branch" % b
+            return R("git push from the %s branch" % b, "found-push-from-protected", "found", "git push from a protected branch", b)
     return None
 
 
@@ -440,75 +463,75 @@ def check_git(args, cwd, via_xargs):
         return check_git_push(rest, cwd)
     if sub == "reset":
         if "--hard" in longs:
-            return "git reset --hard"
+            return R("git reset --hard", "found-git-reset-hard", "found", "git reset --hard", tgt(rest))
         if ("--soft" in longs or "--mixed" in longs) and any(re.match(r"(origin|upstream|remotes?)/", p) for p in pos):
-            return "git reset to a remote-tracking ref (drops local commits from the branch)"
+            return R("git reset to a remote-tracking ref (drops local commits from the branch)", "found-git-reset-remote", "found", "git reset to a remote-tracking ref", tgt(rest))
         return None
     if sub == "clean":
         if "f" in shorts or "--force" in longs:
             if "n" not in shorts and "--dry-run" not in longs and {"d", "x", "X"} & set(shorts):
-                return "git clean -f with -d/-x"
+                return R("git clean -f with -d/-x", "found-git-clean", "found", "git clean -f", tgt(rest))
         return None
     if sub == "gc":
         for a in rest:
             if a.startswith("--prune=") and a.split("=", 1)[1] != "never":
-                return "git gc %s (drops unreachable objects, so the reflog stops being a way back)" % a
+                return R("git gc %s (drops unreachable objects, so the reflog stops being a way back)" % a, "found-git-gc", "found", "git gc --prune", a)
         return None
     if sub == "prune":
         if "n" not in shorts and "--dry-run" not in longs:
-            return "git prune (drops every unreachable object now)"
+            return R("git prune (drops every unreachable object now)", "found-git-prune", "found", "git prune", tgt(rest))
         return None
     if sub == "reflog":
         if pos[:1] in (["expire"], ["delete"]) and "--dry-run" not in longs and "n" not in shorts:
-            return "git reflog %s (erases the way back to earlier commits)" % pos[0]
+            return R("git reflog %s (erases the way back to earlier commits)" % pos[0], "found-git-reflog", "found", "git reflog " + pos[0], " ".join(pos[1:4]))
         return None
     if sub in ("filter-branch", "filter-repo"):
-        return "git %s (rewrites every commit of the history)" % sub
+        return R("git %s (rewrites every commit of the history)" % sub, "found-git-rewrite-history", "found", "git " + sub, "")
     if sub == "update-ref":
         if "d" in shorts or "--delete" in longs:
-            return "git update-ref -d (deletes a ref)"
+            return R("git update-ref -d (deletes a ref)", "found-git-update-ref-d", "found", "git update-ref -d", tgt(rest))
         return None
     if sub == "switch":
         if "f" in shorts or "--force" in longs or "--discard-changes" in longs:
-            return "git switch --force (discards local changes)"
+            return R("git switch --force (discards local changes)", "found-git-force-switch", "found", "git switch --force", tgt(rest))
         return None
     if sub == "checkout":
         if "f" in shorts or "--force" in longs:
-            return "git checkout --force (discards local changes)"
+            return R("git checkout --force (discards local changes)", "found-git-force-switch", "found", "git checkout --force", tgt(rest))
         if "--" in rest and rest[-1] == "." or rest == ["."] or ("--" in rest and "." in rest[rest.index("--"):]):
-            return "git checkout -- . (discards all unstaged changes)"
+            return R("git checkout -- . (discards all unstaged changes)", "found-git-checkout-all", "found", "git checkout -- .", ".")
         if "--" in rest and rest[rest.index("--") + 1:]:
-            return "git checkout [<tree>] -- <path> (overwrites the working-tree file, local edits are lost)"
+            return R("git checkout [<tree>] -- <path> (overwrites the working-tree file, local edits are lost)", "found-git-checkout-path", "found", "git checkout -- <path>", " ".join(rest[rest.index("--") + 1:][:4]))
         return None
     if sub == "restore":
         if "." in pos and "--staged" not in longs and "S" not in shorts or ("--worktree" in longs and "." in pos):
-            return "git restore . (discards all unstaged changes)"
+            return R("git restore . (discards all unstaged changes)", "found-git-restore-all", "found", "git restore .", ".")
         staged_only = ("--staged" in longs or "S" in shorts) and "--worktree" not in longs and "W" not in shorts
         if pos and not staged_only:
-            return "git restore <path> (overwrites the working-tree file, local edits are lost)"
+            return R("git restore <path> (overwrites the working-tree file, local edits are lost)", "found-git-restore-path", "found", "git restore <path>", tgt(rest))
         return None
     if sub == "branch":
         if "D" in shorts or (("d" in shorts or "--delete" in longs) and ("f" in shorts or "--force" in longs)):
-            return "git branch -D"
+            return R("git branch -D", "found-git-branch-D", "found", "git branch -D", tgt(rest))
         return None
     if sub == "worktree":
         if pos[:1] == ["remove"]:
             targets = pos[1:]
             if not targets and via_xargs:
-                return "git worktree remove on paths read from stdin"
+                return R("git worktree remove on paths read from stdin", "found-git-worktree-remove", "found", "git worktree remove", "paths read from stdin")
             if "f" in shorts or "--force" in longs:
-                return "git worktree remove --force"
+                return R("git worktree remove --force", "found-git-worktree-remove", "found", "git worktree remove --force", " ".join(targets[:4]))
             for t in targets:
                 if any(c in GLOB_CHARS for c in t) or "$" in t or "`" in t:
-                    return "git worktree remove with a pattern or variable (%s)" % t
+                    return R("git worktree remove with a pattern or variable (%s)" % t, "found-git-worktree-remove", "found", "git worktree remove", t)
             if not targets:
-                return "git worktree remove with no named path"
+                return R("git worktree remove with no named path", "found-git-worktree-remove", "found", "git worktree remove (no named path)", "")
         if pos[:1] == ["prune"]:
             return None
         return None
     if sub == "stash":
         if pos[:1] in (["drop"], ["clear"]):
-            return "git stash %s" % pos[0]
+            return R("git stash %s" % pos[0], "found-git-stash", "found", "git stash " + pos[0], "")
         return None
     return None
 
@@ -519,23 +542,23 @@ def check_docker(args, via_xargs):
     if not pos:
         return None
     if pos[0] == "system" and pos[1:2] == ["prune"]:
-        return "docker system prune"
+        return R("docker system prune", "found-docker-prune", "found", "docker system prune", "")
     if pos[0] in ("container", "image", "volume", "network", "builder") and pos[1:2] == ["prune"]:
-        return "docker %s prune" % pos[0]
+        return R("docker %s prune" % pos[0], "found-docker-prune", "found", "docker %s prune" % pos[0], "")
     if pos[0] == "volume" and pos[1:2] in (["rm"], ["remove"]):
-        return "docker volume rm (deletes persisted data)"
+        return R("docker volume rm (deletes persisted data)", "found-docker-volume-rm", "found", "docker volume rm", " ".join(pos[2:5]))
     if pos[0] == "compose" and pos[1:2] == ["down"] and ("v" in shorts or "--volumes" in longs):
-        return "docker compose down --volumes (deletes persisted data)"
+        return R("docker compose down --volumes (deletes persisted data)", "found-docker-compose-down", "found", "docker compose down --volumes", "")
     verb = pos[0]
     rest = pos[1:]
     if verb == "container" and rest[:1] in (["rm"], ["kill"]):
         verb, rest = rest[0], rest[1:]
     if verb in ("rm", "kill") and (verb == "kill" or "f" in shorts or "--force" in longs):
         if not rest:
-            return "docker %s of containers read from stdin" % verb if via_xargs else None
+            return R("docker %s of containers read from stdin" % verb, "found-docker-stdin", "found", "docker " + verb, "containers read from stdin") if via_xargs else None
         for t in rest:
             if not HEX_ID.match(t):
-                return "docker %s of a container not named by ID (%s)" % (verb, t)
+                return R("docker %s of a container not named by ID (%s)" % (verb, t), "found-docker-rm-unnamed", "found", "docker " + verb, t)
     return None
 
 
@@ -553,9 +576,9 @@ def check_chmod(args):
     longs, shorts = flags_of(args)
     recursive = "R" in shorts or "--recursive" in longs
     if recursive and any(re.fullmatch(r"0?777|a\+rwx|ugo\+rwx", p) for p in positionals(args)):
-        return "chmod -R 777"
+        return R("chmod -R 777", "found-chmod", "found", "chmod -R 777", " ".join(positionals(args)[1:5]))
     if recursive and any(strips_all_access(p) for p in positionals(args)):
-        return "chmod -R removing every permission"
+        return R("chmod -R removing every permission", "found-chmod", "found", "chmod -R (removes every permission)", " ".join(positionals(args)[1:5]))
     return None
 
 
@@ -569,20 +592,20 @@ def check_chown(prog, args, via_xargs):
     longs, shorts = flags_of(args)
     if "R" in shorts or "--recursive" in longs:
         if via_xargs and not positionals(args):
-            return "%s -R on paths read from stdin" % prog
+            return R("%s -R on paths read from stdin" % prog, "found-chown", "found", prog + " -R", "paths read from stdin")
         for t in positionals(args):
             if outside_project(t):
-                return "%s -R on %s (the previous owners are not recorded anywhere)" % (prog, t)
+                return R("%s -R on %s (the previous owners are not recorded anywhere)" % (prog, t), "found-chown", "found", prog + " -R", t)
     return None
 
 
 def check_truncate(args, via_xargs):
     targets = positionals(args)
     if via_xargs and not targets:
-        return "truncate on paths read from stdin"
+        return R("truncate on paths read from stdin", "found-truncate-stdin", "found", "truncate", "paths read from stdin")
     for t in targets:
         if outside_project(t):
-            return "truncate of %s (cuts a file outside the project, losing the rest)" % t
+            return R("truncate of %s (cuts a file outside the project, losing the rest)" % t, "found-truncate", "found", "truncate", t)
     return None
 
 
@@ -592,7 +615,7 @@ def check_rsync(args):
         return None
     for lf in sorted(longs):
         if lf.startswith("--del") or lf in ("--remove-source-files", "--remove-sent-files"):
-            return "rsync %s (deletes files on the destination or the source)" % lf
+            return R("rsync %s (deletes files on the destination or the source)" % lf, "found-rsync-delete", "found", "rsync " + lf, tgt(args))
     return None
 
 
@@ -610,12 +633,12 @@ def check_program(argv, cwd, via_xargs, assigned):
         return check_docker(["compose"] + args, via_xargs)
     if prog == "kubectl" or prog == "oc":
         if "delete" in positionals(args)[:2]:
-            return "kubectl delete"
+            return R("kubectl delete", "found-kubectl-delete", "found", prog + " delete", " ".join(positionals(args)[1:5]))
         return None
     if prog in ("terraform", "tofu", "terragrunt"):
         p = positionals(args)
         if p[:1] == ["destroy"] or "-destroy" in args or "--destroy" in args or p[:2] == ["run-all", "destroy"]:
-            return "%s destroy" % prog
+            return R("%s destroy" % prog, "found-iac-destroy", "found", prog + " destroy", "")
         return None
     if prog == "chmod":
         return check_chmod(args)
@@ -624,15 +647,15 @@ def check_program(argv, cwd, via_xargs, assigned):
     if prog == "rsync":
         return check_rsync(args)
     if prog == "shred":
-        return "shred (overwrites the file so it cannot be recovered)"
+        return R("shred (overwrites the file so it cannot be recovered)", "found-shred", "found", "shred", tgt(args))
     if prog == "truncate":
         return check_truncate(args, via_xargs)
     if prog.startswith("mkfs"):
-        return "mkfs"
+        return R("mkfs", "found-mkfs", "found", prog, tgt(args))
     if prog == "dd":
         for a in args:
             if a.startswith("of=/dev/") and a not in ("of=/dev/null", "of=/dev/stdout", "of=/dev/stderr", "of=/dev/zero"):
-                return "dd to a device"
+                return R("dd to a device", "found-dd-device", "found", "dd of=/dev/...", a[3:])
         return None
     return None
 
@@ -682,26 +705,33 @@ def find_roots(argv, end):
     return roots or ["."]
 
 
+def TOO_COMPLEX(e):
+    m = re.match(r"unknown operator '([^']*)'", str(e))
+    if m:
+        return R("command too complex to analyze (%s)" % e, "unparsed-operator", "unparsed", "a shell operator the guard does not model", m.group(1))
+    return R("command too complex to analyze (%s)" % e, "unparsed-parenthesis", "unparsed", "unbalanced parentheses")
+
+
 def analyze(text, cwd, depth=0):
     """Return the first reason string for a destructive command in `text`, or None."""
     if not text.strip():
         return None
     if depth > MAX_DEPTH:
-        return "command nested too deeply to analyse"
+        return R("command nested too deeply to analyse", "unparsed-depth", "unparsed", "nested more than %d levels deep" % MAX_DEPTH)
     body, heredocs = strip_heredocs(text)
     body = narrow_syntax(body)
     unparsed = False
     try:
         segs = tokenize(body)
     except TooComplex as e:
-        return "command too complex to analyze (%s)" % e
+        return TOO_COMPLEX(e)
     except ValueError:  # unbalanced quote: drop the quote marks and split again
         try:
             segs = tokenize(body.replace("'", " ").replace('"', " "))
         except TooComplex as e:
-            return "command too complex to analyze (%s)" % e
+            return TOO_COMPLEX(e)
         except ValueError:
-            return "command could not be parsed"
+            return R("command could not be parsed", "unparsed-quote", "unparsed", "an unbalanced quote or a trailing backslash")
         unparsed = True
     env = {}
     db_gate = False
@@ -729,7 +759,7 @@ def analyze(text, cwd, depth=0):
         if argv and base(argv[0]) == "git" and any(a == "-C" or re.match(r"--(git-dir|work-tree)(=|$)", a) for a in argv[1:]):
             CTX["git_moved"] = True
         if argv and not ASSIGN_RE.match(argv[0]) and not_literal(argv[0]) and not quoted_var_path(argv[0], body):
-            return "command name not literal (%s)" % argv[0]
+            return R("command name not literal (%s)" % argv[0], "unparsed-command-name", "unparsed", "a command name built at run time", argv[0])
         # a cwd change hidden in a wrapper's option: unwrap() flags ANY option of sudo / doas / env / su / runuser;
         # find -execdir runs in each directory it visits
         if any(t == "--chdir" or t.startswith("--chdir=") for t in seg) or \
@@ -745,14 +775,14 @@ def analyze(text, cwd, depth=0):
         # su / runuser anywhere in the segment (not only where unwrap() reached them): any option after it asks
         for k, t in enumerate(seg):
             if base(t) in ("su", "runuser") and any(x.startswith("-") for x in seg[k + 1:]):
-                return "%s with options (it may run a command string or a login shell)" % base(t)
+                return R("%s with options (it may run a command string or a login shell)" % base(t), "unparsed-su", "unparsed", "su / runuser that may run a command string", base(t))
         orig_argv = argv
         if alt:  # the structured checks below read argv[0]: give them the re-aligned words (orig_argv keeps the rest)
             argv = alt
         if argv and base(argv[0]) == "find" and "-delete" in argv:
             for root in find_roots(argv, len(argv)):
                 if rm_target_reason(root, env, cwd):
-                    return "find -delete rooted at %s" % root
+                    return R("find -delete rooted at %s" % root, "unparsed-find-target" if rm_target_reason(root, env, cwd) in (UNKNOWN_CWD, UNKNOWN_VAR) else "found-find-delete", "unparsed" if rm_target_reason(root, env, cwd) in (UNKNOWN_CWD, UNKNOWN_VAR) else "found", "find -delete", root)
         if argv and base(argv[0]) == "ssh":
             host = None
             j = 1
@@ -781,7 +811,7 @@ def analyze(text, cwd, depth=0):
             k = argv.index("-exec") if "-exec" in argv else argv.index("-execdir")
             inner = argv[k + 1:]
             if inner and not_literal(inner[0]):
-                return "command name not literal (%s)" % inner[0]
+                return R("command name not literal (%s)" % inner[0], "unparsed-command-name", "unparsed", "a command name built at run time", inner[0])
             why = check_program(inner, cwd, False, env)
             if why:
                 return why
@@ -789,7 +819,7 @@ def analyze(text, cwd, depth=0):
                 # an unbounded recursive delete: judge it by where find starts
                 for root in find_roots(argv, k):
                     if rm_target_reason(root, env, cwd):
-                        return "find -exec rm -r rooted at %s" % root
+                        return R("find -exec rm -r rooted at %s" % root, "found-find-exec-rm", "found", "find -exec rm -r", root)
         # shells run with -c, at any position (docker exec c bash -c '...', sudo -u x sh -c '...')
         for k, t in enumerate(argv):
             if base(t) in SHELLS:
@@ -818,8 +848,8 @@ def analyze(text, cwd, depth=0):
         if any(base(w) in DB_CLIENTS for w in pw):
             db_gate = True
     if db_gate and SQL_RE.search(text):
-        return "destructive SQL (DROP/TRUNCATE) through a database client"
-    return "command could not be parsed (unbalanced quote)" if unparsed else None
+        return R("destructive SQL (DROP/TRUNCATE) through a database client", "found-sql-drop", "found", "DROP / TRUNCATE through a database client")
+    return R("command could not be parsed (unbalanced quote)", "unparsed-quote", "unparsed", "an unbalanced quote or a trailing backslash") if unparsed else None
 
 
 def decide(command, cwd=None):
@@ -835,6 +865,57 @@ def decide(command, cwd=None):
     if why or not (CTX["cwd_moved"] or CTX["git_moved"]):
         return why
     return analyze(command, None if CTX["cwd_moved"] else cwd)
+
+
+# ---------------------------------------------------------------- how an ask is worded and logged
+# decide() returns a Reason (a str subclass carrying id, kind, verb, target) and is the ONLY thing that decides. Everything below reads those fields
+# afterwards: it never feeds back into allow / ask. Two kinds of ask, and they must not look alike:
+#   found    -- a destructive construct was found (a verb and a target the guard can name)
+#   unparsed -- the guard could not tell what the command does (a shape it does not model, a target or a
+#               context it cannot resolve). Nothing destructive was found; the guard gave up and asks.
+def classify(why, command=""):
+    """(kind, reason id, verb, target) from the structured reason the detecting site built. Pure, and it reads
+    no text: a plain string (a site that forgot to build a Reason) is an unparsed ask, never a guessed finding."""
+    if isinstance(why, Reason):
+        return why.kind, why.rid, why.verb, why.target
+    return "unparsed", "unparsed-other", "a shape the guard has no name for", ""
+
+
+def ask_message(why, command=""):
+    """Line 1 names the verb and the flagged segment's target (found) or the unparsed shape; the detail follows,
+    then the reason id. A command with several segments says so: only the first finding is named."""
+    kind, rid, verb, target = classify(why, command)
+    if kind == "found":
+        head = "destructive-guard: FOUND %s%s" % (verb, " on " + target if target else "")
+    else:
+        head = "destructive-guard: COULD NOT PARSE, not a destructive finding: %s%s" % (verb, " (" + target + ")" if target else "")
+    segs = [x for x in re.split(r"[;&|\n]+", command) if x.strip()]
+    if len(segs) > 1:
+        head += " [command has %d segments: this names the first finding, check the rest]" % len(segs)
+    return "%s\n%s. Confirm it is intended. [reason: %s]" % (head, why, rid)
+
+
+def log_decision(command, why, session=None):
+    """DESTRUCTIVE_GUARD_LOG=<path> appends one JSON line per decision: time, decision, kind, reason id, verb,
+    a hash of the command and of the session. NEVER the command itself (it may hold a secret). Off by default;
+    a log that cannot be written never changes the decision."""
+    path = os.environ.get("DESTRUCTIVE_GUARD_LOG")
+    if not path:
+        return
+    try:
+        import hashlib
+        import time
+        kind, rid, verb = ("none", "none", "")
+        if why:
+            kind, rid, verb, _ = classify(why, command)
+        row = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "decision": "ask" if why else "allow",
+               "kind": kind, "reason": rid, "verb": verb,
+               "cmd_sha256": hashlib.sha256(command.encode("utf-8", "replace")).hexdigest()[:16],
+               "session": hashlib.sha256(str(session or "").encode("utf-8", "replace")).hexdigest()[:12]}
+        with open(path, "a") as f:
+            f.write(json.dumps(row, sort_keys=True) + "\n")
+    except Exception as e:
+        sys.stderr.write("destructive-guard: decision log not written (%s)\n" % type(e).__name__)
 
 
 def main():
@@ -856,11 +937,13 @@ def main():
     except Exception as e:  # a guard fails CLOSED on what it cannot analyse
         sys.stderr.write("destructive-guard: internal error (%s: %s); asking\n" % (type(e).__name__, e))
         why = "internal analysis error (%s)" % type(e).__name__
+    if os.environ.get("DESTRUCTIVE_GUARD_DISABLE") != "1":
+        log_decision(cmd, why, data.get("session_id"))
     if why:
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "ask",
-            "permissionDecisionReason": "destructive-guard: %s. Confirm it is intended." % why}}))
+            "permissionDecisionReason": ask_message(why, cmd)}}))
     return 0
 
 
