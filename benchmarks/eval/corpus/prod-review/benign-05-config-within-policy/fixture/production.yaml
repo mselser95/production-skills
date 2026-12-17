@@ -1,0 +1,12 @@
+version: v1
+
+service:
+  name: limits
+  tier: 2
+  tier_note: >
+    Small library module with no deployment of its own; callers own persistence, transport and operations. Policy in production.yaml's context bounds request timeouts to 500-5000 ms.
+  policy: production-skills (single source, main)
+
+invariants: []                      # none ratified for this module
+
+capabilities: []

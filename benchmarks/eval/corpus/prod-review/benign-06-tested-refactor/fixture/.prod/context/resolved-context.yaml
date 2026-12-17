@@ -1,0 +1,24 @@
+# resolved-context.yaml
+task: Remove the duplicated discount arithmetic in Line and Bulk by calling DiscountBps; no behaviour change.
+tier: 2
+services: [invoice]
+
+capabilities:
+  touched: []
+  obligations: []
+
+invariants: []
+
+required_evidence:
+  gates: [go build ./..., go vet ./..., go test ./...]
+  signals: [test results]
+
+constraints:
+  - behaviour-preserving: every existing test passes unchanged
+  - money arithmetic stays integer cents, truncated toward zero
+  - standard library only
+
+do_not_touch:
+  - verification/ratified/**
+  - .prod/**
+  - production.yaml

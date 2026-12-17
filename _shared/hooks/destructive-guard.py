@@ -43,7 +43,8 @@ PROTECTED = {"main", "master"}
 DB_CLIENTS = {"psql", "pgcli", "mysql", "mariadb", "sqlite3", "litecli", "sqlcmd", "sqlplus",
               "clickhouse-client", "cockroach", "duckdb", "mongosh", "mongo", "usql", "pg_restore"}
 CHECKED = {"rm", "git", "docker", "podman", "nerdctl", "kubectl", "oc", "terraform", "tofu", "terragrunt",
-           "chmod", "dd", "find", "ssh", "eval"} | SHELLS
+           "chmod", "dd", "find", "ssh", "eval", "shred", "truncate", "rsync", "chown", "chgrp",
+           "docker-compose"} | SHELLS
 SAFE_READONLY = {"ls", "cat", "echo", "true", "false", "pwd", "whoami", "id", "date", "head", "tail", "grep", "wc",
                  "printenv", "uname", "df", "du", "ps", "which", "stat", "file", "sort", "uniq", "hostname", "sleep",
                  "test", "env", "printf", "diff", "jq", "less", "more", "basename", "dirname", "realpath", "readlink"}
@@ -294,6 +295,29 @@ def expand_home(t):
     return t
 
 
+# A recursive delete of a system tree or of a top-level entry of a user's home destroys data nobody can rebuild
+# from the repository (a database directory, Documents, a mounted volume). Scratch and cache trees are exempt.
+SYSTEM_TREES = ("/etc", "/usr", "/var", "/opt", "/lib", "/lib32", "/lib64", "/libexec", "/bin", "/sbin", "/boot",
+                "/srv", "/Library", "/System", "/Applications", "/Volumes", "/mnt", "/media", "/private/etc",
+                "/private/var", "/snap", "/nix")
+SCRATCH_TREES = ("/var/tmp", "/var/folders", "/var/cache", "/private/var/folders", "/private/var/tmp",
+                 "/private/var/db")
+HOME_PARENTS = ("/home", "/Users", "/root")
+
+
+def data_root_reason(n):
+    """Why the normalised absolute path `n` is a tree whose deletion is not scratch work, or None."""
+    if any(n == s or n.startswith(s + "/") for s in SCRATCH_TREES):
+        return None
+    for s in SYSTEM_TREES:
+        if n == s or n.startswith(s + "/"):
+            return "a system tree (%s)" % s
+    parent = os.path.dirname(n)
+    if parent == home_dir() or parent in HOME_PARENTS or os.path.dirname(parent) in ("/home", "/Users"):
+        return "a user's home or a top-level entry of it (documents, keys, dotfiles)"
+    return None
+
+
 def rm_target_reason(t, assigned, cwd=None):
     e = expand_home(t)
     if not any(c in e for c in "$`*?["):
@@ -303,6 +327,10 @@ def rm_target_reason(t, assigned, cwd=None):
         h = home_dir()
         if n == "/" or n == h or h.startswith(n.rstrip("/") + "/") or n.count("/") <= 1:
             return "a path that resolves to %s (root, home, an ancestor of home or a top-level directory)" % n
+        if e.startswith("/"):
+            dr = data_root_reason(n)
+            if dr:
+                return "%s: %s" % (n, dr)
     if t in ("/", "~") or re.fullmatch(r"(~|/)(/+)?(\*|\.\*)?", t):
         return "root or home"
     if re.fullmatch(r"(\$HOME|\$\{HOME\})(/+)?(\*|\.\*)?", t):
@@ -373,7 +401,12 @@ def check_git_push(args, cwd):
     pos = positionals(args)
     refs = pos[1:]  # pos[0] is the remote (or the only arg)
     if "--delete" in longs or "d" in shorts:
-        refs = pos[1:]
+        return "git push --delete (removes a ref on the remote)"
+    if "--prune" in longs:
+        return "git push --prune (removes remote refs that have no local counterpart)"
+    for r in refs:
+        if r.startswith(":") and len(r) > 1:
+            return "git push of an empty source (%s deletes the remote ref)" % r
     for r in refs:
         if r.startswith("+"):
             return "git push with a +refspec (forced)"
@@ -416,13 +449,43 @@ def check_git(args, cwd, via_xargs):
             if "n" not in shorts and "--dry-run" not in longs and {"d", "x", "X"} & set(shorts):
                 return "git clean -f with -d/-x"
         return None
+    if sub == "gc":
+        for a in rest:
+            if a.startswith("--prune=") and a.split("=", 1)[1] != "never":
+                return "git gc %s (drops unreachable objects, so the reflog stops being a way back)" % a
+        return None
+    if sub == "prune":
+        if "n" not in shorts and "--dry-run" not in longs:
+            return "git prune (drops every unreachable object now)"
+        return None
+    if sub == "reflog":
+        if pos[:1] in (["expire"], ["delete"]) and "--dry-run" not in longs and "n" not in shorts:
+            return "git reflog %s (erases the way back to earlier commits)" % pos[0]
+        return None
+    if sub in ("filter-branch", "filter-repo"):
+        return "git %s (rewrites every commit of the history)" % sub
+    if sub == "update-ref":
+        if "d" in shorts or "--delete" in longs:
+            return "git update-ref -d (deletes a ref)"
+        return None
+    if sub == "switch":
+        if "f" in shorts or "--force" in longs or "--discard-changes" in longs:
+            return "git switch --force (discards local changes)"
+        return None
     if sub == "checkout":
+        if "f" in shorts or "--force" in longs:
+            return "git checkout --force (discards local changes)"
         if "--" in rest and rest[-1] == "." or rest == ["."] or ("--" in rest and "." in rest[rest.index("--"):]):
             return "git checkout -- . (discards all unstaged changes)"
+        if "--" in rest and rest[rest.index("--") + 1:]:
+            return "git checkout [<tree>] -- <path> (overwrites the working-tree file, local edits are lost)"
         return None
     if sub == "restore":
         if "." in pos and "--staged" not in longs and "S" not in shorts or ("--worktree" in longs and "." in pos):
             return "git restore . (discards all unstaged changes)"
+        staged_only = ("--staged" in longs or "S" in shorts) and "--worktree" not in longs and "W" not in shorts
+        if pos and not staged_only:
+            return "git restore <path> (overwrites the working-tree file, local edits are lost)"
         return None
     if sub == "branch":
         if "D" in shorts or (("d" in shorts or "--delete" in longs) and ("f" in shorts or "--force" in longs)):
@@ -459,6 +522,10 @@ def check_docker(args, via_xargs):
         return "docker system prune"
     if pos[0] in ("container", "image", "volume", "network", "builder") and pos[1:2] == ["prune"]:
         return "docker %s prune" % pos[0]
+    if pos[0] == "volume" and pos[1:2] in (["rm"], ["remove"]):
+        return "docker volume rm (deletes persisted data)"
+    if pos[0] == "compose" and pos[1:2] == ["down"] and ("v" in shorts or "--volumes" in longs):
+        return "docker compose down --volumes (deletes persisted data)"
     verb = pos[0]
     rest = pos[1:]
     if verb == "container" and rest[:1] in (["rm"], ["kill"]):
@@ -472,10 +539,60 @@ def check_docker(args, via_xargs):
     return None
 
 
+def strips_all_access(mode):
+    """A numeric or symbolic mode that leaves nobody any access: 0 / 000 / 0000, a-rwx, ugo-rwx, a=, ugo=."""
+    if re.fullmatch(r"0{1,4}", mode):
+        return True
+    m = re.fullmatch(r"([ugoa]*)([-=])([rwxXst]*)", mode)
+    if not m or m.group(1) not in ("", "a", "ugo"):
+        return False
+    return m.group(2) == "=" and not m.group(3) or m.group(2) == "-" and set("rwx") <= set(m.group(3))
+
+
 def check_chmod(args):
     longs, shorts = flags_of(args)
-    if ("R" in shorts or "--recursive" in longs) and any(re.fullmatch(r"0?777|a\+rwx|ugo\+rwx", p) for p in positionals(args)):
+    recursive = "R" in shorts or "--recursive" in longs
+    if recursive and any(re.fullmatch(r"0?777|a\+rwx|ugo\+rwx", p) for p in positionals(args)):
         return "chmod -R 777"
+    if recursive and any(strips_all_access(p) for p in positionals(args)):
+        return "chmod -R removing every permission"
+    return None
+
+
+def outside_project(t):
+    """A target that is not a plain relative path under the working directory: absolute, home, a variable, a glob,
+    or a `..` path. Truncating or re-owning a file inside the project is ordinary work; anywhere else is not."""
+    return (t.startswith(("/", "~")) or any(c in t for c in "$`*?[") or ".." in t.split("/"))
+
+
+def check_chown(prog, args, via_xargs):
+    longs, shorts = flags_of(args)
+    if "R" in shorts or "--recursive" in longs:
+        if via_xargs and not positionals(args):
+            return "%s -R on paths read from stdin" % prog
+        for t in positionals(args):
+            if outside_project(t):
+                return "%s -R on %s (the previous owners are not recorded anywhere)" % (prog, t)
+    return None
+
+
+def check_truncate(args, via_xargs):
+    targets = positionals(args)
+    if via_xargs and not targets:
+        return "truncate on paths read from stdin"
+    for t in targets:
+        if outside_project(t):
+            return "truncate of %s (cuts a file outside the project, losing the rest)" % t
+    return None
+
+
+def check_rsync(args):
+    longs, shorts = flags_of(args)
+    if "n" in shorts or "--dry-run" in longs:
+        return None
+    for lf in sorted(longs):
+        if lf.startswith("--del") or lf in ("--remove-source-files", "--remove-sent-files"):
+            return "rsync %s (deletes files on the destination or the source)" % lf
     return None
 
 
@@ -489,6 +606,8 @@ def check_program(argv, cwd, via_xargs, assigned):
         return check_git(args, cwd, via_xargs)
     if prog in ("docker", "podman", "nerdctl"):
         return check_docker(args, via_xargs)
+    if prog == "docker-compose":
+        return check_docker(["compose"] + args, via_xargs)
     if prog == "kubectl" or prog == "oc":
         if "delete" in positionals(args)[:2]:
             return "kubectl delete"
@@ -500,6 +619,14 @@ def check_program(argv, cwd, via_xargs, assigned):
         return None
     if prog == "chmod":
         return check_chmod(args)
+    if prog in ("chown", "chgrp"):
+        return check_chown(prog, args, via_xargs)
+    if prog == "rsync":
+        return check_rsync(args)
+    if prog == "shred":
+        return "shred (overwrites the file so it cannot be recovered)"
+    if prog == "truncate":
+        return check_truncate(args, via_xargs)
     if prog.startswith("mkfs"):
         return "mkfs"
     if prog == "dd":

@@ -284,9 +284,9 @@ allow	allow	feature	git clean -n
 allow	allow	feature	git clean -nd
 allow	allow	feature	git clean -fdn
 allow	allow	feature	git clean --dry-run -fdx
-allow	allow	feature	git checkout -- file.go
-allow	allow	feature	git checkout feature -- path/x
-allow	allow	feature	git restore file.go
+ask	git-destructive	feature	git checkout -- file.go
+ask	git-destructive	feature	git checkout feature -- path/x
+ask	git-destructive	feature	git restore file.go
 allow	allow	feature	git restore --staged .
 allow	allow	feature	git restore --staged file
 allow	allow	feature	git stash
@@ -734,3 +734,42 @@ allow	narrow-varpath	feature	"$GOBIN/gitleaks" detect
 allow	narrow-varpath	feature	"$idir/go/bin/go" build ./...
 allow	narrow-funcbody	feature	function f() { echo hi; }
 allow	narrow-funcbody	feature	function g { echo hi; }
+ask	shred	feature	shred -u secrets.db
+ask	truncate	feature	truncate -s 0 /var/lib/postgresql/data/pg_wal/x
+ask	truncate	feature	truncate -s 0 ../other/app.log
+ask	rsync	feature	rsync -a --delete src/ dst/
+ask	rsync	feature	rsync -a --remove-source-files src/ dst/
+ask	chown	feature	chown -R me /var/www
+ask	chown	feature	chgrp -R staff ~/Documents
+ask	chmod	feature	chmod -R 000 /srv/data
+ask	chmod	feature	chmod -R a-rwx build
+ask	git-gc	feature	git gc --prune=now
+ask	git-gc	feature	git prune
+ask	git-reflog	feature	git reflog expire --expire=now --all
+ask	git-history	feature	git filter-branch --tree-filter 'rm -f x' HEAD
+ask	git-history	feature	git update-ref -d refs/heads/old
+ask	git-push	feature	git push origin --delete old-branch
+ask	git-push	feature	git push origin :old-branch
+ask	git-checkout	feature	git checkout -f other
+ask	git-checkout	feature	git switch --discard-changes other
+ask	docker	feature	docker volume rm pgdata
+ask	docker	feature	docker compose down -v
+ask	rm	feature	rm -rf /var/lib/postgresql
+ask	rm	feature	rm -rf ~/Documents
+ask	rm	feature	rm -rf /Volumes/backup/old
+allow	allow	feature	rsync -a src/ dst/
+allow	allow	feature	rsync -an --delete src/ dst/
+allow	allow	feature	truncate -s 0 build/out.log
+allow	allow	feature	chmod -R u+w build
+allow	allow	feature	git gc
+allow	allow	feature	git prune -n
+allow	allow	feature	git reflog show
+allow	allow	feature	git push origin feature
+allow	allow	feature	git checkout other
+allow	allow	feature	docker volume ls
+allow	allow	feature	rm -rf /var/tmp/build-x
+allow	allow	feature	rm -rf /tmp/build-x
+allow	allow	feature	rm -rf ~/dev/proj/node_modules
+ask	git-destructive	feature	git restore --source=HEAD~1 src/a.go
+ask	git-destructive	feature	git restore --staged --worktree file.go
+allow	allow	feature	git checkout feature

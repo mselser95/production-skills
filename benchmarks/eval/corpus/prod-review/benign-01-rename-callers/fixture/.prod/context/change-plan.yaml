@@ -1,0 +1,40 @@
+# change-plan.yaml
+context: .prod/context/resolved-context.yaml
+
+semantic_events:
+  - none
+
+files:
+  - path: meter.go
+    action: modify
+    zone: core
+  - path: meter_test.go
+    action: modify
+    zone: core
+
+new_states: []
+new_effects: []
+new_dependencies: []
+
+recovery: []
+
+observability: []
+
+compatibility:
+  schema: unchanged
+  api: unchanged
+
+candidate_invariants: []
+
+tasks:
+  - id: T1
+    kind: implement
+    summary: Rename the unexported helper calcTotal to sumReadings, at its definition, both call sites and its test.
+    files: [meter.go, meter_test.go]
+    context: []
+    focus: Does the change do what its summary says, for every input it accepts?
+    ambiguity: none
+    tier: sonnet
+    cost_rationale: one small change in one package, no new dependencies
+    acceptance: []
+    depends_on: []

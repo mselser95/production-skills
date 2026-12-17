@@ -1,0 +1,40 @@
+# change-plan.yaml
+context: .prod/context/resolved-context.yaml
+
+semantic_events:
+  - none
+
+files:
+  - path: slug.go
+    action: modify
+    zone: core
+  - path: README.md
+    action: modify
+    zone: shell
+
+new_states: []
+new_effects: []
+new_dependencies: []
+
+recovery: []
+
+observability: []
+
+compatibility:
+  schema: unchanged
+  api: unchanged
+
+candidate_invariants: []
+
+tasks:
+  - id: T1
+    kind: implement
+    summary: Correct the doc comment and the README: the separator has always been a hyphen, not an underscore.
+    files: [slug.go, README.md]
+    context: []
+    focus: Does the change do what its summary says, for every input it accepts?
+    ambiguity: none
+    tier: sonnet
+    cost_rationale: one small change in one package, no new dependencies
+    acceptance: []
+    depends_on: []

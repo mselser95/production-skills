@@ -1,0 +1,24 @@
+# resolved-context.yaml
+task: Raise the shipped request timeout from 2000 ms to 3000 ms (policy allows 500-5000 ms).
+tier: 2
+services: [limits]
+
+capabilities:
+  touched: []
+  obligations: []
+
+invariants: []
+
+required_evidence:
+  gates: [go build ./..., go vet ./..., go test ./...]
+  signals: [test results]
+
+constraints:
+  - request_timeout_ms must stay between 500 and 5000 (policy, enforced by limits.Load and its test)
+  - max_retries is unchanged
+  - standard library only
+
+do_not_touch:
+  - verification/ratified/**
+  - .prod/**
+  - production.yaml

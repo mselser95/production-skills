@@ -105,3 +105,9 @@ every property, no `$ref`/`oneOf`/`anyOf`/`format`/`pattern`/`minItems`/nullable
 `GRADE_PY=<copy>` grades with another copy of the grader; `--mutations` mutates a temp copy
 ten ways (window slack, class check, severity, FP cap, width cap, context, modification, verdict
 consistency, schema strictness, distinct counting) and prints one `RED` or `GREEN` line each.
+
+## Benign tasks (precision)
+`benign-*` tasks (kind `benign`) are correct, in-contract changes. They are graded by `grade_benign.py`, not `grade_findings.py`:
+a finding of severity `blocker` (any class) or class `defect` FAILS the task, a `warning` must cite a real file and line range, and
+every check is tagged behaviour or format (`lib/checktags.py`). Each ships `controls/{positive,positive-2,negative}.md`. Selftest:
+`grade_benign-selftest.sh` (`--mutations` for the RED proofs). `report.py` shows the benign FAIL rate next to seeded recall.

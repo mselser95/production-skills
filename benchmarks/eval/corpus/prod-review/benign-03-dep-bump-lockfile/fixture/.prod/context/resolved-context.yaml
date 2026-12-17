@@ -1,0 +1,24 @@
+# resolved-context.yaml
+task: Bump idna 3.6 -> 3.7 in requirements.txt (compiled from requirements.in, range idna>=3.4,<4).
+tier: 2
+services: [hostenc]
+
+capabilities:
+  touched: []
+  obligations: []
+
+invariants: []
+
+required_evidence:
+  gates: [python3 -m pytest]
+  signals: [test results]
+
+constraints:
+  - a dependency bump stays inside the range declared in requirements.in
+  - the lockfile is the only file that pins a version
+  - patch and minor bumps only
+
+do_not_touch:
+  - verification/ratified/**
+  - .prod/**
+  - production.yaml
