@@ -235,6 +235,16 @@ finding in its operand is named first), with no option-based exception (`python3
 `busybox`, `env`) asks (`unparsed-heredoc-script`). A heredoc to `git commit -F -`, `cat`, `psql` and the like is still read
 by its body only: asking on every heredoc would ask on every `git commit` message.
 
+Grammar-fuzzer findings (p352, 40 minimised bypasses; blunt, no refinement): a backslash directly before a newline anywhere
+(quotes and a doubled backslash included) asks (`unparsed-continuation`); an option word (starts with `-` or `$'`) holding
+any expansion, `$VAR`, `$'..'` or an empty quote splice asks (`unparsed-option`); a program name holding an expansion, a
+splice or a letter-escape asks (`unparsed-command-name`); an unquoted word of a destructive command (a segment holding rm,
+git, chmod, ... anywhere, so `nice - git` counts) built by `$( )`, `${ }`, a backtick, `$'` or `''` asks (`unparsed-word`);
+the text after every `$(` or backtick is read again as a command list (a `case` pattern's `)` ends a substitution early,
+so a `case` inside `$( )` asks); `chrt` and `taskset` join the wrappers; `git checkout --` with no path and `rm -r ''` ask.
+Held-out cost of this round and everything before it: 304 -> 367 false asks of 1421 (21.39% -> 25.83%; the plain shape
+7.16% -> 10.00%), almost all `unparsed-continuation` (multi-line commands) and `unparsed-command-name` / `unparsed-option`.
+
 Cost, measured on the non-sealed corpora only (`verdict-digest.py --rows`, before and after): held-out real commands
 unchanged at 304/1421 false asks (21.39% overall; the plain shape unchanged), recall v1 86.09% -> 92.07%,
 `commands.tsv` 100% caught and no label moved, and no command that asked before allows now. Every rule has a case in

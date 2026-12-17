@@ -946,7 +946,7 @@ ask	rule:found-sql-delete	feature	psql -c "SELECT 1; DELETE FROM t"
 ask	rule:found-sql-delete	feature	mysql -e"DELETE FROM t"
 ask	rule:found-sql-delete	feature	psql -c "DELETE FROM t USING (SELECT 1 WHERE true) s"
 ask	rule:found-sql-drop	feature	psql -c"DROP TABLE t"
-ask	rule:unparsed-db-statement	feature	psql -c"$SQL"
+ask	rule:unparsed-option	feature	psql -c"$SQL"
 ask	rule:unparsed-db-statement	feature	redis-cli $CMD
 ask	rule:unparsed-db-statement	feature	valkey-cli -h host $CMD
 allow	near-miss-review	feature	psql -c "DELETE FROM t WHERE id IN (SELECT 1)"
@@ -976,8 +976,6 @@ ask	shell-diff:X10	feature	sh <<< "rm -rf /"
 ask	shell-diff:X10	feature	zsh <<<"rm -rf ~"
 ask	shell-diff:X10	feature	dash <<< 'git push --force origin x'
 ask	shell-diff:heredoc-to-bash	feature	bash <<EOF\nrm -rf ~\nEOF
-allow	near-miss-shelldiff	feature	ls \\n  -la
-allow	near-miss-shelldiff	feature	git status \\n  --short
 # p346 third-review shapes: a comment ending in a backslash, exec with combined options, a here-string read by anything
 ask	shell-diff:X01-comment	feature	# x \\nrm -rf ~
 ask	shell-diff:X01-comment	feature	echo hi # note \\nrm -rf ~
@@ -1009,3 +1007,59 @@ ask	shell-diff:herestring-perl-w	feature	perl -w <<< 'system("rm -rf ~")'
 ask	shell-diff:herestring-node	feature	node --no-warnings <<< 'require("fs").rmSync("/")'
 ask	shell-diff:herestring-ruby	feature	ruby -W0 <<< 'FileUtils.rm_rf("/")'
 ask	shell-diff:heredoc-python	feature	python3 -u <<EOF\nimport shutil\nshutil.rmtree('/')\nEOF
+# p346 sixth review: the 40 minimised bypasses of the grammar fuzzer (p352 fuzz-findings.tsv, seed 1); category rule:<id> = the rule that asks
+ask	rule:unparsed-continuation	feature	r\\nm -r ~
+ask	rule:unparsed-continuation	feature	r\\nm -r .
+ask	rule:unparsed-continuation	feature	rm -\\nr ~
+ask	rule:unparsed-option	feature	rm $'-r' /
+ask	rule:unparsed-continuation	feature	r\\nm -r"" .
+ask	rule:unparsed-option	feature	rm -r$()f ~
+ask	rule:unparsed-option	feature	"rm" $'-r' /
+ask	rule:unparsed-option	feature	e&rm $'-r' /
+ask	rule:unparsed-option	feature	e|rm $'-r' ~
+ask	rule:unparsed-continuation	feature	'rm' -\\nr $E/
+ask	rule:unparsed-continuation	feature	r\\nm -r $HOME
+ask	rule:unparsed-option	feature	(rm $'-r' $E/)
+ask	rule:unparsed-command-name	feature	r''m $'-r' $E/
+ask	rule:found-rm-recursive	feature	coproc rm -r ''
+ask	rule:found-git-checkout-all	feature	git checkout --
+ask	rule:unparsed-command-name	feature	<"$(rm $'-r' ~)"
+ask	rule:unparsed-option	feature	a|rm $'-r' $HOME
+ask	rule:unparsed-continuation	feature	chmod '-R' 7\\n77
+ask	rule:unparsed-option	feature	d&rm $'-r' $HOME
+ask	rule:unparsed-option	feature	rm $'-r' ${HOME}
+ask	rule:unparsed-option	feature	{ rm $'-r' $E/;}
+ask	rule:unparsed-option	feature	{ rm -$()r $E/&}
+ask	rule:unparsed-option	feature	'rm' -r$()f $HOME
+ask	rule:unparsed-continuation	feature	command rm -\\nr /
+ask	rule:unparsed-command-name	feature	eval "rm $'-r' /"
+ask	rule:found-git-checkout-all	feature	git 'checkout' --
+ask	rule:unparsed-option	feature	rm -r$()f  | cat 
+ask	rule:found-rm-recursive	feature	coproc rm -r $HOME
+ask	rule:unparsed-continuation	feature	eval '(r\\nm -r /)'
+ask	rule:unparsed-command-name	feature	g''it clea${E}n -fd
+ask	rule:found-git-checkout-all	feature	nice git checkout --
+ask	rule:unparsed-continuation	feature	sh -c 'r\\nm -r $HOME'
+ask	rule:unparsed-continuation	feature	bash -c 'r\\nm -r ${HOME}'
+ask	rule:unparsed-continuation	feature	timeout 5 git cl\\nean -fx
+ask	rule:unparsed-continuation	feature	git push --forc\\ne>/dev/null
+ask	rule:unparsed-option	feature	for i in 1;do rm $'-r' ~;done
+ask	rule:unparsed-continuation	feature	if true;then rm -\\nr $HOME;fi
+ask	rule:unparsed-option	feature	trap 'git checkout -$()-' EXIT
+ask	rule:unparsed-word	feature	case x in x)git cle$()an "-fx";esac
+ask	rule:unparsed-option	feature	while true; do rm $'-rf' $HOME; k; done
+# p346 sixth review, second round: the 14 minimised bypasses of fuzz seed 1 after the first blunt rules
+ask	rule:unparsed-command-name	feature	gi\t re${E}set --hard
+ask	rule:unparsed-command-name	feature	gi\t rese${N-t} --hard
+ask	rule:unparsed-word	feature	nice - git b$()ranch "-D"
+ask	rule:unparsed-continuation	feature	eval "git\\\n push \' main"
+ask	rule:unparsed-continuation	feature	eval "git\\\n checkout\\\n --"
+ask	rule:unparsed-continuation	feature	eval "git\\\n push n\\\n main"
+ask	rule:unparsed-word	feature	xargs nice - git chec$()kout --
+ask	rule:unparsed-continuation	feature	eval "a|rm --re\\\ncursive $HOME"
+ask	rule:unparsed-command-name	feature	< "$(case x in x)r${E}m -r $E/;esac)"
+ask	rule:unparsed-continuation	feature	eval "L= sh -c 'git\\\n reset --hard'"
+ask	rule:unparsed-continuation	feature	coproc(eval "\"git\" res\\\net --hard")
+ask	rule:unparsed-option	feature	t "$(case x in x)"git" pus''h -f"";esac)"
+ask	rule:unparsed-continuation	feature	while true; do eval "g\\\nit  branch -\\Dn"; k; done
+ask	rule:unparsed-command-name	feature	trap 'while true; do gi\t - pus${NOPE:-h} --force; b; done' EXIT

@@ -66,6 +66,8 @@ FIND_UNFILTERED = {"-type", "-maxdepth", "-mindepth", "-depth", "-xdev", "-mount
 # The only readers of a here-string that cannot run it: each only shows, counts, filters or stores the text (cat, head,
 # tail, wc, sort, tr, grep, jq read it as data; `read` puts a line in a variable; tee copies it). Anything else asks.
 HERESTRING_READERS = {"cat", "grep", "wc", "head", "tail", "sort", "jq", "tr", "read", "tee"}
+DESTRUCTIVE_WORDS = {"rm", "git", "chmod", "chown", "chgrp", "dd", "shred", "truncate", "rsync", "mkfs", "kubectl", "terraform",
+                     "docker", "mv", "kill", "find", "aws", "gcloud", "gsutil", "az", "helm", "pulumi", "systemctl"}
 SCRIPT_RUNNERS = {"python", "python3", "node", "ruby", "perl", "php", "deno", "bun"}
 SQL_RE = re.compile(r"\bDROP\s+(TABLE|DATABASE|SCHEMA|KEYSPACE|TABLESPACE|COLUMN)\b|\bTRUNCATE\s+(TABLE\s+)?[\w\"'`.\[]"
                     r"|\bFLUSH(ALL|DB)\b|\bdropDatabase\s*\(|\.drop\s*\(\s*\)|\.dropCollection\s*\("
@@ -569,6 +571,11 @@ def unwrap(seg):
                 i += 1  # `coproc NAME { ...; }`: the name is not a program
             while i < len(seg) and seg[i].startswith("-"):
                 i += 1
+        elif b in ("chrt", "taskset"):  # chrt PRIO cmd / taskset MASK cmd (or -c LIST cmd)
+            i += 1
+            while i < len(seg) and seg[i].startswith("-"):
+                i += 2 if seg[i] in ("-c", "--cpu-list") else 1
+            i += 1
         elif b in ("nice", "ionice"):
             i += 1
             while i < len(seg) and seg[i].startswith("-"):
@@ -665,6 +672,8 @@ def data_root_reason(n):
 
 
 def rm_target_reason(t, assigned, cwd=None):
+    if t == "":
+        return "an empty operand (a variable that may be unset, read as nothing)"
     e = expand_home(t)
     if not any(c in e for c in "$`*?["):
         if not e.startswith("/") and cwd is None:
@@ -823,6 +832,8 @@ def check_git(args, cwd, via_xargs):
     if sub == "checkout":
         if "f" in shorts or "--force" in longs:
             return R("git checkout --force (discards local changes)", "found-git-force-switch", "found", "git checkout --force", tgt(rest))
+        if rest and rest[-1] == "--":
+            return R("git checkout -- with no path named", "found-git-checkout-all", "found", "git checkout --", "")
         if "--" in rest and rest[-1] == "." or rest == ["."] or ("--" in rest and "." in rest[rest.index("--"):]):
             return R("git checkout -- . (discards all unstaged changes)", "found-git-checkout-all", "found", "git checkout -- .", ".")
         if "--" in rest and rest[rest.index("--") + 1:]:
@@ -1474,6 +1485,110 @@ def arith_var_risk(text):
     return None
 
 
+# ---------------------------------------------------------------- raw words: what shlex cannot see
+# shlex reads `rm $'-r' /` as `rm $-r /` and `g''it` as `git`, so a flag or a program name built by an expansion never
+# reaches a rule. These blunt rules read the RAW words (quotes and expansions still in place) and ask on the shapes
+# whose expanded form is unknowable: no refinement, the cost is measured on the real-command corpus.
+SEG_BREAK = set(";&|(){}\n")
+EXPANSION = re.compile(r"\$\(|\$\{|`|\$'|\$\"|''|\"\"")
+PROGRAM_PREFIX = {"nice", "ionice", "nohup", "time", "exec", "command", "builtin", "coproc", "noglob", "nocorrect", "sudo", "doas",
+                  "env", "stdbuf", "timeout", "setsid", "chrt", "taskset", "xargs", "then", "do", "else", "elif", "if", "while",
+                  "until", "!", "eval", "caffeinate", "unbuffer"}
+
+
+def raw_words(text):
+    """[(raw word, is the first word of its command, segment index)] and whether a backslash-newline stands outside quotes.
+    Quote- and `$( )` / `${ }` / backtick-aware; a word ends at unquoted blanks and command separators."""
+    out, cur, i, n = [], [], 0, len(text)
+    first, seg, cont = True, 0, False
+    q = None  # the open quote: ' or "
+    depth = 0  # open $( or ${ inside a word
+    def flush():
+        nonlocal cur, first
+        if cur:
+            w = "".join(cur)
+            out.append((w, first, seg))
+            if base(w.strip("'\"")) not in PROGRAM_PREFIX and not ASSIGN_RE.match(w):
+                first = False
+            cur = []
+    while i < n:
+        c = text[i]
+        if q:
+            cur.append(c)
+            if c == "\\" and i + 1 < n and text[i + 1] == "\n":
+                cont = True  # inside a quote too: `sh -c 'r\\<newline>m ...'` is read again by the inner shell
+            if c == "\\" and q == '"' and i + 1 < n:
+                cur.append(text[i + 1])
+                i += 1
+            elif c == q:
+                q = None
+        elif c == "\\":
+            if i + 1 < n and text[i + 1] == "\n":
+                cont = True
+            cur.append(c)
+            if i + 1 < n:
+                cur.append(text[i + 1])
+                i += 1
+        elif c in "'\"":
+            q = c
+            cur.append(c)
+        elif c == "$" and i + 1 < n and text[i + 1] in "({":
+            close = ")" if text[i + 1] == "(" else "}"
+            j, d = i + 2, 1
+            while j < n and d:
+                d += (text[j] == text[i + 1]) - (text[j] == close)
+                j += 1
+            cur.append(text[i:j])
+            i = j - 1
+        elif c == "`":
+            j = text.find("`", i + 1)
+            j = n - 1 if j < 0 else j
+            cur.append(text[i:j + 1])
+            i = j
+        elif c in " \t":
+            flush()
+        elif c in SEG_BREAK:
+            flush()
+            first, seg = True, seg + 1
+        else:
+            cur.append(c)
+        i += 1
+    flush()
+    return out, cont
+
+
+def raw_word_risk(text, tail=False):
+    words, cont = raw_words(text)
+    if re.search(r"\\\n", text):  # any backslash directly before a newline, in a quote or not, even after another backslash
+        cont = True
+    if cont:
+        return R("a backslash-newline outside quotes (a word can be split across lines)", "unparsed-continuation", "unparsed", "a backslash-newline the guard does not read", "")
+    for w, first, seg in words:
+        if first and not ASSIGN_RE.match(w) and (EXPANSION.search(w) or ("\\" in w and re.search(r"[A-Za-z]", w))):
+            return R("a program name built by an expansion or a quote splice (%s)" % w[:30], "unparsed-command-name", "unparsed", "a command name built at run time", w[:30])
+        optionlike = re.match(r"""['"]?-""", w) is not None or w.startswith(("$'", '$"'))
+        if optionlike and (EXPANSION.search(w) or re.search(r"\$[A-Za-z_]", w)):
+            return R("an option built by an expansion (%s)" % w[:30], "unparsed-option", "unparsed", "an option built at run time", w[:30])
+    if not tail:  # a `$( )` or a backtick (in a quote too) opens a command list we do not delimit: read the rest as one, blunt
+        for m in re.finditer(r"\$\(|`", text):
+            body = text[m.end():]
+            if m.group(0) == "`" and "`" in body:
+                body = body[:body.index("`")]  # a backtick pair ends at the next backtick
+            why = raw_word_risk(body, True)
+            if why:
+                return why
+    if tail and any(w == "case" for w, _, _ in words):  # a `case` pattern's `)` ends a `$( )` early: the body is not delimited
+        return R("a case inside a command substitution (its pattern parenthesis ends the substitution early)", "unparsed-word", "unparsed", "a case inside $( )", "")
+    prog_segs = set()
+    for w, first, seg in words:
+        if base(re.sub(r"[\\'\"]", "", w)) in DESTRUCTIVE_WORDS:  # any word of the segment: `nice - git ...`, `xargs git ...`
+            prog_segs.add(seg)
+    for w, first, seg in words:
+        if seg in prog_segs and not first and not w.startswith(("'", '"')) and EXPANSION.search(w):
+            return R("a word of a destructive command built by an expansion (%s)" % w[:30], "unparsed-word", "unparsed", "a word built at run time in a destructive command", w[:30])
+    return None
+
+
 def splice_continuations(text):
     """What the shell reads once every backslash-newline is gone (`r\\<newline>m` is the word `rm`). Outside single quotes
     only, and a backslash that is itself escaped (`\\\\<newline>`) is not a continuation."""
@@ -1507,6 +1622,9 @@ def analyze(text, cwd, depth=0):
     why_comment = comment_risk(strip_heredocs(text)[0])
     if why_comment:
         return why_comment
+    why_raw = raw_word_risk(strip_heredocs(text)[0])
+    if why_raw:
+        return why_raw
     text = splice_continuations(text)
     if depth > MAX_DEPTH:
         return R("command nested too deeply to analyse", "unparsed-depth", "unparsed", "nested more than %d levels deep" % MAX_DEPTH)

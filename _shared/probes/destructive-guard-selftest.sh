@@ -200,7 +200,7 @@ cases = {}
 for line in open(corpus):
     if line.startswith("ask\trule:"):
         _, cat, _, cmd = line.rstrip("\n").split("\t", 3)
-        cases.setdefault(cat[5:], []).append(cmd)
+        cases.setdefault(cat[5:], []).append(cmd.replace("\\n", "\n"))
 real = mod.Reason
 def rid_of(cmd):
     w = mod.decide(cmd, fx + "/feature")
