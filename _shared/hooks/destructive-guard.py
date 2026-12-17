@@ -63,6 +63,9 @@ SAFE_READONLY = {"ls", "cat", "echo", "true", "false", "pwd", "whoami", "id", "d
                  "test", "env", "printf", "diff", "jq", "less", "more", "basename", "dirname", "realpath", "readlink"}
 FIND_UNFILTERED = {"-type", "-maxdepth", "-mindepth", "-depth", "-xdev", "-mount", "-L", "-P", "-H", "-follow",
                    "-print", "-print0", "-true", "-d", "-a", "-and"}
+# The only readers of a here-string that cannot run it: each only shows, counts, filters or stores the text (cat, head,
+# tail, wc, sort, tr, grep, jq read it as data; `read` puts a line in a variable; tee copies it). Anything else asks.
+HERESTRING_READERS = {"cat", "grep", "wc", "head", "tail", "sort", "jq", "tr", "read", "tee"}
 SCRIPT_RUNNERS = {"python", "python3", "node", "ruby", "perl", "php", "deno", "bun"}
 SQL_RE = re.compile(r"\bDROP\s+(TABLE|DATABASE|SCHEMA|KEYSPACE|TABLESPACE|COLUMN)\b|\bTRUNCATE\s+(TABLE\s+)?[\w\"'`.\[]"
                     r"|\bFLUSH(ALL|DB)\b|\bdropDatabase\s*\(|\.drop\s*\(\s*\)|\.dropCollection\s*\("
@@ -1638,12 +1641,13 @@ def analyze(text, cwd, depth=0):
         db_words.extend(orig_argv)
         # a here-string may be a script whatever reads it (a shell, `source`, `busybox sh`, `xargs sh`); only a reader that
         # just shows or filters it is exempt (the corpus labels `cat <<< 'rm -rf /' > notes.txt` allow)
-        if "<<<" in raw_seg and not (orig_argv and base(orig_argv[0]) in SAFE_READONLY | {"read", "tee"}):
+        if "<<<" in raw_seg and not (orig_argv and base(orig_argv[0]) in HERESTRING_READERS):
+            if orig_argv and base(orig_argv[0]) in SCRIPT_RUNNERS and not any(x.startswith("-") and x != "-" for x in orig_argv[1:2]):
+                return R("a script fed on stdin to an interpreter (%s)" % base(orig_argv[0]), "unparsed-herestring-script", "unparsed", "a here-string script for an interpreter it cannot read", base(orig_argv[0]))
             for k, t in enumerate(raw_seg[:-1]):
                 if t == "<<<":
                     why = analyze(raw_seg[k + 1], cwd, depth + 1)
-                    # a destructive operand asks whoever reads it; an operand it could not READ asks only when a shell does
-                    if why and (why.kind == "found" or any(base(x) in SHELLS for x in orig_argv)):
+                    if why:  # found or unparsed: whatever reads it (source, `.`, eval, xargs, an interpreter, a command it does not know)
                         return why
         if any(base(t) in DB_CLIENTS for t in orig_argv):
             db_gate = True

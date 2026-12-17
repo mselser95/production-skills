@@ -224,7 +224,11 @@ Third review: `comment_risk` reads the ORIGINAL text, so a comment ending in a b
 with any option but exactly `-a NAME`, `-c`, `-l` is an ambiguous wrapper (asks); a here-string operand is analysed whatever
 reads it (`source`, `.`, `busybox sh`, `env sh`, `xargs`), except for a reader that only shows or filters it (`cat`, `grep`,
 `read`, `tee`, ...: the corpus labels `cat <<< 'rm -rf /' > notes.txt` allow, an existing case this change does not edit).
-An operand the guard cannot read asks only when a shell reads it.
+Fourth review (supersedes the two sentences above): every non-None finding on a here-string operand, found or unparsed, asks
+unless the reader is on `HERESTRING_READERS` (`cat`, `grep`, `wc`, `head`, `tail`, `sort`, `jq`, `tr` treat it as data, `read`
+stores a line, `tee` copies it); `source`, `.`, `eval`, `xargs`, `env`, `busybox` and unknown commands ask, and a here-string
+fed to an interpreter (`python3`, `perl`, ...) asks outright (`unparsed-herestring-script`: its language is not read here).
+Held-out cost: 304 -> 307 false asks of 1421 (21.39% -> 21.60%).
 
 Cost, measured on the non-sealed corpora only (`verdict-digest.py --rows`, before and after): held-out real commands
 unchanged at 304/1421 false asks (21.39% overall; the plain shape unchanged), recall v1 86.09% -> 92.07%,

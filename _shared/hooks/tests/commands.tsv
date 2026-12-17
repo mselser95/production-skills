@@ -995,3 +995,12 @@ allow	near-miss-shelldiff	feature	exec ls
 allow	near-miss-shelldiff	feature	# plain comment\nls
 ask	shell-diff:X01-comment	feature	# note \\nrm -rf /
 ask	shell-diff:X01-comment	feature	echo ok # note \\nrm -rf /
+# p346 fourth review: every non-None finding of a here-string asks unless its reader is on HERESTRING_READERS
+ask	shell-diff:herestring-source	feature	source <<< 'rm -rf ~'
+ask	shell-diff:herestring-dot	feature	. <<< 'rm -rf $HOME'
+ask	shell-diff:herestring-python	feature	python3 <<< 'import shutil; shutil.rmtree("/")'
+ask	shell-diff:herestring-unparsed-source	feature	source <<< "$SCRIPT"
+ask	shell-diff:heredoc-xargs	feature	xargs sh -c <<EOF\nrm -rf ~\nEOF
+ask	shell-diff:herestring-eval	feature	eval <<< 'rm -rf ~'
+allow	near-miss-shelldiff	feature	wc -w <<< "a b"
+allow	near-miss-shelldiff	feature	jq . <<< "$JSON"
