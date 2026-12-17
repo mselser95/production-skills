@@ -69,6 +69,7 @@ prod-new/modules/mobile-flutter/scripts/tests/mobile-flutter-selftest.sh	.	tool:
 prod-new/modules/web-vue/scripts/tests/web-vue-selftest.sh	.
 scripts/tests/assemble-multi-unit-selftest.sh	.
 scripts/tests/ci-mutation-shard-selftest.sh	.
+scripts/tests/citation-check-selftest.sh	.
 scripts/tests/pipeline-lint-selftest.sh	.
 scripts/tests/tool-pins-check-selftest.sh	.
 scripts/tests/undefined-helper-check-selftest.sh	.	tool:ln
