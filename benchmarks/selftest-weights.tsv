@@ -48,6 +48,7 @@ _shared/probes/write-mask-check-selftest.sh	3
 _shared/probes/yaml-missing-selftest.sh	3
 _shared/probes/tests/probe-self-gate-selftest.sh	1
 scripts/tests/actionlint-pin-check-selftest.sh	1
+scripts/tests/citation-check-selftest.sh	3
 scripts/tests/own-workflow-pins-selftest.sh	1
 scripts/tests/artifact-secret-scan-selftest.sh	1
 scripts/tests/assemble-multi-unit-selftest.sh	16
