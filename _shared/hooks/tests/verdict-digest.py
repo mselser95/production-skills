@@ -14,6 +14,9 @@ import os
 import subprocess
 import sys
 
+# The reason strings name the home directory (`rm -rf ~` resolves to it): pin it so a digest computed on one host
+# (a laptop, a CI runner) is the digest of every host.
+os.environ["HOME"] = "/home/digest"
 hook_path, fx = sys.argv[1:3]
 rows_mode = "--rows" in sys.argv[3:]
 here = os.path.dirname(os.path.abspath(__file__))
