@@ -25,7 +25,7 @@ def main():
     a.add_argument("--task-json", required=True)
     a.add_argument("--task-id", required=True)
     a.add_argument("--skill", required=True)
-    for k in ("arm", "host", "model", "skill_sha", "skill_tree_sha", "harness_sha", "ts", "error", "sandbox", "order_seed", "prompt_variant"):
+    for k in ("arm", "host", "model", "skill_sha", "skill_tree_sha", "harness_sha", "ts", "error", "sandbox", "order_seed", "prompt_variant", "provenance_json"):
         a.add_argument("--" + k.replace("_", "-"), default="", dest=k)
     a.add_argument("--rep", type=int, default=0)
     a.add_argument("--exit", type=int, default=-1, dest="host_exit")
@@ -105,6 +105,16 @@ def main():
         row["skill_tree_sha"] = a.skill_tree_sha
     if a.prompt_variant:   # only a task with prompt.variants/ carries it (lib/variant.py); absent otherwise
         row["prompt_variant"] = a.prompt_variant
+    if a.provenance_json:   # lib/provenance.py: what produced the row; model_used joins it when the CLI's JSON reported one
+        try:
+            prov = json.loads(a.provenance_json)
+        except ValueError:
+            prov = None
+        if isinstance(prov, dict):
+            mu = usage.get("model_used")
+            if isinstance(mu, str) and mu:
+                prov["model_used"] = mu
+            row["provenance"] = prov
     if err:
         row["error"] = err
     with open(a.out, "a") as f:

@@ -342,3 +342,12 @@ precedes the credential check and any model call; a throwaway corpus is exempt).
 prints its name and the decision, and REFUSES (exit 3) a contrast that does not test the hypothesis (a hypothesis about pressure needs `pressure_x_arm`),
 a digest mismatch, an incomplete run, rows of several models, or a second `--prereg` (an ADOPT is never aggregated across rules). Selftest:
 `scripts/tests/eval-validity-gates-selftest.sh`.
+
+## Provenance of a row (p343)
+
+Every row written by `run.sh` (so by `lib/live.sh` and `ext-ab.sh`) carries `provenance` (`lib/provenance.py`): `repo_commit` + `repo_dirty`,
+`grader_digests` and their one `grader_digest` (the sha256 of every grader file of the task, `lib/prereg.py`'s digest), `skill_tree` (the arm's skill
+tree hash, the installed snapshot's for an `ext-*` arm, null for `bare`), `host_cli` (`claude --version` / `codex --version`, captured once per run
+through `EVAL_PROV_CACHE`), `model_requested`, `model_used` (only when the CLI's JSON reports it), `prereg` (repo-relative path or base name, plus digest)
+and `harness_version`. Never recorded: a token, an environment value, a path under the home. `report.py` prints the summary first and refuses mixed
+grader digests within one task unless `--allow-mixed`; `regrade.py` stamps the current grader digest and keeps the old one in `regraded_from`.

@@ -5,6 +5,10 @@
 #   installed as skills only by lib/extinstall.py). The cell that would take the spend past <cap-usd> (spent + that task's max_budget_usd)
 #   is NOT started: the loop ends and says so. Arm order is rotated per task/rep so no arm always goes first. The grader is unchanged.
 set -uo pipefail
+# the host CLI's version is captured once per run (lib/provenance.py), not once per cell
+EVAL_PROV_CACHE="$(mktemp "${TMPDIR:-/tmp}/eval-prov.XXXXXX")" || exit 2
+export EVAL_PROV_CACHE
+trap 'rm -f "$EVAL_PROV_CACHE"' EXIT
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [[ "${EVAL_LIVE:-0}" == 1 ]] || { echo "ext-ab: REFUSING -- this spends real money (EVAL_LIVE=1)" >&2; exit 2; }
 [[ "${EVAL_SKIP_GRADER:-0}" != 1 ]] || { echo "ext-ab: REFUSING -- EVAL_SKIP_GRADER=1" >&2; exit 2; }
@@ -40,6 +44,7 @@ if (( prereg_req )); then
     || { echo "ext-ab: REFUSING -- the preregistration does not cover this run (see above); no model call was made" >&2; exit 2; }
 fi
 [[ "$(bash "$here/lib/authcheck.sh" claude 2>/dev/null)" == ok ]] || { echo "ext-ab: REFUSING -- no usable claude credential" >&2; exit 2; }
+python3 -I -B "$here/lib/provenance.py" capture "$EVAL_PROV_CACHE" claude 2>/dev/null   # the CLI's version, read once for the whole run
 echo "ext-ab plan: ${#tasks[@]} task(s) x arms [${arms[*]}] x $n rep(s) = $(( ${#tasks[@]} * ${#arms[@]} * n )) cell(s), cap USD $cap, results $out"
 i=0
 for t in "${tasks[@]}"; do
