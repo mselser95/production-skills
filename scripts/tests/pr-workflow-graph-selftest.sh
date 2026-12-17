@@ -230,6 +230,24 @@ def dispatch_problems(wf, jobs, text):
         n = (jobs.get(j) or {}).get("needs", [])
         if "guard" not in ([n] if isinstance(n, str) else n):
             p.append("%s must need guard (a refused sha runs nothing)" % j)
+    # `db` cannot need guard (db-ci-wired.sh), so it validates a dispatched sha itself, in a step BEFORE its checkout
+    dsteps = (jobs.get("db") or {}).get("steps") or []
+    ci = [i for i, x in enumerate(dsteps) if str(x.get("uses", "")).startswith("actions/checkout@")]
+    vs = [x for i, x in enumerate(dsteps) if ci and i < ci[0] and "--is-ancestor" in str(x.get("run", ""))]
+    if len(vs) != 1:
+        p.append("db: needs exactly one validation step (ancestor of master) before its checkout")
+    else:
+        v, vr = vs[0], str(vs[0].get("run", ""))
+        if str(v.get("if", "")) != "github.event_name == 'workflow_dispatch'" or v.get("continue-on-error"):
+            p.append("db: the validate step runs exactly on workflow_dispatch and is not continue-on-error")
+        if (v.get("env") or {}).get("SHA") != "${{ inputs.sha }}":
+            p.append("db: the sha reaches the validate step through env SHA: ${{ inputs.sha }}")
+        if "^[0-9a-f]{40}$" not in vr:
+            p.append("db: the sha must be matched against ^[0-9a-f]{40}$")
+        if "refs/remotes/origin/master" not in vr or "|| true" in vr or vr.count("exit 1") < 3:
+            p.append("db: the ancestor check must be against origin/master and every failure exits 1")
+        if "${{" in vr:
+            p.append("db: no ${{ }} expression inside run:")
     want_ref = "${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}"
     for jn, jb in jobs.items():
         for sx in (jb.get("steps") or []):
@@ -668,6 +686,11 @@ mutants = {
     "dispatch: selftests no longer needs guard": mutate("    name: selftests (shard ${{ matrix.shard }})\n    needs: [guard]\n", "    name: selftests (shard ${{ matrix.shard }})\n"),
     "dispatch: mutation-plan no longer needs guard": mutate("    name: mutation plan (which legs have work)\n    needs: [guard]\n", "    name: mutation plan (which legs have work)\n"),
     "dispatch: one checkout loses the sha ref": mutate("          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}\n", "", 1),
+    "dispatch: db drops its sha validation step": mutate("      - name: validate the dispatched sha (40-hex, ancestor of master)\n        if: github.event_name == 'workflow_dispatch'\n        env:\n          SHA: ${{ inputs.sha }}\n          REPO", "      - name: validate the dispatched sha (40-hex, ancestor of master)\n        if: false\n        env:\n          SHA: ${{ inputs.sha }}\n          REPO"),
+    "dispatch: db validation drops the ancestor check": mutate('git merge-base --is-ancestor "$SHA" refs/remotes/origin/master || { echo "db: $SHA is not an ancestor of origin/master" >&2; exit 1; }', 'git merge-base --is-ancestor "$SHA" refs/remotes/origin/master || true'),
+    "dispatch: db validation drops the 40-hex check": mutate('if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then\n            echo "db:', 'if ! [[ "$SHA" =~ ^[0-9a-f]+$ ]]; then\n            echo "db:'),
+    "dispatch: db validation interpolates the sha input in run": mutate('if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then\n            echo "db:', 'if ! [[ "${{ inputs.sha }}" =~ ^[0-9a-f]{40}$ ]]; then\n            echo "db:'),
+    "dispatch: db validation is continue-on-error": mutate("      - name: validate the dispatched sha (40-hex, ancestor of master)\n        if: github.event_name == 'workflow_dispatch'\n", "      - name: validate the dispatched sha (40-hex, ancestor of master)\n        if: github.event_name == 'workflow_dispatch'\n        continue-on-error: true\n"),
     "dispatch: guard job is optional (job if)": mutate("    timeout-minutes: 5\n    permissions:\n      contents: read\n", "    timeout-minutes: 5\n    if: github.event_name == 'workflow_dispatch'\n    permissions:\n      contents: read\n"),
 }
 check("control: an unmutated re-parse of the same text is green", problems(src) == [])
