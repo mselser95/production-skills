@@ -1007,6 +1007,27 @@ jobs:
     # parity + one bootstrap run + one scrape run + a cold pull of two images.
     timeout-minutes: 10
     steps:
+      # `db` cannot `needs: guard` (db-ci-wired.sh allows no `needs` key), so a dispatched run validates the sha HERE, before the
+      # checkout, with the guard's rule: 40 lowercase hex (bound through env:, never interpolated) and an ancestor of origin/master
+      # (commit-only fetch of both, no trees or blobs). Every failure exits 1: fail closed.
+      - name: validate the dispatched sha (40-hex, ancestor of master)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          SHA: ${{ inputs.sha }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "db: sha must be exactly 40 lowercase hex characters" >&2
+            exit 1
+          fi
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n') || exit 1
+          git init -q "$RUNNER_TEMP/shacheck" || exit 1
+          cd "$RUNNER_TEMP/shacheck" || exit 1
+          git -c "http.extraheader=AUTHORIZATION: basic $auth" fetch -q --no-tags --filter=tree:0 "https://github.com/$REPO" "+master:refs/remotes/origin/master" "$SHA" || { echo "db: cannot fetch master and $SHA" >&2; exit 1; }
+          git merge-base --is-ancestor "$SHA" refs/remotes/origin/master || { echo "db: $SHA is not an ancestor of origin/master" >&2; exit 1; }
+          echo "db: $SHA is an ancestor of master"
+
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}
