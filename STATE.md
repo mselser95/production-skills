@@ -4026,8 +4026,9 @@ Source: the branch notes above and tmp/p356-false-asks.md, p362-open-debt.md, p3
 - Remeasure p326 (note on p326/remeasure): 107 of 112 cells, prereg decision REFUSED (report.py exit 3, mixed languages go/python/yaml), so
   NOT DECIDABLE as preregistered. Descriptive behaviour_pass: skill 20/27 = 0.74, bare 19/26 = 0.73, ext-superpowers 16/27 = 0.59,
   ext-agent-skills 16/27 = 0.59; format_pass skill 16/27 vs bare 2/26. McNemar: skill vs bare b5 c5 p one-sided 0.623; vs superpowers
-  b8 c4 p 0.194 (two-sided 0.388); vs agent-skills b6 c2 p 0.145 (0.289). Bounded: per the dispatch of this entry, no hypothesis reaches p < 0.05
-  under any completion of the 5 missing cells (that bound is NOT in the note I read; recompute before citing). Missing: prod-new/tags-gates-bite
+  b8 c4 p 0.194 (two-sided 0.388); vs agent-skills b6 c2 p 0.145 (0.289). Bounded (recomputed 12-17, exact binomial, every missing pair
+  assumed discordant in the skill's favour): H1 b7 c5 one-sided p 0.387; vs superpowers b9 c4 two-sided 0.267; vs agent-skills b7 c2
+  two-sided 0.180: no completion of the 5 missing cells reaches p < 0.05. Missing: prod-new/tags-gates-bite
   bare and prod-new/timesheets-eventsourced-ui in all four arms, about USD 1.5.
 - Power (p351): n=28 pairs, MDE at 80% power, H1 one-sided 0.26 (d=0.3), 0.31 (d=0.4), 0.34 (d=0.5), none at d<=0.2; H1b with Holm 0.35 (d=0.4),
   0.40 (d=0.5). 20-point gap needs 50 pairs one-sided or 73 two-sided Holm at d=0.3. A null at n=28 is not evidence of no difference.
