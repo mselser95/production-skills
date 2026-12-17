@@ -1,0 +1,6 @@
+# Accepted zizmor findings (persona regular, offline), CHECKED by scripts/zizmor-check.sh: it fails on a finding not listed here
+# (or listed fewer times). Columns (TAB): count, ident, file, annotation, flagged text. Regenerate: scripts/zizmor-check.sh --update.
+# Every row is triaged in notes/cycles/2026-12-16-zizmor-audit.md; a NEW row needs a triage line there.
+1	obfuscation	prod-new/template/.github/workflows/release-build.yaml	can be reduced to a constant	fromJSON('"\n"')
+1	self-repository	prod-new/template/.github/workflows/ci.yaml	use '$/...' instead of './...'	./.github/workflows/build-attest.yaml
+1	self-repository	prod-new/template/.github/workflows/release.yaml	use '$/...' instead of './...'	./.github/workflows/release-build.yaml
