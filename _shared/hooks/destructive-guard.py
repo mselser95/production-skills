@@ -549,13 +549,23 @@ def unwrap(seg):
                 i += 1
         elif b == "command" and i + 1 < len(seg) and seg[i + 1] in ("-v", "-V", "-pv", "-pV"):
             return [], False, None, why  # `command -v NAME` looks a name up: it runs nothing
-        elif b in ("command", "builtin", "nohup", "time", "exec", "stdbuf", "setsid", "caffeinate", "unbuffer",
+        elif b == "exec":
+            i += 1
+            while i < len(seg) and seg[i].startswith("-"):
+                if seg[i] == "-a":
+                    i += 2  # `exec -a NAME prog`: the next word is the name
+                elif seg[i] in ("-c", "-l"):
+                    i += 1
+                else:  # combined options (`-ca NAME`, `-la NAME`): how many words they take is not ours to guess
+                    CTX["cwd_moved"] = opt_wrapper = True
+                    i += 1
+        elif b in ("command", "builtin", "nohup", "time", "stdbuf", "setsid", "caffeinate", "unbuffer",
                    "noglob", "nocorrect", "coproc"):
             i += 1
             if b == "coproc" and i + 1 < len(seg) and seg[i + 1] in ("{", "(") and not seg[i].startswith("-"):
                 i += 1  # `coproc NAME { ...; }`: the name is not a program
             while i < len(seg) and seg[i].startswith("-"):
-                i += 2 if (b == "exec" and seg[i] == "-a") else 1  # `exec -a NAME prog`: the next word is the name
+                i += 1
         elif b in ("nice", "ionice"):
             i += 1
             while i < len(seg) and seg[i].startswith("-"):
@@ -1487,9 +1497,14 @@ def splice_continuations(text):
 
 def analyze(text, cwd, depth=0):
     """Return the first reason string for a destructive command in `text`, or None."""
-    text = splice_continuations(text)
     if not text.strip():
         return None
+    # A comment ends at the newline: read the ORIGINAL text for it, or a `\\` at its end would splice the next line into it
+    # and hide that line. A comment holding a backslash is already "more than words": it asks.
+    why_comment = comment_risk(strip_heredocs(text)[0])
+    if why_comment:
+        return why_comment
+    text = splice_continuations(text)
     if depth > MAX_DEPTH:
         return R("command nested too deeply to analyse", "unparsed-depth", "unparsed", "nested more than %d levels deep" % MAX_DEPTH)
     if re.search(r"\$'[^']*\\'", text):  # `$'\''`: bash ends the quote where shlex does not, so what follows is hidden from us
@@ -1621,11 +1636,14 @@ def analyze(text, cwd, depth=0):
                     if not a.startswith("-"):
                         break
         db_words.extend(orig_argv)
-        if "<<<" in raw_seg and any(base(t) in SHELLS for t in orig_argv):  # a here-string fed to a shell IS a script
+        # a here-string may be a script whatever reads it (a shell, `source`, `busybox sh`, `xargs sh`); only a reader that
+        # just shows or filters it is exempt (the corpus labels `cat <<< 'rm -rf /' > notes.txt` allow)
+        if "<<<" in raw_seg and not (orig_argv and base(orig_argv[0]) in SAFE_READONLY | {"read", "tee"}):
             for k, t in enumerate(raw_seg[:-1]):
                 if t == "<<<":
                     why = analyze(raw_seg[k + 1], cwd, depth + 1)
-                    if why:
+                    # a destructive operand asks whoever reads it; an operand it could not READ asks only when a shell does
+                    if why and (why.kind == "found" or any(base(x) in SHELLS for x in orig_argv)):
                         return why
         if any(base(t) in DB_CLIENTS for t in orig_argv):
             db_gate = True

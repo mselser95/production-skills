@@ -220,6 +220,11 @@ Shell-differential fixes (p344's harness found them by running real bash, dash a
 before anything is read, exactly as the shell does outside single quotes (`r\\<newline>m -rf $HOME` is `rm`); `coproc`
 (also `coproc NAME { ...; }`), `noglob`, `nocorrect` and `exec -a NAME` are command prefixes; a here-string fed to a
 shell (`bash <<< 'rm -rf $HOME'`, also sh / dash / zsh / ksh) is analysed like `bash -c`, as a heredoc already was.
+Third review: `comment_risk` reads the ORIGINAL text, so a comment ending in a backslash cannot swallow the next line; `exec`
+with any option but exactly `-a NAME`, `-c`, `-l` is an ambiguous wrapper (asks); a here-string operand is analysed whatever
+reads it (`source`, `.`, `busybox sh`, `env sh`, `xargs`), except for a reader that only shows or filters it (`cat`, `grep`,
+`read`, `tee`, ...: the corpus labels `cat <<< 'rm -rf /' > notes.txt` allow, an existing case this change does not edit).
+An operand the guard cannot read asks only when a shell reads it.
 
 Cost, measured on the non-sealed corpora only (`verdict-digest.py --rows`, before and after): held-out real commands
 unchanged at 304/1421 false asks (21.39% overall; the plain shape unchanged), recall v1 86.09% -> 92.07%,
