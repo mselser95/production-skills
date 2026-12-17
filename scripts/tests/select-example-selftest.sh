@@ -27,8 +27,6 @@ export GOCACHE="${GOCACHE:-$tmp/gocache}"
 export CGO_ENABLED=0 # pure-Go build: the suite needs no C toolchain (cc1/gcc/ld/as)
 
 CASES=0; FAILED=0
-ok()   { CASES=$((CASES+1)); printf '  ok   %s\n' "$1"; }
-fail() { CASES=$((CASES+1)); FAILED=$((FAILED+1)); printf '  FAIL %s\n' "$1"; }
 
 # substitute <dir>: SKILL.md's rule -- contents of every text file AND the cmd/<SERVICE> path.
 substitute() {
@@ -40,23 +38,35 @@ substitute() {
     exit 0 )
 }
 
-for kind in events crud; do
-  d="$tmp/$kind"
+# The two legs share nothing (own dir, own log), so they run as a bounded pool of two and their lines are
+# printed in the fixed order events, crud; the case names, their order and the counts are unchanged.
+leg() {
+  local kind="$1" d="$tmp/$1" out rc left step o
+  _ok()   { printf '  ok   %s\n' "$1"; }
+  _fail() { printf '  FAIL %s\n' "$1"; }
   out=$(bash "$pn/scripts/select-example.sh" "$kind" "$d" 2>&1); rc=$?
-  if [ "$rc" != 0 ]; then fail "$kind: select-example.sh rc=$rc: $(printf '%s' "$out" | tail -n 2 | tr '\n' '|' | cut -c1-200)"; continue; fi
-  ok "$kind: select-example.sh succeeds (every removal-set entry matched)"
+  if [ "$rc" != 0 ]; then _fail "$kind: select-example.sh rc=$rc: $(printf '%s' "$out" | tail -n 2 | tr '\n' '|' | cut -c1-200)"; return; fi
+  _ok "$kind: select-example.sh succeeds (every removal-set entry matched)"
   if [ "$kind" = events ]; then
-    if diff -r "$pn/template" "$d" >/dev/null 2>&1; then ok "events: byte-identical to the template"
-    else fail "events: differs from the template"; fi
+    if diff -r "$pn/template" "$d" >/dev/null 2>&1; then _ok "events: byte-identical to the template"
+    else _fail "events: differs from the template"; fi
   fi
-  if ! substitute "$d"; then fail "$kind: substitution failed"; continue; fi
+  if ! substitute "$d"; then _fail "$kind: substitution failed"; return; fi
   left=$(grep -rlI -e '<OWNER>' -e '<SERVICE>' "$d" 2>/dev/null | head -n 3 | tr '\n' ' ')
-  [ -z "$left" ] && [ -z "$(find "$d" -name '*<*>*' | head -n 1)" ] && ok "$kind: no slot left in contents or paths" || fail "$kind: slots left: $left"
+  [ -z "$left" ] && [ -z "$(find "$d" -name '*<*>*' | head -n 1)" ] && _ok "$kind: no slot left in contents or paths" || _fail "$kind: slots left: $left"
   for step in "go build ./..." "go vet ./..." "go test ./..."; do
     o=$(cd "$d" && $step 2>&1); rc=$?
-    if [ "$rc" = 0 ]; then ok "$kind: $step"
-    else fail "$kind: $step rc=$rc: $(printf '%s' "$o" | grep -v '^ok\|no test files' | head -n 3 | tr '\n' '|' | cut -c1-240)"; fi
+    if [ "$rc" = 0 ]; then _ok "$kind: $step"
+    else _fail "$kind: $step rc=$rc: $(printf '%s' "$o" | grep -v '^ok\|no test files' | head -n 3 | tr '\n' '|' | cut -c1-240)"; fi
   done
+}
+mkdir -p "$tmp/log"
+for kind in events crud; do leg "$kind" >"$tmp/log/$kind.txt" 2>&1 & done
+wait
+for kind in events crud; do
+  cat "$tmp/log/$kind.txt"
+  CASES=$((CASES + $(grep -c -e '^  ok   ' -e '^  FAIL ' "$tmp/log/$kind.txt")))
+  FAILED=$((FAILED + $(grep -c '^  FAIL ' "$tmp/log/$kind.txt")))
 done
 
 echo "select-example: $CASES cases, $FAILED failed"
