@@ -4047,3 +4047,18 @@ Source: the branch notes above and tmp/p356-false-asks.md, p362-open-debt.md, p3
   template build/attest split; db dispatch guard; job-level mutation planner; over-budget shards; external A/B re-run; 10/36 tasks fail
   controls; prod-new SKILL.md 16,000 target; ds-gallery failing-build case (existing test). Landing: 12 parked branches add suites/probes, so
   derived registries (mutation-baseline, selftest-weights, suite-inputs, counts.json) must be regenerated, not text-merged (p368 note).
+
+## Batch 87 (2026-12-17 night) — parked, Sonnet weekly limit hit (resets 12-19 00:00 ART)
+- Master still RED since 388940f0 (g29 stub); fix parked in p347, needs the human PREPUSH_RED_MASTER=fix landing.
+- New/updated parked branches (not pushed): p346 0117e7ee (guard round 2 + 8 review fixes; 1683 cases; 0 bypass shell-diff/fuzz seeds 11-18; false asks 29.5% / plain 14.4%),
+  p352 28890da9 (family oracle; master bypasses every new family), p374 ce9b001e (+ UNCOMMITTED speed/precision/golden work, agent cut by limit),
+  p375 390088d3 (PENDING state), p376 189879f4, p379 5f3e84f8 (near-miss column; grade-findings 24 vacuous mutants fixed via GRADE_FINDINGS_LIB),
+  p380 631ef47d (per-suite timing), p381 9b10df56 (card-figure-check + `none:` in card-lint), p350 32499162 (4 new cards; 8 page-filler figures fixed; 42 bench figures reproduced byte-identically),
+  p351 689e0257 (sequential McNemar, exact DP: alpha<=0.0498, E[n|H0]=49.7, power .855 @72 pairs), p385 7404b762 (per-family cost estimator; None cost = cap),
+  p387 7b253e72 (held-out secret corpus, independent author: gitleaks 80.5/79.3, master 80.5/71.2, p374 92.5/74.0 recall/precision, n=200),
+  p390 90d81d58 (static input closure: 49/188 narrowable, est. -23% CPU, 0/94 static misses), p391 a3fa991d (+ UNCOMMITTED grader v-next, agent cut by limit).
+- Findings: scaffold eval tasks fail in every arm only on 5 mis-specified FORMAT checks (pass is not a valid contrast; behaviour is).
+  188/217 suites declare inputs `.` → content gate saves ~13%. 5 selftest shards over 2 min (service-java-b: one mutant waits out a literal FAKE_SLEEP=30).
+  Per-session approval memory for the guard: NO-GO (same-uid agent can forge the store).
+- Open, first after reset: guard review findings on 0117e7ee — (HIGH) wrapper re-alignment stops early → SAFE_READONLY exemption; (MED) cp --no-preserve value not modelled. Then finish p374/p391, then the landing train (tmp/p377-landing-train.md).
+- Owner decisions pending: p347 red-fix landing; p375 deletes 3 assertions; clock/load/date test-edit authorization (FAKE_SLEEP, land-lock split); guard landing at 14.4% plain false asks; relabel git tag -d, cp -i a /etc/hosts, mv -n / cp -n to ask.
