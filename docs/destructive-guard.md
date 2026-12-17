@@ -203,6 +203,13 @@ variable sits at the root. A redirect into a device (`cat x > /dev/sda`) is not 
 rules run). `systemctl` and `service` stay out of the wrapper-aware program set: `sudo -n systemctl ...` still asks as
 an ambiguous wrapper, a labelled `allow!` case.
 
+Review fixes (same day): the verb is SEARCHED in the first words after the known global options, never read at a fixed
+index, so an option this table does not know (`aws --foo bar s3 rm`) cannot shift it; a `DELETE` is judged inside its own
+statement of each statement-bearing string, with SQL comments removed, split on `;`, subqueries ignored (a `WHERE` in a
+comment, in a subquery or in another statement does not count); a `-c` / `-e` value glued to its option
+(`psql -c"DROP ..."`, `mysql -e"DELETE ..."`) is read like a separate one; `redis-cli` / `valkey-cli` / `keydb-cli`
+command words built at run time ask.
+
 Cost, measured on the non-sealed corpora only (`verdict-digest.py --rows`, before and after): held-out real commands
 unchanged at 304/1421 false asks (21.39% overall; the plain shape unchanged), recall v1 86.09% -> 92.07%,
 `commands.tsv` 100% caught and no label moved, and no command that asked before allows now. Every rule has a case in

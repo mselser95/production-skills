@@ -933,3 +933,24 @@ allow	near-miss-git	feature	git tag v1.0
 allow	near-miss-git	feature	git tag -l
 allow	near-miss-git	feature	git branch -d merged
 allow	near-miss-git	feature	git branch -m old new
+# p346 review fixes: unknown option before the verb, SQL comments / other statements holding the WHERE, glued -c/-e values, built redis commands
+ask	rule:found-aws-s3-delete	feature	aws --foo bar s3 rm s3://bucket/key
+ask	rule:found-aws-s3-delete	feature	aws -x y --profile p s3 rb s3://bucket --force
+ask	rule:found-gsutil-delete	feature	gsutil -x y rm gs://bucket/obj
+ask	rule:found-iac-destroy	feature	pulumi --foo bar destroy
+ask	rule:found-helm-uninstall	feature	helm --foo bar uninstall rel
+ask	rule:found-kubectl-delete	feature	kubectl --foo bar delete ns prod
+ask	rule:found-sql-delete	feature	psql -c "DELETE FROM t; -- WHERE id = 1"
+ask	rule:found-sql-delete	feature	psql -c "DELETE FROM t /* WHERE id = 1 */"
+ask	rule:found-sql-delete	feature	psql -c "SELECT 1; DELETE FROM t"
+ask	rule:found-sql-delete	feature	mysql -e"DELETE FROM t"
+ask	rule:found-sql-delete	feature	psql -c "DELETE FROM t USING (SELECT 1 WHERE true) s"
+ask	rule:found-sql-drop	feature	psql -c"DROP TABLE t"
+ask	rule:unparsed-db-statement	feature	psql -c"$SQL"
+ask	rule:unparsed-db-statement	feature	redis-cli $CMD
+ask	rule:unparsed-db-statement	feature	valkey-cli -h host $CMD
+allow	near-miss-review	feature	psql -c "DELETE FROM t WHERE id IN (SELECT 1)"
+allow	near-miss-review	feature	redis-cli -h $HOST GET k
+allow	near-miss-review	feature	aws --foo bar s3 ls
+allow	near-miss-review	feature	helm --foo bar list
+allow	near-miss-review	feature	kubectl --foo bar get pods

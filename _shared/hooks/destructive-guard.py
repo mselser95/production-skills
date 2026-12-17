@@ -987,11 +987,13 @@ def check_cloud(prog, args):
         why = verb_unreadable(prog, w, 2)
         if why:
             return why
-        svc, op = w[0], (w[1] if len(w) > 1 else "")
-        if svc == "s3" and (op in ("rm", "rb") or (op == "sync" and "--delete" in longs)):
-            return R("aws s3 %s (objects and buckets are gone unless the bucket is versioned)" % op, "found-aws-s3-delete", "found", "aws s3 " + op, " ".join(w[2:5]))
-        if re.match(r"(delete|terminate|purge)-", op):
-            return R("aws %s %s (deletes cloud resources)" % (svc, op), "found-aws-delete", "found", "aws %s %s" % (svc, op), " ".join(w[2:5]))
+        # an option this table does not know may take a value and shift the service: search, never index
+        for i, svc in enumerate(w[:8]):
+            op = w[i + 1] if i + 1 < len(w) else ""
+            if svc == "s3" and (op in ("rm", "rb") or (op == "sync" and "--delete" in longs)):
+                return R("aws s3 %s (objects and buckets are gone unless the bucket is versioned)" % op, "found-aws-s3-delete", "found", "aws s3 " + op, " ".join(w[i + 2:i + 5]))
+            if re.match(r"(delete|terminate|purge)-", op):
+                return R("aws %s %s (deletes cloud resources)" % (svc, op), "found-aws-delete", "found", "aws %s %s" % (svc, op), " ".join(w[i + 2:i + 5]))
         return None
     if prog == "gcloud":
         why = verb_unreadable(prog, w, 3)
@@ -1005,8 +1007,9 @@ def check_cloud(prog, args):
         why = verb_unreadable(prog, w, 1)
         if why:
             return why
-        if w[0] in ("rm", "rb") or (w[0] == "rsync" and "d" in shorts and "n" not in shorts):
-            return R("gsutil %s (deletes objects or buckets)" % w[0], "found-gsutil-delete", "found", "gsutil " + w[0], " ".join(w[1:4]))
+        for i, x in enumerate(w[:4]):
+            if x in ("rm", "rb") or (x == "rsync" and "d" in shorts and "n" not in shorts):
+                return R("gsutil %s (deletes objects or buckets)" % x, "found-gsutil-delete", "found", "gsutil " + x, " ".join(w[i + 1:i + 4]))
         return None
     if prog == "az":
         why = verb_unreadable(prog, w, 3)
@@ -1022,20 +1025,22 @@ def check_orchestration(prog, args):
     longs, shorts = flags_of(args)
     w = cli_words(args)
     if prog == "pulumi":
-        if w[:1] in (["destroy"], ["down"]) or w[:2] in (["stack", "rm"], ["stack", "remove"]):
-            return R("pulumi %s (destroys the stack's resources)" % " ".join(w[:2]), "found-iac-destroy", "found", "pulumi " + w[0], "")
+        for i, x in enumerate(w[:4]):
+            if x in ("destroy", "down") or (x == "stack" and w[i + 1:i + 2] in (["rm"], ["remove"])):
+                return R("pulumi %s (destroys the stack's resources)" % x, "found-iac-destroy", "found", "pulumi " + x, "")
         return None
     if prog == "helm":
-        if w[:1] and w[0] in ("uninstall", "delete", "del", "un") and "--dry-run" not in longs:
-            return R("helm %s (removes the release and everything it deployed)" % w[0], "found-helm-uninstall", "found", "helm " + w[0], " ".join(w[1:4]))
+        for i, x in enumerate(w[:4]):
+            if x in ("uninstall", "delete", "del", "un") and "--dry-run" not in longs:
+                return R("helm %s (removes the release and everything it deployed)" % x, "found-helm-uninstall", "found", "helm " + x, " ".join(w[i + 1:i + 4]))
         return None
     return None
 
 
 def check_kubectl_delete(prog, args):
     w = cli_words(args)
-    if "delete" in w[:2]:
-        return R("kubectl delete", "found-kubectl-delete", "found", prog + " delete", " ".join(w[1:5]))
+    if "delete" in w[:4]:
+        return R("kubectl delete", "found-kubectl-delete", "found", prog + " delete", " ".join(w[w.index("delete") + 1:][:4]))
     return None
 
 
@@ -1128,19 +1133,55 @@ def db_statement_unreadable(argv):
                 val = argv[i + 1]
             elif a.startswith(o + "=") and o.startswith("--"):
                 val = a.split("=", 1)[1]
+            elif not o.startswith("--") and a.startswith(o) and len(a) > 2 and a[2] != "-" and i > 0:
+                val = a[2:]  # `-c"DROP ..."`, `-e"..."`: the value is glued to the option
         if val is not None and re.search(r"[$`]", val):
             return R("database statement not literal (%s)" % val[:40], "unparsed-db-statement", "unparsed", "a database statement built at run time", val[:40])
+    if base(argv[0]) in ("redis-cli", "valkey-cli", "keydb-cli"):  # the command words are positionals: a built one is unreadable
+        skip = False
+        for a in argv[1:]:
+            if skip:
+                skip = False
+            elif a in ("-h", "-p", "-a", "-n", "-u", "-s", "-r", "-i", "-d", "-t", "--user", "--pass", "--bigkeys"):
+                skip = a != "--bigkeys"
+            elif not a.startswith("-") and not_literal(a):
+                return R("redis command not literal (%s)" % a[:40], "unparsed-db-statement", "unparsed", "a database command built at run time", a[:40])
     return None
 
 
-def sql_destructive(text):
+def sql_statements(word):
+    """The statements of one SQL string: an attached `-c` / `-e` option prefix and the comments removed, split on `;`."""
+    if re.match(r"-[ce][^-]", word):
+        word = word[2:]
+    word = re.sub(r"/\*.*?(\*/|$)", " ", word, flags=re.S)  # an unterminated comment hides the rest: that asks
+    word = re.sub(r"--[^\n]*|#[^\n]*", " ", word)
+    return word.split(";")
+
+
+def delete_without_where(words):
+    for word in words:
+        for stmt in sql_statements(word):
+            m = DELETE_RE.search(stmt)
+            if not m:
+                continue
+            rest = stmt[m.end():]
+            while True:  # a WHERE inside a subquery is not the DELETE's own
+                inner = re.sub(r"\([^()]*\)", " ", rest)
+                if inner == rest:
+                    break
+                rest = inner
+            if not WHERE_RE.search(rest):
+                return m.group(0)[:60]
+    return None
+
+
+def sql_destructive(text, words=()):
     """DROP / TRUNCATE / FLUSH / dropDatabase, or a DELETE FROM with no WHERE (or a WHERE that is always true)."""
-    if SQL_RE.search(text):
+    if SQL_RE.search(text) or any(SQL_RE.search(re.sub(r"^-[ce](?=[^-])", "", w)) for w in words):
         return R("destructive SQL (DROP/TRUNCATE) through a database client", "found-sql-drop", "found", "DROP / TRUNCATE through a database client")
-    for m in DELETE_RE.finditer(text):
-        stmt = re.split(r"[;\"`]", text[m.end():], 1)[0]
-        if not WHERE_RE.search(stmt):
-            return R("DELETE FROM with no WHERE through a database client (every row goes)", "found-sql-delete", "found", "DELETE without WHERE through a database client", m.group(0)[:60])
+    hit = delete_without_where(words)
+    if hit:
+        return R("DELETE FROM with no WHERE through a database client (every row goes)", "found-sql-delete", "found", "DELETE without WHERE through a database client", hit)
     return None
 
 
@@ -1445,6 +1486,7 @@ def analyze(text, cwd, depth=0):
         unparsed = True
     env = {}
     db_gate = False
+    db_words = []
     for seg in segs:
         seg = drop_redirects(seg)
         # same-command literal assignments, applied to everything after them
@@ -1546,6 +1588,7 @@ def analyze(text, cwd, depth=0):
                         break
                     if not a.startswith("-"):
                         break
+        db_words.extend(orig_argv)
         if any(base(t) in DB_CLIENTS for t in orig_argv):
             db_gate = True
             if base(argv[0]) in DB_CLIENTS:
@@ -1560,13 +1603,14 @@ def analyze(text, cwd, depth=0):
             return why
     for prefix, hbody in heredocs:
         pw = prefix.split()
+        db_words.append(hbody)
         why = analyze(hbody, cwd, depth + 1)  # whatever command it feeds
         if why:
             return why
         if any(base(w) in DB_CLIENTS for w in pw):
             db_gate = True
     if db_gate:
-        why = sql_destructive(text)
+        why = sql_destructive(text, db_words)
         if why:
             return why
     return R("command could not be parsed (unbalanced quote)", "unparsed-quote", "unparsed", "an unbalanced quote or a trailing backslash") if unparsed else None
