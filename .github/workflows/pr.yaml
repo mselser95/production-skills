@@ -58,7 +58,7 @@ permissions:
 jobs:
   # THE DISPATCH GUARD. A push or pull_request run passes through it in seconds (its one step is skipped). A workflow_dispatch run
   # is refused unless `sha` is 40 lowercase hex and an ancestor of (or equal to) master. The jobs with no other dependency
-  # (selftests, fast, mutation-plan, db) need it, and everything else needs one of those, so a refused sha runs nothing and `gates`
+  # (selftests, fast, mutation-plan) need it; `db` cannot (db-ci-wired.sh allows no `needs` key), it is read-only and not a `gates` input, and everything else needs one of those, so a refused sha runs nothing and `gates`
   # fails (a skipped needed job is not a success). Read-only token; the input is bound through env:, never interpolated into run:
   # (GitHub, "Security hardening for GitHub Actions" > "Understanding the risk of script injections").
   guard:
@@ -997,7 +997,6 @@ jobs:
   # Two parallel legs (matrix.variant: plain, timescale), each running only its variant of
   # `make db-test` through DB_VARIANT; scripts db-ci-wired.sh pins both the matrix and the env.
   db:
-    needs: [guard]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

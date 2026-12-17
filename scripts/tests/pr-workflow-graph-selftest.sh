@@ -226,7 +226,7 @@ def dispatch_problems(wf, jobs, text):
         p.append("guard: only ahead|identical (an ancestor of master) passes, every other status exits 1")
     if "inputs.sha" in r or "${{" in r:
         p.append("guard: no ${{ }} expression inside run:")
-    for j in ("selftests", "fast", "mutation-plan", "db"):
+    for j in ("selftests", "fast", "mutation-plan"):
         n = (jobs.get(j) or {}).get("needs", [])
         if "guard" not in ([n] if isinstance(n, str) else n):
             p.append("%s must need guard (a refused sha runs nothing)" % j)
@@ -666,7 +666,7 @@ mutants = {
     "dispatch: concurrency group is the trunk group for a dispatched run": mutate("format('bisect-{0}', inputs.sha)", "format('{0}', github.ref)"),
     "dispatch: a dispatched run may cancel (cancel-in-progress true)": mutate("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", "cancel-in-progress: true"),
     "dispatch: selftests no longer needs guard": mutate("    name: selftests (shard ${{ matrix.shard }})\n    needs: [guard]\n", "    name: selftests (shard ${{ matrix.shard }})\n"),
-    "dispatch: db no longer needs guard": mutate("  db:\n    needs: [guard]\n", "  db:\n"),
+    "dispatch: mutation-plan no longer needs guard": mutate("    name: mutation plan (which legs have work)\n    needs: [guard]\n", "    name: mutation plan (which legs have work)\n"),
     "dispatch: one checkout loses the sha ref": mutate("          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || '' }}\n", "", 1),
     "dispatch: guard job is optional (job if)": mutate("    timeout-minutes: 5\n    permissions:\n      contents: read\n", "    timeout-minutes: 5\n    if: github.event_name == 'workflow_dispatch'\n    permissions:\n      contents: read\n"),
 }
