@@ -1,0 +1,3 @@
+# Findings only zizmor's ONLINE audits (or a newer tree) add on top of benchmarks/zizmor-baseline.tsv, CHECKED by
+# scripts/zizmor-check.sh --online. Columns (TAB): count, ident, file, annotation, flagged text.
+# Regenerate: scripts/zizmor-check.sh --online --update (needs GH_TOKEN). Every row is triaged in notes/cycles/2026-12-16-zizmor-audit.md.
