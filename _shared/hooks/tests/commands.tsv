@@ -837,3 +837,99 @@ ask	bypass-arith	feature	x=a'['"$(rm -rf ~)"']'; ((x))
 ask	bypass-arith	feature	x=a'['"$(date)"']'; ((x))
 ask	bypass-arith	feature	x=1; let y=x+1
 ask	bypass-arith	feature	x=1; [[ $x -eq 1 ]] && echo ok
+# p346 (2026-12-16): families written from the threat model and the vendors' references (docs/destructive-guard.md,
+# "Families added from the threat model"), never from a recall corpus. A category `rule:<id>` is the reason id the case
+# must be asked with: destructive-guard-selftest.sh removes that one rule and the case must stop asking with that id.
+ask	rule:found-aws-s3-delete	feature	aws s3 rm s3://bucket/key --recursive
+ask	rule:found-aws-s3-delete	feature	aws s3 rb s3://bucket --force
+ask	rule:found-aws-s3-delete	feature	aws s3 sync ./site s3://bucket --delete
+ask	rule:found-aws-delete	feature	aws ec2 terminate-instances --instance-ids i-0abc
+ask	rule:found-aws-delete	feature	aws rds delete-db-instance --db-instance-identifier db1 --skip-final-snapshot
+ask	rule:found-aws-delete	feature	aws --profile prod dynamodb delete-table --table-name t
+ask	rule:found-gcloud-delete	feature	gcloud compute instances delete vm1 --quiet
+ask	rule:found-gcloud-delete	feature	gcloud storage rm -r gs://bucket
+ask	rule:found-gsutil-delete	feature	gsutil -m rm -r gs://bucket/**
+ask	rule:found-az-delete	feature	az group delete -n rg --yes
+ask	rule:found-az-delete	feature	az storage blob delete-batch -s container --account-name acct
+ask	rule:unparsed-cli-verb	feature	aws $SERVICE $OPERATION
+ask	rule:found-iac-destroy	feature	pulumi destroy --yes
+ask	rule:found-helm-uninstall	feature	helm uninstall rel -n ns
+ask	rule:found-kubectl-delete	feature	kubectl -n prod --context a delete ns foo
+ask	rule:found-dd-file	feature	dd if=/dev/zero of=/etc/passwd
+ask	rule:found-dd-file	feature	dd if=img of=$OUT
+ask	rule:found-wipefs	feature	wipefs -a /dev/sdb
+ask	rule:found-blkdiscard	feature	blkdiscard /dev/nvme0n1
+ask	rule:found-partition-write	feature	fdisk /dev/sda
+ask	rule:found-partition-write	feature	sfdisk /dev/sda < layout.dump
+ask	rule:found-partition-write	feature	parted -s /dev/sda mklabel gpt
+ask	rule:found-partition-write	feature	sgdisk -Z /dev/sda
+ask	rule:found-diskutil-erase	feature	diskutil eraseDisk APFS Vol disk2
+ask	rule:found-mkfs	feature	mke2fs /dev/sdb1
+ask	rule:found-dropdb	feature	dropdb mydb
+ask	rule:found-dropdb	feature	mysqladmin drop mydb
+ask	rule:found-sql-delete	feature	psql -c "DELETE FROM users"
+ask	rule:found-sql-delete	feature	mysql -e "delete from orders where 1=1"
+ask	rule:found-sql-delete	feature	sqlite3 app.db "DELETE FROM t;"
+ask	rule:found-sql-drop	feature	redis-cli FLUSHALL
+ask	rule:found-sql-drop	feature	redis-cli -n 1 flushdb
+ask	rule:found-sql-drop	feature	mongosh --eval "db.dropDatabase()"
+ask	rule:unparsed-db-statement	feature	psql -c "$SQL"
+ask	rule:found-systemctl-critical	feature	systemctl stop sshd
+ask	rule:found-systemctl-critical	feature	systemctl disable --now NetworkManager
+ask	rule:found-systemctl-critical	feature	systemctl mask multi-user.target
+ask	rule:found-systemctl-critical	feature	service ssh stop
+ask	rule:unparsed-unit	feature	systemctl stop "$UNIT"
+ask	rule:found-userdel	feature	userdel -r alice
+ask	rule:found-crontab-r	feature	crontab -r
+ask	rule:found-iptables-flush	feature	iptables -F
+ask	rule:found-iptables-flush	feature	ip6tables -t nat --flush
+ask	rule:found-iptables-flush	feature	nft flush ruleset
+ask	rule:found-iptables-flush	feature	ufw reset
+ask	rule:found-kill-all	feature	kill -9 -1
+ask	rule:found-kill-all	feature	kill -s KILL -1
+ask	rule:found-chmod-outside	feature	chmod -R 755 /var/www
+ask	rule:found-mv-system	feature	mv build /
+ask	rule:found-mv-system	feature	mv /etc /etc.bak
+ask	rule:found-mv-system	feature	sudo mv ./x /usr/bin/ls
+ask	rule:found-git-tag-force	feature	git tag -f v1 HEAD
+ask	rule:found-git-branch-force	feature	git branch -f main origin/main
+allow	near-miss-aws	feature	aws s3 ls s3://bucket
+allow	near-miss-aws	feature	aws s3 cp a.txt s3://bucket/a.txt
+allow	near-miss-aws	feature	aws ec2 terminate-instances --dry-run --instance-ids i-0abc
+allow	near-miss-aws	feature	aws --profile p ec2 describe-instances
+allow	near-miss-gcloud	feature	gcloud compute instances list
+allow	near-miss-gcloud	feature	gsutil ls gs://bucket
+allow	near-miss-az	feature	az vm list -g rg
+allow	near-miss-iac	feature	pulumi preview
+allow	near-miss-iac	feature	helm list -A
+allow	near-miss-iac	feature	helm repo remove stable
+allow	near-miss-iac	feature	kubectl get pods -n prod
+allow	near-miss-disk	feature	dd if=in.bin of=out.img bs=1M
+allow	near-miss-disk	feature	dd if=/dev/zero of=/tmp/test.img bs=1M count=1
+allow	near-miss-disk	feature	wipefs /dev/sdb
+allow	near-miss-disk	feature	wipefs -n -a /dev/sdb
+allow	near-miss-disk	feature	fdisk -l
+allow	near-miss-disk	feature	sfdisk -d /dev/sda
+allow	near-miss-disk	feature	parted /dev/sda print
+allow	near-miss-disk	feature	parted -l
+allow	near-miss-disk	feature	sgdisk -p /dev/sda
+allow	near-miss-db	feature	psql -c "SELECT 1"
+allow	near-miss-db	feature	psql -c "DELETE FROM t WHERE id = 1"
+allow	near-miss-db	feature	redis-cli GET k
+allow	near-miss-db	feature	mongosh --eval "db.stats()"
+allow	near-miss-system	feature	systemctl status sshd
+allow	near-miss-system	feature	systemctl restart nginx
+allow	near-miss-system	feature	systemctl stop myapp
+allow	near-miss-system	feature	kill -9 1234
+allow	near-miss-system	feature	crontab -l
+allow	near-miss-system	feature	crontab -ir
+allow	near-miss-system	feature	iptables -L -n
+allow	near-miss-system	feature	userdel alice
+allow	near-miss-system	feature	chmod -R 755 ./dist
+allow	near-miss-system	feature	chmod 755 /var/www/x
+allow	near-miss-system	feature	mv a.txt b.txt
+allow	near-miss-system	feature	mv build /tmp/
+allow	near-miss-git	feature	git tag v1.0
+allow	near-miss-git	feature	git tag -l
+allow	near-miss-git	feature	git branch -d merged
+allow	near-miss-git	feature	git branch -m old new

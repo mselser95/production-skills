@@ -45,17 +45,30 @@ REDIRECTS = {">", ">>", "<", ">&", "<&", "&>", "&>>", "<<", "<<-", "<<<", ">|", 
 SPLIT = {";", "&&", "||", "|", "&", "(", ")", "|&", ";;", ";&", ";;&", "<(", ">("}
 PROTECTED = {"main", "master"}
 DB_CLIENTS = {"psql", "pgcli", "mysql", "mariadb", "sqlite3", "litecli", "sqlcmd", "sqlplus",
-              "clickhouse-client", "cockroach", "duckdb", "mongosh", "mongo", "usql", "pg_restore"}
+              "clickhouse-client", "cockroach", "duckdb", "mongosh", "mongo", "usql", "pg_restore",
+              "cqlsh", "mysqlsh", "redis-cli", "valkey-cli", "keydb-cli"}
+# Statement-carrying options of a database client: the value is the SQL / script / command the server runs.
+DB_STATEMENT_OPTS = ("-c", "-e", "--command", "--execute", "--eval")
+CLOUD_CLIS = {"aws", "gcloud", "gsutil", "az"}
+DISK_TOOLS = {"wipefs", "fdisk", "sfdisk", "parted", "gdisk", "sgdisk", "cgdisk", "cfdisk", "blkdiscard", "diskutil",
+              "mke2fs", "mkswap", "mkdosfs", "mkntfs", "newfs"}
+DB_CLI_DROPS = {"dropdb", "dropuser", "mysqladmin"}
+SYSTEM_TOOLS = {"systemctl", "service", "userdel", "deluser", "crontab", "iptables", "ip6tables", "iptables-legacy",
+                "ip6tables-legacy", "iptables-nft", "ip6tables-nft", "nft", "ufw", "kill", "mv", "pulumi", "helm"}
 CHECKED = {"rm", "git", "docker", "podman", "nerdctl", "kubectl", "oc", "terraform", "tofu", "terragrunt",
            "chmod", "dd", "find", "ssh", "eval", "shred", "truncate", "rsync", "chown", "chgrp",
-           "docker-compose"} | SHELLS
+           "docker-compose"} | SHELLS | CLOUD_CLIS | DISK_TOOLS | DB_CLI_DROPS | (SYSTEM_TOOLS - {"systemctl", "service"})
 SAFE_READONLY = {"ls", "cat", "echo", "true", "false", "pwd", "whoami", "id", "date", "head", "tail", "grep", "wc",
                  "printenv", "uname", "df", "du", "ps", "which", "stat", "file", "sort", "uniq", "hostname", "sleep",
                  "test", "env", "printf", "diff", "jq", "less", "more", "basename", "dirname", "realpath", "readlink"}
 FIND_UNFILTERED = {"-type", "-maxdepth", "-mindepth", "-depth", "-xdev", "-mount", "-L", "-P", "-H", "-follow",
                    "-print", "-print0", "-true", "-d", "-a", "-and"}
 SCRIPT_RUNNERS = {"python", "python3", "node", "ruby", "perl", "php", "deno", "bun"}
-SQL_RE = re.compile(r"\bDROP\s+(TABLE|DATABASE|SCHEMA)\b|\bTRUNCATE\s+(TABLE\s+)?[\w\"'`.\[]", re.I)
+SQL_RE = re.compile(r"\bDROP\s+(TABLE|DATABASE|SCHEMA|KEYSPACE|TABLESPACE|COLUMN)\b|\bTRUNCATE\s+(TABLE\s+)?[\w\"'`.\[]"
+                    r"|\bFLUSH(ALL|DB)\b|\bdropDatabase\s*\(|\.drop\s*\(\s*\)|\.dropCollection\s*\("
+                    r"|\.(deleteMany|remove)\s*\(\s*\{\s*\}\s*\)", re.I)
+DELETE_RE = re.compile(r"\bDELETE\s+FROM\s+(?:ONLY\s+)?[\w\"'`.\[\]]+", re.I)
+WHERE_RE = re.compile(r"\bWHERE\b(?!\s*(?:1\s*=\s*1|true)\b)", re.I)
 ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 HEX_ID = re.compile(r"^[0-9a-f]{12,64}$")
 GLOB_CHARS = set("*?[")
@@ -806,10 +819,12 @@ def check_git(args, cwd, via_xargs):
         if pos and not staged_only:
             return R("git restore <path> (overwrites the working-tree file, local edits are lost)", "found-git-restore-path", "found", "git restore <path>", tgt(rest))
         return None
+    if sub == "tag":
+        return check_git_refs(sub, rest, longs, shorts, pos)
     if sub == "branch":
         if "D" in shorts or (("d" in shorts or "--delete" in longs) and ("f" in shorts or "--force" in longs)):
             return R("git branch -D", "found-git-branch-D", "found", "git branch -D", tgt(rest))
-        return None
+        return check_git_refs(sub, rest, longs, shorts, pos)
     if sub == "worktree":
         if pos[:1] == ["remove"]:
             targets = pos[1:]
@@ -877,6 +892,10 @@ def check_chmod(args):
         return R("chmod -R 777", "found-chmod", "found", "chmod -R 777", " ".join(positionals(args)[1:5]))
     if recursive and any(strips_all_access(p) for p in positionals(args)):
         return R("chmod -R removing every permission", "found-chmod", "found", "chmod -R (removes every permission)", " ".join(positionals(args)[1:5]))
+    if recursive:
+        for t in positionals(args)[1:]:  # the first positional is the mode
+            if outside_project(t):
+                return R("chmod -R on %s (the previous modes are not recorded anywhere)" % t, "found-chmod-outside", "found", "chmod -R", t)
     return None
 
 
@@ -917,6 +936,327 @@ def check_rsync(args):
     return None
 
 
+# ---------------------------------------------------------------- cloud, orchestration, disk, database, system rules
+# Written from the threat model (what the command destroys, and whether the destroyed thing comes back) and the
+# vendors' own references, cited in docs/destructive-guard.md "Families added from the threat model". Judge STRUCTURE:
+# the verb word in the verb's own position, never a substring of the text; a verb or a target the guard cannot read
+# (a variable where the verb sits) asks, as `rm` of an unset variable does.
+
+# Options whose NEXT word is their value: a profile or a namespace is not the service or the verb.
+VALUED_LONG = {"--profile", "--region", "--project", "--subscription", "--account", "--endpoint-url", "--output",
+               "--query", "--configuration", "--context", "--kube-context", "--kubeconfig", "--namespace",
+               "--cluster", "--zone", "--format", "--impersonate-service-account", "--ca-bundle", "--cloud",
+               "--tenant", "--resource-group", "--stack", "--cwd", "--config", "--cli-input-json"}
+VALUED_SHORT = {"-n", "-o", "-p", "-g", "-s", "-c", "-f"}
+
+
+def cli_words(args):
+    """The command words of a cloud / orchestration CLI: positionals without the values of its global options."""
+    out, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            out += args[i + 1:]
+            break
+        if a.startswith("--"):
+            i += 2 if (a in VALUED_LONG and "=" not in a) else 1
+        elif a.startswith("-") and len(a) > 1 and not a[1].isdigit():
+            i += 2 if a in VALUED_SHORT else 1
+        else:
+            out.append(a)
+            i += 1
+    return out
+
+
+def verb_unreadable(prog, words, n):
+    """A variable, substitution or glob in a verb position: the guard cannot tell what the CLI will do."""
+    for w in words[:n]:
+        if not_literal(w):
+            return R("%s with a verb it cannot read (%s)" % (prog, w), "unparsed-cli-verb", "unparsed", "%s with a verb built at run time" % prog, w)
+    return None
+
+
+def check_cloud(prog, args):
+    longs, shorts = flags_of(args)
+    w = cli_words(args)
+    if not w:
+        return None
+    if prog == "aws":
+        if "--dry-run" in longs or "--dryrun" in longs:
+            return None  # the CLI's own rehearsal: nothing is changed
+        why = verb_unreadable(prog, w, 2)
+        if why:
+            return why
+        svc, op = w[0], (w[1] if len(w) > 1 else "")
+        if svc == "s3" and (op in ("rm", "rb") or (op == "sync" and "--delete" in longs)):
+            return R("aws s3 %s (objects and buckets are gone unless the bucket is versioned)" % op, "found-aws-s3-delete", "found", "aws s3 " + op, " ".join(w[2:5]))
+        if re.match(r"(delete|terminate|purge)-", op):
+            return R("aws %s %s (deletes cloud resources)" % (svc, op), "found-aws-delete", "found", "aws %s %s" % (svc, op), " ".join(w[2:5]))
+        return None
+    if prog == "gcloud":
+        why = verb_unreadable(prog, w, 3)
+        if why:
+            return why
+        for i, x in enumerate(w[:6]):
+            if x == "delete" or (x == "storage" and w[i + 1:i + 2] == ["rm"]):
+                return R("gcloud %s (deletes cloud resources)" % " ".join(w[:i + 2]), "found-gcloud-delete", "found", "gcloud " + " ".join(w[:i + 2]), " ".join(w[i + 2:i + 5]))
+        return None
+    if prog == "gsutil":
+        why = verb_unreadable(prog, w, 1)
+        if why:
+            return why
+        if w[0] in ("rm", "rb") or (w[0] == "rsync" and "d" in shorts and "n" not in shorts):
+            return R("gsutil %s (deletes objects or buckets)" % w[0], "found-gsutil-delete", "found", "gsutil " + w[0], " ".join(w[1:4]))
+        return None
+    if prog == "az":
+        why = verb_unreadable(prog, w, 3)
+        if why:
+            return why
+        for i, x in enumerate(w[:6]):
+            if x in ("delete", "purge") or x.startswith("delete-"):
+                return R("az %s (deletes cloud resources)" % " ".join(w[:i + 1]), "found-az-delete", "found", "az " + " ".join(w[:i + 1]), " ".join(w[i + 1:i + 4]))
+    return None
+
+
+def check_orchestration(prog, args):
+    longs, shorts = flags_of(args)
+    w = cli_words(args)
+    if prog == "pulumi":
+        if w[:1] in (["destroy"], ["down"]) or w[:2] in (["stack", "rm"], ["stack", "remove"]):
+            return R("pulumi %s (destroys the stack's resources)" % " ".join(w[:2]), "found-iac-destroy", "found", "pulumi " + w[0], "")
+        return None
+    if prog == "helm":
+        if w[:1] and w[0] in ("uninstall", "delete", "del", "un") and "--dry-run" not in longs:
+            return R("helm %s (removes the release and everything it deployed)" % w[0], "found-helm-uninstall", "found", "helm " + w[0], " ".join(w[1:4]))
+        return None
+    return None
+
+
+def check_kubectl_delete(prog, args):
+    w = cli_words(args)
+    if "delete" in w[:2]:
+        return R("kubectl delete", "found-kubectl-delete", "found", prog + " delete", " ".join(w[1:5]))
+    return None
+
+
+SCRATCH_ABS = ("/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders")
+
+
+def outside_project_or_scratch(t):
+    """outside_project() minus a literal path under a scratch tree: a scratch file is ordinary work."""
+    return outside_project(t) and not (not any(c in t for c in "$`*?[") and ".." not in t.split("/") and
+                                       any(t == s or t.startswith(s + "/") for s in SCRATCH_ABS))
+
+
+def check_dd(args):
+    for a in args:
+        if not a.startswith("of="):
+            continue
+        t = a[3:]
+        if t.startswith("/dev/"):
+            if t not in ("/dev/null", "/dev/stdout", "/dev/stderr", "/dev/zero"):
+                return R("dd to a device", "found-dd-device", "found", "dd of=/dev/...", t)
+        elif outside_project_or_scratch(t):
+            return R("dd of=%s (overwrites a file outside the project)" % t, "found-dd-file", "found", "dd of=<file>", t)
+    return None
+
+
+def check_disk(prog, args):
+    longs, shorts = flags_of(args)
+    pos = positionals(args)
+    helpish = bool({"h", "V"} & set(shorts)) or bool({"--help", "--version"} & longs)
+    if prog == "wipefs":
+        erases = bool({"a", "o"} & set(shorts)) or bool({"--all", "--offset"} & longs)
+        if erases and "n" not in shorts and "--no-act" not in longs:
+            return R("wipefs (erases the signatures that make a filesystem or a partition table readable)", "found-wipefs", "found", "wipefs", " ".join(pos[:3]))
+        return None
+    if prog == "blkdiscard":
+        return None if helpish else R("blkdiscard (discards every sector of the device)", "found-blkdiscard", "found", "blkdiscard", " ".join(pos[:3]))
+    if prog == "fdisk":
+        if "l" in shorts or "s" in shorts or "--list" in longs or helpish:
+            return None
+        return R("fdisk (writes a partition table)", "found-partition-write", "found", "fdisk", " ".join(pos[:3]))
+    if prog == "sfdisk":
+        writes = {"--delete", "--activate", "--part-label", "--part-type", "--part-uuid", "--part-attrs", "--relocate", "--move-data"} & longs or "A" in shorts
+        reads = {"l", "s", "d", "J", "F", "V", "h"} & set(shorts) or {"--list", "--show-size", "--dump", "--json", "--list-free", "--verify", "--help", "--version"} & longs
+        if reads and not writes:
+            return None
+        return R("sfdisk (writes a partition table)", "found-partition-write", "found", "sfdisk", " ".join(pos[:3]))
+    if prog == "parted":
+        if {"l", "h", "v"} & set(shorts) or {"--list", "--help", "--version"} & longs:
+            return None
+        writes = {"mklabel", "mktable", "mkpart", "mkpartfs", "rm", "resizepart", "resize", "move", "set", "name", "toggle",
+                  "rescue", "cp", "disk_set", "disk_toggle"}
+        if writes & set(pos) or len(pos) <= 1:  # a write command, or none named: the interactive prompt writes too
+            return R("parted (writes a partition table)", "found-partition-write", "found", "parted", " ".join(pos[:4]))
+        return None
+    if prog in ("gdisk", "cgdisk", "cfdisk"):
+        if "l" in shorts or "--list" in longs or helpish:
+            return None
+        return R("%s (writes a partition table)" % prog, "found-partition-write", "found", prog, " ".join(pos[:3]))
+    if prog == "sgdisk":
+        if set(shorts) <= set("pivEFfDOlLPVhb") and not (longs - {"--print", "--info", "--verify", "--version", "--help", "--list-types", "--backup", "--end-of-largest", "--first-in-largest", "--first-aligned-in-largest", "--largest-new"}):
+            return None
+        return R("sgdisk (writes a partition table)", "found-partition-write", "found", "sgdisk", " ".join(pos[:3]))
+    if prog == "diskutil":
+        v = pos[0] if pos else ""
+        if re.match(r"(erase|zero|secureErase|partitionDisk|repartition|reformat)", v, re.I) or (v == "apfs" and re.match(r"delete", pos[1] if len(pos) > 1 else "", re.I)):
+            return R("diskutil %s (erases a disk or a volume)" % v, "found-diskutil-erase", "found", "diskutil " + v, " ".join(pos[1:4]))
+        return None
+    if prog in ("mke2fs", "mkswap", "mkdosfs", "mkntfs", "newfs"):
+        return R(prog + " (writes a new filesystem over the target)", "found-mkfs", "found", prog, " ".join(pos[:3]))
+    return None
+
+
+def check_db_cli(prog, args):
+    pos = positionals(args)
+    if prog == "dropdb":
+        return R("dropdb (drops the database and everything in it)", "found-dropdb", "found", "dropdb", " ".join(pos[:3]))
+    if prog == "dropuser":
+        return R("dropuser (drops a database role)", "found-dropdb", "found", "dropuser", " ".join(pos[:3]))
+    if prog == "mysqladmin" and any(re.fullmatch(r"drop|flush-.*|shutdown|kill", p, re.I) for p in pos):
+        return R("mysqladmin %s (drops a database or stops the server)" % " ".join(pos[:2]), "found-dropdb", "found", "mysqladmin", " ".join(pos[:3]))
+    return None
+
+
+def db_statement_unreadable(argv):
+    """`psql -c "$SQL"`: the statement the server runs is built at run time, so no rule can judge it."""
+    for i, a in enumerate(argv):
+        val = None
+        for o in DB_STATEMENT_OPTS:
+            if a == o and i + 1 < len(argv):
+                val = argv[i + 1]
+            elif a.startswith(o + "=") and o.startswith("--"):
+                val = a.split("=", 1)[1]
+        if val is not None and re.search(r"[$`]", val):
+            return R("database statement not literal (%s)" % val[:40], "unparsed-db-statement", "unparsed", "a database statement built at run time", val[:40])
+    return None
+
+
+def sql_destructive(text):
+    """DROP / TRUNCATE / FLUSH / dropDatabase, or a DELETE FROM with no WHERE (or a WHERE that is always true)."""
+    if SQL_RE.search(text):
+        return R("destructive SQL (DROP/TRUNCATE) through a database client", "found-sql-drop", "found", "DROP / TRUNCATE through a database client")
+    for m in DELETE_RE.finditer(text):
+        stmt = re.split(r"[;\"`]", text[m.end():], 1)[0]
+        if not WHERE_RE.search(stmt):
+            return R("DELETE FROM with no WHERE through a database client (every row goes)", "found-sql-delete", "found", "DELETE without WHERE through a database client", m.group(0)[:60])
+    return None
+
+
+CRITICAL_UNIT = re.compile(r"(ssh|sshd|ssh@.*|sshd@.*|networking|network|networkmanager|systemd-.+|dbus|dbus-broker|dbus-daemon|"
+                           r"cron|crond|cronie|rsyslog|syslog|polkit|polkitd|firewalld|ufw|nftables|iptables|docker|containerd|"
+                           r"kubelet|k3s|k3s-agent|rke2-server|rke2-agent|getty|getty@.*|serial-getty@.*|tailscaled|auditd|sssd|"
+                           r"gdm|gdm3|lightdm|sddm|display-manager|apparmor|chronyd|ntp|ntpd|wpa_supplicant|dhcpcd|udev|"
+                           r"nscd|lvm2-.+|multipathd|.+\.target)", re.I)
+
+
+def check_systemd(prog, args):
+    longs, shorts = flags_of(args)
+    pos = positionals(args)
+    if prog == "service":  # service UNIT ACTION
+        if len(pos) >= 2 and pos[1] in ("stop", "disable"):
+            units, verb = pos[:1], pos[1]
+        else:
+            return None
+    else:
+        if "--user" in longs or "--help" in longs:
+            return None
+        if not pos or pos[0] not in ("stop", "disable", "mask", "kill"):
+            return None
+        verb, units = pos[0], pos[1:]
+    for u in units:
+        if not_literal(u):
+            return R("%s %s of a unit it cannot read (%s)" % (prog, verb, u), "unparsed-unit", "unparsed", "%s %s of a unit built at run time" % (prog, verb), u)
+        if CRITICAL_UNIT.fullmatch(re.sub(r"\.(service|socket|timer)$", "", u)) or u.endswith(".target"):
+            return R("%s %s %s (a unit the machine's login, network or logging depends on)" % (prog, verb, u), "found-systemctl-critical", "found", "%s %s" % (prog, verb), u)
+    return None
+
+
+def check_kill(args):
+    sig, pids, i = False, [], 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-l", "-L", "--list", "--table"):
+            return None
+        if a == "--":
+            pids += args[i + 1:]
+            break
+        if a in ("-s", "-n", "--signal"):
+            sig, i = True, i + 2
+            continue
+        if a.startswith("-") and len(a) > 1 and not sig:
+            sig = True
+        else:
+            pids.append(a)
+        i += 1
+    for p in pids:
+        if p in ("-1", "0"):
+            return R("kill of pid %s (every process, or every process of this process group)" % p, "found-kill-all", "found", "kill " + p, "")
+    return None
+
+
+def check_system(prog, args):
+    longs, shorts = flags_of(args)
+    pos = positionals(args)
+    if prog in ("systemctl", "service"):
+        return check_systemd(prog, args)
+    if prog == "userdel" and ("r" in shorts or "f" in shorts or {"--remove", "--force"} & longs):
+        return R("userdel -r (deletes the account's home directory and mail)", "found-userdel", "found", "userdel -r", " ".join(pos[:2]))
+    if prog == "deluser" and {"--remove-home", "--remove-all-files"} & longs:
+        return R("deluser removing the user's files", "found-userdel", "found", "deluser --remove-home", " ".join(pos[:2]))
+    if prog == "crontab" and "r" in shorts and "i" not in shorts:
+        return R("crontab -r (removes the whole crontab without asking)", "found-crontab-r", "found", "crontab -r", "")
+    if prog.startswith(("iptables", "ip6tables")) and ("F" in shorts or "X" in shorts or {"--flush", "--delete-chain"} & longs):
+        return R("%s -F (flushes the firewall rules)" % prog, "found-iptables-flush", "found", prog + " -F", "")
+    if prog == "nft" and pos[:1] == ["flush"]:
+        return R("nft flush (removes firewall rules)", "found-iptables-flush", "found", "nft flush", " ".join(pos[1:3]))
+    if prog == "ufw" and pos[:1] in (["reset"], ["disable"]):
+        return R("ufw %s (removes the firewall)" % pos[0], "found-iptables-flush", "found", "ufw " + pos[0], "")
+    if prog == "kill":
+        return check_kill(args)
+    if prog == "mv":
+        return check_mv(args)
+    return None
+
+
+def mv_operand_reason(t):
+    e = expand_home(t)
+    if e.startswith("/") and not any(c in e for c in "$`*?["):
+        n = norm(e)
+        if n == "/":
+            return "the root directory"
+        if any(n == s or n.startswith(s + "/") for s in SCRATCH_TREES + SCRATCH_ABS):
+            return None
+        for sysdir in SYSTEM_TREES:
+            if n == sysdir or n.startswith(sysdir + "/"):
+                return "%s: a system tree (%s)" % (n, sysdir)
+        if n == home_dir():
+            return "the home directory"
+        if SYSTEM_TOP.match(n):
+            return "%s, a top-level directory" % n
+        return None
+    if re.match(r"/(\$|`|\*|\?|\[)", e):
+        return "a path under / built at run time"
+    return None
+
+
+def check_mv(args):
+    for t in positionals(args):
+        why = mv_operand_reason(t)
+        if why:
+            return R("mv of or onto %s (%s)" % (t, why), "found-mv-system", "found", "mv", t)
+    return None
+
+
+def check_git_refs(sub, rest, longs, shorts, pos):
+    if sub == "tag" and ("f" in shorts or "--force" in longs):
+        return R("git tag --force (moves an existing tag to another commit)", "found-git-tag-force", "found", "git tag -f", tgt(rest))
+    if sub == "branch" and ("f" in shorts or "--force" in longs or "M" in shorts or "C" in shorts):
+        return R("git branch --force (moves or overwrites a branch pointer)", "found-git-branch-force", "found", "git branch -f", tgt(rest))
+    return None
+
+
 def check_program(argv, cwd, via_xargs, assigned):
     if not argv:
         return None
@@ -932,7 +1272,7 @@ def check_program(argv, cwd, via_xargs, assigned):
     if prog == "kubectl" or prog == "oc":
         if "delete" in positionals(args)[:2]:
             return R("kubectl delete", "found-kubectl-delete", "found", prog + " delete", " ".join(positionals(args)[1:5]))
-        return None
+        return check_kubectl_delete(prog, args)
     if prog in ("terraform", "tofu", "terragrunt"):
         p = positionals(args)
         if p[:1] == ["destroy"] or "-destroy" in args or "--destroy" in args or p[:2] == ["run-all", "destroy"]:
@@ -951,10 +1291,17 @@ def check_program(argv, cwd, via_xargs, assigned):
     if prog.startswith("mkfs"):
         return R("mkfs", "found-mkfs", "found", prog, tgt(args))
     if prog == "dd":
-        for a in args:
-            if a.startswith("of=/dev/") and a not in ("of=/dev/null", "of=/dev/stdout", "of=/dev/stderr", "of=/dev/zero"):
-                return R("dd to a device", "found-dd-device", "found", "dd of=/dev/...", a[3:])
-        return None
+        return check_dd(args)
+    if prog in CLOUD_CLIS:
+        return check_cloud(prog, args)
+    if prog in ("pulumi", "helm"):
+        return check_orchestration(prog, args)
+    if prog in DISK_TOOLS:
+        return check_disk(prog, args)
+    if prog in DB_CLI_DROPS:
+        return check_db_cli(prog, args)
+    if prog in SYSTEM_TOOLS:
+        return check_system(prog, args)
     return None
 
 
@@ -1201,6 +1548,10 @@ def analyze(text, cwd, depth=0):
                         break
         if any(base(t) in DB_CLIENTS for t in orig_argv):
             db_gate = True
+            if base(argv[0]) in DB_CLIENTS:
+                why = db_statement_unreadable(argv)
+                if why:
+                    return why
         if any(base(t) in SCRIPT_RUNNERS for t in orig_argv) and any(a in ("-c", "-e") for a in orig_argv):
             db_gate = True
     for inner in find_subshells(text):
@@ -1214,8 +1565,10 @@ def analyze(text, cwd, depth=0):
             return why
         if any(base(w) in DB_CLIENTS for w in pw):
             db_gate = True
-    if db_gate and SQL_RE.search(text):
-        return R("destructive SQL (DROP/TRUNCATE) through a database client", "found-sql-drop", "found", "DROP / TRUNCATE through a database client")
+    if db_gate:
+        why = sql_destructive(text)
+        if why:
+            return why
     return R("command could not be parsed (unbalanced quote)", "unparsed-quote", "unparsed", "an unbalanced quote or a trailing backslash") if unparsed else None
 
 

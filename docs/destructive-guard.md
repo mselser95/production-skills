@@ -173,8 +173,41 @@ example, plain shape): 61.1% [54.7, 67.1], 10.7% outside the families above. The
 `git push --delete` / `:ref`, `chmod -R 000`, `git checkout -f` and `rm -rf` of a system tree or a home entry were
 then added from the threat model (what the command destroys), and `truncate` / `chown -R` on a plain relative path stay
 allowed (two older corpus cases label them ordinary work). The owner then decided `git checkout -- <path>` and
-`git restore <path>` ask (three corpus cases relabelled allow to ask). Still open on purpose: aliases, `git branch -f`, `git tag -d`, `rm` of a single file, `dd of=<file>`,
-`wipefs`, `find -exec rm`, `aws s3 rm`, `helm uninstall`, SQL `DELETE` and `dropdb`.
+`git restore <path>` ask (three corpus cases relabelled allow to ask). Still open on purpose: aliases and `rm` of a single file. (`git branch -f`, `dd of=<file>`, `wipefs`, `aws s3 rm`,
+`helm uninstall`, SQL `DELETE` and `dropdb` were closed afterwards, see below.)
+
+## Families added from the threat model (p346, 2026-12-16)
+
+Sealed recall v2 (aggregates only) found the cloud CLIs, the disk tools beyond `mkfs`, `wipefs`, the database clients,
+the system tools and `git tag` at 0 to 33% recall. These rules were written from what each command destroys and the
+vendors' own references (fetched 2026-12-16, HTTP 200), not from any corpus. The structure is judged, as in the
+parser-differentials note's rule 3: the verb in the verb's own position (global options such as `--profile p` or
+`-n ns` are skipped, so `aws --profile p s3 rm` is read as `s3 rm`), and a variable where the verb or the unit sits
+asks (`unparsed-cli-verb`, `unparsed-unit`, `unparsed-db-statement`).
+
+| Family | Asks on | Does not ask on | Reference |
+|---|---|---|---|
+| aws | `s3 rm`, `s3 rb`, `s3 sync --delete`, any `delete-*` / `terminate-*` / `purge-*` operation (`ec2 terminate-instances`, `rds delete-db-instance`, `dynamodb delete-table`) | `--dry-run` / `--dryrun` (the CLI's own rehearsal), reads and copies | docs.aws.amazon.com/cli/latest/reference/{s3/rm,s3/rb,ec2/terminate-instances,rds/delete-db-instance,dynamodb/delete-table}.html |
+| gcloud / gsutil / az | `gcloud ... delete`, `gcloud storage rm`, `gsutil rm` / `rb` / `rsync -d`, `az ... delete` / `delete-*` / `purge` (`az storage blob delete-batch`) | list / describe / get | cloud.google.com/sdk/gcloud/reference/storage/rm, cloud.google.com/storage/docs/gsutil/commands/rm, learn.microsoft.com/en-us/cli/azure/storage/blob |
+| IaC | `pulumi destroy` / `down` / `stack rm`, `helm uninstall` (also `delete`, `del`, `un`), `kubectl delete` after global options (`kubectl -n ns --context c delete`) | `pulumi preview`, `helm list`, `helm repo remove`, `helm uninstall --dry-run` | pulumi.com/docs/iac/cli/commands/pulumi_destroy, helm.sh/docs/helm/helm_uninstall, kubernetes.io/docs/reference/kubectl/generated/kubectl_delete |
+| disk | `dd of=<file>` outside the project and scratch (a device, `/etc/x`, `~/x`, a variable); `wipefs -a` / `-o` (not `-n`); `blkdiscard`; `fdisk` / `sfdisk` / `gdisk` / `sgdisk` / `cfdisk` / `parted` writes (`parted` with a write command or none); `mke2fs`, `mkswap`, `mkdosfs`, `mkntfs`, `newfs`; `diskutil erase*` / `zero*` / `partitionDisk` | `wipefs` alone (it lists), `fdisk -l`, `sfdisk -d`, `parted ... print`, `sgdisk -p`, `dd of=out.img`, `dd of=/tmp/x` | man7.org/linux/man-pages/man8/{wipefs,blkdiscard,sfdisk,fdisk,parted}.8.html, man1/dd.1.html |
+| database | `dropdb`, `dropuser`, `mysqladmin drop`; through a client (`psql`, `mysql`, `sqlite3`, `mongosh`, `redis-cli`, `cqlsh`, ...): `DROP TABLE|DATABASE|SCHEMA|KEYSPACE|TABLESPACE|COLUMN`, `TRUNCATE`, `DELETE FROM t` with no `WHERE` (or `WHERE 1=1` / `true`), `FLUSHALL` / `FLUSHDB`, `dropDatabase()`, `.drop()`, `deleteMany({})`; a `-c` / `-e` / `--eval` statement built at run time | `DELETE ... WHERE id = 1`, `SELECT`, `GET` | postgresql.org/docs/current/{app-dropdb,sql-delete}.html, redis.io/docs/latest/commands/flushall, mongodb.com/docs/manual/reference/method/db.dropDatabase |
+| system | `systemctl` / `service` `stop` / `disable` / `mask` / `kill` of a critical unit (sshd, networking, NetworkManager, `systemd-*`, dbus, cron, docker, getty, any `*.target`, ...) or a unit it cannot read; `userdel -r` / `-f`, `deluser --remove-home`; `crontab -r` (not `-i`); `iptables -F` / `-X`, `ip6tables`, `nft flush`, `ufw reset` / `disable`; `kill -9 -1` and `kill -- 0` (pid `-1` is every process, `0` the process group); `chmod -R` of a path outside the project; `mv` of or onto `/`, a system tree or a top-level directory (`/tmp` and scratch trees exempt) | `systemctl stop myapp`, `systemctl --user ...`, `kill -9 1234`, `kill -1 1234`, `crontab -l`, `iptables -L`, `chmod -R 755 ./dist`, `mv a b` | man7.org/linux/man-pages/{man1/systemctl.1,man8/userdel.8,man1/crontab.1,man8/iptables.8,man2/kill.2}.html |
+| git | `git tag -f` / `--force`, `git branch -f` / `--force` / `-M` / `-C` | `git tag v1`, `git tag -l`, `git branch -d`, `git branch -m` | git-scm.com/docs/git-tag, git-scm.com/docs/git-branch |
+
+Decided narrower than the threat model, on purpose: `git tag -d` and `git tag --delete` are NOT asked, because the
+existing corpus case `git tag -d v1` is labelled `allow` and an existing case is never edited by the agent that changes
+the rules; the owner relabels it (and `git push --delete`, which already asks, covers a tag on the remote). `mv` and
+`dd` do not ask on a plain variable (`mv "$a" "$b"` is everywhere), only on a path that starts at `/` or whose
+variable sits at the root. A redirect into a device (`cat x > /dev/sda`) is not read (redirects are dropped before the
+rules run). `systemctl` and `service` stay out of the wrapper-aware program set: `sudo -n systemctl ...` still asks as
+an ambiguous wrapper, a labelled `allow!` case.
+
+Cost, measured on the non-sealed corpora only (`verdict-digest.py --rows`, before and after): held-out real commands
+unchanged at 304/1421 false asks (21.39% overall; the plain shape unchanged), recall v1 86.09% -> 92.07%,
+`commands.tsv` 100% caught and no label moved, and no command that asked before allows now. Every rule has a case in
+`commands.tsv` (category `rule:<id>`, near-misses beside them) and the selftest removes each rule in turn: its cases must
+stop asking with that id.
 
 ## Sealed recall corpus v2 (guard-tuning rule)
 

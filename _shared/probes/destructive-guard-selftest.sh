@@ -184,6 +184,41 @@ got=$(python3 -I "$vd" "$hook" "$tmp/vd" 2>&1)
 if [[ "$got" == "$(cat "$golden")" ]]; then ok "verdict digests: allow/ask and the reason are identical on commands, heldout and recall corpora"
 else fail "verdict digests moved: $(diff <(printf '%s\n' "$got") "$golden" | head -4 | tr '\n' ' ')"; fi
 
+# 8. one mutation per rule written from the threat model (corpus category `rule:<id>`): with that one rule's finding
+# removed (its Reason constructor returns None, as if the rule were not in the file) every case of the category must
+# stop asking WITH THAT ID; unmutated, every case must ask with it. A case another rule also catches proves nothing.
+mut=$(python3 -I - "$hook" "$corpus" "$tmp/mx" <<'PY' 2>&1
+import importlib.util, os, subprocess, sys
+hook, corpus, fx = sys.argv[1:4]
+spec = importlib.util.spec_from_file_location("dg", hook)
+mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+os.makedirs(fx + "/feature")
+env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+for a in (["init", "-q", "-b", "feature"], ["commit", "-q", "--allow-empty", "-m", "x"]):
+    subprocess.run(["git", "-C", fx + "/feature"] + a, check=True, env=env, capture_output=True)
+cases = {}
+for line in open(corpus):
+    if line.startswith("ask\trule:"):
+        _, cat, _, cmd = line.rstrip("\n").split("\t", 3)
+        cases.setdefault(cat[5:], []).append(cmd)
+real = mod.Reason
+def rid_of(cmd):
+    w = mod.decide(cmd, fx + "/feature")
+    return getattr(w, "rid", None)
+for rid, cmds in sorted(cases.items()):
+    base_ok = all(rid_of(c) == rid for c in cmds)
+    mod.R = lambda text, r, *a, _x=rid, **k: None if r == _x else real(text, r, *a, **k)
+    red = all(rid_of(c) != rid for c in cmds)
+    mod.R = real
+    print("%s %s base=%s mutated-red=%s n=%d" % ("OK" if base_ok and red else "BAD", rid, base_ok, red, len(cmds)))
+PY
+)
+nrules=$(printf '%s\n' "$mut" | grep -c '^OK ')
+ncats=$(grep '^ask	*rule:' "$corpus" | cut -f2 | sort -u | wc -l | tr -d ' ')
+if [[ -n "$mut" ]] && ! printf '%s\n' "$mut" | grep -q '^BAD\|Traceback' && (( nrules == ncats && ncats >= 29 )); then
+  pass=$((pass+nrules)); echo "  ok    rule mutations: $nrules rules, each one's removal turns its cases silent"
+else bad=$((bad+1)); echo "  FAIL  rule mutations ($nrules ok): $(printf '%s\n' "$mut" | grep '^BAD\|Traceback\|Error' | head -3 | tr '\n' ' ')"; fi
+
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
 echo "destructive-guard selftest: ok -- $pass case(s)"
