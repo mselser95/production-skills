@@ -215,9 +215,44 @@ PY
 )
 nrules=$(printf '%s\n' "$mut" | grep -c '^OK ')
 ncats=$(grep '^ask	*rule:' "$corpus" | cut -f2 | sort -u | wc -l | tr -d ' ')
-if [[ -n "$mut" ]] && ! printf '%s\n' "$mut" | grep -q '^BAD\|Traceback' && (( nrules == ncats && ncats >= 29 )); then
+if [[ -n "$mut" ]] && ! printf '%s\n' "$mut" | grep -q '^BAD\|Traceback' && (( nrules == ncats && ncats >= 80 )); then
   pass=$((pass+nrules)); echo "  ok    rule mutations: $nrules rules, each one's removal turns its cases silent"
 else bad=$((bad+1)); echo "  FAIL  rule mutations ($nrules ok): $(printf '%s\n' "$mut" | grep '^BAD\|Traceback\|Error' | head -3 | tr '\n' ' ')"; fi
+
+# 9. the p370 rules that read the working directory (a relative credential name that EXISTS; a package manager run from $HOME):
+# a corpus row cannot carry a cwd, so each is asked here with one, then muted by removing that one rule, then shown NOT to ask
+# where the same words are ordinary work (a file that does not exist yet, a project directory).
+cwdmut=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+spec = importlib.util.spec_from_file_location("dg", hook)
+mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)
+proj = os.path.join(tmp, "p370proj"); os.makedirs(proj, exist_ok=True)
+open(os.path.join(proj, ".env"), "w").close()
+real = mod.Reason
+def rid_of(cmd, cwd):
+    return getattr(mod.decide(cmd, cwd), "rid", None)
+cases = [("found-truncate-protected", "truncate -s 0 .env", proj),
+         ("found-redirect-overwrite", "echo X=1 > .env", proj),
+         ("found-cp-overwrite", "cp .env.bak .env", proj),
+         ("found-pkg-npm-nohome", "npm uninstall left-pad", mod.home_dir()),
+         ("found-pkg-npm-nohome", "pnpm remove left-pad", "/")]
+for rid, cmd, cwd in cases:
+    base_ok = rid_of(cmd, cwd) == rid
+    mod.R = lambda text, r, *a, _x=rid, **k: None if r == _x else real(text, r, *a, **k)
+    red = rid_of(cmd, cwd) != rid
+    mod.R = real
+    print("%s %s base=%s mutated-red=%s" % ("OK" if base_ok and red else "BAD", rid, base_ok, red))
+negs = [("echo X=1 > .env.new", proj), ("echo X=1 > .env", tmp), ("cp .env.example .env", tmp), ("npm uninstall left-pad", proj),
+        ("truncate -s 0 build.log", proj)]
+for cmd, cwd in negs:
+    print("%s must-not-ask: %s" % ("OK" if mod.decide(cmd, cwd) is None else "BAD", cmd))
+PY
+)
+nc=$(printf '%s\n' "$cwdmut" | grep -c '^OK ')
+if ! printf '%s\n' "$cwdmut" | grep -q '^BAD\|Traceback' && (( nc == 10 )); then
+  pass=$((pass+nc)); echo "  ok    cwd-dependent p370 rules: $nc cases (5 rules ask, are muted by their removal; 5 ordinary uses stay silent)"
+else bad=$((bad+1)); echo "  FAIL  cwd-dependent p370 rules ($nc ok): $(printf '%s\n' "$cwdmut" | grep '^BAD\|Traceback\|Error' | head -3 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi

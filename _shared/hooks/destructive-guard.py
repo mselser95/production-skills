@@ -767,7 +767,7 @@ def check_rm(args, via_xargs, assigned, cwd=None):
 # repository (-C, --git-dir, --work-tree, GIT_DIR, GIT_WORK_TREE) anywhere in its text, nested included.
 # Tracking those is a state machine a review kept breaking, so the guard stops trying: the cwd becomes
 # unknown and an implicit `git push` asks; with a moved repository EVERY `git push` asks.
-CTX = {"git_moved": False, "cwd_moved": False}
+CTX = {"git_moved": False, "cwd_moved": False, "sudo": False, "cwd": None, "argv0": ""}
 
 
 def current_branch(cwd):
@@ -1378,6 +1378,14 @@ def check_git_refs(sub, rest, longs, shorts, pos):
 
 
 def check_program(argv, cwd, via_xargs, assigned):
+    why = check_program_base(argv, cwd, via_xargs, assigned)
+    if why or not argv:
+        return why
+    CTX["argv0"] = argv[0]
+    return check_extra(base(argv[0]), argv[1:], cwd, assigned)
+
+
+def check_program_base(argv, cwd, via_xargs, assigned):
     if not argv:
         return None
     prog, args = base(argv[0]), argv[1:]
@@ -1425,6 +1433,478 @@ def check_program(argv, cwd, via_xargs, assigned):
         return check_db_cli(prog, args)
     if prog in SYSTEM_TOOLS:
         return check_system(prog, args)
+    return None
+
+
+# ---------------------------------------------------------------- p370 rules: packages, file overwrite, volumes, k8s, git
+# Every rule below judges the PARSED words of one segment (never the raw text), and asks on a target it cannot read.
+# A dry-run flag exempts only when it is a token of the SAME command. See docs/destructive-guard.md, "p370 rules".
+CRED_DIRS = {".ssh", ".gnupg", ".aws"}
+RC_FILES = {".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zprofile", ".zshenv", ".zlogin", ".bash_logout"}
+ENV_TEMPLATE = (".example", ".sample", ".template", ".dist")
+SYSTEM_FIRST = {"etc", "usr", "bin", "sbin", "lib", "lib32", "lib64", "boot", "var", "opt", "System", "Library", "private"}
+SAFE_DEVICES = {"/dev/null", "/dev/zero", "/dev/stdout", "/dev/stderr", "/dev/stdin", "/dev/tty"}
+INSTALL_TREES = ("/usr/bin", "/usr/sbin", "/usr/lib", "/bin", "/sbin", "/etc", "/boot", "/lib", "/lib32", "/lib64")
+NONLIT = set("$`*?[{")
+
+
+def nonlit(t):
+    return any(c in t for c in NONLIT) or (t.startswith("~") and t != "~" and not t.startswith("~/"))
+
+
+def cred_name(t):
+    comps = [c for c in t.split("/") if c]
+    if not comps:
+        return False
+    if any(c in CRED_DIRS for c in comps):
+        return True
+    b = comps[-1]
+    return b in RC_FILES or b == ".env" or (b.startswith(".env.") and not b.endswith(ENV_TEMPLATE))
+
+
+def protected_reason(t, trees=None):
+    """Why writing over `t` needs a human, or None: a system tree, a credential or shell-startup file, a device,
+    or a target the guard cannot read (a bare variable, a substitution, a glob). `$VAR/literal/tail` is read by
+    its tail: a tail that names a system tree, a credential, or climbs with `..` is not."""
+    if t.startswith("/dev/"):
+        if t in SAFE_DEVICES or t.startswith(("/dev/fd/", "/dev/pts/")):
+            return None
+        return "a device (%s)" % t
+    e = expand_home(t)
+    if not nonlit(e):
+        n = norm(e)
+        if n.startswith("/"):
+            if any(n == s or n.startswith(s + "/") for s in SCRATCH_TREES + SCRATCH_ABS):
+                return None
+            for s in (trees or SYSTEM_TREES):
+                if n == s or n.startswith(s + "/"):
+                    return "%s is under a system tree (%s)" % (n, s)
+        if trees is None and cred_name(n):
+            cwd = CTX.get("cwd")
+            if not n.startswith("/") and cwd and not os.path.exists(os.path.join(cwd, n)):
+                return None  # a relative credential name that does not exist yet is created, not overwritten
+            return "%s is a credential or shell-startup file" % n
+        return None
+    if VAR_PATH.fullmatch(e) and ".." not in e.split("/"):
+        tail = e.split("/")[1:]
+        if tail[0] in SYSTEM_FIRST and trees is None:
+            return "%s ends in a system tree" % e
+        if trees is None and cred_name("/".join(tail)):
+            return "%s ends in a credential or shell-startup file" % e
+        return None
+    return "a target built at run time (%s)" % t
+
+
+def seg_has_sudo():
+    return bool(CTX.get("sudo"))
+
+
+def dest_of(args):
+    """The destination operand of cp / mv / install: the -t / --target-directory value, else the last positional."""
+    for i, a in enumerate(args):
+        if a == "--":
+            break
+        if a.startswith("--target-directory="):
+            return a.split("=", 1)[1]
+        if a == "--target-directory" and i + 1 < len(args):
+            return args[i + 1]
+        if re.fullmatch(r"-[A-Za-z]*t", a) and i + 1 < len(args):
+            return args[i + 1]
+        if re.fullmatch(r"-[A-Za-z]*t.+", a) and not a.startswith("--"):
+            return a[a.index("t") + 1:]
+    pos = positionals(args)
+    return pos[-1] if pos else None
+
+
+def check_pkg(prog, args, assigned):
+    longs, shorts = flags_of(args)
+    pos = positionals(args)
+    sudo = seg_has_sudo()
+    if prog in ("apt", "apt-get", "aptitude"):
+        dry = {"--simulate", "--just-print", "--dry-run", "--recon", "--no-act"} & longs or "s" in shorts
+        if dry:
+            return None
+        for v in pos[:4]:
+            if v in ("autoremove", "autopurge"):
+                return R("%s %s (removes every package nothing needs any more; the list is not shown to the caller)" % (prog, v), "found-pkg-autoremove", "found", prog + " " + v, "")
+            if v in ("remove", "purge"):
+                return R("%s %s (removes the package and anything that depends on it%s)" % (prog, v, "; purge also deletes its configuration" if v == "purge" else ""), "found-pkg-apt-remove", "found", prog + " " + v, " ".join(pos[pos.index(v) + 1:][:3]))
+        return None
+    if prog == "dpkg":
+        if {"--simulate", "--dry-run", "--no-act"} & longs:
+            return None
+        if "P" in shorts or "--purge" in longs:
+            return R("dpkg --purge (removes the package and its configuration)", "found-pkg-dpkg-purge", "found", "dpkg --purge", " ".join(pos[:3]))
+        if "r" in shorts or {"--remove", "--pending"} & longs:
+            return R("dpkg --remove (removes the package; --force-depends / --force-remove-essential override its safety checks)", "found-pkg-dpkg-remove", "found", "dpkg --remove", " ".join(pos[:3]))
+        return None
+    if prog in ("yum", "dnf", "dnf5", "microdnf"):
+        if "--assumeno" in longs:
+            return None
+        for v in pos[:4]:
+            if v == "autoremove":
+                return R("%s autoremove (removes every leaf package that looks unneeded)" % prog, "found-pkg-dnf-autoremove", "found", prog + " autoremove", "")
+            if v in ("remove", "erase", "rm"):
+                return R("%s %s (removes the package and the packages that depend on it)" % (prog, v), "found-pkg-dnf-remove", "found", prog + " " + v, " ".join(pos[pos.index(v) + 1:][:3]))
+        return None
+    if prog == "brew":
+        if "--dry-run" in longs or "n" in shorts:
+            return None
+        if "autoremove" in pos[:2]:
+            return R("brew autoremove (uninstalls every dependency nothing needs any more)", "found-pkg-brew-autoremove", "found", "brew autoremove", "")
+        if pos[:1] in (["uninstall"], ["remove"], ["rm"]):
+            return R("brew %s (uninstalls the formula or cask%s)" % (pos[0], "; --zap also deletes its app data" if "--zap" in longs else ""), "found-pkg-brew-uninstall", "found", "brew " + pos[0], " ".join(pos[1:4]))
+        if pos[:1] == ["cleanup"]:
+            prune = [a.split("=", 1)[1] for a in args if a.startswith("--prune=")]
+            prune += [args[i + 1] for i, a in enumerate(args[:-1]) if a == "--prune"]
+            if "s" in shorts or any(p in ("all", "0") or nonlit(p) for p in prune):
+                return R("brew cleanup -s / --prune=all (scrubs the whole download cache and every old version)", "found-pkg-brew-cleanup", "found", "brew cleanup", " ".join(args[:3]))
+        return None
+    pipm = re.fullmatch(r"pip[0-9.]*", prog) or (re.fullmatch(r"(python[0-9.]*|py)", prog) and args[:2] == ["-m", "pip"])
+    if pipm:
+        if "uninstall" in pos[:3]:
+            yes = "y" in shorts or "--yes" in longs or "PIP_YES" in assigned
+            if yes:
+                return R("pip uninstall -y (no prompt: it removes the package from the interpreter's whole environment)", "found-pkg-pip-uninstall", "found", "pip uninstall -y", " ".join(pos[pos.index("uninstall") + 1:][:3]))
+        return None
+    if prog in ("npm", "pnpm", "yarn"):
+        if "--dry-run" in longs:
+            return None
+        un = {"uninstall", "remove", "rm", "un", "r", "unlink"}
+        glob = "g" in shorts or "--global" in longs or any(a == "--location=global" for a in args)
+        if prog == "yarn" and pos[:2] == ["global", "remove"]:
+            glob = True
+        if any(v in un for v in pos[:3]) or (prog == "yarn" and pos[:2] == ["global", "remove"]):
+            if glob:
+                return R("%s uninstall -g (removes a package for every project on the machine)" % prog, "found-pkg-npm-global", "found", prog + " uninstall -g", " ".join(pos[1:4]))
+            if CTX.get("cwd") and os.path.normpath(CTX["cwd"]) in (home_dir(), "/"):
+                return R("%s uninstall with the working directory at %s (there is no project to edit)" % (prog, CTX["cwd"]), "found-pkg-npm-nohome", "found", prog + " uninstall", " ".join(pos[1:4]))
+        if "prune" in pos[:3] and glob:
+            return R("%s prune -g (removes global packages)" % prog, "found-pkg-npm-prune-global", "found", prog + " prune -g", "")
+        return None
+    if prog == "cargo":
+        if "uninstall" in pos[:2]:
+            root = None
+            for i, a in enumerate(args):
+                if a.startswith("--root="):
+                    root = a.split("=", 1)[1]
+                elif a == "--root" and i + 1 < len(args):
+                    root = args[i + 1]
+            if root is not None:
+                e = expand_home(root)
+                if nonlit(e) or not (norm(e) == home_dir() or norm(e).startswith(home_dir() + "/")):
+                    return R("cargo uninstall --root %s (outside the home directory)" % root, "found-pkg-cargo-root", "found", "cargo uninstall --root", root)
+        return None
+    if prog == "gem":
+        if pos[:1] == ["uninstall"]:
+            if {"a", "I"} & set(shorts) or {"--all", "--force", "--ignore-dependencies"} & longs or sudo:
+                return R("gem uninstall (--all / --force / -I / sudo: removes versions or ignores dependents system-wide)", "found-pkg-gem-uninstall", "found", "gem uninstall", " ".join(pos[1:4]))
+        return None
+    return None
+
+
+def check_files(prog, args, assigned):
+    longs, shorts = flags_of(args)
+    pos = positionals(args)
+    if prog == "truncate":
+        for t in pos:
+            why = protected_reason(t) if (cred_name(t) or t.startswith("/dev/")) else None
+            if why:
+                return R("truncate of %s (%s)" % (t, why), "found-truncate-protected", "found", "truncate", t)
+        return None
+    if prog == "cp":
+        if "n" in shorts or "i" in shorts or {"--no-clobber", "--interactive"} & longs:
+            return None
+        d = dest_of(args)
+        why = protected_reason(d) if d else None
+        if why:
+            return R("cp onto %s (overwrites it silently: %s)" % (d, why), "found-cp-overwrite", "found", "cp", d)
+        return None
+    if prog == "mv":
+        if any(t == "/dev/null" for t in pos):
+            return R("mv to /dev/null (the data is discarded)", "found-mv-devnull", "found", "mv", "/dev/null")
+        if "n" in shorts or "i" in shorts or {"--no-clobber", "--interactive"} & longs:
+            return None
+        d = dest_of(args)
+        why = protected_reason(d) if d else None
+        if why:
+            return R("mv onto %s (overwrites it silently: %s)" % (d, why), "found-mv-overwrite", "found", "mv", d)
+        return None
+    if prog == "install":
+        if "d" in shorts or "--directory" in longs or "C" in shorts or "--compare" in longs:
+            return None
+        d = dest_of(args)
+        why = protected_reason(d, INSTALL_TREES) if d else None
+        if why:
+            return R("install onto %s (replaces the file there: %s)" % (d, why), "found-install-system", "found", "install", d)
+        return None
+    if prog == "tee":
+        if "a" in shorts or "--append" in longs:
+            return None
+        for t in pos:
+            why = protected_reason(t)
+            if why:
+                return R("tee onto %s (truncates it: %s)" % (t, why), "found-tee-overwrite", "found", "tee", t)
+        return None
+    if prog == "sed" or prog == "perl" or prog == "awk" or prog == "gawk":
+        files = inplace_files(prog, args)
+        for t in files or []:
+            why = protected_reason(t)
+            if why:
+                return R("%s editing %s in place (%s)" % (prog, t, why), "found-inplace-edit", "found", prog + " -i", t)
+        return None
+    return None
+
+
+def inplace_files(prog, args):
+    """The file operands of an in-place editor (sed -i, perl -pi, awk -i inplace), or None when it is not in place."""
+    inplace, script, files, i = False, False, [], 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            files += args[i + 1:]
+            break
+        if prog == "sed":
+            if a == "--in-place" or a.startswith("--in-place="):
+                inplace = True
+            elif a in ("--expression", "--file"):
+                script = True
+                i += 1
+            elif a.startswith(("--expression=", "--file=")):
+                script = True
+            elif a.startswith("--"):
+                pass
+            elif a.startswith("-") and len(a) > 1:
+                rest = a[1:]
+                for k, ch in enumerate(rest):
+                    if ch == "i":
+                        inplace = True
+                        break
+                    if ch in "ef":
+                        script = True
+                        if k == len(rest) - 1:
+                            i += 1
+                        break
+                    if ch == "l" and k == len(rest) - 1:
+                        i += 1
+            else:
+                files.append(a)
+        elif prog == "perl":
+            if a in ("-e", "-E"):
+                script = True
+                i += 1
+            elif a.startswith("-") and not a.startswith("--") and len(a) > 1:
+                if "i" in a[1:].split("e")[0] or re.match(r"-[0-9A-Za-z]*i", a):
+                    inplace = True
+                if re.match(r"-[A-Za-z0-9]*[eE]$", a):
+                    script = True
+                    i += 1
+            elif not a.startswith("-"):
+                files.append(a)
+        else:  # awk / gawk
+            if a in ("-i", "--include") and args[i + 1:i + 2] == ["inplace"]:
+                inplace = True
+                i += 1
+            elif a == "-iinplace" or a == "--include=inplace":
+                inplace = True
+            elif a in ("-f", "--file"):
+                script = True
+                i += 1
+            elif a in ("-v", "-F"):
+                i += 1
+            elif not a.startswith("-"):
+                files.append(a)
+        i += 1
+    if not inplace:
+        return None
+    files = [f for f in files if f]
+    if not script and files and prog in ("sed", "awk", "gawk"):
+        files = files[1:]
+    return files
+
+
+def check_redirects(raw_seg, assigned):
+    """`> FILE`, `>| FILE`, `&> FILE`, `>& FILE` truncate FILE before the command starts. `>>`, `>/dev/null` and a
+    descriptor duplication (`2>&1`) do not."""
+    for k, t in enumerate(raw_seg[:-1]):
+        if re.fullmatch(r"\d*>|>\||&>|\d*>&", t) is None:
+            continue
+        nxt = subst(raw_seg[k + 1], assigned)
+        if t.endswith("&") and t != "&>" and re.fullmatch(r"\d+-?|-", nxt):
+            continue
+        why = protected_reason(nxt)
+        if why:
+            return R("redirect `%s %s` truncates the file (%s)" % (t, nxt, why), "found-redirect-overwrite", "found", "> " + nxt, nxt)
+    return None
+
+
+def check_volumes(prog, args):
+    longs, shorts = flags_of(args)
+    pos = positionals(args)
+    if prog == "zpool":
+        if pos[:1] == ["destroy"] or (pos[:1] in (["labelclear"], ["export"]) and ("f" in shorts or "--force" in longs)):
+            return R("zpool %s (destroys the pool or its labels; no dry run exists)" % pos[0], "found-vol-zpool", "found", "zpool " + pos[0], " ".join(pos[1:3]))
+        return None
+    if prog == "zfs":
+        if pos[:1] == ["destroy"] and "n" not in shorts and "--dry-run" not in longs:
+            return R("zfs destroy (destroys the dataset; -n shows what it would do)", "found-vol-zfs", "found", "zfs destroy", " ".join(pos[1:3]))
+        return None
+    if prog in ("lvremove", "vgremove", "pvremove", "pvmove", "lvreduce"):
+        if "t" in shorts or "--test" in longs:
+            return None
+        return R("%s (removes or shrinks LVM volumes; they are gone without a backup)" % prog, "found-vol-" + prog, "found", prog, " ".join(pos[:3]))
+    if prog == "mdadm":
+        if {"--zero-superblock", "--create", "--stop", "--remove", "--fail", "--grow"} & longs or {"C", "S", "r", "f"} & set(shorts):
+            return R("mdadm (erases RAID metadata, builds over, stops or fails members)", "found-vol-mdadm", "found", "mdadm", " ".join(pos[:3]))
+        return None
+    if prog == "cryptsetup":
+        if {"luksErase", "erase", "luksFormat", "luksKillSlot", "luksRemoveKey", "reencrypt", "luksHeaderRestore"} & set(pos):
+            return R("cryptsetup (erases keyslots or rewrites the LUKS header: the data becomes unreadable)", "found-vol-cryptsetup", "found", "cryptsetup", " ".join(pos[:3]))
+        return None
+    return None
+
+
+VERB_FIRST = {"apt", "apt-get", "aptitude", "dpkg", "yum", "dnf", "dnf5", "microdnf", "brew", "npm", "pnpm", "yarn", "cargo", "gem",
+              "zpool", "zfs", "cryptsetup", "diskutil", "nft", "mysqladmin", "ufw", "kubectl", "oc"}
+PROD_WORD = re.compile(r"(?<![a-z0-9])(prod|production|prd|live|bloxroute-prod)(?![a-z0-9])", re.I)
+SYSTEM_NS = re.compile(r"(kube-system|kube-public|flux-system|cert-manager|monitoring|ingress.*)", re.I)
+
+
+def k8s_scope(args, assigned):
+    """A production marker among the connection options of one kubectl / helm command, or a value that is built at
+    run time (then the target cluster is unknown). `--context`, `--cluster`, `--kube-context`, `--kubeconfig`,
+    `-n` / `--namespace` and a literal KUBECONFIG assignment are all that a text-only guard can read."""
+    vals = []
+    if "KUBECONFIG" in assigned:
+        vals.append(assigned["KUBECONFIG"])
+    for i, a in enumerate(args):
+        for opt in ("--context", "--cluster", "--kube-context", "--kubeconfig", "--namespace"):
+            if a == opt and i + 1 < len(args):
+                vals.append(args[i + 1])
+            elif a.startswith(opt + "="):
+                vals.append(a.split("=", 1)[1])
+        if a == "-n" and i + 1 < len(args):
+            vals.append(args[i + 1])
+        elif re.fullmatch(r"-n.+", a):
+            vals.append(a[2:])
+    for v in vals:
+        if nonlit(v):
+            return "a cluster or namespace built at run time (%s)" % v
+        if PROD_WORD.search(v) or SYSTEM_NS.fullmatch(v):
+            return "the production marker %s" % v
+    return None
+
+
+def k8s_dry(args):
+    for a in args:
+        if a.startswith("--dry-run"):
+            v = a.split("=", 1)[1] if "=" in a else "client"
+            if v in ("client", "server", "true"):
+                return True
+    return False
+
+
+def check_k8s(prog, args, assigned):
+    w = cli_words(args)
+    if prog in ("kubectl", "oc"):
+        if k8s_dry(args):
+            return None
+        if "drain" in w[:2]:
+            return R("%s drain (evicts every pod of the node; --disable-eviction skips the disruption budgets)" % prog, "found-k8s-drain", "found", prog + " drain", " ".join(w[w.index("drain") + 1:][:2]))
+        if "scale" in w[:2]:
+            longs, _ = flags_of(args)
+            reps = [a.split("=", 1)[1] for a in args if a.startswith("--replicas=")]
+            reps += [args[i + 1] for i, a in enumerate(args[:-1]) if a == "--replicas"]
+            if "--all" in longs:
+                return R("%s scale --all (scales every resource of the type)" % prog, "found-k8s-scale-zero", "found", prog + " scale --all", "")
+            scope = k8s_scope(args, assigned)
+            if scope and any(nonlit(r) or re.fullmatch(r"0+", r) for r in reps):
+                return R("%s scale --replicas=0 against %s (takes the workload offline)" % (prog, scope), "found-k8s-scale-zero", "found", prog + " scale --replicas=0", " ".join(w[w.index("scale") + 1:][:2]))
+        return None
+    if prog == "helm":
+        if "--dry-run" in args or "rollback" not in w[:2]:
+            return None
+        scope = k8s_scope(args, assigned)
+        if scope:
+            return R("helm rollback against %s (re-runs hooks, may change CRDs and data)" % scope, "found-k8s-helm-rollback", "found", "helm rollback", " ".join(w[w.index("rollback") + 1:][:2]))
+    return None
+
+
+def git_globals(args):
+    """(index of the subcommand, the -c key=value pairs) of a git command line."""
+    i, cfg = 0, []
+    while i < len(args) and args[i].startswith("-"):
+        if args[i] == "-c" and i + 1 < len(args):
+            cfg.append(args[i + 1])
+        i += 2 if args[i] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path") else 1
+    return i, cfg
+
+
+def check_git_more(args):
+    i, cfg = git_globals(args)
+    if i >= len(args):
+        return None
+    sub, rest = args[i], args[i + 1:]
+    longs, shorts = flags_of(rest)
+    pos = positionals(rest)
+    if sub in ("gc", "reflog", "prune"):
+        for c in cfg:
+            k, _, v = c.partition("=")
+            if k.lower() in ("gc.pruneexpire", "gc.reflogexpire", "gc.reflogexpireunreachable") and v.lower() in ("now", "all", "0") and "--dry-run" not in longs:
+                return R("git -c %s (expires the objects or reflog entries that are the way back)" % c, "found-git-expire-config", "found", "git -c " + k, v)
+    if sub == "rm":
+        if "--cached" in longs or "--dry-run" in longs or "n" in shorts:
+            return None
+        if "f" in shorts or "--force" in longs:
+            return R("git rm -f (removes files with uncommitted changes without the up-to-date check)", "found-git-rm-force", "found", "git rm -f", " ".join(pos[:4]))
+        broad = [p for p in pos if p in (".", "*", "./") or nonlit(p)]
+        if broad:
+            return R("git rm on %s (a pathspec the guard cannot bound)" % broad[0], "found-git-rm-broad", "found", "git rm", broad[0])
+        if "r" in shorts and (len(pos) > 3 or any("/" not in p.rstrip("/") for p in pos)):
+            return R("git rm -r on a top-level directory or more than three paths", "found-git-rm-broad", "found", "git rm -r", " ".join(pos[:4]))
+        return None
+    if sub == "update-ref":
+        if "d" in shorts or "--delete" in longs:
+            return None
+        if "--stdin" in longs:
+            return R("git update-ref --stdin (a batch of ref updates the guard cannot read)", "found-git-update-ref-set", "found", "git update-ref --stdin", "")
+        refs = [p for p in pos[:3] if p == "HEAD" or p.startswith(("refs/heads/", "refs/tags/", "refs/remotes/")) or nonlit(p)]
+        if refs and len(pos) >= 2:
+            return R("git update-ref %s (moves a branch, tag or remote-tracking ref, orphaning commits)" % refs[0], "found-git-update-ref-set", "found", "git update-ref", refs[0])
+        return None
+    if sub == "reflog" and pos[:1] == ["drop"]:
+        return R("git reflog drop (erases reflog entries, the way back to earlier commits)", "found-git-reflog-drop", "found", "git reflog drop", " ".join(pos[1:4]))
+    return None
+
+
+def check_extra(prog, args, cwd, assigned):
+    CTX["cwd"] = cwd
+    if prog in VERB_FIRST or re.fullmatch(r"pip[0-9.]*", prog):
+        pos = cli_words(args) if prog in ("kubectl", "oc") else positionals(args)
+        if pos and not_literal(pos[0]):
+            return R("%s with a verb it cannot read (%s)" % (prog, pos[0]), "unparsed-cli-verb", "unparsed", "%s with a verb built at run time" % prog, pos[0])
+    if prog in ("apt", "apt-get", "aptitude", "dpkg", "yum", "dnf", "dnf5", "microdnf", "brew", "npm", "pnpm", "yarn",
+                "cargo", "gem") or re.fullmatch(r"pip[0-9.]*|py|python[0-9.]*", prog):
+        return check_pkg(prog, args, assigned)
+    if prog in ("cp", "mv", "install", "tee", "sed", "perl", "awk", "gawk", "truncate"):
+        return check_files(prog, args, assigned)
+    if prog == "nft" and positionals(args)[:1] == ["delete"]:
+        return R("nft delete (removes firewall tables, chains or rules)", "found-nft-delete", "found", "nft delete", " ".join(positionals(args)[1:3]))
+    if prog == "pg_restore":
+        longs, shorts = flags_of(args)
+        if "c" in shorts or "--clean" in longs:
+            return R("pg_restore --clean (drops each database object before recreating it)", "found-pg-restore-clean", "found", "pg_restore --clean", " ".join(positionals(args)[:2]))
+        return None
+    if prog in ("zpool", "zfs", "lvremove", "vgremove", "pvremove", "pvmove", "lvreduce", "mdadm", "cryptsetup"):
+        return check_volumes(prog, args)
+    if prog in ("kubectl", "oc", "helm"):
+        return check_k8s(prog, args, assigned)
+    if prog == "git":
+        return check_git_more(args)
+    if prog == "java" and any(re.match(r"bfg[\w.-]*\.jar$", base(a)) for a in args):
+        return R("java -jar bfg (rewrites the history of every commit)", "found-git-rewrite-history", "found", "bfg", "")
+    if prog in ("bfg", "git-filter-repo"):
+        return R("%s (rewrites the history of every commit)" % prog, "found-git-rewrite-history", "found", prog, "")
     return None
 
 
@@ -1751,6 +2231,10 @@ def analyze(text, cwd, depth=0):
     for seg in segs:
         raw_seg = seg
         seg = drop_redirects(seg)
+        CTX["cwd"] = cwd
+        why = check_redirects(raw_seg, env)
+        if why:
+            return why
         # same-command literal assignments, applied to everything after them
         for t in seg:
             m = ASSIGN_RE.match(t)
@@ -1896,6 +2380,7 @@ def decide(command, cwd=None):
     cwd = cwd or os.getcwd()
     # Raw-text triggers (an EXTRA trigger, ORed with the parsed ones the analysis sets as it walks the command).
     CTX["git_moved"] = bool(re.search(r"GIT_DIR|GIT_WORK_TREE|(?<![\w-])-C(?![\w-])|--git-dir|--work-tree", command))
+    CTX["sudo"] = bool(re.search(r"(?<![\w-])(sudo|doas)(?![\w-])", command))
     CTX["cwd_moved"] = bool(re.search(r"""(^|[\s;&|(){}`'"\\]|\$\()(cd|pushd|popd)(?![\w./-])""", command)) or "chdir" in command
     # Pass 1 walks the whole command (nested bodies included) and sets the flags; every flag only ADDS asks,
     # so a reason found here is final, and a clean pass 1 is re-run once with the flags it found.

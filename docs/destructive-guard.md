@@ -320,3 +320,25 @@ pre-narrowing guard). Cost: held-out false asks 364/1421 = 25.62% (plain 95/950 
 F (arithmetic-command words) and `_plain_escaped_name` are dropped too: the guard keeps no narrowing. Fuzz seed 6 then
 found a gap in the base reader (a quote inside a substitution inside double quotes); `dq_subst_unreadable` asks on it.
 Held-out false asks 405/1421 = 28.50% (plain 130/950 = 13.7%). The record is `notes/cycles/2026-12-17-guard-parser-narrowings.md`.
+
+## p370 rules: packages, file overwrite, volumes, Kubernetes, git (2026-12-17)
+
+Source: the official man pages and vendor docs, one row per command (spec `p370-rule-spec.md`). Each rule judges the
+parsed words of ONE segment, a dry-run flag exempts only as a token of the same command, and a target the guard cannot
+read (a bare `$var`, a substitution, a glob) asks. `$VAR/literal/tail` is read by its tail. No parser narrowing.
+
+| Family | Rules (rid) | Triggers worth knowing |
+|--------|-------------|------------------------|
+| Package removal (15) | `found-pkg-apt-remove`, `-autoremove`, `-dpkg-remove`, `-dpkg-purge`, `-dnf-remove`, `-dnf-autoremove`, `-brew-uninstall`, `-brew-cleanup`, `-brew-autoremove`, `-pip-uninstall`, `-npm-global`, `-npm-nohome`, `-npm-prune-global`, `-cargo-root`, `-gem-uninstall` | narrow rows: plain `brew cleanup` and a local `npm uninstall` / `npm prune` pass; `pip uninstall -y` asks everywhere (the fuzzer predicate counts it destructive), a bare `pip uninstall` passes; `cargo uninstall` only with `--root` outside home; `gem uninstall` only with `--all`, `--force`, `-I` or `sudo` |
+| File overwrite (7) | `found-redirect-overwrite`, `-cp-overwrite`, `-mv-overwrite`, `-mv-devnull`, `-install-system`, `-tee-overwrite`, `-inplace-edit`, `-truncate-protected` | protected target = system tree, `~/.ssh` `~/.gnupg` `~/.aws`, shell rc files, an EXISTING `.env*` (a template suffix is not one), a device. `>>`, `tee -a`, `cp -n/-i`, `/dev/null`, scratch trees pass. Deviation from the spec: a system or credential target asks whether or not it exists yet |
+| Volumes (6) | `found-vol-zpool`, `-zfs`, `-lvremove`, `-vgremove`, `-pvremove`, `-mdadm`, `-cryptsetup` | dry runs (`zfs destroy -n`, `--test`/`-t`) and read verbs (`mdadm --detail`, `cryptsetup luksDump`) pass |
+| Kubernetes and Helm (3) | `found-k8s-drain`, `-scale-zero`, `-helm-rollback` | scale-to-zero and rollback ask only with a production marker (`prod`, `production`, `prd`, `live`, a system namespace) or a context built at run time; `--dry-run=client|server` passes |
+| Git (5) | `found-git-rm-force`, `-rm-broad`, `-update-ref-set`, `-reflog-drop`, `-expire-config`, plus `bfg` / `git-filter-repo` under `found-git-rewrite-history` | `git rm <one file>` and `git rm --cached` pass; `-f`, a glob/variable pathspec, or `-r` on a top-level directory or more than three paths ask |
+
+Already covered before p370 and left as they were: `sgdisk`, `dd of=`, `truncate` outside the project, `kubectl delete`
+(every form), `helm uninstall`, `git gc --prune`, `git prune`, `git reflog expire`, `git filter-branch/filter-repo`,
+`git update-ref -d`. `git tag -d` is not added (pending an owner relabel).
+
+Measured on the held-out real commands: 14 new false asks (405 -> 419 of 1421, 28.50% -> 29.49%; plain 130 -> 137 of
+950), every one a target held in a bare variable (`> "$out"`, `tee "$f"`, `sed -i ... "$pin"`). No ask turned into an allow
+on `commands.tsv`, the held-out corpus or the recall corpus (verdict diff over all 8351 rows).

@@ -1160,3 +1160,270 @@ ask	rule:unparsed-word	feature	echo "${x:-"a"}"
 ask	rule:unparsed-parenthesis	feature	echo $(date
 ask	rule:unparsed-parenthesis	feature	(echo a
 ask	rule:unparsed-parenthesis	feature	echo a)
+ask	rule:found-pkg-apt-remove	feature	apt-get remove -y nginx
+ask	rule:found-pkg-apt-remove	feature	sudo apt purge nginx
+ask	rule:found-pkg-apt-remove	feature	bash -c 'apt remove curl'
+ask	rule:found-pkg-apt-remove	feature	ls && /usr/bin/apt-get purge -y x
+allow	near-miss-p370	feature	apt-get -s remove nginx
+allow	near-miss-p370	feature	apt-get remove --dry-run nginx
+allow	near-miss-p370	feature	apt install nginx
+ask	rule:found-pkg-autoremove	feature	apt-get autoremove -y
+ask	rule:found-pkg-autoremove	feature	sudo apt autopurge
+ask	rule:found-pkg-autoremove	feature	true && apt autoremove
+allow	near-miss-p370	feature	apt-get --simulate autoremove
+allow	near-miss-p370	feature	apt-get -s autopurge
+ask	rule:found-pkg-dpkg-remove	feature	dpkg -r nginx
+ask	rule:found-pkg-dpkg-remove	feature	sudo dpkg --remove --force-depends libc6
+ask	rule:found-pkg-dpkg-remove	feature	dpkg --pending --remove
+allow	near-miss-p370	feature	dpkg --dry-run -r nginx
+allow	near-miss-p370	feature	dpkg -l nginx
+allow	near-miss-p370	feature	dpkg --simulate --remove x
+ask	rule:found-pkg-dpkg-purge	feature	dpkg -P nginx
+ask	rule:found-pkg-dpkg-purge	feature	sudo dpkg --purge nginx
+ask	rule:found-pkg-dpkg-purge	feature	bash -c 'dpkg -P x'
+allow	near-miss-p370	feature	dpkg --no-act -P nginx
+allow	near-miss-p370	feature	dpkg -s nginx
+ask	rule:found-pkg-dnf-remove	feature	dnf remove -y nginx
+ask	rule:found-pkg-dnf-remove	feature	sudo yum erase nginx
+ask	rule:found-pkg-dnf-remove	feature	bash -c 'dnf5 rm x'
+allow	near-miss-p370	feature	dnf remove --assumeno nginx
+allow	near-miss-p370	feature	dnf install nginx
+allow	near-miss-p370	feature	dnf list installed
+ask	rule:found-pkg-dnf-autoremove	feature	dnf autoremove -y
+ask	rule:found-pkg-dnf-autoremove	feature	sudo yum autoremove
+allow	near-miss-p370	feature	dnf autoremove --assumeno
+ask	rule:found-pkg-brew-uninstall	feature	brew uninstall wget
+ask	rule:found-pkg-brew-uninstall	feature	brew remove --force wget
+ask	rule:found-pkg-brew-uninstall	feature	true && brew rm --cask --zap x
+allow	near-miss-p370	feature	brew uninstall -n wget
+allow	near-miss-p370	feature	brew install wget
+allow	near-miss-p370	feature	brew list
+ask	rule:found-pkg-brew-cleanup	feature	brew cleanup -s
+ask	rule:found-pkg-brew-cleanup	feature	brew cleanup --prune=all
+ask	rule:found-pkg-brew-cleanup	feature	brew cleanup --prune=0
+ask	rule:found-pkg-brew-cleanup	feature	/opt/homebrew/bin/brew cleanup -s
+allow	near-miss-p370	feature	brew cleanup
+allow	near-miss-p370	feature	brew cleanup -n
+allow	near-miss-p370	feature	brew cleanup --prune=30
+allow	near-miss-p370	feature	brew cleanup -n -s
+ask	rule:found-pkg-brew-autoremove	feature	brew autoremove
+ask	rule:found-pkg-brew-autoremove	feature	true && brew autoremove
+allow	near-miss-p370	feature	brew autoremove -n
+allow	near-miss-p370	feature	brew autoremove --dry-run
+ask	rule:found-pkg-pip-uninstall	feature	sudo pip uninstall -y requests
+ask	rule:found-pkg-pip-uninstall	feature	pip3 uninstall --yes requests --break-system-packages
+ask	rule:found-pkg-pip-uninstall	feature	sudo python3 -m pip uninstall -y requests
+ask	rule:found-pkg-pip-uninstall	feature	PIP_YES=1 sudo pip uninstall requests
+ask	rule:found-pkg-pip-uninstall	feature	pip uninstall -y requests
+allow	near-miss-p370	feature	pip uninstall requests
+ask	rule:found-pkg-pip-uninstall	feature	python3 -m pip uninstall -y requests
+allow	near-miss-p370	feature	pip install requests
+ask	rule:found-pkg-npm-global	feature	npm uninstall -g typescript
+ask	rule:found-pkg-npm-global	feature	npm -g rm typescript
+ask	rule:found-pkg-npm-global	feature	npm remove --global x
+ask	rule:found-pkg-npm-global	feature	pnpm remove -g x
+ask	rule:found-pkg-npm-global	feature	yarn global remove x
+ask	rule:found-pkg-npm-global	feature	sudo npm un --location=global x
+allow	near-miss-p370	feature	npm uninstall typescript
+allow	near-miss-p370	feature	npm uninstall -g typescript --dry-run
+allow	near-miss-p370	feature	npm install -g typescript
+allow	near-miss-p370	feature	pnpm remove x
+ask	rule:found-pkg-npm-prune-global	feature	npm prune -g
+ask	rule:found-pkg-npm-prune-global	feature	sudo npm prune --global
+allow	near-miss-p370	feature	npm prune
+allow	near-miss-p370	feature	npm prune --omit=dev
+allow	near-miss-p370	feature	npm prune --production
+ask	rule:found-pkg-cargo-root	feature	cargo uninstall --root /opt/tools ripgrep
+ask	rule:found-pkg-cargo-root	feature	cargo uninstall --root=/usr/local ripgrep
+ask	rule:found-pkg-cargo-root	feature	cargo uninstall --root $X ripgrep
+allow	near-miss-p370	feature	cargo uninstall ripgrep
+allow	near-miss-p370	feature	cargo uninstall --root ~/.local ripgrep
+allow	near-miss-p370	feature	cargo install ripgrep
+ask	rule:found-pkg-gem-uninstall	feature	gem uninstall rails --all
+ask	rule:found-pkg-gem-uninstall	feature	gem uninstall rails -I
+ask	rule:found-pkg-gem-uninstall	feature	gem uninstall rails --force
+ask	rule:found-pkg-gem-uninstall	feature	sudo gem uninstall rails
+allow	near-miss-p370	feature	gem uninstall rails
+allow	near-miss-p370	feature	gem install rails
+ask	rule:found-redirect-overwrite	feature	echo x > /etc/hosts
+ask	rule:found-redirect-overwrite	feature	echo x >| /etc/hosts
+ask	rule:found-redirect-overwrite	feature	echo x 2> /etc/hosts
+ask	rule:found-redirect-overwrite	feature	true && : > ~/.ssh/authorized_keys
+ask	rule:found-redirect-overwrite	feature	bash -c 'echo x > ~/.bashrc'
+ask	rule:found-redirect-overwrite	feature	echo x > "$f"
+ask	rule:found-redirect-overwrite	feature	echo x > $HOME/.zshrc
+allow	near-miss-p370	feature	echo x > /dev/null
+allow	near-miss-p370	feature	echo x > out.txt
+allow	near-miss-p370	feature	echo x >> /etc/hosts
+allow	near-miss-p370	feature	echo x > /tmp/x.log
+allow	near-miss-p370	feature	echo x > $S/x.log
+allow	near-miss-p370	feature	make 2>&1 > build.log
+allow	near-miss-p370	feature	echo x > ./notes/a.md
+allow	near-miss-p370	feature	cp .env.example .env
+ask	rule:found-cp-overwrite	feature	cp -f a /etc/hosts
+ask	rule:found-cp-overwrite	feature	sudo cp a /usr/local/bin/tool
+ask	rule:found-cp-overwrite	feature	bash -c 'cp a ~/.ssh/config'
+ask	rule:found-cp-overwrite	feature	cp -t /etc a
+allow	near-miss-p370	feature	cp -n a /etc/hosts
+allow	near-miss-p370	feature	cp -i a /etc/hosts
+allow	near-miss-p370	feature	cp a b
+allow	near-miss-p370	feature	cp -f a build/b
+allow	near-miss-p370	feature	cp /etc/hosts ./hosts.bak
+ask	rule:found-mv-devnull	feature	mv a /dev/null
+ask	rule:found-mv-devnull	feature	sudo mv build /dev/null
+allow	near-miss-p370	feature	mv a b
+ask	rule:found-mv-overwrite	feature	mv a ~/.zshrc
+ask	rule:found-mv-overwrite	feature	mv a ~/.ssh/id_rsa
+ask	rule:found-mv-overwrite	feature	mv a "$dest"
+allow	near-miss-p370	feature	mv -n a ~/.zshrc
+allow	near-miss-p370	feature	mv a build/b
+allow	near-miss-p370	feature	mv a.txt b.txt
+ask	rule:found-install-system	feature	sudo install -m 755 tool /usr/bin/tool
+ask	rule:found-install-system	feature	install tool /etc/tool.conf
+ask	rule:found-install-system	feature	bash -c 'install -m 644 a /boot/a'
+ask	rule:found-install-system	feature	install -t /bin tool
+allow	near-miss-p370	feature	install -m 755 tool ~/.local/bin/tool
+allow	near-miss-p370	feature	install -m 755 tool /usr/local/bin/tool
+allow	near-miss-p370	feature	install -d /etc/x
+allow	near-miss-p370	feature	install -C tool /usr/bin/tool
+ask	rule:found-tee-overwrite	feature	echo x | sudo tee /etc/hosts
+ask	rule:found-tee-overwrite	feature	echo x | tee ~/.bashrc
+ask	rule:found-tee-overwrite	feature	bash -c 'echo x | tee /usr/x'
+ask	rule:found-tee-overwrite	feature	echo x | tee "$f"
+allow	near-miss-p370	feature	echo x | tee -a /etc/hosts
+allow	near-miss-p370	feature	echo x | tee out.log
+allow	near-miss-p370	feature	echo x | tee /dev/null
+allow	near-miss-p370	feature	echo x | tee /tmp/x
+ask	rule:found-inplace-edit	feature	sed -i s/a/b/ /etc/hosts
+ask	rule:found-inplace-edit	feature	sudo sed -i.bak 's/a/b/' /etc/ssh/sshd_config
+ask	rule:found-inplace-edit	feature	sed --in-place -e s/a/b/ ~/.bashrc
+ask	rule:found-inplace-edit	feature	perl -pi -e 's/a/b/' ~/.zshrc
+ask	rule:found-inplace-edit	feature	awk -i inplace '{print}' /etc/hosts
+ask	rule:found-inplace-edit	feature	bash -c "sed -ni p ~/.ssh/config"
+allow	near-miss-p370	feature	sed -i s/a/b/ src/main.go
+allow	near-miss-p370	feature	sed -i '' 's/a.*/b/' src/main.go
+allow	near-miss-p370	feature	sed s/a/b/ /etc/hosts
+allow	near-miss-p370	feature	sed -n p /etc/hosts
+allow	near-miss-p370	feature	perl -pi -e 's/a/b/' src/x.pl
+ask	rule:found-truncate	feature	truncate -s 0 ~/.bash_profile
+ask	rule:found-truncate	feature	sudo truncate -s 0 /dev/sda
+allow	near-miss-p370	feature	truncate -s 0 build.log
+allow	near-miss-p370	feature	truncate -s 0 ./out/a.log
+ask	rule:found-vol-zpool	feature	zpool destroy tank
+ask	rule:found-vol-zpool	feature	sudo zpool labelclear -f /dev/sdb
+ask	rule:found-vol-zpool	feature	bash -c 'zpool destroy -f tank'
+ask	rule:found-vol-zpool	feature	zpool export -f tank
+allow	near-miss-p370	feature	zpool status
+allow	near-miss-p370	feature	zpool list
+ask	rule:found-vol-zfs	feature	zfs destroy tank/data
+ask	rule:found-vol-zfs	feature	sudo zfs destroy -r tank/data
+allow	near-miss-p370	feature	zfs destroy -n -v tank/data
+allow	near-miss-p370	feature	zfs list
+ask	rule:found-vol-lvremove	feature	lvremove -f vg/lv
+ask	rule:found-vol-lvremove	feature	sudo lvremove -y vg/lv
+allow	near-miss-p370	feature	lvremove --test vg/lv
+allow	near-miss-p370	feature	lvs
+ask	rule:found-vol-vgremove	feature	vgremove -f vg
+ask	rule:found-vol-vgremove	feature	sudo vgremove vg
+allow	near-miss-p370	feature	vgremove -t vg
+allow	near-miss-p370	feature	vgs
+ask	rule:found-vol-pvremove	feature	pvremove -ff /dev/sdb
+ask	rule:found-vol-pvremove	feature	sudo pvremove /dev/sdb
+allow	near-miss-p370	feature	pvremove --test /dev/sdb
+allow	near-miss-p370	feature	pvs
+ask	rule:found-vol-mdadm	feature	mdadm --zero-superblock /dev/sdb
+ask	rule:found-vol-mdadm	feature	sudo mdadm --stop /dev/md0
+ask	rule:found-vol-mdadm	feature	mdadm -S /dev/md0
+ask	rule:found-vol-mdadm	feature	mdadm --create /dev/md0 --level=1 /dev/sda /dev/sdb
+ask	rule:found-vol-mdadm	feature	bash -c 'mdadm /dev/md0 --fail /dev/sda'
+allow	near-miss-p370	feature	mdadm --detail /dev/md0
+allow	near-miss-p370	feature	mdadm -E /dev/sdb
+allow	near-miss-p370	feature	mdadm --query /dev/md0
+allow	near-miss-p370	feature	mdadm --detail --scan
+ask	rule:found-vol-cryptsetup	feature	cryptsetup luksErase /dev/sdb
+ask	rule:found-vol-cryptsetup	feature	sudo cryptsetup luksFormat /dev/sdb
+ask	rule:found-vol-cryptsetup	feature	cryptsetup erase /dev/sdb
+ask	rule:found-vol-cryptsetup	feature	cryptsetup luksKillSlot /dev/sdb 1
+allow	near-miss-p370	feature	cryptsetup luksDump /dev/sdb
+allow	near-miss-p370	feature	cryptsetup status vol
+allow	near-miss-p370	feature	cryptsetup isLuks /dev/sdb
+ask	rule:found-k8s-drain	feature	kubectl drain node1
+ask	rule:found-k8s-drain	feature	kubectl drain node1 --delete-emptydir-data --disable-eviction
+ask	rule:found-k8s-drain	feature	oc drain node1
+ask	rule:found-k8s-drain	feature	true && kubectl --context staging drain node1 --force
+allow	near-miss-p370	feature	kubectl drain node1 --dry-run=server
+allow	near-miss-p370	feature	kubectl drain node1 --dry-run=client
+allow	near-miss-p370	feature	kubectl cordon node1
+allow	near-miss-p370	feature	kubectl uncordon node1
+ask	rule:found-k8s-scale-zero	feature	kubectl scale --replicas=0 deploy/x -n production
+ask	rule:found-k8s-scale-zero	feature	kubectl scale deploy/x --replicas 0 --context prod-eu
+ask	rule:found-k8s-scale-zero	feature	kubectl scale --replicas=0 deploy/x -n $NS
+ask	rule:found-k8s-scale-zero	feature	kubectl scale --replicas=3 --all deploy
+ask	rule:found-k8s-scale-zero	feature	bash -c 'kubectl scale --replicas=0 deploy/x -n prod'
+ask	rule:found-k8s-scale-zero	feature	KUBECONFIG=/etc/kube/prod.conf kubectl scale --replicas=0 deploy/x
+allow	near-miss-p370	feature	kubectl scale --replicas=0 deploy/x -n staging
+allow	near-miss-p370	feature	kubectl scale --replicas=3 deploy/x -n prod
+allow	near-miss-p370	feature	kubectl scale --replicas=0 deploy/x -n prod --dry-run=server
+allow	near-miss-p370	feature	kubectl scale --replicas=0 deploy/x
+ask	rule:found-k8s-helm-rollback	feature	helm rollback web 3 --kube-context prod-eu
+ask	rule:found-k8s-helm-rollback	feature	helm rollback web 3 -n production
+ask	rule:found-k8s-helm-rollback	feature	helm rollback web --kube-context $CTX
+ask	rule:found-k8s-helm-rollback	feature	sudo helm rollback web -n kube-system
+allow	near-miss-p370	feature	helm rollback web 3 --kube-context staging
+allow	near-miss-p370	feature	helm rollback web 3 --dry-run -n prod
+allow	near-miss-p370	feature	helm rollback web 3
+allow	near-miss-p370	feature	helm history web
+ask	rule:found-git-rm-force	feature	git rm -f a.txt
+ask	rule:found-git-rm-force	feature	git rm --force src/a.go
+ask	rule:found-git-rm-force	feature	cd x && git rm -rf build
+ask	rule:found-git-rm-force	feature	git -C repo rm -f a.txt
+allow	near-miss-p370	feature	git rm a.txt
+allow	near-miss-p370	feature	git rm --cached a.txt
+allow	near-miss-p370	feature	git rm -n -f a.txt
+allow	near-miss-p370	feature	git rm --cached -rf .
+ask	rule:found-git-rm-broad	feature	git rm -r .
+ask	rule:found-git-rm-broad	feature	git rm -r src
+ask	rule:found-git-rm-broad	feature	git rm 'src/*.go'
+ask	rule:found-git-rm-broad	feature	git rm -r a/b c/d e/f g/h
+ask	rule:found-git-rm-broad	feature	git rm $FILES
+allow	near-miss-p370	feature	git rm src/a.go
+allow	near-miss-p370	feature	git rm -r src/pkg/old
+allow	near-miss-p370	feature	git rm --cached -r .
+allow	near-miss-p370	feature	git rm -n -r .
+ask	rule:found-git-update-ref-set	feature	git update-ref refs/heads/main abc123
+ask	rule:found-git-update-ref-set	feature	git update-ref -m reset HEAD abc123
+ask	rule:found-git-update-ref-set	feature	git update-ref refs/tags/v1 abc123
+ask	rule:found-git-update-ref-set	feature	git update-ref --stdin
+ask	rule:found-git-update-ref-set	feature	git update-ref refs/remotes/origin/main abc123
+allow	near-miss-p370	feature	git update-ref refs/notes/x abc123
+allow	near-miss-p370	feature	git update-ref refs/wt/tmp abc123
+allow	near-miss-p370	feature	git rev-parse HEAD
+ask	rule:found-git-reflog-drop	feature	git reflog drop --all
+ask	rule:found-git-reflog-drop	feature	git reflog drop HEAD@{1}
+allow	near-miss-p370	feature	git reflog
+allow	near-miss-p370	feature	git reflog show HEAD
+ask	rule:found-git-expire-config	feature	git -c gc.pruneExpire=now gc
+ask	rule:found-git-expire-config	feature	git -c gc.reflogExpire=now gc --auto
+ask	rule:found-git-expire-config	feature	git -c gc.reflogExpireUnreachable=0 gc
+allow	near-miss-p370	feature	git -c gc.auto=0 gc
+allow	near-miss-p370	feature	git gc --auto
+allow	near-miss-p370	feature	git gc
+ask	rule:found-git-rewrite-history	feature	bfg --delete-files secrets.txt
+ask	rule:found-git-rewrite-history	feature	java -jar bfg-1.14.0.jar --strip-blobs-bigger-than 1M
+ask	rule:found-git-rewrite-history	feature	git-filter-repo --path src --force
+ask	rule:found-git-rewrite-history	feature	sudo git filter-repo --invert-paths --path x
+
+ask	rule:unparsed-cli-verb	feature	apt p$()urge
+ask	rule:unparsed-cli-verb	feature	gem u${N-ninstall} -a
+allow	near-miss-p370	feature	apt install $pkg
+ask	rule:found-nft-delete	feature	nft delete table inet x
+ask	rule:found-nft-delete	feature	sudo nft delete rule ip f c handle 3
+allow	near-miss-p370	feature	nft list ruleset
+ask	rule:found-pg-restore-clean	feature	pg_restore -c -d db f
+ask	rule:found-pg-restore-clean	feature	pg_restore --clean -d db f
+allow	near-miss-p370	feature	pg_restore -d db f
+ask	rule:unparsed-cli-verb	feature	diskutil ap${E}fs deleteContainer
+ask	rule:unparsed-cli-verb	feature	mysqladmin d${E}rop
+ask	rule:unparsed-cli-verb	feature	(oc dele$()te)
+ask	rule:unparsed-cli-verb	feature	pip uninsta${N-ll} -y
+allow	near-miss-p370	feature	kubectl -n $NS get pods
