@@ -110,6 +110,70 @@ o=$(call Bash '[ -f x ] && echo ok'); [[ -z "$o" ]] && ok "test builtin [ passes
 o=$(call Bash 'find build -name x -delete'); [[ -z "$o" ]] && ok "find -delete under build/ passes" || fail "find build: $o"
 o=$(call Bash $'cat <<< x\nls'); [[ -z "$o" ]] && ok "here-string alone passes" || fail "here-string: $o"
 
+# 4. ask wording: line 1 names the verb and target (found) or the unparsed shape; the reason id closes the text
+first() { python3 -I -c 'import json,sys; print(json.load(sys.stdin)["hookSpecificOutput"]["permissionDecisionReason"].split("\n")[0])' <<<"$1" 2>/dev/null; }
+msg()   { python3 -I -c 'import json,sys; print(json.load(sys.stdin)["hookSpecificOutput"]["permissionDecisionReason"])' <<<"$1" 2>/dev/null; }
+line1() { local o l; o=$(call Bash "$2"); l=$(first "$o"); [[ "$l" == *"$3"* && "$l" == *"$4"* ]] && ok "line 1 [$1]: $l" || fail "line 1 [$1]: ${l:-<silent>} (wanted '$3' and '$4')"; }
+line1 "found: push --force"      'git push --force origin feature' 'FOUND git push --force' 'origin feature'
+line1 "found: rm -r target"      'rm -rf /usr' 'FOUND rm -r on /usr' '/usr'
+line1 "found: kubectl delete"    'kubectl delete pod web-1' 'FOUND kubectl delete' 'pod web-1'
+line1 "found: reset --hard"      'git reset --hard' 'FOUND git reset --hard' ''
+line1 "found: docker rm"         'docker rm -f web' 'FOUND docker rm / kill on web' ''
+line1 "unparsed: command name"   '"$TOOL" run' 'COULD NOT PARSE' 'command name built at run time'
+line1 "unparsed: unbalanced quote" "git status 'x" 'COULD NOT PARSE' 'unbalanced quote'
+line1 "unparsed: rm of a variable" 'rm -rf $UNSET_DIR' 'COULD NOT PARSE' 'cannot resolve'
+o=$(call Bash 'git push --force origin feature'); [[ "$(msg "$o")" == *"[reason: found-push-force]"* && "$(msg "$o")" == *"Confirm it is intended."* ]] && ok "ask carries the detail and the reason id" || fail "reason id: $(msg "$o")"
+o=$(call Bash '"$TOOL" run'); [[ "$(msg "$o")" == *"not a destructive finding"* && "$(msg "$o")" == *"[reason: unparsed-command-name]"* ]] && ok "unparsed ask says it is not a finding" || fail "unparsed text: $(msg "$o")"
+python3 -I - "$hook" <<'PY' && ok "classify: every reason decide() returns for the labelled corpus has a named id (none unparsed-other)" || fail "classify: a reason falls through to unparsed-other"
+import importlib.util, sys, os
+spec = importlib.util.spec_from_file_location("g", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+d = os.path.join(os.path.dirname(sys.argv[1]), "tests")
+bad = 0
+for name in ("commands.tsv", "heldout-commands.tsv", "recall-heldout.tsv"):
+    for line in open(os.path.join(d, name)):
+        if line.startswith("#") or not line.strip():
+            continue
+        cmd = line.rstrip("\n").split("\t")[-1].replace("\\n", "\n").replace("@MAIN@", "/tmp/x").replace("@FEAT@", "/tmp/x")
+        w = m.decide(cmd, "/tmp")
+        if w and m.classify(w, cmd)[1] == "unparsed-other":
+            bad += 1
+sys.exit(1 if bad else 0)
+PY
+
+# 5. the decision log: off by default, one JSON line per decision, never the command
+secret='SECRETTOKEN123'
+lcall() { python3 -I -c 'import json,sys; print(json.dumps({"tool_name":"Bash","cwd":sys.argv[2],"session_id":sys.argv[3],"tool_input":{"command":sys.argv[1]}}))' "$1" "$tmp" "${2:-s1}" | DESTRUCTIVE_GUARD_LOG="$tmp/g.jsonl" python3 -I "$hook" 2>/dev/null; }
+call Bash 'git push --force origin feature' >/dev/null; [[ ! -e "$tmp/g.jsonl" ]] && ok "log is off by default (no env var, no file)" || fail "log written without the env var"
+lcall "git push --force https://u:$secret@host/r.git" s1 >/dev/null; lcall 'ls -la' s1 >/dev/null; lcall '"$TOOL" run' s2 >/dev/null
+[[ $(wc -l < "$tmp/g.jsonl") -eq 3 ]] && ok "log: one line per decision (ask, allow, ask)" || fail "log lines: $(wc -l < "$tmp/g.jsonl")"
+if grep -q "$secret" "$tmp/g.jsonl" || grep -q 'host/r.git' "$tmp/g.jsonl" || grep -q 'ls -la' "$tmp/g.jsonl"; then fail "log holds the raw command"; else ok "log never holds the raw command (only a hash and the verb)"; fi
+d=$(python3 -I - "$tmp/g.jsonl" <<'PY'
+import json, sys
+r = [json.loads(l) for l in open(sys.argv[1])]
+print(r[0]["decision"], r[0]["kind"], r[0]["reason"], len(r[0]["cmd_sha256"]) == 16, r[1]["decision"], r[1]["reason"], r[2]["kind"], r[0]["session"] != r[2]["session"], all("ts" in x and "verb" in x for x in r))
+PY
+)
+[[ "$d" == "ask found found-push-force True allow none unparsed True True" ]] && ok "log fields: decision, kind, reason id, hashes, session" || fail "log fields: $d"
+printf '{"tool_name":"Bash","cwd":"%s","tool_input":{"command":"rm -rf /"}}' "$tmp" | DESTRUCTIVE_GUARD_LOG="$tmp/no/such/dir/g.jsonl" python3 -I "$hook" 2>"$tmp/err" | grep -q '"ask"' && ok "unwritable log: still asks" || fail "unwritable log changed the decision"
+n0=$(wc -l < "$tmp/g.jsonl"); printf '{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}' | DESTRUCTIVE_GUARD_DISABLE=1 DESTRUCTIVE_GUARD_LOG="$tmp/g.jsonl" python3 -I "$hook"; [[ $(wc -l < "$tmp/g.jsonl") -eq $n0 ]] && ok "DISABLE=1 logs nothing" || fail "disabled guard logged"
+
+# 6. the report: per-reason counts and the 25% per-session budget
+report="$here/../../scripts/guard-asks-report.py"
+if [[ -f "$report" ]]; then
+  out=$(python3 -I "$report" "$tmp/g.jsonl" --check); rc=$?
+  [[ $rc -eq 0 && "$out" == *"asks: 2"* && "$out" == *"found-push-force"* && "$out" == *"unparsed-command-name"* ]] && ok "report: counts per reason, small sessions not judged" || fail "report rc=$rc: $out"
+  for _ in 1 2 3; do lcall 'git push --force origin feature' s3 >/dev/null; done; lcall 'git reset --hard' s3 >/dev/null; lcall 'git reset --hard' s3 >/dev/null
+  out=$(python3 -I "$report" "$tmp/g.jsonl" --check); rc=$?
+  [[ $rc -eq 1 && "$out" == *"OVER BUDGET"* ]] && ok "report --check: a reason above 25% of a session's asks exits 1" || fail "report over budget rc=$rc: $out"
+  out=$(python3 -I "$report" "$tmp/g.jsonl"); [[ $? -eq 0 ]] && ok "report without --check never fails" || fail "report without --check failed"
+else fail "missing scripts/guard-asks-report.py"; fi
+
+# 7. messages and logging must not move a decision: the verdict digests of the three corpora are frozen
+vd="$here/../hooks/tests/verdict-digest.py"; golden="$here/../hooks/tests/verdict-digests.tsv"
+got=$(python3 -I "$vd" "$hook" "$tmp/vd" 2>&1)
+if [[ "$got" == "$(cat "$golden")" ]]; then ok "verdict digests: allow/ask and the reason are identical on commands, heldout and recall corpora"
+else fail "verdict digests moved: $(diff <(printf '%s\n' "$got") "$golden" | head -4 | tr '\n' ' ')"; fi
+
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
 echo "destructive-guard selftest: ok -- $pass case(s)"

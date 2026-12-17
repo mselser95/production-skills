@@ -77,6 +77,19 @@ g = collections.Counter(group(r[3]) for r in fa)
 sys.stderr.write("false asks by reason:\n")
 for w, c in g.most_common():
     sys.stderr.write("  %4d  %s\n" % (c, w))
+# found vs unparsed: an ask that names a destructive construct vs one where the guard gave up (destructive-guard.py classify)
+sys.stderr.write("false asks by kind (found = a destructive construct named; unparsed = the guard could not tell):\n")
+for scope, pred in (("all", lambda r: True), ("plain", lambda r: shape(r[5].replace("\\n", "\n")) == "plain")):
+    pool = [r for r in rows if r[0] in ("allow", "allow?") and pred(r)]
+    kc = collections.Counter(mod.classify(r[3], r[5].replace("\\n", "\n"))[0] for r in pool if r[2] == "ask")
+    for kind in ("found", "unparsed"):
+        lo, hi = wilson(kc[kind], len(pool))
+        sys.stderr.write("  %-6s %-8s %4d/%d = %.2f%%  Wilson95 [%.2f%%, %.2f%%]\n" % (scope, kind, kc[kind], len(pool), 100.0 * kc[kind] / max(len(pool), 1), 100 * lo, 100 * hi))
+    sys.stderr.write("  %-6s share of false asks: found %d, unparsed %d\n" % (scope, kc["found"], kc["unparsed"]))
+rc = collections.Counter(mod.classify(r[3], r[5].replace("\\n", "\n"))[1] for r in fa)
+sys.stderr.write("false asks by reason id:\n")
+for w, c in rc.most_common():
+    sys.stderr.write("  %4d  %s\n" % (c, w))
 sh = collections.defaultdict(lambda: [0, 0])
 for r in rows:
     if r[0] in ("allow", "allow?"):

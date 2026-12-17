@@ -837,6 +837,144 @@ def decide(command, cwd=None):
     return analyze(command, None if CTX["cwd_moved"] else cwd)
 
 
+# ---------------------------------------------------------------- how an ask is worded and logged
+# decide() returns the reason string and is the ONLY thing that decides. Everything below reads that string
+# afterwards: it never feeds back into allow / ask. Two kinds of ask, and they must not look alike:
+#   found    -- a destructive construct was found (a verb and a target the guard can name)
+#   unparsed -- the guard could not tell what the command does (a shape it does not model, a target or a
+#               context it cannot resolve). Nothing destructive was found; the guard gave up and asks.
+# (regex on the reason, reason id, kind, verb). First match wins; "target" is a named group when the reason holds one.
+REASONS = [
+    (r"command nested too deeply", "unparsed-depth", "unparsed", "nested more than %d levels deep" % MAX_DEPTH),
+    (r"command too complex to analyze \(unknown operator", "unparsed-operator", "unparsed", "a shell operator the guard does not model"),
+    (r"command too complex to analyze", "unparsed-parenthesis", "unparsed", "unbalanced parentheses"),
+    (r"command could not be parsed", "unparsed-quote", "unparsed", "an unbalanced quote or a trailing backslash"),
+    (r"command name not literal", "unparsed-command-name", "unparsed", "a command name built at run time"),
+    (r"wrapper options make the command ambiguous", "unparsed-wrapper", "unparsed", "a wrapper option that hides which program runs"),
+    (r"(su|runuser) with options", "unparsed-su", "unparsed", "su / runuser that may run a command string"),
+    (r"internal analysis error", "unparsed-internal", "unparsed", "an internal analysis error"),
+    (r"git push (whose repository or branch cannot be resolved|while the repository may have been moved)",
+     "unparsed-git-context", "unparsed", "git push whose repository or branch it cannot resolve"),
+    (r"rm -r on (?P<target>.*?) \((a relative path while the working directory is unknown|an unset or unknowable variable)\)",
+     "unparsed-rm-target", "unparsed", "rm -r whose target it cannot resolve"),
+    (r"rm -r on paths read from stdin", "found-rm-stdin", "found", "rm -r"),
+    (r"rm -r on (?P<target>.*?) \(", "found-rm-recursive", "found", "rm -r"),
+    (r"rm --no-preserve-root", "found-rm-no-preserve-root", "found", "rm --no-preserve-root"),
+    (r"git push --force", "found-push-force", "found", "git push --force"),
+    (r"git push --delete", "found-push-delete", "found", "git push --delete"),
+    (r"git push --prune", "found-push-prune", "found", "git push --prune"),
+    (r"git push of an empty source \((?P<target>\S+) ", "found-push-empty-source", "found", "git push (deletes a remote ref)"),
+    (r"git push with a \+refspec", "found-push-plus-refspec", "found", "git push +refspec"),
+    (r"git push to (?P<target>\S+)", "found-push-protected", "found", "git push to a protected branch"),
+    (r"git push --all", "found-push-all", "found", "git push --all"),
+    (r"git push from the (?P<target>\S+) branch", "found-push-from-protected", "found", "git push from a protected branch"),
+    (r"git reset --hard", "found-git-reset-hard", "found", "git reset --hard"),
+    (r"git reset to a remote-tracking ref", "found-git-reset-remote", "found", "git reset to a remote-tracking ref"),
+    (r"git clean -f", "found-git-clean", "found", "git clean -f"),
+    (r"git gc ", "found-git-gc", "found", "git gc --prune"),
+    (r"git prune", "found-git-prune", "found", "git prune"),
+    (r"git reflog ", "found-git-reflog", "found", "git reflog expire / delete"),
+    (r"git \S+ \(rewrites every commit", "found-git-rewrite-history", "found", "git history rewrite"),
+    (r"git update-ref -d", "found-git-update-ref-d", "found", "git update-ref -d"),
+    (r"git (switch|checkout) --force", "found-git-force-switch", "found", "git checkout / switch --force"),
+    (r"git checkout -- \.", "found-git-checkout-all", "found", "git checkout -- ."),
+    (r"git checkout \[", "found-git-checkout-path", "found", "git checkout -- <path>"),
+    (r"git restore \.", "found-git-restore-all", "found", "git restore ."),
+    (r"git restore <path>", "found-git-restore-path", "found", "git restore <path>"),
+    (r"git branch -D", "found-git-branch-D", "found", "git branch -D"),
+    (r"git worktree remove", "found-git-worktree-remove", "found", "git worktree remove"),
+    (r"git stash ", "found-git-stash", "found", "git stash drop / clear"),
+    (r"docker (system )?\S* ?prune|docker \S+ prune", "found-docker-prune", "found", "docker prune"),
+    (r"docker volume rm", "found-docker-volume-rm", "found", "docker volume rm"),
+    (r"docker compose down", "found-docker-compose-down", "found", "docker compose down --volumes"),
+    (r"docker \S+ of containers read from stdin", "found-docker-stdin", "found", "docker rm / kill of containers from stdin"),
+    (r"docker \S+ of a container not named by ID \((?P<target>[^)]*)\)", "found-docker-rm-unnamed", "found", "docker rm / kill"),
+    (r"chmod -R", "found-chmod", "found", "chmod -R"),
+    (r"(chown|chgrp) -R on (?P<target>.+?)(?: \(|$)", "found-chown", "found", "chown / chgrp -R"),
+    (r"truncate on paths read from stdin", "found-truncate-stdin", "found", "truncate"),
+    (r"truncate of (?P<target>\S+) \(", "found-truncate", "found", "truncate"),
+    (r"rsync ", "found-rsync-delete", "found", "rsync --delete"),
+    (r"kubectl delete", "found-kubectl-delete", "found", "kubectl delete"),
+    (r"\S+ destroy", "found-iac-destroy", "found", "terraform destroy"),
+    (r"shred", "found-shred", "found", "shred"),
+    (r"mkfs", "found-mkfs", "found", "mkfs"),
+    (r"dd to a device", "found-dd-device", "found", "dd of=/dev/..."),
+    (r"find -delete rooted at (?P<target>.*)", "found-find-delete", "found", "find -delete"),
+    (r"find -exec rm -r rooted at (?P<target>.*)", "found-find-exec-rm", "found", "find -exec rm -r"),
+    (r"destructive SQL", "found-sql-drop", "found", "DROP / TRUNCATE through a database client"),
+]
+REASONS = [(re.compile(rx), i, k, v) for rx, i, k, v in REASONS]
+_TARGET_SKIP = {"sudo", "doas", "env", "nohup", "time", "timeout", "nice", "xargs", "command", "exec"}
+
+
+def target_hint(command, verb):
+    """Best-effort: the non-flag words after the verb's program in the command, for a reason that names none."""
+    prog = verb.split()[0]
+    for part in re.split(r"[;&|\n]+", command):
+        try:
+            words = shlex.split(part)
+        except ValueError:
+            words = part.split()
+        words = [w for w in words if base(w) not in _TARGET_SKIP and not ASSIGN_RE.match(w)]
+        if words and base(words[0]) == prog:
+            args = [w for w in words[1:] if not w.startswith("-")]
+            if prog == "dd":
+                args = [w[3:] for w in words[1:] if w.startswith("of=")]
+            else:  # drop the subcommand / mode / owner word(s): they are part of the verb, not the target
+                skip = {"git": 2 if args[:1] in (["reflog"], ["stash"], ["worktree"]) else 1, "kubectl": 1, "terraform": 1, "tofu": 1, "terragrunt": 1, "chmod": 1, "chown": 1, "chgrp": 1,
+                        "docker": 2 if len(args) > 1 and args[0] in ("system", "image", "volume", "container", "compose") else 1,
+                        "podman": 1, "nerdctl": 1, "docker-compose": 1, "rsync": 0}.get(prog, 0)
+                args = args[skip:]
+            if args:
+                return " ".join(args[:3])[:80]
+    return ""
+
+
+def classify(why, command=""):
+    """(kind, reason id, verb, target) of a reason string decide() returned. Pure: no effect on the decision."""
+    for rx, rid, kind, verb in REASONS:
+        m = rx.search(why)
+        if m:
+            target = (m.groupdict().get("target") or "").strip()
+            if kind == "found" and not target:
+                target = target_hint(command, verb)
+            return kind, rid, verb, target
+    return "unparsed", "unparsed-other", "a shape the guard has no name for", ""
+
+
+def ask_message(why, command=""):
+    """Line 1 names the verb and target (found) or the unparsed shape; the detail follows, then the reason id."""
+    kind, rid, verb, target = classify(why, command)
+    if kind == "found":
+        head = "destructive-guard: FOUND %s%s" % (verb, " on " + target if target else "")
+    else:
+        head = "destructive-guard: COULD NOT PARSE, not a destructive finding: %s%s" % (verb, " (" + target + ")" if target else "")
+    return "%s\n%s. Confirm it is intended. [reason: %s]" % (head, why, rid)
+
+
+def log_decision(command, why, session=None):
+    """DESTRUCTIVE_GUARD_LOG=<path> appends one JSON line per decision: time, decision, kind, reason id, verb,
+    a hash of the command and of the session. NEVER the command itself (it may hold a secret). Off by default;
+    a log that cannot be written never changes the decision."""
+    path = os.environ.get("DESTRUCTIVE_GUARD_LOG")
+    if not path:
+        return
+    try:
+        import hashlib
+        import time
+        kind, rid, verb = ("none", "none", "")
+        if why:
+            kind, rid, verb, _ = classify(why, command)
+        row = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "decision": "ask" if why else "allow",
+               "kind": kind, "reason": rid, "verb": verb,
+               "cmd_sha256": hashlib.sha256(command.encode("utf-8", "replace")).hexdigest()[:16],
+               "session": hashlib.sha256(str(session or "").encode("utf-8", "replace")).hexdigest()[:12]}
+        with open(path, "a") as f:
+            f.write(json.dumps(row, sort_keys=True) + "\n")
+    except Exception as e:
+        sys.stderr.write("destructive-guard: decision log not written (%s)\n" % type(e).__name__)
+
+
 def main():
     raw = sys.stdin.read()
     try:
@@ -856,11 +994,13 @@ def main():
     except Exception as e:  # a guard fails CLOSED on what it cannot analyse
         sys.stderr.write("destructive-guard: internal error (%s: %s); asking\n" % (type(e).__name__, e))
         why = "internal analysis error (%s)" % type(e).__name__
+    if os.environ.get("DESTRUCTIVE_GUARD_DISABLE") != "1":
+        log_decision(cmd, why, data.get("session_id"))
     if why:
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "ask",
-            "permissionDecisionReason": "destructive-guard: %s. Confirm it is intended." % why}}))
+            "permissionDecisionReason": ask_message(why, cmd)}}))
     return 0
 
 

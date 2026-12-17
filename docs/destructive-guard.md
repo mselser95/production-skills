@@ -79,6 +79,45 @@ Known limits: a best-effort screen, not a sandbox. It cannot see a script it doe
 a variable set in an earlier call, or a command built at runtime. `DESTRUCTIVE_GUARD_DISABLE=1` turns it off.
 Note for this repo's own landing flow: `git push origin HEAD:refs/heads/master` asks by design.
 
+## Two kinds of ask, and how an ask reads (2026-12-16)
+
+An ask must mean one of two different things, and the text says which
+(`notes/papers/2026-12-16-guardrail-false-positives.md`, rules 2 and 3):
+
+- **found**: a destructive construct was found. Line 1 is `destructive-guard: FOUND <verb> on <target>`
+  (`FOUND git push --force on origin feature`, `FOUND rm -r on /usr`, `FOUND kubectl delete on pod web-1`).
+- **unparsed**: the guard could not tell what the command does, so it asks; nothing destructive was found.
+  Line 1 is `destructive-guard: COULD NOT PARSE, not a destructive finding: <shape>` (`a command name built at run
+  time`, `unbalanced parentheses`, `a shell operator the guard does not model`, `an unbalanced quote or a trailing
+  backslash`, `a wrapper option that hides which program runs`, `su / runuser that may run a command string`,
+  `git push whose repository or branch it cannot resolve`, `rm -r whose target it cannot resolve`, `nested more
+  than 6 levels deep`, an internal error). A recursive `rm` of a variable the guard cannot resolve is unparsed:
+  the verb is known, the target is not.
+
+Line 2 repeats the guard's detail and closes with `[reason: <id>]` (`found-push-force`, `unparsed-command-name`, ...;
+the table is `REASONS` in `destructive-guard.py`). The wording is a pure function of the reason `decide()` returns
+(`classify`, `ask_message`): it cannot move an allow or an ask. `_shared/hooks/tests/verdict-digests.tsv` freezes the
+verdict and the reason string over `commands.tsv`, `heldout-commands.tsv` and `recall-heldout.tsv` (7,733 commands,
+`verdict-digest.py`, `--rows` for the full per-command diff); the selftest fails when any digest moves.
+
+### Decision log (off by default)
+
+`DESTRUCTIVE_GUARD_LOG=<path>` appends one JSON line per decision of a Bash call (nothing when
+`DESTRUCTIVE_GUARD_DISABLE=1`): `ts`, `decision` (ask / allow), `kind` (found / unparsed / none), `reason` (the id),
+`verb`, `cmd_sha256` (first 16 hex of the command's hash) and `session` (12 hex of the hash of `session_id`). The
+command itself is never written, and an unwritable log never changes the decision (one line on stderr). The hook
+runs before the user answers, so the user's answer is not in the line; per-session counts per reason are computed from
+it: `python3 -I scripts/guard-asks-report.py <log> [--max-share 0.25] [--min-asks 4] [--check]` prints asks by reason,
+found vs unparsed, and per session the top reason's share; `--check` exits 1 when a session with at least
+`--min-asks` asks has one reason above 25% of them (the budget of the paper's rule 3). The hash of a short, guessable
+command can be brute-forced: treat the log as local data, not for sharing.
+
+Held-out result with the split (`heldout-run.py`, 1,421 labelled-allow commands, false asks by kind): found 2
+(0.14%, Wilson 95% [0.04%, 0.51%]), unparsed 384 (27.02% [24.78%, 29.39%]); on the `plain` stratum (950 commands)
+found 1 (0.11% [0.02%, 0.59%]), unparsed 84 (8.84% [7.20%, 10.82%]). Of the 386 false asks 99.5% are the guard giving
+up, not a destructive construct. The 5% budget on plain commands is therefore a parser-coverage problem (operators,
+parentheses, non-literal command names), not a rule problem.
+
 ## Install (a consumer's settings, project or user level)
 
 ```json
