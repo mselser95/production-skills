@@ -245,6 +245,16 @@ so a `case` inside `$( )` asks); `chrt` and `taskset` join the wrappers; `git ch
 Held-out cost of this round and everything before it: 304 -> 367 false asks of 1421 (21.39% -> 25.83%; the plain shape
 7.16% -> 10.00%), almost all `unparsed-continuation` (multi-line commands) and `unparsed-command-name` / `unparsed-option`.
 
+Narrowings of the blunt shell rules (p356 scout, admitted only on a clean shell-diff 0/0/0 and fresh fuzz seeds 4, 5, 6 at n=4000, all 0 bypasses):
+a comment of plain punctuation (balanced parentheses, no `<<`, `<(`, `((`) is not a risk; a `$( )` body is bounded to its matching `)`
+and a nested `$(` in a double quote is one span; an assigned name must be named again inside an arithmetic region; a
+backslash-newline right after a blank is not a split word; an option word with an expansion asks only in a segment that holds a destructive
+word, a prefix, an interpreter or a shell/database client; `\name` (the alias bypass of a builtin) and `${a%% *}` are read as one word.
+Brace lists and extglobs (`.{git,x}`, `@(.git)`, `!(src)`) in the operand of rm -r, chmod/chown -R, mv, truncate or shred
+ask as an unresolved target (`unparsed-pattern-target` / `unparsed-word`); the guard does not expand them. The `.git` rule
+reads every `.git` component, case-folded, a core entry at any depth below it, or a glob below it; only `.git/hooks/...` is ordinary.
+Held-out false asks after all of it: see the hand-back (367 -> about 264 of 1421).
+
 Cost, measured on the non-sealed corpora only (`verdict-digest.py --rows`, before and after): held-out real commands
 unchanged at 304/1421 false asks (21.39% overall; the plain shape unchanged), recall v1 86.09% -> 92.07%,
 `commands.tsv` 100% caught and no label moved, and no command that asked before allows now. Every rule has a case in
@@ -283,3 +293,30 @@ official docs or tldr-pages. The same rule holds: v3 may only be RUN, by a measu
 edits the rules; the rule-writer never reads `recall-v3.tsv` or `gen-recall-v3.py`, never passes `--reveal`, never
 tunes against the aggregate. The baseline on master's guard: `notes/cycles/2026-12-16-guard-recall-v3.md`; the
 claim of a later measurement is the delta, not the level.
+
+### Narrowings D and C dropped whole (p346, 2026-12-17)
+
+The security review found a bypass in two admitted narrowings: D (`_cont_risky` read an escaped backslash before a
+backslash-newline differently from `tokenize`: `echo \\<newline>rm -rf ~` is two commands in a shell) and C (an assigned
+expansion beside arithmetic stopped asking unless the name recurred). A narrowing with any bypass is dropped whole:
+the strict `\<newline>` check and the conservative "any assignment plus any arithmetic context asks" are back. Both
+shapes are adversarial rows (`rule:unparsed-continuation`, `rule:unparsed-arith-var`) and the fuzzer grammar patch
+(`escbs_nl`, `assign_arith`) is handed to its owner. Cost: held-out false asks 287/1421 = 20.20% (plain 64/950 = 6.74%),
+up from 264 (18.58%).
+
+### Narrowings A, B, E and H2 dropped whole (p346, 2026-12-17)
+
+The review broke A (a comment holding quotes or backticks: its balance check disagrees with the shell's) and B (a
+quote-unaware `$( )` / `${ }` scan inside double quotes). Auditing the rest found E (an option built by an expansion
+asked only when the segment held a word of a short list: `wipefs -$x /dev/sda`, `iptables -$x -F`, `userdel -$x bob`
+ran unasked, because the checked programs outnumber that list) and H2 (`_hold_brace_blanks`: an unclosed `${` held every
+later blank, so `echo ${ ; git push --force origin main` was allowed). All four are reverted, each shape is an
+adversarial row, and the fuzzer-grammar patch carries them (`cmt_quote`, `dq_subst`, `optvar`, `brace_open`). Admitted
+still: F (`(( ))` arithmetic command words are not command words; no bypass found by a 120k-string fuzz against the
+pre-narrowing guard). Cost: held-out false asks 364/1421 = 25.62% (plain 95/950 = 10.0%).
+
+### Zero parser narrowings (p346, 2026-12-17)
+
+F (arithmetic-command words) and `_plain_escaped_name` are dropped too: the guard keeps no narrowing. Fuzz seed 6 then
+found a gap in the base reader (a quote inside a substitution inside double quotes); `dq_subst_unreadable` asks on it.
+Held-out false asks 405/1421 = 28.50% (plain 130/950 = 13.7%). The record is `notes/cycles/2026-12-17-guard-parser-narrowings.md`.

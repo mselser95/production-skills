@@ -1023,7 +1023,7 @@ ask	rule:unparsed-option	feature	(rm $'-r' $E/)
 ask	rule:unparsed-command-name	feature	r''m $'-r' $E/
 ask	rule:found-rm-recursive	feature	coproc rm -r ''
 ask	rule:found-git-checkout-all	feature	git checkout --
-ask	rule:unparsed-command-name	feature	<"$(rm $'-r' ~)"
+ask	rule:unparsed-word	feature	<"$(rm $'-r' ~)"
 ask	rule:unparsed-option	feature	a|rm $'-r' $HOME
 ask	rule:unparsed-continuation	feature	chmod '-R' 7\\n77
 ask	rule:unparsed-option	feature	d&rm $'-r' $HOME
@@ -1111,3 +1111,52 @@ ask	rule:found-rm-git-dir	feature	rm -rf .git/packed-refs
 ask	rule:found-rm-git-dir	feature	rm -rf .git/HEAD
 ask	rule:found-rm-git-dir	feature	rm -rf x/.git/refs/heads/main
 ask	rule:found-rm-git-dir	feature	rm -rf .git/modules/y/objects
+# p346: brace lists and extglobs in a destructive operand are unresolved targets
+ask	rule:unparsed-pattern-target	feature	rm -rf .{git,x}
+ask	rule:unparsed-pattern-target	feature	rm -rf .gi{t,}
+ask	rule:unparsed-pattern-target	feature	rm -rf {.git,}
+ask	rule:unparsed-word	feature	rm -rf @(.git)
+ask	rule:unparsed-word	feature	rm -rf !(src)
+ask	rule:unparsed-word	feature	rm -r +(a|b)
+ask	rule:unparsed-pattern-target	feature	chmod -R 755 ./{a,b}
+ask	rule:unparsed-pattern-target	feature	mv {a,b} dest
+ask	rule:unparsed-pattern-target	feature	truncate -s 0 f{1,2}
+allow	near-miss-pattern	feature	ls {a,b}
+allow	near-miss-pattern	feature	git log --format=%H -n 1
+# p346: narrowings D and C dropped whole (security review): an escaped backslash before a continuation, an assigned expansion beside arithmetic
+ask	rule:unparsed-continuation	feature	rm -rf \\\\n~
+ask	rule:unparsed-continuation	feature	echo a\\\\nb
+ask	rule:unparsed-continuation	feature	r\\\\nm -rf ~
+ask	rule:unparsed-arith-var	feature	x=$(id); (( y > 1 ))
+ask	rule:unparsed-arith-var	feature	x=`id`; let y=2
+ask	rule:unparsed-arith-var	feature	a=$(cat f); [[ $b -eq 1 ]]
+# p346: the escaped-backslash-then-newline shapes a shell runs as two commands (narrowing D allowed them)
+ask	rule:unparsed-continuation	feature	echo \\\nrm -rf ~
+ask	rule:unparsed-continuation	feature	echo x\\\nrm -rf $HOME
+ask	rule:unparsed-continuation	feature	ls \\\n git reset --hard
+ask	rule:unparsed-continuation	feature	echo \\\ngit reset --hard
+# p346: narrowings A, B, E, H2 dropped whole (security review / own audit): comment with quotes, quote-unaware $( ) scan, option expansion beside an unlisted program, unclosed ${ holding blanks
+ask	rule:unparsed-comment	feature	echo x # "quoted" note
+ask	rule:unparsed-comment	feature	echo x # (a) b
+ask	rule:unparsed-comment	feature	echo x # `a` b
+ask	rule:unparsed-comment	feature	echo x # it's ok'
+ask	rule:unparsed-comment	feature	echo x # ("a)") b
+ask	rule:unparsed-word	feature	echo "$(echo ")" b"
+ask	rule:unparsed-word	feature	echo "$(echo ")")"
+ask	rule:unparsed-word	feature	echo "${x:-")"}"
+ask	rule:unparsed-option	feature	wipefs -$x /dev/sda
+ask	rule:unparsed-option	feature	crontab -$x
+ask	rule:unparsed-option	feature	iptables -$x -F
+ask	rule:unparsed-option	feature	userdel -$x bob
+ask	rule:unparsed-option	feature	ufw -${x} reset
+ask	rule:unparsed-option	feature	nft "-$x" flush ruleset
+ask	rule:found-push-force	feature	echo ${ ; git push --force origin main
+ask	rule:found-git-reset-hard	feature	echo ${ ; git reset --hard
+# p346: the zero-narrowing guard's own gap (fuzz seed 6): a substitution inside double quotes holding a quote
+ask	rule:unparsed-word	feature	< "$(e "${x-")"}";git checkout --)"
+ask	rule:unparsed-word	feature	echo "$(echo "x")"
+ask	rule:unparsed-word	feature	echo "$(echo 'a')"
+ask	rule:unparsed-word	feature	echo "${x:-"a"}"
+ask	rule:unparsed-parenthesis	feature	echo $(date
+ask	rule:unparsed-parenthesis	feature	(echo a
+ask	rule:unparsed-parenthesis	feature	echo a)

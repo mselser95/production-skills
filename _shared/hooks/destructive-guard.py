@@ -707,6 +707,16 @@ def rm_target_reason(t, assigned, cwd=None):
     return None
 
 
+def unresolved_pattern(t):
+    """A brace list or an extglob in an operand (`.{git,x}`, `.gi{t,}`, `@(.git)`, `!(src)`): the shell expands it into names this
+    guard never sees, and it does not expand it itself."""
+    return re.search(r"[{}]|[?*+@!]\(", t) is not None
+
+
+def pattern_reason(prog, t):
+    return R("%s on %s (a brace list or extglob: the names it expands to are not known)" % (prog, t), "unparsed-pattern-target", "unparsed", prog + " whose target is a brace or extglob pattern", t)
+
+
 GIT_CORE = ("objects", "refs", "logs", "packed-refs", "head", "index")
 
 
@@ -741,6 +751,8 @@ def check_rm(args, via_xargs, assigned, cwd=None):
     if via_xargs and not targets:
         return R("rm -r on paths read from stdin", "found-rm-stdin", "found", "rm -r", "paths read from stdin")
     for t in targets:
+        if unresolved_pattern(t):
+            return pattern_reason("rm -r", t)
         if git_dir_target(t, cwd):  # the repository itself or its object / ref / log store: every commit not pushed is gone
             return R("rm -r on %s (the repository's whole history)" % t, "found-rm-git-dir", "found", "rm -r .git", t)
         why = rm_target_reason(t, assigned, cwd)
@@ -950,6 +962,8 @@ def check_chmod(args):
         return R("chmod -R removing every permission", "found-chmod", "found", "chmod -R (removes every permission)", " ".join(positionals(args)[1:5]))
     if recursive:
         for t in positionals(args)[1:]:  # the first positional is the mode
+            if unresolved_pattern(t):
+                return pattern_reason("chmod -R", t)
             if outside_project(t):
                 return R("chmod -R on %s (the previous modes are not recorded anywhere)" % t, "found-chmod-outside", "found", "chmod -R", t)
     return None
@@ -967,6 +981,8 @@ def check_chown(prog, args, via_xargs):
         if via_xargs and not positionals(args):
             return R("%s -R on paths read from stdin" % prog, "found-chown", "found", prog + " -R", "paths read from stdin")
         for t in positionals(args):
+            if unresolved_pattern(t):
+                return pattern_reason(prog + " -R", t)
             if outside_project(t):
                 return R("%s -R on %s (the previous owners are not recorded anywhere)" % (prog, t), "found-chown", "found", prog + " -R", t)
     return None
@@ -977,6 +993,8 @@ def check_truncate(args, via_xargs):
     if via_xargs and not targets:
         return R("truncate on paths read from stdin", "found-truncate-stdin", "found", "truncate", "paths read from stdin")
     for t in targets:
+        if unresolved_pattern(t):
+            return pattern_reason("truncate", t)
         if outside_project(t):
             return R("truncate of %s (cuts a file outside the project, losing the rest)" % t, "found-truncate", "found", "truncate", t)
     return None
@@ -1343,6 +1361,8 @@ def mv_operand_reason(t):
 
 def check_mv(args):
     for t in positionals(args):
+        if unresolved_pattern(t):
+            return pattern_reason("mv", t)
         why = mv_operand_reason(t)
         if why:
             return R("mv of or onto %s (%s)" % (t, why), "found-mv-system", "found", "mv", t)
@@ -1385,6 +1405,9 @@ def check_program(argv, cwd, via_xargs, assigned):
     if prog == "rsync":
         return check_rsync(args)
     if prog == "shred":
+        for t in positionals(args):
+            if unresolved_pattern(t):
+                return pattern_reason("shred", t)
         return R("shred (overwrites the file so it cannot be recovered)", "found-shred", "found", "shred", tgt(args))
     if prog == "truncate":
         return check_truncate(args, via_xargs)
@@ -1574,6 +1597,13 @@ def raw_words(text):
             j = n - 1 if j < 0 else j
             cur.append(text[i:j + 1])
             i = j
+        elif c == "(" and cur and "".join(cur)[-1] in "?*+@!":  # an extglob (`@(.git)`, `!(src)`): one word, not a subshell
+            j, d = i + 1, 1
+            while j < n and d:
+                d += (text[j] == "(") - (text[j] == ")")
+                j += 1
+            cur.append(text[i:j])
+            i = j - 1
         elif c in " \t":
             flush()
         elif c in SEG_BREAK:
@@ -1586,10 +1616,45 @@ def raw_words(text):
     return out, cont
 
 
+def dq_subst_unreadable(text):
+    """True when a `$( )` or `${ }` stands inside double quotes and its body (to the first closer, counted without quotes)
+    holds a quote, a backslash or a backtick, or has no closer: the shell reads the quotes inside the substitution afresh,
+    so a `"` there does not end the outer string, and a naive reader splits the text at the wrong place. Blunt: ask."""
+    i, n, q = 0, len(text), None
+    while i < n:
+        c = text[i]
+        if q == '"':
+            if c == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if c == '"':
+                q = None
+            elif c == "$" and i + 1 < n and text[i + 1] in "({":
+                o, cl = text[i + 1], ")" if text[i + 1] == "(" else "}"
+                j, d = i + 2, 1
+                while j < n and d:
+                    d += (text[j] == o) - (text[j] == cl)
+                    j += 1
+                if d or re.search(r"[\"'\\`]", text[i + 2:j]):
+                    return True
+        elif q == "'":
+            if c == "'":
+                q = None
+        elif c == "\\" and i + 1 < n:
+            i += 2
+            continue
+        elif c in "'\"":
+            q = c
+        i += 1
+    return False
+
+
 def raw_word_risk(text, tail=False):
     words, cont = raw_words(text)
     if re.search(r"\\\n", text):  # any backslash directly before a newline, in a quote or not, even after another backslash
         cont = True
+    if dq_subst_unreadable(text):
+        return R("a command or parameter substitution inside double quotes that holds a quote, a backslash or a backtick", "unparsed-word", "unparsed", "a substitution inside double quotes the guard cannot split", "")
     if cont:
         return R("a backslash-newline outside quotes (a word can be split across lines)", "unparsed-continuation", "unparsed", "a backslash-newline the guard does not read", "")
     for w, first, seg in words:
@@ -1613,7 +1678,7 @@ def raw_word_risk(text, tail=False):
         if base(re.sub(r"[\\'\"]", "", w)) in DESTRUCTIVE_WORDS:  # any word of the segment: `nice - git ...`, `xargs git ...`
             prog_segs.add(seg)
     for w, first, seg in words:
-        if seg in prog_segs and not first and not w.startswith(("'", '"')) and EXPANSION.search(w):
+        if seg in prog_segs and not first and not w.startswith(("'", '"')) and (EXPANSION.search(w) or re.search(r"[?*+@!]\(", w)):
             return R("a word of a destructive command built by an expansion (%s)" % w[:30], "unparsed-word", "unparsed", "a word built at run time in a destructive command", w[:30])
     return None
 
