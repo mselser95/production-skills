@@ -287,7 +287,8 @@ X="$(mkg c2)"; cp "$tmp/hold-run.sh" "$X/run.sh"; cp "$tmp/hm6.py" "$X/lib/ledge
 rm -f "$tmp/hold.up" "$tmp/hold.up2" "$tmp/hold.go"
 ( eb "$X" c2a.jsonl 50 HOLD_UP="$tmp/hold.up" HOLD_GO="$tmp/hold.go" >/dev/null 2>&1 ) & c2pid=$!
 for _ in $(seq 1 100); do [[ -e "$tmp/hold.up" ]] && break; sleep 0.1; done
-out="$(eb "$X" c2b.jsonl 1000 HOLD_UP="$tmp/hold.up2" HOLD_GO="$tmp/hold.go2")"; touch "$tmp/hold.go2" "$tmp/hold.go"; wait "$c2pid"
+touch "$tmp/hold.go2"   # the mutant second run must not wait out the stub's 20 s poll: its release file exists up front
+out="$(eb "$X" c2b.jsonl 1000 HOLD_UP="$tmp/hold.up2" HOLD_GO="$tmp/hold.go2")"; touch "$tmp/hold.go"; wait "$c2pid"
 [[ -e "$tmp/hold.up2" ]] && pass "MUT:no-lock lets the second concurrent run start (the concurrency case is RED on it)" || fail "MUT:no-lock still refused" "$out"
 # orphan: a begun run that never ended counts at its CAP (5), not its estimate (1); its token (lock free) is refused
 [[ "$($LP prior "$HL")" == "5.0000" ]] && pass "ledger: an unended run counts at its CAP (5.00), not its estimate (1.00)" || fail "orphan counted at cap" "$($LP prior "$HL" 2>&1)"
