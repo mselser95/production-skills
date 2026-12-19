@@ -69,12 +69,26 @@ cat >suites/rootok-selftest.sh <<'S'
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$root/lib/c.sh"
 S
+cat >suites/nonlit-selftest.sh <<'S'
+bash tools/run.sh "$x"
+S
+cat >suites/cmdsub-selftest.sh <<'S'
+bash tools/run.sh "$(find fixtures -name a.txt)"
+S
+cat >suites/litarg-selftest.sh <<'S'
+bash tools/run.sh fixtures/a.txt
+S
+cat >suites/scratcharg-selftest.sh <<'S'
+s="$(mktemp -d)"
+bash tools/run.sh "$s"
+S
+echo a >fixtures/a.txt
 echo unrelated >other/unrelated.txt
 printf 'w\n' >benchmarks/w.tsv
 
 TSV="$tmp/inputs.tsv"; WT="$tmp/w.tsv"; : >"$WT"; printf 'suites/chain-selftest.sh\t1\n' >"$WT"
 : >"$TSV"
-for s in chain invoke py dynamic glob gitls sibling varenv home rootok; do printf 'suites/%s-selftest.sh\t.\n' "$s" >>"$TSV"; done
+for s in chain invoke py dynamic glob gitls sibling varenv home rootok nonlit cmdsub litarg scratcharg; do printf 'suites/%s-selftest.sh\t.\n' "$s" >>"$TSV"; done
 run() { python3 -I -B "$sic" --root "$fx" --tsv "$TSV" --weights "$WT" "$@"; }
 row() { run "$1" 2>/dev/null | awk -F'\t' -v s="$1" '$1==s'; }
 has() { [[ ";$1;" == *";$2;"* ]]; }
@@ -100,6 +114,18 @@ for s in varenv home; do
 done
 p="$(row suites/rootok-selftest.sh | cut -f2)"
 has "$p" lib/c.sh && pass "source \"\$root/lib.sh\" with root bound from BASH_SOURCE still resolves" || fail "root var resolves" "$p"
+
+# a positional-reading helper called with a non-literal argument: the helper reads a path the tool never sees
+for s in nonlit cmdsub; do
+  r="$(row suites/$s-selftest.sh)"
+  [[ "$(cut -f2 <<<"$r")" == "." && "$(cut -f3 <<<"$r")" == *"non-literal argument to tools/run.sh"* ]] && pass "$s: a non-literal argument to a positional-reading script forces \`.\` with its reason" || fail "$s nonliteral arg" "$r"
+done
+for s in litarg scratcharg; do
+  p="$(row suites/$s-selftest.sh | cut -f2)"
+  has "$p" tools/run.sh && [[ "$p" != "." ]] && pass "$s: a literal (or mktemp scratch) argument keeps resolving" || fail "$s literal arg" "$p"
+done
+p="$(row suites/litarg-selftest.sh | cut -f2)"
+has "$p" fixtures/a.txt && pass "litarg: the literal argument path is an input" || fail "litarg path" "$p"
 
 # --check-measured
 printf 'suites/chain-selftest.sh\tsuites/chain-selftest.sh\tlib/a.sh\n' >"$TSV"
@@ -134,6 +160,16 @@ open(sys.argv[2], "w").write(s.replace(a, "    for w in []:", 1))
 PY
   out="$(SIC="$mut2" bash "$self" 2>&1)"
   grep -q '^FAIL varenv unresolved var' <<<"$out" && grep -q '^FAIL home unresolved var' <<<"$out" && pass "mutation: dropping the unresolved-variable rule turns the varenv and home cases RED" || fail "mutation 2 not RED" "$(tail -n 3 <<<"$out")"
+  mut3="$tmp/mut3.py"
+  python3 -I -B - "$sic" "$mut3" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+a = "        reasons += nonliteral_args("
+assert a in s, "mutation anchor moved"
+open(sys.argv[2], "w").write(s.replace(a, "        reasons += [] and nonliteral_args(", 1))
+PY
+  out="$(SIC="$mut3" bash "$self" 2>&1)"
+  grep -q '^FAIL nonlit nonliteral arg' <<<"$out" && grep -q '^FAIL cmdsub nonliteral arg' <<<"$out" && pass "mutation: dropping the non-literal-argument rule turns the nonlit and cmdsub cases RED" || fail "mutation 3 not RED" "$(tail -n 3 <<<"$out")"
 fi
 echo "$ok ok, $bad failed"
 [[ $bad == 0 && $ok -gt 0 ]]

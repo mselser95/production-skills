@@ -109,6 +109,60 @@ def unresolved_paths(body):
     return seen
 
 
+CALLWORD = re.compile(r"(?:\"(?:[^\"\\]|\\.)*\"|'[^']*'|\$\([^)]*\)|`[^`]*`|[^\s;|&<>\"'()`])+")
+SCRIPTISH = re.compile(r"[\w@.+/-]+\.(?:sh|py|bash)\b")
+POSITIONAL = re.compile(r"\$\{?[1-9@*#]|sys\.argv|\bshift\b")
+
+
+def positional_callee(repo, rel_file, wordstr, alias):
+    """The repo script a call word names (literally or through a variable assigned a script path) whose body reads
+    positional args, else None."""
+    d = os.path.dirname(rel_file)
+    bases = [d]
+    up = d
+    while up:
+        up = os.path.dirname(up)
+        bases.append(up)
+    cands = [wordstr] + [alias[n] for n in var_names(wordstr) if n in alias]
+    for c in cands:
+        for m in SCRIPTISH.finditer(c):
+            for b in bases + [""]:
+                q = norm(os.path.join(b, m.group(0).lstrip("/"))) if b else norm(m.group(0).lstrip("/"))
+                if repo.kind(q) == "f":
+                    try:
+                        t = open(os.path.join(repo.root, q), encoding="utf-8", errors="replace").read()
+                    except OSError:
+                        continue
+                    if POSITIONAL.search(t):
+                        return q
+    return None
+
+
+def nonliteral_args(repo, rel_file, body, safe):
+    """Call sites of a repo script that reads positional args as paths: an argument with an unbound variable, a command
+    substitution or a glob over the repo root is a read the scan never sees at the call site."""
+    alias = {}
+    for m in ASSIGN.finditer(body):
+        if SCRIPTISH.search(m.group(2)):
+            alias[m.group(1)] = m.group(2)
+    out = []
+    for ln in body.splitlines():
+        words = CALLWORD.findall(ln)
+        for i, w in enumerate(words):
+            callee = positional_callee(repo, rel_file, w, alias) if not ASSIGN.match(" " + w) else None
+            if not callee:
+                continue
+            for a in words[i + 1:]:
+                lit = re.sub(VARALT, "", a)
+                vs = [v.group(0) for v in re.finditer(VARALT, a)]
+                bad = any(not (v.startswith("$((") or (not v.startswith("`") and not v.startswith("$(") and value_safe(v, safe))) for v in vs)
+                if re.search(r"[*?]", lit.strip("\"'")) and "/" not in lit.strip("\"'").split("*")[0].split("?")[0] and not a.startswith(("'", '"')):
+                    bad = True
+                if bad:
+                    out.append("non-literal argument to %s: %s" % (callee, a))
+    return out
+
+
 def norm(p):
     return os.path.normpath(p)
 
@@ -203,6 +257,8 @@ def candidates(repo, rel_file, text, py):
                 and rest.split("/")[0] in repo.dirs and not rest.startswith(("tmp/", "tests/"))):
             # a script path that does not exist today: a failed stat is an input too (creating it changes the result)
             found.setdefault(norm(rest), "f")
+    if not py:
+        reasons += nonliteral_args(repo, rel_file, body, safe_vars(body))
     for w in unresolved_paths(body):
         reasons.append("unresolved variable path: %s" % w)
     for pat, why in DYNAMIC_LINE:
