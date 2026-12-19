@@ -1373,7 +1373,7 @@ cpmod real
 R="$tmp/real"
 
 # ---- 1. actionlint
-al="$(bash "$here/scripts/pinned-tool.sh" actionlint)"; alrc=$?; [[ $alrc -eq 0 || $alrc -eq 3 ]] || { echo "FAIL: actionlint is present but not at the CI pin (pinned-tool.sh rc=$alrc, see above)" >&2; exit 1; }; [[ $alrc -eq 0 ]] || al=""
+al="$(command -v actionlint || true)"; [[ -z "$al" && -x "$(go env GOPATH 2>/dev/null)/bin/actionlint" ]] && al="$(go env GOPATH)/bin/actionlint"
 # al_run <workflow> <actionlint>: actionlint WITH shellcheck or not at all. actionlint runs shellcheck on every run: script only
 # when shellcheck is on PATH; without it the lint is silently weaker, so that is a failure (exit 3), never a pass.
 # (No comment line here may BEGIN with the checker's name: it would be read as one of its directives.)

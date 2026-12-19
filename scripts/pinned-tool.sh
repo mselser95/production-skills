@@ -15,7 +15,7 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 tool="${1:-}"
 case "$tool" in gitleaks|actionlint|shellcheck) ;; *) echo "pinned-tool: usage: pinned-tool.sh <gitleaks|actionlint|shellcheck>" >&2; exit 64 ;; esac
 want=$(awk -F'\t' -v t="$tool" '$0 !~ /^#/ && $1 == t { print $2; exit }' "$root/benchmarks/tool-pins.tsv")
-[[ -n "$want" ]] || { echo "pinned-tool: FAIL: no $tool row in benchmarks/tool-pins.tsv (no pin to resolve against)" >&2; exit 2; }
+[[ "$want" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "pinned-tool: FAIL: no (or a malformed) $tool row in benchmarks/tool-pins.tsv (no pin to resolve against)" >&2; exit 2; }
 semver() { sed -n 's/^v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' | head -n1; }
 version_of() { # version_of <bin> -> bare x.y.z or empty
   local v=""
@@ -42,10 +42,10 @@ override="${!upper:-}"
 seen=""; found=""; none=1
 consider() { # consider <path>: sets $found when at the pin; records what was seen otherwise
   local p="$1" got
-  [[ -n "$p" && -f "$p" && -x "$p" ]] || return 1
+  [[ "$p" == /* && -f "$p" && -x "$p" ]] || return 1   # absolute only: a relative PATH entry (`.`, empty) is cwd, never a pin
   none=0; got=$(version_of "$p")
   [[ "$seen" == *"$p reports"* ]] && return 1
-  if [[ "$got" == "$want" ]]; then found="$p"; return 0; fi
+  if [[ -n "$got" && -n "$want" && "$got" == "$want" ]]; then found="$p"; return 0; fi
   seen="$seen"$'\n'"  $p reports ${got:-no version}"; return 1
 }
 if [[ -n "$override" ]]; then

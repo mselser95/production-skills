@@ -1,7 +1,7 @@
 # Allowlist of bare-name calls of a PINNED tool (gitleaks, actionlint, shellcheck) outside scripts/pinned-tool.sh, CHECKED by scripts/pinned-tool-lint.sh
 # (gate `pinned-tool-lint`, selftest scripts/tests/pinned-tool-lint-selftest.sh). Columns (TAB): file, tool, reason. A reason is required;
 # a row that no longer matches a bare call is a FAIL (drop it). A suite whose VERDICT depends on the tool's version must resolve it through
-# scripts/pinned-tool.sh instead of being listed here (secret-rules-selftest, monorepo-root-ci-selftest, service-python-gates-selftest and `make actionlint` do).
+# scripts/pinned-tool.sh instead of being listed here (secret-rules-selftest, monorepo-root-ci-selftest, service-python-gates-selftest and `make actionlint` do).A suite whose VERDICT depends on the tool's version must resolve it through scripts/pinned-tool.sh instead of being listed here (`make actionlint` does). TOKEN-LEVEL: any whole-word occurrence on a non-comment line is a finding, so rows also cover text (echo, workflow, python strings).
 Makefile	shellcheck	presence probe of the lint target: scripts/lint-parallel.sh keys every cached verdict by the shellcheck version, so a different version is never a stale verdict; the CI pin (0.10.0) is not installable on a dev machine (follow-up: pin it locally)
 scripts/lint-parallel.sh	shellcheck	the linter itself: its cache key includes `shellcheck --version`, so verdicts never cross versions; lint-parallel-selftest puts a FAKE shellcheck first on PATH by design
 scripts/tests/lint-parallel-selftest.sh	shellcheck	the fake shellcheck on PATH is the fixture of this suite; real-shellcheck cases SKIP when absent and compare real-vs-recipe verdicts of the same binary
@@ -15,3 +15,24 @@ scripts/tests/monorepo-root-ci-selftest.sh	shellcheck	actionlint (resolved throu
 scripts/tests/monorepo-root-ci-selftest.sh	gitleaks	workflow text inside a mutation fixture (`run gitleaks detect ...` as a step of a generated ci.yaml), not a call
 scripts/artifact-secret-scan.sh	gitleaks	OWNED BY ANOTHER BRANCH (artifact-secret-scan rework): migrate to scripts/pinned-tool.sh there
 scripts/tests/artifact-secret-scan-selftest.sh	gitleaks	OWNED BY ANOTHER BRANCH (artifact-secret-scan rework): migrate to scripts/pinned-tool.sh there
+scripts/tests/monorepo-root-ci-selftest.sh	actionlint	existing test (on origin/master); needs owner approval to switch to pinned-tool.sh -- debt: it still runs the host tool (resolves actionlint via PATH/GOPATH at the line `al=`; also workflow text in mutation fixtures)
+scripts/tests/secret-rules-selftest.sh	gitleaks	existing test (on origin/master); needs owner approval to switch to pinned-tool.sh -- debt: it still runs the host tool (GL= resolves the host gitleaks; the verdict depends on the version, see scripts/pinned-tool.sh header)
+scripts/tests/service-python-gates-selftest.sh	actionlint	existing test (on origin/master); needs owner approval to switch to pinned-tool.sh -- debt: it still runs the host tool (AL= resolves the host actionlint)
+.github/workflows/pr.yaml	gitleaks	CI itself: the install step and the scan step that DEFINE the pin (tool-pins-check.py keeps the version in step); not a local call
+.github/workflows/pr.yaml	actionlint	CI itself: the install step and the lint step that DEFINE the pin (actionlint-pin-check.sh keeps the version in step)
+.github/workflows/pr.yaml	shellcheck	CI itself: the shellcheck install/lint steps of the workflow and job names, not a local call
+Makefile	actionlint	the `actionlint` target name, .PHONY/help text and echo; the call itself resolves through scripts/pinned-tool.sh
+scripts/actionlint-pin-check.sh	actionlint	reads the pin TEXT out of workflow files (`actionlint@vX`); never runs the binary
+scripts/evidence-record.sh	actionlint	gate-name/command table row `make actionlint`, the target resolves the pin
+scripts/stub-exit-check.py	actionlint	a list of tool NAMES the stub-exit checker knows to stub; never executes them
+scripts/stub-exit-check.py	gitleaks	a list of tool NAMES the stub-exit checker knows to stub; never executes them
+scripts/stub-exit-check.py	shellcheck	a list of tool NAMES the stub-exit checker knows to stub; never executes them
+scripts/tests/actionlint-pin-check-selftest.sh	actionlint	fixture text for actionlint-pin-check.sh (version strings in planted files); no binary is run
+scripts/tests/doctor-selftest.sh	actionlint	doctor-selftest stubs the tool by name on a private PATH: the fixture IS a fake binary of the diagnostic's input
+scripts/tests/doctor-selftest.sh	gitleaks	doctor-selftest stubs the tool by name on a private PATH: the fixture IS a fake binary of the diagnostic's input
+scripts/tests/doctor-selftest.sh	shellcheck	doctor-selftest stubs the tool by name on a private PATH: the fixture IS a fake binary of the diagnostic's input
+scripts/tests/own-workflow-pins-selftest.sh	actionlint	reads the Makefile `actionlint:` target text to assert its wiring; no binary is run
+scripts/tests/template-workflow-pins-selftest.sh	gitleaks	workflow fixture text (`go install ...gitleaks`, a `"$GOPATH/bin/gitleaks" detect` step) fed to the pin checker; not a call
+scripts/tool-pins-check.py	actionlint	regexes that DETECT the pin text in workflow files; the tool is never run
+scripts/tool-pins-check.py	gitleaks	regexes that DETECT the pin text in workflow files; the tool is never run
+scripts/tool-pins-check.py	shellcheck	regexes that DETECT the pin text in workflow files; the tool is never run

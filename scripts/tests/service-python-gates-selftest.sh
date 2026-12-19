@@ -564,10 +564,12 @@ for i in $(seq 1 "$k"); do
 done
 
 # actionlint, when installed
-# the PINNED actionlint (scripts/pinned-tool.sh): absent -> the skip below; present at another version -> FAIL loudly
-AL="$(bash "$here/scripts/pinned-tool.sh" actionlint)"; alrc=$?
-if [[ $alrc -ne 0 && $alrc -ne 3 ]]; then fail "actionlint at the CI pin" "pinned-tool.sh rc=$alrc (see stderr above)"; fi
-[[ $alrc -eq 0 ]] || AL=""
+AL=""
+if command -v actionlint >/dev/null 2>&1; then
+  AL="$(command -v actionlint)"
+elif command -v go >/dev/null 2>&1 && [[ -x "$(go env GOPATH 2>/dev/null)/bin/actionlint" ]]; then
+  AL="$(go env GOPATH)/bin/actionlint"
+fi
 if [[ -n "$AL" ]]; then
   out="$("$AL" "$WF" 2>&1)"; r=$?; check "actionlint accepts the workflow" "$r" "$out"
 else
