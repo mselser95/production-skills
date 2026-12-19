@@ -490,6 +490,48 @@ if ! printf '%s\n' "$fail8" | grep -q '^BAD\|Traceback' && (( n8 == 16 )); then
   pass=$((pass+n8)); echo "  ok    p346c env --split-string: $n8 cases (8 rows ask, each is muted by reverting the fix in the source; 8 ordinary uses allow)"
 else bad=$((bad+1)); echo "  FAIL  p346c env --split-string ($n8 ok): $(printf '%s\n' "$fail8" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
+# p346d: once an unmodelled wrapper option was seen (`inexact`), NO shortcut may allow. unwrap() has exactly one early
+# `return` inside its loop (`command -v`); `env -S'rm -rf /x' command -v f` slipped through it (GNU env splits the -S string
+# and appends the rest). Each row asks, and is allowed again when the `not inexact` guard is removed from the SOURCE.
+fail9=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg9_good")
+old = 'elif b == "command" and not inexact and i + 1'
+assert src.count(old) == 1
+mut = load(src.replace(old, 'elif b == "command" and i + 1'), "dg9_mut")
+P = "/Users/x/proj"
+rows = [("env -S short", "env -S'rm -rf /etc/x' command -v foo"),
+        ("env --split-string=", "env --split-string='rm -rf /etc/x' command -v foo"),
+        ("env --split abbreviation", "env --split='rm -rf /etc/x' command -v foo"),
+        ("env -iS cluster", "env -iS'rm -rf /etc/x' command -v foo"),
+        ("command -pv", "env -S'rm -rf /etc/x' command -pv foo"),
+        ("command -V", "env -S'rm -rf /etc/x' command -V foo"),
+        ("command -pV", "env -S'rm -rf /etc/x' command -pV foo"),
+        ("under sudo", "sudo env -S'rm -rf /etc/x' command -v foo")]
+for name, cmd in rows:
+    base_ok = good.decide(cmd, P) is not None
+    red = mut.decide(cmd, P) is None
+    print("%s %s base-asks=%s guard-removed-allows=%s" % ("OK" if base_ok and red else "BAD", name, base_ok, red))
+for cmd in ["command -v foo", "command -pv foo", "env -i command -v foo", "env A=1 command -V foo", "nice -n 5 command -v foo"]:
+    print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
+# every other path out of unwrap() after wrapper parsing asks when inexact: no program after the option, or an exec/nohup/time chain
+for cmd in ["env -S'rm -rf /etc/x' exec -ca n", "env -S'rm -rf /etc/x' nohup", "env -S'rm -rf /etc/x' time", "env -S'rm -rf /etc/x' builtin", "env -S'rm -rf /etc/x' exec"]:
+    print("%s inexact chain asks: %s" % ("OK" if good.decide(cmd, P) is not None else "BAD", cmd))
+PY
+)
+n9=$(printf '%s\n' "$fail9" | grep -c '^OK ')
+if ! printf '%s\n' "$fail9" | grep -q '^BAD\|Traceback' && (( n9 == 18 )); then
+  pass=$((pass+n9)); echo "  ok    p346d inexact blocks every shortcut: $n9 cases (8 rows ask and are muted by removing the guard; 5 ordinary uses allow; 5 chains ask)"
+else bad=$((bad+1)); echo "  FAIL  p346d inexact shortcut ($n9 ok): $(printf '%s\n' "$fail9" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
+
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
 echo "destructive-guard selftest: ok -- $pass case(s)"

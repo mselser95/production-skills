@@ -1540,3 +1540,6 @@ ask	p346c-env-split-string	feature	env --split-string='rm -rf /etc/x'
 ask	p346c-env-split-string	feature	env --split='rm -rf /etc/x'
 ask	p346c-env-split-string	feature	env -S'rm -rf /etc/x'
 ask	p346c-env-split-string	feature	env -iS'rm -rf /etc/x'
+# p346d: an unmodelled wrapper option blocks the `command -v` shortcut
+ask	p346d-env-split-command-v	feature	env -S'rm -rf /etc/x' command -v foo
+ask	p346d-env-split-command-v	feature	env --split-string='rm -rf /etc/x' command -v foo

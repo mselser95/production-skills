@@ -669,8 +669,8 @@ def unwrap(seg):
             opt_wrapper = True
             while i < len(seg) and seg[i].startswith("-"):
                 i += 1
-        elif b == "command" and i + 1 < len(seg) and seg[i + 1] in ("-v", "-V", "-pv", "-pV"):
-            return [], False, None, why  # `command -v NAME` looks a name up: it runs nothing
+        elif b == "command" and not inexact and i + 1 < len(seg) and seg[i + 1] in ("-v", "-V", "-pv", "-pV"):
+            return [], False, None, why  # `command -v NAME` looks a name up: it runs nothing -- unless an earlier unmodelled wrapper option (`env -S'rm -rf /x' command -v f`) may have hidden the program: then no shortcut
         elif b == "exec":
             i += 1
             while i < len(seg) and seg[i].startswith("-"):
