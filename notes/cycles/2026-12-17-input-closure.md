@@ -37,3 +37,15 @@ verdicts are `ok` (the proposal covers every read: it may be committed as the ro
 output names the missing paths: widen it, and count it as a static miss in the next version of this script), `UNTRACED`/`TRACE-FAULT`
 (no verdict). Commit only rows with `ok`; copy the TOOL columns from that CI trace output, never from the local run. Order the job by
 `weight x (rate of selection)` so the heaviest suites are confirmed first.
+
+## Confirmation tool (operator steps)
+`scripts/suite-inputs-confirm.sh [--root DIR] [--tsv FILE] [<suite>...]` automates the step above: it runs the proposer, writes a scratch
+tsv (each proposal plus the `tool:*` / `@git` / `@plain-strace` / `@warm-go` columns of the current real row, and the shared `@tools`
+row), refuses a proposal that is `.`, calls `suite-inputs-check.sh --tsv <scratch>`, and prints per suite `CONFIRMED` with the
+ready-to-paste tsv line, `KEEP-DOT` with the undeclared reads, or `UNVERIFIED` (no verdict). Without strace it exits 64: this Mac cannot run it.
+It never writes `benchmarks/suite-inputs.tsv`; pasting a CONFIRMED line is a human step.
+Operator steps: (1) run it on a Linux host with strace, no suite named (every unmeasured row), or (2) let CI trace the proposed rows one
+at a time after master is green. Paste only CONFIRMED lines; copy the TOOL columns from the CI trace, not the local run.
+One clean trace is weaker than proof for a suite that branches on env or data: it covers the path that run took. Prefer
+confirming such a suite under both of its branches (or keep its row `.`) before narrowing.
+Selftest: `scripts/tests/suite-inputs-confirm-selftest.sh` (stub proposer and tracer; two mutations -> RED).

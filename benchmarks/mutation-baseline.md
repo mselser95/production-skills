@@ -168,6 +168,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `suite-inputs-check-selftest.sh` | 85 |
 | `suite-inputs-shards-selftest.sh` | 2 |
 | `suite-input-closure-selftest.sh` | 23 |
+| `suite-inputs-confirm-selftest.sh` | 9 |
 | `shard-model-selftest.sh` | 62 |
 | `report-cost-selftest.sh` | 18 |
 | `sqs-terraform-contract-selftest.sh` | 4 |

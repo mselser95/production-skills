@@ -235,3 +235,4 @@ scripts/tests/skill-frontmatter-lint-selftest.sh	.
 scripts/tests/skill-impact-selftest.sh	.
 scripts/tests/validate-findings-selftest.sh	.
 scripts/tests/suite-input-closure-selftest.sh	.
+scripts/tests/suite-inputs-confirm-selftest.sh	.
