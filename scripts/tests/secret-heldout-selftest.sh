@@ -161,12 +161,32 @@ check "stub scanner that cats its files to stdout: measure.sh output holds 0 cor
 check "stub scanner that cats its files to stderr: measure.sh output holds 0 corpus files" 0 "$(leaks "$hd/measure.sh" "$S/cat-err.sh")"
 bash "$hd/measure.sh" --seed 33 --n 30 bash "$S/cat-out.sh" >/dev/null 2>&1; check "a scanner that writes to stdout fails measure.sh closed (exit 4)" 4 "$?"
 check "a silent scanner is not failed closed" 0 "$(bash "$hd/measure.sh" --seed 33 --n 30 true >/dev/null 2>&1; echo $?)"
-mutm 's# >"$T/scanner.out" 2>/dev/null##; s#>"\$T/scanner.out" 2>/dev/null##'
+mutm 's# >"$W/scanner.out" 2>/dev/null##; s#>"\$W/scanner.out" 2>/dev/null##'
 check "the stdout mutation really dropped the redirect" 1 "$(grep -c 'scanner.out" 2>/dev/null' "$S/mut/measure.sh" | awk '{print ($1==0)?1:0}')"
 check "MUTANT redirect dropped, stdout stub: corpus bytes leak (RED on the leak check)" 1 "$([[ $(leaks "$S/mut/measure.sh" "$S/cat-out.sh") -gt 0 ]] && echo 1 || echo 0)"
 mutm 's# 2>/dev/null; r=#; r=#'
 check "the stderr mutation really dropped the redirect" 1 "$(grep -c '2>/dev/null; r=' "$S/mut/measure.sh" | awk '{print ($1==0)?1:0}')"
 check "MUTANT stderr redirect dropped, stderr stub: corpus bytes leak (RED on the leak check)" 1 "$([[ $(leaks "$S/mut/measure.sh" "$S/cat-err.sh") -gt 0 ]] && echo 1 || echo 0)"
+
+# ---- parallel pool: aggregate is order-independent and equals the serial one; a failed worker fails the run (exit 5); mutants are RED -----
+P="$T/par"; mkdir -p "$P"
+printf '#!/usr/bin/env bash\nsleep 0.0$((RANDOM %% 5))\nh=$(cksum < "$1" | cut -d" " -f1)\n[[ $((h %% 2)) -eq 0 ]] && exit 0 || exit 1\n' > "$P/jit.sh"
+printf '#!/usr/bin/env bash\nkill -9 $PPID\nsleep 5\n' > "$P/die.sh"
+printf '#!/usr/bin/env bash\n[[ $(( $(cksum < "$1" | cut -d" " -f1) %% 2 )) -eq 0 ]] && echo noisy\nexit 0\n' > "$P/noisy1.sh"
+jm() { bash "${3:-$hd/measure.sh}" --jobs "$1" --seed 387 --n 60 bash "$2" 2>&1; }
+check "serial (--jobs 1) and 4 workers print byte-identical reports" "$(jm 1 "$P/jit.sh" | cksum)" "$(jm 4 "$P/jit.sh" | cksum)"
+check "a second 4-worker run (other scheduling) prints the same report" "$(jm 4 "$P/jit.sh" | cksum)" "$(jm 4 "$P/jit.sh" | cksum)"
+check "the jitter scanner flags a non-trivial share (the order check is not blind)" 1 "$([[ $(jm 1 "$P/jit.sh" | grep -c '%') -gt 0 && $(jm 1 "$P/jit.sh" | cksum) != $(jm 1 true | cksum) ]] && echo 1 || echo 0)"
+check "HELDOUT_JOBS env selects the pool too (same report)" "$(jm 1 "$P/jit.sh" | cksum)" "$(HELDOUT_JOBS=3 bash "$hd/measure.sh" --seed 387 --n 60 bash "$P/jit.sh" 2>&1 | cksum)"
+check "a non-numeric --jobs is refused (exit 2)" 2 "$(bash "$hd/measure.sh" --jobs x --seed 1 --n 30 true >/dev/null 2>&1; echo $?)"
+check "a worker that dies fails the run closed (exit 5)" 5 "$(jm 4 "$P/die.sh" >/dev/null; echo $?)"
+check "a dying worker leaves no report on stdout (no family table)" 0 "$(bash "$hd/measure.sh" --jobs 4 --seed 387 --n 60 bash "$P/die.sh" 2>/dev/null | grep -c '^family\|^ALL')"
+check "a single serial worker that dies also fails (exit 5)" 5 "$(jm 1 "$P/die.sh" >/dev/null; echo $?)"
+check "scanner stdout in only one worker's cases: exit 4" 4 "$(jm 4 "$P/noisy1.sh" >/dev/null; echo $?)"
+check "scanner stdout in one worker prints a count only (no corpus path, no 'noisy')" 0 "$(jm 4 "$P/noisy1.sh" | grep -c 'noisy\|/corpus/')"
+mutm 's#\[\[ "\$wfail" -eq 0 \]\]#[[ 1 -eq 1 ]]#'
+check "the worker-failure mutation really replaced the guard" 1 "$(grep -c '"\$wfail" -eq 0' "$S/mut/measure.sh" | awk '{print ($1==0)?1:0}')"
+check "MUTANT ignoring a worker failure: the dying worker no longer exits 5 (RED on the exit-5 check)" 0 "$(jm 4 "$P/die.sh" "$S/mut/measure.sh" >/dev/null; echo $?)"
 
 # ---- score.py n=0: no division, NaN interval, "n/a (0 cases)"; mutants are RED ---------------------------------------------------------
 zero() { python3 -I -B -c "

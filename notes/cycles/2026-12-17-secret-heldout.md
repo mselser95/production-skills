@@ -18,9 +18,11 @@ snapshot of one seed, not a threshold.
 - Decoys, one per positive in every family, in the same carriers and under the same key names: placeholders, `*EXAMPLE*` keys, hashes, UUIDs,
   high-entropy non-secrets (neutral key names only), public-key and certificate blocks, REDACTED and truncated private-key blocks, credential-free,
   placeholder-credential and templated DB URLs, masked, env-referenced and bcrypt passwords.
-- `measure.sh [--reveal] [--seed N] [--n N] SCANNER_CMD`: SCANNER_CMD gets one case's files as arguments, non-zero exit = flagged. AGGREGATE ONLY:
+- `measure.sh [--reveal] [--seed N] [--n N] [--jobs N] SCANNER_CMD`: SCANNER_CMD gets one case's files as arguments, non-zero exit = flagged. AGGREGATE ONLY:
   recall and precision with Wilson 95 percent intervals per family. `--reveal` (which cases missed) refuses unless `HELDOUT_OWNER=1`. Labels live
-  outside the corpus the scanner sees; case ids are opaque.
+  outside the corpus the scanner sees; case ids are opaque. Cases are scanned by a bounded worker pool (`--jobs` / `HELDOUT_JOBS`, default min(nproc, 4)),
+  each worker with its own stdout capture; the report is independent of scheduling, and any failed worker exits 5 with no partial report. Gitleaks 8.21.2,
+  seed 387 n=480: 13 s wall parallel (serial was over 9 minutes); n=60 serial and parallel reports are byte-identical.
 
 ## Aggregate numbers (seed 387)
 
