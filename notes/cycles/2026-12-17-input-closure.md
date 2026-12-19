@@ -19,12 +19,12 @@ cases, sibling, check-measured, a mutation that drops the transitive step -> RED
 Run: `python3 -I -B scripts/suite-input-closure.py --check-measured --summary > proposals.tsv` (about 35 s, no strace).
 
 ## Numbers (master 388940f0, 60 first-parent commits, changed files = `git diff <c>^1 <c>`, weights from selftest-weights.tsv)
-- Narrowable of the 188 unmeasured: 49 (the other 139 stay `.`; the top reasons are a glob over the repo root, `--show-toplevel`
-  in a shared probe, `git ls-files`). 56 of 217 suites have a narrow proposal counting the measured ones.
-- Per-commit CPU-s over the last 60 commits: registry now 4269, if the 49 proposals held 3294 (-23%). The big mass is still `.`: the
-  closure of the shared probes (check-registries, acceptance-coverage, assemble.py) reads the repo tree.
+- Current figures (tool output at 2800b793, 219 suites): 190 unmeasured (a `.` column, weight 4199 of 4693 CPU-s), 23 narrowable; per-commit
+  CPU-s over the last 60 commits: registry now 4275.8, if the 23 proposals held 3477.9 (about -19%). The first run said 49 narrowable and 3294;
+  the number fell because two fixes made the tool stricter: a path word with a variable it cannot bind (632ee3c0) and a non-literal argument
+  to a positional-reading script (2800b793) now force `.` instead of a path closure that missed reads.
 - SAFETY: 29 suites already have a measured narrow row, 94 measured paths. Static misses (a measured path the proposal does not
-  cover): 0 of 29 suites, 0 of 94 paths. Only 7 of the 29 get a non-`.` proposal, so that check alone is weak; the stricter
+  cover): 0 of 29 suites, 0 of 94 paths (re-run at 2800b793: still 0). Only 7 of the 29 get a non-`.` proposal, so that check alone is weak; the stricter
   `--check-measured --force-paths` (print the path closure even where a reason says `.`) is also 0 of 94. One miss showed up on the
   way (a failed stat of `scripts/check-registries.sh`, which does not exist in this tree) and the missing-script rule fixed it.
   The bar "zero misses" holds, but 29 rows is a small sample and the registry's narrow rows are the easy suites: the confirmation
