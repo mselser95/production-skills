@@ -133,4 +133,26 @@ PYEND
 out="$(est estimate "$tmp/c.yaml" "$tmp/hist-bad.jsonl" --margin 1.0 --cap 1.0)"
 [[ "$out" == *"cost-unknown 3"*"mean 0.4857 p90 1.0000"*"p90-based USD 2.00"* ]] && pass "history: -5, NaN, Infinity count at the cap 1.0 (mean 0.4857, p90 1.00), not lowering the estimate" || fail "history invalid" "$out"
 out="$(est gate "$tmp/c.yaml" "$tmp/hist-bad.jsonl" --margin 1.0 --cap 1.0 --run-cap 1.9)"; want "gate: invalid history costs raise the p90 to the cap, so 2.00 > run cap 1.90 -> REFUSED" 2 "$?" "$out" "exceeds the run cap"
+# --- ext-ab.sh end to end on a REAL-corpus (generated, scratch) task: the cost gate refuses BEFORE run.sh, by behaviour ---
+mkg() { # <name> [ext-ab.sh to use]: a scratch eval tree with one corpus task, its controls, a prereg whose grader digests are generated, a stub run.sh
+  local X="$tmp/$1/benchmarks/eval"; mkdir -p "$X/lib" "$X/corpus/prod-spec/t1/controls"; cp "$E"/lib/*.py "$X/lib/"; cp "$E/estimate_cost.py" "$X/"; cp "${2:-$E/ext-ab.sh}" "$X/ext-ab.sh"
+  printf '#!/usr/bin/env bash\necho "STUBRAN $*" >&2\nexit 0\n' >"$X/run.sh"; printf '#!/usr/bin/env bash\necho ok\n' >"$X/lib/authcheck.sh"
+  echo '{"max_budget_usd": 2.0}' >"$X/corpus/prod-spec/t1/task.json"; echo '#!/bin/sh' >"$X/corpus/prod-spec/t1/grade.sh"
+  echo p >"$X/corpus/prod-spec/t1/controls/positive.md"; echo n >"$X/corpus/prod-spec/t1/controls/negative.md"
+  python3 -I -B "$X/lib/prereg.py" template "$X/corpus" "h" arm 1 claude 2026-12-17 prod-spec/t1 >"$X/prereg.yaml"; echo "$X"; }
+printf '{"task": "t1", "skill": "prod-spec", "kind": "plan-x", "arm": "skill", "rep": 1, "cost_usd": 1.0}\n' >"$tmp/gh.jsonl"
+# 1 task x 2 arms x n 1 = 2 cells, history 1.0 per cell, margin 1.2 -> p90 estimate USD 2.40
+ea() { # <X> <cap> [env...]: run ext-ab.sh with the prereg and the history
+  local X="$1" c="$2"; shift 2; (cd "$X" && env EVAL_LIVE=1 EVAL_PREREG="$X/prereg.yaml" "$@" bash "$X/ext-ab.sh" "$tmp/gout.jsonl" "$c" 1 -- "$X/corpus/prod-spec/t1" 2>&1); }
+X="$(mkg g1)"; out="$(ea "$X" 3.5 EVAL_COST_HISTORY="$tmp/gh.jsonl")"
+[[ "$out" == *"gate ok"* && "$out" == *STUBRAN* ]] && pass "ext-ab.sh e2e: p90 estimate 2.40 <= cap 3.50 proceeds to run.sh (control)" || fail "ext-ab e2e below-cap control" "$out"
+out="$(ea "$X" 2.0 EVAL_COST_HISTORY="$tmp/gh.jsonl")"
+[[ "$out" == *"exceeds the run cap USD 2.00"* && "$out" == *"REFUSING"* && "$out" != *STUBRAN* ]] && pass "ext-ab.sh e2e: p90 estimate 2.40 > cap 2.00 is REFUSED and run.sh was never called" || fail "ext-ab e2e over-cap" "$out"
+out="$(ea "$X" 3.5)"; [[ "$out" == *"REFUSING -- set EVAL_COST_HISTORY"* && "$out" != *STUBRAN* ]] && pass "ext-ab.sh e2e: no EVAL_COST_HISTORY is REFUSED before run.sh" || fail "ext-ab e2e no history" "$out"
+: >"$tmp/gempty.jsonl"; out="$(ea "$X" 3.5 EVAL_COST_HISTORY="$tmp/gempty.jsonl")"; [[ "$out" == *"REFUSING"* && "$out" != *STUBRAN* ]] && pass "ext-ab.sh e2e: an uncomputable estimate (empty history) is REFUSED before run.sh" || fail "ext-ab e2e empty history" "$out"
+# MUT:no-gate-call -- the gate call in ext-ab.sh replaced by `true`: the over-cap run starts
+sed 's|python3 -I -B "\$here/estimate_cost.py" gate|true|' "$E/ext-ab.sh" >"$tmp/ext-ab.m5.sh"
+cmp -s "$E/ext-ab.sh" "$tmp/ext-ab.m5.sh" && fail "MUT:no-gate-call did not apply" ""
+X="$(mkg g2 "$tmp/ext-ab.m5.sh")"; out="$(ea "$X" 2.0 EVAL_COST_HISTORY="$tmp/gh.jsonl")"
+[[ "$out" == *STUBRAN* ]] && pass "MUT:no-gate-call in ext-ab.sh starts the over-cap run (the e2e REFUSED case above is RED on it)" || fail "MUT:no-gate-call still refused" "$out"
 echo "$ok ok, $failed failed"; [[ $failed -eq 0 && $ok -gt 0 ]]
