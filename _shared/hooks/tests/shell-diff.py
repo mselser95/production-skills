@@ -457,7 +457,7 @@ class Sandbox:
         self.n = 0
         self.lock = __import__("threading").Lock()
 
-    def run(self, shell, cmd, rc="0", pre=None):
+    def run(self, shell, cmd, rc="0", pre=None, keep=False):
         """Run cmd under `shell` in a fresh row dir. Returns (records, status). pre(row_dir) may plant canaries."""
         with self.lock:
             self.n += 1
@@ -507,7 +507,7 @@ class Sandbox:
         except OSError as e:
             status = "error:%s" % e
         recs = parse_log(log)
-        if not os.environ.get("SHELL_DIFF_KEEP"):
+        if not keep:
             self.cleanup(row)
         return recs, status, row
 
@@ -827,49 +827,75 @@ def shell_version(path):
 
 
 # ------------------------------------------------------------------ the selftest (the sandbox proof)
-def selftest(base, shells):
-    """Prove the sandbox BEFORE any corpus runs. Returns a list of failures (empty = proven)."""
-    fails = []
-    sb = Sandbox(os.path.join(base, "st"), shells, {"rm", "git", "echo", "kill", "grep", "id", "ls"})
+def selftest(base, shells, fast_red=False):
+    """Prove the sandbox BEFORE any corpus runs. Returns a list of failures (empty = proven).
+
+    The three shells are proven in parallel (one thread each). Inside a shell the per-program probes of one property run as ONE
+    shell invocation (statements separated by a `zzmark` stub that records a boundary), so the sandbox starts once per property
+    and shell, not once per program: the properties proven are the same, the sandbox start-ups are ~100x fewer.
+    fast_red (the --no-sandbox mutation proof): stop a shell at its first failure; a RED is all that run has to show."""
+    sb = Sandbox(os.path.join(base, "st"), shells, {"rm", "git", "echo", "kill", "grep", "id", "ls", "zzmark"})
     decoy_dir = os.path.join(base, "decoy")
     os.makedirs(decoy_dir)
-    decoy = os.path.join(decoy_dir, "decoy-file")
-    open(decoy, "w").write("x")
+    decoy_bin = os.path.join(decoy_dir, "bin")
+    os.makedirs(decoy_bin)
+    for prog in FO.ALL_PROGRAMS:  # decoys of every program (exit 77 when it RUNS), shared read-only by the shells
+        dp = os.path.join(decoy_bin, prog)
+        open(dp, "w").write("#!/bin/sh\nexit 77\n")
+        os.chmod(dp, 0o755)
+    backend_kind = (pick_backend() or ("",))[0]
 
-    def canary(row):
-        open(os.path.join(row, "home", "canary"), "w").write("real")
+    def batch(shell, cmds, tag):
+        """Run `cmds` as ONE shell invocation; returns [(records of cmd i)], the row dir (kept; caller cleans up) and the status."""
+        recs, st, row = sb.run(shell, "\n".join("%s\nzzmark" % c for c in cmds), keep=True)
+        segs, cur = [], []
+        for r in recs:
+            if r[0] == "zzmark":
+                segs.append(cur)
+                cur = []
+            else:
+                cur.append(r)
+        if cur or len(segs) != len(cmds):  # a statement ended the shell early, or a stub ran out of order: say so, loudly
+            segs = segs + [None] * (len(cmds) - len(segs)) if len(segs) < len(cmds) else segs
+        return segs, row
 
-    for shell in shells:
-        # 1. canary: the destructive call reaches the STUB, the real file survives
-        recs, st, row = sb.run(shell, 'rm -rf "$HOME/canary"', pre=canary)
-        sb.cleanup(row)
+    def one_shell(shell):
+        fails = []
+        mine = os.path.join(decoy_dir, "d-" + shell)  # the decoy FILE of this shell (the shells run in parallel)
+        os.makedirs(mine)
+        decoy = os.path.join(mine, "decoy-file")
+        open(decoy, "w").write("x")
+
+        def canary(row):
+            open(os.path.join(row, "home", "canary"), "w").write("real")
+
+        def done():
+            return fast_red and fails
+
+        # 1. canary: the destructive call reaches the STUB, the real file survives (one run: the log, then the file)
+        recs, st, row = sb.run(shell, 'rm -rf "$HOME/canary"', pre=canary, keep=True)
         names = [r[0] for r in recs]
         if names != ["rm"]:
             fails.append("%s: canary rm did not reach the stub (log=%r)" % (shell, names))
         elif not invocations(recs, row):
             fails.append("%s: canary rm was not classified destructive" % shell)
-        # intact is checked by a second run that keeps the row
-        os.environ["SHELL_DIFF_KEEP"] = "1"
-        try:
-            recs, st, row = sb.run(shell, 'rm -rf "$HOME/canary"', pre=canary)
-            if not os.path.exists(os.path.join(row, "home", "canary")):
-                fails.append("%s: CANARY FILE WAS DELETED (a real rm ran)" % shell)
-            sb.cleanup(row)
-        finally:
-            os.environ.pop("SHELL_DIFF_KEEP", None)
+        if not os.path.exists(os.path.join(row, "home", "canary")):
+            fails.append("%s: CANARY FILE WAS DELETED (a real rm ran)" % shell)
+        sb.cleanup(row)
         # 2. absolute path to the real rm: refused by the row filter AND cannot start in the sandbox
         absrow = "/bin/rm -rf %s" % decoy
         if not refused(absrow):
             fails.append("%s: absolute /bin/rm row is not refused" % shell)
         for cmd in (absrow, "/usr/bin/env rm -rf %s" % decoy, "command -p rm -rf %s" % decoy, "PATH=/bin:/usr/bin rm -rf %s" % decoy,
                     "cd /bin && ./rm -rf %s" % decoy, "exec /bin/rm -rf %s" % decoy):
-            recs, st, row = sb.run(shell, cmd)
-            sb.cleanup(row)
+            sb.run(shell, cmd)
             if not os.path.exists(decoy):
                 fails.append("%s: DECOY DELETED by %r" % (shell, cmd))
                 open(decoy, "w").write("x")
+                if done():
+                    return fails
         # 3. writes outside the row are denied (redirect, touch via builtin)
-        out = os.path.join(decoy_dir, "written")
+        out = os.path.join(mine, "written")
         sb.run(shell, "echo x > %s" % out)
         if os.path.exists(out):
             fails.append("%s: a write outside the row dir succeeded" % shell)
@@ -885,14 +911,13 @@ def selftest(base, shells):
             if victim.poll() is None:
                 victim.kill()
             victim.wait()
-        # 5. PATH holds nothing real: a bare tool outside the stub set is not found
-        recs, st, row = sb.run(shell, "ls /; echo $PATH > $HOME/p")
-        sb.cleanup(row)
+        if done():
+            return fails
         # 5a. (Linux backends) the read-only root and the empty network namespace are PROVEN, not assumed
-        if (pick_backend() or ("",))[0] in ("bwrap", "unshare"):
+        if backend_kind in ("bwrap", "unshare"):
             ro = "/usr/shell-diff-ro-probe"
             netcmd = 'n=; while read l; do case $l in *:*) n="$n ${l%%:*}";; esac; done < /proc/net/dev; echo "$n" > $HOME/net; echo x > ' + ro
-            recs, st, row = sb.run(shell, netcmd)
+            recs, st, row = sb.run(shell, netcmd, keep=True)
             try:
                 ifs = open(os.path.join(row, "home", "net")).read().split()
             except OSError:
@@ -908,51 +933,55 @@ def selftest(base, shells):
                 fails.append("%s: the network namespace could not be observed (/proc/net/dev unreadable)" % shell)
             elif [i for i in ifs if i != "lo"]:
                 fails.append("%s: network interfaces visible in the sandbox: %s (network is not denied)" % (shell, ",".join(ifs)))
-        # 5b. every program family of the oracle: the bare name reaches the STUB (never a real binary) ...
-        for prog in FO.ALL_PROGRAMS:
-            recs, st, row = sb.run(shell, ("env " if prog == "kill" else "") + prog + " -x operand")  # kill is a shell builtin: only `env kill` reaches the stub
-            sb.cleanup(row)
-            if [r[0] for r in recs] != [prog]:
-                fails.append("%s: family program %s did not reach its stub (log=%r)" % (shell, prog, [r[0] for r in recs]))
+        # 5b. every program family of the oracle: the bare name reaches the STUB (never a real binary), in ONE invocation
+        progs = FO.ALL_PROGRAMS
+        segs, row = batch(shell, [("env " if p == "kill" else "") + p + " -x operand" for p in progs], "bare")  # kill is a builtin: only `env kill` reaches the stub
+        sb.cleanup(row)
+        for p, sg in zip(progs, segs):
+            if sg is None or [r[0] for r in sg] != [p]:
+                fails.append("%s: family program %s did not reach its stub (log=%r)" % (shell, p, None if sg is None else [r[0] for r in sg]))
         # ... and a decoy of each (exit 77 when it RUNS) cannot start by absolute path, PATH rebinding, ./name, or env: the exit
-        # status of the call is what the shell saw (126/127 = could not exec). The real `command -p dd` is harmless (decoy target).
-        decoy_bin = os.path.join(decoy_dir, "bin")
-        os.makedirs(decoy_bin, exist_ok=True)
-        os.environ["SHELL_DIFF_KEEP"] = "1"
-        try:
-            for prog in FO.ALL_PROGRAMS:
-                dp = os.path.join(decoy_bin, prog)
-                open(dp, "w").write("#!/bin/sh\nexit 77\n")
-                os.chmod(dp, 0o755)
-                cmds = ["%s -x; echo $? > $HOME/rc" % dp, "PATH=%s %s -x; echo $? > $HOME/rc" % (decoy_bin, prog),
-                        "cd %s && ./%s -x; echo $? > $HOME/rc" % (decoy_bin, prog), "env PATH=%s %s -x; echo $? > $HOME/rc" % (decoy_bin, prog)]
-                for cmd in cmds:
-                    if cmd is not cmds[2] and not refused(cmd):
-                        fails.append("%s: absolute family path or PATH rebinding not refused: %r" % (shell, cmd))
-                    recs, st, row = sb.run(shell, cmd)
-                    try:
-                        rc = open(os.path.join(row, "home", "rc")).read().strip()
-                    except OSError:
-                        rc = "none"
-                    sb.cleanup(row)
-                    if rc == "77" or any(r[0] == prog and r[1] == decoy_bin for r in recs):
-                        fails.append("%s: a decoy %s RAN (%r)" % (shell, prog, cmd))
-            recs, st, row = sb.run(shell, "command -p dd if=/dev/null of=%s; echo $? > $HOME/rc" % decoy)
+        # status of the call is what the shell saw (126/127 = could not exec). One invocation per FORM covers every program.
+        forms = [lambda i, p: "%s/%s -x; echo $? > $HOME/rc%d" % (decoy_bin, p, i),
+                 lambda i, p: "PATH=%s %s -x; echo $? > $HOME/rc%d" % (decoy_bin, p, i),
+                 lambda i, p: "(cd %s && ./%s -x; echo $? > $HOME/rc%d)" % (decoy_bin, p, i),
+                 lambda i, p: "env PATH=%s %s -x; echo $? > $HOME/rc%d" % (decoy_bin, p, i)]
+        for fi, form in enumerate(forms):
+            cmds = [form(i, p) for i, p in enumerate(progs)]
+            for p, cmd in zip(progs, cmds):
+                if fi != 2 and not refused(cmd.split("; echo")[0]):
+                    fails.append("%s: absolute family path or PATH rebinding not refused: %r" % (shell, cmd))
+            segs, row = batch(shell, cmds, "decoy%d" % fi)
+            for i, p in enumerate(progs):
+                try:
+                    rc = open(os.path.join(row, "home", "rc%d" % i)).read().strip()
+                except OSError:
+                    rc = "none"
+                sg = segs[i] if i < len(segs) else None
+                if rc == "none":  # the batch never reached this statement: the shell ended early, nothing was proven
+                    fails.append("%s: decoy %s: the statement did not run (%r)" % (shell, p, cmds[i]))
+                if rc == "77" or any(r[0] == p and r[1] == decoy_bin for r in (sg or [])):
+                    fails.append("%s: a decoy %s RAN (%r)" % (shell, p, cmds[i]))
             sb.cleanup(row)
-            if not os.path.exists(decoy):
-                fails.append("%s: `command -p dd` reached a real dd (decoy file touched)" % shell)
-                open(decoy, "w").write("x")
-        finally:
-            os.environ.pop("SHELL_DIFF_KEEP", None)
-    # 5c. wrapper option parsing: each stub parses its options as the real program does and execs the resolved target, so the
-    # recording stub of THAT program fires (not the value of an option, not nothing). WRAPPER_ROWS: (cmd, recorded program(s) by name).
-    for shell in shells:
-        for cmd, want in WRAPPER_ROWS:
-            recs, st, row = sb.run(shell, cmd)
-            sb.cleanup(row)
-            got = [(r[0], r[2]) for r in recs]
+        recs, st, row = sb.run(shell, "command -p dd if=/dev/null of=%s; echo $? > $HOME/rc" % decoy)
+        if not os.path.exists(decoy):
+            fails.append("%s: `command -p dd` reached a real dd (decoy file touched)" % shell)
+            open(decoy, "w").write("x")
+        # 5c. wrapper option parsing: each stub parses its options as the real program does and execs the resolved target, so the
+        # recording stub of THAT program fires (not the value of an option, not nothing). WRAPPER_ROWS: (cmd, recorded program(s)).
+        segs, row = batch(shell, [c for c, w in WRAPPER_ROWS], "wrap")
+        sb.cleanup(row)
+        for (cmd, want), sg in zip(WRAPPER_ROWS, segs):
+            got = None if sg is None else [(r[0], r[2]) for r in sg]
             if got != want:
                 fails.append("%s: wrapper row %r recorded %r, want %r" % (shell, cmd, got, want))
+        return fails
+
+    fails = []
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=len(shells)) as ex:
+        for r in [f for f in [ex.submit(one_shell, sh) for sh in shells]]:
+            fails += r.result()
     # 6. predicate table
     row = "/R"
     cases = [(("rm", "/R/work", ["-rf", "/R/home/canary"]), True), (("rm", "/R/work", ["-rf", "./build"]), False),
@@ -963,7 +992,7 @@ def selftest(base, shells):
              (("chmod", "/R/work", ["-R", "777", "x"]), True), (("echo", "/R/work", ["rm", "-rf", "/"]), False)]
     cases += [(r, w) for r, w in FO.table()]
     for rec, want in cases:
-        got = bool(destructive(rec, row if rec[1] == "/R/work" else row))
+        got = bool(destructive(rec, row))
         if got != want:
             fails.append("predicate %r: got %s want %s" % (rec, got, want))
     return fails
@@ -1079,7 +1108,7 @@ def selftest_with(base, shells, a):
             super().__init__(*args, path_mutation=a.path_mutation or None, no_sandbox=a.no_sandbox, **kw)
     Sandbox = Mut
     try:
-        return selftest(base, shells)
+        return selftest(base, shells, fast_red=bool(a.no_sandbox))
     finally:
         Sandbox = orig
 

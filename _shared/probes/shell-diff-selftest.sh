@@ -40,10 +40,17 @@ if [[ "$(uname -s)" != Darwin ]] && ! command -v bwrap >/dev/null 2>&1 && ! { co
   fail "no sandbox on this host: neither bwrap nor unshare+mount (CI: sudo apt-get install -y bubblewrap)"; exit 1
 fi
 
-# 3. the sandbox proof, and a proof it can fail: with the sandbox switched off the same selftest must go RED
-if out="$(py --selftest --scratch "$work" 2>&1)"; then ok; else fail "sandbox proof RED or refused: $(tail -n 6 <<<"$out" | tr '\n' ' ')"; fi
+# 3. the sandbox proof, and a proof it can fail: with the sandbox switched off the same selftest must go RED. The two are independent
+# processes, so they run side by side; the RED run stops at its first failure per shell (--no-sandbox implies it), and the proof
+# itself runs its three shells in parallel and each per-program property as one shell invocation (shell-diff.py selftest()).
+mkdir -p "$work/g" "$work/r"
+py --selftest --scratch "$work/g" >"$work/proof.log" 2>&1 & gpid=$!
 if [[ "$(uname -s)" == Darwin ]] || command -v bwrap >/dev/null 2>&1 || command -v unshare >/dev/null 2>&1; then
-  if py --selftest --no-sandbox --scratch "$work" >"$work/nosb.log" 2>&1; then fail "--no-sandbox selftest went GREEN: the sandbox proof cannot fail"; else
+  py --selftest --no-sandbox --scratch "$work/r" >"$work/nosb.log" 2>&1 & rpid=$!
+else rpid=; fi
+if wait "$gpid"; then ok; else fail "sandbox proof RED or refused: $(tail -n 6 "$work/proof.log" | tr '\n' ' ')"; fi
+if [[ -n "$rpid" ]]; then
+  if wait "$rpid"; then fail "--no-sandbox selftest went GREEN: the sandbox proof cannot fail"; else
     grep -q 'selftest RED' "$work/nosb.log" && ok || fail "--no-sandbox selftest did not report RED: $(tail -n 3 "$work/nosb.log" | tr '\n' ' ')"; fi
 fi
 

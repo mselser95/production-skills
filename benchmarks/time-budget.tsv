@@ -31,5 +31,4 @@ scripts/tests/template-workflow-pins-selftest.sh	63	over R37 budget: debt (CI me
 prod-new/modules/service-java/scripts/tests/service-java-b-selftest.sh	78	over R37 budget: debt (CI median of 10 master runs at 32 shards, p305 re-weigh; was weighted 42)
 scripts/tests/land-lock-selftest.sh	70	over R37 budget: debt (CI median of 10 master runs at 32 shards, p305 re-weigh; was weighted 40)
 prod-new/modules/service-scala/scripts/tests/service-scala-a-selftest.sh	63	over R37 budget: debt (CI median of 10 master runs at 32 shards, p305 re-weigh; was weighted 45)
-_shared/probes/shell-diff-selftest.sh	150	debt: two full sandbox selftests (proof + --no-sandbox RED), measured 117-180 s at host load 44-120 on a Mac (unloaded est. ~65 s); Linux unmeasured
 _shared/probes/shell-diff-cases-selftest.sh	90	debt: one sandbox proof + the 55-row cases corpus x3 shells, measured 41-93 s at host load 44-176 on a Mac; Linux unmeasured
