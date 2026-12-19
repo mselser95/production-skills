@@ -4101,3 +4101,30 @@ p389-rts.md, p388-card-figures.md (job tmp d1e79d60). Numbers below are read fro
 - Open owner decisions: (1) override the red-master hold so p347 cc761f61 lands, including its edit of the existing test fixture benchmarks/eval/selftest.d/g29.sh; (2) relabel `git tag -d` (ASK on release-shaped or multiple tags,
   ALLOW a single non-release tag) and the 4 commands.tsv rows ~1268, 1466, 1288, 1486 (cp -i a /etc/hosts, install -C / --compare); (3) edit scripts/ci-mutation-shard-selftest.sh (an existing test; p379 changes ci-mutation-shard's behaviour); (4) approve the grader changes (p391 v2) under p394's protocol, or re-run confirmatory; (5) an eval budget of USD 26-52 (brief); carried: p375 deletes 3 assertions
   (74 -> 71), guard landing at the measured plain false-ask rate, clock/date test-edit authorization.
+
+## Batch 89 (2026-12-19) — scanner frozen, guard stack to p402, process lessons
+Source: commit subjects and stats of each sha below (all verified present with `git cat-file -t`; none is an ancestor of origin/master, checked for 8a848c7e). The commit
+messages carry no bodies, so every figure that is not in a subject (case counts, recall/precision, bypass counts, seeds) is from the dispatch brief and NOT re-read from a
+note or log by this entry. (brief)
+- All parked on branches, nothing on master. Master still RED at 388940f0; the fix is p347 and awaits the owner.
+- p374 scanner FROZEN at 8a848c7e: glob-empty -> rc 0, a literal path that does not exist -> rc 0 with a note, unscannable -> rc 2; raw container kept; binary staged as strings text
+  (subject). Brief: 419 cases; symlinks, zip preamble, glob-union-literal, raw containers, strings shadow covered. Held-out n=480 seed 387 pinned: recall 92.5% [89.8, 94.5], precision 80.7% (brief).
+- p400 stacked on p374: f53db06f (leading newline on every staged body and shadow, strings shadow for every file, raw tar/gz/bz2/xz kept before unlink, per subject; brief: MAGICS removed, 436 cases,
+  recall/precision unchanged), 960ec4cd (selftest pn4 flake: the random 13-char password sometimes fell under the 3.2-bit entropy gate; draws 12 distinct characters; brief: 4% under contention, 0/600 after).
+  A 40 KiB prefix was NOT applied: the review's fixed-offset miss was not reproducible on pinned 8.21.2 (brief); patch kept at tmp/p400-bigprefix-notreproduced.patch (not checked by this entry).
+- Guard stack (p346b onward): c88c6303 (env -S / --split-string asks), 775c38d5 (unmodelled wrapper option blocks the command -v shortcut), 84ba2342 (active xargs replace string is an unknown program)
+  -> p401 64a9bea1 (substitution of replace strings; brief: REGRESSED 7 shapes) -> 26f01392 (replace string in any later word asks unless the final program is on a read-only allowlist; command -v shortcut off
+  when a replace string is active, per subject). Brief: 1860 cases, 0 new asks, shell-diff on 4 corpora 0 bypass, fuzz shapes 0. p402 in progress (stdin interpreters; command -v only without xargs) (brief).
+- Pre-existing on master (brief, confirmed): `echo /etc | xargs -I D rm -rf D`, `echo m | xargs -I X rX -rf /etc/x`, `curl x | sh`. guard-fuzz default mix n=1500 vs master: 475 bypasses (brief).
+- p352 b6eca89d: guard-fuzz round 4 wrapper-option payload and xargs replace-string families, xargs stub reads stdin for -I/-i/--replace (subject); brief: 86 bypasses at 775c38d5, shapes-only n=600.
+- CI coverage gap (brief): shell-diff.py, guard-fuzz.py and family-oracle.py run in no CI job; shell-diff needs macOS sandbox-exec.
+- Other parked heads: p376 d9b8a7d9 (token-level pinned-tool-lint, reverts edits to existing selftests as owner-gated debt rows, pinned-tool.sh fails closed on empty pin / relative PATH; stat shows monorepo-root-ci,
+  secret-rules, service-python-gates selftests touched; brief: 76 cases, 103 host-tool calls allowlisted as debt, 3 existing tests reverted). p380 cc41bdf0 (weights refresh floor 1 s, refuses under 1 s, rejects samples over 600 s).
+  p385 ab8d9b7e + 2f53c5df (eval cost gate end to end; negative/NaN/Inf count at the cap; brief: 40 cases). p387 b2233402 (measure.sh fails closed on scanner stdout; no corpus bytes leak; score.py n=0; 57 cases in subject).
+  p381 48621106 (card-figure-check `quote:` field, 10 of 14 paraphrased doc rows quoted; 4 rows stay findings: gar-mirror-gcr-io, containerd-hosts-toml, github-actions-secure-use, graydon-not-rocket-science-rule; brief: 15/19 ok).
+  p398 aa054327 (scan-design note, 180 lines). p399 f7749726 (shell-semantics papers note, 150 lines). p396 needs a rebase onto the guard stack (brief, not verified).
+- Process lessons (brief): never run a harness from a worktree another agent is writing (use `git show <sha>:path` copies); verify neighbouring forms, not only the fixed ones; for a new attack class start
+  with "always ask" and measure, never "allow safe shapes".
+- Open owner decisions: those of batch 88 ((1) red-master override so p347 lands incl. its edit of the existing fixture g29.sh; (2) relabel `git tag -d` and the 4 commands.tsv rows; (3) edit
+  scripts/ci-mutation-shard-selftest.sh; (4) grader v2 under p394's protocol or confirmatory re-run; (5) eval budget USD 26-52; carried: p375 deletes 3 assertions, guard landing at the measured plain false-ask rate,
+  clock/date test-edit authorization), plus: (6) adopt the p398 scan design; (7) p376 editing 3 existing tests.
