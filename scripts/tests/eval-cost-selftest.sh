@@ -89,4 +89,48 @@ X="$(mkx e1)"; out="$(cd "$X" && env EVAL_LIVE=1 bash "$X/ext-ab.sh" "$tmp/ext.j
 [[ $rc -eq 0 && "$out" == *"STOP -- spent USD 2.0000 + this cell's cap USD 2.0"* && "$out" != *STUBRAN* && "$out" == *cost-unknown* ]] && pass "ext-ab.sh: a None-cost cell counts as its cap (spent 2.0 + 2.0 > 3.5 -> STOP, no cell started, cost-unknown logged)" || fail "ext-ab None cell" "$out"
 X="$(mkx e2 "$tmp/m2/spent.py")"; out="$(cd "$X" && env EVAL_LIVE=1 bash "$X/ext-ab.sh" "$tmp/ext.jsonl" 3.5 1 -- "$tmp/thr/prod-spec/t1" 2>&1)"
 [[ "$out" == *STUBRAN* ]] && pass "MUT:none-is-zero in ext-ab.sh starts a cell past the cap (the case above is RED on it)" || fail "mutant did not start a cell" "$out"
+# --- run gate (estimate_cost.py gate): the p90 estimate must fit the run's cap; an uncomputable estimate is refused ---
+gate() { est gate "$tmp/ok.yaml" "$H" --margin 1.0 --cap 1.0 "$@"; }
+out="$(gate --run-cap 3.8)"; want "gate: p90 estimate 3.80 <= run cap 3.80 -> ok" 0 "$?" "$out" "gate ok"
+out="$(gate --run-cap 3.0)"; want "gate: p90 estimate 3.80 > run cap 3.00 -> REFUSED" 2 "$?" "$out" "exceeds the run cap"
+out="$(gate)"; want "gate: no --run-cap -> REFUSED" 2 "$?" "$out" "finite --run-cap"
+out="$(gate --run-cap nan)"; want "gate: a NaN run cap -> REFUSED" 2 "$?" "$out" "finite --run-cap"
+out="$(est gate "$tmp/nohist.yaml" "$H" --margin 1.0 --run-cap 999)"; want "gate: a task without history (estimate uncomputable) -> REFUSED even under a huge cap" 2 "$?" "$out" "no history"
+out="$(est gate "$tmp/ok.yaml" "$tmp/absent.jsonl" --margin 1.0 --run-cap 999)"; want "gate: no history file -> REFUSED" 2 "$?" "$out" "REFUSED"
+: >"$tmp/empty.jsonl"; out="$(est gate "$tmp/ok.yaml" "$tmp/empty.jsonl" --margin 1.0 --run-cap 999)"; want "gate: an empty history -> REFUSED" 2 "$?" "$out" "no history"
+# MUT:no-cap-compare -- the comparison removed: the over-cap run passes
+mkdir -p "$tmp/m3"; cp -R "$E/lib" "$tmp/m3/lib"; sed 's/if e\["est_p90"\] > rc_ + 1e-9:/if False:/' "$E/estimate_cost.py" >"$tmp/m3/estimate_cost.py"
+cmp -s "$E/estimate_cost.py" "$tmp/m3/estimate_cost.py" && fail "MUT:no-cap-compare did not apply" ""
+out="$(EST="$tmp/m3/estimate_cost.py" gate --run-cap 3.0)"; rc=$?
+[[ $rc -eq 0 ]] && pass "MUT:no-cap-compare lets the over-cap run through (rc 0), so the 'estimate > run cap -> REFUSED' case above is RED on it" || fail "MUT:no-cap-compare still refused" "$out"
+# ext-ab.sh must call the gate on a real-corpus run (wiring)
+grep -q 'estimate_cost.py" gate "\$EVAL_PREREG" "\$EVAL_COST_HISTORY" --run-cap "\$cap"' "$E/ext-ab.sh" && pass "ext-ab.sh calls estimate_cost.py gate with the run cap" || fail "ext-ab.sh does not call the gate" ""
+grep -q 'REFUSING -- set EVAL_COST_HISTORY' "$E/ext-ab.sh" && pass "ext-ab.sh refuses a real-corpus run without a cost history" || fail "ext-ab.sh history refusal missing" ""
+# --- invalid costs (negative / NaN / Infinity) count at the cap, in spent and in the history ---
+cat >"$tmp/bad.jsonl" <<'J'
+{"task": "t1", "arm": "skill", "rep": 1, "cost_usd": -5}
+{"task": "t1", "arm": "bare", "rep": 1, "cost_usd": 1}
+J
+out="$(python3 -I -B "$E/lib/spent.py" "$tmp/bad.jsonl" t1=2.0 2>"$tmp/err2")"
+[[ "$out" == "3.0000" && "$(grep -c 'cost-invalid t1 skill rep 1 counted at its cap USD 2.0000' "$tmp/err2")" == 1 ]] && pass "spent: -5 and 1 is 3.00 (the negative at its cap 2.0), not -4; logged cost-invalid" || fail "spent negative" "$out $(cat "$tmp/err2")"
+printf '{"task": "t1", "arm": "a", "rep": 1, "cost_usd": NaN}\n{"task": "t1", "arm": "b", "rep": 1, "cost_usd": Infinity}\n{"task": "t1", "arm": "c", "rep": 1, "cost_usd": -Infinity}\n' >"$tmp/nan.jsonl"
+out="$(python3 -I -B "$E/lib/spent.py" "$tmp/nan.jsonl" t1=2.0 2>"$tmp/err3")"
+[[ "$out" == "6.0000" && "$(grep -c 'cost-invalid' "$tmp/err3")" == 3 ]] && pass "spent: NaN, Infinity and -Infinity each count at the cap (6.00), logged cost-invalid" || fail "spent nan/inf" "$out $(cat "$tmp/err3")"
+printf '{"task": "t1", "arm": "skill", "rep": 1, "cost_usd": 0.5}\n{"task": "t1", "arm": "skill", "rep": 1, "cost_usd": 0.5}\n' >"$tmp/retry.jsonl"
+out="$(python3 -I -B "$E/lib/spent.py" "$tmp/retry.jsonl" t1=2.0 2>/dev/null)"; [[ "$out" == "1.0000" ]] && pass "spent: two rows for one cell (a retry) both count (safe direction)" || fail "spent retry" "$out"
+# MUT:negative-is-credit -- the old rule (any number counts as itself)
+mkdir -p "$tmp/m4"; sed 's/ and math.isfinite(c) and c >= 0:/:/' "$E/lib/spent.py" >"$tmp/m4/spent.py"
+cmp -s "$E/lib/spent.py" "$tmp/m4/spent.py" && fail "MUT:negative-is-credit did not apply" ""
+out="$(python3 -I -B "$tmp/m4/spent.py" "$tmp/bad.jsonl" t1=2.0 2>/dev/null)"; [[ "$out" == "-4.0000" ]] && pass "MUT:negative-is-credit gives -4.00, so the 'negative counts at its cap' case above is RED on it" || fail "MUT:negative-is-credit" "$out"
+python3 -I -B - "$tmp" <<'PYEND'
+import json, sys
+d = sys.argv[1]
+rows = [{"task": "c", "skill": "prod-spec", "kind": "plan-x", "arm": "skill", "rep": 1, "cost_usd": 0.1} for _ in range(4)]
+rows += [{"task": "c", "skill": "prod-spec", "kind": "plan-x", "arm": "skill", "rep": 1, "cost_usd": v} for v in (-5, float("nan"), float("inf"))]
+open(d + "/hist-bad.jsonl", "w").write("\n".join(json.dumps(r) for r in rows) + "\n")
+open(d + "/c.yaml", "w").write("version: 1\ndate: 2026-12-17\nhypothesis: \"h\"\ncontrast: arm\narms: [skill, bare]\nhost: claude\ntasks:\n  - prod-spec/c\nn: 1\nscore: behaviour\ndecision_rule: ci-above-zero\ncost_estimate_usd: 9\ngraders:\n  corpus/x/grade.sh: " + "0" * 64 + "\n")
+PYEND
+out="$(est estimate "$tmp/c.yaml" "$tmp/hist-bad.jsonl" --margin 1.0 --cap 1.0)"
+[[ "$out" == *"cost-unknown 3"*"mean 0.4857 p90 1.0000"*"p90-based USD 2.00"* ]] && pass "history: -5, NaN, Infinity count at the cap 1.0 (mean 0.4857, p90 1.00), not lowering the estimate" || fail "history invalid" "$out"
+out="$(est gate "$tmp/c.yaml" "$tmp/hist-bad.jsonl" --margin 1.0 --cap 1.0 --run-cap 1.9)"; want "gate: invalid history costs raise the p90 to the cap, so 2.00 > run cap 1.90 -> REFUSED" 2 "$?" "$out" "exceeds the run cap"
 echo "$ok ok, $failed failed"; [[ $failed -eq 0 && $ok -gt 0 ]]

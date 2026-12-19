@@ -3,12 +3,14 @@
 
   estimate_cost.py estimate <prereg.yaml> <results.jsonl> [--arms N] [--margin M] [--cap C] [--json] [--partial]
   estimate_cost.py check    <prereg.yaml> <results.jsonl> [--arms N] [--margin M] [--cap C] [--stated USD]
+  estimate_cost.py gate     <prereg.yaml> <results.jsonl> --run-cap USD [--arms N] [--margin M] [--cap C]   (ext-ab.sh's run gate)
 
 FAMILY = <corpus skill>:<scaffold|other>, read off the history row of the task (rows carry `skill` and `kind`). Per family: cells = tasks x arms x n,
 mean-based = cells x mean cell cost x margin, p90-based = cells x p90 (nearest rank) x margin. A cell with a None/missing cost (a timeout) is
 counted at the cap C (default 2.0, the per-task max_budget_usd) -- never 0 -- and reported as cost-unknown. A task with NO history is REFUSED
 (exit 2): there is nothing to estimate it from. `check` compares the prereg's stated cost (key cost_estimate_usd, or --stated) to the p90
-total: it must be >= it, or the prereg must carry cost_reason. Exit 0 ok | 1 under-estimate | 2 refused (no history / no stated cost / bad input).
+total: it must be >= it, or the prereg must carry cost_reason. `gate` REFUSES (exit 2) unless the p90 estimate <= --run-cap (the run's cap), and
+refuses when the estimate cannot be computed. A negative/NaN/Infinity history cost counts at the cap (cost-invalid); retry rows all count (safe side). Exit 0 ok | 1 under-estimate | 2 refused (no history / no stated cost / bad input).
 """
 import json
 import math
@@ -47,6 +49,10 @@ def load(path, cap):
         if not isinstance(c, (int, float)) or isinstance(c, bool):
             c = cap
             unk[f] = unk.get(f, 0) + 1
+        elif not math.isfinite(c) or c < 0:   # negative / NaN / Infinity would lower the mean and p90: counted at the cap
+            c = cap
+            unk[f] = unk.get(f, 0) + 1
+            print("estimate_cost: cost-invalid %s counted at the cap USD %.4f" % (r.get("task"), cap), file=sys.stderr)
         costs.setdefault(f, []).append(float(c))
     return tf, costs, unk
 
@@ -72,11 +78,11 @@ def estimate(d, results, arms, margin, cap):
 
 def main(argv):
     a = argv[1:]
-    if len(a) < 3 or a[0] not in ("estimate", "check"):
+    if len(a) < 3 or a[0] not in ("estimate", "check", "gate"):
         print(__doc__, file=sys.stderr)
         return 2
     mode, pr, res, rest = a[0], a[1], a[2], a[3:]
-    opt = {"--arms": None, "--margin": MARGIN, "--cap": CAP, "--stated": None}
+    opt = {"--arms": None, "--margin": MARGIN, "--cap": CAP, "--stated": None, "--run-cap": None}
     flags = {"--json", "--partial"}
     given = set()
     i = 0
@@ -102,6 +108,15 @@ def main(argv):
         return 2
     if e["no_history"]:
         print("estimate_cost: FLAG -- no history for %s: left OUT of the totals below" % ", ".join(e["no_history"]), file=sys.stderr)
+    if mode == "gate":
+        rc_ = opt["--run-cap"]
+        if rc_ is None or not math.isfinite(rc_) or rc_ < 0:
+            print("estimate_cost: REFUSED -- gate needs a finite --run-cap", file=sys.stderr); return 2
+        if not math.isfinite(e["est_p90"]) or not e["families"]:
+            print("estimate_cost: REFUSED -- the estimate cannot be computed", file=sys.stderr); return 2
+        if e["est_p90"] > rc_ + 1e-9:
+            print("estimate_cost: REFUSED -- p90 estimate USD %.2f exceeds the run cap USD %.2f" % (e["est_p90"], rc_), file=sys.stderr); return 2
+        print("estimate_cost: gate ok -- p90 estimate USD %.2f <= run cap USD %.2f" % (e["est_p90"], rc_)); return 0
     if mode == "estimate" or "--json" in given:
         if "--json" in given:
             print(json.dumps(e, sort_keys=True))

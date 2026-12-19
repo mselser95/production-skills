@@ -36,6 +36,11 @@ if (( prereg_req )); then
   rel=""; for t in "${tasks[@]}"; do rel="${rel:+$rel,}$(basename "$(dirname "$(cd "$t" && pwd -P)")")/$(basename "$t")"; done
   python3 -I -B "$here/lib/prereg.py" check "$EVAL_PREREG" --corpus "$here/corpus" --tasks "$rel" --n "$n" --arms "$(IFS=,; echo "${arms[*]}")" \
     || { echo "ext-ab: REFUSING -- the preregistration does not cover this run (see above); no model call was made" >&2; exit 2; }
+  # COST GATE: the p90 estimate (estimate_cost.py, from EVAL_COST_HISTORY = a past results.jsonl) must fit the run's cap; no history / no estimate = refused
+  [[ -n "${EVAL_COST_HISTORY:-}" ]] || { echo "ext-ab: REFUSING -- set EVAL_COST_HISTORY=<past results.jsonl>: the run's cost estimate cannot be computed" >&2; exit 2; }
+  maxcb="$(printf '%s\n' "${caps[@]}" | sed 's/.*=//' | sort -g | tail -n 1)"
+  python3 -I -B "$here/estimate_cost.py" gate "$EVAL_PREREG" "$EVAL_COST_HISTORY" --run-cap "$cap" --arms "${#arms[@]}" --cap "${maxcb:-2.0}" >&2 \
+    || { echo "ext-ab: REFUSING -- the cost estimate does not fit the cap USD $cap; no model call was made" >&2; exit 2; }
 fi
 [[ "$(bash "$here/lib/authcheck.sh" claude 2>/dev/null)" == ok ]] || { echo "ext-ab: REFUSING -- no usable claude credential" >&2; exit 2; }
 python3 -I -B "$here/lib/provenance.py" capture "$EVAL_PROV_CACHE" claude 2>/dev/null   # the CLI's version, read once for the whole run

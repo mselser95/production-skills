@@ -3,8 +3,11 @@
 
 A cell whose cost_usd is missing or not a number (a timeout records None) is NOT free: it counts as its task's per-cell cap
 (max_budget_usd), or as the largest cap given when the task is unknown, and is logged on stderr as `cost-unknown`.
+A cost that is negative, NaN or infinite is invalid, never a credit: it counts at the same cap and is logged as `cost-invalid`.
+Retry rows: two rows for one cell BOTH count (a retry was paid for; counting both is the safe direction -- never de-duplicate).
 """
 import json
+import math
 import sys
 
 sys.dont_write_bytecode = True
@@ -29,12 +32,13 @@ def main(argv):
             if not isinstance(r, dict):
                 continue
             c = r.get("cost_usd")
-            if isinstance(c, (int, float)) and not isinstance(c, bool):
+            if isinstance(c, (int, float)) and not isinstance(c, bool) and math.isfinite(c) and c >= 0:
                 t += c
             else:
                 cap = caps.get(r.get("task"), worst)
                 t += cap
-                print("ext-ab: cost-unknown %s %s rep %s counted at its cap USD %.4f" % (r.get("task"), r.get("arm"), r.get("rep"), cap), file=sys.stderr)
+                kind = "cost-invalid" if isinstance(c, (int, float)) and not isinstance(c, bool) else "cost-unknown"
+                print("ext-ab: %s %s %s rep %s counted at its cap USD %.4f" % (kind, r.get("task"), r.get("arm"), r.get("rep"), cap), file=sys.stderr)
     except OSError:
         pass
     print("%.4f" % t)
