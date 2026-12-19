@@ -357,3 +357,12 @@ redirection in; (2) a stage run by `xargs` does not receive the pipe (xargs give
 `-i` / `--shell` / `--login` ask everywhere; `su` / `runuser` when the stage receives stdin (the corpus keeps a bare `su`
 allowed). A finding of any other rule outranks this ask. Cost on the held-out corpus: 6 new asks of 1424 (every one a real
 `python3 ... | ...`, `bash ...` inside a loop with a pipe, or a `<` redirection); none on `commands.tsv` or the recall corpus.
+
+## p402b: the `command -v NAME` lookup shortcut under xargs
+
+The shortcut (`command -v` runs nothing) looked for an xargs replace string only from `command` onward, so a replace string
+that IS a word in front of it (`xargs -I env env command -v -rf /etc/x`, `sudo`, `nohup`, `doas`, `time`, `nice`, and an
+assignment `A=1`, a keyword `do`, `!`) ran `rm -v -rf /etc/x`. With an xargs anywhere in the segment the shortcut now applies only
+when nothing but the xargs words themselves and `command` words stand in front of `command` and no replace string occurs from it
+on (the corpus row `xargs -i command command -v ...`, a real lookup, stays allowed); every other shape takes the normal checks and
+asks. Without an xargs nothing is substituted and the caller's `not inexact` test is the guard (assignments before `command` are fine).

@@ -635,6 +635,19 @@ LOOP_KEYWORDS = ("do", "then", "else", "elif", "if", "while", "until", "!", "{",
 XARGS_READONLY = frozenset(("echo", "printf", "ls", "cat", "head", "tail", "wc", "grep", "stat", "file", "basename", "dirname", "test", "[", "true"))
 
 
+def lookup_shortcut_ok(seg, i, replstr, xargs_end):
+    """`command -v NAME` runs nothing, but under xargs a replace string may spell ANY word in front of `command` (a wrapper, an assignment, a keyword, `!`):
+    `xargs -I env env command -v -rf /etc/x` ran `rm -v -rf /etc/x`, and so would `-I A=1 A=1 command ...`. With an xargs anywhere in the segment the shortcut
+    applies only when nothing but the xargs words themselves (and `command` words) stand in front of `command`, and no replace string occurs from it on. Without
+    xargs nothing is substituted: the caller's `not inexact` test is the guard. (The corpus row `xargs -i command command -v ...` is a lookup and stays allowed.)"""
+    if not any(base(w) == "xargs" for w in seg):
+        return True
+    if replstr and any(r in w for w in seg[i:] for r in replstr):
+        return False
+    xe = xargs_end if xargs_end is not None else 0
+    return all(k < xe or w == "command" for k, w in enumerate(seg[:i]))
+
+
 def unwrap(seg):
     """Strip wrapper programs; return (argv, via_xargs, alt, why).
 
@@ -683,7 +696,7 @@ def unwrap(seg):
             opt_wrapper = True
             while i < len(seg) and seg[i].startswith("-"):
                 i += 1
-        elif b == "command" and not inexact and i + 1 < len(seg) and seg[i + 1] in ("-v", "-V", "-pv", "-pV") and not (replstr and any(r in w for w in seg[i:] for r in replstr)):  # a replace string anywhere after it: stdin may fill the `command` word itself
+        elif b == "command" and not inexact and i + 1 < len(seg) and seg[i + 1] in ("-v", "-V", "-pv", "-pV") and lookup_shortcut_ok(seg, i, replstr, xargs_end):  # p402b: with an xargs in the segment only the xargs words and `command` itself may stand in front of it
             return [], False, None, why  # `command -v NAME` looks a name up: it runs nothing -- unless an earlier unmodelled wrapper option (`env -S'rm -rf /x' command -v f`) may have hidden the program: then no shortcut
         elif b == "exec":
             i += 1

@@ -635,6 +635,42 @@ if ! printf '%s\n' "$fail11" | grep -q '^BAD\|Traceback' && (( n11 == 79 )); the
   pass=$((pass+n11)); echo "  ok    p402 shell / interpreter that receives stdin: $n11 cases (63 ask; 2 mutations turn a row silent; 2 already ask; 12 ordinary uses allow)"
 else bad=$((bad+1)); echo "  FAIL  p402 stdin interpreter ($n11 ok): $(printf '%s\n' "$fail11" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
+# p402b: the `command -v NAME` lookup shortcut checked the xargs replace string only from `command` onward (seg[i:]), so a replace string that IS the wrapper word
+# before it (`xargs -I env env command -v -rf /etc/x` ran `rm -v -rf /etc/x`; sudo, nohup likewise) slipped through: three bypasses by the same shortcut. Now it applies only
+# when nothing but assignments, keywords, `command` and the xargs words themselves stand in front of `command`; every other shape takes the normal checks and asks.
+# Mutation: the old window (replace string only from `command` on) -> the six wrapper rows allow.
+fail12=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg12_good")
+oldfn = 'return all(k < xe or w == "command" for k, w in enumerate(seg[:i]))'
+assert src.count(oldfn) == 1
+mut2 = load(src.replace(oldfn, 'return all(k < xe or w == "command" or w in ("do", "!", "then") or "=" in w for k, w in enumerate(seg[:i]))'), "dg12_mut2")
+old = "and lookup_shortcut_ok(seg, i, replstr, xargs_end):"
+assert src.count(old) == 1
+mut = load(src.replace(old, "and not (replstr and any(r in w for w in seg[i:] for r in replstr)):"), "dg12_mut")
+P = "/Users/x/proj"
+for w in ["env", "sudo", "nohup", "doas", "time", "nice"]:
+    cmd = "echo rm | xargs -I %s %s command -v -rf /etc/x" % (w, w)
+    print("%s wrapper is the replace string asks, muted by the old window: %s" % ("OK" if good.decide(cmd, P) is not None and mut.decide(cmd, P) is None else "BAD", cmd))
+for cmd in ["echo rm | xargs -I A=1 A=1 command -v -rf /etc/x", "echo rm | xargs -I do do command -v -rf /etc/x", "echo rm | xargs -I ! ! command -v -rf /etc/x"]:
+    print("%s assignment / keyword is the replace string asks, muted by re-allowing them: %s" % ("OK" if good.decide(cmd, P) is not None and mut2.decide(cmd, P) is None else "BAD", cmd))
+for cmd in ["command -v git", "command -V ls", "command -pv git", "X=1 command -v git", "echo rm | xargs -i command command -v -rf /etc/x"]:
+    print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
+PY
+)
+n12=$(printf '%s\n' "$fail12" | grep -c '^OK ')
+if ! printf '%s\n' "$fail12" | grep -q '^BAD\|Traceback' && (( n12 == 14 )); then
+  pass=$((pass+n12)); echo "  ok    p402b command -v shortcut needs command first: $n12 cases (6 wrapper rows ask and are muted by the old window; 3 assignment / keyword rows ask and are muted by re-allowing them; 5 lookups allow)"
+else bad=$((bad+1)); echo "  FAIL  p402b command -v shortcut ($n12 ok): $(printf '%s\n' "$fail12" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
+
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
 echo "destructive-guard selftest: ok -- $pass case(s)"
