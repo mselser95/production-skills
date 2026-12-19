@@ -8,7 +8,7 @@
 # and its selftest, and prod-new/** (the template ships to other repos, with its own pins and its own selftests).
 # The file list is NUL-delimited (git ls-files -z); a name with a newline or a tab is refused (rc 2); a listed path deleted from the worktree is skipped and counted;
 # an existing file that is unreadable, an awk/xargs failure, or fewer files read than expected is rc 2 (never a silent skip). No comment/continuation modelling: each physical line AND the backslash-joined line is scanned, a hit in either is a finding.
-# A hit is the tool name as a whole word, case-insensitively, anywhere on a non-comment line (token-level, see RX below), unless it is the argument
+# A hit is the tool name as a whole word, case-insensitively, anywhere on ANY line, a comment included (no comment stripping) (token-level, see RX below), unless it is the argument
 # of pinned-tool.sh. Before matching, backslash-newline is joined and quote-splitting is undone (g""itleaks, g'i'tleaks). A `uses:` line whose
 # owner/repo has a tool name as a `-`//-separated component (koalaman/shellcheck-precommit, reviewdog/action-actionlint) is a hit too.
 # LIMIT: literal bare names only; indirection is out of scope (a variable, `g${x}itleaks`, `$a$b`, a glob `gitlea[k]s`, string concatenation in
@@ -32,7 +32,7 @@ done
 [[ -n "$allow" ]] || allow="$root/benchmarks/pinned-tool-allow.tsv"
 [[ -r "$allow" ]] || { echo "pinned-tool-lint: allowlist $allow is unreadable" >&2; exit 2; }
 TOOLS='gitleaks|actionlint|shellcheck'
-# TOKEN-LEVEL (blunt over clever): the tool name as a whole word ANYWHERE on a non-comment line is a finding. A word is not glued to
+# TOKEN-LEVEL (blunt over clever): the tool name as a whole word ANYWHERE on ANY line, a comment included is a finding. A word is not glued to
 # [A-Za-z0-9_-] before it, to [A-Za-z0-9_-] after it, nor part of a dotted file name (`.gitleaks.toml`, `gitleaks.toml`); an absolute path
 # (`/opt/homebrew/bin/gitleaks`), a quote, `$(...)`, `command -v`, `xargs`, `find -exec`, `env -i`, `nice`, `sudo`, `bash -c '...'`, a variable
 # assignment (`GL=gitleaks`) and a `for t in gitleaks ...` list all hit by that one rule. The only exemption: the occurrence is the argument of
@@ -95,9 +95,8 @@ function usesrule(s, t,   v, k, m, P) {
   for (k = 1; k <= m; k++) if (P[k] == t) return 1
   return 0
 }
-function found(l, raw,   q, i, t, hit, out, re) {
+function found(l,   q, i, t, hit, out, re) {
   l = tolower(l)  #M:case
-  if (!raw) sub(/[[:space:]]#[[:space:]].*$/, "", l)
   q = strip(unq(l))  #M:qstrip
   l = strip(l)
   out = ""
@@ -111,11 +110,10 @@ function found(l, raw,   q, i, t, hit, out, re) {
   return out
 }
 # BLUNT AND FAIL-CLOSED: no model of shell comment/continuation rules. Every PHYSICAL line is scanned on its own AND the backslash-joined logical
-# line is scanned too (same conservative comment rule on both); a tool found in EITHER form is a finding, and a comment decision on one form
+# line is scanned too (raw on both: NO comment stripping anywhere, a quoted ` # ` cannot hide a call); a tool found in EITHER form is a finding, and a comment decision on one form
 # never suppresses a hit in the other. A hit is reported once per tool per logical line: at the physical line where the name appears, else
 # (a name split by backslash-newline, seen only joined) at the logical line first physical line.
 function phys(n, l,   k, m, A) {
-  if (l ~ /^[[:space:]]*#/) return  #M:physcomment
   m = split(found(l), A, " ")
   for (k = 1; k <= m; k++) { P[A[k]] = 1; print fname "\t" n "\t" A[k] }
 }
@@ -124,7 +122,7 @@ function joined(   j, k, m, A, suf) {
   suf = ""
   for (j = nl; j >= 1; j--) {   # the suffix starting at every physical line of the group, NO comment stripping, NO leading-# early return
     suf = L[j] suf
-    m = split(found(suf, 1), A, " ")  #M:joinedscan
+    m = split(found(suf), A, " ")  #M:joinedscan
     for (k = 1; k <= m; k++) if (!(A[k] in P) && !(A[k] in J)) { J[A[k]] = 1; print fname "\t" (start + j - 1) "\t" A[k] }   # the LAST physical line the name starts on, once per tool per group
   }
 }

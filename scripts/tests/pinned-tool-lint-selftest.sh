@@ -62,8 +62,10 @@ mkroot; printf '#!/bin/bash\necho "gitleaks not found"\n' > "$T/r/scripts/c2.sh"
 if [[ $lrc -eq 1 ]]; then r=0; else r=1; fi; check "token-level: echo text naming the tool is a finding (blunt over clever)" $r
 mkroot; printf 'x: 1\n' > "$T/r/ok.txt"; mkdir -p "$T/r/.github/workflows"; printf 'steps:\n  - run: gitleaks detect\n' > "$T/r/.github/workflows/w.yaml"; printf '#!/bin/bash\ntrue\n' > "$T/r/scripts/z.sh"; lint
 if [[ $lrc -eq 1 ]] && has "$lerr" ".github/workflows/w.yaml:2"; then r=0; else r=1; fi; check "a workflow yaml line naming the tool is a finding" $r
-mkroot; printf '#!/bin/bash\n# gitleaks detect is the old way\nGL="$(bash scripts/pinned-tool.sh gitleaks)"\nX=$(bash "$here/scripts/pinned-tool.sh" shellcheck)\n"$GL" detect\nf=.gitleaks.toml; g=gitleaks.toml; h=scripts/tests/gitleaks-selftest.sh\n' > "$T/r/scripts/d.sh"; lint
-if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "comments, the helper call and dotted/dashed file names are clean (rc=$lrc: $lerr)" $r
+mkroot; printf '#!/bin/bash\nGL="$(bash scripts/pinned-tool.sh gitleaks)"\nX=$(bash "$here/scripts/pinned-tool.sh" shellcheck)\n"$GL" detect\nf=.gitleaks.toml; g=gitleaks.toml; h=scripts/tests/gitleaks-selftest.sh\n' > "$T/r/scripts/d.sh"; lint
+if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "the helper call and dotted/dashed file names are clean (rc=$lrc: $lerr)" $r
+mkroot; printf '#!/bin/bash\n# gitleaks detect is the old way\ntrue # shellcheck disable=SC2086\n' > "$T/r/scripts/cmt.sh"; lint
+if [[ $lrc -eq 1 ]] && has "$lerr" "scripts/cmt.sh:2 names gitleaks" && has "$lerr" "scripts/cmt.sh:3 names shellcheck"; then r=0; else r=1; fi; check "NO comment stripping: a comment naming a tool is a finding (allowlist it with a reason) (rc=$lrc: $lerr)" $r
 mkroot; printf '#!/bin/bash\ngitleaks version\n' > "$T/r/scripts/e.sh"; printf 'scripts/e.sh\tgitleaks\tdiagnostic only, never lints with it\n' >> "$T/r/benchmarks/pinned-tool-allow.tsv"; lint
 if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "an explained allowlist row makes the call clean" $r
 mkroot; printf '#!/bin/bash\ngitleaks version\n' > "$T/r/scripts/e.sh"; printf 'scripts/e.sh\tgitleaks\t\n' >> "$T/r/benchmarks/pinned-tool-allow.tsv"; lint
@@ -152,7 +154,7 @@ bash "$L" --counts 2>/dev/null | grep -v '^ok ' | LC_ALL=C sort > "$T/real-count
 if diff -q "$T/real-counts" "$T/row-counts" > /dev/null; then r=0; else r=1; fi; check "the repo's counts equal a real run (a lower real count means the row can be tightened)" $r
 # EXPECTED-MISS: spellings the lint does NOT catch, by design (literal bare names only; the runtime guarantee is pinned-tool.sh's). One row each:
 # if a future change catches one, this case FAILS: move the row into QFORMS/FORMS then.
-XMISS=('gitlea[k]s detect' 'gitleak? detect' 'g${x}itleaks detect' '$a$b detect' 'p = "git" + "leaks"' '"$GL" detect' 'x=$(printf %s gitl eaks)')
+XMISS=('gitlea[k]s detect' 'gitleak? detect' 'g${x}itleaks detect' '$a$b detect' 'p = "git" + "leaks"' '"$GL" detect' 'x=$(printf %s gitl eaks)' 'gitleaks.exe detect' 'g\itleaks detect')
 for b in "${XMISS[@]}"; do mkroot; printf '#!/bin/bash\n%s\n' "$b" > "$T/r/scripts/x.sh"; lint
   if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "EXPECTED-MISS (indirection, out of scope; if this FAILS the lint now catches it: move the row to a RED table): $b" $r; done
 
@@ -177,9 +179,14 @@ if [[ $lrc -eq 1 ]] && [[ "$(grep -c 'names gitleaks' <<< "$lerr")" == 1 ]]; the
 SPLITS=('# note \\\ngitlea\\\nks detect' 'true # note \\\ngitlea\\\nks detect'); si=0
 for b in "${SPLITS[@]}"; do si=$((si+1)); mkroot; printf "#!/bin/bash\n$b\n" > "$T/r/scripts/sc$si.sh"; lint
   if [[ $lrc -eq 1 ]] && has "$lerr" "scripts/sc$si.sh:3 names gitleaks"; then r=0; else r=1; fi; check "a comment-led/-trailed continuation hiding a split name is RED (shape $si) (rc=$lrc: $lerr)" $r; done
-mutof '/#M:joinedscan/s/found(suf, 1)/(L[1] ~ \/^[[:space:]]*#\/ ? "" : found(suf))/' "$T/mut-earlyret.sh"
+mutof '/#M:joinedscan/s|m = split(found(suf)|m = split((L[1] ~ /^[[:space:]]*#/ ? "" : found(suf))|' "$T/mut-earlyret.sh"
 mp=0; for b in "${SPLITS[@]}"; do mkroot; printf "#!/bin/bash\n$b\n" > "$T/r/scripts/sc.sh"; bash "$T/mut-earlyret.sh" --root "$T/r" > /dev/null 2>&1; [[ $? -eq 1 ]] || mp=$((mp+1)); done
 if [[ $mp -ge 1 ]]; then r=0; else r=1; fi; check "mutation: restoring the leading-# early return / comment stripping misses the split shapes ($mp of ${#SPLITS[@]} missed), so the cases above are RED against it" $r
+# ---- review of 55032d90: stripping ` # ...` from a physical line let a QUOTED ` # ` hide a real call after it. NO comment stripping anywhere.
+QHASH=('git commit -m "fix # 3" && gitleaks detect' 'echo "a # b"; gitleaks detect' "echo 'x # y' && shellcheck a.sh")
+m="$(missin "$L" scripts/qh.sh "$SH" "${QHASH[@]}" 2> "$T/missed")"; if [[ "$m" == 0 ]]; then r=0; else r=1; fi; check "a quoted ' # ' does not hide a real call: all ${#QHASH[@]} shapes RED ($m missed: $(head -c 200 "$T/missed"))" $r
+mutof '/#M:case/s|l = tolower(l)|l = tolower(l); sub(/[[:space:]]#[[:space:]].*$/, "", l)|' "$T/mut-strip.sh"
+m="$(missin "$T/mut-strip.sh" scripts/qh.sh "$SH" "${QHASH[@]}" 2>/dev/null)"; if [[ "${m:-0}" -ge ${#QHASH[@]} ]]; then r=0; else r=1; fi; check "mutation: restoring comment stripping on physical lines misses all ${#QHASH[@]} quoted-# shapes (missed ${m:-?}), so the table is RED against it" $r
 mutof '/#M:phys/s/phys(FNR, l)/0/' "$T/mut-nophys.sh"; mutof '/#M:joined/s/joined()/0/' "$T/mut-nojoin.sh"
 mp=0; for b in "${CSHAPES[@]}"; do mkroot; printf "#!/bin/bash\n$b\n" > "$T/r/scripts/cs.sh"; bash "$T/mut-nophys.sh" --root "$T/r" > /dev/null 2>&1; [[ $? -eq 1 ]] || mp=$((mp+1)); done
 if [[ $mp -ge 1 ]]; then r=0; else r=1; fi; check "mutation: scanning only the joined form misses comment shapes ($mp of ${#CSHAPES[@]} missed), so the table is RED against it" $r
