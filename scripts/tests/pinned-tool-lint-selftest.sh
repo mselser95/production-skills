@@ -156,6 +156,60 @@ XMISS=('gitlea[k]s detect' 'gitleak? detect' 'g${x}itleaks detect' '$a$b detect'
 for b in "${XMISS[@]}"; do mkroot; printf '#!/bin/bash\n%s\n' "$b" > "$T/r/scripts/x.sh"; lint
   if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "EXPECTED-MISS (indirection, out of scope; if this FAILS the lint now catches it: move the row to a RED table): $b" $r; done
 
+# ---- fail-open closes (security review of 15876154): a comment's backslash, unreadable/deleted files, a failing awk, odd path names
+gmk() { mkroot; git init -q "$T/r"; }
+gadd() { git -C "$T/r" add -A > /dev/null 2>&1; }
+mkroot; printf '#!/bin/bash\ntrue # note \\\ngitleaks detect\n' > "$T/r/scripts/cm.sh"; lint
+if [[ $lrc -eq 1 ]] && has "$lerr" "scripts/cm.sh:3"; then r=0; else r=1; fi; check "a trailing comment ending in a backslash is not a continuation: the next line is still scanned (rc=$lrc: $lerr)" $r
+mkroot; printf '#!/bin/bash\nx=1 \\\n  && true # a \\\ngitleaks detect\n' > "$T/r/scripts/cm2.sh"; lint
+if [[ $lrc -eq 1 ]] && has "$lerr" "scripts/cm2.sh:4"; then r=0; else r=1; fi; check "a comment inside a real continuation ends it too (rc=$lrc: $lerr)" $r
+mkroot; printf '#!/bin/bash\ntrue \\\n  && gitleaks detect\n' > "$T/r/scripts/cm3.sh"; lint
+if [[ $lrc -eq 1 ]] && has "$lerr" "scripts/cm3.sh:2"; then r=0; else r=1; fi; check "a real continuation is still joined (rc=$lrc: $lerr)" $r
+mutof '/#M:cont/s/if (sub(/if (0 \&\& sub(/' "$T/mut-cont.sh"
+mkroot; printf '#!/bin/bash\ntrue # note \\\ngitleaks detect\n' > "$T/r/scripts/cm.sh"; bash "$T/mut-cont.sh" --root "$T/r" > /dev/null 2>&1
+if [[ $? -eq 1 ]]; then r=1; else r=0; fi; check "mutation: without the comment strip before the continuation test the swallowed line is MISSED (rc 0), so the case above is RED against it" $r
+if [[ "$(id -u)" == 0 ]]; then echo "note: root reads everything; unreadable-file cases pass vacuously" >&2; fi
+mkroot; printf '#!/bin/bash\ntrue\n' > "$T/r/scripts/ur.sh"; chmod 000 "$T/r/scripts/ur.sh"; lint; chmod 600 "$T/r/scripts/ur.sh"
+if [[ $lrc -eq 2 && "$(id -u)" != 0 ]] || [[ "$(id -u)" == 0 ]]; then r=0; else r=1; fi; check "an unreadable named file is rc 2, not a silent skip (rc=$lrc: $lerr)" $r
+mkroot; printf '#!/bin/bash\ntrue\n' > "$T/r/scripts/noext"; printf '#!/bin/bash\ntrue\n' > "$T/r/scripts/ok.sh"; chmod 000 "$T/r/scripts/noext"; lint; chmod 600 "$T/r/scripts/noext"
+if [[ $lrc -eq 2 && "$(id -u)" != 0 ]] || [[ "$(id -u)" == 0 ]]; then r=0; else r=1; fi; check "an unreadable shebang candidate is rc 2 (rc=$lrc: $lerr)" $r
+mutof '/#M:read/s/exit 2/continue/' "$T/mut-read.sh"
+mkroot; printf '#!/bin/bash\ngitleaks detect\n' > "$T/r/scripts/ur.sh"; chmod 000 "$T/r/scripts/ur.sh"; printf '#!/bin/bash\ntrue\n' > "$T/r/scripts/ok.sh"; bash "$T/mut-read.sh" --root "$T/r" > /dev/null 2>&1; mrc=$?; chmod 600 "$T/r/scripts/ur.sh"
+if [[ $mrc -ne 2 || "$(id -u)" == 0 ]]; then r=0; else r=1; fi; check "mutation: without the readable check an unreadable file is skipped silently (rc=$mrc), so the unreadable cases are RED against it" $r
+gmk; printf '#!/bin/bash\ntrue\n' > "$T/r/scripts/gone.sh"; printf '#!/bin/bash\ntrue\n' > "$T/r/scripts/ok.sh"; gadd; rm "$T/r/scripts/gone.sh"; lint
+if [[ $lrc -eq 0 ]] && has "$lerr" "1 listed path"; then r=0; else r=1; fi; check "a tracked file deleted from the worktree is skipped explicitly and counted (rc=$lrc: $lerr)" $r
+# a failing awk is rc 2: a fake awk that does the real work and then exits 2, or exits 0 having silently dropped a file; per pass (scan: program has emit; shebang: nextfile)
+RAWK="$(command -v awk)"; mkdir -p "$T/badawk"
+awkcase() { # <mode: fail|silent> <pass-marker: emit|nextfile> <dir>
+  mkdir -p "$3"; if [[ "$1" == fail ]]; then act="\"$RAWK\" \"\$@\"; exit 2"; else act="\"$RAWK\" \"\$@\" | grep -v -e a.sh -e noext; exit 0"; fi
+  printf '#!/bin/sh\ncase "$*" in *%s*) %s ;; esac\nexec "%s" "$@"\n' "$2" "$act" "$RAWK" > "$3/awk"; chmod +x "$3/awk"; }
+mkawkroot() { mkroot; printf '#!/bin/bash\ngitleaks detect\n' > "$T/r/scripts/a.sh"; printf '#!/bin/bash\ntrue\n' > "$T/r/scripts/noext"; printf '#!/bin/bash\ntrue\n' > "$T/r/scripts/b.sh"; }
+for m in fail silent; do for pm in emit nextfile; do awkcase $m $pm "$T/badawk/$m-$pm"; mkawkroot
+  PATH="$T/badawk/$m-$pm:$PATH" bash "$L" --root "$T/r" > /dev/null 2> "$T/lerr"; lrc=$?
+  if [[ $lrc -eq 2 ]]; then r=0; else r=1; fi; check "awk $m in the $pm pass is rc 2, never a quiet pass (rc=$lrc: $(head -c 200 "$T/lerr"))" $r; done; done
+mutof '/#M:rc/s/|| { echo.*$/|| true/' "$T/mut-rc.sh"; mutof '/#M:cnt/s/^\[\[ \$scanned -eq \$nfiles \]\] || {.*$/true/' "$T/mut-cnt.sh"
+mutof '/#M:sbrc/s/|| { echo.*$//' "$T/mut-sbrc.sh"; mutof '/#M:sbcnt/s/^  \[\[ "\$nread" == "\$nrest" \]\] || {.*$/  true/' "$T/mut-sbcnt.sh"
+mkawkroot; awkcase fail emit "$T/badawk/m1"; PATH="$T/badawk/m1:$PATH" bash "$T/mut-rc.sh" --root "$T/r" > /dev/null 2>&1; mrc=$?
+if [[ $mrc -ne 2 ]]; then r=0; else r=1; fi; check "mutation: ignoring the scan pass status lets a failing awk through (rc=$mrc)" $r
+mkawkroot; awkcase silent emit "$T/badawk/m2"; PATH="$T/badawk/m2:$PATH" bash "$T/mut-cnt.sh" --root "$T/r" > /dev/null 2>&1; mrc=$?
+if [[ $mrc -ne 2 ]]; then r=0; else r=1; fi; check "mutation: without the read count a silent awk passes (rc=$mrc)" $r
+mkawkroot; awkcase fail nextfile "$T/badawk/m3"; PATH="$T/badawk/m3:$PATH" bash "$T/mut-sbrc.sh" --root "$T/r" > /dev/null 2>&1; mrc=$?
+if [[ $mrc -ne 2 ]]; then r=0; else r=1; fi; check "mutation: ignoring the shebang pass status lets a failing awk through (rc=$mrc)" $r
+mkawkroot; awkcase silent nextfile "$T/badawk/m4"; PATH="$T/badawk/m4:$PATH" bash "$T/mut-sbcnt.sh" --root "$T/r" > /dev/null 2>&1; mrc=$?
+if [[ $mrc -ne 2 ]]; then r=0; else r=1; fi; check "mutation: without the shebang read count a silent awk passes (rc=$mrc)" $r
+# path encoding: git quotes odd names unless -z is used end to end
+gmk; printf '#!/bin/bash\ngitleaks detect\n' > "$T/r/scripts/é x.sh"; printf '#!/bin/bash\ntrue\n' > "$T/r/scripts/ok.sh"; gadd; lint
+if [[ $lrc -eq 1 ]] && has "$lerr" "é x.sh:2"; then r=0; else r=1; fi; check "a non-ASCII name with a space is scanned (core.quotePath cannot hide it) (rc=$lrc: $lerr)" $r
+gmk; printf '#!/bin/bash\ngitleaks detect\n' > "$T/r/x=1.sh"; printf '#!/bin/bash\ntrue\n' > "$T/r/scripts/ok.sh"; gadd; lint
+if [[ $lrc -eq 1 ]] && has "$lerr" "x=1.sh:2"; then r=0; else r=1; fi; check "a name that looks like an awk assignment operand is still read as a file (rc=$lrc: $lerr)" $r
+gmk; printf '#!/bin/bash\ngitleaks detect\n' > "$T/r/scripts/é"; chmod +x "$T/r/scripts/é"; printf '#!/bin/bash\ntrue\n' > "$T/r/scripts/ok.sh"; gadd; lint
+if [[ $lrc -eq 1 ]] && has "$lerr" "scripts/é:2"; then r=0; else r=1; fi; check "a non-ASCII extensionless shebang file is found (rc=$lrc: $lerr)" $r
+gmk; printf '#!/bin/bash\ntrue\n' > "$T/r/scripts/ok.sh"; : > "$T/r/scripts/a"$'\n'"b.sh"; gadd; lint
+if [[ $lrc -eq 2 ]] && has "$lerr" "newline or a tab"; then r=0; else r=1; fi; check "a name with a newline is rc 2 (rc=$lrc: $lerr)" $r
+gmk; printf '#!/bin/bash\ntrue\n' > "$T/r/scripts/ok.sh"; : > "$T/r/scripts/a"$'\t'"b.sh"; gadd; lint
+if [[ $lrc -eq 2 ]] && has "$lerr" "newline or a tab"; then r=0; else r=1; fi; check "a name with a tab is rc 2 (rc=$lrc: $lerr)" $r
+mkroot; printf '#!/bin/bash\ntrue\n' > "$T/r/scripts/ok.sh"; : > "$T/r/scripts/a"$'\n'"b.sh"; lint
+if [[ $lrc -eq 2 ]]; then r=0; else r=1; fi; check "a name with a newline is rc 2 in a plain (non-git) tree too (rc=$lrc: $lerr)" $r
 # ---- the helper: no pin row is exit 2 and an empty pin can never match; a relative PATH entry is refused
 mkdir -p "$T/rt/scripts" "$T/rt/benchmarks"; cp "$H" "$T/rt/scripts/pinned-tool.sh"
 fake "$T/silent" gitleaks ""; printf '#!/bin/sh\nexit 0\n' > "$T/silent/gitleaks"; chmod +x "$T/silent/gitleaks"   # prints no version at all

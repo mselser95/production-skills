@@ -6,6 +6,8 @@
 # Scans every tracked file (git ls-files; a plain find when DIR is not a git root) that is: *.sh, *.bash, *.py, *.mk, a Makefile, anything under
 # .githooks/, yaml under .github or ci, or whose first line is a shell/python shebang. Excluded: scripts/tests/fixtures, the helper, this lint
 # and its selftest, and prod-new/** (the template ships to other repos, with its own pins and its own selftests).
+# The file list is NUL-delimited (git ls-files -z); a name with a newline or a tab is refused (rc 2); a listed path deleted from the worktree is skipped and counted;
+# an existing file that is unreadable, an awk/xargs failure, or fewer files read than expected is rc 2 (never a silent skip). A comment's trailing backslash is not a continuation.
 # A hit is the tool name as a whole word, case-insensitively, anywhere on a non-comment line (token-level, see RX below), unless it is the argument
 # of pinned-tool.sh. Before matching, backslash-newline is joined and quote-splitting is undone (g""itleaks, g'i'tleaks). A `uses:` line whose
 # owner/repo has a tool name as a `-`//-separated component (koalaman/shellcheck-precommit, reviewdog/action-actionlint) is a hit too.
@@ -43,16 +45,36 @@ while IFS=$'\t' read -r f t r c _; do
   if [[ -n "${c// }" ]]; then [[ "$c" =~ ^[0-9]+$ ]] || { echo "pinned-tool-lint: allowlist row '$f $t' has a count '$c' that is not an integer" >&2; exit 2; }; cnt["$f|$t"]=$c; fi
   okrow["$f|$t"]=1; used["$f|$t"]=0; occ["$f|$t"]=0
 done < "$allow"
-# the files: tracked ones when ROOT is a git root, else every file (a planted tree); then by name, by directory, or by a shell/python shebang
+# the files: tracked ones when ROOT is a git root, else every file (a planted tree); then by name, by directory, or by a shell/python shebang.
+# The list is NUL-delimited end to end (git ls-files -z / find -print0: git quotes a non-ASCII or odd name otherwise and the file would be skipped);
+# a name holding a newline or a tab cannot be told apart in the output rows and is refused (rc 2).
 cd "$root" || exit 2
+W=$(mktemp -d "${TMPDIR:-/tmp}/ptlint.XXXXXX") || exit 2; trap 'rm -rf "$W"' EXIT
 top=$(git rev-parse --show-toplevel 2>/dev/null || true)
-if [[ -n "$top" && "$(cd "$top" && pwd -P)" == "$(pwd -P)" ]]; then all=$(git ls-files); else all=$(find . -type f -not -path './.git/*' | sed 's|^\./||'); fi
-cand=$(printf '%s\n' "$all" | grep -vE '^(scripts/tests/fixtures/|prod-new/)|^scripts/(pinned-tool|pinned-tool-lint|tests/pinned-tool-lint-selftest)\.sh$' | LC_ALL=C sort)
-named=$(printf '%s\n' "$cand" | grep -E '(\.(sh|bash|py|mk)$)|(^|/)(Makefile|GNUmakefile)$|^\.githooks/|^(.*/)?(\.github|ci)/.*\.ya?ml$' || true)
-rest=$(comm -13 <(printf '%s\n' "$named" | LC_ALL=C sort) <(printf '%s\n' "$cand") | grep -v '^$' || true)
-shebang=""
-[[ -z "$rest" ]] || shebang=$(printf '%s\n' "$rest" | tr '\n' '\0' | xargs -0 awk 'FNR==1 { if ($0 ~ /^#!.*(sh|python)/) print FILENAME; nextfile }' 2>/dev/null || true)
-files=$(printf '%s\n%s\n' "$named" "$shebang" | grep -v '^$' | LC_ALL=C sort -u)
+if [[ -n "$top" && "$(cd "$top" && pwd -P)" == "$(pwd -P)" ]]; then git ls-files -z > "$W/all.z" || { echo "pinned-tool-lint: git ls-files failed" >&2; exit 2; }
+else find . -type f -not -path './.git/*' -print0 > "$W/all.z" || { echo "pinned-tool-lint: find failed" >&2; exit 2; }; fi
+EXCL='^(scripts/tests/fixtures/|prod-new/)|^scripts/(pinned-tool|pinned-tool-lint|tests/pinned-tool-lint-selftest)\.sh$'
+NAMED='(\.(sh|bash|py|mk)$)|(^|/)(Makefile|GNUmakefile)$|^\.githooks/|^(.*/)?(\.github|ci)/.*\.ya?ml$'
+: > "$W/named.z"; : > "$W/rest.z"; nnamed=0; nrest=0; skipped=0; empty=0
+while IFS= read -r -d '' p; do
+  p="${p#./}"; [[ -n "$p" ]] || continue
+  if [[ "$p" =~ $EXCL ]]; then continue; fi
+  if [[ "$p" == *$'\n'* || "$p" == *$'\t'* ]]; then echo "pinned-tool-lint: a tracked file name holds a newline or a tab (refused: the result rows could not name it): $(printf '%q' "$p")" >&2; exit 2; fi
+  if [[ ! -e "./$p" || -d "./$p" ]]; then skipped=$((skipped+1)); continue; fi   # deleted in the worktree (or a submodule dir): skipped on purpose, counted
+  if [[ ! -f "./$p" || ! -r "./$p" ]]; then echo "pinned-tool-lint: $p is not a readable regular file (refusing to skip it silently)" >&2; exit 2; fi  #M:read
+  if [[ ! -s "./$p" ]]; then empty=$((empty+1)); continue; fi   # nothing to scan in an empty file
+  if [[ "$p" =~ $NAMED ]]; then printf '%s\0' "./$p" >> "$W/named.z"; nnamed=$((nnamed+1)); else printf '%s\0' "./$p" >> "$W/rest.z"; nrest=$((nrest+1)); fi
+done < "$W/all.z"
+# shebang pass over the rest: ONE awk, its status and the number of files it actually opened are checked (a silent skip is a hole)
+: > "$W/shebang.z"; nshebang=0
+if [[ $nrest -gt 0 ]]; then
+  xargs -0 awk 'FNR==1 { f=substr(FILENAME,3); print "R\t" f; if ($0 ~ /^#!.*(sh|python)/) print "S\t" f; nextfile }' < "$W/rest.z" > "$W/sb.out" 2> "$W/sb.err" \
+    || { echo "pinned-tool-lint: the shebang pass failed (xargs/awk non-zero): $(head -c 300 "$W/sb.err")" >&2; exit 2; }  #M:sbrc
+  nread=$(grep -c '^R'$'\t' "$W/sb.out" || true)
+  [[ "$nread" == "$nrest" ]] || { echo "pinned-tool-lint: the shebang pass read $nread of $nrest files (a file was skipped silently)" >&2; exit 2; }  #M:sbcnt
+  while IFS=$'\t' read -r k f; do [[ "$k" == S ]] && { printf '%s\0' "./$f" >> "$W/shebang.z"; nshebang=$((nshebang+1)); }; done < "$W/sb.out"
+fi
+cat "$W/named.z" "$W/shebang.z" > "$W/files.z"; nfiles=$((nnamed+nshebang))
 # awk: join backslash-newline, drop comments, then per line print "N:tool" once per tool found (original text, the quote-split-undone text,
 # or a `uses:` owner/repo component). The #M:<rule> tags mark the single line the selftest mutates to prove each rule load-bearing.
 PROG='
@@ -87,23 +109,30 @@ function emit(n, l,   q, i, t, hit) {
   }
 }
 BEGIN { nt = split(tools, T, "|"); any = tools }
-FNR == 1 { if (cont) emit(start, buf); cont = 0; buf = ""; fname = FILENAME }
+FNR == 1 { if (cont) emit(start, buf); cont = 0; buf = ""; fname = substr(FILENAME, 3); print fname "\tREAD\t" }
 {
   l = $0
   if (!cont) { if (l ~ /^[[:space:]]*#/) next; start = FNR; buf = "" }
+  c = l; if (sub(/[[:space:]]#[[:space:]].*$/, "", c)) { buf = buf c; cont = 0; emit(start, buf); buf = ""; next }  #M:cont
   if (l ~ /\\$/) { buf = buf substr(l, 1, length(l) - 1); cont = 1; next }
   buf = buf l; cont = 0; emit(start, buf); buf = ""
 }
 END { if (cont) emit(start, buf) }
 '
-bad=0; scanned=$(printf '%s\n' "$files" | grep -c .)
+bad=0; scanned=0
 # ONE awk over every scanned file (a per-file spawn is the slow part); a continuation never crosses a file (FNR == 1 flushes it)
+if [[ $nfiles -gt 0 ]]; then
+  xargs -0 awk -v tools="$TOOLS" "$PROG" < "$W/files.z" > "$W/hits.out" 2> "$W/hits.err" || { echo "pinned-tool-lint: the scan failed (xargs/awk non-zero): $(head -c 300 "$W/hits.err")" >&2; exit 2; }  #M:rc
+fi
 while IFS=$'\t' read -r f n t; do
   [[ -n "$n" ]] || continue
+  if [[ "$n" == READ ]]; then scanned=$((scanned+1)); continue; fi
   k="$f|$t"
   if [[ -n "${okrow[$k]:-}" ]]; then used["$k"]=1; occ["$k"]=$(( ${occ[$k]} + 1 )); continue; fi
   echo "pinned-tool-lint: RED: $f:$n names $t outside pinned-tool.sh (a bare call runs the version on PATH, not the CI pin): resolve it with scripts/pinned-tool.sh $t, or explain it in benchmarks/pinned-tool-allow.tsv" >&2; bad=$((bad+1))
-done < <(if [[ -n "$files" ]]; then printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 awk -v tools="$TOOLS" "$PROG"; fi)
+done < <([[ -s "$W/hits.out" ]] && cat "$W/hits.out")
+[[ $scanned -eq $nfiles ]] || { echo "pinned-tool-lint: the scan read $scanned of $nfiles files (a file was skipped silently)" >&2; exit 2; }  #M:cnt
+[[ $skipped -eq 0 ]] || echo "pinned-tool-lint: note: $skipped listed path(s) are not in the worktree (deleted/submodule), skipped" >&2
 for k in "${!okrow[@]}"; do
   [[ "${used[$k]}" == 1 ]] || { echo "pinned-tool-lint: RED: stale allowlist row ${k/|/ } matches no occurrence (drop it)" >&2; bad=$((bad+1)); continue; }
   if [[ -n "${cnt[$k]:-}" ]] && [[ ${occ[$k]} -gt ${cnt[$k]} ]]; then  #M:count
