@@ -1543,3 +1543,10 @@ ask	p346c-env-split-string	feature	env -iS'rm -rf /etc/x'
 # p346d: an unmodelled wrapper option blocks the `command -v` shortcut
 ask	p346d-env-split-command-v	feature	env -S'rm -rf /etc/x' command -v foo
 ask	p346d-env-split-command-v	feature	env --split-string='rm -rf /etc/x' command -v foo
+# p346e: an active xargs replace string is an unknown program before any wrapper branch
+ask	p346e-xargs-replstr-wrapper	feature	echo rm | xargs -I command command -v -rf /etc/x
+ask	p346e-xargs-replstr-wrapper	feature	echo rm | xargs -I env env /etc/x -rf
+ask	p346e-xargs-replstr-wrapper	feature	echo rm | xargs -I sudo sudo /etc/x -rf
+ask	p346e-xargs-replstr-wrapper	feature	echo rm | xargs -I time time /etc/x -rf
+ask	p346e-xargs-replstr-wrapper	feature	echo rm | xargs -icommand command -v -rf /etc/x
+allow	p346e-xargs-i-default-literal	feature	echo rm | xargs -i command command -v -rf /etc/x

@@ -622,6 +622,12 @@ def wrap_opt(seg, i, name):
     return i + 1, True, None
 
 
+LOOP_KEYWORDS = ("do", "then", "else", "elif", "if", "while", "until", "!", "{", "}")
+# every word unwrap()'s loop gives a meaning to; keep in step with its branches (the selftest of p346e names each)
+WRAPPER_WORDS = ("sudo", "doas", "env", "su", "runuser", "command", "exec", "builtin", "nohup", "time", "stdbuf", "setsid",
+                 "caffeinate", "unbuffer", "noglob", "nocorrect", "coproc", "chrt", "taskset", "nice", "ionice", "timeout", "xargs")
+
+
 def unwrap(seg):
     """Strip wrapper programs; return (argv, via_xargs, alt, why).
 
@@ -634,10 +640,14 @@ def unwrap(seg):
     opt_wrapper = False  # a wrapper carried an option: we cannot be sure how many words it consumed
     inexact = False  # an option outside the wrapper's table (wrap_opt): the program is unknown whatever rest[0] is
     replstr = set()  # xargs replace strings
+    xargs_end = 0
     why = None
     while i < len(seg):
         t = seg[i]
         b = base(t)
+        if replstr and t in replstr and (b in WRAPPER_WORDS or ASSIGN_RE.match(t) or t in LOOP_KEYWORDS):  # an active xargs replace string is filled from stdin: an UNKNOWN program, whatever wrapper name it spells (`xargs -I command command -v -rf /x`); checked before ANY wrapper branch
+            inexact = True
+            break
         if ASSIGN_RE.match(t) or t in ("do", "then", "else", "elif", "if", "while", "until", "!", "{", "}"):
             i += 1
         elif b in ("sudo", "doas"):
@@ -732,10 +742,13 @@ def unwrap(seg):
                 inexact = inexact or not ok
                 if rep:
                     replstr.add(rep)
+            xargs_end = i + 1  # the words from here on are the xargs command line's program and its wrappers' arguments
         else:
             break
     rest = seg[i:]
     alt = None
+    if replstr and any(w in replstr for w in seg[xargs_end:i]):  # a replace string consumed as a wrapper's option or argument (`xargs -I X sudo -u X ...`): stdin fills it, the alignment is unknowable
+        inexact = True
     if replstr and rest and rest[0] in replstr:  # `xargs -I X X ...`: the program IS the replace string, filled from stdin
         inexact = True
     if (opt_wrapper or inexact) and rest and (inexact or base(rest[0]) not in CHECKED):

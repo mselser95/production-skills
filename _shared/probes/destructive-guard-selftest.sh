@@ -532,6 +532,48 @@ if ! printf '%s\n' "$fail9" | grep -q '^BAD\|Traceback' && (( n9 == 18 )); then
   pass=$((pass+n9)); echo "  ok    p346d inexact blocks every shortcut: $n9 cases (8 rows ask and are muted by removing the guard; 5 ordinary uses allow; 5 chains ask)"
 else bad=$((bad+1)); echo "  FAIL  p346d inexact shortcut ($n9 ok): $(printf '%s\n' "$fail9" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
+# p346e: an active xargs replace string is an UNKNOWN program wherever it appears, checked BEFORE any wrapper branch. `xargs -I command
+# command -v -rf /etc/x` ran `rm -v -rf /etc/x` (stdin fills the replace string) but the loop read `command` as the wrapper and took the
+# `command -v` shortcut. Each row asks, and is allowed again when the check at the top of the unwrap() loop is disabled in the SOURCE.
+fail10=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg10_good")
+old = '        if replstr and t in replstr and (b in WRAPPER_WORDS'
+assert src.count(old) == 1
+mut = load(src.replace(old, '        if False and replstr and t in replstr and (b in WRAPPER_WORDS'), "dg10_mut")
+P = "/Users/x/proj"
+rows = [("replace string command", "echo rm | xargs -I command command -v -rf /etc/x"),
+        ("replace string env", "echo rm | xargs -I env env /etc/x -rf"),
+        ("replace string sudo", "echo rm | xargs -I sudo sudo /etc/x -rf"),
+        ("replace string time", "echo rm | xargs -I time time /etc/x -rf"),
+        ("-i attached string command", "echo rm | xargs -icommand command -v -rf /etc/x"),
+        ("--replace= string", "echo rm | xargs --replace=command command -v -rf /etc/x")]
+for name, cmd in rows:
+    base_ok = good.decide(cmd, P) is not None
+    red = mut.decide(cmd, P) is None
+    print("%s %s base-asks=%s check-removed-allows=%s" % ("OK" if base_ok and red else "BAD", name, base_ok, red))
+# the replace string reaching a wrapper's argument or the program slot as a non-wrapper word: asked by the after-loop checks, not muted above
+for cmd in ["echo rm | xargs -i {} command -v -rf /etc/x", "echo rm | xargs -i env {} -rf /etc/x", "echo a | xargs -I X sudo -u X ls",
+            "echo a | xargs -I X timeout X ls", "echo a | xargs -I X X -rf /etc/x"]:
+    print("%s replace string in a later slot asks: %s" % ("OK" if good.decide(cmd, P) is not None else "BAD", cmd))
+for cmd in ["echo rm | xargs -i command command -v -rf /etc/x",  # -i alone replaces `{}`: `command` is a literal word, a lookup
+            "echo a | xargs -I{} ls {}", "echo a | xargs -n1 ls", "echo a | xargs -I X command -v X"]:
+    print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
+PY
+)
+n10=$(printf '%s\n' "$fail10" | grep -c '^OK ')
+if ! printf '%s\n' "$fail10" | grep -q '^BAD\|Traceback' && (( n10 == 15 )); then
+  pass=$((pass+n10)); echo "  ok    p346e xargs replace string is an unknown program: $n10 cases (6 rows ask and are muted by removing the check; 5 later-slot rows ask; 4 ordinary uses allow)"
+else bad=$((bad+1)); echo "  FAIL  p346e xargs replace string ($n10 ok): $(printf '%s\n' "$fail10" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
+
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
 echo "destructive-guard selftest: ok -- $pass case(s)"
