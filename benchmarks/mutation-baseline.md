@@ -167,7 +167,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `skill-audit-selftest.sh` | 173 |
 | `suite-inputs-check-selftest.sh` | 85 |
 | `suite-inputs-shards-selftest.sh` | 2 |
-| `suite-input-closure-selftest.sh` | 23 |
+| `suite-input-closure-selftest.sh` | 38 |
 | `suite-inputs-confirm-selftest.sh` | 9 |
 | `shard-model-selftest.sh` | 62 |
 | `report-cost-selftest.sh` | 18 |

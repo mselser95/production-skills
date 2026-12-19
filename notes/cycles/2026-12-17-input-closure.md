@@ -30,6 +30,22 @@ Run: `python3 -I -B scripts/suite-input-closure.py --check-measured --summary > 
   The bar "zero misses" holds, but 29 rows is a small sample and the registry's narrow rows are the easy suites: the confirmation
   below is what makes a proposal usable.
 
+## Blunt fail-closed rules (validator NO-OK on the standalone proposer)
+A validator found proposals of "just the suite file" that missed real reads: `cat VERSION`, `cat .env`, `python3 -c "open('VERSION')"`,
+`cd sub; cat in.txt`, `cd "$(dirname "$0")/../.."; cat VERSION`, `n=a; cat data/$n.json`, `gitleaks detect --no-git` (implicit
+`.gitleaks.toml` and the cwd tree), `git log` / `git diff HEAD` (HEAD and the index are inputs). A narrowed row is a cache-correctness
+claim, so the tool now stays `.` (reason printed) on ANY of: a `cd`/`pushd` (any target; only the `$(cd "$(dirname "$0")/.." && pwd)`
+root-binding subshell is exempt); a bare word naming a root file or top-level directory of the repo (any case); a variable inside a path
+bound to a literal (not resolved: forced `.`); a CONFIG_READERS tool (gitleaks shellcheck actionlint ruff golangci-lint go cargo npm pnpm
+yarn pytest make docker), the reason names the tool; a git subcommand reading history or the index (log diff show status rev-parse
+rev-list ls-files ls-tree blame grep describe merge-base cat-file ...). Selftest: 38 cases (was 23): one per shape above plus a cd-idiom
+exemption, and mutations dropping the cd rule and the bare-name rule go RED.
+Figures after (tool at this commit, 219 suites): 190 unmeasured, narrowable 18 of 190 (was 23); per-commit CPU-s registry now 4274.0, if the 18
+proposals held 3518.2 (was 3477.9 with 23). `--check-measured`: 0 of 29 suites, 0 of 94 paths missed. Narrowable now: acceptance-gap-selftest,
+shard-a/b-selftest (_shared/probes), the service-{cpp a-b, elixir a-b, java a-c, kotlin a-d, scala a-c} thin wrappers (proposal = their module
+dir), monorepo-root-ci-b-selftest (proposal = itself + monorepo-root-ci-selftest.sh). The proposer stays advisory; strace confirmation is still
+the only thing that may narrow a row.
+
 ## Next step (human only: `.github/**`)
 A CI job that straces the PROPOSED suites to confirm. Per shard, for each suite with a proposal: write the proposed row to a scratch
 tsv (path columns + the shared `@tools` row), run `scripts/suite-inputs-check.sh --tsv <scratch> <suite>` in the trace-shard plan; the

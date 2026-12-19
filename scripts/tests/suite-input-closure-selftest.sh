@@ -21,6 +21,7 @@ fail() { bad=$((bad + 1)); echo "FAIL $1${2:+ -- $2}"; }
 
 fx="$tmp/repo"; mkdir -p "$fx"/{suites,lib,tools,fixtures/data,benchmarks,other}
 cd "$fx" || exit 2
+mkdir -p sub data
 git init -q . 2>/dev/null || exit 2
 cat >suites/chain-selftest.sh <<'S'
 #!/usr/bin/env bash
@@ -82,13 +83,51 @@ cat >suites/scratcharg-selftest.sh <<'S'
 s="$(mktemp -d)"
 bash tools/run.sh "$s"
 S
+cat >suites/blunt-cat-version-selftest.sh <<'S'
+cat VERSION
+S
+cat >suites/blunt-cat-env-selftest.sh <<'S'
+cat .env
+S
+cat >suites/blunt-pyopen-selftest.sh <<'S'
+python3 -c "print(open('VERSION').read())"
+S
+cat >suites/blunt-cd-selftest.sh <<'S'
+cd sub; cat in.txt
+S
+cat >suites/blunt-cddirname-selftest.sh <<'S'
+cd "$(dirname "$0")/../.."; cat VERSION
+S
+cat >suites/blunt-pushd-selftest.sh <<'S'
+pushd sub >/dev/null
+S
+cat >suites/blunt-boundvar-selftest.sh <<'S'
+n=a; cat data/$n.json
+S
+cat >suites/blunt-gitleaks-selftest.sh <<'S'
+gitleaks detect --no-git
+S
+cat >suites/blunt-tool-make-selftest.sh <<'S'
+make -C lib all
+S
+cat >suites/blunt-gitlog-selftest.sh <<'S'
+git log --oneline | wc -l
+S
+cat >suites/blunt-gitdiff-selftest.sh <<'S'
+git diff HEAD --stat
+S
+cat >suites/blunt-gitrevparse-selftest.sh <<'S'
+git rev-parse HEAD
+S
 echo a >fixtures/a.txt
 echo unrelated >other/unrelated.txt
 printf 'w\n' >benchmarks/w.tsv
+echo 1 >VERSION; echo e >.env; echo i >sub/in.txt; echo '{}' >data/a.json
 
 TSV="$tmp/inputs.tsv"; WT="$tmp/w.tsv"; : >"$WT"; printf 'suites/chain-selftest.sh\t1\n' >"$WT"
 : >"$TSV"
 for s in chain invoke py dynamic glob gitls sibling varenv home rootok nonlit cmdsub litarg scratcharg; do printf 'suites/%s-selftest.sh\t.\n' "$s" >>"$TSV"; done
+for s in blunt-cat-version blunt-cat-env blunt-pyopen blunt-cd blunt-cddirname blunt-pushd blunt-boundvar blunt-gitleaks blunt-tool-make blunt-gitlog blunt-gitdiff blunt-gitrevparse; do printf 'suites/%s-selftest.sh\t.\n' "$s" >>"$TSV"; done
 run() { python3 -I -B "$sic" --root "$fx" --tsv "$TSV" --weights "$WT" "$@"; }
 row() { run "$1" 2>/dev/null | awk -F'\t' -v s="$1" '$1==s'; }
 has() { [[ ";$1;" == *";$2;"* ]]; }
@@ -126,6 +165,26 @@ for s in litarg scratcharg; do
 done
 p="$(row suites/litarg-selftest.sh | cut -f2)"
 has "$p" fixtures/a.txt && pass "litarg: the literal argument path is an input" || fail "litarg path" "$p"
+
+# the blunt fail-closed rules: every shape that used to propose "just the suite file" now stays `.` with the rule named
+blunt() { # <suite> <reason-substring> <label>
+  local r; r="$(row suites/$1-selftest.sh)"
+  [[ "$(cut -f2 <<<"$r")" == "." && "$(cut -f3 <<<"$r")" == *"$2"* ]] && pass "$3 forces \`.\` ($2)" || fail "blunt $1" "$r"
+}
+blunt blunt-cat-version "bare word names a repo path" "cat VERSION (bare file name)"
+blunt blunt-cat-env "bare word names a repo path" "cat .env (bare dotfile)"
+blunt blunt-pyopen "bare word names a repo path" "python open('VERSION')"
+blunt blunt-cd "cd/pushd" "cd sub; cat in.txt (cd target ignored)"
+blunt blunt-cddirname "cd/pushd" "cd \"\$(dirname \$0)/../..\"; cat VERSION"
+blunt blunt-pushd "cd/pushd" "pushd sub"
+blunt blunt-boundvar "unresolved variable path" "n=a; cat data/\$n.json (a literal-bound variable inside a path)"
+blunt blunt-gitleaks "CONFIG_READERS): gitleaks" "gitleaks detect --no-git (implicit config + cwd tree)"
+blunt blunt-tool-make "CONFIG_READERS): make" "make (reads its Makefile)"
+blunt blunt-gitlog "git log reads history/index" "git log"
+blunt blunt-gitdiff "git diff reads history/index" "git diff HEAD"
+blunt blunt-gitrevparse "git rev-parse reads history/index" "git rev-parse"
+p="$(row suites/rootok-selftest.sh | cut -f2)"
+[[ "$p" != "." ]] && pass "the \$(cd \"\$(dirname \"\${BASH_SOURCE[0]}\")/..\" && pwd) root idiom is not a cwd change" || fail "cd idiom exempt" "$p"
 
 # --check-measured
 printf 'suites/chain-selftest.sh\tsuites/chain-selftest.sh\tlib/a.sh\n' >"$TSV"
@@ -170,6 +229,26 @@ open(sys.argv[2], "w").write(s.replace(a, "        reasons += [] and nonliteral_
 PY
   out="$(SIC="$mut3" bash "$self" 2>&1)"
   grep -q '^FAIL nonlit nonliteral arg' <<<"$out" && grep -q '^FAIL cmdsub nonliteral arg' <<<"$out" && pass "mutation: dropping the non-literal-argument rule turns the nonlit and cmdsub cases RED" || fail "mutation 3 not RED" "$(tail -n 3 <<<"$out")"
+  mut4="$tmp/mut4.py"
+  python3 -I -B - "$sic" "$mut4" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+a = "    if CD_CMD.search(nb) or"
+assert a in s, "mutation anchor moved"
+open(sys.argv[2], "w").write(s.replace(a, "    if False and CD_CMD.search(nb) or", 1))
+PY
+  out="$(SIC="$mut4" bash "$self" 2>&1)"
+  grep -q '^FAIL blunt blunt-cd ' <<<"$out" && grep -q '^FAIL blunt blunt-pushd' <<<"$out" && pass "mutation: dropping the cd rule turns the cd, cddirname and pushd cases RED" || fail "mutation 4 not RED" "$(tail -n 3 <<<"$out")"
+  mut5="$tmp/mut5.py"
+  python3 -I -B - "$sic" "$mut5" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+a = "    if bare:\n"
+assert a in s, "mutation anchor moved"
+open(sys.argv[2], "w").write(s.replace(a, "    if False and bare:\n", 1))
+PY
+  out="$(SIC="$mut5" bash "$self" 2>&1)"
+  grep -q '^FAIL blunt blunt-cat-version' <<<"$out" && grep -q '^FAIL blunt blunt-cat-env' <<<"$out" && pass "mutation: dropping the bare-name rule turns the cat VERSION, cat .env and python open cases RED" || fail "mutation 5 not RED" "$(tail -n 3 <<<"$out")"
 fi
 echo "$ok ok, $bad failed"
 [[ $bad == 0 && $ok -gt 0 ]]

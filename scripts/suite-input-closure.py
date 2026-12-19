@@ -16,6 +16,10 @@ token that names an existing repo path counts, also inside a fixture heredoc.
 The proposal stays `.` (with the reason printed) when a read cannot be bounded statically: a glob over the repo root,
 `find`/`grep -r`/`ls` over the root, `git ls-files|grep` and `git -C <repo root var>`, `--show-toplevel`, or a closure
 wider than --max-files.
+BLUNT RULES (fail closed, the narrowed set is a cache-correctness claim): any `cd`/`pushd` (except the `$(cd "$(dirname "$0")/.." && pwd)`
+root idiom), a bare word naming a repo file or directory (any case), a variable bound to a literal inside a path, a CONFIG_READERS
+tool (gitleaks shellcheck actionlint ruff golangci-lint go cargo npm pnpm yarn pytest make docker: each reads config and the cwd
+tree on its own) and a git subcommand reading history or the index (log diff show status rev-parse ls-files blame grep ...) force `.`.
 A path-shaped word with a variable the tool cannot bind to the repo (an env var such as $HOME, `X=$FOO`, a command's output)
 also stays `.`, reason `unresolved variable path: <word>`: reading it is an input the text scan cannot name. Bound safely:
 $root/$here-style names, `dirname BASH_SOURCE`/`$0`, positional args, mktemp scratch, literals and other bound variables.
@@ -62,6 +66,57 @@ def var_names(s):
     return [a or b for a, b in re.findall(r"\$\{?[#!]?(\w+)|\$([@*?#!-])", s)]
 
 
+CONFIG_READERS = ("gitleaks", "shellcheck", "actionlint", "ruff", "golangci-lint", "go", "cargo", "npm", "pnpm", "yarn",
+                  "pytest", "make", "docker")
+_CR = "|".join(re.escape(t) for t in CONFIG_READERS)
+CR_CMD = re.compile(r"(?:^|[;&|(`{]|\$\(|\b(?:then|do|else|exec|command|time|sudo|xargs)\s)\s*(?:\w+=\S*\s+)*(" + _CR
+                    + r")(?![\w./-])", re.M)
+CR_PYM = re.compile(r"-m\s+(" + _CR + r")(?![\w./-])")
+CR_QUOTED = re.compile(r"[\"'](" + _CR + r")[\"']")
+GIT_READ = re.compile(r"(?<![\w./-])git\s+(?:-[A-Za-z]\s+\S+\s+|--[\w-]+(?:=\S+)?\s+)*(log|diff|diff-tree|diff-index|show|status|"
+                      r"rev-parse|rev-list|ls-files|ls-tree|blame|grep|describe|merge-base|cat-file|shortlog|reflog|show-ref|"
+                      r"for-each-ref|name-rev)\b")
+PY_GIT_READ = re.compile(r"[\"']git[\"']\s*,\s*(?:[\"']-\w+[\"']\s*,\s*[\"'][^\"']*[\"']\s*,\s*)*[\"'](log|diff|diff-tree|diff-index|show|"
+                         r"status|rev-parse|rev-list|ls-files|ls-tree|blame|grep|describe|merge-base|cat-file|shortlog|reflog)[\"']")
+# `$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)`: a subshell that only binds the script's own root; not a cwd change.
+CD_IDIOM = re.compile(r"\$\(\s*cd\s+(?:--\s+)?\"?\$\(\s*dirname\s+\"?\$\{?(?:BASH_SOURCE(?:\[0\])?|0)\}?\"?\s*\)(?:/[./]*)?\"?"
+                      r"\s*(?:&&|;)\s*pwd(?:\s+-P)?\s*\)")
+CD_CMD = re.compile(r"(?:^|[;&|(`{]|\b(?:then|do|else)\s)\s*(?:cd|pushd)(?=\s|$|;)", re.M)
+PY_CD = re.compile(r"os\.chdir|\bcwd\s*=|\bchdir\(")
+
+
+def blunt_reasons(repo, body, py):
+    """Fail-closed reasons a narrowed set would be a wrong cache-correctness claim (the text scan cannot name the read):
+    a cd/pushd (the cwd moves, a bare name resolves elsewhere), a bare word naming a repo file or directory, a tool that
+    reads its own config and the cwd tree, a git subcommand reading history or the index. Blunt on purpose."""
+    out = []
+    nb = CD_IDIOM.sub("", body)
+    if CD_CMD.search(nb) or (py and PY_CD.search(nb)):
+        out.append("cd/pushd moves the working directory")
+    names = set(f.lower() for f in repo.files if "/" not in f) | set(x.lower() for x in repo.dirs if "/" not in x)
+    bare = []
+    for w in re.findall(r"[\w.@+/\x00-]+", VAR.sub("\x00", DEFAULT.sub("\x00", body))):
+        if "/" in w or "\x00" in w:
+            continue
+        for v in (w, w.rstrip(".-+@")):
+            if v and v.lower() in names and w not in bare:
+                bare.append(w)
+                break
+    if bare:
+        out.append("bare word names a repo path: %s" % ",".join(bare[:3]))
+    tools = []
+    for rx in (CR_CMD, CR_PYM, CR_QUOTED):
+        for m in rx.finditer(body):
+            if m.group(1) not in tools:
+                tools.append(m.group(1))
+    if tools:
+        out.append("tool reads its own config/cwd tree (CONFIG_READERS): %s" % ",".join(tools))
+    g = GIT_READ.search(body) or (PY_GIT_READ.search(body) if py else None)
+    if g:
+        out.append("git %s reads history/index" % g.group(1))
+    return out
+
+
 def value_safe(val, safe):
     """A value binds to the repo (or to scratch under mktemp, which is not an input) when it comes from this file's own
     location, a literal, or other safe variables. An env var, a command's output or a positional-less unknown is not."""
@@ -69,7 +124,8 @@ def value_safe(val, safe):
         return True
     names = var_names(val)
     cs = "$(" in val.replace("$((", "") or "`" in val
-    if cs and not names:
+    if not names:
+        return False  # a literal or a command's output: not resolved here (fail closed)
         return False
     return all(n.isdigit() or not n[0].isalpha() and n != "_" or n in safe for n in names)
 
@@ -259,6 +315,7 @@ def candidates(repo, rel_file, text, py):
             found.setdefault(norm(rest), "f")
     if not py:
         reasons += nonliteral_args(repo, rel_file, body, safe_vars(body))
+    reasons += blunt_reasons(repo, body, py)
     for w in unresolved_paths(body):
         reasons.append("unresolved variable path: %s" % w)
     for pat, why in DYNAMIC_LINE:
