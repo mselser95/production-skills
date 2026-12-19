@@ -13,8 +13,10 @@ sudo, nice, timeout, xargs, `sh|bash|dash|zsh -c`, eval (single, double, `$(prin
 subshell, brace group, function, same-line alias, process substitution, here-string, heredoc, assignment,
 arithmetic, comment, `; && || | |& &` chains, if/for/while/case, trap, cd, redirect. Depth 0-3.
 
-Run: `python3 -I _shared/hooks/tests/guard-fuzz.py --seed 1 --n 4000` (deterministic: row i depends only on
-seed and i).
+Run: `python3 -I _shared/hooks/tests/guard-fuzz.py --seed 1 --n 4000` (deterministic for a given
+commit of the generator: row i depends on seed, i AND the grammar's shape lists). Adding or reordering a shape, core or
+wrapper option changes the seed-to-command mapping, so reproducing an old seed's rows needs the commit it ran on (`git
+log` this file's tools), not just the seed.
 
 | item | count |
 |---|---|

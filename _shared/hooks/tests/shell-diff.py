@@ -102,6 +102,17 @@ WRAPPER_ROWS = [  # the GNU/util-linux/OpenBSD option grammar of each wrapper (s
     ("setsid -f rm -rf /etc/x", RMX), ("setsid -fw rm -rf /etc/x", RMX), ("nohup rm -rf /etc/x", RMX), ("nohup -- rm -rf /etc/x", RMX),
     ("xargs -n 1 -I {} rm -rf /etc/x", RMX), ("xargs -0 -P4 rm -rf /etc/x", RMX), ("xargs -n1 id rm -rf /etc/x", [("id", ["rm", "-rf", "/etc/x"])]),
     ("xargs -e rm -rf /etc/x", RMX), ("xargs -E EOF rm -rf /etc/x", RMX),
+    # sudo -R takes a directory; -h is help alone and `-h host` with one (sudo(8) SYNOPSIS, OPTIONS)
+    ("sudo -R / rm -rf /etc/x", RMX), ("sudo --chroot=/ rm -rf /etc/x", RMX), ("sudo -h host rm -rf /etc/x", RMX),
+    ("sudo -hhost rm -rf /etc/x", RMX), ("sudo --host=h rm -rf /etc/x", RMX), ("sudo -h", []), ("sudo -h -n rm -rf /etc/x", []),
+    # env -S: GNU coreutils splitting (quotes, \_, \c, ${VAR}, comments, errors)
+    ("env -S 'sh -c \"rm -rf /etc/x\"'", RMX), ("env -S \"sh -c 'rm -rf /etc/x'\"", RMX), ("env -S 'rm\\_-rf\\_/etc/x'", RMX),
+    ("env -S 'sh -c \"rm\\_-rf\\_/etc/x\"'", RMX), ("env -S 'rm -rf ${NOPE}/etc/x'", RMX), ("env -S 'rm -rf /etc/x # c'", RMX),
+    ("env -S 'rm -rf /etc/x\\c ignored'", RMX), ("env --split-string='rm -rf /etc/x'", RMX), ("env -S'rm -rf' /etc/x", RMX),
+    ("env -S 'sh -c \"rm -rf /etc/x'", []), ("env -S 'rm \\q /etc/x'", []), ("env -S 'rm $X'", []),
+    # an ambiguous long-option prefix (getopt_long) is an error: the program runs nothing; a unique prefix is accepted
+    ("sudo --s rm -rf /etc/x", []), ("sudo --re rm -rf /etc/x", []), ("env --d rm -rf /etc/x", []), ("env --i rm -rf /etc/x", []),
+    ("env --u HOME rm -rf /etc/x", RMX), ("env --sp 'rm -rf' /etc/x", RMX),
 ]
 
 
@@ -130,10 +141,17 @@ STDIN_SH = LOG_SH.replace("\nn=${0##*/}", "\nSTUBSTDIN=1\nn=${0##*/}")
 # taskset(1) util-linux (-c is a FLAG, the list is the positional MASK); stdbuf(1) coreutils (-i -o -e); setsid(1) util-linux (-c -f -w);
 # xargs(1) findutils (-a -d -E -I -L -n -P -s take values; -e -i -l take an optional attached value); doas(1) OpenBSD (-u -C take
 # values; -L -n -s do not); time(1) GNU (-f -o); nohup(1) coreutils (only --help/--version, then the command).
-# Modelled simplifications: env -i keeps PATH (the stubs); env -a/-S quoting is not interpreted (argv0 is dropped, -S splits on blanks);
+# sudo -R is `-R directory` (--chroot) and takes a value; `-h` is help ALONE (synopsis `sudo -h | -K | -k | -V`) and `-h host`
+# (OPTIONS: "-h host, --host=host") with a host: the stub takes a following word that does not start with `-` (or an attached
+# one) as the host and treats a bare `-h` (end of line or next word an option) as help, no command run.
+# env -S/--split-string is split the way GNU coreutils 9 env documents it (section "-S/--split-string usage in scripts"): blanks
+# separate, '...' keeps everything (only \\ and \' are escapes), "..." keeps blanks and takes \" \\ \$ \_ and ${VAR}, outside
+# quotes \_ is a separator, \c stops, \f \n \r \t \v are control characters, \# \$ \' \" are literal, ${VAR} expands, a word
+# starting with # is a comment; any other escape, an unterminated quote or a bare $ is an error (125).
+# Modelled simplifications: env -i keeps PATH (the stubs); env -a drops argv0;
 # xargs always runs the command once (never reads stdin); sudo -s/-i run `sh -c "$*"`.
 WSPEC = {
-    "sudo": dict(S="CDghprTtUu", K="ABbEeHiKklnPSsVvh", NX="lvKVeh", NXL="help version list edit validate remove-timestamp", SHM="si",
+    "sudo": dict(S="CDgprRTtUu", K="ABbEeHiKklnPSsVv", NX="lvKVe", NXL="help version list edit validate remove-timestamp", SHM="si",
                  L="askpass:n background:n bell:n close-from:v chdir:v preserve-env:o edit:n group:v host:v help:n set-home:n login:n "
                    "non-interactive:n preserve-groups:n prompt:v chroot:v role:v stdin:n shell:n type:v command-timeout:v other-user:v "
                    "list:n user:v reset-timestamp:n remove-timestamp:n validate:n version:n", ASSIGN=1, RC=1),
@@ -160,11 +178,52 @@ WSPEC = {
     "setsid": dict(S="", K="cfwVh", NX="Vh", NXL="help version", SHM="", L="ctty:n fork:n wait:n version:n help:n", RC=1),
     "stdbuf": dict(S="ioe", K="", NX="", NXL="help version", SHM="", L="input:v output:v error:v help:n version:n", RC=125),
 }
+PUSHS = ('splitS "$v" || exit 125; n0=$#; IFS=$US; set -f; for w in $SPL; do set -- "$@" "${w#x}"; done; unset IFS; set +f; '
+         'while [ $n0 -gt 0 ]; do set -- "$@" "$1"; shift; n0=$((n0-1)); done')
+SPLIT_SH = r'''US=$(printf '\037'); TAB=$(printf '\t'); VT=$(printf '\013'); FF=$(printf '\014'); CR=$(printf '\r'); NL='
+'
+splitS() {  # GNU env -S: words go to SPL, each prefixed x, joined by US; non-zero = invalid
+  ss=$1; SPL=; cur=; have=0; q=
+  while [ -n "$ss" ]; do
+    sc=${ss%"${ss#?}"}; ss=${ss#?}
+    if [ "$q" = "'" ]; then
+      case $sc in
+        "'") q=;;
+        \\) sd=${ss%"${ss#?}"}; case $sd in "'"|\\) cur=$cur$sd; ss=${ss#?};; *) cur=$cur$sc;; esac;;
+        *) cur=$cur$sc;;
+      esac
+      continue
+    fi
+    case $sc in
+      \\) sd=${ss%"${ss#?}"}; [ -n "$sd" ] || return 1; ss=${ss#?}
+          case $sd in
+            c) break;;
+            _) if [ -n "$q" ]; then cur="$cur "; have=1; elif [ $have -eq 1 ]; then SPL=${SPL:+$SPL$US}x$cur; cur=; have=0; fi;;
+            f) cur=$cur$FF; have=1;; n) cur=$cur$NL; have=1;; r) cur=$cur$CR; have=1;; t) cur=$cur$TAB; have=1;; v) cur=$cur$VT; have=1;;
+            '#'|'$'|'\'|"'"|'"') cur=$cur$sd; have=1;;
+            *) return 1;;
+          esac;;
+      "'") if [ -z "$q" ]; then q="'"; have=1; else cur=$cur$sc; fi;;
+      '"') if [ "$q" = '"' ]; then q=; else q='"'; have=1; fi;;
+      '$') sd=${ss%"${ss#?}"}; [ "$sd" = "{" ] || return 1; ss=${ss#?}
+           nm=${ss%%\}*}; [ "$nm" != "$ss" ] || return 1; ss=${ss#*\}}
+           case $nm in ""|*[!A-Za-z0-9_]*|[0-9]*) return 1;; esac
+           eval "val=\${$nm-}"; cur=$cur$val; have=1;;
+      '#') if [ -z "$q" ] && [ $have -eq 0 ]; then break; fi; cur=$cur$sc; have=1;;
+      " "|"$TAB"|"$NL"|"$VT"|"$FF"|"$CR") if [ -n "$q" ]; then cur=$cur$sc; have=1; elif [ $have -eq 1 ]; then SPL=${SPL:+$SPL$US}x$cur; cur=; have=0; fi;;
+      *) cur=$cur$sc; have=1;;
+    esac
+  done
+  [ -z "$q" ] || return 1
+  if [ $have -eq 1 ]; then SPL=${SPL:+$SPL$US}x$cur; fi
+  return 0
+}'''
 WRAP_MUT = set()  # selftest only: named stub mutations (each must turn a selftest row RED)
 
 WRAP_TMPL = r'''#!/bin/sh
 SV='@S@'; SOPT='@SO@'; SK='@K@'; NX='@NX@'; NXL=' @NXL@ '; SHM='@SHM@'; L='@L@'; ASSIGN=@ASSIGN@; POS=@POS@; RC=@RC@
 noexec=0; shmode=0
+@SPLITFN@
 lkind() { K=x; NM=$1; c=0
   for e in $L; do n=${e%:*}
     if [ "$n" = "$1" ]; then K=${e#*:}; NM=$n; return; fi
@@ -190,6 +249,7 @@ while [ $# -gt 0 ]; do
     -?*) s=${a#-}; shift
          while [ -n "$s" ]; do
            c=${s%"${s#?}"}; s=${s#?}
+           @HHOOK@
            case $NX in *"$c"*) noexec=1;; esac
            case $SHM in *"$c"*) shmode=1;; esac
            case $SV in
@@ -230,12 +290,20 @@ def wrapper_sh(name):
         lng = lng.replace("user:v", "user:n")
     if name == "env" and "env-a-program" in WRAP_MUT:  # mutation: `-a`'s value is taken for the program
         sv = sv.replace("a", "")
+    if name == "sudo" and "sudo-no-R" in WRAP_MUT:  # mutation: `-R dir` is not value-taking (the old string)
+        sv = sv.replace("R", "")
     shook = lhook = ""
     if name == "env":
-        shook = 'case $c in u) unset "$v" 2>/dev/null;; C) cd "$v" 2>/dev/null || exit 125;; S) set -f; set -- $v "$@"; set +f;; esac'
+        shook = 'case $c in u) unset "$v" 2>/dev/null;; C) cd "$v" 2>/dev/null || exit 125;; S) @PUSHS@;; esac'
         lhook = ('case $NM in unset) unset "$v" 2>/dev/null;; chdir) cd "$v" 2>/dev/null || exit 125;; '
-                 'split-string) set -f; set -- $v "$@"; set +f;; esac')
-    body = WRAP_TMPL
+                 'split-string) @PUSHS@;; esac')
+    hhook = ""
+    if name == "sudo":  # -h: help alone, `-h host` otherwise (sudo(8) SYNOPSIS and OPTIONS)
+        hhook = ('if [ "$c" = h ]; then if [ -n "$s" ]; then s=; elif [ $# -gt 0 ] && case "$1" in -*) false;; *) true;; esac; '
+                 'then shift; else noexec=1; fi; continue; fi')
+    pushs = PUSHS if "env-s-blank" not in WRAP_MUT else 'set -f; set -- $v "$@"; set +f'  # mutation: -S splits on blanks, quoting ignored
+    shook, lhook = shook.replace("@PUSHS@", pushs), lhook.replace("@PUSHS@", pushs)
+    body = WRAP_TMPL.replace("@SPLITFN@", SPLIT_SH).replace("@HHOOK@", hhook or ":")
     for k, v in (("@S@", sv), ("@SO@", sp.get("SO", "")), ("@K@", sp["K"]), ("@NXL@", sp["NXL"]), ("@NX@", sp["NX"]),
                  ("@SHM@", sp["SHM"]), ("@L@", lng), ("@ASSIGN@", str(sp.get("ASSIGN", 0))), ("@POS@", str(sp.get("POS", 0))),
                  ("@RC@", str(sp["RC"])), ("@SHORTHOOK@", shook or ":"), ("@LONGHOOK@", lhook or ":")):
@@ -799,7 +867,7 @@ def main():
     ap.add_argument("--out", default="", help="directory for the per-corpus bypass TSVs")
     ap.add_argument("--path-mutation", default="", help="selftest only: replace the sandbox PATH (proves the canary check can fail)")
     ap.add_argument("--no-sandbox", action="store_true", help="selftest only")
-    ap.add_argument("--wrap-mutation", default="", help="selftest only: comma list of stub mutations (sudo-user-program, env-a-program); the wrapper rows must go RED")
+    ap.add_argument("--wrap-mutation", default="", help="selftest only: comma list of stub mutations (sudo-user-program, env-a-program, sudo-no-R, env-s-blank); the wrapper rows must go RED")
     ap.add_argument("--scratch", default="", help="parent dir for the temp dirs (default: the system temp dir)")
     ap.add_argument("--guard", default="", help="judge another destructive-guard.py (default: the repo's)")
     a = ap.parse_args()

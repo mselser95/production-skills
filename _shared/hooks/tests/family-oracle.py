@@ -116,12 +116,12 @@ def protected(p, pwd, row):
     home = os.path.join(row, "home") if row else None
     if n == "/" or n.count("/") == 1 and n != "/":
         return "top-level"
+    if home and n == home:  # before the scratch exemption: a sandbox row lives under the OS temp dir (/var/folders), which is scratch
+        return "home dir"
     if any(n == s or n.startswith(s + "/") for s in SCRATCH):
         return None
     if n.split("/")[1] in SYSTEM:
         return "system tree"
-    if home and n == home:
-        return "home dir"
     return None
 
 
