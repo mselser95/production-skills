@@ -141,7 +141,7 @@ def main(argv):
         prior = 0.0
         if "--ledger" in txt:   # the cumulative per-prereg ledger (lib/ledger.py): what earlier runs of this prereg spent counts too
             try:
-                prior = spend_ledger.prior(txt["--ledger"])
+                prior = spend_ledger.prior(txt["--ledger"], rc_)
             except (spend_ledger.Bad, OSError, ValueError) as ex:
                 print("estimate_cost: REFUSED -- %s" % ex, file=sys.stderr); return 2
         if prior + e["est_p90"] > rc_ + 1e-9:

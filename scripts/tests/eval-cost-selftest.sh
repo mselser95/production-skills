@@ -232,11 +232,14 @@ out="$(rr "$X" bash "$X/run.sh" --task "$RT" "${RA[@]}" --host claude)"; want "r
 out="$(rr "$X" bash "$X/run.sh" --task "$RT" "${RA[@]}" --host stub)"; want "run.sh: the stub host (no spend) is exempt" 0 "$?" "$out" "GUARD-PASSED"
 out="$(rr "$X" bash "$X/run.sh" --task "$RT" "${RA[@]}" --host claude --preflight)"; want "run.sh: --preflight (runs nothing) is exempt" 0 "$?" "$out" "GUARD-PASSED"
 out="$(rr "$X" bash "$X/run.sh" --task "$tmp/thr2/prod-spec/t9" "${RA[@]}" --host claude)"; want "run.sh: a throwaway task dir outside the corpus is exempt (the selftests' path)" 0 "$?" "$out" "GUARD-PASSED"
-LG="$tmp/r-ledger.jsonl"; tok="$(python3 -I -B "$E/lib/ledger.py" begin "$LG" o 0 1 5)"
-out="$(rr "$X" EVAL_EXTAB_TOKEN="$tok" EVAL_SPEND_LEDGER="$LG" bash "$X/run.sh" --task "$RT" "${RA[@]}" --host claude)"; want "run.sh: a begun ext-ab run token passes" 0 "$?" "$out" "GUARD-PASSED"
-out="$(rr "$X" EVAL_EXTAB_TOKEN="bogus" EVAL_SPEND_LEDGER="$LG" bash "$X/run.sh" --task "$RT" "${RA[@]}" --host claude)"; want "run.sh: an unknown token is REFUSED" 2 "$?" "$out" "REFUSING a paid cell"
-python3 -I -B "$E/lib/ledger.py" end "$LG" "$tok" 0 1
-out="$(rr "$X" EVAL_EXTAB_TOKEN="$tok" EVAL_SPEND_LEDGER="$LG" bash "$X/run.sh" --task "$RT" "${RA[@]}" --host claude)"; want "run.sh: the token of an ENDED run is REFUSED" 2 "$?" "$out" "REFUSING a paid cell"
+LG="$tmp/r-ledger.jsonl"
+withlock() { local l="$1"; shift; ( exec 9>>"${l%.jsonl}.lock"; python3 -I -B "$E/lib/ledger.py" lock "$l" && "$@" ); }   # a live run: the lock is held for the command's life
+tok="$(withlock "$LG" python3 -I -B "$E/lib/ledger.py" begin "$LG" o 0 1 5)"
+out="$(withlock "$LG" rr "$X" EVAL_EXTAB_TOKEN="$tok" EVAL_SPEND_LEDGER="$LG" bash "$X/run.sh" --task "$RT" "${RA[@]}" --host claude)"; want "run.sh: a begun ext-ab run token (lock held by the live run) passes" 0 "$?" "$out" "GUARD-PASSED"
+out="$(withlock "$LG" rr "$X" EVAL_EXTAB_TOKEN="bogus" EVAL_SPEND_LEDGER="$LG" bash "$X/run.sh" --task "$RT" "${RA[@]}" --host claude)"; want "run.sh: an unknown token is REFUSED" 2 "$?" "$out" "REFUSING a paid cell"
+out="$(rr "$X" EVAL_EXTAB_TOKEN="$tok" EVAL_SPEND_LEDGER="$LG" bash "$X/run.sh" --task "$RT" "${RA[@]}" --host claude)"; want "run.sh: the token of an UNENDED run whose lock is FREE (a crashed run) is REFUSED" 2 "$?" "$out" "REFUSING a paid cell"
+withlock "$LG" python3 -I -B "$E/lib/ledger.py" end "$LG" "$tok" 0 1
+out="$(withlock "$LG" rr "$X" EVAL_EXTAB_TOKEN="$tok" EVAL_SPEND_LEDGER="$LG" bash "$X/run.sh" --task "$RT" "${RA[@]}" --host claude)"; want "run.sh: the token of an ENDED run is REFUSED" 2 "$?" "$out" "REFUSING a paid cell"
 out="$(rr "$X" EVAL_UNBUDGETED_SINGLE_CELL=1 bash "$X/run.sh" --task "$RT" "${RA[@]}" --host claude)"; want "run.sh: EVAL_UNBUDGETED_SINGLE_CELL=1 without EVAL_PREREG is REFUSED" 2 "$?" "$out" "REFUSING a paid cell"
 printf 'x: 1\n' >"$tmp/pr.yaml"
 out="$(rr "$X" EVAL_UNBUDGETED_SINGLE_CELL=1 EVAL_PREREG="$tmp/pr.yaml" bash "$X/run.sh" --task "$RT" "${RA[@]}" --host claude)"
@@ -245,4 +248,88 @@ out="$(cd "$here/../.." && bash "$E/run.sh" --task "$(dirname "$(ls "$E"/corpus/
 sed 's/if \[\[ \$preflight -eq 0 \&\& "\$host" != stub/if false \&\& [[ $preflight -eq 0 \&\& "$host" != stub/' "$E/run.sh" >"$tmp/run.m12.sh"; cmp -s "$E/run.sh" "$tmp/run.m12.sh" && fail "MUT:run-no-guard did not apply" ""
 X="$(mkr r2 "$tmp/run.m12.sh")"; out="$(rr "$X" bash "$X/run.sh" --task "$X/corpus/prod-spec/t1" "${RA[@]}" --host claude)"
 [[ "$out" == *GUARD-PASSED* ]] && pass "MUT:run-no-guard lets the direct real-corpus cell through (the refusal cases are RED on it)" || fail "MUT:run-no-guard still refused" "$out"
+# --- 5. the ledger's hardening (validator NO-OK): one ledger per prereg whatever its spelling, symlinks, the run lock, crashed runs, torn lines, spent failure ---
+LP="python3 -I -B $E/lib/ledger.py"
+mutate() { python3 -I -B -c 'import sys;s=open(sys.argv[1]).read();open(sys.argv[4],"w").write(s.replace(sys.argv[2],sys.argv[3],1))' "$@"; }   # <src> <old> <new> <dst>: one literal replacement
+mkdir -p "$tmp/h/p"; printf 'x: 1\n' >"$tmp/h/p/pre.yaml"; ln -s "$tmp/h/p/pre.yaml" "$tmp/h/link.yaml"
+a1="$(cd "$tmp/h/p" && $LP path pre.yaml)"; a2="$($LP path "$tmp/h/p/pre.yaml")"; a3="$($LP path "$tmp/h/link.yaml")"; a4="$(cd "$tmp/h" && $LP path ./p/../link.yaml)"
+[[ -n "$a1" && "$a1" == "$a2" && "$a2" == "$a3" && "$a3" == "$a4" ]] && pass "ledger: relative, absolute, symlink and dotted spellings of ONE prereg give ONE ledger path" || fail "ledger path spellings" "$a1 | $a2 | $a3 | $a4"
+mutate "$E/lib/ledger.py" 'real = os.path.realpath(lg) + ".spend.jsonl"' 'real = lg + ".spend.jsonl"' "$tmp/hm1.py"; cmp -s "$E/lib/ledger.py" "$tmp/hm1.py" && fail "MUT:no-realpath did not apply" ""
+m1="$(cd "$tmp/h/p" && python3 -I -B "$tmp/hm1.py" path pre.yaml)"; m2="$(python3 -I -B "$tmp/hm1.py" path "$tmp/h/link.yaml")"
+[[ "$m1" != "$m2" ]] && pass "MUT:no-realpath gives two ledgers for one prereg (the spelling case is RED on it)" || fail "MUT:no-realpath still one ledger" "$m1 | $m2"
+HL="$a1"; HLK="${HL%.jsonl}.lock"
+withlock "$HL" $LP begin "$HL" o 0 1 5 >"$tmp/h/tok1"; tok1="$(cat "$tmp/h/tok1")"
+# a symlinked ledger / marker / lock is refused
+mkdir -p "$tmp/s1" "$tmp/s2" "$tmp/s3"
+printf 'x: 1\n' >"$tmp/s1/pre.yaml"; : >"$tmp/s1/real.jsonl"; ln -s "$tmp/s1/real.jsonl" "$tmp/s1/pre.yaml.spend.jsonl"
+out="$($LP path "$tmp/s1/pre.yaml" 2>&1)"; want "ledger: a symlinked LEDGER is REFUSED" 2 "$?" "$out" "is a symlink"
+printf 'x: 1\n' >"$tmp/s2/pre.yaml"; : >"$tmp/s2/real"; ln -s "$tmp/s2/real" "$tmp/s2/pre.yaml.spend.started"
+out="$($LP path "$tmp/s2/pre.yaml" 2>&1)"; want "ledger: a symlinked MARKER is REFUSED" 2 "$?" "$out" "is a symlink"
+printf 'x: 1\n' >"$tmp/s3/pre.yaml"; : >"$tmp/s3/real"; ln -s "$tmp/s3/real" "$tmp/s3/pre.yaml.spend.lock"
+out="$($LP path "$tmp/s3/pre.yaml" 2>&1)"; want "ledger: a symlinked LOCK is REFUSED" 2 "$?" "$out" "is a symlink"
+mutate "$E/lib/ledger.py" 'def nosym(ledger):' $'def nosym(ledger):\n    return' "$tmp/hm2.py"; cmp -s "$E/lib/ledger.py" "$tmp/hm2.py" && fail "MUT:no-symlink-check did not apply" ""
+out="$(python3 -I -B "$tmp/hm2.py" path "$tmp/s1/pre.yaml" 2>&1)"; [[ $? -eq 0 ]] && pass "MUT:no-symlink-check accepts the symlinked ledger (the symlink cases are RED on it)" || fail "MUT:no-symlink-check still refused" "$out"
+# concurrent run: a second ext-ab on the same prereg is refused while the first holds the lock (the first is a stub run.sh that waits on a release file)
+cat >"$tmp/hold-run.sh" <<'STUB'
+#!/usr/bin/env bash
+touch "$HOLD_UP"; for _ in $(seq 1 200); do [[ -e "$HOLD_GO" ]] && break; sleep 0.1; done
+STUB
+X="$(mkg c1)"; cp "$tmp/hold-run.sh" "$X/run.sh"
+rm -f "$tmp/hold.up" "$tmp/hold.go"
+( eb "$X" c1a.jsonl 50 HOLD_UP="$tmp/hold.up" HOLD_GO="$tmp/hold.go" >"$tmp/c1a.log" 2>&1 ) & c1pid=$!
+for _ in $(seq 1 100); do [[ -e "$tmp/hold.up" ]] && break; sleep 0.1; done
+out="$(eb "$X" c1b.jsonl 50 HOLD_UP="$tmp/hold.up2" HOLD_GO="$tmp/hold.go")"
+[[ "$out" == *"spend ledger lock"*"held"* && ! -e "$tmp/hold.up2" ]] && pass "ledger: a second concurrent run on one prereg is REFUSED (no model call, run.sh never started)" || fail "ledger concurrent second run" "$out"
+touch "$tmp/hold.go"; wait "$c1pid"
+# mutant: no lock taken -> the second run starts
+mutate "$E/lib/ledger.py" 'raise Bad("another run of this preregistration holds the spend lock %s: refused (not queued)" % lk)' 'pass' "$tmp/hm6.py"; cmp -s "$E/lib/ledger.py" "$tmp/hm6.py" && fail "MUT:no-lock did not apply" ""
+X="$(mkg c2)"; cp "$tmp/hold-run.sh" "$X/run.sh"; cp "$tmp/hm6.py" "$X/lib/ledger.py"
+rm -f "$tmp/hold.up" "$tmp/hold.up2" "$tmp/hold.go"
+( eb "$X" c2a.jsonl 50 HOLD_UP="$tmp/hold.up" HOLD_GO="$tmp/hold.go" >/dev/null 2>&1 ) & c2pid=$!
+for _ in $(seq 1 100); do [[ -e "$tmp/hold.up" ]] && break; sleep 0.1; done
+out="$(eb "$X" c2b.jsonl 1000 HOLD_UP="$tmp/hold.up2" HOLD_GO="$tmp/hold.go2")"; touch "$tmp/hold.go2" "$tmp/hold.go"; wait "$c2pid"
+[[ -e "$tmp/hold.up2" ]] && pass "MUT:no-lock lets the second concurrent run start (the concurrency case is RED on it)" || fail "MUT:no-lock still refused" "$out"
+# orphan: a begun run that never ended counts at its CAP (5), not its estimate (1); its token (lock free) is refused
+[[ "$($LP prior "$HL")" == "5.0000" ]] && pass "ledger: an unended run counts at its CAP (5.00), not its estimate (1.00)" || fail "orphan counted at cap" "$($LP prior "$HL" 2>&1)"
+$LP verify "$HL" "$tok1"; [[ $? -eq 2 ]] && pass "ledger: the token of an unended run whose lock is free is REFUSED" || fail "orphan token verifies" ""
+withlock "$HL" $LP verify "$HL" "$tok1"; [[ $? -eq 0 ]] && pass "ledger: the same token verifies while a live process holds the lock" || fail "live token refused" ""
+mutate "$E/lib/ledger.py" 'total += num(r.get("cap"), "run.cap")' 'total += num(r.get("est"), "run.est")' "$tmp/hm3.py"; cmp -s "$E/lib/ledger.py" "$tmp/hm3.py" && fail "MUT:orphan-at-estimate did not apply" ""
+[[ "$(python3 -I -B "$tmp/hm3.py" prior "$HL")" == "1.0000" ]] && pass "MUT:orphan-at-estimate counts the orphan at 1.00 (the orphan case is RED on it)" || fail "MUT:orphan-at-estimate unchanged" ""
+mutate "$E/lib/ledger.py" 'return 0 if began and not ended and lock_held_elsewhere(lg) else 2' 'return 0 if began and not ended else 2' "$tmp/hm4.py"; cmp -s "$E/lib/ledger.py" "$tmp/hm4.py" && fail "MUT:token-no-lock did not apply" ""
+python3 -I -B "$tmp/hm4.py" verify "$HL" "$tok1"; [[ $? -eq 0 ]] && pass "MUT:token-no-lock verifies the orphan's token (the free-lock case is RED on it)" || fail "MUT:token-no-lock still refused" ""
+# torn LAST line (no newline) -> a crashed run counted at the largest cap seen, with a warning; the next append replaces it and continues
+printf '{"t": "run", "id": "zz", "ca' >>"$HL"
+out="$($LP prior "$HL" 2>&1)"; [[ "$out" == *"torn"* && "$out" == *"10.0000"* ]] && pass "ledger: a torn LAST line counts as a crashed run at the largest cap (5) on top of the orphan (5): 10.00, with a warning" || fail "torn last line" "$out"
+tok2="$(withlock "$HL" $LP begin "$HL" o2 0 1 5)"; [[ -n "$tok2" && "$($LP prior "$HL" 2>/dev/null)" == "15.0000" ]] && pass "ledger: the next begin continues past a torn tail (crash record replaces it): 15.00" || fail "torn tail continue" "$($LP prior "$HL" 2>&1)"
+mutate "$E/lib/ledger.py" '            if last:' '            if False:' "$tmp/hm5.py"; cmp -s "$E/lib/ledger.py" "$tmp/hm5.py" && fail "MUT:torn-is-refusal did not apply" ""
+printf '{"t": "run", "id": "yy", "ca' >>"$HL"; python3 -I -B "$tmp/hm5.py" prior "$HL" >/dev/null 2>&1; [[ $? -eq 2 ]] && pass "MUT:torn-is-refusal refuses a torn last line (the torn-tail case is RED on it)" || fail "MUT:torn-is-refusal still counted" ""
+# torn MIDDLE line -> refusal
+python3 - "$HL" <<'PY'
+import sys
+p = sys.argv[1]; L = open(p).read().split("\n")
+good = [l for l in L if l.startswith('{"') and l.rstrip().endswith("}")]
+open(p, "w").write(good[0] + "\n" + '{"t": "run", "id"' + "\n" + good[0] + "\n")
+PY
+out="$($LP prior "$HL" 2>&1)"; want "ledger: invalid JSON in a MIDDLE line stays a refusal" 2 "$?" "$out" "not a ledger record"
+# ext-ab finish: a `spent` failure records the run at its CAP (4.00), not delta 0
+cat >"$tmp/f-run.sh" <<'STUB'
+#!/usr/bin/env bash
+echo "RAN" >&2
+STUB
+cat >"$tmp/f-spent.py" <<'SP'
+import os, sys
+if os.path.exists(os.environ["SPENT_BROKEN"]): sys.exit(1)
+print("0.0000")
+SP
+X="$(mkg f1)"; cp "$tmp/f-run.sh" "$X/run.sh"; cp "$tmp/f-spent.py" "$X/lib/spent.py"
+rm -f "$tmp/spent.broken"
+out="$(eb "$X" f1a.jsonl 4.0 SPENT_BROKEN="$tmp/spent.broken")"
+FL="$X/prereg.yaml.spend.jsonl"; [[ "$(python3 -I -B "$X/lib/ledger.py" prior "$FL")" == "0.0000" ]] && pass "ext-ab finish: with spent working, the run ends at its real delta 0.00" || fail "finish baseline" "$out"
+X="$(mkg f2)"; cp "$tmp/f-run.sh" "$X/run.sh"; cp "$tmp/f-spent.py" "$X/lib/spent.py"
+touch "$tmp/spent.broken"; out="$(eb "$X" f2a.jsonl 4.0 SPENT_BROKEN="$tmp/spent.broken")"; rm -f "$tmp/spent.broken"
+FL="$X/prereg.yaml.spend.jsonl"; [[ "$(python3 -I -B "$X/lib/ledger.py" prior "$FL")" == "4.0000" ]] && pass "ext-ab finish: a failing spent records the run at its CAP (4.00), not 0" || fail "finish spent failure" "$out $(cat "$FL" 2>&1)"
+mutate "$E/ext-ab.sh" 'fin="$(python3 -I -B -c' 'fin="$sp0"; : "$(python3 -I -B -c' "$tmp/ext-ab.m14.sh"
+X="$(mkg f3 "$tmp/ext-ab.m14.sh")"; cp "$tmp/f-run.sh" "$X/run.sh"; cp "$tmp/f-spent.py" "$X/lib/spent.py"
+touch "$tmp/spent.broken"; out="$(eb "$X" f3a.jsonl 4.0 SPENT_BROKEN="$tmp/spent.broken")"; rm -f "$tmp/spent.broken"
+[[ "$(python3 -I -B "$X/lib/ledger.py" prior "$X/prereg.yaml.spend.jsonl")" == "0.0000" ]] && pass "MUT:finish-delta-0 records 0 on a spent failure (the finish case is RED on it)" || fail "MUT:finish-delta-0 unchanged" "$out"
 echo "$ok ok, $failed failed"; [[ $failed -eq 0 && $ok -gt 0 ]]

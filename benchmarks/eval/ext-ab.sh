@@ -10,7 +10,16 @@ EVAL_PROV_CACHE="$(mktemp "${TMPDIR:-/tmp}/eval-prov.XXXXXX")" || exit 2
 export EVAL_PROV_CACHE
 ledger="" token="" sp0=0
 # the cumulative spend ledger (lib/ledger.py): a run that began is ended here whatever way ext-ab exits, with what THIS run spent
-finish() { rm -f "$EVAL_PROV_CACHE"; if [[ -n "$token" && -n "$ledger" ]]; then python3 -I -B "$here/lib/ledger.py" end "$ledger" "$token" "$sp0" "$(spent 2>/dev/null || echo "$sp0")" || echo "ext-ab: WARNING could not record the run end in $ledger (the run counts at its estimate)" >&2; token=""; fi; }
+finish() {
+  rm -f "$EVAL_PROV_CACHE"
+  if [[ -n "$token" && -n "$ledger" ]]; then
+    # if the spend cannot be read the run is recorded at its CAP (final = start + cap), never at delta 0
+    fin="$(spent 2>/dev/null)" || fin="$(python3 -I -B -c 'import sys;print(float(sys.argv[1])+float(sys.argv[2]))' "$sp0" "$cap" 2>/dev/null)" || fin=""
+    if [[ -z "$fin" ]]; then fin="1000000000"; fi
+    python3 -I -B "$here/lib/ledger.py" end "$ledger" "$token" "$sp0" "$fin" || echo "ext-ab: WARNING could not record the run end in $ledger (the run counts at its cap)" >&2
+    token=""
+  fi
+}
 trap finish EXIT
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [[ "${EVAL_LIVE:-0}" == 1 ]] || { echo "ext-ab: REFUSING -- this spends real money (EVAL_LIVE=1)" >&2; exit 2; }
@@ -43,7 +52,10 @@ if (( prereg_req )); then
   [[ -n "${EVAL_COST_HISTORY:-}" ]] || { echo "ext-ab: REFUSING -- set EVAL_COST_HISTORY=<past results.jsonl>: the run's cost estimate cannot be computed" >&2; exit 2; }
   # ONE ledger per prereg (path derived from the prereg file, never from <out.jsonl>): a new <out.jsonl> cannot reset what the prereg has spent.
   # gate: prior_spend(ledger) + p90 estimate <= cap. A missing ledger is 0 only for the prereg's first run; a deleted one (marker present) is refused.
-  ledger="$(python3 -I -B "$here/lib/ledger.py" path "$EVAL_PREREG")" || exit 2
+  ledger="$(python3 -I -B "$here/lib/ledger.py" path "$EVAL_PREREG")" || exit 2   # from realpath(prereg): every spelling of the prereg is ONE ledger
+  # the run's exclusive lock (fd 9, inherited by run.sh): held from the gate check through the run's end; a second concurrent run is REFUSED
+  exec 9>>"${ledger%.jsonl}.lock" || { echo "ext-ab: REFUSING -- cannot open the spend lock" >&2; exit 2; }
+  python3 -I -B "$here/lib/ledger.py" lock "$ledger" || { echo "ext-ab: REFUSING -- the spend ledger lock of this preregistration is held or unusable; no model call was made" >&2; exit 2; }
   estf="$(mktemp "${TMPDIR:-/tmp}/eval-est.XXXXXX")" || exit 2
   maxcb="$(printf '%s\n' "${caps[@]}" | sed 's/.*=//' | sort -g | tail -n 1)"
   python3 -I -B "$here/estimate_cost.py" gate "$EVAL_PREREG" "$EVAL_COST_HISTORY" --run-cap "$cap" --arms "${#arms[@]}" --cap "${maxcb:-2.0}" --ledger "$ledger" --est-file "$estf" >&2 \
