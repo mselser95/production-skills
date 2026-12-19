@@ -6,6 +6,8 @@ The input is the per-suite lines the selftest pool prints in CI (scripts/evidenc
     <suite> ok <secs>s cold        a suite that ran
     <suite> cached <secs>s cached  a suite the gate cache served (its seconds say nothing about the suite: EXCLUDED)
     <suite> FAIL <secs>s cold      a failed run (EXCLUDED: a failure's wall is not the suite's weight)
+    <suite> ok ?s cold             a run whose timing file was not written (SKIPPED, counted per suite: never a 0 s sample; a suite with only
+                                   such lines has no measurement)
 
 in any number of log files (`gh run view <id> --log > file`, or a plain shard log: a leading timestamp or `job<TAB>step<TAB>`
 column is ignored). The weight proposed for a suite is the MEDIAN of its COLD ok seconds over every line seen, rounded half up.
@@ -26,7 +28,7 @@ import statistics
 import subprocess
 import sys
 
-LINE = re.compile(r"(?:^|\s)(\S+\.\S+)\s+(ok|cached|FAIL)\s+(\d+)s\s+(cold|cached)\s*$")
+LINE = re.compile(r"(?:^|\s)(\S+\.\S+)\s+(ok|cached|FAIL)\s+(\d+|\?)s\s+(cold|cached)\s*$")
 
 
 def read_weights(path):
@@ -54,18 +56,23 @@ def read_suites(path):
 
 
 def cold_medians(logs):
-    """suite -> (median cold seconds, number of cold samples); cached and FAIL lines are not samples."""
+    """(suite -> (median cold seconds, number of cold samples), suite -> number of `?s` lines skipped); cached and FAIL lines are not samples."""
     samples = {}
+    skipped = {}
     for p in logs:
         with open(p, encoding="utf-8", errors="replace") as f:
             for raw in f:
                 m = LINE.search(raw.rstrip("\n"))
                 if not m:
                     continue
-                suite, kind, secs, mark = m.group(1), m.group(2), int(m.group(3)), m.group(4)
+                suite, kind, secs, mark = m.group(1), m.group(2), m.group(3), m.group(4)
+                if secs == "?":
+                    if kind == "ok":
+                        skipped[suite] = skipped.get(suite, 0) + 1
+                    continue
                 if kind == "ok" and mark == "cold":
-                    samples.setdefault(suite, []).append(secs)
-    return {s: (int(statistics.median(v) + 0.5), len(v)) for s, v in samples.items()}
+                    samples.setdefault(suite, []).append(int(secs))
+    return {s: (int(statistics.median(v) + 0.5), len(v)) for s, v in samples.items()}, skipped
 
 
 def fmt(x):
@@ -97,7 +104,7 @@ def main(argv):
     try:
         old = read_weights(a.weights)
         suites = read_suites(a.suites)
-        med = cold_medians(a.logs)
+        med, skipped = cold_medians(a.logs)
     except (OSError, ValueError) as e:
         print("selftest-weights-refresh: " + str(e), file=sys.stderr)
         return 2
@@ -137,6 +144,8 @@ def main(argv):
         print("missing\t" + s + "\t-\t" + (fmt(new[s]) if s in new else "-"))
     for s in orphan:
         print("orphan\t%s\t%s\t-" % (s, fmt(old[s])))
+    for s in sorted(skipped):
+        print("skipped\t%s\t%d unmeasured (?s) lines%s" % (s, skipped[s], "" if s in med else ", no measurement"))
     return 0
 
 

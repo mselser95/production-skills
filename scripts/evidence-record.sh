@@ -755,8 +755,8 @@ pool_timing() { # 0 when the per-suite line carries its seconds and cold|cached 
 pool_emit() { # INDEX KIND: replay the suite's stdout; with timing on, the FIRST line (ok | cached | FAIL) gains ` <secs>s cold|cached` (the prefix stays, so a grep of `<suite> ok` still matches)
   local k=$1 kind=$2 secs="" mark=cold first="" rest=""
   if ! pool_timing; then cat "$POOL_D/$k.out"; return 0; fi
-  read -r secs <"$POOL_D/$k.secs" 2>/dev/null || secs=""
-  case $secs in ''|*[!0-9]*) secs=0 ;; esac
+  { read -r secs <"$POOL_D/$k.secs"; } 2>/dev/null || secs="" # the redirect's own error (no file) is silenced too
+  case $secs in ''|*[!0-9]*) secs='?' ;; esac # a timing that was not written is UNKNOWN (`?s`), never a believable 0s: the weights refresh skips it
   if [[ $kind == cached ]]; then mark=cached; fi
   { IFS= read -r first || true; rest=$(cat); } <"$POOL_D/$k.out"
   printf '%s %ss %s\n' "$first" "$secs" "$mark"

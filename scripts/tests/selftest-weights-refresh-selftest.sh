@@ -28,14 +28,16 @@ pool_pure() { # SUBJECT: the three verdict kinds with timing on, then with it of
   printf 'ok\n' >"$d/0.out"; printf '12\n' >"$d/0.secs"
   printf 'cached\n    gate-cache: HIT x\n' >"$d/1.out"; printf '7\n' >"$d/1.secs"
   printf 'FAIL\nboom\n' >"$d/2.out"; printf '3\n' >"$d/2.secs"
+  printf 'ok\n' >"$d/3.out"                                  # its timing file never written
+  printf 'ok\n' >"$d/4.out"; printf 'abc\n' >"$d/4.secs"    # a non-numeric timing
   bash -c '
     eval "$(sed -n "/^pool_timing() {/,/^}/p;/^pool_emit() {/,/^}/p" "$1")"
     ci_cache_mode() { return 1; }
     POOL_D=$2
-    SELFTEST_TIMES=1; pool_emit 0 ok; pool_emit 1 cached; pool_emit 2 fail
+    SELFTEST_TIMES=1; pool_emit 0 ok; pool_emit 1 cached; pool_emit 2 fail; pool_emit 3 ok; pool_emit 4 ok
     SELFTEST_TIMES=; echo "--off"; pool_emit 0 ok; pool_emit 1 cached' _ "$er" "$d" 2>&1
 }
-want_pure=$(printf 'ok 12s cold\ncached 7s cached\n    gate-cache: HIT x\nFAIL 3s cold\nboom\n--off\nok\ncached\n    gate-cache: HIT x\n')
+want_pure=$(printf 'ok 12s cold\ncached 7s cached\n    gate-cache: HIT x\nFAIL 3s cold\nboom\nok ?s cold\nok ?s cold\n--off\nok\ncached\n    gate-cache: HIT x\n')
 check "pool_emit: ok/cached/FAIL lines carry seconds and the cold|cached marker; timing off is the old line" "$want_pure" "$(pool_pure "$ER")"
 
 pool_e2e() { # SUBJECT: a real pool, JOBS=2, two fake suites, timing on: prints the two suite lines and the summary
@@ -63,6 +65,13 @@ printf 'shard 3\tmake selftests\t2026-12-17T10:00:00.0Z   a.sh ok 70s cold\n' >"
 want_prop=$(printf '## proposed (3 suites, 3 measured cold)\na.sh\t70\nb.sh\t23\nc.sh\t45\n## diff\nstale\ta.sh\t110\t70\t3 samples\nmissing\tc.sh\t-\t45\nmissing\te.sh\t-\t-\norphan\torph.sh\t5\t-')
 prop() { python3 -I -B "$1" --weights "$F/weights" --suites "$F/suites" "$F/l1" "$F/l2" "$F/l3" 2>&1; }
 check "proposal + diff over fixture logs: exact (median of cold, cached and FAIL excluded, stale/missing/orphan named)" "$want_prop" "$(prop "$RF")"
+# `?s`: a timing that was not written is skipped and counted, never a 0 s sample
+printf 'a.sh\nb.sh\n' >"$F/suites3"; printf 'a.sh\t100\nb.sh\t20\n' >"$F/weights3"
+printf '  a.sh ok ?s cold\n  a.sh ok 90s cold\n  b.sh ok ?s cold\n  b.sh ok ?s cold\n' >"$F/l4"
+want_unk=$(printf '## proposed (2 suites, 1 measured cold)\na.sh\t90\nb.sh\t20\n## diff\nskipped\ta.sh\t1 unmeasured (?s) lines\nskipped\tb.sh\t2 unmeasured (?s) lines, no measurement')
+unk() { python3 -I -B "$1" --weights "$F/weights3" --suites "$F/suites3" "$F/l4" 2>&1; }
+check "?s lines are skipped and counted per suite; a suite with only ?s keeps its row (no proposal from them), never 0" "$want_unk" "$(unk "$RF")"
+check "--check: a suite with only ?s lines and no row is missing (exit 1), not weighed 0" "1" "$(printf 'x.sh\n' >"$F/s4"; printf 'x.sh ok ?s cold\n' >"$F/l5"; printf 'a.sh\t1\n' >"$F/w4"; python3 -I -B "$RF" --check --weights "$F/w4" --suites "$F/s4" "$F/l5" >/dev/null 2>&1; echo $?)"
 check "the proposal never writes the registry" "$(printf '# header\na.sh\t110\nb.sh\t20\norph.sh\t5')" "$(cat "$F/weights")"
 chk() { python3 -I -B "$1" --check --weights "$F/weights" --suites "$F/suites" "${@:2}" >"$T/chk.out" 2>&1; echo "$?"; }
 check "--check: a suite with no row exits 1" "1" "$(chk "$RF")"
@@ -89,8 +98,10 @@ PY
 }
 mut nomarker "$ER" 'if [[ $kind == cached ]]; then mark=cached; fi' ':' pool_pure "$want_pure"
 mut cachedcounted "$RF" 'if kind == "ok" and mark == "cold":' 'if kind in ("ok", "cached"):' prop "$want_prop"
+mut unknownaszero "$RF" 'if secs == "?":' 'if False:' unk "$want_unk"
 chk_missing() { python3 -I -B "$1" --check --weights "$F/weights" --suites "$F/suites" >/dev/null 2>&1; echo "$?"; }
 mut nomissingcheck "$RF" 'missing = sorted(s for s in listed if s not in new)  # no row' 'missing = []  # no row' chk_missing "1"
+mut pooluknownzero "$ER" "secs='?' ;; esac" "secs=0 ;; esac" pool_pure "$want_pure"
 mut notiming "$ER" 'printf '"'"'%s\n'"'"' "$((SECONDS - t0))" >"$POOL_D/$k.secs"' ':' pool_e2e "$want_e2e"
 
 echo "selftest-weights-refresh-selftest: $OK ok, $BAD failed"

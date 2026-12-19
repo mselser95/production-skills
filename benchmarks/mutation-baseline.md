@@ -162,7 +162,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `selection-to-assemble-selftest.sh` | 89 |
 | `select-example-selftest.sh` | 11 |
 | `selftest-pool-selftest.sh` | 69 |
-| `selftest-weights-refresh-selftest.sh` | 14 |
+| `selftest-weights-refresh-selftest.sh` | 18 |
 | `service-python-gates-selftest.sh` | 177 |
 | `secret-rules-selftest.sh` | 37 |
 | `skill-audit-selftest.sh` | 173 |
