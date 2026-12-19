@@ -10,7 +10,8 @@ The input is the per-suite lines the selftest pool prints in CI (scripts/evidenc
                                    such lines has no measurement)
 
 in any number of log files (`gh run view <id> --log > file`, or a plain shard log: a leading timestamp or `job<TAB>step<TAB>`
-column is ignored). The weight proposed for a suite is the MEDIAN of its COLD ok seconds over every line seen, rounded half up.
+column is ignored). The weight proposed for a suite is the MEDIAN of its COLD ok seconds over every line seen, rounded half up
+and floored at 1 s (MIN_WEIGHT); a cold sample over 600 s (MAX_SAMPLE) is rejected and counted (`rejected` line); a registry row under 1 s is refused (exit 2).
 
 Usage:
   selftest-weights-refresh.py [--weights FILE] [--suites FILE] [--shards N] [--stale PCT] LOG...
@@ -28,6 +29,13 @@ import statistics
 import subprocess
 import sys
 
+# A suite never costs less than 1 s: the pool times in whole seconds (SECONDS truncates), so a sub-second suite records 0s; a weight of 0 would make
+# the LPT packing treat it as free. Proposed weights are floored at MIN_WEIGHT and read_weights refuses a row below it.
+MIN_WEIGHT = 1
+# A sample above this is rejected, not a measurement: 600 s is more than 6x the heaviest current weight (93 s) and a suite over it is a hang or a
+# mis-parse (a runner stall), which must not become a weight. Counted per suite, printed as `rejected`.
+MAX_SAMPLE = 600
+
 LINE = re.compile(r"(?:^|\s)(\S+\.\S+)\s+(ok|cached|FAIL)\s+(\d+|\?)s\s+(cold|cached)\s*$")
 
 
@@ -41,6 +49,8 @@ def read_weights(path):
             parts = raw.split("\t")
             if len(parts) != 2 or not re.fullmatch(r"[0-9]+(\.[0-9]+)?", parts[1]):
                 raise ValueError("malformed row: " + raw)
+            if float(parts[1]) < MIN_WEIGHT:
+                raise ValueError("weight below %d s (a suite never costs 0): %s" % (MIN_WEIGHT, raw))
             rows[parts[0]] = float(parts[1])
     return rows
 
@@ -59,6 +69,7 @@ def cold_medians(logs):
     """(suite -> (median cold seconds, number of cold samples), suite -> number of `?s` lines skipped); cached and FAIL lines are not samples."""
     samples = {}
     skipped = {}
+    rejected = {}
     for p in logs:
         with open(p, encoding="utf-8", errors="replace") as f:
             for raw in f:
@@ -71,8 +82,11 @@ def cold_medians(logs):
                         skipped[suite] = skipped.get(suite, 0) + 1
                     continue
                 if kind == "ok" and mark == "cold":
+                    if int(secs) > MAX_SAMPLE:
+                        rejected[suite] = rejected.get(suite, 0) + 1
+                        continue
                     samples.setdefault(suite, []).append(int(secs))
-    return {s: (int(statistics.median(v) + 0.5), len(v)) for s, v in samples.items()}, skipped
+    return {s: (max(MIN_WEIGHT, int(statistics.median(v) + 0.5)), len(v)) for s, v in samples.items()}, skipped, rejected
 
 
 def fmt(x):
@@ -104,7 +118,7 @@ def main(argv):
     try:
         old = read_weights(a.weights)
         suites = read_suites(a.suites)
-        med, skipped = cold_medians(a.logs)
+        med, skipped, rejected = cold_medians(a.logs)
     except (OSError, ValueError) as e:
         print("selftest-weights-refresh: " + str(e), file=sys.stderr)
         return 2
@@ -146,6 +160,8 @@ def main(argv):
         print("orphan\t%s\t%s\t-" % (s, fmt(old[s])))
     for s in sorted(skipped):
         print("skipped\t%s\t%d unmeasured (?s) lines%s" % (s, skipped[s], "" if s in med else ", no measurement"))
+    for s in sorted(rejected):
+        print("rejected\t%s\t%d samples over %d s" % (s, rejected[s], MAX_SAMPLE))
     return 0
 
 

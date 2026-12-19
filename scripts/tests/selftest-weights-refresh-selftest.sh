@@ -83,7 +83,18 @@ check "--check: heaviest shard 110 s over a 100 s budget: exit 1" "1" "$(chk2 "$
 check "--check: one shard holds 130 s: exit 1 at the default 120 s" "1" "$(chk2 "$RF" --shards 1)"
 check "an unreadable suite list is exit 2, never a pass" "2" "$(python3 -I -B "$RF" --check --weights "$F/weights" --suites "$F/none" >/dev/null 2>&1; echo $?)"
 
+# ---- sub-second suites (0s samples), a weight of 0, an absurd sample: the floor, the refusal, the ceiling ------------------------------------
+printf 'z.sh\n' >"$F/sz"; printf 'z.sh\t10\n' >"$F/wz"; printf 'z.sh ok 0s cold\nz.sh ok 0s cold\nz.sh ok 3s cold\n' >"$F/lz"
+zprop() { python3 -I -B "$1" --weights "$F/wz" --suites "$F/sz" "$F/lz" 2>&1 | awk -F'\t' '$1=="z.sh"&&NF==2{print $2}'; }
+check "samples (0,0,3) for a suite weighted 10 propose a weight of at least 1 (never 0)" "1" "$(zprop "$RF")"
+printf 'z.sh\t0\n' >"$F/wzero"
+check "a weight of 0 in the registry is refused: exit 2, never read as free" "2" "$(python3 -I -B "$RF" --check --weights "$F/wzero" --suites "$F/sz" >/dev/null 2>&1; echo $?)"
+printf 'z.sh ok 99999s cold\nz.sh ok 4s cold\n' >"$F/labs"
+zabs() { python3 -I -B "$1" --weights "$F/wz" --suites "$F/sz" "$F/labs" 2>&1 | tr '\t\n' ' '; }
+check "an absurd sample (99999 s) is rejected and counted, the sane one stands" "## proposed (1 suites, 1 measured cold) z.sh 4 ## diff stale z.sh 10 4 1 samples rejected z.sh 1 samples over 600 s " "$(zabs "$RF")"
+
 # ---- mutations: ONE change at a time to a scratch copy; the guarding case must go RED -----------------------------------------------------
+zrefuse() { python3 -I -B "$1" --check --weights "$F/wzero" --suites "$F/sz" >/dev/null 2>&1; echo "$?"; }
 mut() { # NAME FILE OLD NEW CASE-FUNCTION WANT: apply, require the text existed, rerun the case, require it to DIFFER from the control
   local name=$1 file=$2 old=$3 new=$4 fn=$5 want=$6 m got; m="$T/mut.$name"
   python3 -I -B - "$file" "$m" "$old" "$new" <<'PY' || { BAD=$((BAD+1)); echo "FAIL mutation $name: the mutated text is not in the subject"; return; }
@@ -96,6 +107,9 @@ PY
   got=$($fn "$m")
   if [ "$got" = "$want" ]; then BAD=$((BAD+1)); echo "FAIL mutation $name stayed GREEN"; else OK=$((OK+1)); fi
 }
+mut nofloor "$RF" 'max(MIN_WEIGHT, int(statistics.median(v) + 0.5))' 'int(statistics.median(v) + 0.5)' zprop "1"
+mut noceiling "$RF" 'if int(secs) > MAX_SAMPLE:' 'if False:' zabs "$(zabs "$RF")"
+mut nozerorefusal "$RF" 'if float(parts[1]) < MIN_WEIGHT:' 'if False:' zrefuse "2"
 mut nomarker "$ER" 'if [[ $kind == cached ]]; then mark=cached; fi' ':' pool_pure "$want_pure"
 mut cachedcounted "$RF" 'if kind == "ok" and mark == "cold":' 'if kind in ("ok", "cached"):' prop "$want_prop"
 mut unknownaszero "$RF" 'if secs == "?":' 'if False:' unk "$want_unk"
