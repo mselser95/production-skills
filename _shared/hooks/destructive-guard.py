@@ -631,13 +631,15 @@ def unwrap(seg):
     rest = seg[i:]
     alt = None
     if opt_wrapper and rest and base(rest[0]) not in CHECKED:
+        stopped = False  # the alignment gave up on a word it cannot name: rest[0] may be an option's VALUE (`sudo --user id $CMD ...`), never the program
         for j, tok in enumerate(rest):  # re-align on the first program we have rules for
             if base(tok) in ("systemctl", "service") or not_literal(tok):  # re-aligning past a word we cannot name would judge a LATER word (`ssh`) and miss the real program
+                stopped = True
                 break
             if base(tok) in CHECKED or tok.startswith("mkfs"):
                 alt = rest[j:]
                 break
-        if alt is None and not why and base(rest[0]) not in SAFE_READONLY | DB_CLIENTS | SCRIPT_RUNNERS:
+        if alt is None and not why and (stopped or base(rest[0]) not in SAFE_READONLY | DB_CLIENTS | SCRIPT_RUNNERS):
             why = R("wrapper options make the command ambiguous (%s)" % rest[0], "unparsed-wrapper", "unparsed", "a wrapper option that hides which program runs", rest[0])
     return rest, via_xargs, alt, why
 
@@ -1550,7 +1552,7 @@ CP_LONGS = frozenset("""--no-clobber --interactive --force --backup --suffix --u
 
 CP_SHORT = {"cp": ("abdfHiLlnPpRrsTuvxZz", "St"), "mv": ("abdfHiLlnPpRrsTuvxZz", "St"),
             "install": ("bCcdDpsTvZ", "Smogt")}
-CP_LONG_VALUE = frozenset(("--suffix", "--mode", "--owner", "--group", "--strip-program"))
+CP_LONG_VALUE = frozenset(("--suffix", "--mode", "--owner", "--group", "--strip-program", "--no-preserve", "--sparse"))  # getopt required_argument: `--no-preserve -n` consumes `-n`
 
 
 def cp_walk(prog, args):

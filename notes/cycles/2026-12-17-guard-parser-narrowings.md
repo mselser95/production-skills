@@ -68,3 +68,30 @@ and `chrt -f 0 service ssh stop` were allowed. A wrapper option makes the unwrap
 `service` / `systemctl` are deliberately not in CHECKED, so it skipped them and judged the later word `ssh`. Blunt fix: the
 re-align stops (the wrapper ask stands) at a `service` / `systemctl` word or any word it cannot name. Seeds 17 and 18
 (n=4000) then give 0 bypasses in every family.
+
+## Third review (automated, 0117e7ee): two findings
+
+1. HIGH, wrapper re-alignment that gave up and let a safe-named `rest[0]` through: EXPLOITED, FIXED. The alignment loop stops
+   at a word it cannot name (or at `systemctl` / `service`); with `rest[0]` in SAFE_READONLY | DB_CLIENTS | SCRIPT_RUNNERS the
+   command was allowed although `rest[0]` can be a wrapper option's VALUE, not the program. Reproduced (allowed on 0117e7ee):
+   `sudo --user id $CMD -rf /etc/x` (GNU sudo's `--user NAME` takes the next word, so `$CMD` runs as user `id`),
+   `sudo --group id ls $(echo rm) -rf /etc/x`, `sudo --user cat "$CMD" -rf /etc/x`, `env -a ls $CMD -rf /etc/x`
+   (GNU env `-a ARGV0`), `env --unset=FOO date $CMD ...`. The `chrt` / `taskset` shapes already asked (rest[0] is the
+   priority or mask, never a safe name). The sandbox stubs of shell-diff.py are NOT faithful for these (their `sudo` / `env`
+   stub treats any `--long` as a flag and `exec`s the value), and no GNU env / sudo exists on this host, so the proof is the
+   wrappers' documented getopt semantics plus the guard's own before/after rows, not a stub run. Blunt fix: when the loop
+   stopped (`stopped`), the wrapper ask stands whatever `rest[0]` is. Reverting that one expression turns the three
+   `review3 1` rows of selftest section 11 allow (RED).
+   Side effect: one existing row (`sudo -n python3 -c "...DROP TABLE..." git ...`) still asks, with the wrapper reason.
+2. MEDIUM, cp / mv / install long options with a value that are not in CP_LONG_VALUE: NOT EXPLOITABLE, hardened anyway.
+   The only required-argument long options missing were `cp --no-preserve ATTR` and `cp --sparse WHEN` (`--backup`,
+   `--context`, `--preserve`, `--reflink`, `--update` take their value only through `=`, so the next word really is an
+   operand). A misread value is always a word BEFORE the real operands, so it only adds an operand: the destination is the last
+   operand and is unchanged (`cp --no-preserve X a /tmp/b` allows and real cp also writes only /tmp/b; it reads X as the
+   attribute list). The one shape that could flip a verdict, a value that looks like an exempting flag
+   (`cp --no-preserve -n a /etc/b`, `cp --sparse -i a /etc/b`: the guard took `-n` / `-i` as the exempting option and
+   ALLOWED), is not destructive: the real cp rejects `-n` as an invalid attribute / sparse mode and runs nothing. Both
+   options are now in CP_LONG_VALUE, so the shapes ask (as every `cp onto /etc/...` does); the abbreviated spellings
+   (`--no-pres`) are unmodelled and already ask. Locked in by 10 rows of commands.tsv (ask / allow) and 2 mutation rows.
+Cost: 0 ask->allow flips on commands.tsv, heldout and recall; heldout and recall verdict digests unchanged, so the false-ask
+delta is 0 (held-out 419/1421, plain 137/950 unchanged); commands.tsv moves by the 20 added rows and one changed reason.

@@ -1467,3 +1467,23 @@ allow	p346-review2	feature	yes | cp -i a /etc/hosts
 ask	p346-review2	feature	chrt - 0 service ssh stop
 ask	p346-review2	feature	chrt -f 0 service ssh stop
 ask	p346-review2	feature	chrt - 0 servic${E}e\tssh\tstop
+# p346 review3: a wrapper option's VALUE is not the program (sudo --user id $CMD runs $CMD); any give-up of the alignment asks
+ask	p346-review3	feature	sudo --user id $CMD -rf /etc/x
+ask	p346-review3	feature	sudo --group id ls $(echo rm) -rf /etc/x
+ask	p346-review3	feature	sudo --user cat "$CMD" -rf /etc/x
+ask	p346-review3	feature	sudo -E --user id ${CMD} -rf /etc/x
+ask	p346-review3	feature	env --unset=FOO date $CMD -rf /etc/x
+ask	p346-review3	feature	env -a ls $CMD -rf /etc/x
+ask	p346-review3	feature	chrt -f 1 $CMD -rf /etc/x
+ask	p346-review3	feature	taskset -pc 0 id $CMD -rf /etc/x
+# p346 review3: cp/mv/install long options with a value the guard does not model: the destination is the LAST operand either way, so a misread value only adds an operand (ask or allow unchanged)
+ask	p346-review3	feature	cp --no-preserve mode a /etc/b
+ask	p346-review3	feature	cp --backup numbered a /etc/b
+ask	p346-review3	feature	cp --sparse always a /etc/b
+ask	p346-review3	feature	cp --context X a /etc/b
+ask	p346-review3	feature	cp --no-preserve -n a /etc/b
+ask	p346-review3	feature	cp --no-preserve -i a /etc/b
+allow	p346-review3	feature	install --compare a /etc/b
+ask	p346-review3	feature	cp --reflink always a /etc/b
+allow	p346-review3	feature	cp --no-preserve mode a /tmp/b
+allow	p346-review3	feature	cp --no-preserve=mode a /tmp/b

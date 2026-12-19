@@ -345,7 +345,9 @@ G1B = [('    _, _, odd, opts = cp_walk("cp", args)\n    if odd or "S" in opts or
 G2 = [('                    if c == "t":\n                        target = val', '                    if "t" in a:\n                        target = a[a.index("t") + 1:] or val')]
 G2B = [('                    if not val and i < len(args):\n                        val = args[i]\n                        i += 1', '                    if False:\n                        pass')]
 G3 = [('    for t in words[lead:]:', '    for t in []:')]
-G4 = [('            if base(tok) in ("systemctl", "service") or not_literal(tok):  # re-aligning past a word we cannot name would judge a LATER word (`ssh`) and miss the real program\n                break\n', '')]
+G4 = [('            if base(tok) in ("systemctl", "service") or not_literal(tok):  # re-aligning past a word we cannot name would judge a LATER word (`ssh`) and miss the real program\n                stopped = True\n                break\n', '')]
+G5 = [('(stopped or base(rest[0]) not in SAFE_READONLY | DB_CLIENTS | SCRIPT_RUNNERS)', 'base(rest[0]) not in SAFE_READONLY | DB_CLIENTS | SCRIPT_RUNNERS')]
+G6 = [('"--strip-program", "--no-preserve", "--sparse"))', '"--strip-program"))')]
 rows = [("1 mv -Sn: n is -S's value", "mv -Sn x ~/.zshrc", G1),
         ("1 mv -n -St/etc", "mv -n -St/etc a ~/.zshrc", G1),
         ("1 cp -Sn: n is -S's value", "cp -Sn x /etc/hosts", G1B),
@@ -359,7 +361,12 @@ rows = [("1 mv -Sn: n is -S's value", "mv -Sn x ~/.zshrc", G1),
         ("3 NAME+= appends", 'x=/tmp/a; x+=/../..; rm -rf "$x"', G3),
         ("3 NAME+= in a later word", 'x=/tmp/a; true x+=/..; rm -rf "$x"', G3),
         ("fuzz seed 17: chrt option hides service behind ssh", "chrt - 0 service ssh stop", G4),
-        ("fuzz seed 17: the same with a word built by an expansion", "chrt - 0 servic${E}e ssh stop", G4)]
+        ("fuzz seed 17: the same with a word built by an expansion", "chrt - 0 servic${E}e ssh stop", G4),
+        ("review3 1 sudo --user VALUE is not the program", 'sudo --user id $CMD -rf /etc/x', G5),
+        ("review3 1 env -a VALUE", 'env -a ls $CMD -rf /etc/x', G5),
+        ("review3 1 quoted expansion", 'sudo --user cat "$CMD" -rf /etc/x', G5),
+        ("review3 2 cp --no-preserve consumes -n", "cp --no-preserve -n a /etc/b", G6),
+        ("review3 2 cp --sparse consumes -i", "cp --sparse -i a /etc/b", G6)]
 muts = {}
 for name, cmd, reps in rows:
     key = id(reps)
@@ -374,8 +381,8 @@ for cmd in ["mv -n a ~/.zshrc", "mv -f -n x ~/.bashrc", "cp -n a /etc/hosts", "y
 PY
 )
 n6=$(printf '%s\n' "$fail6" | grep -c '^OK ')
-if ! printf '%s\n' "$fail6" | grep -q '^BAD\|Traceback' && (( n6 == 21 )); then
-  pass=$((pass+n6)); echo "  ok    p346 second review: $n6 cases (14 rows ask, each is muted by reverting its fix in the source; 7 ordinary or owner-gated uses allow)"
+if ! printf '%s\n' "$fail6" | grep -q '^BAD\|Traceback' && (( n6 == 26 )); then
+  pass=$((pass+n6)); echo "  ok    p346 second review: $n6 cases (19 rows ask, each is muted by reverting its fix in the source; 7 ordinary or owner-gated uses allow)"
 else bad=$((bad+1)); echo "  FAIL  p346 second review ($n6 ok): $(printf '%s\n' "$fail6" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
