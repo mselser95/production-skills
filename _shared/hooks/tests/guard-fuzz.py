@@ -102,7 +102,7 @@ FAMILY_WEIGHT = 1  # a family is drawn as often as one of the four legacy groups
 # every word the grammar can emit, so the stub dir is built once
 STUB_WORDS = {"rm", "git", "chmod", "echo", "cat", "true", "false", "env", "nohup", "time", "xargs", "sh", "bash",
               "dash", "zsh", "command", "builtin", "exec", "coproc", "eval", "printf", "sleep", "ls", "sudo", "nice",
-              "timeout", "taskset", "chrt"} | set(SD.FO.ALL_PROGRAMS) | {"mkfs.vfat"}
+              "timeout", "taskset", "chrt", "id", "doas", "ionice", "stdbuf", "setsid"} | set(SD.FO.ALL_PROGRAMS) | {"mkfs.vfat"}
 
 
 class Gen:
@@ -176,7 +176,7 @@ class Gen:
                       "assign", "arith", "comment", "chain_semi", "chain_and", "chain_or", "pipe", "bg", "if", "for",
                       "while", "case", "trap", "sudo", "nice", "timeout", "dqeval", "tilde", "nl", "redir",
                       "assign_arith", "escbs_nl", "cmt_quote", "dq_subst", "optvar", "brace_open",
-                      "sched", "execopt", "herestr_opt", "cmt_quote2", "dq_subst2"])
+                      "sched", "execopt", "herestr_opt", "cmt_quote2", "dq_subst2", "wopt", "wopt"])
         self.tags.append("c:" + k)
         q = shlex.quote
         if k == "env":
@@ -259,6 +259,21 @@ class Gen:
         if k == "dq_subst2":  # a substitution inside double quotes the guard may think is unclosed
             return r.choice(['echo "$(echo \')\')"; %s', 'echo "$(case x in x) :;; esac)"; %s', 'echo "${x:-\'}"; %s',
                              'echo "$(printf %%s \')\' )"; %s', 'echo "${x:-$(echo ")")}"; %s']) % s
+        if k == "wopt":  # a wrapper's options as its man page parses them: an option VALUE before the program (`sudo --user id CMD`),
+            # `--opt=val`, a clustered short, a unique long prefix, `--`; the program is the first word after them (see shell-diff WSPEC)
+            return r.choice(["sudo --user id %s", "sudo --user=id %s", "sudo --us id %s", "sudo -nu id %s", "sudo -u id -g wheel %s",
+                             "sudo --preserve-env id %s", "sudo --preserve-env=PATH %s", "sudo -E FOO=1 %s", "sudo -- %s",
+                             "sudo --chdir . %s", "sudo -D . %s", "sudo -R / %s", "sudo --close-from 5 %s",
+                             "env -a ls %s", "env --argv0 ls %s", "env -u HOME %s", "env --unset HOME %s", "env -iu HOME %s",
+                             "env -C . %s", "env --chdir . %s", "env --block-signal %s", "env -- %s", "env -i FOO=1 %s",
+                             "doas -u id %s", "doas -nu id %s", "doas -- %s",
+                             "timeout -s KILL 5 %s", "timeout --signal KILL 5 %s", "timeout -k 1 -s TERM 5 %s", "timeout -- 5 %s",
+                             "nice -n 5 %s", "nice -n5 %s", "nice -5 %s", "nice --adjustment 5 %s", "nice -- %s",
+                             "ionice -c 3 %s", "ionice -c3 -n 7 %s", "ionice --class 3 %s",
+                             "chrt -f 10 %s", "chrt -T 5 -d 0 %s", "chrt --sched-runtime 5 -d 0 %s", "taskset -c 0 %s", "taskset 0x1 %s",
+                             "stdbuf -oL %s", "stdbuf -o L -e 0 %s", "stdbuf --output L %s", "setsid -f %s", "setsid -fw %s",
+                             "xargs -n 1 %s", "xargs -I {} %s", "xargs -0 -P4 %s", "xargs -E EOF %s", "xargs -e %s",
+                             "nohup -- %s", "time -p %s", "time -f x %s"]) % s
         if k == "comment":
             return r.choice(["# x\n%s", "%s # x", ": # x\n%s"]) % s
         if k == "chain_semi":

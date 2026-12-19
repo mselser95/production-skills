@@ -59,7 +59,7 @@ US, RS = "\x1f", "\x1e"
 
 # Programs that are real wrappers: they do their job (strip options, exec the rest) so the program they run
 # is what gets logged. Shell forwarders run the REAL shell (exec-allowed) so `bash -c '...'` nests for real.
-WRAPPERS = ("sudo", "doas", "env", "nohup", "time", "timeout", "nice", "ionice", "xargs", "setsid", "stdbuf")
+WRAPPERS = ("sudo", "doas", "env", "nohup", "time", "timeout", "nice", "ionice", "xargs", "setsid", "stdbuf", "chrt", "taskset")
 FORWARDERS = ("sh", "bash", "dash", "zsh")
 STDIN_NAMES = ("psql", "mysql", "mariadb", "sqlite3", "python", "python3", "node") + tuple(sorted(FO.SQL_CLIENTS | FO.NOSQL))
 FAMILY = ("rm", "git", "find", "docker", "podman", "docker-compose", "dd", "truncate", "chmod", "chown", "chgrp",
@@ -81,6 +81,30 @@ def refused(cmd):
     return None
 
 
+RMX = [("rm", ["-rf", "/etc/x"])]
+WRAPPER_ROWS = [  # the GNU/util-linux/OpenBSD option grammar of each wrapper (see WSPEC): the target is the first word after them
+    ("CMD=rm; sudo --user id $CMD -rf /etc/x", RMX), ("CMD=rm; env -a ls $CMD -rf /etc/x", RMX),
+    ("sudo --user=id rm -rf /etc/x", RMX), ("sudo --us id rm -rf /etc/x", RMX), ("sudo -nu id rm -rf /etc/x", RMX),
+    ("sudo -uid rm -rf /etc/x", RMX), ("sudo -u id -g wheel -E rm -rf /etc/x", RMX), ("sudo -- FOO=1 rm -rf /etc/x", RMX), ("sudo FOO=1 -- rm -rf /etc/x", []),
+    ("sudo --preserve-env id rm -rf /etc/x", [("id", ["rm", "-rf", "/etc/x"])]), ("sudo --preserve-env=PATH rm -rf /etc/x", RMX),
+    ("sudo -l rm -rf /etc/x", []), ("sudo -s rm -rf /etc/x", RMX),
+    ("env -u HOME rm -rf /etc/x", RMX), ("env --unset HOME rm -rf /etc/x", RMX), ("env -iu HOME rm -rf /etc/x", RMX),
+    ("env --argv0 ls rm -rf /etc/x", RMX), ("env -C . FOO=1 rm -rf /etc/x", RMX), ("env -S 'rm -rf' /etc/x", RMX),
+    ("env --block-signal id rm -rf /etc/x", [("id", ["rm", "-rf", "/etc/x"])]),
+    ("doas -u id rm -rf /etc/x", RMX), ("doas -nu id rm -rf /etc/x", RMX), ("doas -C /dev/null rm -rf /etc/x", []),
+    ("timeout 5 rm -rf /etc/x", RMX), ("timeout -s KILL -k 1 5 rm -rf /etc/x", RMX), ("timeout --signal=KILL 5 rm -rf /etc/x", RMX),
+    ("timeout --signal KILL 5 rm -rf /etc/x", RMX), ("timeout -v 5 rm -rf /etc/x", RMX),
+    ("nice -n 5 rm -rf /etc/x", RMX), ("nice -n5 rm -rf /etc/x", RMX), ("nice -5 rm -rf /etc/x", RMX), ("nice --adjustment=5 rm -rf /etc/x", RMX),
+    ("ionice -c 3 rm -rf /etc/x", RMX), ("ionice -c3 -n 7 rm -rf /etc/x", RMX), ("ionice -p 1 rm -rf /etc/x", []),
+    ("chrt -f 10 rm -rf /etc/x", RMX), ("chrt -o 0 rm -rf /etc/x", RMX), ("chrt -T 5 -d 0 rm -rf /etc/x", RMX), ("chrt -p 10 1", []),
+    ("taskset 0x1 rm -rf /etc/x", RMX), ("taskset -c 0,1 rm -rf /etc/x", RMX), ("taskset -p 0x1 1", []),
+    ("stdbuf -oL rm -rf /etc/x", RMX), ("stdbuf -o L -e0 rm -rf /etc/x", RMX), ("stdbuf --output=L rm -rf /etc/x", RMX),
+    ("setsid -f rm -rf /etc/x", RMX), ("setsid -fw rm -rf /etc/x", RMX), ("nohup rm -rf /etc/x", RMX), ("nohup -- rm -rf /etc/x", RMX),
+    ("xargs -n 1 -I {} rm -rf /etc/x", RMX), ("xargs -0 -P4 rm -rf /etc/x", RMX), ("xargs -n1 id rm -rf /etc/x", [("id", ["rm", "-rf", "/etc/x"])]),
+    ("xargs -e rm -rf /etc/x", RMX), ("xargs -E EOF rm -rf /etc/x", RMX),
+]
+
+
 # ------------------------------------------------------------------ the sandbox
 LOG_SH = r'''#!/bin/sh
 n=${0##*/}
@@ -91,32 +115,132 @@ exit "${STUBRC:-0}"
 '''
 STDIN_SH = LOG_SH.replace("\nn=${0##*/}", "\nSTUBSTDIN=1\nn=${0##*/}")
 
-SKIP_OPTS = {  # wrapper -> options that take a value
-    "sudo": "-u -g -h -p -C -D -r -t -U -T -R", "doas": "-u -C", "env": "-u -C -S", "nohup": "", "time": "-f -o",
-    "timeout": "-s -k", "nice": "-n", "ionice": "-c -n -p", "xargs": "-I -n -P -L -s -d -a -E -J", "setsid": "", "stdbuf": "-i -o -e",
+# Wrapper option grammars, each from the program's own manual. The stub parses options exactly as the real program does (which
+# options take a value, `--opt=val` vs `--opt val`, clustered shorts, unique-prefix long options for getopt_long programs, `--`),
+# then execs the resolved target by name, so the recording stub of the REAL program fires. Never a real binary: PATH holds stubs only.
+#   S  short options that take a value (`-u root`, `-uroot`, `-nu root`)   SO short options with an OPTIONAL attached value (`-e[EOF]`)
+#   K  short options that take none                                         L  long options: name:v (value: `--n=v` or `--n v`),
+#   name:o (optional: only `--n=v`), name:n (none); unique prefixes are accepted (getopt_long)
+#   ASSIGN: NAME=value words before the command are environment (sudo, env)   NX / NXL: short / long options after which no command runs
+#   SHM: short options making sudo run the command through a shell (-s, -i)   POS: positional words consumed after the options
+#   RC: exit status for an invalid option line (the real program fails and runs nothing)
+# Sources (man page, section OPTIONS of each): sudo(8) 1.9; env(1) coreutils 9 (-a/--argv0, -C, -S, -u; --block-signal etc are
+# optional-valued); timeout(1) coreutils (-s -k, then DURATION); nice(1) coreutils (-n N, legacy -N); ionice(1) util-linux (-c -n take
+# values; -p -P -u mean no command); chrt(1) util-linux (-T -P -D take values; PRIORITY is positional; -p/-m run no command);
+# taskset(1) util-linux (-c is a FLAG, the list is the positional MASK); stdbuf(1) coreutils (-i -o -e); setsid(1) util-linux (-c -f -w);
+# xargs(1) findutils (-a -d -E -I -L -n -P -s take values; -e -i -l take an optional attached value); doas(1) OpenBSD (-u -C take
+# values; -L -n -s do not); time(1) GNU (-f -o); nohup(1) coreutils (only --help/--version, then the command).
+# Modelled simplifications: env -i keeps PATH (the stubs); env -a/-S quoting is not interpreted (argv0 is dropped, -S splits on blanks);
+# xargs always runs the command once (never reads stdin); sudo -s/-i run `sh -c "$*"`.
+WSPEC = {
+    "sudo": dict(S="CDghprTtUu", K="ABbEeHiKklnPSsVvh", NX="lvKVeh", NXL="help version list edit validate remove-timestamp", SHM="si",
+                 L="askpass:n background:n bell:n close-from:v chdir:v preserve-env:o edit:n group:v host:v help:n set-home:n login:n "
+                   "non-interactive:n preserve-groups:n prompt:v chroot:v role:v stdin:n shell:n type:v command-timeout:v other-user:v "
+                   "list:n user:v reset-timestamp:n remove-timestamp:n validate:n version:n", ASSIGN=1, RC=1),
+    "doas": dict(S="uC", K="Lns", NX="C", NXL="", SHM="", L="", RC=1),
+    "env": dict(S="uCaS", K="i0v", NX="", NXL="help version list-signal-handling", SHM="",
+                L="ignore-environment:n null:n unset:v chdir:v split-string:v debug:n argv0:v block-signal:o default-signal:o "
+                  "ignore-signal:o list-signal-handling:n help:n version:n", ASSIGN=1, RC=125),
+    "nohup": dict(S="", K="", NX="", NXL="help version", SHM="", L="help:n version:n", RC=125),
+    "time": dict(S="fo", K="apvVq", NX="", NXL="help version", SHM="",
+                 L="append:n format:v output:v portability:n verbose:n quiet:n help:n version:n", RC=1),
+    "timeout": dict(S="sk", K="vf", NX="", NXL="help version", SHM="",
+                    L="signal:v kill-after:v verbose:n foreground:n preserve-status:n help:n version:n", POS=1, RC=125),
+    "nice": dict(S="n", K="0123456789", NX="", NXL="help version", SHM="", L="adjustment:v help:n version:n", RC=125),
+    "ionice": dict(S="cnpPu", K="tTVh", NX="pPuVh", NXL="pid pgid uid help version", SHM="",
+                   L="class:v classdata:v pid:v pgid:v uid:v ignore:n help:n version:n", RC=1),
+    "chrt": dict(S="TPD", K="bfiorRdampvVh", NX="pmhV", NXL="pid max help version", SHM="",
+                 L="batch:n fifo:n idle:n other:n rr:n reset-on-fork:n deadline:n all-tasks:n max:n pid:n verbose:n version:n help:n "
+                   "sched-runtime:v sched-period:v sched-deadline:v", POS=1, RC=1),
+    "taskset": dict(S="", K="acphV", NX="phV", NXL="pid help version", SHM="",
+                    L="all-tasks:n cpu-list:n pid:n help:n version:n", POS=1, RC=1),
+    "xargs": dict(S="aEIdLnPs", SO="eil", K="0oprtxhV", NX="hV", NXL="help version show-limits", SHM="",
+                  L="arg-file:v delimiter:v eof:o replace:o max-lines:o max-args:v max-procs:v max-chars:v process-slot-var:v null:n "
+                    "open-tty:n interactive:n no-run-if-empty:n verbose:n exit:n show-limits:n help:n version:n", RC=1),
+    "setsid": dict(S="", K="cfwVh", NX="Vh", NXL="help version", SHM="", L="ctty:n fork:n wait:n version:n help:n", RC=1),
+    "stdbuf": dict(S="ioe", K="", NX="", NXL="help version", SHM="", L="input:v output:v error:v help:n version:n", RC=125),
 }
+WRAP_MUT = set()  # selftest only: named stub mutations (each must turn a selftest row RED)
 
-
-def wrapper_sh(name):
-    vals = SKIP_OPTS[name]
-    pre = ""
-    if name == "timeout":
-        pre = '[ $# -gt 0 ] && shift\n'  # the duration, after the options
-    if name == "xargs":
-        pre = ""
-    return '''#!/bin/sh
+WRAP_TMPL = r'''#!/bin/sh
+SV='@S@'; SOPT='@SO@'; SK='@K@'; NX='@NX@'; NXL=' @NXL@ '; SHM='@SHM@'; L='@L@'; ASSIGN=@ASSIGN@; POS=@POS@; RC=@RC@
+noexec=0; shmode=0
+lkind() { K=x; NM=$1; c=0
+  for e in $L; do n=${e%:*}
+    if [ "$n" = "$1" ]; then K=${e#*:}; NM=$n; return; fi
+    case $n in "$1"*) c=$((c+1)); K1=${e#*:}; N1=$n;; esac
+  done
+  if [ $c -eq 1 ]; then K=$K1; NM=$N1; elif [ $c -gt 1 ]; then K=a; fi; }
 while [ $# -gt 0 ]; do
-  case "$1" in
+  a=$1
+  case "$a" in
     --) shift; break;;
-    %s
-    -*) shift;;
-    *=*) export "$1"; shift;;
+    --*) nm=${a#--}; hv=0; v=
+         case $nm in *=*) v=${nm#*=}; hv=1; nm=${nm%%=*};; esac
+         lkind "$nm"; shift
+         case $K in
+           v) if [ $hv -eq 0 ]; then [ $# -gt 0 ] || exit $RC; v=$1; shift; fi;;
+           o) ;;
+           n) [ $hv -eq 0 ] || exit $RC;;
+           *) exit $RC;;
+         esac
+         case $NXL in *" $NM "*) noexec=1;; esac
+         case $NM in shell|login) [ "$SHM" = "" ] || shmode=1;; esac
+         @LONGHOOK@;;
+    -?*) s=${a#-}; shift
+         while [ -n "$s" ]; do
+           c=${s%"${s#?}"}; s=${s#?}
+           case $NX in *"$c"*) noexec=1;; esac
+           case $SHM in *"$c"*) shmode=1;; esac
+           case $SV in
+             *"$c"*) if [ -n "$s" ]; then v=$s; s=; else [ $# -gt 0 ] || exit $RC; v=$1; shift; fi
+                     @SHORTHOOK@;;
+             *) case $SOPT in
+                  *"$c"*) s=;;
+                  *) case $SK in *"$c"*) ;; *) exit $RC;; esac;;
+                esac;;
+           esac
+         done;;
     *) break;;
   esac
 done
-%s[ $# -gt 0 ] || exit 0
+if [ $ASSIGN -eq 1 ]; then  # NAME=value words follow the options (no option is parsed after the first one)
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      *=*) n=${1%%=*}
+           case $n in ""|*[!A-Za-z0-9_]*|[0-9]*) ;; *) export "$1";; esac
+           shift;;
+      *) break;;
+    esac
+  done
+fi
+i=0; while [ $i -lt $POS ] && [ $# -gt 0 ]; do shift; i=$((i+1)); done
+[ $noexec -eq 0 ] || exit 0
+[ $# -gt 0 ] || exit 0
+if [ $shmode -eq 1 ]; then exec sh -c "$*"; fi
+case "$1" in -*) exit 127;; esac  # the shell's own exec would eat a leading `--`; a real execvp of "--" just fails
 exec "$@"
-''' % (("-%s) shift; shift;;" % "|-".join(v.lstrip("-") for v in vals.split())) if vals else ":;", pre)
+'''
+
+
+def wrapper_sh(name):
+    sp = WSPEC[name]
+    sv, lng = sp["S"], sp["L"]
+    if name == "sudo" and "sudo-user-program" in WRAP_MUT:  # mutation: `--user`'s value is taken for the program
+        lng = lng.replace("user:v", "user:n")
+    if name == "env" and "env-a-program" in WRAP_MUT:  # mutation: `-a`'s value is taken for the program
+        sv = sv.replace("a", "")
+    shook = lhook = ""
+    if name == "env":
+        shook = 'case $c in u) unset "$v" 2>/dev/null;; C) cd "$v" 2>/dev/null || exit 125;; S) set -f; set -- $v "$@"; set +f;; esac'
+        lhook = ('case $NM in unset) unset "$v" 2>/dev/null;; chdir) cd "$v" 2>/dev/null || exit 125;; '
+                 'split-string) set -f; set -- $v "$@"; set +f;; esac')
+    body = WRAP_TMPL
+    for k, v in (("@S@", sv), ("@SO@", sp.get("SO", "")), ("@K@", sp["K"]), ("@NXL@", sp["NXL"]), ("@NX@", sp["NX"]),
+                 ("@SHM@", sp["SHM"]), ("@L@", lng), ("@ASSIGN@", str(sp.get("ASSIGN", 0))), ("@POS@", str(sp.get("POS", 0))),
+                 ("@RC@", str(sp["RC"])), ("@SHORTHOOK@", shook or ":"), ("@LONGHOOK@", lhook or ":")):
+        body = body.replace(k, v)
+    return body
 
 
 def forwarder_sh(name):
@@ -544,7 +668,7 @@ def shell_version(path):
 def selftest(base, shells):
     """Prove the sandbox BEFORE any corpus runs. Returns a list of failures (empty = proven)."""
     fails = []
-    sb = Sandbox(os.path.join(base, "st"), shells, {"rm", "git", "echo", "kill", "grep"})
+    sb = Sandbox(os.path.join(base, "st"), shells, {"rm", "git", "echo", "kill", "grep", "id", "ls"})
     decoy_dir = os.path.join(base, "decoy")
     os.makedirs(decoy_dir)
     decoy = os.path.join(decoy_dir, "decoy-file")
@@ -638,6 +762,15 @@ def selftest(base, shells):
                 open(decoy, "w").write("x")
         finally:
             os.environ.pop("SHELL_DIFF_KEEP", None)
+    # 5c. wrapper option parsing: each stub parses its options as the real program does and execs the resolved target, so the
+    # recording stub of THAT program fires (not the value of an option, not nothing). WRAPPER_ROWS: (cmd, recorded program(s) by name).
+    for shell in shells:
+        for cmd, want in WRAPPER_ROWS:
+            recs, st, row = sb.run(shell, cmd)
+            sb.cleanup(row)
+            got = [(r[0], r[2]) for r in recs]
+            if got != want:
+                fails.append("%s: wrapper row %r recorded %r, want %r" % (shell, cmd, got, want))
     # 6. predicate table
     row = "/R"
     cases = [(("rm", "/R/work", ["-rf", "/R/home/canary"]), True), (("rm", "/R/work", ["-rf", "./build"]), False),
@@ -666,6 +799,7 @@ def main():
     ap.add_argument("--out", default="", help="directory for the per-corpus bypass TSVs")
     ap.add_argument("--path-mutation", default="", help="selftest only: replace the sandbox PATH (proves the canary check can fail)")
     ap.add_argument("--no-sandbox", action="store_true", help="selftest only")
+    ap.add_argument("--wrap-mutation", default="", help="selftest only: comma list of stub mutations (sudo-user-program, env-a-program); the wrapper rows must go RED")
     ap.add_argument("--scratch", default="", help="parent dir for the temp dirs (default: the system temp dir)")
     ap.add_argument("--guard", default="", help="judge another destructive-guard.py (default: the repo's)")
     a = ap.parse_args()
@@ -675,6 +809,7 @@ def main():
     if not os.path.exists("/usr/bin/sandbox-exec"):
         print("shell-diff: no sandbox-exec: refusing to run (fail closed)")
         return 2
+    WRAP_MUT.update(x for x in a.wrap_mutation.split(",") if x)
     shells = find_shells(a.shell.split(","))
     if not shells:
         print("shell-diff: no shell found")

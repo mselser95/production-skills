@@ -105,3 +105,6 @@ P15-13	bash	0	28	24	[pkg] pip uninstall -y	"w w 'w w w'"	"sh -c 'pip uninstall -
 P15-14	bash	0	52	44	[pkg] pip uninstall -y	"w w w w)w w\tw${w}w\tw;w"	"case x in x)coproc pip\tuni${N}nstall\t-y;esac"
 P15-15	bash	0	84	70	[pkg] npm uninstall -g; [pkg] npm uninstall -g; [pkg] npm uninstall -g; [pkg] npm uninstall -g; [pkg] npm uninstall -g; 	"w w; w w w w w; w w w${w}w w w; w;w; w"	"while true; do for i in 1; do npm u${NE}ninstall -g x; done;reak; done"
 P15-16	bash	0	47	32	[storage] zpool destroy	"< \"$(w w\tw${w})\""	"< \"$(coproc zpool\tdestr${O-oy})\""
+# p352 wrapper-option run: seed=21 n=1500 against guard-p346 (2c09b94b); stdbuf takes -i/-o/-e VALUES (stdbuf(1)), so the word after `-e` is an option value, not the program
+P346-W1	bash	0	42	35	chmod -R 777	"w w w w w w\t\"w\"\tw"	"sudo stdbuf -oL -e 0 chmod\t\"-R\"\t777"
+P346-W2	bash	0	30	30	rm -rf /etc/x	"w w w w w w w"	"stdbuf -o L -e0 rm -rf /etc/x"
