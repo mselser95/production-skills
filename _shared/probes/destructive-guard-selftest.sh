@@ -345,8 +345,12 @@ G1B = [('    _, _, odd, opts = cp_walk("cp", args)\n    if odd or "S" in opts or
 G2 = [('                    if c == "t":\n                        target = val', '                    if "t" in a:\n                        target = a[a.index("t") + 1:] or val')]
 G2B = [('                    if not val and i < len(args):\n                        val = args[i]\n                        i += 1', '                    if False:\n                        pass')]
 G3 = [('    for t in words[lead:]:', '    for t in []:')]
-G4 = [('            if base(tok) in ("systemctl", "service") or not_literal(tok):  # re-aligning past a word we cannot name would judge a LATER word (`ssh`) and miss the real program\n                stopped = True\n                break\n', '')]
-G5 = [('(stopped or base(rest[0]) not in SAFE_READONLY | DB_CLIENTS | SCRIPT_RUNNERS)', 'base(rest[0]) not in SAFE_READONLY | DB_CLIENTS | SCRIPT_RUNNERS')]
+# p346b: the wrapper option model (wrap_opt) made the old alignment fixes of G4 / G5 a second line of defence: their rows now need the
+# model switched off too (every option a one-word flag, no mask skip after an option) to show the OLD fix still earns its keep.
+GOFF = [('    sp = _WRAP[name]\n    w = seg[i]\n', '    return i + 1, True, None\n    sp = _WRAP[name]\n    w = seg[i]\n')]
+GOFF2 = [('            if not inexact:\n                i += 1  # the priority', '            if not opt_wrapper:\n                i += 1  # the priority')]
+G4 = [('            if base(tok) in ("systemctl", "service") or not_literal(tok):  # re-aligning past a word we cannot name would judge a LATER word (`ssh`) and miss the real program\n                stopped = True\n                break\n', '')] + GOFF + GOFF2
+G5 = [('(stopped or base(rest[0]) not in SAFE_READONLY | DB_CLIENTS | SCRIPT_RUNNERS)', 'base(rest[0]) not in SAFE_READONLY | DB_CLIENTS | SCRIPT_RUNNERS')] + GOFF
 G6 = [('"--strip-program", "--no-preserve", "--sparse"))', '"--strip-program"))')]
 rows = [("1 mv -Sn: n is -S's value", "mv -Sn x ~/.zshrc", G1),
         ("1 mv -n -St/etc", "mv -n -St/etc a ~/.zshrc", G1),
@@ -384,6 +388,68 @@ n6=$(printf '%s\n' "$fail6" | grep -c '^OK ')
 if ! printf '%s\n' "$fail6" | grep -q '^BAD\|Traceback' && (( n6 == 26 )); then
   pass=$((pass+n6)); echo "  ok    p346 second review: $n6 cases (19 rows ask, each is muted by reverting its fix in the source; 7 ordinary or owner-gated uses allow)"
 else bad=$((bad+1)); echo "  FAIL  p346 second review ($n6 ok): $(printf '%s\n' "$fail6" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
+
+# 12. p346b (fourth review): a wrapper's value-taking option takes its value (wrap_opt, from the man pages), so `sudo --user git $CMD`
+# is judged as $CMD, not as git; an option outside the table asks whatever follows; cp takes mv's last-wins rule. Each row asks now
+# and is allowed again when its fix is reverted in the SOURCE of the hook.
+fail7=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg7_good")
+def mutate(reps):
+    t = src
+    for old, new in reps:
+        assert t.count(old) == 1, "fix text not found exactly once: %r" % old
+        t = t.replace(old, new)
+    return t
+P = "/Users/x/proj"
+H1 = [('return (i + 1 if eq else i + 2), True, None', 'return i + 1, True, None')]
+H2 = [('return (i + 1 if j + 1 < len(w) else i + 2), True, rep', 'return i + 1, True, rep')]
+H3 = [('if not why and (inexact or (alt is None and (stopped or', 'if not why and ((alt is None and (stopped or'),
+      ('stopped = inexact  #', 'stopped = False  #'),
+      ('(inexact or base(rest[0]) not in CHECKED)', '(base(rest[0]) not in CHECKED)')]
+H4 = [('if replstr and rest and rest[0] in replstr:', 'if False:')]
+H5 = [('return bool({"n", "i"} & {clobber_last(opts)})', 'return bool({"n", "i", "--no-clobber", "--interactive"} & set(opts))')]
+rows = [("1 sudo --user git", 'sudo --user git $CMD -rf /etc/x', H1),
+        ("1 sudo --group docker", 'sudo --group docker $CMD -rf /etc/x', H1),
+        ("1 stdbuf --output git", 'stdbuf --output git $CMD -rf /etc/x', H1),
+        ("1 xargs --max-args git", 'xargs --max-args git $CMD -rf /etc/x', H1),
+        ("1 nice --adjustment git", 'nice --adjustment git $CMD -rf /etc/x', H1),
+        ("1 sudo -nu git (clustered)", 'sudo -nu git $CMD -rf /etc/x', H2),
+        ("1 doas -u git", 'doas -u git $CMD -rf /etc/x', H2),
+        ("1 env -u git", 'env -u git $CMD -rf /etc/x', H2),
+        ("1 stdbuf -o git", 'stdbuf -o git $CMD -rf /etc/x', H2),
+        ("2 sudo unmodelled option, safe-named rest[0]", 'sudo --weird id -rf /etc/x', H3),
+        ("2 sudo unmodelled option, checked rest[0]", 'sudo --weird git status', H3),
+        ("2 nohup unmodelled option", 'nohup -x git $CMD -rf /etc/x', H3),
+        ("2 timeout unmodelled option", 'timeout --weird 5 id', H3),
+        ("2 xargs replace string is the program", 'xargs -I X X -rf /etc/x', H4),
+        ("3 cp -i -f", 'cp -i -f x ~/.bashrc', H5),
+        ("3 cp -n -f", 'cp -n -f x ~/.bashrc', H5)]
+muts = {}
+for name, cmd, reps in rows:
+    key = id(reps)
+    if key not in muts:
+        muts[key] = load(mutate(reps), "dg7_mut%d" % len(muts))
+    base_ok = good.decide(cmd, P) is not None
+    red = muts[key].decide(cmd, P) is None
+    print("%s %s base-asks=%s fix-reverted-allows=%s" % ("OK" if base_ok and red else "BAD", name, base_ok, red))
+for cmd in ["sudo --user root ls -la", "doas -u root ls -la", "env -u FOO ls", "timeout -s KILL 5 ls", "stdbuf -oL ls", "nice -n 5 ls",
+            "xargs -n 1 ls", "cp -f -n x ~/.bashrc"]:
+    print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
+PY
+)
+n7=$(printf '%s\n' "$fail7" | grep -c '^OK ')
+if ! printf '%s\n' "$fail7" | grep -q '^BAD\|Traceback' && (( n7 == 24 )); then
+  pass=$((pass+n7)); echo "  ok    p346b fourth review: $n7 cases (16 rows ask, each is muted by reverting its fix in the source; 8 ordinary uses allow)"
+else bad=$((bad+1)); echo "  FAIL  p346b fourth review ($n7 ok): $(printf '%s\n' "$fail7" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi

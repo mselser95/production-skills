@@ -95,3 +95,29 @@ re-align stops (the wrapper ask stands) at a `service` / `systemctl` word or any
    (`--no-pres`) are unmodelled and already ask. Locked in by 10 rows of commands.tsv (ask / allow) and 2 mutation rows.
 Cost: 0 ask->allow flips on commands.tsv, heldout and recall; heldout and recall verdict digests unchanged, so the false-ask
 delta is 0 (held-out 419/1421, plain 137/950 unchanged); commands.tsv moves by the 20 added rows and one changed reason.
+
+## Fourth review (automated, 2c09b94b): the wrapper fix was incomplete
+
+1. HIGH, the ambiguity gate skipped a CHECKED `rest[0]`: EXPLOITED, FIXED. The third-review fix only asks when `rest[0]` is NOT a
+   checked program, but a wrapper option's VALUE can itself be a checked name. Reproduced (allowed on 2c09b94b):
+   `sudo --user git $CMD -rf /etc/x`, `sudo --user docker $CMD ...`, `sudo -nu git $CMD ...` (clustered), `sudo --close-from git ...`,
+   `sudo -E --user git ...`, `env -a git ...`, `doas -u root git ...` (judged as git, correctly, but only by luck), `nice --adjustment git`,
+   `stdbuf -o git` / `--output git` / `-i git`, `xargs --max-args git` / `--delimiter git` / `--arg-file git`, `nohup -x git ...`.
+   (`--group kubectl`, `env -u git` already asked: those words were skipped by the old tables.) The guard judged `git $CMD -rf` as a git
+   command while the real program was `$CMD`. Every patch of the gate (this is the third) reopened a hole, so the gate is not patched
+   again: the wrapper options are MODELLED (`_WRAP`, `wrap_opt`) from the man pages of sudo, doas, env, nice, ionice, chrt, taskset,
+   timeout, stdbuf, setsid, nohup, xargs, time, command, caffeinate, unbuffer: short and long, `--opt=V` and `--opt V`, clustered
+   shorts, attached values, so the program is resolved exactly (`sudo --user git $CMD` is judged as `$CMD`: not literal, asks).
+2. HIGH, a safe-named `rest[0]` was still trusted on an option path: EXPLOITED in shape, FIXED. Any option OUTSIDE the wrapper's table
+   (`inexact`) now asks whatever `rest[0]` is, and whatever the re-alignment found (`sudo --weird id -rf /etc/x`,
+   `sudo --weird git status`, `env -S 'git push' ...`, `exec -ca git ...`, `nohup -x ...`). A specific finding of a named program
+   outranks the generic wrapper reason (both ask). `xargs -I X X ...` (the program IS the replace string) asks.
+   Cost: more asks only on unmodelled options. The two old mutation recipes (G4, G5 of selftest section 11) now also switch the model
+   off (`GOFF`), because the model is a second line of defence for the same rows.
+Scope added by a validator of 2c09b94b: `cp_exempt` exempted any `-i` / `-n` regardless of order (`cp -i -f x ~/.bashrc`,
+`cp -n -f x ~/.bashrc` ALLOWED). It now takes mv's last-wins rule (`clobber_last`). OWNER-GATED, left allowed because a labelled-allow
+row would flip: a BARE `-i` still exempts (`cp -i a /etc/hosts`, `yes | cp -i a /etc/hosts`, which also lets `cp -i x ~/.ssh/id_rsa` through);
+`install -C` / `--compare` onto a protected target (`install -C tool /usr/bin/tool`, `install --compare a /etc/b`, which also lets
+`install -C x /usr/bin/ls` and `install --compare x /etc/passwd` through): the owner must approve relabelling those four rows.
+Missing tests added: `rule:` rows for found-cp-longopt, found-mv-longopt, found-install-longopt, found-truncate-protected.
+Lesson, again: a fix of the form "except when rest[0] is X" is a narrowing; the parse has to be exact or the answer is ask.

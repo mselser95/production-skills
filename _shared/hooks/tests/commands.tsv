@@ -1487,3 +1487,51 @@ allow	p346-review3	feature	install --compare a /etc/b
 ask	p346-review3	feature	cp --reflink always a /etc/b
 allow	p346-review3	feature	cp --no-preserve mode a /tmp/b
 allow	p346-review3	feature	cp --no-preserve=mode a /tmp/b
+# p346b: wrapper options are modelled from the man pages (wrap_opt): a value-taking option takes its value, so the program is the word after it; an option outside the table asks whatever follows
+ask	p346b-wrapper-arity	feature	sudo --user git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	sudo --user docker $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	sudo --group kubectl $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	sudo --user=git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	sudo -nu git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	sudo --close-from git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	sudo -E --user git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	doas -u git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	env -u git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	env -a git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	nice --adjustment git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	stdbuf -o git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	stdbuf --output git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	stdbuf -i git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	xargs --max-args git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	xargs --delimiter git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	xargs --arg-file git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	nohup -x git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	exec -ca git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	xargs -I X X -rf /etc/x
+ask	p346b-wrapper-unmodelled	feature	sudo --weird id -rf /etc/x
+ask	p346b-wrapper-unmodelled	feature	sudo --weird git status
+ask	p346b-wrapper-unmodelled	feature	env --weird date -rf /etc/x
+ask	p346b-wrapper-unmodelled	feature	timeout --weird 5 id
+allow	p346b-wrapper-nearmiss	feature	sudo --user root ls -la
+allow	p346b-wrapper-nearmiss	feature	doas -u root ls -la
+allow	p346b-wrapper-nearmiss	feature	env -u FOO ls
+allow	p346b-wrapper-nearmiss	feature	env --unset=FOO ls
+allow	p346b-wrapper-nearmiss	feature	timeout -s KILL 5 ls
+allow	p346b-wrapper-nearmiss	feature	timeout --kill-after 3 5 ls
+allow	p346b-wrapper-nearmiss	feature	stdbuf -oL ls
+allow	p346b-wrapper-nearmiss	feature	nice -n 5 ls
+allow	p346b-wrapper-nearmiss	feature	nice --adjustment=5 ls
+allow	p346b-wrapper-nearmiss	feature	ionice -c 3 ls
+allow	p346b-wrapper-nearmiss	feature	xargs -n 1 ls
+allow	p346b-wrapper-nearmiss	feature	xargs -I{} ls {}
+allow	p346b-wrapper-nearmiss	feature	setsid -f ls
+# p346b: cp_exempt takes mv's last-wins rule (the last of -f / -i / -n decides)
+ask	p346b-cp-lastwins	feature	cp -i -f x ~/.bashrc
+ask	p346b-cp-lastwins	feature	cp -n -f x ~/.bashrc
+ask	p346b-cp-lastwins	feature	cp -n -i -f x /etc/hosts
+allow	p346b-cp-lastwins	feature	cp -f -n x ~/.bashrc
+# p346b: the per-rule mutation now covers the longopt and truncate-protected rules
+ask	rule:found-cp-longopt	feature	cp --frobnicate a b
+ask	rule:found-mv-longopt	feature	mv --frobnicate a b
+ask	rule:found-install-longopt	feature	install --frobnicate a b
+ask	rule:found-truncate-protected	feature	cd $X && truncate -s 0 foo

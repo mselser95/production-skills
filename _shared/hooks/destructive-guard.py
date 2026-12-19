@@ -550,6 +550,78 @@ def subst(tok, env):
     return re.sub(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))", rep, tok)
 
 
+# Value-taking options of the wrappers unwrap() strips, from their man pages (GNU coreutils / util-linux / sudo 1.9 / doas /
+# findutils, plus the BSD / macOS spellings where they differ). sv = short options that take a value (attached or the next
+# word), sf = short flags, so = short options whose value is ATTACHED only (xargs -e / -i / -l), lv = long options that take
+# a value (`--opt=V` or `--opt V`), lf = long flags, lo = long options with an optional `=V`. An option outside its wrapper's
+# table is UNMODELLED: the wrapper asks whatever the next word is (a program name can be an option's value: `sudo --user git
+# $CMD` runs $CMD as the user `git`).
+_WRAP = {
+    "sudo": dict(sv="CDghpRrTtUuc", sf="ABbEeHiKklnPSsVvNh", lv={"close-from", "chdir", "group", "host", "prompt", "chroot", "role", "type", "command-timeout", "other-user", "user", "login-class"},
+                 lf={"askpass", "background", "bell", "edit", "set-home", "help", "login", "remove-timestamp", "reset-timestamp", "list", "non-interactive", "preserve-groups", "stdin", "shell", "validate", "version", "no-update"}, lo={"preserve-env"}),
+    "doas": dict(sv="Cu", sf="Lns", lv=set(), lf=set(), lo=set()),
+    "env": dict(sv="uCa", sf="i0v-", lv={"unset", "chdir", "argv0"}, lf={"ignore-environment", "null", "debug", "list-signal-handling"}, lo={"block-signal", "default-signal", "ignore-signal"}),
+    "nice": dict(sv="n", sf="0123456789", lv={"adjustment"}, lf={"help", "version"}, lo=set()),
+    "ionice": dict(sv="cnpPu", sf="thV", lv={"class", "classdata", "pid", "pgid", "uid"}, lf={"ignore", "help", "version"}, lo=set()),
+    "chrt": dict(sv="TPD", sf="bdfiorRmvah", lv={"sched-runtime", "sched-period", "sched-deadline"}, lf={"batch", "deadline", "fifo", "idle", "other", "rr", "reset-on-fork", "max", "verbose", "all-tasks"}, lo=set()),
+    "taskset": dict(sv="", sf="ac", lv=set(), lf={"all-tasks", "cpu-list"}, lo=set()),
+    "timeout": dict(sv="sk", sf="vfp", lv={"signal", "kill-after"}, lf={"foreground", "preserve-status", "verbose"}, lo=set()),
+    "stdbuf": dict(sv="ioe", sf="", lv={"input", "output", "error"}, lf=set(), lo=set()),
+    "setsid": dict(sv="", sf="cfw", lv=set(), lf={"ctty", "fork", "wait"}, lo=set()),
+    "nohup": dict(sv="", sf="", lv=set(), lf=set(), lo=set()),
+    "xargs": dict(sv="adEILnPsJRS", sf="0oprtxh", so="eil", lv={"arg-file", "delimiter", "max-args", "max-procs", "max-chars", "process-slot-var"},
+                  lf={"null", "interactive", "no-run-if-empty", "open-tty", "verbose", "exit", "show-limits"}, lo={"eof", "replace", "max-lines"}),
+    "time": dict(sv="fo", sf="pavlhq", lv={"format", "output"}, lf={"append", "verbose", "portability", "quiet"}, lo=set()),
+    "command": dict(sv="", sf="pvV", lv=set(), lf=set(), lo=set()),
+    "builtin": dict(sv="", sf="", lv=set(), lf=set(), lo=set()),
+    "caffeinate": dict(sv="tw", sf="dimsu", lv=set(), lf=set(), lo=set()),
+    "unbuffer": dict(sv="", sf="p", lv=set(), lf=set(), lo=set()),
+    "noglob": dict(sv="", sf="", lv=set(), lf=set(), lo=set()),
+    "nocorrect": dict(sv="", sf="", lv=set(), lf=set(), lo=set()),
+    "coproc": dict(sv="", sf="", lv=set(), lf=set(), lo=set()),
+}
+_OPT_BAD = re.compile(r"[$`\\'\"*?\[\]{}~]")
+
+
+def wrap_opt(seg, i, name):
+    """Parse the option word seg[i] of wrapper `name`: (next index, exact, replstr). exact is False when the option is
+    outside the wrapper's table, so how many words it takes is unknown; replstr is an xargs replace string it set."""
+    sp = _WRAP[name]
+    w = seg[i]
+    if w == "--":
+        return i + 1, True, None  # the end of options: the next word is the program
+    if w.startswith("--"):
+        nm, eq, val = w[2:].partition("=")
+        if _OPT_BAD.search(nm):
+            return i + 1, False, None
+        if nm in sp["lv"]:
+            return (i + 1 if eq else i + 2), True, None
+        if nm in sp["lo"]:
+            return i + 1, True, ((val if eq else "{}") if nm == "replace" else None)
+        if nm in sp["lf"] and not eq:
+            return i + 1, True, None
+        return i + 1, False, None
+    if len(w) == 1:  # a lone `-`
+        return i + 1, "-" in sp["sf"], None
+    j = 1
+    while j < len(w):
+        c = w[j]
+        if _OPT_BAD.search(c):
+            return i + 1, False, None
+        if c in sp["sv"]:
+            rep = None
+            if name == "xargs" and c in "IJR":
+                rep = w[j + 1:] if j + 1 < len(w) else (seg[i + 1] if i + 1 < len(seg) else None)
+            return (i + 1 if j + 1 < len(w) else i + 2), True, rep  # the value is attached, or the next word
+        if c in sp.get("so", ""):
+            return i + 1, True, ((w[j + 1:] or "{}") if c == "i" else None)
+        if c in sp["sf"]:
+            j += 1
+            continue
+        return i + 1, False, None
+    return i + 1, True, None
+
+
 def unwrap(seg):
     """Strip wrapper programs; return (argv, via_xargs, alt, why).
 
@@ -560,6 +632,8 @@ def unwrap(seg):
     via_xargs = False
     i = 0
     opt_wrapper = False  # a wrapper carried an option: we cannot be sure how many words it consumed
+    inexact = False  # an option outside the wrapper's table (wrap_opt): the program is unknown whatever rest[0] is
+    replstr = set()  # xargs replace strings
     why = None
     while i < len(seg):
         t = seg[i]
@@ -570,13 +644,23 @@ def unwrap(seg):
             i += 1
             while i < len(seg) and seg[i].startswith("-"):
                 CTX["cwd_moved"] = opt_wrapper = True  # ANY option of a wrapper may change the directory (-D, -i, -iu, --login ...)
-                i += 2 if seg[i] in ("-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U", "-r", "-t") else 1
+                if seg[i] == "--":
+                    i += 1
+                    break
+                i, ok, _ = wrap_opt(seg, i, b)
+                inexact = inexact or not ok
         elif b == "env":
             i += 1
             while i < len(seg) and (seg[i].startswith("-") or ASSIGN_RE.match(seg[i])):
                 if seg[i].startswith("-"):
                     CTX["cwd_moved"] = opt_wrapper = True  # ANY env option (-C, -iC, --chdir ...) may change the directory
-                i += 2 if seg[i] in ("-u", "-C", "-S", "--unset", "--chdir") else 1
+                    if seg[i] == "--":
+                        i += 1
+                        continue
+                    i, ok, _ = wrap_opt(seg, i, b)
+                    inexact = inexact or not ok
+                else:
+                    i += 1
         elif b in ("su", "runuser"):  # login shells: any option moves the directory and hides the command
             i += 1
             if any(x.startswith("-") for x in seg[i:]):  # -c CMD, -cCMD, --command, -l, - ...: ask, do not parse
@@ -595,7 +679,7 @@ def unwrap(seg):
                 elif seg[i] in ("-c", "-l"):
                     i += 1
                 else:  # combined options (`-ca NAME`, `-la NAME`): how many words they take is not ours to guess
-                    CTX["cwd_moved"] = opt_wrapper = True
+                    CTX["cwd_moved"] = opt_wrapper = inexact = True
                     i += 1
         elif b in ("command", "builtin", "nohup", "time", "stdbuf", "setsid", "caffeinate", "unbuffer",
                    "noglob", "nocorrect", "coproc"):
@@ -603,35 +687,59 @@ def unwrap(seg):
             if b == "coproc" and i + 1 < len(seg) and seg[i + 1] in ("{", "(") and not seg[i].startswith("-"):
                 i += 1  # `coproc NAME { ...; }`: the name is not a program
             while i < len(seg) and seg[i].startswith("-"):
-                i += 1
+                if seg[i] == "--":
+                    i += 1
+                    break
+                i, ok, _ = wrap_opt(seg, i, b)
+                inexact = inexact or not ok
         elif b in ("chrt", "taskset"):  # chrt PRIO cmd / taskset MASK cmd (or -c LIST cmd)
             i += 1
-            if i < len(seg) and seg[i].startswith("-"):  # any option: how many words it takes is not ours to guess
+            if i < len(seg) and seg[i].startswith("-"):
                 CTX["cwd_moved"] = opt_wrapper = True
-                while i < len(seg) and seg[i].startswith("-"):
+            while i < len(seg) and seg[i].startswith("-"):
+                if seg[i] == "--":
                     i += 1
-            else:
-                i += 1  # the plain form: MASK / PRIO, then the command
+                    break
+                i, ok, _ = wrap_opt(seg, i, b)  # -p (a pid, no command) is outside the table: unmodelled
+                inexact = inexact or not ok
+            if not inexact:
+                i += 1  # the priority / the CPU mask, then the command (after an unmodelled option the alignment finds the program)
         elif b in ("nice", "ionice"):
             i += 1
             while i < len(seg) and seg[i].startswith("-"):
-                i += 2 if seg[i] in ("-n", "-c") else 1
+                if seg[i] == "--":
+                    i += 1
+                    break
+                i, ok, _ = wrap_opt(seg, i, b)
+                inexact = inexact or not ok
         elif b == "timeout":
             i += 1
             while i < len(seg) and seg[i].startswith("-"):
-                i += 2 if seg[i] in ("-s", "-k", "--signal", "--kill-after") else 1
+                if seg[i] == "--":
+                    i += 1
+                    break
+                i, ok, _ = wrap_opt(seg, i, b)
+                inexact = inexact or not ok
             i += 1  # the duration
         elif b == "xargs":
             via_xargs = True
             i += 1
             while i < len(seg) and seg[i].startswith("-"):
-                i += 2 if seg[i] in ("-I", "-n", "-P", "-d", "-L", "-s", "-E", "-a") else 1
+                if seg[i] == "--":
+                    i += 1
+                    break
+                i, ok, rep = wrap_opt(seg, i, b)
+                inexact = inexact or not ok
+                if rep:
+                    replstr.add(rep)
         else:
             break
     rest = seg[i:]
     alt = None
-    if opt_wrapper and rest and base(rest[0]) not in CHECKED:
-        stopped = False  # the alignment gave up on a word it cannot name: rest[0] may be an option's VALUE (`sudo --user id $CMD ...`), never the program
+    if replstr and rest and rest[0] in replstr:  # `xargs -I X X ...`: the program IS the replace string, filled from stdin
+        inexact = True
+    if (opt_wrapper or inexact) and rest and (inexact or base(rest[0]) not in CHECKED):
+        stopped = inexact  # an option outside the wrapper's table, or the alignment gave up on a word it cannot name: rest[0] may be an option's VALUE (`sudo --user git $CMD ...`), never the program
         for j, tok in enumerate(rest):  # re-align on the first program we have rules for
             if base(tok) in ("systemctl", "service") or not_literal(tok):  # re-aligning past a word we cannot name would judge a LATER word (`ssh`) and miss the real program
                 stopped = True
@@ -639,7 +747,7 @@ def unwrap(seg):
             if base(tok) in CHECKED or tok.startswith("mkfs"):
                 alt = rest[j:]
                 break
-        if alt is None and not why and (stopped or base(rest[0]) not in SAFE_READONLY | DB_CLIENTS | SCRIPT_RUNNERS):
+        if not why and (inexact or (alt is None and (stopped or base(rest[0]) not in SAFE_READONLY | DB_CLIENTS | SCRIPT_RUNNERS))):  # an unmodelled option asks WHATEVER rest[0] is or was re-aligned to
             why = R("wrapper options make the command ambiguous (%s)" % rest[0], "unparsed-wrapper", "unparsed", "a wrapper option that hides which program runs", rest[0])
     return rest, via_xargs, alt, why
 
@@ -1638,13 +1746,27 @@ def clobber_exempt(args, prog="mv"):
     return last == "n"
 
 
+def clobber_last(opts):
+    """The LAST of -f / -i / -n among real option letters (GNU: the last one wins): "f", "i", "n" or None."""
+    last = None
+    for o in opts:
+        if o in ("f", "--force"):
+            last = "f"
+        elif o in ("i", "--interactive"):
+            last = "i"
+        elif o in ("n", "--no-clobber"):
+            last = "n"
+    return last
+
+
 def cp_exempt(args):
-    """cp -n / -i (any, as before) when it is a real option letter and the command has no value-taking
-    letter (S, t) and nothing unmodelled."""
+    """cp -n / -i when it is the LAST of -f / -i / -n (mv's rule: `cp -i -f x ~/.bashrc` overwrites), a real option
+    letter, and the command has no value-taking letter (S, t) and nothing unmodelled. A bare -i still exempts: the
+    labelled-allow rows `cp -i a /etc/hosts` and `yes | cp -i a /etc/hosts` are the owner's to relabel."""
     _, _, odd, opts = cp_walk("cp", args)
     if odd or "S" in opts or "t" in opts:
         return False
-    return bool({"n", "i", "--no-clobber", "--interactive"} & set(opts))
+    return bool({"n", "i"} & {clobber_last(opts)})
 
 
 def check_pkg(prog, args, assigned):
@@ -2387,6 +2509,10 @@ def analyze(text, cwd, depth=0):
         seg = [subst(t, env) for t in seg]
         argv, via_xargs, alt, wrap_why = unwrap(seg)
         if wrap_why:
+            if wrap_why.rid == "unparsed-wrapper":  # a SPECIFIC finding of a program we can name outranks the generic wrapper ask (both ask)
+                specific = (check_program(argv, cwd, via_xargs, env) if argv else None) or (check_program(alt, cwd, via_xargs, env) if alt else None)
+                if specific:
+                    return specific
             return wrap_why
         # What the PARSED words say (quotes and backslashes already removed): a cd, a moved repository.
         if any(re.match(r"GIT_(DIR|WORK_TREE)(=|$)", t) for t in seg):
