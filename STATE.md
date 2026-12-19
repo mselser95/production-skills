@@ -4062,3 +4062,42 @@ Source: the branch notes above and tmp/p356-false-asks.md, p362-open-debt.md, p3
   Per-session approval memory for the guard: NO-GO (same-uid agent can forge the store).
 - Open, first after reset: guard review findings on 0117e7ee — (HIGH) wrapper re-alignment stops early → SAFE_READONLY exemption; (MED) cp --no-preserve value not modelled. Then finish p374/p391, then the landing train (tmp/p377-landing-train.md).
 - Owner decisions pending: p347 red-fix landing; p375 deletes 3 assertions; clock/load/date test-edit authorization (FAKE_SLEEP, land-lock split); guard landing at 14.4% plain false asks; relabel git tag -d, cp -i a /etc/hosts, mv -n / cp -n to ask.
+
+## Batch 88 (2026-12-19) — guard review rounds 3-4, scanner measured, grader-v2 episode, corrected numbers, owner decisions
+Source: branch heads and notes/cycles on each p3* branch, tmp/p392-landing-train.md, p394-grader-changes.md, p378-sequential-evals.md, p386-secret-bench.md,
+p389-rts.md, p388-card-figures.md (job tmp d1e79d60). Numbers below are read from those; three corrections come from the batch brief and are marked (brief).
+- Parked, nothing pushed to master (heads at 12-19 01:12 -0300): p346 2c09b94b (guard, third security review fix), p346b aab6b104 (wrapper options modelled; stacked
+  on p346), p347 cc761f61 (red fix), p350 e9958083 (card tls-certificate-lifecycle-and-renewal; list-pagination card; bench FILLER reproduced 32499162),
+  p351 689e0257, p352 f684b217 (faithful wrapper stubs, 50 selftest rows), p374 fc72d84d (scanner; allowlist fixes), p375 390088d3, p376 189879f4,
+  p379 2ebc87a4, p380 bdce653e, p381 9ad67ae0, p385 7404b762, p387 7b253e72, p390 2800b793, p391 407f2149 (grader v2). origin/master is still 388940f0.
+- Master RED since 388940f0 (selftests shard 29, g29 stub). The fix is p347 cc761f61 and waits on a human PREPUSH_RED_MASTER=fix override. p347 ALSO edits an existing
+  test fixture, benchmarks/eval/selftest.d/g29.sh, which the implementer rule forbids without that approval. Landing order proposal (p392): p347, p374, ..., p354 before p375,
+  registry-heavy branches last; 14 of 28 merge clean, the rest conflict only in registries (README, suite-inputs.tsv, mutation-baseline.md, counts.json, selftest-weights.tsv),
+  no real-code conflict; registries are regenerated, not text-merged (commands in p392). Local `master` is 1680 commits behind origin/master (p392 note).
+- Guard (p346 -> p346b): four review rounds, each found bypasses that were exemptions or narrowings of the previous round. Review 1 (b047cae7): five fail-open paths
+  (f4225a7b). Review 2 (f4225a7b): three confirmed (0117e7ee). Review 3 (0117e7ee): two, HIGH wrapper re-alignment let a safe-named rest[0] through (EXPLOITED), MED cp --no-preserve /
+  --sparse values (not exploitable; hardened) (2c09b94b). Review 4 (2c09b94b): the wrapper fix was incomplete; HIGH `sudo --user git $CMD -rf /etc/x`, `env -a git`, `stdbuf -o git`, `xargs --max-args git`,
+  `nohup -x git` all ALLOWED on 2c09b94b because an option's VALUE was taken for the program; HIGH an option outside the table still trusted a safe rest[0]; a validator also found
+  `cp -i -f x ~/.bashrc` allowed (cp_exempt ignored order). Fixed in p346b by modelling the wrappers from man pages (sudo doas env nice ionice chrt taskset timeout stdbuf setsid nohup xargs time command
+  caffeinate unbuffer) so an unmodelled option asks. Lesson in the note: "except when rest[0] is X" is a narrowing; parse exactly or ask. Cost of rounds 2-3: 0 ask->allow flips; held-out
+  false asks 419/1421, plain 137/950 unchanged (round 3 note); at the earlier measurement 405/1421 = 28.50%, plain 130/950 = 13.7% (baseline 21.39% / 7.16%). 0 bypass on bash, dash, zsh shell-diff and
+  guard-fuzz seeds 4-9 as of then. p352 fuzz (seeds 14, 15, n=4000 each, master vs p346 aa5e01b8): bypasses master/p346 e.g. kill 110/0, pkg 94/13, firewall 77/6, diskutil 74/3, kubectl 46/3; p346
+  residual bypasses are listed in fuzz-findings.tsv rows P14-/P15-. Still OWNER-GATED, left allowed: bare `cp -i a /etc/hosts`, `install -C`/`--compare` onto a protected target.
+- Scanner (held-out, third-party-built corpus p387, seed 387, Wilson 95%): n=200, recall / precision: gitleaks 8.21.2 default 80.5 / 79.3; master artifact-secret-scan 80.5 / 71.2; p374 (ce9b001e era) 92.5 / 74.0.
+  After p374's precision tightening (40a36993) and the bypass fix (7bee6f8a), held-out n=480 seed 387: recall 89.6%, precision 81.3% (commit message of 7bee6f8a; a first n=480 run of gitleaks and master gave
+  recall 76.7% both, precision 79.5% / 71.5%). The in-house synthetic corpus (192 files) is 87/192 = 45% for p359 and 192/192 for p374 (note), so it is not held out. Review 2 of p374 then found allowlists
+  hiding real secrets; fc72d84d deletes or anchors them with 10 must-flag cases; no held-out number was re-measured after fc72d84d in anything I read. Cells under 30 cases (dburl, password at n=200) have wide CIs.
+- Grader-v2 episode (p391 407f2149; notes grader-v2, tmp/p394): six scaffold-check fixes to corpus/prod-new/_lib/newcheck.py were made AFTER the p326 outputs were seen, by the arm's own authors, not blinded,
+  with no pre-frozen reference set. Re-grade of 35 kept cells, no model call: skill 1/9 -> 7/9, bare 0/8 -> 1/8, ext-superpowers 0/9 -> 1/9, ext-agent-skills 0/9 -> 0/9; behaviour_pass unchanged (the fixed checks
+  are all format). The note labels it exploratory. p394's protocol (Gelman-Loken forking paths, Nosek preregistration, Zhu ABC outcome validity) says a grader changes only for an outcome-validity defect, via a blinded
+  changer who is not the arm author, validated on a frozen reference set written from the prompt alone, with both grader tables and the flip matrix reported and no p-values; the episode falls short of it on every one
+  of those points, and the p394 report says the 1/9 -> 7/9 concentration in one arm is the pattern a forking-path bias produces and equally fits mis-specified checks. A confirmatory re-run needs fresh tasks or seeds.
+- Corrected numbers (brief): input-closure narrowable is 23 (not 49 of 188; the p390 note and commit 90d81d58 still say 49, and two later commits 632ee3c0, 2800b793 force `.` on unresolved/non-literal paths);
+  the sequential McNemar (p351/p378: looks at 25/50/75/100) counts DISCORDANT pairs, so total pairs needed are about 124-250, not 100 (p378's table reports E[pairs] 72.0 at q=.4 under H1 and counts its looks in pairs; that is the figure the correction replaces);
+  there are no exact per-suite CI timings on master (p380 adds the per-suite seconds line but is parked; p380 note: 5 selftest shards ran 125-157 s, over the 2-minute rule).
+  Other measured: card figures on master (p388) 244 rows: 161 REAL, 50 FILLER, 0 MOVED, 33 UNCHECKABLE (bench-sourced 143 rows: 101 REAL, 42 FILLER; URL-sourced 101 rows: 60 REAL, 8 FILLER, 33 UNCHECKABLE); eval cost p385: 107 cells USD 33.15 against the prereg's flat USD 18-22.
+- Process lesson: a validator was run inside a worktree an implementer was still writing, so the validator's checkout and the implementer's uncommitted edits shared one tree. Never share a worktree between
+  an implementer and a validator; restore only own files, validate a committed sha in its own worktree.
+- Open owner decisions: (1) override the red-master hold so p347 cc761f61 lands, including its edit of the existing test fixture benchmarks/eval/selftest.d/g29.sh; (2) relabel `git tag -d` (ASK on release-shaped or multiple tags,
+  ALLOW a single non-release tag) and the 4 commands.tsv rows ~1268, 1466, 1288, 1486 (cp -i a /etc/hosts, install -C / --compare); (3) edit scripts/ci-mutation-shard-selftest.sh (an existing test; p379 changes ci-mutation-shard's behaviour); (4) approve the grader changes (p391 v2) under p394's protocol, or re-run confirmatory; (5) an eval budget of USD 26-52 (brief); carried: p375 deletes 3 assertions
+  (74 -> 71), guard landing at the measured plain false-ask rate, clock/date test-edit authorization.
