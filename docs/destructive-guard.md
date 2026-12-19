@@ -342,3 +342,13 @@ Already covered before p370 and left as they were: `sgdisk`, `dd of=`, `truncate
 Measured on the held-out real commands: 14 new false asks (405 -> 419 of 1421, 28.50% -> 29.49%; plain 130 -> 137 of
 950), every one a target held in a bare variable (`> "$out"`, `tee "$f"`, `sed -i ... "$pin"`). No ask turned into an allow
 on `commands.tsv`, the held-out corpus or the recall corpus (verdict diff over all 8351 rows).
+
+## p402: a shell or interpreter fed its program on stdin
+
+`echo x | sh`, `curl x | sh`, `sh < file`, `bash <(curl ...)`, `source <(...)`, `. <(...)` ran content the guard never
+saw. A stage that is a shell (`sh bash dash zsh ksh ash fish`, `busybox sh`, behind any wrapper) or an interpreter
+(`python*`, `perl`, `ruby`, `node`, `php`; `deno` / `bun` only with a `-` argument) and carries no program of its own
+(no `-c` / `-e` / `-m` body or module, no script file; `-s`, `-`, `/dev/stdin`, `/dev/fd/0` count as stdin) asks with
+`unparsed-stdin-interpreter`. A finding of any other rule outranks it (it is reported last). `sh -c '...'`, `bash script.sh`,
+`python3 -c`, `python3 -m mod` and `cat f | wc -l` stay allowed. Already asking before: `sh <<<"..."` and `eval "$(...)"`.
+Verdict digests of the three corpora did not move: no corpus row is newly asked (0 new held-out / recall false asks).
