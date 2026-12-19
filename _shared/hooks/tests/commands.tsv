@@ -1535,3 +1535,8 @@ ask	rule:found-cp-longopt	feature	cp --frobnicate a b
 ask	rule:found-mv-longopt	feature	mv --frobnicate a b
 ask	rule:found-install-longopt	feature	install --frobnicate a b
 ask	rule:found-truncate-protected	feature	cd $X && truncate -s 0 foo
+# p346c: env --split-string / -S carries the program in its own word
+ask	p346c-env-split-string	feature	env --split-string='rm -rf /etc/x'
+ask	p346c-env-split-string	feature	env --split='rm -rf /etc/x'
+ask	p346c-env-split-string	feature	env -S'rm -rf /etc/x'
+ask	p346c-env-split-string	feature	env -iS'rm -rf /etc/x'

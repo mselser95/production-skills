@@ -749,6 +749,8 @@ def unwrap(seg):
                 break
         if not why and (inexact or (alt is None and (stopped or base(rest[0]) not in SAFE_READONLY | DB_CLIENTS | SCRIPT_RUNNERS))):  # an unmodelled option asks WHATEVER rest[0] is or was re-aligned to
             why = R("wrapper options make the command ambiguous (%s)" % rest[0], "unparsed-wrapper", "unparsed", "a wrapper option that hides which program runs", rest[0])
+    if inexact and not rest and not why:  # `env --split-string='rm -rf /x'`, `env -S'rm\_-rf\_/x'`: the program rides INSIDE the unmodelled option's own word, nothing follows it
+        why = R("a wrapper option outside its table with no program after it (its value may be a command line)", "unparsed-wrapper", "unparsed", "a wrapper option that hides which program runs", "")
     return rest, via_xargs, alt, why
 
 

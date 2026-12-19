@@ -451,6 +451,45 @@ if ! printf '%s\n' "$fail7" | grep -q '^BAD\|Traceback' && (( n7 == 24 )); then
   pass=$((pass+n7)); echo "  ok    p346b fourth review: $n7 cases (16 rows ask, each is muted by reverting its fix in the source; 8 ordinary uses allow)"
 else bad=$((bad+1)); echo "  FAIL  p346b fourth review ($n7 ok): $(printf '%s\n' "$fail7" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
+# p346c: the program of `env -S` / `--split-string` rides INSIDE the option's own word (GNU env splits it and runs it).
+# With nothing after the unmodelled option the wrapper ask never fired (`rest` empty): `env --split-string='rm -rf /x'` was
+# allowed. Each row asks, and is allowed again when the empty-rest ask is removed from the SOURCE of the hook.
+fail8=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg8_good")
+old = "if inexact and not rest and not why:"
+assert src.count(old) == 1
+mut = load(src.replace(old, "if False:"), "dg8_mut")
+P = "/Users/x/proj"
+rows = [("long =", "env --split-string='rm -rf /etc/x'"),
+        ("long abbreviation =", "env --split='rm -rf /etc/x'"),
+        ("long abbreviation shorter", "env --spl='rm -rf /etc/x'"),
+        ("short attached", "env -S'rm -rf /etc/x'"),
+        ("short in a cluster", "env -iS'rm -rf /etc/x'"),
+        ("after an assignment", "env A=1 --split-string='rm -rf /etc/x'"),
+        ("under sudo", "sudo env --split-string='rm -rf /etc/x'"),
+        ("unmodelled option, nothing after it (nice)", "nice --weird=x")]
+for name, cmd in rows:
+    base_ok = good.decide(cmd, P) is not None
+    red = mut.decide(cmd, P) is None
+    print("%s %s base-asks=%s fix-reverted-allows=%s" % ("OK" if base_ok and red else "BAD", name, base_ok, red))
+for cmd in ["env", "env -i", "env A=1", "env -u FOO", "env --unset=FOO", "env -C /tmp", "env --chdir=/tmp", "nice -n 5"]:
+    print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
+PY
+)
+n8=$(printf '%s\n' "$fail8" | grep -c '^OK ')
+if ! printf '%s\n' "$fail8" | grep -q '^BAD\|Traceback' && (( n8 == 16 )); then
+  pass=$((pass+n8)); echo "  ok    p346c env --split-string: $n8 cases (8 rows ask, each is muted by reverting the fix in the source; 8 ordinary uses allow)"
+else bad=$((bad+1)); echo "  FAIL  p346c env --split-string ($n8 ok): $(printf '%s\n' "$fail8" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
+
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
 echo "destructive-guard selftest: ok -- $pass case(s)"
