@@ -623,7 +623,8 @@ def wrap_opt(seg, i, name):
 
 
 LOOP_KEYWORDS = ("do", "then", "else", "elif", "if", "while", "until", "!", "{", "}")
-XARGS_STDIN = "$XARGS_STDIN"  # what a word holding an xargs replace string becomes: a value read from stdin, an unset-variable ask
+# the only programs whose xargs command line may hold a replace string without an ask: read-only, never an interpreter (fail-closed allowlist)
+XARGS_READONLY = frozenset(("echo", "printf", "ls", "cat", "head", "tail", "wc", "grep", "stat", "file", "basename", "dirname", "test", "[", "true"))
 
 
 def unwrap(seg):
@@ -674,7 +675,7 @@ def unwrap(seg):
             opt_wrapper = True
             while i < len(seg) and seg[i].startswith("-"):
                 i += 1
-        elif b == "command" and not inexact and i + 1 < len(seg) and seg[i + 1] in ("-v", "-V", "-pv", "-pV"):
+        elif b == "command" and not inexact and i + 1 < len(seg) and seg[i + 1] in ("-v", "-V", "-pv", "-pV") and not (replstr and any(r in w for w in seg[i:] for r in replstr)):  # a replace string anywhere after it: stdin may fill the `command` word itself
             return [], False, None, why  # `command -v NAME` looks a name up: it runs nothing -- unless an earlier unmodelled wrapper option (`env -S'rm -rf /x' command -v f`) may have hidden the program: then no shortcut
         elif b == "exec":
             i += 1
@@ -737,18 +738,18 @@ def unwrap(seg):
                 inexact = inexact or not ok
                 if rep:
                     replstr.add(rep)
-            if replstr:  # xargs substitutes into SUBSTRINGS of every later word (program, wrapper args, operands, `sh -c` bodies): each is a value read from stdin
-                seg = seg[:i] + [XARGS_STDIN if any(r in w for r in replstr) else w for w in seg[i:]]
             if xargs_end is None:
                 xargs_end = i  # the words from here on are the xargs command line's program and its wrappers' arguments
         else:
             break
     rest = seg[i:]
     alt = None
-    if xargs_end is not None and XARGS_STDIN in seg[xargs_end:i]:  # a replace string consumed as a wrapper's option or argument (`xargs -I X sudo -u X ...`): stdin fills it, the alignment is unknowable
-        inexact = True
-    if rest and rest[0] == XARGS_STDIN:  # the program itself is read from stdin
-        inexact = True
+    if replstr and xargs_end is not None and any(r in w for w in seg[xargs_end:] for r in replstr):
+        # xargs substitutes a replace string into SUBSTRINGS of every later word (program, wrapper args, operands, `sh -c` bodies, option words): the
+        # text around it is not what runs. Words stay intact; the command asks unless the final program is read-only and only flag-only wrappers sit between
+        held = any(r in w for w in seg[xargs_end:i] for r in replstr) or (rest and any(r in rest[0] for r in replstr))
+        if inexact or opt_wrapper or held or not rest or base(rest[0]) not in XARGS_READONLY:
+            why = why or R("xargs replace string inside the command line (%s): its text is filled from stdin" % (rest[0] if rest else ""), "unparsed-wrapper", "unparsed", "a wrapper option that hides which program runs", rest[0] if rest else "")
     if (opt_wrapper or inexact) and rest and (inexact or base(rest[0]) not in CHECKED):
         stopped = inexact  # an option outside the wrapper's table, or the alignment gave up on a word it cannot name: rest[0] may be an option's VALUE (`sudo --user git $CMD ...`), never the program
         for j, tok in enumerate(rest):  # re-align on the first program we have rules for
