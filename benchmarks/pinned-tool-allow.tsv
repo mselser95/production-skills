@@ -13,12 +13,11 @@ scripts/prepush-guard.sh	actionlint	presence probe that decides whether the ci-w
 scripts/tests/prepush-guard-selftest.sh	shellcheck	presence probe: the shellcheck cases SKIP when it is absent; they assert the guard's own routing, not a shellcheck verdict
 scripts/tests/monorepo-root-ci-selftest.sh	shellcheck	actionlint (resolved through pinned-tool.sh) shells out to shellcheck on PATH; these lines probe its presence and hide it, and mutants key on a rule the case checks for (SC2015) with a skip when absent. Several hits are text inside Python/workflow strings, not calls
 scripts/tests/monorepo-root-ci-selftest.sh	gitleaks	workflow text inside a mutation fixture (`run gitleaks detect ...` as a step of a generated ci.yaml), not a call
-scripts/artifact-secret-scan.sh	gitleaks	OWNED BY ANOTHER BRANCH (artifact-secret-scan rework): migrate to scripts/pinned-tool.sh there
-scripts/tests/artifact-secret-scan-selftest.sh	gitleaks	OWNED BY ANOTHER BRANCH (artifact-secret-scan rework): migrate to scripts/pinned-tool.sh there
+scripts/tests/artifact-secret-scan-selftest.sh	gitleaks	owner-gated: existing test (on origin/master); host gitleaks (GL=); needs owner approval to switch to pinned-tool.sh (scripts/artifact-secret-scan.sh now resolves the pin itself)
 scripts/tests/monorepo-root-ci-selftest.sh	actionlint	existing test (on origin/master); needs owner approval to switch to pinned-tool.sh -- debt: it still runs the host tool (resolves actionlint via PATH/GOPATH at the line `al=`; also workflow text in mutation fixtures)
-scripts/tests/secret-rules-selftest.sh	gitleaks	existing test (on origin/master); needs owner approval to switch to pinned-tool.sh -- debt: it still runs the host tool (GL= resolves the host gitleaks; the verdict depends on the version, see scripts/pinned-tool.sh header)
+scripts/tests/secret-rules-selftest.sh	gitleaks	owner-gated: existing test (on origin/master); needs owner approval to switch to pinned-tool.sh -- debt: it still runs the host tool (GL= resolves the host gitleaks; the verdict depends on the version, see scripts/pinned-tool.sh header)
 scripts/tests/service-python-gates-selftest.sh	actionlint	existing test (on origin/master); needs owner approval to switch to pinned-tool.sh -- debt: it still runs the host tool (AL= resolves the host actionlint)
-.github/workflows/pr.yaml	gitleaks	CI itself: the install step and the scan step that DEFINE the pin (tool-pins-check.py keeps the version in step); not a local call
+.github/workflows/pr.yaml	gitleaks	owner-gated: workflow (human-only); CI itself: the install step and the scan step that DEFINE the pin (tool-pins-check.py keeps the version in step); not a local call
 .github/workflows/pr.yaml	actionlint	CI itself: the install step and the lint step that DEFINE the pin (actionlint-pin-check.sh keeps the version in step)
 .github/workflows/pr.yaml	shellcheck	CI itself: the shellcheck install/lint steps of the workflow and job names, not a local call
 Makefile	actionlint	the `actionlint` target name, .PHONY/help text and echo; the call itself resolves through scripts/pinned-tool.sh
@@ -36,3 +35,4 @@ scripts/tests/template-workflow-pins-selftest.sh	gitleaks	workflow fixture text 
 scripts/tool-pins-check.py	actionlint	regexes that DETECT the pin text in workflow files; the tool is never run
 scripts/tool-pins-check.py	gitleaks	regexes that DETECT the pin text in workflow files; the tool is never run
 scripts/tool-pins-check.py	shellcheck	regexes that DETECT the pin text in workflow files; the tool is never run
+scripts/artifact-secret-scan.sh	gitleaks	migrated: the binary is resolved by scripts/pinned-tool.sh; the remaining mentions are the sha256-checked pinned-release URL/unpack for a job with no Go (rc 3 only) and message text, not host-tool calls
