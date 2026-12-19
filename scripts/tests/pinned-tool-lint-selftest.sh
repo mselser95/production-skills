@@ -4,7 +4,8 @@
 # (a bare-name call of a pinned tool is RED). Cases: a fake tool of the WRONG version on PATH is a loud failure (rc 2, the pin and the found
 # version named, never printed as a path); none at all is rc 3; the right one is found even behind a wrong one; an explicit override at the wrong
 # version fails; a planted bare call is RED in 20 spellings, and the previous command-position regex (a mutant) misses most of them; comments, the helper call and an explained allowlist row are clean; a reason-less row
-# is rc 2; a stale row is RED; the repo itself is 0 unexplained. No network, no real scanner needed.
+# is rc 2; a stale row is RED; quote-splitting, a backslash-newline and mixed case are undone first; a bundling `uses:` action is RED; shebang/.bash/.mk/.githooks files are
+# in scope; an allowlist count column fails a listed file with MORE hits (each rule has a mutant proving it load-bearing); indirection is EXPECTED-MISS; the repo itself is 0 unexplained. No network, no real scanner needed.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 H="$here/scripts/pinned-tool.sh"; L="$here/scripts/pinned-tool-lint.sh"
@@ -86,13 +87,74 @@ formsmiss() { # formsmiss <lint script>: how many planted forms the lint does NO
 miss="$(formsmiss "$L" 2> "$T/missed")"; if [[ "$miss" == 0 ]]; then r=0; else r=1; fi; check "all ${#FORMS[@]} bare-call spellings are RED ($miss missed: $(head -c 200 "$T/missed"))" $r
 for body in "${FORMS[@]}"; do mkroot; printf '#!/bin/bash\n%s\n' "$body" > "$T/r/scripts/f.sh"; lint; if [[ $lrc -eq 1 ]]; then r=0; else r=1; fi; check "form RED: $body" $r; done
 # mutation: the OLD command-position regex (revert) must miss spellings, so the table above would be RED against it
-awk '/^RX=/ { print "PRE=\"(^[0-9]+:|[;&|(`{!@]|\\\\$\\\\(|(^[0-9]+:|[[:space:]])(if|elif|while|until|then|do|else|exec|have|which|time|env)|command -v|type -[a-zA-Z]+|timeout [0-9]+)[[:space:]]*\""; print "RX=\"${PRE}(${TOOLS})([[:space:]]|\\\\)|;|\\\"|\\$)\""; next } { print }' "$L" > "$T/mut-lint.sh"
+cat > "$T/mut-re.txt" <<'MUT'
+    t = T[i]; re = "(^|[;&|(`{!@]|\\$\\(|[[:space:]](if|elif|while|until|then|do|else|exec|have|which|time|env)|command -v|type -[a-zA-Z]+|timeout [0-9]+)[[:space:]]*" t "([[:space:]]|\\)|;|\"|$)"
+MUT
+awk -v f="$T/mut-re.txt" '/#M:re/ { while ((getline x < f) > 0) print x; next } { print }' "$L" > "$T/mut-lint.sh"
 mm="$(formsmiss "$T/mut-lint.sh" 2>/dev/null)"; if [[ "${mm:-0}" -ge 10 ]]; then r=0; else r=1; fi; check "mutation: the old command-position regex misses >= 10 of the spellings (missed ${mm:-?}), so the table is RED against it" $r
 # the sanctioned form is clean, even next to quotes/paths
 mkroot; printf '#!/bin/bash\nGL="$(bash "$here/scripts/pinned-tool.sh" gitleaks)"; "$GL" detect\n' > "$T/r/scripts/g.sh"; lint
 if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "the pinned-tool.sh argument is clean even quoted (rc=$lrc: $lerr)" $r
 mkroot; printf '#!/bin/bash\nbash scripts/pinned-tool.sh gitleaks; gitleaks detect\n' > "$T/r/scripts/g.sh"; lint
 if [[ $lrc -eq 1 ]]; then r=0; else r=1; fi; check "a bare call on the same line as a pinned-tool.sh call is still RED" $r
+
+# ---- review round 2: quote-splitting + case-folding, uses: of a bundling action, wider file scope, count column, EXPECTED-MISS
+mutof() { sed "$1" "$L" > "$2"; }   # mutof <sed expr> <out>: a mutant of the lint
+mutof '/#M:qstrip/s/unq(l)/l/' "$T/mut-noq.sh"; mutof '/#M:case/s/tolower(l)/l/' "$T/mut-nocase.sh"
+mutof '/#M:uses/s/usesrule(l, t)/0/' "$T/mut-nouses.sh"; mutof '/#M:count/s/-gt \${cnt\[\$k\]}/-gt 999999/' "$T/mut-nocount.sh"
+missin() { # missin <lint> <relpath> <prefix> <body>...: how many planted bodies the lint does NOT flag (rc 1); one planted file each
+  local lt="$1" rp="$2" pre="$3" m=0 b; shift 3
+  for b in "$@"; do mkroot; mkdir -p "$(dirname "$T/r/$rp")"; printf '%s%s\n' "$pre" "$b" > "$T/r/$rp"; bash "$lt" --root "$T/r" > /dev/null 2>&1; [[ $? -eq 1 ]] || { m=$((m+1)); echo "  missed: $b" >&2; }; done
+  echo "$m"
+}
+SH='#!/bin/bash
+'
+QFORMS=('g""itleaks detect' "g'i'tleaks detect" 'gi""tleaks detect' "shell''check a.sh" 'GITLEAKS detect' 'Gitleaks detect' 'ShellCheck a.sh' 'x=$(ACTIONLINT -version)')
+m="$(missin "$L" scripts/q.sh "$SH" "${QFORMS[@]}" 2> "$T/missed")"; if [[ "$m" == 0 ]]; then r=0; else r=1; fi; check "all ${#QFORMS[@]} quote-split / mixed-case spellings are RED ($m missed: $(head -c 200 "$T/missed"))" $r
+for b in "${QFORMS[@]}"; do mkroot; printf '%s%s\n' "$SH" "$b" > "$T/r/scripts/q.sh"; lint; if [[ $lrc -eq 1 ]] && has "$lerr" "scripts/q.sh:2 names"; then r=0; else r=1; fi; check "quote-split/case form RED naming file:line: $b" $r; done
+m="$(missin "$T/mut-noq.sh" scripts/q.sh "$SH" 'g""itleaks detect' "g'i'tleaks detect" 'gi""tleaks detect' "shell''check a.sh" 2>/dev/null)"; if [[ "${m:-0}" -ge 4 ]]; then r=0; else r=1; fi; check "mutation: without the quote-split strip the 4 split spellings are missed (missed ${m:-?}), so the table is RED against it" $r
+m="$(missin "$T/mut-nocase.sh" scripts/q.sh "$SH" 'GITLEAKS detect' 'Gitleaks detect' 'ShellCheck a.sh' 'x=$(ACTIONLINT -version)' 2>/dev/null)"; if [[ "${m:-0}" -ge 4 ]]; then r=0; else r=1; fi; check "mutation: without case-folding the 4 mixed-case spellings are missed (missed ${m:-?}), so the table is RED against it" $r
+mkroot; printf '#!/bin/bash\n# gitleaks in a comment\ngitlea\\\nks detect\n' > "$T/r/scripts/k.sh"; lint
+if [[ $lrc -eq 1 ]] && has "$lerr" "scripts/k.sh:3 names gitleaks"; then r=0; else r=1; fi; check "a backslash-newline split (gitlea\\<nl>ks) is joined and RED at its first line" $r
+mkroot; printf 'all:\n\t$(GITLEAKS) detect\n' > "$T/r/Makefile"; lint; if [[ $lrc -eq 1 ]] && has "$lerr" "Makefile:2 names gitleaks"; then r=0; else r=1; fi; check "a Makefile \$(GITLEAKS) is RED (case-folded)" $r
+mkroot; printf '#!/bin/bash\nGL="$(bash scripts/pinned-tool.sh GitLeaks)"\n' > "$T/r/scripts/p.sh"; lint; if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "the pinned-tool.sh argument stays clean when mixed-case (rc=$lrc: $lerr)" $r
+# uses: of an action that bundles a pinned tool (owner/repo component), RED even where the bare-name regex sees a glued word
+UFORMS=('  - uses: koalaman/shellcheck-precommit@v1' '  - uses: reviewdog/action-actionlint@v1' "  - uses: 'reviewdog/action-actionlint@abc123'" '      uses: owner/my-shellcheck-wrapper@v2' '  - uses: gitleaks/gitleaks-action@v2' '  - uses: Owner/GitLeaks-Scan@v1')
+m="$(missin "$L" .github/workflows/u.yaml $'jobs:\n' "${UFORMS[@]}" 2> "$T/missed")"; if [[ "$m" == 0 ]]; then r=0; else r=1; fi; check "all ${#UFORMS[@]} bundling \`uses:\` actions are RED ($m missed: $(head -c 200 "$T/missed"))" $r
+m="$(missin "$T/mut-nouses.sh" .github/workflows/u.yaml $'jobs:\n' '  - uses: koalaman/shellcheck-precommit@v1' '  - uses: reviewdog/action-actionlint@v1' 2>/dev/null)"; if [[ "${m:-0}" -ge 2 ]]; then r=0; else r=1; fi; check "mutation: without the uses: rule shellcheck-precommit and action-actionlint are missed (missed ${m:-?}), so the rows are RED against it" $r
+for b in '  - uses: actions/checkout@v4' '  - uses: someorg/shellchecker@v1' '  - uses: ./.github/actions/setup'; do
+  mkroot; mkdir -p "$T/r/.github/workflows"; printf 'jobs:\n%s\n' "$b" > "$T/r/.github/workflows/u.yaml"; printf '#!/bin/bash\ntrue\n' > "$T/r/scripts/z.sh"; lint
+  if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "a uses: line without a tool component is clean: $b (rc=$lrc: $lerr)" $r
+done
+mkroot; mkdir -p "$T/r/.github/workflows"; printf 'jobs:\n  - uses: koalaman/shellcheck-precommit@v1\n' > "$T/r/.github/workflows/u.yaml"; printf '.github/workflows/u.yaml\tshellcheck\tCI step\t1\n' >> "$T/r/benchmarks/pinned-tool-allow.tsv"; lint
+if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "an allowlist row (with count) excuses a bundling uses: action (rc=$lrc: $lerr)" $r
+# file scope: shebang, .bash, .mk, .githooks/*, .github/**/*.sh; text files without a shell shebang and prod-new/** stay out
+for spec in 'bin/tool|#!/usr/bin/env bash' 'bin/tool2|#!/bin/sh' 'bin/py|#!/usr/bin/env python3' 'lib/x.bash|' 'build/rules.mk|' '.githooks/pre-commit|' '.github/workflows/run.sh|' 'deep/er/Makefile|'; do
+  rp="${spec%%|*}"; sb="${spec#*|}"; mkroot; mkdir -p "$(dirname "$T/r/$rp")"; { [[ -z "$sb" ]] || printf '%s\n' "$sb"; printf 'gitleaks detect\n'; } > "$T/r/$rp"; printf '#!/bin/bash\ntrue\n' > "$T/r/scripts/z.sh"; lint
+  if [[ $lrc -eq 1 ]] && has "$lerr" "$rp:"; then r=0; else r=1; fi; check "scope: $rp is scanned (rc=$lrc)" $r
+done
+for spec in 'docs/note.txt|' 'bin/data|' 'bin/node.js|#!/usr/bin/env node' 'prod-new/template/x.sh|#!/bin/bash' 'scripts/tests/fixtures/f.sh|#!/bin/bash'; do
+  rp="${spec%%|*}"; sb="${spec#*|}"; mkroot; mkdir -p "$(dirname "$T/r/$rp")"; { [[ -z "$sb" ]] || printf '%s\n' "$sb"; printf 'gitleaks detect\n'; } > "$T/r/$rp"; printf '#!/bin/bash\ntrue\n' > "$T/r/scripts/z.sh"; lint
+  if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "scope: $rp is not scanned (rc=$lrc: $lerr)" $r
+done
+# count column: a row excuses at most N hits; MORE is RED, fewer or equal is clean, no count is whole-file (as before), a non-integer is rc 2
+cmk() { mkroot; printf '#!/bin/bash\ngitleaks version\nx=$(gitleaks --help)\n' > "$T/r/scripts/n.sh"; printf 'scripts/n.sh\tgitleaks\tdiagnostic\t%s\n' "$1" >> "$T/r/benchmarks/pinned-tool-allow.tsv"; }
+cmk 1; lint; if [[ $lrc -eq 1 ]] && has "$lerr" "2 occurrences, its allowlist row excuses 1"; then r=0; else r=1; fi; check "a listed file with MORE hits than its count is RED (rc=$lrc: $lerr)" $r
+cmk 2; lint; if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "hits == count is clean (rc=$lrc: $lerr)" $r
+cmk 5; lint; if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "hits < count is clean (rc=$lrc: $lerr)" $r
+cmk ''; lint; if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "an empty count column is whole-file, as before (rc=$lrc: $lerr)" $r
+cmk x; lint; if [[ $lrc -eq 2 ]] && has "$lerr" "not an integer"; then r=0; else r=1; fi; check "a non-integer count is rc 2 (rc=$lrc: $lerr)" $r
+cmk 1; bash "$T/mut-nocount.sh" --root "$T/r" > /dev/null 2>&1; if [[ $? -eq 0 ]]; then r=0; else r=1; fi; check "mutation: without the count check the 2-hits-vs-1 file passes, so the case above is RED against it" $r
+cmk 2; cout="$(bash "$L" --root "$T/r" --counts 2>/dev/null)"; if [[ "$cout" == *$'scripts/n.sh\tgitleaks\t2'* ]]; then r=0; else r=1; fi; check "--counts prints file, tool, hits" $r
+# every allowlist row of the repo carries a count (so a new call in a listed file is caught), and it equals the real hit count
+if awk -F'\t' '!/^#/ && NF { if ($4 !~ /^[0-9]+$/) { bad++; print "no count: " $1 " " $2 > "/dev/stderr" } } END { exit bad > 0 }' "$here/benchmarks/pinned-tool-allow.tsv" 2> "$T/nocount"; then r=0; else r=1; fi; check "every repo allowlist row has a count ($(head -c 200 "$T/nocount"))" $r
+bash "$L" --counts 2>/dev/null | grep -v '^ok ' | LC_ALL=C sort > "$T/real-counts"; awk -F'\t' '!/^#/ && NF { print $1 "\t" $2 "\t" $4 }' "$here/benchmarks/pinned-tool-allow.tsv" | LC_ALL=C sort > "$T/row-counts"
+if diff -q "$T/real-counts" "$T/row-counts" > /dev/null; then r=0; else r=1; fi; check "the repo's counts equal a real run (a lower real count means the row can be tightened)" $r
+# EXPECTED-MISS: spellings the lint does NOT catch, by design (literal bare names only; the runtime guarantee is pinned-tool.sh's). One row each:
+# if a future change catches one, this case FAILS: move the row into QFORMS/FORMS then.
+XMISS=('gitlea[k]s detect' 'gitleak? detect' 'g${x}itleaks detect' '$a$b detect' 'p = "git" + "leaks"' '"$GL" detect' 'x=$(printf %s gitl eaks)')
+for b in "${XMISS[@]}"; do mkroot; printf '#!/bin/bash\n%s\n' "$b" > "$T/r/scripts/x.sh"; lint
+  if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "EXPECTED-MISS (indirection, out of scope; if this FAILS the lint now catches it: move the row to a RED table): $b" $r; done
 
 # ---- the helper: no pin row is exit 2 and an empty pin can never match; a relative PATH entry is refused
 mkdir -p "$T/rt/scripts" "$T/rt/benchmarks"; cp "$H" "$T/rt/scripts/pinned-tool.sh"

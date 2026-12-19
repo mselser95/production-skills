@@ -8,7 +8,7 @@ tool is on PATH is non-deterministic.
 - `scripts/pinned-tool.sh <gitleaks|actionlint|shellcheck>`: prints a binary AT the pin (benchmarks/tool-pins.tsv), searching an override env var
   (`$GITLEAKS`, ...), every PATH dir, GOPATH/bin, `$PINNED_TOOLS_DIR`. rc 2 = present but wrong version (loud: pin, found, how to get it), rc 3 = absent.
   Never another version. A `go install` build (no ldflags) is read from its build info.
-- `scripts/pinned-tool-lint.sh` (gate `pinned-tool-lint`, `benchmarks/pinned-tool-allow.tsv`, selftest `pinned-tool-lint-selftest.sh`, 44 cases):
+- `scripts/pinned-tool-lint.sh` (gate `pinned-tool-lint`, `benchmarks/pinned-tool-allow.tsv`, selftest `pinned-tool-lint-selftest.sh`, 125 cases):
   a bare-name call of a pinned tool in scripts/ or the Makefile is RED unless an allowlist row explains it; a stale row is RED. prod-new/** is not scanned.
 - `shellcheck` 0.10.0 added to tool-pins.tsv + a detector (pr.yaml `ver=v0.10.0`); it had a CI pin but no row.
 
