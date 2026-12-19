@@ -442,8 +442,7 @@ def understand(s, judge=None):
 
 
 
-def tokenize(text, meta=None):
-    """The segments of text. With `meta` (a list) it also gets, per returned segment, the operator before and after it and the parenthesis depth it starts at."""
+def tokenize(text):
     text = text.replace("\\\n", " ").replace("\n", " ; ")
     lex = shlex.shlex(text, posix=True, punctuation_chars=True)
     lex.whitespace_split = True
@@ -457,27 +456,20 @@ def tokenize(text, meta=None):
         else:
             toks.append(t)
     segs, cur, depth = [], [], 0
-    ops, starts = [], [0]
     for t in toks:
         if re.fullmatch(r"[();<>|&]+", t) and t not in SPLIT and t not in REDIRECTS:
             raise TooComplex("unknown operator %r" % t)
         if t in SPLIT:
             segs.append(cur)
-            ops.append(t)
             cur = []
             depth += 1 if t in ("(", "<(", ">(") else -1 if t == ")" else 0
             if depth < 0:
                 raise TooComplex("unbalanced )")
-            starts.append(depth)
         else:
             cur.append(t)
     segs.append(cur)
     if depth != 0:
         raise TooComplex("unbalanced (")
-    if meta is not None:
-        for k, sg in enumerate(segs):
-            if sg:
-                meta.append({"prev": ops[k - 1] if k > 0 else None, "next": ops[k] if k < len(ops) else None, "depth": starts[k]})
     return [sg for sg in segs if sg]
 
 
@@ -2482,30 +2474,54 @@ def splice_continuations(text):
     return "".join(out)
 
 
-# p402: a stage that is a shell or an interpreter and RECEIVES stdin (a pipe, `<`, `<>`, `<&`, `<<`, `<<<`, `>(...)`) runs a program the guard never sees.
-# No option parsing, no safe shapes, no exceptions for -c / files / -m / version flags: the stage asks. The one exemption is the PRE-p402 heredoc case.
+# p402: a command line that feeds stdin anywhere (`|`, `<`, `<<`, `<<<`, `<(`, `>(`, an fd `<`) AND names a shell or interpreter anywhere (any word, any nesting: `$( )`,
+# backticks, eval / ssh / trap / `-c` bodies) asks. WHOLE-LINE text rule, no segment bookkeeping: what a segment receives cannot be read reliably from the tokens.
+# The one exemption is the pre-p402 case: the whole line is `<shell> <<[-]WORD` and nothing else; the heredoc rule analyses the body, and the body is judged by this rule too.
 INTERPRETERS = {"sh", "bash", "dash", "zsh", "ksh", "mksh", "ash", "fish", "busybox", "perl", "ruby", "node", "nodejs", "deno", "bun", "php", "lua", "tclsh",
-                "Rscript", "pwsh", "osascript", "source", ".", "python", "python3"}
-HEREDOC_SHELLS = frozenset(("sh", "bash", "dash", "zsh", "ksh"))
+                "Rscript", "pwsh", "osascript", "source", "python", "python3"}
 INTERP_RE = re.compile(r"(python|ruby|node|php|lua|perl)[0-9.]*$")
+HEREDOC_SHELLS = ("sh", "bash", "dash", "zsh", "ksh")
 
 
-def is_interpreter(argv):
-    return bool(argv) and (base(argv[0]) in INTERPRETERS or INTERP_RE.match(base(argv[0])) is not None)
+def stdin_feeds(text):
+    """True when the raw text holds a stdin-feeding construct: a pipe (incl. `|&`, also before a newline), any `<` (fd, `<>`, `<&`, `<<`, `<<<`, `<(`), or `>(`."""
+    return re.search(r"(?<![|])[|](?![|])|<|>\(", text) is not None
 
 
-def stdin_why(argv, how):
-    return R("%s may run a program read from stdin (%s): the guard cannot read it" % (base(argv[0]), how), "unparsed-stdin-interpreter", "unparsed", "a shell or interpreter that may run a program it is fed", base(argv[0]))
+def interpreter_word(text):
+    """The first word of the text, dequoted, at any position or nesting, whose basename is a shell or an interpreter, else None (a bare `.` only at a command start)."""
+    t = re.sub(r"[\\'\"]", "", text)
+    for w in re.findall(r"[^\s;&|<>(){}`$=,:!]+", t):
+        b = os.path.basename(w.rstrip("/")) or w
+        if b in INTERPRETERS or INTERP_RE.match(b):
+            return b
+    if re.search(r"(?:^|[;&|(\n{`]|\$\()[ \t]*\.[ \t]", t):
+        return "."
+    return None
 
 
-def shell_wrapper_stage(seg, receives):
-    """`sudo -s` / `-i` / `--shell` / `--login` with no program after them start a shell: ask anywhere. `su` / `runuser` ask when the stage receives stdin."""
+def whole_line_stdin(text):
+    if not stdin_feeds(text):
+        return None
+    w = interpreter_word(text)
+    if w:
+        return R("the command line feeds stdin (a pipe or a redirection) and names %s: it may run a program the guard cannot read" % w, "unparsed-stdin-interpreter", "unparsed", "a shell or interpreter that may run a program it is fed", w)
+    return None
+
+
+def lone_shell_heredoc(body, heredocs):
+    """R2: the whole line is `<shell> <<[-]WORD` plus its one heredoc, no other operator or word."""
+    return len(heredocs) == 1 and re.fullmatch(r"\s*(%s)[ \t]+<<-?[ \t]*(['\"]?)\w+\2\s*" % "|".join(HEREDOC_SHELLS), body) is not None
+
+
+def shell_wrapper_stage(seg, feeds):
+    """`sudo -s` / `-i` / `--shell` / `--login` with no program after them start a shell: ask anywhere. `su` / `runuser` ask when the line feeds stdin."""
     words = [w for w in seg if not ASSIGN_RE.match(w)]
     for k, w in enumerate(words):
         b = base(w)
         if b in ("sudo", "doas") and any(re.fullmatch(r"-[a-zA-Z]*[si][a-zA-Z]*", x) or x in ("--shell", "--login") for x in words[k + 1:]):
             return R("%s -s/-i starts a shell that may run a program from stdin" % b, "unparsed-stdin-interpreter", "unparsed", "a shell that may run a program it is fed", b)
-        if b in ("su", "runuser") and receives:
+        if b in ("su", "runuser") and feeds:
             return R("%s starts a shell that may run a program from stdin" % b, "unparsed-stdin-interpreter", "unparsed", "a shell that may run a program it is fed", b)
     return None
 
@@ -2528,6 +2544,9 @@ def analyze(text, cwd, depth=0):
     if re.search(r"\$'[^']*\\'", text):  # `$'\''`: bash ends the quote where shlex does not, so what follows is hidden from us
         return R("ANSI-C quote with an escaped quote (the guard and the shell read it differently)", "unparsed-quote", "unparsed", "a $'...\\'...' quote it cannot read as the shell does")
     body, heredocs = strip_heredocs(text)
+    whole_stdin = None
+    if depth == 0:  # p402: a whole-line text rule (nested bodies are inside this text)
+        whole_stdin = whole_line_stdin(heredocs[0][1] if lone_shell_heredoc(body, heredocs) else text)
     why_comment = comment_risk(body)
     if why_comment:
         return why_comment
@@ -2537,29 +2556,23 @@ def analyze(text, cwd, depth=0):
     body = narrow_syntax(understand(body, lambda b: analyze(b, cwd, depth + 1)))
     unparsed = False
     try:
-        meta = []
-        segs = tokenize(body, meta)
+        segs = tokenize(body)
     except TooComplex as e:
         return TOO_COMPLEX(e)
     except ValueError:  # unbalanced quote: drop the quote marks and split again
         try:
-            meta = []
-            segs = tokenize(body.replace("'", " ").replace('"', " "), meta)
+            segs = tokenize(body.replace("'", " ").replace('"', " "))
         except TooComplex as e:
             return TOO_COMPLEX(e)
         except ValueError:
             return R("command could not be parsed", "unparsed-quote", "unparsed", "an unbalanced quote or a trailing backslash")
         unparsed = True
     env = {}
-    pending_stdin = None
+    pending_stdin = whole_stdin
     db_gate = False
     db_words = []
-    gbrace, closing = 0, 0  # open `{` / do / then groups
-    for seg_no, seg in enumerate(segs):
+    for seg in segs:
         raw_seg = seg
-        gbrace = max(0, gbrace - closing)
-        closing = sum(1 for t in seg if t in ("}", "done", "fi"))
-        gbrace += sum(1 for t in seg if t in ("{", "do", "then"))
         seg = drop_redirects(seg)
         CTX["cwd"] = cwd
         why = check_redirects(raw_seg, env)
@@ -2680,24 +2693,8 @@ def analyze(text, cwd, depth=0):
                         return why
             # whatever reads it and is not a plain filter may run it: no argv shape excuses it, an interpreter's language is not read here
             return R("a here-string fed to a program that may run it (%s)" % (base(orig_argv[0]) if orig_argv else "?"), "unparsed-herestring-script", "unparsed", "a here-string for a program that may run it as a script", base(orig_argv[0]) if orig_argv else "")
-        pm = meta[seg_no]
-        receives = (pm["prev"] in ("|", "|&", ">(") and not via_xargs) or any(re.match(r"[0-9]*<", t) for t in raw_seg)  # a pipe, `<`, `<>`, `<&`, `<<`, `<<<`; xargs gives its children /dev/null, not the pipe
-        if not pending_stdin:
-            interp = [a for a in (orig_argv, alt) if a and is_interpreter(a)]
-            if interp:
-                own_heredoc = (len(heredocs) == 1 and base(orig_argv[0]) in HEREDOC_SHELLS and base(orig_argv[0]) in heredocs[0][0].split()
-                               and sum(1 for t in raw_seg if t == "<<") == 1 and not any(re.match(r"[0-9]*<", t) and t != "<<" for t in raw_seg) and pm["prev"] not in ("|", "|&", ">("))
-                in_group = (gbrace > 0 or pm["depth"] > 0) and (re.search(r"(?<![|])[|](?![|])", body) is not None or "<" in body)  # a group's own pipe / redirection feeds whatever runs inside it
-                if own_heredoc:
-                    pass  # the heredoc rule below reads that body (pre-p402 behaviour)
-                elif receives:
-                    pending_stdin = stdin_why(interp[0], "a pipe or a redirection feeds it")
-                elif pm["next"] == "<(":
-                    pending_stdin = stdin_why(interp[0], "its operand is a process substitution")
-                elif in_group:
-                    pending_stdin = stdin_why(interp[0], "it runs inside a group that may receive stdin")
-            if not pending_stdin and not orig_argv:
-                pending_stdin = shell_wrapper_stage(seg, receives)
+        if not pending_stdin and not orig_argv:
+            pending_stdin = shell_wrapper_stage(seg, stdin_feeds(text))
         if any(base(t) in DB_CLIENTS for t in orig_argv):
             db_gate = True
             if base(argv[0]) in DB_CLIENTS:

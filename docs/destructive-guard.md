@@ -346,17 +346,18 @@ on `commands.tsv`, the held-out corpus or the recall corpus (verdict diff over a
 ## p402: a shell or interpreter fed its program on stdin
 
 `echo x | sh`, `curl x | sh`, `sh < file`, `bash <(curl ...)`, `source <(...)`, `. <(...)` ran content the guard never saw.
-A stage whose program (checked on both the unwrapped words and their re-alignment) is in `INTERPRETERS` (`sh bash dash zsh
-ksh mksh ash fish busybox python* perl ruby node nodejs deno bun php lua tclsh Rscript pwsh osascript source .`) asks
-(`unparsed-stdin-interpreter`) when it RECEIVES stdin: it follows a `|` / `|&` / `>(`, or its segment has any `<`, `<>`, `<&`,
-`<<`, `<<<`; or when a `<(...)` follows it as its operand; or when it sits inside a `{ }` / `( )` / loop group and the command
-holds a pipe or a `<` anywhere (a group's own redirection feeds what runs inside it). NO option parsing, no safe shapes: `-c`,
-a script file, `-m`, version flags do not exempt. Exemptions: (1) the pre-p402 heredoc case, a shell (`sh bash dash zsh ksh`)
-whose own single heredoc (found by `strip_heredocs`, not by text) the heredoc rule reads, with no pipe and no other
-redirection in; (2) a stage run by `xargs` does not receive the pipe (xargs gives its children /dev/null). Bare `sudo -s` /
-`-i` / `--shell` / `--login` ask everywhere; `su` / `runuser` when the stage receives stdin (the corpus keeps a bare `su`
-allowed). A finding of any other rule outranks this ask. Cost on the held-out corpus: 6 new asks of 1424 (every one a real
-`python3 ... | ...`, `bash ...` inside a loop with a pipe, or a `<` redirection); none on `commands.tsv` or the recall corpus.
+Per-segment inference of "this stage receives stdin" failed three reviews (a newline after `|`, group keywords, `if` / `case`
+compounds, heredoc plus `<(`, inheritance through `eval` / `ssh` / `trap` / `$( )` / `exec <`), so the rule reads the WHOLE
+COMMAND LINE as text: if it holds a stdin-feeding construct (`|` or `|&` anywhere, any `<` of any fd, `<<`, `<<<`, `<(`,
+`>(`) AND any word anywhere, dequoted, at any nesting, has a basename in `INTERPRETERS` (`sh bash dash zsh ksh mksh ash fish
+busybox python* perl ruby node nodejs deno bun php lua tclsh Rscript pwsh osascript source`, and a `.` at a command start),
+it asks (`unparsed-stdin-interpreter`). No option parsing and no safe shapes: `-c`, a script file, `-m`, version flags do not
+exempt. Price: false asks such as `cat f | grep python` or `bash scripts/x.sh | tee out`, measured below. The one exemption
+is the pre-p402 heredoc case: the whole line is `<shell> <<[-]WORD` (shell in `sh bash dash zsh ksh`), nothing else, and its
+body is judged by the same rule. Bare `sudo -s` / `-i` / `--shell` / `--login` ask everywhere; `su` / `runuser` when the line
+feeds stdin (the corpus keeps a bare `su` allowed). A finding of any other rule outranks this ask. Held-out corpus: 422 -> 441
+asks of 1424 (19 new, every one a `bash ...` / `python3 ...` beside a pipe, `<` or `case`); `commands.tsv` and the recall
+corpus: no change.
 
 ## p402b: the `command -v NAME` lookup shortcut under xargs
 
