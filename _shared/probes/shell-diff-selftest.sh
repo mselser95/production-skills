@@ -5,8 +5,8 @@
 # the destructive guard's verdict. It never ran in CI because it needed macOS `sandbox-exec`; it now also has a Linux backend
 # (bubblewrap, else `unshare -rn` + a read-only root). This wrapper is the suite the CI shards pick up (`*-selftest.sh`).
 #
-# FAILS (never skips) when: a required shell (bash, dash, zsh) is missing, the host has no usable sandbox, the sandbox proof is RED,
-# or the guard ALLOWED a command a shell ran destructively that is not in shell-diff-known-bypass.tsv.
+# FAILS (never skips) when: a required shell (bash, dash, zsh) is missing, the host has no usable sandbox, or the sandbox proof is RED.
+# The corpus half (cases vs the guard, with the known-bypass ratchet) is shell-diff-cases-selftest.sh.
 #
 # CI packages (ubuntu-latest): bash and zsh are NOT guaranteed there. `sudo apt-get install -y zsh dash bubblewrap`
 # (dash is /bin/sh on Ubuntu; bubblewrap needs unprivileged user namespaces: on ubuntu-24.04
@@ -47,17 +47,5 @@ if [[ "$(uname -s)" == Darwin ]] || command -v bwrap >/dev/null 2>&1 || command 
     grep -q 'selftest RED' "$work/nosb.log" && ok || fail "--no-sandbox selftest did not report RED: $(tail -n 3 "$work/nosb.log" | tr '\n' ' ')"; fi
 fi
 
-# 4. the `cases` corpus against THIS repo's guard: no bypass outside the known list
-if out="$(py --corpus cases --guard "$guard" --out "$work/out" --scratch "$work" 2>&1)"; then ok; else fail "cases corpus did not run: $(tail -n 6 <<<"$out" | tr '\n' ' ')"; fi
-if [[ -f "$work/out/bypass-cases.tsv" ]]; then
-  ok
-  seen="$(grep -v '^#' "$work/out/bypass-cases.tsv" | awk -F'\t' '{sub(/^[^:]*:/, "", $1); print $1 "\t" $2}' | sort -u)"
-  want="$(grep -v '^#' "$known" | grep . | sort -u)"
-  new="$(comm -23 <(printf '%s\n' "$seen" | grep .) <(printf '%s\n' "$want") || true)"
-  gone="$(comm -13 <(printf '%s\n' "$seen" | grep .) <(printf '%s\n' "$want") || true)"
-  [[ -z "$new" ]] && ok || fail "the guard ALLOWED a command a real shell ran destructively (new bypass): $(tr '\t\n' ' /' <<<"$new")"
-  [[ -z "$gone" ]] || echo "shell-diff-selftest: note -- known bypass no longer reproduces (delete from shell-diff-known-bypass.tsv): $(tr '\t\n' ' /' <<<"$gone")"
-else fail "the cases corpus wrote no bypass file"; fi
-
 if [[ "$failures" -ne 0 ]]; then echo "shell-diff-selftest: FAIL -- ${failures} assertion(s) failed" >&2; exit 1; fi
-echo "shell-diff-selftest: PASS -- ${CASES} case(s): 3 shells present, argv unit test, sandbox proof, proof can fail, cases corpus vs known bypasses"
+echo "shell-diff-selftest: PASS -- ${CASES} case(s): 3 shells present, argv unit test, sandbox proof, proof can fail"

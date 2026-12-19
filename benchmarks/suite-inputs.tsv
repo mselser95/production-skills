@@ -235,3 +235,4 @@ scripts/tests/skill-frontmatter-lint-selftest.sh	.
 scripts/tests/skill-impact-selftest.sh	.
 scripts/tests/validate-findings-selftest.sh	.
 _shared/probes/shell-diff-selftest.sh	.
+_shared/probes/shell-diff-cases-selftest.sh	.

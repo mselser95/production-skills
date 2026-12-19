@@ -162,4 +162,5 @@ scripts/tests/tool-pins-check-selftest.sh	scripts/tool-pins-check.py	benchmarks/
 scripts/tests/pipeline-lint-selftest.sh	scripts/tests/pipeline-lint-selftest.sh	:(glob)prod-*/SKILL.md	_shared/formats	_shared/pipeline.yaml	scripts/pipeline-lint.py	AGENTS.md	prod-implement/config.example.yml	notes/cycles/2026-12-16-pipeline-graph.md
 @gate	skill-impact	benchmarks/skill-impact.tsv	benchmarks/SKILL-IMPACT.md	scripts/skill-impact-check.py
 scripts/tests/skill-impact-selftest.sh	benchmarks/skill-impact.tsv	scripts/skill-impact-check.py
-_shared/probes/shell-diff-selftest.sh	_shared/probes/shell-diff-selftest.sh	_shared/hooks/tests/shell-diff.py	_shared/hooks/tests/family-oracle.py	_shared/hooks/tests/shell-diff-cases.tsv	_shared/hooks/tests/shell-diff-known-bypass.tsv	_shared/hooks/tests/commands.tsv	_shared/hooks/tests/recall-heldout.tsv	_shared/hooks/tests/heldout-commands.tsv	_shared/hooks/destructive-guard.py
+_shared/probes/shell-diff-selftest.sh	_shared/probes/shell-diff-selftest.sh	_shared/hooks/tests/shell-diff.py	_shared/hooks/tests/family-oracle.py
+_shared/probes/shell-diff-cases-selftest.sh	_shared/probes/shell-diff-cases-selftest.sh	_shared/hooks/tests/shell-diff.py	_shared/hooks/tests/family-oracle.py	_shared/hooks/tests/shell-diff-cases.tsv	_shared/hooks/tests/shell-diff-known-bypass.tsv	_shared/hooks/destructive-guard.py

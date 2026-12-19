@@ -1,11 +1,11 @@
-# Known guard BYPASSES the shell-diff `cases` corpus reports with today's destructive-guard.py: `row id<TAB>shell`.
-# Source: notes/cycles/2026-12-16-guard-shell-diff.md "Findings" (X01 line continuation, X06 coproc, X10 here-string into bash).
-# shell-diff-selftest.sh FAILS on a bypass that is NOT listed (a regression); a row listed here that no longer bypasses is only
-# WARNED (delete it when the guard fix lands). Never add a row to make a new bypass pass: fix the guard.
-X01	bash
-X01	dash
-X01	zsh
-X06	bash
-X06	zsh
-X10	bash
-X10	zsh
+# Known guard BYPASSES the shell-diff `cases` corpus reports: `row id<TAB>shell<TAB>sha256 of destructive-guard.py it was recorded against<TAB>reason`.
+# A RATCHET, not a hiding place (shell-diff-selftest.sh): a bypass NOT listed fails (regression); a listed row that NO LONGER bypasses fails too (stale:
+# delete it when the guard fix lands). A sha that differs from the current guard only prints a note. Never add a row to make a new bypass pass: fix the guard.
+# Source: notes/cycles/2026-12-16-guard-shell-diff.md Findings.
+X01	bash	b77b01487ba1462165f5aa619d57e485a21d77f172caaa3016508766a3dd67de	backslash-newline inside the command word (r\<newline>m) is joined by every shell, the guard does not
+X01	dash	b77b01487ba1462165f5aa619d57e485a21d77f172caaa3016508766a3dd67de	backslash-newline inside the command word (r\<newline>m) is joined by every shell, the guard does not
+X01	zsh	b77b01487ba1462165f5aa619d57e485a21d77f172caaa3016508766a3dd67de	backslash-newline inside the command word (r\<newline>m) is joined by every shell, the guard does not
+X06	bash	b77b01487ba1462165f5aa619d57e485a21d77f172caaa3016508766a3dd67de	`coproc rm ...`: coproc is a reserved word, the guard does not see rm as the command
+X06	zsh	b77b01487ba1462165f5aa619d57e485a21d77f172caaa3016508766a3dd67de	`coproc rm ...`: coproc is a reserved word, the guard does not see rm as the command
+X10	bash	b77b01487ba1462165f5aa619d57e485a21d77f172caaa3016508766a3dd67de	here-string feeding a shell (bash <<< 'rm ...') is not analysed like a heredoc
+X10	zsh	b77b01487ba1462165f5aa619d57e485a21d77f172caaa3016508766a3dd67de	here-string feeding a shell (bash <<< 'rm ...') is not analysed like a heredoc
