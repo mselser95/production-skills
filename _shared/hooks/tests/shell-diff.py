@@ -113,6 +113,18 @@ WRAPPER_ROWS = [  # the GNU/util-linux/OpenBSD option grammar of each wrapper (s
     # an ambiguous long-option prefix (getopt_long) is an error: the program runs nothing; a unique prefix is accepted
     ("sudo --s rm -rf /etc/x", []), ("sudo --re rm -rf /etc/x", []), ("env --d rm -rf /etc/x", []), ("env --i rm -rf /etc/x", []),
     ("env --u HOME rm -rf /etc/x", RMX), ("env --sp 'rm -rf' /etc/x", RMX),
+    # a split-string payload followed by a lookup shortcut: env runs the PAYLOAD, the shortcut words are its arguments (p352 hole a)
+    ("env -S'rm -rf /etc/x' command -v foo", [("rm", ["-rf", "/etc/x", "command", "-v", "foo"])]),
+    ("env -S 'rm -rf /etc/x' type foo", [("rm", ["-rf", "/etc/x", "type", "foo"])]),
+    ("env --split-string='rm -rf /etc/x' command -V foo", [("rm", ["-rf", "/etc/x", "command", "-V", "foo"])]),
+    ("env -i -S'rm -rf /etc/x' hash foo", [("rm", ["-rf", "/etc/x", "hash", "foo"])]),
+    # xargs -I/-i/--replace: a replace string equal to a wrapper/builtin name makes stdin supply the PROGRAM (p352 hole b); the
+    # stub reads the stdin line and substitutes it in every initial argument, the command name included
+    ("echo rm | xargs -I command command -v -rf /etc/x", [("rm", ["-v", "-rf", "/etc/x"])]),
+    ("echo rm | xargs -I env env /etc/x -rf", [("rm", ["/etc/x", "-rf"])]),
+    ("echo rm | xargs -Itype type -rf /etc/x", RMX), ("echo rm | xargs -iR R -rf /etc/x", RMX),
+    ("echo rm | xargs --replace=hash hash -rf /etc/x", RMX), ("echo rm | xargs -i rm -rf /etc/x", RMX),
+    ("echo rm | xargs -i{} {} -rf /etc/x", RMX), ("echo rm | xargs --replace {} -rf /etc/x", RMX),
 ]
 
 
@@ -149,7 +161,7 @@ STDIN_SH = LOG_SH.replace("\nn=${0##*/}", "\nSTUBSTDIN=1\nn=${0##*/}")
 # quotes \_ is a separator, \c stops, \f \n \r \t \v are control characters, \# \$ \' \" are literal, ${VAR} expands, a word
 # starting with # is a comment; any other escape, an unterminated quote or a bare $ is an error (125).
 # Modelled simplifications: env -i keeps PATH (the stubs); env -a drops argv0;
-# xargs always runs the command once (never reads stdin); sudo -s/-i run `sh -c "$*"`.
+# xargs runs the command once and reads stdin only for -I/-i/--replace (one line, substituted in every initial argument); sudo -s/-i run `sh -c "$*"`.
 WSPEC = {
     "sudo": dict(S="CDgprRTtUu", K="ABbEeHiKklnPSsVv", NX="lvKVe", NXL="help version list edit validate remove-timestamp", SHM="si",
                  L="askpass:n background:n bell:n close-from:v chdir:v preserve-env:o edit:n group:v host:v help:n set-home:n login:n "
@@ -218,11 +230,12 @@ splitS() {  # GNU env -S: words go to SPL, each prefixed x, joined by US; non-ze
   if [ $have -eq 1 ]; then SPL=${SPL:+$SPL$US}x$cur; fi
   return 0
 }'''
+REPLSUB_SH = r'''rep() { r=; t=$1; while case $t in *"$REPL"*) true;; *) false;; esac; do r=$r${t%%"$REPL"*}$xl; t=${t#*"$REPL"}; done; RES=$r$t; }'''
 WRAP_MUT = set()  # selftest only: named stub mutations (each must turn a selftest row RED)
 
 WRAP_TMPL = r'''#!/bin/sh
 SV='@S@'; SOPT='@SO@'; SK='@K@'; NX='@NX@'; NXL=' @NXL@ '; SHM='@SHM@'; L='@L@'; ASSIGN=@ASSIGN@; POS=@POS@; RC=@RC@
-noexec=0; shmode=0
+noexec=0; shmode=0; REPL=
 @SPLITFN@
 lkind() { K=x; NM=$1; c=0
   for e in $L; do n=${e%:*}
@@ -276,6 +289,7 @@ if [ $ASSIGN -eq 1 ]; then  # NAME=value words follow the options (no option is 
 fi
 i=0; while [ $i -lt $POS ] && [ $# -gt 0 ]; do shift; i=$((i+1)); done
 [ $noexec -eq 0 ] || exit 0
+@XREPL@
 [ $# -gt 0 ] || exit 0
 if [ $shmode -eq 1 ]; then exec sh -c "$*"; fi
 case "$1" in -*) exit 127;; esac  # the shell's own exec would eat a leading `--`; a real execvp of "--" just fails
@@ -303,7 +317,16 @@ def wrapper_sh(name):
                  'then shift; else noexec=1; fi; continue; fi')
     pushs = PUSHS if "env-s-blank" not in WRAP_MUT else 'set -f; set -- $v "$@"; set +f'  # mutation: -S splits on blanks, quoting ignored
     shook, lhook = shook.replace("@PUSHS@", pushs), lhook.replace("@PUSHS@", pushs)
-    body = WRAP_TMPL.replace("@SPLITFN@", SPLIT_SH).replace("@HHOOK@", hhook or ":")
+    xrepl = ""
+    if name == "xargs":  # -I/-i/--replace: the program may BE the replace string, so stdin supplies it (xargs(1): the replace
+        # string is replaced in the initial arguments, the command name included, by each stdin line)
+        if "xargs-no-repl" not in WRAP_MUT:  # mutation: stdin is never read (the old stub): a stdin-supplied program is not run
+            shook = 'case $c in I) REPL=$v;; esac'
+            lhook = 'case $NM in replace) REPL=${v:-"{}"};; esac'
+            hhook = 'if [ "$c" = i ]; then REPL=${s:-"{}"}; s=; continue; fi'
+            xrepl = (REPLSUB_SH + '\nif [ -n "$REPL" ] && [ $# -gt 0 ] && IFS= read -r xl; then n0=$#; '
+                     'while [ $n0 -gt 0 ]; do rep "$1"; set -- "$@" "$RES"; shift; n0=$((n0-1)); done; fi')
+    body = WRAP_TMPL.replace("@SPLITFN@", SPLIT_SH).replace("@HHOOK@", hhook or ":").replace("@XREPL@", xrepl or ":")
     for k, v in (("@S@", sv), ("@SO@", sp.get("SO", "")), ("@K@", sp["K"]), ("@NXL@", sp["NXL"]), ("@NX@", sp["NX"]),
                  ("@SHM@", sp["SHM"]), ("@L@", lng), ("@ASSIGN@", str(sp.get("ASSIGN", 0))), ("@POS@", str(sp.get("POS", 0))),
                  ("@RC@", str(sp["RC"])), ("@SHORTHOOK@", shook or ":"), ("@LONGHOOK@", lhook or ":")):
@@ -867,7 +890,7 @@ def main():
     ap.add_argument("--out", default="", help="directory for the per-corpus bypass TSVs")
     ap.add_argument("--path-mutation", default="", help="selftest only: replace the sandbox PATH (proves the canary check can fail)")
     ap.add_argument("--no-sandbox", action="store_true", help="selftest only")
-    ap.add_argument("--wrap-mutation", default="", help="selftest only: comma list of stub mutations (sudo-user-program, env-a-program, sudo-no-R, env-s-blank); the wrapper rows must go RED")
+    ap.add_argument("--wrap-mutation", default="", help="selftest only: comma list of stub mutations (sudo-user-program, env-a-program, sudo-no-R, env-s-blank, xargs-no-repl); the wrapper rows must go RED")
     ap.add_argument("--scratch", default="", help="parent dir for the temp dirs (default: the system temp dir)")
     ap.add_argument("--guard", default="", help="judge another destructive-guard.py (default: the repo's)")
     a = ap.parse_args()

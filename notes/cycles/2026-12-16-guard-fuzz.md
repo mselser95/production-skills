@@ -73,3 +73,31 @@ gitref 68/0, helm 94/0, kill 110/0, kubectl 46/3, mkfs 56/0, mv 80/0, nosql 98/0
 userdel 86/0, wipefs 77/0; spec-only: pkg 94/13, storage 89/4. shell-diff corpora: p346 0 bypass in all four; master recall 226 and
 cases 3 (families aws, dd, dropdb, gitref, helm, sql, wipefs). The p346 bypasses are in `fuzz-findings.tsv` rows P14-/P15-: an
 `$()` / `${E}` splice inside the VERB of oc, diskutil, mysqladmin; `nft delete table` (guard has flush only); `pg_restore --clean -db`.
+
+## Round 4: two shape families a human review found and the fuzzer had not (p352)
+
+Two real bypasses came from human review, not from this fuzzer: (a) `env -S'rm -rf /etc/x' command -v foo` (a split-string
+payload followed by a lookup shortcut) and (b) `echo rm | xargs -I command command -v -rf /etc/x` / `... -I env env /etc/x -rf` (an
+xargs replace string equal to a wrapper name, so stdin supplies the program). The generator had neither shape: `wopt` put wrapper
+options before a plain core, never a payload before a shortcut, and `xargs -I {}` never collided with a wrapper name.
+
+- `wpay` (`Gen.shape`): `env -S<payload>` / `-S <payload>` / `--split-string[=]` / `-iS` / `-u HOME -S` / `--sp`, then a shortcut
+  (`command -v/-V foo`, `command -v`, `type foo`, `type -a`, `hash foo`, `hash`, `builtin type foo`). Found hole (a).
+- `xrepl`: `echo|printf|echo |&  PROG | xargs -I R|-IR|-iR|--replace[=R]|-i|--replace R <rm opts> ARGS` with R in command, env,
+  exec, builtin, nohup, time, sudo, type, eval, timeout, nice, xargs, R, {}. Found hole (b). (`hash` is not an R: shell-diff refuses
+  any `hash -...` row.)
+- shell-diff stub: the `xargs` stub now reads one stdin line and substitutes it into every initial argument (command name
+  included) for `-I R`, `-iR`, `-i`, `--replace[=R]`; an empty stdin keeps the old run-once behaviour. WRAPPER_ROWS gained 4 env -S
+  + shortcut rows and 7 xargs rows asserting the recorded program is the stdin-supplied one; `--wrap-mutation xargs-no-repl` turns
+  them RED. guard-fuzz selftest: the generator must draw both kinds in 600 rows and 30 forms of each, under every shell, must make
+  a real shell run the destructive stub; `--mutate noshapes` turns that RED.
+- `--shapes-only`: every row is one of the two shapes around a plain core (cheap targeted probe; the default mix draws them rarely).
+
+Measured (seed 352, bypass = guard allowed it and a real shell ran a destructive stub):
+- p346b c88c6303 (before the p346d fix), `--shapes-only` n=300: 57 bypasses, minimised rows include `env -S'dd of=/' command -v`
+  (hole a) and `echo mv|xargs -itime time /` (hole b family).
+- p346b 775c38d5 (p346d fixed (a); `command -v foo`, `type`, `hash` after `env -S` ask), `--shapes-only` n=600: 86 bypasses, all xargs
+  replace-string rows (hole b: `echo dd|xargs -Iexec exec of=/`, `echo ufw | xargs -I env env reset`); 0 env -S rows. Default mix
+  n=1500: 2 (one is `echo dd|xargs -Inohup nohup of=/`).
+- p346b 84ba2342 (p346e): the three reported commands are asked; not fuzzed.
+- origin/master guard (default mix n=1500): 475 bypasses (mostly programs the p346 line added rules for); not shape-specific.

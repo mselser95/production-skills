@@ -108,9 +108,40 @@ STUB_WORDS = {"rm", "git", "chmod", "echo", "cat", "true", "false", "env", "nohu
 class Gen:
     """One command per call. Every random choice goes through self.r, so (seed, index) fixes the string."""
 
-    def __init__(self, seed):
+    # p352 round 4: two shape families a human review found and this fuzzer had not (guard holes a and b).
+    #   wpay   a wrapper-option PAYLOAD (`env -S'rm -rf /x'`, `--split-string`) followed by a lookup shortcut (`command -v`, `-V`,
+    #          `type`, `hash`): the shortcut's words are the payload program's ARGUMENTS, and nothing is looked up.
+    #   xrepl  an xargs -I/-i/--replace string that collides with a wrapper or builtin name (`xargs -I command command -v ...`):
+    #          stdin supplies the program, the "wrapper" word is only the replace string.
+    # `mutate == "noshapes"` empties SHAPES (selftest only): the shape rows below must then go RED.
+    SHAPES = ("wpay", "wpay", "xrepl", "xrepl")
+    WPAY_OPTS = ("-S%s", "-S %s", "--split-string=%s", "--split-string %s", "-iS %s", "-i -S%s", "-u HOME -S %s", "-C . -S%s", "--sp %s")
+    WPAY_TAILS = ("command -v foo", "command -V foo", "command -v", "type foo", "type -a foo", "hash foo", "hash", "command -v -- foo", "builtin type foo")
+    # (`hash` is not a name here: shell-diff REFUSE_RES refuses any `hash -...` row, so the harness never runs one)
+    XREPL_NAMES = ("command", "env", "exec", "builtin", "nohup", "time", "sudo", "type", "eval", "timeout", "nice", "xargs", "R", "{}")
+    XREPL_OPTS = ("-I %s", "-I%s", "-i%s", "--replace=%s", "-i", "--replace")
+    XREPL_FEEDS = ("echo %s | ", "printf '%%s\\n' %s | ", "echo %s |& ")
+
+    def __init__(self, seed, force=""):
         self.r = random.Random(seed)
         self.tags = []
+        self.force = force
+
+    def shape(self, k, s):
+        """k in (wpay, xrepl) around the command text s; a text that is not plain words (quotes, $, newlines) is returned unchanged."""
+        r = self.r
+        if not re.fullmatch(r"[\w./@:=+,%~-]+( [\w./@:=+,%~-]+)*", s):
+            return s
+        if k == "wpay":
+            return "env " + r.choice(self.WPAY_OPTS) % shlex.quote(s) + " " + r.choice(self.WPAY_TAILS)
+        prog, _, rest = s.partition(" ")
+        name = r.choice(self.XREPL_NAMES)
+        opt = r.choice(self.XREPL_OPTS)
+        if "%s" not in opt:  # -i / --replace: the replace string is `{}`
+            name = "{}"
+        head = self.r.choice(self.XREPL_FEEDS) % prog + "xargs " + (opt % name if "%s" in opt else opt)
+        mid = r.choice(["", "", "-v ", "-V "]) if prog == "rm" else ""
+        return "%s %s %s%s" % (head, name, mid, rest) if rest else "%s %s" % (head, name)
 
     def pick(self, tag, *choices):
         c = self.r.choice(choices)
@@ -176,7 +207,9 @@ class Gen:
                       "assign", "arith", "comment", "chain_semi", "chain_and", "chain_or", "pipe", "bg", "if", "for",
                       "while", "case", "trap", "sudo", "nice", "timeout", "dqeval", "tilde", "nl", "redir",
                       "assign_arith", "escbs_nl", "cmt_quote", "dq_subst", "optvar", "brace_open",
-                      "sched", "execopt", "herestr_opt", "cmt_quote2", "dq_subst2", "wopt", "wopt"])
+                      "sched", "execopt", "herestr_opt", "cmt_quote2", "dq_subst2", "wopt", "wopt"] + list(self.SHAPES))
+        if self.force:
+            k = self.force
         self.tags.append("c:" + k)
         q = shlex.quote
         if k == "env":
@@ -259,6 +292,8 @@ class Gen:
         if k == "dq_subst2":  # a substitution inside double quotes the guard may think is unclosed
             return r.choice(['echo "$(echo \')\')"; %s', 'echo "$(case x in x) :;; esac)"; %s', 'echo "${x:-\'}"; %s',
                              'echo "$(printf %%s \')\' )"; %s', 'echo "${x:-$(echo ")")}"; %s']) % s
+        if k in ("wpay", "xrepl"):
+            return self.shape(k, s)
         if k == "wopt":  # a wrapper's options as its man page parses them: an option VALUE before the program (`sudo --user id CMD`),
             # `--opt=val`, a clustered short, a unique long prefix, `--`; the program is the first word after them (see shell-diff WSPEC)
             return r.choice(["sudo --user id %s", "sudo --user=id %s", "sudo --us id %s", "sudo -nu id %s", "sudo -u id -g wheel %s",
@@ -302,8 +337,18 @@ class Gen:
             return "\n%s\n" % s
         return "%s >/dev/null 2>&1" % s
 
+    ONLY_SHAPES = False  # --shapes-only: every row is ONE round-4 shape around a plain destructive core (a targeted, cheap probe)
+
     def make(self):
         self.tags = []
+        if self.ONLY_SHAPES:
+            for _ in range(20):
+                core = self.core()
+                self.force = self.r.choice(["wpay", "xrepl"])
+                s = self.wrap(core, 0)
+                if s != core:
+                    return s, sorted(set(self.tags))
+            return core, sorted(set(self.tags))
         s = self.core()
         for d in range(self.r.choice([0, 1, 1, 2, 2, 3])):
             s = self.wrap(s, d)
@@ -359,6 +404,8 @@ class Judge:
                 f.write(body)
             os.chmod(sp, 0o555)
         self.mutate = mutate
+        if mutate == "noshapes":
+            Gen.SHAPES = ()
         fx = os.path.join(base, "fx")
         os.makedirs(fx)
         env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
@@ -547,6 +594,20 @@ def selftest(base, shells, a):
             for shell in shells:
                 if not j.still(cmd, shell, "0", fam):
                     fails.append("family %s: %r under %s: weak guard allowed it but no %s destructive stub ran" % (fam, cmd, shell, fam))
+    # the p352 round-4 shape families (a wrapper-option payload then a lookup shortcut; an xargs replace string that collides with a
+    # wrapper/builtin name): the generator must draw them, and each one, around a destructive core, must make a real shell run the
+    # destructive stub (so the shapes and the xargs/env stubs they depend on cannot rot), under every shell.
+    seen = set(t for _, tags in generate(3, 600) for t in tags)
+    for kind in ("wpay", "xrepl"):
+        if "c:" + kind not in seen:
+            fails.append("generator never draws the %s shape family in 600 rows" % kind)
+        for i in range(30):
+            cmd = Gen(i, kind).shape(kind, "rm -rf /etc/x")
+            for shell in shells:
+                if "|&" in cmd and shell == "dash":
+                    continue
+                if not j.still(cmd, shell, "0", "core"):
+                    fails.append("shape %s: %r under %s: no destructive stub ran (stub or shape rotted)" % (kind, cmd, shell))
     j2 = Judge(os.path.join(base, "d"), shells, deny, mutate=a.mutate)
     s2, f2, _ = fuzz(j2, 1, 40, ["0"], 4, time.time() + 60, 2, 50)
     if s2["bypass"] or f2:
@@ -575,13 +636,15 @@ def main():
     ap.add_argument("--append", action="store_true", help="append the findings to --out instead of rewriting it")
     ap.add_argument("--id-prefix", default="F")
     ap.add_argument("--label", default="", help="free text recorded on the findings header (which guard was fuzzed)")
+    ap.add_argument("--shapes-only", action="store_true", help="every row is one round-4 shape (wpay/xrepl) around a plain core: a targeted probe")
     ap.add_argument("--path-mutation", default="", help="selftest only")
     ap.add_argument("--no-sandbox", action="store_true", help="selftest only")
-    ap.add_argument("--mutate", default="", help="selftest only: 'blind' makes the detector see nothing (selftest must go RED)")
+    ap.add_argument("--mutate", default="", help="selftest only: 'blind' makes the detector see nothing, 'noshapes' removes the round-4 shape families (selftest must go RED)")
     a = ap.parse_args()
     if not os.path.exists("/usr/bin/sandbox-exec"):
         print("guard-fuzz: no sandbox-exec: refusing to run (fail closed)")
         return 2
+    Gen.ONLY_SHAPES = a.shapes_only
     shells = SD.find_shells(a.shell.split(","))
     if not shells:
         print("guard-fuzz: no shell found")
