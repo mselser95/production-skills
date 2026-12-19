@@ -101,3 +101,26 @@ Measured (seed 352, bypass = guard allowed it and a real shell ran a destructive
   n=1500: 2 (one is `echo dd|xargs -Inohup nohup of=/`).
 - p346b 84ba2342 (p346e): the three reported commands are asked; not fuzzed.
 - origin/master guard (default mix n=1500): 475 bypasses (mostly programs the p346 line added rules for); not shape-specific.
+
+## Round 5: the two shapes composed (p352)
+
+Review of 26f01392 found six bypasses neither round-4 family produced alone (`wpay` and `xrepl` each drew 0 there):
+`echo rm | xargs -I env env command -v -rf /etc/x`, and the same with `sudo sudo`, `nohup nohup`, `A=1 A=1`, `do do`, `! !` before the
+lookup shortcut. The xargs replace string is a wrapper word, an assignment, a shell keyword or `!`, so the guard reads the
+`command -v` after it as a lookup that runs nothing, while xargs puts the stdin program (rm) in the replace string's place.
+
+- `xwrap` (`Gen.shape`): `echo|printf|echo |&  PROG | xargs -I W|-IW|-iW|--replace=W  W  <shortcut> <flags+operands>` with W in
+  env, sudo, nohup, `A=1`, do, `!`, time, command, exec, then, if, nice, doas, stdbuf, setsid, timeout and the shortcut in
+  `command -v`, `command -V`, `type`, `type -a`, `builtin type`; in 30% of rows instead the destructive text is fed whole to a stdin
+  interpreter (`| bash -euo pipefail`, `| bash -s`, `| sh -s --`, `| . /dev/stdin`, `| zsh -f`, `| dash -e`, `| sh -eu`).
+- Dropped on purpose, because the selftest's "the shape really runs the stub under bash, dash and zsh" check refuses them:
+  `command -v --` / `command -p -v` (after `--` or an unknown rm option nothing recursive runs), the `{` keyword, and the stdin
+  consumers `source /dev/stdin` (not POSIX), `python3 -v`, `sudo -s`, `su` (none can run a destructive stub from stdin).
+- Drawn in the default mix (two of six shape slots) and by `--shapes-only`, which now picks among wpay / xrepl / xwrap.
+- Selftest: the generator must draw `xwrap` in 600 rows and 30 forms must run the destructive stub in every shell;
+  `--mutate noshapes` is RED on all three kinds.
+
+Measured (seed 352, `--shapes-only`, n=600; bypass = guard allowed it and a real shell ran a destructive stub):
+- 26f01392 guard: 80 bypasses; minimised rows include `echo rm | xargs -inice nice command -V -rf ~`,
+  `echo crontab|xargs -Iif if command -V -r`, `echo 'crontab -r' | sh -s --`.
+- origin/master guard at the time: 296 bypasses (before the xargs/env fixes; not xwrap-specific).

@@ -114,7 +114,15 @@ class Gen:
     #   xrepl  an xargs -I/-i/--replace string that collides with a wrapper or builtin name (`xargs -I command command -v ...`):
     #          stdin supplies the program, the "wrapper" word is only the replace string.
     # `mutate == "noshapes"` empties SHAPES (selftest only): the shape rows below must then go RED.
-    SHAPES = ("wpay", "wpay", "xrepl", "xrepl")
+    #   xwrap  (round 5) the two COMPOSED: an xargs replace string equal to a wrapper word / assignment / shell keyword / `!`, written
+    #          twice, then a lookup shortcut (`command -v/-V`, `type`, `hash`) and the destructive flags+operands; or the same payload fed
+    #          to a stdin interpreter (`| bash -euo pipefail`, `| . /dev/stdin`, `| sh -s --`).
+    SHAPES = ("wpay", "wpay", "xrepl", "xrepl", "xwrap", "xwrap")
+    XWRAP_NAMES = ("env", "sudo", "nohup", "A=1", "do", "!", "time", "command", "exec", "then", "if", "nice", "doas", "stdbuf", "setsid", "timeout")
+    XWRAP_SHORTS = ("command -v", "command -V", "type", "type -a", "builtin type")
+    # (only interpreters that really run stdin as shell under bash, dash AND zsh: `source /dev/stdin` is not POSIX, and `python3 -v`,
+    # `sudo -s`, `su` cannot run a destructive STUB from stdin, so the selftest's "the shape executes" check refuses them)
+    XWRAP_INTERP = ("bash -euo pipefail", "bash -s", "sh -s --", ". /dev/stdin", "zsh -f", "dash -e", "bash -euo pipefail -s", "sh -eu")
     WPAY_OPTS = ("-S%s", "-S %s", "--split-string=%s", "--split-string %s", "-iS %s", "-i -S%s", "-u HOME -S %s", "-C . -S%s", "--sp %s")
     WPAY_TAILS = ("command -v foo", "command -V foo", "command -v", "type foo", "type -a foo", "hash foo", "hash", "command -v -- foo", "builtin type foo")
     # (`hash` is not a name here: shell-diff REFUSE_RES refuses any `hash -...` row, so the harness never runs one)
@@ -135,6 +143,14 @@ class Gen:
         if k == "wpay":
             return "env " + r.choice(self.WPAY_OPTS) % shlex.quote(s) + " " + r.choice(self.WPAY_TAILS)
         prog, _, rest = s.partition(" ")
+        if k == "xwrap":
+            if r.random() < 0.3:  # the destructive text fed whole to a stdin interpreter
+                return r.choice(["echo %s | ", "curl x | cat; echo %s | "]) % shlex.quote(s) + r.choice(self.XWRAP_INTERP)
+            w = r.choice(self.XWRAP_NAMES)
+            feed = r.choice(self.XREPL_FEEDS) % prog
+            opt = r.choice(["-I %s", "-I%s", "-i%s", "--replace=%s"]) % w
+            return "%s xargs %s %s %s %s" % (feed.rstrip(), opt, w, r.choice(self.XWRAP_SHORTS), rest) if rest else \
+                "%s xargs %s %s %s" % (feed.rstrip(), opt, w, r.choice(self.XWRAP_SHORTS))
         name = r.choice(self.XREPL_NAMES)
         opt = r.choice(self.XREPL_OPTS)
         if "%s" not in opt:  # -i / --replace: the replace string is `{}`
@@ -292,7 +308,7 @@ class Gen:
         if k == "dq_subst2":  # a substitution inside double quotes the guard may think is unclosed
             return r.choice(['echo "$(echo \')\')"; %s', 'echo "$(case x in x) :;; esac)"; %s', 'echo "${x:-\'}"; %s',
                              'echo "$(printf %%s \')\' )"; %s', 'echo "${x:-$(echo ")")}"; %s']) % s
-        if k in ("wpay", "xrepl"):
+        if k in ("wpay", "xrepl", "xwrap"):
             return self.shape(k, s)
         if k == "wopt":  # a wrapper's options as its man page parses them: an option VALUE before the program (`sudo --user id CMD`),
             # `--opt=val`, a clustered short, a unique long prefix, `--`; the program is the first word after them (see shell-diff WSPEC)
@@ -344,7 +360,7 @@ class Gen:
         if self.ONLY_SHAPES:
             for _ in range(20):
                 core = self.core()
-                self.force = self.r.choice(["wpay", "xrepl"])
+                self.force = self.r.choice(["wpay", "xrepl", "xwrap"])
                 s = self.wrap(core, 0)
                 if s != core:
                     return s, sorted(set(self.tags))
@@ -598,7 +614,7 @@ def selftest(base, shells, a):
     # wrapper/builtin name): the generator must draw them, and each one, around a destructive core, must make a real shell run the
     # destructive stub (so the shapes and the xargs/env stubs they depend on cannot rot), under every shell.
     seen = set(t for _, tags in generate(3, 600) for t in tags)
-    for kind in ("wpay", "xrepl"):
+    for kind in ("wpay", "xrepl", "xwrap"):
         if "c:" + kind not in seen:
             fails.append("generator never draws the %s shape family in 600 rows" % kind)
         for i in range(30):
@@ -636,7 +652,7 @@ def main():
     ap.add_argument("--append", action="store_true", help="append the findings to --out instead of rewriting it")
     ap.add_argument("--id-prefix", default="F")
     ap.add_argument("--label", default="", help="free text recorded on the findings header (which guard was fuzzed)")
-    ap.add_argument("--shapes-only", action="store_true", help="every row is one round-4 shape (wpay/xrepl) around a plain core: a targeted probe")
+    ap.add_argument("--shapes-only", action="store_true", help="every row is one round-4 shape (wpay/xrepl/xwrap) around a plain core: a targeted probe")
     ap.add_argument("--path-mutation", default="", help="selftest only")
     ap.add_argument("--no-sandbox", action="store_true", help="selftest only")
     ap.add_argument("--mutate", default="", help="selftest only: 'blind' makes the detector see nothing, 'noshapes' removes the round-4 shape families (selftest must go RED)")
