@@ -7,7 +7,7 @@
 # .githooks/, yaml under .github or ci, or whose first line is a shell/python shebang. Excluded: scripts/tests/fixtures, the helper, this lint
 # and its selftest, and prod-new/** (the template ships to other repos, with its own pins and its own selftests).
 # The file list is NUL-delimited (git ls-files -z); a name with a newline or a tab is refused (rc 2); a listed path deleted from the worktree is skipped and counted;
-# an existing file that is unreadable, an awk/xargs failure, or fewer files read than expected is rc 2 (never a silent skip). A comment's trailing backslash is not a continuation.
+# an existing file that is unreadable, an awk/xargs failure, or fewer files read than expected is rc 2 (never a silent skip). No comment/continuation modelling: each physical line AND the backslash-joined line is scanned, a hit in either is a finding.
 # A hit is the tool name as a whole word, case-insensitively, anywhere on a non-comment line (token-level, see RX below), unless it is the argument
 # of pinned-tool.sh. Before matching, backslash-newline is joined and quote-splitting is undone (g""itleaks, g'i'tleaks). A `uses:` line whose
 # owner/repo has a tool name as a `-`//-separated component (koalaman/shellcheck-precommit, reviewdog/action-actionlint) is a hit too.
@@ -75,7 +75,7 @@ if [[ $nrest -gt 0 ]]; then
   while IFS=$'\t' read -r k f; do [[ "$k" == S ]] && { printf '%s\0' "./$f" >> "$W/shebang.z"; nshebang=$((nshebang+1)); }; done < "$W/sb.out"
 fi
 cat "$W/named.z" "$W/shebang.z" > "$W/files.z"; nfiles=$((nnamed+nshebang))
-# awk: join backslash-newline, drop comments, then per line print "N:tool" once per tool found (original text, the quote-split-undone text,
+# awk: scan every physical line AND the backslash-joined logical line, print one row per tool found (original text, the quote-split-undone text,
 # or a `uses:` owner/repo component). The #M:<rule> tags mark the single line the selftest mutates to prove each rule load-bearing.
 PROG='
 function strip(s) {
@@ -95,29 +95,47 @@ function usesrule(s, t,   v, k, m, P) {
   for (k = 1; k <= m; k++) if (P[k] == t) return 1
   return 0
 }
-function emit(n, l,   q, i, t, hit) {
+function found(l,   q, i, t, hit, out, re) {
   l = tolower(l)  #M:case
   sub(/[[:space:]]#[[:space:]].*$/, "", l)
   q = strip(unq(l))  #M:qstrip
   l = strip(l)
-  if (l !~ any && q !~ any) return
+  out = ""
+  if (l !~ any && q !~ any) return out
   for (i = 1; i <= nt; i++) {
     t = T[i]; re = "(^|[^A-Za-z0-9_.-])" t "([^A-Za-z0-9_-]|$)"  #M:re
     hit = (l ~ re) || (q ~ re)
     if (usesrule(l, t)) hit = 1  #M:uses
-    if (hit) print fname "\t" n "\t" t
+    if (hit) out = out " " t
   }
+  return out
+}
+# BLUNT AND FAIL-CLOSED: no model of shell comment/continuation rules. Every PHYSICAL line is scanned on its own AND the backslash-joined logical
+# line is scanned too (same conservative comment rule on both); a tool found in EITHER form is a finding, and a comment decision on one form
+# never suppresses a hit in the other. A hit is reported once per tool per logical line: at the physical line where the name appears, else
+# (a name split by backslash-newline, seen only joined) at the logical line first physical line.
+function phys(n, l,   k, m, A) {
+  if (l ~ /^[[:space:]]*#/) return  #M:physcomment
+  m = split(found(l), A, " ")
+  for (k = 1; k <= m; k++) { P[A[k]] = 1; print fname "\t" n "\t" A[k] }
+}
+function joined(   k, m, A) {
+  if (nl < 2 || buf ~ /^[[:space:]]*#/) return
+  m = split(found(buf), A, " ")
+  for (k = 1; k <= m; k++) if (!(A[k] in P)) print fname "\t" start "\t" A[k]
 }
 BEGIN { nt = split(tools, T, "|"); any = tools }
-FNR == 1 { if (cont) emit(start, buf); cont = 0; buf = ""; fname = substr(FILENAME, 3); print fname "\tREAD\t" }
+FNR == 1 { if (cont) joined(); cont = 0; buf = ""; nl = 0; fname = substr(FILENAME, 3); print fname "\tREAD\t" }
 {
   l = $0
-  if (!cont) { if (l ~ /^[[:space:]]*#/) next; start = FNR; buf = "" }
-  c = l; if (sub(/[[:space:]]#[[:space:]].*$/, "", c)) { buf = buf c; cont = 0; emit(start, buf); buf = ""; next }  #M:cont
+  if (!cont) { start = FNR; buf = ""; nl = 0; delete P }
+  nl++
+  phys(FNR, l)  #M:phys
   if (l ~ /\\$/) { buf = buf substr(l, 1, length(l) - 1); cont = 1; next }
-  buf = buf l; cont = 0; emit(start, buf); buf = ""
+  buf = buf l; cont = 0
+  joined()  #M:joined
 }
-END { if (cont) emit(start, buf) }
+END { if (cont) joined() }
 '
 bad=0; scanned=0
 # ONE awk over every scanned file (a per-file spawn is the slow part); a continuation never crosses a file (FNR == 1 flushes it)

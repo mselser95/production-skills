@@ -164,10 +164,20 @@ if [[ $lrc -eq 1 ]] && has "$lerr" "scripts/cm.sh:3"; then r=0; else r=1; fi; ch
 mkroot; printf '#!/bin/bash\nx=1 \\\n  && true # a \\\ngitleaks detect\n' > "$T/r/scripts/cm2.sh"; lint
 if [[ $lrc -eq 1 ]] && has "$lerr" "scripts/cm2.sh:4"; then r=0; else r=1; fi; check "a comment inside a real continuation ends it too (rc=$lrc: $lerr)" $r
 mkroot; printf '#!/bin/bash\ntrue \\\n  && gitleaks detect\n' > "$T/r/scripts/cm3.sh"; lint
-if [[ $lrc -eq 1 ]] && has "$lerr" "scripts/cm3.sh:2"; then r=0; else r=1; fi; check "a real continuation is still joined (rc=$lrc: $lerr)" $r
-mutof '/#M:cont/s/if (sub(/if (0 \&\& sub(/' "$T/mut-cont.sh"
-mkroot; printf '#!/bin/bash\ntrue # note \\\ngitleaks detect\n' > "$T/r/scripts/cm.sh"; bash "$T/mut-cont.sh" --root "$T/r" > /dev/null 2>&1
-if [[ $? -eq 1 ]]; then r=1; else r=0; fi; check "mutation: without the comment strip before the continuation test the swallowed line is MISSED (rc 0), so the case above is RED against it" $r
+if [[ $lrc -eq 1 ]] && has "$lerr" "scripts/cm3.sh:3"; then r=0; else r=1; fi; check "a real continuation is still joined (rc=$lrc: $lerr)" $r
+# ---- review of d6e0bb4a: no shell comment/continuation modelling. Every physical line AND the joined logical line is scanned; a hit in either is a finding.
+CSHAPES=('true #note\\\ngitleaks detect' 'true;# note\\\ngitleaks detect' 'true \\\n#note\\\ngitleaks detect' 'true #\\\n  gitleaks detect' 'true \\\n# note \\\ngitleaks detect')
+ci=0; for b in "${CSHAPES[@]}"; do ci=$((ci+1)); mkroot; printf "#!/bin/bash\n$b\n" > "$T/r/scripts/cs$ci.sh"; lint
+  if [[ $lrc -eq 1 ]] && has "$lerr" "scripts/cs$ci.sh:"; then r=0; else r=1; fi; check "comment/continuation shape $ci is RED (rc=$lrc: $lerr)" $r; done
+mkroot; printf '#!/bin/bash\ngitlea\\\nks detect\n' > "$T/r/scripts/sp.sh"; lint
+if [[ $lrc -eq 1 ]] && has "$lerr" "scripts/sp.sh:2 names gitleaks"; then r=0; else r=1; fi; check "a name split by backslash-newline is RED at the logical line start (rc=$lrc: $lerr)" $r
+mkroot; printf '#!/bin/bash\ntrue \\\n  && gitleaks detect\n' > "$T/r/scripts/one.sh"; lint
+if [[ $lrc -eq 1 ]] && [[ "$(grep -c 'names gitleaks' <<< "$lerr")" == 1 ]]; then r=0; else r=1; fi; check "a hit seen in both forms is reported once (rc=$lrc: $lerr)" $r
+mutof '/#M:phys/s/phys(FNR, l)/0/' "$T/mut-nophys.sh"; mutof '/#M:joined/s/joined()/0/' "$T/mut-nojoin.sh"
+mp=0; for b in "${CSHAPES[@]}"; do mkroot; printf "#!/bin/bash\n$b\n" > "$T/r/scripts/cs.sh"; bash "$T/mut-nophys.sh" --root "$T/r" > /dev/null 2>&1; [[ $? -eq 1 ]] || mp=$((mp+1)); done
+if [[ $mp -ge 1 ]]; then r=0; else r=1; fi; check "mutation: scanning only the joined form misses comment shapes ($mp of ${#CSHAPES[@]} missed), so the table is RED against it" $r
+mkroot; printf '#!/bin/bash\ngitlea\\\nks detect\n' > "$T/r/scripts/sp.sh"; bash "$T/mut-nojoin.sh" --root "$T/r" > /dev/null 2>&1
+if [[ $? -eq 1 ]]; then r=1; else r=0; fi; check "mutation: scanning only physical lines misses the split name (rc 0), so the split case above is RED against it" $r
 if [[ "$(id -u)" == 0 ]]; then echo "note: root reads everything; unreadable-file cases pass vacuously" >&2; fi
 mkroot; printf '#!/bin/bash\ntrue\n' > "$T/r/scripts/ur.sh"; chmod 000 "$T/r/scripts/ur.sh"; lint; chmod 600 "$T/r/scripts/ur.sh"
 if [[ $lrc -eq 2 && "$(id -u)" != 0 ]] || [[ "$(id -u)" == 0 ]]; then r=0; else r=1; fi; check "an unreadable named file is rc 2, not a silent skip (rc=$lrc: $lerr)" $r
@@ -178,20 +188,20 @@ mkroot; printf '#!/bin/bash\ngitleaks detect\n' > "$T/r/scripts/ur.sh"; chmod 00
 if [[ $mrc -ne 2 || "$(id -u)" == 0 ]]; then r=0; else r=1; fi; check "mutation: without the readable check an unreadable file is skipped silently (rc=$mrc), so the unreadable cases are RED against it" $r
 gmk; printf '#!/bin/bash\ntrue\n' > "$T/r/scripts/gone.sh"; printf '#!/bin/bash\ntrue\n' > "$T/r/scripts/ok.sh"; gadd; rm "$T/r/scripts/gone.sh"; lint
 if [[ $lrc -eq 0 ]] && has "$lerr" "1 listed path"; then r=0; else r=1; fi; check "a tracked file deleted from the worktree is skipped explicitly and counted (rc=$lrc: $lerr)" $r
-# a failing awk is rc 2: a fake awk that does the real work and then exits 2, or exits 0 having silently dropped a file; per pass (scan: program has emit; shebang: nextfile)
+# a failing awk is rc 2: a fake awk that does the real work and then exits 2, or exits 0 having silently dropped a file; per pass (scan: program has found; shebang: nextfile)
 RAWK="$(command -v awk)"; mkdir -p "$T/badawk"
-awkcase() { # <mode: fail|silent> <pass-marker: emit|nextfile> <dir>
+awkcase() { # <mode: fail|silent> <pass-marker: found|nextfile> <dir>
   mkdir -p "$3"; if [[ "$1" == fail ]]; then act="\"$RAWK\" \"\$@\"; exit 2"; else act="\"$RAWK\" \"\$@\" | grep -v -e a.sh -e noext; exit 0"; fi
   printf '#!/bin/sh\ncase "$*" in *%s*) %s ;; esac\nexec "%s" "$@"\n' "$2" "$act" "$RAWK" > "$3/awk"; chmod +x "$3/awk"; }
 mkawkroot() { mkroot; printf '#!/bin/bash\ngitleaks detect\n' > "$T/r/scripts/a.sh"; printf '#!/bin/bash\ntrue\n' > "$T/r/scripts/noext"; printf '#!/bin/bash\ntrue\n' > "$T/r/scripts/b.sh"; }
-for m in fail silent; do for pm in emit nextfile; do awkcase $m $pm "$T/badawk/$m-$pm"; mkawkroot
+for m in fail silent; do for pm in found nextfile; do awkcase $m $pm "$T/badawk/$m-$pm"; mkawkroot
   PATH="$T/badawk/$m-$pm:$PATH" bash "$L" --root "$T/r" > /dev/null 2> "$T/lerr"; lrc=$?
   if [[ $lrc -eq 2 ]]; then r=0; else r=1; fi; check "awk $m in the $pm pass is rc 2, never a quiet pass (rc=$lrc: $(head -c 200 "$T/lerr"))" $r; done; done
 mutof '/#M:rc/s/|| { echo.*$/|| true/' "$T/mut-rc.sh"; mutof '/#M:cnt/s/^\[\[ \$scanned -eq \$nfiles \]\] || {.*$/true/' "$T/mut-cnt.sh"
 mutof '/#M:sbrc/s/|| { echo.*$//' "$T/mut-sbrc.sh"; mutof '/#M:sbcnt/s/^  \[\[ "\$nread" == "\$nrest" \]\] || {.*$/  true/' "$T/mut-sbcnt.sh"
-mkawkroot; awkcase fail emit "$T/badawk/m1"; PATH="$T/badawk/m1:$PATH" bash "$T/mut-rc.sh" --root "$T/r" > /dev/null 2>&1; mrc=$?
+mkawkroot; awkcase fail found "$T/badawk/m1"; PATH="$T/badawk/m1:$PATH" bash "$T/mut-rc.sh" --root "$T/r" > /dev/null 2>&1; mrc=$?
 if [[ $mrc -ne 2 ]]; then r=0; else r=1; fi; check "mutation: ignoring the scan pass status lets a failing awk through (rc=$mrc)" $r
-mkawkroot; awkcase silent emit "$T/badawk/m2"; PATH="$T/badawk/m2:$PATH" bash "$T/mut-cnt.sh" --root "$T/r" > /dev/null 2>&1; mrc=$?
+mkawkroot; awkcase silent found "$T/badawk/m2"; PATH="$T/badawk/m2:$PATH" bash "$T/mut-cnt.sh" --root "$T/r" > /dev/null 2>&1; mrc=$?
 if [[ $mrc -ne 2 ]]; then r=0; else r=1; fi; check "mutation: without the read count a silent awk passes (rc=$mrc)" $r
 mkawkroot; awkcase fail nextfile "$T/badawk/m3"; PATH="$T/badawk/m3:$PATH" bash "$T/mut-sbrc.sh" --root "$T/r" > /dev/null 2>&1; mrc=$?
 if [[ $mrc -ne 2 ]]; then r=0; else r=1; fi; check "mutation: ignoring the shebang pass status lets a failing awk through (rc=$mrc)" $r
