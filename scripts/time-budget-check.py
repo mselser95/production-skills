@@ -57,14 +57,24 @@ def read_budget(path):
 
 
 def read_weights(path):
+    wvp = os.path.join(HERE, "weights-validate.py")
+    if os.path.exists(wvp):  # the ONE shared validation (scripts/weights-validate.py); a lone copy of this script keeps the reader below
+        import importlib.util
+        sp = importlib.util.spec_from_file_location("weights_validate", wvp)
+        wv = importlib.util.module_from_spec(sp)
+        sp.loader.exec_module(wv)
+        try:
+            return wv.load_weights(path)
+        except ValueError as e:
+            die(str(e))
     w = {}
     try:
         for n, raw in enumerate(open(path, encoding="utf-8").read().splitlines(), 1):
             if not raw.strip() or raw.startswith("#"):
                 continue
             f = raw.split("\t")
-            if len(f) != 2 or not f[1].isdigit():
-                die("%s:%d: malformed weight row" % (path, n))
+            if len(f) != 2 or not f[1].isdigit() or int(f[1]) < 1:
+                die("%s:%d: malformed weight row (or a weight under 1 s)" % (path, n))
             w[f[0]] = int(f[1])
     except OSError as e:
         die("cannot read weights %s: %s" % (path, e))

@@ -26,8 +26,14 @@ Exit 2: unreadable input or no suite list (nothing checked: never a pass).
 import argparse
 import re
 import statistics
+import importlib.util
+import os
 import subprocess
 import sys
+
+_spec = importlib.util.spec_from_file_location("weights_validate", os.path.join(os.path.dirname(os.path.abspath(__file__)), "weights-validate.py"))
+_wv = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_wv)
 
 # A suite never costs less than 1 s: the pool times in whole seconds (SECONDS truncates), so a sub-second suite records 0s; a weight of 0 would make
 # the LPT packing treat it as free. Proposed weights are floored at MIN_WEIGHT and read_weights refuses a row below it.
@@ -40,19 +46,7 @@ LINE = re.compile(r"(?:^|\s)(\S+\.\S+)\s+(ok|cached|FAIL)\s+(\d+|\?)s\s+(cold|ca
 
 
 def read_weights(path):
-    rows = {}
-    with open(path, encoding="utf-8") as f:
-        for raw in f:
-            raw = raw.rstrip("\n")
-            if not raw.strip() or raw.lstrip().startswith("#"):
-                continue
-            parts = raw.split("\t")
-            if len(parts) != 2 or not re.fullmatch(r"[0-9]+(\.[0-9]+)?", parts[1]):
-                raise ValueError("malformed row: " + raw)
-            if float(parts[1]) < MIN_WEIGHT:
-                raise ValueError("weight below %d s (a suite never costs 0): %s" % (MIN_WEIGHT, raw))
-            rows[parts[0]] = float(parts[1])
-    return rows
+    return _wv.load_weights(path)  # the shared validation (scripts/weights-validate.py): malformed, non-finite and < 1 s rows are refused
 
 
 def read_suites(path):
@@ -136,6 +130,7 @@ def main(argv):
     norow = sorted(s for s in listed if s not in old)  # no row in the registry (a measurement may propose one)
     orphan = sorted(s for s in old if s not in listed)
     stale = sorted(s for s in listed if s in med and s in old and old[s] > 0 and abs(med[s][0] - old[s]) / old[s] * 100.0 > a.stale)
+    over = [s for s in listed if rejected.get(s) and s not in med]  # rejected samples and no accepted one
     if a.check:
         bad = 0
         for s in missing:
@@ -144,6 +139,9 @@ def main(argv):
         top = predict_max_shard(new, listed, a.shards)
         if top > a.budget:
             print("CHECK shard\tthe heaviest of %d shards is predicted %.0f s, over %.0f s" % (a.shards, top, a.budget))
+            bad = 1
+        for s in sorted(over):
+            print("CHECK %s all samples over ceiling\t%d samples over %d s, none accepted: the suite breaks the 2-minute rule and its weight would stay stale" % (s, rejected[s], MAX_SAMPLE))
             bad = 1
         if not bad:
             print("ok: %d suites all weighed, heaviest of %d shards predicted %.0f s (budget %.0f s)" % (len(listed), a.shards, top, a.budget))

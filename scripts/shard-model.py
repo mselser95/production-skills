@@ -138,6 +138,16 @@ def stale_warning(model, reweighed):
 
 
 def read_weights(path, strict=True):
+    wvp = os.path.join(HERE, "weights-validate.py")
+    if strict and os.path.exists(wvp):  # the weights file: the ONE shared validation (scripts/weights-validate.py)
+        import importlib.util
+        sp = importlib.util.spec_from_file_location("weights_validate", wvp)
+        wv = importlib.util.module_from_spec(sp)
+        sp.loader.exec_module(wv)
+        try:
+            return wv.load_weights(path)
+        except ValueError as e:
+            die(str(e))
     w = {}
     try:
         lines = open(path, encoding="utf-8").read().splitlines()
@@ -150,6 +160,8 @@ def read_weights(path, strict=True):
         if len(f) < 2 or (strict and len(f) != 2):
             die("%s: malformed row: %r" % (path, raw))
         w[f[0]] = float(f[1])
+        if strict and not (w[f[0]] >= 1 and w[f[0]] != float("inf")):  # lone copy without the shared module: the same floor
+            die("%s: weight below 1 s or non-finite: %r" % (path, raw))
     return w
 
 

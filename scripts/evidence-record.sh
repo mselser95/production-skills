@@ -901,7 +901,7 @@ shard_plan() { # N: prints `index<TAB>suite` for every suite of SUITES, grouped 
 
       while ((getline l < wf) > 0) {
         if (l ~ /^[[:space:]]*(#|$)/) continue
-        if (split(l, f, "\t") != 2 || f[1] == "" || f[2] !~ /^[0-9]+(\.[0-9]+)?$/) { print "evidence-record: " wf ": malformed row: " l > "/dev/stderr"; bad = 1; exit 2 }
+        if (split(l, f, "\t") != 2 || f[1] == "" || f[2] !~ /^[0-9]+(\.[0-9]+)?$/ || f[2] + 0 < 1) { print "evidence-record: " wf ": malformed row (or a weight under 1 s; same rule as scripts/weights-validate.py, pinned by selftest-weights-refresh-selftest.sh): " l > "/dev/stderr"; bad = 1; exit 2 }
         w[f[1]] = f[2] + 0
       }
       close(wf)
