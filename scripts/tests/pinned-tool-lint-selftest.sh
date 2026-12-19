@@ -173,6 +173,13 @@ mkroot; printf '#!/bin/bash\ngitlea\\\nks detect\n' > "$T/r/scripts/sp.sh"; lint
 if [[ $lrc -eq 1 ]] && has "$lerr" "scripts/sp.sh:2 names gitleaks"; then r=0; else r=1; fi; check "a name split by backslash-newline is RED at the logical line start (rc=$lrc: $lerr)" $r
 mkroot; printf '#!/bin/bash\ntrue \\\n  && gitleaks detect\n' > "$T/r/scripts/one.sh"; lint
 if [[ $lrc -eq 1 ]] && [[ "$(grep -c 'names gitleaks' <<< "$lerr")" == 1 ]]; then r=0; else r=1; fi; check "a hit seen in both forms is reported once (rc=$lrc: $lerr)" $r
+# ---- review of 839c2451: a name split by backslash-newline INSIDE a comment-led or comment-trailed continuation group escaped (the joined scan returned early on a leading # and stripped comments)
+SPLITS=('# note \\\ngitlea\\\nks detect' 'true # note \\\ngitlea\\\nks detect'); si=0
+for b in "${SPLITS[@]}"; do si=$((si+1)); mkroot; printf "#!/bin/bash\n$b\n" > "$T/r/scripts/sc$si.sh"; lint
+  if [[ $lrc -eq 1 ]] && has "$lerr" "scripts/sc$si.sh:3 names gitleaks"; then r=0; else r=1; fi; check "a comment-led/-trailed continuation hiding a split name is RED (shape $si) (rc=$lrc: $lerr)" $r; done
+mutof '/#M:joinedscan/s/found(suf, 1)/(L[1] ~ \/^[[:space:]]*#\/ ? "" : found(suf))/' "$T/mut-earlyret.sh"
+mp=0; for b in "${SPLITS[@]}"; do mkroot; printf "#!/bin/bash\n$b\n" > "$T/r/scripts/sc.sh"; bash "$T/mut-earlyret.sh" --root "$T/r" > /dev/null 2>&1; [[ $? -eq 1 ]] || mp=$((mp+1)); done
+if [[ $mp -ge 1 ]]; then r=0; else r=1; fi; check "mutation: restoring the leading-# early return / comment stripping misses the split shapes ($mp of ${#SPLITS[@]} missed), so the cases above are RED against it" $r
 mutof '/#M:phys/s/phys(FNR, l)/0/' "$T/mut-nophys.sh"; mutof '/#M:joined/s/joined()/0/' "$T/mut-nojoin.sh"
 mp=0; for b in "${CSHAPES[@]}"; do mkroot; printf "#!/bin/bash\n$b\n" > "$T/r/scripts/cs.sh"; bash "$T/mut-nophys.sh" --root "$T/r" > /dev/null 2>&1; [[ $? -eq 1 ]] || mp=$((mp+1)); done
 if [[ $mp -ge 1 ]]; then r=0; else r=1; fi; check "mutation: scanning only the joined form misses comment shapes ($mp of ${#CSHAPES[@]} missed), so the table is RED against it" $r

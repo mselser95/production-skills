@@ -95,9 +95,9 @@ function usesrule(s, t,   v, k, m, P) {
   for (k = 1; k <= m; k++) if (P[k] == t) return 1
   return 0
 }
-function found(l,   q, i, t, hit, out, re) {
+function found(l, raw,   q, i, t, hit, out, re) {
   l = tolower(l)  #M:case
-  sub(/[[:space:]]#[[:space:]].*$/, "", l)
+  if (!raw) sub(/[[:space:]]#[[:space:]].*$/, "", l)
   q = strip(unq(l))  #M:qstrip
   l = strip(l)
   out = ""
@@ -119,20 +119,24 @@ function phys(n, l,   k, m, A) {
   m = split(found(l), A, " ")
   for (k = 1; k <= m; k++) { P[A[k]] = 1; print fname "\t" n "\t" A[k] }
 }
-function joined(   k, m, A) {
-  if (nl < 2 || buf ~ /^[[:space:]]*#/) return
-  m = split(found(buf), A, " ")
-  for (k = 1; k <= m; k++) if (!(A[k] in P)) print fname "\t" start "\t" A[k]
+function joined(   j, k, m, A, suf) {
+  if (nl < 2) return
+  suf = ""
+  for (j = nl; j >= 1; j--) {   # the suffix starting at every physical line of the group, NO comment stripping, NO leading-# early return
+    suf = L[j] suf
+    m = split(found(suf, 1), A, " ")  #M:joinedscan
+    for (k = 1; k <= m; k++) if (!(A[k] in P) && !(A[k] in J)) { J[A[k]] = 1; print fname "\t" (start + j - 1) "\t" A[k] }   # the LAST physical line the name starts on, once per tool per group
+  }
 }
 BEGIN { nt = split(tools, T, "|"); any = tools }
-FNR == 1 { if (cont) joined(); cont = 0; buf = ""; nl = 0; fname = substr(FILENAME, 3); print fname "\tREAD\t" }
+FNR == 1 { if (cont) joined(); cont = 0; nl = 0; fname = substr(FILENAME, 3); print fname "\tREAD\t" }
 {
   l = $0
-  if (!cont) { start = FNR; buf = ""; nl = 0; delete P }
+  if (!cont) { start = FNR; nl = 0; delete P; delete J; delete L }
   nl++
   phys(FNR, l)  #M:phys
-  if (l ~ /\\$/) { buf = buf substr(l, 1, length(l) - 1); cont = 1; next }
-  buf = buf l; cont = 0
+  if (l ~ /\\$/) { L[nl] = substr(l, 1, length(l) - 1); cont = 1; next }
+  L[nl] = l; cont = 0
   joined()  #M:joined
 }
 END { if (cont) joined() }
