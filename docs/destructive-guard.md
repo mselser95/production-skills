@@ -351,10 +351,10 @@ compounds, heredoc plus `<(`, inheritance through `eval` / `ssh` / `trap` / `$( 
 COMMAND LINE as text: if it holds a stdin-feeding construct (`|` or `|&` anywhere, any `<` of any fd, `<<`, `<<<`, `<(`,
 `>(`) AND any word anywhere, dequoted, at any nesting, has a basename in `INTERPRETERS` (`sh bash dash zsh ksh mksh ash fish
 busybox python* perl ruby node nodejs deno bun php lua tclsh Rscript pwsh osascript source`, and a `.` at a command start),
-it asks (`unparsed-stdin-interpreter`). No option parsing and no safe shapes: `-c`, a script file, `-m`, version flags do not
+it asks (`unparsed-stdin-interpreter`); so does any word that is a stdin path (`/dev/stdin`, `/dev/fd/N`, `/proc/self/fd/N`, `/proc/PID/fd/N`, normalised for `//`, `/./`, `..`, a trailing `/` and case) and a `.` / `source` followed by `-` or `<(`. Basenames are casefolded and versioned (`bash-5.2`, `python3.11`, `perl5.38`) and `csh tcsh rbash yash posh` count; the shell list is ENUMERATED (never a generic `*sh`: `ssh`, `push`, `stash`, `hash`, `flush`, `refresh` are not interpreters). No option parsing and no safe shapes: `-c`, a script file, `-m`, version flags do not
 exempt. Price: false asks such as `cat f | grep python` or `bash scripts/x.sh | tee out`, measured below. The one exemption
 is the pre-p402 heredoc case: the whole line is `<shell> <<[-]WORD` (shell in `sh bash dash zsh ksh`), nothing else, and its
-body is judged by the same rule. Bare `sudo -s` / `-i` / `--shell` / `--login` ask everywhere; `su` / `runuser` when the line
+body is judged as stdin-fed (any interpreter word in it asks, with no pipe needed). Bare `sudo -s` / `-i` / `--shell` / `--login` ask everywhere; `su` / `runuser` when the line
 feeds stdin (the corpus keeps a bare `su` allowed). A finding of any other rule outranks this ask. Held-out corpus: 422 -> 441
 asks of 1424 (19 new, every one a `bash ...` / `python3 ...` beside a pipe, `<` or `case`); `commands.tsv` and the recall
 corpus: no change.

@@ -2477,10 +2477,12 @@ def splice_continuations(text):
 # p402: a command line that feeds stdin anywhere (`|`, `<`, `<<`, `<<<`, `<(`, `>(`, an fd `<`) AND names a shell or interpreter anywhere (any word, any nesting: `$( )`,
 # backticks, eval / ssh / trap / `-c` bodies) asks. WHOLE-LINE text rule, no segment bookkeeping: what a segment receives cannot be read reliably from the tokens.
 # The one exemption is the pre-p402 case: the whole line is `<shell> <<[-]WORD` and nothing else; the heredoc rule analyses the body, and the body is judged by this rule too.
-INTERPRETERS = {"sh", "bash", "dash", "zsh", "ksh", "mksh", "ash", "fish", "busybox", "perl", "ruby", "node", "nodejs", "deno", "bun", "php", "lua", "tclsh",
-                "Rscript", "pwsh", "osascript", "source", "python", "python3"}
-INTERP_RE = re.compile(r"(python|ruby|node|php|lua|perl)[0-9.]*$")
+INTERPRETERS = {"sh", "bash", "rbash", "dash", "zsh", "ksh", "mksh", "pdksh", "ash", "fish", "csh", "tcsh", "yash", "posh", "busybox", "perl", "ruby", "node", "nodejs", "deno", "bun",
+                "php", "lua", "tclsh", "rscript", "pwsh", "osascript", "source", "python", "python3"}  # lower-case: the basename is casefolded
+# versioned names (`bash-5.2`, `python3.11`, `perl5.38`, `zsh5`), an ENUMERATED shell list: never a generic `*sh` (`ssh`, `push`, `hash`, `flush`, `refresh` are not interpreters)
+INTERP_RE = re.compile(r"(?:r?bash|t?csh|k?sh|dash|zsh|a?sh|mksh|pdksh|fish|yash|posh)[-0-9.]+$|(?:python|perl|ruby|node|php|lua)[0-9.]*$")
 HEREDOC_SHELLS = ("sh", "bash", "dash", "zsh", "ksh")
+STDIN_PATH_RE = re.compile(r"/dev/(?:stdin|fd/[0-9]+)|/proc/(?:self|[0-9]+)/fd/[0-9]+")
 
 
 def stdin_feeds(text):
@@ -2488,22 +2490,37 @@ def stdin_feeds(text):
     return re.search(r"(?<![|])[|](?![|])|<|>\(", text) is not None
 
 
-def interpreter_word(text):
-    """The first word of the text, dequoted, at any position or nesting, whose basename is a shell or an interpreter, else None (a bare `.` only at a command start)."""
+def _words(text):
     t = re.sub(r"[\\'\"]", "", text)
-    for w in re.findall(r"[^\s;&|<>(){}`$=,:!]+", t):
-        b = os.path.basename(w.rstrip("/")) or w
+    return t, re.findall(r"[^\s;&|<>(){}`$=,:!]+", t)
+
+
+def interpreter_word(text):
+    """The first word of the text, dequoted, at any position or nesting, whose casefolded basename is a shell or an interpreter, else None."""
+    for w in _words(text)[1]:
+        b = os.path.basename(w.rstrip("/")).casefold() or w
         if b in INTERPRETERS or INTERP_RE.match(b):
             return b
-    if re.search(r"(?:^|[;&|(\n{`]|\$\()[ \t]*\.[ \t]", t):
+    return None
+
+
+def stdin_word(text):
+    """A stdin path (`/dev/stdin`, `/dev/fd/N`, `/proc/self/fd/N`, `/proc/PID/fd/N`; `//`, `/./`, `..`, a trailing `/`, case normalised), or `.` / `source` followed by `-` or `<(`."""
+    t, words = _words(text)
+    for w in words:
+        if w.startswith("/") and STDIN_PATH_RE.fullmatch(os.path.normpath(w).casefold()):
+            return w
+    if re.search(r"(?:^|[\s;&|({`])(?:\.|source)[ \t]+(?:--[ \t]+)?(?:<\(|-(?=[\s;&|)]|$))", t, re.I):
         return "."
     return None
 
 
-def whole_line_stdin(text):
-    if not stdin_feeds(text):
+def whole_line_stdin(text, feeds=None):
+    if feeds is None:
+        feeds = stdin_feeds(text)
+    if not feeds:
         return None
-    w = interpreter_word(text)
+    w = interpreter_word(text) or stdin_word(text)
     if w:
         return R("the command line feeds stdin (a pipe or a redirection) and names %s: it may run a program the guard cannot read" % w, "unparsed-stdin-interpreter", "unparsed", "a shell or interpreter that may run a program it is fed", w)
     return None
@@ -2546,7 +2563,7 @@ def analyze(text, cwd, depth=0):
     body, heredocs = strip_heredocs(text)
     whole_stdin = None
     if depth == 0:  # p402: a whole-line text rule (nested bodies are inside this text)
-        whole_stdin = whole_line_stdin(heredocs[0][1] if lone_shell_heredoc(body, heredocs) else text)
+        whole_stdin = whole_line_stdin(heredocs[0][1], True) if lone_shell_heredoc(body, heredocs) else whole_line_stdin(text)  # the heredoc body IS stdin-fed
     why_comment = comment_risk(body)
     if why_comment:
         return why_comment
