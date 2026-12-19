@@ -345,14 +345,15 @@ on `commands.tsv`, the held-out corpus or the recall corpus (verdict diff over a
 
 ## p402: a shell or interpreter fed its program on stdin
 
-`echo x | sh`, `curl x | sh`, `sh < file`, `bash <(curl ...)`, `source <(...)`, `. <(...)` ran content the guard never
-saw. A stage whose program (behind any wrapper, `busybox sh` included) is a shell (`sh bash dash zsh ksh ash fish`),
-`source` / `.`, or an interpreter (`python*`, `perl`, `ruby`, `node`, `php`; `deno` / `bun` with a `-` argument) asks
-(`unparsed-stdin-interpreter`) unless it is one of two SAFE SHAPES (an allowlist; an option the table does not model asks):
-(a) `-c` / `-e` (or a cluster holding it) immediately followed by a body word, every other option a plain modelled flag
-(`-o NAME` and clusters ending in `o` consume a value); (b) exactly one script-file operand that is not `-`, `/dev/*` or
-`/proc/*` (after an optional `--`; for `source` / `.` too). Version / help exits are allowed for python (`-V --version -h
---help`) and bash only; python `-v` is not one. `sudo -s` / `-i`, `su` and `runuser` with no program ask when the stage
-receives a pipe or a `<`. The heredoc exemption is the owning segment's only. A finding of any other rule outranks this ask
-(it is reported last). Already asking before: `sh <<<"..."` and `eval "$(...)"`. The verdict digests of the three corpora did
-not move: no corpus row is newly asked.
+`echo x | sh`, `curl x | sh`, `sh < file`, `bash <(curl ...)`, `source <(...)`, `. <(...)` ran content the guard never saw.
+A stage whose program (checked on both the unwrapped words and their re-alignment) is in `INTERPRETERS` (`sh bash dash zsh
+ksh mksh ash fish busybox python* perl ruby node nodejs deno bun php lua tclsh Rscript pwsh osascript source .`) asks
+(`unparsed-stdin-interpreter`) when it RECEIVES stdin: it follows a `|` / `|&` / `>(`, or its segment has any `<`, `<>`, `<&`,
+`<<`, `<<<`; or when a `<(...)` follows it as its operand; or when it sits inside a `{ }` / `( )` / loop group and the command
+holds a pipe or a `<` anywhere (a group's own redirection feeds what runs inside it). NO option parsing, no safe shapes: `-c`,
+a script file, `-m`, version flags do not exempt. Exemptions: (1) the pre-p402 heredoc case, a shell (`sh bash dash zsh ksh`)
+whose own single heredoc (found by `strip_heredocs`, not by text) the heredoc rule reads, with no pipe and no other
+redirection in; (2) a stage run by `xargs` does not receive the pipe (xargs gives its children /dev/null). Bare `sudo -s` /
+`-i` / `--shell` / `--login` ask everywhere; `su` / `runuser` when the stage receives stdin (the corpus keeps a bare `su`
+allowed). A finding of any other rule outranks this ask. Cost on the held-out corpus: 6 new asks of 1424 (every one a real
+`python3 ... | ...`, `bash ...` inside a loop with a pipe, or a `<` redirection); none on `commands.tsv` or the recall corpus.
