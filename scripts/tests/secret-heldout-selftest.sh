@@ -139,5 +139,54 @@ lo,hi=m.wilson($1,$2);print(round(lo,3),round(hi,3))"; }
 check "Wilson interval of 0 of 30" "0.0 0.114" "$(wil 0 30)"
 check "Wilson interval of 30 of 30" "0.886 1.0" "$(wil 30 30)"
 
+# ---- the scanner's output never reaches measure.sh's output; a noisy scanner fails the run closed; mutants that drop the redirect are RED ------
+S="$T/leak"; mkdir -p "$S/mut"
+printf '#!/usr/bin/env bash\ncat "$@"\nexit 0\n' > "$S/cat-out.sh"; printf '#!/usr/bin/env bash\ncat "$@" >&2\nexit 0\n' > "$S/cat-err.sh"
+gen --out "$S/ref" --seed 33 --n 30 >/dev/null
+cat > "$S/count.py" <<'PY'
+import os, sys
+out = open(sys.argv[1], errors="replace").read(); n = 0
+for dp, _, fs in os.walk(sys.argv[2]):
+    for f in fs:
+        t = open(os.path.join(dp, f), errors="replace").read().strip()
+        if len(t) >= 20 and t in out:
+            n += 1
+print(n)
+PY
+leaks() { # leaks MEASURE_SH STUBSCRIPT -> number of generated corpus files whose bytes appear in measure.sh's stdout+stderr (count only)
+  bash "$1" --seed 33 --n 30 bash "$2" > "$S/o.txt" 2>&1; python3 -I -B "$S/count.py" "$S/o.txt" "$S/ref/corpus"; }
+mutm() { cp "$hd/gen.py" "$hd/spec.json" "$hd/score.py" "$S/mut/"; sed "$1" "$hd/measure.sh" > "$S/mut/measure.sh"; }
+check "the reference corpus is non-empty (the leak counter is not blind)" 1 "$([[ $(find "$S/ref/corpus" -type f | wc -l) -gt 20 ]] && echo 1 || echo 0)"
+check "stub scanner that cats its files to stdout: measure.sh output holds 0 corpus files" 0 "$(leaks "$hd/measure.sh" "$S/cat-out.sh")"
+check "stub scanner that cats its files to stderr: measure.sh output holds 0 corpus files" 0 "$(leaks "$hd/measure.sh" "$S/cat-err.sh")"
+bash "$hd/measure.sh" --seed 33 --n 30 bash "$S/cat-out.sh" >/dev/null 2>&1; check "a scanner that writes to stdout fails measure.sh closed (exit 4)" 4 "$?"
+check "a silent scanner is not failed closed" 0 "$(bash "$hd/measure.sh" --seed 33 --n 30 true >/dev/null 2>&1; echo $?)"
+mutm 's# >"$T/scanner.out" 2>/dev/null##; s#>"\$T/scanner.out" 2>/dev/null##'
+check "the stdout mutation really dropped the redirect" 1 "$(grep -c 'scanner.out" 2>/dev/null' "$S/mut/measure.sh" | awk '{print ($1==0)?1:0}')"
+check "MUTANT redirect dropped, stdout stub: corpus bytes leak (RED on the leak check)" 1 "$([[ $(leaks "$S/mut/measure.sh" "$S/cat-out.sh") -gt 0 ]] && echo 1 || echo 0)"
+mutm 's# 2>/dev/null; r=#; r=#'
+check "the stderr mutation really dropped the redirect" 1 "$(grep -c '2>/dev/null; r=' "$S/mut/measure.sh" | awk '{print ($1==0)?1:0}')"
+check "MUTANT stderr redirect dropped, stderr stub: corpus bytes leak (RED on the leak check)" 1 "$([[ $(leaks "$S/mut/measure.sh" "$S/cat-err.sh") -gt 0 ]] && echo 1 || echo 0)"
+
+# ---- score.py n=0: no division, NaN interval, "n/a (0 cases)"; mutants are RED ---------------------------------------------------------
+zero() { python3 -I -B -c "
+import importlib.util
+s=importlib.util.spec_from_file_location('sc','$1');m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
+try:
+    lo,hi=m.wilson(0,0); print('nan' if lo!=lo and hi!=hi else 'notnan', m.fmt(0,0))
+except Exception as e:
+    print('raised', type(e).__name__)"; }
+check "n=0: wilson is NaN and fmt reads n/a (0 cases)" "nan n/a (0 cases)" "$(zero "$hd/score.py")"
+sed 's/return (float("nan"), float("nan"))/return (0.0, 0.0)/' "$hd/score.py" > "$S/mut/score0.py"
+check "MUTANT wilson returns 0 instead of NaN: the n=0 check is RED" "notnan n/a (0 cases)" "$(zero "$S/mut/score0.py")"
+python3 -I -B - "$hd/score.py" "$S/mut/scorefmt.py" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+a = '    if n == 0:\n        return "n/a (0 cases)"\n'
+assert a in s
+open(sys.argv[2], "w").write(s.replace(a, ""))
+PY
+check "MUTANT fmt without the n=0 branch: the n=0 check is RED" "raised ZeroDivisionError" "$(zero "$S/mut/scorefmt.py")"
+
 echo "$ok ok, $bad failed"
 [[ "$bad" -eq 0 ]]
