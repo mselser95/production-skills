@@ -213,6 +213,7 @@ scripts/tests/suite-inputs-shards-selftest.sh	scripts/tests/suite-inputs-shards-
 scripts/tests/report-cost-selftest.sh	.
 scripts/tests/secret-rules-selftest.sh	.
 scripts/tests/secret-heldout-selftest.sh	.
+scripts/tests/secret-corpus-mix-selftest.sh	.
 scripts/tests/eval-heldout-seen-selftest.sh	.
 scripts/tests/actionlint-pin-check-selftest.sh	.
 scripts/tests/own-workflow-pins-selftest.sh	.

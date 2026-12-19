@@ -2,7 +2,8 @@
 """gen.py -- held-out secret corpus generator (stdlib only). Reads spec.json, writes at RUN TIME into --out:
      corpus/<case>/<files>   what a scanner sees (one directory per case, an opaque id, nothing else)
      labels.tsv              case, family, kind (pos|decoy), class, carriers, value-hash: the scorer reads it, a scanner never does
-Values come from grammars and the seed; none is stored anywhere in the repo. HELDOUT_MUTATE=nodecoys drops every decoy (selftest mutation).
+Values come from grammars and the seed; none is stored anywhere in the repo. HELDOUT_MUTATE=nodecoys drops every decoy, =nopem drops the private-key family (selftest mutations).
+--profile / HELDOUT_PROFILE selects an opt-in profile of spec.json (secretbench-mix: the SecretBench true-secret shares, see notes/cycles/2026-12-19-secret-corpus-mix.md); none = the default corpus, byte-identical to before.
 provenance: candidate (ttl 2027-06-30) -- pinning: false; the real-leak shapes follow SecretBench / Meli (see notes/cycles/2026-12-17-secret-heldout.md),
 the weights are a hypothesis, no value is pinned."""
 import argparse, base64, hashlib, json, os, random, sys
@@ -120,6 +121,9 @@ def decoy_value(spec, rng, family, kind, cls):
         return "%s://%s:%s@localhost:5432/%s" % (rng.choice(["postgres", "mysql", "mongodb", "redis"]), rng.choice(["user", "admin", "root"]), rng.choice(["password", "changeme", "secret", "pass"]), rng.choice(["db", "app", "test"]))
     if kind == "no-creds":
         return "%s://%s.internal:%s/%s" % (rng.choice(["postgres", "mysql", "mongodb", "redis"]), rnd_alnum(spec, rng, 8).lower(), rng.choice(["5432", "27017"]), rnd_alnum(spec, rng, 5).lower())
+    if kind == "server-url":
+        # a credential-free server / endpoint URL (SecretBench: 9,970 Database and Server URL candidates, 162 true)
+        return rng.choice(["https://%s.internal:8443/", "http://%s.svc:8080/health", "jdbc:postgresql://%s.corp.net:5432/app", "amqp://%s.rds.cloud:5672/"]) % rnd_alnum(spec, rng, 8).lower()
     if kind == "templated":
         return "%s://${DB_USER}:${DB_PASS}@${DB_HOST}:5432/app" % rng.choice(["postgres", "mysql"])
     if kind == "masked":
@@ -175,10 +179,27 @@ def alloc(total, weights):
     return out
 
 
-def generate(spec, seed, n_pos, out, mutate=None):
+def apply_profile(spec, name):
+    """-> a spec copy with the named opt-in profile laid over it (spec["profiles"][name]); None / '' = the default profile, untouched."""
+    if not name:
+        return spec
+    prof = spec["profiles"][name]
+    s = dict(spec)
+    s["families"] = prof["families"]
+    s["decoy_ratio"] = prof["decoy_ratio"]
+    s["decoy_kinds"] = dict(spec["decoy_kinds"], **prof.get("decoy_kinds", {}))
+    if "pem_types" in prof:
+        s["pem_types"] = [p for p in spec["pem_types"] if p["id"] in prof["pem_types"]]
+    return s
+
+
+def generate(spec, seed, n_pos, out, mutate=None, profile=None):
+    spec = apply_profile(spec, profile)
     rng = random.Random(seed)
     mutate = mutate if mutate is not None else os.environ.get("HELDOUT_MUTATE", "")
     fams = spec["families"]
+    if mutate == "nopem":
+        fams = {k: v for k, v in fams.items() if k != "pem"}
     wsum = sum(f["weight"] for f in fams.values())
     counts = alloc(n_pos, {k: f["weight"] / wsum for k, f in fams.items()})
     corpus = os.path.join(out, "corpus")
@@ -191,7 +212,7 @@ def generate(spec, seed, n_pos, out, mutate=None):
         for i in range(counts[fam]):
             cases.append((fam, "pos"))
         if mutate != "nodecoys":
-            for i in range(round(counts[fam] * spec["decoy_ratio"])):
+            for i in range(round(counts[fam] * (spec["decoy_ratio"][fam] if isinstance(spec["decoy_ratio"], dict) else spec["decoy_ratio"]))):
                 cases.append((fam, "decoy"))
     rng.shuffle(cases)
     ids = list(range(len(cases)))
@@ -241,11 +262,13 @@ def main(argv=None):
     ap.add_argument("--seed", type=int)
     ap.add_argument("--n", type=int)
     ap.add_argument("--spec")
+    ap.add_argument("--profile", help="opt-in corpus profile of spec.json (e.g. secretbench-mix); default: HELDOUT_PROFILE or the default profile")
     a = ap.parse_args(argv)
     spec = load_spec(a.spec)
     seed = a.seed if a.seed is not None else spec["default_seed"]
     n = a.n if a.n is not None else spec["default_n_positive"]
-    rows = generate(spec, seed, n, a.out)
+    profile = a.profile if a.profile is not None else os.environ.get("HELDOUT_PROFILE", "")
+    rows = generate(spec, seed, n, a.out, profile=profile)
     print("seed=%d cases=%d" % (seed, len(rows)))
     return 0
 
