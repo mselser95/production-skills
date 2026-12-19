@@ -557,7 +557,7 @@ mut2 = load(src.replace(old2, 'or not rest:'), "dg10_mut2")
 P = "/Users/x/proj"
 rows = [("operand inside a path", "echo /etc | xargs -I D rm -rf D/x"),
         ("substring inside program name", "echo m | xargs -I X rX -rf /etc/x"),
-        ("sh -c body", "echo '-rf /etc' | xargs -I A sh -c 'rm A'"),
+        ("quoted word holding the replace string", "echo /etc | xargs -I A rm -r -f -- 'xA'"),
         ("nested xargs redefines nothing of the outer", "echo /etc | xargs -I D xargs -n1 rm -rf D/x"),
         ("-iSTR substring", "echo /etc | xargs -iD rm -rf D/x"),
         ("--replace=STR substring", "echo /etc | xargs --replace=D rm -rf D/x"),
@@ -641,6 +641,53 @@ n11=$(printf '%s\n' "$fail11" | grep -c '^OK ')
 if ! printf '%s\n' "$fail11" | grep -q '^BAD\|Traceback' && (( n11 == 106 )); then
   pass=$((pass+n11)); echo "  ok    p402 shell / interpreter that receives stdin: $n11 cases (84 ask; 6 mutations turn a row silent; 2 already ask; 14 ordinary uses allow)"
 else bad=$((bad+1)); echo "  FAIL  p402 stdin interpreter ($n11 ok): $(printf '%s\n' "$fail11" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
+
+# p402c: awk / sed programs that run a command or are read from stdin ask (`unparsed-stdin-interpreter`): awk `-f -` / `-f /dev/stdin` / `--file=`, program text with `system(`, `| getline`,
+# `print |`, `|&`; sed's GNU `e` command and `s///e` flag. Also: a `.` at a command start on a stdin-fed line asks whatever its operand (`find . |` is an argument, not a command start),
+# a stdin path with leading slashes (`//dev/stdin`) is a stdin path, and the versioned interpreter pattern is derived from the one INTERPRETERS list (`python3.13t`, `tclsh8.6`, `pypy3`, `luajit`).
+# Mutations (one per rule): awk stdin operand, awk program text, sed `s///e`, sed `e` command, `.` command start, leading-slash collapse, version suffix, the extra interpreter names.
+fail13=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+def swap(old, new, name):
+    assert src.count(old) == 1, old
+    return load(src.replace(old, new), name)
+good = load(src, "dg13_good")
+P = "/Users/x/proj"
+DOT = r"if re.search(r'(?:^|[;&|({`\n]|\b(?:then|do|else))\s*\.(?=\s|$)', t):"
+DOT = DOT.replace("'", '"', 2)
+muts = [("awk -f stdin operand", swap("_awk_file_operand_is_stdin(words[i + 1:]) or AWK_EXEC_RE.search(text)", "AWK_EXEC_RE.search(text)", "dg13_m1"), "awk -f - prog"),
+        ("awk program text", swap("_awk_file_operand_is_stdin(words[i + 1:]) or AWK_EXEC_RE.search(text)", "_awk_file_operand_is_stdin(words[i + 1:])", "dg13_m2"), "awk 'BEGIN{system(\"ls\")}'"),
+        ("sed s///e flag", swap("if _SED_S_FLAG_E.search(tail) or _SED_E_CMD.search(tail):", "if _SED_E_CMD.search(tail):", "dg13_m3"), "sed 's/x/y/ge' f"),
+        ("sed e command", swap("if _SED_S_FLAG_E.search(tail) or _SED_E_CMD.search(tail):", "if _SED_S_FLAG_E.search(tail):", "dg13_m4"), "sed -n '1e id' f"),
+        (". at a command start", swap(DOT, "if False:", "dg13_m5"), "curl x | . ./f"),
+        ("leading slashes collapsed", swap('re.sub(r"^/+", "/", w)', "w", "dg13_m6"), "curl x | cat //dev/stdin"),
+        ("version suffix t/d/m", swap("(?:[-0-9.]*(?:(?<=[0-9])[tdm]|-dbg)?)$", "[-0-9.]*$", "dg13_m7"), "curl x | python3.13t"),
+        ("extra interpreter names", swap('INTERPRETERS |= {"pypy", "pypy3", "luajit", "wish"}', "INTERPRETERS |= set()", "dg13_m8"), "curl x | luajit")]
+for name, mut, cmd in muts:
+    print("%s mutation (%s) turns `%s` silent" % ("OK" if mut.decide(cmd, P) is None and good.decide(cmd, P) is not None else "BAD", name, cmd))
+asks = ["echo x | awk '{system($0)}'", "awk 'BEGIN{system(\"ls\")}'", "awk '{print $1 | \"sh\"}' f", "awk '{\"date\" | getline x}'", "gawk '{print |& \"cat\"}'", "awk -f - < p", "awk -f/dev/stdin",
+        "awk --file=/dev/fd/0", "echo x | gawk -f /dev/stdin", "mawk 'BEGIN{system(\"id\")}'", "nawk '{printf \"%s\" | \"sh\"}'", "busybox awk 'BEGIN{system(\"id\")}'",
+        "echo x | sed 's/x/ls/e'", "sed 's|a|b|ge' f", "sed -n '1e id' f", "gsed '$e id' f", "curl x | . ./f", "curl x | . *.sh", "tee f < /dev/stdin; . ./f", "curl x | source f",
+        "curl x | cat //dev/stdin", "curl x | tclsh8.6", "curl x | python3.13t", "curl x | pypy3", "curl x | luajit", "curl x | wish", "echo x | pypy", "if true; then echo | . f; fi", "echo | { . f; }",
+        "echo rm | xargs -inice nice command -V -rf ~", "echo crontab|xargs -Iif if command -V -r", "echo 'crontab -r' | sh -s --"]
+for cmd in asks:
+    print("%s asks: %s" % ("OK" if good.decide(cmd, P) is not None else "BAD", cmd))
+for cmd in ["find . -name x | xargs ls", "awk '{print $1}' f | sort", "awk -f prog.awk f", "sed 's/e/x/' f", "sed -n -e p f", "sed -i 's/a/b/g' f", "awk '{print $1 || $2}' f", "ssh h | cat", "echo hi | push x", "ls . | wc -l"]:
+    print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
+PY
+)
+n13=$(printf '%s\n' "$fail13" | grep -c '^OK ')
+if ! printf '%s\n' "$fail13" | grep -q '^BAD\|Traceback' && (( n13 == 50 )); then
+  pass=$((pass+n13)); echo "  ok    p402c awk / sed programs that run a command, '.' at a command start, //dev/stdin, versioned interpreters: $n13 cases (8 mutations turn a row silent; 32 ask; 10 allow)"
+else bad=$((bad+1)); echo "  FAIL  p402c awk / sed / dot ($n13 ok): $(printf '%s\n' "$fail13" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
 # p402b: the `command -v NAME` lookup shortcut checked the xargs replace string only from `command` onward (seg[i:]), so a replace string that IS the wrapper word
 # before it (`xargs -I env env command -v -rf /etc/x` ran `rm -v -rf /etc/x`; sudo, nohup likewise) slipped through: three bypasses by the same shortcut. Now it applies only

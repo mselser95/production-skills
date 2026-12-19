@@ -2480,7 +2480,8 @@ def splice_continuations(text):
 INTERPRETERS = {"sh", "bash", "rbash", "dash", "zsh", "ksh", "mksh", "pdksh", "ash", "fish", "csh", "tcsh", "yash", "posh", "busybox", "perl", "ruby", "node", "nodejs", "deno", "bun",
                 "php", "lua", "tclsh", "rscript", "pwsh", "osascript", "source", "python", "python3"}  # lower-case: the basename is casefolded
 # versioned names (`bash-5.2`, `python3.11`, `perl5.38`, `zsh5`), an ENUMERATED shell list: never a generic `*sh` (`ssh`, `push`, `hash`, `flush`, `refresh` are not interpreters)
-INTERP_RE = re.compile(r"(?:r?bash|t?csh|k?sh|dash|zsh|a?sh|mksh|pdksh|fish|yash|posh)[-0-9.]+$|(?:python|perl|ruby|node|php|lua)[0-9.]*$")
+INTERPRETERS |= {"pypy", "pypy3", "luajit", "wish"}
+INTERP_RE = re.compile(r"(?:%s)(?:[-0-9.]*(?:(?<=[0-9])[tdm]|-dbg)?)$" % "|".join(sorted((re.escape(n) for n in INTERPRETERS if n not in ("source", "busybox")), key=len, reverse=True)))  # one list, versioned suffixes (`bash-5.2`, `python3.13t`, `tclsh8.6`); never a generic `*sh`
 HEREDOC_SHELLS = ("sh", "bash", "dash", "zsh", "ksh")
 STDIN_PATH_RE = re.compile(r"/dev/(?:stdin|fd/[0-9]+)|/proc/(?:self|[0-9]+)/fd/[0-9]+")
 
@@ -2504,18 +2505,65 @@ def interpreter_word(text):
     return None
 
 
+def is_stdin_path(w):
+    """`//dev/stdin` keeps its double slash through normpath on POSIX: collapse leading slashes first."""
+    return w.startswith("/") and STDIN_PATH_RE.fullmatch(os.path.normpath(re.sub(r"^/+", "/", w)).casefold()) is not None
+
+
 def stdin_word(text):
     """A stdin path (`/dev/stdin`, `/dev/fd/N`, `/proc/self/fd/N`, `/proc/PID/fd/N`; `//`, `/./`, `..`, a trailing `/`, case normalised), or `.` / `source` followed by `-` or `<(`."""
     t, words = _words(text)
     for w in words:
-        if w.startswith("/") and STDIN_PATH_RE.fullmatch(os.path.normpath(w).casefold()):
+        if is_stdin_path(w):
             return w
+    if re.search(r"(?:^|[;&|({`\n]|\b(?:then|do|else))\s*\.(?=\s|$)", t):  # `.` at a command start, whatever its operand: it runs a file the guard cannot read (`find . |` is an argument)
+        return "."
     if re.search(r"(?:^|[\s;&|({`])(?:\.|source)[ \t]+(?:--[ \t]+)?(?:<\(|-(?=[\s;&|)]|$))", t, re.I):
         return "."
     return None
 
 
+AWKS = {"awk", "gawk", "mawk", "nawk", "original-awk", "goawk"}
+SEDS = {"sed", "gsed"}
+AWK_EXEC_RE = re.compile(r"\bsystem\s*\(|[|]\s*getline\b|\bprintf?\b[^|;}\n]*(?<![|])[|](?![|])|[|]&")
+_SED_S_FLAG_E = re.compile(r"s(.)(?:(?!\1)[^\\\n]|\\.)*\1(?:(?!\1)[^\\\n]|\\.)*\1[0-9a-zA-Z]*e")
+_SED_E_CMD = re.compile(r"(?:^|[\s'\";{}!/$0-9,])e(?:[\s'\";}]|$)")
+
+
+def _awk_file_operand_is_stdin(words):
+    for i, w in enumerate(words):
+        op = None
+        if w in ("-f", "--file") and i + 1 < len(words):
+            op = words[i + 1]
+        elif w.startswith("--file="):
+            op = w[7:]
+        elif w.startswith("-f") and not w.startswith("--") and len(w) > 2:
+            op = w[2:]
+        if op is not None and (op == "-" or is_stdin_path(op)):
+            return True
+    return False
+
+
+def program_exec_word(text):
+    """awk-family: a program from stdin (`-f -`, `-f /dev/stdin`) or program text that runs a command (`system(`, `| getline`, `print |`, `|&`); sed: the GNU `e` command or `s///e` flag."""
+    t, words = _words(text)
+    for i, w in enumerate(words):
+        b = os.path.basename(w.rstrip("/")).casefold()
+        if b in AWKS:
+            if _awk_file_operand_is_stdin(words[i + 1:]) or AWK_EXEC_RE.search(text):
+                return b
+        elif b in SEDS:
+            j = text.casefold().find(w.casefold())
+            tail = text[j + len(w):] if j >= 0 else text
+            if _SED_S_FLAG_E.search(tail) or _SED_E_CMD.search(tail):
+                return b
+    return None
+
+
 def whole_line_stdin(text, feeds=None):
+    w = program_exec_word(text)
+    if w:
+        return R("the command line runs %s with a program that can execute a command or is read from stdin: the guard cannot read it" % w, "unparsed-stdin-interpreter", "unparsed", "an awk or sed program that runs a command", w)
     if feeds is None:
         feeds = stdin_feeds(text)
     if not feeds:

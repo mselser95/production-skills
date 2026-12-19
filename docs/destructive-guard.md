@@ -357,7 +357,7 @@ is the pre-p402 heredoc case: the whole line is `<shell> <<[-]WORD` (shell in `s
 body is judged as stdin-fed (any interpreter word in it asks, with no pipe needed). Bare `sudo -s` / `-i` / `--shell` / `--login` ask everywhere; `su` / `runuser` when the line
 feeds stdin (the corpus keeps a bare `su` allowed). A finding of any other rule outranks this ask. Held-out corpus: 422 -> 441
 asks of 1424 (19 new, every one a `bash ...` / `python3 ...` beside a pipe, `<` or `case`); `commands.tsv` and the recall
-corpus: no change.
+corpus: no change. Added after the neighbour probe (held-out 441 -> 442): with no pipe needed, an awk-family word (`awk gawk mawk nawk`, `busybox awk`) asks when a `-f` / `--file` operand is `-` or a stdin path, or its text holds `system(`, `| getline`, `print |` / `printf |` or `|&`; a `sed` / `gsed` asks for the GNU `e` command or an `s///e` flag. On a stdin-fed line a `.` at ANY command start asks whatever its operand (`find . |` is an argument); leading slashes of a stdin path are collapsed (`//dev/stdin`); the versioned-name pattern is derived from `INTERPRETERS` (suffix `t`/`d`/`m`/`-dbg`: `python3.13t`) plus `pypy pypy3 luajit wish`.
 
 ## p402b: the `command -v NAME` lookup shortcut under xargs
 
