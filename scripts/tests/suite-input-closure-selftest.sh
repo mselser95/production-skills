@@ -58,12 +58,23 @@ cat >suites/sibling-selftest.sh <<'S'
 # runs nothing else, but names a sibling suite in a message
 echo "see suites/chain-selftest.sh"
 S
+cat >suites/varenv-selftest.sh <<'S'
+X=$FOO
+cat "$X/data.txt"
+S
+cat >suites/home-selftest.sh <<'S'
+bash "$HOME/y.sh"
+S
+cat >suites/rootok-selftest.sh <<'S'
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$root/lib/c.sh"
+S
 echo unrelated >other/unrelated.txt
 printf 'w\n' >benchmarks/w.tsv
 
 TSV="$tmp/inputs.tsv"; WT="$tmp/w.tsv"; : >"$WT"; printf 'suites/chain-selftest.sh\t1\n' >"$WT"
 : >"$TSV"
-for s in chain invoke py dynamic glob gitls sibling; do printf 'suites/%s-selftest.sh\t.\n' "$s" >>"$TSV"; done
+for s in chain invoke py dynamic glob gitls sibling varenv home rootok; do printf 'suites/%s-selftest.sh\t.\n' "$s" >>"$TSV"; done
 run() { python3 -I -B "$sic" --root "$fx" --tsv "$TSV" --weights "$WT" "$@"; }
 row() { run "$1" 2>/dev/null | awk -F'\t' -v s="$1" '$1==s'; }
 has() { [[ ";$1;" == *";$2;"* ]]; }
@@ -81,6 +92,14 @@ for s in dynamic glob gitls; do
 done
 p="$(row suites/sibling-selftest.sh | cut -f2)"
 has "$p" suites/chain-selftest.sh && ! has "$p" lib/c.sh && pass "a sibling selftest named in a message is an input but is not followed" || fail "sibling" "$p"
+
+# an unbindable variable path forces `.` (an env var or a value from outside the repo is an input the scan cannot name)
+for s in varenv home; do
+  r="$(row suites/$s-selftest.sh)"
+  [[ "$(cut -f2 <<<"$r")" == "." && "$(cut -f3 <<<"$r")" == *"unresolved variable path"* ]] && pass "$s: an unresolved \$VAR path forces \`.\` with its reason" || fail "$s unresolved var" "$r"
+done
+p="$(row suites/rootok-selftest.sh | cut -f2)"
+has "$p" lib/c.sh && pass "source \"\$root/lib.sh\" with root bound from BASH_SOURCE still resolves" || fail "root var resolves" "$p"
 
 # --check-measured
 printf 'suites/chain-selftest.sh\tsuites/chain-selftest.sh\tlib/a.sh\n' >"$TSV"
@@ -105,6 +124,16 @@ open(sys.argv[2], "w").write(s.replace(a, "                pass", 1))
 PY
   out="$(SIC="$mut" bash "$self" 2>&1)"
   grep -q '^FAIL source chain' <<<"$out" && pass "mutation: dropping the transitive-source step turns the chain case RED" || fail "mutation not RED" "$(tail -n 3 <<<"$out")"
+  mut2="$tmp/mut2.py"
+  python3 -I -B - "$sic" "$mut2" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+a = "    for w in unresolved_paths(body):"
+assert a in s, "mutation anchor moved"
+open(sys.argv[2], "w").write(s.replace(a, "    for w in []:", 1))
+PY
+  out="$(SIC="$mut2" bash "$self" 2>&1)"
+  grep -q '^FAIL varenv unresolved var' <<<"$out" && grep -q '^FAIL home unresolved var' <<<"$out" && pass "mutation: dropping the unresolved-variable rule turns the varenv and home cases RED" || fail "mutation 2 not RED" "$(tail -n 3 <<<"$out")"
 fi
 echo "$ok ok, $bad failed"
 [[ $bad == 0 && $ok -gt 0 ]]

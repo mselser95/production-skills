@@ -16,6 +16,9 @@ token that names an existing repo path counts, also inside a fixture heredoc.
 The proposal stays `.` (with the reason printed) when a read cannot be bounded statically: a glob over the repo root,
 `find`/`grep -r`/`ls` over the root, `git ls-files|grep` and `git -C <repo root var>`, `--show-toplevel`, or a closure
 wider than --max-files.
+A path-shaped word with a variable the tool cannot bind to the repo (an env var such as $HOME, `X=$FOO`, a command's output)
+also stays `.`, reason `unresolved variable path: <word>`: reading it is an input the text scan cannot name. Bound safely:
+$root/$here-style names, `dirname BASH_SOURCE`/`$0`, positional args, mktemp scratch, literals and other bound variables.
 
 USAGE
   suite-input-closure.py [--root DIR] [--tsv FILE] [--weights FILE] [--commits N] [--max-files N]
@@ -46,6 +49,64 @@ RUN = re.compile(r"[\x00\w@.+*?/\[\]-]+")
 IMPORT = re.compile(r"^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w., ]+))", re.M)
 GIT_CMD = re.compile(r"(?<![\w./-])git\s+(?:-[A-Za-z]\s+\S+\s+)*[a-z-]+")
 MAKE_CMD = re.compile(r"(?<![\w./-])make\s")
+
+SAFE_NAMES = {"root", "ROOT", "here", "HERE", "repo", "REPO", "ROOT_DIR", "repo_root", "REPO_ROOT", "SCRIPT_DIR", "script_dir",
+              "BASH_SOURCE"}
+VARALT = VAR.pattern + r"|`[^`]*`"
+PATHWORD = re.compile(r"(?:[\w@.+*?/\[\]-]|" + VARALT + r")+")
+ASSIGN = re.compile(r"(?:^|[\s;&|(])(?:(?:local|export|declare|readonly|typeset)\s+(?:-\w+\s+)*)?([A-Za-z_]\w*)\+?=([^\n]*)", re.M)
+
+
+def var_names(s):
+    s = DEFAULT.sub("", s)
+    return [a or b for a, b in re.findall(r"\$\{?[#!]?(\w+)|\$([@*?#!-])", s)]
+
+
+def value_safe(val, safe):
+    """A value binds to the repo (or to scratch under mktemp, which is not an input) when it comes from this file's own
+    location, a literal, or other safe variables. An env var, a command's output or a positional-less unknown is not."""
+    if "mktemp" in val or re.search(r"BASH_SOURCE|\$\{?0\b", val):
+        return True
+    names = var_names(val)
+    cs = "$(" in val.replace("$((", "") or "`" in val
+    if cs and not names:
+        return False
+    return all(n.isdigit() or not n[0].isalpha() and n != "_" or n in safe for n in names)
+
+
+def safe_vars(body):
+    assigns = {}
+    for m in ASSIGN.finditer(body):
+        assigns.setdefault(m.group(1), []).append(m.group(2))
+    safe = set(n for n in SAFE_NAMES if n not in assigns)
+    changed = True
+    while changed:
+        changed = False
+        for n, vals in assigns.items():
+            if n not in safe and all(value_safe(v, safe) for v in vals):
+                safe.add(n)
+                changed = True
+    return safe
+
+
+def unresolved_paths(body):
+    """Path-shaped words that carry a variable expansion the tool cannot bind to the repo: reading them is an input the
+    text scan cannot name (an env var, a command's output), so the suite's proposal must stay `.`."""
+    safe = safe_vars(body)
+    seen = []
+    for m in PATHWORD.finditer(body):
+        w = m.group(0)
+        vs = [v.group(0) for v in re.finditer(VARALT, w)]
+        if not vs:
+            continue
+        lit = re.sub(VARALT, "", w)
+        if "/" not in lit and not lit.endswith((".sh", ".py", ".tsv", ".md", ".yaml", ".yml", ".json", ".txt", ".toml", ".mk", ".cfg")):
+            continue
+        if all(v.startswith("$((") or value_safe(v, safe) for v in vs) and w not in seen:
+            continue
+        if w not in seen:
+            seen.append(w)
+    return seen
 
 
 def norm(p):
@@ -142,6 +203,8 @@ def candidates(repo, rel_file, text, py):
                 and rest.split("/")[0] in repo.dirs and not rest.startswith(("tmp/", "tests/"))):
             # a script path that does not exist today: a failed stat is an input too (creating it changes the result)
             found.setdefault(norm(rest), "f")
+    for w in unresolved_paths(body):
+        reasons.append("unresolved variable path: %s" % w)
     for pat, why in DYNAMIC_LINE:
         if pat.search(body):
             reasons.append(why)
