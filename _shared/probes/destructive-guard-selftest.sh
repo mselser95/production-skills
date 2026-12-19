@@ -415,7 +415,7 @@ H2 = [('return (i + 1 if j + 1 < len(w) else i + 2), True, rep', 'return i + 1, 
 H3 = [('if not why and (inexact or (alt is None and (stopped or', 'if not why and ((alt is None and (stopped or'),
       ('stopped = inexact  #', 'stopped = False  #'),
       ('(inexact or base(rest[0]) not in CHECKED)', '(base(rest[0]) not in CHECKED)')]
-H4 = [('if replstr and rest and rest[0] in replstr:', 'if False:')]
+H4 = [("XARGS_STDIN if any(r in w for r in replstr) else w for w in seg[i:]", "XARGS_STDIN if any(r in w for r in replstr) and k else w for k, w in enumerate(seg[i:])")]
 H5 = [('return bool({"n", "i"} & {clobber_last(opts)})', 'return bool({"n", "i", "--no-clobber", "--interactive"} & set(opts))')]
 rows = [("1 sudo --user git", 'sudo --user git $CMD -rf /etc/x', H1),
         ("1 sudo --group docker", 'sudo --group docker $CMD -rf /etc/x', H1),
@@ -532,9 +532,10 @@ if ! printf '%s\n' "$fail9" | grep -q '^BAD\|Traceback' && (( n9 == 18 )); then
   pass=$((pass+n9)); echo "  ok    p346d inexact blocks every shortcut: $n9 cases (8 rows ask and are muted by removing the guard; 5 ordinary uses allow; 5 chains ask)"
 else bad=$((bad+1)); echo "  FAIL  p346d inexact shortcut ($n9 ok): $(printf '%s\n' "$fail9" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
-# p346e: an active xargs replace string is an UNKNOWN program wherever it appears, checked BEFORE any wrapper branch. `xargs -I command
-# command -v -rf /etc/x` ran `rm -v -rf /etc/x` (stdin fills the replace string) but the loop read `command` as the wrapper and took the
-# `command -v` shortcut. Each row asks, and is allowed again when the check at the top of the unwrap() loop is disabled in the SOURCE.
+# p346e: an active xargs replace string makes EVERY later word of that xargs command line that CONTAINS it (a SUBSTRING: xargs substitutes inside
+# words) a value read from stdin, handled as an unknown variable: program, wrapper arguments, operands, `sh -c` bodies. `xargs -I command command
+# -v -rf /etc/x` ran `rm -v -rf /etc/x`; `xargs -I D rm -rf D` removed /etc. The replace strings are tracked from the FIRST xargs that defines one
+# to the end of the segment (a nested xargs cannot reset them). Each SUBSTRING row asks, and is allowed again when the marking is narrowed to whole-word equality.
 fail10=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
@@ -546,32 +547,38 @@ def load(text, name):
     m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
     return m
 good = load(src, "dg10_good")
-old = '        if replstr and t in replstr and (b in WRAPPER_WORDS'
+old = 'XARGS_STDIN if any(r in w for r in replstr) else w'
 assert src.count(old) == 1
-mut = load(src.replace(old, '        if False and replstr and t in replstr and (b in WRAPPER_WORDS'), "dg10_mut")
+mut = load(src.replace(old, 'XARGS_STDIN if w in replstr else w'), "dg10_mut")
 P = "/Users/x/proj"
-rows = [("replace string command", "echo rm | xargs -I command command -v -rf /etc/x"),
-        ("replace string env", "echo rm | xargs -I env env /etc/x -rf"),
-        ("replace string sudo", "echo rm | xargs -I sudo sudo /etc/x -rf"),
-        ("replace string time", "echo rm | xargs -I time time /etc/x -rf"),
-        ("-i attached string command", "echo rm | xargs -icommand command -v -rf /etc/x"),
-        ("--replace= string", "echo rm | xargs --replace=command command -v -rf /etc/x")]
+rows = [("operand inside a path", "echo /etc | xargs -I D rm -rf D/x"),
+        ("substring program word", "echo rm | xargs -I command /bin/command -v -rf /etc/x"),
+        ("substring inside program name", "echo m | xargs -I X rX -rf /etc/x"),
+        ("sh -c body", "echo '-rf /etc' | xargs -I A sh -c 'rm A'"),
+        ("nested xargs, outer string in a path", "echo /etc | xargs -I D xargs -I E rm -rf D/x"),
+        ("nested xargs redefines nothing of the outer", "echo /etc | xargs -I D xargs -n1 rm -rf D/x"),
+        ("-iSTR substring", "echo /etc | xargs -iD rm -rf D/x"),
+        ("--replace=STR substring", "echo /etc | xargs --replace=D rm -rf D/x")]
 for name, cmd in rows:
     base_ok = good.decide(cmd, P) is not None
     red = mut.decide(cmd, P) is None
-    print("%s %s base-asks=%s check-removed-allows=%s" % ("OK" if base_ok and red else "BAD", name, base_ok, red))
-# the replace string reaching a wrapper's argument or the program slot as a non-wrapper word: asked by the after-loop checks, not muted above
-for cmd in ["echo rm | xargs -i {} command -v -rf /etc/x", "echo rm | xargs -i env {} -rf /etc/x", "echo a | xargs -I X sudo -u X ls",
-            "echo a | xargs -I X timeout X ls", "echo a | xargs -I X X -rf /etc/x"]:
-    print("%s replace string in a later slot asks: %s" % ("OK" if good.decide(cmd, P) is not None else "BAD", cmd))
+    print("%s %s base-asks=%s whole-word-allows=%s" % ("OK" if base_ok and red else "BAD", name, base_ok, red))
+# whole-word and wrapper shapes: asked by both versions
+for cmd in ["echo /etc | xargs -I D rm -rf D", "echo rm | xargs -I command command -v -rf /etc/x", "echo rm | xargs -I env env /etc/x -rf",
+            "echo rm | xargs -I sudo sudo /etc/x -rf", "echo rm | xargs -I time time /etc/x -rf", "echo rm | xargs -icommand command -v -rf /etc/x",
+            "echo rm | xargs --replace=command command -v -rf /etc/x", "echo rm | xargs -i {} command -v -rf /etc/x", "echo rm | xargs -i env {} -rf /etc/x",
+            "echo a | xargs -I X sudo -u X ls", "echo a | xargs -I X timeout X ls", "echo a | xargs -I X X -rf /etc/x",
+            "echo /etc | xargs -I D xargs -I E rm -rf D"]:
+    print("%s replace string asks: %s" % ("OK" if good.decide(cmd, P) is not None else "BAD", cmd))
 for cmd in ["echo rm | xargs -i command command -v -rf /etc/x",  # -i alone replaces `{}`: `command` is a literal word, a lookup
-            "echo a | xargs -I{} ls {}", "echo a | xargs -n1 ls", "echo a | xargs -I X command -v X"]:
+            "echo a | xargs -I{} ls {}", "echo a | xargs -n1 ls", "echo a | xargs -I X command -v X",
+            "echo a | xargs -I X echo X", "find . -name '*.o' | xargs -I F ls F"]:
     print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
 PY
 )
 n10=$(printf '%s\n' "$fail10" | grep -c '^OK ')
-if ! printf '%s\n' "$fail10" | grep -q '^BAD\|Traceback' && (( n10 == 15 )); then
-  pass=$((pass+n10)); echo "  ok    p346e xargs replace string is an unknown program: $n10 cases (6 rows ask and are muted by removing the check; 5 later-slot rows ask; 4 ordinary uses allow)"
+if ! printf '%s\n' "$fail10" | grep -q '^BAD\|Traceback' && (( n10 == 27 )); then
+  pass=$((pass+n10)); echo "  ok    p346e xargs replace string is an unknown program: $n10 cases (8 substring rows ask and are muted by whole-word matching; 13 whole-word and wrapper rows ask; 6 ordinary uses allow)"
 else bad=$((bad+1)); echo "  FAIL  p346e xargs replace string ($n10 ok): $(printf '%s\n' "$fail10" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
