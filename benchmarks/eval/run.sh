@@ -76,6 +76,24 @@ HOSTS="stub codex claude"
 [[ "$rep" =~ ^[0-9]+$ ]] || die "--rep must be an integer"
 [[ -n "$out" || $preflight -eq 1 ]] || die "--out is required"
 task="$(cd "$task" && pwd)"
+# BUDGET GUARD (p385): a paid cell (host claude/codex, not --preflight) of a task of the REAL corpus runs only (a) under ext-ab.sh, which sets
+# EVAL_EXTAB_TOKEN to a run it began in the prereg's spend ledger EVAL_SPEND_LEDGER (lib/ledger.py verify: begun, not ended), or (b) with
+# EVAL_UNBUDGETED_SINGLE_CELL=1 + EVAL_PREREG: warns and appends the cell, at its max_budget_usd, to the same ledger. EXEMPT (documented): the stub host
+# (no spend), --preflight (runs nothing), and a task dir outside benchmarks/eval/corpus (the selftests' throwaway dirs). Guards accident, not forgery.
+real_corpus_dir="$(cd "$here/corpus" 2>/dev/null && pwd -P)"
+if [[ $preflight -eq 0 && "$host" != stub && -n "$real_corpus_dir" ]]; then
+  case "$(cd "$task" && pwd -P)" in "$real_corpus_dir"/*)
+    if [[ -n "${EVAL_EXTAB_TOKEN:-}" && -n "${EVAL_SPEND_LEDGER:-}" ]] && python3 -I -B "$here/lib/ledger.py" verify "$EVAL_SPEND_LEDGER" "$EVAL_EXTAB_TOKEN" 2>/dev/null; then :
+    elif [[ "${EVAL_UNBUDGETED_SINGLE_CELL:-0}" == 1 && -n "${EVAL_PREREG:-}" ]]; then
+      ub_ledger="$(python3 -I -B "$here/lib/ledger.py" path "$EVAL_PREREG")" || exit 2
+      ub_cap="$(python3 -I -B "$here/lib/jget.py" "$task/task.json" max_budget_usd)" || die "task.json has no max_budget_usd"
+      python3 -I -B "$here/lib/ledger.py" single "$ub_ledger" "$(basename "$task")" "$ub_cap" || die "EVAL_UNBUDGETED_SINGLE_CELL: the spend ledger refused the cell"
+      echo "run.sh: WARNING: EVAL_UNBUDGETED_SINGLE_CELL=1 -- $(basename "$task") runs OUTSIDE ext-ab's cost gate; ledgered at USD $ub_cap in $ub_ledger" >&2
+    else
+      die "REFUSING a paid cell of a real-corpus task outside ext-ab.sh (its cost gate and spend ledger): run it through ext-ab.sh, or set EVAL_UNBUDGETED_SINGLE_CELL=1 with EVAL_PREREG=<prereg.yaml>"
+    fi ;;
+  esac
+fi
 export EVAL_TASK_DIR="$task"   # read by the claude adapter: the seatbelt profile denies reads of it
 if [[ $preflight -eq 0 ]]; then case "$out" in /*) ;; *) out="$PWD/$out" ;; esac; mkdir -p "$(dirname "$out")"
   cells_base="${out%.jsonl}"; [[ "$cells_base" != "$out" ]] || cells_base="$out.run"   # never the results file itself, whatever --out is called

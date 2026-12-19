@@ -99,7 +99,7 @@ out="$(est gate "$tmp/nohist.yaml" "$H" --margin 1.0 --run-cap 999)"; want "gate
 out="$(est gate "$tmp/ok.yaml" "$tmp/absent.jsonl" --margin 1.0 --run-cap 999)"; want "gate: no history file -> REFUSED" 2 "$?" "$out" "REFUSED"
 : >"$tmp/empty.jsonl"; out="$(est gate "$tmp/ok.yaml" "$tmp/empty.jsonl" --margin 1.0 --run-cap 999)"; want "gate: an empty history -> REFUSED" 2 "$?" "$out" "no history"
 # MUT:no-cap-compare -- the comparison removed: the over-cap run passes
-mkdir -p "$tmp/m3"; cp -R "$E/lib" "$tmp/m3/lib"; sed 's/if e\["est_p90"\] > rc_ + 1e-9:/if False:/' "$E/estimate_cost.py" >"$tmp/m3/estimate_cost.py"
+mkdir -p "$tmp/m3"; cp -R "$E/lib" "$tmp/m3/lib"; sed 's/if prior + e\["est_p90"\] > rc_ + 1e-9:/if False:/' "$E/estimate_cost.py" >"$tmp/m3/estimate_cost.py"
 cmp -s "$E/estimate_cost.py" "$tmp/m3/estimate_cost.py" && fail "MUT:no-cap-compare did not apply" ""
 out="$(EST="$tmp/m3/estimate_cost.py" gate --run-cap 3.0)"; rc=$?
 [[ $rc -eq 0 ]] && pass "MUT:no-cap-compare lets the over-cap run through (rc 0), so the 'estimate > run cap -> REFUSED' case above is RED on it" || fail "MUT:no-cap-compare still refused" "$out"
@@ -140,7 +140,7 @@ mkg() { # <name> [ext-ab.sh to use]: a scratch eval tree with one corpus task, i
   echo '{"max_budget_usd": 2.0}' >"$X/corpus/prod-spec/t1/task.json"; echo '#!/bin/sh' >"$X/corpus/prod-spec/t1/grade.sh"
   echo p >"$X/corpus/prod-spec/t1/controls/positive.md"; echo n >"$X/corpus/prod-spec/t1/controls/negative.md"
   python3 -I -B "$X/lib/prereg.py" template "$X/corpus" "h" arm 1 claude 2026-12-17 prod-spec/t1 >"$X/prereg.yaml"; echo "$X"; }
-printf '{"task": "t1", "skill": "prod-spec", "kind": "plan-x", "arm": "skill", "rep": 1, "cost_usd": 1.0}\n' >"$tmp/gh.jsonl"
+for _i in 1 2 3; do printf '{"task": "t1", "skill": "prod-spec", "kind": "plan-x", "arm": "skill", "rep": 1, "cost_usd": 1.0}\n'; done >"$tmp/gh.jsonl"   # 3 rows: the least MIN_HISTORY accepts
 # 1 task x 2 arms x n 1 = 2 cells, history 1.0 per cell, margin 1.2 -> p90 estimate USD 2.40
 ea() { # <X> <cap> [env...]: run ext-ab.sh with the prereg and the history
   local X="$1" c="$2"; shift 2; (cd "$X" && env EVAL_LIVE=1 EVAL_PREREG="$X/prereg.yaml" "$@" bash "$X/ext-ab.sh" "$tmp/gout.jsonl" "$c" 1 -- "$X/corpus/prod-spec/t1" 2>&1); }
@@ -151,8 +151,98 @@ out="$(ea "$X" 2.0 EVAL_COST_HISTORY="$tmp/gh.jsonl")"
 out="$(ea "$X" 3.5)"; [[ "$out" == *"REFUSING -- set EVAL_COST_HISTORY"* && "$out" != *STUBRAN* ]] && pass "ext-ab.sh e2e: no EVAL_COST_HISTORY is REFUSED before run.sh" || fail "ext-ab e2e no history" "$out"
 : >"$tmp/gempty.jsonl"; out="$(ea "$X" 3.5 EVAL_COST_HISTORY="$tmp/gempty.jsonl")"; [[ "$out" == *"REFUSING"* && "$out" != *STUBRAN* ]] && pass "ext-ab.sh e2e: an uncomputable estimate (empty history) is REFUSED before run.sh" || fail "ext-ab e2e empty history" "$out"
 # MUT:no-gate-call -- the gate call in ext-ab.sh replaced by `true`: the over-cap run starts
-sed 's|python3 -I -B "\$here/estimate_cost.py" gate|true|' "$E/ext-ab.sh" >"$tmp/ext-ab.m5.sh"
+sed 's|python3 -I -B "\$here/estimate_cost.py" gate|echo 0 >"$estf"; true|' "$E/ext-ab.sh" >"$tmp/ext-ab.m5.sh"
 cmp -s "$E/ext-ab.sh" "$tmp/ext-ab.m5.sh" && fail "MUT:no-gate-call did not apply" ""
 X="$(mkg g2 "$tmp/ext-ab.m5.sh")"; out="$(ea "$X" 2.0 EVAL_COST_HISTORY="$tmp/gh.jsonl")"
 [[ "$out" == *STUBRAN* ]] && pass "MUT:no-gate-call in ext-ab.sh starts the over-cap run (the e2e REFUSED case above is RED on it)" || fail "MUT:no-gate-call still refused" "$out"
+# ===== p385 validator fixes =====
+# --- 1. --cap / --margin: refuse non-finite, <= 0 cap, margin < 1.0 (the documented minimum: a margin only inflates) ---
+for bad in "--cap 0" "--cap -1" "--cap nan" "--cap inf" "--margin 0" "--margin 0.5" "--margin nan" "--margin -1"; do
+  out="$(est estimate "$tmp/ok.yaml" "$H" --margin 1.0 --cap 1.0 $bad)"; want "refused: $bad" 2 "$?" "$out" "REFUSED -- --"
+done
+out="$(est gate "$tmp/c.yaml" "$tmp/hist-bad.jsonl" --margin 1.0 --cap nan --run-cap 99)"; want "gate: --cap nan with a negative history cost no longer passes" 2 "$?" "$out" "--cap must be a finite number > 0"
+out="$(est gate "$tmp/c.yaml" "$tmp/hist-bad.jsonl" --margin 1.0 --cap 1.0 --run-cap 0)"; want "gate: --run-cap 0 -> REFUSED" 2 "$?" "$out" "finite --run-cap"
+mkdir -p "$tmp/m6"; cp -R "$E/lib" "$tmp/m6/lib"; sed 's/if not (math.isfinite(opt\["--cap"\]) and opt\["--cap"\] > 0):/if False:/' "$E/estimate_cost.py" >"$tmp/m6/estimate_cost.py"
+cmp -s "$E/estimate_cost.py" "$tmp/m6/estimate_cost.py" && fail "MUT:no-cap-validation did not apply" ""
+out="$(EST="$tmp/m6/estimate_cost.py" est gate "$tmp/c.yaml" "$tmp/hist-bad.jsonl" --margin 1.0 --cap 0 --run-cap 99)"; rc=$?
+[[ $rc -eq 0 ]] && pass "MUT:no-cap-validation lets --cap 0 through the gate (rc 0), so the cap cases above are RED on it" || fail "MUT:no-cap-validation still refused" "$out"
+mkdir -p "$tmp/m7"; cp -R "$E/lib" "$tmp/m7/lib"; sed 's/opt\["--margin"\] >= MIN_MARGIN/True/' "$E/estimate_cost.py" >"$tmp/m7/estimate_cost.py"
+cmp -s "$E/estimate_cost.py" "$tmp/m7/estimate_cost.py" && fail "MUT:no-margin-floor did not apply" ""
+out="$(EST="$tmp/m7/estimate_cost.py" est estimate "$tmp/ok.yaml" "$H" --margin 0.5 --cap 1.0)"; rc=$?
+[[ $rc -eq 0 ]] && pass "MUT:no-margin-floor accepts --margin 0.5 (rc 0), so the margin cases above are RED on it" || fail "MUT:no-margin-floor still refused" "$out"
+# --- 3. history: >= 3 rows per family used; rows disagreeing on a (skill, task) family refused ---
+python3 -I -B - "$tmp" <<'PYEND'
+import json, sys
+d = sys.argv[1]
+row = lambda k, c: {"task": "c", "skill": "prod-spec", "kind": k, "arm": "skill", "rep": 1, "cost_usd": c}
+w = lambda n, rs: open(d + "/" + n, "w").write("\n".join(json.dumps(r) for r in rs) + "\n")
+w("hist-thin.jsonl", [row("plan-x", 0.1), row("plan-x", 0.1)])
+w("hist-conflict.jsonl", [row("plan-x", 0.1)] * 3 + [row("scaffold", 0.1)] * 3)
+w("hist-same-name.jsonl", [row("plan-x", 0.1)] * 3 + [{"task": "c", "skill": "prod-new", "kind": "scaffold", "arm": "skill", "rep": 1, "cost_usd": 0.1}] * 3)
+PYEND
+out="$(est estimate "$tmp/c.yaml" "$tmp/hist-thin.jsonl" --margin 1.0 --cap 1.0)"; want "history: 2 rows for a family -> REFUSED (minimum 3)" 2 "$?" "$out" "fewer than 3 history rows for prod-spec:other (2 rows)"
+out="$(est gate "$tmp/c.yaml" "$tmp/hist-thin.jsonl" --margin 1.0 --cap 1.0 --run-cap 99)"; want "history: the gate refuses a thin history too" 2 "$?" "$out" "fewer than 3"
+out="$(est estimate "$tmp/c.yaml" "$tmp/hist-conflict.jsonl" --margin 1.0 --cap 1.0)"; want "history: rows disagreeing on one task's family -> REFUSED" 2 "$?" "$out" "disagree on the family of prod-spec/c"
+out="$(est estimate "$tmp/c.yaml" "$tmp/hist-same-name.jsonl" --margin 1.0 --cap 1.0)"; want "history: the same task name under two skills is keyed apart (3 rows each, ok)" 0 "$?" "$out" "prod-spec:other"
+mkdir -p "$tmp/m8"; cp -R "$E/lib" "$tmp/m8/lib"; sed 's/^MIN_HISTORY = 3/MIN_HISTORY = 1/' "$E/estimate_cost.py" >"$tmp/m8/estimate_cost.py"
+cmp -s "$E/estimate_cost.py" "$tmp/m8/estimate_cost.py" && fail "MUT:no-min-history did not apply" ""
+out="$(EST="$tmp/m8/estimate_cost.py" est estimate "$tmp/c.yaml" "$tmp/hist-thin.jsonl" --margin 1.0 --cap 1.0)"; [[ $? -eq 0 ]] && pass "MUT:no-min-history accepts a 2-row history, so the thin-history cases are RED on it" || fail "MUT:no-min-history still refused" "$out"
+mkdir -p "$tmp/m9"; cp -R "$E/lib" "$tmp/m9/lib"; sed 's/tf.setdefault(k, f) != f/tf.__setitem__(k, f) or False/' "$E/estimate_cost.py" >"$tmp/m9/estimate_cost.py"
+cmp -s "$E/estimate_cost.py" "$tmp/m9/estimate_cost.py" && fail "MUT:last-row-wins did not apply" ""
+out="$(EST="$tmp/m9/estimate_cost.py" est estimate "$tmp/c.yaml" "$tmp/hist-conflict.jsonl" --margin 1.0 --cap 1.0)"; [[ $? -eq 0 ]] && pass "MUT:last-row-wins accepts the conflicting rows, so the conflict case is RED on it" || fail "MUT:last-row-wins still refused" "$out"
+# --- 2. the cumulative per-prereg spend ledger, end to end through ext-ab.sh (a stub run.sh that SPENDS 1.0 per cell and verifies its token) ---
+spendstub() { cat >"$1/run.sh" <<'STUB'
+#!/usr/bin/env bash
+o="" ; while [[ $# -gt 0 ]]; do [[ "$1" == --out ]] && o="$2"; shift; done
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+python3 -I -B "$here/lib/ledger.py" verify "$EVAL_SPEND_LEDGER" "$EVAL_EXTAB_TOKEN" && echo TOKENOK >&2
+echo "STUBRAN" >&2
+printf '{"task": "t1", "arm": "x", "rep": 1, "cost_usd": 1.0}\n' >>"$o"
+STUB
+}
+eb() { # <X> <out-name> <cap> [env...]
+  local X="$1" o="$2" c="$3"; shift 3; (cd "$X" && env EVAL_LIVE=1 EVAL_PREREG="$X/prereg.yaml" EVAL_COST_HISTORY="$tmp/gh.jsonl" "$@" bash "$X/ext-ab.sh" "$tmp/$o" "$c" 1 -- "$X/corpus/prod-spec/t1" 2>&1); }
+X="$(mkg l1)"; spendstub "$X"
+out="$(eb "$X" l1a.jsonl 4.0)"
+[[ "$out" == *TOKENOK* && "$out" == *"spent=2.0000"* ]] && pass "ledger: run 1 (estimate 2.40 <= cap 4.00) runs; the stub run.sh sees a valid run token; spent 2.00" || fail "ledger run 1" "$out"
+L="$X/prereg.yaml.spend.jsonl"
+[[ "$(python3 -I -B "$X/lib/ledger.py" prior "$L")" == "2.0000" ]] && pass "ledger: the ledger sits beside the prereg and records 2.00 spent by run 1" || fail "ledger prior" "$(cat "$L" 2>&1)"
+out="$(eb "$X" l1b.jsonl 4.0)"
+[[ "$out" == *"prior spend USD 2.00 + p90 estimate USD 2.40 exceeds the run cap USD 4.00"* && "$out" != *STUBRAN* ]] && pass "ledger: run 2 with a NEW out file is REFUSED (2.00 + 2.40 > 4.00): a new out does not reset spent" || fail "ledger run 2 new out" "$out"
+rm -f "$L"
+out="$(eb "$X" l1c.jsonl 50)"
+[[ "$out" == *"deleted ledger"* && "$out" != *STUBRAN* ]] && pass "ledger: a deleted ledger (run-start marker present) is REFUSED, even under a huge cap" || fail "ledger deleted" "$out"
+# mutants: the gate call without --ledger (spend resets), and a ledger that ignores its marker
+sed 's| --ledger "\$ledger" --est-file| --est-file|' "$E/ext-ab.sh" >"$tmp/ext-ab.m10.sh"; cmp -s "$E/ext-ab.sh" "$tmp/ext-ab.m10.sh" && fail "MUT:no-ledger-in-gate did not apply" ""
+X="$(mkg l2 "$tmp/ext-ab.m10.sh")"; spendstub "$X"; eb "$X" l2a.jsonl 4.0 >/dev/null; out="$(eb "$X" l2b.jsonl 4.0)"
+[[ "$out" == *STUBRAN* ]] && pass "MUT:no-ledger-in-gate lets run 2 (new out) spend again (the ledger case is RED on it)" || fail "MUT:no-ledger-in-gate still refused" "$out"
+mkdir -p "$tmp/m11"; sed 's/        if os.path.exists(sent):/        if False:/' "$E/lib/ledger.py" >"$tmp/m11/ledger.py"; cmp -s "$E/lib/ledger.py" "$tmp/m11/ledger.py" && fail "MUT:marker-ignored did not apply" ""
+X="$(mkg l3)"; spendstub "$X"; cp "$tmp/m11/ledger.py" "$X/lib/ledger.py"; eb "$X" l3a.jsonl 50 >/dev/null; rm -f "$X/prereg.yaml.spend.jsonl"; out="$(eb "$X" l3b.jsonl 50)"
+[[ "$out" == *STUBRAN* ]] && pass "MUT:marker-ignored accepts a deleted ledger (the deleted-ledger case is RED on it)" || fail "MUT:marker-ignored still refused" "$out"
+# an empty EVAL_COST_HISTORY is refused like an unset one, before run.sh
+X="$(mkg g9)"; out="$(ea "$X" 3.5 EVAL_COST_HISTORY=)"; [[ "$out" == *"REFUSING -- set EVAL_COST_HISTORY"* && "$out" != *STUBRAN* ]] && pass "ext-ab.sh e2e: an EMPTY EVAL_COST_HISTORY is REFUSED before run.sh" || fail "ext-ab e2e empty-string history" "$out"
+# --- 4. run.sh refuses a paid real-corpus cell outside ext-ab.sh (guard only: the copy is cut right after the guard, no host, no model) ---
+mkr() { # <name> [run.sh source]: a scratch eval tree whose run.sh ends at the guard
+  local X="$tmp/$1/benchmarks/eval"; mkdir -p "$X/lib" "$X/corpus/prod-spec/t1"; cp "$E"/lib/* "$X/lib/"; echo '{"max_budget_usd": 2.0}' >"$X/corpus/prod-spec/t1/task.json"
+  awk '/^export EVAL_TASK_DIR/{print "echo GUARD-PASSED"; exit} {print}' "${2:-$E/run.sh}" >"$X/run.sh"; echo "$X"; }
+rr() { local X="$1"; shift; (cd "$X" && env "$@" 2>&1); }
+X="$(mkr r1)"; mkdir -p "$tmp/thr2/prod-spec/t9"; echo '{"max_budget_usd": 1.0}' >"$tmp/thr2/prod-spec/t9/task.json"
+RT="$X/corpus/prod-spec/t1"; RA=(--arm skill --rep 1 --out "$tmp/r.jsonl")
+out="$(rr "$X" bash "$X/run.sh" --task "$RT" "${RA[@]}" --host claude)"; want "run.sh: a real-corpus cell run directly is REFUSED" 2 "$?" "$out" "REFUSING a paid cell of a real-corpus task outside ext-ab.sh"
+out="$(rr "$X" bash "$X/run.sh" --task "$RT" "${RA[@]}" --host stub)"; want "run.sh: the stub host (no spend) is exempt" 0 "$?" "$out" "GUARD-PASSED"
+out="$(rr "$X" bash "$X/run.sh" --task "$RT" "${RA[@]}" --host claude --preflight)"; want "run.sh: --preflight (runs nothing) is exempt" 0 "$?" "$out" "GUARD-PASSED"
+out="$(rr "$X" bash "$X/run.sh" --task "$tmp/thr2/prod-spec/t9" "${RA[@]}" --host claude)"; want "run.sh: a throwaway task dir outside the corpus is exempt (the selftests' path)" 0 "$?" "$out" "GUARD-PASSED"
+LG="$tmp/r-ledger.jsonl"; tok="$(python3 -I -B "$E/lib/ledger.py" begin "$LG" o 0 1 5)"
+out="$(rr "$X" EVAL_EXTAB_TOKEN="$tok" EVAL_SPEND_LEDGER="$LG" bash "$X/run.sh" --task "$RT" "${RA[@]}" --host claude)"; want "run.sh: a begun ext-ab run token passes" 0 "$?" "$out" "GUARD-PASSED"
+out="$(rr "$X" EVAL_EXTAB_TOKEN="bogus" EVAL_SPEND_LEDGER="$LG" bash "$X/run.sh" --task "$RT" "${RA[@]}" --host claude)"; want "run.sh: an unknown token is REFUSED" 2 "$?" "$out" "REFUSING a paid cell"
+python3 -I -B "$E/lib/ledger.py" end "$LG" "$tok" 0 1
+out="$(rr "$X" EVAL_EXTAB_TOKEN="$tok" EVAL_SPEND_LEDGER="$LG" bash "$X/run.sh" --task "$RT" "${RA[@]}" --host claude)"; want "run.sh: the token of an ENDED run is REFUSED" 2 "$?" "$out" "REFUSING a paid cell"
+out="$(rr "$X" EVAL_UNBUDGETED_SINGLE_CELL=1 bash "$X/run.sh" --task "$RT" "${RA[@]}" --host claude)"; want "run.sh: EVAL_UNBUDGETED_SINGLE_CELL=1 without EVAL_PREREG is REFUSED" 2 "$?" "$out" "REFUSING a paid cell"
+printf 'x: 1\n' >"$tmp/pr.yaml"
+out="$(rr "$X" EVAL_UNBUDGETED_SINGLE_CELL=1 EVAL_PREREG="$tmp/pr.yaml" bash "$X/run.sh" --task "$RT" "${RA[@]}" --host claude)"
+[[ "$out" == *"WARNING: EVAL_UNBUDGETED_SINGLE_CELL=1"* && "$out" == *GUARD-PASSED* && "$(python3 -I -B "$E/lib/ledger.py" prior "$tmp/pr.yaml.spend.jsonl")" == "2.0000" ]] && pass "run.sh: EVAL_UNBUDGETED_SINGLE_CELL=1 + EVAL_PREREG warns and ledgers the cell at its max_budget_usd 2.00" || fail "run.sh unbudgeted" "$out"
+out="$(cd "$here/../.." && bash "$E/run.sh" --task "$(dirname "$(ls "$E"/corpus/*/*/task.json | head -n 1)")" --arm skill --rep 1 --out "$tmp/r2.jsonl" --host claude 2>&1)"; want "run.sh (the real file, the real corpus): refused before anything starts" 2 "$?" "$out" "REFUSING a paid cell"
+sed 's/if \[\[ \$preflight -eq 0 \&\& "\$host" != stub/if false \&\& [[ $preflight -eq 0 \&\& "$host" != stub/' "$E/run.sh" >"$tmp/run.m12.sh"; cmp -s "$E/run.sh" "$tmp/run.m12.sh" && fail "MUT:run-no-guard did not apply" ""
+X="$(mkr r2 "$tmp/run.m12.sh")"; out="$(rr "$X" bash "$X/run.sh" --task "$X/corpus/prod-spec/t1" "${RA[@]}" --host claude)"
+[[ "$out" == *GUARD-PASSED* ]] && pass "MUT:run-no-guard lets the direct real-corpus cell through (the refusal cases are RED on it)" || fail "MUT:run-no-guard still refused" "$out"
 echo "$ok ok, $failed failed"; [[ $failed -eq 0 && $ok -gt 0 ]]

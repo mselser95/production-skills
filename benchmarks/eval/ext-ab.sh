@@ -8,7 +8,10 @@ set -uo pipefail
 # the host CLI's version is captured once per run (lib/provenance.py), not once per cell
 EVAL_PROV_CACHE="$(mktemp "${TMPDIR:-/tmp}/eval-prov.XXXXXX")" || exit 2
 export EVAL_PROV_CACHE
-trap 'rm -f "$EVAL_PROV_CACHE"' EXIT
+ledger="" token="" sp0=0
+# the cumulative spend ledger (lib/ledger.py): a run that began is ended here whatever way ext-ab exits, with what THIS run spent
+finish() { rm -f "$EVAL_PROV_CACHE"; if [[ -n "$token" && -n "$ledger" ]]; then python3 -I -B "$here/lib/ledger.py" end "$ledger" "$token" "$sp0" "$(spent 2>/dev/null || echo "$sp0")" || echo "ext-ab: WARNING could not record the run end in $ledger (the run counts at its estimate)" >&2; token=""; fi; }
+trap finish EXIT
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [[ "${EVAL_LIVE:-0}" == 1 ]] || { echo "ext-ab: REFUSING -- this spends real money (EVAL_LIVE=1)" >&2; exit 2; }
 [[ "${EVAL_SKIP_GRADER:-0}" != 1 ]] || { echo "ext-ab: REFUSING -- EVAL_SKIP_GRADER=1" >&2; exit 2; }
@@ -38,9 +41,17 @@ if (( prereg_req )); then
     || { echo "ext-ab: REFUSING -- the preregistration does not cover this run (see above); no model call was made" >&2; exit 2; }
   # COST GATE: the p90 estimate (estimate_cost.py, from EVAL_COST_HISTORY = a past results.jsonl) must fit the run's cap; no history / no estimate = refused
   [[ -n "${EVAL_COST_HISTORY:-}" ]] || { echo "ext-ab: REFUSING -- set EVAL_COST_HISTORY=<past results.jsonl>: the run's cost estimate cannot be computed" >&2; exit 2; }
+  # ONE ledger per prereg (path derived from the prereg file, never from <out.jsonl>): a new <out.jsonl> cannot reset what the prereg has spent.
+  # gate: prior_spend(ledger) + p90 estimate <= cap. A missing ledger is 0 only for the prereg's first run; a deleted one (marker present) is refused.
+  ledger="$(python3 -I -B "$here/lib/ledger.py" path "$EVAL_PREREG")" || exit 2
+  estf="$(mktemp "${TMPDIR:-/tmp}/eval-est.XXXXXX")" || exit 2
   maxcb="$(printf '%s\n' "${caps[@]}" | sed 's/.*=//' | sort -g | tail -n 1)"
-  python3 -I -B "$here/estimate_cost.py" gate "$EVAL_PREREG" "$EVAL_COST_HISTORY" --run-cap "$cap" --arms "${#arms[@]}" --cap "${maxcb:-2.0}" >&2 \
-    || { echo "ext-ab: REFUSING -- the cost estimate does not fit the cap USD $cap; no model call was made" >&2; exit 2; }
+  python3 -I -B "$here/estimate_cost.py" gate "$EVAL_PREREG" "$EVAL_COST_HISTORY" --run-cap "$cap" --arms "${#arms[@]}" --cap "${maxcb:-2.0}" --ledger "$ledger" --est-file "$estf" >&2 \
+    || { rm -f "$estf"; echo "ext-ab: REFUSING -- the cost estimate does not fit the cap USD $cap; no model call was made" >&2; exit 2; }
+  sp0="$(spent 2>/dev/null)" || sp0=0
+  token="$(python3 -I -B "$here/lib/ledger.py" begin "$ledger" "$out" "$sp0" "$(cat "$estf")" "$cap")"; rm -f "$estf"
+  [[ -n "$token" ]] || { echo "ext-ab: REFUSING -- the run start could not be recorded in $ledger" >&2; exit 2; }
+  export EVAL_EXTAB_TOKEN="$token" EVAL_SPEND_LEDGER="$ledger"   # run.sh refuses a real-corpus cell without a begun run of this ledger
 fi
 [[ "$(bash "$here/lib/authcheck.sh" claude 2>/dev/null)" == ok ]] || { echo "ext-ab: REFUSING -- no usable claude credential" >&2; exit 2; }
 python3 -I -B "$here/lib/provenance.py" capture "$EVAL_PROV_CACHE" claude 2>/dev/null   # the CLI's version, read once for the whole run
