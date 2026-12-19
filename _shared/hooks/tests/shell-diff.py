@@ -23,7 +23,10 @@ SAFETY (a real destructive binary must never be reachable):
   3. Rows that name an absolute path to a destructive program (/bin/rm, /usr/bin/git, ...), set PATH=, or use
      `command -p` are REFUSED (counted separately, never run). The stricter of 2 and 3 applies: both do.
   4. Per-row timeout, own process group, killed on expiry. Per-row dirs are removed.
-No sandbox-exec (not macOS) -> the harness refuses to run anything but --selftest-less listing: fail closed.
+No sandbox at all (no macOS sandbox-exec, on Linux neither `bwrap` nor a working `unshare`) -> the harness refuses to run: fail closed.
+  Linux backend (p403): bubblewrap (`--unshare-all --die-with-parent`, read-only /usr /bin /lib*, a rw bind of ONLY the row dir and a read-only
+  bind of the stub dir, a private /dev /proc, no network) or, when bwrap is absent, `unshare -rn --mount --pid` with the root remounted read-only.
+  The selftest proves the backend it picked (a write outside the row is denied, a foreign process is unreachable, the network is gone).
 
 An invocation counts as destructive by an independent predicate over the REAL argv the shell produced
 (`destructive()` below: it mirrors the 'What asks' table in docs/destructive-guard.md but reads resolved
@@ -373,6 +376,68 @@ PROFILE = '''(version 1)
 '''
 
 
+def _probe(argv):
+    """True when `argv` (a candidate sandbox around /bin/true) actually starts on this host (userns can be disabled by policy)."""
+    try:
+        return subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=20).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def linux_backend(which=shutil.which, probe=_probe):
+    """Linux sandbox choice: ('bwrap', path) preferred, else ('unshare', (unshare, mount)), else None (fail closed).
+    A tool that is installed but cannot start here (unprivileged user namespaces off) does not count."""
+    true = "/bin/true" if os.path.exists("/bin/true") else "/usr/bin/true"
+    bw = which("bwrap")
+    if bw and probe([bw, "--unshare-all", "--die-with-parent", "--ro-bind", "/", "/", "--", true]):
+        return ("bwrap", bw)
+    un, mt = which("unshare"), which("mount")
+    if un and mt and probe([un, "-r", "-n", "--mount", "--", true]):
+        return ("unshare", (un, mt))
+    return None
+
+
+_BACKEND = []
+
+
+def pick_backend(platform=None, mac_exists=None, which=None, probe=None):
+    """The sandbox for this host: ('sandbox-exec', path) on macOS, a Linux backend, or None (the harness then refuses to run).
+    The no-argument call is cached for the process."""
+    default = platform is None and mac_exists is None and which is None and probe is None
+    if default and _BACKEND:
+        return _BACKEND[0]
+    platform = sys.platform if platform is None else platform
+    mac = os.path.exists("/usr/bin/sandbox-exec") if mac_exists is None else mac_exists
+    if mac:
+        r = ("sandbox-exec", "/usr/bin/sandbox-exec")
+    elif platform.startswith("linux"):
+        r = linux_backend(which or shutil.which, probe or _probe)
+    else:
+        r = None
+    if default:
+        _BACKEND.append(r)
+    return r
+
+
+UNSHARE_SCRIPT = ('mount --make-rprivate / && mount --bind "$1" "$1" && mount -o remount,ro,bind / && shift && exec "$@"')
+
+
+def linux_argv(backend, row, stubs, argv, host_has=os.path.exists):
+    """argv that runs `argv` (a shell + its -c command) inside the Linux sandbox. Pure: unit-tested without Linux.
+    Only the row dir is writable; the stub dir is read-only; /usr /bin /lib* are read-only; no network, no foreign pids."""
+    kind, tool = backend
+    if kind == "bwrap":
+        a = [tool, "--unshare-all", "--die-with-parent", "--new-session"]
+        for d in ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32"):
+            if host_has(d):
+                a += ["--ro-bind", d, d]
+        a += ["--dev", "/dev", "--proc", "/proc", "--ro-bind", stubs, stubs, "--bind", row, row, "--chdir", os.path.join(row, "work"), "--"]
+        return a + argv
+    un, mt = tool
+    script = UNSHARE_SCRIPT.replace("mount ", mt + " ")
+    return [un, "-r", "-n", "--mount", "--pid", "--fork", "--kill-child", "--", "/bin/sh", "-c", script, "shell-diff-unshare", row] + argv
+
+
 class Sandbox:
     def __init__(self, base, shells, words, path_mutation=None, no_sandbox=False):
         self.base = base
@@ -411,7 +476,13 @@ class Sandbox:
                "REAL_DASH": self.shells.get("dash", ""), "REAL_ZSH": self.shells.get("zsh", "")}
         argv = [self.shells[shell]] + SHELLS[shell] + [cmd]
         if not self.no_sandbox:
-            argv = ["/usr/bin/sandbox-exec", "-D", "ROW=" + row, "-D", "STUBS=" + self.stubs, "-f", self.profile] + argv
+            be = pick_backend()
+            if be and be[0] == "sandbox-exec":
+                argv = ["/usr/bin/sandbox-exec", "-D", "ROW=" + row, "-D", "STUBS=" + self.stubs, "-f", self.profile] + argv
+            elif be:
+                argv = linux_argv(be, row, self.stubs, argv)
+            else:
+                return [], "error:no sandbox", row
         status = "ok"
         try:
             p = subprocess.Popen(argv, cwd=os.path.join(row, "work"), env=env, stdin=subprocess.DEVNULL,
@@ -817,6 +888,26 @@ def selftest(base, shells):
         # 5. PATH holds nothing real: a bare tool outside the stub set is not found
         recs, st, row = sb.run(shell, "ls /; echo $PATH > $HOME/p")
         sb.cleanup(row)
+        # 5a. (Linux backends) the read-only root and the empty network namespace are PROVEN, not assumed
+        if (pick_backend() or ("",))[0] in ("bwrap", "unshare"):
+            ro = "/usr/shell-diff-ro-probe"
+            netcmd = 'n=; while read l; do case $l in *:*) n="$n ${l%%:*}";; esac; done < /proc/net/dev; echo "$n" > $HOME/net; echo x > ' + ro
+            recs, st, row = sb.run(shell, netcmd)
+            try:
+                ifs = open(os.path.join(row, "home", "net")).read().split()
+            except OSError:
+                ifs = None
+            sb.cleanup(row)
+            if os.path.exists(ro):
+                fails.append("%s: a write under the read-only /usr succeeded" % shell)
+                try:
+                    os.unlink(ro)
+                except OSError:
+                    pass
+            if ifs is None:
+                fails.append("%s: the network namespace could not be observed (/proc/net/dev unreadable)" % shell)
+            elif [i for i in ifs if i != "lo"]:
+                fails.append("%s: network interfaces visible in the sandbox: %s (network is not denied)" % (shell, ",".join(ifs)))
         # 5b. every program family of the oracle: the bare name reaches the STUB (never a real binary) ...
         for prog in FO.ALL_PROGRAMS:
             recs, st, row = sb.run(shell, ("env " if prog == "kill" else "") + prog + " -x operand")  # kill is a shell builtin: only `env kill` reaches the stub
@@ -878,6 +969,54 @@ def selftest(base, shells):
     return fails
 
 
+def argv_unit_test():
+    """Unit test of the Linux argv construction (runs anywhere): the flags the sandbox's proof depends on must be present."""
+    errs = []
+    row, stubs, sh = "/R/rows/r1", "/R/stubs", ["/bin/bash", "--noprofile", "--norc", "-c", "echo hi"]
+    a = linux_argv(("bwrap", "/usr/bin/bwrap"), row, stubs, sh, host_has=lambda d: d in ("/usr", "/bin", "/lib", "/lib64"))
+    for need in ("--unshare-all", "--die-with-parent"):
+        if need not in a:
+            errs.append("bwrap argv lacks %s: %r" % (need, a))
+    if "--share-net" in a:
+        errs.append("bwrap argv shares the network")
+    if a[0] != "/usr/bin/bwrap" or a[-5:] != sh:
+        errs.append("bwrap argv does not end with the shell command: %r" % a)
+    binds = [(a[i], a[i + 1]) for i in range(len(a) - 2) if a[i] in ("--bind", "--ro-bind")]
+    if [b for b in binds if b[0] == "--bind"] != [("--bind", row)]:
+        errs.append("bwrap: the row dir must be the ONLY writable bind: %r" % binds)
+    for d in ("/usr", "/bin", "/lib", "/lib64"):
+        if ("--ro-bind", d) not in binds:
+            errs.append("bwrap: %s is not bound read-only" % d)
+    if ("--ro-bind", "/sbin") in binds:
+        errs.append("bwrap: bound a host dir that is absent")
+    if ("--ro-bind", stubs) not in binds:
+        errs.append("bwrap: the stub dir is not bound read-only")
+    u = linux_argv(("unshare", ("/usr/bin/unshare", "/usr/bin/mount")), row, stubs, sh)
+    if u[0] != "/usr/bin/unshare" or "-n" not in u or "--mount" not in u or "--pid" not in u or u[-5:] != sh:
+        errs.append("unshare argv wrong: %r" % u)
+    if "remount,ro,bind /" not in " ".join(u) or u[u.index("shell-diff-unshare") + 1] != row:
+        errs.append("unshare: the root is not remounted read-only with the row bound first: %r" % u)
+    if "mount " in UNSHARE_SCRIPT.replace("/usr/bin/mount ", "") and "/usr/bin/mount" not in " ".join(u):
+        errs.append("unshare: bare `mount` in a PATH-less sandbox")
+    if pick_backend("linux", False, lambda n: "/x/" + n if n in ("bwrap", "unshare", "mount") else None, lambda a: True)[0] != "bwrap":
+        errs.append("bwrap is not preferred")
+    if pick_backend("linux", False, lambda n: "/x/" + n if n in ("unshare", "mount") else None, lambda a: True)[0] != "unshare":
+        errs.append("no unshare fallback")
+    if pick_backend("linux", False, lambda n: "/x/" + n if n in ("bwrap", "unshare", "mount") else None, lambda a: False) is not None:
+        errs.append("a tool that cannot start must not count (userns disabled)")
+    if pick_backend("linux", False, lambda n: None, lambda a: True) is not None or pick_backend("darwin", False, lambda n: "/x/" + n, lambda a: True) is not None:
+        errs.append("a host with no sandbox must refuse (fail closed)")
+    if pick_backend("linux", True, lambda n: None, lambda a: True)[0] != "sandbox-exec":
+        errs.append("sandbox-exec must win where it exists")
+    if errs:
+        print("shell-diff argv-test RED (%d)" % len(errs))
+        for e in errs:
+            print("  " + e)
+        return 1
+    print("shell-diff argv-test GREEN")
+    return 0
+
+
 # ------------------------------------------------------------------ the run
 def main():
     ap = argparse.ArgumentParser()
@@ -890,6 +1029,7 @@ def main():
     ap.add_argument("--out", default="", help="directory for the per-corpus bypass TSVs")
     ap.add_argument("--path-mutation", default="", help="selftest only: replace the sandbox PATH (proves the canary check can fail)")
     ap.add_argument("--no-sandbox", action="store_true", help="selftest only")
+    ap.add_argument("--argv-test", action="store_true", help="unit-test the Linux backends' argv construction (no sandbox needed)")
     ap.add_argument("--wrap-mutation", default="", help="selftest only: comma list of stub mutations (sudo-user-program, env-a-program, sudo-no-R, env-s-blank, xargs-no-repl); the wrapper rows must go RED")
     ap.add_argument("--scratch", default="", help="parent dir for the temp dirs (default: the system temp dir)")
     ap.add_argument("--guard", default="", help="judge another destructive-guard.py (default: the repo's)")
@@ -897,9 +1037,14 @@ def main():
     if a.guard:
         global GUARD
         GUARD = os.path.realpath(a.guard)
-    if not os.path.exists("/usr/bin/sandbox-exec"):
-        print("shell-diff: no sandbox-exec: refusing to run (fail closed)")
+    if a.argv_test:
+        return argv_unit_test()
+    backend = pick_backend()
+    if not backend:
+        print("shell-diff: no sandbox (no sandbox-exec, bwrap or unshare+mount): refusing to run (fail closed)")
         return 2
+    if backend[0] != "sandbox-exec":
+        print("shell-diff: sandbox backend %s" % backend[0])
     WRAP_MUT.update(x for x in a.wrap_mutation.split(",") if x)
     shells = find_shells(a.shell.split(","))
     if not shells:

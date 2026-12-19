@@ -1,0 +1,11 @@
+# Known guard BYPASSES the shell-diff `cases` corpus reports with today's destructive-guard.py: `row id<TAB>shell`.
+# Source: notes/cycles/2026-12-16-guard-shell-diff.md "Findings" (X01 line continuation, X06 coproc, X10 here-string into bash).
+# shell-diff-selftest.sh FAILS on a bypass that is NOT listed (a regression); a row listed here that no longer bypasses is only
+# WARNED (delete it when the guard fix lands). Never add a row to make a new bypass pass: fix the guard.
+X01	bash
+X01	dash
+X01	zsh
+X06	bash
+X06	zsh
+X10	bash
+X10	zsh
