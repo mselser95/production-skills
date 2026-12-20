@@ -32,3 +32,5 @@ __pycache__/
 *.pyc
 .eval-lint-failures/
 benchmarks/routing/.live-cache/
+
+benchmarks/eval/.spend/

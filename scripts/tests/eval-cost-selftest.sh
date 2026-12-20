@@ -205,8 +205,8 @@ eb() { # <X> <out-name> <cap> [env...]
 X="$(mkg l1)"; spendstub "$X"
 out="$(eb "$X" l1a.jsonl 4.0)"
 [[ "$out" == *TOKENOK* && "$out" == *"spent=2.0000"* ]] && pass "ledger: run 1 (estimate 2.40 <= cap 4.00) runs; the stub run.sh sees a valid run token; spent 2.00" || fail "ledger run 1" "$out"
-L="$X/prereg.yaml.spend.jsonl"
-[[ "$(python3 -I -B "$X/lib/ledger.py" prior "$L")" == "2.0000" ]] && pass "ledger: the ledger sits beside the prereg and records 2.00 spent by run 1" || fail "ledger prior" "$(cat "$L" 2>&1)"
+L="$(python3 -I -B "$X/lib/ledger.py" path "$X/prereg.yaml")"
+[[ "$(python3 -I -B "$X/lib/ledger.py" prior "$L")" == "2.0000" ]] && pass "ledger: the ledger sits in the central state dir and records 2.00 spent by run 1" || fail "ledger prior" "$(cat "$L" 2>&1)"
 out="$(eb "$X" l1b.jsonl 4.0)"
 [[ "$out" == *"prior spend USD 2.00 + p90 estimate USD 2.40 exceeds the run cap USD 4.00"* && "$out" != *STUBRAN* ]] && pass "ledger: run 2 with a NEW out file is REFUSED (2.00 + 2.40 > 4.00): a new out does not reset spent" || fail "ledger run 2 new out" "$out"
 rm -f "$L"
@@ -217,7 +217,7 @@ sed 's| --ledger "\$ledger" --est-file| --est-file|' "$E/ext-ab.sh" >"$tmp/ext-a
 X="$(mkg l2 "$tmp/ext-ab.m10.sh")"; spendstub "$X"; eb "$X" l2a.jsonl 4.0 >/dev/null; out="$(eb "$X" l2b.jsonl 4.0)"
 [[ "$out" == *STUBRAN* ]] && pass "MUT:no-ledger-in-gate lets run 2 (new out) spend again (the ledger case is RED on it)" || fail "MUT:no-ledger-in-gate still refused" "$out"
 mkdir -p "$tmp/m11"; sed 's/        if os.path.exists(sent):/        if False:/' "$E/lib/ledger.py" >"$tmp/m11/ledger.py"; cmp -s "$E/lib/ledger.py" "$tmp/m11/ledger.py" && fail "MUT:marker-ignored did not apply" ""
-X="$(mkg l3)"; spendstub "$X"; cp "$tmp/m11/ledger.py" "$X/lib/ledger.py"; eb "$X" l3a.jsonl 50 >/dev/null; rm -f "$X/prereg.yaml.spend.jsonl"; out="$(eb "$X" l3b.jsonl 50)"
+X="$(mkg l3)"; spendstub "$X"; cp "$tmp/m11/ledger.py" "$X/lib/ledger.py"; eb "$X" l3a.jsonl 50 >/dev/null; rm -f "$(python3 -I -B "$X/lib/ledger.py" path "$X/prereg.yaml")"; out="$(eb "$X" l3b.jsonl 50)"
 [[ "$out" == *STUBRAN* ]] && pass "MUT:marker-ignored accepts a deleted ledger (the deleted-ledger case is RED on it)" || fail "MUT:marker-ignored still refused" "$out"
 # an empty EVAL_COST_HISTORY is refused like an unset one, before run.sh
 X="$(mkg g9)"; out="$(ea "$X" 3.5 EVAL_COST_HISTORY=)"; [[ "$out" == *"REFUSING -- set EVAL_COST_HISTORY"* && "$out" != *STUBRAN* ]] && pass "ext-ab.sh e2e: an EMPTY EVAL_COST_HISTORY is REFUSED before run.sh" || fail "ext-ab e2e empty-string history" "$out"
@@ -243,32 +243,50 @@ out="$(withlock "$LG" rr "$X" EVAL_EXTAB_TOKEN="$tok" EVAL_SPEND_LEDGER="$LG" ba
 out="$(rr "$X" EVAL_UNBUDGETED_SINGLE_CELL=1 bash "$X/run.sh" --task "$RT" "${RA[@]}" --host claude)"; want "run.sh: EVAL_UNBUDGETED_SINGLE_CELL=1 without EVAL_PREREG is REFUSED" 2 "$?" "$out" "REFUSING a paid cell"
 printf 'x: 1\n' >"$tmp/pr.yaml"
 out="$(rr "$X" EVAL_UNBUDGETED_SINGLE_CELL=1 EVAL_PREREG="$tmp/pr.yaml" bash "$X/run.sh" --task "$RT" "${RA[@]}" --host claude)"
-[[ "$out" == *"WARNING: EVAL_UNBUDGETED_SINGLE_CELL=1"* && "$out" == *GUARD-PASSED* && "$(python3 -I -B "$E/lib/ledger.py" prior "$tmp/pr.yaml.spend.jsonl")" == "2.0000" ]] && pass "run.sh: EVAL_UNBUDGETED_SINGLE_CELL=1 + EVAL_PREREG warns and ledgers the cell at its max_budget_usd 2.00" || fail "run.sh unbudgeted" "$out"
+[[ "$out" == *"WARNING: EVAL_UNBUDGETED_SINGLE_CELL=1"* && "$out" == *GUARD-PASSED* && "$(python3 -I -B "$X/lib/ledger.py" prior "$(python3 -I -B "$X/lib/ledger.py" path "$tmp/pr.yaml")")" == "2.0000" ]] && pass "run.sh: EVAL_UNBUDGETED_SINGLE_CELL=1 + EVAL_PREREG warns and ledgers the cell at its max_budget_usd 2.00" || fail "run.sh unbudgeted" "$out"
 out="$(cd "$here/../.." && bash "$E/run.sh" --task "$(dirname "$(ls "$E"/corpus/*/*/task.json | head -n 1)")" --arm skill --rep 1 --out "$tmp/r2.jsonl" --host claude 2>&1)"; want "run.sh (the real file, the real corpus): refused before anything starts" 2 "$?" "$out" "REFUSING a paid cell"
 sed 's/if \[\[ \$preflight -eq 0 \&\& "\$host" != stub/if false \&\& [[ $preflight -eq 0 \&\& "$host" != stub/' "$E/run.sh" >"$tmp/run.m12.sh"; cmp -s "$E/run.sh" "$tmp/run.m12.sh" && fail "MUT:run-no-guard did not apply" ""
 X="$(mkr r2 "$tmp/run.m12.sh")"; out="$(rr "$X" bash "$X/run.sh" --task "$X/corpus/prod-spec/t1" "${RA[@]}" --host claude)"
 [[ "$out" == *GUARD-PASSED* ]] && pass "MUT:run-no-guard lets the direct real-corpus cell through (the refusal cases are RED on it)" || fail "MUT:run-no-guard still refused" "$out"
 # --- 5. the ledger's hardening (validator NO-OK): one ledger per prereg whatever its spelling, symlinks, the run lock, crashed runs, torn lines, spent failure ---
-LP="python3 -I -B $E/lib/ledger.py"
+SD="$tmp/sd"; LP="env EVAL_SPEND_DIR=$SD python3 -I -B $E/lib/ledger.py"
 mutate() { python3 -I -B -c 'import sys;s=open(sys.argv[1]).read();open(sys.argv[4],"w").write(s.replace(sys.argv[2],sys.argv[3],1))' "$@"; }   # <src> <old> <new> <dst>: one literal replacement
-mkdir -p "$tmp/h/p"; printf 'x: 1\n' >"$tmp/h/p/pre.yaml"; ln -s "$tmp/h/p/pre.yaml" "$tmp/h/link.yaml"
+# the ledger is keyed by the prereg's CONTENT (sha256 of its bytes) in ONE central state dir: spellings, a symlink, a HARD LINK and a COPY are ONE ledger
+mkdir -p "$tmp/h/p" "$tmp/h/q"; printf 'x: 1\n' >"$tmp/h/p/pre.yaml"; ln -s "$tmp/h/p/pre.yaml" "$tmp/h/link.yaml"; ln "$tmp/h/p/pre.yaml" "$tmp/h/q/hard.yaml"; cp "$tmp/h/p/pre.yaml" "$tmp/h/q/copy.yaml"
 a1="$(cd "$tmp/h/p" && $LP path pre.yaml)"; a2="$($LP path "$tmp/h/p/pre.yaml")"; a3="$($LP path "$tmp/h/link.yaml")"; a4="$(cd "$tmp/h" && $LP path ./p/../link.yaml)"
+a5="$($LP path "$tmp/h/q/hard.yaml")"; a6="$($LP path "$tmp/h/q/copy.yaml")"
 [[ -n "$a1" && "$a1" == "$a2" && "$a2" == "$a3" && "$a3" == "$a4" ]] && pass "ledger: relative, absolute, symlink and dotted spellings of ONE prereg give ONE ledger path" || fail "ledger path spellings" "$a1 | $a2 | $a3 | $a4"
-mutate "$E/lib/ledger.py" 'real = os.path.realpath(lg) + ".spend.jsonl"' 'real = lg + ".spend.jsonl"' "$tmp/hm1.py"; cmp -s "$E/lib/ledger.py" "$tmp/hm1.py" && fail "MUT:no-realpath did not apply" ""
-m1="$(cd "$tmp/h/p" && python3 -I -B "$tmp/hm1.py" path pre.yaml)"; m2="$(python3 -I -B "$tmp/hm1.py" path "$tmp/h/link.yaml")"
-[[ "$m1" != "$m2" ]] && pass "MUT:no-realpath gives two ledgers for one prereg (the spelling case is RED on it)" || fail "MUT:no-realpath still one ledger" "$m1 | $m2"
+[[ "$a5" == "$a1" && "$a6" == "$a1" ]] && pass "ledger: a HARD LINK and a COPY of the prereg give the SAME ledger (the cumulative cap does not reset)" || fail "ledger hard link / copy" "$a1 | $a5 | $a6"
+if [[ -e "$tmp/h/p/PRE.YAML" ]]; then   # a case-insensitive filesystem (macOS APFS): the same file under another case
+  a7="$($LP path "$tmp/h/p/PRE.YAML")"; [[ "$a7" == "$a1" ]] && pass "ledger: Pre.yaml / pre.yaml (same file, another case) give ONE ledger" || fail "ledger case spelling" "$a1 | $a7"
+else pass "ledger: case spelling n/a on a case-sensitive filesystem (the copy case above is the same key: content)"; fi
+printf 'x: 2\n' >"$tmp/h/p/edited.yaml"; a8="$($LP path "$tmp/h/p/edited.yaml")"
+[[ -n "$a8" && "$a8" != "$a1" ]] && pass "ledger: an EDITED prereg (other bytes) starts a NEW ledger -- documented: a prereg is frozen by prereg.py, an edit is a visible change" || fail "ledger edited prereg" "$a1 | $a8"
+tn="${tmp//\/\//\/}"   # TMPDIR may end in a slash
+case "$a1" in "$tn"/sd/*.spend.jsonl) pass "ledger: the ledger sits in the central state dir, not beside the prereg" ;; *) fail "ledger central dir" "$a1" ;; esac
+mutate "$E/lib/ledger.py" 'hashlib.sha256(f.read()).hexdigest()' 'hashlib.sha256(os.path.realpath(prereg).encode()).hexdigest()' "$tmp/hm1.py"; cmp -s "$E/lib/ledger.py" "$tmp/hm1.py" && fail "MUT:path-keyed did not apply" ""
+MP="env EVAL_SPEND_DIR=$tmp/sdm python3 -I -B $tmp/hm1.py"; m1="$($MP path "$tmp/h/p/pre.yaml")"; m2="$($MP path "$tmp/h/q/copy.yaml")"; m3="$($MP path "$tmp/h/q/hard.yaml")"
+[[ "$m1" != "$m2" && "$m1" != "$m3" ]] && pass "MUT:path-keyed gives a fresh ledger to a copy and a hard link (the content-key case is RED on it)" || fail "MUT:path-keyed still one ledger" "$m1 | $m2 | $m3"
 HL="$a1"; HLK="${HL%.jsonl}.lock"
 withlock "$HL" $LP begin "$HL" o 0 1 5 >"$tmp/h/tok1"; tok1="$(cat "$tmp/h/tok1")"
-# a symlinked ledger / marker / lock is refused
-mkdir -p "$tmp/s1" "$tmp/s2" "$tmp/s3"
-printf 'x: 1\n' >"$tmp/s1/pre.yaml"; : >"$tmp/s1/real.jsonl"; ln -s "$tmp/s1/real.jsonl" "$tmp/s1/pre.yaml.spend.jsonl"
-out="$($LP path "$tmp/s1/pre.yaml" 2>&1)"; want "ledger: a symlinked LEDGER is REFUSED" 2 "$?" "$out" "is a symlink"
-printf 'x: 1\n' >"$tmp/s2/pre.yaml"; : >"$tmp/s2/real"; ln -s "$tmp/s2/real" "$tmp/s2/pre.yaml.spend.started"
-out="$($LP path "$tmp/s2/pre.yaml" 2>&1)"; want "ledger: a symlinked MARKER is REFUSED" 2 "$?" "$out" "is a symlink"
-printf 'x: 1\n' >"$tmp/s3/pre.yaml"; : >"$tmp/s3/real"; ln -s "$tmp/s3/real" "$tmp/s3/pre.yaml.spend.lock"
-out="$($LP path "$tmp/s3/pre.yaml" 2>&1)"; want "ledger: a symlinked LOCK is REFUSED" 2 "$?" "$out" "is a symlink"
+# a symlinked state dir / ledger / marker / lock is refused
+mkdir -p "$tmp/rsd"; ln -s "$tmp/rsd" "$tmp/lsd"
+out="$(env EVAL_SPEND_DIR="$tmp/lsd" python3 -I -B "$E/lib/ledger.py" path "$tmp/h/p/pre.yaml" 2>&1)"; want "ledger: a symlinked STATE DIR is REFUSED" 2 "$?" "$out" "is a symlink"
+for k in jsonl started lock; do
+  d="$tmp/sk-$k"; l="$(env EVAL_SPEND_DIR="$d" python3 -I -B "$E/lib/ledger.py" path "$tmp/h/p/pre.yaml")"; : >"$d/real"; ln -s "$d/real" "${l%.jsonl}.$k"; [[ $k == jsonl ]] && { rm -f "$l"; ln -s "$d/real" "$l"; }
+  out="$(env EVAL_SPEND_DIR="$d" python3 -I -B "$E/lib/ledger.py" path "$tmp/h/p/pre.yaml" 2>&1)"; want "ledger: a symlinked $k file is REFUSED" 2 "$?" "$out" "is a symlink"
+done
 mutate "$E/lib/ledger.py" 'def nosym(ledger):' $'def nosym(ledger):\n    return' "$tmp/hm2.py"; cmp -s "$E/lib/ledger.py" "$tmp/hm2.py" && fail "MUT:no-symlink-check did not apply" ""
-out="$(python3 -I -B "$tmp/hm2.py" path "$tmp/s1/pre.yaml" 2>&1)"; [[ $? -eq 0 ]] && pass "MUT:no-symlink-check accepts the symlinked ledger (the symlink cases are RED on it)" || fail "MUT:no-symlink-check still refused" "$out"
+out="$(env EVAL_SPEND_DIR="$tmp/sk-jsonl" python3 -I -B "$tmp/hm2.py" path "$tmp/h/p/pre.yaml" 2>&1)"; [[ $? -eq 0 ]] && pass "MUT:no-symlink-check accepts the symlinked ledger (the symlink cases are RED on it)" || fail "MUT:no-symlink-check still refused" "$out"
+mutate "$E/lib/ledger.py" 'def state_dir():' $'def state_dir():\n    os.makedirs(os.environ["EVAL_SPEND_DIR"], exist_ok=True); return os.environ["EVAL_SPEND_DIR"]\ndef _old_state_dir():' "$tmp/hm7a.py"; mutate "$tmp/hm7a.py" 'if os.path.islink(os.path.dirname(ledger) or "."):' 'if False:' "$tmp/hm7.py"; cmp -s "$E/lib/ledger.py" "$tmp/hm7.py" && fail "MUT:no-statedir-check did not apply" ""
+out="$(env EVAL_SPEND_DIR="$tmp/lsd" python3 -I -B "$tmp/hm7.py" path "$tmp/h/p/pre.yaml" 2>&1)"; [[ $? -eq 0 ]] && pass "MUT:no-statedir-check accepts the symlinked state dir (the state-dir case is RED on it)" || fail "MUT:no-statedir-check still refused" "$out"
+# a state dir on a network filesystem is refused (a fake `mount` on PATH says so); a local one passes
+mkdir -p "$tmp/fb" "$tmp/nfsd" "$tmp/locd"; nreal="$(cd "$tmp/nfsd" && pwd -P)"; lreal="$(cd "$tmp/locd" && pwd -P)"
+printf '#!/bin/sh\necho "srv:/export on %s type nfs4 (rw,relatime)"\necho "/dev/x on %s (apfs, local, journaled)"\n' "$nreal" "$lreal" >"$tmp/fb/mount"; chmod +x "$tmp/fb/mount"
+out="$(env PATH="$tmp/fb:$PATH" EVAL_SPEND_DIR="$tmp/nfsd" python3 -I -B "$E/lib/ledger.py" path "$tmp/h/p/pre.yaml" 2>&1)"; want "ledger: a state dir on NFS is REFUSED (flock is not exclusive there)" 2 "$?" "$out" "network filesystem"
+out="$(env PATH="$tmp/fb:$PATH" EVAL_SPEND_DIR="$tmp/locd" python3 -I -B "$E/lib/ledger.py" path "$tmp/h/p/pre.yaml" 2>&1)"; want "ledger: a state dir on a local filesystem passes the filesystem check" 0 "$?" "$out" "$tn/locd"
+mutate "$E/lib/ledger.py" 'if t and netfs(t):' 'if False:' "$tmp/hm8.py"; cmp -s "$E/lib/ledger.py" "$tmp/hm8.py" && fail "MUT:no-netfs-check did not apply" ""
+out="$(env PATH="$tmp/fb:$PATH" EVAL_SPEND_DIR="$tmp/nfsd" python3 -I -B "$tmp/hm8.py" path "$tmp/h/p/pre.yaml" 2>&1)"; [[ $? -eq 0 ]] && pass "MUT:no-netfs-check accepts the NFS state dir (the network-filesystem case is RED on it)" || fail "MUT:no-netfs-check still refused" "$out"
 # concurrent run: a second ext-ab on the same prereg is refused while the first holds the lock (the first is a stub run.sh that waits on a release file)
 cat >"$tmp/hold-run.sh" <<'STUB'
 #!/usr/bin/env bash
@@ -312,6 +330,25 @@ good = [l for l in L if l.startswith('{"') and l.rstrip().endswith("}")]
 open(p, "w").write(good[0] + "\n" + '{"t": "run", "id"' + "\n" + good[0] + "\n")
 PY
 out="$($LP prior "$HL" 2>&1)"; want "ledger: invalid JSON in a MIDDLE line stays a refusal" 2 "$?" "$out" "not a ledger record"
+# an ORPHANED grandchild of run.sh must not keep a crashed run's lock (and token) alive: ext-ab starts run.sh with the lock fd closed (9>&-)
+cat >"$tmp/orph-run.sh" <<'STUB'
+#!/usr/bin/env bash
+echo "$PPID" >"$ORPH_DIR/holder"; echo "$EVAL_EXTAB_TOKEN" >"$ORPH_DIR/token"
+sleep 60 >/dev/null 2>&1 </dev/null & echo "$!" >"$ORPH_DIR/child"
+for _ in $(seq 1 200); do [[ -e "$ORPH_DIR/go" ]] && break; sleep 0.1; done
+STUB
+orphan_case() { # <name> <ext-ab.sh to use> -> prints the exit code of `ledger.py verify` for the dead holder's token (2 = refused)
+  local X O; X="$(mkg "$1" "$2")"; cp "$tmp/orph-run.sh" "$X/run.sh"; O="$tmp/orph-$1"; mkdir -p "$O"; rm -f "$O"/*
+  ( eb "$X" "o-$1.jsonl" 50 ORPH_DIR="$O" >"$O/log" 2>&1 ) &
+  for _ in $(seq 1 100); do [[ -s "$O/child" ]] && break; sleep 0.1; done
+  kill -9 "$(cat "$O/holder")" 2>/dev/null; sleep 0.3
+  python3 -I -B "$X/lib/ledger.py" verify "$(python3 -I -B "$X/lib/ledger.py" path "$X/prereg.yaml")" "$(cat "$O/token")" >/dev/null 2>&1; echo $? >"$O/rc"
+  touch "$O/go"; kill "$(cat "$O/child")" 2>/dev/null; wait 2>/dev/null; cat "$O/rc"; }
+rc1="$(orphan_case o1 "$E/ext-ab.sh")"
+[[ "$rc1" == 2 ]] && pass "ledger: the holder SIGKILLed while a background child of run.sh lives -> the crashed run's token is REFUSED" || fail "orphan child keeps the token valid" "rc=$rc1"
+sed '/bash "\$here\/run.sh" --task/ s/ 9>&-//' "$E/ext-ab.sh" >"$tmp/ext-ab.m15.sh"; cmp -s "$E/ext-ab.sh" "$tmp/ext-ab.m15.sh" && fail "MUT:child-inherits-lock did not apply" ""
+rc2="$(orphan_case o2 "$tmp/ext-ab.m15.sh")"
+[[ "$rc2" == 0 ]] && pass "MUT:child-inherits-lock keeps the dead run's token valid through the orphan (the orphan case is RED on it)" || fail "MUT:child-inherits-lock still refused" "rc=$rc2"
 # ext-ab finish: a `spent` failure records the run at its CAP (4.00), not delta 0
 cat >"$tmp/f-run.sh" <<'STUB'
 #!/usr/bin/env bash
@@ -325,12 +362,12 @@ SP
 X="$(mkg f1)"; cp "$tmp/f-run.sh" "$X/run.sh"; cp "$tmp/f-spent.py" "$X/lib/spent.py"
 rm -f "$tmp/spent.broken"
 out="$(eb "$X" f1a.jsonl 4.0 SPENT_BROKEN="$tmp/spent.broken")"
-FL="$X/prereg.yaml.spend.jsonl"; [[ "$(python3 -I -B "$X/lib/ledger.py" prior "$FL")" == "0.0000" ]] && pass "ext-ab finish: with spent working, the run ends at its real delta 0.00" || fail "finish baseline" "$out"
+FL="$(python3 -I -B "$X/lib/ledger.py" path "$X/prereg.yaml")"; [[ "$(python3 -I -B "$X/lib/ledger.py" prior "$FL")" == "0.0000" ]] && pass "ext-ab finish: with spent working, the run ends at its real delta 0.00" || fail "finish baseline" "$out"
 X="$(mkg f2)"; cp "$tmp/f-run.sh" "$X/run.sh"; cp "$tmp/f-spent.py" "$X/lib/spent.py"
 touch "$tmp/spent.broken"; out="$(eb "$X" f2a.jsonl 4.0 SPENT_BROKEN="$tmp/spent.broken")"; rm -f "$tmp/spent.broken"
-FL="$X/prereg.yaml.spend.jsonl"; [[ "$(python3 -I -B "$X/lib/ledger.py" prior "$FL")" == "4.0000" ]] && pass "ext-ab finish: a failing spent records the run at its CAP (4.00), not 0" || fail "finish spent failure" "$out $(cat "$FL" 2>&1)"
+FL="$(python3 -I -B "$X/lib/ledger.py" path "$X/prereg.yaml")"; [[ "$(python3 -I -B "$X/lib/ledger.py" prior "$FL")" == "4.0000" ]] && pass "ext-ab finish: a failing spent records the run at its CAP (4.00), not 0" || fail "finish spent failure" "$out $(cat "$FL" 2>&1)"
 mutate "$E/ext-ab.sh" 'fin="$(python3 -I -B -c' 'fin="$sp0"; : "$(python3 -I -B -c' "$tmp/ext-ab.m14.sh"
 X="$(mkg f3 "$tmp/ext-ab.m14.sh")"; cp "$tmp/f-run.sh" "$X/run.sh"; cp "$tmp/f-spent.py" "$X/lib/spent.py"
 touch "$tmp/spent.broken"; out="$(eb "$X" f3a.jsonl 4.0 SPENT_BROKEN="$tmp/spent.broken")"; rm -f "$tmp/spent.broken"
-[[ "$(python3 -I -B "$X/lib/ledger.py" prior "$X/prereg.yaml.spend.jsonl")" == "0.0000" ]] && pass "MUT:finish-delta-0 records 0 on a spent failure (the finish case is RED on it)" || fail "MUT:finish-delta-0 unchanged" "$out"
+[[ "$(python3 -I -B "$X/lib/ledger.py" prior "$(python3 -I -B "$X/lib/ledger.py" path "$X/prereg.yaml")")" == "0.0000" ]] && pass "MUT:finish-delta-0 records 0 on a spent failure (the finish case is RED on it)" || fail "MUT:finish-delta-0 unchanged" "$out"
 echo "$ok ok, $failed failed"; [[ $failed -eq 0 && $ok -gt 0 ]]

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """ledger.py -- ONE cumulative spend ledger per preregistration (p385), so a new --out file cannot reset what a prereg has spent.
 
-  ledger.py path    <prereg.yaml>                       -> the ledger path: realpath(<prereg>).spend.jsonl (marker .spend.started, lock .spend.lock);
-                                                          exit 2 if the ledger, marker or lock is a symlink. Every spelling of one prereg (relative, absolute, symlink) gives ONE ledger.
+  ledger.py path    <prereg.yaml>                       -> the ledger path: <state dir>/<sha256 of the prereg's BYTES>.spend.jsonl (marker .spend.started, lock .spend.lock);
+                                                          exit 2 if the state dir, ledger, marker or lock is a symlink, or the state dir is on a network filesystem.
   ledger.py lock    <ledger>                            -> takes the EXCLUSIVE lock on inherited fd 9 (the caller did `exec 9>>lockfile`); exit 2 if another run holds it. Held until the caller exits.
   ledger.py prior   <ledger> [fallback-cap]             -> USD already spent under this prereg (4 decimals); exit 2 if the ledger is tampered/unreadable
   ledger.py begin   <ledger> <out> <start-spent> <p90-est> <run-cap>   -> records a run start (needs the lock held), prints its TOKEN
@@ -14,9 +14,28 @@ prior = sum of ended runs' deltas + (a run that began but never ended, e.g. a cr
 + a torn LAST line (a crashed write: counted at the largest cap seen, else the fallback cap, with a warning; the next append replaces it by a
 `crash` record). Invalid JSON anywhere but the last line is a refusal. A missing ledger means 0 ONLY for the first run of a prereg: the first
 record also writes the marker (AFTER the ledger line), and a missing ledger with a marker present is a deleted ledger -> exit 2 (fail closed).
-Both files deleted together is not detectable here (they sit beside the prereg, so the deletion shows in git). Runs of one prereg are serialised
+Both files deleted together is not detectable here (the state dir is gitignored: a deletion of the whole state dir is an operator act, not a git diff). Runs of one prereg are serialised
 by the lock: a second concurrent run is refused, not queued.
+
+KEY = THE PREREG'S CONTENT, NOT ITS PATH (validator NO-OK 2026-12-20). The ledger and lock are named by sha256(prereg bytes) and live in ONE central state dir
+(benchmarks/eval/.spend, or $EVAL_SPEND_DIR), independent of where the prereg sits: `Pre.yaml` / `pre.yaml` on a case-insensitive filesystem, a symlink, a
+HARD LINK and a COPY of one prereg all map to ONE ledger and ONE lock, so none of them resets the cumulative cap. Consequence, by design: EDITING a prereg's
+bytes starts a NEW ledger at 0. That is a governed, visible change, not a loophole: a preregistration is frozen once written -- lib/prereg.py binds the run
+(hypothesis, contrast, arms, tasks, n, grader sha256s) to the file and refuses a run it does not cover, and the file sits in git, so an edit to reset spend
+shows in the diff and in review (README "Preregistration (rule 3)"). The state dir must be a plain directory (never a symlink; its ledger, marker and lock
+neither).
+
+LOCAL DISK ONLY: flock(2) is NOT exclusive on NFS and on other filesystems without flock (it can silently succeed for two hosts), so the lock would not serialise
+runs. `path` refuses (exit 2) when the state dir sits on a filesystem it can detect as a network one (parsed from `mount`: nfs, smbfs, cifs, afpfs, webdav, 9p,
+sshfs, ceph, gluster, lustre ...). Where `mount` is missing or its output cannot be parsed the filesystem is UNDETECTABLE: the check is skipped and the
+rule stays documentation -- keep the state dir on a local disk.
+
+CHILDREN MUST NOT HOLD THE LOCK: the lock lives as long as ANY process holds a copy of fd 9. run.sh / ext-ab.sh start every child with `9>&-`, so an orphaned
+grandchild of a crashed run cannot keep that run's token valid (verify = the lock is held by a LIVE run process).
 """
+import hashlib
+import re
+import subprocess
 import fcntl
 import json
 import math
@@ -36,7 +55,59 @@ def paths(ledger):
     return ledger, base + ".started", base + ".lock"
 
 
+NETFS = ("nfs", "nfs3", "nfs4", "smbfs", "smb", "smb2", "smb3", "cifs", "afpfs", "afp", "webdav", "9p", "ceph", "glusterfs", "lustre", "ncpfs", "davfs", "davfs2")
+
+
+def netfs(fstype):
+    t = fstype.lower()
+    return t in NETFS or t.startswith("fuse.sshfs") or t.startswith("nfs") or t.startswith("fuse.glusterfs") or t.startswith("fuse.ceph")
+
+
+def fstype_of(d):
+    """The filesystem type of directory d from `mount` (macOS and Linux spellings), or None when it cannot be detected."""
+    try:
+        out = subprocess.run(["mount"], capture_output=True, text=True, timeout=15, stdin=subprocess.DEVNULL).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    real, best = os.path.realpath(d), None
+    for line in out.splitlines():
+        m = re.match(r"^.*? on (.+?) (?:type (\S+) )?\((.*)\)\s*$", line)
+        if not m:
+            continue
+        mp = m.group(1)
+        if real == mp or real.startswith(mp.rstrip("/") + "/"):
+            if best is None or len(mp) >= len(best[0]):
+                best = (mp, m.group(2) or m.group(3).split(",")[0].strip())
+    return best[1] if best else None
+
+
+def state_dir():
+    d = os.environ.get("EVAL_SPEND_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".spend")
+    d = os.path.normpath(os.path.abspath(d))
+    if os.path.islink(d):
+        raise Bad("the spend state dir %s is a symlink: refused" % d)
+    if not os.path.isdir(d):
+        os.makedirs(d, mode=0o755, exist_ok=True)
+    if os.path.islink(d) or not os.path.isdir(d):
+        raise Bad("the spend state dir %s is not a plain directory: refused" % d)
+    t = fstype_of(d)
+    if t and netfs(t):
+        raise Bad("the spend state dir %s is on a network filesystem (%s): flock is not exclusive there, so the lock would not serialise runs; use a local disk" % (d, t))
+    return d
+
+
+def ledger_for(prereg):
+    try:
+        with open(prereg, "rb") as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+    except OSError as ex:
+        raise Bad("cannot read the preregistration %s: %s" % (prereg, ex))
+    return os.path.join(state_dir(), digest + ".spend.jsonl")
+
+
 def nosym(ledger):
+    if os.path.islink(os.path.dirname(ledger) or "."):
+        raise Bad("%s is a symlink: refused (the spend state dir must be a plain directory)" % os.path.dirname(ledger))
     for p in paths(ledger):
         if os.path.islink(p):
             raise Bad("%s is a symlink: refused (the ledger, its marker and its lock must be plain files)" % p)
@@ -175,7 +246,7 @@ def main(a):
     cmd, lg = a[1], a[2]
     try:
         if cmd == "path":
-            real = os.path.realpath(lg) + ".spend.jsonl"
+            real = ledger_for(lg)
             nosym(real)
             print(real); return 0
         if cmd == "lock" and len(a) == 3:
