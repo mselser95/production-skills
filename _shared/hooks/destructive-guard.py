@@ -2528,27 +2528,43 @@ SED_NAME_RE = re.compile(r"g?sed[-0-9.]*$")
 _AWK_TEXT_RE = re.compile(r"system|getline|@include|@load|close\(", re.I)
 _NOT_ALNUM_E = re.compile(r"(?<![A-Za-z0-9])e|e(?![A-Za-z0-9])", re.I)
 _SED_S_FLAG_E = re.compile(r"s(.)(?:(?!\1)[^\\\n]|\\.)*\1(?:(?!\1)[^\\\n]|\\.)*\1[0-9a-zA-Z]*e")
+_SED_A = r"[0-9]+(?:~[0-9]+)?|[+~][0-9]+|\$|/(?:[^/\\\n]|\\.)*/[IM]*"
+_SED_CUSTOM = r"\\(.)(?:(?!\%d)[^\\\n]|\\.)*\%d[IM]*"
+_SED_E_CMD = re.compile(r"(?:^|[;{}\n])\s*(?:(?:" + _SED_A + "|" + _SED_CUSTOM % (1, 1) + r")(?:\s*,\s*(?:" + _SED_A + "|" + _SED_CUSTOM % (2, 2) + r"))?)?\s*!?\s*e")
 _SED_SHORT = set("nErsuz")
 _SED_LONG = {"--posix", "--quiet", "--silent", "--regexp-extended", "--separate", "--unbuffered", "--null-data"}
 
 
 class _W(str):
-    """A shell word after dequoting; `ansi` marks a `$'..'` / `$".."` word (its escapes are not decoded here)."""
+    """A shell word after dequoting; `ansi` marks a `$'..'` / `$".."` word (its escapes are not decoded here); `nonlit` marks a word the shell may expand: an unquoted or double-quoted `$` or backtick, an unquoted brace list, or an unquoted glob in option position (single-quoted and backslash-escaped text is literal)."""
     ansi = False
+    nonlit = False
 
 
 def _shell_commands(text):
     """Shell-tokenise TEXT into commands (lists of dequoted words). An unquoted `;` `&` `|` `(` `)` backtick or newline ends a command; `<` `>` (and `&` of `>&` `&>`) only break a word; a quote left open runs to the end."""
     cmds, cur, w, has, ansi = [], [], [], False, False
+    nl, dash, glob, brace, skip = False, False, False, False, False
     n, i = len(text), 0
 
+    def marker():
+        m = _W("`")
+        m.nonlit = True
+        cur.append(m)
+
     def flush():
-        nonlocal w, has, ansi
+        nonlocal w, has, ansi, nl, dash, glob, brace, skip
         if has:
             x = _W("".join(w))
             x.ansi = ansi
-            cur.append(x)
-        w, has, ansi = [], False, False
+            x.nonlit = nl or (dash and glob) or brace
+            if skip:  # the target word of a redirection: the shell takes it out of the argument list
+                skip = False
+                if x.nonlit or x.ansi:
+                    marker()
+            else:
+                cur.append(x)
+        w, has, ansi, nl, dash, glob, brace = [], False, False, False, False, False, False
 
     def end():
         nonlocal cur
@@ -2584,6 +2600,8 @@ def _shell_commands(text):
                         w.append(text[i + 1])
                     i += 2
                     continue
+                if text[i] in "$`":
+                    nl = True
                 w.append(text[i])
                 i += 1
             has = True
@@ -2592,12 +2610,38 @@ def _shell_commands(text):
         if c in " \t\r":
             flush()
         elif c in "<>":
+            if has and "".join(w).isdigit():  # `2>file`: the digits are the file descriptor, not an argument
+                w, has, nl, dash, glob, brace = [], False, False, False, False, False
             flush()
+            i += 1
+            while i < n and text[i] in "<>&|":
+                i += 1
+            if text[i:i + 1] == "(":  # `<(cmd)` / `>(cmd)`: a process substitution, never literal
+                marker()
+                end()
+                i += 1
+                continue
+            while i < n and text[i] in " \t":
+                i += 1
+            skip = True
+            continue
         elif c == "&" and (text[i - 1:i] in ("<", ">") or text[i + 1:i + 2] == ">"):
             flush()
-        elif c in ";&|()`\n":
+        elif c == "`":
+            flush()
+            marker()
+            end()
+        elif c in ";&|()\n":
             end()
         else:
+            if c == "$":
+                nl = True
+            elif c == "-" and not has:
+                dash = True
+            elif c in "*?[":
+                glob = True
+            elif c == "{":
+                brace = True
             w.append(c)
             has = True
         i += 1
@@ -2607,7 +2651,7 @@ def _shell_commands(text):
 
 def _awk_allowlist_hit(args):
     """ALLOWLIST: only `-F<sep>` / `-F <sep>`, `-v name=value` / `-vname=value` (no `|` in the value) and `--` are options; any other word starting with `-` asks. Then every other word holding a single `|` (`||` pairs are the or-operator), `system`, `getline`, `@include`, `@load` or `close(` asks."""
-    if any(a.ansi for a in args):
+    if any(a.ansi or a.nonlit for a in args):
         return True
     rest, k = [], 0
     while k < len(args):
@@ -2635,7 +2679,7 @@ def _awk_allowlist_hit(args):
 
 def _sed_allowlist_hit(args):
     """ALLOWLIST: only the short options n E r s u z (bundled), the exact long names of the same, `-e SCRIPT` / `--expression=SCRIPT` / `--expression SCRIPT`, and `-i` / `--in-place[=SUF]` (the in-place guard judges the file) are options; any other asks (`-f`, `-l N`, `--expr=`, `--file`). Then every word that can be the script asks when it holds an `e` command / flag (a standalone `e`, or an `s` command whose flags hold an `e`): with the options allowlisted nothing but `-e` takes an operand, so the script is each `-e` operand, else the first non-option word; EVERY non-option word when `-i` is present (BSD `-i SUFFIX` makes the suffix a word before the script)."""
-    if any(b.ansi for b in args):
+    if any(b.ansi or b.nonlit for b in args):
         return True
     words, files, inplace, k = [], [], False, 0
     while k < len(args):
@@ -2677,7 +2721,7 @@ def _sed_allowlist_hit(args):
         else:
             files.append(a)
     words = words + files if inplace else words or files[:1]
-    return any(_NOT_ALNUM_E.search(x) or _SED_S_FLAG_E.search(x) for x in words)
+    return any(_NOT_ALNUM_E.search(x) or _SED_E_CMD.search(x) or _SED_S_FLAG_E.search(x) for x in words)
 
 
 def _program_exec_word(text, depth):
