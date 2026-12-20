@@ -16,7 +16,7 @@
 # The proposals file is validated whole BEFORE any tracing; any violation exits 2 with a specific message: a control char or CR,
 # an empty file, a row that is not <suite> TAB <paths> [TAB <reason>] (2 or 3 fields), a suite absent from the real tsv, a duplicate
 # suite row, an empty element, `.` as an element of a list, an absolute path, a `..` component, or a path that resolves (symlinks
-# included) outside --root, or that is not canonical (leading/trailing whitespace, a trailing `/`, `./x`, `a//b`, `/./`: refused, not normalised).
+# included) outside --root, or that is the root itself, a symlink loop or a dangling link (refused), or that is not canonical (leading/trailing whitespace, a trailing `/`, `./x`, `a//b`, `/./`: refused, not normalised).
 # A suite with more than one VERDICT line in the trace is UNVERIFIED (never the first one). The validation runs before the strace check. `@x` / `tool:x` elements are carried columns, not paths.
 # CONFIRMED needs the tracer line `VERDICT=ok` AND `reads=N` with N > 0 AND no UNDECLARED/UNRESOLVED line for the suite. The tracer
 # prints no read set; `ok` means every traced read is covered by the row (= the proposal plus carried columns), so subset-of-proposal
@@ -52,12 +52,30 @@ trap 'rm -rf "$S"' EXIT
 cp "$props" "$S/prop"
 
 bad() { echo "suite-inputs-confirm: invalid proposals: $*" >&2; exit 2; }
-# realpath (every symlink followed, `..` normalised, a dangling link followed too) of $root/$1 must stay inside the root
-rp() { python3 -I -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$1"; }
+# resolve $root/$1: prints three lines, a flag (O ok, E a link that cannot be resolved: a loop or a dangling link), the
+# realpath (symlinks followed, `..` normalised, non-strict so a dangling link still has a place) and the root's realpath.
+# Strict resolution decides the flag: a loop or a dangling link raises, a merely missing file does not make a link dangling.
+rp() {
+  python3 -I -c '
+import os, sys
+r = os.path.realpath(sys.argv[1]); p = os.path.join(sys.argv[1], sys.argv[2]); f = "O"
+try:
+    d = os.path.realpath(p, strict=True)
+except OSError:
+    d = os.path.realpath(p); q = sys.argv[1]
+    for c in sys.argv[2].split("/"):
+        q = os.path.join(q, c)
+        if os.path.islink(q) and not os.path.exists(q): f = "E"
+print(f); print(d); print(r)' "$root" "$1"
+}
+# inside <rel>: 0 inside the root, 1 outside it, 2 the root itself, 3 a loop or dangling link (cannot resolve)
 inside() {
-  local d r
-  d=$(rp "$root/$1") || return 1; r=$(rp "$root") || return 1
-  case $d/ in "$r"/*) return 0 ;; *) return 1 ;; esac
+  local fl d r
+  { IFS= read -r fl; IFS= read -r d; IFS= read -r r; } < <(rp "$1") || return 1
+  case $d/ in "$r"/*) ;; *) return 1 ;; esac
+  [ "$d" = "$r" ] && return 2
+  [ "$fl" = E ] && return 3
+  return 0
 }
 validate() {
   local n=0 ln line f s ps reason e seen=$'\n' nf
@@ -88,7 +106,13 @@ validate() {
         */ | ./* | *//* | */./* | */.) bad "line $ln: non-canonical path '$e' for '$s' (trailing '/', './', '//' or '/./' are refused, not normalised)" ;;
       esac
       case /$e/ in */../*) bad "line $ln: '..' component in '$e' for '$s'" ;; esac
-      inside "$e" || bad "line $ln: '$e' for '$s' resolves outside the root"
+      inside "$e"
+      case $? in
+        0) ;;
+        2) bad "line $ln: '$e' for '$s' resolves to the root itself" ;;
+        3) bad "line $ln: '$e' for '$s': cannot resolve (a symlink loop or a dangling link)" ;;
+        *) bad "line $ln: '$e' for '$s' resolves outside the root" ;;
+      esac
     done < <(printf '%s' "$ps" | tr ';' '\n'; printf '\n')
   done <"$props"
   ((n > 0)) || bad "the file holds no row"
