@@ -3,6 +3,7 @@
 
   ledger.py path    <prereg.yaml>                       -> the ledger path: <state dir>/<sha256 of the prereg's BYTES>.spend.jsonl (marker .spend.started, lock .spend.lock);
                                                           exit 2 if the state dir, ledger, marker or lock is a symlink, or the state dir is on a network filesystem.
+  ledger.py watermark <ledger>                          -> raises this prereg's row of benchmarks/eval/spend-watermarks.tsv (sha256<TAB>usd<TAB>date, tracked in git) to prior; never lowers it
   ledger.py lock    <ledger>                            -> takes the EXCLUSIVE lock on inherited fd 9 (the caller did `exec 9>>lockfile`); exit 2 if another run holds it. Held until the caller exits.
   ledger.py prior   <ledger> [fallback-cap]             -> USD already spent under this prereg (4 decimals); exit 2 if the ledger is tampered/unreadable
   ledger.py begin   <ledger> <out> <start-spent> <p90-est> <run-cap>   -> records a run start (needs the lock held), prints its TOKEN
@@ -81,9 +82,21 @@ def fstype_of(d):
     return best[1] if best else None
 
 
+def default_dir():
+    return os.path.normpath(os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".spend")))
+
+
+def same_dir(a, b):
+    return os.path.realpath(a) == os.path.realpath(b)
+
+
 def state_dir():
-    d = os.environ.get("EVAL_SPEND_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".spend")
+    dd = default_dir()
+    d = os.environ.get("EVAL_SPEND_DIR") or dd
     d = os.path.normpath(os.path.abspath(d))
+    if not same_dir(d, dd) and os.environ.get("EVAL_SPEND_DIR_OVERRIDE") != "1":
+        raise Bad("EVAL_SPEND_DIR=%s is not the default state dir %s: refused (a fresh dir would reset what a preregistration has spent); "
+                  "set EVAL_SPEND_DIR_OVERRIDE=1 to acknowledge (the default dir's spend is added to the new dir's, never replaced)" % (d, dd))
     if os.path.islink(d):
         raise Bad("the spend state dir %s is a symlink: refused" % d)
     if not os.path.isdir(d):
@@ -102,7 +115,73 @@ def ledger_for(prereg):
             digest = hashlib.sha256(f.read()).hexdigest()
     except OSError as ex:
         raise Bad("cannot read the preregistration %s: %s" % (prereg, ex))
-    return os.path.join(state_dir(), digest + ".spend.jsonl")
+    d = state_dir()
+    lg = os.path.join(d, digest + ".spend.jsonl")
+    if not same_dir(d, default_dir()):
+        dl = os.path.join(default_dir(), digest + ".spend.jsonl")
+        print("ledger: WARNING EVAL_SPEND_DIR_OVERRIDE=1: state dir %s instead of the default %s; the default dir's prior spend for this prereg is USD %.4f "
+              "and is ADDED to this dir's; the watermark (spend-watermarks.tsv) still applies. Commit the watermark with the run's results." % (d, default_dir(), prior_plain(dl)), file=sys.stderr)
+    return lg
+
+
+WM_NAME = "spend-watermarks.tsv"
+WM_HEADER = ["# sha256 of a preregistration's bytes TAB highest cumulative USD ever recorded locally for it TAB date. Written by ext-ab.sh (lib/ledger.py watermark);",
+             "# COMMIT it with the run's results: the gate uses max(ledger prior, this row), so an empty or other state dir cannot reset a prereg's spend."]
+
+
+def wm_path():
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", WM_NAME)
+
+
+def digest_of(ledger):
+    h = os.path.basename(ledger).split(".")[0]
+    if not re.fullmatch(r"[0-9a-f]{64}", h):
+        raise Bad("the ledger name %s is not <sha256>.spend.jsonl" % ledger)
+    return h
+
+
+def wm_read():
+    rows = {}
+    try:
+        with open(wm_path(), "rb") as f:
+            raw = f.read().decode("utf-8")
+    except FileNotFoundError:
+        return rows
+    for n, line in enumerate(raw.splitlines(), 1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        f = line.split("\t")
+        if len(f) != 3 or not re.fullmatch(r"[0-9a-f]{64}", f[0]) or not re.fullmatch(r"[0-9]+(\.[0-9]+)?", f[1]) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", f[2]):
+            raise Bad("%s line %d is malformed (want sha256<TAB>usd<TAB>date): fail closed" % (WM_NAME, n))
+        rows[f[0]] = (max(rows.get(f[0], (0.0, ""))[0], float(f[1])), f[2])
+    return rows
+
+
+def wm_prior(ledger):
+    return wm_read().get(digest_of(ledger), (0.0, ""))[0]
+
+
+def wm_write(ledger, usd):
+    """Raise this prereg's row to usd (never lower it); sorted, atomic (temp + rename), under a lock on the directory."""
+    p = os.path.normpath(wm_path())
+    dfd = os.open(os.path.dirname(p), os.O_RDONLY)
+    try:
+        fcntl.flock(dfd, fcntl.LOCK_EX)
+        rows = wm_read()
+        h = digest_of(ledger)
+        old = rows.get(h, (0.0, ""))
+        usd = math.ceil(usd * 10000 - 1e-9) / 10000.0   # round UP at 4 decimals: the stored mark is never below the real spend
+        if usd > old[0] or h not in rows:
+            rows[h] = (max(usd, old[0]), time.strftime("%Y-%m-%d", time.gmtime()))
+        out = "".join(l + "\n" for l in WM_HEADER) + "".join("%s\t%.4f\t%s\n" % (k, v[0], v[1]) for k, v in sorted(rows.items()))
+        tmpf = "%s.tmp.%d" % (p, os.getpid())
+        with open(tmpf, "w") as f:
+            f.write(out)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmpf, p)
+    finally:
+        os.close(dfd)
 
 
 def nosym(ledger):
@@ -163,6 +242,14 @@ def num(x, what):
 
 
 def prior(ledger, fallback=0.0):
+    """USD already spent: max(this ledger + the DEFAULT dir's ledger of the same prereg when the state dir was overridden, the tracked watermark)."""
+    total = prior_plain(ledger, fallback)
+    if not same_dir(os.path.dirname(os.path.abspath(ledger)), default_dir()):
+        total += prior_plain(os.path.join(default_dir(), os.path.basename(ledger)), fallback)
+    return max(total, wm_prior(ledger))
+
+
+def prior_plain(ledger, fallback=0.0):
     recs, tc = records(ledger, fallback)
     ended = {r.get("id") for r in recs if r["t"] == "end"}
     total = tc or 0.0
@@ -253,6 +340,8 @@ def main(a):
             take_lock(lg); return 0
         if cmd == "prior" and len(a) in (3, 4):
             print("%.4f" % prior(lg, num(float(a[3]), "fallback-cap") if len(a) == 4 else 0.0)); return 0
+        if cmd == "watermark" and len(a) == 3:
+            wm_write(lg, prior(lg)); return 0
         if cmd == "begin" and len(a) == 7:
             tok = "%d-%d" % (int(time.time() * 1000), os.getpid())
             cap = num(float(a[6]), "run-cap")

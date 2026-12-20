@@ -249,6 +249,7 @@ sed 's/if \[\[ \$preflight -eq 0 \&\& "\$host" != stub/if false \&\& [[ $preflig
 X="$(mkr r2 "$tmp/run.m12.sh")"; out="$(rr "$X" bash "$X/run.sh" --task "$X/corpus/prod-spec/t1" "${RA[@]}" --host claude)"
 [[ "$out" == *GUARD-PASSED* ]] && pass "MUT:run-no-guard lets the direct real-corpus cell through (the refusal cases are RED on it)" || fail "MUT:run-no-guard still refused" "$out"
 # --- 5. the ledger's hardening (validator NO-OK): one ledger per prereg whatever its spelling, symlinks, the run lock, crashed runs, torn lines, spent failure ---
+export EVAL_SPEND_DIR_OVERRIDE=1   # the section-5 cases below point EVAL_SPEND_DIR at scratch dirs (section 6 proves the refusal without the ack)
 SD="$tmp/sd"; LP="env EVAL_SPEND_DIR=$SD python3 -I -B $E/lib/ledger.py"
 mutate() { python3 -I -B -c 'import sys;s=open(sys.argv[1]).read();open(sys.argv[4],"w").write(s.replace(sys.argv[2],sys.argv[3],1))' "$@"; }   # <src> <old> <new> <dst>: one literal replacement
 # the ledger is keyed by the prereg's CONTENT (sha256 of its bytes) in ONE central state dir: spellings, a symlink, a HARD LINK and a COPY are ONE ledger
@@ -370,4 +371,39 @@ mutate "$E/ext-ab.sh" 'fin="$(python3 -I -B -c' 'fin="$sp0"; : "$(python3 -I -B 
 X="$(mkg f3 "$tmp/ext-ab.m14.sh")"; cp "$tmp/f-run.sh" "$X/run.sh"; cp "$tmp/f-spent.py" "$X/lib/spent.py"
 touch "$tmp/spent.broken"; out="$(eb "$X" f3a.jsonl 4.0 SPENT_BROKEN="$tmp/spent.broken")"; rm -f "$tmp/spent.broken"
 [[ "$(python3 -I -B "$X/lib/ledger.py" prior "$(python3 -I -B "$X/lib/ledger.py" path "$X/prereg.yaml")")" == "0.0000" ]] && pass "MUT:finish-delta-0 records 0 on a spent failure (the finish case is RED on it)" || fail "MUT:finish-delta-0 unchanged" "$out"
+# --- 6. an empty or other state dir cannot reset a prereg's spend: EVAL_SPEND_DIR needs the ack, the default dir's spend is added, and a TRACKED watermark floors the prior ---
+noack() { ( unset EVAL_SPEND_DIR_OVERRIDE; "$@" ); }
+wsha() { python3 -I -B "$1/lib/ledger.py" path "$1/prereg.yaml" 2>/dev/null | sed 's|.*/||; s|\..*||'; }
+X="$(mkg w1)"; spendstub "$X"; out="$(noack eb "$X" w1a.jsonl 4.0)"
+W1="$(python3 -I -B "$X/lib/ledger.py" path "$X/prereg.yaml")"; SH="$(wsha "$X")"
+[[ "$out" == *"spent=2.0000"* && "$(python3 -I -B "$X/lib/ledger.py" prior "$W1")" == "2.0000" ]] && pass "watermark: run 1 in the default state dir spends 2.00" || fail "watermark run 1" "$out"
+WM="$X/spend-watermarks.tsv"
+[[ "$(grep -v "^#" "$WM" 2>&1)" =~ ^${SH}$'\t'2\.0000$'\t'[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && pass "watermark: the run wrote exactly one row sha256<TAB>usd<TAB>date (no paths, no secrets)" || fail "watermark row" "$(cat "$WM" 2>&1)"
+# EVAL_SPEND_DIR without the ack is refused (ledger.py and through ext-ab.sh before any model call)
+OV="$tmp/w1/ovd"; out="$(noack env EVAL_SPEND_DIR="$OV" python3 -I -B "$X/lib/ledger.py" path "$X/prereg.yaml" 2>&1)"; want "override: EVAL_SPEND_DIR without EVAL_SPEND_DIR_OVERRIDE=1 is REFUSED (rc 2)" 2 "$?" "$out" "EVAL_SPEND_DIR_OVERRIDE=1"
+out="$(noack eb "$X" w1b.jsonl 50 EVAL_SPEND_DIR="$OV")"; [[ "$out" == *"REFUSED"* && "$out" == *"EVAL_SPEND_DIR_OVERRIDE=1"* && "$out" != *STUBRAN* && ! -e "$OV" ]] && pass "override: ext-ab.sh with a fresh EVAL_SPEND_DIR and no ack is REFUSED, no model call, no dir made" || fail "override via ext-ab" "$out"
+mutate "$E/lib/ledger.py" 'if not same_dir(d, dd) and os.environ.get("EVAL_SPEND_DIR_OVERRIDE") != "1":' 'if False:' "$tmp/wm1.py"; cmp -s "$E/lib/ledger.py" "$tmp/wm1.py" && fail "MUT:override-silent did not apply" ""
+out="$(noack env EVAL_SPEND_DIR="$tmp/w1/ovm" python3 -I -B "$tmp/wm1.py" path "$X/prereg.yaml" 2>&1)"; [[ $? -eq 0 ]] && pass "MUT:override-silent accepts a fresh state dir without the ack (the refusal cases are RED on it)" || fail "MUT:override-silent still refused" "$out"
+# with the ack: a warning, and the default dir's spend is ADDED to the new dir's (an override can never lower spend)
+out="$(env EVAL_SPEND_DIR="$OV" EVAL_SPEND_DIR_OVERRIDE=1 python3 -I -B "$X/lib/ledger.py" path "$X/prereg.yaml" 2>&1 >/dev/null)"
+[[ "$out" == *WARNING* && "$out" == *"${OV/$tmp/$tn}"* && "$out" == *"prior spend for this prereg is USD 2.0000"* ]] && pass "override: with the ack it prints the dir, the default dir's prior spend (2.0000) and a warning" || fail "override warning" "$out"
+OL="$(env EVAL_SPEND_DIR="$OV" EVAL_SPEND_DIR_OVERRIDE=1 python3 -I -B "$X/lib/ledger.py" path "$X/prereg.yaml" 2>/dev/null)"
+[[ "$(python3 -I -B "$X/lib/ledger.py" prior "$OL")" == "2.0000" ]] && pass "override: the empty override dir's prior includes the default dir's spend (2.0000, not 0)" || fail "override prior" "$OL"
+out="$(eb "$X" w1c.jsonl 4.0 EVAL_SPEND_DIR="$OV")"; [[ "$out" == *"prior spend USD 2.00 + p90 estimate USD 2.40 exceeds the run cap USD 4.00"* && "$out" != *STUBRAN* ]] && pass "override: a run under the ack into a fresh dir is still REFUSED by the cap (2.00 + 2.40 > 4.00)" || fail "override gate" "$out"
+mutate "$E/lib/ledger.py" '        total += prior_plain(os.path.join(default_dir(), os.path.basename(ledger)), fallback)' '        pass' "$tmp/wm2.py"; cmp -s "$E/lib/ledger.py" "$tmp/wm2.py" && fail "MUT:default-not-added did not apply" ""
+mkdir -p "$tmp/wm2/lib"; cp "$tmp/wm2.py" "$tmp/wm2/lib/ledger.py"; cp -R "$X/.spend" "$tmp/wm2/.spend"; : >"$tmp/wm2/spend-watermarks.tsv"
+[[ "$(python3 -I -B "$tmp/wm2/lib/ledger.py" prior "$OL")" == "0.0000" ]] && pass "MUT:default-not-added gives the override dir prior 0 (the override-prior case is RED on it)" || fail "MUT:default-not-added unchanged" ""
+# the watermark: an EMPTY state dir (default dir wiped) cannot reset spend for a prereg whose watermark is in git
+rm -rf "$X/.spend"; out="$(noack eb "$X" w1d.jsonl 4.0)"
+[[ "$out" == *"prior spend USD 2.00 + p90 estimate USD 2.40 exceeds the run cap USD 4.00"* && "$out" != *STUBRAN* ]] && pass "watermark: with the state dir EMPTY the gate still sees prior = watermark 2.00 and REFUSES" || fail "watermark empty dir" "$out"
+[[ "$(python3 -I -B "$X/lib/ledger.py" prior "$W1")" == "2.0000" ]] && pass "watermark: prior of a missing ledger = the watermark (2.0000)" || fail "watermark prior" ""
+sed 's/    return max(total, wm_prior(ledger))/    return total/' "$E/lib/ledger.py" >"$tmp/wm3.py"; cmp -s "$E/lib/ledger.py" "$tmp/wm3.py" && fail "MUT:watermark-ignored did not apply" ""
+X3="$(mkg w3)"; spendstub "$X3"; cp "$tmp/wm3.py" "$X3/lib/ledger.py"; noack eb "$X3" w3a.jsonl 4.0 >/dev/null; rm -rf "$X3/.spend"; out="$(noack eb "$X3" w3b.jsonl 4.0)"
+[[ "$out" == *STUBRAN* ]] && pass "MUT:watermark-ignored lets an empty state dir spend again (the watermark cases are RED on it)" || fail "MUT:watermark-ignored still refused" "$out"
+# the watermark only rises: a higher row stays, a second prereg is a second sorted row, an edited prereg (even CRLF) is a NEW ledger and a NEW row
+printf '%s\t5.0000\t2026-12-01\n' "$SH" >"$WM"
+[[ "$(python3 -I -B "$X/lib/ledger.py" prior "$W1")" == "5.0000" ]] && python3 -I -B "$X/lib/ledger.py" watermark "$W1" && [[ "$(grep -v "^#" "$WM" | cut -f2)" == "5.0000" ]] && pass "watermark: a higher row is never lowered by a run that recorded less" || fail "watermark never lowers" "$(cat "$WM")"
+sed 's/$/\r/' "$X/prereg.yaml" >"$X/prereg-crlf.yaml"; CL="$(python3 -I -B "$X/lib/ledger.py" path "$X/prereg-crlf.yaml")"
+[[ "$CL" != "$W1" && "$(python3 -I -B "$X/lib/ledger.py" prior "$CL")" == "0.0000" ]] && python3 -I -B "$X/lib/ledger.py" watermark "$CL" && [[ "$(grep -vc "^#" "$WM")" == 2 && "$(grep -v "^#" "$WM" | cut -f1)" == "$(grep -v "^#" "$WM" | cut -f1 | sort)" ]] && pass "watermark: CRLF/whitespace edits of the prereg start a NEW ledger AND a NEW sorted watermark row (both visible in git)" || fail "watermark crlf" "$(cat "$WM")"
+printf 'garbage\n' >"$WM"; out="$(python3 -I -B "$X/lib/ledger.py" prior "$W1" 2>&1)"; want "watermark: a malformed spend-watermarks.tsv is REFUSED (fail closed)" 2 "$?" "$out" "malformed"
 echo "$ok ok, $failed failed"; [[ $failed -eq 0 && $ok -gt 0 ]]

@@ -17,6 +17,8 @@ finish() {
     fin="$(spent 2>/dev/null)" || fin="$(python3 -I -B -c 'import sys;print(float(sys.argv[1])+float(sys.argv[2]))' "$sp0" "$cap" 2>/dev/null)" || fin=""
     if [[ -z "$fin" ]]; then fin="1000000000"; fi
     python3 -I -B "$here/lib/ledger.py" end "$ledger" "$token" "$sp0" "$fin" || echo "ext-ab: WARNING could not record the run end in $ledger (the run counts at its cap)" >&2
+    # the tracked high-water mark (spend-watermarks.tsv): raised to this prereg's cumulative spend; COMMIT it with the run's results (an empty state dir cannot then reset the spend)
+    python3 -I -B "$here/lib/ledger.py" watermark "$ledger" || echo "ext-ab: WARNING could not update the spend watermark (benchmarks/eval/spend-watermarks.tsv)" >&2
     token=""
   fi
 }

@@ -1,0 +1,2 @@
+# sha256 of a preregistration's bytes TAB highest cumulative USD ever recorded locally for it TAB date. Written by ext-ab.sh (lib/ledger.py watermark);
+# COMMIT it with the run's results: the gate uses max(ledger prior, this row), so an empty or other state dir cannot reset a prereg's spend.
