@@ -1755,6 +1755,59 @@ if ! printf '%s\n' "$fail22" | grep -q '^BAD\|Traceback' && (( n22 == 72 )); the
   pass=$((pass+n22)); echo "  ok    p408i ssh / scp / sftp / rsync word-by-word option tables, scp -D, the WSL launcher: $n22 cases (8+2 mutation rows; 44 ask; 18 allow)"
 else bad=$((bad+1)); echo "  FAIL  p408i ssh / scp / sftp / rsync word-by-word option tables, scp -D, the WSL launcher ($n22 ok): $(printf '%s\n' "$fail22" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
+# p408j: `sftp -b ANY` asks (a batch file or stdin runs `!cmd` lines locally and the guard does not read it). Mutation: the -b rule.
+fail23=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg23_good")
+old = 'elif ch == "b" and hb == "sftp":'
+assert src.count(old) == 1
+mut = load(src.replace(old, 'elif False:'), "dg23_m1")
+P = "/Users/x/proj"
+cmd = "sftp -b /tmp/b host"
+print("%s mutation (sftp -b rule) turns `%s` silent" % ("OK" if mut.decide(cmd, P) is None and good.decide(cmd, P) is not None else "BAD", cmd))
+old2 = 'host = _ssh_host_index(argv, 1)\n            if host is None:'
+assert src.count(old2) == 1
+old_loop = 'host = None\n            j = 1\n            while j < len(argv):\n                if argv[j].startswith("-"):\n                    j += 2 if argv[j] in ("-i", "-p", "-l", "-o", "-F", "-J", "-L", "-R", "-D", "-b", "-c", "-E", "-S", "-W") else 1\n                else:\n                    host = j\n                    break\n            if False:'
+mut2 = load(src.replace(old2, old_loop), "dg23_m2")
+cmd = "ssh -P x host 'rm -rf /etc/x'"
+print("%s mutation (analyze() own option tuple) turns `%s` silent" % ("OK" if mut2.decide(cmd, P) is None and good.decide(cmd, P) is not None else "BAD", cmd))
+asks = r"""
+sftp -b /tmp/b host
+echo '!id' | sftp -b - host
+sftp -b "$F" host
+sftp -bfile host
+sftp -qb file host
+sftp host -b /tmp/b
+sftp -b - host
+ssh -P x host 'rm -rf /etc/x'
+ssh -vp22 host 'rm -rf /etc/x'
+ssh -oBatchMode=yes host 'rm -rf /etc/x'
+""".strip().split("\n")
+allows = r"""
+sftp host
+sftp -q host
+sftp -P 22 host
+ssh -vp22 host ls
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n23=$(printf '%s\n' "$fail23" | grep -c '^OK ')
+if ! printf '%s\n' "$fail23" | grep -q '^BAD\|Traceback' && (( n23 == 16 )); then
+  pass=$((pass+n23)); echo "  ok    p408j sftp -b asks, one ssh option walker: $n23 cases (2 mutation rows; 10 ask; 4 allow)"
+else bad=$((bad+1)); echo "  FAIL  p408j sftp -b asks ($n23 ok): $(printf '%s\n' "$fail23" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
 # p402b: the `command -v NAME` lookup shortcut checked the xargs replace string only from `command` onward (seg[i:]), so a replace string that IS the wrapper word
 # before it (`xargs -I env env command -v -rf /etc/x` ran `rm -v -rf /etc/x`; sudo, nohup likewise) slipped through: three bypasses by the same shortcut. Now it applies only
 # when nothing but assignments, keywords, `command` and the xargs words themselves stand in front of `command`; every other shape takes the normal checks and asks.

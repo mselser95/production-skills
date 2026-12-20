@@ -3001,13 +3001,39 @@ _VIM_CMDS = frozenset(("set nu", "set number", "q", "wq", "x"))  # p408d: the on
 _VIM_PATTERN = re.compile(r"\+/[A-Za-z0-9_ .-]*")
 _SSH_REMOTE_META = re.compile(r"[;|&<>$`()\n*?\[\]\\]")
 _SSH_STDIN_OK = frozenset(("ls", "cat", "echo", "true", "uname", "hostname", "id", "whoami"))
-_SSH_VALUED = ("-i", "-p", "-l", "-o", "-F", "-J", "-L", "-R", "-D", "-b", "-c", "-E", "-S", "-W", "-B", "-e", "-I", "-m", "-O", "-Q", "-w")
 _ALWAYS_ASK_HEADS = {"script", "expect", "watch", "parallel"}
 _SSH_INERT_O = frozenset(k.casefold() for k in ("Port", "User", "BatchMode", "StrictHostKeyChecking", "ConnectTimeout", "ServerAliveInterval", "ServerAliveCountMax", "IdentityFile", "IdentitiesOnly", "LogLevel", "Compression", "ConnectionAttempts", "UserKnownHostsFile", "PasswordAuthentication", "PubkeyAuthentication", "TCPKeepAlive", "AddressFamily"))  # p408h: the ONLY `-o` keys of ssh / scp / sftp that run nothing local (an allowlist: ProxyCommand, LocalCommand, PermitLocalCommand, KnownHostsCommand, Include, ... ask)
 _REMOTE_FLAGS = {"ssh": "1246AaCfGgKkMNnqsTtVvXxYy", "scp": "12346ABCOpqRrsTv", "sftp": "12464AaCfNpqrsv", "rsync": "0468AaCcDdEFgHhIiJKkLlmNnOoPpqRrSstUuVvWXxyz"}  # p408i: the explicit per-tool tables of every short flag / valued option each client knows (OpenSSH / rsync usage lines); a letter in neither asks
 _REMOTE_VALUED = {"ssh": "BbcDEeFIiJLlmOoPpQRSWw", "scp": "cDFiJloPSX", "sftp": "BbcDFiJloPRSsX", "rsync": "eBTMf@"}
+_SSH_VALUED = tuple("-" + c for c in _REMOTE_VALUED["ssh"])  # p408j: derived from the one table
 _WINDOWS_SHELLS = frozenset(("cmd", "powershell", "pwsh", "powershell_ise"))
 _RSYNC_RSH_OK = re.compile(r"ssh(?: -p [0-9]+)?")
+
+
+def _ssh_host_index(words, start=0):
+    """p408j: THE ssh option walker (the indirect-execution check and analyze() share it; before it three tables disagreed and `ssh -P x host 'rm -rf /etc/x'` took `x` for the host). Built from _REMOTE_VALUED / _REMOTE_FLAGS: bundled flags
+    (`-vp22`, `-vp 22`), attached values (`-p22`, `-oProxyCommand=x`). Returns the index of the host word, -1 when there is none, None when an option's value is missing (unparsed: the caller asks); an option letter outside the table is `_remote_exec_asks`'s ask."""
+    valued = _REMOTE_VALUED["ssh"]
+    k = start
+    while k < len(words):
+        a = str(words[k])
+        if a == "--":
+            return k + 1 if k + 1 < len(words) else -1
+        if a.startswith("-") and len(a) > 1:
+            c = 1
+            while c < len(a):
+                ch = a[c]
+                if ch in valued:
+                    if c + 1 >= len(a):
+                        k += 1
+                        if k >= len(words):
+                            return None
+                    break
+                c += 1  # an unknown letter is skipped here: `_remote_exec_asks` owns the ask on it (one place), so the walk still reaches the host
+            k += 1
+            continue
+        return k
+    return -1
 
 
 def _remote_exec_asks(hb, args):
@@ -3065,6 +3091,8 @@ def _remote_exec_asks(hb, args):
                     return hb + " -S (a program to run)"
                 elif ch == "D" and hb in ("scp", "sftp"):
                     return hb + " -D (a local sftp-server program)"
+                elif ch == "b" and hb == "sftp":
+                    return "sftp -b (a batch file or stdin whose !cmd lines run locally)"
                 elif ch == "I" and hb != "rsync":
                     return hb + " -I (a PKCS#11 library is loaded)"
                 elif ch == "e" and hb == "rsync":
@@ -3418,14 +3446,11 @@ def indirect_exec_word(text, feeds, depth=0):
             if not args or os.path.basename(str(args[0])).casefold() not in _BUSYBOX_READONLY:
                 return hb
         elif hb == "ssh":
-            host = None
-            j = 0
-            while j < len(args):
-                if str(args[j]).startswith("-"):
-                    j += 2 if str(args[j]) in _SSH_VALUED else 1
-                else:
-                    host = j
-                    break
+            host = _ssh_host_index(args)
+            if host is None:
+                return "ssh with an option missing its value (the host and the remote command cannot be located)"
+            if host < 0:
+                host = None
             ssh_at = [m.start() for m in re.finditer(r"(?<![\w./-])ssh(?![\w-])", text)]
             ssh_pos = ssh_at[min(ssh_n, len(ssh_at) - 1)] if ssh_at else 0
             ssh_n += 1
@@ -3620,14 +3645,11 @@ def analyze(text, cwd, depth=0):
                 if rm_target_reason(root, env, cwd):
                     return R("find -delete rooted at %s" % root, "unparsed-find-target" if rm_target_reason(root, env, cwd) in (UNKNOWN_CWD, UNKNOWN_VAR) else "found-find-delete", "unparsed" if rm_target_reason(root, env, cwd) in (UNKNOWN_CWD, UNKNOWN_VAR) else "found", "find -delete", root)
         if argv and base(argv[0]) == "ssh":
-            host = None
-            j = 1
-            while j < len(argv):
-                if argv[j].startswith("-"):
-                    j += 2 if argv[j] in ("-i", "-p", "-l", "-o", "-F", "-J", "-L", "-R", "-D", "-b", "-c", "-E", "-S", "-W") else 1
-                else:
-                    host = j
-                    break
+            host = _ssh_host_index(argv, 1)
+            if host is None:
+                return R("ssh with an option missing its value (the remote command cannot be located)", "unparsed-ssh", "unparsed", "ssh with an option the guard cannot parse", "ssh")
+            if host < 0:
+                host = None
             if host is not None and host + 1 < len(argv):
                 why = analyze(" ".join(argv[host + 1:]), cwd, depth + 1)
                 if why:
