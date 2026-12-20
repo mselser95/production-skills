@@ -733,9 +733,9 @@ P = "/Users/x/proj"
 muts = [("command end clears the pending redirection", swap("        skip = False  # a command ends: a redirection operator left waiting for its target does not reach the next command\n", "", "dg14_m1"), "cat < <(awk 'BEGIN{system(\"id\")}')"),
         ("command end clears the pending redirection (>( )", swap("        skip = False  # a command ends: a redirection operator left waiting for its target does not reach the next command\n", "", "dg14_m2"), "echo x > >(sed '1e id')"),
         ("command end clears the pending redirection (backtick)", swap("        skip = False  # a command ends: a redirection operator left waiting for its target does not reach the next command\n", "", "dg14_m3"), "cat < `awk 'BEGIN{system(1)}'`"),
-        ("only unquoted ASCII digits are a descriptor", swap('if has and not quoted and re.fullmatch(r"[0-9]+", "".join(w)):', 'if has and "".join(w).isdigit():', "dg14_m4"), "awk -F '1'>out 'BEGIN{system(1)}'"),
-        ("only unquoted ASCII digits are a descriptor (backslash)", swap('if has and not quoted and re.fullmatch(r"[0-9]+", "".join(w)):', 'if has and "".join(w).isdigit():', "dg14_m5"), "awk -F \\1>out 'BEGIN{system(1)}'"),
-        ("only unquoted ASCII digits are a descriptor (Unicode)", swap('if has and not quoted and re.fullmatch(r"[0-9]+", "".join(w)):', 'if has and "".join(w).isdigit():', "dg14_m6"), "awk -F ١>out 'BEGIN{system(1)}'"),
+        ("only unquoted ASCII digits are a descriptor", swap('if has and not quoted and re.fullmatch(r"[0-9]", "".join(w)):', 'if has and "".join(w).isdigit():', "dg14_m4"), "awk -F '1'>out 'BEGIN{system(1)}'"),
+        ("only unquoted ASCII digits are a descriptor (backslash)", swap('if has and not quoted and re.fullmatch(r"[0-9]", "".join(w)):', 'if has and "".join(w).isdigit():', "dg14_m5"), "awk -F \\1>out 'BEGIN{system(1)}'"),
+        ("only unquoted ASCII digits are a descriptor (Unicode)", swap('if has and not quoted and re.fullmatch(r"[0-9]", "".join(w)):', 'if has and "".join(w).isdigit():', "dg14_m6"), "awk -F ١>out 'BEGIN{system(1)}'"),
         ("sed grammar: an unknown letter or e does not parse", swap("        else:  # `e`, an unknown letter, anything else\n            return \"exec\" if c == \"e\" else \"bad\"", "        else:\n            pass", "dg14_m7"), "sed '1 e' f"),
         ("sed grammar: the terminator check", swap('        if j < n and x[j] not in ";\\n}#":\n            return "bad"\n', "", "dg14_m9"), "sed 'p x' f"),
         ("sed grammar: the s flag set excludes e", swap('x[j] in "gpiImM"', 'x[j] in "gpiImMe"', "dg14_m10"), "sed 's/a/b/ge' f")]
@@ -756,6 +756,54 @@ n14=$(printf '%s\n' "$fail14" | grep -c '^OK ')
 if ! printf '%s\n' "$fail14" | grep -q '^BAD\|Traceback' && (( n14 == 52 )); then
   pass=$((pass+n14)); echo "  ok    p407b tokenizer pending redirection, descriptor digits, sed allowlist grammar: $n14 cases (9 mutation rows turn a row silent; 21 ask; 22 allow)"
 else bad=$((bad+1)); echo "  FAIL  p407b tokenizer / sed grammar ($n14 ok): $(printf '%s\n' "$fail14" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
+
+# p408b: three bypasses in the p407b sed grammar. (1) `#`, r R w W and `s///w` names end at the FIRST newline (no backslash-newline continuation: only a / i / c text continues), so a backslash-newline
+# cannot hide a following `e`; a newline inside a delimited part (`s/a/b<NL>c/`, `s/a\<NL>b/c/`) is refused. (2) a script or -e fragment ending in a backslash is refused, and the -e fragments are also
+# validated JOINED with newlines (sed joins them). (3) a multi-digit unquoted digit run before a redirection (`10>out`) is not a descriptor (shells disagree): the word stays and is not literal, so awk / sed ask.
+# The rows reach the guard in split-quote form (`'#a'"\\"'<NL>e'`) so the raw backslash-newline rule does not ask first. Mutations: first-newline rule, trailing backslash, newline in a delimited part, single-digit fd.
+fail15=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+def swap(old, new, name):
+    assert src.count(old) == 1, old
+    return load(src.replace(old, new), name)
+good = load(src, "dg15_good")
+P = "/Users/x/proj"
+NL = "\n"
+ROL = '        k = x.find("\\n", j)\n        return n if k < 0 else k\n'
+ROL_OLD = '        while j < n:\n            if x[j] == "\\\\" and j + 1 < n:\n                j += 2\n                continue\n            if x[j] == "\\n":\n                return j\n            j += 1\n        return n\n'
+DELIM = 'if x[j] == "\\n" or (x[j] == "\\\\" and x[j + 1:j + 2] == "\\n"):'
+muts = [("a comment ends at the first newline", swap(ROL, ROL_OLD, "dg15_m1"), "sed '#a'\"\\\\\"'" + NL + "e' f"),
+        ("r file name ends at the first newline", swap(ROL, ROL_OLD, "dg15_m2"), "sed 'r x'\"\\\\\"'" + NL + "e' f"),
+        ("w file name ends at the first newline", swap(ROL, ROL_OLD, "dg15_m3"), "sed 'w x'\"\\\\\"'" + NL + "e' f"),
+        ("s///w file name ends at the first newline", swap(ROL, ROL_OLD, "dg15_m4"), "sed 's/a/b/w x'\"\\\\\"'" + NL + "e' f"),
+        ("a fragment ending in a backslash", swap('    if x.endswith("\\\\"):', "    if False:", "dg15_m5"), "sed -e \"a\\\\\" -e 'text' f"),
+        ("a newline inside a delimited part", swap(DELIM, "if False:", "dg15_m6"), "sed 's/a/b" + NL + "c/' f"),
+        ("a backslash-newline inside a delimited part", swap(DELIM, "if False:", "dg15_m7"), "sed 's/a'\"\\\\\"'" + NL + "b/c/' f"),
+        ("a multi-digit run is not a descriptor", swap('re.fullmatch(r"[0-9]", "".join(w)):', 're.fullmatch(r"[0-9]+", "".join(w)):', "dg15_m8"), "sed 's/a/b/' 10>out f")]
+for name, mut, cmd in muts:
+    print("%s mutation (%s) turns `%s` silent" % ("OK" if mut.decide(cmd, P) is None and good.decide(cmd, P) is not None else "BAD", name, cmd.replace(NL, "<NL>")))
+asks = ["sed '#a'\"\\\\\"'" + NL + "e' f", "sed 'r x'\"\\\\\"'" + NL + "e' f", "sed 'w x'\"\\\\\"'" + NL + "e' f", "sed 'R x'\"\\\\\"'" + NL + "e' f", "sed 'W x'\"\\\\\"'" + NL + "e' f",
+        "sed 's/a/b/w x'\"\\\\\"'" + NL + "e' f", "sed \"#a\\\\\" -e e f", "sed -e \"a\\\\\" -e 'text' f", "sed -e 's/a/b/\\\\' -e p f", "sed -e \"r x\\\\\" -e p f", "sed 's/a/b" + NL + "c/' f",
+        "sed 's/a'\"\\\\\"'" + NL + "b/c/' f", "sed 10>out p f", "sed 's/a/b/' 10>out f", "awk 10>out '{print}'", "awk '{print}' 100>out", "sed -e '/x/a\\\\' -e 'text' f", "sed -e 's/a/' -e 'b/' f"]
+for cmd in asks:
+    print("%s asks: %s" % ("OK" if good.decide(cmd, P) is not None else "BAD", cmd.replace(NL, "<NL>")))
+for cmd in ["sed 's/a/b/' 2>out f", "sed -n '1p' f", "sed -e '1d' -e 's/a/b/' f", "sed '#c" + NL + "p' f", "sed 'w out.txt' f", "sed 's/a/b/w out.txt' f", "sed -e 1d -e 2d f", "sed 's/a\\nb/c/' f",
+            "awk '{print}' 2>/dev/null f", "sed 's/a/b/' '10'>out f"]:
+    print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd.replace(NL, "<NL>")))
+PY
+)
+n15=$(printf '%s\n' "$fail15" | grep -c '^OK ')
+if ! printf '%s\n' "$fail15" | grep -q '^BAD\|Traceback' && (( n15 == 36 )); then
+  pass=$((pass+n15)); echo "  ok    p408b sed grammar: first-newline file names, no backslash-newline, joined fragments, multi-digit descriptors: $n15 cases (8 mutation rows turn a row silent; 18 ask; 10 allow)"
+else bad=$((bad+1)); echo "  FAIL  p408b sed grammar ($n15 ok): $(printf '%s\n' "$fail15" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
 # p402b: the `command -v NAME` lookup shortcut checked the xargs replace string only from `command` onward (seg[i:]), so a replace string that IS the wrapper word
 # before it (`xargs -I env env command -v -rf /etc/x` ran `rm -v -rf /etc/x`; sudo, nohup likewise) slipped through: three bypasses by the same shortcut. Now it applies only

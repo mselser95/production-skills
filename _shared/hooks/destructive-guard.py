@@ -2537,6 +2537,8 @@ def _sed_script_state(x):
     `:label`, `#` comment. Returns "ok", "exec" (the `e` command or the `s///e` flag was met) or "bad" (anything else that does not fully parse): only "ok" is allowed."""
     n = len(x)
     i = 0
+    if x.endswith("\\"):  # a script (or a fragment) ending in a backslash continues into whatever sed appends: refuse
+        return "bad"
 
     def blanks(j):
         while j < n and x[j] in " \t":
@@ -2546,6 +2548,8 @@ def _sed_script_state(x):
     def delim_part(j, d):
         """j is just after an opening delimiter d: return the index after the closing one (or -1)."""
         while j < n:
+            if x[j] == "\n" or (x[j] == "\\" and x[j + 1:j + 2] == "\n"):  # a newline inside a delimited part: sed and the guard may disagree on where it ends: refuse
+                return -1
             if x[j] == "\\":
                 j += 2
                 continue
@@ -2574,7 +2578,11 @@ def _sed_script_state(x):
             return re.compile(r"[ \t]*[IM]*").match(x, j).end()
         return j
 
-    def rest_of_line(j):
+    def rest_of_line(j):  # `#`, r R w W and `s///w` names end at the FIRST newline, no escape handling (a backslash-newline does not continue them)
+        k = x.find("\n", j)
+        return n if k < 0 else k
+
+    def text_of_line(j):  # a / i / c text is the one place a backslash-newline continues the line
         while j < n:
             if x[j] == "\\" and j + 1 < n:
                 j += 2
@@ -2620,7 +2628,7 @@ def _sed_script_state(x):
         elif c == "#":
             j = rest_of_line(j)
         elif c in "aic":
-            j = rest_of_line(j)
+            j = text_of_line(j)
         elif c in "rRwW":
             j = rest_of_line(j)
         elif c in "btT":
@@ -2743,8 +2751,10 @@ def _shell_commands(text):
         if c in " \t\r":
             flush()
         elif c in "<>":
-            if has and not quoted and re.fullmatch(r"[0-9]+", "".join(w)):  # `2>file`: only an entirely UNQUOTED ASCII digit run attached to the operator is a file descriptor; `'1'>f` / `\\1>f` stay words
+            if has and not quoted and re.fullmatch(r"[0-9]", "".join(w)):  # `2>file`: only a SINGLE entirely UNQUOTED ASCII digit attached to the operator is a file descriptor; `'1'>f` / `\\1>f` stay words
                 w, has, nl, dash, glob, brace = [], False, False, False, False, False
+            elif has and not quoted and re.fullmatch(r"[0-9]+", "".join(w)):  # `10>out`: shells disagree on a multi-digit descriptor, so the word is not literal
+                nl = True
             flush()
             i += 1
             while i < n and text[i] in "<>&|":
@@ -2857,7 +2867,9 @@ def _sed_allowlist_hit(args):
                     return True
         else:
             files.append(a)
+    joined = ["\n".join(words)] if len(words) > 1 else []  # sed joins the -e fragments with newlines: the JOINED script must parse too
     words = words + files if inplace else words or files[:1]
+    words = words + joined
     if inplace:  # a word of an in-place command is the script, the BSD suffix or a file: a file-like word that is not a script is not one
         return any(st != "ok" and (st == "exec" or not _SED_FILELIKE.fullmatch(x)) for st, x in ((_sed_script_state(x), x) for x in words))
     return any(not _sed_script_ok(x) for x in words)
