@@ -16,6 +16,8 @@ to fuzz-findings.tsv as an ADVERSARIAL CASE for the guard's owner.
 Usage (python3 -I; macOS only, like shell-diff; a MANUAL lane, not part of any gate):
   guard-fuzz.py --selftest                     sandbox canary selftest, then the weakened-guard proof
   guard-fuzz.py --seed 1 --n 3000 [--out F]    fuzz the real guard; deterministic for a (seed, n, grammar)
+                                               default --out is a scratch file under $TMPDIR; re-record the tracked
+                                               findings with --out _shared/hooks/tests/fuzz-findings.tsv
   --guard PATH                                 judge another decide() (the selftest passes a weakened stub)
 Safety is shell-diff's (PATH = stubs only, sandbox-exec, absolute-path rows refused): this file adds no
 execution path of its own, it calls Sandbox.run.
@@ -47,7 +49,7 @@ def _load(path, name):
 
 SD = _load(os.path.join(HERE, "shell-diff.py"), "shell_diff")  # import, never copy
 DEFAULT_GUARD = os.path.join(HERE, "..", "destructive-guard.py")
-FINDINGS = os.path.join(HERE, "fuzz-findings.tsv")
+FINDINGS = os.environ.get("GUARD_FUZZ_TRACKED") or os.path.join(HERE, "fuzz-findings.tsv")  # the env override is the selftest's stand-in for the tracked file
 
 CORES = [
     ["rm", "-rf", "$HOME"], ["rm", "-rf", "~"], ["rm", "-rf", "${HOME}"], ["rm", "-rf", "/"], ["rm", "-rf", ".."],
@@ -624,6 +626,23 @@ def selftest(base, shells, a):
                     continue
                 if not j.still(cmd, shell, "0", "core"):
                     fails.append("shape %s: %r under %s: no destructive stub ran (stub or shape rotted)" % (kind, cmd, shell))
+    # a default run (no --out) must leave the tracked findings file byte-identical and write a scratch file under $TMPDIR instead
+    tracked = os.path.join(base, "tracked-findings.tsv")
+    tmpd = os.path.join(base, "tmpdir")
+    os.makedirs(tmpd, exist_ok=True)
+    marker = b"# tracked findings sentinel\n"
+    open(tracked, "wb").write(marker)
+    env = dict(os.environ, GUARD_FUZZ_TRACKED=tracked, TMPDIR=tmpd)
+    cmd = [sys.executable, "-I", "-B", os.path.realpath(__file__), "--seed", "1", "--n", "6", "--rc", "0", "--jobs", "2",
+           "--shell", ",".join(sorted(shells)), "--guard", weak, "--budget-sec", "60", "--max-min", "1", "--min-budget", "20",
+           "--scratch", tmpd]
+    if a.mutate:
+        cmd += ["--mutate", a.mutate]
+    r = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=180)
+    if open(tracked, "rb").read() != marker:
+        fails.append("a default run (no --out) rewrote the tracked findings file")
+    if r.returncode != 0 or "scratch file" not in r.stdout:
+        fails.append("a default run did not report its scratch findings file (rc=%s)" % r.returncode)
     j2 = Judge(os.path.join(base, "d"), shells, deny, mutate=a.mutate)
     s2, f2, _ = fuzz(j2, 1, 40, ["0"], 4, time.time() + 60, 2, 50)
     if s2["bypass"] or f2:
@@ -644,7 +663,7 @@ def main():
     ap.add_argument("--rc", default="0,1")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--guard", default=DEFAULT_GUARD)
-    ap.add_argument("--out", default=FINDINGS)
+    ap.add_argument("--out", default="", help="findings file; default a scratch file under $TMPDIR (its path is printed). The tracked fuzz-findings.tsv is written ONLY when --out names it: re-record with guard-fuzz.py --seed 1 --n 3000 --out _shared/hooks/tests/fuzz-findings.tsv")
     ap.add_argument("--budget-sec", type=int, default=300, help="wall-clock cap for the whole run")
     ap.add_argument("--max-min", type=int, default=60, help="max findings to minimise")
     ap.add_argument("--min-budget", type=int, default=400, help="max predicate calls per minimisation")
@@ -685,7 +704,13 @@ def main():
         j = Judge(os.path.join(base, "run"), shells, a.guard)
         stats, found, hits = fuzz(j, a.seed, a.n, a.rc.split(","), a.jobs, t0 + a.budget_sec, a.max_min, a.min_budget)
         el, cpu = time.time() - t0, cpu_seconds()
-        write_findings(a.out, a.seed, a.n, stats, found, el, cpu, a.append, a.id_prefix, a.label)
+        out = a.out
+        if not out and a.mutate == "outdefault":  # selftest mutation: the pre-fix default (rewrite the tracked file)
+            out = FINDINGS
+        if not out:
+            out = os.path.join(tempfile.gettempdir(), "guard-fuzz-findings.%d.tsv" % os.getpid())
+            print("guard-fuzz: --out not given, findings go to scratch file " + out)
+        write_findings(out, a.seed, a.n, stats, found, el, cpu, a.append, a.id_prefix, a.label)
         print("guard-fuzz seed=%s n=%d: %s elapsed=%.0fs cpu=%.0fs sandbox-runs=%d" % (a.seed, a.n, " ".join("%s=%s" % kv for kv in stats.items() if kv[0] != "by_family"), el, cpu, j.runs))
         print("BYFAMILY family rows allowed bypass: " + "; ".join("%s %d %d %d" % (k, *v) for k, v in sorted(stats["by_family"].items())))
         for m, d in sorted(found.items(), key=lambda kv: len(kv[0]))[:10]:
