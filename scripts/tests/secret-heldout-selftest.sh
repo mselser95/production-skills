@@ -291,6 +291,7 @@ b_hang() {
   check "the timeout message is a count only (no corpus path), no report" 0 "$(grep -c '/corpus/\|%\|^ALL' "$H/a.out")"
   check "HELDOUT_CASE_TIMEOUT=0 is refused (exit 2)" 2 "$(HELDOUT_CASE_TIMEOUT=0 bash "$hd/measure.sh" --seed 1 --n 30 true >/dev/null 2>&1; echo $?)"
   check "HELDOUT_CASE_TIMEOUT=abc is refused (exit 2)" 2 "$(HELDOUT_CASE_TIMEOUT=abc bash "$hd/measure.sh" --seed 1 --n 30 true >/dev/null 2>&1; echo $?)"
+  check "HELDOUT_CASE_TIMEOUT=99999999999999999999 (overflows shell arithmetic) is refused (exit 2)" 2 "$(HELDOUT_CASE_TIMEOUT=99999999999999999999 bash "$hd/measure.sh" --seed 1 --n 30 true >/dev/null 2>&1; echo $?)"
   mutm 's#t < tmo \* 5#t < tmo * 500000#'
   check "the no-timeout mutation really stretched the watchdog deadline" 1 "$(grep -c 't < tmo \* 5;' "$S/mut/measure.sh" | awk '{print ($1==0)?1:0}')"
   resetslots
@@ -298,16 +299,20 @@ b_hang() {
   check "MUTANT without the timeout: the hung scanner no longer exits 6 (RED on the exit-6 check)" 0 "$?"
   reap_rec
   # (2) SIGTERM mid-run: measure.sh exits non-zero, removes its temp dir and leaves no worker, wrapper or scanner behind
-  sigrun() { # sigrun MEASURE: start it with every worker hanging, TERM it once a scanner is up, wait; prints "rc alive strays tdirs"
+  sigrun() { # sigrun MEASURE [SIG=TERM]: start it with every worker hanging, signal it once a scanner is up, wait; prints "rc alive strays tdirs"
     local mp rc i; resetslots
-    HANG_SLOTS=4 TMPDIR="$H/tmp" bash "$1" --jobs 4 --seed 387 --n 30 bash "$H/B/stub.sh" > "$H/b.out" 2>&1 & mp=$!
+    # a background job starts with SIGINT ignored, and bash cannot trap what was ignored on entry: restore the default first
+    HANG_SLOTS=4 TMPDIR="$H/tmp" python3 -I -c 'import os,signal,sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp("bash", ["bash"] + sys.argv[1:])' "$1" --jobs 4 --seed 387 --n 30 bash "$H/B/stub.sh" > "$H/b.out" 2>&1 & mp=$!
     for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do [[ $(wc -l < "$H/pids") -ge 4 ]] && break; sleep 0.2; done
-    kill -TERM "$mp" 2>/dev/null; wait "$mp"; rc=$?
+    kill -"${2:-TERM}" "$mp" 2>/dev/null; wait "$mp"; rc=$?
     echo "$rc $(alive_rec) $(strays B) $(tdirs)"
   }
   sg="$(sigrun "$hd/measure.sh")"; reap_rec
   check "SIGTERM mid-run: measure.sh exits non-zero (143)" 143 "${sg%% *}"
   check "SIGTERM mid-run: no temp dir left, no recorded scanner pid alive, no stray process (alive/strays/tmpdirs)" "0 0 0" "${sg#* }"
+  sg="$(sigrun "$hd/measure.sh" INT)"; reap_rec
+  check "SIGINT mid-run: measure.sh exits non-zero (130)" 130 "${sg%% *}"
+  check "SIGINT mid-run: no temp dir left, no recorded scanner pid alive, no stray process (alive/strays/tmpdirs)" "0 0 0" "${sg#* }"
   mutm 's#kill -KILL#:#g; s#kill -STOP#:#g'
   check "the no-kill-trap mutation really removed the kills" 1 "$(grep -c 'kill -KILL' "$S/mut/measure.sh" | awk '{print ($1==0)?1:0}')"
   sg="$(sigrun "$S/mut/measure.sh")"
@@ -350,11 +355,22 @@ PY
 }
 
 # ---- run the blocks in parallel, print their lines in block order, tally ------------------------------------------------------------
-blocks=(b_det b_tree b_toy b_bad b_nodecoy b_seal b_leak b_par b_par2 b_flt b_flt2 b_flt3 b_hang b_dup b_zero)
-for b in "${blocks[@]}"; do ( t0=$SECONDS; "$b"; echo $((SECONDS - t0)) > "$T/sec.$b" ) > "$T/out.$b" 2>&1 & done
+# Each entry is NAME:CASES, the cases that block declares. A block ends by printing "END NAME <cases it ran>"; the tally fails when a listed block
+# has no marker (it died), when a b_* function defined here is not in the list, when its ran count differs from its declared count, when its ran count differs from its declared count, or when ok+bad differs from the sum.
+blocks=(b_det:24 b_tree:2 b_toy:4 b_bad:4 b_nodecoy:4 b_seal:7 b_leak:9 b_par:5 b_par2:7 b_flt:9 b_flt2:6 b_flt3:6 b_hang:18 b_dup:6 b_zero:3)
+for e in "${blocks[@]}"; do b="${e%%:*}"; ( ok=0; bad=0; t0=$SECONDS; "$b"; echo $((SECONDS - t0)) > "$T/sec.$b"; echo "END $b $((ok + bad))" ) > "$T/out.$b" 2>&1 & done
 wait
-for b in "${blocks[@]}"; do cat "$T/out.$b"; done
-[[ -z "${HELDOUT_PROFILE:-}" ]] || for b in "${blocks[@]}"; do echo "profile $b $(cat "$T/sec.$b")s" >&2; done   # per-block wall seconds
+for e in "${blocks[@]}"; do cat "$T/out.${e%%:*}"; done
+[[ -z "${HELDOUT_PROFILE:-}" ]] || for e in "${blocks[@]}"; do echo "profile ${e%%:*} $(cat "$T/sec.${e%%:*}")s" >&2; done   # per-block wall seconds
 ok=$(cat "$T"/out.* | grep -c "^ok   "); bad=$(cat "$T"/out.* | grep -c "^FAIL ")
+want=0; missing=0
+for d in $(grep -o '^b_[a-z0-9_]*()' "${BASH_SOURCE[0]}" | tr -d '()'); do   # a block defined in this file but left out of the list never ran
+  case " ${blocks[*]%%:*} " in *" $d "*) ;; *) echo "FAIL block $d is defined but not in the blocks list"; missing=$((missing + 1));; esac
+done
+for e in "${blocks[@]}"; do
+  b="${e%%:*}"; n="${e##*:}"; want=$((want + n))
+  if ! grep -qx "END $b $n" "$T/out.$b"; then echo "FAIL block $b: end marker 'END $b $n' missing (died, dropped, or ran a different number of cases; last line: $(tail -n 1 "$T/out.$b" | cut -c1-60))"; missing=$((missing + 1)); fi
+done
+if [[ $((ok + bad)) -ne "$want" ]]; then echo "FAIL tally: $((ok + bad)) cases ran, the blocks declare $want"; missing=$((missing + 1)); fi
 echo "$ok ok, $bad failed"
-[[ "$bad" -eq 0 ]]
+[[ "$bad" -eq 0 && "$missing" -eq 0 ]]
