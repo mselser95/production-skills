@@ -1808,6 +1808,71 @@ if ! printf '%s\n' "$fail23" | grep -q '^BAD\|Traceback' && (( n23 == 16 )); the
   pass=$((pass+n23)); echo "  ok    p408j sftp -b asks, one ssh option walker: $n23 cases (2 mutation rows; 10 ask; 4 allow)"
 else bad=$((bad+1)); echo "  FAIL  p408j sftp -b asks ($n23 ok): $(printf '%s\n' "$fail23" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
+# p408k: a unit, action, refspec or subcommand word that is not fully literal asks (guard-fuzz: `service s$(:)sh stop` was silent: the word reaches the rule cut at the `$`, and a word with an expansion was judged a harmless literal).
+# `rc-service` joins `service`. Mutations: the service unit/action check, the systemctl action check, the git push refspec check, the subcommand check.
+fail24=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg24_good")
+P = "/Users/x/proj"
+def mutate(old, new, name):
+    assert src.count(old) == 1, old
+    return load(src.replace(old, new), name)
+muts = [
+    (mutate("bad = next((w for w in pos[:2] if _unlit(w)), None)", "bad = None", "dg24_m1"), "service s$(:)sh stop"),
+    (mutate("if pos and _unlit(pos[0]):", "if False:", "dg24_m2"), "systemctl $A sshd"),
+    (mutate("        if _unlit(r):  # p408k", "        if False:  # p408k", "dg24_m3"), 'git push origin "ma$X"'),
+    (mutate("    if _unlit(words[0]):\n        return True", "    if False:\n        return True", "dg24_m4"), "terraform $C"),
+]
+for m, cmd in muts:
+    print("%s mutation turns `%s` silent" % ("OK" if m.decide(cmd, P) is None and good.decide(cmd, P) is not None else "BAD", cmd))
+asks = r"""
+service s$(:)sh stop
+service ss`echo`h stop
+service s'sh' stop
+service "ssh" stop
+service $S stop
+service ssh $A
+service ss* stop
+rc-service s$(:)shd stop
+rc-service sshd stop
+systemctl stop s$(:)shd
+systemctl $A sshd
+git push origin "ma$X"
+git push origin $B
+git push origin ma*
+terraform $C
+helm $C x
+pulumi $A
+""".strip().split("\n")
+allows = r"""
+service nginx status
+rc-service nginx status
+systemctl status x
+service 'nginx' status
+docker run $I
+helm install r $C
+terraform plan -var x=$Y
+git push origin feature
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n24=$(printf '%s\n' "$fail24" | grep -c '^OK ')
+if ! printf '%s\n' "$fail24" | grep -q '^BAD\|Traceback' && (( n24 == 29 )); then
+  pass=$((pass+n24)); echo "  ok    p408k a non-literal unit / action / refspec / subcommand word asks: $n24 cases (4 mutation rows; 17 ask; 8 allow)"
+else bad=$((bad+1)); echo "  FAIL  p408k non-literal unit / action asks ($n24 ok): $(printf '%s\n' "$fail24" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
 # p402b: the `command -v NAME` lookup shortcut checked the xargs replace string only from `command` onward (seg[i:]), so a replace string that IS the wrapper word
 # before it (`xargs -I env env command -v -rf /etc/x` ran `rm -v -rf /etc/x`; sudo, nohup likewise) slipped through: three bypasses by the same shortcut. Now it applies only
 # when nothing but assignments, keywords, `command` and the xargs words themselves stand in front of `command`; every other shape takes the normal checks and asks.

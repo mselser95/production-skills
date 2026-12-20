@@ -54,11 +54,11 @@ CLOUD_CLIS = {"aws", "gcloud", "gsutil", "az"}
 DISK_TOOLS = {"wipefs", "fdisk", "sfdisk", "parted", "gdisk", "sgdisk", "cgdisk", "cfdisk", "blkdiscard", "diskutil",
               "mke2fs", "mkswap", "mkdosfs", "mkntfs", "newfs"}
 DB_CLI_DROPS = {"dropdb", "dropuser", "mysqladmin"}
-SYSTEM_TOOLS = {"systemctl", "service", "userdel", "deluser", "crontab", "iptables", "ip6tables", "iptables-legacy",
+SYSTEM_TOOLS = {"systemctl", "service", "rc-service", "userdel", "deluser", "crontab", "iptables", "ip6tables", "iptables-legacy",
                 "ip6tables-legacy", "iptables-nft", "ip6tables-nft", "nft", "ufw", "kill", "mv", "pulumi", "helm"}
 CHECKED = {"rm", "git", "docker", "podman", "nerdctl", "kubectl", "oc", "terraform", "tofu", "terragrunt",
            "chmod", "dd", "find", "ssh", "eval", "shred", "truncate", "rsync", "chown", "chgrp",
-           "docker-compose"} | SHELLS | CLOUD_CLIS | DISK_TOOLS | DB_CLI_DROPS | (SYSTEM_TOOLS - {"systemctl", "service"})
+           "docker-compose"} | SHELLS | CLOUD_CLIS | DISK_TOOLS | DB_CLI_DROPS | (SYSTEM_TOOLS - {"systemctl", "service", "rc-service"})
 SAFE_READONLY = {"ls", "cat", "echo", "true", "false", "pwd", "whoami", "id", "date", "head", "tail", "grep", "wc",
                  "printenv", "uname", "df", "du", "ps", "which", "stat", "file", "sort", "uniq", "hostname", "sleep",
                  "test", "env", "printf", "diff", "jq", "less", "more", "basename", "dirname", "realpath", "readlink"}
@@ -983,6 +983,9 @@ def check_git_push(args, cwd):
         if r.startswith(":") and len(r) > 1:
             return R("git push of an empty source (%s deletes the remote ref)" % r, "found-push-empty-source", "found", "git push (deletes a remote ref)", r)
     for r in refs:
+        if _unlit(r):  # p408k: a refspec that is not fully literal (`$B`, `"ma$X"`, `ma*`) may name a protected branch: it is compared with PROTECTED only when literal
+            return R("git push of a refspec it cannot read (%s)" % r, "unparsed-refspec", "unparsed", "git push of a refspec built at run time", r)
+    for r in refs:
         if r.startswith("+"):
             return R("git push with a +refspec (forced)", "found-push-plus-refspec", "found", "git push +refspec", r)
         if ref_is_protected(r):
@@ -1275,6 +1278,8 @@ def check_cloud(prog, args):
 def check_orchestration(prog, args):
     longs, shorts = flags_of(args)
     w = cli_words(args)
+    if _verb_unlit(w, ("stack",)):
+        return R("%s with a subcommand it cannot read (%s)" % (prog, " ".join(str(x) for x in w[:2])), "unparsed-verb", "unparsed", "%s subcommand built at run time" % prog, " ".join(str(x) for x in w[:2]))
     if prog == "pulumi":
         for i, x in enumerate(w[:4]):
             if x in ("destroy", "down") or (x == "stack" and w[i + 1:i + 2] in (["rm"], ["remove"])):
@@ -1476,10 +1481,27 @@ def check_scheduler(prog, args):
     return R("%s (queues, loads or schedules a command to run later, or the guard cannot read the subcommand)" % prog, "found-scheduler", "found", prog, " ".join(str(x) for x in pos[:2]))
 
 
+def _unlit(w):
+    """p408k: a unit or action word that is not fully literal: an expansion, a backtick, a glob, a brace, a tilde, a leftover quote or backslash, or a word the parser marked `nonlit`."""
+    return bool(getattr(w, "nonlit", False)) or not_literal(str(w))
+
+
+def _verb_unlit(words, grouped):
+    """p408k: the subcommand of a tool whose destructive verbs are compared as words (`docker system prune`, `terraform destroy`, `helm uninstall`): the first word, and the second after a group word, must be literal."""
+    if not words:
+        return False
+    if _unlit(words[0]):
+        return True
+    return str(words[0]) in grouped and len(words) > 1 and _unlit(words[1])
+
+
 def check_systemd(prog, args):
     longs, shorts = flags_of(args)
     pos = positionals(args)
-    if prog == "service":  # service UNIT ACTION
+    if prog in ("service", "rc-service"):  # service UNIT ACTION
+        bad = next((w for w in pos[:2] if _unlit(w)), None)  # p408k: the UNIT and the ACTION are judged only when literal (`service s$(:)sh stop` reaches here as `service s$`: one word, no action)
+        if bad is not None:
+            return R("%s with a unit or action it cannot read (%s)" % (prog, bad), "unparsed-unit", "unparsed", "%s of a unit or action built at run time" % prog, bad)
         if len(pos) >= 2 and pos[1] in ("stop", "disable"):
             units, verb = pos[:1], pos[1]
         else:
@@ -1487,6 +1509,8 @@ def check_systemd(prog, args):
     else:
         if "--user" in longs or "--help" in longs:
             return None
+        if pos and _unlit(pos[0]):
+            return R("%s with an action it cannot read (%s)" % (prog, pos[0]), "unparsed-unit", "unparsed", "%s action built at run time" % prog, pos[0])
         if not pos or pos[0] not in ("stop", "disable", "mask", "kill"):
             return None
         verb, units = pos[0], pos[1:]
@@ -1524,7 +1548,7 @@ def check_kill(args):
 def check_system(prog, args):
     longs, shorts = flags_of(args)
     pos = positionals(args)
-    if prog in ("systemctl", "service"):
+    if prog in ("systemctl", "service", "rc-service"):
         return check_systemd(prog, args)
     if prog == "userdel" and ("r" in shorts or "f" in shorts or {"--remove", "--force"} & longs):
         return R("userdel -r (deletes the account's home directory and mail)", "found-userdel", "found", "userdel -r", " ".join(pos[:2]))
@@ -1625,6 +1649,8 @@ def check_program_base(argv, cwd, via_xargs, assigned):
         return check_kubectl_delete(prog, args)
     if prog in ("terraform", "tofu", "terragrunt"):
         p = positionals(args)
+        if _verb_unlit(p, ("run-all",)):
+            return R("%s with a subcommand it cannot read (%s)" % (prog, " ".join(str(x) for x in p[:2])), "unparsed-verb", "unparsed", "%s subcommand built at run time" % prog, " ".join(str(x) for x in p[:2]))
         if p[:1] == ["destroy"] or "-destroy" in args or "--destroy" in args or p[:2] == ["run-all", "destroy"]:
             return R("%s destroy" % prog, "found-iac-destroy", "found", prog + " destroy", "")
         return None
