@@ -4225,3 +4225,26 @@ Source: commit subjects of each sha below (all verified present with `git cat-fi
 - Harness p403b 91f43247 (note on the rebase onto p352's tip and the ratchet re-record on guard landing; subject). Brief: linear on p352 9685ccf8; all mutations RED; ratchet pinned to the master guard sha, re-record when the guard lands.
 - Papers/tools: p411 80350817 (mutation-sanity.sh finds no-op sed mutations in selftests; subject). Brief: 0 no-op among 135 checkable sed mutations; 315 dynamic + 68 python unchecked.
 - Process: a validator's hung test processes were left after its pkill was denied by auto mode; surfaced to the owner, not killed on its behalf. (brief)
+
+## Batch 94 (2026-12-20) — guard p408l-p, scanner p410, pin lint p405, eval cost p385, bench p387/p406b, closure p390, harness p403b, weights p380
+Source: commit subjects of each sha below (all verified present with `git cat-file -t`; all parked, none on master). Figures not in a subject are from the dispatch brief. (brief)
+- Master still RED at 388940f0; the fix is p347 and awaits the owner. (brief)
+- Guard p408: f21c533b (p408l: a non-literal docker/podman/nerdctl subcommand asks; sc stop|delete|config; subject). Brief: net stop, userdel/groupdel/deluser non-literal; 2961 cases.
+  3d4f3cab (p408m: kill with a non-literal pid asks, exempt $!, %N %+ %-, signal 0; pkill/killall by user; subject). Brief: net /delete; 3011 cases; heldout 461 -> 462 via `kill "$child"`.
+  d2d263bf (p408n: kill -0 exempt only as the sole signal spec; net /d.. and /act..:no prefixes ask; pkill/killall wide patterns; subject). Brief: .wt/p408n; pkill selectors; 3069 cases.
+  Fresh-eyes release validator NO-OK on 3d4f3cab (brief): ~30 silent destructive forms, most also silent on master (ssh post-host options, zero-padded kill pids, systemctl valued options, pkexec/unshare/nsenter/chroot/flock, xargs kill, sftp stdin, docker -H, init.d, Windows format/reg/vssadmin). Split into parallel branches:
+  62045c9b (p408o: ssh options and -- after the host no longer hide the remote command; non-literal ssh/scp/sftp option words; subject). Brief: .wt/p408o; ssh/scp/sftp/xargs; 3106 cases; 0 corpus delta.
+  fd2d8ef9 (p408p: padded/signed kill pids, systemctl valued options, pkill regex + inverse selectors, wrapper unwrapping; subject). Brief: .wt/p408p; kill int compare, docker globals, init.d, Windows; any pkill regex metachar asks, so `pkill -f 'node server.js'` asks; 3211 cases; 0 corpus delta.
+  p408o2 in progress (stale xargs flag, expansion-leading words, any ssh/scp behind xargs asks). (brief)
+  Lesson (brief): rules that allow "safe-looking shapes" keep leaking; blunt rules don't.
+- Scanner p410: validator OK on 60ad44ea (brief): artifacts recall 87.3 -> 89.8%, precision 95.4%, b64text 45.8 -> 91.7%, default 92.5/80.7 unchanged; warnings ~560 MB RSS on 64 MB input, width<16 not recovered, 1 new b64text FP.
+  Orphaned mutant prep.py processes (b64retry mutant is O(n^2) on the 50k-line timing fixture, no timeout in the selftest) loaded the host to ~190. (brief)
+  e0a7477c (wall-time cap ARTIFACT_SCAN_MAX_SECONDS and b64 working-set charge; subject). Brief: fail closed exit 2; every selftest scanner call under a process-group timeout; 547 cases; validation in progress, one unexplained flake of the hung-mutant case.
+- Pin lint p405 48162dcc (the hashing pass writes a file and is checked, rc 2 on failure; subject). Brief: validator OK; dead `|| exit 2` after process substitution fixed; 205 cases.
+- Eval cost p385 250930f8 (spend-ledger validator gaps: default-dir spellings, ledger under no ack, malformed watermark rows, stray temp cleanup; subject). Brief: validator OK; +21 cases; 144.
+- Held-out bench p387 0dbb6c22 / p406b d8d2d7a9 (parallel tally fails closed: END marker + declared count; both subjects). Brief: validator OK; every b_* function listed; INT -> 130; huge timeout refused; 114 cases; p406b = corpus profiles rebased on p387 + measure.sh --profile.
+- Input closure p390: 8b09f68e (closes the validator's findings, realpath containment; subject). Brief: validator NO-OK on 83180c70: relative/chained/dangling symlinks out of root and ok-then-fault verdict CONFIRMED; fixed, table OLD vs NEW.
+  705bba4b (refuses sibling-prefix, the root itself, loops and dangling links; mutants run only their guard cases; subject). Brief: 59 cases, 44 s.
+- Harness p403b c4bdeb16 (guard-fuzz --out defaults to a scratch file; subject). Brief: validator OK; in-place runs had overwritten the tracked findings file; shell-diff selftests 14 s / 17 s inside the limiter, the 164 s was slot wait.
+- Weights readers p380: d8a4ef0e (weights-row match without grep -q under pipefail; subject), 24b15570 (one rule for the weights table; subject). Brief: release validator NO-OK on 24b15570: `printf | grep -q` under pipefail tripped gate-hygiene and prepush-guard selftest 94/103; fixed, 103/103.
+  Pre-existing hygiene finding on master (brief): grade_traps-selftest.sh:72, owner question.
