@@ -2526,11 +2526,139 @@ def stdin_word(text):
 AWK_NAME_RE = re.compile(r"(?:g|m|n|go|original-)?awk[-0-9.]*$")
 SED_NAME_RE = re.compile(r"g?sed[-0-9.]*$")
 _AWK_TEXT_RE = re.compile(r"system|getline|@include|@load|close\(", re.I)
-_NOT_ALNUM_E = re.compile(r"(?<![A-Za-z0-9])e|e(?![A-Za-z0-9])", re.I)
-_SED_S_FLAG_E = re.compile(r"s(.)(?:(?!\1)[^\\\n]|\\.)*\1(?:(?!\1)[^\\\n]|\\.)*\1[0-9a-zA-Z]*e")
-_SED_A = r"[0-9]+(?:~[0-9]+)?|[+~][0-9]+|\$|/(?:[^/\\\n]|\\.)*/[IM]*"
-_SED_CUSTOM = r"\\(.)(?:(?!\%d)[^\\\n]|\\.)*\%d[IM]*"
-_SED_E_CMD = re.compile(r"(?:^|[;{}\n])\s*(?:(?:" + _SED_A + "|" + _SED_CUSTOM % (1, 1) + r")(?:\s*,\s*(?:" + _SED_A + "|" + _SED_CUSTOM % (2, 2) + r"))?)?\s*!?\s*e")
+_SED_FILELIKE = re.compile(r"[A-Za-z0-9_./+-]+")  # an in-place word that is not a script may be the BSD suffix or a file
+_SED_NOARG = set("pPdDnNgGhHx=zFv")
+_SED_NUMARG = set("qQlL")
+
+
+def _sed_script_state(x):
+    """ALLOWLIST GRAMMAR for a sed script (p407b): True only when the whole text parses as a sequence of known commands: addresses (number, `$`, `/re/` or `\\cREc` with I/M, `first~step`,
+    `addr,+N`, `addr,~N`, blanks allowed), `!`, `{` `}`, `s` (any delimiter, flags g p i I m M digits w-file, NOT e), `y`, p P d D q Q n N g G h H x = l z F v, a/i/c text, r/R/w/W file, b/t/T label,
+    `:label`, `#` comment. Returns "ok", "exec" (the `e` command or the `s///e` flag was met) or "bad" (anything else that does not fully parse): only "ok" is allowed."""
+    n = len(x)
+    i = 0
+
+    def blanks(j):
+        while j < n and x[j] in " \t":
+            j += 1
+        return j
+
+    def delim_part(j, d):
+        """j is just after an opening delimiter d: return the index after the closing one (or -1)."""
+        while j < n:
+            if x[j] == "\\":
+                j += 2
+                continue
+            if x[j] == d:
+                return j + 1
+            j += 1
+        return -1
+
+    def address(j):
+        """index after one address starting at j, or j when there is none, or -1 when malformed."""
+        if j >= n:
+            return j
+        m = re.compile(r"[0-9]+(?:[ \t]*~[ \t]*[0-9]+)?|\$").match(x, j)
+        if m:
+            return m.end()
+        if x[j] == "/" or x[j] == "\\":
+            if x[j] == "\\":
+                if j + 1 >= n or x[j + 1] in "\n\\":
+                    return -1
+                d, j = x[j + 1], j + 2
+            else:
+                d, j = "/", j + 1
+            j = delim_part(j, d)
+            if j < 0:
+                return -1
+            return re.compile(r"[ \t]*[IM]*").match(x, j).end()
+        return j
+
+    def rest_of_line(j):
+        while j < n:
+            if x[j] == "\\" and j + 1 < n:
+                j += 2
+                continue
+            if x[j] == "\n":
+                return j
+            j += 1
+        return n
+
+    depth_open = 0
+    while True:
+        while i < n and x[i] in " \t\n;":
+            i += 1
+        if i >= n:
+            return "ok" if depth_open == 0 else "bad"
+        j = address(i)
+        if j < 0:
+            return "bad"
+        if j > i:
+            j = blanks(j)
+            if j < n and x[j] == ",":
+                j = blanks(j + 1)
+                m = re.compile(r"[+~][ \t]*[0-9]+").match(x, j)
+                k = m.end() if m else address(j)
+                if k < 0 or k == j:
+                    return "bad"
+                j = k
+            j = blanks(j)
+        while j < n and x[j] == "!":
+            j = blanks(j + 1)
+        if j >= n:
+            return "bad"
+        c = x[j]
+        j += 1
+        if c == "{":
+            depth_open += 1
+            i = j
+            continue
+        if c == "}":
+            depth_open -= 1
+            if depth_open < 0:
+                return "bad"
+        elif c == "#":
+            j = rest_of_line(j)
+        elif c in "aic":
+            j = rest_of_line(j)
+        elif c in "rRwW":
+            j = rest_of_line(j)
+        elif c in "btT":
+            m = re.compile(r"[ \t]*[^;\s}]*").match(x, j)
+            j = m.end()
+        elif c == ":":
+            m = re.compile(r"[ \t]*[^;\s}]+").match(x, j)
+            if not m:
+                return "bad"
+            j = m.end()
+        elif c in _SED_NOARG:
+            pass
+        elif c in _SED_NUMARG:
+            j = re.compile(r"[ \t]*[0-9]*").match(x, j).end()
+        elif c == "y" or c == "s":
+            if j >= n or x[j] in "\n\\":
+                return "bad"
+            d = x[j]
+            j = delim_part(j + 1, d)
+            if j < 0:
+                return "bad"
+            j = delim_part(j, d)
+            if j < 0:
+                return "bad"
+            if c == "s":
+                while j < n and (x[j] in "gpiImM" or x[j].isdigit() and x[j].isascii()):
+                    j += 1
+                if j < n and x[j] == "e":  # the `e` flag (`s/a/b/e`, `s/a/b/ge`): it runs the pattern space
+                    return "exec"
+                if j < n and x[j] == "w":
+                    j = rest_of_line(j + 1)
+        else:  # `e`, an unknown letter, anything else
+            return "exec" if c == "e" else "bad"
+        j = blanks(j)
+        if j < n and x[j] not in ";\n}#":
+            return "bad"
+        i = j
+
 _SED_SHORT = set("nErsuz")
 _SED_LONG = {"--posix", "--quiet", "--silent", "--regexp-extended", "--separate", "--unbuffered", "--null-data"}
 
@@ -2544,7 +2672,7 @@ class _W(str):
 def _shell_commands(text):
     """Shell-tokenise TEXT into commands (lists of dequoted words). An unquoted `;` `&` `|` `(` `)` backtick or newline ends a command; `<` `>` (and `&` of `>&` `&>`) only break a word; a quote left open runs to the end."""
     cmds, cur, w, has, ansi = [], [], [], False, False
-    nl, dash, glob, brace, skip = False, False, False, False, False
+    nl, dash, glob, brace, skip, quoted = False, False, False, False, False, False
     n, i = len(text), 0
 
     def marker():
@@ -2553,7 +2681,7 @@ def _shell_commands(text):
         cur.append(m)
 
     def flush():
-        nonlocal w, has, ansi, nl, dash, glob, brace, skip
+        nonlocal w, has, ansi, nl, dash, glob, brace, skip, quoted
         if has:
             x = _W("".join(w))
             x.ansi = ansi
@@ -2564,11 +2692,12 @@ def _shell_commands(text):
                     marker()
             else:
                 cur.append(x)
-        w, has, ansi, nl, dash, glob, brace = [], False, False, False, False, False, False
+        w, has, ansi, nl, dash, glob, brace, quoted = [], False, False, False, False, False, False, False
 
     def end():
-        nonlocal cur
+        nonlocal cur, skip
         flush()
+        skip = False  # a command ends: a redirection operator left waiting for its target does not reach the next command
         if cur:
             cmds.append(cur)
         cur = []
@@ -2579,13 +2708,16 @@ def _shell_commands(text):
             if i + 1 < n and text[i + 1] != "\n":
                 w.append(text[i + 1])
                 has = True
+                quoted = True
             i += 2
             continue
         if c == "$" and text[i + 1:i + 2] in ("'", '"'):
             ansi = True
+            quoted = True
             i += 1
             continue
         if c == "'":
+            quoted = True
             j = text.find("'", i + 1)
             j = n if j < 0 else j
             w.append(text[i + 1:j])
@@ -2593,6 +2725,7 @@ def _shell_commands(text):
             i = j + 1
             continue
         if c == '"':
+            quoted = True
             i += 1
             while i < n and text[i] != '"':
                 if text[i] == "\\" and i + 1 < n and text[i + 1] in '$`"\\\n':
@@ -2610,7 +2743,7 @@ def _shell_commands(text):
         if c in " \t\r":
             flush()
         elif c in "<>":
-            if has and "".join(w).isdigit():  # `2>file`: the digits are the file descriptor, not an argument
+            if has and not quoted and re.fullmatch(r"[0-9]+", "".join(w)):  # `2>file`: only an entirely UNQUOTED ASCII digit run attached to the operator is a file descriptor; `'1'>f` / `\\1>f` stay words
                 w, has, nl, dash, glob, brace = [], False, False, False, False, False
             flush()
             i += 1
@@ -2677,6 +2810,10 @@ def _awk_allowlist_hit(args):
     return any("|" in x.replace("||", "") or _AWK_TEXT_RE.search(x) for x in rest)
 
 
+def _sed_script_ok(x):
+    return _sed_script_state(x) == "ok"
+
+
 def _sed_allowlist_hit(args):
     """ALLOWLIST: only the short options n E r s u z (bundled), the exact long names of the same, `-e SCRIPT` / `--expression=SCRIPT` / `--expression SCRIPT`, and `-i` / `--in-place[=SUF]` (the in-place guard judges the file) are options; any other asks (`-f`, `-l N`, `--expr=`, `--file`). Then every word that can be the script asks when it holds an `e` command / flag (a standalone `e`, or an `s` command whose flags hold an `e`): with the options allowlisted nothing but `-e` takes an operand, so the script is each `-e` operand, else the first non-option word; EVERY non-option word when `-i` is present (BSD `-i SUFFIX` makes the suffix a word before the script)."""
     if any(b.ansi or b.nonlit for b in args):
@@ -2721,7 +2858,9 @@ def _sed_allowlist_hit(args):
         else:
             files.append(a)
     words = words + files if inplace else words or files[:1]
-    return any(_NOT_ALNUM_E.search(x) or _SED_E_CMD.search(x) or _SED_S_FLAG_E.search(x) for x in words)
+    if inplace:  # a word of an in-place command is the script, the BSD suffix or a file: a file-like word that is not a script is not one
+        return any(st != "ok" and (st == "exec" or not _SED_FILELIKE.fullmatch(x)) for st, x in ((_sed_script_state(x), x) for x in words))
+    return any(not _sed_script_ok(x) for x in words)
 
 
 def _program_exec_word(text, depth):
