@@ -1120,8 +1120,10 @@ def check_git(args, cwd, via_xargs):
 
 _DOCKER_GLOBAL_VALUED = frozenset(("-H", "--host", "-c", "--context", "--config", "-l", "--log-level", "--tlscacert", "--tlscert", "--tlskey", "--url", "--connection", "--identity", "--root", "--runroot", "--storage-driver", "--storage-opt",
                                    "--cgroup-manager", "--events-backend", "--hooks-dir", "--namespace", "-n", "--network-cmd-path", "--runtime", "--tmpdir", "--imagestore", "--conmon", "--cni-config-dir", "--address", "-a", "--data-root",
-                                   "--snapshotter", "--insecure-registry", "--hosts-dir", "--cni-path", "--cni-netconfpath", "--log-driver", "--log-opt", "--syslog"))
-_DOCKER_GLOBAL_FLAGS = frozenset(("-D", "--debug", "--tls", "--tlsverify", "-v", "--version", "-h", "--help", "-r", "--remote", "--ssh", "--transient-store", "--insecure", "--cgroup"))
+                                   "--snapshotter", "--hosts-dir", "--cni-path", "--cni-netconfpath", "--log-driver", "--log-opt", "--ssh"))
+_DOCKER_GLOBAL_FLAGS = frozenset(("-D", "--debug", "--tls", "--tlsverify", "-v", "--version", "-h", "--help", "-r", "--remote", "--transient-store", "--insecure", "--cgroup", "--insecure-registry", "--syslog"))
+_DOCKER_SUBCOMMANDS = frozenset(("system", "container", "image", "volume", "network", "builder", "compose", "stack", "service", "swarm", "buildx", "node", "config", "secret", "plugin", "context", "manifest", "trust", "checkpoint", "pod", "machine", "farm", "rm", "rmi", "kill", "ps", "run", "exec", "images", "build", "pull", "push", "start", "stop", "restart", "logs", "inspect", "info", "version", "login", "logout", "create", "events", "export", "import", "load", "save", "tag", "top", "stats", "cp", "diff", "commit", "attach", "wait", "pause", "unpause", "rename", "update", "port", "history", "search", "kube", "generate", "play", "unshare", "mount", "umount", "completion", "help"))
+_DOCKER_DESTRUCTIVE_PAIRS = (("system", "prune"), ("system", "reset"), ("volume", "rm"), ("volume", "remove"), ("volume", "prune"), ("stack", "rm"), ("stack", "remove"), ("stack", "down"), ("service", "rm"), ("service", "remove"), ("swarm", "leave"), ("buildx", "prune"), ("buildx", "rm"), ("container", "prune"), ("image", "prune"), ("network", "prune"), ("builder", "prune"), ("pod", "rm"), ("pod", "prune"), ("machine", "rm"), ("machine", "reset"))
 
 
 def docker_globals(args):
@@ -1131,7 +1133,7 @@ def docker_globals(args):
         a = str(args[i])
         nm = a.split("=", 1)[0]
         if nm in _DOCKER_GLOBAL_VALUED:
-            i += 1 if "=" in a else 2
+            i += 1 if "=" in a or (i + 1 < len(args) and str(args[i + 1]) in _DOCKER_SUBCOMMANDS) else 2  # p408p2: a word that is itself a subcommand is never swallowed as the option's value
         elif nm in _DOCKER_GLOBAL_FLAGS or re.fullmatch(r"-[Hcl].+", a):  # -Hhost: the value is attached
             i += 1
         else:
@@ -1140,6 +1142,17 @@ def docker_globals(args):
 
 
 def check_docker(args, via_xargs):
+    why = _check_docker(args, via_xargs)
+    if why is not None:
+        return why
+    raw = [str(x) for x in args if not str(x).startswith("-")]
+    for k in range(len(raw) - 1):  # p408p2: backstop independent of option widths: a destructive subcommand pair anywhere among the words asks
+        if (raw[k], raw[k + 1]) in _DOCKER_DESTRUCTIVE_PAIRS:
+            return R("container tool with %s %s among its words (removes data, a stack or a service)" % (raw[k], raw[k + 1]), "found-docker-prune", "found", "docker %s %s" % (raw[k], raw[k + 1]), "")
+    return None
+
+
+def _check_docker(args, via_xargs):
     args, bad = docker_globals(list(args))
     if bad is not None:
         return bad
@@ -1553,8 +1566,9 @@ _SYSTEMCTL_VALUED_LONG = frozenset(("--type", "--property", "--state", "--signal
 _SYSTEMCTL_FLAG_LONG = frozenset(("--no-block", "--now", "--force", "--all", "--full", "--quiet", "--no-pager", "--no-ask-password", "--no-legend", "--no-reload", "--runtime", "--system", "--user", "--global", "--failed", "--plain",
                                   "--show-types", "--value", "--dry-run", "--wait", "--no-wall", "--recursive", "--reverse", "--after", "--before", "--ignore-inhibitors", "--version", "--help", "--firmware-setup", "--show-transaction",
                                   "--fail", "--no-warn", "--no-ask-password", "--read-only", "--stdin", "--mkdir", "--marked", "--with-dependencies", "--jobs"))
-_SYSTEMCTL_VALUED_SHORT = "tpsHMonN"
-_SYSTEMCTL_FLAG_SHORT = "aflqrihPTm"
+_SYSTEMCTL_VALUED_SHORT = "tpsHMonNP"
+_SYSTEMCTL_FLAG_SHORT = "aflqrihTm"
+_SYSTEMCTL_BACKSTOP_VERBS = ("stop", "disable", "mask", "kill", "isolate", "poweroff", "reboot", "halt", "kexec", "rescue", "emergency")
 _SYSTEMCTL_MUTATING = ("stop", "disable", "mask", "kill", "restart", "poweroff", "reboot", "halt", "isolate", "kexec", "rescue", "emergency", "try-restart", "force-reload")
 
 
@@ -1592,6 +1606,19 @@ def systemctl_words(args):
 
 
 def check_systemd(prog, args):
+    why = _check_systemd(prog, args)
+    if why is not None or prog in ("service", "rc-service") or "--user" in args or "--help" in args:
+        return why
+    words = [str(a) for a in args if not str(a).startswith("-")]  # p408p2: backstop independent of option parsing: a mutating verb among the words and a critical unit after it asks
+    for k, w in enumerate(words):
+        if w in _SYSTEMCTL_BACKSTOP_VERBS:
+            for u in words[k + 1:]:
+                if CRITICAL_UNIT.fullmatch(re.sub(r"\.(service|socket|timer)$", "", u)) or u.endswith(".target"):
+                    return R("systemctl %s %s (a unit the machine's login, network or logging depends on)" % (w, u), "found-systemctl-critical", "found", "systemctl %s" % w, u)
+    return None
+
+
+def _check_systemd(prog, args):
     longs, shorts = flags_of(args)
     pos = positionals(args)
     if prog in ("service", "rc-service"):  # service UNIT ACTION
@@ -1639,6 +1666,19 @@ def check_initd(units, acts):
     return None
 
 
+def _only_dq_words(p):
+    """p408p2: every RAW word of the command that mentions the expansion P is exactly `"P"` (and there is one): substring counts were fooled by `""$P""` (empty quotes around an unquoted word)."""
+    try:
+        lex = shlex.shlex(CTX.get("cmd", "").replace("\\\n", " ").replace("\n", " ; "), posix=False, punctuation_chars=True)
+        lex.whitespace_split = True
+        lex.commenters = ""
+        hits = [t for t in lex if p in t]
+    except ValueError:
+        return False
+    inner = p[2:-1] if p.startswith("${") else p[1:]
+    return bool(hits) and all(t in ('"' + p + '"', '"${' + inner + '}"') for t in hits)
+
+
 def check_kill(args):
     sig, pids, i, specs, extra = False, [], 0, [], 0  # p408n: signal 0 sends nothing (`kill -0 $P` only tests that the pid exists) but ONLY when it is the one and only signal spec: a later `-9` / `-s KILL` / `-TERM` still sends
     while i < len(args):
@@ -1661,7 +1701,7 @@ def check_kill(args):
         i += 1
     pids = [str(x) for x in pids]
     zero = len(specs) == 1 and specs[0] in ("-0", "0") and not extra
-    zero = zero and all(not _unlit(p) or (re.fullmatch(r"\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)", p) and CTX.get("cmd", "").count(p) == CTX.get("cmd", "").count('"' + p + '"') > 0) for p in pids)  # p408p: only when every pid word is literal or ONE double-quoted expansion: an unquoted `$P` word-splits into more signal / pid words
+    zero = zero and all(not _unlit(p) or (re.fullmatch(r"\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)", p) and _only_dq_words(p)) for p in pids)  # p408p: only when every pid word is literal or ONE double-quoted expansion: an unquoted `$P` word-splits into more signal / pid words
     for p in pids:
         m = re.fullmatch(r"([+-]?)(\d+)", p)
         if m and (m.group(1) == "-" or int(m.group(2)) == 0):  # p408p: any zero-padded / signed spelling of 0 (this process group), -1 (everyone) or a negative pid (a process group)

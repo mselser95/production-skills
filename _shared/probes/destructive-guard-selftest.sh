@@ -2184,10 +2184,13 @@ k = [0]
 def mutant(old, new):
     assert src.count(old) == 1, old
     k[0] += 1
-    return load(src.replace(old, new), "dg30_m%d" % k[0])
+    t = src.replace(old, new)
+    # p408p2: the verb-and-unit and destructive-pair backstops overlap the parsers these rows mutate: every mutant of this section has them switched off (the p408p2 section proves them)
+    t = t.replace("        if w in _SYSTEMCTL_BACKSTOP_VERBS:", "        if False:").replace("        if (raw[k], raw[k + 1]) in _DOCKER_DESTRUCTIVE_PAIRS:", "        if False:")
+    return load(t, "dg30_m%d" % k[0])
 muts = [
     ('        if m and (m.group(1) == "-" or int(m.group(2)) == 0):', '        if m and p in ("-1", "0"):', ["kill -9 -01", "kill -9 -001", "kill -9 00", "kill -9 +0", "kill -9 -5"]),
-    ('CTX.get("cmd", "").count(p) == CTX.get("cmd", "").count(\'"\' + p + \'"\') > 0', 'True', ["kill -0 $P"]),
+    ('_only_dq_words(p))', 'True)', ["kill -0 $P"]),
     ('        sw, remote, unk = systemctl_words(list(args))', '        sw, remote, unk = list(args), False, None', ["systemctl -t service stop ssh", "systemctl --type service stop ssh", "systemctl -s KILL kill ssh", "systemctl --signal 9 kill ssh", "systemctl --state active stop ssh"]),
     ('        if remote and pos[:1]', '        if False and pos[:1]', ["systemctl -H root@h stop nginx", "systemctl --host x stop nginx", "systemctl -M x stop nginx", "systemctl --machine x kill nginx", "systemctl --root /x stop nginx"]),
     ('_PKILL_SEL_SHORT = r"[GgPsUutTv]"', '_PKILL_SEL_SHORT = r"[GgPsUutT]"', ["pkill -v nginx"]),
@@ -2305,6 +2308,102 @@ n30=$(printf '%s\n' "$fail30" | grep -c '^OK ')
 if ! printf '%s\n' "$fail30" | grep -q '^BAD\|Traceback' && (( n30 == 142 )); then
   pass=$((pass+n30)); echo "  ok    p408p local forms: padded / signed kill pids, systemctl valued options and remote, pkill regex metacharacters and inverse selectors, killall5 / skill, wrappers, delgroup, docker globals and swarm / stack, init scripts, Windows destructive commands: $n30 cases (23 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408p local forms ($n30 ok): $(printf '%s\n' "$fail30" | grep '^BAD\|Traceback\|Error' | head -8 | tr '\n' ' ')"; fi
+
+# p408p2: three gaps in p408p found in review. (1) docker: `--insecure-registry` and `--syslog` are flag-like (they were VALUED, so `docker --syslog system prune -af` skipped `system` as a value) and `--ssh` takes a value; a word that is itself a known subcommand is never swallowed as an option's value;
+# and a blunt backstop independent of option widths: a destructive subcommand pair (system prune, volume rm / prune, stack rm, ...) among the docker words asks. (2) systemctl: `-P` takes a value (`--property`); backstop: a mutating verb among the words with a critical unit after it asks whatever the option parsing says.
+# (3) the `kill -0 "$P"` exemption read substring counts of the raw text, fooled by `kill -0 ""$P""` (empty quotes around an UNQUOTED word that word-splits): it now needs EVERY raw shell word that mentions the expansion to be exactly `"$P"` / `"${P}"`.
+# Mutations: the raw-word check, the systemctl -P valued option and the backstop, the docker shield and backstop (a backstop and a parser that overlap are mutated together).
+fail31=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg31_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg31_m%d" % k[0])
+BS_SYS = ('        if w in _SYSTEMCTL_BACKSTOP_VERBS:', '        if False:')
+BS_DOC = ('        if (raw[k], raw[k + 1]) in _DOCKER_DESTRUCTIVE_PAIRS:', '        if False:')
+SHIELD = ('i += 1 if "=" in a or (i + 1 < len(args) and str(args[i + 1]) in _DOCKER_SUBCOMMANDS) else 2', 'i += 1 if "=" in a else 2')
+muts = [
+    ([('_only_dq_words(p))', 'True)')], ['kill -0 ""$P""', 'kill -0 $P', "kill -0 ''$P''"]),
+    ([('_SYSTEMCTL_VALUED_SHORT = "tpsHMonNP"\n_SYSTEMCTL_FLAG_SHORT = "aflqrihTm"', '_SYSTEMCTL_VALUED_SHORT = "tpsHMonN"\n_SYSTEMCTL_FLAG_SHORT = "aflqrihPTm"')], ["systemctl -P x -H h stop nginx"]),
+    ([BS_SYS, ('_SYSTEMCTL_VALUED_SHORT = "tpsHMonNP"\n_SYSTEMCTL_FLAG_SHORT = "aflqrihTm"', '_SYSTEMCTL_VALUED_SHORT = "tpsHMonN"\n_SYSTEMCTL_FLAG_SHORT = "aflqrihPTm"')], ["systemctl -P x stop sshd", "systemctl -P x kill ssh"]),
+    ([BS_DOC, SHIELD], ["docker --log-opt system prune -af", "docker -c volume rm data", "docker --context stack rm x"]),
+    ([BS_DOC, SHIELD, ('"--snapshotter", "--hosts-dir", "--cni-path", "--cni-netconfpath", "--log-driver", "--log-opt", "--ssh"))', '"--snapshotter", "--hosts-dir", "--cni-path", "--cni-netconfpath", "--log-driver", "--log-opt", "--syslog", "--insecure-registry"))'), ('"-r", "--remote", "--transient-store", "--insecure", "--cgroup", "--insecure-registry", "--syslog"))', '"-r", "--remote", "--transient-store", "--insecure", "--cgroup", "--ssh"))')], ["docker --syslog system prune -af", "docker --insecure-registry system prune -af", "docker --syslog volume rm data", "podman --syslog system reset"]),
+]
+for pairs, cmds in muts:
+    m = mutant(*pairs)
+    for cmd in cmds:
+        print("%s mutation of `%s` turns `%s` silent" % ("OK" if m.decide(cmd, P) is None and good.decide(cmd, P) is not None else "BAD", pairs[0][0].strip()[:40], cmd))
+asks = r"""
+kill -0 ""$P""
+kill -0 $P
+kill -0 ''$P''
+kill -0 "$P"$Q
+kill -0 "$P" $P
+echo "$P"; kill -0 $P
+kill -0 "x"$P"y"
+systemctl -P stop ssh
+systemctl -P x stop sshd
+systemctl -P x kill ssh
+systemctl -P x -H h stop nginx
+systemctl stop -P x ssh
+systemctl -t service stop ssh
+systemctl stop sshd
+systemctl isolate rescue.target
+systemctl poweroff ssh
+docker --syslog system prune -af
+docker --insecure-registry system prune -af
+docker --ssh system prune -af
+docker --ssh native system prune -af
+docker --syslog volume rm data
+docker --log-opt system prune -af
+docker -c volume rm data
+docker --context stack rm x
+docker --newopt ps
+podman --syslog system reset
+docker --syslog volume prune
+docker run alpine echo system prune
+""".strip().split("\n")
+allows = r"""
+kill -0 "$P"
+kill -0 "${P}"
+kill -0 "$P"; echo ok
+echo "$P"; kill -0 "$P"
+systemctl -P x status ssh
+systemctl -P x show nginx
+systemctl stop nginx
+systemctl restart sshd
+docker --syslog ps
+docker --insecure-registry images
+docker --ssh native ps
+docker -H h ps
+docker --context c images
+docker --log-opt x=y ps
+podman --syslog ps
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n31=$(printf '%s\n' "$fail31" | grep -c '^OK ')
+if ! printf '%s\n' "$fail31" | grep -q '^BAD\|Traceback' && (( n31 == 56 )); then
+  pass=$((pass+n31)); echo "  ok    p408p2 kill -0 raw-word check, systemctl -P and mutating-verb backstop, docker flag-like options, subcommand shield and destructive-pair backstop: $n31 cases (5 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408p2 ($n31 ok): $(printf '%s\n' "$fail31" | grep '^BAD\|Traceback\|Error' | head -8 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
