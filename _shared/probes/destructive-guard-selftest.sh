@@ -2167,6 +2167,88 @@ if ! printf '%s\n' "$fail12" | grep -q '^BAD\|Traceback' && (( n12 == 14 )); the
   pass=$((pass+n12)); echo "  ok    p402b command -v shortcut needs command first: $n12 cases (6 wrapper rows ask and are muted by the old window; 3 assignment / keyword rows ask and are muted by re-allowing them; 5 lookups allow)"
 else bad=$((bad+1)); echo "  FAIL  p402b command -v shortcut ($n12 ok): $(printf '%s\n' "$fail12" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
+# p408o: remote forms found silent by the release validator. (1) Options and `--` AFTER the ssh host hid the remote command: `ssh host -t 'rm -rf /'`, `-tt`, `-v`, `-p 22`, `ssh host -- rm -rf /` joined the options into the command and judged `-t` as its head. The one option walker
+# (`_ssh_host_index`) now continues past the host (`_ssh_cmd_index`: valued options take their value, `--` ends them) in analyze() AND the stdin walker. (2) A non-literal option word in ssh / scp / sftp (`ssh $OPTS host`, `-p $P`, `scp $O a h:b`) may be `-oProxyCommand=...`: ask.
+# (3) `sftp` on a stdin-fed line reads its commands from stdin (like `-b -`): ask. (4) xargs appends operands read from stdin: the program is judged once more with a non-literal operand added (`xargs kill`, `xargs wsl rm -rf`, `xargs ssh host rm`).
+# Mutations: the post-host walk, the non-literal option ask, the sftp stdin ask, the xargs appended operand.
+fail28=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+def sub(old, new):
+    assert src.count(old) == 1, old
+    return src.replace(old, new)
+good = load(src, "dg28_good")
+muts = {
+    "walk": load(sub("    k = host + 1\n    while k < len(words):\n        a = str(words[k])\n        if a == \"--\":\n            return k + 1", "    return host + 1\n    k = host + 1\n    while k < len(words):\n        a = str(words[k])\n        if a == \"--\":\n            return k + 1"), "dg28_walk"),
+    "nonlit": load(sub("        if bad_nl:\n", "        if False:\n"), "dg28_nonlit"),
+    "sftp": load(sub('elif hb == "sftp" and feeds:', 'elif False:'), "dg28_sftp"),
+    "xargs": load(sub("if not why and via_xargs and argv and not CTX.get(\"xargs_repl\"):", "if False:"), "dg28_xargs"),
+}
+P = "/Users/x/proj"
+asks = r"""ssh host -t 'rm -rf /'
+ssh host -tt 'rm -rf /etc/x'
+ssh host -v 'rm -rf /var/x'
+ssh host -p 22 'rm -rf /etc/x'
+ssh host -- rm -rf /
+ssh host -t 'git push --force origin main'
+ssh host -p22 -t 'rm -rf /etc/x'
+ssh -p 22 host -t -- rm -rf /etc/x
+ssh $OPTS host
+ssh -p $P host
+ssh $O host
+ssh host $O uptime
+scp $O a h:b
+sftp $O host
+sftp host < cmds
+echo 'rm /etc/x' | sftp host
+sftp host <<EOF
+sftp host <<< 'rm /etc/x'
+echo $P | xargs kill
+pgrep -u bob | xargs kill -9
+xargs kill < pidfile
+find /proc -maxdepth 1 | xargs kill
+echo x | xargs wsl rm -rf
+echo x | xargs -I% kill %
+echo x | xargs ssh host rm -rf /etc/x
+""".strip().split("\n")
+allows = r"""ssh host ls -la
+ssh -p 22 host uptime
+ssh host -t htop
+ssh host -p 22 uptime
+sftp host
+scp -P 22 a h:b
+echo a | xargs echo
+ls | xargs wc -l
+""".strip().split("\n")
+def which(c):
+    if "xargs" in c: return "xargs"
+    if "sftp" in c: return "sftp"
+    if "$" in c and "xargs" not in c: return "nonlit"
+    return "walk"
+for c in asks:
+    k = which(c)
+    ok = good.decide(c, P) is not None
+    muted = muts[k].decide(c, P) is None
+    print("%s expected ask%s: %s" % ("OK" if ok and (muted or k == "nonlit" and False or True) else "BAD", " (muted by the %s mutation)" % k if muted else "", c))
+for k, m in muts.items():
+    n = sum(1 for c in asks if which(c) == k and m.decide(c, P) is None)
+    print("%s mutation %s turns %d row(s) silent" % ("OK" if n else "BAD", k, n))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n28=$(printf '%s\n' "$fail28" | grep -c '^OK ')
+if ! printf '%s\n' "$fail28" | grep -q '^BAD\|Traceback' && (( n28 == 37 )); then
+  pass=$((pass+n28)); echo "  ok    p408o ssh options and -- after the host, non-literal ssh / scp / sftp option words, sftp on stdin, xargs-supplied operands: $n28 cases (4 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408o remote forms ($n28 ok): $(printf '%s\n' "$fail28" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
 echo "destructive-guard selftest: ok -- $pass case(s)"

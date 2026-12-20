@@ -782,6 +782,7 @@ def unwrap(seg):
             why = R("wrapper options make the command ambiguous (%s)" % rest[0], "unparsed-wrapper", "unparsed", "a wrapper option that hides which program runs", rest[0])
     if inexact and not rest and not why:  # `env --split-string='rm -rf /x'`, `env -S'rm\_-rf\_/x'`: the program rides INSIDE the unmodelled option's own word, nothing follows it
         why = R("a wrapper option outside its table with no program after it (its value may be a command line)", "unparsed-wrapper", "unparsed", "a wrapper option that hides which program runs", "")
+    CTX["xargs_repl"] = bool(replstr)  # p408o: with a replace string xargs SUBSTITUTES (one line per run) instead of appending operands
     return rest, via_xargs, alt, why
 
 
@@ -3120,6 +3121,30 @@ def _ssh_host_index(words, start=0):
     return -1
 
 
+def _ssh_cmd_index(words, host):
+    """p408o: where the REMOTE COMMAND starts: the walk of _ssh_host_index continued after the host (options may follow it, valued ones take their value, `--` ends them). Returns len(words) when there is no command, None when an option's value is missing."""
+    valued = _REMOTE_VALUED["ssh"]
+    k = host + 1
+    while k < len(words):
+        a = str(words[k])
+        if a == "--":
+            return k + 1
+        if a.startswith("-") and len(a) > 1:
+            c = 1
+            while c < len(a):
+                if a[c] in valued:
+                    if c + 1 >= len(a):
+                        k += 1
+                        if k >= len(words):
+                            return None
+                    break
+                c += 1
+            k += 1
+            continue
+        return k
+    return k
+
+
 def _remote_exec_asks(hb, args):
     """p408h / p408i: options of ssh / scp / sftp / rsync that make the client run a LOCAL program (ProxyCommand, LocalCommand, KnownHostsCommand, -F config, scp / sftp -S, scp / sftp -D, -I pkcs11, rsync -e / --rsh / --rsync-path), and the
     Windows shells (cmd, powershell, pwsh), whose body is not shell the guard reads. Allowlists, over EVERY word of the command line (an option may follow the host, the paths, even a remote command; getopt may permute): a short option letter
@@ -3132,6 +3157,16 @@ def _remote_exec_asks(hb, args):
     nl = [getattr(a, "nonlit", False) for a in args]
     valued = _REMOTE_VALUED[hb]
     known = valued + _REMOTE_FLAGS[hb]
+    if hb in ("ssh", "scp", "sftp"):  # p408o: a word the shell expands at run time may BE an option (`ssh $OPTS host`, `-p $P`, `scp $O a h:b`: `-oProxyCommand=...`): ssh asks on any before the remote command, scp / sftp on any bare expansion (no literal `/` or `:`)
+        if hb == "ssh":
+            hi = _ssh_host_index(args)
+            ci = len(args) if hi is None or hi < 0 else _ssh_cmd_index(args, hi)
+            ci = len(args) if ci is None else ci
+            bad_nl = any(nl[x] for x in range(min(ci, len(args))))
+        else:
+            bad_nl = any(nl[x] and "/" not in words[x] and ":" not in words[x] for x in range(len(args)))
+        if bad_nl:
+            return hb + " with an option word the shell expands at run time (it may be -oProxyCommand=...)"
     k = 0
     while k < len(words):
         a = words[k]
@@ -3542,6 +3577,9 @@ def indirect_exec_word(text, feeds, depth=0):
                 j, rcmd = host + 1, None  # p408e: options may follow the host (`ssh host -T`); the remote command is the first word that is not one
                 while j < len(args):
                     a = str(args[j])
+                    if a == "--":  # p408o
+                        j += 1
+                        continue
                     if a.startswith("-") and len(a) > 1:
                         if a in _SSH_VALUED:
                             j += 2
@@ -3556,15 +3594,20 @@ def indirect_exec_word(text, feeds, depth=0):
                 rest = args[j:] if rcmd else []
                 if rcmd is None or not rcmd or str(args[j]) not in _SSH_STDIN_OK or any(getattr(x, "nonlit", False) or _SSH_REMOTE_META.search(str(x)) for x in rest):  # p408f: the remote side is a shell command string: ONE literal program word that IS an allowlist entry (not a path, not a basename) and plain literal arguments
                     return "ssh on a stdin-fed line without a read-only remote command (stdin is the remote shell's program)"
-            if host is not None and host + 1 < len(args):
-                if any(getattr(x, "ansi", False) or "\\" in str(x) for x in args[host + 1:]):
+            rstart = _ssh_cmd_index(args, host) if host is not None else None
+            if host is not None and rstart is None:
+                return "ssh with an option missing its value (the host and the remote command cannot be located)"
+            if host is not None and rstart < len(args):
+                if any(getattr(x, "ansi", False) or "\\" in str(x) for x in args[rstart:]):
                     return "ssh with a remote command string the guard cannot read (ANSI-C word or backslash)"  # p408g: an ANSI-C `$'..'` word is not decoded here, so `a$'\\x3b'rm` hid a second remote command
-                if any(getattr(x, "nonlit", False) or "$(" in str(x) or "`" in str(x) or "\n" in str(x) for x in args[host + 1:]):
+                if any(getattr(x, "nonlit", False) or "$(" in str(x) or "`" in str(x) or "\n" in str(x) for x in args[rstart:]):
                     return "ssh with a remote command string the guard cannot read (substitution, variable or newline)"  # p408f
-                for rc in _shell_commands(" ".join(str(x) for x in args[host + 1:])):
+                for rc in _shell_commands(" ".join(str(x) for x in args[rstart:])):
                     ri, _ = _head(rc)
                     if ri < len(rc) and (_is_interp_base(os.path.basename(str(rc[ri])).casefold()) or str(rc[ri]).casefold() in _DOT_WORDS):
                         return "ssh " + str(rc[ri])
+        elif hb == "sftp" and feeds:
+            return "sftp on a stdin-fed line (sftp reads its commands from stdin when it is not a terminal: `rm`, `!cmd` ...)"  # p408o: like `-b -`
         elif hb in _MAKES:
             r = _make_asks(args)
             if r:
@@ -3715,6 +3758,10 @@ def analyze(text, cwd, depth=0):
         why = check_program(argv, cwd, via_xargs, env)
         if not why and alt:
             why = check_program(alt, cwd, via_xargs, env)
+        if not why and via_xargs and argv and not CTX.get("xargs_repl"):  # p408o: xargs APPENDS operands read from stdin: judge the program once more with one non-literal operand added (`xargs kill`, `xargs wsl rm -rf`)
+            why = check_program(list(argv) + ["$XARGS_OPERAND"], cwd, via_xargs, env)
+            if not why and alt:
+                why = check_program(list(alt) + ["$XARGS_OPERAND"], cwd, via_xargs, env)
         if why:
             return why
         # su / runuser anywhere in the segment (not only where unwrap() reached them): any option after it asks
@@ -3729,13 +3776,18 @@ def analyze(text, cwd, depth=0):
                 if rm_target_reason(root, env, cwd):
                     return R("find -delete rooted at %s" % root, "unparsed-find-target" if rm_target_reason(root, env, cwd) in (UNKNOWN_CWD, UNKNOWN_VAR) else "found-find-delete", "unparsed" if rm_target_reason(root, env, cwd) in (UNKNOWN_CWD, UNKNOWN_VAR) else "found", "find -delete", root)
         if argv and base(argv[0]) == "ssh":
+            if via_xargs and not CTX.get("xargs_repl"):
+                argv = list(argv) + ["$XARGS_OPERAND"]  # p408o: xargs appends operands to the remote command too
             host = _ssh_host_index(argv, 1)
             if host is None:
                 return R("ssh with an option missing its value (the remote command cannot be located)", "unparsed-ssh", "unparsed", "ssh with an option the guard cannot parse", "ssh")
             if host < 0:
                 host = None
-            if host is not None and host + 1 < len(argv):
-                why = analyze(" ".join(argv[host + 1:]), cwd, depth + 1)
+            rstart = _ssh_cmd_index(argv, host) if host is not None else None
+            if host is not None and rstart is None:
+                return R("ssh with an option missing its value (the remote command cannot be located)", "unparsed-ssh", "unparsed", "ssh with an option the guard cannot parse", "ssh")
+            if host is not None and rstart < len(argv):
+                why = analyze(" ".join(argv[rstart:]), cwd, depth + 1)
                 if why:
                     return why
         if argv and base(argv[0]) == "eval":
@@ -3779,7 +3831,7 @@ def analyze(text, cwd, depth=0):
                     if not a.startswith("-"):
                         break
         if argv and base(argv[0]) == "wsl":  # p408i: the WSL launcher runs its argv (or, without -e, a command line through the distribution's shell): the inner command is judged here
-            why = _wsl_inner(argv, cwd, depth, text)
+            why = _wsl_inner(list(argv) + (["$XARGS_OPERAND"] if via_xargs and not CTX.get("xargs_repl") else []), cwd, depth, text)  # p408o
             if why:
                 return why
         db_words.extend(orig_argv)
