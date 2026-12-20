@@ -4128,3 +4128,29 @@ note or log by this entry. (brief)
 - Open owner decisions: those of batch 88 ((1) red-master override so p347 lands incl. its edit of the existing fixture g29.sh; (2) relabel `git tag -d` and the 4 commands.tsv rows; (3) edit
   scripts/ci-mutation-shard-selftest.sh; (4) grader v2 under p394's protocol or confirmatory re-run; (5) eval budget USD 26-52; carried: p375 deletes 3 assertions, guard landing at the measured plain false-ask rate,
   clock/date test-edit authorization), plus: (6) adopt the p398 scan design; (7) p376 editing 3 existing tests.
+
+## Batch 90 (2026-12-20) — guard p402/p396b, scanner encodings, pin lint, eval cost, weights, cards, harness, benchmarking
+Source: commit subjects of each sha below (all verified present with `git cat-file -t`; all parked, none on master). Figures not in a subject (case counts, recall/precision,
+bypass counts, seeds, timings) are from the dispatch brief and NOT re-read from a note or log by this entry. (brief)
+- Master still RED at 388940f0; the fix is p347 and awaits the owner. (brief)
+- Guard stack: p402 d6dba630 (awk/sed exec programs ask; `.` at any command start on a stdin-fed line asks; //dev/stdin collapsed; versioned interpreters, per subject). Brief: 2030 cases,
+  heldout asks 441 -> 442, shell-diff cases/recall/heldout 0 bypass, adversarial 2 pre-existing, fuzz shapes 4 seeds 0. p396b 25a428a0 (ask wording on p402, wording only, per subject; brief: 0 decision
+  changes over 8535, 2041 cases). p407 in progress (blunt awk/sed after 5 review bypasses; heldout 442 -> 451) (brief). Release-gate validator of p402 in progress (brief).
+- Scanner: p400 89c19af5 (UTF-16BE and BOM decode, every staged copy charged against the byte cap, fail closed; subject) and e658acec (UTF-32 LE/BE and BOM, every decompression layer counts toward
+  MAXD, header lists the encodings; subject). Brief: MAXD default 4, entry cap archives-only, 488 cases, heldout recall 92.5% / precision 80.7% unchanged. Risk being checked (brief): OCI depth, a tar.gz is 2 levels.
+- Pin lint: p405 839c2451 -> 55032d90 -> a890e928 (scan physical and joined lines; then joined group and every joined suffix; then no comment stripping anywhere, a quoted ' # ' hid a real call; subjects).
+  Brief: 163 cases, +94 allowlist rows, 454 comment mentions.
+- Eval cost: p385 836d79ba (cap/margin validation, per-prereg cumulative spend ledger), c4c38f6d (realpath'd single ledger, symlink refusal, per-prereg run lock, orphans), 4596bcb9 (eval-cost-selftest 75 s -> 20 s); subjects.
+  Brief: orphans at cap, torn tail, 97 cases.
+- Weights: p380 be5233ca (all-over-ceiling suite fails --check; one shared weights validation, floor 1 s, for every reader; subject). Brief: shared weights-validate.py, 40 cases, origin/master --check LPT
+  predicts 151 s vs model 111 s, --check not wired to CI.
+- Cards: p381 9fb8c109 (quote window <=400 chars, number inside a fragment, <=3 fragments of >=4 words) -> 4ab9640c (word boundaries, cache sha recheck, redirect status; subjects). Brief: 46/25 cases.
+- Input closure: p390 070e4946 (blunt fail-closed rules; subject). Brief: found NO-OK, 16 of 18 narrowed suites skipped sourced *-selftest-core.sh; fix in progress.
+- Harness: p403 74040b6e (known-bypass list is a ratchet, sha256 + reason, stale row fails; suite split in two) and ea7bbc26 (shell-diff selftest 180 s -> ~15 s by construction); subjects. Brief: sandbox selftest 117-180 s -> 11-16 s.
+  p352 9685ccf8 (xwrap shape family; subject). Brief: 80 bypasses vs 26f01392, 296 vs master.
+- Benchmarking: p387 e8ca3c94 (measure.sh on a bounded worker pool, min(nproc,4), --jobs; subject). Brief: n=480 in 13 s with the plain gitleaks scanner; the earlier 9 min used p400's full scanner, not comparable.
+  p406 17e5694c (secretbench-mix corpus profile, SecretBench Table II shares; subject). Brief: master toml default recall 76.7% / precision 79.5%, mix 84.6% / 78.1%.
+  p404 96c8050c (secret-detection note updated with SecretBench and Basak figures; subject). Brief: gitleaks precision 46% / recall 88% on SecretBench; passwords ~1% of real secrets, private keys 38.4%.
+- Process (brief): a validator briefly wrote 9 files into a worktree (removed); one agent ran `git stash` (popped); the Sonnet weekly limit hit ~05:00 Dec 19, 4 agents resumed after re-login.
+- Open owner decisions: those of batch 89, plus (8) approve 7bee6f8a's edit of the existing `secret-rules-selftest.sh` (7bee6f8a exists; its subject is "close the scanner bypasses ... review of 40a36993");
+  (9) SecretBench data agreement; (10) CI install of zsh/dash/bubblewrap. (brief)
