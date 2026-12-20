@@ -18,7 +18,7 @@ snapshot of one seed, not a threshold.
 - Decoys, one per positive in every family, in the same carriers and under the same key names: placeholders, `*EXAMPLE*` keys, hashes, UUIDs,
   high-entropy non-secrets (neutral key names only), public-key and certificate blocks, REDACTED and truncated private-key blocks, credential-free,
   placeholder-credential and templated DB URLs, masked, env-referenced and bcrypt passwords.
-- `measure.sh [--reveal] [--seed N] [--n N] [--jobs N] SCANNER_CMD`: SCANNER_CMD gets one case's files as arguments, non-zero exit = flagged. AGGREGATE ONLY:
+- `measure.sh [--reveal] [--seed N] [--n N] [--jobs N] SCANNER_CMD`: SCANNER_CMD gets one case's files as arguments, exit 1 = flagged, exit 0 = clean, any other exit is a scanner fault that fails the whole run closed (exit 6, count only, no report; no escape hatch); a worker-count mismatch is exit 7. AGGREGATE ONLY:
   recall and precision with Wilson 95 percent intervals per family. `--reveal` (which cases missed) refuses unless `HELDOUT_OWNER=1`. Labels live
   outside the corpus the scanner sees; case ids are opaque. Cases are scanned by a bounded worker pool (`--jobs` / `HELDOUT_JOBS`, default min(nproc, 4)),
   each worker with its own stdout capture; the report is independent of scheduling, and any failed worker exits 5 with no partial report. Gitleaks 8.21.2,
@@ -66,3 +66,6 @@ seed gave ALL recall 76.7% [72.7, 80.2] for both, precision 79.5% [75.6, 82.9] (
 Synthetic values from published formats test shape handling, not whether real vendor tokens look like those formats. The decoy mix is a
 hypothesis (weights, kinds). One seed, so the interval covers sampling of cases, not of grammars. Zip, tar and base64 carriers are not covered:
 no study measures them.
+
+Fault audit (seed 387, n=480, after the fail-closed fix): pinned gitleaks 8.21.2 default 0 faults (recall 76.7%, 368/480; precision 79.5%, 368/463);
+p400 artifact-secret-scan.sh 0 faults (recall 92.5%, 444/480; precision 80.7%, 444/550). No earlier figure was inflated by a fault.

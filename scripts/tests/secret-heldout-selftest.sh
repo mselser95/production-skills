@@ -186,7 +186,41 @@ check "scanner stdout in only one worker's cases: exit 4" 4 "$(jm 4 "$P/noisy1.s
 check "scanner stdout in one worker prints a count only (no corpus path, no 'noisy')" 0 "$(jm 4 "$P/noisy1.sh" | grep -c 'noisy\|/corpus/')"
 mutm 's#\[\[ "\$wfail" -eq 0 \]\]#[[ 1 -eq 1 ]]#'
 check "the worker-failure mutation really replaced the guard" 1 "$(grep -c '"\$wfail" -eq 0' "$S/mut/measure.sh" | awk '{print ($1==0)?1:0}')"
-check "MUTANT ignoring a worker failure: the dying worker no longer exits 5 (RED on the exit-5 check)" 0 "$(jm 4 "$P/die.sh" "$S/mut/measure.sh" >/dev/null; echo $?)"
+check "MUTANT ignoring a worker failure: the dying worker no longer exits 5 (RED on the exit-5 check; the processed-count check still refuses it, exit 7)" 7 "$(jm 4 "$P/die.sh" "$S/mut/measure.sh" >/dev/null; echo $?)"
+
+# ---- fail closed on a scanner fault (exit not 0/1) and on a worker that skips a case; no escape hatch; mutants are RED ---------------------
+F="$T/flt"; mkdir -p "$F"
+printf '#!/usr/bin/env bash\n[[ $(( $(cksum < "$1" | cut -d" " -f1) %% 7 )) -eq 3 ]] && exit "${FAULT_RC:-2}"\n[[ $(( $(cksum < "$1" | cut -d" " -f1) %% 2 )) -eq 0 ]] && exit 0 || exit 1\n' > "$F/fault.sh"
+printf '#!/usr/bin/env bash\n[[ $(( $(cksum < "$1" | cut -d" " -f1) %% 7 )) -eq 3 ]] && kill -9 $$\n[[ $(( $(cksum < "$1" | cut -d" " -f1) %% 2 )) -eq 0 ]] && exit 0 || exit 1\n' > "$F/kill9.sh"
+fm() { bash "${2:-$hd/measure.sh}" --jobs 4 --seed 387 --n 60 bash "$1" 2>&1; }
+check "a scanner exiting 2 on some cases fails the whole run (exit 6)" 6 "$(fm "$F/fault.sh" >/dev/null; echo $?)"
+check "a scanner exiting 124 (timeout) on some cases: exit 6" 6 "$(FAULT_RC=124 fm "$F/fault.sh" >/dev/null; echo $?)"
+check "a SIGKILLed scanner (kill -9 \$\$) on some cases: exit 6" 6 "$(fm "$F/kill9.sh" >/dev/null; echo $?)"
+check "a faulting scanner leaves no report (no family table, no ALL row)" 0 "$(fm "$F/fault.sh" | grep -c '%\|^family\|^ALL')"
+check "the fault message carries a count and no case id or path" 0 "$(fm "$F/fault.sh" | grep -c '/corpus/\|case-')"
+check "the fault count is printed" 1 "$(fm "$F/fault.sh" | grep -c 'FAIL CLOSED: [1-9][0-9]* case(s)')"
+check "there is no --allow-faults escape hatch (the flag is not a flag: exit 2 or 6, never a report)" 0 "$(bash "$hd/measure.sh" --allow-faults --seed 387 --n 60 bash "$F/fault.sh" 2>/dev/null | grep -c '%')"
+check "no allow-faults switch exists in measure.sh" 0 "$(grep -ci 'allow.faults' "$hd/measure.sh")"
+check "a clean/flagging scanner (exit 0/1 only) still reports (exit 0)" 0 "$(jm 4 "$P/jit.sh" >/dev/null; echo $?)"
+printf '#!/usr/bin/env bash\nexit 2\n' > "$F/all2.sh"
+check "a scanner that always errors (exit 2) cannot read 100% recall: exit 6, no table" 6 "$(fm "$F/all2.sh" >/dev/null; echo $?)"
+mutm 's#if \[\[ "\$r" -eq 1 \]\]; then echo "\$c" >> "\$W/flagged.txt"; elif \[\[ "\$r" -ne 0 \]\]; then errs=\$((errs + 1)); fi#[[ "$r" -eq 0 ]] || echo "$c" >> "$W/flagged.txt"#'
+check "the fault-as-flagged mutation really replaced the rule" 1 "$(grep -c 'errs + 1' "$S/mut/measure.sh" | awk '{print ($1==0)?1:0}')"
+check "MUTANT fault = flagged: the exit-2 scanner no longer exits 6 (RED on the exit-6 check)" 0 "$(fm "$F/fault.sh" "$S/mut/measure.sh" >/dev/null; echo $?)"
+check "MUTANT fault = flagged: the SIGKILL scanner no longer exits 6 (RED)" 0 "$(fm "$F/kill9.sh" "$S/mut/measure.sh" >/dev/null; echo $?)"
+mutm 's#\[\[ "\$errs" -eq 0 \]\] || { echo "measure: FAIL CLOSED: \$errs.*$#:#'
+check "the exit-6 mutation really removed the guard" 1 "$(grep -c 'exit 6; }' "$S/mut/measure.sh" | awk '{print ($1==0)?1:0}')"
+check "MUTANT without the exit-6 guard: the exit-2 scanner is not refused (RED)" 0 "$(fm "$F/fault.sh" "$S/mut/measure.sh" >/dev/null; echo $?)"
+# a worker that silently skips one case (mutant of the loop, same shape as a real silent skip): exit 7
+mutm 's#c="\$(basename "\$d")"#c="$(basename "$d")"; [[ "$w" == 0 \&\& -z "${sk:-}" ]] \&\& { sk=1; continue; }#'
+check "the skip mutation really inserted the skip" 1 "$(grep -c 'sk=1; continue' "$S/mut/measure.sh" | awk '{print ($1>0)?1:0}')"
+check "a worker that silently skips one case: exit 7" 7 "$(jm 4 "$P/jit.sh" "$S/mut/measure.sh" >/dev/null; echo $?)"
+check "a skipping worker leaves no report" 0 "$(jm 4 "$P/jit.sh" "$S/mut/measure.sh" | grep -c '%\|^family\|^ALL')"
+check "the exit-7 message carries counts only" 0 "$(jm 4 "$P/jit.sh" "$S/mut/measure.sh" | grep -c '/corpus/\|case-')"
+cp "$S/mut/measure.sh" "$S/mut/measure-skip.sh"
+sed 's#\[\[ "\$processed" -eq "\${\#cases\[@\]}" \]\] ||.*$#:#' "$S/mut/measure-skip.sh" > "$S/mut/measure.sh"
+check "the count-check mutation really removed the guard" 1 "$(grep -c 'exit 7; }' "$S/mut/measure.sh" | awk '{print ($1==0)?1:0}')"
+check "MUTANT dropping the count check: the skipping worker no longer exits 7 (RED on the exit-7 check)" 0 "$(jm 4 "$P/jit.sh" "$S/mut/measure.sh" >/dev/null; echo $?)"
 
 # ---- score.py n=0: no division, NaN interval, "n/a (0 cases)"; mutants are RED ---------------------------------------------------------
 zero() { python3 -I -B -c "
