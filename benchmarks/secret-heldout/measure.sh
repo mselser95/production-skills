@@ -34,7 +34,7 @@ if [[ ${#reveal[@]} -gt 0 && "${HELDOUT_OWNER:-}" != "1" ]]; then
   echo "measure: --reveal refused: the corpus is sealed against rule writers (HELDOUT_OWNER=1 is the owner's switch)" >&2; exit 3
 fi
 tmo="${HELDOUT_CASE_TIMEOUT:-60}"
-[[ "$tmo" =~ ^[1-9][0-9]*$ ]] || { echo "measure: HELDOUT_CASE_TIMEOUT must be a positive integer (seconds)" >&2; exit 2; }
+[[ "$tmo" =~ ^[1-9][0-9]{0,5}$ ]] || { echo "measure: HELDOUT_CASE_TIMEOUT must be a positive integer (seconds, at most 999999)" >&2; exit 2; }
 T="$(mktemp -d "${TMPDIR:-/tmp}/heldout.XXXXXX")"; pids=()
 cleanup() { # idempotent: each worker is stopped (SIGSTOP, uncatchable) so it starts nothing new, its children (scanner groups, watchdog) are killed, then it is, then the temp dir goes
   local p k
