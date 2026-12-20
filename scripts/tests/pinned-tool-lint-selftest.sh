@@ -150,16 +150,31 @@ cmk 1; bash "$T/mut-nocount.sh" --root "$T/r" > /dev/null 2>&1; if [[ $? -eq 0 ]
 cmk 2; cout="$(bash "$L" --root "$T/r" --counts 2>/dev/null)"; if [[ "$cout" == *$'scripts/n.sh\tgitleaks\t2'* ]]; then r=0; else r=1; fi; check "--counts prints file, tool, hits" $r
 # every allowlist row of the repo carries a count (so a new call in a listed file is caught), and it equals the real hit count
 if awk -F'\t' '!/^#/ && NF { if ($4 !~ /^[0-9]+$/) { bad++; print "no count: " $1 " " $2 > "/dev/stderr" } } END { exit bad > 0 }' "$here/benchmarks/pinned-tool-allow.tsv" 2> "$T/nocount"; then r=0; else r=1; fi; check "every repo allowlist row has a count ($(head -c 200 "$T/nocount"))" $r
-bash "$L" --counts 2>/dev/null | grep -v '^ok ' | LC_ALL=C sort > "$T/real-counts"; awk -F'\t' '!/^#/ && NF { print $1 "\t" $2 "\t" $4 "\t" $5 }' "$here/benchmarks/pinned-tool-allow.tsv" | LC_ALL=C sort > "$T/row-counts"
+bash "$L" --counts 2>/dev/null | grep -v '^ok ' | LC_ALL=C sort > "$T/real-counts"; awk -F'\t' '!/^#/ && NF { print $1 "\t" $2 "\t" $4 "\t" $5 "\t" $6 }' "$here/benchmarks/pinned-tool-allow.tsv" | LC_ALL=C sort > "$T/row-counts"
 if diff -q "$T/real-counts" "$T/row-counts" > /dev/null; then r=0; else r=1; fi; check "the repo's counts AND code-line caps equal a real run (a lower real count means the row can be tightened)" $r
 # code-line cap (col 5): hits are classified by their PHYSICAL line (^\s*# = comment, else code); a comment mention can not pay for a real call
-kmk() { mkroot; printf "$1" > "$T/r/scripts/k.sh"; printf 'scripts/k.sh\tgitleaks\tprose\t%s\t%s\n' "$2" "$3" >> "$T/r/benchmarks/pinned-tool-allow.tsv"; }
+kmk() { mkroot; printf "$1" > "$T/r/scripts/k.sh"; printf 'scripts/k.sh\tgitleaks\tprose\t%s\t%s\t%s\n' "$2" "$3" "${4:-}" >> "$T/r/benchmarks/pinned-tool-allow.tsv"; }
+kh() { bash "$L" --root "$T/r" --counts 2>/dev/null | awk -F'\t' '$1 == "scripts/k.sh" { print $5 }'; }   # the code hash --counts prints for scripts/k.sh (the re-pin step)
 kmk '#!/bin/bash\n# gitleaks note\n# gitleaks again\n' 2 0; lint; if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "a comment-only file within its total cap and code cap 0 is clean (rc=$lrc: $lerr)" $r
 kmk '#!/bin/bash\n# gitleaks note\ngitleaks detect\n' 2 0; lint; if [[ $lrc -eq 1 ]] && has "$lerr" "1 CODE-line hits, row excuses 0"; then r=0; else r=1; fi; check "swapping one comment mention for a real call (total still 2) is RED (rc=$lrc: $lerr)" $r
-kmk '#!/bin/bash\n# gitleaks note\ngitleaks detect\n' 2 1; lint; if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "a code cap of 1 excuses the one code-line hit (rc=$lrc: $lerr)" $r
+kmk '#!/bin/bash\n# gitleaks note\ngitleaks detect\n' 2 1; HD=$(kh); kmk '#!/bin/bash\n# gitleaks note\ngitleaks detect\n' 2 1 "$HD"; lint; if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "a code cap of 1 with its pinned code hash excuses the one code-line hit (rc=$lrc: $lerr)" $r
 kmk '#!/bin/bash\n# gitleaks note\ngitleaks detect\n' 2 x; lint; if [[ $lrc -eq 2 ]] && has "$lerr" "code cap"; then r=0; else r=1; fi; check "a non-integer code cap is rc 2 (rc=$lrc: $lerr)" $r
 kmk '#!/bin/bash\n# gitleaks note\ngitleaks detect\n' 2 0; mutof '/#M:codecap/s/-gt \${kcap\[\$k\]}/-gt 999999/' "$T/mut-nocodecap.sh"; bash "$T/mut-nocodecap.sh" --root "$T/r" > /dev/null 2>&1; if [[ $? -eq 0 ]]; then r=0; else r=1; fi; check "mutation: without the code-cap check the swapped file passes, so the swap case is RED against it" $r
 kmk '#!/bin/bash\n# gitleaks note\ngitleaks detect\n' 2 1; cout="$(bash "$L" --root "$T/r" --counts 2>/dev/null)"; if [[ "$cout" == *$'scripts/k.sh\tgitleaks\t2\t1'* ]]; then r=0; else r=1; fi; check "--counts prints the code-line hits as a 4th column" $r
+# code HASH (col 6): the count alone let a code call be swapped for another at the same count
+kmk '#!/bin/bash\ngitleaks detect\n' 1 1; lint; if [[ $lrc -eq 1 ]] && has "$lerr" "code lines changed" && has "$lerr" "re-pin with --counts"; then r=0; else r=1; fi; check "a code cap > 0 with NO pinned hash is RED (rc=$lrc: $lerr)" $r
+kmk '#!/bin/bash\ngitleaks detect\n' 1 1 "$(kh | head -c 11)x"; lint; if [[ $lrc -eq 2 ]] && has "$lerr" "not 12 hex"; then r=0; else r=1; fi; check "a malformed code hash is rc 2 (rc=$lrc: $lerr)" $r
+kmk '#!/bin/bash\ngitleaks detect\nx=1\n' 1 1; HD=$(kh); kmk '#!/bin/bash\ngitleaks detect\nx=1\n' 1 1 "$HD"; lint; if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "baseline: the pinned hash of one code call is clean (rc=$lrc: $lerr)" $r
+kmk '#!/bin/bash\ngitleaks protect\nx=1\n' 1 1 "$HD"; lint; if [[ $lrc -eq 1 ]] && has "$lerr" "code lines changed; re-pin with --counts after review"; then r=0; else r=1; fi; check "SWAP: one code call replaced by another at the SAME count is RED (rc=$lrc: $lerr)" $r
+kmk '#!/bin/bash\ngitleaks detect --x\nx=1\n' 1 1 "$HD"; lint; if [[ $lrc -eq 1 ]] && has "$lerr" "code lines changed"; then r=0; else r=1; fi; check "any edit of a code line (an added flag) is RED (rc=$lrc: $lerr)" $r
+kmk '#!/bin/bash\nx=1\n  gitleaks detect  \n' 1 1 "$HD"; lint; if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "a pure move of the line (and its indentation) keeps the hash (rc=$lrc: $lerr)" $r
+kmk '#!/bin/bash\ngitleaks detect\ngitleaks protect\n' 2 2; H2=$(kh); kmk '#!/bin/bash\ngitleaks protect\nx=1\ngitleaks detect\n' 2 2 "$H2"; lint; if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "reordering two pinned code calls keeps the set hash (rc=$lrc: $lerr)" $r
+kmk '#!/bin/bash\ngitleaks protect\nx=1\n' 1 1 "$HD"; mutof '/#M:hash/s/"\$(chash "\$k")" != "\${khash\[\$k\]:-}"/"a" != "a"/' "$T/mut-nohash.sh"; bash "$T/mut-nohash.sh" --root "$T/r" > /dev/null 2>&1; if [[ $? -eq 0 ]]; then r=0; else r=1; fi; check "mutation: with the hash comparison ignored the swapped call passes, so the SWAP case is RED against it" $r
+# <tool>.sh as the first word of a simple command is a call (blunt); as an argument or a data file name it is a file name
+for b in 'gitleaks.sh arg' './gitleaks.sh' 'scripts/gitleaks.sh --x' 'a && gitleaks.sh' 'if gitleaks.sh; then :; fi'; do mkroot; printf '#!/bin/bash\n%s\n' "$b" > "$T/r/scripts/fz.sh"; lint
+  if [[ $lrc -eq 1 ]] && has "$lerr" "scripts/fz.sh:2 names gitleaks"; then r=0; else r=1; fi; check "<tool>.sh in command position is a call: $b (rc=$lrc: $lerr)" $r; done
+for b in 'cat gitleaks.sh' 'bash scripts/gitleaks.sh' 'echo "see gitleaks.sh"'; do mkroot; printf '#!/bin/bash\n%s\n' "$b" > "$T/r/scripts/fw.sh"; lint
+  if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "<tool>.sh as an argument stays a file name (known limit, a wrapper is invoked through bash): $b (rc=$lrc: $lerr)" $r; done
 for b in 'x=gitleaks.detect' 'gitleaks.detect' 'gitleaks.shx detect'; do mkroot; printf '#!/bin/bash\n%s\n' "$b" > "$T/r/scripts/fx.sh"; lint
   if [[ $lrc -eq 1 ]] && has "$lerr" "scripts/fx.sh:2 names gitleaks"; then r=0; else r=1; fi; check "<tool>.<non-file-suffix> is a finding, not a file name: $b (rc=$lrc: $lerr)" $r; done
 for b in 'cat gitleaks.toml' 'cat x/gitleaks.json' 'tar -xf shellcheck.tar.xz'; do mkroot; printf '#!/bin/bash\n%s\n' "$b" > "$T/r/scripts/fy.sh"; lint
@@ -170,6 +185,12 @@ XMISS=('gitlea[k]s detect' 'gitleak? detect' 'g${x}itleaks detect' '$a$b detect'
 # `$'\x67itleaks'` is ANSI-C quoting (bash expands \x67 to g): a quoting form, not a literal bare name, so it is indirection like g${x}itleaks; the runtime guarantee is pinned-tool.sh's.
 for b in "${XMISS[@]}"; do mkroot; printf '#!/bin/bash\n%s\n' "$b" > "$T/r/scripts/x.sh"; lint
   if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "EXPECTED-MISS (indirection, out of scope; if this FAILS the lint now catches it: move the row to a RED table): $b" $r; done
+# EXPECTED-MISS (branch-new): `gitleaks.tar.gz` in command position is an archive name, not a call (only `.sh` is counted there); a heredoc DATA line that starts with `#`
+# is classified C (comment) though it is not shell, so it can pay for a code call against the code cap without moving the code hash (the text of a C line is not hashed).
+for b in 'gitleaks.tar.gz' './gitleaks.tar.xz x'; do mkroot; printf '#!/bin/bash\n%s\n' "$b" > "$T/r/scripts/xt.sh"; lint
+  if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "EXPECTED-MISS (an archive name in command position is not counted; if this FAILS the lint now catches it): $b" $r; done
+mkroot; printf '#!/bin/bash\nbash <<EOF\n#gitleaks\nEOF\n' > "$T/r/scripts/xh.sh"; printf 'scripts/xh.sh\tgitleaks\tprose\t1\t0\n' >> "$T/r/benchmarks/pinned-tool-allow.tsv"; lint
+if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "EXPECTED-MISS (a heredoc data line starting with # counts as a comment; if this FAILS the lint now classifies heredocs) (rc=$lrc: $lerr)" $r
 
 # ---- fail-open closes (security review of 15876154): a comment's backslash, unreadable/deleted files, a failing awk, odd path names
 gmk() { mkroot; git init -q "$T/r"; }
