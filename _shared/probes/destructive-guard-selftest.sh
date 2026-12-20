@@ -2189,7 +2189,7 @@ muts = {
     "walk": load(sub("    k = host + 1\n    while k < len(words):\n        a = str(words[k])\n        if a == \"--\":\n            return k + 1", "    return host + 1\n    k = host + 1\n    while k < len(words):\n        a = str(words[k])\n        if a == \"--\":\n            return k + 1"), "dg28_walk"),
     "nonlit": load(sub("        if bad_nl:\n", "        if False:\n"), "dg28_nonlit"),
     "sftp": load(sub('elif hb == "sftp" and feeds:', 'elif False:'), "dg28_sftp"),
-    "xargs": load(sub("if not why and via_xargs and argv and not CTX.get(\"xargs_repl\"):", "if False:"), "dg28_xargs"),
+    "xargs": load(sub("if not why and via_xargs and argv and not xrepl:", "if False:"), "dg28_xargs"),
 }
 P = "/Users/x/proj"
 asks = r"""ssh host -t 'rm -rf /'
@@ -2248,6 +2248,90 @@ n28=$(printf '%s\n' "$fail28" | grep -c '^OK ')
 if ! printf '%s\n' "$fail28" | grep -q '^BAD\|Traceback' && (( n28 == 37 )); then
   pass=$((pass+n28)); echo "  ok    p408o ssh options and -- after the host, non-literal ssh / scp / sftp option words, sftp on stdin, xargs-supplied operands: $n28 cases (4 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408o remote forms ($n28 ok): $(printf '%s\n' "$fail28" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
+# p408o2: review of p408o. (1) the xargs replace-string flag lived in the global CTX and a nested analyze() could overwrite it between unwrap() and its reads: unwrap() now RETURNS it. On 62045c9b no command could be built to exploit the drift (the only nested analyze between
+# the two is wsl's, and `xargs wsl` asks anyway), so the rows simulate the nested overwrite (check_program wrapped to set CTX["xargs_repl"]) and read the flag off unwrap(). (2) A non-literal word whose FIRST character comes from an expansion (`$X/y`, `$H:x`, `${O}x/`) may be an
+# option (`-oProxyCommand=...`): ask; only a literal non-`-` start (`./$F`, `a$X`, `h:$P`) passes. rsync joined the rule. (3) ssh / scp / sftp / rsync behind xargs: an operand read from stdin lands in the client's OPTION parser: ask, with or without -I / -J / -n (`echo h | xargs ssh` now asks).
+# Mutations: the flag back in CTX, the old first-character rule, the xargs-remote ask in analyze(), the one in indirect_exec_word.
+fail29=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+def sub(old, new):
+    assert src.count(old) == 1, old
+    return src.replace(old, new)
+def drift(m):  # a nested analyze() between unwrap() and its reads: set the legacy global the way the old unwrap() did
+    orig = m.check_program
+    def cp(*a, **k):
+        r = orig(*a, **k)
+        m.CTX["xargs_repl"] = True
+        return r
+    m.check_program = cp
+    return m
+good = drift(load(src, "dg29_good"))
+legacy = src.replace("    return r + (bool(CTX.pop(\"xargs_repl\", False)),)", "    return r + (bool(CTX.get(\"xargs_repl\", False)),)")
+assert legacy != src
+legacy = legacy.replace("if not why and via_xargs and argv and not xrepl:", "if not why and via_xargs and argv and not CTX.get(\"xargs_repl\"):")
+muts = {
+    "global": drift(load(legacy, "dg29_global")),
+    "first": load(sub('nl[x] and _starts_expanded(args[x])', 'nl[x] and "/" not in words[x] and ":" not in words[x]'), "dg29_first"),
+    "xremote": load(sub("        if via_xargs and any(x and base(x[0]) in _REMOTE_VALUED for x in (argv, alt)):", "        if False:").replace("        if hb in _REMOTE_VALUED and any(base(w) == \"xargs\" for w in words[:i]):", "        if False:"), "dg29_xremote"),
+    "indirect": load(sub("        if hb in _REMOTE_VALUED and any(base(w) == \"xargs\" for w in words[:i]):", "        if False:"), "dg29_indirect"),
+}
+P = "/Users/x/proj"
+asks = r"""scp $X/y h:b
+rsync $O/x h:y
+sftp ${O}x host
+scp $H:x h:b
+rsync -a ${O}x/ h:y
+ssh $H:22 host
+echo h | xargs ssh
+echo h | xargs scp a h:b
+echo h | xargs -I{} ssh {} uptime
+echo h | xargs -n1 rsync -a x
+echo h | xargs sftp
+echo h | xargs -J% ssh % uptime
+echo p | xargs kill
+echo p | xargs wsl rm -rf
+""".strip().split("\n")
+allows = r"""scp ./$F h:b
+scp a h:$P
+rsync ./$X h:y
+rsync -a x host:$P
+sftp host
+scp a$X h:b
+""".strip().split("\n")
+def which(c):
+    if "xargs" in c and ("ssh" in c or "scp" in c or "sftp" in c or "rsync" in c): return "xremote"
+    if "xargs" in c: return "global"
+    return "first"
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+for k in ("first", "xremote", "global"):
+    n = sum(1 for c in asks if which(c) == k and muts[k].decide(c, P) is None)
+    print("%s mutation %s turns %d row(s) silent" % ("OK" if n else "BAD", k, n))
+# the indirect-exec walker is a second line of defence on a stdin-fed line
+print("%s indirect_exec_word asks on xargs ssh (stdin-fed)" % ("OK" if good.indirect_exec_word("xargs ssh h", True) else "BAD"))
+print("%s mutation indirect turns the walker silent" % ("OK" if muts["indirect"].indirect_exec_word("xargs ssh h", True) is None else "BAD"))
+# unwrap() returns the flag
+u = good._unwrap5
+print("%s unwrap returns the replace-string flag (-I)" % ("OK" if u(["xargs", "-I{}", "echo", "{}"])[4] is True else "BAD"))
+print("%s unwrap returns no flag without a replace string" % ("OK" if u(["xargs", "-n1", "echo"])[4] is False else "BAD"))
+PY
+)
+n29=$(printf '%s\n' "$fail29" | grep -c '^OK ')
+echo "$fail29" | head -40 > "$tmp/fail29.txt"
+if ! printf '%s\n' "$fail29" | grep -q '^BAD\|Traceback' && (( n29 >= 25 )); then
+  pass=$((pass+n29)); echo "  ok    p408o2 xargs flag returned not global, first-character expansion rule, ssh / scp / sftp / rsync behind xargs ask: $n29 cases (4 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408o2 ($n29 ok): $(printf '%s\n' "$fail29" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi

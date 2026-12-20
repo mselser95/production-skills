@@ -782,8 +782,14 @@ def unwrap(seg):
             why = R("wrapper options make the command ambiguous (%s)" % rest[0], "unparsed-wrapper", "unparsed", "a wrapper option that hides which program runs", rest[0])
     if inexact and not rest and not why:  # `env --split-string='rm -rf /x'`, `env -S'rm\_-rf\_/x'`: the program rides INSIDE the unmodelled option's own word, nothing follows it
         why = R("a wrapper option outside its table with no program after it (its value may be a command line)", "unparsed-wrapper", "unparsed", "a wrapper option that hides which program runs", "")
-    CTX["xargs_repl"] = bool(replstr)  # p408o: with a replace string xargs SUBSTITUTES (one line per run) instead of appending operands
+    CTX["xargs_repl"] = bool(replstr)  # p408o: with a replace string xargs SUBSTITUTES (one line per run) instead of appending operands; p408o2: only _unwrap5 reads it, at once
     return rest, via_xargs, alt, why
+
+
+def _unwrap5(seg):
+    """p408o2: unwrap() plus the replace-string flag as a LOCAL of the caller: the flag is taken out of CTX the moment unwrap() returns (nothing nested runs in between), so a nested analyze() can never overwrite what a later read sees."""
+    r = unwrap(seg)
+    return r + (bool(CTX.pop("xargs_repl", False)),)
 
 
 # ---------------------------------------------------------------- rules
@@ -3145,6 +3151,12 @@ def _ssh_cmd_index(words, host):
     return k
 
 
+def _starts_expanded(w):
+    """p408o2: True unless the word BEGINS with a literal character that is not `-` (`./$X`, `host:$P`, `a$X` pass): an expansion, glob, brace, tilde or backtick at the start may yield `-oProxyCommand=...`."""
+    t = str(w)
+    return not t or t[0] in "$`~*?[{<>-!%=" or not (t[0].isalnum() or t[0] in "./_@+,:")
+
+
 def _remote_exec_asks(hb, args):
     """p408h / p408i: options of ssh / scp / sftp / rsync that make the client run a LOCAL program (ProxyCommand, LocalCommand, KnownHostsCommand, -F config, scp / sftp -S, scp / sftp -D, -I pkcs11, rsync -e / --rsh / --rsync-path), and the
     Windows shells (cmd, powershell, pwsh), whose body is not shell the guard reads. Allowlists, over EVERY word of the command line (an option may follow the host, the paths, even a remote command; getopt may permute): a short option letter
@@ -3157,14 +3169,14 @@ def _remote_exec_asks(hb, args):
     nl = [getattr(a, "nonlit", False) for a in args]
     valued = _REMOTE_VALUED[hb]
     known = valued + _REMOTE_FLAGS[hb]
-    if hb in ("ssh", "scp", "sftp"):  # p408o: a word the shell expands at run time may BE an option (`ssh $OPTS host`, `-p $P`, `scp $O a h:b`: `-oProxyCommand=...`): ssh asks on any before the remote command, scp / sftp on any bare expansion (no literal `/` or `:`)
+    if hb in ("ssh", "scp", "sftp", "rsync"):  # p408o2: rsync too; p408o: a word the shell expands at run time may BE an option (`ssh $OPTS host`, `-p $P`, `scp $O a h:b`: `-oProxyCommand=...`): ssh asks on any before the remote command, scp / sftp on any bare expansion (no literal `/` or `:`)
         if hb == "ssh":
             hi = _ssh_host_index(args)
             ci = len(args) if hi is None or hi < 0 else _ssh_cmd_index(args, hi)
             ci = len(args) if ci is None else ci
             bad_nl = any(nl[x] for x in range(min(ci, len(args))))
         else:
-            bad_nl = any(nl[x] and "/" not in words[x] and ":" not in words[x] for x in range(len(args)))
+            bad_nl = any(nl[x] and _starts_expanded(args[x]) and (hb != "rsync" or "/" in words[x] or ":" in words[x]) for x in range(len(args)))  # rsync: only the words the older rule let through (a bare `$CMD` after sudo is p346b's row, which pins it allowed)
         if bad_nl:
             return hb + " with an option word the shell expands at run time (it may be -oProxyCommand=...)"
     k = 0
@@ -3542,6 +3554,8 @@ def indirect_exec_word(text, feeds, depth=0):
         r = _remote_exec_asks(hb, args)
         if r:
             return r
+        if hb in _REMOTE_VALUED and any(base(w) == "xargs" for w in words[:i]):  # p408o2: xargs-supplied operands reach the client's option parser
+            return hb + " behind xargs (an operand read from stdin may be -oProxyCommand=...)"
         if hb == "git":
             r = _git_asks(args)
             if r:
@@ -3732,7 +3746,7 @@ def analyze(text, cwd, depth=0):
                 env.pop(name, None)
         forget_rebound(seg, env)
         seg = [subst(t, env) for t in seg]
-        argv, via_xargs, alt, wrap_why = unwrap(seg)
+        argv, via_xargs, alt, wrap_why, xrepl = _unwrap5(seg)
         if wrap_why:
             if wrap_why.rid == "unparsed-wrapper":  # a SPECIFIC finding of a program we can name outranks the generic wrapper ask (both ask)
                 specific = (check_program(argv, cwd, via_xargs, env) if argv else None) or (check_program(alt, cwd, via_xargs, env) if alt else None)
@@ -3758,7 +3772,7 @@ def analyze(text, cwd, depth=0):
         why = check_program(argv, cwd, via_xargs, env)
         if not why and alt:
             why = check_program(alt, cwd, via_xargs, env)
-        if not why and via_xargs and argv and not CTX.get("xargs_repl"):  # p408o: xargs APPENDS operands read from stdin: judge the program once more with one non-literal operand added (`xargs kill`, `xargs wsl rm -rf`)
+        if not why and via_xargs and argv and not xrepl:  # p408o: xargs APPENDS operands read from stdin: judge the program once more with one non-literal operand added (`xargs kill`, `xargs wsl rm -rf`)
             why = check_program(list(argv) + ["$XARGS_OPERAND"], cwd, via_xargs, env)
             if not why and alt:
                 why = check_program(list(alt) + ["$XARGS_OPERAND"], cwd, via_xargs, env)
@@ -3775,8 +3789,10 @@ def analyze(text, cwd, depth=0):
             for root in find_roots(argv, len(argv)):
                 if rm_target_reason(root, env, cwd):
                     return R("find -delete rooted at %s" % root, "unparsed-find-target" if rm_target_reason(root, env, cwd) in (UNKNOWN_CWD, UNKNOWN_VAR) else "found-find-delete", "unparsed" if rm_target_reason(root, env, cwd) in (UNKNOWN_CWD, UNKNOWN_VAR) else "found", "find -delete", root)
+        if via_xargs and any(x and base(x[0]) in _REMOTE_VALUED for x in (argv, alt)):  # p408o2: an operand xargs reads from stdin lands in the client's OPTION parser (`-oProxyCommand=...`): ask
+            return R("xargs feeds operands to ssh / scp / sftp / rsync (one may be -oProxyCommand=...)", "unparsed-ssh", "unparsed", "ssh with an option the guard cannot parse", "ssh")
         if argv and base(argv[0]) == "ssh":
-            if via_xargs and not CTX.get("xargs_repl"):
+            if via_xargs and not xrepl:
                 argv = list(argv) + ["$XARGS_OPERAND"]  # p408o: xargs appends operands to the remote command too
             host = _ssh_host_index(argv, 1)
             if host is None:
@@ -3831,7 +3847,7 @@ def analyze(text, cwd, depth=0):
                     if not a.startswith("-"):
                         break
         if argv and base(argv[0]) == "wsl":  # p408i: the WSL launcher runs its argv (or, without -e, a command line through the distribution's shell): the inner command is judged here
-            why = _wsl_inner(list(argv) + (["$XARGS_OPERAND"] if via_xargs and not CTX.get("xargs_repl") else []), cwd, depth, text)  # p408o
+            why = _wsl_inner(list(argv) + (["$XARGS_OPERAND"] if via_xargs and not xrepl else []), cwd, depth, text)  # p408o
             if why:
                 return why
         db_words.extend(orig_argv)
