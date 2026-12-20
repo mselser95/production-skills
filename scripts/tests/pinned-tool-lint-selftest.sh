@@ -298,5 +298,23 @@ rm -rf "$T/r"; mkdir -p "$T/r/benchmarks"; printf '# allow\n' > "$T/r/benchmarks
 if [[ $lrc -eq 2 ]]; then r=0; else r=1; fi; check "no file scanned is rc 2 (a check of nothing)" $r
 if bash "$L" > "$T/lout" 2> "$T/lerr"; lrc=$?; [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "the repo: 0 unexplained bare calls (rc=$lrc: $(head -c 300 "$T/lerr"))" $r
 
+# the hashing pass is a python3 child: its failure is rc 2, never "code lines changed" (a status behind a process substitution never reaches an `||`)
+RPY="$(command -v python3)"; mkdir -p "$T/pystub"
+pystub() { printf '#!/bin/bash\n%s\n' "$1" > "$T/pystub/python3"; chmod +x "$T/pystub/python3"; }
+k2mk() { kmk '#!/bin/bash\ngitleaks detect\nx=1\n' 1 1; HD=$(kh); kmk '#!/bin/bash\ngitleaks detect\nx=1\n' 1 1 "$HD"; printf '#!/bin/bash\ngitleaks protect\n' > "$T/r/scripts/k2.sh"; printf 'scripts/k2.sh\tgitleaks\tprose\t1\t1\t%s\n' "$(printf 'x' | head -c0)aaaaaaaaaaaa" >> "$T/r/benchmarks/pinned-tool-allow.tsv"; }
+kmk '#!/bin/bash\ngitleaks detect\nx=1\n' 1 1 "$HD"; pystub 'exit 1'; PATH="$T/pystub:$PATH" bash "$L" --root "$T/r" > /dev/null 2> "$T/lerr"; lrc=$?; lerr="$(cat "$T/lerr")"
+if [[ $lrc -eq 2 ]] && has "$lerr" "the hashing pass failed"; then r=0; else r=1; fi; check "a python3 that exits 1 is rc 2 with the hashing message (rc=$lrc: $lerr)" $r
+pystub 'exit 0'; PATH="$T/pystub:$PATH" bash "$L" --root "$T/r" > /dev/null 2> "$T/lerr"; lrc=$?; lerr="$(cat "$T/lerr")"
+if [[ $lrc -eq 2 ]] && has "$lerr" "the hashing pass failed"; then r=0; else r=1; fi; check "a python3 that prints nothing is rc 2, not 'code lines changed' (rc=$lrc: $lerr)" $r
+k2mk; pystub "$RPY \"\$@\" | head -n 1"; PATH="$T/pystub:$PATH" bash "$L" --root "$T/r" > /dev/null 2> "$T/lerr"; lrc=$?; lerr="$(cat "$T/lerr")"
+if [[ $lrc -eq 2 ]] && has "$lerr" "produced 1 of 2 row hashes"; then r=0; else r=1; fi; check "a python3 that prints a truncated set (1 of 2 rows) is rc 2 (rc=$lrc: $lerr)" $r
+mutof '/#M:hashrc/s/|| { echo.*$//' "$T/mut-hrc.sh"; mutof '/#M:hashcnt/s/^  \[\[ "\$got" == "\$want" \]\] || {.*$/  true/' "$T/mut-hcnt.sh"
+kmk '#!/bin/bash\ngitleaks detect\nx=1\n' 1 1 "$HD"; pystub "$RPY \"\$@\"; exit 1"; PATH="$T/pystub:$PATH" bash "$L" --root "$T/r" > /dev/null 2> "$T/lerr"; lrc=$?
+if [[ $lrc -eq 2 ]]; then r=0; else r=1; fi; check "a python3 that prints the full set but exits 1 is rc 2 (rc=$lrc)" $r
+PATH="$T/pystub:$PATH" bash "$T/mut-hrc.sh" --root "$T/r" > /dev/null 2>&1; mrc=$?
+if [[ $mrc -ne 2 ]]; then r=0; else r=1; fi; check "mutation: without the hasher status check a failing python3 is not rc 2 (rc=$mrc)" $r
+k2mk; pystub "$RPY \"\$@\" | head -n 1"; PATH="$T/pystub:$PATH" bash "$T/mut-hcnt.sh" --root "$T/r" > /dev/null 2>&1; mrc=$?
+if [[ $mrc -ne 2 ]]; then r=0; else r=1; fi; check "mutation: without the row-count check a truncated hash set is not rc 2 (rc=$mrc)" $r
+
 if [[ $bad -ne 0 ]]; then echo "pinned-tool-lint-selftest: $bad of $n FAILED" >&2; exit 1; fi
 echo "ok pinned-tool-lint-selftest: $n cases"

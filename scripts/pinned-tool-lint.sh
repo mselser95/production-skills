@@ -184,7 +184,8 @@ while IFS=$'\t' read -r f n t kd txt; do
 done < <([[ -s "$W/hits.out" ]] && cat "$W/hits.out")
 [[ $scanned -eq $nfiles ]] || { echo "pinned-tool-lint: the scan read $scanned of $nfiles files (a file was skipped silently)" >&2; exit 2; }  #M:cnt
 if [[ -s "$W/kin.tsv" ]]; then
-  while IFS=$'\t' read -r k h; do chashv["$k"]="$h"; done < <(python3 -I -B -c '
+  # the hasher writes a file (a process substitution's status never reaches an `||` guard): check its rc and one line per distinct row, then read it
+  python3 -I -B -c '
 import sys, hashlib
 d = {}
 for ln in sys.stdin.buffer.read().split(b"\n"):
@@ -193,7 +194,10 @@ for ln in sys.stdin.buffer.read().split(b"\n"):
     d.setdefault(k, []).append(hashlib.sha256(t).hexdigest())
 for k, v in d.items():
     print(k.decode("utf-8", "surrogateescape") + "\t" + hashlib.sha256("".join(x + "\n" for x in sorted(v)).encode()).hexdigest()[:12])
-' < "$W/kin.tsv") || { echo "pinned-tool-lint: the hashing pass failed" >&2; exit 2; }
+' < "$W/kin.tsv" > "$W/chash.out" || { echo "pinned-tool-lint: the hashing pass failed" >&2; exit 2; }  #M:hashrc
+  want=$(cut -f1 "$W/kin.tsv" | sort -u | wc -l | tr -d ' '); got=$(wc -l < "$W/chash.out" | tr -d ' ')
+  [[ "$got" == "$want" ]] || { echo "pinned-tool-lint: the hashing pass failed (produced $got of $want row hashes)" >&2; exit 2; }  #M:hashcnt
+  while IFS=$'\t' read -r k h; do chashv["$k"]="$h"; done < "$W/chash.out"
 fi
 [[ $skipped -eq 0 ]] || echo "pinned-tool-lint: note: $skipped listed path(s) are not in the worktree (deleted/submodule), skipped" >&2
 for k in "${!okrow[@]}"; do
