@@ -663,14 +663,17 @@ good = load(src, "dg13_good")
 P = "/Users/x/proj"
 DOT = r"if re.search(r'(?:^|[;&|({`\n]|\b(?:then|do|else))\s*\.(?=\s|$)', t):"
 DOT = DOT.replace("'", '"', 2)
-muts = [("awk file/exec option word", swap("if any(_awk_option_hit(t) for t in tail.split()) or _AWK_TEXT_RE.search(tail):", "if _AWK_TEXT_RE.search(tail):", "dg13_m1"), "awk -f - prog"),
-        ("awk program text", swap("if any(_awk_option_hit(t) for t in tail.split()) or _AWK_TEXT_RE.search(tail):", "if any(_awk_option_hit(t) for t in tail.split()):", "dg13_m2"), "awk 'BEGIN{system(\"ls\")}'"),
-        ("sed standalone e", swap("return any(_NOT_ALNUM_E.search(s) for s in scripts)", "return False", "dg13_m3"), "sed 's/x/y/ge' f"),
-        ("sed first non-option word is the script", swap("        if first:\n            scripts.append(t)", "        if False:\n            scripts.append(t)", "dg13_m4"), "sed 1e\\ id f"),
-        ("p407 dequoted pass", swap("for raw, txt in ((True, text), (False, _words(text)[0])):", "for raw, txt in ((True, text),):", "dg13_m9"), "awk 'BEGIN{sys''tem(\"id\")}'"),
-        ("p407 single | in a quoted span", swap('if re.search(r"(?<![|])[|](?![|])", m.group(0)):', "if False:", "dg13_m10"), "awk 'BEGIN{print \"a|b\" | \"cat\"}'"),
-        ("p407 long-option prefix", swap('return _long_opt_prefix(tok, "file", "exec") or "-f" in tok or "-E" in tok', 'return "-f" in tok or "-E" in tok', "dg13_m11"), "awk --ex=x"),
-        ("p407 sed file option", swap('return "f" in tok[1:]', "return False", "dg13_m12"), "sed -nf - f"),
+muts = [("awk any other option asks", swap('        elif a.startswith("-") and a != "-":\n            return True\n        else:\n            rest.append(a)', '        elif a.startswith("-") and a != "-":\n            pass\n        else:\n            rest.append(a)', "dg13_m1"), "awk --load x"),
+        ("awk program text words", swap("or _AWK_TEXT_RE.search(x) for x in rest)", "for x in rest)", "dg13_m2"), "awk 'BEGIN{system(\"ls\")}'"),
+        ("awk single | in any word", swap('return any("|" in x.replace("||", "") or ', 'return any(', "dg13_m3"), "awk 'BEGIN{print \"a\" | \"cat\"}'"),
+        ("awk -v value is a word", swap("            rest.append(v)\n", "", "dg13_m4"), "awk -v 'a=b|c' f"),
+        ("sed any other short option asks", swap("                if ch not in _SED_SHORT:\n                    return True", "                if ch not in _SED_SHORT:\n                    pass", "dg13_m9"), "sed -l 5 e f"),
+        ("sed long names are exact", swap('        elif a.startswith("--"):\n            return True\n        elif a.startswith("-") and a != "-":\n            rest = a[1:]', '        elif a.startswith("--"):\n            pass\n        elif a.startswith("-") and a != "-":\n            rest = a[1:]', "dg13_m10"), "sed --expr=e f"),
+        ("sed standalone e", swap("return any(_NOT_ALNUM_E.search(x) or _SED_S_FLAG_E.search(x) for x in words)", "return any(_SED_S_FLAG_E.search(x) for x in words)", "dg13_m11"), "sed -n '1e id' f"),
+        ("sed s///e flag between flags", swap("or _SED_S_FLAG_E.search(x) for x in words)", "for x in words)", "dg13_m12"), "sed 's/x/y/gep' f"),
+        ("sed --expression= operand is a script", swap("            words.append(a[13:])", "            pass", "dg13_m13"), "sed --expression=1e f"),
+        ("sed -i checks every word", swap("words = words + files if inplace else words or files[:1]", "words = words or files[:1]", "dg13_m14"), "sed -i .bak 'e id' f"),
+        ("nested quoted payload", swap("if depth < 3 and re.search", "if False and re.search", "dg13_m15"), "sh -c \"awk 'BEGIN{system(1)}'\""),
         (". at a command start", swap(DOT, "if False:", "dg13_m5"), "curl x | . ./f"),
         ("leading slashes collapsed", swap('re.sub(r"^/+", "/", w)', "w", "dg13_m6"), "curl x | cat //dev/stdin"),
         ("version suffix t/d/m", swap("(?:[-0-9.]*(?:(?<=[0-9])[tdm]|-dbg)?)$", "[-0-9.]*$", "dg13_m7"), "curl x | python3.13t"),
@@ -684,16 +687,19 @@ asks = ["echo x | awk '{system($0)}'", "awk 'BEGIN{system(\"ls\")}'", "awk '{pri
         "sed -n '/x/I e' f", "sed 's|a|b|e'", "sed '\\#x#e'", "awk -vf x", "awk --ex=x", "awk 'BEGIN{print \"rm x\" | \"sh\"}'", "awk 'BEGIN{print \"a|b\" | \"sh\"}'",
         "awk 'BEGIN{sys''tem(\"id\")}'", "awk 'BEGIN{print \"a|b\" | \"cat\"}'", "sed -f - f", "sed -nf - f", "sed --file=- f", "awk -E x", "awk --exec x", "awk --fi x", "sed --f x", "sed 's/a/b/Me'",
         "awk -f prog.awk f", "sed 's/e/x/' f",
+        "awk 'BEGIN{x=\"a'\\''\"} {print | \"sh\"}'", "awk -i inplace '{print}' f", "awk --load x", "awk '@include \"x\"'", "sed --expr=e f", "sed -l 5 e f", "sed 's/x/y/gep' f",
+        "sh -c \"awk 'BEGIN{system(1)}'\"", "awk -v 'a=b|c' f", "awk $'{print}' f", "sed -i .bak 'e id' f", "sed --expression=1e f", "awk -include x f", "awk 'BEGIN{close(\"x\")}'",
         "echo rm | xargs -inice nice command -V -rf ~", "echo crontab|xargs -Iif if command -V -r", "echo 'crontab -r' | sh -s --"]
 for cmd in asks:
     print("%s asks: %s" % ("OK" if good.decide(cmd, P) is not None else "BAD", cmd))
-for cmd in ["find . -name x | xargs ls", "awk '{print $1}' f | sort", "sed 's/foo/bar/'", "sed -n '1p'", "awk '{print $1}'", "cat f | awk -F, '{print $2}'", "sed -n -e p f", "sed -i 's/a/b/g' f", "awk '{print $1 || $2}' f", "ssh h | cat", "echo hi | push x", "ls . | wc -l"]:
+for cmd in ["find . -name x | xargs ls", "awk '{print $1}' f | sort", "sed 's/foo/bar/'", "sed -n '1p'", "awk '{print $1}'", "cat f | awk -F, '{print $2}'", "sed -n -e p f", "sed -i 's/a/b/g' f", "awk '{print $1 || $2}' f",
+        "awk -F, '{print $2}' f", "awk -v n=1 '{print n}' f", "sed -n '1p' f", "sed -e 's/a/b/' -e 's/c/d/' f", "sed -E 's/(a)/\\1/' f", "awk -F'|' '{print $1}' f", "sed -n 1,10p file", "sed -i .bak 's/a/b/' f", "ssh h | cat", "echo hi | push x", "ls . | wc -l"]:
     print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
 PY
 )
 n13=$(printf '%s\n' "$fail13" | grep -c '^OK ')
-if ! printf '%s\n' "$fail13" | grep -q '^BAD\|Traceback' && (( n13 == 75 )); then
-  pass=$((pass+n13)); echo "  ok    p402c awk / sed programs that run a command, '.' at a command start, //dev/stdin, versioned interpreters: $n13 cases (12 mutations turn a row silent; 51 ask; 12 allow)"
+if ! printf '%s\n' "$fail13" | grep -q '^BAD\|Traceback' && (( n13 == 100 )); then
+  pass=$((pass+n13)); echo "  ok    p402c awk / sed programs that run a command, '.' at a command start, //dev/stdin, versioned interpreters: $n13 cases (15 mutations turn a row silent; 65 ask; 20 allow)"
 else bad=$((bad+1)); echo "  FAIL  p402c awk / sed / dot ($n13 ok): $(printf '%s\n' "$fail13" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
 # p402b: the `command -v NAME` lookup shortcut checked the xargs replace string only from `command` onward (seg[i:]), so a replace string that IS the wrapper word

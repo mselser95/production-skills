@@ -2525,87 +2525,179 @@ def stdin_word(text):
 
 AWK_NAME_RE = re.compile(r"(?:g|m|n|go|original-)?awk[-0-9.]*$")
 SED_NAME_RE = re.compile(r"g?sed[-0-9.]*$")
-_AWK_TEXT_RE = re.compile(r"system|getline|[|]&", re.I)
-_QUOTED_RE = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
+_AWK_TEXT_RE = re.compile(r"system|getline|@include|@load|close\(", re.I)
 _NOT_ALNUM_E = re.compile(r"(?<![A-Za-z0-9])e|e(?![A-Za-z0-9])", re.I)
-_WORD_RE = re.compile(r"[^\s;&|<>(){}`$=,:!]+")
+_SED_S_FLAG_E = re.compile(r"s(.)(?:(?!\1)[^\\\n]|\\.)*\1(?:(?!\1)[^\\\n]|\\.)*\1[0-9a-zA-Z]*e")
+_SED_SHORT = set("nErsuz")
+_SED_LONG = {"--posix", "--quiet", "--silent", "--regexp-extended", "--separate", "--unbuffered", "--null-data"}
 
 
-def _long_opt_prefix(tok, *names):
-    """`--f`, `--fi`, `--file=x`, `--ex`: a non-empty prefix of one of the long option names."""
-    n = tok[2:].split("=")[0]
-    return bool(n) and any(x.startswith(n) for x in names)
+class _W(str):
+    """A shell word after dequoting; `ansi` marks a `$'..'` / `$".."` word (its escapes are not decoded here)."""
+    ansi = False
 
 
-def _awk_option_hit(tok):
-    if not tok.startswith("-") or tok == "-":
-        return False
-    if tok.startswith("--"):
-        return _long_opt_prefix(tok, "file", "exec") or "-f" in tok or "-E" in tok
-    return any(c in tok[1:] for c in "fE") or "-f" in tok or "-E" in tok
+def _shell_commands(text):
+    """Shell-tokenise TEXT into commands (lists of dequoted words). An unquoted `;` `&` `|` `(` `)` backtick or newline ends a command; `<` `>` (and `&` of `>&` `&>`) only break a word; a quote left open runs to the end."""
+    cmds, cur, w, has, ansi = [], [], [], False, False
+    n, i = len(text), 0
 
+    def flush():
+        nonlocal w, has, ansi
+        if has:
+            x = _W("".join(w))
+            x.ansi = ansi
+            cur.append(x)
+        w, has, ansi = [], False, False
 
-def _sed_option_hit(tok):
-    if not tok.startswith("-") or tok == "-":
-        return False
-    if tok.startswith("--"):
-        return _long_opt_prefix(tok, "file")
-    return "f" in tok[1:]
+    def end():
+        nonlocal cur
+        flush()
+        if cur:
+            cmds.append(cur)
+        cur = []
 
-
-def _awk_blunt(txt, tail, raw):
-    """BLUNT: any file/exec option word (or an abbreviation / bundled cluster), or program text with `system`, `getline`, `|&`, or a single `|` inside a quoted span or after a backslash."""
-    if any(_awk_option_hit(t) for t in tail.split()) or _AWK_TEXT_RE.search(tail):
-        return True
-    if raw:
-        if "$'" in tail or '$"' in tail or re.search(r"\\[|]", tail):
-            return True
-        for m in _QUOTED_RE.finditer(tail):
-            if re.search(r"(?<![|])[|](?![|])", m.group(0)):
-                return True
-    return False
-
-
-def _sed_blunt(tail):
-    """BLUNT: any file option word / abbreviation / bundled cluster, or a script (quoted span, first non-option word, `-e` operand) holding an `e` that is not between two letters or digits."""
-    toks = tail.split()
-    scripts = [m.group(0) for m in _QUOTED_RE.finditer(tail)]
-    first = True
-    k = 0
-    while k < len(toks):
-        t = toks[k]
-        k += 1
-        if t.startswith("-") and t != "-":
-            if _sed_option_hit(t):
-                return True
-            if t.startswith("--expression="):
-                scripts.append(t[13:])
-            elif t == "--expression" or (not t.startswith("--") and t.endswith("e")):
-                if k < len(toks):
-                    scripts.append(toks[k])
-                    k += 1
-                first = False
-            elif not t.startswith("--") and "e" in t[1:]:
-                scripts.append(t[t.index("e") + 1:])
-                first = False
+    while i < n:
+        c = text[i]
+        if c == "\\":
+            if i + 1 < n and text[i + 1] != "\n":
+                w.append(text[i + 1])
+                has = True
+            i += 2
             continue
-        if first:
-            scripts.append(t)
-            first = False
-    return any(_NOT_ALNUM_E.search(s) for s in scripts)
+        if c == "$" and text[i + 1:i + 2] in ("'", '"'):
+            ansi = True
+            i += 1
+            continue
+        if c == "'":
+            j = text.find("'", i + 1)
+            j = n if j < 0 else j
+            w.append(text[i + 1:j])
+            has = True
+            i = j + 1
+            continue
+        if c == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                if text[i] == "\\" and i + 1 < n and text[i + 1] in '$`"\\\n':
+                    if text[i + 1] != "\n":
+                        w.append(text[i + 1])
+                    i += 2
+                    continue
+                w.append(text[i])
+                i += 1
+            has = True
+            i += 1
+            continue
+        if c in " \t\r":
+            flush()
+        elif c in "<>":
+            flush()
+        elif c == "&" and (text[i - 1:i] in ("<", ">") or text[i + 1:i + 2] == ">"):
+            flush()
+        elif c in ";&|()`\n":
+            end()
+        else:
+            w.append(c)
+            has = True
+        i += 1
+    end()
+    return cmds
+
+
+def _awk_allowlist_hit(args):
+    """ALLOWLIST: only `-F<sep>` / `-F <sep>`, `-v name=value` / `-vname=value` (no `|` in the value) and `--` are options; any other word starting with `-` asks. Then every other word holding a single `|` (`||` pairs are the or-operator), `system`, `getline`, `@include`, `@load` or `close(` asks."""
+    if any(a.ansi for a in args):
+        return True
+    rest, k = [], 0
+    while k < len(args):
+        a = args[k]
+        k += 1
+        if a == "--":
+            rest += args[k:]
+            break
+        if a == "-F":
+            k += 1
+        elif a.startswith("-F") and not a.startswith("--"):
+            pass
+        elif a == "-v" or (a.startswith("-v") and not a.startswith("--")):
+            v = args[k] if a == "-v" and k < len(args) else a[2:]
+            k += 1 if a == "-v" else 0
+            if "=" not in v:
+                return True
+            rest.append(v)
+        elif a.startswith("-") and a != "-":
+            return True
+        else:
+            rest.append(a)
+    return any("|" in x.replace("||", "") or _AWK_TEXT_RE.search(x) for x in rest)
+
+
+def _sed_allowlist_hit(args):
+    """ALLOWLIST: only the short options n E r s u z (bundled), the exact long names of the same, `-e SCRIPT` / `--expression=SCRIPT` / `--expression SCRIPT`, and `-i` / `--in-place[=SUF]` (the in-place guard judges the file) are options; any other asks (`-f`, `-l N`, `--expr=`, `--file`). Then every word that can be the script asks when it holds an `e` command / flag (a standalone `e`, or an `s` command whose flags hold an `e`): with the options allowlisted nothing but `-e` takes an operand, so the script is each `-e` operand, else the first non-option word; EVERY non-option word when `-i` is present (BSD `-i SUFFIX` makes the suffix a word before the script)."""
+    if any(b.ansi for b in args):
+        return True
+    words, files, inplace, k = [], [], False, 0
+    while k < len(args):
+        a = args[k]
+        k += 1
+        if a == "--":
+            files += args[k:]
+            break
+        if a == "--expression":
+            if k >= len(args):
+                return True
+            words.append(args[k])
+            k += 1
+        elif a.startswith("--expression="):
+            words.append(a[13:])
+        elif a == "--in-place" or a.startswith("--in-place="):
+            inplace = True
+        elif a in _SED_LONG:
+            pass
+        elif a.startswith("--"):
+            return True
+        elif a.startswith("-") and a != "-":
+            rest = a[1:]
+            for m, ch in enumerate(rest):
+                if ch == "e":
+                    if m + 1 < len(rest):
+                        words.append(rest[m + 1:])
+                    elif k < len(args):
+                        words.append(args[k])
+                        k += 1
+                    else:
+                        return True
+                    break
+                if ch == "i":
+                    inplace = True
+                    break
+                if ch not in _SED_SHORT:
+                    return True
+        else:
+            files.append(a)
+    words = words + files if inplace else words or files[:1]
+    return any(_NOT_ALNUM_E.search(x) or _SED_S_FLAG_E.search(x) for x in words)
+
+
+def _program_exec_word(text, depth):
+    for cmd in _shell_commands(text):
+        for i, w in enumerate(cmd):
+            b = os.path.basename(w.rstrip("/")).casefold()
+            if AWK_NAME_RE.match(b) and _awk_allowlist_hit(cmd[i + 1:]):
+                return b
+            if SED_NAME_RE.match(b) and _sed_allowlist_hit(cmd[i + 1:]):
+                return b
+            if depth < 3 and re.search(r"\s|\$\(|`", w):
+                r = _program_exec_word(str(w), depth + 1)
+                if r:
+                    return r
+    return None
 
 
 def program_exec_word(text):
-    """awk-family / sed with a program the guard cannot judge. BLUNT rules, asked on the raw text and on the shell-dequoted words (either matches): no parsing of the program."""
-    for raw, txt in ((True, text), (False, _words(text)[0])):
-        for m in _WORD_RE.finditer(txt):
-            b = os.path.basename(m.group(0).rstrip("/")).casefold()
-            tail = txt[m.end():]
-            if AWK_NAME_RE.match(b) and _awk_blunt(txt, tail, raw):
-                return b
-            if SED_NAME_RE.match(b) and _sed_blunt(tail):
-                return b
-    return None
+    """awk-family / sed with a program the guard cannot judge. ALLOWLISTS over the shell-tokenised words of the command (and, recursively, of any word that holds blanks or a substitution: `sh -c '...'`): anything outside the options and program text listed is asked."""
+    return _program_exec_word(text, 0)
 
 
 def whole_line_stdin(text, feeds=None):
