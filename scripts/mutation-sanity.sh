@@ -26,9 +26,15 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n "$root" ]] || root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [[ -d "$root" ]] || { echo "mutation-sanity: no such root $root" >&2; exit 2; }
+# The ONE exclusion list of the repo-wide scan: files named by exact repo-relative path, matched whole (never a pattern). The checker's
+# own selftest writes fixture selftests whose lines look like real mutation sites ('mut "s/$dyn/x/"'); scanning them inflated the
+# repo-wide "unchecked" count from 325 to 335. An explicit --files list is never filtered.
+EXCLUDED_FROM_REPO_SCAN=(scripts/tests/mutation-sanity-selftest.sh)
 if [[ ${#files[@]} -eq 0 ]]; then
   while IFS= read -r f; do files+=("$f"); done < <(git -C "$root" ls-files '*-selftest.sh' 2>/dev/null)
   [[ ${#files[@]} -gt 0 ]] || while IFS= read -r f; do files+=("${f#"$root"/}"); done < <(find "$root" -name '*-selftest.sh' -not -path '*/.git/*' | sort)
+  kept=(); for f in "${files[@]}"; do skip=0; for x in "${EXCLUDED_FROM_REPO_SCAN[@]}"; do [[ "$f" == "$x" ]] && skip=1; done; [[ $skip -eq 1 ]] || kept+=("$f"); done
+  files=("${kept[@]}")
 fi
 exec python3 -I -B - "$root" "${files[@]}" <<'PY'
 import os, re, subprocess, sys
@@ -326,6 +332,9 @@ for st, ln, name, old, target, why in pyguarded_noop:
 print("mutation-sanity(python): %d call sites, %d checked, %d vacuous (unguarded helper), %d aborting (guarded helper), %d unchecked%s" % (
     pytotal, pychecked, len(pynoop), len(pyguarded_noop), sum(pyunchecked.values()),
     "".join("; %d %s" % (v, k) for k, v in sorted(pyunchecked.items()))))
+def pct(a, b): return "%.1f" % (100.0 * a / b) if b else "n/a"
+print("mutation-sanity(coverage): sed checked %d of %d sites (%s%%); python checked %d of %d sites (%s%%)" % (
+    checked, checked + unchecked, pct(checked, checked + unchecked), pychecked, pytotal, pct(pychecked, pytotal)))
 print("mutation-sanity(sed dynamic): %d dynamic expressions resolved from once-assigned literals" % dyn_resolved)
 sys.exit(1 if noop or pynoop or pyguarded_noop else 0)
 PY

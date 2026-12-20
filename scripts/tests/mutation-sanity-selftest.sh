@@ -83,4 +83,18 @@ if cmp -s "$tool" "$T/mut-tool2.sh"; then check "python mutation applied" yes no
   out2="$(bash "$T/mut-tool2.sh" --root "$T/r" --files scripts/tests/py-selftest.sh 2>&1)"
   check "MUTATION never-absent: the python no-ops are no longer reported (case RED)" 0 "$(grep -c '^python no-op mutation' <<<"$out2")"
 fi
+# repo-wide scan excludes the checker's own selftest by exact path (its fixture lines are not sites); explicit --files is never filtered
+mkdir -p "$T/q/scripts/tests"
+printf 'subject="$root/scripts/subject.sh"\nmut() { sed "$1" "$subject" > "$T/m.sh"; }\nmut "s/$dyn/x/"\n' > "$T/q/scripts/tests/mutation-sanity-selftest.sh"
+printf 'subject="$root/scripts/subject.sh"\nmut() { sed "$1" "$subject" > "$T/m.sh"; }\nmut "s/$dyn/x/"\n' > "$T/q/scripts/tests/other-selftest.sh"
+out="$(bash "$tool" --root "$T/q" 2>&1)"
+check "repo-wide: the checker's own selftest is not scanned (only other-selftest's 1 site)" 1 "$(grep -c ' 0 checked, 0 no-op/invalid, 1 unchecked' <<<"$out")"
+check "coverage line states checked N of M per kind" 1 "$(grep -c 'coverage): sed checked 0 of 1 sites (0.0%); python checked 0 of 0 sites (n/a%)' <<<"$out")"
+out="$(bash "$tool" --root "$T/q" --files scripts/tests/mutation-sanity-selftest.sh 2>&1)"
+check "explicit --files still scans the excluded file" 1 "$(grep -c ' 0 checked, 0 no-op/invalid, 1 unchecked' <<<"$out")"
+sed 's/^EXCLUDED_FROM_REPO_SCAN=.*/EXCLUDED_FROM_REPO_SCAN=()/' "$tool" > "$T/mut-tool3.sh"
+if cmp -s "$tool" "$T/mut-tool3.sh"; then check "exclusion mutation applied" yes no; else
+  out3="$(bash "$T/mut-tool3.sh" --root "$T/q" 2>&1)"
+  check "MUTATION exclusion removed: the selftest's sites are counted again (case RED)" 0 "$(grep -c ' 0 checked, 0 no-op/invalid, 1 unchecked' <<<"$out3")"
+fi
 echo "mutation-sanity-selftest: $n cases, $bad failed"; [[ $bad -eq 0 ]]
