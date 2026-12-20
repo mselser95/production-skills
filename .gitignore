@@ -34,4 +34,4 @@ __pycache__/
 benchmarks/routing/.live-cache/
 
 benchmarks/eval/.spend/
-benchmarks/eval/spend-watermarks.tsv.tmp.*
+benchmarks/eval/spend-watermarks.tsv.tmp.[0-9]*

@@ -143,6 +143,8 @@ def digest_of(ledger):
 
 def wm_read():
     rows = {}
+    if os.path.islink(wm_path()):
+        raise Bad("%s is a symlink: refused (the tracked watermark table must be a plain file)" % WM_NAME)
     try:
         with open(wm_path(), "rb") as f:
             raw = f.read().decode("utf-8")
@@ -176,6 +178,8 @@ def wm_write(ledger, usd):
             rows[h] = (max(usd, old[0]), time.strftime("%Y-%m-%d", time.gmtime()))
         out = "".join(l + "\n" for l in WM_HEADER) + "".join("%s\t%.4f\t%s\n" % (k, v[0], v[1]) for k, v in sorted(rows.items()))
         for stale in glob.glob(glob.escape(p) + ".tmp.*"):   # a crashed run's temp file (we hold the lock): never read, removed so it cannot linger in the tracked dir
+            if not re.fullmatch(r"\.tmp\.\d+", stale[len(p):]):   # only the writer's own <path>.tmp.<pid> form: a user's spend-watermarks.tsv.tmp.notes is never ours to delete
+                continue
             try:
                 os.unlink(stale)
             except OSError:

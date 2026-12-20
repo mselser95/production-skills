@@ -438,4 +438,32 @@ python3 -I -B "$X/lib/ledger.py" watermark "$W7"; [[ ! -e "$WM.tmp.99999" && "$(
 printf 'x\n' >"$WM.tmp.99999"; mutate "$E/lib/ledger.py" 'os.unlink(stale)' 'pass' "$tmp/w7m4.py"; cmp -s "$E/lib/ledger.py" "$tmp/w7m4.py" && fail "MUT:no-stale-cleanup did not apply" ""
 python3 -I -B "$tmp/w7m4.py" watermark "$W7"; [[ -e "$WM.tmp.99999" ]] && pass "MUT:no-stale-cleanup leaves the stray temp file (the cleanup case is RED on it)" || fail "MUT:no-stale-cleanup still cleaned" ""
 git -C "$here/../.." check-ignore -q benchmarks/eval/spend-watermarks.tsv.tmp.4242 && pass ".gitignore covers spend-watermarks.tsv.tmp.<pid>" || fail ".gitignore misses the watermark temp file" ""
+# --- 8. p385 round 3: the stale-temp sweep is only the writer's own .tmp.<pid>; more refused/accepted watermark spellings; a symlinked table ---
+printf '%s\t2.0000\t2026-12-01\n' "$H7" >"$WM"
+for nm in notes "" 12a; do printf 'user data\n' >"$WM.tmp.$nm"; done; printf 'x\n' >"$WM.tmp.123"
+python3 -I -B "$X/lib/ledger.py" watermark "$W7"
+[[ ! -e "$WM.tmp.123" ]] && pass "stray temp: .tmp.123 (the writer's own form) is removed" || fail "stray .tmp.123 lingered" ""
+for nm in notes "" 12a; do [[ "$(cat "$WM.tmp.$nm" 2>&1)" == "user data" ]] && pass "stray temp: a user file '.tmp.$nm' survives the sweep" || fail "user file .tmp.$nm was deleted" ""; done
+rm -f "$WM.tmp.notes" "$WM.tmp." "$WM.tmp.12a"
+mutate "$E/lib/ledger.py" '            if not re.fullmatch(r"\.tmp\.\d+", stale[len(p):]):' '            if False:' "$X/lib/ledger_m1.py"; cmp -s "$E/lib/ledger.py" "$X/lib/ledger_m1.py" && fail "MUT:sweep-any-suffix did not apply" ""
+for nm in notes "" 12a; do printf 'user data\n' >"$WM.tmp.$nm"; done
+python3 -I -B "$X/lib/ledger_m1.py" watermark "$W7"; [[ ! -e "$WM.tmp.notes" && ! -e "$WM.tmp." && ! -e "$WM.tmp.12a" ]] && pass "MUT:sweep-any-suffix deletes user files (the survival cases are RED on it)" || fail "MUT:sweep-any-suffix still spared them" ""
+rm -f "$WM.tmp.notes" "$WM.tmp." "$WM.tmp.12a"
+if git -C "$here/../.." check-ignore -q benchmarks/eval/spend-watermarks.tsv.tmp.notes; then fail ".gitignore still hides a non-pid .tmp.notes file" ""; else pass ".gitignore does not cover spend-watermarks.tsv.tmp.notes"; fi
+# value spellings: refused rc 2 "malformed"; 0 and 00.5 accepted
+for v in inf -0 1e-9 +1 " 1 " "$(printf '\xd9\xa1')"; do
+  printf '%s\t%s\t2026-12-01\n' "$H7" "$v" >"$WM"; out="$(python3 -I -B "$X/lib/ledger.py" prior "$W7" 2>&1)"; rc=$?; want "watermark value '$v' is REFUSED (malformed)" 2 "$rc" "$out" "malformed"
+  out="$(python3 -I -B "$tmp/w7m2.py" prior "$W7" 2>&1)"; [[ $? -eq 0 ]] && pass "MUT:usd-unchecked accepts the value '$v' (the case above is RED on it)" || fail "MUT:usd-unchecked still refused '$v'" "$out"
+done
+for v in 0 00.5; do
+  printf '%s\t%s\t2026-12-01\n' "$H7" "$v" >"$WM"; out="$(python3 -I -B "$X/lib/ledger.py" prior "$W7" 2>&1)"; [[ $? -eq 0 ]] && pass "watermark value '$v' is accepted" || fail "watermark value '$v' refused" "$out"
+done
+# a symlinked spend-watermarks.tsv is refused (rc 2), by the reader AND the writer, and the target is never written through
+printf '%s\t2.0000\t2026-12-01\n' "$H7" >"$tmp/wmtarget.tsv"; rm -f "$WM"; ln -s "$tmp/wmtarget.tsv" "$WM"; b4="$(cksum <"$tmp/wmtarget.tsv")"
+out="$(python3 -I -B "$X/lib/ledger.py" prior "$W7" 2>&1)"; want "a symlinked spend-watermarks.tsv is REFUSED on read (rc 2)" 2 "$?" "$out" "symlink"
+out="$(python3 -I -B "$X/lib/ledger.py" watermark "$W7" 2>&1)"; want "a symlinked spend-watermarks.tsv is REFUSED on write (rc 2)" 2 "$?" "$out" "symlink"
+[[ -L "$WM" && "$(cksum <"$tmp/wmtarget.tsv")" == "$b4" ]] && pass "symlinked watermark table: link and target untouched" || fail "symlinked watermark table was written through or replaced" ""
+mutate "$E/lib/ledger.py" '    if os.path.islink(wm_path()):' '    if False:' "$X/lib/ledger_m2.py"; cmp -s "$E/lib/ledger.py" "$X/lib/ledger_m2.py" && fail "MUT:wm-symlink-followed did not apply" ""
+out="$(python3 -I -B "$X/lib/ledger_m2.py" prior "$W7" 2>&1)"; [[ $? -eq 0 ]] && pass "MUT:wm-symlink-followed reads through the link (the symlink case is RED on it)" || fail "MUT:wm-symlink-followed still refused" "$out"
+rm -f "$WM"
 echo "$ok ok, $failed failed"; [[ $failed -eq 0 && $ok -gt 0 ]]
