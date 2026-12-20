@@ -1068,7 +1068,7 @@ else bad=$((bad+1)); echo "  FAIL  p408 indirect execution ($n16 ok): $(printf '
 # (3) EDITOR VISUAL PAGER MANPAGER LESSOPEN LESSCLOSE SSH_ASKPASS and every GIT_* outside {GIT_DIR GIT_WORK_TREE GIT_AUTHOR_* GIT_COMMITTER_* GIT_TERMINAL_PROMPT} assigned before a command; `man -P` / `--pager` / `-H`;
 # `git help -m`. (4) a `--x` that abbreviates an exec-class long option (--exec --upload-pack --receive-pack --extcmd) counts as it. (5) the head of a command is resolved by unwrap()'s wrapper parser; a word that is not a
 # plausible program name behind a wrapper asks. (6) vi-family arguments: a file, +N, +/pattern, and -c / + commands from {set nu, set number, q, wq, x}; emacs --eval / -l / --load, nano -s / --speller ask.
-# (7) find -ok / -okdir ask whatever the program. (8) crontab on a stdin-fed line is exempt only as exactly `crontab -l` (or with `-u USER`). (9) `ssh host` with no remote command on a stdin-fed line asks.
+# (7) find -ok / -okdir ask whatever the program. (8) crontab on a stdin-fed line is exempt only as exactly `crontab -l` (or with `-u USER`), and any crontab that is not a plain listing asks (file, `-`, -e, -i, no operand); at / batch / systemd-run / launchctl load|bootstrap|submit|asuser|bsexec / schtasks /create|/change ask. (9) `ssh host` with no remote command on a stdin-fed line asks.
 # One mutation per rule.
 fail18=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
 import importlib.util, os, sys
@@ -1083,6 +1083,9 @@ def load(text, name):
 def swap(old, new, name):
     assert src.count(old) == 1, old
     return load(src.replace(old, new), name)
+def swap2(old, new, old2, new2, name):
+    assert src.count(old) == 1 and src.count(old2) == 1, (old, old2)
+    return load(src.replace(old, new).replace(old2, new2), name)
 good = load(src, "dg18_good")
 P = "/Users/x/proj"
 muts = [
@@ -1099,7 +1102,9 @@ muts = [
         ('emacs --eval / -l / --load', swap('if hb.startswith("emacs") and any(', 'if False and any(', 'dg18_m11'), 'emacs --eval x'),
         ('nano -s / --speller', swap('if hb in ("nano", "pico", "rnano") and any(', 'if False and any(', 'dg18_m12'), 'nano -s id f'),
         ('find -ok / -okdir with any program', swap('if str(a) in ("-ok", "-okdir"):', 'if False:', 'dg18_m13'), 'find . -okdir ls {} ;'),
-        ('crontab is exempt only as `crontab -l`', swap('not (hb == "crontab" and _crontab_lists([str(a) for a in args]))', 'not (hb == "crontab")', 'dg18_m14'), 'echo x | crontab -'),
+        ('crontab is exempt only as `crontab -l`', swap2('not (hb == "crontab" and _crontab_lists([str(a) for a in args]))', 'not (hb == "crontab")', 'if prog == "crontab" and not _crontab_lists(', 'if False and not _crontab_lists(', 'dg18_m14'), 'echo x | crontab -'),
+        ('any crontab that is not a plain listing asks (file, stdin, -e, -i)', swap('if prog == "crontab" and not _crontab_lists(', 'if False and not _crontab_lists(', 'dg18_m16'), 'crontab x'),
+        ('at / batch / systemd-run / launchctl load / schtasks /create ask', swap('if prog in _SCHEDULERS:', 'if False:', 'dg18_m17'), 'at now'),
         ('ssh host with no remote command on a stdin-fed line', swap('if host is not None and host + 1 >= len(args) and (re.search(', 'if False and (re.search(', 'dg18_m15'), 'echo ls | ssh host'),
 ]
 for name, mut, cmd in muts:
@@ -1223,6 +1228,18 @@ echo ls | ssh -t host
 echo ls | ssh -p 22 host
 echo ls | ssh -o StrictHostKeyChecking=no user@host
 ssh a ls | ssh b
+crontab x
+crontab -u me x
+crontab -
+crontab -e
+crontab -i
+at now
+batch
+systemd-run --user x
+launchctl load x.plist
+launchctl bootstrap gui/501 x.plist
+launchctl submit -l x -- cmd
+schtasks /create /tn x /tr y
 """.strip().split("\n")
 for cmd in asks:
     print("%s asks: %s" % ("OK" if good.decide(cmd, P) is not None else "BAD", cmd))
@@ -1289,6 +1306,11 @@ ssh -p 22 host ls
 ssh host
 ssh host | cat
 ssh a ls | cat
+at -l
+atq
+launchctl list
+schtasks /query
+crontab -ir
 echo hi | cat
 emacs f
 nano f
@@ -1298,8 +1320,8 @@ for cmd in allows:
 PY
 )
 n18=$(printf '%s\n' "$fail18" | grep -c '^OK ')
-if ! printf '%s\n' "$fail18" | grep -q '^BAD\|Traceback' && (( n18 == 198 )); then
-  pass=$((pass+n18)); echo "  ok    p408d allowlists (git -c / config keys, environment assignments, abbreviated exec options, wrapper head, editors, find -ok, crontab -l, ssh with no command): $n18 cases (15 mutation rows turn a row silent; 118 ask; 65 allow)"
+if ! printf '%s\n' "$fail18" | grep -q '^BAD\|Traceback' && (( n18 == 217 )); then
+  pass=$((pass+n18)); echo "  ok    p408d allowlists (git -c / config keys, environment assignments, abbreviated exec options, wrapper head, editors, find -ok, crontab -l, ssh with no command): $n18 cases (17 mutation rows turn a row silent; 130 ask; 70 allow)"
 else bad=$((bad+1)); echo "  FAIL  p408d allowlists ($n18 ok): $(printf '%s\n' "$fail18" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p402b: the `command -v NAME` lookup shortcut checked the xargs replace string only from `command` onward (seg[i:]), so a replace string that IS the wrapper word

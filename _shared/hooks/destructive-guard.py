@@ -1440,6 +1440,27 @@ CRITICAL_UNIT = re.compile(r"(ssh|sshd|ssh@.*|sshd@.*|networking|network|network
                            r"nscd|lvm2-.+|multipathd|.+\.target)", re.I)
 
 
+_SCHEDULERS = {"at", "batch", "systemd-run", "launchctl", "schtasks"}
+
+
+def check_scheduler(prog, args):
+    """p408e: a command that makes another command run later (or elsewhere): at / batch, systemd-run, launchctl load / bootstrap / submit / asuser / bsexec, schtasks /create / /change. Listing and removal are not."""
+    pos = positionals(args)
+    a = [str(x) for x in args]
+    why = None
+    if prog == "batch" or (prog == "at" and a != ["-l"] and not (len(a) == 2 and a[0] == "-c")):
+        why = "%s (queues a command to run later)" % prog
+    elif prog == "systemd-run":
+        why = "systemd-run (starts a command as a transient unit or timer)"
+    elif prog == "launchctl" and pos[:1] and str(pos[0]) in ("load", "bootstrap", "submit", "asuser", "bsexec"):
+        why = "launchctl %s (loads a job that runs a command, or runs one)" % pos[0]
+    elif prog == "schtasks" and any(x.lstrip("/-").lower() in ("create", "change") for x in a):
+        why = "schtasks /create or /change (schedules a command)"
+    if why:
+        return R(why, "found-scheduler", "found", prog, " ".join(str(x) for x in pos[:2]))
+    return None
+
+
 def check_systemd(prog, args):
     longs, shorts = flags_of(args)
     pos = positionals(args)
@@ -1496,6 +1517,8 @@ def check_system(prog, args):
         return R("deluser removing the user's files", "found-userdel", "found", "deluser --remove-home", " ".join(pos[:2]))
     if prog == "crontab" and "r" in shorts and "i" not in shorts:
         return R("crontab -r (removes the whole crontab without asking)", "found-crontab-r", "found", "crontab -r", "")
+    if prog == "crontab" and not _crontab_lists([str(a) for a in args]) and not (shorts == "ir" and not pos and not longs):
+        return R("crontab that is not a plain listing (a file or stdin replaces the whole crontab, -e edits it, either installs commands that run later)", "found-crontab-install", "found", "crontab (not -l)", " ".join(pos[:2]))
     if prog.startswith(("iptables", "ip6tables")) and ("F" in shorts or "X" in shorts or {"--flush", "--delete-chain"} & longs):
         return R("%s -F (flushes the firewall rules)" % prog, "found-iptables-flush", "found", prog + " -F", "")
     if prog == "nft" and pos[:1] == ["flush"]:
@@ -1604,6 +1627,8 @@ def check_program_base(argv, cwd, via_xargs, assigned):
         return check_db_cli(prog, args)
     if prog in SYSTEM_TOOLS:
         return check_system(prog, args)
+    if prog in _SCHEDULERS:
+        return check_scheduler(prog, args)
     return None
 
 
