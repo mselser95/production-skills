@@ -418,7 +418,7 @@ H3 = [('if not why and (inexact or (alt is None and (stopped or', 'if not why an
 H4 = [("if replstr and xargs_end is not None and any(r in w for w in seg[xargs_end:] for r in replstr):", "if replstr and xargs_end is not None and any(r in w for w in seg[xargs_end + 1:] for r in replstr):")]
 H5 = [('return bool({"n", "i"} & {clobber_last(opts)})', 'return bool({"n", "i", "--no-clobber", "--interactive"} & set(opts))')]
 rows = [("1 sudo --user git", 'sudo --user git $CMD -rf /etc/x', H1),
-        ("1 sudo --group docker", 'sudo --group docker $CMD -rf /etc/x', H1),
+        ("1 sudo --group rsync", 'sudo --group rsync $CMD -rf /etc/x', H1),
         ("1 stdbuf --output git", 'stdbuf --output git $CMD -rf /etc/x', H1),
         ("1 xargs --max-args git", 'xargs --max-args git $CMD -rf /etc/x', H1),
         ("1 nice --adjustment git", 'nice --adjustment git $CMD -rf /etc/x', H1),
@@ -1872,6 +1872,81 @@ n24=$(printf '%s\n' "$fail24" | grep -c '^OK ')
 if ! printf '%s\n' "$fail24" | grep -q '^BAD\|Traceback' && (( n24 == 29 )); then
   pass=$((pass+n24)); echo "  ok    p408k a non-literal unit / action / refspec / subcommand word asks: $n24 cases (4 mutation rows; 17 ask; 8 allow)"
 else bad=$((bad+1)); echo "  FAIL  p408k non-literal unit / action asks ($n24 ok): $(printf '%s\n' "$fail24" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
+# p408l: three silent shapes (guard-fuzz follow-ups): a docker / podman / nerdctl subcommand that is not literal (`docker $V prune`), Windows service control (`sc stop|delete|config|failure|create`, `net stop`), and
+# userdel / groupdel / deluser with a name that is not literal. `kill $P` / `pkill $N` stay silent (kill compares only the literal pids -1 and 0; nothing in the guard knows a pkill pattern).
+# The p346b row `sudo --group docker $CMD` named the group `docker`, which now asks by itself and no longer proved the --group arity: it names `rsync` (same proof: a checked program name is where the reverted arity lands, and `docker` no longer separates the two).
+# Mutations: the docker subcommand check, the sc / net action list, the account-name check, the sc non-literal action check.
+fail25=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg25_good")
+P = "/Users/x/proj"
+def mutate(old, new, name):
+    assert src.count(old) == 1, old
+    return load(src.replace(old, new), name)
+muts = [
+    (mutate("    if _verb_unlit(pos, (\"system\", \"container\", \"image\", \"volume\", \"network\", \"builder\", \"compose\")):", "    if False:", "dg25_m1"), "docker $V prune"),
+    (mutate("or (prog != \"sc\" and v == \"stop\")", "or False", "dg25_m2"), "net stop spooler"),
+    (mutate("    if prog in (\"userdel\", \"deluser\", \"groupdel\") and any(_unlit(w) for w in pos):", "    if False:", "dg25_m3"), "groupdel $G"),
+    (mutate("v in (\"stop\", \"delete\", \"config\", \"failure\", \"create\")", "v in (\"delete\", \"config\", \"failure\", \"create\")", "dg25_m4"), "sc stop wuauserv"),
+]
+for m, cmd in muts:
+    print("%s mutation turns `%s` silent" % ("OK" if m.decide(cmd, P) is None and good.decide(cmd, P) is not None else "BAD", cmd))
+asks = r"""
+docker $V prune
+podman $V prune
+nerdctl $V prune
+docker system $V
+docker image $V
+sc stop wuauserv
+sc delete svc
+sc config svc start= disabled
+sc failure svc
+sc create svc binPath= x
+sc.exe stop svc
+SC STOP svc
+sc '\\host' stop svc
+sc stop $S
+sc $A svc
+net stop spooler
+net stop $S
+userdel $U
+groupdel $G
+deluser $U
+""".strip().split("\n")
+allows = r"""
+docker run $I
+docker ps $X
+docker container ls
+sc query svc
+sc qc svc
+sc '\\host' query svc
+net start spooler
+net use
+userdel bob
+groupdel g
+deluser bob
+kill $P
+pkill $N
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n25=$(printf '%s\n' "$fail25" | grep -c '^OK ')
+if ! printf '%s\n' "$fail25" | grep -q '^BAD\|Traceback' && (( n25 == 37 )); then
+  pass=$((pass+n25)); echo "  ok    p408l a non-literal docker subcommand, sc / net stop, a non-literal userdel / groupdel / deluser name ask: $n25 cases (4 mutation rows; 20 ask; 13 allow)"
+else bad=$((bad+1)); echo "  FAIL  p408l docker / sc / net / account asks ($n25 ok): $(printf '%s\n' "$fail25" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p402b: the `command -v NAME` lookup shortcut checked the xargs replace string only from `command` onward (seg[i:]), so a replace string that IS the wrapper word
 # before it (`xargs -I env env command -v -rf /etc/x` ran `rm -v -rf /etc/x`; sudo, nohup likewise) slipped through: three bypasses by the same shortcut. Now it applies only

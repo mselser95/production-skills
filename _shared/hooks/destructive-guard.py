@@ -54,7 +54,7 @@ CLOUD_CLIS = {"aws", "gcloud", "gsutil", "az"}
 DISK_TOOLS = {"wipefs", "fdisk", "sfdisk", "parted", "gdisk", "sgdisk", "cgdisk", "cfdisk", "blkdiscard", "diskutil",
               "mke2fs", "mkswap", "mkdosfs", "mkntfs", "newfs"}
 DB_CLI_DROPS = {"dropdb", "dropuser", "mysqladmin"}
-SYSTEM_TOOLS = {"systemctl", "service", "rc-service", "userdel", "deluser", "crontab", "iptables", "ip6tables", "iptables-legacy",
+SYSTEM_TOOLS = {"systemctl", "service", "rc-service", "userdel", "deluser", "groupdel", "sc", "net", "net1", "crontab", "iptables", "ip6tables", "iptables-legacy",
                 "ip6tables-legacy", "iptables-nft", "ip6tables-nft", "nft", "ufw", "kill", "mv", "pulumi", "helm"}
 CHECKED = {"rm", "git", "docker", "podman", "nerdctl", "kubectl", "oc", "terraform", "tofu", "terragrunt",
            "chmod", "dd", "find", "ssh", "eval", "shred", "truncate", "rsync", "chown", "chgrp",
@@ -1100,6 +1100,8 @@ def check_docker(args, via_xargs):
     longs, shorts = flags_of(args)
     if not pos:
         return None
+    if _verb_unlit(pos, ("system", "container", "image", "volume", "network", "builder", "compose")):  # p408l: `docker $V prune` -- the subcommand is compared as a word, so a word that is not literal cannot be judged
+        return R("docker with a subcommand it cannot read (%s)" % " ".join(str(x) for x in pos[:2]), "unparsed-verb", "unparsed", "docker subcommand built at run time", " ".join(str(x) for x in pos[:2]))
     if pos[0] == "system" and pos[1:2] == ["prune"]:
         return R("docker system prune", "found-docker-prune", "found", "docker system prune", "")
     if pos[0] in ("container", "image", "volume", "network", "builder") and pos[1:2] == ["prune"]:
@@ -1550,6 +1552,15 @@ def check_system(prog, args):
     pos = positionals(args)
     if prog in ("systemctl", "service", "rc-service"):
         return check_systemd(prog, args)
+    if prog in ("userdel", "deluser", "groupdel") and any(_unlit(w) for w in pos):  # p408l: the account or group to remove is not literal
+        return R("%s of a name it cannot read (%s)" % (prog, next(str(w) for w in pos if _unlit(w))), "unparsed-account", "unparsed", "%s of a name built at run time" % prog, next(str(w) for w in pos if _unlit(w)))
+    if prog in ("sc", "net", "net1"):  # p408l: Windows service control: `sc stop|delete|config|failure|create SVC`, `net stop SVC` (query / qc / start are reads or starts)
+        sp = pos[1:] if pos[:1] and str(pos[0]).startswith("\\\\") else pos  # `sc \\host stop svc`
+        v = str(sp[0]).lower() if sp else ""
+        if sp and _unlit(sp[0]):
+            return R("%s with an action it cannot read (%s)" % (prog, sp[0]), "unparsed-unit", "unparsed", "%s action built at run time" % prog, str(sp[0]))
+        if (prog == "sc" and v in ("stop", "delete", "config", "failure", "create")) or (prog != "sc" and v == "stop"):
+            return R("%s %s (stops, removes or reconfigures a Windows service)" % (prog, v), "found-sc-service", "found", "%s %s" % (prog, v), " ".join(str(x) for x in sp[1:2]))
     if prog == "userdel" and ("r" in shorts or "f" in shorts or {"--remove", "--force"} & longs):
         return R("userdel -r (deletes the account's home directory and mail)", "found-userdel", "found", "userdel -r", " ".join(pos[:2]))
     if prog == "deluser" and {"--remove-home", "--remove-all-files"} & longs:
