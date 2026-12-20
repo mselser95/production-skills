@@ -2913,16 +2913,29 @@ _FIND_EXEC = {"-exec", "-execdir", "-ok", "-okdir"}
 _FIND_READONLY = {"ls", "stat", "file", "grep", "wc", "head", "cat", "echo", "printf", "test"}
 _FIND_JUDGED = {"rm", "git", "docker", "podman", "nerdctl", "kubectl", "oc", "terraform", "tofu", "terragrunt", "chmod", "dd", "shred", "truncate", "rsync", "chown", "chgrp", "docker-compose"}  # the guard's own destructive-command checks already judge these (`find -exec rm`)
 _BUSYBOX_READONLY = {"ls", "stat", "cat", "echo", "printf", "head", "tail", "wc", "grep", "test", "true", "false", "pwd", "date", "id", "whoami", "basename", "dirname", "sort", "uniq", "tr", "cut"}
-_GIT_C_ALLOWED = re.compile(r"(?:color\..+|core\.quotepath|user\.name|user\.email|advice\..+|log\..+|format\..+|init\.defaultbranch|safe\.directory|gc\..+)", re.I)
-_GIT_CONFIG_EXEC = re.compile(r"(?:alias\..*|pager\..*|.*\.textconv|filter\..*|core\.(?:pager|editor|sshcommand|fsmonitor|hookspath|askpass|gitproxy)|diff\.external|credential\..*helper|"
-                              r"sequence\.editor|gpg\.(?:.*\.)?program|(?:diff|merge)\..*\.(?:command|driver)|(?:difftool|mergetool|man)\..*\.(?:cmd|path)|uploadpack\.packobjectshook)", re.I)
-_GIT_ENV_EXEC = re.compile(r"(?:GIT_(?:SSH_COMMAND|SSH|EXTERNAL_DIFF|PAGER|EDITOR|SEQUENCE_EDITOR|ASKPASS|PROXY_COMMAND|EXEC_PATH|CONFIG_COUNT|CONFIG_PARAMETERS)|SSH_ASKPASS|LESSOPEN|LESSCLOSE)\+?=")
+_GIT_INERT_KEYS = frozenset(("color.ui", "color.diff", "color.status", "color.branch", "core.quotepath", "user.name", "user.email", "advice.detachedhead", "log.decorate", "format.pretty", "init.defaultbranch", "safe.directory", "gc.auto", "gc.autodetach", "gc.autopacklimit"))  # p408d: the ONLY keys `git -c` / `--config-env` / `git config` may set without an ask (an allowlist, no wildcard)
+_GIT_ENV_INERT = frozenset(("GIT_DIR", "GIT_WORK_TREE", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE", "GIT_TERMINAL_PROMPT"))
+_ENV_ASK_NAMES = frozenset(("EDITOR", "VISUAL", "PAGER", "MANPAGER", "LESSOPEN", "LESSCLOSE", "SSH_ASKPASS"))
+_ENV_ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\+?=")
+_GIT_CONFIG_READ = frozenset(("--get", "--get-all", "--get-regexp", "--get-urlmatch", "--get-color", "--get-colorbool", "--list", "-l"))
+_GIT_CONFIG_VALUED = ("--file", "--blob", "--type", "--comment", "--default", "--value", "--url")
+_GIT_CONFIG_EDIT = frozenset(("-e", "--edit"))
+_PLAUSIBLE_HEAD = re.compile(r"[A-Za-z0-9_.+:@%,/\[\]=-]+")
 _GIT_VALUED_GLOBAL = {"-C", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--attr-source"}
-_GIT_EXEC_LONG = re.compile(r"--(?:upload-pack|receive-pack|exec)(?:=|$)")
+_GIT_EXEC_LONG = ("--upload-pack", "--receive-pack", "--exec", "--extcmd")
 _VIM_FAMILY = {"vim", "nvim", "vi", "ex", "view", "gvim", "rvim", "rview", "vimdiff", "nvi", "evim"}
-_VIM_SCRIPT_LANG = re.compile(r"(?:^|[\s:|])(?:py|py3|pyx|python|python3|lua|perl|ruby|tcl|mz|mzscheme|source|so|luado|pydo|py3do|perldo|rubydo)\b")
+_VIM_CMDS = frozenset(("set nu", "set number", "q", "wq", "x"))  # p408d: the only ex commands an editor may be started with
+_VIM_PATTERN = re.compile(r"\+/[A-Za-z0-9_ .-]*")
+_SSH_VALUED = ("-i", "-p", "-l", "-o", "-F", "-J", "-L", "-R", "-D", "-b", "-c", "-E", "-S", "-W", "-B", "-e", "-I", "-m", "-O", "-Q", "-w")
 _ALWAYS_ASK_HEADS = {"script", "expect", "watch", "parallel"}
 _MAKES = {"make", "gmake", "gnumake", "bmake"}
+
+
+def _crontab_lists(args):
+    """p408d: exactly `crontab -l`, optionally with `-u USER` (before or after it): nothing else is a listing."""
+    if args == ["-l"]:
+        return True
+    return len(args) == 3 and (args[:2] == ["-u", args[1]] and args[2] == "-l" or args[0] == "-l" and args[1] == "-u")
 
 
 def _is_head_interp(b):
@@ -2933,37 +2946,37 @@ def _is_interp_base(b):
     return INTERP_RE.match(b) is not None or b in INTERPRETERS or _is_head_interp(b)
 
 
+def _long_is(a, *fulls):
+    """p408d: `--x[=V]` is the long option FULL or an abbreviation of it (getopt_long and parse-options accept any unambiguous prefix); a name of three characters or fewer is never taken as one."""
+    name = str(a).split("=", 1)[0]
+    return name.startswith("--") and len(name) > 3 and any(f.startswith(name) for f in fulls)
+
+
 def _head(cmd):
-    """(index of the first word that is not an assignment or a wrapper / builtin / keyword with its options, whether a sudo-class word was skipped)."""
-    i, n, sudo = 0, len(cmd), False
-    while i < n:
-        w = str(cmd[i])
-        b = base(w).casefold() if w not in ("!", "{", "}") else w
-        if ASSIGN_RE.match(w):
-            i += 1
+    """(index of the first word that is not an assignment or a wrapper / builtin / keyword with its options, whether a sudo-class word was skipped).
+    p408d: the SAME wrapper parser as `unwrap()` (options, `exec -a`, `env -`, timeout / chrt / taskset operands); only pkexec / run0 / eval, which it does not model, are skipped here."""
+    words = [str(w) for w in cmd]
+    off, sudo = 0, False
+    while True:
+        saved = dict(CTX)
+        try:
+            rest = unwrap(words[off:])[0]
+        finally:
+            CTX.clear()
+            CTX.update(saved)
+        j = len(words) - len(rest)
+        sudo = sudo or any(base(w).casefold() in _SUDOS for w in words[off:j])
+        for q in range(off, j):
+            if base(words[q]).casefold() in ("su", "runuser"):  # unwrap() skips su / runuser as a wrapper: here it IS the head
+                return q, sudo
+        if j < len(words) and base(words[j]).casefold() in ("pkexec", "run0", "eval"):
+            sudo = sudo or base(words[j]).casefold() in _SUDOS
+            j += 1
+            while j < len(words) and words[j].startswith("-") and len(words[j]) > 1:
+                j += 1
+            off = j
             continue
-        if b not in _HEAD_WRAP:
-            break
-        sudo = sudo or b in _SUDOS
-        spec = _WRAP.get(b) or {"sv": "", "lv": set()}
-        i += 1
-        while i < n and str(cmd[i]).startswith("-") and len(cmd[i]) > 1:
-            o = str(cmd[i])
-            i += 1
-            if o == "--":
-                break
-            if o.startswith("--"):
-                if "=" not in o and o[2:] in spec.get("lv", ()):
-                    i += 1
-            else:
-                for k, ch in enumerate(o[1:]):
-                    if ch in spec.get("sv", ""):
-                        if k == len(o) - 2:
-                            i += 1
-                        break
-        while i < n and b in ("timeout", "chrt", "taskset") and _DURATION.fullmatch(str(cmd[i])):
-            i += 1
-    return i, sudo
+        return j, sudo
 
 
 def _dot_in_text(text, depth):
@@ -2987,7 +3000,7 @@ def _eval_text(cmd, j):
 
 
 def _git_key_asks(key):
-    return bool(getattr(key, "nonlit", False)) or _GIT_C_ALLOWED.fullmatch(str(key).split("=", 1)[0]) is None
+    return bool(getattr(key, "nonlit", False)) or str(key).split("=", 1)[0].casefold() not in _GIT_INERT_KEYS
 
 
 def _git_asks(args):
@@ -3017,20 +3030,74 @@ def _git_asks(args):
     if k >= n:
         return None
     sub, rest = str(args[k]), [str(x) for x in args[k + 1:]]
-    if sub == "config" and not any(a in ("--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l", "--show-origin", "--show-scope") for a in rest) and any(not a.startswith("-") and _GIT_CONFIG_EXEC.fullmatch(a.split("=", 1)[0]) for a in rest):
-        return "git config of a key that runs a program"
-    if sub == "rebase" and any(a == "--exec" or a.startswith("--exec=") or (a.startswith("-") and not a.startswith("--") and "x" in a[1:]) for a in rest):
+    if sub == "config":
+        r = _git_config_asks(args[k + 1:])
+        if r:
+            return r
+    if sub == "help" and any(_long_is(a, "--man") or (a.startswith("-") and not a.startswith("--") and "m" in a[1:]) for a in rest):
+        return "git help -m"
+    if sub == "rebase" and any(_long_is(a, "--exec") or (a.startswith("-") and not a.startswith("--") and "x" in a[1:]) for a in rest):
         return "git rebase --exec"
     if sub == "bisect" and "run" in rest:
         return "git bisect run"
     if sub == "submodule" and "foreach" in rest:
         return "git submodule foreach"
-    if sub == "difftool" and any(a.startswith("--extcmd") or (a.startswith("-") and not a.startswith("--") and "x" in a[1:]) for a in rest):
+    if sub == "difftool" and any(_long_is(a, "--extcmd") or (a.startswith("-") and not a.startswith("--") and "x" in a[1:]) for a in rest):
         return "git difftool --extcmd"
     if sub == "clone" and any(a.startswith("-") and not a.startswith("--") and "u" in a[1:] for a in rest):
         return "git clone -u"
-    if any(_GIT_EXEC_LONG.match(a) for a in rest):
+    if any(_long_is(a, *_GIT_EXEC_LONG) for a in rest):
         return "git --upload-pack / --receive-pack / --exec"
+    return None
+
+
+def _git_config_asks(args):
+    """p408d: `git config` with a WRITE of a key outside the inert allowlist (or an edit) asks; a real read (a `--get*` / `--list` / `get` / `list` that is an option of its own, not the value
+    of another option) is exempt. Options are read in order, `--` ends them, and the values of the valued options are skipped."""
+    args = list(args)
+    n, k = len(args), 0
+    read = edit = False
+    pos = []
+    while k < n:
+        a = str(args[k])
+        k += 1
+        if a == "--":
+            pos.extend(args[k:])
+            break
+        if a.startswith("--"):
+            nm, eq, _ = a.partition("=")
+            if nm in _GIT_CONFIG_READ:
+                read = True
+            elif nm in _GIT_CONFIG_EDIT:
+                edit = True
+            elif len(nm) > 2 and any(v.startswith(nm) for v in _GIT_CONFIG_VALUED):
+                if not eq:
+                    k += 1  # the value is the next word, whatever it spells (`--comment --get`)
+            continue
+        if a.startswith("-") and len(a) > 1:
+            for c_i, c in enumerate(a[1:]):
+                if c == "l":
+                    read = True
+                elif c == "e":
+                    edit = True
+                elif c in "ft":
+                    if c_i == len(a) - 2:
+                        k += 1
+                    break
+            continue
+        pos.append(args[k - 1])
+    if edit:
+        return "git config --edit"
+    if pos and str(pos[0]) in ("get", "list") and not read:
+        return None
+    if read:
+        return None
+    if pos and str(pos[0]) in ("set", "unset", "edit", "rename-section", "remove-section", "replace-all"):
+        if str(pos[0]) == "edit":
+            return "git config edit"
+        pos = pos[1:2] if str(pos[0]) in ("set", "unset") else ["?"]
+    if pos and (getattr(pos[0], "nonlit", False) or str(pos[0]).casefold() not in _GIT_INERT_KEYS):
+        return "git config of a key that runs a program"
     return None
 
 
@@ -3051,37 +3118,66 @@ def _make_asks(args):
     return None
 
 
+def _vim_asks(args):
+    """p408d: an editor of the vi family may be started with a file name, `+N`, `+/pattern` and `-c` / `+` commands from _VIM_CMDS: nothing else (`-s`, `-u`, `-S`, `--cmd`, `+!cmd`, `-` ...)."""
+    k, n, files_only = 0, len(args), False
+    while k < n:
+        a = args[k]
+        k += 1
+        if files_only or not (a.startswith("-") or a.startswith("+")):
+            continue
+        if a == "--":
+            files_only = True
+        elif a == "-c":
+            if k >= n or args[k] not in _VIM_CMDS:
+                return True
+            k += 1
+        elif a.startswith("-c") and not a.startswith("--"):
+            if a[2:] not in _VIM_CMDS:
+                return True
+        elif a.startswith("+"):
+            if not (re.fullmatch(r"\+[0-9]+", a) or _VIM_PATTERN.fullmatch(a) or a[1:] in _VIM_CMDS):
+                return True
+        else:
+            return True
+    return False
+
+
 def _editor_asks(hb, args):
     args = [str(a) for a in args]
-    if hb in _VIM_FAMILY:
-        for k, a in enumerate(args):
-            if a == "-" or a == "-S" or a.startswith("-S"):
-                return hb + " reading a script or stdin"
-            cmd = None
-            if a in ("-c", "--cmd"):
-                cmd = args[k + 1] if k + 1 < len(args) else "!"
-            elif a.startswith("-c") and not a.startswith("--"):
-                cmd = a[2:]
-            elif a.startswith("+") and len(a) > 1:
-                cmd = a[1:]
-            if cmd is not None and ("!" in cmd or _VIM_SCRIPT_LANG.search(cmd)):
-                return hb + " running a command"
+    if hb in _VIM_FAMILY and _vim_asks(args):
+        return hb + " started with an option or command outside the file / +N / +/pattern / set nu / q / wq / x allowlist"
+    if hb.startswith("emacs") and any(_emacs_exec(a) for a in args):
+        return hb + " evaluating or loading code"
+    if hb in ("nano", "pico", "rnano") and any(_long_is(a, "--speller") or (a.startswith("-") and not a.startswith("--") and "s" in a[1:]) for a in args):
+        return hb + " --speller"
+    if hb == "man" and any(_long_is(a, "--pager", "--html") or (a.startswith("-") and not a.startswith("--") and ("P" in a[1:] or "H" in a[1:])) for a in args):
+        return "man -P / --pager / -H"
     if hb in ("less", "more", "most", "man", "view") and any(a.startswith("+") and "!" in a for a in args):
         return hb + " running a command"
     return None
+
+
+def _emacs_exec(a):
+    if not a.startswith("-") or a == "-":
+        return False
+    nm = a.lstrip("-").split("=", 1)[0]
+    return nm in ("l", "f", "e") or (len(nm) > 1 and any(f.startswith(nm) for f in ("eval", "execute", "load", "funcall", "script")))
 
 
 def indirect_exec_word(text, feeds, depth=0):
     """p408: the first word of TEXT (read as shell commands) that runs a program the guard cannot read: a `.` / `source` head word after wrappers or an eval / trap with one (stdin-fed lines only), sudo-class
     + an interpreter / su, git config / alias / pager / exec options, find -exec of anything outside a read-only allowlist, editors and pagers that run commands, script / expect / watch / parallel,
     busybox of an applet outside a read-only allowlist, ssh <host> <interpreter>, make -f from stdin, go run -."""
+    ssh_n = 0
     for cmd in _shell_commands(text):
         i, sudo = _head(cmd)
         words = [str(w) for w in cmd]
         envwords = words[:i] + (words[i + 1:] if i < len(words) and words[i] in ("export", "declare", "typeset", "local", "readonly") else [])
         for w in envwords:  # an assignment (prefix, `env X=`, `export X=`), not an argument that merely starts with the name
-            if _GIT_ENV_EXEC.match(w):
-                return w.split("=", 1)[0]
+            m = _ENV_ASSIGN.match(w)
+            if m and (m.group(1) in _ENV_ASK_NAMES or (m.group(1).startswith("GIT_") and m.group(1) not in _GIT_ENV_INERT)):
+                return m.group(1)
         if feeds and i < len(cmd) and words[i].casefold() in _DOT_WORDS and (i > 0 or not _DOT_AT_START.search(_words(text)[0])):  # a bare `.` at a command start the older whole-line rule reads stays that rule's
             return words[i]
         if feeds:
@@ -3092,9 +3188,11 @@ def indirect_exec_word(text, feeds, depth=0):
             continue
         hb = os.path.basename(words[i].rstrip("/")).casefold()
         args = cmd[i + 1:]
+        if any(not ASSIGN_RE.match(w) and w not in _KEYWORDS and w != "eval" for w in words[:i]) and (getattr(cmd[i], "nonlit", False) or not _PLAUSIBLE_HEAD.fullmatch(words[i])):  # behind a wrapper
+            return "a command word that is not a plausible program name"  # p408d
         if sudo and (_is_interp_base(hb) or hb in ("su", "runuser")):
             return hb
-        if feeds and _is_head_interp(hb) and not (hb == "crontab" and any(str(a).startswith("-") and not str(a).startswith("--") and "l" in str(a) for a in args)):
+        if feeds and _is_head_interp(hb) and not (hb == "crontab" and _crontab_lists([str(a) for a in args])):
             return hb  # a program on stdin runs: ex / vim / R / gdb / m4 ... as the head of any command of a stdin-fed line (`crontab -l | grep` only lists)
         if hb == "git":
             r = _git_asks(args)
@@ -3102,6 +3200,8 @@ def indirect_exec_word(text, feeds, depth=0):
                 return r
         elif hb == "find":
             for j, a in enumerate(args):
+                if str(a) in ("-ok", "-okdir"):
+                    return "find " + str(a)  # p408d: ANY program (the user is asked per file, but the guard reads no program)
                 if str(a) in _FIND_EXEC:
                     p = args[j + 1] if j + 1 < len(args) else None
                     pb = os.path.basename(str(p)).casefold() if p is not None else ""
@@ -3121,10 +3221,15 @@ def indirect_exec_word(text, feeds, depth=0):
             j = 0
             while j < len(args):
                 if str(args[j]).startswith("-"):
-                    j += 2 if str(args[j]) in ("-i", "-p", "-l", "-o", "-F", "-J", "-L", "-R", "-D", "-b", "-c", "-E", "-S", "-W") else 1
+                    j += 2 if str(args[j]) in _SSH_VALUED else 1
                 else:
                     host = j
                     break
+            ssh_at = [m.start() for m in re.finditer(r"(?<![\w./-])ssh(?![\w-])", text)]
+            ssh_pos = ssh_at[min(ssh_n, len(ssh_at) - 1)] if ssh_at else 0
+            ssh_n += 1
+            if host is not None and host + 1 >= len(args) and (re.search(r"(?<![|])[|](?![|])", text[:ssh_pos]) is not None or "<" in text):  # something is piped or redirected INTO this ssh (an `ssh h | cat` feeds nothing)
+                return "ssh host with no remote command on a stdin-fed line (stdin is the remote shell's program)"
             if host is not None and host + 1 < len(args):
                 for rc in _shell_commands(" ".join(str(x) for x in args[host + 1:])):
                     ri, _ = _head(rc)

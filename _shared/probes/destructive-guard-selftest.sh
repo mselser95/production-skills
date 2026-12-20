@@ -885,21 +885,21 @@ good = load(src, "dg16_good")
 P = "/Users/x/proj"
 muts = [
         ('a . / source head word after wrappers (stdin-fed)', swap('if feeds and i < len(cmd) and words[i].casefold() in _DOT_WORDS and (i > 0 or not _DOT_AT_START.search(_words(text)[0])):', 'if False:', 'dg16_m1'), 'echo x | builtin . f'),
-        ('wrapper words are skipped before the head', swap('if b not in _HEAD_WRAP:', 'if True:', 'dg16_m2'), 'echo x | nice . f'),
-        ('assignments are skipped before the head', swap('        if ASSIGN_RE.match(w):\n            i += 1\n            continue\n        if b not in _HEAD_WRAP:', '        if b not in _HEAD_WRAP:', 'dg16_m3'), 'echo x | FOO=1 . f'),
+        ('wrapper words are skipped before the head', swap('rest = unwrap(words[off:])[0]', 'rest = words[off:]', 'dg16_m2'), 'echo x | nice . f'),
+        ('assignments are skipped before the head', swap('        if ASSIGN_RE.match(t) or t in ("do", "then",', '        if t in ("do", "then",', 'dg16_m3'), 'echo x | FOO=1 . f'),
         ('eval / trap text with a . command', swap('if w in ("eval", "trap") and _dot_in_text(', 'if False and _dot_in_text(', 'dg16_m4'), "echo x | trap '. f' EXIT"),
-        ('git -c key allowlist', swap('return bool(getattr(key, "nonlit", False)) or _GIT_C_ALLOWED.fullmatch(str(key).split("=", 1)[0]) is None', 'return False', 'dg16_m5'), 'git -c core.pager=x log'),
-        ('git config of an exec key', swap('if sub == "config" and not any(', 'if False and not any(', 'dg16_m6'), "git config alias.x '!rm'"),
+        ('git -c key allowlist', swap('return bool(getattr(key, "nonlit", False)) or str(key).split("=", 1)[0].casefold() not in _GIT_INERT_KEYS', 'return False', 'dg16_m5'), 'git -c core.pager=x log'),
+        ('git config of an exec key', swap('    if sub == "config":\n        r = _git_config_asks(', '    if False:\n        r = _git_config_asks(', 'dg16_m6'), "git config alias.x '!rm'"),
         ('git rebase --exec', swap('if sub == "rebase" and any(', 'if False and any(', 'dg16_m7'), 'git rebase -x id main'),
         ('git bisect run', swap('if sub == "bisect" and "run" in rest:', 'if False:', 'dg16_m8'), 'git bisect run ./t'),
         ('git submodule foreach', swap('if sub == "submodule" and "foreach" in rest:', 'if False:', 'dg16_m9'), 'git submodule foreach id'),
-        ('git --upload-pack / --receive-pack', swap('if any(_GIT_EXEC_LONG.match(a) for a in rest):', 'if False:', 'dg16_m10'), 'git fetch --upload-pack=x'),
-        ('GIT_PAGER / GIT_SSH_COMMAND assignments', swap('if _GIT_ENV_EXEC.match(w):', 'if False:', 'dg16_m11'), 'GIT_PAGER=x git log'),
+        ('git --upload-pack / --receive-pack', swap('if any(_long_is(a, *_GIT_EXEC_LONG) for a in rest):', 'if False:', 'dg16_m10'), 'git fetch --upload-pack=x'),
+        ('GIT_PAGER / GIT_SSH_COMMAND assignments', swap('if m and (m.group(1) in _ENV_ASK_NAMES or', 'if False and (m.group(1) in _ENV_ASK_NAMES or', 'dg16_m11'), 'GIT_PAGER=x git log'),
         ('find -exec allowlist', swap('if p is None or getattr(p, "nonlit", False) or pb not in', 'if False and pb not in', 'dg16_m12'), 'find . -exec sh -c id {} ;'),
         ('sudo-class + interpreter', swap('if sudo and (_is_interp_base(hb) or hb in ("su", "runuser")):', 'if False:', 'dg16_m13'), 'sudo bash'),
-        ('vim command with !', swap('if hb in _VIM_FAMILY:', 'if False:', 'dg16_m14'), "vim -c '!id' f"),
+        ('vim command with !', swap('if hb in _VIM_FAMILY and _vim_asks(args):', 'if False:', 'dg16_m14'), "vim -c '!id' f"),
         ('less +!cmd', swap('if hb in ("less", "more", "most", "man", "view") and any(', 'if False and any(', 'dg16_m15'), "less '+!id' f"),
-        ('LESSOPEN assignment', swap('SSH_ASKPASS|LESSOPEN|LESSCLOSE)', 'SSH_ASKPASS)', 'dg16_m16'), "LESSOPEN='|id %s' less f"),
+        ('LESSOPEN assignment', swap('"MANPAGER", "LESSOPEN", ', '"MANPAGER", ', 'dg16_m16'), "LESSOPEN='|id %s' less f"),
         ('script / expect / watch / parallel', swap('elif hb in _ALWAYS_ASK_HEADS:', 'elif False:', 'dg16_m17'), 'watch id'),
         ('busybox applet allowlist', swap('if not args or os.path.basename(str(args[0])).casefold() not in _BUSYBOX_READONLY:', 'if False:', 'dg16_m18'), 'busybox sh -c id'),
         ('ssh host interpreter', swap('return "ssh " + str(rc[ri])', 'pass', 'dg16_m19'), 'ssh host bash'),
@@ -1061,6 +1061,246 @@ n16=$(printf '%s\n' "$fail16" | grep -c '^OK ')
 if ! printf '%s\n' "$fail16" | grep -q '^BAD\|Traceback' && (( n16 == 160 )); then
   pass=$((pass+n16)); echo "  ok    p408 indirect execution (. / source behind wrappers, git config and aliases, find -exec, sudo shells, editors and pagers, stdin interpreters): $n16 cases (22 mutation rows turn a row silent; 105 ask; 33 allow)"
 else bad=$((bad+1)); echo "  FAIL  p408 indirect execution ($n16 ok): $(printf '%s\n' "$fail16" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
+
+# p408d: the remaining denylists of p408 are ALLOWLISTS. (1) `git -c` / `--config-env` / GIT_CONFIG_* : only color.ui color.diff color.status color.branch core.quotePath user.name user.email advice.detachedHead log.decorate
+# format.pretty init.defaultBranch safe.directory gc.auto gc.autoDetach gc.autoPackLimit; everything else (gc.recentObjectsHook, include.path, includeIf.*, log.showSignature ...) asks. (2) `git config` WRITES: the same keys;
+# a read is exempt only when a `--get*` / `--list` / `get` / `list` is an option of its own (options in order, `--` ends them, the values of --file / --blob / --type / --comment / --default / --value / --url are skipped).
+# (3) EDITOR VISUAL PAGER MANPAGER LESSOPEN LESSCLOSE SSH_ASKPASS and every GIT_* outside {GIT_DIR GIT_WORK_TREE GIT_AUTHOR_* GIT_COMMITTER_* GIT_TERMINAL_PROMPT} assigned before a command; `man -P` / `--pager` / `-H`;
+# `git help -m`. (4) a `--x` that abbreviates an exec-class long option (--exec --upload-pack --receive-pack --extcmd) counts as it. (5) the head of a command is resolved by unwrap()'s wrapper parser; a word that is not a
+# plausible program name behind a wrapper asks. (6) vi-family arguments: a file, +N, +/pattern, and -c / + commands from {set nu, set number, q, wq, x}; emacs --eval / -l / --load, nano -s / --speller ask.
+# (7) find -ok / -okdir ask whatever the program. (8) crontab on a stdin-fed line is exempt only as exactly `crontab -l` (or with `-u USER`). (9) `ssh host` with no remote command on a stdin-fed line asks.
+# One mutation per rule.
+fail18=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+def swap(old, new, name):
+    assert src.count(old) == 1, old
+    return load(src.replace(old, new), name)
+good = load(src, "dg18_good")
+P = "/Users/x/proj"
+muts = [
+        ('git -c key allowlist', swap('or str(key).split("=", 1)[0].casefold() not in _GIT_INERT_KEYS', 'or False', 'dg18_m1'), 'git -c gc.recentObjectsHook=x gc'),
+        ('git config write allowlist', swap('if pos and (getattr(pos[0], "nonlit", False) or str(pos[0]).casefold() not in _GIT_INERT_KEYS):', 'if False:', 'dg18_m2'), 'git config include.path x'),
+        ('git config: the value of --comment is not an action', swap('                if not eq:\n                    k += 1  # the value is the next word', '                if False:\n                    k += 1  # the value is the next word', 'dg18_m3'), "git config --comment --get alias.x '!rm'"),
+        ('EDITOR / PAGER / GIT_* assignments', swap('if m and (m.group(1) in _ENV_ASK_NAMES or', 'if False and (m.group(1) in _ENV_ASK_NAMES or', 'dg18_m4'), 'EDITOR=vim git commit'),
+        ('man -P / --pager', swap('if hb == "man" and any(', 'if False and any(', 'dg18_m5'), 'man -P id ls'),
+        ('git help -m', swap('if sub == "help" and any(', 'if False and any(', 'dg18_m6'), 'git help -m'),
+        ('an abbreviated exec-class long option', swap('any(f.startswith(name) for f in fulls)', 'any(f == name for f in fulls)', 'dg18_m7'), 'git fetch --upload-pa=x origin'),
+        ('the head is read by the wrapper parser', swap('rest = unwrap(words[off:])[0]', 'rest = words[off:]', 'dg18_m8'), 'echo x | exec -a n . f'),
+        ('a head that is not a plausible program name', swap('not _PLAUSIBLE_HEAD.fullmatch(words[i])', 'False', 'dg18_m9'), "echo x | nohup 'a b' f"),
+        ('vi-family argument allowlist', swap('if hb in _VIM_FAMILY and _vim_asks(args):', 'if False:', 'dg18_m10'), 'vim -s x f'),
+        ('emacs --eval / -l / --load', swap('if hb.startswith("emacs") and any(', 'if False and any(', 'dg18_m11'), 'emacs --eval x'),
+        ('nano -s / --speller', swap('if hb in ("nano", "pico", "rnano") and any(', 'if False and any(', 'dg18_m12'), 'nano -s id f'),
+        ('find -ok / -okdir with any program', swap('if str(a) in ("-ok", "-okdir"):', 'if False:', 'dg18_m13'), 'find . -okdir ls {} ;'),
+        ('crontab is exempt only as `crontab -l`', swap('not (hb == "crontab" and _crontab_lists([str(a) for a in args]))', 'not (hb == "crontab")', 'dg18_m14'), 'echo x | crontab -'),
+        ('ssh host with no remote command on a stdin-fed line', swap('if host is not None and host + 1 >= len(args) and (re.search(', 'if False and (re.search(', 'dg18_m15'), 'echo ls | ssh host'),
+]
+for name, mut, cmd in muts:
+    print("%s mutation (%s) turns `%s` silent" % ("OK" if mut.decide(cmd, P) is None and good.decide(cmd, P) is not None else "BAD", name, cmd))
+asks = r"""
+git -c gc.recentObjectsHook=x gc
+git -c include.path=x log
+git -c includeIf.gitdir:/x.path=y log
+git -c log.showSignature=true log
+git -c core.pager=x log
+git -c user.signingkey=x commit
+git -c gc.log=x gc
+git -c color.pager=x log
+git -c core.quotePathX=x log
+git -cgc.recentObjectsHook=x gc
+git --config-env=include.path=X log
+git --config-env gc.recentObjectsHook=X log
+GIT_CONFIG_PARAMETERS="'include.path=x'" git log
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=gc.recentObjectsHook GIT_CONFIG_VALUE_0=x git gc
+env GIT_CONFIG_COUNT=1 git log
+GIT_CONFIG_GLOBAL=x git log
+GIT_PAGER=x git log
+GIT_SSH_COMMAND=x git fetch
+GIT_OPTIONAL_LOCKS=0 git status
+export GIT_PAGER=x; git log
+git config include.path x
+git config gc.recentObjectsHook x
+git config --global includeIf.gitdir:/x.path y
+git config --add gc.recentObjectsHook x
+git config --unset core.pager
+git config set include.path x
+git config --comment --get alias.x '!id'
+git config --file --get alias.x '!id'
+git config -f --list alias.x '!id'
+git config --type --get alias.x '!id'
+git config --default --get alias.x '!id'
+git config --value --list alias.x '!id'
+git config --url --get alias.x '!id'
+git config --fil --get alias.x '!id'
+git config -- alias.x '!id'
+git config --get-fake alias.x '!id'
+git config --edit
+git config edit
+EDITOR=x git commit
+VISUAL=x git commit
+PAGER=x git log
+MANPAGER=x man ls
+LESSOPEN='|id %s' less f
+LESSCLOSE=x less f
+SSH_ASKPASS=x ssh h
+env EDITOR=x git commit
+sudo EDITOR=x git commit
+man -P id ls
+man --pager=id ls
+man --pag=id ls
+man -H ls
+git help -m
+git help --man
+git fetch --upload-pa=x origin
+git fetch --upload-pack x origin
+git push --receive-pa=x origin
+git difftool --ext=x
+git rebase --ex id main
+git archive --ex=x --remote=r HEAD
+echo x | exec -a n . f
+echo x | env - . f
+echo x | env -i . f
+echo x | timeout 5 . f
+echo x | chrt 10 . f
+echo x | taskset 1 . f
+echo x | nohup 'a b' f
+vim -s x f
+vim -u x f
+vim -S x
+vim -
+vim --cmd q f
+vim -c '!id' f
+vim '+!id' f
+vim -c 'set nu|!id' f
+vim -c 'py3 x' f
+vim +py f
+vim '+/foo|!id' f
+vim -R f
+vim -es f
+vi -s x
+ex -s f
+view -s x f
+nvim -u NONE f
+nvim -l x
+nvim --headless -c q f
+vimdiff -c '!id' a b
+emacs --eval x
+emacs --ev x
+emacs -l x
+emacs --load x
+emacs -eval x
+emacs -f x
+emacsclient -e x
+emacsclient --eval x
+nano -s id f
+nano --speller=id f
+nano --spell=id f
+find . -ok rm {} ;
+find . -okdir ls {} ;
+find . -ok ls {} ;
+find . -okdir echo {} ;
+find . -ok grep x {} ;
+echo x | crontab -
+echo x | crontab -r
+echo x | crontab -lr
+echo x | crontab -e
+echo x | crontab f
+crontab -l | crontab -
+echo x | crontab -u bob
+echo x | crontab -l -r
+echo x | crontab -l extra
+echo ls | ssh host
+cat f | ssh host
+ssh host < f
+echo ls | ssh -t host
+echo ls | ssh -p 22 host
+echo ls | ssh -o StrictHostKeyChecking=no user@host
+ssh a ls | ssh b
+""".strip().split("\n")
+for cmd in asks:
+    print("%s asks: %s" % ("OK" if good.decide(cmd, P) is not None else "BAD", cmd))
+allows = r"""
+git -c color.ui=always log
+git -c color.diff=always diff
+git -c color.status=never status
+git -c color.branch=never branch
+git -c core.quotePath=false status
+git -c user.name=a -c user.email=b commit -m x
+git -c advice.detachedHead=false checkout x
+git -c log.decorate=short log
+git -c format.pretty=oneline log
+git -c init.defaultBranch=main init
+git -c safe.directory=/x status
+git -c gc.auto=0 gc
+git -c gc.autoDetach=false gc
+git -c gc.autoPackLimit=0 gc
+git --config-env=user.name=NAME commit -m x
+git config --get user.name
+git config --get-all user.email
+git config --get-regexp 'user.*'
+git config --list
+git config -l
+git config --global --list
+git config --get alias.x
+git config --get core.pager
+git config get core.pager
+git config list
+git config user.email a@b
+git config user.name x
+git config --global user.name x
+git config --global core.quotePath false
+git config --add user.name x
+git config set user.name x
+git config --unset user.name
+git config --file f --get core.pager
+GIT_DIR=x git status
+GIT_WORK_TREE=x git status
+GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=b git commit -m x
+GIT_COMMITTER_DATE=now git commit -m x
+GIT_TERMINAL_PROMPT=0 git fetch
+FOO=1 git status
+man ls
+man -k x
+git help log
+vim +10 f
+vim f
+vim -c 'set nu' f
+vim -c wq f
+vim '+set number' f
+vim '+/foo' f
+vim -- f
+nvim f
+find . -name x -exec grep -l y {} +
+find . -exec ls {} ;
+find . -name x -exec rm {} \;
+crontab -l
+crontab -u bob -l
+crontab -l -u bob
+crontab -l | grep x
+ssh host ls
+ssh -p 22 host ls
+ssh host
+ssh host | cat
+ssh a ls | cat
+echo hi | cat
+emacs f
+nano f
+""".strip().split("\n")
+for cmd in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
+PY
+)
+n18=$(printf '%s\n' "$fail18" | grep -c '^OK ')
+if ! printf '%s\n' "$fail18" | grep -q '^BAD\|Traceback' && (( n18 == 198 )); then
+  pass=$((pass+n18)); echo "  ok    p408d allowlists (git -c / config keys, environment assignments, abbreviated exec options, wrapper head, editors, find -ok, crontab -l, ssh with no command): $n18 cases (15 mutation rows turn a row silent; 118 ask; 65 allow)"
+else bad=$((bad+1)); echo "  FAIL  p408d allowlists ($n18 ok): $(printf '%s\n' "$fail18" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p402b: the `command -v NAME` lookup shortcut checked the xargs replace string only from `command` onward (seg[i:]), so a replace string that IS the wrapper word
 # before it (`xargs -I env env command -v -rf /etc/x` ran `rm -v -rf /etc/x`; sudo, nohup likewise) slipped through: three bypasses by the same shortcut. Now it applies only
