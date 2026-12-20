@@ -2036,6 +2036,101 @@ if ! printf '%s\n' "$fail26" | grep -q '^BAD\|Traceback' && (( n26 == 52 )); the
   pass=$((pass+n26)); echo "  ok    p408m a non-literal kill pid, pkill / killall by user or non-literal pattern, net /delete asks: $n26 cases (4 mutation rows; 26 ask; 22 allow; signal 0 only tests a pid)"
 else bad=$((bad+1)); echo "  FAIL  p408m kill / pkill / net asks ($n26 ok): $(printf '%s\n' "$fail26" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
+# p408n: three gaps in p408m found in review. (1) The kill signal-0 exemption was a sticky flag: `kill -0 -s KILL $P`, `kill -0 -9 $P`, `kill -s 0 -s 9 $P`, `kill -n 0 -TERM $P` kept it and stayed silent while a later spec really sends. It now holds only when exactly ONE signal spec exists and it is 0, and no other dash word follows.
+# (2) `net` matched exactly /delete and /del, but Windows net takes any unambiguous prefix (/d, /de, /dele ...; /act:no, /active:n). (3) pkill / killall: a literal pattern that matches every process ('' . .* ^ $ ^.*$ [a-z], with -f too; killall only with -r / --regexp) and the selectors -G -g -P -s -t -U -u / --group --pgroup --parent --session --terminal --uid --euid (killall: -u -g --user --process-group) ask.
+# `killall` with no name stays silent (current behaviour, reported). Mutations: the zero-signal single-spec test, the net /delete prefix, the pkill selector check, the wide-pattern check.
+fail27=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg27_good")
+P = "/Users/x/proj"
+def mutate(old, new, name):
+    assert src.count(old) == 1, old
+    return load(src.replace(old, new), name)
+muts = [
+    (mutate("    zero = len(specs) == 1 and specs[0] in (\"-0\", \"0\") and not extra", "    zero = any(x in (\"-0\", \"0\") for x in specs)", "dg27_m1"), "kill -0 -9 $P"),
+    (mutate("[\"/delete\" if re.fullmatch(r\"/d(e(l(e(t(e)?)?)?)?)?\", x) else x for x in low]", "low", "dg27_m2"), "net user bob /d"),
+    (mutate("        if by_user:", "        if False:", "dg27_m3"), "pkill -P 1"),
+    (mutate("        if (prog == \"pkill\" or regex) and _WIDE_PATTERN", "        if False and _WIDE_PATTERN", "dg27_m4"), "pkill ."),
+]
+for m, cmd in muts:
+    print("%s mutation turns `%s` silent" % ("OK" if m.decide(cmd, P) is None and good.decide(cmd, P) is not None else "BAD", cmd))
+asks = r"""
+kill -0 -s KILL $P
+kill -0 -9 $P
+kill -s 0 -s 9 $P
+kill -n 0 -TERM $P
+kill -0 $P -9
+kill -s0 $P
+net user bob /d
+net user bob /de
+net use x: /DE
+net user bob /dele
+net user bob /act:no
+net user bob /activ:n
+pkill ''
+pkill .
+pkill '.*'
+pkill ^
+pkill '$'
+pkill '^.*$'
+pkill '[a-z]'
+pkill -f .
+pkill -f ''
+pkill -G 0 x
+pkill -g 1
+pkill -P 1
+pkill -s 1
+pkill -t tty1
+pkill -U 5
+pkill --group wheel
+pkill --pgroup 1
+pkill --parent 1
+pkill --session 1
+pkill --terminal tty1
+pkill --uid 0
+killall -r .
+killall --regexp '.*'
+killall -r '^'
+killall -g 1 x
+killall --process-group 1 x
+""".strip().split("\n")
+allows = r"""
+kill -0 $P
+kill -s 0 $P
+kill -n 0 $P
+kill --signal 0 $P
+kill -0 -- $P
+kill -0 1234
+net user bob /deleted
+net user bob /x
+net user bob /active:yes
+pkill node
+pkill -f 'node server.js'
+pkill -USR1 node
+pkill -9 -f foo
+killall Safari
+killall -s TERM node
+killall
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n27=$(printf '%s\n' "$fail27" | grep -c '^OK ')
+if ! printf '%s\n' "$fail27" | grep -q '^BAD\|Traceback' && (( n27 == 58 )); then
+  pass=$((pass+n27)); echo "  ok    p408n kill signal 0 only alone, net /delete and /active prefixes, pkill / killall wide patterns and group / session / terminal selectors ask: $n27 cases (4 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408n kill / net / pkill asks ($n27 ok): $(printf '%s\n' "$fail27" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
 # p402b: the `command -v NAME` lookup shortcut checked the xargs replace string only from `command` onward (seg[i:]), so a replace string that IS the wrapper word
 # before it (`xargs -I env env command -v -rf /etc/x` ran `rm -v -rf /etc/x`; sudo, nohup likewise) slipped through: three bypasses by the same shortcut. Now it applies only
 # when nothing but assignments, keywords, `command` and the xargs words themselves stand in front of `command`; every other shape takes the normal checks and asks.

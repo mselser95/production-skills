@@ -1525,7 +1525,7 @@ def check_systemd(prog, args):
 
 
 def check_kill(args):
-    sig, pids, i, zero = False, [], 0, False  # zero: signal 0 sends nothing (`kill -0 $P` only tests that the pid exists)
+    sig, pids, i, specs, extra = False, [], 0, [], 0  # p408n: signal 0 sends nothing (`kill -0 $P` only tests that the pid exists) but ONLY when it is the one and only signal spec: a later `-9` / `-s KILL` / `-TERM` still sends
     while i < len(args):
         a = args[i]
         if a in ("-l", "-L", "--list", "--table"):
@@ -1535,15 +1535,16 @@ def check_kill(args):
             break
         if a in ("-s", "-n", "--signal"):
             sig, i = True, i + 2
-            if args[i - 1:i] == ["0"]:
-                zero = True
+            specs.append(args[i - 1] if i - 1 < len(args) else "")
             continue
         if a.startswith("-") and len(a) > 1 and not sig:
             sig = True
-            zero = zero or a == "-0"
+            specs.append(a)
         else:
+            extra += a.startswith("-") and len(a) > 1  # a second dash word before or among the operands
             pids.append(a)
         i += 1
+    zero = len(specs) == 1 and specs[0] in ("-0", "0") and not extra
     for p in pids:
         if p in ("-1", "0"):
             return R("kill of pid %s (every process, or every process of this process group)" % p, "found-kill-all", "found", "kill " + p, "")
@@ -1555,17 +1556,30 @@ def check_kill(args):
 _SIGNAL_OPT = re.compile(r"-(?:\d+|SIG\w+|[A-Z]{2,}\d*)")
 
 
+_PKILL_SEL_LONG = frozenset(("--euid", "--uid", "--user", "--group", "--pgroup", "--parent", "--session", "--terminal"))
+_KILLALL_SEL_LONG = frozenset(("--user", "--process-group"))
+_PKILL_SEL_SHORT = r"[GgPsUutT]"
+_WIDE_PATTERN = re.compile(r"\^?\(*(?:(?:\.|\[[^\]]*\])[*+?]?)*\)*\$?")  # '' . .* .+ ^ $ ^.*$ [a-z] (.*): anchors and any-char atoms only, no literal character
+
+
 def check_pkill(prog, args):
     """p408m: pkill / killall. A literal name pattern is the normal use (stop what I started, by name) and stays silent. Asks: any option selecting by USER (-u / -U / --euid / --uid / --user, any value: `pkill -u $U` with no pattern signals everything that user owns), and a name pattern that is not literal (`pkill $N` with N=`.` matches every process)."""
+    regex = False
     for a in (str(x) for x in args):
         if a == "--":
             break
-        by_user = a.split("=", 1)[0] in ("--euid", "--uid", "--user") if a.startswith("--") else (a.startswith("-") and len(a) > 1 and not _SIGNAL_OPT.fullmatch(a) and re.search(r"[uU]", a) is not None)
+        if prog == "killall" and (a == "--regexp" or (a.startswith("-") and not a.startswith("--") and "r" in a and not _SIGNAL_OPT.fullmatch(a))):
+            regex = True
+        sel = _PKILL_SEL_LONG if prog == "pkill" else _KILLALL_SEL_LONG
+        # p408n: pkill selects by group / pgroup / parent / session / terminal / user (-G -g -P -s -t -U -u); killall by user / process group (-u -g). Any value: with no pattern they signal the whole selection.
+        by_user = a.split("=", 1)[0] in sel if a.startswith("--") else (a.startswith("-") and len(a) > 1 and not _SIGNAL_OPT.fullmatch(a) and re.search(_PKILL_SEL_SHORT if prog == "pkill" else r"[uUg]", a) is not None)
         if by_user:
-            return R("%s by user (%s: signals every process that user owns)" % (prog, a), "found-kill-all", "found", prog + " -u", "")
+            return R("%s by user, group, parent, session or terminal (%s: signals everything that selection owns)" % (prog, a), "found-kill-all", "found", prog + " -u", "")
     for a in positionals(args):
         if _unlit(a):
             return R("%s of a pattern it cannot read (%s; it can match every process)" % (prog, a), "unparsed-pid", "unparsed", "%s pattern built at run time" % prog, str(a))
+        if (prog == "pkill" or regex) and _WIDE_PATTERN.fullmatch(str(a)):  # p408n: a literal pattern that matches every process name
+            return R("%s with a pattern that matches every process (%r)" % (prog, a), "found-kill-all", "found", prog + " wide pattern", str(a))
     return None
 
 
@@ -1583,11 +1597,12 @@ def check_system(prog, args):
             return R("%s with an action it cannot read (%s)" % (prog, sp[0]), "unparsed-unit", "unparsed", "%s action built at run time" % prog, str(sp[0]))
         if (prog == "sc" and v in ("stop", "delete", "config", "failure", "create")) or (prog != "sc" and v == "stop"):
             return R("%s %s (stops, removes or reconfigures a Windows service)" % (prog, v), "found-sc-service", "found", "%s %s" % (prog, v), " ".join(str(x) for x in sp[1:2]))
-        if prog != "sc":  # p408m: `net user|localgroup|group|share|use ... /delete`, `net user NAME /active:no`, `net user NAME *` or a password that is not literal
+        if prog != "sc":  # p408m / p408n: `net user|localgroup|group|share|use ... /delete`, `net user NAME /active:no`, `net user NAME *` or a password that is not literal
             low = [re.sub(r"\.exe$", "", str(x).lower()) for x in sp]
+            low = ["/delete" if re.fullmatch(r"/d(e(l(e(t(e)?)?)?)?)?", x) else x for x in low]  # p408n: Windows net takes any unambiguous prefix of /delete
             if any(x in ("/delete", "/del") for x in low):
                 return R("%s %s ... /delete (removes an account, group, share or mapping)" % (prog, v), "found-net-delete", "found", "%s /delete" % prog, " ".join(str(x) for x in sp[:3]))
-            if v == "user" and len(sp) >= 2 and any(x.startswith("/active:") and x.split(":", 1)[1] in ("no", "n") for x in low):
+            if v == "user" and len(sp) >= 2 and any(re.fullmatch(r"/act(i(v(e)?)?)?:(no?)", x) for x in low):
                 return R("%s user /active:no (disables an account)" % prog, "found-net-delete", "found", "%s user /active:no" % prog, str(sp[1]))
             if v == "user" and len(sp) >= 3 and (str(sp[2]) == "*" or _unlit(sp[2])):
                 return R("%s user NAME with a password it cannot read (%s)" % (prog, sp[2]), "found-net-delete", "found", "%s user password" % prog, str(sp[1]))
