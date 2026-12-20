@@ -136,7 +136,7 @@ printf 'scripts/tests/s01-selftest.sh\t0.4\n' >"$F/ws04"; printf 'scripts/tests/
 blk() { awk -v b="$2" -v e="$3" 'index($0, b) { on = 1 } on { print } index($0, e) { on = 0 }' "$1"; }
 AW=$(blk "$ER" 'weights-awk:begin' 'weights-awk:end')
 cks() { printf '%s' "$1" | cksum | awk '{print $1 ":" $2}'; }
-check "the awk block is byte-identical in evidence-record.sh, prepush-guard.sh, land-lock.sh and selftest-weights.sh" "1" "$(for f in prepush-guard.sh land-lock.sh selftest-weights.sh; do cks "$(blk "$root/scripts/$f" 'weights-awk:begin' 'weights-awk:end')"; done | sort -u | { read -r a; read -r b; [ -z "$b" ] && [ "$a" = "$(cks "$AW")" ] && echo 1 || echo 0; })"
+check "the awk block is byte-identical in evidence-record.sh, prepush-guard.sh, land-lock.sh, selftest-weights.sh and prepush-registry.sh" "1" "$(for f in prepush-guard.sh land-lock.sh selftest-weights.sh prepush-registry.sh; do cks "$(blk "$root/scripts/$f" 'weights-awk:begin' 'weights-awk:end')"; done | sort -u | { read -r a; read -r b; [ -z "$b" ] && [ "$a" = "$(cks "$AW")" ] && echo 1 || echo 0; })"
 PYB=$(blk "$V" 'weights-py:begin' 'weights-py:end')
 check "the python fallback block is byte-identical in weights-validate.py, shard-model.py, time-budget-check.py and ci-durations.py" "1 1 1" "$(for f in shard-model.py time-budget-check.py ci-durations.py; do if [ "$(blk "$root/scripts/$f" 'weights-py:begin' 'weights-py:end')" = "$PYB" ]; then printf '1 '; else printf '0 '; fi; done | sed 's/ $//')"
 mkdir -p "$T/lone-sm" "$T/lone-tb" "$T/evr/benchmarks" "$T/evr/scripts"; cp "$SM" "$T/lone-sm/"; cp "$TB" "$T/lone-tb/"; cp "$V" "$T/evr/scripts/"
@@ -301,6 +301,24 @@ mut cidurationsbypass "$root/scripts/ci-durations.py" 'loader = wv.load_weights'
 m_ci_lone() { mkdir -p "$T/mcil"; cp "$1" "$T/mcil/ci-durations.py"; printf 'z.sh\t+5\n' >"$F/mplus2"; rc python3 -I -B "$HL" ci "$T/mcil/ci-durations.py" "$F/mplus2"; }
 mut fallbackci "$root/scripts/ci-durations.py" 'NUMBER = re.compile(r"[0-9]+(\.[0-9]+)?")' 'NUMBER = re.compile(r"\+?[0-9]+(\.[0-9]+)?")' m_ci_lone "2"
 mut evalselbypass "$root/benchmarks/prepush-recall/evalsel.py" "return wv.load_weights(os.path.join(root, 'benchmarks/selftest-weights.tsv'))" 'return {"z.sh": 1.0}' m_ev "2"
+
+# ---- prepush-registry.sh reads the weights table by the ONE rule too: a malformed row is not "a row" (new section, p380) -------------------
+# A scratch root holds a copy of the REAL script, a stub suite list (one suite, x.sh) and stub counts; the weights table varies.
+pr_case() { # pr_case <script> <weights file>: the exit code of the script run against that table
+  local d="$T/pr.$RANDOM"; mkdir -p "$d/scripts" "$d/benchmarks"; cp "$1" "$d/scripts/prepush-registry.sh"
+  printf '#!/usr/bin/env bash\necho x.sh\n' >"$d/scripts/evidence-record.sh"; printf 'import sys\nsys.exit(0)\n' >"$d/scripts/counts.py"
+  cp "$2" "$d/benchmarks/selftest-weights.tsv"; : >"$d/benchmarks/suite-inputs.tsv"; : >"$d/benchmarks/mutation-baseline.md"
+  bash "$d/scripts/prepush-registry.sh" >/dev/null 2>&1; echo "$?"
+}
+PRS=$root/scripts/prepush-registry.sh
+printf 'x.sh\t3\n' >"$F/prok"; printf 'x.sh\t3\ny.sh\tabc\n' >"$F/prbad"; printf 'x.sh\tabc\n' >"$F/prbad2"; printf 'x.sh\t3\r\n' >"$F/prcr"; printf 'y.sh\t3\n' >"$F/prmiss"
+check "prepush-registry: a valid table that has the suite's row passes (exit 0)" "0" "$(pr_case "$PRS" "$F/prok")"
+check "prepush-registry: a malformed row elsewhere refuses the table (exit 2)" "2" "$(pr_case "$PRS" "$F/prbad")"
+check "prepush-registry: the suite's own row malformed (x.sh<TAB>abc) is not a row (exit 2)" "2" "$(pr_case "$PRS" "$F/prbad2")"
+check "prepush-registry: a CR row is refused (exit 2)" "2" "$(pr_case "$PRS" "$F/prcr")"
+check "prepush-registry: a valid table WITHOUT the suite's row is still the MISSING finding (exit 1)" "1" "$(pr_case "$PRS" "$F/prmiss")"
+m_pr() { pr_case "$1" "$F/prbad2"; }
+mut prnovalidate "$PRS" 'if (wload(wf)) {' 'if (0 && wload(wf)) {' m_pr "2"
 
 echo "selftest-weights-refresh-selftest: $OK ok, $BAD failed"
 echo "gate-count: $OK"

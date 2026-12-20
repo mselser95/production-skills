@@ -1,8 +1,8 @@
 r"""weights-validate.py -- the ONE validation of benchmarks/selftest-weights.tsv (p380). Every reader of the file uses it
 (selftest-weights-refresh.py, shard-model.py, time-budget-check.py, ci-durations.py, benchmarks/prepush-recall/evalsel.py). The shell readers (evidence-record.sh
---shard-plan, prepush-guard.sh, land-lock.sh) and the lone-copy fallbacks of shard-model.py / time-budget-check.py (a lone copy of a script runs in many selftests,
-so it cannot depend on a sibling file) carry the SAME rule: the awk function `wrow` between the `weights-awk:begin|end` markers is byte-identical in the three
-shell scripts, and the Python fallbacks are this function's text; selftest-weights-refresh-selftest.sh pins both against this module with a battery.
+--shard-plan, prepush-guard.sh, land-lock.sh, selftest-weights.sh, prepush-registry.sh) and the lone-copy fallbacks of shard-model.py / time-budget-check.py (a lone copy of a script runs in many selftests,
+so it cannot depend on a sibling file) carry the SAME rule: the awk function `wrow` between the `weights-awk:begin|end` markers is byte-identical in the shell
+scripts (prepush-registry.sh carries its own copy of the block, pinned too), and the Python fallbacks are this function's text; selftest-weights-refresh-selftest.sh pins both against this module with a battery.
 
 THE RULE (one behaviour for every reader; a refusal is exit 2):
   - the file is split on `\n` ONLY (a last line without a newline is a line). Every line, comment and blank ones included, may hold only TAB and the printable
@@ -12,6 +12,10 @@ THE RULE (one behaviour for every reader; a refusal is exit 2):
   - any other row is `suite<TAB>seconds`: exactly two fields, the suite non-empty, the seconds a plain decimal `[0-9]+(\.[0-9]+)?` (no sign, exponent, `1.`, `.5`,
     `1_000`, inf or nan), at least MIN_WEIGHT (a suite never costs 0 s; a weight under 1 would make the LPT packing treat it as free) and at most MAX_WEIGHT.
   - a file with no row at all (empty, or only comments and blanks) is refused: a table that weighs nothing is a missing table.
+
+WHERE A BAD TABLE IS FATAL AND WHERE IT ONLY WARNS: a push's own guard run (prepush-guard.sh) REFUSES (exit 2) on a bad table. `prepush-guard.sh --plan` only WARNS
+(it plans with the default 60 s per suite) and is reached only from `--list-stale` (the land-lock preflight) and from plans.sh; land-lock.sh reads a bad table as an
+`unknown` stale weight (no inside-the-lock refresh: released, refreshed outside), and the push that follows is refused by the guard. prepush-registry.sh refuses (exit 2).
 
 CLI:  python3 -I -B scripts/weights-validate.py FILE    exit 0 valid; exit 2 and the reason on stderr for an unreadable or invalid file.
 Import (by path, since `python3 -I` has no script dir on sys.path): load_weights(path) -> {suite: float}; raises ValueError.
