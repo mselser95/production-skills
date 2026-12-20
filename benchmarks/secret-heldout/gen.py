@@ -4,9 +4,10 @@
      labels.tsv              case, family, kind (pos|decoy), class, carriers, value-hash: the scorer reads it, a scanner never does
 Values come from grammars and the seed; none is stored anywhere in the repo. HELDOUT_MUTATE=nodecoys drops every decoy, =nopem drops the private-key family (selftest mutations).
 --profile / HELDOUT_PROFILE selects an opt-in profile of spec.json (secretbench-mix: the SecretBench true-secret shares, see notes/cycles/2026-12-19-secret-corpus-mix.md); none = the default corpus, byte-identical to before.
+--profile artifacts (p406c, notes/cycles/2026-12-20-scanner-on-mix.md): 20 equal-weight families, each the SAME synthetic secrets (or non-secret high-entropy negatives) placed inside a container or encoding.
 provenance: candidate (ttl 2027-06-30) -- pinning: false; the real-leak shapes follow SecretBench / Meli (see notes/cycles/2026-12-17-secret-heldout.md),
 the weights are a hypothesis, no value is pinned."""
-import argparse, base64, hashlib, json, os, random, sys
+import argparse, base64, hashlib, io, json, os, random, struct, sys, tarfile, zipfile, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -188,18 +189,178 @@ def apply_profile(spec, name):
     s["families"] = prof["families"]
     s["decoy_ratio"] = prof["decoy_ratio"]
     s["decoy_kinds"] = dict(spec["decoy_kinds"], **prof.get("decoy_kinds", {}))
+    for k in ("value_families", "meta_value_families", "artifact"):
+        if k in prof:
+            s[k] = prof[k]
     if "pem_types" in prof:
         s["pem_types"] = [p for p in spec["pem_types"] if p["id"] in prof["pem_types"]]
     return s
 
 
+# ---- artifacts profile (p406c): the same synthetic secrets inside containers and encodings --------------------------------------------
+ART_BODY_CARRIERS = ["env", "toml", "yaml", "json", "txt"]
+ART_EPOCH = (1980, 1, 1, 0, 0, 0)
+
+
+def art_zip(members, comment=b"", extras=None):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in members:
+            zi = zipfile.ZipInfo(name, ART_EPOCH)
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            zi.external_attr = 0o644 << 16
+            if extras and name in extras:
+                zi.extra = extras[name]
+            z.writestr(zi, data)
+        z.comment = comment
+    return buf.getvalue()
+
+
+def art_tar(members, fmt=tarfile.GNU_FORMAT, pax=None):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w", format=fmt) as t:
+        for name, data in members:
+            ti = tarfile.TarInfo(name)
+            ti.size, ti.mtime, ti.mode, ti.uname, ti.gname = len(data), 0, 0o644, "", ""
+            if pax:
+                ti.pax_headers = dict(pax)
+            t.addfile(ti, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def art_gzip(data, fname=None, comment=None):
+    flags = (8 if fname is not None else 0) | (16 if comment is not None else 0)
+    head = b"\x1f\x8b\x08" + bytes([flags]) + b"\0\0\0\0" + b"\0\x03"
+    if fname is not None:
+        head += fname.encode() + b"\0"
+    if comment is not None:
+        head += comment.encode() + b"\0"
+    co = zlib.compressobj(9, zlib.DEFLATED, -15)
+    return head + co.compress(data) + co.flush() + struct.pack("<II", zlib.crc32(data) & 0xFFFFFFFF, len(data) & 0xFFFFFFFF)
+
+
+def art_benign(rng, filler):
+    return ("deploy notes\n" + "\n".join(rng.sample(filler, 3)) + "\n").encode()
+
+
+def art_files(container, text, name, value, rng, filler):
+    """-> [(filename, bytes)]. `text` is a rendered config file holding the secret (body families); name/value are placed
+    in a metadata field by the metadata families, whose body is benign."""
+    t = text.encode()
+    nv = "%s=%s" % (name, value)
+    benign = art_benign(rng, filler)
+    if container == "zip":
+        return [("bundle.zip", art_zip([("config/app.conf", t)]))]
+    if container == "tar":
+        return [("bundle.tar", art_tar([("config/app.conf", t)]))]
+    if container == "targz":
+        return [("bundle.tar.gz", art_gzip(art_tar([("config/app.conf", t)])))]
+    if container == "ziptargz":
+        return [("bundle.tar.gz", art_gzip(art_tar([("release/payload.zip", art_zip([("config/app.conf", t)]))])))]
+    if container == "jar":
+        inner = art_zip([("config.properties", t)])
+        return [("service.jar", art_zip([("META-INF/MANIFEST.MF", b"Manifest-Version: 1.0\r\nMain-Class: app.Main\r\n\r\n"), ("lib/inner.jar", inner)]))]
+    if container == "gzname":
+        return [("member.gz", art_gzip(benign, fname=nv + ".txt"))]
+    if container == "gzcomment":
+        return [("member.gz", art_gzip(benign, fname="notes.txt", comment=nv))]
+    if container == "tarpax":
+        return [("meta.tar", art_tar([("notes.txt", benign)], fmt=tarfile.PAX_FORMAT, pax={"comment": nv}))]
+    if container == "tarlongname":
+        return [("long.tar", art_tar([("deploy/" + "x" * 90 + "/" + nv, benign)], fmt=tarfile.GNU_FORMAT))]
+    if container == "zipcomment":
+        return [("meta.zip", art_zip([("notes.txt", benign)], comment=nv.encode()))]
+    if container == "zipextra":
+        return [("meta.zip", art_zip([("notes.txt", benign)], extras={"notes.txt": struct.pack("<HH", 0xCAFE, len(nv)) + nv.encode()}))]
+    if container == "utf16le":
+        return [("app.conf", b"\xff\xfe" + text.encode("utf-16-le"))]
+    if container == "utf16be-bom":
+        return [("app.conf", b"\xfe\xff" + text.encode("utf-16-be"))]
+    if container == "utf16be":
+        return [("app.conf", text.encode("utf-16-be"))]
+    if container == "utf32":
+        return [("app.conf", b"\xff\xfe\x00\x00" + text.encode("utf-32-le"))]
+    if container == "b64text":
+        b = base64.b64encode(t).decode()
+        return [("config.b64.txt", ("# encoded config\n" + "\n".join(b[i:i + 76] for i in range(0, len(b), 76)) + "\n").encode())]
+    if container == "magic-pdf":
+        return [("doc.pdf", b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n" + t)]
+    if container == "magic-sqlite":
+        return [("app.db", b"SQLite format 3\x00\x10\x00\x01\x01\x00@  " + bytes(80) + t)]
+    if container == "magic-elf":
+        return [("app.bin", b"\x7fELF\x02\x01\x01\x00" + bytes(8) + b"\x03\x00>\x00\x01\x00\x00\x00" + bytes(40) + t)]
+    if container == "crlf":
+        return [("app.conf", text.replace("\n", "\r\n").encode())]
+    raise ValueError(container)
+
+
+ART_BODY = {"zip", "tar", "targz", "ziptargz", "jar", "utf16le", "utf16be-bom", "utf16be", "utf32", "b64text", "magic-pdf", "magic-sqlite", "magic-elf", "crlf"}
+
+
+def generate_artifacts(spec, seed, n_pos, out, mutate):
+    rng = random.Random(seed)
+    fams = spec["families"]
+    if mutate.startswith("drop:"):
+        fams = {k: v for k, v in fams.items() if k != mutate[5:]}
+    wsum = sum(f["weight"] for f in fams.values())
+    counts = alloc(n_pos, {k: f["weight"] / wsum for k, f in fams.items()})
+    corpus = os.path.join(out, "corpus")
+    os.makedirs(corpus, exist_ok=True)
+    byfam = {}
+    for c in spec["classes"]:
+        byfam.setdefault(c["family"], []).append(c)
+    cases = []
+    for fam in sorted(fams):
+        cases += [(fam, "pos")] * counts[fam]
+        if mutate != "nodecoys":
+            cases += [(fam, "decoy")] * round(counts[fam] * spec["decoy_ratio"])
+    rng.shuffle(cases)
+    ids = list(range(len(cases)))
+    rng.shuffle(ids)
+    rows = []
+    for cid, (fam, kind) in zip(ids, cases):
+        case = "c%05d" % cid
+        d = os.path.join(corpus, case)
+        os.makedirs(d)
+        body = fam in ART_BODY
+        if kind == "pos":
+            vf = rng.choice(spec["value_families"] if body else spec["meta_value_families"])
+            if vf == "pem":
+                pt = rng.choice(spec["pem_types"])
+                clsid, value, name = pt["id"], gen_pem(spec, rng, pt), rng.choice(["private_key", "ssh_key", "tls_key", "key", "deploy_key", "PRIVATE_KEY"])
+            else:
+                cls = rng.choice(byfam[vf])
+                clsid, value, name = cls["id"], gen_value(spec, rng, cls), rng.choice(cls["names"])
+        else:
+            dk = rng.choice(["highent", "hash", "uuid", "highent"])
+            clsid, value, name = "decoy-" + dk, decoy_value(spec, rng, "other", dk, None), rng.choice(spec["decoy_names"])
+        if clsid.startswith("pem-"):
+            car = rng.choice(["pem", "txt"])
+        else:
+            car = rng.choice(ART_BODY_CARRIERS)
+        _, text = render(car, name, value, rng, spec["filler"])
+        for fname, data in art_files(fam, text, name, value, rng, spec["filler"]):
+            with open(os.path.join(d, fname), "wb") as f:
+                f.write(data)
+        rows.append((case, fam, kind, clsid, fam, hashlib.sha256(value.encode()).hexdigest()[:8]))
+    rows.sort()
+    with open(os.path.join(out, "labels.tsv"), "w") as f:
+        for r in rows:
+            f.write("\t".join(r) + "\n")
+    return rows
+
+
 def generate(spec, seed, n_pos, out, mutate=None, profile=None):
     spec = apply_profile(spec, profile)
-    rng = random.Random(seed)
     mutate = mutate if mutate is not None else os.environ.get("HELDOUT_MUTATE", "")
+    if spec.get("artifact"):
+        return generate_artifacts(spec, seed, n_pos, out, mutate)
+    rng = random.Random(seed)
     fams = spec["families"]
     if mutate == "nopem":
         fams = {k: v for k, v in fams.items() if k != "pem"}
+    elif mutate.startswith("drop:"):
+        fams = {k: v for k, v in fams.items() if k != mutate[5:]}
     wsum = sum(f["weight"] for f in fams.values())
     counts = alloc(n_pos, {k: f["weight"] / wsum for k, f in fams.items()})
     corpus = os.path.join(out, "corpus")

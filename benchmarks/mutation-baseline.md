@@ -166,6 +166,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `secret-rules-selftest.sh` | 37 |
 | `secret-heldout-selftest.sh` | 111 |
 | `secret-corpus-mix-selftest.sh` | 12 |
+| `secret-corpus-artifacts-selftest.sh` | 9 |
 | `skill-audit-selftest.sh` | 173 |
 | `suite-inputs-check-selftest.sh` | 85 |
 | `suite-inputs-shards-selftest.sh` | 2 |
