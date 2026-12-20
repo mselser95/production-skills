@@ -313,6 +313,14 @@ b_hang() {
   sg="$(sigrun "$hd/measure.sh" INT)"; reap_rec
   check "SIGINT mid-run: measure.sh exits non-zero (130)" 130 "${sg%% *}"
   check "SIGINT mid-run: no temp dir left, no recorded scanner pid alive, no stray process (alive/strays/tmpdirs)" "0 0 0" "${sg#* }"
+  mutm "s#trap 'cleanup; exit 130' INT#trap 'cleanup; exit 0' INT#"
+  check "the INT-exit mutation really changed the INT trap" 1 "$(grep -c "exit 0' INT" "$S/mut/measure.sh" | awk '{print ($1>0)?1:0}')"
+  sg="$(sigrun "$S/mut/measure.sh" INT)"; reap_rec
+  check "MUTANT INT trap exiting 0: the SIGINT run no longer exits 130 (RED on the 130 check)" 1 "$([[ "${sg%% *}" != 130 ]] && echo 1 || echo 0)"
+  mutm "s#trap 'cleanup; exit 130' INT##"
+  check "the no-INT-trap mutation really removed the INT trap" 0 "$(grep -c "exit 130" "$S/mut/measure.sh")"
+  sg="$(sigrun "$S/mut/measure.sh" INT)"; reap_rec
+  check "MUTANT without the INT trap: the SIGINT run leaves its temp dir or exits other than 130 (RED on the 130 / cleanup checks)" 1 "$([[ "${sg%% *}" != 130 && "${sg##* }" != 0 ]] && echo 1 || echo 0)"
   mutm 's#kill -KILL#:#g; s#kill -STOP#:#g'
   check "the no-kill-trap mutation really removed the kills" 1 "$(grep -c 'kill -KILL' "$S/mut/measure.sh" | awk '{print ($1==0)?1:0}')"
   sg="$(sigrun "$S/mut/measure.sh")"
@@ -354,23 +362,52 @@ PY
   check "MUTANT fmt without the n=0 branch: the n=0 check is RED" "raised ZeroDivisionError" "$(zero "$S/mut/scorefmt.py")"
 }
 
-# ---- run the blocks in parallel, print their lines in block order, tally ------------------------------------------------------------
+# ---- the tally (a function, so the b_tally block below tests it on synthetic inputs) -------------------------------------------------
 # Each entry is NAME:CASES, the cases that block declares. A block ends by printing "END NAME <cases it ran>"; the tally fails when a listed block
-# has no marker (it died), when a b_* function defined here is not in the list, when its ran count differs from its declared count, when its ran count differs from its declared count, or when ok+bad differs from the sum.
-blocks=(b_det:24 b_tree:2 b_toy:4 b_bad:4 b_nodecoy:4 b_seal:7 b_leak:9 b_par:5 b_par2:7 b_flt:9 b_flt2:6 b_flt3:6 b_hang:18 b_dup:6 b_zero:3)
+# has no marker (it died), when a b_* function defined here is not in the list, when its ran count differs from its declared count, or when ok+bad
+# differs from the sum. Which functions are defined is asked of bash itself (declare -F), so every definition form is seen.
+defined_blocks() { declare -F | awk '$3 ~ /^b_/ {print $3}'; }
+# tally DIR "DEFINED..." ENTRY...: prints the FAIL lines; returns 0 only when nothing is missing; sets t_ok t_bad
+tally() {
+  local dir="$1" defined="$2" e b n d want=0 missing=0; shift 2
+  t_ok=$(cat "$dir"/out.* | grep -c "^ok   "); t_bad=$(cat "$dir"/out.* | grep -c "^FAIL ")
+  for d in $defined; do   # a block defined but left out of the list never ran
+    case " ${*%%:*} " in *" $d "*) ;; *) echo "FAIL block $d is defined but not in the blocks list"; missing=$((missing + 1));; esac
+  done
+  for e in "$@"; do
+    b="${e%%:*}"; n="${e##*:}"; want=$((want + n))
+    if ! grep -qx "END $b $n" "$dir/out.$b"; then echo "FAIL block $b: end marker 'END $b $n' missing (died, dropped, or ran a different number of cases; last line: $(tail -n 1 "$dir/out.$b" | cut -c1-60))"; missing=$((missing + 1)); fi
+  done
+  if [[ $((t_ok + t_bad)) -ne "$want" ]]; then echo "FAIL tally: $((t_ok + t_bad)) cases ran, the blocks declare $want"; missing=$((missing + 1)); fi
+  [[ "$missing" -eq 0 ]]
+}
+b_tally() {
+  local D="$T/tally-s" f r form i=0
+  mkdir -p "$D"
+  fresh() { rm -rf "$D/t"; mkdir -p "$D/t"; printf 'ok   x\nok   y\nEND b_x 2\n' > "$D/t/out.b_x"; }
+  fresh; r="$(tally "$D/t" "b_x" b_x:2 >/dev/null; echo $?)"
+  check "tally control (marker present, count matches, every block listed): accepted" 0 "$r"
+  fresh; printf 'ok   x\nok   y\n' > "$D/t/out.b_x"; r="$(tally "$D/t" "b_x" b_x:2 >/dev/null; echo $?)"
+  check "tally: a block with no end marker (died) is refused" 1 "$r"
+  fresh; r="$(tally "$D/t" "b_x" b_x:3 >/dev/null; echo $?)"
+  check "tally: a marker whose count differs from the declared one is refused" 1 "$r"
+  fresh; printf 'ok   x\nEND b_x 2\n' > "$D/t/out.b_x"; r="$(tally "$D/t" "b_x" b_x:2 >/dev/null; echo $?)"
+  check "tally: a marker that claims 2 while only 1 case line exists (ok+bad differs from the sum) is refused" 1 "$r"
+  fresh; r="$(tally "$D/t" "b_x b_y" b_x:2 2>&1 | grep -c 'b_y is defined but not')"
+  check "tally: a defined block left out of the list is named and refused" 1 "$r"
+  # every bash function-definition form is seen by defined_blocks, so an unlisted block in any form is refused
+  for form in 'function b_z {' 'function b_z() {' 'b_z () {' 'b_z(){'; do
+    i=$((i + 1)); f="$D/def$i.sh"; printf '%s\n  :\n}\n' "$form" > "$f"
+    fresh; r="$( . "$f"; tally "$D/t" "$(defined_blocks | grep -x b_z)" b_x:2 2>&1 | grep -c 'b_z is defined but not')"
+    check "tally: an unlisted block defined as '$form' is seen and refused" 1 "$r"
+  done
+}
+# ---- run the blocks in parallel, print their lines in block order, tally ------------------------------------------------------------
+blocks=(b_det:24 b_tree:2 b_toy:4 b_bad:4 b_nodecoy:4 b_seal:7 b_leak:9 b_par:5 b_par2:7 b_flt:9 b_flt2:6 b_flt3:6 b_hang:22 b_dup:6 b_zero:3 b_tally:9)
 for e in "${blocks[@]}"; do b="${e%%:*}"; ( ok=0; bad=0; t0=$SECONDS; "$b"; echo $((SECONDS - t0)) > "$T/sec.$b"; echo "END $b $((ok + bad))" ) > "$T/out.$b" 2>&1 & done
 wait
 for e in "${blocks[@]}"; do cat "$T/out.${e%%:*}"; done
 [[ -z "${HELDOUT_PROFILE:-}" ]] || for e in "${blocks[@]}"; do echo "profile ${e%%:*} $(cat "$T/sec.${e%%:*}")s" >&2; done   # per-block wall seconds
-ok=$(cat "$T"/out.* | grep -c "^ok   "); bad=$(cat "$T"/out.* | grep -c "^FAIL ")
-want=0; missing=0
-for d in $(grep -o '^b_[a-z0-9_]*()' "${BASH_SOURCE[0]}" | tr -d '()'); do   # a block defined in this file but left out of the list never ran
-  case " ${blocks[*]%%:*} " in *" $d "*) ;; *) echo "FAIL block $d is defined but not in the blocks list"; missing=$((missing + 1));; esac
-done
-for e in "${blocks[@]}"; do
-  b="${e%%:*}"; n="${e##*:}"; want=$((want + n))
-  if ! grep -qx "END $b $n" "$T/out.$b"; then echo "FAIL block $b: end marker 'END $b $n' missing (died, dropped, or ran a different number of cases; last line: $(tail -n 1 "$T/out.$b" | cut -c1-60))"; missing=$((missing + 1)); fi
-done
-if [[ $((ok + bad)) -ne "$want" ]]; then echo "FAIL tally: $((ok + bad)) cases ran, the blocks declare $want"; missing=$((missing + 1)); fi
-echo "$ok ok, $bad failed"
-[[ "$bad" -eq 0 && "$missing" -eq 0 ]]
+tally "$T" "$(defined_blocks)" "${blocks[@]}"; rc=$?
+echo "$t_ok ok, $t_bad failed"
+[[ "$t_bad" -eq 0 && "$rc" -eq 0 ]]
