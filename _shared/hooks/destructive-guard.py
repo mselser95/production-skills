@@ -55,7 +55,8 @@ DISK_TOOLS = {"wipefs", "fdisk", "sfdisk", "parted", "gdisk", "sgdisk", "cgdisk"
               "mke2fs", "mkswap", "mkdosfs", "mkntfs", "newfs"}
 DB_CLI_DROPS = {"dropdb", "dropuser", "mysqladmin"}
 SYSTEM_TOOLS = {"systemctl", "service", "rc-service", "userdel", "deluser", "groupdel", "sc", "net", "net1", "crontab", "iptables", "ip6tables", "iptables-legacy",
-                "ip6tables-legacy", "iptables-nft", "ip6tables-nft", "nft", "ufw", "kill", "pkill", "killall", "mv", "pulumi", "helm"}
+                "ip6tables-legacy", "iptables-nft", "ip6tables-nft", "nft", "ufw", "kill", "pkill", "killall", "mv", "pulumi", "helm",
+                "delgroup", "killall5", "skill", "snice", "invoke-rc.d", "format", "reg", "vssadmin", "del", "erase", "rd", "diskpart"}  # p408p
 CHECKED = {"rm", "git", "docker", "podman", "nerdctl", "kubectl", "oc", "terraform", "tofu", "terragrunt",
            "chmod", "dd", "find", "ssh", "eval", "shred", "truncate", "rsync", "chown", "chgrp",
            "docker-compose"} | SHELLS | CLOUD_CLIS | DISK_TOOLS | DB_CLI_DROPS | (SYSTEM_TOOLS - {"systemctl", "service", "rc-service"})
@@ -585,6 +586,14 @@ _WRAP = {
     "noglob": dict(sv="", sf="", lv=set(), lf=set(), lo=set()),
     "nocorrect": dict(sv="", sf="", lv=set(), lf=set(), lo=set()),
     "coproc": dict(sv="", sf="", lv=set(), lf=set(), lo=set()),
+    # p408p: wrappers that run a command: pkexec [--user U] CMD, unshare [ns options] [--] CMD, nsenter [-t PID ...] [--] CMD, chroot [opts] DIR CMD, flock [opts] FILE CMD (flock -c is indirect: unmodelled, asks)
+    "pkexec": dict(sv="u", sf="", lv={"user"}, lf={"disable-internal-agent", "help", "version"}, lo=set()),
+    "run0": dict(sv="", sf="", lv=set(), lf=set(), lo=set()),
+    "unshare": dict(sv="RwSG", sf="mutinpUCTrfc", lv={"propagation", "setgroups", "map-user", "map-group", "map-users", "map-groups", "root", "wd", "setuid", "setgid", "monotonic", "boottime", "load-interp"},
+                    lf={"fork", "map-root-user", "map-current-user", "map-auto", "kill-child", "keep-caps", "mount-proc", "help", "version"}, lo={"mount", "uts", "ipc", "net", "pid", "user", "cgroup", "time"}),
+    "nsenter": dict(sv="tSG", sf="aFUCiumnpT", so="mnuipUCTrwce", lv={"target", "setuid", "setgid", "wdns"}, lf={"all", "no-fork", "preserve-credentials", "help", "version"}, lo={"mount", "uts", "ipc", "net", "pid", "user", "cgroup", "time", "root", "wd"}),
+    "chroot": dict(sv="", sf="", lv={"userspec", "groups"}, lf={"skip-chdir"}, lo=set()),
+    "flock": dict(sv="wE", sf="sxounF", lv={"timeout", "wait", "conflict-exit-code"}, lf={"shared", "exclusive", "unlock", "nonblock", "nb", "no-fork", "close", "verbose"}, lo=set()),
 }
 _OPT_BAD = re.compile(r"[$`\\'\"*?\[\]{}~]")
 
@@ -696,6 +705,20 @@ def unwrap(seg):
                 i += 1
         elif b == "command" and not inexact and i + 1 < len(seg) and seg[i + 1] in ("-v", "-V", "-pv", "-pV") and lookup_shortcut_ok(seg, i, replstr, xargs_end):  # p402b: with an xargs in the segment only the xargs words and `command` itself may stand in front of it
             return [], False, None, why  # `command -v NAME` looks a name up: it runs nothing -- unless an earlier unmodelled wrapper option (`env -S'rm -rf /x' command -v f`) may have hidden the program: then no shortcut
+        elif b in ("pkexec", "run0", "unshare", "nsenter", "chroot", "flock"):  # p408p: each runs the command that follows its options (and, for chroot / flock, one DIR / FILE operand)
+            i += 1
+            if b != "flock":
+                CTX["cwd_moved"] = opt_wrapper = True  # a new root, namespace or user: relative paths and `/etc` no longer mean what they mean here
+            while i < len(seg) and seg[i].startswith("-"):
+                if seg[i] == "--":
+                    i += 1
+                    break
+                i, ok, _ = wrap_opt(seg, i, b)
+                inexact = inexact or not ok
+            if b in ("chroot", "flock") and not inexact:
+                i += 1  # the new root / the lock file
+                if b == "flock" and i < len(seg) and (seg[i] in ("-c", "--command") or seg[i].startswith("--command=")):
+                    inexact = True  # `flock FILE -c CMD`: the command is a string a shell runs
         elif b == "exec":
             i += 1
             while i < len(seg) and seg[i].startswith("-"):
@@ -1102,7 +1125,44 @@ def check_git(args, cwd, via_xargs):
     return None
 
 
+_DOCKER_GLOBAL_VALUED = frozenset(("-H", "--host", "-c", "--context", "--config", "-l", "--log-level", "--tlscacert", "--tlscert", "--tlskey", "--url", "--connection", "--identity", "--root", "--runroot", "--storage-driver", "--storage-opt",
+                                   "--cgroup-manager", "--events-backend", "--hooks-dir", "--namespace", "-n", "--network-cmd-path", "--runtime", "--tmpdir", "--imagestore", "--conmon", "--cni-config-dir", "--address", "-a", "--data-root",
+                                   "--snapshotter", "--hosts-dir", "--cni-path", "--cni-netconfpath", "--log-driver", "--log-opt", "--ssh"))
+_DOCKER_GLOBAL_FLAGS = frozenset(("-D", "--debug", "--tls", "--tlsverify", "-v", "--version", "-h", "--help", "-r", "--remote", "--transient-store", "--insecure", "--cgroup", "--insecure-registry", "--syslog"))
+_DOCKER_SUBCOMMANDS = frozenset(("system", "container", "image", "volume", "network", "builder", "compose", "stack", "service", "swarm", "buildx", "node", "config", "secret", "plugin", "context", "manifest", "trust", "checkpoint", "pod", "machine", "farm", "rm", "rmi", "kill", "ps", "run", "exec", "images", "build", "pull", "push", "start", "stop", "restart", "logs", "inspect", "info", "version", "login", "logout", "create", "events", "export", "import", "load", "save", "tag", "top", "stats", "cp", "diff", "commit", "attach", "wait", "pause", "unpause", "rename", "update", "port", "history", "search", "kube", "generate", "play", "unshare", "mount", "umount", "completion", "help"))
+_DOCKER_DESTRUCTIVE_PAIRS = (("system", "prune"), ("system", "reset"), ("volume", "rm"), ("volume", "remove"), ("volume", "prune"), ("stack", "rm"), ("stack", "remove"), ("stack", "down"), ("service", "rm"), ("service", "remove"), ("swarm", "leave"), ("buildx", "prune"), ("buildx", "rm"), ("container", "prune"), ("image", "prune"), ("network", "prune"), ("builder", "prune"), ("pod", "rm"), ("pod", "prune"), ("machine", "rm"), ("machine", "reset"))
+
+
+def docker_globals(args):
+    """p408p: the options before the subcommand (`docker -H host system prune`): (the words from the subcommand on, None) or (args, an ask reason) when an option is not one we know the width of."""
+    i = 0
+    while i < len(args) and str(args[i]).startswith("-") and args[i] != "--":
+        a = str(args[i])
+        nm = a.split("=", 1)[0]
+        if nm in _DOCKER_GLOBAL_VALUED:
+            i += 1 if "=" in a or (i + 1 < len(args) and str(args[i + 1]) in _DOCKER_SUBCOMMANDS) else 2  # p408p2: a word that is itself a subcommand is never swallowed as the option's value
+        elif nm in _DOCKER_GLOBAL_FLAGS or re.fullmatch(r"-[Hcl].+", a):  # -Hhost: the value is attached
+            i += 1
+        else:
+            return args, R("container tool with a global option it does not model (%s)" % a, "unparsed-verb", "unparsed", "container tool global option", a)
+    return args[i:], None
+
+
 def check_docker(args, via_xargs):
+    why = _check_docker(args, via_xargs)
+    if why is not None:
+        return why
+    raw = [str(x) for x in args if not str(x).startswith("-")]
+    for k in range(len(raw) - 1):  # p408p2: backstop independent of option widths: a destructive subcommand pair anywhere among the words asks
+        if (raw[k], raw[k + 1]) in _DOCKER_DESTRUCTIVE_PAIRS:
+            return R("container tool with %s %s among its words (removes data, a stack or a service)" % (raw[k], raw[k + 1]), "found-docker-prune", "found", "docker %s %s" % (raw[k], raw[k + 1]), "")
+    return None
+
+
+def _check_docker(args, via_xargs):
+    args, bad = docker_globals(list(args))
+    if bad is not None:
+        return bad
     pos = positionals(args)
     longs, shorts = flags_of(args)
     if not pos:
@@ -1111,6 +1171,10 @@ def check_docker(args, via_xargs):
         return R("docker with a subcommand it cannot read (%s)" % " ".join(str(x) for x in pos[:2]), "unparsed-verb", "unparsed", "docker subcommand built at run time", " ".join(str(x) for x in pos[:2]))
     if pos[0] == "system" and pos[1:2] == ["prune"]:
         return R("docker system prune", "found-docker-prune", "found", "docker system prune", "")
+    if pos[0] == "system" and pos[1:2] == ["reset"]:  # p408p
+        return R("%s system reset (removes every container, image and volume)" % "container tool", "found-docker-prune", "found", "system reset", "")
+    if (pos[:2] in (["stack", "rm"], ["stack", "remove"], ["stack", "down"], ["service", "rm"], ["service", "remove"], ["swarm", "leave"], ["swarm", "ca"]) or pos[:2] == ["buildx", "prune"] or pos[:2] == ["buildx", "rm"]):  # p408p
+        return R("docker %s %s (removes a swarm stack / service, leaves the swarm or prunes the build cache)" % tuple(pos[:2]), "found-docker-prune", "found", "docker %s %s" % tuple(pos[:2]), " ".join(pos[2:4]))
     if pos[0] in ("container", "image", "volume", "network", "builder") and pos[1:2] == ["prune"]:
         return R("docker %s prune" % pos[0], "found-docker-prune", "found", "docker %s prune" % pos[0], "")
     if pos[0] == "volume" and pos[1:2] in (["rm"], ["remove"]):
@@ -1504,7 +1568,64 @@ def _verb_unlit(words, grouped):
     return str(words[0]) in grouped and len(words) > 1 and _unlit(words[1])
 
 
+_SYSTEMCTL_VALUED_LONG = frozenset(("--type", "--property", "--state", "--signal", "--kill-whom", "--kill-value", "--host", "--machine", "--root", "--image", "--output", "--lines", "--job-mode", "--check-inhibitors", "--preset-mode",
+                                    "--timestamp", "--message", "--when", "--boot-loader-entry", "--boot-loader-menu", "--drop-in", "--reboot-argument", "--root-hash", "--what", "--capsule"))
+_SYSTEMCTL_FLAG_LONG = frozenset(("--no-block", "--now", "--force", "--all", "--full", "--quiet", "--no-pager", "--no-ask-password", "--no-legend", "--no-reload", "--runtime", "--system", "--user", "--global", "--failed", "--plain",
+                                  "--show-types", "--value", "--dry-run", "--wait", "--no-wall", "--recursive", "--reverse", "--after", "--before", "--ignore-inhibitors", "--version", "--help", "--firmware-setup", "--show-transaction",
+                                  "--fail", "--no-warn", "--no-ask-password", "--read-only", "--stdin", "--mkdir", "--marked", "--with-dependencies", "--jobs"))
+_SYSTEMCTL_VALUED_SHORT = "tpsHMonNP"
+_SYSTEMCTL_FLAG_SHORT = "aflqrihTm"
+_SYSTEMCTL_BACKSTOP_VERBS = ("stop", "disable", "mask", "kill", "isolate", "poweroff", "reboot", "halt", "kexec", "rescue", "emergency")
+_SYSTEMCTL_MUTATING = ("stop", "disable", "mask", "kill", "restart", "poweroff", "reboot", "halt", "isolate", "kexec", "rescue", "emergency", "try-restart", "force-reload")
+
+
+def systemctl_words(args):
+    """p408p: (the words from the verb on, remote?, unknown option or None). The options BEFORE the verb are skipped by their width (`-t service`, `-H host`, `--signal 9`, `--root=/x`); an option not in either table is unknown (ask)."""
+    i, remote = 0, False
+    while i < len(args) and str(args[i]).startswith("-") and len(str(args[i])) > 1:
+        a = str(args[i])
+        if a == "--":
+            i += 1
+            break
+        if a.startswith("--"):
+            nm = a.split("=", 1)[0]
+            if nm in _SYSTEMCTL_VALUED_LONG:
+                remote = remote or nm in ("--host", "--machine", "--root", "--image")
+                i += 1 if "=" in a else 2
+            elif nm in _SYSTEMCTL_FLAG_LONG and "=" not in a:
+                i += 1
+            else:
+                return args[i:], remote, a
+        else:
+            j, step = 1, 1
+            while j < len(a):
+                c = a[j]
+                if c in _SYSTEMCTL_VALUED_SHORT:
+                    remote = remote or c in "HM"
+                    step = 1 if j + 1 < len(a) else 2
+                    break
+                if c in _SYSTEMCTL_FLAG_SHORT:
+                    j += 1
+                    continue
+                return args[i:], remote, a
+            i += step
+    return args[i:], remote, None
+
+
 def check_systemd(prog, args):
+    why = _check_systemd(prog, args)
+    if why is not None or prog in ("service", "rc-service") or "--user" in args or "--help" in args:
+        return why
+    words = [str(a) for a in args if not str(a).startswith("-")]  # p408p2: backstop independent of option parsing: a mutating verb among the words and a critical unit after it asks
+    for k, w in enumerate(words):
+        if w in _SYSTEMCTL_BACKSTOP_VERBS:
+            for u in words[k + 1:]:
+                if CRITICAL_UNIT.fullmatch(re.sub(r"\.(service|socket|timer)$", "", u)) or u.endswith(".target"):
+                    return R("systemctl %s %s (a unit the machine's login, network or logging depends on)" % (w, u), "found-systemctl-critical", "found", "systemctl %s" % w, u)
+    return None
+
+
+def _check_systemd(prog, args):
     longs, shorts = flags_of(args)
     pos = positionals(args)
     if prog in ("service", "rc-service"):  # service UNIT ACTION
@@ -1518,6 +1639,12 @@ def check_systemd(prog, args):
     else:
         if "--user" in longs or "--help" in longs:
             return None
+        sw, remote, unk = systemctl_words(list(args))
+        if unk is not None:
+            return R("systemctl with an option it does not model before the verb (%s)" % unk, "unparsed-unit", "unparsed", "systemctl option before the verb", unk)
+        pos = positionals(sw)
+        if remote and pos[:1] and str(pos[0]) in _SYSTEMCTL_MUTATING:  # p408p: -H / -M / --root / --image act on ANOTHER machine or tree: the local unit list does not describe it, so any mutating verb asks
+            return R("systemctl %s on another host, machine or root (%s)" % (pos[0], " ".join(str(x) for x in pos[1:3])), "found-systemctl-critical", "found", "systemctl %s (remote)" % pos[0], " ".join(str(x) for x in pos[1:3]))
         if pos and _unlit(pos[0]):
             return R("%s with an action it cannot read (%s)" % (prog, pos[0]), "unparsed-unit", "unparsed", "%s action built at run time" % prog, pos[0])
         if not pos or pos[0] not in ("stop", "disable", "mask", "kill"):
@@ -1529,6 +1656,34 @@ def check_systemd(prog, args):
         if CRITICAL_UNIT.fullmatch(re.sub(r"\.(service|socket|timer)$", "", u)) or u.endswith(".target"):
             return R("%s %s %s (a unit the machine's login, network or logging depends on)" % (prog, verb, u), "found-systemctl-critical", "found", "%s %s" % (prog, verb), u)
     return None
+
+
+_INITD_CRIT_VERBS = ("stop", "restart", "force-stop", "force-reload", "force-restart", "disable", "reload")
+
+
+def check_initd(units, acts):
+    """p408p: invoke-rc.d UNIT ACTION and /etc/init.d/UNIT ACTION (also rc.d forms): judged like `service`, plus restart (a restart takes the unit down)."""
+    for w in list(units) + list(acts):
+        if _unlit(w):
+            return R("init script with a unit or action it cannot read (%s)" % w, "unparsed-unit", "unparsed", "init script unit or action built at run time", str(w))
+    if units and acts and str(acts[0]) in _INITD_CRIT_VERBS:
+        u = str(units[0])
+        if CRITICAL_UNIT.fullmatch(re.sub(r"\.(service|socket|timer)$", "", u)) or u.endswith(".target"):
+            return R("%s %s (a unit the machine's login, network or logging depends on)" % (u, acts[0]), "found-systemctl-critical", "found", "init script " + str(acts[0]), u)
+    return None
+
+
+def _only_dq_words(p):
+    """p408p2: every RAW word of the command that mentions the expansion P is exactly `"P"` (and there is one): substring counts were fooled by `""$P""` (empty quotes around an unquoted word)."""
+    try:
+        lex = shlex.shlex(CTX.get("cmd", "").replace("\\\n", " ").replace("\n", " ; "), posix=False, punctuation_chars=True)
+        lex.whitespace_split = True
+        lex.commenters = ""
+        hits = [t for t in lex if p in t]
+    except ValueError:
+        return False
+    inner = p[2:-1] if p.startswith("${") else p[1:]
+    return bool(hits) and all(t in ('"' + p + '"', '"${' + inner + '}"') for t in hits)
 
 
 def check_kill(args):
@@ -1551,9 +1706,12 @@ def check_kill(args):
             extra += a.startswith("-") and len(a) > 1  # a second dash word before or among the operands
             pids.append(a)
         i += 1
+    pids = [str(x) for x in pids]
     zero = len(specs) == 1 and specs[0] in ("-0", "0") and not extra
+    zero = zero and all(not _unlit(p) or (re.fullmatch(r"\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)", p) and _only_dq_words(p)) for p in pids)  # p408p: only when every pid word is literal or ONE double-quoted expansion: an unquoted `$P` word-splits into more signal / pid words
     for p in pids:
-        if p in ("-1", "0"):
+        m = re.fullmatch(r"([+-]?)(\d+)", p)
+        if m and (m.group(1) == "-" or int(m.group(2)) == 0):  # p408p: any zero-padded / signed spelling of 0 (this process group), -1 (everyone) or a negative pid (a process group)
             return R("kill of pid %s (every process, or every process of this process group)" % p, "found-kill-all", "found", "kill " + p, "")
         if _unlit(p) and not zero and not re.fullmatch(r"\"?\$!\"?|%(?:\d+|[+-])", str(p)):  # p408m: a pid word that is not literal can expand to -1 (every process the user owns); `$!` (a child's positive pid) and job specs (%1 %+ %-) cannot
             return R("kill of a pid it cannot read (%s; it can expand to -1, every process the user owns)" % p, "unparsed-pid", "unparsed", "kill of a pid built at run time", str(p))
@@ -1563,10 +1721,9 @@ def check_kill(args):
 _SIGNAL_OPT = re.compile(r"-(?:\d+|SIG\w+|[A-Z]{2,}\d*)")
 
 
-_PKILL_SEL_LONG = frozenset(("--euid", "--uid", "--user", "--group", "--pgroup", "--parent", "--session", "--terminal"))
+_PKILL_SEL_LONG = frozenset(("--euid", "--uid", "--user", "--group", "--pgroup", "--parent", "--session", "--terminal", "--inverse", "--ns", "--nslist", "--cgroup"))
 _KILLALL_SEL_LONG = frozenset(("--user", "--process-group"))
-_PKILL_SEL_SHORT = r"[GgPsUutT]"
-_WIDE_PATTERN = re.compile(r"\^?\(*(?:(?:\.|\[[^\]]*\])[*+?]?)*\)*\$?")  # '' . .* .+ ^ $ ^.*$ [a-z] (.*): anchors and any-char atoms only, no literal character
+_PKILL_SEL_SHORT = r"[GgPsUutTv]"  # p408p: -v is the inverse match (everything BUT the pattern); a signal name (-USR1) is skipped before this is applied
 
 
 def check_pkill(prog, args):
@@ -1579,14 +1736,14 @@ def check_pkill(prog, args):
             regex = True
         sel = _PKILL_SEL_LONG if prog == "pkill" else _KILLALL_SEL_LONG
         # p408n: pkill selects by group / pgroup / parent / session / terminal / user (-G -g -P -s -t -U -u); killall by user / process group (-u -g). Any value: with no pattern they signal the whole selection.
-        by_user = a.split("=", 1)[0] in sel if a.startswith("--") else (a.startswith("-") and len(a) > 1 and not _SIGNAL_OPT.fullmatch(a) and re.search(_PKILL_SEL_SHORT if prog == "pkill" else r"[uUg]", a) is not None)
+        by_user = (len(a.split("=", 1)[0]) >= 3 and any(x.startswith(a.split("=", 1)[0]) for x in sel)) if a.startswith("--") else (a.startswith("-") and len(a) > 1 and not _SIGNAL_OPT.fullmatch(a) and re.search(_PKILL_SEL_SHORT if prog == "pkill" else r"[uUg]", a) is not None)
         if by_user:
             return R("%s by user, group, parent, session or terminal (%s: signals everything that selection owns)" % (prog, a), "found-kill-all", "found", prog + " -u", "")
     for a in positionals(args):
         if _unlit(a):
             return R("%s of a pattern it cannot read (%s; it can match every process)" % (prog, a), "unparsed-pid", "unparsed", "%s pattern built at run time" % prog, str(a))
-        if (prog == "pkill" or regex) and _WIDE_PATTERN.fullmatch(str(a)):  # p408n: a literal pattern that matches every process name
-            return R("%s with a pattern that matches every process (%r)" % (prog, a), "found-kill-all", "found", prog + " wide pattern", str(a))
+        if (prog == "pkill" or regex) and (str(a) == "" or re.search(r"[*?+|(){}\[\]^\\.]", str(a))):  # p408p: ANY regex metacharacter asks (`$` was asked above as a non-literal word; `.?`, `a*`, `x|.`, `(.)`, `.{0}` all match every name); only an all-literal pattern allows
+            return R("%s with a regular-expression pattern (%r: it can match every process)" % (prog, a), "found-kill-all", "found", prog + " regex pattern", str(a))
     return None
 
 
@@ -1595,6 +1752,7 @@ def check_system(prog, args):
     pos = positionals(args)
     if prog in ("systemctl", "service", "rc-service"):
         return check_systemd(prog, args)
+    prog = "groupdel" if prog == "delgroup" else prog  # p408p: Debian spelling
     if prog in ("userdel", "deluser", "groupdel") and any(_unlit(w) for w in pos):  # p408l: the account or group to remove is not literal
         return R("%s of a name it cannot read (%s)" % (prog, next(str(w) for w in pos if _unlit(w))), "unparsed-account", "unparsed", "%s of a name built at run time" % prog, next(str(w) for w in pos if _unlit(w)))
     if prog in ("sc", "net", "net1"):  # p408l: Windows service control: `sc stop|delete|config|failure|create SVC`, `net stop SVC` (query / qc / start are reads or starts)
@@ -1609,10 +1767,26 @@ def check_system(prog, args):
             low = ["/delete" if re.fullmatch(r"/d(e(l(e(t(e)?)?)?)?)?", x) else x for x in low]  # p408n: Windows net takes any unambiguous prefix of /delete
             if any(x in ("/delete", "/del") for x in low):
                 return R("%s %s ... /delete (removes an account, group, share or mapping)" % (prog, v), "found-net-delete", "found", "%s /delete" % prog, " ".join(str(x) for x in sp[:3]))
-            if v == "user" and len(sp) >= 2 and any(re.fullmatch(r"/act(i(v(e)?)?)?:(no?)", x) for x in low):
+            if v == "user" and len(sp) >= 2 and any(re.fullmatch(r"/ac(t(i(v(e)?)?)?)?:(no?)", x) for x in low):
                 return R("%s user /active:no (disables an account)" % prog, "found-net-delete", "found", "%s user /active:no" % prog, str(sp[1]))
             if v == "user" and len(sp) >= 3 and (str(sp[2]) == "*" or _unlit(sp[2])):
                 return R("%s user NAME with a password it cannot read (%s)" % (prog, sp[2]), "found-net-delete", "found", "%s user password" % prog, str(sp[1]))
+    if prog in ("killall5", "skill", "snice") and (args or prog == "killall5"):  # p408p: killall5 signals every process outside its session; skill / snice take a user, tty, command or pid selector (`skill nginx` may name a USER): any use asks
+        return R("%s (signals every process of a user, terminal or session)" % prog, "found-kill-all", "found", prog, " ".join(str(x) for x in args[:2]))
+    if prog == "invoke-rc.d":
+        return check_initd(pos[:1], pos[1:2])
+    if prog == "format":  # p408p: Windows format X: (erases the volume)
+        return R("format (erases a volume)", "found-win-destroy", "found", "format", " ".join(str(x) for x in args[:2]))
+    if prog == "diskpart":
+        return R("diskpart (partitions and wipes disks)", "found-win-destroy", "found", "diskpart", "")
+    if prog == "vssadmin" and any(str(x).lower() in ("delete", "resize") for x in args[:1]):
+        return R("vssadmin %s (removes the shadow copies)" % args[0], "found-win-destroy", "found", "vssadmin delete", " ".join(str(x) for x in args[1:3]))
+    if prog == "reg" and any(str(x).lower() in ("delete", "import", "restore", "load") for x in args[:1]):
+        return R("reg %s (changes the registry)" % args[0], "found-win-destroy", "found", "reg " + str(args[0]).lower(), " ".join(str(x) for x in args[1:3]))
+    if prog in ("del", "erase", "rd"):  # p408p: Windows del / erase / rd: literal RELATIVE names with no switch (`del a.txt`) allow; any switch (/f /s /q), wildcard, drive, absolute or parent path asks
+        bad = next((x for x in args if _unlit(x) or re.match(r"[/\\]|\.\.|[A-Za-z]:", str(x)) or "\\" in str(x) or "/" in str(x)), None)
+        if bad is not None or not args:
+            return R("%s of %s (a switch, wildcard, drive or path outside the working directory)" % (prog, bad), "found-win-destroy", "found", prog, str(bad or ""))
     if prog == "userdel" and ("r" in shorts or "f" in shorts or {"--remove", "--force"} & longs):
         return R("userdel -r (deletes the account's home directory and mail)", "found-userdel", "found", "userdel -r", " ".join(pos[:2]))
     if prog == "deluser" and {"--remove-home", "--remove-all-files"} & longs:
@@ -1704,6 +1878,8 @@ def check_program_base(argv, cwd, via_xargs, assigned):
         return check_rm(args, via_xargs, assigned, cwd)
     if prog == "git":
         return check_git(args, cwd, via_xargs)
+    if "/init.d/" in str(argv[0]) or "/rc.d/" in str(argv[0]):  # p408p: /etc/init.d/NAME ACTION, /etc/rc.d/NAME ACTION, /usr/local/etc/rc.d/NAME ACTION
+        return check_initd([prog], args[:1])
     if prog in ("docker", "podman", "nerdctl"):
         return check_docker(args, via_xargs)
     if prog == "docker-compose":
@@ -3575,7 +3751,7 @@ def indirect_exec_word(text, feeds, depth=0):
                             return r
         elif hb in _ALWAYS_ASK_HEADS:
             return hb
-        elif hb == "busybox":
+        elif hb in ("busybox", "toybox"):
             if not args or os.path.basename(str(args[0])).casefold() not in _BUSYBOX_READONLY:
                 return hb
         elif hb == "ssh":
@@ -3898,6 +4074,7 @@ def decide(command, cwd=None):
     if os.environ.get("DESTRUCTIVE_GUARD_DISABLE") == "1":
         return None
     cwd = cwd or os.getcwd()
+    CTX["cmd"] = command  # p408p: the raw text, for the one rule that must tell `"$P"` from `$P` (the tokenizer drops the quotes)
     # Raw-text triggers (an EXTRA trigger, ORed with the parsed ones the analysis sets as it walks the command).
     CTX["git_moved"] = bool(re.search(r"GIT_DIR|GIT_WORK_TREE|(?<![\w-])-C(?![\w-])|--git-dir|--work-tree", command))
     CTX["sudo"] = bool(re.search(r"(?<![\w-])(sudo|doas)(?![\w-])", command))
