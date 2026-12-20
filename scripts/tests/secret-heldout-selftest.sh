@@ -7,6 +7,8 @@
 #   HELDOUT_OWNER=1. MUTATIONS: a generator that drops the decoys makes the precision check RED (a flag-everything scanner reads
 #   precision 50% with the decoys and 100% without); a toy that flags everything is RED on the toy-precision check; a toy that
 #   flags nothing is RED on the toy-recall check; a seed-ignoring generator is RED on the seed-varies check.
+#   measure.sh: HELDOUT_CASE_TIMEOUT kills a hung scanner (exit 6, nothing left behind); SIGTERM leaves no temp dir, worker or scanner;
+#   exit 7 is per case id (a double run plus a skip is refused); each has a RED mutant (no timeout, trap without kills, sum-only check).
 # One line per case, then "N ok, M failed". Exit 0 | 1.
 # provenance: candidate (ttl 2027-06-30) -- pinning: false; the generator's shapes follow SecretBench / Meli, the toy is a spec-derived stand-in.
 set -uo pipefail
@@ -221,6 +223,62 @@ cp "$S/mut/measure.sh" "$S/mut/measure-skip.sh"
 sed 's#\[\[ "\$processed" -eq "\${\#cases\[@\]}" \]\] ||.*$#:#' "$S/mut/measure-skip.sh" > "$S/mut/measure.sh"
 check "the count-check mutation really removed the guard" 1 "$(grep -c 'exit 7; }' "$S/mut/measure.sh" | awk '{print ($1==0)?1:0}')"
 check "MUTANT dropping the count check: the skipping worker no longer exits 7 (RED on the exit-7 check)" 0 "$(jm 4 "$P/jit.sh" "$S/mut/measure.sh" >/dev/null; echo $?)"
+
+# ---- per-case timeout, signal cleanup, per-case exit 7 (validator findings); stub sleeps are <= 5 s and every recorded pid is reaped ---------
+H="$T/hd"; mkdir -p "$H/tmp" "$H/A" "$H/B"; : > "$H/pids"
+# a stub scanner: records its pid, the first HANG_SLOTS calls (across all workers) exec `sleep 5`, the rest exit 0 at once
+for d in A B; do
+  printf '#!/usr/bin/env bash\necho $$ >> "%s/pids"\nfor i in $(seq 1 "${HANG_SLOTS:-1}"); do mkdir "%s/slot.%s.$i" 2>/dev/null && exec sleep 5; done\nexit 0\n' "$H" "$H" "$d" > "$H/$d/stub.sh"
+done
+alive_rec() { local n=0 p; while read -r p; do [[ -n "$p" ]] && kill -0 "$p" 2>/dev/null && n=$((n + 1)); done < "$H/pids"; echo "$n"; }
+strays() { pgrep -f "$H/$1/stub.sh" | wc -l | tr -d ' '; }
+reap_rec() { local p; while read -r p; do [[ -n "$p" ]] && kill -KILL "$p" 2>/dev/null; done < "$H/pids"; : > "$H/pids"; }   # only pids the stubs recorded
+resetslots() { rmdir "$H"/slot.* 2>/dev/null; : > "$H/pids"; }
+tdirs() { ls "$H/tmp" | wc -l | tr -d ' '; }
+# (1) a hung scanner: HELDOUT_CASE_TIMEOUT=1 turns the hang into a scanner fault: exit 6 within seconds, count only, nothing left behind
+resetslots; t0=$SECONDS
+HELDOUT_CASE_TIMEOUT=1 HANG_SLOTS=1 TMPDIR="$H/tmp" bash "$hd/measure.sh" --jobs 4 --seed 387 --n 30 bash "$H/A/stub.sh" > "$H/a.out" 2>&1; ra=$?
+check "a hung scanner (sleep 5, HELDOUT_CASE_TIMEOUT=1) fails the run closed: exit 6" 6 "$ra"
+check "the hung scanner is cut off within a few seconds (not the 5 s sleep)" 1 "$([[ $((SECONDS - t0)) -lt 12 ]] && echo 1 || echo 0)"
+check "the hang stub really hung (its pid was recorded)" 1 "$([[ -s "$H/pids" ]] && echo 1 || echo 0)"
+check "after the timeout no recorded scanner pid is alive" 0 "$(alive_rec)"
+check "after the timeout no process carries the stub path (workers, wrappers, scanners)" 0 "$(strays A)"
+check "after the timeout no temp dir is left" 0 "$(tdirs)"
+check "the timeout message is a count only (no corpus path), no report" 0 "$(grep -c '/corpus/\|%\|^ALL' "$H/a.out")"
+check "HELDOUT_CASE_TIMEOUT=0 is refused (exit 2)" 2 "$(HELDOUT_CASE_TIMEOUT=0 bash "$hd/measure.sh" --seed 1 --n 30 true >/dev/null 2>&1; echo $?)"
+check "HELDOUT_CASE_TIMEOUT=abc is refused (exit 2)" 2 "$(HELDOUT_CASE_TIMEOUT=abc bash "$hd/measure.sh" --seed 1 --n 30 true >/dev/null 2>&1; echo $?)"
+mutm 's#t < tmo \* 5#t < tmo * 500000#'
+check "the no-timeout mutation really stretched the watchdog deadline" 1 "$(grep -c 't < tmo \* 5;' "$S/mut/measure.sh" | awk '{print ($1==0)?1:0}')"
+resetslots
+HELDOUT_CASE_TIMEOUT=1 HANG_SLOTS=1 TMPDIR="$H/tmp" bash "$S/mut/measure.sh" --jobs 4 --seed 387 --n 30 bash "$H/A/stub.sh" > "$H/a.out" 2>&1
+check "MUTANT without the timeout: the hung scanner no longer exits 6 (RED on the exit-6 check)" 0 "$?"
+reap_rec
+# (2) SIGTERM mid-run: measure.sh exits non-zero, removes its temp dir and leaves no worker, wrapper or scanner behind
+sigrun() { # sigrun MEASURE: start it with every worker hanging, TERM it once a scanner is up, wait; prints "rc alive strays tdirs"
+  local mp rc i; resetslots
+  HANG_SLOTS=4 TMPDIR="$H/tmp" bash "$1" --jobs 4 --seed 387 --n 30 bash "$H/B/stub.sh" > "$H/b.out" 2>&1 & mp=$!
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do [[ $(wc -l < "$H/pids") -ge 4 ]] && break; sleep 0.2; done
+  kill -TERM "$mp" 2>/dev/null; wait "$mp"; rc=$?
+  echo "$rc $(alive_rec) $(strays B) $(tdirs)"
+}
+sg="$(sigrun "$hd/measure.sh")"; reap_rec
+check "SIGTERM mid-run: measure.sh exits non-zero (143)" 143 "${sg%% *}"
+check "SIGTERM mid-run: no temp dir left, no recorded scanner pid alive, no stray process (alive/strays/tmpdirs)" "0 0 0" "${sg#* }"
+mutm 's#kill -KILL#:#g; s#kill -STOP#:#g'
+check "the no-kill-trap mutation really removed the kills" 1 "$(grep -c 'kill -KILL' "$S/mut/measure.sh" | awk '{print ($1==0)?1:0}')"
+sg="$(sigrun "$S/mut/measure.sh")"
+check "MUTANT trap without the kills: scanner pids or processes survive the SIGTERM (RED on the survivor check)" 1 "$([[ "${sg#* }" != "0 0 0" ]] && echo 1 || echo 0)"
+reap_rec
+# (3) per-case exit 7: a worker that runs one case twice and skips another balances the SUM, not the multiset
+mutm 's#c="\$(basename "\$d")"#k=$((${k:-0} + 1)); [[ "$w" == 0 \&\& "$k" == 1 ]] \&\& fd="$d"; [[ "$w" == 0 \&\& "$k" == 2 ]] \&\& d="$fd"; c="$(basename "$d")"#'
+check "the double-run-plus-skip mutation really changed the worker" 1 "$(grep -c 'd="\$fd"' "$S/mut/measure.sh" | awk '{print ($1>0)?1:0}')"
+cp "$S/mut/measure.sh" "$S/mut/measure-dup.sh"
+check "one case run twice and another skipped (sum balances): exit 7" 7 "$(bash "$S/mut/measure-dup.sh" --jobs 4 --seed 387 --n 60 true >/dev/null 2>&1; echo $?)"
+check "the double-run worker leaves no report" 0 "$(bash "$S/mut/measure-dup.sh" --jobs 4 --seed 387 --n 60 true 2>&1 | grep -c '%\|^ALL')"
+sed '/cmp -s "\$T\/got.txt"/d' "$S/mut/measure-dup.sh" > "$S/mut/measure.sh"
+check "the sum-only mutation really removed the per-case check" 0 "$(grep -c 'cmp -s' "$S/mut/measure.sh")"
+check "MUTANT sum-only check: the double-run-plus-skip worker is accepted (exit 0, RED on the exit-7 check)" 0 "$(bash "$S/mut/measure.sh" --jobs 4 --seed 387 --n 60 true >/dev/null 2>&1; echo $?)"
+check "the real measure.sh runs the same 60 cases clean (the exit-7 check is not blind)" 0 "$(bash "$hd/measure.sh" --jobs 4 --seed 387 --n 60 true >/dev/null 2>&1; echo $?)"
 
 # ---- score.py n=0: no division, NaN interval, "n/a (0 cases)"; mutants are RED ---------------------------------------------------------
 zero() { python3 -I -B -c "

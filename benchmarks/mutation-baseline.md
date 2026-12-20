@@ -164,7 +164,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `selftest-pool-selftest.sh` | 69 |
 | `service-python-gates-selftest.sh` | 177 |
 | `secret-rules-selftest.sh` | 37 |
-| `secret-heldout-selftest.sh` | 90 |
+| `secret-heldout-selftest.sh` | 111 |
 | `skill-audit-selftest.sh` | 173 |
 | `suite-inputs-check-selftest.sh` | 85 |
 | `suite-inputs-shards-selftest.sh` | 2 |
