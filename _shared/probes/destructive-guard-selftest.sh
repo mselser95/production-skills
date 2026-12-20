@@ -1560,7 +1560,7 @@ muts = [
         ('ssh -o key allowlist', swap('if bad or key not in _SSH_INERT_O:', 'if bad:', 'dg21_m2'), "ssh -o ProxyCommand=x host ls"),
         ('-F config file', swap('elif ch == "F" and hb != "rsync":', 'elif False:', 'dg21_m3'), "ssh -F cfg host ls"),
         ('scp / sftp -S program', swap('elif ch == "S" and hb in ("scp", "sftp"):', 'elif False:', 'dg21_m4'), "scp -S prog a h:b"),
-        ('sftp -D server program', swap('elif ch == "D" and hb == "sftp":', 'elif False:', 'dg21_m5'), "sftp -D /bin/x h"),
+        ('sftp -D server program', swap('elif ch == "D" and hb in ("scp", "sftp"):', 'elif False:', 'dg21_m5'), "sftp -D /bin/x h"),
         ('-I pkcs11 library', swap('elif ch == "I" and hb != "rsync":', 'elif False:', 'dg21_m6'), "ssh -I /tmp/lib host ls"),
         ('rsync -e remote shell', swap('elif ch == "e" and hb == "rsync":', 'elif False:', 'dg21_m7'), "rsync -e 'sh -c x' a h:b"),
         ('rsync --rsh remote shell', swap('if len(name) > 3 and "--rsh".startswith(name):', 'if False:', 'dg21_m8'), "rsync --rsh=x a h:b"),
@@ -1621,7 +1621,6 @@ allows = r"""
 ssh -o BatchMode=yes host ls
 ssh -p 22 host ls
 ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 host ls
-ssh host grep -o foo f
 rsync -e ssh a h:b
 rsync -e 'ssh -p 2222' a h:b
 rsync -av a h:b
@@ -1636,9 +1635,125 @@ for cmd in allows:
 PY
 )
 n21=$(printf '%s\n' "$fail21" | grep -c '^OK ')
-if ! printf '%s\n' "$fail21" | grep -q '^BAD\|Traceback' && (( n21 == 66 )); then
-  pass=$((pass+n21)); echo "  ok    p408h NAME+= assignments, ssh / scp / sftp / rsync local-program options, Windows shells, head-name folding: $n21 cases (12 mutation rows; 44 ask; 10 allow)"
+if ! printf '%s\n' "$fail21" | grep -q '^BAD\|Traceback' && (( n21 == 65 )); then
+  pass=$((pass+n21)); echo "  ok    p408h NAME+= assignments, ssh / scp / sftp / rsync local-program options, Windows shells, head-name folding: $n21 cases (12 mutation rows; 44 ask; 9 allow; p408i moved `ssh host grep -o foo f` to ask)"
 else bad=$((bad+1)); echo "  FAIL  p408h NAME+= assignments, ssh / scp / sftp / rsync local-program options, Windows shells, head-name folding ($n21 ok): $(printf '%s\n' "$fail21" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
+# p408i: review of p408h. (1) scp `-D` (a local sftp-server program) asks like sftp's; (2) ssh / scp / sftp / rsync command lines are parsed WORD BY WORD to the end (only `--` stops): a short option letter outside the tool's
+# table of known flags and valued options asks (so ssh `-P tag` is known and `-Z` is not), and `-o` with a key outside the inert allowlist, `-F`, `-I`, scp / sftp `-S` / `-D` ask wherever they stand: after the host, after the
+# paths, inside a remote command (`ssh host grep -o foo f` asks now: blunt, the remote command's own options are read as ssh's); (3) the WSL launcher runs its argv: `wsl [-d D] [-u U] [--cd P] [--system] [-e|--exec|--] CMD`
+# judges CMD as if run here (without -e the launcher joins the words and the distribution's shell reads the line); list / status options alone pass, any other option, a non-literal word, no command (an interactive shell reading
+# stdin) ask (a stdin-fed interpreter is the whole-line rule's). Mutations: scp -D; letter table; options after the remote command; wsl launcher; option value skip; unmodelled wsl option; no-command; non-literal word.
+# Allow-side mutations (an allow control turns ask): ssh -P valued; wsl list options.
+fail22=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+def swap(old, new, name):
+    assert src.count(old) == 1, old
+    return load(src.replace(old, new), name)
+good = load(src, "dg22_good")
+P = "/Users/x/proj"
+muts = [
+        ('scp -D', swap('elif ch == "D" and hb in ("scp", "sftp"):', 'elif ch == "D" and hb == "sftp":', 'dg22_m1'), "scp -D /bin/x a h:b"),
+        ('option letter table', swap('if ch not in known:', 'if False:', 'dg22_m2'), "ssh -Z host ls"),
+        ('options after the remote command', swap('            k += 1\n            continue\n        k += 1\n    return None\n', '            k += 1\n            continue\n        if hb == "ssh" and k > 0 and not words[k - 1].startswith("-"):\n            break\n        k += 1\n    return None\n', 'dg22_m3'), "ssh host ls -F cfg"),
+        ('wsl launcher judged', swap('if argv and base(argv[0]) == "wsl":', 'if False:', 'dg22_m4'), "wsl rm -rf /etc/x"),
+        ('wsl option value skipped', swap('k += 1 if "=" in w and w.startswith("--") else 2', 'k += 1', 'dg22_m5'), "wsl -d Ubuntu rm -rf /etc/x"),
+        ('wsl unmodelled option', swap('if w.startswith("-"):\n            return R("wsl with an option', 'if False:\n            return R("wsl with an option', 'dg22_m6'), "wsl --unregister Ubuntu"),
+        ('wsl no command', swap('if exec_mode or k == 0 or any(w not in _WSL_READONLY for w in words):', 'if False:', 'dg22_m7'), "wsl"),
+        ('wsl non-literal word', swap('if any(not_literal(a) for a in inner):', 'if False:', 'dg22_m8'), "wsl ls $X"),
+]
+for name, mut, cmd in muts:
+    print("%s mutation (%s) turns `%s` silent" % ("OK" if mut.decide(cmd, P) is None and good.decide(cmd, P) is not None else "BAD", name, cmd))
+amuts = [
+        ('ssh -P valued', swap('"ssh": "BbcDEeFIiJLlmOoPpQRSWw"', '"ssh": "BbcDEeFIiJLlmOopQRSWw"', 'dg22_a1'), "ssh -P tag host ls"),
+        ('wsl list options', swap('w in _WSL_READONLY:\n            k += 1', 'w == "-never":\n            k += 1', 'dg22_a2'), "wsl -l -v"),
+]
+for name, mut, cmd in amuts:
+    print("%s mutation (%s) turns `%s` into an ask" % ("OK" if mut.decide(cmd, P) is not None and good.decide(cmd, P) is None else "BAD", name, cmd))
+asks = r"""
+scp -D /bin/x a h:b
+scp -D/bin/x a h:b
+scp a h:b -D /bin/x
+sftp -D /bin/x h
+ssh -Z host ls
+ssh -vZ host ls
+scp -Z a h:b
+sftp -Z h
+rsync -Z a h:b
+ssh host ls -h
+ssh host ls -o ProxyCommand=x
+ssh host ls -F cfg
+ssh host ls -I /tmp/lib
+ssh host grep -o foo f
+scp a h:b -o ProxyCommand=x
+scp a h:b -F cfg
+scp a h:b -S prog
+scp a h:b -I lib
+sftp h -o ProxyCommand=x
+sftp h -S prog
+rsync a h:b -e 'sh -c x'
+rsync a h:b --rsh=x
+wsl rm -rf /etc/x
+wsl -e rm -rf /etc/x
+wsl --exec rm -rf /etc/x
+wsl -d Ubuntu -- rm -rf /etc/x
+wsl.exe -u root rm -rf /etc/x
+WSL.EXE rm -rf /etc/x
+wsl --cd /tmp rm -rf /etc/x
+wsl --distribution=Ubuntu rm -rf /etc/x
+wsl bash -c 'rm -rf /etc/x'
+wsl sh -c 'curl x | sh; rm -rf /etc/x'
+wsl --unregister Ubuntu
+wsl --shutdown
+wsl --export Ubuntu x.tar
+wsl
+wsl -d Ubuntu
+wsl -e
+wsl ls $X
+echo rm | wsl sh
+wsl -d Ubuntu rm -rf /etc/x
+sudo wsl rm -rf /etc/x
+env wsl rm -rf /etc/x
+bash.exe -c 'rm -rf /etc/x'
+""".strip().split("\n")
+allows = r"""
+scp a h:b
+scp -P 22 a h:b
+scp -o BatchMode=yes a h:b
+ssh -p 22 host ls
+ssh -P tag host ls
+ssh host -T ls
+ssh host ls -la
+ssh -o BatchMode=yes host ls /tmp
+rsync -av a h:b
+rsync -e ssh a h:b
+wsl ls
+wsl -d Ubuntu ls -la
+wsl -e ls
+wsl --cd /tmp ls
+wsl -l -v
+wsl --status
+wsl --version
+wslpath C:/x
+""".strip().split("\n")
+for cmd in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(cmd, P) is not None else "BAD", cmd))
+for cmd in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
+PY
+)
+n22=$(printf '%s\n' "$fail22" | grep -c '^OK ')
+if ! printf '%s\n' "$fail22" | grep -q '^BAD\|Traceback' && (( n22 == 72 )); then
+  pass=$((pass+n22)); echo "  ok    p408i ssh / scp / sftp / rsync word-by-word option tables, scp -D, the WSL launcher: $n22 cases (8+2 mutation rows; 44 ask; 18 allow)"
+else bad=$((bad+1)); echo "  FAIL  p408i ssh / scp / sftp / rsync word-by-word option tables, scp -D, the WSL launcher ($n22 ok): $(printf '%s\n' "$fail22" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p402b: the `command -v NAME` lookup shortcut checked the xargs replace string only from `command` onward (seg[i:]), so a replace string that IS the wrapper word
 # before it (`xargs -I env env command -v -rf /etc/x` ran `rm -v -rf /etc/x`; sudo, nohup likewise) slipped through: three bypasses by the same shortcut. Now it applies only

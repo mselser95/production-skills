@@ -3004,14 +3004,16 @@ _SSH_STDIN_OK = frozenset(("ls", "cat", "echo", "true", "uname", "hostname", "id
 _SSH_VALUED = ("-i", "-p", "-l", "-o", "-F", "-J", "-L", "-R", "-D", "-b", "-c", "-E", "-S", "-W", "-B", "-e", "-I", "-m", "-O", "-Q", "-w")
 _ALWAYS_ASK_HEADS = {"script", "expect", "watch", "parallel"}
 _SSH_INERT_O = frozenset(k.casefold() for k in ("Port", "User", "BatchMode", "StrictHostKeyChecking", "ConnectTimeout", "ServerAliveInterval", "ServerAliveCountMax", "IdentityFile", "IdentitiesOnly", "LogLevel", "Compression", "ConnectionAttempts", "UserKnownHostsFile", "PasswordAuthentication", "PubkeyAuthentication", "TCPKeepAlive", "AddressFamily"))  # p408h: the ONLY `-o` keys of ssh / scp / sftp that run nothing local (an allowlist: ProxyCommand, LocalCommand, PermitLocalCommand, KnownHostsCommand, Include, ... ask)
-_REMOTE_VALUED = {"ssh": "BbcDEeFIiJLlmOopQRSWw", "scp": "cDFiJloPSX", "sftp": "BbcDFiJloPRSsX", "rsync": "eBTMf@"}
+_REMOTE_FLAGS = {"ssh": "1246AaCfGgKkMNnqsTtVvXxYy", "scp": "12346ABCOpqRrsTv", "sftp": "12464AaCfNpqrsv", "rsync": "0468AaCcDdEFgHhIiJKkLlmNnOoPpqRrSstUuVvWXxyz"}  # p408i: the explicit per-tool tables of every short flag / valued option each client knows (OpenSSH / rsync usage lines); a letter in neither asks
+_REMOTE_VALUED = {"ssh": "BbcDEeFIiJLlmOoPpQRSWw", "scp": "cDFiJloPSX", "sftp": "BbcDFiJloPRSsX", "rsync": "eBTMf@"}
 _WINDOWS_SHELLS = frozenset(("cmd", "powershell", "pwsh", "powershell_ise"))
 _RSYNC_RSH_OK = re.compile(r"ssh(?: -p [0-9]+)?")
 
 
 def _remote_exec_asks(hb, args):
-    """p408h: options of ssh / scp / sftp / rsync that make the client run a LOCAL program (ProxyCommand, LocalCommand, KnownHostsCommand, -F config, scp / sftp -S, sftp -D, -I pkcs11, rsync -e / --rsh / --rsync-path), and the Windows
-    shells (cmd, powershell, pwsh), whose body is not shell the guard reads. Allowlists: an ssh `-o` key outside _SSH_INERT_O asks; rsync's shell is the literal `ssh` (optionally `-p N`)."""
+    """p408h / p408i: options of ssh / scp / sftp / rsync that make the client run a LOCAL program (ProxyCommand, LocalCommand, KnownHostsCommand, -F config, scp / sftp -S, scp / sftp -D, -I pkcs11, rsync -e / --rsh / --rsync-path), and the
+    Windows shells (cmd, powershell, pwsh), whose body is not shell the guard reads. Allowlists, over EVERY word of the command line (an option may follow the host, the paths, even a remote command; getopt may permute): a short option letter
+    outside the tool's table asks, an ssh `-o` key outside _SSH_INERT_O asks, rsync's shell is the literal `ssh` (optionally `-p N`). Only `--` ends the options."""
     if hb in _WINDOWS_SHELLS:
         return hb + " (a Windows shell: its command language is not read here)"
     if hb not in _REMOTE_VALUED:
@@ -3019,7 +3021,7 @@ def _remote_exec_asks(hb, args):
     words = [str(a) for a in args]
     nl = [getattr(a, "nonlit", False) for a in args]
     valued = _REMOTE_VALUED[hb]
-    host_seen = False
+    known = valued + _REMOTE_FLAGS[hb]
     k = 0
     while k < len(words):
         a = words[k]
@@ -3043,6 +3045,8 @@ def _remote_exec_asks(hb, args):
             c = 1
             while c < len(a):
                 ch = a[c]
+                if ch not in known:
+                    return "%s with an option letter outside its table (-%s)" % (hb, ch)
                 if ch not in valued:
                     c += 1
                     continue
@@ -3059,8 +3063,8 @@ def _remote_exec_asks(hb, args):
                     return hb + " -F (a config file can set ProxyCommand)"
                 elif ch == "S" and hb in ("scp", "sftp"):
                     return hb + " -S (a program to run)"
-                elif ch == "D" and hb == "sftp":
-                    return "sftp -D (a local sftp-server program)"
+                elif ch == "D" and hb in ("scp", "sftp"):
+                    return hb + " -D (a local sftp-server program)"
                 elif ch == "I" and hb != "rsync":
                     return hb + " -I (a PKCS#11 library is loaded)"
                 elif ch == "e" and hb == "rsync":
@@ -3069,12 +3073,54 @@ def _remote_exec_asks(hb, args):
                 break
             k += 1
             continue
-        if hb == "ssh" and a and not a.startswith("-"):
-            if host_seen:
-                break  # the remote command starts here: its words are not ssh's options
-            host_seen = True
         k += 1
     return None
+_WSL_VALUED = frozenset(("-d", "--distribution", "-u", "--user", "--cd", "--distribution-id", "--shell-type"))
+_WSL_READONLY = frozenset(("-l", "--list", "-v", "--verbose", "--running", "--all", "-q", "--quiet", "--online", "-o", "--status", "--version", "--help", "-?"))
+
+
+def _wsl_inner(argv, cwd, depth, text):
+    """p408i: `wsl [-d D] [-u U] [--cd P] [--system] [-e|--exec|--] CMD ARGS`: the command is judged as if run here (`-e`: the words are the argv; otherwise the launcher joins them and the distribution's shell reads the line).
+    Listing / status options alone pass; any other option, a non-literal word, no command at all (an interactive shell reading stdin) or an inner interpreter on a stdin-fed line asks."""
+    words = [str(a) for a in argv[1:]]
+    k, exec_mode, opts = 0, False, 0
+    while k < len(words):
+        w = words[k]
+        if w == "--":
+            k += 1
+            break
+        if w in ("-e", "--exec"):
+            exec_mode = True
+            k += 1
+            break
+        if w in _WSL_VALUED or w.partition("=")[0] in _WSL_VALUED and w.startswith("--"):
+            opts += 1
+            k += 1 if "=" in w and w.startswith("--") else 2
+            continue
+        if w == "--system":
+            opts += 1
+            k += 1
+            continue
+        if w in _WSL_READONLY:
+            k += 1
+            continue
+        if w.startswith("-"):
+            return R("wsl with an option the guard does not model (%s)" % w, "unparsed-wsl", "unparsed", "a WSL management option", w)
+        break
+    inner = argv[1 + k:]
+    if opts:
+        CTX["cwd_moved"] = True
+    if not inner:
+        if exec_mode or k == 0 or any(w not in _WSL_READONLY for w in words):
+            return R("wsl with no command (an interactive shell that reads stdin)", "unparsed-wsl", "unparsed", "wsl with no command", "wsl")
+        return None
+    if any(not_literal(a) for a in inner):
+        return R("wsl command built at run time", "unparsed-wsl", "unparsed", "a wsl command built at run time", "wsl")
+    iw = [str(a) for a in inner]
+    line = " ".join(shlex.quote(x) for x in iw) if exec_mode else " ".join(iw)
+    return analyze(line, cwd, depth + 1)
+
+
 _MAKES = {"make", "gmake", "gnumake", "bmake"}
 
 
@@ -3626,6 +3672,10 @@ def analyze(text, cwd, depth=0):
                         break
                     if not a.startswith("-"):
                         break
+        if argv and base(argv[0]) == "wsl":  # p408i: the WSL launcher runs its argv (or, without -e, a command line through the distribution's shell): the inner command is judged here
+            why = _wsl_inner(argv, cwd, depth, text)
+            if why:
+                return why
         db_words.extend(orig_argv)
         # a here-string may be a script whatever reads it (a shell, `source`, `busybox sh`, `xargs sh`); only a reader that
         # just shows or filters it is exempt (the corpus labels `cat <<< 'rm -rf /' > notes.txt` allow)
