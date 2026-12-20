@@ -1534,6 +1534,112 @@ if ! printf '%s\n' "$fail20" | grep -q '^BAD\|Traceback' && (( n20 == 16 )); the
   pass=$((pass+n20)); echo "  ok    p408g ssh remote string: ANSI-C word, backslash, variable, newline: $n20 cases (2 mutation rows; 10 ask; 4 allow)"
 else bad=$((bad+1)); echo "  FAIL  p408g ssh remote string ANSI-C word ($n20 ok): $(printf '%s\n' "$fail20" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
+# p408h: (1) `NAME+=value` is an assignment word exactly like `NAME=value` (bash and zsh export it), so it reaches the environment allowlist and the loader prefixes in every place that
+# recognises an assignment (prefix words, `env`, `export` / `declare` / `typeset` / `local` / `readonly`); (2) ssh / scp / sftp options that run a LOCAL program (`-o` outside an inert-key
+# allowlist, `-F`, scp / sftp `-S`, sftp `-D`, `-I`) and rsync's remote shell (`-e` / `--rsh` anything but plain `ssh` / `ssh -p N`; `--rsync-path`) ask; (3) cmd / powershell / pwsh ask
+# (a command language the guard does not read; decided: always, not judged like `sh -c`); (4) ONE head-name helper (`base()`: basename, case folded, .exe/.com/.bat/.cmd stripped) serves
+# every program and wrapper lookup, so `SUDO`, `ENV`, `Bash`, `ssh.exe` are the programs they name.
+# Mutations (one per rule): += not an assignment; a folded head is judged a second time; -o allowlist; -F; scp -S; sftp -D; -I; rsync -e; rsync --rsh; rsync --rsync-path; Windows shells; head-name folding.
+fail21=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+def swap(old, new, name):
+    assert src.count(old) == 1, old
+    return load(src.replace(old, new), name)
+good = load(src, "dg21_good")
+P = "/Users/x/proj"
+muts = [
+        ('NAME+= is not an assignment word', swap(r'[A-Za-z0-9_]*\+?=")  # p408h', r'[A-Za-z0-9_]*=")  # p408h', 'dg21_m1'), "BASH_ENV+=/tmp/e bash x"),
+        ('ssh -o key allowlist', swap('if bad or key not in _SSH_INERT_O:', 'if bad:', 'dg21_m2'), "ssh -o ProxyCommand=x host ls"),
+        ('-F config file', swap('elif ch == "F" and hb != "rsync":', 'elif False:', 'dg21_m3'), "ssh -F cfg host ls"),
+        ('scp / sftp -S program', swap('elif ch == "S" and hb in ("scp", "sftp"):', 'elif False:', 'dg21_m4'), "scp -S prog a h:b"),
+        ('sftp -D server program', swap('elif ch == "D" and hb == "sftp":', 'elif False:', 'dg21_m5'), "sftp -D /bin/x h"),
+        ('-I pkcs11 library', swap('elif ch == "I" and hb != "rsync":', 'elif False:', 'dg21_m6'), "ssh -I /tmp/lib host ls"),
+        ('rsync -e remote shell', swap('elif ch == "e" and hb == "rsync":', 'elif False:', 'dg21_m7'), "rsync -e 'sh -c x' a h:b"),
+        ('rsync --rsh remote shell', swap('if len(name) > 3 and "--rsh".startswith(name):', 'if False:', 'dg21_m8'), "rsync --rsh=x a h:b"),
+        ('rsync --rsync-path', swap('if len(name) > 4 and "--rsync-path".startswith(name) and not "--rsh".startswith(name):', 'if False:', 'dg21_m9'), "rsync --rsync-path=x a h:b"),
+        ('Windows shells', swap('if hb in _WINDOWS_SHELLS:', 'if False:', 'dg21_m10'), "cmd /c dir"),
+        ('a folded head is judged a second time', swap('if nb != raw_base(argv[0]) and nb not in _SELF_FOLDING:', 'if False:', 'dg21_m12'), "RM -rf /etc/x"),
+        ('head-name folding', swap('return _pn(os.path.basename(str(tok).rstrip("/").replace("\\\\", "/")))', 'return os.path.basename(tok.rstrip("/")) if "/" in tok else tok', 'dg21_m11'), "SUDO rm -rf /etc/x"),
+]
+for name, mut, cmd in muts:
+    print("%s mutation (%s) turns `%s` silent" % ("OK" if mut.decide(cmd, P) is None and good.decide(cmd, P) is not None else "BAD", name, cmd))
+asks = r"""
+BASH_ENV+=/tmp/e bash x
+LD_PRELOAD+=/tmp/e ls
+GIT_PAGER+='x' git log
+GIT_ASKPASS+=x git fetch
+GIT_SSH_COM42ND+='x' git fetch
+EDITOR+=x vim f
+PYTHONSTARTUP+=x python3 a
+env BASH_ENV+=/tmp/e bash x
+export BASH_ENV+=/tmp/e
+declare -x LD_PRELOAD+=x
+ssh -o ProxyCommand='sh -c x' host ls
+ssh -oProxyCommand=x host ls
+ssh -vo ProxyCommand=x host ls
+ssh -o LocalCommand=x -o PermitLocalCommand=yes host ls
+ssh -o KnownHostsCommand=x host ls
+ssh -F cfg host ls
+ssh -Fcfg host ls
+ssh host -o ProxyCommand=x
+ssh -I /tmp/lib host ls
+scp -S prog a h:b
+scp -o ProxyCommand=x a h:b
+scp -F cfg a h:b
+sftp -S prog h
+sftp -D /bin/x h
+sftp -o ProxyCommand=x h
+rsync -e 'sh -c x' a h:b
+rsync -e 'ssh -o ProxyCommand=x' a h:b
+rsync -ae x a h:b
+rsync --rsh=x a h:b
+rsync --rsh 'ssh -o ProxyCommand=x' a h:b
+rsync --rsync-path=x a h:b
+cmd /c dir
+cmd.exe /k dir
+CMD /C dir
+powershell -c dir
+powershell.exe -Command dir
+pwsh -File x.ps1
+pwsh -EncodedCommand AAA
+SUDO rm -rf /etc/x
+RM -rf /etc/x
+Rm.exe -rf /etc/x
+ENV LD_PRELOAD=x ls
+Bash -c 'rm -rf /etc/x'
+ssh.exe host 'rm -rf /etc/x'
+""".strip().split("\n")
+allows = r"""
+ssh -o BatchMode=yes host ls
+ssh -p 22 host ls
+ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 host ls
+ssh host grep -o foo f
+rsync -e ssh a h:b
+rsync -e 'ssh -p 2222' a h:b
+rsync -av a h:b
+scp -P 22 a h:b
+FOO+=x make
+PATH_X+=1 ls
+""".strip().split("\n")
+for cmd in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(cmd, P) is not None else "BAD", cmd))
+for cmd in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
+PY
+)
+n21=$(printf '%s\n' "$fail21" | grep -c '^OK ')
+if ! printf '%s\n' "$fail21" | grep -q '^BAD\|Traceback' && (( n21 == 66 )); then
+  pass=$((pass+n21)); echo "  ok    p408h NAME+= assignments, ssh / scp / sftp / rsync local-program options, Windows shells, head-name folding: $n21 cases (12 mutation rows; 44 ask; 10 allow)"
+else bad=$((bad+1)); echo "  FAIL  p408h NAME+= assignments, ssh / scp / sftp / rsync local-program options, Windows shells, head-name folding ($n21 ok): $(printf '%s\n' "$fail21" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
 # p402b: the `command -v NAME` lookup shortcut checked the xargs replace string only from `command` onward (seg[i:]), so a replace string that IS the wrapper word
 # before it (`xargs -I env env command -v -rf /etc/x` ran `rm -v -rf /etc/x`; sudo, nohup likewise) slipped through: three bypasses by the same shortcut. Now it applies only
 # when nothing but assignments, keywords, `command` and the xargs words themselves stand in front of `command`; every other shape takes the normal checks and asks.

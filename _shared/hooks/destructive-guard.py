@@ -75,7 +75,8 @@ SQL_RE = re.compile(r"\bDROP\s+(TABLE|DATABASE|SCHEMA|KEYSPACE|TABLESPACE|COLUMN
                     r"|\.(deleteMany|remove)\s*\(\s*\{\s*\}\s*\)", re.I)
 DELETE_RE = re.compile(r"\bDELETE\s+FROM\s+(?:ONLY\s+)?[\w\"'`.\[\]]+", re.I)
 WHERE_RE = re.compile(r"\bWHERE\b(?!\s*(?:1\s*=\s*1|true)\b)", re.I)
-ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")  # p408h: `NAME+=v` is an assignment word exactly like `NAME=v` (bash and zsh export it)
+ASSIGN_PLAIN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")  # the literal-tracking sites (env of same-command assignments) read only `NAME=`: `NAME+=` appends, its old literal is stale
 HEX_ID = re.compile(r"^[0-9a-f]{12,64}$")
 GLOB_CHARS = set("*?[")
 SYSTEM_TOP = re.compile(r"^/[^/]*/?$")  # "/" or one component: /usr, /tmp, /home
@@ -507,6 +508,11 @@ def drop_redirects(seg):
 
 
 def base(tok):
+    """p408h: the ONE head-name helper: basename, case folded, a Windows executable suffix (.exe .com .bat .cmd) stripped (`SUDO`, `ENV`, `Bash`, `ssh.exe`, `C:\\x\\Bash.EXE`); every program / wrapper lookup goes through it."""
+    return _pn(os.path.basename(str(tok).rstrip("/").replace("\\", "/")))
+
+
+def raw_base(tok):
     return os.path.basename(tok.rstrip("/")) if "/" in tok else tok
 
 
@@ -521,7 +527,7 @@ def forget_rebound(seg, env):
     later use is unknown and asks."""
     words = [t for t in seg if isinstance(t, str)]
     lead = 0
-    while lead < len(words) and ASSIGN_RE.match(words[lead]):
+    while lead < len(words) and ASSIGN_PLAIN_RE.match(words[lead]):
         lead += 1
     for t in words[lead:]:  # `NAME=` / `NAME+=` / `NAME[i]=` in ANY later word: some builtin or wrapper may bind it
         m = re.match(r"([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?=", t)
@@ -1580,18 +1586,31 @@ def check_git_refs(sub, rest, longs, shorts, pos):
     return None
 
 
+_SELF_FOLDING = _SCHEDULERS | {"crontab"}  # p408h: these two names fold case / .exe inside their own lookups (_pn), so the folded second pass skips them
+
+
 def check_program(argv, cwd, via_xargs, assigned):
+    why = _check_program_once(argv, cwd, via_xargs, assigned)
+    if why or not argv:
+        return why
+    nb = base(argv[0])
+    if nb != raw_base(argv[0]) and nb not in _SELF_FOLDING:  # p408h: a head spelled `RM` / `Git.EXE` is the program it names (case-insensitive file systems, Windows hosts): judged a second time folded
+        return _check_program_once([nb] + list(argv[1:]), cwd, via_xargs, assigned)
+    return None
+
+
+def _check_program_once(argv, cwd, via_xargs, assigned):
     why = check_program_base(argv, cwd, via_xargs, assigned)
     if why or not argv:
         return why
     CTX["argv0"] = argv[0]
-    return check_extra(base(argv[0]), argv[1:], cwd, assigned)
+    return check_extra(raw_base(argv[0]), argv[1:], cwd, assigned)
 
 
 def check_program_base(argv, cwd, via_xargs, assigned):
     if not argv:
         return None
-    prog, args = base(argv[0]), argv[1:]
+    prog, args = raw_base(argv[0]), argv[1:]
     if prog == "rm":
         return check_rm(args, via_xargs, assigned, cwd)
     if prog == "git":
@@ -2984,6 +3003,78 @@ _SSH_REMOTE_META = re.compile(r"[;|&<>$`()\n*?\[\]\\]")
 _SSH_STDIN_OK = frozenset(("ls", "cat", "echo", "true", "uname", "hostname", "id", "whoami"))
 _SSH_VALUED = ("-i", "-p", "-l", "-o", "-F", "-J", "-L", "-R", "-D", "-b", "-c", "-E", "-S", "-W", "-B", "-e", "-I", "-m", "-O", "-Q", "-w")
 _ALWAYS_ASK_HEADS = {"script", "expect", "watch", "parallel"}
+_SSH_INERT_O = frozenset(k.casefold() for k in ("Port", "User", "BatchMode", "StrictHostKeyChecking", "ConnectTimeout", "ServerAliveInterval", "ServerAliveCountMax", "IdentityFile", "IdentitiesOnly", "LogLevel", "Compression", "ConnectionAttempts", "UserKnownHostsFile", "PasswordAuthentication", "PubkeyAuthentication", "TCPKeepAlive", "AddressFamily"))  # p408h: the ONLY `-o` keys of ssh / scp / sftp that run nothing local (an allowlist: ProxyCommand, LocalCommand, PermitLocalCommand, KnownHostsCommand, Include, ... ask)
+_REMOTE_VALUED = {"ssh": "BbcDEeFIiJLlmOopQRSWw", "scp": "cDFiJloPSX", "sftp": "BbcDFiJloPRSsX", "rsync": "eBTMf@"}
+_WINDOWS_SHELLS = frozenset(("cmd", "powershell", "pwsh", "powershell_ise"))
+_RSYNC_RSH_OK = re.compile(r"ssh(?: -p [0-9]+)?")
+
+
+def _remote_exec_asks(hb, args):
+    """p408h: options of ssh / scp / sftp / rsync that make the client run a LOCAL program (ProxyCommand, LocalCommand, KnownHostsCommand, -F config, scp / sftp -S, sftp -D, -I pkcs11, rsync -e / --rsh / --rsync-path), and the Windows
+    shells (cmd, powershell, pwsh), whose body is not shell the guard reads. Allowlists: an ssh `-o` key outside _SSH_INERT_O asks; rsync's shell is the literal `ssh` (optionally `-p N`)."""
+    if hb in _WINDOWS_SHELLS:
+        return hb + " (a Windows shell: its command language is not read here)"
+    if hb not in _REMOTE_VALUED:
+        return None
+    words = [str(a) for a in args]
+    nl = [getattr(a, "nonlit", False) for a in args]
+    valued = _REMOTE_VALUED[hb]
+    host_seen = False
+    k = 0
+    while k < len(words):
+        a = words[k]
+        if a == "--":
+            break
+        if hb == "rsync" and a.startswith("--"):
+            name, eq, val = a.partition("=")
+            if len(name) > 4 and "--rsync-path".startswith(name) and not "--rsh".startswith(name):
+                return "rsync --rsync-path"
+            if len(name) > 3 and "--rsh".startswith(name):
+                if not eq:
+                    val, bad = (words[k + 1], nl[k + 1]) if k + 1 < len(words) else ("", True)
+                    k += 1
+                else:
+                    bad = nl[k]
+                if bad or not _RSYNC_RSH_OK.fullmatch(val):
+                    return "rsync --rsh with a remote shell other than plain ssh"
+            k += 1
+            continue
+        if a.startswith("-") and len(a) > 1 and not a.startswith("--"):
+            c = 1
+            while c < len(a):
+                ch = a[c]
+                if ch not in valued:
+                    c += 1
+                    continue
+                if c + 1 < len(a):
+                    val, bad = a[c + 1:], nl[k]
+                else:
+                    val, bad = (words[k + 1], nl[k + 1]) if k + 1 < len(words) else ("", True)
+                    k += 1
+                if ch == "o" and hb != "rsync":
+                    key = re.split(r"[=\s]", val.strip().strip("'\"").strip(), 1)[0].casefold()
+                    if bad or key not in _SSH_INERT_O:
+                        return hb + " -o with an option outside the inert allowlist (it may run a local program)"
+                elif ch == "F" and hb != "rsync":
+                    return hb + " -F (a config file can set ProxyCommand)"
+                elif ch == "S" and hb in ("scp", "sftp"):
+                    return hb + " -S (a program to run)"
+                elif ch == "D" and hb == "sftp":
+                    return "sftp -D (a local sftp-server program)"
+                elif ch == "I" and hb != "rsync":
+                    return hb + " -I (a PKCS#11 library is loaded)"
+                elif ch == "e" and hb == "rsync":
+                    if bad or not _RSYNC_RSH_OK.fullmatch(val):
+                        return "rsync -e with a remote shell other than plain ssh"
+                break
+            k += 1
+            continue
+        if hb == "ssh" and a and not a.startswith("-"):
+            if host_seen:
+                break  # the remote command starts here: its words are not ssh's options
+            host_seen = True
+        k += 1
+    return None
 _MAKES = {"make", "gmake", "gnumake", "bmake"}
 
 
@@ -3255,6 +3346,9 @@ def indirect_exec_word(text, feeds, depth=0):
             return hb
         if feeds and _is_head_interp(hb) and not (hb == "crontab" and _crontab_lists([str(a) for a in args])):
             return hb  # a program on stdin runs: ex / vim / R / gdb / m4 ... as the head of any command of a stdin-fed line (`crontab -l | grep` only lists)
+        r = _remote_exec_asks(hb, args)
+        if r:
+            return r
         if hb == "git":
             r = _git_asks(args)
             if r:
@@ -3430,7 +3524,7 @@ def analyze(text, cwd, depth=0):
             return why
         # same-command literal assignments, applied to everything after them
         for t in seg:
-            m = ASSIGN_RE.match(t)
+            m = ASSIGN_PLAIN_RE.match(t)
             if not m:
                 break
             name, _, val = t.partition("=")
@@ -3454,14 +3548,14 @@ def analyze(text, cwd, depth=0):
             CTX["cwd_moved"] = True
         if argv and base(argv[0]) == "git" and any(a == "-C" or re.match(r"--(git-dir|work-tree)(=|$)", a) for a in argv[1:]):
             CTX["git_moved"] = True
-        if argv and not ASSIGN_RE.match(argv[0]) and not_literal(argv[0]) and not quoted_var_path(argv[0], body):
+        if argv and not ASSIGN_PLAIN_RE.match(argv[0]) and not_literal(argv[0]) and not quoted_var_path(argv[0], body):
             return R("command name not literal (%s)" % argv[0], "unparsed-command-name", "unparsed", "a command name built at run time", argv[0])
         # a cwd change hidden in a wrapper's option: unwrap() flags ANY option of sudo / doas / env / su / runuser;
         # find -execdir runs in each directory it visits
         if any(t == "--chdir" or t.startswith("--chdir=") for t in seg) or \
                 (argv and base(argv[0]) == "find" and "-execdir" in argv):
             CTX["cwd_moved"] = True
-        if argv and ASSIGN_RE.match(argv[0]) and not argv[1:]:
+        if argv and ASSIGN_PLAIN_RE.match(argv[0]) and not argv[1:]:
             continue
         why = check_program(argv, cwd, via_xargs, env)
         if not why and alt:
