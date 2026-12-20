@@ -16,7 +16,8 @@
 # The proposals file is validated whole BEFORE any tracing; any violation exits 2 with a specific message: a control char or CR,
 # an empty file, a row that is not <suite> TAB <paths> [TAB <reason>] (2 or 3 fields), a suite absent from the real tsv, a duplicate
 # suite row, an empty element, `.` as an element of a list, an absolute path, a `..` component, or a path that resolves (symlinks
-# included) outside --root. `@x` / `tool:x` elements are carried columns, not paths.
+# included) outside --root, or that is not canonical (leading/trailing whitespace, a trailing `/`, `./x`, `a//b`, `/./`: refused, not normalised).
+# A suite with more than one VERDICT line in the trace is UNVERIFIED (never the first one). The validation runs before the strace check. `@x` / `tool:x` elements are carried columns, not paths.
 # CONFIRMED needs the tracer line `VERDICT=ok` AND `reads=N` with N > 0 AND no UNDECLARED/UNRESOLVED line for the suite. The tracer
 # prints no read set; `ok` means every traced read is covered by the row (= the proposal plus carried columns), so subset-of-proposal
 # is the tracer's own verdict. UNTRACED, TRACE-FAULT*, NO-TRACE, reads=0 or no reads= are UNVERIFIED, never CONFIRMED.
@@ -40,8 +41,6 @@ root=$(cd "$root" 2>/dev/null && pwd -P) || die "no such root"
 tracer=${CONFIRM_TRACER:-$here/scripts/suite-inputs-check.sh}
 [ -n "$props" ] || die "--proposals FILE is required"
 [ -r "$props" ] || die "cannot read proposals $props"
-sb=${CONFIRM_STRACE_BIN:-strace}
-command -v "$sb" >/dev/null 2>&1 || die "strace is not installed (Linux only): confirmation needs a real trace, run this on a Linux host or in CI; nothing was confirmed"
 
 if ((${#suites[@]} == 0)); then
   while IFS= read -r s; do suites+=("$s"); done < <(awk -F'\t' '/^#/ || NF < 2 || $1 == "@tools" {next} {for (i = 2; i <= NF; i++) if ($i == ".") {print $1; break}}' "$real")
@@ -53,12 +52,12 @@ trap 'rm -rf "$S"' EXIT
 cp "$props" "$S/prop"
 
 bad() { echo "suite-inputs-confirm: invalid proposals: $*" >&2; exit 2; }
-# resolves the deepest existing ancestor of $root/$1 with pwd -P (symlinks followed) and demands it stays inside the root
+# realpath (every symlink followed, `..` normalised, a dangling link followed too) of $root/$1 must stay inside the root
+rp() { python3 -I -c 'import os,sys;print(os.path.realpath(sys.argv[1]))' "$1"; }
 inside() {
-  local p=$root/$1 d
-  while [ ! -e "$p" ] && [ ! -L "$p" ]; do p=${p%/*}; done
-  if [ -d "$p" ]; then d=$(cd "$p" 2>/dev/null && pwd -P) || return 1; else d=$(cd "${p%/*}" 2>/dev/null && pwd -P) || return 1; d=$d/${p##*/}; [ -L "$p" ] && { d=$(readlink "$p"); case $d in /*) ;; *) d=${p%/*}/$d ;; esac; }; fi
-  case $d in "$root" | "$root"/*) return 0 ;; *) return 1 ;; esac
+  local d r
+  d=$(rp "$root/$1") || return 1; r=$(rp "$root") || return 1
+  case $d/ in "$r"/*) return 0 ;; *) return 1 ;; esac
 }
 validate() {
   local n=0 ln line f s ps reason e seen=$'\n' nf
@@ -84,6 +83,10 @@ validate() {
         .) [ "$ps" = . ] && continue; bad "line $ln: '.' inside the path list of '$s'" ;;
         /*) bad "line $ln: absolute path '$e' for '$s'" ;;
       esac
+      case $e in
+        *[[:space:]] | [[:space:]]*) bad "line $ln: leading/trailing whitespace in '$e' for '$s'" ;;
+        */ | ./* | *//* | */./* | */.) bad "line $ln: non-canonical path '$e' for '$s' (trailing '/', './', '//' or '/./' are refused, not normalised)" ;;
+      esac
       case /$e/ in */../*) bad "line $ln: '..' component in '$e' for '$s'" ;; esac
       inside "$e" || bad "line $ln: '$e' for '$s' resolves outside the root"
     done < <(printf '%s' "$ps" | tr ';' '\n'; printf '\n')
@@ -91,6 +94,8 @@ validate() {
   ((n > 0)) || bad "the file holds no row"
 }
 validate
+sb=${CONFIRM_STRACE_BIN:-strace}
+command -v "$sb" >/dev/null 2>&1 || die "strace is not installed (Linux only): confirmation needs a real trace, run this on a Linux host or in CI; nothing was confirmed"
 
 # scratch tsv: the shared @tools row of the real tsv, then one row per proposal (carry-over columns from the real row)
 scratch=$S/scratch.tsv
@@ -120,9 +125,14 @@ else
   : >"$S/trace"
 fi
 
+# the UNDECLARED/UNRESOLVED lines of one suite, the suite compared as a plain string (never as a regex)
+undecl() { awk -v s="$1" '$1 ~ /^(UNDECLARED|UNRESOLVED)[A-Z-]*$/ && $2 == s' "$S/trace"; }
 nconf=0
 for s in "${traced[@]+"${traced[@]}"}"; do
-  vline=$(grep -F "suite-inputs: $s: VERDICT=" "$S/trace" | head -n 1)
+  vlines=$(grep -F "suite-inputs: $s: VERDICT=" "$S/trace")
+  nv=$(printf '%s' "$vlines" | grep -c .)
+  if ((nv > 1)); then echo "UNVERIFIED $s (${nv} verdict lines): the tracer gave more than one verdict for this suite"; continue; fi
+  vline=$vlines
   verdict=$(printf '%s' "$vline" | sed -n 's/.*VERDICT=\([A-Za-z-]*\).*/\1/p')
   case $verdict in
     ok)
@@ -130,7 +140,7 @@ for s in "${traced[@]+"${traced[@]}"}"; do
       if [ -z "$nreads" ] || ((nreads == 0)); then
         echo "UNVERIFIED $s (ok with reads=${nreads:-none}): a pass that read no repo file proves nothing"; continue
       fi
-      if grep -Eq "^(UNDECLARED|UNRESOLVED)[A-Z-]* $s " "$S/trace"; then
+      if undecl "$s" | grep -q .; then
         echo "KEEP-DOT $s (reads outside the proposal): the proposal is too narrow, the row stays '.'"; continue
       fi
       nconf=$((nconf + 1))
@@ -138,7 +148,7 @@ for s in "${traced[@]+"${traced[@]}"}"; do
       awk -F'\t' -v s="$s" '$1 == s {print; exit}' "$scratch" | sed 's/^/  /' ;;
     UNDECLARED-READ | UNDECLARED-TOOL)
       echo "KEEP-DOT $s ($verdict): the proposal is too narrow, the row stays '.'"
-      grep -E "^(UNDECLARED|UNRESOLVED)[A-Z-]* $s " "$S/trace" | sed 's/^/  /' ;;
+      undecl "$s" | sed 's/^/  /' ;;
     UNTRACED | TRACE-FAULT | NO-TRACE | *)
       echo "UNVERIFIED $s (${verdict:-no verdict}): the tracer gave no pass or fail for this row" ;;
   esac
