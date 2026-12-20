@@ -3169,14 +3169,14 @@ def _remote_exec_asks(hb, args):
     nl = [getattr(a, "nonlit", False) for a in args]
     valued = _REMOTE_VALUED[hb]
     known = valued + _REMOTE_FLAGS[hb]
-    if hb in ("ssh", "scp", "sftp", "rsync"):  # p408o2: rsync too; p408o: a word the shell expands at run time may BE an option (`ssh $OPTS host`, `-p $P`, `scp $O a h:b`: `-oProxyCommand=...`): ssh asks on any before the remote command, scp / sftp on any bare expansion (no literal `/` or `:`)
+    if hb in ("ssh", "scp", "sftp", "rsync"):  # p408o2: rsync too; p408o: a word the shell expands at run time may BE an option (`ssh $OPTS host`, `-p $P`, `scp $O a h:b`: `-oProxyCommand=...`): ssh asks on any before the remote command, scp / sftp on any word that starts with an expansion
         if hb == "ssh":
             hi = _ssh_host_index(args)
             ci = len(args) if hi is None or hi < 0 else _ssh_cmd_index(args, hi)
             ci = len(args) if ci is None else ci
             bad_nl = any(nl[x] for x in range(min(ci, len(args))))
         else:
-            bad_nl = any(nl[x] and _starts_expanded(args[x]) and (hb != "rsync" or "/" in words[x] or ":" in words[x]) for x in range(len(args)))  # rsync: only the words the older rule let through (a bare `$CMD` after sudo is p346b's row, which pins it allowed)
+            bad_nl = any(nl[x] and _starts_expanded(args[x]) for x in range(len(args)))  # p408o3: rsync like scp / sftp, no `/` or `:` restriction (`rsync $O h:y` may be `-e 'sh -c ...'`)
         if bad_nl:
             return hb + " with an option word the shell expands at run time (it may be -oProxyCommand=...)"
     k = 0

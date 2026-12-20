@@ -418,7 +418,7 @@ H3 = [('if not why and (inexact or (alt is None and (stopped or', 'if not why an
 H4 = [("if replstr and xargs_end is not None and any(r in w for w in seg[xargs_end:] for r in replstr):", "if replstr and xargs_end is not None and any(r in w for w in seg[xargs_end + 1:] for r in replstr):")]
 H5 = [('return bool({"n", "i"} & {clobber_last(opts)})', 'return bool({"n", "i", "--no-clobber", "--interactive"} & set(opts))')]
 rows = [("1 sudo --user git", 'sudo --user git $CMD -rf /etc/x', H1),
-        ("1 sudo --group rsync", 'sudo --group rsync $CMD -rf /etc/x', H1),
+        ("1 sudo --group git", 'sudo --group git $CMD -rf /etc/x', H1),
         ("1 stdbuf --output git", 'stdbuf --output git $CMD -rf /etc/x', H1),
         ("1 xargs --max-args git", 'xargs --max-args git $CMD -rf /etc/x', H1),
         ("1 nice --adjustment git", 'nice --adjustment git $CMD -rf /etc/x', H1),
@@ -1875,7 +1875,7 @@ else bad=$((bad+1)); echo "  FAIL  p408k non-literal unit / action asks ($n24 ok
 
 # p408l: three silent shapes (guard-fuzz follow-ups): a docker / podman / nerdctl subcommand that is not literal (`docker $V prune`), Windows service control (`sc stop|delete|config|failure|create`, `net stop`), and
 # userdel / groupdel / deluser with a name that is not literal. (`kill $P` / `pkill $N` were pinned silent here; p408m makes them ask, so those two allow rows moved there.)
-# The p346b row `sudo --group docker $CMD` named the group `docker`, which now asks by itself and no longer proved the --group arity: it names `rsync` (same proof: a checked program name is where the reverted arity lands, and `docker` no longer separates the two).
+# The p346b row `sudo --group docker $CMD` named the group `docker`, which now asks by itself and no longer proved the --group arity: it names `git` (same proof as the `--user git` row: the reverted arity lands on a program that does not ask by itself; p408o3 left `rsync` because a bare expansion after rsync now asks, so rsync no longer separates the two either).
 # Mutations: the docker subcommand check, the sc / net action list, the account-name check, the sc non-literal action check.
 fail25=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
 import importlib.util, os, sys
@@ -2281,6 +2281,7 @@ legacy = legacy.replace("if not why and via_xargs and argv and not xrepl:", "if 
 muts = {
     "global": drift(load(legacy, "dg29_global")),
     "first": load(sub('nl[x] and _starts_expanded(args[x])', 'nl[x] and "/" not in words[x] and ":" not in words[x]'), "dg29_first"),
+    "rsyncbare": load(sub('nl[x] and _starts_expanded(args[x]) for x', 'nl[x] and _starts_expanded(args[x]) and (hb != "rsync" or "/" in words[x] or ":" in words[x]) for x'), "dg29_rsyncbare"),
     "xremote": load(sub("        if via_xargs and any(x and base(x[0]) in _REMOTE_VALUED for x in (argv, alt)):", "        if False:").replace("        if hb in _REMOTE_VALUED and any(base(w) == \"xargs\" for w in words[:i]):", "        if False:"), "dg29_xremote"),
     "indirect": load(sub("        if hb in _REMOTE_VALUED and any(base(w) == \"xargs\" for w in words[:i]):", "        if False:"), "dg29_indirect"),
 }
@@ -2290,6 +2291,9 @@ rsync $O/x h:y
 sftp ${O}x host
 scp $H:x h:b
 rsync -a ${O}x/ h:y
+rsync $O h:y
+rsync $O a b
+rsync -a $O h:y
 ssh $H:22 host
 echo h | xargs ssh
 echo h | xargs scp a h:b
@@ -2304,18 +2308,21 @@ allows = r"""scp ./$F h:b
 scp a h:$P
 rsync ./$X h:y
 rsync -a x host:$P
+rsync -a ./$F h:y
+rsync -a src/ h:dst/
 sftp host
 scp a$X h:b
 """.strip().split("\n")
 def which(c):
     if "xargs" in c and ("ssh" in c or "scp" in c or "sftp" in c or "rsync" in c): return "xremote"
     if "xargs" in c: return "global"
+    if c in ("rsync $O h:y", "rsync $O a b", "rsync -a $O h:y"): return "rsyncbare"
     return "first"
 for c in asks:
     print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
 for c in allows:
     print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
-for k in ("first", "xremote", "global"):
+for k in ("first", "rsyncbare", "xremote", "global"):
     n = sum(1 for c in asks if which(c) == k and muts[k].decide(c, P) is None)
     print("%s mutation %s turns %d row(s) silent" % ("OK" if n else "BAD", k, n))
 # the indirect-exec walker is a second line of defence on a stdin-fed line
@@ -2330,7 +2337,7 @@ PY
 n29=$(printf '%s\n' "$fail29" | grep -c '^OK ')
 echo "$fail29" | head -40 > "$tmp/fail29.txt"
 if ! printf '%s\n' "$fail29" | grep -q '^BAD\|Traceback' && (( n29 >= 25 )); then
-  pass=$((pass+n29)); echo "  ok    p408o2 xargs flag returned not global, first-character expansion rule, ssh / scp / sftp / rsync behind xargs ask: $n29 cases (4 mutation rows)"
+  pass=$((pass+n29)); echo "  ok    p408o2 xargs flag returned not global, first-character expansion rule, ssh / scp / sftp / rsync behind xargs ask: $n29 cases (5 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408o2 ($n29 ok): $(printf '%s\n' "$fail29" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
