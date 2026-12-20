@@ -4154,3 +4154,27 @@ bypass counts, seeds, timings) are from the dispatch brief and NOT re-read from 
 - Process (brief): a validator briefly wrote 9 files into a worktree (removed); one agent ran `git stash` (popped); the Sonnet weekly limit hit ~05:00 Dec 19, 4 agents resumed after re-login.
 - Open owner decisions: those of batch 89, plus (8) approve 7bee6f8a's edit of the existing `secret-rules-selftest.sh` (7bee6f8a exists; its subject is "close the scanner bypasses ... review of 40a36993");
   (9) SecretBench data agreement; (10) CI install of zsh/dash/bubblewrap. (brief)
+
+## Batch 91 (2026-12-20) — guard p407/p408/p396c, scanner depth, eval cost, weights, cards, input closure, harness, bench
+Source: commit subjects of each sha below (all verified present with `git cat-file -t`; all parked, none on master). Figures not in a subject (case counts, heldout, fuzz,
+timings, bench percentages) are from the dispatch brief and NOT re-read from a note or log by this entry. (brief)
+- Master still RED at 388940f0; the fix is p347 and awaits the owner. (brief)
+- Guard stack: p407 6952845e (awk/sed program rules are allowlists over shell-tokenised words) and cec9260c (awk/sed words fully literal; per subject). Brief: redirections dropped, sed `e` after an
+  address, 2111 cases, heldout 447 -> 453. p408 6dad87ce (tokenizer: pending redirection cleared at command end, descriptor digits), 1cc6627a (sed grammar: file names end at first newline, no
+  backslash-newline outside a/i/c), c8f490c0 (any line with a multi-digit descriptor before a redirection asks); subjects. Brief: single-digit fd only, multi -e refusals. 2d78cc7c (indirect
+  execution: `.`/source behind wrappers, git -c / config / exec options, find -exec ...; subject). Brief: sudo+interpreter, vim -c '!', watch/parallel/script/expect, 2396 cases, heldout 453 -> 454, fuzz 0.
+  Review found 8 more allowlist gaps in 2d78cc7c (gc.recentObjectsHook, EDITOR/PAGER, include.path, abbreviated long options, wrapper head parsing, vim commands, git config read exemption,
+  crontab); fix queued after the running validator. (brief) p396c 0afbed25 (INDIRECT EXECUTION ask class; subject). Brief: 0 decision changes over 8535, 2413 cases.
+  Release-gate validator of d6dba630: 0 regressions vs master over 7797 rows; the stack adds 529 asks vs master (heldout 307 -> 442). (brief)
+- Scanner: p400 e658acec -> ec4c6b2a (tar.gz counts as ONE depth level; subject of ec4c6b2a). Brief: JVM OCI chain scanned, 493 cases, scanner not shipped to templates.
+- Eval cost: p385 c4c38f6d (realpath'd single ledger) -> 4596bcb9 (eval-cost-selftest 75 -> 20 s) -> d3d4f7a0 (ledger keyed by the prereg's sha256 in one central state dir; subjects).
+  Brief: children close the lock fd, network/symlink state dir refused, 108 cases.
+- Weights: p380 be5233ca -> 1f9b4b65 (one strict weights rule for every reader) -> 69278578 (evalsel loads the validator from its OWN checkout); subjects. Brief: one validation for 11 readers, 42-row parity.
+- Cards: p381 74c5d0ee (2 redirected Artifact Registry rows point at docs.cloud.google.com) -> df59ea78 (four doc figures with no source count become `none:`); subjects. Brief: 19 ok / 0 findings.
+- Input closure: p390 964e563d (follow every sourced/executed file regardless of name; command allowlist; subject). Brief: narrowable 18 -> 0 of 190 once sourced cores are followed;
+  recommendation: retire the static proposer, keep strace measurement.
+- Harness: p403 cedd33e5 (Linux proof observes isolation from outside; subject). Brief: non-vacuous, argv mutations, sha pin fails, trailing record flagged; Linux still never run;
+  must land after the guard stack with a ratchet re-record.
+- Bench: p406 94af7ef9 (scanners A/B/C on default and secretbench-mix corpus; subject). Brief: A master toml 76.7/79.5 -> mix 84.6/78.1; B p400 rules 92.5/81.3 -> 89.4/78.9;
+  C full scanner = B recall, slower; corpus has no archives so C's value is unmeasured.
+- Process (brief): Sonnet weekly limit hit; re-login 2026-12-20; 4 agents resumed.
