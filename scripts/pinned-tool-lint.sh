@@ -13,9 +13,9 @@
 # owner/repo has a tool name as a `-`//-separated component (koalaman/shellcheck-precommit, reviewdog/action-actionlint) is a hit too.
 # LIMIT: literal bare names only; indirection is out of scope (a variable, `g${x}itleaks`, `$a$b`, a glob `gitlea[k]s`, string concatenation in
 # python); the runtime guarantee is `pinned-tool.sh`'s, not the lint's. The selftest lists those spellings as EXPECTED-MISS so a future fix flips them.
-# benchmarks/pinned-tool-allow.tsv: file<TAB>tool<TAB>reason[<TAB>count] (reason required; count = the most hits the row excuses, the lint fails when
+# benchmarks/pinned-tool-allow.tsv: file<TAB>tool<TAB>reason[<TAB>count[<TAB>codecap]] (codecap = the most hits on NON-comment physical lines (^\s*#), a comment mention cannot pay for a real call; reason required; count = the most hits the row excuses, the lint fails when
 # the file has MORE, so a new real call in a listed file is not hidden); a row that matches no hit is itself a FAIL (a stale excuse).
-# --counts prints "file<TAB>tool<TAB>hits" for every allowlisted pair (how the count column is filled).
+# --counts prints "file<TAB>tool<TAB>hits<TAB>code-line-hits" for every allowlisted pair (how the count and code-cap columns are filled).
 # Exit 0 clean | 1 unexplained hit, stale allow row or count exceeded | 2 usage / unreadable / empty reason / bad count.
 # provenance: candidate (ttl 2027-06-30) -- pinning: false
 set -uo pipefail
@@ -39,11 +39,13 @@ TOOLS='gitleaks|actionlint|shellcheck'
 # pinned-tool.sh (`pinned-tool.sh gitleaks`), which is stripped first. A false positive (echo text, a workflow install step) goes to the allowlist with a reason.
 # The matching itself is the awk program below (RE built from TOOLS).
 declare -A okrow; declare -A used; declare -A cnt; declare -A occ
-while IFS=$'\t' read -r f t r c _; do
+declare -A kcap; declare -A kocc
+while IFS=$'\t' read -r f t r c cc _; do
   [[ -z "${f// }" || "$f" == \#* ]] && continue
   [[ -n "${t:-}" && -n "${r// }" ]] || { echo "pinned-tool-lint: allowlist row for '$f' has no tool or no reason (a reason is required)" >&2; exit 2; }
   if [[ -n "${c// }" ]]; then [[ "$c" =~ ^[0-9]+$ ]] || { echo "pinned-tool-lint: allowlist row '$f $t' has a count '$c' that is not an integer" >&2; exit 2; }; cnt["$f|$t"]=$c; fi
-  okrow["$f|$t"]=1; used["$f|$t"]=0; occ["$f|$t"]=0
+  if [[ -n "${cc// }" ]]; then [[ "$cc" =~ ^[0-9]+$ ]] || { echo "pinned-tool-lint: allowlist row '$f $t' has a code cap '$cc' that is not an integer" >&2; exit 2; }; [[ -n "${cnt["$f|$t"]:-}" ]] || { echo "pinned-tool-lint: allowlist row '$f $t' has a code cap but no total count" >&2; exit 2; }; kcap["$f|$t"]=$cc; fi
+  okrow["$f|$t"]=1; used["$f|$t"]=0; occ["$f|$t"]=0; kocc["$f|$t"]=0
 done < "$allow"
 # the files: tracked ones when ROOT is a git root, else every file (a planted tree); then by name, by directory, or by a shell/python shebang.
 # The list is NUL-delimited end to end (git ls-files -z / find -print0: git quotes a non-ASCII or odd name otherwise and the file would be skipped);
@@ -78,8 +80,17 @@ cat "$W/named.z" "$W/shebang.z" > "$W/files.z"; nfiles=$((nnamed+nshebang))
 # awk: scan every physical line AND the backslash-joined logical line, print one row per tool found (original text, the quote-split-undone text,
 # or a `uses:` owner/repo component). The #M:<rule> tags mark the single line the selftest mutates to prove each rule load-bearing.
 PROG='
+function filesuf(s,   o, e, c) {   # `<tool>.<real file suffix>` is a file name; `gitleaks.detect`, `gitleaks.shx` are not
+  o = ""
+  while (match(s, "(" tools ")\\.(sh|py|toml|yaml|yml|json|md|txt|exe|tsv|tar)")) {
+    e = RSTART + RLENGTH; c = substr(s, e, 1)
+    if (c ~ /[A-Za-z0-9_]/) { o = o substr(s, 1, e - 1); s = substr(s, e); continue }
+    o = o substr(s, 1, RSTART - 1) "FILE."; s = substr(s, e)
+  }
+  return o s
+}
 function strip(s) {
-  gsub("(" tools ")\\.[A-Za-z]", "FILE.", s)
+  s = filesuf(s)
   gsub("pinned-tool\\.sh[\"\047]?[[:space:]]+[\"\047]?(" tools ")", "", s)
   return s
 }
@@ -115,7 +126,7 @@ function found(l,   q, i, t, hit, out, re) {
 # (a name split by backslash-newline, seen only joined) at the logical line first physical line.
 function phys(n, l,   k, m, A) {
   m = split(found(l), A, " ")
-  for (k = 1; k <= m; k++) { P[A[k]] = 1; print fname "\t" n "\t" A[k] }
+  for (k = 1; k <= m; k++) { P[A[k]] = 1; print fname "\t" n "\t" A[k] "\t" (l ~ /^[[:space:]]*#/ ? "C" : "K") }   # C = the PHYSICAL line is a comment line, K = code
 }
 function joined(   j, k, m, A, suf) {
   if (nl < 2) return
@@ -123,7 +134,7 @@ function joined(   j, k, m, A, suf) {
   for (j = nl; j >= 1; j--) {   # the suffix starting at every physical line of the group, NO comment stripping, NO leading-# early return
     suf = L[j] suf
     m = split(found(suf), A, " ")  #M:joinedscan
-    for (k = 1; k <= m; k++) if (!(A[k] in P) && !(A[k] in J)) { J[A[k]] = 1; print fname "\t" (start + j - 1) "\t" A[k] }   # the LAST physical line the name starts on, once per tool per group
+    for (k = 1; k <= m; k++) if (!(A[k] in P) && !(A[k] in J)) { J[A[k]] = 1; print fname "\t" (start + j - 1) "\t" A[k] "\t" (L[j] ~ /^[[:space:]]*#/ ? "C" : "K") }   # the LAST physical line the name starts on, once per tool per group
   }
 }
 BEGIN { nt = split(tools, T, "|"); any = tools }
@@ -144,11 +155,11 @@ bad=0; scanned=0
 if [[ $nfiles -gt 0 ]]; then
   xargs -0 awk -v tools="$TOOLS" "$PROG" < "$W/files.z" > "$W/hits.out" 2> "$W/hits.err" || { echo "pinned-tool-lint: the scan failed (xargs/awk non-zero): $(head -c 300 "$W/hits.err")" >&2; exit 2; }  #M:rc
 fi
-while IFS=$'\t' read -r f n t; do
+while IFS=$'\t' read -r f n t kd; do
   [[ -n "$n" ]] || continue
   if [[ "$n" == READ ]]; then scanned=$((scanned+1)); continue; fi
   k="$f|$t"
-  if [[ -n "${okrow[$k]:-}" ]]; then used["$k"]=1; occ["$k"]=$(( ${occ[$k]} + 1 )); continue; fi
+  if [[ -n "${okrow[$k]:-}" ]]; then used["$k"]=1; occ["$k"]=$(( ${occ[$k]} + 1 )); [[ "$kd" == K ]] && kocc["$k"]=$(( ${kocc[$k]} + 1 )); continue; fi
   echo "pinned-tool-lint: RED: $f:$n names $t outside pinned-tool.sh (a bare call runs the version on PATH, not the CI pin): resolve it with scripts/pinned-tool.sh $t, or explain it in benchmarks/pinned-tool-allow.tsv" >&2; bad=$((bad+1))
 done < <([[ -s "$W/hits.out" ]] && cat "$W/hits.out")
 [[ $scanned -eq $nfiles ]] || { echo "pinned-tool-lint: the scan read $scanned of $nfiles files (a file was skipped silently)" >&2; exit 2; }  #M:cnt
@@ -158,8 +169,11 @@ for k in "${!okrow[@]}"; do
   if [[ -n "${cnt[$k]:-}" ]] && [[ ${occ[$k]} -gt ${cnt[$k]} ]]; then  #M:count
     echo "pinned-tool-lint: RED: ${k/|/ } has ${occ[$k]} occurrences, its allowlist row excuses ${cnt[$k]} (a new call in a listed file is not covered: resolve it with scripts/pinned-tool.sh, or raise the count with a reason)" >&2; bad=$((bad+1))
   fi
+  if [[ -n "${kcap[$k]:-}" ]] && [[ ${kocc[$k]} -gt ${kcap[$k]} ]]; then  #M:codecap
+    echo "pinned-tool-lint: RED: ${k/|/ } has ${kocc[$k]} CODE-line hits, row excuses ${kcap[$k]} (a hit on a non-comment line is a real call, a comment mention cannot pay for it: resolve it with scripts/pinned-tool.sh, or raise the code cap with a reason)" >&2; bad=$((bad+1))
+  fi
 done
-if [[ $showcounts == 1 ]]; then for k in "${!okrow[@]}"; do printf '%s\t%s\t%s\n' "${k%%|*}" "${k##*|}" "${occ[$k]}"; done | LC_ALL=C sort; fi
+if [[ $showcounts == 1 ]]; then for k in "${!okrow[@]}"; do printf '%s\t%s\t%s\t%s\n' "${k%%|*}" "${k##*|}" "${occ[$k]}" "${kocc[$k]}"; done | LC_ALL=C sort; fi
 [[ $scanned -gt 0 ]] || { echo "pinned-tool-lint: FAIL: no file scanned under $root (a check of nothing)" >&2; exit 2; }
 if [[ $bad -gt 0 ]]; then echo "pinned-tool-lint: $bad unexplained over $scanned files" >&2; exit 1; fi
 echo "ok pinned-tool-lint: $scanned files, 0 unexplained occurrences of $TOOLS"

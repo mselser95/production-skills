@@ -150,11 +150,24 @@ cmk 1; bash "$T/mut-nocount.sh" --root "$T/r" > /dev/null 2>&1; if [[ $? -eq 0 ]
 cmk 2; cout="$(bash "$L" --root "$T/r" --counts 2>/dev/null)"; if [[ "$cout" == *$'scripts/n.sh\tgitleaks\t2'* ]]; then r=0; else r=1; fi; check "--counts prints file, tool, hits" $r
 # every allowlist row of the repo carries a count (so a new call in a listed file is caught), and it equals the real hit count
 if awk -F'\t' '!/^#/ && NF { if ($4 !~ /^[0-9]+$/) { bad++; print "no count: " $1 " " $2 > "/dev/stderr" } } END { exit bad > 0 }' "$here/benchmarks/pinned-tool-allow.tsv" 2> "$T/nocount"; then r=0; else r=1; fi; check "every repo allowlist row has a count ($(head -c 200 "$T/nocount"))" $r
-bash "$L" --counts 2>/dev/null | grep -v '^ok ' | LC_ALL=C sort > "$T/real-counts"; awk -F'\t' '!/^#/ && NF { print $1 "\t" $2 "\t" $4 }' "$here/benchmarks/pinned-tool-allow.tsv" | LC_ALL=C sort > "$T/row-counts"
-if diff -q "$T/real-counts" "$T/row-counts" > /dev/null; then r=0; else r=1; fi; check "the repo's counts equal a real run (a lower real count means the row can be tightened)" $r
+bash "$L" --counts 2>/dev/null | grep -v '^ok ' | LC_ALL=C sort > "$T/real-counts"; awk -F'\t' '!/^#/ && NF { print $1 "\t" $2 "\t" $4 "\t" $5 }' "$here/benchmarks/pinned-tool-allow.tsv" | LC_ALL=C sort > "$T/row-counts"
+if diff -q "$T/real-counts" "$T/row-counts" > /dev/null; then r=0; else r=1; fi; check "the repo's counts AND code-line caps equal a real run (a lower real count means the row can be tightened)" $r
+# code-line cap (col 5): hits are classified by their PHYSICAL line (^\s*# = comment, else code); a comment mention can not pay for a real call
+kmk() { mkroot; printf "$1" > "$T/r/scripts/k.sh"; printf 'scripts/k.sh\tgitleaks\tprose\t%s\t%s\n' "$2" "$3" >> "$T/r/benchmarks/pinned-tool-allow.tsv"; }
+kmk '#!/bin/bash\n# gitleaks note\n# gitleaks again\n' 2 0; lint; if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "a comment-only file within its total cap and code cap 0 is clean (rc=$lrc: $lerr)" $r
+kmk '#!/bin/bash\n# gitleaks note\ngitleaks detect\n' 2 0; lint; if [[ $lrc -eq 1 ]] && has "$lerr" "1 CODE-line hits, row excuses 0"; then r=0; else r=1; fi; check "swapping one comment mention for a real call (total still 2) is RED (rc=$lrc: $lerr)" $r
+kmk '#!/bin/bash\n# gitleaks note\ngitleaks detect\n' 2 1; lint; if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "a code cap of 1 excuses the one code-line hit (rc=$lrc: $lerr)" $r
+kmk '#!/bin/bash\n# gitleaks note\ngitleaks detect\n' 2 x; lint; if [[ $lrc -eq 2 ]] && has "$lerr" "code cap"; then r=0; else r=1; fi; check "a non-integer code cap is rc 2 (rc=$lrc: $lerr)" $r
+kmk '#!/bin/bash\n# gitleaks note\ngitleaks detect\n' 2 0; mutof '/#M:codecap/s/-gt \${kcap\[\$k\]}/-gt 999999/' "$T/mut-nocodecap.sh"; bash "$T/mut-nocodecap.sh" --root "$T/r" > /dev/null 2>&1; if [[ $? -eq 0 ]]; then r=0; else r=1; fi; check "mutation: without the code-cap check the swapped file passes, so the swap case is RED against it" $r
+kmk '#!/bin/bash\n# gitleaks note\ngitleaks detect\n' 2 1; cout="$(bash "$L" --root "$T/r" --counts 2>/dev/null)"; if [[ "$cout" == *$'scripts/k.sh\tgitleaks\t2\t1'* ]]; then r=0; else r=1; fi; check "--counts prints the code-line hits as a 4th column" $r
+for b in 'x=gitleaks.detect' 'gitleaks.detect' 'gitleaks.shx detect'; do mkroot; printf '#!/bin/bash\n%s\n' "$b" > "$T/r/scripts/fx.sh"; lint
+  if [[ $lrc -eq 1 ]] && has "$lerr" "scripts/fx.sh:2 names gitleaks"; then r=0; else r=1; fi; check "<tool>.<non-file-suffix> is a finding, not a file name: $b (rc=$lrc: $lerr)" $r; done
+for b in 'cat gitleaks.toml' 'cat x/gitleaks.json' 'tar -xf shellcheck.tar.xz'; do mkroot; printf '#!/bin/bash\n%s\n' "$b" > "$T/r/scripts/fy.sh"; lint
+  if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "a real file suffix still reads as a file name: $b (rc=$lrc: $lerr)" $r; done
 # EXPECTED-MISS: spellings the lint does NOT catch, by design (literal bare names only; the runtime guarantee is pinned-tool.sh's). One row each:
 # if a future change catches one, this case FAILS: move the row into QFORMS/FORMS then.
-XMISS=('gitlea[k]s detect' 'gitleak? detect' 'g${x}itleaks detect' '$a$b detect' 'p = "git" + "leaks"' '"$GL" detect' 'x=$(printf %s gitl eaks)' 'gitleaks.exe detect' 'g\itleaks detect')
+XMISS=('gitlea[k]s detect' 'gitleak? detect' 'g${x}itleaks detect' '$a$b detect' 'p = "git" + "leaks"' '"$GL" detect' 'x=$(printf %s gitl eaks)' 'gitleaks.exe detect' 'g\itleaks detect' '$'"'"'\x67itleaks'"'"' detect')
+# `$'\x67itleaks'` is ANSI-C quoting (bash expands \x67 to g): a quoting form, not a literal bare name, so it is indirection like g${x}itleaks; the runtime guarantee is pinned-tool.sh's.
 for b in "${XMISS[@]}"; do mkroot; printf '#!/bin/bash\n%s\n' "$b" > "$T/r/scripts/x.sh"; lint
   if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "EXPECTED-MISS (indirection, out of scope; if this FAILS the lint now catches it: move the row to a RED table): $b" $r; done
 
