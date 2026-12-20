@@ -57,3 +57,7 @@ exceeds 120 s under load (an unloaded selftest run is ~32 s, so ~65 s for the tw
 ## Against the p352-stack guard
 The same `cases` corpus against `git show 26f01392:_shared/hooks/destructive-guard.py` (sha256 654ca786...): BYPASS=0 for bash, dash and zsh, so X01, X06 and X10
 no longer bypass there. When that guard lands, the ratchet goes red until the three rows are deleted: that is intended.
+
+## Rebased onto p352's tip (9685ccf8, xwrap guard-fuzz family)
+
+Branch `p403b/harness-on-p352`: p403's four commits cherry-picked onto p352's tip with no conflicts. The known-bypass ratchet is still pinned to origin/master's guard sha (b77b0148...); when the guard stack (p352's guard fixes) lands, the cases suite goes red on the sha mismatch and the list must be RE-RECORDED (re-run the cases corpus, update column 3, delete rows that stopped bypassing). Proof on this tip: shell-diff selftest GREEN (bash/dash/zsh), guard-fuzz selftest GREEN (24 s), shell-diff-selftest.sh PASS (8 s), shell-diff-cases-selftest.sh PASS (10 s), every wrap/argv/no-sandbox/path mutation and guard-fuzz `--mutate noshapes|blind` RED.
