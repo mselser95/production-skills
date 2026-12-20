@@ -888,7 +888,23 @@ shard_hits() { # prints the predicted-hit suites, one per line; nothing when SHA
 }
 shard_plan() { # N: prints `index<TAB>suite` for every suite of SUITES, grouped by index, resolve order within one index
   local hits; hits=$(shard_hits)
-  printf '%s\n' ${SUITES[@]+"${SUITES[@]}"} | SHARD_HITS_LIST="$hits" awk -v n="$1" -v wf="$SHARD_WEIGHTS" -v hitw="${SHARD_HIT_WEIGHT:-1}" -v mf="$SHARD_MODEL_FILE" '
+  printf '%s\n' ${SUITES[@]+"${SUITES[@]}"} | SHARD_HITS_LIST="$hits" LC_ALL=C awk -v n="$1" -v wf="$SHARD_WEIGHTS" -v hitw="${SHARD_HIT_WEIGHT:-1}" -v mf="$SHARD_MODEL_FILE" '
+    # weights-awk:begin (byte-identical in evidence-record.sh, prepush-guard.sh and land-lock.sh; the rule of scripts/weights-validate.py, pinned by selftest-weights-refresh-selftest.sh; run it under LC_ALL=C)
+    function wrow(l,   f) { # 0 skipped, 1 a valid row (wsuite, wval), 2 refused: TAB and printable ASCII only (CR, NEL, U+2028, non-ASCII refused even in a comment), `suite<TAB>seconds`, 1 <= seconds <= 1e300
+      if (l ~ /[^\t -~]/) return 2
+      if (l ~ /^[ \t]*(#|$)/) return 0
+      if (split(l, f, "\t") != 2 || f[1] == "" || f[2] !~ /^[0-9]+(\.[0-9]+)?$/ || f[2] + 0 < 1 || f[2] + 0 > 1e300) return 2
+      wsuite = f[1]; wval = f[2] + 0; return 1
+    }
+    function wload(wf,   l, r, v, n) { # fills w[suite]; 0 ok, 2 refused (wbad says why, wline the row): a file with no row at all, or unreadable, is refused
+      n = 0
+      while ((r = (getline l < wf)) > 0) { v = wrow(l); if (v == 2) { wbad = "malformed row"; wline = l; close(wf); return 2 } if (v == 1) { n++; w[wsuite] = wval } }
+      close(wf)
+      if (r < 0) { wbad = "cannot read"; return 2 }
+      if (n == 0) { wbad = "no weight row (an empty or comment-only file is refused)"; return 2 }
+      return 0
+    }
+    # weights-awk:end
     function cost(bb, ww) { return ma * (load[bb] + ww) + mb * ((mx[bb] > ww ? mx[bb] : ww)) }
     function put(ii, bb) { asg[ii] = bb; load[bb] += wt[ii]; if (wt[ii] > mx[bb]) mx[bb] = wt[ii] }
     BEGIN {
@@ -899,12 +915,7 @@ shard_plan() { # N: prints `index<TAB>suite` for every suite of SUITES, grouped 
         if (!hasa || !hasb || ma <= 0 || mb < 0) { ma = 1; mb = 0 }
       }
 
-      while ((getline l < wf) > 0) {
-        if (l ~ /^[[:space:]]*(#|$)/) continue
-        if (split(l, f, "\t") != 2 || f[1] == "" || f[2] !~ /^[0-9]+(\.[0-9]+)?$/ || f[2] + 0 < 1) { print "evidence-record: " wf ": malformed row (or a weight under 1 s; same rule as scripts/weights-validate.py, pinned by selftest-weights-refresh-selftest.sh): " l > "/dev/stderr"; bad = 1; exit 2 }
-        w[f[1]] = f[2] + 0
-      }
-      close(wf)
+      if (wload(wf)) { print "evidence-record: " wf ": " wbad (wline != "" ? ": " wline : "") " (CR / non-ASCII / not `suite<TAB>seconds` with 1 <= seconds <= 1e300; same rule as scripts/weights-validate.py, pinned by selftest-weights-refresh-selftest.sh)" > "/dev/stderr"; bad = 1; exit 2 }
     }
     { s[++m] = $0; o[m] = m; if ($0 in w) wt[m] = w[$0]; else { miss = miss " " $0; wt[m] = 0 } }
     END {

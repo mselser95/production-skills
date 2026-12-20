@@ -166,6 +166,21 @@ def wilson(k, n, z=1.96):
     return (c - h, c + h)
 
 
+def read_weights(root):
+    """benchmarks/selftest-weights.tsv through the ONE shared rule (scripts/weights-validate.py): a bad row stops the eval (exit 2), never a silently dropped row."""
+    import importlib.util
+    wvp = os.path.join(root, 'scripts', 'weights-validate.py')
+    if not os.path.exists(wvp):
+        sys.exit('evalsel: cannot load the shared weights validator %s: refusing a laxer reader' % wvp)
+    sp = importlib.util.spec_from_file_location('weights_validate', wvp)
+    wv = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(wv)
+    try:
+        return wv.load_weights(os.path.join(root, 'benchmarks/selftest-weights.tsv'))
+    except ValueError as e:
+        sys.exit('evalsel: %s' % e)
+
+
 def main():
     out, cache = sys.argv[1], sys.argv[2]
     repo = sys.argv[3] if len(sys.argv) > 3 else '.'
@@ -174,7 +189,7 @@ def main():
     GUARD_HIT = cl['verdict']
     recs = load_heads(out, cache, repo, cl)
     root = subprocess.run(['git', '-C', repo, 'rev-parse', '--show-toplevel'], capture_output=True, text=True).stdout.strip()
-    sw = {os.path.basename(k): v for k, v in read_tsv(os.path.join(root, 'benchmarks/selftest-weights.tsv')).items()}
+    sw = {os.path.basename(k): v for k, v in read_weights(root).items()}
     ew = read_tsv(os.path.join(root, 'benchmarks/prepush-eval-weights.tsv'))
     weight = lambda it: sw.get(it[1], DEFAULT_W) if it[0] == 'suite' else ew.get(it[1], DEFAULT_W) if it[0] == 'eval' else DEFAULT_W
     scored = [r for r in recs if r['first_seen']]

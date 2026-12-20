@@ -128,19 +128,106 @@ rd_shell() { # SUBJECT evidence-record.sh: a scratch repo with one fake suite; t
   ( cd "$c/r" && bash scripts/evidence-record.sh --shard-plan 2 >/dev/null 2>&1 </dev/null; echo $? )
 }
 printf 'scripts/tests/s01-selftest.sh\t0.4\n' >"$F/ws04"; printf 'scripts/tests/s01-selftest.sh\t3\n' >"$F/ws3"
-# parity: the awk reader and weights-validate.py agree on every row of a battery (valid: 1, 1.0, 93, 2.5; refused: 0, 0.0, 0.4, 0.99, -1, 1e3, nan, inf, a third field)
-parity() { # prints "py/sh" verdict pairs for the battery, one per row, 0 valid / 2 refused
-  local row out="" p q
-  for row in "1" "1.0" "93" "2.5" "0" "0.0" "0.4" "0.99" "-1" "1e3" "nan" "inf" "5\textra"; do
-    printf 'scripts/tests/s01-selftest.sh\t%b\n' "$row" >"$F/wpar"
-    python3 -I -B "$V" "$F/wpar" >/dev/null 2>&1; p=$?
-    q=$(rd_shell "$ER" "$F/wpar"); out="$out$p/$q "
+# ---- the PARITY BATTERY: every reader of selftest-weights.tsv gives the same accept (0) / refuse (2) on every row --------------------------
+# Readers: weights-validate.py; shard-model.py and time-budget-check.py beside the module AND as a lone copy (the verbatim fallback); the awk block
+# of evidence-record.sh (and, byte-identical, prepush-guard.sh, land-lock.sh, selftest-weights.sh); the real evidence-record.sh --shard-plan; the refresh
+# script; ci-durations.py; evalsel.py. The rule is documented in weights-validate.py. shard-model / time-budget exit 1 = it READ the file and found a
+# budget/plan finding (an accept for this battery); 2 = it refused the file.
+blk() { awk -v b="$2" -v e="$3" 'index($0, b) { on = 1 } on { print } index($0, e) { on = 0 }' "$1"; }
+AW=$(blk "$ER" 'weights-awk:begin' 'weights-awk:end')
+cks() { printf '%s' "$1" | cksum | awk '{print $1 ":" $2}'; }
+check "the awk block is byte-identical in evidence-record.sh, prepush-guard.sh, land-lock.sh and selftest-weights.sh" "1" "$(for f in prepush-guard.sh land-lock.sh selftest-weights.sh; do cks "$(blk "$root/scripts/$f" 'weights-awk:begin' 'weights-awk:end')"; done | sort -u | { read -r a; read -r b; [ -z "$b" ] && [ "$a" = "$(cks "$AW")" ] && echo 1 || echo 0; })"
+PYB=$(blk "$V" 'weights-py:begin' 'weights-py:end')
+check "the python fallback block is byte-identical in weights-validate.py, shard-model.py, time-budget-check.py and ci-durations.py" "1 1 1" "$(for f in shard-model.py time-budget-check.py ci-durations.py; do if [ "$(blk "$root/scripts/$f" 'weights-py:begin' 'weights-py:end')" = "$PYB" ]; then printf '1 '; else printf '0 '; fi; done | sed 's/ $//')"
+mkdir -p "$T/lone-sm" "$T/lone-tb" "$T/evr/benchmarks" "$T/evr/scripts"; cp "$SM" "$T/lone-sm/"; cp "$TB" "$T/lone-tb/"; cp "$V" "$T/evr/scripts/"
+HL=$T/harness.py
+cat >"$HL" <<'PY'
+import importlib.util, sys
+def load(p):
+    sp = importlib.util.spec_from_file_location("m", p); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m); return m
+which, path, arg = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    if which == "ci":
+        load(path).read_weights(arg)
+    else:
+        load(path).read_weights(arg)
+except SystemExit as e:
+    sys.exit(2 if e.code not in (0, None) else 0)
+PY
+rb_v() { python3 -I -B "$V" "$1" >/dev/null 2>&1; echo $?; }
+rb_sm() { python3 -I -B "$SM" check "$F/plan" --weights "$1" --model "$root/benchmarks/shard-model.tsv" >/dev/null 2>&1; r=$?; [ "$r" = 1 ] && r=0; echo $r; }
+rb_sml() { python3 -I -B "$T/lone-sm/shard-model.py" check "$F/plan" --weights "$1" --model "$root/benchmarks/shard-model.tsv" >/dev/null 2>&1; r=$?; [ "$r" = 1 ] && r=0; echo $r; }
+rb_tb() { python3 -I -B "$TB" --budget "$root/benchmarks/time-budget.tsv" --gate-list "$F/sz" --weights "$1" >/dev/null 2>&1; r=$?; [ "$r" = 1 ] && r=0; echo $r; }
+rb_tbl() { python3 -I -B "$T/lone-tb/time-budget-check.py" --budget "$root/benchmarks/time-budget.tsv" --gate-list "$F/sz" --weights "$1" >/dev/null 2>&1; r=$?; [ "$r" = 1 ] && r=0; echo $r; }
+rb_awk() { LC_ALL=C awk -v wf="$1" "$AW"$'\nBEGIN { if (wload(wf)) exit 2 }' >/dev/null 2>&1; echo $?; }
+rb_rf() { python3 -I -B "$RF" --check --weights "$1" --suites "$F/sz" >/dev/null 2>&1; echo $?; }
+rb_ci() { python3 -I -B "$HL" ci "$root/scripts/ci-durations.py" "$1" >/dev/null 2>&1; echo $?; }
+mkdir -p "$T/lone-ci"; cp "$root/scripts/ci-durations.py" "$T/lone-ci/"
+rb_cil() { python3 -I -B "$HL" ci "$T/lone-ci/ci-durations.py" "$1" >/dev/null 2>&1; echo $?; }
+rb_ev() { cp "$1" "$T/evr/benchmarks/selftest-weights.tsv"; python3 -I -B -c "
+import importlib.util, sys
+sp = importlib.util.spec_from_file_location('m', sys.argv[1]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+try: m.read_weights(sys.argv[2])
+except SystemExit as e: sys.exit(2 if e.code not in (0, None) else 0)
+" "$root/benchmarks/prepush-recall/evalsel.py" "$T/evr" >/dev/null 2>&1; echo $?; }
+rb_er() { sed 's#z\.sh#scripts/tests/s01-selftest.sh#g' "$1" >"$F/wer"; rd_shell "$ER" "$F/wer"; }
+READERS="rb_v rb_sm rb_sml rb_tb rb_tbl rb_awk rb_rf rb_ci rb_cil rb_ev rb_er"
+# label|want|file content (printf %b). A row that must be accepted carries a valid z.sh row; the 0 / 2 is the shared verdict.
+BAT=(
+ 'one second|0|z.sh\t1\n'
+ 'integer|0|z.sh\t93\n'
+ 'decimal|0|z.sh\t2.5\n'
+ 'one point zero|0|z.sh\t1.0\n'
+ 'no final newline|0|z.sh\t3'
+ 'blank lines|0|\n\nz.sh\t3\n\n'
+ 'blank line of spaces and tabs|0|  \t \nz.sh\t3\n'
+ 'comment line|0|# a comment\nz.sh\t3\n'
+ 'indented comment|0|  \t# a comment\nz.sh\t3\n'
+ 'leading space in the name|0|z.sh\t3\n z.sh\t5\n'
+ 'plus sign|2|z.sh\t+5\n'
+ 'trailing dot|2|z.sh\t1.\n'
+ 'leading dot|2|z.sh\t.5\n'
+ 'underscore|2|z.sh\t1_000\n'
+ 'arabic-indic digit|2|z.sh\t\xd9\xa5\n'
+ 'fullwidth digit|2|z.sh\t\xef\xbc\x95\n'
+ 'exponent 1e1|2|z.sh\t1e1\n'
+ 'exponent 1e3|2|z.sh\t1e3\n'
+ 'trailing tab|2|z.sh\t5\t\n'
+ 'trailing space|2|z.sh\t5 \n'
+ 'leading space in the number|2|z.sh\t 5\n'
+ 'header line|2|suite\tseconds\nz.sh\t3\n'
+ 'empty name|2|z.sh\t3\n\t5\n'
+ 'CRLF|2|z.sh\t3\r\n'
+ 'CR in a comment|2|# c\r\nz.sh\t3\n'
+ 'NEL in a row|2|z.sh\t3\n\xc2\x85\n'
+ 'NEL in a comment|2|z.sh\t3\n# a\xc2\x85b\n'
+ 'U+2028 in a comment|2|z.sh\t3\n# a\xe2\x80\xa8b\n'
+ 'U+2028 in a row|2|z.sh\t3\nq.sh\xe2\x80\xa85\n'
+ 'form feed line|2|z.sh\t3\n\f\n'
+ 'empty file|2|'
+ 'comment-only file|2|# only a comment\n'
+ 'blank-only file|2|\n\n'
+ 'zero|2|z.sh\t0\n'
+ 'zero point four|2|z.sh\t0.4\n'
+ 'zero point nine nine|2|z.sh\t0.99\n'
+ 'negative|2|z.sh\t-1\n'
+ 'nan|2|z.sh\tnan\n'
+ 'inf|2|z.sh\tinf\n'
+ 'extra column|2|z.sh\t5\textra\n'
+ 'one column|2|z.sh\n'
+ 'four hundred digits|2|z.sh\t'"$(printf '9%.0s' $(seq 400))"'\n'
+)
+bat() { # prints the "label: got" of every row where a reader disagrees with the shared verdict, then the row count
+  local row label want content r got n=0 bad=""
+  for row in "${BAT[@]}"; do
+    IFS='|' read -r label want content <<<"$row"; printf "$content" >"$F/wbat"; n=$((n+1))
+    for r in $READERS; do got=$($r "$F/wbat"); [ "$got" = "$want" ] || bad="$bad [$label: $r=$got want $want]"; done
   done
-  printf '%s' "${out% }"
+  printf '%s rows%s' "$n" "$bad"
 }
 rd_shell04() { rd_shell "$1" "$F/ws04"; }
 check "evidence-record --shard-plan reader: a 0.4 row is exit 2" "2" "$(rd_shell04 "$ER")"
-check "evidence-record awk reader and weights-validate.py agree on every battery row" "0/0 0/0 0/0 0/0 2/2 2/2 2/2 2/2 2/2 2/2 2/2 2/2 2/2" "$(parity)"
+check "PARITY: all 11 readers give the shared accept/refuse verdict on every one of the 42 rows" "42 rows" "$(bat)"
 check "evidence-record --shard-plan reader: a valid 3 s row plans (exit 0)" "0" "$(rd_shell "$ER" "$F/ws3")"
 
 # ---- mutations: ONE change at a time to a scratch copy; the guarding case must go RED -----------------------------------------------------
@@ -170,9 +257,50 @@ mut notiming "$ER" 'printf '"'"'%s\n'"'"' "$((SECONDS - t0))" >"$POOL_D/$k.secs"
 mut allrejectedsilent "$RF" 'over = [s for s in listed if rejected.get(s) and s not in med]' 'over = []' hchk "1:1:0"
 mut ceiling600 "$RF" 'if int(secs) > MAX_SAMPLE:' 'if int(secs) >= MAX_SAMPLE:' hchk600 "0"
 mut sharedvalbypass_refresh "$RF" 'return _wv.load_weights(path)' 'return {"z.sh": 1.0}' rd_refresh "2"
-mut sharedvalbypass_shard "$SM" 'return wv.load_weights(path)' 'return {"z.sh": 0.4}' rd_shard "2"
-mut sharedvalbypass_budget "$TB" 'return wv.load_weights(path)' 'return {"z.sh": 1}' rd_budget "2"
-mut sharedvalbypass_shell "$ER" '|| f[2] + 0 < 1) { print "evidence-record: "' ') { print "evidence-record: "' rd_shell04 "2"
+# the 1 + 2 + 3 + 4 round: the lone-copy fallbacks, the strict byte rule, the empty file, and every reader routed through the shared rule
+printf '# c\r\nz.sh\t3\n' >"$F/mcr"; printf 'z.sh\t3\n# a\xe2\x80\xa8b\n' >"$F/mu2028"; printf '' >"$F/mempty"; printf 'z.sh\t+5\n' >"$F/mplus"; printf 'z.sh\t0.4\n' >"$F/mlow"
+mkdir -p "$T/mu-sm" "$T/mu-tb" "$T/bm-sm" "$T/bm-tb" "$T/mci" "$T/mev"; cp "$V" "$T/bm-sm/" "$T/bm-tb/" 2>/dev/null || { cp "$V" "$T/bm-sm/"; cp "$V" "$T/bm-tb/"; }; cp "$V" "$T/mci/"
+rc() { "$@" >/dev/null 2>&1; echo $?; }
+m_lone_sm() { cp "$1" "$T/mu-sm/shard-model.py"; rc python3 -I -B "$T/mu-sm/shard-model.py" check "$F/plan" --weights "$F/mplus" --model "$root/benchmarks/shard-model.tsv"; }
+m_lone_tb() { cp "$1" "$T/mu-tb/time-budget-check.py"; rc python3 -I -B "$T/mu-tb/time-budget-check.py" --budget "$root/benchmarks/time-budget.tsv" --gate-list "$F/sz" --weights "$F/mplus"; }
+m_bm_sm() { cp "$1" "$T/bm-sm/shard-model.py"; rc python3 -I -B "$T/bm-sm/shard-model.py" check "$F/plan" --weights "$F/mlow" --model "$root/benchmarks/shard-model.tsv"; }
+m_bm_tb() { cp "$1" "$T/bm-tb/time-budget-check.py"; rc python3 -I -B "$T/bm-tb/time-budget-check.py" --budget "$root/benchmarks/time-budget.tsv" --gate-list "$F/sz" --weights "$F/mlow"; }
+m_cr_py() { rc python3 -I -B "$1" "$F/mcr"; }
+m_u2028_py() { rc python3 -I -B "$1" "$F/mu2028"; }
+m_empty_py() { rc python3 -I -B "$1" "$F/mempty"; }
+m_cr_er() { rd_shell "$1" "$F/mcr_er"; }
+m_empty_awk() { local aw; aw=$(blk "$1" 'weights-awk:begin' 'weights-awk:end'); LC_ALL=C awk -v wf="$F/mempty" "$aw"$'\nBEGIN { if (wload(wf)) exit 2 }' >/dev/null 2>&1; echo $?; }
+sed 's#z\.sh#scripts/tests/s01-selftest.sh#g' "$F/mcr" >"$F/mcr_er"
+m_ci() { cp "$1" "$T/mci/ci-durations.py"; rc python3 -I -B "$HL" ci "$T/mci/ci-durations.py" "$F/mcr"; }
+m_ev() { cp "$1" "$T/mev/evalsel.py"; cp "$F/mcr" "$T/evr/benchmarks/selftest-weights.tsv"; rc python3 -I -B -c "
+import importlib.util, sys
+sp = importlib.util.spec_from_file_location('m', sys.argv[1]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+try: m.read_weights(sys.argv[2])
+except SystemExit as e: sys.exit(2 if e.code not in (0, None) else 0)
+" "$T/mev/evalsel.py" "$T/evr"; }
+m_guard() { local d="$T/gw.$RANDOM"; mkdir -p "$d/benchmarks"; cp "$F/mcr" "$d/benchmarks/selftest-weights.tsv"; sed -n '/^  if \[\[ -f benchmarks\/selftest-weights.tsv \]\]; then$/,/^  fi$/p' "$1" >"$d/snip.sh"; ( cd "$d" && rc bash snip.sh ); }
+# shellcheck disable=SC2016
+m_swsh() { local d="$T/sw.$RANDOM"; mkdir -p "$d"; sed -n '/^if \[\[ "\$old" != \/dev\/null \]\]; then/,/^fi$/p' "$1" >"$d/snip.sh"; ( cd "$d" && old="$F/mcr" rc bash -c 'old=$1; . ./snip.sh' x "$F/mcr" ); }
+m_land() { local d="$T/ll.$RANDOM"; mkdir -p "$d"; sed -n '/^weights_invalid() {/,/^}/p;/^stale_weight() {/,/^}/p' "$1" >"$d/fn.sh"; cp "$F/mcr" "$d/w.tsv"; bash -c 'weights=$1; . "$2"; stale_weight z.sh' x "$d/w.tsv" "$d/fn.sh" 2>/dev/null; }
+blk_same() { [ "$(cks "$(blk "$1" 'weights-awk:begin' 'weights-awk:end')")" = "$(cks "$AW")" ] && echo 1 || echo 0; }
+mut fallbacksm "$SM" 'NUMBER = re.compile(r"[0-9]+(\.[0-9]+)?")' 'NUMBER = re.compile(r"\+?[0-9]+(\.[0-9]+)?")' m_lone_sm "2"
+mut fallbacktb "$TB" 'NUMBER = re.compile(r"[0-9]+(\.[0-9]+)?")' 'NUMBER = re.compile(r"\+?[0-9]+(\.[0-9]+)?")' m_lone_tb "2"
+mut bypasssm "$SM" 'loader = wv.load_weights' 'loader = lambda p: {"z.sh": 0.4}' m_bm_sm "2"
+mut bypasstb "$TB" 'loader = wv.load_weights' 'loader = lambda p: {"z.sh": 1}' m_bm_tb "2"
+mut crallowed "$V" 'BAD_BYTE = re.compile(rb"[^\t -~]")' 'BAD_BYTE = re.compile(rb"[^\t\r -~]")' m_cr_py "2"
+mut nonasciiallowed "$V" 'BAD_BYTE = re.compile(rb"[^\t -~]")' 'BAD_BYTE = re.compile(rb"[^\t\r\x80-\xff -~]")' m_u2028_py "2"
+mut emptyallowed "$V" 'if not rows:' 'if False:' m_empty_py "2"
+mut awkcrallowed "$ER" 'if (l ~ /[^\t -~]/) return 2' 'if (0) return 2' m_cr_er "2"
+mut awkemptyallowed "$ER" 'if (n == 0) {' 'if (0) {' m_empty_awk "2"
+mut awkfloorgone "$ER" "f[2] + 0 < 1 || f[2] + 0 > 1e300" "f[2] + 0 > 1e300" rd_shell04 "2"
+mut guardunrouted "$root/scripts/prepush-guard.sh" 'if (wload(wf)) { print "prepush-guard: "' 'if (0) { print "prepush-guard: "' m_guard "2"
+mut guardblockdrift "$root/scripts/prepush-guard.sh" 'f[2] + 0 < 1 || f[2] + 0 > 1e300' 'f[2] + 0 < 0 || f[2] + 0 > 1e300' blk_same "1"
+mut landunrouted "$root/scripts/land-lock.sh" '  if weights_invalid; then echo unknown; return; fi' '  :' m_land "unknown"
+mut selftestweightsunrouted "$root/scripts/selftest-weights.sh" 'if (wload(wf)) { print "selftest-weights: "' 'if (0) { print "selftest-weights: "' m_swsh "2"
+mut cidurationsbypass "$root/scripts/ci-durations.py" 'loader = wv.load_weights' 'loader = lambda p: {"z.sh": 1.0}' m_ci "2"
+m_ci_lone() { mkdir -p "$T/mcil"; cp "$1" "$T/mcil/ci-durations.py"; printf 'z.sh\t+5\n' >"$F/mplus2"; rc python3 -I -B "$HL" ci "$T/mcil/ci-durations.py" "$F/mplus2"; }
+mut fallbackci "$root/scripts/ci-durations.py" 'NUMBER = re.compile(r"[0-9]+(\.[0-9]+)?")' 'NUMBER = re.compile(r"\+?[0-9]+(\.[0-9]+)?")' m_ci_lone "2"
+mut evalselbypass "$root/benchmarks/prepush-recall/evalsel.py" "return wv.load_weights(os.path.join(root, 'benchmarks/selftest-weights.tsv'))" 'return {"z.sh": 1.0}' m_ev "2"
 
 echo "selftest-weights-refresh-selftest: $OK ok, $BAD failed"
 echo "gate-count: $OK"
