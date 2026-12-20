@@ -4178,3 +4178,27 @@ timings, bench percentages) are from the dispatch brief and NOT re-read from a n
 - Bench: p406 94af7ef9 (scanners A/B/C on default and secretbench-mix corpus; subject). Brief: A master toml 76.7/79.5 -> mix 84.6/78.1; B p400 rules 92.5/81.3 -> 89.4/78.9;
   C full scanner = B recall, slower; corpus has no archives so C's value is unmeasured.
 - Process (brief): Sonnet weekly limit hit; re-login 2026-12-20; 4 agents resumed.
+
+## Batch 92 (2026-12-20) — guard p408d-g, ask wording p396d/e, pin lint p405, scanner fault p387, artifacts bench p406/p410, cards, weights, closure, papers
+Source: commit subjects of each sha below (all verified present with `git cat-file -t`; all parked, none on master). Figures not in a subject are from the dispatch brief. (brief)
+- Master still RED at 388940f0; the fix is p347 and awaits the owner. (brief)
+- Guard p408: f669c893 (remaining denylists become allowlists: git -c / config keys, GIT_*/EDITOR/PAGER assignments; subject). Brief: env, vim/emacs, find -ok, ssh stdin; 2594 cases; heldout 454 -> 455.
+  00c29afd (any crontab that is not a plain listing asks; at / batch / systemd-run / launchctl; subject). Brief: schtasks.
+  e9f955ab (3-char long-option prefixes, git config read exactly, ssh options after the host, environment allowlist; subject). Brief: loader names, 2660 cases, heldout 455 -> 461, 6 false asks of the `VAR=x bash script` shape.
+  2281dc9f (ssh stdin remote string is one literal allowlisted word; subject). Brief: loader prefixes LD_/DYLD_/PYTHON/PERL5/RUBY/NODE_, inert names PYTHONUNBUFFERED, PYTHONDONTWRITEBYTECODE, NODE_ENV, empty IFS; 2726 cases; heldout 461 -> 462.
+  9a4a6a90 (ssh remote string with an ANSI-C word or a backslash asks; subject). Brief: 2742 cases.
+- Release-gate validator of 9a4a6a90: NO-OK. `NAME+=value` bypasses the env allowlist and loader rules; pre-existing gaps: ssh -o ProxyCommand / -F, scp -S, rsync -e, cmd /c, powershell -c, uppercase and .exe heads.
+  Fix p408h in progress. (brief)
+- Totals vs master (brief): heldout asks 307 -> 462 of 1424, recall 4790 -> 5184, commands 576 -> 576; 0 regressions.
+- Ask wording: p396d fe17a6d7 -> p396e 6594d027 (on 9a4a6a90; subjects). Brief: 0 decision changes over 8535, 148 INDIRECT EXECUTION, 2771 cases.
+- Pin lint p405 2e435edf (allowlist code-line cap, hits classified by physical line; subject). Brief: separate code-line cap per allowlist row, 46 rows with a code cap, FILE. suffix list, 176 cases.
+- Corpus/bench: p387 60212d47 (measure.sh fails closed on a scanner fault: exit not 0/1 -> exit 6, worker/case count mismatch -> exit 7; subject). Brief: fault audit found 0 faults for plain gitleaks and the p400 scanner, so no earlier figure is inflated; 90 cases.
+  p406 4ab47b89 (secret-heldout --profile artifacts, 20 families; subject). Brief: A 2.7%, B 4.8%, C 90.2% recall; C precision 96.3%. f8e9d397 (weight measured 27 s; C misses per family; subject).
+  p410 d6e6975e (wrapped base64 block joined before decoding; zip entry staging; subject). Brief: validator measured artifacts recall 87.3% -> 89.8%, b64text 45.8% -> 91.7%, precision 95.4% both; the author's figures (59% -> 94% in the subject) were not reproduced;
+  one extra b64 false positive; default 92.5/80.7 unchanged; 509 cases. Follow-up in progress (vacuous mutation, data: URI and title-line join limits).
+- Cards: p381 7e5da170 ("single" is not a count word; word-number matches reported distinctly; OIDC id-token row -> none:; subject). Brief: 19/0/0.
+- Weights: p380 24b15570 (prepush-registry reads the weights table by the one rule; land-lock end-to-end bad-table cases; subject). Brief: 84/62.
+- Input closure: p390 39e65aa1 (static proposer retired; confirm wrapper takes proposals from a TSV file; subject). Brief: flag is --proposals FILE; closing note.
+- Papers: p409 8e21688f (text-level guard vs execution-time confinement; subject). Brief: written from memory. Claude Code docs (code.claude.com/docs/en/sandboxing), as relayed: Bash sandbox off by default; confines writes and network,
+  not reads, env or the Read/Edit/Write tools; "isn't a security boundary"; recommendation: container/VM + Claude Code sandbox + guard as the confirmation layer. (brief)
+- Landing plan v2 at job tmp landing-train-v2.md: 18 branches clean alone on master; accumulated conflicts only in registries. (brief)
