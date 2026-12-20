@@ -170,6 +170,14 @@ kmk '#!/bin/bash\ngitleaks detect --x\nx=1\n' 1 1 "$HD"; lint; if [[ $lrc -eq 1 
 kmk '#!/bin/bash\nx=1\n  gitleaks detect  \n' 1 1 "$HD"; lint; if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "a pure move of the line (and its indentation) keeps the hash (rc=$lrc: $lerr)" $r
 kmk '#!/bin/bash\ngitleaks detect\ngitleaks protect\n' 2 2; H2=$(kh); kmk '#!/bin/bash\ngitleaks protect\nx=1\ngitleaks detect\n' 2 2 "$H2"; lint; if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "reordering two pinned code calls keeps the set hash (rc=$lrc: $lerr)" $r
 kmk '#!/bin/bash\ngitleaks protect\nx=1\n' 1 1 "$HD"; mutof '/#M:hash/s/"\$(chash "\$k")" != "\${khash\[\$k\]:-}"/"a" != "a"/' "$T/mut-nohash.sh"; bash "$T/mut-nohash.sh" --root "$T/r" > /dev/null 2>&1; if [[ $? -eq 0 ]]; then r=0; else r=1; fi; check "mutation: with the hash comparison ignored the swapped call passes, so the SWAP case is RED against it" $r
+# continuation group: the hash input is the WHOLE joined command, so an argument edit on a continuation line is RED and a pure move of the whole command is not
+CG='#!/bin/bash\nx=1\ngitleaks detect \\\n  --config good.toml \\\n  --verbose\n'
+kmk "$CG" 1 1; HG=$(kh); kmk "$CG" 1 1 "$HG"; lint; if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "baseline: a pinned multi-line command is clean (rc=$lrc: $lerr)" $r
+kmk '#!/bin/bash\nx=1\ngitleaks detect \\\n  --config evil.toml \\\n  --verbose\n' 1 1 "$HG"; lint; if [[ $lrc -eq 1 ]] && has "$lerr" "code lines changed"; then r=0; else r=1; fi; check "CONTINUATION edit: an argument changed on a continuation line is RED (rc=$lrc: $lerr)" $r
+kmk '#!/bin/bash\ny=2\nz=3\ngitleaks detect \\\n  --config good.toml \\\n  --verbose\nx=1\n' 1 1 "$HG"; lint; if [[ $lrc -eq 0 ]]; then r=0; else r=1; fi; check "a pure move of the whole multi-line command keeps the hash (rc=$lrc: $lerr)" $r
+mutof '/#M:group/s/for (k = 2; k <= nl; k++) g = g " " trim(RAW\[k\])/;/' "$T/mut-group.sh"
+kmk "$CG" 1 1; HM=$(bash "$T/mut-group.sh" --root "$T/r" --counts 2>/dev/null | awk -F'\t' '$1 == "scripts/k.sh" { print $5 }')   # the mutant's own pin of the GOOD command
+kmk '#!/bin/bash\nx=1\ngitleaks detect \\\n  --config evil.toml \\\n  --verbose\n' 1 1 "$HM"; bash "$T/mut-group.sh" --root "$T/r" > /dev/null 2>&1; if [[ $? -eq 0 ]]; then r=0; else r=1; fi; check "mutation: hashing the physical line only lets a continuation-argument edit through (so the CONTINUATION case is RED against it)" $r
 # <tool>.sh as the first word of a simple command is a call (blunt); as an argument or a data file name it is a file name
 for b in 'gitleaks.sh arg' './gitleaks.sh' 'scripts/gitleaks.sh --x' 'a && gitleaks.sh' 'if gitleaks.sh; then :; fi'; do mkroot; printf '#!/bin/bash\n%s\n' "$b" > "$T/r/scripts/fz.sh"; lint
   if [[ $lrc -eq 1 ]] && has "$lerr" "scripts/fz.sh:2 names gitleaks"; then r=0; else r=1; fi; check "<tool>.sh in command position is a call: $b (rc=$lrc: $lerr)" $r; done

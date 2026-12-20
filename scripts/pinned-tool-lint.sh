@@ -16,7 +16,7 @@
 # benchmarks/pinned-tool-allow.tsv: file<TAB>tool<TAB>reason[<TAB>count[<TAB>codecap]] (codecap = the most hits on NON-comment physical lines (^\s*#), a comment mention cannot pay for a real call; reason required; count = the most hits the row excuses, the lint fails when
 # the file has MORE, so a new real call in a listed file is not hidden); a row that matches no hit is itself a FAIL (a stale excuse).
 # 6th column = CODE HASH, required when the code cap is > 0 (empty when 0): the first 12 hex of sha256 over the sorted sha256s of every code (K) hit's
-# trimmed line text, so a code call swapped for another at the SAME count is RED ("code lines changed; re-pin with --counts after review"); a pure move of a line keeps it.
+# trimmed line text (a hit inside a backslash-continuation group: the whole JOINED command, so an argument edit on a continuation line is caught), so a code call swapped for another at the SAME count is RED ("code lines changed; re-pin with --counts after review"); a pure move of a line keeps it.
 # --counts prints "file<TAB>tool<TAB>hits<TAB>code-line-hits<TAB>code-hash" for every allowlisted pair (how the count, code-cap and hash columns are filled).
 # `<tool>.sh` as the FIRST WORD of a simple command (also `./gitleaks.sh`, `dir/gitleaks.sh`) is a call, not a file name; `gitleaks.tar.gz` there, or a `#` heredoc data line, is EXPECTED-MISS.
 # Exit 0 clean | 1 unexplained hit, stale allow row or count exceeded | 2 usage / unreadable / empty reason / bad count.
@@ -42,7 +42,7 @@ TOOLS='gitleaks|actionlint|shellcheck'
 # pinned-tool.sh (`pinned-tool.sh gitleaks`), which is stripped first. A false positive (echo text, a workflow install step) goes to the allowlist with a reason.
 # The matching itself is the awk program below (RE built from TOOLS).
 declare -A okrow; declare -A used; declare -A cnt; declare -A occ
-declare -A kcap; declare -A kocc; declare -A khash; declare -A kset
+declare -A kcap; declare -A kocc; declare -A khash
 while IFS=$'\t' read -r f t r c cc hh _; do
   [[ -z "${f// }" || "$f" == \#* ]] && continue
   [[ -n "${t:-}" && -n "${r// }" ]] || { echo "pinned-tool-lint: allowlist row for '$f' has no tool or no reason (a reason is required)" >&2; exit 2; }
@@ -133,7 +133,15 @@ function found(l,   q, i, t, hit, out, re) {
 function trim(s) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); return s }
 function phys(n, l,   k, m, A) {
   m = split(found(l), A, " ")
-  for (k = 1; k <= m; k++) { P[A[k]] = 1; print fname "\t" n "\t" A[k] "\t" (l ~ /^[[:space:]]*#/ ? "C" : "K") "\t" trim(l) }   # C = the PHYSICAL line is a comment line, K = code
+  for (k = 1; k <= m; k++) { P[A[k]] = 1; R[++nr] = fname "\t" n "\t" A[k] "\t" (l ~ /^[[:space:]]*#/ ? "C" : "K") }   # C = the PHYSICAL line is a comment line, K = code
+}
+# a group of physical lines (a backslash continuation) is ONE logical command: its hits carry the JOINED text (every physical line trimmed, one space between) as hash input, so an edit
+# of an argument on a continuation line changes the code hash; a lone line carries its own trimmed text. The hash input is the LAST field (it may hold a tab).
+function flush(   k, g) {
+  g = trim(RAW[1])
+  for (k = 2; k <= nl; k++) g = g " " trim(RAW[k])  #M:group
+  for (k = 1; k <= nr; k++) print R[k] "\t" g
+  nr = 0
 }
 function joined(   j, k, m, A, suf) {
   if (nl < 2) return
@@ -141,25 +149,28 @@ function joined(   j, k, m, A, suf) {
   for (j = nl; j >= 1; j--) {   # the suffix starting at every physical line of the group, NO comment stripping, NO leading-# early return
     suf = L[j] suf
     m = split(found(suf), A, " ")  #M:joinedscan
-    for (k = 1; k <= m; k++) if (!(A[k] in P) && !(A[k] in J)) { J[A[k]] = 1; print fname "\t" (start + j - 1) "\t" A[k] "\t" (L[j] ~ /^[[:space:]]*#/ ? "C" : "K") "\t" trim(L[j]) }   # the LAST physical line the name starts on, once per tool per group
+    for (k = 1; k <= m; k++) if (!(A[k] in P) && !(A[k] in J)) { J[A[k]] = 1; R[++nr] = fname "\t" (start + j - 1) "\t" A[k] "\t" (L[j] ~ /^[[:space:]]*#/ ? "C" : "K") }   # the LAST physical line the name starts on, once per tool per group
   }
 }
 BEGIN { nt = split(tools, T, "|"); any = tools }
-FNR == 1 { if (cont) joined(); cont = 0; nl = 0; fname = substr(FILENAME, 3); print fname "\tREAD\t" }
+FNR == 1 { if (cont) { joined(); flush() } cont = 0; nl = 0; fname = substr(FILENAME, 3); print fname "\tREAD\t" }
 {
   l = $0
-  if (!cont) { start = FNR; nl = 0; delete P; delete J; delete L }
-  nl++
+  if (!cont) { start = FNR; nl = 0; nr = 0; delete P; delete J; delete L; delete RAW }
+  nl++; RAW[nl] = l
   phys(FNR, l)  #M:phys
   if (l ~ /\\$/) { L[nl] = substr(l, 1, length(l) - 1); cont = 1; next }
   L[nl] = l; cont = 0
   joined()  #M:joined
+  flush()
 }
-END { if (cont) joined() }
+END { if (cont) { joined(); flush() } }
 '
 bad=0; scanned=0
-# code hash of a row: sha256 of every code hit's trimmed line (collected in kset, one hash per line), sorted, hashed again, first 12 hex; a pure move keeps it, any edit of a code line changes it
-chash() { printf '%s' "${kset[$1]:-}" | awk '{print $1}' | LC_ALL=C sort | shasum -a 256 | cut -c1-12; }
+# code hash of a row: sha256 of every code hit's hash input (the trimmed line, or the whole joined logical command inside a continuation group), sorted, hashed again, first 12 hex; a pure move
+# keeps it, any edit of a code line (or of an argument on its continuation lines) changes it. ALL rows are hashed in ONE python3 process (a shasum fork per hit was the slow part): kin.tsv holds "row<TAB>input".
+declare -A chashv
+chash() { printf '%s' "${chashv[$1]:-}"; }
 # ONE awk over every scanned file (a per-file spawn is the slow part); a continuation never crosses a file (FNR == 1 flushes it)
 if [[ $nfiles -gt 0 ]]; then
   xargs -0 awk -v tools="$TOOLS" "$PROG" < "$W/files.z" > "$W/hits.out" 2> "$W/hits.err" || { echo "pinned-tool-lint: the scan failed (xargs/awk non-zero): $(head -c 300 "$W/hits.err")" >&2; exit 2; }  #M:rc
@@ -168,10 +179,22 @@ while IFS=$'\t' read -r f n t kd txt; do
   [[ -n "$n" ]] || continue
   if [[ "$n" == READ ]]; then scanned=$((scanned+1)); continue; fi
   k="$f|$t"
-  if [[ -n "${okrow[$k]:-}" ]]; then used["$k"]=1; occ["$k"]=$(( ${occ[$k]} + 1 )); if [[ "$kd" == K ]]; then kocc["$k"]=$(( ${kocc[$k]} + 1 )); [[ -n "${kcap[$k]:-}" && "${kcap[$k]}" -gt 0 ]] && kset["$k"]+="$(printf '%s' "$txt" | shasum -a 256)"$'\n'; fi; continue; fi
+  if [[ -n "${okrow[$k]:-}" ]]; then used["$k"]=1; occ["$k"]=$(( ${occ[$k]} + 1 )); if [[ "$kd" == K ]]; then kocc["$k"]=$(( ${kocc[$k]} + 1 )); [[ -n "${kcap[$k]:-}" && "${kcap[$k]}" -gt 0 ]] && printf '%s\t%s\n' "$k" "$txt" >> "$W/kin.tsv"; fi; continue; fi
   echo "pinned-tool-lint: RED: $f:$n names $t outside pinned-tool.sh (a bare call runs the version on PATH, not the CI pin): resolve it with scripts/pinned-tool.sh $t, or explain it in benchmarks/pinned-tool-allow.tsv" >&2; bad=$((bad+1))
 done < <([[ -s "$W/hits.out" ]] && cat "$W/hits.out")
 [[ $scanned -eq $nfiles ]] || { echo "pinned-tool-lint: the scan read $scanned of $nfiles files (a file was skipped silently)" >&2; exit 2; }  #M:cnt
+if [[ -s "$W/kin.tsv" ]]; then
+  while IFS=$'\t' read -r k h; do chashv["$k"]="$h"; done < <(python3 -I -B -c '
+import sys, hashlib
+d = {}
+for ln in sys.stdin.buffer.read().split(b"\n"):
+    if not ln: continue
+    k, _, t = ln.partition(b"\t")
+    d.setdefault(k, []).append(hashlib.sha256(t).hexdigest())
+for k, v in d.items():
+    print(k.decode("utf-8", "surrogateescape") + "\t" + hashlib.sha256("".join(x + "\n" for x in sorted(v)).encode()).hexdigest()[:12])
+' < "$W/kin.tsv") || { echo "pinned-tool-lint: the hashing pass failed" >&2; exit 2; }
+fi
 [[ $skipped -eq 0 ]] || echo "pinned-tool-lint: note: $skipped listed path(s) are not in the worktree (deleted/submodule), skipped" >&2
 for k in "${!okrow[@]}"; do
   [[ "${used[$k]}" == 1 ]] || { echo "pinned-tool-lint: RED: stale allowlist row ${k/|/ } matches no occurrence (drop it)" >&2; bad=$((bad+1)); continue; }
