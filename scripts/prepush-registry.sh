@@ -34,7 +34,7 @@ rc=0; n=0
 while IFS= read -r s; do
   [[ -n "$s" ]] || continue
   n=$((n+1)); b=${s##*/}
-  printf '%s\n' "$wsuites" | grep -qxF -- "$s" || { echo "MISSING weights row: $s  ($W: '<suite><TAB><seconds>'; time it: time bash $s)" >&2; rc=1; }
+  awk -v s="$s" '$0==s{f=1} END{exit !f}' <<<"$wsuites" || { echo "MISSING weights row: $s  ($W: '<suite><TAB><seconds>'; time it: time bash $s)" >&2; rc=1; }
   added=0; for a in ${@+"$@"}; do [[ "$a" == "$s" ]] && added=1; done
   (( added == 0 )) || awk -F'\t' -v s="$s" '$1==s {f=1} END {exit !f}' "$I" || { echo "MISSING suite-inputs row: $s  ($I: '<suite><TAB><pathspec>...', or '.' until measured)" >&2; rc=1; }
   case "$s" in _shared/probes/*-selftest.sh|scripts/tests/*-selftest.sh) grep -qF "| \`$b\` |" "$M" || { echo "MISSING mutation-baseline row: \`$b\`  ($M: '| \`$b\` | <cases> |' in sorted position)" >&2; rc=1; } ;; esac
