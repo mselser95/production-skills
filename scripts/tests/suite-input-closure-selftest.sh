@@ -119,6 +119,32 @@ S
 cat >suites/blunt-gitrevparse-selftest.sh <<'S'
 git rev-parse HEAD
 S
+cat >suites/core-cd-selftest.sh <<'S'
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$here/lib/x-selftest-core.sh"
+S
+printf 'cd sub\ncat in.txt\n' >lib/x-selftest-core.sh
+cat >suites/core-ok-selftest.sh <<'S'
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "$here/lib/ok-selftest-core.sh"
+S
+printf 'echo core\n' >lib/ok-selftest-core.sh
+cat >suites/allow-ok-selftest.sh <<'S'
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+s="$(mktemp -d)"
+echo hi | grep -c hi | wc -l >"$s/o"; cat "$s/o" | head -n 1; rm -rf "$s"
+S
+for t in yamllint hadolint cmake gradle mvn eslint prettier tsc; do printf '%s .\n' "$t" >"$tmp/$t.body"; cp "$tmp/$t.body" "suites/allow-$t-selftest.sh"; done
+printf 'python3 -I -B -m unittest\n' >suites/allow-pym-selftest.sh
+printf 'python3 -c "print(1)"\n' >suites/allow-pyc-selftest.sh
+printf 'bash -c "echo hi"\n' >suites/allow-bashc-selftest.sh
+printf 'tool=echo\n$tool hi\n' >suites/allow-varcmd-selftest.sh
+for g in config branch stash tag remote check-attr; do printf 'git %s x\n' "$g" >"suites/allow-git-$g-selftest.sh"; done
+cat >suites/stat-selftest.sh <<'S'
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+[[ -e "$root/tools/missing.sh" ]] && echo present
+test -f lib/nope.txt
+S
 echo a >fixtures/a.txt
 echo unrelated >other/unrelated.txt
 printf 'w\n' >benchmarks/w.tsv
@@ -128,6 +154,7 @@ TSV="$tmp/inputs.tsv"; WT="$tmp/w.tsv"; : >"$WT"; printf 'suites/chain-selftest.
 : >"$TSV"
 for s in chain invoke py dynamic glob gitls sibling varenv home rootok nonlit cmdsub litarg scratcharg; do printf 'suites/%s-selftest.sh\t.\n' "$s" >>"$TSV"; done
 for s in blunt-cat-version blunt-cat-env blunt-pyopen blunt-cd blunt-cddirname blunt-pushd blunt-boundvar blunt-gitleaks blunt-tool-make blunt-gitlog blunt-gitdiff blunt-gitrevparse; do printf 'suites/%s-selftest.sh\t.\n' "$s" >>"$TSV"; done
+for s in core-cd core-ok allow-ok allow-yamllint allow-hadolint allow-cmake allow-gradle allow-mvn allow-eslint allow-prettier allow-tsc allow-pym allow-pyc allow-bashc allow-varcmd allow-git-config allow-git-branch allow-git-stash allow-git-tag allow-git-remote allow-git-check-attr stat; do printf 'suites/%s-selftest.sh\t.\n' "$s" >>"$TSV"; done
 run() { python3 -I -B "$sic" --root "$fx" --tsv "$TSV" --weights "$WT" "$@"; }
 row() { run "$1" 2>/dev/null | awk -F'\t' -v s="$1" '$1==s'; }
 has() { [[ ";$1;" == *";$2;"* ]]; }
@@ -185,6 +212,37 @@ blunt blunt-gitdiff "git diff reads history/index" "git diff HEAD"
 blunt blunt-gitrevparse "git rev-parse reads history/index" "git rev-parse"
 p="$(row suites/rootok-selftest.sh | cut -f2)"
 [[ "$p" != "." ]] && pass "the \$(cd \"\$(dirname \"\${BASH_SOURCE[0]}\")/..\" && pwd) root idiom is not a cwd change" || fail "cd idiom exempt" "$p"
+
+# a SOURCED engine is followed whatever its name; only a registered suite that is merely named is skipped
+r="$(row suites/core-cd-selftest.sh)"
+[[ "$(cut -f2 <<<"$r")" == "." && "$(cut -f3 <<<"$r")" == *"lib/x-selftest-core.sh"*"cd/pushd"* ]] && pass "a sourced *-selftest-core.sh containing a cd forces \`.\` (followed by role, not skipped by name)" || fail "sourced core followed" "$r"
+p="$(row suites/core-ok-selftest.sh | cut -f2)"
+has "$p" lib/ok-selftest-core.sh && pass "a sourced *-selftest-core.sh with no hazard is an input of the proposal" || fail "sourced core input" "$p"
+p="$(row suites/sibling-selftest.sh | cut -f2)"
+[[ "$p" != *lib/a.sh* ]] && pass "a registered suite that is only NAMED in a message is not followed (its sourced lib is not an input)" || fail "named sibling skipped" "$p"
+
+# ALLOWLIST: a command word off the short list forces `.`; the listed ones keep narrowing
+p="$(row suites/allow-ok-selftest.sh | cut -f2)"
+[[ "$p" != "." ]] && pass "echo/grep/wc/cat/head/rm/mktemp are on the allowlist: the suite still narrows" || fail "allowlist ok" "$p"
+for t in yamllint hadolint cmake gradle mvn eslint prettier tsc; do
+  r="$(row suites/allow-$t-selftest.sh)"
+  [[ "$(cut -f2 <<<"$r")" == "." && "$(cut -f3 <<<"$r")" == *"unlisted command: $t"* ]] && pass "$t is not on the allowlist -> \`.\`" || fail "allowlist $t" "$r"
+done
+for s in pym pyc bashc; do
+  r="$(row suites/allow-$s-selftest.sh)"
+  [[ "$(cut -f2 <<<"$r")" == "." && "$(cut -f3 <<<"$r")" == *"unlisted command"* ]] && pass "allow-$s (python -m / python -c / bash -c) -> \`.\`" || fail "allowlist $s" "$r"
+done
+r="$(row suites/allow-varcmd-selftest.sh)"
+[[ "$(cut -f2 <<<"$r")" == "." && "$(cut -f3 <<<"$r")" == *"variable as the command"* ]] && pass "a variable as the command word -> \`.\`" || fail "allowlist varcmd" "$r"
+for g in config branch stash tag remote check-attr; do
+  r="$(row suites/allow-git-$g-selftest.sh)"
+  [[ "$(cut -f2 <<<"$r")" == "." && "$(cut -f3 <<<"$r")" == *"unlisted command: git"* ]] && pass "git $g (any git subcommand) -> \`.\`" || fail "git rule $g" "$r"
+done
+
+# a failed stat / test -e on a repo path is an input
+p="$(row suites/stat-selftest.sh | cut -f2)"
+has "$p" tools/missing.sh && pass "a failed [[ -e \$root/tools/missing.sh ]] records the path as an input" || fail "failed stat script" "$p"
+has "$p" lib/nope.txt && pass "a failed test -f lib/nope.txt records the path as an input" || fail "failed stat file" "$p"
 
 # --check-measured
 printf 'suites/chain-selftest.sh\tsuites/chain-selftest.sh\tlib/a.sh\n' >"$TSV"
@@ -249,6 +307,57 @@ open(sys.argv[2], "w").write(s.replace(a, "    if False and bare:\n", 1))
 PY
   out="$(SIC="$mut5" bash "$self" 2>&1)"
   grep -q '^FAIL blunt blunt-cat-version' <<<"$out" && grep -q '^FAIL blunt blunt-cat-env' <<<"$out" && pass "mutation: dropping the bare-name rule turns the cat VERSION, cat .env and python open cases RED" || fail "mutation 5 not RED" "$(tail -n 3 <<<"$out")"
+
+  mut6="$tmp/mut6.py"
+  python3 -I -B - "$sic" "$mut6" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+a = "    out += allowlist_reasons(repo, body, py)"
+assert a in s, "mutation anchor moved"
+open(sys.argv[2], "w").write(s.replace(a, "    out += []", 1))
+PY
+  out="$(SIC="$mut6" bash "$self" 2>&1)"
+  grep -q '^FAIL allowlist yamllint' <<<"$out" && grep -q '^FAIL allowlist tsc' <<<"$out" && grep -q '^FAIL allowlist pym' <<<"$out" && pass "mutation: dropping the command allowlist turns the yamllint, tsc and python -m cases RED" || fail "mutation 6 not RED" "$(tail -n 3 <<<"$out")"
+  mut7="$tmp/mut7.py"
+  python3 -I -B - "$sic" "$mut7" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+a = '            if not GIT_READ.search(body):\n                add("unlisted command: git'
+assert a in s, "mutation anchor moved"
+open(sys.argv[2], "w").write(s.replace(a, '            if False:\n                add("unlisted command: git', 1))
+PY
+  out="$(SIC="$mut7" bash "$self" 2>&1)"
+  grep -q '^FAIL git rule config' <<<"$out" && grep -q '^FAIL git rule stash' <<<"$out" && pass "mutation: dropping the any-git-subcommand rule turns the git config/stash cases RED" || fail "mutation 7 not RED" "$(tail -n 3 <<<"$out")"
+  mut8="$tmp/mut8.py"
+  python3 -I -B - "$sic" "$mut8" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+a = '    nb = CD_IDIOM.sub("", body)'
+assert a in s, "mutation anchor moved"
+open(sys.argv[2], "w").write(s.replace(a, "    nb = body", 1))
+PY
+  out="$(SIC="$mut8" bash "$self" 2>&1)"
+  grep -q '^FAIL cd idiom exempt' <<<"$out" && pass "mutation: dropping the cd-idiom exemption turns the root-idiom case RED" || fail "mutation 8 not RED" "$(tail -n 3 <<<"$out")"
+  mut9="$tmp/mut9.py"
+  python3 -I -B - "$sic" "$mut9" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+a = "p != suite and p in REGISTERED and not FOLLOW_SELFTESTS and not invoked_as_script(body, p)"
+assert a in s, "mutation anchor moved"
+open(sys.argv[2], "w").write(s.replace(a, '"-selftest" in os.path.basename(p) and p != suite and not FOLLOW_SELFTESTS', 1))
+PY
+  out="$(SIC="$mut9" bash "$self" 2>&1)"
+  grep -q '^FAIL sourced core followed' <<<"$out" && pass "mutation: restoring the name-based -selftest skip turns the sourced-core case RED" || fail "mutation 9 not RED" "$(tail -n 3 <<<"$out")"
+  mut10="$tmp/mut10.py"
+  python3 -I -B - "$sic" "$mut10" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+a = "    for p, k in failed_stat_paths(repo, rel_file, body).items():"
+assert a in s, "mutation anchor moved"
+open(sys.argv[2], "w").write(s.replace(a, "    for p, k in {}.items():", 1))
+PY
+  out="$(SIC="$mut10" bash "$self" 2>&1)"
+  grep -q '^FAIL failed stat script' <<<"$out" && pass "mutation: dropping the failed-stat input turns the stat case RED" || fail "mutation 10 not RED" "$(tail -n 3 <<<"$out")"
 fi
 echo "$ok ok, $bad failed"
 [[ $bad == 0 && $ok -gt 0 ]]

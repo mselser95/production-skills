@@ -24,6 +24,12 @@ A path-shaped word with a variable the tool cannot bind to the repo (an env var 
 also stays `.`, reason `unresolved variable path: <word>`: reading it is an input the text scan cannot name. Bound safely:
 $root/$here-style names, `dirname BASH_SOURCE`/`$0`, positional args, mktemp scratch, literals and other bound variables.
 
+ALLOWLIST (fail closed, replaces the old tool blocklists): a command word not on ALLOWED_CMDS (echo printf true false test [ [[ cat head
+tail wc grep sed awk sort uniq cut tr diff cmp mktemp rm mkdir cp mv ...) forces `.`; so does ANY git subcommand, `python3 -m|-c`,
+`bash -c`, an interpreter reading stdin and a variable as the command word. Scripts it runs (`bash x`, `source x`, `./x`, `python3 x`)
+are FOLLOWED whatever their name: only a registered suite that is merely named is skipped. A failed `test -e|stat` on a repo path
+is an input. Result: no suite narrows today (0 of 190); an honest proposer that narrows little beats a wrong one.
+
 USAGE
   suite-input-closure.py [--root DIR] [--tsv FILE] [--weights FILE] [--commits N] [--max-files N]
                          [--follow-selftests] [--force-paths] [--summary] [--check-measured]
@@ -85,6 +91,206 @@ CD_CMD = re.compile(r"(?:^|[;&|(`{]|\b(?:then|do|else)\s)\s*(?:cd|pushd)(?=\s|$|
 PY_CD = re.compile(r"os\.chdir|\bcwd\s*=|\bchdir\(")
 
 
+# ALLOWLIST (fail closed): a command word that is not known to read only what its arguments name forces `.`. The old
+# CONFIG_READERS / GIT_READ blocklists missed yamllint, hadolint, cmake, gradle, mvn, eslint, tsc, `python3 -m unittest`,
+# `git config|branch|stash|tag|remote|check-attr`: every tool not listed here is assumed to read its own config or the tree.
+ALLOWED_CMDS = {"echo", "printf", "true", "false", "test", "[", "[[", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "sed",
+                "awk", "sort", "uniq", "cut", "tr", "diff", "cmp", "mktemp", "rm", "mkdir", "cp", "mv", "touch", "chmod", ":",
+                "pwd", "dirname", "basename", "date", "sleep", "tee", "read", "exit", "return", "local", "export", "declare",
+                "readonly", "set", "unset", "trap", "shift", "break", "continue", "wait", "umask", "let", "printenv"}
+SHELL_KW = {"if", "then", "else", "elif", "fi", "for", "in", "do", "done", "while", "until", "case", "esac", "select", "function",
+            "{", "}", "!", "time"}
+INTERPRETERS = {"bash", "sh", "zsh", "dash", "python3", "python", "source", ".", "ksh"}
+INTERP_VERSIONED = re.compile(r"^python3(?:\.\d+)?$")
+CMDSEP = re.compile(r"(?:^|;|&&|\|\||\||&|\(|\{|\$\(|`|\b(?:then|do|else|elif|if|while|until)\b|!)\s*"
+                    r"((?:[A-Za-z_]\w*\+?=(?:\"[^\"]*\"|'[^']*'|(?:(?!\$\()[^\s;&|()<>`])*)\s+)*)"
+                    r"(\"[^\"]*\"|'[^']*'|(?!\$\()[^\s;&|()<>`\"']+)(?=([^;&|\n]*))", re.M)
+PY_SUBPROC = re.compile(r"(?:subprocess\.\w+|os\.(?:system|popen|exec\w*|spawn\w*))\(")
+PY_SUBPROC_LIT = re.compile(r"(?:subprocess\.\w+|os\.(?:system|popen))\(\s*(?:\[\s*)?(?:(?:sys\.executable)|([\"'])([^\"']*)\1)")
+
+
+def _blank_strings(body):
+    """The shell text with every quoted literal replaced by "S" but the command substitutions inside double quotes kept as code."""
+    out, st, i, n = [], ["code"], 0, len(body)
+    depth = [0]
+    while i < n:
+        c, top = body[i], st[-1]
+        if top == "sq":
+            if c == "'":
+                st.pop()
+            i += 1
+        elif top == "dq":
+            if c == "\\":
+                i += 2
+            elif c == '"':
+                st.pop()
+                i += 1
+            elif body.startswith("$(", i):
+                st.append("sub")
+                depth.append(0)
+                out.append(";$(")
+                i += 2
+            elif c == "`":
+                st.append("bt")
+                out.append(" `")
+                i += 1
+            else:
+                i += 1
+        else:
+            if c == "\\":
+                out.append(" ")
+                i += 2
+            elif c == "'":
+                st.append("sq")
+                out.append("'S'")
+                i += 1
+            elif c == '"':
+                st.append("dq")
+                out.append('"S"')
+                i += 1
+            elif body.startswith("$(", i):
+                st.append("sub")
+                depth.append(0)
+                out.append("$(")
+                i += 2
+            elif c == "`":
+                if top == "bt":
+                    st.pop()
+                else:
+                    st.append("bt")
+                out.append("`")
+                i += 1
+            elif top == "sub" and c == "(":
+                depth[-1] += 1
+                out.append(c)
+                i += 1
+            elif top == "sub" and c == ")":
+                if depth[-1] == 0:
+                    st.pop()
+                    depth.pop()
+                else:
+                    depth[-1] -= 1
+                out.append(c)
+                i += 1
+            else:
+                out.append(c)
+                i += 1
+    return "".join(out)
+
+
+def _strip_heredocs(body):
+    out, tag = [], None
+    for ln in body.splitlines():
+        if tag is not None:
+            if ln.strip() == tag:
+                tag = None
+            continue
+        out.append(ln)
+        m = re.search(r"<<-?\s*[\"']?(\w+)[\"']?", ln)
+        if m and not re.search(r"<<<", ln):
+            tag = m.group(1)
+    return "\n".join(out)
+
+
+def allowlist_reasons(repo, body, py):
+    """Reasons from the command words: anything off the allowlist, any git, python -m / -c / stdin, bash -c, a variable as the
+    command. A recorded script call (`bash x.sh`, `source x.sh`, `./x.sh`, `python3 x.py`) is followed, not listed."""
+    out = []
+    if py:
+        n_all = len(PY_SUBPROC.findall(body))
+        lits = list(PY_SUBPROC_LIT.finditer(body))
+        if n_all != len(lits):
+            out.append("unlisted command: a python subprocess/os.system call with a non-literal command")
+        if re.search(r"[\"']git[\"']", body) and not PY_GIT_READ.search(body):
+            out.append("unlisted command: git (any git subcommand reads .git)")
+        if re.search(r"[\"']-m[\"']", body):
+            out.append("unlisted command: python -m (runs a module that reads its own tree)")
+        for m in lits:
+            w = (m.group(2) or "").split()
+            first = os.path.basename(w[0]) if w else ""
+            if m.group(2) is not None and first and first not in ALLOWED_CMDS and not INTERP_VERSIONED.match(first) \
+                    and first not in INTERPRETERS and first not in ("git",) + CONFIG_READERS and not first.endswith(SCRIPT_EXT):
+                out.append("unlisted command: %s" % first)
+        return out
+    text = CD_IDIOM.sub("0", body)
+    text = _strip_heredocs(text)
+    text = re.sub(r"(?m)^#!.*$", "", text)
+    text = re.sub(r"\\\n", " ", text)
+    text = re.sub(r"\$?\(\([^)]*\)\)", "0", text)
+    text = re.sub(r"[0-9]*[<>]+&[0-9-]*|&>>?", " ", text)
+    text = _blank_strings(text)
+    text = re.sub(r"(?m)^(\s*)(?:\(?[^\s()]+(?:\|[^\s()]+)*\))\s*", r"\1", text)  # case labels
+    text = re.sub(r";;", ";", text)
+    funcs = set(re.findall(r"(?m)^\s*(?:function\s+)?([A-Za-z_][\w:.-]*)\s*\(\)", text)) | set(re.findall(r"(?m)^\s*function\s+([\w:.-]+)", text))
+    seen = []
+
+    def add(r):
+        if r not in seen:
+            seen.append(r)
+    for m in CMDSEP.finditer(text):
+        w = m.group(2).strip("\"'")
+        args = m.group(3)
+        if re.match(r"^[A-Za-z_]\w*\+?=", w):
+            continue  # a bare assignment word, not a command
+        if w in SHELL_KW or w in funcs or w in ALLOWED_CMDS or w in ("S", "0", ""):
+            continue
+        if w == "git":
+            if not GIT_READ.search(body):
+                add("unlisted command: git (any git subcommand reads .git)")
+            continue
+        if w in CONFIG_READERS:
+            continue  # CONFIG_READERS names it
+        if w in INTERPRETERS or INTERP_VERSIONED.match(w):
+            flags = []
+            for a in args.split():
+                if a.startswith("-") and a != "-":
+                    flags.append(a)
+                else:
+                    break
+            rest = args.split()[len(flags):]
+            if any(re.match(r"^-[A-Za-z]*[cm]$", f) for f in flags):
+                add("unlisted command: %s %s (inline code or a module runs outside the text scan)" % (w, " ".join(flags)))
+            elif not rest or rest[0] == "-":
+                add("unlisted command: %s reading stdin (the script is not named)" % w)
+            continue
+        if "$" in w:
+            if "/" in w and w.endswith(SCRIPT_EXT):
+                continue
+            add("unlisted command: a variable as the command word (%s)" % w)
+            continue
+        if "/" in w or w.endswith(SCRIPT_EXT):
+            if w.endswith(SCRIPT_EXT) or os.path.basename(w) in ALLOWED_CMDS:
+                continue
+            add("unlisted command: %s" % w)
+            continue
+        add("unlisted command: %s" % w)
+    return seen
+
+
+def failed_stat_paths(repo, rel_file, body):
+    """`test -e|-f|-d`, `[ -e x ]`, `[[ -x x ]]`, `stat x` on a repo path that does not exist today: creating it changes the
+    result, so the path is an input as much as one that exists."""
+    d = os.path.dirname(rel_file)
+    found = {}
+    nv = VAR.sub("\x00", DEFAULT.sub("\x00", body))
+    for ln in nv.splitlines():
+        if not re.search(r"(?:\btest|\[\[?|\bstat)\s+(?:-\w+\s+)?\S", ln):
+            continue
+        for run in RUN.findall(ln):
+            rest = run.split("\x00")[-1].lstrip("/")
+            if rest in ("", ".", "..") or not ("/" in rest or rest.endswith((".sh", ".py", ".tsv", ".md", ".yaml", ".yml", ".json", ".txt", ".toml", ".cfg"))):
+                continue
+            if re.search(r"[*?\[\]+]", rest):
+                continue
+            cands = [norm(os.path.join(d, rest)), norm(rest)]
+            if any(repo.kind(c) for c in cands):
+                continue
+            for c in cands:
+                if not c.startswith("..") and c != "." and (c.split("/")[0] in repo.dirs or "/" not in c):
+                    found[c] = "f"
+    return found
+
+
 def blunt_reasons(repo, body, py):
     """Fail-closed reasons a narrowed set would be a wrong cache-correctness claim (the text scan cannot name the read):
     a cd/pushd (the cwd moves, a bare name resolves elsewhere), a bare word naming a repo file or directory, a tool that
@@ -114,6 +320,7 @@ def blunt_reasons(repo, body, py):
     g = GIT_READ.search(body) or (PY_GIT_READ.search(body) if py else None)
     if g:
         out.append("git %s reads history/index" % g.group(1))
+    out += allowlist_reasons(repo, body, py)
     return out
 
 
@@ -313,6 +520,8 @@ def candidates(repo, rel_file, text, py):
                 and rest.split("/")[0] in repo.dirs and not rest.startswith(("tmp/", "tests/"))):
             # a script path that does not exist today: a failed stat is an input too (creating it changes the result)
             found.setdefault(norm(rest), "f")
+    for p, k in failed_stat_paths(repo, rel_file, body).items():
+        found.setdefault(p, k)
     if not py:
         reasons += nonliteral_args(repo, rel_file, body, safe_vars(body))
     reasons += blunt_reasons(repo, body, py)
@@ -363,7 +572,7 @@ def closure(repo, suite, max_files):
             if k == "f" and p.endswith(SCRIPT_EXT):
                 # another suite named by this one is an input, but its own closure is not followed: a selftest that
                 # names a sibling selftest (a list, a message) does not run it. --follow-selftests turns this off.
-                if "-selftest" in os.path.basename(p) and p != suite and not FOLLOW_SELFTESTS:
+                if p != suite and p in REGISTERED and not FOLLOW_SELFTESTS and not invoked_as_script(body, p):
                     continue
                 todo.append(p)
             elif k == "d" and not (suite + "/").startswith(p + "/"):
@@ -383,6 +592,18 @@ def closure(repo, suite, max_files):
 
 
 FOLLOW_SELFTESTS = False
+REGISTERED = set()  # the suites of suite-inputs.tsv: a registered suite that is only NAMED is not followed
+
+
+def invoked_as_script(body, p):
+    """True when the text sources, `.`s, executes (`bash x`, `sh x`, `./x`, `python3 x`) or hands p to an interpreter, or runs a
+    script through a variable (`bash "$s"`): then p is read at run time whatever its name. Merely naming it is not."""
+    b = re.escape(os.path.basename(p))
+    direct = re.compile(r"(?:(?:^|[\s;&|(`{])(?:source|\.|bash|sh|zsh|dash|python3?(?:\.\d+)?|exec|ksh)(?:\s+-[\w-]+)*\s+|(?:^|[\s;&|(`{\"'])\./)"
+                        r"[\"']?[^\s\"';|&)]*?" + b + r"(?![\w.-])", re.M)
+    if direct.search(body):
+        return True
+    return bool(re.search(r"(?:^|[\s;&|(`{])(?:source|\.|bash|sh|zsh|python3?)(?:\s+-[\w-]+)*\s+[\"']?\$", body, re.M))
 KEEP_FILE_LEVEL = ("scripts/", "_shared/probes/", "_shared/hooks/", "_shared/")
 
 
@@ -492,6 +713,7 @@ def main(argv):
     weights = weights or os.path.join(repo.root, "benchmarks/selftest-weights.tsv")
     rows = read_tsv(tsv)
     rows.pop("@tools", None)
+    REGISTERED.update(rows)
     names = suites or sorted(rows)
     props = {}
     for s in names:

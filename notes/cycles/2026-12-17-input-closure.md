@@ -46,6 +46,20 @@ shard-a/b-selftest (_shared/probes), the service-{cpp a-b, elixir a-b, java a-c,
 dir), monorepo-root-ci-b-selftest (proposal = itself + monorepo-root-ci-selftest.sh). The proposer stays advisory; strace confirmation is still
 the only thing that may narrow a row.
 
+## Validator NO-OK fix: sourced engines, allowlist (p390)
+Blocker: the follower skipped any path named `*-selftest*`, which also skipped SOURCED engines (`service-java-selftest-core.sh`,
+`shard-selftest-core.sh`, the main selftest sourced by monorepo-root-ci-b): 16 of the 18 narrowed suites were narrowed on a 6-line
+wrapper. Now every file that is sourced, `.`'d, executed or handed to an interpreter is followed whatever its name; only a registered
+suite that is merely named is skipped. WARNING, blunt: CONFIG_READERS and GIT_READ were blocklists (yamllint, hadolint, cmake, gradle,
+mvn, eslint, prettier, tsc, `python3 -m unittest`, `git config|branch|stash|tag|remote|check-attr` still narrowed). Now an ALLOWLIST: a
+command word off a short list of input-transparent commands forces `.`, any git subcommand forces `.`, `python3 -m|-c` and `bash -c` force
+`.`, a variable as the command forces `.`. A failed `stat`/`test -e` on a repo path is an input.
+Selftest 38 -> 67 cases; mutations RED: allowlist dropped, any-git rule dropped, cd-idiom exemption dropped, name-based skip restored,
+failed-stat input dropped.
+Figures: narrowable 18 of 190 -> 0 of 190 (the 18 were narrowed on wrapper text; with the engines followed they all hit a cd, a bare repo
+name or an unlisted command). Survivors: none. Some reasons are over-blunt (an inline `#` word, `command -v`); that is the intended side.
+`--check-measured`: 0 of 29 suites, 0 of 94 paths missed. Registry-now per-commit CPU-s 4271.4, if the proposals held 4271.4.
+
 ## Next step (human only: `.github/**`)
 A CI job that straces the PROPOSED suites to confirm. Per shard, for each suite with a proposal: write the proposed row to a scratch
 tsv (path columns + the shared `@tools` row), run `scripts/suite-inputs-check.sh --tsv <scratch> <suite>` in the trace-shard plan; the
