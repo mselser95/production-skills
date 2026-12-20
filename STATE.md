@@ -4202,3 +4202,26 @@ Source: commit subjects of each sha below (all verified present with `git cat-fi
 - Papers: p409 8e21688f (text-level guard vs execution-time confinement; subject). Brief: written from memory. Claude Code docs (code.claude.com/docs/en/sandboxing), as relayed: Bash sandbox off by default; confines writes and network,
   not reads, env or the Read/Edit/Write tools; "isn't a security boundary"; recommendation: container/VM + Claude Code sandbox + guard as the confirmation layer. (brief)
 - Landing plan v2 at job tmp landing-train-v2.md: 18 branches clean alone on master; accumulated conflicts only in registries. (brief)
+
+## Batch 93 (2026-12-20) — guard p408h-k, ask wording p396f, scanner p410, pin lint p405, eval cost, bench p387, closure, corpus, harness, papers
+Source: commit subjects of each sha below (all verified present with `git cat-file -t`; all parked, none on master). Figures not in a subject are from the dispatch brief. (brief)
+- Master still RED at 388940f0; the fix is p347 and awaits the owner. (brief)
+- Guard p408: 5d915802 (p408h: NAME+= is an assignment word everywhere; ssh/scp/sftp/rsync options that run a local program ask; subject). Brief: ssh/scp/sftp -o inert allowlist, -F/-S, rsync -e, cmd/powershell/pwsh ask, head-name case/.exe folding; 2808 cases; heldout 462 -> 461.
+  2ab72f77 (p408i: scp -D asks; per-tool option tables; subject). Brief: ssh options anywhere, wsl as wrapper; 2879 cases.
+  b463918c (p408j: sftp -b asks; one ssh option walker `_ssh_host_index`; subject). Brief: 2895 cases.
+  66633460 (p408k: a non-literal unit, action, refspec or subcommand asks; `service s$(:)sh stop` was silent; subject). Brief: service/rc-service/systemctl, git push refspecs `$B` / `"ma$X"` / `ma*`, terraform/helm/pulumi subcommands; 2924 cases; guard-fuzz found the `service` case, now closed.
+  p408l in progress (docker non-literal subcommand, sc/net stop, userdel non-literal). (brief)
+- Ask wording p396f 38602c62 (on 5d915802; FOUND / COULD NOT PARSE / INDIRECT EXECUTION prefixes; subject). Brief: 0 decision changes over 15550 verdicts; 2846 cases; final re-apply deferred until the guard stack is closed.
+- Scanner p410: 777e80ec (data: prefix dropped, block split at a non-uniform line; subject). Brief: 6 vacuous mutations fixed; mut helper fails on a byte-identical edit and on exit 2.
+  5c70dc54 (linear join; subject). 60ad44ea (per-line decode, each maximal run joined; subject). Brief: 526 cases; 50k lines 3.5 s; default profile 92.5/80.7.
+  Validator of d6e6975e: artifacts profile recall 87.3% -> 89.8%, precision 95.4%, b64text 45.8% -> 91.7% (the author's 59.4 -> 93.8 not reproduced). (brief)
+- Pin lint p405: 5f4681dc (code-line hash per allowlist row; <tool>.sh in command position counts; subject). Brief: 195 cases.
+  00138c1d (hash covers the joined continuation command; one python process; subject). Brief: repo lint 9.2 s -> 3.5 s; 199 cases.
+- Eval cost p385 ebdf4025 (EVAL_SPEND_DIR needs EVAL_SPEND_DIR_OVERRIDE=1; tracked spend-watermarks.tsv; subject). Brief: the default dir's spend is added; watermark floors the gate; README documents; 123 cases.
+- Held-out bench p387: 3fffe033 (per-case timeout, signal cleanup, per-case exit 7; subject). Brief: workers killed on EXIT/INT/TERM; 111 cases.
+  20e3148d (independent blocks in parallel, scanner runs reused; subject). Brief: selftest 105-182 s -> 39 s median; weight 39.
+- Input closure p390 83180c70 (proposals validated before tracing; CONFIRMED needs reads>0 and no undeclared read; subject). Brief: rejects absolute/../outside-root/`.`/CRLF/malformed/unknown/duplicate; VERDICT=ok; no UNDECLARED/UNRESOLVED; 31 cases.
+- Corpus p406 validated OK (brief): no secrets committed, default profile byte-identical, SecretBench shares correct, negatives clean; trial merge with p387 conflicts only in the mutation-baseline total.
+- Harness p403b 91f43247 (note on the rebase onto p352's tip and the ratchet re-record on guard landing; subject). Brief: linear on p352 9685ccf8; all mutations RED; ratchet pinned to the master guard sha, re-record when the guard lands.
+- Papers/tools: p411 80350817 (mutation-sanity.sh finds no-op sed mutations in selftests; subject). Brief: 0 no-op among 135 checkable sed mutations; 315 dynamic + 68 python unchecked.
+- Process: a validator's hung test processes were left after its pkill was denied by auto mode; surfaced to the owner, not killed on its behalf. (brief)
