@@ -791,7 +791,7 @@ muts = [("a comment ends at the first newline", swap2(ROL, ROL_OLD, "dg15_m1"), 
         ("a fragment ending in a backslash", swap('    if x.endswith("\\\\") or "\\\\\\n" in x:', "    if False:", "dg15_m5"), "sed -e \"a\\\\\" -e 'text' f"),
         ("a newline inside a delimited part", swap(DELIM, "if False:", "dg15_m6"), "sed 's/a/b" + NL + "c/' f"),
         ("a backslash-newline inside a delimited part", swap2(DELIM, "if False:", "dg15_m7"), "sed 's/a'\"\\\\\"'" + NL + "b/c/' f"),
-        ("a multi-digit run before a redirection asks", swap('MULTIDIGIT_FD = re.compile(r"(?:^|[\\s;&|(])[0-9]{2,}[<>]")', 'MULTIDIGIT_FD = re.compile(r"(?!)")', "dg15_m8"), "sed 's/a/b/' 10>out f")]
+        ("a multi-digit run before a redirection asks", swap('MULTIDIGIT_FD = re.compile(r"[0-9]{2,}[<>]")', 'MULTIDIGIT_FD = re.compile(r"(?!)")', "dg15_m8"), "sed 's/a/b/' 10>out f")]
 for name, mut, cmd in muts:
     print("%s mutation (%s) turns `%s` silent" % ("OK" if mut.decide(cmd, P) is None and good.decide(cmd, P) is not None else "BAD", name, cmd.replace(NL, "<NL>")))
 asks = ["sed '#a'\"\\\\\"'" + NL + "e' f", "sed 'r x'\"\\\\\"'" + NL + "e' f", "sed 'w x'\"\\\\\"'" + NL + "e' f", "sed 'R x'\"\\\\\"'" + NL + "e' f", "sed 'W x'\"\\\\\"'" + NL + "e' f",
@@ -832,17 +832,23 @@ NL = "\n"
 BS = "\\"
 AIC1 = "sed 'a\\ '\"\\\\\"'" + NL + "e id' f"
 AIC2 = "sed 'a'\"\\\\\\\\\\\\\"'" + NL + "e id' f"
-MD = 'MULTIDIGIT_FD = re.compile(r"(?:^|[\\s;&|(])[0-9]{2,}[<>]")'
+MD = 'MULTIDIGIT_FD = re.compile(r"[0-9]{2,}[<>]")'
+MD_PRE = 'MULTIDIGIT_FD = re.compile(r"(?:^|[\\s;&|(])[0-9]{2,}[<>]")'
 BSNL = '    if x.endswith("\\\\") or "\\\\\\n" in x:'
 muts = [("a multi-digit descriptor before a redirection (any command)", swap(MD, 'MULTIDIGIT_FD = re.compile(r"(?!)")', "dg17_m1"), "echo hi 10>out"),
         ("a multi-digit descriptor before a redirection (git)", swap(MD, 'MULTIDIGIT_FD = re.compile(r"(?!)")', "dg17_m2"), "git 10>out log"),
         ("a multi-digit descriptor before a redirection (tail of the line)", swap(MD, 'MULTIDIGIT_FD = re.compile(r"(?!)")', "dg17_m3"), "ls -l 100>f"),
-        ("a / i / c text with a backslash-newline", swap(BSNL, '    if x.endswith("\\\\"):', "dg17_m4"), AIC1),
-        ("a / i / c text with three backslashes and a newline", swap(BSNL, '    if x.endswith("\\\\"):', "dg17_m5"), AIC2)]
+        ("a multi-digit descriptor anywhere in the text (prefix requirement restored): backtick", swap(MD, MD_PRE, "dg17_m4"), 'echo `10>out id`'),
+        ("a multi-digit descriptor anywhere in the text (prefix requirement restored): bash -c", swap(MD, MD_PRE, "dg17_m5"), "bash -c '10>out ls'"),
+        ("a multi-digit descriptor anywhere in the text (prefix requirement restored): eval", swap(MD, MD_PRE, "dg17_m6"), 'eval "10>out ls"'),
+        ("a multi-digit descriptor anywhere in the text (prefix requirement restored): double quotes", swap(MD, MD_PRE, "dg17_m7"), 'echo "a=10>y"'),
+        ("a multi-digit descriptor anywhere in the text (prefix requirement restored): single quotes", swap(MD, MD_PRE, "dg17_m8"), "echo 'a=10>y'"),
+        ("a / i / c text with a backslash-newline", swap(BSNL, '    if x.endswith("\\\\"):', "dg17_m9"), AIC1),
+        ("a / i / c text with three backslashes and a newline", swap(BSNL, '    if x.endswith("\\\\"):', "dg17_m10"), AIC2)]
 for name, mut, cmd in muts:
     print("%s mutation (%s) turns `%s` silent" % ("OK" if mut.decide(cmd, P) is None and good.decide(cmd, P) is not None else "BAD", name, cmd.replace(NL, "<NL>")))
 asks = ["10>out expect x", "10>out find . -exec sh x {} +", "10>out sudo bash x", "git 10>out -c core.pager=x log", AIC1, AIC2, "sed -e 's/a/b/\\' -e p f", "sed -e 'a\\' -e 'text' f",
-        "sed -e 's/a' -e 'b/' f", "sed -e '/x' -e '/p' f", "echo hi 10>out", "cat f 123<in", "sed 's/a/b/' 10>out f"]
+        "sed -e 's/a' -e 'b/' f", "sed -e '/x' -e '/p' f", "echo hi 10>out", "cat f 123<in", "sed 's/a/b/' 10>out f", "echo `10>out id`", "bash -c '10>out ls'", "eval \"10>out ls\"", "echo \"a=10>y\"", "echo 'a=10>y'", "awk '$12>3' f"]
 for cmd in asks:
     print("%s asks: %s" % ("OK" if good.decide(cmd, P) is not None else "BAD", cmd.replace(NL, "<NL>")))
 for cmd in ["echo hi 2>out", "sed -e p -e p f", "sed -e 's/a/b/' -e 'p' f", "awk '$1 > 10 {print}' f", "echo 10 > out", "ls 1>/dev/null", "sed '/x/a foo' f", "sed -n 1,10p f", "x=10; echo $x"]:
@@ -850,9 +856,211 @@ for cmd in ["echo hi 2>out", "sed -e p -e p f", "sed -e 's/a/b/' -e 'p' f", "awk
 PY
 )
 n17=$(printf '%s\n' "$fail17" | grep -c '^OK ')
-if ! printf '%s\n' "$fail17" | grep -q '^BAD\|Traceback' && (( n17 == 27 )); then
-  pass=$((pass+n17)); echo "  ok    p408c multi-digit descriptors ask on any command, sed backslash-newline asks everywhere: $n17 cases (5 mutation rows turn a row silent; 13 ask; 9 allow)"
+if ! printf '%s\n' "$fail17" | grep -q '^BAD\|Traceback' && (( n17 == 38 )); then
+  pass=$((pass+n17)); echo "  ok    p408c multi-digit descriptors ask on any command, sed backslash-newline asks everywhere: $n17 cases (10 mutation rows turn a row silent; 19 ask; 9 allow)"
 else bad=$((bad+1)); echo "  FAIL  p408c blunt sed / descriptor rules ($n17 ok): $(printf '%s\n' "$fail17" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
+
+# p408: indirect execution, BLUNT rules over the shell-tokenised commands, allowlists over denylists, no parsing of the inner program. (1) on a stdin-fed line a `.` / `source` that is the first word after any
+# assignments and wrapper / builtin words (`builtin command exec time ! eval env nice ...`), and an eval / trap whose text holds one, ask. (2) git: any `-c` key outside a short read-only allowlist, `git config`
+# of an exec key (alias.* core.pager core.editor core.sshCommand core.fsmonitor core.hooksPath diff.external credential.helper sequence.editor pager.* *.textconv filter.* gpg.program), `rebase -x`, `bisect run`,
+# `submodule foreach`, `difftool --extcmd`, `--upload-pack` / `--receive-pack` / `--exec`, and GIT_SSH_COMMAND / GIT_EXTERNAL_DIFF / GIT_PAGER / GIT_EDITOR assignments. (3) `find -exec|-execdir|-ok|-okdir` of a
+# program outside ls stat file grep wc head cat echo printf test (the destructive programs the guard already judges stay judged under -exec / -execdir). (4) sudo / doas / pkexec / run0 + an interpreter or su.
+# (5) vim-family `-c` / `+cmd` / `-S` / `-` with a `!` or a script-language command, `less +!cmd`, LESSOPEN / LESSCLOSE, script / expect / watch / parallel, busybox of a non read-only applet, `ssh host <interpreter>`.
+# (6) ex vim vi nvim ed expect gdb m4 irb julia R groovy at batch crontab xonsh nu elvish rc guile racket ghci runhaskell scala jshell kotlin raku swift pipx bunx tcl as the head of a command on a stdin-fed line,
+# `go run -`, `make -f -` / `--file=-` / `-f <(...)`. One mutation per rule.
+fail16=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+def swap(old, new, name):
+    assert src.count(old) == 1, old
+    return load(src.replace(old, new), name)
+good = load(src, "dg16_good")
+P = "/Users/x/proj"
+muts = [
+        ('a . / source head word after wrappers (stdin-fed)', swap('if feeds and i < len(cmd) and words[i].casefold() in _DOT_WORDS and (i > 0 or not _DOT_AT_START.search(_words(text)[0])):', 'if False:', 'dg16_m1'), 'echo x | builtin . f'),
+        ('wrapper words are skipped before the head', swap('if b not in _HEAD_WRAP:', 'if True:', 'dg16_m2'), 'echo x | nice . f'),
+        ('assignments are skipped before the head', swap('        if ASSIGN_RE.match(w):\n            i += 1\n            continue\n        if b not in _HEAD_WRAP:', '        if b not in _HEAD_WRAP:', 'dg16_m3'), 'echo x | FOO=1 . f'),
+        ('eval / trap text with a . command', swap('if w in ("eval", "trap") and _dot_in_text(', 'if False and _dot_in_text(', 'dg16_m4'), "echo x | trap '. f' EXIT"),
+        ('git -c key allowlist', swap('return bool(getattr(key, "nonlit", False)) or _GIT_C_ALLOWED.fullmatch(str(key).split("=", 1)[0]) is None', 'return False', 'dg16_m5'), 'git -c core.pager=x log'),
+        ('git config of an exec key', swap('if sub == "config" and not any(', 'if False and not any(', 'dg16_m6'), "git config alias.x '!rm'"),
+        ('git rebase --exec', swap('if sub == "rebase" and any(', 'if False and any(', 'dg16_m7'), 'git rebase -x id main'),
+        ('git bisect run', swap('if sub == "bisect" and "run" in rest:', 'if False:', 'dg16_m8'), 'git bisect run ./t'),
+        ('git submodule foreach', swap('if sub == "submodule" and "foreach" in rest:', 'if False:', 'dg16_m9'), 'git submodule foreach id'),
+        ('git --upload-pack / --receive-pack', swap('if any(_GIT_EXEC_LONG.match(a) for a in rest):', 'if False:', 'dg16_m10'), 'git fetch --upload-pack=x'),
+        ('GIT_PAGER / GIT_SSH_COMMAND assignments', swap('if _GIT_ENV_EXEC.match(w):', 'if False:', 'dg16_m11'), 'GIT_PAGER=x git log'),
+        ('find -exec allowlist', swap('if p is None or getattr(p, "nonlit", False) or pb not in', 'if False and pb not in', 'dg16_m12'), 'find . -exec sh -c id {} ;'),
+        ('sudo-class + interpreter', swap('if sudo and (_is_interp_base(hb) or hb in ("su", "runuser")):', 'if False:', 'dg16_m13'), 'sudo bash'),
+        ('vim command with !', swap('if hb in _VIM_FAMILY:', 'if False:', 'dg16_m14'), "vim -c '!id' f"),
+        ('less +!cmd', swap('if hb in ("less", "more", "most", "man", "view") and any(', 'if False and any(', 'dg16_m15'), "less '+!id' f"),
+        ('LESSOPEN assignment', swap('SSH_ASKPASS|LESSOPEN|LESSCLOSE)', 'SSH_ASKPASS)', 'dg16_m16'), "LESSOPEN='|id %s' less f"),
+        ('script / expect / watch / parallel', swap('elif hb in _ALWAYS_ASK_HEADS:', 'elif False:', 'dg16_m17'), 'watch id'),
+        ('busybox applet allowlist', swap('if not args or os.path.basename(str(args[0])).casefold() not in _BUSYBOX_READONLY:', 'if False:', 'dg16_m18'), 'busybox sh -c id'),
+        ('ssh host interpreter', swap('return "ssh " + str(rc[ri])', 'pass', 'dg16_m19'), 'ssh host bash'),
+        ('make -f from stdin', swap('r = _make_asks(args)', 'r = None', 'dg16_m20'), 'make -f - '),
+        ('go run -', swap('elif hb == "go" and "run" in', 'elif False and "run" in', 'dg16_m21'), 'go run -'),
+        ('head-only stdin interpreters', swap('if feeds and _is_head_interp(hb) and not', 'if False and not', 'dg16_m22'), 'echo x | vim'),
+]
+for name, mut, cmd in muts:
+    print("%s mutation (%s) turns `%s` silent" % ("OK" if mut.decide(cmd, P) is None and good.decide(cmd, P) is not None else "BAD", name, cmd))
+asks = r"""
+echo x | builtin . f
+echo x | command . f
+echo x | time . f
+echo x | ! . f
+echo x | exec . f
+echo x | nice . f
+echo x | env . f
+echo x | FOO=1 . f
+echo x | eval ". f"
+echo x | eval '. f'
+echo x | trap '. f' EXIT
+echo x | case x in x) . f;; esac
+echo x | echo y &&. f
+< f . g
+echo x | eval "eval '. f'"
+echo x | sudo -u u . f
+git -c alias.x='!rm' x
+git -c core.pager='sh -c id' log
+git -c core.editor=x commit
+git -c core.sshCommand=x fetch
+git -c core.fsmonitor=x status
+git -c core.hooksPath=/x commit
+git -c diff.external=x diff
+git -c credential.helper=x fetch
+git -c sequence.editor=x rebase -i
+git -c pager.log=x log
+git -c diff.x.textconv=x diff
+git -c filter.x.clean=x add
+git -c gpg.program=x commit
+git -c http.proxy=x fetch
+git -C . -c core.pager=x log
+git config alias.x '!rm'
+git config --global core.pager x
+git config core.editor vim
+git rebase -x 'id' main
+git rebase --exec id main
+git rebase -ix id main
+git bisect run ./t
+git submodule foreach 'id'
+git difftool --extcmd=x
+git fetch --upload-pack=x
+git push --receive-pack=x
+git clone --upload-pack=x u
+git clone -u x u
+GIT_SSH_COMMAND=x git fetch
+GIT_EXTERNAL_DIFF=x git diff
+GIT_PAGER=x git log
+GIT_EDITOR=x git commit
+env GIT_PAGER=x git log
+find . -exec sh -c id {} ;
+find . -execdir bash x {} +
+find . -ok python3 x {} ;
+find . -okdir rm {} ;
+find . -exec perl -e 1 {} ;
+sudo bash
+sudo -u u sh -c id
+doas bash
+pkexec zsh
+run0 python3
+sudo su
+sudo runuser u
+sudo env bash
+vim -c '!id' f
+vim '+!id' f
+nvim --cmd '!id'
+vi -S x
+ex -c '!id'
+vim -
+vim -c 'py3 import os'
+less '+!id' f
+LESSOPEN='|id %s' less f
+LESSCLOSE=x less f
+script -c id /dev/null
+script -qc id /dev/null
+expect -c 'spawn id'
+expect -f x
+watch id
+parallel id ::: a
+busybox sh -c id
+busybox awk 'BEGIN{system(1)}'
+ssh host bash
+ssh -p 22 host sh -c id
+ssh host python3
+make -f - 
+make --file=- 
+gmake -f- 
+make -f <(echo x)
+make -kf - 
+go run -
+echo x | vim
+echo x | gdb
+echo x | m4
+echo x | irb
+echo x | julia
+echo x | R
+echo x | Rscript
+echo x | at now
+echo x | crontab
+echo x | pipx run
+echo x | bunx foo
+echo x | tclsh
+echo x | ghci
+echo x | swift
+echo x | nu
+echo x | ed f
+""".strip().split("\n")
+for cmd in asks:
+    print("%s asks: %s" % ("OK" if good.decide(cmd, P) is not None else "BAD", cmd))
+allows = r"""
+git -c color.ui=always log
+git -c core.quotePath=false status
+git -c user.name=a -c user.email=b commit -m x
+git log
+git config user.name x
+git rebase main
+git rebase -i main
+git status
+find . -name '*.go' -exec grep -l x {} +
+find . -exec ls {} ;
+sudo -u u ls
+sudo ls
+vim file.txt
+vim +10 file.txt
+less file
+make test
+make -f Makefile test
+ssh host ls
+echo hi | cat
+find . | xargs ls
+. ./f
+source ./env.sh
+ls . | wc -l
+echo "a . b" | cat
+git commit -m "find -exec rm"
+echo x | grep r
+git -c gc.auto=0 gc
+git config --get core.hooksPath
+crontab -l | grep x
+echo $? | rc=1
+find . -name x -exec rm {} \;
+git rebase --onto a b
+git -c user.name=a commit -m x
+""".strip().split("\n")
+for cmd in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
+PY
+)
+n16=$(printf '%s\n' "$fail16" | grep -c '^OK ')
+if ! printf '%s\n' "$fail16" | grep -q '^BAD\|Traceback' && (( n16 == 160 )); then
+  pass=$((pass+n16)); echo "  ok    p408 indirect execution (. / source behind wrappers, git config and aliases, find -exec, sudo shells, editors and pagers, stdin interpreters): $n16 cases (22 mutation rows turn a row silent; 105 ask; 33 allow)"
+else bad=$((bad+1)); echo "  FAIL  p408 indirect execution ($n16 ok): $(printf '%s\n' "$fail16" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
 # p402b: the `command -v NAME` lookup shortcut checked the xargs replace string only from `command` onward (seg[i:]), so a replace string that IS the wrapper word
 # before it (`xargs -I env env command -v -rf /etc/x` ran `rm -v -rf /etc/x`; sudo, nohup likewise) slipped through: three bypasses by the same shortcut. Now it applies only
