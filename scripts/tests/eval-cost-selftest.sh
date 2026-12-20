@@ -406,4 +406,36 @@ printf '%s\t5.0000\t2026-12-01\n' "$SH" >"$WM"
 sed 's/$/\r/' "$X/prereg.yaml" >"$X/prereg-crlf.yaml"; CL="$(python3 -I -B "$X/lib/ledger.py" path "$X/prereg-crlf.yaml")"
 [[ "$CL" != "$W1" && "$(python3 -I -B "$X/lib/ledger.py" prior "$CL")" == "0.0000" ]] && python3 -I -B "$X/lib/ledger.py" watermark "$CL" && [[ "$(grep -vc "^#" "$WM")" == 2 && "$(grep -v "^#" "$WM" | cut -f1)" == "$(grep -v "^#" "$WM" | cut -f1 | sort)" ]] && pass "watermark: CRLF/whitespace edits of the prereg start a NEW ledger AND a NEW sorted watermark row (both visible in git)" || fail "watermark crlf" "$(cat "$WM")"
 printf 'garbage\n' >"$WM"; out="$(python3 -I -B "$X/lib/ledger.py" prior "$W1" 2>&1)"; want "watermark: a malformed spend-watermarks.tsv is REFUSED (fail closed)" 2 "$?" "$out" "malformed"
+# --- 7. validator gaps: the default dir spelled differently, an existing ledger under no ack, malformed watermark rows, a crash's stray temp file ---
+X="$(mkg w7)"; spendstub "$X"; noack eb "$X" w7a.jsonl 4.0 >/dev/null; W7="$(python3 -I -B "$X/lib/ledger.py" path "$X/prereg.yaml")"; WM="$X/spend-watermarks.tsv"
+for sp in "$X/lib/../.spend/" "$X/lib/../.spend" "$X/.spend//" "$X/./.spend"; do
+  out="$(noack env EVAL_SPEND_DIR="$sp" python3 -I -B "$X/lib/ledger.py" path "$X/prereg.yaml" 2>&1)"; rc=$?
+  [[ $rc -eq 0 && "$out" == "$W7" && "$out" != *WARNING* && "$out" != *REFUSED* ]] && pass "default dir spelled '${sp#$X}' is accepted with no override and no warning" || fail "default dir spelled '${sp#$X}' (rc $rc)" "$out"
+done
+sed 's/    return os.path.realpath(a) == os.path.realpath(b)/    return False/' "$E/lib/ledger.py" >"$tmp/w7m1.py"; cmp -s "$E/lib/ledger.py" "$tmp/w7m1.py" && fail "MUT:samedir-false did not apply" ""
+out="$(noack env EVAL_SPEND_DIR="$X/lib/../.spend/" python3 -I -B "$tmp/w7m1.py" path "$X/prereg.yaml" 2>&1)"; [[ $? -eq 2 ]] && pass "MUT:samedir-false refuses the default dir spelled differently (the spelling cases are RED on it)" || fail "MUT:samedir-false still accepted" "$out"
+# a non-default dir that ALREADY holds a ledger, no ack: refused, ledger untouched
+OD="$tmp/w7/od"; mkdir -p "$OD"; cp "$W7" "$OD/"; b4="$(cksum <"$OD/$(basename "$W7")")"
+out="$(noack env EVAL_SPEND_DIR="$OD" python3 -I -B "$X/lib/ledger.py" path "$X/prereg.yaml" 2>&1)"; want "non-default dir holding a ledger, no ack: REFUSED (rc 2)" 2 "$?" "$out" "EVAL_SPEND_DIR_OVERRIDE=1"
+[[ "$(cksum <"$OD/$(basename "$W7")")" == "$b4" && "$(ls "$OD" | wc -l | tr -d ' ')" == 1 ]] && pass "non-default dir holding a ledger, no ack: the ledger is untouched" || fail "ledger touched on refusal" "$(ls "$OD")"
+out="$(noack env EVAL_SPEND_DIR="$OD" python3 -I -B "$tmp/wm1.py" path "$X/prereg.yaml" 2>&1)"; [[ $? -eq 0 ]] && pass "MUT:override-silent accepts the non-default dir holding a ledger (the case above is RED on it)" || fail "MUT:override-silent refused" "$out"
+# malformed watermark rows: each refused rc 2 "fail closed"
+H7="$(wsha "$X")"
+for bad in "$(printf '%s\t-1.0000\t2026-12-01' "$H7")" "$(printf '%s\t1e9\t2026-12-01' "$H7")" "$(printf '%s\tNaN\t2026-12-01' "$H7")" \
+           "$(printf '%s\t\t2026-12-01' "$H7")" "$(printf '%s\t1.0000\t2026-12-01\textra' "$H7")"; do
+  printf '%s\n' "$bad" >"$WM"; out="$(python3 -I -B "$X/lib/ledger.py" prior "$W7" 2>&1)"; rc=$?; want "watermark row '$(printf '%s' "$bad" | cut -f2- | tr '\t' '|')' is REFUSED (fail closed)" 2 "$rc" "$out" "fail closed"
+done
+mutate "$E/lib/ledger.py" ' or not re.fullmatch(r"[0-9]+(\.[0-9]+)?", f[1])' '' "$tmp/w7m2.py"; cmp -s "$E/lib/ledger.py" "$tmp/w7m2.py" && fail "MUT:usd-unchecked did not apply" ""
+for v in -1.0000 NaN 1e9; do
+  printf '%s\t%s\t2026-12-01\n' "$H7" "$v" >"$WM"; out="$(python3 -I -B "$tmp/w7m2.py" prior "$W7" 2>&1)"; [[ $? -eq 0 ]] && pass "MUT:usd-unchecked accepts a '$v' watermark (the malformed-row cases are RED on it)" || fail "MUT:usd-unchecked still refused $v" "$out"
+done
+mutate "$E/lib/ledger.py" 'len(f) != 3 or ' '' "$tmp/w7m3.py"; cmp -s "$E/lib/ledger.py" "$tmp/w7m3.py" && fail "MUT:columns-unchecked did not apply" ""
+printf '%s\t1.0000\t2026-12-01\textra\n' "$H7" >"$WM"; out="$(python3 -I -B "$tmp/w7m3.py" prior "$W7" 2>&1)"; [[ $? -eq 0 ]] && pass "MUT:columns-unchecked accepts an extra column (the extra-column case is RED on it)" || fail "MUT:columns-unchecked still refused" "$out"
+# a crash's stray spend-watermarks.tsv.tmp.<pid>: never read, removed by the next write
+printf '%s\t2.0000\t2026-12-01\n' "$H7" >"$WM"; printf 'garbage not a row\n' >"$WM.tmp.99999"
+[[ "$(python3 -I -B "$X/lib/ledger.py" prior "$W7" 2>&1)" == "2.0000" ]] && pass "stray temp file: the reader ignores it (prior unchanged, no refusal)" || fail "stray temp read" ""
+python3 -I -B "$X/lib/ledger.py" watermark "$W7"; [[ ! -e "$WM.tmp.99999" && "$(grep -vc '^#' "$WM")" == 1 ]] && pass "stray temp file: the next watermark write removes it and the table is intact" || fail "stray temp lingered" "$(ls "$X" | grep tmp)"
+printf 'x\n' >"$WM.tmp.99999"; mutate "$E/lib/ledger.py" 'os.unlink(stale)' 'pass' "$tmp/w7m4.py"; cmp -s "$E/lib/ledger.py" "$tmp/w7m4.py" && fail "MUT:no-stale-cleanup did not apply" ""
+python3 -I -B "$tmp/w7m4.py" watermark "$W7"; [[ -e "$WM.tmp.99999" ]] && pass "MUT:no-stale-cleanup leaves the stray temp file (the cleanup case is RED on it)" || fail "MUT:no-stale-cleanup still cleaned" ""
+git -C "$here/../.." check-ignore -q benchmarks/eval/spend-watermarks.tsv.tmp.4242 && pass ".gitignore covers spend-watermarks.tsv.tmp.<pid>" || fail ".gitignore misses the watermark temp file" ""
 echo "$ok ok, $failed failed"; [[ $failed -eq 0 && $ok -gt 0 ]]

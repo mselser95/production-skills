@@ -38,6 +38,7 @@ import hashlib
 import re
 import subprocess
 import fcntl
+import glob
 import json
 import math
 import os
@@ -174,6 +175,11 @@ def wm_write(ledger, usd):
         if usd > old[0] or h not in rows:
             rows[h] = (max(usd, old[0]), time.strftime("%Y-%m-%d", time.gmtime()))
         out = "".join(l + "\n" for l in WM_HEADER) + "".join("%s\t%.4f\t%s\n" % (k, v[0], v[1]) for k, v in sorted(rows.items()))
+        for stale in glob.glob(glob.escape(p) + ".tmp.*"):   # a crashed run's temp file (we hold the lock): never read, removed so it cannot linger in the tracked dir
+            try:
+                os.unlink(stale)
+            except OSError:
+                pass
         tmpf = "%s.tmp.%d" % (p, os.getpid())
         with open(tmpf, "w") as f:
             f.write(out)

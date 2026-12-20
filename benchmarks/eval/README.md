@@ -349,7 +349,7 @@ the override `ledger.py` prints the dir, the default dir's prior spend for the p
 can never lower spend. The tracked `benchmarks/eval/spend-watermarks.tsv` (`sha256<TAB>usd<TAB>date`, one row per prereg, sorted, no paths) holds the highest
 cumulative spend ever recorded for each prereg: `ext-ab.sh` raises it at the end of every run (atomic write, never lowered), so an empty state dir cannot reset the
 spend of a prereg whose row is in git. COMMIT the watermark with the run's results. Editing the prereg's bytes (a CRLF, one space) starts a NEW ledger AND a NEW
-watermark row, visible in the git diff of `spend-watermarks.tsv` and of the prereg. Selftest: `scripts/tests/eval-cost-selftest.sh`.
+watermark row, visible in the git diff of `spend-watermarks.tsv` and of the prereg. The FIRST run of a prereg (no row, empty state dir) has prior 0; a run killed before `finish()` leaves no watermark row and relies on the ledger's cap counting (a started cell counts at its cap). A stray `spend-watermarks.tsv.tmp.<pid>` from a crash is never read, is removed by the next watermark write, and is git-ignored. Selftest: `scripts/tests/eval-cost-selftest.sh`.
 
 ## Provenance of a row (p343)
 
