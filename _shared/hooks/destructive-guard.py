@@ -2952,8 +2952,10 @@ _BUSYBOX_READONLY = {"ls", "stat", "cat", "echo", "printf", "head", "tail", "wc"
 _GIT_INERT_KEYS = frozenset(("color.ui", "color.diff", "color.status", "color.branch", "core.quotepath", "user.name", "user.email", "advice.detachedhead", "log.decorate", "format.pretty", "init.defaultbranch", "safe.directory", "gc.auto", "gc.autodetach", "gc.autopacklimit"))  # p408d: the ONLY keys `git -c` / `--config-env` / `git config` may set without an ask (an allowlist, no wildcard)
 _GIT_ENV_INERT = frozenset(("GIT_DIR", "GIT_WORK_TREE", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE", "GIT_TERMINAL_PROMPT"))
 _ENV_ASK_NAMES = frozenset(("EDITOR", "VISUAL", "PAGER", "MANPAGER", "LESSOPEN", "LESSCLOSE", "SSH_ASKPASS"))
-_ENV_LOADERS = frozenset(("LD_PRELOAD", "LD_LIBRARY_PATH", "BASH_ENV", "ENV", "PROMPT_COMMAND", "PYTHONSTARTUP", "PERL5OPT", "NODE_OPTIONS", "RUBYOPT"))
-_ENV_INERT = frozenset(("LANG", "TZ", "TERM", "COLUMNS", "LINES", "NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE"))
+_ENV_LOADERS = frozenset(("PERLLIB", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "BASH_ENV", "ENV", "BASHOPTS", "SHELLOPTS", "PS4", "PROMPT_COMMAND", "GCONV_PATH", "IFS"))
+_ENV_LOADER_PREFIXES = ("LD_", "DYLD_", "PYTHON", "PERL5", "RUBY", "NODE_")  # p408f: whole families of names that make a program load code (PYTHONPATH, PYTHONHOME, PYTHONSTARTUP, PERL5LIB, RUBYLIB, NODE_PATH ...)
+_ENV_LOADER_INERT = frozenset(("PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE", "NODE_ENV"))  # p408f: EXACT names, each a plain switch that loads nothing and is a common repo pattern; never a prefix
+_ENV_INERT = frozenset(("LANG", "TZ", "TERM", "COLUMNS", "LINES", "NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE")) | _ENV_LOADER_INERT
 _ENV_SENSITIVE_HEADS = frozenset(("man", "less", "more", "most", "emacs", "emacsclient", "nano", "pico", "rnano", "ed", "view"))
 
 
@@ -2978,6 +2980,7 @@ _GIT_EXEC_LONG = ("--upload-pack", "--receive-pack", "--exec", "--extcmd")
 _VIM_FAMILY = {"vim", "nvim", "vi", "ex", "view", "gvim", "rvim", "rview", "vimdiff", "nvi", "evim"}
 _VIM_CMDS = frozenset(("set nu", "set number", "q", "wq", "x"))  # p408d: the only ex commands an editor may be started with
 _VIM_PATTERN = re.compile(r"\+/[A-Za-z0-9_ .-]*")
+_SSH_REMOTE_META = re.compile(r"[;|&<>$`()\n*?\[\]\\]")
 _SSH_STDIN_OK = frozenset(("ls", "cat", "echo", "true", "uname", "hostname", "id", "whoami"))
 _SSH_VALUED = ("-i", "-p", "-l", "-o", "-F", "-J", "-L", "-R", "-D", "-b", "-c", "-E", "-S", "-W", "-B", "-e", "-I", "-m", "-O", "-Q", "-w")
 _ALWAYS_ASK_HEADS = {"script", "expect", "watch", "parallel"}
@@ -3232,7 +3235,7 @@ def indirect_exec_word(text, feeds, depth=0):
             m = _ENV_ASSIGN.match(w)
             if m and (m.group(1) in _ENV_ASK_NAMES or (m.group(1).startswith("GIT_") and m.group(1) not in _GIT_ENV_INERT)):
                 return m.group(1)
-            if m and (m.group(1) in _ENV_LOADERS or m.group(1).startswith("DYLD_")):
+            if m and m.group(1) not in _ENV_LOADER_INERT and w != "IFS=" and (m.group(1) in _ENV_LOADERS or m.group(1).startswith(_ENV_LOADER_PREFIXES)):
                 return m.group(1)  # p408e: names that make ANY program load code
             if m and i < len(words) and ((_env_sensitive_head(_pn(os.path.basename(words[i].rstrip("/")))) and not _env_inert(m.group(1))) or (_pn(os.path.basename(words[i].rstrip("/"))) == "git" and m.group(1) in _ENV_GIT_ASK)):
                 return m.group(1)  # p408e: in front of an editor / pager / man / git / interpreter only the inert names pass
@@ -3301,9 +3304,12 @@ def indirect_exec_word(text, feeds, depth=0):
                     else:
                         rcmd = os.path.basename(a)
                         break
-                if rcmd is None or getattr(args[j] if j < len(args) else "", "nonlit", False) or rcmd not in _SSH_STDIN_OK:
+                rest = args[j:] if rcmd else []
+                if rcmd is None or not rcmd or str(args[j]) not in _SSH_STDIN_OK or any(getattr(x, "nonlit", False) or _SSH_REMOTE_META.search(str(x)) for x in rest):  # p408f: the remote side is a shell command string: ONE literal program word that IS an allowlist entry (not a path, not a basename) and plain literal arguments
                     return "ssh on a stdin-fed line without a read-only remote command (stdin is the remote shell's program)"
             if host is not None and host + 1 < len(args):
+                if any(getattr(x, "nonlit", False) or "$(" in str(x) or "`" in str(x) or "\n" in str(x) for x in args[host + 1:]):
+                    return "ssh with a remote command string the guard cannot read (substitution, variable or newline)"  # p408f
                 for rc in _shell_commands(" ".join(str(x) for x in args[host + 1:])):
                     ri, _ = _head(rc)
                     if ri < len(rc) and (_is_interp_base(os.path.basename(str(rc[ri])).casefold()) or str(rc[ri]).casefold() in _DOT_WORDS):

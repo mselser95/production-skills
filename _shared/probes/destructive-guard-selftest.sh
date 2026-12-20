@@ -1107,9 +1107,9 @@ muts = [
         ('at / batch / systemd-run / launchctl load / schtasks /create ask', swap('if _pn(prog) in _SCHEDULERS:', 'if False:', 'dg18_m17'), 'at now'),
         ('any `--` prefix of an exec-class long option asks', swap('and len(name) > 2 and any(f.startswith(name)', 'and len(name) > 3 and any(f.startswith(name)', 'dg18_m18'), 'git fetch --u=x origin'),
         ('git config read is exactly [scope] --get|--list [KEY]', swap('and (len(w) == 1 or not w[1].startswith("-")):\n        return None', 'and (len(w) == 1 or not w[1].startswith("-")) or "-l" in w or "--list" in w:\n        return None', 'dg18_m19'), 'git config include.path x --list'),
-        ('ssh on a stdin-fed line needs a read-only remote command after its options', swap('if rcmd is None or getattr(args[j] if j < len(args) else "", "nonlit", False) or rcmd not in _SSH_STDIN_OK:', 'if False:', 'dg18_m20'), 'echo ls | ssh host -T'),
+        ('ssh on a stdin-fed line needs a read-only remote command after its options', swap('if rcmd is None or not rcmd or str(args[j]) not in _SSH_STDIN_OK or any(getattr(x, "nonlit", False) or _SSH_REMOTE_META.search(str(x)) for x in rest):', 'if False:', 'dg18_m20'), 'echo ls | ssh host -T'),
         ('only inert environment names in front of an editor / pager / man / interpreter', swap('and not _env_inert(m.group(1))) or (', 'and False) or (', 'dg18_m21'), 'VIMINIT=x vim f'),
-        ('loader / startup variables ask in front of any command', swap('if m and (m.group(1) in _ENV_LOADERS or m.group(1).startswith("DYLD_")):', 'if False:', 'dg18_m22'), 'LD_PRELOAD=x ls'),
+        ('loader / startup variables ask in front of any command', swap('if m and m.group(1) not in _ENV_LOADER_INERT and w != "IFS=" and (m.group(1) in _ENV_LOADERS or m.group(1).startswith(_ENV_LOADER_PREFIXES)):', 'if False:', 'dg18_m22'), 'LD_PRELOAD=x ls'),
         ('program names are normalised (case, .exe) before the scheduler lookup', swap('if _pn(prog) in _SCHEDULERS:\n        return check_scheduler(_pn(prog), args)', 'if prog in _SCHEDULERS:\n        return check_scheduler(prog, args)', 'dg18_m23'), 'AT now'),
         ('launchctl is an allowlist of read subcommands (a `$X` subcommand asks)', swap('ok = bool(pos) and lit and str(pos[0]) in _LAUNCHCTL_READ', 'ok = bool(pos) and lit and str(pos[0]) not in ("load", "bootstrap", "submit", "asuser", "bsexec")', 'dg18_m24'), 'launchctl $X x.plist'),
         ('crontab is found under any case / .exe', swap('if _pn(prog) == "crontab":', 'if prog == "crontab":', 'dg18_m25'), 'Crontab.exe x'),
@@ -1370,6 +1370,115 @@ n18=$(printf '%s\n' "$fail18" | grep -c '^OK ')
 if ! printf '%s\n' "$fail18" | grep -q '^BAD\|Traceback' && (( n18 == 264 )); then
   pass=$((pass+n18)); echo "  ok    p408d allowlists (git -c / config keys, environment assignments, abbreviated exec options, wrapper head, editors, find -ok, crontab -l, ssh with no command): $n18 cases (25 mutation rows turn a row silent; 162 ask; 77 allow)"
 else bad=$((bad+1)); echo "  FAIL  p408d allowlists ($n18 ok): $(printf '%s\n' "$fail18" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
+# p408f: (1) `ssh host CMD` on a stdin-fed line: the remote side is a SHELL COMMAND STRING, so it is read-only only when it is exactly ONE literal program word that EQUALS an entry of the allowlist (ls cat echo true uname
+# hostname id whoami: not a path, not a basename) followed by literal plain words with none of ; | & < > $ ` ( ) * ? [ ] backslash or newline; every other shape asks. Without stdin, a remote string with a substitution
+# ($( or a backtick), a variable word or a newline asks (the guard cannot read what the remote shell will run). (2) environment names that make ANY program load code ask in front of any command: the prefixes LD_ DYLD_ PYTHON
+# PERL5 RUBY NODE_ plus PERLLIB JAVA_TOOL_OPTIONS _JAVA_OPTIONS JDK_JAVA_OPTIONS BASH_ENV ENV BASHOPTS SHELLOPTS PS4 PROMPT_COMMAND GCONV_PATH IFS; the only exceptions are the EXACT inert names PYTHONUNBUFFERED
+# PYTHONDONTWRITEBYTECODE NODE_ENV (plain switches, common in repo scripts) and an EMPTY `IFS=` (it switches word splitting off). One mutation per rule.
+fail19=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+def swap(old, new, name):
+    assert src.count(old) == 1, old
+    return load(src.replace(old, new), name)
+good = load(src, "dg19_good")
+P = "/Users/x/proj"
+muts = [
+        ('the stdin-fed remote word EQUALS an allowlist entry (a path never passes)', swap('or str(args[j]) not in _SSH_STDIN_OK or any(', 'or rcmd not in _SSH_STDIN_OK or any(', 'dg19_m1'), 'echo x | ssh host /tmp/ls'),
+        ('the stdin-fed remote arguments are plain literal words', swap('or any(getattr(x, "nonlit", False) or _SSH_REMOTE_META.search(str(x)) for x in rest):', ':', 'dg19_m2'), "echo x | ssh host cat 'a|b'"),
+        ('the stdin-fed remote command string may not chain a second command', swap('_SSH_REMOTE_META = re.compile(r"[;|&<>$`()\\n*?\\[\\]\\\\]")', '_SSH_REMOTE_META = re.compile(r"[$`()\\n*?\\[\\]\\\\]")', 'dg19_m3'), "echo x | ssh host cat 'a;id'"),
+        ('a remote string with a substitution / variable / newline asks without stdin', swap('if any(getattr(x, "nonlit", False) or "$(" in str(x)', 'if False and any(getattr(x, "nonlit", False) or "$(" in str(x)', 'dg19_m4'), "ssh host 'cat $(id)'"),
+        ('loader / startup name FAMILIES ask (PYTHON* PERL5* RUBY* NODE_* LD_*)', swap('or m.group(1).startswith(_ENV_LOADER_PREFIXES))', 'or m.group(1).startswith("DYLD_"))', 'dg19_m5'), 'PYTHONPATH=x ls'),
+        ('loader / startup exact names ask (JAVA_TOOL_OPTIONS PS4 BASHOPTS IFS ...)', swap('(m.group(1) in _ENV_LOADERS or', '(False or', 'dg19_m6'), 'JAVA_TOOL_OPTIONS=x ls'),
+]
+for name, mut, cmd in muts:
+    print("%s mutation (%s) turns `%s` silent" % ("OK" if mut.decide(cmd, P) is None and good.decide(cmd, P) is not None else "BAD", name, cmd))
+amuts = [
+        ('the exact inert names are exempt (a prefix mutation lets none through)', swap('m.group(1) not in _ENV_LOADER_INERT and w != "IFS=" and', 'w != "IFS=" and', 'dg19_a1'), 'PYTHONUNBUFFERED=1 ls'),
+        ('an empty IFS= is exempt', swap('and w != "IFS=" and', 'and', 'dg19_a2'), 'IFS= read -r x'),
+]
+for name, mut, cmd in amuts:
+    print("%s mutation (%s) makes the allowed `%s` ask" % ("OK" if mut.decide(cmd, P) is not None and good.decide(cmd, P) is None else "BAD", name, cmd))
+asks = r"""
+echo x | ssh host /tmp/ls
+echo x | ssh host cat '$(id)'
+echo x | ssh host 'cat; rm -rf ~'
+echo x | ssh host 'cat; id'
+echo x | ssh host cat 'a;id'
+echo x | ssh host 'cat | sh'
+echo x | ssh host cat 'a>b'
+echo x | ssh host ./cat
+echo x | ssh host ls '*'
+echo x | ssh host cat `id`
+echo x | ssh host cat $X
+echo x | ssh host 'ls
+id'
+ssh host 'cat $(id)'
+ssh host 'echo `id`'
+ssh host "$cmd"
+ssh host 'ls; rm -rf /'
+PYTHONPATH=x ls
+PYTHONHOME=x ls
+PYTHONSTARTUP=x ls
+PERL5LIB=x ls
+PERL5OPT=x ls
+PERLLIB=x ls
+RUBYLIB=x ls
+RUBYOPT=x ls
+NODE_PATH=x ls
+NODE_OPTIONS=x ls
+LD_AUDIT=x ls
+LD_PRELOAD=x ls
+DYLD_INSERT_LIBRARIES=x ls
+JAVA_TOOL_OPTIONS=x ls
+_JAVA_OPTIONS=x ls
+JDK_JAVA_OPTIONS=x ls
+BASH_ENV=x ls
+ENV=x ls
+BASHOPTS=x ls
+SHELLOPTS=x ls
+PS4=x ls
+PROMPT_COMMAND=x ls
+GCONV_PATH=x ls
+IFS=, read -ra a
+IFS=x ls
+env PYTHONPATH=x ls
+export PERL5LIB=x
+""".strip().split("\n")
+allows = r"""
+echo x | ssh host cat
+echo x | ssh host ls
+echo x | ssh host ls -la /tmp
+echo x | ssh host cat -n a.txt
+echo x | ssh -p 22 host id
+ssh host ls
+ssh host 'ls -la /tmp'
+ssh host 'df -h | head'
+PYTHONUNBUFFERED=1 python3 x.py
+PYTHONDONTWRITEBYTECODE=1 python3 x.py
+NODE_ENV=test npm test
+LANG=C ls
+LC_ALL=C ls
+IFS= read -r x
+""".strip().split("\n")
+for cmd in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(cmd, P) is not None else "BAD", cmd))
+for cmd in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
+PY
+)
+n19=$(printf '%s\n' "$fail19" | grep -c '^OK ')
+if ! printf '%s\n' "$fail19" | grep -q '^BAD\|Traceback' && (( n19 == 66 )); then
+  pass=$((pass+n19)); echo "  ok    p408f ssh remote command string and environment loader families: $n19 cases (8 mutation rows; 44 ask; 14 allow)"
+else bad=$((bad+1)); echo "  FAIL  p408f ssh remote command string and environment loader families ($n19 ok): $(printf '%s\n' "$fail19" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p402b: the `command -v NAME` lookup shortcut checked the xargs replace string only from `command` onward (seg[i:]), so a replace string that IS the wrapper word
 # before it (`xargs -I env env command -v -rf /etc/x` ran `rm -v -rf /etc/x`; sudo, nohup likewise) slipped through: three bypasses by the same shortcut. Now it applies only
