@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# suite-inputs-confirm-selftest.sh -- scripts/suite-inputs-confirm.sh with a STUB proposer and a STUB tracer (no strace needed).
+# suite-inputs-confirm-selftest.sh -- scripts/suite-inputs-confirm.sh with a proposals FILE and a STUB tracer (no strace needed).
 # Cases: CONFIRMED prints the ready-to-paste line; KEEP-DOT prints the undeclared read; a `.` proposal is REFUSED and never traced;
 # tool:/@ columns of the real row are carried into the scratch tsv; missing strace exits 64; the real tsv is never written.
 # Mutations (a copy of the script via CONFIRM_SCRIPT): one that writes the real tsv -> RED, one that confirms despite an
@@ -26,17 +26,12 @@ printf 'dot-selftest.sh\t.\n' >>"$real"
 printf 'carry-selftest.sh\t.\ttool:env\t@git\t@warm-go\n' >>"$real"
 cp "$real" "$tmp/real.orig"
 
-cat >"$tmp/proposer" <<'S'
-#!/usr/bin/env bash
-shift 4
-for s in "$@"; do
-  case $s in
-    dot-*) printf '%s\t.\tglob over the repo root\n' "$s" ;;
-    carry-*) printf '%s\tlib/x.sh;@git;lib/y.sh\treason\n' "$s" ;;
-    *) printf '%s\tlib/%s\treason\n' "$s" "$s" ;;
-  esac
-done
-S
+{
+  printf 'a-selftest.sh\tlib/a-selftest.sh\treason\n'
+  printf 'keep-selftest.sh\tlib/keep-selftest.sh\treason\n'
+  printf 'dot-selftest.sh\t.\tglob over the repo root\n'
+  printf 'carry-selftest.sh\tlib/x.sh;@git;lib/y.sh\treason\n'
+} >"$tmp/props"
 cat >"$tmp/tracer" <<'S'
 #!/usr/bin/env bash
 # args: --root R --tsv F suite...
@@ -52,44 +47,48 @@ for s in "$@"; do
 done
 exit $rc
 S
-chmod +x "$tmp/proposer" "$tmp/tracer"
+chmod +x "$tmp/tracer"
 run() { # run <script> args... ; stdout+stderr to $tmp/out, rc echoed
-  CONFIRM_PROPOSER="$tmp/proposer" CONFIRM_TRACER="$tmp/tracer" CONFIRM_STRACE_BIN=sh FAKE_CAPTURE="$tmp/cap" FAKE_CALLS="$tmp/calls" \
+  CONFIRM_TRACER="$tmp/tracer" CONFIRM_STRACE_BIN=sh FAKE_CAPTURE="$tmp/cap" FAKE_CALLS="$tmp/calls" \
     "$@" >"$tmp/out" 2>&1
 }
 
 : >"$tmp/calls"
-run bash "$script" --root "$here" --tsv "$real" a-selftest.sh; rc=$?
+run bash "$script" --root "$here" --proposals "$tmp/props" --tsv "$real" a-selftest.sh; rc=$?
 if [ $rc -eq 0 ] && grep -q '^CONFIRMED a-selftest.sh' "$tmp/out" && grep -qxF "  a-selftest.sh${T}lib/a-selftest.sh" "$tmp/out"; then
   pass "CONFIRMED prints the ready-to-paste tsv line"
 else fail "CONFIRMED" "rc=$rc $(tr '\n' '|' <"$tmp/out")"; fi
 
-run bash "$script" --root "$here" --tsv "$real" keep-selftest.sh; rc=$?
+run bash "$script" --root "$here" --proposals "$tmp/props" --tsv "$real" keep-selftest.sh; rc=$?
 if [ $rc -eq 1 ] && grep -q '^KEEP-DOT keep-selftest.sh' "$tmp/out" && grep -q 'UNDECLARED keep-selftest.sh reads data/secret.txt' "$tmp/out" && ! grep -q '^CONFIRMED' "$tmp/out"; then
   pass "KEEP-DOT prints the undeclared read and exits 1"
 else fail "KEEP-DOT" "rc=$rc $(tr '\n' '|' <"$tmp/out")"; fi
 
 : >"$tmp/calls"
-run bash "$script" --root "$here" --tsv "$real" dot-selftest.sh; rc=$?
+run bash "$script" --root "$here" --proposals "$tmp/props" --tsv "$real" dot-selftest.sh; rc=$?
 if [ $rc -eq 1 ] && grep -q '^REFUSED dot-selftest.sh' "$tmp/out" && ! [ -s "$tmp/calls" ]; then
   pass "a '.' proposal is REFUSED and never traced"
 else fail "dot refused" "rc=$rc calls=$(cat "$tmp/calls")"; fi
 
-run bash "$script" --root "$here" --tsv "$real" carry-selftest.sh; rc=$?
+run bash "$script" --root "$here" --proposals "$tmp/props" --tsv "$real" carry-selftest.sh; rc=$?
 want="carry-selftest.sh${T}lib/x.sh${T}@git${T}lib/y.sh${T}tool:env${T}@warm-go"
 if [ $rc -eq 0 ] && grep -qxF "$want" "$tmp/cap" && grep -q '^@tools' "$tmp/cap"; then
   pass "tool:/@ columns of the real row are carried into the scratch tsv (deduplicated), @tools kept"
 else fail "carry-over" "$(tr '\t' '~' <"$tmp/cap" | tr '\n' '|')"; fi
 
 : >"$tmp/calls"
-run bash "$script" --root "$here" --tsv "$real"; rc=$?
+run bash "$script" --root "$here" --proposals "$tmp/props" --tsv "$real"; rc=$?
 if [ $rc -eq 1 ] && grep -q '^CONFIRMED a-selftest.sh' "$tmp/out" && grep -q '^REFUSED dot-' "$tmp/out" && grep -q '^KEEP-DOT keep-' "$tmp/out"; then
   pass "no suite named: every unmeasured row is handled"
 else fail "all unmeasured" "rc=$rc"; fi
 
-CONFIRM_PROPOSER="$tmp/proposer" CONFIRM_TRACER="$tmp/tracer" CONFIRM_STRACE_BIN=no-such-strace-bin-xyz bash "$script" --root "$here" --tsv "$real" a-selftest.sh >"$tmp/out" 2>&1; rc=$?
+CONFIRM_TRACER="$tmp/tracer" CONFIRM_STRACE_BIN=no-such-strace-bin-xyz bash "$script" --root "$here" --proposals "$tmp/props" --tsv "$real" a-selftest.sh >"$tmp/out" 2>&1; rc=$?
 if [ $rc -eq 64 ] && grep -q 'strace is not installed' "$tmp/out"; then pass "missing strace exits 64 with a clear message"
 else fail "missing strace" "rc=$rc"; fi
+
+bash "$script" --root "$here" --tsv "$real" a-selftest.sh >"$tmp/out" 2>&1; rc=$?
+if [ $rc -eq 64 ] && grep -q -- '--proposals FILE is required' "$tmp/out"; then pass "no proposals file exits 64"
+else fail "no proposals" "rc=$rc"; fi
 
 if cmp -s "$real" "$tmp/real.orig"; then pass "the real tsv was never written"; else fail "real tsv modified"; fi
 

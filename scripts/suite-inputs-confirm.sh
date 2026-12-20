@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# suite-inputs-confirm.sh -- turn the ADVISORY proposals of suite-input-closure.py into CONFIRMED rows, by strace.
+# suite-inputs-confirm.sh -- turn PROPOSED input rows (from any source: a human, a CI trace) into CONFIRMED rows, by strace.
 #
-# Usage: suite-inputs-confirm.sh [--root DIR] [--tsv REAL_TSV] [<suite>...]
-#   no suite  every row of the real tsv that still carries a `.` column (the unmeasured ones)
-# Steps: (1) run the proposer; (2) write a SCRATCH tsv with each proposal, carrying over the `tool:*` and `@*` columns
+# Usage: suite-inputs-confirm.sh --proposals FILE [--root DIR] [--tsv REAL_TSV] [<suite>...]
+#   FILE: tab separated, one line per suite: <suite> TAB <path;path;...> TAB <reason, free text>
+#   no suite  every suite of the real tsv that still carries a `.` column (the unmeasured ones)
+# Steps: (1) read the proposals file; (2) write a SCRATCH tsv with each proposal, carrying over the `tool:*` and `@*` columns
 # (@git, @plain-strace, @warm-go, ...) of the current real row and the shared `@tools` row; a proposal that is `.` is REFUSED
 # (nothing to confirm); (3) run `suite-inputs-check.sh --tsv <scratch> <suites>` (strace, Linux only); (4) print per suite
 #   CONFIRMED <suite>  and then the ready-to-paste tsv line (tab separated), or
@@ -11,16 +12,17 @@
 #   UNVERIFIED <suite> when the tracer gave no verdict (UNTRACED, TRACE-FAULT, SUITE-FAILED ...).
 # It NEVER writes the real tsv: pasting a CONFIRMED line is a human step. One clean trace is weaker than proof for a suite
 # that branches on env or data: a confirmed row is evidence for the run that was traced, not for every run.
-# Env (selftest seams): CONFIRM_PROPOSER, CONFIRM_TRACER (executables), CONFIRM_STRACE_BIN (default strace).
+# Env (selftest seams): CONFIRM_TRACER (executable), CONFIRM_STRACE_BIN (default strace).
 # Exit: 0 every suite CONFIRMED - 1 some suite was refused, KEEP-DOT or UNVERIFIED - 64 usage / strace missing / tracer 64.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 die() { echo "suite-inputs-confirm: $*" >&2; exit 64; }
-root=$here; real=''; suites=()
+root=$here; real=''; props=''; suites=()
 while (($#)); do
   case $1 in
     --root) (($# > 1)) || die "--root needs a value"; root=$2; shift 2 ;;
     --tsv) (($# > 1)) || die "--tsv needs a value"; real=$2; shift 2 ;;
+    --proposals) (($# > 1)) || die "--proposals needs a value"; props=$2; shift 2 ;;
     -*) die "unknown flag $1" ;;
     *) suites+=("$1"); shift ;;
   esac
@@ -29,7 +31,8 @@ root=$(cd "$root" 2>/dev/null && pwd -P) || die "no such root"
 [ -n "$real" ] || real=$root/benchmarks/suite-inputs.tsv
 [ -r "$real" ] || die "no declaration at $real"
 tracer=${CONFIRM_TRACER:-$here/scripts/suite-inputs-check.sh}
-proposer=${CONFIRM_PROPOSER:-}
+[ -n "$props" ] || die "--proposals FILE is required"
+[ -r "$props" ] || die "cannot read proposals $props"
 sb=${CONFIRM_STRACE_BIN:-strace}
 command -v "$sb" >/dev/null 2>&1 || die "strace is not installed (Linux only): confirmation needs a real trace, run this on a Linux host or in CI; nothing was confirmed"
 
@@ -40,13 +43,7 @@ fi
 
 S=$(mktemp -d "${TMPDIR:-/tmp}/suite-confirm.XXXXXX") || die "mktemp failed"
 trap 'rm -rf "$S"' EXIT
-if [ -n "$proposer" ]; then
-  "$proposer" --root "$root" --tsv "$real" "${suites[@]}" >"$S/prop" 2>"$S/prop.err"
-else
-  python3 -I -B "$here/scripts/suite-input-closure.py" --root "$root" --tsv "$real" "${suites[@]}" >"$S/prop" 2>"$S/prop.err"
-fi
-prc=$?
-((prc == 0)) || { cat "$S/prop.err" >&2; die "the proposer failed (exit $prc)"; }
+cp "$props" "$S/prop"
 
 # scratch tsv: the shared @tools row of the real tsv, then one row per proposal (carry-over columns from the real row)
 scratch=$S/scratch.tsv
@@ -55,7 +52,7 @@ refused=()
 traced=()
 for s in "${suites[@]}"; do
   line=$(awk -F'\t' -v s="$s" '$1 == s {print; exit}' "$S/prop")
-  [ -n "$line" ] || { refused+=("$s"); echo "REFUSED $s: the proposer printed no proposal"; continue; }
+  [ -n "$line" ] || { refused+=("$s"); echo "REFUSED $s: the proposals file has no line for it"; continue; }
   prop=$(printf '%s' "$line" | cut -f2)
   if [ "$prop" = . ] || [ -z "$prop" ]; then
     refused+=("$s"); echo "REFUSED $s: the proposal is '.' ($(printf '%s' "$line" | cut -f3)); there is nothing to confirm"; continue

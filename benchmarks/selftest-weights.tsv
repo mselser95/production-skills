@@ -156,7 +156,6 @@ scripts/tests/stub-contract-selftest.sh	4
 scripts/tests/clock-verdict-selftest.sh	11
 scripts/tests/suite-inputs-check-selftest.sh	9
 scripts/tests/suite-inputs-shards-selftest.sh	1
-scripts/tests/suite-input-closure-selftest.sh	3
 scripts/tests/suite-stamp-carry-selftest.sh	10
 scripts/tests/suite-stamp-selftest.sh	16
 scripts/tests/template-vendored-list-selftest.sh	3
