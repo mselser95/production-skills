@@ -11,19 +11,27 @@ decision, from the old guard. The sealed corpus is not read.
 import hashlib
 import importlib.util
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 
 # The reason strings name the home directory (`rm -rf ~` resolves to it): pin it so a digest computed on one host
 # (a laptop, a CI runner) is the digest of every host.
 os.environ["HOME"] = "/home/digest"
-hook_path, fx = sys.argv[1:3]
+hook_path = sys.argv[1]  # argv[2], the caller's fixture dir, is accepted and IGNORED (see below)
 rows_mode = "--rows" in sys.argv[3:]
 here = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("destructive_guard", hook_path)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+# The digest must not depend on where the caller stands or where it points the fixture: a relative fixture dir
+# made the repos (and so the paths the guard judges) relative, and a fixture one level under a user's home made
+# `rm -rf <fixture>/x` a top-level entry of home. So the repos live in a fresh directory of our own under /tmp and
+# the process works from there, whatever cwd and fixture argument the caller passes.
+fx = os.path.realpath(tempfile.mkdtemp(prefix="vd.", dir="/tmp"))
+os.chdir(fx)
 repos = {}
 for br in ("main", "feature"):
     d = os.path.join(fx, br)
@@ -57,3 +65,6 @@ for name in ("commands.tsv", "heldout-commands.tsv", "recall-heldout.tsv"):
             print("%s\t%d\t%s\t%s" % (name, n, row, cmd.replace("\n", "\\n")[:100]))
     if not rows_mode:
         print("%s\t%d\t%d\t%s" % (name, n, asks, h.hexdigest()))
+
+os.chdir("/")
+shutil.rmtree(fx, ignore_errors=True)
