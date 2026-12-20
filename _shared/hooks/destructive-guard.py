@@ -55,7 +55,7 @@ DISK_TOOLS = {"wipefs", "fdisk", "sfdisk", "parted", "gdisk", "sgdisk", "cgdisk"
               "mke2fs", "mkswap", "mkdosfs", "mkntfs", "newfs"}
 DB_CLI_DROPS = {"dropdb", "dropuser", "mysqladmin"}
 SYSTEM_TOOLS = {"systemctl", "service", "rc-service", "userdel", "deluser", "groupdel", "sc", "net", "net1", "crontab", "iptables", "ip6tables", "iptables-legacy",
-                "ip6tables-legacy", "iptables-nft", "ip6tables-nft", "nft", "ufw", "kill", "mv", "pulumi", "helm"}
+                "ip6tables-legacy", "iptables-nft", "ip6tables-nft", "nft", "ufw", "kill", "pkill", "killall", "mv", "pulumi", "helm"}
 CHECKED = {"rm", "git", "docker", "podman", "nerdctl", "kubectl", "oc", "terraform", "tofu", "terragrunt",
            "chmod", "dd", "find", "ssh", "eval", "shred", "truncate", "rsync", "chown", "chgrp",
            "docker-compose"} | SHELLS | CLOUD_CLIS | DISK_TOOLS | DB_CLI_DROPS | (SYSTEM_TOOLS - {"systemctl", "service", "rc-service"})
@@ -68,7 +68,7 @@ FIND_UNFILTERED = {"-type", "-maxdepth", "-mindepth", "-depth", "-xdev", "-mount
 # tail, wc, sort, tr, grep, jq read it as data; `read` puts a line in a variable; tee copies it). Anything else asks.
 HERESTRING_READERS = {"cat", "grep", "wc", "head", "tail", "sort", "jq", "tr", "read", "tee"}
 DESTRUCTIVE_WORDS = {"rm", "git", "chmod", "chown", "chgrp", "dd", "shred", "truncate", "rsync", "mkfs", "kubectl", "terraform",
-                     "docker", "mv", "kill", "find", "aws", "gcloud", "gsutil", "az", "helm", "pulumi", "systemctl"}
+                     "docker", "mv", "kill", "pkill", "killall", "find", "aws", "gcloud", "gsutil", "az", "helm", "pulumi", "systemctl"}
 SCRIPT_RUNNERS = {"python", "python3", "node", "ruby", "perl", "php", "deno", "bun"}
 SQL_RE = re.compile(r"\bDROP\s+(TABLE|DATABASE|SCHEMA|KEYSPACE|TABLESPACE|COLUMN)\b|\bTRUNCATE\s+(TABLE\s+)?[\w\"'`.\[]"
                     r"|\bFLUSH(ALL|DB)\b|\bdropDatabase\s*\(|\.drop\s*\(\s*\)|\.dropCollection\s*\("
@@ -1525,7 +1525,7 @@ def check_systemd(prog, args):
 
 
 def check_kill(args):
-    sig, pids, i = False, [], 0
+    sig, pids, i, zero = False, [], 0, False  # zero: signal 0 sends nothing (`kill -0 $P` only tests that the pid exists)
     while i < len(args):
         a = args[i]
         if a in ("-l", "-L", "--list", "--table"):
@@ -1535,15 +1535,37 @@ def check_kill(args):
             break
         if a in ("-s", "-n", "--signal"):
             sig, i = True, i + 2
+            if args[i - 1:i] == ["0"]:
+                zero = True
             continue
         if a.startswith("-") and len(a) > 1 and not sig:
             sig = True
+            zero = zero or a == "-0"
         else:
             pids.append(a)
         i += 1
     for p in pids:
         if p in ("-1", "0"):
             return R("kill of pid %s (every process, or every process of this process group)" % p, "found-kill-all", "found", "kill " + p, "")
+        if _unlit(p) and not zero and not re.fullmatch(r"\"?\$!\"?|%(?:\d+|[+-])", str(p)):  # p408m: a pid word that is not literal can expand to -1 (every process the user owns); `$!` (a child's positive pid) and job specs (%1 %+ %-) cannot
+            return R("kill of a pid it cannot read (%s; it can expand to -1, every process the user owns)" % p, "unparsed-pid", "unparsed", "kill of a pid built at run time", str(p))
+    return None
+
+
+_SIGNAL_OPT = re.compile(r"-(?:\d+|SIG\w+|[A-Z]{2,}\d*)")
+
+
+def check_pkill(prog, args):
+    """p408m: pkill / killall. A literal name pattern is the normal use (stop what I started, by name) and stays silent. Asks: any option selecting by USER (-u / -U / --euid / --uid / --user, any value: `pkill -u $U` with no pattern signals everything that user owns), and a name pattern that is not literal (`pkill $N` with N=`.` matches every process)."""
+    for a in (str(x) for x in args):
+        if a == "--":
+            break
+        by_user = a.split("=", 1)[0] in ("--euid", "--uid", "--user") if a.startswith("--") else (a.startswith("-") and len(a) > 1 and not _SIGNAL_OPT.fullmatch(a) and re.search(r"[uU]", a) is not None)
+        if by_user:
+            return R("%s by user (%s: signals every process that user owns)" % (prog, a), "found-kill-all", "found", prog + " -u", "")
+    for a in positionals(args):
+        if _unlit(a):
+            return R("%s of a pattern it cannot read (%s; it can match every process)" % (prog, a), "unparsed-pid", "unparsed", "%s pattern built at run time" % prog, str(a))
     return None
 
 
@@ -1561,6 +1583,14 @@ def check_system(prog, args):
             return R("%s with an action it cannot read (%s)" % (prog, sp[0]), "unparsed-unit", "unparsed", "%s action built at run time" % prog, str(sp[0]))
         if (prog == "sc" and v in ("stop", "delete", "config", "failure", "create")) or (prog != "sc" and v == "stop"):
             return R("%s %s (stops, removes or reconfigures a Windows service)" % (prog, v), "found-sc-service", "found", "%s %s" % (prog, v), " ".join(str(x) for x in sp[1:2]))
+        if prog != "sc":  # p408m: `net user|localgroup|group|share|use ... /delete`, `net user NAME /active:no`, `net user NAME *` or a password that is not literal
+            low = [re.sub(r"\.exe$", "", str(x).lower()) for x in sp]
+            if any(x in ("/delete", "/del") for x in low):
+                return R("%s %s ... /delete (removes an account, group, share or mapping)" % (prog, v), "found-net-delete", "found", "%s /delete" % prog, " ".join(str(x) for x in sp[:3]))
+            if v == "user" and len(sp) >= 2 and any(x.startswith("/active:") and x.split(":", 1)[1] in ("no", "n") for x in low):
+                return R("%s user /active:no (disables an account)" % prog, "found-net-delete", "found", "%s user /active:no" % prog, str(sp[1]))
+            if v == "user" and len(sp) >= 3 and (str(sp[2]) == "*" or _unlit(sp[2])):
+                return R("%s user NAME with a password it cannot read (%s)" % (prog, sp[2]), "found-net-delete", "found", "%s user password" % prog, str(sp[1]))
     if prog == "userdel" and ("r" in shorts or "f" in shorts or {"--remove", "--force"} & longs):
         return R("userdel -r (deletes the account's home directory and mail)", "found-userdel", "found", "userdel -r", " ".join(pos[:2]))
     if prog == "deluser" and {"--remove-home", "--remove-all-files"} & longs:
@@ -1577,6 +1607,8 @@ def check_system(prog, args):
         return R("ufw %s (removes the firewall)" % pos[0], "found-iptables-flush", "found", "ufw " + pos[0], "")
     if prog == "kill":
         return check_kill(args)
+    if prog in ("pkill", "killall"):
+        return check_pkill(prog, args)
     if prog == "mv":
         return check_mv(args)
     return None

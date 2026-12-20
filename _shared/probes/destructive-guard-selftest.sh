@@ -1874,7 +1874,7 @@ if ! printf '%s\n' "$fail24" | grep -q '^BAD\|Traceback' && (( n24 == 29 )); the
 else bad=$((bad+1)); echo "  FAIL  p408k non-literal unit / action asks ($n24 ok): $(printf '%s\n' "$fail24" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p408l: three silent shapes (guard-fuzz follow-ups): a docker / podman / nerdctl subcommand that is not literal (`docker $V prune`), Windows service control (`sc stop|delete|config|failure|create`, `net stop`), and
-# userdel / groupdel / deluser with a name that is not literal. `kill $P` / `pkill $N` stay silent (kill compares only the literal pids -1 and 0; nothing in the guard knows a pkill pattern).
+# userdel / groupdel / deluser with a name that is not literal. (`kill $P` / `pkill $N` were pinned silent here; p408m makes them ask, so those two allow rows moved there.)
 # The p346b row `sudo --group docker $CMD` named the group `docker`, which now asks by itself and no longer proved the --group arity: it names `rsync` (same proof: a checked program name is where the reverted arity lands, and `docker` no longer separates the two).
 # Mutations: the docker subcommand check, the sc / net action list, the account-name check, the sc non-literal action check.
 fail25=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
@@ -1934,8 +1934,6 @@ net use
 userdel bob
 groupdel g
 deluser bob
-kill $P
-pkill $N
 """.strip().split("\n")
 for c in asks:
     print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
@@ -1944,9 +1942,99 @@ for c in allows:
 PY
 )
 n25=$(printf '%s\n' "$fail25" | grep -c '^OK ')
-if ! printf '%s\n' "$fail25" | grep -q '^BAD\|Traceback' && (( n25 == 37 )); then
-  pass=$((pass+n25)); echo "  ok    p408l a non-literal docker subcommand, sc / net stop, a non-literal userdel / groupdel / deluser name ask: $n25 cases (4 mutation rows; 20 ask; 13 allow)"
+if ! printf '%s\n' "$fail25" | grep -q '^BAD\|Traceback' && (( n25 == 35 )); then
+  pass=$((pass+n25)); echo "  ok    p408l a non-literal docker subcommand, sc / net stop, a non-literal userdel / groupdel / deluser name ask: $n25 cases (4 mutation rows; 20 ask; 11 allow)"
 else bad=$((bad+1)); echo "  FAIL  p408l docker / sc / net / account asks ($n25 ok): $(printf '%s\n' "$fail25" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
+# p408m: the last literal-check sites. `kill` asked only on the literal pids -1 and 0: a pid word that is not literal (`kill $P`, `kill -9 $P`, `kill "$(cat f)"`, `kill -- $P`, `kill -s KILL $P`) can expand to -1 (every process the user owns) and now asks;
+# exactly `$!` (always a positive child pid) and the job specs %N / %+ / %- stay silent. pkill / killall: ask on any user-selecting option (-u / -U / --euid / --uid / --user, any value: with no pattern it signals everything that user owns)
+# and on a name pattern that is not literal (it can be `.`, which matches every process); a literal pattern is the normal use and stays silent. net / net1: ask on /delete or /del (any case, with or without .exe) as any word, `net user NAME /active:no`, and `net user NAME *` or a non-literal password.
+# Mutations: the non-literal pid check, the pkill user-option check, the pkill pattern check, the net /delete check.
+fail26=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg26_good")
+P = "/Users/x/proj"
+def mutate(old, new, name):
+    assert src.count(old) == 1, old
+    return load(src.replace(old, new), name)
+muts = [
+    (mutate("        if _unlit(p) and not zero and not re.fullmatch(", "        if False and not zero and not re.fullmatch(", "dg26_m1"), "kill $P"),
+    (mutate("        if by_user:", "        if False:", "dg26_m2"), "pkill -u bob"),
+    (mutate("    for a in positionals(args):\n        if _unlit(a):\n            return R(\"%s of a pattern", "    for a in positionals(args):\n        if False:\n            return R(\"%s of a pattern", "dg26_m3"), "pkill $N"),
+    (mutate("            if any(x in (\"/delete\", \"/del\") for x in low):", "            if False:", "dg26_m4"), "net user bob /delete"),
+]
+for m, cmd in muts:
+    print("%s mutation turns `%s` silent" % ("OK" if m.decide(cmd, P) is None and good.decide(cmd, P) is not None else "BAD", cmd))
+asks = r"""
+kill $P
+kill -9 $P
+kill "$(cat f)"
+kill -- $P
+kill -s KILL $P
+kill -TERM $P
+kill 1234 $P
+killall -u "$U"
+killall -u bob
+pkill -u $U
+pkill -u bob node
+pkill -U 5
+pkill -fu bob x
+pkill --euid=bob
+pkill $N
+pkill -f "$N"
+killall $N
+net user bob /delete
+NET LOCALGROUP g /DEL
+net1 share s /delete
+net use x: /delete
+net user $U /delete
+net user bob /active:no
+net user bob *
+net user bob $P
+net.exe user bob /DELETE
+""".strip().split("\n")
+allows = r"""
+kill $!
+kill -9 $!
+kill "$!"
+kill %1
+kill %+
+kill %-
+kill 1234
+kill -TERM 4321
+kill -s KILL 4321
+pkill node
+pkill -f server
+pkill -USR1 node
+pkill -9 -f foo
+killall node
+killall -q node
+net user
+net localgroup
+net use
+net share
+net user bob
+kill -0 $P
+kill -s 0 $P
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n26=$(printf '%s\n' "$fail26" | grep -c '^OK ')
+if ! printf '%s\n' "$fail26" | grep -q '^BAD\|Traceback' && (( n26 == 52 )); then
+  pass=$((pass+n26)); echo "  ok    p408m a non-literal kill pid, pkill / killall by user or non-literal pattern, net /delete asks: $n26 cases (4 mutation rows; 26 ask; 22 allow; signal 0 only tests a pid)"
+else bad=$((bad+1)); echo "  FAIL  p408m kill / pkill / net asks ($n26 ok): $(printf '%s\n' "$fail26" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p402b: the `command -v NAME` lookup shortcut checked the xargs replace string only from `command` onward (seg[i:]), so a replace string that IS the wrapper word
 # before it (`xargs -I env env command -v -rf /etc/x` ran `rm -v -rf /etc/x`; sudo, nohup likewise) slipped through: three bypasses by the same shortcut. Now it applies only
