@@ -9,7 +9,10 @@
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 H="$here/scripts/pinned-tool.sh"; L="$here/scripts/pinned-tool-lint.sh"
-T="$(mktemp -d "${TMPDIR:-/tmp}/ptl.XXXXXX")"; trap 'rm -rf "$T"' EXIT
+T="$(mktemp -d "${TMPDIR:-/tmp}/ptl.XXXXXX")"
+# the selftest's own stderr is held in a file and replayed at exit, so a case can assert no tool errored quietly (BSD `head -c 0` did)
+exec 3>&2 2> "$T/selferr"; flush() { cat "$T/selferr" >&3 2>/dev/null; : > "$T/selferr"; }
+trap 'flush; rm -rf "$T"' EXIT
 n=0; bad=0
 check() { n=$((n+1)); if [[ "$2" != 0 ]]; then echo "FAIL: $1" >&2; bad=$((bad+1)); fi; }
 pin() { awk -F'\t' -v t="$1" '$0 !~ /^#/ && $1 == t { print $2; exit }' "$here/benchmarks/tool-pins.tsv"; }
@@ -301,7 +304,7 @@ if bash "$L" > "$T/lout" 2> "$T/lerr"; lrc=$?; [[ $lrc -eq 0 ]]; then r=0; else 
 # the hashing pass is a python3 child: its failure is rc 2, never "code lines changed" (a status behind a process substitution never reaches an `||`)
 RPY="$(command -v python3)"; mkdir -p "$T/pystub"
 pystub() { printf '#!/bin/bash\n%s\n' "$1" > "$T/pystub/python3"; chmod +x "$T/pystub/python3"; }
-k2mk() { kmk '#!/bin/bash\ngitleaks detect\nx=1\n' 1 1; HD=$(kh); kmk '#!/bin/bash\ngitleaks detect\nx=1\n' 1 1 "$HD"; printf '#!/bin/bash\ngitleaks protect\n' > "$T/r/scripts/k2.sh"; printf 'scripts/k2.sh\tgitleaks\tprose\t1\t1\t%s\n' "$(printf 'x' | head -c0)aaaaaaaaaaaa" >> "$T/r/benchmarks/pinned-tool-allow.tsv"; }
+k2mk() { kmk '#!/bin/bash\ngitleaks detect\nx=1\n' 1 1; HD=$(kh); kmk '#!/bin/bash\ngitleaks detect\nx=1\n' 1 1 "$HD"; printf '#!/bin/bash\ngitleaks protect\n' > "$T/r/scripts/k2.sh"; printf 'scripts/k2.sh\tgitleaks\tprose\t1\t1\t%s\n' "aaaaaaaaaaaa" >> "$T/r/benchmarks/pinned-tool-allow.tsv"; }
 kmk '#!/bin/bash\ngitleaks detect\nx=1\n' 1 1 "$HD"; pystub 'exit 1'; PATH="$T/pystub:$PATH" bash "$L" --root "$T/r" > /dev/null 2> "$T/lerr"; lrc=$?; lerr="$(cat "$T/lerr")"
 if [[ $lrc -eq 2 ]] && has "$lerr" "the hashing pass failed"; then r=0; else r=1; fi; check "a python3 that exits 1 is rc 2 with the hashing message (rc=$lrc: $lerr)" $r
 pystub 'exit 0'; PATH="$T/pystub:$PATH" bash "$L" --root "$T/r" > /dev/null 2> "$T/lerr"; lrc=$?; lerr="$(cat "$T/lerr")"
@@ -316,5 +319,6 @@ if [[ $mrc -ne 2 ]]; then r=0; else r=1; fi; check "mutation: without the hasher
 k2mk; pystub "$RPY \"\$@\" | head -n 1"; PATH="$T/pystub:$PATH" bash "$T/mut-hcnt.sh" --root "$T/r" > /dev/null 2>&1; mrc=$?
 if [[ $mrc -ne 2 ]]; then r=0; else r=1; fi; check "mutation: without the row-count check a truncated hash set is not rc 2 (rc=$mrc)" $r
 
+if grep -Eq 'illegal byte count|invalid number|illegal option|invalid option' "$T/selferr"; then r=1; else r=0; fi; check "the selftest's own stderr has no illegal byte count / invalid number / option errors from a quietly failing tool ($(head -n 3 "$T/selferr" | tr '\n' ' '))" $r
 if [[ $bad -ne 0 ]]; then echo "pinned-tool-lint-selftest: $bad of $n FAILED" >&2; exit 1; fi
 echo "ok pinned-tool-lint-selftest: $n cases"
