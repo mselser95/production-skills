@@ -1480,6 +1480,60 @@ if ! printf '%s\n' "$fail19" | grep -q '^BAD\|Traceback' && (( n19 == 66 )); the
   pass=$((pass+n19)); echo "  ok    p408f ssh remote command string and environment loader families: $n19 cases (8 mutation rows; 44 ask; 14 allow)"
 else bad=$((bad+1)); echo "  FAIL  p408f ssh remote command string and environment loader families ($n19 ok): $(printf '%s\n' "$fail19" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
+# p408g: the remote side of ssh is a SHELL COMMAND STRING, and an ANSI-C `$'..'` word is not decoded by the tokenizer, so `ssh host echo a$'\x3b'rm` (the word does not START with `$'`, so the
+# option-built-by-expansion rule never fired) hid a second remote command. Any ANSI-C word or backslash in the remote part asks, with or without stdin; the stdin path also asks on
+# any of ; | & < > ( ) * ? [ ] (p408f); `$(`, backtick and newline keep asking (p408f). The plain one-word form (`ssh host ls`, `echo x | ssh host cat`) stays allowed; `ssh host 'df -h | head'` (p408f allow row) stays allowed without stdin.
+# Mutations: ANSI-C not checked -> `ssh host echo a$'b'` allows; backslash not checked -> `ssh host echo 'a\;rm'` allows.
+fail20=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+def swap(old, new, name):
+    assert src.count(old) == 1, old
+    return load(src.replace(old, new), name)
+good = load(src, "dg20_good")
+P = "/Users/x/proj"
+muts = [
+        ('an ANSI-C word in the remote string asks', swap(r'if any(getattr(x, "ansi", False) or "\\" in str(x) for x', r'if any("\\" in str(x) for x', 'dg20_m1'), "ssh host echo a$'b'"),
+        ('a backslash in the remote string asks', swap(r'if any(getattr(x, "ansi", False) or "\\" in str(x) for x', r'if any(getattr(x, "ansi", False) for x', 'dg20_m2'), "ssh host echo 'a\\;rm'"),
+]
+for name, mut, cmd in muts:
+    print("%s mutation (%s) turns `%s` silent" % ("OK" if mut.decide(cmd, P) is None and good.decide(cmd, P) is not None else "BAD", name, cmd))
+asks = r"""
+ssh host $'rm -rf ~'
+ssh host $'ls\nrm -rf ~'
+ssh host 'ls\;rm'
+echo x | ssh host $'cat'
+ssh host echo a$'b'
+ssh host echo 'a\;rm'
+ssh host echo a$'\x3b'rm
+ssh host echo 'a'$'\n'rm
+echo x | ssh host echo a$'\x3b'rm
+ssh host 'cat $(id)'
+""".strip().split("\n")
+allows = r"""
+ssh host ls
+echo x | ssh host cat
+ssh host 'ls -la /tmp'
+ssh host 'df -h | head'
+""".strip().split("\n")
+for cmd in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(cmd, P) is not None else "BAD", cmd))
+for cmd in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
+PY
+)
+n20=$(printf '%s\n' "$fail20" | grep -c '^OK ')
+if ! printf '%s\n' "$fail20" | grep -q '^BAD\|Traceback' && (( n20 == 16 )); then
+  pass=$((pass+n20)); echo "  ok    p408g ssh remote string: ANSI-C word, backslash, variable, newline: $n20 cases (2 mutation rows; 10 ask; 4 allow)"
+else bad=$((bad+1)); echo "  FAIL  p408g ssh remote string ANSI-C word ($n20 ok): $(printf '%s\n' "$fail20" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
 # p402b: the `command -v NAME` lookup shortcut checked the xargs replace string only from `command` onward (seg[i:]), so a replace string that IS the wrapper word
 # before it (`xargs -I env env command -v -rf /etc/x` ran `rm -v -rf /etc/x`; sudo, nohup likewise) slipped through: three bypasses by the same shortcut. Now it applies only
 # when nothing but assignments, keywords, `command` and the xargs words themselves stand in front of `command`; every other shape takes the normal checks and asks.

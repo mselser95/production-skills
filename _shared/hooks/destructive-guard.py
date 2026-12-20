@@ -3308,6 +3308,8 @@ def indirect_exec_word(text, feeds, depth=0):
                 if rcmd is None or not rcmd or str(args[j]) not in _SSH_STDIN_OK or any(getattr(x, "nonlit", False) or _SSH_REMOTE_META.search(str(x)) for x in rest):  # p408f: the remote side is a shell command string: ONE literal program word that IS an allowlist entry (not a path, not a basename) and plain literal arguments
                     return "ssh on a stdin-fed line without a read-only remote command (stdin is the remote shell's program)"
             if host is not None and host + 1 < len(args):
+                if any(getattr(x, "ansi", False) or "\\" in str(x) for x in args[host + 1:]):
+                    return "ssh with a remote command string the guard cannot read (ANSI-C word or backslash)"  # p408g: an ANSI-C `$'..'` word is not decoded here, so `a$'\\x3b'rm` hid a second remote command
                 if any(getattr(x, "nonlit", False) or "$(" in str(x) or "`" in str(x) or "\n" in str(x) for x in args[host + 1:]):
                     return "ssh with a remote command string the guard cannot read (substitution, variable or newline)"  # p408f
                 for rc in _shell_commands(" ".join(str(x) for x in args[host + 1:])):
