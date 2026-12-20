@@ -82,3 +82,34 @@ Interpretation:
 - Precision: C 96.3% against B 88.6%, but B's flags are only 35 in total, so this is a comparison of tiny counts; the negatives are high-entropy values with no secret shape, so C flags 22 of 640 (3.4%) and B 4. No claim about real-repository precision follows.
 - Limits: the 20 families are a hypothesis about what a leaked artifact looks like (equal weight, not a measured share); the values are the same synthetic shapes as the other profiles; a container whose nesting exceeds C's depth cap, an encrypted archive, or a secret split across lines were not generated.
 - The repo's CI-side use of C (upload-artifact steps) is exactly this case, which makes the 90.2% the relevant recall for it; 9.8% missed is the number to improve, led by b64text, zipextra and ziptargz.
+
+## Which families C misses, and is each a documented non-goal (p406d)
+
+provenance: candidate (ttl 2027-06-30) -- pinning: false. Per-family aggregate only (misses = 32 minus hits from the table above; no case value was read, the corpus stays sealed). The scanner was not changed. The non-goal list is the header of `scripts/artifact-secret-scan.sh` at ec4c6b2a: hex, base32, a reversed string, a value split by NULs or other bytes inside the key, a UTF-16/32 file with no BOM whose key is under 8 characters, and any cipher or custom obfuscation; zstd, 7z, rar and the like are refused (exit 2), not scanned.
+
+| family | missed of 32 | none of the header's listed non-goals applies by construction | classification |
+|---|---|---|---|
+| b64text | 13 | yes (standard base64) | real gap candidate; the header's 40+ char run threshold may explain part (a short value encodes to under 40 chars), but that threshold is not in its non-goal list; cause not inspected |
+| zipextra | 8 | yes | real gap |
+| ziptargz | 5 | yes (zip then tar.gz, depth 3 of cap 4) | real gap |
+| utf16le | 4 | no BOM | undetermined: a non-goal only for keys under 8 chars with no BOM; cause not inspected |
+| utf32 | 4 | no BOM | undetermined, same as utf16le |
+| utf16be | 3 | no BOM | undetermined, same as utf16le |
+| gzcomment | 3 | yes | real gap |
+| magic-pdf | 3 | yes | real gap (body-level miss likely) |
+| zip | 3 | yes | real gap (body-level miss likely) |
+| zipcomment | 3 | yes | real gap |
+| crlf | 2 | yes | real gap (B misses the same 2) |
+| jar | 2 | yes | real gap (body-level miss likely) |
+| magic-elf | 2 | yes | real gap (body-level miss likely) |
+| targz | 2 | yes | real gap (body-level miss likely) |
+| gzname | 1 | yes | real gap (body-level miss likely) |
+| magic-sqlite | 1 | yes | real gap (body-level miss likely) |
+| tar | 1 | yes | real gap (body-level miss likely) |
+| tarlongname | 1 | yes | real gap (body-level miss likely) |
+| tarpax | 1 | yes | real gap (body-level miss likely) |
+| utf16be-bom | 1 | BOM present, so covered by the header | real gap (body-level miss likely) |
+
+Total 63 of 640, matching 577/640. Reading: no family is a documented non-goal by its construction (none is hex, base32, reversed or NUL-split, and no container is a refused format). The only non-goal that could cover any of the misses is the no-BOM short-key clause for utf16le, utf16be and utf32 (11 misses), and whether it does was not inspected. The remaining 52 misses are gaps against the header's claims; the 1 to 3 misses in each plain container family are about the plain-text body miss rate (B misses 8 to 11% of the same bodies, see the earlier sections), so they are body-level, not container-level. The container-level gaps worth a ticket are b64text, zipextra and ziptargz (26 of the 63). Cause per family needs a look at the missed cases, which this cycle deliberately did not do.
+
+Selftest weight (p406d): `scripts/tests/secret-corpus-artifacts-selftest.sh` run cold 3 times through the slot limiter: 26.95 s (load 16.9 to 13.2), 27.72 s (13.2 to 12.7), 25.61 s (12.7 to 10.1), all rc 0; median 26.95 s, so the weight in `benchmarks/selftest-weights.tsv` is 27 (was a guessed 20). Under the 120 s limit, nothing cut.
