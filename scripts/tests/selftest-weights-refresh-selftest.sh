@@ -272,12 +272,12 @@ m_cr_er() { rd_shell "$1" "$F/mcr_er"; }
 m_empty_awk() { local aw; aw=$(blk "$1" 'weights-awk:begin' 'weights-awk:end'); LC_ALL=C awk -v wf="$F/mempty" "$aw"$'\nBEGIN { if (wload(wf)) exit 2 }' >/dev/null 2>&1; echo $?; }
 sed 's#z\.sh#scripts/tests/s01-selftest.sh#g' "$F/mcr" >"$F/mcr_er"
 m_ci() { cp "$1" "$T/mci/ci-durations.py"; rc python3 -I -B "$HL" ci "$T/mci/ci-durations.py" "$F/mcr"; }
-m_ev() { cp "$1" "$T/mev/evalsel.py"; cp "$F/mcr" "$T/evr/benchmarks/selftest-weights.tsv"; rc python3 -I -B -c "
+m_ev() { mkdir -p "$T/mev/benchmarks/prepush-recall" "$T/mev/scripts"; cp "$V" "$T/mev/scripts/"; cp "$1" "$T/mev/benchmarks/prepush-recall/evalsel.py"; cp "$F/mcr" "$T/evr/benchmarks/selftest-weights.tsv"; rc python3 -I -B -c "
 import importlib.util, sys
 sp = importlib.util.spec_from_file_location('m', sys.argv[1]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
 try: m.read_weights(sys.argv[2])
 except SystemExit as e: sys.exit(2 if e.code not in (0, None) else 0)
-" "$T/mev/evalsel.py" "$T/evr"; }
+" "$T/mev/benchmarks/prepush-recall/evalsel.py" "$T/evr"; }
 m_guard() { local d="$T/gw.$RANDOM"; mkdir -p "$d/benchmarks"; cp "$F/mcr" "$d/benchmarks/selftest-weights.tsv"; sed -n '/^  if \[\[ -f benchmarks\/selftest-weights.tsv \]\]; then$/,/^  fi$/p' "$1" >"$d/snip.sh"; ( cd "$d" && rc bash snip.sh ); }
 # shellcheck disable=SC2016
 m_swsh() { local d="$T/sw.$RANDOM"; mkdir -p "$d"; sed -n '/^if \[\[ "\$old" != \/dev\/null \]\]; then/,/^fi$/p' "$1" >"$d/snip.sh"; ( cd "$d" && old="$F/mcr" rc bash -c 'old=$1; . ./snip.sh' x "$F/mcr" ); }

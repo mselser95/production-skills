@@ -169,7 +169,8 @@ def wilson(k, n, z=1.96):
 def read_weights(root):
     """benchmarks/selftest-weights.tsv through the ONE shared rule (scripts/weights-validate.py): a bad row stops the eval (exit 2), never a silently dropped row."""
     import importlib.util
-    wvp = os.path.join(root, 'scripts', 'weights-validate.py')
+    # the validator is CODE: it is loaded from THIS checkout (relative to __file__), never from `root`, the target repo/commit being evaluated; `root` supplies only the data file
+    wvp = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'scripts', 'weights-validate.py')
     if not os.path.exists(wvp):
         sys.exit('evalsel: cannot load the shared weights validator %s: refusing a laxer reader' % wvp)
     sp = importlib.util.spec_from_file_location('weights_validate', wvp)
