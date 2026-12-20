@@ -76,6 +76,12 @@ gen --out "$T/d" --seed 11 --n 480
 check "default: no 'other' family, families as before" "apikey,authtoken,dburl,generic,password,pem" "$(facts "$T/d" families)"
 check "default: one decoy per positive in every family" "Y" "$(facts "$T/d" onedecoy)"
 check "default: --profile '' is the default corpus" "0" "$(gen --out "$T/f" --seed 11 --n 480 --profile ''; diff -r "$T/d" "$T/f" >/dev/null 2>&1; echo $?)"
+# measure.sh forwards the profile (explicit --profile and HELDOUT_PROFILE), fail-closed parallel path, aggregate output only
+mrep() { bash "$hd/measure.sh" --seed 11 --n 60 --jobs 2 "$@" true 2>&1; }
+check "measure.sh --profile secretbench-mix: report has the 'other' family" "Y" "$(mrep --profile secretbench-mix | grep -qw other && echo Y || echo N)"
+check "measure.sh HELDOUT_PROFILE=secretbench-mix: same report as --profile" "0" "$(diff <(mrep --profile secretbench-mix) <(HELDOUT_PROFILE=secretbench-mix mrep) >/dev/null 2>&1; echo $?)"
+check "measure.sh default: no 'other' family" "N" "$(mrep | grep -qw other && echo Y || echo N)"
+check "measure.sh --profile bogus fails closed (exit 2, no report)" "2" "$(bash "$hd/measure.sh" --seed 11 --n 60 --profile bogus true >/dev/null 2>&1; echo $?)"
 # MUTATION: private-key family disabled -> the share check must be RED
 HELDOUT_MUTATE=nopem gen --out "$T/m" --seed 11 --n 480 --profile secretbench-mix
 check "MUTATION nopem (private-key family disabled): share check RED" "RED" "$(shares "$T/m")"

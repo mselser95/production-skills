@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# measure.sh [--reveal] [--seed N] [--n N] [--jobs N] SCANNER_CMD -- generate the held-out corpus into a tmp dir (gen.py), run SCANNER_CMD once per case
+# measure.sh [--reveal] [--seed N] [--n N] [--jobs N] [--profile NAME] SCANNER_CMD -- generate the held-out corpus into a tmp dir (gen.py), run SCANNER_CMD once per case
 # with the case's FILES (absolute paths, sorted) appended as arguments; exit 1 = the case was flagged, exit 0 = clean, ANY OTHER exit is a scanner fault. Print recall and precision with Wilson 95% CIs per
 # class family. AGGREGATE ONLY: which case missed is never printed. --reveal lists them and refuses unless HELDOUT_OWNER=1.
 # The scanner's own output is discarded (stderr) or, if it writes to stdout, the run fails closed (exit 4) with a count only. Values are random per seed, generated at run time, removed on exit.
+# --profile NAME (or HELDOUT_PROFILE) is forwarded to gen.py (p406: secretbench-mix, artifacts); default = the default corpus.
 # PARALLEL: the cases are sharded round-robin over a bounded worker pool (--jobs N or HELDOUT_JOBS, default min(nproc, 4)); each worker scans its own
 # cases with stdout captured to its own temp file and writes its own flagged/stat files; the aggregate is built from the sorted shards, so the report
 # does not depend on scheduling order. ANY worker that dies or fails (no stat file, non-zero exit) fails the run closed (exit 5): no partial results.
@@ -15,18 +16,19 @@
 # provenance: candidate (ttl 2027-06-30) -- pinning: false.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-reveal=(); seed=""; n=""; jobs="${HELDOUT_JOBS:-}"
+reveal=(); seed=""; n=""; jobs="${HELDOUT_JOBS:-}"; profile=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --reveal) reveal=(--reveal); shift ;;
     --seed) seed="$2"; shift 2 ;;
     --n) n="$2"; shift 2 ;;
     --jobs) jobs="$2"; shift 2 ;;
+    --profile) profile="$2"; shift 2 ;;
     --) shift; break ;;
     *) break ;;
   esac
 done
-[[ $# -ge 1 ]] || { echo "usage: measure.sh [--reveal] [--seed N] [--n N] [--jobs N] SCANNER_CMD" >&2; exit 2; }
+[[ $# -ge 1 ]] || { echo "usage: measure.sh [--reveal] [--seed N] [--n N] [--jobs N] [--profile NAME] SCANNER_CMD" >&2; exit 2; }
 cmd="$*"
 if [[ ${#reveal[@]} -gt 0 && "${HELDOUT_OWNER:-}" != "1" ]]; then
   echo "measure: --reveal refused: the corpus is sealed against rule writers (HELDOUT_OWNER=1 is the owner's switch)" >&2; exit 3
@@ -44,7 +46,7 @@ cleanup() { # idempotent: each worker is stopped (SIGSTOP, uncatchable) so it st
   rm -rf "$T"
 }
 trap cleanup EXIT; trap 'cleanup; exit 130' INT; trap 'cleanup; exit 143' TERM
-args=(--out "$T"); [[ -n "$seed" ]] && args+=(--seed "$seed"); [[ -n "$n" ]] && args+=(--n "$n")
+args=(--out "$T"); [[ -n "$seed" ]] && args+=(--seed "$seed"); [[ -n "$n" ]] && args+=(--n "$n"); [[ -n "$profile" ]] && args+=(--profile "$profile")
 python3 -I -B "$here/gen.py" "${args[@]}" || exit 2
 if [[ -z "$jobs" ]]; then
   jobs="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)"; [[ "$jobs" =~ ^[0-9]+$ ]] || jobs=1; [[ "$jobs" -le 4 ]] || jobs=4
