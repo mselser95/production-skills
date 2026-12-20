@@ -6,8 +6,9 @@ retired. It never lands. Narrowing must come from MEASURED traces: `scripts/suit
 the confirmation wrapper `scripts/suite-inputs-confirm.sh` and this note.
 
 ## Why it was tried
-188 of 217 suites carried a `.` column (not yet measured), weight 4193 of ~4700 CPU-s: the content gate selected about 87% of the
-CPU on every commit and saved about 13%.
+190 of 219 suites carried a `.` column (not yet measured; tool output at 2800b793, per 4180c292), weight 4199 of 4693 CPU-s: the
+content gate selected about 87% of the CPU on every commit and saved about 13%. History of the figure: the first run (master
+388940f0) counted 188 of 217 suites and weight 4193 of ~4700; two suites were added since, so every figure here uses 190 of 219.
 
 ## Trajectory: narrowable suites of 190 unmeasured
 49 -> 23 -> 18 -> 0.

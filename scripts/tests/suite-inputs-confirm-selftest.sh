@@ -2,8 +2,11 @@
 # suite-inputs-confirm-selftest.sh -- scripts/suite-inputs-confirm.sh with a proposals FILE and a STUB tracer (no strace needed).
 # Cases: CONFIRMED prints the ready-to-paste line; KEEP-DOT prints the undeclared read; a `.` proposal is REFUSED and never traced;
 # tool:/@ columns of the real row are carried into the scratch tsv; missing strace exits 64; the real tsv is never written.
+# Invalid proposals (CRLF/control char, absolute, `..`, symlink out of the root, `.` inside a list, empty file, wrong field count,
+# unknown suite, duplicate suite) exit 2 before any tracing; reads=0, no reads=, UNTRACED, TRACE-FAULT, NO-TRACE and an UNDECLARED
+# line next to an ok verdict are never CONFIRMED.
 # Mutations (a copy of the script via CONFIRM_SCRIPT): one that writes the real tsv -> RED, one that confirms despite an
-# undeclared read -> RED.
+# undeclared read -> RED, one that skips the proposal validation -> RED, one that accepts reads=0 -> RED.
 # derived-from: the suite-inputs-confirm.sh header (what it prints and when) -- candidate, pinning: false, ttl: 2027-06-30
 # Exit: 0 all ok - 1 a case failed - 2 cannot run. Final line: "<N> ok, <M> failed".
 set -uo pipefail
@@ -24,6 +27,7 @@ printf 'a-selftest.sh\t.\n' >>"$real"
 printf 'keep-selftest.sh\t.\ttool:make\t@git\n' >>"$real"
 printf 'dot-selftest.sh\t.\n' >>"$real"
 printf 'carry-selftest.sh\t.\ttool:env\t@git\t@warm-go\n' >>"$real"
+for p in zero noreads untr fault notr outside; do printf '%s-selftest.sh\t.\n' "$p" >>"$real"; done
 cp "$real" "$tmp/real.orig"
 
 {
@@ -42,6 +46,12 @@ rc=0
 for s in "$@"; do
   case $s in
     keep-*) echo "UNDECLARED $s reads data/secret.txt"; echo "suite-inputs: $s: VERDICT=UNDECLARED-READ exit=2 undeclared_reads=1"; rc=2 ;;
+    zero-*) echo "suite-inputs: $s: VERDICT=ok exit=0 reads=0" ;;
+    noreads-*) echo "suite-inputs: $s: VERDICT=ok exit=0" ;;
+    untr-*) echo "suite-inputs: $s: VERDICT=UNTRACED exit=0 until=2027-01-01" ;;
+    fault-*) echo "suite-inputs: $s: VERDICT=TRACE-FAULT exit=0 in_a_row=1" ;;
+    notr-*) echo "suite-inputs: $s: VERDICT=NO-TRACE exit=3"; rc=3 ;;
+    outside-*) echo "UNDECLARED $s reads data/secret.txt"; echo "suite-inputs: $s: VERDICT=ok exit=0 reads=2" ;;
     *) echo "suite-inputs: $s: VERDICT=ok exit=0 reads=3" ;;
   esac
 done
@@ -90,19 +100,59 @@ bash "$script" --root "$here" --tsv "$real" a-selftest.sh >"$tmp/out" 2>&1; rc=$
 if [ $rc -eq 64 ] && grep -q -- '--proposals FILE is required' "$tmp/out"; then pass "no proposals file exits 64"
 else fail "no proposals" "rc=$rc"; fi
 
+# proposals that must be rejected before any trace (exit 2, a specific message, the tracer never called)
+rootd="$tmp/rootd"; mkdir -p "$rootd"; ln -s /etc "$rootd/out-link"
+reject() { # reject <name> <message regex> <printf format for the props file> [args]
+  local name=$1 msg=$2; shift 2
+  printf "$@" >"$tmp/bad.props"
+  : >"$tmp/calls"
+  run bash "$script" --root "$rootd" --proposals "$tmp/bad.props" --tsv "$real" a-selftest.sh; rc=$?
+  if [ $rc -eq 2 ] && grep -Eq "$msg" "$tmp/out" && ! grep -q '^CONFIRMED' "$tmp/out" && ! [ -s "$tmp/calls" ]; then pass "rejected before tracing: $name"
+  else fail "reject $name" "rc=$rc $(tr '\n' '|' <"$tmp/out")"; fi
+}
+reject "parent traversal" "'\.\.' component" 'a-selftest.sh\t../../etc/passwd\tr\n'
+reject "absolute path" "absolute path" 'a-selftest.sh\t/etc/passwd\tr\n'
+reject "dot inside a list" "'\.' inside the path list" 'a-selftest.sh\tx.sh;.\tr\n'
+reject "symlink out of the root" "resolves outside the root" 'a-selftest.sh\tout-link/passwd\tr\n'
+reject "CRLF" "control character" 'a-selftest.sh\tlib/a.sh\tr\r\n'
+reject "control char in a path" "control character" 'a-selftest.sh\tlib/\001a.sh\tr\n'
+reject "empty file" "file is empty" ''
+reject "only comments" "no row" '# nothing\n'
+reject "row with one field" "1 tab-separated fields" 'a-selftest.sh\n'
+reject "row with four fields" "4 tab-separated fields" 'a-selftest.sh\tlib/a.sh\tr\textra\n'
+reject "unknown suite" "not a row of" 'nope-selftest.sh\tlib/a.sh\tr\n'
+reject "duplicate suite" "duplicate row" 'a-selftest.sh\tlib/a.sh\tr\na-selftest.sh\tlib/b.sh\tr\n'
+reject "empty element" "empty element" 'a-selftest.sh\tlib/a.sh;;lib/b.sh\tr\n'
+
+# a pass that proves nothing, or that is no pass, is never CONFIRMED
+printf '%s-selftest.sh\tlib/%s.sh\tr\n' zero zero noreads noreads untr untr fault fault notr notr outside outside >"$tmp/p2"
+for c in zero noreads untr fault notr outside; do
+  run bash "$script" --root "$here" --proposals "$tmp/p2" --tsv "$real" $c-selftest.sh; rc=$?
+  case $c in outside) want='^KEEP-DOT ' ;; *) want='^UNVERIFIED ' ;; esac
+  if [ $rc -eq 1 ] && grep -q "$want$c-selftest.sh" "$tmp/out" && ! grep -q '^CONFIRMED' "$tmp/out"; then pass "$c is not CONFIRMED"
+  else fail "$c not confirmed" "rc=$rc $(tr '\n' '|' <"$tmp/out")"; fi
+done
+
 if cmp -s "$real" "$tmp/real.orig"; then pass "the real tsv was never written"; else fail "real tsv modified"; fi
 
 # mutation proofs: run this selftest against a broken copy of the script and demand it goes RED
 if [ -z "${CONFIRM_SCRIPT:-}" ]; then
-  m1="$tmp/m1.sh"; m2="$tmp/m2.sh"
+  m1="$tmp/m1.sh"; m2="$tmp/m2.sh"; m3="$tmp/m3.sh"; m4="$tmp/m4.sh"
   # m1: also appends to the real tsv
   sed 's|^nconf=0$|nconf=0; printf "x\\t.\\n" >>"$real"|' "$script" >"$m1"
   # m2: confirms whatever the tracer said
   sed 's|^  case \$verdict in$|  verdict=ok; case $verdict in|' "$script" >"$m2"
+  # m3: skips the proposal validation; m4: accepts reads=0
+  sed 's|^validate$|:|' "$script" >"$m3"
+  sed 's#|| ((nreads == 0))#|| false#' "$script" >"$m4"
+  cmp -s "$script" "$m3" && fail "mutation 3 did not apply"
+  cmp -s "$script" "$m4" && fail "mutation 4 did not apply"
   cmp -s "$script" "$m1" && fail "mutation 1 did not apply"
   cmp -s "$script" "$m2" && fail "mutation 2 did not apply"
   if CONFIRM_SCRIPT="$m1" bash "$self" >/dev/null 2>&1; then fail "mutation: writing the real tsv stayed green"; else pass "mutation: writing the real tsv -> RED"; fi
   if CONFIRM_SCRIPT="$m2" bash "$self" >/dev/null 2>&1; then fail "mutation: confirming despite an undeclared read stayed green"; else pass "mutation: confirming despite an undeclared read -> RED"; fi
+  if CONFIRM_SCRIPT="$m3" bash "$self" >/dev/null 2>&1; then fail "mutation: skipping path validation stayed green"; else pass "mutation: skipping path validation -> RED"; fi
+  if CONFIRM_SCRIPT="$m4" bash "$self" >/dev/null 2>&1; then fail "mutation: accepting reads=0 stayed green"; else pass "mutation: accepting reads=0 -> RED"; fi
 fi
 echo "$ok ok, $bad failed"
 [ "$bad" -eq 0 ]

@@ -13,7 +13,14 @@
 # It NEVER writes the real tsv: pasting a CONFIRMED line is a human step. One clean trace is weaker than proof for a suite
 # that branches on env or data: a confirmed row is evidence for the run that was traced, not for every run.
 # Env (selftest seams): CONFIRM_TRACER (executable), CONFIRM_STRACE_BIN (default strace).
-# Exit: 0 every suite CONFIRMED - 1 some suite was refused, KEEP-DOT or UNVERIFIED - 64 usage / strace missing / tracer 64.
+# The proposals file is validated whole BEFORE any tracing; any violation exits 2 with a specific message: a control char or CR,
+# an empty file, a row that is not <suite> TAB <paths> [TAB <reason>] (2 or 3 fields), a suite absent from the real tsv, a duplicate
+# suite row, an empty element, `.` as an element of a list, an absolute path, a `..` component, or a path that resolves (symlinks
+# included) outside --root. `@x` / `tool:x` elements are carried columns, not paths.
+# CONFIRMED needs the tracer line `VERDICT=ok` AND `reads=N` with N > 0 AND no UNDECLARED/UNRESOLVED line for the suite. The tracer
+# prints no read set; `ok` means every traced read is covered by the row (= the proposal plus carried columns), so subset-of-proposal
+# is the tracer's own verdict. UNTRACED, TRACE-FAULT*, NO-TRACE, reads=0 or no reads= are UNVERIFIED, never CONFIRMED.
+# Exit: 0 every suite CONFIRMED - 1 some suite was refused, KEEP-DOT or UNVERIFIED - 2 invalid proposals file - 64 usage / strace missing / tracer 64.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 die() { echo "suite-inputs-confirm: $*" >&2; exit 64; }
@@ -44,6 +51,46 @@ fi
 S=$(mktemp -d "${TMPDIR:-/tmp}/suite-confirm.XXXXXX") || die "mktemp failed"
 trap 'rm -rf "$S"' EXIT
 cp "$props" "$S/prop"
+
+bad() { echo "suite-inputs-confirm: invalid proposals: $*" >&2; exit 2; }
+# resolves the deepest existing ancestor of $root/$1 with pwd -P (symlinks followed) and demands it stays inside the root
+inside() {
+  local p=$root/$1 d
+  while [ ! -e "$p" ] && [ ! -L "$p" ]; do p=${p%/*}; done
+  if [ -d "$p" ]; then d=$(cd "$p" 2>/dev/null && pwd -P) || return 1; else d=$(cd "${p%/*}" 2>/dev/null && pwd -P) || return 1; d=$d/${p##*/}; [ -L "$p" ] && { d=$(readlink "$p"); case $d in /*) ;; *) d=${p%/*}/$d ;; esac; }; fi
+  case $d in "$root" | "$root"/*) return 0 ;; *) return 1 ;; esac
+}
+validate() {
+  local n=0 ln line f s ps reason e seen=$'\n' nf
+  [ -s "$props" ] || bad "the file is empty"
+  if LC_ALL=C tr -d '\t\n' <"$props" | LC_ALL=C grep -q '[[:cntrl:]]'; then bad "a control character (CR included) is in the file"; fi
+  ln=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    ln=$((ln + 1))
+    case $line in '#'*) continue ;; esac
+    n=$((n + 1))
+    nf=$(printf '%s' "$line" | awk -F'\t' '{print NF}')
+    { [ "$nf" = 2 ] || [ "$nf" = 3 ]; } || bad "line $ln has $nf tab-separated fields, want <suite> TAB <paths> [TAB <reason>]"
+    s=$(printf '%s' "$line" | cut -f1); ps=$(printf '%s' "$line" | cut -f2)
+    [ -n "$s" ] || bad "line $ln has an empty suite name"
+    awk -F'\t' -v s="$s" '$1 == "@tools" {next} $1 == s {f = 1} END {exit !f}' "$real" || bad "line $ln: suite '$s' is not a row of $real"
+    case $seen in *$'\n'"$s"$'\n'*) bad "line $ln: duplicate row for suite '$s'" ;; esac
+    seen=$seen$s$'\n'
+    [ -n "$ps" ] || bad "line $ln: empty path list for '$s'"
+    while IFS= read -r e; do
+      [ -n "$e" ] || bad "line $ln: an empty element in the path list of '$s'"
+      case $e in
+        @* | tool:*) continue ;;
+        .) [ "$ps" = . ] && continue; bad "line $ln: '.' inside the path list of '$s'" ;;
+        /*) bad "line $ln: absolute path '$e' for '$s'" ;;
+      esac
+      case /$e/ in */../*) bad "line $ln: '..' component in '$e' for '$s'" ;; esac
+      inside "$e" || bad "line $ln: '$e' for '$s' resolves outside the root"
+    done < <(printf '%s' "$ps" | tr ';' '\n'; printf '\n')
+  done <"$props"
+  ((n > 0)) || bad "the file holds no row"
+}
+validate
 
 # scratch tsv: the shared @tools row of the real tsv, then one row per proposal (carry-over columns from the real row)
 scratch=$S/scratch.tsv
@@ -79,13 +126,20 @@ for s in "${traced[@]+"${traced[@]}"}"; do
   verdict=$(printf '%s' "$vline" | sed -n 's/.*VERDICT=\([A-Za-z-]*\).*/\1/p')
   case $verdict in
     ok)
+      nreads=$(printf '%s' "$vline" | sed -n 's/.* reads=\([0-9][0-9]*\)\( .*\)*$/\1/p')
+      if [ -z "$nreads" ] || ((nreads == 0)); then
+        echo "UNVERIFIED $s (ok with reads=${nreads:-none}): a pass that read no repo file proves nothing"; continue
+      fi
+      if grep -Eq "^(UNDECLARED|UNRESOLVED)[A-Z-]* $s " "$S/trace"; then
+        echo "KEEP-DOT $s (reads outside the proposal): the proposal is too narrow, the row stays '.'"; continue
+      fi
       nconf=$((nconf + 1))
       echo "CONFIRMED $s"
       awk -F'\t' -v s="$s" '$1 == s {print; exit}' "$scratch" | sed 's/^/  /' ;;
     UNDECLARED-READ | UNDECLARED-TOOL)
       echo "KEEP-DOT $s ($verdict): the proposal is too narrow, the row stays '.'"
       grep -E "^(UNDECLARED|UNRESOLVED)[A-Z-]* $s " "$S/trace" | sed 's/^/  /' ;;
-    *)
+    UNTRACED | TRACE-FAULT | NO-TRACE | *)
       echo "UNVERIFIED $s (${verdict:-no verdict}): the tracer gave no pass or fail for this row" ;;
   esac
 done
