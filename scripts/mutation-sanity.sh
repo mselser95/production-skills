@@ -4,8 +4,15 @@
 # How: for every selftest, find the helper functions that apply a caller-supplied sed expression to a target file (mut, mutant,
 # sedf, ...), resolve the target to a repo file, parse each call site's literal expression, and DRY-RUN `sed` on the target in
 # memory: output identical to input = no-op (or the expression fails to compile = invalid). Read-only: it never edits a test.
-# Honest limits (reported, not hidden): targets built from run-time variables, expressions with `$` expansion, multi-line calls
-# and the python str.replace/re.sub helpers are counted as "unchecked", not as clean.
+# Python mutators: a bash helper whose body runs `python3 ... sys.argv` with a literal str.replace (edit/rep/sub/patch/lm_apply ...),
+# and one level of wrapper (mut label rule file old new -> edit "$d/$f" "$old" "$new"), are resolved the same way: roles file/old/new
+# are read from the helper, each call site's literal old string is searched in the CURRENT target file; old absent (or old == new) =
+# the mutant equals the original. A helper that refuses a no-op at run time is "guarded": its no-ops are reported too, as a different
+# class (the case would abort, not go vacuous). Dynamic sed expressions whose variables are each assigned once from a literal are
+# expanded and checked as well.
+# Honest limits (reported, not hidden): targets built from run-time variables, multi-line calls, mutations through inline python
+# tables/lambdas (one-off helpers) and the mutated file being an earlier-mutated copy are counted as "unchecked", not as clean. The
+# target is the repo file the path suffix resolves to, not the sandbox copy a case may have edited before.
 # Usage: mutation-sanity.sh [--root DIR] [--files F...]    Exit: 0 no no-op found - 1 at least one - 2 cannot run.
 # provenance: candidate; ttl: 2027-03-20; pinning: false
 set -uo pipefail
@@ -41,7 +48,15 @@ def tokens(s):
         w, dyn = "", False
         while i < n and s[i] not in " \t;&|":
             c = s[i]
-            if c == "'":
+            if c == "$" and i + 1 < n and s[i + 1] == "'":
+                j = i + 2; b = ""
+                esc = {"n": "\n", "t": "\t", "\\": "\\", "'": "'", '"': '"', "r": "\r"}
+                while j < n and s[j] != "'":
+                    if s[j] == "\\" and j + 1 < n: b += esc.get(s[j + 1], s[j:j + 2]); j += 2
+                    else: b += s[j]; j += 1
+                if j >= n: return None
+                w += b; i = j + 1
+            elif c == "'":
                 j = s.find("'", i + 1)
                 if j < 0: return None
                 w += s[i + 1:j]; i = j + 1
@@ -67,7 +82,10 @@ def resolve(lit, selftest):
         cand = [p for p in repo if p == sub or p.endswith("/" + sub)]
         if len(cand) > 1:
             d = os.path.dirname(selftest) + "/"
-            def common(p): return len(os.path.commonprefix([p, d]))
+            def common(p):
+                n = 0
+                while n < min(len(p), len(d)) and p[n] == d[n]: n += 1
+                return n
             cand.sort(key=common, reverse=True)
             if common(cand[0]) == common(cand[1]):
                 c2 = [p for p in cand if "/fixtures/" not in p and "/corpus/" not in p]
@@ -80,12 +98,142 @@ DEF = re.compile(r'^\s*(?:function\s+)?(\w+)\s*\(\)\s*\{')
 ASSIGN = re.compile(r'(?:local\s+)?(\w+)="\$\{?(\d)\}?"')
 LIT = re.compile(r'[\w./-]*\w\.(?:sh|py|md|ts|json|ya?ml|mk|txt)\b')
 
-noop, checked, unchecked, unhandled = [], 0, 0, 0
+def once_assigned(text):
+    out = {}
+    for m in re.finditer(r"^\s*(?:local\s+|readonly\s+|export\s+)?(\w+)=('([^'$`]*)'|\"([^\"$`\\]*)\")\s*(?:#.*)?$", text, re.M):
+        name = m.group(1)
+        n = len(re.findall(r"^\s*(?:local\s+|readonly\s+|export\s+)?" + re.escape(name) + r"=", text, re.M))
+        n += len(re.findall(r"\bfor\s+" + re.escape(name) + r"\b|\bread\s+(?:-\w+\s+)*" + re.escape(name) + r"\b|\blocal\s+\w*\s*" + re.escape(name) + r"\b(?!=)", text))
+        if n == 1: out[name] = m.group(3) if m.group(3) is not None else m.group(4)
+    return out
+
+def expand(s, once):
+    """Expand $name/${name} from once-assigned literals; None when anything stays unresolved."""
+    bad = []
+    def rep(m):
+        v = once.get(m.group(1) or m.group(2))
+        if v is None: bad.append(1); return ""
+        return v
+    r = re.sub(r"\$(?:\{(\w+)\}|(\w+))", rep, s)
+    if bad or "$" in re.sub(r"\\\$", "", r) or "`" in r: return None
+    return re.sub(r"\\([\"$`\\])", r"\1", r)
+
+PYARGV3 = re.compile(r"(\w+)\s*,\s*(\w+)\s*,\s*(\w+)\s*=\s*sys\.argv\[(\d+):(\d+)\]")
+PYREP = re.compile(r"\.replace\(\s*sys\.argv\[(\d+)\]\s*,\s*sys\.argv\[(\d+)\]")
+
+def fn_body(lines, i):
+    out = [lines[i]]
+    for j in range(i + 1, min(i + 40, len(lines))):
+        if DEF.match(lines[j]): break
+        out.append(lines[j])
+        if re.match(r"^\s*\}\s*$", lines[j]) or re.search(r";\s*\}\s*$", lines[j]): break
+    return out
+
+def parts_of(tok, params):
+    """(text, dyn) -> template parts: ('lit', s) | ('arg', k) | ('var', name)."""
+    text, dyn = tok
+    if not dyn: return [("lit", text)]
+    out, pos = [], 0
+    for m in re.finditer(r"\$(?:\{(\w+)\}|(\w+))", text):
+        if m.start() > pos: out.append(("lit", text[pos:m.start()]))
+        nm = m.group(1) or m.group(2)
+        if nm.isdigit(): out.append(("arg", int(nm)))
+        elif nm in params: out.append(("arg", params[nm]))
+        else: out.append(("var", nm))
+        pos = m.end()
+    if pos < len(text): out.append(("lit", text[pos:]))
+    return out
+
+def compose(tmpl, callargs):
+    out = []
+    for kind, v in tmpl:
+        out += callargs[v - 1] if kind == "arg" and 0 < v <= len(callargs) else ([("var", "?arg%d" % v)] if kind == "arg" else [(kind, v)])
+    return out
+
+def evaluate(tmpl, args, once, partial=False):
+    """-> string with \\x00 marking unresolved pieces."""
+    s = ""
+    for kind, v in tmpl:
+        if kind == "lit": s += v
+        elif kind == "var": s += once.get(v, "\x00")
+        else:
+            if v > len(args): s += "\x00"; continue
+            t, d = args[v - 1]
+            if not d: s += t
+            else:
+                e = expand(t, once)
+                if e is None and partial:
+                    e = re.sub(r"\$(?:\{(\w+)\}|(\w+))", lambda m: once.get(m.group(1) or m.group(2), "\x00"), t)
+                s += e if e is not None else "\x00"
+    return s
+
+def file_vars(text):
+    """name -> last file-looking literal on its (last) assignment line: the same weak resolution the sed path uses."""
+    out = {}
+    for m in re.finditer(r"(?:^|[\s;])(?:local\s+|readonly\s+)?(\w+)=(\"[^\"]*\"|'[^']*'|[^\s;]*)", text, re.M):
+        l = LIT.findall(m.group(2))
+        if l: out[m.group(1)] = l[-1]
+    return out
+
+def find_py_helpers(lines):
+    hs = {}
+    defs = [(i, DEF.match(l)) for i, l in enumerate(lines) if DEF.match(l)]
+    for i, m in defs:
+        body = fn_body(lines, i); bt = "\n".join(body)
+        if "python3" not in bt: continue
+        a3 = PYARGV3.search(bt); rp = PYREP.search(bt)
+        if a3:
+            st = int(a3.group(4)); nm = [a3.group(1), a3.group(2), a3.group(3)]
+            fi, oi = st, st + 1
+            ni = st + 2
+        elif rp:
+            oi, ni = int(rp.group(1)), int(rp.group(2))
+            om = re.search(r"open\(sys\.argv\[(\d+)\]", bt); fi = int(om.group(1)) if om else 1
+        else: continue
+        am = re.search(r"-c\s+'[^']*'\s+([^\n]*)", bt)
+        if am: argstr = am.group(1)
+        else:
+            hm = re.search(r"python3\b([^\n]*?)<<", bt)
+            if not hm: continue
+            argstr = hm.group(1)
+        tk = tokens(argstr.strip()) or []
+        while tk and not tk[0][1] and tk[0][0].startswith("-"): tk = tk[1:]
+        argv = {}
+        for k, t in enumerate(tk, 1):
+            if t[0] in ("$@", "$*"):
+                argv[("rest", k)] = True
+                for q in range(k, k + 12): argv[q] = [("arg", q - k + 1)]
+                break
+            argv[k] = parts_of(t, {})
+        if not all(x in argv for x in (fi, oi, ni)): continue
+        guarded = bool(re.search(r"not in |\.count\(|sys\.exit|== s\b|!= ", bt))
+        hs[m.group(1)] = dict(file=argv[fi], old=argv[oi], new=argv[ni], guarded=guarded, line=i + 1)
+    # one level of wrapper, twice (wrapper of wrapper)
+    for _ in range(2):
+        for i, m in defs:
+            if m.group(1) in hs: continue
+            body = fn_body(lines, i); bt = "\n".join(body)
+            params = {v: int(d) for v, d in re.findall(r'(\w+)="\$\{?(\d)\}?"', bt)}
+            for inner, h in list(hs.items()):
+                cm = re.search(r"(?:^|[\s(!{])" + re.escape(inner) + r"\s+([^\n]*)", "\n".join(body[1:]) or bt)
+                if not cm: continue
+                tk = tokens(cm.group(1)) or []
+                callargs = [parts_of(t, params) for t in tk]
+                w = dict(file=compose(h["file"], callargs), old=compose(h["old"], callargs), new=compose(h["new"], callargs), guarded=h["guarded"], line=i + 1)
+                # a real mutator wrapper passes ITS caller's old/new through; `green`/`run` wrappers with fixed arguments are not mutators
+                if not all(any(k == "arg" for k, _ in w[r]) for r in ("old", "new")): continue
+                hs[m.group(1)] = w
+                break
+    return hs
+
+noop, checked, unchecked, unhandled, dyn_resolved = [], 0, 0, 0, 0
+pynoop, pychecked, pyunchecked, pyguarded_noop, pytotal = [], 0, {}, [], 0
 for st in files:
     path = os.path.join(root, st)
     try: lines = open(path, encoding="utf-8", errors="replace").read().split("\n")
     except OSError: continue
     text = "\n".join(lines)
+    once = once_assigned(text)
     helpers = {}
     for i, ln in enumerate(lines):
         m = DEF.match(ln)
@@ -120,6 +268,34 @@ for st in files:
     for i, ln in enumerate(lines):
         m = DEF.match(ln)
         if m and re.match(r"(mut|mutant|mutate)\w*$", m.group(1)) and m.group(1) not in helpers: unhandled += 1
+    pyh = find_py_helpers(lines); fvars = file_vars(text)
+    inbody = set()
+    for i, l in enumerate(lines):
+        if DEF.match(l): inbody.update(range(i + 1, i + len(fn_body(lines, i))))
+    if os.environ.get("MUTSAN_DEBUG"): print("PYH %s %s" % (st, sorted(pyh)), file=sys.stderr)
+    for name, h in pyh.items():
+        if name in helpers: continue
+        for i, ln in enumerate(lines):
+            if i in inbody or DEF.match(ln) or not re.match(r"^\s*" + re.escape(name) + r"\s", ln): continue
+            pytotal += 1
+            def why(r):
+                pyunchecked[r] = pyunchecked.get(r, 0) + 1
+                if os.environ.get("MUTSAN_DEBUG"): print("PYUNCHECKED %s:%d %s: %s :: %s" % (st, i + 1, name, r, ln.strip()[:110]), file=sys.stderr)
+            tk = tokens(ln.strip())
+            if not tk or tk[0][0] != name: why("call not parseable on one line"); continue
+            args = tk[1:]
+            f = evaluate(h["file"], args, {**fvars, **once}, True); o = evaluate(h["old"], args, once); n = evaluate(h["new"], args, once)
+            if "\x00" in o or "\x00" in n: why("old/new built from run-time variables"); continue
+            if o == "": why("empty old string"); continue
+            tail = f.rsplit("\x00", 1)[-1].lstrip("/")
+            target = resolve(tail, st) if tail and "." in os.path.basename(tail) else None
+            if target is None: why("target file is a run-time variable / not a repo file"); continue
+            body = open(os.path.join(root, target), "rb").read().decode("utf-8", "replace")
+            pychecked += 1
+            if o == n and o in body: why("old == new (a deliberate no-op control)"); pychecked -= 1; continue
+            if o not in body:
+                rec = (st, i + 1, name, o[:60], target, "old string absent")
+                (pyguarded_noop if h["guarded"] else pynoop).append(rec)
     for name, (idx, ere, lits, defline) in helpers.items():
         lit = lits[0] if lits else None
         target = next((t for t in (resolve(l, st) for l in lits) if t), None)
@@ -128,6 +304,9 @@ for st in files:
             tk = tokens(ln.strip())
             if not tk or len(tk) <= idx or tk[0][0] != name: unchecked += 1; continue
             expr, dyn = tk[idx]
+            if dyn and target is not None:
+                ex = expand(expr, once)
+                if ex is not None: expr, dyn = ex, False; dyn_resolved += 1
             if dyn or target is None:
                 unchecked += 1
                 if os.environ.get('MUTSAN_DEBUG'): print('UNCHECKED %s:%d %s dyn=%s lit=%s' % (st, i + 1, name, dyn, lit), file=sys.stderr)
@@ -140,5 +319,13 @@ for st in files:
 for st, ln, name, expr, target, why in noop:
     print("%s: %s:%d %s %r -> %s" % (why, st, ln, name, expr, target))
 print("mutation-sanity: %d checked, %d no-op/invalid, %d unchecked (dynamic target/expression), %d python-style mutators not handled" % (checked, len(noop), unchecked, unhandled))
-sys.exit(1 if noop else 0)
+for st, ln, name, old, target, why in pynoop:
+    print("python no-op mutation (%s): %s:%d %s %r -> %s" % (why, st, ln, name, old, target))
+for st, ln, name, old, target, why in pyguarded_noop:
+    print("python no-op mutation, helper aborts on it (%s): %s:%d %s %r -> %s" % (why, st, ln, name, old, target))
+print("mutation-sanity(python): %d call sites, %d checked, %d vacuous (unguarded helper), %d aborting (guarded helper), %d unchecked%s" % (
+    pytotal, pychecked, len(pynoop), len(pyguarded_noop), sum(pyunchecked.values()),
+    "".join("; %d %s" % (v, k) for k, v in sorted(pyunchecked.items()))))
+print("mutation-sanity(sed dynamic): %d dynamic expressions resolved from once-assigned literals" % dyn_resolved)
+sys.exit(1 if noop or pynoop or pyguarded_noop else 0)
 PY

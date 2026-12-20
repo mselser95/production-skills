@@ -41,4 +41,46 @@ if cmp -s "$tool" "$T/mut-tool.sh"; then check "mutation applied" yes no; else
   bash "$T/mut-tool.sh" --root "$T/r" --files scripts/tests/fix-selftest.sh >/dev/null 2>&1; mrc=$?
   check "MUTATION always-changed: the no-op fixture no longer exits 1 (case RED)" 1 "$([[ $mrc -eq 1 ]] && echo 0 || echo 1)"
 fi
+# python mutators: an unguarded helper (edit) and a wrapper (mut label file old new), one live and one no-op call each, plus a $'..' old
+# string, a once-assigned dynamic sed expression and a deliberate old == new control (never a finding)
+mkdir -p "$T/r/scripts/tests"
+printf 'alpha line\nbeta\tline\n' > "$T/r/scripts/target.txt"
+cat > "$T/r/scripts/tests/py-selftest.sh" <<'FX'
+tgt="$root/scripts/target.txt"
+edit() { # file old new
+  python3 -I -c '
+import sys
+p, old, new = sys.argv[1:4]
+t = open(p).read()
+open(p, "w").write(t.replace(old, new, 1))' "$@"
+}
+mut() { local label="$1" f="$2" old="$3" new="$4"
+  edit "$work/$f" "$old" "$new"
+}
+edit "$tgt" 'alpha' 'ALPHA'
+edit "$tgt" 'gamma-absent' 'x'
+mut "live wrapper" scripts/target.txt 'beta' 'BETA'
+mut "no-op wrapper" scripts/target.txt 'delta-absent' 'x'
+mut "ansi-c old string" scripts/target.txt $'beta\tline' 'x'
+mut "control" scripts/target.txt 'beta' 'beta'
+word='alpha'
+absent='zzz-absent'
+sed "s/$word/A/" "$tgt" > "$T/m1"
+sed "s/$absent/A/" "$tgt" > "$T/m2"
+mutsed() { sed "$1" "$tgt" > "$T/m3"; }
+mutsed "s/$word/B/"
+mutsed "s/$absent/B/"
+FX
+out="$(bash "$tool" --root "$T/r" --files scripts/tests/py-selftest.sh 2>&1)"; rc=$?
+check "python fixture: exit 1" 1 "$rc"
+check "python fixture: the unguarded no-op is reported at its line (and only the two no-ops)" "2 1 1" "$(grep -c '^python no-op mutation' <<<"$out") $(grep -c "py-selftest.sh:13 edit 'gamma-absent'" <<<"$out") $(grep -c "py-selftest.sh:15 mut 'delta-absent'" <<<"$out")"
+check "python fixture: live calls, the \$'..' string and the control are not findings" 0 "$(grep -cE "py-selftest.sh:(12|14|16|17) " <<<"$out")"
+check "python fixture: 6 call sites, 5 checked, 2 vacuous, the control not counted as checked" 1 "$(grep -c 'python): 6 call sites, 5 checked, 2 vacuous' <<<"$out")"
+check "dynamic sed: once-assigned literal expands, the absent one is the no-op" "1 1" "$(grep -c 'py-selftest.sh:24 ' <<<"$out") $(grep -c 'sed dynamic): 2 dynamic expressions resolved' <<<"$out")"
+# mutation of the tool: the python absence test forced false must make the python fixture miss its no-ops (case RED)
+sed 's/if o not in body:/if False:/' "$tool" > "$T/mut-tool2.sh"
+if cmp -s "$tool" "$T/mut-tool2.sh"; then check "python mutation applied" yes no; else
+  out2="$(bash "$T/mut-tool2.sh" --root "$T/r" --files scripts/tests/py-selftest.sh 2>&1)"
+  check "MUTATION never-absent: the python no-ops are no longer reported (case RED)" 0 "$(grep -c '^python no-op mutation' <<<"$out2")"
+fi
 echo "mutation-sanity-selftest: $n cases, $bad failed"; [[ $bad -eq 0 ]]
