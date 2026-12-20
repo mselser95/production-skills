@@ -779,15 +779,19 @@ P = "/Users/x/proj"
 NL = "\n"
 ROL = '        k = x.find("\\n", j)\n        return n if k < 0 else k\n'
 ROL_OLD = '        while j < n:\n            if x[j] == "\\\\" and j + 1 < n:\n                j += 2\n                continue\n            if x[j] == "\\n":\n                return j\n            j += 1\n        return n\n'
+BSNL = '    if x.endswith("\\\\") or "\\\\\\n" in x:'  # the blanket refusal of p408c also catches these rows: a mutation of the rule under test switches it off too
+def swap2(old, new, name):
+    assert src.count(old) == 1 and src.count(BSNL) == 1, old
+    return load(src.replace(old, new).replace(BSNL, '    if x.endswith("\\\\"):'), name)
 DELIM = 'if x[j] == "\\n" or (x[j] == "\\\\" and x[j + 1:j + 2] == "\\n"):'
-muts = [("a comment ends at the first newline", swap(ROL, ROL_OLD, "dg15_m1"), "sed '#a'\"\\\\\"'" + NL + "e' f"),
-        ("r file name ends at the first newline", swap(ROL, ROL_OLD, "dg15_m2"), "sed 'r x'\"\\\\\"'" + NL + "e' f"),
-        ("w file name ends at the first newline", swap(ROL, ROL_OLD, "dg15_m3"), "sed 'w x'\"\\\\\"'" + NL + "e' f"),
-        ("s///w file name ends at the first newline", swap(ROL, ROL_OLD, "dg15_m4"), "sed 's/a/b/w x'\"\\\\\"'" + NL + "e' f"),
-        ("a fragment ending in a backslash", swap('    if x.endswith("\\\\"):', "    if False:", "dg15_m5"), "sed -e \"a\\\\\" -e 'text' f"),
+muts = [("a comment ends at the first newline", swap2(ROL, ROL_OLD, "dg15_m1"), "sed '#a'\"\\\\\"'" + NL + "e' f"),
+        ("r file name ends at the first newline", swap2(ROL, ROL_OLD, "dg15_m2"), "sed 'r x'\"\\\\\"'" + NL + "e' f"),
+        ("w file name ends at the first newline", swap2(ROL, ROL_OLD, "dg15_m3"), "sed 'w x'\"\\\\\"'" + NL + "e' f"),
+        ("s///w file name ends at the first newline", swap2(ROL, ROL_OLD, "dg15_m4"), "sed 's/a/b/w x'\"\\\\\"'" + NL + "e' f"),
+        ("a fragment ending in a backslash", swap('    if x.endswith("\\\\") or "\\\\\\n" in x:', "    if False:", "dg15_m5"), "sed -e \"a\\\\\" -e 'text' f"),
         ("a newline inside a delimited part", swap(DELIM, "if False:", "dg15_m6"), "sed 's/a/b" + NL + "c/' f"),
-        ("a backslash-newline inside a delimited part", swap(DELIM, "if False:", "dg15_m7"), "sed 's/a'\"\\\\\"'" + NL + "b/c/' f"),
-        ("a multi-digit run is not a descriptor", swap('re.fullmatch(r"[0-9]", "".join(w)):', 're.fullmatch(r"[0-9]+", "".join(w)):', "dg15_m8"), "sed 's/a/b/' 10>out f")]
+        ("a backslash-newline inside a delimited part", swap2(DELIM, "if False:", "dg15_m7"), "sed 's/a'\"\\\\\"'" + NL + "b/c/' f"),
+        ("a multi-digit run before a redirection asks", swap('MULTIDIGIT_FD = re.compile(r"(?:^|[\\s;&|(])[0-9]{2,}[<>]")', 'MULTIDIGIT_FD = re.compile(r"(?!)")', "dg15_m8"), "sed 's/a/b/' 10>out f")]
 for name, mut, cmd in muts:
     print("%s mutation (%s) turns `%s` silent" % ("OK" if mut.decide(cmd, P) is None and good.decide(cmd, P) is not None else "BAD", name, cmd.replace(NL, "<NL>")))
 asks = ["sed '#a'\"\\\\\"'" + NL + "e' f", "sed 'r x'\"\\\\\"'" + NL + "e' f", "sed 'w x'\"\\\\\"'" + NL + "e' f", "sed 'R x'\"\\\\\"'" + NL + "e' f", "sed 'W x'\"\\\\\"'" + NL + "e' f",
@@ -804,6 +808,51 @@ n15=$(printf '%s\n' "$fail15" | grep -c '^OK ')
 if ! printf '%s\n' "$fail15" | grep -q '^BAD\|Traceback' && (( n15 == 36 )); then
   pass=$((pass+n15)); echo "  ok    p408b sed grammar: first-newline file names, no backslash-newline, joined fragments, multi-digit descriptors: $n15 cases (8 mutation rows turn a row silent; 18 ask; 10 allow)"
 else bad=$((bad+1)); echo "  FAIL  p408b sed grammar ($n15 ok): $(printf '%s\n' "$fail15" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
+
+# p408c: the blunt closing of the p408b edges. (1) ANY command line (every consumer of the tokenised words, not only awk / sed) holding a multi-digit unquoted digit run directly before a redirection operator
+# (`10>out`) asks: shells disagree on whether it is a descriptor or a word. (2) ANY sed script (a fragment or the joined script) holding a backslash followed by a newline asks, a / i / c text included (`a\ \<NL>e id`,
+# `a\\\<NL>e id`): no exception, false asks accepted. (3) more than one -e fragment with one ending in a backslash or holding an unbalanced delimiter asks (the fragments are also validated joined).
+# Rows reach the guard in split-quote form so the raw backslash-newline rule does not ask first. Mutations: the multi-digit rule, the backslash-newline refusal.
+fail17=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+def swap(old, new, name):
+    assert src.count(old) == 1, old
+    return load(src.replace(old, new), name)
+good = load(src, "dg17_good")
+P = "/Users/x/proj"
+NL = "\n"
+BS = "\\"
+AIC1 = "sed 'a\\ '\"\\\\\"'" + NL + "e id' f"
+AIC2 = "sed 'a'\"\\\\\\\\\\\\\"'" + NL + "e id' f"
+MD = 'MULTIDIGIT_FD = re.compile(r"(?:^|[\\s;&|(])[0-9]{2,}[<>]")'
+BSNL = '    if x.endswith("\\\\") or "\\\\\\n" in x:'
+muts = [("a multi-digit descriptor before a redirection (any command)", swap(MD, 'MULTIDIGIT_FD = re.compile(r"(?!)")', "dg17_m1"), "echo hi 10>out"),
+        ("a multi-digit descriptor before a redirection (git)", swap(MD, 'MULTIDIGIT_FD = re.compile(r"(?!)")', "dg17_m2"), "git 10>out log"),
+        ("a multi-digit descriptor before a redirection (tail of the line)", swap(MD, 'MULTIDIGIT_FD = re.compile(r"(?!)")', "dg17_m3"), "ls -l 100>f"),
+        ("a / i / c text with a backslash-newline", swap(BSNL, '    if x.endswith("\\\\"):', "dg17_m4"), AIC1),
+        ("a / i / c text with three backslashes and a newline", swap(BSNL, '    if x.endswith("\\\\"):', "dg17_m5"), AIC2)]
+for name, mut, cmd in muts:
+    print("%s mutation (%s) turns `%s` silent" % ("OK" if mut.decide(cmd, P) is None and good.decide(cmd, P) is not None else "BAD", name, cmd.replace(NL, "<NL>")))
+asks = ["10>out expect x", "10>out find . -exec sh x {} +", "10>out sudo bash x", "git 10>out -c core.pager=x log", AIC1, AIC2, "sed -e 's/a/b/\\' -e p f", "sed -e 'a\\' -e 'text' f",
+        "sed -e 's/a' -e 'b/' f", "sed -e '/x' -e '/p' f", "echo hi 10>out", "cat f 123<in", "sed 's/a/b/' 10>out f"]
+for cmd in asks:
+    print("%s asks: %s" % ("OK" if good.decide(cmd, P) is not None else "BAD", cmd.replace(NL, "<NL>")))
+for cmd in ["echo hi 2>out", "sed -e p -e p f", "sed -e 's/a/b/' -e 'p' f", "awk '$1 > 10 {print}' f", "echo 10 > out", "ls 1>/dev/null", "sed '/x/a foo' f", "sed -n 1,10p f", "x=10; echo $x"]:
+    print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
+PY
+)
+n17=$(printf '%s\n' "$fail17" | grep -c '^OK ')
+if ! printf '%s\n' "$fail17" | grep -q '^BAD\|Traceback' && (( n17 == 27 )); then
+  pass=$((pass+n17)); echo "  ok    p408c multi-digit descriptors ask on any command, sed backslash-newline asks everywhere: $n17 cases (5 mutation rows turn a row silent; 13 ask; 9 allow)"
+else bad=$((bad+1)); echo "  FAIL  p408c blunt sed / descriptor rules ($n17 ok): $(printf '%s\n' "$fail17" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
 # p402b: the `command -v NAME` lookup shortcut checked the xargs replace string only from `command` onward (seg[i:]), so a replace string that IS the wrapper word
 # before it (`xargs -I env env command -v -rf /etc/x` ran `rm -v -rf /etc/x`; sudo, nohup likewise) slipped through: three bypasses by the same shortcut. Now it applies only

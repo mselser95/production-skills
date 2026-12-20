@@ -2537,7 +2537,7 @@ def _sed_script_state(x):
     `:label`, `#` comment. Returns "ok", "exec" (the `e` command or the `s///e` flag was met) or "bad" (anything else that does not fully parse): only "ok" is allowed."""
     n = len(x)
     i = 0
-    if x.endswith("\\"):  # a script (or a fragment) ending in a backslash continues into whatever sed appends: refuse
+    if x.endswith("\\") or "\\\n" in x:  # a script (or a fragment) ending in a backslash, or ANY backslash-newline (a/i/c text included): sed and the guard may split the lines differently: refuse
         return "bad"
 
     def blanks(j):
@@ -2753,8 +2753,6 @@ def _shell_commands(text):
         elif c in "<>":
             if has and not quoted and re.fullmatch(r"[0-9]", "".join(w)):  # `2>file`: only a SINGLE entirely UNQUOTED ASCII digit attached to the operator is a file descriptor; `'1'>f` / `\\1>f` stay words
                 w, has, nl, dash, glob, brace = [], False, False, False, False, False
-            elif has and not quoted and re.fullmatch(r"[0-9]+", "".join(w)):  # `10>out`: shells disagree on a multi-digit descriptor, so the word is not literal
-                nl = True
             flush()
             i += 1
             while i < n and text[i] in "<>&|":
@@ -2895,7 +2893,12 @@ def program_exec_word(text):
     return _program_exec_word(text, 0)
 
 
+MULTIDIGIT_FD = re.compile(r"(?:^|[\s;&|(])[0-9]{2,}[<>]")
+
+
 def whole_line_stdin(text, feeds=None):
+    if MULTIDIGIT_FD.search(text):  # `10>out`: shells disagree on a multi-digit descriptor, so every consumer of the tokenised words reads it differently: the whole line asks
+        return R("a multi-digit file descriptor before a redirection (shells read it as a descriptor or as a word)", "unparsed-stdin-interpreter", "unparsed", "a multi-digit descriptor redirection", "")
     w = program_exec_word(text)
     if w:
         return R("the command line runs %s with a program that can execute a command or is read from stdin: the guard cannot read it" % w, "unparsed-stdin-interpreter", "unparsed", "an awk or sed program that runs a command", w)
