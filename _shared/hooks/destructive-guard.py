@@ -2523,39 +2523,87 @@ def stdin_word(text):
     return None
 
 
-AWKS = {"awk", "gawk", "mawk", "nawk", "original-awk", "goawk"}
-SEDS = {"sed", "gsed"}
-AWK_EXEC_RE = re.compile(r"\bsystem\s*\(|[|]\s*getline\b|\bprintf?\b[^|;}\n]*(?<![|])[|](?![|])|[|]&")
-_SED_S_FLAG_E = re.compile(r"s(.)(?:(?!\1)[^\\\n]|\\.)*\1(?:(?!\1)[^\\\n]|\\.)*\1[0-9a-zA-Z]*e")
-_SED_E_CMD = re.compile(r"(?:^|[\s'\";{}!/$0-9,])e(?:[\s'\";}]|$)")
+AWK_NAME_RE = re.compile(r"(?:g|m|n|go|original-)?awk[-0-9.]*$")
+SED_NAME_RE = re.compile(r"g?sed[-0-9.]*$")
+_AWK_TEXT_RE = re.compile(r"system|getline|[|]&", re.I)
+_QUOTED_RE = re.compile(r"'[^']*'|\"(?:\\.|[^\"\\])*\"")
+_NOT_ALNUM_E = re.compile(r"(?<![A-Za-z0-9])e|e(?![A-Za-z0-9])", re.I)
+_WORD_RE = re.compile(r"[^\s;&|<>(){}`$=,:!]+")
 
 
-def _awk_file_operand_is_stdin(words):
-    for i, w in enumerate(words):
-        op = None
-        if w in ("-f", "--file") and i + 1 < len(words):
-            op = words[i + 1]
-        elif w.startswith("--file="):
-            op = w[7:]
-        elif w.startswith("-f") and not w.startswith("--") and len(w) > 2:
-            op = w[2:]
-        if op is not None and (op == "-" or is_stdin_path(op)):
+def _long_opt_prefix(tok, *names):
+    """`--f`, `--fi`, `--file=x`, `--ex`: a non-empty prefix of one of the long option names."""
+    n = tok[2:].split("=")[0]
+    return bool(n) and any(x.startswith(n) for x in names)
+
+
+def _awk_option_hit(tok):
+    if not tok.startswith("-") or tok == "-":
+        return False
+    if tok.startswith("--"):
+        return _long_opt_prefix(tok, "file", "exec") or "-f" in tok or "-E" in tok
+    return any(c in tok[1:] for c in "fE") or "-f" in tok or "-E" in tok
+
+
+def _sed_option_hit(tok):
+    if not tok.startswith("-") or tok == "-":
+        return False
+    if tok.startswith("--"):
+        return _long_opt_prefix(tok, "file")
+    return "f" in tok[1:]
+
+
+def _awk_blunt(txt, tail, raw):
+    """BLUNT: any file/exec option word (or an abbreviation / bundled cluster), or program text with `system`, `getline`, `|&`, or a single `|` inside a quoted span or after a backslash."""
+    if any(_awk_option_hit(t) for t in tail.split()) or _AWK_TEXT_RE.search(tail):
+        return True
+    if raw:
+        if "$'" in tail or '$"' in tail or re.search(r"\\[|]", tail):
             return True
+        for m in _QUOTED_RE.finditer(tail):
+            if re.search(r"(?<![|])[|](?![|])", m.group(0)):
+                return True
     return False
 
 
+def _sed_blunt(tail):
+    """BLUNT: any file option word / abbreviation / bundled cluster, or a script (quoted span, first non-option word, `-e` operand) holding an `e` that is not between two letters or digits."""
+    toks = tail.split()
+    scripts = [m.group(0) for m in _QUOTED_RE.finditer(tail)]
+    first = True
+    k = 0
+    while k < len(toks):
+        t = toks[k]
+        k += 1
+        if t.startswith("-") and t != "-":
+            if _sed_option_hit(t):
+                return True
+            if t.startswith("--expression="):
+                scripts.append(t[13:])
+            elif t == "--expression" or (not t.startswith("--") and t.endswith("e")):
+                if k < len(toks):
+                    scripts.append(toks[k])
+                    k += 1
+                first = False
+            elif not t.startswith("--") and "e" in t[1:]:
+                scripts.append(t[t.index("e") + 1:])
+                first = False
+            continue
+        if first:
+            scripts.append(t)
+            first = False
+    return any(_NOT_ALNUM_E.search(s) for s in scripts)
+
+
 def program_exec_word(text):
-    """awk-family: a program from stdin (`-f -`, `-f /dev/stdin`) or program text that runs a command (`system(`, `| getline`, `print |`, `|&`); sed: the GNU `e` command or `s///e` flag."""
-    t, words = _words(text)
-    for i, w in enumerate(words):
-        b = os.path.basename(w.rstrip("/")).casefold()
-        if b in AWKS:
-            if _awk_file_operand_is_stdin(words[i + 1:]) or AWK_EXEC_RE.search(text):
+    """awk-family / sed with a program the guard cannot judge. BLUNT rules, asked on the raw text and on the shell-dequoted words (either matches): no parsing of the program."""
+    for raw, txt in ((True, text), (False, _words(text)[0])):
+        for m in _WORD_RE.finditer(txt):
+            b = os.path.basename(m.group(0).rstrip("/")).casefold()
+            tail = txt[m.end():]
+            if AWK_NAME_RE.match(b) and _awk_blunt(txt, tail, raw):
                 return b
-        elif b in SEDS:
-            j = text.casefold().find(w.casefold())
-            tail = text[j + len(w):] if j >= 0 else text
-            if _SED_S_FLAG_E.search(tail) or _SED_E_CMD.search(tail):
+            if SED_NAME_RE.match(b) and _sed_blunt(tail):
                 return b
     return None
 
