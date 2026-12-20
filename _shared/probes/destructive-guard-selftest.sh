@@ -2022,8 +2022,8 @@ net localgroup
 net use
 net share
 net user bob
-kill -0 $P
-kill -s 0 $P
+kill -0 "$P"
+kill -s 0 "$P"
 """.strip().split("\n")
 for c in asks:
     print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
@@ -2055,10 +2055,10 @@ def mutate(old, new, name):
     assert src.count(old) == 1, old
     return load(src.replace(old, new), name)
 muts = [
-    (mutate("    zero = len(specs) == 1 and specs[0] in (\"-0\", \"0\") and not extra", "    zero = any(x in (\"-0\", \"0\") for x in specs)", "dg27_m1"), "kill -0 -9 $P"),
+    (mutate("    zero = len(specs) == 1 and specs[0] in (\"-0\", \"0\") and not extra", "    zero = any(x in (\"-0\", \"0\") for x in specs)", "dg27_m1"), "kill -0 -s KILL \"$P\""),
     (mutate("[\"/delete\" if re.fullmatch(r\"/d(e(l(e(t(e)?)?)?)?)?\", x) else x for x in low]", "low", "dg27_m2"), "net user bob /d"),
     (mutate("        if by_user:", "        if False:", "dg27_m3"), "pkill -P 1"),
-    (mutate("        if (prog == \"pkill\" or regex) and _WIDE_PATTERN", "        if False and _WIDE_PATTERN", "dg27_m4"), "pkill ."),
+    (mutate("        if (prog == \"pkill\" or regex) and (str(a)", "        if False and (str(a)", "dg27_m4"), "pkill ."),
 ]
 for m, cmd in muts:
     print("%s mutation turns `%s` silent" % ("OK" if m.decide(cmd, P) is None and good.decide(cmd, P) is not None else "BAD", cmd))
@@ -2103,17 +2103,17 @@ killall -g 1 x
 killall --process-group 1 x
 """.strip().split("\n")
 allows = r"""
-kill -0 $P
-kill -s 0 $P
-kill -n 0 $P
-kill --signal 0 $P
-kill -0 -- $P
+kill -0 "$P"
+kill -s 0 "$P"
+kill -n 0 "$P"
+kill --signal 0 "$P"
+kill -0 -- "$P"
 kill -0 1234
 net user bob /deleted
 net user bob /x
 net user bob /active:yes
 pkill node
-pkill -f 'node server.js'
+pkill -f node
 pkill -USR1 node
 pkill -9 -f foo
 killall Safari
@@ -2166,6 +2166,145 @@ n12=$(printf '%s\n' "$fail12" | grep -c '^OK ')
 if ! printf '%s\n' "$fail12" | grep -q '^BAD\|Traceback' && (( n12 == 14 )); then
   pass=$((pass+n12)); echo "  ok    p402b command -v shortcut needs command first: $n12 cases (6 wrapper rows ask and are muted by the old window; 3 assignment / keyword rows ask and are muted by re-allowing them; 5 lookups allow)"
 else bad=$((bad+1)); echo "  FAIL  p402b command -v shortcut ($n12 ok): $(printf '%s\n' "$fail12" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
+
+# p408p: local forms the release validator found silent. kill: any zero-padded / signed pid <= 0 or negative (a process group) asks, and `kill -0` is exempt only when every pid word is literal or ONE double-quoted expansion (an unquoted `$P` word-splits into more signal / pid words; p408n's `kill -0 $P` allow rows now read `"$P"`). systemctl: valued options (-t -H -M -s -p, --type --host --machine --root --signal --state ...) are skipped before the verb is chosen, an unknown option before it asks, and -H / -M / --root / --image with a mutating verb asks (another machine: the local critical-unit list does not describe it; remote READS allow). pkill / killall -r: ANY regex metacharacter in the pattern asks (so `pkill -f 'node server.js'` asks because of the dot; `pkill node` allows), the empty pattern asks, and -v / --inverse / --ns / --nslist / --cgroup (and unambiguous long prefixes) are selectors; killall5, skill and snice ask. net /ac..:n prefixes. Wrappers that run a command (pkexec, run0, unshare, nsenter, chroot, flock; toybox like busybox) are unwrapped and the inner command judged (flock -c is a shell string: asks). delgroup like groupdel. docker / podman / nerdctl global options before the subcommand are skipped, an unknown one asks; podman system reset, stack rm, service rm, swarm leave, buildx prune ask. invoke-rc.d, /etc/init.d/X and rc.d forms are judged like service (and restart). Windows format / reg delete / vssadmin delete / del / erase / rd / diskpart ask (del of one literal relative file allows).
+fail30=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg30_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(old, new):
+    assert src.count(old) == 1, old
+    k[0] += 1
+    return load(src.replace(old, new), "dg30_m%d" % k[0])
+muts = [
+    ('        if m and (m.group(1) == "-" or int(m.group(2)) == 0):', '        if m and p in ("-1", "0"):', ["kill -9 -01", "kill -9 -001", "kill -9 00", "kill -9 +0", "kill -9 -5"]),
+    ('CTX.get("cmd", "").count(p) == CTX.get("cmd", "").count(\'"\' + p + \'"\') > 0', 'True', ["kill -0 $P"]),
+    ('        sw, remote, unk = systemctl_words(list(args))', '        sw, remote, unk = list(args), False, None', ["systemctl -t service stop ssh", "systemctl --type service stop ssh", "systemctl -s KILL kill ssh", "systemctl --signal 9 kill ssh", "systemctl --state active stop ssh"]),
+    ('        if remote and pos[:1]', '        if False and pos[:1]', ["systemctl -H root@h stop nginx", "systemctl --host x stop nginx", "systemctl -M x stop nginx", "systemctl --machine x kill nginx", "systemctl --root /x stop nginx"]),
+    ('_PKILL_SEL_SHORT = r"[GgPsUutTv]"', '_PKILL_SEL_SHORT = r"[GgPsUutT]"', ["pkill -v nginx"]),
+    ('"--session", "--terminal", "--inverse", "--ns", "--nslist", "--cgroup"))', '"--session", "--terminal"))', ["pkill --inverse nginx", "pkill --ns 1 nginx", "pkill --nslist 1 nginx", "pkill --cgroup x nginx"]),
+    ('re.search(r"[*?+|(){}\\[\\]^\\\\.]", str(a))', 'False', ["pkill 'a.b'", "pkill 'a|b'", "pkill -f 'node server.js'", "pkill '(.)'", "pkill 'a+'", "killall -r 'a.b'"]),
+    ('(str(a) == "" or ', '(False or ', ["pkill ''"]),
+    ('re.fullmatch(r"/ac(t(i(v(e)?)?)?)?:(no?)", x)', 're.fullmatch(r"/act(i(v(e)?)?)?:(no?)", x)', ["net user bob /ac:no", "net user bob /AC:N"]),
+    ('    if prog in ("killall5", "skill", "snice") and (args or prog == "killall5"):', '    if False:', ["killall5", "skill -u bob", "snice -u bob", "skill nginx"]),
+    ('        elif b in ("pkexec", "run0", "unshare", "nsenter", "chroot", "flock"):', '        elif b in ("run0",):', ["pkexec rm -rf /etc", "unshare -r rm -rf /etc", "unshare -r -- rm -rf /etc", "nsenter -t 1 -m rm -rf /etc", "chroot / rm -rf /etc", "flock x rm -rf /etc"]),
+    ('hb in ("busybox", "toybox")', 'hb == "busybox"', ["toybox kill $P"]),
+    ('    prog = "groupdel" if prog == "delgroup" else prog', '    prog = prog', ["delgroup $G"]),
+    ('    args, bad = docker_globals(list(args))', '    bad = None', ["docker -H h system prune -af", "docker --context c system prune -af", "docker -l debug system prune -af"]),
+    ('    if (pos[:2] in (["stack", "rm"]', '    if False and (pos[:2] in (["stack", "rm"]', ["docker stack rm x", "docker service rm x", "docker swarm leave --force", "docker buildx prune"]),
+    ('    if pos[0] == "system" and pos[1:2] == ["reset"]:', '    if False:', ["podman system reset"]),
+    ('        return check_initd(pos[:1], pos[1:2])', '        return None', ["invoke-rc.d ssh stop", "invoke-rc.d ssh restart"]),
+    ('        return check_initd([prog], args[:1])', '        return None', ["/etc/init.d/ssh stop", "/etc/init.d/ssh restart", "/etc/rc.d/sshd restart"]),
+    ('    if prog == "format":', '    if False:', ["format C:", "FORMAT.EXE c:"]),
+    ('    if prog == "diskpart":', '    if False:', ["diskpart", "DISKPART.exe"]),
+    ('    if prog == "reg" and', '    if False and', ["reg delete HKLM\\x /f", "REG.EXE DELETE HKLM\\x /f"]),
+    ('    if prog == "vssadmin" and', '    if False and', ["vssadmin delete shadows /all"]),
+    ('    if prog in ("del", "erase", "rd"):', '    if False:', ["del /f /s /q C:\\x", "rd /s /q C:\\x", "erase /s x"]),
+]
+for old, new, cmds in muts:
+    m = mutant(old, new)
+    for cmd in cmds:
+        print("%s mutation of `%s` turns `%s` silent" % ("OK" if m.decide(cmd, P) is None and good.decide(cmd, P) is not None else "BAD", old.strip()[:40], cmd))
+asks = r"""
+kill -9 -0
+kill -0 -01
+kill -0 $P
+kill -0 $P -1
+systemctl -t service stop ssh
+systemctl --type=service stop sshd
+systemctl -H root@h stop ssh
+systemctl -Mx stop nginx
+systemctl --image /x stop nginx
+systemctl -s KILL kill ssh
+systemctl --weird stop ssh
+pkill --inv nginx
+pkill -fv nginx
+pkill --cgroup=x nginx
+pkill 'x|y'
+pkill '.{0}'
+killall5 -9
+skill -KILL bob
+unshare --mount-proc -r rm -rf /etc
+nsenter --target 1 --mount rm -rf /etc
+chroot --userspec u / rm -rf /etc
+flock -n -w 5 x rm -rf /etc
+flock x -c 'ls'
+flock -c 'ls' x
+sudo flock x rm -rf /etc
+toybox rm -rf /etc
+docker -H h stack remove x
+docker --config /c swarm leave
+podman --root /r system reset
+nerdctl -n k8s.io system prune -af
+docker --weird ps
+invoke-rc.d nginx stop && invoke-rc.d ssh stop
+/usr/local/etc/rc.d/sshd stop
+net user bob /acti:n
+net user bob /activ:no
+erase /q x
+del *.txt
+del ..\x
+format D: /q
+""".strip().split("\n")
+allows = r"""
+kill 1234
+kill -0 "$P"
+kill -0 "${P}"
+kill -s 0 "$P"
+kill -9 1234
+systemctl status x
+systemctl --user status x
+systemctl -t service status ssh
+systemctl -H h status ssh
+systemctl -t service stop nginx
+systemctl -t service --user stop ssh
+systemctl --no-block restart nginx
+pkill node
+pkill -USR1 node
+pkill -9 -f node
+killall Safari
+skill
+docker ps
+docker -H h ps
+docker --context c images
+docker -D ps
+nerdctl -n k8s.io ps
+podman ps
+flock x ls
+flock -n x ls
+chroot /x ls
+unshare -r ls
+nsenter -t 1 -m ls
+pkexec ls
+busybox ls
+toybox ls
+delgroup staff
+invoke-rc.d ssh status
+invoke-rc.d nginx stop
+/etc/init.d/ssh status
+reg query HKLM\x
+vssadmin list shadows
+del a.txt
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n30=$(printf '%s\n' "$fail30" | grep -c '^OK ')
+if ! printf '%s\n' "$fail30" | grep -q '^BAD\|Traceback' && (( n30 == 142 )); then
+  pass=$((pass+n30)); echo "  ok    p408p local forms: padded / signed kill pids, systemctl valued options and remote, pkill regex metacharacters and inverse selectors, killall5 / skill, wrappers, delgroup, docker globals and swarm / stack, init scripts, Windows destructive commands: $n30 cases (23 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408p local forms ($n30 ok): $(printf '%s\n' "$fail30" | grep '^BAD\|Traceback\|Error' | head -8 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
