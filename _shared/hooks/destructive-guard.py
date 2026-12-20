@@ -1441,24 +1441,33 @@ CRITICAL_UNIT = re.compile(r"(ssh|sshd|ssh@.*|sshd@.*|networking|network|network
 
 
 _SCHEDULERS = {"at", "batch", "systemd-run", "launchctl", "schtasks"}
+_LAUNCHCTL_READ = frozenset(("list", "print", "print-cache", "print-disabled", "blame", "version", "help"))
+
+
+def _pn(name):
+    """p408e: a program name as the rules compare it: case folded, a Windows executable suffix stripped (`AT`, `Launchctl`, `schtasks.exe`)."""
+    n = str(name).casefold()
+    for suf in (".exe", ".com", ".bat", ".cmd"):
+        if n.endswith(suf) and len(n) > len(suf):
+            return n[:-len(suf)]
+    return n
 
 
 def check_scheduler(prog, args):
-    """p408e: a command that makes another command run later (or elsewhere): at / batch, systemd-run, launchctl load / bootstrap / submit / asuser / bsexec, schtasks /create / /change. Listing and removal are not."""
+    """p408e: DENY by default: a command that makes another command run later or elsewhere. Allowed: `at -l`, `launchctl` with a literal read-only subcommand (list print print-cache print-disabled blame version help), `schtasks /query`. batch and systemd-run never."""
     pos = positionals(args)
     a = [str(x) for x in args]
-    why = None
-    if prog == "batch" or (prog == "at" and a != ["-l"] and not (len(a) == 2 and a[0] == "-c")):
-        why = "%s (queues a command to run later)" % prog
-    elif prog == "systemd-run":
-        why = "systemd-run (starts a command as a transient unit or timer)"
-    elif prog == "launchctl" and pos[:1] and str(pos[0]) in ("load", "bootstrap", "submit", "asuser", "bsexec"):
-        why = "launchctl %s (loads a job that runs a command, or runs one)" % pos[0]
-    elif prog == "schtasks" and any(x.lstrip("/-").lower() in ("create", "change") for x in a):
-        why = "schtasks /create or /change (schedules a command)"
-    if why:
-        return R(why, "found-scheduler", "found", prog, " ".join(str(x) for x in pos[:2]))
-    return None
+    lit = not any(getattr(x, "nonlit", False) for x in args)
+    ok = False
+    if prog == "at":
+        ok = lit and a == ["-l"]
+    elif prog == "launchctl":
+        ok = bool(pos) and lit and str(pos[0]) in _LAUNCHCTL_READ
+    elif prog == "schtasks":
+        ok = lit and bool(a) and a[0].casefold() in ("/query", "-query")
+    if ok:
+        return None
+    return R("%s (queues, loads or schedules a command to run later, or the guard cannot read the subcommand)" % prog, "found-scheduler", "found", prog, " ".join(str(x) for x in pos[:2]))
 
 
 def check_systemd(prog, args):
@@ -1627,8 +1636,10 @@ def check_program_base(argv, cwd, via_xargs, assigned):
         return check_db_cli(prog, args)
     if prog in SYSTEM_TOOLS:
         return check_system(prog, args)
-    if prog in _SCHEDULERS:
-        return check_scheduler(prog, args)
+    if _pn(prog) == "crontab":
+        return check_system("crontab", args)
+    if _pn(prog) in _SCHEDULERS:
+        return check_scheduler(_pn(prog), args)
     return None
 
 
@@ -2941,6 +2952,22 @@ _BUSYBOX_READONLY = {"ls", "stat", "cat", "echo", "printf", "head", "tail", "wc"
 _GIT_INERT_KEYS = frozenset(("color.ui", "color.diff", "color.status", "color.branch", "core.quotepath", "user.name", "user.email", "advice.detachedhead", "log.decorate", "format.pretty", "init.defaultbranch", "safe.directory", "gc.auto", "gc.autodetach", "gc.autopacklimit"))  # p408d: the ONLY keys `git -c` / `--config-env` / `git config` may set without an ask (an allowlist, no wildcard)
 _GIT_ENV_INERT = frozenset(("GIT_DIR", "GIT_WORK_TREE", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE", "GIT_TERMINAL_PROMPT"))
 _ENV_ASK_NAMES = frozenset(("EDITOR", "VISUAL", "PAGER", "MANPAGER", "LESSOPEN", "LESSCLOSE", "SSH_ASKPASS"))
+_ENV_LOADERS = frozenset(("LD_PRELOAD", "LD_LIBRARY_PATH", "BASH_ENV", "ENV", "PROMPT_COMMAND", "PYTHONSTARTUP", "PERL5OPT", "NODE_OPTIONS", "RUBYOPT"))
+_ENV_INERT = frozenset(("LANG", "TZ", "TERM", "COLUMNS", "LINES", "NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE"))
+_ENV_SENSITIVE_HEADS = frozenset(("man", "less", "more", "most", "emacs", "emacsclient", "nano", "pico", "rnano", "ed", "view"))
+
+
+def _env_inert(name):
+    return name in _ENV_INERT or name.startswith("LC_") or name in _GIT_ENV_INERT
+
+
+_ENV_GIT_ASK = frozenset(("HOME", "XDG_CONFIG_HOME", "PATH", "BROWSER", "SHELL", "MANPATH", "MANOPT", "LESSKEY"))  # `git` keeps a denylist: commands.tsv on master allows `env FOO=1 git push origin feature`
+
+
+def _env_sensitive_head(hb):
+    return hb in _ENV_SENSITIVE_HEADS or hb in _VIM_FAMILY or _is_interp_base(hb)
+
+
 _ENV_ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\+?=")
 _GIT_CONFIG_READ = frozenset(("--get", "--get-all", "--get-regexp", "--get-urlmatch", "--get-color", "--get-colorbool", "--list", "-l"))
 _GIT_CONFIG_VALUED = ("--file", "--blob", "--type", "--comment", "--default", "--value", "--url")
@@ -2951,6 +2978,7 @@ _GIT_EXEC_LONG = ("--upload-pack", "--receive-pack", "--exec", "--extcmd")
 _VIM_FAMILY = {"vim", "nvim", "vi", "ex", "view", "gvim", "rvim", "rview", "vimdiff", "nvi", "evim"}
 _VIM_CMDS = frozenset(("set nu", "set number", "q", "wq", "x"))  # p408d: the only ex commands an editor may be started with
 _VIM_PATTERN = re.compile(r"\+/[A-Za-z0-9_ .-]*")
+_SSH_STDIN_OK = frozenset(("ls", "cat", "echo", "true", "uname", "hostname", "id", "whoami"))
 _SSH_VALUED = ("-i", "-p", "-l", "-o", "-F", "-J", "-L", "-R", "-D", "-b", "-c", "-E", "-S", "-W", "-B", "-e", "-I", "-m", "-O", "-Q", "-w")
 _ALWAYS_ASK_HEADS = {"script", "expect", "watch", "parallel"}
 _MAKES = {"make", "gmake", "gnumake", "bmake"}
@@ -2972,9 +3000,9 @@ def _is_interp_base(b):
 
 
 def _long_is(a, *fulls):
-    """p408d: `--x[=V]` is the long option FULL or an abbreviation of it (getopt_long and parse-options accept any unambiguous prefix); a name of three characters or fewer is never taken as one."""
+    """p408d: `--x[=V]` is the long option FULL or an abbreviation of it (getopt_long and parse-options accept any unambiguous prefix); p408e: any `--` word with at least one letter after it that is a prefix of one counts."""
     name = str(a).split("=", 1)[0]
-    return name.startswith("--") and len(name) > 3 and any(f.startswith(name) for f in fulls)
+    return name.startswith("--") and len(name) > 2 and any(f.startswith(name) for f in fulls)
 
 
 def _head(cmd):
@@ -3113,10 +3141,11 @@ def _git_config_asks(args):
         pos.append(args[k - 1])
     if edit:
         return "git config --edit"
-    if pos and str(pos[0]) in ("get", "list") and not read:
-        return None
-    if read:
-        return None
+    w = [str(x) for x in args]
+    if w[:1] and w[0] in ("--global", "--local", "--system"):
+        w = w[1:]
+    if w[:1] in (["--get"], ["--get-all"], ["--get-regexp"], ["--list"], ["-l"], ["get"], ["list"]) and len(w) <= 2 and not any(getattr(x, "nonlit", False) for x in args) and (len(w) == 1 or not w[1].startswith("-")):
+        return None  # p408e: a read is EXACTLY `git config [scope] (--get|--get-all|--get-regexp|--list|-l|get|list) [KEY]`: git stops reading options at the first word that is not one, so a read flag after a positional is a positional
     if pos and str(pos[0]) in ("set", "unset", "edit", "rename-section", "remove-section", "replace-all"):
         if str(pos[0]) == "edit":
             return "git config edit"
@@ -3203,6 +3232,10 @@ def indirect_exec_word(text, feeds, depth=0):
             m = _ENV_ASSIGN.match(w)
             if m and (m.group(1) in _ENV_ASK_NAMES or (m.group(1).startswith("GIT_") and m.group(1) not in _GIT_ENV_INERT)):
                 return m.group(1)
+            if m and (m.group(1) in _ENV_LOADERS or m.group(1).startswith("DYLD_")):
+                return m.group(1)  # p408e: names that make ANY program load code
+            if m and i < len(words) and ((_env_sensitive_head(_pn(os.path.basename(words[i].rstrip("/")))) and not _env_inert(m.group(1))) or (_pn(os.path.basename(words[i].rstrip("/"))) == "git" and m.group(1) in _ENV_GIT_ASK)):
+                return m.group(1)  # p408e: in front of an editor / pager / man / git / interpreter only the inert names pass
         if feeds and i < len(cmd) and words[i].casefold() in _DOT_WORDS and (i > 0 or not _DOT_AT_START.search(_words(text)[0])):  # a bare `.` at a command start the older whole-line rule reads stays that rule's
             return words[i]
         if feeds:
@@ -3211,7 +3244,7 @@ def indirect_exec_word(text, feeds, depth=0):
                     return w
         if i >= len(cmd):
             continue
-        hb = os.path.basename(words[i].rstrip("/")).casefold()
+        hb = _pn(os.path.basename(words[i].rstrip("/")))
         args = cmd[i + 1:]
         if any(not ASSIGN_RE.match(w) and w not in _KEYWORDS and w != "eval" for w in words[:i]) and (getattr(cmd[i], "nonlit", False) or not _PLAUSIBLE_HEAD.fullmatch(words[i])):  # behind a wrapper
             return "a command word that is not a plausible program name"  # p408d
@@ -3253,8 +3286,23 @@ def indirect_exec_word(text, feeds, depth=0):
             ssh_at = [m.start() for m in re.finditer(r"(?<![\w./-])ssh(?![\w-])", text)]
             ssh_pos = ssh_at[min(ssh_n, len(ssh_at) - 1)] if ssh_at else 0
             ssh_n += 1
-            if host is not None and host + 1 >= len(args) and (re.search(r"(?<![|])[|](?![|])", text[:ssh_pos]) is not None or "<" in text):  # something is piped or redirected INTO this ssh (an `ssh h | cat` feeds nothing)
-                return "ssh host with no remote command on a stdin-fed line (stdin is the remote shell's program)"
+            if host is not None and (re.search(r"(?<![|])[|](?![|])", text[:ssh_pos]) is not None or "<" in text):  # something is piped or redirected INTO this ssh (an `ssh h | cat` feeds nothing)
+                j, rcmd = host + 1, None  # p408e: options may follow the host (`ssh host -T`); the remote command is the first word that is not one
+                while j < len(args):
+                    a = str(args[j])
+                    if a.startswith("-") and len(a) > 1:
+                        if a in _SSH_VALUED:
+                            j += 2
+                        elif re.fullmatch(r"-[46AaCfGgKkMNnqsTtVvXxYy]+", a):
+                            j += 1
+                        else:
+                            rcmd = ""  # an option it cannot read
+                            break
+                    else:
+                        rcmd = os.path.basename(a)
+                        break
+                if rcmd is None or getattr(args[j] if j < len(args) else "", "nonlit", False) or rcmd not in _SSH_STDIN_OK:
+                    return "ssh on a stdin-fed line without a read-only remote command (stdin is the remote shell's program)"
             if host is not None and host + 1 < len(args):
                 for rc in _shell_commands(" ".join(str(x) for x in args[host + 1:])):
                     ri, _ = _head(rc)

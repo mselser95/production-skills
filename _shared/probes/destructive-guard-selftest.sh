@@ -899,7 +899,7 @@ muts = [
         ('sudo-class + interpreter', swap('if sudo and (_is_interp_base(hb) or hb in ("su", "runuser")):', 'if False:', 'dg16_m13'), 'sudo bash'),
         ('vim command with !', swap('if hb in _VIM_FAMILY and _vim_asks(args):', 'if False:', 'dg16_m14'), "vim -c '!id' f"),
         ('less +!cmd', swap('if hb in ("less", "more", "most", "man", "view") and any(', 'if False and any(', 'dg16_m15'), "less '+!id' f"),
-        ('LESSOPEN assignment', swap('"MANPAGER", "LESSOPEN", ', '"MANPAGER", ', 'dg16_m16'), "LESSOPEN='|id %s' less f"),
+        ('LESSOPEN assignment', swap('"MANPAGER", "LESSOPEN", ', '"MANPAGER", ', 'dg16_m16'), "export LESSOPEN='|id %s'"),
         ('script / expect / watch / parallel', swap('elif hb in _ALWAYS_ASK_HEADS:', 'elif False:', 'dg16_m17'), 'watch id'),
         ('busybox applet allowlist', swap('if not args or os.path.basename(str(args[0])).casefold() not in _BUSYBOX_READONLY:', 'if False:', 'dg16_m18'), 'busybox sh -c id'),
         ('ssh host interpreter', swap('return "ssh " + str(rc[ri])', 'pass', 'dg16_m19'), 'ssh host bash'),
@@ -1091,7 +1091,7 @@ P = "/Users/x/proj"
 muts = [
         ('git -c key allowlist', swap('or str(key).split("=", 1)[0].casefold() not in _GIT_INERT_KEYS', 'or False', 'dg18_m1'), 'git -c gc.recentObjectsHook=x gc'),
         ('git config write allowlist', swap('if pos and (getattr(pos[0], "nonlit", False) or str(pos[0]).casefold() not in _GIT_INERT_KEYS):', 'if False:', 'dg18_m2'), 'git config include.path x'),
-        ('git config: the value of --comment is not an action', swap('                if not eq:\n                    k += 1  # the value is the next word', '                if False:\n                    k += 1  # the value is the next word', 'dg18_m3'), "git config --comment --get alias.x '!rm'"),
+        ('git config: the value of --comment is not an action', swap2('                if not eq:\n                    k += 1  # the value is the next word', '                if False:\n                    k += 1  # the value is the next word', '    w = [str(x) for x in args]\n    if w[:1] and w[0] in', '    if read:\n        return None\n    w = [str(x) for x in args]\n    if w[:1] and w[0] in', 'dg18_m3'), "git config --comment --get alias.x '!rm'"),
         ('EDITOR / PAGER / GIT_* assignments', swap('if m and (m.group(1) in _ENV_ASK_NAMES or', 'if False and (m.group(1) in _ENV_ASK_NAMES or', 'dg18_m4'), 'EDITOR=vim git commit'),
         ('man -P / --pager', swap('if hb == "man" and any(', 'if False and any(', 'dg18_m5'), 'man -P id ls'),
         ('git help -m', swap('if sub == "help" and any(', 'if False and any(', 'dg18_m6'), 'git help -m'),
@@ -1104,8 +1104,16 @@ muts = [
         ('find -ok / -okdir with any program', swap('if str(a) in ("-ok", "-okdir"):', 'if False:', 'dg18_m13'), 'find . -okdir ls {} ;'),
         ('crontab is exempt only as `crontab -l`', swap2('not (hb == "crontab" and _crontab_lists([str(a) for a in args]))', 'not (hb == "crontab")', 'if prog == "crontab" and not _crontab_lists(', 'if False and not _crontab_lists(', 'dg18_m14'), 'echo x | crontab -'),
         ('any crontab that is not a plain listing asks (file, stdin, -e, -i)', swap('if prog == "crontab" and not _crontab_lists(', 'if False and not _crontab_lists(', 'dg18_m16'), 'crontab x'),
-        ('at / batch / systemd-run / launchctl load / schtasks /create ask', swap('if prog in _SCHEDULERS:', 'if False:', 'dg18_m17'), 'at now'),
-        ('ssh host with no remote command on a stdin-fed line', swap('if host is not None and host + 1 >= len(args) and (re.search(', 'if False and (re.search(', 'dg18_m15'), 'echo ls | ssh host'),
+        ('at / batch / systemd-run / launchctl load / schtasks /create ask', swap('if _pn(prog) in _SCHEDULERS:', 'if False:', 'dg18_m17'), 'at now'),
+        ('any `--` prefix of an exec-class long option asks', swap('and len(name) > 2 and any(f.startswith(name)', 'and len(name) > 3 and any(f.startswith(name)', 'dg18_m18'), 'git fetch --u=x origin'),
+        ('git config read is exactly [scope] --get|--list [KEY]', swap('and (len(w) == 1 or not w[1].startswith("-")):\n        return None', 'and (len(w) == 1 or not w[1].startswith("-")) or "-l" in w or "--list" in w:\n        return None', 'dg18_m19'), 'git config include.path x --list'),
+        ('ssh on a stdin-fed line needs a read-only remote command after its options', swap('if rcmd is None or getattr(args[j] if j < len(args) else "", "nonlit", False) or rcmd not in _SSH_STDIN_OK:', 'if False:', 'dg18_m20'), 'echo ls | ssh host -T'),
+        ('only inert environment names in front of an editor / pager / man / interpreter', swap('and not _env_inert(m.group(1))) or (', 'and False) or (', 'dg18_m21'), 'VIMINIT=x vim f'),
+        ('loader / startup variables ask in front of any command', swap('if m and (m.group(1) in _ENV_LOADERS or m.group(1).startswith("DYLD_")):', 'if False:', 'dg18_m22'), 'LD_PRELOAD=x ls'),
+        ('program names are normalised (case, .exe) before the scheduler lookup', swap('if _pn(prog) in _SCHEDULERS:\n        return check_scheduler(_pn(prog), args)', 'if prog in _SCHEDULERS:\n        return check_scheduler(prog, args)', 'dg18_m23'), 'AT now'),
+        ('launchctl is an allowlist of read subcommands (a `$X` subcommand asks)', swap('ok = bool(pos) and lit and str(pos[0]) in _LAUNCHCTL_READ', 'ok = bool(pos) and lit and str(pos[0]) not in ("load", "bootstrap", "submit", "asuser", "bsexec")', 'dg18_m24'), 'launchctl $X x.plist'),
+        ('crontab is found under any case / .exe', swap('if _pn(prog) == "crontab":', 'if prog == "crontab":', 'dg18_m25'), 'Crontab.exe x'),
+        ('ssh host with no remote command on a stdin-fed line', swap('if host is not None and (re.search(', 'if False and (re.search(', 'dg18_m15'), 'echo ls | ssh host'),
 ]
 for name, mut, cmd in muts:
     print("%s mutation (%s) turns `%s` silent" % ("OK" if mut.decide(cmd, P) is None and good.decide(cmd, P) is not None else "BAD", name, cmd))
@@ -1228,6 +1236,38 @@ echo ls | ssh -t host
 echo ls | ssh -p 22 host
 echo ls | ssh -o StrictHostKeyChecking=no user@host
 ssh a ls | ssh b
+git fetch --u=x origin
+git fetch --r=x origin
+git rebase --e=x main
+git difftool --e=x
+git config include.path x --list
+git config gc.recentObjectsHook x -l
+git config --file f --get core.pager
+echo ls | ssh host -T
+echo ls | ssh host -p 22
+echo ls | ssh host date
+VIMINIT=x vim f
+EXINIT=x ex f
+MANOPT=x man ls
+LESSKEY=x less f
+BROWSER=x git help x
+PATH=/x git status
+LD_PRELOAD=x ls
+BASH_ENV=x true
+NODE_OPTIONS=x node a.js
+DYLD_INSERT_LIBRARIES=x ls
+PYTHONSTARTUP=x python3
+RUBYOPT=x make
+AT now
+Launchctl load x.plist
+launchctl $X x.plist
+launchctl
+schtasks.exe /create /tn x
+schtasks $X
+Crontab.exe x
+systemd-run.exe x
+Batch
+at -c 3
 crontab x
 crontab -u me x
 crontab -
@@ -1276,7 +1316,14 @@ git config --global core.quotePath false
 git config --add user.name x
 git config set user.name x
 git config --unset user.name
-git config --file f --get core.pager
+At -l
+launchctl print system
+SCHTASKS /query
+LANG=C git status
+LC_ALL=C git log
+TZ=UTC date
+echo ls | ssh host cat
+echo ls | ssh -p 22 host id
 GIT_DIR=x git status
 GIT_WORK_TREE=x git status
 GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=b git commit -m x
@@ -1320,8 +1367,8 @@ for cmd in allows:
 PY
 )
 n18=$(printf '%s\n' "$fail18" | grep -c '^OK ')
-if ! printf '%s\n' "$fail18" | grep -q '^BAD\|Traceback' && (( n18 == 217 )); then
-  pass=$((pass+n18)); echo "  ok    p408d allowlists (git -c / config keys, environment assignments, abbreviated exec options, wrapper head, editors, find -ok, crontab -l, ssh with no command): $n18 cases (17 mutation rows turn a row silent; 130 ask; 70 allow)"
+if ! printf '%s\n' "$fail18" | grep -q '^BAD\|Traceback' && (( n18 == 264 )); then
+  pass=$((pass+n18)); echo "  ok    p408d allowlists (git -c / config keys, environment assignments, abbreviated exec options, wrapper head, editors, find -ok, crontab -l, ssh with no command): $n18 cases (25 mutation rows turn a row silent; 162 ask; 77 allow)"
 else bad=$((bad+1)); echo "  FAIL  p408d allowlists ($n18 ok): $(printf '%s\n' "$fail18" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p402b: the `command -v NAME` lookup shortcut checked the xargs replace string only from `command` onward (seg[i:]), so a replace string that IS the wrapper word
