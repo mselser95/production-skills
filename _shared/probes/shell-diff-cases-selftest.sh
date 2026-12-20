@@ -46,6 +46,15 @@ r="$(ratchet "$(printf 'X1\tbash\nX9\tdash\n')" "$t")"
 [[ "$r" == *"STALE X2 zsh"* ]] && ok || fail "ratchet selftest: a listed row that no longer bypasses is not reported STALE (got: $r)"
 [[ -z "$(ratchet "$(printf 'X1\tbash\n')" "$(printf 'X1\tbash\n')")" ]] && ok || fail "ratchet selftest: an exact match is not clean"
 
+# sha_mismatch KNOWN SHA: prints the ids (id/shell) of rows whose recorded guard sha256 (column 3) differs from SHA; empty = every row was recorded against SHA.
+# The rows are a ratchet recorded against ONE guard: a changed guard must re-record them, a mismatch is a FAILURE (not a note).
+sha_mismatch() { grep -v '^#' "$1" | grep . | awk -F'\t' -v g="$2" '$3 != g {printf "%s/%s ", $1, $2}'; }
+printf 'X1\tbash\tAAA\treason\nX2\tzsh\tBBB\treason\n' > "$work/sha.tsv"
+[[ "$(sha_mismatch "$work/sha.tsv" AAA)" == "X2/zsh " ]] && ok || fail "sha selftest: a row recorded against another guard is not reported"
+[[ -z "$(sha_mismatch "$work/sha.tsv" AAA | grep -v X2)" && -n "$(sha_mismatch "$work/sha.tsv" CCC)" ]] && ok || fail "sha selftest: a mismatch on every row is not reported"
+printf 'X1\tbash\tAAA\treason\n' > "$work/sha.tsv"
+[[ -z "$(sha_mismatch "$work/sha.tsv" AAA)" ]] && ok || fail "sha selftest: a matching row is reported"
+
 # 5. the `cases` corpus against THIS repo's guard, judged by the ratchet
 guard_sha="$(shasum -a 256 "$guard" 2>/dev/null | cut -d' ' -f1)"; [[ -n "$guard_sha" ]] || guard_sha="$(sha256sum "$guard" | cut -d' ' -f1)"
 if out="$(py --corpus cases --guard "$guard" --out "$work/out" --scratch "$work" 2>&1)"; then ok; else fail "cases corpus did not run: $(tail -n 6 <<<"$out" | tr '\n' ' ')"; fi
@@ -57,9 +66,8 @@ if [[ -f "$work/out/bypass-cases.tsv" ]]; then
   grep -q '^NEW ' <<<"$r" && fail "the guard ALLOWED a command a real shell ran destructively (new bypass): $(grep '^NEW ' <<<"$r" | tr '\n' ';')"
   grep -q '^STALE ' <<<"$r" && fail "stale known-bypass row(s), the guard no longer allows them: delete from shell-diff-known-bypass.tsv: $(grep '^STALE ' <<<"$r" | tr '\n' ';')"
   ok
-  if grep -v '^#' "$known" | grep . | awk -F'\t' -v g="$guard_sha" '$3 != g {bad=1} END{exit !bad}'; then
-    echo "shell-diff-cases-selftest: note -- the guard is not the one the known-bypass rows were recorded against (sha256 $guard_sha); the ratchet still applies"
-  fi
+  stale_sha="$(sha_mismatch "$known" "$guard_sha")"
+  [[ -z "$stale_sha" ]] && ok || fail "the guard is not the one the known-bypass rows were recorded against (current sha256 $guard_sha; rows: $stale_sha): the ratchet rows must be RE-RECORDED against this guard (re-run the cases corpus, update column 3 of shell-diff-known-bypass.tsv, delete rows that no longer bypass)"
 else fail "the cases corpus wrote no bypass file"; fi
 
 if [[ "$failures" -ne 0 ]]; then echo "shell-diff-cases-selftest: FAIL -- ${failures} assertion(s) failed" >&2; exit 1; fi

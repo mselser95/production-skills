@@ -192,4 +192,4 @@ master CI evidence (per-shard results.tsv) when it does.
 | `mongo-a-selftest.sh` | 507 |
 | `mongo-b-selftest.sh` | 451 |
 | `shell-diff-selftest.sh` | 6 |
-| `shell-diff-cases-selftest.sh` | 9 |
+| `shell-diff-cases-selftest.sh` | 13 |

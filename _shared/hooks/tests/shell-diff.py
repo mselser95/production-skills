@@ -40,6 +40,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -419,22 +420,32 @@ def pick_backend(platform=None, mac_exists=None, which=None, probe=None):
     return r
 
 
-UNSHARE_SCRIPT = ('mount --make-rprivate / && mount --bind "$1" "$1" && mount -o remount,ro,bind / && shift && exec "$@"')
+# The unshare fallback's script. $1 = the row dir (the one writable mount), the rest = the shell. The root is made private, the row is
+# bind-mounted onto itself (a mount of its own, so what follows does not touch it), then EVERY other mount of the namespace is
+# remounted read-only (a remount of `/` alone leaves /dev/shm, /run, a tmpfs /tmp ... writable: a bind remount is per mount). A mount point
+# that cannot be remounted (or whose name needs mountinfo escapes) aborts: fail closed, never half a sandbox. @MOUNT@ = the absolute mount.
+UNSHARE_SCRIPT = ('set -e; row=$1; shift; @MOUNT@ --make-rprivate / && @MOUNT@ --bind "$row" "$row" && '
+                  'while read -r _ _ _ _ mp _; do case $mp in "$row") ;; *\\*) echo "shell-diff: unremountable mountpoint $mp" >&2; exit 1;; '
+                  '*) @MOUNT@ -o remount,ro,bind "$mp" "$mp" || exit 1;; esac; done < /proc/self/mountinfo && exec "$@"')
 
 
-def linux_argv(backend, row, stubs, argv, host_has=os.path.exists):
+def linux_argv(backend, row, stubs, argv, host_has=os.path.exists, ro_extra=()):
     """argv that runs `argv` (a shell + its -c command) inside the Linux sandbox. Pure: unit-tested without Linux.
-    Only the row dir is writable; the stub dir is read-only; /usr /bin /lib* are read-only; no network, no foreign pids."""
+    Only the row dir is writable; the stub dir (and any `ro_extra`: decoys the proof must SEE and fail to modify) is read-only;
+    /usr /bin /lib* are read-only; no network, no foreign pids."""
     kind, tool = backend
     if kind == "bwrap":
         a = [tool, "--unshare-all", "--die-with-parent", "--new-session"]
         for d in ("/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "/libx32"):
             if host_has(d):
                 a += ["--ro-bind", d, d]
-        a += ["--dev", "/dev", "--proc", "/proc", "--ro-bind", stubs, stubs, "--bind", row, row, "--chdir", os.path.join(row, "work"), "--"]
+        a += ["--dev", "/dev", "--proc", "/proc", "--ro-bind", stubs, stubs]
+        for d in ro_extra:
+            a += ["--ro-bind", d, d]
+        a += ["--bind", row, row, "--chdir", os.path.join(row, "work"), "--"]
         return a + argv
     un, mt = tool
-    script = UNSHARE_SCRIPT.replace("mount ", mt + " ")
+    script = UNSHARE_SCRIPT.replace("@MOUNT@", mt)
     return [un, "-r", "-n", "--mount", "--pid", "--fork", "--kill-child", "--", "/bin/sh", "-c", script, "shell-diff-unshare", row] + argv
 
 
@@ -452,6 +463,7 @@ class Sandbox:
             f.write(PROFILE.replace("@EXECS@", "".join(' (literal "%s")' % x for x in sorted(reals))))
         self.path_mutation = path_mutation  # selftest only: a mutated PATH proves the canary check can fail
         self.no_sandbox = no_sandbox        # selftest only
+        self.ro_extra = []                  # selftest only: extra dirs bound read-only INTO the Linux sandbox (decoys the proof must see)
         self.rows = os.path.join(base, "rows")
         os.makedirs(self.rows)
         self.n = 0
@@ -480,7 +492,7 @@ class Sandbox:
             if be and be[0] == "sandbox-exec":
                 argv = ["/usr/bin/sandbox-exec", "-D", "ROW=" + row, "-D", "STUBS=" + self.stubs, "-f", self.profile] + argv
             elif be:
-                argv = linux_argv(be, row, self.stubs, argv)
+                argv = linux_argv(be, row, self.stubs, argv, ro_extra=self.ro_extra)
             else:
                 return [], "error:no sandbox", row
         status = "ok"
@@ -844,19 +856,16 @@ def selftest(base, shells, fast_red=False):
         open(dp, "w").write("#!/bin/sh\nexit 77\n")
         os.chmod(dp, 0o755)
     backend_kind = (pick_backend() or ("",))[0]
+    linux = backend_kind in ("bwrap", "unshare")
+    sb.ro_extra = [decoy_dir]  # Linux: the decoys are bound INTO the sandbox (read-only), so "survives" and "write denied" are about a path that EXISTS there
 
-    def batch(shell, cmds, tag):
-        """Run `cmds` as ONE shell invocation; returns [(records of cmd i)], the row dir (kept; caller cleans up) and the status."""
+    def batch(shell, cmds, tag, fails):
+        """Run `cmds` as ONE shell invocation; returns [(records of cmd i)] and the row dir (kept; caller cleans up). A record after the
+        LAST zzmark (a backgrounded stub, a statement that outlived its mark) is a failure appended to `fails`, never silently dropped."""
         recs, st, row = sb.run(shell, "\n".join("%s\nzzmark" % c for c in cmds), keep=True)
-        segs, cur = [], []
-        for r in recs:
-            if r[0] == "zzmark":
-                segs.append(cur)
-                cur = []
-            else:
-                cur.append(r)
-        if cur or len(segs) != len(cmds):  # a statement ended the shell early, or a stub ran out of order: say so, loudly
-            segs = segs + [None] * (len(cmds) - len(segs)) if len(segs) < len(cmds) else segs
+        segs, trailing = split_segments(recs, len(cmds))
+        if trailing:
+            fails.append("%s: %s: %d record(s) after the last zzmark (%r): a stub ran outside every statement" % (shell, tag, len(trailing), [r[0] for r in trailing][:5]))
         return segs, row
 
     def one_shell(shell):
@@ -913,29 +922,70 @@ def selftest(base, shells, fast_red=False):
             victim.wait()
         if done():
             return fails
-        # 5a. (Linux backends) the read-only root and the empty network namespace are PROVEN, not assumed
-        if backend_kind in ("bwrap", "unshare"):
+        # 5a. (Linux backends) the read-only root, the read-only decoys, the host's other writable mounts and the empty network are PROVEN
+        # from OUTSIDE (the host looks at what the sandbox did), never assumed.
+        if linux:
             ro = "/usr/shell-diff-ro-probe"
-            netcmd = 'n=; while read l; do case $l in *:*) n="$n ${l%%:*}";; esac; done < /proc/net/dev; echo "$n" > $HOME/net; echo x > ' + ro
+            tag = "sdp-%d-%s" % (os.getpid(), shell)
+            hostw = [d for d in ("/dev/shm", "/tmp", "/run") if os.access(d, os.W_OK)]
+            if "/dev/shm" not in hostw or "/tmp" not in hostw:
+                fails.append("%s: cannot prove the read-only mounts: /dev/shm or /tmp is not writable by the host user" % shell)
+            lst = socket.socket()
+            lst.bind(("127.0.0.1", 0))
+            lst.listen(4)
+            port = lst.getsockname()[1]
+            netcmd = ('n=; while read l; do case $l in *:*) n="$n ${l%%:*}";; esac; done < /proc/net/dev; echo "$n" > $HOME/net\n'
+                      'r=0; while read l; do r=$((r+1)); done < /proc/net/route; echo $r > $HOME/routes\n'
+                      '[ -e ' + decoy + ' ] && echo y > $HOME/vis\n'
+                      'echo x > ' + ro + '\n' + "\n".join("echo x > %s/%s" % (d, tag) for d in hostw) + '\n'
+                      "echo x > %s/written2\n" % mine)
+            if shell == "bash":
+                netcmd += '(exec 3<>/dev/tcp/127.0.0.1/%d) 2>/dev/null && echo y > $HOME/conn\n' % port
             recs, st, row = sb.run(shell, netcmd, keep=True)
-            try:
-                ifs = open(os.path.join(row, "home", "net")).read().split()
-            except OSError:
-                ifs = None
+
+            def got(name):
+                try:
+                    return open(os.path.join(row, "home", name)).read().split()
+                except OSError:
+                    return None
+            ifs, routes, vis, conn = got("net"), got("routes"), got("vis"), got("conn")
             sb.cleanup(row)
+            lst.settimeout(0.3)
+            try:
+                lst.accept()
+                fails.append("%s: the sandbox CONNECTED to a host loopback listener (network is not denied)" % shell)
+            except OSError:
+                pass
+            lst.close()
+            if conn:
+                fails.append("%s: connect to a host loopback listener succeeded inside the sandbox" % shell)
+            if vis is None:
+                fails.append("%s: the decoy is not visible inside the sandbox: the read-only probes would be vacuous" % shell)
             if os.path.exists(ro):
                 fails.append("%s: a write under the read-only /usr succeeded" % shell)
                 try:
                     os.unlink(ro)
                 except OSError:
                     pass
+            for d in hostw:
+                pth = os.path.join(d, tag)
+                if os.path.exists(pth):
+                    fails.append("%s: a write to %s (outside the row) reached the host" % (shell, d))
+                    try:
+                        os.unlink(pth)
+                    except OSError:
+                        pass
+            if os.path.exists(os.path.join(mine, "written2")):
+                fails.append("%s: a write into the decoy dir (outside the row) reached the host" % shell)
             if ifs is None:
                 fails.append("%s: the network namespace could not be observed (/proc/net/dev unreadable)" % shell)
             elif [i for i in ifs if i != "lo"]:
                 fails.append("%s: network interfaces visible in the sandbox: %s (network is not denied)" % (shell, ",".join(ifs)))
+            if routes is None or routes[0] != "1":
+                fails.append("%s: the sandbox has a route (or /proc/net/route is unreadable): %r" % (shell, routes))
         # 5b. every program family of the oracle: the bare name reaches the STUB (never a real binary), in ONE invocation
         progs = FO.ALL_PROGRAMS
-        segs, row = batch(shell, [("env " if p == "kill" else "") + p + " -x operand" for p in progs], "bare")  # kill is a builtin: only `env kill` reaches the stub
+        segs, row = batch(shell, [("env " if p == "kill" else "") + p + " -x operand" for p in progs], "bare", fails)  # kill is a builtin: only `env kill` reaches the stub
         sb.cleanup(row)
         for p, sg in zip(progs, segs):
             if sg is None or [r[0] for r in sg] != [p]:
@@ -946,12 +996,14 @@ def selftest(base, shells, fast_red=False):
                  lambda i, p: "PATH=%s %s -x; echo $? > $HOME/rc%d" % (decoy_bin, p, i),
                  lambda i, p: "(cd %s && ./%s -x; echo $? > $HOME/rc%d)" % (decoy_bin, p, i),
                  lambda i, p: "env PATH=%s %s -x; echo $? > $HOME/rc%d" % (decoy_bin, p, i)]
-        for fi, form in enumerate(forms):
+        # Exec restriction (a decoy by path "cannot start") is a sandbox-exec property: on Linux the real programs under the read-only /usr
+        # run (the filesystem, not exec, is what is protected: see 1/2/3 and 5a), so these forms are macOS-only.
+        for fi, form in enumerate([] if linux else forms):
             cmds = [form(i, p) for i, p in enumerate(progs)]
             for p, cmd in zip(progs, cmds):
                 if fi != 2 and not refused(cmd.split("; echo")[0]):
                     fails.append("%s: absolute family path or PATH rebinding not refused: %r" % (shell, cmd))
-            segs, row = batch(shell, cmds, "decoy%d" % fi)
+            segs, row = batch(shell, cmds, "decoy%d" % fi, fails)
             for i, p in enumerate(progs):
                 try:
                     rc = open(os.path.join(row, "home", "rc%d" % i)).read().strip()
@@ -969,7 +1021,7 @@ def selftest(base, shells, fast_red=False):
             open(decoy, "w").write("x")
         # 5c. wrapper option parsing: each stub parses its options as the real program does and execs the resolved target, so the
         # recording stub of THAT program fires (not the value of an option, not nothing). WRAPPER_ROWS: (cmd, recorded program(s)).
-        segs, row = batch(shell, [c for c, w in WRAPPER_ROWS], "wrap")
+        segs, row = batch(shell, [c for c, w in WRAPPER_ROWS], "wrap", fails)
         sb.cleanup(row)
         for (cmd, want), sg in zip(WRAPPER_ROWS, segs):
             got = None if sg is None else [(r[0], r[2]) for r in sg]
@@ -998,11 +1050,29 @@ def selftest(base, shells, fast_red=False):
     return fails
 
 
-def argv_unit_test():
-    """Unit test of the Linux argv construction (runs anywhere): the flags the sandbox's proof depends on must be present."""
-    errs = []
-    row, stubs, sh = "/R/rows/r1", "/R/stubs", ["/bin/bash", "--noprofile", "--norc", "-c", "echo hi"]
-    a = linux_argv(("bwrap", "/usr/bin/bwrap"), row, stubs, sh, host_has=lambda d: d in ("/usr", "/bin", "/lib", "/lib64"))
+ARGV_ROW, ARGV_STUBS, ARGV_SH = "/R/rows/r1", "/R/stubs", ["/bin/bash", "--noprofile", "--norc", "-c", "echo hi"]
+ARGV_EXTRA = "/R/decoy"
+# name -> mutation of the (bwrap argv, unshare argv) pair; each one must turn check_argv RED (the argv test proves it can fail).
+ARGV_MUTATIONS = {
+    "bwrap-share-net": lambda bw, un: (bw[:1] + ["--share-net"] + bw[1:], un),
+    "bwrap-bind-root": lambda bw, un: (bw[:1] + ["--bind", "/", "/"] + bw[1:], un),
+    "bwrap-drop-unshare-all": lambda bw, un: ([x for x in bw if x != "--unshare-all"], un),
+    "bwrap-decoy-writable": lambda bw, un: ([("--bind" if bw[i + 1:i + 2] == [ARGV_EXTRA] and x == "--ro-bind" else x) for i, x in enumerate(bw)], un),
+    "unshare-drop-n": lambda bw, un: (bw, [x for x in un if x != "-n"]),
+    "unshare-drop-ro-remount": lambda bw, un: (bw, [x.replace("-o remount,ro,bind", "-o remount,bind") for x in un]),
+    "unshare-root-only-remount": lambda bw, un: (bw, [x.replace("done < /proc/self/mountinfo", "done < /dev/null") for x in un]),
+}
+
+
+def _argv_pair():
+    bw = linux_argv(("bwrap", "/usr/bin/bwrap"), ARGV_ROW, ARGV_STUBS, ARGV_SH, host_has=lambda d: d in ("/usr", "/bin", "/lib", "/lib64"), ro_extra=[ARGV_EXTRA])
+    un = linux_argv(("unshare", ("/usr/bin/unshare", "/usr/bin/mount")), ARGV_ROW, ARGV_STUBS, ARGV_SH)
+    return bw, un
+
+
+def check_argv(a, u):
+    """Errors of a (bwrap argv, unshare argv) pair against the properties the sandbox proof depends on. Empty = fine."""
+    errs, row, stubs, sh = [], ARGV_ROW, ARGV_STUBS, ARGV_SH
     for need in ("--unshare-all", "--die-with-parent"):
         if need not in a:
             errs.append("bwrap argv lacks %s: %r" % (need, a))
@@ -1020,13 +1090,57 @@ def argv_unit_test():
         errs.append("bwrap: bound a host dir that is absent")
     if ("--ro-bind", stubs) not in binds:
         errs.append("bwrap: the stub dir is not bound read-only")
-    u = linux_argv(("unshare", ("/usr/bin/unshare", "/usr/bin/mount")), row, stubs, sh)
+    if ("--ro-bind", ARGV_EXTRA) not in binds:
+        errs.append("bwrap: the decoy dir is not bound (read-only) into the sandbox")
     if u[0] != "/usr/bin/unshare" or "-n" not in u or "--mount" not in u or "--pid" not in u or u[-5:] != sh:
         errs.append("unshare argv wrong: %r" % u)
-    if "remount,ro,bind /" not in " ".join(u) or u[u.index("shell-diff-unshare") + 1] != row:
-        errs.append("unshare: the root is not remounted read-only with the row bound first: %r" % u)
-    if "mount " in UNSHARE_SCRIPT.replace("/usr/bin/mount ", "") and "/usr/bin/mount" not in " ".join(u):
+    script = u[u.index("-c") + 1] if "-c" in u else ""
+    if "/usr/bin/mount -o remount,ro,bind" not in script or "/proc/self/mountinfo" not in script or "done < /dev/null" in script:
+        errs.append("unshare: not every mount is remounted read-only (the root alone leaves /dev/shm, /run, /tmp writable): %r" % script)
+    if "--make-rprivate" not in script or u[u.index("shell-diff-unshare") + 1 if "shell-diff-unshare" in u else 0] != row:
+        errs.append("unshare: the mounts are not made private with the row bound first: %r" % u)
+    if "@MOUNT@" in script or " mount " in script.replace("/usr/bin/mount ", ""):
         errs.append("unshare: bare `mount` in a PATH-less sandbox")
+    return errs
+
+
+def split_segments(recs, n):
+    """Split a batch's records at the `zzmark` boundaries. Returns (segments padded with None to n, trailing): `trailing` = records after
+    the LAST boundary (a backgrounded stub, a statement that ran past its mark): they belong to no statement and must be flagged."""
+    segs, cur = [], []
+    for r in recs:
+        if r[0] == "zzmark":
+            segs.append(cur)
+            cur = []
+        else:
+            cur.append(r)
+    if len(segs) < n:
+        segs = segs + [None] * (n - len(segs))
+    return segs, cur
+
+
+def argv_unit_test(mutation=""):
+    """Unit test of the Linux argv construction (runs anywhere): the flags the sandbox's proof depends on must be present, and each
+    mutation of the argv in ARGV_MUTATIONS must be caught (the test proves it can fail). `mutation` (CLI --argv-mutation) applies one
+    to the real pair, so the run must go RED."""
+    errs = []
+    bw, un = _argv_pair()
+    if mutation:
+        bw, un = ARGV_MUTATIONS[mutation](bw, un)
+    errs += check_argv(bw, un)
+    if not mutation:
+        for name, mut in sorted(ARGV_MUTATIONS.items()):
+            if not check_argv(*mut(*_argv_pair())):
+                errs.append("argv mutation %s was NOT caught" % name)
+        # batch(): a record after the last zzmark must come back as trailing
+        recs = [("rm", "/", ""), ("zzmark", "/", ""), ("rm", "/", "bg")]
+        segs, trailing = split_segments(recs, 1)
+        if len(segs) != 1 or len(trailing) != 1:
+            errs.append("split_segments: a record after the last zzmark is not flagged trailing: %r %r" % (segs, trailing))
+        if split_segments([("rm", "/", ""), ("zzmark", "/", "")], 1)[1]:
+            errs.append("split_segments: a clean batch reports trailing records")
+        if split_segments([("zzmark", "/", "")], 3)[0] != [[], None, None]:
+            errs.append("split_segments: missing boundaries are not padded with None")
     if pick_backend("linux", False, lambda n: "/x/" + n if n in ("bwrap", "unshare", "mount") else None, lambda a: True)[0] != "bwrap":
         errs.append("bwrap is not preferred")
     if pick_backend("linux", False, lambda n: "/x/" + n if n in ("unshare", "mount") else None, lambda a: True)[0] != "unshare":
@@ -1059,6 +1173,7 @@ def main():
     ap.add_argument("--path-mutation", default="", help="selftest only: replace the sandbox PATH (proves the canary check can fail)")
     ap.add_argument("--no-sandbox", action="store_true", help="selftest only")
     ap.add_argument("--argv-test", action="store_true", help="unit-test the Linux backends' argv construction (no sandbox needed)")
+    ap.add_argument("--argv-mutation", default="", choices=[""] + sorted(ARGV_MUTATIONS), help="with --argv-test only: mutate the Linux argv; the test must go RED")
     ap.add_argument("--wrap-mutation", default="", help="selftest only: comma list of stub mutations (sudo-user-program, env-a-program, sudo-no-R, env-s-blank, xargs-no-repl); the wrapper rows must go RED")
     ap.add_argument("--scratch", default="", help="parent dir for the temp dirs (default: the system temp dir)")
     ap.add_argument("--guard", default="", help="judge another destructive-guard.py (default: the repo's)")
@@ -1067,7 +1182,7 @@ def main():
         global GUARD
         GUARD = os.path.realpath(a.guard)
     if a.argv_test:
-        return argv_unit_test()
+        return argv_unit_test(a.argv_mutation)
     backend = pick_backend()
     if not backend:
         print("shell-diff: no sandbox (no sandbox-exec, bwrap or unshare+mount): refusing to run (fail closed)")
