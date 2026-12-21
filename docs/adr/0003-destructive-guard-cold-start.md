@@ -24,12 +24,11 @@ way to run different code than the reviewed source, and any failure must end in 
 
 ## Options considered
 
-| Option | Change | Expected cold start | Risk |
-|--------|--------|---------------------|------|
-| A | Thin launcher (`destructive-guard.py`, a few lines) imports `destructive_guard_impl`; the impl's .pyc is cached | ~26-30 ms | Trust in the cache (below) |
-| B | Compile each regex lazily behind a substring pre-filter | ~8-10 ms over A | A pre-filter that wrongly skips a rule is a silent allow |
-| C | Rare rule tables in a second module imported on demand | ~5-8 ms over A | Same skip risk as B at module granularity; more files to vendor |
-| D | Do nothing | 61 ms | Per-call tax on every Bash call |
+- Lazy regex compile behind a substring pre-filter (B) (reversal R1): rejected because as the FIRST step it adds a way to skip a rule silently (a wrong pre-filter is an allow) for ~8-10 ms that A's cache already makes less urgent; it is taken only after A, with a fail-closed filter (see Decision).
+- Rare rule tables in a second module imported on demand (C) (reversal R1): rejected because it needs B's no-skip guarantee at module granularity, adds a file to vendor, and buys the least (~5-8 ms).
+- Do nothing (D) (reversal R0): rejected because every Bash call of every agent keeps paying 61 ms on the guard stack, 28 ms above master's 33 ms and 43 ms above the interpreter floor.
+
+Chosen, not rejected: (A) a thin launcher (`destructive-guard.py`, a few lines) imports `destructive_guard_impl`, so its .pyc is cached: ~26-30 ms (reversal R1); trust in the cache is analysed below.
 
 ## Trust analysis of the .pyc cache
 
