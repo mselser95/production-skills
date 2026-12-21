@@ -249,3 +249,4 @@ _shared/probes/shell-diff-selftest.sh	.
 _shared/probes/shell-diff-cases-selftest.sh	.
 scripts/tests/guard-latency-selftest.sh	.
 scripts/tests/mutation-noop-shim-selftest.sh	.
+scripts/tests/guard-metamorphic-selftest.sh	scripts/tests/guard-metamorphic-selftest.sh	benchmarks/guard-metamorphic/check.py	.
