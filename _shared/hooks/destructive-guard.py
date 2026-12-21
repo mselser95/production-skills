@@ -3039,6 +3039,7 @@ def mark_dir_changed():
     CTX["cdx"] = CTX["cwd_moved"] = True
 
 
+_PKG_RUNNERS = frozenset(("npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "deno"))
 _DIR_RUN_PROGS = frozenset(("npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "deno", "cargo", "go", "mvn", "gradle", "cmake", "ninja"))
 _DIR_RUN_DESTRUCTIVE = frozenset(("rm", "rmdir", "unlink", "shred", "truncate", "dd", "mv", "chmod", "chown", "chgrp"))
 
@@ -3091,7 +3092,7 @@ def _tar_dir_option(rest):
     return None
 
 
-def dir_option_run_reason(argv):
+def dir_option_run_reason(argv, via_xargs=False):
     """p408z2: a program given a SYSTEM directory (make -C /etc, tar -C /etc, docker run -w /etc ... rm) acts on files the guard cannot see from the words alone. Asks. The directory counts as system when it is a system tree, sits under one, or CONTAINS one (`/`, `/usr`). A directory that is not a literal system path (`-C "$dir"`, `-C build`) is the ordinary use for make / docker and stays allowed. tar is blunter (`_tar_dir_option`: ANY directory option asks, whatever its operands) and `--remove-files` (any `--rem…` prefix) asks always: it deletes the SOURCE files."""
     if not argv:
         return None
@@ -3106,38 +3107,21 @@ def dir_option_run_reason(argv):
             n = w.split("=", 1)[0]
             if (w.startswith("-C") or (w.startswith("-") and not w.startswith("--") and "C" in w[1:])) or (w.startswith("--") and len(n) >= 5 and any(f.startswith(n) for f in ("--prefix", "--dir", "--directory", "--cwd"))):
                 return R("%s with a directory option (%s): the guard does not model a package runner" % (prog, w), "unparsed-dir-runner", "unparsed", "%s with a directory option" % prog, " ".join(rest[:6]))
-        inner, after_dd = None, False
-        for k, w in enumerate(rest):
-            if w in ("exec", "dlx", "--") or (w == "x" and all(v.startswith("-") for v in rest[:k])):  # `x` is a package name too (`pnpm remove x`): the alias only counts as the first word
-                inner, after_dd = rest[k + 1:], w == "--"
-                break
-            if w in ("-c", "--call", "--call="):
-                try:
-                    inner = shlex.split(rest[k + 1]) if k + 1 < len(rest) else []
-                except ValueError:
-                    inner = []
-                break
-        while inner and inner[0] == "--":
-            inner = inner[1:]
-        if inner and inner[0].startswith("-") and not after_dd:  # `exec -c 'cmd'` / `--call=cmd`: the command is the string; any other leading option hides where the command starts
-            try:
-                if inner[0] in ("-c", "--call"):
-                    inner = shlex.split(inner[1]) if len(inner) > 1 else []
-                elif inner[0].startswith("--call="):
-                    inner = shlex.split(inner[0].split("=", 1)[1])
-                else:
-                    inner = []
-            except ValueError:
-                inner = []
-        if inner is None and prog in ("npx", "pnpx", "bunx"):
-            nb = [w for w in rest if not w.startswith("-")]
-            inner = rest[rest.index(nb[0]):] if nb else None
+        if prog not in _PKG_RUNNERS:
+            return None
+        # p408z2: the inner command is judged ONLY in two exact shapes: `npx|pnpx|bunx CMD args` (no option before CMD) and `npm|pnpm|yarn|bun exec|dlx CMD args` (exec / dlx the FIRST word, no option before CMD). Judged as a direct line with the cwd unknown (and behind `xargs` when the runner is fed by one). EVERY other runner line that holds exec, dlx, `--`, -c, an abbreviation of --call, a leading `x`, or any option before the first positional asks.
+        inner = None
+        if prog in ("npx", "pnpx", "bunx") and rest and not rest[0].startswith("-"):
+            inner = rest
+        elif prog in ("npm", "pnpm", "yarn", "bun") and rest[:1] in (["exec"], ["dlx"]) and len(rest) > 1 and not rest[1].startswith("-"):
+            inner = rest[1:]
         if inner is not None:
-            if not inner:
-                return R("%s runs a command the guard cannot locate" % prog, "unparsed-dir-runner", "unparsed", "%s exec / dlx / -c with no command" % prog, "")
-            why = analyze(" ".join(shlex.quote(x) for x in inner), None, 1)
-            if why:
-                return why
+            line = " ".join(shlex.quote(x) for x in inner)
+            return analyze(("xargs " if via_xargs else "") + line, None, 1)
+        pos = [k for k, w in enumerate(rest) if not w.startswith("-")]
+        first_pos = pos[0] if pos else len(rest)
+        if (pos and first_pos > 0) or any(w in ("exec", "dlx", "--", "-c") or (w.startswith("--c") and "--call".startswith(w.split("=", 1)[0])) for w in rest) or rest[first_pos:first_pos + 1] == ["x"]:
+            return R("%s line the guard does not model (exec / dlx / -- / -c / --call / an option before the command)" % prog, "unparsed-dir-runner", "unparsed", "%s with exec, dlx, -- or an option first" % prog, " ".join(rest[:6]))
         return None
     dirs = _dir_operands(prog, rest)
     if not dirs:
@@ -5031,9 +5015,6 @@ def _analyze(text, cwd, depth=0):
                 CTX["cdx"] = True
         if argv and base(argv[0]) in _CWD_FLAG_PROGS and any(argv_moves_cwd(base(argv[0]), a) for a in argv[1:]):  # p408z2: make -C, tar -C, git -C, pnpm -C, yarn --cwd, docker -w ...: relative operands of later words resolve elsewhere
             mark_dir_changed()
-        why = dir_option_run_reason(argv)
-        if why:
-            return why
         if argv and ASSIGN_PLAIN_RE.match(argv[0]) and not argv[1:]:
             continue
         why = check_program(argv, cwd, via_xargs, env)
@@ -5043,6 +5024,8 @@ def _analyze(text, cwd, depth=0):
             why = check_program(list(argv) + ["$XARGS_OPERAND"], cwd, via_xargs, env)
             if not why and alt:
                 why = check_program(list(alt) + ["$XARGS_OPERAND"], cwd, via_xargs, env)
+        if not why:  # p408z2: AFTER the program's own checks, so a specific reason (npm -g, git push ...) wins
+            why = dir_option_run_reason(argv, via_xargs)
         if why:
             return why
         # su / runuser anywhere in the segment (not only where unwrap() reached them): any option after it asks
