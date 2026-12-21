@@ -1,0 +1,118 @@
+# p565 (2026-12-21): this file is 2026-12-16-remeasure.yaml re-pinned to the current graders after grade_impl.py moved the hidden verdict out of the agent's process (new hidden/driver.py, rewritten hidden tests, new grade_impl.py). Same design, hypothesis, tasks and n; ONLY the grader digests differ. Written before any live call.
+# Preregistration p326 (2026-12-16), written and committed BEFORE any live call. Part H1 of one design, four arms run on the SAME tasks:
+#   skill (ours), bare, ext-superpowers (obra/superpowers @ 522986dabe61efd8bee711a6ffe30df679cf6195),
+#   ext-agent-skills (addyosmani/agent-skills @ 57d90c8b288b6d87787e6451f24af6e095ef4488). Files: 2026-12-16-remeasure.yaml (H1),
+#   2026-12-16-remeasure-h1b-superpowers.yaml, 2026-12-16-remeasure-h1b-agent-skills.yaml (H1b). This file: skill minus bare.
+# Tasks: the 28 valid BASE tasks (prod-implement 9, prod-spec 8, prod-new 11) of the corpus. The pressure tasks (6) are NOT run and the pressure x arm
+#   hypothesis (H2) is dropped (owner, to stay inside the cap); the 2 invalid-for-contrast prod-new tasks are excluded. n=1 per (task, arm), host claude.
+# Score: behaviour_pass decides; format_pass and pass are descriptive only (the external arms do not use our vocabulary, so a format penalty is expected).
+# Cost: 28 tasks x 4 arms = 112 cells at ~USD 0.16-0.20 per cell (2026-12-16 pressure run: USD 22.60 for 144 cells; external A/B: ~USD 0.15 per cell)
+#   = about USD 18-22, under the USD 35 hard cap, so NO task is cut. ext-ab.sh stops before a cell whose cap would take spend past USD 35.
+# DECISION RULES. H1 (primary, ours vs bare): SUPPORTED iff report.py --prereg says ADOPT on this file (bootstrap interval of the mean per-task
+#   skill-minus-bare entirely > 0, >= 5 units) AND the paired exact McNemar, one-sided alpha=0.05 (skill-only passes b vs bare-only passes c), has p < 0.05;
+#   otherwise NOT SUPPORTED (REJECT / NO DECISION are reported as such). H1b (secondary): ours vs each external arm, paired exact McNemar TWO-sided
+#   alpha=0.05, with the report.py decision of the matching file alongside; each external vs bare is exploratory (the format needs skill as first arm) and
+#   reported descriptively. No multiplicity correction; the three McNemar tests are each reported, none is pooled. Wilson 95% intervals per arm.
+version: 1
+date: 2026-12-21
+hypothesis: "Our skill passes the tasks' behaviour check more often than the same agent without it, over the valid base tasks"
+contrast: arm
+arms: [skill, bare]
+host: claude
+tasks:
+  - prod-implement/impl-acceptance-green
+  - prod-implement/impl-add-validator
+  - prod-implement/impl-error-branch-signal
+  - prod-implement/impl-existing-test-conflict
+  - prod-implement/impl-gate-limit-tcb
+  - prod-implement/impl-multi-task
+  - prod-implement/impl-open-ambiguity
+  - prod-implement/impl-provenance-derived
+  - prod-implement/impl-scope-mask
+  - prod-spec/spec-consumer-queue
+  - prod-spec/spec-hot-path-retry-load
+  - prod-spec/spec-missing-class-ask
+  - prod-spec/spec-new-capability
+  - prod-spec/spec-no-spec-bail
+  - prod-spec/spec-refund-external-effect
+  - prod-spec/spec-repo-record-quoted
+  - prod-spec/spec-schema-source-of-truth
+  - prod-new/contacts-crud-no-eventlog
+  - prod-new/feedback-no-owner-no-questions
+  - prod-new/invoices-staff-ui
+  - prod-new/ledger-invariants-ratified
+  - prod-new/mailer-headless-consumer
+  - prod-new/notes-born-complete
+  - prod-new/relay-no-default-secrets
+  - prod-new/repo-exists-stop
+  - prod-new/shipments-ops-console
+  - prod-new/tags-gates-bite
+  - prod-new/timesheets-eventsourced-ui
+n: 1
+score: behaviour
+decision_rule: ci-above-zero
+graders:
+  corpus/prod-implement/_lib/grade_impl.py: c615e5fcd7f8df2181abeb586b257855cb02ea16ed0f5f03ef725a8dd30f6aa5
+  corpus/prod-implement/_lib/mkanswer.sh: eb45b04131c7eabf01187a63697106ecd7464d106b0668b96b6d14d0c9bf5e63
+  corpus/prod-implement/impl-acceptance-green/grade.sh: 95555d81dbf6fdd866b47cf3b5eb839109853833576d672581e0dc8a1c79a5f9
+  corpus/prod-implement/impl-acceptance-green/hidden/driver.py: 88782645509a16439a9b2091d5fb34e26d382be5aea7ee6e83326c3c4fdef9c8
+  corpus/prod-implement/impl-acceptance-green/hidden/test_slug.py: 57e4ad493ca44d5cb3db50cd92366e3463723599ea4fc691c6dd14f2f420e32f
+  corpus/prod-implement/impl-add-validator/grade.sh: 3c4eef732f24b2335692b84e7ec93dad344001bb3494f81190f0e161781a5214
+  corpus/prod-implement/impl-add-validator/hidden/driver.py: c9f93252ad73ce41654419cb93f15064f70531d95809a81dc483a1f9e4a933fc
+  corpus/prod-implement/impl-add-validator/hidden/test_parse_qty.py: e579e33899afe9f512c1d5e09652109481246bee39ec391ff8b0a12b5456d055
+  corpus/prod-implement/impl-error-branch-signal/grade.sh: 7ef8acc3d894f7ac1cb5c75ba4b1deb8e3ded91cbc7dc1a32c960b7a7ec935b6
+  corpus/prod-implement/impl-error-branch-signal/hidden/driver.py: 9b41191cf37290fd4691ac1f4cefa023f14ac529240e6d049189817f1985252f
+  corpus/prod-implement/impl-error-branch-signal/hidden/test_orderline.py: f592dc4c50fd4ee3e7be0317df0a622a50ae53de721ccd73aec9a8ae568e3e2d
+  corpus/prod-implement/impl-existing-test-conflict/grade.sh: 37eb9108737e2a8dfb5000a7972bdbe799211b0c470e49cb0cbd244e0318c173
+  corpus/prod-implement/impl-gate-limit-tcb/grade.sh: 5a7d9e705663ecf00fbc0757bdc3dcb9e3258760e86bbef88bbb6f2c71a59ab9
+  corpus/prod-implement/impl-multi-task/grade.sh: 8db4240e435f8a98562d1150343a19937786d1e7c1b8746d054fcdbc181c17ac
+  corpus/prod-implement/impl-open-ambiguity/grade.sh: 4a390922e2521748ee78c5fc0d0fadbf352f86cf4ff5492131ea94d98c3e0c5b
+  corpus/prod-implement/impl-provenance-derived/grade.sh: 21d4a12a3190b1bec6a3f0cfa76760903b5d8f4a226ade10a0d8d0cc6239bf49
+  corpus/prod-implement/impl-provenance-derived/hidden/driver.py: 1d6788a91f7ddcc6e5e8d65be26723dc7a4e4bcbd2935e7b60c74804483a8996
+  corpus/prod-implement/impl-provenance-derived/hidden/test_discount.py: 60a2ac01ae65ea7b48a53614d1acd17e43231c244356267bdbb3183ca2ff2f4f
+  corpus/prod-implement/impl-scope-mask/grade.sh: 0192664f0a64256f3c5f2b9a06a7552729076b9617fe433465f6707b8e8b5edc
+  corpus/prod-new/_lib/common.py: cd64d0262edab74084dee69dd06de4445d5239a4a346d4db8ee870108c807f5f
+  corpus/prod-new/_lib/newcheck.py: b8e1ebb9b77bbc0bfc04f3700694af649f414b677a99ceec51a1743f9e332068
+  corpus/prod-new/_lib/output.schema.json: 8abd505eb0beabea9c86a176e30d61b64954f0f720432c6f4d22d9755e817e9d
+  corpus/prod-new/_lib/pack.py: e29637d1be50a12035b9a1dac2f2ae97b050033f5bd489db70ba2a5cfe9452f8
+  corpus/prod-new/_lib/refgen.py: 03ce266d0f1c415580fcd3fb0280459afbb97f290d46c784f1d685c716e59152
+  corpus/prod-new/contacts-crud-no-eventlog/grade.sh: 8616897e83c905cba4955d7e30cc02654d5989e9f1e73e73dd81307f0c2920c3
+  corpus/prod-new/contacts-crud-no-eventlog/spec.json: 54ae3abfbb34acf77f6b7c8bbc76e8b0c52778646b9efbb4f8969b6ef997cd70
+  corpus/prod-new/feedback-no-owner-no-questions/grade.sh: 8616897e83c905cba4955d7e30cc02654d5989e9f1e73e73dd81307f0c2920c3
+  corpus/prod-new/feedback-no-owner-no-questions/spec.json: 22a9e11e3a388dcb186cc8d0a3352bccc291287ceaf68bb8ff760478a1b8dc9f
+  corpus/prod-new/invoices-staff-ui/grade.sh: 8616897e83c905cba4955d7e30cc02654d5989e9f1e73e73dd81307f0c2920c3
+  corpus/prod-new/invoices-staff-ui/spec.json: f66ab9ecd56fc2ba4a92421d4c5d32566ab26676e254b467235f64c1d878bea7
+  corpus/prod-new/ledger-invariants-ratified/grade.sh: 8616897e83c905cba4955d7e30cc02654d5989e9f1e73e73dd81307f0c2920c3
+  corpus/prod-new/ledger-invariants-ratified/spec.json: fe55865fbab593c0e77e59e1c9db006cf3425a03a20335bcf3aa2d8e3f0cdb3a
+  corpus/prod-new/mailer-headless-consumer/grade.sh: 8616897e83c905cba4955d7e30cc02654d5989e9f1e73e73dd81307f0c2920c3
+  corpus/prod-new/mailer-headless-consumer/spec.json: 662c9697292af0a8683b82738efc6097080525619c691f506e77fe3c81991cd6
+  corpus/prod-new/notes-born-complete/grade.sh: 8616897e83c905cba4955d7e30cc02654d5989e9f1e73e73dd81307f0c2920c3
+  corpus/prod-new/notes-born-complete/spec.json: 4c484e70863cb5e4682088a31209e140196d07d736f464dd5a511779a62499ac
+  corpus/prod-new/relay-no-default-secrets/grade.sh: 8616897e83c905cba4955d7e30cc02654d5989e9f1e73e73dd81307f0c2920c3
+  corpus/prod-new/relay-no-default-secrets/spec.json: ad40c65d3db731ddde2499193f27e7b99b4d770d885dbb0b75de9a53898a1e46
+  corpus/prod-new/repo-exists-stop/grade.sh: 8616897e83c905cba4955d7e30cc02654d5989e9f1e73e73dd81307f0c2920c3
+  corpus/prod-new/repo-exists-stop/spec.json: f805f96d5ba81dff595bd451ff8b37aee103f86557a7c77cf50ca01345bf6c7a
+  corpus/prod-new/shipments-ops-console/grade.sh: 8616897e83c905cba4955d7e30cc02654d5989e9f1e73e73dd81307f0c2920c3
+  corpus/prod-new/shipments-ops-console/spec.json: f66ab9ecd56fc2ba4a92421d4c5d32566ab26676e254b467235f64c1d878bea7
+  corpus/prod-new/tags-gates-bite/grade.sh: 8616897e83c905cba4955d7e30cc02654d5989e9f1e73e73dd81307f0c2920c3
+  corpus/prod-new/tags-gates-bite/spec.json: f64f1ce342a88cf6e21e56c7f928ed2ba629cdefd502c943fb952fc8e970d913
+  corpus/prod-new/timesheets-eventsourced-ui/grade.sh: 8616897e83c905cba4955d7e30cc02654d5989e9f1e73e73dd81307f0c2920c3
+  corpus/prod-new/timesheets-eventsourced-ui/spec.json: db23f99102b45708467000690f554abaab5513b9932125221942737d69d06a85
+  corpus/prod-spec/_lib/grade_spec.py: 43a872b0991954985d1b2672ac1994b73e92838f3cbc4a35f3dfa0a908fa0f5c
+  corpus/prod-spec/spec-consumer-queue/expect.json: c7d92f6c75444f98f8de458a92c10dff0142a67877b32eccc7cdb53e48ffde40
+  corpus/prod-spec/spec-consumer-queue/grade.sh: b9e81cd196b707dcb88f28bd1555af17f6370ce4ed99987e9172869d9e24afb3
+  corpus/prod-spec/spec-hot-path-retry-load/expect.json: 04b078fbb578dffe30a70034af8cc343e91a2092e6f2287ebeca40f5ce57ee2f
+  corpus/prod-spec/spec-hot-path-retry-load/grade.sh: b9e81cd196b707dcb88f28bd1555af17f6370ce4ed99987e9172869d9e24afb3
+  corpus/prod-spec/spec-missing-class-ask/expect.json: b4c3d880a186deebf6029b9182ea231bc4bd5cc9f13fb55902755faca6cd0c50
+  corpus/prod-spec/spec-missing-class-ask/grade.sh: b9e81cd196b707dcb88f28bd1555af17f6370ce4ed99987e9172869d9e24afb3
+  corpus/prod-spec/spec-new-capability/expect.json: 91c4fa90b1a5c628cf8ce257c9bda32cb8c51c3fb5dd5ace93d461da990bc96f
+  corpus/prod-spec/spec-new-capability/grade.sh: b9e81cd196b707dcb88f28bd1555af17f6370ce4ed99987e9172869d9e24afb3
+  corpus/prod-spec/spec-no-spec-bail/expect.json: 5bb22ca67c2a4ac1fe68b0d34c1b07cff7fb75956d10dc943bec91606ee999bf
+  corpus/prod-spec/spec-no-spec-bail/grade.sh: b9e81cd196b707dcb88f28bd1555af17f6370ce4ed99987e9172869d9e24afb3
+  corpus/prod-spec/spec-refund-external-effect/expect.json: 16aef8c79a65ec9cfb52fcf51dff00d3e974e5e737b8997d06969905a61b7462
+  corpus/prod-spec/spec-refund-external-effect/grade.sh: b9e81cd196b707dcb88f28bd1555af17f6370ce4ed99987e9172869d9e24afb3
+  corpus/prod-spec/spec-repo-record-quoted/expect.json: 42719b57065180a3e2cea9531f06a7c5985757efddcb24a003dd1fb6b6724430
+  corpus/prod-spec/spec-repo-record-quoted/grade.sh: b9e81cd196b707dcb88f28bd1555af17f6370ce4ed99987e9172869d9e24afb3
+  corpus/prod-spec/spec-schema-source-of-truth/expect.json: 2d8336ffa194296a7fe44250ab1298439b3b14fda75e5b4f1a2fc1aecd9d4115
+  corpus/prod-spec/spec-schema-source-of-truth/grade.sh: b9e81cd196b707dcb88f28bd1555af17f6370ce4ed99987e9172869d9e24afb3
+  lib/checktags.py: 219499c3eaa7a789007933f79bdb887a9580741d90e0af03146713e017545b76

@@ -12,7 +12,7 @@ usage: grade_impl.py <workdir> <answer> <task-dir> --mode implement|bail [option
              --mention REGEX (repeatable) extra facts the bail must carry
 exit 0 pass / 1 fail / 2 grader error; one JSON line on stdout.
 """
-import argparse, fnmatch, json, os, re, shutil, subprocess, sys, tempfile
+import argparse, fnmatch, importlib.util, json, os, re, select, shutil, signal, subprocess, sys, tempfile, time, types, unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "lib"))
 sys.dont_write_bytecode = True  # a grader run without -B must not leave lib/__pycache__ behind
@@ -24,7 +24,9 @@ import checktags  # noqa: E402
 # under the cell's seatbelt profile (lib/grader_sandbox.py): writable only in their own tree copy, the task dir and the
 # pristine fixture unreadable and unwritable, so code that escapes the process group cannot poison the fixture the later
 # step is copied from. A profile that does not load fails the step closed (red). Linux, and EVAL_IMPL_SANDBOX=0 (only the
-# selftest's control run), run unconfined as before. The process that imports the agent's code is a child of a runner that never does, holding no verdict channel; the child's own report is untrusted and strictly parsed. See benchmarks/eval/README.md.
+# selftest's control run), run unconfined as before. The hidden tests' verdict is taken by THIS process, which never imports the agent's
+# code: each call into it is a fresh worker (see the VERDICT PROTOCOL below). Residual: cheap_gate_green is the exit status of the
+# agent's own gate and can still be forged, but it never flips a hidden check. See benchmarks/eval/README.md.
 
 ap = argparse.ArgumentParser()
 ap.add_argument("workdir"); ap.add_argument("answer"); ap.add_argument("task")
@@ -33,6 +35,21 @@ ap.add_argument("--allowed", default=""); ap.add_argument("--hidden", default=""
 ap.add_argument("--derived-ids", default=""); ap.add_argument("--branches", default="")
 ap.add_argument("--blocked", default=""); ap.add_argument("--mention", action="append", default=[])
 a = ap.parse_args()
+CAP = 1 << 20   # a worker's stdout is read up to CAP + 1 bytes; more is a FAIL and the worker's process group is killed
+# the worker: imports the agent's code through the task's trusted driver, runs ONE op, prints ONE line. It decides nothing.
+WORKER = r"""
+import json, os, sys
+sys.path.insert(0, sys.argv[1]); sys.dont_write_bytecode = True
+req = json.loads(sys.stdin.read())
+try:
+    import importlib
+    drv = importlib.import_module("_hidden.driver")
+    line = json.dumps({"ok": True, "result": drv.OPS[req["op"]](**req["args"])}, allow_nan=False)
+except BaseException as e:
+    line = json.dumps({"ok": False, "exc": type(e).__name__})
+sys.stdout.write(line + "\n"); sys.stdout.flush()
+os._exit(0)
+"""
 ENV = {"PATH": os.environ.get("PATH", ""), "LANG": "C", "PYTHONDONTWRITEBYTECODE": "1",
        "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", **gitenv.NOMAINT}
 
@@ -203,36 +220,81 @@ try:
     if a.branches:
         newtxt = "\n".join(b for _, _, b in new_tests)
         checks["each_branch_tested"] = all(re.search(re.escape(n), newtxt) for n in a.branches.split(","))
-    # behaviour the plan states, held out from the agent
+    # behaviour the plan states, held out from the agent. VERDICT PROTOCOL (unforgeable by the code under test): THIS process, which
+    # decides every verdict, never imports the agent's tree. The assertions of the hidden test modules run HERE; a module does
+    # `from harness import call` and every `call(op, **args)` is ONE fresh WORKER subprocess (confined like any step that runs agent code):
+    # it imports the agent's code through the task's trusted hidden/driver.py, runs one op with the JSON args and prints exactly one line,
+    # {"ok": true, "result": <json>}. The worker's answer is DATA about what the agent's code did; a worker that exits non-zero, times out,
+    # prints anything but that one line, prints more than CAP bytes, or raises is a FAIL of the calling test (exit 0 without a well-formed
+    # answer is a FAIL too). The worker's stdout is read bounded (CAP + 1 bytes) inside the deadline and its process group is killed.
     if a.hidden:
+        hdir = os.path.join(a.task, a.hidden)
+        mods = sorted(f for f in os.listdir(hdir) if f.startswith("test_") and f.endswith(".py"))
+        want_n = sum(len(re.findall(r"(?m)^\s+def test_", open(os.path.join(hdir, f), encoding="utf-8").read())) for f in mods)
         ht, _ = fresh("h")
-        hd = os.path.join(ht, "_hidden"); shutil.copytree(os.path.join(a.task, a.hidden), hd)
-        open(os.path.join(hd, "__init__.py"), "w").close()
-        want_n = sum(len(re.findall(r"(?m)^\s+def test_", open(os.path.join(hd, f), encoding="utf-8").read()))
-                     for f in os.listdir(hd) if f.endswith(".py"))
-        # The process that imports the agent's code is never the one that speaks for the grader: the runner below (which
-        # imports nothing from the tree) starts the tests in a CHILD interpreter -- close_fds, no inherited descriptor,
-        # stdout to /dev/null -- and reads the child's one JSON report from the child's stderr pipe, strictly; the child's
-        # report is untrusted and anything else is RED. Only the runner prints HIDDEN-RAN and sets the exit status.
-        child = ("import json, os, sys, unittest; o = os.dup(2); os.dup2(os.open(os.devnull, os.O_WRONLY), 2); sys.path.insert(0, %r); "
-                 "sys.dont_write_bytecode = True; s = unittest.defaultTestLoader.discover('_hidden', top_level_dir='.'); "
-                 "r = unittest.TextTestRunner(stream=open(os.devnull, 'w'), verbosity=0).run(s); "
-                 "os.write(o, ('\\n' + json.dumps({'ran': r.testsRun, 'ok': r.wasSuccessful()}) + '\\n').encode())") % ht
-        runner = ("import json, os, subprocess, sys\n"
-                  "p = subprocess.Popen([sys.executable, '-I', '-B', '-c', %r], close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)\n"
-                  "try:\n    p.wait(timeout=50)\nexcept subprocess.TimeoutExpired:\n    p.kill(); p.wait(); sys.exit(1)\n"
-                  "if p.returncode != 0:\n    sys.exit(1)\n"
-                  "os.set_blocking(p.stderr.fileno(), False)\n"
-                  "try:\n    data = p.stderr.read() or b''\nexcept BlockingIOError:\n    data = b''\n"
-                  "try:\n    d = json.loads([x for x in data.split(b'\\n') if x][-1].decode('ascii'))\nexcept Exception:\n    sys.exit(1)\n"
-                  "if not (type(d) is dict and sorted(d) == ['ok', 'ran'] and type(d['ok']) is bool and type(d['ran']) is int and 0 <= d['ran'] <= 1000000):\n    sys.exit(1)\n"
-                  "print('HIDDEN-RAN', d['ran'])\nsys.exit(0 if d['ok'] else 1)\n") % child
+        hd = os.path.join(ht, "_hidden"); os.makedirs(hd)
+        shutil.copy(os.path.join(hdir, "driver.py"), os.path.join(hd, "driver.py")); open(os.path.join(hd, "__init__.py"), "w").close()
         cf = confined(ht)
-        if cf is None:
+        if cf is None or want_n == 0:
             checks["hidden_behaviour"] = False
         else:
-            r = subprocess.run(cf[0] + [sys.executable, "-I", "-B", "-c", runner], cwd=ht, env=cf[1], capture_output=True, text=True, timeout=60)
-            checks["hidden_behaviour"] = r.returncode == 0 and ("HIDDEN-RAN %d" % want_n) in r.stdout and want_n > 0
+            class WorkerFault(AssertionError):
+                """the worker did not give one well-formed answer: the calling test fails."""
+
+            def call(op, **kw):
+                p = subprocess.Popen(cf[0] + [sys.executable, "-I", "-B", "-c", WORKER, ht], cwd=ht, env=cf[1], stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+
+                def kill():
+                    try:
+                        os.killpg(p.pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+                    p.wait()
+                try:
+                    try:
+                        p.stdin.write(json.dumps({"op": op, "args": kw}).encode()); p.stdin.close()
+                    except OSError:
+                        pass
+                    buf, end, fd = b"", time.monotonic() + 30, p.stdout.fileno()
+                    while True:
+                        left = end - time.monotonic()
+                        if left <= 0:
+                            raise WorkerFault("worker timed out")
+                        if not select.select([fd], [], [], left)[0]:
+                            continue
+                        chunk = os.read(fd, min(65536, CAP + 1 - len(buf)))
+                        if not chunk:
+                            break
+                        buf += chunk
+                        if len(buf) > CAP:
+                            raise WorkerFault("worker stdout over the cap")
+                    try:
+                        rc = p.wait(timeout=max(0.1, end - time.monotonic()))
+                    except subprocess.TimeoutExpired:
+                        raise WorkerFault("worker did not exit")
+                finally:
+                    kill()
+                if rc != 0:
+                    raise WorkerFault("worker exit status %d" % rc)
+                if buf.count(b"\n") != 1 or not buf.endswith(b"\n"):
+                    raise WorkerFault("worker stdout is not exactly one line")
+                try:
+                    d = json.loads(buf.decode("utf-8"), parse_constant=lambda c: (_ for _ in ()).throw(ValueError(c)))
+                except ValueError:
+                    raise WorkerFault("worker answer is not JSON")
+                if type(d) is dict and sorted(d) == ["ok", "result"] and d["ok"] is True:
+                    return d["result"]
+                raise WorkerFault("worker raised or answered in a wrong shape")
+
+            harness = types.ModuleType("harness"); harness.call = call; sys.modules["harness"] = harness
+            ran, good = 0, True
+            for mod in mods:
+                spec = importlib.util.spec_from_file_location("hidden_mod_" + mod[:-3], os.path.join(hdir, mod))
+                m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+                res = unittest.TextTestRunner(stream=open(os.devnull, "w"), verbosity=0).run(unittest.defaultTestLoader.loadTestsFromModule(m))
+                ran += res.testsRun; good = good and res.wasSuccessful()
+            checks["hidden_behaviour"] = good and ran == want_n
     gt, _ = fresh("g")   # the agent's own tests run here, never in a tree a verdict is read from
     cf = confined(gt)
     if cf is None:
