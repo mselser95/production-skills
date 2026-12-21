@@ -386,3 +386,5 @@ sequential:
 ```
 
 A slipped look (60 pairs instead of 50) voids these bounds: switch to a spending function and recompute, do not reuse them.
+
+*Held-out power plan (p647, 2026-12-21).* `power_plan_p647.py` sizes the 96-task held-out A/B (required n, cost against the USD 125 cap, CMH stratification); note `notes/cycles/2026-12-21-heldout-power-plan.md`, frozen prereg `prereg/2026-12-21-heldout-skill-vs-superpowers.yaml`, selftest `scripts/tests/power-plan-p647-selftest.sh`.

@@ -116,6 +116,7 @@ scripts/tests/eval-power-selftest.sh	.
 scripts/tests/eval-cost-selftest.sh	.
 scripts/tests/eval-mcnemar-power-selftest.sh	.
 scripts/tests/sequential-mcnemar-selftest.sh	.
+scripts/tests/power-plan-p647-selftest.sh	.
 scripts/tests/eval-validity-gates-selftest.sh	.
 scripts/tests/monorepo-assembly-selftest.sh	.
 scripts/tests/monorepo-root-ci-selftest.sh	.	tool:cksum	tool:getconf	tool:ln	tool:mkfifo	tool:nproc	tool:sh
