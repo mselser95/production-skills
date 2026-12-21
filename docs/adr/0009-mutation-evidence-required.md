@@ -1,4 +1,4 @@
-# ADR-0002: Mutation evidence: from advisory to required
+# ADR-0009: Mutation evidence: from advisory to required
 
 Status: proposed
 Date: 2026-12-21
@@ -38,7 +38,7 @@ NOT-READY with the reasons (exit 0 / 1), over the evidence stamp dir of each mas
 
 1. Every suite NOT in debt (and not exempt) prints at least one `MUTATION-RED` in its default run, with rc 0, measured on CI evidence over 3 consecutive green master runs (three dirs, each with `conclusion<TAB>success` in `run.tsv`).
 2. No suite's default run grew more than 5 s from its mutation: each record carries `mutsecs`, the seconds the mutations add to the default run; above 5, or absent (unmeasured), is not ready.
-3. The `notreal` list (`benchmarks/mutation-notreal.tsv`, `suite<TAB>reason<TAB>reviewed:YYYY-MM-DD`) exists and every row is reviewed.
+3. The `notreal` list (`benchmarks/mutation-proof-notreal.tsv`, `suite<TAB>reason`, plus a `reviewed:YYYY-MM-DD` field the reviewer appends to each row) exists and every row is reviewed.
 
 Debt stays outside the rule: a suite leaves debt by gaining a case, as `mutation-proof-check.sh` already enforces.
 
@@ -46,7 +46,7 @@ Debt stays outside the rule: a suite leaves debt by gaining a case, as `mutation
 
 - Positive: a suite can no longer lose its mutation proof silently; the case-count baseline stops standing in for it.
 - The flip is a one-line CI-owner change gated on a script, not a judgement call; the same script is the monitor afterwards.
-- Cost: the recorder must write `mutsecs` (a follow-up; until it does the script answers NOT-READY on "unmeasured", which is the honest answer), and `benchmarks/mutation-notreal.tsv` must be created and reviewed.
+- Cost: the recorder writes `mutsecs` (p650) as the run seconds minus the suite's mutation-free baseline in `benchmarks/mutation-free-secs.tsv` (the suites print no timestamps; see the header of `scripts/mutred-record.sh`); a suite with no baseline row is unmeasured, which the script answers NOT-READY. The baseline rows are measured by a human. The rows of `benchmarks/mutation-proof-notreal.tsv` must be reviewed.
 - Risk: a false RED fails a master push and, through stop-the-line, blocks every pusher until it is fixed; the reversal trigger bounds that.
 - The 96 debt suites stay unproven; this ADR does not shrink the debt, it only stops it from growing unnoticed.
 
@@ -58,6 +58,6 @@ with no reason shrinking (the rule is unreachable and needs rewriting, not waiti
 
 ## Gaps and open items
 
-- The recorder does not write `mutsecs` yet and `benchmarks/mutation-notreal.tsv` does not exist: until both do, the readiness script cannot answer READY (owner: CI owners).
+- `benchmarks/mutation-free-secs.tsv` has no rows yet and the notreal rows carry no `reviewed:` field: until both are filled the readiness script cannot answer READY (owner: CI owners).
 - The 5 s and 3-run thresholds are chosen, not derived; re-measure from `make ci-durations` after the first three runs.
 - Human checkpoint: not yet answered; status stays `proposed` until the CI owners accept.

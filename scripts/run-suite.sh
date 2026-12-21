@@ -16,12 +16,13 @@ pgc_enter || exit 2   # p225: the suite builds Go in temp trees; its cache is pr
 # the suite's own case count rides on the stamp (prepush-guard.sh reads it for the mutation-baseline row check, so nothing runs twice); the
 # output passes through unchanged, and the count is the very expression mutation-baseline.sh / run-once.sh use
 out=$(mktemp "${TMPDIR:-/tmp}/run-suite.XXXXXX") || exit 2
-bash "$s" | tee "$out"; rc=${PIPESTATUS[0]}
+t0=$SECONDS
+bash "$s" | tee "$out"; rc=${PIPESTATUS[0]}; secs=$((SECONDS - t0))
 pgc_leave
 # RUNTIME mutation evidence (p603): the suite prints one `MUTATION-RED: <name>` line per mutation case it PROVED red. Count them into a record next to the
 # stamps (<stamp dir>/mutred/<sha of suite>.rec) for `mutation-proof-check.sh --evidence`; nothing is run twice. Same stamp dir rule as suite-stamp.sh.
 # shellcheck source=mutred-record.sh
-if [[ -r scripts/mutred-record.sh ]]; then . scripts/mutred-record.sh; mutred_write "$s" "$rc" "$(mutred_count "$out")" "$d"; fi   # a fixture repo without the helper records no evidence (mutation-proof-check-selftest pins the record)
+if [[ -r scripts/mutred-record.sh ]]; then . scripts/mutred-record.sh; mutred_write "$s" "$rc" "$(mutred_count "$out")" "$d" "$secs"; fi   # a fixture repo without the helper records no evidence (mutation-proof-check-selftest pins the record)
 cnt=$(grep -oE '[0-9]+ (ok|case)' "$out" | tail -1 | grep -oE '^[0-9]+' || true); rm -f "$out"
 (( rc == 0 )) || cnt=""
 bash scripts/suite-stamp.sh write "$s" "$rc" "$d" "$c" "$cnt" || { echo "run-suite: the suite exited $rc but its stamp could not be written" >&2; exit 2; }
