@@ -837,7 +837,7 @@ def unwrap(seg):
         elif b in ("sudo", "doas"):
             i += 1
             while i < len(seg) and seg[i].startswith("-"):
-                CTX["cwd_moved"] = opt_wrapper = True  # ANY option of a wrapper may change the directory (-D, -i, -iu, --login ...)
+                CTX["cdx"] = CTX["cwd_moved"] = opt_wrapper = True  # ANY option of a wrapper may change the directory (-D, -i, -iu, --login ...)
                 if seg[i] == "--":
                     i += 1
                     break
@@ -847,7 +847,7 @@ def unwrap(seg):
             i += 1
             while i < len(seg) and (seg[i].startswith("-") or ASSIGN_RE.match(seg[i])):
                 if seg[i].startswith("-"):
-                    CTX["cwd_moved"] = opt_wrapper = True  # ANY env option (-C, -iC, --chdir ...) may change the directory
+                    CTX["cdx"] = CTX["cwd_moved"] = opt_wrapper = True  # ANY env option (-C, -iC, --chdir ...) may change the directory
                     if seg[i] == "--":
                         i += 1
                         continue
@@ -858,7 +858,7 @@ def unwrap(seg):
         elif b in ("su", "runuser"):  # login shells: any option moves the directory and hides the command
             i += 1
             if any(x.startswith("-") for x in seg[i:]):  # -c CMD, -cCMD, --command, -l, - ...: ask, do not parse
-                CTX["cwd_moved"] = True
+                CTX["cdx"] = CTX["cwd_moved"] = True
                 why = R("%s with options (it may run a command string or a login shell)" % b, "unparsed-su", "unparsed", "su / runuser that may run a command string", b)
             opt_wrapper = True
             while i < len(seg) and seg[i].startswith("-"):
@@ -868,7 +868,7 @@ def unwrap(seg):
         elif b in ("pkexec", "run0", "unshare", "nsenter", "chroot", "flock"):  # p408p: each runs the command that follows its options (and, for chroot / flock, one DIR / FILE operand)
             i += 1
             if b != "flock":
-                CTX["cwd_moved"] = opt_wrapper = True  # a new root, namespace or user: relative paths and `/etc` no longer mean what they mean here
+                CTX["cdx"] = CTX["cwd_moved"] = opt_wrapper = True  # a new root, namespace or user: relative paths and `/etc` no longer mean what they mean here
             while i < len(seg) and seg[i].startswith("-"):
                 if seg[i] == "--":
                     i += 1
@@ -887,7 +887,7 @@ def unwrap(seg):
                 elif seg[i] in ("-c", "-l"):
                     i += 1
                 else:  # combined options (`-ca NAME`, `-la NAME`): how many words they take is not ours to guess
-                    CTX["cwd_moved"] = opt_wrapper = inexact = True
+                    CTX["cdx"] = CTX["cwd_moved"] = opt_wrapper = inexact = True
                     i += 1
         elif b in ("command", "builtin", "nohup", "time", "stdbuf", "setsid", "caffeinate", "unbuffer",
                    "noglob", "nocorrect", "coproc"):
@@ -903,7 +903,7 @@ def unwrap(seg):
         elif b in ("strace", "ltrace", "firejail", "fakeroot", "setpriv", "gosu", "su-exec", "arch"):  # p408r: each runs the command that follows its options (gosu / su-exec: after one USER operand)
             i += 1
             if b == "firejail":
-                CTX["cwd_moved"] = True  # --private / --chroot / --private-home change what a path means
+                CTX["cdx"] = CTX["cwd_moved"] = True  # --private / --chroot / --private-home change what a path means
             while i < len(seg) and seg[i].startswith("-"):
                 if seg[i] == "--":
                     i += 1
@@ -915,7 +915,7 @@ def unwrap(seg):
         elif b in ("chrt", "taskset"):  # chrt PRIO cmd / taskset MASK cmd (or -c LIST cmd)
             i += 1
             if i < len(seg) and seg[i].startswith("-"):
-                CTX["cwd_moved"] = opt_wrapper = True
+                CTX["cdx"] = CTX["cwd_moved"] = opt_wrapper = True
             while i < len(seg) and seg[i].startswith("-"):
                 if seg[i] == "--":
                     i += 1
@@ -1146,7 +1146,8 @@ def check_rm(args, via_xargs, assigned, cwd=None):
 # repository (-C, --git-dir, --work-tree, GIT_DIR, GIT_WORK_TREE) anywhere in its text, nested included.
 # Tracking those is a state machine a review kept breaking, so the guard stops trying: the cwd becomes
 # unknown and an implicit `git push` asks; with a moved repository EVERY `git push` asks.
-CTX = {"kcd": False, "kcd_any": False, "git_moved": False, "cwd_moved": False, "sudo": False, "cwd": None, "argv0": ""}
+_CWD_FLAG_PROGS = ("git", "make", "gmake", "tar", "gtar", "bsdtar", "cmake", "ninja", "cpio", "rsync", "pax", "docker", "npm", "pnpm", "yarn", "cargo", "go", "mvn", "gradle")
+CTX = {"cdx": False, "kcd": False, "kcd_any": False, "git_moved": False, "cwd_moved": False, "sudo": False, "cwd": None, "argv0": ""}
 
 
 def current_branch(cwd):
@@ -3022,14 +3023,15 @@ def _append_system_tree(t):
         cwd = CTX.get("cwd")
         if not cwd:  # p408v5: the working directory is unknown (a cd came first): resolve against the LITERAL absolute target of each preceding cd; a cd the guard cannot read, or none seen yet, asks (fail closed, as protected_reason does)
             cds = CTX.get("cds")
-            if not cds:
+            if not cds and not CTX.get("cdx"):
                 return "a working directory the guard cannot read"
-            if any(c is None for c in cds):  # a cd the guard cannot read sets kcd_any: _append_after_unreadable_cd asks (one rule per fact)
-                return None
-            for c in cds:
-                why = _tree_of(norm(os.path.join(c, n)))
-                if why:
-                    return why
+            for c in cds or ():
+                if c is not None:
+                    why = _tree_of(norm(os.path.join(c, n)))
+                    if why:
+                        return why
+            if CTX.get("cdx"):  # p408v6: ONE rule: the directory is known only when every change on the line is a single literal absolute cd / pushd operand; any other change asks
+                return "a working directory the guard cannot read"
             return None
         n = norm(os.path.join(cwd, n))
     return _tree_of(n)
@@ -3042,6 +3044,19 @@ def _tree_of(n):
         if n == x or n.startswith(x + "/"):
             return x
     return None
+
+
+def _cd_operand_count(args):
+    """p408v6: how many operands (words that are not options) a cd / pushd carries."""
+    words, done = 0, False
+    for a in (str(x) for x in args):
+        if not done and a == "--":
+            done = True
+        elif not done and a.startswith("-") and a != "-":
+            continue
+        else:
+            words += 1
+    return words
 
 
 def _cd_literal_target(args):
@@ -4182,7 +4197,7 @@ def _wsl_inner(argv, cwd, depth, text):
         break
     inner = argv[1 + k:]
     if opts:
-        CTX["cwd_moved"] = True
+        CTX["cdx"] = CTX["cwd_moved"] = True
     if not inner:
         if exec_mode or k == 0 or any(w not in _WSL_READONLY for w in words):
             return R("wsl with no command (an interactive shell that reads stdin)", "unparsed-wsl", "unparsed", "wsl with no command", "wsl")
@@ -4848,8 +4863,12 @@ def _analyze(text, cwd, depth=0):
             CTX["git_moved"] = True
         if argv and base(argv[0]) in ("cd", "pushd", "popd"):
             CTX["cwd_moved"] = True
-            CTX.setdefault("cds", []).append(_cd_literal_target(argv[1:]) if base(argv[0]) != "popd" else None)
+            tgt = _cd_literal_target(argv[1:]) if base(argv[0]) != "popd" else None
+            CTX.setdefault("cds", []).append(tgt)
             risk = _cd_words_risky(base(argv[0]), argv[1:])
+            nw = _cd_operand_count(argv[1:])
+            if base(argv[0]) != "popd" and (nw > 1 or (nw == 0 and base(argv[0]) == "cd")):  # p408v6: bare cd (HOME) and several operands (zsh's `cd OLD NEW`): the directory is unreadable; the other unreadable operands (`-`, ~user, a relative or run-time one, popd, bare pushd) are kcd_any's (risk 1)
+                CTX["cdx"] = True
             if risk == 1:
                 CTX["kcd_any"] = True
             elif risk == 2:
@@ -4862,7 +4881,9 @@ def _analyze(text, cwd, depth=0):
         # find -execdir runs in each directory it visits
         if any(t == "--chdir" or t.startswith("--chdir=") for t in seg) or \
                 (argv and base(argv[0]) == "find" and "-execdir" in argv):
-            CTX["cwd_moved"] = True
+            CTX["cdx"] = CTX["cwd_moved"] = True
+        if argv and base(argv[0]) in _CWD_FLAG_PROGS and any(re.fullmatch(r"-[A-Za-z]*C.*", a) or re.match(r"--(directory|chdir|cwd|prefix|work-tree|git-dir)(=|$)", a) for a in argv[1:]):  # p408v6: make -C, tar -C, git -C ...: later words run in another directory
+            CTX["cdx"] = CTX["cwd_moved"] = True
         if argv and ASSIGN_PLAIN_RE.match(argv[0]) and not argv[1:]:
             continue
         why = check_program(argv, cwd, via_xargs, env)
@@ -5008,6 +5029,7 @@ def decide(command, cwd=None):
     # Raw-text triggers (an EXTRA trigger, ORed with the parsed ones the analysis sets as it walks the command).
     CTX["git_moved"] = bool(re.search(r"GIT_DIR|GIT_WORK_TREE|(?<![\w-])-C(?![\w-])|--git-dir|--work-tree", command))
     CTX["sudo"] = bool(re.search(r"(?<![\w-])(sudo|doas)(?![\w-])", command))
+    CTX["cdx"] = bool(re.search(r"(\(|`)\s*(cd|pushd|popd)(?![\w./-])", command))  # p408v6: a cd inside a ( ) / $( ) / backtick subshell is unreadable (the walk adds the rest)
     CTX["cds"] = []  # p408v5: the literal absolute target (or None) of every cd / pushd / popd walked so far
     CTX["kcd"] = CTX["kcd_any"] = False  # p408t3: set by analyze() from the PARSED cd / pushd / popd words: kcd = lands in /proc or /sys, kcd_any = may land anywhere or cannot be read
     CTX["cwd_moved"] = bool(re.search(r"""(^|[\s;&|(){}`'"\\]|\$\()(cd|pushd|popd)(?![\w./-])""", command)) or "chdir" in command

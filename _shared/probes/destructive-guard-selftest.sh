@@ -4382,8 +4382,15 @@ muts = [
     ([('    if parsed_rebinds(segs):\n        CTX["need_hostile"] = True', '    if False:\n        CTX["need_hostile"] = True')], ['re"a"d X; chmod 000 /tmp/$X/passwd', "printf '-v' X ../etc; chmod 000 /tmp/$X/passwd"], []),
     ([('            if sys_tree:\n', '            if False:\n')], ["echo x >> /etc/sudoers", "echo x &>> /etc/hosts", "export D=/etc; echo x >> $D/x", "D=/etc; echo x 2>> $D/x"], []),
     # p408v5: a relative `>>` target with the working directory unknown resolves against the literal absolute cd target; a cd the guard cannot read, or none seen, asks
-    ([('            for c in cds:\n                why = _tree_of(norm(os.path.join(c, n)))\n                if why:\n                    return why\n', '            for c in cds:\n                pass\n')], ["cd /etc && echo x >> sudoers", "cd /tmp/w && echo x >> ../../etc/hosts", "cd /etc; cd /tmp; echo x >> hosts"], []),
-    ([('                return "a working directory the guard cannot read"', '                return None')], ["echo cd; echo x >> hosts", "env --chdir=/etc sh -c 'echo x >> sudoers'"], []),
+    ([('            for c in cds or ():\n                if c is not None:\n                    why = _tree_of(norm(os.path.join(c, n)))\n                    if why:\n                        return why\n', '            for c in cds or ():\n                pass\n')], ["cd /etc && echo x >> sudoers", "cd /tmp/w && echo x >> ../../etc/hosts", "cd /etc; cd /tmp; echo x >> hosts"], []),
+    ([('            if not cds and not CTX.get("cdx"):\n                return "a working directory the guard cannot read"', '            if not cds and not CTX.get("cdx"):\n                return None')], ["echo cd; echo x >> hosts"], []),
+    # p408v6: the directory is known only when EVERY change on the line is a single literal absolute cd / pushd operand; bare cd, cd -, cd ~user, popd, several operands, a cd in a subshell, env -C / --chdir, chroot, make -C, tar -C ... make a relative `>>` ask
+    ([('            if CTX.get("cdx"):', '            if False:')], ["cd; echo x >> ../../etc/hosts", "cd /tmp && env --chdir=/etc sh -c 'echo x >> sudoers'", "cd /tmp/w; cd /tmp/w /etc; echo x >> sudoers", "cd /tmp && make -C /etc sh -c 'echo x >> sudoers'"], []),
+    ([('(nw > 1 or (nw == 0', '(False or (nw == 0')], ["cd /tmp/w; cd /tmp/w /etc; echo x >> sudoers", "cd /tmp/w; pushd /tmp/w /etc; echo x >> sudoers"], []),
+    ([('(nw == 0 and base(argv[0]) == "cd")', 'False')], ["cd; echo x >> ../../etc/hosts", "cd; cd /tmp; echo x >> log.txt"], []),
+    ([('base(argv[0]) in _CWD_FLAG_PROGS and', 'False and')], ["cd /tmp && make -C /etc sh -c 'echo x >> sudoers'", "cd /tmp && tar -C /etc -xf a.tar; echo x >> sudoers"], []),
+    ([('    CTX["cdx"] = bool(re.search(', '    CTX["cdx"] = False and bool(re.search(')], ["cd /tmp; (cd /tmp); echo x >> log", "cd /tmp; echo $(cd /tmp); echo x >> log"], []),
+    ([('                    CTX["cdx"] = CTX["cwd_moved"] = opt_wrapper = True  # ANY env option', '                    CTX["cwd_moved"] = opt_wrapper = True  # ANY env option')], ["cd /tmp && env -C /etc sh -c 'echo x >> sudoers'"], []),
     # p408v5: an attached name option (`printf -vNAME`, `printf '-vMY_DIR'`, `wait -pMY_DIR`) rebinds the name whatever follows the letter
     ([('r"[-+][A-Za-z]*[" + letters + r"].*", x, re.S)', 'r"[-+][A-Za-z]*[" + letters + r"][A-Za-z]*", x)')],
      ["printf '-vMY_DIR' ../etc; chmod 000 /tmp/$MY_DIR/passwd", "printf '-vX%s' ../etc; chmod 000 /tmp/$X/passwd", "wait '-pMY_DIR'; chmod 000 /tmp/$MY_DIR/passwd"], []),
@@ -4475,6 +4482,23 @@ cd "$D" && echo x >> hosts
 cd "$D" && echo x >> passwd
 echo cd; echo x >> hosts
 env --chdir=/etc sh -c 'echo x >> sudoers'
+cd; cd /etc && echo x >> sudoers
+cd; echo x >> ../../etc/hosts
+cd -; cd /tmp; echo x >> ../etc/hosts
+cd ~root; cd /tmp; echo x >> ../etc/hosts
+popd; cd /tmp; echo x >> ../etc/hosts
+pushd; cd /tmp; echo x >> ../etc/hosts
+cd /tmp && env --chdir=/etc sh -c 'echo x >> sudoers'
+cd /tmp && env -C /etc sh -c 'echo x >> sudoers'
+cd /tmp && chroot /etc sh -c 'echo x >> sudoers'
+cd /tmp && find . -execdir sh -c 'echo x >> sudoers' ;
+cd /tmp && make -C /etc sh -c 'echo x >> sudoers'
+cd /tmp && tar -C /etc -xf a.tar; echo x >> sudoers
+cd /tmp; (cd /tmp); echo x >> log
+cd /tmp; echo $(cd /tmp); echo x >> log
+cd; cd /tmp; echo x >> log.txt
+cd /tmp/w; cd /tmp/w /etc; echo x >> sudoers
+cd /tmp/w; pushd /tmp/w /etc; echo x >> sudoers
 printf '-vMY_DIR' ../etc; chmod 000 /tmp/$MY_DIR/passwd
 printf '-vX%s' ../etc; chmod 000 /tmp/$X/passwd
 printf -vX%s ../etc; chmod 000 /tmp/$X/passwd
@@ -4499,6 +4523,8 @@ echo x >> $LOG
 echo x >> /private/var/folders/ab/out.log
 cd /tmp/w && echo x >> log.txt
 cd /home/u/proj && echo x >> notes.txt
+cd /tmp && echo x >> log
+echo x >> ./out.log
 """.strip().split("\n")
 for c in asks:
     print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
@@ -4507,7 +4533,7 @@ for c in allows:
 PY
 )
 n49=$(printf '%s\n' "$fail49" | grep -c '^OK ')
-if ! printf '%s\n' "$fail49" | grep -q '^BAD\|Traceback' && (( n49 == 119 )); then
+if ! printf '%s\n' "$fail49" | grep -q '^BAD\|Traceback' && (( n49 == 144 )); then
   pass=$((pass+n49)); echo "  ok    p408v one rule for both allowlists: a second variable, a run-time-assigned variable and an export / declare / readonly / local literal: $n49 cases"
 else bad=$((bad+1)); echo "  FAIL  p408v ($n49 ok): $(printf '%s\n' "$fail49" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
