@@ -135,15 +135,21 @@ WRAPPER_ROWS = [  # the GNU/util-linux/OpenBSD option grammar of each wrapper (s
 # ------------------------------------------------------------------ the sandbox
 LOG_SH = r'''#!/bin/sh
 n=${0##*/}
-# ONE write(2) per record: a record built by several printf calls into one `>>` is several writes, and two stubs running at once (a
-# backgrounded `e &`, the stages of a pipeline) interleave them mid-record, so the parse loses or splices records (p403 flake).
+# A record is built whole, then appended to the stub's OWN file ($STUBLOG.$$): one writer per file, so no other stub can tear or
+# splice it (a shared `>>` is NOT atomic: bash 3.2 and 5.3 split a long buffer into several write(2) calls, p403 flake). The shared
+# $STUBLOG only carries the ORDER: one short line (the pid, far under PIPE_BUF), a single write; the parser rebuilds the sequence
+# from it, so concurrent stubs are in any order and sequential stubs (the zzmark boundaries) in theirs.
 rec=$( printf '%s\037%s\037' "$n" "$PWD"; if [ $# -gt 0 ]; then printf '%s\037' "$@"; fi
   if [ -n "$STUBSTDIN" ]; then b=; i=0; while [ $i -lt 40 ] && IFS= read -r l; do b="$b$l "; i=$((i+1)); done; printf 'STDIN:%s\037' "$b"; fi
   printf '\036' )
-printf '%s' "$rec" >> "$STUBLOG" 2>/dev/null
+printf '%s' "$rec" >> "$STUBLOG.$$" 2>/dev/null
+printf '%s\n' "$$" >> "$STUBLOG" 2>/dev/null
 exit "${STUBRC:-0}"
 '''
+# mutation shared-log (selftest only): the old stub, every record appended to the one shared log
+LOG_SH_SHARED = LOG_SH.replace('>> "$STUBLOG.$$"', '>> "$STUBLOG"').replace("printf '%s\\n' \"$$\" >> \"$STUBLOG\" 2>/dev/null\n", "")
 STDIN_SH = LOG_SH.replace("\nn=${0##*/}", "\nSTUBSTDIN=1\nn=${0##*/}")
+STDIN_SH_SHARED = LOG_SH_SHARED.replace("\nn=${0##*/}", "\nSTUBSTDIN=1\nn=${0##*/}")
 
 # Wrapper option grammars, each from the program's own manual. The stub parses options exactly as the real program does (which
 # options take a value, `--opt=val` vs `--opt val`, clustered shorts, unique-prefix long options for getopt_long programs, `--`),
@@ -355,8 +361,9 @@ def build_stubs(stub_dir, words):
             f.write(body)
         os.chmod(p, 0o555)
         return p
-    log = put(".log-stub", LOG_SH)
-    stdin = put(".log-stdin-stub", STDIN_SH)
+    shared = "shared-log" in WRAP_MUT
+    log = put(".log-stub", LOG_SH_SHARED if shared else LOG_SH)
+    stdin = put(".log-stdin-stub", STDIN_SH_SHARED if shared else STDIN_SH)
     for w in WRAPPERS:
         put(w, wrapper_sh(w))
     for w in FORWARDERS:
@@ -530,18 +537,44 @@ class Sandbox:
         shutil.rmtree(row, ignore_errors=True)
 
 
-def parse_log(path):
-    try:
-        data = open(path, "r", errors="replace").read()
-    except OSError:
-        return []
-    recs = []
+def _records(data):
+    out = []
     for r in data.split(RS):
         if not r:
             continue
         f = r.split(US)
         if len(f) >= 2:
-            recs.append((f[0], f[1], [x for x in f[2:-1] if True] if f[-1] == "" else f[2:]))
+            out.append((f[0], f[1], [x for x in f[2:-1] if True] if f[-1] == "" else f[2:]))
+    return out
+
+
+def parse_log(path):
+    """The records of one row. Each stub appends its record to its own file `<path>.<pid>` and one pid line to `path` (the order):
+    the sequence is the order lines, the k-th line of a pid takes that pid's k-th record. A pid file no order line points at (a stub
+    killed between its two writes) still counts, after the ordered ones: a record is never dropped. Concurrent stubs have no order
+    of their own and nothing here relies on one. The shared-log mutation puts whole records in `path` itself."""
+    import glob
+    try:
+        order = open(path, "r", errors="replace").read()
+    except OSError:
+        return []
+    if RS in order:
+        return _records(order)
+    per = {}
+    for f in glob.glob(glob.escape(path) + ".*"):
+        try:
+            per[f[len(path) + 1:]] = _records(open(f, "r", errors="replace").read())
+        except OSError:
+            pass
+    recs, used = [], {}
+    for line in order.split("\n"):
+        pid = line.strip()
+        k = used.get(pid, 0)
+        if pid in per and k < len(per[pid]):
+            recs.append(per[pid][k])
+            used[pid] = k + 1
+    for pid in sorted(per):
+        recs += per[pid][used.get(pid, 0):]
     return recs
 
 
@@ -849,7 +882,7 @@ def selftest(base, shells, fast_red=False):
     shell invocation (statements separated by a `zzmark` stub that records a boundary), so the sandbox starts once per property
     and shell, not once per program: the properties proven are the same, the sandbox start-ups are ~100x fewer.
     fast_red (the --no-sandbox mutation proof): stop a shell at its first failure; a RED is all that run has to show."""
-    sb = Sandbox(os.path.join(base, "st"), shells, {"rm", "git", "echo", "kill", "grep", "id", "ls", "zzmark"})
+    sb = Sandbox(os.path.join(base, "st"), shells, {"rm", "git", "echo", "kill", "grep", "id", "ls", "zzmark", "e"})
     decoy_dir = os.path.join(base, "decoy")
     os.makedirs(decoy_dir)
     decoy_bin = os.path.join(decoy_dir, "bin")
@@ -1030,6 +1063,17 @@ def selftest(base, shells, fast_red=False):
             got = None if sg is None else [(r[0], r[2]) for r in sg]
             if got != want:
                 fails.append("%s: wrapper row %r recorded %r, want %r" % (shell, cmd, got, want))
+        # 5d. concurrent stubs with long argv (p403): 8 pairs of backgrounded stubs at once, one with a 16 KB argument (several write(2)
+        # calls in a shared append under bash 3.2 / 5.3). Every record must parse intact, in any order; 10 runs per shell.
+        concurrent = 'b=aaaaaaaaaaaaaaaa; b=$b$b; b=$b$b; b=$b$b; b=$b$b; b=$b$b; b=$b$b; b=$b$b; b=$b$b; b=$b$b; b=$b$b\n' \
+                     'for i in 1 2 3 4 5 6 7 8; do e "$b" & e y & done; wait'
+        want = sorted([("e", ["a" * 16384]), ("e", ["y"])] * 8)
+        for n in range(10):
+            recs, st, row = sb.run(shell, concurrent)
+            got = sorted((r[0], r[2]) for r in recs)
+            if got != want:
+                fails.append("%s: concurrent stubs, run %d: %d of 16 records intact (lengths %r)" % (shell, n, sum(1 for g in got if g in want), sorted(len("".join(g[1])) for g in got)[:20]))
+                break
         return fails
 
     fails = []
@@ -1177,7 +1221,7 @@ def main():
     ap.add_argument("--no-sandbox", action="store_true", help="selftest only")
     ap.add_argument("--argv-test", action="store_true", help="unit-test the Linux backends' argv construction (no sandbox needed)")
     ap.add_argument("--argv-mutation", default="", choices=[""] + sorted(ARGV_MUTATIONS), help="with --argv-test only: mutate the Linux argv; the test must go RED")
-    ap.add_argument("--wrap-mutation", default="", help="selftest only: comma list of stub mutations (sudo-user-program, env-a-program, sudo-no-R, env-s-blank, xargs-no-repl); the wrapper rows must go RED")
+    ap.add_argument("--wrap-mutation", default="", help="selftest only: comma list of stub mutations (sudo-user-program, env-a-program, sudo-no-R, env-s-blank, xargs-no-repl, shared-log); the wrapper rows must go RED")
     ap.add_argument("--scratch", default="", help="parent dir for the temp dirs (default: the system temp dir)")
     ap.add_argument("--guard", default="", help="judge another destructive-guard.py (default: the repo's)")
     a = ap.parse_args()

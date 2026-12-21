@@ -48,11 +48,17 @@ py --selftest --scratch "$work/g" >"$work/proof.log" 2>&1 & gpid=$!
 if [[ "$(uname -s)" == Darwin ]] || command -v bwrap >/dev/null 2>&1 || command -v unshare >/dev/null 2>&1; then
   py --selftest --no-sandbox --scratch "$work/r" >"$work/nosb.log" 2>&1 & rpid=$!
 else rpid=; fi
+# the stubs' one-record-per-write property (p403): with the old shared-log stub (every record appended to ONE file, torn by concurrent
+# long-argv stubs) the same proof must go RED on the concurrent-stubs row
+mkdir -p "$work/s"
+py --selftest --wrap-mutation shared-log --scratch "$work/s" >"$work/shared.log" 2>&1 & spid=$!
 if wait "$gpid"; then ok; else fail "sandbox proof RED or refused: $(tail -n 6 "$work/proof.log" | tr '\n' ' ')"; fi
 if [[ -n "$rpid" ]]; then
   if wait "$rpid"; then fail "--no-sandbox selftest went GREEN: the sandbox proof cannot fail"; else
     grep -q 'selftest RED' "$work/nosb.log" && ok || fail "--no-sandbox selftest did not report RED: $(tail -n 3 "$work/nosb.log" | tr '\n' ' ')"; fi
 fi
+if wait "$spid"; then fail "--wrap-mutation shared-log went GREEN: the concurrent-stubs row cannot fail"; else
+  grep -q 'concurrent stubs' "$work/shared.log" && ok || fail "shared-log mutation was RED but not on the concurrent-stubs row: $(tail -n 3 "$work/shared.log" | tr '\n' ' ')"; fi
 
 if [[ "$failures" -ne 0 ]]; then echo "shell-diff-selftest: FAIL -- ${failures} assertion(s) failed" >&2; exit 1; fi
-echo "shell-diff-selftest: PASS -- ${CASES} case(s): 3 shells present, argv unit test, sandbox proof, proof can fail"
+echo "shell-diff-selftest: PASS -- ${CASES} case(s): 3 shells present, argv unit test, sandbox proof, proof can fail, concurrent stubs"
