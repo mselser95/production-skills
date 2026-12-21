@@ -39,3 +39,21 @@ here is marked read: Crossref confirmed each DOI and title, nothing more.
 3. Semantic conflicts between two members show only on the candidate (`notes/papers/2026-12-13-semantic-merge-conflicts.md` put it at
    roughly 1 in 10 combination reds); does a train raise that share?
 4. Merge and push time inside the lock is unmeasured. Log every acquisition with its phases before choosing.
+
+## Further sources (added 2026-12-21, merged from a duplicate note)
+
+All cited from memory (unverified); none was opened.
+
+- Graydon Hoare, "The not rocket science rule of software engineering" (2009, blog post). Cited from memory (unverified).
+  The rule: automatically maintain a repository of code that always passes all the tests; a bot tests the candidate
+  merged with the current trunk and only then advances trunk. bors and bors-ng, read above, implement it.
+- Winters, Manshreck, Wright, "Software Engineering at Google" (O'Reilly, 2020), ch. 11 and ch. 23. Cited from memory
+  (unverified). Presubmit runs the affected tests before a change reaches trunk; TAP runs the downstream tests after
+  submit and flags culprits; a broken trunk is fixed or rolled back first. Details beyond the book (unverified).
+- Flaky tests, cited from memory (unverified): Luo, Hariri, Eloussi, Marinov, "An Empirical Analysis of Flaky Tests"
+  (FSE 2014; async wait, concurrency and test order lead the root causes); Micco, "The State of Continuous Integration
+  Testing @Google" (2017 talk, slides only; percentages unverified); Lam, Winter, Wei, Marinov, Zhou, Mesbah, "A Study
+  on the Lifecycle of Flaky Tests" (ICSE 2020; flaky failures cluster and recur). A flaky check breaks a queue twice:
+  it ejects a good change and poisons every speculative build behind it, so blind retry hides a recurring defect. The
+  Google Testing Blog post is cited in `2026-12-11-ci-duration-budgets.md`.
+- Related notes: `2026-12-21-red-trunk-hold-and-landing-deadlock.md` (the red-trunk case).
