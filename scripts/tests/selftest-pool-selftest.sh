@@ -549,6 +549,11 @@ EOF
   [ "$bad" -eq 0 ]
 }
 
+if [ -n "${MUT_INNER:-}" ] && [ "${1:-}" = "--mutations" ]; then # default-run mutation: ONE mutant (POOL_MUT_ONLY), only its killing case, control first
+  POOL_ONLY=jobs_invalid run_cases >/dev/null || { echo "baseline: the killing case fails on the unmutated script" >&2; exit 2; }
+  run_mutations
+  exit $?
+fi
 if [ "${1:-}" = "--mutations" ]; then
   # the control: the unmutated copies, placed the same way, must pass every guarding case first
   all=$(awk -F'@@' 'NF { printf "%s ", $NF }' <<<"$MUTATIONS")
@@ -556,4 +561,6 @@ if [ "${1:-}" = "--mutations" ]; then
   run_mutations
   exit $?
 fi
+# default run: prove ONE mutation (the cheapest killer: invalid-jobs-accepted -> case jobs_invalid); MUT_INNER stops the inner run recursing
+if [ -z "${MUT_INNER:-}" ] && [ -z "${POOL_ONLY:-}" ]; then MUT_INNER=1 POOL_MUT_ONLY=invalid-jobs-accepted bash "$SELF" --mutations </dev/null || { echo "FAIL: default-run mutation invalid-jobs-accepted not caught"; exit 1; }; fi
 run_cases
