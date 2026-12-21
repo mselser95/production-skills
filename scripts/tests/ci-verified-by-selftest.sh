@@ -24,7 +24,7 @@ FX="$here/fixtures/ci-verified-by/runs.jsonl"
 [ -r "$FX" ] || { echo "no fixture at $FX" >&2; exit 2; }
 
 # default run: prove ONE mutation (the helper below, restricted by MUT_ONLY); MUT_INNER stops the mutated run recursing
-if [ -z "${MUT_INNER:-}" ] && [ "${1:-}" != --mutations ]; then MUT_INNER=1 MUT_ONLY=anyconclusion bash "$SELF" --mutations || { echo "FAIL: default-run mutation anyconclusion not caught"; exit 1; }; fi
+if [ -z "${MUT_INNER:-}" ] && [ "${1:-}" != --mutations ]; then MUT_INNER=1 MUT_ONLY=oldest bash "$SELF" --mutations || { echo "FAIL: default-run mutation oldest not caught"; exit 1; }; fi
 if [ "${1:-}" = --mutations ]; then
   W=$(mktemp -d "${TMPDIR:-/tmp}/civby-mut.XXXXXX"); trap 'rm -rf "$W"' EXIT
   green=0; red=0
@@ -55,6 +55,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/civby-st.XXXXXX"); trap 'rm -rf "$T"' EXIT
 pass=0; fail=0
 ok()  { pass=$((pass + 1)); echo "ok:   $1"; }
 bad() { fail=$((fail + 1)); echo "FAIL: $1"; }
+[ -n "${MUT_INNER:-}" ] && bad() { echo "FAIL: $1"; exit 1; } # default-run mutation: stop at the first case that kills it, do not run the whole suite
 eq()  { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (got '$2', want '$3')"; fi; }
 
 # ---- the repo: chain c1..c10 (c9 merges a side branch s cut from c1), plus x on a branch cut from c2 that no master tip contains

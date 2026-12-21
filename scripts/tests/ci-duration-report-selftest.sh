@@ -54,6 +54,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/cidur-st.XXXXXX"); trap 'rm -rf "$T"' EXIT
 pass=0; fail=0
 ok()   { pass=$((pass + 1)); echo "ok:   $1"; }
 bad()  { fail=$((fail + 1)); echo "FAIL: $1"; }
+[ -n "${MUT_INNER:-}" ] && bad() { echo "FAIL: $1"; exit 1; } # default-run mutation: stop at the first case that kills it, do not run the whole suite
 eq()   { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (got '$2', want '$3')"; fi; }
 has()  { if [ -n "$(printf '%s\n' "$2" | grep -E -- "$3" || true)" ]; then ok "$1"; else bad "$1 (no line matches /$3/)"; fi; }
 hasnt() { if [ -n "$(printf '%s\n' "$2" | grep -E -- "$3" || true)" ]; then bad "$1 (a line matches /$3/)"; else ok "$1"; fi; }
