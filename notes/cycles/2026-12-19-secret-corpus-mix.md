@@ -7,6 +7,8 @@ corpus. The default profile is untouched: its output is byte-identical to before
 measurements stay comparable. Values are still built from grammars at run time; nothing secret-shaped is committed, the private keys are random base64
 of the real DER length with the real header bytes, never a real key.
 
+**Profile precedence** (gen.py and measure.sh alike): `--profile` (non-empty) > `HELDOUT_PROFILE` > the default corpus. An explicitly empty `--profile` is refused (exit 2), as is an unknown name (`unknown profile: <name> (known: ...)`, exit 2). An empty `HELDOUT_PROFILE` is the default. `--help` of both states it.
+
 ## Shares and sources
 
 Source: Basak et al., SecretBench, MSR 2023, arXiv 2303.06729, Table II (15,084 true secrets).

@@ -184,6 +184,8 @@ def apply_profile(spec, name):
     """-> a spec copy with the named opt-in profile laid over it (spec["profiles"][name]); None / '' = the default profile, untouched."""
     if not name:
         return spec
+    if name not in spec.get("profiles", {}):
+        raise ValueError("unknown profile: %s (known: %s)" % (name, ", ".join(sorted(spec.get("profiles", {}))) or "none"))
     prof = spec["profiles"][name]
     s = dict(spec)
     s["families"] = prof["families"]
@@ -423,13 +425,22 @@ def main(argv=None):
     ap.add_argument("--seed", type=int)
     ap.add_argument("--n", type=int)
     ap.add_argument("--spec")
-    ap.add_argument("--profile", help="opt-in corpus profile of spec.json (e.g. secretbench-mix); default: HELDOUT_PROFILE or the default profile")
+    ap.add_argument("--profile", help="opt-in corpus profile of spec.json (secretbench-mix, artifacts). PRECEDENCE: --profile (non-empty) > HELDOUT_PROFILE env var > the default corpus; an explicitly empty --profile is refused (exit 2); an unknown name exits 2")
     a = ap.parse_args(argv)
     spec = load_spec(a.spec)
     seed = a.seed if a.seed is not None else spec["default_seed"]
     n = a.n if a.n is not None else spec["default_n_positive"]
+    if a.profile is not None and a.profile == "":
+        print("gen: --profile '' refused: give a profile name or omit the option (precedence: --profile > HELDOUT_PROFILE > default)", file=sys.stderr)
+        return 2
     profile = a.profile if a.profile is not None else os.environ.get("HELDOUT_PROFILE", "")
-    rows = generate(spec, seed, n, a.out, profile=profile)
+    try:
+        rows = generate(spec, seed, n, a.out, profile=profile)
+    except ValueError as e:
+        if not str(e).startswith("unknown profile"):
+            raise
+        print("gen: %s" % e, file=sys.stderr)
+        return 2
     print("seed=%d cases=%d" % (seed, len(rows)))
     return 0
 

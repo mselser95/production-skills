@@ -75,9 +75,29 @@ PY
 gen --out "$T/d" --seed 11 --n 480
 check "default: no 'other' family, families as before" "apikey,authtoken,dburl,generic,password,pem" "$(facts "$T/d" families)"
 check "default: one decoy per positive in every family" "Y" "$(facts "$T/d" onedecoy)"
-check "default: --profile '' is the default corpus" "0" "$(gen --out "$T/f" --seed 11 --n 480 --profile ''; diff -r "$T/d" "$T/f" >/dev/null 2>&1; echo $?)"
-# measure.sh forwards the profile (explicit --profile and HELDOUT_PROFILE), fail-closed parallel path, aggregate output only
+check "default: an explicitly empty --profile is refused (exit 2)" "2" "$(python3 -I -B "$hd/gen.py" --out "$T/f" --seed 11 --n 480 --profile '' >/dev/null 2>&1; echo $?)"
 mrep() { bash "$hd/measure.sh" --seed 11 --n 60 --jobs 2 "$@" true 2>&1; }
+# profile precedence (--profile non-empty > HELDOUT_PROFILE > default; empty --profile refused; unknown name exit 2, no traceback), gen.py and measure.sh alike
+gp() { python3 -I -B "$hd/gen.py" --seed 11 --n 60 "$@" 2>&1 >/dev/null; }
+check "gen: unknown --profile exits 2" "2" "$(python3 -I -B "$hd/gen.py" --out "$T/u" --seed 11 --n 60 --profile nope >/dev/null 2>&1; echo $?)"
+check "gen: unknown --profile names it and lists the known ones, no traceback" "Y" "$(r=$(gp --out "$T/u" --profile nope); [[ "$r" == *"unknown profile: nope (known: "*secretbench-mix* && "$r" != *Traceback* ]] && echo Y || echo N)"
+check "gen: unknown HELDOUT_PROFILE exits 2" "2" "$(HELDOUT_PROFILE=nope python3 -I -B "$hd/gen.py" --out "$T/u" --seed 11 --n 60 >/dev/null 2>&1; echo $?)"
+gen --out "$T/p1" --seed 11 --n 60 --profile secretbench-mix
+HELDOUT_PROFILE=artifacts gen --out "$T/p2" --seed 11 --n 60 --profile secretbench-mix
+check "gen: --profile beats HELDOUT_PROFILE" "0" "$(diff -r "$T/p1" "$T/p2" >/dev/null 2>&1; echo $?)"
+HELDOUT_PROFILE=secretbench-mix gen --out "$T/p3" --seed 11 --n 60
+check "gen: HELDOUT_PROFILE beats the default" "0" "$(diff -r "$T/p1" "$T/p3" >/dev/null 2>&1; echo $?)"
+check "gen: empty --profile is refused even with HELDOUT_PROFILE set" "2" "$(HELDOUT_PROFILE=secretbench-mix python3 -I -B "$hd/gen.py" --out "$T/u" --seed 11 --n 60 --profile '' >/dev/null 2>&1; echo $?)"
+gen --out "$T/p4" --seed 11 --n 480
+HELDOUT_PROFILE= gen --out "$T/p5" --seed 11 --n 480
+check "gen: empty HELDOUT_PROFILE is the default corpus" "0" "$(diff -r "$T/p4" "$T/p5" >/dev/null 2>&1; echo $?)"
+check "gen --help documents the precedence" "Y" "$(python3 -I -B "$hd/gen.py" --help 2>&1 | tr -s ' \n' ' ' | grep -q 'PRECEDENCE: --profile (non-empty) > HELDOUT_PROFILE' && echo Y || echo N)"
+check "measure.sh: empty --profile is refused (exit 2)" "2" "$(bash "$hd/measure.sh" --seed 11 --n 60 --profile '' true >/dev/null 2>&1; echo $?)"
+check "measure.sh: empty --profile is refused even with HELDOUT_PROFILE set" "2" "$(HELDOUT_PROFILE=secretbench-mix bash "$hd/measure.sh" --seed 11 --n 60 --profile '' true >/dev/null 2>&1; echo $?)"
+check "measure.sh: --profile beats HELDOUT_PROFILE" "0" "$(diff <(mrep --profile secretbench-mix) <(HELDOUT_PROFILE=artifacts mrep --profile secretbench-mix) >/dev/null 2>&1; echo $?)"
+check "measure.sh: unknown HELDOUT_PROFILE exits 2" "2" "$(HELDOUT_PROFILE=nope bash "$hd/measure.sh" --seed 11 --n 60 true >/dev/null 2>&1; echo $?)"
+check "measure.sh --help documents the precedence" "Y" "$(bash "$hd/measure.sh" --help 2>&1 | tr -s ' \n' ' ' | grep -q 'PRECEDENCE: --profile (non-empty) > HELDOUT_PROFILE' && echo Y || echo N)"
+# measure.sh forwards the profile (explicit --profile and HELDOUT_PROFILE), fail-closed parallel path, aggregate output only
 check "measure.sh --profile secretbench-mix: report has the 'other' family" "Y" "$(r=$(mrep --profile secretbench-mix); [[ " ${r//[^[:alnum:]_]/ } " == *" other "* ]] && echo Y || echo N)"
 check "measure.sh HELDOUT_PROFILE=secretbench-mix: same report as --profile" "0" "$(diff <(mrep --profile secretbench-mix) <(HELDOUT_PROFILE=secretbench-mix mrep) >/dev/null 2>&1; echo $?)"
 check "measure.sh default: no 'other' family" "N" "$(r=$(mrep); [[ " ${r//[^[:alnum:]_]/ } " == *" other "* ]] && echo Y || echo N)"
