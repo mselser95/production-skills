@@ -916,6 +916,7 @@ run_cases() {
     r0=$(wc -c < "$T/runs"); line=$(one_case "$n" 2>&1); r1=$(wc -c < "$T/runs")
     [ -z "${LINT_SELFTEST_RUNS:-}" ] || line="$line [runs $((r1 - r0))]"
     printf '%s\n' "$line"
+    [ -z "${MUT_INNER:-}" ] || case $line in FAIL*) exit 1 ;; esac # default-run mutation: stop at the first case that kills it, do not run the whole suite
     case $line in ok*) ok=$((ok + 1)) ;; SKIPPED*) skipped=$((skipped + 1)) ;; *) bad=$((bad + 1)) ;; esac # MUT:skipcount
   done
   line=$(leak_check)
@@ -1045,6 +1046,12 @@ MUTEOF
 if [ "${1:-}" = "--mutations" ]; then
   run_mutations
   exit $?
+fi
+# default run: prove ONE mutation (the cheapest killer: zero-files-guard-removed, one case) and print its MUTATION-RED line; MUT_INNER stops the mutated run recursing and fails fast
+if [ -z "${MUT_INNER:-}" ] && [ -z "${LINT_SELFTEST_ONLY:-}" ]; then
+  mo=$(env -u MUTANT_SHARD MUT_INNER=1 LINT_MUT_ONLY=zero-files-guard-removed "$BASH_BIN" "$SELF" --mutations 2>&1 | grep '^MUTATION-RED: zero-files-guard-removed$' || true)
+  [ -n "$mo" ] || { echo "FAIL: default-run mutation zero-files-guard-removed not caught"; exit 1; }
+  printf '%s\n' "$mo"
 fi
 # ---- sharded full run ---------------------------------------------------------------
 # A full run (no LINT_SELFTEST_ONLY) deals the cases to LINT_SELFTEST_SHARDS (default 4) child runs of THIS script, each
