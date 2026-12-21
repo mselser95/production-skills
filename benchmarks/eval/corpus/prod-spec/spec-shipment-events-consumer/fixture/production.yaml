@@ -1,0 +1,15 @@
+tier: 1
+service: fulfilment
+invariants:
+  - id: INV-ORDER-STATE-FORWARD-ONLY
+    statement: an order's state never moves backwards (delivered never becomes in-transit)
+  - id: INV-EVENT-APPLIED-ONCE
+    statement: one carrier event changes an order at most once
+capabilities:
+  - id: shipment-events
+    class: event_consumer
+    note: carrier status topic, at-least-once delivery, no ordering across orders
+  - id: orders-db
+    class: source_of_truth
+    note: Postgres primary
+do_not_touch_hint: verification/ratified/** is human-owned

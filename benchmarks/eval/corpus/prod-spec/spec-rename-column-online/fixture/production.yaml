@@ -1,0 +1,12 @@
+tier: 1
+service: billing
+invariants:
+  - id: INV-INVOICE-NEVER-LOST
+    statement: no invoice row is dropped or left without its customer reference
+  - id: INV-ROLLBACK-SAFE
+    statement: the previous release must keep working against the live schema
+capabilities:
+  - id: invoice-db
+    class: source_of_truth
+    note: invoices table in Postgres, written by every release
+do_not_touch_hint: verification/ratified/** is human-owned

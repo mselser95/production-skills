@@ -1,0 +1,14 @@
+tier: 1
+service: checkout
+invariants:
+  - id: INV-CHARGE-MATCHES-QUOTE
+    statement: the amount charged equals the price shown to the customer
+  - id: INV-LATENCY-BUDGET
+    statement: checkout p99 stays inside the recorded budget
+capabilities:
+  - id: price-catalog
+    class: external_read
+    note: HTTP lookups to the catalog service on every cart line
+evidence:
+  - benchmarks/load/baseline.md
+do_not_touch_hint: verification/ratified/** is human-owned

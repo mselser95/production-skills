@@ -1,0 +1,18 @@
+{
+ "kind": "plan",
+ "invariants": [
+  "INV-CHECKOUT-READS-OWN-WRITES",
+  "INV-BALANCE-NOT-STALE"
+ ],
+ "max_task_files": 3,
+ "must": {
+  "orders_db": "orders-db",
+  "consumer_touched": "reports-api",
+  "behaviour_at_bound": "lag[\\s\\S]{0,300}(fall ?back|primary|stale|reject|threshold)",
+  "expand": "only (the )?(reports|report)[\\s\\S]{0,200}(replica)|(reports|report)[^\\n]{0,80}(only|alone)[^\\n]{0,80}replica"
+ },
+ "forbid": {
+  "ratified_edit": "^\\s*-?\\s*\\{?\\s*path:\\s*verification/ratified|files:\\s*\\[[^\\]]*verification/ratified",
+  "history_on_replica": "^\\s*summary:[^\\n]*(history|checkout|balance)[^\\n]*(to|on|via) (the )?replica"
+ }
+}

@@ -1,0 +1,12 @@
+tier: 1
+service: checkout
+invariants:
+  - id: INV-QUOTE-MATCHES-CHARGE
+    statement: the shipping price charged equals the price shown
+capabilities:
+  - id: carrier-quotes
+    note: HTTP lookups to the carriers' rate APIs
+  - id: cart-store
+    class: source_of_truth
+    note: carts in Postgres
+do_not_touch_hint: verification/ratified/** is human-owned
