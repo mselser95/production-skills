@@ -21,7 +21,9 @@ if [[ "${1:-}" == --mutants ]]; then
     cp "$smoke" "$tmp/m.sh"; sed -i.bak -E "$2" "$tmp/m.sh"; rm -f "$tmp/m.sh.bak"
     if cmp -s "$smoke" "$tmp/m.sh"; then echo "FAIL mutant $1: sed changed nothing"; bad=$((bad+1)); return; fi
     cp "$tmp/m.sh" "$mdir/scripts/.hls-mutant.sh"
+    _n0=$n
     if SMOKE="$mdir/scripts/.hls-mutant.sh" bash "$self" >/dev/null 2>&1; then echo "FAIL mutant $1 survived (GREEN)"; bad=$((bad+1)); else echo "ok   mutant $1 RED"; n=$((n+1)); fi
+    if [ "$n" -gt "$_n0" ]; then echo "MUTATION-RED: $1"; fi
     rm -f "$mdir/scripts/.hls-mutant.sh"
   }
   mut refusal       's/"\$\{SMOKE_LIVE:-\}" != 1/"${SMOKE_LIVE:-}" == 2/'
@@ -60,7 +62,9 @@ if [[ "${1:-}" == --mutants ]]; then
     local m="$mdir/benchmarks/eval/hosts/.hls-mut-$2.sh"
     cp "$here/benchmarks/eval/hosts/$2.sh" "$m"; sed -i.bak -E "$3" "$m"; rm -f "$m.bak"
     if cmp -s "$here/benchmarks/eval/hosts/$2.sh" "$m"; then echo "FAIL mutant $1: sed changed nothing"; bad=$((bad+1)); rm -f "$m"; return; fi
+    _n0=$n
     if env "ADAPTER_${2^^}=$m" bash "$self" >/dev/null 2>&1; then echo "FAIL mutant $1 survived (GREEN)"; bad=$((bad+1)); else echo "ok   mutant $1 RED"; n=$((n+1)); fi
+    if [ "$n" -gt "$_n0" ]; then echo "MUTATION-RED: $1"; fi
     rm -f "$m"
   }
   mut dispatch-required   's/yes\) diag="reachable" ;; no\) diag="answered-without-dispatch" ;; \*\)/*) diag="reachable" ;; no) diag="answered-without-dispatch" ;; zz)/'
@@ -81,9 +85,15 @@ if [[ "${1:-}" == --mutants ]]; then
   mutself() { mutant_shard_take "$1" || return 0; local m="$mdir/scripts/tests/.hls-mut-selftest.sh"; cp "$self" "$m"; sed -i.bak -E "$2" "$m"; rm -f "$m.bak"
     if cmp -s "$self" "$m"; then echo "FAIL mutant $1: sed changed nothing"; bad=$((bad+1)); rm -f "$m"; return; fi
     if HLS_HERE="$here" bash "$m" >/dev/null 2>&1; then echo "FAIL mutant $1 survived (GREEN)"; bad=$((bad+1)); else echo "ok   mutant $1 RED"; n=$((n+1)); fi; rm -f "$m"; }
+  _n0=$n
   mutself mutants-in-repo 's/^  mdir="\$tmp\/mut"; mkdir -p "\$mdir\/benchmarks" "\$mdir\/scripts\/tests"; cp -R "\$here\/benchmarks\/eval" "\$mdir\/benchmarks\/eval"/  mdir="$here"/'
+  if [ "$n" -gt "$_n0" ]; then echo "MUTATION-RED: mutants-in-repo"; fi
+  _n0=$n
   mutself guard-removed   's/^guard\(\) \{ local x r;/guard() { return 0; local x r;/'
+  if [ "$n" -gt "$_n0" ]; then echo "MUTATION-RED: guard-removed"; fi
+  _n0=$n
   mutself homebrew-on-path 's/^gpath\(\) \{ echo "\$1:\$sbin/gpath() { echo "$1:\/opt\/homebrew\/bin:$sbin/'
+  if [ "$n" -gt "$_n0" ]; then echo "MUTATION-RED: homebrew-on-path"; fi
   mut dispatch-key-chars 's/re\.sub\(r"\[\^A-Za-z0-9_\.-\]", "\?", s\(v\)\)\[:40\]/s(v)[:40]/'
   mut dispatch-key-cap 's/(re\.sub\(r"\[\^A-Za-z0-9_\.-\]", "\?", s\(v\)\))\[:40\]/\1/'
   mut dispatch-line-cap 's/\)\[:300\] or "tool_use=none"/) or "tool_use=none"/; s/(items 2>\/dev\/null \| tr -d .\\n. \| )cut -c1-300/\1cat/'

@@ -628,6 +628,7 @@ run_mutations() {
     if ! /bin/bash -n "$d/evidence-record.sh" 2>"$d/syntax"; then printf 'ERROR %-26s mutant does not parse: %s\n' "$id" "$(head -1 "$d/syntax")"; bad=$((bad + 1)); continue; fi
     out=$(WIRING_ER_SUBJECT="$d/evidence-record.sh" WIRING_ONLY="$cases" bash "$SELF" 2>&1 </dev/null); base=$?
     if [ "$base" -eq 1 ]; then printf 'RED   %-26s %s\n' "$id" "$(printf '%s\n' "$out" | grep '^  FAIL' | head -1 | cut -c1-140)"; red=$((red + 1))
+      echo "MUTATION-RED: $id"
     else printf 'GREEN %-26s case(s) [%s] still pass: that condition is unguarded\n' "$id" "$cases"; bad=$((bad + 1)); fi
   done <<EOF
 $MUTATIONS

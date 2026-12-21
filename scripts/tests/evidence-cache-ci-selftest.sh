@@ -462,6 +462,7 @@ run_mutations() {
     if ! /bin/bash -n "$d/$fn" 2>"$d/syntax"; then printf 'ERROR %-30s mutant does not parse: %s\n' "$id" "$(head -1 "$d/syntax")"; bad=$((bad + 1)); continue; fi
     out=$(env "$sel=$d/$fn" CICACHE_ONLY="$cases" bash "$SELF" 2>&1 </dev/null); base=$?
     if [ "$base" -eq 1 ]; then printf 'RED   %-30s %s\n' "$id" "$(printf '%s\n' "$out" | grep '^  FAIL' | head -1 | cut -c1-120)"; red=$((red + 1))
+      echo "MUTATION-RED: $id"
     else printf 'GREEN %-30s case(s) [%s] still pass: that condition is unguarded\n' "$id" "$cases"; bad=$((bad + 1)); fi
   done <<EOF
 $MUTATIONS

@@ -201,6 +201,7 @@ ctl_split="$(execs) $(nrec '"source": "rejected"')"
 awk '/src=rejected; rc=1; ev="split attest/ { print "          :"; next } { print }' "$T/er.orig" > "$S/scripts/evidence-record.sh"
 use0 sp8; grep -v 'g-two' "$RES" > "$RES.n" && mv "$RES.n" "$RES"; ers --attest >/dev/null 2>&1
 check "split mutation: control refuses (0 executed, 1 rejected); with the refusal removed gates are EXECUTED, none rejected" "0 1 / yes 0" "$ctl_split / $([ "$(execs)" -gt 0 ] && echo yes || echo no) $(nrec '"source": "rejected"')"
+if [ "$ctl_split / $([ "$(execs)" -gt 0 ] && echo yes || echo no) $(nrec '"source": "rejected"')" = "0 1 / yes 0" ]; then echo "MUTATION-RED: split-refusal-removed"; fi
 cp "$T/er.orig" "$S/scripts/evidence-record.sh"
 
 # ---- executed when it does not: ONE gate (S1, the runner untracked so an edit of it is invisible to git) ---------------
