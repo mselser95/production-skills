@@ -267,3 +267,4 @@ master CI evidence (per-shard results.tsv) when it does.
 | `oracle-selftest.sh` | 195 |
 | `changed-line-coverage-selftest.sh` | 23 |
 | `papers-registry-check-selftest.sh` | 34 |
+| `tmp-hygiene-check-selftest.sh` | 54 |

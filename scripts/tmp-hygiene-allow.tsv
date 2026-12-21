@@ -1,0 +1,113 @@
+# tmp-hygiene allowlist: TEXT false positives of the blunt rule, key + mandatory REASON (rule, file, sha1#n, reason).
+# A comment/doc/echo/regex line that names a pattern but runs nothing. The key hashes the full normalised line; a changed line invalidates its row; a stale row fails.
+mktemp	_shared/probes/bash-portability-selftest.sh	017794ff01d4#1	comment line, not a command
+mktemp	_shared/probes/bash-portability-selftest.sh	1654800f1d84#1	comment line, not a command
+mktemp	_shared/probes/bash-portability-selftest.sh	3aa5a356ff8b#1	comment line, not a command
+mktemp	_shared/probes/gate-hygiene-fitness-selftest.sh	4af2ba36c6cf#1	comment line, not a command
+mktemp	benchmarks/eval/lib/libtests.sh	b31af8520f02#1	comment line, not a command
+mktemp	benchmarks/eval/selftest.sh	6834f39a3acd#1	comment line, not a command
+mktemp	benchmarks/eval/selftest.sh	74d9a170d097#1	comment line, not a command
+mktemp	benchmarks/routing/live-selftest.sh	267bc5a8201e#1	comment line, not a command
+mktemp	benchmarks/routing/selftest.sh	444c4dc647bb#1	comment line, not a command
+mktemp	install.sh	07bf6a67f831#1	comment line, not a command
+mktemp	install.sh	2e9b60d53f77#1	comment line, not a command
+mktemp	install.sh	93a33848eae5#1	comment line, not a command
+mktemp	install.sh	a6615a9d5f12#1	comment line, not a command
+mktemp	prod-new/modules/db-oracle/scripts/oracle-live.sh	983190c8a0ad#1	comment line, not a command
+mktemp	prod-new/modules/db-postgres/db/bootstrap/backup.sh	8212c056fa90#1	comment line, not a command
+mktemp	prod-new/modules/mobile-swift/apps/mobile-swift/gates/in-swift.sh	6ce698e3f021#1	comment line, not a command
+mktemp	prod-new/modules/service-dotnet/scripts/service-dotnet-check.sh	29fa9b6e5ee9#1	comment line, not a command
+mktemp	prod-new/modules/service-dotnet/scripts/service-dotnet-check.sh	2dc7387b9397#1	comment line, not a command
+mktemp	prod-new/modules/service-dotnet/scripts/service-dotnet-check.sh	c1152df4883b#1	comment line, not a command
+mktemp	prod-new/modules/service-dotnet/scripts/tests/service-dotnet-selftest.sh	9a7592fd4077#1	comment line, not a command
+mktemp	prod-new/modules/service-dotnet/template/gates/in-dotnet.sh	7857b516c0ce#1	comment line, not a command
+mktemp	prod-new/modules/service-dotnet/template/gates/in-dotnet.sh	80b4b4d31818#1	comment line, not a command
+mktemp	prod-new/modules/service-dotnet/template/gates/unit-check.sh	29fa9b6e5ee9#1	comment line, not a command
+mktemp	prod-new/modules/service-dotnet/template/gates/unit-check.sh	2dc7387b9397#1	comment line, not a command
+mktemp	prod-new/modules/service-dotnet/template/gates/unit-check.sh	c1152df4883b#1	comment line, not a command
+mktemp	prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest-core.sh	15a4a93ac151#1	comment line, not a command
+mktemp	prod-new/modules/service-elixir/scripts/tests/service-elixir-selftest-core.sh	1bcf22667463#1	comment line, not a command
+mktemp	prod-new/modules/service-php/scripts/tests/service-php-selftest.sh	9a7592fd4077#1	comment line, not a command
+mktemp	prod-new/modules/service-php/template/gates/image.sh	41cff39a0d9b#1	comment line, not a command
+mktemp	prod-new/modules/service-php/template/gates/image.sh	c6884a10f22b#1	comment line, not a command
+mktemp	prod-new/modules/service-php/template/gates/image.sh	c6884a10f22b#2	comment line, not a command
+mktemp	prod-new/modules/service-php/template/gates/in-php.sh	6e19957a7b62#1	comment line, not a command
+mktemp	prod-new/modules/service-php/template/gates/in-php.sh	c0b5829acdfd#1	comment line, not a command
+mktemp	prod-new/modules/service-python/template/gates/in-python.sh	ea421c547ef0#1	comment line, not a command
+mktemp	prod-new/modules/service-ruby/scripts/service-ruby-check.sh	29fa9b6e5ee9#1	comment line, not a command
+mktemp	prod-new/modules/service-ruby/scripts/service-ruby-check.sh	2dc7387b9397#1	comment line, not a command
+mktemp	prod-new/modules/service-ruby/scripts/service-ruby-check.sh	c1152df4883b#1	comment line, not a command
+mktemp	prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	9a7592fd4077#1	comment line, not a command
+mktemp	prod-new/modules/service-ruby/template/gates/in-ruby.sh	04da0c2f6d55#1	comment line, not a command
+mktemp	prod-new/modules/service-ruby/template/gates/in-ruby.sh	6b000575427e#1	comment line, not a command
+mktemp	prod-new/modules/service-ruby/template/gates/live.sh	a0dab4fff6b5#1	comment line, not a command
+mktemp	prod-new/modules/service-ruby/template/gates/live.sh	d63ddefd105e#1	comment line, not a command
+mktemp	prod-new/modules/service-ruby/template/gates/live.sh	d63ddefd105e#2	comment line, not a command
+mktemp	prod-new/modules/service-ruby/template/gates/unit-check.sh	29fa9b6e5ee9#1	comment line, not a command
+mktemp	prod-new/modules/service-ruby/template/gates/unit-check.sh	2dc7387b9397#1	comment line, not a command
+mktemp	prod-new/modules/service-ruby/template/gates/unit-check.sh	c1152df4883b#1	comment line, not a command
+mktemp	prod-new/modules/service-rust/gates/in-rust.sh	589ce0587b69#1	comment line, not a command
+mktemp	prod-new/modules/service-rust/gates/unit-check.sh	2be4928c6472#1	comment line, not a command
+mktemp	prod-new/modules/service-rust/scripts/service-rust-check.sh	2be4928c6472#1	comment line, not a command
+mktemp	scripts/evidence-record.sh	5bf1ebcb6a0b#1	comment line, not a command
+mktemp	scripts/host-live-smoke.sh	ba6c91f97fef#1	comment line, not a command
+mktemp	scripts/land-lock.sh	1d6f519b902f#1	comment line, not a command
+mktemp	scripts/land-lock.sh	47f0c31b22a2#1	comment line, not a command
+mktemp	scripts/private-gocache.sh	a37fe03f0203#1	comment line, not a command
+mktemp	scripts/template-digest.sh	43f41a01e0b4#1	comment line, not a command
+mktemp	scripts/tests/gocache-hygiene-selftest.sh	fd8970c8421d#1	comment line, not a command
+mktemp	scripts/tests/host-live-smoke-selftest.sh	e2c157115599#1	comment line, not a command
+mktemp	scripts/tests/land-lock-selftest.sh	b8b5bc96d6ff#1	comment line, not a command
+mktemp	scripts/tests/land-lock-selftest.sh	e1ecbb5cf47a#1	comment line, not a command
+mktemp	scripts/tests/mutred-ci-evidence-selftest.sh	52871339e656#1	comment line, not a command
+mktemp	scripts/tests/mutred-ci-evidence-selftest.sh	ac9fadaf254d#1	comment line, not a command
+procsub	_shared/probes/destructive-guard-selftest.sh	823fe20e0a43#1	comment line, not a command
+procsub	_shared/probes/destructive-guard-selftest.sh	ba67dcaec9a4#1	comment line, not a command
+procsub	_shared/probes/destructive-guard-selftest.sh	fab740c6ca0c#1	comment line, not a command
+procsub	prod-new/modules/db-mysql/scripts/mysql-check.sh	d4bc3574bda9#1	comment line, not a command
+procsub	prod-new/modules/service-java/template/gradlew	39fab5beda5a#1	comment line, not a command
+procsub	prod-new/modules/service-kotlin/template/gradlew	39fab5beda5a#1	comment line, not a command
+procsub	prod-new/modules/service-scala/template/gradlew	39fab5beda5a#1	comment line, not a command
+procsub	prod-new/template/scripts/tool-install-integrity-fitness.sh	229a154bf04d#1	comment line, not a command
+procsub	scripts/template-workflow-pins.sh	05ca9438a12b#1	comment line, not a command
+tmp	_shared/probes/destructive-guard-sections-selftest.sh	069a30df767a#1	comment line, not a command
+tmp	_shared/probes/destructive-guard-sections-selftest.sh	1eca2ef562ac#1	comment line, not a command
+tmp	_shared/probes/destructive-guard-sections-selftest.sh	1f5a89dca75a#1	comment line, not a command
+tmp	_shared/probes/destructive-guard-sections-selftest.sh	4f50e31d86ae#1	comment line, not a command
+tmp	_shared/probes/destructive-guard-sections-selftest.sh	62689c8d9998#1	comment line, not a command
+tmp	_shared/probes/destructive-guard-sections-selftest.sh	8d435298efee#1	comment line, not a command
+tmp	_shared/probes/destructive-guard-sections-selftest.sh	8e6983767b16#1	comment line, not a command
+tmp	_shared/probes/destructive-guard-sections-selftest.sh	baa2441b4916#1	comment line, not a command
+tmp	_shared/probes/destructive-guard-sections-selftest.sh	be035f8332ce#1	comment line, not a command
+tmp	_shared/probes/destructive-guard-sections-selftest.sh	e8c0b0277dd5#1	comment line, not a command
+tmp	_shared/probes/destructive-guard-sections-selftest.sh	fe81f9703e45#1	comment line, not a command
+tmp	_shared/probes/race-classes-selftest.sh	4471a692f168#1	comment line, not a command
+tmp	benchmarks/eval/hosts/claude.sh	e76bfbe9e0e0#1	comment line, not a command
+tmp	prod-new/modules/db-cassandra/cassandra/bootstrap/lib.sh	887d8328e17e#1	comment line, not a command
+tmp	prod-new/modules/db-mysql/scripts/mysql-live.sh	bf4917f36fc2#1	comment line, not a command
+tmp	prod-new/modules/service-node/template/gates/in-node.sh	1eba7c559987#1	comment line, not a command
+tmp	prod-new/modules/service-node/template/gates/in-node.sh	fb6edfd91151#1	comment line, not a command
+tmp	prod-new/modules/service-ruby/template/gates/in-ruby.sh	4ec7c579f8b0#1	comment line, not a command
+mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	2ef0a3f0692a#1	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
+mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	6c09fbb2d505#1	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
+mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	deca30ab17a5#1	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
+mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	deca30ab17a5#2	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
+mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	fb49f6e93db4#1	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
+mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	fb49f6e93db4#2	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
+mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	ad579f42ae9b#1	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
+mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	ad579f42ae9b#2	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
+mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	4dc8cf09bd6f#1	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
+mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	4dc8cf09bd6f#2	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
+mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	ea275755d01f#1	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
+mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	97d614b22334#1	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
+mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	7fde227b5bac#1	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
+mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	7fde227b5bac#2	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
+mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	27fc75b320f6#1	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
+mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	b52035743c87#1	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
+mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	ac1f133d738e#1	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
+mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	49a7d14fa6a3#1	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
+mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	02f9d0868ad0#1	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
+mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	3af319edd195#1	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
+mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	3af319edd195#2	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
+mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	c4b75224a8b4#1	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
+mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	c4b75224a8b4#2	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
