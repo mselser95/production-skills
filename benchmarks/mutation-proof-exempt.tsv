@@ -6,7 +6,6 @@ _shared/probes/shard-a-selftest.sh	debt	no mutation case in this suite (no plant
 _shared/probes/shard-b-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 _shared/probes/single-suite-run-a-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 _shared/probes/single-suite-run-b-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-_shared/probes/single-suite-run-c-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 _shared/probes/skill-sql-live-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 _shared/probes/skill-weight-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 _shared/probes/skills-static-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
@@ -30,9 +29,6 @@ prod-new/modules/resilience-patterns/scripts/tests/resilience-patterns-selftest.
 prod-new/modules/service-cpp/scripts/tests/service-cpp-a-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 prod-new/modules/service-cpp/scripts/tests/service-cpp-b-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 prod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-prod-new/modules/service-elixir/scripts/tests/service-elixir-b-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-prod-new/modules/service-java/scripts/tests/service-java-a-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-prod-new/modules/service-java/scripts/tests/service-java-b-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 prod-new/modules/service-java/scripts/tests/service-java-c-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-b-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
