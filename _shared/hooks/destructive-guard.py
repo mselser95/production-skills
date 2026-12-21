@@ -1146,7 +1146,6 @@ def check_rm(args, via_xargs, assigned, cwd=None):
 # repository (-C, --git-dir, --work-tree, GIT_DIR, GIT_WORK_TREE) anywhere in its text, nested included.
 # Tracking those is a state machine a review kept breaking, so the guard stops trying: the cwd becomes
 # unknown and an implicit `git push` asks; with a moved repository EVERY `git push` asks.
-_CWD_FLAG_PROGS = ("git", "make", "gmake", "tar", "gtar", "bsdtar", "cmake", "ninja", "cpio", "rsync", "pax", "docker", "npm", "pnpm", "yarn", "cargo", "go", "mvn", "gradle")
 CTX = {"cdx": False, "kcd": False, "kcd_any": False, "git_moved": False, "cwd_moved": False, "sudo": False, "cwd": None, "argv0": ""}
 
 
@@ -3012,6 +3011,29 @@ def inplace_files(prog, args):
     return files
 
 
+_DIRWORD_RE = re.compile(r"(?<![\w./-])(cd|pushd|popd|chdir|chroot)(?![\w-])")
+_CLEAN_CD_RE = re.compile(r"(?:^|[;\n]|&&|\|\|)[ \t]*(?:cd|pushd)[ \t]+(?:-[LPe@]+[ \t]+)*(?:--[ \t]+)?(/[A-Za-z0-9_./+@%,:=-]*)[ \t]*(?=$|[;\n&|])")
+_DIROPT_RE = re.compile(r"(?<![\w-])(?:-[A-Za-z]*[CwW][^\s]*|--[\w-]*(?:dir|cwd)[\w-]*(?:=[^\s]*)?|--prefix(?:=[^\s]*)?|--work-tree(?:=[^\s]*)?|--git-dir(?:=[^\s]*)?|--chdir(?:=[^\s]*)?|-execdir)(?![\w-])")
+_NESTED_SHELL_RE = re.compile(r"(?<![\w./-])(?:sh|bash|zsh|dash|ksh|fish|eval|source|exec)(?![\w-])|(?:^|[\s;&|(){}`'\"])\.(?=\s)")
+_SUBSHELL_RE = re.compile(r"[(`]")
+
+
+def word_changes_dir(w):
+    """p408z: a PARSED word (quotes removed) that names a directory change: a cd-like word or a cwd option."""
+    return bool(_DIRWORD_RE.fullmatch(w) or re.fullmatch(_DIROPT_RE, w) or w == "-execdir")
+
+
+def dirchange_raw(command):
+    """p408z: (cdx, cds_raw): may anything on the line change the directory a relative `>>` target means?
+    cdx is True when the RAW text holds a cd-like word that is not a plain `cd /abs` statement, a cwd option, a nested shell payload, a subshell, a backtick or `$(`.
+    cds_raw is the literal absolute operand of every plain `cd /abs` / `pushd /abs` statement (candidates for the target)."""
+    clean = _CLEAN_CD_RE.findall(command)
+    n_words = len(_DIRWORD_RE.findall(command))
+    n_clean = len(re.findall(r"(?:^|[;\n]|&&|\|\|)[ \t]*(?:cd|pushd)(?![\w-])", command)) if clean else 0
+    cdx = n_words > min(len(clean), n_clean) or bool(_DIROPT_RE.search(command) or _NESTED_SHELL_RE.search(command) or _SUBSHELL_RE.search(command))
+    return cdx, [norm(c) for c in clean]
+
+
 def _append_system_tree(t):
     """p408v4: the system tree a LITERAL `>>` / `&>>` target (variables already resolved) sits under, else None: appending to /etc/sudoers or /etc/hosts is as real a risk as truncating it.
     The set is the one `>` uses (SYSTEM_TREES, minus the scratch trees inside it). A target built at run time is the other rules' business."""
@@ -3019,21 +3041,15 @@ def _append_system_tree(t):
     if nonlit(e):
         return None
     n = norm(e)
-    if not n.startswith("/"):
-        cwd = CTX.get("cwd")
-        if not cwd:  # p408v5: the working directory is unknown (a cd came first): resolve against the LITERAL absolute target of each preceding cd; a cd the guard cannot read, or none seen yet, asks (fail closed, as protected_reason does)
-            cds = CTX.get("cds")
-            if not cds and not CTX.get("cdx"):
-                return "a working directory the guard cannot read"
-            for c in cds or ():
-                if c is not None:
-                    why = _tree_of(norm(os.path.join(c, n)))
-                    if why:
-                        return why
-            if CTX.get("cdx"):  # p408v6: ONE rule: the directory is known only when every change on the line is a single literal absolute cd / pushd operand; any other change asks
-                return "a working directory the guard cannot read"
-            return None
-        n = norm(os.path.join(cwd, n))
+    if not n.startswith("/"):  # p408z: ONE blunt rule. Judge the target against EVERY directory it could mean: the hook's original cwd, the cwd the walk holds, and every literal absolute cd / pushd operand on the line (parsed or read from the raw text); then ask outright when the line holds ANYTHING that might change the directory (CTX["cdx"], set by dirchange_raw / the walk)
+        cands = [c for c in (CTX.get("cwd0"), CTX.get("cwd")) if c] + [c for c in (CTX.get("cds") or ()) if c] + list(CTX.get("cds_raw") or ())
+        for c in cands:
+            why = _tree_of(norm(os.path.join(c, n)))
+            if why:
+                return why
+        if CTX.get("cdx") or not cands:
+            return "a working directory the guard cannot read"
+        return None
     return _tree_of(n)
 
 
@@ -4866,9 +4882,6 @@ def _analyze(text, cwd, depth=0):
             tgt = _cd_literal_target(argv[1:]) if base(argv[0]) != "popd" else None
             CTX.setdefault("cds", []).append(tgt)
             risk = _cd_words_risky(base(argv[0]), argv[1:])
-            nw = _cd_operand_count(argv[1:])
-            if base(argv[0]) != "popd" and (nw > 1 or (nw == 0 and base(argv[0]) == "cd")):  # p408v6: bare cd (HOME) and several operands (zsh's `cd OLD NEW`): the directory is unreadable; the other unreadable operands (`-`, ~user, a relative or run-time one, popd, bare pushd) are kcd_any's (risk 1)
-                CTX["cdx"] = True
             if risk == 1:
                 CTX["kcd_any"] = True
             elif risk == 2:
@@ -4882,8 +4895,9 @@ def _analyze(text, cwd, depth=0):
         if any(t == "--chdir" or t.startswith("--chdir=") for t in seg) or \
                 (argv and base(argv[0]) == "find" and "-execdir" in argv):
             CTX["cdx"] = CTX["cwd_moved"] = True
-        if argv and base(argv[0]) in _CWD_FLAG_PROGS and any(re.fullmatch(r"-[A-Za-z]*C.*", a) or re.match(r"--(directory|chdir|cwd|prefix|work-tree|git-dir)(=|$)", a) for a in argv[1:]):  # p408v6: make -C, tar -C, git -C ...: later words run in another directory
-            CTX["cdx"] = CTX["cwd_moved"] = True
+        for k_, w_ in enumerate(seg):  # p408z: PARSED words (quotes removed): a cd-like word that is not the command word of a cd / pushd with ONE literal absolute operand, or any cwd option, may change the directory
+            if word_changes_dir(w_) and not (k_ == 0 and base(w_) in ("cd", "pushd") and argv and base(argv[0]) == base(w_) and _cd_literal_target(argv[1:]) and _cd_operand_count(argv[1:]) == 1):
+                CTX["cdx"] = True
         if argv and ASSIGN_PLAIN_RE.match(argv[0]) and not argv[1:]:
             continue
         why = check_program(argv, cwd, via_xargs, env)
@@ -5029,14 +5043,15 @@ def decide(command, cwd=None):
     # Raw-text triggers (an EXTRA trigger, ORed with the parsed ones the analysis sets as it walks the command).
     CTX["git_moved"] = bool(re.search(r"GIT_DIR|GIT_WORK_TREE|(?<![\w-])-C(?![\w-])|--git-dir|--work-tree", command))
     CTX["sudo"] = bool(re.search(r"(?<![\w-])(sudo|doas)(?![\w-])", command))
-    CTX["cdx"] = bool(re.search(r"(\(|`)\s*(cd|pushd|popd)(?![\w./-])", command))  # p408v6: a cd inside a ( ) / $( ) / backtick subshell is unreadable (the walk adds the rest)
+    CTX["cwd0"] = cwd  # p408z: the hook's original directory stays a candidate for a relative `>>` target whatever the line does
+    CTX["cdx"], CTX["cds_raw"] = dirchange_raw(command)  # p408z: ONE blunt rule, see dirchange_raw
     CTX["cds"] = []  # p408v5: the literal absolute target (or None) of every cd / pushd / popd walked so far
     CTX["kcd"] = CTX["kcd_any"] = False  # p408t3: set by analyze() from the PARSED cd / pushd / popd words: kcd = lands in /proc or /sys, kcd_any = may land anywhere or cannot be read
     CTX["cwd_moved"] = bool(re.search(r"""(^|[\s;&|(){}`'"\\]|\$\()(cd|pushd|popd)(?![\w./-])""", command)) or "chdir" in command
     # Pass 1 walks the whole command (nested bodies included) and sets the flags; every flag only ADDS asks,
     # so a reason found here is final, and a clean pass 1 is re-run once with the flags it found.
     why = analyze(command, None if CTX["cwd_moved"] else cwd)
-    if why or not (CTX["cwd_moved"] or CTX["git_moved"]):
+    if why or not (CTX["cwd_moved"] or CTX["git_moved"] or CTX["cdx"]):
         return why
     return analyze(command, None if CTX["cwd_moved"] else cwd)
 

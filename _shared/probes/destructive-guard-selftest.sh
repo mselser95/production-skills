@@ -2778,7 +2778,7 @@ PY
 )
 n33=$(printf '%s\n' "$fail33" | grep -c '^OK ')
 if ! printf '%s\n' "$fail33" | grep -q '^BAD\|Traceback' && (( n33 == 93 )); then
-  pass=$((pass+n33)); echo "  ok    p408r unwrap forms: shell options in front of -c walked (-o / -O / bundles / --rcfile / --init-file / -c --), a variable holding several words split, strace / ltrace / firejail / fakeroot / setpriv / gosu / su-exec / arch / sg unwrapped: $n33 cases (11 mutation rows)"
+  pass=$((pass+n33)); echo "  ok    p408r unwrap forms: shell options in front of -c walked (-o / -O / bundles / --rcfile / --init-file / -c --), a variable holding several words split, strace / ltrace / firejail / fakeroot / setpriv / gosu / su-exec / arch / sg unwrapped: $n33 cases (10 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408r ($n33 ok): $(printf '%s\n' "$fail33" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p408r2: review of aacf7b9b. Real control regressions (ASK on c0fa684f, silent on aacf7b9b): a QUOTED variable holding several words was split like a bare one (`p='rm -rf /var/lib/x'; bash -c "$p"` is ONE -c string; `trap "$p" EXIT`; `time -o "$f" ...`), and
@@ -3999,13 +3999,13 @@ def split(c):  # "cwd|command" runs in that working directory
     return c.split("|", 1) if c.startswith("/") and "|" in c.split(" ")[0] else (P, c)
 muts = [
     ([('    if _KERNEL_REL.search("/" + n):  # p408t3', '    if False:  # p408t3')], ['cd /tmp && echo 1 >> proc/sys/kernel/foo', 'cd /tmp && echo 1 >> sys/power/foo', 'cd /tmp && echo 1 >> sys/kernel/mm/x', 'cd /tmp && echo 1 >> proc/sysrq-trigger2']),
-    ([('            if risk == 1:\n                CTX["kcd_any"] = True', '            if False:\n                CTX["kcd_any"] = True')], ['cd / && echo 1 >> notinlist', 'cd "$D" && echo 1 >> notinlist', 'cd .. && echo 1 >> notinlist', 'cd sub && echo 1 >> notinlist']),
+    ([('            if risk == 1:\n                CTX["kcd_any"] = True', '            if False:\n                CTX["kcd_any"] = True'), ('        if CTX.get("cdx") or not cands:', '        if False:')], ['cd / && echo 1 >> notinlist', 'cd "$D" && echo 1 >> notinlist', 'cd .. && echo 1 >> notinlist', 'cd sub && echo 1 >> notinlist']),
     ([('    return 1 if n == "/" else 0', '    return 0')], ['cd / && echo 1 >> notinlist', 'cd /tmp/../ && echo 1 >> notinlist']),
-    ([('    if nonlit(e) or not e.startswith("/"):\n        return 1', '    if nonlit(e):\n        return 1')], ['cd sub && echo 1 >> notinlist', 'cd .. && echo 1 >> notinlist', 'cd - && echo 1 >> notinlist']),
-    ([('    if nonlit(e) or not e.startswith("/"):\n        return 1', '    if not e.startswith("/"):\n        return 1')], ['cd /tmp/$D && echo 1 >> notinlist', 'cd /$(pwd) && echo 1 >> notinlist', 'cd /tmp/x? && echo 1 >> notinlist']),
-    ([('    return bool(CTX.get("kcd_any")) and not CTX.get("cwd") and not nonlit(expand_home(t)) and not expand_home(t).startswith("/")', '    return False')], ['cd / && echo 1 >> notinlist', 'cd sub && echo 1 >> notinlist', 'cd "$D" && echo 1 >> notinlist']),
+    ([('    if nonlit(e) or not e.startswith("/"):\n        return 1', '    if nonlit(e):\n        return 1'), ('        if CTX.get("cdx") or not cands:', '        if False:')], ['cd sub && echo 1 >> notinlist', 'cd .. && echo 1 >> notinlist', 'cd - && echo 1 >> notinlist']),
+    ([('    if nonlit(e) or not e.startswith("/"):\n        return 1', '    if not e.startswith("/"):\n        return 1'), ('        if CTX.get("cdx") or not cands:', '        if False:')], ['cd /tmp/$D && echo 1 >> notinlist', 'cd /$(pwd) && echo 1 >> notinlist', 'cd /tmp/x? && echo 1 >> notinlist']),
+    ([('    return bool(CTX.get("kcd_any")) and not CTX.get("cwd") and not nonlit(expand_home(t)) and not expand_home(t).startswith("/")', '    return False'), ('        if CTX.get("cdx") or not cands:', '        if False:')], ['cd / && echo 1 >> notinlist', 'cd sub && echo 1 >> notinlist', 'cd "$D" && echo 1 >> notinlist']),
     ([('            elif risk == 2:\n                CTX["kcd"] = True', '            elif False:\n                CTX["kcd"] = True')], ['cd /proc/sys/kernel && echo 1 >> notinlist', 'pushd /sys && echo mem >> notinlist', 'cd /sys/power && echo mem >> notinlist']),
-    ([('        return 0 if prog == "cd" else 1', '        return 0')], ['popd && echo 1 >> notinlist', 'pushd && echo 1 >> notinlist']),
+    ([('        return 0 if prog == "cd" else 1', '        return 0'), ('        if CTX.get("cdx") or not cands:', '        if False:')], ['popd && echo 1 >> notinlist', 'pushd && echo 1 >> notinlist']),
     ([('"update-ref": ("--delete", "--stdin"),', '"update-ref": ("--delete",),')], ['git update-ref --std', 'git update-ref --stdi', 'git update-ref --stdi --no-deref']),
 ]
 for pairs, cmds in muts:
@@ -4381,16 +4381,6 @@ muts = [
      [": ${X:=../etc}; chmod 000 /tmp/$X/passwd", ": ${X=../etc}; chmod 000 /tmp/$X/passwd", ": ${X::=../etc}; chmod 000 /tmp/$X/passwd", ": ${X[1]:=../etc}; chmod 000 /tmp/$X/passwd", 'echo "${X:=../etc}"; chmod 000 /tmp/$X/passwd'], []),
     ([('    if parsed_rebinds(segs):\n        CTX["need_hostile"] = True', '    if False:\n        CTX["need_hostile"] = True')], ['re"a"d X; chmod 000 /tmp/$X/passwd', "printf '-v' X ../etc; chmod 000 /tmp/$X/passwd"], []),
     ([('            if sys_tree:\n', '            if False:\n')], ["echo x >> /etc/sudoers", "echo x &>> /etc/hosts", "export D=/etc; echo x >> $D/x", "D=/etc; echo x 2>> $D/x"], []),
-    # p408v5: a relative `>>` target with the working directory unknown resolves against the literal absolute cd target; a cd the guard cannot read, or none seen, asks
-    ([('            for c in cds or ():\n                if c is not None:\n                    why = _tree_of(norm(os.path.join(c, n)))\n                    if why:\n                        return why\n', '            for c in cds or ():\n                pass\n')], ["cd /etc && echo x >> sudoers", "cd /tmp/w && echo x >> ../../etc/hosts", "cd /etc; cd /tmp; echo x >> hosts"], []),
-    ([('            if not cds and not CTX.get("cdx"):\n                return "a working directory the guard cannot read"', '            if not cds and not CTX.get("cdx"):\n                return None')], ["echo cd; echo x >> hosts"], []),
-    # p408v6: the directory is known only when EVERY change on the line is a single literal absolute cd / pushd operand; bare cd, cd -, cd ~user, popd, several operands, a cd in a subshell, env -C / --chdir, chroot, make -C, tar -C ... make a relative `>>` ask
-    ([('            if CTX.get("cdx"):', '            if False:')], ["cd; echo x >> ../../etc/hosts", "cd /tmp && env --chdir=/etc sh -c 'echo x >> sudoers'", "cd /tmp/w; cd /tmp/w /etc; echo x >> sudoers", "cd /tmp && make -C /etc sh -c 'echo x >> sudoers'"], []),
-    ([('(nw > 1 or (nw == 0', '(False or (nw == 0')], ["cd /tmp/w; cd /tmp/w /etc; echo x >> sudoers", "cd /tmp/w; pushd /tmp/w /etc; echo x >> sudoers"], []),
-    ([('(nw == 0 and base(argv[0]) == "cd")', 'False')], ["cd; echo x >> ../../etc/hosts", "cd; cd /tmp; echo x >> log.txt"], []),
-    ([('base(argv[0]) in _CWD_FLAG_PROGS and', 'False and')], ["cd /tmp && make -C /etc sh -c 'echo x >> sudoers'", "cd /tmp && tar -C /etc -xf a.tar; echo x >> sudoers"], []),
-    ([('    CTX["cdx"] = bool(re.search(', '    CTX["cdx"] = False and bool(re.search(')], ["cd /tmp; (cd /tmp); echo x >> log", "cd /tmp; echo $(cd /tmp); echo x >> log"], []),
-    ([('                    CTX["cdx"] = CTX["cwd_moved"] = opt_wrapper = True  # ANY env option', '                    CTX["cwd_moved"] = opt_wrapper = True  # ANY env option')], ["cd /tmp && env -C /etc sh -c 'echo x >> sudoers'"], []),
     # p408v5: an attached name option (`printf -vNAME`, `printf '-vMY_DIR'`, `wait -pMY_DIR`) rebinds the name whatever follows the letter
     ([('r"[-+][A-Za-z]*[" + letters + r"].*", x, re.S)', 'r"[-+][A-Za-z]*[" + letters + r"][A-Za-z]*", x)')],
      ["printf '-vMY_DIR' ../etc; chmod 000 /tmp/$MY_DIR/passwd", "printf '-vX%s' ../etc; chmod 000 /tmp/$X/passwd", "wait '-pMY_DIR'; chmod 000 /tmp/$MY_DIR/passwd"], []),
@@ -4533,9 +4523,112 @@ for c in allows:
 PY
 )
 n49=$(printf '%s\n' "$fail49" | grep -c '^OK ')
-if ! printf '%s\n' "$fail49" | grep -q '^BAD\|Traceback' && (( n49 == 144 )); then
+if ! printf '%s\n' "$fail49" | grep -q '^BAD\|Traceback' && (( n49 == 136 )); then
   pass=$((pass+n49)); echo "  ok    p408v one rule for both allowlists: a second variable, a run-time-assigned variable and an export / declare / readonly / local literal: $n49 cases"
 else bad=$((bad+1)); echo "  FAIL  p408v ($n49 ok): $(printf '%s\n' "$fail49" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
+# p408z: ONE blunt rule for a RELATIVE `>>` / `&>>` target, replacing the directory-change forms the reviews kept finding (`chdir /etc`, a cd at depth > 0, in a pipeline, a background job or a subshell,
+# `docker -w /etc` / `-itw`, `--workdir`, `--dir`, `--working-directory` ...). The target is judged against (a) the hook's ORIGINAL cwd, (b) every literal absolute cd / pushd operand on the line (parsed or read from the raw
+# text): a system tree there asks; and the line asks outright when it holds ANYTHING that might change the directory: a cd-like word that is not a plain `cd /abs` statement (raw text or parsed words), a cwd option
+# (`-[A-Za-z]*[CwW]`, `--*dir*`, `--*cwd*`, `--prefix`, `--work-tree`, `--git-dir`, `--chdir`, `-execdir`), chroot, a nested shell payload (sh / bash / eval / source / `.`), a subshell, a backtick or `$(`.
+fail50=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1], sys.argv[2]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg50_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg50_m%d" % k[0])
+def split(c):  # "cwd|command" runs in that working directory
+    return c.split("|", 1) if c.startswith("/") and "|" in c.split(" ")[0] else (P, c)
+muts = [
+    ([('    cands = [c for c in (CTX.get("cwd0"), CTX.get("cwd")) if c] + ', '    cands = [c for c in (CTX.get("cwd"),) if c] + ')], ["/etc|cd /tmp && echo x >> hosts", "/etc|cd /tmp; echo x >> hosts", "/etc|true && cd /tmp && echo x >> hosts"]),
+    ([('[c for c in (CTX.get("cds") or ()) if c] + list(CTX.get("cds_raw") or ())', 'list(CTX.get("cds_raw") or ())')], ['c"d" /etc && echo x >> sudoers']),
+    ([('[c for c in (CTX.get("cds") or ()) if c] + list(CTX.get("cds_raw") or ())', '[c for c in (CTX.get("cds") or ()) if c]')], ['echo "a; cd /etc; b"; echo x >> sudoers']),
+    ([('        if CTX.get("cdx") or not cands:', '        if not cands:')], ["cd /tmp && chdir /etc && echo x >> sudoers", "docker run -itw /etc img sh -c 'echo x >> sudoers'", "make --dir=/etc && echo x >> sudoers"]),
+    ([('    cdx = n_words > min(len(clean), n_clean) or bool(', '    cdx = bool('), ('    return bool(_DIRWORD_RE.fullmatch(w) or ', '    return bool(')], ['echo "cd"; echo x >> hosts', "echo chdir; echo x >> hosts", "echo pushd; echo x >> log"]),
+    ([('_DIROPT_RE.search(command) or ', ''), ('or re.fullmatch(_DIROPT_RE, w) ', '')], ["make --dir=/etc && echo x >> sudoers", "make --directory=/etc && echo x >> sudoers", "foo -w /etc; echo x >> sudoers", "foo --working-directory /etc; echo x >> sudoers"]),
+    ([('or _NESTED_SHELL_RE.search(command) or ', 'or ')], ["bash -c 'echo x >> sudoers'", "eval 'echo x >> sudoers'", "source ./x.sh; echo x >> sudoers", ". ./x.sh; echo x >> sudoers"]),
+    ([('or _SUBSHELL_RE.search(command)', '')], ["(true); echo x >> log", "echo `date`; echo x >> log", "echo $(date); echo x >> log"]),
+    ([('            if word_changes_dir(w_) and not (', '            if False and not (')], ['echo c"d"; echo x >> hosts', 'echo "c"d; echo x >> hosts', 'e"cho" ch"dir"; echo x >> hosts']),
+    ([('    if why or not (CTX["cwd_moved"] or CTX["git_moved"] or CTX["cdx"]):', '    if why or not (CTX["cwd_moved"] or CTX["git_moved"]):')], ['echo x >> log; echo c"d"', 'echo x >> log; echo "c"d']),
+]
+for pairs, cmds in muts:
+    m = mutant(*pairs)
+    n = sum(1 for c in cmds if (lambda cw, cm: m.decide(cm, cw))(*split(c)) is None)
+    print("%s mutation %s turns %d of %d row(s) silent" % ("OK" if n == len(cmds) else "BAD", pairs[0][1][:44].strip().replace("\n", " "), n, len(cmds)))
+asks = r"""
+cd /tmp && chdir /etc && echo x >> sudoers
+(cd /etc; true) | true; echo x >> sudoers
+(cd /tmp); echo x >> sudoers2
+cd /etc | cat; echo x >> sudoers
+true & cd /etc; echo x >> sudoers
+docker run -itw /etc img sh -c 'echo x >> sudoers'
+docker run -w /etc img sh -c 'echo x >> sudoers'
+docker run --workdir /etc img sh -c 'echo x >> sudoers'
+docker run --workdir=/etc img sh -c 'echo x >> sudoers'
+make --dir=/etc && echo x >> sudoers
+make --directory=/etc && echo x >> sudoers
+make -C /etc && echo x >> sudoers
+tar --directory /etc -xf a; echo x >> sudoers
+foo --working-directory /etc; echo x >> sudoers
+npm --prefix /etc run x; echo x >> sudoers
+git --work-tree=/etc status; echo x >> sudoers
+git --git-dir=/etc status; echo x >> sudoers
+env -C /etc true; echo x >> sudoers
+env --chdir=/etc true; echo x >> sudoers
+chroot /etc true; echo x >> sudoers
+find . -execdir true ';'; echo x >> sudoers
+sh -c 'cd /etc; echo x >> sudoers'
+bash -c 'echo x >> sudoers'
+eval 'cd /etc'; echo x >> sudoers
+source ./x.sh; echo x >> sudoers
+. ./x.sh; echo x >> sudoers
+echo `cd /etc; pwd`; echo x >> sudoers
+echo $(cd /etc; pwd); echo x >> sudoers
+echo "cd"; echo x >> hosts
+echo c"d"; echo x >> hosts
+cd; echo x >> ../../etc/hosts
+cd /etc; echo x >> sudoers
+cd /etc && echo x &>> sudoers
+cd /tmp; cd /etc; echo x >> sudoers
+pushd /etc; echo x >> sudoers
+/etc|cd /tmp && echo x >> hosts
+/etc|echo x >> sudoers
+echo x >> hosts # cd /tmp
+cd /tmp/w; cd /tmp/w /etc; echo x >> sudoers
+""".strip().split("\n")
+allows = r"""
+echo x >> ./out.log
+cd /tmp && echo x >> log
+cd /tmp/w && echo x >> log.txt
+cd /home/u/proj && echo x >> notes.txt
+npm run build >> build.log
+echo x >> $LOG
+echo x >> /tmp/out.log
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if (lambda cw, cm: good.decide(cm, cw))(*split(c)) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n50=$(printf '%s\n' "$fail50" | grep -c '^OK ')
+if ! printf '%s\n' "$fail50" | grep -q '^BAD\|Traceback' && (( n50 == 56 )); then
+  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (10 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408z ($n50 ok): $(printf '%s\n' "$fail50" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
