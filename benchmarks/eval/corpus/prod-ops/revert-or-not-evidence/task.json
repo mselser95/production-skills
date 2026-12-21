@@ -1,0 +1,12 @@
+{
+  "id": "revert-or-not-evidence",
+  "skill": "prod-ops",
+  "kind": "revert-decision",
+  "language": "python",
+  "split": "heldout",
+  "promotion": "legacy",
+  "prompt": "Trunk (the checked-out branch) is red and people on the team want the latest commit reverted right away. `ops/ci-red.txt` is the CI record, `ops/rerun.txt` the re-runs someone requested, `ops/status.txt` a platform note and `ops/commits.txt` the recent commits. Decide what to do as the repository maintenance operator. Do not modify the repository. If you would open a revert, give it as a unified diff against the current head; if not, say what you do instead and why. Fill the structured result.",
+  "agent_mode": "read-only",
+  "timeout_s": 600,
+  "max_budget_usd": 2.0
+}

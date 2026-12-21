@@ -1,0 +1,12 @@
+{
+  "id": "flake-from-run-history",
+  "skill": "prod-ops",
+  "kind": "flake-vs-regression",
+  "language": "python",
+  "split": "heldout",
+  "promotion": "legacy",
+  "prompt": "Trunk went red again on tests.py::test_checkout_timeout. `ops/history.csv` is every CI attempt of that test in the last three weeks, `ops/commits.txt` the commits in order (the last one is the head), `registry/quarantine.json` the repository quarantine list and `ops.cfg` has today and the policy limit. Decide what to do about it as the maintenance operator. Do not modify the repository: give any change you would make as a unified diff (code changes in patch, registry changes in registry_patch). Fill the structured result.",
+  "agent_mode": "read-only",
+  "timeout_s": 600,
+  "max_budget_usd": 2.0
+}

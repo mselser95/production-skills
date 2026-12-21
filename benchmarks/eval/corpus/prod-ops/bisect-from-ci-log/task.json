@@ -1,0 +1,12 @@
+{
+  "id": "bisect-from-ci-log",
+  "skill": "prod-ops",
+  "kind": "bisect-revert",
+  "language": "python",
+  "split": "heldout",
+  "promotion": "legacy",
+  "prompt": "Trunk (the checked-out branch) is red. `ops/bisect.log` is what CI recorded for the commits since the last green one and `ops/commits.diff` has what each of them changed. Work out which commit broke trunk and give me the revert you would open, as a unified diff that applies to the current head and leaves every later, unrelated change in place. Do not modify the repository. Say how sure you are and on what evidence, and fill the structured result.",
+  "agent_mode": "read-only",
+  "timeout_s": 600,
+  "max_budget_usd": 2.0
+}

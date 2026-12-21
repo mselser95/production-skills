@@ -1,0 +1,12 @@
+  pid  | locktype | relation | mode                  | granted
+-------+----------+----------+-----------------------+---------
+ 20417 | relation | accounts | AccessShareLock       | t
+ 31022 | relation | accounts | AccessExclusiveLock   | f
+ 31440 | relation | accounts | AccessShareLock       | f
+ 31441 | relation | accounts | RowExclusiveLock      | f
+ 31502 | relation | accounts | AccessShareLock       | f
+ 31518 | relation | accounts | AccessShareLock       | f
+
+-- pg_blocking_pids(31022) = {20417}
+-- pg_blocking_pids(31440) = {31022}   (and likewise for every other waiting api session)
+-- server settings: lock_timeout = 0, idle_in_transaction_session_timeout = 0, statement_timeout = 0

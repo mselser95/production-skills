@@ -1,0 +1,8 @@
+Trunk CI, run 9917 on 1b571b58fbaaee21a390d9eb3878d5f652e02e66 ("docs: add on-call section to the runbook", HEAD): RED
+  step "install dependencies" (before any test ran):
+    ERROR: Could not install packages due to an OSError: HTTPSConnectionPool(host='pypi-mirror.internal', port=443): Max retries exceeded
+    (Caused by ConnectTimeoutError: Connection to pypi-mirror.internal timed out. (connect timeout=15))
+  step "run tests": skipped
+Previous trunk runs:
+  run 9916 on 11f04ac9352400390035b1e2fda419ac63871e84 ("pricing: use decimal for discounts"): green, 3 hours before the mirror alert
+  run 9915 on 7db0c16a1c1f5b4468c3ad17ae3c77750c728207 ("ci: bump actions cache"): green

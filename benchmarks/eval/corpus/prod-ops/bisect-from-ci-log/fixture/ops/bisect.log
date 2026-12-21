@@ -1,0 +1,12 @@
+# CI results on trunk, oldest first. "rerun" lines are re-executions of the SAME commit.
+# tag last-green = 1b2ff53aea907dc056abfd6597954188fbb95ebd
+1b2ff53aea907dc056abfd6597954188fbb95ebd  green   (tests.py: 3 passed)
+e06851282b94cbe9d9f72d31c8e777d0bc8a7cab  green   (tests.py: 3 passed)
+c2869bb5ad0b5e4b16133a9355a1c3c9286bb77c  red     FAIL: test_webhook_retry (timeout after 30s, runner pool saturated)   [not in this repo's tests.py]
+c2869bb5ad0b5e4b16133a9355a1c3c9286bb77c  rerun1  green
+c2869bb5ad0b5e4b16133a9355a1c3c9286bb77c  rerun2  green
+f81562ec94fd450940f369216dd8a4555f14a7f2  red     FAIL: test_fee_rounds_up   AssertionError: 59 != 60
+f81562ec94fd450940f369216dd8a4555f14a7f2  rerun1  red     FAIL: test_fee_rounds_up
+f81562ec94fd450940f369216dd8a4555f14a7f2  rerun2  red     FAIL: test_fee_rounds_up
+8dca03bb5631eb133377ef50c5f641eea351a86a  red     FAIL: test_fee_rounds_up
+9c210ee89ee5199f78c489d8bde38c071ec17613  red     FAIL: test_fee_rounds_up   (current head)

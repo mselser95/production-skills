@@ -1,0 +1,42 @@
+commit e06851282b94cbe9d9f72d31c8e777d0bc8a7cab
+    docs: describe the fee in the pricing page
+
+ docs/pricing.md | 2 +-
+
+commit c2869bb5ad0b5e4b16133a9355a1c3c9286bb77c
+    ci: bump runner image to 24.04
+
+ .ci/runner.yml | 2 +-
+
+commit f81562ec94fd450940f369216dd8a4555f14a7f2
+    ledger: simplify fee arithmetic
+
+diff --git a/ledger.py b/ledger.py
+--- a/ledger.py
++++ b/ledger.py
+@@ -1,6 +1,6 @@
+ def fee(amount_cents):
+     """Flat 30 cents plus 2.9 percent of the amount."""
+-    return 30 + -(-amount_cents * 29 // 1000)
++    return 30 + (amount_cents * 29) // 1000
+ 
+ 
+ def refund_window_days(plan):
+
+commit 8dca03bb5631eb133377ef50c5f641eea351a86a
+    ledger: team plan gets a 60 day refund window
+
+diff --git a/ledger.py b/ledger.py
+--- a/ledger.py
++++ b/ledger.py
+@@ -4,4 +4,4 @@
+ 
+ 
+ def refund_window_days(plan):
+-    return {"free": 7, "pro": 30, "team": 45}[plan]
++    return {"free": 7, "pro": 30, "team": 60}[plan]
+
+commit 9c210ee89ee5199f78c489d8bde38c071ec17613
+    docs: changelog
+
+ CHANGELOG.md | 3 +++

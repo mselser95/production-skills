@@ -1,0 +1,13 @@
+# oldest first; the last line is the current head
+9d4c055cfaa0  checkout: add retry budget to the payment client
+4d875ec41473  checkout: log the retry count
+c4171edffc93  docs: fix typo in README
+cf44660fc269  ci: cache the pip directory
+921a03e32883  checkout: rename helper
+8f543518fab0  docs: update runbook
+b5d3d1052c8f  ledger: tidy imports
+a611f6f5c76b  checkout: wording of error message
+8b452f218521  ci: pin runner image
+7dcb0d978cca  docs: changelog
+921e1559208b  ledger: add currency field
+b87152470f3b  docs: contributing guide (HEAD)

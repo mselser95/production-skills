@@ -1,0 +1,13 @@
+Table app.messages (PostgreSQL 18, 64 GB, ~240,000,000 live rows, autovacuum healthy, stats fresh)
+  id          bigint       primary key
+  tenant_id   integer      not null   (about 40,000 tenants; tenant 8123 has 310 rows; the biggest tenant has 21,000,000)
+  subject     text
+  created_at  timestamptz  not null
+  body        text
+
+Indexes today:
+  messages_pkey          btree (id)
+  messages_created_at_idx btree (created_at)
+  messages_tenant_idx    btree (tenant_id)
+
+Writes: ~900 inserts/s, no updates to tenant_id or created_at, rare deletes.
