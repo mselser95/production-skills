@@ -4306,3 +4306,21 @@ Source: commit subjects of each sha below (all verified present with `git cat-fi
 - p410 5df69462 -> 56461fdb (subjects): 3 vacuous cases (`$(...)` in a check name resets `$?`) replaced; the one on ORIGIN/MASTER (artifact-secret-scan-selftest.sh:87, upload-artifact wiring check) restored verbatim, strict replacement added as a NEW case. Owner decision pending (tmp/p410-owner-vacuous.md). (brief) gitleaks 8.21.2 ignores `disabledRules` (repo does not use it). (brief)
 - Trial train v3 (brief): all green with p405 last + 16 allow rows (tmp/p405-landing-rows.tsv); portable GREPQ check (gate-hygiene is blind on macOS for GREPQ-UNDER-PIPEFAIL) over 37 changed shell files: 0.
 - Validators OK (brief): p411 b9d8575a, p412 c2e36f6f (0 leaks in 90 random signals), p390 2a29aaa0, p406b d5999c06, p385 4591058c.
+
+## Batch 99 (2026-12-21) — trial train v4, parser item 2, directory rules, new tools, docs, owner questions
+Source: dispatch brief; all branches unpushed, parked for the landing train. (brief)
+- Trial train v4 (12 branches including the guard stack): no code conflicts. Findings: duplicate rows when unioning mutation-baseline; mutation-sanity misread p410's label-first helper (fixed in p411 at ad2dee54); 47 GREPQ-under-pipefail hits in the stack's guard selftest; the shell-diff ratchet empties after landing. (brief)
+- p403b 59e0830e: per-process stub logs, no torn records. (brief)
+- Parser (p414): item 1, the exact `"$( ... )"` reader, dropped after 6 HIGH review findings and 0 gain once shrunk. Item 2, backslash-newline splice-once at hook entry, ba41bf5a: held-out asks 468 -> 459. (brief)
+- Guard stack directory rules (p408v): tar with any directory option asks. Package runners went through 6 review rounds and ended on a per-runner allowlist plus an option allowlist and a fixed `run` script set (in progress). (brief)
+- New tools (brief):
+  - p415 1e24acc5: duplicate-row gate in mutation-baseline.
+  - p416 aa0d8608/19e65046/82fb3133: gate-hygiene full scope with ratchet, plus the repo's gates using it.
+  - p425 4f0064e6: 21 shipped-template hits fixed; 1 ratchet row left, needs owner approval.
+  - p419 8469bb84: guard latency. p99 in-process 0.5 -> 3.6 ms; cold start 35 -> 94 ms (debt).
+  - p421 c168d983: runtime sed no-op shim. Sweep found 2 real no-ops in existing tests (doc-templates-selftest:104, card-coverage-selftest:121); owner approval needed.
+  - p423 82934439: metamorphic guard test, 0 real bypasses.
+  - p424 1e90dcc9/9a817c8c: scanner rules for URL userinfo (incl. empty user) and 64-hex keys. Precision 107 -> 107, 0 new. Recall on 15 novel probes 7 -> 10; redesign in progress.
+- Docs (brief): p413 bdc6b5a1 lessons note; p418 66c530c6 LangSec papers note; p420 2f3bf260 ADR-0002 guard+sandbox (proposed).
+- Lesson: every second reader of the same text is a bypass source. After a third review round on one command family, switch to an allowlist.
+- Owner questions pending: the session list; top 5: p347 red-fix run, guard stack landing, false-ask acceptance, ADR-0002 + sandbox, existing-test edits. (brief)
