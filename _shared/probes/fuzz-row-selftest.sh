@@ -117,33 +117,36 @@ sys.stdout.write(b.replace(o,os.environ["NEW"]))')" || { echo "  FAIL mutation a
   [[ "$m" != "$block_real" ]] || { echo "  FAIL mutation left the block identical: $1" >&2; failures=$((failures+1)); return 1; }
   block="${m//-fuzztime=3s/-fuzztime=1s}"   # a 1 s fuzz keeps the mutant scenarios cheap; the rule under mutation is unaffected
 }
-expect_red() { # expect_red <label> <verdict> [substring] : the scenario's real expectation must NOT hold on the mutant
-  local pf="$failures"
-  expect "$@" 2>/dev/null
-  if [[ "$failures" -eq "$pf" ]]; then echo "  FAIL mutation '$1' is not RED: the mutant still satisfies the fixture (row: $ROW)" >&2
-  else failures=$pf; CASES=$((CASES+1)); echo "  ok   mutation RED: $1"; fi
+expect_red() { # expect_red <label> <real-verdict> <real-substring> <mutant-verdict> <mutant-substring> : the mutant must print ITS OWN weakened verdict; a crash or a blank row proves nothing
+  if [[ "${ROW#*|}" != "$4|"* ]] || ! grep -qF -- "$5" <<<"$ROW"; then
+    echo "  FAIL mutation '$1' not the weakened verdict: want $4 with '$5', row is '${ROW:-<none>}'" >&2; failures=$((failures+1)); return
+  fi
+  if [[ "${ROW#*|}" == "$2|"* ]] && grep -qF -- "$3" <<<"$ROW"; then
+    echo "  FAIL mutation '$1' is not RED: the mutant still satisfies the fixture (row: $ROW)" >&2; failures=$((failures+1)); return
+  fi
+  CASES=$((CASES+1)); echo "  ok   mutation RED: $1"
 }
 scenario "M1. mutation: the 'fuzz: elapsed' requirement dropped -> scenario F must go RED"
 if mutate_block " || ! grep -q 'fuzz: elapsed' <<<\"\$fout\"" ""; then
   d="$work/m1"; mk "$d"; mkdir "$d/a"; fz a FuzzA > "$d/a/a_test.go"; run "$d" 1
-  expect_red "elapsed check removed: F still FAILs" FAIL "never ran a fuzz iteration"
+  expect_red "elapsed check removed: F still FAILs" FAIL "never ran a fuzz iteration" PASS "1 target(s)"
 fi
 scenario "M2. mutation: pairs collapsed to the first package (the old head -1 defect) -> scenario B must go RED"
 if mutate_block "xargs -n1 dirname 2>/dev/null | sort -u)" "xargs -n1 dirname 2>/dev/null | sort -u | head -1)"; then
   d="$work/m2"; mk "$d"; mkdir "$d/a" "$d/b"; fz a FuzzX > "$d/a/a_test.go"; fz b FuzzX > "$d/b/b_test.go"; run "$d"
-  expect_red "first-package-only: B still fuzzes both" PASS "2 target(s)"
+  expect_red "first-package-only: B still fuzzes both" PASS "2 target(s)" PASS "1 target(s)"
 fi
 scenario "M3. mutation: the toolchain-listing gate skipped -> scenario E must go RED"
 if mutate_block 'if ! grep -qx "$f" <<<"$listed"; then' 'if false; then'; then
   d="$work/m3"; mk "$d"; mkdir "$d/a"; fz a FuzzA > "$d/a/a_test.go"
   printf '// func FuzzGone(f *testing.F) was deleted\n' >> "$d/a/a_test.go"; run "$d"
-  expect_red "listing gate skipped: E still names FuzzGone" FAIL "FuzzGone"
+  expect_red "listing gate skipped: E still names FuzzGone" FAIL "FuzzGone" FAIL "1 of 2 target(s) failed"
 fi
 scenario "M4. mutation: nested-module exclusion skipped -> scenario G must go RED"
 if mutate_block '[[ "$tf" == "$nm"/* ]] && continue 2' ':'; then
   d="$work/m4"; mk "$d"; mkdir -p "$d/a" "$d/sub/y"; fz a FuzzA > "$d/a/a_test.go"
   mk "$d/sub"; fz y FuzzNested > "$d/sub/y/y_test.go"; run "$d"
-  expect_red "nested module counted: G still sees one target" PASS "1 target(s)"
+  expect_red "nested module counted: G still sees one target" PASS "1 target(s)" FAIL "FuzzNested"
 fi
 block="$block_real"
 

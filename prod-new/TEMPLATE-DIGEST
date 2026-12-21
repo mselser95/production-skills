@@ -7,8 +7,8 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: ccba18b99c55eaf48c3ecbf1824fe35414cfc909fd518f37ea874bec63d375c4
-short: ccba18b99c55
+digest: c16ef3830f2b473f4e99c5e17caf64caf7538f814e01712723034b5fc4f76690
+short: c16ef3830f2b
 files: 66
 per_file:
   benchmarks/load/loadgen.go: 4cf5d2a010c986c1397a000b57d5f67ec123895b1561bb858355224d64307856
@@ -36,7 +36,7 @@ per_file:
   scripts/stamp-template-provenance.sh: 00f1092ba4d282396096b9c374a8f6092059350807ce5d5ae3cebeaad4673aa7
   scripts/tests/acceptance-audit-selftest.sh: 43e64eea5587f7c9b36f4e912661861e8287a21e92ee203275983da390506483
   scripts/tests/acceptance-coverage-selftest.sh: abb710964fcfb4f49e7b5eb8e13ab5344b871ebf6ead218b842276b3334868b7
-  scripts/tests/acceptance-gap-selftest.sh: d681c25d93da01aa775c1f58a49e8d186f6271682ef53a8fc5697bcf6656b9ed
+  scripts/tests/acceptance-gap-selftest.sh: aeac09fe71721c584b4c1df0948a5a60a75561d6bd1edde6e45e12b6c606b2eb
   scripts/tests/actionlint-fitness-selftest.sh: 007a6ffa11691719cf1013e34643df49ad99e63436b44d9d9d4e14df768ffee0
   scripts/tests/actions-pinned-fitness-selftest.sh: b7e6be78ee72f0afec1ccd2881258a21de75e64bcafc7148e5ea4e60d0efa214
   scripts/tests/changed-line-coverage-golden/base-missing.golden: 799d0725ce6b222f6492fa1edfa3cc3bf21f8e8f6078897fdcee20a92deb313a
@@ -45,14 +45,14 @@ per_file:
   scripts/tests/changed-line-coverage-golden/normal.golden: 76053e9e174eefd50569cff0b274615b77b550f4e593dbef981b060d9856ad9c
   scripts/tests/changed-line-coverage-golden/profile-missing.golden: 5ab4818318c592b2a149d2c667d0b3e7fdf155a7b5388f34ceda3a05f19939c0
   scripts/tests/changed-line-coverage-selftest.sh: ca99fcd66a0a4d70bc193a19da64c6df8c5cc7a90965eb9335877ff191da8b59
-  scripts/tests/check-registries-selftest.sh: 58c68598c044fee6590b035e9d21bdd03afc6a91329b75dbb84fc78716ab1d76
+  scripts/tests/check-registries-selftest.sh: 00a0229bee6f739a1accff7f9da841ffdec6340405a6c6dcbd7765f188cec879
   scripts/tests/check-template-drift-selftest.sh: e8e02094e6e6a14f09c621e295ddcf371a9ff0449e4e1ad0c3b2337035ceeeb7
   scripts/tests/checkout-persist-fitness-selftest.sh: ff091e3b5994f99085197108b3670c03f31cc532a48f9bf757ff5c6fc8974569
   scripts/tests/coverage-ratchet-selftest.sh: 945c4f2a05232fc5cbc758294aa111fbf5bbb2e7f74f3a90dc2eb430491b2011
   scripts/tests/dependabot-coverage-fitness-selftest.sh: 852584ef676e2742571a064a9a950bc02919b1f7a309b00dc4acadd9c929f37b
   scripts/tests/dependabot-schema-selftest.sh: 129f263d2af7d3e2bc31fa8cabfa3453e532af789fce440e79bc79095dc5b8a5
   scripts/tests/error-handling-fitness-selftest.sh: acc1c954c6c64770dd6b71a818045d5eec32e0f86f257d42e1ee461975ea41fb
-  scripts/tests/gate-run-selftest.sh: 27d638eba9d9da3434ff1b5aa50dbb15b9e464ba98a5544a438e8612f6df4ac0
+  scripts/tests/gate-run-selftest.sh: ccf261c68d5edfdafc98c078a6bcae6e79f818b7c3fd1e47c78780bc891d3b16
   scripts/tests/image-pinned-fitness-selftest.sh: 7df9711d7cc76b3e022ecdf6bf397f29422e92ae9637d566ad01ff47fdb01897
   scripts/tests/kill-durability-state-selftest.sh: 1b7e76d14713cafddeaf627fcd9da2bc0ccb07c5617d42ed5d9bc8676ba695ba
   scripts/tests/load-rows-selftest.sh: e55fdf4b3d9ceb4d11c18d8e3c934c5ba304b3859998d73b9a8c2ede0bb2664f

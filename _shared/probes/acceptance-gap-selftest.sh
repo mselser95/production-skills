@@ -67,19 +67,19 @@ open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))'; then
   if cmp -s "$probe" "$out"; then echo "FAIL [mutation $name]: mutated copy is identical"; bad=$((bad + 1)); return 1; fi
   echo "$out"
 }
-mut_red() { # name want_rc needle old new -- args : the mutant must NOT satisfy what the real probe satisfies
-  local name="$1" want="$2" needle="$3" old="$4" new="$5"; shift 5
-  local m out rc; m=$(mutate_probe "$name" "$old" "$new") || return 0
+mut_red() { # name real_needle mut_rc mut_needle old new -- args : the mutant must print ITS OWN weakened verdict (rc + needle) and not the real gate's needle; a crash or syntax error proves nothing
+  local name="$1" needle="$2" mrc="$3" mneedle="$4" old="$5" new="$6"; shift 6
+  local m out rc; m=$(mutate_probe "$name" "$old" "$new") || { echo "$m"; bad=$((bad + 1)); return 0; }
   out="$(bash "$m" "$@" 2>&1)"; rc=$?
-  if [[ $rc -eq $want && "$out" == *"$needle"* ]]; then echo "FAIL [mutation $name]: mutant still satisfies the fixture (not RED)"; bad=$((bad + 1))
-  else pass=$((pass + 1)); fi
+  if [[ $rc -eq $mrc && "$out" == *"$mneedle"* && "$out" != *"$needle"* ]]; then pass=$((pass + 1))
+  else echo "FAIL [mutation $name]: mutant did not show the weakened verdict (rc=$rc want=$mrc, wanted '$mneedle' and not '$needle'): $out"; bad=$((bad + 1)); fi
 }
 V_ONE_FAIL_H_ONE=$(res h_1p "AC-05 PASS" "AC-06 FAIL" "AC-07 FAIL" "AC-08 FAIL")
-mut_red "dropping the held-out-failure-over-green-visible clause" 1 "verdict=BLOCKER" \
+mut_red "dropping the held-out-failure-over-green-visible clause" "verdict=BLOCKER" 0 "held_out 3/4 gap=1.00 verdict=OK" \
   "blocker = gap_num > b or (a == b and c < dd)" "blocker = gap_num > b" "$spec" "$V_OK" "$H_ONE_FAIL"
-mut_red "a gap far above the allowance still blocks (threshold widened)" 1 "verdict=BLOCKER" \
+mut_red "a gap far above the allowance still blocks (threshold widened)" "verdict=BLOCKER" 0 "held_out 1/4 gap=2.00 verdict=OK" \
   "blocker = gap_num > b or" "blocker = gap_num > 99 * b or" "$spec" "$V_ONE_FAIL" "$V_ONE_FAIL_H_ONE"
-mut_red "a visible id in the held-out file is refused (lane check skipped)" 2 "wrong results file" \
+mut_red "a visible id in the held-out file is refused (lane check skipped)" "wrong results file" 0 "verdict=OK" \
   "if lane[cid] != want:" "if False:" "$spec" "$V_OK" "$H_WRONG"
 
 if (( pass == 0 )); then echo "acceptance-gap selftest: ZERO cases ran"; exit 1; fi

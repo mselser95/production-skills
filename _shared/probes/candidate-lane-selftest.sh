@@ -129,30 +129,31 @@ open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$b
   fi
   blk="$out"
 }
-red() { # red <label> <fixture-dir> <glob the REAL probe satisfies> : the mutant must not satisfy it
+red() { # red <label> <fixture-dir> <glob the REAL probe satisfies> <glob the weakened probe must print> : the mutant must show its OWN verdict; a crash or a blank line proves nothing
   n=$((n+1)); local o; o=$(run "$2")
-  # shellcheck disable=SC2053  # $3 is a glob on purpose
-  if [[ "$o" == $3 ]]; then bad "mutation $1 not RED: mutant still satisfies the fixture, got: $o"; fi
+  # shellcheck disable=SC2053  # $3 and $4 are globs on purpose
+  if [[ "$o" == $3 ]]; then bad "mutation $1 not RED: mutant still satisfies the fixture, got: $o"
+  elif [[ "$o" != $4 ]]; then bad "mutation $1 not the weakened verdict (crash or other output), got: $o"; fi
 }
 # m1: the per-file tag check removed -> scenario a (an untagged candidate must FAIL naming the file) goes RED
 if mut_blk no-tag-check 'if ! grep -qE "$cand_tag" "$cf" 2>/dev/null; then' 'if false; then'; then
   d=$(mk); w "$d/pkg/cand_test.go" '// provenance: candidate (TTL: 90d)' 'package pkg'
-  red "no-tag-check" "$d" '*" FAIL "*cand_test.go*'
+  red "no-tag-check" "$d" '* FAIL *cand_test.go*' '* PASS *'
 fi
 # m2: a negated tag counted as a tag -> scenario c2 (`!candidate` must not segregate) goes RED
 if mut_blk negation-allowed '(.*[^[:alnum:]_!])?candidate' '(.*[^[:alnum:]_])?candidate'; then
   d=$(mk); w "$d/pkg/n_test.go" '//go:build !candidate' '// provenance: candidate' 'package pkg'
-  red "negation-allowed" "$d" '*" FAIL "*'
+  red "negation-allowed" "$d" '* FAIL *' '* PASS *'
 fi
 # m3: the `;` header suffix dropped -> the `candidate; ttl` shape (PS-8) is no longer seen and the row says NA instead of FAIL
 if mut_blk semicolon-header '[(,;:.]' '[(,:.]'; then
   d=$(mk); w "$d/pkg/x_test.go" '// provenance: candidate; ttl: 2027-01-08; pinning: false' 'package pkg'
-  red "semicolon-header" "$d" '*" FAIL "*x_test.go*'
+  red "semicolon-header" "$d" '* FAIL *x_test.go*' '* NA *'
 fi
 # m4: vendored trees no longer excluded (the exclude list emptied) -> scenario g1 (nested candidates ignored) goes RED
 if mut_blk no-excludes '${PROBE_GREP_EXCLUDES[@]+"${PROBE_GREP_EXCLUDES[@]}"}' ''; then
   d=$(mk); mkdir -p "$d/vendor/m"; w "$d/vendor/m/n_test.go" '// provenance: candidate' 'package pkg'; w "$d/pkg/ok_test.go" 'package pkg'
-  red "no-excludes" "$d" '*" NA "*'
+  red "no-excludes" "$d" '* NA *' '* FAIL *vendor/m/n_test.go*'
 fi
 blk="$blk_real"
 
