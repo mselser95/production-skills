@@ -5,6 +5,9 @@
 #   heavy class comes from suite-inputs.tsv (tool:docker) and from prepush-host-needs.tsv; a docker run reached through a script the
 #   suite calls is judged; a docker run inside a quoted string or a comment is not; no wrapper in the repo = wrapper rule off.
 #   MUTATIONS: per rule a copy of the checker with that rule disabled passes the fixture that breaks it (RED because of the rule).
+#   RATCHET (p592): a violation in the baseline is green; a NEW one is RED; a baseline entry that no longer occurs is RED (STALE);
+#   --update-baseline drops stale entries and REFUSES while there is a new finding (baseline untouched); keys carry no line number.
+#   STRINGS: a docker run on a line inside a multi-line quoted string or a heredoc body is content, not a command.
 # One line per case, then "N ok, M failed". Exit 0 | 1.
 # provenance: candidate (ttl 2027-06-30) -- pinning: false; the rule is LAND.md prose, fixtures are synthetic.
 # shellcheck disable=SC2016  # fixture text is single-quoted on purpose
@@ -82,6 +85,72 @@ check "wrapper present: routed target ok, unrouted heavy target FAILs" 1 "$(n wr
 printf 'suite:\n\t@bash scripts/heavy.sh bash s/a-selftest.sh\n' > "$T/r/Makefile"
 check "wrapper present, everything routed: green" 0 "$(rc)"
 
+# strings: lines inside a multi-line "..." / '...' string and a heredoc body are content (a 3-line string defeated the old
+# one-line-lookback); the same command after the string closes is judged again
+mk; sut 'echo "usage:
+  bash x
+  docker run img true
+  more"
+echo done' s/a-selftest.sh
+check "docker run on the 3rd line of a multi-line string: not judged" 0 "$(n flags)"
+mk; sut "echo 'usage:
+  bash x
+  docker run img true'
+echo done" s/a-selftest.sh
+check "docker run inside a multi-line single-quoted string: not judged" 0 "$(n flags)"
+mk; sut 'cat <<'"'"'EOF'"'"'
+docker run img true
+EOF
+echo done' s/a-selftest.sh
+check "docker run in a heredoc body: not judged" 0 "$(n flags)"
+mk; sut 'echo "usage:
+  docker run img true"
+docker run img true' s/a-selftest.sh
+check "docker run after the string closes: judged (and only that one)" 1 "$(n flags)"
+mk; sut 'grep -q x <<<"$y"
+docker run img true' s/a-selftest.sh
+check "a here-string is not a heredoc: the next line is judged" 1 "$(n flags)"
+
+# ratchet: the baseline lists today's findings by stable key; new = RED, stale = RED, --update-baseline only removes
+bl="$T/r/scripts/heavy-container-baseline.tsv"
+seed() { python3 -I -B "$chk" --root "$T/r" --keys > "$T/keys.txt" 2>/dev/null; cp "$T/keys.txt" "$bl"; }
+upd() { python3 -I -B "${SCRIPT:-$chk}" --root "$T/r" --update-baseline; }
+V1='docker run --rm --cpus 2 img true'
+V2='docker run --rm --cpus 2 img other'
+mk; sut "$V1" s/a-selftest.sh; seed
+check "baseline holds the violation: exit 0" 0 "$(rc)"
+check "baseline holds the violation: no FAIL line" 0 "$(run | grep -c '^FAIL')"
+check "baseline key has no line number" 0 "$(grep -cE ':[0-9]+' "$bl")"
+sut "
+
+$V1" s/a-selftest.sh
+check "same violation moved to another line: still baselined" 0 "$(rc)"
+sut "$V1
+$V2" s/a-selftest.sh
+check "NEW violation beside a baselined one: exit 1" 1 "$(rc)"; check "NEW violation: one FAIL line" 1 "$(run | grep -c '^FAIL')"
+sut 'true' s/a-selftest.sh
+check "violation fixed but left in the baseline (stale): exit 1" 1 "$(rc)"; check "stale: one STALE line" 1 "$(run | grep -c '^STALE')"
+check "stale: no FAIL line" 0 "$(run | grep -c '^FAIL')"
+
+mk; sut "$V1" s/a-selftest.sh; seed; sut 'true' s/a-selftest.sh
+upd >/dev/null 2>&1; check "update-baseline drops the stale entry: exit 0" 0 "$?"
+check "update-baseline: baseline now empty" 0 "$(grep -vc '^#' "$bl")"; check "after the update the check is green" 0 "$(rc)"
+mk; sut "$V1" s/a-selftest.sh; seed; before="$(shasum "$bl")"
+sut "$V1
+$V2" s/a-selftest.sh
+upd >"$T/u.out" 2>&1; check "update-baseline with a new finding: REFUSED (exit 1)" 1 "$?"
+check "refused update leaves the baseline byte-identical" "$before" "$(shasum "$bl")"
+check "refusal says REFUSED" 1 "$(grep -c REFUSED "$T/u.out")"
+mk; sut "$V1" s/a-selftest.sh
+upd >/dev/null 2>&1; check "update-baseline with no baseline file and a finding: refused, no file created" 1 "$([[ -e $bl ]] && echo 0 || echo 1)"
+mk; sut "$V1
+$V1" s/a-selftest.sh; seed
+check "two identical violations get two keys" 2 "$(grep -vc '^#' "$bl")"; check "two identical baselined: green" 0 "$(rc)"
+sut "$V1
+$V1
+$V1" s/a-selftest.sh
+check "a third identical violation is NEW: exit 1" 1 "$(rc)"
+
 # mutations
 mut() { # name, python-source substring, replacement, fixture builder fn
   local name="$1" from="$2" to="$3" fix="$4"
@@ -116,6 +185,53 @@ mut rm     'if not re.search(r'"'"'(^|\s)--rm(\s|$)'"'"', args):' 'if False:' f_
 mut wrapper 'if wrapper and os.path.basename(wrapper) not in body:' 'if False:' f_wrap
 mut runsuite 'if os.path.isfile(rs) and' 'if False and' f_rsw
 mut registry 'any(c in ("tool:docker", "tool:podman") for c in r[1:])' 'False' f_reg
+f_new()   { mk; sut "$V1" s/a-selftest.sh; seed; sut "$V1
+$V2" s/a-selftest.sh; }
+f_stale() { mk; sut "$V1" s/a-selftest.sh; seed; sut 'true' s/a-selftest.sh; }
+f_str()   { mk; sut 'echo "u:
+  b
+  docker run img true"' s/a-selftest.sh; }
+f_hd()    { mk; sut 'cat <<'"'"'EOF'"'"'
+docker run img true
+EOF' s/a-selftest.sh; }
+mut baseline 'new = [(k, f) for k, f in keyed if k not in base]' 'new = []' f_new
+mut stale 'stale = sorted(base - cur)' 'stale = []' f_stale
+
+# the string and heredoc rules point the other way: the fixture is green, and RED once the rule is disabled
+smut() { # name, from, to, fixture fn
+  local name="$1"
+  if ! python3 -I - "$chk" "$T/mut.py" "$2" "$3" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+if sys.argv[3] not in s:
+    sys.exit(3)
+open(sys.argv[2], "w").write(s.replace(sys.argv[3], sys.argv[4], 1))
+PY
+  then echo "FAIL mutant $name: pattern not found in checker"; bad=$((bad + 1)); return; fi
+  "$4"
+  check "mutant $name: unmutated green" 0 "$(SCRIPT="$chk" rc)"; check "mutant $name: mutated turns RED" 1 "$(SCRIPT="$T/mut.py" rc)"
+}
+smut strings '        if inside:
+            continue' '        if False:
+            continue' f_str
+smut heredoc 'if strings and hd is not None:' 'if False:' f_hd
+
+# --update-baseline must refuse a new finding; mutated, it accepts one
+f_upd() { mk; sut "$V1" s/a-selftest.sh; seed; sut "$V1
+$V2" s/a-selftest.sh; }
+if python3 -I - "$chk" "$T/mut.py" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+a = "if a.update_baseline:\n        if new:"
+if a not in s:
+    sys.exit(3)
+open(sys.argv[2], "w").write(s.replace(a, "if a.update_baseline:\n        if False:", 1))
+PY
+then
+  f_upd
+  check "mutant update: unmutated refuses the new finding" 1 "$(SCRIPT="$chk" upd >/dev/null 2>&1; echo $?)"
+  check "mutant update: mutated accepts it (RED means the refusal bites)" 0 "$(SCRIPT="$T/mut.py" upd >/dev/null 2>&1; echo $?)"
+else echo "FAIL mutant update: pattern not found in checker"; bad=$((bad + 1)); fi
 
 echo "$ok ok, $bad failed"
 [[ $bad == 0 ]]
