@@ -1,0 +1,2 @@
+# Wall seconds of a suite measured WITHOUT its mutation cases (whole seconds): `suite<TAB>seconds`. Read by scripts/mutred-record.sh to compute mutsecs (run seconds minus this).
+# A suite with no row has no mutsecs, which scripts/mutation-evidence-readiness.sh reads as NOT-READY. Rows are measured by a human, never guessed.

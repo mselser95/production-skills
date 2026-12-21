@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# mutation-evidence-readiness.sh -- is MUTATION_PROOF_EVIDENCE=required safe to turn on in CI? The flip rule of docs/adr/0002-mutation-evidence-required.md,
+# mutation-evidence-readiness.sh -- is MUTATION_PROOF_EVIDENCE=required safe to turn on in CI? The flip rule of docs/adr/0009-mutation-evidence-required.md,
 # made checkable. Input: one evidence stamp dir per master run (the dir scripts/mutred-record.sh writes: <dir>/mutred/<sha256 of suite path>.rec, plus
 # <dir>/run.tsv holding `conclusion<TAB>success` for a green master run). Prints READY, or NOT-READY and one reason per line; exit 0 / 1 (2 = refused).
 # READY needs ALL of: (1) at least --runs (default 3) dirs, every one a green run; (2) in EVERY dir each registered suite that is not in the exempt/debt
@@ -9,7 +9,7 @@
 # provenance: candidate  ttl: 2027-06-30  pinning: false
 set -uo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-suites_f="" exempt="$root/benchmarks/mutation-proof-exempt.tsv" notreal="$root/benchmarks/mutation-notreal.tsv" runs=3 grow=5 dirs=()
+suites_f="" exempt="$root/benchmarks/mutation-proof-exempt.tsv" notreal="$root/benchmarks/mutation-proof-notreal.tsv" runs=3 grow=5 dirs=()
 while (( $# )); do
   case "$1" in
     --suites) suites_f=${2:-}; shift 2 ;; --exempt) exempt=${2:-}; shift 2 ;; --notreal) notreal=${2:-}; shift 2 ;;

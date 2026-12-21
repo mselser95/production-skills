@@ -549,7 +549,7 @@ suite_step() { # SUITE: suite_step_run inside ONE private GOCACHE (scripts/priva
   return "$rc"
 }
 suite_step_run() { # SUITE: ONE suite, the way `--run selftests` has always run it (the sequential loop and every pool worker call this one function). Prints what follows the name on stdout: ok | cached + the wrapper's line | FAIL + the detail. Returns 0 (passed or served from the cache: SS_CACHED says which) or 1 (FAIL)
-  local t=$1 tl rc cached ef plain
+  local t=$1 tl rc cached ef plain t0=$SECONDS
   cached=0
   if cache_allowed && cache_wrapper_args "$t"; then
     # NOTHING RUNS TWICE. The question "can the wrapper use its cache location?" is asked BEFORE, never after a run, and
@@ -587,6 +587,7 @@ suite_step_run() { # SUITE: ONE suite, the way `--run selftests` has always run 
     tl=$(bash scripts/run-once.sh --quiet --count "selftest:$t" -- bash "$t"); rc=$?
   fi
   SS_CACHED=0
+  MUTRED_SECS=$(( cached ? -1 : SECONDS - t0 )) # a cache HIT ran nothing: its seconds are not a measurement (-1); read by record_mutred
   record_mutred "$t" "$rc" "$tl"
   if (( rc == 0 )); then
     if (( cached )); then echo "cached"; printf '    %s\n' "$tl"; SS_CACHED=1; else echo "ok"; fi
@@ -596,13 +597,13 @@ suite_step_run() { # SUITE: ONE suite, the way `--run selftests` has always run 
 # THE CI WRITER of the runtime mutation evidence (p608). run-once.sh --quiet --count prints `gate-mutred: N` on a pass (the ONE counter and record writer live in
 # scripts/mutred-record.sh, shared with scripts/run-suite.sh); the gate cache stores N beside the entry and a HIT replays it as `gate-cache: MUTRED N`. A run that
 # said nothing (a HIT from an entry stored before this) leaves NO record: a number is never invented, and a stale record of an older run is removed.
-record_mutred() { # SUITE RC OUTPUT-OF-THE-RUN
-  local t=$1 rc=$2 o=$3 n
+record_mutred() { # SUITE RC OUTPUT-OF-THE-RUN (the run's whole seconds ride in MUTRED_SECS, -1 or unset = not measured)
+  local t=$1 rc=$2 o=$3 secs=${MUTRED_SECS:--1} n
   [[ -r scripts/mutred-record.sh ]] || return 0
   . scripts/mutred-record.sh
   n=$(printf '%s\n' "$o" | sed -n -e 's/^gate-mutred: \([0-9]\{1,9\}\)$/\1/p' -e 's/^gate-cache: MUTRED \([0-9]\{1,9\}\)$/\1/p' | tail -n 1)
   if (( rc != 0 )); then mutred_write "$t" "$rc" 0 "" || true; return 0; fi
-  if [[ -n "$n" ]]; then mutred_write "$t" 0 "$n" "$(bash scripts/suite-stamp.sh digest "$t" 2>/dev/null || true)" || true; else rm -f "$(mutred_dir)/$(printf '%s' "$t" | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d' ' -f1).rec" 2>/dev/null || true; fi
+  if [[ -n "$n" ]]; then mutred_write "$t" 0 "$n" "$(bash scripts/suite-stamp.sh digest "$t" 2>/dev/null || true)" "$( ((secs >= 0)) && echo "$secs" || true)" || true; else rm -f "$(mutred_dir)/$(printf '%s' "$t" | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d' ' -f1).rec" 2>/dev/null || true; fi
 }
 # The gate step, AFTER the selftests, over THIS run's suites (a shard's slice). MUTATION_PROOF_EVIDENCE=advisory (default): print what is missing, exit 0.
 # =required: the check's own verdict. Anything else is refused (exit 2), never read as a default.
