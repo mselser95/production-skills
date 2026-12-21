@@ -46,8 +46,12 @@ then ok=$((ok + 1)); echo "ok   --by-variant cells print ci95 (tv@a, tv@b)"; els
 sed 's/ci95=\[%.2f,%.2f\] //; s/c\["ci95"\]\[0\], c\["ci95"\]\[1\], //' "$subject" >"$tmp/mut-render.py"
 sed 's/return lower, upper$/return k \/ n, k \/ n/' "$subject" >"$tmp/mut-point.py"
 for m in render point; do cmp -s "$subject" "$tmp/mut-$m.py" && { failed=$((failed + 1)); echo "FAIL mutation $m did not apply"; }; done
+ok0=$ok
 if [[ "$(render "$tmp/mut-render.py" | grep -c 'ci95=\[')" -eq 4 ]]; then failed=$((failed + 1)); echo "FAIL MUT no-render stayed GREEN"; else ok=$((ok + 1)); echo "ok   MUT no-render -> summary case RED"; fi
+if [[ $ok -gt $ok0 ]]; then echo "MUTATION-RED: no-render"; fi
+ok0=$ok
 out="$(python3 -I -B "$tmp/mut-point.py" --json "$tmp/rows.jsonl" 2>&1)"
 if printf '%s' "$out" | python3 -I -B -c "import json,sys;j=json.load(sys.stdin);c={x['task']:x['ci95'] for x in j['cells']};sys.exit(0 if abs(c['t1'][0]-0.1871)<1e-3 else 1)" 2>/dev/null
 then failed=$((failed + 1)); echo "FAIL MUT point stayed GREEN"; else ok=$((ok + 1)); echo "ok   MUT point-interval -> textbook case RED"; fi
+if [[ $ok -gt $ok0 ]]; then echo "MUTATION-RED: point-interval"; fi
 echo "$ok ok, $failed failed"; [[ $failed -eq 0 ]]

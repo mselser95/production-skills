@@ -234,9 +234,11 @@ mut() { # <name> <sed expr> <rule> <fixture text> [clean]: the fixture is flagge
   sed "$2" "$probe" >"$tmp/mut.py"; cmp -s "$probe" "$tmp/mut.py" && { fail "mutant $1: the patch did not apply"; return; }
   mk; printf '%s\n' "$4" | put; run_probe "$probe" --root "$tmp/t"   # precondition: the REAL probe gives the verdict the mutant must flip (a fixture neither flagged nor clean would pass vacuously)
   if [[ "${5:-}" == clean ]]; then [[ $rc -eq 0 ]] || { fail "mutant $1: its fixture is not clean under the real probe" "rc=$rc"; return; }; else [[ $rc -eq 1 ]] || { fail "mutant $1: its fixture is not flagged under the real probe" "rc=$rc"; return; }; fi
+  local ok0=$ok
   run_probe "$tmp/mut.py" --root "$tmp/t"
   if [[ "${5:-}" == clean ]]; then want "mutant $1 is RED (its clean fixture is now flagged)" 1 "$rc" "$out"
   elif [[ $rc -eq 0 ]]; then pass "mutant $1 is RED (its fixture is no longer flagged)"; else fail "mutant $1 survived" "rc=$rc"; fi
+  if [[ $ok -gt $ok0 ]]; then echo "MUTATION-RED: $1"; fi
 }
 mut "timeout-rc dropped" 's/if tm and float/if False and float/' timeout-rc 'timeout 5 ./run; [[ $? -eq 124 ]] && ok'
 mut "timeout bound raised to 3 s" 's/float(tm.group(2)) < 30/float(tm.group(2)) < 3/' timeout-rc 'timeout 5 ./run; [[ $? -eq 124 ]] && ok'
@@ -261,6 +263,7 @@ mut "seq bound not read" 's/\\bseq\\s+/\\bSEQ\\s+/' poll-no-liveness 'for i in $
 # a mutant that stops the allowlist from matching must turn the repo case RED
 sed 's/r\[2\] in ln/False/' "$probe" >"$tmp/mut.py"
 if cmp -s "$probe" "$tmp/mut.py"; then fail "mutant allowlist: the patch did not apply"
+if ! cmp -s "$probe" "$tmp/mut.py" && [[ $rc -ne 0 ]]; then echo "MUTATION-RED: allowlist-never-matches"; fi
 else run_probe "$tmp/mut.py" --root "$here"; if [[ $rc -ne 0 ]]; then pass "mutant (allowlist never matches) is RED on the repo"; else fail "mutant allowlist survived"; fi; fi
 
 echo "$ok ok, $bad failed"

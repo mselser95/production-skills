@@ -50,6 +50,7 @@ sed 's/elif have != str(counts\[key\]):/elif False:/' "$script" > "$mut"
 if cmp -s "$script" "$mut"; then fail "mutation not applied"; else
   out="$(run "$mut" --check --root "$d")"; rc=$?
   [[ $rc -eq 0 ]] && pass || fail "mutant still red on the stale fixture: rc=$rc $out"
+  if [[ $rc -eq 0 ]]; then echo "MUTATION-RED: comparison-removed"; fi
 fi
 
 # 5 --write fixes it
