@@ -16,7 +16,8 @@ to fuzz-findings.tsv as an ADVERSARIAL CASE for the guard's owner.
 Usage (python3 -I; macOS only, like shell-diff; a MANUAL lane, not part of any gate):
   guard-fuzz.py --selftest                     sandbox canary selftest, then the weakened-guard proof
   guard-fuzz.py --seed 1 --n 3000 [--out F]    fuzz the real guard; deterministic for a (seed, n, grammar)
-                                               default --out is a scratch file under $TMPDIR; re-record the tracked
+                                               default --out is a scratch file under $TMPDIR
+                                               (guard-fuzz-findings.<pid>.tsv; it is NOT removed: delete it when done); re-record the tracked
                                                findings with --out _shared/hooks/tests/fuzz-findings.tsv
   --guard PATH                                 judge another decide() (the selftest passes a weakened stub)
 Safety is shell-diff's (PATH = stubs only, sandbox-exec, absolute-path rows refused): this file adds no
@@ -584,7 +585,23 @@ def cpu_seconds():
 
 
 # ------------------------------------------------------------------ selftest
+def _stray_findings():
+    """guard-fuzz-findings.* files in the real TMPDIR and in /private/tmp (macOS /tmp is a symlink to it: always list with a trailing slash)."""
+    import glob
+    dirs = {os.path.realpath(d) for d in (os.environ.get("TMPDIR", ""), "/private/tmp") if d and os.path.isdir(d)}
+    return {f for d in dirs for f in glob.glob(os.path.join(d, "guard-fuzz-findings.*"))}
+
+
 def selftest(base, shells, a):
+    before = _stray_findings()
+    fails = _selftest(base, shells, a)
+    leaked = sorted(_stray_findings() - before)
+    if leaked:
+        fails.append("the selftest left scratch findings outside its own temp dir: %s" % ", ".join(leaked[:5]))
+    return fails
+
+
+def _selftest(base, shells, a):
     fails = SD.selftest_with(base, shells, argparse.Namespace(path_mutation=a.path_mutation, no_sandbox=a.no_sandbox))
     if fails:
         return ["sandbox canary selftest: " + x for x in fails[:5]]
