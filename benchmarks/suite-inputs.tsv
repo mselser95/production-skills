@@ -261,3 +261,4 @@ scripts/tests/guard-noise-selftest.sh	.
 scripts/tests/write-symlink-selftest.sh	.
 scripts/tests/zizmor-venv-safety-selftest.sh	.
 scripts/tests/atomic-write-symlink-selftest.sh	.
+scripts/tests/card-lint-filler-selftest.sh	.

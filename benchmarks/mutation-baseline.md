@@ -122,6 +122,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `assemble-parity-selftest.sh` | 242 |
 | `card-coverage-selftest.sh` | 98 |
 | `card-lint-selftest.sh` | 229 |
+| `card-lint-filler-selftest.sh` | 19 |
 | `changeset-check-selftest.sh` | 49 |
 | `ci-status-selftest.sh` | 36 |
 | `ci-verified-by-selftest.sh` | 35 |
