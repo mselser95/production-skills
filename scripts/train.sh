@@ -36,6 +36,11 @@
 # Writes into the worktree never follow a symlink: a conflicting path whose stage modes are not 100644/100755, or whose parent
 # directory is a symlink, STOPS the run, and a resolved file is replaced (`git checkout SHA -- path`, or `rm -f` first), not written through.
 #
+# `guard_outputs` runs before EVERY helper stage (dedupe, counts --write, digest --write, golden regeneration), also after a CLEAN merge:
+# a symlinked output path (on disk or mode 120000 in the index) STOPS the run. DEBT (follow-up, not done here): counts.py,
+# registry-dedupe.py and template-digest.sh open their outputs in place instead of writing atomically (temp + rename), so a link
+# swapped in between the guard and the write is not covered by this script.
+#
 # The worktree and its branch are removed at the end (--keep keeps them); on a STOP they are kept, as the evidence.
 # Exit: 0 all merged and gates ok, 1 stopped (conflict, failing gate, merge error), 2 usage.
 set -uo pipefail
@@ -151,6 +156,23 @@ $(git_wt ls-files -s -u -- "$1")
 EOF2
   return 0
 }
+# every path a trusted helper writes in the worktree (counts.py: README.md + docs/counts.json; registry-dedupe.py: the keyed registries;
+# template-digest.sh --write: prod-new/TEMPLATE-DIGEST; the assemble golden). A merged branch that merges CLEANLY can turn any of them
+# into a symlink out of the worktree (CWE-59), so this runs before every helper stage, not only on a conflict.
+output_paths="README.md docs/counts.json benchmarks/mutation-baseline.md benchmarks/selftest-weights.tsv benchmarks/suite-inputs.tsv prod-new/TEMPLATE-DIGEST scripts/tests/fixtures/assemble-golden-d020897.txt"
+guard_outputs() { # guard_outputs : STOP if an output path is a symlink on disk, or mode 120000 in the index
+  local o mode rest
+  for o in $output_paths; do
+    guard_parents "$o"
+    while read -r mode rest; do
+      [[ "$mode" == 120000 ]] && unsafe "$o" "index mode 120000 (a symlink): the trusted helpers never run over it"
+    done <<EOF2
+$(git_wt ls-files -s -- "$o")
+EOF2
+  done
+  [[ -L "$wt/prod-new" ]] && unsafe prod-new "the worktree path is a symlink"
+  return 0
+}
 guard_blob() { # guard_blob SHA FILE : FILE in SHA, when present, is a regular file
   local mode
   mode="$(git_wt ls-tree "$1" -- "$2" 2>/dev/null | awk '{print $1}')"
@@ -211,7 +233,7 @@ run_dedupe() { # run_dedupe FILE : 0 ok/absent, 1 ambiguous
 }
 run_counts() {
   has scripts/counts.py || return 0
-  need_trusted counts.py
+  need_trusted counts.py; guard_outputs
   python3 -I -B "$here/counts.py" --write --root "$wt" >/dev/null 2>&1
 }
 # a scratch root for the two helpers that locate their tree from their own path: the trusted scripts, with prod-new as a symlink to the worktree's
@@ -261,7 +283,7 @@ EOF
       # the golden is regenerated on the resolved tree: the digest first, then the assembler's own --print-golden
       gold="scripts/tests/fixtures/assemble-golden-d020897.txt"
       hdr="$(head -n 1 "$wt/$gold" 2>/dev/null)"
-      guard_parents "$gold"; guard_parents prod-new/TEMPLATE-DIGEST; [[ -L "$wt/prod-new" ]] && unsafe prod-new "the worktree path is a symlink"
+      guard_outputs; guard_parents "$gold"; guard_parents prod-new/TEMPLATE-DIGEST; [[ -L "$wt/prod-new" ]] && unsafe prod-new "the worktree path is a symlink"
       if has scripts/template-digest.sh || has scripts/tests/assemble-multi-unit-selftest.sh; then mk_troot || stop "cannot build the trusted scratch root"; fi
       if has scripts/template-digest.sh; then need_trusted template-digest.sh; (cd "$wt" && bash "$dir/troot/scripts/template-digest.sh" --write >/dev/null 2>&1); fi
       if has scripts/tests/assemble-multi-unit-selftest.sh; then
@@ -274,6 +296,7 @@ EOF
   fi
 
   # after every merge: dedupe the registries it touched, counts --write, fold into the merge commit
+  guard_outputs
   touched="$(git_wt diff --name-only "$prev" HEAD 2>/dev/null; git_wt diff --name-only --cached 2>/dev/null)"
   while IFS= read -r f; do
     [[ -n "$f" ]] || continue

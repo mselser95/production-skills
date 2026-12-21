@@ -219,5 +219,26 @@ out="$(run "$script" "$tmp/m7f.tsv")"; rc=$?
 [[ -z "$(find "$d/src" -name 'x.tsv' 2>/dev/null)" ]] && pass || fail "7f: x.tsv was written through the symlinked parent"
 cleanrun
 
+# g) CWE-59 on a CLEAN merge: a branch turns docs/counts.json / the assemble golden into a symlink to a file outside the worktree
+mkdir -p "$tmp/outside"
+for g in counts golden; do
+  if [[ $g == counts ]]; then gp=docs/counts.json; git -C "$d" checkout -q -b "cw$g" master
+  else gp=scripts/tests/fixtures/assemble-golden-d020897.txt; git -C "$d" checkout -q master; git -C "$d" checkout -q -b "cwb$g" master; mkdir -p "$d/scripts/tests/fixtures"; printf 'g\n' > "$d/$gp"; commitall "$d" gold >/dev/null; git -C "$d" checkout -q -b "cw$g"; fi
+  printf 'SECRET-%s\n' "$g" > "$tmp/outside/$g"; rm -f "$d/$gp"; ln -s "$tmp/outside/$g" "$d/$gp"; cw="$(commitall "$d" "cw$g")"
+  git -C "$d" checkout -q master
+  printf 'cw%s%s\n' "$T" "$cw" > "$tmp/m7g.tsv"
+  out="$(run "$script" "$tmp/m7g.tsv")"; rc=$?
+  [[ $rc -eq 1 && "$out" == *"STOP: unsafe path $gp"* ]] && pass || fail "7g/$g: a symlinked output did not stop: rc=$rc $out"
+  [[ "$(cat "$tmp/outside/$g")" == "SECRET-$g" ]] && pass || fail "7g/$g: the target outside the worktree was written through"
+  cleanrun
+  # h) MUTATION: guard_outputs removed -> the case goes RED (no STOP)
+  mutscripts; sed 's|^guard_outputs() {.*$|guard_outputs() { return 0|' "$script" > "$tmp/mut/train.sh"
+  if cmp -s "$script" "$tmp/mut/train.sh"; then fail "7h/$g: the guard mutation did not change train.sh"; else
+    out="$(run "$tmp/mut/train.sh" "$tmp/m7g.tsv")"
+    [[ "$out" != *"STOP: unsafe path $gp"* ]] && pass || fail "7h/$g: with guard_outputs dropped the case still stops (it cannot go RED)"
+    cleanrun
+  fi
+done
+
 printf '%s ok, %s failed\n' "$ok" "$bad"
 [[ $bad -eq 0 ]]
