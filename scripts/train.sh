@@ -24,6 +24,18 @@
 # changes is folded into the merge commit. Then `train-gates.sh <prev> HEAD` (the copy next to this script, so every merge is judged
 # by one gate set); `--shellcheck-unpinned PATH` is passed through. A failing gate STOPS the run.
 #
+# TRUST MODEL (security). The merged worktree is DATA ONLY. Every helper this script runs while resolving (`registry-dedupe.py`,
+# `counts.py --write`, `template-digest.sh --write`, `assemble-multi-unit-selftest.sh --print-golden`, and the assembler it calls)
+# is the copy in the checkout train.sh itself lives in (`$here`, the TRUSTED tree), never the worktree's: a merged branch may change
+# those scripts, and running its copy would hand any branch arbitrary code execution. The worktree is passed as an argument
+# (`counts.py --root`, an absolute file path) or reached through a symlink in a scratch root that holds the trusted scripts. A helper
+# the merged tree has but `$here` lacks STOPS the run (rc 1); there is no fallback to the worktree's copy. When a merge changes a
+# file under that helper list a WARNING names it. KNOWN, BY DESIGN: `train-gates.sh` (the trusted copy) runs the MERGED TREE's own gates
+# (`counts.py --check`, `check-registries.sh`, `time-budget-check.py`, the shellcheck file set): the gates judge the branch with the
+# branch's version of those gates, so run the train only on branches whose authors you would let run code on this host.
+# Writes into the worktree never follow a symlink: a conflicting path whose stage modes are not 100644/100755, or whose parent
+# directory is a symlink, STOPS the run, and a resolved file is replaced (`git checkout SHA -- path`, or `rm -f` first), not written through.
+#
 # The worktree and its branch are removed at the end (--keep keeps them); on a STOP they are kept, as the evidence.
 # Exit: 0 all merged and gates ok, 1 stopped (conflict, failing gate, merge error), 2 usage.
 set -uo pipefail
@@ -97,8 +109,61 @@ is_keyed() { case "$1" in benchmarks/mutation-baseline.md|benchmarks/selftest-we
 is_registry() { case "$1" in *.tsv|benchmarks/mutation-baseline.md) return 0 ;; *) return 1 ;; esac; }
 has() { [[ -f "$wt/$1" ]]; }
 
-take_from() { # take_from SHA FILE : the file as SHA has it (removed when SHA has none)
-  if git_wt cat-file -e "$1:$2" 2>/dev/null; then git_wt show "$1:$2" > "$wt/$2" && git_wt add -- "$2"; else git_wt rm -q -f -- "$2"; fi
+# the helpers the train runs, relative to the repo root: a merge that changes one gets a WARNING (the trusted copy ran, the gates
+# ran the branch's)
+helper_list="scripts/registry-dedupe.py scripts/counts.py scripts/template-digest.sh scripts/tests/assemble-multi-unit-selftest.sh scripts/assemble.py scripts/train.sh scripts/train-gates.sh"
+need_trusted() { # need_trusted REL : the trusted copy of scripts/REL (under $here) must exist, else STOP; never the worktree's
+  [[ -f "$here/$1" ]] && return 0
+  add_row "$i"$'\t'"$name"$'\t'"$short"$'\t'"NO-TRUSTED-HELPER"$'\t'"$1"$'\t'"-"$'\t'"$((SECONDS - t0))"
+  stop "the merged tree has scripts/$1 but the trusted checkout ($here) does not: refusing to run the worktree's copy"
+}
+warn_helpers() { # warn_helpers PREV : name the helper files this merge changed
+  local f h
+  while IFS= read -r f; do
+    [[ -n "$f" ]] || continue
+    for h in $helper_list; do
+      [[ "$f" == "$h" ]] && echo "WARNING: merging $name ($short) changed $f: the train ran the TRUSTED copy from $here, but the gates (train-gates.sh) ran the branch's version of the gates" >&2
+    done
+  done <<EOF2
+$(git_wt diff --name-only "$1" HEAD 2>/dev/null)
+EOF2
+}
+unsafe() { # unsafe FILE WHY : STOP, the path cannot be written safely
+  add_row "$i"$'\t'"$name"$'\t'"$short"$'\t'"UNSAFE-PATH"$'\t'"$1"$'\t'"-"$'\t'"$((SECONDS - t0))"
+  stop "unsafe path $1: $2"
+}
+guard_parents() { # guard_parents FILE : no parent component of FILE (nor the file itself) is a symlink in the worktree
+  local rest="$1" acc="" part
+  while [[ "$rest" == */* ]]; do
+    part="${rest%%/*}"; rest="${rest#*/}"; acc="${acc:+$acc/}$part"
+    [[ -L "$wt/$acc" ]] && unsafe "$1" "parent '$acc' is a symlink in the worktree (refusing to write through it)"
+  done
+  [[ -L "$wt/$1" ]] && unsafe "$1" "the worktree path is a symlink (refusing to write through it)"
+  return 0
+}
+guard_modes() { # guard_modes FILE : every index stage of FILE is a regular file (100644 / 100755)
+  local mode rest
+  while read -r mode rest; do
+    [[ -n "$mode" ]] || continue
+    case "$mode" in 100644|100755) ;; *) unsafe "$1" "stage mode $mode is not 100644/100755 (a symlink, gitlink or other special entry is never resolved by the train)" ;; esac
+  done <<EOF2
+$(git_wt ls-files -s -u -- "$1")
+EOF2
+  return 0
+}
+guard_blob() { # guard_blob SHA FILE : FILE in SHA, when present, is a regular file
+  local mode
+  mode="$(git_wt ls-tree "$1" -- "$2" 2>/dev/null | awk '{print $1}')"
+  case "$mode" in ''|100644|100755) return 0 ;; esac
+  unsafe "$2" "mode $mode in ${1:0:12} is not 100644/100755"
+}
+
+take_from() { # take_from SHA FILE : the file as SHA has it (removed when SHA has none); git replaces the path, it never writes through a link
+  guard_blob "$1" "$2"; guard_parents "$2"
+  if git_wt cat-file -e "$1:$2" 2>/dev/null; then git_wt checkout -q "$1" -- "$2" && git_wt add -- "$2"; else git_wt rm -q -f -- "$2"; fi
+}
+put_file() { # put_file SRC FILE : replace the worktree file (never write through a link)
+  guard_parents "$2"; rm -f -- "$wt/$2"; cp "$1" "$wt/$2"
 }
 stage_to() { # stage_to N FILE OUT : stage N of FILE (empty when that side lacks it)
   git_wt show ":$1:$2" > "$3" 2>/dev/null || : > "$3"
@@ -106,7 +171,7 @@ stage_to() { # stage_to N FILE OUT : stage N of FILE (empty when that side lacks
 
 do_union() { # do_union FILE : both sides' lines, base lines once
   stage_to 1 "$1" "$dir/b"; stage_to 2 "$1" "$dir/o"; stage_to 3 "$1" "$dir/t"
-  git merge-file --union -q "$dir/o" "$dir/b" "$dir/t"; cp "$dir/o" "$wt/$1"; git_wt add -- "$1"
+  git merge-file --union -q "$dir/o" "$dir/b" "$dir/t"; put_file "$dir/o" "$1"; git_wt add -- "$1"
 }
 union_policy() { # union_policy POLICY FILE : is there a `union=GLOB` entry matching FILE
   local e g
@@ -141,9 +206,18 @@ tool_counts() { git_wt cat-file -e HEAD:scripts/counts.py 2>/dev/null || has scr
 run_dedupe() { # run_dedupe FILE : 0 ok/absent, 1 ambiguous
   has scripts/registry-dedupe.py || return 0
   has "$1" || return 0
-  (cd "$wt" && python3 -I -B scripts/registry-dedupe.py "$1" >/dev/null 2>&1)
+  need_trusted registry-dedupe.py; guard_parents "$1"
+  (cd "$wt" && python3 -I -B "$here/registry-dedupe.py" "$1" >/dev/null 2>&1)
 }
-run_counts() { has scripts/counts.py || return 0; (cd "$wt" && python3 -I -B scripts/counts.py --write >/dev/null 2>&1); }
+run_counts() {
+  has scripts/counts.py || return 0
+  need_trusted counts.py
+  python3 -I -B "$here/counts.py" --write --root "$wt" >/dev/null 2>&1
+}
+# a scratch root for the two helpers that locate their tree from their own path: the trusted scripts, with prod-new as a symlink to the worktree's
+mk_troot() {
+  rm -rf "$dir/troot"; mkdir -p "$dir/troot" && cp -R "$here" "$dir/troot/scripts" && ln -s "$wt/prod-new" "$dir/troot/prod-new"
+}
 
 prev="$(git_wt rev-parse HEAD)"
 i=0
@@ -162,13 +236,14 @@ while [[ $i -lt ${#names[@]} ]]; do
     res="resolved"; regen=0; ours="$(git_wt rev-parse HEAD)"
     while IFS= read -r f; do
       [[ -n "$f" ]] || continue
+      guard_modes "$f"; guard_parents "$f"
       tk="$(policy_for "$pol" "$f" 1)" || tk=""
       if [[ -n "$tk" ]]; then take_from "$tk" "$f"; addauto "take:${f##*/}"; continue; fi
       if union_policy "$pol" "$f"; then do_union "$f"; addauto "union:${f##*/}"; continue; fi
       case "$f" in
         README.md|docs/counts.json)
           stage_to 1 "$f" "$dir/b"; stage_to 2 "$f" "$dir/o"; stage_to 3 "$f" "$dir/t"
-          git merge-file --ours -q "$dir/o" "$dir/b" "$dir/t"; cp "$dir/o" "$wt/$f"; git_wt add -- "$f"; addauto counts; continue ;;
+          git merge-file --ours -q "$dir/o" "$dir/b" "$dir/t"; put_file "$dir/o" "$f"; git_wt add -- "$f"; addauto counts; continue ;;
         scripts/tests/fixtures/assemble-golden-d020897.txt|prod-new/TEMPLATE-DIGEST)
           take_from "$ours" "$f"; regen=1; addauto golden; continue ;;
       esac
@@ -186,10 +261,13 @@ EOF
       # the golden is regenerated on the resolved tree: the digest first, then the assembler's own --print-golden
       gold="scripts/tests/fixtures/assemble-golden-d020897.txt"
       hdr="$(head -n 1 "$wt/$gold" 2>/dev/null)"
-      has scripts/template-digest.sh && (cd "$wt" && bash scripts/template-digest.sh --write >/dev/null 2>&1)
+      guard_parents "$gold"; guard_parents prod-new/TEMPLATE-DIGEST; [[ -L "$wt/prod-new" ]] && unsafe prod-new "the worktree path is a symlink"
+      if has scripts/template-digest.sh || has scripts/tests/assemble-multi-unit-selftest.sh; then mk_troot || stop "cannot build the trusted scratch root"; fi
+      if has scripts/template-digest.sh; then need_trusted template-digest.sh; (cd "$wt" && bash "$dir/troot/scripts/template-digest.sh" --write >/dev/null 2>&1); fi
       if has scripts/tests/assemble-multi-unit-selftest.sh; then
-        (cd "$wt" && bash scripts/tests/assemble-multi-unit-selftest.sh --print-golden 2>/dev/null) > "$dir/golden" || true
-        if [[ -s "$dir/golden" ]]; then { printf '%s\n' "$hdr"; tail -n +2 "$dir/golden"; } > "$wt/$gold"; fi
+        need_trusted tests/assemble-multi-unit-selftest.sh
+        (cd "$wt" && bash "$dir/troot/scripts/tests/assemble-multi-unit-selftest.sh" --print-golden 2>/dev/null) > "$dir/golden" || true
+        if [[ -s "$dir/golden" ]]; then { printf '%s\n' "$hdr"; tail -n +2 "$dir/golden"; } > "$dir/golden.out"; put_file "$dir/golden.out" "$gold"; fi
       fi
       git_wt add -- "$gold" prod-new/TEMPLATE-DIGEST 2>/dev/null
     fi
@@ -200,6 +278,7 @@ EOF
   while IFS= read -r f; do
     [[ -n "$f" ]] || continue
     is_keyed "$f" || continue
+    has "$f" && guard_parents "$f"
     if has scripts/registry-dedupe.py; then
       if ! run_dedupe "$f"; then add_row "$i"$'\t'"$name"$'\t'"$short"$'\t'"AMBIGUOUS"$'\t'"$f"$'\t'"-"$'\t'"$((SECONDS - t0))"; stop "registry-dedupe: ambiguous duplicate rows in $f (nothing rewritten)"; fi
       addauto dedupe
@@ -216,6 +295,7 @@ EOF
   fi
   [[ -z "$(git_wt status --porcelain --untracked-files=no)" ]] || { add_row "$i"$'\t'"$name"$'\t'"$short"$'\t'"ERROR"$'\t'"-"$'\t'"-"$'\t'"$((SECONDS - t0))"; stop "the tree is not committed after merging $name"; }
 
+  warn_helpers "$prev"
   gargs=("$prev" HEAD)
   [[ -z "$only" ]] || gargs+=(--only "$only")
   [[ -z "$unpin" ]] || gargs+=(--shellcheck-unpinned "$unpin")

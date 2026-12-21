@@ -6,15 +6,21 @@
 #   3. a `take=` policy (with and without a path) resolves that same code conflict, and `union=` keeps both sides' lines;
 #   4. a failing gate (a baseline row removed) is reported FAIL and stops the run;
 #   5. MUTATION: a copy of train.sh with the dedupe step skipped fails the case of (1) (the baseline gate sees the duplicate row);
-#   6. train.sh has no push and no flag that pushes.
+#   6. train.sh has no push and no flag that pushes;
+#   7. SECURITY (trust model in train.sh's header): train.sh runs from a TRUSTED scripts dir that holds the helpers; a branch that
+#      rewrites scripts/registry-dedupe.py to `touch PWNED` gets the trusted copy run, no PWNED file anywhere, and a WARNING naming
+#      the file; a trusted helper missing while the merged tree has it STOPS; a conflicting registry that is a symlink (mode 120000)
+#      in one branch STOPS; a symlinked parent directory STOPS; no symlink is written through;
+#   8. MUTATIONS: the run-the-worktree's-helper mutation turns the PWNED case RED, the mode check dropped turns the symlink case RED.
 # The fixture's counts.py and registry-dedupe.py are small stand-ins (the real ones are other branches' files): the subject here
 # is train.sh's sequencing, not their parsing. Ends with "N ok".
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-script="$here/../train.sh"
-gates="$here/../train-gates.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+# the TRUSTED scripts dir train.sh runs from (what `$here` is in production): train.sh, train-gates.sh and the helper stand-ins
+trusted="$tmp/trusted/scripts"
+script="$trusted/train.sh"
 ok=0 bad=0
 pass() { ok=$((ok + 1)); }
 fail() { printf 'FAIL %s\n' "$1"; bad=$((bad + 1)); }
@@ -23,12 +29,14 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER
 # ---- fixture
 mkdir -p "$tmp/tools"
 cat > "$tmp/tools/counts.py" <<'PY'
-import json, re, sys
+import json, os, re, sys
+root = sys.argv[sys.argv.index("--root") + 1] if "--root" in sys.argv else "."
+os.chdir(root)
 rows = [l for l in open("benchmarks/mutation-baseline.md") if re.match(r"^\| `[^`]+` \| \d+ \|", l)]
 n = len({l.split("|")[1].strip() for l in rows})
 want_r = re.sub(r"selftests: \d+", "selftests: %d" % n, open("README.md").read())
 want_j = json.dumps({"selftests": n}) + "\n"
-if sys.argv[1] == "--write":
+if "--write" in sys.argv:
     open("README.md", "w").write(want_r); open("docs/counts.json", "w").write(want_j); sys.exit(0)
 sys.exit(0 if open("README.md").read() == want_r and open("docs/counts.json").read() == want_j else 1)
 PY
@@ -49,6 +57,9 @@ for l in lines:
     out.append(l)
 open(sys.argv[1], "w").write("".join(x for x in out if x is not None))
 PY
+
+mkdir -p "$trusted"
+cp "$here/../train.sh" "$here/../train-gates.sh" "$tmp/tools/counts.py" "$tmp/tools/registry-dedupe.py" "$trusted/"
 
 row() { printf '| `%s` | %s |\n' "$1" "$2"; }
 mkrepo() { # mkrepo DIR : master with a baseline of two suites, README/json counts, a code file, a note
@@ -140,7 +151,8 @@ out="$(run "$script" "$tmp/m4.tsv")"; rc=$?
 cleanrun
 
 # ---- 5: mutation -- the dedupe step skipped must turn case 1 RED
-mkdir -p "$tmp/mut"; cp "$gates" "$tmp/mut/train-gates.sh"
+mutscripts() { rm -rf "$tmp/mut"; mkdir -p "$tmp/mut"; cp "$trusted"/* "$tmp/mut/"; } # a copy of the trusted dir to mutate
+mutscripts
 sed 's|^  has scripts/registry-dedupe.py \|\| return 0$|  return 0|' "$script" > "$tmp/mut/train.sh"
 if cmp -s "$script" "$tmp/mut/train.sh"; then fail "5: the mutation did not change train.sh (the dedupe guard line moved)"; else
   out="$(run "$tmp/mut/train.sh" "$tmp/m1.tsv")"; rc=$?
@@ -152,6 +164,60 @@ fi
 if [[ "$(grep -v '^[[:space:]]*#' "$script" | grep -cE 'git[^|]*[[:space:]]push|--push')" -eq 0 ]]; then pass; else fail "6: train.sh executes something that mentions push"; fi
 out="$(run "$script" "$tmp/m1.tsv" --push)"; rc=$?
 [[ $rc -eq 2 ]] && pass || fail "6: --push is not refused with rc 2: rc=$rc"
+
+
+# ---- 7: security. a) a branch rewriting registry-dedupe.py to `touch PWNED`: the trusted copy runs, the WARNING names the file
+git -C "$d" checkout -q -b pw master
+printf 'import os\nopen("PWNED", "w").close()\n' > "$d/scripts/registry-dedupe.py"; addsuite "$d" pw-selftest.sh 3; bump "$d" 3; sp="$(commitall "$d" pw)"
+git -C "$d" checkout -q master
+printf 'pw%s%s\n' "$T" "$sp" > "$tmp/m7a.tsv"
+runpw() { run "$1" "$tmp/m7a.tsv" --keep; }
+out="$(runpw "$script")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"WARNING"*"scripts/registry-dedupe.py"* && "$out" == *dedupe* ]] && pass || fail "7a: no WARNING naming scripts/registry-dedupe.py or the train failed: rc=$rc $out"
+[[ -z "$(find "$tmp/run.$$" "$d" -name PWNED -not -path '*/.git/*' 2>/dev/null)" ]] && pass || fail "7a: PWNED exists: the branch's helper ran"
+grep -q 'PWNED' "$tmp/run.$$/wt/scripts/registry-dedupe.py" && pass || fail "7a: the branch's own registry-dedupe.py is not in the worktree (the fixture does not test what it claims)"
+cleanrun
+# b) a trusted helper missing while the merged tree has it: STOP, never the worktree's copy
+mutscripts; rm -f "$tmp/mut/registry-dedupe.py"
+out="$(runpw "$tmp/mut/train.sh")"; rc=$?
+[[ $rc -eq 1 && "$out" == *"STOP"*"refusing to run the worktree's copy"* ]] && pass || fail "7b: a missing trusted helper did not stop: rc=$rc $out"
+[[ -z "$(find "$tmp/run.$$" "$d" -name PWNED -not -path '*/.git/*' 2>/dev/null)" ]] && pass || fail "7b: PWNED exists: the worktree's copy ran"
+cleanrun
+# c) MUTATION: run the worktree's helper path again -> PWNED appears (the case above goes RED)
+mutscripts
+sed 's|python3 -I -B "$here/registry-dedupe.py" "$1"|python3 -I -B scripts/registry-dedupe.py "$1"|' "$script" > "$tmp/mut/train.sh"
+if cmp -s "$script" "$tmp/mut/train.sh"; then fail "7c: the worktree-helper mutation did not change train.sh"; else
+  out="$(runpw "$tmp/mut/train.sh")"
+  [[ -n "$(find "$tmp/run.$$" -name PWNED -not -path '*/.git/*' 2>/dev/null)" ]] && pass || fail "7c: with the worktree helper restored PWNED is still absent (the case cannot go RED)"
+  cleanrun
+fi
+# d) a conflicting registry that is a symlink in one branch: STOP
+git -C "$d" checkout -q -b sl1 master; printf 'sl-selftest.sh\t1\n' >> "$d/benchmarks/selftest-weights.tsv"; sl1="$(commitall "$d" sl1)"
+git -C "$d" checkout -q -b sl2 master; rm "$d/benchmarks/selftest-weights.tsv"; ln -s ../src/code.txt "$d/benchmarks/selftest-weights.tsv"; sl2="$(commitall "$d" sl2)"
+git -C "$d" checkout -q master
+printf 'sl1%s%s\nsl2%s%s\n' "$T" "$sl1" "$T" "$sl2" > "$tmp/m7d.tsv"
+out="$(run "$script" "$tmp/m7d.tsv")"; rc=$?
+[[ $rc -eq 1 && "$out" == *"STOP: unsafe path benchmarks/selftest-weights.tsv"*120000* ]] && pass || fail "7d: a symlink registry did not stop with its mode: rc=$rc $out"
+[[ "$(cat "$d/src/code.txt")" == $'one\ntwo\nthree' ]] && pass || fail "7d: the symlink target was written through"
+cleanrun
+# e) MUTATION: the mode check dropped -> the symlink case no longer stops on the mode (RED)
+mutscripts
+sed 's|^guard_modes() {.*$|guard_modes() { return 0|' "$script" > "$tmp/mut/train.sh"
+if cmp -s "$script" "$tmp/mut/train.sh"; then fail "7e: the mode-check mutation did not change train.sh"; else
+  out="$(run "$tmp/mut/train.sh" "$tmp/m7d.tsv")"
+  [[ "$out" != *120000* ]] && pass || fail "7e: with the mode check dropped the symlink case still stops on the mode (it cannot go RED)"
+  cleanrun
+fi
+# f) a parent directory that is a symlink: STOP (git itself moves a D/F-conflicting symlink to `reg~HEAD` with mode 120000, so the mode check
+#    is what stops it here; train.sh's guard_parents is defense in depth for a path git cannot produce, and has no case of its own)
+git -C "$d" checkout -q -b pa1 master; mkdir "$d/reg"; printf 'x\n' > "$d/reg/x.tsv"; pa1="$(commitall "$d" pa1)"
+git -C "$d" checkout -q -b pa2 master; ln -s src "$d/reg"; pa2="$(commitall "$d" pa2)"
+git -C "$d" checkout -q master
+printf 'pa1%s%s\npa2%s%s\n' "$T" "$pa1" "$T" "$pa2" > "$tmp/m7f.tsv"
+out="$(run "$script" "$tmp/m7f.tsv")"; rc=$?
+[[ $rc -eq 1 && "$out" == *"STOP: unsafe path"*"symlink"* || ( $rc -eq 1 && "$out" == *"STOP: unsafe path"*120000* ) ]] && pass || fail "7f: a symlinked parent did not stop: rc=$rc $out"
+[[ -z "$(find "$d/src" -name 'x.tsv' 2>/dev/null)" ]] && pass || fail "7f: x.tsv was written through the symlinked parent"
+cleanrun
 
 printf '%s ok, %s failed\n' "$ok" "$bad"
 [[ $bad -eq 0 ]]

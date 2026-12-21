@@ -176,7 +176,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `tool-pins-check-selftest.sh` | 34 |
 | `token-report-selftest.sh` | 20 |
 | `train-gates-selftest.sh` | 27 |
-| `train-selftest.sh` | 18 |
+| `train-selftest.sh` | 29 |
 | `undefined-helper-check-selftest.sh` | 19 |
 | `validate-demo-selftest.sh` | 6 |
 | `validate-findings-selftest.sh` | 46 |
