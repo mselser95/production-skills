@@ -7,8 +7,8 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: 29a3500a25a322a7890142b7a01f1e6bc3eb58dbbf86d7588aa4ba18810feea0
-short: 29a3500a25a3
+digest: 76b0133b192d73005b4e48011e9d84640d58893c4b9bc9f3c41c4235c3e4a19b
+short: 76b0133b192d
 files: 66
 per_file:
   benchmarks/load/loadgen.go: 4cf5d2a010c986c1397a000b57d5f67ec123895b1561bb858355224d64307856
@@ -16,7 +16,7 @@ per_file:
   scripts/acceptance-gap.sh: e9a1b187c4de2e924621e9cf94dab2ad23697c3a61493b91f4934a0c725f9bc2
   scripts/actionlint-fitness.sh: ccdb479f3bb9b86a5ae199f516bef67fad18fc2cd991f21e3c17b53b6d3f7e52
   scripts/actions-pinned-fitness.sh: dbd280aa7b7b622525c67e20c111f01f3155ed133cfd6aeb3ff8ce7c4abb78eb
-  scripts/changed-line-coverage.sh: be57f5cf26a980e32ee507565247dd7e484700357a5e3ec033a82941b8643e7f
+  scripts/changed-line-coverage.sh: 66052a904ff3f522c2f946998b315c7c3833d04c11f7fb0f0d3a6cb79f59bc45
   scripts/check-registries.sh: e7ff0d459fb6455cb77f78808bcd6968f4f9c43155a96e30119e644719464978
   scripts/check-template-drift.sh: d464482a9786e0864330098f5bf9fa87f15a9a70c03b0b56c57d4af9b1299246
   scripts/checkout-persist-fitness.sh: 2cc7cc81b7f8823751c3d7f3528f641bfb407d424638d92f3deeff6123aa78c1

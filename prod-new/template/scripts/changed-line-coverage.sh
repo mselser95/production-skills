@@ -94,7 +94,7 @@ if [[ -z "${module_path}" || "${module_path}" == *$'\n'* ]]; then
   exit 2
 fi
 
-changed_lines_file="$(mktemp)"
+changed_lines_file="$(mktemp "${TMPDIR:-/tmp}/clc.XXXXXX")"
 trap 'rm -f "${changed_lines_file}"' EXIT
 
 awk_prog='
@@ -123,7 +123,7 @@ if (( ${#extra_excludes[@]} == 0 )); then
   git diff --relative --unified=0 "${base_ref}...HEAD" -- '*.go' 2>/dev/null | awk "${awk_prog}" > "${changed_lines_file}"
 else
   # Exclusions set: a git failure here is a refusal, never a percentage.
-  diff_err="$(mktemp)"
+  diff_err="$(mktemp "${TMPDIR:-/tmp}/clc.XXXXXX")"
   if ! diff_out="$(git diff --relative --unified=0 "${base_ref}...HEAD" -- '*.go' ${extra_excludes[@]+"${extra_excludes[@]}"} 2>"${diff_err}")"; then
     echo "changed-line coverage: refusing: git diff failed with CHANGED_LINE_EXTRA_EXCLUDES set: $(cat "${diff_err}")" >&2
     rm -f "${diff_err}"
