@@ -71,6 +71,30 @@ printf '#!/bin/sh\nexit 0\n' > "$d/scripts/mutation-baseline.sh"
 out="$(ONLY=baseline gates "$d" "$tmp/sc-pin")"; rc=$?
 [[ $rc -eq 1 && "$out" == *"FAIL baseline"* && "$out" == *"duplicate rows"* && "$out" == *"a-selftest.sh"* ]] && pass || fail "duplicate row not FAIL: rc=$rc $out"
 
+# baseline gate: BASE table vs HEAD table (set TBL to the HEAD table text)
+blfix() { # blfix DIR TABLE_PRINTF_ARGS... : mkfix then replace the table and commit
+  local d="$1"; shift; mkfix "$d"; printf "$@" > "$d/benchmarks/mutation-baseline.md"; commit "$d"
+}
+HDR='| selftest | cases |\n|---|---|\n'
+d="$tmp/bl1"; blfix "$d" "$HDR"'| `a-selftest.sh` | 2 |\n| `b-selftest.sh` | 4 |\n'
+out="$(ONLY=baseline gates "$d" "$tmp/sc-pin")"; rc=$?
+[[ $rc -eq 1 && "$out" == *"FAIL baseline"* && "$out" == *"count decreased: a-selftest.sh 3 -> 2"* ]] && pass || fail "decreased count not FAIL: rc=$rc $out"
+d="$tmp/bl2"; blfix "$d" "$HDR"'| `a-selftest.sh` | 3 |\n'
+out="$(ONLY=baseline gates "$d" "$tmp/sc-pin")"; rc=$?
+[[ $rc -eq 1 && "$out" == *"row removed: b-selftest.sh"* ]] && pass || fail "removed row not FAIL: rc=$rc $out"
+d="$tmp/bl3"; blfix "$d" 'this is not a table\n| garbled | row |\n'
+out="$(ONLY=baseline gates "$d" "$tmp/sc-pin")"; rc=$?
+[[ $rc -eq 1 && "$out" == *"0 parseable rows"* && "$out" == *"nothing to judge"* ]] && pass || fail "garbled table not FAIL: rc=$rc $out"
+d="$tmp/bl4"; blfix "$d" "$HDR"'| `a-selftest.sh` | 5 |\n| `b-selftest.sh` | 4 |\n| `c-selftest.sh` | 9 |\n'
+out="$(ONLY=baseline gates "$d" "$tmp/sc-pin")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"ok   baseline"* && "$out" == *"info increased: a-selftest.sh 3 -> 5"* && "$out" == *"info added: c-selftest.sh = 9"* ]] && pass || fail "increase/addition not ok+info: rc=$rc $out"
+# the mutation: a comparison that always passes is caught by the decrease fixture (RED)
+cp "$tmp/bl1/scripts/train-gates.sh" "$tmp/bl1/scripts/train-gates.sh.orig"
+sed -i.bak 's/exit bad$/exit 0/' "$tmp/bl1/scripts/train-gates.sh"; rm -f "$tmp/bl1/scripts/train-gates.sh.bak"
+cmp -s "$tmp/bl1/scripts/train-gates.sh" "$tmp/bl1/scripts/train-gates.sh.orig" && fail "baseline mutation did not apply" || pass
+out="$(ONLY=baseline gates "$tmp/bl1" "$tmp/sc-pin")"; rc=$?
+[[ $rc -eq 0 ]] && pass || fail "always-pass comparison still FAILs (mutation not RED-detectable): rc=$rc $out"
+
 # an unknown gate and a bad ref are usage errors
 out="$(ONLY=nope gates "$d" "$tmp/sc-pin")"; rc=$?
 [[ $rc -eq 2 ]] && pass || fail "unknown gate not exit 2: rc=$rc $out"

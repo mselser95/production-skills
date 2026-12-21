@@ -6,8 +6,8 @@
 #   counts      python3 -I -B scripts/counts.py --check
 #   registries  _shared/probes/check-registries.sh
 #   weights     python3 -I -B scripts/time-budget-check.py --weights
-#   baseline    scripts/mutation-baseline.sh --touched over the recorded rows (runs no suite) + a duplicate-row check on
-#               benchmarks/mutation-baseline.md (mutation-baseline.sh has no duplicate mode of its own)
+#   baseline    benchmarks/mutation-baseline.md at BASE vs HEAD, keyed by the suite name as written: FAIL on a removed row, a
+#               DECREASED count, a suite in two rows, or a table with 0 parseable rows at either end; increases/additions are info
 #   lint        the CI-PINNED shellcheck (version read from .github/workflows/pr.yaml `ver=vX.Y.Z`), `-x -S warning`
 #               (what scripts/lint-parallel.sh runs), ONE FILE PER CALL, over the .sh files changed in BASE..HEAD
 #
@@ -46,16 +46,38 @@ gate_counts() { python3 -I -B scripts/counts.py --check; }
 gate_registries() { bash _shared/probes/check-registries.sh; }
 gate_weights() { python3 -I -B scripts/time-budget-check.py --weights; }
 gate_baseline() {
-  local t rc=0
-  t="$(mktemp)"
-  awk -F'|' '/^\| `.*-selftest\.sh` \|/ { s=$2; c=$3; gsub(/[ `]/,"",s); gsub(/ /,"",c); print s "\t" c }' benchmarks/mutation-baseline.md > "$t"
-  local dups
-  dups="$(cut -f1 "$t" | sort | uniq -d)"
-  if [[ -n "$dups" ]]; then echo "duplicate rows in benchmarks/mutation-baseline.md:"; echo "$dups"; rc=1; fi
-  bash scripts/mutation-baseline.sh --touched "$t" || rc=1
-  rm -f "$t"
+  # Blunt and self-contained: BASE's table against HEAD's, keyed by the suite name exactly as the table writes it.
+  # FAIL: a BASE row gone, a count that fell, a suite in two rows, or a table that yields 0 rows at BASE or HEAD.
+  local d rc=0 f="benchmarks/mutation-baseline.md"
+  d="$(mktemp -d)"
+  git show "$BASE:$f" 2>/dev/null | baseline_rows > "$d/base"
+  git show "$HEAD_REF:$f" 2>/dev/null | baseline_rows > "$d/head"
+  local nb nh
+  nb="$(wc -l < "$d/base" | tr -d ' ')"; nh="$(wc -l < "$d/head" | tr -d ' ')"
+  if [[ "$nb" -eq 0 ]]; then echo "$f at $BASE yields 0 parseable rows: nothing to judge"; rc=1; fi
+  if [[ "$nh" -eq 0 ]]; then echo "$f at $HEAD_REF yields 0 parseable rows: nothing to judge"; rc=1; fi
+  if [[ $rc -eq 0 ]]; then
+    local dups
+    dups="$(cut -f1 "$d/head" | sort | uniq -d)"
+    if [[ -n "$dups" ]]; then echo "duplicate rows in $f:"; echo "$dups"; rc=1; fi
+    awk -F'\t' -v B="$BASE" '
+      NR==FNR { if (!($1 in bc)) bc[$1]=$2; next }
+      { if (!($1 in hc)) hc[$1]=$2; order[++n]=$1 }
+      END {
+        bad=0
+        for (k in bc) {
+          if (!(k in hc)) { printf "FAIL row removed: %s (was %s)\n", k, bc[k]; bad=1 }
+          else if (hc[k]+0 < bc[k]+0) { printf "FAIL count decreased: %s %s -> %s\n", k, bc[k], hc[k]; bad=1 }
+          else if (hc[k]+0 > bc[k]+0) { printf "info increased: %s %s -> %s\n", k, bc[k], hc[k] }
+        }
+        for (i=1;i<=n;i++) if (!(order[i] in bc)) { printf "info added: %s = %s\n", order[i], hc[order[i]]; delete order[i] }
+        exit bad
+      }' "$d/base" "$d/head" || rc=1
+  fi
+  rm -rf "$d"
   return $rc
 }
+baseline_rows() { awk -F'|' '/^\| `[^`]+` \| [0-9]+ \|[ ]*$/ { s=$2; c=$3; gsub(/^ +`|` +$/,"",s); gsub(/ /,"",c); print s "\t" c }'; }
 gate_shellcheck() {
   local ver bin="" c v
   ver="$(pin_version)"
@@ -94,7 +116,7 @@ for g in "${gates[@]}"; do
   "gate_$g" > "$log" 2>&1; rc=$?
   el=$((SECONDS - start))
   tag=""; [[ $g != shellcheck ]] || tag="$(unpinned_tag)"
-  if [[ $rc -eq 0 ]]; then printf 'ok   %-10s %ss%s\n' "$g" "$el" "$tag"; [[ $g != shellcheck ]] || sed 's/^/     /' "$log"
+  if [[ $rc -eq 0 ]]; then printf 'ok   %-10s %ss%s\n' "$g" "$el" "$tag"; [[ $g != shellcheck && $g != baseline ]] || sed 's/^/     /' "$log"
   else printf 'FAIL %-10s %ss%s\n' "$g" "$el" "$tag"; tail -n 40 "$log" | sed 's/^/     /'; fails=$((fails + 1)); fi
   rm -f "$log"
 done
