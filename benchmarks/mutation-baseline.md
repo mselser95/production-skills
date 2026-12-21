@@ -154,6 +154,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `monorepo-root-tail-selftest.sh` | 239 |
 | `mutation-baseline-selftest.sh` | 82 |
 | `mutation-sanity-selftest.sh` | 35 |
+| `mutation-noop-shim-selftest.sh` | 11 |
 | `crud-checkfast-parity-selftest.sh` | 10 |
 | `plan-dag-selftest.sh` | 356 |
 | `pr-workflow-graph-selftest.sh` | 131 |
