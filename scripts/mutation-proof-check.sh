@@ -10,21 +10,27 @@
 # pass runs first, then every suite it counted as covered (YES) must have a record DIR/mutred/<sha256 of suite path>.rec written by scripts/run-suite.sh
 # (`suite`,`rc`,`red` lines) with rc 0 and red >= 1, red = the number of `MUTATION-RED: <name>` lines the suite printed in that run. A missing record,
 # a failed run or zero lines FAILS (fail-closed). Locally DIR is the stamp dir (SUITE_STAMP_DIR, else <git common dir>/suite-stamps).
-# Usage: mutation-proof-check.sh [--root DIR] [--suites FILE] [--exempt FILE] [--evidence DIR [--only FILE]]
+# NOT-REAL OVERRIDE (benchmarks/mutation-proof-notreal.tsv, `suite<TAB>reason`, reason mandatory): the word list above is a heuristic, and a suite
+# can mention "mutation" without mutating the gate under test (a spec field, a canned-string classifier, a fixture patch the probe applies). A suite
+# listed there is treated as having NO mutation case, whatever its source says, so it needs a real exemption or a `debt` row in the exempt file
+# (else NOTREAL-NO-DEBT). A row with no reason fails (BAD-NOTREAL-ROW); a row for a suite that is not registered fails (STALE-NOTREAL).
+# Usage: mutation-proof-check.sh [--root DIR] [--suites FILE] [--exempt FILE] [--notreal FILE] [--evidence DIR [--only FILE]]
 # Exit: 0 every suite proven or exempt . 1 a gap . 2 refused to answer.
 # provenance: candidate  ttl: 2027-06-30  pinning: false
 set -uo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-suites_f="" exempt="" base="$root" evid="" only=""
+suites_f="" exempt="" notreal="" base="$root" evid="" only=""
 while (( $# )); do
   case "$1" in
-    --root) base="${2:-}"; shift 2 ;; --suites) suites_f="${2:-}"; shift 2 ;; --exempt) exempt="${2:-}"; shift 2 ;; --evidence) evid="${2:-}"; [[ -n "$evid" ]] || { echo "mutation-proof-check: --evidence needs a dir" >&2; exit 2; }; shift 2 ;;
+    --root) base="${2:-}"; shift 2 ;; --suites) suites_f="${2:-}"; shift 2 ;; --exempt) exempt="${2:-}"; shift 2 ;; --notreal) notreal="${2:-}"; shift 2 ;; --evidence) evid="${2:-}"; [[ -n "$evid" ]] || { echo "mutation-proof-check: --evidence needs a dir" >&2; exit 2; }; shift 2 ;;
     --only) only="${2:-}"; [[ -f "$only" ]] || { echo "mutation-proof-check: --only needs a file of suite paths" >&2; exit 2; }; shift 2 ;;
     *) echo "mutation-proof-check: unknown argument $1" >&2; exit 2 ;;
   esac
 done
 [[ -n "$exempt" ]] || exempt="$base/benchmarks/mutation-proof-exempt.tsv"
 [[ -f "$exempt" ]] || { echo "mutation-proof-check: $exempt missing" >&2; exit 2; }
+[[ -n "$notreal" ]] || notreal="$base/benchmarks/mutation-proof-notreal.tsv"
+[[ -f "$notreal" ]] || notreal=/dev/null
 list=$(if [[ -n "$suites_f" ]]; then cat "$suites_f"; else bash "$root/scripts/evidence-record.sh" --list suites; fi) || exit 2
 [[ -n "$list" ]] || { echo "mutation-proof-check: no registered suites (a check of nothing)" >&2; exit 2; }
 re='(^|[^[:alpha:]])(mutat|mutant)|(^|[^[:alpha:]_])[[:alpha:]_]{0,12}mut([^[:alpha:]]|$)|MUT[A-Z_]*='
@@ -36,17 +42,21 @@ proven=$(while IFS= read -r s; do
   if [[ ${n:-0} -gt 0 ]]; then echo "YES	$s"; else echo "NO	$s"; fi
 done <<<"$list")
 awk -F'\t' '
-  FILENAME == ARGV[1] { if ($0 ~ /^#/ || $0 == "") next; if (NF < 3 || $3 ~ /^[ ]*$/ || ($2 != "exempt" && $2 != "debt")) { print "FAIL BAD-EXEMPT-ROW (need path, exempt|debt, a reason): " $0; bad++ }
+  FILENAME == ARGV[1] { if ($0 ~ /^#/ || $0 == "") next; if (NF < 2 || $2 ~ /^[ ]*$/) { print "FAIL BAD-NOTREAL-ROW (need suite path and a reason): " $0; bad++ } else { notreal[$1] = 1 }; next }
+  FILENAME == ARGV[2] { if ($0 ~ /^#/ || $0 == "") next; if (NF < 3 || $3 ~ /^[ ]*$/ || ($2 != "exempt" && $2 != "debt")) { print "FAIL BAD-EXEMPT-ROW (need path, exempt|debt, a reason): " $0; bad++ }
               else { kind[$1] = $2 }; next }
   { seen[$2] = 1
     if ($1 == "MISSING") { print "FAIL MISSING-SUITE " $2 " is registered but not on disk"; bad++; next }
+    if ($1 == "YES" && ($2 in notreal)) { $1 = "NO" }
     if ($1 == "YES") { proven++; if ($2 in kind) { print "FAIL STALE-EXEMPT " $2 " now has a mutation case: delete its exemption row"; bad++ } next }
     if ($2 in kind) { if (kind[$2] == "exempt") exm++; else debt++; next }
+    if ($2 in notreal) { print "FAIL NOTREAL-NO-DEBT " $2 " is listed as not-real but has no debt or exemption row"; bad++; next }
     print "FAIL NO-MUTATION-CASE " $2 " has no mutation case and no exemption row (reason required)"; bad++ }
-  END { for (k in kind) if (!(k in seen)) { print "FAIL STALE-EXEMPT " k " is not a registered suite: delete its exemption row"; bad++ }
+  END { for (k in notreal) if (!(k in seen)) { print "FAIL STALE-NOTREAL " k " is not a registered suite: delete its not-real row"; bad++ }
+        for (k in kind) if (!(k in seen)) { print "FAIL STALE-EXEMPT " k " is not a registered suite: delete its exemption row"; bad++ }
         printf "mutation-proof-check: %d proven, %d exempt, %d debt, %d failing\n", proven, exm, debt, bad
         exit bad > 0 }
-' "$exempt" - <<<"$proven"
+' "$notreal" "$exempt" - <<<"$proven"
 static_rc=$?
 [[ -n "$evid" ]] || exit "$static_rc"
 # runtime pass over the covered suites (static failures stay failures; evidence is judged on top)
