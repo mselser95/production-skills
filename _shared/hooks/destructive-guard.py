@@ -5183,9 +5183,43 @@ def _analyze(text, cwd, depth=0):
     return R("command could not be parsed (unbalanced quote)", "unparsed-quote", "unparsed", "an unbalanced quote or a trailing backslash") if unparsed else None
 
 
+def strip_trailing_comment(command):
+    """p408z2: the shell's own comment rule, applied ONCE at entry so every reader sees the same text: an unquoted `#` at the start of a word (the start, or after a blank or one of `;&|()`) ends the line. Done only when the boundary is unambiguous: a single line with no backtick, `$(`, `${`, `<<` or open quote, the `#` outside every parenthesis, and a comment of plain words (the set comment_risk allows); anything else is kept as is and comment_risk decides."""
+    if "\n" in command or "`" in command or "${" in command or "<<" in command or "#" not in command:
+        return command
+    i, n, quote, depth = 0, len(command), None, 0
+    while i < n:
+        c = command[i]
+        if quote:
+            if c == "\\" and quote == '"':
+                i += 1
+            elif c == quote:
+                quote = None
+        elif c == "\\":
+            i += 1
+        elif c in "'\"":
+            quote = c
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+        elif c == "#" and (i == 0 or command[i - 1] in " \t;&|()"):
+            if depth == 0 and re.fullmatch(r"[A-Za-z0-9 \t.,:_/=+@%-]*", command[i + 1:]) and not re.search(r"\b(?:cd|pushd|popd|chdir)\b", command[i + 1:]):  # a comment that names a cd keeps its words: the cwd rules treat it as a possible directory change (their rows expect that)
+                return command[:i].rstrip()
+            return command
+        i += 1
+    return command
+
+
+_QUOTED_REDIR_RE = re.compile(r"""'[<>&0-9|-]*[<>][<>&0-9|-]*'|"[<>&0-9|-]*[<>][<>&0-9|-]*"|\\[<>]""")
+
+
 def decide(command, cwd=None):
     if os.environ.get("DESTRUCTIVE_GUARD_DISABLE") == "1":
         return None
+    if any(m.group(0).strip("'\"") not in ("<<", "<<-") for m in _QUOTED_REDIR_RE.finditer(command)):  # a quoted `<<` is a plain word to drop_redirects (it skips only a real heredoc delimiter)  # p408z2: the tokenizer returns a QUOTED or escaped `>>` as the plain word `>>`, and drop_redirects() would swallow the word after it (`rm -rf '>>' ~/proj`): the whole line asks
+        return R("a quoted or escaped redirection operator ('>>', \\>): the guard cannot tell it from a real redirect", "unparsed-quoted-redirect", "unparsed", "a quoted or escaped redirect operator", "")
+    command = strip_trailing_comment(command)
     cwd = cwd or os.getcwd()
     CTX["cmd"] = command  # p408p: the raw text, for the one rule that must tell `"$P"` from `$P` (the tokenizer drops the quotes)
     # Raw-text triggers (an EXTRA trigger, ORed with the parsed ones the analysis sets as it walks the command).
