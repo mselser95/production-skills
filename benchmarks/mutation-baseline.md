@@ -40,6 +40,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `destructive-guard-sections-selftest.sh` | 1395 |
 | `diagnostic-evidence-selftest.sh` | 7 |
 | `verify-standard-rust-selftest.sh` | 38 |
+| `verify-standard-python-selftest.sh` | 39 |
 | `doc-templates-selftest.sh` | 79 |
 | `doctor-selftest.sh` | 28 |
 | `eval-promotion-selftest.sh` | 20 |

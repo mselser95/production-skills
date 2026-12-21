@@ -271,3 +271,4 @@ scripts/tests/mutred-ci-evidence-selftest.sh	33
 scripts/tests/mutation-evidence-readiness-selftest.sh	10
 scripts/tests/heavy-container-check-selftest.sh	3
 _shared/probes/verify-standard-rust-selftest.sh	30
+_shared/probes/verify-standard-python-selftest.sh	30
