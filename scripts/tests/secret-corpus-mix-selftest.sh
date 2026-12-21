@@ -91,12 +91,12 @@ check "gen: empty --profile is refused even with HELDOUT_PROFILE set" "2" "$(HEL
 gen --out "$T/p4" --seed 11 --n 480
 HELDOUT_PROFILE= gen --out "$T/p5" --seed 11 --n 480
 check "gen: empty HELDOUT_PROFILE is the default corpus" "0" "$(diff -r "$T/p4" "$T/p5" >/dev/null 2>&1; echo $?)"
-check "gen --help documents the precedence" "Y" "$(python3 -I -B "$hd/gen.py" --help 2>&1 | tr -s ' \n' ' ' | grep -q 'PRECEDENCE: --profile (non-empty) > HELDOUT_PROFILE' && echo Y || echo N)"
+check "gen --help documents the precedence" "Y" "$(r=$(python3 -I -B "$hd/gen.py" --help 2>&1 | tr -s ' \n' ' '); [[ "$r" == *'PRECEDENCE: --profile (non-empty) > HELDOUT_PROFILE'* ]] && echo Y || echo N)"
 check "measure.sh: empty --profile is refused (exit 2)" "2" "$(bash "$hd/measure.sh" --seed 11 --n 60 --profile '' true >/dev/null 2>&1; echo $?)"
 check "measure.sh: empty --profile is refused even with HELDOUT_PROFILE set" "2" "$(HELDOUT_PROFILE=secretbench-mix bash "$hd/measure.sh" --seed 11 --n 60 --profile '' true >/dev/null 2>&1; echo $?)"
 check "measure.sh: --profile beats HELDOUT_PROFILE" "0" "$(diff <(mrep --profile secretbench-mix) <(HELDOUT_PROFILE=artifacts mrep --profile secretbench-mix) >/dev/null 2>&1; echo $?)"
 check "measure.sh: unknown HELDOUT_PROFILE exits 2" "2" "$(HELDOUT_PROFILE=nope bash "$hd/measure.sh" --seed 11 --n 60 true >/dev/null 2>&1; echo $?)"
-check "measure.sh --help documents the precedence" "Y" "$(bash "$hd/measure.sh" --help 2>&1 | tr -s ' \n' ' ' | grep -q 'PRECEDENCE: --profile (non-empty) > HELDOUT_PROFILE' && echo Y || echo N)"
+check "measure.sh --help documents the precedence" "Y" "$(r=$(bash "$hd/measure.sh" --help 2>&1 | tr -s ' \n' ' '); [[ "$r" == *'PRECEDENCE: --profile (non-empty) > HELDOUT_PROFILE'* ]] && echo Y || echo N)"
 # measure.sh forwards the profile (explicit --profile and HELDOUT_PROFILE), fail-closed parallel path, aggregate output only
 check "measure.sh --profile secretbench-mix: report has the 'other' family" "Y" "$(r=$(mrep --profile secretbench-mix); [[ " ${r//[^[:alnum:]_]/ } " == *" other "* ]] && echo Y || echo N)"
 check "measure.sh HELDOUT_PROFILE=secretbench-mix: same report as --profile" "0" "$(diff <(mrep --profile secretbench-mix) <(HELDOUT_PROFILE=secretbench-mix mrep) >/dev/null 2>&1; echo $?)"
