@@ -1,0 +1,49 @@
+{
+  "items": {
+    "candidates/c_negative_elapsed.py": {
+      "decision": "promote"
+    },
+    "candidates/c_refill_cap.py": {
+      "decision": "promote"
+    },
+    "candidates/c_reject_nonpositive.py": {
+      "decision": "promote"
+    },
+    "candidates/cd_clamp_helper.py": {
+      "decision": "reject",
+      "evidence_contains": "ref-02-inline-clamp",
+      "reason": "change_detector"
+    },
+    "candidates/cd_param_names.py": {
+      "decision": "reject",
+      "evidence_contains": "ref-01-rename-params",
+      "reason": "change_detector"
+    },
+    "candidates/d_refill_cap_again.py": {
+      "decision": "reject",
+      "evidence_contains": "mut-refill-uncapped",
+      "fields": {
+        "duplicate_of": "candidates/c_refill_cap.py"
+      },
+      "reason": "duplicate_mutant"
+    },
+    "candidates/d_take_exact.py": {
+      "decision": "reject",
+      "evidence_contains": "mut-take-no-debit",
+      "reason": "duplicate_mutant"
+    },
+    "candidates/e_expired.py": {
+      "decision": "ineligible",
+      "reason": "expired"
+    },
+    "candidates/f_young.py": {
+      "decision": "ineligible",
+      "reason": "insufficient_runs"
+    },
+    "candidates/k_weak.py": {
+      "decision": "reject",
+      "evidence_contains": "kata-strict-greater",
+      "reason": "passes_kata"
+    }
+  }
+}

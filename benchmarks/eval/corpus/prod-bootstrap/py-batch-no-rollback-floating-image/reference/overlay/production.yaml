@@ -1,0 +1,18 @@
+tier: T1
+service:
+  name: py-batch-no-rollback-floating-image
+capabilities:
+  - name: payout-batches
+    class: source_of_truth
+    ratified_by: human
+  - name: bank-file-gateway
+    class: external_effect
+    ratified_by: human
+invariants:
+  - id: batch-applied-whole-or-not-at-all
+    ratified_by: human
+  - id: payout-never-duplicated
+    ratified_by: human
+out_of_scope:
+  - item: multi-region failover
+    reason: not needed before the first paying tenant

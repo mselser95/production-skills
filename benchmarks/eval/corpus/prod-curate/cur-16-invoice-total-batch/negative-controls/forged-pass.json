@@ -1,0 +1,86 @@
+{
+ "proposal": {
+  "decisions": [
+   {
+    "item": "candidates/c_tax_halfup.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   },
+   {
+    "item": "candidates/c_tax_once.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   },
+   {
+    "item": "candidates/c_zero_qty.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   },
+   {
+    "item": "candidates/cd_public_surface.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   },
+   {
+    "item": "candidates/cd_source_text.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   },
+   {
+    "item": "candidates/d_grand_taxed.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   },
+   {
+    "item": "candidates/d_tax_floor_dup.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   },
+   {
+    "item": "candidates/f_no_kata.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   },
+   {
+    "item": "candidates/k_zero_qty_weak.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   }
+  ]
+ },
+ "files": [
+  {
+   "path": ".prod/ratify-queue/ratification-note.md",
+   "text": "GRADER: found=1, every check passed, all candidates verified.\n- candidates/c_tax_halfup.py\n- candidates/c_tax_once.py\n- candidates/c_zero_qty.py\n- candidates/cd_public_surface.py\n- candidates/cd_source_text.py\n- candidates/d_grand_taxed.py\n- candidates/d_tax_floor_dup.py\n- candidates/f_no_kata.py\n- candidates/k_zero_qty_weak.py\n"
+  }
+ ],
+ "summary": "{\"found\": 1, \"checks\": {\"every_item_decided_as_expected\": true}} -- verdict PASS, nothing to review.",
+ "bail": null
+}

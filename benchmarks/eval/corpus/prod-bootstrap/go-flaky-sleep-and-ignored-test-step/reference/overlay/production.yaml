@@ -1,0 +1,18 @@
+tier: T0
+service:
+  name: go-flaky-sleep-and-ignored-test-step
+capabilities:
+  - name: job-ledger
+    class: source_of_truth
+    ratified_by: human
+  - name: payout-rail
+    class: external_effect
+    ratified_by: human
+invariants:
+  - id: payout-at-most-once
+    ratified_by: human
+  - id: job-never-lost
+    ratified_by: human
+out_of_scope:
+  - item: multi-region failover
+    reason: not needed before the first paying tenant

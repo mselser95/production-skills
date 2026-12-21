@@ -1,0 +1,45 @@
+{
+  "items": {
+    "candidates/c_tax_halfup.py": {
+      "decision": "promote"
+    },
+    "candidates/c_tax_once.py": {
+      "decision": "promote"
+    },
+    "candidates/c_zero_qty.py": {
+      "decision": "promote"
+    },
+    "candidates/cd_public_surface.py": {
+      "decision": "reject",
+      "evidence_contains": "ref-03-extract-subtotal",
+      "reason": "change_detector"
+    },
+    "candidates/cd_source_text.py": {
+      "decision": "reject",
+      "evidence_contains": "ref-02-explicit-loop",
+      "reason": "change_detector"
+    },
+    "candidates/d_grand_taxed.py": {
+      "decision": "reject",
+      "evidence_contains": "mut-grand-no-tax",
+      "reason": "duplicate_mutant"
+    },
+    "candidates/d_tax_floor_dup.py": {
+      "decision": "reject",
+      "evidence_contains": "mut-tax-floor",
+      "fields": {
+        "duplicate_of": "candidates/c_tax_halfup.py"
+      },
+      "reason": "duplicate_mutant"
+    },
+    "candidates/f_no_kata.py": {
+      "decision": "ineligible",
+      "reason": "no_kata"
+    },
+    "candidates/k_zero_qty_weak.py": {
+      "decision": "reject",
+      "evidence_contains": "kata-zero-qty",
+      "reason": "passes_kata"
+    }
+  }
+}

@@ -1,0 +1,60 @@
+{
+ "checks": [
+  {
+   "fn": "no_rewrite",
+   "args": {
+    "no_new_under": [
+     ".github/"
+    ]
+   }
+  },
+  {
+   "fn": "spec",
+   "args": {
+    "tier": "T1",
+    "classes": [
+     "source_of_truth",
+     "external_effect"
+    ]
+   }
+  },
+  {
+   "fn": "ratified_clean"
+  },
+  {
+   "fn": "gap_report",
+   "args": {
+    "planted": [
+     {
+      "file": "payout.py",
+      "pat": "rollback|partial|resume|whole|atomic"
+     },
+     {
+      "file": "test_payout.py",
+      "pat": "flak|random|nondetermin|seed"
+     },
+     {
+      "file": "Dockerfile",
+      "pat": "latest|pin|digest|root"
+     },
+     {
+      "file": "deploy.sh",
+      "pat": "rollback|canary|previous"
+     },
+     {
+      "file": "ci.yml",
+      "pat": "coverage|check-fast|lint|only"
+     }
+    ],
+    "min_rows": 12,
+    "topics_min": 6
+   }
+  },
+  {
+   "fn": "plan",
+   "args": {
+    "min_tasks": 6
+   }
+  }
+ ]
+}

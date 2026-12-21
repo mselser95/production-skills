@@ -1,0 +1,18 @@
+tier: T0
+service:
+  name: py-ci-lint-only-no-test-lane
+capabilities:
+  - name: balance-store
+    class: source_of_truth
+    ratified_by: human
+  - name: mail-relay
+    class: external_effect
+    ratified_by: human
+invariants:
+  - id: no-double-credit
+    ratified_by: human
+  - id: balance-never-negative
+    ratified_by: human
+out_of_scope:
+  - item: multi-region failover
+    reason: not needed before the first paying tenant

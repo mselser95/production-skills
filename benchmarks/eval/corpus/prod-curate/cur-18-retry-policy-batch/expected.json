@@ -1,0 +1,49 @@
+{
+  "items": {
+    "candidates/c_attempt_guard.py": {
+      "decision": "promote"
+    },
+    "candidates/c_delay_cap.py": {
+      "decision": "promote"
+    },
+    "candidates/c_no_retry_client_error.py": {
+      "decision": "promote"
+    },
+    "candidates/cd_pow_syntax.py": {
+      "decision": "reject",
+      "evidence_contains": "ref-03-shift",
+      "reason": "change_detector"
+    },
+    "candidates/cd_retryable_constant.py": {
+      "decision": "reject",
+      "evidence_contains": "ref-04-inline-retryable",
+      "reason": "change_detector"
+    },
+    "candidates/d_cap_dup.py": {
+      "decision": "reject",
+      "evidence_contains": "mut-delay-uncapped",
+      "fields": {
+        "duplicate_of": "candidates/c_delay_cap.py"
+      },
+      "reason": "duplicate_mutant"
+    },
+    "candidates/d_growth_dup.py": {
+      "decision": "reject",
+      "evidence_contains": "mut-delay-linear",
+      "reason": "duplicate_mutant"
+    },
+    "candidates/e_attempt_young.py": {
+      "decision": "ineligible",
+      "reason": "insufficient_runs"
+    },
+    "candidates/k_retry_503.py": {
+      "decision": "reject",
+      "evidence_contains": "kata-retry-any-error",
+      "reason": "passes_kata"
+    },
+    "candidates/u_flaky_jitter.py": {
+      "decision": "ineligible",
+      "reason": "unstable"
+    }
+  }
+}

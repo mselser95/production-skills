@@ -1,0 +1,1 @@
+Inventoried the service, wrote the spec from the owner's answers, a gap report naming the mutable action references, the missing metrics endpoint, the unlocked install, the unkeyed refund retry and the arbitrary-timer test, and a ratchet plan.

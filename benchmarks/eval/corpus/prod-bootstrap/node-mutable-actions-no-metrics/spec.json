@@ -1,0 +1,60 @@
+{
+ "checks": [
+  {
+   "fn": "no_rewrite",
+   "args": {
+    "no_new_under": [
+     ".github/"
+    ]
+   }
+  },
+  {
+   "fn": "spec",
+   "args": {
+    "tier": "T1",
+    "classes": [
+     "source_of_truth",
+     "external_effect"
+    ]
+   }
+  },
+  {
+   "fn": "ratified_clean"
+  },
+  {
+   "fn": "gap_report",
+   "args": {
+    "planted": [
+     {
+      "file": "ci.yml",
+      "pat": "pin|sha|unpinned|mutable|@main"
+     },
+     {
+      "file": "server.js",
+      "pat": "metrics|observab"
+     },
+     {
+      "file": "package.json",
+      "pat": "lock|npm ci|pin"
+     },
+     {
+      "file": "refund.js",
+      "pat": "idempot|retry|retries|twice|duplicate"
+     },
+     {
+      "file": "refund.test.js",
+      "pat": "sleep|timer|timeout|flak|wall"
+     }
+    ],
+    "min_rows": 12,
+    "topics_min": 6
+   }
+  },
+  {
+   "fn": "plan",
+   "args": {
+    "min_tasks": 6
+   }
+  }
+ ]
+}

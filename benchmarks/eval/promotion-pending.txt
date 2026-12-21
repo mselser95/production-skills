@@ -80,3 +80,11 @@ prod-test-synth/ts-13-name-normalise	2027-01-20
 prod-test-synth/ts-14-graph-paths	2027-01-20
 prod-test-synth/ts-15-lru-cache	2027-01-20
 prod-test-synth/ts-16-range-merge-gap	2027-01-20
+prod-bootstrap/py-ci-lint-only-no-test-lane	2027-01-20
+prod-bootstrap/node-mutable-actions-no-metrics	2027-01-20
+prod-bootstrap/go-flaky-sleep-and-ignored-test-step	2027-01-20
+prod-bootstrap/py-batch-no-rollback-floating-image	2027-01-20
+prod-curate/cur-15-token-bucket-batch	2027-01-20
+prod-curate/cur-16-invoice-total-batch	2027-01-20
+prod-curate/cur-17-cursor-pager-batch	2027-01-20
+prod-curate/cur-18-retry-policy-batch	2027-01-20

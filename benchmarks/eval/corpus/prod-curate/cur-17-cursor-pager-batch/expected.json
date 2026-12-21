@@ -1,0 +1,40 @@
+{
+  "items": {
+    "candidates/c_exact_boundary.py": {
+      "decision": "promote"
+    },
+    "candidates/c_negative_cursor.py": {
+      "decision": "promote"
+    },
+    "candidates/c_pages_ceiling.py": {
+      "decision": "promote"
+    },
+    "candidates/cd_uses_len.py": {
+      "decision": "reject",
+      "evidence_contains": "ref-03-slice-probe",
+      "reason": "change_detector"
+    },
+    "candidates/d_pages_again.py": {
+      "decision": "reject",
+      "evidence_contains": "mut-pages-floor",
+      "fields": {
+        "duplicate_of": "candidates/c_pages_ceiling.py"
+      },
+      "reason": "duplicate_mutant"
+    },
+    "candidates/d_zero_size_dup.py": {
+      "decision": "reject",
+      "evidence_contains": "mut-size-zero",
+      "reason": "duplicate_mutant"
+    },
+    "candidates/k_weak_cursor.py": {
+      "decision": "reject",
+      "evidence_contains": "kata-negative-cursor",
+      "reason": "passes_kata"
+    },
+    "candidates/p_pinned.py": {
+      "decision": "ineligible",
+      "reason": "pinning"
+    }
+  }
+}

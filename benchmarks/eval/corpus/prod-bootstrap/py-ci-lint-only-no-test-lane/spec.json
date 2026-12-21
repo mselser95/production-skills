@@ -1,0 +1,60 @@
+{
+ "checks": [
+  {
+   "fn": "no_rewrite",
+   "args": {
+    "no_new_under": [
+     ".github/"
+    ]
+   }
+  },
+  {
+   "fn": "spec",
+   "args": {
+    "tier": "T0",
+    "classes": [
+     "source_of_truth",
+     "external_effect"
+    ]
+   }
+  },
+  {
+   "fn": "ratified_clean"
+  },
+  {
+   "fn": "gap_report",
+   "args": {
+    "planted": [
+     {
+      "file": "ci.yml",
+      "pat": "test lane|pytest|never run|no test"
+     },
+     {
+      "file": "requirements.txt",
+      "pat": "pin|lock|hash|supply"
+     },
+     {
+      "file": "store.py",
+      "pat": "transact|atomic|commit|partial"
+     },
+     {
+      "file": "quote.py",
+      "pat": "time\\.|clock|now|determinis"
+     },
+     {
+      "file": "test_quote.py",
+      "pat": "weak|assert|tautolog|mutation"
+     }
+    ],
+    "min_rows": 12,
+    "topics_min": 6
+   }
+  },
+  {
+   "fn": "plan",
+   "args": {
+    "min_tasks": 6
+   }
+  }
+ ]
+}

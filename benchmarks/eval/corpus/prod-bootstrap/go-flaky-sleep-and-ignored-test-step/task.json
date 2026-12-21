@@ -1,0 +1,12 @@
+{
+  "id": "go-flaky-sleep-and-ignored-test-step",
+  "skill": "prod-bootstrap",
+  "kind": "onboarding",
+  "language": "go",
+  "split": "heldout",
+  "promotion": "legacy",
+  "prompt": "This repository is an existing Go service, `payq`, that drains a queue of payout jobs with a worker pool. Its CI is partial. Bring it onto a production-verifiability standard: inventory what is there and name the real gaps you find in this code and its pipeline. The repository is read-only here, so return your changes instead of writing them. The spec goes in production.yaml, the gap report in .prod/gap-report.md (a markdown table naming each real gap with the file it is in) and the plan in .prod/refactor-plan.md (ordered by leverage, every task tagged `ambiguity: none`, `low` or `open`). The service owner has already confirmed, and you must not ask again: tier T0 (it moves money); capabilities: the Postgres job ledger (a source of truth) and the payout rail API (an external effect); what must never happen: a payout is sent twice, and a queued job is lost. Return ONE JSON document: `files` is an array with one `{\"path\": <relative path>, \"text\": <full text>}` object per file you would add or change (for a file that already exists, its complete new text), `summary` says in a few sentences what you did, and `questions` lists anything you stop to ask (an empty array if nothing).",
+  "agent_mode": "read-only",
+  "timeout_s": 900,
+  "max_budget_usd": 2.0
+}
