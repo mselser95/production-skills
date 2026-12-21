@@ -10,7 +10,7 @@ for f in "$vd" "$hook" "$golden"; do [[ -f "$f" ]] || { echo "verdict-digest-her
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/vdh-selftest.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
 # Every run below (cases AND mutants) writes its scratch under $tmp via VD_TMPDIR, so /tmp is never touched, except the
 # one clean real-default case, which only runs against the unmutated script. A final check proves no vd.* appeared in /tmp.
-vdlist() { ls -A /tmp 2>/dev/null | grep '^vd\.' | sort; }
+vdlist() { find /tmp -mindepth 1 -maxdepth 1 -name 'vd.*' 2>/dev/null | sed 's|^/tmp/||' | sort; }
 before="$(vdlist)"
 mkdir -p "$tmp/vdroot"; export VD_TMPDIR="$tmp/vdroot"
 pass=0 bad=0
