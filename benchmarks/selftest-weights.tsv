@@ -55,6 +55,7 @@ scripts/tests/actionlint-pin-check-selftest.sh	1
 scripts/tests/citation-check-selftest.sh	3
 scripts/tests/own-workflow-pins-selftest.sh	1
 scripts/tests/artifact-secret-scan-archive-selftest.sh	22
+scripts/tests/artifact-secret-scan-failopen-selftest.sh	30
 scripts/tests/artifact-secret-scan-caps-selftest.sh	37
 scripts/tests/artifact-secret-scan-precision-selftest.sh	23
 scripts/tests/artifact-secret-scan-recall2-selftest.sh	29

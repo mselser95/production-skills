@@ -189,10 +189,10 @@ regexes = [
 ]
 
 [[rules.allowlists]]
-description = "a URL template `user:<password>@host` (the XML-element branch has no closing-tag anchor, so the host after the placeholder is not a password)"
-regexTarget = "match"
+description = "a URL template `://user:<password>@host`, matched on the LINE (the XML-element branch has no closing-tag anchor, so the host after the placeholder is not a password; `password>@` anywhere else is not a template)"
+regexTarget = "line"
 regexes = [
-  '''(?i)password>@''',
+  '''(?i)://[^\s:/@<>]*:<[^<>\s]*password>@[A-Za-z0-9][A-Za-z0-9.-]*''',
 ]
 
 # 9. (p424, security front) A credential in the userinfo of ANY URL: scheme://user:<12+ mixed characters>@host (https, ftp, git+ssh, amqp...). Rule 3 knows only the database and broker

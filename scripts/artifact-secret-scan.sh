@@ -245,6 +245,34 @@ def zip_meta(i, k, d2):
         o_.write(body)
     charge(len(body), clean(d2))
     record(dst, d2 + " (zip extra/comment)")
+def zip_contiguous(path, z, infos):
+    # the local entries must tile the archive from the first one to the central directory: a gap is bytes no entry accounts for (a local entry the
+    # central directory does not list, data between entries); a preamble BEFORE the first entry is the self-extracting shape and is scanned raw
+    if not infos:
+        return
+    import struct
+    with open(path, "rb") as f:
+        pos = None
+        for i in sorted(infos, key=lambda x: x.header_offset):
+            if pos is not None and i.header_offset != pos:   # mut:zipgap
+                raise Refuse("zip local entries are not contiguous (a gap or an orphan local header before %s)" % clean(i.filename))
+            f.seek(i.header_offset)
+            h = f.read(30)
+            if len(h) < 30 or h[:4] != b"PK\x03\x04":
+                raise Refuse("zip local header missing at the offset the central directory names")
+            fn, ex = struct.unpack("<HH", h[26:30])
+            pos = i.header_offset + 30 + fn + ex + i.compress_size
+            if i.flag_bits & 0x8:   # a data descriptor follows the data: [PK\x07\x08] crc, then two 4-byte or two 8-byte sizes
+                f.seek(pos)
+                d = f.read(4)
+                sig = 4 if d == b"PK\x07\x08" else 0
+                f.seek(pos + sig)
+                crc = struct.unpack("<I", f.read(4).ljust(4, b"\0"))[0]
+                if crc != i.CRC:
+                    raise Refuse("zip data descriptor does not match its entry")
+                pos += sig + 4 + (16 if i.file_size > 0xFFFFFFFE or i.compress_size > 0xFFFFFFFE else 8)
+    if pos != z.start_dir:   # mut:zipgap
+        raise Refuse("zip local entries do not end at the central directory (hidden entry or trailing data)")
 def keep_raw(path, k, disp):
     # the container is unlinked after it is unpacked: keep its raw bytes (tar end-of-archive padding, PAX headers, a gzip FCOMMENT/FEXTRA/FNAME), charged against the cap
     st["b"] += os.path.getsize(path)
@@ -285,6 +313,8 @@ def unpack(path, k, depth, disp, remove):
                 count_entry()
                 if bad_name(m.name):
                     raise Refuse("unsafe entry path (absolute or '..') in a tar")
+                if not (m.isreg() or m.isdir() or m.issym() or m.islnk() or m.isdev() or m.isfifo()):   # mut:tartype
+                    raise Refuse("unknown tar member type %r (its data would go unscanned)" % (m.type,))
                 if not m.isreg():
                     continue
                 dst = newpath(k, m.name)
@@ -292,6 +322,15 @@ def unpack(path, k, depth, disp, remove):
                 d2 = disp + "!" + m.name if disp else m.name
                 record(dst, d2)
                 unpack(dst, k, depth + 1, d2, True)
+            # whatever follows the end-of-archive marker is not a member: it must be NUL padding and nothing else
+            with open(path, "rb") as f:
+                f.seek(t.offset)
+                while True:
+                    blk = f.read(1 << 16)
+                    if not blk:
+                        break
+                    if blk.strip(b"\0"):   # mut:tartail
+                        raise Refuse("data after the tar end-of-archive marker")
     else:
         if remove:   # mut:rawzip
             st["b"] += os.path.getsize(path)   # the container is unlinked below: ALWAYS keep and scan its raw bytes (preamble, archive comment, orphan local entries), charged against the cap
@@ -307,12 +346,15 @@ def unpack(path, k, depth, disp, remove):
             for i in infos:
                 if i.flag_bits & 0x1:
                     raise Refuse("encrypted zip entry (cannot be scanned)")
+            zip_contiguous(path, z, infos)
             for i in infos:
                 count_entry()
                 if bad_name(i.filename):
                     raise Refuse("unsafe entry path (absolute or '..') in a zip")
                 zip_meta(i, k, (disp + "!" + i.filename) if disp else i.filename)
                 if i.is_dir():
+                    if i.file_size > 0 or i.compress_size > 0:   # mut:zipdir
+                        raise Refuse("zip directory entry carries data")
                     continue
                 dst = newpath(k, i.filename)
                 with z.open(i) as s:
@@ -502,7 +544,7 @@ PY
 capd() { python3 -I "$T/capd.py" "$(budget_left)" "$@"; local r=$?; if [[ $r == 124 ]]; then echo "artifact-secret-scan: scan exceeded $ARTIFACT_SCAN_MAX_SECONDS s; result incomplete (fail closed)" >&3; exit 2; fi; return "$r"; }   # mut:capd
 
 fail=0
-capd "$GL" detect --no-git --no-banner --max-decode-depth 0 --redact --config "$CFG" --source "$T/up" --report-format json --report-path "$T/r.json" --exit-code 1 >/dev/null 2>&1
+capd "$GL" detect --no-git --no-banner --ignore-gitleaks-allow --max-decode-depth 0 --redact --config "$CFG" --source "$T/up" --report-format json --report-path "$T/r.json" --exit-code 1 >/dev/null 2>&1
 rc=$?
 if [[ $rc == 1 ]]; then
   fail=1
