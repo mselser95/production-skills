@@ -5047,6 +5047,51 @@ if ! grep -q '^BAD\|Traceback' <<<"$fail52" && (( n52 == 71 )); then
   pass=$((pass+n52)); echo "  ok    p408z3h a wrapper's options and operands are not the program (raw_words reads them through the unwrap() table, lead_start skips the time keyword's options), an option outside the table asks wrapper-option: $n52 cases (5 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408z3h ($n52 ok): $(printf '%s\n' "$fail52" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
+# p500: the analysis of a long script of many segments is LINEAR in its length. `echo x;` x4000 then `rm -rf ~` (32k chars) hit the 4.0 s deadline
+# (a fail-closed ask after a 4 s wait): subst_variants called dq_vars(text), a full scan of the command text, once per segment, so N segments cost N scans.
+# dq_vars is now memoised on the text. Proof by complexity ratio, never a wall-clock bound: CPU time (process_time) at 4x the size over the time at 1x must sit in
+# [2.5, 8], both runs at least 50 ms (a quadratic loop gives about 16), the deadline raised so a slow run is measured, not cut off at 4 s. Mutation: the memo removed.
+# candidate: no ratified clause covers latency; ttl 2027-03-31, then ratify or delete. pinning: false (a ratio window, no exact values). The mutation row below proves the ratio check RED.
+fail53=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys, time
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    m.ANALYSIS_BUDGET_S = 120.0
+    return m
+def cpu(m, n):
+    best = None
+    for _ in range(3):
+        t = time.process_time(); r = m.decide("echo x;" * n + "rm -rf ~", "/Users/x/proj"); d = time.process_time() - t
+        best = d if best is None else min(best, d)
+        if d > 1.0:
+            break
+    return best, r
+def judge(m, label):
+    small, r1 = cpu(m, 1200)
+    big, r2 = cpu(m, 4800)
+    ratio = big / small
+    asks = r1 is not None and r2 is not None and getattr(r2, "rid", "") != "analysis-timeout"
+    ok = asks and small >= 0.05 and big >= 0.05 and 2.5 <= ratio <= 8
+    print("%s %s: 1x=%.0f ms 4x=%.0f ms ratio=%.2f asks=%s" % ("OK" if ok else "BAD", label, small * 1000, big * 1000, ratio, asks))
+good = load(src, "dg53_good")
+judge(good, "segment count scales linearly")
+old = '@functools.lru_cache(maxsize=8)\ndef dq_vars(text):'
+assert src.count(old) == 1
+mut = load(src.replace(old, 'def dq_vars(text):'), "dg53_mut")
+small, _ = cpu(mut, 1200); big, _ = cpu(mut, 4800)
+print("%s mutation (dq_vars memo removed) breaks the linear ratio (1x=%.0f ms 4x=%.0f ms ratio=%.2f)" % ("OK" if big / small > 8 else "BAD", small * 1000, big * 1000, big / small))
+PY
+)
+n53=$(printf '%s\n' "$fail53" | grep -c '^OK ')
+if ! grep -q '^BAD\|Traceback' <<<"$fail53" && (( n53 == 2 )); then
+  pass=$((pass+n53)); echo "  ok    p500 analysis time is linear in the segment count (4x input / 1x input CPU ratio in [2.5, 8]): $n53 cases (1 mutation row)"
+else bad=$((bad+1)); echo "  FAIL  p500 ($n53 ok): $(printf '%s\n' "$fail53" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
+
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
 echo "destructive-guard selftest: ok -- $pass case(s)"

@@ -26,6 +26,7 @@ DESTRUCTIVE_GUARD_DISABLE=1 turns it off (the output then says nothing).
 """
 import json
 import fnmatch
+import functools
 import os
 import re
 import shlex
@@ -658,8 +659,9 @@ def subst(tok, env):
 _BARE_VAR = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
 
 
+@functools.lru_cache(maxsize=8)
 def dq_vars(text):
-    """p408r2: the names of the variables that occur INSIDE double quotes somewhere in `text` (a small quote-state walk: single quotes and backslashes honoured)."""
+    """p408r2 (p500: memoised on the text, so a run of N segments of one command scans it once, not N times): the names of the variables that occur INSIDE double quotes somewhere in `text` (a small quote-state walk: single quotes and backslashes honoured)."""
     out, q, i = set(), None, 0
     while i < len(text):
         c = text[i]
@@ -677,7 +679,7 @@ def dq_vars(text):
         elif c in "'\"":
             q = c
         i += 1
-    return out
+    return frozenset(out)
 
 
 def subst_variants(seg, env, text=""):
