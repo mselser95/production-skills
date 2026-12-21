@@ -31,6 +31,7 @@ SCR="$script"; LINT="$lint"
 run() {
   local name="$1" rc="$2" want="$3" d="$4" out got; shift 4
   out="$(env -u GITHUB_ACTIONS CI="${CASE_CI:-}" LC_ALL=C TZ=UTC bash "$SCR" --cards "$d" --index "$d/index.tsv" --ledger "$d/coverage-ledger.tsv" --ratchet "$d/ratchet.tsv" --modules "$mods" --lint "$LINT" --today "$TODAY" "$@" 2>&1)"; got=$?
+  case "$out" in *"IndexError: list index out of range"*) CRASHED=2 ;; *Traceback*) CRASHED=1 ;; esac
   local w okw=1; while IFS= read -r w; do grep -qF -- "$w" <<<"$out" || okw=0; done <<<"${want//|||/$'\n'}"
   if [ "$got" = "$rc" ] && [ "$okw" = 1 ]; then good; else no "$name: rc=$got (want $rc) want '$want' got: $(tr '\n' '|' <<<"$out" | cut -c1-900)"; fi
 }
@@ -216,6 +217,8 @@ mutant() {  # NAME SED-EXPR CASE-NAME [lint]
   local src="$script"; [ "${4:-}" = lint ] && src="$lint" && cp="$tmp/mut-$1.py"
   sed "$expr" "$src" > "$cp"
   if cmp -s "$cp" "$src"; then no "mutant $name: not applied"; return; fi
+  if [ "${4:-}" = lint ]; then python3 -I -c 'import sys;compile(open(sys.argv[1]).read(),sys.argv[1],"exec")' "$cp" >/dev/null 2>&1; pg=$?; else { bash -n "$cp" && sed -n '/^exec python3 .*<<.PY.$/,/^PY$/p' "$cp" | sed '1d;$d' | python3 -I -c 'import sys;compile(sys.stdin.read(),"m","exec")'; } >/dev/null 2>&1; pg=$?; fi
+  if [ "$pg" -ne 0 ]; then no "mutant $name: does not parse (a syntax error is not a caught mutant)"; return; fi; CRASHED=0
   local before=$bad; SCR="$script"; [ "${4:-}" = lint ] && LINT="$cp" || SCR="$cp"; bad=0; ok_save=$ok; QUIET=1
   case "$target" in
     src) tree m_s; sed -i.b '/ddia2:ch09/d;s/max-rows: 2/max-rows: 1/' "$tmp/m_s/coverage-ledger.tsv"; rm -f "$tmp"/m_s/*.b; run x 1 "UNCOVERED source ddia2:ch09" "$tmp/m_s" ;;
@@ -254,6 +257,7 @@ mutant() {  # NAME SED-EXPR CASE-NAME [lint]
     alt) tree m_al; sed -i.b 's/^- Write-through caching.*/& [cite: ddia2:ch09]/' "$tmp/m_al/cache-aside-invalidation.md"; sed -i.b 's/^- Synchronous replication.*/& [cite: ddia2:ch09]/' "$tmp/m_al/replication-lag-reads.md"; rm -f "$tmp"/m_al/*.b; { echo "# max-rows: 1"; row module orphan-mod; } > "$tmp/m_al/coverage-ledger.tsv"; run x 1 "UNCOVERED source ddia2:ch09" "$tmp/m_al" ;;
     lint) tree m_l; sed -i.b 's/^cite: .*/cite: paper:not-in-index/' "$tmp/m_l/cache-aside-invalidation.md"; rm -f "$tmp"/m_l/*.b; run x 1 "card-lint failed" "$tmp/m_l" ;;
   esac
+  if { [ "$name" = base-raise-line-optional ] && [ "${CRASHED:-0}" != 2 ]; } || { [ "$name" != base-raise-line-optional ] && [ "${CRASHED:-0}" != 0 ]; }; then CRASHED=0; SCR="$script"; LINT="$lint"; QUIET=0; bad=$before; ok=$ok_save; no "mutant $name crashed (Traceback) or lost its measured outcome: a crash is not a rule break (only base-raise-line-optional is expected to end in IndexError)"; return; fi
   local caught=$bad; bad=$before; SCR="$script"; LINT="$lint"; QUIET=0
   if [ "$caught" -ne 0 ]; then ok=$((ok_save + 1)); else ok=$ok_save; no "mutant $name survived (case stayed green)"; fi
   [ "$caught" -ne 0 ] && echo "MUTATION-RED: $name"

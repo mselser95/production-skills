@@ -510,6 +510,10 @@ expect related-missing-card-keeps-broken-link "broken related link no-such-card"
 rm_out=$(run "$tmp/recip-missing" --index "$idx"); if grep -q 'one-way' <<<"$rm_out"; then fail "a missing-card link also produced the reciprocity finding"; else pass; fi
 mkdir -p "$tmp/recipmut"; sed 's/if r in rel_of and hdr.get("id", "") not in rel_of\[r\]:/if False:/' "$lint" > "$tmp/recipmut/card-lint.py"
 if cmp -s "$tmp/recipmut/card-lint.py" "$lint"; then fail "reciprocity mutation not applied"; elif mo=$(python3 -I -B "$tmp/recipmut/card-lint.py" "$tmp/recip-oneway" --index "$idx" 2>&1 || true); grep -q 'one-way' <<<"$mo"; then fail "reciprocity mutant not caught"; else pass; fi
+if [ -n "${mo:-}" ]; then
+  if ! python3 -I -B -c 'import sys;compile(open(sys.argv[1]).read(),sys.argv[1],"exec")' "$tmp/recipmut/card-lint.py" >/dev/null 2>&1; then fail "reciprocity mutant does not parse (a syntax error is not a caught mutant)"; mo=; fi
+  if [ -n "${mo:-}" ] && ! grep -q "^card-lint ratchets: " <<<"$mo"; then fail "reciprocity mutant crashed before its summary line (a crash is not a rule break)"; mo=; fi
+fi
 [ -n "${mo:-}" ] && ! grep -q "one-way" <<<"$mo" && echo "MUTATION-RED: reciprocity-check-off"
 
 wait

@@ -199,6 +199,7 @@ mutant() { # name, sed expression, case group
   cp "$script" "$m"; sed -i.bak "$expr" "$m"; rm -f "$m.bak"
   echo "$name" >"$d/name"
   if cmp -s "$script" "$m"; then echo anchor >"$d/anchor"; return; fi
+  if ! bash -n "$m" 2>/dev/null; then echo noparse >"$d/noparse"; return; fi
   ( cases "$m" "$d/w" nohang "$g" "$o" >"$d/out" 2>&1 ) &
 }
 mutant "the zero-discovered guard is removed" 's/"${#rules_files\[@\]}" -eq 0/"${#rules_files[@]}" -eq 99999/' guards
@@ -222,6 +223,8 @@ cat "$tmp/real.out"; ok=$((ok + $(grep -c "^ok " "$tmp/real.out"))); bad=$((bad 
 for d in "$tmp"/m[0-9]*; do
   name="$(cat "$d/name")"
   if [ -f "$d/anchor" ]; then fail "mutant anchor not found: $name"; continue; fi
+  if [ -f "$d/noparse" ]; then fail "mutant does not parse (a syntax error is not a caught mutant): $name"; continue; fi
+  if grep -qE 'Traceback|syntax error|unbound variable|command not found' "$d/out"; then fail "mutant crashed (a crash is not a rule break): $name"; continue; fi
   nb="$(grep -c '^FAIL ' "$d/out")"
   if [ "$nb" -gt 0 ]; then pass "mutant RED: $name ($nb cases)"; else fail "mutant stayed green: $name"; fi
   if [ "$nb" -gt 0 ]; then echo "MUTATION-RED: $name"; fi
