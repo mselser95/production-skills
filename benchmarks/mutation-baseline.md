@@ -225,3 +225,4 @@ master CI evidence (per-shard results.tsv) when it does.
 | `guard-latency-counts-selftest.sh` | 4 |
 | `guard-adversarial-selftest.sh` | 12 |
 | `guard-adversarial-heldout-selftest.sh` | 4 |
+| `prepush-ci-suite-parity-selftest.sh` | 6 |

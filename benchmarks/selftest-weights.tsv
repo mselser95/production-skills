@@ -263,3 +263,4 @@ scripts/tests/card-lint-filler-selftest.sh	6
 scripts/tests/guard-latency-counts-selftest.sh	2
 scripts/tests/guard-adversarial-selftest.sh	13
 scripts/tests/guard-adversarial-heldout-selftest.sh	21
+scripts/tests/prepush-ci-suite-parity-selftest.sh	8
