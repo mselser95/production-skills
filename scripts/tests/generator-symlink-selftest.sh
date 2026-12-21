@@ -4,6 +4,9 @@
 # outside target is unchanged; a symlinked parent directory is refused likewise; a normal run is byte-identical to
 # the shipped files; and one mutation per check (parent-inside-root, destination-not-a-symlink, and for kafka the
 # read side) turns the refusal case RED on a COPY of the generator.
+# Reads are guarded too: a symlinked queues.yaml, values.yaml, image.lock or listdir directory is refused, and a kafka
+# refusal exits 1 with one line and no traceback (one mutation per check). The check-then-write race is an accepted
+# residual (same-uid concurrent process; ADR-0007, proposed).
 # provenance: candidate
 # ttl: 2027-01-20
 # Usage: bash scripts/tests/generator-symlink-selftest.sh
@@ -91,6 +94,43 @@ t="$tmp/k6"; mkdir -p "$t"; kaf_pdir "$t" "$KAF_P" '    if False:'
 if [[ $rc == 0 ]]; then ok "kafka: mutation (no inside-root check) is no longer refused (pin writes outside): RED"; else ko "kafka: mutation of the root check stayed green"; fi
 t="$tmp/k7"; mkdir -p "$t"; kaf_rfile "$t" "$KAF_L" '    if False:'
 if ! grep -q 'it is a symlink' "$t/o"; then ok "kafka: mutation (no symlink check) reads through the link: RED"; else ko "kafka: mutation of the read check stayed green"; fi
+
+# ---- reads (sqs): a symlinked queues.yaml pointing outside is refused ----
+sqs_read() {
+  newsqs "$1"; [[ -z ${2:-} ]] || edit "$1/gen.py" "$2" "$3"
+  cp "$root/queues.yaml" "$1/out/queues.yaml"; rm "$root/queues.yaml"; ln -s "$1/out/queues.yaml" "$root/queues.yaml"
+  python3 -I "$1/gen.py" --root "$root" >/dev/null 2>"$1/err"; rc=$?
+}
+t="$tmp/s6"; mkdir -p "$t"; sqs_read "$t"
+if [[ $rc == 1 ]] && grep -q 'queues.yaml: it is a symlink' "$t/err"; then ok "sqs: a symlinked queues.yaml is refused (read side)"; else ko "sqs: symlinked queues.yaml (rc=$rc)"; fi
+t="$tmp/s7"; mkdir -p "$t"; sqs_read "$t" 'open(safe_dest(root, "queues.yaml")' 'open(os.path.join(root, "queues.yaml")'
+if [[ $rc == 0 ]]; then ok "sqs: mutation (unguarded queues.yaml read) is no longer refused: RED"; else ko "sqs: mutation of the queues.yaml read stayed green"; fi
+
+# ---- reads (kafka): symlinked values.yaml / image.lock / listdir dir, and a clean exit on a refusal ----
+kaf_read() { # $1 = dir, $2 = what (values|lock|dir), then optional old/new mutation of the generator copy
+  newkaf "$1"; [[ -z ${3:-} ]] || edit "$root/scripts/kafka_conf.py" "$3" "$4"
+  case "$2" in
+    values) rel=kafka/conf/values.yaml ;; lock) rel=kafka/image.lock ;; dir) rel=kafka/bootstrap ;;
+  esac
+  cp -R "$root/$rel" "$1/out/x"; rm -rf "${root:?}/$rel"; ln -s "$1/out/x" "$root/$rel"
+  python3 -I "$root/scripts/kafka_conf.py" verify "$root" >"$1/o" 2>&1; rc=$?
+}
+t="$tmp/k8"; mkdir -p "$t"; kaf_read "$t" values
+if [[ $rc != 0 ]] && grep -q 'CONF-LOAD: refusing kafka/conf/values.yaml: it is a symlink' "$t/o"; then ok "kafka: a symlinked values.yaml is refused"; else ko "kafka: symlinked values.yaml (rc=$rc)"; fi
+t="$tmp/k9"; mkdir -p "$t"; kaf_read "$t" lock
+if [[ $rc != 0 ]] && grep -q 'COMPOSE: refusing kafka/image.lock: it is a symlink' "$t/o"; then ok "kafka: a symlinked image.lock is refused"; else ko "kafka: symlinked image.lock (rc=$rc)"; fi
+t="$tmp/k10"; mkdir -p "$t"; kaf_read "$t" dir
+if [[ $rc != 0 ]] && grep -q 'MOUNT: refusing kafka/bootstrap: it is a symlink' "$t/o"; then ok "kafka: a symlinked listdir directory is refused"; else ko "kafka: symlinked listdir dir (rc=$rc)"; fi
+t="$tmp/k11"; mkdir -p "$t"; kaf_wfile "$t"
+if [[ $rc == 1 ]] && ! grep -q 'Traceback' "$t/err" && grep -q '^kafka_conf: refusing' "$t/err"; then ok "kafka: a refusal exits 1 with one clean line and no traceback"; else ko "kafka: refusal not clean (rc=$rc)"; fi
+t="$tmp/k12"; mkdir -p "$t"; kaf_read "$t" values '    data = yaml.load(_read(root, rel), Loader=Strict)' '    data = yaml.load(open(os.path.join(root, rel)).read(), Loader=Strict)'
+if ! grep -q 'refusing kafka/conf/values.yaml' "$t/o"; then ok "kafka: mutation (unguarded values.yaml read) reads through the link: RED"; else ko "kafka: mutation of the values read stayed green"; fi
+t="$tmp/k13"; mkdir -p "$t"; kaf_read "$t" lock '        lock_text = _read(root, "kafka/image.lock")' '        lock_text = open(os.path.join(root, "kafka/image.lock")).read()'
+if ! grep -q 'refusing kafka/image.lock' "$t/o"; then ok "kafka: mutation (unguarded image.lock read) reads through the link: RED"; else ko "kafka: mutation of the image.lock read stayed green"; fi
+t="$tmp/k14"; mkdir -p "$t"; kaf_read "$t" dir 'os.listdir(_safe(root, f"kafka/{rel}"))' 'os.listdir(f"{root}/kafka/{rel}")'
+if ! grep -q 'MOUNT: refusing' "$t/o"; then ok "kafka: mutation (unguarded listdir) lists through the link: RED"; else ko "kafka: mutation of the listdir check stayed green"; fi
+t="$tmp/k15"; mkdir -p "$t"; kaf_wfile "$t" $'    except UnsafePath as e:\n        print(f"kafka_conf:' $'    except ZeroDivisionError as e:\n        print(f"kafka_conf:'
+if grep -q 'Traceback' "$t/err"; then ok "kafka: mutation (no CLI catch) leaves a traceback: RED"; else ko "kafka: mutation of the CLI catch stayed green"; fi
 
 echo "generator-symlink: $n cases, $((fail ? 1 : 0)) failed"
 exit "$fail"

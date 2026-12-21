@@ -6,6 +6,12 @@ from sqs/queues.yaml. Python stdlib only; run it with `python3 -I`.
   gen-sqs.py [--root DIR] --check    write nothing; exit 1 if a file differs (diff-clean gate)
 
 Exit: 0 ok, 1 stale/invalid definitions. Errors are `RULE: message` lines on stderr.
+
+CWE-59 (docs/adr/0007-safe-file-writes.md, proposed): every read and write of a tree file goes through safe_dest, which
+refuses a path whose directory resolves outside the root and a path that is itself a symlink.
+ACCEPTED RESIDUAL: a check-then-write race (a directory swapped for a symlink between safe_dest and mkstemp/os.replace)
+is NOT closed. Winning it needs a CONCURRENT process running as the same user; the threat model is a static malicious
+branch, and a same-uid process can already rewrite this script. See ADR-0007.
 """
 import json
 import os
@@ -204,7 +210,7 @@ def main(argv):
             return 2
     root = root or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sqs")
     try:
-        with open(os.path.join(root, "queues.yaml"), encoding="utf-8") as f:
+        with open(safe_dest(root, "queues.yaml"), encoding="utf-8") as f:
             queues = parse(f.read())
         validate(queues)
     except (Bad, OSError) as e:

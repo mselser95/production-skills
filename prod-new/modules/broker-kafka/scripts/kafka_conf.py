@@ -12,9 +12,18 @@ unknown role is an error), the rules run on the data, and the file is only accep
 RULES (each prints `FAIL <ID>: ...`): CONF-LOAD, CONF-KEY (allowlist per role), CONF-GEN (byte compare), CONF-PIN (pinned security
 values), CONF-PLAIN, CONF-SASL (mechanisms exactly SCRAM-SHA-512), CONF-CLIENTAUTH (every SSL-only listener requires client auth),
 CONF-PROD (RF 3, min ISR 2, 3 distinct quorum voters), CONF-ROLES, CONF-SECRET.
+
+CWE-59 (docs/adr/0007-safe-file-writes.md, proposed): every read, directory listing and write of a tree file goes through
+_safe, which refuses a path whose directory resolves outside the root and a path that is itself a symlink; a refusal prints
+one line on stderr and exits 1 (no traceback).
+ACCEPTED RESIDUAL: a check-then-write race (a directory swapped for a symlink between _safe and mkstemp/os.replace) is NOT
+closed. Winning it needs a CONCURRENT process running as the same user; the threat model is a static malicious branch, and
+a same-uid process can already rewrite this script. See ADR-0007.
 """
+import os
 import re
 import sys
+import tempfile
 import yaml
 
 ROLES = ("dev", "broker", "controller", "client-admin")
@@ -662,8 +671,10 @@ Strict.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _map)
 
 
 def load(path):
-    with open(path) as f:
-        data = yaml.load(f, Loader=Strict)
+    p = os.path.abspath(path)
+    tail = "/kafka/conf/values.yaml"
+    root, rel = (p[:-len(tail)] or "/", tail[1:]) if p.endswith(tail) else (os.path.dirname(p), os.path.basename(p))
+    data = yaml.load(_read(root, rel), Loader=Strict)
     if not isinstance(data, dict) or set(data) != set(ROLES):
         raise ValueError(f"roles must be exactly {list(ROLES)}")
     for r, kv in data.items():
@@ -769,14 +780,18 @@ def _diff(a, b, path=""):
 
 def compose_errs(root):
     errs, lock = [], {}
-    for l in open(f"{root}/kafka/image.lock"):
+    try:
+        lock_text = _read(root, "kafka/image.lock")
+    except UnsafePath as e:
+        return [f"COMPOSE: {e}"]
+    for l in lock_text.splitlines():
         m = re.match(r"^([a-z0-9._/]+)\s*=\s*(.*)$", l.strip())
         if m:
             lock[m[1]] = m[2]
     ref = {"@" + k: f"{lock.get(k + '.image')}:{lock.get(k + '.tag')}@{lock.get(k + '.digest')}" for k in ("kafka", "exporter")}
     for fname, want in EXPECT_COMPOSE.items():
         try:
-            text = open(f"{root}/kafka/{fname}").read()
+            text = _read(root, f"kafka/{fname}")
             _nodes(text)
             have = yaml.load(text, Loader=Strict)
         except Exception as e:  # noqa: BLE001
@@ -798,7 +813,6 @@ class UnsafePath(OSError):
 
 def _safe(root, rel):
     """root/rel, refused when its directory resolves outside root or the file itself is a symlink."""
-    import os
     top = os.path.realpath(root)
     dest = f"{root}/{rel}"
     parent = os.path.realpath(os.path.dirname(dest))
@@ -816,8 +830,6 @@ def _read(root, rel):
 
 def _write(root, rel, text):
     """Write root/rel via a temp file in the same directory and os.replace, after _safe."""
-    import os
-    import tempfile
     dest = _safe(root, rel)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(dest), prefix=".kc-")
     try:
@@ -832,7 +844,6 @@ def _write(root, rel, text):
 
 
 def mount_errs(root):
-    import os
     errs = []
     for rel, want in PINNED.items():
         try:
@@ -845,7 +856,12 @@ def mount_errs(root):
     if set(PINNED) != set(PIN_PATHS):
         errs.append("PINNED-FILES: the pinned set differs from PIN_PATHS (run: kafka_conf.py pin .)")
     for rel, allowed in FILESETS.items():
-        for f in sorted(set(os.listdir(f"{root}/kafka/{rel}")) - allowed):
+        try:
+            names = os.listdir(_safe(root, f"kafka/{rel}"))
+        except UnsafePath as e:
+            errs.append(f"MOUNT: {e}")
+            continue
+        for f in sorted(set(names) - allowed):
             errs.append(f"MOUNT: kafka/{rel}/{f} is not an allowed file of that directory")
     return errs
 
@@ -879,7 +895,7 @@ def verify(root):
     return errs
 
 
-def main(a):
+def _main(a):
     if len(a) >= 3 and a[1] == "render":
         sys.stdout.write(render(load(a[2])[a[3]]))
         return 0
@@ -899,6 +915,14 @@ def main(a):
         return 1 if errs else 0
     print(__doc__, file=sys.stderr)
     return 2
+
+
+def main(a):
+    try:
+        return _main(a)
+    except UnsafePath as e:
+        print(f"kafka_conf: {e}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
