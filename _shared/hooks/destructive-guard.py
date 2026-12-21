@@ -5246,6 +5246,8 @@ def quoted_redirect_risk(text):
 def decide(command, cwd=None):
     if os.environ.get("DESTRUCTIVE_GUARD_DISABLE") == "1":
         return None
+    if "\\" in command and re.search(r"(?:^|[\s;&|(])#", command):  # p408z2: a backslash AND a `#` that could start a comment: the guard does not decide whether that `#` was escaped; the words of a real comment would be read as arguments (`git clean -fdx my\\ dir # -n`)
+        return R("a backslash beside a # that may start a comment (comment-ambiguous)", "comment-ambiguous", "unparsed", "a # that may start a comment on a line with a backslash", "")
     command = strip_trailing_comment(command)
     cwd = cwd or os.getcwd()
     CTX["cmd"] = command  # p408p: the raw text, for the one rule that must tell `"$P"` from `$P` (the tokenizer drops the quotes)

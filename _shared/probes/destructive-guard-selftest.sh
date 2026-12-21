@@ -95,6 +95,9 @@ asks "git -C then a relative rm"      'git -C /etc rm -rf x'
 asks "make -C runs another Makefile"  'make -C /etc clean'
 asks "tar -C unpacks elsewhere"       'tar -C /etc -xf a.tar'
 asks "docker -w then a relative rm"   'docker run -w /etc img rm -rf ssh'
+asks "backslash + comment: git clean -n" 'git clean -fdx my\ dir # -n'
+asks "backslash + comment: zfs destroy"  "printf 'x\n'; zfs destroy tank/data # -n"
+asks "backslash + comment: rm --dry-run" 'rm -rf a\ b # --dry-run'
 asks "escaped ; before a #"            'rm -rf ./build\;# /etc'
 asks "escaped & before a #"            'rm -rf ./build\&# /etc'
 asks "escaped | before a #"            'rm -rf ./build\|# /etc'
@@ -2588,7 +2591,7 @@ PY
 )
 n30=$(printf '%s\n' "$fail30" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail30" && (( n30 == 142 )); then
-  pass=$((pass+n30)); echo "  ok    p408p local forms: padded / signed kill pids, systemctl valued options and remote, pkill regex metacharacters and inverse selectors, killall5 / skill, wrappers, delgroup, docker globals and swarm / stack, init scripts, Windows destructive commands: $n30 cases (46 mutation rows)"
+  pass=$((pass+n30)); echo "  ok    p408p local forms: padded / signed kill pids, systemctl valued options and remote, pkill regex metacharacters and inverse selectors, killall5 / skill, wrappers, delgroup, docker globals and swarm / stack, init scripts, Windows destructive commands: $n30 cases (47 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408p local forms ($n30 ok): $(printf '%s\n' "$fail30" | grep '^BAD\|Traceback\|Error' | head -8 | tr '\n' ' ')"; fi
 
 # p408p2: three gaps in p408p found in review. (1) docker: `--insecure-registry` and `--syslog` are flag-like (they were VALUED, so `docker --syslog system prune -af` skipped `system` as a value) and `--ssh` takes a value; a word that is itself a known subcommand is never swallowed as an option's value;
@@ -2984,7 +2987,7 @@ PY
 )
 n34=$(printf '%s\n' "$fail34" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail34" && (( n34 == 54 )); then
-  pass=$((pass+n34)); echo "  ok    p408r2 review of p408r: a quoted variable judged both ways (one word and split), shell bundle / -c - / pending-value / fish repeated -c, strace / ltrace tables and the program-value backstop, a quoted << word: $n34 cases (46 mutation rows)"
+  pass=$((pass+n34)); echo "  ok    p408r2 review of p408r: a quoted variable judged both ways (one word and split), shell bundle / -c - / pending-value / fish repeated -c, strace / ltrace tables and the program-value backstop, a quoted << word: $n34 cases (47 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408r2 ($n34 ok): $(printf '%s\n' "$fail34" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p408s: target forms the first rules missed (SQL comments between keywords, podman --all removals, find's file-writing actions, forced links and
@@ -3876,7 +3879,7 @@ PY
 )
 n43=$(printf '%s\n' "$fail43" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail43" && (( n43 == 186 )); then
-  pass=$((pass+n43)); echo "  ok    p408t git system rules and system-level programs: ask rows, allow controls and one mutation per rule: $n43 cases (46 mutation rows)"
+  pass=$((pass+n43)); echo "  ok    p408t git system rules and system-level programs: ask rows, allow controls and one mutation per rule: $n43 cases (47 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408t ($n43 ok): $(printf '%s\n' "$fail43" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p408t2: the six holes the review of 4c34136d found: the shutdown cancel flag anywhere, git long-option prefixes of options the git rules test (explicit remote + refspec, so a prefix cannot hide behind the
@@ -4685,7 +4688,8 @@ muts = [
     ([('            if re.fullmatch(r"[<>&0-9|-]*[<>][<>&0-9|-]*", span) and span not in ("<<", "<<-"):', '            if False:')], ["kill -9 '>>' 1", "rm '>>' -rf /"]),
     ([('            if i + 1 < n and text[i + 1] in "<>":', '            if False:')], ["kill -9 \\>\\> 1"]),
     ([('    why_qr = quoted_redirect_risk(strip_heredocs(text)[0])', '    why_qr = quoted_redirect_risk(strip_heredocs(text)[0]) if depth == 0 else None')], ["ssh h \"rm '>>' -rf /\""]),
-    ([('    if "\\\\" in command:  # an escaped', '    if False:  # an escaped')], ["rm -rf ./build\\;# /etc", "rm -rf ./build\\&# /etc", "rm -rf ./build\\|# /etc"]),
+    ([('    if "\\\\" in command:  # an escaped', '    if False:  # an escaped'), ('    if "\\\\" in command and re.search(', '    if False and re.search(')], ["rm -rf ./build\\;# /etc", "rm -rf ./build\\&# /etc", "rm -rf ./build\\|# /etc"]),
+    ([('    if "\\\\" in command and re.search(r"(?:^|[\\s;&|(])#", command):', '    if False:')], ["git clean -fdx my\\ dir # -n", "rm -rf a\\ b # --dry-run", "printf 'x\\n'; zfs destroy tank/data # -n"]),
     ([('    command = strip_trailing_comment(command)\n', '')], ["git push origin HEAD # note"]),
     ([('        cut = strip_trailing_comment(last)', '        cut = last')], ["cd /tmp/x\ngit push origin HEAD # note"]),
     ([('|\\b(?:then|do|else)\\s+', '')], ["if true; then function f { rm -rf /; }; fi"]),
@@ -4783,8 +4787,8 @@ for c in allows:
 PY
 )
 n50=$(printf '%s\n' "$fail50" | grep -c '^OK ')
-if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 107 )); then
-  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (46 mutation rows)"
+if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 108 )); then
+  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (47 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408z ($n50 ok): $(printf '%s\n' "$fail50" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
