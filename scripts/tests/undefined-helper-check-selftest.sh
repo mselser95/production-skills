@@ -218,16 +218,22 @@ PY
   run "$m" "$tmp/$2"
 }
 mutate emit bad 'findings.add((rel, ln, "undef", w))' 'pass' && { [[ "$RC" -eq 0 ]] && ok || bad "mutation emit: the neutered detector still reported the bad fixture (rc=$RC)"; }
+[[ -f "$tmp/mut-emit.py" && "$RC" -eq 0 ]] && echo "MUTATION-RED: emit"
 mutate early early 'findings.add((rel, ln, "early",' '(lambda *a: None)((rel, ln, "early",' && { [[ "$RC" -eq 0 ]] && ok || bad "mutation early: still reported (rc=$RC)"; }
+[[ -f "$tmp/mut-early.py" && "$RC" -eq 0 ]] && echo "MUTATION-RED: early"
 mutate arg arg 'findings.add((rel, ln, "arg",' '(lambda *a: None)((rel, ln, "arg",' && { [[ "$(has "$OUT" "'undef6'")" -eq 0 ]] && ok || bad "mutation arg: still reported (rc=$RC)"; }
+[[ -f "$tmp/mut-arg.py" && "$(has "$OUT" "'undef6'")" -eq 0 ]] && echo "MUTATION-RED: arg"
 mutate untok untok 'findings.add((rel, ln, "untok", what))' 'pass' && { [[ "$RC" -eq 0 ]] && ok || bad "mutation untok: still reported (rc=$RC)"; }
+[[ -f "$tmp/mut-untok.py" && "$RC" -eq 0 ]] && echo "MUTATION-RED: untok"
 # the blocker of review 1: any `name()` text anywhere counts as a definition
 mutate textdef tok '    lx.text = text' '    lx.text = text; lx.defs |= set(re.findall(r"(?<![\w$])([A-Za-z_][A-Za-z0-9_]*)\(\)", text))' \
   && { [[ "$(has "$OUT" "command 'undefA'")" -eq 0 && "$(has "$OUT" "command 'undefC'")" -eq 0 ]] && ok || bad "mutation textdef: the text-harvest mutant was not caught by the tokens case"; }
+[[ -f "$tmp/mut-textdef.py" && "$(has "$OUT" "command 'undefA'")" -eq 0 && "$(has "$OUT" "command 'undefC'")" -eq 0 ]] && echo "MUTATION-RED: textdef"
 
 # the relative-root verdict depends on the root being normalised: without it the good fixture goes red from inside itself
 mutate norm good 'root = os.path.realpath(root)' 'pass' \
   && { OUT=$(cd "$tmp/good" && python3 -B -I "$tmp/mut-norm.py" --root . --ci-commands "$ci" 2>&1); [[ $? -ne 0 ]] && ok || bad "mutation norm: without root normalisation a relative root still passed (the case is vacuous)"; }
+[[ -f "$tmp/mut-norm.py" ]] && ! (cd "$tmp/good" && python3 -B -I "$tmp/mut-norm.py" --root . --ci-commands "$ci" >/dev/null 2>&1) && echo "MUTATION-RED: root-normalisation"
 
 printf '%d ok, %d failed\n' "$pass" "$failed"
 if [[ $((pass + failed)) -eq 0 ]]; then exit 2; fi

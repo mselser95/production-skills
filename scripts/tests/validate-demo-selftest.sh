@@ -34,6 +34,7 @@ sed 's/if (( rc == 1 )); then/if (( rc != 1 )); then/' "$vd" >"$work/mutant.sh"
 if cmp -s "$vd" "$work/mutant.sh"; then bad=$((bad + 1)); echo "  FAIL  mutant was not applied"; else
   bash "$work/mutant.sh" --local "$work/vac" >"$work/o6" 2>&1; rc=$?
   if [[ "$rc" == 0 ]]; then ok=$((ok + 1)); echo "  ok    mutant (inverted control check) accepts the vacuous demo, so the vacuous-control case is non-vacuous"; else bad=$((bad + 1)); echo "  FAIL  mutant was not distinguishable (rc=$rc)"; fi
+  [[ "$rc" == 0 ]] && echo "MUTATION-RED: inverted-control-check"
 fi
 echo "$ok ok, $bad failed"
 ((bad == 0))

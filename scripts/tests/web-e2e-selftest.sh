@@ -141,7 +141,9 @@ if n != 1: sys.exit(1)
 open(sys.argv[2], "w").write(t)
 PY
   then
+    ok0=$ok
     if grep -q '^  if false; then fail "spec-flow gate: the real' "$tmp/fgm/scripts/tests/web-e2e-selftest.sh" && ! fg_ci_holds "$tmp/fgm/scripts/tests/web-e2e-selftest.sh"; then pass "node gate mutant: the CI branch replaced by false makes the under-CI cases RED (the section no longer fails)"; else fail "node gate mutant: with the CI branch off the under-CI cases still held"; fi
+    [[ $ok -gt $ok0 ]] && echo "MUTATION-RED: ci-branch-off"
   else fail "node gate mutant: the CI branch patch did not apply"; fi
 fi
 # the CLI is TypeScript run by node's type stripping: node >= 22.18 (flag-free). Under CI a missing or older node is a FAIL, never a skip.
@@ -160,7 +162,9 @@ else
   fg_mut() { # <name> <file> <expr> <want substring>
     local d; d="$(fg_copy "$1")"
     if ! fg_patch "$d" "$2" "$3"; then fail "spec-flow gate mutant $1: the patch did not apply"; return; fi
+    ok0=$ok
     fg_expect "spec-flow gate mutant: $1 is RED (exit 1)" "$d" 1 "$4"
+    [[ $ok -gt $ok0 ]] && echo "MUTATION-RED: spec-flow-$1"
   }
   fg_mut "a flow dropped from flows.yaml" e2e/flows.yaml 're.sub(r"  - id: F6\n(?:    .*\n)+", "", s)' "FAIL flow F6 is in the spec and not in flows.yaml"
   fg_mut "a duplicate flow id in flows.yaml" e2e/flows.yaml 's.rstrip("\n") + "\n" + re.search(r"  - id: F1\n(?:    .*\n)+", s).group(0)' "FAIL flows.yaml: flow id F1 appears 2 times"
@@ -406,6 +410,7 @@ PY
   then fail "hermetic mutant $1: the patch did not apply"; return; fi
   local o fails; o="$(check "$d" "$d/pnpm-workspace.yaml")"; fails="$(grep '^FAIL ' <<<"$o")"
   if [[ "$fails" == *"$5"* ]]; then pass "hermetic mutant: $1 is caught"; else fail "hermetic mutant: $1 went unnoticed" "expected a FAIL naming: $5"; fi
+  [[ "$fails" == *"$5"* ]] && echo "MUTATION-RED: hermetic-$1"
 }
 hmut "forbidOnly false" playwright.config.ts "forbidOnly: true," "forbidOnly: false," "forbidOnly"
 hmut "forbidOnly tied to CI" playwright.config.ts "forbidOnly: true," "forbidOnly: !!process.env['CI']," "forbidOnly"
@@ -665,6 +670,7 @@ PY
         if ! "$patcher"; then restore; fail "live mutant $name: the patch did not apply"; return; fi
         o="$("$@")"; rc=$?
         restore
+        [[ $rc -ne 0 ]] && grep -Eq -- "$reason" <<<"$o" && echo "MUTATION-RED: live-$name"
         if [[ $rc -eq 0 ]]; then fail "live mutant $name: stayed GREEN"
         elif grep -Eq -- "$reason" <<<"$o"; then pass "live mutant: $name is RED for its stated reason (/$reason/), after a green control"
         else fail "live mutant $name: RED, but not for the stated reason /$reason/" "$(grep -E 'Error|error|✘' <<<"$o" | head -n 3 | head -c 300)"; fi
@@ -1123,8 +1129,10 @@ TS
       else
         pass "live global timeout control: a 0.3 s spec is green under the bound shortened to 5 s"
         t1=$SECONDS; o="$(gt_run 60000)"; rc=$?; el=$((SECONDS - t1))
+        ok0=$ok
         if [[ $rc -ne 0 && "$o" == *"Timed out waiting 5s for the test suite to run"* && $el -le 20 ]]; then pass "live mutant: a 60 s spec is cut by globalTimeout after ${el}s (bound shortened to 5 s; the test's own timeout is 30 s)"
         else fail "live mutant: globalTimeout did not cut a slow spec" "rc=$rc after ${el}s: $(head -c 200 <<<"$o")"; fi
+        [[ $ok -gt $ok0 ]] && echo "MUTATION-RED: global-timeout-cuts-slow-spec"
         patch "$pk/playwright.config.ts" "  globalTimeout,
 " "" >/dev/null
         o="$(gt_run 7000)"; rc=$?
@@ -1186,15 +1194,19 @@ JS
         for port in 4173 4174 4175; do
           t1=$SECONDS
           o="$(held "$port" bash -c "cd '$pk' && PATH='$pw_path' timeout 200 playwright test --reporter=list,$gr --project=narrow --grep '@flow:F6' 2>&1")"; rc=$?
+          ok0=$ok
           if [[ $rc -ne 0 && "$o" == *"port $port is in use"* && $((SECONDS - t1)) -le 20 ]]; then pass "live mutant: port $port held by a silent listener fails the run in $((SECONDS - t1))s naming the port, after a green control"
           else fail "live mutant: port $port held by a silent listener" "rc=$rc after $((SECONDS - t1))s: $(head -c 200 <<<"$o")"; fi
+          [[ $ok -gt $ok0 ]] && echo "MUTATION-RED: port-$port-held"
         done
         # the global timeout is what bounds a hang when the pre-flight is absent (the environment may only shorten the bound)
         p_no_scan >/dev/null; t1=$SECONDS
         o="$(E2E_GLOBAL_TIMEOUT_MS=6000 held 4174 bash -c "cd '$pk' && PATH='$pw_path' CI='' E2E_PREVIEW_ONLY=1 timeout 100 playwright test --reporter=list,$gr --project=narrow --grep '@flow:F6' 2>&1")"; rc=$?
         restore
+        ok0=$ok
         if [[ $rc -ne 0 && "$o" == *"Timed out waiting 6s"* && $((SECONDS - t1)) -le 60 ]]; then pass "live mutant: with the pre-flight removed, a silent listener on a port is cut by the global timeout after $((SECONDS - t1))s (bound set to 6s for the proof)"
         else fail "live mutant: the global timeout did not bound a hang" "rc=$rc after $((SECONDS - t1))s: $(head -c 200 <<<"$o")"; fi
+        [[ $ok -gt $ok0 ]] && echo "MUTATION-RED: preflight-removed-global-timeout"
       fi
 
       # the README's steps for adding a flow, performed literally with a seventh flow of our own
@@ -1231,6 +1243,7 @@ PY
       walk_manifest; walk_spec # the same walk without step 2: the hermetic table rule must say so
       chk="$(check "$pk" "$ws/pnpm-workspace.yaml")"
       if grep -q '^FAIL .*flows table' <<<"$chk"; then pass "live mutant: the add-a-flow walk without the README table row is caught by the table rule"; else fail "live mutant: a seventh flow without its README row went unnoticed"; fi
+      grep -q '^FAIL .*flows table' <<<"$chk" && echo "MUTATION-RED: add-flow-without-table-row"
       restore
       diffs="$(diff -rq "$pkg/e2e" "$pk/e2e" 2>&1; diff -rq "$pkg/src" "$pk/src" 2>&1; diff -q "$pkg/index.html" "$pk/index.html" 2>&1; diff -q "$pkg/README.md" "$pk/README.md" 2>&1; diff -q "$pkg/playwright.config.ts" "$pk/playwright.config.ts" 2>&1; diff -rq "$wr_pkgs/format/src" "$ws/packages/format/src" 2>&1)"
       [[ -z "$diffs" ]] && pass "live: the scratch sources equal the app's own files after the mutants" || fail "live: the scratch sources differ after the mutants" "$(head -c 300 <<<"$diffs")"

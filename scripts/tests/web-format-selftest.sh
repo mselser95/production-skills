@@ -102,16 +102,20 @@ cp -R "$pkg/src" "$tmp/src-ctl"; cp -R "$pkg/src" "$tmp/src-mut"
 printf 'export const leak = (x: string): string => (0.1).toFixed(2) + x;\n' >> "$tmp/src-mut/types.ts"
 forbidden_hits "$tmp/src-ctl" >/dev/null && fail "grep control: the unmutated copy was flagged" || pass "grep control: the unmutated copy is clean"
 forbidden_hits "$tmp/src-mut" >/dev/null && pass "grep mutant: a toFixed line appended to src is caught" || fail "grep mutant: a toFixed line went unnoticed"
+forbidden_hits "$tmp/src-mut" >/dev/null && echo "MUTATION-RED: toFixed-appended"
 printf 'export const ok2 = (x: string): string => x.concat("a").toFixed(2); // format-guard-allow: test\n' > "$tmp/src-mut/types.ts"
 forbidden_hits "$tmp/src-mut" >/dev/null && pass "grep: a line carrying the old allow marker is STILL flagged (no escape marker exists)" || fail "grep: an allow-marked line was exempt"
+forbidden_hits "$tmp/src-mut" >/dev/null && echo "MUTATION-RED: old-allow-marker"
 # the grep reaches nested directories and every TypeScript extension, like the guard test and the compiler
 mkdir -p "$tmp/src-mut/sub/deep"; cp "$pkg/src/types.ts" "$tmp/src-mut/types.ts"
 forbidden_hits "$tmp/src-mut" >/dev/null && fail "grep control: the restored copy is flagged" || pass "grep control: the restored copy (no nested file) is clean"
 printf 'export const leak = (x: string): string => (0.1).toFixed(2) + x;\n' > "$tmp/src-mut/sub/deep/x.ts"
 forbidden_hits "$tmp/src-mut" >/dev/null && pass "grep mutant: a toFixed in src/sub/deep/x.ts (nested) is caught" || fail "grep: a nested file went unscanned"
+forbidden_hits "$tmp/src-mut" >/dev/null && echo "MUTATION-RED: nested-toFixed"
 rm -f "$tmp/src-mut/sub/deep/x.ts"
 printf 'export const leak = (x: string): string => (0.1).toFixed(2) + x;\n' > "$tmp/src-mut/y.mts"
 forbidden_hits "$tmp/src-mut" >/dev/null && pass "grep mutant: a toFixed in src/y.mts is caught" || fail "grep: a .mts file went unscanned"
+forbidden_hits "$tmp/src-mut" >/dev/null && echo "MUTATION-RED: mts-toFixed"
 rm -f "$tmp/src-mut/y.mts"
 grep -rq 'format-guard-allow' "$pkg/src" && fail "an escape marker is present in src/" || pass "src/ carries no format-guard-allow marker"
 
@@ -182,6 +186,7 @@ open(p, "w", encoding="utf-8").write(s.replace(old, new))' "$file" "$old" "$new"
       if cmp -s "$file" "$tmp/orig.bak"; then fail "mutant $name: the patch did not change the file"; return; fi
       m="$(pm vitest run $tests)"; mrc=$?
       cp "$tmp/orig.bak" "$file"
+      [[ $mrc -ne 0 ]] && grep -Eq -- "(FAIL|×).*($must)" <<<"$m" && echo "MUTATION-RED: $name"
       if [[ $mrc -eq 0 ]]; then fail "mutant $name: still GREEN (tests do not bite)"
       elif ! grep -Eq -- "(FAIL|×).*($must)" <<<"$m"; then fail "mutant $name: RED, but not in the expected test /$must/" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 240)"
       else pass "mutant $name: control GREEN, mutant RED in /$must/ ($(grep -cE '^ *(FAIL|×)' <<<"$m") failing lines)"; fi
@@ -446,6 +451,7 @@ import { parseDecimal } from './grammar.ts';"
       mkdir -p "$(dirname "$file")"; printf '%s\n' "$content" > "$file"
       m="$(pm vitest run test/guard.test.ts)"; mrc=$?
       rm -f "$file"; rmdir "$(dirname "$file")" 2>/dev/null || true
+      [[ $mrc -ne 0 ]] && grep -Eq -- "(FAIL|×).*($must)" <<<"$m" && echo "MUTATION-RED: $name"
       if [[ $mrc -eq 0 ]]; then fail "mutant $name: still GREEN (tests do not bite)"
       elif ! grep -Eq -- "(FAIL|×).*($must)" <<<"$m"; then fail "mutant $name: RED, but not in the expected test" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 240)"
       else pass "mutant $name: control GREEN, mutant RED in /$must/"; fi
@@ -548,6 +554,7 @@ open(p, "w", encoding="utf-8").write(s.replace(a, "  readonly signDisplay?: Sign
     elif [[ $trc -eq 0 ]]; then fail "mutant option added without a check: typecheck stayed GREEN"
     elif ! grep -q 'optionchecks.test.ts' <<<"$out" || ! grep -q 'src/number.ts' <<<"$out"; then fail "mutant option added without a check: RED, but not in both the checks record and the test table" "$(head -c 240 <<<"$out")"
     else pass "mutant option added without a check: typecheck control GREEN, mutant RED in src/number.ts and test/optionchecks.test.ts"; fi
+    [[ $tsc_ok -eq 1 && $trc -ne 0 ]] && grep -q 'optionchecks.test.ts' <<<"$out" && grep -q 'src/number.ts' <<<"$out" && echo "MUTATION-RED: option-added-without-check"
     # followdoc: the README's "new member" steps, followed literally on the scratch copy. A use of Number.MAX_SAFE_INTEGER is a
     # finding; the ALLOW entry's file, kind, text and line are PARSED from the finding the test prints (not typed here); the
     # four states: bare RED in the finding test, entry without the count bump RED in the count test, entry plus bump GREEN,
@@ -606,6 +613,7 @@ open(p, "w", encoding="utf-8").write(s)' "$g" "$1" "$m1"; }
       mv "$file" "$tmp/dropped.bak"
       m="$(pm vitest run test/guard.test.ts)"; mrc=$?
       mv "$tmp/dropped.bak" "$file"
+      [[ $mrc -ne 0 ]] && grep -Eq -- "(FAIL|×).*test files that pin" <<<"$m" && echo "MUTATION-RED: $name"
       if [[ $mrc -eq 0 ]]; then fail "mutant $name: still GREEN (tests do not bite)"
       elif ! grep -Eq -- "(FAIL|×).*test files that pin" <<<"$m"; then fail "mutant $name: RED, but not in the expected test" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 240)"
       else pass "mutant $name: control GREEN, mutant RED in /test files that pin/"; fi
@@ -614,6 +622,7 @@ open(p, "w", encoding="utf-8").write(s)' "$g" "$1" "$m1"; }
     # typecheck bites: a type error in src is RED, the clean tree was GREEN above
     printf "export const bad: number = 'a';\n" > "$pk/src/zz-type-error.ts"
     out="$(pm tsc -p tsconfig.json)" && fail "mutant type error: typecheck stayed GREEN" || pass "mutant type error in src: typecheck control GREEN, mutant RED"
+    grep -q 'error TS' <<<"$out" && echo "MUTATION-RED: type-error-in-src"
     rm -f "$pk/src/zz-type-error.ts"
   fi
 fi

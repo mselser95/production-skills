@@ -113,6 +113,7 @@ json.dump(d, open(sys.argv[2], "w"))
 PY
   then fail "manifest mutant $1: the patch did not apply"; return; fi
   o="$(manifest_check "$f" | grep '^FAIL ')"
+  [[ "$o" == *"$3"* ]] && echo "MUTATION-RED: manifest-$1"
   if [[ "$o" == *"$3"* ]]; then pass "manifest mutant: $1 is caught"; else fail "manifest mutant: $1 went unnoticed" "expected a FAIL naming: $3"; fi
 }
 cp "$pkg/package.json" "$tmp/mm/control.json"
@@ -231,6 +232,7 @@ n_src="$(find "$pkg/src" -type f | wc -l | tr -d ' ')"
 scan_mutant() { # <name> <relative file> <line appended>
   rm -rf "$tmp/src-mut"; cp -R "$pkg/src" "$tmp/src-mut"; printf '%s\n' "$3" >> "$tmp/src-mut/$2"
   if [[ -z "$(scan "$tmp/src-mut")" ]]; then fail "scan mutant: $1 went unnoticed"; else pass "scan mutant: $1 is caught"; fi
+  [[ -n "$(scan "$tmp/src-mut")" ]] && echo "MUTATION-RED: scan-$1"
 }
 cp -R "$pkg/src" "$tmp/src-ctl"
 [[ -z "$(scan "$tmp/src-ctl")" ]] && pass "scan control: the unmutated copy is clean" || fail "scan control: the unmutated copy was flagged"
@@ -314,6 +316,7 @@ open(sys.argv[2], "w", encoding="utf-8").write(s.replace(sys.argv[3], sys.argv[4
 PY
   then fail "README mutant $1: the patch did not apply"; return; fi
   o="$(readme_check "$f" | grep '^FAIL ')"
+  [[ "$o" == *"$4"* ]] && echo "MUTATION-RED: README-$1"
   if [[ "$o" == *"$4"* ]]; then pass "README mutant: $1 is caught"; else fail "README mutant: $1 went unnoticed" "expected a FAIL naming: $4"; fi
 }
 cp "$pkg/README.md" "$tmp/rm/control.md"
@@ -425,11 +428,13 @@ PY
     [[ ! -e "$pk/src/screens/AccountList.tsx" && ! -e "$pk/test/AccountList.test.tsx" ]] && diff -rq "$pkg/src" "$pk/src" >/dev/null 2>&1 && diff -rq "$pkg/test" "$pk/test" >/dev/null 2>&1 && pass "live: the walk-through left the app as it was" || fail "live: the walk-through left files behind"
     readme_mutant() { # <name> <sed script> : the README with one edit must make the walk RED (control above was GREEN)
       local name="$1"
+      local nred0=$nred
       sed "$2" "$pk/README.md" > "$tmp/README.mut"
       if cmp -s "$pk/README.md" "$tmp/README.mut"; then fail "README mutant $name: the patch did not change the README"
       elif [[ $walk_ok -ne 1 ]]; then fail "README mutant $name: the control walk-through was not green"
       elif walk "$tmp/README.mut" >/dev/null 2>&1; then fail "README mutant $name: still GREEN (the walk-through does not bite)"
       else pass "README mutant $name: control walk-through GREEN, the mutated README is RED"; nred=$((nred + 1)); fi
+      [[ $nred -gt $nred0 ]] && echo "MUTATION-RED: README-walk-$name"
     }
     nred=0
     readme_mutant "a wrong import line in the screen block" 's#from '"'"'../DataView.tsx'"'"';#from '"'"'../DataVew.tsx'"'"';#'
@@ -465,12 +470,14 @@ PY
     }
     verdict() { # <name> <mrc> <output> <regex> <mode>
       local name="$1" mrc="$2" m="$3" must="$4" mode="$5"
+      local nred0=$nred
       if [[ $mrc -eq 0 ]]; then fail "mutant $name: still GREEN (nothing bites)"
       elif [[ "$mode" == "tsc" ]]; then
         if [[ "$m" =~ $must ]]; then pass "mutant $name: control GREEN, mutant RED in tsc ($must)"; nred=$((nred + 1))
         else fail "mutant $name: tsc RED, but not with the expected error /$must/" "$(head -c 240 <<<"$m")"; fi
       elif ! grep -Eq -- "(FAIL|×).*($must)" <<<"$m"; then fail "mutant $name: RED, but not in the expected test /$must/" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 240)"
       else pass "mutant $name: control GREEN, mutant RED in /$must/"; nred=$((nred + 1)); fi
+      [[ $nred -gt $nred0 ]] && echo "MUTATION-RED: $name"
     }
     # mutate <name> <file under the app> <mode: tsc | test files> <failing-test regex | tsc error regex> <old> <new> [<old> <new> ...]
     mutate() {
@@ -715,6 +722,7 @@ PY2
     # ---- the production build: each mutated build config must make the output assertions RED (the unmutated build above was GREEN)
     build_mutant() { # <name> then one or more <file under the app> <old> <new> triples: the build assertions must go RED (the unmutated build was GREEN)
       local name="$1" n=0 f; shift
+      local nred0=$nred
       local -a files=()
       while [[ $# -ge 3 ]]; do
         f="$pk/$1"; n=$((n + 1)); cp "$f" "$tmp/build.bak.$n"; files+=("$f")
@@ -723,6 +731,7 @@ PY2
       done
       if build_check "$pk"; then fail "build mutant $name: the build assertions stayed GREEN"
       else pass "build mutant $name: control build GREEN, the mutated build is RED ($(head -c 90 <<<"$build_why"))"; nred=$((nred + 1)); fi
+      [[ $nred -gt $nred0 ]] && echo "MUTATION-RED: build-$name"
       for ((n = 1; n <= ${#files[@]}; n++)); do cp "$tmp/build.bak.$n" "${files[n-1]}"; done
       rm -rf "$pk/dist"
     }
@@ -735,7 +744,9 @@ PY2
   envPrefix: ['VITE_', 'WEB_APP_'],"
     # a type error is RED for the typechecker, and the clean tree was GREEN above
     printf "export const bad: number = 'a';\n" > "$pk/src/zz-type-error.ts"
+    nred0=$nred
     out="$(pm tsc -p tsconfig.json)" && fail "mutant type error: typecheck stayed GREEN" || { pass "mutant type error in src: typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
+    [[ $nred -gt $nred0 ]] && echo "MUTATION-RED: type-error-in-src"
     mv -f "$pk/src/zz-type-error.ts" "$tmp/gone.zz-type-error.ts"
     # the final tree is the control tree: everything is green again, and the app files equal the originals
     out="$(pm vitest run)" && pass "live: after every mutant was reverted, the whole vitest run is green again" || fail "live: the tree is not clean after the mutants" "$(grep -E 'FAIL' <<<"$out" | head -n 2 | head -c 200)"

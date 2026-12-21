@@ -92,8 +92,10 @@ sed -e 's/if w\[name\] > limit:/if False:/' -e 's/elif w\[name\] > defaults\["\*
 cmp -s "$script" "$tmp/mut.py" && fail "mutation did not change the checker (stale anchor)"
 weights "a-selftest.sh|61" "slow-selftest.sh|999"
 out=$(runw "$tmp/mut.py"); rc=$?; expect "mutation: skipping the weight comparison passes an over-ceiling weight (so the real check is what failed it)" 0 "checked 2" "$rc" "$out"
+[[ "$rc" -eq 0 && "$out" == *"checked 2"* ]] && echo "MUTATION-RED: skip-weight-comparison"
 { line selftest:a-selftest.sh 91000; line g-two 90000; } > "$tmp/r.tsv"
 out=$(runr "$tmp/mut.py"); rc=$?; expect "mutation: skipping the results comparison passes an over-ceiling measurement" 0 "0 failure(s)" "$rc" "$out"
+[[ "$rc" -eq 0 && "$out" == *"0 failure(s)"* ]] && echo "MUTATION-RED: skip-results-comparison"
 
 printf '%d ok\n' "$ok"
 [[ "$bad" -eq 0 ]] || { printf '%d FAILED\n' "$bad"; exit 1; }

@@ -85,6 +85,7 @@ mut() { # name sed-expr   (writes $S/m/scripts/<name>.py, must differ from the o
   if cmp -s "$val" "$S/m/scripts/$1.py"; then fail=$((fail+1)); echo "FAIL mutation-did-not-apply $1"; fi; }
 mm() { # name want case-expr : mutant + loose schema, 3rd arg the record edit
   mk "$3"; python3 -I "$S/m/scripts/$1.py" "$S/f.json" --repo "$S/repo" --schema "$S/m/loose.json" >"$S/o" 2>&1; rc=$?
+  if [[ $rc -eq $2 ]]; then echo "MUTATION-RED: $1"; fi
   if [[ $rc -eq $2 ]]; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL mutant-$1 (rc=$rc want $2)"; cat "$S/o"; fi; }
 # the line past EOF carries a quote that matches the last line, so only the range check stands between it and green
 mut range 's/if line > nlines:  # MUT:line-range/if False:/'
@@ -104,6 +105,7 @@ python3 -I "$val" "$S/f.json" >"$S/o" 2>&1; rc=$?
 if [[ $rc -eq 1 ]]; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL schema-whitespace-quote-red (rc=$rc)"; fi
 python3 -I "$val" "$S/f.json" --schema "$S/m/nopattern.json" >"$S/o" 2>&1; rc=$?
 if [[ $rc -eq 0 ]]; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL mutant-schema-pattern (rc=$rc want 0)"; fi
+if [[ $rc -eq 0 ]]; then echo "MUTATION-RED: schema-pattern"; fi
 # the example record printed in prod-review/SKILL.md validates (fingerprint and line are filled from the real tree, the rest is the text as printed)
 root="$here/../.."
 python3 -I - "$root" "$S/ex.json" <<'PY'
