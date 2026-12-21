@@ -95,6 +95,14 @@ asks "git -C then a relative rm"      'git -C /etc rm -rf x'
 asks "make -C runs another Makefile"  'make -C /etc clean'
 asks "tar -C unpacks elsewhere"       'tar -C /etc -xf a.tar'
 asks "docker -w then a relative rm"   'docker run -w /etc img rm -rf ssh'
+asks "tar -C / unpacks everywhere"    'tar -C / -xf a.tar'
+asks "make -C / runs a Makefile"      'make -C / x'
+asks "tar bundle then -C"             'tar -xvf a.tar -C /etc'
+asks "tar traditional bundle -C"      'tar xf a.tar -C /etc'
+asks "tar bundle xfC binds in order"  'tar xfC a.tar /etc'
+asks "make --directory= system"       'make --directory=/etc'
+asks "make --dir= abbreviation"       'make --dir=/etc'
+asks "tar --extract --directory="     'tar --extract --directory=/etc -f a'
 asks "sudo -D then a relative rm"     'sudo -D /tmp/x rm -rf build'
 asks "env --chdir then a relative rm" 'env --chdir=/tmp/x rm -rf build'
 asks "sudo -iu root, relative rm"     'sudo -iu root rm -rf build'
@@ -2884,7 +2892,7 @@ PY
 )
 n34=$(printf '%s\n' "$fail34" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail34" && (( n34 == 54 )); then
-  pass=$((pass+n34)); echo "  ok    p408r2 review of p408r: a quoted variable judged both ways (one word and split), shell bundle / -c - / pending-value / fish repeated -c, strace / ltrace tables and the program-value backstop, a quoted << word: $n34 cases (14 mutation rows)"
+  pass=$((pass+n34)); echo "  ok    p408r2 review of p408r: a quoted variable judged both ways (one word and split), shell bundle / -c - / pending-value / fish repeated -c, strace / ltrace tables and the program-value backstop, a quoted << word: $n34 cases (17 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408r2 ($n34 ok): $(printf '%s\n' "$fail34" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p408s: target forms the first rules missed (SQL comments between keywords, podman --all removals, find's file-writing actions, forced links and
@@ -4563,15 +4571,18 @@ muts = [
     ([('    cands = [c for c in (CTX.get("cwd0"), CTX.get("cwd")) if c] + ', '    cands = [c for c in (CTX.get("cwd"),) if c] + ')], ["/etc|cd /tmp && echo x >> hosts", "/etc|cd /tmp; echo x >> hosts", "/etc|true && cd /tmp && echo x >> hosts"]),
     ([('[c for c in (CTX.get("cds") or ()) if c] + list(CTX.get("cds_raw") or ())', 'list(CTX.get("cds_raw") or ())')], ['c"d" /etc && echo x >> sudoers']),
     ([('[c for c in (CTX.get("cds") or ()) if c] + list(CTX.get("cds_raw") or ())', '[c for c in (CTX.get("cds") or ()) if c]')], ['echo "a; cd /etc; b"; echo x >> sudoers']),
-    ([('        if CTX.get("cdx") or not cands:', '        if not cands:')], ["cd /tmp && chdir /etc && echo x >> sudoers", "docker run -itw /etc img sh -c 'echo x >> sudoers'", "make --dir=/etc && echo x >> sudoers"]),
+    ([('        if CTX.get("cdx") or not cands:', '        if not cands:')], ["cd /tmp && chdir /etc && echo x >> sudoers", "docker run -itw /etc img sh -c 'echo x >> sudoers'", "ninja --dir=/etc && echo x >> sudoers"]),
     ([('    cdx = n_words > min(len(clean), n_clean) or bool(', '    cdx = bool('), ('    return bool(_DIRWORD_RE.fullmatch(w) or ', '    return bool(')], ['echo "cd"; echo x >> hosts', "echo chdir; echo x >> hosts", "echo pushd; echo x >> log"]),
-    ([('_DIROPT_RE.search(command) or ', ''), ('or re.fullmatch(_DIROPT_RE, w) ', ''), ('        if argv and base(argv[0]) in _CWD_FLAG_PROGS and any(', '        if False and any(')], ["make --dir=/etc && echo x >> sudoers", "make --directory=/etc && echo x >> sudoers", "foo -w /etc; echo x >> sudoers", "foo --working-directory /etc; echo x >> sudoers"]),
+    ([('_DIROPT_RE.search(command) or ', ''), ('or re.fullmatch(_DIROPT_RE, w) ', ''), ('        if argv and base(argv[0]) in _CWD_FLAG_PROGS and any(', '        if False and any(')], ["ninja --dir=/etc && echo x >> sudoers", "ninja --directory=/etc && echo x >> sudoers", "foo -w /etc; echo x >> sudoers", "foo --working-directory /etc; echo x >> sudoers"]),
     ([('or _NESTED_SHELL_RE.search(command) or ', 'or ')], ["bash -c 'echo x >> sudoers'", "eval 'echo x >> sudoers'", "source ./x.sh; echo x >> sudoers", ". ./x.sh; echo x >> sudoers"]),
     ([('or _SUBSHELL_RE.search(command)', '')], ["(true); echo x >> log", "echo `date`; echo x >> log", "echo $(date); echo x >> log"]),
     ([('            if word_changes_dir(w_) and not (', '            if False and not (')], ['echo c"d"; echo x >> hosts', 'echo "c"d; echo x >> hosts', 'e"cho" ch"dir"; echo x >> hosts']),
     ([('    CTX["cdx"] = CTX["cwd_moved"] = True\n\n\n_DIR_RUN', '    CTX["cdx"] = True\n\n\n_DIR_RUN')], ["pnpm -C /etc exec sh -c 'rm -rf ssh'", "yarn --cwd /etc exec sh -c 'rm -rf ssh'"]),
-    ([('    if prog in _MAKES and any(', '    if False and any(')], ["make -C /etc clean"]),
-    ([('    if prog in ("tar", "gtar", "bsdtar") and any(', '    if False and any(')], ["tar -C /etc -xf a.tar"]),
+    ([('    if prog in _MAKES:\n        return R("%s runs a Makefile in', '    if False:\n        return R("%s runs a Makefile in')], ["make -C /etc clean", "make --directory=/etc", "make --dir=/etc"]),
+    ([('        if n == "/" or x.startswith(n.rstrip("/") + "/"):', '        if False:')], ["tar -C / -xf a.tar", "make -C / x"]),
+    ([('    cands = dirs + [w for w in rest if w.startswith("/")]', '    cands = dirs')], ["tar xfC a.tar /etc"]),
+    ([('        if clear_ct:', '        if True:')], ["tar -xvf a.tar -C /etc", "tar xf a.tar -C /etc", "tar --extract --directory=/etc -f a"]),
+    ([('    if is_tar:\n        long_x', '    if False:\n        long_x')], ["tar -C /etc -xf a.tar"]),
     ([('    if prog in ("docker", "podman", "nerdctl") and any(base(w) in _DIR_RUN', '    if False and any(base(w) in _DIR_RUN')], ["docker run -w /etc img rm -rf ssh"]),
     ([('    if why or not (CTX["cwd_moved"] or CTX["git_moved"] or CTX["cdx"]):', '    if why or not (CTX["cwd_moved"] or CTX["git_moved"]):')], ['echo x >> log; echo c"d"', 'echo x >> log; echo "c"d']),
 ]
@@ -4636,8 +4647,8 @@ for c in allows:
 PY
 )
 n50=$(printf '%s\n' "$fail50" | grep -c '^OK ')
-if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 60 )); then
-  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (14 mutation rows)"
+if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 63 )); then
+  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (17 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408z ($n50 ok): $(printf '%s\n' "$fail50" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi

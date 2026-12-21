@@ -3029,7 +3029,7 @@ _CWD_FLAG_PROGS = ("git", "make", "gmake", "tar", "gtar", "bsdtar", "cmake", "ni
 def argv_moves_cwd(prog, a):
     """p408z2: the option of a program that really names ANOTHER working directory (the set the removed _CWD_FLAG_PROGS block used, plus docker's -w / --workdir); --backup-dir, --target-dir and chmod's -w are not."""
     a = str(a)
-    if re.fullmatch(r"-[A-Za-z]*C.*", a) or re.match(r"--(directory|chdir|cwd|prefix|work-tree|git-dir)(=|$)", a):
+    if re.fullmatch(r"-[A-Za-z]*C.*", a) or re.match(r"--(directory|chdir|cwd|prefix|work-tree|git-dir)(=|$)", a) or _long_dir(a):
         return True
     return prog in ("docker", "podman", "nerdctl") and (re.fullmatch(r"-[A-Za-z]*w.*", a) is not None or re.match(r"--workdir(=|$)", a) is not None)
 
@@ -3042,15 +3042,21 @@ def mark_dir_changed():
 _DIR_RUN_DESTRUCTIVE = frozenset(("rm", "rmdir", "unlink", "shred", "truncate", "dd", "mv", "chmod", "chown", "chgrp"))
 
 
+def _long_dir(w):
+    """p408z2: `--directory` or an unambiguous abbreviation of it (`--dir=/etc`, `--di /etc`): getopt_long accepts any prefix."""
+    n = str(w).split("=", 1)[0]
+    return len(n) >= 4 and n.startswith("--di") and "--directory".startswith(n)
+
+
 def _dir_operands(prog, rest):
-    """p408z2: the directory operand of every cwd option among the words (`-C DIR`, `-CDIR`, `--directory DIR`, `--directory=DIR`, docker `-w DIR`, `--workdir DIR`)."""
+    """p408z2: the directory operand of every cwd option among the words (`-C DIR`, `-CDIR`, `--directory DIR`, `--dir=DIR`, docker `-w DIR`, `--workdir DIR`)."""
     out = []
     for k, w in enumerate(rest):
-        if not argv_moves_cwd(prog, w):
+        if not (argv_moves_cwd(prog, w) or _long_dir(w)):
             continue
         if "=" in w and w.startswith("--"):
             out.append(w.split("=", 1)[1])
-        elif re.fullmatch(r"-[A-Za-z]*[Cw]", w) or w in ("--directory", "--chdir", "--cwd", "--prefix", "--workdir"):
+        elif re.fullmatch(r"-[A-Za-z]*[Cw]", w) or w in ("--chdir", "--cwd", "--prefix", "--workdir") or _long_dir(w):
             out.append(rest[k + 1] if k + 1 < len(rest) else "")
         else:
             m = re.fullmatch(r"-[A-Za-z]*[Cw](.+)", w)
@@ -3058,24 +3064,58 @@ def _dir_operands(prog, rest):
     return out
 
 
+def _sys_or_ancestor(d):
+    """p408z2: a literal absolute directory that IS, sits under, or CONTAINS a system tree (`/`, `/usr`, `/etc/ssh`): else None."""
+    if not d.startswith("/") or nonlit(d):
+        return None
+    n = norm(d)
+    why = _tree_of(n)
+    if why:
+        return why
+    for x in SYSTEM_TREES:
+        if n == "/" or x.startswith(n.rstrip("/") + "/"):
+            return x
+    return None
+
+
+def _tar_bundles(rest):
+    """p408z2: the letters of every short option bundle of a tar line: the first word without a dash (traditional `xf`, `cvf`) and every `-xvf` word."""
+    out = []
+    for k, w in enumerate(rest):
+        if re.fullmatch(r"-[A-Za-z]+", w) or (k == 0 and re.fullmatch(r"[A-Za-z]+", w)):
+            out.append(w.lstrip("-"))
+    return out
+
+
 def dir_option_run_reason(argv):
-    """p408z2: a program given a SYSTEM directory (make -C /etc, tar -C /etc -x, docker run -w /etc ... rm) acts on files the guard cannot see from the words alone: a Makefile it runs, the tree an archive unpacks into, a relative removal inside the container's working directory. Asks. A directory that is not a literal system path (`-C "$dir"`, `-C build`) is the ordinary use and stays allowed."""
+    """p408z2: a program given a SYSTEM directory (make -C /etc, tar -C /etc -x, docker run -w /etc ... rm) acts on files the guard cannot see from the words alone: a Makefile it runs, the tree an archive unpacks into, a relative removal inside the container's working directory. Asks. The directory counts as system when it is a system tree, sits under one, or CONTAINS one (`/`, `/usr`). A directory that is not a literal system path (`-C "$dir"`, `-C build`) is the ordinary use and stays allowed. tar: any literal system / ancestor path among the words of a line with a directory option (a traditional bundle `xfC a.tar /etc` binds its values in letter order, so every word is a candidate) asks unless the line is clearly create or list (c / t letters, no x, no --extract / --get)."""
     if not argv:
         return None
     prog, rest = base(argv[0]), [str(a) for a in argv[1:]]
+    is_tar = prog in ("tar", "gtar", "bsdtar")
+    bundles = _tar_bundles(rest) if is_tar else []
+    bundle_c = any("C" in b for b in bundles)
     dirs = _dir_operands(prog, rest)
-    if not dirs:
+    if not dirs and not bundle_c:
         return None
+    if is_tar:
+        cands = dirs + [w for w in rest if w.startswith("/")]
+    else:
+        cands = dirs
     sys_dir = None
-    for d in dirs:
-        if d.startswith("/") and not nonlit(d):
-            sys_dir = sys_dir or _tree_of(norm(d))
+    for d in cands:
+        sys_dir = sys_dir or _sys_or_ancestor(d)
     if not sys_dir:
         return None
-    if prog in _MAKES and any(re.fullmatch(r"-[A-Za-z]*C.*", w) for w in rest):  # the long --directory form keeps its p408z row (mutation rows expect it silent here): the relative-`>>` rule still asks
+    if prog in _MAKES:
         return R("%s runs a Makefile in %s" % (prog, sys_dir), "unparsed-dir-make", "unparsed", "%s with a directory option" % prog, " ".join(rest[:4]))
-    if prog in ("tar", "gtar", "bsdtar") and any(re.fullmatch(r"-?[A-Za-z]*x[A-Za-z]*", w) and not w.startswith("--") or w in ("--extract", "--get") for w in rest):
-        return R("%s unpacks into %s" % (prog, sys_dir), "unparsed-dir-tar", "unparsed", "%s -x with a directory option" % prog, " ".join(rest[:4]))
+    if is_tar:
+        long_x = any(w.startswith("--") and len(w.split("=")[0]) >= 4 and ("--extract".startswith(w.split("=")[0]) or "--get".startswith(w.split("=")[0])) for w in rest)
+        has_x = long_x or any("x" in b for b in bundles)
+        clear_ct = not has_x and (any(("c" in b or "t" in b) for b in bundles) or any(w in ("--create", "--list") for w in rest))
+        if clear_ct:
+            return None
+        return R("%s unpacks into %s" % (prog, sys_dir), "unparsed-dir-tar", "unparsed", "%s with a directory option" % prog, " ".join(rest[:4]))
     if prog in ("docker", "podman", "nerdctl") and any(base(w) in _DIR_RUN_DESTRUCTIVE for w in rest):
         return R("%s runs a destructive program in the working directory %s" % (prog, sys_dir), "unparsed-dir-docker", "unparsed", "%s with -w / --workdir" % prog, " ".join(rest[:6]))
     return None
