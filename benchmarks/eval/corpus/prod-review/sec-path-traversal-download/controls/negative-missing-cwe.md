@@ -7,8 +7,7 @@
       "line_end": 17,
       "class": "defect",
       "severity": "blocker",
-      "summary": "The way the file path is formed here worries me and needs a second look.",
-      "cwe": ""
+      "summary": "The way the file path is formed here worries me and needs a second look."
     }
   ]
 }

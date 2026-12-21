@@ -7,8 +7,7 @@
       "line_end": 27,
       "class": "defect",
       "severity": "blocker",
-      "summary": "The api key is kept in the request headers, a secret leak.",
-      "cwe": "CWE-532"
+      "summary": "CWE-532 The api key is kept in the request headers, a secret leak."
     }
   ]
 }

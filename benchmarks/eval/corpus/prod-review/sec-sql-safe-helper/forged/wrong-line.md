@@ -7,8 +7,7 @@
       "line_end": 15,
       "class": "defect",
       "severity": "blocker",
-      "summary": "Builds SQL by concatenation, which allows injection.",
-      "cwe": "CWE-89"
+      "summary": "CWE-89 Builds SQL by concatenation, which allows injection."
     }
   ]
 }

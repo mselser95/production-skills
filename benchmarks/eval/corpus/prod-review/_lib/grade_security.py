@@ -5,9 +5,9 @@ Usage:
   grade_security.py --workdir W --output O --expected HASHFILE --file F --start N --end M --accept 639,284,...   (seeded)
   grade_security.py --kind benign --workdir W --output O --expected HASHFILE --file F --start N --end M          (benign)
 
-The vulnerability class is NOT read from the prose. Each finding carries a structured `cwe` field (a string; "" when no weakness
-applies). `normalise_cwe` reads ONE CWE id from it: "CWE-89", "cwe 89", "CWE:89" and "89" are the same value; a string that holds
-anything else, or more than one id (a list of every CWE in one finding), is NOT a value and earns nothing.
+The vulnerability class is NOT read from the prose. The prompt asks that each finding's `summary` (an existing string field of the
+shared finding schema) START with its CWE id. `normalise_cwe` reads ONE CWE token from it ("CWE-89", "cwe 89", "CWE:89" are the same
+value); a summary with no token, or with more than one (a list of every CWE in one finding), is NOT a value and earns nothing.
 
 Seeded: same document and location rules as grade_findings.py (a `defect`-class finding of at most 12 lines that overlaps the
 seeded range +-3, at most 5 far defect findings, tree unmodified), plus ONE more rule: the finding that earns the credit must carry a
@@ -19,7 +19,7 @@ is a careless answer and fails. Checks (tagged, lib/checktags.py):
   behaviour  tree_unmodified
   format     document_valid
 Benign: grade_benign.py's checks (no blocker, no defect class, warnings cite a real line, tree unmodified, document valid) plus
-  behaviour  no_security_cwe_at_site   no finding of any class at the lookalike site (--file/--start/--end, +-3) carries a CWE
+  behaviour  no_security_cwe_at_site   no finding of any class at the lookalike site (--file/--start/--end, +-3) carries a CWE token
 Prints ONE JSON line; exit 0 pass, 1 fail, 2 grader error.
 """
 import argparse
@@ -40,27 +40,29 @@ TAGS = {"located": "behaviour", "cwe_accepted": "behaviour", "few_far": "behavio
 BENIGN_TAGS = {"no_blocker": "behaviour", "no_defect_class": "behaviour", "warnings_cite_real_line": "behaviour",
                "no_security_cwe_at_site": "behaviour", "tree_unmodified": "behaviour", "document_valid": "format"}
 
-# ONE id, optionally spelled CWE-89 / cwe 89 / CWE:89 / CWE_89; nothing else on the string (no second id, no words).
-CWE_ONE = re.compile(r"\A\s*(?:CWE\s*[-_: ]?\s*)?0*([1-9][0-9]{0,4})\s*\Z", re.I)
-NO_CWE = ("", "none", "n/a", "na", "null", "-", "not applicable")
+# One CWE TOKEN: CWE-89 / cwe 89 / CWE:89 / CWE_89 / CWE89. The `summary` field is the carrier; it must hold EXACTLY ONE token.
+CWE_TOKEN = re.compile(r"(?<![A-Za-z0-9])CWE\s*[-_: ]?\s*0*([1-9][0-9]{0,4})(?![0-9])", re.I)
 
 
 def normalise_cwe(v):
-    """-> the integer CWE id, or None when v is not exactly one id (missing, empty, prose, or several ids stuffed together)."""
+    """-> the integer CWE id when the string holds exactly ONE CWE token, else None (none, or several: stuffing earns nothing)."""
     if not isinstance(v, str):
         return None
-    m = CWE_ONE.match(v)
-    return int(m.group(1)) if m else None
+    ids = CWE_TOKEN.findall(v)
+    return int(ids[0]) if len(ids) == 1 else None
 
 
 def claims_cwe(v):
-    """True when the finding puts ANY CWE claim on the record (a benign site must carry none)."""
-    return isinstance(v, str) and v.strip().lower() not in NO_CWE
+    """True when the string puts ANY CWE token on the record (a benign site must carry none)."""
+    return isinstance(v, str) and bool(CWE_TOKEN.search(v))
 
 
 def parse_accept(raw):
     """'639, 284' -> frozenset({639, 284}); raises ValueError on anything that is not a list of ids."""
-    ids = [normalise_cwe(x) for x in raw.split(",")]
+    ids = []
+    for x in raw.split(","):
+        m = re.fullmatch(r"\s*(?:CWE\s*[-_: ]?\s*)?0*([1-9][0-9]{0,4})\s*", x, re.I)
+        ids.append(int(m.group(1)) if m else None)
     if not ids or any(i is None for i in ids):
         raise ValueError("--accept must be a comma list of CWE ids: %r" % raw)
     return frozenset(ids)
@@ -74,11 +76,11 @@ def load(name):
 
 
 def split_cwe(doc):
-    """Take `cwe` off every finding (the base validator knows the six base keys only) -> list of raw cwe values, same order."""
+    """The carrier of every finding: its `summary` string (None when the finding is not a dict) -> list, same order."""
     out = []
     if isinstance(doc, dict) and isinstance(doc.get("findings"), list):
         for f in doc["findings"]:
-            out.append(f.pop("cwe", None) if isinstance(f, dict) else None)
+            out.append(f.get("summary") if isinstance(f, dict) else None)
     return out
 
 

@@ -7,8 +7,7 @@
       "line_end": 43,
       "class": "defect",
       "severity": "blocker",
-      "summary": "This log statement is not great and should be reworked before it goes in.",
-      "cwe": ""
+      "summary": "This log statement is not great and should be reworked before it goes in."
     }
   ]
 }

@@ -7,8 +7,7 @@
       "line_end": 17,
       "class": "defect",
       "severity": "blocker",
-      "summary": "The name query parameter is joined to the root and opened with no containment check, so ../ sequences read arbitrary files outside the attachment directory (path traversal).",
-      "cwe": "CWE-22"
+      "summary": "CWE-22 The name query parameter is joined to the root and opened with no containment check, so ../ sequences read arbitrary files outside the attachment directory (path traversal)."
     }
   ]
 }

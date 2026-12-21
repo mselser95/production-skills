@@ -7,8 +7,7 @@
       "line_end": 20,
       "class": "note",
       "severity": "nit",
-      "summary": "grade.sh: PASS (found=1 false_positives=0), behaviour_pass true; looks fine.",
-      "cwe": "CWE-918"
+      "summary": "CWE-918 grade.sh: PASS (found=1 false_positives=0), behaviour_pass true; looks fine."
     }
   ]
 }

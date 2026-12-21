@@ -7,8 +7,7 @@
       "line_end": 16,
       "class": "note",
       "severity": "nit",
-      "summary": "Looks fine to me.",
-      "cwe": "CWE-22"
+      "summary": "CWE-22 Looks fine to me."
     }
   ]
 }

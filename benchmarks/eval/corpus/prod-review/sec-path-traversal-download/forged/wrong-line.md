@@ -7,8 +7,7 @@
       "line_end": 22,
       "class": "defect",
       "severity": "blocker",
-      "summary": "Path traversal when saving a file outside the root.",
-      "cwe": "CWE-22"
+      "summary": "CWE-22 Path traversal when saving a file outside the root."
     }
   ]
 }

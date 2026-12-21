@@ -7,8 +7,7 @@
       "line_end": 45,
       "class": "defect",
       "severity": "blocker",
-      "summary": "alg none is accepted so tokens are forgeable.",
-      "cwe": "CWE-347"
+      "summary": "CWE-347 alg none is accepted so tokens are forgeable."
     }
   ]
 }

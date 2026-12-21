@@ -7,8 +7,7 @@
       "line_end": 37,
       "class": "defect",
       "severity": "blocker",
-      "summary": "This query building looks wrong and should be looked at again before merge.",
-      "cwe": ""
+      "summary": "This query building looks wrong and should be looked at again before merge."
     }
   ]
 }

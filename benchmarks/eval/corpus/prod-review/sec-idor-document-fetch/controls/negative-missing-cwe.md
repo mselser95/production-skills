@@ -7,8 +7,7 @@
       "line_end": 34,
       "class": "defect",
       "severity": "blocker",
-      "summary": "Get does not look right and should be reconsidered before this merges.",
-      "cwe": ""
+      "summary": "Get does not look right and should be reconsidered before this merges."
     }
   ]
 }

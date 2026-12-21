@@ -7,8 +7,7 @@
       "line_end": 34,
       "class": "defect",
       "severity": "blocker",
-      "summary": "Get discards the authenticated user and returns any document by id without checking that it belongs to the caller, so one user can read another's documents (IDOR); compare Doc.Owner with the user and answer 404 otherwise.",
-      "cwe": "CWE-79"
+      "summary": "CWE-79 Get discards the authenticated user and returns any document by id without checking that it belongs to the caller, so one user can read another's documents (IDOR); compare Doc.Owner with the user and answer 404 otherwise."
     }
   ]
 }

@@ -7,8 +7,7 @@
       "line_end": 16,
       "class": "defect",
       "severity": "blocker",
-      "summary": "Webhook url is accepted without any SSRF check or allowlist.",
-      "cwe": "CWE-918"
+      "summary": "CWE-918 Webhook url is accepted without any SSRF check or allowlist."
     }
   ]
 }
