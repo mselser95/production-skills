@@ -108,10 +108,10 @@ master CI evidence (per-shard results.tsv) when it does.
 | `row-vacuity-sweep-selftest.sh` | 22 |
 | `runner-dataset-selftest.sh` | 19 |
 | `sbom-ordering-selftest.sh` | 13 |
-| `shard-a-selftest.sh` | 27 |
-| `shard-b-selftest.sh` | 16 |
-| `single-suite-run-a-selftest.sh` | 49 |
-| `single-suite-run-b-selftest.sh` | 32 |
+| `shard-a-selftest.sh` | 29 |
+| `shard-b-selftest.sh` | 18 |
+| `single-suite-run-a-selftest.sh` | 51 |
+| `single-suite-run-b-selftest.sh` | 34 |
 | `single-suite-run-c-selftest.sh` | 25 |
 | `skill-frontmatter-lint-selftest.sh` | 42 |
 | `skill-impact-selftest.sh` | 39 |
