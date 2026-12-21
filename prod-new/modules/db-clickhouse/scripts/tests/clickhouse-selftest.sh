@@ -576,6 +576,14 @@ def copy(i):
     if MF: os.link(PRIS + "/module.json", r + "/module.json")
     return r
 MF_ONLY = {"rogue script placed by scripts/**"}   # the one TREE case whose rule is gated by `if MANIFEST` in clickhouse-check.sh (the scripts/** placement list)
+# SELFTEST_COUNT_ONLY=1 needs the NUMBER of cases, not a tree per case: building ~335 hardlink trees (~15k link() calls, 7 s of sys time idle, > 30 s under
+# host load; p653) only to count them made the repo-side count-only probe (assembled-unit.sh facts, a 30 s KILL) flaky. Under the hook no tree is
+# built and no mutation is applied: the apply/vacuity check is the full run's job (its own CI job); the count is the same list, gate included.
+if os.environ.get("SELFTEST_COUNT_ONLY") == "1":
+    _n = [0]
+    def copy(i): return os.path.join(T, "m%03d" % i)
+    def tree_digest(root): _n[0] += 1; return _n[0]
+    MUT = [(n, r, lambda root: None) for n, r, _ in MUT]
 ctrl = copy(0); roots.append((ctrl, None, None))
 for i, (name, rule, fn) in enumerate(MUT, 1):
     if (rule == "MODULE-JSON" or name in MF_ONLY) and not MF: continue  # only these read module.json (the check's `if MANIFEST` gates): they run only with --manifest, never in an assembled repository; every other TREE case is enforced by the allowlist and runs everywhere
