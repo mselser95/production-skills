@@ -985,7 +985,7 @@ shard_plan() { # N: prints `index<TAB>suite` for every suite of SUITES, grouped 
     }'
 }
 shard_manifest() { # I N: the manifest of one shard (header: shard, i, N, run id, HEAD; then one `suite<TAB>path` per suite)
-  local i="$1" n="$2" f hd t old _k="" _i="" _n="" rid="" _h=""
+  local i="$1" n="$2" f hd t tmp old _k="" _i="" _n="" rid="" _h=""
   hd=$(git rev-parse HEAD 2>/dev/null) || hd=unknown
   f=".evidence/shard-$i-of-$n.tsv"
   mkdir -p .evidence || return 2
@@ -997,7 +997,34 @@ shard_manifest() { # I N: the manifest of one shard (header: shard, i, N, run id
     IFS=$'\t' read -r _k _i _n rid _h <"$old" || true
     [[ "$_k" == shard && "$rid" == "${EVIDENCE_RUN_ID:-}" ]] || rm -f "$old"
   done
-  { printf 'shard\t%s\t%s\t%s\t%s\n' "$i" "$n" "${EVIDENCE_RUN_ID:-}" "$hd"; for t in ${SUITES[@]+"${SUITES[@]}"}; do printf 'suite\t%s\n' "$t"; done; } > "$f.tmp.$$" && mv "$f.tmp.$$" "$f"
+  # the temp name is mktemp's (O_EXCL, unpredictable), never "$f.tmp.$$": a symlink planted at a guessable name would be followed by `>`
+  tmp=$(mktemp "$(dirname "$f")/.$(basename "$f").XXXXXX") || return 2
+  # the in-flight temp is removed on INT, TERM and EXIT too (a signal mid-write would leave it): the traps in force are read first, CHAINED
+  # (their command runs after our rm) and put back on return, so whatever cleanup a caller installed still runs. A signal with no prior trap
+  # is re-raised with the default action, so the process still dies of it.
+  local _o _rc=0 _sig
+  SHARD_TMP=$tmp
+  for _sig in EXIT INT TERM; do
+    _o=$(trap -p "$_sig"); SHARD_PREV_TRAP=""
+    [[ -z "$_o" ]] || { eval "set -- $_o"; SHARD_PREV_TRAP=${3:-}; }
+    case "$_sig" in EXIT) SHARD_PREV_EXIT=$SHARD_PREV_TRAP ;; INT) SHARD_PREV_INT=$SHARD_PREV_TRAP ;; *) SHARD_PREV_TERM=$SHARD_PREV_TRAP ;; esac
+  done
+  trap 'rm -f "${SHARD_TMP:-}"; eval "${SHARD_PREV_EXIT:-}"' EXIT
+  trap 'rm -f "${SHARD_TMP:-}"; if [[ -n "${SHARD_PREV_INT:-}" ]]; then eval "$SHARD_PREV_INT"; else trap - INT; kill -INT $$; fi' INT
+  trap 'rm -f "${SHARD_TMP:-}"; if [[ -n "${SHARD_PREV_TERM:-}" ]]; then eval "$SHARD_PREV_TERM"; else trap - TERM; kill -TERM $$; fi' TERM
+  { { printf 'shard\t%s\t%s\t%s\t%s\n' "$i" "$n" "${EVIDENCE_RUN_ID:-}" "$hd"; for t in ${SUITES[@]+"${SUITES[@]}"}; do printf 'suite\t%s\n' "$t"; done; } > "$tmp" \
+    && chmod "$(printf '%03o' $((0666 & ~0$(umask))))" "$tmp"; } || _rc=2
+  if (( _rc == 0 )) && [[ -d "$f" ]]; then # mv would move the manifest INSIDE a directory with rc 0 (mv -T is GNU-only)
+    echo "evidence-record: $f is a directory, not a manifest file" >&2; _rc=2
+  fi
+  (( _rc != 0 )) || mv -f "$tmp" "$f" || _rc=2
+  (( _rc == 0 )) || rm -f "$tmp"
+  SHARD_TMP=""
+  for _sig in EXIT INT TERM; do # put the callers' traps back
+    case "$_sig" in EXIT) _o=$SHARD_PREV_EXIT ;; INT) _o=$SHARD_PREV_INT ;; *) _o=$SHARD_PREV_TERM ;; esac
+    if [[ -n "$_o" ]]; then trap -- "$_o" "$_sig"; else trap - "$_sig"; fi
+  done
+  return "$_rc"
 }
 run_suites() {
   local jobs

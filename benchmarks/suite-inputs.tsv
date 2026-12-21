@@ -294,3 +294,4 @@ scripts/tests/eval-strata-selftest.sh	.
 scripts/tests/guard-latency-ratchet-selftest.sh	.
 scripts/tests/tmp-hygiene-check-selftest.sh	.
 scripts/tests/land-lock-refresh-only-selftest.sh	.
+scripts/tests/evidence-shard-tmp-selftest.sh	.

@@ -270,3 +270,4 @@ master CI evidence (per-shard results.tsv) when it does.
 | `changed-line-coverage-selftest.sh` | 23 |
 | `papers-registry-check-selftest.sh` | 34 |
 | `tmp-hygiene-check-selftest.sh` | 54 |
+| `evidence-shard-tmp-selftest.sh` | 3 |

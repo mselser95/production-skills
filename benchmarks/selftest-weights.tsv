@@ -289,3 +289,4 @@ scripts/tests/papers-registry-check-selftest.sh	1
 scripts/tests/eval-strata-selftest.sh	10
 scripts/tests/tmp-hygiene-check-selftest.sh	4
 scripts/tests/land-lock-refresh-only-selftest.sh	8
+scripts/tests/evidence-shard-tmp-selftest.sh	1
