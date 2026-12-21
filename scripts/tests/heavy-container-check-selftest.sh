@@ -12,9 +12,12 @@
 #   MUTATIONS: per rule a copy of the checker with that rule disabled passes the fixture that breaks it (RED because of the rule).
 #   RATCHET (p592): a violation in the baseline is green; a NEW one is RED; a baseline entry that no longer occurs is RED (STALE);
 #   --update-baseline drops stale entries and REFUSES while there is a new finding (baseline untouched); keys carry no line number.
+#   ROUND 4 (p605, fail-closed): allow keys hash the full logical line (uncommenting an allowlisted comment is NEW), any non-separator
+#   tokens between docker|podman and run|create, join only on an ODD trailing backslash and never past a comment, comment lines
+#   are scanned for script references. One mutation per rule below.
 # One line per case, then "N ok, M failed". Exit 0 | 1.
 # provenance: candidate (ttl 2027-06-30) -- pinning: false; the rule is LAND.md prose, fixtures are synthetic.
-# shellcheck disable=SC2016  # fixture text is single-quoted on purpose
+# shellcheck disable=SC2016,SC1003  # fixture text is single-quoted on purpose
 set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 chk="$root/scripts/heavy-container-check.py"
@@ -169,7 +172,7 @@ check "two sites on one line: the second is judged on its own window" 1 "$(n fla
 
 # allowlist: the only way a text false positive is waived; a reason is mandatory; a stale row fails
 al="$T/r/scripts/heavy-container-allow.tsv"
-aseed() { python3 -I -B "$chk" --root "$T/r" --keys > "$T/akeys.txt" 2>/dev/null; awk -F'\t' '{print $0 "\t" "text false positive"}' "$T/akeys.txt" > "$al"; }
+aseed() { python3 -I -B "${SCRIPT:-$chk}" --root "$T/r" --keys > "$T/akeys.txt" 2>/dev/null; awk -F'\t' '{print $0 "\t" "text false positive"}' "$T/akeys.txt" > "$al"; }
 mk; sut '# docker run img true' s/a-selftest.sh; aseed
 check "allowlisted text false positive: exit 0" 0 "$(rc)"
 check "allowlist row has a reason column" 5 "$(awk -F'\t' '{print NF}' "$al" | head -1)"
@@ -287,15 +290,65 @@ mut ruser 'R_USER = True' 'R_USER = False' f_user
 mut rnonroot 'R_NONROOT = True' 'R_NONROOT = False' f_root
 mut rrm 'R_RM = True' 'R_RM = False' f_rm
 f_site2() { mk; sut 'podman run img true' s/a-selftest.sh; }
-smut podman 'SITE = re.compile(r'"'"'\b(docker|podman)\s+(?:container\s+)?run\b'"'"')' 'SITE = re.compile(r'"'"'\b(docker)\s+(?:container\s+)?run\b'"'"')' f_site2 RED 1 0
+smut podman 'SITE = re.compile(r"""\b(docker|podman)' 'SITE = re.compile(r"""\b(docker)' f_site2 RED 1 0
 f_site3() { mk; sut 'docker container run img true' s/a-selftest.sh; }
-smut container 'SITE = re.compile(r'"'"'\b(docker|podman)\s+(?:container\s+)?run\b'"'"')' 'SITE = re.compile(r'"'"'\b(docker|podman)\s+run\b'"'"')' f_site3 RED 1 0
+smut container '(?:\s+[^\s;&|)]+)*?' '(?:\s+(?!container)[^\s;&|)]+)*?' f_site3 RED 1 0
 f_allow() { mk; sut '# docker run img true' s/a-selftest.sh; aseed; }
 smut allow 'if k not in base and k not in allow]' 'if k not in base]' f_allow green 0 1
 f_noreason() { mk; sut '# docker run img true' s/a-selftest.sh; aseed; awk -F'\t' '{print $1 "\t" $2 "\t" $3 "\t" $4 "\t"}' "$al" > "$al.x"; mv "$al.x" "$al"; }
 smut reason 'if len(c) < 5 or not c[4].strip():' 'if False:' f_noreason RED 2 0
 f_sa() { mk; sut '# docker run img true' s/a-selftest.sh; aseed; sut 'true' s/a-selftest.sh; }
 smut staleallow 'return 1 if (new or stale or stale_allow) else 0' 'return 1 if (new or stale) else 0' f_sa RED 1 0
+
+# p605 round 4 (all fail-closed): context-bound allow keys, broader site match, odd-backslash join, comment script refs
+smut2() { # like smut, but the fixture (and its seeded allowlist) is rebuilt under each script
+  local name="$1"
+  if ! python3 -I - "$chk" "$T/mut.py" "$2" "$3" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+if sys.argv[3] not in s:
+    sys.exit(3)
+open(sys.argv[2], "w").write(s.replace(sys.argv[3], sys.argv[4], 1))
+PY
+  then echo "FAIL mutant $name: pattern not found in checker"; bad=$((bad + 1)); return; fi
+  local g m
+  SCRIPT="$chk" "$4"; g="$(SCRIPT="$chk" rc)"
+  SCRIPT="$T/mut.py" "$4"; m="$(SCRIPT="$T/mut.py" rc)"
+  check "mutant $name: unmutated RED" 1 "$g"; check "mutant $name: mutated passes (RED means the rule bites)" 0 "$m"
+}
+f_ctx() { mk; sut '# docker run img true' s/a-selftest.sh; aseed; sut 'docker run img true' s/a-selftest.sh; }
+smut2 ctx 'out.append(Hit(m.group(1), win, txt))' 'out.append(Hit(m.group(1), win, txt[m.start():m.end() + len(win)]))' f_ctx RED 1 0
+f_ctx2() { mk; sut 'docker run img true; echo a' s/a-selftest.sh; aseed; sut 'docker run img true; echo b' s/a-selftest.sh; }
+smut2 ctxafter 'out.append(Hit(m.group(1), win, txt))' 'out.append(Hit(m.group(1), win, txt[m.start():m.end() + len(win)]))' f_ctx2 RED 1 0
+f_ctx3() { mk; sut 'echo a; docker run img true' s/a-selftest.sh; aseed; sut 'echo b; docker run img true' s/a-selftest.sh; }
+smut2 ctxbefore 'out.append(Hit(m.group(1), win, txt))' 'out.append(Hit(m.group(1), win, txt[m.start():m.end() + len(win)]))' f_ctx3 RED 1 0
+f_gopt() { mk; sut 'docker --context x run img true' s/a-selftest.sh; }
+smut globalopt '(?:\s+[^\s;&|)]+)*?' '(?:\s+container)?' f_gopt RED 1 0
+f_gopt2() { mk; sut 'docker -H tcp://h:1 run img true' s/a-selftest.sh; }
+smut globalopt2 '(?:\s+[^\s;&|)]+)*?' '(?:\s+container)?' f_gopt2 RED 1 0
+f_qdock() { mk; sut '"docker" run img true' s/a-selftest.sh; }
+smut quotedword 'SITE = re.compile(r"""\b(docker|podman)["'"'"']?' 'SITE = re.compile(r"""\b(docker|podman)' f_qdock RED 1 0
+f_qrun() { mk; sut 'docker "run" img true' s/a-selftest.sh; }
+smut quotedrun '\s+["'"'"']?(?:run|create)' '\s+(?:run|create)' f_qrun RED 1 0
+f_create() { mk; sut 'docker create img true' s/a-selftest.sh; }
+smut create '(?:run|create)\b' '(?:run)\b' f_create RED 1 0
+f_bsp() { mk; sut 'docker run img true \'" "'
+  --rm --cpus 2 --user 1000' s/a-selftest.sh; }
+smut backslashspace 'odd_backslashes(txt) and' 'txt.rstrip().endswith("\\") and' f_bsp RED 1 0
+f_dbl() { mk; sut 'docker run img true \\
+  --rm --cpus 2 --user 1000' s/a-selftest.sh; }
+smut doublebackslash 'odd_backslashes(txt) and' 'txt.rstrip().endswith("\\") and' f_dbl RED 1 0
+f_cmtcont() { mk; sut '# docker run \
+--rm --cpus 2 --user 1000 img true' s/a-selftest.sh; }
+smut commentjoin ' and not txt.lstrip().startswith("#"):' ':' f_cmtcont RED 1 0
+f_cref() { mk; sut '# bash s/helper.sh' s/a-selftest.sh; sut 'docker run img true' s/helper.sh; }
+smut commentref '            if d < depth:' '            if d < depth and not txt.lstrip().startswith("#"):' f_cref RED 1 0
+f_cref2() { mk; sut '# x \
+bash s/helper.sh' s/a-selftest.sh; sut 'docker run img true' s/helper.sh; }
+check "comment ending in a backslash then a script ref: helper judged" 1 "$(f_cref2; n flags)"
+f_odd() { mk; sut 'docker run --rm img true \
+  --cpus 2 --user 1000' s/a-selftest.sh; }
+check "single trailing backslash still joins (flags on the next line count)" 0 "$(f_odd; rc)"
 
 # --update-baseline must refuse a new finding; mutated, it accepts one
 f_upd() { mk; sut "$V1" s/a-selftest.sh; seed; sut "$V1

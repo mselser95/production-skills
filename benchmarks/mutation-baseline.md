@@ -32,7 +32,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `ci-wall-trend-selftest.sh` | 36 |
 | `ci-mutation-shard-selftest.sh` | 42 |
 | `citation-check-selftest.sh` | 35 |
-| `heavy-container-check-selftest.sh` | 18 |
+| `heavy-container-check-selftest.sh` | 149 |
 | `counts-selftest.sh` | 17 |
 | `coverage-ratchet-selftest.sh` | 9 |
 | `destructive-guard-selftest.sh` | 3636 |

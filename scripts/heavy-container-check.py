@@ -5,17 +5,21 @@ databases or runs full toolchains runs in a Linux container with --cpus, a non-r
 HEAVY comes from the existing registries, no list of its own: a suite of benchmarks/suite-inputs.tsv with a `tool:docker` /
 `tool:podman` column, or of benchmarks/prepush-host-needs.tsv with a docker / podman tool (host-incapable, suite-stamp.sh). A Make
 target is heavy when its recipe names a heavy suite, or it (or a repo script it runs) invokes `docker|podman run`.
-BLUNT TEXT RULE (p599; after two rounds of parser-differential bypasses the shell parser is GONE): the file is plain text with no
-  notion of quotes, comments, heredocs or substitutions. Only backslash-newline continuations are joined. Every textual match of
-  `\b(docker|podman)\s+(container\s+)?run\b` is a SITE. A site's WINDOW runs from the match to the end of its continuation-joined
-  line, stopping at the first `;`, `&`, `|` or `)` after the match (so a flag after a separator does not count).
+BLUNT TEXT RULE (p599, tightened p605; after two rounds of parser-differential bypasses the shell parser is GONE): the file is plain
+  text with no notion of quotes, comments, heredocs or substitutions. Only a backslash-newline continuation is joined, and only when
+  the RAW line ends in an ODD number of backslashes (backslash-space and a double backslash do not continue) and is not a comment line.
+  Every textual match of `\b(docker|podman)["']? <any non-separator tokens> ["']?(run|create)\b` is a SITE (so `docker --context x run`,
+  `docker -H h run`, `"docker" run`, `docker create`, `docker compose run` all count). A site's WINDOW runs from the match to the end of its
+  continuation-joined line, stopping at the first `;`, `&`, `|` or `)` after the match (so a flag after a separator does not count).
+  Script references (`*.sh` tokens) are extracted from comment lines too: blunt and fail-closed.
 RULES (FAIL, exit 1):
   flags    every site in a heavy suite, in a repo script it references (transitively, depth 4), or in a heavy Make recipe lacks,
            inside its window, one of --cpus, --rm, or --user/-u with a value that is not root (0, root, 0:*, root:*).
   wrapper  only when the repo HAS a serialising wrapper (scripts/heavy.sh or scripts/heavy-slot.sh): a heavy Make recipe that does
            not go through it, or a run-suite.sh that does not mention it, FAILs. No wrapper in the repo = rule not enforced.
 FALSE POSITIVES (docs, echo text, comments) are handled ONLY by scripts/heavy-container-allow.tsv (--allow FILE): the same KEY as
-  the baseline plus a mandatory REASON column; never by parsing. An allow entry that no longer occurs is a STALE FAIL.
+  the baseline plus a mandatory REASON column; never by parsing. The key hashes the FULL whitespace-normalised logical line (the text
+  before the match and the text after the window included), so any change of context invalidates the waiver. An allow entry that no longer occurs is a STALE FAIL.
 RATCHET (p592): the findings that exist today are listed in scripts/heavy-container-baseline.tsv (--baseline FILE; default
   <root>/scripts/heavy-container-baseline.tsv, absent = empty). An entry is a stable KEY, never a line number:
   rule, file, kind (the missing flags or the wrapper case) and a sha1 of the whitespace-normalised command text, plus an
@@ -24,12 +28,17 @@ RATCHET (p592): the findings that exist today are listed in scripts/heavy-contai
   while there is a new finding. `--keys` prints the current keys (to seed or inspect; the baseline is never grown by a mode).
 Output: `FAIL <rule> <file>:<line> <why>` per new finding, `STALE <key>` per stale entry, then
   `heavy-container-check: N heavy suites, M files, K findings (B baselined)`. Exit 0|1|2.
+THREAT MODEL / SCOPE (decided 2026-12-21, after 3 review rounds on this family; fail-closed blunt fixes only from here on):
+  The gate exists to stop ACCIDENTAL heavy containers on the host, from authors and agents: a forgotten --cpus / --user / --rm, a
+  heavy Make target that skips the slot wrapper. It is NOT an adversarial sandbox. A DELIBERATE bypass (a docker command built at run
+  time from variables or an alias, an eval, a binary not named docker or podman, a wrapper function, an API client) is a REVIEW matter
+  and OUT OF SCOPE; no further parser-differential rounds will be opened.
 provenance: candidate (ttl 2027-06-30) -- pinning: false; the rule is LAND.md prose, the detection is a plain-text regex.
 """
 import argparse, hashlib, os, re, sys
 
 WRAPPERS = ("scripts/heavy.sh", "scripts/heavy-slot.sh")
-SITE = re.compile(r'\b(docker|podman)\s+(?:container\s+)?run\b')
+SITE = re.compile(r"""\b(docker|podman)["']?(?:\s+[^\s;&|)]+)*?\s+["']?(?:run|create)\b""")
 SEP = re.compile(r'[;&|)]')
 SHREF = re.compile(r'[\w./${}-]*[\w-]+\.sh\b')
 
@@ -62,15 +71,20 @@ R_USER = True       # --user/-u required
 R_NONROOT = True    # the --user value must not be root / 0 / 0:* / root:*
 
 
+def odd_backslashes(txt):
+    """True when the RAW line ends in an odd number of backslashes (no rstrip: backslash-space does not continue)."""
+    return (len(txt) - len(txt.rstrip("\\"))) % 2 == 1
+
+
 def joined_lines(src, strings=True):
     """[(first physical lineno, text)]: the file as plain text, backslash-newline continuations joined, nothing else."""
     raw = src.split("\n")
     out, i = [], 0
     while i < len(raw):
         ln, txt = i + 1, raw[i]
-        while R_JOIN and txt.rstrip().endswith("\\") and i + 1 < len(raw):
+        while R_JOIN and i + 1 < len(raw) and odd_backslashes(txt) and not txt.lstrip().startswith("#"):
             i += 1
-            txt = txt.rstrip()[:-1] + " " + raw[i]
+            txt = txt[:-1] + " " + raw[i]
         i += 1
         out.append((ln, txt))
     return out
@@ -106,7 +120,7 @@ def find_cmds(txt):
         rest = txt[m.end():]
         s = SEP.search(rest) if R_WINDOW else None
         win = rest[:s.start()] if s else rest
-        out.append(Hit(m.group(1), win, txt[m.start():m.end() + len(win)]))
+        out.append(Hit(m.group(1), win, txt))
     return out
 
 
@@ -145,7 +159,7 @@ def scan(root, start, seen, findings, depth=4):
                 why = judge(m.args)
                 if why:
                     findings.append(("flags", rel, ln, "%s run without %s" % (m.kind, why), why, m.text))
-            if d < depth and not txt.lstrip().startswith("#"):
+            if d < depth:
                 for tok in SHREF.findall(txt):
                     for cand in (tok, os.path.join(os.path.dirname(rel), tok), os.path.join("scripts", tok)):
                         c = os.path.normpath(cand)
@@ -242,7 +256,7 @@ def main():
             for m in find_cmds(t):
                 if judge(m.args):
                     tf.append(("flags", "Makefile", ln, "target %s: %s run without %s" % (tgt, m.kind, judge(m.args)), judge(m.args), m.text))
-            for tok in (SHREF.findall(t) if not t.lstrip().startswith("#") else []):
+            for tok in SHREF.findall(t):
                 c = os.path.normpath(tok)
                 if "$" not in c and os.path.isfile(os.path.join(root, c)):
                     scan(root, c, ts, tf)
