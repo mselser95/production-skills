@@ -196,12 +196,20 @@ check "the clean environment passes EVIDENCE_RUN_ID and EVIDENCE_RESULTS through
 MR="$TMP/mutroot"; mkdir -p "$MR/scripts"
 mutate_hit() { # $1 label, $2 sed expr, $3 flag that must disappear
   cp "$MB" "$MR/scripts/mutation-baseline.sh"
+  local fb=$FAILED  # the echo below needs every check of this mutation, the applied-exactly-once one included, to have passed
   sed -i.bak "$2" "$MR/scripts/mutation-baseline.sh"; local ch; ch=$(diff <(cat "$MB") "$MR/scripts/mutation-baseline.sh" | grep -c '^>')
   check "mutation applied exactly once: $1" 1 "$ch"
   local got; got=$(probe_hit "$MR/scripts/mutation-baseline.sh")
   case "$got" in *"$3"*) check "mutation $1 -> flag $3 goes RED" "gone" "still-$3 ($got)" ;; *) check "mutation $1 -> flag $3 goes RED" gone gone ;; esac
-  case "$got" in *"$3"*) ;; *) echo "MUTATION-RED: $1" ;; esac
+  case "$got" in *"$3"*) ;; *) (( FAILED == fb && PRE_HIT == 1 )) && echo "MUTATION-RED: $1" ;; esac
 }
+# PRECONDITION (p651): the relocated, UNMUTATED copy must itself return the full flag set. Without it "flag gone" is vacuous (a copy that
+# returns no flags passes every "goes RED" check). A failure here FAILs the suite and withholds every MUTATION-RED line of the family.
+# provenance: candidate; ttl: 2027-02-27; pinning: true
+cp "$MB" "$MR/scripts/mutation-baseline.sh"
+PRE_HIT=0; pre_got=$(probe_hit "$MR/scripts/mutation-baseline.sh"); fp=$FAILED
+check "precondition: the UNMUTATED relocated copy returns every cache-count flag" "hlodnx" "$pre_got"
+(( FAILED == fp )) && PRE_HIT=1
 mutate_hit "the cache count is not read" 's/^  if \[\[ -z "\$n" \&\& "\${1:-}" != "--write" \&\& -n "\$HIT_COUNTS" \]\]; then/  if false; then/' h
 mutate_hit "run id of the cache line not compared" 's/ \&\& \$4 == run \&\& \$3 / \&\& $3 /' o
 mutate_hit "a duplicate cache line is accepted" 's/if (c\[k\] == 1)/if (c[k] >= 1)/' d
@@ -247,17 +255,28 @@ probe_red() { # $1 = script path
 check "red: last line names the fall, the missing row and the new suite; bounded" "fmnb" "$(probe_red "$MB")"
 mutate_red() { # $1 label, $2 sed expr, $3 flag that must disappear
   cp "$MB" "$MR/scripts/mutation-baseline.sh"
+  local fb=$FAILED  # the echo below needs every check of this mutation, the applied-exactly-once one included, to have passed
   sed -i.bak "$2" "$MR/scripts/mutation-baseline.sh"; local ch; ch=$(diff <(cat "$MB") "$MR/scripts/mutation-baseline.sh" | grep -c '^>')
   check "mutation applied exactly once: $1" 1 "$ch"
   local got; got=$(probe_red "$MR/scripts/mutation-baseline.sh")
   case "$got" in *"$3"*) check "mutation $1 -> flag $3 goes RED" "gone" "still-$3 ($got)" ;; *) check "mutation $1 -> flag $3 goes RED" gone gone ;; esac
-  case "$got" in *"$3"*) ;; *) echo "MUTATION-RED: $1" ;; esac
+  case "$got" in *"$3"*) ;; *) (( FAILED == fb && PRE_RED == 1 )) && echo "MUTATION-RED: $1" ;; esac
 }
+# the relocated copy needs the same siblings as the real one (scripts/run-once.sh, a git root), AND its seeds must be recorded from that root: the
+# seeded counts carry the tree identity (HEAD + clean/dirty) of the runner that recorded them, so seeds from $SR are another tree's evidence to a copy
+# at $MR and probe_red returns no flag at all (every "goes RED" check below would pass vacuously). RO is restored after the family.
+cp "$root/scripts/run-once.sh" "$MR/scripts/run-once.sh"; cp "$MB" "$MR/scripts/mutation-baseline.sh"; RO_SR="$RO"; RO="$MR/scripts/run-once.sh"
+{ git -C "$MR" init -q && git -C "$MR" add -A && git -C "$MR" -c user.email=selftest@example.invalid -c user.name=selftest -c commit.gpgsign=false commit -q -m scratch; } >/dev/null 2>&1
+cp "$MB" "$MR/scripts/mutation-baseline.sh"
+PRE_RED=0; pre_got=$(probe_red "$MR/scripts/mutation-baseline.sh"); fp=$FAILED
+check "precondition: the UNMUTATED relocated copy returns every red-line flag" "fmnb" "$pre_got"
+(( FAILED == fp )) && PRE_RED=1
 mutate_red "fall summary dropped" 's/^    FELL_SUM+=.*$/    :/' f
 mutate_red "missing summary dropped" 's/; MISS_SUM+="[^"]*"//' m
 mutate_red "new summary dropped" 's/; NEW_SUM+="[^"]*"//' n
 mutate_red "bound removed" 's/^  (( ${#line} <= 190 )) || .*$/  :/' b
 
+RO="$RO_SR"
 # ---- --touched applies the SAME scope as a full pass (master-red follow-up: service-java-a/kotlin-a/kotlin-d module suites were "NEW") ----
 printf '%s\t5\n' "prod-new/modules/service-java-a/scripts/tests/mod-selftest.sh" > "$TMP/t-out.tsv"
 printf '%s\t5\n' "scripts/tests/inscope-selftest.sh" > "$TMP/t-in.tsv"
