@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# land-lock.sh -- ONE landing at a time per host. Usage: land-lock.sh [--refresh] <cmd> [args...]
+# land-lock.sh -- ONE landing at a time per host. Usage: land-lock.sh [--refresh] <cmd> [args...]   |   land-lock.sh --refresh-only
+# --refresh-only (the landing train's last step): run the preflight's stale-list + refresh on the CURRENT tip, exactly the code
+# --refresh runs, but no fetch/merge, no red-master check, no lock, no command, never a push. Exit 0 all fresh, 8 a suite failed
+# (named on stderr, its output above), 3/2 as the preflight.
 # Hold it across the WHOLE landing (fetch + merge origin/master + stale suites + git push) so master does not move under
 # you and your fresh suite stamps stay fresh. Do ALL slow work first. Never hold it while waiting on CI.
 # PREFLIGHT (before the lock is ever taken; measured 2026-12-15: 14 of 17 in-lock guard runs were blocked, 91 % of the lock
@@ -43,15 +46,16 @@
 # Exit: command's status - 2 usage/guard unreadable - 3 stale suites (refused) - 4 master red (refused) - 5 merge conflict
 #       - 6 retries exhausted - 8 a refresh suite failed - 130/143 interrupted while waiting or holding.
 set -u
-refresh=0
+refresh=0; refresh_only=0
 while [[ "${1:-}" == --* ]]; do
   case "$1" in
     --refresh) refresh=1; shift ;;
+    --refresh-only) refresh=1; refresh_only=1; shift ;;
     --) shift; break ;;
     *) echo "land-lock: unknown option $1" >&2; exit 2 ;;
   esac
 done
-[[ $# -ge 1 ]] || { echo "usage: land-lock.sh [--refresh] <cmd> [args...]" >&2; exit 2; }
+(( refresh_only )) || [[ $# -ge 1 ]] || { echo "usage: land-lock.sh [--refresh] <cmd> [args...] | land-lock.sh --refresh-only" >&2; exit 2; }
 sd=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 if [[ "${sd##*/}" == scripts ]]; then defdir="${TMPDIR:-/tmp}"; else defdir="$sd"; fi
 dir="${LAND_LOCK_DIR:-$defdir}"
@@ -139,6 +143,7 @@ preflight() { # logs every refusal (refusals log), then returns its code
 preflight_checks() { # sets pre_tip; returns the exit code to refuse with, 0 to go on
   local stale s rc
   pre_tip=none; pf_stale=""
+  if (( refresh_only )); then pre_tip=$(git rev-parse -q --verify HEAD 2>/dev/null || echo none); else
   merge_master || { echo "land-lock: REFUSED before the lock: merging $mref conflicts or fails; resolve outside, retry" >&2; return 5; }
   # The tip HEAD now contains, read BEFORE any guard call: the guard fetches too (its red-master check), which moves $mref without
   # a merge; reading the tip after that would call an unmerged master "the preflight's" and the in-lock check would not see it move.
@@ -146,6 +151,7 @@ preflight_checks() { # sets pre_tip; returns the exit code to refuse with, 0 to 
   bash "$guard" --red-only >/dev/null 2>&1; rc=$?
   if (( rc == 1 )); then echo "land-lock: REFUSED before the lock: master is RED (prepush-guard --red-only); only a fix may land (PREPUSH_RED_MASTER=fix)" >&2; return 4; fi
   (( rc == 0 )) || { echo "land-lock: REFUSED before the lock: the guard's red check could not run (exit $rc)" >&2; return 2; }
+  fi
   stale=$(list_stale) || { echo "land-lock: REFUSED before the lock: $guard --list-stale failed" >&2; return 2; }
   pf_stale=$stale
   if [[ -n "$stale" && "$refresh" == 1 ]]; then
@@ -237,6 +243,7 @@ acquire() {
 }
 
 pre_tip=none
+if (( refresh_only )); then preflight_checks; exit $?; fi   # MUT:refreshonly
 while :; do
   round=$((round + 1))
   if (( round > max_rounds )); then echo "land-lock: REFUSED: $max_rounds rounds of preflight + lock ended stale (master keeps moving); retry later" >&2; refuse 6 "stale-after-${max_rounds}-rounds"; fi
