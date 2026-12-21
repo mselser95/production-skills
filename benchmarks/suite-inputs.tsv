@@ -247,6 +247,7 @@ scripts/tests/pgrep-usable-selftest.sh	.
 scripts/tests/landing-throughput-selftest.sh	benchmarks/landing	scripts/tests/landing-throughput-selftest.sh
 scripts/tests/land-lock-selftest.sh	.	@git	tool:env	tool:git-receive-pack	tool:git-upload-pack	tool:gzip	tool:mv	tool:sh	tool:sha256sum	tool:shasum	tool:tee
 scripts/tests/artifact-secret-scan-archive-selftest.sh	.
+scripts/tests/artifact-secret-scan-failopen-selftest.sh	.
 scripts/tests/artifact-secret-scan-caps-selftest.sh	.
 scripts/tests/artifact-secret-scan-precision-selftest.sh	.
 scripts/tests/artifact-secret-scan-recall2-selftest.sh	.
