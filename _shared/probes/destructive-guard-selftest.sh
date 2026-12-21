@@ -3389,7 +3389,7 @@ def mutant(*pairs):
     k[0] += 1
     return load(t, "dg40_m%d" % k[0])
 muts = [
-    ([('any(dotdot_glob(c) and not fnmatch', 'any(False and not fnmatch')], ["chmod 000 /tmp/.[^a]/etc/passwd", "chmod 000 /tmp/.[[:punct:]]/etc/passwd", "chmod 000 /tmp/.$X?/etc/passwd"]),
+    ([('any(dotdot_glob(c) and not fnmatch', 'any(False and not fnmatch')], ["chmod 000 /tmp/.[^a]/etc/passwd", "chmod 000 /tmp/.[[:punct:]]/etc/passwd"]),  # p408u4: `.$X?` is asked by blunt_operand first now; it stays in the asks below
     ([('        for w in ([] if ro else _writes):  # p408u2', '        for w in []:  # p408u2')], ["rsync -n --log-file=/etc/x a/ b/", "rsync --dry-run --log-file /etc/x a/ b/", "rsync -n --write-batch=/etc/x a/ b/", "rsync -n --backup-dir=/etc a/ b/"]),
 ]
 for pairs, cmds in muts:
@@ -3483,6 +3483,66 @@ n41=$(printf '%s\n' "$fail41" | grep -c '^OK ')
 if ! printf '%s\n' "$fail41" | grep -q '^BAD\|Traceback' && (( n41 == 18 )); then
   pass=$((pass+n41)); echo "  ok    p408u3 one allowlist for a path operand: a variable that may be .. asks, plain forms stay allowed"
 else bad=$((bad+1)); echo "  FAIL  p408u3 ($n41 ok): $(printf '%s\n' "$fail41" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
+# p408u4: review of p408u3 (501b7148) rated HIGH its glob exemption. (1) a component with `$` / a backtick that is not exactly one plain variable was accepted when it also held a glob char
+# (`/tmp/$E*/etc/passwd`); (2) after the first variable a glob component was read as a literal (`/tmp/$X/e*/passwd`, `/tmp/$X/et?/passwd`); (3) a variable followed by another variable
+# (`/tmp/$X/$Y`, `/tmp/$X/$Y/passwd`) was accepted. All three ask now. Only ONE variable with a fully literal remainder that names no system tree stays lenient.
+# Row adjusted in this stack (never on origin/master): the p408u2 mutation row `.$X?` (blunt_operand asks it first now; it stays among p408u2's asks).
+fail42=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1], sys.argv[2]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg42_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg42_m%d" % k[0])
+muts = [
+    ([('            return "the component %s holds an expansion that is not one plain variable" % c  # p408u4', '            if any(x in c for x in "*?["):\n                kinds.append("g")\n                continue\n            return "x"  # p408u4')], ["chmod 000 /tmp/$E*/etc/passwd"]),
+    ([('        if any(x in c for x in "*?[{"):  # p408u4', '        if False:  # p408u4')], ["chmod 000 /tmp/$X/e*/passwd", "chmod 000 /tmp/$X/et?/passwd"]),
+    ([('    if kinds.count("v") > 1:', '    if False:')], ["chmod 000 /tmp/$X/$Y", "chmod 000 /tmp/$X/$Y/passwd"]),
+]
+for pairs, cmds in muts:
+    m = mutant(*pairs)
+    n = sum(1 for c in cmds if m.decide(c, P) is None)
+    print("%s mutation %s turns %d of %d row(s) silent" % ("OK" if n == len(cmds) else "BAD", pairs[0][0].strip()[:40], n, len(cmds)))
+asks = r"""
+chmod 000 /tmp/${X?}/etc/passwd
+chmod 000 /tmp/${X:-..}*/etc/passwd
+chmod 000 /tmp/$E*/etc/passwd
+chmod 000 /tmp/$X/e*/passwd
+chmod 000 /tmp/$X/et?/passwd
+chmod 000 /tmp/$X/{a,b}/passwd
+chmod 000 /tmp/$X/$Y
+chmod 000 /tmp/$X/$Y/passwd
+""".strip().split("\n")
+allows = r"""
+chmod +x ./x.sh
+chmod 644 ./a*.txt
+chmod 644 /tmp/$X/y
+scp a h:dir/$P
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n42=$(printf '%s\n' "$fail42" | grep -c '^OK ')
+if ! printf '%s\n' "$fail42" | grep -q '^BAD\|Traceback' && (( n42 == 15 )); then
+  pass=$((pass+n42)); echo "  ok    p408u4 review of p408u3: a glob beside an expansion, a glob after a variable and a second variable ask; one variable with a literal remainder stays allowed"
+else bad=$((bad+1)); echo "  FAIL  p408u4 ($n42 ok): $(printf '%s\n' "$fail42" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi

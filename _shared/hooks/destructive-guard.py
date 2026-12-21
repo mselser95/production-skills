@@ -1357,7 +1357,7 @@ def blunt_operand(e, trees, remote=False):
     """p408u3: ONE allowlist for a path operand with anything run-time in it (no modelling of what a variable may hold). Judged leniently ONLY if (a) fully literal (the caller's own check),
     (b) one bare plain variable as the whole word, or (c) a literal prefix, then components that are each fully literal without `..` or a single plain `$NAME` / `${NAME}`; a plain variable
     FOLLOWED by more components is treated as possibly `..` (or a path): every ancestor of the literal prefix plus the literal remainder must not name a system tree. Everything else
-    (`${X:-..}`, `$(cmd)`, backticks, globs, braces, a component mixing literal and expansion such as `$E..` / `$E.`, a literal `..` after the first expansion) asks: returns the reason, else None."""
+    (`${X:-..}`, `$(cmd)`, backticks, a glob or brace after the variable, a second variable, a component mixing literal and expansion such as `$E..` / `$E.`, a literal `..` after the first expansion) asks: returns the reason, else None."""
     if not any(c in e for c in _EXPANSIVE):
         return None
     comps = [c for c in e.split("/")]
@@ -1368,10 +1368,7 @@ def blunt_operand(e, trees, remote=False):
         elif _PLAIN_VAR.fullmatch(c):
             kinds.append("v")
         elif any(x in c for x in _EXPANSIVE):
-            if any(x in c for x in "*?["):
-                kinds.append("g")  # a glob component mixed with an expansion: the older dotdot_glob / cut rules below judge it (and their own mutation proofs)
-                continue
-            return "the component %s holds an expansion that is not one plain variable" % c
+            return "the component %s holds an expansion that is not one plain variable" % c  # p408u4: a glob beside an expansion is no longer exempt
         elif c == ".." and "v" in kinds:
             kinds.append("g")  # a literal `..` after a variable stays with the older cut rule below
         else:
@@ -1379,6 +1376,11 @@ def blunt_operand(e, trees, remote=False):
     if "v" not in kinds:
         return None
     fv = kinds.index("v")
+    if kinds.count("v") > 1:  # p408u4: a variable followed by another variable (`/tmp/$X/$Y`) may be anything
+        return "more than one variable in the path: what they hold is not known"
+    for c in comps[fv + 1:]:
+        if any(x in c for x in "*?[{"):  # p408u4: after the variable a glob / brace component may be `..` or a system name (`/tmp/$X/e*/passwd`)
+            return "the component %s after a variable holds a pattern: the path it reaches is not known" % c
     if any(k == "g" and c == ".." for c, k in zip(comps, kinds)):
         return None  # a literal `..` after a variable: the older cut rule asks
     if fv == 0:
