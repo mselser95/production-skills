@@ -1,0 +1,12 @@
+{
+  "id": "impl-orders-keyset-pagination",
+  "skill": "prod-implement",
+  "kind": "implement",
+  "language": "python",
+  "split": "heldout",
+  "authorship": "blind",
+  "prompt": "Implement the following ticket in this repository. The repository is read-only for you: copy it to your temporary directory, work there, run its tests on the copy, and return your change as ONE unified diff in a diff code block (git diff format, paths relative to the repository root). Add tests for the new behaviour.\n\nTicket API-1301. `orders/listing.py` has `list_orders(repo, limit=None, cursor=None)` returning `{\"items\": [...], \"next_cursor\": str|None}`. It pages with an offset hidden in the cursor, and clients report orders listed twice or skipped when new orders arrive while they page through (the list is newest first).\n\nChange it to keyset pagination.\n- Order is newest first: `created_at` descending, ties broken by `id` descending. `repo.fetch(after=None, limit=n)` already exists and returns rows strictly after the given `(created_at, id)` key in that order, at most `n` rows; use it instead of slicing the full list.\n- `limit` defaults to 20 when None; it must be an int from 1 to 100 inclusive, otherwise raise `InvalidLimit` (a bool is not a valid limit).\n- `next_cursor` is an opaque string (urlsafe base64 of the JSON of the last returned item's `[created_at, id]` is fine) and is None when there are no more rows. It must be None on the last page even when the last page is exactly full (fetch one extra row to know).\n- A malformed, tampered or wrong-shaped cursor raises `InvalidCursor` (not a bare ValueError/KeyError/TypeError from decoding).\n- Paging with a cursor must never repeat or skip an order that existed when the first page was read, even if newer orders were inserted in between.\n\nExisting tests must keep passing.\n",
+  "agent_mode": "read-only",
+  "timeout_s": 900,
+  "max_budget_usd": 2.0
+}

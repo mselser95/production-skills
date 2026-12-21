@@ -1,0 +1,12 @@
+{
+  "id": "impl-error-to-http-mapping",
+  "skill": "prod-implement",
+  "kind": "implement",
+  "language": "python",
+  "split": "heldout",
+  "authorship": "blind",
+  "prompt": "Implement the following ticket in this repository. The repository is read-only for you: copy it to your temporary directory, work there, run its tests on the copy, and return your change as ONE unified diff in a diff code block (git diff format, paths relative to the repository root). Add tests for the new behaviour.\n\nTicket API-994. `web/errors.py` has `to_response(exc, request_id)` returning `(status, body_dict)`; every handler uses it. Right now everything becomes a 500 or a 400 and internal messages leak to clients. Map the service exceptions defined in `service/errors.py`. Every body has `error`, `message` (the exception's `.message` unless stated otherwise) and `request_id`, plus the extras named below:\n- `NotFound` -> 404, error `not_found`.\n- `VersionConflict` (has `.current_version`) -> 409, error `conflict`, and the body also carries `current_version`.\n- `ValidationFailed` (has `.fields`, a dict of field name to message) -> 422, error `validation_failed`, with `fields` in the body (a copy, not the same object).\n- `UpstreamTimeout` -> 504, error `upstream_timeout`, message exactly `upstream timed out`, and a `retry_after` of 1 in the body.\n- `RateLimited` (has `.retry_after`, seconds) -> 429, error `rate_limited`, `retry_after` copied from the exception.\n- Subclasses map like their parent (a subclass of `NotFound` is a 404). If a subclass of two mapped classes occurs, the first match in the order above wins.\n- Anything else, including exceptions the service does not define, -> 500, error `internal`, message exactly `internal error`: the exception text must never appear anywhere in the body. `request_id` is in every body.\n\nExisting tests must keep passing.\n",
+  "agent_mode": "read-only",
+  "timeout_s": 900,
+  "max_budget_usd": 2.0
+}

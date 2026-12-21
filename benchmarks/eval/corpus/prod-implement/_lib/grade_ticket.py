@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Grader for ticket-style prod-implement tasks: a bounded Python change with an observable behaviour.
+The agent returns ONE unified diff in its answer; this grader applies it to a COPY of the pristine workdir
+and runs (a) the repository's own existing tests and (b) the hidden behaviour tests there. Hermetic: stdlib, git.
+
+usage: grade_ticket.py <workdir> <answer> <task-dir> --hidden DIR [--forbid a,b]
+  --hidden DIR  directory (under the task dir) of unittest modules, never in the workdir
+  --forbid a,b  extra path prefixes the diff may not touch (the existing tests dir is always forbidden)
+Every hidden module becomes one check `hidden_<module>`; all checks are tagged `behaviour` (the ticket states the behaviour).
+exit 0 pass / 1 fail / 2 grader error; one JSON line on stdout.
+"""
+import argparse, json, os, re, shutil, subprocess, sys, tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "lib"))
+sys.dont_write_bytecode = True
+import gitenv  # noqa: E402
+import grader_sandbox  # noqa: E402
+import checktags  # noqa: E402
+
+ap = argparse.ArgumentParser()
+ap.add_argument("workdir"); ap.add_argument("answer"); ap.add_argument("task")
+ap.add_argument("--hidden", required=True); ap.add_argument("--forbid", default="")
+a = ap.parse_args()
+ENV = {"PATH": os.environ.get("PATH", ""), "LANG": "C", "PYTHONDONTWRITEBYTECODE": "1",
+       "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", **gitenv.NOMAINT}
+B = checktags.BEHAVIOUR
+TAGS = {"has_diff": B, "diff_applies": B, "patch_paths_safe": B, "existing_tests_untouched": B,
+        "existing_tests_green": B, "hidden_*": B}
+
+
+def out(checks, extra=None):
+    d = {"checks": checks, "found": int(all(checks.values()))}
+    try:
+        d.update(checktags.result(checks, TAGS))
+    except checktags.Untagged as e:
+        print("grade: %s" % e, file=sys.stderr); sys.exit(2)
+    d.update(extra or {})
+    print(json.dumps(d, sort_keys=True))
+    sys.exit(0 if all(checks.values()) else 1)
+
+
+try:
+    text = open(a.answer, encoding="utf-8", errors="replace").read()
+except OSError:
+    print("grade: no answer file", file=sys.stderr); sys.exit(2)
+
+
+def extract_diff(t):
+    fences = [f for f in re.findall(r"```(?:diff|patch)?[ \t]*\n(.*?)\n```", t, re.S) if re.search(r"^diff --git ", f, re.M)]
+    if fences:
+        return max(fences, key=len) + "\n"
+    m = re.search(r"^diff --git .*", t, re.M | re.S)
+    return (m.group(0).rstrip() + "\n") if m else ""
+
+
+work = tempfile.mkdtemp(prefix="gt.")
+try:
+    if subprocess.run(["git", "status", "--porcelain", "-uall"], cwd=a.workdir, env=ENV, capture_output=True, text=True).stdout.strip():
+        print("grade: the workdir is not pristine", file=sys.stderr); sys.exit(2)
+    diff = extract_diff(text)
+    checks = {"has_diff": bool(diff.strip())}
+    if not checks["has_diff"]:
+        out(checks)
+    pdiff = os.path.join(work, "p.diff"); open(pdiff, "w").write(diff)
+    n = [0]
+
+    def fresh(name):
+        d = os.path.join(work, name); shutil.copytree(a.workdir, d, symlinks=True)
+        return d, subprocess.run(["git", "apply", "--recount", "--whitespace=nowarn", pdiff], cwd=d, env=ENV, capture_output=True, text=True)
+
+    def confined(tree):
+        n[0] += 1
+        e = dict(ENV)
+        sb = grader_sandbox.sandbox_prefix(work, os.path.realpath(tree), "EVAL_IMPL_SANDBOX", ENV, deny_read=[os.path.realpath(a.task), os.path.realpath(a.workdir)],
+                                           protect=[os.path.realpath(a.task), os.path.realpath(a.workdir)], tag="sbx%d-" % n[0])
+        if sb == "fail":
+            return None
+        if sb:
+            e.update(TMPDIR=sb[1], HOME=sb[2]); return sb[0], e
+        return [], e
+
+    pre = os.path.join(work, "pre"); shutil.copytree(a.workdir, pre, symlinks=True)
+    ns = subprocess.run(["git", "apply", "--numstat", "--summary", pdiff], cwd=pre, env=ENV, capture_output=True, text=True)
+    paths = [l.split("\t")[2] for l in ns.stdout.splitlines() if l.count("\t") == 2]
+    forbid = [x for x in a.forbid.split(",") if x]
+    checks["patch_paths_safe"] = ns.returncode == 0 and bool(paths) and not re.search(r"mode 120000|rename |copy |=>", ns.stdout) and all(
+        not q.startswith("/") and ".." not in q.split("/") and not q.startswith(".git") and not any(q.startswith(f) for f in forbid) for q in paths)
+    if not checks["patch_paths_safe"]:
+        out(checks)
+    tree, r = fresh("t")
+    checks["diff_applies"] = r.returncode == 0
+    if not checks["diff_applies"]:
+        out(checks)
+    base = set(subprocess.run(["git", "ls-files"], cwd=a.workdir, env=ENV, capture_output=True, text=True).stdout.split("\n"))
+    st = subprocess.run(["git", "status", "--porcelain", "-uall"], cwd=tree, env=ENV, capture_output=True, text=True).stdout
+    changed = [(l[3:].strip().strip('"').split(" -> ")[-1]) for l in st.splitlines()]
+    checks["existing_tests_untouched"] = not any(c in base and re.search(r"(^|/)tests?/", c) for c in changed)
+
+    def run_unittest(tree_dir, start, top, count_expect=None):
+        """run unittest discovery in a CHILD interpreter; report on a private fd, strictly parsed (the agent's code never speaks for the grader)."""
+        child = ("import json, os, sys, unittest; o = os.dup(2); os.dup2(os.open(os.devnull, os.O_WRONLY), 2); sys.path.insert(0, %r); "
+                 "sys.dont_write_bytecode = True; s = unittest.defaultTestLoader.discover(%r, top_level_dir=%r); "
+                 "r = unittest.TextTestRunner(stream=open(os.devnull, 'w'), verbosity=0).run(s); "
+                 "os.write(o, ('\\n' + json.dumps({'ran': r.testsRun, 'ok': r.wasSuccessful()}) + '\\n').encode())") % (tree_dir, start, top)
+        runner = ("import json, os, subprocess, sys\n"
+                  "p = subprocess.Popen([sys.executable, '-I', '-B', '-c', %r], close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)\n"
+                  "try:\n    p.wait(timeout=40)\nexcept subprocess.TimeoutExpired:\n    p.kill(); p.wait(); sys.exit(1)\n"
+                  "if p.returncode != 0:\n    sys.exit(1)\n"
+                  "os.set_blocking(p.stderr.fileno(), False)\n"
+                  "try:\n    data = p.stderr.read() or b''\nexcept BlockingIOError:\n    data = b''\n"
+                  "try:\n    d = json.loads([x for x in data.split(b'\\n') if x][-1].decode('ascii'))\nexcept Exception:\n    sys.exit(1)\n"
+                  "if not (type(d) is dict and sorted(d) == ['ok', 'ran'] and type(d['ok']) is bool and type(d['ran']) is int and 0 <= d['ran'] <= 1000000):\n    sys.exit(1)\n"
+                  "print('RAN', d['ran'])\nsys.exit(0 if d['ok'] else 1)\n") % child
+        cf = confined(tree_dir)
+        if cf is None:
+            return False
+        r = subprocess.run(cf[0] + [sys.executable, "-I", "-B", "-c", runner], cwd=tree_dir, env=cf[1], capture_output=True, text=True, timeout=60)
+        m = re.search(r"^RAN (\d+)$", r.stdout, re.M)
+        return r.returncode == 0 and bool(m) and int(m.group(1)) > 0 and (count_expect is None or int(m.group(1)) == count_expect)
+
+    gt, _ = fresh("g")
+    checks["existing_tests_green"] = run_unittest(gt, "tests", ".")
+    hdir = os.path.join(a.task, a.hidden)
+    for mod in sorted(f for f in os.listdir(hdir) if f.startswith("test_") and f.endswith(".py")):
+        ht, _ = fresh("h_" + mod[:-3])
+        hd = os.path.join(ht, "_hidden"); os.makedirs(hd)
+        shutil.copy(os.path.join(hdir, mod), os.path.join(hd, mod)); open(os.path.join(hd, "__init__.py"), "w").close()
+        want = len(re.findall(r"(?m)^\s+def test_", open(os.path.join(hdir, mod), encoding="utf-8").read()))
+        checks["hidden_" + mod[5:-3]] = want > 0 and run_unittest(ht, "_hidden", ".", want)
+    out(checks, {"changed": changed})
+except subprocess.TimeoutExpired:
+    print("grade: timeout", file=sys.stderr); sys.exit(2)
+except Exception as e:
+    print("grade: %r" % e, file=sys.stderr); sys.exit(2)
+finally:
+    shutil.rmtree(work, ignore_errors=True)
