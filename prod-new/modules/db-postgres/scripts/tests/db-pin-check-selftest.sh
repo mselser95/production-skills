@@ -409,6 +409,7 @@ mutate() {
   reg_ "mutation $name" || return 0
   local src_f="$script"; [[ $which == py ]] && src_f="$helper"
   local body; body="$(cat "$src_f")"
+  local _ok0=$ok
   if [[ $body != *"$anchor"* ]]; then echo "FAIL mutation $name: anchor not found"; bad=$((bad + 1)); return; fi
   cp "$script" "$tmp/m/db-pin-check.sh"; cp "$helper" "$tmp/m/db_pin_compose.py"
   local dst="$tmp/m/db-pin-check.sh"; [[ $which == py ]] && dst="$tmp/m/db_pin_compose.py"
@@ -416,6 +417,7 @@ mutate() {
   if run "$tmp/m/db-pin-check.sh" "$erc" "$esub" "$@"; then
     echo "FAIL mutation $name: GREEN (the case did not notice)"; bad=$((bad + 1))
   else echo "RED  mutation $name"; ok=$((ok + 1)); fi
+  (( ok > _ok0 )) && echo "MUTATION-RED: $name"
 }
 L="$real_lock"
 mutate sh "pair rule removed"            'if [[ $pg_sv != "$ts_sv" ]]; then' 'if false; then' 1 "FAIL PAIR" "$tmp/l-pair"

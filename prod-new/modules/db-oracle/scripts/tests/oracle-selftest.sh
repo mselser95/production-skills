@@ -312,6 +312,7 @@ for label, kind, pay, root in jobs:
         hit = [f for f in fs if f.startswith("FAIL %s:" % rule) and frag in f]
         other = {f.split(":")[0] for f in fs} - {"FAIL " + rule} - {"FAIL " + a for a in ALSO.get(label, ())}
         say(bool(hit) and not other, label, "wanted %s ~ %r, got %s" % (rule, frag, "; ".join(fs[:3]) or "nothing"))
+        if hit and not other: print("MUTATION-RED: %s" % label)
 shutil.rmtree(T + "/batch.txt", ignore_errors=True)
 FAKE_SQLPLUS = "#!/usr/bin/env bash\necho LOCKED\ncat >/dev/null\n"
 FAKE_JAVA = "#!/usr/bin/env bash\ncat >/dev/null\necho 'fake executor output'\nexit ${FAKE_RC:-0}\n"
@@ -360,6 +361,7 @@ for label, kind, pay in REG:
         viol = pay[3]
         if viol is None: say(not v, label, "; ".join(v[:3]))
         else: say(bool(v) and any(viol in x for x in v) , label, "the mutant was NOT caught (violations %r)" % v)
+        if viol is not None and v and any(viol in x for x in v): print("MUTATION-RED: %s" % label)
 for label, kind, pay in REG:
     if kind == "meta1" and label_ok(label):
         rules = {r for _, r, *_ in RED}

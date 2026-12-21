@@ -55,6 +55,7 @@ run_one() {  # run_one NAME RULE MESSAGE 'bash snippet run inside the copy'
   out=$(bash "$CHECK" --root "$d" ${MF[@]+"${MF[@]}"} 2>&1); local rc=$?
   hit=$(grep -F -- "FAIL $rule:" <<<"$out")
   if [ "$rc" -ne 0 ] && [ -n "$hit" ] && grep -qF -- "$msg" <<<"$hit"; then echo "ok  $n -> $rule: $msg"; else echo "BAD $n: expected FAIL $rule containing [$msg] (rc=$rc): $(head -c 200 <<<"$out")"; return 1; fi
+  [ "$rc" -ne 0 ] && [ -n "$hit" ] && grep -qF -- "$msg" <<<"$hit" && echo "MUTATION-RED: $n"
 }
 mkdir -p "$T/m"
 IFS= read -r -d '' MUTS <<'LIST'
@@ -1257,6 +1258,7 @@ def run(check, pristine, work, mf):
         rc, out, err = run_case(mboot, name, tempfile.mkdtemp(dir=work))
         v = judge(name, rc, out, err, exc)
         if v[0] == "killed":
+            print("MUTATION-RED: runner_mut_%s#%d" % (name, i))
             return ["ok  runner_mut_%s#%d -> RED without the guard: %s" % (name, i, v[1])]
         if v[0] == "harness":
             return ["BAD runner_mut_%s#%d: a harness failure, not a kill: %s" % (name, i, v[1])]
@@ -1398,6 +1400,7 @@ for name, fn in CASES.items():
     bad = fn()
     if expect == "green": print(("ok  %s_%s -> the stub saw what the drill must send / refuse" % (label, name)) if not bad else "BAD %s_%s: %s" % (label, name, "; ".join(bad[:2])))
     else: print(("ok  %s_%s -> the stub test went RED under the mutation: %s" % (label, name, bad[0][:70])) if bad else "BAD %s_%s: the stub test stayed GREEN under the mutation" % (label, name))
+    if expect != "green" and bad: print("MUTATION-RED: %s_%s" % (label, name))
 PYD
   mkdrill() { local d="$T/dm/$1"; mkdir -p "$d/gates" "$d/bootstrap" "$d/conf"; cp "$MOD/opensearch/gates/restore_drill.py" "$d/gates/"; cp "$MOD/opensearch/bootstrap/osclient.py" "$d/bootstrap/"; cp "$MOD/opensearch/conf/migration-limits.json" "$d/conf/"
               sub "$d/gates/restore_drill.py" "$2" "$3" || echo "BAD $1: the mutation could not be applied"; }
