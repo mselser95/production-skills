@@ -36,6 +36,12 @@ scripts/tests/assembled-unit-db-selftest.sh	debt	no mutation case in this suite 
 scripts/tests/assembled-unit-dynamodb-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 scripts/tests/assembled-unit-mongo-verify-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 scripts/tests/assembled-unit-mysql-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+scripts/tests/actionlint-pin-check-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+scripts/tests/assemble-multi-unit-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+scripts/tests/assembled-unit-cassandra-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+scripts/tests/assembled-unit-cassandra-verify-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+scripts/tests/assembled-unit-clickhouse-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+scripts/tests/assembled-unit-clickhouse-verify-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 scripts/tests/assembled-unit-mysql-verify-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 scripts/tests/assembled-unit-opensearch-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 scripts/tests/assembled-unit-opensearch-verify-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run

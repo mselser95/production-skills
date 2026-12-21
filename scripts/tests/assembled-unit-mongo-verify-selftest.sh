@@ -10,4 +10,21 @@ set -uo pipefail
 au_init
 au_shim
 au_run_parallel au_verify_body "$(au_vrow db-mongo)"
+
+# MUTATION CASES: ONE key rule of the unit's `make verify` neutered in a copy of the assembled repo must be SEEN by the docker-call assertions of au_verify_body
+# (promtool check AND test rules, every call on the digest of the lock). The anchor must hit exactly once, else the case FAILs. MUTATION-RED is printed in the caught branch.
+mutation_verify() { # NAME MODULE UNIT LOCK MAKEFILE-OLD MAKEFILE-NEW
+  local n=$1 m=$2 u=$3 lock=$4 old=$5 new=$6 d="$tmp/mutv-$1" dig np c t e
+  rm -rf "$d"; cp -R "$tmp/v-$m" "$d" || { fail "mutation $n: no assembled copy"; return; }
+  subst "$d/$u/Makefile" "$old" "$new" || { fail "mutation $n: anchor not found exactly once"; return; }
+  : >"$d.log"; PATH="$tmp/shim:$PATH" DOCKER_SHIM_LOG="$d.log" SELFTEST_COUNT_ONLY=1 make -C "$d/$u" verify >"$d.out" 2>&1
+  dig=$(sed -n 's/^prometheus.digest = //p' "$d/$u/$lock")
+  np=$(grep -c "promtool" "$d.log"); c=$(grep -c "check rules" "$d.log"); t=$(grep -c "test rules" "$d.log"); e=$(grep -c -F -- "@$dig" "$d.log")
+  if [ -n "$dig" ] && [ "$np" -ge 2 ] && [ "$c" -ge 1 ] && [ "$t" -ge 1 ] && [ "$e" = "$np" ]; then fail "mutation $n: the docker-call assertions did not see the mutant" "promtool=$np check=$c test=$t onimage=$e"
+  else pass "mutation $n: the mutant verify is seen by the docker-call assertions"; echo "MUTATION-RED: $n"; fi
+}
+
+mutation_verify test-rules-dropped db-mongo mongo observability/image.lock ' test rules /a/mongo.rules.test.yml' ' check rules /a/mongo.rules.test.yml' >"$tmp/mut1" 2>&1; au_tally "$tmp/mut1"
+# shellcheck disable=SC2016  # $(PROM) is the Makefile's own text, matched literally
+mutation_verify image-unpinned db-mongo mongo observability/image.lock '$(PROM) check rules /a/mongo.rules.yml' 'alpine:3 check rules /a/mongo.rules.yml' >"$tmp/mut2" 2>&1; au_tally "$tmp/mut2"
 au_finish
