@@ -19,6 +19,11 @@
 # the pin): it runs PATH at the same `-x -S warning`, the gate line then reads `ok|FAIL ... (UNPINNED shellcheck X.Y.Z, CI uses
 # vP)` and the summary ends with a WARN that the result is not CI-equivalent. No env var or implicit fallback exists.
 #
+# Before any gate: (1) scripts/host-deps-check.sh, if the tree has it, runs NON-strict and its MISSING / WRONG-VERSION rows print as a
+# "host:" preamble (absent: one line says so); it never changes the exit code. (2) The gates read the WORKING TREE, so the checkout
+# must be HEAD: `git rev-parse HEAD` must equal `git rev-parse HEAD_ARG^{commit}` and the .sh files BASE..HEAD changed must be clean
+# in `git status --porcelain`, else FAIL at once with "run train-gates in a checkout of <HEAD>" (exit 1).
+#
 # Output: one line per gate, `ok|FAIL <gate> <N>s`; failing gates print their last lines. Exit 1 if any gate failed, 2 on usage.
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -36,6 +41,32 @@ while [[ $# -gt 0 ]]; do
 done
 git rev-parse --verify -q "$BASE^{commit}" >/dev/null && git rev-parse --verify -q "$HEAD_REF^{commit}" >/dev/null \
   || { echo "train-gates: BASE or HEAD is not a commit" >&2; exit 2; }
+
+host_preamble() {
+  local hd="scripts/host-deps-check.sh" out
+  if [[ ! -f "$hd" ]]; then echo "host: $hd is absent in this tree: host dependencies not checked"; return 0; fi
+  out="$(bash "$hd" 2>&1 || true)"
+  echo "host: $hd (non-strict)"
+  printf '%s\n' "$out" | grep -E '^(MISSING|WRONG-VERSION)' | sed 's/^/host: /' || true
+  return 0
+}
+host_preamble
+
+check_checkout() {
+  local want have dirty files
+  want="$(git rev-parse "$HEAD_REF^{commit}")"; have="$(git rev-parse HEAD)"
+  if [[ "$want" != "$have" ]]; then
+    echo "FAIL checkout: run train-gates in a checkout of $HEAD_REF (this checkout is at ${have:0:12}, $HEAD_REF is ${want:0:12})"; return 1
+  fi
+  files="$(git diff --name-only --diff-filter=d "$BASE" "$HEAD_REF" -- '*.sh')"
+  [[ -n "$files" ]] || return 0
+  dirty="$(printf '%s\n' "$files" | xargs git status --porcelain -- 2>/dev/null)"
+  if [[ -n "$dirty" ]]; then
+    echo "FAIL checkout: run train-gates in a checkout of $HEAD_REF (the working tree differs from it for files the gate lints:)"
+    printf '%s\n' "$dirty" | head -n 10 | sed 's/^/     /'; return 1
+  fi
+}
+check_checkout || exit 1
 
 pin_version() { sed -n 's/^[[:space:]]*ver=v\{0,1\}\([0-9][0-9.]*\)[[:space:]]*$/\1/p' .github/workflows/pr.yaml 2>/dev/null | head -1; }
 

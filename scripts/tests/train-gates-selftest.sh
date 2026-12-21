@@ -129,5 +129,38 @@ sed -i.bak 's/ (UNPINNED shellcheck/ (shellcheck/' "$d/scripts/train-gates.sh"; 
 out="$(cd "$d" && PATH="$LEAN" HOME="$d/home" bash scripts/train-gates.sh HEAD~1 HEAD --only shellcheck --shellcheck-unpinned "$tmp/sc-other" 2>&1)"; rc=$?
 [[ "$out" != *"(UNPINNED shellcheck"* ]] && pass || fail "marker-dropping mutation did not apply: $out"
 
+# host preamble: present script (exit 1 on purpose: it must not change the exit code), absent script, checkout and dirty-file checks
+d="$tmp/h"; mkfix "$d"
+printf '#!/bin/sh\necho "present     git    2.0"\necho "MISSING       PyYAML  not importable"\necho "WRONG-VERSION yq     have 1, pinned 2"\necho "summary: 2"\nexit 1\n' > "$d/scripts/host-deps-check.sh"
+git -C "$d" add -A; git -C "$d" commit -q -m hostdeps
+printf '#!/usr/bin/env bash\necho "hi"\n' > "$d/new.sh"; commit "$d"
+out="$(gates "$d" "$tmp/sc-pin")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"host: MISSING"*"PyYAML"* && "$out" == *"host: WRONG-VERSION"*"yq"* && "$out" != *"host: present"* && "$out" == *"ok   shellcheck"* ]] && pass || fail "host preamble not printed / changed exit: rc=$rc $out"
+d="$tmp/a"; out="$(gates "$d" "$tmp/sc-pin")"; rc=$?
+[[ "$(printf '%s\n' "$out" | grep -c '^host:')" -eq 1 && "$out" == *"host: scripts/host-deps-check.sh is absent"* ]] && pass || fail "absent case not exactly one host line: rc=$rc $out"
+
+# a checkout that is not HEAD (here HEAD~1 checked out, gate asked about the newer commit): FAIL with the message
+d="$tmp/co"; mkfix "$d"; printf '#!/usr/bin/env bash\necho "hi"\n' > "$d/new.sh"; commit "$d"
+newsha="$(git -C "$d" rev-parse HEAD)"; basesha="$(git -C "$d" rev-parse HEAD~1)"; git -C "$d" checkout -q --detach HEAD~1
+out="$(cd "$d" && TRAIN_SHELLCHECK="$tmp/sc-pin" HOME="$d/home" bash scripts/train-gates.sh "$basesha" "$newsha" --only shellcheck 2>&1)"; rc=$?
+[[ $rc -eq 1 && "$out" == *"run train-gates in a checkout of "* && "$out" != *"ok   shellcheck"* ]] && pass || fail "mismatched checkout not FAIL: rc=$rc $out"
+
+# a dirty linted file: FAIL; a dirty file the gate does not lint is not
+d="$tmp/dt"; mkfix "$d"; printf '#!/usr/bin/env bash\necho "hi"\n' > "$d/new.sh"; commit "$d"
+printf '#!/usr/bin/env bash\nunused=1\n' > "$d/new.sh"
+out="$(gates "$d" "$tmp/sc-pin")"; rc=$?
+[[ $rc -eq 1 && "$out" == *"run train-gates in a checkout of HEAD"* && "$out" == *"new.sh"* && "$out" != *"shellcheck "[0-9]* ]] && pass || fail "dirty linted file not FAIL: rc=$rc $out"
+git -C "$d" checkout -q -- new.sh; printf 'zz\n' >> "$d/clean-base.txt"
+out="$(gates "$d" "$tmp/sc-pin")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"ok   shellcheck"* ]] && pass || fail "dirty unlinted file wrongly FAILed: rc=$rc $out"
+
+# the mutation: a copy that skips the checkout check is caught by the dirty-file fixture (RED)
+d="$tmp/cm"; mkfix "$d"; printf '#!/usr/bin/env bash\necho "hi"\n' > "$d/new.sh"; commit "$d"
+sed -i.bak 's/^check_checkout() {$/check_checkout() { return 0/' "$d/scripts/train-gates.sh"; rm -f "$d/scripts/train-gates.sh.bak"
+grep -q 'check_checkout() { return 0' "$d/scripts/train-gates.sh" && pass || fail "checkout mutation did not apply"
+printf '#!/usr/bin/env bash\nunused=1\n' > "$d/new.sh"
+out="$(gates "$d" "$tmp/sc-pin")"; rc=$?
+[[ $rc -ne 0 && "$out" != *"run train-gates in a checkout"* ]] && pass || fail "checkout-skipping mutation not distinguishable: rc=$rc $out"
+
 echo "$ok ok"
 [[ $bad -eq 0 ]]
