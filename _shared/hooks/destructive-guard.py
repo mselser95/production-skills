@@ -5221,28 +5221,46 @@ def _analyze(text, cwd, depth=0):
     return R("command could not be parsed (unbalanced quote)", "unparsed-quote", "unparsed", "an unbalanced quote or a trailing backslash") if unparsed else None
 
 
-_FN_DEF = re.compile(r"(?:^|[;&|\n{(])[ \t]*(?:(?:if|elif|while|until|then|else|do|time|!)[ \t]+)*(?:function(?=[\s;&|(){}]|$)|[^\s;&|()<>'\"`$\\]+[ \t]*\(\))")
+def _fn_marked_segments(body):
+    """tokenize() again, with ONE difference: an empty `()` pair stays in its segment as the word `()` (tokenize() drops the parens as segment boundaries, so `a.b()` reads as the bare word `a.b`)."""
+    text = body.replace("\\\n", " ").replace("\n", " ; ")
+    lex = shlex.shlex(text, posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
+    lex.commenters = ""
+    toks = []
+    for t in lex:
+        if re.fullmatch(r"[();<>|&]+", t) and t not in SPLIT and t not in REDIRECTS:
+            toks.extend(split_operators(t))
+        else:
+            toks.append(t)
+    segs, cur, k = [], [], 0
+    while k < len(toks):
+        t = toks[k]
+        if t == "(" and k + 1 < len(toks) and toks[k + 1] == ")":
+            cur.append("()")
+            k += 2
+            continue
+        if t in SPLIT:
+            segs.append(cur)
+            cur = []
+        else:
+            cur.append(t)
+        k += 1
+    segs.append(cur)
+    return [sg for sg in segs if sg]
 
 
 def function_def_risk(body):
-    """p408z3: fail-closed backstop AFTER narrow_syntax() removed the headers it understands (`name()` / `function name` before a `{`), at every depth (each _analyze runs it): a segment whose program word is still `function`, or that still starts with `NAME()` / `NAME ()` (any characters a shell accepts in a name, `a.b`), asks (function-unparsed). The body is still judged as commands. Asking on EVERY function definition cost 65 benign rows."""
-    out, i, n = [], 0, len(body)
-    while i < n:  # quoted spans are data (`python3 -c 'time.time()'`): masked, the quote marks stay
-        c = body[i]
-        if c in "'\"":
-            j = i + 1
-            while j < n and body[j] != c:
-                j += 2 if (c == '"' and body[j] == "\\") else 1
-            out.append(c + "x" * max(0, min(j, n) - i - 1) + (c if j < n else ""))
-            i = j + 1
-        elif c == "\\":
-            out.append("xx")
-            i += 2
-        else:
-            out.append(c)
-            i += 1
-    if _FN_DEF.search("".join(out)):
-        return R("a function definition the guard does not parse (function-unparsed)", "function-unparsed", "unparsed", "a function definition whose header it cannot read", "")
+    """p408z3c: fail-closed backstop AFTER narrow_syntax() removed the headers it understands (`name()` / `function name` before a `{`), at every depth (each _analyze runs it). It reads the PARSED segment, after the guard's own unwrapping of prefixes (time and its options, `!`, env, command, keywords: unwrap()): if the program word is `function`, ends with `()`, or is followed by the word `()`, it asks (function-unparsed). The body is still judged as commands. Asking on EVERY function definition cost 65 benign rows. (A prefix regex of its own disagreed with the segmentation: `if (true) then function a.b {`, `time -p function f {`.)"""
+    try:
+        segs = _fn_marked_segments(body)
+    except (ValueError, TooComplex):
+        return None  # the main parse asks on these
+    for sg in segs:
+        argv, _x, alt, _w, _r = _unwrap5(sg)
+        for av in (argv, alt):
+            if av and (av[0] == "function" or av[0].endswith("()") or (len(av) > 1 and av[1] == "()")):
+                return R("a function definition the guard does not parse (function-unparsed)", "function-unparsed", "unparsed", "a function definition whose header it cannot read", "")
     return None
 
 

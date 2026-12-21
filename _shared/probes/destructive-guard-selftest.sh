@@ -4712,8 +4712,10 @@ muts = [
     ([('                elif c in "\'\\"":\n                    q = c\n', '                elif False:\n                    q = c\n')], ["echo \"a # b\nc\""]),
     ([('            if line[m.end():].strip():', '            if False:')], ["printf 'x\\n'; zfs destroy tank/data # -n", "git clean -fdx my\\ dir # -n"]),
     ([('    if why_fn:\n        return why_fn\n', '')], ['if function f { echo hi; }', '! f() { echo hi; }', 'while true; do function a.b { echo hi; }; done', 'if a; then b; elif function f { echo hi; }; fi', 'until function f { echo hi; }; do b; done', 'time f() { echo hi; }', 'if a; then a.b() { echo hi; }; fi', 'if a; then b; else function a.b { echo hi; }; fi', "bash -c 'if function f { echo hi; }'"]),
-    ([('|\\b(?:then|do|else)\\s+', ''), ('    if why_fn:\n        return why_fn\n', '')], ["if true; then function f { rm -rf /; }; fi"]),
-    ([('[;&|\\n{(]\\s*|^\\s*|', '[;&|\\n{]\\s*|^\\s*|'), ('    if why_fn:\n        return why_fn\n', '')], ["(function f { rm -rf /; })"]),
+    ([('        for av in (argv, alt):\n            if av and (av[0] == "function"', '        for av in (argv, alt):\n            if False and av and (av[0] == "function"')], ['if (true) then function a.b { echo hi; }; fi', 'time -p function f { echo hi; }', 'while (true) do function a.b { echo hi; }; done', 'time -p -- function f { echo hi; }', '! time function f { :; }; echo hi']),
+    ([('        argv, _x, alt, _w, _r = _unwrap5(sg)', '        argv, alt = sg, None')], ['time -p function f { echo hi; }', 'time -p -- function f { echo hi; }', '! time function f { :; }; echo hi']),
+    ([(' or (len(av) > 1 and av[1] == "()")):', '):')], ['if a; then a.b () { echo hi; }; fi']),
+    ([('            cur.append("()")\n', '            pass\n')], ['if a; then a.b() { echo hi; }; fi', 'a.b () { echo hi; }']),
     ([('    pos = [w for w in rest[1:] if not w.startswith("-")]', '    targets = set(re.findall(r"(?:\\d|&)?>>?\\s*([^\\s;&|<>()]+)", str(CTX.get("cmd", ""))))\n    pos = [w for w in rest[1:] if not w.startswith("-") and w not in targets]')], ["npm run test x; echo > x", "yarn build x; echo hi >> x"]),
     ([('    if prog in _MAKES:\n        return R("%s runs a Makefile in', '    if False:\n        return R("%s runs a Makefile in')], ["make -C /etc clean", "make --directory=/etc", "make --dir=/etc"]),
     ([('        if n == "/" or x.startswith(n.rstrip("/") + "/"):', '        if False:')], ["make -C / x"]),
@@ -4759,6 +4761,11 @@ find . -execdir true ';'; echo x >> sudoers
 if function f { rm -rf /; }
 ! f() { rm -rf /; }
 while true; do function a.b { rm -rf /; }; done
+if (true) then function a.b { rm -rf /; }; fi
+time -p function f { rm -rf /; }
+while (true) do function a.b { rm -rf /; }; done
+time -p -- function f { rm -rf /; }
+! time function f { :; }; rm -rf /
 if a; then b; elif function f { rm -rf /; }; fi
 until function f { rm -rf /; }; do b; done
 time f() { rm -rf /; }
@@ -4767,6 +4774,12 @@ if a; then b; else function a.b { rm -rf /; }; fi
 if function f { echo hi; }
 ! f() { echo hi; }
 while true; do function a.b { echo hi; }; done
+if (true) then function a.b { echo hi; }; fi
+time -p function f { echo hi; }
+while (true) do function a.b { echo hi; }; done
+time -p -- function f { echo hi; }
+! time function f { :; }; echo hi
+a.b () { echo hi; }
 if a; then b; elif function f { echo hi; }; fi
 until function f { echo hi; }; do b; done
 time f() { echo hi; }
@@ -4826,8 +4839,8 @@ for c in allows:
 PY
 )
 n50=$(printf '%s\n' "$fail50" | grep -c '^OK ')
-if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 133 )); then
-  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (49 mutation rows)"
+if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 146 )); then
+  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (51 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408z ($n50 ok): $(printf '%s\n' "$fail50" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
