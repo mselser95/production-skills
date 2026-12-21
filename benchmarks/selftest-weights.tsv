@@ -267,3 +267,4 @@ scripts/tests/prepush-ci-suite-parity-selftest.sh	8
 scripts/tests/mutation-coverage-check-selftest.sh	1
 scripts/tests/case-count-coverage-check-selftest.sh	1
 scripts/tests/mutation-proof-check-selftest.sh	1
+scripts/tests/mutred-ci-evidence-selftest.sh	33

@@ -582,6 +582,8 @@ run_mode() {
   if (( quiet && want_count && rc == 0 )); then
     [[ -n "$cnt" ]] || { cnt=$(count_of <"$tmp") || cnt=""; }
     [[ -z "$cnt" ]] || printf 'gate-count: %s\n' "$cnt"
+    # the run's MUTATION-RED line count (scripts/mutred-record.sh, the ONE counter), beside the case count: the gate cache stores it, evidence-record.sh writes the record
+    if [[ -r "$(dirname "${BASH_SOURCE[0]}")/mutred-record.sh" ]]; then . "$(dirname "${BASH_SOURCE[0]}")/mutred-record.sh"; printf 'gate-mutred: %s\n' "$(mutred_count "$tmp")"; fi
   fi
   if (( quiet && rc != 0 )); then
     # every FAIL line first (a long suite's failing case is rarely in the last 20 lines), then the tail
