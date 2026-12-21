@@ -14,7 +14,7 @@ MY=$HERE/../mysql
 IMGREF=$(awk -F' = ' '$1=="mariadb.image"{i=$2} $1=="mariadb.tag"{t=$2} $1=="mariadb.digest"{d=$2} END{print i ":" t "@" d}' "$MY/image.lock")
 CI_IMG=${CI_IMAGE:-ps-ci:26.04}
 P=${LIVE_PROJECT:-mysqllive$$-$RANDOM}
-W=$(mktemp -d); S=$W/secrets
+W=$(mktemp -d "${TMPDIR:-/tmp}/mysql-live.XXXXXX"); S=$W/secrets
 FAILS=0
 cleanup() {
   # shellcheck source=/dev/null
@@ -123,7 +123,7 @@ ocnf "$C" app_ro "$S/mysql_app_ro_password"
 o=$(docker exec -i "$C" mariadb --defaults-extra-file=/tmp/oc-app_ro.cnf --protocol=tcp -hlocalhost --skip-ssl -uapp_ro -e 'SELECT 1' 2>&1 || true)
 want "plaintext TCP client is refused" "ERROR" "$o"
 # shellcheck disable=SC2016  # the single-quoted script runs inside the container
-o=$(DC run --rm --entrypoint bash bootstrap -c '. /bootstrap/lib.sh; c=$(mktemp); mk_cnf "$c" root /run/secrets/mysql_root_password tcp; mariadb --defaults-extra-file="$c" --protocol=tcp -e "SELECT 1"' 2>&1 || true)
+o=$(DC run --rm --entrypoint bash bootstrap -c '. /bootstrap/lib.sh; c=$(mktemp "${TMPDIR:-/tmp}/mycnf.XXXXXX"); mk_cnf "$c" root /run/secrets/mysql_root_password tcp; mariadb --defaults-extra-file="$c" --protocol=tcp -e "SELECT 1"' 2>&1 || true)
 want "root over the network is refused" "ERROR" "$o"
 o=$(rootq "$C" -e "SELECT COUNT(*) FROM mysql.user WHERE user='' OR (user='root' AND host NOT IN ('localhost','127.0.0.1','::1'))")
 want "no anonymous account and no remote root" "0" "$o"

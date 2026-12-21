@@ -62,7 +62,7 @@ step() { printf '\n\033[1m▸ %s\033[0m\n' "$*"; }
 good() { printf '  \033[32m%s\033[0m\n' "$*"; }
 bad()  { printf '  \033[31m%s\033[0m\n' "$*"; }
 
-WORK="$(mktemp -d)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/soak.XXXXXX")"
 SVC_PID=""
 GEN_PID=""
 cleanup() {

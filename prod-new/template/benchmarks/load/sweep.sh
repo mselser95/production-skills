@@ -118,7 +118,7 @@ if [[ -n "$GENERATOR_CEILING" && -z "$GENERATOR_CEILING_EVIDENCE" ]]; then
   exit 2
 fi
 
-WORK="$(mktemp -d)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/sweep.XXXXXX")"
 SVC_PID=""
 cleanup() {
   [[ -n "$SVC_PID" ]] && kill "$SVC_PID" 2>/dev/null

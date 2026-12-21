@@ -213,7 +213,7 @@ if [[ -n "${KILL_DURABILITY_LIB:-}" ]]; then
   return 0 2>/dev/null || exit 0
 fi
 
-WORK="$(mktemp -d)"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/kill-durability.XXXXXX")"
 cleanup() {
   docker rm -f "$NAME" >/dev/null 2>&1
   docker image rm -f "$IMAGE" >/dev/null 2>&1

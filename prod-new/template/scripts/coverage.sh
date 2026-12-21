@@ -101,7 +101,7 @@ if [[ -f "${floors_file}" ]]; then
     echo "coverage: refusing: 'GOWORK=off go list -m' must print exactly one module path (the go.mod in $(pwd)), got: ${module_path:-<nothing>}" >&2
     exit 1
   fi
-  perpkg_out="$(mktemp)"
+  perpkg_out="$(mktemp "${TMPDIR:-/tmp}/coverage.XXXXXX")"
   trap 'rm -f "${perpkg_out}"' EXIT
 
   awk -v module="${module_path}/" '

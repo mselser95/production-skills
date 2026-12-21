@@ -4,7 +4,7 @@
 # the toolchain image for the plain, the sanitizer and the GCC runs, so every run is judged the same way.
 set -uo pipefail
 bin="${1:?usage: run-tests.sh BINARY}"
-out="$(mktemp)"; err="$(mktemp)"
+out="$(mktemp "${TMPDIR:-/tmp}/run-tests.out.XXXXXX")"; err="$(mktemp "${TMPDIR:-/tmp}/run-tests.err.XXXXXX")"
 "$bin" >"$out" 2>"$err"; rc=$?
 cat "$out"
 if [ "$rc" -ne 0 ]; then cat "$err" >&2; rm -f "$out" "$err"; echo "run-tests: $bin exited $rc" >&2; exit 1; fi

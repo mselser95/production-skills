@@ -1145,7 +1145,7 @@ PINS = {
     "build.gradle.kts": "f7be442975cffb3d2892bfbb3435906c55e09f9a99896e41a341779406428530",
     "gates/audit-components.py": "05594dde2757ea10ca7b2e5731279bd009a13a835bdd935a3eca8b1001269f38",
     "gates/audit.sh": "40a99fcd1d165509aae4b9542f15fe1576a38c64772fe14c9a1d6652dbdeb22b",
-    "gates/base-check.sh": "e1f0ac44b5804106140c253163e133384760f6464cd86675896908ed934bec79",
+    "gates/base-check.sh": "8ca6a2069964912bb0b0b9444dfb99b9c3621e5c8fe19a3e1da476789f065f2b",
     "gates/in-jdk.sh": "734669ee9005aa458682756a8a6e91a729331f810a734fd9e3a02a9e8525ac47",
     "gradle.properties": "c60d56d5b7fa51c6682051b42fe2057fb864e016d40bc75ac8919fea31c2dab9",
     "gradle/wrapper/gradle-wrapper.jar": "621008afc4f5d59357fcf06ffa644dd5aade5e091bdc363742710445f73cdaf8",

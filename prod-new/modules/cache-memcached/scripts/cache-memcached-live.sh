@@ -15,7 +15,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 unit="$here/../memcached"
 cli="${CLI_IMAGE:-ps-ci:26.04}"
 p="mcl$$"
-tmp="$(mktemp -d)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/memcached-live.XXXXXX")"
 cleanup() {
   docker compose -p "$p" -f "$unit/compose.yml" -f "$unit/compose.tls.yml" -f "$unit/compose.observability.yml" \
     -f "$unit/compose.observability.tls.yml" down -v --remove-orphans >/dev/null 2>&1 || true

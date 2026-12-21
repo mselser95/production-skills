@@ -47,7 +47,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 command -v jq >/dev/null || { echo "vuln-scan: jq is required" >&2; exit 2; }
 
 if [[ "${VULN_SCAN_NO_INSTALL:-}" != 1 ]]; then
-  bin=$(mktemp -d)
+  bin=$(mktemp -d "${TMPDIR:-/tmp}/vuln-scan.XXXXXX")
   trap 'rm -rf "$bin"' EXIT
   for spec in "syft $SYFT_VERSION $SYFT_SHA256" "grype $GRYPE_VERSION $GRYPE_SHA256"; do
     read -r tool ver sum <<<"$spec"

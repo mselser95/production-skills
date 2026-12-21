@@ -824,7 +824,7 @@ PINS = {
     "docker/Caddyfile": "6bf1eb5a3c9d27c1b1192537926e3a6d6d0621e35c2ce9121ddac3d7c7a14370",
     "docker/php-prod.ini": "f1c3b7aca7d79a0c7bf3efe3d7a63af4778136987c19fe0c6641ad56409c51a1",
     "gates/assert-infection.php": "de94dac7226fb02ebcfa46f7a11a81227cb0ec298fcbdf5ca7ebb1ad14be61dd",
-    "gates/base-check.sh": "ffda5867325151b65cab2234cfbfaf47e6a6a1b2e50b8b9d8cab5c79a3b25b42",
+    "gates/base-check.sh": "1bcf2f29c3e98399295719ae076704436bbff04ca83a97b4d3df21de03c68ba7",
     "gates/image.sh": "b9cdddccfbebee326882439c60b62fcde19e6d280a4ef6fa388dd5787866a297",
     "gates/in-php.sh": "91cfe92af41fad0bc5a4b81bd04fa9d91c52c620ea71a9bac44a3ee700c4a3e0",
     "gates/policy.php": "9a8fef6833a251ff165bc2e5bd3770e319d6ebd269586e18b9f33164ddda4b2d",

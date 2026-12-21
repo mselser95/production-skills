@@ -29,7 +29,7 @@ if [[ $name == kind ]]; then
   exit $?
 fi
 
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/infra-kubernetes-live.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
 d="$tmp/k8s"; mkdir -p "$d"; (cd "$real" && tar cf - --exclude=out .) | (cd "$d" && tar xf -)
 sedf() { sed "$2" "$1" > "$1.new" && mv "$1.new" "$1"; }
 case "$name" in
