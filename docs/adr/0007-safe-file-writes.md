@@ -71,3 +71,19 @@ Known sites still open (debt, not covered by the fixes above):
 - The `artifact-secret-scan.sh` symlink read.
 
 The helpers are not built. This record fixes the rules only; the count of about a dozen sites is from review, not from a scan.
+
+## Exception: readers that must mirror a consumer (2026-12-21)
+
+The no-follow policy applies to WRITES and to readers that act on data. It does not apply to a SCANNER that guards an upload. That scanner must follow exactly what the uploader follows.
+
+An agent proposed making `scripts/artifact-secret-scan.sh` refuse to follow symlinks out of the scanned artifact. This was REJECTED. `actions/upload-artifact` follows symlinks, so the uploaded artifact contains the target's bytes. A scanner that skips them would MISS secrets that actually get uploaded. `scripts/tests/artifact-secret-scan-archive-selftest.sh:35` already encodes this contract.
+
+Rule: any change to a guard scanner's symlink handling has to cite the consumer's semantics (what the uploader or other consumer follows) in the change itself.
+
+Accepted residuals from the same day's validators:
+
+- The check-then-write race, which needs the same uid to exploit.
+- Hard links as read inputs.
+- A symlinked parent being followed in `relay`/`ci-wall-trend`, by design.
+
+Commits that implemented the policy: 8120ebd8/d4297887, 0dc3e30f/c2fc5313, 6776ee3b/2feb1bf5, 091cf94b/f5f86826/7f0689ae, 5f24c8a8/5d818d0a/b209b5cb, 33379f4d.
