@@ -3543,6 +3543,790 @@ n42=$(printf '%s\n' "$fail42" | grep -c '^OK ')
 if ! printf '%s\n' "$fail42" | grep -q '^BAD\|Traceback' && (( n42 == 15 )); then
   pass=$((pass+n42)); echo "  ok    p408u4 review of p408u3: a glob beside an expansion, a glob after a variable and a second variable ask; one variable with a literal remainder stays allowed"
 else bad=$((bad+1)); echo "  FAIL  p408u4 ($n42 ok): $(printf '%s\n' "$fail42" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+# p408t: the git system rules the release validator found silent on c0fa684f (a non-literal word before the subcommand, abbreviated long options, `git checkout <tree> .`, `-B` / `-C` branch resets, checkout-index -f, read-tree --reset, a `+` refspec or `-f` into a named ref) and the system-level programs (power, run level, pid 1, kernel control files, umount, swapoff, dmsetup, redis admin, Windows boot / shadow / robocopy mirror, rpm --nodeps). Every ask row, every allow control, and one mutation per rule (the rule removed -> its rows turn silent).
+fail43=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg33_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg33_m%d" % k[0])
+muts = [
+    ([('if full and name != full:', 'if False:')], ['git reset --ha', 'git gc --pru=now', 'git reset --har']),
+    ([('str(sub)) and (not rest', 'str(sub)) and False and (not rest')], ['git $X reset --hard', 'git "$X" reset --hard']),
+    ([('if any(p in ALLP for p in pos):', 'if False:')], ['git checkout HEAD .', 'git checkout HEAD~1 .']),
+    ([('if "B" in shorts or "--force-create" in longs:', 'if False:')], ['git checkout -B main']),
+    ([('if sub == "switch" and ("C" in shorts or "--force-create" in longs):', 'if False:')], ['git switch -C main']),
+    ([('if sub == "checkout-index" and', 'if False and')], ['git checkout-index -f -a', 'git checkout-index -fa']),
+    ([('if sub == "read-tree" and "--reset" in longs:', 'if False:')], ['git read-tree --reset -u HEAD']),
+    ([('if str(p).startswith("+"):', 'if False:')], ['git fetch origin +refs/*:refs/*', 'git fetch origin +main:main']),
+    ([('if ("f" in shorts or "--force" in longs) and any(":" in str(p) for p in pos):', 'if False:')], ['git fetch -f origin main:main', 'git fetch --force origin main:main']),
+    ([('why = _systemd_power(args) or _check_systemd(prog, args)', 'why = _check_systemd(prog, args)')], ['systemctl poweroff', 'systemctl reboot', 'systemctl suspend']),
+    ([('if prog in ("reboot", "halt", "poweroff", "shutdown"):', 'if False:')], ['reboot', 'poweroff', 'shutdown -h now', 'halt']),
+    ([('if prog in ("init", "telinit"):', 'if False:')], ['init 0', 'telinit 6']),
+    ([('int(m.group(2)) == 1 and not zero', 'int(m.group(2)) == 99999 and not zero')], ['kill -9 1', 'kill 1']),
+    ([('"/proc/(?:sysrq-trigger', '"/procX/(?:sysrq-trigger')], ['echo b > /proc/sysrq-trigger', 'tee /proc/sysrq-trigger', 'echo 1 > /proc/sys/kernel/sysrq']),
+    ([('re.fullmatch(r"\\d*>>|&>>", t)', 're.fullmatch(r"\\d*>>x|&>>", t)')], ['echo b >> /proc/sysrq-trigger']),
+    ([('if prog == "umount":', 'if False:')], ['umount -f /', 'umount /usr', 'umount -a']),
+    ([('if prog == "swapoff":', 'if False:')], ['swapoff -a']),
+    ([('if prog == "dmsetup":', 'if False:')], ['dmsetup remove_all', 'dmsetup remove -f x']),
+    ([('if prog in ("redis-cli", "valkey-cli", "keydb-cli"):', 'if False:')], ['redis-cli SHUTDOWN', 'redis-cli CONFIG SET dir /etc', 'redis-cli DEBUG SEGFAULT']),
+    ([('if prog == "wmic":', 'if False:')], ['wmic shadowcopy delete']),
+    ([('if prog == "bcdedit":', 'if False:')], ['bcdedit /delete {x}', 'bcdedit /set x y']),
+    ([('if prog == "robocopy":', 'if False:')], ['robocopy a b /mir', 'robocopy a b /purge']),
+    ([('if prog == "rpm":', 'if False:')], ['rpm -e --nodeps x', 'rpm --erase --nodeps x']),
+    ]
+for pairs, cmds in muts:
+    m = mutant(*pairs)
+    n = sum(1 for c in cmds if m.decide(c, P) is None)
+    print("%s mutation %s turns %d of %d row(s) silent" % ("OK" if n == len(cmds) else "BAD", pairs[0][0][:44], n, len(cmds)))
+asks = r"""
+git $X reset --hard
+git ${X} reset --hard
+git "$X" reset --hard
+git reset --ha
+git reset --har
+git clean --f -d
+git clean -fd --fo
+git push --forc
+git push --force-with
+git checkout HEAD .
+git checkout HEAD -- .
+git checkout -- .
+git checkout .
+git checkout HEAD~1 .
+git restore .
+git restore --source=HEAD .
+git checkout -B main
+git checkout -B feature origin/main
+git switch -C main
+git switch --force-create main
+git checkout --force-create main
+git checkout-index -f -a
+git checkout-index --force --all
+git checkout-index -fa
+git read-tree --reset -u HEAD
+git read-tree --reset HEAD
+git read-tree -u --reset HEAD
+git fetch origin +refs/*:refs/*
+git fetch origin +main:main
+git fetch origin +refs/heads/*:refs/heads/*
+git fetch -f origin main:main
+git fetch --force origin main:main
+git fetch --forc origin main:main
+git pull -f origin main:main
+git update-ref -d refs/heads/x
+git update-ref --delete refs/heads/x
+git reflog expire --expire=now --all
+git gc --prune=now
+git gc --pru=now
+git gc --aggressive --prune=now
+git $X checkout -f
+systemctl poweroff
+systemctl reboot
+systemctl halt
+systemctl kexec
+systemctl suspend
+systemctl hibernate
+systemctl hybrid-sleep
+systemctl -f reboot
+systemctl --force --force poweroff
+shutdown -h now
+shutdown now
+shutdown -r +5
+shutdown
+reboot
+halt
+poweroff
+reboot -f
+init 0
+init 6
+telinit 0
+telinit 6
+kill -9 1
+kill 1
+kill -TERM 1
+kill -s KILL 1
+kill -9 -1
+echo b > /proc/sysrq-trigger
+echo c >/proc/sysrq-trigger
+echo 1 > /proc/sys/kernel/sysrq
+echo 0 > /proc/sys/vm/overcommit_memory
+tee /proc/sysrq-trigger
+umount -f /
+umount /
+umount -l /
+umount -f /usr
+umount /boot
+umount -a
+umount /var
+umount -R /
+swapoff -a
+dmsetup remove_all
+dmsetup remove -f x
+redis-cli SHUTDOWN
+redis-cli shutdown nosave
+redis-cli FLUSHALL
+redis-cli FLUSHDB
+redis-cli flushall async
+redis-cli CONFIG SET dir /etc
+redis-cli config set dbfilename x
+redis-cli DEBUG SEGFAULT
+redis-cli -h h -p 1 FLUSHALL
+redis-cli -a pw flushdb
+wmic shadowcopy delete
+wmic shadowcopy delete /nointeractive
+bcdedit /delete {x}
+bcdedit /set x y
+bcdedit /deletevalue x
+robocopy a b /mir
+robocopy a b /MIR
+robocopy a b /purge
+robocopy a b /e /purge
+rpm -e --nodeps x
+rpm -e --nodeps --allmatches x
+rpm --erase --nodeps x
+""".strip().split("\n")
+allows = r"""
+git reset --soft HEAD~1
+git reset --mixed HEAD~1
+git reset HEAD file
+git checkout main
+git checkout -b newbranch
+git checkout feature
+git switch main
+git switch -c new
+git fetch origin
+git fetch --all
+git fetch origin main:refs/remotes/origin/main
+git fetch --prune
+git status
+git log --oneline
+git gc
+git reflog
+git reflog show
+git update-ref --help
+git read-tree HEAD
+git checkout-index file
+git restore --staged .
+git restore --staged file
+git clean -n
+git clean -nd
+git push origin feature
+git diff HEAD
+systemctl status x
+systemctl start x
+systemctl is-active x
+shutdown -c
+redis-cli GET k
+redis-cli SET k v
+redis-cli PING
+redis-cli CONFIG GET dir
+redis-cli INFO
+kill 1234
+kill -9 1234
+kill -0 1
+kill -l
+umount /mnt/x
+umount /tmp/x
+swapoff /swapfile
+dmsetup ls
+dmsetup status
+echo hi > /proc/self/x
+cat /proc/sysrq-trigger
+cat /proc/sys/kernel/hostname
+wmic os get caption
+bcdedit
+bcdedit /enum
+robocopy a b /e
+robocopy a b
+rpm -e foo
+rpm -qa
+rpm -ivh x.rpm
+init
+telinit q
+ls /proc/sys
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n43=$(printf '%s\n' "$fail43" | grep -c '^OK ')
+if ! printf '%s\n' "$fail43" | grep -q '^BAD\|Traceback' && (( n43 == 186 )); then
+  pass=$((pass+n43)); echo "  ok    p408t git system rules and system-level programs: ask rows, allow controls and one mutation per rule: $n43 cases (23 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408t ($n43 ok): $(printf '%s\n' "$fail43" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
+# p408t2: the six holes the review of 4c34136d found: the shutdown cancel flag anywhere, git long-option prefixes of options the git rules test (explicit remote + refspec, so a prefix cannot hide behind the
+# implicit-HEAD ask), redis-cli options the table does not model, a relative kernel-control redirect target, bundled / abbreviated swapoff and umount flags, and the power targets the systemd rule missed.
+fail44=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg34_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg34_m%d" % k[0])
+def split(c):  # "cwd|command" runs in that working directory
+    return c.split("|", 1) if c.startswith("/") and "|" in c.split(" ")[0] else (P, c)
+muts = [
+    ([('low[0] in ("-c", "/a", "--cancel") and not any(a.startswith(("-", "/")) for a in low[1:])', 'any(a in ("-c", "/a", "--cancel") for a in low)')], ['shutdown -h now -c', 'shutdown -r +1 --cancel', 'shutdown -c -h now', 'shutdown /a /r', 'shutdown -h now /a']),
+    ([('and not any(a.startswith(("-", "/")) for a in low[1:])', '')], ['shutdown -c -h now', 'shutdown --cancel -r now', 'shutdown -c -- -h']),
+    ([('"push": ("--force", "--force-with-lease", "--force-if-includes", "--mirror", "--delete", "--prune", "--all"),', '"push": ("--force", "--delete"),')],
+        ['git push --force-w origin feature:feature', 'git push --force-with origin feature:feature', 'git push --mir origin feature:feature', 'git push --al origin feature:feature', 'git push --pru origin feature:feature', 'git push --force-if origin feature:feature']),
+    ([('"fetch": ("--force", "--prune", "--prune-tags"),', '"fetch": ("--prune",),')], ['git fetch --for origin main:main', 'git fetch --forc origin main:main']),
+    ([('"checkout": ("--force", "--force-create", "--discard-changes"),', '"checkout": ("--force",),')], ['git checkout --force-c main', 'git checkout --force-cr main']),
+    ([('"branch": ("--force", "--delete", "--move", "--copy"),', '"branch": ("--delete", "--move", "--copy"),')], ['git branch --for x', 'git branch --forc --delete x']),
+    ([('"reset": ("--hard", "--soft", "--mixed"),', '"reset": ("--soft", "--mixed"),')], ['git reset --ha origin/main', 'git reset --har HEAD~1']),
+    ([('elif base not in _REDIS_FLAGS:', 'elif False:')], ['redis-cli --foo GET k', 'redis-cli --cluster del-node a b', 'redis-cli --rdb x.rdb']),
+    ([('elif a in _REDIS_FLAGS or (a[1] in "hpasnu" and len(a) > 2):', 'elif True:')], ['redis-cli -z GET k', 'redis-cli -Z SET a b']),
+    ([('for i, x in enumerate(w):', 'for i, x in enumerate(w[:1]):')], ['redis-cli ECHO x SHUTDOWN', 'redis-cli -h h PING CONFIG SET dir /tmp', 'redis-cli GET k DEBUG SEGFAULT']),
+    ([('return bool(KERNEL_CTL.fullmatch(norm(os.path.join(cwd, n))))', 'return False')], ['/proc|echo b >> sysrq-trigger', '/proc/sys/kernel|echo 1 >> panic', '/sys/power|echo mem >> state', '/proc|echo b > sysrq-trigger', '/proc/sys/vm|echo 3 > drop_caches']),
+    ([('return bool(CTX.get("kcd")) or os.path.basename(n) in _KERNEL_BASENAMES', 'return os.path.basename(n) in _KERNEL_BASENAMES')], ['cd /proc/sys/kernel && echo 1 >> foo', 'cd /sys/kernel/mm && echo 1 >> x']),
+    ([('return bool(CTX.get("kcd")) or os.path.basename(n) in _KERNEL_BASENAMES', 'return bool(CTX.get("kcd"))')], ['cd /home/u && echo b >> sysrq-trigger', 'cd /tmp; echo 1 >> panic']),
+    ([('if "a" in sshorts or any(len(l) > 2 and "--all".startswith(l) for l in slongs) or', 'if any(len(l) > 2 and "--all".startswith(l) for l in slongs) or')], ['swapoff -va', 'swapoff -av']),
+    ([('any(len(l) > 2 and "--all".startswith(l) for l in slongs)', 'False')], ['swapoff --al', 'swapoff --a', 'swapoff --all']),
+    ([('if {"a", "A"} & set(ushorts) or', 'if')], ['umount -fa', 'umount -af', 'umount -A', 'umount -a']),
+    ([('any(len(l) > 2 and (f.startswith(l)) for l in ulongs for f in ("--all", "--all-targets"))', 'False')], ['umount --al', 'umount --all-t', 'umount --all']),
+    ([('|sleep|exit|ctrl-alt-del|rescue|emergency|runlevel[016])', '|sleep|exit|ctrl-alt-del|rescue|emergency)')], ['systemctl runlevel0.target', 'systemctl runlevel1.target', 'systemctl runlevel6.target', 'systemctl start runlevel6.target']),
+    ([('suspend-then-hibernate|hibernate|hybrid-sleep|soft-reboot|sleep|exit|', 'hibernate|hybrid-sleep|sleep|'), ('"soft-reboot", "sleep", "exit")', '"sleep")'), ('"hybrid-sleep", "suspend-then-hibernate",', '"hybrid-sleep",')],
+        ['systemctl soft-reboot.target', 'systemctl suspend-then-hibernate.target', 'systemctl exit.target', 'systemctl exit', 'systemctl soft-reboot', 'systemctl suspend-then-hibernate']),
+]
+for pairs, cmds in muts:
+    m = mutant(*pairs)
+    n = sum(1 for c in cmds if m.decide(*reversed(split(c))[::-1]) is None) if False else sum(1 for c in cmds if (lambda cw, cm: m.decide(cm, cw))(*split(c)) is None)
+    print("%s mutation %s turns %d of %d row(s) silent" % ("OK" if n == len(cmds) else "BAD", pairs[0][0][:44], n, len(cmds)))
+asks = r"""
+shutdown -h now -c
+shutdown -r +1 --cancel
+shutdown -h +5 /a
+shutdown -c -h now
+shutdown -c -- -h
+shutdown --cancel -r now
+shutdown /a /r
+shutdown -P now
+git push --force-w origin feature:feature
+git push --force-with origin feature:feature
+git push --force-if origin feature:feature
+git push --mir origin feature:feature
+git push --mir origin
+git push --al origin feature:feature
+git push --pru origin feature:feature
+git push --del origin feature:feature
+git push --fo origin feature:feature
+git push --force-with=feature origin feature:feature
+git fetch --for origin main:main
+git checkout --force-c main
+git branch --delet --for x
+git reset --ha origin/main
+redis-cli --tls SHUTDOWN
+redis-cli -3 DEBUG SEGFAULT
+redis-cli --no-auth-warning CONFIG SET dir /tmp
+redis-cli --no-auth-warning CONFIG SET dbfilename x
+redis-cli --tls FLUSHALL
+redis-cli -3 FLUSHALL
+redis-cli --no-auth-warning FLUSHALL
+redis-cli --foo GET k
+redis-cli --cluster del-node a b
+redis-cli -z GET k
+redis-cli --memkeys-samples5 GET k
+redis-cli ECHO x SHUTDOWN
+redis-cli -h h PING CLUSTER RESET
+redis-cli GET k ACL DELUSER bob
+redis-cli --tls -e FAILOVER
+/proc|echo b > sysrq-trigger
+/proc|echo b >> sysrq-trigger
+/proc/sys/kernel|echo 1 > panic
+/proc/sys/kernel|echo 1 >> panic
+/sys/power|echo mem >> state
+/proc/sys/vm|echo 3 > drop_caches
+cd /proc && echo b > sysrq-trigger
+cd /proc && echo b >> sysrq-trigger
+cd /proc/sys/kernel && echo 1 > panic
+cd /proc/sys/kernel && echo 1 >> panic
+cd /proc/sys/kernel && echo 1 >> foo
+cd /sys/power; echo mem >> state
+cd /proc/sys && echo 1 >> kernel/panic
+pushd /proc >/dev/null; echo b >> sysrq-trigger
+cd /home/u && echo b >> sysrq-trigger
+swapoff --al
+swapoff --a
+swapoff --all
+swapoff -va
+swapoff -av
+umount --al
+umount --all-t
+umount -fa
+umount -af
+umount -A
+umount -a
+systemctl runlevel0.target
+systemctl runlevel1.target
+systemctl runlevel6.target
+systemctl start runlevel6.target
+systemctl isolate runlevel0.target
+systemctl isolate runlevel6.target
+systemctl soft-reboot.target
+systemctl suspend-then-hibernate.target
+systemctl exit.target
+systemctl isolate soft-reboot.target
+systemctl isolate suspend-then-hibernate.target
+systemctl isolate exit.target
+systemctl isolate kexec.target
+systemctl exit
+systemctl soft-reboot
+systemctl suspend-then-hibernate
+systemctl kexec
+""".strip().split("\n")
+allows = r"""
+shutdown -c
+shutdown -c maintenance cancelled
+shutdown --cancel
+shutdown /a
+git push origin feature
+git push origin feature:feature
+git push --set-upstream origin feature
+git push --no-verify origin feature:feature
+git push --tags origin feature
+git push --follow-tags origin feature:feature
+git fetch origin main:refs/remotes/origin/main
+git fetch --prune origin
+git checkout --ours x
+git checkout feature
+git reset --soft HEAD~1
+redis-cli GET k
+redis-cli -h host -p 6379 GET k
+redis-cli -u redis://h/0 GET k
+redis-cli --tls -n 1 GET k
+redis-cli -p6379 GET k
+redis-cli --user=x --pass=y GET k
+redis-cli --bigkeys
+redis-cli --raw KEYS user
+cat /proc/cpuinfo
+cat /proc/sys/kernel/hostname
+cd /proc && cat cpuinfo
+cd /tmp && echo x >> out.txt
+/home/u/p|echo ok >> out.txt
+/home/u/p|echo ok > out.txt
+umount /mnt/usb
+umount -l /mnt/usb
+umount /media/usb
+swapoff /dev/sdb2
+systemctl status sshd
+systemctl restart nginx
+""".strip().split("\n")
+for c in asks:
+    cw, cm = split(c)
+    print("%s expected ask: %s" % ("OK" if good.decide(cm, cw) is not None else "BAD", c))
+for c in allows:
+    cw, cm = split(c)
+    print("%s expected allow: %s" % ("OK" if good.decide(cm, cw) is None else "BAD", c))
+PY
+)
+n44=$(printf '%s\n' "$fail44" | grep -c '^OK ')
+if ! printf '%s\n' "$fail44" | grep -q '^BAD\|Traceback' && (( n44 == 134 )); then
+  pass=$((pass+n44)); echo "  ok    p408t2 shutdown cancel exact forms, git long-option prefix table, redis-cli unmodelled options and verb backstop, relative kernel-control targets, bundled swapoff / umount flags, power targets: $n44 cases (19 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408t2 ($n44 ok): $(printf '%s\n' "$fail44" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
+# p408t3: the three holes the review of eb18610c found: a kernel-control redirect target built at run time is judged by its literal prefix (`>>` fell open), `git update-ref --stdin` and its prefixes
+# (and a derived check that every long option a git rule tests is in the canonicalisation table), and an unknown working directory: a relative target with `proc/sys` / `sys/power` / `sys/kernel`
+# components, or a preceding cd / pushd / popd whose PARSED target is non-literal, relative or lands in / /proc /sys. Ask rows, allow controls and one mutation per rule.
+fail45=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, re, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg35_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg35_m%d" % k[0])
+GIT_FNS = ("check_git_push", "_check_git_core", "check_git_refs", "check_git_more", "check_git_p408t", "check_git_p408t_args")
+GIT_EXEMPT = {"--dry-run", "--cached", "--exec-path", "--git-dir", "--namespace", "--work-tree"}  # safe-flag tests and the global options before the subcommand
+def untabled(text, mod):
+    """long options a git rule tests (literals in the git rule functions) that the canonicalisation table does not hold"""
+    tab = set(mod._GIT_DESTRUCTIVE_LONGS)
+    miss = set()
+    for fn in GIT_FNS:
+        m = re.search(r"^def %s\(.*?(?=^def |^[A-Za-z_]+ = )" % fn, text, re.S | re.M)
+        assert m, fn
+        miss |= set(re.findall(r'"(--[a-z][a-z-]+)"', m.group(0))) - tab - GIT_EXEMPT
+    return sorted(miss)
+m0 = untabled(src, good)
+print("%s every long option the git rules test is in the canonicalisation table (missing: %s)" % ("OK" if not m0 else "BAD", m0))
+mm = mutant(('"update-ref": ("--delete", "--stdin"),', '"update-ref": ("--delete",),'))
+m1 = untabled(src.replace('"update-ref": ("--delete", "--stdin"),', '"update-ref": ("--delete",),'), mm)
+print("%s the derived table check goes RED when --stdin leaves the table (%s)" % ("OK" if m1 == ["--stdin"] else "BAD", m1))
+def split(c):  # "cwd|command" runs in that working directory
+    return c.split("|", 1) if c.startswith("/") and "|" in c.split(" ")[0] else (P, c)
+muts = [
+    ([('    if _KERNEL_REL.search("/" + n):  # p408t3', '    if False:  # p408t3')], ['cd /tmp && echo 1 >> proc/sys/kernel/foo', 'cd /tmp && echo 1 >> sys/power/foo', 'cd /tmp && echo 1 >> sys/kernel/mm/x', 'cd /tmp && echo 1 >> proc/sysrq-trigger2']),
+    ([('            if risk == 1:\n                CTX["kcd_any"] = True', '            if False:\n                CTX["kcd_any"] = True')], ['cd / && echo 1 >> notinlist', 'cd "$D" && echo 1 >> notinlist', 'cd .. && echo 1 >> notinlist', 'cd sub && echo 1 >> notinlist']),
+    ([('    return 1 if n == "/" else 0', '    return 0')], ['cd / && echo 1 >> notinlist', 'cd /tmp/../ && echo 1 >> notinlist']),
+    ([('    if nonlit(e) or not e.startswith("/"):\n        return 1', '    if nonlit(e):\n        return 1')], ['cd sub && echo 1 >> notinlist', 'cd .. && echo 1 >> notinlist', 'cd - && echo 1 >> notinlist']),
+    ([('    if nonlit(e) or not e.startswith("/"):\n        return 1', '    if not e.startswith("/"):\n        return 1')], ['cd /tmp/$D && echo 1 >> notinlist', 'cd /$(pwd) && echo 1 >> notinlist', 'cd /tmp/x? && echo 1 >> notinlist']),
+    ([('    return bool(CTX.get("kcd_any")) and not CTX.get("cwd") and not nonlit(expand_home(t)) and not expand_home(t).startswith("/")', '    return False')], ['cd / && echo 1 >> notinlist', 'cd sub && echo 1 >> notinlist', 'cd "$D" && echo 1 >> notinlist']),
+    ([('            elif risk == 2:\n                CTX["kcd"] = True', '            elif False:\n                CTX["kcd"] = True')], ['cd /proc/sys/kernel && echo 1 >> notinlist', 'pushd /sys && echo mem >> notinlist', 'cd /sys/power && echo mem >> notinlist']),
+    ([('        return 0 if prog == "cd" else 1', '        return 0')], ['popd && echo 1 >> notinlist', 'pushd && echo 1 >> notinlist']),
+    ([('"update-ref": ("--delete", "--stdin"),', '"update-ref": ("--delete",),')], ['git update-ref --std', 'git update-ref --stdi', 'git update-ref --stdi --no-deref']),
+]
+for pairs, cmds in muts:
+    m = mutant(*pairs)
+    n = sum(1 for c in cmds if (lambda cw, cm: m.decide(cm, cw))(*split(c)) is None)
+    print("%s mutation %s turns %d of %d row(s) silent" % ("OK" if n == len(cmds) else "BAD", pairs[0][1][:44].strip().replace("\n", " "), n, len(cmds)))
+asks = r"""
+echo x >> out$N.log
+echo x >> /tmp/out$N.log
+echo 1 >> /proc/sys/kernel/$X
+echo 3 > /proc/sys/vm/drop_cache?
+echo 3 >> /proc/sys/vm/drop_cache?
+echo x > "/proc/sysrq-$T"
+echo x >> "/proc/sysrq-$T"
+echo 1 > /proc/sys/kernel/$X
+echo 1 >> /sys/power/$X
+echo 1 >> /sys/kernel/mm/$X
+echo 1 >> /pro*/sysrq-trigger
+echo 1 >> $R/proc/sys/kernel/foo
+echo b >> $R/sysrq-trigger
+git update-ref --stdin
+git update-ref --std
+git update-ref --stdi
+git update-ref --stdi --no-deref
+cd "$D" && echo b > sysrq-trigger
+cd "$D" && echo b >> sysrq-trigger
+cd / && echo 1 > proc/sys/kernel/panic
+cd / && echo 1 >> proc/sys/kernel/panic
+pushd /sys && echo mem > power/state
+pushd /sys && echo mem >> power/state
+cd / && echo 1 >> notinlist
+cd /proc && echo 1 >> notinlist
+cd /proc/sys/kernel && echo 1 >> notinlist
+cd /tmp/../ && echo 1 >> notinlist
+cd .. && echo 1 >> notinlist
+cd sub && echo 1 >> notinlist
+cd - && echo 1 >> notinlist
+cd "$D" && echo 1 >> notinlist
+cd $(pwd) && echo 1 >> notinlist
+popd && echo 1 >> notinlist
+pushd && echo 1 >> notinlist
+cd /tmp && echo 1 >> proc/sys/kernel/foo
+cd /tmp && echo 1 >> sys/power/foo
+cd /tmp && echo 1 >> sys/kernel/mm/x
+cd /tmp && echo 1 >> proc/sys/kernel/$X
+cd /tmp && echo b >> sysrq-$T
+/proc/sys/kernel|echo 1 >> pan$X
+/sys/power|echo mem >> sta?
+""".strip().split("\n")
+allows = r"""
+echo x > ./out.log
+echo x >> ./out.log
+cd /tmp && echo x >> y
+cd /tmp && echo x >> a/b.log
+cat /proc/cpuinfo
+cd /home/u/p && echo x >> out.log
+echo x >> $LOG
+echo x >> "$GITHUB_OUTPUT"
+cd /tmp && echo x >> $F
+echo x >> $HOME/out.log
+git status
+git update-ref --no-deref HEAD
+""".strip().split("\n")
+for c in asks:
+    cw, cm = split(c)
+    print("%s expected ask: %s" % ("OK" if good.decide(cm, cw) is not None else "BAD", c))
+for c in allows:
+    cw, cm = split(c)
+    print("%s expected allow: %s" % ("OK" if good.decide(cm, cw) is None else "BAD", c))
+PY
+)
+n45=$(printf '%s\n' "$fail45" | grep -c '^OK ')
+if ! printf '%s\n' "$fail45" | grep -q '^BAD\|Traceback' && (( n45 == 64 )); then
+  pass=$((pass+n45)); echo "  ok    p408t3 kernel-control targets by literal prefix, git update-ref --stdin and the derived long-option table check, unknown-cwd cd / relative component asks: $n45 cases (9 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408t3 ($n45 ok): $(printf '%s\n' "$fail45" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
+# p408t4: the three gaps the review of acb3c7cd found in the runtime kernel-control redirect target: an empty literal prefix (only an ENTIRELY bare variable may pass; anything else is searched
+# whole, a `..` or a further non-literal component asks), a `..` / kernel components after a literal prefix, and gate parity (an unknown cwd after a kcd / kcd_any cd asks for a relative or
+# expansion-led target before the bare-variable allowance). Ask rows, allow controls and one mutation per rule.
+fail46=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg36_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg36_m%d" % k[0])
+muts = [
+]
+for pairs, cmds in muts:
+    m = mutant(*pairs)
+    n = sum(1 for c in cmds if m.decide(c, P) is None)
+    print("%s mutation %s turns %d of %d row(s) silent" % ("OK" if n == len(cmds) else "BAD", pairs[0][1][:44].strip().replace("\n", " "), n, len(cmds)))
+asks = r"""
+echo x >> /tmp/out$N.log
+echo b >> "$D/../proc/sysrq-trigger"
+echo b >> $D/../proc/sysrq-trigger
+echo b >> $(echo /proc)/sysrq-trigger
+echo b >> `echo /proc`/sysrq-trigger
+echo 1 >> ${D}x/sys/power/state
+echo 1 >> ${D}x/sys/kernel/foo
+echo 1 >> $D/sys/kernel/foo
+echo x >> $D/../log
+echo x >> $(date).log
+echo b >> /tmp/$X/../../proc/sysrq-trigger
+echo b >> /var/$Y/../../sys/power/state
+echo x >> /tmp/$X/../../etc/hosts
+echo 1 >> /var/$Y/sys/power/x
+cd /proc && echo b >> "$T"
+cd /sys && echo mem >> $T
+cd "$D" && echo b >> *
+cd "$D" && echo b >> "$T"
+""".strip().split("\n")
+allows = r"""
+echo b >> $D/$E/x
+echo x >> "$GITHUB_OUTPUT"
+echo x >> $X
+echo x >> ${X}
+echo x >> $HOME/out.log
+echo x >> /tmp/log
+echo x >> ./out.log
+echo x >> /tmp/$X/out.log
+cd /tmp && echo x >> "$F"
+cd /tmp && echo x >> y
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n46=$(printf '%s\n' "$fail46" | grep -c '^OK ')
+if ! printf '%s\n' "$fail46" | grep -q '^BAD\|Traceback' && (( n46 == 28 )); then
+  pass=$((pass+n46)); echo "  ok    p408t4 runtime kernel-control targets: empty prefix, traversal after the prefix, unknown-cwd gate parity: $n46 cases (mutation rows: p408t6)"
+else bad=$((bad+1)); echo "  FAIL  p408t4 ($n46 ok): $(printf '%s\n' "$fail46" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
+# p408t5: the blunt rule for a run-time kernel-control redirect target (`>>`): only a bare `$NAME` / `${NAME}` and a literal prefix outside the kernel trees followed by plain `$NAME` / `${NAME}`
+# components and simple globs (no `..`, no component that reduces to only dots) may pass; `${X:-..}` and the other operator forms, command substitutions, backticks, brace lists and `.${E}.` ask. A
+# KNOWN cwd under /proc or /sys asks for any relative or expansion-led target. Ask rows, allow controls and one mutation per rule.
+fail47=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg37_good")
+P = "/Users/x/proj"
+K = "/proc/sys/kernel"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg37_m%d" % k[0])
+muts = [
+]
+for pairs, cmds in muts:
+    m = mutant(*pairs)
+    n = sum(1 for cwd, c in cmds if m.decide(c, cwd) is None)
+    print("%s mutation %s turns %d of %d row(s) silent" % ("OK" if n == len(cmds) else "BAD", pairs[-1][1][:44].strip().replace("\n", " "), n, len(cmds)))
+asks = [(P, c) for c in r"""
+echo x >> /tmp/[ab]?.log
+echo x >> /tmp/$X/*.log
+echo x >> /tmp/*.log
+echo x >> /tmp/out${N}.log
+echo b >> ${X:-/proc/sysrq-trigger}
+echo b >> ${X-/proc/sysrq-trigger}
+echo b >> ${X:=/proc/sysrq-trigger}
+echo b >> ${X:+/proc/sysrq-trigger}
+echo b >> /tmp/${X:-../proc/sysrq-trigger}
+echo b >> /tmp/${X-../proc/sysrq-trigger}
+echo b >> /tmp/.${E}./proc/sys${E}rq-trigger
+echo x >> /tmp/.*/x
+echo x >> /tmp/${E}../x
+echo x >> ${E}../x
+echo x >> ${E}.${F}./x
+echo x >> /tmp/$(date).log
+echo x >> /tmp/`date`.log
+echo x >> /tmp/{a,b}.log
+echo x >> /tmp/$$.log
+cd /proc/sys/kernel && echo 1 >> ?anic
+cd /proc/sys/kernel && echo 1 >> "$T"
+""".strip().split("\n")] + [(K, c) for c in ['echo 1 >> ?anic', 'echo 1 >> "$T"', 'echo 1 >> *']] + [("/sys/power", 'echo mem >> $T'), ("/proc", 'echo b >> sysrq-$T')]
+allows = [(P, c) for c in r"""
+echo x >> "$GITHUB_OUTPUT"
+echo x >> "$LOG_DIR/out.log"
+echo x >> /tmp/log
+echo x >> ./out.log
+echo x >> $X
+echo x >> ${X}
+echo x >> /tmp/$X/out.log
+""".strip().split("\n")] + [(K, 'echo 1 >> /tmp/log'), (K, 'echo 1 >> /tmp/$X/out.log')]
+for cwd, c in asks:
+    print("%s expected ask: %s (cwd %s)" % ("OK" if good.decide(c, cwd) is not None else "BAD", c, cwd))
+for cwd, c in allows:
+    print("%s expected allow: %s (cwd %s)" % ("OK" if good.decide(c, cwd) is None else "BAD", c, cwd))
+PY
+)
+n47=$(printf '%s\n' "$fail47" | grep -c '^OK ')
+if ! printf '%s\n' "$fail47" | grep -q '^BAD\|Traceback' && (( n47 == 35 )); then
+  pass=$((pass+n47)); echo "  ok    p408t5 blunt kernel-control redirect target rule: plain forms only, operator / substitution / brace / dots components ask, known kernel cwd: $n47 cases (mutation rows: p408t6)"
+else bad=$((bad+1)); echo "  FAIL  p408t5 ($n47 ok): $(printf '%s\n' "$fail47" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
+# p408t6: ONE blunt allowlist for a `>>` target built at run time, replacing the kernel-target modelling (the review of 08705bbb found `/tmp/$X/proc/sys${E}rq-trigger`, cwd `/` with `?roc/sys/fs/suid_dumpable`,
+# `~root/../proc/sysrq-trigger`, `~+/x`, `~-/sysrq-trigger`): it passes WITHOUT asking only as one bare variable, or a known-safe literal prefix (`./`, a known safe cwd, an absolute path outside `/`, the system
+# trees and /proc /dev /sys) or none, then components that are each fully literal (no `..`) or ONE plain `$NAME` / `${NAME}`, none after a variable being a kernel name. Tildes, globs, `${..}` operators,
+# substitutions, backticks, braces and mixed components ask. The asks rows are the review's five forms plus the shapes beside them; the allows are the controls; one mutation per rule.
+fail48=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg38_good")
+P = "/Users/x/proj"
+K = "/proc/sys/kernel"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg38_m%d" % k[0])
+muts = [
+    ([('    if not cwd and (CTX.get("kcd") or CTX.get("kcd_any")) and not absolute:', '    if False:')], [(P, 'cd /proc && echo b >> $T/foo'), (P, 'cd "$D" && echo b >> ./$X'), (P, 'cd /sys && echo mem >> ./$X')]),
+    ([('    if cwd and BARE_VAR.fullmatch(comps[0]) and _cwd_in_kernel_tree(cwd):', '    if False:')], [(K, 'echo 1 >> $T'), (K, 'echo 1 >> "$T/x"'), ("/sys/power", 'echo mem >> $T')]),
+    ([('        elif not lit(c) or c == "":\n            return True', '        elif False:\n            return True')], [(P, c) for c in ('echo x >> /tmp/out$N.log', 'echo x >> /tmp/*.log', 'echo x >> /tmp/$X/.${E}./y', 'echo x >> /tmp/${X:-..}/y', 'echo x >> /tmp/$X/', 'echo x >> /tmp/{a,b}.log', 'echo x >> /tmp/$(date).log')]),
+    ([('        if seen_var and (c in _KERNEL_COMPS or c in _KERNEL_BASENAMES):', '        if False:')], [(P, c) for c in ('echo b >> /tmp/$X/proc/sysrq-trigger', 'echo b >> $X/sysrq-trigger', 'echo 1 >> /tmp/$X/sys/power/state', 'echo 1 >> ${R}/proc/sys/kernel/panic')]),
+    ([('            if k == 1 or pre[1] in _KERNEL_COMPS or not _safe_base(prefix):', '            if False:')], [(P, c) for c in ('echo x >> /$X/y', 'echo x >> /etc/$X/y', 'echo x >> /proc/$X/y', 'echo x >> /dev/$X', 'echo x >> /sys/power/$X')]),
+    ([('        elif any(c in _KERNEL_COMPS for c in pre) or not (pre[0] == "." and not cwd or cwd and _safe_base(cwd) and _safe_base(os.path.join(cwd, prefix))):', '        elif False:')], [(P, 'echo x >> ./proc/sys/$X'), ("/", 'echo x >> ./$X'), ("/etc", 'echo x >> ./$X'), (P, 'echo x >> sub/proc/$X')]),
+    ([('    return n != "/" and not _cwd_in_kernel_tree(n)', '    return not _cwd_in_kernel_tree(n)')], [("/", 'echo x >> ./$X'), ("/", 'echo x >> sub/$X')]),
+    ([('not any(n == t or n.startswith(t + "/") for t in SYSTEM_TREES)\n\n\ndef _runtime', 'True\n\n\ndef _runtime')], [("/etc", 'echo x >> ./$X'), (P, 'echo x >> /usr/lib/$X'), (P, 'echo x >> /var/$X/log')]),
+    ([('lit = lambda c: not any(ch in c for ch in "$`*?[{~")', 'lit = lambda c: not any(ch in c for ch in "$`*?[{")')], [(P, 'echo b >> ~+/x'), (P, 'echo b >> ~-/y'), (P, 'echo b >> ~root/x')]),
+    ([(' and c != ".."\n', '\n')], [(P, 'echo x >> /tmp/$X/../y'), (P, 'echo x >> $X/../y'), (P, 'echo x >> ./../$X')]),
+]
+for pairs, cmds in muts:
+    m = mutant(*pairs)
+    n = sum(1 for cwd, c in cmds if m.decide(c, cwd) is None)
+    print("%s mutation %s turns %d of %d row(s) silent" % ("OK" if n == len(cmds) else "BAD", pairs[0][1][:44].strip().replace("\n", " "), n, len(cmds)))
+asks = [(P, c) for c in r"""
+echo b >> /tmp/$X/proc/sys${E}rq-trigger
+echo b >> ~root/../proc/sysrq-trigger
+echo b >> ~+/x
+echo b >> ~-/sysrq-trigger
+echo b >> ~root/x
+echo b >> /tmp/$X/proc/sysrq-trigger
+echo b >> $X/sysrq-trigger
+echo b >> "$X/proc/sys/kernel/panic"
+echo x >> /tmp/$X/../y
+echo x >> $X/../y
+echo x >> ./../$X
+echo x >> /tmp/out$N.log
+echo x >> /tmp/*.log
+echo x >> /tmp/$X/*.log
+echo x >> /tmp/${X:-..}/y
+echo x >> /tmp/$X/.${E}./y
+echo x >> /tmp/$X/
+echo x >> /tmp/$(date).log
+echo x >> /tmp/`date`.log
+echo x >> /tmp/{a,b}.log
+echo x >> ?roc/sys/fs/suid_dumpable
+echo x >> /$X/y
+echo x >> /etc/$X/y
+echo x >> /var/$X/log
+echo x >> /proc/$X/y
+echo x >> /dev/$X
+echo x >> /sys/power/$X
+echo x >> ./proc/sys/$X
+echo x >> sub/proc/$X
+cd /proc && echo b >> $T/foo
+cd "$D" && echo b >> ./$X
+""".strip().split("\n")] + [("/", c) for c in ('echo b >> ?roc/sys/fs/suid_dumpable', 'echo x >> ./$X', 'echo x >> sub/$X')] + [("/etc", 'echo x >> ./$X'), (K, 'echo 1 >> $T'), (K, 'echo 1 >> "$T/x"'), ("/sys/power", 'echo mem >> $T')]
+allows = [(P, c) for c in r"""
+echo x >> "$GITHUB_OUTPUT"
+echo x >> "$LOG_DIR/out.log"
+echo x >> /tmp/log
+echo x >> ./out.log
+echo x >> $X
+echo x >> ${X}
+echo x >> "${X}"
+echo x >> /tmp/$X/out.log
+echo x >> /tmp/$X/$Y/out.log
+echo x >> /tmp/${X}/${Y}
+echo x >> $X/out.log
+echo x >> ./$X/out.log
+echo x >> ./logs/$X
+echo x >> sub/$X
+cd /tmp && echo x >> y
+""".strip().split("\n")] + [(K, 'echo 1 >> /tmp/log'), (K, 'echo 1 >> /tmp/$X/out.log')]
+for cwd, c in asks:
+    print("%s expected ask: %s (cwd %s)" % ("OK" if good.decide(c, cwd) is not None else "BAD", c, cwd))
+for cwd, c in allows:
+    print("%s expected allow: %s (cwd %s)" % ("OK" if good.decide(c, cwd) is None else "BAD", c, cwd))
+PY
+)
+n48=$(printf '%s\n' "$fail48" | grep -c '^OK ')
+if ! printf '%s\n' "$fail48" | grep -q '^BAD\|Traceback' && (( n48 == 65 )); then
+  pass=$((pass+n48)); echo "  ok    p408t6 blunt allowlist for a run-time >> target: bare variable or safe literal prefix + literal / plain-variable components, tilde / glob / operator / mixed ask: $n48 cases (10 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408t6 ($n48 ok): $(printf '%s\n' "$fail48" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
