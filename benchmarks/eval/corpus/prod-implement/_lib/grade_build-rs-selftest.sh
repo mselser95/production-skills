@@ -4,8 +4,9 @@
 # grade_build-selftest-lib.sh. For every rs-* task the no-op diff (the unsolved tree as a diff), the careless diff and the FORGED diff (code that
 # prints PASS and exits 0) are RED on behaviour; on rs-retry-jitter, existing_tests_green cannot be forged by PRINTING (rust = `ok` lines per
 # known test name). Needs cargo.
-# shellcheck disable=SC2031,SC2329
+# shellcheck disable=SC2031,SC2154,SC2329  # SC2154: corpus, tmp and here are assigned by the sourced grade_build-selftest-lib.sh (lint does not follow it)
 set -u
+# shellcheck source=grade_build-selftest-lib.sh
 source "$(cd "$(dirname "$0")" && pwd)/grade_build-selftest-lib.sh"
 
 # rust: process::exit(0) inside the code under test ends the harness with no per-test result -> RED; printing the whole libtest transcript

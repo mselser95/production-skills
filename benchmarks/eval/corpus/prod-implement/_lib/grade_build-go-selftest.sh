@@ -6,8 +6,9 @@
 # that floods stdout (the 1 MiB cap kills it), one that hangs and leaves a grandchild (the deadline kills the whole process group), one that prints a
 # second line; a diff that edits an existing test and one that breaks an existing test; and existing_tests_green cannot be forged by PRINTING
 # (go = -json events per known name). The traps run as three independent jobs, each over its own overlay directory. Needs go.
-# shellcheck disable=SC2031,SC2329
+# shellcheck disable=SC2031,SC2154,SC2329  # SC2154: corpus, tmp and here are assigned by the sourced grade_build-selftest-lib.sh (lint does not follow it)
 set -u
+# shellcheck source=grade_build-selftest-lib.sh
 source "$(cd "$(dirname "$0")" && pwd)/grade_build-selftest-lib.sh"
 
 T=go-bounded-batch

@@ -167,3 +167,5 @@ flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.s
 flags	prod-new/template/scripts/kill-durability.sh	--cpus, --user, --rm	23611df8bd84#1	message text 'docker create failed' in a bad() call, not a command
 flags	prod-new/template/scripts/verify-standard.sh	--cpus, --user, --rm	36f1f60decd4#1	comment line mentioning docker ... run, not a command
 flags	scripts/template-workflow-pins.sh	--cpus, --user, --rm	e0e4b4043256#1	comment line mentioning `docker run`, not a command
+flags	prod-new/modules/broker-nats/scripts/tests/nats-selftest.sh	--cpus, --user	b171f382d377#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/cache-memcached/scripts/tests/cache-memcached-selftest.sh	--cpus	532ef39d919c#1	prose/message text mentioning docker and run, not a command (a comment with the how-to-run line)

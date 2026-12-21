@@ -1896,6 +1896,7 @@ sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m
   if [[ $rc -eq 0 ]]; then fail "mutant: $name" "still GREEN after the edit"; elif ! grep -Eq -- "$pat" <<<"$out"; then fail "mutant: $name" "RED but the output lacks /$pat/: $(head -c 200 <<<"$out")"; else pass "mutant: $name -> RED naming it (control GREEN)"; fi; }
 # parity checks over a scratch prod-new tree edited in place: pmut <name> <pattern> <file-in-pn> <old> <new>
 _pmut() { local name="$1" pat="$2" f="$3" old="$4" new="$5"; mi=$((mi + 1)); local d; d="$(pn_real "m$mi")"
+  # shellcheck disable=SC2034  # b0 is read by the RETURN trap below, which shellcheck does not follow
   local b0=$bad; trap 'if (( bad == b0 )); then emit "MUTATION-RED: $name"; fi; trap - RETURN' RETURN
   ctl parity "$R" "$PN" || { fail "control for mutant: $name" "${CTL_WHY:-the unmutated tree fails parity}"; return; }
   if ! "$py" -I -B -c 'import sys

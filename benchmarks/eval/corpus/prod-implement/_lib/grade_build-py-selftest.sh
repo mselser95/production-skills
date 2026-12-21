@@ -3,8 +3,9 @@
 # Split out of the former grade_build-selftest.sh, one file per language so each stays well under the 60 s check budget; the shared helpers are in
 # grade_build-selftest-lib.sh. For every py-* task the no-op diff (the unsolved tree as a diff), the careless diff and the FORGED diff (code that
 # prints PASS and exits 0) are RED on behaviour; on py-batch-partial, existing_tests_green cannot be forged by PRINTING (result channel = a nonce pipe).
-# shellcheck disable=SC2031,SC2329
+# shellcheck disable=SC2031,SC2154,SC2329  # SC2154: corpus, tmp and here are assigned by the sourced grade_build-selftest-lib.sh (lint does not follow it)
 set -u
+# shellcheck source=grade_build-selftest-lib.sh
 source "$(cd "$(dirname "$0")" && pwd)/grade_build-selftest-lib.sh"
 
 # --- existing_tests_green cannot be forged by PRINTING. Each variant BREAKS an existing behaviour and tries to look green; it must stay false.
