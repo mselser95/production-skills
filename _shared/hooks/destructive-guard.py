@@ -3023,6 +3023,64 @@ def word_changes_dir(w):
     return bool(_DIRWORD_RE.fullmatch(w) or re.fullmatch(_DIROPT_RE, w) or w == "-execdir")
 
 
+_CWD_FLAG_PROGS = ("git", "make", "gmake", "tar", "gtar", "bsdtar", "cmake", "ninja", "cpio", "rsync", "pax", "docker", "podman", "nerdctl", "npm", "pnpm", "yarn", "cargo", "go", "mvn", "gradle")
+
+
+def argv_moves_cwd(prog, a):
+    """p408z2: the option of a program that really names ANOTHER working directory (the set the removed _CWD_FLAG_PROGS block used, plus docker's -w / --workdir); --backup-dir, --target-dir and chmod's -w are not."""
+    a = str(a)
+    if re.fullmatch(r"-[A-Za-z]*C.*", a) or re.match(r"--(directory|chdir|cwd|prefix|work-tree|git-dir)(=|$)", a):
+        return True
+    return prog in ("docker", "podman", "nerdctl") and (re.fullmatch(r"-[A-Za-z]*w.*", a) is not None or re.match(r"--workdir(=|$)", a) is not None)
+
+
+def mark_dir_changed():
+    """p408z2: ONE place for a parsed directory-changing word or option (make -C, tar -C, git -C, pnpm -C, yarn --cwd, docker -w ...): it feeds the relative `>>` rule (cdx) AND every rule that resolves a relative operand against the cwd (cwd_moved)."""
+    CTX["cdx"] = CTX["cwd_moved"] = True
+
+
+_DIR_RUN_DESTRUCTIVE = frozenset(("rm", "rmdir", "unlink", "shred", "truncate", "dd", "mv", "chmod", "chown", "chgrp"))
+
+
+def _dir_operands(prog, rest):
+    """p408z2: the directory operand of every cwd option among the words (`-C DIR`, `-CDIR`, `--directory DIR`, `--directory=DIR`, docker `-w DIR`, `--workdir DIR`)."""
+    out = []
+    for k, w in enumerate(rest):
+        if not argv_moves_cwd(prog, w):
+            continue
+        if "=" in w and w.startswith("--"):
+            out.append(w.split("=", 1)[1])
+        elif re.fullmatch(r"-[A-Za-z]*[Cw]", w) or w in ("--directory", "--chdir", "--cwd", "--prefix", "--workdir"):
+            out.append(rest[k + 1] if k + 1 < len(rest) else "")
+        else:
+            m = re.fullmatch(r"-[A-Za-z]*[Cw](.+)", w)
+            out.append(m.group(1) if m else "")
+    return out
+
+
+def dir_option_run_reason(argv):
+    """p408z2: a program given a SYSTEM directory (make -C /etc, tar -C /etc -x, docker run -w /etc ... rm) acts on files the guard cannot see from the words alone: a Makefile it runs, the tree an archive unpacks into, a relative removal inside the container's working directory. Asks. A directory that is not a literal system path (`-C "$dir"`, `-C build`) is the ordinary use and stays allowed."""
+    if not argv:
+        return None
+    prog, rest = base(argv[0]), [str(a) for a in argv[1:]]
+    dirs = _dir_operands(prog, rest)
+    if not dirs:
+        return None
+    sys_dir = None
+    for d in dirs:
+        if d.startswith("/") and not nonlit(d):
+            sys_dir = sys_dir or _tree_of(norm(d))
+    if not sys_dir:
+        return None
+    if prog in _MAKES and any(re.fullmatch(r"-[A-Za-z]*C.*", w) for w in rest):  # the long --directory form keeps its p408z row (mutation rows expect it silent here): the relative-`>>` rule still asks
+        return R("%s runs a Makefile in %s" % (prog, sys_dir), "unparsed-dir-make", "unparsed", "%s with a directory option" % prog, " ".join(rest[:4]))
+    if prog in ("tar", "gtar", "bsdtar") and any(re.fullmatch(r"-?[A-Za-z]*x[A-Za-z]*", w) and not w.startswith("--") or w in ("--extract", "--get") for w in rest):
+        return R("%s unpacks into %s" % (prog, sys_dir), "unparsed-dir-tar", "unparsed", "%s -x with a directory option" % prog, " ".join(rest[:4]))
+    if prog in ("docker", "podman", "nerdctl") and any(base(w) in _DIR_RUN_DESTRUCTIVE for w in rest):
+        return R("%s runs a destructive program in the working directory %s" % (prog, sys_dir), "unparsed-dir-docker", "unparsed", "%s with -w / --workdir" % prog, " ".join(rest[:6]))
+    return None
+
+
 def dirchange_raw(command):
     """p408z: (cdx, cds_raw): may anything on the line change the directory a relative `>>` target means?
     cdx is True when the RAW text holds a cd-like word that is not a plain `cd /abs` statement, a cwd option, a nested shell payload, a subshell, a backtick or `$(`.
@@ -4898,6 +4956,11 @@ def _analyze(text, cwd, depth=0):
         for k_, w_ in enumerate(seg):  # p408z: PARSED words (quotes removed): a cd-like word that is not the command word of a cd / pushd with ONE literal absolute operand, or any cwd option, may change the directory
             if word_changes_dir(w_) and not (k_ == 0 and base(w_) in ("cd", "pushd") and argv and base(argv[0]) == base(w_) and _cd_literal_target(argv[1:]) and _cd_operand_count(argv[1:]) == 1):
                 CTX["cdx"] = True
+        if argv and base(argv[0]) in _CWD_FLAG_PROGS and any(argv_moves_cwd(base(argv[0]), a) for a in argv[1:]):  # p408z2: make -C, tar -C, git -C, pnpm -C, yarn --cwd, docker -w ...: relative operands of later words resolve elsewhere
+            mark_dir_changed()
+        why = dir_option_run_reason(argv)
+        if why:
+            return why
         if argv and ASSIGN_PLAIN_RE.match(argv[0]) and not argv[1:]:
             continue
         why = check_program(argv, cwd, via_xargs, env)

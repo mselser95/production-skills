@@ -89,6 +89,12 @@ asks "env -C hides a cd"              'env -C /tmp/x git push'
 asks "sudo --chdir hides a cd"        'sudo --chdir=/tmp/x git push'
 asks "find -execdir hides a cd"       'find /tmp -maxdepth 0 -execdir git push \;'
 asks "env -C then a relative rm"      'env -C /tmp/x rm -rf build'
+asks "pnpm -C then a relative rm"      "pnpm -C /etc exec sh -c 'rm -rf ssh'"
+asks "yarn --cwd then a relative rm"  "yarn --cwd /etc exec sh -c 'rm -rf ssh'"
+asks "git -C then a relative rm"      'git -C /etc rm -rf x'
+asks "make -C runs another Makefile"  'make -C /etc clean'
+asks "tar -C unpacks elsewhere"       'tar -C /etc -xf a.tar'
+asks "docker -w then a relative rm"   'docker run -w /etc img rm -rf ssh'
 asks "sudo -D then a relative rm"     'sudo -D /tmp/x rm -rf build'
 asks "env --chdir then a relative rm" 'env --chdir=/tmp/x rm -rf build'
 asks "sudo -iu root, relative rm"     'sudo -iu root rm -rf build'
@@ -4559,10 +4565,14 @@ muts = [
     ([('[c for c in (CTX.get("cds") or ()) if c] + list(CTX.get("cds_raw") or ())', '[c for c in (CTX.get("cds") or ()) if c]')], ['echo "a; cd /etc; b"; echo x >> sudoers']),
     ([('        if CTX.get("cdx") or not cands:', '        if not cands:')], ["cd /tmp && chdir /etc && echo x >> sudoers", "docker run -itw /etc img sh -c 'echo x >> sudoers'", "make --dir=/etc && echo x >> sudoers"]),
     ([('    cdx = n_words > min(len(clean), n_clean) or bool(', '    cdx = bool('), ('    return bool(_DIRWORD_RE.fullmatch(w) or ', '    return bool(')], ['echo "cd"; echo x >> hosts', "echo chdir; echo x >> hosts", "echo pushd; echo x >> log"]),
-    ([('_DIROPT_RE.search(command) or ', ''), ('or re.fullmatch(_DIROPT_RE, w) ', '')], ["make --dir=/etc && echo x >> sudoers", "make --directory=/etc && echo x >> sudoers", "foo -w /etc; echo x >> sudoers", "foo --working-directory /etc; echo x >> sudoers"]),
+    ([('_DIROPT_RE.search(command) or ', ''), ('or re.fullmatch(_DIROPT_RE, w) ', ''), ('        if argv and base(argv[0]) in _CWD_FLAG_PROGS and any(', '        if False and any(')], ["make --dir=/etc && echo x >> sudoers", "make --directory=/etc && echo x >> sudoers", "foo -w /etc; echo x >> sudoers", "foo --working-directory /etc; echo x >> sudoers"]),
     ([('or _NESTED_SHELL_RE.search(command) or ', 'or ')], ["bash -c 'echo x >> sudoers'", "eval 'echo x >> sudoers'", "source ./x.sh; echo x >> sudoers", ". ./x.sh; echo x >> sudoers"]),
     ([('or _SUBSHELL_RE.search(command)', '')], ["(true); echo x >> log", "echo `date`; echo x >> log", "echo $(date); echo x >> log"]),
     ([('            if word_changes_dir(w_) and not (', '            if False and not (')], ['echo c"d"; echo x >> hosts', 'echo "c"d; echo x >> hosts', 'e"cho" ch"dir"; echo x >> hosts']),
+    ([('    CTX["cdx"] = CTX["cwd_moved"] = True\n\n\n_DIR_RUN', '    CTX["cdx"] = True\n\n\n_DIR_RUN')], ["pnpm -C /etc exec sh -c 'rm -rf ssh'", "yarn --cwd /etc exec sh -c 'rm -rf ssh'"]),
+    ([('    if prog in _MAKES and any(', '    if False and any(')], ["make -C /etc clean"]),
+    ([('    if prog in ("tar", "gtar", "bsdtar") and any(', '    if False and any(')], ["tar -C /etc -xf a.tar"]),
+    ([('    if prog in ("docker", "podman", "nerdctl") and any(base(w) in _DIR_RUN', '    if False and any(base(w) in _DIR_RUN')], ["docker run -w /etc img rm -rf ssh"]),
     ([('    if why or not (CTX["cwd_moved"] or CTX["git_moved"] or CTX["cdx"]):', '    if why or not (CTX["cwd_moved"] or CTX["git_moved"]):')], ['echo x >> log; echo c"d"', 'echo x >> log; echo "c"d']),
 ]
 for pairs, cmds in muts:
@@ -4626,8 +4636,8 @@ for c in allows:
 PY
 )
 n50=$(printf '%s\n' "$fail50" | grep -c '^OK ')
-if ! printf '%s\n' "$fail50" | grep -q '^BAD\|Traceback' && (( n50 == 56 )); then
-  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (10 mutation rows)"
+if ! printf '%s\n' "$fail50" | grep -q '^BAD\|Traceback' && (( n50 == 60 )); then
+  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (14 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408z ($n50 ok): $(printf '%s\n' "$fail50" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
