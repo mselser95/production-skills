@@ -274,3 +274,4 @@ scripts/tests/case-count-coverage-check-selftest.sh	.
 scripts/tests/mutation-proof-check-selftest.sh	.
 scripts/tests/mutred-ci-evidence-selftest.sh	.
 scripts/tests/mutation-evidence-readiness-selftest.sh	.
+scripts/tests/heavy-container-check-selftest.sh	.

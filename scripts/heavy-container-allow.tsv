@@ -1,0 +1,168 @@
+# heavy-container-check allowlist: TEXT false positives of the blunt rule (p599), key + mandatory REASON (rule, file, kind, sha1#n, reason).
+# A site that is not a command (a comment, a quoted fixture or check message). Never a real violation; a stale row fails.
+flags	_shared/probes/bash-portability-selftest.sh	--cpus, --user	ee508719c28d#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/broker-nats/scripts/nats-verify.sh	--cpus, --user, --rm	f21ca1c38e00#1	comment line mentioning `docker run`, not a command
+flags	prod-new/modules/db-dynamodb/scripts/dynamodb-check.sh	--cpus, --user, --rm	9831a4e17afa#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/db-dynamodb/scripts/dynamodb-check.sh	--cpus, --user, --rm	aa485c09ca60#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/db-dynamodb/scripts/dynamodb-check.sh	--cpus, --user, --rm	b5345e004ebb#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/db-dynamodb/scripts/dynamodb-check.sh	--cpus, --user, --rm	bcf288ee3b52#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/db-dynamodb/scripts/dynamodb-check.sh	--cpus, --user, --rm	cc5f7f2c9009#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/db-sqlserver/scripts/tests/sqlserver-selftest.sh	--cpus	cf39a7a75a2f#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/queue-postgres-jobs/scripts/jobs-live.sh	--cpus, --user, --rm	590b52bb8351#1	comment line mentioning `docker run`, not a command
+flags	prod-new/modules/service-cpp/scripts/service-cpp-check.sh	--cpus, --user, --rm	51e7e2db657a#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/service-dotnet/scripts/service-dotnet-check.sh	--cpus, --user, --rm	310704c613bc#1	comment line mentioning `docker run`, not a command
+flags	prod-new/modules/service-dotnet/scripts/service-dotnet-check.sh	--cpus, --user, --rm	40340c4e886d#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/service-dotnet/scripts/service-dotnet-check.sh	--cpus, --user, --rm	ae5d0feeec0e#1	comment line mentioning `docker run`, not a command
+flags	prod-new/modules/service-dotnet/scripts/service-dotnet-check.sh	--cpus, --user, --rm	b84c31bffdbf#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/service-elixir/scripts/service-elixir-check.sh	--cpus, --user, --rm	1942e87ce500#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/service-elixir/scripts/service-elixir-check.sh	--cpus, --user, --rm	82e84ae852a3#1	comment line mentioning `docker run`, not a command
+flags	prod-new/modules/service-elixir/scripts/service-elixir-check.sh	--cpus, --user, --rm	8ab7b4a3c5dc#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/service-elixir/scripts/service-elixir-check.sh	--cpus, --user, --rm	b84c31bffdbf#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/service-elixir/scripts/service-elixir-check.sh	--cpus, --user, --rm	f35876401d71#1	comment line mentioning `docker run`, not a command
+flags	prod-new/modules/service-elixir/scripts/tests/service-elixir-neuter.sh	--cpus, --user, --rm	347f262620c8#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/service-elixir/scripts/tests/service-elixir-neuter.sh	--cpus, --user, --rm	ac07be505abb#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/service-java/scripts/service-java-check.sh	--cpus, --user, --rm	1942e87ce500#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/service-java/scripts/service-java-check.sh	--cpus, --user, --rm	8ab7b4a3c5dc#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/service-java/scripts/service-java-check.sh	--cpus, --user, --rm	b84c31bffdbf#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/service-java/scripts/service-java-check.sh	--cpus, --user, --rm	c85a7ea20ac4#1	comment line mentioning `docker run`, not a command
+flags	prod-new/modules/service-java/scripts/service-java-check.sh	--cpus, --user, --rm	f35876401d71#1	comment line mentioning `docker run`, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user	0b1cbe7bc4cb#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user	0bb1bc2a13e6#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user	1bdb903b6cbc#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user	1ec2579621d2#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user	27ed569bbec5#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user	2a79ac1b7780#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user	2bd19dd11efc#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user	32a6a7e3d72f#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user	343c30b2a10f#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user	505af6c2bdd4#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user	6aa8b6dfe72f#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user	871de50a5211#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user	8e3ac49cf5a8#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user	f24e0d3be611#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user	f3459605b634#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user	f43f8206affc#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user, --rm	01a84c63eff7#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user, --rm	41e45a095eb5#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user, --rm	7243c6dc3f94#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#2	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#3	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#4	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#5	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#6	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#7	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#8	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#9	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user, --rm	8d85dc9c7ef4#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user, --rm	919e6fcac598#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user, --rm	e51840cc6a09#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user, --rm	e9e37bb9249b#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--cpus, --user, --rm	efc1ca45162e#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--user, --rm	36ee029cf41b#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh	--user, --rm	88d9d2d6ff68#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/service-kotlin-check.sh	--cpus, --user, --rm	1942e87ce500#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/service-kotlin/scripts/service-kotlin-check.sh	--cpus, --user, --rm	8ab7b4a3c5dc#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/service-kotlin/scripts/service-kotlin-check.sh	--cpus, --user, --rm	b84c31bffdbf#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/service-kotlin/scripts/service-kotlin-check.sh	--cpus, --user, --rm	c85a7ea20ac4#1	comment line mentioning `docker run`, not a command
+flags	prod-new/modules/service-kotlin/scripts/service-kotlin-check.sh	--cpus, --user, --rm	f35876401d71#1	comment line mentioning `docker run`, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-neuter.sh	--cpus, --user, --rm	8ee6ddbcde93#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-neuter.sh	--cpus, --user, --rm	cd68613cc387#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user	0b1cbe7bc4cb#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user	0bb1bc2a13e6#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user	1bdb903b6cbc#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user	1ec2579621d2#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user	27ed569bbec5#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user	2a79ac1b7780#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user	2bd19dd11efc#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user	32a6a7e3d72f#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user	343c30b2a10f#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user	505af6c2bdd4#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user	6aa8b6dfe72f#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user	871de50a5211#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user	8e3ac49cf5a8#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user	f24e0d3be611#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user	f3459605b634#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user	f43f8206affc#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user, --rm	01a84c63eff7#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user, --rm	41e45a095eb5#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user, --rm	7243c6dc3f94#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#2	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#3	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#4	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#5	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#6	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#7	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#8	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#9	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user, --rm	8d85dc9c7ef4#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user, --rm	919e6fcac598#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user, --rm	e51840cc6a09#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user, --rm	e9e37bb9249b#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--cpus, --user, --rm	efc1ca45162e#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--user, --rm	36ee029cf41b#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh	--user, --rm	88d9d2d6ff68#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-ruby/scripts/service-ruby-check.sh	--cpus, --user, --rm	310704c613bc#1	comment line mentioning `docker run`, not a command
+flags	prod-new/modules/service-ruby/scripts/service-ruby-check.sh	--cpus, --user, --rm	40340c4e886d#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/service-ruby/scripts/service-ruby-check.sh	--cpus, --user, --rm	ae5d0feeec0e#1	comment line mentioning `docker run`, not a command
+flags	prod-new/modules/service-ruby/scripts/service-ruby-check.sh	--cpus, --user, --rm	b84c31bffdbf#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	--cpus, --user, --rm	19afa2031e8a#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	--cpus, --user, --rm	23211d09f184#1	comment line mentioning `docker run`, not a command
+flags	prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	--cpus, --user, --rm	379d4440710a#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	--cpus, --user, --rm	48d08518e5a6#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	--cpus, --user, --rm	4fe9ac0621db#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	--cpus, --user, --rm	500f91c1023d#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	--cpus, --user, --rm	52bd5146a105#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	--cpus, --user, --rm	6592d5e4cd18#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	--cpus, --user, --rm	7410df6672f1#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	--cpus, --user, --rm	887b7d8f4130#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	--cpus, --user, --rm	8b19efc3959d#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	--cpus, --user, --rm	8bef9e49dabf#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	--cpus, --user, --rm	9259fa2700af#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	--cpus, --user, --rm	b3e66e8c18fb#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	--cpus, --user, --rm	d044d6391c87#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh	--cpus, --user, --rm	ea15baf51b02#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-rust/scripts/service-rust-check.sh	--cpus, --user, --rm	fb943594d406#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/service-rust/scripts/tests/service-rust-neuter.sh	--cpus, --user, --rm	aa2051447fb7#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/service-scala/scripts/service-scala-check.sh	--cpus, --user, --rm	1942e87ce500#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/service-scala/scripts/service-scala-check.sh	--cpus, --user, --rm	8ab7b4a3c5dc#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/service-scala/scripts/service-scala-check.sh	--cpus, --user, --rm	b84c31bffdbf#1	fixture/check text: a quoted string, regex or message about `docker run`, not a command
+flags	prod-new/modules/service-scala/scripts/service-scala-check.sh	--cpus, --user, --rm	c85a7ea20ac4#1	comment line mentioning `docker run`, not a command
+flags	prod-new/modules/service-scala/scripts/service-scala-check.sh	--cpus, --user, --rm	f35876401d71#1	comment line mentioning `docker run`, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user	0b1cbe7bc4cb#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user	0bb1bc2a13e6#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user	1bdb903b6cbc#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user	1ec2579621d2#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user	27ed569bbec5#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user	2a79ac1b7780#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user	2bd19dd11efc#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user	32a6a7e3d72f#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user	343c30b2a10f#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user	505af6c2bdd4#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user	6aa8b6dfe72f#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user	871de50a5211#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user	8e3ac49cf5a8#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user	f24e0d3be611#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user	f3459605b634#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user	f43f8206affc#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user, --rm	01a84c63eff7#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user, --rm	41e45a095eb5#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user, --rm	7243c6dc3f94#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#2	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#3	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#4	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#5	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#6	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#7	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#8	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user, --rm	86f13e538d37#9	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user, --rm	8d85dc9c7ef4#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user, --rm	919e6fcac598#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user, --rm	e51840cc6a09#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user, --rm	e9e37bb9249b#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--cpus, --user, --rm	efc1ca45162e#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--user, --rm	36ee029cf41b#1	mutation-fixture description text in a selftest, not a command
+flags	prod-new/modules/service-scala/scripts/tests/service-scala-selftest-core.sh	--user, --rm	88d9d2d6ff68#1	mutation-fixture description text in a selftest, not a command
+flags	scripts/template-workflow-pins.sh	--cpus, --user, --rm	ac90ec3f18d2#1	comment line mentioning `docker run`, not a command
