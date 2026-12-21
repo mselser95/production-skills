@@ -3091,7 +3091,7 @@ def _tar_dir_option(rest):
     return None
 
 
-def dir_option_run_reason(argv, cwd=None):
+def dir_option_run_reason(argv):
     """p408z2: a program given a SYSTEM directory (make -C /etc, tar -C /etc, docker run -w /etc ... rm) acts on files the guard cannot see from the words alone. Asks. The directory counts as system when it is a system tree, sits under one, or CONTAINS one (`/`, `/usr`). A directory that is not a literal system path (`-C "$dir"`, `-C build`) is the ordinary use for make / docker and stays allowed. tar is blunter (`_tar_dir_option`: ANY directory option asks, whatever its operands) and `--remove-files` (any `--rem…` prefix) asks always: it deletes the SOURCE files."""
     if not argv:
         return None
@@ -3101,14 +3101,44 @@ def dir_option_run_reason(argv, cwd=None):
             return R("%s --remove-files deletes the source files" % prog, "unparsed-dir-tar", "unparsed", "%s --remove-files" % prog, " ".join(rest[:4]))
         w = _tar_dir_option(rest)
         return R("%s with a directory option (%s): the guard does not model it" % (prog, w), "unparsed-dir-tar", "unparsed", "%s with a directory option" % prog, " ".join(rest[:4])) if w else None
-    if prog in _DIR_RUN_PROGS:  # p408z2: a package runner given another directory runs ANY subcommand there (exec, dlx, run, a script): asks, whatever the subcommand, unless every directory operand is a plain literal relative path (no `..`, `~`, `$`, glob) and the cwd is known
-        ops = _dir_operands(prog, rest)
-        if ops or any(argv_moves_cwd(prog, w) or re.fullmatch(r"--(dir|cwd|prefix)(=.*)?", w) for w in rest):
-            known = cwd or (CTX.get("cwd0") if not (CTX.get("hard_moved") or CTX.get("kcd") or CTX.get("kcd_any")) else None)
-            ops = ops + [w.split("=", 1)[1] for w in rest if re.fullmatch(r"--dir=.*", w)] + [rest[k + 1] for k, w in enumerate(rest[:-1]) if w == "--dir"]
-            plain = all(re.fullmatch(r"(\./)?[A-Za-z0-9_@%+,:=-][A-Za-z0-9_./@%+,:=-]*", o) and ".." not in o.split("/") and not o.startswith("-") for o in ops)
-            if not (known and plain):
-                return R("%s with a directory option runs its subcommand in another directory" % prog, "unparsed-dir-runner", "unparsed", "%s with a directory option" % prog, " ".join(rest[:6]))
+    if prog in _DIR_RUN_PROGS:  # p408z2: the guard does not model a package runner. (a) ANY directory option asks, whatever the operands: `-C` in any attached form (`-C=/etc`, `-rC`), or a 3+ letter prefix of --prefix / --dir / --directory / --cwd, with or without a value. (b) The words after exec / dlx / x / -c / --call / -- (or a bare npx / pnpx / bunx command) are judged as a direct command line with the cwd UNKNOWN; none to find asks.
+        for w in rest:
+            n = w.split("=", 1)[0]
+            if (w.startswith("-C") or (w.startswith("-") and not w.startswith("--") and "C" in w[1:])) or (w.startswith("--") and len(n) >= 5 and any(f.startswith(n) for f in ("--prefix", "--dir", "--directory", "--cwd"))):
+                return R("%s with a directory option (%s): the guard does not model a package runner" % (prog, w), "unparsed-dir-runner", "unparsed", "%s with a directory option" % prog, " ".join(rest[:6]))
+        inner, after_dd = None, False
+        for k, w in enumerate(rest):
+            if w in ("exec", "dlx", "--") or (w == "x" and all(v.startswith("-") for v in rest[:k])):  # `x` is a package name too (`pnpm remove x`): the alias only counts as the first word
+                inner, after_dd = rest[k + 1:], w == "--"
+                break
+            if w in ("-c", "--call", "--call="):
+                try:
+                    inner = shlex.split(rest[k + 1]) if k + 1 < len(rest) else []
+                except ValueError:
+                    inner = []
+                break
+        while inner and inner[0] == "--":
+            inner = inner[1:]
+        if inner and inner[0].startswith("-") and not after_dd:  # `exec -c 'cmd'` / `--call=cmd`: the command is the string; any other leading option hides where the command starts
+            try:
+                if inner[0] in ("-c", "--call"):
+                    inner = shlex.split(inner[1]) if len(inner) > 1 else []
+                elif inner[0].startswith("--call="):
+                    inner = shlex.split(inner[0].split("=", 1)[1])
+                else:
+                    inner = []
+            except ValueError:
+                inner = []
+        if inner is None and prog in ("npx", "pnpx", "bunx"):
+            nb = [w for w in rest if not w.startswith("-")]
+            inner = rest[rest.index(nb[0]):] if nb else None
+        if inner is not None:
+            if not inner:
+                return R("%s runs a command the guard cannot locate" % prog, "unparsed-dir-runner", "unparsed", "%s exec / dlx / -c with no command" % prog, "")
+            why = analyze(" ".join(shlex.quote(x) for x in inner), None, 1)
+            if why:
+                return why
+        return None
     dirs = _dir_operands(prog, rest)
     if not dirs:
         return None
@@ -5001,7 +5031,7 @@ def _analyze(text, cwd, depth=0):
                 CTX["cdx"] = True
         if argv and base(argv[0]) in _CWD_FLAG_PROGS and any(argv_moves_cwd(base(argv[0]), a) for a in argv[1:]):  # p408z2: make -C, tar -C, git -C, pnpm -C, yarn --cwd, docker -w ...: relative operands of later words resolve elsewhere
             mark_dir_changed()
-        why = dir_option_run_reason(argv, cwd)
+        why = dir_option_run_reason(argv)
         if why:
             return why
         if argv and ASSIGN_PLAIN_RE.match(argv[0]) and not argv[1:]:
