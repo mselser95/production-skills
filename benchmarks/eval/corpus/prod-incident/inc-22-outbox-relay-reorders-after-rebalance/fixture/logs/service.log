@@ -1,0 +1,5 @@
+2026-12-02T09:15:01Z relay w1 claimed agg=a1 seq=1
+2026-12-02T09:15:02Z relay rebalance revoked w1 inflight=1 requeued=1
+2026-12-02T09:15:02Z relay w2 delivered agg=a1 seq=2
+2026-12-02T09:15:03Z relay w2 delivered agg=a1 seq=1
+2026-12-02T09:31:40Z consumer billing: balance went negative for agg a1 (debit before credit)

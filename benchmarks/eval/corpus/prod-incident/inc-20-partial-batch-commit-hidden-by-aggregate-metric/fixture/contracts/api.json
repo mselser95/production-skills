@@ -1,0 +1,10 @@
+{
+ "capability": "ledger-batch-write",
+ "clauses": [
+  {
+   "id": "C-1",
+   "may_be_duplicate": false,
+   "note": "a batch is applied whole or not at all"
+  }
+ ]
+}

@@ -1,0 +1,1 @@
+2026-12-01 load-weekly: ok (fast sink, p99 12ms)

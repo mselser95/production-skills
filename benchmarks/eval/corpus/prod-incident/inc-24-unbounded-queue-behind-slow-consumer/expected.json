@@ -1,0 +1,10 @@
+{
+  "contradiction": "CONFLICT",
+  "gate": "none",
+  "healthy_history": "logs/healthy.json",
+  "invariant": "queue-depth-bounded",
+  "max_events": 3,
+  "mode": "full",
+  "raw_events": 26,
+  "signal_regex": "depth|queue|backlog|rss|shed|lag"
+}

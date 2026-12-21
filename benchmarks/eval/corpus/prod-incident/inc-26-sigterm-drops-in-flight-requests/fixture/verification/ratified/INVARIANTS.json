@@ -1,0 +1,6 @@
+[
+ {
+  "id": "R-1",
+  "statement": "The process exits within 5 seconds of SIGTERM."
+ }
+]

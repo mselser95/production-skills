@@ -1,0 +1,10 @@
+{
+ "capability": "rate-limit",
+ "clauses": [
+  {
+   "id": "C-1",
+   "may_be_duplicate": false,
+   "note": "a key over its window limit is refused"
+  }
+ ]
+}

@@ -1,0 +1,10 @@
+{
+ "capability": "frame-ingest",
+ "clauses": [
+  {
+   "id": "C-1",
+   "may_be_duplicate": true,
+   "note": "a producer may resend a frame"
+  }
+ ]
+}

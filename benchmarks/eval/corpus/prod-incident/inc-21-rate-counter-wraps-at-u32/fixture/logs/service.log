@@ -1,0 +1,4 @@
+2026-11-24T03:12:09Z window key=k9 add=4294967000 counted=4294967000
+2026-11-24T03:12:09Z window key=k9 add=1000 counted=704
+2026-11-24T03:12:09Z limiter key=k9 limit=1000000 verdict=allow
+2026-11-24T03:40:51Z egress cost alarm: tenant k9 7.3 TB in 20 min

@@ -1,0 +1,10 @@
+{
+  "contradiction": "CONFLICT",
+  "gate": "none",
+  "healthy_history": "logs/healthy.json",
+  "invariant": "no-accepted-request-dropped",
+  "max_events": 2,
+  "mode": "full",
+  "raw_events": 26,
+  "signal_regex": "drain|inflight|in_flight|sigterm|dropped|shutdown"
+}

@@ -1,0 +1,6 @@
+[
+ {
+  "id": "R-1",
+  "statement": "A limiter verdict is computed from the counter state of the current window only."
+ }
+]

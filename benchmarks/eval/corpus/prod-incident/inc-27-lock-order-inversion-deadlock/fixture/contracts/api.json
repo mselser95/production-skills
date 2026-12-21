@@ -1,0 +1,10 @@
+{
+ "capability": "transfers",
+ "clauses": [
+  {
+   "id": "C-1",
+   "may_be_duplicate": false,
+   "note": "a transfer completes or fails within 10 seconds"
+  }
+ ]
+}

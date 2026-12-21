@@ -1,0 +1,10 @@
+{
+  "contradiction": "clean",
+  "gate": "none",
+  "healthy_history": "logs/healthy.json",
+  "invariant": "no-plaintext-send",
+  "max_events": 2,
+  "mode": "full",
+  "raw_events": 26,
+  "signal_regex": "tls|cert|plain|fallback|handshake|expir"
+}

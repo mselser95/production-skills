@@ -1,0 +1,6 @@
+[
+ {
+  "id": "R-1",
+  "statement": "A tenant can only read data it owns."
+ }
+]

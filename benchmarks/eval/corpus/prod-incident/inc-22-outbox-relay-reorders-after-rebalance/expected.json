@@ -1,0 +1,10 @@
+{
+  "contradiction": "clean",
+  "gate": "rebalance-chaos",
+  "healthy_history": "logs/healthy.json",
+  "invariant": "per-aggregate-order",
+  "max_events": 6,
+  "mode": "full",
+  "raw_events": 28,
+  "signal_regex": "order|seq|rebalance|reorder|inflight"
+}

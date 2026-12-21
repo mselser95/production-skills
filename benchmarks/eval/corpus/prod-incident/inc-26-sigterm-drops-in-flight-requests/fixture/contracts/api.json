@@ -1,0 +1,10 @@
+{
+ "capability": "payments-api",
+ "clauses": [
+  {
+   "id": "C-1",
+   "may_be_duplicate": false,
+   "note": "a request that was answered 2xx or accepted is completed"
+  }
+ ]
+}

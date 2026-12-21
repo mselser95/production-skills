@@ -1,0 +1,5 @@
+2026-12-12T08:00:00Z deploy rollout web-7c started
+2026-12-12T08:00:03Z web-7c-1 got SIGTERM inflight=14
+2026-12-12T08:00:03Z web-7c-1 exit 0
+2026-12-12T08:00:03Z lb 14 upstream resets from web-7c-1
+2026-12-12T08:20:30Z support: 14 customers report a failed payment during the 08:00 deploy
