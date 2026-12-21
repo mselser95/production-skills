@@ -229,4 +229,4 @@ scripts/tests/skill-frontmatter-lint-selftest.sh	3
 scripts/tests/skill-impact-selftest.sh	3
 scripts/tests/validate-findings-selftest.sh	1
 scripts/tests/zizmor-check-selftest.sh	20
-scripts/tests/prepush-blind-suite-selftest.sh	8
+scripts/tests/prepush-blind-suite-selftest.sh	130
