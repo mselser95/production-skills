@@ -102,5 +102,41 @@ if [[ "$hdr" == 'gate-run: a_b_c exit=0 log='* ]]; then ok; else bad "label not 
 out="$(bash "$probe" --max-bytes 6 --label bound -- printf 'abcde\n')"
 if [[ "$out" == *'== tail'* ]]; then ok; else bad "output == max-bytes printed whole"; fi
 
+# MUTATION CASES: one planted change per copy of the probe; the key fixture of the rule it guards must go RED on the mutant.
+# A mutation whose anchor is not found exactly once, or that leaves the copy identical, FAILS loudly.
+mutant() { # name old new -> prints the mutated copy's path; nonzero (and a FAIL) when the anchor misses
+  local out="$tmp/mut-$1.sh"
+  if ! OLD="$2" NEW="$3" SRC="$probe" OUT="$out" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$probe" "$out"; then
+    bad "mutation '$1': anchor not found exactly once"; return 1
+  fi
+  printf '%s' "$out"
+}
+# 1. the CMD exit code is no longer propagated -> the exit-3 fixture (case 3) must notice
+m="$(mutant exit-swallowed 'exit "$rc"' 'exit 0')" && {
+  bash "$m" --label mutexit -- bash -c 'exit 3' >/dev/null 2>&1; rc=$?
+  if [ "$rc" != 3 ]; then ok; else bad "mutation exit-swallowed not RED (rc still 3)"; fi; }
+# 2. dedup removed -> the 5x repeated FAIL line (case 7) shows up 5 times
+m="$(mutant no-dedup "| awk '!seen[\$0]++'" "| cat")" && {
+  out="$(bash "$m" --label mutdedup -- bash -c "$LONG; for k in 1 2 3 4 5; do echo 'FAIL repeated'; done; exit 1")"
+  n="$(section "$out" | grep -c '^FAIL repeated$')"
+  if [ "$n" != 1 ]; then ok; else bad "mutation no-dedup not RED (still printed once)"; fi; }
+# 3. the 40-line failure cap widened -> 200 distinct FAIL lines (case 4) no longer cap at 40
+m="$(mutant cap-widened 'head -n 40' 'head -n 400')" && {
+  out="$(bash "$m" --label mutcap -- bash -c 'i=0; while [ $i -lt 200 ]; do echo "FAIL distinct $i"; i=$((i+1)); done; exit 1')"
+  n="$(section "$out" | grep -c '^FAIL distinct')"
+  if [ "$n" != 40 ]; then ok; else bad "mutation cap-widened not RED (still 40)"; fi; }
+# 4. boundary flipped (-lt -> -le) -> output of exactly --max-bytes is printed whole (case 13 must fail)
+m="$(mutant boundary-flipped '[ "$bytes" -lt "$max_bytes" ]' '[ "$bytes" -le "$max_bytes" ]')" && {
+  out="$(bash "$m" --max-bytes 6 --label mutbound -- printf 'abcde\n')"
+  if [[ "$out" != *'== tail'* ]]; then ok; else bad "mutation boundary-flipped not RED (still truncated)"; fi; }
+# 5. --tail 0 no longer refused -> a zero tail (case 9) would be accepted instead of exit 2
+m="$(mutant tail-zero-accepted '[ "$tail_n" -gt 0 ] || usage' ':')" && {
+  bash "$m" --tail 0 -- echo hi >/dev/null 2>&1 </dev/null; rc=$?
+  if [ "$rc" != 2 ]; then ok; else bad "mutation tail-zero-accepted not RED (still rc 2)"; fi; }
+
 if [ "$FAILS" -ne 0 ]; then echo "gate-run selftest: $FAILS of $CASES case(s) FAILED" >&2; exit 1; fi
 echo "gate-run selftest: ok -- $CASES case(s)"
