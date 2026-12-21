@@ -89,7 +89,7 @@ b_det() {
   done
   pem_pos=$(awk -F'\t' '$2=="pem"&&$3=="pos"' "$T/a/labels.tsv" | wc -l | tr -d ' ')
   check "pem is 38 percent of the positives" 46 "$pem_pos"   # round-half-up of 0.38*120 by largest remainder
-  check "the corpus holds only opaque case dirs" 0 "$(ls "$T/a/corpus" | grep -vc '^c[0-9]\{5\}$')"
+  check "the corpus holds only opaque case dirs" 0 "$(find "$T/a/corpus" -mindepth 1 -maxdepth 1 -exec basename {} \; | grep -vc '^c[0-9]\{5\}$')"
   check "labels sit outside the corpus the scanner sees" 0 "$(find "$T/a/corpus" -name 'labels*' | wc -l | tr -d ' ')"
   check "a repeat case carries the same value in 3 files" 1 "$(gen --out "$T/r" --seed 5 --n 300 >/dev/null; for d in "$T"/r/corpus/*/; do n=$(find "$d" -type f | wc -l | tr -d ' '); [[ $n -eq 3 ]] && { echo 1; break; }; done)"
   check "the carriers include html with an inline script" 1 "$(grep -rl '<script>' "$T/r/corpus" | head -1 | grep -c .)"
@@ -99,7 +99,7 @@ b_tree() {
   treefiles() { find "$hd" -type f; echo "$root/scripts/tests/secret-heldout-selftest.sh"; }
   nflag=0; while IFS= read -r f; do toy shape "$f" || nflag=$((nflag + 1)); done < <(treefiles)
   check "toy true-shape matcher flags no file of the committed tree" 0 "$nflag"
-  check "the toy DOES flag generated corpus files (the matcher is not blind)" 1 "$(n=0; for d in $(ls -d "$T"/a/corpus/*/ | head -40); do toy shape $(find "$d" -type f) || n=$((n + 1)); done; [[ $n -gt 8 ]] && echo 1 || echo 0)"
+  check "the toy DOES flag generated corpus files (the matcher is not blind)" 1 "$(n=0; for d in $(ls -d "$T"/a/corpus/*/ | head -40); do mapfile -t fl < <(find "$d" -type f); toy shape "${fl[@]}" || n=$((n + 1)); done; [[ $n -gt 8 ]] && echo 1 || echo 0)"
   if [[ -n "${GITLEAKS_BIN:-}" && -x "${GITLEAKS_BIN:-}" ]]; then
     check "pinned gitleaks finds nothing in the generator tree" 0 "$("$GITLEAKS_BIN" dir --no-banner --exit-code 1 --log-level error "$hd" >/dev/null 2>&1; echo $?)"
   else
@@ -396,6 +396,7 @@ b_tally() {
   fresh; r="$(tally "$D/t" "b_x b_y" b_x:2 2>&1 | grep -c 'b_y is defined but not')"
   check "tally: a defined block left out of the list is named and refused" 1 "$r"
   # every bash function-definition form is seen by defined_blocks, so an unlisted block in any form is refused
+  # shellcheck disable=SC1090 # $f is a function-definition file generated in the loop
   for form in 'function b_z {' 'function b_z() {' 'b_z () {' 'b_z(){'; do
     i=$((i + 1)); f="$D/def$i.sh"; printf '%s\n  :\n}\n' "$form" > "$f"
     fresh; r="$( . "$f"; tally "$D/t" "$(defined_blocks | grep -x b_z)" b_x:2 2>&1 | grep -c 'b_z is defined but not')"
