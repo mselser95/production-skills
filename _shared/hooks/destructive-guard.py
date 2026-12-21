@@ -1357,6 +1357,8 @@ def system_operand(t, trees=None, remote=False, lenient_rel=False, lenient_exp=F
     if unresolved_pattern(re.sub(r"\$\{[^}]*\}", "", e)):
         return "%s holds a brace list or extglob: the names it expands to are not known" % t
     cut = next((k for k, c in enumerate(e) if c in NONLIT), None)
+    if cut is not None and any(c[:1] in (".", "[") and any(x in c for x in "*?[") and fnmatch.fnmatchcase("..", c) for c in e[e.rfind("/", 0, cut) + 1:].split("/")):  # p408u: a glob component that can match `..` (`.?`, `.[.]`, `.*`) climbs like a literal one
+        return "%s climbs with a glob that can match `..` after a run-time expansion or pattern: the path it reaches is not known" % t
     if cut is not None and ".." in e[e.rfind("/", 0, cut) + 1:].split("/"):  # p408s4: a `..` in the part the cut discards (`/tmp/$X/../../etc`) climbs out of the literal prefix: ask, ahead of the remote and scratch branches
         return "%s climbs with `..` after a run-time expansion or pattern: the path it reaches is not known" % t
     if cut is not None:
@@ -1469,7 +1471,7 @@ _RSYNC_LONG_VALUED = frozenset("""--exclude --exclude-from --include --include-f
 --compare-dest --chmod --chown --usermap --groupmap --max-delete --max-size --min-size --block-size --modify-window --temp-dir --partial-dir --log-file
 --log-file-format --out-format --compress-level --compress-choice --skip-compress --bwlimit --timeout --contimeout --port --sockopts --address
 --password-file --info --debug --checksum-choice --checksum-seed --iconv --read-batch --write-batch --only-write-batch --outbuf --stop-after --stop-at
---time-limit --early-input --protocol --max-alloc --remote-option --copy-as""".split())
+--time-limit --early-input --protocol --max-alloc --remote-option --copy-as --log-format""".split())
 _RSYNC_LONG_WRITES = frozenset(("--backup-dir", "--link-dest", "--copy-dest", "--compare-dest", "--temp-dir", "--partial-dir", "--log-file", "--write-batch", "--only-write-batch"))
 
 
@@ -1591,6 +1593,8 @@ def check_ln(args):
                     break
         i += 1
     d = tdir if tdir is not None else (ops[-1] if len(ops) >= 2 else None)
+    if d is None and len(ops) == 1 and (unresolved_pattern(str(ops[0])) or any(c in NONLIT for c in str(ops[0]))):  # p408u: the lone operand is judged RAW before its basename is taken: a glob / brace / expansion names several words (`{/tmp/x,/etc}/passwd`, `/x/*`), ask
+        return R("ln with the operand %s (a glob, brace list or expansion: the names it makes are not known)" % ops[0], "found-ln-system", "found", "ln", str(ops[0]))
     if d is None and len(ops) == 1:  # p408s4: `ln -sf /x` creates ./x in the working directory
         d = "./" + (os.path.basename(str(ops[0]).rstrip("/")) or ".")
     why = system_operand(d, lenient_rel=not force, lenient_exp=not force) if d is not None else None  # p408s3: without force the link is still a NEW file in a system tree
@@ -1615,6 +1619,8 @@ def check_rsync(args):
     _ops, _writes, _odd, ro, dry = copy_operands("rsync", args)
     if ro:  # p408s4: the remote side's own options run even in a dry run: asked before the dry-run exemption
         return R("rsync with -M / --remote-option (the remote side's own options are not modelled)", "found-copy-system", "found", "rsync", _odd or "")
+    if _odd is not None and not ro:  # p408u: the dry-run exemption holds only when the whole option line parsed (an option not understood may be anything)
+        dry = False
     if dry:  # p408s4: a real `n` flag letter or a standalone --dry-run, not an `n` that is an option value
         return None
     for lf in sorted(longs):

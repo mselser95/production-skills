@@ -3290,6 +3290,81 @@ if ! printf '%s\n' "$fail38" | grep -q '^BAD\|Traceback' && (( n38 == 37 )); the
   pass=$((pass+n38)); echo "  ok    p408s4 literal-prefix ..: a .. after the cut asks (local, scratch, remote), rsync dry-run only by a real n flag or standalone --dry-run and -M / --remote-option asked before it, single-operand ln judged as ./basename: $n38 cases (4 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408s4 ($n38 ok): $(printf '%s\n' "$fail38" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
+# p408u: review of p408s (291b5ef3), each silent on the merged tree before the fix. (1) a single-operand `ln` took the operand's basename BEFORE judging it, so `ln -sf {/tmp/x,/etc}/passwd` and
+# `ln -sf /x/*` (several names) slipped through: the raw operand is judged first (a glob, brace list or expansion asks). (2) the rsync dry-run exemption fired although an option was not understood
+# (`--dry-run --unknown-opt --delete`): it holds only when the whole option line parsed; `--log-format` is a valued long option. (3) a glob component after the cut that can match `..` (`/tmp/.?/etc`,
+# `.[.]`, `.*`) climbs like a literal `..`: ask. Each group: its asks, its controls, and a mutation that turns it silent.
+fail39=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1], sys.argv[2]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg39_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg39_m%d" % k[0])
+muts = [
+    ([('    if d is None and len(ops) == 1 and (unresolved_pattern(', '    if False and (unresolved_pattern(')], P, ["ln -sf {/tmp/x,/etc}/passwd", "ln -sf /x/*", "ln -sf /x/$F", "ln -s /x/?"]),
+    ([('    if _odd is not None and not ro:  # p408u', '    if False:  # p408u')], P, ["rsync --dry-run --unknown-opt --delete a/ /etc/", "rsync -n --bogus --delete a/ b/"]),
+    ([('    if cut is not None and any(c[:1] in (".", "[") and any(', '    if False and any(c[:1] in (".", "[") and any(')], P, ["rsync -a a/ /tmp/.?/etc/passwd", "chmod 000 /tmp/.[.]/etc/passwd", "scp x h:/tmp/.*/etc/passwd", "chmod 000 /tmp/.?/etc/passwd", "ln -sf a /tmp/[.][.]/etc/passwd"]),
+]
+for pairs, cwd, cmds in muts:
+    m = mutant(*pairs)
+    n = sum(1 for c in cmds if m.decide(c, cwd) is None)
+    print("%s mutation %s turns %d of %d row(s) silent" % ("OK" if n == len(cmds) else "BAD", pairs[0][0].strip()[:40], n, len(cmds)))
+# a mutation that turns controls into ASKS (the option table loses --log-format)
+m = mutant((' --copy-as --log-format"""', ' --copy-as"""'))
+cmds = ["rsync -n --log-format %n a/ /tmp/b/", "rsync --dry-run --log-format=%n --delete a/ b/"]
+n = sum(1 for c in cmds if m.decide(c, P) is not None)
+print("%s mutation --log-format removed turns %d of %d control(s) into asks" % ("OK" if n == len(cmds) else "BAD", n, len(cmds)))
+asks = r"""
+ln -sf {/tmp/x,/etc}/passwd
+ln -sf /x/*
+ln -sf /x/$F
+ln -s /x/?
+ln -sf /x/[ab]
+rsync --dry-run --unknown-opt --delete a/ /etc/
+rsync -n --bogus --delete a/ b/
+rsync -a a/ /tmp/.?/etc/passwd
+rsync -a a/ /tmp/.[.]/etc/passwd
+rsync -a a/ /tmp/.*/etc/passwd
+chmod 000 /tmp/.?/etc/passwd
+chmod 000 /tmp/.[.]/etc/passwd
+scp x h:/tmp/.*/etc/passwd
+ln -sf a /tmp/[.][.]/etc/passwd
+""".strip().split("\n")
+allows = r"""
+ln -sf /x/y
+ln -s /x/y
+rsync -n --log-format %n a/ /tmp/b/
+rsync --dry-run --log-format=%n --delete a/ b/
+rsync -n -a --delete a/ b/
+chmod 644 /tmp/.x*/y
+chmod 644 /tmp/*/y
+chmod 644 /tmp/.a?/y
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n39=$(printf '%s\n' "$fail39" | grep -c '^OK ')
+if ! printf '%s\n' "$fail39" | grep -q '^BAD\|Traceback' && (( n39 == 26 )); then
+  pass=$((pass+n39)); echo "  ok    p408u review of p408s: a lone ln operand judged raw (glob / brace / expansion asks), rsync dry-run only when every option parsed (+ --log-format), a glob that matches .. after the cut asks"
+else bad=$((bad+1)); echo "  FAIL  p408u ($n39 ok): $(printf '%s\n' "$fail39" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
 echo "destructive-guard selftest: ok -- $pass case(s)"
