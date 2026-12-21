@@ -46,21 +46,21 @@ stat() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[3]))[sys.
 runb() { python3 -I -B "${RUNPY:-$B/run.py}" "$T/a" "sh $1 {file}" --json "$2" > "$2.txt" 2>&1; }
 
 runb "$T/perfect.sh" "$T/p.json"
-[[ "$(stat hex64_json rate "$T/p.json")" == 1.0 && "$(stat decoy_digest rate "$T/p.json")" == 0.0 ]]; check "perfect scanner: recall 1 on a class, 0 false positives" $?
+ok=0; [[ "$(stat hex64_json rate "$T/p.json")" == 1.0 && "$(stat decoy_digest rate "$T/p.json")" == 0.0 ]] || ok=1; check "perfect scanner: recall 1 on a class, 0 false positives" "$ok"
 python3 -I - "$T/p.json" <<'PY'; check "perfect scanner: every leak class recall 1, every decoy class 0" $?
 import json, sys
 r = json.load(open(sys.argv[1]))
 sys.exit(0 if all(s["rate"] == (1.0 if s["label"] == "leak" else 0.0) and s["errors"] == 0 for s in r.values()) else 1)
 PY
 runb "$T/missjson.sh" "$T/m.json"
-[[ "$(stat hex64_json rate "$T/m.json")" == 0.0 && "$(stat hex64_env rate "$T/m.json")" == 1.0 ]]; check "a scanner that misses one class: that class recall 0, a neighbour class still 1" $?
+ok=0; [[ "$(stat hex64_json rate "$T/m.json")" == 0.0 && "$(stat hex64_env rate "$T/m.json")" == 1.0 ]] || ok=1; check "a scanner that misses one class: that class recall 0, a neighbour class still 1" "$ok"
 grep -q 'hex64_json .* 0.000' "$T/m.json.txt"; check "the table shows the missed class with 0.000" $?
 runb "$T/flagall.sh" "$T/f.json"
-[[ "$(stat decoy_commit flagged "$T/f.json")" == 8 && "$(stat decoy_lockfile rate "$T/f.json")" == 1.0 ]]; check "a scanner that flags decoys: false positives reported per decoy class" $?
+ok=0; [[ "$(stat decoy_commit flagged "$T/f.json")" == 8 && "$(stat decoy_lockfile rate "$T/f.json")" == 1.0 ]] || ok=1; check "a scanner that flags decoys: false positives reported per decoy class" "$ok"
 grep -q 'decoy false positives 48/48' "$T/f.json.txt"; check "the table's overall line counts the decoy false positives" $?
 runb "$T/broken.sh" "$T/e.json"
-[[ "$(stat hex64_env errors "$T/e.json")" == 8 && "$(stat hex64_env rate "$T/e.json")" == 0.0 && "$(stat decoy_txid flagged "$T/e.json")" == 0 ]]; check "a scanner that errors: counted as errors, a miss on a leak, never a false positive" $?
-python3 -I -B "$B/run.py" "$T/a" "sh $T/perfect.sh" >/dev/null 2>&1; [[ $? == 2 ]]; check "a template without {file} is refused (rc 2)" $?
+ok=0; [[ "$(stat hex64_env errors "$T/e.json")" == 8 && "$(stat hex64_env rate "$T/e.json")" == 0.0 && "$(stat decoy_txid flagged "$T/e.json")" == 0 ]] || ok=1; check "a scanner that errors: counted as errors, a miss on a leak, never a false positive" "$ok"
+rc=0; python3 -I -B "$B/run.py" "$T/a" "sh $T/perfect.sh" >/dev/null 2>&1 || rc=$?; ok=0; [[ $rc == 2 ]] || ok=1; check "a template without {file} is refused (rc 2)" "$ok"
 
 # MUTATION of the scoring: each edit of run.py must turn the perfect-scanner check RED
 perfect_ok() {
