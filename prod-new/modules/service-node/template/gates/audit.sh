@@ -9,7 +9,7 @@ unit="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$unit/gates/image-lock.sh"
 OSV_IMAGE="$(image_ref "$unit" OSV_IMAGE)"
 [ -s "$unit/pnpm-lock.yaml" ] || { echo "audit: no pnpm-lock.yaml" >&2; exit 1; }
-cfg="$(mktemp)"; cidd="$(mktemp -d "${TMPDIR:-/tmp}/audit.XXXXXX")"; name="${IN_NODE_NAME:-in-node-$$}-audit"
+cfg="$(mktemp "${TMPDIR:-/tmp}/audit.XXXXXX")"; cidd="$(mktemp -d "${TMPDIR:-/tmp}/audit.XXXXXX")"; name="${IN_NODE_NAME:-in-node-$$}-audit"
 # `timeout` kills only the docker client: remove the container THIS run created, by id from --cidfile (never by name: it may be someone else's)
 cleanup() {
   if [ -s "$cidd/cid" ]; then

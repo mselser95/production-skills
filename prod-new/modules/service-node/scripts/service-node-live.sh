@@ -6,7 +6,7 @@
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 t="$here/template"
-work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
+work="$(mktemp -d "${TMPDIR:-/tmp}/service-node-live.XXXXXX")"; trap 'rm -rf "$work"' EXIT
 export IN_NODE_NAME="${IN_NODE_NAME:-sn-live}" IN_NODE_TIMEOUT=150
 green() { "$t/gates/in-node.sh" sh -c "pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile --reporter=silent && $1" >"$work/out" 2>&1; }
 echo "== green: check, native-run, live"
