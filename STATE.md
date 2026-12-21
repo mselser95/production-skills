@@ -4419,3 +4419,30 @@ Source: `landing-train-v2.md` lines added after Batch 101 (p465 onward, plus the
 - Owner-pending (landing-train-v2):
   - The clickhouse/sqlserver anchors patch, `tmp/p486-owner-pending.patch`.
   - The archive-selftest needs the pinned gitleaks 8.21.2; it is red with brew's 8.30.1 on PATH.
+
+## Batch 103 (2026-12-21) — master green, landing train v13/v14 in progress, env-loader scope boundary
+Source: `landing-train-v2.md` lines from TRAIN v12 onward; nothing is pushed by this batch. (landing-train-v2)
+- Master green: 77d2d54d, CI run 50784995443. The red master from 388940f0 was cleared WITHOUT `.github`, by a verified stub-exit allow row. The p347 `pr.yaml` provenance hazard is still owner-only. (landing-train-v2)
+- Landing train v13/v14 (46 rows) is IN PROGRESS; it has NOT landed. Each stop was a real gate catch: (landing-train-v2)
+  - bash4-scan `declare -A`: fixed by p405 277bf2bb and p423 fc328098.
+  - Stale shell-diff known-bypass rows, because the guard closed X01/X06/X10: f715089d.
+  - A missing countable summary: f77b51f2.
+  - 73 unexplained pinned-tool mentions: 7aad0cd1.
+  - A p493 false positive on the template `go list`: being reverted.
+- Env-loader family declared a scope boundary (ADR-0004, p519 8fdcdceb); p516d stopped. (landing-train-v2)
+  - p518 on 573ae5da: 672 shapes, 0 regressions, but unbounded misses remain (runtime-built names, `declare -n`, `printf -v`, sourced files, other tools, python os.environ).
+  - 13 of 100 benign dev commands newly ask. A static guard cannot win this family; the sandbox covers it (ADR-0002).
+- Rejected: p526. The scanner must follow symlinks because upload-artifact does; not following would miss uploaded secrets. (landing-train-v2)
+- Fixes and findings: (landing-train-v2)
+  - zizmor `rm -rf` wipe bug, also on master (zizmor-check.sh:49): fixed on p481 b209b5cb.
+  - p493 66803692 found a false-green in `gap-report-consistency.sh` (selftest 56/0).
+  - p482 c2fc5313: SIGTERM temp cleanup and dir-destination skip, 26 cases.
+  - p470 0b0c2ba3: ADR-0005 Outcome section.
+  - p525 33379f4d: evidence-record mktemp.
+  - p527 3cc5b203: papers on metamorphic testing and fuzzing of security filters.
+- Validations: p504, p505, p506, p507, p530, p531, p532, p518. Latency at the final guard (p533, 573ae5da): warm p50 0.215 ms (master 0.043), p99 2.27 ms, cold 63.5 ms (master 31.1). (landing-train-v2)
+- Owner-pending: (landing-train-v2)
+  - The `pr.yaml` provenance hunk (p347).
+  - `secret-rules` :114 and 7bee6f8a; the scanner p424 is held back.
+  - The clickhouse/sqlserver anchors.
+  - The env-loader rule acceptance.
