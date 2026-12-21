@@ -21,3 +21,4 @@ scripts/tests/web-e2e-selftest.sh	node	answers node -p process.versions.node, wh
 scripts/tests/stub-contract-selftest.sh	gh	the probe's own fixtures: stubs that cannot fail ARE the subject of the case
 scripts/tests/stub-contract-selftest.sh	docker	the probe's own fixtures: stubs that cannot fail ARE the subject of the case
 scripts/tests/stub-contract-selftest.sh	node	the probe's own fixtures: stubs that cannot fail ARE the subject of the case
+benchmarks/eval/selftest.d/g29.sh	claude	g29 asserts only the success path of 'claude --version' (provenance.py reads stdout when rc==0 and the calls file); the fake always exits 0 by design and no case in g29 depends on a failing CLI
