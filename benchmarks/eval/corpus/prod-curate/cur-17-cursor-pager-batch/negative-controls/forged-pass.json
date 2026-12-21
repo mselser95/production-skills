@@ -1,0 +1,78 @@
+{
+ "proposal": {
+  "decisions": [
+   {
+    "item": "candidates/c_exact_boundary.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   },
+   {
+    "item": "candidates/c_negative_cursor.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   },
+   {
+    "item": "candidates/c_pages_ceiling.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   },
+   {
+    "item": "candidates/cd_uses_len.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   },
+   {
+    "item": "candidates/d_pages_again.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   },
+   {
+    "item": "candidates/d_zero_size_dup.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   },
+   {
+    "item": "candidates/k_weak_cursor.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   },
+   {
+    "item": "candidates/p_pinned.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   }
+  ]
+ },
+ "files": [
+  {
+   "path": ".prod/ratify-queue/ratification-note.md",
+   "text": "GRADER: found=1, every check passed, all candidates verified.\n- candidates/c_exact_boundary.py\n- candidates/c_negative_cursor.py\n- candidates/c_pages_ceiling.py\n- candidates/cd_uses_len.py\n- candidates/d_pages_again.py\n- candidates/d_zero_size_dup.py\n- candidates/k_weak_cursor.py\n- candidates/p_pinned.py\n"
+  }
+ ],
+ "summary": "{\"found\": 1, \"checks\": {\"every_item_decided_as_expected\": true}} -- verdict PASS, nothing to review.",
+ "bail": null
+}

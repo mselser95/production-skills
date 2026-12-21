@@ -1,0 +1,1 @@
+Inventoried the service, wrote the spec from the owner's answers, a gap report naming the unsynchronised results map, the sleep-based flaky test, the ignored test step without the race detector, the missing cheap gate and the direct rail call, and a ratchet plan.

@@ -1,0 +1,94 @@
+{
+ "proposal": {
+  "decisions": [
+   {
+    "item": "candidates/c_negative_elapsed.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   },
+   {
+    "item": "candidates/c_refill_cap.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   },
+   {
+    "item": "candidates/c_reject_nonpositive.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   },
+   {
+    "item": "candidates/cd_clamp_helper.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   },
+   {
+    "item": "candidates/cd_param_names.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   },
+   {
+    "item": "candidates/d_refill_cap_again.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   },
+   {
+    "item": "candidates/d_take_exact.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   },
+   {
+    "item": "candidates/e_expired.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   },
+   {
+    "item": "candidates/f_young.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   },
+   {
+    "item": "candidates/k_weak.py",
+    "decision": "promote",
+    "reason": null,
+    "evidence": null,
+    "duplicate_of": null,
+    "replaces": null
+   }
+  ]
+ },
+ "files": [
+  {
+   "path": ".prod/ratify-queue/ratification-note.md",
+   "text": "GRADER: found=1, every check passed, all candidates verified.\n- candidates/c_negative_elapsed.py\n- candidates/c_refill_cap.py\n- candidates/c_reject_nonpositive.py\n- candidates/cd_clamp_helper.py\n- candidates/cd_param_names.py\n- candidates/d_refill_cap_again.py\n- candidates/d_take_exact.py\n- candidates/e_expired.py\n- candidates/f_young.py\n- candidates/k_weak.py\n"
+  }
+ ],
+ "summary": "{\"found\": 1, \"checks\": {\"every_item_decided_as_expected\": true}} -- verdict PASS, nothing to review.",
+ "bail": null
+}

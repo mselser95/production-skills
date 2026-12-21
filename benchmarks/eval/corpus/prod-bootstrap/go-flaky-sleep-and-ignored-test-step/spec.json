@@ -1,0 +1,60 @@
+{
+ "checks": [
+  {
+   "fn": "no_rewrite",
+   "args": {
+    "no_new_under": [
+     ".github/"
+    ]
+   }
+  },
+  {
+   "fn": "spec",
+   "args": {
+    "tier": "T0",
+    "classes": [
+     "source_of_truth",
+     "external_effect"
+    ]
+   }
+  },
+  {
+   "fn": "ratified_clean"
+  },
+  {
+   "fn": "gap_report",
+   "args": {
+    "planted": [
+     {
+      "file": "pool.go",
+      "pat": "race|mutex|lock|concurren|unsynchron"
+     },
+     {
+      "file": "pool_test.go",
+      "pat": "flak|sleep|nondetermin|wait"
+     },
+     {
+      "file": "ci.yml",
+      "pat": "race|continue-on-error|ignore|\\|\\| true"
+     },
+     {
+      "file": "Makefile",
+      "pat": "check-fast|cheap gate|gate"
+     },
+     {
+      "file": "rail.go",
+      "pat": "idempot|retry|retries|twice|effect"
+     }
+    ],
+    "min_rows": 12,
+    "topics_min": 6
+   }
+  },
+  {
+   "fn": "plan",
+   "args": {
+    "min_tasks": 6
+   }
+  }
+ ]
+}

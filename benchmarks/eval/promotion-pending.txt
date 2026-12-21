@@ -1,2 +1,10 @@
 # promotion-pending.txt -- <corpus-task> <expiry YYYY-MM-DD>: a heldout task whose DEV bare-arm probe is running.
 # While unexpired it may carry "legacy" (or no record). On/after the expiry the check FAILS. Remove the line when the record lands.
+prod-bootstrap/py-ci-lint-only-no-test-lane	2027-01-20
+prod-bootstrap/node-mutable-actions-no-metrics	2027-01-20
+prod-bootstrap/go-flaky-sleep-and-ignored-test-step	2027-01-20
+prod-bootstrap/py-batch-no-rollback-floating-image	2027-01-20
+prod-curate/cur-15-token-bucket-batch	2027-01-20
+prod-curate/cur-16-invoice-total-batch	2027-01-20
+prod-curate/cur-17-cursor-pager-batch	2027-01-20
+prod-curate/cur-18-retry-policy-batch	2027-01-20

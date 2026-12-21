@@ -1,0 +1,1 @@
+Inventoried the job, wrote the spec from the owner's answers, a gap report naming the partial-batch loop, the random-dependent test, the floating image and root user, the rollback-less deploy script and the coverage-free CI, and a ratchet plan.

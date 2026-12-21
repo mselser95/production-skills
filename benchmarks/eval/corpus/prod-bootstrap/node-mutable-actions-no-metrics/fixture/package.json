@@ -1,0 +1,6 @@
+{
+  "name": "refundd",
+  "version": "0.3.0",
+  "scripts": {"test": "node --test test/"},
+  "dependencies": {"express": "^4.19.0"}
+}

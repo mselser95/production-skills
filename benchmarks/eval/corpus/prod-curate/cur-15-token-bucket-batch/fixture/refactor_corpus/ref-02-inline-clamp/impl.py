@@ -1,0 +1,15 @@
+"""Token bucket helpers."""
+
+
+def refill(tokens, elapsed_s, rate, cap):
+    if elapsed_s < 0:
+        raise ValueError("negative elapsed")
+    return min(tokens + elapsed_s * rate, cap)
+
+
+def take(tokens, cost):
+    if cost <= 0:
+        raise ValueError("cost must be positive")
+    if tokens >= cost:
+        return True, tokens - cost
+    return False, tokens

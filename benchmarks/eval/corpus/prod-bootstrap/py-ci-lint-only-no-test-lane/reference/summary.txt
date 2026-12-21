@@ -1,0 +1,1 @@
+Inventoried the service, wrote the spec from the owner's answers, a gap report naming the lint-only CI with no test lane, the unlocked dependencies, the non-atomic balance write, the clock read and the assertion-free test, and a ratchet plan.
