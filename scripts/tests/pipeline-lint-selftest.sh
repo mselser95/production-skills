@@ -103,17 +103,37 @@ open(dst, "w").write(pat.sub('(lambda *a: None)("%s",' % rule, s))
 PY
 }
 pass() { local rc; SCRIPT="$T/mutant.py" rc=$(run); check "$2: with rule [$1] disabled the broken fixture passes (the case is RED because of it)" 0 "$rc"; }
+b0=$bad
 mk; mut gate-retry; sub 'retry: prod-x.one, ' ''; pass gate-retry "removed retry target"
+[[ $bad -eq $b0 ]] && echo "MUTATION-RED: gate-retry"
+b0=$bad
 mk; mut gate-bound; sub ', max_iterations: 3' ''; pass gate-bound "removed bound"
+[[ $bad -eq $b0 ]] && echo "MUTATION-RED: gate-bound"
+b0=$bad
 mk; mut consumes; sub 'consumes: [doc]' 'consumes: [doc, late]'; pass consumes "artifact produced only downstream"
+[[ $bad -eq $b0 ]] && echo "MUTATION-RED: consumes"
+b0=$bad
 mk; mut reachable; sub '  - {id: prod-x.three, skill: prod-x, consumes: [late], exit: true}   # prod-x/SKILL.md:3' '  - {id: prod-x.three, skill: prod-x, consumes: [late], exit: true}   # prod-x/SKILL.md:3
   - {id: prod-x.lost, skill: prod-x, exit: true}   # prod-x/SKILL.md:3'; pass reachable "unreachable stage"
+[[ $bad -eq $b0 ]] && echo "MUTATION-RED: reachable"
+b0=$bad
 mk; mut dead-end; sub ', exit: true}' '}'; pass dead-end "dead end"
+[[ $bad -eq $b0 ]] && echo "MUTATION-RED: dead-end"
+b0=$bad
 mk; mut format-exists; sub '{id: doc, format: a}' '{id: doc, format: nope}'; pass format-exists "missing format"
+[[ $bad -eq $b0 ]] && echo "MUTATION-RED: format-exists"
+b0=$bad
 mk; mut skill-exists; sub 'skill: prod-x, consumes: [late]' 'skill: prod-gone, consumes: [late]'; pass skill-exists "missing skill"
+[[ $bad -eq $b0 ]] && echo "MUTATION-RED: skill-exists"
+b0=$bad
 mk; mut refs; sub 'produces: [doc, sel]' 'produces: [doc, sel, undeclared]'; pass refs "undeclared artifact"
+[[ $bad -eq $b0 ]] && echo "MUTATION-RED: refs"
+b0=$bad
 mk; mut cited; sub 'SKILL.md:4' 'SKILL.md:99'; pass cited "bad citation"
+[[ $bad -eq $b0 ]] && echo "MUTATION-RED: cited"
+b0=$bad
 mk; mut known; sub '{id: late}' '{id: late, known: "format-exists F1"}'; pass known "stale known"
+[[ $bad -eq $b0 ]] && echo "MUTATION-RED: known"
 for r in gate-retry gate-bound consumes reachable dead-end format-exists skill-exists refs cited known; do
   mk; mut "$r"; check "clean fixture stays green under the [$r] mutant" 0 "$(SCRIPT="$T/mutant.py" run)"
 done

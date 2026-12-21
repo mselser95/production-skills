@@ -704,6 +704,7 @@ for name, text in mutants.items():
         continue
     r = problems(text, execute=ex)
     check("mutant RED: %s" % name, r != [], "(stayed green)")
+    if r != []: print("MUTATION-RED: %s" % name)
 
 print("pr-workflow-graph-selftest: %d ok, %d failed" % (ok, fail))
 sys.exit(1 if fail else 0)

@@ -336,7 +336,9 @@ check "list-stale: the same suite with its need met and no stamp is stale (refre
 sed 's/if \[\[ "\$strc" == 4 \]\]; then printf .deferred/if [[ "$strc" == 4 ]]; then printf '"'"'stale/' "$root/scripts/prepush-guard.sh" > "$T/pg-lsmut.sh"
 cmp -s "$root/scripts/prepush-guard.sh" "$T/pg-lsmut.sh" && { echo "FAIL: list-stale mutation did not change the guard"; FAILED=$((FAILED+1)); }
 cp "$F2/scripts/prepush-guard.sh" "$T/pg-real.sh"; cp "$T/pg-lsmut.sh" "$F2/scripts/prepush-guard.sh"
+f0=$FAILED
 check "list-stale MUTATION deferred printed as stale again (RED)" "stale	$SQ" "$(ls_of zz-no-such-tool-for-this-host)"
+[ "$FAILED" -eq "$f0" ] && echo "MUTATION-RED: list-stale-deferred"
 cp "$T/pg-real.sh" "$F2/scripts/prepush-guard.sh"
 
 check "replay: the eval weights table changed selects the prepush-budget selftest that counts the eval parts (e8ff9e6e)" "yes" "$(has "$T/plan.evp" 'prepush-budget-selftest.sh')"

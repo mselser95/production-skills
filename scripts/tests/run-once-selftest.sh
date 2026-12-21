@@ -417,18 +417,26 @@ check "ALLOW_EXTRA: EVIDENCE_MAX_AGE=5 in the caller's environment never reaches
 check "ALLOW: EVIDENCE_IN_GATE is on the allowlist (the clean start keeps it for a nested recorder)" 1 "$(grep -c '^  EVIDENCE_IN_GATE  ' "$root/scripts/run-once.sh")"
 mkcopy mut-marker gatemarker '  :'
 check "mutation (marker not forced into the gate): the file differs from the control" "differs" "$(cmp -s "$T/m/ctl/scripts/run-once.sh" "$T/m/mut-marker/scripts/run-once.sh" && echo same || echo differs)"
+f0=$FAILED
 check "mutation (marker not forced into the gate): the marker battery goes RED" "red" "$([ "$(marker_battery "$T/m/mut-marker")" != "1 1 1 1" ] && echo red || echo green)"
+[ "$FAILED" -eq "$f0" ] && echo "MUTATION-RED: marker-not-forced"
 mkcopy mut-extra allowextra '  for n in "${ALLOW[@]}" ${ALLOW_EXTRA[@]+"${ALLOW_EXTRA[@]}"}; do'
 check "mutation (build_env merges ALLOW_EXTRA): the file differs from the control" "differs" "$(cmp -s "$T/m/ctl/scripts/run-once.sh" "$T/m/mut-extra/scripts/run-once.sh" && echo same || echo differs)"
+f0=$FAILED
 check "mutation (build_env merges ALLOW_EXTRA): EVIDENCE_MAX_AGE reaches the gate: RED" "red" "$([ "$(extra_battery "$T/m/mut-extra")" != "unset unset" ] && echo red || echo green)"
+[ "$FAILED" -eq "$f0" ] && echo "MUTATION-RED: allow-extra-merged"
 mkcopy mut-linttmo linttmo '  # (LINT_FILE_TIMEOUT entry removed)'
 check "ALLOW: LINT_FILE_TIMEOUT=7 set by the caller reaches a gate (control copy)" "7" "$(seen_by_gate "$T/m/ctl" LINT_FILE_TIMEOUT LINT_FILE_TIMEOUT=7)"
 check "mutation (LINT_FILE_TIMEOUT off the allowlist): the file differs from the control" "differs" "$(cmp -s "$T/m/ctl/scripts/run-once.sh" "$T/m/mut-linttmo/scripts/run-once.sh" && echo same || echo differs)"
+f0=$FAILED
 check "mutation (LINT_FILE_TIMEOUT off the allowlist): the gate no longer sees it: RED" "red" "$([ "$(seen_by_gate "$T/m/mut-linttmo" LINT_FILE_TIMEOUT LINT_FILE_TIMEOUT=7)" != 7 ] && echo red || echo green)"
+[ "$FAILED" -eq "$f0" ] && echo "MUTATION-RED: lint-file-timeout-off-allowlist"
 mkcopy mut-lintjobs lintjobs '  # (LINT_JOBS entry removed)'
 check "ALLOW: LINT_JOBS=3 set by the caller reaches a gate (control copy)" "3" "$(seen_by_gate "$T/m/ctl" LINT_JOBS LINT_JOBS=3)"
 check "mutation (LINT_JOBS off the allowlist): the file differs from the control" "differs" "$(cmp -s "$T/m/ctl/scripts/run-once.sh" "$T/m/mut-lintjobs/scripts/run-once.sh" && echo same || echo differs)"
+f0=$FAILED
 check "mutation (LINT_JOBS off the allowlist): the gate no longer sees it: RED" "red" "$([ "$(seen_by_gate "$T/m/mut-lintjobs" LINT_JOBS LINT_JOBS=3)" != 3 ] && echo red || echo green)"
+[ "$FAILED" -eq "$f0" ] && echo "MUTATION-RED: lint-jobs-off-allowlist"
 check "ALLOW: LINT_SEVERITY stays OFF the allowlist (it can weaken the lint gate)" "unset" "$(seen_by_gate "$T/m/ctl" LINT_SEVERITY LINT_SEVERITY=error)"
 
 
@@ -443,7 +451,9 @@ py_tree() { # DIR: run a suite that imports pm.py from the tree through DIR's ru
 check "bytecode: a suite that imports a python module from the tree leaves it clean" "clean" "$(py_tree "$T/m/ctl")"
 mkcopy mut-nobc nobytecode '  :'
 check "mutation (PYTHONDONTWRITEBYTECODE not forced): the file differs from the control" "differs" "$(cmp -s "$T/m/ctl/scripts/run-once.sh" "$T/m/mut-nobc/scripts/run-once.sh" && echo same || echo differs)"
+f0=$FAILED
 check "mutation (PYTHONDONTWRITEBYTECODE not forced): the importing suite goes unstable: RED" "unstable" "$(py_tree "$T/m/mut-nobc")"
+[ "$FAILED" -eq "$f0" ] && echo "MUTATION-RED: bytecode-not-forced"
 fresh nm; NMOUT="$T/nm.err"
 ro nm1 -- bash -c 'echo made > dirtied-by-suite.txt' >/dev/null 2>"$NMOUT"
 check "unstable: the stderr line names the suite and the changed path" 1 "$(grep -c '^run-once: nm1 +unstable, dirtied: .*dirtied-by-suite.txt' "$NMOUT")"
@@ -462,7 +472,9 @@ check "report-unstable: outside GitHub Actions there is no annotation" 0 "$(GHA=
 check "report-unstable: clean run (empty or missing side files) prints nothing" "" "$(cd "$S" && bash scripts/run-once.sh report-unstable "a=$T/un-empty.tsv" "b=$T/un-missing.tsv" 2>&1)"
 check "report-unstable: always exits 0 (diagnostics never change a verdict)" 0 "$(cd "$S" && bash scripts/run-once.sh report-unstable "a=$T/un-shard-1.tsv" >/dev/null 2>&1; echo $?)"
 check "mutation (the suite line dropped): the copy differs from the control" "differs" "$(cmp -s "$T/m/ctl/scripts/run-once.sh" "$T/m/mut-ru/scripts/run-once.sh" && echo same || echo differs)"
+f0=$FAILED
 check "mutation (the suite line dropped): no suite line is printed: RED" 0 "$(cd "$T/m/mut-ru" && bash scripts/run-once.sh report-unstable "shard-1=$T/un-shard-1.tsv" 2>&1 | grep -c '^  suite sA')"
+[ "$FAILED" -eq "$f0" ] && echo "MUTATION-RED: suite-line-dropped"
 
 # ---- the CPU sidecar (cpu.tsv beside the results): user+sys of the suite's tree, results.tsv untouched ---------------------------
 # EVENT, NOT CLOCK, and no ratio band: how much of its wall a suite gets on the CPU depends on what else the runner is doing (CI measured a
@@ -486,10 +498,14 @@ check "cpu-ratio.py: lists both suites from the sidecar, the busy one with a rat
 check "cpu-ratio.py: a malformed sidecar line is reported on stderr, and no sidecar at all exits non-zero" "1 1" "$(printf 'v1\tx\n' > "$T/cpu-bad.tsv"; { python3 -I -B "$root/scripts/cpu-ratio.py" "$T/cpu-bad.tsv" 2>&1 >/dev/null | grep -c 'malformed'; python3 -I -B "$root/scripts/cpu-ratio.py" "$T/cpu-bad.tsv" >/dev/null 2>&1; echo $?; } | paste -sd' ' -)"
 mkcopy mut-cpusnap cpusnap2 '  :'
 check "mutation (the after-snapshot dropped): the file differs from the control" "differs" "$(cmp -s "$T/m/ctl/scripts/run-once.sh" "$T/m/mut-cpusnap/scripts/run-once.sh" && echo same || echo differs)"
+f0=$FAILED
 check "mutation (the after-snapshot dropped): the busy suite leaves its band: RED" "red" "$([ "$(cpu_battery "$T/m/mut-cpusnap" snap | cut -d' ' -f1)" != "busy=ok" ] && echo red || echo green)"
+[ "$FAILED" -eq "$f0" ] && echo "MUTATION-RED: after-snapshot-dropped"
 mkcopy mut-cpufile cpufile '    cpu_out="$RESULTS"'
 check "mutation (the cpu line written into results.tsv): the file differs from the control" "differs" "$(cmp -s "$T/m/ctl/scripts/run-once.sh" "$T/m/mut-cpufile/scripts/run-once.sh" && echo same || echo differs)"
+f0=$FAILED
 check "mutation (the cpu line written into results.tsv): a 9-column line sits among the v3 lines, the strict 14-column readers reject the file: RED" "red" "$([ "$(cpu_battery "$T/m/mut-cpufile" file | sed 's/.*cols=//')" != "2/2" ] && echo red || echo green)"
+[ "$FAILED" -eq "$f0" ] && echo "MUTATION-RED: cpu-line-in-results"
 
 # ---- the trust model is stated in the header -----------------------------------------------------
 check "header: the trust model says this is an accident guard, not a tamper guard (run-once.sh)" 1 "$(grep -c 'It is an accident guard, not a tamper guard' "$root/scripts/run-once.sh")"

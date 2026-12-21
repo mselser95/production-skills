@@ -1357,12 +1357,14 @@ for case, label, entry, r, *_ in jobs:
     if hit:
         okn += 1
         print("ok   %s -> RED: %s" % (case, hit[0]))
+        print("MUTATION-RED: %s %s" % (label, entry))
     else:
         badn += 1
         print("FAIL %s -- went GREEN or unnamed (fails: %s)" % (case, r["fail"][:2]))
 hit = [f for f in stray_r["fail"] if f.startswith("discovery:") and "zz-stray" in f]
 if hit:
     okn += 1; print("ok   mutation discovery stray dir -> RED: %s" % hit[0][:120])
+    print("MUTATION-RED: discovery-stray-module-dir")
 else:
     badn += 1; print("FAIL mutation discovery stray dir went GREEN")
 POOL.shutdown()

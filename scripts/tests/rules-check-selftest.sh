@@ -94,8 +94,10 @@ sed -e 's/if tok\[5:\] in gates else/if True else/' -e 's/^        if g not in n
 if cmp -s "$script" "$mut"; then fail "mutation not applied"; else
   out="$(run "$mut" --root "$tmp/e")"; rc=$?
   [[ $rc -eq 0 ]] && pass || fail "mutant still red on the unlisted-gate fixture: rc=$rc $out"
+  [[ $rc -eq 0 ]] && echo "MUTATION-RED: unlisted-gate"
   out="$(run "$mut" --root "$tmp/b")"; rc=$?
   [[ $rc -eq 0 ]] && pass || fail "mutant still red on the stale-path fixture: rc=$rc $out"
+  [[ $rc -eq 0 ]] && echo "MUTATION-RED: stale-path"
   out="$(run "$mut" --root "$tmp/d")"; rc=$?
   [[ $rc -eq 1 ]] && pass || fail "mutant lost the CI job comparison it kept: rc=$rc $out"
 fi
@@ -106,6 +108,7 @@ sed -e 's/^    bad += exit_scan(root, rows, exit_exceptions(text))/    pass/' "$
 if cmp -s "$script" "$mut2"; then fail "scan mutation not applied"; else
   out="$(run "$mut2" --root "$tmp/k")"; rc=$?
   [[ $rc -eq 0 ]] && pass || fail "mutant without the exit scan is still red: rc=$rc $out"
+  [[ $rc -eq 0 ]] && echo "MUTATION-RED: exit-scan"
 fi
 
 # refusals: nothing checked is exit 2, never a pass
