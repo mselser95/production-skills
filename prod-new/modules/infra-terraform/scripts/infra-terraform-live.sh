@@ -10,7 +10,7 @@ U="$(cd "$here/../infra/terraform" && pwd)"
 cd "$U" || exit 1
 ok=0; bad=0
 res() { if [[ $1 == 0 ]]; then echo "ok   $2"; ok=$((ok + 1)); else echo "FAIL $2"; bad=$((bad + 1)); fi; }
-tmpd="$(mktemp -d)"; bak="$tmpd/files"; logs="$tmpd/logs"; mkdir -p "$bak" "$logs"
+tmpd="$(mktemp -d "${TMPDIR:-/tmp}/infra-terraform-live.XXXXXX")"; bak="$tmpd/files"; logs="$tmpd/logs"; mkdir -p "$bak" "$logs"
 restore() { local p; for p in "$bak"/*.path; do [[ -e $p ]] || continue; cp "${p%.path}" "$(cat "$p")"; done; }
 trap 'restore; rm -rf "$tmpd"' EXIT
 stash() { local k; k="$(echo "$1" | tr / _)"; cp "$1" "$bak/$k"; echo "$U/$1" > "$bak/$k.path"; }

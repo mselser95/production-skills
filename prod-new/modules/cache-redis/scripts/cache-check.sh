@@ -115,7 +115,7 @@ FUNCS="fill_if_lease put_if_newer"   # the shipped guarded operations: conf/func
 if want acl; then
 A0="$U/conf/users.acl.example"
 # Valkey parses ACL tokens case-insensitively: check a lowercased copy (key-pattern case does not matter to the rules)
-A="$(mktemp)"; tr 'A-Z' 'a-z' < "$A0" > "$A"
+A="$(mktemp "${TMPDIR:-/tmp}/cache-check.XXXXXX")"; tr 'A-Z' 'a-z' < "$A0" > "$A"
 grep -qE '^user default off( |$)' "$A" || fail ACL-DEFAULT 'users.acl.example must contain `user default off`'
 dl="$(grep '^user default ' "$A" | head -1)"
 for t in ${dl#user default }; do case "$t" in off|resetkeys|resetchannels|-@all) ;; *) fail ACL-DEFAULT "default user carries '$t': it must be off with no grants";; esac; done

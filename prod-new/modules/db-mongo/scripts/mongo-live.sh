@@ -10,7 +10,7 @@ MONGO=$HERE/../mongo
 IMG=$(awk -F' = ' '$1=="mongo.tag"{t=$2} $1=="mongo.digest"{d=$2} END{print "mongo:" t "@" d}' "$MONGO/image.lock")
 CI_IMG=${CI_IMAGE:-ps-ci:26.04}
 P=${LIVE_PROJECT:-mdbmongolive}
-W=$(mktemp -d) ; S=$W/secrets ; C=$P-mongo-1 ; X=$P-exporter-1
+W=$(mktemp -d "${TMPDIR:-/tmp}/mongo-live.XXXXXX") ; S=$W/secrets ; C=$P-mongo-1 ; X=$P-exporter-1
 FAILS=0
 LIMIT_LOWERED=0
 setlimit() { msh root --eval "db.adminCommand({setClusterParameter: {defaultMaxTimeMS: {readOperations: $1}}}).ok === 1 ? \"SET\" : \"FAIL\""; }

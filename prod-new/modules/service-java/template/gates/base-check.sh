@@ -13,7 +13,7 @@ set -euo pipefail
 ref="${1:?usage: base-check.sh BASE_REF}"
 unit="$PWD"
 prefix="$(git rev-parse --show-prefix)"
-tmp="$(mktemp -d)"; trap 'rm -rf "${tmp:?}"' EXIT
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/base-check.XXXXXX")"; trap 'rm -rf "${tmp:?}"' EXIT
 if ! git show "$ref:${prefix}gates/unit-check.sh" >"$tmp/base.sh" 2>/dev/null; then
   echo "::notice::the base ref has no gates/unit-check.sh: first introduction, nothing to compare"; exit 0
 fi

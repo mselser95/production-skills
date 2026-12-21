@@ -119,7 +119,7 @@ if ((${#files[@]} == 0)); then
   exit 1
 fi
 
-report_file="$(mktemp)"
+report_file="$(mktemp "${TMPDIR:-/tmp}/error-handling-fitness.XXXXXX")"
 trap 'rm -f "${report_file}"' EXIT
 
 awk '

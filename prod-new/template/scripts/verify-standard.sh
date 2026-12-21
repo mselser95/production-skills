@@ -1011,7 +1011,7 @@ shard_probe_sha() { shasum -a 256 "$PROBE_SELF" | cut -c1-64; }
 shard_write_results() {
   local out="${SHARD_OUT:-$PWD/.prod/verify-standard/${SHARD_GROUP}.json}" tmp
   mkdir -p "$(dirname "$out")" || return 1
-  tmp=$(mktemp -d)
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/verify-standard.XXXXXX")
   printf '%s\0' ${ROWS[@]+"${ROWS[@]}"} > "$tmp/rows"
   printf '%s\0' ${ROW_KEYS[@]+"${ROW_KEYS[@]}"} > "$tmp/keys"
   printf '%s\n' "$SHARD_OWNERS_TSV" > "$tmp/owners"
@@ -1049,7 +1049,7 @@ PYW
 # per-commit evidence record, and the verdict -- FAIL on any FAIL row.
 shard_merge() {
   local tmp state
-  state=$(shard_state); tmp=$(mktemp -d)
+  state=$(shard_state); tmp=$(mktemp -d "${TMPDIR:-/tmp}/verify-standard.XXXXXX")
   printf '%s\n' "$SHARD_OWNERS_TSV" > "$tmp/owners"
   if ! python3 - "$(shard_groups)" "$state" "$(shard_probe_sha)" "$tmp" ${SHARD_FILES[@]+"${SHARD_FILES[@]}"} <<'PYM'
 import json, sys
@@ -1248,7 +1248,7 @@ if [[ -x scripts/coverage.sh ]] && grep -qE '^# coverage-script-api: 2[[:space:]
 fi
 suite_flags=(-race -count=1)
 if (( cov_optin )); then
-  cov_tmp_profile=$(mktemp)
+  cov_tmp_profile=$(mktemp "${TMPDIR:-/tmp}/verify-standard.XXXXXX")
   suite_flags+=("-coverpkg=$cov_pkgs" "-coverprofile=$cov_tmp_profile")
 fi
 suite_out=$(env GOFLAGS= go test ./... ${suite_flags[@]+"${suite_flags[@]}"} 2>&1); suite_rc=$?

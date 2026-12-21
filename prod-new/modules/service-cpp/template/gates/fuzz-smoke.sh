@@ -8,7 +8,7 @@ secs="${1:-10}"
 [[ $secs =~ ^[1-9][0-9]{0,2}$ ]] || { echo "fuzz-smoke: SECONDS must be 1..999" >&2; exit 2; }
 for kind in http journal; do
   [ -n "$(find "fuzz/corpus/$kind" -type f | head -n 1)" ] || { echo "fuzz-smoke: fuzz/corpus/$kind holds no seed" >&2; exit 1; }
-  scratch="$(mktemp -d)"
+  scratch="$(mktemp -d "${TMPDIR:-/tmp}/fuzz-smoke.XXXXXX")"
   log="$scratch/log"
   mkdir "$scratch/new"
   rc=0

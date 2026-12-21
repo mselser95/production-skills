@@ -11,7 +11,7 @@
 set -euo pipefail
 base="${1:?usage: base-check.sh <base-sha>}"
 p="$(git rev-parse --show-prefix)"
-tmp="$(mktemp -d)"; trap 'rm -rf "${tmp:?}"' EXIT
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/base-check.XXXXXX")"; trap 'rm -rf "${tmp:?}"' EXIT
 if ! git show "$base:${p}gates/unit-check.py" >"$tmp/base.py" 2>/dev/null; then
   echo "::notice::the base ref has no gates/unit-check.py (first adoption of the unit): nothing to compare"; exit 0
 fi
