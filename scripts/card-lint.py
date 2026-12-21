@@ -262,6 +262,62 @@ def has_arithmetic(reason):
     return False
 
 
+# BANNED FILLER (deterministic, no model): text that carries no content must not buy the length minimums (an [own:] reason of 5+
+# words, an Alternatives explanation of 10+). Four classes: a stock phrase, lorem ipsum, a run of one word 3+ times, and a sentence
+# repeated within the card. Flagged text is removed before words are counted, and it is a finding in its own right.
+FILLER_BANNED = ["it is important to note", "it is worth noting", "it should be noted", "needless to say", "as mentioned above",
+                 "as stated above", "as previously mentioned", "in order to", "lorem ipsum", "dolor sit amet", "consectetur adipiscing"]
+FILLER_PHRASE_RE = re.compile(r"(?<![\w-])(?:%s)(?![\w-])" % "|".join(re.escape(x).replace(r"\ ", r"\s+") for x in FILLER_BANNED), re.I)
+FILLER_RUN_RE = re.compile(r"(?<![\w-])([A-Za-z]{2,})(?:\s+\1){2,}(?![\w-])", re.I)
+FILLER_SENT_MIN = 4
+SENT_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
+
+
+def filler_strip(text):
+    """text with every banned phrase and every run of one repeated word removed (what is left is what counts as content)."""
+    return FILLER_RUN_RE.sub(" ", FILLER_PHRASE_RE.sub(" ", text))
+
+
+def content_words(text, seen=None):
+    """words that count toward a length minimum: none from banned filler, none from a sentence already seen in this card."""
+    out = 0
+    for sent in SENT_SPLIT_RE.split(filler_strip(text)):
+        w = sent.split()
+        key = sent_key(sent)
+        if seen is not None and len(w) >= FILLER_SENT_MIN:
+            if key in seen:
+                continue
+            seen.add(key)
+        out += len(w)
+    return out
+
+
+TAG_RE = re.compile(r"\[(?:cite|tools|own):[^\]]*\]")  # [own:] reasons repeat legitimately (4 cards at calibration): the library-wide tail check owns them
+
+
+def sent_key(sent):
+    """a sentence's identity: lower-case words only, [cite:] / [tools:] tags dropped (a tag is a citation or a reason, not prose)."""
+    return " ".join(re.findall(r"[a-z0-9]+", TAG_RE.sub(" ", sent).lower()))
+
+
+def filler_findings(body):
+    """-> [message]: one per filler hit in a card body (code fences are skipped: their prose is bounded by code_findings)."""
+    prose = FENCE_RE.sub("\n", body)
+    res = []
+    for m in FILLER_PHRASE_RE.finditer(prose):
+        res.append("filler phrase '%s' carries no content" % " ".join(m.group(0).lower().split()))
+    for m in FILLER_RUN_RE.finditer(prose):
+        res.append("filler: the word '%s' repeated %d times in a row" % (m.group(1).lower(), len(m.group(0).split())))
+    seen = set()
+    for sent in SENT_SPLIT_RE.split(prose):
+        key = sent_key(sent)
+        if len(key.split()) >= FILLER_SENT_MIN:
+            if key in seen:
+                res.append("filler: sentence repeated within the card: %s" % sent.strip()[:50])
+            seen.add(key)
+    return res
+
+
 def is_filler(reason):
     return not has_arithmetic(reason) and _norm(reason) in FILLER_SET
 
@@ -522,6 +578,8 @@ def check_card(rel, hdr, body, ctx, findings):
     add = lambda m: findings.append("%s: %s" % (rel, m))
     for o in BULLET_OWN_RE.findall(body):
         OWNS.append((rel, o))
+    for x in filler_findings(body):
+        add(x)
     stem = os.path.basename(rel)[:-3]
     cid = hdr.get("id", "")
     if not ID_RE.match(cid):
@@ -580,7 +638,7 @@ def check_card(rel, hdr, body, ctx, findings):
             if not BULLET_CITE_RE.search(r) and not ro:
                 add("Reversal trigger has neither [cite: ...] nor [own: ...]: %s" % r.strip()[:40])
             for o in ro:
-                if len(o.split()) < 5:
+                if content_words(o) < 5:
                     add("Reversal trigger [own: ...] reason under 5 words")
     if sec["When"]:
         for key in ("Preconditions", "Scale"):
@@ -592,14 +650,14 @@ def check_card(rel, hdr, body, ctx, findings):
             if not v:
                 add("When needs a non-empty '%s:' line" % key)
             elif ph:
-                if len(ph.group(2).split()) < 5:
+                if content_words(ph.group(2)) < 5:
                     add("When '%s: %s' needs a reason of 5+ words" % (key, ph.group(1)))
             elif key == "Scale" and not COMPARE_RE.search(vc):
                 add("When 'Scale:' has no number or comparison word")
             elif key == "Scale" and not re.search(r"\d", vc):
                 add("When 'Scale:' has no numeric threshold (a digit)")
             for o in owns:
-                if len(o.split()) < 5:
+                if content_words(o) < 5:
                     add("When '%s' [own: ...] reason under 5 words" % key)
             numeric.append((bool(BULLET_CITE_RE.search(v)), bool(owns), re.search(r"\d", vc) is not None))
             if numeric[-1][2] and not numeric[-1][0] and not owns:
@@ -618,7 +676,7 @@ def check_card(rel, hdr, body, ctx, findings):
             if not cs and not owns:
                 add("%s bullet without [cite: ...] or [own: ...]: %s" % (s, b.strip()[:40]))
             for o in owns:
-                if len(o.split()) < 5:
+                if content_words(o) < 5:
                     add("%s bullet [own: ...] reason under 5 words" % s)
             numeric.append((bool(cs), bool(owns), re.search(r"\d", re.sub(r"\[[^\]]*\]", "", b)) is not None))
             for tl in BULLET_TOOLS_RE.findall(b):
@@ -633,7 +691,7 @@ def check_card(rel, hdr, body, ctx, findings):
     if hdr.get("alternatives", "none") != "none" and "alternatives" in hdr:
         add("alternatives header must be 'none' or absent")
     if sec["Alternatives"] and hdr.get("alternatives") == "none":
-        if len(sec["Alternatives"].split()) < 10:
+        if content_words(sec["Alternatives"], set()) < 10:
             add("alternatives: none needs a 10+ word explanation")
     elif sec["Alternatives"]:
         bl = bullets(sec["Alternatives"])
