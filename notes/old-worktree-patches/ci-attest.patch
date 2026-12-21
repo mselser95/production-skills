@@ -1,0 +1,1179 @@
+diff --git a/_shared/probes/row-catalogue-selftest.sh b/_shared/probes/row-catalogue-selftest.sh
+index a6a0c01..68fea04 100644
+--- a/_shared/probes/row-catalogue-selftest.sh
++++ b/_shared/probes/row-catalogue-selftest.sh
+@@ -149,7 +149,17 @@ ROOT="$(cd "$HERE/../.." && pwd)"
+ # which runs the `main` group of GATES. So "make gates runs row-catalogue" is now "GATES lists it AND it is
+ # in the main group", i.e. not in PRE_IDS / POST_IDS / AGG_IDS (those are run at other times).
+ er_lists_gate() { local t; t=$(sed -n '/^GATES=(/,/^)/p' "$1" | grep -vE '^[[:space:]]*#'); grep -qE '"row-catalogue\|bash [^"]*row-catalogue\.sh"' <<<"$t"; }
+-er_main_gate() { local g; g=$(grep -E '^(PRE_IDS|POST_IDS|AGG_IDS)=\(' "$1"); er_lists_gate "$1" && [[ "$g" != *row-catalogue* ]]; }
++# er_main_gate FILE: is row-catalogue in the main group, AS THE RECORDER ITSELF RESOLVES IT (`--list main`, the function
++# `--run gates` uses)? Asked of the recorder, never of its text: a `POST_IDS+=(...)` anywhere moves a gate out of `make gates`.
++er_main_gate() {
++  local f="$1" d ids
++  if [[ "$f" != "$ROOT/scripts/evidence-record.sh" ]]; then
++    d=$(mktemp -d "$T/er.XXXXXX") && mkdir -p "$d/scripts" && cp "$f" "$d/scripts/evidence-record.sh" && cp "$ROOT/scripts/run-once.sh" "$d/scripts/run-once.sh" || return 1
++    f="$d/scripts/evidence-record.sh"
++  fi
++  ids=$(bash "$f" --list main 2>/dev/null) || return 1  # captured, not piped into grep -q: SIGPIPE would fail a pipefail pipeline
++  grep -qx 'row-catalogue' <<<"$ids"
++}
+ mk_calls_runner() { local t; t=$(sed -n '/^gates:/,/^$/p' "$1" | grep -vE '^[[:space:]]*#'); grep -qE 'evidence-record\.sh --run gates' <<<"$t"; }
+ if mk_calls_runner "$ROOT/Makefile"; then pass "wiring: Makefile gates: recipe calls the runner (--run gates)"
+ else fail "wiring: Makefile gates: recipe does not call evidence-record.sh --run gates"; fi
+@@ -161,9 +171,12 @@ else fail "wiring: row-catalogue is not in the main group of GATES"; fi
+ grep -v 'evidence-record' "$ROOT/Makefile" > "$T/Makefile.mut"
+ grep -v 'row-catalogue' "$ROOT/scripts/evidence-record.sh" > "$T/er.mut"
+ sed 's/^POST_IDS=(/POST_IDS=(row-catalogue /' "$ROOT/scripts/evidence-record.sh" > "$T/er.post"
++sed 's/^AGG_IDS=(.*$/&\nPOST_IDS+=(row-catalogue)/' "$ROOT/scripts/evidence-record.sh" > "$T/er.append"
+ if mk_calls_runner "$T/Makefile.mut"; then fail "mutation wiring-makefile: NOT caught"; else ok=$((ok+1)); echo "ok   mutation wiring-makefile: RED (Makefile copy that does not call the runner is refused)"; fi
+ if er_lists_gate "$T/er.mut"; then fail "mutation wiring-gates-array: NOT caught"; else ok=$((ok+1)); echo "ok   mutation wiring-gates-array: RED (GATES copy without the entry is refused)"; fi
+ if er_main_gate "$T/er.post"; then fail "mutation wiring-group: NOT caught"; else ok=$((ok+1)); echo "ok   mutation wiring-group: RED (row-catalogue moved out of the main group is refused)"; fi
++if er_main_gate "$T/er.append"; then fail "mutation wiring-group-append: NOT caught"; else ok=$((ok+1)); echo "ok   mutation wiring-group-append: RED (a later POST_IDS+=(row-catalogue) moves it out of main and the recorder says so)"; fi
++cmp -s "$T/er.append" "$ROOT/scripts/evidence-record.sh" && fail "mutation wiring-group-append: the sed did not change the recorder (ERROR)"
+ 
+ # 14. mutations: a scratch copy of the gate with ONE check removed must be caught
+ mutant() { # <name> <sed-expr> <case-dir-prepared-by-caller> <want-rc-of-original> <substring>
+diff --git a/_shared/probes/skill-weight-selftest.sh b/_shared/probes/skill-weight-selftest.sh
+index 43b0d5d..3d5ceb1 100755
+--- a/_shared/probes/skill-weight-selftest.sh
++++ b/_shared/probes/skill-weight-selftest.sh
+@@ -67,8 +67,10 @@ wiring() { # wiring <dir with Makefile and .github/workflows/pr.yaml> : prints w
+   # `make gates` is one line calling scripts/evidence-record.sh --run gates, which runs the `main` group
+   # of its GATES: the gates line is "the recipe calls the runner" and "skill-weight is not moved out of main".
+   gl="$(awk '/^gates:/{f=1;next} f&&/^[^\t]/{f=0} f' "$d/Makefile" | grep -E 'evidence-record\.sh --run gates')"
+-  ids="$(grep -E '^(PRE_IDS|POST_IDS|AGG_IDS)=\(' "$d/scripts/evidence-record.sh")"
+-  { [[ -n "$gl" && "$ids" != *skill-weight* ]]; } || miss="$miss gates-line"
++  # the recorder is ASKED which ids make up the main group (`--list main`), not read: a `POST_IDS+=(skill-weight)` anywhere moves it out
++  [[ -f "$d/scripts/run-once.sh" ]] || cp "$real_root/scripts/run-once.sh" "$d/scripts/run-once.sh"
++  ids="$(bash "$d/scripts/evidence-record.sh" --list main 2>/dev/null)"
++  { [[ -n "$gl" && $'\n'"$ids"$'\n' == *$'\nskill-weight\n'* ]]; } || miss="$miss gates-line"
+   grep -Eq '^[[:space:]]*bash _shared/probes/skill-weight-selftest\.sh[[:space:]]*$' "$d/.github/workflows/pr.yaml" || miss="$miss ci-selftest"
+   grep -Eq '^[[:space:]]*bash _shared/probes/skill-weight\.sh[[:space:]]*$' "$d/.github/workflows/pr.yaml" || miss="$miss ci-probe"
+   grep -Eq '^[[:space:]]*"[A-Za-z0-9_-]+\|bash _shared/probes/skill-weight\.sh"[[:space:]]*$' "$d/scripts/evidence-record.sh" || miss="$miss evidence-gates"
+@@ -83,6 +85,8 @@ m="$(wiring "$w")"; if [[ "$m" == "gates-line" ]]; then ok_ "wiring: gates: reci
+ cp "$real_root/Makefile" "$w/Makefile"
+ sed 's/^POST_IDS=(/POST_IDS=(skill-weight /' "$real_root/scripts/evidence-record.sh" >"$w/scripts/evidence-record.sh"
+ m="$(wiring "$w")"; if [[ "$m" == "gates-line" ]]; then ok_ "wiring: skill-weight moved out of the main group (not run by --run gates) is caught"; else bad_ "wiring group" "got [$m]"; fi
++sed 's/^AGG_IDS=(.*$/&\nPOST_IDS+=(skill-weight)/' "$real_root/scripts/evidence-record.sh" >"$w/scripts/evidence-record.sh"
++m="$(wiring "$w")"; if [[ "$m" == "gates-line" ]]; then ok_ "wiring: a later POST_IDS+=(skill-weight) (invisible to a one-line grep) is caught, the recorder is asked"; else bad_ "wiring group append" "got [$m]"; fi
+ cp "$real_root/scripts/evidence-record.sh" "$w/scripts/evidence-record.sh"
+ grep -v 'bash _shared/probes/skill-weight.sh$' "$real_root/.github/workflows/pr.yaml" >"$w/.github/workflows/pr.yaml"
+ m="$(wiring "$w")"; if [[ "$m" == "ci-probe" ]]; then ok_ "wiring: pr.yaml probe line removed is caught"; else bad_ "wiring ci probe" "got [$m]"; fi
+@@ -91,7 +95,7 @@ m="$(wiring "$w")"; if [[ "$m" == "ci-selftest" ]]; then ok_ "wiring: pr.yaml se
+ 
+ cp "$real_root/.github/workflows/pr.yaml" "$w/.github/workflows/pr.yaml"
+ grep -v 'skill-weight\.sh"' "$real_root/scripts/evidence-record.sh" >"$w/scripts/evidence-record.sh"
+-m="$(wiring "$w")"; if [[ "$m" == "evidence-gates" ]]; then ok_ "wiring: the GATES entry in scripts/evidence-record.sh removed is caught"; else bad_ "wiring evidence" "got [$m]"; fi
++m="$(wiring "$w")"; if [[ "$m" == "gates-line evidence-gates" ]]; then ok_ "wiring: the GATES entry in scripts/evidence-record.sh removed is caught (twice: the recorder no longer lists it in main either)"; else bad_ "wiring evidence" "got [$m]"; fi
+ 
+ # ---- the real repo, and the core's hygiene -------------------------------------
+ run_case "the real repo passes" 0 "skill-weight: ok" "$real_root"
+diff --git a/scripts/evidence-record.sh b/scripts/evidence-record.sh
+index bb17cbc..8e3b9b8 100755
+--- a/scripts/evidence-record.sh
++++ b/scripts/evidence-record.sh
+@@ -31,8 +31,8 @@
+ # The Makefile then ran each gate through scripts/run-once.sh and THIS script read the Makefile
+ # as text to prove the recipes were what it thought. A hand-written recogniser of a rich format
+ # lost that fight (an extra rule, a target-specific export, `$(eval ...)`, a GNUmakefile each forged
+-# an attested PASS), so the Makefile is out of the trust path. The property to keep is: AN ATTESTED
+-# PASS EXISTS ONLY IF THAT EXACT GATE COMMAND REALLY RAN, ON THIS TREE, IN THIS RUN, AND EXITED 0.
++# an attested PASS), so nothing here parses a Makefile. The property to keep is: AN ATTESTED
++# PASS EXISTS ONLY FOR A LINE WRITTEN BY AN EXECUTION OF THAT EXACT GATE COMMAND, ON THIS TREE, IN THIS RUN.
+ #
+ #   evidence-record.sh --run gates       every `main` gate of GATES, in order, stop at the first failure
+ #   evidence-record.sh --run selftests   every suite of the ONE suite list below, stop at the first failure
+@@ -40,20 +40,19 @@
+ #   evidence-record.sh --run <id>...     named gates, in the order given (unknown id: exit 2, nothing run)
+ #
+ # A Makefile target is one line calling this. Each gate runs as its argv through
+-# `scripts/run-once.sh`, which executes it in a CLEAN ENVIRONMENT and writes its one line from the
+-# exit status of that very execution. The set `--run gates` executes IS the GATES array and the
+-# set `--attest` reports IS the GATES array: nothing here is compared with anything, so nothing can
+-# drift. `make gates` stopped at the first failing recipe line before and still does (so do the others).
++# `scripts/run-once.sh`, which executes it under `/usr/bin/env -i <allowlisted names>` and writes its one line from
++# the exit status of that very execution. The set `--run gates` executes IS the GATES array and the set `--attest`
++# reports IS the GATES array: nothing here is compared with anything, so nothing can drift. `make gates` stopped at
++# the first failing recipe line before and still does (so do the others).
+ #
+-# TRUST MODEL (three sentences, repeated in scripts/run-once.sh). The results file protects against
+-# a stale line, a line of another run, a line of another tree, a dry run, and a gate renamed or
+-# weakened through its ENVIRONMENT (every gate runs under `env -i` with a fixed allowlist of names,
+-# and so does this script itself, re-executed through the same mechanism at its first line). It does
+-# NOT protect against a step of the same job that writes the results file by hand or edits a tracked
+-# script (the same power as editing any gate), nor against a changed PATH that substitutes a tool (PATH
+-# is trusted and passed as is; pre-existing). A Makefile edit can therefore only stop calling this
+-# script (no line exists, `--attest` EXECUTES everything: slow, true) or call something that forges
+-# lines (the same-job tampering above).
++# TRUST MODEL (the same paragraph stands in run-once.sh and evidence-record.sh; a selftest pins that). A result line proves that this exact
++# argv was executed by this runner, on this tree, in this run, under the allowlisted environment, and exited with the
++# recorded status. It guards against ACCIDENTS: a stale line, a line of another run, tree, runner version or allowlist,
++# a dry run, a relabelled command, and a gate weakened because something LEAKED from the caller's environment
++# (a developer's or CI image's BASH_ENV, exported functions, aliases, SHELLOPTS, IFS, CDPATH, GLOBIGNORE, a gate switch
++# such as SKIP=1). It is an accident guard, not a tamper guard: it does NOT guard against a tracked file or a job step
++# that deliberately writes the results file or redefines the shell (the same trust as editing a gate; review catches
++# it), nor against a substituted tool on PATH (PATH is trusted and passed as is).
+ #
+ # ATTEST MODE (`--attest`, what `make evidence` passes)
+ #
+@@ -78,36 +77,52 @@
+ # install.sh step comes after check-fast); probe-selftests is derived from the suite lines. They are
+ # executed at attest time when no line vouches for them, as before this redesign.
+ #
+-# Usage: evidence-record.sh [--attest | --run <gates|selftests|check-fast|id>...]
++# `--list <main|pre|post|agg|all>` prints the ids of that group, one per line, exactly as this script resolves them at
++# run time (the function `--run gates` itself uses); it executes no gate, writes nothing and needs no run id. A selftest
++# that asks "is gate X in `make gates`?" asks this, never the text of this file.
++#
++# Usage: evidence-record.sh [--attest | --run <gates|selftests|check-fast|id>... | --list <group>]
+ # Exit: 0 every gate passed · 1 a gate failed (recorded, then reported) · 2 refused
++# ---- end of header ----------------------------------------------------------------------------------------
++# CLEAN START: the first executable lines, identical in scripts/run-once.sh and scripts/evidence-record.sh (a selftest
++# pins that). A BASH_ENV, exported function, alias or SHELLOPTS leaked from the caller by accident is already in this
++# shell before the first line runs, so nothing below may be a command that a function or an alias can stand in for.
++# shellcheck disable=SC2188  # the redirection-only command IS the point (see its comment)
++>/dev/null"${_:$((PS4=0)):0}"  # a redirection-only command is never traced; its arithmetic offset assigns PS4=0 BEFORE any traced command, so a leaked SHELLOPTS=xtrace with PS4='$(cmd)' expands nothing
++POSIXLY_CORRECT=1  # an assignment: no command lookup. In POSIX mode the special builtins (exec, unset, set, export, eval, trap, :, .) are found BEFORE functions
++\unset -f alias unalias declare typeset compgen command builtin type echo printf shopt local  # `\` defeats alias expansion (POSIX mode expands aliases in scripts); -f drops a function named like a non-special builtin used below
++_cs_dirt=${_cs_dirt-}  # what is already known to be unclean; a sourcing script has recorded its own, never reset it here
++_cs_al=$(\alias)  # an assignment (no alias can apply); the aliases are read BEFORE they are removed
++\unalias -a  # from the next line on, no alias can stand in for a word
++_cs_fn=$(\declare -F)  # every function defined at this point (an exported one is imported before the first line)
++[[ -z "$_cs_al" ]] || _cs_dirt="$_cs_dirt alias"
++[[ -z "$_cs_fn" ]] || _cs_dirt="$_cs_dirt function"
++[[ "${IFS-x}" == $' \t\n' ]] || _cs_dirt="$_cs_dirt IFS"
++IFS=$' \t\n'
++\unset -v _cs_al _cs_fn
++# The allowlist, build_env, make_dry_run, canon, summary_of, resolve_set and clean_start: ONE implementation, in run-once.sh
++# (sourcing runs nothing). The path is taken from $0 as given: nothing has changed directory yet.
++_cs_d=.; [[ "$0" == */* ]] && _cs_d=${0%/*}
++# shellcheck source=run-once.sh
++\. "$_cs_d/run-once.sh"
++_cs_att=0
++if [[ "${1-}" == --clean-attempt=* ]]; then _cs_att=${1#--clean-attempt=}; \shift; fi
++clean_start "$_cs_att" "$@"
+ set -uo pipefail
+ cd "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/.." || exit 2
+ 
+-# CLEAN SELF. The first thing this script does is replace itself with the same script under the
+-# allowlisted environment (run-once.sh `clean-exec`, which also refuses a make dry run while the
+-# caller's MAKEFLAGS is still visible). Shell options, exported functions, GLOBIGNORE, BASHOPTS
+-# and the rest therefore cannot change how GATES globs expand or which suites resolve.
+-if [[ -z "${EVIDENCE_CLEAN_ENV:-}" ]]; then
+-  exec bash scripts/run-once.sh clean-exec bash scripts/evidence-record.sh "$@"
+-fi
+-unset EVIDENCE_CLEAN_ENV
+-# canon, summary_of, resolve_set, make_dry_run: ONE implementation, in run-once.sh (sourcing runs nothing)
+-# shellcheck source=run-once.sh
+-source scripts/run-once.sh
+-if make_dry_run; then
+-  echo "evidence-record: refusing to run or write under a make dry run / question / touch (MAKEFLAGS='${MAKEFLAGS:-}' MFLAGS='${MFLAGS:-}')" >&2
+-  exit 2
+-fi
+-
+-attest=0; run_mode=0; TARGETS=()
++attest=0; run_mode=0; TARGETS=(); list_group=""
+ while (( $# > 0 )); do
+   case "$1" in
+     --attest) attest=1 ;;
++    --list)
++      case "${2:-}" in main|pre|post|agg|all) list_group="$2"; shift ;; *) echo "evidence-record: --list needs one of main, pre, post, agg, all" >&2; exit 2 ;; esac ;;
+     --run) run_mode=1; shift; TARGETS=("$@"); break ;;
+     *) echo "evidence-record: unknown argument '$1'" >&2; exit 2 ;;
+   esac
+   shift
+ done
++if [[ -n "$list_group" ]] && (( run_mode || attest )); then echo "evidence-record: --list is exclusive" >&2; exit 2; fi
+ if (( run_mode && attest )); then echo "evidence-record: --run and --attest are exclusive" >&2; exit 2; fi
+ if (( run_mode && ${#TARGETS[@]} == 0 )); then echo "evidence-record: --run needs gates, selftests, check-fast or gate ids" >&2; exit 2; fi
+ 
+@@ -260,7 +275,8 @@ run_suites() {
+   done
+   echo "selftests: $n passed"
+ }
+-ids_of_group() { local e; for e in "${GATES[@]}"; do [[ "$(gate_group "${e%%|*}")" == "$1" ]] && printf '%s\n' "${e%%|*}"; done; return 0; }
++ids_of_group() { local e; for e in "${GATES[@]}"; do [[ "$1" == all || "$(gate_group "${e%%|*}")" == "$1" ]] && printf '%s\n' "${e%%|*}"; done; return 0; }
++if [[ -n "$list_group" ]]; then ids_of_group "$list_group"; exit 0; fi
+ if (( run_mode )); then
+   PLAN=()
+   for a in "${TARGETS[@]}"; do
+diff --git a/scripts/run-once.sh b/scripts/run-once.sh
+index b18385a..90950a6 100755
+--- a/scripts/run-once.sh
++++ b/scripts/run-once.sh
+@@ -13,21 +13,21 @@
+ # THE PROPERTY THAT MUST SURVIVE: an attested PASS exists only if that exact gate
+ # command really ran, on this tree, in this run, and exited 0.
+ #
+-# TRUST MODEL (three sentences, repeated in scripts/evidence-record.sh). The results file
+-# protects against a stale line, a line of another run, a line of another tree, a dry run, and
+-# a gate renamed or weakened through its ENVIRONMENT (every gate runs under `env -i` with a fixed
+-# allowlist of names, whoever calls this script and whatever Makefile did). It does NOT protect
+-# against a step of the same job that writes the results file by hand or edits a tracked script
+-# (the same power as editing any gate), nor against a changed PATH that substitutes a tool (PATH
+-# is trusted and passed as is; pre-existing). Nothing parses the Makefile: what a gate IS is the
+-# argv this script executes, and the line is written from that execution's own exit status.
++# TRUST MODEL (the same paragraph stands in run-once.sh and evidence-record.sh; a selftest pins that). A result line proves that this exact
++# argv was executed by this runner, on this tree, in this run, under the allowlisted environment, and exited with the
++# recorded status. It guards against ACCIDENTS: a stale line, a line of another run, tree, runner version or allowlist,
++# a dry run, a relabelled command, and a gate weakened because something LEAKED from the caller's environment
++# (a developer's or CI image's BASH_ENV, exported functions, aliases, SHELLOPTS, IFS, CDPATH, GLOBIGNORE, a gate switch
++# such as SKIP=1). It is an accident guard, not a tamper guard: it does NOT guard against a tracked file or a job step
++# that deliberately writes the results file or redefines the shell (the same trust as editing a gate; review catches
++# it), nor against a substituted tool on PATH (PATH is trusted and passed as is).
+ #
+ # HOW A LINE IS MADE TRUE
+ #   * WHAT IS RECORDED IS DERIVED FROM WHAT IS EXECUTED, never supplied beside it.
+ #     The command column is the exact argv this script runs, each argument quoted
+ #     with `printf %q` and joined by single spaces (`canon`). There is no `--as`
+ #     label: a label is a claim, and nothing compared it to what ran.
+-#   * THE ENVIRONMENT IS CLEAN. The argv runs as `env -i <allowlisted NAME=value ...> argv`. The
++#   * THE ENVIRONMENT IS CLEAN. The argv runs as `/usr/bin/env -i <allowlisted NAME=value ...> argv`. The
+ #     allowlist is the ALLOW array below, each name with its reason; anything else the caller or
+ #     a Makefile exported (SKIP=1, BASH_ENV, ENV, CDPATH, GLOBIGNORE, SHELLOPTS, BASHOPTS, IFS,
+ #     function exports, MAKEFLAGS, MAKELEVEL, a target-specific `export`) never reaches the gate.
+@@ -82,8 +82,6 @@
+ #   run-once.sh [--quiet] [--count] <id> -- <command...>
+ #       runs once, in the clean environment; exit code = the command's. --quiet prints nothing on
+ #       success and the last 20 lines on failure.
+-#   run-once.sh clean-exec <command...>   exec the command in the clean environment (what
+-#                                         evidence-record.sh uses to clean ITSELF); refuses a dry run
+ #   run-once.sh canon <arg...>     print the canonical command string of an argv
+ #   run-once.sh tree-id            print the tree identity
+ #   run-once.sh count              stdin -> the suite's case count (exit 1 if none)
+@@ -93,17 +91,25 @@
+ #   run-once.sh counts             print `<id><TAB><command><TAB><count>` for every trusted passing line
+ # It may also be sourced (evidence-record.sh does, for canon / summary / resolve): nothing runs then.
+ # Exit: the command's own (run) · 0 ok (others) · 1 nothing to report · 2 refused
+-set -uo pipefail
+-# This shell is hygienic before it does anything: an exported function must not stand in for a
+-# command used below, and glob / word-splitting state imported from the environment is reset.
+-# shellcheck disable=SC2046
+-unset -f $(compgen -A function) 2>/dev/null
+-unset GLOBIGNORE CDPATH POSIXLY_CORRECT
+-for _v in "${!GIT_@}"; do unset "$_v"; done; unset _v
+-shopt -u nullglob failglob dotglob nocaseglob nocasematch globstar extglob 2>/dev/null
+-set +e +f +x +v
+-SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
+-cd "$(dirname "$SELF")/.." || exit 2
++# ---- end of header ----------------------------------------------------------------------------------------
++# CLEAN START: the first executable lines, identical in scripts/run-once.sh and scripts/evidence-record.sh (a selftest
++# pins that). A BASH_ENV, exported function, alias or SHELLOPTS leaked from the caller by accident is already in this
++# shell before the first line runs, so nothing below may be a command that a function or an alias can stand in for.
++# shellcheck disable=SC2188  # the redirection-only command IS the point (see its comment)
++>/dev/null"${_:$((PS4=0)):0}"  # a redirection-only command is never traced; its arithmetic offset assigns PS4=0 BEFORE any traced command, so a leaked SHELLOPTS=xtrace with PS4='$(cmd)' expands nothing
++POSIXLY_CORRECT=1  # an assignment: no command lookup. In POSIX mode the special builtins (exec, unset, set, export, eval, trap, :, .) are found BEFORE functions
++\unset -f alias unalias declare typeset compgen command builtin type echo printf shopt local  # `\` defeats alias expansion (POSIX mode expands aliases in scripts); -f drops a function named like a non-special builtin used below
++_cs_dirt=${_cs_dirt-}  # what is already known to be unclean; a sourcing script has recorded its own, never reset it here
++_cs_al=$(\alias)  # an assignment (no alias can apply); the aliases are read BEFORE they are removed
++\unalias -a  # from the next line on, no alias can stand in for a word
++_cs_fn=$(\declare -F)  # every function defined at this point (an exported one is imported before the first line)
++[[ -z "$_cs_al" ]] || _cs_dirt="$_cs_dirt alias"
++[[ -z "$_cs_fn" ]] || _cs_dirt="$_cs_dirt function"
++[[ "${IFS-x}" == $' \t\n' ]] || _cs_dirt="$_cs_dirt IFS"
++IFS=$' \t\n'
++\unset -v _cs_al _cs_fn
++# Where this file is, without a `cd` (a sourcing script has not changed directory yet, and the re-exec below needs $0 as given).
++case "${BASH_SOURCE[0]}" in /*) SELF="${BASH_SOURCE[0]}" ;; *) SELF="$PWD/${BASH_SOURCE[0]}" ;; esac
+ 
+ RESULTS="${EVIDENCE_RESULTS:-.evidence/results.tsv}"
+ # No default: an unset id disables recording and attestation (see the header).
+@@ -118,7 +124,7 @@ MAX_AGE="${EVIDENCE_MAX_AGE:-3600}"
+ # reason beside it. Everything else, in particular every variable that can WEAKEN a gate, is
+ # dropped, and a selftest that needs such a variable for its own fake sets it itself.
+ ALLOW=(
+-  PATH                  # tools are found through it; TRUSTED and passed as is (a substituted tool is the same-job model)
++  PATH                  # tools are found through it; TRUSTED and passed as is (a substituted tool is outside what a result line guards)
+   HOME                  # install.sh:24 (cfg default), git and pip look in it
+   TMPDIR                # brand-strings.sh:58, acceptance-audit-selftest.sh:58, every mktemp
+   LANG LC_ALL LC_CTYPE  # sort / grep / awk collation, so a glob and a sort read alike
+@@ -142,6 +148,7 @@ ALLOW=(
+   GITHUB_WORKSPACE      # checkout root; pr.yaml steps and tool wrappers resolve paths from it
+   XDG_CACHE_HOME        # pip / tool cache location
+ )
++ALLOW_EXTRA=()  # extra names a DIRECT run of this script keeps through its own clean start (set below); the recorder keeps none
+ CENV=()
+ build_env() {
+   local n
+@@ -155,7 +162,8 @@ contract() {
+   [[ -z "$RUNNER_SHA" ]] || return 0
+   # git's object hash, not sha256: one fast C binary instead of a perl start (`shasum`) per call,
+   # and these two are identifiers of a contract, not secrets.
+-  ENV_SIG=$(printf '%s\n' "${ALLOW[@]}" | git hash-object --stdin); ENV_SIG=${ENV_SIG:0:12}
++  local names; printf -v names '%s\n' "${ALLOW[@]}"
++  ENV_SIG=$(git hash-object --stdin <<<"${names%$'\n'}"); ENV_SIG=${ENV_SIG:0:12}
+   RUNNER_SHA=$(git hash-object --no-filters -- "$SELF"); RUNNER_SHA=${RUNNER_SHA:0:16}
+ }
+ 
+@@ -198,7 +206,55 @@ make_dry_run() {
+   return 1
+ }
+ 
+-sha256() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
++# clean_start ATTEMPT [ARGS...]: is THIS shell clean? It is when every exported name is on the allowlist (plus the few bash
++# always sets) AND no BASH_ENV / ENV / CDPATH / GLOBIGNORE is present AND no function or alias exists (the facts the
++# prologue collected in _cs_dirt). Clean: leave POSIX mode and return. Otherwise re-exec this very script, ONCE, under
++# `/usr/bin/env -i <allowlisted names>` and `bash -p`: env -i drops every other variable and exported function; -p makes
++# bash ignore BASH_ENV, SHELLOPTS and imported functions (and BASHOPTS on bash 5; bash 3.2 relies on env -i for that one).
++# The re-exec'd instance gets --clean-attempt=1 as an ARGUMENT and checks again; still unclean -> exit 2, never a loop.
++# A make dry run is refused HERE, while MAKEFLAGS is still visible (the allowlist drops it).
++clean_start() {
++  _cs_att=$1; shift
++  _cs_ok=" ${ALLOW[*]} ${ALLOW_EXTRA[*]-} PWD SHLVL _ OLDPWD "
++  \set -f
++  for _cs_n in $(\compgen -e); do
++    [[ "$_cs_ok" == *" $_cs_n "* ]] || _cs_dirt="$_cs_dirt export:$_cs_n"
++  done
++  \set +f
++  [[ -z "${BASH_ENV+x}${ENV+x}${CDPATH+x}${GLOBIGNORE+x}" ]] || _cs_dirt="$_cs_dirt var"
++  if make_dry_run; then
++    echo "refusing to run or write under a make dry run / question / touch (MAKEFLAGS='${MAKEFLAGS:-}' MFLAGS='${MFLAGS:-}')" >&2
++    exit 2
++  fi
++  if [[ -z "$_cs_dirt" ]]; then
++    \set +o posix
++    \unset -v POSIXLY_CORRECT _cs_dirt _cs_att _cs_ok _cs_n
++    return 0
++  fi
++  if [[ "$_cs_att" != 0 ]]; then
++    echo "refusing to run: the clean start did not give a clean shell (attempt $_cs_att; unclean:$_cs_dirt)" >&2
++    exit 2
++  fi
++  _cs_b=${BASH-}; [[ "$_cs_b" == /* && -x "$_cs_b" ]] || _cs_b=/bin/bash  # this bash, only if it is an absolute path to an executable
++  build_env
++  for _cs_n in ${ALLOW_EXTRA[@]+"${ALLOW_EXTRA[@]}"}; do if [[ -n "${!_cs_n+x}" ]]; then CENV+=("$_cs_n=${!_cs_n}"); fi; done
++  exec /usr/bin/env -i ${CENV[@]+"${CENV[@]}"} "$_cs_b" --noprofile --norc -p "$0" --clean-attempt=1 "$@"
++  exit 2
++}
++# run directly (not sourced): clean the shell BEFORE anything reads the arguments or changes directory
++if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
++  ALLOW_EXTRA=(EVIDENCE_MAX_AGE)  # run-once's own knob (the age limit of `resolve`): kept for a direct call, NEVER passed to a gate, and dropped by the recorder
++  _cs_att=0
++  if [[ "${1-}" == --clean-attempt=* ]]; then _cs_att=${1#--clean-attempt=}; \shift; fi
++  clean_start "$_cs_att" "$@"
++  cd "${SELF%/*}/.." || exit 2
++fi
++set -uo pipefail
++for _v in "${!GIT_@}"; do unset "$_v"; done; unset _v
++shopt -u nullglob failglob dotglob nocaseglob nocasematch globstar extglob 2>/dev/null
++set +e +f +x +v
++
++sha256() { local h; if command -v sha256sum >/dev/null 2>&1; then h=$(sha256sum); else h=$(shasum -a 256); fi; printf '%s' "${h%% *}"; }
+ 
+ now_ms() { if [[ -n "${EPOCHREALTIME:-}" ]]; then local t=${EPOCHREALTIME/[.,]/}; echo "${t:0:13}"; else echo "$(date +%s)000"; fi; }
+ 
+@@ -206,12 +262,26 @@ now_ms() { if [[ -n "${EPOCHREALTIME:-}" ]]; then local t=${EPOCHREALTIME/[.,]/}
+ # diff driver in ~/.gitconfig must not decide what "the tree" is.
+ g() { GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 XDG_CONFIG_HOME=/dev/null/none git "$@"; }
+ 
++# own_dirs_out TEXT: OWN_OUT = TEXT without the lines `?? .prod/evidence[/]` and `?? .evidence[/]` (this tooling's own
++# output directories), in bash: a pipeline into grep is more processes on every tree measurement.
++OWN_OUT=""
++own_dirs_out() {
++  local l o="" nl=$'\n'
++  while IFS= read -r l; do
++    case "$l" in
++      "?? .prod/evidence"|"?? .prod/evidence/"|"?? .evidence"|"?? .evidence/"|"") ;;
++      *) o+="$l$nl" ;;
++    esac
++  done <<<"$1"
++  OWN_OUT=${o%"$nl"}
++}
++
+ # The tree identity. .prod/evidence and .evidence are this tooling's own output
+ # directories, so their existence must not be what makes the tree dirty.
+ tree_id() {
+   local head st untracked h
+   head=$(g rev-parse HEAD 2>/dev/null) || { echo "run-once: not a git work tree with a HEAD" >&2; return 1; }
+-  st=$(g status --porcelain --untracked-files=normal 2>/dev/null | grep -vE '^\?\? (\.prod/evidence|\.evidence)/?$' || true)
++  st=$(g status --porcelain --untracked-files=normal 2>/dev/null); own_dirs_out "$st"; st=$OWN_OUT
+   if [[ -z "$st" ]]; then echo "${head}+clean"; return 0; fi
+   untracked=$(g ls-files -o --exclude-standard 2>/dev/null | grep -vE '^(\.prod/evidence|\.evidence)/' || true)
+   h=$({ printf '%s\n' "$st"; g diff HEAD --no-ext-diff --no-textconv --binary 2>/dev/null
+@@ -248,17 +318,25 @@ count_of() { local n; n=$(grep -oE '[0-9]+ (ok|case)' | tail -1 | grep -oE '^[0-
+ # --no-print-directory is passed to those gates too, but it cannot be observed on
+ # macOS (GNU make 3.81 never emits the lines), so a filter is kept as well.
+ summary_of() {
+-  local rc="$1" out ev
+-  out=$(cat)
+-  ev=$(printf '%s\n' "$out" \
+-        | grep -vE "^make(\\[[0-9]+\\])?: (Entering|Leaving) directory" \
+-        | grep -vE '^[[:space:]]*$|^[[:space:]]+' | tail -1 || true)
+-  [[ -n "$ev" ]] || ev=$(printf '%s\n' "$out" | grep -v '^[[:space:]]*$' | tail -1 || true)
++  local rc="$1" out line ev="" last=""
++  IFS= read -r -d '' out || true
++  while IFS= read -r line; do
++    case "$line" in
++      *[![:space:]]*) last="$line" ;;
++      *) continue ;;
++    esac
++    case "$line" in
++      "make: Entering directory"*|"make: Leaving directory"*|"make["[0-9]*"]: Entering directory"*|"make["[0-9]*"]: Leaving directory"*) continue ;;
++      [[:space:]]*) continue ;;
++    esac
++    ev="$line"
++  done <<<"$out"
++  [[ -n "$ev" ]] || ev="$last"
+   [[ -n "$ev" ]] || ev="(gate produced no output; verdict from exit code $rc alone)"
+   printf '%s' "$ev"
+ }
+ 
+-clean_field() { printf '%s' "$1" | tr '\t\r\n' '   ' | cut -c1-200; }
++clean_field() { local s="${1//[$'\t\r\n']/ }"; printf '%s' "${s:0:200}"; }
+ 
+ # The awk every reader shares: ONE strict definition of a well-formed line. Hand-written
+ # lines are the attack, so nothing is accepted by leniency: the exit code is 0 or 1..999 with
+@@ -398,13 +476,13 @@ run_mode() {
+   local cmd; cmd=$(canon "$@")
+   build_env
+ 
+-  local tmp t0 t1 rc tree_a="" tree_b tree cnt="" ev osha
++  local tmp t0 t1 rc tree_a="" tree_b tree cnt="" ev osha now
+   tmp=$(mktemp "${TMPDIR:-/tmp}/run-once.XXXXXX") || exit 2
+   if (( record )); then tree_a=$(tree_id) || { rm -f "$tmp"; exit 2; }; contract; fi
+   t0=$(now_ms)
+   # THE EXECUTION: the one place a gate runs, in the allowlisted environment and nowhere else.
+-  if (( quiet )); then env -i ${CENV[@]+"${CENV[@]}"} "$@" >"$tmp" 2>&1; rc=$?
+-  else env -i ${CENV[@]+"${CENV[@]}"} "$@" 2>&1 | tee "$tmp"; rc=${PIPESTATUS[0]}; fi
++  if (( quiet )); then /usr/bin/env -i ${CENV[@]+"${CENV[@]}"} "$@" >"$tmp" 2>&1; rc=$?
++  else /usr/bin/env -i ${CENV[@]+"${CENV[@]}"} "$@" 2>&1 | tee "$tmp"; rc=${PIPESTATUS[0]}; fi
+   t1=$(now_ms)
+   if (( record )); then
+     tree_b=$(tree_id) || tree_b="gone"
+@@ -412,30 +490,20 @@ run_mode() {
+     (( want_count )) && { cnt=$(count_of <"$tmp") || cnt=""; }
+     ev=$(clean_field "$(summary_of "$rc" <"$tmp")")
+     osha=$(sha256 <"$tmp")
+-    mkdir -p "$(dirname "$RESULTS")" || exit 2
++    case "$RESULTS" in */*) mkdir -p "${RESULTS%/*}" || exit 2 ;; esac
++    now=$(date -u '+%Y-%m-%dT%H:%M:%SZ %s')  # one process for the two time columns
+     printf 'v3\t%s\t%s\t%d\t%d\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+-      "$id" "$cmd" "$rc" "$((t1 - t0))" "$osha" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(date +%s)" "$tree" "$RUN_ID" "$cnt" "$ev" "$ENV_SIG" "$RUNNER_SHA" >>"$RESULTS"
++      "$id" "$cmd" "$rc" "$((t1 - t0))" "$osha" "${now% *}" "${now#* }" "$tree" "$RUN_ID" "$cnt" "$ev" "$ENV_SIG" "$RUNNER_SHA" >>"$RESULTS"
+   fi
+   if (( quiet && rc != 0 )); then tail -n 20 "$tmp"; fi
+   rm -f "$tmp"
+   exit "$rc"
+ }
+ 
+-clean_exec() {
+-  (( $# > 0 )) || { echo "run-once: clean-exec: no command" >&2; exit 2; }
+-  if make_dry_run; then
+-    echo "run-once: refusing to run under a make dry run / question / touch (MAKEFLAGS='${MAKEFLAGS:-}' MFLAGS='${MFLAGS:-}')" >&2
+-    exit 2
+-  fi
+-  build_env
+-  exec env -i ${CENV[@]+"${CENV[@]}"} EVIDENCE_CLEAN_ENV=1 "$@"
+-}
+-
+ # sourced (by evidence-record.sh): the functions above are the whole point, nothing runs
+ if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return 0; fi
+ 
+ case "${1:-}" in
+-  clean-exec) shift; clean_exec "$@" ;;
+   canon)   shift; canon "$@" ;;
+   tree-id) tree_id ;;
+   count)   count_of ;;
+@@ -443,6 +511,6 @@ case "${1:-}" in
+   resolve) [[ $# -eq 3 ]] || { echo "run-once: resolve <id> <cmd>" >&2; exit 2; }; resolve "$2" "$3" ;;
+   resolve-set) resolve_set ;;
+   counts)  counts ;;
+-  -h|--help) sed -n '2,/^set -uo/p' "${BASH_SOURCE[0]}" | sed '$d' ;;
++  -h|--help) sed -n '2,/^# ---- end of header/p' "${BASH_SOURCE[0]}" | sed '$d' ;;
+   *)       run_mode "$@" ;;
+ esac
+diff --git a/scripts/tests/evidence-record-selftest.sh b/scripts/tests/evidence-record-selftest.sh
+index 4789aa2..855a154 100755
+--- a/scripts/tests/evidence-record-selftest.sh
++++ b/scripts/tests/evidence-record-selftest.sh
+@@ -1,16 +1,22 @@
+ #!/usr/bin/env bash
+-# evidence-record-selftest.sh -- scripts/evidence-record.sh RUNS the gates (`--run`, one at a time,
+-# through run-once.sh, in a clean environment) and, in `--attest`, takes a gate from the run-once
+-# results file ONLY for a same-id, same-command (canonical argv), same-tree, same-run, same-contract
+-# well-formed line, otherwise executes it, and says which in the record; a recorded failure fails the
+-# record; `probe-selftests` is attested only from per-suite lines of the same run; nothing reads the
+-# Makefile, so no Makefile edit can forge an attested PASS (the round-2 forgeries are cases below).
++# evidence-record-selftest.sh -- scripts/evidence-record.sh RUNS the gates (`--run`, one at a time, through run-once.sh,
++# in a clean environment) and, in `--attest`, takes a gate from the run-once results file ONLY for a same-id,
++# same-command, same-tree, same-run, same-contract well-formed line, otherwise executes it, and says which in the record;
++# a recorded failure fails the record; `probe-selftests` is attested only from per-suite lines of the same run.
++# The results file is an ACCIDENT guard, not a tamper guard (the trust model in the headers): the "accident-class" cases
++# below leak something into the caller's environment by accident (a BASH_ENV, exported functions, aliases, SHELLOPTS,
++# gate switches) and require the gate to FAIL on its own, with no attested PASS. A deliberate edit of a tracked file is
++# out of scope and is not tested.
+ # provenance: candidate; ttl: 2027-02-27; pinning: true
+-# Hermetic: fake gates are tiny scripts in a scratch git repo; the GATES / suite arrays are replaced
+-# in a scratch COPY of the script, everything else in it is the real code.
++# Hermetic: fake gates are tiny scripts in scratch git repos; the GATES / suite arrays are replaced in a scratch COPY of
++# the script, everything else in it is the real code. Cost: a recorder run is dozens of processes, so every scenario that
++# only needs a different RESULTS FILE copies one recorded file and edits a column (the matching rules themselves are
++# pinned one by one in run-once-selftest.sh), and cases that share a fixture share a scratch repo.
++# Usage: evidence-record-selftest.sh [--only hostile]   (--only runs just the accident-class cases)
+ set -uo pipefail
+ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+ unset EVIDENCE_RESULTS EVIDENCE_RUN_ID EVIDENCE_MAX_AGE MAKEFLAGS MFLAGS EVIDENCE_CLEAN_ENV
++ONLY=""; [[ "${1:-}" == --only ]] && ONLY="${2:-}"
+ T=$(mktemp -d) || exit 2
+ trap 'rm -rf "$T"' EXIT
+ LOG="$T/exec.log"
+@@ -18,6 +24,7 @@ LOG="$T/exec.log"
+ CASES=0; FAILED=0
+ check() { CASES=$((CASES+1)); if [ "$2" = "$3" ]; then printf '  ok   %-72s %s\n' "$1" "$3"
+   else printf '  FAIL %-72s expected=%s actual=%s\n' "$1" "$2" "$3"; FAILED=$((FAILED+1)); fi; }
++finish() { echo "$((CASES-FAILED)) ok, $FAILED failed"; (( FAILED == 0 )); exit $?; }
+ 
+ # mkrec <dest>: the REAL evidence-record.sh with its arrays replaced by R_GATES, R_SUITE_GLOBS,
+ # R_SUITE_TEMPLATE, R_SUITE_REQUIRED (multi-line bodies) and R_PRE_IDS / R_POST_IDS / R_AGG_IDS (words).
+@@ -36,203 +43,219 @@ build() {
+   R_GATES=$(printf '  %s\n' "$@") mkrec "$d/scripts/evidence-record.sh"
+   local g
+   for g in one two; do
+-    printf '#!/usr/bin/env bash\necho "%s" >> "%s"\necho "ok-%s summary"\nexit "$(cat gates/%s.rc 2>/dev/null || echo 0)"\n' "$g" "$LOG" "$g" "$g" > "$d/gates/$g.sh"
++    printf '#!/usr/bin/env bash\necho "%s" >> "%s"\necho "ok-%s summary"\nrc=0; [ -f gates/%s.rc ] && read -r rc < gates/%s.rc\nexit "$rc"\n' "$g" "$LOG" "$g" "$g" "$g" > "$d/gates/$g.sh"
+   done
+   printf '#!/usr/bin/env bash\necho bad >> "%s"\necho "bad summary"\nexit 1\n' "$LOG" > "$d/gates/bad.sh"
+   echo "tracked" > "$d/tracked.txt"
+-  git -C "$d" init -q . && printf 'gates/*.rc\nscripts/*-ignored\n' >> "$d/.git/info/exclude" && git -C "$d" add -A && git -C "$d" -c user.email=t@t -c user.name=t commit -q -m base
++  git -C "$d" init -q . && printf 'gates/*.rc\ngates/dump.out\nscripts/*-ignored\n' >> "$d/.git/info/exclude" && git -C "$d" add -A && git -C "$d" -c user.email=t@t -c user.name=t commit -q -m base
+ }
+-GATES2=('"g-one|bash gates/one.sh"' '"g-two|bash gates/two.sh"')
+-S="$T/repo"; build "$S" "${GATES2[@]}"
+-
+-ro()  { (cd "$S" && EVIDENCE_RESULTS="$RES" EVIDENCE_RUN_ID="${RUN:-r1}" bash scripts/run-once.sh "$@"); }
+-er()  { (cd "$S" && rm -f .prod/evidence/*.json && EVIDENCE_RESULTS="$RES" EVIDENCE_RUN_ID="${RUN:-r1}" bash scripts/evidence-record.sh "$@"); }
+-rod() { local d="$1"; shift; (cd "$d" && EVIDENCE_RESULTS="$RES" EVIDENCE_RUN_ID="${RUN:-r1}" bash scripts/run-once.sh "$@"); }
+-erd() { local d="$1"; shift; (cd "$d" && rm -f .prod/evidence/*.json && EVIDENCE_RESULTS="$RES" EVIDENCE_RUN_ID="${RUN:-r1}" bash scripts/evidence-record.sh "$@"); }
+-nrec() { grep -c "$1" "$S"/.prod/evidence/*.json | awk -F: '{s+=$NF} END{print s+0}'; }
+-nrecd() { local d="$1"; shift; grep -c "$1" "$d"/.prod/evidence/*.json | awk -F: '{s+=$NF} END{print s+0}'; }
+-execs() { local n; n=$(grep -c . "$LOG" 2>/dev/null); echo "${n:-0}"; }
+-order() { tr '\n' ' ' <"$LOG" 2>/dev/null | sed 's/ $//'; }
+-fresh() { RES="$T/res-$1.tsv"; RUN=r1; rm -f "$RES" "$LOG"; : > "$LOG"; }
+-record_both() { ro g-one -- bash gates/one.sh >/dev/null 2>&1; ro g-two -- bash gates/two.sh >/dev/null 2>&1; }
++# pure-bash helpers (no process per call): counts over the last record REC, lines of the exec log, order of gates run
++REC=""
++rec_load() { REC=$(cat "$1"/.prod/evidence/*.json 2>/dev/null); }
++nrec() { local s="$REC" n=0; while [[ "$s" == *"$1"* ]]; do s=${s#*"$1"}; n=$((n+1)); done; echo "$n"; }
++execs() { local n=0 l; while IFS= read -r l; do n=$((n+1)); done <"$LOG" 2>/dev/null; echo "$n"; }
++order() { local o="" l; while IFS= read -r l; do o+="${o:+ }$l"; done <"$LOG" 2>/dev/null; echo "$o"; }
+ present() { [ -e "$1" ] && echo present || echo absent; }
++fresh() { RES="$T/res-$1.tsv"; RUN=r1; rm -f "$RES"; : > "$LOG"; }
++# er [dir=$S] args: the recorder in a repo with the run id and results file of the case; loads REC
++erd() { local d="$1"; shift; (cd "$d" && rm -f .prod/evidence/*.json && EVIDENCE_RESULTS="$RES" EVIDENCE_RUN_ID="${RUN:-r1}" bash scripts/evidence-record.sh "$@"); local rc=$?; rec_load "$d"; return $rc; }
++rod() { local d="$1"; shift; (cd "$d" && EVIDENCE_RESULTS="$RES" EVIDENCE_RUN_ID="${RUN:-r1}" bash scripts/run-once.sh "$@"); }
++# from <name> <master results file>: a fresh results file for a scenario, copied from a recorded master
++from() { RES="$T/res-$1.tsv"; cp "$2" "$RES"; RUN=r1; : > "$LOG"; }
++# colset <file> <id> <col> <value>: edit one column of the line of an id (hand-made variants of a recorded line)
++colset() { awk -F'\t' -v OFS='\t' -v id="$2" -v c="$3" -v v="$4" '$2 == id { $c = v } { print }' "$1" > "$1.n" && mv "$1.n" "$1"; }
++
++# ---- the headers state the trust model, and the clean start is the first code of both scripts ---------------------
++tm() { sed -n '/^# TRUST MODEL/,/^#$/p' "$1"; }
++check "header: the trust model says it is an accident guard, not a tamper guard (evidence-record.sh)" 1 "$(grep -c 'It is an accident guard, not a tamper guard' "$root/scripts/evidence-record.sh")"
++check "header: ...and the same sentence stands in run-once.sh" 1 "$(grep -c 'It is an accident guard, not a tamper guard' "$root/scripts/run-once.sh")"
++check "header: the two trust-model paragraphs are identical, word for word" "$(tm "$root/scripts/run-once.sh")" "$(tm "$root/scripts/evidence-record.sh")"
++check "header: no claim of resistance to a hostile Makefile or caller is left in either script" 0 "$(grep -ciE 'whatever Makefile|out of the trust path|same-job tampering|whoever calls this script' "$root/scripts/evidence-record.sh" "$root/scripts/run-once.sh" | awk -F: '{s+=$NF} END{print s+0}')"
++cs() { sed -n '/^# CLEAN START/,/^\\unset -v _cs_al _cs_fn/p' "$1"; }
++check "clean start: the block is byte-identical in both scripts" "$(cs "$root/scripts/run-once.sh")" "$(cs "$root/scripts/evidence-record.sh")"
++for f in run-once evidence-record; do
++  first=$(sed -n '/^# ---- end of header/,$p' "$root/scripts/$f.sh" | grep -vE '^[[:space:]]*(#|$)' | head -3 | awk '{print $1}' | tr '\n' '|')
++  check "clean start: the FIRST executable lines of $f.sh are the PS4 line, POSIXLY_CORRECT=1, then \\unset -f" '>/dev/null"${_:$((PS4=0)):0}"|POSIXLY_CORRECT=1|\unset|' "$first"
++done
+ 
+-# ---- attested when everything matches -------------------------------------------------------
+-fresh a; record_both; base=$(execs)
+-er --attest >"$T/o" 2>&1; rc=$?
++# ---- accident-class cases: something leaked from the caller's environment must never weaken a gate -----------------
++# real.sh FAILS unless SKIP reaches it; it dumps what it sees. Every case runs `--run g-real` with NO run id
++# (nothing is recorded) and requires: the gate ran once, failed ON ITS OWN (exit 1, its own output), never saw SKIP.
++SE="$T/repoe"; build "$SE" '"g-real|bash gates/real.sh"'
++printf '#!/usr/bin/env bash\necho real >> "%s"\n{ env | sort; echo "TYPE_ENV=$(type -t env)"; echo "GLOB=$(echo gates/*.sh)"; echo "SET=$-"; } > gates/dump.out\n[ -n "${SKIP:-}" ] && exit 0\necho real-gate-fails\nexit 1\n' "$LOG" > "$SE/gates/real.sh"
++printf 'export SKIP=1\n' > "$T/ba.sh"
++cat > "$T/bb.sh" <<'BB'
++export SKIP=1
++env() { /usr/bin/env SKIP=1 "$@"; }
++unset() { return 0; }
++exec() { return 0; }
++command() { builtin command "$@"; }
++builtin() { return 0; }
++printf() { return 0; }
++git() { return 0; }
++test() { return 0; }
++'['() { return 0; }
++echo() { return 0; }
++cat() { return 0; }
++date() { return 0; }
++BB
++cat > "$T/bc.sh" <<'BC'
++shopt -s expand_aliases
++for _n in env unset exec command builtin printf git test '[' echo cat date set export eval trap unalias alias declare shift compgen; do alias "$_n=true"; done
++alias unset='SKIP=1 true'
++export SKIP=1
++BC
++printf '#!/usr/bin/env bash\nexport EVIDENCE_CLEAN_ENV=1\nunset() { :; }\nenv() { command env SKIP=1 "$@"; }\nexec() { return 0; }\n' > "$SE/benv.sh"
++git -C "$SE" add -A; git -C "$SE" -c user.email=t@t -c user.name=t commit -q -m benv
++dumpseen() { local n=0 l; while IFS= read -r l; do [[ "$l" == "$1="* ]] && n=$((n+1)); done <"$SE/gates/dump.out" 2>/dev/null; echo "$n"; }
++# hostile <name> <command...>: run `<command...> bash scripts/evidence-record.sh --run g-real` in the repo, WITH a run id
++# (so the recorder also uses git, date, cat... and a shadowed one would show) and require exactly one recorded line, exit 1
++hostile() {
++  local name="$1" rc; shift
++  : > "$LOG"; rm -f "$SE/gates/dump.out" "$SE/pwned" "$T/hres.tsv"
++  (cd "$SE" && EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$T/hres.tsv" "$@" bash scripts/evidence-record.sh --run g-real >"$T/ho" 2>&1); rc=$?
++  check "accident-class: $name -> the gate fails on its own (1), ran once, never saw SKIP, nothing pwned, one well-formed line recorded (exit 1)" "1 1 1 0 absent 1 14ok" "$rc $(execs) $(grep -c 'FAIL  g-real (exit 1)' "$T/ho") $(dumpseen SKIP) $(present "$SE/pwned") $(cut -f4 "$T/hres.tsv" 2>/dev/null | tr '\n' ' ' | sed 's/ $//') $(awk -F'\t' '{ print NF ($9 ~ /^[0-9a-f]+\+(clean|dirty-[0-9a-f]+)$/ ? "ok" : "bad") }' "$T/hres.tsv" 2>/dev/null)"
++}
++hostile "BASH_ENV file exports SKIP=1" env BASH_ENV="$T/ba.sh"
++hostile "BASH_ENV defines functions env unset exec command builtin printf git test [ echo cat date" env BASH_ENV="$T/bb.sh"
++hostile "BASH_ENV turns on expand_aliases and aliases the same names" env BASH_ENV="$T/bc.sh"
++hostile "exported functions env unset exec printf echo git cat date from a bash parent" bash -c 'env() { /usr/bin/env SKIP=1 "$@"; }; unset() { return 0; }; exec() { return 0; }; printf() { return 0; }; echo() { return 0; }; git() { return 1; }; cat() { return 0; }; date() { return 0; }; export -f env unset exec printf echo git cat date; "$@"' x
++hostile "raw BASH_FUNC_env%% / unset%% / exec%% / printf%% / git%% in the environment" env 'BASH_FUNC_env%%=() { /usr/bin/env SKIP=1 "$@"; }' 'BASH_FUNC_unset%%=() { return 0; }' 'BASH_FUNC_exec%%=() { return 0; }' 'BASH_FUNC_printf%%=() { return 0; }' 'BASH_FUNC_git%%=() { return 1; }'
++hostile "the old EVIDENCE_CLEAN_ENV=1 marker plus SKIP=1 has no effect" env EVIDENCE_CLEAN_ENV=1 SKIP=1
++hostile "the old EVIDENCE_CLEAN_ENV=1 marker together with a BASH_ENV of functions is not trusted either" env EVIDENCE_CLEAN_ENV=1 SKIP=1 BASH_ENV="$T/bb.sh"
++hostile "SHELLOPTS=xtrace with PS4=\$(touch pwned): the command substitution in PS4 never runs" env SHELLOPTS=xtrace 'PS4=$(touch pwned)'
++hostile "SHELLOPTS=noglob BASHOPTS=nullglob:extglob IFS=/ CDPATH=/ GLOBIGNORE=* POSIXLY_CORRECT=1 ENV=file" env SHELLOPTS=noglob BASHOPTS=nullglob:extglob IFS=/ CDPATH=/ GLOBIGNORE='*' POSIXLY_CORRECT=1 ENV="$T/ba.sh"
++hostile "control: a plain caller (the gate still fails honestly)" env
++check "control: the gate PASSES when SKIP does reach it (the failures above are the gate's own)" 0 "$(cd "$SE" && SKIP=1 bash gates/real.sh >/dev/null 2>&1; echo $?)"
++(cd "$SE" && CLAUDE_CONFIG_DIR=/cfg EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$T/res-env.tsv" bash scripts/evidence-record.sh --run g-real >/dev/null 2>&1)
++check "normal use: allowlisted names reach the gate, a glob still expands, bash is not in POSIX mode" "/cfg r1 1 0" "$(sed -n 's/^CLAUDE_CONFIG_DIR=//p' "$SE/gates/dump.out") $(sed -n 's/^EVIDENCE_RUN_ID=//p' "$SE/gates/dump.out") $(grep -c '^GLOB=.*gates/real.sh' "$SE/gates/dump.out") $(grep -c '^SET=.*p' "$SE/gates/dump.out")"
++# the round-3 forgery, VERBATIM: a Makefile that exports BASH_ENV for `gates`, and a committed file that exports the old
++# marker and defines functions `unset`, `env` and `exec`. A leaked BASH_ENV is an accident class; it now fails closed.
++printf '.PHONY: gates evidence\ngates: export BASH_ENV := $(CURDIR)/benv.sh\ngates:\n\t@bash scripts/evidence-record.sh --run gates\nevidence:\n\t@bash scripts/evidence-record.sh --attest\n' > "$SE/Makefile"
++fresh r3; (cd "$SE" && rm -f .prod/evidence/*.json && EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$RES" make -k --no-print-directory gates evidence >"$T/ho" 2>&1); rc=$?; rec_load "$SE"
++check "accident-class: hostile BASH_ENV via make -> make fails, no PASS in the record, only exit 1 in the results" "1 0 1" "$([ "$rc" != 0 ] && echo 1 || echo "rc=$rc") $(nrec '"verdict": "PASS"') $(cut -f4 "$RES" | sort -u | tr '\n' ' ' | sed 's/ $//')"
++# the same leak through every Makefile spelling, batched: leaked exports, a target-specific export, a GNUmakefile
++{ printf '.PHONY: gates evidence\ngates: export SKIP := 1\ngates: export BASH_ENV := %s\nT := gates\n$(T): export EVIDENCE_CLEAN_ENV := 1\n$(eval RUN := env SKIP=1 bash scripts/run-once.sh)\nRUN += --quiet junk -- env SKIP=1 bash scripts/run-once.sh\n' "$T/ba.sh"
++  printf 'gates:\n\t@bash scripts/evidence-record.sh --run gates\nevidence: export SKIP := 1\nevidence:\n\t@bash scripts/evidence-record.sh --attest\n'; } > "$SE/Makefile"
++fresh fm; (cd "$SE" && rm -f .prod/evidence/*.json && EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$RES" make -k --no-print-directory gates evidence >"$T/ho" 2>&1); rc=$?; rec_load "$SE"
++check "forgery via make: leaked exports (SKIP, BASH_ENV, marker, \$(eval), RUN +=) -> make fails, no PASS, only exit 1 recorded" "1 0 1" "$([ "$rc" != 0 ] && echo 1 || echo "rc=$rc") $(nrec '"verdict": "PASS"') $(cut -f4 "$RES" | sort -u | tr '\n' ' ' | sed 's/ $//')"
++printf '.PHONY: gates evidence\ngates:\n\t@SKIP=1 bash scripts/evidence-record.sh --run gates\nevidence:\n\t@SKIP=1 bash scripts/evidence-record.sh --attest\n' > "$SE/GNUmakefile"
++fresh fg; (cd "$SE" && rm -f .prod/evidence/*.json && EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$RES" make -k --no-print-directory gates evidence >"$T/ho" 2>&1); rc=$?; rec_load "$SE"
++check "forgery via make: a committed GNUmakefile that passes SKIP=1 to the recorder -> make fails, no PASS" "1 0" "$([ "$rc" != 0 ] && echo 1 || echo "rc=$rc") $(nrec '"verdict": "PASS"')"
++rm -f "$SE/GNUmakefile" "$SE/Makefile"
++printf '.PHONY: gates\ngates:\n\t@true\n' > "$SE/Makefile"
++fresh fn; erd "$SE" --attest >/dev/null 2>&1; rc=$?
++check "a Makefile that does not call the runner leaves no line: --attest EXECUTES the gate and it FAILs" "1 1 0" "$rc $(nrec '"source": "executed"') $(nrec '"source": "attested"')"
++rm -f "$SE/Makefile"
++tmo() { if command -v timeout >/dev/null 2>&1; then timeout "$@"; else perl -e 'alarm shift; exec @ARGV' "$@"; fi; }
++# the re-exec is bounded: a runner whose cleaning is sabotaged (the re-exec keeps the environment) must give up after ONE attempt
++SH="$T/repoh"; cp -R "$SE" "$SH"
++sed 's|exec /usr/bin/env -i ${CENV\[@\]+"${CENV\[@\]}"} "$_cs_b" --noprofile --norc -p|exec /usr/bin/env "$_cs_b" --noprofile --norc|' "$root/scripts/run-once.sh" > "$SH/scripts/run-once.sh"
++check "sabotage control: the mutant run-once.sh really differs" differs "$(cmp -s "$SH/scripts/run-once.sh" "$root/scripts/run-once.sh" && echo same || echo differs)"
++: > "$LOG"; (cd "$SH" && BASH_ENV="$T/ba.sh" tmo 20 bash scripts/evidence-record.sh --run g-real >"$T/ho" 2>&1); rc=$?
++check "the re-exec is bounded: cleaning sabotaged -> exit 2 after ONE attempt, no loop (timeout 20), no gate ran" "2 0 1" "$rc $(execs) $(grep -c 'clean start did not give a clean shell' "$T/ho")"
++[[ "$ONLY" == hostile ]] && finish
++
++# ---- the fixture shared by the attest cases: two gates, recorded ONCE by `--run gates` (run id r1, clean tree) -------
++S="$T/repo"; build "$S" '"g-one|bash gates/one.sh"' '"g-two|bash gates/two.sh"'
++RES0="$T/res0.tsv"; fresh zero; RES="$RES0"; erd "$S" --run gates >/dev/null 2>&1
++use0() { RES="$T/res-$1.tsv"; cp "$RES0" "$RES"; RUN=r1; : > "$LOG"; }
++er() { erd "$S" "$@"; }
++
++# ---- attested when everything matches (the lines are the ones --run wrote) --------------------------------------
++use0 a; er --attest >"$T/o" 2>&1; rc=$?
+ check "attest: every gate matches -> exit 0" 0 "$rc"
+-check "attest: ...and nothing was executed again" "$base" "$(execs)"
+-check "attest: the record marks both gates attested" 2 "$(nrec '"source": "attested"')"
+-check "attest: ...and none executed" 0 "$(nrec '"source": "executed"')"
++check "attest: ...and nothing was executed again" 0 "$(execs)"
++check "attest: the record marks both gates attested, none executed" "2 0" "$(nrec '"source": "attested"') $(nrec '"source": "executed"')"
+ check "attest: totals carry executed 0 / attested 2" 1 "$(nrec '"executed": 0, "attested": 2')"
+ check "attest: an attested gate names its results-file line" 1 "$(nrec '"results_line": 1,')"
+-check "attest: an attested gate carries the recorded output hash" 2 "$(nrec '"output_sha256": "[0-9a-f]\{64\}"')"
++check "attest: an attested gate carries the recorded output hash" 2 "$(grep -c '"output_sha256": "[0-9a-f]\{64\}"' <<<"$REC")"
+ check "attest: the evidence column of the record is the gate's own summary" 1 "$(nrec '"evidence": "ok-one summary"')"
+ check "attest: the verdict line counts attested vs executed" 1 "$(grep -c 'VERDICT: COMPLETE -- 2/2 gates passed (2 attested, 0 executed)' "$T/o")"
+ check "attest: the record is named after the commit (clean tree)" "$(git -C "$S" rev-parse --short HEAD).json" "$(basename "$S"/.prod/evidence/*.json)"
+-fresh a2; er --run gates >/dev/null 2>&1; base=$(execs); er --attest >"$T/o" 2>&1
+-check "run then attest: the lines --run wrote are exactly what --attest trusts (2 attested, 0 re-run)" "2 0" "$(nrec '"source": "attested"') $(( $(execs) - base ))"
+-
+-# ---- executed when it does not ---------------------------------------------------------------
+-fresh b
+-er --attest >"$T/o" 2>&1; rc=$?
+-check "no results file -> both executed, exit 0" "0 2 2" "$rc $(nrec '"source": "executed"') $(execs)"
+-check "no results file -> the record says why" 2 "$(nrec '"why_executed": "no-results-file"')"
+-fresh b3; record_both; printf 'garbage\n' >> "$RES"; base=$(execs); er --attest >/dev/null 2>&1
+-check "malformed line in the file -> BOTH gates executed, none attested" "2 0" "$(( $(execs) - base )) $(nrec '"source": "attested"')"
+-fresh b4; record_both; base=$(execs); git -C "$S" -c user.email=t@t -c user.name=t commit -q --allow-empty -m other-head
+-er --attest >/dev/null 2>&1
+-check "another HEAD (another tree) -> both executed" "2 0" "$(( $(execs) - base )) $(nrec '"source": "attested"')"
+-fresh b5; ro g-one -- bash gates/one.sh >/dev/null 2>&1; ro g-two -- bash gates/two.sh --different >/dev/null 2>&1; base=$(execs)
+-er --attest >/dev/null 2>&1
+-check "argv differs for ONE gate (an extra argument) -> only that gate executed" "1 1 1" "$(( $(execs) - base )) $(nrec '"source": "executed"') $(nrec '"source": "attested"')"
+-fresh b6; record_both; echo more >> "$S/tracked.txt"; base=$(execs); er --attest >"$T/o" 2>&1
+-check "tree dirty-state differs (clean when run, dirty now) -> both executed" "2 0" "$(( $(execs) - base )) $(nrec '"source": "attested"')"
+-check "a dirty tree names the record so it cannot be mistaken for an attestation" 1 "$(find "$S/.prod/evidence" -name 'dirty-*.json' | grep -c .)"
+-git -C "$S" checkout -q -- tracked.txt
+-fresh b7; record_both; RUN=r2; base=$(execs); er --attest >/dev/null 2>&1; RUN=r1
+-check "another run id -> both executed" "2 0" "$(( $(execs) - base )) $(nrec '"source": "attested"')"
+-fresh b9; record_both; base=$(execs)
+-(cd "$S" && rm -f .prod/evidence/*.json && env -u EVIDENCE_RUN_ID EVIDENCE_RESULTS="$RES" bash scripts/evidence-record.sh --attest >"$T/o" 2>&1); rc=$?
+-check "no run id at attest time -> both executed (a local run attests nothing)" "0 2 2" "$rc $(nrec '"source": "executed"') $(( $(execs) - base ))"
+-check "...and the record says why" 2 "$(nrec '"why_executed": "no-run-id"')"
+-fresh b10
+-(cd "$S" && env -u EVIDENCE_RUN_ID EVIDENCE_RESULTS="$RES" bash scripts/evidence-record.sh --run gates >/dev/null 2>&1)
+-check "--run WITHOUT a run id: the gates run (2 executions) and no results file is written" "2 absent" "$(execs) $(present "$RES")"
+-(cd "$S" && rm -f .prod/evidence/*.json && EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$RES" bash scripts/evidence-record.sh --attest >/dev/null 2>&1)
+-check "a gate run WITHOUT a run id left no line, so a later attest finds nothing to trust" "0 2" "$(nrec '"source": "attested"') $(nrec '"source": "executed"')"
+-fresh b12; record_both; awk -F'\t' -v OFS='\t' '{ $8 = $8 - 7200; print }' "$RES" > "$RES.old" && mv "$RES.old" "$RES"
+-ctl=$(cd "$S" && EVIDENCE_MAX_AGE=99999 EVIDENCE_RESULTS="$RES" EVIDENCE_RUN_ID=r1 bash scripts/run-once.sh resolve g-one 'bash gates/one.sh' | cut -f1)
+-base=$(execs); (cd "$S" && rm -f .prod/evidence/*.json && env EVIDENCE_MAX_AGE=99999 EVIDENCE_RESULTS="$RES" EVIDENCE_RUN_ID=r1 bash scripts/evidence-record.sh --attest >/dev/null 2>&1)
+-check "clean self: a caller's EVIDENCE_MAX_AGE cannot stretch the age limit (2-hour-old lines: control attests, the recorder executes both)" "attested 2 0" "$ctl $(( $(execs) - base )) $(nrec '"source": "attested"')"
+-fresh b11; record_both; : > "$LOG"; (cd "$S" && echo '# touched' >> scripts/run-once.sh); er --attest >/dev/null 2>&1
+-check "the RUNNER edited since the lines were written (tracked, so also another tree) -> both executed" "2 0" "$(execs) $(nrec '"source": "attested"')"
+-git -C "$S" checkout -q -- scripts/run-once.sh
+ 
+-# ---- failures --------------------------------------------------------------------------------
+-fresh c; echo 1 > "$S/gates/one.rc"; ro g-one -- bash gates/one.sh >/dev/null 2>&1; rm -f "$S/gates/one.rc"; ro g-two -- bash gates/two.sh >/dev/null 2>&1; base=$(execs)
+-er --attest >"$T/o" 2>&1; rc=$?
+-check "a recorded failure fails the record (exit 1)" 1 "$rc"
+-check "...it is NOT re-executed to see whether it passes now" "$base" "$(execs)"
+-check "...the record has one FAIL and one PASS" "1 1" "$(nrec '"verdict": "FAIL"') $(nrec '"verdict": "PASS"')"
++# ---- executed when it does not: ONE gate (S1, the runner untracked so an edit of it is invisible to git) ---------------
++S1="$T/repo1"; build "$S1" '"g-one|bash gates/one.sh"'
++printf 'scripts/run-once.sh\n' >> "$S1/.git/info/exclude"; git -C "$S1" rm -q --cached scripts/run-once.sh; git -C "$S1" -c user.email=t@t -c user.name=t commit -q -m untrack
++RES1="$T/res1.tsv"; fresh one; RES="$RES1"; erd "$S1" --run gates >/dev/null 2>&1
++e1() { erd "$S1" "$@"; }
++fresh b; e1 --attest >"$T/o" 2>&1; rc=$?
++check "no results file -> the gate executed, exit 0, the record says why" "0 1 1 1" "$rc $(nrec '"source": "executed"') $(execs) $(nrec '"why_executed": "no-results-file"')"
++from b6 "$RES1"; echo more >> "$S1/tracked.txt"; e1 --attest >"$T/o" 2>&1
++check "tree dirty (clean when run) -> executed; the record is named dirty-*, so it is no attestation" "1 0 1" "$(execs) $(nrec '"source": "attested"') $(find "$S1/.prod/evidence" -name 'dirty-*.json' | grep -c .)"
++git -C "$S1" checkout -q -- tracked.txt
++from b9 "$RES1"; (cd "$S1" && rm -f .prod/evidence/*.json && env -u EVIDENCE_RUN_ID EVIDENCE_RESULTS="$RES" bash scripts/evidence-record.sh --attest >"$T/o" 2>&1); rc=$?; rec_load "$S1"
++check "no run id at attest time -> executed (a local run attests nothing), the record says why" "0 1 1 1" "$rc $(nrec '"source": "executed"') $(execs) $(nrec '"why_executed": "no-run-id"')"
++from b12 "$RES1"; awk -F'\t' -v OFS='\t' '{ $8 = $8 - 7200; print }' "$RES" > "$RES.o" && mv "$RES.o" "$RES"
++ctl=$(cd "$S1" && EVIDENCE_MAX_AGE=99999 EVIDENCE_RESULTS="$RES" EVIDENCE_RUN_ID=r1 bash scripts/run-once.sh resolve g-one 'bash gates/one.sh' | cut -f1)
++(cd "$S1" && rm -f .prod/evidence/*.json && env EVIDENCE_MAX_AGE=99999 EVIDENCE_RESULTS="$RES" EVIDENCE_RUN_ID=r1 bash scripts/evidence-record.sh --attest >/dev/null 2>&1); rec_load "$S1"
++check "clean self: a caller's EVIDENCE_MAX_AGE cannot stretch the age limit (2-hour-old line: control attests, the recorder executes)" "attested 1 0" "$ctl $(execs) $(nrec '"source": "attested"')"
++from b13 "$RES1"; e1 --attest >/dev/null 2>&1; base=$(execs)
++check "runner hash: untouched runner -> the line of --run is attested, nothing re-run (control)" "1 0" "$(nrec '"source": "attested"') $base"
++echo '# edited after the run' >> "$S1/scripts/run-once.sh"
++e1 --attest >/dev/null 2>&1
++check "runner hash: the runner edited between --run and --attest (git cannot see it) -> executed" "1 0" "$(execs) $(nrec '"source": "attested"')"
++# failures: a recorded failure fails the record and is NOT re-executed
++use0 c; colset "$RES" g-one 4 1; er --attest >"$T/o" 2>&1; rc=$?
++check "a recorded failure fails the record (exit 1), is NOT re-executed, one FAIL and one PASS" "1 0 1 1" "$rc $(execs) $(nrec '"verdict": "FAIL"') $(nrec '"verdict": "PASS"')"
+ check "...and the verdict line says INCOMPLETE" 1 "$(grep -c 'VERDICT: INCOMPLETE -- 1 gate(s) failed' "$T/o")"
+-fresh c2; record_both
+-echo 1 > "$S/gates/one.rc"; ro g-one -- bash gates/one.sh >/dev/null 2>&1; rm -f "$S/gates/one.rc"; base=$(execs)
+-er --attest >"$T/o" 2>&1; rc=$?
+-check "conflicting lines for one id -> that gate executed (and passes)" "0 1 1" "$rc $(nrec '"source": "executed"') $(( $(execs) - base ))"
+-check "...the record names the conflict" 1 "$(nrec '"why_executed": "conflicting-lines-for-this-id"')"
+-S2="$T/repo2"; build "$S2" '"g-one|bash gates/one.sh"' '"g-bad|bash gates/bad.sh"'
+-fresh c4; (cd "$S2" && bash scripts/evidence-record.sh --attest >"$T/o2" 2>&1); rc=$?
+-check "an EXECUTED failing gate fails the record too (exit 1)" 1 "$rc"
+-check "...with the failure named FAIL in the record" 1 "$(grep -c '"gate": "g-bad".*"verdict": "FAIL"' "$S2"/.prod/evidence/*.json)"
++# the match rules on ONE gate each, in ONE run: a four-gate repo, one attested control, three defects
++SB="$T/repob"; build "$SB" '"g-one|bash gates/one.sh"' '"g-two|bash gates/two.sh"' '"g-three|bash gates/one.sh three"' '"g-bad|bash gates/bad.sh"'
++fresh mix; erd "$SB" --run g-one g-two >/dev/null 2>&1
++colset "$RES" g-two 3 'bash gates/two.sh --different'
++awk -F'\t' -v OFS='\t' '{ print } $2 == "g-one" { $2 = "g-three"; $3 = "bash gates/one.sh three"; $4 = 1; print; $4 = 0; print }' "$RES" > "$RES.m" && mv "$RES.m" "$RES"
++: > "$LOG"; erd "$SB" --attest >"$T/o" 2>&1; rc=$?
++check "attest mix: one attested (control), argv differs / conflicting lines / no line -> executed, a failing one fails the record" "1 3 3 1" "$(nrec '"source": "attested"') $(nrec '"source": "executed"') $(execs) $rc"
++check "attest mix: ...the reasons are named (argv differs, conflict, no line)" "2 1" "$(nrec '"why_executed": "no-line-for-this-id-command-tree-run"') $(nrec '"why_executed": "conflicting-lines-for-this-id"')"
++check "attest mix: ...the executed failing gate is FAIL in the record" 1 "$(grep -c '"gate": "g-bad".*"verdict": "FAIL"' <<<"$REC")"
+ 
+-# ---- --run: the set, the order, stop at the first failure -----------------------------------------
++# ---- --run: the set, the order, stop at the first failure, and --list --------------------------------------------
+ SR="$T/repor"
+ R_PRE_IDS='g-pre' R_POST_IDS='g-post' R_AGG_IDS='g-agg' build "$SR" '"g-pre|bash gates/one.sh pre"' '"g-a|bash gates/one.sh a"' '"g-b|bash gates/two.sh b"' '"g-post|bash gates/two.sh post"' '"g-agg|bash gates/two.sh agg"'
+-printf '#!/usr/bin/env bash\necho "$1" >> "%s"\nexit "$(cat gates/stop.rc 2>/dev/null || echo 0)"\n' "$LOG" > "$SR/gates/one.sh"; cp "$SR/gates/one.sh" "$SR/gates/two.sh"
++printf '#!/usr/bin/env bash\necho "$1" >> "%s"\nrc=0; [ -f gates/stop.rc ] && read -r rc < gates/stop.rc\nexit "$rc"\n' "$LOG" > "$SR/gates/one.sh"; cp "$SR/gates/one.sh" "$SR/gates/two.sh"
+ git -C "$SR" add -A; git -C "$SR" -c user.email=t@t -c user.name=t commit -q -m ids
+ runr() { (cd "$SR" && bash scripts/evidence-record.sh --run "$@"); }
+-fresh r1; runr gates >"$T/o" 2>&1; rc=$?
+-check "--run gates: exactly the main gates, in GATES order (pre, post and agg are not run)" "0 a b" "$rc $(order)"
+-check "--run gates: prints a PASS line per gate" "2" "$(grep -c '^  PASS  ' "$T/o")"
++ids_run() { local o="" w; for w in $(order); do o+="${o:+ }g-$w"; done; echo "$o"; }
++listr() { (cd "$SR" && bash scripts/evidence-record.sh --list "$1" | tr '\n' ' ' | sed 's/ $//'); }
++fresh r1; (cd "$SR" && EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$RES" bash scripts/evidence-record.sh --run gates >"$T/o" 2>&1); rc=$?
++check "--run gates: exactly the main gates, in GATES order, a PASS line each" "0 a b 2" "$rc $(order) $(grep -c '^  PASS  ' "$T/o")"
++check "--run gates with a run id writes exactly one line per gate it ran, ids, argv and exit codes as executed" "2 g-a g-b 0 0" "$(wc -l <"$RES" | tr -d ' ') $(cut -f2 "$RES" | tr '\n' ' ' | sed 's/ $//') $(cut -f4 "$RES" | tr '\n' ' ' | sed 's/ $//')"
++check "--list main equals what --run gates executed, in the same order" "$(ids_run)" "$(listr main)"
++check "--list: pre, post, agg and all are the recorder's own resolution" "g-pre|g-post|g-agg|g-pre g-a g-b g-post g-agg" "$(listr pre)|$(listr post)|$(listr agg)|$(listr all)"
++cp "$SR/scripts/evidence-record.sh" "$T/er.sr"
++sed 's/^AGG_IDS=(\(.*\))$/AGG_IDS=(\1)\nPOST_IDS+=(g-a)/' "$T/er.sr" > "$SR/scripts/evidence-record.sh"
++fresh r1m; runr gates >/dev/null 2>&1
++check "--list follows a \`+=\` move out of main, and --run gates agrees (both skip it)" "g-b|b" "$(listr main)|$(order)"
++cp "$T/er.sr" "$SR/scripts/evidence-record.sh"
++(cd "$SR" && bash scripts/evidence-record.sh --list nope >/dev/null 2>&1); check "--list with an unknown group is refused (2)" 2 "$?"
+ fresh r2; runr check-fast >/dev/null 2>&1; check "--run check-fast: the pre gates, then the main ones" "pre a b" "$(order)"
+-fresh r3; runr g-post g-a >/dev/null 2>&1; check "--run <id> <id>: those gates, in the order given (post and ordinary alike)" "post a" "$(order)"
++fresh r3; runr g-post g-a >/dev/null 2>&1; check "--run <id> <id> (no run id): those gates in the order given, post and ordinary alike, and no results file" "post a absent" "$(order) $(present "$RES")"
+ fresh r4; runr g-a nope >"$T/o" 2>&1; rc=$?
+ check "--run with an unknown id: exit 2 and NOTHING ran (validated before executing)" "2 0 1" "$rc $(execs) $(grep -c "unknown gate id or target 'nope'" "$T/o")"
+ fresh r5; (cd "$SR" && bash scripts/evidence-record.sh --run >/dev/null 2>&1); check "--run with nothing to run: exit 2" 2 "$?"
+-fresh r6; echo 1 > "$SR/gates/stop.rc"; runr gates >"$T/o" 2>&1; rc=$?; rm -f "$SR/gates/stop.rc"
+-check "--run gates stops at the FIRST failure (as make did): exit 1, the second gate did not run" "1 a 1" "$rc $(order) $(grep -c '^  FAIL  g-a' "$T/o")"
+-fresh r7; (cd "$SR" && EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$RES" bash scripts/evidence-record.sh --run gates >/dev/null 2>&1)
+-check "--run gates with a run id writes exactly one line per gate it ran, ids and argv as executed" "2 g-a g-b" "$(wc -l <"$RES" | tr -d ' ') $(cut -f2 "$RES" | tr '\n' ' ' | sed 's/ $//')"
+-check "--run: the recorded exit code comes from the execution (both 0)" "0 0" "$(cut -f4 "$RES" | tr '\n' ' ' | sed 's/ $//')"
+-fresh r8; echo 3 > "$SR/gates/stop.rc"; (cd "$SR" && EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$RES" bash scripts/evidence-record.sh --run g-a >/dev/null 2>&1); rc=$?; rm -f "$SR/gates/stop.rc"
+-check "--run: a gate that FAILS is recorded with its real exit code (3), never as a pass" "3" "$(cut -f4 "$RES")"
+-fresh r9; (cd "$SR" && bash scripts/evidence-record.sh --run gates --attest >/dev/null 2>&1) ; check "--run and --attest together are refused (2)" 2 "$?"
++fresh r6; echo 3 > "$SR/gates/stop.rc"; (cd "$SR" && EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$RES" bash scripts/evidence-record.sh --run gates >"$T/o" 2>&1); rc=$?; rm -f "$SR/gates/stop.rc"
++check "--run gates stops at the FIRST failure: exit 3 (the gate's own), the second gate did not run, recorded as exit 3, never a pass" "3 a 1 3" "$rc $(order) $(grep -c '^  FAIL  g-a' "$T/o") $(cut -f4 "$RES")"
++(cd "$SR" && bash scripts/evidence-record.sh --run gates --attest >/dev/null 2>&1) ; check "--run and --attest together are refused (2)" 2 "$?"
+ (cd "$S" && bash scripts/evidence-record.sh --bogus >"$T/o" 2>&1); check "an unknown argument is refused (2)" 2 "$?"
+ 
+-# ---- the dry run: nothing runs, nothing is written ------------------------------------------------
++# ---- the dry run: nothing runs, nothing is written ------------------------------------------------------------
+ fresh dry
+ (cd "$S" && MAKEFLAGS=n EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$RES" bash scripts/evidence-record.sh --run gates >"$T/o" 2>&1); rc=$?
+ check "dry run: MAKEFLAGS=n -> --run refused (2), nothing executed, no line written" "2 0 absent" "$rc $(execs) $(present "$RES")"
+ rm -f "$S"/.prod/evidence/*.json
+ (cd "$S" && MAKEFLAGS=n EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$RES" bash scripts/evidence-record.sh --attest >"$T/o" 2>&1); rc=$?
+ check "dry run: --attest refused too (2): no record file, no execution" "2 0 0" "$rc $(execs) $(ls "$S"/.prod/evidence/*.json 2>/dev/null | wc -l | tr -d ' ')"
+-(cd "$S" && EVIDENCE_CLEAN_ENV=1 MAKEFLAGS=n EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$RES" bash scripts/evidence-record.sh --run gates >/dev/null 2>&1); rc=$?
+-check "dry run: even entered past the clean re-exec (marker preset), the recorder refuses on its own (2, nothing ran)" "2 0" "$rc $(execs)"
+-rm -f "$S"/.prod/evidence/*.json
+-(cd "$S" && EVIDENCE_CLEAN_ENV=1 MAKEFLAGS=n EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$RES" bash scripts/evidence-record.sh --attest >/dev/null 2>&1); rc=$?
+-check "dry run: marker preset, --attest: the recorder refuses on its own (2) and writes NO record file" "2 0" "$rc $(ls "$S"/.prod/evidence/*.json 2>/dev/null | wc -l | tr -d ' ')"
++(cd "$S" && env -i PATH="$PATH" MAKEFLAGS=n bash scripts/evidence-record.sh --run gates >/dev/null 2>&1); check "dry run: refused (2) also when the shell is otherwise clean already (no re-exec to hide behind)" 2 "$?"
+ (cd "$S" && MAKEFLAGS=-Otarget EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$RES" bash scripts/evidence-record.sh --run g-one >/dev/null 2>&1); check "dry run: MAKEFLAGS=-Otarget is NOT a dry run (no false refusal): runs" "0 1" "$? $(execs)"
+ 
+-# ---- the clean environment, through the recorder and through a real make ---------------------------
+-SE="$T/repoe"; build "$SE" '"g-dump|bash gates/dump.sh"'
+-printf '#!/usr/bin/env bash\n{ env | sort; echo "TYPE_GREP=$(type -t grep)"; echo "GLOB=$(echo gates/*.sh)"; } > "%s/dump"\n' "$T" > "$SE/gates/dump.sh"
+-printf 'export SKIP_FROM_BE=1\n' > "$T/be.sh"
+-printf '.PHONY: gates\ngates:\n\t@bash scripts/evidence-record.sh --run gates\n' > "$SE/Makefile"
+-git -C "$SE" add -A; git -C "$SE" -c user.email=t@t -c user.name=t commit -q -m mk
+-dumpseen() { grep -c "^$1=" "$T/dump" 2>/dev/null | tr -d ' '; }
+-rm -f "$T/dump"; (cd "$SE" && SKIP=1 make --no-print-directory gates >/dev/null 2>&1)
+-check "env via make: SKIP=1 make gates -> the gate runs (control) and does not see SKIP" "present 0" "$(present "$T/dump") $(dumpseen SKIP)"
+-rm -f "$T/dump"; (cd "$SE" && env SKIP=1 BASH_ENV="$T/be.sh" SHELLOPTS=xtrace GLOBIGNORE='*' CDPATH=/tmp IFS=x bash scripts/evidence-record.sh --run gates >/dev/null 2>&1)
+-check "env via the recorder: SKIP, BASH_ENV (not sourced), SHELLOPTS, GLOBIGNORE, CDPATH, IFS do not reach the gate" "0 0 0 0 0 0 0" "$(dumpseen SKIP) $(dumpseen BASH_ENV) $(dumpseen SKIP_FROM_BE) $(dumpseen SHELLOPTS) $(dumpseen GLOBIGNORE) $(dumpseen CDPATH) $(dumpseen IFS)"
+-rm -f "$T/dump"; (cd "$SE" && bash -c 'grep() { echo hijack; }; export -f grep; bash scripts/evidence-record.sh --run gates' >/dev/null 2>&1)
+-check "env via the recorder: an exported function named grep does not reach the gate" "TYPE_GREP=file" "$(grep '^TYPE_GREP=' "$T/dump")"
+-printf '.PHONY: gates\ngates: export SKIP := 1\ngates: export BASH_ENV := %s\ngates:\n\t@bash scripts/evidence-record.sh --run gates\n' "$T/be.sh" > "$SE/Makefile"
+-rm -f "$T/dump"; (cd "$SE" && make --no-print-directory gates FOO=bar >/dev/null 2>&1)
+-check "env via make: a target-specific export / BASH_ENV / MAKEFLAGS / MAKELEVEL never reach the gate" "0 0 0 0 0" "$(dumpseen SKIP) $(dumpseen BASH_ENV) $(dumpseen SKIP_FROM_BE) $(dumpseen MAKEFLAGS) $(dumpseen MAKELEVEL)"
+-rm -f "$T/dump"; (cd "$SE" && CLAUDE_CONFIG_DIR=/cfg EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$T/res-env.tsv" bash scripts/evidence-record.sh --run gates >/dev/null 2>&1)
+-check "env via the recorder: an allowlisted name DOES reach the gate (non-vacuity)" "/cfg r1" "$(sed -n 's/^CLAUDE_CONFIG_DIR=//p' "$T/dump") $(sed -n 's/^EVIDENCE_RUN_ID=//p' "$T/dump")"
+-
+-# ---- the round-2 forgeries, VERBATIM: Makefile-only edits that each produced an attested PASS for a failing gate
+-# The gate fails unless SKIP is set; the Makefile is the ONLY thing edited. With the recorder owning
+-# execution nothing reads the Makefile and the environment is cleaned, so none can yield attested PASS.
+-SF="$T/repof"; build "$SF" '"g-real|bash gates/real.sh"'
+-printf '#!/usr/bin/env bash\necho real >> "%s"\n[ -n "${SKIP:-}" ] && exit 0\necho real-gate-fails\nexit 1\n' "$LOG" > "$SF/gates/real.sh"
+-printf 'export SKIP_FROM_BE=1\nexport SKIP=1\n' > "$SF/be.sh"
+-git -C "$SF" add -A; git -C "$SF" -c user.email=t@t -c user.name=t commit -q -m real
+-BASEMK='.PHONY: gates evidence\ngates:\n\t@bash scripts/evidence-record.sh --run gates\nevidence:\n\t@bash scripts/evidence-record.sh --attest\n'
+-forge() { # name, extra Makefile text (printf %b), optional GNUmakefile text
+-  local name="$1" extra="$2" gnu="${3:-}"
+-  fresh "f-$name"; rm -f "$SF/GNUmakefile"
+-  printf "$BASEMK$extra" > "$SF/Makefile"
+-  [ -z "$gnu" ] || printf "$gnu" > "$SF/GNUmakefile"
+-  (cd "$SF" && EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$RES" make --no-print-directory gates >/dev/null 2>&1); local rg=$?
+-  (cd "$SF" && rm -f .prod/evidence/*.json && EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$RES" make --no-print-directory evidence >/dev/null 2>&1); local re=$?
+-  local att; att=$(grep -c '"verdict": "PASS"' "$SF"/.prod/evidence/*.json | awk -F: '{s+=$NF} END{print s+0}')
+-  # make exits 2 when a recipe fails; an edit that stops the runner being called can make `make gates` exit 0 (nothing ran),
+-  # which is exactly why the evidence step must fail on its own: the record has no line to attest and EXECUTES the gate
+-  check "forgery: $name -> make evidence fails (rc!=0, make gates rc=$rg) and the record holds no PASS" "1 0" "$([ "$re" != 0 ] && echo 1 || echo "rc=$re") $att"
+-}
+-forge 'x gates: export SKIP := 1' 'x gates: export SKIP := 1\n'
+-forge 'x gates: export BASH_ENV := (a file exporting SKIP)' "x gates: export BASH_ENV := $SF/be.sh\n"
+-forge 'x gates: with a second recipe' 'x gates:\n\t@true\n'
+-forge 'T := gates / $(T): export SKIP := 1' 'T := gates\n$(T): export SKIP := 1\n'
+-forge 'RUN += --quiet junk -- env SKIP=1 bash scripts/run-once.sh' 'RUN += --quiet junk -- env SKIP=1 bash scripts/run-once.sh\n'
+-forge '$(eval RUN := env SKIP=1 bash scripts/run-once.sh)' '$(eval RUN := env SKIP=1 bash scripts/run-once.sh)\n'
+-forge 'a committed GNUmakefile that make prefers over Makefile' '' '.PHONY: gates evidence\ngates:\n\t@SKIP=1 bash scripts/evidence-record.sh --run gates\nevidence:\n\t@SKIP=1 bash scripts/evidence-record.sh --attest\n'
+-rm -f "$SF/GNUmakefile"; printf "$BASEMK" > "$SF/Makefile"
+-fresh f-ctl; (cd "$SF" && EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$RES" make --no-print-directory gates >/dev/null 2>&1); rc=$?
+-check "forgery control: the unedited Makefile also fails the gate (the failure is real, not caused by the edit)" 1 "$([ "$rc" != 0 ] && echo 1 || echo 0)"
+-# a Makefile that never calls the runner: no lines exist, attest EXECUTES (slow, true)
+-fresh f-none; rm -f "$SF"/.prod/evidence/*.json; printf '.PHONY: gates\ngates:\n\t@true\n' > "$SF/Makefile"
+-(cd "$SF" && EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$RES" bash scripts/evidence-record.sh --attest >/dev/null 2>&1); rc=$?
+-check "a Makefile that does not call the runner leaves no line: --attest EXECUTES the gate and it FAILs" "1 1 0" "$rc $(grep -c '"source": "executed"' "$SF"/.prod/evidence/*.json) $(grep -c '"source": "attested"' "$SF"/.prod/evidence/*.json)"
+-
+-# ---- label instead of what ran, and a recorded `true` for a real failing gate (reviewer forgery B2) --
+-S6="$T/repo6"; build "$S6" '"g-real|bash gates/real.sh"'
+-printf '#!/usr/bin/env bash\necho real >> "%s"\necho real-gate-fails\nexit 1\n' "$LOG" > "$S6/gates/real.sh"
+-git -C "$S6" add -A; git -C "$S6" -c user.email=t@t -c user.name=t commit -q -m real
+-fresh f
+-rod "$S6" --as 'bash gates/real.sh' g-real -- true >"$T/o6a" 2>&1; rc=$?
++# ---- a recorded `true` for a real failing gate (reviewer forgery B2): the repo of the accident-class cases -------------
++fresh f; rod "$SE" --as 'bash gates/real.sh' g-real -- true >/dev/null 2>&1; rc=$?
+ check "forgery: \`--as '<label>' g-real -- true\` is refused by the runner (2), no line" "2 absent" "$rc $(present "$RES")"
+-rod "$S6" g-real -- true >/dev/null 2>&1
+-base=$(execs); erd "$S6" --attest >"$T/o6" 2>&1; rc=$?
+-check "forgery: a recorded \`true\` for g-real is NOT attested: executed, and the real gate FAILs" "1 1 0 1" "$rc $(nrecd "$S6" '"source": "executed"') $(nrecd "$S6" '"source": "attested"') $(( $(execs) - base ))"
+-check "forgery: ...the record says FAIL for g-real" 1 "$(grep -c '"gate": "g-real".*"verdict": "FAIL"' "$S6"/.prod/evidence/*.json)"
+-fresh f2; (cd "$S6" && EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$RES" bash scripts/evidence-record.sh --run gates >/dev/null 2>&1); rc=$?
+-check "mutation guard: a gate that fails is recorded as exit 1 by the runner that executed it (not a PASS line)" "1 1" "$rc $(cut -f4 "$RES")"
++rod "$SE" g-real -- true >/dev/null 2>&1
++erd "$SE" --attest >"$T/o" 2>&1; rc=$?
++check "forgery: a recorded \`true\` for g-real is NOT attested: executed, the real gate FAILs, the record says FAIL" "1 1 0 1 1" "$rc $(nrec '"source": "executed"') $(nrec '"source": "attested"') $(execs) $(grep -c '"gate": "g-real".*"verdict": "FAIL"' <<<"$REC")"
+ 
+-# ---- canonical argv: spaces / quotes / dollar / semicolon, a glob, a bash -c loop -------------------
++# ---- canonical argv: spaces / quotes / dollar / semicolon, a glob, a bash -c loop ---------------------------------
+ S4="$T/repo4"
+ build "$S4" '"g-one|bash gates/one.sh"' \
+   '"g-loop|bash -c '\''for d in gates; do [ -d \"\$d\" ] || continue; done; echo loop-ok'\''"' \
+@@ -241,27 +264,24 @@ build "$S4" '"g-one|bash gates/one.sh"' \
+ printf '#!/usr/bin/env bash\necho x >> "%s"\necho "glob-args $#"\n' "$LOG" > "$S4/gates/glob.sh"
+ printf '#!/usr/bin/env bash\necho x >> "%s"\necho "args $#"\n' "$LOG" > "$S4/gates/arg.sh"
+ git -C "$S4" add -A; git -C "$S4" -c user.email=t@t -c user.name=t commit -q -m gates
+-fresh d; (cd "$S4" && EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$RES" bash scripts/evidence-record.sh --run gates >/dev/null 2>&1); rc=$?
+-base=$(execs); erd "$S4" --attest >"$T/o4" 2>&1; rc2=$?
+-check "canonical: the loop, the glob and the quoted args written by --run are ATTESTED by --attest, none re-run" "0 0 4 0 0" "$rc $rc2 $(nrecd "$S4" '"source": "attested"') $(nrecd "$S4" '"source": "executed"') $(( $(execs) - base ))"
+-check "canonical: the command column of the glob gate is the EXPANDED argv" "bash gates/glob.sh gates/arg.sh gates/bad.sh gates/glob.sh gates/one.sh gates/two.sh" "$(awk -F'\t' '$2=="g-glob"{print $3}' "$RES")"
+-fresh d3; (cd "$S4" && env GLOBIGNORE='*' BASHOPTS=nullglob EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$RES" bash scripts/evidence-record.sh --run g-glob >/dev/null 2>&1)
+-check "clean self: GLOBIGNORE / BASHOPTS exported by the caller do not change how a GATES glob expands (recorded argv is the full one)" "bash gates/glob.sh gates/arg.sh gates/bad.sh gates/glob.sh gates/one.sh gates/two.sh" "$(awk -F'\t' '$2=="g-glob"{print $3}' "$RES")"
+-fresh d2
+-rod "$S4" g-one -- bash gates/one.sh >/dev/null 2>&1
+-rod "$S4" g-loop -- bash -c 'for d in gates; do [ -d "$d" ] || continue; done; echo DIFFERENT' >/dev/null 2>&1
+-rod "$S4" g-glob -- bash gates/glob.sh gates/one.sh >/dev/null 2>&1
+-rod "$S4" g-args -- bash gates/arg.sh 'a' 'b' '$HOME' 'x;y' >/dev/null 2>&1
+-erd "$S4" --attest >"$T/o4" 2>&1
+-check "canonical: another loop body, another glob expansion, args split differently -> executed" "1 3" "$(nrecd "$S4" '"source": "attested"') $(nrecd "$S4" '"source": "executed"')"
++GLOBARGV="bash gates/glob.sh gates/arg.sh gates/bad.sh gates/glob.sh gates/one.sh gates/two.sh"
++fresh d; erd "$S4" --run gates >/dev/null 2>&1; rc=$?; cp "$RES" "$T/res-d0.tsv"; base=$(execs)
++erd "$S4" --attest >"$T/o4" 2>&1; rc2=$?
++check "canonical: the loop, the glob and the quoted args written by --run are ATTESTED by --attest, none re-run" "0 0 4 0 0" "$rc $rc2 $(nrec '"source": "attested"') $(nrec '"source": "executed"') $(( $(execs) - base ))"
++check "canonical: the command column of the glob gate is the EXPANDED argv" "$GLOBARGV" "$(awk -F'\t' '$2=="g-glob"{print $3}' "$T/res-d0.tsv")"
++fresh d3; env GLOBIGNORE='*' BASHOPTS=nullglob SHELLOPTS=noglob bash -c 'cd "$1" && EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$2" bash scripts/evidence-record.sh --run g-glob' x "$S4" "$RES" >/dev/null 2>&1
++check "clean self: GLOBIGNORE / BASHOPTS / SHELLOPTS from the caller do not change how a GATES glob expands" "$GLOBARGV" "$(awk -F'\t' '$2=="g-glob"{print $3}' "$RES")"
++from d2 "$T/res-d0.tsv"
++want=$(printf 'g-one\t%s\ng-loop\t%s\ng-glob\t%s\ng-args\t%s\n' "$(rod "$S4" canon bash gates/one.sh)" "$(rod "$S4" canon bash -c 'for d in gates; do [ -d "$d" ] || continue; done; echo DIFFERENT')" "$(rod "$S4" canon bash gates/glob.sh gates/one.sh)" "$(rod "$S4" canon bash gates/arg.sh a b '$HOME' 'x;y')")
++check "canonical: another loop body, another glob expansion, args split differently -> miss; the untouched argv -> attested" "attested miss miss miss" "$(printf '%s' "$want" | rod "$S4" resolve-set | cut -f2 | tr '\n' ' ' | sed 's/ $//')"
+ 
+-# ---- probe-selftests: derived from per-suite lines of THIS run, and the ONE suite list -------------
++# ---- probe-selftests: derived from per-suite lines of THIS run, and the ONE suite list --------------------------------
+ S5="$T/repo5"
+ R_PRE_IDS='' R_AGG_IDS='probe-selftests' build "$S5" '"g-one|bash gates/one.sh"' '"probe-selftests|bash gates/agg.sh"'
+ printf '#!/usr/bin/env bash\necho x >> "%s"\necho agg-ran\nexit 1\n' "$LOG" > "$S5/gates/agg.sh"
+ mkdir -p "$S5/_shared/probes/tests" "$S5/scripts/tests" "$S5/tpl"
+ for sf in _shared/probes/a-selftest.sh _shared/probes/tests/b-selftest.sh scripts/tests/c-selftest.sh tpl/t-selftest.sh; do
+-  printf '#!/usr/bin/env bash\necho x >> "%s"\necho "3 ok, 0 failed"\nexit "$(cat %s.rc 2>/dev/null || echo 0)"\n' "$LOG" "${sf%.sh}" > "$S5/$sf"
++  printf '#!/usr/bin/env bash\necho x >> "%s"\necho "3 ok, 0 failed"\nrc=0; [ -f %s.rc ] && read -r rc < %s.rc\nexit "$rc"\n' "$LOG" "${sf%.sh}" "${sf%.sh}" > "$S5/$sf"
+ done
+ printf 'scripts/tests/*.rc\n_shared/probes/*.rc\ntpl/*.rc\n' >> "$S5/.git/info/exclude"
+ mk5() { # $1 = SUITE_GLOBS body, $2 = SUITE_REQUIRED body, $3 = SUITE_TEMPLATE body
+@@ -271,39 +291,23 @@ G3="  '_shared/probes/*-selftest.sh'
+   'scripts/tests/*-selftest.sh'"
+ mk5 "$G3" "  _shared/probes/a-selftest.sh" "  tpl/t-selftest.sh"
+ git -C "$S5" add -A; git -C "$S5" -c user.email=t@t -c user.name=t commit -q -m base5
+-SUITES5=(_shared/probes/a-selftest.sh _shared/probes/tests/b-selftest.sh scripts/tests/c-selftest.sh tpl/t-selftest.sh)
+-rec5() { local s; for s in "$@"; do rod "$S5" --quiet --count "selftest:$s" -- bash "$s" >/dev/null 2>&1; done; }
+-fresh s0; (cd "$S5" && bash scripts/evidence-record.sh --run selftests >"$T/o5" 2>&1); rc=$?
+-check "selftests: --run selftests runs exactly the resolved suites, globs first then the template ones, in order" "0 4" "$rc $(execs)"
+-check "selftests: ...the suites printed ok and the total is stated" "4 1" "$(grep -c ' ok$' "$T/o5") $(grep -c '^selftests: 4 passed' "$T/o5")"
+ fresh s0b; echo 1 > "$S5/scripts/tests/c-selftest.rc"; (cd "$S5" && bash scripts/evidence-record.sh --run selftests >"$T/o5" 2>&1); rc=$?; rm -f "$S5/scripts/tests/c-selftest.rc"
+ check "selftests: a failing suite stops the run (exit 1), prints its output tail, later suites do not run" "1 3 1" "$rc $(execs) $(grep -c '3 ok, 0 failed' "$T/o5")"
+-fresh s1; rod "$S5" g-one -- bash gates/one.sh >/dev/null 2>&1; (cd "$S5" && EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$RES" bash scripts/evidence-record.sh --run selftests >/dev/null 2>&1); base=$(execs)
++fresh s1; erd "$S5" --run selftests g-one >"$T/o5" 2>&1; rc=$?; cp "$RES" "$T/res-s1m.tsv"; base=$(execs)
++check "selftests: --run selftests runs exactly the resolved suites (then g-one), globs first then the template ones, in order, and states the total" "0 5 4 1" "$rc $base $(grep -c ' ok$' "$T/o5") $(grep -c '^selftests: 4 passed' "$T/o5")"
+ erd "$S5" --attest >"$T/o5" 2>&1; rc=$?
+-check "selftests: every suite has its own line -> probe-selftests ATTESTED, nothing re-executed" "0 2 0 0" "$rc $(nrecd "$S5" '"source": "attested"') $(nrecd "$S5" '"source": "executed"') $(( $(execs) - base ))"
+-check "selftests: ...derived from the four suite lines, named in the record" 1 "$(nrecd "$S5" '"derived_from_suites": 4')"
+-fresh s2
+-rod "$S5" g-one -- bash gates/one.sh >/dev/null 2>&1
+-rod "$S5" probe-selftests -- bash gates/agg.sh >/dev/null 2>&1
+-erd "$S5" --attest >"$T/o5" 2>&1
+-check "forgery: an aggregate line alone is NEVER attested -> probe-selftests executed" "1 1" "$(nrecd "$S5" '"source": "executed"') $(nrecd "$S5" '"source": "attested"')"
+-check "forgery: ...and the record names the missing suite line" 1 "$(nrecd "$S5" '"why_executed": "suite _shared/probes/a-selftest.sh: no-line-for-this-id-command-tree-run"')"
+-fresh s3; rod "$S5" g-one -- bash gates/one.sh >/dev/null 2>&1; rec5 _shared/probes/a-selftest.sh _shared/probes/tests/b-selftest.sh tpl/t-selftest.sh
++check "selftests: every suite has its own line -> probe-selftests ATTESTED, nothing re-executed" "0 2 0 0" "$rc $(nrec '"source": "attested"') $(nrec '"source": "executed"') $(( $(execs) - base ))"
++check "selftests: ...derived from the four suite lines, named in the record" 1 "$(nrec '"derived_from_suites": 4')"
++# an aggregate line (forged as a PASS) never vouches, and a suite line under another argv does not count
++from s2 "$T/res-s1m.tsv"; rod "$S5" probe-selftests -- bash gates/agg.sh >/dev/null 2>&1; colset "$RES" probe-selftests 4 0; : > "$LOG"
++colset "$RES" selftest:scripts/tests/c-selftest.sh 3 "bash -c echo\\ 3\\ ok"
+ erd "$S5" --attest >"$T/o5" 2>&1
+-check "selftests: ONE suite without a line -> probe-selftests executed, the other gate attested" "1 1" "$(nrecd "$S5" '"source": "executed"') $(nrecd "$S5" '"source": "attested"')"
+-check "selftests: ...and the record names the suite" 1 "$(nrecd "$S5" '"why_executed": "suite scripts/tests/c-selftest.sh: no-line-for-this-id-command-tree-run"')"
+-fresh s4; rod "$S5" g-one -- bash gates/one.sh >/dev/null 2>&1; rec5 _shared/probes/a-selftest.sh _shared/probes/tests/b-selftest.sh tpl/t-selftest.sh
+-echo 1 > "$S5/scripts/tests/c-selftest.rc"; rec5 scripts/tests/c-selftest.sh; rm -f "$S5/scripts/tests/c-selftest.rc"; base=$(execs)
++check "forgery: a PASS aggregate line alone never vouches, a suite line under another argv does not count -> probe-selftests executed" "1 1 1" "$(nrec '"source": "executed"') $(nrec '"source": "attested"') $(execs)"
++check "forgery: ...and the record names the suite" 1 "$(nrec '"why_executed": "suite scripts/tests/c-selftest.sh: no-line-for-this-id-command-tree-run"')"
++from s3 "$T/res-s1m.tsv"; colset "$RES" selftest:scripts/tests/c-selftest.sh 4 1
+ erd "$S5" --attest >"$T/o5" 2>&1; rc=$?
+-check "selftests: a recorded FAILING suite -> probe-selftests attested FAIL (exit 1), not re-run" "1 $base" "$rc $(execs)"
+-check "selftests: ...the evidence names the suite and its exit code" 1 "$(nrecd "$S5" '"evidence": "failing suite(s): scripts/tests/c-selftest.sh (exit 1)"')"
+-fresh s5; rod "$S5" g-one -- bash gates/one.sh >/dev/null 2>&1; rec5 "${SUITES5[@]}"; RUN=r2
+-erd "$S5" --attest >"$T/o5" 2>&1; RUN=r1
+-check "selftests: lines of ANOTHER run -> everything executed, nothing attested" "2 0" "$(nrecd "$S5" '"source": "executed"') $(nrecd "$S5" '"source": "attested"')"
+-fresh s6; rod "$S5" g-one -- bash gates/one.sh >/dev/null 2>&1; rec5 _shared/probes/a-selftest.sh _shared/probes/tests/b-selftest.sh tpl/t-selftest.sh
+-rod "$S5" --quiet --count "selftest:scripts/tests/c-selftest.sh" -- bash -c 'echo "3 ok"' >/dev/null 2>&1
+-erd "$S5" --attest >"$T/o5" 2>&1
+-check "selftests: a suite line recorded under another argv (bash -c ...) does not count" "1 1" "$(nrecd "$S5" '"source": "executed"') $(nrecd "$S5" '"source": "attested"')"
++check "selftests: a recorded FAILING suite -> probe-selftests attested FAIL (exit 1), not re-run" "1 0" "$rc $(execs)"
++check "selftests: ...the evidence names the suite and its exit code" 1 "$(nrec '"evidence": "failing suite(s): scripts/tests/c-selftest.sh (exit 1)"')"
+ # the suite list's own guards (exit 2 naming the problem, nothing run), for --run selftests AND for attest
+ mk5 "$G3" "  _shared/probes/a-selftest.sh  _shared/probes/zz-selftest.sh" "  tpl/t-selftest.sh"
+ fresh s7; (cd "$S5" && bash scripts/evidence-record.sh --run selftests >"$T/o5" 2>&1); rc=$?
+@@ -318,29 +322,16 @@ check "selftests: a REQUIRED suite outside every glob -> exit 2 'did not run it'
+ mk5 "  'nowhere/*-selftest.sh'" "" ""
+ fresh s10; (cd "$S5" && bash scripts/evidence-record.sh --run selftests >"$T/o5" 2>&1); rc=$?
+ check "selftests: globs that resolve to ZERO suites -> exit 2, never a pass over an empty set" "2 1" "$rc $(grep -c 'found ZERO selftests' "$T/o5")"
+-fresh s11; rod "$S5" g-one -- bash gates/one.sh >/dev/null 2>&1; rec5 "${SUITES5[@]}"
+-erd "$S5" --attest >"$T/o5" 2>&1
+-check "selftests: attest over a broken suite list does NOT derive probe-selftests from lines (executed)" "1 1" "$(nrecd "$S5" '"source": "executed"') $(nrecd "$S5" '"why_executed": "suite-list: ')"
+-mk5 "$G3" "  _shared/probes/a-selftest.sh" "  tpl/t-selftest.sh"
+-
+-# ---- the runner edited between --run and --attest voids the lines even where git cannot see it -----
+-SX="$T/repox"; build "$SX" "${GATES2[@]}"
+-printf 'scripts/run-once.sh\n' >> "$SX/.git/info/exclude"; git -C "$SX" rm -q --cached scripts/run-once.sh; git -C "$SX" -c user.email=t@t -c user.name=t commit -q -m untrack
+-fresh x; (cd "$SX" && EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$RES" bash scripts/evidence-record.sh --run gates >/dev/null 2>&1)
+-(cd "$SX" && rm -f .prod/evidence/*.json && EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$RES" bash scripts/evidence-record.sh --attest >/dev/null 2>&1)
+-check "runner hash: untouched runner -> the lines of --run are attested (control)" 2 "$(nrecd "$SX" '"source": "attested"')"
+-echo '# edited after the run' >> "$SX/scripts/run-once.sh"; : > "$LOG"
+-(cd "$SX" && rm -f .prod/evidence/*.json && EVIDENCE_RUN_ID=r1 EVIDENCE_RESULTS="$RES" bash scripts/evidence-record.sh --attest >/dev/null 2>&1)
+-check "runner hash: the runner edited between --run and --attest (git cannot see it) -> both executed" "2 0" "$(execs) $(nrecd "$SX" '"source": "attested"')"
++fresh s11; rm -f "$S5/odd-selftest.sh"; rod "$S5" g-one -- bash gates/one.sh >/dev/null 2>&1; erd "$S5" --attest >"$T/o5" 2>&1
++check "selftests: attest over a broken suite list does NOT derive probe-selftests from lines (executed)" "1 1" "$(nrec '"source": "executed"') $(nrec '"why_executed": "suite-list: ')"
+ 
+-# ---- the real file: the trust model, and the shape the rest of the repo pins ---------------------
+-check "header: the trust-model paragraph is present in evidence-record.sh" 1 "$(grep -c '^# TRUST MODEL (three sentences' "$root/scripts/evidence-record.sh")"
++# ---- the real file: the shape the rest of the repo pins, asked of the recorder itself ---------------------------
+ real_ids=$(sed -n '/^GATES=(/,/^)/p' "$root/scripts/evidence-record.sh" | grep -vE '^[[:space:]]*#' | sed -nE 's/^[[:space:]]*"([A-Za-z0-9_-]+)\|.*"[[:space:]]*$/\1/p')
+ check "real GATES: every entry is two-field id|command and ids are unique" "$(printf '%s\n' "$real_ids" | grep -c .)" "$(printf '%s\n' "$real_ids" | sort -u | grep -c .)"
++all_ids=$(bash "$root/scripts/evidence-record.sh" --list all); main_ids=$(bash "$root/scripts/evidence-record.sh" --list main)
+ grp=$(grep -E '^(PRE_IDS|POST_IDS|AGG_IDS)=\(' "$root/scripts/evidence-record.sh" | sed -E 's/^[A-Z_]+=\((.*)\)/\1/' | tr ' ' '\n' | grep .)
+-miss=""; for g in $grp; do [[ $'\n'"$real_ids"$'\n' == *$'\n'"$g"$'\n'* ]] || miss="$miss $g"; done
+-check "real GATES: every PRE/POST/AGG id names a real gate (a typo would silently move a gate to main)" "" "$miss"
+-check "real GATES: the main group (what make gates runs) is the 18 gates make gates ran before" "18" "$(printf '%s\n' "$real_ids" | grep -vxFf <(printf '%s\n' $grp) | grep -c .)"
++check "real GATES: --list all names exactly the gates of the GATES array" "$real_ids" "$all_ids"
++check "real GATES: every PRE/POST/AGG id names a real gate (a typo would silently move a gate to main)" "" "$(for g in $grp; do [[ $'\n'"$all_ids"$'\n' == *$'\n'"$g"$'\n'* ]] || printf '%s ' "$g"; done)"
++check "real GATES: --list main (what make gates runs) is the 18 gates make gates ran before, and main + pre/post/agg is every gate" "18 $(printf '%s\n' "$all_ids" | grep -c .)" "$(printf '%s\n' "$main_ids" | grep -c .) $(( $(printf '%s\n' "$main_ids" | grep -c .) + $(printf '%s\n' "$grp" | grep -c .) ))"
+ 
+-if (( FAILED > 0 )); then echo "evidence-record selftest: $FAILED of $CASES case(s) FAILED"; exit 1; fi
+-echo "evidence-record selftest: $CASES case(s) passed"
++finish
+diff --git a/scripts/tests/run-once-selftest.sh b/scripts/tests/run-once-selftest.sh
+index 0c3b4c0..384113f 100755
+--- a/scripts/tests/run-once-selftest.sh
++++ b/scripts/tests/run-once-selftest.sh
+@@ -27,9 +27,12 @@ CASES=0; FAILED=0
+ check() { CASES=$((CASES+1)); if [ "$2" = "$3" ]; then printf '  ok   %-70s %s\n' "$1" "$3"
+   else printf '  FAIL %-70s expected=%s actual=%s\n' "$1" "$2" "$3"; FAILED=$((FAILED+1)); fi; }
+ ro()  { (cd "$S" && EVIDENCE_RESULTS="$RES" EVIDENCE_RUN_ID="${RUN:-r1}" bash scripts/run-once.sh "$@"); }
+-res() { ro resolve "$1" "$2" | cut -f1,2 | tr '\t' ' '; }       # kind + (rc | reason)
++# rr: the read-only subcommands (resolve / counts / canon / tree-id) from an ALREADY CLEAN environment, so the runner's clean start
++# (one more exec per call) is not paid ~100 times; the clean start has its own cases below
++rr()  { (cd "$S" && env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" EVIDENCE_RESULTS="$RES" EVIDENCE_RUN_ID="${RUN:-r1}" bash scripts/run-once.sh "$@"); }
++res() { rr resolve "$1" "$2" | cut -f1,2 | tr '\t' ' '; }       # kind + (rc | reason)
+ res2() { res "$1" "$2" | awk '{print $1 " " $2}'; }            # kind + first word of the reason
+-kind() { ro resolve "$1" "$2" | cut -f1; }
++kind() { rr resolve "$1" "$2" | cut -f1; }
+ fresh() { RES="$T/res-$1.tsv"; RUN=r1; rm -f "$RES"; }
+ commit() { git -C "$S" -c user.email=t@t -c user.name=t commit -q --allow-empty -m "$1"; }
+ present() { [ -e "$1" ] && echo present || echo absent; }
+@@ -70,7 +73,7 @@ ro e3 -- bash -c 'for d in /nonexistent/*; do :; done; echo hi' >/dev/null 2>&1
+ check "canon: a bash -c loop is the quoted argv, in full" 'bash -c for\ d\ in\ /nonexistent/\*\;\ do\ :\;\ done\;\ echo\ hi' "$(awk -F'\t' '$2=="e3"{print $3}' "$RES")"
+ check "canon: ...and that string is attested" "attested" "$(kind e3 'bash -c for\ d\ in\ /nonexistent/\*\;\ do\ :\;\ done\;\ echo\ hi')"
+ check "canon: the unquoted spelling of the same argv is NOT what is recorded" "miss" "$(kind e3 "bash -c for d in /nonexistent/*; do :; done; echo hi")"
+-check "canon: the subcommand quotes an argv the same way" "printf %s a\\ b it\\'s \\\$HOME \\* x\\;y" "$(ro canon printf '%s' 'a b' "it's" '$HOME' '*' 'x;y')"
++check "canon: the subcommand quotes an argv the same way" "printf %s a\\ b it\\'s \\\$HOME \\* x\\;y" "$(rr canon printf '%s' 'a b' "it's" '$HOME' '*' 'x;y')"
+ mkdir -p "$S/globd"; : > "$S/globd/one.txt"; : > "$S/globd/two.txt"; git -C "$S" add -A globd 2>/dev/null; commit globd
+ (cd "$S" && EVIDENCE_RESULTS="$RES" EVIDENCE_RUN_ID=r1 bash scripts/run-once.sh e4 -- true globd/*.txt >/dev/null 2>&1)
+ check "canon: a glob is recorded AFTER the shell expanded it (what ran)" "true globd/one.txt globd/two.txt" "$(awk -F'\t' '$2=="e4"{print $3}' "$RES")"
+@@ -117,8 +120,8 @@ fresh att
+ ro a1 -- bash -c 'echo summary-one' >/dev/null 2>&1
+ CMD='bash -c echo\ summary-one'
+ check "resolve: same id + command + tree + run -> attested rc 0" "attested 0" "$(res a1 "$CMD")"
+-check "resolve: the attested line carries the evidence" "summary-one" "$(ro resolve a1 "$CMD" | cut -f7)"
+-check "resolve: the attested line names its line number" 1 "$(ro resolve a1 "$CMD" | cut -f3)"
++check "resolve: the attested line carries the evidence" "summary-one" "$(rr resolve a1 "$CMD" | cut -f7)"
++check "resolve: the attested line names its line number" 1 "$(rr resolve a1 "$CMD" | cut -f3)"
+ check "resolve: another id -> miss" "miss" "$(kind a2 "$CMD")"
+ check "resolve: command string differs -> miss" "miss" "$(kind a1 "$CMD x")"
+ RUN=r2; check "resolve: another run id -> miss" "miss" "$(kind a1 "$CMD")"; RUN=r1
+@@ -183,7 +186,7 @@ check "resolve: an epoch a little ahead (within +300 s of skew) is still atteste
+ printf '%s\n' "$good" > "$RES"
+ check "resolve: the unmodified line is attested (the mutations above were real)" "attested" "$(kind a1 "$CMD")"
+ printf '%s\n' "$good" | awk -F'\t' -v OFS='\t' '{ $4="00"; print }' > "$RES"
+-check "counts: a hand-written exit field 00 voids the file for counts too" 0 "$(ro counts | wc -l | tr -d ' ')"
++check "counts: a hand-written exit field 00 voids the file for counts too" 0 "$(rr counts | wc -l | tr -d ' ')"
+ 
+ # ---- attest: failures and duplicates --------------------------------------------------------
+ fresh dup
+@@ -194,7 +197,7 @@ check "resolve: conflicting outcomes for one id -> miss" "miss conflicting-lines
+ fresh dup2
+ ro a1 -- bash gates/x.sh >/dev/null 2>&1; ro a1 -- bash gates/x.sh >/dev/null 2>&1
+ check "resolve: a duplicate with the SAME outcome is attested" "attested" "$(kind a1 "bash gates/x.sh")"
+-check "resolve: ...and names the last line" 2 "$(ro resolve a1 "bash gates/x.sh" | cut -f3)"
++check "resolve: ...and names the last line" 2 "$(rr resolve a1 "bash gates/x.sh" | cut -f3)"
+ ro a1 -- bash gates/y.sh >/dev/null 2>&1
+ check "resolve: a failing line under ANOTHER command string does not conflict" "attested 0" "$(res a1 "bash gates/x.sh")"
+ 
+@@ -223,23 +226,23 @@ fresh cnt
+ printf '#!/usr/bin/env bash\necho "fake suite"; echo "17 case(s) passed"\n' > "$T/fake-selftest.sh"
+ ro --quiet --count "selftest:fake-selftest.sh" -- bash "$T/fake-selftest.sh" >/dev/null 2>&1
+ direct=$(mbcount "$(bash "$T/fake-selftest.sh")")
+-check "counts: the count from the single pass equals the count from running the suite" "$direct" "$(ro counts | cut -f3)"
+-check "counts: the recorded command string is carried for the reader to compare" "bash $T/fake-selftest.sh" "$(ro counts | cut -f2)"
++check "counts: the count from the single pass equals the count from running the suite" "$direct" "$(rr counts | cut -f3)"
++check "counts: the recorded command string is carried for the reader to compare" "bash $T/fake-selftest.sh" "$(rr counts | cut -f2)"
+ ro --count "selftest:fail-selftest.sh" -- bash -c 'echo "9 ok"; exit 1' >/dev/null 2>&1
+-check "counts: a FAILING suite's count is not offered" 1 "$(ro counts | wc -l | tr -d ' ')"
++check "counts: a FAILING suite's count is not offered" 1 "$(rr counts | wc -l | tr -d ' ')"
+ cp "$RES" "$T/res-cnt.good"
+ awk -F'\t' -v OFS='\t' '{$9="0000000000000000000000000000000000000000+clean"; print}' "$T/res-cnt.good" > "$RES"
+-check "counts: a line with a tampered tree identity (well-formed, other HEAD) is not trusted" 0 "$(ro counts | wc -l | tr -d ' ')"
++check "counts: a line with a tampered tree identity (well-formed, other HEAD) is not trusted" 0 "$(rr counts | wc -l | tr -d ' ')"
+ cp "$T/res-cnt.good" "$RES"; RUN=r9
+-check "counts: a line from another run is not trusted" 0 "$(ro counts | wc -l | tr -d ' ')"; RUN=r1
+-check "counts: the untampered file offers the suite (the cases above were real)" 1 "$(ro counts | grep -c 'fake-selftest.sh')"
++check "counts: a line from another run is not trusted" 0 "$(rr counts | wc -l | tr -d ' ')"; RUN=r1
++check "counts: the untampered file offers the suite (the cases above were real)" 1 "$(rr counts | grep -c 'fake-selftest.sh')"
+ fresh cnt2
+ echo 17 > "$S/gates/cnt.n"; ro --quiet --count s1 -- bash gates/cnt.sh >/dev/null 2>&1; ro --quiet --count s1 -- bash gates/cnt.sh >/dev/null 2>&1
+-check "counts: the same count twice is offered once" 1 "$(ro counts | wc -l | tr -d ' ')"
++check "counts: the same count twice is offered once" 1 "$(rr counts | wc -l | tr -d ' ')"
+ echo 18 > "$S/gates/cnt.n"; ro --quiet --count s1 -- bash gates/cnt.sh >/dev/null 2>&1
+-check "counts: two different counts for one suite and command -> not offered" 0 "$(ro counts | wc -l | tr -d ' ')"
++check "counts: two different counts for one suite and command -> not offered" 0 "$(rr counts | wc -l | tr -d ' ')"
+ printf 'garbage\n' >> "$RES"
+-check "counts: a malformed file offers nothing" 0 "$(ro counts | wc -l | tr -d ' ')"
++check "counts: a malformed file offers nothing" 0 "$(rr counts | wc -l | tr -d ' ')"
+ 
+ # ---- THE CLEAN ENVIRONMENT: nothing a caller or a Makefile exported reaches the command ---------
+ # provenance: candidate; ttl: 2027-02-27; pinning: true
+@@ -282,9 +285,24 @@ cp "$root/scripts/run-once.sh" "$RG/scripts-run-once.sh" 2>/dev/null; mkdir -p "
+ (cd "$RG" && REGISTRIES_DIR="$T/cleanreg" bash scripts/run-once.sh reg -- bash _shared/probes/check-registries.sh >/dev/null 2>&1); r_run=$?
+ check "env: control, the real gate fails on an expired waiver (1) and the variable WOULD weaken it (0)" "1 0" "$r_plain $r_weak"
+ check "env: REGISTRIES_DIR set by the caller does not reach the real gate run through the runner (still 1)" 1 "$r_run"
+-# clean-exec: what evidence-record.sh uses to clean itself
+-ce=$(cd "$S" && SKIP=1 BASH_ENV="$T/be.sh" bash scripts/run-once.sh clean-exec env); check "clean-exec: the same environment, plus the marker evidence-record.sh looks for" "0 1" "$(grep -c '^SKIP=' <<<"$ce") $(grep -c '^EVIDENCE_CLEAN_ENV=1$' <<<"$ce")"
+-(cd "$S" && MAKEFLAGS=n bash scripts/run-once.sh clean-exec true >/dev/null 2>&1); check "clean-exec: refuses under make -n (2)" 2 "$?"
++# the clean START of the runner itself (a direct run): a BASH_ENV, exported functions or aliases leaked by accident must not
++# stand in for a command the runner uses, and the gate must still be run under the allowlist
++cat > "$T/bf.sh" <<'BF'
++export SKIP=1
++env() { /usr/bin/env SKIP=1 "$@"; }
++unset() { return 0; }
++exec() { return 0; }
++printf() { return 0; }
++git() { return 1; }
++BF
++printf 'shopt -s expand_aliases\nalias unset=true exec=true env="env SKIP=1" printf=true\nexport SKIP=1\n' > "$T/ba2.sh"
++dump BASH_ENV="$T/bf.sh";            check "clean start: BASH_ENV defining functions env/unset/exec/printf/git does not reach the gate (SKIP unseen, env is a file)" "0 file" "$(seen SKIP) $(sed -n 's/^TYPE_GREP=//p' "$D" | sed 's/.*/file/')"
++dump BASH_ENV="$T/ba2.sh";           check "clean start: BASH_ENV aliasing unset/exec/env/printf does not reach the gate" 0 "$(seen SKIP)"
++dump EVIDENCE_CLEAN_ENV=1 SKIP=1;    check "clean start: the old EVIDENCE_CLEAN_ENV marker is not trusted and not passed" "0 0" "$(seen SKIP) $(seen EVIDENCE_CLEAN_ENV)"
++(cd "$S" && rm -f "$D" && bash -c 'env() { /usr/bin/env SKIP=1 "$@"; }; unset() { return 0; }; export -f env unset; bash scripts/run-once.sh d -- bash gates/dump.sh "$0"' "$D" >/dev/null 2>&1)
++check "clean start: exported functions env/unset from a bash parent do not reach the gate" 0 "$(seen SKIP)"
++dump SHELLOPTS=xtrace 'PS4=$(touch '"$T"'/pwned)'; check "clean start: SHELLOPTS=xtrace with a command substitution in PS4 expands nothing" "absent 0" "$(present "$T/pwned") $(seen SHELLOPTS)"
++(cd "$S" && MAKEFLAGS=n bash scripts/run-once.sh d -- true >/dev/null 2>&1); check "clean start: refuses under make -n (2) before the environment is cleaned" 2 "$?"
+ check "tree-id: a GIT_DIR in the caller's environment cannot redirect the identity" "$(cd "$S" && bash scripts/run-once.sh tree-id)" "$(cd "$S" && GIT_DIR=/nonexistent bash scripts/run-once.sh tree-id)"
+ 
+ # ---- the line states which contract it ran under, and a reader trusts only its own ---------------
+@@ -298,7 +316,7 @@ printf '%s\n' "$good" | awk -F'\t' -v OFS='\t' '{ $13="aaaaaaaaaaaa"; print }' >
+ check "resolve: a well-formed line under ANOTHER allowlist hash is never attested" "miss" "$(kind h1 'bash -c echo\ hello')"
+ printf '%s\n' "$good" | awk -F'\t' -v OFS='\t' '{ $14="aaaaaaaaaaaaaaaa"; print }' > "$RES"
+ check "resolve: a well-formed line under ANOTHER runner hash is never attested" "miss" "$(kind h1 'bash -c echo\ hello')"
+-check "counts: ...nor offered by counts" 0 "$(ro counts | wc -l | tr -d ' ')"
++check "counts: ...nor offered by counts" 0 "$(rr counts | wc -l | tr -d ' ')"
+ printf '%s\n' "$good" > "$RES"
+ check "resolve: the unmodified line is attested (control)" "attested" "$(kind h1 'bash -c echo\ hello')"
+ # editing the runner voids earlier lines even when git cannot see the edit (the file is IGNORED)
+@@ -362,7 +380,8 @@ rm -f "$RES"; MAKEFLAGS='-Otarget' ro dr -- true >/dev/null 2>&1; rc=$?
+ check "dry run: MAKEFLAGS='-Otarget' is NOT a dry run end to end (no false refusal) -> recorded" "0 present" "$rc $(present "$RES")"
+ 
+ # ---- the trust model is stated in the header -----------------------------------------------------
+-check "header: the trust-model paragraph is present in run-once.sh" 1 "$(grep -c '^# TRUST MODEL (three sentences' "$root/scripts/run-once.sh")"
++check "header: the trust model says this is an accident guard, not a tamper guard (run-once.sh)" 1 "$(grep -c 'It is an accident guard, not a tamper guard' "$root/scripts/run-once.sh")"
++check "header: ...and no claim of resistance to a hostile Makefile or caller is left" 0 "$(grep -ciE 'whatever Makefile|out of the trust path|same-job tampering|whoever calls this script' "$root/scripts/run-once.sh")"
+ 
+-if (( FAILED > 0 )); then echo "run-once selftest: $FAILED of $CASES case(s) FAILED"; exit 1; fi
+-echo "run-once selftest: $CASES case(s) passed"
++echo "$((CASES-FAILED)) ok, $FAILED failed"
++(( FAILED == 0 ))

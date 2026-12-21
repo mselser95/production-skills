@@ -1,0 +1,41 @@
+2026-12-05T10:02:26.4509579Z [36;1mbash scripts/evidence-record.sh --run selftests --shard "1/$EVIDENCE_SHARDS"[0m
+2026-12-05T10:02:26.4539461Z shell: /usr/bin/bash -e {0}
+2026-12-05T10:02:26.4539672Z env:
+2026-12-05T10:02:26.4539860Z   EVIDENCE_RUN_ID: 47507254459-1
+2026-12-05T10:02:26.4540067Z   EVIDENCE_SHARDS: 8
+2026-12-05T10:02:26.4540242Z ##[endgroup]
+2026-12-05T10:02:26.5034853Z selftests: shard 1/8: 12 suite(s)
+2026-12-05T10:02:27.7410898Z   gate-run-selftest.sh                                 ok
+2026-12-05T10:02:31.0319069Z   observability-provenance-selftest.sh                 ok
+2026-12-05T10:02:31.0515429Z   sbom-ordering-selftest.sh                            ok
+2026-12-05T10:02:52.1002937Z   gate-run-cached-selftest.sh                          FAIL
+2026-12-05T10:02:52.1012016Z FAIL signal_readonly:; readonly/INT: the signal the gate received: got [] want [INT]
+2026-12-05T10:02:52.1012973Z ok   stdin_passthrough
+2026-12-05T10:02:52.1038285Z ok   tools_delimited
+2026-12-05T10:02:52.1048668Z ok   cache_dir_kind
+2026-12-05T10:02:52.1049255Z ok   cache_dir_excluded
+2026-12-05T10:02:52.1049753Z ok   stdin_off
+2026-12-05T10:02:52.1050225Z ok   stdin_untouched
+2026-12-05T10:02:52.1050728Z ok   relay_unavailable
+2026-12-05T10:02:52.1051219Z ok   fd_reserved
+2026-12-05T10:02:52.1051674Z ok   sweep_runs
+2026-12-05T10:02:52.1052113Z ok   tty_gate
+2026-12-05T10:02:52.1052567Z ok   signal_relay
+2026-12-05T10:02:52.1053361Z FAIL signal_readonly:; readonly/INT: the signal the gate received: got [] want [INT]
+2026-12-05T10:02:52.1054469Z ok   signal_verify
+2026-12-05T10:02:52.1054947Z ok   signal_fallback
+2026-12-05T10:02:52.1055427Z ok   signal_noperl
+2026-12-05T10:02:52.1056287Z ok   relay_int (measured: wrapper rc 130, gate saw INT, child saw INT, log INTERRUPTED, entries 0)
+2026-12-05T10:02:52.1057088Z ok   signal_ignored
+2026-12-05T10:02:52.1057707Z ok   inherited_ent
+2026-12-05T10:02:52.1058162Z ok   markers
+2026-12-05T10:02:52.1058597Z 98 ok, 1 failed
+2026-12-05T10:02:52.1108560Z   host-live-smoke-selftest.sh                          ok
+2026-12-05T10:03:34.0614535Z   integration-train-a-selftest.sh                      ok
+2026-12-05T10:03:34.0660623Z   web-api-client-selftest.sh                           ok
+2026-12-05T10:03:34.0705494Z   cache-memcached-selftest.sh                          ok
+2026-12-05T10:03:52.0567140Z   db-observability-selftest.sh                         ok
+2026-12-05T10:03:52.0611677Z   db-pin-verify-live-selftest.sh                       ok
+2026-12-05T10:03:52.0657762Z   infra-terraform-selftest.sh                          ok
+2026-12-05T10:03:52.0674172Z selftests: 1 failed, 10 passed, 1 not started after the first failure
+2026-12-05T10:03:52.0745696Z ##[error]Process completed with exit code 1.

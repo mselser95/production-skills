@@ -1,0 +1,906 @@
+diff --git a/prod-new/modules/monorepo-root/.github/workflows/monorepo-ci.yml b/prod-new/modules/monorepo-root/.github/workflows/monorepo-ci.yml
+index 090fe09..781dc90 100644
+--- a/prod-new/modules/monorepo-root/.github/workflows/monorepo-ci.yml
++++ b/prod-new/modules/monorepo-root/.github/workflows/monorepo-ci.yml
+@@ -5,7 +5,8 @@
+ # gate: `make settings-check`, workspace and catalog rules) -> units (one leg per unit: toolchain,
+ # then the unit's own make/pnpm targets, then the language's extra gates) -> required (the ONE
+ # required check: green only when discover, root and units are ALL `success`; a skipped, cancelled
+-# or failed needed job is red, so a leg that did not run cannot leave the pull request green).
++# or failed needed job is red (e2e's skip is accepted only when discovery found no browser tier), so a leg that did not run cannot leave the pull request green).
++# e2e (a sixth stage, only when a unit has a browser tier): see the comment on the job below.
+ # The units strategy is fail-fast: false, so one red unit does not cancel the other legs' evidence;
+ # `required` still fails, because `needs.units.result` is `failure` when any leg failed.
+ # What a unit's gates do on a pull request here: a Go unit runs `make verify` once (it includes
+@@ -46,6 +47,8 @@ jobs:
+     timeout-minutes: 10
+     outputs:
+       matrix: ${{ steps.matrix.outputs.matrix }}
++      e2e: ${{ steps.matrix.outputs.e2e }}
++      has_e2e: ${{ steps.matrix.outputs.has_e2e }}
+     steps:
+       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+         with:
+@@ -186,11 +189,68 @@ jobs:
+           cd "${UNIT_PATH:?}"
+           gosec -exclude-generated ./...
+ 
++  e2e:
++    # The browser tier of the units that have one: a TS app with an `e2e` script (README, "Browser tiers"). Each leg runs IN the
++    # image the unit pins by digest in e2e/runner-image (the image has the node and the browsers; discovery validated the
++    # reference against one anchored allow-list before it reached the matrix, and it is only ever read as ${{ matrix.image }}
++    # in `container.image`). `--user 1001` is the CI's non-root uid (the owner of the mounted workspace and of $HOME and
++    # $RUNNER_TEMP), `--ipc=host` is what the browser needs for shared memory. The job does NOT set the variable that stops the
++    # runner from downloading browsers: the image already has them, and the unit's own scripts say what else they need.
++    # pnpm: the image ships node and npm and no setup-node runs inside it. As uid 1001 the global npm prefix of an image is
++    # usually root-owned and not writable, so pnpm is installed under a prefix in $RUNNER_TEMP (writable by that uid) and
++    # that prefix's bin goes on GITHUB_PATH for the later steps; the version is the root packageManager, read with node (an
++    # image may have no python3). The job runs only when discovery found a tier: an empty matrix is an error on the platform,
++    # so the job is SKIPPED then, and `required` accepts that skip only when has_e2e is exactly `false`.
++    # This job has never run on the hosting platform: the suite checks it statically and with actionlint only.
++    needs: discover
++    if: needs.discover.outputs.has_e2e == 'true'
++    runs-on: ubuntu-latest
++    timeout-minutes: 15
++    strategy:
++      fail-fast: false
++      matrix: ${{ fromJSON(needs.discover.outputs.e2e) }}
++    name: e2e ${{ matrix.id }}
++    container:
++      image: ${{ matrix.image }}
++      options: --user 1001 --ipc=host
++    steps:
++      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
++        with:
++          persist-credentials: false
++      - name: validate the unit path
++        env:
++          UNIT_PATH: ${{ matrix.path }}
++        run: |
++          if ! [[ "$UNIT_PATH" =~ ^((services|apps|packages)/[a-z0-9][a-z0-9._-]*|db)$ ]] || [[ "$UNIT_PATH" == *..* ]] || [ ! -d "$UNIT_PATH" ]; then
++            echo "::error::unit path '$UNIT_PATH' is not a unit directory under services/, apps/, packages/ or db"
++            exit 1
++          fi
++      - name: e2e pnpm (at the root packageManager version, under a prefix the non-root user can write)
++        run: |
++          pm="$(node -p 'require("./package.json").packageManager')"
++          prefix="$RUNNER_TEMP/npm-global"
++          mkdir -p "$prefix"
++          npm install --global --prefix "$prefix" "${pm%%+*}"
++          echo "$prefix/bin" >> "$GITHUB_PATH"
++      - name: e2e install (frozen lockfile, no lifecycle script)
++        run: pnpm install --frozen-lockfile --ignore-scripts
++      - name: run the browser tier (prepare when the unit declares it, then e2e)
++        env:
++          UNIT_PATH: ${{ matrix.path }}
++          PREPARE: ${{ matrix.prepare }}
++        run: |
++          set -eu
++          : "${UNIT_PATH:?}"
++          if [ "$PREPARE" = true ]; then
++            pnpm --dir "$UNIT_PATH" run e2e:prepare
++          fi
++          pnpm --dir "$UNIT_PATH" run e2e
++
+   required:
+     # The one required check. Runs even when a needed job failed, was cancelled or was skipped;
+     # every job above is in `needs` and is checked here (the selftest asserts both).
+     if: always()
+-    needs: [discover, root, units]
++    needs: [discover, root, units, e2e]
+     runs-on: ubuntu-latest
+     timeout-minutes: 5
+     steps:
+@@ -199,9 +259,14 @@ jobs:
+           DISCOVER_RESULT: ${{ needs.discover.result }}
+           ROOT_RESULT: ${{ needs.root.result }}
+           UNITS_RESULT: ${{ needs.units.result }}
++          E2E_RESULT: ${{ needs.e2e.result }}
++          HAS_E2E: ${{ needs.discover.outputs.has_e2e }}
+         run: |
+           fail=0
+           [ "$DISCOVER_RESULT" = success ] || { echo "::error::discover: $DISCOVER_RESULT"; fail=1; }
+           [ "$ROOT_RESULT" = success ] || { echo "::error::root: $ROOT_RESULT"; fail=1; }
+           [ "$UNITS_RESULT" = success ] || { echo "::error::units: $UNITS_RESULT"; fail=1; }
++          # e2e: success, or skipped ONLY when discovery said there is no browser tier (has_e2e exactly false); a skip while it
++          # is true, an empty or unknown has_e2e, a failure and a cancellation are all red
++          [ "$E2E_RESULT" = success ] || { [ "$E2E_RESULT" = skipped ] && [ "$HAS_E2E" = false ]; } || { echo "::error::e2e: $E2E_RESULT (has_e2e: $HAS_E2E)"; fail=1; }
+           exit "$fail"
+diff --git a/prod-new/modules/monorepo-root/Makefile b/prod-new/modules/monorepo-root/Makefile
+index da78ea8..3db1e87 100644
+--- a/prod-new/modules/monorepo-root/Makefile
++++ b/prod-new/modules/monorepo-root/Makefile
+@@ -3,7 +3,7 @@
+ # settings-check runs FIRST for check-fast and verify: a red check stops before any unit TARGET is run.
+ # Unit has target T is make's own verdict by exit status, see README, limits. The inspection asks make about a unit in a fixed order, by EXIT STATUS only (nothing printed is read), and every question after the first carries -o <each makefile make read> (--assume-old: no makefile is remade by it, so a makefile being remade can never be the thing that answers). 1) The list pass, always first: make -C <unit> -q -f <unit makefile> -f <list makefile> <random name>; the module-owned list makefile, written into a private temp dir, records $(MAKEFILE_LIST) in a file by a parse-time $(shell printf ...) and declares .PHONY: <random control name> with no rule; the exit status of the pass is not used for the verdict (it only picks the words of the finding when no list was written), and a list that is empty, or names something that does not exist as a path from the unit directory (a name with a space or a newline splits into words that do not), leaves the unit unanswerable: error, fail closed (a name that does exist is accepted, for example ../common.mk, which is also what -o names). The list file is written atomically (a name made in the private directory, then moved over the final name), so a pass that is cut at any moment leaves a complete list or none: the pass waits for make to exit; a pass that reaches its 5 s limit is killed like any other question (SIGKILL to its process group) and, when it had written its complete list, is not an error: that list is used. A pass that wrote no list is told apart in the finding: it timed out (the finding says it timed out listing the unit's makefiles, with the seconds), make could not read the Makefile (it exited non-zero, as with an error guard or a syntax error: the finding says so and gives the exit status), or the list names something that is not a path from the unit directory (the words above). A makefile that rewrites an included makefile on every parse (version.mk: FORCE with a recipe that writes it) makes make 4.3 restart during the list pass: the pass then runs to its 5 s limit and the complete list it already wrote is used, so the unit is judged correctly but costs about 5 s per inspection there (3.81: about 0.1 s). A generated makefile whose generation takes longer than the list pass's limit is cut at the limit and the unit is then an error or judged without it: measured on 3.81 and 4.3 with a generation of sleep 8 written through a redirect, the first inspection judges the unit without it (no rule for the target) after 5.1 s, the killed generation leaves the file EMPTY (0 bytes: the redirect created it and the kill skips make's delete-on-interrupt), the next inspections say the same in 0.1 s, and the user's own make verify fails (no rule to make target) until that file is deleted or regenerated; a generation that ends inside the limit leaves a complete file (2 s: present, one generation, under the list pass only). The list pass is the one place where an included makefile that has a rule may be remade (a parse-time $(shell ...) runs there too). 2) The control question: make -C <unit> -q -f <unit makefile> -f <list makefile> -o <each listed makefile> <control name>; it answers 0 only when every makefile make read has settled; non-zero or a timeout (a makefile that make still wants to remake and cannot pin: an included makefile that is missing and whose rule does not create it, or a makefile rule that never converges) is state error, fail closed: the unit's makefiles do not settle. 3) make -C <unit> -q -o ... <target>; only if that answers 0 does it ask make -C <unit> -q -B -o ... <target> (the same question with every file considered out of date, so the verdict does not depend on whether the unit's outputs are fresh); only if the last question asked answered 2 does it ask make -C <unit> -n -o ... <target>. The random-name probe for a catch-all (a %: rule or .DEFAULT:) is asked as question 3 too, with -o. Verdict: -q 1 = present; -q 0 and -q -B 1 = present (the target was only up to date), unless a file or directory named like the target sits beside the Makefile and the rule is not .PHONY (the real run says up to date: idle, with a .PHONY hint); -q -B 0 = idle (nothing to run even with everything out of date); an answer of 2 asks -n: 0 = present, 2 = missing. A question that times out is state error (the finding says: timed out, with the limit that applied to that question), the list pass included, except a list pass that timed out after writing its complete list, which is used, and once one question for a unit timed out nothing more is asked for that unit in this run: a unit costs at most 5 s for the list pass plus one timeout (5 s for the control, 5 s more for the control with no -o that follows a timed-out one, 20 s for another question). Under -q make executes the recipe lines marked + or containing $(MAKE) of the target and of its prerequisites, each recipe at most up to its first line that is neither (an upper bound: it stops at the first out-of-date prerequisite whose recipe starts with a plain line; a file target that a + line just created may be deleted again). The -B question executes the same classes of lines, passed on to sub-makes in question mode as well, but MORE of them, since nothing counts as up to date. Under -n make walks the WHOLE recipe, so every + / $(MAKE) line of the target and of all its out-of-date prerequisites runs (a sub-make in dry-run mode runs its + lines and not its plain lines). Apart from the remake in the list pass and from -n, no plain recipe line runs under any question. The judgment is the same on GNU make 3.81 and 4.3 for every shape measured, and the same before and after a real run (an included makefile that has a rule, with no rule that runs anything for the target, is idle, and so is verify: gen.mk with gen.mk such an included makefile; the same unit with verify: build or a $(MAKE) build line is present; an included makefile that a rule creates, or a generated makefile that carries the target, is judged like a plain one), except: a recipe made only of + / $(MAKE) lines that run nothing (verify: with +true, +@echo ok, or $(MAKE) check-fast with check-fast: ;): 3.81 answers 1 to -q (present), 4.3 answers 0 to -q and to -q -B (idle, fail-closed: such a recipe verifies nothing); verify: +false differs too (3.81: -q 2 and -n 2 = missing; 4.3: -q 1 = present) and on both the root make verify ends non-zero; an included makefile that is missing and whose rule does not create it (-include gen.mk with gen.mk: ; @true) is error on 3.81 for every target (the control does not settle) and, on 4.3, judged by the target alone (idle without a recipe, present with one). On GNU make 4.4.1 one more shape differs: `-o NAME` restarts for ever when NAME is made by a DOUBLE-COLON rule that has prerequisites (`Makefile:: Makefile.in`, `gen.mk:: gen.in`), where 3.81 and 4.3 end; the control with `-o` then times out (5 s), a second control with no `-o` decides (exit status 0: the unit is judged with no pins, as plain make answers it; a loop again: a timeout, error), so the judgment of those shapes is the same as on 4.3 and costs one more 5 s control. Measured: GNU make 3.81, 4.3 and 4.4.1; no other version was.
+ SHELL := /bin/bash
+-.PHONY: check-fast verify test settings-check lock lock-check
++.PHONY: check-fast verify test settings-check lock lock-check e2e
+ 
+ check-fast verify: settings-check
+ 	@bash scripts/monorepo-run.sh $@
+@@ -11,6 +11,11 @@ check-fast verify: settings-check
+ test:
+ 	@bash scripts/monorepo-run.sh $@
+ 
++# The browser tier of every unit that has one (README, "Browser tiers"): its e2e:prepare when declared, then its e2e. NOT part of
++# check-fast, verify or test: it needs the unit's runner image and the root starts no container. No unit has a tier: a notice, exit 0.
++e2e:
++	@bash scripts/monorepo-run.sh e2e
++
+ settings-check:
+ 	@bash scripts/monorepo-settings-check.sh
+ 
+diff --git a/prod-new/modules/monorepo-root/README.md b/prod-new/modules/monorepo-root/README.md
+index d10bb0e..c77dce0 100644
+--- a/prod-new/modules/monorepo-root/README.md
++++ b/prod-new/modules/monorepo-root/README.md
+@@ -14,7 +14,7 @@ Not placed in the assembled repo (`exclude`): this README.
+ | `pnpm-workspace.yaml` | workspace globs `apps/*` and `packages/*`; the ONE `catalog:` (every version is written here); install policy (below) |
+ | `.nvmrc` | `26`, inside `engines.node` |
+ | `tsconfig.base.json` | the strict TypeScript base every TS unit extends; this module is its only owner |
+-| `Makefile` | `check-fast`, `verify`, `test`, `settings-check`: `settings-check` runs first and is a prerequisite of `check-fast` and `verify` (a red check stops before any unit target is run); the runner then runs the same-named target in every unit of `repo.yaml`, one line per unit, stops at the first failure; no unit logic |
++| `Makefile` | `check-fast`, `verify`, `test`, `settings-check`: `settings-check` runs first and is a prerequisite of `check-fast` and `verify` (a red check stops before any unit target is run); the runner then runs the same-named target in every unit of `repo.yaml`, one line per unit, stops at the first failure; no unit logic; `make e2e` (not part of those three) runs the browser tier of the units that have one |
+ | `repo.yaml`, `docs/repo-schema.md` | the unit inventory and its schema |
+ | `scripts/monorepo-settings-check.sh`, `scripts/monorepo_check.py`, `scripts/monorepo-run.sh` | the settings gate, the one `repo.yaml` reader, the Makefile's runner |
+ | `.gitignore`, `.editorconfig` | `.gitignore` merges by `union-lines` (`root_merge`), so a service that declares the same glob composes |
+@@ -91,6 +91,14 @@ constructs; dependency specs are an allow-list too (only the three spec forms be
+   scripts, not weak ones: `vitest run --passWithNoTests`, `echo "no tests"`, `node -e ""`, any pipe
+   (`vitest run | tee log` exits with the last command's status), any single `&` (`vitest run & true`), a swallow
+   hidden in quotes or a subshell (`sh -c "vitest run || true"`, `vitest run && (true)`). Which runner it names is NOT constrained.
++- `e2e-image`: a TypeScript unit of kind `app` whose `package.json` has an `e2e` script has a browser tier and MUST have
++  `e2e/runner-image`: exactly one line, `<registry>/<path>:<tag>@sha256:<64 lower-case hex>` (one trailing newline allowed,
++  nothing else: no second line, no whitespace, no CRLF, no shell metacharacter, a tag AND a digest, the tag is not `latest`;
++  one anchored allow-list, the only door the reference passes before it reaches the CI matrix, where it is DATA). A missing,
++  unreadable, linked, oversized or malformed file is a finding at the file; a `runner-image` in a unit with NO `e2e` script is
++  a finding too (a dead declaration); an `e2e` script on a `package` is a finding (only an app has a browser tier).
++  `e2e-script`: the `e2e` and `e2e:prepare` scripts (when present, on any TS unit) follow the `ts-test` grammar: no `||`, `;` or
++  newline outside quotes, no no-op `&&` tail, not a no-op as a whole, a non-empty string.
+ - `pkg-name`: every `package.json` (the workspace packages and the root) has a `name` that is a non-empty string of at
+   most 214 characters, lower case `a-z 0-9 - . _`, whose first character (and the scope's) is `a-z` or `0-9`
+   (so no leading `.`, `_`, `-` or `~`), optionally `@scope/` first (the scope follows the same character rules). `~`
+@@ -187,7 +195,8 @@ inventory, an unknown language, a duplicate id or path, a unit directory that is
+ on a unit the checker cannot decide for: a Makefile that answers for any target name, one make cannot read or that times
+ out, or a service without a mandatory target), `root` (`make settings-check`: the workspace and catalog rules of this
+ README; needs python3 with PyYAML and make, no pnpm, no network), `units` (one leg per unit: the language's toolchain,
+-then the unit's own targets, then the language's extra gates; a language with no branch FAILS the leg) and `required`
++then the unit's own targets, then the language's extra gates; a language with no branch FAILS the leg), `e2e` (only when a
++unit has a browser tier: see "Browser tiers") and `required`
+ (`if: always()`; the one required check).
+ 
+ What protects against a skipped unit. `required` needs EVERY other job and tests that each `needs.<job>.result` is
+@@ -272,6 +281,42 @@ No path filter in this version, on purpose (the selftest refuses `paths` / `path
+ A monorepo with no unit yet has a red root workflow (discovery refuses zero units): add the first unit, or do not enable the check until then.
+ Needs PyYAML on the runner's `python3` (the module already requires it). Tested by `scripts/tests/monorepo-root-ci-selftest.sh`; it has not run on GitHub.
+ 
++## Browser tiers
++
++A TypeScript unit of kind `app` HAS a browser tier iff its `package.json` has a script named `e2e`. The contract, which the web
++app of a repository implements and this root only runs:
++
++- `e2e/runner-image` in the unit directory: exactly one line, a container image reference pinned by digest
++  (`<registry>/<path>:<tag>@sha256:<64 hex>`). The CI job runs IN that image. Rules `e2e-image` and `e2e-script` above.
++- optionally a script `e2e:prepare`; when present it runs first (`pnpm --dir <unit> run e2e:prepare`) and builds what the tier needs
++  from other workspace packages.
++- the tier is `pnpm --dir <unit> run e2e`, after `pnpm install --frozen-lockfile --ignore-scripts` at the root, as a NON-root user.
++  The root sets no variable of its own (in particular none that stops a runner from downloading browsers: the image already has
++  them); the unit's scripts and config say what else they need.
++
++What CI does. `discover` writes two more outputs next to `matrix` (whose bytes do not change): `e2e`, `{"include":[{id,path,image,
++prepare}]}` for the units that have a tier, and `has_e2e`, `true` or `false`. The job `e2e` runs only when `has_e2e` is `true` (an
++empty matrix is an error on the platform, so with no tier the job is skipped, not run empty), one leg per unit,
++`fail-fast: false`, 15 minutes, in `container: image: ${{ matrix.image }}` with options `--user 1001 --ipc=host` (non-root uid,
++host IPC for the browser). It checks out without credentials, validates the unit path, installs pnpm at the root `packageManager`
++version with the image's npm under a prefix in `$RUNNER_TEMP` (writable by uid 1001; that prefix's `bin` goes on `GITHUB_PATH`; node
++is read from the image, not set up), installs the workspace frozen and without lifecycle scripts, then runs prepare when the matrix
++says so and the tier. Every matrix value reaches a script through `env:`, never interpolated in `run:`. `required` needs `e2e` and
++accepts `success`, or `skipped` ONLY when `HAS_E2E` is exactly `false`; a failure, a cancellation, a skip while it is `true` and an
++empty or unknown `HAS_E2E` are red. The selftest pins the job's shape and allows exactly these relaxations of its general rules:
++one job-level `if` (on `e2e`, that expression), the `HAS_E2E` env of `required`, and a `container:` block only with image
++`${{ matrix.image }}` and exactly those options.
++
++`make e2e` runs, through `monorepo-run.sh`, the tier of every unit that has one (prepare, then `e2e`; the first failing script stops the
++run and fails it). It is NOT part of `check-fast`, `verify` or `test`, and it starts no container: it needs the unit's tooling and
++browsers where it runs, and when they are absent the unit's own tooling fails (the root adds nothing, and does not read
++`e2e/runner-image`: `settings-check` does). With no unit that has a tier it prints a notice and exits 0. A service or database is never
++asked for an `e2e` make target here.
++
++NOT validated: the `e2e` job has NEVER run on the hosting platform. It is checked by the static suite
++(`scripts/tests/monorepo-root-ci-selftest.sh`, with mutants), by the steps' scripts run against fakes, and by actionlint where
++installed, and nothing else; the behaviour of the container options, of uid 1001 on the runner and of the image there is unmeasured.
++
+ ## Adding a unit
+ 
+ Create its directory (`services/<name>`, `apps/<name>`, `packages/<name>`, or `db`) and add one entry
+diff --git a/prod-new/modules/monorepo-root/docs/repo-schema.md b/prod-new/modules/monorepo-root/docs/repo-schema.md
+index 34085c8..9acff91 100644
+--- a/prod-new/modules/monorepo-root/docs/repo-schema.md
++++ b/prod-new/modules/monorepo-root/docs/repo-schema.md
+@@ -33,3 +33,12 @@ declare `.PHONY: <target>`. A Makefile that answers for a name nobody defines (a
+ targets cannot be verified. The inspection asks `make` about a unit in a fixed order, by EXIT STATUS only (nothing printed is read), and every question after the first carries `-o <each makefile make read>` (--assume-old: no makefile is remade by it, so a makefile being remade can never be the thing that answers). 1) The list pass, always first: `make -C <unit> -q -f <unit makefile> -f <list makefile> <random name>`; the module-owned list makefile, written into a private temp dir, records `$(MAKEFILE_LIST)` in a file by a parse-time `$(shell printf ...)` and declares `.PHONY: <random control name>` with no rule; the exit status of the pass is not used for the verdict (it only picks the words of the finding when no list was written), and a list that is empty, or names something that does not exist as a path from the unit directory (a name with a space or a newline splits into words that do not), leaves the unit unanswerable: error, fail closed (a name that does exist is accepted, for example `../common.mk`, which is also what `-o` names). The list file is written atomically (a name made in the private directory, then moved over the final name), so a pass that is cut at any moment leaves a complete list or none: the pass waits for make to exit; a pass that reaches its 5 s limit is killed like any other question (SIGKILL to its process group) and, when it had written its complete list, is not an error: that list is used. A pass that wrote no list is told apart in the finding: it timed out (the finding says it timed out listing the unit's makefiles, with the seconds), make could not read the Makefile (it exited non-zero, as with an error guard or a syntax error: the finding says so and gives the exit status), or the list names something that is not a path from the unit directory (the words above). A makefile that rewrites an included makefile on every parse (version.mk: FORCE with a recipe that writes it) makes make 4.3 restart during the list pass: the pass then runs to its 5 s limit and the complete list it already wrote is used, so the unit is judged correctly but costs about 5 s per inspection there (3.81: about 0.1 s). A generated makefile whose generation takes longer than the list pass's limit is cut at the limit and the unit is then an error or judged without it: measured on 3.81 and 4.3 with a generation of sleep 8 written through a redirect, the first inspection judges the unit without it (no rule for the target) after 5.1 s, the killed generation leaves the file EMPTY (0 bytes: the redirect created it and the kill skips make's delete-on-interrupt), the next inspections say the same in 0.1 s, and the user's own make verify fails (no rule to make target) until that file is deleted or regenerated; a generation that ends inside the limit leaves a complete file (2 s: present, one generation, under the list pass only). The list pass is the one place where an included makefile that has a rule may be remade (a parse-time `$(shell ...)` runs there too). 2) The control question: `make -C <unit> -q -f <unit makefile> -f <list makefile> -o <each listed makefile> <control name>`; it answers 0 only when every makefile make read has settled; non-zero or a timeout (a makefile that make still wants to remake and cannot pin: an included makefile that is missing and whose rule does not create it, or a makefile rule that never converges) is state error, fail closed: the unit's makefiles do not settle. 3) `make -C <unit> -q -o ... <target>`; only if that answers 0 does it ask `make -C <unit> -q -B -o ... <target>` (the same question with every file considered out of date, so the verdict does not depend on whether the unit's outputs are fresh); only if the last question asked answered 2 does it ask `make -C <unit> -n -o ... <target>`. The random-name probe for a catch-all (a `%:` rule or `.DEFAULT:`) is asked as question 3 too, with `-o`. Verdict: -q 1 = present; -q 0 and -q -B 1 = present (the target was only up to date), unless a file or directory named like the target sits beside the Makefile and the rule is not `.PHONY` (the real run says up to date: idle, with a `.PHONY` hint); -q -B 0 = idle (nothing to run even with everything out of date); an answer of 2 asks -n: 0 = present, 2 = missing. A question that times out is state error (the finding says: timed out, with the limit that applied to that question), the list pass included, except a list pass that timed out after writing its complete list, which is used, and once one question for a unit timed out nothing more is asked for that unit in this run: a unit costs at most 5 s for the list pass plus one timeout (5 s for the control, 5 s more for the control with no -o that follows a timed-out one, 20 s for another question). Under `-q` make executes the recipe lines marked `+` or containing `$(MAKE)` of the target and of its prerequisites, each recipe at most up to its first line that is neither (an upper bound: it stops at the first out-of-date prerequisite whose recipe starts with a plain line; a file target that a `+` line just created may be deleted again). The `-B` question executes the same classes of lines, passed on to sub-makes in question mode as well, but MORE of them, since nothing counts as up to date. Under `-n` make walks the WHOLE recipe, so every `+` / `$(MAKE)` line of the target and of all its out-of-date prerequisites runs (a sub-make in dry-run mode runs its `+` lines and not its plain lines). Apart from the remake in the list pass and from -n, no plain recipe line runs under any question. The judgment is the same on GNU make 3.81 and 4.3 for every shape measured, and the same before and after a real run (an included makefile that has a rule, with no rule that runs anything for the target, is idle, and so is verify: gen.mk with gen.mk such an included makefile; the same unit with verify: build or a $(MAKE) build line is present; an included makefile that a rule creates, or a generated makefile that carries the target, is judged like a plain one), except: a recipe made only of `+` / `$(MAKE)` lines that run nothing (`verify:` with `+true`, `+@echo ok`, or `$(MAKE) check-fast` with `check-fast: ;`): 3.81 answers 1 to `-q` (present), 4.3 answers 0 to `-q` and to `-q -B` (idle, fail-closed: such a recipe verifies nothing); `verify: +false` differs too (3.81: `-q` 2 and `-n` 2 = missing; 4.3: `-q` 1 = present) and on both the root `make verify` ends non-zero; an included makefile that is missing and whose rule does not create it (`-include gen.mk` with `gen.mk: ; @true`) is error on 3.81 for every target (the control does not settle) and, on 4.3, judged by the target alone (idle without a recipe, present with one). On GNU make 4.4.1 one more shape differs: `-o NAME` restarts for ever when NAME is made by a DOUBLE-COLON rule that has prerequisites (`Makefile:: Makefile.in`, `gen.mk:: gen.in`), where 3.81 and 4.3 end; the control with `-o` then times out (5 s), a second control with no `-o` decides (exit status 0: the unit is judged with no pins, as plain make answers it; a loop again: a timeout, error), so the judgment of those shapes is the same as on 4.3 and costs one more 5 s control. Measured: GNU make 3.81, 4.3 and 4.4.1; no other version was. What a recipe does cannot be judged by a tool: a
+ `verify` of `@:` is a no-op its owner wrote on purpose (a review matter).
+ A directory `db/` must be listed (kind `database`) like `apps/*`, `packages/*` and `services/*`.
++
++## Browser tier (apps)
++
++A unit of kind `app` has a browser tier iff its `package.json` has an `e2e` script. Settings rules (`monorepo_check.py`):
++`e2e-image`: the unit must have `e2e/runner-image`, one line `<registry>/<path>:<tag>@sha256:<64 hex>` (digest-pinned, tag not
++`latest`, no whitespace, nothing else; a trailing newline is allowed); a `runner-image` without an `e2e` script, and an `e2e`
++script on a `package`, are findings. `e2e-script`: `scripts.e2e` and `scripts["e2e:prepare"]` follow the `ts-test` grammar (no `||`,
++`;`, newline, no-op tail). `make e2e` runs `e2e:prepare` (when declared) then `e2e` for each such unit; the CI job `e2e` runs them in the
++pinned image. See the README, "Browser tiers".
+diff --git a/prod-new/modules/monorepo-root/scripts/monorepo-ci-matrix.py b/prod-new/modules/monorepo-root/scripts/monorepo-ci-matrix.py
+index f606d8b..f2c9890 100755
+--- a/prod-new/modules/monorepo-root/scripts/monorepo-ci-matrix.py
++++ b/prod-new/modules/monorepo-root/scripts/monorepo-ci-matrix.py
+@@ -17,6 +17,12 @@ unit's own CI does not run it separately), and when `verify` is there and the la
+ against the three Makefiles) only `verify` is emitted: the template's CI runs it once, not twice.
+ `check-fast` must still exist (a missing one is a failure). An app or package runs its type check then its tests, both mandatory, each once: its `targets` are the
+ package.json script names behind check-fast and test (`typecheck test`; `verify` is those two, so it is not emitted); a database runs every one of ORDER the unit has.
++With a second argument it appends THREE lines: matrix=<json> (the line above, byte for byte what it was before the browser
++tier existed), e2e=<json> and has_e2e=true|false. e2e is {"include":[{"id","path","image","prepare"}]} for the units that
++have a browser tier (a TS app with an `e2e` script; monorepo_check.e2e_tier), `prepare` true when the unit declares
++`e2e:prepare`; its `image` is the content of the unit's e2e/runner-image, validated by monorepo_check.image_problem (the one
++anchored allow-list) before it is written: a missing, unpinned or malformed one is exit 1 naming the unit. has_e2e is `false`
++(and e2e {"include":[]}) when no unit has a tier: the workflow skips the e2e job on it, an empty matrix being an error there.
+ """
+ import os
+ import shutil
+@@ -89,7 +95,7 @@ def main(argv):
+         print("monorepo-ci-matrix: make is not installed; cannot decide which targets the units have", file=sys.stderr)
+         return 1
+     mc.install_signal_handlers()
+-    include, problems = [], 0
++    include, e2e, problems = [], [], 0
+     for u in data["units"]:
+         pp = mc.path_problem(root, u["path"])
+         if pp is None and not os.path.isdir(os.path.join(root, u["path"])):
+@@ -105,6 +111,14 @@ def main(argv):
+         problems += len(errors)
+         include.append({"id": u["id"], "path": u["path"], "kind": u["kind"], "language": u["language"],
+                         "targets": " ".join(ts)})
++        tier, prep = mc.e2e_tier(root, u)
++        if tier:
++            image, why = mc.read_runner_image(os.path.join(root, u["path"]))
++            if why:
++                print("repo.yaml: unit %s: path %s: %s %s" % (u["id"], u["path"], mc.E2E_IMAGE_FILE, why), file=sys.stderr)
++                problems += 1
++            else:
++                e2e.append({"id": u["id"], "path": u["path"], "image": image, "prepare": prep})
+     if problems:
+         return 1
+     matrix = mc.json.dumps({"include": include}, separators=(",", ":"))
+@@ -112,6 +126,8 @@ def main(argv):
+     if len(argv) == 3:
+         with open(argv[2], "a", encoding="utf-8") as f:
+             f.write("matrix=%s\n" % matrix)
++            f.write("e2e=%s\n" % mc.json.dumps({"include": e2e}, separators=(",", ":")))
++            f.write("has_e2e=%s\n" % ("true" if e2e else "false"))
+     return 0
+ 
+ 
+diff --git a/prod-new/modules/monorepo-root/scripts/monorepo-run.sh b/prod-new/modules/monorepo-root/scripts/monorepo-run.sh
+index ef261a2..10b2d2a 100755
+--- a/prod-new/modules/monorepo-root/scripts/monorepo-run.sh
++++ b/prod-new/modules/monorepo-root/scripts/monorepo-run.sh
+@@ -43,6 +43,9 @@
+ # A unit without an OPTIONAL target is `skip`; a unit without a MANDATORY one for its kind (monorepo_check.py MANDATORY) is
+ # a FAIL before any unit TARGET is run. The unit list is read fully before anything runs, each unit gets stdin from /dev/null,
+ # and the run asserts it ran as many units as it announced.
++# The target `e2e` (make e2e) is the browser tier and is NOT a make target: the unit is asked in monorepo_check.py (an app with an
++# `e2e` script has it; a service or database never does and is not asked), its scripts are `e2e:prepare` when declared and then
++# `e2e`, and no unit having it prints a notice and exits 0. The root starts no container and sets no browser variable.
+ # PYTHON / PNPM override the interpreters (tests use fakes).
+ set -uo pipefail
+ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+@@ -80,6 +83,9 @@ for row in ${rows[@]+"${rows[@]}"}; do
+ done
+ [[ $missing -eq 0 ]] || { echo "monorepo-run: $target refused, $missing unit(s) lack a mandatory target; no unit target was run" >&2; exit 1; }
+ echo "monorepo-run: $target will run in $will of $total unit(s)"
++if [[ "$target" == e2e && $will -eq 0 ]]; then
++  echo "monorepo-run: notice: no unit has a browser tier (an app whose package.json has an e2e script); nothing to run"
++fi
+ ran=0
+ for row in ${rows[@]+"${rows[@]}"}; do
+   IFS=$'\t' read -r id kind path has _must steps <<<"$row"
+diff --git a/prod-new/modules/monorepo-root/scripts/monorepo_check.py b/prod-new/modules/monorepo-root/scripts/monorepo_check.py
+index 275ebd6..ed56487 100755
+--- a/prod-new/modules/monorepo-root/scripts/monorepo_check.py
++++ b/prod-new/modules/monorepo-root/scripts/monorepo_check.py
+@@ -761,6 +761,95 @@ def test_problem(cmd):
+     return None
+ 
+ 
++# ---- the browser tier (README, "Browser tiers"): a TS unit of kind `app` has one iff its package.json has an `e2e`
++# script; it then MUST carry e2e/runner-image, ONE line naming the container image the CI job runs in, pinned by digest.
++# The reference is untrusted DATA wherever it goes (the CI matrix, `container.image`): this ONE anchored allow-list is
++# the only door. No whitespace, no shell metacharacter, a tag AND a digest, and the tag is not `latest`.
++E2E_IMAGE_FILE = "e2e/runner-image"
++E2E_IMAGE_RX = re.compile(r"[a-z0-9]+(?:[.-][a-z0-9]+)*(?::[0-9]{1,5})?"      # registry host[:port]
++                          r"(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)+"               # repository path, one segment or more
++                          r":[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}"                # tag
++                          r"@sha256:[0-9a-f]{64}")                              # digest
++
++
++def image_problem(text):
++    """None, or why `text` (the whole content of an e2e/runner-image file) is not exactly one pinned image reference
++    (`<registry>/<path>:<tag>@sha256:<64 hex>`, one trailing newline allowed, nothing else)."""
++    body = text[:-1] if text.endswith("\n") else text
++    if not body:
++        return "is empty"
++    if not E2E_IMAGE_RX.fullmatch(body):
++        return ("%r is not exactly one image reference of the shape <registry>/<path>:<tag>@sha256:<64 hex> "
++                "(lower-case path, no whitespace, no second line, no shell metacharacter)" % body[:120])
++    if body.split("@", 1)[0].rsplit(":", 1)[1] == "latest":
++        return "%r has the tag `latest`: pin a version tag as well as the digest" % body[:120]
++    return None
++
++
++def read_runner_image(pkgdir):
++    """(image, None) or (None, why): the validated content of <pkgdir>/e2e/runner-image."""
++    path = os.path.join(pkgdir, E2E_IMAGE_FILE)
++    try:
++        st = os.lstat(path)
++    except FileNotFoundError:
++        return None, "is missing"
++    except OSError as e:
++        return None, "is unreadable (%s)" % e.strerror
++    if not os.path.isfile(path) or os.path.islink(path):
++        return None, "is not a regular file (a link or a directory is refused)"
++    if st.st_size > 1024:
++        return None, "is larger than 1024 bytes"
++    try:
++        with open(path, "rb") as fh:
++            text = fh.read().decode("ascii")
++    except (OSError, UnicodeDecodeError):
++        return None, "is unreadable or not ASCII"
++    why = image_problem(text)
++    if why:
++        return None, why
++    return text[:-1] if text.endswith("\n") else text, None
++
++
++def ts_scripts(pkgdir):
++    data, _, err = read_json(os.path.join(pkgdir, "package.json"))
++    scr = data.get("scripts") if err is None and isinstance(data, dict) else None
++    return scr if isinstance(scr, dict) else {}
++
++
++def e2e_tier(root, unit):
++    """(has_tier, has_prepare) of a unit: only a TS unit of kind `app` with an `e2e` script has a browser tier."""
++    if unit["kind"] != "app":
++        return False, False
++    scr = ts_scripts(os.path.join(root, unit["path"]))
++    return "e2e" in scr, "e2e:prepare" in scr
++
++
++def e2e_findings(u, pkgdir, scr, ptext):
++    """The `e2e-image` and `e2e-script` findings of one TS (app or package) unit whose package.json parsed."""
++    pj = u["path"] + "/package.json"
++    out = []
++    scr = scr if isinstance(scr, dict) else {}
++    has = "e2e" in scr
++    declared = os.path.lexists(os.path.join(pkgdir, E2E_IMAGE_FILE))
++    if has and u["kind"] != "app":
++        out.append((pj, line_of(ptext, "scripts", "e2e"), "e2e-image",
++                    "unit %s: kind %s has an `e2e` script: only a TypeScript app has a browser tier" % (u["id"], u["kind"])))
++    elif has:
++        _, why = read_runner_image(pkgdir)
++        if why:
++            out.append((u["path"] + "/" + E2E_IMAGE_FILE, 1, "e2e-image",
++                        "unit %s: has an `e2e` script, so %s %s" % (u["id"], E2E_IMAGE_FILE, why)))
++    elif declared:
++        out.append((u["path"] + "/" + E2E_IMAGE_FILE, 1, "e2e-image",
++                    "unit %s: %s without an `e2e` script is a dead declaration: remove it or add the script"
++                    % (u["id"], E2E_IMAGE_FILE)))
++    for sname in ("e2e", "e2e:prepare"):
++        if sname in scr and test_problem(scr[sname]):
++            out.append((pj, line_of(ptext, "scripts", sname), "e2e-script",
++                        "unit %s: scripts.%s %s" % (u["id"], sname, test_problem(scr[sname]))))
++    return out
++
++
+ def check_names(root, pkgs, f):
+     """rule `pkg-name`: every manifest (root included) has a valid npm name, unique across the workspace."""
+     owner = {}
+@@ -1061,6 +1150,7 @@ def check(root):
+                 if isinstance(scr, dict) and sname in scr and prob(scr[sname]):
+                     f.append((u["path"] + "/package.json", line_of(ptext, "scripts", sname),
+                               "ts-" + sname, "unit %s: scripts.%s %s" % (u["id"], sname, prob(scr[sname]))))
++            f.extend(e2e_findings(u, p, scr, ptext))
+             continue
+         mk = u["path"] + "/Makefile"
+         if unit_catch_all(p):
+@@ -1160,6 +1250,14 @@ def cmd_units(root, target):
+             refused += 1
+     if refused:
+         return 2
++    if target == "e2e":
++        # the browser tier is not a make target: a unit has it iff it is an app with an `e2e` script (steps: its
++        # `e2e:prepare` when declared, then `e2e`); a service or database is never asked, and none is mandatory
++        for u in data["units"]:
++            tier, prep = e2e_tier(root, u)
++            print("%s\t%s\t%s\t%d\t0\t%s" % (u["id"], u["kind"], u["path"], 1 if tier else 0,
++                                             ("e2e:prepare,e2e" if prep else "e2e") if tier else "-"))
++        return 0
+     if shutil.which("make") is None:
+         print("monorepo-run: make is not installed; cannot decide which units have %s" % target, file=sys.stderr)
+         return 2
+diff --git a/scripts/tests/monorepo-root-ci-selftest.sh b/scripts/tests/monorepo-root-ci-selftest.sh
+index 4b00e33..64d9449 100755
+--- a/scripts/tests/monorepo-root-ci-selftest.sh
++++ b/scripts/tests/monorepo-root-ci-selftest.sh
+@@ -115,8 +115,13 @@ for j in sorted(others):
+     if '"$%s" = success' % var not in rrun:
+         bad.append("required: its script does not test \"$%s\" = success" % var)
+ for var, val in renv.items():
+-    if var not in {j.upper() + "_RESULT" for j in others}:
++    if var == "HAS_E2E":
++        if val != "${{ needs.discover.outputs.has_e2e }}":
++            bad.append("required: env HAS_E2E is %r, want needs.discover.outputs.has_e2e" % (val,))
++    elif var not in {j.upper() + "_RESULT" for j in others}:
+         bad.append("required: unexpected env %s: %r" % (var, val))
++if "HAS_E2E" not in renv:
++    bad.append("required: env HAS_E2E is missing (the e2e skip is judged against it)")
+ units = d["jobs"]["units"]
+ if units.get("needs") != "discover":
+     bad.append("units does not need exactly discover")
+@@ -125,8 +130,43 @@ if units.get("strategy", {}).get("matrix") != "${{ fromJSON(needs.discover.outpu
+ if units.get("strategy", {}).get("fail-fast") is not False:
+     bad.append("units strategy lacks fail-fast: false (one red unit would cancel the other legs' evidence)")
+ disc = d["jobs"]["discover"]
+-if disc.get("outputs") != {"matrix": "${{ steps.matrix.outputs.matrix }}"}:
+-    bad.append("discover outputs are not exactly matrix <- steps.matrix.outputs.matrix: %r" % (disc.get("outputs"),))
++if disc.get("outputs") != {"matrix": "${{ steps.matrix.outputs.matrix }}", "e2e": "${{ steps.matrix.outputs.e2e }}",
++                           "has_e2e": "${{ steps.matrix.outputs.has_e2e }}"}:
++    bad.append("discover outputs are not exactly matrix, e2e, has_e2e <- steps.matrix.outputs.*: %r" % (disc.get("outputs"),))
++e2ej = d["jobs"].get("e2e")
++if e2ej is None:
++    bad.append("job e2e is missing")
++else:
++    if e2ej.get("needs") != "discover":
++        bad.append("e2e does not need exactly discover")
++    if e2ej.get("strategy", {}).get("matrix") != "${{ fromJSON(needs.discover.outputs.e2e) }}":
++        bad.append("e2e matrix is not exactly the discovery e2e output")
++    if e2ej.get("strategy", {}).get("fail-fast") is not False:
++        bad.append("e2e strategy lacks fail-fast: false")
++    if e2ej.get("timeout-minutes") != 15:
++        bad.append("e2e timeout-minutes is %r, want 15" % (e2ej.get("timeout-minutes"),))
++    if "container" not in e2ej:
++        bad.append("e2e has no container (the tier runs in the unit's pinned image)")
++    if e2ej.get("if") != "needs.discover.outputs.has_e2e == 'true'":
++        bad.append("e2e has no `if: needs.discover.outputs.has_e2e == 'true'` (an empty matrix is an error: the job must be skipped)")
++# the e2e job carries no environment of its own beyond the unit's path and prepare flag (the root never sets a browser variable,
++# a registry credential or a token for it): no workflow- or job-level env, and each step's env keys are within these two
++if d.get("env") or (e2ej or {}).get("env"):
++    bad.append("e2e: a workflow- or job-level env: (the root adds nothing to the unit's environment)")
++for s in (e2ej or {}).get("steps", []):
++    if set(s.get("env") or {}) - {"UNIT_PATH", "PREPARE"}:
++        bad.append("e2e: step %r sets env %r, only UNIT_PATH and PREPARE are allowed" % (s.get("name", "?"), sorted(s["env"])))
++# a container: block only as the pinned shape: the matrix image (data from discovery, never a literal) and exactly these options
++for j, job in d["jobs"].items():
++    if "container" in job:
++        c = job["container"]
++        if not isinstance(c, dict) or set(c) != {"image", "options"}:
++            bad.append("job %s: container keys are %r, want exactly image and options" % (j, sorted(c) if isinstance(c, dict) else c))
++        else:
++            if c["image"] != "${{ matrix.image }}":
++                bad.append("job %s: container image is %r, want exactly ${{ matrix.image }}" % (j, c["image"]))
++            if c["options"] != "--user 1001 --ipc=host":
++                bad.append("job %s: container options are %r, want exactly --user 1001 --ipc=host" % (j, c["options"]))
+ if [s.get("run") for s in disc["steps"] if s.get("id") == "matrix"] != ['python3 -I -B scripts/monorepo-ci-matrix.py . "$GITHUB_OUTPUT"']:
+     bad.append("discover step matrix does not run the discovery script on the repository root")
+ rsteps = [s.get("run") for s in d["jobs"].get("root", {}).get("steps", []) if "run" in s]
+@@ -157,8 +197,11 @@ for j, job in d["jobs"].items():
+                     bad.append("job %s: `%s` lacks --frozen-lockfile or --ignore-scripts" % (j, ln.strip()))
+ # conditions: a step-level `if` only as the exact per-language selector, a job-level `if` only on `required` (always())
+ for j, job in d["jobs"].items():
+-    if "if" in job and j != "required":
+-        bad.append("job %s has a job-level if (%r): only `required` may, with always()" % (j, job["if"]))
++    if "if" in job and j == "e2e":
++        if job["if"] != "needs.discover.outputs.has_e2e == 'true'":
++            bad.append("job e2e: its if is %r, want exactly needs.discover.outputs.has_e2e == 'true'" % (job["if"],))
++    elif "if" in job and j != "required":
++        bad.append("job %s has a job-level if (%r): only `required` (always()) and `e2e` (has_e2e == 'true') may" % (j, job["if"]))
+     for s in job.get("steps", []):
+         if "if" in s and not re.fullmatch(r"matrix\.language == '(go|rust|python|ts)'", str(s["if"])):
+             bad.append("job %s: step %r has `if: %s` (a gate step may only carry matrix.language == '<lang>')" % (j, s.get("name", s.get("run", "?")[:40]), s["if"]))
+@@ -181,22 +224,28 @@ for b in bad:
+ sys.exit(1 if bad else 0)
+ E
+ }
+-# agg <module> <discover> <root> <units>: the aggregate step's own script on synthetic results
++# agg <module> <discover> <root> <units> <e2e> <has_e2e>: the aggregate step's own script on synthetic results
+ agg() { local m="$1"
+   step_run "$m" required "every job" >"$tmp/agg.sh" || return 99
+-  DISCOVER_RESULT="$2" ROOT_RESULT="$3" UNITS_RESULT="$4" bash "$tmp/agg.sh" >/dev/null 2>&1; }
+-# agg_ok <module>: success only for the all-success scenario, failure for every other result of any one job; 0 when exactly that
+-agg_ok() { local m="$1" r
+-  agg "$m" success success success || return 1
++  local dec; dec="$(step_env "$m" required "every job")" || return 99
++  scoped "$dec" DISCOVER_RESULT="$2" ROOT_RESULT="$3" UNITS_RESULT="$4" E2E_RESULT="$5" HAS_E2E="$6" -- bash "$tmp/agg.sh" >/dev/null 2>&1; }
++# agg_ok <module>: success only for the all-success scenario, failure for every other result of any one job; 0 when exactly that.
++# e2e is judged against has_e2e: success always passes; skipped passes ONLY with has_e2e exactly `false`; anything else is red.
++agg_ok() { local m="$1" r h
++  agg "$m" success success success success true || return 1
++  agg "$m" success success success success false || return 1
++  agg "$m" success success success skipped false || return 1
++  for h in true "" maybe False FALSE " false" "false "; do agg "$m" success success success skipped "$h" && return 1; done
++  for r in failure cancelled ""; do for h in true false ""; do agg "$m" success success success "$r" "$h" && return 1; done; done
+   for r in failure cancelled skipped ""; do
+-    agg "$m" "$r" success success && return 1
+-    agg "$m" success "$r" success && return 1
+-    agg "$m" success success "$r" && return 1
++    agg "$m" "$r" success success success false && return 1
++    agg "$m" success "$r" success success false && return 1
++    agg "$m" success success "$r" success false && return 1
+   done
+   return 0; }
+ # pathstep <module>: the unit-path step accepts a unit directory and refuses the rest
+-pathstep() { local m="$1" r="$tmp/ps"; step_run "$m" units "validate the unit path" >"$tmp/ps.sh" || return 99
+-  local dec; dec="$(step_env "$m" units "validate the unit path")" || return 99
++pathstep() { local m="$1" job="${2:-units}" r="$tmp/ps"; step_run "$m" "$job" "validate the unit path" >"$tmp/ps.sh" || return 99
++  local dec; dec="$(step_env "$m" "$job" "validate the unit path")" || return 99
+   rm -rf "$r"; mkdir -p "$r/services/ok" "$r/services/x" "$r/db" "$r/outside"
+   ps() { (cd "$r" && scoped "$dec" UNIT_PATH="$1" -- bash "$tmp/ps.sh" >/dev/null 2>&1); }
+   ps services/ok || return 1; ps db || return 1
+@@ -270,6 +319,38 @@ tsstep() { local m="$1" f="$tmp/fkt"; step_run "$m" units "ts toolchain" >"$tmp/
+   grep -qx "pnpm install --frozen-lockfile --ignore-scripts" "$f/log" || return 1
+   grep -qx "npm install --global pnpm@10.34.3" "$f/log" || return 1
+   return 0; }
++# e2epnpm <module>: the e2e job's pnpm step, run as the CI runs it (empty environment, the runner's own HOME / RUNNER_TEMP / GITHUB_PATH)
++# against a fake node and npm that log their arguments: the version is read from the root package.json with node, npm installs
++# pnpm@<that version> (the +sha suffix cut) under a prefix INSIDE RUNNER_TEMP (the one directory the non-root uid can write), and
++# that prefix's bin is appended to GITHUB_PATH. No python3 on PATH: the step must not need one.
++e2epnpm() { local m="$1" f="$tmp/fke" k; step_run "$m" e2e "e2e pnpm" >"$tmp/e1.sh" || return 99
++  rm -rf "$f"; mkdir -p "$f/w" "$f/bin" "$f/rt"; printf '{"packageManager":"pnpm@10.34.3+sha512.ab"}' >"$f/w/package.json"
++  printf '#!/bin/sh\necho "node $*" >>"$FK_LOG"\necho "pnpm@10.34.3+sha512.ab"\n' >"$f/bin/node"; printf '#!/bin/sh\necho "npm $*" >>"$FK_LOG"\n' >"$f/bin/npm"
++  ln -s "$(command -v mkdir)" "$f/bin/mkdir"; chmod +x "$f/bin/node" "$f/bin/npm"
++  : >"$f/log"; : >"$f/gp"
++  (cd "$f/w" && env -i HOME="$f/home" CI=true PATH="$f/bin" FK_LOG="$f/log" RUNNER_TEMP="$f/rt" GITHUB_PATH="$f/gp" "$bashbin" "$tmp/e1.sh" >/dev/null 2>&1) || return 1
++  grep -q "^node -p " "$f/log" || return 1
++  grep -qx "npm install --global --prefix $f/rt/npm-global pnpm@10.34.3" "$f/log" || return 1
++  [[ "$(cat "$f/gp")" == "$f/rt/npm-global/bin" ]] || return 1
++  [[ -d "$f/rt/npm-global" ]] || return 1
++  return 0; }
++# e2erun <module>: the tier step against a fake pnpm that logs its arguments: prepare (when PREPARE is exactly true) runs BEFORE e2e,
++# both from the unit directory by --dir; a failing prepare stops before e2e; a failing e2e fails the step; no `|| true`
++e2erun() { local m="$1" f="$tmp/fkr"; step_run "$m" e2e "run the browser tier" >"$tmp/r1.sh" || return 99
++  rm -rf "$f"; mkdir -p "$f"; printf '#!/bin/sh\necho "pnpm $*" >>"$FK_LOG"\ncase "$*" in *"$FK_FAIL"*) exit 1;; esac\nexit 0\n' >"$f/pnpm"; chmod +x "$f/pnpm"
++  local dec; dec="$(step_env "$m" e2e "run the browser tier")" || return 99
++  rr() { : >"$f/log"; scoped "$dec" PATH="$f:$PATH" FK_LOG="$f/log" FK_FAIL="${2-NEVERMATCH}" UNIT_PATH="apps/web" PREPARE="$1" -- bash "$tmp/r1.sh" >/dev/null 2>&1; }
++  rr true || return 1
++  [[ "$(cat "$f/log")" == $'pnpm --dir apps/web run e2e:prepare\npnpm --dir apps/web run e2e' ]] || return 1
++  rr false || return 1
++  [[ "$(cat "$f/log")" == "pnpm --dir apps/web run e2e" ]] || return 1
++  rr "" || return 1
++  [[ "$(cat "$f/log")" == "pnpm --dir apps/web run e2e" ]] || return 1
++  rr true "e2e:prepare" && return 1
++  [[ "$(cat "$f/log")" == "pnpm --dir apps/web run e2e:prepare" ]] || return 1
++  rr false "run e2e" && return 1
++  rr true "run e2e" && return 1
++  return 0; }
+ # langtable <module>: every language of the inventory schema has a run-step branch and a toolchain step (sql needs none)
+ langtable() { "$py" -I -B - "$1" <<'E'
+ import re, sys, yaml
+@@ -782,13 +863,16 @@ if [[ -n "$al" ]]; then is "actionlint is clean on the root workflow" 0 "$al" "$
+ 
+ # ---- 2. static rules, then the other checks on the real module
+ is "static: permissions, triggers, pinned uses, no \${{ }} in run:, aggregate shape" 0 static "$R"
+-is "aggregate: all success passes; a failed, cancelled, skipped or missing result of discover, root or units fails" 0 agg_ok "$R"
++is "aggregate: all success passes; a failed, cancelled, skipped or missing result of discover, root or units fails; e2e may be skipped only when has_e2e is exactly false" 0 agg_ok "$R"
+ is "unit-path step: a unit directory passes; .., an absolute path, a missing directory, a space all fail" 0 pathstep "$R"
+ is "run step: per-language branches, go verify base, empty targets, unknown language fails" 0 runstep "$R"
+ is "language table: every schema language has a branch and a toolchain step" 0 langtable "$R"
+ is "run step with a FAILING make / pnpm: every language's script exits non-zero and stops at the first failing target" 0 runfail "$R"
+ is "go extra steps: probe-selftests and govulncheck run in the unit directory and fail when the tool fails" 0 extrago "$R"
+ is "ts toolchain step: pnpm install is --frozen-lockfile --ignore-scripts, pnpm pinned from packageManager" 0 tsstep "$R"
++is "e2e job: the unit-path step accepts a unit directory and refuses the rest" 0 pathstep "$R" e2e
++is "e2e job: pnpm is installed at the packageManager version under a prefix in RUNNER_TEMP, whose bin goes on GITHUB_PATH (no python3 needed)" 0 e2epnpm "$R"
++is "e2e job: prepare (only when declared) runs before e2e, a failing prepare stops before e2e, a failing e2e fails the step" 0 e2erun "$R"
+ # the unit workflows as the repository has them, and as scratch trees the mutants edit
+ pn_base="$tmp/pn-source"; mkdir -p "$pn_base/template/.github/workflows" "$pn_base/modules/service-python/template/.github/workflows" "$pn_base/modules/service-rust"
+ cp "$here/prod-new/template/.github/workflows/"*.y*ml "$pn_base/template/.github/workflows/"
+@@ -832,7 +916,7 @@ fi
+ [[ -d "$zero" ]] && is "discovery: a monorepo with zero units fails (never an empty matrix)" 1 disc "$R" "$zero"
+ # the github-output form
+ if [[ -d "$two" ]]; then : >"$tmp/gho"; "$py" -I -B "$R/$DISC" "$two" "$tmp/gho" >/dev/null 2>&1
+-  [[ "$(wc -l <"$tmp/gho" | tr -d ' ')" == 1 ]] && grep -q '^matrix={"include":\[' "$tmp/gho" && pass "discovery: the GITHUB_OUTPUT file gets exactly one line, matrix=" || fail "GITHUB_OUTPUT lines" "$(head -c 200 "$tmp/gho")"; fi
++  [[ "$(wc -l <"$tmp/gho" | tr -d ' ')" == 3 ]] && [[ "$(head -n 1 "$tmp/gho")" =~ ^matrix=.\"include.:.* ]] && grep -q '^e2e={"include":\[\]}$' "$tmp/gho" && grep -qx 'has_e2e=false' "$tmp/gho" && pass "discovery: the GITHUB_OUTPUT file gets exactly three lines: matrix= first, then e2e= and has_e2e=" || fail "GITHUB_OUTPUT lines" "$(head -c 300 "$tmp/gho")"; fi
+ 
+ # ---- 3b. the checker's own decision for every kind (fixtures with real Makefiles / package.json scripts)
+ uline() { echo "{ id: \"$1\", kind: \"$2\", language: \"$3\", path: \"$4\" }"; }
+@@ -1101,7 +1185,7 @@ mut "a job-level if on units" "$WF" "    needs: discover
+     runs-on: ubuntu-latest" static
+ 
+ # --- warnings and missing tests
+-mut "required without root in needs" "$WF" "needs: [discover, root, units]" "needs: [discover, units]" static
++mut "required without root in needs" "$WF" "needs: [discover, root, units, e2e]" "needs: [discover, units, e2e]" static
+ mut "required does not test the root result" "$WF" '          [ "$ROOT_RESULT" = success ] || { echo "::error::root: $ROOT_RESULT"; fail=1; }
+ ' "" static
+ mut "required does not test the root result (behaviour: a failed root passes)" "$WF" '          [ "$ROOT_RESULT" = success ] || { echo "::error::root: $ROOT_RESULT"; fail=1; }
+@@ -1153,6 +1237,138 @@ mut "discovery: a ts package also asks verify (the type check and the tests woul
+ mut "discovery: a missing optional target is silent" "$DISC" '            print("notice: unit %s: no target %s, skipped" % (u["id"], t), file=sys.stderr)' '            pass' d_skip_visible
+ mut "a language added to the schema without a branch" "scripts/monorepo_check.py" '("go", "rust", "python")' '("go", "rust", "python", "zig")' langtable
+ 
++# ---- 6. the browser tier: discovery's e2e and has_e2e outputs, the old matrix output unchanged, and the workflow's e2e rules
++DG="$(printf 'a%.0s' $(seq 64))"
++GOODIMG="reg.example.com/team/runner:v1.2-noble@sha256:$DG"
++# e2e_fx <name> <image file content as a printf format, or - for no file> <prepare 1|0> <e2e script 1|0>: one app `web`
++e2e_fx() { local r; r="$(mkinv "$1" '{ id: "web", kind: "app", language: "ts", path: "apps/web" }')"; mkdir -p "$r/apps/web/e2e"
++  local sc='"typecheck":"tsc --noEmit","test":"vitest run"'
++  [[ "$4" == 1 ]] && sc="$sc"',"e2e":"run-tier --headless"'
++  [[ "$3" == 1 ]] && sc="$sc"',"e2e:prepare":"pnpm -r build"'
++  printf '{"name":"web","scripts":{%s}}\n' "$sc" >"$r/apps/web/package.json"
++  if [[ "$2" != - ]]; then printf "$2" "$DG" >"$r/apps/web/e2e/runner-image"; fi
++  echo "$r"; }
++OLDMATRIX='{"include":[{"id":"web","path":"apps/web","kind":"app","language":"ts","targets":"typecheck test"}]}'
++# d_e2e_out <module> <root> <out-file>: run discovery with an output file
++d_e2e_out() { : >"$3"; "$py" -I -B "$1/$DISC" "$2" "$3" >"$tmp/d.out" 2>"$tmp/d.err"; }
++# d_e2e_none: no tier: stdout and the matrix= line are exactly the old output; e2e is the empty list, has_e2e=false
++d_e2e_none() { local r; r="$(e2e_fx e2enone - 0 0)"; d_e2e_out "$1" "$r" "$tmp/gh-none" || return 1
++  [[ "$(cat "$tmp/d.out")" == "$OLDMATRIX" ]] || return 1
++  [[ "$(cat "$tmp/gh-none")" == "matrix=$OLDMATRIX"$'\ne2e={"include":[]}\nhas_e2e=false' ]]; }
++# d_e2e_tier <with-prepare 1|0>: one tier: the matrix is STILL the old bytes; e2e lists {id,path,image,prepare}; has_e2e=true
++d_e2e_tier() { local r; [[ "$2" == 1 ]] && r="$(e2e_fx e2etier1 'reg.example.com/team/runner:v1.2-noble@sha256:%s\n' 1 1)" || r="$(e2e_fx e2etier0 'reg.example.com/team/runner:v1.2-noble@sha256:%s' 0 1)"
++  d_e2e_out "$1" "$r" "$tmp/gh-tier" || return 1
++  [[ "$(cat "$tmp/d.out")" == "$OLDMATRIX" ]] || return 1
++  "$py" -I -B -c 'import json,sys
++lines = open(sys.argv[1]).read().split("\n")
++assert lines[0] == "matrix=" + sys.argv[2] and lines[3] == "" and len(lines) == 4, lines
++e2e = json.loads(lines[1][len("e2e="):])
++want = {"include": [{"id": "web", "path": "apps/web", "image": sys.argv[3], "prepare": sys.argv[4] == "1"}]}
++assert e2e == want and e2e["include"][0]["prepare"] is (sys.argv[4] == "1"), e2e
++assert lines[2] == "has_e2e=true", lines[2]' "$tmp/gh-tier" "$OLDMATRIX" "$GOODIMG" "$2"; }
++# d_e2e_badimg <image printf format or -> : discovery exits 1, stdout empty, the message names the unit and the file
++d_e2e_badimg() { local r; r="$(e2e_fx "e2ebad$RANDOM" "$1" 1 1)"; local out rc; out="$("$py" -I -B "$2/$DISC" "$r" "$tmp/gh-bad" 2>"$tmp/d.err")"; rc=$?
++  [[ $rc -eq 1 && -z "$out" ]] && grep -q 'unit web: path apps/web: e2e/runner-image' "$tmp/d.err"; }
++d_e2e_badimgs() { local c
++  for c in - 'reg.example.com/team/runner:v1.2@sha256:%.60s' 'reg.example.com/team/runner:v1.2' 'reg.example.com/team/runner:latest@sha256:%s' \
++           'reg.example.com/team/runner:v1@sha256:%s\nreg.example.com/team/runner:v1@sha256:%s\n' 'reg.example.com/team/runner:v1@sha256:%s \n' \
++           'reg.example.com/team/runner:v1@sha256:%s;id\n' 'reg.example.com/team/runner:v1@sha256:%s\r\n' 'reg.example.com/team/$(id):v1@sha256:%s\n' \
++           'reg.example.com/team/runner@sha256:%s\n' '\n' ''; do
++    d_e2e_badimg "$c" "$1" || { echo "accepted or wrong message: $c" >&2; return 1; }
++  done; }
++# one unit of a tier-less package kind: its e2e script does not make a matrix entry
++is "discovery: no browser tier -> the matrix output is byte-identical to before, e2e is {\"include\":[]}, has_e2e=false" 0 d_e2e_none "$R"
++is "discovery: a tier with e2e:prepare -> e2e lists {id,path,image,prepare:true}, has_e2e=true, matrix bytes unchanged" 0 d_e2e_tier "$R" 1
++is "discovery: a tier without e2e:prepare -> prepare:false, matrix bytes unchanged" 0 d_e2e_tier "$R" 0
++is "discovery refuses: a missing, unpinned, latest-tagged, two-line, padded, metacharacter, CRLF, tagless or empty runner-image (exit 1, nothing on stdout, names the unit)" 0 d_e2e_badimgs "$R"
++mut "discovery: has_e2e is always true" "$DISC" '"true" if e2e else "false"' '"true"' d_e2e_none
++mut "discovery: a matrix entry gains a key (the old output changed)" "$DISC" '"targets": " ".join(ts)})' '"targets": " ".join(ts), "e2e": 1})' d_e2e_none
++mut "discovery: the runner-image is read without the allow-list (any text reaches the matrix)" "$DISC" 'image, why = mc.read_runner_image(os.path.join(root, u["path"]))' 'image, why = open(os.path.join(root, u["path"], mc.E2E_IMAGE_FILE)).read().strip(), None' d_e2e_badimgs
++mut "discovery: prepare is always false" "$DISC" '"prepare": prep})' '"prepare": False})' d_e2e_tier 1
++mut "discovery: the e2e output is not written" "$DISC" '            f.write("e2e=%s\n"' '            pass  # f.write("e2e=%s\n"' d_e2e_tier 1
++# the workflow's e2e rules: one relaxation each, and what is still refused
++mut "e2e: another job-level if (on root)" "$WF" "  root:
++    # The root gate" "  root:
++    if: always()
++    # The root gate" static
++mut "e2e: a different job-level if expression" "$WF" "    if: needs.discover.outputs.has_e2e == 'true'" "    if: needs.discover.outputs.has_e2e != 'false'" static
++mut "e2e: no job-level if (an empty matrix would be an error)" "$WF" "    if: needs.discover.outputs.has_e2e == 'true'
++" "" static
++mut "e2e: a literal image in container" "$WF" '      image: ${{ matrix.image }}' '      image: reg.example.com/team/runner:v1@sha256:'"$DG" static
++mut "e2e: --privileged in the container options" "$WF" '      options: --user 1001 --ipc=host' '      options: --user 1001 --ipc=host --privileged' static
++mut "e2e: the container runs as root" "$WF" '      options: --user 1001 --ipc=host' '      options: --ipc=host' static
++mut "e2e: a volume mounted into the container" "$WF" '      options: --user 1001 --ipc=host' '      options: --user 1001 --ipc=host
++      volumes: ["/:/host"]' static
++mut "e2e: no container at all" "$WF" '    container:
++      image: ${{ matrix.image }}
++      options: --user 1001 --ipc=host
++' '' static
++mut "e2e: a container on the units job with a literal image" "$WF" "    name: unit \${{ matrix.id }}
++" "    name: unit \${{ matrix.id }}
++    container:
++      image: ubuntu:latest
++      options: --user 1001 --ipc=host
++" static
++mut "e2e: required does not need e2e" "$WF" "    needs: [discover, root, units, e2e]" "    needs: [discover, root, units]" static
++mut "e2e: required accepts skipped unconditionally" "$WF" '|| { [ "$E2E_RESULT" = skipped ] && [ "$HAS_E2E" = false ]; }' '|| [ "$E2E_RESULT" = skipped ]' agg_ok
++mut "e2e: required accepts skipped when has_e2e is not exactly false (!= true)" "$WF" '[ "$HAS_E2E" = false ]' '[ "$HAS_E2E" != true ]' agg_ok
++mut "e2e: required never reads e2e (failure passes)" "$WF" '[ "$E2E_RESULT" = success ] ||' '[ "$E2E_RESULT" != cancelled ] ||' agg_ok
++mut "e2e: required HAS_E2E reads another expression" "$WF" 'HAS_E2E: ${{ needs.discover.outputs.has_e2e }}' "HAS_E2E: \${{ 'false' }}" static
++mut "e2e: required takes an extra env" "$WF" '          E2E_RESULT: ${{ needs.e2e.result }}' '          E2E_RESULT: ${{ needs.e2e.result }}
++          EXTRA: ${{ needs.e2e.outputs.x }}' static
++mut "e2e: matrix hard-coded" "$WF" 'matrix: ${{ fromJSON(needs.discover.outputs.e2e) }}' 'matrix: {"include":[{"id":"a","path":"apps/a","image":"x","prepare":false}]}' static
++mut "e2e: fail-fast on" "$WF" "      matrix: \${{ fromJSON(needs.discover.outputs.e2e) }}" "      fail-fast: true
++      matrix: \${{ fromJSON(needs.discover.outputs.e2e) }}" static
++mut "e2e: timeout-minutes 15 -> 60" "$WF" "    timeout-minutes: 15" "    timeout-minutes: 60" static
++mut "e2e: discover stops exporting has_e2e" "$WF" "      has_e2e: \${{ steps.matrix.outputs.has_e2e }}
++" "" static
++mut "e2e: a matrix value interpolated in run:" "$WF" 'if [ "$PREPARE" = true ]; then' 'if [ "${{ matrix.prepare }}" = true ]; then' static
++mut "e2e: a job-level env on the e2e job" "$WF" "    timeout-minutes: 15
++" "    timeout-minutes: 15
++    env:
++      EXTRA: x
++" static
++mut "e2e: a secret reaches the tier" "$WF" '          PREPARE: ${{ matrix.prepare }}' '          PREPARE: ${{ matrix.prepare }}
++          TOKEN: ${{ secrets.TOKEN }}' static
++mut "e2e: a step-level if on a tier step" "$WF" "      - name: e2e install (frozen lockfile, no lifecycle script)
++" "      - name: e2e install (frozen lockfile, no lifecycle script)
++        if: always()
++" static
++mut "e2e: checkout keeps credentials" "$WF" "          persist-credentials: false
++      - name: validate the unit path" "          fetch-depth: 1
++      - name: validate the unit path" static
++mut "e2e: pnpm install loses --ignore-scripts" "$WF" "        run: pnpm install --frozen-lockfile --ignore-scripts
++      - name: run the browser tier" "        run: pnpm install --frozen-lockfile
++      - name: run the browser tier" static
++mut "e2e: the unit-path step no longer checks the path" "$WF" '|| [ ! -d "$UNIT_PATH" ]; then
++            echo "::error::unit path '"'"'$UNIT_PATH'"'"' is not a unit directory under services/, apps/, packages/ or db"
++            exit 1
++          fi
++      - name: e2e pnpm' '|| false; then
++            echo skip
++            exit 1
++          fi
++      - name: e2e pnpm' pathstep e2e
++mut "e2e: pnpm prefix outside RUNNER_TEMP" "$WF" 'prefix="$RUNNER_TEMP/npm-global"' 'prefix="/usr/local"' e2epnpm
++mut "e2e: the pnpm prefix bin is not put on GITHUB_PATH" "$WF" '          echo "$prefix/bin" >> "$GITHUB_PATH"' '          true' e2epnpm
++mut "e2e: pnpm version is a literal, not the packageManager" "$WF" '"${pm%%+*}"
++          echo "$prefix' '"pnpm@9.0.0"
++          echo "$prefix' e2epnpm
++mut "e2e: e2e runs before prepare" "$WF" '            pnpm --dir "$UNIT_PATH" run e2e:prepare
++          fi
++          pnpm --dir "$UNIT_PATH" run e2e' '          fi
++          pnpm --dir "$UNIT_PATH" run e2e
++          if [ "$PREPARE" = true ]; then pnpm --dir "$UNIT_PATH" run e2e:prepare; fi' e2erun
++mut "e2e: a failing prepare does not stop the step" "$WF" '            pnpm --dir "$UNIT_PATH" run e2e:prepare
++' '            pnpm --dir "$UNIT_PATH" run e2e:prepare || true
++' e2erun
++mut "e2e: a failing tier passes" "$WF" '          fi
++          pnpm --dir "$UNIT_PATH" run e2e
++' '          fi
++          pnpm --dir "$UNIT_PATH" run e2e || true
++' e2erun
++mut "e2e: prepare always runs (the flag is ignored)" "$WF" 'if [ "$PREPARE" = true ]; then' 'if true; then' e2erun
++
+ echo
+ echo "$ok ok, $bad failed${skipped:+, $skipped skipped}"
+ [[ $bad -eq 0 ]]
+diff --git a/scripts/tests/monorepo-root-selftest.sh b/scripts/tests/monorepo-root-selftest.sh
+index ffde947..5cc5a24 100755
+--- a/scripts/tests/monorepo-root-selftest.sh
++++ b/scripts/tests/monorepo-root-selftest.sh
+@@ -1617,6 +1617,141 @@ P
+   else skip "B1 live install of a devEngines construct" "no lockfile written (network unreachable?): $(tr '\n' ' ' <<<"$lo" | head -c 160)"; fi
+ fi
+ 
++# ---- the browser tier: rules `e2e-image` and `e2e-script`, the discovery outputs, and `make e2e` (never part of check-fast/verify/test)
++# A TS unit of kind app has a browser tier iff its package.json has an `e2e` script; it then needs e2e/runner-image, ONE line
++# `<registry>/<path>:<tag>@sha256:<64 hex>`. Fixtures: one unit `web` at apps/web (kind app unless told) with raw-JSON scripts.
++E2D="$(printf 'a%.0s' $(seq 64))"
++E2IMG="reg.example.com/team/runner:v1.2-noble@sha256:$E2D"
++e2eroot() { # <dir> <image file printf format, or -> <e2e script json, or -> <prepare script json, or -> [kind: app|package]
++  local d="$1" k="${5:-app}" sc='"typecheck":"tsc --noEmit","test":"vitest run"' pd="apps"; [[ "$k" == package ]] && pd="packages"
++  mkfake "$d"; mkdir -p "$d/$pd/web/e2e"
++  [[ "$3" != - ]] && sc="$sc,\"e2e\":$3"; [[ "$4" != - ]] && sc="$sc,\"e2e:prepare\":$4"
++  printf '{"name":"web","version":"1.0.0","private":true,"scripts":{%s}}\n' "$sc" > "$d/$pd/web/package.json"
++  if [[ "$2" != - ]]; then printf "$2" "$E2D" > "$d/$pd/web/e2e/runner-image"; fi
++  printf 'version: v2\nrepo: { name: demo-repo, layout: monorepo }\nunits:\n  - { id: web, kind: %s, language: ts, path: %s/web }\n' "$k" "$pd" > "$d/repo.yaml"
++  minlock "$d"
++  printf '#!/usr/bin/env bash\necho "pnpm $*" >> "$LOG"\ncase "$*" in *"${FAIL_ON:-NEVERMATCH}"*) exit 4;; esac\nexit 0\n' > "$d/fakepnpm"; chmod +x "$d/fakepnpm"
++}
++E2GOOD='reg.example.com/team/runner:v1.2-noble@sha256:%s\n'
++e2n=0
++e2red() { # <label> <rule> <file:line prefix pattern> <image fmt|-> <e2e json|-> <prepare json|-> [kind]: RED naming the rule and the file, exactly one e2e finding
++  local out rc d="$TP/e2e$((e2n += 1))"; e2eroot "$d" "$4" "$5" "$6" "${7:-app}"; out="$(check "$d" 2>&1)"; rc=$?
++  if [[ $rc -eq 1 ]] && grep -Eq -- "^$3: $2 unit web: " <<<"$out" && [[ "$(grep -c ': e2e-' <<<"$out")" -eq 1 ]]; then pass "$1"; else fail "$1" "exit $rc: $(head -c 300 <<<"$out")"; fi
++}
++e2ok() { local out rc d="$TP/e2e$((e2n += 1))"; e2eroot "$d" "$2" "$3" "$4" "${5:-app}"; out="$(check "$d" 2>&1)"; rc=$?
++  if [[ $rc -eq 0 ]] && grep -q '^OK' <<<"$out"; then pass "$1"; else fail "$1" "exit $rc: $(head -c 300 <<<"$out")"; fi; }
++IMGF='apps/web/e2e/runner-image:1'
++e2ok "e2e: an app with an e2e script and a pinned runner-image (trailing newline) is clean (control)" "$E2GOOD" '"run-tier"' -
++e2ok "e2e: the same image with no trailing newline is clean" 'reg.example.com/team/runner:v1.2-noble@sha256:%s' '"run-tier"' -
++e2ok "e2e: an e2e:prepare script beside e2e is clean" "$E2GOOD" '"run-tier"' '"pnpm -r build"'
++e2ok "e2e: a registry with a port and a nested path is clean" 'localhost:5000/a/b/runner:v1@sha256:%s\n' '"run-tier"' -
++e2ok "e2e: an app with no e2e script and no runner-image has no tier and is clean" - - -
++e2ok "e2e: chained real steps with && are clean" "$E2GOOD" '"run-tier && run-more"' '"a && b"'
++e2red "e2e-image: an e2e script with no runner-image file is RED" e2e-image "$IMGF" - '"run-tier"' -
++e2red "e2e-image: no digest is RED" e2e-image "$IMGF" 'reg.example.com/team/runner:v1.2\n' '"run-tier"' -
++e2red "e2e-image: a digest without a tag is RED" e2e-image "$IMGF" 'reg.example.com/team/runner@sha256:%s\n' '"run-tier"' -
++e2red "e2e-image: the latest tag is RED" e2e-image "$IMGF" 'reg.example.com/team/runner:latest@sha256:%s\n' '"run-tier"' -
++e2red "e2e-image: two lines are RED" e2e-image "$IMGF" 'reg.example.com/team/runner:v1@sha256:%s\nreg.example.com/team/runner:v1@sha256:%s\n' '"run-tier"' -
++e2red "e2e-image: trailing whitespace is RED" e2e-image "$IMGF" 'reg.example.com/team/runner:v1@sha256:%s \n' '"run-tier"' -
++e2red "e2e-image: leading whitespace is RED" e2e-image "$IMGF" ' reg.example.com/team/runner:v1@sha256:%s\n' '"run-tier"' -
++e2red "e2e-image: a CRLF line end is RED" e2e-image "$IMGF" 'reg.example.com/team/runner:v1@sha256:%s\r\n' '"run-tier"' -
++e2red "e2e-image: two newlines are RED" e2e-image "$IMGF" 'reg.example.com/team/runner:v1@sha256:%s\n\n' '"run-tier"' -
++e2red "e2e-image: a shell metacharacter after the digest is RED" e2e-image "$IMGF" 'reg.example.com/team/runner:v1@sha256:%s;id\n' '"run-tier"' -
++e2red "e2e-image: a command substitution in the path is RED" e2e-image "$IMGF" 'reg.example.com/team/$(id):v1@sha256:%s\n' '"run-tier"' -
++e2red "e2e-image: a short digest is RED" e2e-image "$IMGF" 'reg.example.com/team/runner:v1@sha256:%.63s\n' '"run-tier"' -
++e2red "e2e-image: an upper-case digest is RED" e2e-image "$IMGF" 'reg.example.com/team/runner:v1@sha256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n' '"run-tier"' -
++e2red "e2e-image: an empty file is RED" e2e-image "$IMGF" '' '"run-tier"' -
++e2red "e2e-image: a runner-image without an e2e script is a dead declaration, RED" e2e-image "$IMGF" "$E2GOOD" - -
++e2red "e2e-image: a runner-image with only e2e:prepare (no e2e) is a dead declaration, RED" e2e-image "$IMGF" "$E2GOOD" - '"pnpm -r build"'
++e2red "e2e-image: an e2e script on a package (not an app) is RED" e2e-image 'packages/web/package.json:[0-9]+' "$E2GOOD" '"run-tier"' - package
++e2red "e2e-script: e2e with || is RED" e2e-script 'apps/web/package.json:[0-9]+' "$E2GOOD" '"run-tier || true"' -
++e2red "e2e-script: e2e with ; is RED" e2e-script 'apps/web/package.json:[0-9]+' "$E2GOOD" '"run-tier; true"' -
++e2red "e2e-script: e2e with a no-op tail is RED" e2e-script 'apps/web/package.json:[0-9]+' "$E2GOOD" '"run-tier && true"' -
++e2red "e2e-script: an empty e2e is RED" e2e-script 'apps/web/package.json:[0-9]+' "$E2GOOD" '""' -
++e2red "e2e-script: e2e:prepare with || is RED" e2e-script 'apps/web/package.json:[0-9]+' "$E2GOOD" '"run-tier"' '"pnpm -r build || true"'
++e2red "e2e-script: e2e:prepare with ; is RED" e2e-script 'apps/web/package.json:[0-9]+' "$E2GOOD" '"run-tier"' '"build; true"'
++e2red "e2e-script: e2e:prepare with a no-op tail is RED" e2e-script 'apps/web/package.json:[0-9]+' "$E2GOOD" '"run-tier"' '"build && :"'
++# a symlinked runner-image is refused
++e2n=$((e2n + 1)); d="$TP/e2e$e2n"; e2eroot "$d" "$E2GOOD" '"run-tier"' -; mv "$d/apps/web/e2e/runner-image" "$d/real-image"; ln -s ../../../real-image "$d/apps/web/e2e/runner-image"
++out="$(check "$d" 2>&1)"; rc=$?; [[ $rc -eq 1 ]] && grep -Eq "^$IMGF: e2e-image unit web: .*not a regular file" <<<"$out" && pass "e2e-image: a symlinked runner-image is RED" || fail "e2e-image: symlinked runner-image" "exit $rc: $(head -c 300 <<<"$out")"
++# mutants: each guarded branch removed, the bad fixture must stop being RED (control: the unmutated copy reports the finding)
++fx_e2e_nodig() { e2eroot "$1" 'reg.example.com/team/runner:v1.2\n' '"run-tier"' -; }
++fx_e2e_latest() { e2eroot "$1" 'reg.example.com/team/runner:latest@sha256:%s\n' '"run-tier"' -; }
++fx_e2e_meta() { e2eroot "$1" 'reg.example.com/team/runner:v1@sha256:%s;id\n' '"run-tier"' -; }
++fx_e2e_ws() { e2eroot "$1" 'reg.example.com/team/runner:v1@sha256:%s \n' '"run-tier"' -; }
++fx_e2e_missing() { e2eroot "$1" - '"run-tier"' -; }
++fx_e2e_dead() { e2eroot "$1" "$E2GOOD" - -; }
++fx_e2e_pkg() { e2eroot "$1" "$E2GOOD" '"run-tier"' - package; }
++fx_e2e_bad() { e2eroot "$1" "$E2GOOD" '"run-tier || true"' -; }
++fx_e2e_badprep() { e2eroot "$1" "$E2GOOD" '"run-tier"' '"build; true"'; }
++fx_e2e_link() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; mv "$1/apps/web/e2e/runner-image" "$1/real-image"; ln -s ../../../real-image "$1/apps/web/e2e/runner-image"; }
++vmut "e2e rules not called at all" '            f.extend(e2e_findings(u, p, scr, ptext))' '            pass' fx_e2e_nodig "e2e-image"
++vmut "e2e-image: the shape allow-list removed (no digest accepted)" '    if not E2E_IMAGE_RX.fullmatch(body):' '    if False:' fx_e2e_nodig "e2e-image"
++vmut "e2e-image: the allow-list is not anchored at the end (match, not fullmatch)" 'E2E_IMAGE_RX.fullmatch(body)' 'E2E_IMAGE_RX.match(body)' fx_e2e_meta "e2e-image"
++vmut "e2e-image: surrounding whitespace is stripped instead of refused" '    body = text[:-1] if text.endswith("\n") else text
++    if not body:' '    body = text.strip()
++    if not body:' fx_e2e_ws "e2e-image"
++vmut "e2e-image: the latest tag is accepted" '== "latest":' '== "never":' fx_e2e_latest "e2e-image"
++vmut "e2e-image: a missing runner-image is accepted" 'return None, "is missing"' 'return "x", None' fx_e2e_missing "e2e-image"
++vmut "e2e-image: a symlinked runner-image is accepted" 'or os.path.islink(path)' 'or False' fx_e2e_link "e2e-image"
++vmut "e2e-image: a dead declaration is accepted" '    elif declared:' '    elif False:' fx_e2e_dead "e2e-image"
++vmut "e2e-image: an e2e script on a package is accepted" '    if has and u["kind"] != "app":' '    if False:' fx_e2e_pkg "e2e-image"
++vmut "e2e-script: the e2e script is not checked" 'for sname in ("e2e", "e2e:prepare"):' 'for sname in ("e2e:prepare",):' fx_e2e_bad "e2e-script"
++vmut "e2e-script: the e2e:prepare script is not checked" 'for sname in ("e2e", "e2e:prepare"):' 'for sname in ("e2e",):' fx_e2e_badprep "e2e-script"
++# the discovery outputs on the same fixtures (the CI suite pins them with mutants; here: the real root's script, both shapes)
++e2out() { local d="$1"; : > "$tmp/e2gh"; "$py" -I -B "$d/scripts/monorepo-ci-matrix.py" "$d" "$tmp/e2gh" > "$tmp/e2so" 2>/dev/null; }
++e2eroot "$TP/e2m0" - - -; cp "$D/scripts/monorepo-ci-matrix.py" "$TP/e2m0/scripts/"
++if e2out "$TP/e2m0" && [[ "$(cat "$tmp/e2gh")" == "matrix=$(cat "$tmp/e2so")"$'\ne2e={"include":[]}\nhas_e2e=false' ]] && grep -q '"targets":"typecheck test"}\]}$' "$tmp/e2so"; then
++  pass "e2e outputs: a monorepo with no tier -> has_e2e=false, an empty list, and the matrix line is exactly the stdout matrix"; else fail "e2e outputs: no tier" "$(head -c 300 "$tmp/e2gh")"; fi
++e2eroot "$TP/e2m1" "$E2GOOD" '"run-tier"' '"build"'; cp "$D/scripts/monorepo-ci-matrix.py" "$TP/e2m1/scripts/"
++if e2out "$TP/e2m1" && "$py" -I -B -c 'import json,sys
++l = open(sys.argv[1]).read().split("\n")
++assert json.loads(l[1][4:]) == {"include": [{"id": "web", "path": "apps/web", "image": sys.argv[2], "prepare": True}]} and l[2] == "has_e2e=true", l' "$tmp/e2gh" "$E2IMG"; then
++  pass "e2e outputs: an app with a tier and e2e:prepare -> has_e2e=true and {id,path,image,prepare:true}"; else fail "e2e outputs: tier" "$(head -c 300 "$tmp/e2gh")"; fi
++e2eroot "$TP/e2m2" 'reg.example.com/team/runner:latest@sha256:%s\n' '"run-tier"' -; cp "$D/scripts/monorepo-ci-matrix.py" "$TP/e2m2/scripts/"
++e2out "$TP/e2m2" && fail "e2e outputs: a latest-tagged image reaches the matrix" || pass "e2e outputs: a latest-tagged runner-image stops discovery (exit 1) before the matrix"
++# `make e2e`: the tier of every unit that has one, prepare before e2e, never part of check-fast / verify / test
++e2e_make() { local d="$1" want="$2"; : > "$LOG"; PNPM="$d/fakepnpm" make -s -C "$d" e2e >/dev/null 2>&1 || return 1; [[ "$(cat "$LOG")" == "$want" ]]; }
++fx_e2m_prep() { e2eroot "$1" "$E2GOOD" '"run-tier"' '"build"'; }
++fx_e2m_noprep() { e2eroot "$1" "$E2GOOD" '"run-tier"' -; }
++ck_prep() { e2e_make "$1" "pnpm --dir $1/apps/web run e2e:prepare"$'\n'"pnpm --dir $1/apps/web run e2e"; }
++ck_noprep() { e2e_make "$1" "pnpm --dir $1/apps/web run e2e"; }
++ck_prepfail() { local d="$1" out rc; : > "$LOG"; out="$(FAIL_ON=e2e:prepare PNPM="$d/fakepnpm" make -s -C "$d" e2e 2>&1)"; rc=$?
++  [[ $rc -ne 0 && "$out" == *"e2e web: FAIL (4) in script e2e:prepare"* && "$(cat "$LOG")" == "pnpm --dir $d/apps/web run e2e:prepare" ]]; }
++ck_e2efail() { local d="$1" out rc; : > "$LOG"; out="$(FAIL_ON='run e2e' PNPM="$d/fakepnpm" make -s -C "$d" e2e 2>&1)"; rc=$?; [[ $rc -ne 0 && "$out" == *"e2e web: FAIL (4)"* ]]; }
++ck_notier() { local d="$1" out rc; : > "$LOG"; out="$(PNPM="$d/fakepnpm" make -s -C "$d" e2e 2>&1)"; rc=$?
++  [[ $rc -eq 0 && "$out" == *"no unit has a browser tier"* && ! -s "$LOG" ]]; }
++ck_notier_svc() { local d="$1"; svc_make "$d/services/x" x "check-fast verify e2e"
++  printf 'version: v2\nrepo: { name: demo-repo, layout: monorepo }\nunits:\n  - { id: x, kind: service, language: go, path: services/x }\n' > "$d/repo.yaml"; ck_notier "$d"; }
++ck_notverify() { local d="$1"; : > "$LOG"; PNPM="$d/fakepnpm" make -s -C "$d" verify >/dev/null 2>&1 || return 1
++  [[ "$(cat "$LOG")" == "pnpm --dir $d/apps/web run typecheck"$'\n'"pnpm --dir $d/apps/web run test" ]]; }
++fx_e2m_none() { e2eroot "$1" - - -; }
++e2mi=0
++e2mok() { local name="$1" fx="$2" ck="$3"; e2mi=$((e2mi + 1)); local d="$TP/e2mk$e2mi"; "$fx" "$d"; if "$ck" "$d"; then pass "make e2e: $name"; else fail "make e2e: $name"; fi; }
++e2mmut() { # <name> <file> <old> <new> <fixture> <check>: control GREEN on an unmutated copy, RED after the edit
++  local name="$1" f="$2" old="$3" new="$4" fx="$5" ck="$6"; e2mi=$((e2mi + 1)); local c="$TP/e2mk$e2mi-ctl" m="$TP/e2mk$e2mi"
++  "$fx" "$c"; "$fx" "$m"
++  "$ck" "$c" >/dev/null 2>&1 || { fail "control for mutant: $name" "the unmutated copy fails the check"; return; }
++  "$py" -I -B -c 'import sys
++p, old, new = sys.argv[1:4]
++s = open(p).read()
++sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m/$f" "$old" "$new" || { fail "mutant: $name" "the edit changed nothing"; return; }
++  if "$ck" "$m" >/dev/null 2>&1; then fail "mutant: $name" "still GREEN after the edit"; else pass "mutant: $name -> RED (control GREEN)"; fi
++}
++e2mok "a tier with e2e:prepare runs prepare, then e2e, from the unit by --dir" fx_e2m_prep ck_prep
++e2mok "a tier without e2e:prepare runs e2e only" fx_e2m_noprep ck_noprep
++e2mok "a failing prepare stops before e2e, exits non-zero and names the script" fx_e2m_prep ck_prepfail
++e2mok "a failing e2e fails the target" fx_e2m_noprep ck_e2efail
++e2mok "no unit has a tier: a notice, exit 0, nothing run" fx_e2m_none ck_notier
++e2mok "a service whose Makefile has an e2e target is NOT run by make e2e (the browser tier is an app's)" fx_e2m_none ck_notier_svc
++e2mok "make verify does not run the tier" fx_e2m_prep ck_notverify
++e2mmut "make e2e: prepare after e2e" scripts/monorepo_check.py '"e2e:prepare,e2e" if prep' '"e2e,e2e:prepare" if prep' fx_e2m_prep ck_prep
++e2mmut "make e2e: prepare is not run" scripts/monorepo_check.py '"e2e:prepare,e2e" if prep' '"e2e" if prep' fx_e2m_prep ck_prep
++e2mmut "make e2e: a failing prepare does not stop the unit" scripts/monorepo-run.sh 'if [[ $rc -ne 0 ]]; then failed=" in script $sc"; break; fi' 'if false; then break; fi' fx_e2m_prep ck_prepfail
++e2mmut "make e2e: no notice when no unit has a tier" scripts/monorepo-run.sh 'if [[ "$target" == e2e && $will -eq 0 ]]; then' 'if false; then' fx_e2m_none ck_notier
++e2mmut "make e2e: a service is asked for its make target e2e" scripts/monorepo_check.py '    if target == "e2e":' '    if False:' fx_e2m_none ck_notier_svc
++e2mmut "make verify also runs e2e (the tier is in the gate)" Makefile 'check-fast verify: settings-check' 'check-fast verify: settings-check e2e' fx_e2m_prep ck_notverify
++
+ summary="$ok ok, $bad failed"; [[ $skipped -gt 0 ]] && summary+=", $skipped skipped"; echo "$summary"
+ [[ $((ok + bad)) -gt 0 ]] || exit 2
+ [[ $bad -eq 0 ]]

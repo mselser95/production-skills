@@ -1,0 +1,54 @@
+{
+ "batch": 4,
+ "base": "b3/ds-wire after its commit (stacked)",
+ "notes": "Num: decision taken without blocking (fastest): Num formats with Intl.NumberFormat inside ui; NO dependency on the web-react format package (ui stays dependency-free). Divider needs the README walk-through example renamed first (ds-ui-selftest live section creates Divider in scratch). Flows gate: a flow-coverage gate already exists (e2e/support/flow-coverage.ts checks flows.yaml vs @flow tags); what the goal asks (spec flows vs Playwright specs) is to be scoped against prod-spec's flow section before planning.",
+ "tasks": [
+  {
+   "id": "T-ds-num",
+   "estimate": 1,
+   "files": [
+    "prod-new/modules/design-system/packages/ui/src/components/Num/Num.tsx",
+    "prod-new/modules/design-system/packages/ui/src/components/Num/Num.css",
+    "prod-new/modules/design-system/packages/ui/src/components/Num/Num.test.tsx",
+    "prod-new/modules/design-system/packages/ui/test/rows/Num.rows.tsx"
+   ]
+  },
+  {
+   "id": "T-ds-walkthrough-rename",
+   "estimate": 1,
+   "files": [
+    "prod-new/modules/design-system/packages/ui/README.md",
+    "scripts/tests/ds-ui-selftest.sh",
+    "prod-new/modules/design-system/packages/ui/test/readme.test.ts",
+    "prod-new/modules/design-system/packages/ui/test/components-readme.test.ts"
+   ]
+  },
+  {
+   "id": "T-ds-divider",
+   "estimate": 1,
+   "depends_on": [
+    "T-ds-walkthrough-rename"
+   ],
+   "files": [
+    "prod-new/modules/design-system/packages/ui/src/components/Divider/Divider.tsx",
+    "prod-new/modules/design-system/packages/ui/src/components/Divider/Divider.css",
+    "prod-new/modules/design-system/packages/ui/src/components/Divider/Divider.test.tsx",
+    "prod-new/modules/design-system/packages/ui/test/rows/Divider.rows.tsx"
+   ]
+  },
+  {
+   "id": "T-ds-wire-batch4",
+   "estimate": 1,
+   "depends_on": [
+    "T-ds-num",
+    "T-ds-divider"
+   ],
+   "files": [
+    "prod-new/modules/design-system/packages/ui/src/index.ts",
+    "prod-new/modules/design-system/packages/ui/README.md#sections",
+    "prod-new/modules/design-system/packages/ui/test/browser-floor.ts",
+    "prod-new/modules/design-system/packages/ui/test/batch4-components-readme.test.tsx"
+   ]
+  }
+ ]
+}

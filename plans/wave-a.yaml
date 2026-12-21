@@ -1,0 +1,28 @@
+# Wave A after the stack landed (design-phases-1-5-6.md section 6). Checked by scripts/plan-dag.py.
+tasks:
+  - id: "T21"
+    files: [prod-new/modules/service-python/unit.mk, prod-new/modules/service-python/ci, prod-new/modules/service-python/gates]
+  - id: "T23"
+    files: [prod-new/modules/db-postgres/db/observability, prod-new/modules/db-postgres/scripts/db-scrape-test.sh, prod-new/modules/db-postgres/module.json, prod-new/modules/db-postgres/Makefile]
+  - id: "T24"
+    depends_on: ["T23"]
+    files: [prod-new/modules/db-postgres/db/migrations, prod-new/modules/db-postgres/db/.squawk.toml, prod-new/modules/db-postgres/db/schema.sql, prod-new/modules/db-postgres/scripts/db-migrate.sh, prod-new/modules/db-postgres/scripts/db-restore-test.sh, prod-new/modules/db-postgres/module.json, prod-new/modules/db-postgres/Makefile]
+  - id: "T28"
+    files: [prod-new/modules/monorepo-root]
+  - id: "T19"
+    files: [prod-new/modules/service-rust/unit.mk, prod-new/modules/service-rust/ci, prod-new/modules/service-rust/deny.toml, prod-new/modules/service-rust/.config]
+  - id: "T29a"
+    depends_on: ["T28"]
+    files: [prod-new/modules/web-react/apps, prod-new/modules/web-react/packages/api-client, prod-new/modules/web-react/module.json]
+  - id: "T29b"
+    depends_on: ["T28"]
+    files: [prod-new/modules/web-react/packages/format]
+  - id: "T30"
+    depends_on: ["T28"]
+    files: [prod-new/modules/design-system/packages/ui/src/components/a]
+  - id: "T31"
+    depends_on: ["T28"]
+    files: [prod-new/modules/design-system/packages/ui/src/components/b]
+  - id: "T34a"
+    depends_on: ["T29a"]
+    files: [prod-new/modules/e2e-playwright/config, prod-new/modules/e2e-playwright/fixtures, prod-new/modules/e2e-playwright/flow-coverage]
