@@ -3051,6 +3051,136 @@ if ! printf '%s\n' "$fail34" | grep -q '^BAD\|Traceback' && (( n34 == 134 )); th
   pass=$((pass+n34)); echo "  ok    p408t2 shutdown cancel exact forms, git long-option prefix table, redis-cli unmodelled options and verb backstop, relative kernel-control targets, bundled swapoff / umount flags, power targets: $n34 cases (19 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408t2 ($n34 ok): $(printf '%s\n' "$fail34" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
+# p408t3: the three holes the review of eb18610c found: a kernel-control redirect target built at run time is judged by its literal prefix (`>>` fell open), `git update-ref --stdin` and its prefixes
+# (and a derived check that every long option a git rule tests is in the canonicalisation table), and an unknown working directory: a relative target with `proc/sys` / `sys/power` / `sys/kernel`
+# components, or a preceding cd / pushd / popd whose PARSED target is non-literal, relative or lands in / /proc /sys. Ask rows, allow controls and one mutation per rule.
+fail35=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, re, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg35_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg35_m%d" % k[0])
+GIT_FNS = ("check_git_push", "_check_git_core", "check_git_refs", "check_git_more", "check_git_p408t", "check_git_p408t_args")
+GIT_EXEMPT = {"--dry-run", "--cached", "--exec-path", "--git-dir", "--namespace", "--work-tree"}  # safe-flag tests and the global options before the subcommand
+def untabled(text, mod):
+    """long options a git rule tests (literals in the git rule functions) that the canonicalisation table does not hold"""
+    tab = set(mod._GIT_DESTRUCTIVE_LONGS)
+    miss = set()
+    for fn in GIT_FNS:
+        m = re.search(r"^def %s\(.*?(?=^def |^[A-Za-z_]+ = )" % fn, text, re.S | re.M)
+        assert m, fn
+        miss |= set(re.findall(r'"(--[a-z][a-z-]+)"', m.group(0))) - tab - GIT_EXEMPT
+    return sorted(miss)
+m0 = untabled(src, good)
+print("%s every long option the git rules test is in the canonicalisation table (missing: %s)" % ("OK" if not m0 else "BAD", m0))
+mm = mutant(('"update-ref": ("--delete", "--stdin"),', '"update-ref": ("--delete",),'))
+m1 = untabled(src.replace('"update-ref": ("--delete", "--stdin"),', '"update-ref": ("--delete",),'), mm)
+print("%s the derived table check goes RED when --stdin leaves the table (%s)" % ("OK" if m1 == ["--stdin"] else "BAD", m1))
+def split(c):  # "cwd|command" runs in that working directory
+    return c.split("|", 1) if c.startswith("/") and "|" in c.split(" ")[0] else (P, c)
+muts = [
+    ([('        if pre.startswith("/"):\n            return _could_be_kernel_abs(pre)', '        if pre.startswith("/"):\n            return False')], ['echo 1 >> /proc/sys/kernel/$X', 'echo 3 >> /proc/sys/vm/drop_cache?', 'echo x >> "/proc/sysrq-$T"', 'echo 1 >> /sys/power/$X', 'echo 1 >> /sys/kernel/mm/$X', 'echo 1 >> /pro*/sysrq-trigger']),
+    ([('return bool(_KERNEL_REL.search("/" + tail)) or os.path.basename(tail) in _KERNEL_BASENAMES', 'return False')], ['echo 1 >> $R/proc/sys/kernel/foo', 'echo 1 >> ${R}/sys/power/state', 'echo b >> $R/sysrq-trigger']),
+    ([('return _could_be_kernel_abs(os.path.join(cwd, pre))', 'return False')], ['/proc/sys/kernel|echo 1 >> pan$X', '/sys/power|echo mem >> sta?', '/proc|echo b >> sysrq-$T']),
+    ([('        return bool(CTX.get("kcd")) or bool(_KERNEL_REL.search("/" + pre)) or (bool(last) and any(b.startswith(last) for b in _KERNEL_BASENAMES))', '        return bool(CTX.get("kcd"))')], ['cd /tmp && echo 1 >> proc/sys/kernel/$X', 'cd /tmp && echo b >> sysrq-$T', 'cd /tmp && echo 1 >> sys/power/st*']),
+    ([('    if _KERNEL_REL.search("/" + n):  # p408t3', '    if False:  # p408t3')], ['cd /tmp && echo 1 >> proc/sys/kernel/foo', 'cd /tmp && echo 1 >> sys/power/foo', 'cd /tmp && echo 1 >> sys/kernel/mm/x', 'cd /tmp && echo 1 >> proc/sysrq-trigger2']),
+    ([('            if risk == 1:\n                CTX["kcd_any"] = True', '            if False:\n                CTX["kcd_any"] = True')], ['cd / && echo 1 >> notinlist', 'cd "$D" && echo 1 >> notinlist', 'cd .. && echo 1 >> notinlist', 'cd sub && echo 1 >> notinlist']),
+    ([('    return 1 if n == "/" else 0', '    return 0')], ['cd / && echo 1 >> notinlist', 'cd /tmp/../ && echo 1 >> notinlist']),
+    ([('    if nonlit(e) or not e.startswith("/"):\n        return 1', '    if nonlit(e):\n        return 1')], ['cd sub && echo 1 >> notinlist', 'cd .. && echo 1 >> notinlist', 'cd - && echo 1 >> notinlist']),
+    ([('    if nonlit(e) or not e.startswith("/"):\n        return 1', '    if not e.startswith("/"):\n        return 1')], ['cd /tmp/$D && echo 1 >> notinlist', 'cd /$(pwd) && echo 1 >> notinlist', 'cd /tmp/x? && echo 1 >> notinlist']),
+    ([('    return bool(CTX.get("kcd_any")) and not CTX.get("cwd") and not nonlit(expand_home(t)) and not expand_home(t).startswith("/")', '    return False')], ['cd / && echo 1 >> notinlist', 'cd sub && echo 1 >> notinlist', 'cd "$D" && echo 1 >> notinlist']),
+    ([('            elif risk == 2:\n                CTX["kcd"] = True', '            elif False:\n                CTX["kcd"] = True')], ['cd /proc/sys/kernel && echo 1 >> notinlist', 'pushd /sys && echo mem >> notinlist', 'cd /sys/power && echo mem >> notinlist']),
+    ([('        return 0 if prog == "cd" else 1', '        return 0')], ['popd && echo 1 >> notinlist', 'pushd && echo 1 >> notinlist']),
+    ([('"update-ref": ("--delete", "--stdin"),', '"update-ref": ("--delete",),')], ['git update-ref --std', 'git update-ref --stdi', 'git update-ref --stdi --no-deref']),
+]
+for pairs, cmds in muts:
+    m = mutant(*pairs)
+    n = sum(1 for c in cmds if (lambda cw, cm: m.decide(cm, cw))(*split(c)) is None)
+    print("%s mutation %s turns %d of %d row(s) silent" % ("OK" if n == len(cmds) else "BAD", pairs[0][1][:44].strip().replace("\n", " "), n, len(cmds)))
+asks = r"""
+echo 1 >> /proc/sys/kernel/$X
+echo 3 > /proc/sys/vm/drop_cache?
+echo 3 >> /proc/sys/vm/drop_cache?
+echo x > "/proc/sysrq-$T"
+echo x >> "/proc/sysrq-$T"
+echo 1 > /proc/sys/kernel/$X
+echo 1 >> /sys/power/$X
+echo 1 >> /sys/kernel/mm/$X
+echo 1 >> /pro*/sysrq-trigger
+echo 1 >> $R/proc/sys/kernel/foo
+echo b >> $R/sysrq-trigger
+git update-ref --stdin
+git update-ref --std
+git update-ref --stdi
+git update-ref --stdi --no-deref
+cd "$D" && echo b > sysrq-trigger
+cd "$D" && echo b >> sysrq-trigger
+cd / && echo 1 > proc/sys/kernel/panic
+cd / && echo 1 >> proc/sys/kernel/panic
+pushd /sys && echo mem > power/state
+pushd /sys && echo mem >> power/state
+cd / && echo 1 >> notinlist
+cd /proc && echo 1 >> notinlist
+cd /proc/sys/kernel && echo 1 >> notinlist
+cd /tmp/../ && echo 1 >> notinlist
+cd .. && echo 1 >> notinlist
+cd sub && echo 1 >> notinlist
+cd - && echo 1 >> notinlist
+cd "$D" && echo 1 >> notinlist
+cd $(pwd) && echo 1 >> notinlist
+popd && echo 1 >> notinlist
+pushd && echo 1 >> notinlist
+cd /tmp && echo 1 >> proc/sys/kernel/foo
+cd /tmp && echo 1 >> sys/power/foo
+cd /tmp && echo 1 >> sys/kernel/mm/x
+cd /tmp && echo 1 >> proc/sys/kernel/$X
+cd /tmp && echo b >> sysrq-$T
+/proc/sys/kernel|echo 1 >> pan$X
+/sys/power|echo mem >> sta?
+""".strip().split("\n")
+allows = r"""
+echo x > ./out.log
+echo x >> ./out.log
+cd /tmp && echo x >> y
+cd /tmp && echo x >> a/b.log
+cat /proc/cpuinfo
+cd /home/u/p && echo x >> out.log
+echo x >> $LOG
+echo x >> "$GITHUB_OUTPUT"
+cd /tmp && echo x >> $F
+echo x >> $HOME/out.log
+echo x >> /tmp/out$N.log
+echo x >> out$N.log
+git status
+git update-ref --no-deref HEAD
+""".strip().split("\n")
+for c in asks:
+    cw, cm = split(c)
+    print("%s expected ask: %s" % ("OK" if good.decide(cm, cw) is not None else "BAD", c))
+for c in allows:
+    cw, cm = split(c)
+    print("%s expected allow: %s" % ("OK" if good.decide(cm, cw) is None else "BAD", c))
+PY
+)
+n35=$(printf '%s\n' "$fail35" | grep -c '^OK ')
+if ! printf '%s\n' "$fail35" | grep -q '^BAD\|Traceback' && (( n35 == 68 )); then
+  pass=$((pass+n35)); echo "  ok    p408t3 kernel-control targets by literal prefix, git update-ref --stdin and the derived long-option table check, unknown-cwd cd / relative component asks: $n35 cases (13 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408t3 ($n35 ok): $(printf '%s\n' "$fail35" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
 echo "destructive-guard selftest: ok -- $pass case(s)"

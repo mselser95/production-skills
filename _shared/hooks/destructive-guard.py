@@ -975,7 +975,7 @@ def check_rm(args, via_xargs, assigned, cwd=None):
 # repository (-C, --git-dir, --work-tree, GIT_DIR, GIT_WORK_TREE) anywhere in its text, nested included.
 # Tracking those is a state machine a review kept breaking, so the guard stops trying: the cwd becomes
 # unknown and an implicit `git push` asks; with a moved repository EVERY `git push` asks.
-CTX = {"kcd": False, "git_moved": False, "cwd_moved": False, "sudo": False, "cwd": None, "argv0": ""}
+CTX = {"kcd": False, "kcd_any": False, "git_moved": False, "cwd_moved": False, "sudo": False, "cwd": None, "argv0": ""}
 
 
 def current_branch(cwd):
@@ -1978,19 +1978,79 @@ overcommit_memory swappiness nr_hugepages printk dmesg_restrict kptr_restrict st
 perf_event_paranoid unprivileged_userns_clone max_map_count min_free_kbytes sched_rt_runtime_us""".split())
 
 
-def _kernel_target(t):
-    """p408t2: is the redirect / write target `t` a kernel control file? An absolute path is matched as is; a relative one is resolved against the known
-    working directory; with the directory unknown (after a `cd`) it is judged by its basename, and by a preceding `cd` into /proc or /sys."""
+_KERNEL_ROOTS = ("/proc/", "/sys/power/", "/sys/kernel/")
+_KERNEL_REL = re.compile(r"/(?:proc/(?:sysrq-trigger|sys)|sys/(?:power|kernel))(?:/|$)")
+
+
+def _could_be_kernel_abs(p):
+    """p408t3: an absolute LITERAL PREFIX of a target built at run time: could the full path land in /proc, /sys/power or /sys/kernel?"""
+    n = norm(p) if p else p
+    if p.endswith("/") and not n.endswith("/"):
+        n += "/"
+    return any(n.startswith(r) or r.startswith(n) or (n + "/").startswith(r) for r in _KERNEL_ROOTS)
+
+
+def _kernel_target(t, runtime=False):
+    """p408t2/p408t3: is the redirect / write target `t` a kernel control file? An absolute path is matched as is; a relative one is resolved against the known
+    working directory; with the directory unknown (after a `cd`) it is judged by its basename, by `proc/sys` / `sys/power` / `sys/kernel` components, and by
+    a preceding `cd` that may have landed in / /proc /sys (CTX kcd, from the parsed cd words). A target built at run time is judged by its literal
+    prefix: it asks when that prefix could resolve into a kernel tree."""
     e = expand_home(t)
     if nonlit(e):
-        return False
+        if not runtime:  # the other write targets: a target built at run time is asked about by its own rule (protected_reason's last line)
+            return False
+        i = next((k for k, c in enumerate(e) if c in NONLIT), len(e))
+        pre = e[:i]
+        if not pre:
+            if VAR_PATH.fullmatch(e) and ".." not in e.split("/"):  # `$VAR/literal/tail`: judged by its tail (a bare `$X` or a substitution can be anything)
+                tail = "/".join(e.split("/")[1:])
+                return bool(_KERNEL_REL.search("/" + tail)) or os.path.basename(tail) in _KERNEL_BASENAMES
+            return False  # a bare `$X` / `$(cmd)` append (`>> "$GITHUB_OUTPUT"`) names nothing the guard can judge, and `>` of the same shape already asks
+        if pre.startswith("/"):
+            return _could_be_kernel_abs(pre)
+        cwd = CTX.get("cwd")
+        if cwd:
+            return _could_be_kernel_abs(os.path.join(cwd, pre))
+        last = pre.rsplit("/", 1)[-1]
+        return bool(CTX.get("kcd")) or bool(_KERNEL_REL.search("/" + pre)) or (bool(last) and any(b.startswith(last) for b in _KERNEL_BASENAMES))
     n = norm(e)
     if n.startswith("/"):
         return bool(KERNEL_CTL.fullmatch(n))
     cwd = CTX.get("cwd")
     if cwd:
         return bool(KERNEL_CTL.fullmatch(norm(os.path.join(cwd, n))))
+    if _KERNEL_REL.search("/" + n):  # p408t3: `proc/sys/...`, `sys/power/...`: the components say it whatever the directory is
+        return True
     return bool(CTX.get("kcd")) or os.path.basename(n) in _KERNEL_BASENAMES
+
+
+def _append_after_unreadable_cd(t):
+    """p408t3: `>> FILE` with a relative FILE after a cd / pushd / popd that may have landed in / /proc /sys or that the guard cannot read (CTX kcd_any):
+    the shell may be in a kernel tree, and the basename list is not the whole of /proc/sys. The other write targets keep the narrower rule."""
+    return bool(CTX.get("kcd_any")) and not CTX.get("cwd") and not nonlit(expand_home(t)) and not expand_home(t).startswith("/")
+
+
+def _cd_words_risky(prog, args):
+    """p408t3: may this cd / pushd / popd leave the shell in / /proc /sys (or anywhere the guard cannot name)? Judged from the PARSED words (after
+    substitution and norm), not the raw text: 2 = an absolute target that normalises into /proc or /sys, 1 = a target built at run time, a relative
+    one, `-`, a missing one (popd, a bare pushd), or `/`; 0 = a literal absolute target elsewhere."""
+    words, done = [], False
+    for a in (str(x) for x in args):
+        if not done and a == "--":
+            done = True
+        elif not done and a.startswith("-") and a != "-":
+            continue
+        else:
+            words.append(a)
+    if not words:
+        return 0 if prog == "cd" else 1
+    e = expand_home(words[0])
+    if nonlit(e) or not e.startswith("/"):
+        return 1
+    n = norm(e)
+    if n in ("/proc", "/sys") or n.startswith(("/proc/", "/sys/")):
+        return 2
+    return 1 if n == "/" else 0
 
 
 def protected_reason(t, trees=None):
@@ -2376,7 +2436,7 @@ def check_redirects(raw_seg, assigned):
     """`> FILE`, `>| FILE`, `&> FILE`, `>& FILE` truncate FILE before the command starts. `>>`, `>/dev/null` and a
     descriptor duplication (`2>&1`) do not."""
     for k, t in enumerate(raw_seg[:-1]):  # p408t: `>>` and `&>>` too, but only onto a kernel control file
-        if re.fullmatch(r"\d*>>|&>>", t) and _kernel_target(subst(raw_seg[k + 1], assigned)):
+        if re.fullmatch(r"\d*>>|&>>", t) and (_kernel_target(subst(raw_seg[k + 1], assigned), True) or _append_after_unreadable_cd(subst(raw_seg[k + 1], assigned))):
             return R("redirect `%s %s` writes a kernel control file" % (t, raw_seg[k + 1]), "found-redirect-overwrite", "found", "> " + raw_seg[k + 1], raw_seg[k + 1])
         if re.fullmatch(r"\d*>|>\||&>|\d*>&", t) is None:
             continue
@@ -3977,6 +4037,11 @@ def analyze(text, cwd, depth=0):
             CTX["git_moved"] = True
         if argv and base(argv[0]) in ("cd", "pushd", "popd"):
             CTX["cwd_moved"] = True
+            risk = _cd_words_risky(base(argv[0]), argv[1:])
+            if risk == 1:
+                CTX["kcd_any"] = True
+            elif risk == 2:
+                CTX["kcd"] = True
         if argv and base(argv[0]) == "git" and any(a == "-C" or re.match(r"--(git-dir|work-tree)(=|$)", a) for a in argv[1:]):
             CTX["git_moved"] = True
         if argv and not ASSIGN_PLAIN_RE.match(argv[0]) and not_literal(argv[0]) and not quoted_var_path(argv[0], body):
@@ -4121,7 +4186,7 @@ def decide(command, cwd=None):
     # Raw-text triggers (an EXTRA trigger, ORed with the parsed ones the analysis sets as it walks the command).
     CTX["git_moved"] = bool(re.search(r"GIT_DIR|GIT_WORK_TREE|(?<![\w-])-C(?![\w-])|--git-dir|--work-tree", command))
     CTX["sudo"] = bool(re.search(r"(?<![\w-])(sudo|doas)(?![\w-])", command))
-    CTX["kcd"] = bool(re.search(r"""(?:^|[\s;&|(){}`'"])(?:cd|pushd)\s+(?:-\S+\s+)*['"]?(?:/proc|/sys)(?![\w-])""", command))  # p408t2: a `cd` into /proc or /sys: later relative writes may be kernel control files
+    CTX["kcd"] = CTX["kcd_any"] = False  # p408t3: set by analyze() from the PARSED cd / pushd / popd words: kcd = lands in /proc or /sys, kcd_any = may land anywhere or cannot be read
     CTX["cwd_moved"] = bool(re.search(r"""(^|[\s;&|(){}`'"\\]|\$\()(cd|pushd|popd)(?![\w./-])""", command)) or "chdir" in command
     # Pass 1 walks the whole command (nested bodies included) and sets the flags; every flag only ADDS asks,
     # so a reason found here is final, and a clean pass 1 is re-run once with the flags it found.
@@ -4161,7 +4226,7 @@ _GIT_DESTR_BY_SUB = {
     "read-tree": ("--reset",),
     "checkout-index": ("--force", "--all"),
     "submodule": ("--force", "--all"),
-    "update-ref": ("--delete",),
+    "update-ref": ("--delete", "--stdin"),
     "symbolic-ref": ("--delete",),
     "replace": ("--delete",),
     "mv": ("--force",),
