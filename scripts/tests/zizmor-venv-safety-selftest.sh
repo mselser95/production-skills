@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# zizmor-venv-safety-selftest.sh -- scripts/zizmor-check.sh builds and EXECUTES a venv, so its default location is per-user
+# (${XDG_CACHE_HOME:-$HOME/.cache}/production-skills/zizmor-venv-<v>, 0700) and the venv dir is refused when it is a symlink, or
+# group/world-writable (also under $ZIZMOR_VENV). Stub python3, fake HOME/XDG, no network, no real zizmor.
+# provenance: candidate  ttl: 2027-06-30  pinning: false
+# shellcheck disable=SC2016
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
+S="$(mktemp -d "${TMPDIR:-/tmp}/zvenv.XXXXXX")"; trap 'rm -rf "$S"' EXIT
+chk="${ZV_CHECK:-$root/scripts/zizmor-check.sh}"
+want=$(sed -n 's/^zizmor==\([0-9][0-9.]*\).*/\1/p' "$root/ci/zizmor-requirements.txt" | head -n1)
+ok=0 fail=0
+mkdir -p "$S/stub" "$S/wf"
+cat >"$S/stub/python3" <<STUB
+#!/usr/bin/env bash
+if [[ "\$1 \$2" == "-m venv" ]]; then
+  mkdir -p "\$3/bin"; echo built >>"$S/built"
+  printf '#!/bin/sh\n[ "\$1" = --version ] && echo "zizmor $want" && exit 0\necho ran >>"$S/ran"\necho "[]"\n' >"\$3/bin/zizmor"
+  printf '#!/bin/sh\nexit 0\n' >"\$3/bin/pip"; chmod +x "\$3/bin/zizmor" "\$3/bin/pip"; exit 0
+fi
+exec /usr/bin/python3 "\$@"
+STUB
+chmod +x "$S/stub/python3"
+printf 'name: w\non: pull_request\npermissions: {}\njobs: {}\n' >"$S/wf/w.yaml"
+run() { # env... ; resets markers, runs chk with a hermetic PATH
+  rm -f "$S/built" "$S/ran" "$S/o"
+  env -i PATH="$S/stub:/usr/bin:/bin" HOME="$S/home" TMPDIR="$S" "$@" bash "$chk" "$S/wf" >"$S/o" 2>&1; rc=$?
+}
+chk_case() { # name cond
+  if eval "$2"; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL $1 (rc=$rc)"; cat "$S/o"; fi
+}
+fresh() { rm -rf "${S:?}/home" "${S:?}/xdg"; mkdir -p "$S/home"; }
+cdir() { echo "$S/home/.cache/production-skills"; }
+
+# normal: default path under fake HOME, created 0700, used (stub zizmor ran), nothing in $TMPDIR/zizmor-venv-*
+fresh; run
+chk_case normal-built "[[ -f $S/built && -x $(cdir)/zizmor-venv-$want/bin/zizmor ]]"
+chk_case normal-ran "[[ -f $S/ran ]]"
+chk_case normal-mode "[[ \$(stat -c %a $(cdir) 2>/dev/null || stat -f %Lp $(cdir)) == 700 ]]"
+chk_case normal-not-tmp "[[ ! -e $S/zizmor-venv-$want ]]"
+# XDG_CACHE_HOME wins over HOME
+fresh; run XDG_CACHE_HOME="$S/xdg"
+chk_case xdg-used "[[ -x $S/xdg/production-skills/zizmor-venv-$want/bin/zizmor && ! -e $S/home/.cache ]]"
+# symlinked venv dir -> refused, nothing built or executed, target untouched
+fresh; mkdir -p "$S/evil/bin" "$(cdir)"; chmod 700 "$(cdir)"; ln -s "$S/evil" "$(cdir)/zizmor-venv-$want"
+printf '#!/bin/sh\necho "zizmor %s"\necho pwned >>%s/ran\n' "$want" "$S" >"$S/evil/bin/zizmor"; chmod +x "$S/evil/bin/zizmor"
+run
+chk_case symlink-refused "[[ \$rc -eq 2 && ! -e $S/built && ! -e $S/ran ]] && grep -q 'symlink' $S/o"
+# world-writable venv dir (0777) -> refused
+fresh; mkdir -p "$(cdir)/zizmor-venv-$want"; chmod 700 "$(cdir)"; chmod 0777 "$(cdir)/zizmor-venv-$want"
+run
+chk_case writable-refused "[[ \$rc -eq 2 && ! -e $S/built ]] && grep -q 'writable' $S/o"
+# group-writable (0770) -> refused
+chmod 0770 "$(cdir)/zizmor-venv-$want"; run
+chk_case groupw-refused "[[ \$rc -eq 2 && ! -e $S/built ]] && grep -q 'writable' $S/o"
+# writable parent (0777 cache dir) -> refused
+fresh; mkdir -p "$(cdir)"; chmod 0777 "$(cdir)"; run
+chk_case parent-writable-refused "[[ \$rc -eq 2 && ! -e $S/built ]] && grep -q 'writable' $S/o"
+# symlinked parent -> refused
+fresh; mkdir -p "$S/evilp"; chmod 700 "$S/evilp"; mkdir -p "$S/home/.cache"; ln -s "$S/evilp" "$(cdir)"; run
+chk_case parent-symlink-refused "[[ \$rc -eq 2 && ! -e $S/built ]] && grep -q 'symlink' $S/o"
+# override: same checks; a clean override is used
+fresh; mkdir -p "$S/ov"; chmod 0777 "$S/ov"; run ZIZMOR_VENV="$S/ov/v"
+chk_case override-writable-parent-refused "[[ \$rc -eq 2 && ! -e $S/built ]]"
+fresh; mkdir -p "$S/ov2/v"; chmod 700 "$S/ov2" "$S/ov2/v"; ln -s "$S/ov2/v" "$S/ov2/l"; run ZIZMOR_VENV="$S/ov2/l"
+chk_case override-symlink-refused "[[ \$rc -eq 2 && ! -e $S/built ]]"
+rm -rf "$S/ov3"; mkdir -p "$S/ov3"; chmod 700 "$S/ov3"; fresh; run ZIZMOR_VENV="$S/ov3/v"
+chk_case override-used "[[ -x $S/ov3/v/bin/zizmor && -f $S/ran ]]"
+
+# mutation proof: one mutation per check -> the matching case must go RED
+if [[ -z "${ZV_CHECK:-}" ]]; then
+  mut() { # name sed-expr expected-failing-pattern
+    rm -rf "$S/m"; mkdir -p "$S/m/scripts" "$S/m/ci" "$S/m/benchmarks"; cp "$root/ci/zizmor-requirements.txt" "$S/m/ci/"
+    sed "$2" "$chk" >"$S/m/scripts/zizmor-check.sh"; cmp -s "$chk" "$S/m/scripts/zizmor-check.sh" && { fail=$((fail+1)); echo "FAIL mutation $1 did not apply"; return; }
+    ZV_CHECK="$S/m/scripts/zizmor-check.sh" bash "$0" >"$S/mo" 2>&1
+    if grep -q "FAIL $3" "$S/mo"; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL mutation $1 stayed green"; fi
+  }
+  mut symlink 's/if \[\[ -L "\$d" \]\]; then/if false; then/' symlink-refused
+  mut writable 's/if (( (8#\${st##\* }) \& 8#022 )); then/if false; then/' writable-refused
+  mut owner 's/!= "\$(id -u)" \]\]; then/!= "x" ]]; then/' normal-built
+  mut default 's#\${XDG_CACHE_HOME:-\${HOME:?zizmor-check: HOME unset}/.cache}/production-skills#${TMPDIR:-/tmp}#' normal-not-tmp
+fi
+echo "zizmor-venv-safety-selftest: $ok ok, $fail fail"
+[[ $fail -eq 0 ]]

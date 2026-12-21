@@ -11,7 +11,7 @@
 # rewrites that file with exactly the findings the main baseline does not accept). Offline runs ignore that file.
 # PATH default: .github/workflows prod-new/template/.github/workflows (workflow files, relative to the repo root).
 # Pin: ci/zizmor-requirements.txt (version + sha256 of the wheels). The binary is `$ZIZMOR` if set, else `zizmor` on PATH IF it is the
-# pinned version, else a venv under $ZIZMOR_VENV (default ${TMPDIR:-/tmp}/zizmor-venv-<version>) built with pip --require-hashes.
+# pinned version, else a venv under $ZIZMOR_VENV (default ${XDG_CACHE_HOME:-$HOME/.cache}/production-skills/zizmor-venv-<version>, 0700, refused if a symlink / foreign-owned / group- or world-writable) built with pip --require-hashes.
 # Persona `regular` (minimal false positives); inline `zizmor: ignore` comments are NOT honoured (--no-ignores): the baseline is the one
 # place a finding is accepted. Fingerprint = ident, file, annotation, first line of the flagged text (no line numbers: they drift);
 # a fingerprint may occur at most as often as its baseline count. A baseline row with no finding is a NOTE (the fix landed: drop the row).
@@ -44,7 +44,20 @@ if [[ -n "$bin" ]] && [[ "$("$bin" --version 2>/dev/null)" != "zizmor $want" ]];
   bin=""
 fi
 if [[ -z "$bin" ]]; then
-  venv="${ZIZMOR_VENV:-${TMPDIR:-/tmp}/zizmor-venv-$want}"
+  # The venv is EXECUTED, so it lives in a per-user dir nobody else can write (a predictable /tmp name was a planted-dir/symlink
+  # code-execution hole). Default ${XDG_CACHE_HOME:-$HOME/.cache}/production-skills/zizmor-venv-<version>; $ZIZMOR_VENV overrides, and
+  # the same checks apply: the venv dir and its parent must not be symlinks, must be ours, and not group/world writable.
+  venv="${ZIZMOR_VENV:-${XDG_CACHE_HOME:-${HOME:?zizmor-check: HOME unset}/.cache}/production-skills/zizmor-venv-$want}"
+  vparent=$(dirname "$venv")
+  if [[ ! -e "$vparent" && ! -L "$vparent" ]]; then (umask 077 && mkdir -p "$vparent") || { echo "zizmor-check: cannot create $vparent" >&2; exit 2; }; fi
+  for d in "$vparent" "$venv"; do
+    [[ -e "$d" || -L "$d" ]] || continue
+    if [[ -L "$d" ]]; then echo "zizmor-check: refusing $d: it is a symlink" >&2; exit 2; fi
+    [[ -d "$d" ]] || { echo "zizmor-check: refusing $d: not a directory" >&2; exit 2; }
+    st=$(stat -c '%u %a' "$d" 2>/dev/null || stat -f '%u %Lp' "$d" 2>/dev/null) || { echo "zizmor-check: cannot stat $d" >&2; exit 2; }
+    if [[ "${st%% *}" != "$(id -u)" ]]; then echo "zizmor-check: refusing $d: not owned by uid $(id -u)" >&2; exit 2; fi
+    if (( (8#${st##* }) & 8#022 )); then echo "zizmor-check: refusing $d: group- or world-writable (mode ${st##* })" >&2; exit 2; fi
+  done
   if [[ "$("$venv/bin/zizmor" --version 2>/dev/null)" != "zizmor $want" ]]; then
     rm -rf "$venv"
     python3 -m venv "$venv" && "$venv/bin/pip" -q --disable-pip-version-check install --require-hashes --only-binary=:all: -r "$req" \
