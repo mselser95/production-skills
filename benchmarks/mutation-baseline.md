@@ -217,3 +217,4 @@ master CI evidence (per-shard results.tsv) when it does.
 | `guard-noise-selftest.sh` | 5 |
 | `write-symlink-selftest.sh` | 25 |
 | `atomic-write-symlink-selftest.sh` | 12 |
+| `stability-run-selftest.sh` | 25 |

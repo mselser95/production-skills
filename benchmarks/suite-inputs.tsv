@@ -247,6 +247,7 @@ scripts/tests/runner-dataset-selftest.sh	.
 scripts/tests/fetch-pinned-selftest.sh	.
 scripts/tests/skill-frontmatter-lint-selftest.sh	.
 scripts/tests/skill-impact-selftest.sh	.
+scripts/tests/stability-run-selftest.sh	benchmarks/stability-run.sh	benchmarks/stability-run-selftest.sh	scripts/tests/stability-run-selftest.sh
 scripts/tests/validate-findings-selftest.sh	.
 scripts/tests/selftest-weights-refresh-selftest.sh	.
 scripts/tests/suite-inputs-confirm-selftest.sh	.

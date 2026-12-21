@@ -241,6 +241,7 @@ scripts/tests/runner-dataset-selftest.sh	1
 scripts/tests/fetch-pinned-selftest.sh	3
 scripts/tests/skill-frontmatter-lint-selftest.sh	3
 scripts/tests/skill-impact-selftest.sh	3
+scripts/tests/stability-run-selftest.sh	11
 scripts/tests/validate-findings-selftest.sh	1
 scripts/tests/zizmor-check-selftest.sh	20
 scripts/tests/selftest-weights-refresh-selftest.sh	20
