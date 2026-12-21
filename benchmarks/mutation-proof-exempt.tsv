@@ -9,6 +9,11 @@ _shared/probes/destructive-guard-selftest.sh	debt	no mutation case in this suite
 _shared/probes/diagnostic-evidence-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 _shared/probes/integration-lane-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 _shared/probes/load-rows-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+_shared/probes/acceptance-gap-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+_shared/probes/candidate-lane-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+_shared/probes/check-registries-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+_shared/probes/fuzz-row-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+_shared/probes/gate-run-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 _shared/probes/memory-index-check-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 _shared/probes/no-unfilled-slots-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 _shared/probes/observability-provenance-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run

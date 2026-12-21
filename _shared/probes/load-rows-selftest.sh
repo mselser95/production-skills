@@ -825,6 +825,57 @@ printf '#!/usr/bin/env bash\nexit 0\n' > scripts/check-registries.sh
 to_base
 expect "another waiver's id does not cover this row" differential_observability_row FAIL "no alert on the DISAGREEMENT"
 
+# --- MUTATION CASES ----------------------------------------------------------
+# One planted change per mutated copy of a row function, lifted from the probe the same way the real ones are; the key fixture of the rule
+# it guards must stop producing the verdict the real row gives (RED). The anchor must hit EXACTLY once or the case FAILs; the real function
+# is restored after every case.
+mut_apply() { # mut_apply <fn> <old> <new> : eval the mutated copy of <fn>; 1 (and a FAIL) when the anchor misses
+  local fn="$1" src msrc
+  src="$(sed -n "/^${fn}() {/,/^}/p" "$PROBE")"
+  if ! msrc="$(SRC="$src" OLD="$2" NEW="$3" python3 -I -c '
+import os,sys
+s=os.environ["SRC"]; o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+sys.stdout.write(s.replace(o,os.environ["NEW"]))')" || [[ "$msrc" == "$src" ]]; then
+    printf '  FAIL %-58s anchor not found exactly once in %s\n' "mutation $fn" "$fn" >&2; bad=$((bad+1)); cases=$((cases+1)); return 1
+  fi
+  eval "$msrc"
+}
+mut_restore() { eval "$(sed -n "/^${1}() {/,/^}/p" "$PROBE")"; }
+mut_red() { # mut_red <name> <row-fn> <real-verdict> <real-evidence-substring> : RED when the mutated row no longer says what the real one does
+  local name="$1" fn="$2" want="$3" sub="$4" got
+  cases=$((cases+1))
+  cd "$FIXTURE" || { printf '  FAIL %-58s could not enter fixture\n' "mutation $name" >&2; bad=$((bad+1)); return; }
+  got="$(verdict "$fn")"; cd "$BASE" || true
+  mut_restore "$fn"
+  if [[ "$got" == *"|$want|"* && "$got" == *"$sub"* ]]; then
+    printf '  FAIL %-58s mutant still gives %s :: %s\n' "mutation $name not RED" "$want" "$got" >&2; bad=$((bad+1))
+  else echo "MUTATION-RED: $name"; fi
+}
+ROW_NAME="load-baseline"
+# 1. the staleness window pushed out -> the stale-by-one-day fixture would no longer FAIL
+fixture
+spec_with_target 3x
+good_doc "$(days_ago $((LOAD_MAX_AGE_DAYS + 1)))" "12000 rps" "3.4x"
+to_base
+mut_apply load_baseline_row 'if (( age > LOAD_MAX_AGE_DAYS )); then' 'if (( age > LOAD_MAX_AGE_DAYS + 1000 )); then' && mut_red stale-window-widened load_baseline_row FAIL "day(s) ago"
+# 2. the margin-vs-target comparison made vacuous -> a margin below the declared target would PASS
+fixture
+spec_with_target 3x
+good_doc "$(days_ago 1)" "12000 rps" "2x"
+to_base
+mut_apply load_baseline_row 'a+0 >= b+0' 'a+0 >= 0' && mut_red margin-compare-vacuous load_baseline_row FAIL "does not meet what"
+# 3. check-fast's own recipe replaced by the whole Makefile -> the standalone-target fixture would PASS the wiring check
+ROW_NAME="error-handling-fitness"
+fixture
+ehf_script 0 "scanned 214 handlers, 0 violations"
+{ printf 'check-fast:\n\t@echo "cheap gate"\n\tgo vet ./...\n'
+  printf '\n'
+  printf 'error-handling-fitness:\n'
+  printf '\tbash scripts/error-handling-fitness.sh\n'; } > Makefile
+to_base
+mut_apply error_handling_fitness_row "awk '/^check-fast:/{f=1;next} f && /^[^\\t]/ && NF{f=0} f' Makefile" 'cat Makefile' && mut_red recipe-scope-widened error_handling_fitness_row FAIL "OWN RECIPE does not invoke it"
+
 echo
 if (( cases == 0 )); then
   echo "load-rows selftest: ZERO cases ran -- that is a broken selftest, not a green one" >&2

@@ -19,8 +19,8 @@ master CI evidence (per-shard results.tsv) when it does.
 | `acceptance-coverage-selftest.sh` | 40 |
 | `acceptance-gap-selftest.sh` | 12 |
 | `actionlint-pin-check-selftest.sh` | 7 |
-| `agent-dispatch-guard-selftest.sh` | 19 |
-| `agents-budget-selftest.sh` | 16 |
+| `agent-dispatch-guard-selftest.sh` | 22 |
+| `agents-budget-selftest.sh` | 19 |
 | `artifact-secret-scan-selftest.sh` | 14 |
 | `bash-portability-selftest.sh` | 112 |
 | `bash4-scan-selftest.sh` | 47 |
@@ -37,7 +37,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `destructive-guard-selftest.sh` | 3636 |
 | `verdict-digest-hermetic-selftest.sh` | 18 |
 | `destructive-guard-sections-selftest.sh` | 1395 |
-| `diagnostic-evidence-selftest.sh` | 4 |
+| `diagnostic-evidence-selftest.sh` | 7 |
 | `doc-templates-selftest.sh` | 79 |
 | `doctor-selftest.sh` | 28 |
 | `eval-promotion-selftest.sh` | 20 |
@@ -53,8 +53,8 @@ master CI evidence (per-shard results.tsv) when it does.
 | `gate-run-selftest.sh` | 22 |
 | `grype-db-pin-selftest.sh` | 18 |
 | `host-vocabulary-selftest.sh` | 62 |
-| `integration-lane-selftest.sh` | 38 |
-| `load-rows-selftest.sh` | 60 |
+| `integration-lane-selftest.sh` | 41 |
+| `load-rows-selftest.sh` | 63 |
 | `memory-index-check-selftest.sh` | 17 |
 | `no-unfilled-slots-selftest.sh` | 6 |
 | `non-vacuity-selftest.sh` | 57 |

@@ -46,6 +46,35 @@ out=$(echo 'not json' | bash "$hook" 2>"$tmp/err"); rc=$?
 out=$(echo '{"tool_name":"Agent","cwd":"'"$tmp/governed"'","tool_input":{"subagent_type":"fork","prompt":"implement it"}}' | AGENT_GUARD_DISABLE=1 bash "$hook")
 [[ "$out" == *'"allow"'* && "$out" == *bypassed* ]] && { pass=$((pass+1)); echo "  ok    AGENT_GUARD_DISABLE=1 -> allow, says so"; } || { bad=$((bad+1)); echo "  FAIL  bypass: $out"; }
 
+# MUTATION CASES: one planted change per copy of the hook; the key fixture of the rule it guards must go RED on the mutant.
+# A mutation whose anchor is not found exactly once, or that leaves the copy identical, FAILS loudly.
+mutant() { # name old new -> sets MUT to the mutated copy's path; nonzero (and a FAIL) when the anchor misses
+  local out="$tmp/mut-$1.sh"
+  if ! OLD="$2" NEW="$3" SRC="$hook" OUT="$out" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$hook" "$out"; then
+    bad=$((bad+1)); printf '  FAIL  mutation %s: anchor not found exactly once\n' "$1"; return 1
+  fi
+  MUT="$out"
+}
+decide() { # mutant kind prompt cwd -> "<permissionDecision> injected|plain" of that hook copy
+  python3 -c 'import json,sys; print(json.dumps({"tool_name":"Agent","cwd":sys.argv[3],"tool_input":{"subagent_type":sys.argv[1],"prompt":sys.argv[2]}}))' "$2" "$3" "$4" \
+    | bash "$1" 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin)["hookSpecificOutput"]; print(d["permissionDecision"], "injected" if "updatedInput" in d else "plain")' 2>/dev/null
+}
+red_if() { # name got want : RED when the mutant no longer decides what the real hook decides
+  if [[ "$2" != "$3" ]]; then pass=$((pass+1)); echo "MUTATION-RED: $1"; else bad=$((bad+1)); printf '  FAIL  mutation %s not RED (mutant still decides %s)\n' "$1" "$2"; fi
+}
+# 1. the read-only declaration ignored -> a fork prompt that names an edit verb but declares itself READ-ONLY (an allow) would be denied
+mutant readonly-ignored ' and not READONLY.search(prompt)' '' && red_if readonly-ignored "$(decide "$MUT" fork "READ-ONLY review: edit nothing, never edit permanently" "$tmp/plain")" "allow injected"
+# 2. the prod-* pass-through removed -> a pinned agent would be treated like any other and get the budget text injected (its "allow, untouched" would break)
+mutant pinned-passthrough-removed 'if kind.startswith("prod-"):' 'if False:' && red_if pinned-passthrough-removed "$(decide "$MUT" prod-implementer "Implement task T1 and commit" "$tmp/governed")" "allow plain"
+# 3. the governed-repo gate never fires -> a general-purpose implement in a governed repo (a deny) would be allowed
+mutant governed-gate-off '    root = governed(cwd)
+    if root:' '    root = None
+    if root:' && red_if governed-gate-off "$(decide "$MUT" general-purpose "Summarise the README" "$tmp/governed")" "deny plain"
+
 if (( pass == 0 )); then echo "agent-dispatch-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "agent-dispatch-guard selftest: $bad of $((pass+bad)) case(s) failed"; exit 1; fi
 echo "agent-dispatch-guard selftest: ok -- $pass case(s)"
