@@ -129,7 +129,7 @@ scripts/tests/ds-ui-selftest.sh	shellcheck	mentioned only in a comment or traili
 scripts/tests/eval-validity-gates-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	7	0
 scripts/tests/gate-run-cached-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
 scripts/tests/gocache-hygiene-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
-scripts/tests/land-lock-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	5	0
+scripts/tests/land-lock-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	6	0
 scripts/tests/lib/assembled-unit.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
 scripts/tests/lib/integration-train-fixture.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	5	0
 scripts/tests/module-rules-test-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
@@ -142,3 +142,15 @@ scripts/tests/sqlite-c-selftest.sh	shellcheck	mentioned only in a comment or tra
 scripts/tests/stress-suite-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
 scripts/tests/undefined-helper-check-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
 scripts/tests/web-app-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
+benchmarks/secret-heldout/scanner-gitleaks.sh	gitleaks	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments; the scan itself runs the binary the caller passes in GITLEAKS_BIN (the pinned 8.21.2), never a bare PATH gitleaks	1	0
+scripts/tests/mutation-sanity-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
+scripts/tests/selftest-weights-refresh-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
+scripts/tests/zizmor-venv-safety-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
+scripts/tests/pipeline-status-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	3	0
+scripts/tests/pipeline-status-selftest.sh	actionlint	fixture text only: the selftest writes 'go install actionlint@vX' lines into scratch workflow files for actionlint-pin-check.sh to read; actionlint is never run	2	2	67579e1cf646
+scripts/tests/secret-heldout-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
+scripts/tests/secret-heldout-selftest.sh	gitleaks	runs the binary in GITLEAKS_BIN (the pinned gitleaks the land step exports) over the generator tree, or skips when unset; prose mentions elsewhere; never a bare PATH call	3	2	da454643bd64
+scripts/tests/tmpname-symlink-selftest.sh	shellcheck	the fake shellcheck planted first on PATH in scratch is the fixture of the lint-parallel case; no real shellcheck is run; the other hits are disable directives	7	5	5445f66170ce
+scripts/train.sh	shellcheck	the --shellcheck-unpinned option name, usage text and disable directives; the binary is resolved and version-checked against the CI pin by scripts/train-gates.sh, never called bare here	4	0
+scripts/train-gates.sh	shellcheck	the lint gate resolves the CI-pinned shellcheck itself: $TRAIN_SHELLCHECK, then PATH, then the pinned cache, and accepts a binary only when its --version equals the pin read from pr.yaml; --shellcheck-unpinned is the loud opt-in	18	13	e5b70c88bd8d
+scripts/tests/train-gates-selftest.sh	shellcheck	fixture of train-gates.sh: fake shellcheck binaries and the real one found on PATH to prove the pin check, the missing-binary failure and the UNPINNED marking; no verdict of a bare PATH shellcheck is trusted	30	23	5d5d52ffa2fb
