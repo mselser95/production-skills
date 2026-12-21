@@ -113,7 +113,9 @@ fi
 # composite actions next to the workflows (.github/actions/**/action.y*ml) are read too
 adir="$dir/../actions"
 if [[ -d "$adir" ]]; then
-  while IFS= read -r f; do files+=("$f"); done < <(find "$adir" -type f \( -name action.yml -o -name action.yaml \) 2>/dev/null | sort)
+  found=$(find "$adir" -type f \( -name action.yml -o -name action.yaml \) 2>/dev/null) || { echo "template-workflow-pins: find aborted (rc $?) under $adir" >&2; exit 2; }
+  found=$(printf '%s\n' "$found" | sort) || { echo "template-workflow-pins: sort aborted (rc $?): a partial list is not a result" >&2; exit 2; }
+  while IFS= read -r f; do if [[ -n "$f" ]]; then files+=("$f"); fi; done <<<"$found"
 fi
 
 root="$(cd "$dir/../.." 2>/dev/null && pwd)"
