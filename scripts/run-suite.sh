@@ -18,6 +18,14 @@ pgc_enter || exit 2   # p225: the suite builds Go in temp trees; its cache is pr
 out=$(mktemp "${TMPDIR:-/tmp}/run-suite.XXXXXX") || exit 2
 bash "$s" | tee "$out"; rc=${PIPESTATUS[0]}
 pgc_leave
+# RUNTIME mutation evidence (p603): the suite prints one `MUTATION-RED: <name>` line per mutation case it PROVED red. Count them into a record next to the
+# stamps (<stamp dir>/mutred/<sha of suite>.rec) for `mutation-proof-check.sh --evidence`; nothing is run twice. Same stamp dir rule as suite-stamp.sh.
+mr_dir=${SUITE_STAMP_DIR:-$(git rev-parse --git-common-dir 2>/dev/null)/suite-stamps}/mutred
+mr_n=$(grep -c '^MUTATION-RED: [^ ]' "$out" || true)
+mr_k=$(printf '%s' "$s" | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d' ' -f1)
+if mkdir -p "$mr_dir" 2>/dev/null; then
+  printf 'suite\t%s\nrc\t%s\nred\t%s\ndigest\t%s\n' "$s" "$rc" "${mr_n:-0}" "$d" >"$mr_dir/$mr_k.rec.$$" && mv -f "$mr_dir/$mr_k.rec.$$" "$mr_dir/$mr_k.rec"
+fi
 cnt=$(grep -oE '[0-9]+ (ok|case)' "$out" | tail -1 | grep -oE '^[0-9]+' || true); rm -f "$out"
 (( rc == 0 )) || cnt=""
 bash scripts/suite-stamp.sh write "$s" "$rc" "$d" "$c" "$cnt" || { echo "run-suite: the suite exited $rc but its stamp could not be written" >&2; exit 2; }
