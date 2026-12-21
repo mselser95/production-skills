@@ -178,9 +178,16 @@ cmd_wait() {
 
 FTMP="" # the failures temp in flight: an interrupt must not leave it behind
 trap '[ -z "$FTMP" ] || rm -f -- "$FTMP"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
+# Signal traps are installed ONLY while cmd_failures holds a temp (fail_traps_on .. fail_traps_off): every other
+# subcommand keeps the shell's default signal behaviour. The handler cleans up, then re-raises the signal with its
+# default disposition so the exit code stays 143 / 130 / 129.
+FPREV=""
+fail_sig() { rm -f -- "$FTMP"; FTMP=""; trap - "$1"; kill -"$1" $$; }
+fail_traps_on() {
+  FPREV=$(trap -p INT TERM HUP)
+  trap 'fail_sig INT' INT; trap 'fail_sig TERM' TERM; trap 'fail_sig HUP' HUP
+}
+fail_traps_off() { trap - INT TERM HUP; [ -z "$FPREV" ] || eval "$FPREV"; FPREV=""; }
 cmd_failures() {
   local sha=$1 row id st co out jobs name jid tmp
   refresh; report_rate
@@ -202,7 +209,7 @@ cmd_failures() {
       pg=$((pg + 1))
     done
     tmp=$(mktemp "$CACHE/.failures-$id.XXXXXX") || { echo "ci-status: cannot create a temp file" >&2; return 1; } # unpredictable name, O_EXCL: a planted symlink is never followed
-    FTMP=$tmp
+    FTMP=$tmp; fail_traps_on
     while IFS=$'\t' read -r jid name; do
       [ -n "$jid" ] || continue
       echo "== job $name ($jid)" >>"$tmp"
@@ -214,9 +221,9 @@ cmd_failures() {
       rm -f "$A_BODY"
     done <<<"$jobs"
     # no failed job listed: say so but do not cache it (the jobs may not all be reported yet)
-    [ -s "$tmp" ] || { rm -f -- "$tmp"; FTMP=""; echo "run $id concluded $co with no failed job listed"; return 1; }
-    mv -f -- "$tmp" "$out" || { rm -f -- "$tmp"; FTMP=""; return 1; }
-    FTMP=""
+    [ -s "$tmp" ] || { rm -f -- "$tmp"; FTMP=""; fail_traps_off; echo "run $id concluded $co with no failed job listed"; return 1; }
+    mv -f -- "$tmp" "$out" || { rm -f -- "$tmp"; FTMP=""; fail_traps_off; return 1; }
+    FTMP=""; fail_traps_off
   fi
   echo "run $id concluded $co"; cat "$out"
   return 1

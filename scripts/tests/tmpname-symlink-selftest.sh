@@ -22,17 +22,18 @@ SELF="$here/${BASH_SOURCE[0]##*/}"
 if [ "${1:-}" = --mutations ]; then
   W=$(mktemp -d "${TMPDIR:-/tmp}/tmpname-mut.XXXXXX"); trap 'rm -rf "$W"' EXIT
   green=0; red=0
-  for m in cistatus lintparallel citerm lpterm lpdir; do
+  for m in cistatus lintparallel citerm lpterm lpdir cifilescope; do
     cp "$cis" "$W/ci.sh"; cp "$lps" "$W/lp.sh"; subj=$lps
     # shellcheck disable=SC2016  # the sed program is literal text
     case $m in
       cistatus) subj=$cis; sed '/^    tmp=\$(mktemp "\$CACHE\/\.failures-/s/^.*$/    tmp="$out.tmp.$$"; : >"$tmp"/' "$cis" >"$W/ci.sh" ;;
       lintparallel) sed '/tmp=\$(mktemp "\$cdir\/\.e\.XXXXXX"/s/tmp=\$(mktemp[^|]*||[^;]*;\{0,1\}.*$/tmp=$cdir\/.e.$$.$i/' "$lps" >"$W/lp.sh" ;;
-      citerm) subj=$cis; sed '/^    FTMP=\$tmp$/d' "$cis" >"$W/ci.sh" ;;
+      citerm) subj=$cis; sed 's/^    FTMP=\$tmp; fail_traps_on$/    fail_traps_on/' "$cis" >"$W/ci.sh" ;;
       lpterm) sed '/^  CTMP=\$tmp$/d' "$lps" >"$W/lp.sh" ;;
+      cifilescope) subj=$cis; sed -e 's/^  FPREV=\$(trap -p INT TERM HUP)$/  :/' -e 's/^fail_traps_off() {.*$/fail_traps_off() { :; }/' -e 's/^cmd_failures() {$/trap '"'"'fail_sig INT'"'"' INT; trap '"'"'fail_sig TERM'"'"' TERM; trap '"'"'fail_sig HUP'"'"' HUP\ncmd_failures() {/' "$cis" >"$W/ci.sh" ;;
       lpdir) sed '/^  \[ ! -d "\$e" \] || return 0/d' "$lps" >"$W/lp.sh" ;;
     esac
-    case $m in cistatus | citerm) cmp -s "$subj" "$W/ci.sh" && { echo "UNAPPLIED $m"; green=$((green + 1)); continue; } ;; *) cmp -s "$subj" "$W/lp.sh" && { echo "UNAPPLIED $m"; green=$((green + 1)); continue; } ;; esac
+    case $m in cistatus | citerm | cifilescope) cmp -s "$subj" "$W/ci.sh" && { echo "UNAPPLIED $m"; green=$((green + 1)); continue; } ;; *) cmp -s "$subj" "$W/lp.sh" && { echo "UNAPPLIED $m"; green=$((green + 1)); continue; } ;; esac
     out=$(CI_STATUS_SUBJECT="$W/ci.sh" LINT_PARALLEL_SUBJECT="$W/lp.sh" bash "$SELF" 2>&1); rc=$?
     if [ "$rc" -ne 0 ]; then red=$((red + 1)); echo "RED   $m: $(printf '%s\n' "$out" | grep -m1 '^FAIL')"
     else green=$((green + 1)); echo "GREEN $m (the suite did not notice)"; fi
@@ -183,7 +184,27 @@ t_lint_dir() {
   if [ -d "$ent" ] && [ ! -L "$ent" ]; then ok "lint-parallel dir: the directory is untouched"; else bad "lint-parallel dir: the directory entry changed"; fi
 }
 
-t_ci; t_lint; t_ci_term; t_lint_term; t_lint_dir
+# a subcommand other than failures keeps the default TERM behaviour: a slow gh must not delay the exit
+mkdir -p "$T/bin-hang"
+cat >"$T/bin-hang/gh" <<'GH'
+#!/usr/bin/env bash
+sleep 3
+GH
+chmod +x "$T/bin-hang/gh"
+t_ci_other_term() {
+  local W=$T/cio pid rc t0 t1
+  rm -rf "$W"; mkdir -p "$W"; mkdir -m 700 "$W/cache"
+  ( exec env CI_STATUS_CACHE_DIR="$W/cache" CI_STATUS_REPO=o/r CI_STATUS_TTL=60 PATH="$T/bin-hang:$ORIG_PATH" bash "$cis" conclusion aaaaaaaa >/dev/null 2>&1 ) &
+  pid=$!
+  sleep 0.7
+  t0=$(date +%s)
+  kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; rc=$?
+  t1=$(date +%s)
+  eq "ci-status conclusion TERM: exits 143 like the original (default disposition)" "$rc" 143
+  if [ $((t1 - t0)) -lt 1 ]; then ok "ci-status conclusion TERM: exits promptly while gh sleeps (not held by a file-scope trap)"; else bad "ci-status conclusion TERM: took $((t1 - t0))s"; fi
+}
+
+t_ci; t_lint; t_ci_term; t_ci_other_term; t_lint_term; t_lint_dir
 echo "$pass ok, $fail failed"
 echo "gate-count: $pass"
 [ "$fail" -eq 0 ]
