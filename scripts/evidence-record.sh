@@ -259,6 +259,7 @@ GATES=(
   "card-coverage|bash scripts/card-coverage.sh"
   "skill-audit|python3 -I -B scripts/skill-audit.py"
   "undefined-helper|python3 -I -B scripts/undefined-helper-check.py"
+  "mutation-sanity|bash scripts/mutation-sanity.sh"
   "counts-current|python3 -I -B scripts/counts.py --check"
   "skill-impact|python3 -I -B scripts/skill-impact-check.py"
   "rules-current|python3 -I -B scripts/rules-check.py"

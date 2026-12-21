@@ -239,3 +239,4 @@ scripts/tests/validate-findings-selftest.sh	1
 scripts/tests/zizmor-check-selftest.sh	20
 scripts/tests/selftest-weights-refresh-selftest.sh	20
 scripts/tests/suite-inputs-confirm-selftest.sh	44
+scripts/tests/mutation-sanity-selftest.sh	2
