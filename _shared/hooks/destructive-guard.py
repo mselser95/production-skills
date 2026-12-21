@@ -4942,6 +4942,9 @@ def _analyze(text, cwd, depth=0):
         return None
     # A comment ends at the newline: read the ORIGINAL text for it, or a `\\` at its end would splice the next line into it
     # and hide that line. A comment holding a backslash is already "more than words": it asks.
+    why_co = comment_option_risk(strip_heredocs(text)[0])
+    if why_co:
+        return why_co
     why_qr = quoted_redirect_risk(strip_heredocs(text)[0])
     if why_qr:
         return why_qr
@@ -5218,6 +5221,15 @@ def strip_trailing_comment(command):
             return command
         i += 1
     return command
+
+
+def comment_option_risk(text):
+    """p408z2: at EVERY depth and on EVERY line: a `#` that could start a comment (line start, or after a blank, `;`, `&`, `|`, `(`; in any quote state) followed on the same line by a word starting with `-` asks (comment-option-word): the words of a comment that survives are read as arguments (`git clean -fdx # -n` looks like a dry run). The top-level strip removes a plain trailing comment first, so `cmd # note` is not affected."""
+    for line in text.split("\n"):
+        for m in re.finditer(r"(?:^|[\s;&|(])#", line):
+            if re.search(r"(?:^|\s)-", line[m.end():]):
+                return R("a # that may start a comment followed by a word starting with - (comment-option-word)", "comment-option-word", "unparsed", "a comment holding an option-like word", "")
+    return None
 
 
 def quoted_redirect_risk(text):
