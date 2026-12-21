@@ -67,6 +67,31 @@ run_case "a pinned agent missing fails" 1 "no agents/prod-scout.md" "$r"
 mkdir -p "$tmp/empty"
 run_case "no agents at all is not a pass" 2 "nothing checked is not a pass" "$tmp/empty"
 
+# MUTATION CASES: one planted change per copy of the probe; the key fixture of the rule it guards must go RED on the mutant.
+# A mutation whose anchor is not found exactly once, or that leaves the copy identical, FAILS loudly.
+mutant() { # name old new -> sets MUT to the mutated copy's path; nonzero (and a FAIL) when the anchor misses
+  local out="$tmp/mut-$1.sh"
+  if ! OLD="$2" NEW="$3" SRC="$probe" OUT="$out" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$probe" "$out"; then
+    echo "FAIL [mutation $1]: anchor not found exactly once"; bad=$((bad + 1)); return 1
+  fi
+  MUT="$out"
+}
+mut_red() { # name mutant fixture-root : RED when the mutant passes (rc 0) the fixture the real probe refuses
+  local rc; bash "$2" "$3" >/dev/null 2>&1; rc=$?
+  if [[ $rc -eq 0 ]]; then pass=$((pass + 1)); echo "MUTATION-RED: $1"; else echo "FAIL [mutation $1 not RED]: mutant still refuses the fixture (rc=$rc)"; bad=$((bad + 1)); fi
+}
+# (each helper sets MUT instead of printing, so a FAIL is counted in this shell, not in a subshell)
+# 1. the Agent-in-tools refusal removed -> the spawn fixture (Agent in the mechanic's tools) would pass
+mutant spawn-allowed "\$'\\n'Agent\$'\\n'*" "\$'\\n'NoSuchTool\$'\\n'*" && mut_red spawn-allowed "$MUT" "$(mk mut-spawn >/dev/null; r="$tmp/mut-spawn"; sed -i.bak 's/^tools: \(.*\)$/tools: \1, Agent/' "$r/agents/prod-mechanic.md"; echo "$r")"
+# 2. the rule-heading check dropped -> the fixture with the ONE-TASK rule renamed would pass
+mutant rules-unchecked 'grep -qF -- "**$r:**" "$f" ||' 'true ||' && mut_red rules-unchecked "$MUT" "$(mk mut-rule >/dev/null; r="$tmp/mut-rule"; sed -i.bak 's/ONE-TASK/ONE-THING/g' "$r/agents/prod-implementer.md"; echo "$r")"
+# 3. the tail -n 40 literal loosened to a prefix match -> the fixture drifted to 400 would pass
+mutant budget-literal-loose 'tail -n 40([^0-9]|$)' 'tail -n 4' && mut_red budget-literal-loose "$MUT" "$(mk mut-tail >/dev/null; r="$tmp/mut-tail"; sed -i.bak 's/tail -n 40/tail -n 400/g' "$r/agents/prod-implementer.md"; echo "$r")"
+
 if (( pass == 0 )); then echo "agents-budget selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "agents-budget selftest: $bad of $((pass + bad)) case(s) failed"; exit 1; fi
 echo "agents-budget selftest: ok -- $pass case(s)"

@@ -249,6 +249,37 @@ if command -v go >/dev/null 2>&1; then
   [[ "$o" == *"integration-real-lane PASS"* ]] || bad "v3: a lane living only in a nested module must PASS, got: $o"
 fi
 
+# MUTATION CASES: one planted change per run to the lifted gate block ($tmp/ci.sh, $tmp/lane.sh are copies of verify-standard.sh's rows);
+# the key fixture of the rule it guards must go RED. An anchor not found exactly once, or a change that leaves the copy identical, FAILS.
+mutate_block() { # file old new -> mutates the copy in place (original kept as <file>.orig); FAIL when the anchor is not found exactly once
+  cp "$1" "$1.orig"
+  if ! OLD="$2" NEW="$3" F="$1" python3 -I -c '
+import os,sys
+s=open(os.environ["F"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["F"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$1" "$1.orig"; then
+    bad "mutation anchor not found exactly once in $(basename "$1"): $2"; mv "$1.orig" "$1"; return 1
+  fi
+}
+unmutate_block() { mv "$1.orig" "$1"; }
+# 1. comment stripping removed -> a tag mentioned only in a comment (case d) would wire the lane
+if mutate_block "$tmp/ci.sh" "sed 's/#.*\$//'" "cat"; then
+  MK=$'test-a:\n\tgo test -tags=aaa ./...\n# integration: go test -tags=integration'
+  n=$((n+1)); o=$(ci mut1 aaa integration); unmutate_block "$tmp/ci.sh"
+  if [[ "$o" != *"ci-runs-integration-lane FAIL"* ]]; then echo "MUTATION-RED: comment-strip-removed"; else bad "mutation comment-strip-removed not RED (case d still FAILs the lane): $o"; fi
+fi
+# 2. the unwired-tag verdict inverted -> two tags with only one wired (case a) would PASS
+if mutate_block "$tmp/ci.sh" 'if [[ -z "$il_bad" ]]; then' 'if [[ -z "" ]]; then'; then
+  MK=$'test-a:\n\tgo test -tags=dbisolation ./...'
+  n=$((n+1)); o=$(ci mut2 dbisolation integration); unmutate_block "$tmp/ci.sh"
+  if [[ "$o" != *"ci-runs-integration-lane FAIL"* ]]; then echo "MUTATION-RED: unwired-lane-passes"; else bad "mutation unwired-lane-passes not RED (case a still FAILs): $o"; fi
+fi
+# 3. the "listed tests but none ran" verdict removed -> a lane whose tests never executed (case e6) would no longer FAIL
+if mutate_block "$tmp/fns.sh" 'elif (( ${ran:-0} == 0 && ${skip:-0} == 0 )); then' 'elif (( 0 )); then'; then
+  n=$((n+1)); o=$(STUB_NORAN=1 lane mut3 aaa); unmutate_block "$tmp/fns.sh"
+  if [[ "$o" != *"integration-real-lane FAIL"* ]]; then echo "MUTATION-RED: none-ran-passes"; else bad "mutation none-ran-passes not RED (case e6 still FAILs): $o"; fi
+fi
+
 [[ $n -ge 17 ]] || { echo "integration-lane-selftest: FAIL -- only $n checks ran" >&2; exit 1; }
 if (( fails )); then echo "integration-lane-selftest: $fails FAIL" >&2; exit 1; fi
 echo "integration-lane-selftest: ok -- $n case(s)"
