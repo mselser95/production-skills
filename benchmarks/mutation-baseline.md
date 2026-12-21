@@ -241,3 +241,8 @@ master CI evidence (per-shard results.tsv) when it does.
 | `cache-memcached-selftest.sh` | 71 |
 | `cache-selftest.sh` | 250 |
 | `jobs-selftest.sh` | 160 |
+| `cassandra-selftest.sh` | 414 |
+| `clickhouse-selftest.sh` | 336 |
+| `mysql-selftest.sh` | 806 |
+| `oracle-selftest.sh` | 195 |
+| `changed-line-coverage-selftest.sh` | 23 |

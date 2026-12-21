@@ -126,6 +126,11 @@ MODULE_SUITES=(
   prod-new/modules/cache-memcached/scripts/tests/cache-memcached-selftest.sh
   prod-new/modules/cache-redis/scripts/tests/cache-selftest.sh
   prod-new/modules/queue-postgres-jobs/scripts/tests/jobs-selftest.sh
+  prod-new/modules/db-cassandra/scripts/tests/cassandra-selftest.sh
+  prod-new/modules/db-clickhouse/scripts/tests/clickhouse-selftest.sh
+  prod-new/modules/db-mysql/scripts/tests/mysql-selftest.sh
+  prod-new/modules/db-oracle/scripts/tests/oracle-selftest.sh
+  prod-new/template/scripts/tests/changed-line-coverage-selftest.sh
 )
 in_scope() { # PATH: 0 when PATH is a baseline suite
   local d m
