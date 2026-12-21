@@ -265,7 +265,7 @@ GATES=(
   "skill-impact|python3 -I -B scripts/skill-impact-check.py"
   "rules-current|python3 -I -B scripts/rules-check.py"
   "pipeline-graph|python3 -I -B scripts/pipeline-lint.py"
-  "time-budget|python3 -I -B scripts/time-budget-check.py --weights"
+  "time-budget|python3 -I -B scripts/time-budget-check.py --weights --fast-set"
   "registry-tsv|python3 -I -B scripts/registry-tsv-check.py"
   "bash4-scan|python3 -I -B _shared/probes/bash4-scan.py --ratchet _shared/probes/bash4-scan-ratchet.tsv"
   "gates-are-driven-ratified|bash _shared/probes/probe-wiring.sh verification/ratified"

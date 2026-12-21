@@ -214,6 +214,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `generator-symlink-selftest.sh` | 34 |
 | `template-vendored-list-selftest.sh` | 7 |
 | `template-workflow-pins-selftest.sh` | 590 |
+| `fast-set-budget-selftest.sh` | 20 |
 | `time-budget-check-selftest.sh` | 20 |
 | `tmpname-symlink-selftest.sh` | 28 |
 | `tool-pins-check-selftest.sh` | 34 |

@@ -3,6 +3,7 @@
 
 Usage: python3 -I -B scripts/time-budget-check.py [--budget FILE] [--weights [FILE]] [--results FILE [--run ID]]
                                                   [--tolerance X] [--advisory-suites] [--gate-list FILE]
+                                                  [--fast-set [FILE]] [--fast-gates FILE] [--fast-ratchet FILE] [--record --reason TEXT]
 
   --weights   the HARD check, hermetic: every suite row of benchmarks/selftest-weights.tsv (seconds measured locally) must be
               within the suite default (60 s) or have an exception row; an exception allows its number times the tolerance.
@@ -13,6 +14,14 @@ Usage: python3 -I -B scripts/time-budget-check.py [--budget FILE] [--weights [FI
               the lines of that run id. Several lines of one id: the slowest counts.
   --tolerance runner-noise factor (default 1.5): a measurement fails only above ceiling * tolerance.
   --advisory-suites  in --results, a suite over its limit is a WARN (printed, exit 0): CI selftest timings are far noisier than gates.
+  --fast-set  the WHOLE-SET check (R46), hermetic: the sum of benchmarks/fast-set-weights.tsv (`gate<TAB>seconds`, CI cache-miss
+              median, decimals allowed) over every gate of the fast set (`evidence-record.sh --list pre` + `--list main`, or
+              --fast-gates FILE) must stay at or below the `*fast` row of the budget (default 60 s). Every gate needs a weight row, a row
+              for a gate that is gone is stale. Over budget: the 5 biggest contributors are named. A ratchet row in
+              benchmarks/fast-set-ratchet.tsv (`seconds<TAB>reason`, --fast-ratchet FILE) replaces the ceiling while the set is over
+              budget: the sum may not rise above it, and a ratchet no longer needed (sum within budget) is stale (delete it).
+  --record    with --fast-set and --reason TEXT: write the ratchet at today's sum. Refused when the sum is within budget (nothing
+              to ratchet) or above the existing ratchet (a ratchet only goes down).
 Exit 0 ok (warnings allowed), 1 a finding, 2 usage or an unreadable input (nothing was checked: never a pass).
 """
 import os
@@ -43,7 +52,7 @@ def read_budget(path):
             die("%s:%d: malformed row (need name<TAB>seconds[<TAB>reason])" % (path, n))
         name, sec = f[0], int(f[1])
         if name.startswith("*"):
-            if name not in ("*gate", "*suite") or name in defaults:
+            if name not in ("*gate", "*suite", "*fast") or name in defaults:
                 die("%s:%d: bad or duplicate default row %s" % (path, n, name))
             defaults[name] = sec
         else:
@@ -55,6 +64,110 @@ def read_budget(path):
     if "*gate" not in defaults or "*suite" not in defaults:
         die("%s: both default rows (*gate, *suite) are required" % path)
     return defaults, exc
+
+
+FAST_BUDGET_DEFAULT = 60.0
+
+
+def read_fast_weights(path):
+    w = {}
+    try:
+        for n, raw in enumerate(open(path, encoding="utf-8").read().splitlines(), 1):
+            if not raw.strip() or raw.startswith("#"):
+                continue
+            f = raw.split("\t")
+            try:
+                v = float(f[1]) if len(f) == 2 else -1.0
+            except ValueError:
+                v = -1.0
+            if v < 0 or not f[0] or f[0] in w:
+                die("%s:%d: malformed or duplicate fast-set weight row (need gate<TAB>seconds)" % (path, n))
+            w[f[0]] = v
+    except OSError as e:
+        die("cannot read fast-set weights %s: %s" % (path, e))
+    return w
+
+
+def read_ratchet(path):
+    try:
+        lines = open(path, encoding="utf-8").read().splitlines()
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        die("cannot read ratchet %s: %s" % (path, e))
+    rows = [x for x in lines if x.strip() and not x.startswith("#")]
+    if not rows:
+        return None
+    f = rows[0].split("\t")
+    try:
+        v = float(f[0])
+    except ValueError:
+        v = -1.0
+    if len(rows) != 1 or len(f) < 2 or v <= 0 or not f[1].strip():
+        die("%s: malformed ratchet (one row: seconds<TAB>reason)" % path)
+    return v
+
+
+def fast_ids(fast_gates):
+    if fast_gates:
+        try:
+            return [x for x in open(fast_gates, encoding="utf-8").read().split("\n") if x]
+        except OSError as e:
+            die("cannot read fast gate list: %s" % e)
+    ids = []
+    for grp in ("pre", "main"):
+        r = subprocess.run(["bash", os.path.join(ROOT, "scripts", "evidence-record.sh"), "--list", grp],
+                           capture_output=True, text=True, cwd=ROOT)
+        if r.returncode != 0:
+            die("evidence-record.sh --list %s failed: %s" % (grp, r.stderr.strip()[:200]))
+        ids += [x for x in r.stdout.split("\n") if x]
+    return ids
+
+
+def fast_set(wpath, rpath, fast_gates, limit, record, reason):
+    """The whole-set budget from committed weights. Returns (exit code, lines)."""
+    w = read_fast_weights(wpath)
+    ids = fast_ids(fast_gates)
+    if not ids:
+        die("the fast set is empty (nothing was checked)")
+    fails = []
+    for g in ids:
+        if g not in w:
+            fails.append("%s: no row in %s (every gate of the fast set needs its CI cache-miss weight)" % (g, os.path.basename(wpath)))
+    for g in sorted(w):
+        if g not in ids:
+            fails.append("%s: stale weight row (not a gate of the fast set; delete it)" % g)
+    total = round(sum(w[g] for g in ids if g in w), 1)
+    top = sorted((g for g in ids if g in w), key=lambda g: (-w[g], g))[:5]
+    top_s = "; ".join("%s %.1f s" % (g, w[g]) for g in top)
+    ratchet = read_ratchet(rpath)
+    out = []
+    if ratchet is not None and (ratchet <= limit or (total <= limit and not record)):
+        fails.append("fast-set ratchet %.1f s is stale: the sum %.1f s is within the %.0f s budget (delete the row)" % (ratchet, total, limit))
+    if record:
+        if not reason:
+            die("--record needs --reason TEXT")
+        if total <= limit:
+            fails.append("fast-set sum %.1f s is within the %.0f s budget: nothing to ratchet" % (total, limit))
+        elif ratchet is not None and total > ratchet:
+            fails.append("fast-set ratchet would RISE from %.1f s to %.1f s: a ratchet only goes down" % (ratchet, total))
+        elif not fails:
+            if "\t" in reason or "\n" in reason:
+                die("--reason must be one line without a TAB")
+            with open(rpath, "w", encoding="utf-8") as fh:
+                fh.write("# Fast-set ratchet (R46): seconds<TAB>reason. The sum of fast-set-weights.tsv may not rise above it; "
+                         "delete the row once the sum is back within the budget.\n%.1f\t%s\n" % (total, reason))
+            out.append("RECORDED fast-set ratchet %.1f s (biggest: %s)" % (total, top_s))
+    elif ratchet is not None and ratchet > limit:
+        if total > ratchet:
+            fails.append("fast-set sum %.1f s rose above its ratchet %.1f s (budget %.0f s); biggest: %s" % (total, ratchet, limit, top_s))
+    elif total > limit:
+        fails.append("fast-set sum %.1f s is over the %.0f s whole-set budget and has no ratchet; biggest: %s" % (total, limit, top_s))
+    for m in fails:
+        out.append("FAIL  " + m)
+    out.append("fast-set: %d gates, sum %.1f s (budget %.0f s%s), %d failure(s)" % (
+        len(ids), total, limit, "" if ratchet is None else ", ratchet %.1f s" % ratchet, len(fails)))
+    return (1 if fails else 0), out
 
 
 # weights-py:begin (this block is copied VERBATIM into scripts/shard-model.py and scripts/time-budget-check.py as their lone-copy fallback; the selftest pins the copies)
@@ -128,6 +241,9 @@ def gate_ids(gate_list):
 def main(argv):
     budget = os.path.join(ROOT, "benchmarks", "time-budget.tsv")
     weights = results = run = gate_list = None
+    fast = fast_gates = None
+    record, reason = False, None
+    fast_ratchet = os.path.join(ROOT, "benchmarks", "fast-set-ratchet.tsv")
     tol, advisory = 1.5, False
     i = 0
     while i < len(argv):
@@ -139,7 +255,14 @@ def main(argv):
             if i + 1 < len(argv) and not argv[i + 1].startswith("--"):
                 i += 1
                 weights = argv[i]
-        elif a in ("--budget", "--results", "--run", "--tolerance", "--gate-list"):
+        elif a == "--record":
+            record = True
+        elif a == "--fast-set":
+            fast = os.path.join(ROOT, "benchmarks", "fast-set-weights.tsv")
+            if i + 1 < len(argv) and not argv[i + 1].startswith("--"):
+                i += 1
+                fast = argv[i]
+        elif a in ("--budget", "--results", "--run", "--tolerance", "--gate-list", "--fast-gates", "--fast-ratchet", "--reason"):
             i += 1
             if i >= len(argv):
                 die("%s needs a value" % a)
@@ -152,6 +275,12 @@ def main(argv):
                 run = v
             elif a == "--gate-list":
                 gate_list = v
+            elif a == "--fast-gates":
+                fast_gates = v
+            elif a == "--fast-ratchet":
+                fast_ratchet = v
+            elif a == "--reason":
+                reason = v
             else:
                 try:
                     tol = float(v)
@@ -162,8 +291,10 @@ def main(argv):
         else:
             die("unknown argument %s" % a)
         i += 1
-    if weights is None and results is None:
-        die("nothing to check: give --weights and/or --results")
+    if weights is None and results is None and fast is None:
+        die("nothing to check: give --weights, --results and/or --fast-set")
+    if (record or reason is not None) and fast is None:
+        die("--record and --reason belong to --fast-set")
     defaults, exc = read_budget(budget)
     fails, warns, checked = [], [], 0
 
@@ -210,12 +341,20 @@ def main(argv):
                 msg = "%s: measured %.1f s exceeds the %d s ceiling by more than %.2gx" % (ident, worst[ident], ceil, tol)
                 (warns if (suite and advisory) else fails).append(msg)
 
+    fast_rc = 0
+    if fast is not None:
+        fast_rc, fast_out = fast_set(fast, fast_ratchet, fast_gates, float(defaults.get("*fast", FAST_BUDGET_DEFAULT)), record, reason)
+        for m in fast_out:
+            print(m)
+        if weights is None and results is None:
+            return fast_rc
+
     for m in warns:
         print("WARN  " + m)
     for m in fails:
         print("FAIL  " + m)
     print("time-budget: checked %d, %d failure(s), %d warning(s)" % (checked, len(fails), len(warns)))
-    return 1 if fails else 0
+    return 1 if (fails or fast_rc) else 0
 
 
 if __name__ == "__main__":
