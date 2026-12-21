@@ -95,6 +95,9 @@ asks "git -C then a relative rm"      'git -C /etc rm -rf x'
 asks "make -C runs another Makefile"  'make -C /etc clean'
 asks "tar -C unpacks elsewhere"       'tar -C /etc -xf a.tar'
 asks "docker -w then a relative rm"   'docker run -w /etc img rm -rf ssh'
+asks "extra word hidden by a comment >x" 'npm run test x # >x'
+asks "extra word hidden by a quoted >x" "echo '>x' ; yarn build x # >x"
+asks "extra word named like a later redirect target" 'npm run test x; echo > x'
 asks "yarn run rimraf (binaries)"      'yarn run rimraf ../..'
 asks "yarn run shx"                    'yarn run shx rm x'
 asks "npm run env rm"                  'npm run env rm x'
@@ -4659,6 +4662,7 @@ muts = [
     ([(' or pos[0] not in _PKG_SCRIPTS:', ':')], ["yarn run rimraf", "npm run env"]),
     ([('        if len(pos) != 1 or rest[1] != pos[0]', '        if False and len(pos) != 1 or rest[1] != pos[0]'), (' or pos[0] not in _PKG_SCRIPTS:', ':')], ["npm run test x", "yarn run rimraf ../.."]),
     ([('    elif rest[0] in _PKG_SCRIPTS and pos:', '    elif False:')], ["yarn build x", "npm test x"]),
+    ([('    pos = [w for w in rest[1:] if not w.startswith("-")]', '    targets = set(re.findall(r"(?:\\d|&)?>>?\\s*([^\\s;&|<>()]+)", str(CTX.get("cmd", ""))))\n    pos = [w for w in rest[1:] if not w.startswith("-") and w not in targets]')], ["npm run test x; echo > x", "yarn build x; echo hi >> x"]),
     ([('    if prog in _MAKES:\n        return R("%s runs a Makefile in', '    if False:\n        return R("%s runs a Makefile in')], ["make -C /etc clean", "make --directory=/etc", "make --dir=/etc"]),
     ([('        if n == "/" or x.startswith(n.rstrip("/") + "/"):', '        if False:')], ["make -C / x"]),
     ([('        w = _tar_dir_option(rest)', '        w = None')], ["tar -xf a --exclude -Cx/y/z -C ../../../etc", "tar -C build -xf a", "tar xfC a /etc"]),
@@ -4725,6 +4729,7 @@ cd /tmp && echo x >> log
 cd /tmp/w && echo x >> log.txt
 cd /home/u/proj && echo x >> notes.txt
 npm run build >> build.log
+npm run test > out.log
 echo x >> $LOG
 echo x >> /tmp/out.log
 pnpm build
@@ -4748,8 +4753,8 @@ for c in allows:
 PY
 )
 n50=$(printf '%s\n' "$fail50" | grep -c '^OK ')
-if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 95 )); then
-  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (36 mutation rows)"
+if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 97 )); then
+  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (37 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408z ($n50 ok): $(printf '%s\n' "$fail50" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi

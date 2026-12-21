@@ -512,7 +512,7 @@ def drop_redirects(seg, delims=frozenset()):
         if re.fullmatch(r"\d*[<>]+&?\d*-?", t):  # `>`, `2>`, `>>`, `>&`, `2>&1`
             if not re.search(r"&\d", t) and not t.endswith("&"):
                 nxt = seg[n + 1] if n + 1 < len(seg) else ""
-                skip = (t in ("<<", "<<-") and (nxt in delims or nxt[:1] == "-" and nxt[1:] in delims)) or not re.search(r"[<>]\S", t)  # p408r2: only a REAL heredoc's delimiter (a quoted `'<<' rm` is a word); p408r: the tokenizer splits `<<-EOF` into `<<` `-EOF`: the delimiter is the operator's target, not an argument (`bash <<-EOF` is not `bash -EOF`)
+                skip = (t in ("<<", "<<-") and (nxt in delims or nxt[:1] == "-" and nxt[1:] in delims)) or t in (">>", "&>>") or not re.search(r"[<>]\S", t)  # p408r2: only a REAL heredoc's delimiter (a quoted `'<<' rm` is a word); p408r: the tokenizer splits `<<-EOF` into `<<` `-EOF`: the delimiter is the operator's target, not an argument (`bash <<-EOF` is not `bash -EOF`)
             elif t.endswith("&"):
                 skip = True
             continue
@@ -3070,8 +3070,7 @@ def _pkg_allowed(prog, rest, via_xargs):
                 return False
         elif w in _PKG_BAD_WORDS:
             return False
-    targets = set(re.findall(r"(?:\d|&)?>>?\s*([^\s;&|<>()]+)", str(CTX.get("cmd", ""))))  # a redirect TARGET reaches argv as a word (`npm run build >> build.log`); the redirect rules judge it
-    pos = [w for w in rest[1:] if not w.startswith("-") and w not in targets]
+    pos = [w for w in rest[1:] if not w.startswith("-")]
     if rest[0] == "run":  # `run` allows only a FIXED script name and nothing else positional: `yarn run rimraf`, `npm run env rm x` execute programs
         if len(pos) != 1 or rest[1] != pos[0] or pos[0] not in _PKG_SCRIPTS:
             return False
