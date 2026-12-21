@@ -99,7 +99,7 @@ b_tree() {
   treefiles() { find "$hd" -type f; echo "$root/scripts/tests/secret-heldout-selftest.sh"; }
   nflag=0; while IFS= read -r f; do toy shape "$f" || nflag=$((nflag + 1)); done < <(treefiles)
   check "toy true-shape matcher flags no file of the committed tree" 0 "$nflag"
-  check "the toy DOES flag generated corpus files (the matcher is not blind)" 1 "$(n=0; for d in $(ls -d "$T"/a/corpus/*/ | head -40); do mapfile -t fl < <(find "$d" -type f); toy shape "${fl[@]}" || n=$((n + 1)); done; [[ $n -gt 8 ]] && echo 1 || echo 0)"
+  check "the toy DOES flag generated corpus files (the matcher is not blind)" 1 "$(n=0; for d in $(ls -d "$T"/a/corpus/*/ | head -40); do fl=(); while IFS= read -r x; do fl+=("$x"); done < <(find "$d" -type f); toy shape "${fl[@]}" || n=$((n + 1)); done; [[ $n -gt 8 ]] && echo 1 || echo 0)"
   if [[ -n "${GITLEAKS_BIN:-}" && -x "${GITLEAKS_BIN:-}" ]]; then
     check "pinned gitleaks finds nothing in the generator tree" 0 "$("$GITLEAKS_BIN" dir --no-banner --exit-code 1 --log-level error "$hd" >/dev/null 2>&1; echo $?)"
   else
