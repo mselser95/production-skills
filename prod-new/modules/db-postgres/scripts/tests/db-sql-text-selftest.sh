@@ -66,6 +66,7 @@ mutant() {
   run "$mut" "$@"
   if broken; then flunk "mutant $name" "HARNESS: the mutated script is broken (rc=$rc): ${out:0:100}"; return; fi
   if [[ $rc == 0 ]]; then pass "mutant $name: the red case goes green"; else flunk "mutant $name" "survived: rc=$rc ${out:0:120}"; fi
+  [[ $rc == 0 ]] && echo "MUTATION-RED: $name"
 }
 
 # imutant NAME SCRIPT OLD NEW FILE: the inverse: FILE is GREEN on the unmutated copy (control) and RED on the mutant
@@ -79,6 +80,7 @@ imutant() {
   run "$mut" "$@"
   if broken; then flunk "mutant $name" "HARNESS: the mutated script is broken (rc=$rc): ${out:0:100}"; return; fi
   if [[ $rc == 1 && $out == *"FAIL "* ]]; then pass "mutant $name: the green case goes red"; else flunk "mutant $name" "survived: rc=$rc ${out:0:120}"; fi
+  [[ $rc == 1 && $out == *"FAIL "* ]] && echo "MUTATION-RED: $name"
 }
 
 # smutant NAME SCRIPT OLD NEW WANT FILE...: for a mutation the detector FAILS CLOSED on (exit 2, or another rule's finding): the control carries WANT,
@@ -94,6 +96,7 @@ smutant() {
   if broken; then flunk "mutant $name" "HARNESS: the mutated script is broken (rc=$rc): ${out:0:100}"; return; fi
   if [[ $out != *"$want"* ]]; then pass "mutant $name: the finding is gone"
   else flunk "mutant $name" "survived: rc=$rc ${out:0:120}"; fi
+  [[ $out != *"$want"* ]] && echo "MUTATION-RED: $name"
 }
 
 # emutant NAME SCRIPT OLD NEW FILE...: for a check whose red case is EXIT 2 (the file could not be judged): the control must be exit 2, the mutant must

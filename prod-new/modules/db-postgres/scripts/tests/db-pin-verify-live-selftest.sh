@@ -115,9 +115,11 @@ mutate() { # name anchor replacement rc substr rm-expected env... -- args
   local body; body="$(cat "$script")"
   if [[ $body != *"$anchor"* ]]; then echo "FAIL mutation $name: anchor not found"; bad=$((bad + 1)); return; fi
   printf '%s\n' "${body//"$anchor"/$repl}" > "$tmp/mut.sh"
+  local _ok0=$ok
   if runv "$tmp/mut.sh" "$name" "$erc" "$esub" "$erm" "$@" >/dev/null; then
     echo "FAIL mutation $name: GREEN (the cases did not notice)"; bad=$((bad + 1))
   else echo "RED  mutation $name"; ok=$((ok + 1)); fi
+  (( ok > _ok0 )) && echo "MUTATION-RED: $name"
 }
 mutate "cleanup trap removed"       'trap cleanup EXIT' ':' 2 "psql failed" 1 FAKE_PSQL_FAIL=1 -- "$real_lock"
 mutate "cleanup after verify removed" '  cleanup

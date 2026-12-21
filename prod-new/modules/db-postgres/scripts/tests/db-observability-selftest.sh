@@ -192,6 +192,7 @@ flush_jobs() {
       else flunk "harness: job $v left no result (it died before reporting, or counted no outcome at all)" "${JC[v]:0:100}"; fi
     else
       nm="${VM_NAME[v]}"; vjudge "$v"
+      [ "$VV" = RED ] && echo "MUTATION-RED: $nm"
       case "$VV" in
         RED) echo "RED  mutation $nm"; ok=$((ok + 1)) ;;
         NOANCHOR) flunk "mutant $nm: anchor not found or the patch is a no-op, so the mutant did not run" "${VM_ANCHOR[v]}" ;;
@@ -434,6 +435,7 @@ pjudge() {
         elif [[ ${RES[i]} == PASS ]]; then flunk "mutation ${PN[i]}: GREEN (the cases did not notice)"
         else echo "RED  mutation ${PN[i]}"; ok=$((ok + 1)); fi ;;
     esac
+    [[ ${PK[i]} == mut && ${PN[i]} != meta* && ${RES[${PL[i]}]} == PASS && ${RES[i]} != PASS && ${RES[i]} != "FAIL rc=70 "* ]] && echo "MUTATION-RED: ${PN[i]}"
   done
 }
 
@@ -1016,6 +1018,7 @@ lm="$tmp/mut/links.sh"; cp "$parity" "$lm"
 if replace_in "$lm" 'if os.path.islink(os.path.join(root_, d_)):' 'if False:'; then
   slp "$lm"
   if [[ $rc == 1 && $out != *COMPOSE-SYMLINK-DIR* && $out == *'COMPOSE-UNREADABLE-FILE: `dangling`'* ]]; then echo "RED  mutation parity: the symlinked-directory rule removed (same tree, control above green)"; ok=$((ok + 1)); else flunk "mutation parity: the symlinked-directory rule removed: still reported" "rc=$rc"; fi
+  [[ $rc == 1 && $out != *COMPOSE-SYMLINK-DIR* && $out == *'COMPOSE-UNREADABLE-FILE: `dangling`'* ]] && echo "MUTATION-RED: parity symlinked-directory rule removed"
 else flunk "mutant parity: symlinked-directory rule: anchor not found or no-op"; fi
 
 # ninth review: what a virtual tree cannot hold (UTF-16, a FIFO) runs on a real scratch copy of db/.

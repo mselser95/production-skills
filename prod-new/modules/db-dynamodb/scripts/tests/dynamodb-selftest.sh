@@ -170,6 +170,7 @@ verdict() { # verdict LABEL RULE WANT(red|green) DIR
   out=$(bash "$4/scripts/dynamodb-check.sh" ${MANI:+"$MANI"} --root "$4" --only "$2" 2>&1); rc=$?
   if [ "$3" = red ]; then
     if [ "$rc" != 0 ] && [[ $out == *"FAIL $2:"* ]]; then ok=$((ok+1)); echo "RED  $1  -> $(head -n 1 <<<"$out" | cut -c1-150)"; else failed=$((failed+1)); echo "FAIL $1: expected FAIL $2, got rc=$rc: $(head -n 2 <<<"$out")"; fi
+    [ "$rc" != 0 ] && [[ $out == *"FAIL $2:"* ]] && echo "MUTATION-RED: $1"
   else
     if [ "$rc" = 0 ] && [[ $out == *"FAIL 0"* ]]; then ok=$((ok+1)); echo "GREEN $1"; else failed=$((failed+1)); echo "FAIL $1: expected green, got rc=$rc: $(head -n 2 <<<"$out")"; fi
   fi
@@ -803,6 +804,7 @@ _tmut() { # _tmut IDX LABEL TESTFILE FLAG MODFILE OLD NEW
   if ! err=$(edit "$d" "$@" 2>&1); then failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; fi
   out=$(DDB_TEST_FAILFAST=1 python3 -I -B "$d/scripts/tests/$tf" ${fl:+"$fl"} 2>&1); rc=$?   # a mutant is dead at its FIRST red test: the run stops there (the control above runs every test)
   if [ "$rc" != 0 ] && [[ $out == *"FAIL test_"* ]]; then ok=$((ok+1)); echo "RED  behaviour: $l -> $(grep -m1 '^FAIL' <<<"$out" | cut -c1-110)"; else failed=$((failed+1)); echo "FAIL $l: the suite stayed green or died without a named test: rc=$rc $(tail -n 2 <<<"$out")"; fi
+  [ "$rc" != 0 ] && [[ $out == *"FAIL test_"* ]] && echo "MUTATION-RED: behaviour $l"
 }
 tmut() { cnt && return; idx=$((idx+1)); dispatch "behaviour $1" _tmut "$idx" "$@"; }
 tmut "retry: attempts unbounded" $RTT "" $RT 'if budget.attempts >= budget.max_attempts or not _pause' 'if not _pause'
@@ -897,6 +899,7 @@ _nverdict() { # _nverdict IDX TESTFILE FLAG MODFILE WANTTEST OLD NEW  -> prints 
 _nmut() { # _nmut IDX WANTVERDICT LABEL TESTFILE FLAG MODFILE WANTTEST OLD NEW
   local i=$1 wv=$2 l=$3 v; shift 3
   v=$(_nverdict "$i" "$@")
+  [ "$wv" = KILLED ] && [[ $v == KILLED* ]] && echo "MUTATION-RED: audit $l"
   case $v in
     "$wv"*) if [ "$wv" = KILLED ] || [ "$wv" = SURVIVED ]; then ok=$((ok+1)); echo "RED  audit: $l -> $v"; fi ;;
     *) failed=$((failed+1)); echo "FAIL audit: $l: expected $wv, got: $v" ;;
@@ -1035,6 +1038,7 @@ _ptmut() { # _ptmut IDX LABEL OLD NEW
   if ! err=$(edit1 "$d" "$PRB" "$@" 2>&1); then failed=$((failed+1)); echo "FAIL $l: mutation did not apply: $err"; return; fi
   out=$(DDB_TEST_FAILFAST=1 python3 -I -B "$d/scripts/tests/$PTT" --hermetic 2>&1); rc=$?   # dead at the first red test; the control runs every test
   if [ "$rc" != 0 ] && [[ $out == *"FAIL test_"* ]]; then ok=$((ok+1)); echo "RED  probe: $l -> $(grep -m1 '^FAIL' <<<"$out" | cut -c1-110)"; else failed=$((failed+1)); echo "FAIL $l: the suite stayed green or died without a named test: rc=$rc $(tail -n 2 <<<"$out")"; fi
+  [ "$rc" != 0 ] && [[ $out == *"FAIL test_"* ]] && echo "MUTATION-RED: probe $l"
 }
 ptmut() { cnt && return; idx=$((idx+1)); dispatch "probe $1" _ptmut "$idx" "$@"; }
 ptmut "the table is reported ACTIVE whatever its status" '1 if d.get("TableStatus") == "ACTIVE" else 0' '1'

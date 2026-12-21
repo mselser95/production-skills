@@ -43,8 +43,10 @@ mut() {
   local unit=$d/infra/ansible
   ( cd "$unit" && eval "$snippet" ) >/dev/null 2>&1
   if diff -rq "$work/pristine/infra" "$d/infra" >/dev/null 2>&1; then no "$name: mutation changed nothing"; return; fi
+  local _p0=$pass
   out=$(bash "$d/scripts/infra-ansible-check.sh" "$unit" 2>&1)
   if [[ $? -ne 0 && $out == *"$want"* ]]; then ok; else no "$name: expected RED with '$want', got: $(echo "$out" | head -n 2 | tr '\n' '|')"; fi
+  (( pass > _p0 )) && echo "MUTATION-RED: $name"
 }
 
 mut hostkey "host_key_checking must be True" "sed -i.bak 's/^host_key_checking = True/host_key_checking = False/' ansible.cfg && rm ansible.cfg.bak"

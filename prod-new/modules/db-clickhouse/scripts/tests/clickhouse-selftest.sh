@@ -707,8 +707,10 @@ def rn_case(name, setup, edits, want_rc0, text, calls, **kw):
     PENDING.append(lambda: _rn_report(name, f_.result()))
 def _rn_report(name, o):
     global ok, bad
+    _ok0 = ok
     if o == "killed": ok += 1
     else: print("FAIL runner case %r: %s" % (name, {"survived": "the edited runner still behaved right (the mutant SURVIVED)", "crashed": "the edited runner CRASHED instead of returning a normal different verdict", "control": "the shipped runner did not behave as required"}.get(o, o))); bad += 1
+    if ok > _ok0: print("MUTATION-RED: runner %s" % name)
 def rn_selfcheck():
     global ok, bad, would
     if COUNT_ONLY: would += 2; return
@@ -723,6 +725,7 @@ def _rn_self(o, o2):
     if o == "crashed": ok += 1
     else: print("FAIL runner harness self-check: an edit that makes an UNRELATED command fail was reported %r, not 'crashed' (a harness failure, never a kill)" % o); bad += 1
 for r, rule, name in roots:
+    _ok0 = ok
     rc, lines = res.get(r, ["?", []])
     if DUMP and rule:
         fl = [l for l in lines if l.startswith("FAIL " + rule + ":")]; print("DUMP\t%s\t%s" % (name, fl[0][len("FAIL " + rule + ": "):] if fl else "")); continue
@@ -736,6 +739,7 @@ for r, rule, name in roots:
         if DUMP: print("DUMP\t%s\t%s" % (name, next((l[len("FAIL " + rule + ": "):] for l in lines if l.startswith("FAIL " + rule + ":")), "")))
         elif chk_ref == want and (run_ref if want else run_acc) and (not want or (any(l.startswith("FAIL " + rule + ":") and MSG.get(name, "") in l for l in lines) and name in MSG and MSG[name] in pr.stderr)): ok += 1
         else: print("FAIL %r: check refused=%s policy+runner refused=%s, expected both %s (policy said %r, runner said %r)" % (name, chk_ref, run_ref, want, pr.stderr[:160], rr.stderr[:100])); bad += 1
+        if ok > _ok0 and want: print("MUTATION-RED: %s" % name)
         continue
     if rule is None:
         if rc == "0" and "FAIL 0" in lines: ok += 1
@@ -743,6 +747,7 @@ for r, rule, name in roots:
     elif any(l.startswith("FAIL " + rule + ":") and MSG.get(name, "") in l for l in lines) and rc == "1" and name in MSG: ok += 1
     elif DUMP: pass
     else: print("FAIL %r: rule %s did not go RED WITH ITS MESSAGE %r (rc %s, got %s)" % (name, rule, MSG.get(name), rc, sorted({l[:90] for l in lines if l.startswith("FAIL ") and l != "FAIL 0"})[:3])); bad += 1
+    if ok > _ok0 and rule is not None: print("MUTATION-RED: %s" % name)
 
 # keeps: a LEGITIMATE respelling of a quiet / firing exp_alerts must keep the FULL check green (serial: one check run each, counted like a case)
 def keep_case(name, mutate):
@@ -853,9 +858,11 @@ def mut_case(name, fname, text, edits, want_rc, want_text, crash_ok=False):
     PENDING.append(lambda: _mut_report(name, f_.result()))
 def _mut_report(name, o):
     global ok, bad
+    _ok0 = ok
     if o == "killed": ok += 1
     elif o != "anchor": print("FAIL mutation case %r: %s" % (name, {"survived": "the edited policy still judged the input the same way (the mutant SURVIVED)", "crashed": "the edited policy CRASHED (traceback / P-INTERNAL / rc 2) instead of returning a normal different verdict: that is not a kill", "nochange": "the edit changed nothing", "control": "the real policy did not give the expected verdict"}[o])); bad += 1
     else: bad += 1
+    if ok > _ok0: print("MUTATION-RED: policy %s" % name)
 def mut_selfcheck():
     """the harness itself: an edit that APPLIES but changes no behaviour must be reported as survived (else every row above could be a vacuous kill)"""
     global ok, bad, would
@@ -945,8 +952,10 @@ def cli_case(name, setup, pre, edits, check):
     PENDING.append(lambda: _cli_report(name, f_.result()))
 def _cli_report(name, o):
     global ok, bad
+    _ok0 = ok
     if o == "killed": ok += 1
     else: print("FAIL verdict case %r: %s" % (name, {"survived": "the edited policy still did the right thing (the mutant SURVIVED)", "crashed": "the edited policy CRASHED instead of returning a normal different verdict", "control": "the shipped policy did not do the required thing", "nochange": "the edit changed nothing"}.get(o, o))); bad += 1
+    if ok > _ok0: print("MUTATION-RED: verdict %s" % name)
 def cli_selfcheck():
     global ok, bad, would
     if COUNT_ONLY: would += 1; return
@@ -1084,15 +1093,19 @@ def conc_case(name, kind, edits, iters=200):
         if iters not in _shipped: _shipped[iters] = conc_round([], iters)
         w0 = _shipped[iters]
         if w0: print("FAIL concurrency case %r: the shipped policy did not do the required thing (%s)" % (name, w0)); bad += 1; return
+        _ok0 = ok
         if conc_round(edits, iters): ok += 1
         else: print("FAIL concurrency case %r: the edited policy still did the right thing in %d rounds (the mutant SURVIVED)" % (name, iters)); bad += 1
+        if ok > _ok0: print("MUTATION-RED: concurrency %s" % name[:60])
         return
     f = conc_lockheld if kind == "held" else conc_stale
     r0, x0 = f([])
     if not r0: print("FAIL concurrency case %r: the shipped policy did not do the required thing (rc=%s %r)" % (name, x0.returncode, x0.stderr[:160])); bad += 1; return
+    _ok1 = ok
     r1, _ = f(edits)
     if not r1: ok += 1
     else: print("FAIL concurrency case %r: the edited policy still did the right thing (the mutant SURVIVED)" % name); bad += 1
+    if ok > _ok1: print("MUTATION-RED: concurrency %s" % name[:60])
 NOLOCK = [("        if want: lk = take_lock(argv[2])\n", "        pass\n")]
 INPLACE = [('            tmp = argv[2] + ".tmp"\n', '            tmp = argv[2]\n')]
 EXCLLOCK = [("os.open(lp, os.O_RDWR | os.O_CREAT, 0o600)", "os.open(lp, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)")]

@@ -602,6 +602,7 @@ if [ -z "${ONLY_RULE:-}" ]; then
   lint_run=$((lint_run+1))   # the no-op self-check
   printf '%s\n' "$LINTMUT" > "$T/lintmut.txt"
   mend=0; while IFS= read -r mline; do
+    [[ $mline == "@+ RED  lint mutant "* ]] && echo "MUTATION-RED: lint mutant ${mline#@+ RED  lint mutant }"
     case $mline in "@+ "*) echo "${mline#@+ }"; ok=$((ok+1));; "@- "*) echo "${mline#@- }"; bad=$((bad+1));; "@END") mend=1;; *) echo "$mline";; esac   # a continuation line (a multi-line replacement) passes through
   done <<<"$(python3 -I -c "$LINTDRV" mutants "$LINT" "$MUTD" "$T" "$T/lintmut.txt" 2>&1)"
   [ "$mend" = 1 ] || { echo "FAIL lint: the mutant driver did not finish"; bad=$((bad+1)); }
@@ -683,6 +684,7 @@ for jf in "$T"/job.*; do
   if [ "$rule" = GREEN ]; then
     if [ "$rc" = 0 ] && grep -q '^FAIL 0$' <<<"$o"; then echo "GREEN $frag (no repin, no check edit)"; ok=$((ok+1)); else echo "FAIL GREEN $frag: an ordinary change is red: $(grep -m2 '^FAIL' <<<"$o" | tr '\n' ' ')"; bad=$((bad+1)); fi
   elif [ "$rc" != 0 ] && [ "$rc" != missing ] && grep -qF -- "$frag" <<<"$(grep -F "FAIL $rule:" <<<"$o")"; then echo "RED  $rule: $frag"; ok=$((ok+1))
+  [ "$rule" != GREEN ] && [ "$rc" != 0 ] && [ "$rc" != missing ] && grep -qF -- "$frag" <<<"$(grep -F "FAIL $rule:" <<<"$o")" && echo "MUTATION-RED: $rule $frag"
   else echo "FAIL $rule: expected '$frag' [$(head -c 80 "$T/cmd.$id")] got: $(grep -m1 '^FAIL' <<<"$o")"; bad=$((bad+1)); fi
 done
 for f in "$T"/r.*.bad; do [ -e "$f" ] && bad=$((bad+1)); done
@@ -694,6 +696,7 @@ if command -v git >/dev/null 2>&1 && [ -z "${ONLY_RULE:-}" ]; then
   ( cd "$T/g" && git add -f cassandra/secrets/cassandra_admin_password )
   g2=$(bash "$CHECK" ${MF[@]+"${MF[@]}"} --root "$T/g" --only SECRETS 2>&1)
   if grep -q 'FAIL SECRETS: .*is tracked by git' <<<"$g2"; then echo "RED  SECRETS: tracked secret in a git tree"; ok=$((ok+1)); else echo "FAIL SECRETS: tracked secret not caught: $(head -n 2 <<<"$g2")"; bad=$((bad+1)); fi
+  grep -q "FAIL SECRETS: .*is tracked by git" <<<"$g2" && echo "MUTATION-RED: tracked secret in a git tree"
 fi
 # the assembler never ships module.json: the shipped check (no --manifest) must pass on a copy without it
 if [ "${#MF[@]}" -gt 0 ] && [ -z "${ONLY_RULE:-}" ]; then
@@ -706,9 +709,12 @@ if [ "${#MF[@]}" -gt 0 ] && [ -z "${ONLY_RULE:-}" ]; then
   a=$(bash "$CHECK" --root "$T/mono" 2>&1); if grep -q '^FAIL 0$' <<<"$a"; then echo "PASS assembled monorepo: foreign files in a shared scripts/ are green"; ok=$((ok+1)); else echo "FAIL assembled monorepo: $(head -n 3 <<<"$a")"; bad=$((bad+1)); fi
   mkdir -p "$T/mono2"; cp -R "$T/mono/." "$T/mono2/"; printf '#!/bin/bash\n' > "$T/mono2/scripts/cassandra-extra.sh"
   a=$(bash "$CHECK" --root "$T/mono2" 2>&1); if grep -q 'FAIL PIN: scripts/cassandra-extra.sh is not pinned' <<<"$a"; then echo "RED  PIN: an own-prefixed extra script in an assembled monorepo (foreign scripts/cache-live.sh stays green)"; ok=$((ok+1)); else echo "FAIL PIN: extra own script accepted in a monorepo: $(head -n 2 <<<"$a")"; bad=$((bad+1)); fi
+  grep -q "FAIL PIN: scripts/cassandra-extra.sh is not pinned" <<<"$a" && echo "MUTATION-RED: own-prefixed extra script in monorepo"
   mkdir -p "$T/asm2"; cp -R "$T/asm/." "$T/asm2/"; printf '#!/bin/bash\n' > "$T/asm2/scripts/cassandra-extra.sh"
   a=$(bash "$CHECK" --root "$T/asm2" 2>&1); if grep -q 'FAIL PIN: scripts/cassandra-extra.sh is not pinned' <<<"$a"; then echo "RED  PIN: an own-prefixed extra script in an assembled single repo"; ok=$((ok+1)); else echo "FAIL PIN: extra own script accepted in a single repo: $(head -n 2 <<<"$a")"; bad=$((bad+1)); fi
+  grep -q "FAIL PIN: scripts/cassandra-extra.sh is not pinned" <<<"$a" && echo "MUTATION-RED: own-prefixed extra script in assembled repo"
   a=$(bash "$CHECK" --manifest --root "$T/mono" 2>&1); if grep -q 'FAIL TREE: unexpected file scripts/monorepo_check.py' <<<"$a"; then echo "RED  TREE: in the module tree (--manifest) a foreign scripts/ file is still refused"; ok=$((ok+1)); else echo "FAIL TREE: foreign scripts/ file accepted under --manifest"; bad=$((bad+1)); fi
+  grep -q "FAIL TREE: unexpected file scripts/monorepo_check.py" <<<"$a" && echo "MUTATION-RED: foreign scripts file in module tree"
 fi
 if [ -n "$LINT_PID" ]; then wait "$LINT_PID"; cat "$T/lint.out"; read -r lok lbad < "$T/lint.cnt" 2>/dev/null || { lok=0; lbad=1; echo "FAIL lint: the lint section did not finish"; }; ok=$((ok+lok)); bad=$((bad+lbad)); fi
 echo "$ok ok, $bad failed"
