@@ -40,6 +40,7 @@ mut() { # name sed-expr fixture-setup
   cp "$chk" "$S/m.sh"; sed -i.b "$2" "$S/m.sh"; cmp -s "$chk" "$S/m.sh" && { fail=$((fail+1)); echo "FAIL mutation $1 did not change the script"; return; }
   mk; eval "$3"; bash "$S/m.sh" --root "$S" --suites "$S/suites" --exempt "$S/ex" >"$S/o" 2>&1; rc=$?
   if [[ $rc -eq 1 ]]; then fail=$((fail+1)); echo "FAIL mutation $1 still RED (rule inert)"; else ok=$((ok+1)); fi
+  if [[ $rc -ne 1 ]]; then echo "MUTATION-RED: $1"; fi
 }
 mut no-case 's/print "FAIL NO-MUTATION-CASE \(.*\); bad++ }$/print "x" }/' 'printf "#!/bin/bash\necho hi\n" >"$S/a/z-selftest.sh"'
 mut comments-ignored "s/grep -vE '\^\[\[:space:\]\]\*#'/cat/" ': >"$S/ex"'

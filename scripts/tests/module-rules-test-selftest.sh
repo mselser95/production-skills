@@ -71,7 +71,9 @@ hole() { # name file old new want-regex   (a mutant run keeps only the case it a
   mktree "$r"
   edit "$f" "$3" "$4" || { fail "hole [$1]: the mutation did not apply (anchor missing)"; return; }
   go "$s" "$r"
+  local b0=$bad
   [ "$rc" -ne 0 ] && grep -Eq "^FAIL mod-beta: .*$5" <<<"$out" && [ "$(grep -c '^PASS ' <<<"$out")" -eq 2 ]; check "hole [$1]: non-zero, names mod-beta ($5), the others stay PASS" $? "rc=$rc $out"
+  if [ "$bad" -eq "$b0" ]; then echo "MUTATION-RED: hole $1"; fi
 }
 
 sel() { [ "$grp" = all ] || [ "$grp" = "$1" ]; }
@@ -222,6 +224,7 @@ for d in "$tmp"/m[0-9]*; do
   if [ -f "$d/anchor" ]; then fail "mutant anchor not found: $name"; continue; fi
   nb="$(grep -c '^FAIL ' "$d/out")"
   if [ "$nb" -gt 0 ]; then pass "mutant RED: $name ($nb cases)"; else fail "mutant stayed green: $name"; fi
+  if [ "$nb" -gt 0 ]; then echo "MUTATION-RED: $name"; fi
 done
 
 echo "$ok ok, $bad failed"

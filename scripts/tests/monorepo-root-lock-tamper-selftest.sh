@@ -90,6 +90,7 @@ sed -i.b 's/integrity: sha512-[^,]*, //' "$p/pnpm-lock.yaml"; rm -f "$p/pnpm-loc
 if grep -q 'integrity:' "$p/pnpm-lock.yaml"; then fail "mutant: the integrity was not stripped from the lockfile"
 elif tamper_caught "$p" "$tmp/store.m"; then fail "mutant: the detector reports a tampered tarball as caught although the lockfile carries no integrity (vacuous)"
 elif [ -f "$p/node_modules/tam/index.js" ] && grep -q 'module.exports = 4' "$p/node_modules/tam/index.js"; then pass "mutant: without the lockfile integrity the tampered tarball installs and the detector says NOT caught (the tamper cases can fail)"
+  echo "MUTATION-RED: lockfile-integrity-stripped"
 else fail "mutant: expected the tampered tarball to install without integrity" "$(tail -n 3 "$p/inst.log" | head -c 300)"; fi
 
 finish

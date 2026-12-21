@@ -198,8 +198,10 @@ red() { # red <label> <probe> <old> <new> [<old> <new>...]
   local label="$1" probe="$2"; shift 2
   mutate "$@" || { bad=$((bad+1)); echo "FAIL - mutation $label: ERROR (pattern did not apply)"; return; }
   case "$GREEN" in *" $probe "*) ;; *) if ! "$probe" "$MNEW"; then bad=$((bad+1)); echo "FAIL - mutation $label: probe $probe fails on the REAL installer"; return; fi; GREEN="$GREEN$probe " ;; esac
+  local ok0=$ok
   if "$probe" "$MUT"; then bad=$((bad+1)); echo "FAIL - mutation $label: GREEN (probe $probe cannot see it)"
   else ok=$((ok+1)); echo "ok   - mutation $label: RED [${SECONDS}s]"; fi
+  if (( ok > ok0 )); then echo "MUTATION-RED: $label"; fi
 }
 holds() { # holds <label> <probe> <old> <new>...: a defence-in-depth proof: with ONE layer broken the probe still holds (the next layer catches it)
   local label="$1" probe="$2"; shift 2

@@ -200,6 +200,7 @@ mutate_hit() { # $1 label, $2 sed expr, $3 flag that must disappear
   check "mutation applied exactly once: $1" 1 "$ch"
   local got; got=$(probe_hit "$MR/scripts/mutation-baseline.sh")
   case "$got" in *"$3"*) check "mutation $1 -> flag $3 goes RED" "gone" "still-$3 ($got)" ;; *) check "mutation $1 -> flag $3 goes RED" gone gone ;; esac
+  case "$got" in *"$3"*) ;; *) echo "MUTATION-RED: $1" ;; esac
 }
 mutate_hit "the cache count is not read" 's/^  if \[\[ -z "\$n" \&\& "\${1:-}" != "--write" \&\& -n "\$HIT_COUNTS" \]\]; then/  if false; then/' h
 mutate_hit "run id of the cache line not compared" 's/ \&\& \$4 == run \&\& \$3 / \&\& $3 /' o
@@ -250,6 +251,7 @@ mutate_red() { # $1 label, $2 sed expr, $3 flag that must disappear
   check "mutation applied exactly once: $1" 1 "$ch"
   local got; got=$(probe_red "$MR/scripts/mutation-baseline.sh")
   case "$got" in *"$3"*) check "mutation $1 -> flag $3 goes RED" "gone" "still-$3 ($got)" ;; *) check "mutation $1 -> flag $3 goes RED" gone gone ;; esac
+  case "$got" in *"$3"*) ;; *) echo "MUTATION-RED: $1" ;; esac
 }
 mutate_red "fall summary dropped" 's/^    FELL_SUM+=.*$/    :/' f
 mutate_red "missing summary dropped" 's/; MISS_SUM+="[^"]*"//' m
@@ -265,7 +267,9 @@ check "touched: a module suite outside the glob is not reported NEW" "0 no" "$(r
 check "touched: a suite inside the glob without a row is still REFUSED" "1 yes" "$(run_touched "$TMP/t-in.tsv") $(grep -q 'NEW  *inscope-selftest.sh' "$TMP/tout" && echo yes || echo no)"
 cp "$MB" "$TMP/mb-noscope.sh"; sed -i.bak 's/^    in_scope "\$tsuite" || continue.*$/    :/' "$TMP/mb-noscope.sh"
 check "mutation applied exactly once: scope filter dropped" 1 "$(diff "$MB" "$TMP/mb-noscope.sh" | grep -c '^>')"
+f0=$FAILED
 check "mutation scope filter dropped -> the module-suite case goes RED" "1" "$(run_touched "$TMP/t-out.tsv" "$TMP/mb-noscope.sh")"
+if (( FAILED == f0 )); then echo "MUTATION-RED: scope filter dropped"; fi
 
 if (( FAILED > 0 )); then echo "mutation-baseline selftest: $FAILED of $CASES case(s) FAILED"; exit 1; fi
 echo "mutation-baseline selftest: $CASES case(s) passed"

@@ -30,8 +30,10 @@ mutate() { # <marker> <from> <to> <outfile>
 }
 check "mutation 1 applies (cancelled counted as red)" changed "$(mutate MUTATE-RED '"startup_failure"}' '"startup_failure", "cancelled"}' "$T/m1.py")"
 py "$T/m1.py" selftest > "$T/m1.log" 2>&1; [[ $? -eq 1 ]] && r=red || r=GREEN; check "mutation 1: cancelled counted as red -> selftest RED" red "$r"
+if [[ $r == red ]]; then echo "MUTATION-RED: cancelled-counted-as-red"; fi
 check "mutation 2 applies (cancelled counted as service time)" changed "$(mutate MUTATE-SERVICE '"timed_out"}' '"timed_out", "cancelled"}' "$T/m2.py")"
 py "$T/m2.py" selftest > "$T/m2.log" 2>&1; [[ $? -eq 1 ]] && r=red || r=GREEN; check "mutation 2: cancelled counted as service -> selftest RED" red "$r"
+if [[ $r == red ]]; then echo "MUTATION-RED: cancelled-counted-as-service"; fi
 
 echo "$CASES cases, $FAILED failed"
 [[ $FAILED -eq 0 ]]

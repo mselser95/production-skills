@@ -153,6 +153,7 @@ nw_mutant_unit() { dispatch _nw_mutant_unit "$@"; }
 pgreen() { dispatch _pgreen; }
 # _is <name> <rc> <command...>: the command exits <rc>
 _is() { local name="$1" want="$2" rc; shift 2; "$@" >"$tmp/out" 2>&1; rc=$?
+  local b0=$bad; trap 'if (( bad == b0 )); then case "$name $*" in mutant*|*" vrcf_mutated"*) emit "MUTATION-RED: $name" ;; esac; fi; trap - RETURN' RETURN
   if [[ $rc -eq $want ]]; then pass "$name"; else fail "$name" "exit $rc, want $want: $(head -c 240 "$tmp/out")"; fi; }
 
 WF=".github/workflows/monorepo-ci.yml"
@@ -1627,6 +1628,7 @@ for nu in "database couchdb mongo" "cache valkey redis" "broker activemq kafka" 
   is "assembler: an unknown language under kind $nk ($nl) is refused (exit non-zero, named)" 0 asm_unknown "$asm" "$nk" "$nl" "$np"
 done
 _amut() { local name="$1" old="$2" new="$3" chk="$4"; shift 4; local a; a="$(asmv)"
+  local b0=$bad; trap 'if (( bad == b0 )); then emit "MUTATION-RED: $name"; fi; trap - RETURN' RETURN
   if ! ctl "$chk" "$asm" "$@"; then fail "control for assembler mutant: $name" "${CTL_WHY:-the unmutated assembler fails the check}"; return; fi
   if ! "$py" -I -B - "$a" "$old" "$new" <<'E'
 import sys
@@ -1812,6 +1814,7 @@ vrcf_mutated_for() { local victim="$1" v="$tmp/vmods" f; local -a files=(service
   vrcf_pin "$2" "$v"; }
 is "VERIFY_RUNS_CHECK_FAST is pinned against the real unit Makefiles (every listed language's verify depends on check-fast)" 0 vrcf_pin "$R" "$mods"
 _nw_mutant_unit() { local name="$1" old="$2" new="$3" a="$tmp/nwu-script.sh"; cp "$mods/service-node/scripts/service-node-check.sh" "$a"
+  local b0=$bad; trap 'if (( bad == b0 )); then emit "MUTATION-RED: $name"; fi; trap - RETURN' RETURN
   "$py" -I -B - "$a" "$old" "$new" <<'E' || { fail "unit mutant: $name" "the edit changed nothing"; return; }
 import sys
 p, old, new = sys.argv[1:4]; s = open(p).read()
@@ -1838,6 +1841,7 @@ r="$(mkinv link "$(svc linked "services/linked")")"; mkdir -p "$r/real"; ln -s .
 mi=0
 # mut <name> <file-in-module> <old> <new> <check-fn> [args...]: the check must pass before the edit and fail after
 _mut() { local name="$1" f="$2" old="$3" new="$4" chk="$5"; shift 5; mi=$((mi + 1)); local m="$tmp/mut$mi"
+  local b0=$bad; trap 'if (( bad == b0 )); then emit "MUTATION-RED: $name"; fi; trap - RETURN' RETURN
   cpmod "mut$mi"
   if ! ctl "$chk" "$m" "$@"; then fail "control for mutant: $name" "${CTL_WHY:-the unmutated copy fails the check}"; return; fi
   if ! "$py" -I -B - "$m/$f" "$old" "$new" <<'E'
@@ -1881,6 +1885,7 @@ concurrency" static
 mut "the run step has no failing default branch (an unknown language is skipped)" "$WF" '*) echo "::error::unit $UNIT_PATH: language '"'"'$LANGUAGE'"'"' has no branch in this workflow"; exit 1;;' '*) :;;' runstep
 # mutn <pattern> ...: like mut, and the RED output must also match the pattern (the finding names the thing)
 _mutn() { local pat="$1"; shift; mi=$((mi + 1)); local m="$tmp/mut$mi" name="$1" f="$2" old="$3" new="$4" chk="$5"; shift 5
+  local b0=$bad; trap 'if (( bad == b0 )); then emit "MUTATION-RED: $name"; fi; trap - RETURN' RETURN
   cpmod "mut$mi"
   if ! ctl "$chk" "$m" "$@"; then fail "control for mutant: $name" "${CTL_WHY:-the unmutated copy fails the check}"; return; fi
   if ! "$py" -I -B -c 'import sys
@@ -1891,6 +1896,7 @@ sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m
   if [[ $rc -eq 0 ]]; then fail "mutant: $name" "still GREEN after the edit"; elif ! grep -Eq -- "$pat" <<<"$out"; then fail "mutant: $name" "RED but the output lacks /$pat/: $(head -c 200 <<<"$out")"; else pass "mutant: $name -> RED naming it (control GREEN)"; fi; }
 # parity checks over a scratch prod-new tree edited in place: pmut <name> <pattern> <file-in-pn> <old> <new>
 _pmut() { local name="$1" pat="$2" f="$3" old="$4" new="$5"; mi=$((mi + 1)); local d; d="$(pn_real "m$mi")"
+  local b0=$bad; trap 'if (( bad == b0 )); then emit "MUTATION-RED: $name"; fi; trap - RETURN' RETURN
   ctl parity "$R" "$PN" || { fail "control for mutant: $name" "${CTL_WHY:-the unmutated tree fails parity}"; return; }
   if ! "$py" -I -B -c 'import sys
 p, old, new = sys.argv[1:4]
