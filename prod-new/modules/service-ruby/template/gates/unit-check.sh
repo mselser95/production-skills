@@ -113,7 +113,7 @@ PINS = {
     "gates/coverage_floor.rb": "efacbf606a4b401028289eb6715cec107d72c797d2239a200fc1f84156c19fe3",
     "gates/image-lock.sh": "69f16b35807625a07fb1a5bc90d77e485ba37f917c9e1f0e244a7caedc0c9c30",
     "gates/in-ruby.sh": "55b8d480fe25a98b0229c92c8a8efca7db7cd6acd4f1332489b8cc16c54da193",
-    "gates/live.sh": "64dd94a157834788ed119e025e720c1c52c21d5e85241b6a5e72850d8679cf2f",
+    "gates/live.sh": "ff505fbaac7034def7416a2f9ad66e87bb43e2e34b76722197a00e286ffd26bc",
     "gates/run_tests.rb": "7364705e96060f8171ff2e4f35768de9b05a8e06ee1adb51a07936040fb761c1",
     "gates/test_allowlist.rb": "4c2b8957a62add4df168b875cb1755cdd23dfb20c6195da36d9573bee0ae977f",
     "image.lock": "455b392d6a35f048813a7e897f031ef8b630b04ad142b095a97933a4c169e456",

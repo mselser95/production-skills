@@ -1,24 +1,3 @@
 # gate-hygiene-fitness ratchet: findings that pre-date the default scope widening (2026-12-21). Only shrinks.
 # file<TAB>RULE<TAB>hash<TAB>reason; hash = first 12 hex of git hash-object over the offending line, leading whitespace trimmed.
 benchmarks/eval/corpus/prod-incident/_lib/grade_traps-selftest.sh	GREPQ-UNDER-PIPEFAIL	d55239c0f65f	pre-existing, owner approval needed to fix
-prod-new/modules/db-oracle/oracle/bootstrap/backup.sh	BARE-GREP-UNDER-SET-E	0551f6586876	pre-existing, owner approval needed to fix
-prod-new/modules/db-oracle/oracle/bootstrap/migrate.sh	GREPQ-UNDER-PIPEFAIL	cde4f7142d84	pre-existing, owner approval needed to fix
-prod-new/modules/db-sqlserver/sqlserver/bootstrap/migrate.sh	GREPQ-UNDER-PIPEFAIL	8f8eb98eb130	pre-existing, owner approval needed to fix
-prod-new/modules/mobile-flutter/apps/mobile-flutter/gates/audit.sh	GREPQ-UNDER-PIPEFAIL	c164fdd319d7	pre-existing, owner approval needed to fix
-prod-new/modules/mobile-flutter/apps/mobile-flutter/gates/audit.sh	GREPQ-UNDER-PIPEFAIL	82f030d42a65	pre-existing, owner approval needed to fix
-prod-new/modules/mobile-flutter/apps/mobile-flutter/gates/audit.sh	GREPQ-UNDER-PIPEFAIL	841de1f666d8	pre-existing, owner approval needed to fix
-prod-new/modules/mobile-flutter/apps/mobile-flutter/gates/in-flutter.sh	GREPQ-UNDER-PIPEFAIL	4d69a0311aa8	pre-existing, owner approval needed to fix
-prod-new/modules/mobile-flutter/apps/mobile-flutter/gates/in-flutter.sh	GREPQ-UNDER-PIPEFAIL	3cecca72229f	pre-existing, owner approval needed to fix
-prod-new/modules/mobile-flutter/apps/mobile-flutter/gates/in-flutter.sh	GREPQ-UNDER-PIPEFAIL	6ce666bde782	pre-existing, owner approval needed to fix
-prod-new/modules/mobile-flutter/apps/mobile-flutter/gates/in-flutter.sh	GREPQ-UNDER-PIPEFAIL	00a451797c7a	pre-existing, owner approval needed to fix
-prod-new/modules/mobile-flutter/apps/mobile-flutter/gates/in-flutter.sh	GREPQ-UNDER-PIPEFAIL	70f87ef35948	pre-existing, owner approval needed to fix
-prod-new/modules/mobile-flutter/apps/mobile-flutter/gates/in-flutter.sh	GREPQ-UNDER-PIPEFAIL	586293621f53	pre-existing, owner approval needed to fix
-prod-new/modules/mobile-flutter/apps/mobile-flutter/gates/in-flutter.sh	GREPQ-UNDER-PIPEFAIL	eca10fd7adb4	pre-existing, owner approval needed to fix
-prod-new/modules/mobile-flutter/apps/mobile-flutter/gates/in-flutter.sh	GREPQ-UNDER-PIPEFAIL	6c8a4ddb2307	pre-existing, owner approval needed to fix
-prod-new/modules/mobile-flutter/apps/mobile-flutter/gates/in-flutter.sh	GREPQ-UNDER-PIPEFAIL	c6376f5aa6ba	pre-existing, owner approval needed to fix
-prod-new/modules/mobile-swift/apps/mobile-swift/gates/in-swift.sh	GREPQ-UNDER-PIPEFAIL	c164fdd319d7	pre-existing, owner approval needed to fix
-prod-new/modules/mobile-swift/apps/mobile-swift/gates/in-swift.sh	GREPQ-UNDER-PIPEFAIL	354f5a60a1eb	pre-existing, owner approval needed to fix
-prod-new/modules/service-dotnet/template/gates/canary.sh	GREPQ-UNDER-PIPEFAIL	ed3d07ed8625	pre-existing, owner approval needed to fix
-prod-new/modules/service-dotnet/template/gates/in-dotnet.sh	GREPQ-UNDER-PIPEFAIL	c164fdd319d7	pre-existing, owner approval needed to fix
-prod-new/modules/service-node/template/gates/lanes-cover.sh	GREPQ-UNDER-PIPEFAIL	1197ed301470	pre-existing, owner approval needed to fix
-prod-new/modules/service-ruby/template/gates/live.sh	PREFIX-ASSIGN-EXPAND	88b7cc8897fe	pre-existing, owner approval needed to fix

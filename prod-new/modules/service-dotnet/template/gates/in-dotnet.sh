@@ -11,7 +11,7 @@ case "$native" in 0|1) ;; *) echo "in-dotnet: DOTNET_NATIVE must be 0 or 1" >&2;
 net="${DOTNET_NETWORK:-bridge}"
 case "$net" in bridge|none) ;; *) echo "in-dotnet: DOTNET_NETWORK must be bridge or none" >&2; exit 2 ;; esac
 image="$(sed -n 's/^SDK_IMAGE=\(.*\)$/\1/p' "$unit/image.lock")"
-if ! printf '%s' "$image" | grep -Eq '^[a-z0-9][a-z0-9./_:-]*@sha256:[0-9a-f]{64}$'; then
+if ! grep -Eq '^[a-z0-9][a-z0-9./_:-]*@sha256:[0-9a-f]{64}$' <<<"$image"; then
   echo "in-dotnet: SDK_IMAGE in image.lock is not pinned by sha256 digest" >&2; exit 2
 fi
 if [ "$native" = 1 ]; then

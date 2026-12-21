@@ -37,7 +37,8 @@ dp() {
   LASTDP=$out; [ -z "$pw" ] || LASTDP=${out//"$pw"/<redacted>}
   [ "$rc" -eq 0 ] || return 1
   if grep -qE '^ORA-' <<<"$out"; then return 1; fi
-  grep -qE 'successfully completed' <<<"$out"
+  if grep -qE 'successfully completed' <<<"$out"; then return 0; fi
+  return 1
 }
 drop_scratch() { # the only user drop in this module's scripts
   local n=$1

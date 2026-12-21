@@ -21,7 +21,7 @@ out="$(dotnet test Svc.slnx -c Release 2>&1)"; rc=$?
 set -e
 rm -rf "$work"
 if [ "$rc" = 0 ]; then echo "canary: RED the test run cannot fail: the suite stayed green with a broken core" >&2; exit 1; fi
-if ! printf '%s\n' "$out" | grep -Eq '^(Failed!|Failed: )|Failed!  - Failed:'; then
+if ! grep -Eq '^(Failed!|Failed: )|Failed!  - Failed:' <<<"$out"; then
   printf '%s\n' "$out" | tail -n 15 >&2; echo "canary: RED the broken copy failed, but not as a test failure (restore or build error?)" >&2; exit 1
 fi
 echo "canary: ok (the suite fails on a broken core)"

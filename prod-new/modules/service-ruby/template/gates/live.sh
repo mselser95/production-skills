@@ -57,7 +57,7 @@ echo "image size: $(docker image inspect "$tag" --format '{{.Size}}') bytes"
 token="live-token-0123456789abcdef"
 run_fg docker run -d --cidfile "$cidd/cid" --cpus 1 --memory 512m --pids-limit 200 --read-only --tmpfs /tmp:mode=1777,size=64m \
   --cap-drop ALL --security-opt no-new-privileges -e SVC_WRITE_TOKEN="$token" -e SVC_DRAIN_DELAY=3 "$tag" >/dev/null
-cid="$(cat "$cidd/cid")"
+cid="$(cat "${cidd}/cid")"
 [[ $cid =~ ^[0-9a-f]{64}$ ]] || { echo "live: the runtime wrote no container id" >&2; exit 1; }
 # the container is probed from inside (no published port): a Ruby one-liner as the image's own user
 probe() { docker exec "$cid" ruby -rnet/http -rjson -e "$1"; }
