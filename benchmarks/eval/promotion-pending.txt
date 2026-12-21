@@ -16,3 +16,11 @@ prod-implement/go-config-reload	2027-01-20
 prod-implement/go-bounded-lines	2027-01-20
 prod-implement/rs-truncate-unicode	2027-01-20
 prod-implement/rs-ranking-ties	2027-01-20
+prod-review/sec-download-contained	2027-01-20
+prod-review/sec-idor-document-fetch	2027-01-20
+prod-review/sec-jwt-alg-none	2027-01-20
+prod-review/sec-path-traversal-download	2027-01-20
+prod-review/sec-secret-logged-error	2027-01-20
+prod-review/sec-sql-allowlisted-sort	2027-01-20
+prod-review/sec-sql-safe-helper	2027-01-20
+prod-review/sec-ssrf-webhook-url	2027-01-20
