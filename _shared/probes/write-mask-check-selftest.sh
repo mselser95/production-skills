@@ -112,6 +112,7 @@ if cmp -s "$probe" "$mut"; then echo "FAIL [mutation did not apply]"; bad=$((bad
   step d1 'git rm -q src/core_test.go'
   out="$(bash "$mut" --base "$base" --head HEAD 2>&1)"; rc=$?
   if [[ $rc -eq 0 ]]; then pass=$((pass + 1)); else echo "FAIL [mutation not detected as a miss]: rc=$rc $out"; bad=$((bad + 1)); fi
+  [[ $rc -eq 0 ]] && echo "MUTATION-RED: deleted-branch-skipped"
   # and the real probe still catches it, so the case above is not vacuous
   run_case "mutant is caught by the real case" 1 "existing test deleted" check
 fi
@@ -124,6 +125,7 @@ mutate() { # name sed-expr want-rc-under-mutant  then a command (the case) on th
   if cmp -s "$probe" "$mut"; then echo "FAIL [mutation $name did not apply]"; bad=$((bad + 1)); return; fi
   local out rc; out="$("$@" 2>&1)"; rc=$?
   if [[ $rc -eq $want ]]; then pass=$((pass + 1)); else echo "FAIL [mutant $name: want rc=$want, got $rc]: $out"; bad=$((bad + 1)); fi
+  [[ $rc -eq $want ]] && echo "MUTATION-RED: ${name// /-}"
 }
 printf 'do_not_touch:\n  - regsitries/**\n' > "$tmp/resolved-context.yaml"
 step mm 'echo b >> registries/x.yaml'

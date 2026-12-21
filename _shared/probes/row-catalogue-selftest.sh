@@ -173,9 +173,13 @@ grep -v 'row-catalogue' "$ROOT/scripts/evidence-record.sh" > "$T/er.mut"
 sed 's/^POST_IDS=(/POST_IDS=(row-catalogue /' "$ROOT/scripts/evidence-record.sh" > "$T/er.post"
 sed 's/^AGG_IDS=(.*$/&\nPOST_IDS+=(row-catalogue)/' "$ROOT/scripts/evidence-record.sh" > "$T/er.append"
 if mk_calls_runner "$T/Makefile.mut"; then fail "mutation wiring-makefile: NOT caught"; else ok=$((ok+1)); echo "ok   mutation wiring-makefile: RED (Makefile copy that does not call the runner is refused)"; fi
+mk_calls_runner "$T/Makefile.mut" || echo "MUTATION-RED: wiring-makefile"
 if er_lists_gate "$T/er.mut"; then fail "mutation wiring-gates-array: NOT caught"; else ok=$((ok+1)); echo "ok   mutation wiring-gates-array: RED (GATES copy without the entry is refused)"; fi
+er_lists_gate "$T/er.mut" || echo "MUTATION-RED: wiring-gates-array"
 if er_main_gate "$T/er.post"; then fail "mutation wiring-group: NOT caught"; else ok=$((ok+1)); echo "ok   mutation wiring-group: RED (row-catalogue moved out of the main group is refused)"; fi
+er_main_gate "$T/er.post" || echo "MUTATION-RED: wiring-group"
 if er_main_gate "$T/er.append"; then fail "mutation wiring-group-append: NOT caught"; else ok=$((ok+1)); echo "ok   mutation wiring-group-append: RED (a later POST_IDS+=(row-catalogue) moves it out of main and the recorder says so)"; fi
+er_main_gate "$T/er.append" || echo "MUTATION-RED: wiring-group-append"
 cmp -s "$T/er.append" "$ROOT/scripts/evidence-record.sh" && fail "mutation wiring-group-append: the sed did not change the recorder (ERROR)"
 
 # 14. mutations: a scratch copy of the gate with ONE check removed must be caught
@@ -186,6 +190,7 @@ mutant() { # <name> <sed-expr> <case-dir-prepared-by-caller> <want-rc-of-origina
   out="$(bash "$m" "$dir/probe.sh" "$dir/rows.d" 2>&1)"; rc=$?
   if [[ "$rc" == "$want" && "$out" == *"$sub"* ]]; then fail "mutation $name: NOT caught (mutant still behaves like the gate: rc=$rc)"
   else ok=$((ok+1)); echo "ok   mutation $name: RED (mutant gave rc=$rc; the real gate gives rc=$want with [$sub])"; fi
+  [[ "$rc" == "$want" && "$out" == *"$sub"* ]] || echo "MUTATION-RED: $name"
 }
 NOP='s/function bad(m) {/function nop(m) {} function bad(m) {/'
 mutant missing-id-check "s/if (!hit) bad(/if (!hit) nop(/;$NOP" "$T/missing" 1 'MISSING'

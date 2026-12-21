@@ -29,6 +29,7 @@ expect_red() { # rule label
   local out; out="$(run)"; total=$((total + 1))
   if grep -q "^FAIL $1:" <<<"$out"; then pass=$((pass + 1)); echo "RED   $1  ($2)"
   else bad=$((bad + 1)); echo "NOT-RED $1  ($2)"; echo "$out" | tail -3; fi
+  grep -q "^FAIL $1:" <<<"$out" && echo "MUTATION-RED: $1/$2"
 }
 mut() { reg_ "$1 $2" || return 0; reset; rep "$3" "$4" "$5"; expect_red "$1" "$2"; } # rule label file old new
 

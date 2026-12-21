@@ -86,6 +86,7 @@ mut() { # mut <name> <TAG> <mutation function name> [env assignment]
   restore
   if [ $rc -ne 0 ] && printf '%s' "$o" | grep -q "^FAIL $2:"; then red=$((red+1)); say "RED      $1 -> $(printf '%s' "$o" | grep -m1 "^FAIL $2:" | cut -c1-110)"
   else bad=$((bad+1)); say "NOT-RED  $1 (wanted FAIL $2, rc=$rc, got: $(printf '%s' "$o" | tail -n 2 | tr '\n' '|' | cut -c1-160))"; fi
+  [ $rc -ne 0 ] && printf '%s' "$o" | grep -q "^FAIL $2:" && say "MUTATION-RED: $1"
 }
 
 gmut() { # gmut <name> <section> <mutation function>: an HONEST variant; the check must stay GREEN (the control of a RED rule)
