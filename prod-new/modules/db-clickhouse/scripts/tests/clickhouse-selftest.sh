@@ -983,7 +983,7 @@ CLI_OK = lambda rc, e, o_, vf, pol, md: rc == 0 and os.path.exists(vf) and open(
 NO_VERDICT = lambda want_rc, text="": (lambda rc, e, o_, vf, pol, md: rc == want_rc and text in e and not os.path.exists(vf) and not os.path.exists(vf + ".tmp"))
 CLI_CASES = [
  ("verdict: a clean directory exits 0 and writes exactly the verdict (policy sha256, then sha256 + name per file), replacing a stale one", s_none, [], [("            os.replace(tmp, argv[2])\n", "            pass\n")], CLI_OK),
- ("verdict: it is renamed into place, never written in place", s_none, [("            os.replace(tmp, argv[2])\n", "            print('MID', open(argv[2]).read().startswith('stale')); os.replace(tmp, argv[2])\n")], [('            tmp = argv[2] + ".tmp"\n', '            tmp = argv[2]\n')], lambda rc, e, o_, vf, pol, md: rc == 0 and "MID True" in o_),
+ ("verdict: it is renamed into place, never written in place", s_none, [("            os.replace(tmp, argv[2])\n", "            print('MID', open(argv[2]).read().startswith('stale')); os.replace(tmp, argv[2])\n")], [('            tmp = write_temp(argv[2], verdict_text(digests, names, facts["statements"]))\n', '            tmp = argv[2]; open(tmp, "w", encoding="utf-8").write(verdict_text(digests, names, facts["statements"]))\n')], lambda rc, e, o_, vf, pol, md: rc == 0 and "MID True" in o_),
  ("verdict: it names the policy file's own bytes", s_none, [], [('me = hashlib.sha256(fh.read()).hexdigest()', 'me = "0" * 64')], CLI_OK),
  ("verdict: every line carries statements=1 (the count the policy's lexer found)", s_none, [], [('"%s  %s  statements=%d\\n" % (digests[f], f, counts.get(f, 0))', '"%s  %s\\n" % (digests[f], f)')], CLI_OK),
  ("verdict: it hashes the bytes that were classified", s_none, [], [("digests[f] = hashlib.sha256(raw).hexdigest()", 'digests[f] = hashlib.sha256(b"").hexdigest()')], CLI_OK),
@@ -1115,7 +1115,7 @@ def conc_case(name, kind, edits, iters=200):
     else: print("FAIL concurrency case %r: the edited policy still did the right thing (the mutant SURVIVED)" % name); bad += 1
     if ok > _ok1: print("MUTATION-RED: concurrency %s" % name[:60])
 NOLOCK = [("        if want: lk = take_lock(argv[2])\n", "        pass\n")]
-INPLACE = [('            tmp = argv[2] + ".tmp"\n', '            tmp = argv[2]\n')]
+INPLACE = [('            tmp = write_temp(argv[2], verdict_text(digests, names, facts["statements"]))\n', '            tmp = argv[2]; open(tmp, "w", encoding="utf-8").write(verdict_text(digests, names, facts["statements"]))\n')]
 EXCLLOCK = [("os.open(lp, os.O_RDWR | os.O_CREAT, 0o600)", "os.open(lp, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)")]
 CONC_CASES = [
  ("policy: two runs released together 200 times never share the classify-and-write, each exits 0 and the verdict is the whole expected one (the lock is what serializes them)", "round", NOLOCK),
