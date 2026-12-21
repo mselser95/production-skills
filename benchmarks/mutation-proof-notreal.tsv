@@ -2,3 +2,6 @@
 _shared/probes/acceptance-coverage-selftest.sh	"mutation:" is a spec field; the only related case drops it from a fixture, it does not mutate the gate under test
 _shared/probes/non-vacuity-selftest.sh	tests classify_mutation_result on canned strings; no planted change to the gate under test
 _shared/probes/probe-false-fail-selftest.sh	its registry fixtures carry mutation patches that the probe applies; the suite itself plants no change in the gate under test
+scripts/tests/changeset-check-selftest.sh	its "mutant:" cases feed bad changeset inputs (lines 53-70, 85-119) to the real checker; no planted change to the gate under test
+scripts/tests/ci-mutation-shard-selftest.sh	its "mutants" are fake suites that exercise the shard planner (lines 55-65); no planted change to scripts/ci-mutation-shard.sh
+scripts/tests/doctor-selftest.sh	its only match is req() (line 56), which breaks the environment fixture, not scripts/doctor.sh; DOCTOR_SCRIPT (line 6) runs a mutant copy only from outside the suite
