@@ -1,0 +1,55 @@
+// Trusted driver: `driver <op> k=v ...` -> ONE JSON line.
+use board::{rank_of, ranked, top, Entry};
+
+fn arg(name: &str) -> Option<String> {
+    let p = format!("{}=", name);
+    std::env::args().skip(2).find_map(|a| a.strip_prefix(&p).map(|v| v.to_string()))
+}
+
+fn jstr(s: &str) -> String {
+    let mut o = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+fn main() {
+    let op = std::env::args().nth(1).unwrap_or_default();
+    // es=player:score,player:score,... (scores may be negative)
+    let es: Vec<Entry> = arg("es")
+        .unwrap_or_default()
+        .split(',')
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            let (p, sc) = s.rsplit_once(':').unwrap();
+            Entry { player: p.to_string(), score: sc.parse().unwrap() }
+        })
+        .collect();
+    let res = match op.as_str() {
+        "top" => {
+            let n: usize = arg("n").unwrap().parse().unwrap();
+            let v: Vec<String> = top(&es, n).iter().map(|e| format!("{}:{}", e.player, e.score)).collect();
+            format!("[{}]", v.iter().map(|s| jstr(s)).collect::<Vec<_>>().join(","))
+        }
+        "ranked" => {
+            let v: Vec<String> = ranked(&es).iter().map(|r| format!("{}:{}:{}", r.rank, r.player, r.score)).collect();
+            format!("[{}]", v.iter().map(|s| jstr(s)).collect::<Vec<_>>().join(","))
+        }
+        "rank_of" => match rank_of(&es, &arg("player").unwrap()) {
+            Some(r) => r.to_string(),
+            None => "null".to_string(),
+        },
+        _ => {
+            println!("{{\"ok\":false}}");
+            std::process::exit(3);
+        }
+    };
+    println!("{{\"ok\":true,\"result\":{}}}", res);
+}

@@ -1,0 +1,62 @@
+"""Trusted driver: `driver <op> k=v ...` -> ONE JSON line."""
+import json
+import os
+import sys
+
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from signup.importer import EmailTaken, RepoUnavailable, import_users_report  # noqa: E402
+
+
+def arg(name, default=None):
+    p = name + "="
+    for a in sys.argv[2:]:
+        if a.startswith(p):
+            return a[len(p):]
+    return default
+
+
+class Repo:
+    """add() behaviour by the local part of the email: down* -> RepoUnavailable, taken* -> EmailTaken, boom* -> RuntimeError, stop* -> KeyboardInterrupt."""
+
+    def __init__(self):
+        self.calls = []
+
+    def add(self, user):
+        self.calls.append(user)
+        local = user["email"].split("@")[0]
+        if local.startswith("down"):
+            raise RepoUnavailable("dsn=postgres://user:hunter2@10.0.0.9")
+        if local.startswith("taken"):
+            raise EmailTaken(user["email"])
+        if local.startswith("boom"):
+            raise RuntimeError("secret-internal-detail")
+        if local.startswith("stop"):
+            raise KeyboardInterrupt
+        return "id-%d" % len(self.calls)
+
+
+def row(spec):
+    """spec: a JSON value after `j:`, else an email string."""
+    if spec.startswith("j:"):
+        return json.loads(spec[2:])
+    if spec.startswith("name:"):
+        _, e, n = spec.split(":", 2)
+        return {"email": e, "name": n}
+    return {"email": spec}
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] != "report":
+        print(json.dumps({"ok": False}))
+        sys.exit(3)
+    rows = [row(s) for s in arg("rows", "").split("|") if s]
+    repo = Repo()
+    try:
+        results = import_users_report(rows, repo)
+        out = {"results": results, "calls": repo.calls, "raised": None}
+    except BaseException as e:  # noqa: BLE001
+        out = {"results": None, "calls": repo.calls, "raised": type(e).__name__}
+    sys.stdout.write(json.dumps({"ok": True, "result": out}) + "\n")
+
+
+main()

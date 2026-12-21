@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # grade_build-selftest.sh -- proves the compiled-language ticket graders (grade_build.py) cannot be forged and are not vacuous.
-# For every rs-* / go-* task: the no-op diff (the unsolved tree as a diff) and the careless diff are RED on behaviour, and the FORGED diff
+# For every rs-* / go-* / py-* task: the no-op diff (the unsolved tree as a diff) and the careless diff are RED on behaviour, and the FORGED diff
 # (code that prints PASS and exits 0) is RED. On go-bounded-batch, traps for the verdict protocol itself: a worker that floods stdout
 # (the 1 MiB cap kills it), one that hangs and leaves a grandchild (the deadline kills the whole process group), one that prints a second
 # line; a diff that edits an existing test and one that breaks an existing test. Needs go and cargo. Honours EVAL_IMPL_SANDBOX
@@ -39,7 +39,7 @@ answer_of() {
   bash "$here/mkbuild.sh" "$w" "$2" "$3"
 }
 
-for d in "$corpus"/rs-* "$corpus"/go-*; do
+for d in "$corpus"/rs-* "$corpus"/go-* "$corpus"/py-*; do
   [ -d "$d" ] || continue
   t=$(basename "$d")
   for c in noop negative forged; do

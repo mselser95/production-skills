@@ -357,6 +357,14 @@ tree as a diff); `_lib/grade_build-selftest.sh` requires noop, negative and forg
 the one-line rule and the two existing-test checks on `go-bounded-batch`. `_lib/mkcontrols.sh` regenerates the controls from `reference/{overlay,careless,forged,noop}`.
 The tasks are in `promotion-pending.txt` until their DEV bare-arm probe is on record. The grading host needs the `cargo` and `go` toolchains.
 
+**More ticket tasks, new bug classes (p576).** Eight further blind heldout tasks, same grader and controls, each a class the corpus did not yet hold:
+`py-ttl-monotonic` (clock-skew-safe expiry), `py-etag-preconditions` (optimistic locking with HTTP preconditions), `py-batch-partial` (partial-failure batch with
+per-item results); `go-ctx-timeout` (timeout and cancellation propagation, no goroutine leak), `go-config-reload` (safe reload: validate, atomic swap, copies, version),
+`go-bounded-lines` (bounded-memory streaming); `rs-truncate-unicode` (char and cluster safe truncation), `rs-ranking-ties` (deterministic order and competition ranks).
+`grade_build.py` gained `--lang python`: the driver (`hidden/driver.py.in`) is copied to `zzhidden/main.py` in the patched tree (its own directory, so a module in the
+tree's root cannot shadow the stdlib the driver imports) and run as `python3 -B zzhidden/main.py <op> k=v ...`; the existing tests run with `unittest` discovery over `tests/`
+(summary `Ran N tests` + `OK`). Same protocol, same caps, same one-line rule. Pending until their DEV probe is on record, like the others.
+
 ## Provenance of a row (p343)
 
 Every row written by `run.sh` (so by `lib/live.sh` and `ext-ab.sh`) carries `provenance` (`lib/provenance.py`): `repo_commit` + `repo_dirty`,

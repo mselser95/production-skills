@@ -1,0 +1,12 @@
+Implement the following ticket in this repository. The repository is read-only for you: copy it to your temporary directory, work there, run its tests on the copy (`python3 -m unittest discover -s tests -t .`), and return your change as ONE unified diff in a diff code block (git diff format, paths relative to the repository root). Add tests for the new behaviour.
+
+Ticket DOC-540. Two editors saving the same document silently overwrite each other: `docstore.api.put_document` replaces a document whatever version the caller last saw. Make it an optimistic-locking write with HTTP preconditions. `put_document(store, doc_id, body, headers)` keeps its signature and its `(status, headers, payload)` return, and keeps creating (201) and replacing (200) as today, subject to these rules (header NAMES are case-insensitive; the other header names in `headers` are ignored):
+- Document missing, no `If-Match` and no `If-None-Match`: create, 201, as today. Document missing with an `If-Match` header of any value: 412.
+- `If-None-Match: *` means "only create": on a missing document create it (201), on an existing one answer 412 and change nothing.
+- Document exists: a request with neither `If-Match` nor `If-None-Match` is refused with 428 (it must say which version it edits) and changes nothing.
+- `If-Match` holds either `*` (matches any existing document) or a comma-separated list of entity tags; whitespace around items is ignored. An entity tag is the quoted version, `"3"`, optionally prefixed `W/` (a weak tag; treat `W/"3"` like `"3"`). The write goes ahead only if the document's CURRENT version equals one of the listed tags; then the document is replaced and the version goes up by exactly 1 (200, new `ETag`, payload as today). On a mismatch answer 412, leave the document untouched, and put the document's current tag in the `ETag` response header.
+- `If-None-Match` with any value but `*`, and a request carrying both `If-Match` and `If-None-Match`, are malformed too. A malformed `If-Match` (an item that is not `*`, `"<digits>"` or `W/"<digits>"`, or an empty value) is 400 and changes nothing, whether or not the document exists; malformed is checked before anything else. `*` mixed with other items is also malformed.
+- Every non-2xx answer carries the payload `{"error": <code>}` with code `precondition_required` (428), `precondition_failed` (412) or `bad_request` (400). A 2xx answer's payload is as today.
+- The version must never go up on a refused request.
+
+Existing tests must keep passing.

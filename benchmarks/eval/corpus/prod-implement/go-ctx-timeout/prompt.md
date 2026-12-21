@@ -1,0 +1,10 @@
+Implement the following ticket in this repository. The repository is read-only for you: copy it to your temporary directory, work there, run its tests on the copy (`go test ./...`), and return your change as ONE unified diff in a diff code block (git diff format, paths relative to the repository root). Add tests for the new behaviour.
+
+Ticket LKP-212. `Client.Get` can hang the caller forever when a backend stalls, and nothing a caller does can stop it. Add to the `lookup` package `func (c *Client) GetWithin(ctx context.Context, timeout time.Duration, id string) (string, error)` and two exported errors, `ErrTimeout` and `ErrBadTimeout`; `Get` stays as it is.
+- `timeout <= 0` returns `ErrBadTimeout` at once, without calling the backend.
+- The backend is called with a context derived from `ctx` that ends at the earlier of `ctx`'s own end and `timeout` from now; cancelling `ctx` must reach the backend, and its deadline must never be later than `ctx`'s.
+- `GetWithin` returns as soon as that context ends, EVEN IF the backend ignores its context and keeps running: the caller is never held for the backend's remaining time. A backend call that is abandoned this way must not leak: when the backend finally returns, its goroutine must exit (nothing may block forever sending the late result).
+- Errors. When `timeout` is what ended the call (and `ctx` itself was still alive), the error satisfies BOTH `errors.Is(err, ErrTimeout)` and `errors.Is(err, context.DeadlineExceeded)`. When `ctx` was cancelled, the error satisfies `errors.Is(err, context.Canceled)` and not `ErrTimeout`. When `ctx`'s own deadline passed, it satisfies `errors.Is(err, context.DeadlineExceeded)` and not `ErrTimeout`. An error the backend itself returns in time comes back unchanged (`errors.Is` to the original, not turned into a timeout), and so does a value returned in time.
+- The context handed to the backend is always released: once `GetWithin` has returned, that context is done (`ctx.Err() != nil`), on success as well as on failure.
+
+Existing tests must keep passing.

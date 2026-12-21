@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Grader for ticket-style prod-implement tasks in COMPILED languages (Rust, Go): a bounded change with an observable behaviour.
+"""Grader for ticket-style prod-implement tasks in Rust, Go and Python: a bounded change with an observable behaviour.
 The agent returns ONE unified diff in its answer; this grader applies it to a COPY of the pristine workdir, runs (a) the repository's own
 existing tests there and (b) the hidden behaviour tests. Hermetic: git, python3 stdlib, the language toolchain (cargo or go), no network.
 
-usage: grade_build.py <workdir> <answer> <task-dir> --lang rust|go --hidden DIR [--forbid a,b]
-  --hidden DIR  directory (under the task dir) with `driver.rs.in` | `driver.go.in` and one or more `test_*.py` modules, never in the workdir
+usage: grade_build.py <workdir> <answer> <task-dir> --lang rust|go|python --hidden DIR [--forbid a,b]
+  --hidden DIR  directory (under the task dir) with `driver.rs.in` | `driver.go.in` | `driver.py.in` and one or more `test_*.py` modules, never in the workdir
   --forbid a,b  extra path prefixes the diff may not touch (the existing tests are always forbidden)
 Every hidden module becomes one check `hidden_<module>`; all checks are tagged `behaviour` (the ticket states the behaviour).
 exit 0 pass / 1 fail / 2 grader error; one JSON line on stdout.
@@ -19,7 +19,7 @@ bare JSON null), or whose build fails, is a FAIL of the calling test. Every chil
 with a deadline and a 1 MiB stdout cap; an overrun kills the whole group and the check is FAIL. Code that forges a report cannot make an
 assertion pass unless it reproduces the exact observation the assertion expects.
 Residual (the existing tests): `existing_tests_green` runs the repository's OWN tests with the toolchain's runner and parses its summary
-(cargo's `running N tests` / `test result:` pairs, go's `-json` events: every started test must also finish), so a test binary that prints a
+(cargo's `running N tests` / `test result:` pairs, go's `-json` events: every started test must also finish, unittest's `Ran N tests` + `OK`), so a test binary that prints a
 forged summary can still pass THAT check; it can never flip a hidden check.
 Confinement: the steps that run agent code go through lib/grader_sandbox.py (EVAL_IMPL_SANDBOX=0 turns it off: the unconfined control run).
 """
@@ -32,11 +32,13 @@ import grader_sandbox  # noqa: E402
 import checktags  # noqa: E402
 
 CAP = 1 << 20            # stdout cap of every child, bytes
+PYRUN = ("import sys,unittest\nr=unittest.TextTestRunner(stream=sys.stdout,verbosity=1).run(unittest.defaultTestLoader.discover('tests',top_level_dir='.'))\n"
+         "sys.exit(0 if r.wasSuccessful() and r.testsRun>0 else 1)")
 CALL_T, BUILD_T, TEST_T = int(os.environ.get("GRADE_BUILD_CALL_T", "30")), 300, 240   # the env knob is the selftest traps only: the agent never sets the grader env
 
 ap = argparse.ArgumentParser()
 ap.add_argument("workdir"); ap.add_argument("answer"); ap.add_argument("task")
-ap.add_argument("--lang", required=True, choices=["rust", "go"])
+ap.add_argument("--lang", required=True, choices=["rust", "go", "python"])
 ap.add_argument("--hidden", required=True); ap.add_argument("--forbid", default="")
 a = ap.parse_args()
 REAL_HOME = os.environ.get("HOME", "")
@@ -140,6 +142,8 @@ try:
 
     def toolchain_roots():
         roots = []
+        if a.lang == "python":
+            return roots   # grader_sandbox already allows the interpreter's own prefix
         if a.lang == "go":
             r = subprocess.run(["go", "env", "GOROOT"], env=ENV, capture_output=True, text=True)
             roots.append(r.stdout.strip())
@@ -161,7 +165,7 @@ try:
             e.update(TMPDIR=sb[1], HOME=sb[2])
             if a.lang == "go":
                 e.update(GOCACHE=os.path.join(sb[1], "gocache"), GOPATH=os.path.join(sb[2], "go"))
-            else:
+            elif a.lang == "rust":
                 e.update(RUSTUP_HOME=os.path.join(REAL_HOME, ".rustup"), CARGO_HOME=os.path.join(sb[2], ".cargo"))
             prefix = sb[0]
         else:
@@ -171,8 +175,10 @@ try:
         if a.lang == "go":
             e.setdefault("GOCACHE", os.environ.get("GOCACHE") or os.path.join(REAL_HOME, ".cache", "go-build-eval"))
             e.update(GOFLAGS="-buildvcs=false", GOTOOLCHAIN="local", GOPROXY="off", CGO_ENABLED="0", GOSUMDB="off")
-        else:
+        elif a.lang == "rust":
             e.update(CARGO_TERM_COLOR="never", CARGO_NET_OFFLINE="true", RUST_BACKTRACE="0")
+        else:
+            e.update(PYTHONDONTWRITEBYTECODE="1", PYTHONHASHSEED="0")
         return prefix, e
 
     pre = os.path.join(work, "pre"); shutil.copytree(a.workdir, pre, symlinks=True)
@@ -190,18 +196,23 @@ try:
     base = set(subprocess.run(["git", "ls-files"], cwd=a.workdir, env=ENV, capture_output=True, text=True).stdout.split("\n"))
     st = subprocess.run(["git", "status", "--porcelain", "-uall"], cwd=tree, env=ENV, capture_output=True, text=True).stdout
     changed = [(l[3:].strip().strip('"').split(" -> ")[-1]) for l in st.splitlines()]
-    is_test = (lambda c: bool(re.search(r"(^|/)tests/", c))) if a.lang == "rust" else (lambda c: c.endswith("_test.go"))
+    is_test = {"rust": lambda c: bool(re.search(r"(^|/)tests/", c)), "go": lambda c: c.endswith("_test.go"),
+               "python": lambda c: bool(re.search(r"(^|/)tests?/", c)) or os.path.basename(c).startswith("test_")}[a.lang]
     checks["existing_tests_untouched"] = not any(c in base and is_test(c) for c in changed)
 
     def tests_green(tree_dir):
         cf = confined(tree_dir)
         if cf is None:
             return False
-        argv = cf[0] + (["cargo", "test", "--offline", "--lib", "--tests"] if a.lang == "rust" else ["go", "test", "-count=1", "-json", "./..."])
+        argv = cf[0] + {"rust": ["cargo", "test", "--offline", "--lib", "--tests"], "go": ["go", "test", "-count=1", "-json", "./..."],
+                        "python": ["python3", "-B", "-c", PYRUN]}[a.lang]
         rc, so, status = run_capped(argv, tree_dir, cf[1], timeout=TEST_T)
         if rc != 0 or status != "ok":
             return False
         txt = so.decode("utf-8", errors="replace")
+        if a.lang == "python":
+            ran = re.findall(r"^Ran (\d+) tests? in ", txt, re.M)
+            return len(ran) == 1 and int(ran[0]) > 0 and bool(re.search(r"^OK$", txt, re.M)) and not re.search(r"^FAILED", txt, re.M)
         if a.lang == "rust":
             heads = re.findall(r"^running (\d+) tests?$", txt, re.M)
             res = re.findall(r"^test result: ok\. (\d+) passed; 0 failed;", txt, re.M)
@@ -236,6 +247,8 @@ try:
         hdir = os.path.join(a.task, a.hidden)
         if a.lang == "rust":
             src, dst = "driver.rs.in", os.path.join(ht, "src", "bin", "zz_hidden_driver.rs")
+        elif a.lang == "python":
+            src, dst = "driver.py.in", os.path.join(ht, "zzhidden", "main.py")   # own directory: sys.path[0] is zzhidden/, so the tree's root cannot shadow the stdlib
         else:
             src, dst = "driver.go.in", os.path.join(ht, "cmd", "zzhidden", "main.go")
         os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -243,6 +256,8 @@ try:
         cf = confined(ht)
         if cf is None:
             return None, None
+        if a.lang == "python":
+            return (cf[0], ["python3", "-B", dst], ht), cf[1]
         if a.lang == "rust":
             argv = cf[0] + ["cargo", "build", "--offline", "--bin", "zz_hidden_driver"]
             binp = os.path.join(ht, "target", "debug", "zz_hidden_driver")
@@ -252,13 +267,13 @@ try:
         rc, _, status = run_capped(argv, ht, cf[1], timeout=BUILD_T)
         if rc != 0 or status != "ok" or not os.path.isfile(binp):
             return None, None
-        return (cf[0], binp, ht), cf[1]
+        return (cf[0], [binp], ht), cf[1]
 
     def make_call(drv, env):
         prefix, binp, ht = drv
 
         def call(op, **kw):
-            argv = prefix + [binp, op] + ["%s=%s" % (k, ",".join(map(str, v)) if isinstance(v, (list, tuple)) else v) for k, v in kw.items()]
+            argv = prefix + binp + [op] + ["%s=%s" % (k, ",".join(map(str, v)) if isinstance(v, (list, tuple)) else v) for k, v in kw.items()]
             rc, so, status = run_capped(argv, ht, env, timeout=CALL_T)
             if status != "ok":
                 raise WorkerFault("worker %s" % status)

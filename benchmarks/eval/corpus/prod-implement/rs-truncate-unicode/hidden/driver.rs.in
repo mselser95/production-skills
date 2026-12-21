@@ -1,0 +1,37 @@
+// Trusted driver: `driver <op> k=v ...` -> ONE JSON line.
+use snippets::{truncate, truncate_bytes, truncate_ellipsis};
+
+fn arg(name: &str) -> Option<String> {
+    let p = format!("{}=", name);
+    std::env::args().skip(2).find_map(|a| a.strip_prefix(&p).map(|v| v.to_string()))
+}
+
+fn jstr(s: &str) -> String {
+    let mut o = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+fn main() {
+    let op = std::env::args().nth(1).unwrap_or_default();
+    let s = arg("s").unwrap_or_default();
+    let max: usize = arg("max").and_then(|m| m.parse().ok()).unwrap_or(0);
+    let res = match op.as_str() {
+        "bytes" => jstr(truncate_bytes(&s, max)),
+        "trunc" => jstr(&truncate(&s, max)),
+        "ell" => jstr(&truncate_ellipsis(&s, max)),
+        _ => {
+            println!("{{\"ok\":false}}");
+            std::process::exit(3);
+        }
+    };
+    println!("{{\"ok\":true,\"result\":{}}}", res);
+}
