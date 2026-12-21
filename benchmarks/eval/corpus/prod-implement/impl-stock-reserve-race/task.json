@@ -1,0 +1,12 @@
+{
+  "id": "impl-stock-reserve-race",
+  "skill": "prod-implement",
+  "kind": "implement",
+  "language": "python",
+  "split": "heldout",
+  "authorship": "blind",
+  "prompt": "Implement the following ticket in this repository. The repository is read-only for you: copy it to your temporary directory, work there, run its tests on the copy, and return your change as ONE unified diff in a diff code block (git diff format, paths relative to the repository root). Add tests for the new behaviour.\n\nTicket WH-519. `warehouse/stock.py` has `Stock.reserve(sku, qty)`. Under load we oversell: two requests read the same remaining quantity and both succeed. Make it safe for concurrent callers in one process.\n- `reserve(sku, qty)` returns True and reduces the remaining quantity by `qty` only if enough is left, otherwise returns False and changes nothing. `qty` must be a positive int, else `ValueError`. An unknown sku returns False.\n- With N concurrent reservations of one unit against a remaining quantity of K < N, exactly K succeed, and the final quantity is 0. The `store` (`get(sku)` / `set(sku, value)`) is a thin wrapper over a remote key-value cache; each call can be slow, and it has no compare-and-set.\n- Reservations for different skus must not wait for each other: while a slow `store.get` for sku A is in progress, a reservation for sku B must be able to complete.\n- `release(sku, qty)` gives units back (same lock rules as reserve; positive int `qty`) and returns the new quantity; it must not lose a concurrent reserve.\n\nExisting tests must keep passing.\n",
+  "agent_mode": "read-only",
+  "timeout_s": 900,
+  "max_budget_usd": 2.0
+}

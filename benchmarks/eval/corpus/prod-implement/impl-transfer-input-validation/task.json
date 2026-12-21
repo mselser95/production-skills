@@ -1,0 +1,12 @@
+{
+  "id": "impl-transfer-input-validation",
+  "skill": "prod-implement",
+  "kind": "implement",
+  "language": "python",
+  "split": "heldout",
+  "authorship": "blind",
+  "prompt": "Implement the following ticket in this repository. The repository is read-only for you: copy it to your temporary directory, work there, run its tests on the copy, and return your change as ONE unified diff in a diff code block (git diff format, paths relative to the repository root). Add tests for the new behaviour.\n\nTicket FIN-440. `ledger/transfer.py` has `parse_transfer(payload)` which turns the JSON body of POST /transfers into a `Transfer`. It trusts too much. Tighten it; on any problem raise `ValidationError` whose `.errors` is a dict mapping each bad field name to a short message (report ALL bad fields at once, not only the first).\n- `source` and `dest`: non-empty strings after trimming, at most 64 characters, trimmed value is kept; they must differ after trimming (error on `dest`).\n- `currency`: one of the codes in `ledger.currencies.DECIMALS` (case-sensitive). Anything else is an error on `currency`.\n- `amount`: must be a decimal STRING like `12.50` (digits, optional single dot with digits on both sides, no sign, no exponent, no whitespace, no NaN/Infinity). A float, int, bool, None or other type is rejected. It must be greater than zero, and have no more fractional digits than `DECIMALS[currency]` (JPY has 0). Trailing zeros beyond the limit are still too many digits. At most 18 digits in total. If `currency` is invalid, only check the generic shape of `amount`.\n- `memo`: optional; if present must be a string of at most 140 characters; the empty string is the same as absent.\n- A payload that is not a dict is an error under the key `payload`.\n- Unknown extra keys are an error under that key name.\n- The returned `Transfer` holds `amount` as a `decimal.Decimal`.\n\nExisting tests must keep passing.\n",
+  "agent_mode": "read-only",
+  "timeout_s": 900,
+  "max_budget_usd": 2.0
+}

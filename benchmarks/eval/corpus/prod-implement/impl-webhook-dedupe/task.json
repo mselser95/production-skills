@@ -1,0 +1,12 @@
+{
+  "id": "impl-webhook-dedupe",
+  "skill": "prod-implement",
+  "kind": "implement",
+  "language": "python",
+  "split": "heldout",
+  "authorship": "blind",
+  "prompt": "Implement the following ticket in this repository. The repository is read-only for you: copy it to your temporary directory, work there, run its tests on the copy, and return your change as ONE unified diff in a diff code block (git diff format, paths relative to the repository root). Add tests for the new behaviour.\n\nTicket HOOK-87. `hooks/receiver.py` has `Receiver.handle(event)` which applies a webhook event (a dict with `id` and `type`) through the injected `apply` callable. The sender redelivers, sometimes two copies arrive at the same moment on different threads, and we have double-applied events (double credits).\n\nRequired behaviour.\n- An event id is applied at most once. A repeat of an id that was applied successfully returns `\"duplicate\"` without calling `apply` again; the first delivery returns `\"applied\"`.\n- If two deliveries of the same id are in flight at the same time, `apply` runs once, and the other delivery returns `\"duplicate\"` (it may wait for the first to finish; it must not run `apply` itself).\n- If `apply` raises, the exception propagates to the caller and the id is NOT considered applied: a later delivery of the same id must call `apply` again. A delivery that was waiting on a failed first attempt should then get its own chance to apply.\n- Different ids must not block each other: while `apply` for id A is running, a delivery of id B must be able to run `apply` concurrently.\n- An event without a string `id` raises `ValueError` and calls nothing.\n\nExisting tests must keep passing.\n",
+  "agent_mode": "read-only",
+  "timeout_s": 900,
+  "max_budget_usd": 2.0
+}

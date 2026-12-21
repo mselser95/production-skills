@@ -1,0 +1,12 @@
+{
+  "id": "impl-worker-job-metrics",
+  "skill": "prod-implement",
+  "kind": "implement",
+  "language": "python",
+  "split": "heldout",
+  "authorship": "blind",
+  "prompt": "Implement the following ticket in this repository. The repository is read-only for you: copy it to your temporary directory, work there, run its tests on the copy, and return your change as ONE unified diff in a diff code block (git diff format, paths relative to the repository root). Add tests for the new behaviour.\n\nTicket OBS-310. `jobq/worker.py` has `Worker.run_one(job)` which executes `job.fn()` with retry bookkeeping (`job.attempts`, `job.max_attempts`). It emits no metrics. Add them through the `metrics` registry the Worker already receives (`jobq/metrics.py`: `metrics.counter(name).inc(**labels)`, `metrics.histogram(name).observe(value, **labels)`).\n- Counter `jobs_processed_total`, labels `queue` (the job's queue name) and `outcome`, incremented exactly once per `run_one` call: `ok` when `fn` returns; `retry` when it raised and the job will be tried again (attempts after this try is still below `max_attempts`); `error` when it raised and no attempts remain.\n- Histogram `job_duration_seconds`, label `queue` only, observed exactly once per `run_one` call with the elapsed time from the injected `clock()` (end minus start), also when `fn` raised.\n- Never put the job id, the exception text or any other unbounded value in a label.\n- Behaviour otherwise unchanged: `run_one` keeps returning the job result on success, swallowing the exception and returning None on failure as it does today, and `job.attempts` still counts the tries.\n- A bug in the metrics registry (it raising) must not change the job's outcome nor stop `run_one` from returning normally.\n\nExisting tests must keep passing.\n",
+  "agent_mode": "read-only",
+  "timeout_s": 900,
+  "max_budget_usd": 2.0
+}

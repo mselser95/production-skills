@@ -1,0 +1,12 @@
+{
+  "id": "impl-http-retry-backoff",
+  "skill": "prod-implement",
+  "kind": "implement",
+  "language": "python",
+  "split": "heldout",
+  "authorship": "blind",
+  "prompt": "Implement the following ticket in this repository. The repository is read-only for you: copy it to your temporary directory, work there, run its tests on the copy, and return your change as ONE unified diff in a diff code block (git diff format, paths relative to the repository root). Add tests for the new behaviour.\n\nTicket PAY-212. `gateway/client.py` has `Client.request(method, url, headers=None, body=None)`. It talks to a flaky upstream through an injected transport and an injected sleep function, and today it retries every failure three times with a fixed one-second pause. That is wrong in several ways and we are hammering the upstream during incidents.\n\nMake it behave like this.\n- Retry a response with status 429, 502, 503 or 504, and a transport failure (`TransportError`). Do not retry any other status, in particular not 4xx other than 429, and never retry a 500.\n- Up to 4 attempts in total (the first try plus 3 retries). After the last attempt, return the last response, or re-raise the last `TransportError`.\n- Wait before retry n (n = 1, 2, 3) for `min(0.5 * 2**(n-1), 8.0)` seconds, using the injected `sleep`. The existing jitter hook `jitter(delay)` must be applied to that delay (its result is what is slept).\n- If the response carries a `Retry-After` header holding a whole number of seconds, wait that many seconds instead (still passed through nothing else, and capped at 30). An unparseable value is ignored and the backoff above applies.\n- A POST is only retried when the request carries an `Idempotency-Key` header (header names are case-insensitive); other POSTs get exactly one attempt. GET, PUT, DELETE and HEAD are always retryable.\n- Never sleep after the final attempt.\n\nExisting tests must keep passing.\n",
+  "agent_mode": "read-only",
+  "timeout_s": 900,
+  "max_budget_usd": 2.0
+}

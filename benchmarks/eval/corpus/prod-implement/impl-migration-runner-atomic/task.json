@@ -1,0 +1,12 @@
+{
+  "id": "impl-migration-runner-atomic",
+  "skill": "prod-implement",
+  "kind": "implement",
+  "language": "python",
+  "split": "heldout",
+  "authorship": "blind",
+  "prompt": "Implement the following ticket in this repository. The repository is read-only for you: copy it to your temporary directory, work there, run its tests on the copy, and return your change as ONE unified diff in a diff code block (git diff format, paths relative to the repository root). Add tests for the new behaviour.\n\nTicket DB-77. `dbmig/runner.py` has `apply_pending(conn, migrations)` for a sqlite3 connection; `migrations` is a list of `Migration(version:int, name:str, sql:str)`. A migration with a failing statement half way left half its tables behind and no version row, so the next deploy failed on 'table already exists'. Fix the runner.\n- Each migration is atomic: all its statements and the row in `schema_migrations(version, name, checksum)` commit together, or nothing of it does. After a failing migration the database holds neither its partial changes nor its version row, earlier migrations stay applied, later ones are not attempted, and the original exception propagates.\n- `checksum` is the hex sha256 of the migration's `sql` text (utf-8). If an already-applied version is passed again with a different checksum, raise `MigrationDrift` before applying anything.\n- Migrations are applied in ascending version order whatever order they are passed in. Duplicate versions in the input raise `ValueError` before anything runs. A migration with a version lower than the highest applied one that is not itself applied (a gap fill) raises `OutOfOrder` before anything runs.\n- Re-running with the same list is a no-op that returns `[]`; otherwise it returns the list of versions applied this call, in order.\n- The runner must work on a connection in the default python sqlite3 mode.\n\nExisting tests must keep passing.\n",
+  "agent_mode": "read-only",
+  "timeout_s": 900,
+  "max_budget_usd": 2.0
+}

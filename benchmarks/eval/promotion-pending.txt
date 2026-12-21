@@ -24,3 +24,11 @@ prod-review/sec-secret-logged-error	2027-01-20
 prod-review/sec-sql-allowlisted-sort	2027-01-20
 prod-review/sec-sql-safe-helper	2027-01-20
 prod-review/sec-ssrf-webhook-url	2027-01-20
+prod-implement/impl-http-retry-backoff	2027-01-11
+prod-implement/impl-webhook-dedupe	2027-01-11
+prod-implement/impl-orders-keyset-pagination	2027-01-11
+prod-implement/impl-error-to-http-mapping	2027-01-11
+prod-implement/impl-transfer-input-validation	2027-01-11
+prod-implement/impl-migration-runner-atomic	2027-01-11
+prod-implement/impl-worker-job-metrics	2027-01-11
+prod-implement/impl-stock-reserve-race	2027-01-11
