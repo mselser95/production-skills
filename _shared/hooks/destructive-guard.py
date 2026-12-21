@@ -1978,6 +1978,7 @@ overcommit_memory swappiness nr_hugepages printk dmesg_restrict kptr_restrict st
 perf_event_paranoid unprivileged_userns_clone max_map_count min_free_kbytes sched_rt_runtime_us""".split())
 
 
+BARE_VAR = re.compile(r"\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)")
 _KERNEL_ROOTS = ("/proc/", "/sys/power/", "/sys/kernel/")
 _KERNEL_REL = re.compile(r"/(?:proc/(?:sysrq-trigger|sys)|sys/(?:power|kernel))(?:/|$)")
 
@@ -2001,14 +2002,24 @@ def _kernel_target(t, runtime=False):
             return False
         i = next((k for k, c in enumerate(e) if c in NONLIT), len(e))
         pre = e[:i]
+        cwd = CTX.get("cwd")
+        if not cwd and (CTX.get("kcd") or CTX.get("kcd_any")) and not pre.startswith("/"):  # p408t4: gate parity with the literal rule: after a cd that may have landed in a kernel tree (or that the guard cannot read), a relative or expansion-led target asks
+            return True
         if not pre:
-            if VAR_PATH.fullmatch(e) and ".." not in e.split("/"):  # `$VAR/literal/tail`: judged by its tail (a bare `$X` or a substitution can be anything)
+            if VAR_PATH.fullmatch(e) and ".." not in e.split("/"):  # `$VAR/literal/tail`: judged by its tail
                 tail = "/".join(e.split("/")[1:])
                 return bool(_KERNEL_REL.search("/" + tail)) or os.path.basename(tail) in _KERNEL_BASENAMES
-            return False  # a bare `$X` / `$(cmd)` append (`>> "$GITHUB_OUTPUT"`) names nothing the guard can judge, and `>` of the same shape already asks
+            if BARE_VAR.fullmatch(e):  # p408t4: ONLY an entirely bare variable (`>> "$GITHUB_OUTPUT"`) names nothing the guard can judge, and `>` of the same shape already asks
+                return False
+            if "`" in e or "$(" in e or re.search(r"\$(?![A-Za-z_{])", e):  # p408t4: a command substitution (the tokenizer cuts the word at its `(`): what it prints is unknown, so the word is unjudgeable
+                return True
+            comps = e.split("/")  # `$D/../x`, `${D}x/y`: the whole word is searched for kernel components and basenames; a `..` or a further non-literal component after a slash asks
+            return ".." in comps or _KERNEL_REL.search("/" + e) is not None or os.path.basename(e) in _KERNEL_BASENAMES or any(nonlit(c) or c in _KERNEL_BASENAMES for c in comps[1:])
+        rest = e[i:]
+        if ".." in rest.split("/") or (pre.startswith("/") and _KERNEL_REL.search("/" + rest) and not _could_be_kernel_abs(pre)):  # p408t4: a `..` after the literal prefix (`/tmp/$X/../../proc/sysrq-trigger`), or an absolute prefix outside the kernel trees followed by kernel components
+            return True
         if pre.startswith("/"):
             return _could_be_kernel_abs(pre)
-        cwd = CTX.get("cwd")
         if cwd:
             return _could_be_kernel_abs(os.path.join(cwd, pre))
         last = pre.rsplit("/", 1)[-1]

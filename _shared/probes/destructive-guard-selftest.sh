@@ -3181,6 +3181,86 @@ if ! printf '%s\n' "$fail35" | grep -q '^BAD\|Traceback' && (( n35 == 68 )); the
   pass=$((pass+n35)); echo "  ok    p408t3 kernel-control targets by literal prefix, git update-ref --stdin and the derived long-option table check, unknown-cwd cd / relative component asks: $n35 cases (13 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408t3 ($n35 ok): $(printf '%s\n' "$fail35" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
+# p408t4: the three gaps the review of acb3c7cd found in the runtime kernel-control redirect target: an empty literal prefix (only an ENTIRELY bare variable may pass; anything else is searched
+# whole, a `..` or a further non-literal component asks), a `..` / kernel components after a literal prefix, and gate parity (an unknown cwd after a kcd / kcd_any cd asks for a relative or
+# expansion-led target before the bare-variable allowance). Ask rows, allow controls and one mutation per rule.
+fail36=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg36_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg36_m%d" % k[0])
+muts = [
+    ([('        if not cwd and (CTX.get("kcd") or CTX.get("kcd_any")) and not pre.startswith("/"):', '        if False:')], ['cd /proc && echo b >> "$T"', 'cd "$D" && echo b >> *', 'cd /sys && echo mem >> $T']),
+    ([('        if ".." in rest.split("/") or (', '        if (')], ['echo x >> /tmp/$X/../../etc/hosts', 'echo x >> /tmp/$X/..', 'echo x >> out$N/../log']),
+    ([('(pre.startswith("/") and _KERNEL_REL.search("/" + rest) and not _could_be_kernel_abs(pre))', 'False')], ['echo 1 >> /var/$Y/sys/power/x', 'echo 1 >> /tmp/$Y/sys/kernel/x', 'echo b >> /var/$Y/proc/sysrq-trigger']),
+    ([('            if BARE_VAR.fullmatch(e):', '            if True:')], ['echo b >> $D/$E/x', 'echo x >> ${D}x/sys/power/state', 'echo b >> $D/../$E']),
+    ([('            return ".." in comps or ', '            return ')], ['echo x >> $D/../log', 'echo x >> $D/..']),
+    ([('_KERNEL_REL.search("/" + e) is not None or os.path.basename(e)', 'os.path.basename(e)')], ['echo 1 >> ${D}x/sys/kernel/foo', 'echo 1 >> ${D}x/proc/sys/foo']),
+    ([(' or any(nonlit(c) or c in _KERNEL_BASENAMES for c in comps[1:])', '')], ['echo b >> $D/$E/x', 'echo x >> $D/a*/y', 'echo x >> ${D}x/state/y']),
+    ([('            if "`" in e or "$(" in e or re.search(r"\\$(?![A-Za-z_{])", e):', '            if False:')], ['echo b >> $(echo /proc)/sysrq-trigger', 'echo b >> `echo /proc`/sysrq-trigger', 'echo x >> $(date).log']),
+]
+for pairs, cmds in muts:
+    m = mutant(*pairs)
+    n = sum(1 for c in cmds if m.decide(c, P) is None)
+    print("%s mutation %s turns %d of %d row(s) silent" % ("OK" if n == len(cmds) else "BAD", pairs[0][1][:44].strip().replace("\n", " "), n, len(cmds)))
+asks = r"""
+echo b >> "$D/../proc/sysrq-trigger"
+echo b >> $D/../proc/sysrq-trigger
+echo b >> $(echo /proc)/sysrq-trigger
+echo b >> `echo /proc`/sysrq-trigger
+echo 1 >> ${D}x/sys/power/state
+echo 1 >> ${D}x/sys/kernel/foo
+echo 1 >> $D/sys/kernel/foo
+echo b >> $D/$E/x
+echo x >> $D/../log
+echo x >> $(date).log
+echo b >> /tmp/$X/../../proc/sysrq-trigger
+echo b >> /var/$Y/../../sys/power/state
+echo x >> /tmp/$X/../../etc/hosts
+echo 1 >> /var/$Y/sys/power/x
+cd /proc && echo b >> "$T"
+cd /sys && echo mem >> $T
+cd "$D" && echo b >> *
+cd "$D" && echo b >> "$T"
+""".strip().split("\n")
+allows = r"""
+echo x >> "$GITHUB_OUTPUT"
+echo x >> $X
+echo x >> ${X}
+echo x >> $HOME/out.log
+echo x >> /tmp/log
+echo x >> ./out.log
+echo x >> /tmp/$X/out.log
+echo x >> /tmp/out$N.log
+cd /tmp && echo x >> "$F"
+cd /tmp && echo x >> y
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n36=$(printf '%s\n' "$fail36" | grep -c '^OK ')
+if ! printf '%s\n' "$fail36" | grep -q '^BAD\|Traceback' && (( n36 == 36 )); then
+  pass=$((pass+n36)); echo "  ok    p408t4 runtime kernel-control targets: empty prefix, traversal after the prefix, unknown-cwd gate parity: $n36 cases (8 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408t4 ($n36 ok): $(printf '%s\n' "$fail36" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
 echo "destructive-guard selftest: ok -- $pass case(s)"
