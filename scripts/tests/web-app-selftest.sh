@@ -231,8 +231,9 @@ n_src="$(find "$pkg/src" -type f | wc -l | tr -d ' ')"
 [[ "$n_src" -ge 12 ]] && pass "src/ has $n_src files (the scan reads something)" || fail "src/ has only $n_src files"
 scan_mutant() { # <name> <relative file> <line appended>
   rm -rf "$tmp/src-mut"; cp -R "$pkg/src" "$tmp/src-mut"; printf '%s\n' "$3" >> "$tmp/src-mut/$2"
+  mo=$ok
   if [[ -z "$(scan "$tmp/src-mut")" ]]; then fail "scan mutant: $1 went unnoticed"; else pass "scan mutant: $1 is caught"; fi
-  [[ -n "$(scan "$tmp/src-mut")" ]] && echo "MUTATION-RED: scan-$1"
+  if [[ $ok -gt $mo ]]; then echo "MUTATION-RED: scan-$1"; fi
 }
 cp -R "$pkg/src" "$tmp/src-ctl"
 [[ -z "$(scan "$tmp/src-ctl")" ]] && pass "scan control: the unmutated copy is clean" || fail "scan control: the unmutated copy was flagged"
@@ -434,7 +435,7 @@ PY
       elif [[ $walk_ok -ne 1 ]]; then fail "README mutant $name: the control walk-through was not green"
       elif walk "$tmp/README.mut" >/dev/null 2>&1; then fail "README mutant $name: still GREEN (the walk-through does not bite)"
       else pass "README mutant $name: control walk-through GREEN, the mutated README is RED"; nred=$((nred + 1)); fi
-      [[ $nred -gt $nred0 ]] && echo "MUTATION-RED: README-walk-$name"
+      if [[ $nred -gt $nred0 ]]; then echo "MUTATION-RED: README-walk-$name"; fi
     }
     nred=0
     readme_mutant "a wrong import line in the screen block" 's#from '"'"'../DataView.tsx'"'"';#from '"'"'../DataVew.tsx'"'"';#'
@@ -477,7 +478,7 @@ PY
         else fail "mutant $name: tsc RED, but not with the expected error /$must/" "$(head -c 240 <<<"$m")"; fi
       elif ! grep -Eq -- "(FAIL|×).*($must)" <<<"$m"; then fail "mutant $name: RED, but not in the expected test /$must/" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 240)"
       else pass "mutant $name: control GREEN, mutant RED in /$must/"; nred=$((nred + 1)); fi
-      [[ $nred -gt $nred0 ]] && echo "MUTATION-RED: $name"
+      if [[ $nred -gt $nred0 ]]; then echo "MUTATION-RED: $name"; fi
     }
     # mutate <name> <file under the app> <mode: tsc | test files> <failing-test regex | tsc error regex> <old> <new> [<old> <new> ...]
     mutate() {
@@ -731,7 +732,7 @@ PY2
       done
       if build_check "$pk"; then fail "build mutant $name: the build assertions stayed GREEN"
       else pass "build mutant $name: control build GREEN, the mutated build is RED ($(head -c 90 <<<"$build_why"))"; nred=$((nred + 1)); fi
-      [[ $nred -gt $nred0 ]] && echo "MUTATION-RED: build-$name"
+      if [[ $nred -gt $nred0 ]]; then echo "MUTATION-RED: build-$name"; fi
       for ((n = 1; n <= ${#files[@]}; n++)); do cp "$tmp/build.bak.$n" "${files[n-1]}"; done
       rm -rf "$pk/dist"
     }
@@ -746,7 +747,7 @@ PY2
     printf "export const bad: number = 'a';\n" > "$pk/src/zz-type-error.ts"
     nred0=$nred
     out="$(pm tsc -p tsconfig.json)" && fail "mutant type error: typecheck stayed GREEN" || { pass "mutant type error in src: typecheck control GREEN, mutant RED"; nred=$((nred + 1)); }
-    [[ $nred -gt $nred0 ]] && echo "MUTATION-RED: type-error-in-src"
+    if [[ $nred -gt $nred0 ]]; then echo "MUTATION-RED: type-error-in-src"; fi
     mv -f "$pk/src/zz-type-error.ts" "$tmp/gone.zz-type-error.ts"
     # the final tree is the control tree: everything is green again, and the app files equal the originals
     out="$(pm vitest run)" && pass "live: after every mutant was reverted, the whole vitest run is green again" || fail "live: the tree is not clean after the mutants" "$(grep -E 'FAIL' <<<"$out" | head -n 2 | head -c 200)"

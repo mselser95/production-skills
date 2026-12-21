@@ -92,8 +92,10 @@ mk svc-bad '[]'
 sel i3 "[$(M svc-bad)]"; exp i3 3
 grep -q '^selection-to-assemble: internal error: ' "$tmp/err" && ! grep -q 'refused' "$tmp/err" && ! grep -q Traceback "$tmp/err" && pass || fail internal-msg "$(head -c 160 "$tmp/err")"
 sed 's/^        return 3$/        return 2/' "$S" >"$tmp/mut-exit3.py"; ! cmp -s "$S" "$tmp/mut-exit3.py" && pass || fail mut-exit3-applied
+python3 -I -B -m py_compile "$tmp/mut-exit3.py" 2>/dev/null || fail mut-exit3-does-not-parse   # p692 parse guard (the line below then cannot count as red)
+mo=$ok
 rc=$(run "$tmp/mut-exit3.py" --selection "$tmp/i3.json" --dest "$tmp/dest" --modules-dir "$mods"); [ "$rc" = 2 ] && pass || fail mut-exit3-not-distinct
-[ "$rc" = 2 ] && echo "MUTATION-RED: exit3-collapsed-to-2"
+if [ "$ok" -gt "$mo" ]; then echo "MUTATION-RED: exit3-collapsed-to-2"; fi
 
 # ---- hostile input (ids are refused by grammar BEFORE any file-system lookup)
 sel h "[$(M '../x')]"; exp h 2     # the CLI path once; the rest of the grammar in one in-process run
@@ -214,10 +216,15 @@ assert n == 1, "mutation pattern did not match"
 open(sys.argv[2], "w").write(new)
 PY
   [ $? = 0 ] && ! cmp -s "$S" "$f" || { fail "mut-$1-applied"; return; }
+  python3 -I -B -m py_compile "$f" 2>/dev/null || { fail "mut-$1-does-not-parse"; return; }   # p692 parse guard: a mutant that does not parse is never "caught"
   local rc; rc=$(run "$f" --selection "$tmp/$4.json" --dest "${MDEST:-$tmp/dest}" --modules-dir "${MMODS:-$mods}" ${MCARDS:+--cards-dir "$MCARDS"})
+  # p692 positive requirement: the mutant ran to its refusal logic; a traceback is a crash, not a caught rule
+  if grep -q 'Traceback\|SyntaxError' "$tmp/err"; then fail "mut-$1-crashed" "$(tail -n 1 "$tmp/err" | head -c 160)"; return; fi
   # red = no longer refused, or (MMSG given) refused for another reason than the rule's own message (the catch-all turns a crash into exit 2)
-  { [ "$rc" != 2 ] || { [ -n "${MMSG:-}" ] && ! grep -q -- "$MMSG" "$tmp/err"; }; } && echo "MUTATION-RED: $1"
   { [ "$rc" != 2 ] || { [ -n "${MMSG:-}" ] && ! grep -q -- "$MMSG" "$tmp/err"; }; } && pass || fail "mut-$1-not-red" "case $4 still cleanly refused"; }
+# MUTATION-RED rides the pass counter of the case above (no second copy of its condition): wrap it
+eval "mut_case() $(declare -f mut | tail -n +2)"
+mut() { local mo=$ok; mut_case "$@"; if [ "$ok" -gt "$mo" ]; then echo "MUTATION-RED: $1"; fi; }
 mut requires  'if r not in ids:'                    'if False:'                    r-requires
 mut conflicts 'if c in ids:'                        'if False:'                    r-conflict
 MMSG='does not exist' mut exist     'if not os.path.isfile\(mj\):'        'if False:'                    r-unknown
@@ -248,8 +255,12 @@ s = s.replace("except (OSError, UnicodeError) as e:", "except ZeroDivisionError 
 open(sys.argv[2], "w").write(s)
 PY
 mkdir -p "$tmp/mc-utf"; printf '\377\376---\n' >"$tmp/mc-utf/hc1.md"
+python3 -I -B -m py_compile "$tmp/mut-catch.py" 2>/dev/null || fail mut-catch-does-not-parse   # p692 parse guard
+mo=$ok
 rc=$(run "$tmp/mut-catch.py" --selection "$tmp/hc.json" --dest "$tmp/dest" --modules-dir "$mods" --cards-dir "$tmp/mc-utf"); [ "$rc" = 1 ] && pass || fail mut-catch-not-red "rc $rc"
-[ "$rc" = 1 ] && echo "MUTATION-RED: catch-all-removed"
+# p692 positive requirement: the exit 1 must be the removed catch-all's own crash (the undecodable card), not a SyntaxError; else the case is void and MUTATION-RED is suppressed
+grep -q 'UnicodeDecodeError' "$tmp/err" || { fail mut-catch-wrong-crash "$(tail -n 1 "$tmp/err" | head -c 160)"; mo=$((ok + 10)); }
+if [ "$ok" -gt "$mo" ]; then echo "MUTATION-RED: catch-all-removed"; fi
 # existence of the module for rejected ids needs man[i] only for selected; the mutant above must still be caught
 printf '{"schema_version":1,"service":"o","service":"p","layout":"single","modules":[%s]}' "$(M svc-a)" >"$tmp/dupkey.json"
 mut dupkey    'if k in d:'                          'if False:'                    dupkey

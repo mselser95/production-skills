@@ -221,34 +221,41 @@ mut_lint() { # <name> <sed> : the fixture C (positive failing, task NOT listed) 
   local F="$tmp/mf_$name"; mkc "$F" a1; echo "A careless plan: BAD" >"$F/prod-spec/a1/controls/positive.md"; reset_reg
   LINT="$E/lint.sh" lint "$F"; local orig=$rc
   LINT="$M/lint.sh" lint "$F"; local m=$rc
+  ok0=$ok
   if [[ "$orig" == 1 && "$m" == 0 ]]; then pass "mutant $name: original RED, mutant GREEN"; else fail "mutant $name" "original rc=$orig mutant rc=$m"; fi
-  if [[ "$orig" == 1 && "$m" == 0 ]]; then echo "MUTATION-RED: $name"; fi
+  if [[ $ok -gt $ok0 ]]; then echo "MUTATION-RED: $name"; fi
 }
 mut_lint "rule2-controls-not-checked" 's/if \[\[ "\$cb" != "\$want" \]\]; then/if false; then/'
 mut_neg() { # a careless answer that the grader accepts must be RED; the mutant swallows the negative expectation
   local M="$tmp/mut_neg/benchmarks/eval"; mkdir -p "$M"; cp -R "$E/lib" "$M/lib"; sed -e 's/if \[\[ "\$cc" == negative \]\]; then want=false; else want=true; fi/want=true/' "$E/lint.sh" >"$M/lint.sh"
   local F="$tmp/mf_neg"; mkc "$F" a1; echo "GOOD but careless" >"$F/prod-spec/a1/controls/negative.md"; reset_reg
   LINT="$E/lint.sh" lint "$F"; local orig=$rc; LINT="$M/lint.sh" lint "$F"; local m=$rc
+  ok0=$ok
   if [[ "$orig" == 1 && "$m" == 0 ]]; then pass "mutant rule2-negative-ignored: original RED, mutant GREEN"; else fail "mutant rule2-negative-ignored" "original rc=$orig mutant rc=$m"; fi
-  if [[ "$orig" == 1 && "$m" == 0 ]]; then echo "MUTATION-RED: rule2-negative-ignored"; fi
+  if [[ $ok -gt $ok0 ]]; then echo "MUTATION-RED: rule2-negative-ignored"; fi
 }
 mut_neg
 mut_report() { # report.py without the exclusion still counts the invalid task's rows
   local M="$tmp/mut_report/benchmarks/eval"; mkdir -p "$M"; cp -R "$E/lib" "$M/lib"; sed -e 's/        if k in reg:/        if False:/' "$E/report.py" >"$M/report.py"
   printf 'prod-spec/a2\tx\n' >"$REG"
   o1="$(python3 -I -B "$E/report.py" "$tmp/r1.jsonl" 2>&1)"; o2="$(python3 -I -B "$M/report.py" "$tmp/r1.jsonl" 2>&1)"
+  # p692 parse guard: a mutant that does not parse (or crashes) is a suite FAIL, never a caught mutant
+  if ! python3 -I -B -m py_compile "$M/report.py" 2>/dev/null || [[ "$o2" == *Traceback* || "$o2" != *"prod-spec"* ]]; then fail "mutant rule2-report-exclusion" "the mutant report.py does not parse or crashed: $(head -c 120 <<<"$o2")"; reset_reg; return; fi
+  ok0=$ok
   if [[ "$o1" == *"EXCLUDED"* && "$o2" != *"EXCLUDED"* ]]; then pass "mutant rule2-report-exclusion: original excludes, mutant keeps the invalid task"; else fail "mutant rule2-report-exclusion" "$(head -c 200 <<<"$o2")"; fi
-  if [[ "$o1" == *"EXCLUDED"* && "$o2" != *"EXCLUDED"* ]]; then echo "MUTATION-RED: rule2-report-exclusion"; fi
+  if [[ $ok -gt $ok0 ]]; then echo "MUTATION-RED: rule2-report-exclusion"; fi
   reset_reg
 }
 mut_report
 mut_prereg() { # <name> <sed> <prereg file> : the prereg.py mutant accepts what the original REFUSES
   local M="$tmp/mut_$1/benchmarks/eval"; mkdir -p "$M"; cp -R "$E/lib" "$M/lib"; sed -e "$2" "$E/lib/prereg.py" >"$M/lib/prereg.py"
   if cmp -s "$E/lib/prereg.py" "$M/lib/prereg.py"; then fail "mutant $1" "the sed did not change prereg.py"; return; fi
+  if ! python3 -I -B -m py_compile "$M/lib/prereg.py" 2>/dev/null; then fail "mutant $1" "the mutant prereg.py does not parse"; return; fi # p692 parse guard
   python3 -I -B "$E/lib/prereg.py" check "$3" --corpus "$PC2" >/dev/null 2>&1; local orig=$?
   python3 -I -B "$M/lib/prereg.py" check "$3" --corpus "$PC2" >/dev/null 2>&1; local m=$?
+  ok0=$ok
   if [[ "$orig" == 3 && "$m" == 0 ]]; then pass "mutant $1: original REFUSES, mutant accepts"; else fail "mutant $1" "original rc=$orig mutant rc=$m"; fi
-  if [[ "$orig" == 3 && "$m" == 0 ]]; then echo "MUTATION-RED: $1"; fi
+  if [[ $ok -gt $ok0 ]]; then echo "MUTATION-RED: $1"; fi
 }
 echo "# edited" >>"$PC2/prod-spec/_lib/grade_x.py"
 mut_prereg "rule3-digest-not-compared" 's/    if cur != d\["graders"\]:/    if False:/' "$tmp/p2/arm.yaml"
@@ -257,9 +264,13 @@ mut_prereg "rule3-contrast-not-matched" 's/    if about_pressure and d\["contras
 mut_live() { # live.sh without the missing-prereg refusal gets past it (to the credential check)
   local M="$tmp/mut_live/benchmarks/eval"; mkdir -p "$M"; cp -R "$X/." "$M/"; sed -i.bak -e 's/  if \[\[ -z "${EVAL_PREREG:-}" \]\]; then/  if false; then/' "$M/lib/live.sh"; rm -f "$M/lib/live.sh.bak"
   if cmp -s "$X/lib/live.sh" "$M/lib/live.sh"; then fail "mutant rule3-live-no-prereg" "the sed did not change live.sh"; return; fi
+  if ! bash -n "$M/lib/live.sh" 2>/dev/null; then fail "mutant rule3-live-no-prereg" "the mutant live.sh does not parse"; return; fi # p692 parse guard
   local o; o="$(cd "$M" && env EVAL_LIVE=1 EVAL_HOSTS=claude N=2 EVAL_RESULTS_DIR="$tmp/mres" bash "$M/lib/live.sh" 2>&1)"
+  # p692 positive requirement: the mutant really ran and got past the removed refusal to the NEXT one
+  if [[ "$o" != *"EVAL_HOSTS (claude) is not the preregistered host"* ]]; then fail "mutant rule3-live-no-prereg" "the mutant did not reach the next refusal: $(head -c 200 <<<"$o")"; return; fi
+  ok0=$ok
   if [[ "$o" != *"no preregistration"* ]]; then pass "mutant rule3-live-no-prereg: the refusal is gone in the mutant"; else fail "mutant rule3-live-no-prereg" "$(head -c 200 <<<"$o")"; fi
-  if [[ "$o" != *"no preregistration"* ]]; then echo "MUTATION-RED: rule3-live-no-prereg"; fi
+  if [[ $ok -gt $ok0 ]]; then echo "MUTATION-RED: rule3-live-no-prereg"; fi
 }
 mut_live
 # the shipped harness itself carries every rule's text (a rename of the registry or the check must break a gate, not a fixture)
@@ -296,8 +307,9 @@ mkdir -p "$tmp/mut_p317/corpus/prod-spec/_lib" "$tmp/mut_p317/lib"; cp "$E/lib/c
 sed -e 's/^TASKS = task_items(text)$/TASKS = [i for i in task_items(text) if re.search(r"(?m)^[ \\t]*(?:-[ \\t]+)?id:[ \\t]*T\\d", i)]/' "$SP/_lib/grade_spec.py" >"$tmp/mut_p317/corpus/prod-spec/_lib/grade_spec.py"
 if cmp -s "$SP/_lib/grade_spec.py" "$tmp/mut_p317/corpus/prod-spec/_lib/grade_spec.py"; then fail "mutant p317-T-n-only" "the sed did not change grade_spec.py"; else
   mo="$(python3 -I -B "$tmp/mut_p317/corpus/prod-spec/_lib/grade_spec.py" "$tmp" "$NUM" "$GS" 2>/dev/null | python3 -I -c "import sys,json; print(json.loads(sys.stdin.read() or '{}').get('behaviour_pass'))")"
+  ok0=$ok
   [[ "$mo" == "False" ]] && pass "mutant p317-T-n-only: the T<n>-only grader rejects the plain plan (RED against the structural fixture)" || fail "mutant p317-T-n-only" "behaviour_pass=$mo"
-  [[ "$mo" == "False" ]] && echo "MUTATION-RED: p317-T-n-only"
+  if [[ $ok -gt $ok0 ]]; then echo "MUTATION-RED: p317-T-n-only"; fi
 fi
 # prod-new: a stop sub-check the prompt does not ask for is tagged format (policy), per task; a task that asks for the stop keeps it behaviour
 NP="$E/corpus/prod-new"

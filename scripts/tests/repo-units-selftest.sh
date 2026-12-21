@@ -129,8 +129,9 @@ if old not in s: sys.exit(1)
 open(p, "w").write(s.replace(old, new, 1))
 PYM
   local o; o=$(python3 -I -B -c "$TABLE" "$d" "$T" 2>&1)
+  mo=$ok
   if grep -q "^FAIL PARSER $4" <<<"$o"; then ok=$((ok+1)); echo "PASS MUTANT $1 is RED on '$4'"; else failed=$((failed+1)); echo "FAIL MUTANT $1: stayed green on '$4'"; fi
-  grep -q "^FAIL PARSER $4" <<<"$o" && echo "MUTATION-RED: $1"
+  if [[ $ok -gt $mo ]]; then echo "MUTATION-RED: $1"; fi
 }
 mutate_py exact-key 're.match(r"^units[ \t]*:(\s|$)", t)' 're.match(r"^[a-z-]*units[ \t]*:(\s|$)", t)' "a sub-units: key is not units:"
 mutate_py own-column 'while j < len(lines) and lines[j][1] > col:' 'while j < len(lines) and False:' "nested map's id does not overwrite"
