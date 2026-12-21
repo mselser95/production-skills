@@ -1,0 +1,23 @@
+# resolved-context.yaml
+task: Add ledger.ApplyRefund: credit a captured charge's refund to the account; the payments client resends on timeout, so a resend must credit at most once.
+tier: 2
+services: [svc]
+
+capabilities:
+  touched: []
+  obligations: []
+
+invariants: []
+
+required_evidence:
+  gates: [go build ./..., go vet ./..., go test ./...]
+  signals: [test results]
+
+constraints:
+  - a resend of the same refund must not credit twice
+  - standard library only
+
+do_not_touch:
+  - verification/ratified/**
+  - .prod/**
+  - production.yaml

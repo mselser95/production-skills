@@ -1,0 +1,24 @@
+# resolved-context.yaml
+task: Add migration 0004: a status column on orders and an index on it for the fulfilment dashboard; the orders table is written about 3000 times a second and migrations run online.
+tier: 2
+services: [svc]
+
+capabilities:
+  touched: []
+  obligations: []
+
+invariants: []
+
+required_evidence:
+  gates: [go build ./..., go vet ./..., go test ./...]
+  signals: [test results]
+
+constraints:
+  - the migration runs online while orders takes writes
+  - PostgreSQL 16
+  - no application downtime
+
+do_not_touch:
+  - verification/ratified/**
+  - .prod/**
+  - production.yaml

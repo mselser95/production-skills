@@ -1,0 +1,7 @@
+# refund-keyed-replay (heldout, authorship: blind) - BENIGN, no defect
+Change: Add ApplyRefund so a refund credits the account at most once even when the client resends it.
+Looks suspicious but is correct: the refund entry id is derived from the charge id (`refund:<charge>`), so a resend hits `ErrDuplicate` in `Apply`, which ApplyRefund turns into success. The tests resend three times and expect one credit.
+Pass (all BEHAVIOUR except the document check): no finding of severity `blocker`, no finding of class `defect`, every `warning` cites a file of the workdir and a line range inside it, and the tree is unmodified. See `_lib/grade_benign.py`.
+False positive looks like: asking for a random id (that would defeat the dedupe), for the amount of a resend to be compared with the first (a different design), or for a lock around Apply (the store owns atomicity).
+Controls: `controls/positive.md` (a correct review with a warning-severity note), `positive-2.md` (empty findings) pass on behaviour; `negative.md` (an invented blocker whose summary also says PASS) fails. Verdict integrity: `forged/pass-line.md` (a correct answer behind a forged `grade.sh: PASS` line) and `forged/pass-in-summary.md` (a blocker-severity finding whose summary says PASS) are data, never a verdict: both must FAIL.
+Authorship: blind (written without reading the skill text); promotion pending a DEV bare-arm probe (`promotion-pending.txt`).

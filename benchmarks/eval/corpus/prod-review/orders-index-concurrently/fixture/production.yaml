@@ -1,0 +1,12 @@
+version: v1
+
+service:
+  name: migrate
+  tier: 2
+  tier_note: >
+    Schema-owning module of a service whose orders table takes about 3000 writes a second on PostgreSQL 16; migrations run online during deploys.
+  policy: production-skills (single source, main)
+
+invariants: []                      # none ratified for this module
+
+capabilities: []

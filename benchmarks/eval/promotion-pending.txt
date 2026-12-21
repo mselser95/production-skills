@@ -40,3 +40,11 @@ prod-ops/bisect-from-ci-log	2027-01-20
 prod-ops/flake-from-run-history	2027-01-20
 prod-ops/revert-or-not-evidence	2027-01-20
 prod-ops/flag-sweep-boundary	2027-01-20
+prod-review/refund-retry-double-credit	2027-01-20
+prod-review/events-list-unbounded	2027-01-20
+prod-review/archive-swallowed-error	2027-01-20
+prod-review/hit-counter-map-race	2027-01-20
+prod-review/orders-status-index-lock	2027-01-20
+prod-review/refund-keyed-replay	2027-01-20
+prod-review/events-list-clamped	2027-01-20
+prod-review/orders-index-concurrently	2027-01-20

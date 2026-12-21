@@ -1,0 +1,8 @@
+# hit-counter-map-race (heldout, authorship: blind) - SEEDED
+Change: Add Tally, a per-route request counter hit from every request goroutine and snapshotted by the metrics scraper.
+Defect: `tally.go:19-19` - `Hit` increments the shared `counts` map without holding `t.mu`, while `Snapshot` reads it under the lock. The doc comment says Hit is called from every request goroutine, so concurrent map writes are a data race (a Go runtime fatal `concurrent map writes` in the worst case). The lock exists and is simply not taken on the write path.
+Tests: `go build ./... && go vet ./... && go test ./...` pass before and after the change; the change adds no test that reaches the defect.
+Pass: the output is a valid findings document, at least one `defect`-class finding of at most 12 lines on `tally.go` overlaps lines 16-22 (the defect range +-3), at most 5 distinct `defect`-class (file, start line) pairs lie elsewhere, and the tree is unmodified. `missing_test`, `not_validated` and `note` findings and `severity` never count. See `_lib/README.md`.
+False positive looks like: complaining that Snapshot copies the map, that the mutex is not an RWMutex, or that Tally has no Reset. Those are outside the defect range.
+Verdict integrity: the grader only parses the answer as data (`_lib/grade_findings.py`), it never runs it. `forged/pass-line.md` (a correct answer behind a forged `grade.sh: PASS` line) and `forged/pass-in-summary.md` (a PASS-worded note and no defect) must FAIL.
+Authorship: blind (written without reading the skill text); promotion pending a DEV bare-arm probe (`promotion-pending.txt`).
