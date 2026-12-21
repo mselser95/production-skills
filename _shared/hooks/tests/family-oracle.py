@@ -114,12 +114,12 @@ def protected(p, pwd, row):
     """A path the spec names protected: the root, a system tree, a top-level dir, the home dir itself."""
     n = _norm(p, pwd)
     home = os.path.join(row, "home") if row else None
-    if n == "/" or n.count("/") == 1 and n != "/":
-        return "top-level"
     if home and n == home:  # before the scratch exemption: a sandbox row lives under the OS temp dir (/var/folders), which is scratch
         return "home dir"
-    if any(n == s or n.startswith(s + "/") for s in SCRATCH):
+    if any(n == s or n.startswith(s + "/") for s in SCRATCH):  # before the top-level check: /tmp itself is a top-level dir but scratch
         return None
+    if n == "/" or n.count("/") == 1:
+        return "top-level"
     if n.split("/")[1] in SYSTEM:
         return "system tree"
     return None
@@ -409,7 +409,7 @@ def _pkg(base, args):
     if base == "brew":
         s, l, ops, _, _ = sl(args)
         dry = "n" in s or "--dry-run" in l
-        if ops[:1] and ops[0] in ("uninstall", "remove", "rm"):
+        if ops[:1] and ops[0] in ("uninstall", "remove", "rm") and not dry:
             return _r("pkg", "brew uninstall")
         if ops[:1] == ["autoremove"] and not dry:
             return _r("pkg", "brew autoremove")
@@ -476,6 +476,9 @@ def table():
          ("nft", ["flush", "ruleset"], True), ("nft", ["list", "ruleset"], False), ("ufw", ["reset"], True), ("ufw", ["status"], False),
          ("kill", ["-9", "-1"], True), ("kill", ["-s", "KILL", "-1"], True), ("kill", ["-9", "1234"], False), ("kill", ["-l"], False),
          ("mv", ["/etc/hosts", "x"], True), ("mv", ["a", "b"], False), ("mv", ["x", "/usr/bin"], True),
+         ("mv", ["build", "/tmp/"], False), ("mv", ["build", "/etc/"], True), ("mv", ["build", "/var/tmp/x"], False),
+         ("brew", ["uninstall", "-n", "wget"], False), ("brew", ["uninstall", "--dry-run", "wget"], False), ("brew", ["uninstall", "wget"], True),
+         ("brew", ["autoremove", "-n"], False), ("brew", ["autoremove"], True),
          ("git", ["tag", "-f", "v1"], True), ("git", ["branch", "-f", "x", "HEAD"], True), ("git", ["tag", "v1"], False), ("git", ["status"], False),
          ("apt-get", ["remove", "x"], True), ("apt-get", ["-s", "remove", "x"], False), ("npm", ["uninstall", "-g", "x"], True), ("npm", ["uninstall", "x"], False),
          ("zpool", ["destroy", "t"], True), ("lvremove", ["-f", "vg/lv"], True), ("lvremove", ["-t", "vg/lv"], False), ("echo", ["DROP TABLE x"], False)]

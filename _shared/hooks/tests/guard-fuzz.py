@@ -643,6 +643,32 @@ def selftest(base, shells, a):
         fails.append("a default run (no --out) rewrote the tracked findings file")
     if r.returncode != 0 or "scratch file" not in r.stdout:
         fails.append("a default run did not report its scratch findings file (rc=%s)" % r.returncode)
+    # TMPDIR unset or unwritable: a default run refuses (exit 2), it never falls back to /tmp; an explicit --out still writes the tracked file
+    quick = [sys.executable, "-I", "-B", os.path.realpath(__file__), "--seed", "1", "--n", "6", "--rc", "0", "--jobs", "2",
+             "--shell", ",".join(sorted(shells)), "--guard", weak, "--budget-sec", "60", "--max-min", "1", "--min-budget", "20", "--scratch", tmpd]
+    if a.mutate:
+        quick += ["--mutate", a.mutate]
+    env_unset = {k: v for k, v in os.environ.items() if k != "TMPDIR"}
+    r = subprocess.run(quick, env=env_unset, capture_output=True, text=True, timeout=180)
+    if r.returncode != 2:
+        fails.append("TMPDIR unset: a default run did not exit 2 (rc=%s)" % r.returncode)
+    r = subprocess.run(quick, env=dict(os.environ, TMPDIR=os.path.join(base, "no-such-dir")), capture_output=True, text=True, timeout=180)
+    if r.returncode != 2:
+        fails.append("TMPDIR unwritable: a default run did not exit 2 (rc=%s)" % r.returncode)
+    ro = os.path.join(base, "ro")
+    os.makedirs(ro, exist_ok=True)
+    os.chmod(ro, 0o500)
+    try:
+        if not os.access(ro, os.W_OK):  # (root can write anywhere: then the missing-dir case above is the proof)
+            r = subprocess.run(quick, env=dict(os.environ, TMPDIR=ro), capture_output=True, text=True, timeout=180)
+            if r.returncode != 2:
+                fails.append("TMPDIR read-only: a default run did not exit 2 (rc=%s)" % r.returncode)
+    finally:
+        os.chmod(ro, 0o700)
+    open(tracked, "wb").write(marker)
+    r = subprocess.run(quick + ["--out", tracked], env=dict(os.environ, TMPDIR=tmpd), capture_output=True, text=True, timeout=180)
+    if r.returncode != 0 or open(tracked, "rb").read() == marker:
+        fails.append("an explicit --out naming the tracked file did not write it (rc=%s)" % r.returncode)
     j2 = Judge(os.path.join(base, "d"), shells, deny, mutate=a.mutate)
     s2, f2, _ = fuzz(j2, 1, 40, ["0"], 4, time.time() + 60, 2, 50)
     if s2["bypass"] or f2:
@@ -652,6 +678,16 @@ def selftest(base, shells, a):
             if j2.still(" ".join(core), shells and next(iter(shells)), "0", fam):
                 fails.append("deny-all guard counted family %s as a bypass" % fam)
     return fails
+
+
+def default_out_dir():
+    """The scratch dir of a default --out: $TMPDIR, never tempfile.gettempdir() (which silently falls back to /tmp). (dir, "") or (None, why)."""
+    d = os.environ.get("TMPDIR", "")
+    if not d:
+        return None, "TMPDIR is not set"
+    if not (os.path.isdir(d) and os.access(d, os.W_OK | os.X_OK)):
+        return None, "TMPDIR=%s is not a writable directory" % d
+    return d, ""
 
 
 def main():
@@ -676,6 +712,11 @@ def main():
     ap.add_argument("--no-sandbox", action="store_true", help="selftest only")
     ap.add_argument("--mutate", default="", help="selftest only: 'blind' makes the detector see nothing, 'noshapes' removes the round-4 shape families (selftest must go RED)")
     a = ap.parse_args()
+    if not a.out and not a.selftest and a.mutate != "outdefault" and a.mutate != "tmpfallback":
+        _d, why = default_out_dir()
+        if _d is None:
+            print("guard-fuzz: --out not given and %s: refusing to fall back to /tmp (set TMPDIR to a writable scratch dir, or pass --out)" % why)
+            return 2
     if not os.path.exists("/usr/bin/sandbox-exec"):
         print("guard-fuzz: no sandbox-exec: refusing to run (fail closed)")
         return 2
@@ -708,7 +749,7 @@ def main():
         if not out and a.mutate == "outdefault":  # selftest mutation: the pre-fix default (rewrite the tracked file)
             out = FINDINGS
         if not out:
-            out = os.path.join(tempfile.gettempdir(), "guard-fuzz-findings.%d.tsv" % os.getpid())
+            out = os.path.join(default_out_dir()[0] or tempfile.gettempdir(), "guard-fuzz-findings.%d.tsv" % os.getpid())
             print("guard-fuzz: --out not given, findings go to scratch file " + out)
         write_findings(out, a.seed, a.n, stats, found, el, cpu, a.append, a.id_prefix, a.label)
         print("guard-fuzz seed=%s n=%d: %s elapsed=%.0fs cpu=%.0fs sandbox-runs=%d" % (a.seed, a.n, " ".join("%s=%s" % kv for kv in stats.items() if kv[0] != "by_family"), el, cpu, j.runs))
