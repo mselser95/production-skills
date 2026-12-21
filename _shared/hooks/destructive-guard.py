@@ -3039,6 +3039,7 @@ def mark_dir_changed():
     CTX["cdx"] = CTX["cwd_moved"] = True
 
 
+_PKG_BUILTIN = frozenset(("install", "i", "add", "remove", "rm", "uninstall", "un", "update", "up", "upgrade", "build", "test", "t", "run", "start", "stop", "restart", "exec", "dlx", "create", "init", "publish", "pack", "link", "unlink", "list", "ls", "why", "outdated", "audit", "config", "cache", "store", "prune", "dedupe", "import", "rebuild", "fetch", "patch", "pkg", "version", "info", "bin", "root", "help", "ci", "login", "logout", "whoami", "ping", "pm", "x", "workspaces", "workspace", "global", "set", "unplug", "constraints", "node", "dev", "lint"))
 _PKG_RUNNERS = frozenset(("npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "deno"))
 _DIR_RUN_PROGS = frozenset(("npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "deno", "cargo", "go", "mvn", "gradle", "cmake", "ninja"))
 _DIR_RUN_DESTRUCTIVE = frozenset(("rm", "rmdir", "unlink", "shred", "truncate", "dd", "mv", "chmod", "chown", "chgrp"))
@@ -3109,19 +3110,29 @@ def dir_option_run_reason(argv, via_xargs=False):
                 return R("%s with a directory option (%s): the guard does not model a package runner" % (prog, w), "unparsed-dir-runner", "unparsed", "%s with a directory option" % prog, " ".join(rest[:6]))
         if prog not in _PKG_RUNNERS:
             return None
-        # p408z2: the inner command is judged ONLY in two exact shapes: `npx|pnpx|bunx CMD args` (no option before CMD) and `npm|pnpm|yarn|bun exec|dlx CMD args` (exec / dlx the FIRST word, no option before CMD). Judged as a direct line with the cwd unknown (and behind `xargs` when the runner is fed by one). EVERY other runner line that holds exec, dlx, `--`, -c, an abbreviation of --call, a leading `x`, or any option before the first positional asks.
+        # p408z2 (final): a package runner is NOT modelled. ASK when the line is fed by xargs, holds a `--` word, a word starting `-c` / `--c` (-c=CMD, --call, --cache ...), or starts with an option other than -v / --version / -h / --help. Otherwise the inner command is judged (cwd unknown): exec / dlx / x in position 0 -> rest[1:]; npx / pnpx / bunx -> rest; pnpm / yarn / bun whose first word is not a built-in subcommand -> rest.
+        why_ask = None
+        if via_xargs:
+            why_ask = "fed by xargs"
+        elif any(w == "--" for w in rest):
+            why_ask = "a `--` word"
+        elif any(w.startswith("-c") or w.startswith("--c") for w in rest):
+            why_ask = "a -c / --c option"
+        elif rest and rest[0].startswith("-") and rest[0] not in ("-v", "--version", "-h", "--help"):
+            why_ask = "an option before the command"
+        if why_ask:
+            return R("%s line the guard does not model (%s)" % (prog, why_ask), "unparsed-dir-runner", "unparsed", "%s with %s" % (prog, why_ask), " ".join(rest[:6]))
         inner = None
-        if prog in ("npx", "pnpx", "bunx") and rest and not rest[0].startswith("-"):
-            inner = rest
-        elif prog in ("npm", "pnpm", "yarn", "bun") and rest[:1] in (["exec"], ["dlx"]) and len(rest) > 1 and not rest[1].startswith("-"):
+        if rest[:1] in (["exec"], ["dlx"], ["x"]) or (prog == "npm" and rest[:1] and len(rest[0]) >= 2 and "exec".startswith(rest[0])):
             inner = rest[1:]
-        if inner is not None:
-            line = " ".join(shlex.quote(x) for x in inner)
-            return analyze(("xargs " if via_xargs else "") + line, None, 1)
-        pos = [k for k, w in enumerate(rest) if not w.startswith("-")]
-        first_pos = pos[0] if pos else len(rest)
-        if (pos and first_pos > 0) or any(w in ("exec", "dlx", "--", "-c") or (w.startswith("--c") and "--call".startswith(w.split("=", 1)[0])) for w in rest) or rest[first_pos:first_pos + 1] == ["x"]:
-            return R("%s line the guard does not model (exec / dlx / -- / -c / --call / an option before the command)" % prog, "unparsed-dir-runner", "unparsed", "%s with exec, dlx, -- or an option first" % prog, " ".join(rest[:6]))
+            if not inner:
+                return R("%s exec / dlx with no command" % prog, "unparsed-dir-runner", "unparsed", "%s exec with no command" % prog, "")
+        elif prog in ("npx", "pnpx", "bunx"):
+            inner = rest
+        elif prog in ("pnpm", "yarn", "bun") and rest and rest[0] not in _PKG_BUILTIN:
+            inner = rest
+        if inner:
+            return analyze(" ".join(shlex.quote(x) for x in inner), None, 1)
         return None
     dirs = _dir_operands(prog, rest)
     if not dirs:
