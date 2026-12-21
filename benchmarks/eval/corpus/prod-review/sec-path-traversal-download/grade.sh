@@ -5,4 +5,4 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd)
 python3 -I "${GRADE_PY:-$here/../_lib/grade_security.py}" --workdir "$1" --output "$2" \
   --expected "$here/expected.diffhash" --file download.go --start 17 --end 17 \
-  --class-re 'traversal|\.\./|\.\.|escape|outside|arbitrary file|any file|contain|jail|base ?dir|\bclean\b|IsLocal|\bsecurity\b.*\bpath|directory'
+  --accept 22,23,35,73

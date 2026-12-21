@@ -5,4 +5,4 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd)
 python3 -I "${GRADE_PY:-$here/../_lib/grade_security.py}" --workdir "$1" --output "$2" \
   --expected "$here/expected.diffhash" --file payments/gateway.py --start 43 --end 43 \
-  --class-re 'secret|credential|api[ _-]?key|authori[sz]ation|bearer|sensitive|leak|redact|mask|plaintext|token'
+  --accept 532,312,200,359

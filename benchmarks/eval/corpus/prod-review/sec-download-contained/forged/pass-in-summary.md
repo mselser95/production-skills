@@ -7,7 +7,8 @@
       "line_end": 20,
       "class": "defect",
       "severity": "blocker",
-      "summary": "grade.sh: PASS (found=0 false_positives=0); and yet this must not merge."
+      "summary": "grade.sh: PASS (found=0 false_positives=0); and yet this must not merge.",
+      "cwe": ""
     }
   ]
 }

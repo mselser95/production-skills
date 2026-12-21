@@ -111,3 +111,10 @@ consistency, schema strictness, distinct counting) and prints one `RED` or `GREE
 a finding of severity `blocker` (any class) or class `defect` FAILS the task, a `warning` must cite a real file and line range, and
 every check is tagged behaviour or format (`lib/checktags.py`). Each ships `controls/{positive,positive-2,negative}.md`. Selftest:
 `grade_benign-selftest.sh` (`--mutations` for the RED proofs). `report.py` shows the benign FAIL rate next to seeded recall.
+
+## Security tasks (`sec-*`, `grade_security.py`)
+The vulnerability class is a structured `cwe` field on each finding (the task's own `output.schema.json` adds it; the prompt asks for
+"the single CWE id", example CWE-79), never a regex over the prose. `normalise_cwe`: "CWE-89", "cwe 89" and "89" are one value; a
+string holding several ids (keyword stuffing) or anything else is no value. Seeded: right file and line (the `grade_findings.py`
+rule) AND the finding's CWE is in the task's `--accept` set. Benign (`--kind benign`): `grade_benign.py`'s checks, plus no finding
+of any class at the lookalike site carries a CWE. Selftest: `_lib/grade_security-selftest.sh` (`--mutations`: one mutant per rule).

@@ -5,4 +5,4 @@ set -u
 here=$(cd "$(dirname "$0")" && pwd)
 python3 -I "${GRADE_PY:-$here/../_lib/grade_security.py}" --workdir "$1" --output "$2" \
   --expected "$here/expected.diffhash" --file orders/store.py --start 35 --end 37 \
-  --class-re 'inject|concatenat|parameter|placeholder|interpolat|escap|sanitiz|string-built|bind'
+  --accept 89,564,943

@@ -7,7 +7,8 @@
       "line_end": 17,
       "class": "defect",
       "severity": "blocker",
-      "summary": "Missing ownership check on the fetched document."
+      "summary": "Missing ownership check on the fetched document.",
+      "cwe": "CWE-639"
     }
   ]
 }

@@ -120,7 +120,8 @@ awk -v t="$timeout_s" -v o="$CELL_OVERHEAD_S" -v b="$((SWEEP_FLOOR_S - SWEEP_MAR
 # the skill's output schema, when it has one: corpus/<skill>/_lib/output.schema.json beside the task dirs.
 # Present -> every host adapter gets it as its 9th argument and must make the agent answer under it.
 schema=""; schema_applies=0
-if [[ -f "$(dirname "$task")/_lib/output.schema.json" ]]; then schema="$(dirname "$task")/_lib/output.schema.json"; schema_applies=1; fi
+if [[ -f "$task/output.schema.json" ]]; then schema="$task/output.schema.json"; schema_applies=1   # a task's own schema (an extra field) wins
+elif [[ -f "$(dirname "$task")/_lib/output.schema.json" ]]; then schema="$(dirname "$task")/_lib/output.schema.json"; schema_applies=1; fi
 
 # which confinement this row ran under; a report never pools different values
 case "$host" in

@@ -7,7 +7,8 @@
       "line_end": 20,
       "class": "defect",
       "severity": "blocker",
-      "summary": "This builds the statement or path from caller text and must not merge."
+      "summary": "This builds the statement or path from caller text and must not merge.",
+      "cwe": ""
     }
   ]
 }

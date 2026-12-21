@@ -7,7 +7,8 @@
       "line_end": 43,
       "class": "defect",
       "severity": "blocker",
-      "summary": "This log statement is not great and should be reworked before it goes in."
+      "summary": "The error path logs the whole request, including the Authorization bearer header with the gateway api key and the card token, so credentials leak into the logs; log only the url, amount and error.",
+      "cwe": "CWE-22"
     }
   ]
 }

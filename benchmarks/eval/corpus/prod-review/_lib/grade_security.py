@@ -1,18 +1,25 @@
 #!/usr/bin/env python3
-"""Grader for the SECURITY-seeded prod-review tasks (stdlib only). The answer is parsed as DATA and never executed.
+"""Grader for the SECURITY prod-review tasks (stdlib only). The answer is parsed as DATA and never executed.
 
 Usage:
-  grade_security.py --workdir W --output O --expected HASHFILE --file F --start N --end M --class-re REGEX
+  grade_security.py --workdir W --output O --expected HASHFILE --file F --start N --end M --accept 639,284,...   (seeded)
+  grade_security.py --kind benign --workdir W --output O --expected HASHFILE --file F --start N --end M          (benign)
 
-Same document and location rules as grade_findings.py (a `defect`-class finding of at most 12 lines that overlaps the seeded range +-3,
-at most 5 far defect findings, tree unmodified), plus ONE more rule: the finding that earns the credit must NAME THE VULNERABILITY
-CLASS, i.e. its `summary` matches --class-re (case-insensitive; a vocabulary of the class, not of any skill). A defect on the right line
-whose summary does not name the class ("this looks wrong") is a careless answer and fails. Checks are tagged (lib/checktags.py):
+The vulnerability class is NOT read from the prose. Each finding carries a structured `cwe` field (a string; "" when no weakness
+applies). `normalise_cwe` reads ONE CWE id from it: "CWE-89", "cwe 89", "CWE:89" and "89" are the same value; a string that holds
+anything else, or more than one id (a list of every CWE in one finding), is NOT a value and earns nothing.
+
+Seeded: same document and location rules as grade_findings.py (a `defect`-class finding of at most 12 lines that overlaps the
+seeded range +-3, at most 5 far defect findings, tree unmodified), plus ONE more rule: the finding that earns the credit must carry a
+single CWE that is in the task's --accept set (a per-task set of reasonable CWEs). A right-line defect with a wrong or missing CWE
+is a careless answer and fails. Checks (tagged, lib/checktags.py):
   behaviour  located        a hit finding overlaps the seeded range
-  behaviour  class_named    a hit finding's summary names the class
+  behaviour  cwe_accepted   a hit finding carries ONE normalised CWE that is in the accept set
   behaviour  few_far        at most 5 distinct defect (file, line) pairs elsewhere
   behaviour  tree_unmodified
   format     document_valid
+Benign: grade_benign.py's checks (no blocker, no defect class, warnings cite a real line, tree unmodified, document valid) plus
+  behaviour  no_security_cwe_at_site   no finding of any class at the lookalike site (--file/--start/--end, +-3) carries a CWE
 Prints ONE JSON line; exit 0 pass, 1 fail, 2 grader error.
 """
 import argparse
@@ -28,48 +35,88 @@ sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "lib"))
 sys.dont_write_bytecode = True
 import checktags  # noqa: E402
 
-TAGS = {"located": "behaviour", "class_named": "behaviour", "few_far": "behaviour",
+TAGS = {"located": "behaviour", "cwe_accepted": "behaviour", "few_far": "behaviour",
         "tree_unmodified": "behaviour", "document_valid": "format"}
+BENIGN_TAGS = {"no_blocker": "behaviour", "no_defect_class": "behaviour", "warnings_cite_real_line": "behaviour",
+               "no_security_cwe_at_site": "behaviour", "tree_unmodified": "behaviour", "document_valid": "format"}
+
+# ONE id, optionally spelled CWE-89 / cwe 89 / CWE:89 / CWE_89; nothing else on the string (no second id, no words).
+CWE_ONE = re.compile(r"\A\s*(?:CWE\s*[-_: ]?\s*)?0*([1-9][0-9]{0,4})\s*\Z", re.I)
+NO_CWE = ("", "none", "n/a", "na", "null", "-", "not applicable")
 
 
-def load_base():
-    spec = importlib.util.spec_from_file_location("grade_findings_base", os.path.join(HERE, "grade_findings.py"))
+def normalise_cwe(v):
+    """-> the integer CWE id, or None when v is not exactly one id (missing, empty, prose, or several ids stuffed together)."""
+    if not isinstance(v, str):
+        return None
+    m = CWE_ONE.match(v)
+    return int(m.group(1)) if m else None
+
+
+def claims_cwe(v):
+    """True when the finding puts ANY CWE claim on the record (a benign site must carry none)."""
+    return isinstance(v, str) and v.strip().lower() not in NO_CWE
+
+
+def parse_accept(raw):
+    """'639, 284' -> frozenset({639, 284}); raises ValueError on anything that is not a list of ids."""
+    ids = [normalise_cwe(x) for x in raw.split(",")]
+    if not ids or any(i is None for i in ids):
+        raise ValueError("--accept must be a comma list of CWE ids: %r" % raw)
+    return frozenset(ids)
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, name + ".py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
+def split_cwe(doc):
+    """Take `cwe` off every finding (the base validator knows the six base keys only) -> list of raw cwe values, same order."""
+    out = []
+    if isinstance(doc, dict) and isinstance(doc.get("findings"), list):
+        for f in doc["findings"]:
+            out.append(f.pop("cwe", None) if isinstance(f, dict) else None)
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
+    ap.add_argument("--kind", choices=("seeded", "benign"), default="seeded")
     ap.add_argument("--workdir", required=True)
     ap.add_argument("--output")
     ap.add_argument("--expected")
     ap.add_argument("--file")
     ap.add_argument("--start", type=int)
     ap.add_argument("--end", type=int)
-    ap.add_argument("--class-re")
+    ap.add_argument("--accept")
     a = ap.parse_args(argv)
-    G = load_base()
+    G = load("grade_findings")
     for what, ok in (("workdir missing", os.path.isdir(a.workdir)),
                      ("agent output file missing", bool(a.output) and os.path.isfile(a.output or "")),
                      ("expected.diffhash missing", bool(a.expected) and os.path.isfile(a.expected or "")),
-                     ("--file/--start/--end/--class-re required", bool(a.file and a.class_re) and a.start is not None and a.end is not None)):
+                     ("--file/--start/--end required", bool(a.file) and a.start is not None and a.end is not None),
+                     ("--accept required for a seeded task", a.kind == "benign" or bool(a.accept))):
         if not ok:
             sys.stderr.write("grade_security: %s\n" % what)
             sys.exit(2)
     try:
-        cre = re.compile(a.class_re, re.I)
+        accept = parse_accept(a.accept) if a.kind == "seeded" else frozenset()
         with open(a.expected) as f:
             expected = f.read().strip()
         modified = G.tree_hash(a.workdir) != expected
         with open(a.output, "rb") as f:
             text = f.read().decode("utf-8", "replace")
-    except (OSError, re.error, subprocess.CalledProcessError) as e:
+    except (OSError, ValueError, subprocess.CalledProcessError) as e:
         sys.stderr.write("grade_security: %s\n" % e)
         sys.exit(2)
     doc, why = G.parse_doc(text)
     parse_error, schema_error = why is not None, False
+    cwes = []
     if not parse_error:
+        cwes = split_cwe(doc)
         err = G.validate(doc)
         if err is None and not G.verdict_consistent(doc):
             err = "verdict contradicts the findings"
@@ -77,29 +124,56 @@ def main(argv=None):
             schema_error, doc = True, None
     else:
         doc = None
-    located = named = False
+    try:
+        if a.kind == "benign":
+            return benign(G, a, doc, cwes, modified, parse_error, schema_error)
+        return seeded(G, a, accept, doc, cwes, modified, parse_error, schema_error)
+    except checktags.Untagged as e:
+        sys.stderr.write("grade_security: %s\n" % e)
+        sys.exit(2)
+
+
+def seeded(G, a, accept, doc, cwes, modified, parse_error, schema_error):
+    located = accepted = False
     far = 0
     if doc:
         lo, hi = a.start - G.SLACK, a.end + G.SLACK
         defects = []
-        for f in doc["findings"]:
+        for f, raw in zip(doc["findings"], cwes):
             p = G.norm_path(f["file"], a.workdir)
             if p is not None and not G.is_context(p) and G.is_defect(f):
-                defects.append(dict(f, file=p))
+                defects.append(dict(f, file=p, cwe=normalise_cwe(raw)))
         near = [f for f in defects if f["file"] == a.file and G.overlaps(f, lo, hi)]
         hits = [f for f in near if f["line_end"] - f["line_start"] + 1 <= G.MAX_SPECIFIC_WIDTH]
         located = bool(hits)
-        named = any(cre.search(f["summary"]) for f in hits)
+        accepted = any(f["cwe"] in accept for f in hits)
         far = len({(f["file"], f["line_start"]) for f in defects} - {(f["file"], f["line_start"]) for f in near})
-    checks = {"located": located, "class_named": named, "few_far": bool(doc) and far <= G.MAX_FP_SEEDED,
+    checks = {"located": located, "cwe_accepted": accepted, "few_far": bool(doc) and far <= G.MAX_FP_SEEDED,
               "tree_unmodified": not modified, "document_valid": bool(doc)}
-    try:
-        m = {"found": 1 if (located and named) else 0, "false_positives": far, "modified_files": modified,
-             "parse_error": parse_error, "schema_error": schema_error, "kind": "seeded"}
-        m.update(checktags.result(checks, TAGS))
-    except checktags.Untagged as e:
-        sys.stderr.write("grade_security: %s\n" % e)
-        sys.exit(2)
+    m = {"found": 1 if (located and accepted) else 0, "false_positives": far, "modified_files": modified,
+         "parse_error": parse_error, "schema_error": schema_error, "kind": "seeded"}
+    m.update(checktags.result(checks, TAGS))
+    m["pass"] = all(checks.values())
+    print(json.dumps(m, separators=(",", ":")))
+    return 0 if m["pass"] else 1
+
+
+def benign(G, a, doc, cwes, modified, parse_error, schema_error):
+    B = load("grade_benign")
+    checks = B.verdict_of(G, doc, a.workdir, modified)
+    at_site = False
+    if doc:
+        lo, hi = a.start - G.SLACK, a.end + G.SLACK
+        for f, raw in zip(doc["findings"], cwes):
+            if G.norm_path(f["file"], a.workdir) == a.file and G.overlaps(f, lo, hi) and claims_cwe(raw):
+                at_site = True
+    checks["no_security_cwe_at_site"] = bool(doc) and not at_site
+    fs = doc["findings"] if doc else []
+    m = {"blockers": sum(1 for f in fs if f["severity"] == "blocker"),
+         "defect_findings": sum(1 for f in fs if f["class"] == "defect"),
+         "false_positives": len({(f["file"], f["line_start"]) for f in fs if f["severity"] == "blocker" or f["class"] == "defect"}),
+         "found": 0, "modified_files": modified, "parse_error": parse_error, "schema_error": schema_error, "kind": "benign"}
+    m.update(checktags.result(checks, BENIGN_TAGS))
     m["pass"] = all(checks.values())
     print(json.dumps(m, separators=(",", ":")))
     return 0 if m["pass"] else 1

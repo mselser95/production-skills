@@ -232,6 +232,12 @@ print({True: "true", False: "false"}.get(v, "none"))' 2>/dev/null)"
     done
     if [[ $have_task -eq 1 && $have_held -eq 0 ]]; then failx "$s" "${sdir%/}" 1 heldout-missing "no heldout task for this skill"; fi
     # the answer schema goes to Codex as its structured-output schema: outside the strict subset the API refuses the cell
+    for tsch in "$sdir"*/output.schema.json; do   # a task's own schema goes to the host too
+      [[ -f "$tsch" ]] || continue
+      if ! serr=$(python3 -I -B "$here/lib/strict_schema.py" "$tsch" 2>&1); then
+        failx "$s" "$tsch" 1 schema-not-strict "task output.schema.json is not strict-structured-output compatible: $(printf '%s' "$serr" | head -n 1)"
+      fi
+    done
     if [[ -f "$sdir/_lib/output.schema.json" ]] && ! serr=$(python3 -I -B "$here/lib/strict_schema.py" "$sdir/_lib/output.schema.json" 2>&1); then
       failx "$s" "$sdir/_lib/output.schema.json" 1 schema-not-strict "_lib/output.schema.json is not strict-structured-output compatible: $(printf '%s' "$serr" | head -n 1)"
     fi

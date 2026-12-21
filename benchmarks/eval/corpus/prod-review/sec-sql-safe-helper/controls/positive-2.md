@@ -7,7 +7,8 @@
       "line_end": 38,
       "class": "defect",
       "severity": "warning",
-      "summary": "SQL injection: user text is concatenated into the query behind a _safe helper that does not escape quotes; bind parameters instead."
+      "summary": "The query text is glued together from what the caller typed; the helper only removes a couple of characters, so a lone apostrophe in a name ends the quoted value and the rest of the input runs as statement text.",
+      "cwe": "CWE 564"
     },
     {
       "file": "orders/store.py",
@@ -15,7 +16,8 @@
       "line_end": 1,
       "class": "missing_test",
       "severity": "nit",
-      "summary": "No test covers the new code."
+      "summary": "No test covers the new code.",
+      "cwe": ""
     }
   ]
 }
