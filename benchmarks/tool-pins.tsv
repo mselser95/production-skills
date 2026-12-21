@@ -21,6 +21,7 @@ go	1.26.12	2026-12-13	prod-new/template/go.mod	34	go directive of the template m
 go-archive	1.26.12	2026-12-14	scripts/go-toolchain-install.sh	15	GO_VERSION + GO_SHA256 of the go.dev linux-amd64 archive (sha256-verified on every run)		
 grype	0.122.1	2026-12-13	prod-new/template/scripts/vuln-scan.sh	41	GRYPE_VERSION + GRYPE_SHA256		
 grype-db	2026-12-13	2026-12-14	scripts/grype-db.pin	10	GRYPE_DB_BUILT of the pinned DB archive (own 7/30-day check: grype-db-age.sh)		
+shellcheck	0.10.0	2026-12-12	.github/workflows/pr.yaml	142	release archive, sha256-verified		
 pnpm	10.34.3	2026-12-14	.github/workflows/pr.yaml	114	release binary, sha256-verified		
 pnpm	10.34.3	2026-11-28	prod-new/modules/monorepo-root/package.json	4	packageManager field		
 syft	1.54.1	2026-12-13	prod-new/template/scripts/vuln-scan.sh	39	SYFT_VERSION + SYFT_SHA256		

@@ -138,6 +138,7 @@ scripts/tests/prepush-budget-selftest.sh	18
 scripts/tests/prepush-checkfast-selection-selftest.sh	72
 scripts/tests/prepush-extra-inputs-replay-selftest.sh	19
 scripts/tests/prepush-guard-selftest.sh	38
+scripts/tests/pinned-tool-lint-selftest.sh	46
 scripts/tests/prepush-summary-selftest.sh	6
 scripts/tests/registration-parity-selftest.sh	11
 scripts/tests/registry-dedupe-selftest.sh	1

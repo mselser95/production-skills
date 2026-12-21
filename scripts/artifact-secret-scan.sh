@@ -11,9 +11,10 @@ set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$here/.."
 CFG="${SECRET_RULES_CONFIG:-$ROOT/.gitleaks.toml}"
-GL="${GITLEAKS:-$(command -v gitleaks || true)}"
-[[ -z "$GL" && -x "$(go env GOPATH 2>/dev/null)/bin/gitleaks" ]] && GL="$(go env GOPATH)/bin/gitleaks"
-if [[ -z "$GL" && "${ARTIFACT_SCAN_FETCH_GITLEAKS:-}" == 1 ]]; then
+# the PINNED gitleaks only (scripts/pinned-tool.sh: a host binary at another version is refused, never used); rc 3 = none at all
+GL=$(bash "$here/pinned-tool.sh" gitleaks 2>"${TMPDIR:-/tmp}/.ass-pin.$$"); pin_rc=$?
+[[ $pin_rc -eq 0 ]] || { GL=""; cat "${TMPDIR:-/tmp}/.ass-pin.$$" >&2; }; rm -f "${TMPDIR:-/tmp}/.ass-pin.$$"
+if [[ -z "$GL" && $pin_rc -eq 3 && "${ARTIFACT_SCAN_FETCH_GITLEAKS:-}" == 1 ]]; then
   # a job with no Go and no tool cache (attest): fetch the pinned release, sha256 checked BEFORE it is unpacked (same pin as pr.yaml).
   fd="$(mktemp -d)"; gl_sha=5bc41815076e6ed6ef8fbecc9d9b75bcae31f39029ceb55da08086315316e3ba
   if bash "$here/fetch-pinned.sh" "https://github.com/gitleaks/gitleaks/releases/download/v8.21.2/gitleaks_8.21.2_linux_x64.tar.gz" "$gl_sha" "$fd/gl.tgz" >&2 \

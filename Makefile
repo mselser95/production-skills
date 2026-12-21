@@ -105,9 +105,7 @@ repo-policy:
 
 # actionlint FIRST and locally -- see the ordering rule above.
 actionlint:
-	@command -v actionlint >/dev/null || { echo "actionlint missing -- install it: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12" >&2; exit 2; }
-	@bash scripts/actionlint-pin-check.sh
-	@actionlint
+	@al=$$(bash scripts/pinned-tool.sh actionlint) || { echo "actionlint missing or not the pin -- install it: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12" >&2; exit 2; }; bash scripts/actionlint-pin-check.sh && "$$al"
 	@bash prod-new/template/scripts/workflow-permissions-fitness.sh --strict-run-exprs .github/workflows
 	@bash prod-new/template/scripts/actions-pinned-fitness.sh .github/workflows
 	@bash prod-new/template/scripts/checkout-persist-fitness.sh .github/workflows --strict
