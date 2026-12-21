@@ -13,6 +13,8 @@ one entry per benchmarks/*.tsv, discovered by glob so a NEW registry with no ent
   - numeric columns parse (`num` a number, `int` an integer >= 0, `nums` a comma list of numbers).
 A finding that exists on master and is awaiting a decision is listed in benchmarks/registry-tsv-debt.tsv
 (`registry<TAB>bad value<TAB>reason`, may only shrink: a row matching no finding FAILs); it prints DEBT, not FAIL.
+A watch on a file that may be ADDED LATER is marked by a comment line `#optional-watch<TAB><exact pathspec>` in the same registry
+(comments are ignored by every consumer): that value is not required to match, and the marker FAILs once the file exists.
 A failure prints `FAIL <file>:<line>: <what>`. Exit 0 ok, 1 a finding, 2 usage. Standard library only; reads the tree once.
 Ledgers that carry their OWN checker (tool-pins, skill-impact, zizmor, skill-audit) are held here to their column count only.
 """
@@ -121,6 +123,10 @@ def check_file(name, text, spec, T):
     lo, hi = spec["cols"] if isinstance(spec["cols"], tuple) else (spec["cols"], spec["cols"])
     kinds = spec["kinds"]
     data = 0
+    optional = {}  # `#optional-watch<TAB>pathspec`: a watch on a file that may be added later; exact value only
+    for n, line in enumerate(text.split("\n"), 1):
+        if line.startswith("#optional-watch\t"):
+            optional[line.split("\t", 1)[1].strip()] = n
     for n, line in enumerate(text.split("\n"), 1):
         if not line.strip() or line.startswith("#"):
             continue
@@ -136,13 +142,13 @@ def check_file(name, text, spec, T):
             err = []
             if f[0].startswith("@"):  # @gate id spec... | @catcher suite reason | @eval part spec...
                 if f[0] in ("@gate", "@eval"):
-                    err = [check_value("spec", v, T) for v in f[2:]]
+                    err = [None if v in optional else check_value("spec", v, T) for v in f[2:]]
                 elif f[0] == "@catcher":
                     err = [check_value("path", f[1], T)]
                 else:
                     err = ["unknown row type %r" % f[0]]
             else:
-                err = [check_value("path", f[0], T)] + [check_value("spec", v, T) for v in f[1:]]
+                err = [check_value("path", f[0], T)] + [None if v in optional else check_value("spec", v, T) for v in f[1:]]
             for e in err:
                 if e:
                     fails.append("%s:%d: %s" % (name, n, e))
@@ -154,6 +160,9 @@ def check_file(name, text, spec, T):
             e = check_value(k, v, T)
             if e:
                 fails.append("%s:%d: column %d: %s" % (name, n, i + 1, e))
+    for v, n in optional.items():  # a marker whose file now exists is stale: the watch is no longer optional
+        if NOT_PATH.match(v) or T.matches(v):
+            fails.append("%s:%d: #optional-watch %r matches a file now: drop the marker" % (name, n, v))
     return fails, data
 
 

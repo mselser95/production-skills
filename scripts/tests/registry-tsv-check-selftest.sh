@@ -55,6 +55,14 @@ printf 'benchmarks/suite-inputs.tsv\tscripts/tests/nope.sh\tr\n' > "$T/r/benchma
 expect "a debt-ledger row waives its finding (DEBT, rc 0)" 0 "DEBT benchmarks/suite-inputs.tsv"
 mk; printf 'benchmarks/suite-inputs.tsv\tscripts/tests/nope.sh\tr\n' > "$T/r/benchmarks/registry-tsv-debt.tsv"
 expect "a debt-ledger row matching no finding is stale and FAILs" 1 "stale row"
+mk; printf '#optional-watch\tscripts/.later\n@gate\tg\tscripts/.later\tMakefile\n' > "$T/r/benchmarks/prepush-extra-inputs.tsv"
+expect "optional-watch: a marked watch on a file that does not exist yet is ok" 0 "0 failure(s)"
+mk; printf '@gate\tg\tscripts/.later\tMakefile\n' > "$T/r/benchmarks/prepush-extra-inputs.tsv"
+expect "optional-watch: the same watch WITHOUT the marker FAILs" 1 "pathspec matches nothing: 'scripts/.later'"
+mk; printf '#optional-watch\tscripts/.later\n@gate\tg\tscripts/.other\tMakefile\n' > "$T/r/benchmarks/prepush-extra-inputs.tsv"
+expect "optional-watch: a marker covers only its exact value" 1 "pathspec matches nothing: 'scripts/.other'"
+mk; : > "$T/r/scripts/.later"; printf '#optional-watch\tscripts/.later\n@gate\tg\tscripts/.later\n' > "$T/r/benchmarks/prepush-extra-inputs.tsv"
+expect "optional-watch: a marker whose file now exists is stale and FAILs" 1 "drop the marker"
 mk; : > "$T/r/benchmarks/empty-dir-probe.txt"; rm -rf "$T/r/benchmarks"
 expect "no benchmarks/*.tsv at all is rc 2, never a pass" 2 "nothing was checked"
 rc=$(python3 -I -B "$chk" >"$T/o" 2>&1; echo $?)
@@ -66,5 +74,11 @@ if cmp -s "$chk" "$T/mut.py"; then fail "mutation: the sed matched nothing (the 
 else
   CHK="$T/mut.py" expect "mutation: with the path-exists check skipped the missing path goes unnoticed (RED)" 0 "0 failure(s)"
   expect "mutation: the real checker still FAILs the same fixture" 1 "path does not exist"
+  # MUTATION 2: the marker honoured for every value (optional = anything) -> the exact-value case must go RED
+  sed 's|None if v in optional else check_value("spec", v, T) for v in f\[2:\]|None if optional else check_value("spec", v, T) for v in f[2:]|' "$chk" > "$T/mut2.py"
+  if cmp -s "$chk" "$T/mut2.py"; then fail "mutation 2: the sed matched nothing"; else
+    mk; printf '#optional-watch\tscripts/.later\n@gate\tg\tscripts/.other\tMakefile\n' > "$T/r/benchmarks/prepush-extra-inputs.tsv"
+    CHK="$T/mut2.py" expect "mutation: a marker honoured for every value lets an unmarked missing watch pass (RED)" 0 "0 failure(s)"
+  fi
 fi
 echo "$ok ok, $bad failed"; [[ $bad -eq 0 ]]

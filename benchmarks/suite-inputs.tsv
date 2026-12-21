@@ -25,7 +25,7 @@ _shared/probes/agents-budget-selftest.sh	_shared/probes/agents-budget-selftest.s
 _shared/probes/bash-portability-selftest.sh	.
 _shared/probes/brand-strings-selftest.sh	_shared/probes/brand-strings-selftest.sh	.gitignore	_shared/brand-denylist.example.txt	_shared/probes/brand-strings.sh
 _shared/probes/candidate-lane-selftest.sh	_shared/probes/candidate-lane-selftest.sh	_shared/probes/verify-standard.sh
-_shared/probes/check-registries-selftest.sh	_shared/probes/check-registries-selftest.sh	_shared/probes/check-registries.sh	scripts/check-registries.sh	@git
+_shared/probes/check-registries-selftest.sh	_shared/probes/check-registries-selftest.sh	_shared/probes/check-registries.sh	@git
 _shared/probes/coverage-ratchet-selftest.sh	_shared/probes/coverage-ratchet-selftest.sh	_shared/probes/verify-standard.sh	prod-new/template/scripts/coverage.sh
 _shared/probes/destructive-guard-selftest.sh	_shared/probes/destructive-guard-selftest.sh	_shared/hooks/destructive-guard.py	_shared/hooks/tests/commands.tsv	_shared/hooks/tests/run-corpus.py	.
 _shared/probes/diagnostic-evidence-selftest.sh	_shared/probes/diagnostic-evidence-selftest.sh	_shared/probes/verify-standard.sh
