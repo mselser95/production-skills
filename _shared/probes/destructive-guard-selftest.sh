@@ -95,6 +95,13 @@ asks "git -C then a relative rm"      'git -C /etc rm -rf x'
 asks "make -C runs another Makefile"  'make -C /etc clean'
 asks "tar -C unpacks elsewhere"       'tar -C /etc -xf a.tar'
 asks "docker -w then a relative rm"   'docker run -w /etc img rm -rf ssh'
+asks "tar -Izstd -xf/path -C /etc"    'tar -Izstd -xf/tmp/a.tar -C /etc'
+asks "tar -Izstd -xf- -C /"           'tar -Izstd -xf- -C /'
+asks "tar cumulative -C .. -C etc"    'tar -C /tmp -C ../etc -xf a'
+asks "tar --remove-files deletes src" 'tar -cf x --remove-files src'
+asks "tar --rem abbreviation"         'tar -cf x --rem src'
+asks "tar -C system, create mode"     'tar -C /etc -cf a.tar .'
+asks "tar -C run-time operand"        'tar -xzf "$al" -C "$bin" a'
 asks "tar -C / unpacks everywhere"    'tar -C / -xf a.tar'
 asks "make -C / runs a Makefile"      'make -C / x'
 asks "tar bundle then -C"             'tar -xvf a.tar -C /etc'
@@ -2892,7 +2899,7 @@ PY
 )
 n34=$(printf '%s\n' "$fail34" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail34" && (( n34 == 54 )); then
-  pass=$((pass+n34)); echo "  ok    p408r2 review of p408r: a quoted variable judged both ways (one word and split), shell bundle / -c - / pending-value / fish repeated -c, strace / ltrace tables and the program-value backstop, a quoted << word: $n34 cases (17 mutation rows)"
+  pass=$((pass+n34)); echo "  ok    p408r2 review of p408r: a quoted variable judged both ways (one word and split), shell bundle / -c - / pending-value / fish repeated -c, strace / ltrace tables and the program-value backstop, a quoted << word: $n34 cases (20 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408r2 ($n34 ok): $(printf '%s\n' "$fail34" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p408s: target forms the first rules missed (SQL comments between keywords, podman --all removals, find's file-writing actions, forced links and
@@ -4580,9 +4587,12 @@ muts = [
     ([('    CTX["cdx"] = CTX["cwd_moved"] = True\n\n\n_DIR_RUN', '    CTX["cdx"] = True\n\n\n_DIR_RUN')], ["pnpm -C /etc exec sh -c 'rm -rf ssh'", "yarn --cwd /etc exec sh -c 'rm -rf ssh'"]),
     ([('    if prog in _MAKES:\n        return R("%s runs a Makefile in', '    if False:\n        return R("%s runs a Makefile in')], ["make -C /etc clean", "make --directory=/etc", "make --dir=/etc"]),
     ([('        if n == "/" or x.startswith(n.rstrip("/") + "/"):', '        if False:')], ["tar -C / -xf a.tar", "make -C / x"]),
-    ([('    cands = dirs + [w for w in rest if w.startswith("/")]', '    cands = dirs')], ["tar xfC a.tar /etc"]),
-    ([('        if clear_ct:', '        if True:')], ["tar -xvf a.tar -C /etc", "tar xf a.tar -C /etc", "tar --extract --directory=/etc -f a"]),
-    ([('    if is_tar:\n        long_x', '    if False:\n        long_x')], ["tar -C /etc -xf a.tar"]),
+    ([('            return "a tar option bundle (%s) with a directory letter whose operand cannot be bound" % w', '            continue')], ["tar xfC a.tar /etc", "tar -fC a.tar /etc"]),
+    ([('        if cur is not None and _sys_or_ancestor(cur):', '        if cur is not None and d == rest[-1] and _sys_or_ancestor(cur):')], ["tar -C /etc -C /tmp -xf a"]),
+    ([('            cur = norm(os.path.join(cur, d))', '            cur = norm(d)')], ["tar -C /tmp -C ../etc -xf a"]),
+    ([('        if d == "" or nonlit(d):', '        if d == "":')], ['tar -xzf "$al" -C "$bin" a']),
+    ([('        if any(w.startswith("--rem") and', '        if False and any(w.startswith("--rem") and')], ["tar -cf x --remove-files src", "tar -cf x --rem src"]),
+    ([('        why = _tar_dir_fold(rest, cwd)', '        why = None')], ["tar -C /etc -cf a.tar .", "tar -Izstd -xf- -C /", "tar -Izstd -xf/tmp/a.tar -C /etc", "tar --directory=/etc -xf a"]),
     ([('    if prog in ("docker", "podman", "nerdctl") and any(base(w) in _DIR_RUN', '    if False and any(base(w) in _DIR_RUN')], ["docker run -w /etc img rm -rf ssh"]),
     ([('    if why or not (CTX["cwd_moved"] or CTX["git_moved"] or CTX["cdx"]):', '    if why or not (CTX["cwd_moved"] or CTX["git_moved"]):')], ['echo x >> log; echo c"d"', 'echo x >> log; echo "c"d']),
 ]
@@ -4639,6 +4649,9 @@ cd /home/u/proj && echo x >> notes.txt
 npm run build >> build.log
 echo x >> $LOG
 echo x >> /tmp/out.log
+tar -czf out.tgz -C build .
+tar -tf a.tar
+tar xf a.tar
 """.strip().split("\n")
 for c in asks:
     print("%s expected ask: %s" % ("OK" if (lambda cw, cm: good.decide(cm, cw))(*split(c)) is not None else "BAD", c))
@@ -4647,8 +4660,8 @@ for c in allows:
 PY
 )
 n50=$(printf '%s\n' "$fail50" | grep -c '^OK ')
-if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 63 )); then
-  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (17 mutation rows)"
+if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 69 )); then
+  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (20 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408z ($n50 ok): $(printf '%s\n' "$fail50" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi

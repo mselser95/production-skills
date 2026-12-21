@@ -3078,44 +3078,64 @@ def _sys_or_ancestor(d):
     return None
 
 
-def _tar_bundles(rest):
-    """p408z2: the letters of every short option bundle of a tar line: the first word without a dash (traditional `xf`, `cvf`) and every `-xvf` word."""
-    out = []
+def _tar_dir_fold(rest, cwd):
+    """p408z2: blunt tar rule. The directory operands of every directory option in ORDER (`-C D`, `-CD`, `--directory[=]D`, `--dir…`, `--one-top-level=D`: tar applies them cumulatively), folded from the known cwd; returns why it asks, or None. Asks when any intermediate or final directory is, sits under or contains a system tree, when an operand is not literal, when a relative `..` cannot be resolved because the cwd is unknown, or when a short bundle holds a `C` the guard cannot bind (`xfC a.tar /etc`, `-fC`): a getopt bundle binds its values in letter order."""
+    cur = norm(cwd) if cwd else None
+    rel = "."
+    ops = []
     for k, w in enumerate(rest):
-        if re.fullmatch(r"-[A-Za-z]+", w) or (k == 0 and re.fullmatch(r"[A-Za-z]+", w)):
-            out.append(w.lstrip("-"))
-    return out
+        if w == "--":
+            break
+        if w.startswith("--"):
+            n = w.split("=", 1)[0]
+            if _long_dir(w):
+                ops.append(w.split("=", 1)[1] if "=" in w else (rest[k + 1] if k + 1 < len(rest) else ""))
+            elif len(n) >= 5 and "--one-top-level".startswith(n):
+                if "=" in w:
+                    ops.append(w.split("=", 1)[1])
+            continue
+        if w == "-C":
+            ops.append(rest[k + 1] if k + 1 < len(rest) else "")
+        elif w.startswith("-C") and len(w) > 2:
+            ops.append(w[2:])
+        elif (w.startswith("-") and "C" in w[1:]) or (k == 0 and re.fullmatch(r"[A-Za-z]+", w) and "C" in w):
+            return "a tar option bundle (%s) with a directory letter whose operand cannot be bound" % w
+    for d in ops:
+        if d == "" or nonlit(d):
+            return "a tar directory operand built at run time"
+        if d.startswith("/"):
+            cur, rel = norm(d), None
+        elif cur is not None:
+            cur = norm(os.path.join(cur, d))
+        else:
+            rel = norm(os.path.join(rel or ".", d))
+            if rel == ".." or rel.startswith("../"):
+                return "a tar directory operand `..` with the working directory unknown"
+        if cur is not None and _sys_or_ancestor(cur):
+            return "tar working in %s" % _sys_or_ancestor(cur)
+    return None
 
 
-def dir_option_run_reason(argv):
-    """p408z2: a program given a SYSTEM directory (make -C /etc, tar -C /etc -x, docker run -w /etc ... rm) acts on files the guard cannot see from the words alone: a Makefile it runs, the tree an archive unpacks into, a relative removal inside the container's working directory. Asks. The directory counts as system when it is a system tree, sits under one, or CONTAINS one (`/`, `/usr`). A directory that is not a literal system path (`-C "$dir"`, `-C build`) is the ordinary use and stays allowed. tar: any literal system / ancestor path among the words of a line with a directory option (a traditional bundle `xfC a.tar /etc` binds its values in letter order, so every word is a candidate) asks unless the line is clearly create or list (c / t letters, no x, no --extract / --get)."""
+def dir_option_run_reason(argv, cwd=None):
+    """p408z2: a program given a SYSTEM directory (make -C /etc, tar -C /etc, docker run -w /etc ... rm) acts on files the guard cannot see from the words alone. Asks. The directory counts as system when it is a system tree, sits under one, or CONTAINS one (`/`, `/usr`). A directory that is not a literal system path (`-C "$dir"`, `-C build`) is the ordinary use for make / docker and stays allowed. tar is blunter (`_tar_dir_fold`: cumulative operands, no create / list exemption) and `--remove-files` (any `--rem…` prefix) asks always: it deletes the SOURCE files."""
     if not argv:
         return None
     prog, rest = base(argv[0]), [str(a) for a in argv[1:]]
-    is_tar = prog in ("tar", "gtar", "bsdtar")
-    bundles = _tar_bundles(rest) if is_tar else []
-    bundle_c = any("C" in b for b in bundles)
+    if prog in ("tar", "gtar", "bsdtar"):
+        if any(w.startswith("--rem") and len(w.split("=")[0]) >= 5 and "--remove-files".startswith(w.split("=")[0]) for w in rest):
+            return R("%s --remove-files deletes the source files" % prog, "unparsed-dir-tar", "unparsed", "%s --remove-files" % prog, " ".join(rest[:4]))
+        why = _tar_dir_fold(rest, cwd)
+        return R("%s: %s" % (prog, why), "unparsed-dir-tar", "unparsed", "%s with a directory option" % prog, " ".join(rest[:4])) if why else None
     dirs = _dir_operands(prog, rest)
-    if not dirs and not bundle_c:
+    if not dirs:
         return None
-    if is_tar:
-        cands = dirs + [w for w in rest if w.startswith("/")]
-    else:
-        cands = dirs
     sys_dir = None
-    for d in cands:
+    for d in dirs:
         sys_dir = sys_dir or _sys_or_ancestor(d)
     if not sys_dir:
         return None
     if prog in _MAKES:
         return R("%s runs a Makefile in %s" % (prog, sys_dir), "unparsed-dir-make", "unparsed", "%s with a directory option" % prog, " ".join(rest[:4]))
-    if is_tar:
-        long_x = any(w.startswith("--") and len(w.split("=")[0]) >= 4 and ("--extract".startswith(w.split("=")[0]) or "--get".startswith(w.split("=")[0])) for w in rest)
-        has_x = long_x or any("x" in b for b in bundles)
-        clear_ct = not has_x and (any(("c" in b or "t" in b) for b in bundles) or any(w in ("--create", "--list") for w in rest))
-        if clear_ct:
-            return None
-        return R("%s unpacks into %s" % (prog, sys_dir), "unparsed-dir-tar", "unparsed", "%s with a directory option" % prog, " ".join(rest[:4]))
     if prog in ("docker", "podman", "nerdctl") and any(base(w) in _DIR_RUN_DESTRUCTIVE for w in rest):
         return R("%s runs a destructive program in the working directory %s" % (prog, sys_dir), "unparsed-dir-docker", "unparsed", "%s with -w / --workdir" % prog, " ".join(rest[:6]))
     return None
@@ -4998,7 +5018,7 @@ def _analyze(text, cwd, depth=0):
                 CTX["cdx"] = True
         if argv and base(argv[0]) in _CWD_FLAG_PROGS and any(argv_moves_cwd(base(argv[0]), a) for a in argv[1:]):  # p408z2: make -C, tar -C, git -C, pnpm -C, yarn --cwd, docker -w ...: relative operands of later words resolve elsewhere
             mark_dir_changed()
-        why = dir_option_run_reason(argv)
+        why = dir_option_run_reason(argv, cwd)
         if why:
             return why
         if argv and ASSIGN_PLAIN_RE.match(argv[0]) and not argv[1:]:
