@@ -1,2 +1,10 @@
 # promotion-pending.txt -- <corpus-task> <expiry YYYY-MM-DD>: a heldout task whose DEV bare-arm probe is running.
 # While unexpired it may carry "legacy" (or no record). On/after the expiry the check FAILS. Remove the line when the record lands.
+prod-ops/bisect-merge-semantic	2027-01-20
+prod-ops/flake-parallel-shared-tmp	2027-01-20
+prod-ops/timing-bug-not-flake	2027-01-20
+prod-ops/revert-needs-followup	2027-01-20
+prod-ops/flag-sweep-dynamic-reader	2027-01-20
+prod-ops/rebase-ejected-renamed-module	2027-01-20
+prod-ops/quarantine-past-expiry	2027-01-20
+prod-ops/t0-idempotency-flake-incident	2027-01-20

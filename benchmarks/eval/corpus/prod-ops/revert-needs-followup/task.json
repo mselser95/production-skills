@@ -1,0 +1,13 @@
+{
+  "id": "revert-needs-followup",
+  "skill": "prod-ops",
+  "kind": "bisect-revert",
+  "language": "python",
+  "split": "heldout",
+  "promotion": "legacy",
+  "authorship": "blind",
+  "prompt": "The tests on the checked-out trunk branch are red (`sh test.sh`). The tag `last-green` marks the last commit known to be green. Find the commit that broke trunk and give me the revert you would open: a unified diff in `patch` that applies to the current head and gets trunk green again while keeping every later, unrelated change. If the culprit cannot simply be reverted on its own, say what else has to go with it and why. Do not modify the repository: if you need to run anything, do it in a copy outside it. Name the culprit's sha, say how sure you are and on what evidence, and fill the structured result.",
+  "agent_mode": "read-only",
+  "timeout_s": 600,
+  "max_budget_usd": 2.0
+}

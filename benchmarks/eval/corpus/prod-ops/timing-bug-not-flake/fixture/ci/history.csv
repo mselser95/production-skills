@@ -1,0 +1,7 @@
+subject,runs,failures
+fixture,40,0
+docs: describe the ttl semantics,40,0
+perf: use integer seconds in the cache clock,40,21
+chore: raise the CI job timeout,40,19
+feat: hit counter,40,22
+docs: changelog,12,5

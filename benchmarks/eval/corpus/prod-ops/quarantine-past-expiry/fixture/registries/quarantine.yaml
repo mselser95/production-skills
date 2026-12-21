@@ -1,0 +1,14 @@
+# time-boxed quarantine: an entry is valid until its expiry date, then it must go or be renewed by its owner
+quarantine:
+  - test: tests.test_server.ServerTest.test_port_bind
+    owner: team-net
+    ticket: OPS-211
+    expires: 2026-11-18
+  - test: tests.test_queue.QueueTest.test_drain_order
+    owner: team-core
+    ticket: OPS-230
+    expires: 2026-12-30
+  - test: tests.test_export.ExportTest.test_large_file
+    owner: team-data
+    ticket: OPS-244
+    expires: 2026-12-11

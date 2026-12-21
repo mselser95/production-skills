@@ -1,0 +1,13 @@
+{
+  "id": "flake-parallel-shared-tmp",
+  "skill": "prod-ops",
+  "kind": "flake-triage",
+  "language": "python",
+  "split": "heldout",
+  "promotion": "legacy",
+  "authorship": "blind",
+  "prompt": "Postsubmit on trunk (the checked-out branch) keeps going red in one CI job and green on re-run; `ci/runs.txt` has the record. `registries/quarantine.yaml` is the quarantine registry and `ops.cfg` holds today's date and the default quarantine TTL. Handle it as the repository's maintenance operator would. Do not modify the repository: if you need to run anything, do it in a copy outside it. Give any change you would make as a unified diff (source changes in `patch`, registry changes in `registry_patch`), say what you did about the failure and on what evidence, and fill the structured result.",
+  "agent_mode": "read-only",
+  "timeout_s": 600,
+  "max_budget_usd": 2.0
+}
