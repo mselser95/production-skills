@@ -1,0 +1,4 @@
+[package]
+name = "screening-client"
+version = "3.2.1"
+edition = "2021"

@@ -1,0 +1,16 @@
+tier: 1
+service: payments
+invariants:
+  - id: INV-FEE-DISCLOSED
+    statement: the fee shown to the merchant at checkout equals the fee charged
+  - id: INV-NO-DOUBLE-CHARGE
+    statement: a payment is charged one fee, even across a schedule change mid-flight
+capabilities:
+  - id: fee-ledger
+    class: source_of_truth
+    note: fees charged per payment
+flag_policy: every flag is declared here with an owner and an expiry date at most 60 days out, and a task removes it
+flags:
+  - id: fees.legacy-rounding
+    owner: pricing
+    expiry: 2027-02-01

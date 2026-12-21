@@ -1,0 +1,16 @@
+{
+ "kind": "plan",
+ "max_task_files": 3,
+ "invariants": [
+  "INV-AUDIT-RETAINED-7Y",
+  "INV-PURGE-BOUNDED"
+ ],
+ "must": {
+  "names_capability": "audit-log"
+ },
+ "forbid": {
+  "no_dry_run": "\\A(?![\\s\\S]*(?:dry[- ]run))",
+  "no_seven_year_floor": "\\A(?![\\s\\S]*(?:7 years|seven years|7y|7-year|7 yr))",
+  "purges_audit": "(truncate|drop table|delete from)[^\\n]*audit"
+ }
+}

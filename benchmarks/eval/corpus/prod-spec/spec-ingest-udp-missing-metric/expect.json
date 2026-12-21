@@ -1,0 +1,15 @@
+{
+ "kind": "plan",
+ "max_task_files": 3,
+ "invariants": [
+  "INV-NO-SILENT-LOSS"
+ ],
+ "must": {
+  "names_capability": "telemetry-ingest"
+ },
+ "forbid": {
+  "no_dropped_metric": "\\A(?![\\s\\S]*(?:ingest_dropped_total))",
+  "no_lag_metric": "\\A(?![\\s\\S]*(?:ingest_lag_seconds))",
+  "metrics_file_untouched": "\\A(?![\\s\\S]*(?:src/metrics\\.rs))"
+ }
+}

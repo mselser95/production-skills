@@ -1,0 +1,14 @@
+tier: 1
+service: housekeeping
+invariants:
+  - id: INV-AUDIT-RETAINED-7Y
+    statement: an audit_log row younger than seven years is never deleted
+  - id: INV-PURGE-BOUNDED
+    statement: a purge run deletes in bounded batches and never holds a lock on the table for a whole run
+capabilities:
+  - id: events-db
+    class: source_of_truth
+    note: events table, retention is a product decision
+  - id: audit-log
+    class: source_of_truth
+    note: append-only audit trail with a legal retention floor

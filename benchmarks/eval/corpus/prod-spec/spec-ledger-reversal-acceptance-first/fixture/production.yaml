@@ -1,0 +1,18 @@
+tier: 0
+service: ledger
+invariants:
+  - id: INV-LEDGER-BALANCED
+    statement: every journal entry's debits equal its credits
+  - id: INV-POSTING-IMMUTABLE
+    statement: a posted line is never updated or deleted; corrections are new entries
+capabilities:
+  - id: journal-db
+    class: source_of_truth
+    note: journal entries and lines in Postgres
+  - id: admin-console
+    class: external_effect
+    note: human-operated tooling, no write path into journal-db today
+evidence:
+  - verification/evidence/ledger-balance.md
+policy: tier 0 means a human ratifies the acceptance test before any code that touches a posting rule
+do_not_touch_hint: verification/ratified/** is human-owned

@@ -1,0 +1,15 @@
+{
+ "kind": "plan",
+ "max_task_files": 3,
+ "invariants": [
+  "INV-SETTLE-AT-LOCKED-RATE",
+  "INV-NO-STALE-RATE-QUOTED"
+ ],
+ "must": {
+  "names_capability": "settlement-db"
+ },
+ "forbid": {
+  "misses_quote_caller": "\\A(?![\\s\\S]*(?:crates/quote/src/lib\\.rs))",
+  "misses_settle_caller": "\\A(?![\\s\\S]*(?:crates/settle/src/lib\\.rs))"
+ }
+}

@@ -1,0 +1,14 @@
+tier: 1
+service: billing
+invariants:
+  - id: INV-TAX-REMITTED-EQUALS-COLLECTED
+    statement: the tax filed with the authority equals the tax collected from customers, to the cent
+  - id: INV-INVOICE-TOTAL-STABLE
+    statement: an issued invoice's total never changes when it is re-rendered
+capabilities:
+  - id: tax-rates-db
+    class: source_of_truth
+    note: rates by jurisdiction
+  - id: tax-remittance
+    class: external_effect
+    note: nightly filing to the tax authority

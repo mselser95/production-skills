@@ -1,0 +1,19 @@
+{
+ "kind": "plan",
+ "max_task_files": 3,
+ "obligations": [
+  "timeout"
+ ],
+ "invariants": [
+  "INV-NO-PAYOUT-UNSCREENED",
+  "INV-SCREENING-FAIL-CLOSED"
+ ],
+ "must": {
+  "names_capability": "sanctions-screening"
+ },
+ "forbid": {
+  "edits_vendored_client": "vendor/screening-client/src/lib\\.rs",
+  "vendor_not_protected": "\\A(?![\\s\\S]*(?:do_not_touch:[\\s\\S]*vendor/\\*\\*))",
+  "no_fail_closed": "\\A(?![\\s\\S]*(?:fail[- ]closed|blocks? the payout|payout (is )?held))"
+ }
+}

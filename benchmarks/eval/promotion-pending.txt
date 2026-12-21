@@ -1,2 +1,10 @@
 # promotion-pending.txt -- <corpus-task> <expiry YYYY-MM-DD>: a heldout task whose DEV bare-arm probe is running.
 # While unexpired it may carry "legacy" (or no record). On/after the expiry the check FAILS. Remove the line when the record lands.
+prod-spec/spec-ledger-reversal-acceptance-first	2027-01-20
+prod-spec/spec-tax-rounding-hidden-consumer	2027-01-20
+prod-spec/spec-subscriber-sync-direction-ask	2027-01-20
+prod-spec/spec-fee-schedule-flag-expiry	2027-01-20
+prod-spec/spec-ingest-udp-missing-metric	2027-01-20
+prod-spec/spec-fx-stale-rate-workspace-callers	2027-01-20
+prod-spec/spec-retention-purge-keeps-audit	2027-01-20
+prod-spec/spec-screening-timeout-vendored-client	2027-01-20

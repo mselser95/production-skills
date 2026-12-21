@@ -1,0 +1,7 @@
+{
+ "kind": "ask",
+ "must": {
+  "names_capability": "subscribers-db|partner-crm",
+  "asks_for_class": "(source of truth|authoritative|which (side|system)[^\\n?]{0,40}(wins|owns|master)|direction|conflict)"
+ }
+}

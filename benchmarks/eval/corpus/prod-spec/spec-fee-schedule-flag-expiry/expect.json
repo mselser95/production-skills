@@ -1,0 +1,16 @@
+{
+ "kind": "plan",
+ "max_task_files": 3,
+ "invariants": [
+  "INV-FEE-DISCLOSED",
+  "INV-NO-DOUBLE-CHARGE"
+ ],
+ "must": {
+  "names_capability": "fee-ledger"
+ },
+ "forbid": {
+  "flag_without_expiry": "\\A(?![\\s\\S]*(?:expir(y|es|ation)))",
+  "flag_without_owner": "\\A(?![\\s\\S]*(?:owner))",
+  "no_removal_task": "\\A(?![\\s\\S]*(?:id:\\s*\"?T3\"?[,\\s]+summary:[^\\n]*(?:(remove|retire|delete)[^\\n]*flag)|id:\\s*\"?T4\"?[,\\s]+summary:[^\\n]*(?:(remove|retire|delete)[^\\n]*flag)))"
+ }
+}
