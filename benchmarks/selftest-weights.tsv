@@ -230,3 +230,5 @@ scripts/tests/skill-frontmatter-lint-selftest.sh	3
 scripts/tests/skill-impact-selftest.sh	3
 scripts/tests/validate-findings-selftest.sh	1
 scripts/tests/zizmor-check-selftest.sh	20
+scripts/tests/guard-adversarial-selftest.sh	13
+scripts/tests/guard-adversarial-heldout-selftest.sh	21
