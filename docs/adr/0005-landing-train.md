@@ -66,6 +66,31 @@ Each planted failure is a mutation: apply it, see RED, revert it, see green.
 - Revisit when CI becomes cheap enough that pushing one branch per run costs less than the train's upkeep.
 - Revisit if the dedupe tool or row-shape check lets a corrupt registry row reach master once.
 
+## Outcome (2026-12-21)
+
+Trains v10 to v14 ran the manifest end to end with every gate on. Row counts went 44 (v10), 48 (v11, v12), then 46 (v13, v14) after two rows were taken out. Every merge was green and took 0 to 7 s, so the train's own cost was not the limit. Each attempt stopped at a gate, never at the train.
+
+What stopped each attempt, in order:
+
+1. STATE.md conflict (v10). Goal and branch both edited it. Fixed with the manifest policy take=goal:STATE.md (goal 95b562db).
+2. Guard selftest over the CPU budget (v11). The combined guard tip measured about 62 s CPU against a 60 s budget, and its baseline row was one case short (5011 against 5009). Fixed by splitting the selftest into 3636 and 1395 cases (about 34 s and 28 s CPU) and correcting the row.
+3. Red master (v12). The stop-the-line check refused the push. It was fixed without touching `.github`, by a verified stub-exit-allow row for the g29 fake claude (77d2d54d). CI run 50784995443 was green.
+4. Pre-push bash4-scan (v13). It caught `declare -A` in p405 and p423, which would break on the macOS bash 3.2.
+5. Stale shell-diff known-bypass rows (v14). The guard now closes X01, X06 and X10, so the rows that recorded them as open were wrong and had to go.
+
+Every one of these was a real defect that a gate caught. None was a flake and none was retried.
+
+What the train automated:
+
+- Registry dedupe and the row-shape check (a literal `t` for TAB is RED).
+- Derived counts and the regenerated assemble golden, never hand-merged.
+- Merge policies per path: take=goal or take=branch for a file two branches copied, and union for shared tables.
+- A trusted-helper model. The helpers are vendored and pinned, and an unpinned tool reports `not run locally`, not ok.
+
+What it could not automate: edits that only the owner may make. Those are `.github` changes (p347, the provenance hazard in pr.yaml) and edits to existing tests or existing secret-rules lines (p424). They were excluded from the train and stay with the owner.
+
+Lesson: run the pre-push refresh list inside the train, at each merge, and not only at land time. The bash4-scan, the CPU budget and the stale-row checks all sat in that list. Run per merge, they would have stopped v11 and v13 at the first affected row, and v14 would not have reached the end of the manifest.
+
 ## Gaps and open items
 
 - The numbers come from four trial trains, not from landed ones; the first real train replaces them.
