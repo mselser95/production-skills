@@ -65,6 +65,7 @@ red() { # <rule> <label> <file under the fixture> <old> <new>: the edit applies 
   out="$(python3 -I -B "$W/edit.py" "$C/$3" "$4" "$5")" || { bad "$1 $2" "the mutation did not apply exactly once ($out)"; return 0; }
   out="$(chk "$C")"; rc=$?
   if [ "$rc" = 1 ] && grep -q "^FAIL $1: " <<<"$out"; then ok; else bad "$1 $2" "rc=$rc, no 'FAIL $1:' line: $(head -c 300 <<<"$out")"; fi
+  if [ "$rc" = 1 ] && grep -q "^FAIL $1: " <<<"$out"; then echo "MUTATION-RED: $1 $2"; fi
 }
 redall() { # <rule> <label> <file> <old> <new>: like red, for a mutation that must change EVERY occurrence (at least one)
   want "$1 $2" || return 0
@@ -73,6 +74,7 @@ redall() { # <rule> <label> <file> <old> <new>: like red, for a mutation that mu
   out="$(python3 -I -B "$W/edit_all.py" "$C/$3" "$4" "$5")" || { bad "$1 $2" "the mutation did not apply ($out)"; return 0; }
   out="$(chk "$C")"; rc=$?
   if [ "$rc" = 1 ] && grep -q "^FAIL $1: " <<<"$out"; then ok; else bad "$1 $2" "rc=$rc, no 'FAIL $1:' line: $(head -c 300 <<<"$out")"; fi
+  if [ "$rc" = 1 ] && grep -q "^FAIL $1: " <<<"$out"; then echo "MUTATION-RED: $1 $2"; fi
 }
 green() { # <label> <file> <old> <new>: an honest edit (it applies once) leaves the check GREEN
   want "green $1" || return 0
@@ -89,6 +91,7 @@ redfile() { # <rule> <label> <shell command run in the copy>: for a mutation tha
   local out rc
   out="$(chk "$C")"; rc=$?
   if [ "$rc" = 1 ] && grep -q "^FAIL $1: " <<<"$out"; then ok; else bad "$1 $2" "rc=$rc: $(head -c 300 <<<"$out")"; fi
+  if [ "$rc" = 1 ] && grep -q "^FAIL $1: " <<<"$out"; then echo "MUTATION-RED: $1 $2"; fi
 }
 P=$A/Package.swift
 TK=$A/Sources/DesignTokens/Tokens.swift

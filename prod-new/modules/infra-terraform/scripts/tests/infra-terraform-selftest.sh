@@ -37,6 +37,7 @@ addf() {
   /bin/rm -f "${w:?}/${f:?}"
   if [[ $rc -eq 1 && $out == *"FAIL $rule:"* ]]; then echo "ok   RED  $name"; ok=$((ok + 1)); else
     echo "FAIL $name (rc=$rc, wanted RED with $rule)"; echo "$out" | tail -n 3 | sed 's/^/     | /'; bad=$((bad + 1)); fi
+  if [[ $rc -eq 1 && $out == *"FAIL $rule:"* ]]; then echo "MUTATION-RED: $name"; fi
 }
 
 mut() {
@@ -49,6 +50,7 @@ mut() {
   out="$(bash "$check" "$w" 2>&1)"; rc=$?
   if [[ $rc -eq 1 && $out == *"FAIL $rule:"* ]]; then echo "ok   RED  $name"; ok=$((ok + 1)); else
     echo "FAIL $name (rc=$rc, wanted RED with $rule)"; echo "$out" | tail -n 3 | sed 's/^/     | /'; bad=$((bad + 1)); fi
+  if [[ $rc -eq 1 && $out == *"FAIL $rule:"* ]]; then echo "MUTATION-RED: $name"; fi
 }
 
 mut "R1 provider unpinned (>=)"          R1 modules/sqs-queue/terraform.tf 's/version = "= 6.74.0"/version = ">= 6.74.0"/'

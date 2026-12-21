@@ -44,6 +44,7 @@ case_() {
   if cmp -s "$u/$f" "$work/orig"; then no "$name: the file did not change"; return; fi
   local o; o="$(run)"
   if grep -E -q "^FAIL $rule: .*($frag)" <<<"$o"; then ok "$name -> RED ($rule)"; else no "$name stayed green or lacks '$rule: $frag': $(head -c 200 <<<"$o" | tr '\n' '|')"; fi
+  if grep -E -q "^FAIL $rule: .*($frag)" <<<"$o"; then echo "MUTATION-RED: $name -> RED ($rule)"; fi
   cp -p "$work/orig" "$u/$f"
 }
 # case_add <name> <rule> <message fragment> <new file> <content>
@@ -53,6 +54,7 @@ case_add() {
   mkdir -p "$(dirname "$u/$f")"; printf '%s' "$5" >"$u/$f"
   local o; o="$(run)"
   if grep -E -q "^FAIL $rule: .*($frag)" <<<"$o"; then ok "$name -> RED ($rule)"; else no "$name stayed green or lacks '$rule: $frag': $(head -c 200 <<<"$o" | tr '\n' '|')"; fi
+  if grep -E -q "^FAIL $rule: .*($frag)" <<<"$o"; then echo "MUTATION-RED: $name -> RED ($rule)"; fi
   rm -f "${u:?}/${f:?}"; rmdir "$(dirname "$u/$f")" 2>/dev/null || true
 }
 # green <name> <file> <old> <new>: a bypass attempt that must NOT be flagged
@@ -146,6 +148,7 @@ if [ -z "${ONLY_RULE:-}" ] || [ "$ONLY_RULE" = build-outputs ]; then
   if command -v git >/dev/null 2>&1; then
     git -C "$u" init -q 2>/dev/null; mkdir -p "$u/vendor"; printf 'x' >"$u/vendor/tracked.php"; git -C "$u" add -f vendor/tracked.php 2>/dev/null
     o="$(run)"; if grep -q "^FAIL build-outputs: vendor/tracked.php is tracked" <<<"$o"; then ok "tracked vendor/ file -> RED (build-outputs)"; else no "tracked vendor/ stayed green"; fi
+    if grep -q "^FAIL build-outputs: vendor/tracked.php is tracked" <<<"$o"; then echo "MUTATION-RED: tracked vendor/ file -> RED (build-outputs)"; fi
     git -C "$u" rm -q -f --cached vendor/tracked.php 2>/dev/null; rm -rf "${u:?}/vendor" "${u:?}/.git"
   fi
 fi
@@ -166,6 +169,7 @@ PY
   bash "$u/gates/repin.sh" "$u" >/dev/null 2>&1; cp -p "$u/gates/unit-check.py" "$u/scripts/service-php-check.py"
   local o; o="$(run)"
   if grep -E -q "^FAIL lock-sources: $pkg.*($frag)" <<<"$o"; then ok "$name (after a repin) -> RED (lock-sources)"; else no "$name stayed green or lacks lock-sources/$frag: $(head -c 200 <<<"$o" | tr '\n' '|')"; fi
+  if grep -E -q "^FAIL lock-sources: $pkg.*($frag)" <<<"$o"; then echo "MUTATION-RED: $name (after a repin) -> RED (lock-sources)"; fi
   cp -p "$work/lockorig" "$u/composer.lock"; cp -p "$work/guc" "$u/gates/unit-check.py"; cp -p "$work/spc" "$u/scripts/service-php-check.py"
 }
 lockmut "lock: source AND dist owner swapped" 'p["dist"]["url"] = p["dist"]["url"].replace("repos/php-fig", "repos/evil"); p["source"]["url"] = p["source"]["url"].replace("php-fig", "evil")' "psr/log" "dist must be the GitHub archive of"
@@ -342,6 +346,7 @@ case_rm() {
   cp -p "$u/$f" "$work/orig"; rm -f "${u:?}/${f:?}"
   local o; o="$(run)"
   if grep -E -q "^FAIL $rule: .*($frag)" <<<"$o"; then ok "$name -> RED ($rule)"; else no "$name stayed green or lacks '$rule: $frag': $(head -c 200 <<<"$o" | tr '\n' '|')"; fi
+  if grep -E -q "^FAIL $rule: .*($frag)" <<<"$o"; then echo "MUTATION-RED: $name -> RED ($rule)"; fi
   cp -p "$work/orig" "$u/$f"
 }
 case_add "a stray file in alerts/"  file-allowlist "not in the pinned file set" observability/alerts/x.txt 'x'
@@ -411,6 +416,7 @@ p = sys.argv[1]; d = json.load(open(p)); d["slots"].pop("OWNER"); json.dump(d, o
 PY
   o="$(python3 -I -B "$here/scripts/service-php-check.py" "$u" --manifest "$work/mod" 2>&1)"
   if grep -q "^FAIL manifest: slots" <<<"$o"; then ok "module.json without the OWNER slot -> RED (manifest)"; else no "manifest mutant stayed green"; fi
+  if grep -q "^FAIL manifest: slots" <<<"$o"; then echo "MUTATION-RED: module.json without the OWNER slot -> RED (manifest)"; fi
 fi
 
 # the shipped wrapper, end to end: clean tree rc 0, broken tree rc 1 + a FAIL line; wrapper mutants must fail this probe
@@ -687,28 +693,50 @@ if [ -z "${ONLY_RULE:-}" ] && command -v timeout >/dev/null; then
   wait
   if grep -q '^FAIL\|SELFTEST BUG' "$work/cc.in-php-real"; then no "in-php: a wrapper behaviour is wrong: $(grep '^FAIL' "$work/cc.in-php-real" | head -2 | tr '\n' '|')"; else ok "in-php: removes only the container it created and stops on TERM/INT ($(grep -c '^ok' "$work/cc.in-php-real") behaviours: conflict, timeout, exit code, foreign id, garbage cidfile, TMPDIR in the unit, signals, stdin, tag guard)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-php-name"; then no "in-php: mutant did not apply (name)"; elif grep -q '^FAIL' "$work/cc.in-php-name"; then ok "in-php: a trap that removes by name -> RED (behaviour)"; else no "in-php: a trap that removes by name stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.in-php-name" && grep -q '^FAIL' "$work/cc.in-php-name"; then echo "MUTATION-RED: in-php: a trap that removes by name -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-php-valid"; then no "in-php: mutant did not apply (valid)"; elif grep -q '^FAIL' "$work/cc.in-php-valid"; then ok "in-php: no 64-hex check on the cidfile -> RED (behaviour)"; else no "in-php: no 64-hex check on the cidfile stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.in-php-valid" && grep -q '^FAIL' "$work/cc.in-php-valid"; then echo "MUTATION-RED: in-php: no 64-hex check on the cidfile -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-php-trap"; then no "in-php: mutant did not apply (trap)"; elif grep -q '^FAIL' "$work/cc.in-php-trap"; then ok "in-php: no exit trap -> RED (behaviour)"; else no "in-php: no exit trap stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.in-php-trap" && grep -q '^FAIL' "$work/cc.in-php-trap"; then echo "MUTATION-RED: in-php: no exit trap -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-php-nocid"; then no "in-php: mutant did not apply (nocid)"; elif grep -q '^FAIL' "$work/cc.in-php-nocid"; then ok "in-php: no --cidfile on the run -> RED (behaviour)"; else no "in-php: no --cidfile on the run stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.in-php-nocid" && grep -q '^FAIL' "$work/cc.in-php-nocid"; then echo "MUTATION-RED: in-php: no --cidfile on the run -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-php-nofwd"; then no "in-php: mutant did not apply (nofwd)"; elif grep -q '^FAIL' "$work/cc.in-php-nofwd"; then ok "in-php: a signal that is not forwarded to the client -> RED (behaviour)"; else no "in-php: a signal that is not forwarded to the client stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.in-php-nofwd" && grep -q '^FAIL' "$work/cc.in-php-nofwd"; then echo "MUTATION-RED: in-php: a signal that is not forwarded to the client -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-php-fg"; then no "in-php: mutant did not apply (fg)"; elif grep -q '^FAIL' "$work/cc.in-php-fg"; then ok "in-php: the client back in the foreground -> RED (behaviour)"; else no "in-php: the client back in the foreground stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.in-php-fg" && grep -q '^FAIL' "$work/cc.in-php-fg"; then echo "MUTATION-RED: in-php: the client back in the foreground -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-php-mask"; then no "in-php: mutant did not apply (mask)"; elif grep -q '^FAIL' "$work/cc.in-php-mask"; then ok "in-php: a trap that masks the exit code -> RED (behaviour)"; else no "in-php: a trap that masks the exit code stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.in-php-mask" && grep -q '^FAIL' "$work/cc.in-php-mask"; then echo "MUTATION-RED: in-php: a trap that masks the exit code -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-php-nostdin"; then no "in-php: mutant did not apply (nostdin)"; elif grep -q '^FAIL' "$work/cc.in-php-nostdin"; then ok "in-php: a background client without the caller's stdin -> RED (behaviour)"; else no "in-php: a background client without the caller's stdin stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.in-php-nostdin" && grep -q '^FAIL' "$work/cc.in-php-nostdin"; then echo "MUTATION-RED: in-php: a background client without the caller's stdin -> RED (behaviour)"; fi
   if grep -q '^FAIL\|SELFTEST BUG' "$work/cc.image-real"; then no "image: a wrapper behaviour is wrong: $(grep '^FAIL' "$work/cc.image-real" | head -2 | tr '\n' '|')"; else ok "image: removes only the container it created and stops on TERM/INT ($(grep -c '^ok' "$work/cc.image-real") behaviours: conflict, timeout, exit code, foreign id, garbage cidfile, TMPDIR in the unit, signals, stdin, tag guard)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.image-name"; then no "image: mutant did not apply (name)"; elif grep -q '^FAIL' "$work/cc.image-name"; then ok "image: a trap that removes by name -> RED (behaviour)"; else no "image: a trap that removes by name stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.image-name" && grep -q '^FAIL' "$work/cc.image-name"; then echo "MUTATION-RED: image: a trap that removes by name -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.image-valid"; then no "image: mutant did not apply (valid)"; elif grep -q '^FAIL' "$work/cc.image-valid"; then ok "image: no 64-hex check on the cidfile -> RED (behaviour)"; else no "image: no 64-hex check on the cidfile stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.image-valid" && grep -q '^FAIL' "$work/cc.image-valid"; then echo "MUTATION-RED: image: no 64-hex check on the cidfile -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.image-trap"; then no "image: mutant did not apply (trap)"; elif grep -q '^FAIL' "$work/cc.image-trap"; then ok "image: no exit trap -> RED (behaviour)"; else no "image: no exit trap stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.image-trap" && grep -q '^FAIL' "$work/cc.image-trap"; then echo "MUTATION-RED: image: no exit trap -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.image-nocid"; then no "image: mutant did not apply (nocid)"; elif grep -q '^FAIL' "$work/cc.image-nocid"; then ok "image: no --cidfile on the run -> RED (behaviour)"; else no "image: no --cidfile on the run stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.image-nocid" && grep -q '^FAIL' "$work/cc.image-nocid"; then echo "MUTATION-RED: image: no --cidfile on the run -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.image-nofwd"; then no "image: mutant did not apply (nofwd)"; elif grep -q '^FAIL' "$work/cc.image-nofwd"; then ok "image: a signal that is not forwarded to the client -> RED (behaviour)"; else no "image: a signal that is not forwarded to the client stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.image-nofwd" && grep -q '^FAIL' "$work/cc.image-nofwd"; then echo "MUTATION-RED: image: a signal that is not forwarded to the client -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.image-fg"; then no "image: mutant did not apply (fg)"; elif grep -q '^FAIL' "$work/cc.image-fg"; then ok "image: the client back in the foreground -> RED (behaviour)"; else no "image: the client back in the foreground stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.image-fg" && grep -q '^FAIL' "$work/cc.image-fg"; then echo "MUTATION-RED: image: the client back in the foreground -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.image-noguard"; then no "image: mutant did not apply (noguard)"; elif grep -q '^FAIL' "$work/cc.image-noguard"; then ok "image: no refusal of a pre-existing image tag -> RED (behaviour)"; else no "image: no refusal of a pre-existing image tag stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.image-noguard" && grep -q '^FAIL' "$work/cc.image-noguard"; then echo "MUTATION-RED: image: no refusal of a pre-existing image tag -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-php-rmitag"; then no "in-php: mutant did not apply (rmitag)"; elif grep -q '^FAIL' "$work/cc.in-php-rmitag"; then ok "in-php: the partial dev image removed by tag, not by id -> RED (behaviour)"; else no "in-php: the partial dev image removed by tag, not by id stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.in-php-rmitag" && grep -q '^FAIL' "$work/cc.in-php-rmitag"; then echo "MUTATION-RED: in-php: the partial dev image removed by tag, not by id -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-php-nolabel"; then no "in-php: mutant did not apply (nolabel)"; elif grep -q '^FAIL' "$work/cc.in-php-nolabel"; then ok "in-php: no removal of the partial image by label -> RED (behaviour)"; else no "in-php: no removal of the partial image by label stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.in-php-nolabel" && grep -q '^FAIL' "$work/cc.in-php-nolabel"; then echo "MUTATION-RED: in-php: no removal of the partial image by label -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-php-nokeep"; then no "in-php: mutant did not apply (nokeep)"; elif grep -q '^FAIL' "$work/cc.in-php-nokeep"; then ok "in-php: a finished cache image removed too -> RED (behaviour)"; else no "in-php: a finished cache image removed too stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.in-php-nokeep" && grep -q '^FAIL' "$work/cc.in-php-nokeep"; then echo "MUTATION-RED: in-php: a finished cache image removed too -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.image-rmitag"; then no "image: mutant did not apply (rmitag)"; elif grep -q '^FAIL' "$work/cc.image-rmitag"; then ok "image: an image removed by tag, not by id -> RED (behaviour)"; else no "image: an image removed by tag, not by id stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.image-rmitag" && grep -q '^FAIL' "$work/cc.image-rmitag"; then echo "MUTATION-RED: image: an image removed by tag, not by id -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.image-nolabel"; then no "image: mutant did not apply (nolabel)"; elif grep -q '^FAIL' "$work/cc.image-nolabel"; then ok "image: no removal of the partial image by label -> RED (behaviour)"; else no "image: no removal of the partial image by label stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.image-nolabel" && grep -q '^FAIL' "$work/cc.image-nolabel"; then echo "MUTATION-RED: image: no removal of the partial image by label -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-php-nosecond"; then no "in-php: mutant did not apply (nosecond)"; elif grep -q '^FAIL' "$work/cc.in-php-nosecond"; then ok "in-php: no immediate exit on a second signal -> RED (behaviour)"; else no "in-php: no immediate exit on a second signal stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.in-php-nosecond" && grep -q '^FAIL' "$work/cc.in-php-nosecond"; then echo "MUTATION-RED: in-php: no immediate exit on a second signal -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.image-nosecond"; then no "image: mutant did not apply (nosecond)"; elif grep -q '^FAIL' "$work/cc.image-nosecond"; then ok "image: no immediate exit on a second signal -> RED (behaviour)"; else no "image: no immediate exit on a second signal stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.image-nosecond" && grep -q '^FAIL' "$work/cc.image-nosecond"; then echo "MUTATION-RED: image: no immediate exit on a second signal -> RED (behaviour)"; fi
 fi
 case_ 'in-php: a cidfile under the mounted unit' container-cleanup 'not the private' 'gates/in-php.sh' '--cidfile "$cidd/cid" ' '--cidfile "$unit/cid" '
 case_ 'in-php: a run without --cidfile' container-cleanup 'has no --cidfile' 'gates/in-php.sh' '--cidfile "$cidd/cid" ' ''

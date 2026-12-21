@@ -186,6 +186,7 @@ run() { # name expected-rc pattern mutation
   python3 -I -B "$work/mk.py" "$work/f" "$4" || { bad "$1: fixture build failed"; return; }
   out="$(python3 -I -B "$lv" "$work/f/pnpm-lock.yaml" "$work/f/pnpm-workspace.yaml" --registry "file://$work/f/reg" 2>&1)"; rc=$?
   if [ "$rc" -eq "$2" ] && grep -q -- "$3" <<<"$out"; then ok "$1"; else bad "$1 (rc=$rc): $out"; fi
+  if [ "$2" -eq 1 ] && [ "$rc" -eq "$2" ] && grep -q -- "$3" <<<"$out"; then echo "MUTATION-RED: $4"; fi
 }
 run "control: a consistent lock passes (alias edge, omitted peer)"             0 "lock-verify: ok"                          control
 run "evil rename of a transitive edge -> RED"                                  1 "manifest declares b"                      evil-rename

@@ -58,6 +58,7 @@ red() {
   out="$(python3 -I -B "$W/edit.py" "$C/$3" "$4" "$5")" || { bad "$1 $2" "the mutation did not apply exactly once ($out)"; return 0; }
   out="$(chk "$C")"; rc=$?
   if [ "$rc" = 1 ] && grep -q "^FAIL $1: " <<<"$out"; then ok; else bad "$1 $2" "rc=$rc, no 'FAIL $1:' line: $(head -c 300 <<<"$out")"; fi
+  if [ "$rc" = 1 ] && grep -q "^FAIL $1: " <<<"$out"; then echo "MUTATION-RED: $1 $2"; fi
 }
 # green <label> <file> <old> <new>: an honest edit (it applies once) leaves the check GREEN
 green() {
@@ -76,6 +77,7 @@ redfile() {
   local out rc
   out="$(chk "$C")"; rc=$?
   if [ "$rc" = 1 ] && grep -q "^FAIL $1: " <<<"$out"; then ok; else bad "$1 $2" "rc=$rc: $(head -c 300 <<<"$out")"; fi
+  if [ "$rc" = 1 ] && grep -q "^FAIL $1: " <<<"$out"; then echo "MUTATION-RED: $1 $2"; fi
 }
 PJ=$A/package.json
 

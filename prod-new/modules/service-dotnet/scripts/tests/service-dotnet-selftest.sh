@@ -68,6 +68,7 @@ def verdict(rule, name, msg):
     rc, out = run(rule)
     hit = [l for l in out.split("\n") if l.startswith("FAIL " + rule + ":") and msg in l]
     say(rc != 0 and bool(hit), "%s -> RED (%s: %s)%s" % (name, rule, msg, "" if hit else " :: got " + out.strip()[:200]))
+    if rc != 0 and bool(hit): print("MUTATION-RED: " + name)
 
 def case(rule, name, rel, old, new, msg):
     if ONLY and rule != ONLY:
@@ -358,6 +359,7 @@ def missing_exp_alerts(name, old, new):
         rc, out = run("alert-rules")
         fl = [l for l in out.split("\n") if l.startswith("FAIL alert-rules:")]
         say(rc != 0 and len(fl) == 1 and "dotnet.rules.test.yml: the alert_rule_test for SvcMetricsAbsent has no exp_alerts: add `exp_alerts: []`" in fl[0], "%s -> exactly one RED finding naming the file and the fix (alert-rules) :: %s" % (name, out.strip()[:200]))
+        if rc != 0 and len(fl) == 1 and "dotnet.rules.test.yml: the alert_rule_test for SvcMetricsAbsent has no exp_alerts: add `exp_alerts: []`" in fl[0]: print("MUTATION-RED: " + name)
     finally:
         wr(AT, src)
 missing_exp_alerts("a quiet case without exp_alerts", "alertname: SvcMetricsAbsent\n    exp_alerts: []", "alertname: SvcMetricsAbsent")
@@ -466,6 +468,7 @@ def repin_case():
             f.write("\n# edited on purpose\n")
         rc, out = bash(alt + "/gates/unit-check.sh", "--only", "pins", alt)
         say(rc == 1 and "Makefile is pinned infrastructure" in out, "repin: an edited pinned file is RED before the repin")
+        if rc == 1 and "Makefile is pinned infrastructure" in out: print("MUTATION-RED: repin edited pinned file")
         rc, out = bash(alt + "/gates/unit-check.sh", "--repin", alt)
         say(rc == 0 and re.search(r"^Makefile [0-9a-f]{12} -> [0-9a-f]{12}$", out, re.M) is not None and out.count(" -> ") == 1, "repin: prints exactly the pin that moved (%s)" % out.strip().split("\n")[0][:60])
         rc, out = bash(alt + "/gates/unit-check.sh", "--only", "pins", alt)
@@ -536,6 +539,7 @@ def ancestors_cases():
                     f.write("x\n")
                 rc, out = check()
                 say(rc == 1 and "FAIL ancestors: " + pth in out and "convention file above the unit" in out, "B4 a planted %s/%s -> RED" % (where or "<root>", n))
+                if rc == 1 and "FAIL ancestors: " + pth in out and "convention file above the unit" in out: print("MUTATION-RED: B4 planted %s/%s" % (where or "<root>", n))
                 os.remove(pth)
         for where in ("", "services"):
             pth = os.path.join(base, where, ".editorconfig")
@@ -547,12 +551,14 @@ def ancestors_cases():
                 f.write("[*]\nroot = true\n")
             rc, out = check()
             say(rc == 1 and "FAIL ancestors: " + pth in out, "ancestors: an .editorconfig whose first directive is not `root = true` at %s is RED" % (where or "<root>"))
+            if rc == 1 and "FAIL ancestors: " + pth in out: print("MUTATION-RED: ancestors editorconfig at %s" % (where or "<root>"))
             os.remove(pth)
         os.makedirs(base + "/.config")
         with open(base + "/.config/dotnet-tools.json", "w") as f:
             f.write("{}\n")
         rc, out = check()
         say(rc == 1 and "tool manifest above the unit" in out, "B4 a planted root .config/dotnet-tools.json -> RED")
+        if rc == 1 and "tool manifest above the unit" in out: print("MUTATION-RED: B4 planted root dotnet-tools.json")
         os.remove(base + "/.config/dotnet-tools.json")
         tree(True)
         os.makedirs(base + "/services/deeper/x", exist_ok=True)
@@ -561,6 +567,7 @@ def ancestors_cases():
             f.write("x\n")
         rc, out = bash(CHECK, "--only", "ancestors", base + "/services/deeper/x/u")
         say(rc == 1 and "services/deeper/Directory.Build.targets" in out, "B4 with a .git root, a file in an intermediate directory -> RED")
+        if rc == 1 and "services/deeper/Directory.Build.targets" in out: print("MUTATION-RED: B4 intermediate directory file")
         os.mkdir(base + "/services/deeper/x/u/.git")
         rc, out = bash(CHECK, "--only", "ancestors", base + "/services/deeper/x/u")
         say(rc == 0, "ancestors: a unit that is itself a repository root has no ancestors to scan")
@@ -577,6 +584,7 @@ def ancestors_cases():
                 f.write("x\n")
             rc, out = bash(CHECK, "--only", "ancestors", base + "/sub/u")
             say(rc == 1 and "FAIL ancestors: " + base + "/" + n in out, "B4 a .git FILE does not stop the scan: %s in the superproject root -> RED" % n)
+            if rc == 1 and "FAIL ancestors: " + base + "/" + n in out: print("MUTATION-RED: B4 .git FILE superproject %s" % n)
             os.remove(base + "/" + n)
     finally:
         shutil.rmtree(base, ignore_errors=True)
@@ -597,12 +605,14 @@ def ingit_cases():
         subprocess.run(["git", "-C", g, "add", "-f", "src/Svc.Core/obj/Svc.Core.csproj.evil.props"], check=True, capture_output=True)
         rc, out = bash(CHECK, "--only", "build-output", g)
         say(rc == 1 and "src/Svc.Core/obj/Svc.Core.csproj.evil.props is a TRACKED file under obj/" in out, "build-output (in git): a TRACKED file under obj/ -> RED")
+        if rc == 1 and "src/Svc.Core/obj/Svc.Core.csproj.evil.props is a TRACKED file under obj/" in out: print("MUTATION-RED: tracked file under obj/")
         os.makedirs(g + "/.cache/home")
         with open(g + "/.cache/home/x", "w") as f:
             f.write("x\n")
         subprocess.run(["git", "-C", g, "add", "-f", ".cache/home/x"], check=True, capture_output=True)
         rc, out = bash(CHECK, "--only", "build-output", g)
         say(rc == 1 and ".cache/home/x is a TRACKED file under .cache/" in out, "build-output (in git): a TRACKED file under .cache/ -> RED")
+        if rc == 1 and ".cache/home/x is a TRACKED file under .cache/" in out: print("MUTATION-RED: tracked file under .cache/")
     finally:
         shutil.rmtree(g, ignore_errors=True)
 ingit_cases()
@@ -684,6 +694,7 @@ def results_case(name, text, msg, only_rule=True):
         else:
             hit = [l for l in out.split("\n") if l.startswith("FAIL results:") and msg in l]
             say(rc != 0 and bool(hit), "%s -> RED (results: %s)%s" % (name, msg, "" if hit else " :: got " + out.strip()[:200]))
+            if msg is not None and (rc != 0 and bool(hit)): print("MUTATION-RED: " + name)
     finally:
         if os.path.exists(path):
             os.remove(path)
@@ -721,6 +732,7 @@ if not ONLY or ONLY == TSRC:
         need = ["Xunit.Sdk", "[assembly:", "derives from or implements XunitTestFramework", "derives from or implements XunitTestFrameworkExecutor", "derives from or implements LongLivedMarshalByRefObject", "derives from or implements IMessageSink"]
         miss = [x for x in need if not any(x in l for l in fl)]
         say(rc != 0 and not miss, "L1 the laundering framework fixture (TestFramework assembly attribute + framework + executor + message sink) -> RED in every part" + ("" if not miss else " :: missing " + str(miss)))
+        if rc != 0 and not miss: print("MUTATION-RED: L1 laundering framework fixture")
     finally:
         for n in LAUNDER:
             os.remove(os.path.join(M, T + "tests/Svc.Tests/Unit/" + n))
@@ -882,6 +894,7 @@ def console_cases():
         rc, out = run("results", M + "/res.trx", M + "/console.txt")
         hit = [l for l in out.split("\n") if l.startswith("FAIL results:") and (msg or "") in l]
         say((rc == 0) if msg is None else (rc != 0 and bool(hit)), "R3 %s -> %s%s" % (name, "GREEN" if msg is None else "RED (" + msg + ")", "" if ((rc == 0) if msg is None else (rc != 0 and bool(hit))) else " :: " + out.strip()[:200]))
+        if msg is not None and ((rc == 0) if msg is None else (rc != 0 and bool(hit))): print("MUTATION-RED: R3 " + name)
         os.remove(M + "/res.trx"); os.remove(M + "/console.txt")
     go("console and report agree", "Passed!  - Failed:     0, Passed:    %d, Skipped:     0, Total:    %d, Duration: 3 s" % (n, n), None)
     go("console says fewer tests ran than the report lists", "Passed!  - Failed:     0, Passed:    %d, Skipped:     0, Total:    %d, Duration: 3 s" % (n - 1, n - 1), "disagrees")
@@ -906,6 +919,7 @@ def bom_case():
             f.write(b"\xef\xbb\xbf[*]\nroot = true\n")
         rc, out = bash(CHECK, "--only", "ancestors", base + "/services/u")
         say(rc == 1 and "convention file above the unit" in out, "F1 a BOM file whose first directive is not `root = true` is still RED")
+        if rc == 1 and "convention file above the unit" in out: print("MUTATION-RED: F1 BOM editorconfig")
     finally:
         shutil.rmtree(base, ignore_errors=True)
 bom_case()
@@ -953,6 +967,7 @@ def basecheck(name, mutate, ok, msg, no_base=False):
     rc, out = bash(repo + "/gates/base-check.sh", "HEAD~1", "")
     good = (rc == 0 and "base-check: ok" in out) if ok else (rc == 1 and msg in out)
     say(good, "E1 base-check: %s -> %s%s" % (name, "ok" if ok else "RED (%s)" % msg, "" if good else " :: " + out.strip()[:240]))
+    if not ok and (good): print("MUTATION-RED: E1 base-check " + name)
     shutil.rmtree(repo, ignore_errors=True)
 
 def edit_file(fn):
@@ -1208,6 +1223,7 @@ def cc_cases():
                 say(False, "in-dotnet: %s: mutant did not apply" % k)
             else:
                 say("\nFAIL" in "\n" + r, "in-dotnet: %s -> RED (behaviour)" % desc[k])
+                if "\nFAIL" in "\n" + r: print("MUTATION-RED: in-dotnet " + desc[k])
     wrel = T + "gates/in-dotnet.sh"
     case("container-cleanup", "in-dotnet.sh: a cidfile under the mounted unit", wrel, '--cidfile "$cidd/cid"', '--cidfile "$unit/cid"', "not the private")
     case("container-cleanup", "in-dotnet.sh: a run without --cidfile", wrel, '--cidfile "$cidd/cid" ', '', "has no --cidfile")

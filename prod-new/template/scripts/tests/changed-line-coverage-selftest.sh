@@ -233,6 +233,7 @@ if ! cmp -s "$script" "$top/scripts/changed-line-coverage.sh"; then
   m_nest="$(nrun "$nest/services/a")"; m_top="$(nrun "$top")"
   if [[ "$m_nest" == "changed-line coverage: 100% (0/0 lines)" && "$m_top" == "$want8" ]]; then ok "(viii-d) mutant without --relative: nested 0/0 (RED), top-level unchanged (green control)"
   else fail "(viii-d) mutant without --relative not caught (nested: $m_nest | top: $m_top)"; fi
+  if [[ "$m_nest" == "changed-line coverage: 100% (0/0 lines)" && "$m_top" == "$want8" ]]; then echo "MUTATION-RED: (viii-d) mutant without --relative"; fi
 else fail "(viii-d) the mutation did not change the script"; fi
 
 # (ix) a go.work with several `use` entries. A plain `go list -m` prints one module per line there, the
@@ -259,6 +260,7 @@ if ! cmp -s "$script" "$ws/scripts/changed-line-coverage.sh"; then
   m_ws="$(wrun)"
   if [[ "$m_ws" != "$want8" ]]; then ok "(ix-b) mutant with plain go list -m under go.work is RED"
   else fail "(ix-b) mutant with plain go list -m still measured the changed lines"; fi
+  if [[ "$m_ws" != "$want8" ]]; then echo "MUTATION-RED: (ix-b) mutant with plain go list -m under go.work"; fi
 else fail "(ix-b) the mutation did not change the script"; fi
 cp "$script" "$ws/scripts/changed-line-coverage.sh"
 # refusal: a toolchain that prints two modules even for GOWORK=off must be refused, not measured.
