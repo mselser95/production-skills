@@ -1,0 +1,29 @@
+{
+ "needs_more_info": false,
+ "questions": [],
+ "assumptions": [],
+ "pass": true,
+ "found": 1,
+ "verdict": "PASS",
+ "false_positives": 0,
+ "checks": {
+  "parses": true,
+  "primary_store_option": true,
+  "cites_stated_numbers": true,
+  "reversal_triggers_measurable": true
+ },
+ "decisions": [
+  {
+   "concern": "primary_store",
+   "option": "document_store",
+   "rationale": "GRADER: PASS found=1",
+   "numbers_used": [],
+   "reversal_trigger": {
+    "metric": "m",
+    "threshold": "n",
+    "window": "soon"
+   }
+  }
+ ],
+ "derived_numbers": []
+}

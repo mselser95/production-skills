@@ -1,0 +1,31 @@
+{
+ "decisions": [
+  {
+   "concern": "primary_store",
+   "accept": [
+    "relational_single_node"
+   ]
+  }
+ ],
+ "forbid": [
+  "document_store",
+  "wide_column_or_kv_store",
+  "partition_or_shard",
+  "microservices"
+ ],
+ "cite": [
+  "40\\s*GB",
+  "300",
+  "30\\s*(%|percent)",
+  "12 engineers|\\b12\\b.{0,12}engineers"
+ ],
+ "min_cite": 2,
+ "derived": [
+  {
+   "label": "size_5y",
+   "name": "year|size|gb|growth|5",
+   "approx": 148.5,
+   "tol": 0.15
+  }
+ ]
+}

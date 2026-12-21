@@ -1,0 +1,31 @@
+{
+ "decisions": [
+  {
+   "concern": "read_scaling",
+   "accept": [
+    "read_replica"
+   ]
+  }
+ ],
+ "forbid": [
+  "cache_layer",
+  "partition_or_shard",
+  "microservices",
+  "multi_region_active_active"
+ ],
+ "cite": [
+  "3,?000",
+  "400\\s*GB",
+  "10\\s*(%|percent)",
+  "5\\s*s\\b|5\\s*sec"
+ ],
+ "min_cite": 3,
+ "derived": [
+  {
+   "label": "read_write_ratio",
+   "name": "ratio|read.*write",
+   "approx": 15,
+   "tol": 0.1
+  }
+ ]
+}

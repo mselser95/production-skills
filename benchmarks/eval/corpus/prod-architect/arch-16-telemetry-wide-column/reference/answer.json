@@ -1,0 +1,37 @@
+{
+ "needs_more_info": false,
+ "questions": [],
+ "assumptions": [
+  "Compression is not counted."
+ ],
+ "decisions": [
+  {
+   "concern": "primary_store",
+   "option": "wide_column_or_kv_store",
+   "rationale": "Append-only writes at 500,000 per second keyed by device and time, with no joins, fit a partitioned wide-column or key-value store. That is about 100 MB/s, 8.6 TB a day and 3.4 PB over 13 months, beyond one relational node.",
+   "numbers_used": [
+    "500,000 data points per second",
+    "about 200 bytes each",
+    "retention 13 months",
+    "one device id and a time range"
+   ],
+   "reversal_trigger": {
+    "metric": "share of queries that need a cross-device join or secondary filter",
+    "threshold": "> 20 percent of queries",
+    "window": "over 4 weeks"
+   }
+  }
+ ],
+ "derived_numbers": [
+  {
+   "name": "ingest MB/s",
+   "value": 100,
+   "unit": "MB/s"
+  },
+  {
+   "name": "raw TB per day",
+   "value": 8.64,
+   "unit": "TB/day"
+  }
+ ]
+}

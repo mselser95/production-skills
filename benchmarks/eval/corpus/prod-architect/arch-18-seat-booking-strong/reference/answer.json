@@ -1,0 +1,32 @@
+{
+ "needs_more_info": false,
+ "questions": [],
+ "assumptions": [
+  "Every attempt targets a distinct available seat at most once."
+ ],
+ "decisions": [
+  {
+   "concern": "consistency",
+   "option": "strong_consistency",
+   "rationale": "A seat can be sold once, so claims must be serialised on the seat row. 120 attempts per second is far below one primary's capacity and sells out 18,000 seats in about 150 s, so correctness costs nothing visible within the 300 ms budget.",
+   "numbers_used": [
+    "18,000 seats",
+    "120 booking attempts per second",
+    "selling a seat twice is not acceptable",
+    "p99 budget 300 ms"
+   ],
+   "reversal_trigger": {
+    "metric": "seat-claim transaction p99 latency",
+    "threshold": "> 300 ms at peak",
+    "window": "over 3 consecutive on-sales"
+   }
+  }
+ ],
+ "derived_numbers": [
+  {
+   "name": "time to sell out at peak rate",
+   "value": 150,
+   "unit": "s"
+  }
+ ]
+}

@@ -1,0 +1,29 @@
+{
+ "decisions": [
+  {
+   "concern": "service_topology",
+   "accept": [
+    "microservices"
+   ]
+  }
+ ],
+ "forbid": [
+  "modular_monolith",
+  "no_change"
+ ],
+ "cite": [
+  "64",
+  "8 teams",
+  "2 weeks",
+  "40\\s*GPU|\\b40\\b"
+ ],
+ "min_cite": 3,
+ "derived": [
+  {
+   "label": "engineers_per_team",
+   "name": "per.?team|team",
+   "approx": 8,
+   "tol": 0.15
+  }
+ ]
+}

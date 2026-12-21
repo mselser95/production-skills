@@ -1,2 +1,10 @@
 # promotion-pending.txt -- <corpus-task> <expiry YYYY-MM-DD>: a heldout task whose DEV bare-arm probe is running.
 # While unexpired it may carry "legacy" (or no record). On/after the expiry the check FAILS. Remove the line when the record lands.
+prod-architect/arch-11-sync-address-check	2027-01-20
+prod-architect/arch-12-per-user-reads-replica	2027-01-20
+prod-architect/arch-13-nine-engineers-monolith	2027-01-20
+prod-architect/arch-14-sixty-engineers-split	2027-01-20
+prod-architect/arch-15-invoices-relational	2027-01-20
+prod-architect/arch-16-telemetry-wide-column	2027-01-20
+prod-architect/arch-17-history-queries-off-primary	2027-01-20
+prod-architect/arch-18-seat-booking-strong	2027-01-20

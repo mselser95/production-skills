@@ -1,0 +1,32 @@
+{
+ "decisions": [
+  {
+   "concern": "analytics_path",
+   "accept": [
+    "separate_analytics_copy",
+    "columnar_warehouse"
+   ]
+  }
+ ],
+ "forbid": [
+  "partition_or_shard",
+  "microservices",
+  "message_broker",
+  "no_change"
+ ],
+ "cite": [
+  "2\\s*TB",
+  "150",
+  "20 analysts|\\b20\\b",
+  "900\\s*ms"
+ ],
+ "min_cite": 3,
+ "derived": [
+  {
+   "label": "p99_inflation",
+   "name": "inflation|ratio|slowdown|factor|x\\b",
+   "approx": 30,
+   "tol": 0.1
+  }
+ ]
+}
