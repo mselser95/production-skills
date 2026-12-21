@@ -32,3 +32,6 @@ __pycache__/
 *.pyc
 .eval-lint-failures/
 benchmarks/routing/.live-cache/
+
+benchmarks/eval/.spend/
+benchmarks/eval/spend-watermarks.tsv.tmp.[0-9]*

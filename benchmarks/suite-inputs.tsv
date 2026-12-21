@@ -106,6 +106,7 @@ scripts/tests/lint-parallel-selftest.sh	.
 scripts/tests/eval-promotion-selftest.sh	.
 scripts/tests/eval-interval-selftest.sh	.
 scripts/tests/eval-power-selftest.sh	.
+scripts/tests/eval-cost-selftest.sh	.
 scripts/tests/eval-validity-gates-selftest.sh	.
 scripts/tests/monorepo-assembly-selftest.sh	.
 scripts/tests/monorepo-root-ci-selftest.sh	.	tool:cksum	tool:getconf	tool:ln	tool:mkfifo	tool:nproc	tool:sh

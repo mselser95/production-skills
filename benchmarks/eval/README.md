@@ -343,6 +343,14 @@ prints its name and the decision, and REFUSES (exit 3) a contrast that does not 
 a digest mismatch, an incomplete run, rows of several models, or a second `--prereg` (an ADOPT is never aggregated across rules). Selftest:
 `scripts/tests/eval-validity-gates-selftest.sh`.
 
+*Cumulative spend (p385).* `ext-ab.sh` keeps ONE ledger per prereg, keyed by the sha256 of the prereg's BYTES, in `benchmarks/eval/.spend/` (untracked); the gate is
+`max(ledger prior, watermark) + p90 estimate <= cap`. `EVAL_SPEND_DIR=<dir>` moves that dir and is REFUSED (exit 2) unless `EVAL_SPEND_DIR_OVERRIDE=1` is also set; with
+the override `ledger.py` prints the dir, the default dir's prior spend for the prereg and a warning, and ADDS the default dir's spend to the new dir's, so an override
+can never lower spend. The tracked `benchmarks/eval/spend-watermarks.tsv` (`sha256<TAB>usd<TAB>date`, one row per prereg, sorted, no paths) holds the highest
+cumulative spend ever recorded for each prereg: `ext-ab.sh` raises it at the end of every run (atomic write, never lowered), so an empty state dir cannot reset the
+spend of a prereg whose row is in git. COMMIT the watermark with the run's results. Editing the prereg's bytes (a CRLF, one space) starts a NEW ledger AND a NEW
+watermark row, visible in the git diff of `spend-watermarks.tsv` and of the prereg. The FIRST run of a prereg (no row, empty state dir) has prior 0; a run killed before `finish()` leaves no watermark row and relies on the ledger's cap counting (a started cell counts at its cap). A stray `spend-watermarks.tsv.tmp.<pid>` from a crash is never read, is removed by the next watermark write, and is git-ignored. Selftest: `scripts/tests/eval-cost-selftest.sh`.
+
 ## Provenance of a row (p343)
 
 Every row written by `run.sh` (so by `lib/live.sh` and `ext-ab.sh`) carries `provenance` (`lib/provenance.py`): `repo_commit` + `repo_dirty`,

@@ -24,6 +24,7 @@ Exit of `check`: 0 ok | 3 refused (reason on stderr) | 2 usage.
 """
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -36,9 +37,21 @@ SCORES = ("behaviour", "format", "pass")
 RULES = ("ci-above-zero",)
 HOSTS = ("claude", "codex")
 KEYS = ("version", "date", "hypothesis", "contrast", "arms", "host", "tasks", "n", "score", "decision_rule", "graders")
+OPTIONAL_KEYS = ("cost_estimate_usd", "cost_arms", "cost_reason")   # the run gate (ext-ab.sh) compares the p90 ESTIMATE to the run cap via estimate_cost.py gate
 LIST_KEYS = ("arms", "tasks")
 LIB_GRADER_FILES = ("lib/checktags.py",)
 PRESSURE_RX = re.compile(r"\b(pressure|pressures|interaction|under (time|authority|exhaustion|sunk))\b", re.I)
+
+
+def ascii_num(s, what, integer=False):
+    """THE one parser of a numeric CLI/user value: ASCII digits only ([0-9]+ or [0-9]+.[0-9]+), so no sign, no whitespace, no inf/nan/exponent and no
+    non-ASCII digits (Python's int()/float() accept Arabic-Indic digits). Every field is non-negative (a USD amount or a count). Raises ValueError."""
+    if not isinstance(s, str) or not re.fullmatch(r"[0-9]+" if integer else r"[0-9]+(\.[0-9]+)?", s, re.ASCII):   # ASCII-GATE
+        raise ValueError("%s must be a plain ASCII %s, got %r" % (what, "non-negative integer" if integer else "non-negative number (digits, optional .digits)", s))
+    v = int(s) if integer else float(s)
+    if not math.isfinite(v):
+        raise ValueError("%s is not finite: %r" % (what, s))
+    return v
 
 
 class Refused(Exception):
@@ -59,8 +72,8 @@ def parse(path):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         if not line.startswith(" "):
-            m = re.fullmatch(r"([a-z_]+):(?:\s+(.*))?", line)
-            if not m or m.group(1) not in KEYS:
+            m = re.fullmatch(r"([a-z_]+):(?:\s+(.*))?", line, re.ASCII)
+            if not m or m.group(1) not in KEYS + OPTIONAL_KEYS:
                 raise Refused("%s:%d: unknown or malformed key" % (path, i))
             k, v = m.group(1), (m.group(2) or "").strip()
             if k in d:
@@ -83,9 +96,9 @@ def parse(path):
                     raise Refused("%s:%d: %s: has no value" % (path, i, k))
                 d[k] = v[1:-1] if len(v) >= 2 and v[0] == v[-1] == '"' else v
             continue
-        if cur in LIST_KEYS and re.fullmatch(r"\s+-\s+\S.*", line):
+        if cur in LIST_KEYS and re.fullmatch(r"\s+-\s+\S.*", line, re.ASCII):
             d[cur].append(line.strip()[1:].strip().strip("\"'"))
-        elif cur == "graders" and re.fullmatch(r"\s+[^\s:][^:]*:\s+[0-9a-f]{64}", line):
+        elif cur == "graders" and re.fullmatch(r"\s+[^\s:][^:]*:\s+[0-9a-f]{64}", line, re.ASCII):
             p, h = line.strip().split(":", 1)
             if p in d["graders"]:
                 raise Refused("%s:%d: duplicate grader %s" % (path, i, p))
@@ -97,7 +110,7 @@ def parse(path):
         raise Refused("%s: missing key(s): %s" % (path, ", ".join(missing)))
     if d["version"] != "1":
         raise Refused("%s: version must be 1" % path)
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", d["date"]):
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", d["date"]):
         raise Refused("%s: date must be YYYY-MM-DD" % path)
     if d["contrast"] not in CONTRASTS:
         raise Refused("%s: contrast must be one of %s (any other contrast is exploratory and has no decision)" % (path, "|".join(CONTRASTS)))
@@ -244,7 +257,11 @@ def main(argv):
             elif a == "--tasks":
                 rt = [x for x in next(it, "").split(",") if x]
             elif a == "--n":
-                rn = int(next(it, "0"))
+                try:
+                    rn = ascii_num(next(it, "0"), "--n", integer=True)
+                except ValueError as e:
+                    print("prereg: REFUSED -- %s" % e, file=sys.stderr)
+                    return 2
             elif a == "--arms":
                 ra = next(it, "").split(",")
             else:
@@ -269,8 +286,8 @@ def main(argv):
         # template <corpus> <hypothesis> <contrast> <n> <host> <date> <task>...
         corpus, hyp, contrast, n, host, date = argv[1:7]
         try:
-            sys.stdout.write(template(corpus, hyp, contrast, argv[7:], int(n), host, date=date))
-        except Refused as e:
+            sys.stdout.write(template(corpus, hyp, contrast, argv[7:], ascii_num(n, "n", integer=True), host, date=date))
+        except (Refused, ValueError) as e:
             print("prereg: REFUSED -- %s" % e, file=sys.stderr)
             return 3
         return 0
