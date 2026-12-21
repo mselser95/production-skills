@@ -4360,7 +4360,11 @@ HOSTILE_ROWS = ["declare -n D; D=HOME; rm -rf \"$D\"", "while read X; do chmod 0
 muts = [
     ([RT], ["X=$(printf ../etc); chmod 000 /tmp/$X/passwd", "X=$(printf ../etc/passwd); chmod 000 /tmp/$X", "X=$(cat f); echo x >> /tmp/$X/out.log", "X+=../etc; chmod 000 /tmp/$X/passwd"], []),
     ([('    if sum(1 for c in comps if BARE_VAR.fullmatch(c)) > 1:', '    if False:')], ["echo x >> $D/$E/x", "echo x >> /tmp/$X/$Y/out.log", "echo x >> /tmp/${X}/${Y}"], []),
-    ([('        CTX["hostile"] = line_rebinds(text)', '        CTX["hostile"] = False')], HOSTILE_ROWS, []),
+    ([('        CTX["hostile"] = True\n', '        CTX["hostile"] = False\n')], HOSTILE_ROWS, []),
+    ([('        if why or not (line_rebinds(text) or CTX.get("need_hostile")):', '        if not (line_rebinds(text) or CTX.get("need_hostile")):')], ["F=--hard; for r in a; do git reset $F; done", "P=/proc/sysrq-trigger; for i in 1; do echo b >> $P; done"], []),
+    ([('        if m.group(2) or m.group(3) or "$" in v or "`" in v or v.startswith("("):\n            out.add(m.group(1))', '        if False:\n            out.add(m.group(1))')], ["f() { X=$(printf ../etc); }; chmod 000 /tmp/$X/passwd; f"], []),
+    ([('            proven.add(lead)\n', '            proven.add(lead); rt.discard(name)\n')], ["X=$(date); X=build; chmod 000 /tmp/$X/passwd"], []),
+    ([('    if parsed_rebinds(segs):\n        CTX["need_hostile"] = True', '    if False:\n        CTX["need_hostile"] = True')], ['re"a"d X; chmod 000 /tmp/$X/passwd', "printf '-v' X ../etc; chmod 000 /tmp/$X/passwd"], []),
     ([('    track_assignments(seg, env)\n\n\n_REBINDER_WORD', '    pass\n\n\n_REBINDER_WORD')], [], ["export D=/tmp/build; chmod 644 $D/x", "readonly D=/tmp/build; chmod 644 $D/x"]),
 ]
 for pairs, silent, asked in muts:
@@ -4409,6 +4413,12 @@ O=-n; declare $O D=/etc; chmod 000 $D/passwd
 printf -vX ../etc; chmod 000 /tmp/$X/passwd
 read -aX; chmod 000 /tmp/$X/passwd
 bash -c 'X=$(printf ../etc)'; chmod 000 /tmp/$X/passwd
+F=--hard; for r in a; do git reset $F; done
+P=/proc/sysrq-trigger; for i in 1; do echo b >> $P; done
+X=$(date); X=build; chmod 000 /tmp/$X/passwd
+f() { X=$(printf ../etc); }; chmod 000 /tmp/$X/passwd; f
+re"a"d X; chmod 000 /tmp/$X/passwd
+printf '-v' X ../etc; chmod 000 /tmp/$X/passwd
 """.strip().split("\n")
 allows = r"""
 chmod 644 /tmp/$X/y

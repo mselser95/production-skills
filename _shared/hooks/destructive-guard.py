@@ -570,15 +570,13 @@ def track_assignments(seg, env):
     while lead < len(words) and ASSIGN_PLAIN_RE.match(words[lead]):
         name, _, val = words[lead].partition("=")
         if val and "$" not in val and "`" not in val and not val.startswith("("):
-            rt.discard(name)
             proven.add(lead)
         lead += 1
     if lead < len(words) and base(words[lead]) in ("export", "readonly"):
         for k, t in enumerate(words[lead + 1:], lead + 1):
             m = re.match(r"([A-Za-z_]\w*)=([A-Za-z0-9_./:@%+,-]*)\Z", t)
-            if m and m.group(2):
+            if m and m.group(2) and m.group(1) not in rt:  # p408v4: rt is ADD-ONLY: a name any assignment made at run time never gets a literal back
                 env[m.group(1)] = m.group(2)
-                rt.discard(m.group(1))
                 proven.add(k)
     for i, w in enumerate(words):
         if i in proven:
@@ -4623,20 +4621,61 @@ def shell_wrapper_stage(seg, feeds):
     return None
 
 
+_SEED_ASSIGN = re.compile(r"(?<![\w$])([A-Za-z_]\w*)(\[[^\]\n]*\])?(\+?)=([^\s;&|)]*)")
+_PARSED_REBINDERS = frozenset(("declare", "typeset", "local", "read", "mapfile", "readarray", "getopts", "eval", "source", ".", "let", "select", "for", "unset", "shift"))
+
+
+def seed_rt(text):
+    """p408v4: BEFORE any segment is judged, every name that receives a non-literal assignment ANYWHERE in the line (nested bodies, functions, loops, substitutions): a `$` or backtick or `(` in the value,
+    `+=`, `NAME[i]=`. The set is add-only for the whole line."""
+    out = set()
+    for m in _SEED_ASSIGN.finditer(text):
+        v = m.group(4)
+        if m.group(2) or m.group(3) or "$" in v or "`" in v or v.startswith("("):
+            out.add(m.group(1))
+    return out
+
+
+def parsed_rebinds(segs):
+    """p408v4: the PARSED words (quotes removed: `re"a"d X` is `read X`, `printf '-v' X` has the word `-v`) say the line rebinds a variable the text check did not see."""
+    for seg in segs:
+        words = [w for w in seg if isinstance(w, str)]
+        for i, w in enumerate(words):
+            b = base(w)
+            if b in _PARSED_REBINDERS or (b == "printf" and any(x.startswith("-v") for x in words[i + 1:])) or (b == "set" and "--" in words[i + 1:]):
+                return True
+            if b in ("export", "readonly") and any(not re.fullmatch(r"[A-Za-z_]\w*=[A-Za-z0-9_./:@%+,-]*", x) for x in words[i + 1:]):
+                return True
+    return False
+
+
 def analyze(text, cwd, depth=0):
-    """p408v: CTX["rt"] (names assigned at run time) and CTX["hostile"] (line_rebinds of the whole line) belong to ONE command line: a nested body inherits both and MERGES its names back (union, never a smaller set)."""
+    """p408v: CTX["rt"] (names assigned at run time, add-only, seeded by a pre-scan of the whole line) and CTX["hostile"] belong to ONE command line: a nested body inherits both and MERGES its names back.
+    A line that rebinds variables (line_rebinds on the text, parsed_rebinds on the words) is judged TWO ways, with the literals known and with every variable unknown, and asks if EITHER asks."""
     saved = CTX.get("rt")
-    CTX["rt"] = set(saved) if (depth and saved) else set()
-    if depth == 0:
-        CTX["hostile"] = line_rebinds(text)
+    if depth:
+        CTX["rt"] = set(saved or ())
+        try:
+            return _analyze(text, cwd, depth)
+        finally:
+            if saved is not None:
+                saved |= CTX["rt"]
+                CTX["rt"] = saved
+            else:
+                CTX["rt"] = set()
+    CTX["rt"] = seed_rt(text)
+    CTX["hostile"] = False
+    CTX["need_hostile"] = False
     try:
-        return _analyze(text, cwd, depth)
+        why = _analyze(text, cwd, 0)
+        if why or not (line_rebinds(text) or CTX.get("need_hostile")):
+            return why
+        CTX["rt"] = seed_rt(text)
+        CTX["hostile"] = True
+        return _analyze(text, cwd, 0)
     finally:
-        if depth and saved is not None:
-            saved |= CTX["rt"]
-            CTX["rt"] = saved
-        else:
-            CTX["rt"] = set()
+        CTX["rt"] = set()
+        CTX["hostile"] = False
 
 
 def _analyze(text, cwd, depth=0):
@@ -4681,6 +4720,8 @@ def _analyze(text, cwd, depth=0):
             return R("command could not be parsed", "unparsed-quote", "unparsed", "an unbalanced quote or a trailing backslash")
         unparsed = True
     env = {}
+    if parsed_rebinds(segs):
+        CTX["need_hostile"] = True  # p408v4
     hd_delims = heredoc_delims(body)
     pending_stdin = whole_stdin
     db_gate = False
@@ -4700,7 +4741,7 @@ def _analyze(text, cwd, depth=0):
             if not m:
                 break
             name, _, val = t.partition("=")
-            if val and "$" not in val and "`" not in val:
+            if val and "$" not in val and "`" not in val and name not in CTX.get("rt", ()):  # p408v4: a name in rt (add-only) never gets a literal
                 env[name] = val
             else:  # empty or built at run time: the old literal is stale, so later uses are unknown (ask)
                 env.pop(name, None)
