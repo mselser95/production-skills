@@ -2973,6 +2973,85 @@ if ! printf '%s\n' "$fail35" | grep -q '^BAD\|Traceback' && (( n35 == 48 )); the
   pass=$((pass+n35)); echo "  ok    p408s3 literal-prefix judge fails closed: brace / extglob operands, a cut prefix that is an ancestor of a system tree, remote paths that climb or start with an expansion, ln -F, rsync -M / --remote-option, unforced ln into a system tree: $n35 cases (7 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408s3 ($n35 ok): $(printf '%s\n' "$fail35" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
+# p408s4: a third review of p408s: a `..` in the part the literal-prefix cut discards (`/tmp/$X/../../etc`) climbed out of the judged prefix unseen, rsync's dry-run exemption fired on an `n` that was an option VALUE
+# (`-Bn`, `-Tn`, `-fn`, `--exclude --dry-run`) and ahead of the -M / --remote-option ask, and a single-operand `ln -sf /x` (creates ./x in the working directory) was never judged. Fail closed on each.
+fail36=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1], sys.argv[2]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg36_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg36_m%d" % k[0])
+muts = [
+    ([('    if cut is not None and ".." in e[e.rfind("/", 0, cut) + 1:].split("/"):', '    if False:')], P, ["chmod 000 /tmp/$X/../../etc/passwd", "ln -sf a /tmp/*/../../etc/passwd", "scp x h:dir/$P/../../etc/passwd", "rsync -a x/ /Users/x/proj/.scratch/$X/../../../../etc/"]),
+    ([('    if ro:  # p408s4', '    if False:  # p408s4')], P, ["rsync -n -aM x a h:b", "rsync -n -a --remote-option=--log-file=/etc/x x h:y", "rsync --dry-run --remote-option --log-file=/etc/x x h:y"]),
+    ([('    if dry:  # p408s4', '    if "n" in shorts or "--dry-run" in longs:  # p408s4')], P, ["rsync -Bn --delete x/ y/", "rsync -Tn --delete x/ /etc/", "rsync -fn --delete x/ y/", "rsync -a --dry-run=x --delete x/ y/", "rsync -a --exclude --dry-run --delete x/ y/"]),
+    ([('    if d is None and len(ops) == 1:', '    if False:')], "/etc", ["ln -sf /x", "ln -s /x/y", "ln -sf /x/"]),
+]
+for pairs, cwd, cmds in muts:
+    m = mutant(*pairs)
+    n = sum(1 for c in cmds if m.decide(c, cwd) is None)
+    print("%s mutation %s turns %d of %d row(s) silent" % ("OK" if n == len(cmds) else "BAD", pairs[0][0].strip()[:40], n, len(cmds)))
+asks = r"""
+chmod 000 /tmp/$X/../../etc/passwd
+ln -sf a /tmp/*/../../etc/passwd
+chmod 000 /Users/x/proj/.scratch/$X/../../../../etc/passwd
+rsync -a x/ /Users/x/proj/.scratch/$X/../../../../etc/
+scp x h:dir/$P/../../etc/passwd
+scp x h:/tmp/$P/../../etc/passwd
+rsync -a x host:d/*/../../../x
+rsync -M -n x h:y
+rsync -n -aM x a h:b
+rsync -n -a --remote-option=--log-file=/etc/x x h:y
+rsync --dry-run --remote-option --log-file=/etc/x x h:y
+rsync -Bn --delete x/ y/
+rsync -Tn --delete x/ /etc/
+rsync -fn --delete x/ y/
+rsync -a --dry-run=x --delete x/ y/
+rsync -a --exclude --dry-run --delete x/ y/
+rsync -a -e n --delete x/ y/
+""".strip().split("\n")
+allows = r"""
+rsync -n -a src/ dst/
+rsync -a -n --delete src/ dst/
+rsync --dry-run -a src/ dst/
+rsync -an src/ dst/
+ln -s ../a b
+ln -s a b
+chmod 644 ./x/../y
+chmod 644 /tmp/$X/y
+scp a h:dir/$P/x
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+for c in ["ln -sf /x", "ln -s /x/y", "ln -sf /x/"]:
+    print("%s expected ask in /etc: %s" % ("OK" if good.decide(c, "/etc") is not None else "BAD", c))
+for c in ["ln -sf /x", "ln -sf /x/y", "ln -t d /x"]:
+    print("%s expected allow in the project: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+for c in ["cd /etc && ln -sf /x"]:
+    print("%s expected ask after cd: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+PY
+)
+n36=$(printf '%s\n' "$fail36" | grep -c '^OK ')
+if ! printf '%s\n' "$fail36" | grep -q '^BAD\|Traceback' && (( n36 == 37 )); then
+  pass=$((pass+n36)); echo "  ok    p408s4 literal-prefix ..: a .. after the cut asks (local, scratch, remote), rsync dry-run only by a real n flag or standalone --dry-run and -M / --remote-option asked before it, single-operand ln judged as ./basename: $n36 cases (4 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408s4 ($n36 ok): $(printf '%s\n' "$fail36" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
 echo "destructive-guard selftest: ok -- $pass case(s)"

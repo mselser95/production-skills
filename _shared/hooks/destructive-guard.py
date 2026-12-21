@@ -1240,6 +1240,8 @@ def system_operand(t, trees=None, remote=False, lenient_rel=False, lenient_exp=F
     if unresolved_pattern(re.sub(r"\$\{[^}]*\}", "", e)):
         return "%s holds a brace list or extglob: the names it expands to are not known" % t
     cut = next((k for k, c in enumerate(e) if c in NONLIT), None)
+    if cut is not None and ".." in e[e.rfind("/", 0, cut) + 1:].split("/"):  # p408s4: a `..` in the part the cut discards (`/tmp/$X/../../etc`) climbs out of the literal prefix: ask, ahead of the remote and scratch branches
+        return "%s climbs with `..` after a run-time expansion or pattern: the path it reaches is not known" % t
     if cut is not None:
         e = e[:e.rfind("/", 0, cut) + 1] or "."
         if e == "." and t.startswith("/"):
@@ -1355,10 +1357,11 @@ _RSYNC_LONG_WRITES = frozenset(("--backup-dir", "--link-dest", "--copy-dest", "-
 
 
 def copy_operands(prog, args):
-    """p408s2: (operands, written_values, odd) of scp / rsync. Short clusters walk letter by letter with the client's own valued table; a long option is matched against the
+    """p408s4: (operands, written_values, odd, remote_option, dry) of scp / rsync; `dry` is true only for a real `n` flag letter or a standalone `--dry-run`, never an `n` that is an option's value (`-en`, `-Tn`).
+    p408s2: (operands, written_values, odd) of scp / rsync. Short clusters walk letter by letter with the client's own valued table; a long option is matched against the
     table (rsync) or is `odd` (scp has none): an unknown long option or a URI / daemon operand makes the caller ask."""
     valued = _REMOTE_VALUED.get(prog, "")
-    ops, writes, odd, i, dd = [], [], None, 0, False
+    ops, writes, odd, i, dd, ro, dry = [], [], None, 0, False, False, False
     while i < len(args):
         a = str(args[i])
         if dd or a == "-" or not a.startswith("-"):
@@ -1367,8 +1370,11 @@ def copy_operands(prog, args):
             dd = True
         elif a.startswith("--"):
             name, eq, val = a.partition("=")
+            if prog == "rsync" and name == "--dry-run" and not eq:
+                dry = True
             if prog == "rsync" and name == "--remote-option":  # p408s3: the remote side's own options (`--log-file=/etc/x`) are not modelled
                 odd = odd or a
+                ro = True
             elif prog == "rsync" and (name in _RSYNC_LONG_FLAGS or name.startswith("--no-")) and not eq:
                 pass
             elif prog == "rsync" and name in _RSYNC_LONG_VALUED:
@@ -1384,6 +1390,9 @@ def copy_operands(prog, args):
             while j < len(a):
                 if prog == "rsync" and a[j] == "M":  # p408s3: -M is --remote-option
                     odd = odd or a
+                    ro = True
+                if prog == "rsync" and a[j] == "n":
+                    dry = True
                 if a[j] in valued:
                     if j == len(a) - 1:
                         i += 1
@@ -1393,14 +1402,14 @@ def copy_operands(prog, args):
     for o in ops:
         if re.match(r"^(scp|sftp|rsync|ssh)://", o, re.I) or (prog == "rsync" and "::" in o):
             odd = odd or o
-    return ops, writes, odd
+    return ops, writes, odd, ro, dry
 
 
 def check_copy_dest(prog, args):
     """p408s2: scp / rsync writing onto a system path, locally or on the remote (`scp x host:/etc/passwd`, `rsync -a x/ /etc/`). Blunt: EVERY operand after the first is a possible destination
     (an option's separate value, a second source, the real destination), the values of the writing long options are judged too, a URI operand (`scp://`, `sftp://`, `rsync://`, `host::module`)
     or an unknown long option asks without being modelled."""
-    ops, writes, odd = copy_operands(prog, args)
+    ops, writes, odd, _ro, _dry = copy_operands(prog, args)
     if odd is not None:
         return R("%s with %s (a form the guard does not model: URI operand or unknown long option)" % (prog, odd), "found-copy-system", "found", prog, odd)
     for d in writes + ops[1:]:
@@ -1465,6 +1474,8 @@ def check_ln(args):
                     break
         i += 1
     d = tdir if tdir is not None else (ops[-1] if len(ops) >= 2 else None)
+    if d is None and len(ops) == 1:  # p408s4: `ln -sf /x` creates ./x in the working directory
+        d = "./" + (os.path.basename(str(ops[0]).rstrip("/")) or ".")
     why = system_operand(d, lenient_rel=not force, lenient_exp=not force) if d is not None else None  # p408s3: without force the link is still a NEW file in a system tree
     if why:
         return R("ln onto %s (%s: %s)" % (d, "replaces it" if force else "creates a file in a system tree", why), "found-ln-system", "found", "ln", d)
@@ -1484,7 +1495,10 @@ def check_find_writers(args):
 
 def check_rsync(args):
     longs, shorts = flags_of(args)
-    if "n" in shorts or "--dry-run" in longs:
+    _ops, _writes, _odd, ro, dry = copy_operands("rsync", args)
+    if ro:  # p408s4: the remote side's own options run even in a dry run: asked before the dry-run exemption
+        return R("rsync with -M / --remote-option (the remote side's own options are not modelled)", "found-copy-system", "found", "rsync", _odd or "")
+    if dry:  # p408s4: a real `n` flag letter or a standalone --dry-run, not an `n` that is an option value
         return None
     for lf in sorted(longs):
         if lf.startswith("--del") or lf in ("--remove-source-files", "--remove-sent-files"):
