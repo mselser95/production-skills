@@ -34,6 +34,7 @@ expect() { # name rule fragment  (runs after the mutation)
   [ -z "${SELFTEST_RULE:-}" ] || [ "$2" = "$SELFTEST_RULE" ] || return 0
   local out; out="$("$check" $MANI "$work/u" 2>&1 || true)"
   if grep -Eq "^FAIL $2: .*($3)" <<<"$out"; then ok "$1 -> RED ($2)"; else bad "$1 not caught by $2 ($3): $(head -c 160 <<<"$out" | tr '\n' ' ')"; fi
+  if grep -Eq "^FAIL $2: .*($3)" <<<"$out"; then echo "MUTATION-RED: $1 -> RED ($2)"; fi
 }
 mutant() { [ -z "${SELFTEST_RULE:-}" ] || [ "$2" = "$SELFTEST_RULE" ] || return 0; fresh; sub "$3" "$4" "$5"; expect "$1" "$2" "$6"; }
 
@@ -168,6 +169,7 @@ open(sys.argv[2], "w").write(s.replace('"source": "template",', '"source": "temp
 PY
   out="$("$work/mod/scripts/service-ruby-check.sh" --manifest 2>&1 || true)"
   if grep -q '^FAIL module-json: .*duplicate key' <<<"$out"; then ok "module.json duplicate key -> RED (module-json)"; else bad "module.json duplicate key stayed green: $out"; fi
+  if grep -q '^FAIL module-json: .*duplicate key' <<<"$out"; then echo "MUTATION-RED: module.json duplicate key -> RED (module-json)"; fi
 fi
 
 # ---- pinned infrastructure (lesson 11): ANY byte of a file nobody edits changes its sha256
@@ -205,6 +207,7 @@ rm -rf "$work/mono/services/x"; cp -R "$pristine" "$work/mono/services/x"; rm -r
 if out="$("$check" $MANI "$work/mono/services/x" 2>&1)"; then ok "monorepo layout: unit without its own workflow passes (root copy pinned)"; else bad "monorepo layout control: $out"; fi
 echo '# x' >>"$work/mono/.github/workflows/ruby-unit.yml"
 out="$("$check" $MANI "$work/mono/services/x" 2>&1 || true)"; if grep -q '^FAIL pinned-infra: .*ruby-unit.yml changed' <<<"$out"; then ok "monorepo layout: edited root workflow -> RED (pinned-infra)"; else bad "edited root workflow stayed green: $out"; fi
+if grep -q '^FAIL pinned-infra: .*ruby-unit.yml changed' <<<"$out"; then echo "MUTATION-RED: monorepo layout: edited root workflow -> RED (pinned-infra)"; fi
 fresh; rm "$work/u/gates/live.sh"; expect "pinned gate deleted" pinned-infra 'live.sh is missing'
 fresh; add Makefile '# <SERVICE>'; expect "slot token in a pinned file" pinned-infra 'slot token'
 pinned "test allowlist widened" gates/test_allowlist.rb '# widened'
@@ -308,6 +311,7 @@ undecl_case() { # name replacement-for-the-quiet-case's-exp_alerts-line
     exp_alerts: []' "$2"
   local out; out="$("$check" $MANI "$work/u" 2>&1 || true)"
   if [ "$(grep -c '^FAIL alert-rules' <<<"$out")" = 1 ] && grep -Fq 'ruby.rules.test.yml: the alert_rule_test for SvcMetricsAbsent has no exp_alerts: add `exp_alerts: []`' <<<"$out"; then ok "$1 -> exactly one RED finding naming the file and the fix (alert-rules)"; else bad "$1 gave: $(head -c 300 <<<"$out" | tr '\n' ' ')"; fi
+  if [ "$(grep -c '^FAIL alert-rules' <<<"$out")" = 1 ] && grep -Fq 'ruby.rules.test.yml: the alert_rule_test for SvcMetricsAbsent has no exp_alerts: add `exp_alerts: []`' <<<"$out"; then echo "MUTATION-RED: $1 -> exactly one RED finding naming the file and the fix (alert-rules)"; fi
 }
 undecl_case "a test item without exp_alerts" 'alertname: SvcMetricsAbsent'
 undecl_case "a test item with a bare exp_alerts:" 'alertname: SvcMetricsAbsent
@@ -626,25 +630,44 @@ if [ -z "${SELFTEST_RULE:-}" ] && command -v timeout >/dev/null; then
   wait
   if grep -q '^FAIL\|SELFTEST BUG' "$work/cc.in-ruby-real"; then bad "in-ruby: a wrapper behaviour is wrong: $(grep '^FAIL' "$work/cc.in-ruby-real" | head -2 | tr '\n' '|')"; else ok "in-ruby: removes only the container it created and stops on TERM/INT ($(grep -c '^ok' "$work/cc.in-ruby-real") behaviours: conflict, timeout, exit code, foreign id, garbage cidfile, TMPDIR in the unit, signals, stdin, tag guard)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-ruby-name"; then bad "in-ruby: mutant did not apply (name)"; elif grep -q '^FAIL' "$work/cc.in-ruby-name"; then ok "in-ruby: a trap that removes by name -> RED (behaviour)"; else bad "in-ruby: a trap that removes by name stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.in-ruby-name" && grep -q '^FAIL' "$work/cc.in-ruby-name"; then echo "MUTATION-RED: in-ruby: a trap that removes by name -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-ruby-valid"; then bad "in-ruby: mutant did not apply (valid)"; elif grep -q '^FAIL' "$work/cc.in-ruby-valid"; then ok "in-ruby: no 64-hex check on the cidfile -> RED (behaviour)"; else bad "in-ruby: no 64-hex check on the cidfile stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.in-ruby-valid" && grep -q '^FAIL' "$work/cc.in-ruby-valid"; then echo "MUTATION-RED: in-ruby: no 64-hex check on the cidfile -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-ruby-trap"; then bad "in-ruby: mutant did not apply (trap)"; elif grep -q '^FAIL' "$work/cc.in-ruby-trap"; then ok "in-ruby: no exit trap -> RED (behaviour)"; else bad "in-ruby: no exit trap stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.in-ruby-trap" && grep -q '^FAIL' "$work/cc.in-ruby-trap"; then echo "MUTATION-RED: in-ruby: no exit trap -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-ruby-nocid"; then bad "in-ruby: mutant did not apply (nocid)"; elif grep -q '^FAIL' "$work/cc.in-ruby-nocid"; then ok "in-ruby: no --cidfile on the run -> RED (behaviour)"; else bad "in-ruby: no --cidfile on the run stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.in-ruby-nocid" && grep -q '^FAIL' "$work/cc.in-ruby-nocid"; then echo "MUTATION-RED: in-ruby: no --cidfile on the run -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-ruby-nofwd"; then bad "in-ruby: mutant did not apply (nofwd)"; elif grep -q '^FAIL' "$work/cc.in-ruby-nofwd"; then ok "in-ruby: a signal that is not forwarded to the client -> RED (behaviour)"; else bad "in-ruby: a signal that is not forwarded to the client stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.in-ruby-nofwd" && grep -q '^FAIL' "$work/cc.in-ruby-nofwd"; then echo "MUTATION-RED: in-ruby: a signal that is not forwarded to the client -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-ruby-fg"; then bad "in-ruby: mutant did not apply (fg)"; elif grep -q '^FAIL' "$work/cc.in-ruby-fg"; then ok "in-ruby: the client back in the foreground -> RED (behaviour)"; else bad "in-ruby: the client back in the foreground stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.in-ruby-fg" && grep -q '^FAIL' "$work/cc.in-ruby-fg"; then echo "MUTATION-RED: in-ruby: the client back in the foreground -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-ruby-mask"; then bad "in-ruby: mutant did not apply (mask)"; elif grep -q '^FAIL' "$work/cc.in-ruby-mask"; then ok "in-ruby: a trap that masks the exit code -> RED (behaviour)"; else bad "in-ruby: a trap that masks the exit code stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.in-ruby-mask" && grep -q '^FAIL' "$work/cc.in-ruby-mask"; then echo "MUTATION-RED: in-ruby: a trap that masks the exit code -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-ruby-nostdin"; then bad "in-ruby: mutant did not apply (nostdin)"; elif grep -q '^FAIL' "$work/cc.in-ruby-nostdin"; then ok "in-ruby: a background client without the caller's stdin -> RED (behaviour)"; else bad "in-ruby: a background client without the caller's stdin stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.in-ruby-nostdin" && grep -q '^FAIL' "$work/cc.in-ruby-nostdin"; then echo "MUTATION-RED: in-ruby: a background client without the caller's stdin -> RED (behaviour)"; fi
   if grep -q '^FAIL\|SELFTEST BUG' "$work/cc.live-real"; then bad "live: a wrapper behaviour is wrong: $(grep '^FAIL' "$work/cc.live-real" | head -2 | tr '\n' '|')"; else ok "live: removes only the container it created and stops on TERM/INT ($(grep -c '^ok' "$work/cc.live-real") behaviours: conflict, timeout, exit code, foreign id, garbage cidfile, TMPDIR in the unit, signals, stdin, tag guard)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.live-name"; then bad "live: mutant did not apply (name)"; elif grep -q '^FAIL' "$work/cc.live-name"; then ok "live: a trap that removes by name -> RED (behaviour)"; else bad "live: a trap that removes by name stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.live-name" && grep -q '^FAIL' "$work/cc.live-name"; then echo "MUTATION-RED: live: a trap that removes by name -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.live-valid"; then bad "live: mutant did not apply (valid)"; elif grep -q '^FAIL' "$work/cc.live-valid"; then ok "live: no 64-hex check on the cidfile -> RED (behaviour)"; else bad "live: no 64-hex check on the cidfile stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.live-valid" && grep -q '^FAIL' "$work/cc.live-valid"; then echo "MUTATION-RED: live: no 64-hex check on the cidfile -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.live-trap"; then bad "live: mutant did not apply (trap)"; elif grep -q '^FAIL' "$work/cc.live-trap"; then ok "live: no exit trap -> RED (behaviour)"; else bad "live: no exit trap stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.live-trap" && grep -q '^FAIL' "$work/cc.live-trap"; then echo "MUTATION-RED: live: no exit trap -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.live-nocid"; then bad "live: mutant did not apply (nocid)"; elif grep -q '^FAIL' "$work/cc.live-nocid"; then ok "live: no --cidfile on the run -> RED (behaviour)"; else bad "live: no --cidfile on the run stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.live-nocid" && grep -q '^FAIL' "$work/cc.live-nocid"; then echo "MUTATION-RED: live: no --cidfile on the run -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.live-nofwd"; then bad "live: mutant did not apply (nofwd)"; elif grep -q '^FAIL' "$work/cc.live-nofwd"; then ok "live: a signal that is not forwarded to the client -> RED (behaviour)"; else bad "live: a signal that is not forwarded to the client stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.live-nofwd" && grep -q '^FAIL' "$work/cc.live-nofwd"; then echo "MUTATION-RED: live: a signal that is not forwarded to the client -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.live-fg"; then bad "live: mutant did not apply (fg)"; elif grep -q '^FAIL' "$work/cc.live-fg"; then ok "live: the client back in the foreground -> RED (behaviour)"; else bad "live: the client back in the foreground stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.live-fg" && grep -q '^FAIL' "$work/cc.live-fg"; then echo "MUTATION-RED: live: the client back in the foreground -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.live-noguard"; then bad "live: mutant did not apply (noguard)"; elif grep -q '^FAIL' "$work/cc.live-noguard"; then ok "live: no refusal of a pre-existing image tag -> RED (behaviour)"; else bad "live: no refusal of a pre-existing image tag stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.live-noguard" && grep -q '^FAIL' "$work/cc.live-noguard"; then echo "MUTATION-RED: live: no refusal of a pre-existing image tag -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.live-rmitag"; then bad "live: mutant did not apply (rmitag)"; elif grep -q '^FAIL' "$work/cc.live-rmitag"; then ok "live: an image removed by tag, not by id -> RED (behaviour)"; else bad "live: an image removed by tag, not by id stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.live-rmitag" && grep -q '^FAIL' "$work/cc.live-rmitag"; then echo "MUTATION-RED: live: an image removed by tag, not by id -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.live-nolabel"; then bad "live: mutant did not apply (nolabel)"; elif grep -q '^FAIL' "$work/cc.live-nolabel"; then ok "live: no removal of the partial image by label -> RED (behaviour)"; else bad "live: no removal of the partial image by label stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.live-nolabel" && grep -q '^FAIL' "$work/cc.live-nolabel"; then echo "MUTATION-RED: live: no removal of the partial image by label -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-ruby-nosecond"; then bad "in-ruby: mutant did not apply (nosecond)"; elif grep -q '^FAIL' "$work/cc.in-ruby-nosecond"; then ok "in-ruby: no immediate exit on a second signal -> RED (behaviour)"; else bad "in-ruby: no immediate exit on a second signal stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.in-ruby-nosecond" && grep -q '^FAIL' "$work/cc.in-ruby-nosecond"; then echo "MUTATION-RED: in-ruby: no immediate exit on a second signal -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.live-nosecond"; then bad "live: mutant did not apply (nosecond)"; elif grep -q '^FAIL' "$work/cc.live-nosecond"; then ok "live: no immediate exit on a second signal -> RED (behaviour)"; else bad "live: no immediate exit on a second signal stayed green"; fi
+  if ! grep -q 'SELFTEST BUG' "$work/cc.live-nosecond" && grep -q '^FAIL' "$work/cc.live-nosecond"; then echo "MUTATION-RED: live: no immediate exit on a second signal -> RED (behaviour)"; fi
 fi
 mutant 'in-ruby: a cidfile under the mounted unit' container-cleanup 'gates/in-ruby.sh' 'args+=(--cidfile "$cidd/cid")' 'args+=(--cidfile "$unit/cid")' 'not the private'
 mutant 'in-ruby: a run without --cidfile' container-cleanup 'gates/in-ruby.sh' 'args+=(--cidfile "$cidd/cid")' ':' 'has no --cidfile'
@@ -683,6 +706,7 @@ if a not in s: sys.exit(1)
 open(p, "w").write(s.replace(a, b, 1))
 PY
   if probe "$work/w/scripts/service-ruby-check.sh"; then bad "wrapper mutant survived: $1"; else ok "wrapper mutant caught: $1"; fi
+  if ! probe "$work/w/scripts/service-ruby-check.sh"; then echo "MUTATION-RED: wrapper mutant $1"; fi
 }
 mutate_wrapper "swallows the failure rc"  'sys.exit(1 if fails else 0)' 'sys.exit(0)'
 mutate_wrapper "ignores the directory argument" 'if [ -n "$dir" ]; then d="$dir"; elif' 'if false; then d="$dir"; elif'
@@ -702,10 +726,12 @@ if [ -f "$repo/scripts/assemble.py" ] && command -v git >/dev/null 2>&1 && [ -f 
     mkdir -p "$unit/vendor/bundle"; echo '# frozen_string_literal: true' >"$unit/vendor/bundle/x.rb"; git -C "$d" add -f "$unit/vendor/bundle/x.rb"
     out="$("$check" "$unit" 2>&1 || true)"
     if grep -q '^FAIL build-outputs: .*tracked file' <<<"$out" && grep -q '^FAIL closed-world: .*vendor/bundle/x.rb' <<<"$out"; then ok "inside git ($layout): a tracked vendor/ file -> RED (build-outputs + closed-world)"; else bad "tracked vendor not caught ($layout): $(head -c 200 <<<"$out" | tr '\n' ' ')"; fi
+    if grep -q '^FAIL build-outputs: .*tracked file' <<<"$out" && grep -q '^FAIL closed-world: .*vendor/bundle/x.rb' <<<"$out"; then echo "MUTATION-RED: inside git ($layout): a tracked vendor/ file -> RED (build-outputs + closed-world)"; fi
     git -C "$d" rm -q -f --cached "$unit/vendor/bundle/x.rb"; rm -rf "$unit/vendor"
     ln -s ../shell "$unit/lib/svc/core/sub"; git -C "$d" add -f "$unit/lib/svc/core/sub"
     out="$("$check" "$unit" 2>&1 || true)"
     if grep -q '^FAIL closed-world: .*lib/svc/core/sub.*symbolic link' <<<"$out"; then ok "inside git ($layout): a tracked core/sub -> ../shell symlink -> RED"; else bad "tracked symlink not caught ($layout): $(head -c 200 <<<"$out" | tr '\n' ' ')"; fi
+    if grep -q '^FAIL closed-world: .*lib/svc/core/sub.*symbolic link' <<<"$out"; then echo "MUTATION-RED: inside git ($layout): a tracked core/sub -> ../shell symlink -> RED"; fi
   }
   gitcase single >"$work/g1" 2>&1 &
   gitcase monorepo >"$work/g2" 2>&1 &

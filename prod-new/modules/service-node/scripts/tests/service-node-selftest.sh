@@ -46,6 +46,7 @@ mutant() { # name rule file sed-expression
   fresh; sub "$3" "$4"
   out="$("$check" "$work/u" || true)"
   if grep -q "^FAIL $2" <<<"$out"; then ok "$1 -> RED ($2)"; else bad "$1 stayed green: $out"; fi
+  if grep -q "^FAIL $2" <<<"$out"; then echo "MUTATION-RED: $1 -> RED ($2)"; fi
 }
 pooled mutant
 mutant "caret range"            exact-pins      package.json '/"zod"/s/4\.6\.7/^4.6.7/'
@@ -77,12 +78,14 @@ if [ "$(grep -c '^  workflow_call:$' "$work/u/$wfn")" = 1 ] && [ "$(grep -c '^  
   out="$("$check" "$work/u" || true)"
   if [ "$(grep -c '^  schedule:$' "$work/u/$wfn")" != 1 ]; then bad "a schedule trigger: the mutation did not apply exactly once"
   elif grep -q "^FAIL workflow-schedule" <<<"$out"; then ok "a schedule trigger in the workflow -> RED (workflow-schedule)"; else bad "a schedule trigger stayed green: $out"; fi
+  if [ "$(grep -c '^  schedule:$' "$work/u/$wfn")" = 1 ] && grep -q "^FAIL workflow-schedule" <<<"$out"; then echo "MUTATION-RED: a schedule trigger in the workflow -> RED (workflow-schedule)"; fi
 else bad "a schedule trigger: the anchor is not exactly once in the template workflow"; fi
 fresh; sub "$wfn" '/^  workflow_call:$/a\
     cron: "1 2 * * *"'
 out="$("$check" "$work/u" || true)"
 if [ "$(grep -c '^    cron:' "$work/u/$wfn")" != 1 ]; then bad "a bare cron key: the mutation did not apply exactly once"
 elif grep -q "^FAIL workflow-schedule" <<<"$out"; then ok "a bare cron key in the workflow -> RED (workflow-schedule)"; else bad "a bare cron key stayed green: $out"; fi
+if [ "$(grep -c '^    cron:' "$work/u/$wfn")" = 1 ] && grep -q "^FAIL workflow-schedule" <<<"$out"; then echo "MUTATION-RED: a bare cron key in the workflow -> RED (workflow-schedule)"; fi
 mutant "second FROM floating"   dockerfile      Dockerfile '$a\
 FROM node:latest'
 mutant "USER root last"         dockerfile      Dockerfile '$a\
@@ -100,10 +103,13 @@ mutant "NODE_ENV development"   dockerfile-env  Dockerfile 's/^ENV NODE_ENV=prod
 mutant "NODE_ENV later override" dockerfile-env Dockerfile 's/^EXPOSE 8080$/EXPOSE 8080\nENV NODE_ENV=development/'
 fresh; printf 'module.exports = {};\n' >"$work/u/.pnpmfile.cjs"; out="$("$check" "$work/u" || true)"
 if grep -q '^FAIL pnpm-hooks' <<<"$out"; then ok ".pnpmfile.cjs present -> RED (pnpm-hooks)"; else bad ".pnpmfile.cjs stayed green"; fi
+if grep -q '^FAIL pnpm-hooks' <<<"$out"; then echo "MUTATION-RED: .pnpmfile.cjs present -> RED (pnpm-hooks)"; fi
 fresh; printf 'export default {};\n' >"$work/u/.pnpmfile.mjs"; out="$("$check" "$work/u" || true)"
 if grep -q '^FAIL pnpm-hooks' <<<"$out"; then ok ".pnpmfile.mjs present -> RED (pnpm-hooks)"; else bad ".pnpmfile.mjs stayed green"; fi
+if grep -q '^FAIL pnpm-hooks' <<<"$out"; then echo "MUTATION-RED: .pnpmfile.mjs present -> RED (pnpm-hooks)"; fi
 fresh; printf 'registry=https://example.invalid/\n' >"$work/u/.npmrc"; out="$("$check" "$work/u" || true)"
 if grep -q '^FAIL pnpm-hooks' <<<"$out"; then ok ".npmrc present -> RED (pnpm-hooks)"; else bad ".npmrc stayed green"; fi
+if grep -q '^FAIL pnpm-hooks' <<<"$out"; then echo "MUTATION-RED: .npmrc present -> RED (pnpm-hooks)"; fi
 mutant "unit.mk install keeps pnpmfile" install-flags unit.mk 's/ --ignore-pnpmfile//'
 mutant "Dockerfile install keeps pnpmfile" install-flags Dockerfile 's/ --ignore-pnpmfile//'
 mutant "Makefile install runs scripts" install-flags Makefile 's/ --ignore-scripts//'
@@ -115,6 +121,7 @@ mutant "wrong node"             node-version    .nvmrc 's/26/22/'
 fresh; printf '%s%s\n' '-----BEGIN RSA PRIVA' 'TE KEY-----' >"$work/u/src/key.txt"
 out="$("$check" "$work/u" || true)"
 if grep -q '^FAIL secrets' <<<"$out"; then ok "secret in tree -> RED (secrets)"; else bad "secret stayed green"; fi
+if grep -q '^FAIL secrets' <<<"$out"; then echo "MUTATION-RED: secret in tree -> RED (secrets)"; fi
 
 # alert-rules: literal replacements asserted APPLIED (a mutation that changed nothing is a failure, never a pass)
 rsub() { # file old new: replace the first literal <old> in the unit copy; exit 1 when <old> is absent
@@ -129,6 +136,7 @@ amutant() { # name file old new why: the literal mutation must apply and go RED 
   if ! rsub "$2" "$3" "$4"; then bad "$1: the mutation did not apply"; return; fi
   out="$("$check" "$work/u" || true)"
   if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *"$5"* ]]; then ok "$1 -> RED (alert-rules)"; else bad "$1 stayed green or named another reason: $out"; fi
+  if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *"$5"* ]]; then echo "MUTATION-RED: $1 -> RED (alert-rules)"; fi
 }
 pooled amutant
 amutant "runbook heading removed"        observability/RUNBOOK.md '## SvcMetricsAbsent' '## Gone' 'has no ## SvcMetricsAbsent heading'
@@ -145,15 +153,19 @@ amutant "alert with only a quiet case"   observability/alerts/node.rules.test.ym
 fresh; rm "$work/u/observability/alerts/node.rules.test.yml"
 out="$("$check" "$work/u" || true)"
 if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *'has no sibling node.rules.test.yml'* ]]; then ok "rules file without its test -> RED (alert-rules)"; else bad "rules file without its test stayed green: $out"; fi
+if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *'has no sibling node.rules.test.yml'* ]]; then echo "MUTATION-RED: rules file without its test -> RED (alert-rules)"; fi
 fresh; rm "$work/u/observability/alerts/node.rules.yml"
 out="$("$check" "$work/u" || true)"
 if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *'has no sibling rules file'* ]]; then ok "test file without its rules -> RED (alert-rules)"; else bad "test file without its rules stayed green: $out"; fi
+if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *'has no sibling rules file'* ]]; then echo "MUTATION-RED: test file without its rules -> RED (alert-rules)"; fi
 fresh; printf 'x\n' >"$work/u/observability/alerts/extra.txt"
 out="$("$check" "$work/u" || true)"
 if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *'extra.txt is not'* ]]; then ok "stray file in observability/alerts -> RED (alert-rules)"; else bad "stray file in alerts stayed green: $out"; fi
+if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *'extra.txt is not'* ]]; then echo "MUTATION-RED: stray file in observability/alerts -> RED (alert-rules)"; fi
 fresh; printf 'x\n' >"$work/u/observability/notes.md"
 out="$("$check" "$work/u" || true)"
 if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *'notes.md is outside the allowlist'* ]]; then ok "stray file in observability -> RED (alert-rules)"; else bad "stray file in observability stayed green: $out"; fi
+if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *'notes.md is outside the allowlist'* ]]; then echo "MUTATION-RED: stray file in observability -> RED (alert-rules)"; fi
 
 # alert-rules, second review round: an anchor must be the alert's OWN heading, `alert:` need not be the first key of its
 # item, a missing alerts/ directory is RED, both fence styles, and two spellings promtool accepts stay GREEN
@@ -164,6 +176,7 @@ amutant2() { # name file old1 new1 file2 old2 new2 why: two literal mutations, b
   if ! rsub "$5" "$6" "$7"; then bad "$1: the second mutation did not apply"; return; fi
   out="$("$check" "$work/u" || true)"
   if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *"$8"* ]]; then ok "$1 -> RED (alert-rules)"; else bad "$1 stayed green or named another reason: $out"; fi
+  if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *"$8"* ]]; then echo "MUTATION-RED: $1 -> RED (alert-rules)"; fi
 }
 pooled amutant2
 acontrol() { # name file old new: the literal mutation must apply and the check must STAY green
@@ -180,6 +193,7 @@ amutant "heading only inside a ~~~ fence" observability/RUNBOOK.md '## SvcMetric
 fresh; rm -rf "$work/u/observability/alerts"
 out="$("$check" "$work/u" || true)"
 if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *'ships alert rules'* ]]; then ok "alerts directory deleted -> RED (alert-rules)"; else bad "alerts directory deleted stayed green: $out"; fi
+if [[ "$(grep '^FAIL alert-rules' <<<"$out")" == *'ships alert rules'* ]]; then echo "MUTATION-RED: alerts directory deleted -> RED (alert-rules)"; fi
 acontrol "exp_alerts written before alertname" "$RTEST" $'- eval_time: 10m\n    alertname: SvcMetricsAbsent\n    exp_alerts: []' $'- eval_time: 10m\n    exp_alerts: []\n    alertname: SvcMetricsAbsent'
 # fences follow CommonMark: closer = same char, at least as long, no info string; an opener's info string is allowed
 amutant "heading inside a ~~~ fence with an info string" observability/RUNBOOK.md '## SvcMetricsAbsent' $'~~~text\n## SvcMetricsAbsent\n~~~' 'has no ## SvcMetricsAbsent heading'
@@ -198,6 +212,7 @@ undecl_case() { # name replacement-for-the-quiet-case's-exp_alerts-line
   if ! rsub "$RTEST" $'alertname: SvcMetricsAbsent\n    exp_alerts: []' "$2"; then bad "$1: the mutation did not apply"; return; fi
   out="$("$check" "$work/u" || true)"; line="$(grep '^FAIL alert-rules' <<<"$out")"
   if [[ "$line" == *'node.rules.test.yml: the alert_rule_test for SvcMetricsAbsent has no exp_alerts: add `exp_alerts: []`'* && "$line" != *'; '* && "$line" != *'no quiet case'* && "$line" != *'no firing case'* ]]; then ok "$1 -> exactly one RED finding naming the file and the fix (alert-rules)"; else bad "$1 gave: $out"; fi
+  if [[ "$line" == *'node.rules.test.yml: the alert_rule_test for SvcMetricsAbsent has no exp_alerts: add `exp_alerts: []`'* && "$line" != *'; '* && "$line" != *'no quiet case'* && "$line" != *'no firing case'* ]]; then echo "MUTATION-RED: $1 -> exactly one RED finding naming the file and the fix (alert-rules)"; fi
 }
 pooled undecl_case
 undecl_case "a test item without exp_alerts" 'alertname: SvcMetricsAbsent'
@@ -215,8 +230,10 @@ lanes() { (cd "$work/u" && gates/lanes-cover.sh >/dev/null 2>&1); }
 fresh; if lanes; then ok "control: every test is in a lane"; else bad "lanes control red"; fi
 fresh; printf 'x\n' >"$work/u/tests/stray.test.ts"
 if lanes; then bad "a stray test outside the lanes stayed green"; else ok "stray test outside the lanes -> RED (lanes-cover)"; fi
+if ! lanes; then echo "MUTATION-RED: stray test outside the lanes"; fi
 fresh; rm -rf "$work/u/tests/contract"
 if lanes; then bad "an empty lane stayed green"; else ok "empty lane -> RED (lanes-cover)"; fi
+if ! lanes; then echo "MUTATION-RED: empty lane"; fi
 
 # in-node.sh: NODE_NATIVE is exactly unset, 0 or 1; the validation runs before any docker call
 innode="$here/template/gates/in-node.sh"
@@ -237,6 +254,7 @@ inj() { # name file sed-expr extra-env
   fresh; sub "$2" "$3"; rm -f "$work/PWNED"
   env $4 IN_NODE_DRY=1 "$work/u/gates/in-node.sh" true >/dev/null 2>&1; rc=$?
   if [ $rc -eq 2 ] && [ ! -e "$work/PWNED" ]; then ok "$1 -> exit 2, nothing written"; else bad "$1: rc=$rc written=$([ -e "$work/PWNED" ] && echo yes || echo no)"; fi
+  if [ $rc -eq 2 ] && [ ! -e "$work/PWNED" ]; then echo "MUTATION-RED: $1 -> exit 2, nothing written"; fi
 }
 for native in 0 1; do
   inj "packageManager payload (NODE_NATIVE=$native)" package.json "s#\"pnpm@10.34.3\"#\"pnpm@10.34.3 >/dev/null; echo pm > $work/PWNED; true \"#" "NODE_NATIVE=$native"
@@ -255,6 +273,7 @@ cmp -s "$here/scripts/lock-verify.py" "$here/template/gates/lock-verify.py" && o
 cmp -s "$here/scripts/lock-verify.py" "$here/../monorepo-root/scripts/lock-verify.py" && ok "monorepo-root/scripts/lock-verify.py is a byte copy" || bad "lock-verify.py drifted from the monorepo-root copy"
 fresh; dry="$(make -n -C "$work/u" -f Makefile lock-check IN=true 2>/dev/null)"; grep -q 'gates/lock-verify.py .*pnpm-lock.yaml .*pnpm-workspace.yaml' <<<"$dry" && ok "control: unit.mk lock-check runs lock-verify.py on the lock" || bad "unit.mk lock-check does not run lock-verify.py"
 fresh; sed -i.b '/gates\/lock-verify.py/d' "$work/u/unit.mk"; dry="$(make -n -C "$work/u" -f Makefile lock-check IN=true 2>/dev/null)"; grep -q 'gates/lock-verify.py' <<<"$dry" && bad "mutant: lock-verify dropped from lock-check stayed detectable as present" || ok "mutant: dropping lock-verify from lock-check is visible to the wiring probe (RED)"
+grep -q 'gates/lock-verify.py' <<<"$dry" || echo "MUTATION-RED: lock-verify dropped from lock-check"
 bash "$here/scripts/tests/lock-verify-selftest.sh" >"$work/lv.out" 2>&1 && ok "lock-verify selftest ($(tail -1 "$work/lv.out"))" || { bad "lock-verify selftest failed"; tail -20 "$work/lv.out"; }
 
 # the wrapper removes only the container THIS run created: by id from --cidfile, never by name (a name may be someone else's), also after a

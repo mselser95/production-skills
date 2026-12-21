@@ -81,6 +81,7 @@ dispatch() {
 _verdict() { local rule=$1 label=$2 msg=$3 out=$4 rc=$5
   if [ "$(grep -c 'Traceback' <<<"$out")" != 0 ]; then bad "$rule $label: the check crashed with a traceback: $(head -c 200 <<<"$out")"; return; fi
   if [ "$rc" -ne 0 ] && [ "$(grep -F -e "FAIL $rule:" <<<"$out" | grep -cF -e "$msg")" -ge 1 ]; then ok
+    echo "MUTATION-RED: $rule $label"
   else bad "$rule $label: expected RED with '$msg', got rc=$rc: $(grep -F 'FAIL' <<<"$out" | head -c 240)"; fi; }
 # mut RULE LABEL FILE OLD NEW MSG: apply the edit to a fresh copy; the rule must go RED with MSG
 _mut() { local rule=$1 label=$2 file=$3 old=$4 new=$5 msg=$6 out rc se
@@ -269,6 +270,7 @@ for f in sys.argv[1:]:
     open(f, "w").write(s.replace(a, "    1 / 0\n" + a))' "$U/gates/unit-check.sh" "$U/scripts/service-rust-check.sh"
   out="$(timeout 60 bash "$U/scripts/service-rust-check.sh" "$U" 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ] && [ "$(grep -cF 'FAIL files: internal error' <<<"$out")" = 1 ] && [ "$(grep -cF 'FAIL self-count: rule files did not reach its end' <<<"$out")" = 1 ] && [ "$(grep -cF Traceback <<<"$out")" = 0 ]; then ok
+    echo "MUTATION-RED: a crashing rule"
   else bad "a crashing rule: expected 'internal error' and a self-count failure, no traceback; got rc=$rc: $(head -c 240 <<<"$out")"; fi; }
 dispatch "self-count a crashing rule is a failure" _crash
 
@@ -413,6 +415,7 @@ _dyn_red() { local name=$1 old=$2 new=$3 probe=$4 se r=0; shift 4
   cp "$FIX/gates/in-rust.sh" "$W/orig.sh"; cp "$U/gates/in-rust.sh" "$FIX/gates/in-rust.sh"
   "$probe" "$@" || r=$?
   cp "$W/orig.sh" "$FIX/gates/in-rust.sh"
+  if [ "$r" -ne 0 ]; then echo "MUTATION-RED: wrapper-run $name"; fi
   if [ "$r" -ne 0 ]; then ok; else bad "wrapper-run mutation $name: the probe stayed GREEN"; fi; }
 red() { dispatch "wrapper-run mutation $1" _dyn_red "$@"; }
 red "removal by name" 'docker rm -f "$id" >/dev/null 2>&1' 'docker rm -f in-rust-gate >/dev/null 2>&1' dyn_signal TERM 143
