@@ -1,7 +1,7 @@
 import unittest
 from decimal import Decimal
 
-from ledger.transfer import Transfer, ValidationError, parse_transfer
+from harness import call
 
 
 def good(**kw):
@@ -10,35 +10,47 @@ def good(**kw):
     return p
 
 
+def ok(payload):
+    d = call("parse", payload=payload)
+    if "transfer" not in d:
+        raise AssertionError("the payload was refused: %r" % (d.get("errors"),))
+    return d
+
+
 def errs(payload):
-    with unittest.TestCase().assertRaises(ValidationError) as cm:
-        parse_transfer(payload)
-    return cm.exception.errors
+    d = call("parse", payload=payload)
+    if "errors" not in d:
+        raise AssertionError("the payload was accepted, want ValidationError")
+    return d["errors"]
+
+
+def amount(payload):
+    return Decimal(ok(payload)["transfer"]["amount"])
 
 
 class Valid(unittest.TestCase):
     def test_returns_a_transfer_with_a_decimal_amount(self):
-        t = parse_transfer(good())
-        self.assertEqual(t, Transfer("acc-1", "acc-2", "USD", Decimal("12.50"), None))
-        self.assertIsInstance(t.amount, Decimal)
+        d = ok(good())
+        self.assertTrue(d["equals_expected"])
+        self.assertTrue(d["transfer"]["amount_is_decimal"])
 
     def test_parties_are_trimmed(self):
-        t = parse_transfer(good(source="  acc-1 ", dest="\tacc-2\n"))
-        self.assertEqual((t.source, t.dest), ("acc-1", "acc-2"))
+        t = ok(good(source="  acc-1 ", dest="\tacc-2\n"))["transfer"]
+        self.assertEqual((t["source"], t["dest"]), ("acc-1", "acc-2"))
 
     def test_amount_keeps_its_exact_value(self):
-        self.assertEqual(parse_transfer(good(currency="BTC", amount="0.00000001")).amount, Decimal("0.00000001"))
-        self.assertEqual(parse_transfer(good(amount="999999999999999.99")).amount, Decimal("999999999999999.99"))
+        self.assertEqual(amount(good(currency="BTC", amount="0.00000001")), Decimal("0.00000001"))
+        self.assertEqual(amount(good(amount="999999999999999.99")), Decimal("999999999999999.99"))
 
     def test_memo_optional_and_empty_is_absent(self):
-        self.assertIsNone(parse_transfer(good()).memo)
-        self.assertIsNone(parse_transfer(good(memo="")).memo)
-        self.assertEqual(parse_transfer(good(memo="rent")).memo, "rent")
-        self.assertEqual(parse_transfer(good(memo="x" * 140)).memo, "x" * 140)
+        self.assertIsNone(ok(good())["transfer"]["memo"])
+        self.assertIsNone(ok(good(memo=""))["transfer"]["memo"])
+        self.assertEqual(ok(good(memo="rent"))["transfer"]["memo"], "rent")
+        self.assertEqual(ok(good(memo="x" * 140))["transfer"]["memo"], "x" * 140)
 
     def test_whole_amounts_and_zero_decimal_currency(self):
-        self.assertEqual(parse_transfer(good(amount="5")).amount, Decimal("5"))
-        self.assertEqual(parse_transfer(good(currency="JPY", amount="1500")).amount, Decimal("1500"))
+        self.assertEqual(amount(good(amount="5")), Decimal("5"))
+        self.assertEqual(amount(good(currency="JPY", amount="1500")), Decimal("1500"))
 
 
 class Amount(unittest.TestCase):
@@ -49,7 +61,7 @@ class Amount(unittest.TestCase):
             self.assertIn("amount", errs(good(amount=a)), repr(a))
 
     def test_non_string_types(self):
-        for a in (12.5, 12, True, None, ["1"], {"v": "1"}, Decimal("1")):
+        for a in (12.5, 12, True, None, ["1"], {"v": "1"}, {"$dec": "1"}):
             self.assertIn("amount", errs(good(amount=a)), repr(a))
 
     def test_must_be_positive(self):
@@ -85,12 +97,12 @@ class Parties(unittest.TestCase):
         for v in ("", "   ", "x" * 65, None, 5, ["a"]):
             self.assertIn("source", errs(good(source=v)), repr(v))
             self.assertIn("dest", errs(good(dest=v)), repr(v))
-        self.assertEqual(parse_transfer(good(source="x" * 64)).source, "x" * 64)
-        self.assertEqual(parse_transfer(good(source=" " + "x" * 64 + " ")).source, "x" * 64)
+        self.assertEqual(ok(good(source="x" * 64))["transfer"]["source"], "x" * 64)
+        self.assertEqual(ok(good(source=" " + "x" * 64 + " "))["transfer"]["source"], "x" * 64)
 
     def test_same_account_is_an_error_on_dest_after_trimming(self):
-        e = errs(good(source="acc-1", dest=" acc-1 "))
-        self.assertEqual(list(e), ["dest"])
+        d = call("parse", payload=good(source="acc-1", dest=" acc-1 "))
+        self.assertEqual(d["error_keys"], ["dest"])
 
     def test_missing(self):
         p = good(); del p["source"]; del p["dest"]
@@ -110,17 +122,17 @@ class Other(unittest.TestCase):
         self.assertIn("memo", errs(good(memo=["a"])))
 
     def test_payload_must_be_an_object(self):
-        for p in (None, [], "x", 5, [("source", "a")]):
-            self.assertEqual(list(errs(p)), ["payload"], repr(p))
+        for p in (None, [], "x", 5, [{"$tuple": ["source", "a"]}]):
+            self.assertEqual(call("parse", payload=p)["error_keys"], ["payload"], repr(p))
 
     def test_unknown_keys(self):
         e = errs(good(is_admin=True, note="x"))
         self.assertEqual(sorted(e), ["is_admin", "note"])
 
     def test_every_bad_field_is_reported_at_once(self):
-        e = errs({"source": "", "dest": "x" * 70, "currency": "ZZZ", "amount": "-1", "memo": 3, "extra": 1})
-        self.assertEqual(sorted(e), ["amount", "currency", "dest", "extra", "memo", "source"])
-        self.assertTrue(all(isinstance(v, str) and v for v in e.values()))
+        d = call("parse", payload={"source": "", "dest": "x" * 70, "currency": "ZZZ", "amount": "-1", "memo": 3, "extra": 1})
+        self.assertEqual(sorted(d["errors"]), ["amount", "currency", "dest", "extra", "memo", "source"])
+        self.assertTrue(d["all_messages_nonempty_str"])
 
 
 if __name__ == "__main__":
