@@ -87,6 +87,14 @@ mapfile -t a < f'
 expect_red in-cmdsub  mapfile   "$SH
 x=\"\$(mapfile -t a < f)\""
 
+# 2b. the scope is every tracked bash script, not only scripts/: a `#!/bin/bash` file under _shared/probes/ and prod-new/ is RED too
+for sub in _shared/probes prod-new/modules/m/scripts; do
+  d="$work/scope"; rm -rf "$d"; mkdir -p "$d/$sub"
+  printf '#!/bin/bash\nmapfile -t a < f\n' > "$d/$sub/y.sh"
+  out=$(cd "$d" && python3 -I "$SCAN" --root "$d" "$sub/y.sh" 2>&1); rc=$?
+  if [[ $rc -eq 1 && $out == *"$sub/y.sh:2: mapfile:"* ]]; then pass "scope: #!/bin/bash file under $sub is RED"; else fail "scope $sub: rc=$rc: $out"; fi
+done
+
 # 3. the same words as TEXT are clean: comments, quoted strings, here-document bodies, escapes, non-command words
 expect_clean comment      "$SH
 # mapfile, declare -A, \${x,,}, wait -n, coproc
