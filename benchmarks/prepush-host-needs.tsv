@@ -22,3 +22,4 @@ scripts/tests/tmpname-symlink-selftest.sh	probe:ps-usable
 scripts/tests/secret-heldout-selftest.sh	probe:pgrep-usable
 _shared/probes/shell-diff-selftest.sh	probe:nested-sandbox
 _shared/probes/shell-diff-cases-selftest.sh	probe:nested-sandbox
+_shared/probes/verify-standard-rust-selftest.sh	tool:cargo

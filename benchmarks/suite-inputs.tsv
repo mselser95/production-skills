@@ -275,3 +275,4 @@ scripts/tests/mutation-proof-check-selftest.sh	.
 scripts/tests/mutred-ci-evidence-selftest.sh	.
 scripts/tests/mutation-evidence-readiness-selftest.sh	.
 scripts/tests/heavy-container-check-selftest.sh	.
+_shared/probes/verify-standard-rust-selftest.sh	_shared/probes/verify-standard-rust-selftest.sh	_shared/probes/verify-standard.sh	tool:cargo	tool:cargo-clippy	tool:cargo-fmt	tool:cargo-deny	tool:clippy-driver	tool:rustc	tool:rustfmt	tool:rustup

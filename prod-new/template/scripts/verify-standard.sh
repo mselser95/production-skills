@@ -237,6 +237,87 @@ fi
 #
 # So: recognised language or no verdict at all. Adding a language means adding
 # its commands, not relaxing this.
+# --- LANGUAGE ADAPTERS: the dispatch point ------------------------------------
+#
+# A language other than Go is measured by a `lang_run_<lang>` function defined in
+# this block, one per toolchain. It is SELF-CONTAINED: it runs after the argument
+# parse and the `cd "$root"` and BEFORE the Go rows, owns its own table and
+# verdict, and exits. It never falls through to the Go rows (they would measure
+# the probe's blind spot, see the LANGUAGE GUARD). To add a toolchain: define
+# `lang_run_<lang>` here, give EVERY language-bound row the equivalent or an
+# explicit N/A with a reason, and nothing else changes (the guard asks
+# `declare -F`). A language with no adapter is still refused.
+#
+# The adapter never prints `VERDICT: COMPLETE`: it does not run the
+# language-agnostic rows (registries, runbook citations, scenario matrix, SLOs,
+# evidence record), and says so in a row of its own rather than in a footnote.
+lang_table_row() { # lang_table_row <dimension> <PASS|FAIL|NA> <evidence>
+  local ev="${3%%$'\n'*}"
+  case "$2" in PASS) LR_PASS=$((LR_PASS + 1));; FAIL) LR_FAIL=$((LR_FAIL + 1));; NA) LR_NA=$((LR_NA + 1));; esac
+  if [[ "$2" == PASS && -z "$ev" ]]; then LR_PASS=$((LR_PASS - 1)); LR_FAIL=$((LR_FAIL + 1)); set -- "$1" FAIL "PASS with no evidence"; ev="$3"; fi
+  printf '%-34s %-5s %s\n' "$1" "$2" "$ev"
+}
+lang_report_start() { LR_PASS=0; LR_FAIL=0; LR_NA=0; printf '\n%-34s %-5s %s\n' "DIMENSION" "VERDICT" "EVIDENCE"; printf '%s\n' "$(printf '%0.s-' {1..96})"; }
+lang_report_end() { # lang_report_end <lang>
+  printf '%s\n' "$(printf '%0.s-' {1..96})"
+  printf 'PASS %d   FAIL %d   NA %d\n' "$LR_PASS" "$LR_FAIL" "$LR_NA"
+  if (( LR_FAIL )); then echo "VERDICT: INCOMPLETE — $LR_FAIL probe(s) failed ($1 adapter); each is a finding, not a reason to soften the probe."; return 1; fi
+  echo "VERDICT: PARTIAL ($1 adapter) — the language-bound rows above were probed; the language-agnostic rows were NOT run, so this is not COMPLETE."
+}
+# run a tool, capture the verdict and the first line that names the failure
+lang_try() { # lang_try <var-prefix> <cmd...> -> sets ${prefix}_rc and ${prefix}_ev (the first line naming the failure)
+  local p="$1" out rc ev; shift
+  out=$("$@" 2>&1); rc=$?
+  ev=$(grep -m1 -E '^(error|warning|FAILED|failures:|test result: FAILED|Diff in)|panicked|error\[' <<<"$out")
+  [[ -n "$ev" ]] || ev=$(tail -n 1 <<<"$out")
+  printf -v "${p}_rc" '%s' "$rc"; printf -v "${p}_ev" '%s' "$ev"
+}
+lang_run_rust() {
+  if [[ -n "$SHARD_GROUP" ]] || (( SHARD_MERGE )) || [[ -n "$SHARD_OUT" ]]; then
+    echo "verify-standard: the rust adapter has no row groups; --group/--out/--merge are Go-only." >&2; exit 2
+  fi
+  [[ -f Cargo.toml ]] || { echo "verify-standard: PROD_LANG=rust but $root has no Cargo.toml." >&2; exit 2; }
+  echo "verify-standard: rust adapter on $root (language-bound rows only)"
+  lang_report_start
+  local rs_files unsafe_hits b_rc b_ev t_rc t_ev l_rc l_ev f_rc f_ev v_rc v_ev
+  rs_files=$(find . -name '*.rs' -not -path './target/*' -not -path './.cache/*' -not -path './.git/*' 2>/dev/null | wc -l | tr -d ' ')
+  if ! command -v cargo >/dev/null 2>&1; then
+    for d in build tests lint format vuln-scan; do lang_table_row "$d" FAIL "cargo not installed"; done
+  else
+    # Cargo.lock is the dependency record: every cargo call below is --locked, so a stale lock fails the build row too.
+    if [[ -f Cargo.lock ]] && git ls-files --error-unmatch Cargo.lock >/dev/null 2>&1; then lang_table_row dependency-lockfile PASS "Cargo.lock is tracked ($(grep -c '^\[\[package\]\]' Cargo.lock) packages)"
+    elif [[ -f Cargo.lock ]]; then lang_table_row dependency-lockfile FAIL "Cargo.lock exists but is not tracked by git"
+    else lang_table_row dependency-lockfile FAIL "no Cargo.lock: dependencies are not pinned"; fi
+    lang_try b cargo build --workspace --locked --all-targets
+    if [[ $b_rc -eq 0 ]]; then lang_table_row build PASS "cargo build --workspace --locked --all-targets ok"; else lang_table_row build FAIL "cargo build failed: ${b_ev:-rc=$b_rc}"; fi
+    lang_try t cargo test --workspace --locked
+    if [[ $t_rc -eq 0 ]]; then lang_table_row tests PASS "cargo test --workspace --locked ok"; else lang_table_row tests FAIL "cargo test failed: ${t_ev:-rc=$t_rc}"; fi
+    lang_try l cargo clippy --workspace --locked --all-targets -- -D warnings
+    if [[ $l_rc -eq 0 ]]; then lang_table_row lint PASS "cargo clippy -D warnings clean"; else lang_table_row lint FAIL "clippy reported: ${l_ev:-rc=$l_rc}"; fi
+    lang_try f cargo fmt --all --check
+    if [[ $f_rc -eq 0 ]]; then lang_table_row format PASS "cargo fmt --check clean"; else lang_table_row format FAIL "cargo fmt --check: ${f_ev:-rc=$f_rc}"; fi
+    if [[ ! -f deny.toml ]]; then lang_table_row vuln-scan FAIL "no deny.toml: the dependency audit has no policy"
+    elif ! command -v cargo-deny >/dev/null 2>&1; then lang_table_row vuln-scan FAIL "cargo-deny not installed (the template pins it in image.lock)"
+    else
+      lang_try v cargo deny --locked check
+      if [[ $v_rc -eq 0 ]]; then lang_table_row vuln-scan PASS "cargo deny check ok (advisories, licenses, bans)"; else lang_table_row vuln-scan FAIL "cargo deny check failed (needs the advisory db, fails closed): ${v_ev:-rc=$v_rc}"; fi
+    fi
+  fi
+  # race: safe Rust has no data race (Send/Sync are checked by the compiler); the claim holds only while no `unsafe` exists.
+  unsafe_hits=$(grep -rEn --include='*.rs' '(^|[^[:alnum:]_"])unsafe[[:space:]]+(\{|fn|impl|trait|extern)' --exclude-dir=target --exclude-dir=.cache --exclude-dir=.git . 2>/dev/null | head -n 1 || true)
+  if [[ -n "$unsafe_hits" ]]; then lang_table_row race FAIL "unsafe code present and no TSan/miri is wired: ${unsafe_hits%%:*}"
+  else lang_table_row race NA "safe Rust: data races are compile errors (Send/Sync); no unsafe in $rs_files .rs files"; fi
+  if (( rs_files == 0 )); then lang_table_row loc-ratio NA "no .rs files: nothing to measure"; else lang_table_row loc-ratio NA "informational; $rs_files .rs files (no ratio is gated)"; fi
+  lang_table_row coverage NA "no coverage tool is pinned by the rust template (its Makefile: coverage and mutation testing are not claimed early)"
+  lang_table_row coverage-ratchet NA "needs coverage; none is pinned by the rust template"
+  if [[ -f fuzz/Cargo.toml ]]; then lang_table_row fuzz FAIL "fuzz/ (cargo-fuzz) is declared but this adapter does not run it"; else lang_table_row fuzz NA "no fuzz/ target declared; cargo-fuzz is not pinned by the rust template"; fi
+  lang_table_row property-tests NA "proptest is not pinned by the rust template; property tests run inside the tests row if present"
+  lang_table_row benchmarks NA "no benchmark tool is pinned by the rust template"
+  lang_table_row language-agnostic-rows NA "NOT RUN by the rust adapter: registries, runbook citations, scenario matrix, SLOs, evidence record"
+  lang_report_end rust
+  exit $?
+}
+
 PROD_LANG="${PROD_LANG:-}"
 if [[ -z "$PROD_LANG" ]]; then
   if [[ -f go.mod ]]; then PROD_LANG=go
@@ -246,6 +327,10 @@ if [[ -z "$PROD_LANG" ]]; then
   elif [[ -f package.json ]]; then PROD_LANG=node
   else PROD_LANG=unknown
   fi
+fi
+if [[ "$PROD_LANG" != go ]] && declare -F "lang_run_$PROD_LANG" >/dev/null; then
+  "lang_run_$PROD_LANG"   # self-contained; exits
+  exit $?
 fi
 if [[ "$PROD_LANG" != go ]]; then
   echo "verify-standard: this probe implements the GO toolchain only; detected '$PROD_LANG' in $root." >&2
