@@ -106,6 +106,7 @@ scripts/tests/eval-cost-selftest.sh	20
 scripts/tests/eval-mcnemar-power-selftest.sh	8
 scripts/tests/sequential-mcnemar-selftest.sh	8
 scripts/tests/power-plan-p647-selftest.sh	10
+scripts/tests/run-prereg-selftest.sh	30
 scripts/tests/eval-promotion-selftest.sh	1
 scripts/tests/eval-validity-gates-selftest.sh	2
 scripts/tests/evidence-cache-ci-selftest.sh	44

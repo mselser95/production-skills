@@ -60,6 +60,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `eval-mcnemar-power-selftest.sh` | 31 |
 | `sequential-mcnemar-selftest.sh` | 66 |
 | `power-plan-p647-selftest.sh` | 46 |
+| `run-prereg-selftest.sh` | 24 |
 | `eval-validity-gates-selftest.sh` | 74 |
 | `eval-strata-selftest.sh` | 23 |
 | `forward-clock-check-selftest.sh` | 35 |
