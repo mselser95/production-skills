@@ -500,7 +500,7 @@ def drop_redirects(seg):
             continue
         if re.fullmatch(r"\d*[<>]+&?\d*-?", t):  # `>`, `2>`, `>>`, `>&`, `2>&1`
             if not re.search(r"&\d", t) and not t.endswith("&"):
-                skip = not re.search(r"[<>]\S", t)
+                skip = t in ("<<", "<<-") or not re.search(r"[<>]\S", t)  # p408r: the tokenizer splits `<<-EOF` into `<<` `-EOF`: the delimiter is the operator's target, not an argument (`bash <<-EOF` is not `bash -EOF`)
             elif t.endswith("&"):
                 skip = True
             continue
@@ -557,6 +557,23 @@ def subst(tok, env):
     return re.sub(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))", rep, tok)
 
 
+_BARE_VAR = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
+
+
+def subst_words(seg, env):
+    """p408r: subst() over a segment, plus word splitting: a word that IS one variable whose literal value holds several words (`r="rm -rf"; $r ~/proj`)
+    becomes those words (the shell splits it; quoted or not, judging the split is the safe reading), so the command it spells is judged, not one odd word."""
+    out = []
+    for t in seg:
+        m = _BARE_VAR.fullmatch(t)
+        v = env.get(m.group(1) or m.group(2)) if m else None
+        if v is not None and v.split() != [v]:
+            out.extend(v.split())
+        else:
+            out.append(subst(t, env))
+    return out
+
+
 # Value-taking options of the wrappers unwrap() strips, from their man pages (GNU coreutils / util-linux / sudo 1.9 / doas /
 # findutils, plus the BSD / macOS spellings where they differ). sv = short options that take a value (attached or the next
 # word), sf = short flags, so = short options whose value is ATTACHED only (xargs -e / -i / -l), lv = long options that take
@@ -593,6 +610,17 @@ _WRAP = {
                     lf={"fork", "map-root-user", "map-current-user", "map-auto", "kill-child", "keep-caps", "mount-proc", "help", "version"}, lo={"mount", "uts", "ipc", "net", "pid", "user", "cgroup", "time"}),
     "nsenter": dict(sv="tSG", sf="aFUCiumnpT", so="mnuipUCTrwce", lv={"target", "setuid", "setgid", "wdns"}, lf={"all", "no-fork", "preserve-credentials", "help", "version"}, lo={"mount", "uts", "ipc", "net", "pid", "user", "cgroup", "time", "root", "wd"}),
     "chroot": dict(sv="", sf="", lv={"userspec", "groups"}, lf={"skip-chdir"}, lo=set()),
+    # p408r: wrappers that run a command: tracers (strace / ltrace), firejail (every option is one --word[=value]), fakeroot, setpriv, gosu / su-exec (one user operand), arch (macOS: -arm64 ... words)
+    "strace": dict(sv="oeEpPsSabuIOUX", sf="cCfFikAqrtTvxyzZwnNdDHjJhV", lv={"output", "env", "attach", "string-limit", "columns", "inject", "user", "trace", "abbrev", "verbose", "raw", "signal", "status", "summary-sort-by", "trace-path", "decode-pids", "kill-on-exit", "secontext", "stack-traces"},
+                   lf={"follow-forks", "output-separately", "summary-only", "summary", "daemonize", "debug", "successful-only", "failed-only", "no-abbrev", "help", "version", "relative-timestamps", "syscall-times", "absolute-timestamps", "timestamps", "stack-trace", "tips", "seccomp-bpf", "detach-on-execve", "no-follow-forks", "instruction-pointer", "interruptible", "quiet"}, lo=set()),
+    "ltrace": dict(sv="oepsaAnuwxFlWDbBL", sf="cCfhiSTtrVdg", lv={"output", "event", "pid", "string-len", "align", "indent", "user", "debug", "library", "demangle"}, lf={"help", "version"}, lo=set()),
+    "firejail": dict(sv="", sf="", lv=set(), lf=set(), lo=set(), lany=True),
+    "fakeroot": dict(sv="lisb", sf="uhV", lv={"lib", "faked", "save-file", "load-file", "fd-base"}, lf={"unknown-is-real", "version", "help"}, lo=set()),
+    "setpriv": dict(sv="", sf="dVh", lv={"reuid", "regid", "ruid", "rgid", "euid", "egid", "groups", "inh-caps", "bounding-set", "ambient-caps", "securebits", "selinux-label", "apparmor-profile", "pdeathsig", "landlock-access", "landlock-rule"},
+                    lf={"keep-groups", "init-groups", "clear-groups", "nnp", "no-new-privs", "reset-env", "dump", "list-caps", "help", "version"}, lo=set()),
+    "gosu": dict(sv="", sf="", lv=set(), lf=set(), lo=set()),
+    "su-exec": dict(sv="", sf="", lv=set(), lf=set(), lo=set()),
+    "arch": dict(sv="de", sf="c", lv=set(), lf=set(), lo=set(), sw=frozenset(("-arm64", "-arm64e", "-x86_64", "-x86_64h", "-i386", "-ppc", "-ppc64", "-ppc7400", "-ppc970", "-32", "-64")), swv=frozenset(("-arch",))),
     "flock": dict(sv="wE", sf="sxounF", lv={"timeout", "wait", "conflict-exit-code"}, lf={"shared", "exclusive", "unlock", "nonblock", "nb", "no-fork", "close", "verbose"}, lo=set()),
 }
 _OPT_BAD = re.compile(r"[$`\\'\"*?\[\]{}~]")
@@ -603,12 +631,18 @@ def wrap_opt(seg, i, name):
     outside the wrapper's table, so how many words it takes is unknown; replstr is an xargs replace string it set."""
     sp = _WRAP[name]
     w = seg[i]
+    if w in sp.get("sw", ()):  # p408r: a one-dash WORD that is a flag (`arch -arm64`)
+        return i + 1, True, None
+    if w in sp.get("swv", ()):  # ... or takes the next word (`arch -arch arm64e`)
+        return i + 2, True, None
     if w == "--":
         return i + 1, True, None  # the end of options: the next word is the program
     if w.startswith("--"):
         nm, eq, val = w[2:].partition("=")
         if _OPT_BAD.search(nm):
             return i + 1, False, None
+        if sp.get("lany"):  # p408r: every option is one word (`firejail --private --net=eth0 CMD`)
+            return i + 1, True, None
         if nm in sp["lv"]:
             return (i + 1 if eq else i + 2), True, None
         if nm in sp["lo"]:
@@ -740,6 +774,18 @@ def unwrap(seg):
                     break
                 i, ok, _ = wrap_opt(seg, i, b)
                 inexact = inexact or not ok
+        elif b in ("strace", "ltrace", "firejail", "fakeroot", "setpriv", "gosu", "su-exec", "arch"):  # p408r: each runs the command that follows its options (gosu / su-exec: after one USER operand)
+            i += 1
+            if b == "firejail":
+                CTX["cwd_moved"] = True  # --private / --chroot / --private-home change what a path means
+            while i < len(seg) and seg[i].startswith("-"):
+                if seg[i] == "--":
+                    i += 1
+                    break
+                i, ok, _ = wrap_opt(seg, i, b)
+                inexact = inexact or not ok
+            if b in ("gosu", "su-exec") and not inexact:
+                i += 1  # the user[:group]
         elif b in ("chrt", "taskset"):  # chrt PRIO cmd / taskset MASK cmd (or -c LIST cmd)
             i += 1
             if i < len(seg) and seg[i].startswith("-"):
@@ -3854,6 +3900,70 @@ def lone_shell_heredoc(body, heredocs):
     return len(heredocs) == 1 and re.fullmatch(r"\s*(%s)[ \t]+<<-?[ \t]*(['\"]?)\w+\2\s*" % "|".join(HEREDOC_SHELLS), body) is not None
 
 
+# p408r: the options of a shell in front of its -c. Short flags (a bundle is read letter by letter), the letters that take the NEXT word (-o / -O, and
+# fish's -C -d -o -D -f), the long options of bash / zsh / fish. Anything outside these tables asks: the guard cannot tell where -c, or its string, is.
+_SHELL_SHORT = frozenset("abefhiklmnprstuvxBDEHILPTVyZ")
+_SHELL_VALUED = {"fish": frozenset("CdoDf")}
+_SHELL_VALUED_DEFAULT = frozenset("oO")
+_SHELL_LONG_FLAGS = frozenset(("norc", "noprofile", "posix", "login", "verbose", "restricted", "debugger", "dump-strings", "dump-po-strings", "noediting", "version", "help", "pretty-print", "xtrace", "no-config", "no-execute", "interactive", "private-mode"))
+_SHELL_LONG_VALUED = frozenset(("rcfile", "init-file"))
+
+
+def shell_payloads(argv, k):
+    """p408r: (command strings the shell argv[k] runs, an ask reason or None). Walks the options after the shell word: -c may sit behind `-o NAME`, `-O NAME`, a bundle ending in o / O (`-eo pipefail`), `--rcfile F`,
+    `--init-file F`, a second option, or `--` (`bash -c -- 'CMD'`). The string is the first word that is not an option once -c has been seen. An option the walker does not know asks."""
+    sh = base(argv[k])
+    valued = _SHELL_VALUED.get(sh, _SHELL_VALUED_DEFAULT)
+    pays, pending, c_seen, i = [], [], False, k + 1
+
+    def bad(a):
+        return R("%s with an option the guard cannot read (%s): its -c string cannot be located" % (sh, a), "unparsed-shell-option", "unparsed", "a shell option outside the tables, before its command string", a)
+
+    while i < len(argv):
+        a = str(argv[i])
+        if pending:
+            if pending.pop(0):
+                pays.append(a)
+            i += 1
+            continue
+        if a == "--":
+            if c_seen and i + 1 < len(argv):
+                pays.append(argv[i + 1])
+            break
+        if len(a) > 1 and a[0] in "-+":
+            if a.startswith("--"):
+                nm, eq, val = a[2:].partition("=")
+                if sh == "fish" and nm in ("command", "init-command"):
+                    if eq:
+                        pays.append(val)
+                    else:
+                        pending.append(True)
+                    c_seen = c_seen or nm == "command"
+                elif nm in _SHELL_LONG_VALUED:
+                    if not eq:
+                        pending.append(False)
+                elif nm in _SHELL_LONG_FLAGS and not eq:
+                    pass
+                else:
+                    return pays, bad(a)
+            else:
+                for ch in a[1:]:
+                    if ch == "c" and a[0] == "-":
+                        c_seen = True
+                    elif ch in valued:
+                        pending.append(sh == "fish" and ch == "C")
+                    elif ch in _SHELL_SHORT:
+                        pass
+                    else:
+                        return pays, bad(a)
+            i += 1
+            continue
+        if c_seen:
+            pays.append(a)
+        break
+    return pays, None
+
+
 def shell_wrapper_stage(seg, feeds):
     """`sudo -s` / `-i` / `--shell` / `--login` with no program after them start a shell: ask anywhere. `su` / `runuser` ask when the line feeds stdin."""
     words = [w for w in seg if not ASSIGN_RE.match(w)]
@@ -3929,7 +4039,7 @@ def analyze(text, cwd, depth=0):
             else:  # empty or built at run time: the old literal is stale, so later uses are unknown (ask)
                 env.pop(name, None)
         forget_rebound(seg, env)
-        seg = [subst(t, env) for t in seg]
+        seg = subst_words(seg, env)
         argv, via_xargs, alt, wrap_why, xrepl = _unwrap5(seg)
         if wrap_why:
             if wrap_why.rid == "unparsed-wrapper":  # a SPECIFIC finding of a program we can name outranks the generic wrapper ask (both ask)
@@ -4021,15 +4131,25 @@ def analyze(text, cwd, depth=0):
         # shells run with -c, at any position (docker exec c bash -c '...', sudo -u x sh -c '...')
         for k, t in enumerate(argv):
             if base(t) in SHELLS:
-                for m in range(k + 1, len(argv)):
-                    a = argv[m]
-                    if re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", a) and m + 1 < len(argv):
-                        why = analyze(argv[m + 1], cwd, depth + 1)
-                        if why:
-                            return why
-                        break
-                    if not a.startswith("-"):
-                        break
+                pays, why = shell_payloads(argv, k)  # p408r: the options in front of -c are walked, not skipped
+                if why:
+                    return why
+                for pay in pays:
+                    why = analyze(pay, cwd, depth + 1)
+                    if why:
+                        return why
+            elif base(t) in ("sg", "newgrp") and k + 1 < len(argv):  # p408r: `sg GROUP -c CMD` / `sg GROUP CMD`: the group's shell runs CMD
+                rest = [x for x in argv[k + 1:] if x != "-"]
+                rest = rest[1:]
+                if rest and rest[0] == "-c":
+                    rest = rest[1:2]
+                    why = analyze(rest[0], cwd, depth + 1) if rest else None
+                elif rest:
+                    why = check_program(rest, cwd, via_xargs, env) or analyze(" ".join(rest), cwd, depth + 1)
+                else:
+                    why = None
+                if why:
+                    return why
         if argv and base(argv[0]) == "wsl":  # p408i: the WSL launcher runs its argv (or, without -e, a command line through the distribution's shell): the inner command is judged here
             why = _wsl_inner(list(argv) + (["$XARGS_OPERAND"] if via_xargs and not xrepl else []), cwd, depth, text)  # p408o
             if why:
