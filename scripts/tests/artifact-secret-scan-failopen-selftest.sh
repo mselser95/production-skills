@@ -15,9 +15,7 @@ ROOT="$here/../.."
 . "$here/lib/artifact-secret-scan-base.sh"
 # shellcheck source=lib/artifact-secret-scan-recall.sh
 . "$here/lib/artifact-secret-scan-recall.sh"
-F="$T/fo"; mkdir -p "$F"
-# a mutant that does not parse is not a catch: it never runs, rc 99 and a message no case asserts (the shared mrun of the recall lib, with the guard)
-mrun() { if bash -n "$T/mut-$1.sh" 2>/dev/null; then tmo bash "$T/mut-$1.sh" "${@:2}" >"$T/out" 2>"$T/err"; echo $? > "$T/rc"; else : >"$T/out"; echo "mutant $1 does not parse" >"$T/err"; echo 99 > "$T/rc"; fi; }
+F="$T/fo"; mkdir -p "$F"; mrun() { if bash -n "$T/mut-$1.sh" 2>/dev/null; then tmo bash "$T/mut-$1.sh" "${@:2}" >"$T/out" 2>"$T/err"; echo $? > "$T/rc"; else : >"$T/out"; echo "mutant $1 does not parse" >"$T/err"; echo 99 > "$T/rc"; fi; }   # a mutant that does not parse is not a catch: it never runs (rc 99)
 # red NAME RC MSG: the mutant's last run must be exactly rc RC with MSG on stderr (MSG empty: rc only); prints the marker when it is
 red() { if rc_is "$2" && { [[ -z "$3" ]] || err_has "$3"; }; then echo "MUTATION-RED: $1"; return 0; fi; return 1; }
 
@@ -111,9 +109,9 @@ run "$F/tpl.txt"; rc_is 0; check "the URL template form ://user:<password>@host 
 python3 -I - "$ROOT/.gitleaks.toml" "$T/old.toml" <<'OLDCFG'
 import sys
 s = open(sys.argv[1]).read()
-g = "(?:^|[^:])<(?:[a-z0-9_.-]*)(?:password"
+lt = chr(60); g = "(?:^|[^:])" + lt + "(?:[a-z0-9_.-]*)(?:password"
 assert s.count(g) == 1
-open(sys.argv[2], "w").write(s.replace(g, "<(?:[a-z0-9_.-]*)(?:password"))
+open(sys.argv[2], "w").write(s.replace(g, lt + "(?:[a-z0-9_.-]*)(?:password"))
 OLDCFG
 ! cmp -s "$ROOT/.gitleaks.toml" "$T/old.toml"; check "mutation notemplate-guard is a real change" $?
 SECRET_RULES_CONFIG="$T/old.toml" gitleaks detect --no-git --no-banner -c "$T/old.toml" -s "$F/tpl.txt" >/dev/null 2>&1; [[ $? == 1 ]]; check "mutant config parses and runs (rc 1, not a crash)" $?
