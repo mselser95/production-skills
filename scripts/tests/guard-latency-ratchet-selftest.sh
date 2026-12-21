@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # guard-latency-ratchet-selftest.sh -- scripts/guard-latency-ratchet.py (ratchet on the destructive guard's cold start).
-# Fixtures (the ratio is INJECTED with --ratio, so no timing): a ratio within budget passes; over budget (> baseline * 1.25) goes RED;
+# Fixtures (the ratio is INJECTED with --ratio, so no timing): a ratio within budget passes; over budget (> baseline * 1.25) is ADVISORY (exit 0, WARN) and goes RED only with --strict-timing;
 # --update refuses to raise any metric and only lowers; static growth (> 10 % bytes, > 10 % re.compile count) goes RED, growth within 10 % passes;
 # the real baseline holds against the real guard (static only). One mutant per rule (the rule removed from a copy of the checker)
 # must let its fixture through: the selftest then catches it and prints MUTATION-RED.
@@ -28,7 +28,8 @@ scen() { # run every rule's fixture against checker $1; sets nothing, echoes fai
   local c="$1" w=0
   mkbase 5.000 "$sz" 10; mkguard 700 10
   run "$c" --ratio 6.2;  [[ $rc == 0 ]] || w=$((w + 1))                      # within 25 %
-  run "$c" --ratio 6.3;  [[ $rc == 1 ]] || w=$((w + 1))                      # over budget
+  run "$c" --ratio 6.3;  [[ $rc == 0 && "$out" == *WARN* ]] || w=$((w + 1))  # over budget: advisory, exit 0 and WARN
+  run "$c" --ratio 6.3 --strict-timing;  [[ $rc == 1 ]] || w=$((w + 1))      # over budget, strict: RED
   run "$c" --ratio 4.0 --update; cp "$tmp/base.tsv" "$tmp/after.tsv"; [[ $rc == 0 ]] && grep -q $'ratio\t4.000' "$tmp/after.tsv" || w=$((w + 1))  # lowers
   mkbase 5.000 "$sz" 10
   run "$c" --ratio 5.5 --update; [[ $rc == 1 ]] || w=$((w + 1))              # raise refused
@@ -49,7 +50,8 @@ scen() { # run every rule's fixture against checker $1; sets nothing, echoes fai
 # ---- fixtures, one by one, against the real checker
 mkbase 5.000 "$sz" 10; mkguard 700 10
 run "$chk" --ratio 6.2;  want "ratio within budget (6.2 <= 5.0*1.25)" 0 "$rc" "$out" "ok guard-latency"
-run "$chk" --ratio 6.3;  want "ratio over budget (6.3 > 6.25)" 1 "$rc" "$out" "ratio 6.300"
+run "$chk" --ratio 6.3;  want "advisory timing over budget (6.3 > 6.25) exits 0" 0 "$rc" "$out" "WARN guard-latency"
+run "$chk" --ratio 6.3 --strict-timing;  want "--strict-timing over budget exits 1" 1 "$rc" "$out" "ratio 6.300"
 run "$chk" --ratio 5.5 --update; want "--update refuses to raise the ratio" 1 "$rc" "$out" "refuses to raise ratio"
 grep -q $'ratio\t5.000' "$tmp/base.tsv" && pass "refused update left the baseline untouched" || fail "refused update left the baseline untouched"
 run "$chk" --ratio 5.0 --update; want "--update with nothing lower changes nothing" 1 "$rc" "$out" "nothing lower"
@@ -85,6 +87,7 @@ mutant update-may-raise 'if cur[m] > base[m]:' 'if False:'
 mutant update-nothing-lower-is-ok 'print("guard-latency: nothing lower than the baseline; unchanged")
             return 1' 'print("guard-latency: nothing lower than the baseline; unchanged")
             return 0'
+mutant timing-fails-by-default 'if a.strict_timing:' 'if True:'
 mutant no-normalisation 'return statistics.median(g) / statistics.median(f)' 'return statistics.median(g)'
 echo "$ok ok, $bad failed"
 [[ $bad == 0 ]]

@@ -2,12 +2,14 @@
 """guard-latency-ratchet.py -- a ratchet on the cold start of _shared/hooks/destructive-guard.py (it runs on every Bash call).
 
 Timing: median of N cold runs of `python3 -I <guard>` on one fixed stdin, divided by the median of N `python3 -I -c pass` runs taken
-in the same session (interleaved, so host drift hits both). The RATIO is recorded, never absolute ms. FAIL when ratio > baseline * 1.25.
-Static proxy (no timing, deterministic on CI): guard source bytes and its count of `re.compile` calls; FAIL when either exceeds its
-baseline by more than 10 %.
+in the same session (interleaved, so host drift hits both). The RATIO is recorded, never absolute ms. ADVISORY by default (a loaded host
+flakes it: 4.8..14.9 over 5 runs): over baseline * 1.25 it prints the ratio and a WARN line and exits 0; it FAILS only with --strict-timing
+(manual, on a quiet host).
+Static proxy (no timing, deterministic on CI, the BLOCKING gate): guard source bytes and its count of `re.compile` calls; FAIL when either
+exceeds its baseline by more than 10 %.
 Baseline: benchmarks/guard-latency-baseline.tsv (`metric<TAB>value`: ratio, bytes, recompiles). A bigger budget is a reviewed hand
 edit of that file; `--update` may only LOWER a metric (refuses, rc 1, when nothing is lower or any metric is higher).
-Usage: guard-latency-ratchet.py [--root R] [--baseline F] [--runs N] [--static-only] [--update] [--ratio X]  (--ratio injects the
+Usage: guard-latency-ratchet.py [--root R] [--baseline F] [--runs N] [--static-only] [--strict-timing] [--update] [--ratio X]  (--ratio injects the
 current ratio, for the selftest). Exit: 0 ok - 1 over budget / refused update - 2 cannot run. Budget: ~2 s.
 """
 import argparse, os, re, statistics, subprocess, sys, time
@@ -71,6 +73,7 @@ def main():
     ap.add_argument("--guard")
     ap.add_argument("--runs", type=int, default=9)
     ap.add_argument("--static-only", action="store_true")
+    ap.add_argument("--strict-timing", action="store_true")
     ap.add_argument("--update", action="store_true")
     ap.add_argument("--ratio", type=float)
     a = ap.parse_args()
@@ -88,7 +91,11 @@ def main():
         return 2
     bad = []
     if "ratio" in cur and cur["ratio"] > base["ratio"] * TIME_TOL:
-        bad.append("ratio %.3f > baseline %.3f * %.2f" % (cur["ratio"], base["ratio"], TIME_TOL))
+        msg = "ratio %.3f > baseline %.3f * %.2f" % (cur["ratio"], base["ratio"], TIME_TOL)
+        if a.strict_timing:
+            bad.append(msg)
+        else:
+            print("WARN guard-latency (advisory, not a gate; --strict-timing fails on it): " + msg)
     for m in ("bytes", "recompiles"):
         if cur[m] > base[m] * STATIC_TOL:
             bad.append("%s %d > baseline %d * %.2f" % (m, cur[m], base[m], STATIC_TOL))
