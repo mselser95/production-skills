@@ -34,7 +34,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `counts-selftest.sh` | 17 |
 | `coverage-ratchet-selftest.sh` | 9 |
 | `destructive-guard-selftest.sh` | 941 |
-| `verdict-digest-hermetic-selftest.sh` | 10 |
+| `verdict-digest-hermetic-selftest.sh` | 14 |
 | `diagnostic-evidence-selftest.sh` | 4 |
 | `doc-templates-selftest.sh` | 79 |
 | `doctor-selftest.sh` | 28 |

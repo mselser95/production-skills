@@ -38,6 +38,27 @@ VD_TMPDIR="$tmp/vdt-term" PATH="$nogit:/usr/bin:/bin" "$py" -I "$vd" "$hook" x >
 for _ in $(seq 1 50); do [[ -n "$(ls -A "$tmp/vdt-term")" ]] && break; sleep 0.1; done
 seen=$(ls -A "$tmp/vdt-term"); kill -TERM "$vpid" 2>/dev/null; wait "$vpid" 2>/dev/null; rc=$?
 [[ -n "$seen" && $rc -eq 143 && -z "$(ls -A "$tmp/vdt-term")" ]] && ok "SIGTERM mid-run (rc=$rc) leaves no scratch dir" || fail "SIGTERM leaked the scratch dir (seen='$seen' rc=$rc)"
+# SIGHUP and SIGINT too, and a SIGINT that arrives early. sigrun SIG SCRIPT prints "<seen> <rc> <left>": was the scratch
+# dir there when the signal went in, the exit code, and whether anything was left. The child is a background job of a
+# non-interactive shell, so SIGINT starts out ignored there: the script must install its own handler.
+sigrun() {
+  local sig="$1" script="$2" d; d="$(mktemp -d "$tmp/vdt-sig.XXXXXX")"
+  VD_TMPDIR="$d" PATH="$nogit:/usr/bin:/bin" "$py" -I "$script" "$hook" x >/dev/null 2>&1 & local p=$!
+  for _ in $(seq 1 50); do [[ -n "$(ls -A "$d")" ]] && break; sleep 0.1; done
+  local s2; s2=$(ls -A "$d" | wc -l | tr -d ' '); kill -"$sig" "$p" 2>/dev/null; wait "$p" 2>/dev/null; local r=$?
+  echo "$s2 $r $(ls -A "$d" | wc -l | tr -d ' ')"; rm -rf "$d"
+}
+res=$(sigrun HUP "$vd")
+[[ "$res" == "1 129 0" ]] && ok "SIGHUP mid-run (rc=129) leaves no scratch dir" || fail "SIGHUP leaked the scratch dir or exited oddly ($res)"
+allint=1; for i in 1 2 3 4 5; do res=$(sigrun INT "$vd"); [[ "$res" == "1 130 0" ]] || { allint=0; echo "    run $i: $res"; }; done
+[[ $allint -eq 1 ]] && ok "SIGINT mid-run (5 runs, rc=130 each) leaves no scratch dir" || fail "SIGINT leaked the scratch dir or exited oddly in some of 5 runs"
+mkdir -p "$tmp/mut"; sed 's/signal.SIGTERM, signal.SIGHUP, signal.SIGINT/signal.SIGTERM, signal.SIGINT/' "$vd" > "$tmp/mut/verdict-digest.py"
+if cmp -s "$vd" "$tmp/mut/verdict-digest.py"; then fail "SIGHUP mutant did not change the script (vacuous)"
+else res=$(sigrun HUP "$tmp/mut/verdict-digest.py"); [[ "$res" == "1 129 0" ]] && fail "mutant without the SIGHUP handler was NOT caught ($res)" || ok "mutation (SIGHUP handler removed) is RED: $res"; fi
+# A read-only subdir must not strand the scratch dir.
+ro="$tmp/vdt-ro"; mkdir -p "$ro"; printf '#!/bin/sh\nmkdir -p "$PWD/rodir/sub"; touch "$PWD/rodir/sub/f"; chmod 500 "$PWD/rodir/sub" "$PWD/rodir"; exit 1\n' > "$nogit/git"
+VD_TMPDIR="$ro" PATH="$nogit:/usr/bin:/bin" "$py" -I "$vd" "$hook" x >/dev/null 2>&1
+[[ -z "$(ls -A "$ro")" ]] && ok "a read-only subdir in the scratch dir is still removed" || { chmod -R u+w "$ro"; fail "a read-only subdir stranded the scratch dir"; }
 # The real default (/tmp) path, on a clean run of the unmutated script only (a mutant must never write into /tmp).
 if [[ -z "${VD_UNDER_TEST:-}" ]]; then
   d0="$(vdlist)"; env -u VD_TMPDIR "$py" -I "$vd" "$hook" x >/dev/null 2>&1; d1="$(vdlist)"

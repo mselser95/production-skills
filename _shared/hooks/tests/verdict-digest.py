@@ -31,11 +31,33 @@ env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTE
 # made the repos (and so the paths the guard judges) relative, and a fixture one level under a user's home made
 # `rm -rf <fixture>/x` a top-level entry of home. So the repos live in a fresh directory of our own under /tmp and
 # the process works from there, whatever cwd and fixture argument the caller passes.
-# Removed on EVERY exit path: a crash (git missing -> FileNotFoundError) or SIGTERM must not leak /tmp/vd.*.
-# SIGTERM is turned into SystemExit so the finally below runs. VD_TMPDIR is a test seam only; the default is /tmp.
-signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-fx = os.path.realpath(tempfile.mkdtemp(prefix="vd.", dir=os.environ.get("VD_TMPDIR", "/tmp")))
+# Removed on EVERY exit path: a crash (git missing -> FileNotFoundError), SIGTERM, SIGHUP or SIGINT must not leak
+# /tmp/vd.*. Those signals are turned into SystemExit so the finally below runs. SIGINT is installed explicitly: a
+# background job of a non-interactive shell starts with SIGINT ignored, and Python then installs no handler of its own.
+# Handlers go in and the dir is created inside the try, with the signals blocked across mkdtemp, so a signal can
+# neither arrive before the finally exists nor between the mkdir and the name being recorded.
+# SIGKILL cannot be caught: a kill -9 (or a power cut) may leave a vd.* directory behind. Nothing here can prevent that.
+# VD_TMPDIR is a test seam only; the default is /tmp.
+_SIGS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+fx = None
+
+
+def _rm_retry(func, path, _exc):
+    # a read-only subdir blocks the unlink of its entries: restore the mode on the parent and the entry, then retry
+    try:
+        os.chmod(os.path.dirname(path), 0o700)
+        os.chmod(path, 0o700)
+        func(path)
+    except OSError:
+        pass
+
+
 try:
+    signal.pthread_sigmask(signal.SIG_BLOCK, _SIGS)
+    for _s in _SIGS:
+        signal.signal(_s, lambda n, *_: sys.exit(128 + n))
+    fx = os.path.realpath(tempfile.mkdtemp(prefix="vd.", dir=os.environ.get("VD_TMPDIR", "/tmp")))
+    signal.pthread_sigmask(signal.SIG_UNBLOCK, _SIGS)
     os.chdir(fx)
     repos = {}
     for br in ("main", "feature"):
@@ -72,5 +94,15 @@ try:
             print("%s\t%d\t%d\t%s" % (name, n, asks, h.hexdigest()))
 
 finally:
+    signal.pthread_sigmask(signal.SIG_BLOCK, _SIGS)
     os.chdir("/")
-    shutil.rmtree(fx, ignore_errors=True)
+    if fx:
+        for _dp, _dn, _ in os.walk(fx):
+            for _d in _dn:
+                try:
+                    os.chmod(os.path.join(_dp, _d), 0o700)
+                except OSError:
+                    pass
+        shutil.rmtree(fx, onerror=_rm_retry)
+        if os.path.exists(fx):
+            print("verdict-digest: WARNING could not remove scratch dir %s" % fx, file=sys.stderr)
