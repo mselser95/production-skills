@@ -58,7 +58,18 @@ CORPORA = {
     "cases": ("shell-diff-cases.tsv", "cases"),
 }
 SHELLS = {"bash": ["--noprofile", "--norc", "-c"], "dash": ["-c"], "zsh": ["-f", "-c"]}
-ROW_TIMEOUT = 8.0
+ROW_TIMEOUT = 8.0  # a HANG guard, not a speed check: scaled up by host load (row_timeout), never below 8 s
+
+
+def row_timeout():
+    """ROW_TIMEOUT stretched by the 1-minute load per CPU (cap x20). A row of ~300 fork+exec of stubs takes ~1 s idle, but ~100 s on a
+    host at load 160 (shared agent Mac): the fixed 8 s cut the batch short and the family-stub proof reported 'did not reach its stub'.
+    A real hang is still killed, only later; an idle host (CI) keeps 8 s."""
+    try:
+        f = os.getloadavg()[0] / (os.cpu_count() or 1)
+    except (OSError, AttributeError):
+        f = 1.0
+    return ROW_TIMEOUT * min(20.0, max(1.0, f))
 US, RS = "\x1f", "\x1e"
 
 # Programs that are real wrappers: they do their job (strip options, exec the rest) so the program they run
@@ -510,7 +521,7 @@ class Sandbox:
             p = subprocess.Popen(argv, cwd=os.path.join(row, "work"), env=env, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             try:
-                p.wait(timeout=ROW_TIMEOUT)
+                p.wait(timeout=row_timeout())
                 end = time.time() + 2.0  # background jobs (`rm ... &`, coproc) outlive the shell: let them log
                 while time.time() < end:
                     try:
