@@ -105,6 +105,27 @@ chk_case home-refused "[[ \$rc -eq 2 && ! -e $S/built && -f $S/home/user.txt ]] 
 fresh; chmod 700 "$S/home"; run ZIZMOR_VENV="$S/home"
 chk_case home-empty-refused "[[ \$rc -eq 2 && ! -e $S/built && -d $S/home ]] && grep -q 'refusing to delete' $S/o"
 
+# CANONICAL REFUSAL (validator b209b5cb): $HOME/, $HOME//, $HOME/./ and an ANCESTOR of HOME are HOME, however spelled; each is refused
+# even with a FORGED marker (pyvenv.cfg + marker planted), and nothing is deleted. A symlinked pyvenv.cfg is not proof of our venv either.
+forge() { # dir: plant a forged venv marker plus user data
+  mkdir -p "$1"; chmod 700 "$1"; echo "home = x" >"$1/pyvenv.cfg"; echo x >"$1/.production-skills-zizmor-venv"; echo precious >"$1/user.txt"
+}
+for sp in "/" "//" "/./" "/../home/"; do
+  case "$sp" in "/") nm=slash ;; "//") nm=dslash ;; "/./") nm=dotslash ;; *) nm=dotdot ;; esac
+  fresh; forge "$S/home"; run ZIZMOR_VENV="$S/home$sp"
+  chk_case "home-$nm-forged-refused" "[[ \$rc -eq 2 && ! -e $S/built && -f $S/home/user.txt && -f $S/home/pyvenv.cfg && -f $S/home/.production-skills-zizmor-venv ]] && grep -q 'refusing' $S/o"
+done
+rm -rf "$S/anc"; fresh; forge "$S/anc/mid"; mkdir -p "$S/anc/mid/home"; chmod 700 "$S/anc/mid/home"
+run HOME="$S/anc/mid/home" ZIZMOR_VENV="$S/anc/mid"
+chk_case ancestor-of-home-forged-refused "[[ \$rc -eq 2 && ! -e $S/built && -f $S/anc/mid/user.txt && -d $S/anc/mid/home ]] && grep -q 'refusing' $S/o"
+run HOME="$S/anc/mid/home" ZIZMOR_VENV="$S/anc/mid//"
+chk_case ancestor-dslash-forged-refused "[[ \$rc -eq 2 && ! -e $S/built && -f $S/anc/mid/user.txt && -d $S/anc/mid/home ]]"
+rm -rf "$S/anc"
+rm -rf "$S/ov9"; fresh; mkdir -p "$S/ov9/v"; chmod 700 "$S/ov9" "$S/ov9/v"; echo "home = x" >"$S/ov9/real.cfg"; ln -s "$S/ov9/real.cfg" "$S/ov9/v/pyvenv.cfg"
+echo x >"$S/ov9/v/.production-skills-zizmor-venv"; echo precious >"$S/ov9/v/user.txt"; run ZIZMOR_VENV="$S/ov9/v"
+chk_case cfg-symlink-refused "[[ \$rc -eq 2 && ! -e $S/built && -f $S/ov9/v/user.txt && -L $S/ov9/v/pyvenv.cfg ]] && grep -q 'not a venv this script created' $S/o"
+rm -rf "$S/ov9"
+
 # mutation proof: one mutation per check -> the matching case must go RED
 if [[ -z "${ZV_CHECK:-}" ]]; then
   mut() { # name sed-expr expected-failing-pattern
@@ -122,14 +143,17 @@ if [[ -z "${ZV_CHECK:-}" ]]; then
   mut chmod 's# \&\& chmod 700 "\$venv"##' venv-mode-700
   mut nohome 's#\[\[ -n "\${HOME:-}" \]\] ||#true ||#' nohome-rc2
   mut basesym 's#if \[\[ -L "\$base" \]\]; then#if false; then#' base-symlink-refused
-  mut default 's#venv="\$base/production-skills/#venv="${TMPDIR:-/tmp}/#' normal-not-tmp
-  mut nonvenv 's#^      elif \[\[ -f "\$venv/pyvenv.cfg" \&\& -f "\$marker" \&\& ! -L "\$marker" \]\]; then#      elif true; then#' nonvenv-refused
+  mut default 's#venv="\$base/production-skills/#venv="${TMPDIR:-/tmp}/#' normal-built
+  mut nonvenv 's#^      elif \[\[ -f "\$venv/pyvenv.cfg" \&\& ! -L "\$venv/pyvenv.cfg" \&\& -f "\$marker" \&\& ! -L "\$marker" \]\]; then#      elif true; then#' nonvenv-refused
   mut nomarker 's# \&\& -f "\$marker" \&\& ! -L "\$marker" \]\]; then# ]]; then#' cfg-nomarker-refused
-  mut nocfg 's#\[\[ -f "\$venv/pyvenv.cfg" \&\& -f "\$marker"#[[ -f "$marker"#' marker-nocfg-refused
+  mut nocfg 's#\[\[ -f "\$venv/pyvenv.cfg" \&\& ! -L "\$venv/pyvenv.cfg" \&\& -f "\$marker"#[[ -f "$marker"#' marker-nocfg-refused
   mut emptyguard 's#elif \[\[ -z "\$(find "\$venv" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" \]\]; then#elif true; then#' nonvenv-refused
   mut emptyrebuild 's#rmdir "\$venv" ||#false ||#' empty-rebuilt
   mut nowritemarker 's# \&\& printf .%s\\n. "\$want" >"\$venv/.production-skills-zizmor-venv"##' marker-written
-  mut homeguard 's#"\$venv" == "\${HOME:-/nonexistent}"#"\$venv" == "/nonexistent"#' home-empty-refused
+  mut homeguard 's#"\$venv" == "\${chome:-/nonexistent}"#"\$venv" == "/nonexistent"#; s#"\$venv" == "\$chome" || ##' home-empty-refused
+  mut canon 's#^  venv=\$(canon "\$venv") ||.*#  venv="$vraw"#' home-dotslash-forged-refused
+  mut ancestor 's#"\$chome" == "\$venv"/\*#"$chome" == "/nonexistent"#' ancestor-of-home-forged-refused
+  mut cfglink 's# \&\& ! -L "\$venv/pyvenv.cfg"##' cfg-symlink-refused
 fi
 echo "zizmor-venv-safety-selftest: $ok ok, $fail fail"
 [[ $fail -eq 0 ]]

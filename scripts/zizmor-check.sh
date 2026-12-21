@@ -18,7 +18,12 @@
 # A relative $XDG_CACHE_HOME / $ZIZMOR_VENV / $HOME-less run is REFUSED (exit 2): the script cd's to the repo root, so a relative path would
 # be checked against one dir and executed from another. The base dir (XDG_CACHE_HOME or ~/.cache) is refused when it is a symlink.
 # The venv dir is deleted/rebuilt ONLY if empty, or if it holds pyvenv.cfg AND .production-skills-zizmor-venv (written by this script); anything else exit 2.
+# The venv path is CANONICALIZED (cd -P / shell-only '..' normalisation) before any comparison: it is refused when it is /, the repo root,
+# HOME or any ANCESTOR of HOME (so $HOME/, $HOME//, $HOME/./ and a parent of HOME fail), and, with no $ZIZMOR_VENV, unless strictly below the cache
+# base. pyvenv.cfg and the marker must be regular files, not symlinks.
 # RESIDUAL (out of scope by threat model): same-uid tampering of the venv's contents -- a process running as you can already replace this script.
+# In particular a FORGED marker (pyvenv.cfg + marker planted by the same uid) in an ARBITRARY non-HOME directory passed as $ZIZMOR_VENV is
+# still deleted: the marker proves "written by a script run as you", nothing more. Documented residual, not closed.
 # Exit 0 clean | 1 new finding, or nothing analysed | 2 usage / tool unavailable.
 # provenance: candidate (ttl 2027-06-30) -- pinning: false
 set -uo pipefail
@@ -31,7 +36,7 @@ while [[ $# -gt 0 ]]; do
     --update) update=1; shift ;;
     --online) online=1; shift ;;
     --online-baseline) online_baseline="${2:?--online-baseline FILE}"; shift 2 ;;
-    -h|--help) sed -n 2,22p "$0"; exit 0 ;;
+    -h|--help) sed -n 2,28p "$0"; exit 0 ;;
     -*) echo "zizmor-check: unknown flag $1" >&2; exit 2 ;;
     *) paths+=("$1"); shift ;;
   esac
@@ -40,6 +45,26 @@ done
 req="$root/ci/zizmor-requirements.txt"
 want=$(sed -n 's/^zizmor==\([0-9][0-9.]*\).*/\1/p' "$req" | head -n1)
 [[ -n "$want" ]] || { echo "zizmor-check: no zizmor== pin in $req" >&2; exit 2; }
+
+# lexnorm PATH: shell-only normalisation of an absolute path ('//', '/./', trailing '/', '..' segments); no filesystem access.
+lexnorm() {
+  local acc="" seg rest="${1#/}"
+  local IFS=/
+  for seg in $rest; do
+    case "$seg" in ""|.) ;; ..) acc="${acc%/*}" ;; *) acc="$acc/$seg" ;; esac
+  done
+  printf '%s\n' "${acc:-/}"
+}
+# canon PATH: the real path. An existing dir: cd -P && pwd -P. Otherwise the deepest existing ancestor is resolved that way and
+# the (lexically normalised) rest appended. Shell-only on purpose: python3 may be a stub, and a stub must not decide a deletion.
+canon() {
+  local d t="" c
+  if [[ -d "$1" ]]; then (cd -P "$1" && pwd -P); return; fi
+  d=$(lexnorm "$1")
+  while [[ ! -d "$d" && "$d" != / ]]; do t="/${d##*/}$t"; d="${d%/*}"; [[ -n "$d" ]] || d=/; done
+  c=$(cd -P "$d" && pwd -P) || return 1
+  printf '%s\n' "${c%/}$t"
+}
 
 bin="${ZIZMOR:-}"
 if [[ -z "$bin" ]] && command -v zizmor >/dev/null 2>&1; then bin=$(command -v zizmor); fi
@@ -65,6 +90,24 @@ if [[ -z "$bin" ]]; then
     if [[ -L "$base" ]]; then echo "zizmor-check: refusing $base: it is a symlink" >&2; exit 2; fi
     venv="$base/production-skills/zizmor-venv-$want"
   fi
+  # CANONICALIZE before any comparison or deletion ($HOME/, $HOME//, $HOME/./, ancestors of HOME and '..' all denote a dir the raw
+  # string compare misses). The raw leaf and its raw parent are checked for symlinks first: canonicalizing would follow them away.
+  while [[ "$venv" == */ && "$venv" != / ]]; do venv="${venv%/}"; done
+  rawparent=$(dirname "$venv")
+  for d in "$rawparent" "$venv"; do
+    if [[ -L "$d" ]]; then echo "zizmor-check: refusing $d: it is a symlink" >&2; exit 2; fi
+  done
+  vraw="$venv"
+  venv=$(canon "$venv") || { echo "zizmor-check: cannot resolve $vraw" >&2; exit 2; }
+  chome=""; [[ -n "${HOME:-}" ]] && chome=$(canon "$HOME")
+  croot=$(canon "$root")
+  if [[ "$venv" == "/" || "$venv" == "$croot" || ( -n "$chome" && ( "$venv" == "$chome" || "$chome" == "$venv"/* ) ) ]]; then
+    echo "zizmor-check: refusing to delete $vraw: not a venv this script created (it is HOME, an ancestor of HOME, /, or the repo root)" >&2; exit 2
+  fi
+  if [[ -n "$base" ]]; then
+    cbase=$(canon "$base") || { echo "zizmor-check: cannot resolve $base" >&2; exit 2; }
+    [[ "$venv" == "${cbase%/}"/?* ]] || { echo "zizmor-check: refusing $vraw: not strictly below the cache base $base" >&2; exit 2; }
+  fi
   vparent=$(dirname "$venv")
   if [[ ! -e "$vparent" && ! -L "$vparent" ]]; then (umask 077 && mkdir -p "$vparent") || { echo "zizmor-check: cannot create $vparent" >&2; exit 2; }; fi
   for d in "$vparent" "$venv"; do
@@ -80,14 +123,14 @@ if [[ -z "$bin" ]]; then
     # (b) a venv THIS script made: pyvenv.cfg at its top level AND the marker file this script writes on creation. Else exit 2.
     if [[ -e "$venv" ]]; then
       marker="$venv/.production-skills-zizmor-venv"
-      if [[ "$venv" == "/" || "$venv" == "${HOME:-/nonexistent}" ]]; then
-        echo "zizmor-check: refusing to delete $venv: not a venv this script created" >&2; exit 2
+      if [[ "$venv" == "/" || "$venv" == "${chome:-/nonexistent}" ]]; then
+        echo "zizmor-check: refusing to delete $vraw: not a venv this script created" >&2; exit 2
       elif [[ -z "$(find "$venv" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; then
         rmdir "$venv" || { echo "zizmor-check: cannot remove empty $venv" >&2; exit 2; }
-      elif [[ -f "$venv/pyvenv.cfg" && -f "$marker" && ! -L "$marker" ]]; then
+      elif [[ -f "$venv/pyvenv.cfg" && ! -L "$venv/pyvenv.cfg" && -f "$marker" && ! -L "$marker" ]]; then
         rm -rf "$venv"
       else
-        echo "zizmor-check: refusing to delete $venv: not a venv this script created" >&2
+        echo "zizmor-check: refusing to delete $vraw: not a venv this script created" >&2
         if [[ -f "$venv/pyvenv.cfg" ]]; then echo "zizmor-check: it looks like a venv without our marker; if it is yours to lose, remove it by hand: rm -rf -- '$venv'" >&2
         else echo "zizmor-check: point ZIZMOR_VENV at a new or empty directory, or move your files out of it" >&2; fi
         exit 2
