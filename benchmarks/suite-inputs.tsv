@@ -29,6 +29,7 @@ _shared/probes/check-registries-selftest.sh	_shared/probes/check-registries-self
 _shared/probes/coverage-ratchet-selftest.sh	_shared/probes/coverage-ratchet-selftest.sh	_shared/probes/verify-standard.sh	prod-new/template/scripts/coverage.sh
 _shared/probes/destructive-guard-selftest.sh	_shared/probes/destructive-guard-selftest.sh	_shared/hooks/destructive-guard.py	_shared/hooks/tests/commands.tsv	_shared/hooks/tests/run-corpus.py	.
 _shared/probes/verdict-digest-hermetic-selftest.sh	_shared/probes/verdict-digest-hermetic-selftest.sh	_shared/hooks/destructive-guard.py	_shared/hooks/tests/verdict-digest.py	_shared/hooks/tests/verdict-digests.tsv	_shared/hooks/tests/commands.tsv	_shared/hooks/tests/heldout-commands.tsv	_shared/hooks/tests/recall-heldout.tsv	.
+_shared/probes/destructive-guard-sections-selftest.sh	_shared/probes/destructive-guard-sections-selftest.sh	_shared/hooks/destructive-guard.py	_shared/hooks/tests/commands.tsv	_shared/hooks/tests/run-corpus.py	.
 _shared/probes/diagnostic-evidence-selftest.sh	_shared/probes/diagnostic-evidence-selftest.sh	_shared/probes/verify-standard.sh
 _shared/probes/fuzz-row-selftest.sh	.
 _shared/probes/gate-hygiene-fitness-selftest.sh	_shared/probes/gate-hygiene-fitness-selftest.sh	prod-new/template/scripts/gate-hygiene-fitness.sh

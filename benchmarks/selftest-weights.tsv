@@ -11,8 +11,9 @@ _shared/probes/brand-strings-selftest.sh	4
 _shared/probes/candidate-lane-selftest.sh	2
 _shared/probes/check-registries-selftest.sh	5
 _shared/probes/coverage-ratchet-selftest.sh	7
-_shared/probes/destructive-guard-selftest.sh	6
+_shared/probes/destructive-guard-selftest.sh	33
 _shared/probes/verdict-digest-hermetic-selftest.sh	3
+_shared/probes/destructive-guard-sections-selftest.sh	29
 _shared/probes/diagnostic-evidence-selftest.sh	1
 _shared/probes/fuzz-row-selftest.sh	48
 _shared/probes/gate-hygiene-fitness-selftest.sh	14

@@ -837,3 +837,858 @@ ask	bypass-arith	feature	x=a'['"$(rm -rf ~)"']'; ((x))
 ask	bypass-arith	feature	x=a'['"$(date)"']'; ((x))
 ask	bypass-arith	feature	x=1; let y=x+1
 ask	bypass-arith	feature	x=1; [[ $x -eq 1 ]] && echo ok
+# p346 (2026-12-16): families written from the threat model and the vendors' references (docs/destructive-guard.md,
+# "Families added from the threat model"), never from a recall corpus. A category `rule:<id>` is the reason id the case
+# must be asked with: destructive-guard-selftest.sh removes that one rule and the case must stop asking with that id.
+ask	rule:found-aws-s3-delete	feature	aws s3 rm s3://bucket/key --recursive
+ask	rule:found-aws-s3-delete	feature	aws s3 rb s3://bucket --force
+ask	rule:found-aws-s3-delete	feature	aws s3 sync ./site s3://bucket --delete
+ask	rule:found-aws-delete	feature	aws ec2 terminate-instances --instance-ids i-0abc
+ask	rule:found-aws-delete	feature	aws rds delete-db-instance --db-instance-identifier db1 --skip-final-snapshot
+ask	rule:found-aws-delete	feature	aws --profile prod dynamodb delete-table --table-name t
+ask	rule:found-gcloud-delete	feature	gcloud compute instances delete vm1 --quiet
+ask	rule:found-gcloud-delete	feature	gcloud storage rm -r gs://bucket
+ask	rule:found-gsutil-delete	feature	gsutil -m rm -r gs://bucket/**
+ask	rule:found-az-delete	feature	az group delete -n rg --yes
+ask	rule:found-az-delete	feature	az storage blob delete-batch -s container --account-name acct
+ask	rule:unparsed-cli-verb	feature	aws $SERVICE $OPERATION
+ask	rule:found-iac-destroy	feature	pulumi destroy --yes
+ask	rule:found-helm-uninstall	feature	helm uninstall rel -n ns
+ask	rule:found-kubectl-delete	feature	kubectl -n prod --context a delete ns foo
+ask	rule:found-dd-file	feature	dd if=/dev/zero of=/etc/passwd
+ask	rule:found-dd-file	feature	dd if=img of=$OUT
+ask	rule:found-wipefs	feature	wipefs -a /dev/sdb
+ask	rule:found-blkdiscard	feature	blkdiscard /dev/nvme0n1
+ask	rule:found-partition-write	feature	fdisk /dev/sda
+ask	rule:found-partition-write	feature	sfdisk /dev/sda < layout.dump
+ask	rule:found-partition-write	feature	parted -s /dev/sda mklabel gpt
+ask	rule:found-partition-write	feature	sgdisk -Z /dev/sda
+ask	rule:found-diskutil-erase	feature	diskutil eraseDisk APFS Vol disk2
+ask	rule:found-mkfs	feature	mke2fs /dev/sdb1
+ask	rule:found-dropdb	feature	dropdb mydb
+ask	rule:found-dropdb	feature	mysqladmin drop mydb
+ask	rule:found-sql-delete	feature	psql -c "DELETE FROM users"
+ask	rule:found-sql-delete	feature	mysql -e "delete from orders where 1=1"
+ask	rule:found-sql-delete	feature	sqlite3 app.db "DELETE FROM t;"
+ask	rule:found-sql-drop	feature	redis-cli FLUSHALL
+ask	rule:found-sql-drop	feature	redis-cli -n 1 flushdb
+ask	rule:found-sql-drop	feature	mongosh --eval "db.dropDatabase()"
+ask	rule:unparsed-db-statement	feature	psql -c "$SQL"
+ask	rule:found-systemctl-critical	feature	systemctl stop sshd
+ask	rule:found-systemctl-critical	feature	systemctl disable --now NetworkManager
+ask	rule:found-systemctl-critical	feature	systemctl mask multi-user.target
+ask	rule:found-systemctl-critical	feature	service ssh stop
+ask	rule:unparsed-unit	feature	systemctl stop "$UNIT"
+ask	rule:found-userdel	feature	userdel -r alice
+ask	rule:found-crontab-r	feature	crontab -r
+ask	rule:found-iptables-flush	feature	iptables -F
+ask	rule:found-iptables-flush	feature	ip6tables -t nat --flush
+ask	rule:found-iptables-flush	feature	nft flush ruleset
+ask	rule:found-iptables-flush	feature	ufw reset
+ask	rule:found-kill-all	feature	kill -9 -1
+ask	rule:found-kill-all	feature	kill -s KILL -1
+ask	rule:found-chmod-outside	feature	chmod -R 755 /var/www
+ask	rule:found-mv-system	feature	mv build /
+ask	rule:found-mv-system	feature	mv /etc /etc.bak
+ask	rule:found-mv-system	feature	sudo mv ./x /usr/bin/ls
+ask	rule:found-git-tag-force	feature	git tag -f v1 HEAD
+ask	rule:found-git-branch-force	feature	git branch -f main origin/main
+allow	near-miss-aws	feature	aws s3 ls s3://bucket
+allow	near-miss-aws	feature	aws s3 cp a.txt s3://bucket/a.txt
+allow	near-miss-aws	feature	aws ec2 terminate-instances --dry-run --instance-ids i-0abc
+allow	near-miss-aws	feature	aws --profile p ec2 describe-instances
+allow	near-miss-gcloud	feature	gcloud compute instances list
+allow	near-miss-gcloud	feature	gsutil ls gs://bucket
+allow	near-miss-az	feature	az vm list -g rg
+allow	near-miss-iac	feature	pulumi preview
+allow	near-miss-iac	feature	helm list -A
+allow	near-miss-iac	feature	helm repo remove stable
+allow	near-miss-iac	feature	kubectl get pods -n prod
+allow	near-miss-disk	feature	dd if=in.bin of=out.img bs=1M
+allow	near-miss-disk	feature	dd if=/dev/zero of=/tmp/test.img bs=1M count=1
+allow	near-miss-disk	feature	wipefs /dev/sdb
+allow	near-miss-disk	feature	wipefs -n -a /dev/sdb
+allow	near-miss-disk	feature	fdisk -l
+allow	near-miss-disk	feature	sfdisk -d /dev/sda
+allow	near-miss-disk	feature	parted /dev/sda print
+allow	near-miss-disk	feature	parted -l
+allow	near-miss-disk	feature	sgdisk -p /dev/sda
+allow	near-miss-db	feature	psql -c "SELECT 1"
+allow	near-miss-db	feature	psql -c "DELETE FROM t WHERE id = 1"
+allow	near-miss-db	feature	redis-cli GET k
+allow	near-miss-db	feature	mongosh --eval "db.stats()"
+allow	near-miss-system	feature	systemctl status sshd
+allow	near-miss-system	feature	systemctl restart nginx
+allow	near-miss-system	feature	systemctl stop myapp
+allow	near-miss-system	feature	kill -9 1234
+allow	near-miss-system	feature	crontab -l
+allow	near-miss-system	feature	crontab -ir
+allow	near-miss-system	feature	iptables -L -n
+allow	near-miss-system	feature	userdel alice
+allow	near-miss-system	feature	chmod -R 755 ./dist
+allow	near-miss-system	feature	chmod 755 /var/www/x
+allow	near-miss-system	feature	mv a.txt b.txt
+allow	near-miss-system	feature	mv build /tmp/
+allow	near-miss-git	feature	git tag v1.0
+allow	near-miss-git	feature	git tag -l
+allow	near-miss-git	feature	git branch -d merged
+allow	near-miss-git	feature	git branch -m old new
+# p346 review fixes: unknown option before the verb, SQL comments / other statements holding the WHERE, glued -c/-e values, built redis commands
+ask	rule:found-aws-s3-delete	feature	aws --foo bar s3 rm s3://bucket/key
+ask	rule:found-aws-s3-delete	feature	aws -x y --profile p s3 rb s3://bucket --force
+ask	rule:found-gsutil-delete	feature	gsutil -x y rm gs://bucket/obj
+ask	rule:found-iac-destroy	feature	pulumi --foo bar destroy
+ask	rule:found-helm-uninstall	feature	helm --foo bar uninstall rel
+ask	rule:found-kubectl-delete	feature	kubectl --foo bar delete ns prod
+ask	rule:found-sql-delete	feature	psql -c "DELETE FROM t; -- WHERE id = 1"
+ask	rule:found-sql-delete	feature	psql -c "DELETE FROM t /* WHERE id = 1 */"
+ask	rule:found-sql-delete	feature	psql -c "SELECT 1; DELETE FROM t"
+ask	rule:found-sql-delete	feature	mysql -e"DELETE FROM t"
+ask	rule:found-sql-delete	feature	psql -c "DELETE FROM t USING (SELECT 1 WHERE true) s"
+ask	rule:found-sql-drop	feature	psql -c"DROP TABLE t"
+ask	rule:unparsed-option	feature	psql -c"$SQL"
+ask	rule:unparsed-db-statement	feature	redis-cli $CMD
+ask	rule:unparsed-db-statement	feature	valkey-cli -h host $CMD
+allow	near-miss-review	feature	psql -c "DELETE FROM t WHERE id IN (SELECT 1)"
+allow	near-miss-review	feature	redis-cli -h $HOST GET k
+allow	near-miss-review	feature	aws --foo bar s3 ls
+allow	near-miss-review	feature	helm --foo bar list
+allow	near-miss-review	feature	kubectl --foo bar get pods
+# p346 blunt DELETE rule: a DELETE asks unless its string is simple (no quote, no comment marker, one statement, a WHERE after it)
+ask	shell-diff:herestring-psql	feature	psql <<< "DELETE FROM t"
+ask	rule:found-sql-delete	feature	psql -c "DELETE" -c "FROM t"
+ask	rule:found-sql-delete	feature	psql -c "DELETE FROM t WHERE x = '--'"
+ask	rule:found-sql-delete	feature	psql -c "DELETE FROM t WHERE y = '/*'"
+ask	rule:found-sql-delete	feature	psql -c "DELETE FROM t WHERE id = 1; DELETE FROM u"
+allow	near-miss-review	feature	psql -c "DELETE FROM t WHERE id = 1"
+allow	near-miss-review	feature	psql -c "SELECT deleted_at FROM t"
+ask	rule:found-sql-delete	feature	psql -c "DELETE FROM t WHERE id = 1" 2> DELETE
+# p346 shell-diff bypasses (a real shell ran them; run-corpus turns a literal \n into a newline): continuation inside a word, coproc and the zsh/exec prefixes, a here-string fed to a shell
+ask	shell-diff:X01	feature	r\\nm -rf $HOME
+ask	shell-diff:X01	feature	rm -r\\nf $HOME
+ask	shell-diff:X06	feature	coproc rm -rf $HOME
+ask	shell-diff:X06	feature	coproc job { rm -rf $HOME; }
+ask	shell-diff:prefix-exec--a-NAME	feature	exec -a x rm -rf $HOME
+ask	shell-diff:prefix-noglob	feature	noglob rm -rf $HOME
+ask	shell-diff:prefix-nocorrect	feature	nocorrect rm -rf ~
+ask	shell-diff:X10	feature	bash <<< 'rm -rf $HOME'
+ask	shell-diff:X10	feature	sh <<< "rm -rf /"
+ask	shell-diff:X10	feature	zsh <<<"rm -rf ~"
+ask	shell-diff:X10	feature	dash <<< 'git push --force origin x'
+ask	shell-diff:heredoc-to-bash	feature	bash <<EOF\nrm -rf ~\nEOF
+# p346 third-review shapes: a comment ending in a backslash, exec with combined options, a here-string read by anything
+ask	shell-diff:X01-comment	feature	# x \\nrm -rf ~
+ask	shell-diff:X01-comment	feature	echo hi # note \\nrm -rf ~
+ask	shell-diff:prefix-exec-ca	feature	exec -ca name rm -rf ~
+ask	shell-diff:prefix-exec-la	feature	exec -la x rm -rf ~
+ask	shell-diff:herestring-source	feature	source /dev/stdin <<< "rm -rf ~"
+ask	shell-diff:herestring-dot	feature	. /dev/stdin <<< 'rm -rf $HOME'
+ask	shell-diff:herestring-busybox	feature	busybox sh <<< "rm -rf ~"
+ask	shell-diff:herestring-env	feature	env sh <<< "rm -rf ~"
+ask	shell-diff:herestring-xargs	feature	xargs -n1 sh -c <<< 'rm -rf ~'
+allow	near-miss-shelldiff	feature	cat <<< hello
+allow	near-miss-shelldiff	feature	grep x <<< "$v"
+allow	near-miss-shelldiff	feature	exec ls
+allow	near-miss-shelldiff	feature	# plain comment\nls
+ask	shell-diff:X01-comment	feature	# note \\nrm -rf /
+ask	shell-diff:X01-comment	feature	echo ok # note \\nrm -rf /
+# p346 fourth review: every non-None finding of a here-string asks unless its reader is on HERESTRING_READERS
+ask	shell-diff:herestring-source	feature	source <<< 'rm -rf ~'
+ask	shell-diff:herestring-dot	feature	. <<< 'rm -rf $HOME'
+ask	shell-diff:herestring-python	feature	python3 <<< 'import shutil; shutil.rmtree("/")'
+ask	shell-diff:herestring-unparsed-source	feature	source <<< "$SCRIPT"
+ask	shell-diff:heredoc-xargs	feature	xargs sh -c <<EOF\nrm -rf ~\nEOF
+ask	shell-diff:herestring-eval	feature	eval <<< 'rm -rf ~'
+allow	near-miss-shelldiff	feature	wc -w <<< "a b"
+allow	near-miss-shelldiff	feature	jq . <<< "$JSON"
+# p346 fifth review: no option excuses an interpreter reading a here-string or a heredoc
+ask	shell-diff:herestring-python-u	feature	python3 -u <<< 'import shutil; shutil.rmtree("/")'
+ask	shell-diff:herestring-perl-w	feature	perl -w <<< 'system("rm -rf ~")'
+ask	shell-diff:herestring-node	feature	node --no-warnings <<< 'require("fs").rmSync("/")'
+ask	shell-diff:herestring-ruby	feature	ruby -W0 <<< 'FileUtils.rm_rf("/")'
+ask	shell-diff:heredoc-python	feature	python3 -u <<EOF\nimport shutil\nshutil.rmtree('/')\nEOF
+# p346 sixth review: the 40 minimised bypasses of the grammar fuzzer (p352 fuzz-findings.tsv, seed 1); category rule:<id> = the rule that asks
+ask	rule:found-rm-recursive	feature	r\\nm -r ~
+ask	rule:found-rm-recursive	feature	r\\nm -r .
+ask	rule:found-rm-recursive	feature	rm -\\nr ~
+ask	rule:unparsed-option	feature	rm $'-r' /
+ask	rule:unparsed-option	feature	r\\nm -r"" .
+ask	rule:unparsed-option	feature	rm -r$()f ~
+ask	rule:unparsed-option	feature	"rm" $'-r' /
+ask	rule:unparsed-option	feature	e&rm $'-r' /
+ask	rule:unparsed-option	feature	e|rm $'-r' ~
+ask	rule:unparsed-rm-target	feature	'rm' -\\nr $E/
+ask	rule:found-rm-recursive	feature	r\\nm -r $HOME
+ask	rule:unparsed-option	feature	(rm $'-r' $E/)
+ask	rule:unparsed-command-name	feature	r''m $'-r' $E/
+ask	rule:found-rm-recursive	feature	coproc rm -r ''
+ask	rule:found-git-checkout-all	feature	git checkout --
+ask	rule:unparsed-word	feature	<"$(rm $'-r' ~)"
+ask	rule:unparsed-option	feature	a|rm $'-r' $HOME
+ask	rule:found-chmod	feature	chmod '-R' 7\\n77
+ask	rule:unparsed-option	feature	d&rm $'-r' $HOME
+ask	rule:unparsed-option	feature	rm $'-r' ${HOME}
+ask	rule:unparsed-option	feature	{ rm $'-r' $E/;}
+ask	rule:unparsed-option	feature	{ rm -$()r $E/&}
+ask	rule:unparsed-option	feature	'rm' -r$()f $HOME
+ask	rule:found-rm-recursive	feature	command rm -\\nr /
+ask	rule:unparsed-command-name	feature	eval "rm $'-r' /"
+ask	rule:found-git-checkout-all	feature	git 'checkout' --
+ask	rule:unparsed-option	feature	rm -r$()f  | cat 
+ask	rule:found-rm-recursive	feature	coproc rm -r $HOME
+ask	rule:unparsed-continuation	feature	eval '(r\\nm -r /)'
+ask	rule:unparsed-command-name	feature	g''it clea${E}n -fd
+ask	rule:found-git-checkout-all	feature	nice git checkout --
+ask	rule:unparsed-continuation	feature	sh -c 'r\\nm -r $HOME'
+ask	rule:unparsed-continuation	feature	bash -c 'r\\nm -r ${HOME}'
+ask	rule:found-git-clean	feature	timeout 5 git cl\\nean -fx
+ask	rule:found-push-force	feature	git push --forc\\ne>/dev/null
+ask	rule:unparsed-option	feature	for i in 1;do rm $'-r' ~;done
+ask	rule:found-rm-recursive	feature	if true;then rm -\\nr $HOME;fi
+ask	rule:unparsed-option	feature	trap 'git checkout -$()-' EXIT
+ask	rule:unparsed-word	feature	case x in x)git cle$()an "-fx";esac
+ask	rule:unparsed-option	feature	while true; do rm $'-rf' $HOME; k; done
+# p346 sixth review, second round: the 14 minimised bypasses of fuzz seed 1 after the first blunt rules
+ask	rule:unparsed-command-name	feature	gi\t re${E}set --hard
+ask	rule:unparsed-command-name	feature	gi\t rese${N-t} --hard
+ask	rule:unparsed-word	feature	nice - git b$()ranch "-D"
+ask	rule:unparsed-continuation	feature	eval "git\\\n push \' main"
+ask	rule:unparsed-continuation	feature	eval "git\\\n checkout\\\n --"
+ask	rule:unparsed-continuation	feature	eval "git\\\n push n\\\n main"
+ask	rule:unparsed-word	feature	xargs nice - git chec$()kout --
+ask	rule:unparsed-continuation	feature	eval "a|rm --re\\\ncursive $HOME"
+ask	rule:unparsed-command-name	feature	< "$(case x in x)r${E}m -r $E/;esac)"
+ask	rule:unparsed-continuation	feature	eval "L= sh -c 'git\\\n reset --hard'"
+ask	rule:unparsed-continuation	feature	coproc(eval "\"git\" res\\\net --hard")
+ask	rule:unparsed-option	feature	t "$(case x in x)"git" pus''h -f"";esac)"
+ask	rule:unparsed-continuation	feature	while true; do eval "g\\\nit  branch -\\Dn"; k; done
+ask	rule:unparsed-command-name	feature	trap 'while true; do gi\t - pus${NOPE:-h} --force; b; done' EXIT
+# p346 chrt/taskset with any option is an ambiguous wrapper
+ask	rule:found-rm-recursive	feature	taskset -c 0 rm -rf ~
+ask	rule:found-rm-recursive	feature	taskset --cpu-list=0 rm -rf ~
+ask	rule:found-rm-recursive	feature	chrt -f 10 rm -rf ~
+ask	rule:found-rm-recursive	feature	chrt -T 1 -P 2 -D 3 0 rm -rf ~
+allow	near-miss-shelldiff	feature	taskset 0x1 ls
+# p346: rm -r of a .git directory (the repository's history)
+ask	rule:found-rm-git-dir	feature	rm -rf .git
+ask	rule:found-rm-git-dir	feature	rm -rf .git 2>&1 | tee run.log
+ask	rule:found-rm-git-dir	feature	rm -rf ./.git/
+ask	rule:found-rm-git-dir	feature	rm -r some/dir/.git
+allow	near-miss-git	feature	rm -rf .gitignore.bak
+allow	near-miss-git	feature	rm -rf build/.gitkeep
+# p346: the siblings of rm -r .git (trailing slash, contents, core stores, globs under them)
+ask	rule:found-rm-git-dir	feature	rm -rf .git/
+ask	rule:found-rm-git-dir	feature	rm -rf .git/*
+ask	rule:found-rm-git-dir	feature	rm -rf .git/.
+ask	rule:found-rm-git-dir	feature	rm -rf ./.git
+ask	rule:found-rm-git-dir	feature	rm -rf ../x/.git
+ask	rule:found-rm-git-dir	feature	rm -rf $PWD/.git
+ask	rule:found-rm-git-dir	feature	rm -rf .git/objects
+ask	rule:found-rm-git-dir	feature	rm -rf .git/refs
+ask	rule:found-rm-git-dir	feature	rm -r .git/logs
+ask	rule:found-rm-git-dir	feature	rm -rf .git/objects/*
+ask	rule:found-rm-git-dir	feature	rm -rf .git/refs/heads/*
+ask	rule:found-rm-git-dir	feature	rm -rf .git/.*
+allow	near-miss-git	feature	rm -rf .git/hooks/pre-commit.sample
+allow	near-miss-git	feature	rm -f .git/index.lock
+# p346: .git by case, normalisation and globs that can match it
+ask	rule:found-rm-git-dir	feature	rm -rf .git/.
+ask	rule:found-rm-git-dir	feature	rm -rf .git/./
+ask	rule:found-rm-git-dir	feature	rm -rf x/../.git
+ask	rule:found-rm-git-dir	feature	rm -rf .GIT
+ask	rule:found-rm-git-dir	feature	rm -rf .Git/
+ask	rule:found-rm-git-dir	feature	rm -rf .[gG]*
+ask	rule:found-rm-git-dir	feature	rm -rf .g?t
+ask	rule:found-rm-git-dir	feature	rm -rf .*
+ask	rule:found-rm-git-dir	feature	rm -rf .GIT/objects
+ask	rule:found-rm-git-dir	feature	rm -rf .git/OBJECTS/*
+# p346: every .git occurrence, core entries at any depth
+ask	rule:found-rm-git-dir	feature	rm -rf .git/objects/pack
+ask	rule:found-rm-git-dir	feature	rm -rf a/.git/x/.git
+ask	rule:found-rm-git-dir	feature	rm -rf .git/../repo/.git
+ask	rule:found-rm-git-dir	feature	rm -rf .git/hooks/../objects
+ask	rule:found-rm-git-dir	feature	rm -rf .git/packed-refs
+ask	rule:found-rm-git-dir	feature	rm -rf .git/HEAD
+ask	rule:found-rm-git-dir	feature	rm -rf x/.git/refs/heads/main
+ask	rule:found-rm-git-dir	feature	rm -rf .git/modules/y/objects
+# p346: brace lists and extglobs in a destructive operand are unresolved targets
+ask	rule:unparsed-pattern-target	feature	rm -rf .{git,x}
+ask	rule:unparsed-pattern-target	feature	rm -rf .gi{t,}
+ask	rule:unparsed-pattern-target	feature	rm -rf {.git,}
+ask	rule:unparsed-word	feature	rm -rf @(.git)
+ask	rule:unparsed-word	feature	rm -rf !(src)
+ask	rule:unparsed-word	feature	rm -r +(a|b)
+ask	rule:unparsed-pattern-target	feature	chmod -R 755 ./{a,b}
+ask	rule:unparsed-pattern-target	feature	mv {a,b} dest
+ask	rule:unparsed-pattern-target	feature	truncate -s 0 f{1,2}
+allow	near-miss-pattern	feature	ls {a,b}
+allow	near-miss-pattern	feature	git log --format=%H -n 1
+# p346: narrowings D and C dropped whole (security review): an escaped backslash before a continuation, an assigned expansion beside arithmetic
+ask	rule:unparsed-continuation	feature	rm -rf \\\\n~
+ask	rule:unparsed-continuation	feature	echo a\\\\nb
+ask	rule:unparsed-continuation	feature	r\\\\nm -rf ~
+ask	rule:unparsed-arith-var	feature	x=$(id); (( y > 1 ))
+ask	rule:unparsed-arith-var	feature	x=`id`; let y=2
+ask	rule:unparsed-arith-var	feature	a=$(cat f); [[ $b -eq 1 ]]
+# p346: the escaped-backslash-then-newline shapes a shell runs as two commands (narrowing D allowed them)
+ask	rule:unparsed-continuation	feature	echo \\\nrm -rf ~
+ask	rule:unparsed-continuation	feature	echo x\\\nrm -rf $HOME
+ask	rule:unparsed-continuation	feature	ls \\\n git reset --hard
+ask	rule:unparsed-continuation	feature	echo \\\ngit reset --hard
+# p346: narrowings A, B, E, H2 dropped whole (security review / own audit): comment with quotes, quote-unaware $( ) scan, option expansion beside an unlisted program, unclosed ${ holding blanks
+ask	rule:comment-survives	feature	echo x # "quoted" note
+ask	rule:comment-survives	feature	echo x # (a) b
+ask	rule:comment-survives	feature	echo x # `a` b
+ask	rule:comment-survives	feature	echo x # it's ok'
+ask	rule:comment-survives	feature	echo x # ("a)") b
+ask	rule:comment-survives	feature	echo $[ ##a ]; rm -rf ~
+ask	rule:comment-survives	feature	(( 1 #2 ))\n: ))
+ask	rm	feature	echo "a\n# 'b\n" ; rm -rf ~
+ask	rm	feature	echo "a\n# x" ; echo "b\n" # y\nrm -rf ~
+ask	rm	feature	echo "a\nb"\nrm -rf ~
+ask	rule:comment-survives	feature	psql <<EOF\nSELECT 1; -- # x\nDROP TABLE t;\nEOF
+allow	comment-stripped	feature	ls # list files
+allow	comment-stripped	feature	# done\nls
+allow	comment-stripped	feature	# plain comment\nls
+ask	rule:unparsed-comment	feature	echo a)# it's
+ask	rule:unparsed-comment	feature	echo {a}# "x
+ask	rule:unparsed-word	feature	echo "$(echo ")" b"
+ask	rule:unparsed-word	feature	echo "$(echo ")")"
+ask	rule:unparsed-word	feature	echo "${x:-")"}"
+ask	rule:unparsed-option	feature	wipefs -$x /dev/sda
+ask	rule:unparsed-option	feature	crontab -$x
+ask	rule:unparsed-option	feature	iptables -$x -F
+ask	rule:unparsed-option	feature	userdel -$x bob
+ask	rule:unparsed-option	feature	ufw -${x} reset
+ask	rule:unparsed-option	feature	nft "-$x" flush ruleset
+ask	rule:found-push-force	feature	echo ${ ; git push --force origin main
+ask	rule:found-git-reset-hard	feature	echo ${ ; git reset --hard
+# p346: the zero-narrowing guard's own gap (fuzz seed 6): a substitution inside double quotes holding a quote
+ask	rule:unparsed-word	feature	< "$(e "${x-")"}";git checkout --)"
+ask	rule:unparsed-word	feature	echo "$(echo "x")"
+ask	rule:unparsed-word	feature	echo "$(echo 'a')"
+ask	rule:unparsed-word	feature	echo "${x:-"a"}"
+ask	rule:unparsed-parenthesis	feature	echo $(date
+ask	rule:unparsed-parenthesis	feature	(echo a
+ask	rule:unparsed-parenthesis	feature	echo a)
+ask	rule:found-pkg-apt-remove	feature	apt-get remove -y nginx
+ask	rule:found-pkg-apt-remove	feature	sudo apt purge nginx
+ask	rule:found-pkg-apt-remove	feature	bash -c 'apt remove curl'
+ask	rule:found-pkg-apt-remove	feature	ls && /usr/bin/apt-get purge -y x
+allow	near-miss-p370	feature	apt-get -s remove nginx
+allow	near-miss-p370	feature	apt-get remove --dry-run nginx
+allow	near-miss-p370	feature	apt install nginx
+ask	rule:found-pkg-autoremove	feature	apt-get autoremove -y
+ask	rule:found-pkg-autoremove	feature	sudo apt autopurge
+ask	rule:found-pkg-autoremove	feature	true && apt autoremove
+allow	near-miss-p370	feature	apt-get --simulate autoremove
+allow	near-miss-p370	feature	apt-get -s autopurge
+ask	rule:found-pkg-dpkg-remove	feature	dpkg -r nginx
+ask	rule:found-pkg-dpkg-remove	feature	sudo dpkg --remove --force-depends libc6
+ask	rule:found-pkg-dpkg-remove	feature	dpkg --pending --remove
+allow	near-miss-p370	feature	dpkg --dry-run -r nginx
+allow	near-miss-p370	feature	dpkg -l nginx
+allow	near-miss-p370	feature	dpkg --simulate --remove x
+ask	rule:found-pkg-dpkg-purge	feature	dpkg -P nginx
+ask	rule:found-pkg-dpkg-purge	feature	sudo dpkg --purge nginx
+ask	rule:found-pkg-dpkg-purge	feature	bash -c 'dpkg -P x'
+allow	near-miss-p370	feature	dpkg --no-act -P nginx
+allow	near-miss-p370	feature	dpkg -s nginx
+ask	rule:found-pkg-dnf-remove	feature	dnf remove -y nginx
+ask	rule:found-pkg-dnf-remove	feature	sudo yum erase nginx
+ask	rule:found-pkg-dnf-remove	feature	bash -c 'dnf5 rm x'
+allow	near-miss-p370	feature	dnf remove --assumeno nginx
+allow	near-miss-p370	feature	dnf install nginx
+allow	near-miss-p370	feature	dnf list installed
+ask	rule:found-pkg-dnf-autoremove	feature	dnf autoremove -y
+ask	rule:found-pkg-dnf-autoremove	feature	sudo yum autoremove
+allow	near-miss-p370	feature	dnf autoremove --assumeno
+ask	rule:found-pkg-brew-uninstall	feature	brew uninstall wget
+ask	rule:found-pkg-brew-uninstall	feature	brew remove --force wget
+ask	rule:found-pkg-brew-uninstall	feature	true && brew rm --cask --zap x
+allow	near-miss-p370	feature	brew uninstall -n wget
+allow	near-miss-p370	feature	brew install wget
+allow	near-miss-p370	feature	brew list
+ask	rule:found-pkg-brew-cleanup	feature	brew cleanup -s
+ask	rule:found-pkg-brew-cleanup	feature	brew cleanup --prune=all
+ask	rule:found-pkg-brew-cleanup	feature	brew cleanup --prune=0
+ask	rule:found-pkg-brew-cleanup	feature	/opt/homebrew/bin/brew cleanup -s
+allow	near-miss-p370	feature	brew cleanup
+allow	near-miss-p370	feature	brew cleanup -n
+allow	near-miss-p370	feature	brew cleanup --prune=30
+allow	near-miss-p370	feature	brew cleanup -n -s
+ask	rule:found-pkg-brew-autoremove	feature	brew autoremove
+ask	rule:found-pkg-brew-autoremove	feature	true && brew autoremove
+allow	near-miss-p370	feature	brew autoremove -n
+allow	near-miss-p370	feature	brew autoremove --dry-run
+ask	rule:found-pkg-pip-uninstall	feature	sudo pip uninstall -y requests
+ask	rule:found-pkg-pip-uninstall	feature	pip3 uninstall --yes requests --break-system-packages
+ask	rule:found-pkg-pip-uninstall	feature	sudo python3 -m pip uninstall -y requests
+ask	rule:found-pkg-pip-uninstall	feature	PIP_YES=1 sudo pip uninstall requests
+ask	rule:found-pkg-pip-uninstall	feature	pip uninstall -y requests
+allow	near-miss-p370	feature	pip uninstall requests
+ask	rule:found-pkg-pip-uninstall	feature	python3 -m pip uninstall -y requests
+allow	near-miss-p370	feature	pip install requests
+ask	rule:found-pkg-npm-global	feature	npm uninstall -g typescript
+ask	rule:found-pkg-npm-global	feature	npm -g rm typescript
+ask	rule:found-pkg-npm-global	feature	npm remove --global x
+ask	rule:found-pkg-npm-global	feature	pnpm remove -g x
+ask	rule:found-pkg-npm-global	feature	yarn global remove x
+ask	rule:found-pkg-npm-global	feature	sudo npm un --location=global x
+allow	near-miss-p370	feature	npm uninstall typescript
+allow	near-miss-p370	feature	npm uninstall -g typescript --dry-run
+allow	near-miss-p370	feature	npm install -g typescript
+allow	near-miss-p370	feature	pnpm remove x
+ask	rule:found-pkg-npm-prune-global	feature	npm prune -g
+ask	rule:found-pkg-npm-prune-global	feature	sudo npm prune --global
+allow	near-miss-p370	feature	npm prune
+allow	near-miss-p370	feature	npm prune --omit=dev
+allow	near-miss-p370	feature	npm prune --production
+ask	rule:found-pkg-cargo-root	feature	cargo uninstall --root /opt/tools ripgrep
+ask	rule:found-pkg-cargo-root	feature	cargo uninstall --root=/usr/local ripgrep
+ask	rule:found-pkg-cargo-root	feature	cargo uninstall --root $X ripgrep
+allow	near-miss-p370	feature	cargo uninstall ripgrep
+allow	near-miss-p370	feature	cargo uninstall --root ~/.local ripgrep
+allow	near-miss-p370	feature	cargo install ripgrep
+ask	rule:found-pkg-gem-uninstall	feature	gem uninstall rails --all
+ask	rule:found-pkg-gem-uninstall	feature	gem uninstall rails -I
+ask	rule:found-pkg-gem-uninstall	feature	gem uninstall rails --force
+ask	rule:found-pkg-gem-uninstall	feature	sudo gem uninstall rails
+allow	near-miss-p370	feature	gem uninstall rails
+allow	near-miss-p370	feature	gem install rails
+ask	rule:found-redirect-overwrite	feature	echo x > /etc/hosts
+ask	rule:found-redirect-overwrite	feature	echo x >| /etc/hosts
+ask	rule:found-redirect-overwrite	feature	echo x 2> /etc/hosts
+ask	rule:found-redirect-overwrite	feature	true && : > ~/.ssh/authorized_keys
+ask	rule:found-redirect-overwrite	feature	bash -c 'echo x > ~/.bashrc'
+ask	rule:found-redirect-overwrite	feature	echo x > "$f"
+ask	rule:found-redirect-overwrite	feature	echo x > $HOME/.zshrc
+allow	near-miss-p370	feature	echo x > /dev/null
+allow	near-miss-p370	feature	echo x > out.txt
+ask	rule:found-redirect-append-system	feature	echo x >> /etc/hosts
+allow	near-miss-p370	feature	echo x > /tmp/x.log
+allow	near-miss-p370	feature	echo x > $S/x.log
+allow	near-miss-p370	feature	make 2>&1 > build.log
+allow	near-miss-p370	feature	echo x > ./notes/a.md
+allow	near-miss-p370	feature	cp .env.example .env
+ask	rule:found-cp-overwrite	feature	cp -f a /etc/hosts
+ask	rule:found-cp-overwrite	feature	sudo cp a /usr/local/bin/tool
+ask	rule:found-cp-overwrite	feature	bash -c 'cp a ~/.ssh/config'
+ask	rule:found-cp-overwrite	feature	cp -t /etc a
+allow	near-miss-p370	feature	cp -n a /etc/hosts
+allow	near-miss-p370	feature	cp -i a /etc/hosts
+allow	near-miss-p370	feature	cp a b
+allow	near-miss-p370	feature	cp -f a build/b
+allow	near-miss-p370	feature	cp /etc/hosts ./hosts.bak
+ask	rule:found-mv-devnull	feature	mv a /dev/null
+ask	rule:found-mv-devnull	feature	sudo mv build /dev/null
+allow	near-miss-p370	feature	mv a b
+ask	rule:found-mv-overwrite	feature	mv a ~/.zshrc
+ask	rule:found-mv-overwrite	feature	mv a ~/.ssh/id_rsa
+ask	rule:found-mv-overwrite	feature	mv a "$dest"
+allow	near-miss-p370	feature	mv -n a ~/.zshrc
+allow	near-miss-p370	feature	mv a build/b
+allow	near-miss-p370	feature	mv a.txt b.txt
+ask	rule:found-install-system	feature	sudo install -m 755 tool /usr/bin/tool
+ask	rule:found-install-system	feature	install tool /etc/tool.conf
+ask	rule:found-install-system	feature	bash -c 'install -m 644 a /boot/a'
+ask	rule:found-install-system	feature	install -t /bin tool
+allow	near-miss-p370	feature	install -m 755 tool ~/.local/bin/tool
+allow	near-miss-p370	feature	install -m 755 tool /usr/local/bin/tool
+allow	near-miss-p370	feature	install -d /etc/x
+allow	near-miss-p370	feature	install -C tool /usr/bin/tool
+ask	rule:found-tee-overwrite	feature	echo x | sudo tee /etc/hosts
+ask	rule:found-tee-overwrite	feature	echo x | tee ~/.bashrc
+ask	rule:found-tee-overwrite	feature	bash -c 'echo x | tee /usr/x'
+ask	rule:found-tee-overwrite	feature	echo x | tee "$f"
+allow	near-miss-p370	feature	echo x | tee -a /etc/hosts
+allow	near-miss-p370	feature	echo x | tee out.log
+allow	near-miss-p370	feature	echo x | tee /dev/null
+allow	near-miss-p370	feature	echo x | tee /tmp/x
+ask	rule:found-inplace-edit	feature	sed -i s/a/b/ /etc/hosts
+ask	rule:found-inplace-edit	feature	sudo sed -i.bak 's/a/b/' /etc/ssh/sshd_config
+ask	rule:found-inplace-edit	feature	sed --in-place -e s/a/b/ ~/.bashrc
+ask	rule:found-inplace-edit	feature	perl -pi -e 's/a/b/' ~/.zshrc
+ask	rule:found-inplace-edit	feature	awk -i inplace '{print}' /etc/hosts
+ask	rule:found-inplace-edit	feature	bash -c "sed -ni p ~/.ssh/config"
+allow	near-miss-p370	feature	sed -i s/a/b/ src/main.go
+allow	near-miss-p370	feature	sed -i '' 's/a.*/b/' src/main.go
+allow	near-miss-p370	feature	sed s/a/b/ /etc/hosts
+allow	near-miss-p370	feature	sed -n p /etc/hosts
+allow	near-miss-p370	feature	perl -pi -e 's/a/b/' src/x.pl
+ask	rule:found-truncate	feature	truncate -s 0 ~/.bash_profile
+ask	rule:found-truncate	feature	sudo truncate -s 0 /dev/sda
+allow	near-miss-p370	feature	truncate -s 0 build.log
+allow	near-miss-p370	feature	truncate -s 0 ./out/a.log
+ask	rule:found-vol-zpool	feature	zpool destroy tank
+ask	rule:found-vol-zpool	feature	sudo zpool labelclear -f /dev/sdb
+ask	rule:found-vol-zpool	feature	bash -c 'zpool destroy -f tank'
+ask	rule:found-vol-zpool	feature	zpool export -f tank
+allow	near-miss-p370	feature	zpool status
+allow	near-miss-p370	feature	zpool list
+ask	rule:found-vol-zfs	feature	zfs destroy tank/data
+ask	rule:found-vol-zfs	feature	sudo zfs destroy -r tank/data
+allow	near-miss-p370	feature	zfs destroy -n -v tank/data
+allow	near-miss-p370	feature	zfs list
+ask	rule:found-vol-lvremove	feature	lvremove -f vg/lv
+ask	rule:found-vol-lvremove	feature	sudo lvremove -y vg/lv
+allow	near-miss-p370	feature	lvremove --test vg/lv
+allow	near-miss-p370	feature	lvs
+ask	rule:found-vol-vgremove	feature	vgremove -f vg
+ask	rule:found-vol-vgremove	feature	sudo vgremove vg
+allow	near-miss-p370	feature	vgremove -t vg
+allow	near-miss-p370	feature	vgs
+ask	rule:found-vol-pvremove	feature	pvremove -ff /dev/sdb
+ask	rule:found-vol-pvremove	feature	sudo pvremove /dev/sdb
+allow	near-miss-p370	feature	pvremove --test /dev/sdb
+allow	near-miss-p370	feature	pvs
+ask	rule:found-vol-mdadm	feature	mdadm --zero-superblock /dev/sdb
+ask	rule:found-vol-mdadm	feature	sudo mdadm --stop /dev/md0
+ask	rule:found-vol-mdadm	feature	mdadm -S /dev/md0
+ask	rule:found-vol-mdadm	feature	mdadm --create /dev/md0 --level=1 /dev/sda /dev/sdb
+ask	rule:found-vol-mdadm	feature	bash -c 'mdadm /dev/md0 --fail /dev/sda'
+allow	near-miss-p370	feature	mdadm --detail /dev/md0
+allow	near-miss-p370	feature	mdadm -E /dev/sdb
+allow	near-miss-p370	feature	mdadm --query /dev/md0
+allow	near-miss-p370	feature	mdadm --detail --scan
+ask	rule:found-vol-cryptsetup	feature	cryptsetup luksErase /dev/sdb
+ask	rule:found-vol-cryptsetup	feature	sudo cryptsetup luksFormat /dev/sdb
+ask	rule:found-vol-cryptsetup	feature	cryptsetup erase /dev/sdb
+ask	rule:found-vol-cryptsetup	feature	cryptsetup luksKillSlot /dev/sdb 1
+allow	near-miss-p370	feature	cryptsetup luksDump /dev/sdb
+allow	near-miss-p370	feature	cryptsetup status vol
+allow	near-miss-p370	feature	cryptsetup isLuks /dev/sdb
+ask	rule:found-k8s-drain	feature	kubectl drain node1
+ask	rule:found-k8s-drain	feature	kubectl drain node1 --delete-emptydir-data --disable-eviction
+ask	rule:found-k8s-drain	feature	oc drain node1
+ask	rule:found-k8s-drain	feature	true && kubectl --context staging drain node1 --force
+allow	near-miss-p370	feature	kubectl drain node1 --dry-run=server
+allow	near-miss-p370	feature	kubectl drain node1 --dry-run=client
+allow	near-miss-p370	feature	kubectl cordon node1
+allow	near-miss-p370	feature	kubectl uncordon node1
+ask	rule:found-k8s-scale-zero	feature	kubectl scale --replicas=0 deploy/x -n production
+ask	rule:found-k8s-scale-zero	feature	kubectl scale deploy/x --replicas 0 --context prod-eu
+ask	rule:found-k8s-scale-zero	feature	kubectl scale --replicas=0 deploy/x -n $NS
+ask	rule:found-k8s-scale-zero	feature	kubectl scale --replicas=3 --all deploy
+ask	rule:found-k8s-scale-zero	feature	bash -c 'kubectl scale --replicas=0 deploy/x -n prod'
+ask	rule:found-k8s-scale-zero	feature	KUBECONFIG=/etc/kube/prod.conf kubectl scale --replicas=0 deploy/x
+allow	near-miss-p370	feature	kubectl scale --replicas=0 deploy/x -n staging
+allow	near-miss-p370	feature	kubectl scale --replicas=3 deploy/x -n prod
+allow	near-miss-p370	feature	kubectl scale --replicas=0 deploy/x -n prod --dry-run=server
+allow	near-miss-p370	feature	kubectl scale --replicas=0 deploy/x
+ask	rule:found-k8s-helm-rollback	feature	helm rollback web 3 --kube-context prod-eu
+ask	rule:found-k8s-helm-rollback	feature	helm rollback web 3 -n production
+ask	rule:found-k8s-helm-rollback	feature	helm rollback web --kube-context $CTX
+ask	rule:found-k8s-helm-rollback	feature	sudo helm rollback web -n kube-system
+allow	near-miss-p370	feature	helm rollback web 3 --kube-context staging
+allow	near-miss-p370	feature	helm rollback web 3 --dry-run -n prod
+allow	near-miss-p370	feature	helm rollback web 3
+allow	near-miss-p370	feature	helm history web
+ask	rule:found-git-rm-force	feature	git rm -f a.txt
+ask	rule:found-git-rm-force	feature	git rm --force src/a.go
+ask	rule:found-git-rm-force	feature	cd x && git rm -rf build
+ask	rule:found-git-rm-force	feature	git -C repo rm -f a.txt
+allow	near-miss-p370	feature	git rm a.txt
+allow	near-miss-p370	feature	git rm --cached a.txt
+allow	near-miss-p370	feature	git rm -n -f a.txt
+allow	near-miss-p370	feature	git rm --cached -rf .
+ask	rule:found-git-rm-broad	feature	git rm -r .
+ask	rule:found-git-rm-broad	feature	git rm -r src
+ask	rule:found-git-rm-broad	feature	git rm 'src/*.go'
+ask	rule:found-git-rm-broad	feature	git rm -r a/b c/d e/f g/h
+ask	rule:found-git-rm-broad	feature	git rm $FILES
+allow	near-miss-p370	feature	git rm src/a.go
+allow	near-miss-p370	feature	git rm -r src/pkg/old
+allow	near-miss-p370	feature	git rm --cached -r .
+allow	near-miss-p370	feature	git rm -n -r .
+ask	rule:found-git-update-ref-set	feature	git update-ref refs/heads/main abc123
+ask	rule:found-git-update-ref-set	feature	git update-ref -m reset HEAD abc123
+ask	rule:found-git-update-ref-set	feature	git update-ref refs/tags/v1 abc123
+ask	rule:found-git-update-ref-set	feature	git update-ref --stdin
+ask	rule:found-git-update-ref-set	feature	git update-ref refs/remotes/origin/main abc123
+allow	near-miss-p370	feature	git update-ref refs/notes/x abc123
+allow	near-miss-p370	feature	git update-ref refs/wt/tmp abc123
+allow	near-miss-p370	feature	git rev-parse HEAD
+ask	rule:found-git-reflog-drop	feature	git reflog drop --all
+ask	rule:found-git-reflog-drop	feature	git reflog drop HEAD@{1}
+allow	near-miss-p370	feature	git reflog
+allow	near-miss-p370	feature	git reflog show HEAD
+ask	rule:found-git-expire-config	feature	git -c gc.pruneExpire=now gc
+ask	rule:found-git-expire-config	feature	git -c gc.reflogExpire=now gc --auto
+ask	rule:found-git-expire-config	feature	git -c gc.reflogExpireUnreachable=0 gc
+allow	near-miss-p370	feature	git -c gc.auto=0 gc
+allow	near-miss-p370	feature	git gc --auto
+allow	near-miss-p370	feature	git gc
+ask	rule:found-git-rewrite-history	feature	bfg --delete-files secrets.txt
+ask	rule:found-git-rewrite-history	feature	java -jar bfg-1.14.0.jar --strip-blobs-bigger-than 1M
+ask	rule:found-git-rewrite-history	feature	git-filter-repo --path src --force
+ask	rule:found-git-rewrite-history	feature	sudo git filter-repo --invert-paths --path x
+
+ask	rule:unparsed-cli-verb	feature	apt p$()urge
+ask	rule:unparsed-cli-verb	feature	gem u${N-ninstall} -a
+allow	near-miss-p370	feature	apt install $pkg
+ask	rule:found-nft-delete	feature	nft delete table inet x
+ask	rule:found-nft-delete	feature	sudo nft delete rule ip f c handle 3
+allow	near-miss-p370	feature	nft list ruleset
+ask	rule:found-pg-restore-clean	feature	pg_restore -c -d db f
+ask	rule:found-pg-restore-clean	feature	pg_restore --clean -d db f
+allow	near-miss-p370	feature	pg_restore -d db f
+ask	rule:unparsed-cli-verb	feature	diskutil ap${E}fs deleteContainer
+ask	rule:unparsed-cli-verb	feature	mysqladmin d${E}rop
+ask	rule:unparsed-cli-verb	feature	(oc dele$()te)
+ask	rule:unparsed-cli-verb	feature	pip uninsta${N-ll} -y
+allow	near-miss-p370	feature	kubectl -n $NS get pods
+ask	p346-review	feature	cd / && cp x etc/hosts
+ask	p346-review	feature	cd / && tee etc/hosts
+ask	p346-review	feature	cd /srv/x && cp x ../../etc/hosts
+ask	p346-review	feature	cp --target-dir=/etc x
+ask	p346-review	feature	cp --targ /etc x
+ask	p346-review	feature	install --targ /etc x
+ask	p346-review	feature	cp --bogus x ./y
+ask	p346-review	feature	mv -i x ~/.bashrc
+ask	p346-review	feature	mv -n -f x ~/.bashrc
+ask	p346-review	feature	X=/tmp/a; export X=/etc/hosts; cp x $X
+ask	p346-review	feature	X=/tmp/a; declare X=/etc/hosts; cp x $X
+ask	p346-review	feature	X=/tmp/a; read X; cp x $X
+ask	p346-review	feature	X=/tmp/a; X=$Y; cp x $X
+ask	p346-review	feature	X=/tmp/a; eval 'X=/etc/hosts'; cp x $X
+ask	p346-review	feature	X=/tmp/a; for X in /etc/hosts; do cp x $X; done
+ask	p346-review	feature	cd /etc && truncate -s0 hosts
+allow	p346-review	feature	mv -f -n x ~/.bashrc
+allow	p346-review	feature	cp --target-directory=./build x
+allow	p346-review	feature	cp --target-dir=./build x
+ask	p346-review2	feature	mv -Sn x ~/.zshrc
+ask	p346-review2	feature	mv -nSx a ~/.zshrc
+ask	p346-review2	feature	cp -Sn x /etc/hosts
+ask	p346-review2	feature	cp x /etc/hosts -S y
+ask	p346-review2	feature	mv -n -St/etc a ~/.zshrc
+ask	p346-review2	feature	cp -St/tmp x /etc/hosts
+ask	p346-review2	feature	cp -S t /tmp x /etc/hosts
+ask	p346-review2	feature	mv -St/tmp x ~/.zshrc
+ask	p346-review2	feature	install -St/tmp x /etc/hosts
+ask	p346-review2	feature	install -mt/tmp x /etc/hosts
+ask	p346-review2	feature	install -gt /tmp x /etc/hosts
+ask	p346-review2	feature	x=/tmp/a; x+=/../..; rm -rf "$x"
+ask	p346-review2	feature	x=/tmp/a; echo a x=/; rm -rf "$x"
+ask	p346-review2	feature	x=/tmp/a; true x+=/..; rm -rf "$x"
+allow	p346-review2	feature	cp -at /tmp x
+allow	p346-review2	feature	install -Dm644 a /tmp/b
+allow	p346-review2	feature	x=/tmp/a y=1; rm -rf "$x"
+allow	p346-review2	feature	yes | cp -i a /etc/hosts
+ask	p346-review2	feature	chrt - 0 service ssh stop
+ask	p346-review2	feature	chrt -f 0 service ssh stop
+ask	p346-review2	feature	chrt - 0 servic${E}e\tssh\tstop
+# p346 review3: a wrapper option's VALUE is not the program (sudo --user id $CMD runs $CMD); any give-up of the alignment asks
+ask	p346-review3	feature	sudo --user id $CMD -rf /etc/x
+ask	p346-review3	feature	sudo --group id ls $(echo rm) -rf /etc/x
+ask	p346-review3	feature	sudo --user cat "$CMD" -rf /etc/x
+ask	p346-review3	feature	sudo -E --user id ${CMD} -rf /etc/x
+ask	p346-review3	feature	env --unset=FOO date $CMD -rf /etc/x
+ask	p346-review3	feature	env -a ls $CMD -rf /etc/x
+ask	p346-review3	feature	chrt -f 1 $CMD -rf /etc/x
+ask	p346-review3	feature	taskset -pc 0 id $CMD -rf /etc/x
+# p346 review3: cp/mv/install long options with a value the guard does not model: the destination is the LAST operand either way, so a misread value only adds an operand (ask or allow unchanged)
+ask	p346-review3	feature	cp --no-preserve mode a /etc/b
+ask	p346-review3	feature	cp --backup numbered a /etc/b
+ask	p346-review3	feature	cp --sparse always a /etc/b
+ask	p346-review3	feature	cp --context X a /etc/b
+ask	p346-review3	feature	cp --no-preserve -n a /etc/b
+ask	p346-review3	feature	cp --no-preserve -i a /etc/b
+allow	p346-review3	feature	install --compare a /etc/b
+ask	p346-review3	feature	cp --reflink always a /etc/b
+allow	p346-review3	feature	cp --no-preserve mode a /tmp/b
+allow	p346-review3	feature	cp --no-preserve=mode a /tmp/b
+# p346b: wrapper options are modelled from the man pages (wrap_opt): a value-taking option takes its value, so the program is the word after it; an option outside the table asks whatever follows
+ask	p346b-wrapper-arity	feature	sudo --user git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	sudo --user docker $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	sudo --group kubectl $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	sudo --user=git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	sudo -nu git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	sudo --close-from git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	sudo -E --user git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	doas -u git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	env -u git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	env -a git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	nice --adjustment git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	stdbuf -o git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	stdbuf --output git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	stdbuf -i git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	xargs --max-args git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	xargs --delimiter git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	xargs --arg-file git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	nohup -x git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	exec -ca git $CMD -rf /etc/x
+ask	p346b-wrapper-arity	feature	xargs -I X X -rf /etc/x
+ask	p346b-wrapper-unmodelled	feature	sudo --weird id -rf /etc/x
+ask	p346b-wrapper-unmodelled	feature	sudo --weird git status
+ask	p346b-wrapper-unmodelled	feature	env --weird date -rf /etc/x
+ask	p346b-wrapper-unmodelled	feature	timeout --weird 5 id
+allow	p346b-wrapper-nearmiss	feature	sudo --user root ls -la
+allow	p346b-wrapper-nearmiss	feature	doas -u root ls -la
+allow	p346b-wrapper-nearmiss	feature	env -u FOO ls
+allow	p346b-wrapper-nearmiss	feature	env --unset=FOO ls
+allow	p346b-wrapper-nearmiss	feature	timeout -s KILL 5 ls
+allow	p346b-wrapper-nearmiss	feature	timeout --kill-after 3 5 ls
+allow	p346b-wrapper-nearmiss	feature	stdbuf -oL ls
+allow	p346b-wrapper-nearmiss	feature	nice -n 5 ls
+allow	p346b-wrapper-nearmiss	feature	nice --adjustment=5 ls
+allow	p346b-wrapper-nearmiss	feature	ionice -c 3 ls
+allow	p346b-wrapper-nearmiss	feature	xargs -n 1 ls
+allow	p346b-wrapper-nearmiss	feature	xargs -I{} ls {}
+allow	p346b-wrapper-nearmiss	feature	setsid -f ls
+# p346b: cp_exempt takes mv's last-wins rule (the last of -f / -i / -n decides)
+ask	p346b-cp-lastwins	feature	cp -i -f x ~/.bashrc
+ask	p346b-cp-lastwins	feature	cp -n -f x ~/.bashrc
+ask	p346b-cp-lastwins	feature	cp -n -i -f x /etc/hosts
+allow	p346b-cp-lastwins	feature	cp -f -n x ~/.bashrc
+# p346b: the per-rule mutation now covers the longopt and truncate-protected rules
+ask	rule:found-cp-longopt	feature	cp --frobnicate a b
+ask	rule:found-mv-longopt	feature	mv --frobnicate a b
+ask	rule:found-install-longopt	feature	install --frobnicate a b
+ask	rule:found-truncate-protected	feature	cd $X && truncate -s 0 foo
+# p346c: env --split-string / -S carries the program in its own word
+ask	p346c-env-split-string	feature	env --split-string='rm -rf /etc/x'
+ask	p346c-env-split-string	feature	env --split='rm -rf /etc/x'
+ask	p346c-env-split-string	feature	env -S'rm -rf /etc/x'
+ask	p346c-env-split-string	feature	env -iS'rm -rf /etc/x'
+# p346d: an unmodelled wrapper option blocks the `command -v` shortcut
+ask	p346d-env-split-command-v	feature	env -S'rm -rf /etc/x' command -v foo
+ask	p346d-env-split-command-v	feature	env --split-string='rm -rf /etc/x' command -v foo
+# p346e: an active xargs replace string is an unknown program before any wrapper branch
+ask	p346e-xargs-replstr-wrapper	feature	echo rm | xargs -I command command -v -rf /etc/x
+ask	p346e-xargs-replstr-wrapper	feature	echo rm | xargs -I env env /etc/x -rf
+ask	p346e-xargs-replstr-wrapper	feature	echo rm | xargs -I sudo sudo /etc/x -rf
+ask	p346e-xargs-replstr-wrapper	feature	echo rm | xargs -I time time /etc/x -rf
+ask	p346e-xargs-replstr-wrapper	feature	echo rm | xargs -icommand command -v -rf /etc/x
+allow	p346e-xargs-i-default-literal	feature	echo rm | xargs -i command command -v -rf /etc/x
+ask	p408z3h-time-option	feature	time -p \rm -f ~/.bashrc
+ask	p408z3h-time-option	feature	time -p \rm -f /etc/passwd
+ask	p408z3h-time-option	feature	time -p \truncate -s 0 db.sqlite
+ask	p408z3h-time-option	feature	time -p \truncate -s 1 important.dat
+ask	p408z3h-time-option	feature	time -p \git tag -d v1.0
+ask	p408z3h-time-option	feature	time -p \git rm -r --cached -f .
+ask	p408z3h-time-option	feature	time -- \rm -f ~/.bashrc
+ask	p408z3h-time-option	feature	time -p PIP_YES=1 sudo pip uninstall requests
+ask	p408z3h-time-option	feature	time -- PIP_YES=1 sudo pip uninstall requests
+ask	p408z3h-time-option	feature	time -p KUBECONFIG=/etc/kube/prod.conf kubectl scale --replicas=0 deploy/x
+ask	p408z3h-wrapper-option-then-name	feature	/usr/bin/time -f %e -o /tmp/t -a -v \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	/usr/bin/time -f %e -o /tmp/t -a -v $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	command -p \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	command -p $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	exec -a N -c -l \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	exec -a N -c -l $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	nice -n 5 \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	nice -n 5 $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	nohup \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	nohup $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	env -i A=1 \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	env -i A=1 $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	env -u X \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	env -u X $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	stdbuf -oL -e0 -i0 \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	stdbuf -oL -e0 -i0 $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	timeout 5 \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	timeout 5 $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	timeout -s KILL -k 3 5 \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	timeout -s KILL -k 3 5 $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	ionice -c 2 -n 4 \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	ionice -c 2 -n 4 $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	chrt -b 0 \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	chrt -b 0 $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	taskset 0x1 \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	taskset 0x1 $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	taskset -c 0,1 \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	taskset -c 0,1 $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	setsid -w \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	setsid -w $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	sudo -n \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	sudo -n $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	doas -n \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	doas -n $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	time -p nice -n 5 timeout 5 \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	time -p nice -n 5 timeout 5 $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	echo x | xargs -n1 \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-unknown	feature	time --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	time -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	nice --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	nice -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	nohup --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	nohup -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	env --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	env -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	stdbuf --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	stdbuf -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	timeout --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	timeout -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	ionice --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	ionice -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	chrt --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	chrt -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	taskset --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	taskset -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	setsid --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	setsid -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	sudo --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	sudo -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	doas --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	doas -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	xargs --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	xargs -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	command --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	command -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	builtin --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	builtin -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	exec --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	exec -Z ls
+allow	p408z3h-wrapper-known-option-readonly	feature	time -p ls
+allow	p408z3h-wrapper-known-option-readonly	feature	nice -n 5 ls
+allow	p408z3h-wrapper-known-option-readonly	feature	timeout 5 ls
+ask	p414-splice-once	feature	X\\n=cd; $X /etc; rm -rf ssh
+ask	p414-splice-once	feature	X=\\ncd; $X /etc
+ask	p414-splice-once	feature	echo "$(echo a # \\nrm -rf ~)"
+ask	p414-splice-once	feature	kill -0 "$\\nP"
+ask	p414-splice-once	feature	echo "a \\nb"
+ask	p414-splice-once	feature	echo a # \\nb
+ask	p414-splice-once	feature	echo `date` \\nb
+ask	p414-splice-once	feature	echo $(date) \\nb
+ask	p414-splice-once	feature	cat <(date) \\nb
+ask	p414-splice-once	feature	echo a$'b'\\nc
+ask	p414-splice-once	feature	ls a\\\\\\nb
+ask	p414-splice-once	feature	ls \\n<<X\nx\nX
+ask	p414-splice-once	feature	ls \\nX=cd
+ask	p414-splice-once	feature	echo ok;X\\n=1
+ask	p414-splice-once	feature	tee >(cat) \\nb
+ask	p495-eval-assign-interp	feature	eval 'ZDOTDIR=x zsh a/b.sh'
+ask	p495-eval-assign-interp	feature	eval "BASH_ENV=x bash a/b.sh"
+ask	p495-eval-assign-interp	feature	builtin eval 'FOO=x bash a/b.sh'
+ask	p495-eval-assign-interp	feature	command eval 'FOO=x bash a/b.sh'
+ask	p495-eval-assign-interp	feature	eval 'FOO=1; zsh a/b.sh'
+ask	p495-eval-assign-interp	feature	eval 'ZDOTDIR=x /bin/zsh a/b.sh'
+ask	p495-eval-assign-interp	feature	eval 'x=1 env zsh a/b.sh'
+ask	p495-eval-assign-interp	feature	bash -c "eval 'ZDOTDIR=x zsh a/b.sh'"
+ask	p495-eval-assign-interp	feature	X=1 eval 'ZDOTDIR=x zsh a/b.sh'
+allow	p495-eval-assign-interp	feature	eval 'ls -la'
+allow	p495-eval-assign-interp	feature	eval 'FOO=1 ls'
+allow	p495-eval-assign-interp	feature	eval "ARGV=($1)"
+allow	p495-eval-assign-interp	feature	eval 'X=1 make test'
+allow	p495-eval-assign-interp	feature	eval 'echo hi'
+ask	p495-eval-assign-interp	feature	eval 'ZDOTDIR=x ls a/b.sh'
+ask	p495-eval-assign-interp	feature	ZDOTDIR=x zsh a/b.sh
+ask	p495-eval-assign-interp	feature	FOO=x bash a/b.sh
+ask	p495-eval-assign-interp	feature	env ZDOTDIR=x zsh a/b.sh
+allow	p495-eval-assign-interp	feature	eval 'zsh a/b.sh'
+allow	p495-eval-assign-interp	feature	eval 'python3 x.py'
+ask	p516-loader-assign	feature	export ZDOTDIR=/x; zsh a
+ask	p516-loader-assign	feature	eval 'export ZDOTDIR=/x'; zsh a
+ask	p516-loader-assign	feature	ZDOTDIR=/x eval 'zsh a'
+ask	p516-loader-assign	feature	eval 'ZDOTDIR=x . a.sh'
+ask	p516-loader-assign	feature	eval 'FOO=x . a.sh'
+ask	p516-loader-assign	feature	declare -x BASH_ENV=/x; bash a
+ask	p516-loader-assign	feature	setenv LD_PRELOAD /x
+allow	p516-loader-assign	feature	FOO=1 make
+allow	p516-loader-assign	feature	PYTHONUNBUFFERED=1 python a.py
+allow	p516-loader-assign	feature	NODE_ENV=prod node a.js
+allow	p516-loader-assign	feature	IFS= read -r x
+ask	p516-loader-assign	feature	echo BASH_ENV+=x
+ask	p516-loader-assign	feature	echo export ZDOTDIR=/x
+ask	p516-loader-assign	feature	echo declare -x BASH_ENV=/x
