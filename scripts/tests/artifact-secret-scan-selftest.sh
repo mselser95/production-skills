@@ -88,8 +88,10 @@ check "every upload-artifact step is preceded by a scan of its exact paths and g
 # mutations of the workflow copy: the wiring check must go RED on each
 sed "s/steps\.[a-z-]*\.outcome == 'success'/true/" "$WF" > "$T/m1.yaml"
 python3 -I "$T/wire.py" "$T/m1.yaml" >/dev/null 2>&1; [[ $? == 1 ]]; check "MUTATION upload no longer gated on the scan: wiring check RED" $?
+python3 -I "$T/wire.py" "$T/m1.yaml" >/dev/null 2>&1; [[ $? == 1 ]] && echo "MUTATION-RED: upload-ungated"
 sed 's#scripts/artifact-secret-scan.sh#scripts/true.sh#' "$WF" > "$T/m2.yaml"
 python3 -I "$T/wire.py" "$T/m2.yaml" >/dev/null 2>&1; [[ $? == 1 ]]; check "MUTATION scan step removed from before the uploads: wiring check RED" $?
+python3 -I "$T/wire.py" "$T/m2.yaml" >/dev/null 2>&1; [[ $? == 1 ]] && echo "MUTATION-RED: scan-step-removed"
 
 echo "artifact-secret-scan-selftest: $n ok, $fail failed"
 [[ $fail == 0 ]]

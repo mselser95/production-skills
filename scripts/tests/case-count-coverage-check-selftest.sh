@@ -37,6 +37,7 @@ mut() { # name sed-expr fixture-setup
   cp "$chk" "$S/m.sh"; sed -i.b "$2" "$S/m.sh"; cmp -s "$chk" "$S/m.sh" && { fail=$((fail+1)); echo "FAIL mutation $1 did not change the script"; return; }
   mk; eval "$3"; bash "$S/m.sh" --suites "$S/suites" --baseline "$S/base" --exempt "$S/ex" >"$S/o" 2>&1; rc=$?
   if [[ $rc -eq 1 ]]; then fail=$((fail+1)); echo "FAIL mutation $1 still RED (rule inert)"; else ok=$((ok+1)); fi
+  [[ $rc -ne 1 ]] && echo "MUTATION-RED: $1"
 }
 mut no-row 's/else { print "FAIL NO-ROW \(.*\); bad++ } }$/else { print "x"; } }/' 'printf "a/new-selftest.sh\n" >>"$S/suites"'
 mut zero-cases 's/(reason required)"; bad++ }$/(reason required)" }/' 'sed -i.b "s/| 2 |/| 0 |/" "$S/base"'

@@ -38,6 +38,7 @@ if [ "${1:-}" = --mutations ]; then
     chmod +x "$W/s.sh"
     out=$(CI_STATUS_SUBJECT="$W/s.sh" bash "$SELF" 2>&1); rc=$?
     if [ "$rc" -ne 0 ]; then red=$((red + 1)); echo "RED   $m: $(printf '%s\n' "$out" | grep -m1 '^FAIL')"
+    echo "MUTATION-RED: $m"
     else green=$((green + 1)); echo "GREEN $m (the suite did not notice)"; fi
   done
   echo "$red RED, $green not RED"
