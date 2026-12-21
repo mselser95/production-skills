@@ -543,55 +543,57 @@ _DECL_WORDS = frozenset(("export", "declare", "typeset", "readonly", "local"))
 
 
 def track_assignments(seg, env):
-    """p408v: (1) a literal assignment made through `export` / `declare` / `typeset` / `readonly` / `local` is recorded in the same env map as a plain `X=v` (forget_rebound popped it before), so
-    `export D=/etc; chmod 000 $D/passwd` is judged by value. (2) CTX["rt"]: the names this command line assigns from something the guard cannot read (a `$` or a backtick in the value, `read`, `mapfile`,
-    `getopts`, `for` / `select`, `printf -v`); a literal assignment takes the name out again."""
+    """p408v: (1) a literal assignment through `export` / `readonly` (and `declare` / `typeset` outside a function body) whose options are all in {-x, -r, -g} is recorded in the env map `X=v` uses, so
+    it is judged by value; with any other option (-n nameref, -i, -l, -u, -a, -A, -T, a bundle, `--`), in a function body, or with `local`, the name is unknown for the rest of the line. (2) CTX["rt"]: names
+    the command line assigns from something the guard cannot read. BLUNT: a segment with a rebinding word ANYWHERE (read / mapfile / readarray / getopts / for / select / printf -v / a declare-family word
+    behind a loop keyword or wrapper) puts every identifier after it in; so does any assignment word (`NAME+=`, `NAME[i]=`, a value with `$` or a backtick, one that is not at the start of the segment)
+    that is not a proven literal."""
     rt = CTX.setdefault("rt", set())
     words = [t for t in seg if isinstance(t, str)]
     lead = 0
+    proven = set()
     while lead < len(words) and ASSIGN_PLAIN_RE.match(words[lead]):
         name, _, val = words[lead].partition("=")
-        if val and "$" not in val and "`" not in val:
+        if val and "$" not in val and "`" not in val and not val.startswith("("):
             rt.discard(name)
-        elif val:
-            rt.add(name)
+            proven.add(lead)
         lead += 1
     rest = words[lead:]
-    if not rest:
-        return
-    head = base(rest[0])
-    if head in _DECL_WORDS:
-        for t in rest[1:]:
-            m = ASSIGN_PLAIN_RE.match(t)
+    decl = base(rest[0]) if rest else ""
+    if decl in _DECL_WORDS:
+        opts = [t for t in rest[1:] if t[:1] in "-+" and not ASSIGN_PLAIN_RE.match(t)]
+        ok = all(o in ("-x", "-r", "-g") for o in opts) and (decl in ("export", "readonly") or (decl in ("declare", "typeset") and not CTX.get("fn")))
+        for k, t in enumerate(rest[1:], lead + 1):
+            m = re.match(r"([A-Za-z_]\w*)(?:=(.*))?\Z", t, re.S)
             if not m:
                 continue
-            name, _, val = t.partition("=")
-            if val and "$" not in val and "`" not in val and not val.startswith("("):
+            name, val = m.group(1), m.group(2)
+            if ok and val and "$" not in val and "`" not in val and not val.startswith("(") and "=" not in t[:0]:
                 env[name] = val
                 rt.discard(name)
-            else:
+                proven.add(k)
+            elif val is not None or not ok:
                 env.pop(name, None)
-                if val:
-                    rt.add(name)
-    elif head in ("for", "select") and len(rest) > 1:
-        rt.add(rest[1])
-    elif head in ("read", "mapfile", "readarray", "getopts"):
-        skip = False
-        names = []
-        for t in rest[1:]:
-            if skip:
-                skip = False
-            elif t in ("-p", "-u", "-n", "-N", "-d", "-t", "-C", "-c", "-s", "-O"):
-                skip = True
-            elif not t.startswith("-"):
-                names.append(t)
-        if head == "getopts":
-            names = names[1:2]
-        rt.update(n for n in names if re.fullmatch(r"[A-Za-z_]\w*", n))
-        if head == "read" and not names:
-            rt.add("REPLY")
-    elif head == "printf" and "-v" in rest[1:-1]:
-        rt.add(rest[rest.index("-v") + 1])
+                rt.add(name)
+    for i, w in enumerate(words):
+        b = base(w)
+        if b in _DECL_WORDS and i == lead:
+            continue
+        if b in _DECL_WORDS or b in ("read", "mapfile", "readarray", "getopts", "for", "select") or (b == "printf" and "-v" in words[i + 1:]):
+            for t in words[i + 1:]:
+                if t[:1] == "-" and b != "printf":
+                    continue
+                for m in re.finditer(r"[A-Za-z_]\w*", t.split("=", 1)[0]):
+                    rt.add(m.group(0))
+                    if b in _DECL_WORDS:
+                        env.pop(m.group(0), None)
+    for i, w in enumerate(words):
+        if i in proven:
+            continue
+        m = re.match(r"([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?=(.*)\Z", w, re.S)
+        if m and (m.group(2) or i >= lead):
+            if m.group(2) or "[" in w or "+" in w.split("=")[0]:
+                rt.add(m.group(1))
 
 
 def _forget_rebound(seg, env):
@@ -4628,6 +4630,18 @@ def shell_wrapper_stage(seg, feeds):
 
 
 def analyze(text, cwd, depth=0):
+    """p408v: CTX["rt"] (names assigned at run time) and CTX["fn"] (a function body is in the text) belong to ONE command line: a nested body inherits the outer set and every call restores it."""
+    saved = CTX.get("rt")
+    CTX["rt"] = set(saved) if (depth and saved) else set()
+    if depth == 0:
+        CTX["fn"] = bool(re.search(r"\(\s*\)\s*\{|(?:^|[\s;&|(])function\s", text))
+    try:
+        return _analyze(text, cwd, depth)
+    finally:
+        CTX["rt"] = saved if saved is not None else set()
+
+
+def _analyze(text, cwd, depth=0):
     """Return the first reason string for a destructive command in `text`, or None."""
     if not text.strip():
         return None
@@ -4669,7 +4683,6 @@ def analyze(text, cwd, depth=0):
             return R("command could not be parsed", "unparsed-quote", "unparsed", "an unbalanced quote or a trailing backslash")
         unparsed = True
     env = {}
-    CTX["rt"] = set()  # p408v: names this command line assigned at run time
     hd_delims = heredoc_delims(body)
     pending_stdin = whole_stdin
     db_gate = False

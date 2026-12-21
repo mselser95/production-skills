@@ -4359,7 +4359,13 @@ muts = [
     ([RT], ["X=$(printf ../etc); chmod 000 /tmp/$X/passwd", "X=$(printf ../etc/passwd); chmod 000 /tmp/$X", "read X; chmod 000 /tmp/$X/passwd", "for X in ../etc; do chmod 000 /tmp/$X/passwd; done",
             "X=$(cat f); echo x >> /tmp/$X/out.log", "read -r X; echo x >> /tmp/$X/out.log"], []),
     ([('    if sum(1 for c in comps if BARE_VAR.fullmatch(c)) > 1:', '    if False:')], ["echo x >> $D/$E/x", "echo x >> /tmp/$X/$Y/out.log", "echo x >> /tmp/${X}/${Y}"], []),
-    ([('    track_assignments(seg, env)\n\n\n_DECL_WORDS', '    pass\n\n\n_DECL_WORDS')], [], ["export D=/tmp/build; chmod 644 $D/x", "declare D=/tmp/build; chmod 644 $D/x", "readonly D=/tmp/build; chmod 644 $D/x", "local D=/tmp/build; chmod 644 $D/x"]),
+    ([('    ok = all(o in ("-x", "-r", "-g") for o in opts) and', '    ok = True and')], ["declare -n D=HOME; rm -rf \"$D\"", "declare -l D=/ETC; chmod 000 $D/passwd"], []),
+    ([('        CTX["rt"] = saved if saved is not None else set()', '        CTX["rt"] = set()')], ["X=$(printf ../etc); bash -c true; chmod 000 /tmp/$X/passwd", "X=$(printf ../etc); eval :; chmod 000 /tmp/$X/passwd", "X=$(printf ../etc); trap : EXIT; chmod 000 /tmp/$X/passwd"], []),
+    ([('(decl in ("export", "readonly") or', '(decl in ("export", "readonly", "local") or')], ["local D=/tmp/build; chmod 644 $D/x"], []),
+    ([('and not CTX.get("fn"))', 'and True)')], ["f() { :; declare D=/tmp/ok; chmod 644 $D/x; }; f"], []),
+    ([('        if b in _DECL_WORDS or b in ("read", "mapfile", "readarray", "getopts", "for", "select") or (b == "printf" and "-v" in words[i + 1:]):', '        if False:')], ["while read X; do chmod 000 /tmp/$X/passwd; done", "if read X; then chmod 000 /tmp/$X/passwd; fi", "command read X; chmod 000 /tmp/$X/passwd", "builtin read X; chmod 000 /tmp/$X/passwd", "read -s X; chmod 000 /tmp/$X/passwd"], []),
+    ([('            if m.group(2) or "[" in w or "+" in w.split("=")[0]:', '            if False:')], ["X+=../etc; chmod 000 /tmp/$X/passwd", "for i in 1; do X=$(printf ../etc); chmod 000 /tmp/$X/passwd; done"], []),
+    ([('    track_assignments(seg, env)\n\n\n_DECL_WORDS', '    pass\n\n\n_DECL_WORDS')], [], ["export D=/tmp/build; chmod 644 $D/x", "declare D=/tmp/build; chmod 644 $D/x", "readonly D=/tmp/build; chmod 644 $D/x"]),
 ]
 for pairs, silent, asked in muts:
     m = mutant(*pairs)
@@ -4387,6 +4393,21 @@ declare D=/etc; chmod 000 $D/passwd
 readonly D=/etc; chmod 000 $D/passwd
 local D=/etc; chmod 000 $D/passwd
 export -x D=/etc; chmod 000 $D/passwd
+local D=/tmp/build; chmod 644 $D/x
+declare -n D=HOME; rm -rf "$D"
+declare -l D=/ETC; chmod 000 $D/passwd
+f() { :; declare D=/tmp/ok; chmod 644 $D/x; }; f
+X=$(printf ../etc); bash -c true; chmod 000 /tmp/$X/passwd
+X=$(printf ../etc); eval :; chmod 000 /tmp/$X/passwd
+X=$(printf ../etc); trap : EXIT; chmod 000 /tmp/$X/passwd
+while read X; do chmod 000 /tmp/$X/passwd; done
+if read X; then chmod 000 /tmp/$X/passwd; fi
+for i in 1; do X=$(printf ../etc); chmod 000 /tmp/$X/passwd; done
+command read X; chmod 000 /tmp/$X/passwd
+builtin read X; chmod 000 /tmp/$X/passwd
+read -s X; chmod 000 /tmp/$X/passwd
+X+=../etc; chmod 000 /tmp/$X/passwd
+X[0]=../etc; chmod 000 /tmp/$X/passwd
 """.strip().split("\n")
 allows = r"""
 chmod 644 /tmp/$X/y
@@ -4396,7 +4417,6 @@ X=build; echo hi >> /tmp/$X/y
 export D=/tmp/build; chmod 644 $D/x
 declare D=/tmp/build; chmod 644 $D/x
 readonly D=/tmp/build; chmod 644 $D/x
-local D=/tmp/build; chmod 644 $D/x
 X=$(date); chmod 644 /tmp/y
 """.strip().split("\n")
 for c in asks:
@@ -4406,7 +4426,7 @@ for c in allows:
 PY
 )
 n49=$(printf '%s\n' "$fail49" | grep -c '^OK ')
-if ! printf '%s\n' "$fail49" | grep -q '^BAD\|Traceback' && (( n49 == 33 )); then
+if ! printf '%s\n' "$fail49" | grep -q '^BAD\|Traceback' && (( n49 == 53 )); then
   pass=$((pass+n49)); echo "  ok    p408v one rule for both allowlists: a second variable, a run-time-assigned variable and an export / declare / readonly / local literal: $n49 cases"
 else bad=$((bad+1)); echo "  FAIL  p408v ($n49 ok): $(printf '%s\n' "$fail49" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
