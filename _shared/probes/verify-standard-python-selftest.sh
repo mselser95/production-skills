@@ -94,7 +94,7 @@ case_row() { # case_row <row> <stub-path> <old> <new>   ($U already holds the vi
 }
 
 fresh; printf 'def add(a: int, b: int) -> int:\n    return a +\n' >"$U/src/fx/__init__.py"; commit_u
-case_row build "$W/bin" "lang_try b uv run --locked python -m compileall -q -x '(^|/)\\.(venv|git|cache)(/|\$)' ." 'b_rc=0; b_ev=mutated'
+case_row build "$W/bin" "lang_try b uv run --locked python -m compileall" 'b_rc=0; b_ev=mutated; :'
 
 fresh; sed -i.bak 's/== 3/== 4/' "$U/tests/test_add.py"; rm -f "$U/tests/test_add.py.bak"; commit_u
 case_row tests "$W/bin" 'lang_try t uv run --locked pytest -q' 't_rc=0; t_ev=mutated'
