@@ -267,6 +267,7 @@ GATES=(
   "pipeline-graph|python3 -I -B scripts/pipeline-lint.py"
   "time-budget|python3 -I -B scripts/time-budget-check.py --weights"
   "registry-tsv|python3 -I -B scripts/registry-tsv-check.py"
+  "bash4-scan|python3 -I -B _shared/probes/bash4-scan.py --ratchet _shared/probes/bash4-scan-ratchet.tsv"
   "gates-are-driven-ratified|bash _shared/probes/probe-wiring.sh verification/ratified"
   "template-version|bash scripts/template-digest.sh"
   "gap-report-consistent|bash scripts/gap-report-consistency.sh"

@@ -11,6 +11,7 @@ scripts/tests/template-vendored-list-selftest.sh	prod-new/template/scripts
 @gate	gates-are-driven-scripts	scripts	_shared/probes/probe-wiring.sh
 @gate	time-budget	benchmarks/selftest-weights.tsv	benchmarks/time-budget.tsv	scripts/time-budget-check.py
 @gate	registry-tsv	:(glob)benchmarks/*.tsv	scripts/registry-tsv-check.py
+@gate	bash4-scan	:(glob)**/*.sh	_shared/probes/bash4-scan.py	_shared/probes/bash4-scan-ratchet.tsv
 # From the 60-head recall measure: skill-weight-selftest (its wiring check pins two lines of pr.yaml, 4d820007), evidence-shard-selftest (reads the weights
 # table and the recorder, 04535396), undefined-helper (a selftest called `xxd`, nothing defines it, 04535396; ~12 s).
 _shared/probes/skill-weight-selftest.sh	_shared/probes/skill-weight.sh	benchmarks/skill-weight-baseline.md	scripts/evidence-record.sh	scripts/run-once.sh	.github/workflows/pr.yaml
