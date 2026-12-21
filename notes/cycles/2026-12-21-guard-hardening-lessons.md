@@ -73,3 +73,28 @@ Rule that fell out: an unknown value must never judge more leniently than any va
    measure it (section 5).
 4. Every rule change is measured on the corpora, by mutation (the change must be provably load-bearing), by fuzz, and against
    a real-shell harness. A rule that only passes its own hand-written cases is not evidence.
+
+## 7. Parser and directory-option rounds (2026-12-21, later)
+
+Three more rounds taught the same lesson from different sides.
+
+1. An exact reader for `"$( ... )"` spans cleared 50 held-out false asks. A security review then found 6 HIGH fail-opens
+   across two rounds:
+   - the tokenizer and the new reader disagreed on where a span ends;
+   - `${x:-(}` made the reader mis-delimit a span;
+   - the "unsure" check covered only part of the text;
+   - word counts were compared instead of contents;
+   - a TooComplex refusal returned allow.
+   Shrunk to the safe subset, the reader cleared 0 rows, so it was dropped.
+2. Backslash-newline splicing cleared 10 rows. The review found readers judging different texts: the pre-scans saw the raw
+   text and the tokenizer saw the spliced text. Fix: splice once at hook entry, in a blunt safe subset, and replace the
+   command, so every reader sees one string.
+3. The tar directory-option rules took 4 review rounds. Each round added a case: bundles, `--remove-files`, cumulative `-C`,
+   `~`, unknown cwd, `--one-top-level`, `--cd`, `--`, and option values. They ended as "any tar with any directory option
+   asks". Package runners with `-C` or `--prefix` that keyed on a name list ended as "any directory option that is not a
+   plain relative literal asks".
+
+Measured: held-out asks went from 307 on master to 468 on the stack, then 458 with splicing.
+
+Rule that fell out: every second reader of the same text is a new attack surface. Prefer one reading plus a blunt subset to
+"read better". If a rule needs a third review round on the same command family, switch it to always-ask.
