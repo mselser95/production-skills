@@ -4383,3 +4383,39 @@ Source: dispatch brief; every branch is unpushed and parked for the landing trai
   - `find /tmp` on macOS is blind without `-H` (/tmp is a symlink).
   - One reading of the text plus blunt rules beats modelling.
   - A "ready" label needs the same lint as CI.
+
+## Batch 102 (2026-12-21) — train v10 green, security fixes, perf, tooling, docs
+Source: `landing-train-v2.md` lines added after Batch 101 (p465 onward, plus the TRAIN v10 line); nothing is pushed. (landing-train-v2)
+- Train v10: 44/44 rows merged, every gate ok, tip 7bf29e40. Nothing landed; master stays red until the owner runs p347. Before the real landing, refresh the tips of the in-flight branches, then re-run the train once. (landing-train-v2)
+- Dropped (landing-train-v2):
+  - p465: the blunt rule ed941161 makes masking inert (held-out 474, 0 rows benefit), so it is not worth the guard complexity.
+  - p474 launcher: 3 bypass rounds (a ~/.cache forge, and a committed `__guardcache__` delivered by checkout). ADR-0003 was rejected at 0998fc43 (p436). The plain guard stays.
+- Security fixes, tips (landing-train-v2):
+  - p481 zizmor venv owned dir: 5d818d0a.
+  - p482 `.tmp.$$` in ci-status and lint-parallel: 0dc3e30f.
+  - p475 atomic, no-symlink writes; outside-root and dir-destination refused: d4297887.
+  - p486 umask race removed: 2feb1bf5.
+  - p487 read guards, same-uid race documented as residual: f5f86826.
+  - p493: fix in flight, tip to be refreshed before landing.
+  - p424 scanner: in flight (k4); the secret-rules:114 red is an owner question.
+  - p495 eval-quoted env gate: 2051b500. Master has no env gate at all; held-out 474 is unchanged; metamorphic eval 0 BYPASS.
+- Perf (landing-train-v2):
+  - p500 guard linear segmentation: 4638ba8d. 4k reps went from 3.99 s to 0.19 s, parity 8588/8588, metamorphic 0.
+  - p477 latency count ratchet: ee318958. Re-record it after p500 lands.
+- Tooling (landing-train-v2):
+  - p433 train.sh trust model: 5110866e. Helpers run only from the trusted checkout, which must also hold p434's registry-dedupe.py.
+  - p489 stability-run: d40f76d7. 12 new selftests, all STABLE.
+  - p491 single-source ratchet: 151deb63.
+  - p492 card-lint filler: 53abcad3.
+- Docs (landing-train-v2):
+  - ADR-0005: 547d8a10.
+  - ADR-0006: 57a5767c.
+  - ADR-0007: c13c5970 (p499).
+  - Papers consolidated as p490: 741bca50. Only p490 lands from the papers.
+- Incidents and lessons (landing-train-v2):
+  - The TSV TAB was lost 3 times (`sht1`, `sht.`, `sht4`). A LAND.md rule was added.
+  - A validator heredoc executed corpus lines (p465v). A LAND.md rule was added.
+  - A dispatch with several commits bails: one task per agent.
+- Owner-pending (landing-train-v2):
+  - The clickhouse/sqlserver anchors patch, `tmp/p486-owner-pending.patch`.
+  - The archive-selftest needs the pinned gitleaks 8.21.2; it is red with brew's 8.30.1 on PATH.
