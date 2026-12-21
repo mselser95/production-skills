@@ -54,5 +54,30 @@ check "scala row removed: the guard demands the stamp again (missing, exit 1)" "
 for ex in prod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftest.sh prod-new/modules/service-elixir/scripts/tests/service-elixir-b-selftest.sh; do
   check "the real tsv carries a probe:ps-ci-container row for the elixir selftest part ${ex##*elixir-}" "$ex	probe:ps-ci-container" "$(grep -F "$ex" "$root/benchmarks/prepush-host-needs.tsv")"
 done
+# MUTATION CASES: one planted change per COPY of suite-stamp.sh; the key fixture must go RED (the real gate says host-incapable, exit 4; the
+# mutant does not, so the guard would demand a stamp the host can never make, or worse, accept a host that lacks the capability).
+# A mutation whose anchor is not found exactly once, or that leaves the copy identical, FAILS loudly (no MUTATION-RED line for it).
+sstamp="$root/scripts/suite-stamp.sh"
+mutant() { # name old new needs-row : fixture = one needs row; real must say exit 4, the mutated copy must not
+  local m="$T/mut-$1.sh" real=0 mut=0 rc
+  if ! OLD="$2" NEW="$3" SRC="$sstamp" OUT="$m" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$sstamp" "$m"; then
+    CASES=$((CASES + 1)); FAILED=$((FAILED + 1)); echo "  FAIL [mutation $1]: anchor not found exactly once (or the mutant is identical to the original)"; return 0
+  fi
+  printf 's/x-selftest.sh\t%s\n' "$4" > benchmarks/prepush-host-needs.tsv
+  bash scripts/suite-stamp.sh check s/x-selftest.sh >/dev/null 2>&1; rc=$?; [[ $rc -eq 4 ]] && real=1
+  bash "$m" check s/x-selftest.sh >/dev/null 2>&1; rc=$?; [[ $rc -ne 4 ]] && mut=1
+  CASES=$((CASES + 1))
+  if [[ $real -eq 1 && $mut -eq 1 ]]; then echo "MUTATION-RED: $1"; else FAILED=$((FAILED + 1)); echo "  FAIL [mutation $1 not RED] (real incapable=$real, mutant not incapable=$mut)"; fi
+}
+# 1. a failing probe ignored -> a host lacking the capability is asked for a stamp it cannot make
+mutant probe-failure-ignored 'bash "scripts/host-probes/${tool#probe:}.sh" >/dev/null 2>&1 ||' 'bash "scripts/host-probes/${tool#probe:}.sh" >/dev/null 2>&1 || true ||' 'probe:lacking'
+# 2. a missing binary no longer checked -> a host without the tool is never marked incapable
+mutant binary-check-dropped '*) command -v "$tool" >/dev/null 2>&1 ||' '*) true ||' 'zz-no-such-tool-for-this-host'
+# 3. a probe script that does not exist treated as capable -> a typo in a probe name silently makes every host capable
+mutant missing-probe-capable 'probe:*) bash "scripts/host-probes/${tool#probe:}.sh" >/dev/null' 'probe:*) [[ -f "scripts/host-probes/${tool#probe:}.sh" ]] || continue; bash "scripts/host-probes/${tool#probe:}.sh" >/dev/null' 'probe:no-such-probe'
 echo "host-probe-selftest: $CASES cases, $FAILED failed"
 [[ $FAILED -eq 0 ]]
