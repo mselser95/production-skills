@@ -27,9 +27,16 @@ lint)
   while IFS= read -r s; do
     [[ -n "$s" && -f "$s" ]] || continue
     n=$((n+1)); d=$(dirname "$s"); files=("$s")
+    # grep exits 1 on "no include" (fine), 2+ on a real error; a partial include list would pass a suite whose summary line is in an include
+    isrc=$(grep -E '^[[:space:]]*(\.|source) ' "$s"); g=$?
+    if (( g > 1 )); then echo "prepush-summary: grep aborted (rc $g) reading $s" >&2; exit 2; fi
+    isrc=$(printf '%s' "$isrc" | grep -oE '[A-Za-z0-9._-]+\.sh'); g=$?
+    if (( g > 1 )); then echo "prepush-summary: grep aborted (rc $g) listing the includes of $s" >&2; exit 2; fi
+    isrc=$(printf '%s' "$isrc" | sort -u) || { echo "prepush-summary: sort aborted listing the includes of $s" >&2; exit 2; }
     while IFS= read -r inc; do
+      [[ -n "$inc" ]] || continue
       for c in "$d/$inc" "$d/lib/$inc"; do [[ -f "$c" ]] && files+=("$c"); done
-    done < <(grep -E '^[[:space:]]*(\.|source) ' "$s" | grep -oE '[A-Za-z0-9._-]+\.sh' | sort -u)
+    done <<<"$isrc"
     grep -Eqs "$SHAPE" "${files[@]}" || { echo "NO SUMMARY SHAPE: $s  (expected $FORMAT; the trend gate would report NO-COUNT)" >&2; rc=1; }
   done <<< "$list"
   (( rc == 0 )) && echo "prepush-summary: $n suite(s) carry a countable summary line"

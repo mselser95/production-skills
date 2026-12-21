@@ -579,7 +579,9 @@ if (( ! SKIP )) && [[ "$coverage_sh" == "${here}/../coverage.sh" && -f "${repo_r
     if (( rrc == 0 )) && [[ -n "$rcp" && "$rcp" != *$'\n'* ]]; then ok "R --print-coverpkg exits 0 with one non-empty line (${#rcp} chars)"
     else echo "  FAIL R: --print-coverpkg rc=$rrc output not a single non-empty line" >&2; failures=$((failures+1)); fi
     # a profile from the smallest package that has tests, then evaluate it
-    small="$(cd "$repo_root" && go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{len .GoFiles}} {{.ImportPath}}{{end}}' ./... 2>/dev/null | sed '/^$/d' | sort -n | head -1 | awk '{print $2}')"
+    golist="$(cd "$repo_root" && go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{len .GoFiles}} {{.ImportPath}}{{end}}' ./... 2>/dev/null)"; glrc=$?
+    if (( glrc != 0 )); then echo "  FAIL R: go list exited $glrc: no sample package can be chosen" >&2; failures=$((failures+1)); golist=""; fi
+    small="$(printf '%s\n' "$golist" | sed '/^$/d' | sort -n | sed -n 1p | awk '{print $2}')" || small=""
     prof="$work/repo.cov"
     if [[ -n "$small" ]] && (cd "$repo_root" && go test -count=1 -coverpkg="$rcp" -coverprofile="$prof" "$small" >/dev/null 2>&1) && [[ -s "$prof" ]]; then
       export GO_LOG="$work/repo-go.log"; : > "$GO_LOG"

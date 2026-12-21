@@ -144,8 +144,8 @@ for suite in $suites; do
     nman=$(wc -l < "$man" | tr -d ' ')
     [ "$nman" -eq "$want_total" ] || bad="$bad manifest-has-$nman-mutants-plan-says-$want_total"
     [ "$(cut -f2 "$man" | sort | uniq -d | wc -l | tr -d ' ')" -eq 0 ] || bad="$bad duplicate-mutant-id-in-the-suite"
-    awk -F'\t' -v i="$si" -v n="$sn" '$1 % n == i { print $2 }' "$man" | sort > "$scratch/$suite.expect"
-    awk -F'\t' -v i="$si" -v n="$sn" '($1 % n == i) != ($3 == "run") { print "slice-disagrees-on-" $2 }' "$man" | tr '\n' ' ' > "$scratch/$suite.slice"
+    awk -F'\t' -v i="$si" -v n="$sn" '$1 % n == i { print $2 }' "$man" | sort > "$scratch/$suite.expect" || bad="$bad expected-slice-listing-aborted"
+    awk -F'\t' -v i="$si" -v n="$sn" '($1 % n == i) != ($3 == "run") { print "slice-disagrees-on-" $2 }' "$man" | tr '\n' ' ' > "$scratch/$suite.slice" || bad="$bad slice-check-aborted"
     [ ! -s "$scratch/$suite.slice" ] || bad="$bad $(cat "$scratch/$suite.slice")"
   else
     [ "$nres" -eq "$want_total" ] || bad="$bad results-$nres-plan-says-$want_total"
@@ -154,7 +154,7 @@ for suite in $suites; do
   # the reported ids must be EXACTLY the slice (sharded legs): no mutant of the slice missing, none of another leg's present
   if [ "$sn" -gt 1 ]; then
     [ "$(awk '{ print $2 }' "$scratch/$suite.res" | sort | uniq -d | wc -l | tr -d ' ')" -eq 0 ] || bad="$bad a-mutant-reported-twice"
-    awk '{ print $2 }' "$scratch/$suite.res" | sort > "$scratch/$suite.got"
+    awk '{ print $2 }' "$scratch/$suite.res" | sort > "$scratch/$suite.got" || bad="$bad reported-ids-listing-aborted"
     miss=$(comm -23 "$scratch/$suite.expect" "$scratch/$suite.got" | tr '\n' ',')
     extra=$(comm -13 "$scratch/$suite.expect" "$scratch/$suite.got" | tr '\n' ',')
     [ -z "$miss" ] || bad="$bad not-run:$miss"
