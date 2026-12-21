@@ -1033,6 +1033,7 @@ run_mutations() {
       lk=$(leak_check); if [ -n "$lk" ]; then surv=$((surv + 1)); printf 'SURVIVORS after %s:%s\n' "$id" "$lk"; reap_all; fi
       if [ "$base" -eq 1 ]; then printf 'RED   %-38s %s (%ss)\n' "$id" "$(printf '%s\n' "$out" | grep '^FAIL' | head -1 | cut -c1-110)" "$((SECONDS - mt0))"; red=$((red + 1))
       else printf 'GREEN %-38s the guarding case(s) [%s] still pass: that part is unguarded\n' "$id" "$cases"; green=$((green + 1)); fi
+      if [ "$base" -eq 1 ]; then echo "MUTATION-RED: $id"; fi
     done <<MUTEOF
 $list
 MUTEOF

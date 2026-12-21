@@ -246,6 +246,7 @@ PY
   if [[ -n "${SYMRUN:-}" ]]; then symcase "$d" "$id" "$SYMRUN"; else suite "$d" "$id" "$hosts" "$(case $want in idem-*) echo idem ;; tamper-*|verify-*) echo all ;; *) echo fast ;; esac)"; fi
   for w in $want; do has "$w" || miss="$miss $w"; done
   if [[ -z "$miss" ]]; then pass; echo "mutant $id: RED on [$FAILED]"; else fail "mutant $id: wanted RED on [$want], got [$FAILED]"; fi
+  if [[ -z "$miss" ]]; then echo "MUTATION-RED: $id"; fi
 }
 NOCHK='toml_check_all "$work/chk"; rc=$?'
 NOCHK_NEW='rc=0'

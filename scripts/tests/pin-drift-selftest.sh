@@ -228,7 +228,9 @@ if [[ -z "${PIN_DRIFT:-}" ]]; then
   sed 's/"unknown", str(e)/"current", str(e)/' "$script" >"$tmp/mut.py"
   if cmp -s "$script" "$tmp/mut.py"; then fail "mutation applied" "sed matched nothing"; else
     PATH="$tmp/bin:$PATH" python3 -I -B "$tmp/mut.py" --registry-map "docker.io=$url" --json --timeout 8 --root "$fx2" >"$tmp/mut.json" 2>/dev/null
+    b0=$bad
     [[ "$(cls "$tmp/mut.json" ratelimit/x 1.0.0)" == unknown ]] && fail "mutation: unknown-as-current is caught" "the mutant still says unknown" || pass "mutation: unknown-as-current turns the 429 case red"
+    if [[ $bad -eq $b0 ]]; then echo "MUTATION-RED: unknown-as-current"; fi
   fi
 fi
 

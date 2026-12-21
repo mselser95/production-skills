@@ -114,14 +114,20 @@ check "live stale holder: not stolen (lock names holder, waiter still waiting)" 
 # mutations of a copy
 mut() { sed "$1" "$subject" > "$T/mut.sh"; cmp -s "$subject" "$T/mut.sh" && echo "FAIL: mutation '$1' did not change the subject" >&2 && FAILED=$((FAILED + 1)); }
 mut 's/( set -C; echo/( echo/'
+f0=$FAILED
 check "MUTATION no noclobber: contenders overlap (RED)" overlap "$(overlap_of "$T/mut.sh")"
+if (( FAILED == f0 )); then echo "MUTATION-RED: no noclobber: contenders overlap"; fi
 # shellcheck disable=SC2016  # sed pattern, no expansion wanted
 mut 's/\[\[ "\$pid" =~ \^\[0-9\]+\$ \]\] \&\& ! kill -0/false \&\& ! kill -0/'
+f0=$FAILED
 check "MUTATION no reclaim: waiter hangs (RED)" hung "$(dead_holder_of "$T/mut.sh")"
+if (( FAILED == f0 )); then echo "MUTATION-RED: no reclaim: waiter hangs"; fi
 # shellcheck disable=SC2016  # sed replacement, no expansion wanted
 mut 's/warned=1/rm -f "$lock"; warned=1/'
 d=$(stale_verdict "$T/mut.sh")
+f0=$FAILED
 check "MUTATION steal a live lock after the stale time (RED)" stolen "$(cat "$d/v")"
+if (( FAILED == f0 )); then echo "MUTATION-RED: steal a live lock after the stale time"; fi
 
 # ---- PREFLIGHT cases (10-15) ----------------------------------------------------------------------------------------------------
 # Fixture: a bare origin, a worktree clone `wt` holding needs-<suite> files, a stub guard (--list-stale: every needs-X without a stamp
@@ -181,7 +187,9 @@ check "11b deferred suite alone, without --refresh: not refused (exit 0, command
 # shellcheck disable=SC2016  # sed pattern, no expansion wanted
 mut 's/\$1=="stale" {print \$2}/$1=="stale" || $1=="deferred" {print $2}/'
 d=$(fx); : > "$d/wt/defer-c"; rc=$(fx_run "$d" "$T/mut.sh" --refresh touch "$d/ran")
+f0=$FAILED
 check "11b MUTATION deferred listed as stale: the preflight runs it (RED)" "c outside" "$(paste -sd'|' "$d/runs")"
+if (( FAILED == f0 )); then echo "MUTATION-RED: deferred listed as stale: the preflight runs it"; fi
 
 d=$(fx); touch "$d/red"; rc=$(fx_run "$d" "$subject" touch "$d/ran")
 check "12 red master: refused before the lock (exit 4, not acquired, no log line)" "4 no 0" "$rc $(grep -q 'land-lock: acquired' "$d/err" && echo yes || echo no) $(loglines "$d")"
@@ -215,7 +223,9 @@ guard_fetch_case() { # prints "<rc> <moved-notice yes|no> <has needs-b yes|no>"
 check "13c guard's own fetch moves master: the lock notices, re-merges, lands (rc 0, notice printed)" "0 yes" "$(guard_fetch_case "$subject")"
 python3 -I -c 'import sys,re; t=open(sys.argv[1]).read(); r="  pre_tip=$(git rev-parse -q --verify \"$mref\" 2>/dev/null || echo none)\n"; assert t.count(r)==1; t=t.replace(r,"",1).replace("  echo \"land-lock: preflight ok", r+"  echo \"land-lock: preflight ok",1); open(sys.argv[2],"w").write(t)' "$subject" "$T/mut.sh"
 cmp -s "$subject" "$T/mut.sh" && { echo "FAIL: pre_tip mutation did not change the subject" >&2; FAILED=$((FAILED + 1)); }
+f0=$FAILED
 check "MUTATION tip read after the guard calls: the guard-fetch move goes unnoticed (RED)" "1 no" "$(guard_fetch_case "$T/mut.sh")"
+if (( FAILED == f0 )); then echo "MUTATION-RED: tip read after the guard calls: the guard-fetch move goes unnoticed"; fi
 d=$(fx a); touch "$d/stamps/a"; rc=$(move_case "$d" "$subject")   # a is fresh, so only the moved master (needs-b) makes it stale
 check "13 without --refresh: released and refused (exit 3, command not run, 1 log line)" "3 no 1" "$rc $([[ -e "$d/ran" ]] && echo yes || echo no) $(loglines "$d")"
 
@@ -240,7 +250,9 @@ if [[ -f "$realg" ]]; then
   check "15 --list-stale: a passing stamp removes the suite from the list" gone "$(gl "$T/gst" | awk -F'\t' -v f="$first" '$2==f {f="still"} END {print (f=="still") ? "still" : "gone"}')"
   sed 's/elif \[\[ "\$strc" != 0 \]\]; then/elif false; then/' "$realg" > "$T/pg-mut.sh"
   cmp -s "$realg" "$T/pg-mut.sh" && { echo "FAIL: guard mutation did not change the guard" >&2; FAILED=$((FAILED + 1)); }
+  f0=$FAILED
   check "15 MUTATION guard without its stamp test: nothing listed (RED)" empty "$([[ -z "$(gl "$T/gst2" "$T/pg-mut.sh")" ]] && echo empty || echo listed)"
+  if (( FAILED == f0 )); then echo "MUTATION-RED: guard without its stamp test: nothing listed"; fi
   # --red-only against stub ci-status
   printf '#!/usr/bin/env bash\necho "${FX_CI:-success}"\n' > "$T/stub/ci.sh"
   d=$(fx)
@@ -268,13 +280,21 @@ d=$(fx a); touch "$d/stamps/a"; printf 'b\t10\n' > "$d/weights.tsv"; rc=$( expor
 ln=$(head -n1 "$d/ll/land-lock.log")
 check "16 log line fields: start wait hold outcome attempt refresh refresh_s who" yes "$([[ "$ln" =~ ^start=[0-9T:Z-]+\ wait=[0-9]+s\ hold=[0-9]+s\ outcome=rc=0\ attempt=1\ refresh=inside\ refresh_s=[0-9]+s\ who=wt$ ]] && echo yes || echo no)"
 mut 's/^inside_cap=.*/inside_cap=0/'
+f0=$FAILED
 check "16 MUTATION cap zero: the small set is released (RED)" "retry-stale" "$(INSIDE_SUBJECT=$T/mut.sh inside_case 10 | cut -d'|' -f3 | cut -d' ' -f1)"
+if (( FAILED == f0 )); then echo "MUTATION-RED: cap zero: the small set is released"; fi
 mut 's/(( wsum <= inside_cap )); then   # MUT:insidecap/false; then/'
+f0=$FAILED
 check "16 MUTATION always release: the small set is released (RED)" "retry-stale" "$(INSIDE_SUBJECT=$T/mut.sh inside_case 10 | cut -d'|' -f3 | cut -d' ' -f1)"
+if (( FAILED == f0 )); then echo "MUTATION-RED: always release: the small set is released"; fi
 mut 's/(( wsum <= inside_cap )); then   # MUT:insidecap/true; then/'
+f0=$FAILED
 check "16 MUTATION cap ignored (never over): the large set is refreshed inside (RED)" "b INLOCK" "$(INSIDE_SUBJECT=$T/mut.sh inside_case 200 | cut -d'|' -f2)"
+if (( FAILED == f0 )); then echo "MUTATION-RED: cap ignored (never over): the large set is refreshed inside"; fi
 mut 's/^max_hold=.*/max_hold=999999999/'
+f0=$FAILED
 check "16 MUTATION hold never capped: the over-long refresh is not released (RED)" "rc=0" "$(INSIDE_SUBJECT=$T/mut.sh inside_case 10 LAND_LOCK_MAX_HOLD_S=2 FX_SLEEP=3 | cut -d'|' -f3)"
+if (( FAILED == f0 )); then echo "MUTATION-RED: hold never capped: the over-long refresh is not released"; fi
 
 # 17: REFUSALS LOG. A refusal BEFORE the lock writes one line to land-lock-refusals.log (cause + rc); land-lock.log stays untouched (10, 12).
 rl() { sed -n "s/.*cause=\\([^ ]*\\) rc=\\([0-9]*\\) attempt=\\([0-9]*\\) who=wt\$/\\1 \\2 \\3/p" "$1/ll/land-lock-refusals.log" 2>/dev/null | paste -sd'|' -; }
@@ -292,8 +312,12 @@ check "17 non-zero in-lock exit: cause=command-failed on the acquisition line" y
 d=$(fx); fx_run "$d" "$subject" true >/dev/null
 check "17 zero exit: no cause field on the acquisition line" no "$(grep -q 'cause=' "$d/ll/land-lock.log" && echo yes || echo no)"
 mut 's/ >> "\$rlog" 2>\/dev\/null   # MUT:refusalline/ >\/dev\/null/'
+f0=$FAILED
 check "17 MUTATION no refusal line: the stale refusal leaves no line (RED)" "" "$(refusal_stale "$T/mut.sh")"
+if (( FAILED == f0 )); then echo "MUTATION-RED: no refusal line: the stale refusal leaves no line"; fi
+f0=$FAILED
 check "17 MUTATION no refusal line: the red refusal leaves no line (RED)" "" "$(refusal_red "$T/mut.sh")"
+if (( FAILED == f0 )); then echo "MUTATION-RED: no refusal line: the red refusal leaves no line"; fi
 
 # 18: DETAIL LOG (land-lock-detail.log): one line per acquisition and per refusal, joined to the main logs by start= + who=; the main logs'
 # shape is pinned by 10-17 and untouched. Event-based: shas are compared to the fixture origin's own tip, suites to the stub run-suite's record.
@@ -341,16 +365,24 @@ for g in 1 2 3; do ln -s "$d/victim" "$d/.land-lock-out.$g"; done; ln -s "$d/vic
 LAND_LOCK_PREFLIGHT=off LAND_LOCK_DIR="$d" LAND_LOCK_POLL=1 bash "$subject" bash -c 'echo "failed to push"; sleep 1; exit 1' >/dev/null 2>&1
 check "18 planted symlinks at guessable names are not followed (target untouched)" keep "$(cat "$d/victim")"
 mut 's/mktemp "\${dir%\/}\/.land-lock-out.XXXXXX"/echo "${dir%\/}\/.land-lock-out.fixed"/'
+f0=$FAILED
 check "18 MUTATION predictable capture path: the planted symlink is followed (RED)" "keep,push-failed" "$( d=$T/capsym2; mkdir -p "$d"; echo keep > "$d/victim"; ln -s "$d/victim" "$d/.land-lock-out.fixed"; LAND_LOCK_PREFLIGHT=off LAND_LOCK_DIR="$d" LAND_LOCK_POLL=1 bash "$T/mut.sh" bash -c 'echo "failed to push"; sleep 1; exit 1' >/dev/null 2>&1; paste -sd, "$d/victim" )"
+if (( FAILED == f0 )); then echo "MUTATION-RED: predictable capture path: the planted symlink is followed"; fi
 # mutations: drop one field -> the line lacks it (RED)
 mut 's/master_sha_acquire=/x_acquire=/'
 d=$(fx a); fx_run "$d" "$T/mut.sh" --refresh touch "$d/ran" >/dev/null
+f0=$FAILED
 check "18 MUTATION master_sha_acquire dropped: the field is gone (RED)" "" "$(df "$d/ll/land-lock-detail.log" master_sha_acquire)"
+if (( FAILED == f0 )); then echo "MUTATION-RED: master_sha_acquire dropped: the field is gone"; fi
 mut 's/stale_inside=/x_stale=/'
 d=$(fx a); fx_run "$d" "$T/mut.sh" touch "$d/ran" >/dev/null
+f0=$FAILED
 check "18 MUTATION stale_inside dropped: the refusal line lacks it (RED)" "" "$(df "$d/ll/land-lock-detail.log" stale_inside)"
+if (( FAILED == f0 )); then echo "MUTATION-RED: stale_inside dropped: the refusal line lacks it"; fi
 mut 's/prepush-guard: \.\*(REFUSED|BLOCKED)|PUSH BLOCKED/NOMATCH/'
+f0=$FAILED
 check "18 MUTATION guard classification removed: guard refusal reads other (RED)" "1 other 1" "$(cause_case 'echo "prepush-guard: REFUSED at the end check -- x" >&2' 1 "$T/mut.sh")"
+if (( FAILED == f0 )); then echo "MUTATION-RED: guard classification removed: guard refusal reads other"; fi
 
 # 19: a MALFORMED weights table, end to end through the real flow (new section; p380). Suite b has a VALID row (10 s, inside the cap) but another row
 # is malformed: the table is refused as a whole, the stale weight is `unknown`, and the landing must NOT refresh inside the lock (released, refreshed outside).
@@ -372,7 +404,9 @@ check "19 MUTATION unknown acts as fresh: the bad table refreshes inside (RED)" 
 # mutation: no preflight -> the stale case takes the lock
 # shellcheck disable=SC2016  # sed pattern, no expansion wanted
 mut 's/preflight || exit \$?   # MUT:nopreflight/true/'
+f0=$FAILED
 check "MUTATION no preflight: the stale case acquires the lock (RED)" acquired "$(stale_case "$T/mut.sh")"
+if (( FAILED == f0 )); then echo "MUTATION-RED: no preflight: the stale case acquires the lock"; fi
 
 # 19 raw-output scratch (security finding): the FIFOs live in ONE private mktemp -d (0700, FIFOs 0600), never beside a visible name; the dir is gone after the run
 od_case() { # prints "<dir mode> <log mode> <dirs left after>"

@@ -37,9 +37,11 @@ skip() { skipped=$((skipped + 1)); echo "SKIP $1 -- $2"; }
 expect() {
   local name="$1" want="$2" pat="$3" out rc; shift 3
   out="$("$@" 2>&1)"; rc=$?
+  local b0=$bad
   if [[ $rc -ne $want ]]; then fail "$name" "exit $rc, want $want: $(head -c 240 <<<"$out")"
   elif [[ -n "$pat" ]] && ! grep -Eq -- "$pat" <<<"$out"; then fail "$name" "output lacks /$pat/: $(head -c 240 <<<"$out")"
   else pass "$name"; fi
+  if (( bad == b0 )); then case "$name" in mutation*|mutant*) echo "MUTATION-RED: $name" ;; esac; fi
 }
 SL=(--slot REPO=demo-repo --slot SCOPE=demo --slot SERVICE=catalog --slot PACKAGE=catalog --slot OWNER=demo-owner)
 SLG=(--slot REPO=demo-repo --slot SCOPE=demo --slot SERVICE=catalog --slot OWNER=demo-owner) # no PACKAGE: no python module
@@ -240,8 +242,10 @@ if sys.argv[2] == "drop-key": d["placement"].pop("src/**")
 elif sys.argv[2] == "exclude-existing": d["exclude"]=list(d.get("exclude", []))+["src/**"]
 else: d["exclude"]=list(d.get("exclude", []))+["**/domain/**"]
 json.dump(d,open(p,"w"))' "$tmp/mm-$mm/service-rust/module.json" "$mm"
+  b0=$bad
   if single_base_equal service-rust "$tmp/mm-$mm" "$SBASE" "mm-$mm"; then fail "mutation: service-rust $mm still equals the base tree (the case is blind to a pre-existing file)"
   else pass "mutation: service-rust $mm (a pre-existing path dropped or excluded) -> RED against the tree of the manifest at $SBASE"; fi
+  if (( bad == b0 )); then echo "MUTATION-RED: service-rust $mm pre-existing path dropped"; fi
 done
 
 # ---- db-postgres in layout single: its README lives at db/README.md in both layouts (never a root README.md that
@@ -631,8 +635,10 @@ t="$tmp/sc-mut"; cp -R "$tmp/s7-tc-ctl" "$t"
 "$py" -c 'import json,sys;p=sys.argv[1];d=json.load(open(p));d["dependencies"]["@demo/ui"]="^1.0.0";json.dump(d,open(p,"w"),indent=2)' "$t/apps/web/package.json"
 sed -i.bak 's/if name in names and ver != "workspace:\*":/if False:/' "$t/scripts/monorepo_check.py" && rm -f "$t/scripts/monorepo_check.py.bak"
 mut_out="$(check "$t" 2>&1 || true)"
+b0=$bad
 if grep -q 'if False:' "$t/scripts/monorepo_check.py" && ! grep -q 'internal-dep-range' <<<"$mut_out"; then pass "mutant: the workspace-protocol rule dropped: the ^1.0.0 fixture no longer reports internal-dep-range (the guarding case goes RED)"
 else fail "mutant: dropping the workspace-protocol rule still reports internal-dep-range, or the edit changed nothing"; fi
+if (( bad == b0 )); then echo "MUTATION-RED: workspace-protocol rule dropped"; fi
 for tsp in format tokens; do
   cp -R "$tmp/s7-tc-ctl" "$tmp/s7-no-tc-$tsp"
   jedit_pkg() { "$py" -c 'import json,sys;p=sys.argv[1];d=json.load(open(p));del d["scripts"]["typecheck"];json.dump(d,open(p,"w"),indent=2)' "$1"; }
@@ -796,8 +802,10 @@ for m in design-system web-react; do
   noroot_refused "$M" "$m" "$tmp/nrc-$m" && pass "control for the next mutation: $m without the root is refused on the unmutated copy" \
     || fail "control for the requires mutation of $m" "the unmutated copy does not refuse"
   if jedit "$M/$m/module.json" 'd["requires"]=[]'; then
+    b0=$bad
     noroot_refused "$M" "$m" "$tmp/nrm-$m" && fail "mutation: requires emptied in $m/module.json is NOT detected (the without-root refusal still holds)" \
       || pass "mutation: requires emptied in $m/module.json: the without-root refusal goes RED"
+    if (( bad == b0 )); then echo "MUTATION-RED: requires emptied in $m"; fi
   else fail "mutation: requires emptied in $m/module.json" "the edit changed nothing"; fi
   reset_mod "$m"
 done
@@ -850,9 +858,11 @@ reset_mod service-go; reset_mod service-rust
 
 jedit "$M/service-go/module.json" 'd["placement"][".gitignore"]="root"; d["root_merge"]={".gitignore":"union-lines"}'
 if A "$M" --dest "$tmp/m10" --layout monorepo "${U6[@]}" >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
+  b0=$bad
   gitignore_ok "$S6" >/dev/null 2>&1 && pass "control for the next mutation: the unmutated six-unit tree passes the anchored .gitignore check" || fail "control for the .gitignore mutation"
   out="$(gitignore_ok "$tmp/m10" 2>&1)" && fail "mutation: .gitignore back to root+merge should break the anchored patterns" \
     || { [[ "$out" == *"is not ignored"* ]] && pass "mutation: .gitignore back to root+merge leaves services/<id>/ unignored (check-ignore RED)" || fail "mutation .gitignore: unexpected output" "$out"; }
+  if (( bad == b0 )); then echo "MUTATION-RED: gitignore back to root+merge"; fi
 elif command -v git >/dev/null 2>&1; then fail "mutation: .gitignore root+merge assembly should still assemble"
 else skip "mutation: .gitignore back to root+merge" "git is not installed"; fi
 reset_mod service-go
@@ -869,14 +879,18 @@ A "$M" --dest "$tmp/ctlrd" --layout single --module db-postgres >/dev/null 2>&1 
   && pass "control for the next mutation: the unmutated db-postgres lands db/README.md and no root README.md" || fail "control for the README mutation"
 jedit "$M/db-postgres/module.json" 'os.rename(dd + "/db/README.md", dd + "/README.md"); d["placement"]["README.md"]="root"' \
   && A "$M" --dest "$tmp/mrd" --layout single --module db-postgres >/dev/null 2>&1
+b0=$bad
 [[ -f "$tmp/mrd/README.md" && ! -e "$tmp/mrd/db/README.md" ]] && pass "mutation: db-postgres README back at the module root lands a root README.md (the service collision), RED against the case above" \
   || fail "mutation: the README at the module root should land at the repository root"
+if (( bad == b0 )); then echo "MUTATION-RED: db-postgres README at module root"; fi
 reset_mod db-postgres
 
 # db `units` removed: it assembles, but repo.yaml lacks db (the same comparison as the case above is RED)
 jedit "$M/db-postgres/module.json" 'del d["units"]' && A "$M" --dest "$tmp/mdb" --layout monorepo "${U7[@]}" >/dev/null 2>&1
+b0=$bad
 if [[ -f "$tmp/mdb/repo.yaml" ]]; then inv_ok "$tmp/mdb/repo.yaml" >/dev/null 2>&1 && fail "mutation: db units removed should drop db from repo.yaml" \
   || pass "mutation: units removed from the db-postgres manifest: repo.yaml no longer lists db (inventory comparison RED)"
+  if (( bad == b0 )); then echo "MUTATION-RED: db units removed"; fi
 else fail "mutation: db-postgres without units should still assemble"; fi
 reset_mod db-postgres
 
@@ -911,20 +925,30 @@ pyargs=(--layout monorepo --module monorepo-root --unit "service-python:invoices
 if A "$M" --dest "$tmp/mwfc" "${pyargs[@]}" >/dev/null 2>&1 && github_root_ok "$tmp/mwfc" 1 >/dev/null; then
   pass "control for the next mutations: the unmutated copy puts exactly monorepo-ci.yml and python-unit.yml under the root .github"
   : >"$tmp/mwfc/.github/workflows/other.yml"
+  b0=$bad
   github_root_ok "$tmp/mwfc" 1 >/dev/null && fail "mutation: a second root workflow is accepted" || pass "mutation: a second workflow under the root .github is RED"
+  if (( bad == b0 )); then echo "MUTATION-RED: second root workflow"; fi
   rm "$tmp/mwfc/.github/workflows/other.yml"; : >"$tmp/mwfc/.github/CODEOWNERS"
+  b0=$bad
   github_root_ok "$tmp/mwfc" 1 >/dev/null && fail "mutation: a stray root .github file is accepted" || pass "mutation: a stray file under the root .github is RED"
+  if (( bad == b0 )); then echo "MUTATION-RED: stray root .github file"; fi
   mv "$tmp/mwfc/.github/CODEOWNERS" "$tmp/mwfc-stray"; mv "$tmp/mwfc/.github/workflows/monorepo-ci.yml" "$tmp/mwfc-ci.yml"
+  b0=$bad
   github_root_ok "$tmp/mwfc" 1 >/dev/null && fail "mutation: a root without monorepo-ci.yml is accepted" || pass "mutation: a root .github without the root workflow monorepo-ci.yml is RED"
+  if (( bad == b0 )); then echo "MUTATION-RED: root without monorepo-ci.yml"; fi
 else fail "control for the root-workflow mutations" "the unmutated copy does not pass"; fi
 if jedit "$M/service-python/module.json" 'd["placement"][".github/workflows/python-unit.yml"]="unit"' \
   && A "$M" --dest "$tmp/mwfm" "${pyargs[@]}" >/dev/null 2>&1; then
+  b0=$bad
   github_root_ok "$tmp/mwfm" 1 >/dev/null && fail "mutation: python-unit.yml placed in the unit is accepted" || pass "mutation: python-unit.yml placed in the unit leaves the root without it, RED"
+  if (( bad == b0 )); then echo "MUTATION-RED: python-unit.yml placed in the unit"; fi
 else fail "mutation: python-unit.yml placed in the unit" "the edit changed nothing or the copy does not assemble"; fi
 reset_mod service-python
+b0=$bad
 G0="$tmp/mwfg"; A "$M" --dest "$G0" --layout monorepo --module monorepo-root --unit service-go:catalog --slot REPO=demo-repo --slot OWNER=demo-owner >/dev/null 2>&1 \
   && { mkdir -p "$G0/.github/workflows"; : >"$G0/.github/workflows/python-unit.yml"; github_root_ok "$G0" 0 >/dev/null && fail "mutation: python-unit.yml at the root without a python unit is accepted" || pass "mutation: python-unit.yml under the root .github with no python unit is RED"; } \
   || fail "mutation: the go-only assembly for the no-python check did not assemble"
+if (( bad == b0 )); then echo "MUTATION-RED: python-unit.yml at root without python unit"; fi
 
 # ---- web-react mutations (each: green control = the unmutated tree/copy, placed the same way, first)
 # units: format removed from web-react/module.json -> the package is on disk but not a listed unit
@@ -947,7 +971,9 @@ grep -q 'zod:' "$c/pnpm-workspace.yaml" && fail "mutation: zod still in the cata
 # literal, and the leftover-literal grep (the one used on every tree above) is RED. Control: the unmutated web-react tree with what it requires is clean.
 if grep -rIlE '<(REPO|SERVICE|PACKAGE|OWNER|SCOPE)>|repo-name|ds-scope' "$WR" >/dev/null; then fail "control for the literal mutation: the web-react tree with what it requires is clean"; else pass "control for the next mutation: the web-react tree with what it requires has no scope literal left"; fi
 if jedit "$M/web-react/module.json" 'del d["slots"]' && A "$M" --dest "$tmp/mwl" --layout monorepo --module monorepo-root --module design-system --module web-react --slot REPO=demo-repo --slot SCOPE=demo >/dev/null 2>&1; then
+  b0=$bad
   grep -rIlE '<(REPO|SERVICE|PACKAGE|OWNER|SCOPE)>|repo-name|ds-scope' "$tmp/mwl" >/dev/null && pass "mutation: the scope literal left unsubstituted in the web-react files is found by the leftover-literal grep (RED)" || fail "mutation: an unsubstituted scope literal in web-react went unnoticed"
+  if (( bad == b0 )); then echo "MUTATION-RED: scope literal unsubstituted"; fi
 else fail "mutation: web-react without the SCOPE slot should still assemble"; fi
 reset_mod web-react
 
@@ -974,8 +1000,10 @@ nods_refused() { # <modules-dir> <dest>
 nods_refused "$M" "$tmp/ndc" && pass "control for the next mutation: web-react without design-system is refused on the unmutated copy" \
   || fail "control for the design-system requires mutation" "the unmutated copy does not refuse"
 if jedit "$M/web-react/module.json" 'd["requires"]=["monorepo-root"]'; then
+  b0=$bad
   nods_refused "$M" "$tmp/ndm" && fail "mutation: requires without design-system in web-react/module.json is NOT detected (the refusal still holds)" \
     || pass "mutation: requires without design-system in web-react/module.json: the without-design-system refusal goes RED"
+  if (( bad == b0 )); then echo "MUTATION-RED: requires without design-system"; fi
 else fail "mutation: requires without design-system" "the edit changed nothing"; fi
 reset_mod web-react
 
