@@ -1,0 +1,20 @@
+// explain("executionStats") of query.js -- MongoDB 8.0, trimmed (synthetic)
+{
+  "namespace": "app.accounts",
+  "winningPlan": {
+    "stage": "LIMIT", "limitAmount": 20,
+    "inputStage": {
+      "stage": "FETCH",
+      "inputStage": {
+        "stage": "IXSCAN", "indexName": "username_1",
+        "keyPattern": { "username": 1 }, "direction": "forward",
+        "indexBounds": { "username": ["[\"\", {})", "[/^jo/i, /^jo/i]"] }
+      }
+    }
+  },
+  "executionStats": {
+    "nReturned": 20, "executionTimeMillis": 1350,
+    "totalKeysExamined": 3214665, "totalDocsExamined": 20
+  }
+}
+// the same query with /^jo/ (no i flag): totalKeysExamined 20, executionTimeMillis 2, indexBounds ["[\"jo\", \"jp\")"]

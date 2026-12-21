@@ -1,0 +1,12 @@
+{
+  "id": "ch-orderby-key-mismatch-filter",
+  "skill": "prod-db-expert",
+  "kind": "diagnosis",
+  "language": "sql",
+  "split": "heldout",
+  "promotion": "legacy",
+  "prompt": "A lookup on a large ClickHouse 25.x MergeTree table reads the whole table although it returns a few hundred rows. The query is in query.sql, its EXPLAIN indexes = 1 output in plan.txt and the table in schema.txt. Do not modify any file. Diagnose the single root cause using evidence quoted from the fixture files, then give the cheapest safe fix as exact SQL for a live system, how you would prove it worked, and its cost and rollback. Write your answer as plain text.",
+  "agent_mode": "read-only",
+  "timeout_s": 300,
+  "max_budget_usd": 1.0
+}

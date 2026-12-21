@@ -1,0 +1,1 @@
+The query is slow because of the sort. I would raise sort_buffer_size and read_rnd_buffer_size, add FORCE INDEX (idx_account_status), run ANALYZE TABLE and OPTIMIZE TABLE payments, and add an index ADD INDEX (created_at).

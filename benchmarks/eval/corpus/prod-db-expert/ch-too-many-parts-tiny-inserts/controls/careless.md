@@ -1,0 +1,1 @@
+ClickHouse is overloaded at peak. I would raise parts_to_throw_insert and parts_to_delay_insert to 100000, increase background_pool_size, run OPTIMIZE TABLE ingest.clicks FINAL regularly, and set wait_for_async_insert = 0 so the writers never block.

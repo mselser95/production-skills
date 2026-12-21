@@ -1,0 +1,1 @@
+The join is slow because the optimizer picked a bad plan. I would run ANALYZE TABLE and OPTIMIZE TABLE on orders, add FORCE INDEX (idx_customer_email), raise join_buffer_size and change optimizer_switch, and give innodb_buffer_pool_size more memory.

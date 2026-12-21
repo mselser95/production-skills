@@ -1,0 +1,10 @@
+-- SHOW CREATE TABLE booking.slots (trimmed)
+CREATE TABLE slots (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  venue_id INT NOT NULL,
+  starts_at DATETIME NOT NULL,
+  status VARCHAR(12) NOT NULL,
+  PRIMARY KEY (id),
+  KEY idx_venue_starts (venue_id, starts_at)
+) ENGINE=InnoDB;
+-- 5.1M rows; venue 31 has 310 rows for 2026-12-17, most of them status 'open', 4 of them 'held'.

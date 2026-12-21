@@ -1,0 +1,6 @@
+transaction_isolation       REPEATABLE-READ
+binlog_format               ROW
+innodb_lock_wait_timeout    50
+innodb_deadlock_detect      ON
+innodb_autoinc_lock_mode    2
+Innodb_deadlocks            1,482   (last 24 h; 11 the day before the nightly expiry job was moved into the booking workers)

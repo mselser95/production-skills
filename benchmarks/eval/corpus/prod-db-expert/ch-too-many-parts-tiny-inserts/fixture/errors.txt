@@ -1,0 +1,3 @@
+2026-12-19T19:42:11Z app-clicks-214 ERROR clickhouse insert failed: Code: 252. DB::Exception: Too many parts (3071 with average size of 1.02 KiB) in table 'ingest.clicks (6c2e...)'. Merges are processing significantly slower than inserts. (TOO_MANY_PARTS)
+2026-12-19T19:42:11Z app-clicks-097 ERROR clickhouse insert failed: Code: 252. DB::Exception: Too many parts (3071 with average size of 1.02 KiB) in table 'ingest.clicks (6c2e...)'. (TOO_MANY_PARTS)
+-- 38,400 such errors in 10 minutes; each failed row is dropped by the application.

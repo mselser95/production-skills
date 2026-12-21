@@ -1,0 +1,3 @@
+db.accounts: 3.2M documents. indexes: _id_ ; username_1 (unique, 140 MB). Collection default collation: simple.
+Product requirement: the typeahead is case-insensitive ("Jo", "jO" and "jo" find the same people).
+The application owns the writes: one insert path and one rename path, plus a nightly import.

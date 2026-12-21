@@ -1,2 +1,10 @@
 # promotion-pending.txt -- <corpus-task> <expiry YYYY-MM-DD>: a heldout task whose DEV bare-arm probe is running.
 # While unexpired it may carry "legacy" (or no record). On/after the expiry the check FAILS. Remove the line when the record lands.
+prod-db-expert/mysql-gap-lock-range-update-deadlock	2027-01-20
+prod-db-expert/mysql-collation-mismatch-join	2027-01-20
+prod-db-expert/mysql-covering-index-filesort	2027-01-20
+prod-db-expert/ch-orderby-key-mismatch-filter	2027-01-20
+prod-db-expert/ch-too-many-parts-tiny-inserts	2027-01-20
+prod-db-expert/ch-final-replacing-hot-path	2027-01-20
+prod-db-expert/mongo-skip-deep-pagination	2027-01-20
+prod-db-expert/mongo-regex-ci-prefix-collscan	2027-01-20

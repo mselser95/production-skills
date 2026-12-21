@@ -1,0 +1,14 @@
+CREATE TABLE telemetry.events
+(
+    tenant_id UInt32,
+    event_time DateTime,
+    user_id UInt64,
+    event_type LowCardinality(String),
+    payload String
+)
+ENGINE = MergeTree
+PARTITION BY toYYYYMM(event_time)
+ORDER BY (tenant_id, event_time)
+SETTINGS index_granularity = 8192;
+-- 501M rows, 118 active parts, 61,200 granules, 38 GiB compressed.
+-- A user's events are spread over all tenants' time ranges: each user_id appears in many thousands of granules.
