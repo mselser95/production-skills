@@ -98,6 +98,7 @@ PY
   local got=$LAST
   fail=$keep   # the mutant's own failures are the expected RED, not this suite's
   [[ "$got" -gt 0 ]]; check "mutant $1 goes RED ($got case(s) failed)" $?
+  if [[ "$got" -gt 0 ]]; then echo "MUTATION-RED: $1"; fi
 }
 mutant no-idempotence $'        if d in existing:\n            continue\n' $'        if False:\n            continue\n'
 mutant all-transient 'return "transient" if all(' 'return "transient" if True or all('

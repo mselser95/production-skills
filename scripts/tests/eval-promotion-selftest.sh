@@ -32,7 +32,9 @@ mk bool heldout '{"host":"claude","n":3,"date":"2026-12-11","bare_pass":false}';
 # mutation: drop the bare-rate refusal; the bare 3/3 case must go GREEN (so the real check is what made it RED)
 mut="$tmp/mut/promotion-check.sh"; mkdir -p "$tmp/mut"; sed 's/^\( *\)elif 3 \* b >= 2 \* n:.*MUT:bare-rate.*$/\1elif False:/' "$subject" >"$mut"
 if [[ "$(grep -c 'elif False:' "$mut")" -eq 1 ]]; then ok=$((ok + 1)); echo "ok   mutation applied"; else failed=$((failed + 1)); echo "FAIL mutation not applied"; fi
+ok0=$ok
 case_ "mutant (bare-rate off) lets bare 3/3 through" 0 "$mut" "$tmp/bare3"
+if [[ $ok -gt $ok0 ]]; then echo "MUTATION-RED: bare-rate-off"; fi
 # frozen-legacy list + pending-probe allowlist: fixtures live in a copy of the subject with its own list files
 sd="$tmp/sd"; mkdir -p "$sd"; cp "$subject" "$sd/promotion-check.sh"
 printf 'prod-x/t1\n' >"$sd/promotion-legacy.txt"; : >"$sd/promotion-pending.txt"
@@ -46,9 +48,13 @@ PROMOTION_TODAY=2026-12-14 case_ "pending-probe on the expiry date -> RED" 1 "$s
 PROMOTION_TODAY=2027-01-01 case_ "pending-probe after expiry -> RED" 1 "$sd/promotion-check.sh" "$tmp/new"
 mm() { mkdir -p "$tmp/m$1"; cp "$sd/promotion-"*.txt "$tmp/m$1/"; sed "$2" "$subject" >"$tmp/m$1/promotion-check.sh"; }
 mm 1 's/^\( *\)if name in frozen:.*$/\1if True:/'
+ok0=$ok
 PROMOTION_TODAY=2026-12-13 case_ "mutant (accept any legacy) lets a new legacy task through" 0 "$tmp/m1/promotion-check.sh" "$tmp/new"
+if [[ $ok -gt $ok0 ]]; then echo "MUTATION-RED: accept-any-legacy"; fi
 mm 2 's/ and today < pending\[name\]:.*$/:/'
+ok0=$ok
 PROMOTION_TODAY=2027-01-01 case_ "mutant (ignore expiry) lets an expired entry through" 0 "$tmp/m2/promotion-check.sh" "$tmp/new"
+if [[ $ok -gt $ok0 ]]; then echo "MUTATION-RED: ignore-expiry"; fi
 echo "$ok ok, $failed failed"
 (( ok + failed )) || exit 2
 (( failed == 0 ))

@@ -72,12 +72,16 @@ case_ "git: seen commit descends from the tree (date says before) -> GREEN" 0 "$
 mut="$tmp/mut/heldout-seen-check.sh"; mkdir -p "$tmp/mut"; sed 's/seen\.get(name, \[\]):  # MUT:ledger/[]:/' "$subject" >"$mut"
 if [[ "$(grep -c 'for date, commit in \[\]:' "$mut")" -eq 1 ]]; then ok=$((ok + 1)); echo "ok   mutation applied"; else failed=$((failed + 1)); echo "FAIL mutation not applied"; fi
 cp "$tmp/before/s/heldout-seen.tsv" "$tmp/mut/"
+ok0=$ok
 case_ "mutant (ledger ignored) lets the seen-before case through" 0 "$mut" "$tmp/before/c"
+if [[ $ok -gt $ok0 ]]; then echo "MUTATION-RED: ledger-ignored"; fi
 # mutation 2: drop the missing-skill_tree refusal; the notree case must go GREEN
 mut2="$tmp/mut2/heldout-seen-check.sh"; mkdir -p "$tmp/mut2"; sed 's/if name in seen and isinstance(p, dict):/if False:/' "$subject" >"$mut2"
 if [[ "$(grep -c 'if False:' "$mut2")" -eq 1 ]]; then ok=$((ok + 1)); echo "ok   mutation 2 applied"; else failed=$((failed + 1)); echo "FAIL mutation 2 not applied"; fi
 cp "$tmp/notree/s/heldout-seen.tsv" "$tmp/mut2/"
+ok0=$ok
 case_ "mutant (no-skill_tree rule dropped) lets the seen/no-tree case through" 0 "$mut2" "$tmp/notree/c"
+if [[ $ok -gt $ok0 ]]; then echo "MUTATION-RED: no-skill-tree-rule-dropped"; fi
 # the real corpus + ledger are clean and record the 2026-12-12 case
 out="$(bash "$subject" 2>&1)"; rc=$?
 if [[ $rc -eq 0 && "$out" == *"heldout-unseen per skill: "* ]] && grep -q "^prod-new/ledger-invariants-ratified${T}2026-12-12${T}71b24f0a${T}" "$here/../../benchmarks/eval/heldout-seen.tsv"; then

@@ -79,11 +79,17 @@ open(dst, "w").write(s.replace(needle, '(lambda *a: None)((%s, "%s"' % (sev, cls
 PY
 }
 mk; mut MISSING-FILE sev_hard; put docs/a.md 'cites prod-x/gone.md:3'
+ok0=$ok
 check "mutant without MISSING-FILE passes the broken fixture (RED because of the class)" 0 "$(SCRIPT="$T/mutant.py" rc)"
+if [[ $ok -gt $ok0 ]]; then echo "MUTATION-RED: missing-file-class-dropped"; fi
 mk; mut OUT-OF-RANGE sev_hard; put docs/a.md 'cites prod-x/SKILL.md:5'
+ok0=$ok
 check "mutant without OUT-OF-RANGE passes the broken fixture" 0 "$(SCRIPT="$T/mutant.py" rc)"
+if [[ $ok -gt $ok0 ]]; then echo "MUTATION-RED: out-of-range-class-dropped"; fi
 mk; mut DRIFTED sev_soft; put docs/a.md 'cites prod-x/SKILL.md:1 as "omega not there anywhere"'
+ok0=$ok
 check "mutant without DRIFTED passes the broken fixture under --strict" 0 "$(SCRIPT="$T/mutant.py" rc --strict)"
+if [[ $ok -gt $ok0 ]]; then echo "MUTATION-RED: drifted-class-dropped"; fi
 for c in "MISSING-FILE sev_hard" "OUT-OF-RANGE sev_hard" "DRIFTED sev_soft"; do
   mk; mut "${c% *}" "${c#* }"; check "clean fixture stays green under the [$c] mutant" 0 "$(SCRIPT="$T/mutant.py" rc --strict)"
 done

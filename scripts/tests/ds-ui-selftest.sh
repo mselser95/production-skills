@@ -40,6 +40,8 @@ ok=0; bad=0; skipped=0
 pass() { ok=$((ok + 1)); echo "ok   $1"; }
 fail() { bad=$((bad + 1)); echo "FAIL $1${2:+ -- $2}"; }
 skip() { skipped=$((skipped + 1)); echo "SKIP $1 -- $2"; }
+eval "$(declare -f pass | sed '1s/^pass/pass_core/')"
+pass() { pass_core "$@"; case "$1" in "scan mutant"*|"structure mutant"*|"walk-through example name mutant"*|"docs mutant"*|"story-coverage mutant"*|"README mutant"*|"mutant "*) echo "MUTATION-RED: ${1:0:90}";; esac; }
 report() { # <python output lines: "ok   x" / "FAIL x" / "SKIP x -- why">
   local l
   while IFS= read -r l; do

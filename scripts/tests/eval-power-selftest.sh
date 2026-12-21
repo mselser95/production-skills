@@ -69,12 +69,16 @@ sed 's/for a in range(lo, hi + 1) if pm(a) <= pobs \* (1 + 1e-9))  # MUT:two-sid
 sed 's/d\["skill_sha"\] = d\["skill_tree_sha"\]/pass/' "$subject" >"$tmp/mut-tree.py"
 cmp -s "$subject" "$tmp/mut-tree.py" && { failed=$((failed + 1)); echo "FAIL mutation no-tree-sha did not apply"; }
 sed 's/h.update(data)/pass/' "$ts" >"$tmp/mut-ts.py"; ta2="$(python3 -I -B "$tmp/mut-ts.py" "$tmp/ra")"; tb2="$(python3 -I -B "$tmp/mut-ts.py" "$tmp/rb")"
+ok0=$ok
 if [[ "$ta2" == "$tb2" ]]; then tcase "MUT treesha ignoring bytes -> one-byte case RED" 0; else tcase "MUT treesha ignoring bytes -> one-byte case RED" 1; fi
+if [[ $ok -gt $ok0 ]]; then echo "MUTATION-RED: treesha-ignoring-bytes"; fi
 cmp -s "$subject" "$tmp/mut-pool.py" && { failed=$((failed + 1)); echo "FAIL mutation pool-trees did not apply"; }
 cmp -s "$subject" "$tmp/mut-side.py" && { failed=$((failed + 1)); echo "FAIL mutation two-sided did not apply"; }
 chk_red() { local out; out="$(python3 -I -B "$3" --json "$2" 2>&1)"
   if printf '%s' "$out" | python3 -I -B -c "import json,sys;j=json.load(sys.stdin);sys.exit(0 if ($4) else 1)" 2>/dev/null
   then failed=$((failed + 1)); echo "FAIL $1: mutation stayed GREEN"; else ok=$((ok + 1)); echo "ok   $1"; fi; }
+eval "$(declare -f chk_red | sed '1s/^chk_red/chk_red_core/')"
+chk_red() { local ok0=$ok; chk_red_core "$@"; if [[ $ok -gt $ok0 ]]; then echo "MUTATION-RED: $1"; fi; }
 chk_red "MUT pool-trees -> mixed-tree case RED" "$tmp/mixed.jsonl" "$tmp/mut-pool.py" "len(j['cells'])==2 and all(c['tree_changed'] and c['n']==200 for c in j['cells'])"
 chk_red "MUT one-sided -> symmetry case RED" "$tmp/known.jsonl" "$tmp/mut-side.py" "abs(j['sym_check'][0]-j['sym_check'][1])<1e-12"
 chk_red "MUT no-tree-sha grouping -> shared-skill_sha split case RED" "$tmp/tree.jsonl" "$tmp/mut-tree.py" "len(j['cells'])==2 and all(c['tree_changed'] and c['n']==10 for c in j['cells'])"
