@@ -163,6 +163,7 @@ scripts/tests/template-workflow-pins-selftest.sh	63
 scripts/tests/time-budget-check-selftest.sh	1
 scripts/tests/token-report-selftest.sh	2
 scripts/tests/tool-pins-check-selftest.sh	11
+scripts/tests/registry-tsv-check-selftest.sh	3
 scripts/tests/undefined-helper-check-selftest.sh	6
 scripts/tests/validate-demo-selftest.sh	1
 scripts/tests/web-api-client-selftest.sh	2
