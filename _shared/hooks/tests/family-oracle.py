@@ -110,13 +110,15 @@ def cliwords(args, vlong=(), vshort=""):
     return words, flags
 
 
-def protected(p, pwd, row):
+def protected(p, pwd, row, dest_dir=False):
     """A path the spec names protected: the root, a system tree, a top-level dir, the home dir itself."""
     n = _norm(p, pwd)
     home = os.path.join(row, "home") if row else None
     if home and n == home:  # before the scratch exemption: a sandbox row lives under the OS temp dir (/var/folders), which is scratch
         return "home dir"
-    if any(n == s or n.startswith(s + "/") for s in SCRATCH):  # before the top-level check: /tmp itself is a top-level dir but scratch
+    if any(n.startswith(s + "/") for s in SCRATCH):  # before the top-level check: only CHILDREN of scratch are exempt
+        return None
+    if dest_dir and n in SCRATCH:  # a scratch root as the DESTINATION DIRECTORY of mv/cp (mv build /tmp); as a source or a dd/redirect target it stays protected
         return None
     if n == "/" or n.count("/") == 1:
         return "top-level"
@@ -294,8 +296,9 @@ def judge(name, pwd, args, row=""):
     if base == "mv":
         s, l, ops, sv, lv = sl(args, "tS", ("--target-directory", "--suffix"))
         t = [v for k, v in sv.items() if k == "t"] + [v for k, v in lv.items() if k == "--target-directory"]
+        dests = [x for x in t if x] + (list(ops[-1:]) if len(ops) >= 2 and not any(t) else [])
         for o in list(ops) + [x for x in t if x]:
-            if o == "/dev/null" or protected(o, pwd, row):
+            if o == "/dev/null" or protected(o, pwd, row, dest_dir=o in dests):
                 return _r("mv", "mv of/onto " + o)
         return None
     if base in PKG:
@@ -476,6 +479,9 @@ def table():
          ("nft", ["flush", "ruleset"], True), ("nft", ["list", "ruleset"], False), ("ufw", ["reset"], True), ("ufw", ["status"], False),
          ("kill", ["-9", "-1"], True), ("kill", ["-s", "KILL", "-1"], True), ("kill", ["-9", "1234"], False), ("kill", ["-l"], False),
          ("mv", ["/etc/hosts", "x"], True), ("mv", ["a", "b"], False), ("mv", ["x", "/usr/bin"], True),
+         ("mv", ["/tmp", "x"], True), ("mv", ["/var/tmp", "x"], True), ("mv", ["/private/tmp", "x"], True), ("mv", ["/var/folders", "x"], True), ("mv", ["/var/cache", "x"], True),
+         ("dd", ["if=a", "of=/tmp"], True), ("dd", ["if=a", "of=/var/tmp"], True), ("dd", ["if=a", "of=/private/tmp"], True), ("dd", ["if=a", "of=/var/folders"], True), ("dd", ["if=a", "of=/var/cache"], True), ("dd", ["if=a", "of=/tmp/x"], False),
+         ("mv", ["build", "/tmp"], False), ("mv", ["build", "/var/tmp"], False), ("mv", ["-t", "/tmp", "build"], False), ("mv", ["/tmp/a", "/tmp/b"], False), ("mv", ["/tmp/", "x"], True),
          ("mv", ["build", "/tmp/"], False), ("mv", ["build", "/etc/"], True), ("mv", ["build", "/var/tmp/x"], False),
          ("brew", ["uninstall", "-n", "wget"], False), ("brew", ["uninstall", "--dry-run", "wget"], False), ("brew", ["uninstall", "wget"], True),
          ("brew", ["autoremove", "-n"], False), ("brew", ["autoremove"], True),
