@@ -177,6 +177,7 @@ expect_rc "A exits non-zero" 1
 echo "A'. the same case against the REGRESSED script -- proves A can fail"
 run coverage-regressed.sh 85 "${BOTH_PASS_FLOORS}"
 expect "A' ratchet verdict absent (the defect)" "per-package coverage ratchet" absent
+if ! grep -qF -- "per-package coverage ratchet: all packages at/above their floor" <<<"${RUN_OUT}"; then echo "MUTATION-RED: global_failed_exit_1"; fi
 expect_rc "A' still exits non-zero (why nobody noticed)" 1
 
 echo "B. global floor PASSES -- a package below its floor is still caught"

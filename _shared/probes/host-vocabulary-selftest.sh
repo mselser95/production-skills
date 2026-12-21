@@ -71,51 +71,83 @@ check "control: green fixture, exact exempt count" 0 "ok -- 5 file(s), 7 exempt 
 check "control: plain English read/edit/write/bash/'Write calls' not flagged" 0 - "tool-name" "$g"
 
 r=$(mk agenttool); add "$r" prod-x/SKILL.md 'Use the Agent tool here.'
+_b0=$bad
 check "mutation: new Agent tool in a SKILL" 1 "prod-x/SKILL.md:3:Agent tool" - "$r"
+if (( bad == _b0 )); then echo "MUTATION-RED: new Agent tool in a SKILL"; fi
 
 r=$(mk modelkey); add "$r" prod-x/SKILL.md 'model: opus'
+_b0=$bad
 check "mutation: model: opus outside the frontmatter" 1 "prod-x/SKILL.md:3:model:" - "$r"
+if (( bad == _b0 )); then echo "MUTATION-RED: model: opus outside the frontmatter"; fi
 r=$(mk modelbody); add "$r" agents/a.md 'model: opus'
+_b0=$bad
 check "mutation: model: opus in the BODY of an agent (frontmatter scoping)" 1 "agents/a.md:6:model:" - "$r"
+if (( bad == _b0 )); then echo "MUTATION-RED: model: opus in the BODY of an agent (frontmatter scoping)"; fi
 
 # repeated term on one line: the first is inside the entry's match, the second is not
 r=$(mk twice); mut "$r" _shared/dispatch.md 's|$| and haiku again|'
+_b0=$bad
 check "mutation: second occurrence on a line, first exempt" 1 "_shared/dispatch.md:1:haiku" - "$r"
+if (( bad == _b0 )); then echo "MUTATION-RED: second occurrence on a line, first exempt"; fi
 check "control: only the first occurrence is reported once" 1 "1 hit(s)" - "$r"
 
 r=$(mk spanmiss); mut "$r" _shared/hosts.md 's|:: haiku measured 2 times more turns|:: measured 2 times more turns|'
+_b0=$bad
 check "mutation: entry matches line but not the term span" 1 "_shared/dispatch.md:1:haiku" - "$r"
+if (( bad == _b0 )); then echo "MUTATION-RED: entry matches line but not the term span"; fi
 
 r=$(mk stale); mut "$r" _shared/hosts.md 's|:: haiku measured 2 times more turns|:: no such line anywhere|'
+_b0=$bad
 check "mutation: entry matching zero lines" 1 "exempts zero hits" - "$r"
+if (( bad == _b0 )); then echo "MUTATION-RED: entry matching zero lines"; fi
 r=$(mk stale2); add "$r" _shared/formats/f.md 'neutral'; mut "$r" _shared/hosts.md 's|^history: .*|history: _shared/formats/f.md :: neutral|'
+_b0=$bad
 check "mutation: entry matches a line but exempts nothing" 1 "exempts zero hits" - "$r"
+if (( bad == _b0 )); then echo "MUTATION-RED: entry matches a line but exempts nothing"; fi
 
 r=$(mk malformed); mut "$r" _shared/hosts.md 's|^history: .*|history _shared/x.md no separator|'
+_b0=$bad
 check "mutation: malformed entry" 1 "malformed allowlist line" - "$r"
+if (( bad == _b0 )); then echo "MUTATION-RED: malformed entry"; fi
 r=$(mk badere); mut "$r" _shared/hosts.md 's|^history: .*|history: _shared/x.md :: (unclosed|'
+_b0=$bad
 check "mutation: invalid ERE in entry" 1 "malformed allowlist line" - "$r"
+if (( bad == _b0 )); then echo "MUTATION-RED: invalid ERE in entry"; fi
 # an ERE grep accepts but the awk in use may reject: the probe must agree with THAT awk
 r=$(mk awkere); mut "$r" _shared/hosts.md 's|^history: .*|history: _shared/dispatch.md :: +tools|'
 if ERE='+tools' awk 'BEGIN { x = match("", ENVIRON["ERE"]) }' >/dev/null 2>&1; then
   check "control: awk accepts +tools, no malformed report" 1 "exempts zero hits" "malformed" "$r"
 else
+  _b0=$bad
   check "mutation: ERE grep accepts but this awk rejects" 1 "the awk in use rejects" - "$r"
+  if (( bad == _b0 )); then echo "MUTATION-RED: ERE grep accepts but this awk rejects"; fi
 fi
 fk="$tmp/fakeawk"; mkdir -p "$fk"; printf '#!/bin/sh\nexit 2\n' >"$fk/awk"; chmod +x "$fk/awk"
+_b0=$bad
 check "mutation: awk exits non-zero -> FAIL, never ok" 1 "awk" "ok --" "$g" PATH="$fk:$PATH"
+if (( bad == _b0 )); then echo "MUTATION-RED: awk exits non-zero -> FAIL, never ok"; fi
 
 r=$(mk nosection); mut "$r" _shared/hosts.md 's|^## Vocabulary|## Something else|'
+_b0=$bad
 check "mutation: Vocabulary section removed" 1 "no '## Vocabulary' section" - "$r"
+if (( bad == _b0 )); then echo "MUTATION-RED: Vocabulary section removed"; fi
 r=$(mk noblock); mut "$r" _shared/hosts.md 's|^```vocab-allowlist|```text|'
+_b0=$bad
 check "mutation: allowlist block removed" 1 "no \`\`\`vocab-allowlist block" - "$r"
+if (( bad == _b0 )); then echo "MUTATION-RED: allowlist block removed"; fi
 
 r=$(mk toolname); add "$r" prod-x/SKILL.md 'Call the Read tool now.'
+_b0=$bad
 check "mutation: tool-name use (the Read tool)" 1 "prod-x/SKILL.md:3:tool-name" - "$r"
+if (( bad == _b0 )); then echo "MUTATION-RED: tool-name use (the Read tool)"; fi
 r=$(mk toolbt); add "$r" prod-x/SKILL.md 'Use the `Bash` tool to run it.'
+_b0=$bad
 check "mutation: tool-name use (backticked Bash tool)" 1 "prod-x/SKILL.md:3:tool-name" - "$r"
+if (( bad == _b0 )); then echo "MUTATION-RED: tool-name use (backticked Bash tool)"; fi
 r=$(mk toolgrep); add "$r" prod-x/SKILL.md 'Use the Grep tool, the Glob tool, or Agent(x).'
+_b0=$bad
 check "mutation: Grep tool / Glob tool / Agent( call form" 1 "prod-x/SKILL.md:3:tool-name" - "$r"
+if (( bad == _b0 )); then echo "MUTATION-RED: Grep tool / Glob tool / Agent( call form"; fi
 
 r=$(mk evade); printf '%s\n' 'the `Agent` tool' 'the **Skill** tool' 'AGENT TOOL' 'agent tool' 'pick Opus or Sonnet or Haiku' >>"$r/prod-x/SKILL.md"
 for ln in 3 4 5 6; do check "evasion: markdown/case variant at line $ln" 1 "prod-x/SKILL.md:$ln:" - "$r"; done
@@ -137,12 +169,20 @@ r=$(mk fileglob); mut "$r" _shared/hosts.md 's|^history: .*|file: _shared/*.md :
 check "file kind: a glob is malformed" 1 "a file entry needs an exact path" - "$r"
 
 r=$(mk delrow); mut "$r" _shared/hosts.md '/^| bg |/d'; add "$r" prod-x/SKILL.md 'run it with run_in_background'
+_b0=$bad
 check "mutation: deleted table row, term still used -> RED (floor)" 1 "prod-x/SKILL.md:3:run_in_background" "ok --" "$r"
+if (( bad == _b0 )); then echo "MUTATION-RED: deleted table row, term still used -> RED (floor)"; fi
+_b0=$bad
 check "mutation: deleted table row is reported as such" 1 "'run_in_background' is no longer in the Vocabulary table" - "$r"
+if (( bad == _b0 )); then echo "MUTATION-RED: deleted table row is reported as such"; fi
 r=$(mk deltable); mut "$r" _shared/hosts.md '/^| /d'; add "$r" prod-x/SKILL.md 'the Agent tool'
+_b0=$bad
 check "mutation: deleted table -> RED, floor still enforces" 1 "prod-x/SKILL.md:3:Agent tool" "ok --" "$r"
+if (( bad == _b0 )); then echo "MUTATION-RED: deleted table -> RED, floor still enforces"; fi
 r=$(mk barecell); mut "$r" _shared/hosts.md 's#^| file | `CLAUDE.md`#| z | bare words here | x | U |\n| file | `CLAUDE.md`#'
+_b0=$bad
 check "mutation: bare Claude-column cell" 1 "neither backticked nor an 'X tool' phrase" - "$r"
+if (( bad == _b0 )); then echo "MUTATION-RED: bare Claude-column cell"; fi
 
 r=$(mk fp); printf '%s\n' 'see internal/model/user.go' 'call w.Write(p) here' 'a workflow tool such as Temporal' 'use the /model command' >>"$r/prod-x/SKILL.md"
 check "false-hit control: path/method/lowercase workflow -> only the real /model" 1 "SKILL.md:6:/model" "SKILL.md:3:" "$r"
@@ -155,7 +195,9 @@ check "boundary: internal/model/ not a hit" 1 - "SKILL.md:8:" "$r"
 r=$(mk forkrow); add "$r" prod-x/SKILL.md 'a `fork` of the session'
 check "fork (backticked) is enforced" 1 "SKILL.md:3:fork" - "$r"
 r=$(mk floordrift); mut "$r" _shared/hosts.md 's#^| file | `CLAUDE.md`#| z | `Brandnew` | x | U |\n| file | `CLAUDE.md`#'
+_b0=$bad
 check "mutation: table term not in FLOOR -> FAIL (floor drift)" 1 "'Brandnew', which is not in FLOOR" - "$r"
+if (( bad == _b0 )); then echo "MUTATION-RED: table term not in FLOOR -> FAIL (floor drift)"; fi
 r=$(mk wf); printf '%s\n' 'the Workflow tool' 'the `workflow` tool' >>"$r/prod-x/SKILL.md"
 check "Workflow tool capitalised is a hit" 1 "SKILL.md:3:Workflow tool" - "$r"
 check "Workflow tool backticked is a hit" 1 "SKILL.md:4:Workflow tool" - "$r"

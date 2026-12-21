@@ -125,6 +125,7 @@ mutate() { # <label> <case-name fragment> <sed expression>
   pass=$p0; bad=$b0
   if [[ -n "$fb" ]]; then pass=$((pass + 1)); echo "  RED  mutation '$1' -> case failed: $fb"
   else bad=$((bad + 1)); echo "FAIL [mutation $1]: GREEN -- no case noticed"; fi
+  if [[ -n "$fb" ]]; then echo "MUTATION-RED: $1"; fi
 }
 mutate "path scan removed" "directory name" 's/if (index(p, e\[i\]))/if (0 \&\& index(p, e[i]))/'
 mutate "case-insensitivity removed" "different case" 's/-Iino/-Ino/; s/-rIino/-rIno/; s/p = tolower(\$0)/p = $0/'
@@ -145,6 +146,7 @@ mutp="$tmp/probe-sortmut.sh"; sed 's/^chk_prog() {.*$/chk_prog() { :; }/' "$real
 if ! cmp -s "$mutp" "$real_probe"; then
   out=$( export PATH="$tmp/sortstub/empty:$PATH"; bash "$mutp" "$comment" --denylist "$deny" 2>&1 ); rc=$?
   if [[ "$out" != *"sort aborted (rc 134)"* ]]; then pass=$((pass + 1)); else bad=$((bad + 1)); echo "FAIL [mutation: chk_prog no-op still names the abort]"; fi
+  if [[ "$out" != *"sort aborted (rc 134)"* ]]; then echo "MUTATION-RED: chk_prog no-op"; fi
 else bad=$((bad + 1)); echo "FAIL [mutation not applied: chk_prog]"; fi
 
 echo "$pass ok, $bad failed"
