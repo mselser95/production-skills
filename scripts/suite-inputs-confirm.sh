@@ -78,7 +78,7 @@ inside() {
   return 0
 }
 validate() {
-  local n=0 ln line f s ps reason e seen=$'\n' nf
+  local n=0 ln line s ps e seen=$'\n' nf
   [ -s "$props" ] || bad "the file is empty"
   if LC_ALL=C tr -d '\t\n' <"$props" | LC_ALL=C grep -q '[[:cntrl:]]'; then bad "a control character (CR included) is in the file"; fi
   ln=0
