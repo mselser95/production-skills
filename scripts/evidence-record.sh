@@ -263,7 +263,7 @@ GATES=(
   "skill-impact|python3 -I -B scripts/skill-impact-check.py"
   "rules-current|python3 -I -B scripts/rules-check.py"
   "pipeline-graph|python3 -I -B scripts/pipeline-lint.py"
-  "time-budget|python3 -I -B scripts/time-budget-check.py --weights"
+  "time-budget|python3 -I -B scripts/time-budget-check.py --weights --fast-set"
   "gates-are-driven-ratified|bash _shared/probes/probe-wiring.sh verification/ratified"
   "template-version|bash scripts/template-digest.sh"
   "gap-report-consistent|bash scripts/gap-report-consistency.sh"

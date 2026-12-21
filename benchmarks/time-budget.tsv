@@ -9,6 +9,9 @@
 # runs; selftest suites in CI vary up to 5x, so CI selftest timings are advisory and the weights table is the hard check).
 *gate	15
 *suite	60
+*fast	60
+# `*fast` (R46): the WHOLE fast set (every gate of `check-fast`, benchmarks/fast-set-weights.tsv summed) stays at or below this many seconds;
+# over it, a ratchet row in benchmarks/fast-set-ratchet.tsv (--record --reason) lets it only go down.
 # --- gates over the default (measured on CI, `fast` job, three master runs: 40-50 s / 16-24 s / 14-18 s)
 # --- selftest suites over the default (seconds from benchmarks/selftest-weights.tsv)
 scripts/tests/service-python-gates-selftest.sh	62	assembles service-python in single and monorepo layouts and runs its gates

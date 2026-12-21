@@ -1,0 +1,37 @@
+# Fast-set weights (R46): `gate<TAB>seconds`, one row per gate of the fast set (`evidence-record.sh --list pre` + `--list main`).
+# Seconds = the CI cache-miss median of the gate over the last 8 master runs (ci-durations cache, results v3 duration_ms), rounded UP to 0.1 s.
+# A gate with no CI sample yet (pipeline-graph, skill-impact) carries 0.1 s measured locally (python, a few ms). The sum is gated by
+# scripts/time-budget-check.py --fast-set against the `*fast` row of time-budget.tsv (60 s), read from THIS committed table, not wall time.
+ci-workflows-valid	0.5
+shell-correctness	4.5
+skills-structural	1.0
+agents-token-budget	0.2
+skill-weight	0.2
+host-vocabulary	1.2
+policy-coverage	0.3
+row-vacuity	0.4
+row-catalogue	0.1
+liability-registries	0.1
+gate-hygiene	4.8
+gates-are-driven-template	0.3
+gates-are-driven	0.7
+gates-are-driven-scripts	2.0
+gates-are-driven-modules	2.0
+db-image-pin	0.1
+db-test-ci-wired	0.1
+db-conf-check	0.1
+db-migration-lint	0.1
+card-lint	0.4
+card-coverage	0.7
+skill-audit	0.3
+undefined-helper	1.9
+counts-current	0.1
+skill-impact	0.1
+rules-current	0.1
+pipeline-graph	0.1
+time-budget	0.1
+gates-are-driven-ratified	0.1
+template-version	1.2
+gap-report-consistent	0.1
+template-workflow-pins	0.1
+tool-pins-fresh	0.1
