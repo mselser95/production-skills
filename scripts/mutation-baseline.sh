@@ -118,6 +118,14 @@ MODULE_SUITES=(
   prod-new/modules/db-postgres/scripts/tests/db-pin-verify-live-selftest.sh
   prod-new/modules/db-postgres/scripts/tests/db-sql-text-selftest.sh
   prod-new/modules/service-node/scripts/tests/lock-verify-selftest.sh
+  prod-new/modules/broker-kafka/scripts/tests/kafka-check-selftest.sh
+  prod-new/modules/broker-nats/scripts/tests/nats-selftest.sh
+  prod-new/modules/broker-pulsar/scripts/tests/pulsar-selftest.sh
+  prod-new/modules/broker-rabbitmq/scripts/tests/rabbitmq-selftest.sh
+  prod-new/modules/broker-sqs/scripts/tests/sqs-selftest.sh
+  prod-new/modules/cache-memcached/scripts/tests/cache-memcached-selftest.sh
+  prod-new/modules/cache-redis/scripts/tests/cache-selftest.sh
+  prod-new/modules/queue-postgres-jobs/scripts/tests/jobs-selftest.sh
 )
 in_scope() { # PATH: 0 when PATH is a baseline suite
   local d m

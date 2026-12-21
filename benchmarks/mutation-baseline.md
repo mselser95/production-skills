@@ -233,3 +233,11 @@ master CI evidence (per-shard results.tsv) when it does.
 | `db-pin-verify-live-selftest.sh` | 27 |
 | `db-sql-text-selftest.sh` | 268 |
 | `lock-verify-selftest.sh` | 52 |
+| `kafka-check-selftest.sh` | 162 |
+| `nats-selftest.sh` | 73 |
+| `pulsar-selftest.sh` | 79 |
+| `rabbitmq-selftest.sh` | 282 |
+| `sqs-selftest.sh` | 47 |
+| `cache-memcached-selftest.sh` | 71 |
+| `cache-selftest.sh` | 250 |
+| `jobs-selftest.sh` | 160 |
