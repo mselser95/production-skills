@@ -177,7 +177,7 @@ cmd_wait() {
 }
 
 cmd_failures() {
-  local sha=$1 row id st co out jobs name jid
+  local sha=$1 row id st co out jobs name jid tmp
   refresh; report_rate
   row=$(find_run "$sha"); [ -n "$row" ] || { echo "no $WF run for $sha"; return 3; }
   read -r id st co <<<"$row"
@@ -196,20 +196,20 @@ cmd_failures() {
       [ "$more" -ge 100 ] || break # MUT:nopaging
       pg=$((pg + 1))
     done
-    : >"$out.tmp.$$"
+    tmp=$(mktemp "$CACHE/.failures-$id.XXXXXX") || { echo "ci-status: cannot create a temp file" >&2; return 1; } # unpredictable name, O_EXCL: a planted symlink is never followed
     while IFS=$'\t' read -r jid name; do
       [ -n "$jid" ] || continue
-      echo "== job $name ($jid)" >>"$out.tmp.$$"
+      echo "== job $name ($jid)" >>"$tmp"
       if api "repos/$(repo)/actions/jobs/$jid/logs" && [ "$A_STATUS" = 200 ]; then
-        { grep -E 'FAIL' "$A_BODY" | head -40; } >>"$out.tmp.$$" || true
+        { grep -E 'FAIL' "$A_BODY" | head -40; } >>"$tmp" || true
       else
-        echo "(log unavailable: HTTP ${A_STATUS:-none})" >>"$out.tmp.$$"
+        echo "(log unavailable: HTTP ${A_STATUS:-none})" >>"$tmp"
       fi
       rm -f "$A_BODY"
     done <<<"$jobs"
     # no failed job listed: say so but do not cache it (the jobs may not all be reported yet)
-    [ -s "$out.tmp.$$" ] || { rm -f "$out.tmp.$$"; echo "run $id concluded $co with no failed job listed"; return 1; }
-    mv -f "$out.tmp.$$" "$out"
+    [ -s "$tmp" ] || { rm -f -- "$tmp"; echo "run $id concluded $co with no failed job listed"; return 1; }
+    mv -f -- "$tmp" "$out" || { rm -f -- "$tmp"; return 1; }
   fi
   echo "run $id concluded $co"; cat "$out"
   return 1

@@ -493,7 +493,7 @@ cache_lookup() {
 cache_store() { # I: store the run's own output and rc (never a timeout or tool error)
   local i=$1 rcv=$2 e tmp NM ctx n osha
   entry_name "$i"
-  e=$cdir/$NM; tmp=$cdir/.e.$$.$i
+  e=$cdir/$NM; tmp=$(mktemp "$cdir/.e.XXXXXX" 2> /dev/null) || return 0 # unpredictable name, O_EXCL: a planted symlink is never followed
   if [ "${SRC[i]}" = 1 ]; then ctx=${CK[i]}; else ctx=$C1; fi # MUT:ctxs
   [ -n "$ctx" ] || return 0
   n=$(wc -c < "$T/o.$i"); n=${n//[[:space:]]/}

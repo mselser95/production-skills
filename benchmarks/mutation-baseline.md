@@ -186,6 +186,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `template-vendored-list-selftest.sh` | 7 |
 | `template-workflow-pins-selftest.sh` | 590 |
 | `time-budget-check-selftest.sh` | 20 |
+| `tmpname-symlink-selftest.sh` | 16 |
 | `tool-pins-check-selftest.sh` | 34 |
 | `token-report-selftest.sh` | 20 |
 | `train-gates-selftest.sh` | 27 |
