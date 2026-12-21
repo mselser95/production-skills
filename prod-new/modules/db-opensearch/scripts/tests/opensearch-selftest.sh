@@ -1381,6 +1381,11 @@ def drill():
                             "--source", "a", "--restored", "b"], capture_output=True, text=True, timeout=60, env=env)
         return r.returncode, r.stdout + r.stderr
     except subprocess.TimeoutExpired: return 99, "drill did not finish in 60 s"
+_drill = drill
+def drill():  # a mutated drill that crashed, hung or does not parse is no evidence the case went red: end the driver before any ok / MUTATION-RED line
+    rc, o = _drill()
+    if expect != "green" and (rc == 99 or "Traceback" in o or "SyntaxError" in o): raise SystemExit("mutated drill crashed, hung or does not parse (a crash is not a rule break): " + o[-160:].replace("\n", " "))
+    return rc, o
 def case_bounds():
     rec.clear(); mode["m"] = "clean"; rc, o = drill(); bad = []
     if rc != 0: bad.append("a clean run exited %d: %s" % (rc, o[-160:]))

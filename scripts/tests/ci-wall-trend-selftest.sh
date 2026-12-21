@@ -93,10 +93,13 @@ if sys.argv[3] not in s:
 open(sys.argv[2], "w").write(s.replace(sys.argv[3], sys.argv[4], 1))
 PY
   check "mutant $1 applied" $?
+  python3 -I -B -c 'import sys;compile(open(sys.argv[1]).read(),sys.argv[1],"exec")' "$T/$1.py" >/dev/null 2>&1; pg=$?
+  check "mutant $1 parses (a syntax error is not a caught mutant)" "$pg"; [[ "$pg" == 0 ]] || return
   local keep=$fail
   QUIET=1; suite "$T/$1.py" "$1"; QUIET=0
   local got=$LAST
   fail=$keep   # the mutant's own failures are the expected RED, not this suite's
+  if grep -qs Traceback "$T/$1/p1.txt" "$T/$1/p2.txt" || [[ ! -s "$T/$1/out.tsv" ]]; then check "mutant $1 crashed or wrote no table (a crash is not a rule break)" 1; return; fi
   [[ "$got" -gt 0 ]]; check "mutant $1 goes RED ($got case(s) failed)" $?
   if [[ "$got" -gt 0 ]]; then echo "MUTATION-RED: $1"; fi
 }
