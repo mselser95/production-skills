@@ -26,12 +26,17 @@ mut_report() { # name real_red mut_green : the line is printed INSIDE the caught
   else echo "FAIL mutation $1 not RED (real refuses=$2, mutant accepts=$3)"; fi
 }
 mut_chk() { # name fixture-fn old new rule : mutate the module's check, run it on a module copy broken by the fixture fn, want RULE named by the real check only
-  local c="$tmp/mm-$1" rr=0 mg=0 o="$tmp/mm-$1.o"
+  local c="$tmp/mm-$1" rr=0 mg=0 mrc=0 rrc=0 o="$tmp/mm-$1.o"
   rm -rf "$c"; cp -R "$mods_dir/db-sqlserver" "$c"
   "$2" "$c" || { echo "FAIL mutation $1: the fixture edit changed nothing"; return; }
-  bash "$c/scripts/sqlserver-check.sh" --root "$c" --manifest >"$o" 2>&1; [ $? -ne 0 ] && grep -q -- "$5" "$o" && rr=1
+  bash "$c/scripts/sqlserver-check.sh" --root "$c" --manifest >"$o.r" 2>&1; rrc=$?; [ "$rrc" -ne 0 ] && grep -q -- "$5" "$o.r" && rr=1
   mutant "$1" "$mods_dir/db-sqlserver/scripts/sqlserver-check.sh" "$c/scripts/sqlserver-check.sh" "$3" "$4" || return 0
-  bash "$c/scripts/sqlserver-check.sh" --root "$c" --manifest >"$o" 2>&1; grep -q -- "$5" "$o" || mg=1
+  bash "$c/scripts/sqlserver-check.sh" --root "$c" --manifest >"$o" 2>&1; mrc=$?
+  # a catch needs a mutant that RAN: the gate's own count line printed, the rule's text gone, and every OTHER finding exactly as in the real run
+  # (a crash or syntax error changes the output and the rc, so it is not a catch). rc: 0 when nothing else is left, else 1.
+  grep -v -- "$5" "$o.r" | grep -Ev '^(FAIL [0-9]+)?$' >"$o.e"; grep -Ev '^(FAIL [0-9]+)?$' "$o" >"$o.g"
+  local wrc=0; [ -s "$o.e" ] && wrc=1
+  [ "$mrc" -eq "$wrc" ] && grep -qxE 'FAIL [0-9]+' "$o" && ! grep -q -- "$5" "$o" && cmp -s "$o.e" "$o.g" && mg=1
   mut_report "$1" "$rr" "$mg"
 }
 mut_lib() { # name anchor new bodyfn : the SAME lib with one helper mutated; BODY runs in a subshell sourcing it and prints "refused" or "accepted"

@@ -144,8 +144,8 @@ edge "prose line 'expires: 2099' inside evidence cannot revive an expired entry"
 # --- MUTATION CASES: one planted change per COPY of the gate (the real script is never edited). The fixture must make the REAL
 # gate print the WANT text and exit WRC, and the mutant must lose that text. A mutation whose anchor is not found exactly once,
 # or that leaves the copy identical, FAILS (no MUTATION-RED line is printed for it).
-mut_case() { # name repo want-substr want-rc old new
-  local name="$1" r="$2" want="$3" wrc="$4" mfile="$tmp/mut-$1.sh" real mut rrc=0 mgreen=0 realrc mutrc
+mut_case() { # name repo want-substr want-rc old new mutant-rc mutant-text : the mutant must RUN to a verdict (its own rc and its own positive text, the want text gone)
+  local name="$1" r="$2" want="$3" wrc="$4" mwrc="$7" mtext="$8" mfile="$tmp/mut-$1.sh" real mut rrc=0 mgreen=0 realrc mutrc
   if ! OLD="$5" NEW="$6" SRC="$here/../check-template-drift.sh" OUT="$mfile" python3 -I -c '
 import os,sys
 s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
@@ -156,14 +156,14 @@ open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$h
   real="$(cd "$r" && env HOME="$tmp/nohome" CLAUDE_CONFIG_DIR="$tmp/nocfg" TEMPLATE_DIR="$TD" bash "$script" 2>&1)"; realrc=$?
   mut="$(cd "$r" && env HOME="$tmp/nohome" CLAUDE_CONFIG_DIR="$tmp/nocfg" TEMPLATE_DIR="$TD" bash "$mfile" 2>&1)"; mutrc=$?
   [[ "$realrc" -eq "$wrc" && "$real" == *"$want"* ]] && rrc=1
-  [[ "$mut" != *"$want"* || "$mutrc" -ne "$wrc" ]] && mgreen=1
+  [[ "$mut" != *"$want"* && "$mutrc" -eq "$mwrc" && "$mut" == *"$mtext"* ]] && mgreen=1
   if [[ "$rrc" == 1 && "$mgreen" == 1 ]]; then pass=$((pass+1)); echo "MUTATION-RED: $name"; echo "  ok   mutation $name: the real gate says '$want' (rc $wrc), the mutant does not"
   else bad=$((bad+1)); echo "  FAIL mutation $name not RED (real says it=$rrc, mutant differs=$mgreen)"; fi
 }
 TD="$tmp/tpl-new"
-mut_case expired-acceptance-honoured "$tmp/repo-absent-expired" "EXPIRED $LAPSED" 1 '&& ! "$d_exp" < "$today" )' '&& true )'
-mut_case retired-entry-accepts "$tmp/repo-retired" "LOCAL DRIFT (1)" 1 '-z "$d_retired" && ' ''
-mut_case missing-upstream-uncounted "$tmp/repo-old" "MISSING UPSTREAM FILE (2)" 0 'missing_upstream=$((missing_upstream+1))' 'missing_upstream=$((missing_upstream+0))'
+mut_case expired-acceptance-honoured "$tmp/repo-absent-expired" "EXPIRED $LAPSED" 1 '&& ! "$d_exp" < "$today" )' '&& true )' 0 'ACCEPTED DRIFT (1)'
+mut_case retired-entry-accepts "$tmp/repo-retired" "LOCAL DRIFT (1)" 1 '-z "$d_retired" && ' '' 0 'ACCEPTED DRIFT (1)'
+mut_case missing-upstream-uncounted "$tmp/repo-old" "MISSING UPSTREAM FILE (2)" 0 'missing_upstream=$((missing_upstream+1))' 'missing_upstream=$((missing_upstream+0))' 0 'in step with the standard'
 
 if (( pass == 0 )); then echo "check-template-drift selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "check-template-drift selftest: $bad of $((pass+bad)) case(s) failed"; exit 1; fi

@@ -707,14 +707,15 @@ open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$a
   python3 -I -B "$asm" --modules-dir "$mods" --dest "$tmp/mr-$nm" "$@" >"$tmp/mr-$nm.out" 2>"$tmp/mr-$nm.err"; rc=$?
   if [[ $rc -eq $want ]] && grep -Eq -- "$pat" "$tmp/mr-$nm.err"; then real=1; fi
   python3 -I -B "$m" --modules-dir "$mods" --dest "$tmp/mm-$nm" "$@" >"$tmp/mm-$nm.out" 2>"$tmp/mm-$nm.err"; rc=$?
-  if ! { [[ $rc -eq $want ]] && grep -Eq -- "$pat" "$tmp/mm-$nm.err"; }; then mut=1; fi
+  # the mutant must have RUN to the end: rc 0, the assembler's own completion line, and the refusal text absent (a crash is not an accept)
+  if [[ $rc -eq 0 ]] && grep -q '^assemble: ok -- ' "$tmp/mm-$nm.out" && ! grep -Eq -- "$pat" "$tmp/mm-$nm.err"; then mut=1; fi
   if [[ $real -eq 1 && $mut -eq 1 ]]; then pass "mutation $nm: the real assembler refuses the fixture, the mutant accepts it"; echo "MUTATION-RED: $nm"
   else fail "mutation $nm not RED" "real refuses=$real, mutant accepts=$mut"; fi
 }
 # 1. the unit-directory clash refusal dropped -> two modules declaring the same database directory would assemble
-mutant dir-clash-dropped 'if (x["explicit"] or y["explicit"]) and dirs_clash(' 'if False and dirs_clash(' 2 'share the unit directory' --layout monorepo --module ddb --module ddb2
+mutant dir-clash-dropped 'if (x["explicit"] or y["explicit"]) and dirs_clash(' 'if False and dirs_clash(' 2 'share the unit directory' --layout monorepo --module svc --unit svc:b --slot SERVICE=b --slot OWNER=o
 # 2. the duplicate unit id refusal dropped -> two units with one id would assemble
-mutant duplicate-id-dropped $'        if k in seen:\n            die(2, "unit id' $'        if False:\n            die(2, "unit id' 2 'same id' --layout monorepo --unit svc:a --unit svc:a --slot OWNER=o
+mutant duplicate-id-dropped $'        if k in seen:\n            die(2, "unit id' $'        if False:\n            die(2, "unit id' 2 'same id' --layout monorepo --module dsys --unit svc:tokens --slot SERVICE=tokens --slot OWNER=o
 # 3. the repeated per-unit slot refusal dropped -> a slot given twice on one --unit would silently take the last value
 mutant slot-twice-dropped $'        if k in over:\n            die(2, "bad --unit' $'        if False:\n            die(2, "bad --unit' 2 'given twice' --layout monorepo --unit svc:a,OWNER=x,OWNER=y --slot OWNER=o
 
