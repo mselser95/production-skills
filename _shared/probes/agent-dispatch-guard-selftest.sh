@@ -63,17 +63,17 @@ decide() { # mutant kind prompt cwd -> "<permissionDecision> injected|plain" of 
   python3 -c 'import json,sys; print(json.dumps({"tool_name":"Agent","cwd":sys.argv[3],"tool_input":{"subagent_type":sys.argv[1],"prompt":sys.argv[2]}}))' "$2" "$3" "$4" \
     | bash "$1" 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin)["hookSpecificOutput"]; print(d["permissionDecision"], "injected" if "updatedInput" in d else "plain")' 2>/dev/null
 }
-red_if() { # name got want : RED when the mutant no longer decides what the real hook decides
-  if [[ "$2" != "$3" ]]; then pass=$((pass+1)); echo "MUTATION-RED: $1"; else bad=$((bad+1)); printf '  FAIL  mutation %s not RED (mutant still decides %s)\n' "$1" "$2"; fi
+red_if() { # name got want : RED only when the mutant decides EXACTLY the planted-change decision (never empty: a crashed mutant prints nothing)
+  if [[ -n "$2" && "$2" == "$3" ]]; then pass=$((pass+1)); echo "MUTATION-RED: $1"; else bad=$((bad+1)); printf '  FAIL  mutation %s not RED (mutant decided [%s], wanted [%s])\n' "$1" "$2" "$3"; fi
 }
 # 1. the read-only declaration ignored -> a fork prompt that names an edit verb but declares itself READ-ONLY (an allow) would be denied
-mutant readonly-ignored ' and not READONLY.search(prompt)' '' && red_if readonly-ignored "$(decide "$MUT" fork "READ-ONLY review: edit nothing, never edit permanently" "$tmp/plain")" "allow injected"
+mutant readonly-ignored ' and not READONLY.search(prompt)' '' && red_if readonly-ignored "$(decide "$MUT" fork "READ-ONLY review: edit nothing, never edit permanently" "$tmp/plain")" "deny plain"
 # 2. the prod-* pass-through removed -> a pinned agent would be treated like any other and get the budget text injected (its "allow, untouched" would break)
-mutant pinned-passthrough-removed 'if kind.startswith("prod-"):' 'if False:' && red_if pinned-passthrough-removed "$(decide "$MUT" prod-implementer "Implement task T1 and commit" "$tmp/governed")" "allow plain"
+mutant pinned-passthrough-removed 'if kind.startswith("prod-"):' 'if False:' && red_if pinned-passthrough-removed "$(decide "$MUT" prod-implementer "Implement task T1 and commit" "$tmp/governed")" "allow injected"
 # 3. the governed-repo gate never fires -> a general-purpose implement in a governed repo (a deny) would be allowed
 mutant governed-gate-off '    root = governed(cwd)
     if root:' '    root = None
-    if root:' && red_if governed-gate-off "$(decide "$MUT" general-purpose "Summarise the README" "$tmp/governed")" "deny plain"
+    if root:' && red_if governed-gate-off "$(decide "$MUT" general-purpose "Summarise the README" "$tmp/governed")" "allow injected"
 
 if (( pass == 0 )); then echo "agent-dispatch-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "agent-dispatch-guard selftest: $bad of $((pass+bad)) case(s) failed"; exit 1; fi

@@ -2804,11 +2804,13 @@ open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$h
   MUT="$out"
 }
 mut_red() { # name mutant command : the real hook asks on it (checked first); RED when the mutant is silent
-  local real mutd
+  local real mutd mrc merr
   real=$(python3 -I -c 'import json,sys; print(json.dumps({"tool_name":"Bash","cwd":sys.argv[2],"tool_input":{"command":sys.argv[1]}}))' "$3" "$tmp" | python3 -I "$hook" 2>/dev/null)
-  mutd=$(python3 -I -c 'import json,sys; print(json.dumps({"tool_name":"Bash","cwd":sys.argv[2],"tool_input":{"command":sys.argv[1]}}))' "$3" "$tmp" | python3 -I "$2" 2>/dev/null)
-  if [[ "$real" == *'"permissionDecision": "ask"'* && -z "$mutd" ]]; then pass=$((pass+1)); echo "MUTATION-RED: $1"
-  else bad=$((bad+1)); echo "  FAIL  mutation $1 not RED (real=${real:+asks}${real:-silent} mutant=${mutd:+still-asks}${mutd:-silent})"; fi
+  mutd=$(python3 -I -c 'import json,sys; print(json.dumps({"tool_name":"Bash","cwd":sys.argv[2],"tool_input":{"command":sys.argv[1]}}))' "$3" "$tmp" | python3 -I "$2" 2>"$tmp/mut-err"; exit "${PIPESTATUS[1]}"); mrc=$?
+  merr=$(<"$tmp/mut-err")
+  # RED only on the caught path: the real hook asks, and the mutant RAN to completion (rc 0, empty stderr) and printed the allow form (zero output)
+  if [[ "$real" == *'"permissionDecision": "ask"'* && $mrc -eq 0 && -z "$merr" && -z "$mutd" ]]; then pass=$((pass+1)); echo "MUTATION-RED: $1"
+  else bad=$((bad+1)); echo "  FAIL  mutation $1 not RED (real=${real:+asks}${real:-silent} mutant rc=$mrc out=[${mutd}] err=[${merr:0:120}])"; fi
 }
 # 1. the --force family dropped from git push -> a forced push goes through silently
 mutant push-force-dropped '"--force" in longs or "--force-with-lease" in longs or "--force-if-includes" in longs \

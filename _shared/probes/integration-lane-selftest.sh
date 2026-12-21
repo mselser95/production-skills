@@ -266,18 +266,18 @@ unmutate_block() { mv "$1.orig" "$1"; }
 if mutate_block "$tmp/ci.sh" "sed 's/#.*\$//'" "cat"; then
   MK=$'test-a:\n\tgo test -tags=aaa ./...\n# integration: go test -tags=integration'
   n=$((n+1)); o=$(ci mut1 aaa integration); unmutate_block "$tmp/ci.sh"
-  if [[ "$o" != *"ci-runs-integration-lane FAIL"* ]]; then echo "MUTATION-RED: comment-strip-removed"; else bad "mutation comment-strip-removed not RED (case d still FAILs the lane): $o"; fi
+  if [[ "$o" == *"ci-runs-integration-lane PASS"* ]]; then echo "MUTATION-RED: comment-strip-removed"; else bad "mutation comment-strip-removed not RED (the mutant must wire the lane and PASS): $o"; fi
 fi
 # 2. the unwired-tag verdict inverted -> two tags with only one wired (case a) would PASS
 if mutate_block "$tmp/ci.sh" 'if [[ -z "$il_bad" ]]; then' 'if [[ -z "" ]]; then'; then
   MK=$'test-a:\n\tgo test -tags=dbisolation ./...'
   n=$((n+1)); o=$(ci mut2 dbisolation integration); unmutate_block "$tmp/ci.sh"
-  if [[ "$o" != *"ci-runs-integration-lane FAIL"* ]]; then echo "MUTATION-RED: unwired-lane-passes"; else bad "mutation unwired-lane-passes not RED (case a still FAILs): $o"; fi
+  if [[ "$o" == *"ci-runs-integration-lane PASS"* ]]; then echo "MUTATION-RED: unwired-lane-passes"; else bad "mutation unwired-lane-passes not RED (the mutant must PASS the unwired lane): $o"; fi
 fi
 # 3. the "listed tests but none ran" verdict removed -> a lane whose tests never executed (case e6) would no longer FAIL
 if mutate_block "$tmp/fns.sh" 'elif (( ${ran:-0} == 0 && ${skip:-0} == 0 )); then' 'elif (( 0 )); then'; then
   n=$((n+1)); o=$(STUB_NORAN=1 lane mut3 aaa); unmutate_block "$tmp/fns.sh"
-  if [[ "$o" != *"integration-real-lane FAIL"* ]]; then echo "MUTATION-RED: none-ran-passes"; else bad "mutation none-ran-passes not RED (case e6 still FAILs): $o"; fi
+  if [[ "$o" == *"integration-real-lane NA lane '-tags=aaa': all 0 tag-only tests skipped"* ]]; then echo "MUTATION-RED: none-ran-passes"; else bad "mutation none-ran-passes not RED (the mutant must degrade to NA 'all 0 tag-only tests skipped', never FAIL, empty or crash): $o"; fi
 fi
 
 [[ $n -ge 17 ]] || { echo "integration-lane-selftest: FAIL -- only $n checks ran" >&2; exit 1; }

@@ -55,7 +55,7 @@ per_file:
   scripts/tests/gate-run-selftest.sh: a6a5eefc1c2c871a147eb0ad5b6103dadaf3aeb79752cc596714aaffc62911af
   scripts/tests/image-pinned-fitness-selftest.sh: 7df9711d7cc76b3e022ecdf6bf397f29422e92ae9637d566ad01ff47fdb01897
   scripts/tests/kill-durability-state-selftest.sh: 1b7e76d14713cafddeaf627fcd9da2bc0ccb07c5617d42ed5d9bc8676ba695ba
-  scripts/tests/load-rows-selftest.sh: e55fdf4b3d9ceb4d11c18d8e3c934c5ba304b3859998d73b9a8c2ede0bb2664f
+  scripts/tests/load-rows-selftest.sh: c4e7ec467d8763e99a0d45d6e094736bb3ba9cd3203427ba23dd5701468d74c3
   scripts/tests/non-vacuity-selftest.sh: 086198defe7f2369ecc05807e44b34e95e84db56a86077805f632f3f8c2e369e
   scripts/tests/observability-provenance-selftest.sh: 05017cc47f97e754c4caacc5e1cf1c9a6e0671d267497ba712d4e0e8db0dfb48
   scripts/tests/probe-false-fail-selftest.sh: e29d3fe8d2aa2f55b22340f2920915e7712d04378a6a9448c026a758b30a871c

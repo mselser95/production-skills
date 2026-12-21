@@ -115,12 +115,12 @@ open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$S
   fi
   MUT="$out"
 }
-mut_red() { # name mutant dir want-rc-of-the-mutant(RED = anything else)
-  local name="$1" dir="$3" want="$4" rc
+mut_red() { # name mutant dir want-rc-of-the-mutant [want-text] : RED only on EXACTLY that rc and, when given, the gate's own text in its output (a crash is never a catch)
+  local name="$1" dir="$3" want="$4" text="${5:-}" rc
   cp "$2" "$dir/scripts/no-unfilled-slots.sh"
-  ( cd "$dir" && bash scripts/no-unfilled-slots.sh >/dev/null 2>&1 ); rc=$?
-  if (( rc == want )); then ok=$((ok+1)); echo "MUTATION-RED: $name"
-  else printf '  FAIL  mutation %s not RED (rc=%s, the mutant does not behave as the planted fault predicts)\n' "$name" "$rc"; failed=$((failed+1)); fi
+  ( cd "$dir" && bash scripts/no-unfilled-slots.sh >"$work/mo" 2>&1 ); rc=$?
+  if (( rc == want )) && { [[ -z "$text" ]] || grep -qF -- "$text" "$work/mo"; }; then ok=$((ok+1)); echo "MUTATION-RED: $name"
+  else printf '  FAIL  mutation %s not RED (rc=%s, the mutant does not behave as the planted fault predicts; wanted rc=%s and [%s]; got: %s)\n' "$name" "$rc" "$want" "$text" "$(head -n1 "$work/mo" | cut -c1-100)"; failed=$((failed+1)); fi
 }
 # 1. path scan blinded -> the directory-name fixture (real subject: rc 1) passes with rc 0
 d=$(mk mut-path); mkdir -p "$d/cmd/$SVC"
@@ -132,7 +132,7 @@ mutant contents-blind 'files=$(grep -rlE "$SLOTS" .' 'files=$(grep -rlE "NOSUCHS
 d=$(mk mut-literal)
 mutant slots-literal 'SLOTS="${_lt}SERVICE>|${_lt}OWNER>"' 'SLOTS="<SERVICE>|<OWNER>"' && {
   LC_ALL=C sed -i.bak -e "s/$SVC/svc/g" -e "s/$OWN/mselser95/g" "$MUT"; rm -f "$MUT.bak"
-  mut_red slots-literal "$MUT" "$d" 1; }
+  mut_red slots-literal "$MUT" "$d" 1 "this repo still carries template slots -- it is a partial scaffold"; }
 
 echo
 echo "$ok ok, $failed failed"

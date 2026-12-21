@@ -63,18 +63,18 @@ open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$p
 }
 LINT_S='^if have golangci-lint \|\| '; LINT_E='^else row "lint" FAIL "golangci-lint not installed"; fi$'
 VULN_S='^if \[\[ -x "\$\(gobin\)/govulncheck" \]\] \|\| have govulncheck; then$'; VULN_E='^else row "vuln-scan" FAIL "govulncheck not installed'
-mutred() { # name want-substring : RED when the mutant's row no longer carries the substring (the fixture A/B/C expectation broke)
-  if [[ "$ROW" != *"$2"* ]]; then CASES=$((CASES+1)); echo "MUTATION-RED: $1"; else echo "  FAIL mutation '$1' not RED: row still carries '$2': $ROW" >&2; failures=$((failures+1)); fi
+mutred() { # name want-row : RED only when the mutant's row is EXACTLY the degraded FAIL row (an empty or stale row, i.e. a crashed mutant, is never RED)
+  if [[ -n "$ROW" && "$ROW" == "$2" ]]; then CASES=$((CASES+1)); echo "MUTATION-RED: $1"; else echo "  FAIL mutation '$1' not RED: row is [${ROW:-<none>}], wanted [$2]" >&2; failures=$((failures+1)); fi
 }
 # 1. only ONE issue line captured (head -3 -> head -1) -> fixture A loses its second file:line:col
 fake golangci-lint 'printf "level=warning msg=noise\ninternal/a/a.go:10:3: unused variable x (unused)\ninternal/b/b.go:7:1: exported thing should have comment (revive)\n6 issues:\n" ; exit 1'
-mutblock lint-issues-dropped 'head -3 | cut -c1-120' 'head -1 | cut -c1-120' "$LINT_S" "$LINT_E" && { eval "$MBLOCK"; mutred lint-issues-dropped "internal/b/b.go:7:1"; }
+mutblock lint-issues-dropped 'head -3 | cut -c1-120' 'head -1 | cut -c1-120' "$LINT_S" "$LINT_E" && { ROW=""; eval "$MBLOCK"; mutred lint-issues-dropped "lint|FAIL|golangci-lint reported issues: internal/a/a.go:10:3: unused variable x (unused)"; }
 # 2. the fallback only fires when issues WERE found (|| -> &&) -> fixture B loses the last non-noise line
 fake golangci-lint 'printf "level=warning msg=noise\nERRO Running error: context loading failed\n" ; exit 3'
-mutblock lint-fallback-dropped '[[ -n "$lint_first" ]] || lint_first=$(' '[[ -n "$lint_first" ]] && lint_first=$(' "$LINT_S" "$LINT_E" && { eval "$MBLOCK"; mutred lint-fallback-dropped "context loading failed"; }
+mutblock lint-fallback-dropped '[[ -n "$lint_first" ]] || lint_first=$(' '[[ -n "$lint_first" ]] && lint_first=$(' "$LINT_S" "$LINT_E" && { ROW=""; eval "$MBLOCK"; mutred lint-fallback-dropped "lint|FAIL|golangci-lint reported issues: <no output captured>"; }
 # 3. the vulnerability IDs no longer appended -> fixture C names only the count
 fake govulncheck 'printf "=== Symbol Results ===\n\nVulnerability #1: GO-2024-1111\n    desc\nVulnerability #2: GO-2025-2222\n\nYour code is affected by 2 vulnerabilities.\n" ; exit 3'
-mutblock vuln-ids-dropped '${vuln_ids:+ [$vuln_ids]}' '' "$VULN_S" "$VULN_E" && { eval "$MBLOCK"; mutred vuln-ids-dropped "GO-2024-1111 GO-2025-2222"; }
+mutblock vuln-ids-dropped '${vuln_ids:+ [$vuln_ids]}' '' "$VULN_S" "$VULN_E" && { ROW=""; eval "$MBLOCK"; mutred vuln-ids-dropped "vuln-scan|FAIL|Your code is affected by 2 vulnerabilities. (under test)"; }
 
 if [[ "$failures" -ne 0 ]]; then echo "diagnostic-evidence-selftest: FAIL -- ${failures} assertion(s) failed" >&2; exit 1; fi
 echo "diagnostic-evidence-selftest: PASS -- ${CASES} case(s) against the probe's real lint and vuln-scan rows"

@@ -494,8 +494,8 @@ check "obs: //go:embed only inside a comment -> unread" \
 # One planted change per lifted program: the extracted fragment (the gate that really runs) is mutated in place,
 # the key fixture is run through the SAME harness, and the case is RED when its answer differs from the real
 # gate's. An anchor not found exactly once FAILS loudly; the original fragment is restored after each run.
-mut_lifted() { # name file anchor-old new harness fixture [arg] : harness output on the mutant must differ from the real one
-  local name="$1" file="$2" old="$3" new="$4" harness="$5" fx="$6" arg="${7:-}" real mut
+mut_lifted() { # name file anchor-old new harness fixture arg want : the mutant must print EXACTLY the degraded string <want> (never empty, never a crash), and that must differ from the real gate's answer
+  local name="$1" file="$2" old="$3" new="$4" harness="$5" fx="$6" arg="${7:-}" want="${8:?mut_lifted: the exact degraded string is required}" real mut
   CASES=$((CASES+1))
   real=$($harness "$fx" $arg)
   cp "$file" "$file.orig"
@@ -507,19 +507,24 @@ open(os.environ["SRC"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$f
     cp "$file.orig" "$file"; rm -f "$file.orig"
     printf '  FAIL mutation %s: anchor not found exactly once\n' "$name"; FAILED=$((FAILED+1)); return
   fi
+  # a mutant that does not even parse can print the degraded counts by crashing (a crashed counter reads 0): refuse it
+  if ! bash -n "$file" 2>/dev/null; then
+    cp "$file.orig" "$file"; rm -f "$file.orig"
+    printf '  FAIL mutation %s: the mutated fragment is not valid bash (a crash is not a catch)\n' "$name"; FAILED=$((FAILED+1)); return
+  fi
   mut=$($harness "$fx" $arg)
   cp "$file.orig" "$file"; rm -f "$file.orig"
-  if [ -n "$real" ] && [ "$real" != "$mut" ]; then printf 'MUTATION-RED: %s (%s -> %s)\n' "$name" "$real" "$mut"
-  else printf '  FAIL mutation %s not RED (real=%s mutant=%s)\n' "$name" "$real" "$mut"; FAILED=$((FAILED+1)); fi
+  if [ -n "$real" ] && [ -n "$mut" ] && [ "$real" != "$mut" ] && [ "$mut" = "$want" ]; then printf 'MUTATION-RED: %s (%s -> %s)\n' "$name" "$real" "$mut"
+  else printf '  FAIL mutation %s not RED (real=%s mutant=%s wanted=%s)\n' "$name" "$real" "${mut:-<empty>}" "$want"; FAILED=$((FAILED+1)); fi
 }
 # 1. a permissions GRANT accepted as the attestation itself -> the grant-only fixture stops failing
-mut_lifted prov-grant-as-evidence "$TMP/prov.sh" 'cosign[[:space:]]+attest|--provenance=true' 'cosign[[:space:]]+attest|attestations:[[:space:]]*write|--provenance=true' run_prov "$TMP/prov-grant"
+mut_lifted prov-grant-as-evidence "$TMP/prov.sh" 'cosign[[:space:]]+attest|--provenance=true' 'cosign[[:space:]]+attest|attestations:[[:space:]]*write|--provenance=true' run_prov "$TMP/prov-grant" "" "PASS"
 # 2. the generated-file exclusion dropped -> the logger call inside a generated file is counted
-mut_lifted logs-generated-counted "$TMP/logs.sh" '[[ "$_loghdr" == *"Code generated"*"DO NOT EDIT."* ]] && continue' ':' run_logs "$TMP/logs-genlogger"
+mut_lifted logs-generated-counted "$TMP/logs.sh" '[[ "$_loghdr" == *"Code generated"*"DO NOT EDIT."* ]] && continue' ':' run_logs "$TMP/logs-genlogger" "" "plain=2 ctx=1"
 # 3. the real-word carve-out dropped -> package latest (production, ends in test) is wrongly skipped as test support
-mut_lifted logs-latest-skipped "$TMP/logs.sh" 'latest|attest|contest|protest) ;;' 'attest|contest|protest) ;;' run_logs "$TMP/logs-latest"
+mut_lifted logs-latest-skipped "$TMP/logs.sh" 'latest|attest|contest|protest) ;;' 'attest|contest|protest) ;;' run_logs "$TMP/logs-latest" "" "plain=0 ctx=0"
 # 4. the Context-call count dropped -> a repo whose calls all carry ctx reads as having none
-mut_lifted logs-ctx-uncounted "$TMP/logs.sh" "grep -oE '\\.(Info|Warn|Error|Debug)Context\\(' | wc -l" "grep -oE 'NOSUCHCTX' | wc -l" run_logs "$TMP/logs-healthy"
+mut_lifted logs-ctx-uncounted "$TMP/logs.sh" "grep -oE '\\.(Info|Warn|Error|Debug)Context\\(' | wc -l" "grep -oE 'NOSUCHCTX' | wc -l" run_logs "$TMP/logs-healthy" "" "plain=0 ctx=0"
 
 # --- verdict -----------------------------------------------------------------
 if [ "$CASES" -eq 0 ]; then
