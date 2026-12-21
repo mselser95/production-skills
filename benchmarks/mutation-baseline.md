@@ -192,3 +192,9 @@ master CI evidence (per-shard results.tsv) when it does.
 | `sqlite-c-selftest.sh` | 56 |
 | `mongo-a-selftest.sh` | 507 |
 | `mongo-b-selftest.sh` | 451 |
+| `db-observability-selftest.sh` | 672 |
+| `db-outbox-selftest.sh` | 348 |
+| `db-pin-check-selftest.sh` | 148 |
+| `db-pin-verify-live-selftest.sh` | 27 |
+| `db-sql-text-selftest.sh` | 268 |
+| `lock-verify-selftest.sh` | 52 |
