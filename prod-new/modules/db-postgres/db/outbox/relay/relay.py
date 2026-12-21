@@ -40,8 +40,13 @@ import json
 import os
 import signal
 import sys
+import tempfile
 import time
 
+# The metrics file is read by another user (a textfile collector), so it keeps the umask-derived mode a plain open() gave it. The umask is read ONCE,
+# here at import before any thread exists; reading it later (set-and-restore) would briefly change it for every thread.
+_UMASK = os.umask(0); os.umask(_UMASK)
+_FILE_MODE = 0o666 & ~_UMASK
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(_HERE, "..", "..", "py"))
 import pgsession  # noqa: E402
@@ -244,10 +249,18 @@ class Metrics:
     def write(self, path):
         if not path:
             return
-        tmp = "%s.%d.tmp" % (path, os.getpid())
-        with open(tmp, "w") as fh:
-            fh.write(self.render())
-        os.replace(tmp, path)
+        if os.path.islink(path):
+            raise OSError("refusing to write through a symlink: %s" % path)
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix="." + os.path.basename(path) + ".")
+        try:
+            os.fchmod(fd, _FILE_MODE)
+            with os.fdopen(fd, "w") as fh:
+                fh.write(self.render())
+            os.replace(tmp, path)
+        except BaseException:
+            try: os.unlink(tmp)
+            except OSError: pass
+            raise
 
 
 # ---- the relay -----------------------------------------------------------------------------------------------

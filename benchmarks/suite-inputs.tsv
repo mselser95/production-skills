@@ -258,3 +258,4 @@ scripts/tests/guard-metamorphic-selftest.sh	scripts/tests/guard-metamorphic-self
 scripts/tests/guard-noise-selftest.sh	.
 scripts/tests/write-symlink-selftest.sh	.
 scripts/tests/zizmor-venv-safety-selftest.sh	.
+scripts/tests/atomic-write-symlink-selftest.sh	.

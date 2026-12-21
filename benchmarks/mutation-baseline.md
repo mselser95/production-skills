@@ -215,3 +215,4 @@ master CI evidence (per-shard results.tsv) when it does.
 | `secret-recall-bench-selftest.sh` | 18 |
 | `guard-noise-selftest.sh` | 5 |
 | `write-symlink-selftest.sh` | 25 |
+| `atomic-write-symlink-selftest.sh` | 12 |
