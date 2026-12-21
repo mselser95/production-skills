@@ -134,4 +134,25 @@ if cmp -s "$tool" "$T/mut-tool5.sh"; then check "crlf mutation applied" yes no; 
   out5="$(bash "$T/mut-tool5.sh" --root "$T/c" --files scripts/tests/co-selftest.sh 2>&1)"
   check "MUTATION CRLF not normalised: the CRLF site is reported as a false no-op (case RED)" 1 "$(grep -c 'co-selftest.sh:15 ' <<<"$out5")"
 fi
+# fail-closed: a selftest that cannot be read, a --files path that does not exist, no file at all, or no python3 is exit 2, never a quiet 0
+mkdir -p "$T/u/scripts/tests"
+printf 'subject="$root/scripts/subject.sh"\nmut() { sed "$1" "$subject" > "$T/m.sh"; }\nmut "s/a/b/"\n' > "$T/u/scripts/tests/ok-selftest.sh"
+printf 'x\n' > "$T/u/scripts/tests/locked-selftest.sh"; chmod 000 "$T/u/scripts/tests/locked-selftest.sh"
+out="$(bash "$tool" --root "$T/u" 2>&1)"; rc=$?
+if [[ -r "$T/u/scripts/tests/locked-selftest.sh" ]]; then check "unreadable selftest (skipped: running as a user that can read chmod 000)" 1 1; else
+  check "unreadable selftest: exit 2 naming the file" "2 1" "$rc $(grep -c 'locked-selftest.sh' <<<"$out")"; fi
+out="$(bash "$tool" --root "$T/u" --files scripts/tests/ok-selftest.sh scripts/tests/gone-selftest.sh 2>&1)"; rc=$?
+check "missing --files path: exit 2 naming it" "2 1" "$rc $(grep -c 'gone-selftest.sh' <<<"$out")"
+mkdir -p "$T/e"
+out="$(bash "$tool" --root "$T/e" 2>&1)"; rc=$?
+check "zero files to scan: exit 2" 2 "$rc"
+mkdir -p "$T/nopy"; bash_bin="$(command -v bash)"
+out="$(PATH="$T/nopy" "$bash_bin" "$tool" --root "$T/u" --files scripts/tests/ok-selftest.sh 2>&1)"; rc=$?
+check "python3 missing: exit 2 with a message (not 127)" "2 1" "$rc $(grep -c 'python3 is required' <<<"$out")"
+sed 's/^    except OSError as e: skipped.append.*$/    except OSError: continue/' "$tool" > "$T/mut-tool6.sh"
+if cmp -s "$tool" "$T/mut-tool6.sh"; then check "skip mutation applied" yes no; else
+  out6="$(bash "$T/mut-tool6.sh" --root "$T/u" --files scripts/tests/ok-selftest.sh scripts/tests/gone-selftest.sh 2>&1)"; rc=$?
+  check "MUTATION silent continue restored: the missing file exits 0 again (case RED)" 0 "$rc"
+fi
+chmod 600 "$T/u/scripts/tests/locked-selftest.sh"
 echo "mutation-sanity-selftest: $n cases, $bad failed"; [[ $bad -eq 0 ]]

@@ -42,6 +42,7 @@ if [[ ${#files[@]} -eq 0 ]]; then
   kept=(); for f in "${files[@]}"; do skip=0; for x in "${EXCLUDED_FROM_REPO_SCAN[@]}"; do [[ "$f" == "$x" ]] && skip=1; done; [[ $skip -eq 1 ]] || kept+=("$f"); done
   files=("${kept[@]}")
 fi
+command -v python3 >/dev/null 2>&1 || { echo "mutation-sanity: python3 is required and was not found on PATH" >&2; exit 2; }
 exec python3 -I -B - "$root" "${files[@]}" <<'PY'
 import os, re, subprocess, sys
 
@@ -248,12 +249,14 @@ def mask_comments(text):
     Heredoc bodies and string literals are NOT understood: a '#' line inside one is masked, text after code on a line is not."""
     return "\n".join(" " * len(l) if l.lstrip().startswith("#") else l for l in text.split("\n"))
 
+skipped, scanned = [], 0
 noop, checked, unchecked, unhandled, dyn_resolved = [], 0, 0, 0, 0
 pynoop, pychecked, pyunchecked, pyguarded_noop, pytotal = [], 0, {}, [], 0
 for st in files:
     path = os.path.join(root, st)
     try: lines = open(path, encoding="utf-8", errors="replace").read().split("\n")
-    except OSError: continue
+    except OSError as e: skipped.append("%s (%s)" % (st, e.strerror or "unreadable")); continue
+    scanned += 1
     text = "\n".join(lines)
     once = once_assigned(text)
     helpers = {}
@@ -362,5 +365,8 @@ def pct(a, b): return "%.1f" % (100.0 * a / b) if b else "n/a"
 print("mutation-sanity(coverage): sed checked %d of %d sites (%s%%); python checked %d of %d sites (%s%%)" % (
     checked, checked + unchecked, pct(checked, checked + unchecked), pychecked, pytotal, pct(pychecked, pytotal)))
 print("mutation-sanity(sed dynamic): %d dynamic expressions resolved from once-assigned literals" % dyn_resolved)
+if skipped or scanned == 0:
+    print("mutation-sanity: cannot run: %s" % ("unreadable/missing selftest(s): " + ", ".join(skipped) if skipped else "no selftest file to scan"), file=sys.stderr)
+    sys.exit(2)
 sys.exit(1 if noop or pynoop or pyguarded_noop else 0)
 PY
