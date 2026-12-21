@@ -57,7 +57,7 @@ else
   check "mutation: without the blind-suite rule the blind suite is NOT selected (RED of the case above)" no "$(plan_has scripts/other/o.sh "$A")"
   cp "$T/guard-real.sh" scripts/prepush-guard.sh
 fi
-# ---- p538 fix: blind-only candidates never displace a suite a measured or extra row selected ------------------------------------------
+# ---- p538 fix: blind-only candidates never displace a suite a measured or extra row selected (the old-subset-of-new property is in prepush-blind-property{,2}-selftest.sh: a plan costs ~3 s CPU, so it is split) ------------------------------------------
 # Real tables, real repo (a shared clone of HEAD), the old guard (77d2d54d, before the blind rule) against the guard under test.
 OLD=77d2d54d
 if ! git -C "$root" cat-file -e "$OLD:scripts/prepush-guard.sh" 2>/dev/null; then echo "FAIL: old guard $OLD not in history (need fetch-depth 0)" >&2; exit 2; fi
@@ -75,8 +75,6 @@ sel_of() {
   done
   git reset -q --hard "$rbase"
 }
-# subset_ok <old selected csv> <new selected csv>: yes iff every old suite is in the new selected set
-subset_ok() { local o n; o=$(tr ',' '\n' <<<"$1" | sort -u); n=$(tr ',' '\n' <<<"$2" | sort -u); if ! comm -23 <(printf '%s\n' "$o") <(printf '%s\n' "$n") | grep -q .; then echo yes; else echo no; fi; }
 has_all() { local want="$1" sel="$2" d="$3" w ok=yes; for w in ${want//,/ }; do grep -qxF "$w" <<<"$(tr ',' '\n' <<<"$sel")" || ok=no; grep -qxF "$w" <<<"$(tr ',' '\n' <<<"$d")" && ok=no; done; echo "$ok"; }
 G1=scripts/prepush-guard.sh; G1_OLD="scripts/tests/prepush-blind-suite-selftest.sh,scripts/tests/prepush-budget-selftest.sh,scripts/tests/prepush-extra-inputs-replay-selftest.sh"
 E1=scripts/evidence-record.sh; E1_OLD="_shared/probes/probe-wiring-selftest.sh,_shared/probes/skill-weight-selftest.sh,scripts/tests/evidence-record-selftest.sh,scripts/tests/evidence-shard-selftest.sh,scripts/tests/gate-cache-wiring-selftest.sh,scripts/tests/selftest-pool-selftest.sh"
@@ -87,16 +85,6 @@ R2="$(sel_of "$E1" "$T/old-guard.sh" "$guard")"; { IFS=$'\t' read -r osel _; IFS
 check "repro: the old guard selects the 6 suites for an edit to evidence-record.sh (fixture sanity)" "$E1_OLD" "$osel"
 check "edit to evidence-record.sh: the 6 old selections stay selected and none is deferred" yes "$(has_all "$E1_OLD" "$nsel" "$ndef")"
 check "the blind rule still works on the real tables: an edit to evidence-record.sh selects some blind suite beyond the old 6" yes "$([[ "$(tr ',' '\n' <<<"$nsel" | wc -l)" -gt 6 ]] && echo yes || echo no)"
-# property: old selection is a subset of the new selection for 20 sampled single-file edits (every Nth tracked file, deterministic)
-mapfile -t files < <(git ls-files | awk 'NR % 347 == 0' | head -20)
-PROP=yes; NP=0
-for f in "${files[@]}"; do
-  [[ -f "$f" ]] || continue; NP=$((NP + 1))
-  R2="$(sel_of "$f" "$T/old-guard.sh" "$guard")"; { IFS=$'\t' read -r o _; IFS=$'\t' read -r n _; } <<<"$R2"
-  [[ "$(subset_ok "$o" "$n")" == yes ]] || { PROP=no; echo "  property broken for $f" >&2; }
-done
-check "property: old selection is a subset of the new one over $NP sampled single-file edits" yes "$PROP"
-check "property sample is 20 edits" 20 "$NP"
 # mutation: the blind suites back in tier 1 (ranked with the measured ones) displace the old selections: the repro case turns RED
 sed 's|printf .2\\t%s\\t%s\\t-\\n. "\$w" "\$s"$|printf '"'"'1\\t%s\\t%s\\t-\\n'"'"' "$w" "$s"|' "$guard" > "$T/guard-t1.sh"
 if cmp -s "$guard" "$T/guard-t1.sh"; then check "mutation: the tier-2 rank line is present in the guard under test" present absent
