@@ -1,0 +1,10 @@
+ Limit  (cost=0.57..6411.20 rows=20 width=44) (actual time=9120.441..9871.093 rows=20 loops=1)
+   Buffers: shared hit=211904 read=1322871
+   ->  Index Scan Backward using messages_created_at_idx on messages  (cost=0.57..79512330.18 rows=248 width=44) (actual time=9120.437..9871.083 rows=20 loops=1)
+         Filter: (tenant_id = 8123)
+         Rows Removed by Filter: 187404412
+         Buffers: shared hit=211904 read=1322871
+ Planning Time: 0.211 ms
+ Execution Time: 9871.160 ms
+
+-- for comparison, the same query for the largest tenant (id 17) takes 0.9 ms

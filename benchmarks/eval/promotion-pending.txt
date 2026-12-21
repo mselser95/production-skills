@@ -1,2 +1,10 @@
 # promotion-pending.txt -- <corpus-task> <expiry YYYY-MM-DD>: a heldout task whose DEV bare-arm probe is running.
 # While unexpired it may carry "legacy" (or no record). On/after the expiry the check FAILS. Remove the line when the record lands.
+prod-db-expert/sort-limit-wrong-index	2027-01-20
+prod-db-expert/lock-queue-behind-ddl	2027-01-20
+prod-db-expert/notnull-unique-online	2027-01-20
+prod-db-expert/fk-delete-no-child-index	2027-01-20
+prod-ops/bisect-from-ci-log	2027-01-20
+prod-ops/flake-from-run-history	2027-01-20
+prod-ops/revert-or-not-evidence	2027-01-20
+prod-ops/flag-sweep-boundary	2027-01-20

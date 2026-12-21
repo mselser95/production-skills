@@ -1,0 +1,8 @@
+{
+  "flags": [
+    {"id": "fast_checkout", "state": "on", "expires": "2026-12-10", "owner": "checkout"},
+    {"id": "legacy_tax_table", "state": "off", "expires": "2026-12-05", "owner": "tax"},
+    {"id": "new_invoice_layout", "state": "on", "expires": "2026-12-21", "owner": "billing"},
+    {"id": "beta_export", "state": "off", "expires": "2027-01-31", "owner": "data"}
+  ]
+}

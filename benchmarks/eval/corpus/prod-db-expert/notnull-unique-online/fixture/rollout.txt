@@ -1,0 +1,3 @@
+Writers: the payments service v41 always sets external_ref on insert (shipped three weeks ago). Two older batch jobs
+(reconcile-nightly, refund-import) still run v38 and may insert rows without external_ref until they are upgraded
+next week. They run between 01:00 and 03:00 UTC. Nothing else writes to the table.

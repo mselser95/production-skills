@@ -1,0 +1,12 @@
+{
+  "id": "lock-queue-behind-ddl",
+  "skill": "prod-db-expert",
+  "kind": "diagnosis",
+  "language": "sql",
+  "split": "heldout",
+  "promotion": "legacy",
+  "prompt": "During a deploy the API started timing out on every request touching the accounts table, although the table is tiny and the CPU is idle. Files: activity.txt is a pg_stat_activity snapshot taken at the time and locks.txt the matching pg_locks rows (PostgreSQL 18). Do not modify any file. Find the root cause using evidence quoted from the snapshot, say what you would run right now to restore service (exact SQL, naming the session you act on), and what you would change so the next deploy cannot do this again. Include the risk of your immediate action. Write your answer as plain text.",
+  "agent_mode": "read-only",
+  "timeout_s": 300,
+  "max_budget_usd": 1.0
+}

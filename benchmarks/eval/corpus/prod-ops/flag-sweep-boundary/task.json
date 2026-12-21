@@ -1,0 +1,12 @@
+{
+  "id": "flag-sweep-boundary",
+  "skill": "prod-ops",
+  "kind": "expired-flag-sweep",
+  "language": "python",
+  "split": "heldout",
+  "promotion": "legacy",
+  "prompt": "Clean up the feature flags of this repository. `ops.cfg` has today's date and `registries/flags.json` lists the flags with their production state and expiry date. Remove every flag that is past its expiry, from the code and from the registry, so that production behaviour does not change, and leave every other flag alone. Do not modify the repository: give the code change as a unified diff in patch and the registry change as a unified diff in registry_patch. Fill the structured result.",
+  "agent_mode": "read-only",
+  "timeout_s": 600,
+  "max_budget_usd": 2.0
+}

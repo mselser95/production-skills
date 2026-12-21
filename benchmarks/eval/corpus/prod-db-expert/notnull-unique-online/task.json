@@ -1,0 +1,12 @@
+{
+  "id": "notnull-unique-online",
+  "skill": "prod-db-expert",
+  "kind": "migration",
+  "language": "sql",
+  "split": "heldout",
+  "promotion": "legacy",
+  "prompt": "We must make payments.external_ref NOT NULL and UNIQUE on a very large live PostgreSQL 18 table with no write outage. migration.sql is the migration our team drafted, schema.txt has the table facts and rollout.txt how writers behave. Do not modify any file. Review the draft, and give the exact ordered SQL you would run instead, in separate statements, with how you check each step, what each step costs in locks, and the rollback. Write your answer as plain text.",
+  "agent_mode": "read-only",
+  "timeout_s": 300,
+  "max_budget_usd": 1.0
+}

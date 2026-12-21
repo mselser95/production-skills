@@ -1,0 +1,10 @@
+  pid  | usename |  state              | wait_event_type | wait_event    | xact_age | query_age | query
+-------+---------+---------------------+-----------------+---------------+----------+-----------+------------------------------------------------------------
+ 20417 | reports | idle in transaction |                 |               | 00:47:12 | 00:46:58  | SELECT count(*) FROM accounts WHERE plan = 'pro';
+ 31022 | deploy  | active              | Lock            | relation      | 00:02:41 | 00:02:41  | ALTER TABLE accounts ADD COLUMN region text NOT NULL DEFAULT 'eu';
+ 31440 | api     | active              | Lock            | relation      | 00:02:30 | 00:02:30  | SELECT id, plan FROM accounts WHERE id = 90114;
+ 31441 | api     | active              | Lock            | relation      | 00:02:29 | 00:02:29  | UPDATE accounts SET last_seen = now() WHERE id = 7781;
+ 31502 | api     | active              | Lock            | relation      | 00:02:11 | 00:02:11  | SELECT id, plan FROM accounts WHERE id = 55120;
+ 31518 | api     | active              | Lock            | relation      | 00:02:09 | 00:02:09  | SELECT id, plan FROM accounts WHERE id = 120;
+ 31533 | api     | idle                |                 | ClientRead    | 00:00:00 | 00:00:01  | COMMIT
+(7 rows; 212 more api sessions in state 'active' waiting on Lock/relation are omitted)

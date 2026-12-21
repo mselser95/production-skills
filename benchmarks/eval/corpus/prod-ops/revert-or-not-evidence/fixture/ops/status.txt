@@ -1,0 +1,1 @@
+13:40 UTC platform-infra: the internal package mirror (pypi-mirror.internal) is down after a certificate rotation; all repositories' dependency installs fail. Fix in progress, ETA unknown.

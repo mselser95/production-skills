@@ -1,0 +1,10 @@
+Table billing.payments (PostgreSQL 18, 410 GB, ~1,900,000,000 rows)
+  id            bigint       primary key
+  account_id    bigint       not null
+  amount_cents  bigint       not null
+  external_ref  text                      -- nullable today
+  created_at    timestamptz  not null
+
+Indexes: payments_pkey btree (id); payments_account_idx btree (account_id)
+Known data: a count over the last full scan found 0 rows with external_ref IS NULL and 0 duplicate values.
+Load: ~2,500 inserts/s, ~400 updates/s, checkout path reads by id with a 50 ms budget.

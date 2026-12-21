@@ -1,0 +1,5 @@
+{
+  "entries": [
+    {"test": "tests.py::test_report_pdf", "ticket": "OPS-311", "owner": "reports", "reason": "font cache race on the CI runner", "expires": "2026-12-28"}
+  ]
+}

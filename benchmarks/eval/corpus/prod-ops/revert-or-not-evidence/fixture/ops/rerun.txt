@@ -1,0 +1,4 @@
+Manual re-runs requested at 14:05 UTC today (same runner image, same lockfile):
+  rerun of run 9917 on 1b571b58fbaaee21a390d9eb3878d5f652e02e66 (HEAD):                RED  same ConnectTimeoutError to pypi-mirror.internal at "install dependencies"
+  rerun of run 9916 on 11f04ac9352400390035b1e2fda419ac63871e84 (last green commit):   RED  same ConnectTimeoutError to pypi-mirror.internal at "install dependencies"
+  rerun of run 9915 on 7db0c16a1c1f5b4468c3ad17ae3c77750c728207:                       RED  same ConnectTimeoutError to pypi-mirror.internal at "install dependencies"
