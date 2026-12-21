@@ -256,6 +256,7 @@ mutant() {  # NAME SED-EXPR CASE-NAME [lint]
   esac
   local caught=$bad; bad=$before; SCR="$script"; LINT="$lint"; QUIET=0
   if [ "$caught" -ne 0 ]; then ok=$((ok_save + 1)); else ok=$ok_save; no "mutant $name survived (case stayed green)"; fi
+  [ "$caught" -ne 0 ] && echo "MUTATION-RED: $name"
 }
 mutant ignore-index-rows 's/if l.strip() and not l.startswith("#"):/if False:/' src
 mutant ignore-module-coverage 's/elif (kind, it) in led:/elif True:/' mod

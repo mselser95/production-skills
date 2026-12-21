@@ -710,17 +710,21 @@ pairing() { # <label> <scenario> <real-tool>
 }
 red() {
   local lb="$1" f="$tmp/mr-$1.py"
+  local _b0=$bad
   pairing "$lb" "$4" "$asm" || return
   mutant "$2" "$3" "$f" || return
   if "$4" "$f"; then fail "mutant $lb stayed GREEN"; else pass "mutant $lb: RED"; fi
+  [[ $bad == "$_b0" ]] && echo "MUTATION-RED: $lb"
 }
 # redw: the same for the WRAPPER: the mutated wrapper runs beside a copy of the assembler, over the real prod-new
 redw() { # <label> <from> <to> <scenario>
   local lb="$1" w="$tmp/wm/$1/scripts"
   pairing "$lb" "$4" "$inst" || return
+  local _b0=$bad
   mkdir -p "$w" && ln -s "$here/prod-new" "$tmp/wm/$1/prod-new" && cp "$asm" "$w/assemble.py" || { fail "wrapper mutant $lb: setup"; return; }
   mutant "$2" "$3" "$w/instantiate-template.sh" "$inst" || return
   if "$4" "$w/instantiate-template.sh"; then fail "wrapper mutant $lb stayed GREEN"; else pass "wrapper mutant $lb: RED"; fi
+  [[ $bad == "$_b0" ]] && echo "MUTATION-RED: wrapper-$lb"
 }
 sc_rc() { # <asm> <expect-rc> <err-needle|-> <label> <layout> <modules...> -- slots
   local u="$1" want="$2" nd="$3" lb="$4"; shift 4; chmod -R u+rwx "$tmp/mu_$lb" 2>/dev/null; rm -rf "$tmp/mu_$lb"; USE="$u" runc "mu_$lb" "$@"

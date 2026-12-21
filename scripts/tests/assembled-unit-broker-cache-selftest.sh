@@ -37,6 +37,7 @@ PYM
   printf -- '-----BEGIN %s-----\n' 'PRIVATE KEY' > "$d/.env"
   o=$(cd "$d" && bash scripts/cache-check.sh 2>&1); rc=$?
   { [ "$rc" = 0 ] && ! grep -q '^FAIL SEC-KEY' <<<"$o"; } && pass "redis+mysql: mutant (scan narrowed to redis/) is RED on the cases above: a root .env key stays unseen" || fail "redis+mysql: narrowing mutant" "rc=$rc, the narrowed scan still saw the key"
+  { [ "$rc" = 0 ] && ! grep -q "^FAIL SEC-KEY" <<<"$o"; } && echo "MUTATION-RED: scan-narrowed-to-unit"
 }
 au_run_parallel au_sibling_body "sibling|x"
 au_finish

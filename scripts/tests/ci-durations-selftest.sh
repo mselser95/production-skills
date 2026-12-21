@@ -54,6 +54,7 @@ sed 's/stale = any(row is not None and abs(row - m) > min_diff and (row > m \* r
 cmp -s "$script" "$tmp/mut.py" && fail "mutation did not change the script (stale anchor)"
 out=$(run); rc=$?; expect "real script flags the stale row" 1 "STALE" "$rc" "$out"
 out=$(run "$tmp/mut.py"); rc=$?; expect "mutation: no comparison reports the stale row ok" 0 "0 STALE/MISSING" "$rc" "$out"
+[[ "$rc" == 0 && "$out" == *"0 STALE/MISSING"* ]] && echo "MUTATION-RED: stale-comparison-removed"
 
 # --write: stale row updated, accurate row kept, a suite no run measured kept, comments kept, over-60 suite gets a debt row
 mkdir -p "$tmp/w/benchmarks"
@@ -97,6 +98,7 @@ cmp -s "$script" "$tmp/mut2.py" && fail "failed-line mutation did not change the
 out=$(arun "$tmp/mut2.py"); rc=$?
 [[ "$out" == *$'ok\tkot-selftest.sh\t52.0'* ]] && fail "mutation: failed line included but the median is still 52" || pass
 expect "mutation: a failed 500 s line is counted (kot becomes STALE at 54)" 1 $'STALE\tkot-selftest.sh' "$rc" "$out"
+[[ "$rc" == 1 && "$out" == *$'STALE\tkot-selftest.sh'* ]] && echo "MUTATION-RED: failed-line-filter-removed"
 
 printf '%d ok\n' "$ok"
 [[ "$bad" -eq 0 ]] || { printf '%d FAILED\n' "$bad"; exit 1; }
