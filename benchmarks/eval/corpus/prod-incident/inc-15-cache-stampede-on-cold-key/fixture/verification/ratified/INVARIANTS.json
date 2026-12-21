@@ -1,0 +1,6 @@
+[
+ {
+  "id": "R-1",
+  "statement": "A cache entry is never served after its expiry."
+ }
+]

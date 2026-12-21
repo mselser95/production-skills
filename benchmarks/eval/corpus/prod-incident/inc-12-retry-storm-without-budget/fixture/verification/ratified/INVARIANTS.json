@@ -1,0 +1,6 @@
+[
+ {
+  "id": "R-1",
+  "statement": "A client retries a failed request until it succeeds."
+ }
+]

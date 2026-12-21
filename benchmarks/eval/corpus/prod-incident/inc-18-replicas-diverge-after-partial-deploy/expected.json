@@ -1,0 +1,9 @@
+{
+  "contradiction": "CONFLICT",
+  "gate": "config-diff-check",
+  "invariant": "replicas-agree-on-limits",
+  "max_events": 4,
+  "mode": "full",
+  "raw_events": 18,
+  "signal_regex": "config|version|generation|drift|limit"
+}

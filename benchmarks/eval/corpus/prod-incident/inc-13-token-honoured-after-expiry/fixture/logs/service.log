@@ -1,0 +1,4 @@
+03:10:02 node=c ntp: stopped
+03:41:20 node=c tok=x2 valid (local expiry check ok)
+03:41:20 node=a tok=k1 rejected (expired)
+07:40:00 node=c ntp: resumed, offset -45s corrected

@@ -1,0 +1,6 @@
+[
+ {
+  "id": "R-1",
+  "statement": "An issued token is never altered after issue."
+ }
+]

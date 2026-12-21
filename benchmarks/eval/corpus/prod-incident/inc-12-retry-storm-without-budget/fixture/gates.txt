@@ -1,0 +1,4 @@
+# declared gates (id: when it runs: what it asserts)
+unit-tests: every PR: per-function behavior
+contract-tests: every PR: declared contracts hold on the happy path
+chaos-weekly: weekly: injects downstream 5xx bursts and asserts retries stay within the budget

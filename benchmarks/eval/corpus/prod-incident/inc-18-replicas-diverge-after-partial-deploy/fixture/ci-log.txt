@@ -1,0 +1,2 @@
+2026-12-11 unit-tests: pass
+2026-12-12 config-diff-check: NOT RUN (change applied by kubectl edit, no PR)

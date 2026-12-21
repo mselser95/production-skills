@@ -1,0 +1,4 @@
+11:00:02 deploy limit=80 replica=a ok
+11:00:02 deploy limit=80 replica=b ok
+11:00:03 deploy limit=80 replica=c unreachable (skipped)
+11:00:03 deploy done

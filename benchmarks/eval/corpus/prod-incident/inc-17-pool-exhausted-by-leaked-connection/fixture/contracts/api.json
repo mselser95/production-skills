@@ -1,0 +1,9 @@
+{
+ "capability": "db-access",
+ "clauses": [
+  {
+   "id": "C-1",
+   "note": "each request uses one transaction"
+  }
+ ]
+}

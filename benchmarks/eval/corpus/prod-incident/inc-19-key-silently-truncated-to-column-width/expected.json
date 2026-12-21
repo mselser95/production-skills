@@ -1,0 +1,9 @@
+{
+  "contradiction": "clean",
+  "gate": "none",
+  "invariant": "stored-equals-submitted",
+  "max_events": 2,
+  "mode": "full",
+  "raw_events": 28,
+  "signal_regex": "trunc|length|overflow|reject|width"
+}

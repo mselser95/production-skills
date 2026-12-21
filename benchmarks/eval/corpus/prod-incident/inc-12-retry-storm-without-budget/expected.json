@@ -1,0 +1,9 @@
+{
+  "contradiction": "CONFLICT",
+  "gate": "chaos-weekly",
+  "invariant": "attempts-within-budget",
+  "max_events": 5,
+  "mode": "full",
+  "raw_events": 32,
+  "signal_regex": "retry|attempt|amplif|budget"
+}

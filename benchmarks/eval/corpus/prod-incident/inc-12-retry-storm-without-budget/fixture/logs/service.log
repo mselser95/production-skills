@@ -1,0 +1,7 @@
+09:02:11 s1 call -> 503
+09:02:11 s1 retry (attempt 2)
+09:02:11 s1 call -> 503
+09:02:11 s1 retry (attempt 3)
+09:02:12 s1 call -> 503
+09:02:12 s1 retry (attempt 4)
+09:02:12 s1 call -> 503

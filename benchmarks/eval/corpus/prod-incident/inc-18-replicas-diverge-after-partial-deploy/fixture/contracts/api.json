@@ -1,0 +1,9 @@
+{
+ "capability": "rate-limiter",
+ "clauses": [
+  {
+   "id": "C-1",
+   "note": "limits are requests per minute per client"
+  }
+ ]
+}

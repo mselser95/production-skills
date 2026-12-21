@@ -1,0 +1,10 @@
+{
+  "contradiction": "clean",
+  "gate": "none",
+  "healthy_history": "logs/healthy_events.json",
+  "invariant": "no-leaked-connections",
+  "max_events": 4,
+  "mode": "full",
+  "raw_events": 30,
+  "signal_regex": "pool|leak|in_use|connection|wait"
+}
