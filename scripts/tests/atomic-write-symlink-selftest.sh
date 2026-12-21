@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # provenance: candidate; ttl: 2027-06-01; pinning: true
-# atomic-write-symlink-selftest.sh -- CWE-59 on the two writers that opened a predictable "<out>.tmp": the outbox relay's metrics
-# file and ci-wall-trend.py's cache (the clickhouse and sqlserver migration_policy writers wait on an owner decision). For each: a symlink planted
+# atomic-write-symlink-selftest.sh -- CWE-59 on the four writers that opened a predictable "<out>.tmp": the outbox relay's metrics
+# file, ci-wall-trend.py's cache and the clickhouse and sqlserver migration_policy verdict writers (sqlserver was not exploitable
+# before, remove_stale unlinked the file first; its case is a regression guard). For each: a symlink planted
 # at the OLD temp name pointing at an outside file leaves that file byte-identical while the output is correct and no temp file is
-# left behind; a symlink at the FINAL destination is refused (nothing written through it). Two mutants, one per site, restore the
+# left behind; a symlink at the FINAL destination is refused (nothing written through it). Four mutants, one per site, restore the
 # old "<out>.tmp" name (mkstemp swapped for an open() of the predictable name) and must each go RED on that site's cases.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -11,14 +12,16 @@ ROOT="$(cd "$here/../.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 export ROOT T
 cat > "$T/drv.py" <<'PY'
-import contextlib, io, os, sys, tempfile, types
+import contextlib, io, os, shutil, sys, tempfile, types
 ROOT, T = os.environ["ROOT"], os.environ["T"]
 MODS = ROOT + "/prod-new/modules/"
 SITES = {
     "relay": MODS + "db-postgres/db/outbox/relay/relay.py",
     "walltrend": ROOT + "/scripts/ci-wall-trend.py",
+    "clickhouse": MODS + "db-clickhouse/clickhouse/bootstrap/migration_policy.py",
+    "sqlserver": MODS + "db-sqlserver/sqlserver/bootstrap/migration_policy.py",
 }
-OLD = {"relay": "%s." + str(os.getpid()) + ".tmp", "walltrend": "%s.tmp"}
+OLD = {"relay": "%s." + str(os.getpid()) + ".tmp", "walltrend": "%s.tmp", "clickhouse": "%s.tmp", "sqlserver": "%s.tmp"}
 fails = []; n = [0]
 def ck(ok, what):
     n[0] += 1
@@ -60,6 +63,30 @@ def site(name, mutant):
         try: met2.write(os.path.join(d, "fail")); ok = False
         except RuntimeError: ok = True
         ck(ok and leftovers(d, keep | {os.path.basename(old), "dest"}) == [], name + ": a failed write removes its temp file")
+    elif name in ("clickhouse", "sqlserver"):
+        mig = os.path.join(d, "mig"); shutil.copytree(os.path.join(os.path.dirname(SITES[name]), "..", "migrations"), mig)  # the shipped, accepted set
+        verdict = os.path.join(d, "verdict"); old = OLD[name] % verdict
+        if name == "sqlserver":
+            # remove_stale clears "<verdict>.tmp" up front, so the symlink must appear AFTER it (the window between it and the write)
+            outside = os.path.join(d, "outside.txt"); open(outside, "w").write("PRECIOUS\n"); _rs = m.remove_stale
+            def _rs2(path, _rs=_rs):
+                _rs(path)
+                if path == verdict and not os.path.lexists(old): os.symlink(outside, old)
+            m.remove_stale = _rs2
+        else: outside = plant(d, old)
+        def run(path):
+            e = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(e):
+                try: rc = m.main(["--verdict", mig, path])
+                except OSError: rc = 2
+            return rc
+        rc = run(verdict)
+        ck(rc == 0 and os.path.isfile(verdict) and not os.path.islink(verdict), name + ": verdict written")
+        ck(open(outside).read() == "PRECIOUS\n", name + ": outside file unchanged")
+        ck(leftovers(d, keep | {os.path.basename(old), "mig", "verdict"}) == [], name + ": no temp file left")
+        dest = os.path.join(d, "dest"); os.symlink(outside, dest)
+        rc = run(dest)
+        ck(rc != 0 and open(outside).read() == "PRECIOUS\n" and os.path.islink(dest), name + ": destination symlink refused")
     else:
         cache = d; nm = "jobs-1.json"; old = OLD[name] % os.path.join(cache, nm); outside = plant(d, old)
         v = m.cached(cache, nm, lambda: {"a": [1, 2]})
@@ -80,7 +107,7 @@ print("%d %d" % (n[0], len(fails)))
 sys.exit(1 if fails else 0)
 PY
 n=0; fail=0
-for s in relay walltrend; do
+for s in relay walltrend clickhouse sqlserver; do
   out="$(cd "$T" && python3 -I -B "$T/drv.py" clean "$s" 2>"$T/err.$s")"; rc=$?
   cnt="${out%% *}"; n=$((n+cnt))
   if [[ $rc != 0 ]]; then echo "FAIL: $s clean cases" >&2; cat "$T/err.$s" >&2; fail=$((fail+1)); fi
@@ -111,4 +138,4 @@ cp "$ROOT/scripts/ci-wall-trend.py" "$T/mut-um.py"
 printf '\ndef _mut():\n    um = os.umask(0); os.umask(um)\n' >> "$T/mut-um.py"
 if python3 -I -B "$T/um.py" "$T/mut-um.py" >/dev/null; then echo "FAIL: mutant (os.umask(0) restored in a function) stayed GREEN" >&2; fail=$((fail+1)); fi
 if (( fail )); then echo "atomic-write-symlink-selftest: $fail FAILED of $n cases" >&2; exit 1; fi
-echo "atomic-write-symlink-selftest: $n cases OK, 3 mutants RED"
+echo "atomic-write-symlink-selftest: $n cases OK, 5 mutants RED"

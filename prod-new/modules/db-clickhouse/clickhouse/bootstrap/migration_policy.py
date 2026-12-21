@@ -10,7 +10,7 @@ Allowlist over the PARSED statement (a token stream: whitespace, comments and li
   migration_policy.py DIR                      exit 0 / 1 / 2, one 'REFUSE: statements: <why> [<rule>]' line per finding on stderr; writes nothing
   migration_policy.py --verdict DIR VERDICT    the same, and on exit 0 only, the verdict file; exit 1 findings, exit 2 the policy could not judge
 """
-import fcntl, hashlib, os, re, sys, time
+import fcntl, hashlib, os, re, sys, tempfile, time
 
 APP_DB = "app"  # the ONE application database: migrate.sh runs the migrator with `clickhouse-client -d app` (the check compares), every table reference must be APP_DB.<name>
 MIN_TTL_DAYS = 30  # equals `schema ttl_min_days` in conf/settings.table (the check compares them)
@@ -495,12 +495,34 @@ def take_lock(path):
     return fd
 
 
+# The umask is read ONCE, at import before any thread exists: setting it to 0 inside a function is a process-wide window (CWE-362).
+_UMASK = os.umask(0); os.umask(_UMASK)
+
+
+def write_temp(path, text):
+    """write TEXT to a fresh same-directory temp file for PATH (mkstemp: O_EXCL, never a predictable name) and return its name; the caller os.replaces it into PATH. Refuses a symlink at PATH."""
+    if os.path.islink(path):
+        raise OSError("refusing to write through a symlink: %s" % path)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix="." + os.path.basename(path) + ".")
+    try:
+        os.fchmod(fd, 0o666 & ~_UMASK)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text); fh.flush(); os.fsync(fh.fileno())
+    except BaseException:
+        try: os.unlink(tmp)
+        except OSError: pass
+        raise
+    return tmp
+
+
 def main(argv):
     """exit 0 clean, 1 findings, 2 the policy could not judge (SelfError, an internal exception, usage). With --verdict, only exit 0 leaves a verdict file."""
     want = len(argv) == 3 and argv[0] == "--verdict"
     if not (want or len(argv) == 1) or not os.path.isdir(argv[1] if want else argv[0]):
         print("REFUSE: policy: usage: migration_policy.py DIR | --verdict DIR VERDICT_FILE", file=sys.stderr); return 2
     d = argv[1] if want else argv[0]
+    if want and os.path.islink(argv[2]):
+        print("REFUSE: policy: P-SELF: the verdict path is a symlink: %s" % argv[2], file=sys.stderr); return 2
     lk = None
     try:
         if want: lk = take_lock(argv[2])
@@ -515,9 +537,7 @@ def main(argv):
             if want: remove_stale(argv[2])
             return 1
         if want:
-            tmp = argv[2] + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as fh:
-                fh.write(verdict_text(digests, names, facts["statements"])); fh.flush(); os.fsync(fh.fileno())
+            tmp = write_temp(argv[2], verdict_text(digests, names, facts["statements"]))
             os.replace(tmp, argv[2])
             print("policy: %d migrations accepted, verdict written" % len(names))
         return 0

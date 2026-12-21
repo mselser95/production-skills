@@ -13,7 +13,7 @@ A migration file is a GRAMMAR, not a list of bad words:
     CREATE [UNIQUE] [CLUSTERED|NONCLUSTERED] INDEX ... ON app.x (...) [INCLUDE (...)]; CREATE VIEW app.x [WITH SCHEMABINDING] AS SELECT ... FROM app.t
     [JOIN app.u] [WHERE] [GROUP BY], alone in its batch, reading ONLY two-part app.* names (no sys, INFORMATION_SCHEMA, migrations, three-part names, OPEN*).
 Anything else is refused."""
-import hashlib, os, re, sys
+import hashlib, os, re, sys, tempfile
 
 FILE = re.compile(r"^(\d{4})_([a-z][a-z0-9_]*)\.sql$")
 TYPES = {"bigint", "int", "smallint", "tinyint", "bit", "decimal", "numeric", "uniqueidentifier", "datetime2", "date", "time", "datetimeoffset",
@@ -486,10 +486,32 @@ def remove_stale(path):
         except FileNotFoundError: pass
 
 
+# The umask is read ONCE, at import before any thread exists: setting it to 0 inside a function is a process-wide window (CWE-362).
+_UMASK = os.umask(0); os.umask(_UMASK)
+
+
+def write_temp(path, text):
+    """write TEXT to a fresh same-directory temp file for PATH (mkstemp: O_EXCL, never a predictable name) and return its name; the caller os.replaces it into PATH. Refuses a symlink at PATH."""
+    if os.path.islink(path):
+        raise OSError("refusing to write through a symlink: %s" % path)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix="." + os.path.basename(path) + ".")
+    try:
+        os.fchmod(fd, 0o666 & ~_UMASK)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text); fh.flush(); os.fsync(fh.fileno())
+    except BaseException:
+        try: os.unlink(tmp)
+        except OSError: pass
+        raise
+    return tmp
+
+
 def main(argv):
     """exit 0 clean (verdict written), 1 findings, 2 the policy could not judge (SelfError, an internal exception, usage). Only exit 0 leaves a verdict."""
     if len(argv) == 3 and argv[0] == "--verdict":
         mig_dir, path = argv[1], argv[2]
+        if os.path.islink(path):
+            print("FAIL POLICY: the verdict path is a symlink: %s" % path, file=sys.stderr); return 2
         try:
             remove_stale(path)
             digests = {}
@@ -497,9 +519,7 @@ def main(argv):
             if fs:
                 for r, m in fs: print("FAIL %s: %s" % (r, m), file=sys.stderr)
                 return 1
-            tmp = path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as fh:
-                fh.write(verdict_text(digests, names)); fh.flush(); os.fsync(fh.fileno())
+            tmp = write_temp(path, verdict_text(digests, names))
             os.replace(tmp, path)
             print("policy: %d migrations accepted, verdict written" % len(names)); return 0
         except SelfError as e: print("FAIL POLICY: %s" % e, file=sys.stderr); return 2

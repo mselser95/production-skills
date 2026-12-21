@@ -569,7 +569,7 @@ RUNNERS = [
 ]
 POLC = RUNNERS + [
  ("policy: a clean directory exits 0 and writes exactly the verdict (policy sha256, then sha256 + name per file), replacing a stale one", pol_case("ok", s_none, [], [("            os.replace(tmp, path)\n", "            pass\n")], 0, "verdict written")),
- ("policy: the verdict is renamed into place, never written in place", pol_case("atomic", s_none, [("            os.replace(tmp, path)\n", "            print('MID', os.path.exists(path)); os.replace(tmp, path)\n")], [("            tmp = path + \".tmp\"\n", "            tmp = path\n")], 0, "MID False")),
+ ("policy: the verdict is renamed into place, never written in place", pol_case("atomic", s_none, [("            os.replace(tmp, path)\n", "            print('MID', os.path.exists(path)); os.replace(tmp, path)\n")], [("            tmp = write_temp(path, verdict_text(digests, names))\n", "            tmp = path; open(tmp, \"w\", encoding=\"utf-8\").write(verdict_text(digests, names))\n")], 0, "MID False")),
  ("policy: the verdict names the policy file's own bytes", pol_case("me", s_none, [], [('me = hashlib.sha256(fh.read()).hexdigest()', 'me = "0" * 64')], 0, "verdict written")),
  ("policy: the verdict hashes the bytes that were classified", pol_case("bytes", s_none, [], [("digests[f] = hashlib.sha256(raw).hexdigest()", "digests[f] = hashlib.sha256(b\"\").hexdigest()")], 0, "verdict written")),
  ("policy: a stale verdict is removed before classifying, on findings", pol_case("stale", s_finding, [], [("            remove_stale(path)\n            digests = {}", "            digests = {}")], 1, "DROP")),
