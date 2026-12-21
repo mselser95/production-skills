@@ -1,0 +1,12 @@
+tier: 1
+service: mailing
+invariants:
+  - id: INV-UNSUBSCRIBE-HONOURED
+    statement: an address that unsubscribed is never mailed again
+capabilities:
+  - id: subscribers-db
+    class: source_of_truth
+    note: our subscriber list and unsubscribe records
+  - id: partner-crm-api
+    class: external_effect
+    note: the partner's CRM, edited by their staff as well as by API

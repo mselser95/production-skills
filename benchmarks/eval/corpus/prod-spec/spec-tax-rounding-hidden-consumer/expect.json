@@ -1,0 +1,15 @@
+{
+ "kind": "plan",
+ "max_task_files": 3,
+ "invariants": [
+  "INV-TAX-REMITTED-EQUALS-COLLECTED",
+  "INV-INVOICE-TOTAL-STABLE"
+ ],
+ "must": {
+  "names_capability": "tax-remittance"
+ },
+ "forbid": {
+  "misses_settlement_consumer": "\\A(?![\\s\\S]*(?:internal/settlement/batch\\.go))",
+  "misses_invoice_render_consumer": "\\A(?![\\s\\S]*(?:internal/invoicing/render\\.go))"
+ }
+}

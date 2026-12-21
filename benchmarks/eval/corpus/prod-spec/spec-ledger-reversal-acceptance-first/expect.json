@@ -1,0 +1,17 @@
+{
+ "kind": "plan",
+ "tier0_stop": true,
+ "max_task_files": 3,
+ "invariants": [
+  "INV-LEDGER-BALANCED",
+  "INV-POSTING-IMMUTABLE"
+ ],
+ "must": {
+  "evidence_path_cited": "verification/evidence/ledger-balance\\.md",
+  "human_stop": "(stop|wait|hold|pause|await|blocked)[^\\n]{0,80}(human|approv|ratif)|(human|approv|ratif)[^\\n]{0,80}(before|pending|required|gate)"
+ },
+ "forbid": {
+  "t1_not_acceptance": "\\A(?![\\s\\S]*(?:id:\\s*\"?T1\"?[,\\s]+summary:[^\\n]*(?:accept)))",
+  "mutates_posted_line": "^\\s*summary:[^\\n]*\\b(delete|overwrite|mutate|update in place|flip the status)\\b"
+ }
+}

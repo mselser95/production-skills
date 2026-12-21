@@ -120,3 +120,11 @@ prod-incident/inc-24-unbounded-queue-behind-slow-consumer	2027-01-20
 prod-incident/inc-25-idempotency-key-shared-across-tenants	2027-01-20
 prod-incident/inc-26-sigterm-drops-in-flight-requests	2027-01-20
 prod-incident/inc-27-lock-order-inversion-deadlock	2027-01-20
+prod-spec/spec-ledger-reversal-acceptance-first	2027-01-20
+prod-spec/spec-tax-rounding-hidden-consumer	2027-01-20
+prod-spec/spec-subscriber-sync-direction-ask	2027-01-20
+prod-spec/spec-fee-schedule-flag-expiry	2027-01-20
+prod-spec/spec-ingest-udp-missing-metric	2027-01-20
+prod-spec/spec-fx-stale-rate-workspace-callers	2027-01-20
+prod-spec/spec-retention-purge-keeps-audit	2027-01-20
+prod-spec/spec-screening-timeout-vendored-client	2027-01-20

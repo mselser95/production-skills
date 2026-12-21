@@ -1,0 +1,11 @@
+tier: 1
+service: ingest
+invariants:
+  - id: INV-NO-SILENT-LOSS
+    statement: every event that is received is either stored or counted as dropped
+capabilities:
+  - id: telemetry-ingest
+    class: inbound_stream
+    note: frames from upstream sources into the sink
+    obligations:
+      metrics: [ingest_events_total, ingest_dropped_total, ingest_lag_seconds]

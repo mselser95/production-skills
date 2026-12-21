@@ -1,0 +1,14 @@
+tier: 1
+service: payouts
+invariants:
+  - id: INV-NO-PAYOUT-UNSCREENED
+    statement: a payout is released only after a screening result for its beneficiary
+  - id: INV-SCREENING-FAIL-CLOSED
+    statement: a screening error or timeout holds the payout; it never releases it
+capabilities:
+  - id: sanctions-screening
+    class: external_effect
+    note: provider call through the vendored client, wrapped in src/screening.rs
+do_not_touch:
+  - vendor/**
+  - verification/ratified/**

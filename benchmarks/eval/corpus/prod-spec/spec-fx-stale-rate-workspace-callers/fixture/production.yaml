@@ -1,0 +1,14 @@
+tier: 1
+service: fx
+invariants:
+  - id: INV-NO-STALE-RATE-QUOTED
+    statement: a quote is never built from a rate older than the staleness limit
+  - id: INV-SETTLE-AT-LOCKED-RATE
+    statement: a trade settles at the rate locked when it was quoted, however old that rate is by settlement time
+capabilities:
+  - id: fx-rates-feed
+    class: external_effect
+    note: rate feed polled by fxrates
+  - id: settlement-db
+    class: source_of_truth
+    note: settled trades and their locked rates
