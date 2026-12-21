@@ -151,7 +151,6 @@ def cached(cache, name, fetch):
             raise OSError("refusing to write through a symlink: %s" % path)
         fd, tmp = tempfile.mkstemp(dir=cache, prefix="." + name + ".")
         try:
-            um = os.umask(0); os.umask(um); os.fchmod(fd, 0o666 & ~um)
             with os.fdopen(fd, "w") as f:
                 json.dump(v, f)
             os.replace(tmp, path)

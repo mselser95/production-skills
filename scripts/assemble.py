@@ -242,6 +242,10 @@ import sys
 import tempfile
 import unicodedata
 
+# The umask is read ONCE, at import before any thread exists: reading it later (set to 0 and restore) is a window in which every thread's
+# files are created with the wrong mode (CWE-362).
+_UMASK = os.umask(0); os.umask(_UMASK)
+
 VALUE_RX = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?")
 SLOT_NAME_RX = re.compile(r"[A-Z][A-Z0-9_]*")
 MODULE_ID_RX = re.compile(r"[a-z][a-z0-9-]*")
@@ -1121,8 +1125,7 @@ def run():
     if os.path.lexists(dest) and (not os.path.isdir(dest) or os.listdir(dest)):
         die(1, "dest %s exists and is not an empty directory" % dest)
 
-    umask = os.umask(0)
-    os.umask(umask)
+    umask = _UMASK
 
     plan = {}  # out path -> {"kind": link|file, "data", "mode", "mods": [ids], "merge": bool}
     dir_modes = {}  # out dir -> mode (first contributor wins)

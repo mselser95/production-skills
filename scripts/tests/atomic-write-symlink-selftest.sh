@@ -87,5 +87,28 @@ for s in relay walltrend; do
   (cd "$T" && python3 -I -B "$T/drv.py" mutant "$s" >/dev/null 2>&1); mrc=$?
   if [[ $mrc == 0 ]]; then echo "FAIL: mutant (old <out>.tmp restored) for $s stayed GREEN" >&2; fail=$((fail+1)); fi
 done
+# no umask read-and-restore inside a function: os.umask(0) is a process-wide change, a race with every other thread (CWE-362). A module-level
+# read (once, at import, before any thread) is the one allowed form; the sites below must have no call in any function body.
+cat > "$T/um.py" <<'PY'
+import ast, sys
+bad = []
+for path in sys.argv[1:]:
+    tree = ast.parse(open(path).read())
+    def walk(node, infn):
+        for ch in ast.iter_child_nodes(node):
+            fn = infn or isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda))
+            if fn and isinstance(ch, ast.Call) and ast.unparse(ch.func) == "os.umask" and ch.args and ast.unparse(ch.args[0]) == "0":
+                bad.append("%s:%d" % (path, ch.lineno))
+            walk(ch, fn)
+    walk(tree, False)
+print(" ".join(bad)); sys.exit(1 if bad else 0)
+PY
+UMS=("$ROOT/scripts/ci-wall-trend.py" "$ROOT/prod-new/modules/db-postgres/db/outbox/relay/relay.py" "$ROOT/scripts/assemble.py")
+n=$((n+1))
+if ! bad="$(python3 -I -B "$T/um.py" "${UMS[@]}")"; then echo "FAIL: os.umask(0) inside a function at: $bad" >&2; fail=$((fail+1)); fi
+n=$((n+1))
+cp "$ROOT/scripts/ci-wall-trend.py" "$T/mut-um.py"
+printf '\ndef _mut():\n    um = os.umask(0); os.umask(um)\n' >> "$T/mut-um.py"
+if python3 -I -B "$T/um.py" "$T/mut-um.py" >/dev/null; then echo "FAIL: mutant (os.umask(0) restored in a function) stayed GREEN" >&2; fail=$((fail+1)); fi
 if (( fail )); then echo "atomic-write-symlink-selftest: $fail FAILED of $n cases" >&2; exit 1; fi
-echo "atomic-write-symlink-selftest: $n cases OK, 2 mutants RED"
+echo "atomic-write-symlink-selftest: $n cases OK, 3 mutants RED"
