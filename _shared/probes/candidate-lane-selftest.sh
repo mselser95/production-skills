@@ -133,7 +133,8 @@ red() { # red <label> <fixture-dir> <glob the REAL probe satisfies> <glob the we
   n=$((n+1)); local o; o=$(run "$2")
   # shellcheck disable=SC2053  # $3 and $4 are globs on purpose
   if [[ "$o" == $3 ]]; then bad "mutation $1 not RED: mutant still satisfies the fixture, got: $o"
-  elif [[ "$o" != $4 ]]; then bad "mutation $1 not the weakened verdict (crash or other output), got: $o"; fi
+  elif [[ "$o" != $4 ]]; then bad "mutation $1 not the weakened verdict (crash or other output), got: $o"
+  else echo "MUTATION-RED: $1"; fi
 }
 # m1: the per-file tag check removed -> scenario a (an untagged candidate must FAIL naming the file) goes RED
 if mut_blk no-tag-check 'if ! grep -qE "$cand_tag" "$cf" 2>/dev/null; then' 'if false; then'; then

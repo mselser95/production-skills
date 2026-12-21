@@ -124,7 +124,7 @@ expect_red() { # expect_red <label> <real-verdict> <real-substring> <mutant-verd
   if [[ "${ROW#*|}" == "$2|"* ]] && grep -qF -- "$3" <<<"$ROW"; then
     echo "  FAIL mutation '$1' is not RED: the mutant still satisfies the fixture (row: $ROW)" >&2; failures=$((failures+1)); return
   fi
-  CASES=$((CASES+1)); echo "  ok   mutation RED: $1"
+  CASES=$((CASES+1)); echo "  ok   mutation RED: $1"; echo "MUTATION-RED: $1"
 }
 scenario "M1. mutation: the 'fuzz: elapsed' requirement dropped -> scenario F must go RED"
 if mutate_block " || ! grep -q 'fuzz: elapsed' <<<\"\$fout\"" ""; then

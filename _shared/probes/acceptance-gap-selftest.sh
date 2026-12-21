@@ -71,7 +71,7 @@ mut_red() { # name real_needle mut_rc mut_needle old new -- args : the mutant mu
   local name="$1" needle="$2" mrc="$3" mneedle="$4" old="$5" new="$6"; shift 6
   local m out rc; m=$(mutate_probe "$name" "$old" "$new") || { echo "$m"; bad=$((bad + 1)); return 0; }
   out="$(bash "$m" "$@" 2>&1)"; rc=$?
-  if [[ $rc -eq $mrc && "$out" == *"$mneedle"* && "$out" != *"$needle"* ]]; then pass=$((pass + 1))
+  if [[ $rc -eq $mrc && "$out" == *"$mneedle"* && "$out" != *"$needle"* ]]; then pass=$((pass + 1)); echo "MUTATION-RED: $name"
   else echo "FAIL [mutation $name]: mutant did not show the weakened verdict (rc=$rc want=$mrc, wanted '$mneedle' and not '$needle'): $out"; bad=$((bad + 1)); fi
 }
 V_ONE_FAIL_H_ONE=$(res h_1p "AC-05 PASS" "AC-06 FAIL" "AC-07 FAIL" "AC-08 FAIL")

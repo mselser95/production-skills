@@ -1037,6 +1037,7 @@ open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$S
     fails=$((fails+1)); return
   fi
   echo "  ok   mutation ${name} turns the fixture RED (exit ${rc})"
+  echo "MUTATION-RED: ${name}"
 }
 
 mut_case "expiry comparison removed lets an expired waiver pass" \

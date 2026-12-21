@@ -118,25 +118,25 @@ open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$p
 # 1. the CMD exit code is no longer propagated -> the exit-3 fixture (case 3) must notice
 m="$(mutant exit-swallowed 'exit "$rc"' 'exit 0')" && {
   bash "$m" --label mutexit -- bash -c 'exit 3' >/dev/null 2>&1; rc=$?
-  if [ "$rc" = 0 ]; then ok; else bad "mutation exit-swallowed not RED (want the weakened rc 0, got rc=$rc: a crash is not proof)"; fi; }
+  if [ "$rc" = 0 ]; then ok; echo "MUTATION-RED: exit-swallowed"; else bad "mutation exit-swallowed not RED (want the weakened rc 0, got rc=$rc: a crash is not proof)"; fi; }
 # 2. dedup removed -> the 5x repeated FAIL line (case 7) shows up 5 times
 m="$(mutant no-dedup "| awk '!seen[\$0]++'" "| cat")" && {
   out="$(bash "$m" --label mutdedup -- bash -c "$LONG; for k in 1 2 3 4 5; do echo 'FAIL repeated'; done; exit 1")"
   n="$(section "$out" | grep -c '^FAIL repeated$')"
-  if [ "$n" = 5 ]; then ok; else bad "mutation no-dedup not RED (want the weakened 5 lines, got $n)"; fi; }
+  if [ "$n" = 5 ]; then ok; echo "MUTATION-RED: no-dedup"; else bad "mutation no-dedup not RED (want the weakened 5 lines, got $n)"; fi; }
 # 3. the 40-line failure cap widened -> 200 distinct FAIL lines (case 4) no longer cap at 40
 m="$(mutant cap-widened 'head -n 40' 'head -n 400')" && {
   out="$(bash "$m" --label mutcap -- bash -c 'i=0; while [ $i -lt 200 ]; do echo "FAIL distinct $i"; i=$((i+1)); done; exit 1')"
   n="$(section "$out" | grep -c '^FAIL distinct')"
-  if [ "$n" = 200 ]; then ok; else bad "mutation cap-widened not RED (want the weakened 200 lines, got $n)"; fi; }
+  if [ "$n" = 200 ]; then ok; echo "MUTATION-RED: cap-widened"; else bad "mutation cap-widened not RED (want the weakened 200 lines, got $n)"; fi; }
 # 4. boundary flipped (-lt -> -le) -> output of exactly --max-bytes is printed whole (case 13 must fail)
 m="$(mutant boundary-flipped '[ "$bytes" -lt "$max_bytes" ]' '[ "$bytes" -le "$max_bytes" ]')" && {
   out="$(bash "$m" --max-bytes 6 --label mutbound -- printf 'abcde\n')"
-  if [[ "$out" == *abcde* && "$out" != *'== tail'* ]]; then ok; else bad "mutation boundary-flipped not RED (want the whole output and no '== tail', got: $out)"; fi; }
+  if [[ "$out" == *abcde* && "$out" != *'== tail'* ]]; then ok; echo "MUTATION-RED: boundary-flipped"; else bad "mutation boundary-flipped not RED (want the whole output and no '== tail', got: $out)"; fi; }
 # 5. --tail 0 no longer refused -> a zero tail (case 9) would be accepted instead of exit 2
 m="$(mutant tail-zero-accepted '[ "$tail_n" -gt 0 ] || usage' ':')" && {
   bash "$m" --tail 0 -- echo hi >/dev/null 2>&1 </dev/null; rc=$?
-  if [ "$rc" = 0 ]; then ok; else bad "mutation tail-zero-accepted not RED (want the weakened rc 0, got rc=$rc)"; fi; }
+  if [ "$rc" = 0 ]; then ok; echo "MUTATION-RED: tail-zero-accepted"; else bad "mutation tail-zero-accepted not RED (want the weakened rc 0, got rc=$rc)"; fi; }
 
 # mutant() runs in a command substitution, so its bad() count is lost: recount the misses it recorded
 [ -e "$tmp/mutmiss" ] && FAILS=$((FAILS + $(wc -l < "$tmp/mutmiss")))
