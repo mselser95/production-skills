@@ -231,7 +231,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `web-e2e-selftest.sh` | 204 |
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 51 |
-| `yaml-missing-selftest.sh` | 7 |
+| `yaml-missing-selftest.sh` | 10 |
 | `zizmor-check-selftest.sh` | 10 |
 | `zizmor-venv-safety-selftest.sh` | 55 |
 | `host-probe-selftest.sh` | 14 |

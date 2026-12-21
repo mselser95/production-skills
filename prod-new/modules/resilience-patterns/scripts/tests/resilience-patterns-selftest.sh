@@ -15,4 +15,51 @@
 export PYTHONDONTWRITEBYTECODE=1
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# MUTATION CASES (skipped when SELFTEST_ONLY / SELFTEST_COUNT_ONLY narrows the run): one planted change per COPY of the module. The copy is
+# staged in the case's own root ($mt/m-<name>/mod) and its OWN selftest runs there against its OWN check, so no relative path reaches another
+# copy. The anchor must hit exactly once, the mutant must differ from the original and pass py_compile (else FAIL). The case that guards the rule
+# must print EXACTLY <real-want> on the real check and EXACTLY <mut-want> (case line + summary line, rc 0 and rc 1) on the mutant.
+if [[ -z "${SELFTEST_ONLY:-}" && -z "${SELFTEST_COUNT_ONLY:-}" ]]; then
+  mt="$(mktemp -d "${TMPDIR:-/tmp}/rp-mut.XXXXXX")" || exit 1
+  trap 'rm -rf "$mt"' EXIT
+  mbad=0
+  mutant() { # name old new case-regex real-want mut-want
+    local md="$mt/m-$1" cp="mod/scripts/resilience_patterns_check.py" r m rrc mrc
+    mkdir -p "$md/real" "$md/mut"
+    cp -R "$here/../.." "$md/real/mod"; cp -R "$here/../.." "$md/mut/mod"
+    if ! OLD="$2" NEW="$3" F="$md/mut/$cp" python3 -I -B -c '
+import os,sys
+f=os.environ["F"]; s=open(f).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(f,"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$md/real/$cp" "$md/mut/$cp"; then
+      echo "FAIL [mutation $1]: anchor not found exactly once (or the mutant is identical to the original)" >&2; mbad=$((mbad+1)); return 0
+    fi
+    python3 -I -B -c 'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")' "$md/mut/$cp" 2>/dev/null \
+      || { echo "FAIL [mutation $1]: the mutant does not parse" >&2; mbad=$((mbad+1)); return 0; }
+    r="$(SELFTEST_ONLY="$4" python3 -I -B "$md/real/mod/scripts/tests/resilience_patterns_selftest.py" 2>&1)"; rrc=$?
+    m="$(SELFTEST_ONLY="$4" python3 -I -B "$md/mut/mod/scripts/tests/resilience_patterns_selftest.py" 2>&1)"; mrc=$?
+    if [[ "$rrc:$r" == "0:$5" && "$mrc:$m" == "1:$6" ]]; then echo "MUTATION-RED: $1"
+    else echo "FAIL [mutation $1 not RED]: real rc=$rrc '$r' want '$5'; mutant rc=$mrc '$m' want '$6'" >&2; mbad=$((mbad+1)); fi
+  }
+  # 1. the retry site stops being required to consult the idempotency gate
+  mutant retry-gate-not-required 'if not any(GATE.search(x) for x in lines[i + 1:i + 9]):' 'if False:' '^RETRYSITE: Go retry site stops consulting the gate$' \
+    "ok   RETRYSITE: Go retry site stops consulting the gate
+1 ok, 0 failed, 0 skipped" \
+    "FAIL RETRYSITE: Go retry site stops consulting the gate: expected FAIL RETRYSITE, got []
+0 ok, 1 failed, 0 skipped"
+  # 2. the unbounded-loop pattern never fires
+  mutant unbounded-never-fires 'if pat.search(ln):
+                fail("UNBOUNDED"' 'if False:
+                fail("UNBOUNDED"' '^UNBOUNDED: Go loop with no bound$' "ok   UNBOUNDED: Go loop with no bound
+1 ok, 0 failed, 0 skipped" \
+    "FAIL UNBOUNDED: Go loop with no bound: expected FAIL UNBOUNDED, got []
+0 ok, 1 failed, 0 skipped"
+  # 3. a go.mod require is no longer refused
+  mutant hermetic-require-allowed 'if re.search(r"^\s*require\b", gm, re.M):' 'if False:' '^HERMETIC: go.mod grows a dependency$' "ok   HERMETIC: go.mod grows a dependency
+1 ok, 0 failed, 0 skipped" \
+    "FAIL HERMETIC: go.mod grows a dependency: expected FAIL HERMETIC, got []
+0 ok, 1 failed, 0 skipped"
+  rm -rf "$mt"; trap - EXIT
+  (( mbad == 0 )) || { echo "resilience-patterns-selftest: $mbad mutation case(s) FAIL" >&2; exit 1; }
+fi
 exec python3 -I -B "$here/resilience_patterns_selftest.py" "$@"

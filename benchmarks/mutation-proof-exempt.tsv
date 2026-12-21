@@ -2,26 +2,16 @@
 # kind `exempt` = the suite genuinely cannot carry a mutation case (reason says why). kind `debt` = it should carry one and has none yet.
 # A suite also listed in mutation-proof-notreal.tsv is counted as having no mutation case and needs a row here.
 # A row whose suite now has a mutation case, or no longer exists, fails: delete it. Do not add a row to make the check pass without a reason.
+_shared/probes/acceptance-coverage-selftest.sh	debt	no real mutation case: its mutation text is not a mutation of the gate under test (see mutation-proof-notreal.tsv)
+_shared/probes/non-vacuity-selftest.sh	debt	no real mutation case: its mutation text is not a mutation of the gate under test (see mutation-proof-notreal.tsv)
+_shared/probes/probe-false-fail-selftest.sh	debt	no real mutation case: its mutation text is not a mutation of the gate under test (see mutation-proof-notreal.tsv)
+_shared/probes/shell-diff-cases-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh at train v15
 _shared/probes/single-suite-run-c-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+_shared/probes/skill-sql-live-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+_shared/probes/skill-weight-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+_shared/probes/skills-static-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+_shared/probes/tests/probe-self-gate-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 _shared/probes/yaml-missing-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-scripts/tests/install-hosts-b-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-scripts/tests/integration-train-c-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-scripts/tests/prepush-checkfast-selection-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-scripts/tests/prepush-extra-inputs-replay-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-scripts/tests/report-cost-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-scripts/tests/select-example-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-scripts/tests/sqlite-a-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-scripts/tests/sqlite-b-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-scripts/tests/sqlite-c-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-scripts/tests/template-vendored-list-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-scripts/tests/template-workflow-pins-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-scripts/tests/token-report-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-scripts/tests/tool-pins-check-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-scripts/tests/zizmor-check-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-prod-new/modules/resilience-patterns/scripts/tests/resilience-patterns-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-prod-new/modules/service-cpp/scripts/tests/service-cpp-a-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-prod-new/modules/service-cpp/scripts/tests/service-cpp-b-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-prod-new/modules/service-elixir/scripts/tests/service-elixir-a-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 prod-new/modules/service-elixir/scripts/tests/service-elixir-b-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 prod-new/modules/service-java/scripts/tests/service-java-a-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 prod-new/modules/service-java/scripts/tests/service-java-b-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
@@ -34,18 +24,28 @@ prod-new/modules/service-scala/scripts/tests/service-scala-a-selftest.sh	debt	no
 prod-new/modules/service-scala/scripts/tests/service-scala-b-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 prod-new/modules/service-scala/scripts/tests/service-scala-c-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 prod-new/template/scripts/tests/probe-selftests-skip-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-_shared/probes/acceptance-coverage-selftest.sh	debt	no real mutation case: its mutation text is not a mutation of the gate under test (see mutation-proof-notreal.tsv)
-_shared/probes/non-vacuity-selftest.sh	debt	no real mutation case: its mutation text is not a mutation of the gate under test (see mutation-proof-notreal.tsv)
-_shared/probes/probe-false-fail-selftest.sh	debt	no real mutation case: its mutation text is not a mutation of the gate under test (see mutation-proof-notreal.tsv)
 scripts/tests/changeset-check-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 scripts/tests/ci-mutation-shard-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 scripts/tests/doctor-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 scripts/tests/go-unit-root-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh at train v15
-scripts/tests/prepush-budget-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh at train v15
-scripts/tests/prepush-summary-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh at train v15
-scripts/tests/suite-stamp-carry-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh at train v15
-scripts/tests/suite-stamp-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh at train v15
-_shared/probes/shell-diff-cases-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh at train v15
-scripts/tests/stability-run-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh at train v15
+scripts/tests/install-hosts-b-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+scripts/tests/integration-train-c-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 scripts/tests/prepush-blind-property-selftest.sh	debt	property test (old guard selection is a subset of the new one, GUARD=<file> swaps the guard under test); no planted-mutation case asserted RED yet (p538 landed it without one); found by mutation-proof-check.sh on the p703 merge
 scripts/tests/prepush-blind-property2-selftest.sh	debt	property test (old guard selection is a subset of the new one, GUARD=<file> swaps the guard under test); no planted-mutation case asserted RED yet (p538 landed it without one); found by mutation-proof-check.sh on the p703 merge
+scripts/tests/prepush-budget-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh at train v15
+scripts/tests/prepush-checkfast-selection-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+scripts/tests/prepush-extra-inputs-replay-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+scripts/tests/prepush-summary-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh at train v15
+scripts/tests/report-cost-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+scripts/tests/select-example-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+scripts/tests/sqlite-a-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+scripts/tests/sqlite-b-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+scripts/tests/sqlite-c-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+scripts/tests/stability-run-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh at train v15
+scripts/tests/suite-stamp-carry-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh at train v15
+scripts/tests/suite-stamp-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh at train v15
+scripts/tests/template-vendored-list-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+scripts/tests/template-workflow-pins-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+scripts/tests/token-report-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+scripts/tests/tool-pins-check-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+scripts/tests/zizmor-check-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
