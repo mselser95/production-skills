@@ -4695,10 +4695,11 @@ muts = [
     ([('    if "\\\\" in command:  # an escaped', '    if False:  # an escaped'), ('    if "\\\\" in command and re.search(', '    if False and re.search(')], ["rm -rf ./build\\;# /etc", "rm -rf ./build\\&# /etc", "rm -rf ./build\\|# /etc"]),
     ([('    if "\\\\" in command and re.search(r"(?:^|[\\s;&|(])#", command):', '    if False:'), ('    why_co = comment_option_risk(strip_heredocs(text)[0])', '    why_co = None')], ["git clean -fdx my\\ dir # -n", "rm -rf a\\ b # --dry-run", "printf 'x\\n'; zfs destroy tank/data # -n"]),
     ([('    why_co = comment_option_risk(strip_heredocs(text)[0])', '    why_co = None'), ('    if "\\\\" in command and re.search(', '    if False and re.search(')], ["bash -c 'git clean -fdx # -n'", "git clean -fdx # -n\nls", "echo \"a\"\ngit clean -fdx # -n", "echo ${X} ; git clean -fdx # -n"]),
+    ([('    if why_fn:\n        return why_fn\n', '')], ['if function f { echo hi; }', '! f() { echo hi; }', 'while true; do function a.b { echo hi; }; done', 'if a; then b; elif function f { echo hi; }; fi', 'until function f { echo hi; }; do b; done', 'time f() { echo hi; }', 'if a; then a.b() { echo hi; }; fi', 'if a; then b; else function a.b { echo hi; }; fi', "bash -c 'if function f { echo hi; }'"]),
     ([('    command = strip_trailing_comment(command)\n', '')], ["git push origin HEAD # note"]),
     ([('        cut = strip_trailing_comment(last)', '        cut = last')], ["cd /tmp/x\ngit push origin HEAD # note"]),
-    ([('|\\b(?:then|do|else)\\s+', '')], ["if true; then function f { rm -rf /; }; fi"]),
-    ([('[;&|\\n{(]\\s*|^\\s*|', '[;&|\\n{]\\s*|^\\s*|')], ["(function f { rm -rf /; })"]),
+    ([('|\\b(?:then|do|else)\\s+', ''), ('    if why_fn:\n        return why_fn\n', '')], ["if true; then function f { rm -rf /; }; fi"]),
+    ([('[;&|\\n{(]\\s*|^\\s*|', '[;&|\\n{]\\s*|^\\s*|'), ('    if why_fn:\n        return why_fn\n', '')], ["(function f { rm -rf /; })"]),
     ([('        elif c == "(":\n            depth += 1', '        elif c == "(":\n            pass')], ["echo $(cd /tmp/x); git push # note"]),
     ([('    pos = [w for w in rest[1:] if not w.startswith("-")]', '    targets = set(re.findall(r"(?:\\d|&)?>>?\\s*([^\\s;&|<>()]+)", str(CTX.get("cmd", ""))))\n    pos = [w for w in rest[1:] if not w.startswith("-") and w not in targets]')], ["npm run test x; echo > x", "yarn build x; echo hi >> x"]),
     ([('    if prog in _MAKES:\n        return R("%s runs a Makefile in', '    if False:\n        return R("%s runs a Makefile in')], ["make -C /etc clean", "make --directory=/etc", "make --dir=/etc"]),
@@ -4742,6 +4743,23 @@ env -C /etc true; echo x >> sudoers
 env --chdir=/etc true; echo x >> sudoers
 chroot /etc true; echo x >> sudoers
 find . -execdir true ';'; echo x >> sudoers
+if function f { rm -rf /; }
+! f() { rm -rf /; }
+while true; do function a.b { rm -rf /; }; done
+if a; then b; elif function f { rm -rf /; }; fi
+until function f { rm -rf /; }; do b; done
+time f() { rm -rf /; }
+if a; then a.b() { rm -rf /; }; fi
+if a; then b; else function a.b { rm -rf /; }; fi
+if function f { echo hi; }
+! f() { echo hi; }
+while true; do function a.b { echo hi; }; done
+if a; then b; elif function f { echo hi; }; fi
+until function f { echo hi; }; do b; done
+time f() { echo hi; }
+if a; then a.b() { echo hi; }; fi
+if a; then b; else function a.b { echo hi; }; fi
+bash -c 'if function f { echo hi; }'
 sh -c 'cd /etc; echo x >> sudoers'
 bash -c 'echo x >> sudoers'
 eval 'cd /etc'; echo x >> sudoers
@@ -4782,6 +4800,8 @@ npm ci --prefer-offline
 pnpm run build
 yarn build
 npm run lint
+f() { echo hi; }
+die() { echo "$1" >&2; exit 1; }
 tar -czf out.tgz src
 tar -tf a.tar
 tar xf a.tar
@@ -4793,8 +4813,8 @@ for c in allows:
 PY
 )
 n50=$(printf '%s\n' "$fail50" | grep -c '^OK ')
-if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 110 )); then
-  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (48 mutation rows)"
+if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 130 )); then
+  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (49 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408z ($n50 ok): $(printf '%s\n' "$fail50" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi

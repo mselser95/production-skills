@@ -4970,6 +4970,7 @@ def _analyze(text, cwd, depth=0):
     if why_arith:
         return why_arith
     body = narrow_syntax(understand(body, lambda b: analyze(b, cwd, depth + 1)))
+    why_fn = function_def_risk(body)  # p408z3: the backstop, returned last so a specific finding in the body wins
     unparsed = False
     try:
         segs = tokenize(body)
@@ -5184,6 +5185,8 @@ def _analyze(text, cwd, depth=0):
         why = sql_destructive(text, db_words)
         if why:
             return why
+    if why_fn:
+        return why_fn
     if pending_stdin:
         return pending_stdin
     return R("command could not be parsed (unbalanced quote)", "unparsed-quote", "unparsed", "an unbalanced quote or a trailing backslash") if unparsed else None
@@ -5221,6 +5224,31 @@ def strip_trailing_comment(command):
             return command
         i += 1
     return command
+
+
+_FN_DEF = re.compile(r"(?:^|[;&|\n{(])[ \t]*(?:(?:if|elif|while|until|then|else|do|time|!)[ \t]+)*(?:function(?=[\s;&|(){}]|$)|[^\s;&|()<>'\"`$\\]+[ \t]*\(\))")
+
+
+def function_def_risk(body):
+    """p408z3: fail-closed backstop AFTER narrow_syntax() removed the headers it understands (`name()` / `function name` before a `{`), at every depth (each _analyze runs it): a segment whose program word is still `function`, or that still starts with `NAME()` / `NAME ()` (any characters a shell accepts in a name, `a.b`), asks (function-unparsed). The body is still judged as commands. Asking on EVERY function definition cost 65 benign rows."""
+    out, i, n = [], 0, len(body)
+    while i < n:  # quoted spans are data (`python3 -c 'time.time()'`): masked, the quote marks stay
+        c = body[i]
+        if c in "'\"":
+            j = i + 1
+            while j < n and body[j] != c:
+                j += 2 if (c == '"' and body[j] == "\\") else 1
+            out.append(c + "x" * max(0, min(j, n) - i - 1) + (c if j < n else ""))
+            i = j + 1
+        elif c == "\\":
+            out.append("xx")
+            i += 2
+        else:
+            out.append(c)
+            i += 1
+    if _FN_DEF.search("".join(out)):
+        return R("a function definition the guard does not parse (function-unparsed)", "function-unparsed", "unparsed", "a function definition whose header it cannot read", "")
+    return None
 
 
 def comment_option_risk(text):
