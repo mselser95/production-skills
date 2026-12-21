@@ -52,3 +52,21 @@ Reproduce:
     python3 -I benchmarks/guard-noise/report.py $S/tip.py $S/held.tsv --base $S/master.py
 
 This is a measurement of noise on the held-out allow rows, not a pass/fail threshold; the tool asserts none.
+
+## Ratchet
+
+`ratchet.tsv` records the per-reason ask counts on the held-out allow rows (plus one `row` line per asking command, a
+12-hex hash, so a failure can name the newly asking rows). Recorded from the stack guard
+`git show a225f909:_shared/hooks/destructive-guard.py` on `a225f909:_shared/hooks/tests/heldout-commands.tsv`:
+461 asks on the allow rows, 20 reasons.
+
+    python3 -I benchmarks/guard-noise/report.py GUARD.py CORPUS.tsv --check benchmarks/guard-noise/ratchet.tsv
+    python3 -I benchmarks/guard-noise/report.py GUARD.py CORPUS.tsv --record benchmarks/guard-noise/ratchet.tsv --reason "why"
+
+`--check` FAILs (rc 1) when a reason's count rises above its recorded value, when a reason appears that is not recorded
+(it names the reason and the newly asking rows), and when counts dropped but the ratchet was not lowered (stale).
+`--record` rewrites the file and is refused (rc 2) without a non-empty `--reason`, stored as a `# reason:` line.
+
+Status: the ratchet is NOT wired into a gate yet. It goes live when the guard stack (the p408 chain, a225f909 and its
+ancestors) lands on master: that landing adds the `--check` call to the guard's probe with the stack's corpus. Until
+then only the selftest (`scripts/tests/guard-noise-selftest.sh`) runs it.

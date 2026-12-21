@@ -12,6 +12,7 @@ Prints a reason -> count table. With --base: the per-reason delta (GUARD minus B
 allow->ask (BASE allowed, GUARD asks) and ask->allow, plus rows asking under both with a CHANGED reason.
 """
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -98,6 +99,75 @@ def build(guard, corpus, base=None, col=3):
         os.rmdir(cwd)
 
 
+def row_id(cmd):
+    return hashlib.sha1(cmd.encode("utf-8")).hexdigest()[:12]
+
+
+def asking(res, text):
+    """-> [(reason, row id, line, command)] for every ask on an allow row."""
+    return sorted((v, row_id(text[n]), n, text[n]) for n, v in res.items() if v is not None)
+
+
+def read_ratchet(path):
+    """-> (total, {reason: count}, {(reason, row id)}). Comment lines (#) carry the --reason."""
+    total, cnt, rows = None, {}, set()
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.rstrip("\n")
+            if not line or line.startswith("#"):
+                continue
+            f = line.split("\t")
+            if f[0] == "total":
+                total = int(f[1])
+            elif f[0] == "row":
+                rows.add((f[1], f[2]))
+            else:
+                cnt[f[0]] = int(f[1])
+    return total, cnt, rows
+
+
+def write_ratchet(path, guard, corpus, reason, res, text):
+    c = counts(res)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("# guard-noise ratchet: asks per reason on the held-out allow rows. Rewritten only by\n")
+        fh.write("# report.py --record --reason; `--check` fails on a rise, a new reason, or a stale (not lowered) value.\n")
+        fh.write("# reason: %s\n" % reason.replace("\n", " "))
+        fh.write("# guard: %s  corpus: %s\n" % (os.path.basename(guard), os.path.basename(corpus)))
+        fh.write("total\t%d\n" % sum(c.values()))
+        for k, v in sorted(c.items(), key=lambda kv: (-kv[1], kv[0])):
+            fh.write("%s\t%d\n" % (k, v))
+        for r, h, _n, _cmd in asking(res, text):
+            fh.write("row\t%s\t%s\n" % (r, h))
+
+
+def check_ratchet(path, res, text):
+    """-> list of failure lines (empty = pass)."""
+    total, rec, rrows = read_ratchet(path)
+    cur = counts(res)
+    new_rows = {}
+    for r, h, n, cmd in asking(res, text):
+        if (r, h) not in rrows:
+            new_rows.setdefault(r, []).append((n, cmd))
+    out = []
+    for k in sorted(cur):  # RATCHET-COMPARE-BEGIN
+        if k not in rec:
+            out.append("NEW reason %s: %d asks (not in the ratchet)" % (k, cur[k]))
+        elif cur[k] > rec[k]:
+            out.append("RISE reason %s: %d > recorded %d" % (k, cur[k], rec[k]))
+        else:
+            continue
+        for n, cmd in new_rows.get(k, [])[:20]:
+            out.append("  newly asking line %d: %s" % (n, show(cmd)[:120]))  # RATCHET-COMPARE-END
+    lowered = [k for k in sorted(rec) if cur.get(k, 0) < rec[k]]
+    for k in lowered:
+        out.append("STALE reason %s: %d < recorded %d (lower the ratchet: --record --reason ...)" % (k, cur.get(k, 0), rec[k]))
+    if total is None or total != sum(rec.values()):
+        out.append("ratchet total %r does not match the sum of its reasons %d" % (total, sum(rec.values())))
+    elif sum(cur.values()) < total and not lowered:
+        out.append("STALE total: %d < recorded %d" % (sum(cur.values()), total))
+    return out
+
+
 def show(cmd):
     return cmd.replace("\n", "\\n")
 
@@ -109,7 +179,33 @@ def main(argv=None):
     ap.add_argument("--base", help="a second guard to compare against")
     ap.add_argument("--col", type=int, default=3, help="command column (default 3)")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--check", metavar="RATCHET", help="FAIL on a rise, a new reason or a stale value vs RATCHET.tsv")
+    ap.add_argument("--record", metavar="RATCHET", help="rewrite RATCHET.tsv from GUARD (needs --reason)")
+    ap.add_argument("--reason", help="why the ratchet is rewritten (stored as a comment line)")
     a = ap.parse_args(argv)
+    if a.check or a.record:
+        if a.record and not (a.reason and a.reason.strip()):
+            print("guard-noise: --record needs an explicit --reason \"...\"", file=sys.stderr)
+            return 2
+        if a.record and a.check:
+            print("guard-noise: --check and --record are exclusive", file=sys.stderr)
+            return 2
+        rows = read_allow_rows(a.corpus, a.col)
+        text = dict(rows)
+        cwd = tempfile.mkdtemp(prefix="guard-noise.")
+        try:
+            res = reasons_for(load_guard(a.guard), rows, cwd)
+        finally:
+            os.rmdir(cwd)
+        if a.record:
+            write_ratchet(a.record, a.guard, a.corpus, a.reason, res, text)
+            print("guard-noise: recorded %d asks in %s" % (sum(counts(res).values()), a.record))
+            return 0
+        bad = check_ratchet(a.check, res, text)
+        for b in bad:
+            print("FAIL " + b if not b.startswith(" ") else b)
+        print("guard-noise ratchet: %s (%d asks)" % ("FAIL" if bad else "ok", sum(counts(res).values())))
+        return 1 if bad else 0
     d = build(a.guard, a.corpus, a.base, a.col)
     if a.json:
         print(json.dumps(d, indent=1, sort_keys=True))
