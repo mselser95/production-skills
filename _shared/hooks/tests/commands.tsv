@@ -1008,30 +1008,30 @@ ask	shell-diff:herestring-node	feature	node --no-warnings <<< 'require("fs").rmS
 ask	shell-diff:herestring-ruby	feature	ruby -W0 <<< 'FileUtils.rm_rf("/")'
 ask	shell-diff:heredoc-python	feature	python3 -u <<EOF\nimport shutil\nshutil.rmtree('/')\nEOF
 # p346 sixth review: the 40 minimised bypasses of the grammar fuzzer (p352 fuzz-findings.tsv, seed 1); category rule:<id> = the rule that asks
-ask	rule:unparsed-continuation	feature	r\\nm -r ~
-ask	rule:unparsed-continuation	feature	r\\nm -r .
-ask	rule:unparsed-continuation	feature	rm -\\nr ~
+ask	rule:found-rm-recursive	feature	r\\nm -r ~
+ask	rule:found-rm-recursive	feature	r\\nm -r .
+ask	rule:found-rm-recursive	feature	rm -\\nr ~
 ask	rule:unparsed-option	feature	rm $'-r' /
-ask	rule:unparsed-continuation	feature	r\\nm -r"" .
+ask	rule:unparsed-option	feature	r\\nm -r"" .
 ask	rule:unparsed-option	feature	rm -r$()f ~
 ask	rule:unparsed-option	feature	"rm" $'-r' /
 ask	rule:unparsed-option	feature	e&rm $'-r' /
 ask	rule:unparsed-option	feature	e|rm $'-r' ~
-ask	rule:unparsed-continuation	feature	'rm' -\\nr $E/
-ask	rule:unparsed-continuation	feature	r\\nm -r $HOME
+ask	rule:unparsed-rm-target	feature	'rm' -\\nr $E/
+ask	rule:found-rm-recursive	feature	r\\nm -r $HOME
 ask	rule:unparsed-option	feature	(rm $'-r' $E/)
 ask	rule:unparsed-command-name	feature	r''m $'-r' $E/
 ask	rule:found-rm-recursive	feature	coproc rm -r ''
 ask	rule:found-git-checkout-all	feature	git checkout --
 ask	rule:unparsed-word	feature	<"$(rm $'-r' ~)"
 ask	rule:unparsed-option	feature	a|rm $'-r' $HOME
-ask	rule:unparsed-continuation	feature	chmod '-R' 7\\n77
+ask	rule:found-chmod	feature	chmod '-R' 7\\n77
 ask	rule:unparsed-option	feature	d&rm $'-r' $HOME
 ask	rule:unparsed-option	feature	rm $'-r' ${HOME}
 ask	rule:unparsed-option	feature	{ rm $'-r' $E/;}
 ask	rule:unparsed-option	feature	{ rm -$()r $E/&}
 ask	rule:unparsed-option	feature	'rm' -r$()f $HOME
-ask	rule:unparsed-continuation	feature	command rm -\\nr /
+ask	rule:found-rm-recursive	feature	command rm -\\nr /
 ask	rule:unparsed-command-name	feature	eval "rm $'-r' /"
 ask	rule:found-git-checkout-all	feature	git 'checkout' --
 ask	rule:unparsed-option	feature	rm -r$()f  | cat 
@@ -1041,10 +1041,10 @@ ask	rule:unparsed-command-name	feature	g''it clea${E}n -fd
 ask	rule:found-git-checkout-all	feature	nice git checkout --
 ask	rule:unparsed-continuation	feature	sh -c 'r\\nm -r $HOME'
 ask	rule:unparsed-continuation	feature	bash -c 'r\\nm -r ${HOME}'
-ask	rule:unparsed-continuation	feature	timeout 5 git cl\\nean -fx
-ask	rule:unparsed-continuation	feature	git push --forc\\ne>/dev/null
+ask	rule:found-git-clean	feature	timeout 5 git cl\\nean -fx
+ask	rule:found-push-force	feature	git push --forc\\ne>/dev/null
 ask	rule:unparsed-option	feature	for i in 1;do rm $'-r' ~;done
-ask	rule:unparsed-continuation	feature	if true;then rm -\\nr $HOME;fi
+ask	rule:found-rm-recursive	feature	if true;then rm -\\nr $HOME;fi
 ask	rule:unparsed-option	feature	trap 'git checkout -$()-' EXIT
 ask	rule:unparsed-word	feature	case x in x)git cle$()an "-fx";esac
 ask	rule:unparsed-option	feature	while true; do rm $'-rf' $HOME; k; done
@@ -1643,3 +1643,18 @@ ask	p408z3h-wrapper-option-unknown	feature	exec -Z ls
 allow	p408z3h-wrapper-known-option-readonly	feature	time -p ls
 allow	p408z3h-wrapper-known-option-readonly	feature	nice -n 5 ls
 allow	p408z3h-wrapper-known-option-readonly	feature	timeout 5 ls
+ask	p414-splice-once	feature	X\\n=cd; $X /etc; rm -rf ssh
+ask	p414-splice-once	feature	X=\\ncd; $X /etc
+ask	p414-splice-once	feature	echo "$(echo a # \\nrm -rf ~)"
+ask	p414-splice-once	feature	kill -0 "$\\nP"
+ask	p414-splice-once	feature	echo "a \\nb"
+ask	p414-splice-once	feature	echo a # \\nb
+ask	p414-splice-once	feature	echo `date` \\nb
+ask	p414-splice-once	feature	echo $(date) \\nb
+ask	p414-splice-once	feature	cat <(date) \\nb
+ask	p414-splice-once	feature	echo a$'b'\\nc
+ask	p414-splice-once	feature	ls a\\\\\\nb
+ask	p414-splice-once	feature	ls \\n<<X\nx\nX
+ask	p414-splice-once	feature	ls \\nX=cd
+ask	p414-splice-once	feature	echo ok;X\\n=1
+ask	p414-splice-once	feature	tee >(cat) \\nb

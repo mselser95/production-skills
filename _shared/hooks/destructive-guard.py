@@ -459,7 +459,7 @@ def understand(s, judge=None):
 
 
 def tokenize(text):
-    text = text.replace("\\\n", " ").replace("\n", " ; ")
+    text = text.replace("\n", " ; ")
     lex = shlex.shlex(text, posix=True, punctuation_chars=True)
     lex.whitespace_split = True
     lex.commenters = ""
@@ -2255,7 +2255,7 @@ def check_initd(units, acts):
 def _only_dq_words(p):
     """p408p2: every RAW word of the command that mentions the expansion P is exactly `"P"` (and there is one): substring counts were fooled by `""$P""` (empty quotes around an unquoted word)."""
     try:
-        lex = shlex.shlex(CTX.get("cmd", "").replace("\\\n", " ").replace("\n", " ; "), posix=False, punctuation_chars=True)
+        lex = shlex.shlex(CTX.get("cmd", "").replace("\n", " ; "), posix=False, punctuation_chars=True)
         lex.whitespace_split = True
         lex.commenters = ""
         hits = [t for t in lex if p in t]
@@ -3770,6 +3770,51 @@ def splice_continuations(text):
         out.append(c)
         i += 1
     return "".join(out)
+
+
+# p414 item 2 (one splice, at the entry): a backslash-newline is gone before the shell cuts a word, but every reader of this file (the pre-scans, decide's
+# raw triggers, CTX["cmd"], `_only_dq_words`, the tokenizer) must see the SAME text, so the line is spliced ONCE, in decide(), and every reader gets the
+# spliced string. Only in a blunt safe subset; anything else keeps its backslash-newlines and asks (raw_word_risk's `cont`) exactly as before.
+_SPLICE_BAIL = re.compile(r"""[#`]|<<|\$\(|<\(|>\(|\$['"]""")
+
+
+def splice_entry(text):
+    """The text with every backslash-newline removed, or the text itself when it is not in the safe subset. Safe: the text has no `#`, no heredoc `<<`,
+    no `$(` / backtick / `<(` / `>(` / `$'` / `$"` anywhere; every backslash-newline is outside all quotes and has exactly ONE backslash before it; and the
+    word it sits in (the run of text around the join, cut at whitespace and `;&|(){}<>`) holds no `=` (an assignment name split or joined by it)."""
+    if "\\\n" not in text:
+        return text
+    if _SPLICE_BAIL.search(text) or re.search(r"\\\\\n", text):
+        return text
+    out, i, sq, dq, joins = [], 0, False, False, 0
+    while i < len(text):
+        c = text[i]
+        if sq:
+            sq = c != "'"
+        elif c == "\\" and i + 1 < len(text):
+            if text[i + 1] == "\n":
+                if dq:
+                    return text
+                joins += 1
+                out.append("\x00")  # a mark for the join, cut out below
+                i += 2
+                continue
+            out.append(c)
+            c = text[i + 1]
+            i += 1
+        elif c == '"':
+            dq = not dq
+        elif c == "'" and not dq:
+            sq = True
+        out.append(c)
+        i += 1
+    if sq or dq or joins != len(re.findall(r"\\\n", text)):
+        return text
+    marked = "".join(out)
+    for w in re.split(r"[\s;&|(){}<>]+", marked):
+        if "\x00" in w and "=" in w:
+            return text
+    return marked.replace("\x00", "")
 
 
 # p402: a command line that feeds stdin anywhere (`|`, `<`, `<<`, `<<<`, `<(`, `>(`, an fd `<`) AND names a shell or interpreter anywhere (any word, any nesting: `$( )`,
@@ -5301,7 +5346,7 @@ def _analyze(text, cwd, depth=0):
 
 def _fn_marked_segments(body):
     """tokenize() again, with ONE difference: an empty `()` pair stays in its segment as the word `()` (tokenize() drops the parens as segment boundaries, so `a.b()` reads as the bare word `a.b`)."""
-    text = body.replace("\\\n", " ").replace("\n", " ; ")
+    text = body.replace("\n", " ; ")
     lex = shlex.shlex(text, posix=True, punctuation_chars=True)
     lex.whitespace_split = True
     lex.commenters = ""
@@ -5484,6 +5529,7 @@ def _disarm_timer(armed):
 
 def _decide(command, cwd=None):
     cwd = cwd or os.getcwd()
+    command = splice_entry(command)  # p414 item 2: ONE splice, before any reader; an unsafe line stays raw and asks on its backslash-newline
     CTX["cmd"] = command  # p408p: the raw text, for the one rule that must tell `"$P"` from `$P` (the tokenizer drops the quotes)
     # Raw-text triggers (an EXTRA trigger, ORed with the parsed ones the analysis sets as it walks the command).
     CTX["git_moved"] = bool(re.search(r"GIT_DIR|GIT_WORK_TREE|(?<![\w-])-C(?![\w-])|--git-dir|--work-tree", command))
