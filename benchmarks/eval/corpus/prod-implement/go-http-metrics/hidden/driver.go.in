@@ -1,0 +1,101 @@
+// Trusted driver: `driver <op> k=v ...` -> ONE JSON line.
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"example.com/obs"
+)
+
+func arg(name string) string {
+	p := name + "="
+	for _, a := range os.Args[2:] {
+		if strings.HasPrefix(a, p) {
+			return strings.TrimPrefix(a, p)
+		}
+	}
+	return ""
+}
+
+func main() {
+	if len(os.Args) < 2 || os.Args[1] != "run" {
+		fmt.Println(`{"ok":false}`)
+		os.Exit(3)
+	}
+	// routes=a,b  reqs="METHOD path behaviour dur_ms;..."   behaviour: sNNN | none | write | twice | panic
+	routes := strings.Split(arg("routes"), ",")
+	if arg("routes") == "" {
+		routes = nil
+	}
+	reg := obs.NewRegistry()
+	var behaviour string
+	var elapsed time.Duration
+	base := time.Unix(1_700_000_000, 0)
+	calls := 0
+	now := func() time.Time {
+		calls++
+		if calls%2 == 1 {
+			return base
+		}
+		return base.Add(elapsed)
+	}
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(behaviour, "s"):
+			c, _ := strconv.Atoi(behaviour[1:])
+			w.Header().Set("X-Seen", "1")
+			w.WriteHeader(c)
+		case behaviour == "write":
+			_, _ = w.Write([]byte("hello"))
+		case behaviour == "twice":
+			w.WriteHeader(201)
+			w.WriteHeader(500)
+		case behaviour == "panic":
+			panic("boom")
+		}
+	})
+	h := obs.Instrument(reg, routes, now, next)
+	var panics []string
+	var seen []map[string]any
+	for _, spec := range strings.Split(arg("reqs"), ";") {
+		f := strings.Fields(spec)
+		if len(f) != 4 {
+			continue
+		}
+		behaviour = f[2]
+		ms, _ := strconv.Atoi(f[3])
+		elapsed = time.Duration(ms) * time.Millisecond
+		before := calls
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", "/", nil)
+		req.Method = f[0]
+		req.URL.Path = f[1]
+		func() {
+			defer func() {
+				if p := recover(); p != nil {
+					panics = append(panics, fmt.Sprint(p))
+				}
+			}()
+			h.ServeHTTP(rec, req)
+		}()
+		seen = append(seen, map[string]any{"status": rec.Code, "body": rec.Body.String(), "x_seen": rec.Header().Get("X-Seen"), "now_calls": calls - before})
+	}
+	var b bytes.Buffer
+	_ = reg.WriteText(&b)
+	var lines []string
+	for _, l := range strings.Split(strings.TrimSpace(b.String()), "\n") {
+		if strings.HasPrefix(l, "http_") {
+			lines = append(lines, l)
+		}
+	}
+	out, _ := json.Marshal(map[string]any{"ok": true, "result": map[string]any{"lines": lines, "panics": panics, "seen": seen}})
+	fmt.Println(string(out))
+}

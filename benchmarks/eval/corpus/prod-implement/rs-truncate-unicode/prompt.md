@@ -1,0 +1,8 @@
+Implement the following ticket in this repository. The repository is read-only for you: copy it to your temporary directory, work there, run its tests on the copy (`cargo test --offline`), and return your change as ONE unified diff in a diff code block (git diff format, paths relative to the repository root). Add tests for the new behaviour.
+
+Ticket UI-377. `snippets::truncate` slices the string at a byte offset, so a list row with `é`, `日本語` or an emoji panics in production ("byte index is not a char boundary"), and cutting between a letter and its combining accent shows a bare accent. Fix `truncate` and add `truncate_bytes` and `truncate_ellipsis` to the crate root. Define a CLUSTER as one `char` followed by any number of combining marks, where a combining mark is a `char` in `U+0300..=U+036F` or `U+FE0F`; marks at the very start of the string (nothing before them) form one cluster of their own. Never cut inside a cluster.
+- `pub fn truncate_bytes(s: &str, max_bytes: usize) -> &str`: the longest prefix of `s` made of whole clusters whose length is at most `max_bytes` bytes (`s` itself when it fits; possibly `""`).
+- `truncate(s: &str, max_bytes: usize) -> String` keeps its signature and returns the same text as `truncate_bytes`; it never panics.
+- `pub fn truncate_ellipsis(s: &str, max_bytes: usize) -> String`: when `s` fits in `max_bytes` bytes it is returned unchanged; otherwise the result is at most `max_bytes` bytes INCLUDING a final `…` (U+2026, 3 bytes in UTF-8): the longest whole-cluster prefix of `s` that fits in `max_bytes - 3` bytes, then `…` (so `"…"` alone when no cluster fits). When `s` does not fit and `max_bytes < 3`, the result is the empty string.
+
+Existing tests must keep passing.

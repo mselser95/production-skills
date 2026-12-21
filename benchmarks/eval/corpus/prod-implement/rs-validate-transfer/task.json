@@ -1,0 +1,12 @@
+{
+  "id": "rs-validate-transfer",
+  "skill": "prod-implement",
+  "kind": "implement",
+  "language": "rust",
+  "split": "heldout",
+  "authorship": "blind",
+  "prompt": "Implement the following ticket in this repository. The repository is read-only for you: copy it to your temporary directory, work there, run its tests on the copy (`cargo test --offline`), and return your change as ONE unified diff in a diff code block (git diff format, paths relative to the repository root). Add tests for the new behaviour.\n\nTicket TRF-161. `validate` in `src/lib.rs` lets bad transfer requests through (an amount like `1e3` or `NaN`, a negative-looking or fractional-cent amount, any currency string) and it parses the amount through `f64`, so `10.07` becomes 1006 cents. Make it strict. The signature and the types stay as they are. Errors are collected, not first-failure: return every failing field, ordered `from`, `to`, `amount`, `currency`, `memo`, with ONE `FieldError` per field (the first rule below that the field breaks). A request that passes returns `Validated` with the same strings, `amount_cents` exact and `memo` as described.\n- `from` and `to`: 1 to 32 characters, only `a-z`, `0-9` and `-`. Codes: `empty` (no characters), `too_long`, `charset`, checked in that order. If both are individually valid and equal, the error is on `to` with code `same_account`.\n- `amount`: a decimal string made of digits, optionally followed by `.` and one or two digits (so `5`, `5.5`, `005.50` are fine; `+5`, `-5`, `5.`, `.5`, `5.555`, `1e3`, ` 5`, `NaN`, the empty string are not). Code `format` for anything that does not fit. Then `non_positive` when it is zero (`0`, `0.00`), then `too_large` when it is above 1000000.00. The cents are computed exactly from the digits, never through floating point.\n- `currency`: exactly `USD`, `EUR` or `GBP` (case-sensitive), otherwise code `unsupported`.\n- `memo`: optional. `None` and an empty string are both `None` in the result. At most 140 characters (characters, not bytes), code `too_long`; any control character (`char::is_control`, so tab and newline count) is code `control_char`; checked in that order.\n\nExisting tests must keep passing.\n",
+  "agent_mode": "read-only",
+  "timeout_s": 1200,
+  "max_budget_usd": 3.0
+}

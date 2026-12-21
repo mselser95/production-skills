@@ -1,0 +1,83 @@
+"""Trusted driver: `driver <op> k=v ...` -> ONE JSON line."""
+import json
+import os
+import sys
+
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from cachekit.ttl import TTLCache  # noqa: E402
+
+
+def arg(name, default=None):
+    p = name + "="
+    for a in sys.argv[2:]:
+        if a.startswith(p):
+            return a[len(p):]
+    return default
+
+
+class Clock:
+    def __init__(self):
+        self.wall = 1_700_000_000.0
+        self.mono = 5000.0
+
+    def time(self):
+        return self.wall
+
+    def monotonic(self):
+        return self.mono
+
+
+def num(s):
+    f = float(s)
+    return int(f) if f == int(f) else f
+
+
+def main():
+    op = sys.argv[1] if len(sys.argv) > 1 else ""
+    if op == "ctor":
+        raw = arg("ttl")
+        v = {"true": True, "false": False, "nan": float("nan"), "inf": float("inf"), "-inf": float("-inf"), "none": None, "str": "10"}.get(raw)
+        if raw not in ("true", "false", "nan", "inf", "-inf", "none", "str"):
+            v = num(raw)
+        try:
+            TTLCache(v, clock=Clock())
+            res = "ok"
+        except ValueError:
+            res = "ValueError"
+        except Exception as e:  # noqa: BLE001
+            res = type(e).__name__
+        out = res
+    elif op == "run":
+        # script: ';'-separated steps. set:k:v | get:k | len | in:k | at:k | mono+N | wall+N | wall-N
+        clock = Clock()
+        cache = TTLCache(num(arg("ttl")), clock=clock)
+        out = []
+        for step in arg("script", "").split(";"):
+            if not step:
+                continue
+            if step.startswith("mono+"):
+                clock.mono += num(step[5:])
+            elif step.startswith("wall+"):
+                clock.wall += num(step[5:])
+            elif step.startswith("wall-"):
+                clock.wall -= num(step[5:])
+            elif step.startswith("set:"):
+                _, k, v = step.split(":")
+                cache.set(k, v)
+            elif step.startswith("get:"):
+                out.append(cache.get(step[4:], "MISSING"))
+            elif step == "len":
+                out.append(len(cache))
+            elif step.startswith("in:"):
+                out.append(cache.expires_in(step[3:]))
+            elif step.startswith("at:"):
+                out.append(cache.expires_at(step[3:]))
+            else:
+                raise SystemExit("bad step")
+    else:
+        print(json.dumps({"ok": False}))
+        sys.exit(3)
+    sys.stdout.write(json.dumps({"ok": True, "result": out}) + "\n")
+
+
+main()

@@ -1,0 +1,43 @@
+"""Trusted driver: `driver <op> k=v ...` -> ONE JSON line."""
+import json
+import os
+import sys
+
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from docstore.api import put_document  # noqa: E402
+from docstore.store import Store  # noqa: E402
+
+
+def arg(name, default=None):
+    p = name + "="
+    for a in sys.argv[2:]:
+        if a.startswith(p):
+            return a[len(p):]
+    return default
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] != "put":
+        print(json.dumps({"ok": False}))
+        sys.exit(3)
+    # exists=0|1 version=N (for an existing doc) if_match=<raw>|- if_none_match=<raw>|- case=lower|upper|title|mixed
+    s = Store()
+    if arg("exists") == "1":
+        s.create("d", "body-1")
+        for i in range(int(arg("version", "1")) - 1):
+            s.replace("d", "body-%d" % (i + 2))
+    headers = {"X-Other": "if-match", "Content-Type": "application/json"}
+    for key, name in (("if_match", "If-Match"), ("if_none_match", "If-None-Match")):
+        v = arg(key, "-")
+        if v != "-":
+            v = v.replace("_Q_", '"').replace("_C_", ",").replace("_S_", " ")
+            name = {"lower": name.lower(), "upper": name.upper(), "title": name, "mixed": name.swapcase()}[arg("case", "title")]
+            headers[name] = v
+    before = dict(s.get("d")) if s.exists("d") else None
+    status, hout, payload = put_document(s, "d", "NEW", headers)
+    after = dict(s.get("d")) if s.exists("d") else None
+    res = {"status": status, "etag": dict(hout).get("ETag"), "payload": payload, "before": before, "after": after}
+    sys.stdout.write(json.dumps({"ok": True, "result": res}) + "\n")
+
+
+main()

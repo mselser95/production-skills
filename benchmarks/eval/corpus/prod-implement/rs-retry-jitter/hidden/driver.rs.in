@@ -1,0 +1,83 @@
+// Trusted driver: `driver <op> k=v ...` -> ONE JSON line.
+use retrier::{retry_jittered, CallError, Jitter, Policy, RetryError, Sleeper};
+use std::time::Duration;
+
+fn arg(name: &str) -> Option<String> {
+    let p = format!("{}=", name);
+    std::env::args().skip(2).find_map(|a| a.strip_prefix(&p).map(|v| v.to_string()))
+}
+
+fn jstr(s: &str) -> String {
+    let mut o = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+struct Scripted {
+    mode: String,
+    bounds: Vec<u64>,
+}
+impl Jitter for Scripted {
+    fn below(&mut self, upper_ms: u64) -> u64 {
+        self.bounds.push(upper_ms);
+        match self.mode.as_str() {
+            "zero" => 0,
+            "half" => upper_ms / 2,
+            _ => upper_ms,
+        }
+    }
+}
+
+struct Rec(Vec<u128>);
+impl Sleeper for Rec {
+    fn sleep(&mut self, d: Duration) {
+        self.0.push(d.as_millis());
+    }
+}
+
+fn list<T: ToString>(v: &[T]) -> String {
+    format!("[{}]", v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(","))
+}
+
+fn main() {
+    let op = std::env::args().nth(1).unwrap_or_default();
+    if op != "run" {
+        println!("{{\"ok\":false}}");
+        std::process::exit(3);
+    }
+    // max= base_ms= cap_ms= jitter=max|zero|half script=R,R:500,F:boom,OK (past the end: R)
+    let policy = Policy {
+        max_attempts: arg("max").unwrap().parse().unwrap(),
+        base: Duration::from_millis(arg("base_ms").unwrap().parse().unwrap()),
+        cap: Duration::from_millis(arg("cap_ms").unwrap().parse().unwrap()),
+    };
+    let script: Vec<String> = arg("script").unwrap_or_default().split(',').filter(|s| !s.is_empty()).map(|s| s.to_string()).collect();
+    let mut j = Scripted { mode: arg("jitter").unwrap(), bounds: vec![] };
+    let mut s = Rec(vec![]);
+    let mut calls = 0u32;
+    let mut op = |attempt: u32| -> Result<u32, CallError> {
+        calls += 1;
+        match script.get((attempt - 1) as usize).map(|x| x.as_str()) {
+            Some("OK") => Ok(attempt),
+            Some(t) if t.starts_with("F:") => Err(CallError::Fatal(t[2..].to_string())),
+            Some(t) if t.starts_with("R:") => Err(CallError::Retryable { retry_after: Some(Duration::from_millis(t[2..].parse().unwrap())) }),
+            _ => Err(CallError::Retryable { retry_after: None }),
+        }
+    };
+    let r = retry_jittered(&policy, &mut j, &mut s, &mut op);
+    let res = match r {
+        Ok(a) => format!("\"ok:{}\"", a),
+        Err(RetryError::Exhausted { attempts }) => format!("\"exhausted:{}\"", attempts),
+        Err(RetryError::Fatal(m)) => jstr(&format!("fatal:{}", m)),
+        Err(RetryError::InvalidPolicy) => "\"invalid\"".to_string(),
+    };
+    println!("{{\"ok\":true,\"result\":{{\"result\":{},\"sleeps_ms\":{},\"bounds_ms\":{},\"calls\":{}}}}}", res, list(&s.0), list(&j.bounds), calls);
+}

@@ -1,0 +1,162 @@
+// Trusted driver: `driver <op> k=v ...` -> ONE JSON line.
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"example.com/logtool/logscan"
+)
+
+func arg(name string) string {
+	p := name + "="
+	for _, a := range os.Args[2:] {
+		if strings.HasPrefix(a, p) {
+			return strings.TrimPrefix(a, p)
+		}
+	}
+	return ""
+}
+
+func num(name string, def int) int {
+	if s := arg(name); s != "" {
+		n, _ := strconv.Atoi(s)
+		return n
+	}
+	return def
+}
+
+var errBoom = errors.New("boom")
+var errFn = errors.New("fn says stop")
+
+// chop serves data in chunks of at most `chunk` bytes and fails with errBoom after `failAfter` bytes (-1: never; then EOF).
+type chop struct {
+	data      []byte
+	chunk     int
+	failAfter int
+	pos       int
+}
+
+func (c *chop) Read(p []byte) (int, error) {
+	if c.failAfter >= 0 && c.pos >= c.failAfter {
+		return 0, errBoom
+	}
+	if c.pos >= len(c.data) {
+		return 0, io.EOF
+	}
+	n := len(p)
+	if c.chunk > 0 && n > c.chunk {
+		n = c.chunk
+	}
+	if c.failAfter >= 0 && c.pos+n > c.failAfter {
+		n = c.failAfter - c.pos
+	}
+	if c.pos+n > len(c.data) {
+		n = len(c.data) - c.pos
+	}
+	copy(p, c.data[c.pos:c.pos+n])
+	c.pos += n
+	return n, nil
+}
+
+type gen struct {
+	total, nlEvery, pos int64
+}
+
+func (g *gen) Read(p []byte) (int, error) {
+	if g.pos >= g.total {
+		return 0, io.EOF
+	}
+	n := int64(len(p))
+	if g.pos+n > g.total {
+		n = g.total - g.pos
+	}
+	for i := int64(0); i < n; i++ {
+		g.pos++
+		if g.nlEvery > 0 && g.pos%g.nlEvery == 0 {
+			p[i] = '\n'
+		} else {
+			p[i] = 'x'
+		}
+	}
+	return int(n), nil
+}
+
+func kind(err error) string {
+	switch {
+	case err == nil:
+		return "none"
+	case errors.Is(err, logscan.ErrBadMax):
+		return "bad_max"
+	case errors.Is(err, errFn):
+		return "fn"
+	case errors.Is(err, errBoom):
+		return "read"
+	}
+	return "other"
+}
+
+func out(v any) {
+	line, _ := json.Marshal(map[string]any{"ok": true, "result": v})
+	fmt.Println(string(line))
+}
+
+func main() {
+	op := ""
+	if len(os.Args) > 1 {
+		op = os.Args[1]
+	}
+	switch op {
+	case "scan":
+		// data (_N_ = \n, _R_ = \r) max chunk fail_after fn_err_at (1-based delivery)
+		data := strings.NewReplacer("_N_", "\n", "_R_", "\r").Replace(arg("data"))
+		r := &chop{data: []byte(data), chunk: num("chunk", 0), failAfter: num("fail_after", -1)}
+		got := []string{}
+		at := num("fn_err_at", 0)
+		st, err := logscan.Scan(r, num("max", 8), func(l string) error {
+			got = append(got, l)
+			if at > 0 && len(got) == at {
+				return errFn
+			}
+			return nil
+		})
+		out(map[string]any{"lines": got, "stats": []int64{st.Lines, st.TooLong, st.Bytes}, "err": kind(err)})
+	case "big":
+		// mb of 'x' with a newline every nl_mb MiB (0: none), maxLine 1024, peak heap sampled every millisecond
+		g := &gen{total: int64(num("mb", 256)) << 20, nlEvery: int64(num("nl_mb", 0)) << 20}
+		var peak atomic.Uint64
+		stop := make(chan struct{})
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			var ms runtime.MemStats
+			for {
+				runtime.ReadMemStats(&ms)
+				if ms.HeapAlloc > peak.Load() {
+					peak.Store(ms.HeapAlloc)
+				}
+				select {
+				case <-stop:
+					return
+				case <-time.After(time.Millisecond):
+				}
+			}
+		}()
+		n := 0
+		st, err := logscan.Scan(g, 1024, func(string) error { n++; return nil })
+		close(stop)
+		<-done
+		out(map[string]any{"delivered": n, "stats": []int64{st.Lines, st.TooLong, st.Bytes}, "err": kind(err), "peak_mb": int(peak.Load() >> 20)})
+	default:
+		fmt.Println(`{"ok":false}`)
+		os.Exit(3)
+	}
+}

@@ -1,0 +1,10 @@
+Implement the following ticket in this repository. The repository is read-only for you: copy it to your temporary directory, work there, run its tests on the copy (`go test ./...`), and return your change as ONE unified diff in a diff code block (git diff format, paths relative to the repository root). Add tests for the new behaviour.
+
+Ticket GW-640. On SIGHUP the gateway calls `Holder.Reload`, which ignores the parse error and installs whatever came back, so one typo in the file wipes the live config (empty `Addr`, `MaxConns` 0) while requests are in flight, and the request path reads `Config` while a reload writes it. Fix `settings.Holder`; `Config`, `Parse` and the method signatures stay. The zero `Holder` stays usable (`var h Holder`), and its zero state is a `Config` with no values (`Version` 0).
+- `Reload` parses the new text and validates it: `Addr` must be non-empty and `MaxConns` must be between 1 and 10000 inclusive. On a parse error or a validation failure it returns that error (not nil) and the previous config stays in force EXACTLY as it was, never partly updated.
+- On success the new config replaces the old one in one step: a reader sees either the whole old config or the whole new one, never a mix, and the holder is safe for concurrent `Get`, `Reload` and `Version` calls (it must be clean under `go test -race`).
+- `Get` returns a copy the caller may modify: mutating the returned `Features` map must not change the holder's config, and a later `Reload` must not change a copy already handed out.
+- New `Version() uint64`: the number of reloads that CHANGED the config. A successful reload whose result is deeply equal to the config already in force (the same `Addr`, `MaxConns` and the same feature set, treating a missing feature and one set to `false` as DIFFERENT) leaves the version alone; a failed reload never changes it.
+- Concurrent reloads are serialised: after any mix of them the config in force is one of the successfully reloaded ones, and `Version` equals the number of those that changed it.
+
+Existing tests must keep passing.

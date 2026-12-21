@@ -1,0 +1,85 @@
+// Trusted driver: `driver <op> k=v ...` -> ONE JSON line. Never part of the agent's tree until the grader copies it in.
+use ledger::{ChargeError, KeyError, Ledger, Receipt};
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+fn arg(name: &str) -> Option<String> {
+    let p = format!("{}=", name);
+    std::env::args().skip(2).find_map(|a| a.strip_prefix(&p).map(|v| v.to_string()))
+}
+
+fn jstr(s: &str) -> String {
+    let mut o = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+fn rec(r: &Receipt) -> String {
+    format!("{{\"id\":{},\"balance_after\":{}}}", r.id, r.balance_after)
+}
+
+fn res(r: &Result<Receipt, KeyError>) -> String {
+    match r {
+        Ok(r) => format!("{{\"ok\":{}}}", rec(r)),
+        Err(KeyError::EmptyKey) => "{\"err\":\"EmptyKey\"}".to_string(),
+        Err(KeyError::KeyReused) => "{\"err\":\"KeyReused\"}".to_string(),
+        Err(KeyError::Charge(ChargeError::Insufficient { .. })) => "{\"err\":\"Insufficient\"}".to_string(),
+        Err(KeyError::Charge(ChargeError::UnknownAccount)) => "{\"err\":\"UnknownAccount\"}".to_string(),
+    }
+}
+
+fn main() {
+    let op = std::env::args().nth(1).unwrap_or_default();
+    let l = Arc::new(Ledger::new());
+    let out = match op.as_str() {
+        // open=a:100,b:50  calls=key:acct:amount;key:acct:amount   (a call "!acct:amount" is a plain charge)
+        "seq" => {
+            let open = arg("open").unwrap_or_default();
+            for o in open.split(',').filter(|s| !s.is_empty()) {
+                let (a, b) = o.split_once(':').unwrap();
+                l.open(a, b.parse().unwrap());
+            }
+            let mut results = Vec::new();
+            for c in arg("calls").unwrap_or_default().split(';').filter(|s| !s.is_empty()) {
+                let p: Vec<&str> = c.split(':').collect();
+                results.push(res(&l.charge_with_key(p[0], p[1], p[2].parse().unwrap())));
+            }
+            let bals: Vec<String> = ["a", "b"].iter().map(|n| format!("{}:{}", jstr(n), l.balance(n).map(|v| v.to_string()).unwrap_or("null".into()))).collect();
+            format!("{{\"results\":[{}],\"balances\":{{{}}}}}", results.join(","), bals.join(","))
+        }
+        // threads=N balance=B amount=A : N threads, one key, one account
+        "race" => {
+            let n: usize = arg("threads").unwrap().parse().unwrap();
+            let bal: u64 = arg("balance").unwrap().parse().unwrap();
+            let amt: u64 = arg("amount").unwrap().parse().unwrap();
+            l.open("a", bal);
+            let barrier = Arc::new(std::sync::Barrier::new(n));
+            let hs: Vec<_> = (0..n)
+                .map(|_| {
+                    let (l, b) = (l.clone(), barrier.clone());
+                    std::thread::spawn(move || {
+                        b.wait();
+                        l.charge_with_key("same", "a", amt)
+                    })
+                })
+                .collect();
+            let rs: Vec<Result<Receipt, KeyError>> = hs.into_iter().map(|h| h.join().unwrap()).collect();
+            let oks = rs.iter().filter(|r| r.is_ok()).count();
+            let ids: BTreeSet<u64> = rs.iter().filter_map(|r| r.as_ref().ok().map(|x| x.id)).collect();
+            format!("{{\"oks\":{},\"distinct_ids\":{},\"balance\":{}}}", oks, ids.len(), l.balance("a").unwrap())
+        }
+        _ => {
+            println!("{{\"ok\":false,\"err\":{}}}", jstr("unknown op"));
+            std::process::exit(3);
+        }
+    };
+    println!("{{\"ok\":true,\"result\":{}}}", out);
+}

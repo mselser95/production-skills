@@ -1,0 +1,11 @@
+Implement the following ticket in this repository. The repository is read-only for you: copy it to your temporary directory, work there, run its tests on the copy (`go test ./...`), and return your change as ONE unified diff in a diff code block (git diff format, paths relative to the repository root). Add tests for the new behaviour.
+
+Ticket LOG-88. The log shipper OOMs on a 20 GiB file because `logscan.Lines` loads it whole, and one runaway line with no newline can be gigabytes long. Add to the `logscan` package `Scan(r io.Reader, maxLine int, fn func(line string) error) (Stats, error)`, an exported `Stats` struct with `int64` fields `Lines` (lines delivered to `fn`), `TooLong` (lines skipped for length) and `Bytes` (bytes read from `r`), and an exported error `ErrBadMax`; `Lines` stays as it is. Memory use must be bounded by `maxLine` (plus a constant buffer), whatever the size of the input or of one line: a 256 MiB input with no newline at all must be scanned without holding it.
+- Lines end at `\n`. A `\r` directly before the `\n` is part of the terminator, not of the line. Empty lines are delivered (as `""`); a final line with no newline is delivered too; an input that ends in `\n` has no extra empty line at its end; empty input delivers nothing.
+- A line's length is its bytes without the terminator. A line of exactly `maxLine` bytes is delivered; a longer one is NOT delivered to `fn`, is counted once in `TooLong` however long it is, and the scan goes on with the next line (the rest of the long line is discarded without being held). This holds for the final unterminated line too.
+- `maxLine <= 0` returns `ErrBadMax` and reads nothing.
+- If `fn` returns an error, the scan stops at once and `Scan` returns that same error (`errors.Is`) with the `Stats` so far, counting the line `fn` rejected in `Lines`.
+- If `r` returns an error other than `io.EOF`, `Scan` returns it with the `Stats` so far; a partial last line (read but not yet terminated) is not delivered. `Bytes` counts what was read from `r` in every case.
+- `Scan` must work however `r` chops the data: a reader that returns 1 byte per `Read`, or a `\r\n` split across two reads, gives the same result as one big read.
+
+Existing tests must keep passing.

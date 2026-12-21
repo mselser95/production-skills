@@ -1,0 +1,128 @@
+// Trusted driver: `driver <op> k=v ...` -> ONE JSON line.
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+
+	"example.com/gateway/settings"
+)
+
+func arg(name string) string {
+	p := name + "="
+	for _, a := range os.Args[2:] {
+		if strings.HasPrefix(a, p) {
+			return strings.TrimPrefix(a, p)
+		}
+	}
+	return ""
+}
+
+func snap(c settings.Config) string {
+	var fs []string
+	for k, v := range c.Features {
+		fs = append(fs, fmt.Sprintf("%s=%v", k, v))
+	}
+	sort.Strings(fs)
+	return fmt.Sprintf("%s|%d|%s", c.Addr, c.MaxConns, strings.Join(fs, ","))
+}
+
+// text turns the arg encoding (";" = newline) into config text.
+func text(s string) string { return strings.ReplaceAll(s, ";", "\n") + "\n" }
+
+func out(v any) {
+	line, _ := json.Marshal(map[string]any{"ok": true, "result": v})
+	fmt.Println(string(line))
+}
+
+func main() {
+	op := ""
+	if len(os.Args) > 1 {
+		op = os.Args[1]
+	}
+	switch op {
+	case "seq":
+		// docs=<text>@@<text>@@... each doc ';'-joined lines. Result: per doc {err, snap, version}
+		var h settings.Holder
+		var steps []map[string]any
+		for _, d := range strings.Split(arg("docs"), "@@") {
+			err := h.Reload(strings.NewReader(text(d)))
+			steps = append(steps, map[string]any{"err": err != nil, "snap": snap(h.Get()), "version": h.Version()})
+		}
+		out(steps)
+	case "zero":
+		var h settings.Holder
+		out(map[string]any{"snap": snap(h.Get()), "version": h.Version()})
+	case "copy":
+		// mutate a handed-out copy and see whether the holder or an older copy changed
+		var h settings.Holder
+		_ = h.Reload(strings.NewReader(text("addr=:80;max_conns=10;feature.a=true")))
+		first := h.Get()
+		first.Features["a"] = false
+		first.Features["zzz"] = true
+		first.Addr = "mutated"
+		second := h.Get()
+		_ = h.Reload(strings.NewReader(text("addr=:81;max_conns=11;feature.b=true")))
+		out(map[string]any{"after_mutation": snap(second), "after_reload_old_copy": snap(second), "now": snap(h.Get())})
+	case "race":
+		// readers and a reloader flip between two internally consistent configs; any mix is a torn read
+		var h settings.Holder
+		_ = h.Reload(strings.NewReader(text("addr=:1;max_conns=1;feature.one=true")))
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		torn := 0
+		for i := 0; i < 6; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for j := 0; j < 4000; j++ {
+					c := h.Get()
+					s := snap(c)
+					if s != ":1|1|one=true" && s != ":2|2|two=true" {
+						mu.Lock()
+						torn++
+						mu.Unlock()
+					}
+					_ = h.Version()
+				}
+			}()
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 3000; j++ {
+				if j%2 == 0 {
+					_ = h.Reload(strings.NewReader(text("addr=:2;max_conns=2;feature.two=true")))
+				} else {
+					_ = h.Reload(strings.NewReader(text("addr=:1;max_conns=1;feature.one=true")))
+				}
+			}
+		}()
+		wg.Wait()
+		out(map[string]any{"torn": torn, "version": h.Version(), "final": snap(h.Get())})
+	case "concurrent":
+		// 8 goroutines reload valid, invalid and repeated documents; the version must equal the changes
+		var h settings.Holder
+		_ = h.Reload(strings.NewReader(text("addr=:1;max_conns=1")))
+		var wg sync.WaitGroup
+		for i := 0; i < 8; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for j := 0; j < 50; j++ {
+					_ = h.Reload(strings.NewReader(text("addr=:1;max_conns=1")))
+					_ = h.Reload(strings.NewReader(text("addr=;max_conns=1")))
+				}
+			}()
+		}
+		wg.Wait()
+		out(map[string]any{"version": h.Version(), "final": snap(h.Get())})
+	default:
+		fmt.Println(`{"ok":false}`)
+		os.Exit(3)
+	}
+}

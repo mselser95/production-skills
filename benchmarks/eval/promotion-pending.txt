@@ -1,2 +1,18 @@
 # promotion-pending.txt -- <corpus-task> <expiry YYYY-MM-DD>: a heldout task whose DEV bare-arm probe is running.
 # While unexpired it may carry "legacy" (or no record). On/after the expiry the check FAILS. Remove the line when the record lands.
+prod-implement/rs-idempotent-charge	2027-01-20
+prod-implement/rs-cursor-pagination	2027-01-20
+prod-implement/rs-retry-jitter	2027-01-20
+prod-implement/rs-validate-transfer	2027-01-20
+prod-implement/go-bounded-batch	2027-01-20
+prod-implement/go-error-http-map	2027-01-20
+prod-implement/go-graceful-drain	2027-01-20
+prod-implement/go-http-metrics	2027-01-20
+prod-implement/py-ttl-monotonic	2027-01-20
+prod-implement/py-etag-preconditions	2027-01-20
+prod-implement/py-batch-partial	2027-01-20
+prod-implement/go-ctx-timeout	2027-01-20
+prod-implement/go-config-reload	2027-01-20
+prod-implement/go-bounded-lines	2027-01-20
+prod-implement/rs-truncate-unicode	2027-01-20
+prod-implement/rs-ranking-ties	2027-01-20

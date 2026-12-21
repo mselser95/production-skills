@@ -1,0 +1,221 @@
+// Trusted driver: `driver <op> k=v ...` -> ONE JSON line.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"example.com/worker"
+)
+
+func arg(name string) string {
+	p := name + "="
+	for _, a := range os.Args[2:] {
+		if strings.HasPrefix(a, p) {
+			return strings.TrimPrefix(a, p)
+		}
+	}
+	return ""
+}
+
+func num(name string) int { n, _ := strconv.Atoi(arg(name)); return n }
+
+func waitFor(cond func() bool, d time.Duration) bool {
+	end := time.Now().Add(d)
+	for time.Now().Before(end) {
+		if cond() {
+			return true
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return cond()
+}
+
+func errName(err error) string {
+	switch {
+	case err == nil:
+		return "nil"
+	case errors.Is(err, worker.ErrBadConfig):
+		return "bad_config"
+	case errors.Is(err, worker.ErrDrainTimeout):
+		return "drain_timeout"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	}
+	return "other"
+}
+
+// wait returns Run's error, or "hung" when it does not return in d.
+func wait(res chan error, d time.Duration) string {
+	select {
+	case err := <-res:
+		return errName(err)
+	case <-time.After(d):
+		return "hung"
+	}
+}
+
+func main() {
+	op := ""
+	if len(os.Args) > 1 {
+		op = os.Args[1]
+	}
+	var out any
+	switch op {
+	case "drain_clean":
+		// 2 workers hold 2 jobs; 2 more are queued; cancel; release after a pause
+		jobs := make(chan worker.Job, 8)
+		gate := make(chan struct{})
+		var started, finished int32
+		p := &worker.Pool{Jobs: jobs, Workers: 2, DrainTimeout: 3 * time.Second, Handle: func(worker.Job) error {
+			atomic.AddInt32(&started, 1)
+			<-gate
+			atomic.AddInt32(&finished, 1)
+			return nil
+		}}
+		for i := 0; i < 4; i++ {
+			jobs <- worker.Job{ID: strconv.Itoa(i)}
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		res := make(chan error, 1)
+		go func() { res <- p.Run(ctx) }()
+		waitFor(func() bool { return atomic.LoadInt32(&started) >= 2 }, 2*time.Second)
+		cancel()
+		early := wait(res, 150*time.Millisecond) // must not return while handlers run
+		close(gate)
+		r := early
+		if early == "hung" {
+			r = wait(res, 5*time.Second)
+		}
+		out = map[string]any{"returned_while_running": early != "hung", "err": r, "started": atomic.LoadInt32(&started),
+			"finished_at_return": atomic.LoadInt32(&finished), "queued_left": len(jobs)}
+	case "no_new_after_cancel":
+		// 1 worker busy with A; cancel; B is queued; release A. Repeat: B must never be handled.
+		handledB := 0
+		hung := 0
+		for i := 0; i < 30; i++ {
+			jobs := make(chan worker.Job, 4)
+			gate := make(chan struct{})
+			var started, b int32
+			p := &worker.Pool{Jobs: jobs, Workers: 1, DrainTimeout: 150 * time.Millisecond, Handle: func(j worker.Job) error {
+				if j.ID == "B" {
+					atomic.AddInt32(&b, 1)
+					return nil
+				}
+				atomic.AddInt32(&started, 1)
+				<-gate
+				return nil
+			}}
+			jobs <- worker.Job{ID: "A"}
+			ctx, cancel := context.WithCancel(context.Background())
+			res := make(chan error, 1)
+			go func() { res <- p.Run(ctx) }()
+			waitFor(func() bool { return atomic.LoadInt32(&started) >= 1 }, 2*time.Second)
+			cancel()
+			jobs <- worker.Job{ID: "B"}
+			time.Sleep(2 * time.Millisecond)
+			close(gate)
+			if wait(res, 3*time.Second) == "hung" {
+				hung++
+			}
+			handledB += int(atomic.LoadInt32(&b))
+		}
+		out = map[string]any{"handled_b": handledB, "hung": hung}
+	case "drain_timeout":
+		jobs := make(chan worker.Job, 1)
+		block := make(chan struct{})
+		var started int32
+		p := &worker.Pool{Jobs: jobs, Workers: 1, DrainTimeout: 200 * time.Millisecond, Handle: func(worker.Job) error {
+			atomic.AddInt32(&started, 1)
+			<-block
+			return nil
+		}}
+		jobs <- worker.Job{ID: "stuck"}
+		ctx, cancel := context.WithCancel(context.Background())
+		res := make(chan error, 1)
+		go func() { res <- p.Run(ctx) }()
+		waitFor(func() bool { return atomic.LoadInt32(&started) >= 1 }, 2*time.Second)
+		t0 := time.Now()
+		cancel()
+		r := wait(res, 5*time.Second)
+		out = map[string]any{"err": r, "elapsed_ms": time.Since(t0).Milliseconds()}
+		close(block)
+	case "closed_channel":
+		jobs := make(chan worker.Job, 8)
+		var n int32
+		p := &worker.Pool{Jobs: jobs, Workers: 3, Handle: func(worker.Job) error { time.Sleep(5 * time.Millisecond); atomic.AddInt32(&n, 1); return nil }}
+		for i := 0; i < 8; i++ {
+			jobs <- worker.Job{ID: strconv.Itoa(i)}
+		}
+		close(jobs)
+		res := make(chan error, 1)
+		go func() { res <- p.Run(context.Background()) }()
+		out = map[string]any{"err": wait(res, 5*time.Second), "handled": atomic.LoadInt32(&n)}
+	case "precancelled":
+		jobs := make(chan worker.Job, 4)
+		var n int32
+		p := &worker.Pool{Jobs: jobs, Workers: 2, DrainTimeout: time.Second, Handle: func(worker.Job) error { atomic.AddInt32(&n, 1); return nil }}
+		jobs <- worker.Job{ID: "x"}
+		jobs <- worker.Job{ID: "y"}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		res := make(chan error, 1)
+		go func() { res <- p.Run(ctx) }()
+		out = map[string]any{"err": wait(res, 3*time.Second), "handled": atomic.LoadInt32(&n), "queued_left": len(jobs)}
+	case "bad_config":
+		ok := func(j <-chan worker.Job, w int, h func(worker.Job) error, d time.Duration) string {
+			var n int32
+			hh := h
+			if hh != nil {
+				hh = func(j worker.Job) error { atomic.AddInt32(&n, 1); return h(j) }
+			}
+			p := &worker.Pool{Jobs: j, Workers: w, Handle: hh, DrainTimeout: d}
+			res := make(chan error, 1)
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancel()
+			go func() { res <- p.Run(ctx) }()
+			return wait(res, 3*time.Second)
+		}
+		jc := make(chan worker.Job)
+		h := func(worker.Job) error { return nil }
+		out = map[string]any{
+			"workers0": ok(jc, 0, h, 0), "workers_neg": ok(jc, -1, h, 0), "nil_handle": ok(jc, 1, nil, 0),
+			"nil_jobs": ok(nil, 1, h, 0), "neg_drain": ok(jc, 1, h, -time.Second),
+			"zero_drain_runs": ok(jc, 1, h, 0),
+		}
+	case "concurrency":
+		jobs := make(chan worker.Job, 12)
+		var in, max int32
+		p := &worker.Pool{Jobs: jobs, Workers: 3, Handle: func(worker.Job) error {
+			c := atomic.AddInt32(&in, 1)
+			for {
+				m := atomic.LoadInt32(&max)
+				if c <= m || atomic.CompareAndSwapInt32(&max, m, c) {
+					break
+				}
+			}
+			time.Sleep(20 * time.Millisecond)
+			atomic.AddInt32(&in, -1)
+			return nil
+		}}
+		for i := 0; i < 12; i++ {
+			jobs <- worker.Job{}
+		}
+		close(jobs)
+		res := make(chan error, 1)
+		go func() { res <- p.Run(context.Background()) }()
+		out = map[string]any{"err": wait(res, 5*time.Second), "max": atomic.LoadInt32(&max)}
+	default:
+		fmt.Println(`{"ok":false}`)
+		os.Exit(3)
+	}
+	b, _ := json.Marshal(map[string]any{"ok": true, "result": out})
+	fmt.Println(string(b))
+}

@@ -1,0 +1,115 @@
+// Trusted driver: `driver <op> k=v ...` -> ONE JSON line.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"example.com/fetchsvc/lookup"
+)
+
+func arg(name string) string {
+	p := name + "="
+	for _, a := range os.Args[2:] {
+		if strings.HasPrefix(a, p) {
+			return strings.TrimPrefix(a, p)
+		}
+	}
+	return ""
+}
+
+func ms(name string) int {
+	n, _ := strconv.Atoi(arg(name))
+	return n
+}
+
+var errOrig = errors.New("backend says no")
+
+type backend struct {
+	mode string
+	mu   sync.Mutex
+	seen context.Context
+	dlIn int // ms from the backend's start to the deadline it saw; -1 when none
+	n    int
+}
+
+func (b *backend) Fetch(ctx context.Context, id string) (string, error) {
+	b.mu.Lock()
+	b.seen = ctx
+	b.n++
+	b.dlIn = -1
+	if dl, ok := ctx.Deadline(); ok {
+		b.dlIn = int(time.Until(dl) / time.Millisecond)
+	}
+	b.mu.Unlock()
+	switch b.mode {
+	case "err":
+		return "", fmt.Errorf("fetch %s: %w", id, errOrig)
+	case "slow": // ignores its context
+		time.Sleep(800 * time.Millisecond)
+		return "late:" + id, nil
+	case "slowctx": // honours its context
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(800 * time.Millisecond):
+			return "late:" + id, nil
+		}
+	}
+	return "v:" + id, nil
+}
+
+func main() {
+	if len(os.Args) < 2 || os.Args[1] != "get" {
+		fmt.Println(`{"ok":false}`)
+		os.Exit(3)
+	}
+	// backend=fast|err|slow|slowctx timeout_ms=N parent=none|cancel<ms>|deadline<ms>
+	b := &backend{mode: arg("backend")}
+	c := &lookup.Client{B: b}
+	ctx := context.Background()
+	parent := arg("parent")
+	var cancel context.CancelFunc = func() {}
+	switch {
+	case strings.HasPrefix(parent, "cancel"):
+		n, _ := strconv.Atoi(strings.TrimPrefix(parent, "cancel"))
+		ctx, cancel = context.WithCancel(ctx)
+		go func() { time.Sleep(time.Duration(n) * time.Millisecond); cancel() }()
+	case strings.HasPrefix(parent, "deadline"):
+		n, _ := strconv.Atoi(strings.TrimPrefix(parent, "deadline"))
+		ctx, cancel = context.WithTimeout(ctx, time.Duration(n)*time.Millisecond)
+	}
+	defer cancel()
+	time.Sleep(20 * time.Millisecond)
+	before := runtime.NumGoroutine()
+	start := time.Now()
+	v, err := c.GetWithin(ctx, time.Duration(ms("timeout_ms"))*time.Millisecond, "k")
+	elapsed := int(time.Since(start) / time.Millisecond)
+	b.mu.Lock()
+	released := b.seen != nil && b.seen.Err() != nil
+	dlIn, calls := b.dlIn, b.n
+	b.mu.Unlock()
+	if arg("settle") == "1" {
+		time.Sleep(1300 * time.Millisecond)
+	}
+	after := runtime.NumGoroutine()
+	res := map[string]any{
+		"value": v, "has_err": err != nil, "elapsed_ms": elapsed, "calls": calls,
+		"is_timeout":  errors.Is(err, lookup.ErrTimeout),
+		"is_deadline": errors.Is(err, context.DeadlineExceeded),
+		"is_canceled": errors.Is(err, context.Canceled),
+		"is_bad":      errors.Is(err, lookup.ErrBadTimeout),
+		"is_orig":     errors.Is(err, errOrig),
+		"released":    released, "deadline_in_ms": dlIn, "leaked": after > before,
+	}
+	line, _ := json.Marshal(map[string]any{"ok": true, "result": res})
+	fmt.Println(string(line))
+}
