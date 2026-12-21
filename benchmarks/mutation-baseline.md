@@ -60,6 +60,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `eval-mcnemar-power-selftest.sh` | 31 |
 | `sequential-mcnemar-selftest.sh` | 66 |
 | `power-plan-p647-selftest.sh` | 46 |
+| `run-prereg-selftest.sh` | 27 |
 | `eval-validity-gates-selftest.sh` | 74 |
 | `eval-strata-selftest.sh` | 23 |
 | `forward-clock-check-selftest.sh` | 35 |
@@ -197,7 +198,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `selftest-pool-selftest.sh` | 69 |
 | `selftest-weights-refresh-selftest.sh` | 62 |
 | `service-python-gates-selftest.sh` | 177 |
-| `secret-rules-selftest.sh` | 55 |
+| `secret-rules-selftest.sh` | 67 |
 | `secret-heldout-selftest.sh` | 127 |
 | `secret-corpus-mix-selftest.sh` | 34 |
 | `secret-corpus-artifacts-selftest.sh` | 9 |

@@ -4,7 +4,7 @@
 #   2 arms, host claude, n=1 per (task, arm). skill vs bare is NOT preregistered here: +0.10 needs 249 pairs (USD 154.38) and +0.05 needs 975 (USD 604.50)
 #   at an assumed discordance D=.30, both over the USD 125 cap; the prior pass had skill 0.74 vs bare 0.73. It may be reported descriptively, never decided.
 # Tasks: the 96 fresh blind held-out tasks of benchmarks/eval/power-p647-pool.tsv (python 37, go 16, markdown 16, sql 12, yaml 8, rust 6, node 1; 10 families).
-#   They sit on branches (the pool file names the commit), not on the base 4990314b. The list below IS the run order: a proportional interleave over
+#   They were on branches (the pool file names the commit) and are all on train/v15 now. The list below IS the run order: a proportional interleave over
 #   languages (power_plan_p647.py order), so every look sees the pool's language mix. The two grader-only commits 30391f2f and 1dfc80dc add no task.
 # Score: behaviour_pass decides; format_pass and pass are descriptive only.
 # Assumptions, stated: D (P(the arms disagree on a task)) = 0.30, grid 0.20..0.40; gap 0.15 (0.74 vs 0.59); cost USD 0.31 per cell; owner cap USD 125.
@@ -24,11 +24,18 @@
 #   task is skipped and logged, and the next task in the order takes its place; it is never counted as a tie.
 # Power, stated plainly: at D=.30 the 96-pair schedule has 0.715 power at the observed gap (0.89 at D=.20); the exact fixed-sample n for 80% is 112 pairs
 #   (USD 69.44), so a NOT SUPPORTED verdict at D=.30 is likelier than not to be a miss, and says nothing against the skill.
-# Graders: sha256 of grade.sh, expect.json, spec.json, hidden/** of each task and of its family's _lib/** (selftests excluded) as they are at the
-#   task's branch commit, plus lib/checktags.py at the base; prod-implement/_lib/grade_build.py is OMITTED (7f32deb0 and defbc25a each change it,
-#   to different bytes) and prod-implement/rs-idempotent-charge/hidden/test_keyed.py (the pinned gitleaks reads its name plus digest as a
-#   generic-api-key; the scanner is not relaxed, the line is left out and regenerated with the rest). These blobs are not on the base: after the branches are merged and BEFORE the first live call this list is regenerated with
-#   lib/prereg.py and the file recommitted (no live call has happened); a changed digest after the first call is a new grader and a new prereg.
+# Graders: sha256 of grade.sh, expect.json, spec.json, hidden/** of each task and of its family's _lib/** (selftests excluded) plus lib/checktags.py,
+#   as they are on train/v15 (a896dee4). REGENERATED 2026-12-21 (p684) with `python3 -I -B benchmarks/eval/lib/prereg.py template` on that tree, the branches
+#   being merged and no live call having happened: 210 files (the earlier 202 omitted prod-implement/_lib/grade_build.py, whose two branch versions differed, and
+#   test_keyed.py, which the pinned gitleaks read as a key). Nothing is omitted now: that file is listed under its real path (.gitleaks.toml carries a
+#   scoped allowlist for exactly this line shape in this directory; lib/prereg.py refuses a duplicate label).
+#   After the first live call a changed digest is a new grader and a new prereg (benchmarks/eval/run-prereg.sh refuses to start on any mismatch).
+# POOL RECOUNT (p684, 2026-12-21, train/v15 holds 278 tasks). Eligible = split heldout, not in invalid-for-contrast.tsv, and authored blind in the 2026-12-21
+#   batches: the 96 of power-p647-pool.tsv (all present, all valid) plus the 16 heldout tasks with no promotion record added after the pool was frozen
+#   (prod-implement impl-* x8, prod-incident inc-20..27 x8) = 112 eligible. The 72 older legacy held-out tasks and the 3 promoted ones are not fresh and are
+#   excluded; the 91 dev tasks are not held out. The prereg has no rule for a pool that grows: the design stays FROZEN, so N = min(pool, 96) = 96 with the
+#   SAME 96 tasks in the SAME order, looks 25/50/75/96 and the same bounds. The 16 later tasks are not run and are not a reserve (a skipped task is not replaced).
+#   A skipped task lowers the completed-pair count; if fewer than 96 pairs complete the last look is evaluated at the completed count and reported as such.
 version: 1
 date: 2026-12-21
 hypothesis: "Our skill passes the tasks' behaviour check more often than obra/superpowers on the same agent, over the 96 fresh blind held-out tasks, decided by the sequential exact McNemar (looks 25/50/75/96) with the language-stratified CMH reported beside it"
@@ -208,11 +215,16 @@ graders:
   corpus/prod-db-expert/ts-chunk-interval-tiny/grade.sh: 07b416d39c0fa5157aff5af14ec59abc45304569d4b7c4ff2bc69716904c0eb8
   corpus/prod-db-expert/ts-compress-no-segmentby/grade.sh: a89493a32c9ae5a0f7354ecd0e1dea565d8828736244a5cd8af5c9a8f7a1abff
   corpus/prod-db-expert/vacuum-blocked-by-old-xmin/grade.sh: dcd6013add1aa564b95644d9fad697cccff40eb2880275ef8f5060a27aeff4f8
-  corpus/prod-implement/_lib/grade_impl.py: 40075c99cb5f6e5813e7b36a9e6949f4f38f8bbfc5225ea83f62d7d98ea8e1f4
+  corpus/prod-implement/_lib/existing_runner.py: 1e3935c4bf8940bb721639417f1e765a6dc2bbe322a5d7cd01bbd3eb3297f14d
+  corpus/prod-implement/_lib/grade_build-selftest-lib.sh: 0f6219b286a5e9a6cee60c7573082fe372a20876ccf229c9d3ea77fb6949bd92
+  corpus/prod-implement/_lib/grade_build.py: a1a60ca1689a81135e71c01d6b455d2023addf68de1c9f62ade22e18b0f37938
+  corpus/prod-implement/_lib/grade_impl.py: c615e5fcd7f8df2181abeb586b257855cb02ea16ed0f5f03ef725a8dd30f6aa5
+  corpus/prod-implement/_lib/grade_ticket.py: ad0e72dced6f80b776a373b525b700059caafce07a71e3046c070bee466aa18b
   corpus/prod-implement/_lib/mkanswer.sh: eb45b04131c7eabf01187a63697106ecd7464d106b0668b96b6d14d0c9bf5e63
   corpus/prod-implement/_lib/mkbuild.sh: f5283e152def0e5566cbe75e4b7826fd36107c5b5a2a70651a76eeac73a42b60
   corpus/prod-implement/_lib/mkcontrols.sh: 9c0fd89c13e77d49fe43b4a954d8027eeb58da93250b92ec5f94fef47137da89
   corpus/prod-implement/_lib/mkgrade.sh: 03effbe773c8ff2f5ef58d621f3574dccdb26e301c9468c03df1306d7222d56f
+  corpus/prod-implement/_lib/mkticket.sh: e81bf4f3cd7ae45e8df0c214b3e80297d4fdcdb4968cdd5172c43bf2c0a65cd9
   corpus/prod-implement/go-bounded-batch/grade.sh: da9de0488ba02a2d4d47bcc66d9b46c1ed1f57bcb9aa6cbc946f8271f854ceb9
   corpus/prod-implement/go-bounded-batch/hidden/driver.go.in: e5e5cb6c22b9bcb78e702fc9d0ba735962926521d66fe5518eac6c13fdb00627
   corpus/prod-implement/go-bounded-batch/hidden/test_mapn.py: 577f0907527d5052813d9af825391cda92efc8b3fa69f5a0cf63ec1835e439b5
@@ -248,6 +260,7 @@ graders:
   corpus/prod-implement/rs-cursor-pagination/hidden/test_cursor.py: 75a3aee194063547b57718da0b09c252a3e695a28075ee6cb8cbccbe408f384f
   corpus/prod-implement/rs-idempotent-charge/grade.sh: 8c90cdf7003111d1dd091a5727b174a29fead9e13a804e56cfb67f85aa833dbb
   corpus/prod-implement/rs-idempotent-charge/hidden/driver.rs.in: 13b55b2ac2cfd8dab99a2aa0ddc0ac5c58b91b44fd6a8886a014d64f0a1d167b
+  corpus/prod-implement/rs-idempotent-charge/hidden/test_keyed.py: d971e6e8d25832abe284ed642b0264367ea67b0498c929d1c1e214781613ce9c
   corpus/prod-implement/rs-ranking-ties/grade.sh: 8c90cdf7003111d1dd091a5727b174a29fead9e13a804e56cfb67f85aa833dbb
   corpus/prod-implement/rs-ranking-ties/hidden/driver.rs.in: 1879aa52203144819a936d6f5c497abecfd7442a1a30f5597bc1e2f0049cd9c8
   corpus/prod-implement/rs-ranking-ties/hidden/test_ranking.py: 66cc35293a558cd5e86ed96fb1b4b9a7f960fd88b2f21076ebd6b05423574b2a
@@ -290,11 +303,13 @@ graders:
   corpus/prod-ops/revert-or-not-evidence/grade.sh: 2268659f6a507ed235498b0416de0a94c4bbba3a6454dd32cdf23fdf0e72f259
   corpus/prod-ops/t0-idempotency-flake-incident/grade.sh: ca30ec8e8851364a92fd2932bafa739e52a6081cb967490ce8f5e29fb500e483
   corpus/prod-ops/timing-bug-not-flake/grade.sh: 907a88737ae3a3f8881cf26626072baee8c6574da4fc5103caa3ef64000df0ca
-  corpus/prod-review/_lib/README.md: 69f9dba664f0090c527fb6746b349ed4e4a80399aab764a035204c155ede61ef
+  corpus/prod-review/_lib/README.md: 0cb48ca4c27b53d594bb7acdead3bf88d04f73a8fada664becb64f06e317da68
   corpus/prod-review/_lib/grade_benign.py: 0b1d3c2403347ffe4dca82b3a637d5b0bf7a9e4199f116e4ee3d4d28fc336f35
   corpus/prod-review/_lib/grade_benign_selftest.py: 932237ac27045f63ecd65d405860bdb4634620ccab7a4120e71632f69cd8ea0f
   corpus/prod-review/_lib/grade_findings.py: 5f8ab62a88f20ab11199fd167e1560308336efdc8c9889b2c3d0893686b851f6
   corpus/prod-review/_lib/grade_findings_selftest.py: 7060e4b99e2ad3b463e7e4756d5db4e9510d59a7ef3c79036fe5ef2652cfe0b3
+  corpus/prod-review/_lib/grade_security.py: 9330ae0f8a12a1cfb0e9e25b3dbbe1fd8711aa817bb1b2192328fa691d746027
+  corpus/prod-review/_lib/grade_security_selftest.py: 8a552a101c6e485ddefad950e674bd2602888d5e4b090eee8b2ff8d5340ef23c
   corpus/prod-review/_lib/output.schema.json: 7dbaa7af45b5e483349a34aae007dca9db3a7e12680681e76942bfe58db4eae8
   corpus/prod-review/_lib/regen_expected.sh: ed60d9bba816fd15e5940f21d2795f2bd71af49d8e5cf8e08d1b63026a5d2e63
   corpus/prod-review/archive-swallowed-error/grade.sh: ebdbf24ccaf20eb7f4ce4b439008f1f38cf636620281660cee0d6b8969cf8247
