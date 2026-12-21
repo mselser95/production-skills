@@ -294,3 +294,4 @@ scripts/tests/prepush-blind-suite-selftest.sh	15
 scripts/tests/prepush-blind-property-selftest.sh	15
 scripts/tests/prepush-blind-property2-selftest.sh	16
 scripts/tests/fast-set-budget-selftest.sh	1
+scripts/tests/mutation-parse-guard-check-selftest.sh	3
