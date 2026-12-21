@@ -1,0 +1,76 @@
+// Trusted driver: `driver <op> k=v ...` -> ONE JSON line.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"example.com/orders/api"
+	"example.com/orders/domain"
+)
+
+func arg(name string) string {
+	p := name + "="
+	for _, a := range os.Args[2:] {
+		if strings.HasPrefix(a, p) {
+			return strings.TrimPrefix(a, p)
+		}
+	}
+	return ""
+}
+
+// build makes the error named by `kind`; a leading "wrap:" wraps it with fmt.Errorf %w (repeat for depth); "join:a+b" is errors.Join.
+func build(kind string) error {
+	switch {
+	case strings.HasPrefix(kind, "wrap:"):
+		return fmt.Errorf("while handling /orders/42 on 10.1.2.3: %w", build(strings.TrimPrefix(kind, "wrap:")))
+	case strings.HasPrefix(kind, "join:"):
+		var es []error
+		for _, k := range strings.Split(strings.TrimPrefix(kind, "join:"), "+") {
+			es = append(es, build(k))
+		}
+		return errors.Join(es...)
+	}
+	switch kind {
+	case "nil":
+		return nil
+	case "notfound":
+		return domain.ErrNotFound
+	case "conflict":
+		return domain.ErrConflict
+	case "upstream":
+		return domain.ErrUpstream
+	case "validation":
+		return &domain.ValidationError{Field: "quantity", Reason: "must be positive"}
+	case "ratelimit1500ms":
+		return &domain.RateLimitError{After: 1500 * time.Millisecond}
+	case "ratelimit2s":
+		return &domain.RateLimitError{After: 2 * time.Second}
+	case "ratelimit0":
+		return &domain.RateLimitError{After: 0}
+	case "ratelimit200ms":
+		return &domain.RateLimitError{After: 200 * time.Millisecond}
+	case "deadline":
+		return context.DeadlineExceeded
+	case "canceled":
+		return context.Canceled
+	case "secret":
+		return errors.New("dial tcp 10.9.8.7:5432: password=hunter2 refused")
+	}
+	return errors.New("unknown kind " + kind)
+}
+
+func main() {
+	if len(os.Args) < 2 || os.Args[1] != "map" {
+		fmt.Println(`{"ok":false}`)
+		os.Exit(3)
+	}
+	p := api.MapError(build(arg("kind")))
+	b, _ := json.Marshal(map[string]any{"ok": true, "result": map[string]any{"status": p.Status, "code": p.Code, "message": p.Message, "retry_after": p.RetryAfter}})
+	fmt.Println(string(b))
+}

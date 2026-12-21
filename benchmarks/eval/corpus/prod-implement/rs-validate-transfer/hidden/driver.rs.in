@@ -1,0 +1,54 @@
+// Trusted driver: `driver <op> k=v ...` -> ONE JSON line.
+use transfers::{validate, RawTransfer};
+
+fn arg(name: &str) -> Option<String> {
+    let p = format!("{}=", name);
+    std::env::args().skip(2).find_map(|a| a.strip_prefix(&p).map(|v| v.to_string()))
+}
+
+fn jstr(s: &str) -> String {
+    let mut o = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => o.push_str("\\\""),
+            '\\' => o.push_str("\\\\"),
+            c if (c as u32) < 0x20 => o.push_str(&format!("\\u{:04x}", c as u32)),
+            c => o.push(c),
+        }
+    }
+    o.push('"');
+    o
+}
+
+fn main() {
+    let op = std::env::args().nth(1).unwrap_or_default();
+    if op != "validate" {
+        println!("{{\"ok\":false}}");
+        std::process::exit(3);
+    }
+    // from= to= amount= currency= memo=  (memo omitted = None; memo_repeat=N char=c builds a long memo)
+    let memo = if let Some(n) = arg("memo_repeat") {
+        Some(arg("memo_char").unwrap().repeat(n.parse().unwrap()))
+    } else {
+        arg("memo")
+    };
+    let raw = RawTransfer {
+        from: arg("from").unwrap_or_default(),
+        to: arg("to").unwrap_or_default(),
+        amount: arg("amount").unwrap_or_default(),
+        currency: arg("currency").unwrap_or_default(),
+        memo,
+    };
+    let body = match validate(&raw) {
+        Ok(v) => format!(
+            "{{\"valid\":{{\"from\":{},\"to\":{},\"amount_cents\":{},\"currency\":{},\"memo\":{}}}}}",
+            jstr(&v.from), jstr(&v.to), v.amount_cents, jstr(&v.currency),
+            v.memo.map(|m| jstr(&m)).unwrap_or_else(|| "null".to_string())
+        ),
+        Err(es) => format!(
+            "{{\"errors\":[{}]}}",
+            es.iter().map(|e| format!("[{},{}]", jstr(e.field), jstr(e.code))).collect::<Vec<_>>().join(",")
+        ),
+    };
+    println!("{{\"ok\":true,\"result\":{}}}", body);
+}

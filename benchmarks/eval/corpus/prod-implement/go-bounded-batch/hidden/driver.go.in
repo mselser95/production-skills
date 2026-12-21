@@ -1,0 +1,221 @@
+// Trusted driver: `driver <op> k=v ...` -> ONE JSON line. Never part of the agent's tree until the grader copies it in.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"example.com/batch"
+)
+
+var boom = errors.New("boom")
+
+func arg(name string) string {
+	p := name + "="
+	for _, a := range os.Args[2:] {
+		if strings.HasPrefix(a, p) {
+			return strings.TrimPrefix(a, p)
+		}
+	}
+	return ""
+}
+
+func num(name string) int { n, _ := strconv.Atoi(arg(name)); return n }
+
+func items(n int) []string {
+	out := make([]string, n)
+	for i := range out {
+		out[i] = strconv.Itoa(i)
+	}
+	return out
+}
+
+func waitFor(cond func() bool, d time.Duration) bool {
+	end := time.Now().Add(d)
+	for time.Now().Before(end) {
+		if cond() {
+			return true
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return cond()
+}
+
+type outcome struct {
+	res  []string
+	err  error
+	done chan struct{}
+}
+
+func start(ctx context.Context, workers int, its []string, fn func(context.Context, string) (string, error)) *outcome {
+	o := &outcome{done: make(chan struct{})}
+	go func() {
+		defer close(o.done)
+		o.res, o.err = batch.MapN(ctx, workers, its, fn)
+	}()
+	return o
+}
+
+func errInfo(err error) map[string]any {
+	return map[string]any{
+		"nil":          err == nil,
+		"is_boom":      errors.Is(err, boom),
+		"is_canceled":  errors.Is(err, context.Canceled),
+		"is_deadline":  errors.Is(err, context.DeadlineExceeded),
+		"is_badworker": errors.Is(err, batch.ErrBadWorkers),
+		"is_panicked":  errors.Is(err, batch.ErrPanicked),
+		"text":         fmt.Sprint(err),
+	}
+}
+
+func main() {
+	op := ""
+	if len(os.Args) > 1 {
+		op = os.Args[1]
+	}
+	var out any
+	switch op {
+	case "bound":
+		workers, n := num("workers"), num("items")
+		var in, max, started int32
+		gate := make(chan struct{})
+		o := start(context.Background(), workers, items(n), func(_ context.Context, s string) (string, error) {
+			atomic.AddInt32(&started, 1)
+			c := atomic.AddInt32(&in, 1)
+			for {
+				m := atomic.LoadInt32(&max)
+				if c <= m || atomic.CompareAndSwapInt32(&max, m, c) {
+					break
+				}
+			}
+			<-gate
+			atomic.AddInt32(&in, -1)
+			return "R:" + s, nil
+		})
+		waitFor(func() bool { return atomic.LoadInt32(&in) >= int32(workers) }, 2*time.Second)
+		time.Sleep(150 * time.Millisecond)
+		peak := atomic.LoadInt32(&max)
+		close(gate)
+		select {
+		case <-o.done:
+		case <-time.After(10 * time.Second):
+			peak = -1
+		}
+		ordered := len(o.res) == n
+		for i := range o.res {
+			if o.res[i] != "R:"+strconv.Itoa(i) {
+				ordered = false
+			}
+		}
+		out = map[string]any{"max": peak, "ordered": ordered, "err_nil": o.err == nil}
+	case "order":
+		n := num("items")
+		o := start(context.Background(), num("workers"), items(n), func(_ context.Context, s string) (string, error) {
+			i, _ := strconv.Atoi(s)
+			time.Sleep(time.Duration(n-i) * 3 * time.Millisecond)
+			return "R:" + s, nil
+		})
+		<-o.done
+		out = map[string]any{"res": o.res, "err_nil": o.err == nil}
+	case "first_error":
+		var calls []string
+		_, err := batch.MapN(context.Background(), 1, items(6), func(_ context.Context, s string) (string, error) {
+			calls = append(calls, s)
+			if s == "2" {
+				return "", boom
+			}
+			return s, nil
+		})
+		out = map[string]any{"calls": calls, "err": errInfo(err)}
+	case "stop_inflight":
+		var started, finished int32
+		o := start(context.Background(), 3, items(10), func(ctx context.Context, s string) (string, error) {
+			atomic.AddInt32(&started, 1)
+			defer atomic.AddInt32(&finished, 1)
+			if s == "0" {
+				waitFor(func() bool { return atomic.LoadInt32(&started) >= 3 }, 2*time.Second)
+				return "", boom
+			}
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-time.After(5 * time.Second):
+				return "late", nil
+			}
+		})
+		select {
+		case <-o.done:
+		case <-time.After(8 * time.Second):
+			out = map[string]any{"hung": true}
+		}
+		if out == nil {
+			fin := atomic.LoadInt32(&finished)
+			st := atomic.LoadInt32(&started)
+			time.Sleep(100 * time.Millisecond)
+			out = map[string]any{"err": errInfo(o.err), "res_nil": o.res == nil, "started_at_return": st, "finished_at_return": fin, "started_later": atomic.LoadInt32(&started)}
+		}
+	case "parent_cancel":
+		var started, finished int32
+		ctx, cancel := context.WithCancel(context.Background())
+		o := start(ctx, 2, items(10), func(c context.Context, s string) (string, error) {
+			atomic.AddInt32(&started, 1)
+			defer atomic.AddInt32(&finished, 1)
+			select {
+			case <-c.Done():
+				return "", c.Err()
+			case <-time.After(5 * time.Second):
+				return "late", nil
+			}
+		})
+		waitFor(func() bool { return atomic.LoadInt32(&started) >= 2 }, 2*time.Second)
+		cancel()
+		select {
+		case <-o.done:
+		case <-time.After(8 * time.Second):
+			out = map[string]any{"hung": true}
+		}
+		if out == nil {
+			fin, st := atomic.LoadInt32(&finished), atomic.LoadInt32(&started)
+			time.Sleep(100 * time.Millisecond)
+			out = map[string]any{"err": errInfo(o.err), "started": st, "finished_at_return": fin, "started_later": atomic.LoadInt32(&started)}
+		}
+	case "precancelled":
+		var calls int32
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err := batch.MapN(ctx, 2, items(3), func(context.Context, string) (string, error) { atomic.AddInt32(&calls, 1); return "", nil })
+		out = map[string]any{"err": errInfo(err), "calls": calls}
+	case "bad_workers":
+		var calls int32
+		res := map[string]any{}
+		for _, w := range []int{0, -3} {
+			_, err := batch.MapN(context.Background(), w, items(3), func(context.Context, string) (string, error) { atomic.AddInt32(&calls, 1); return "", nil })
+			res[strconv.Itoa(w)] = errInfo(err)
+		}
+		res["calls"] = calls
+		out = res
+	case "panic":
+		res, err := batch.MapN(context.Background(), 2, items(5), func(_ context.Context, s string) (string, error) {
+			if s == "2" {
+				panic("kaboom")
+			}
+			return s, nil
+		})
+		out = map[string]any{"err": errInfo(err), "res_nil": res == nil}
+	case "empty":
+		res, err := batch.MapN(context.Background(), 4, nil, func(context.Context, string) (string, error) { return "x", nil })
+		out = map[string]any{"len": len(res), "err_nil": err == nil}
+	default:
+		fmt.Println(`{"ok":false}`)
+		os.Exit(3)
+	}
+	b, _ := json.Marshal(map[string]any{"ok": true, "result": out})
+	fmt.Println(string(b))
+}

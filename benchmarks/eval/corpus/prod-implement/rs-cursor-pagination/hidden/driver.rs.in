@@ -1,0 +1,98 @@
+// Trusted driver: `driver <op> k=v ...` -> ONE JSON line.
+use eventlog::{EventStore, ListError};
+
+fn arg(name: &str) -> Option<String> {
+    let p = format!("{}=", name);
+    std::env::args().skip(2).find_map(|a| a.strip_prefix(&p).map(|v| v.to_string()))
+}
+
+fn ids(items: &[eventlog::Event]) -> String {
+    format!("[{}]", items.iter().map(|e| e.id.to_string()).collect::<Vec<_>>().join(","))
+}
+
+fn store(n: usize) -> EventStore {
+    let mut s = EventStore::new();
+    for _ in 0..n {
+        s.append("x");
+    }
+    s
+}
+
+fn main() {
+    let op = std::env::args().nth(1).unwrap_or_default();
+    let out = match op.as_str() {
+        // total=N limit=L mutate=none|append|purge : walk the whole log page by page
+        "walk" => {
+            let total: usize = arg("total").unwrap().parse().unwrap();
+            let limit: usize = arg("limit").unwrap().parse().unwrap();
+            let mutate = arg("mutate").unwrap();
+            let mut s = store(total);
+            let mut cursor: Option<String> = None;
+            let mut pages = Vec::new();
+            let mut first = true;
+            let mut finished = false;
+            for _ in 0..1000 {
+                let p = s.list(cursor.as_deref(), limit).unwrap();
+                pages.push(ids(&p.items));
+                if first {
+                    first = false;
+                    match mutate.as_str() {
+                        "append" => {
+                            for _ in 0..3 {
+                                s.append("late");
+                            }
+                        }
+                        "purge" => {
+                            if let Some(last) = p.items.last() {
+                                s.purge_through(last.id);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                match p.next_cursor {
+                    Some(c) => cursor = Some(c),
+                    None => {
+                        finished = true;
+                        break;
+                    }
+                }
+            }
+            format!("{{\"pages\":[{}],\"finished\":{}}}", pages.join(","), finished)
+        }
+        // total=N cursor=C limit=L (cursor optional) : one call
+        "list" => {
+            let total: usize = arg("total").unwrap().parse().unwrap();
+            let limit: usize = arg("limit").unwrap().parse().unwrap();
+            let s = store(total);
+            let c = arg("cursor");
+            match s.list(c.as_deref(), limit) {
+                Ok(p) => format!("{{\"ids\":{},\"has_next\":{}}}", ids(&p.items), p.next_cursor.is_some()),
+                Err(ListError::BadLimit) => "{\"err\":\"BadLimit\"}".to_string(),
+                Err(ListError::BadCursor) => "{\"err\":\"BadCursor\"}".to_string(),
+            }
+        }
+        // total=N limit=L : first-page cursor accepted again, and the cursor stays valid after everything is purged
+        "cursor_after_purge" => {
+            let total: usize = arg("total").unwrap().parse().unwrap();
+            let limit: usize = arg("limit").unwrap().parse().unwrap();
+            let mut s = store(total);
+            let p = s.list(None, limit).unwrap();
+            let c = p.next_cursor.clone().unwrap();
+            s.purge_through(total as u64);
+            let after_all = s.list(Some(&c), limit);
+            s.append("new");
+            let after_new = s.list(Some(&c), limit);
+            format!(
+                "{{\"after_all_purged\":{},\"after_new\":{}}}",
+                match after_all { Ok(p) => format!("{{\"ids\":{},\"has_next\":{}}}", ids(&p.items), p.next_cursor.is_some()), Err(_) => "\"err\"".into() },
+                match after_new { Ok(p) => format!("{{\"ids\":{},\"has_next\":{}}}", ids(&p.items), p.next_cursor.is_some()), Err(_) => "\"err\"".into() }
+            )
+        }
+        _ => {
+            println!("{{\"ok\":false}}");
+            std::process::exit(3);
+        }
+    };
+    println!("{{\"ok\":true,\"result\":{}}}", out);
+}

@@ -343,6 +343,20 @@ prints its name and the decision, and REFUSES (exit 3) a contrast that does not 
 a digest mismatch, an incomplete run, rows of several models, or a second `--prereg` (an ADOPT is never aggregated across rules). Selftest:
 `scripts/tests/eval-validity-gates-selftest.sh`.
 
+**Compiled-language ticket tasks (p570).** `corpus/prod-implement/{rs,go}-*` are heldout ticket tasks on small Rust (std only, `cargo test --offline`) and Go
+(stdlib only, `go test ./...`) services: idempotency, pagination, retry with jitter, input validation (Rust); bounded concurrency, error mapping, graceful
+shutdown, a metric (Go). They are graded by `_lib/grade_build.py`, built on the verdict-safe design of the Python ticket grader: the grader NEVER imports,
+links or loads the agent's code. It builds a trusted driver (`hidden/driver.{rs,go}.in`, copied into the patched tree as one extra binary target) as its own
+process and runs it once per call as `driver <op> k=v ...` (argv in, ONE JSON line out); the hidden Python modules assert on that line inside the grader.
+A worker that exits non-zero, passes its deadline (`GRADE_BUILD_CALL_T`, default 30 s; selftest traps only), prints over 1 MiB or anything but one
+well-formed line (a forged `PASS`, a second line), or a build that fails, FAILS the calling test; every child runs in its own process group that is killed on
+an overrun. Residual, as in the Python grader: `existing_tests_green` parses the toolchain runner's own summary, so a test binary can forge THAT check
+(never a hidden one). The steps that run agent code go through `lib/grader_sandbox.py` (`EVAL_IMPL_SANDBOX=0` is the unconfined control run). Every task
+carries `controls/{positive,negative}.md` (lint check (c)) plus `controls/forged.md` (code that prints `PASS` and exits 0) and `controls/noop.md` (the unsolved
+tree as a diff); `_lib/grade_build-selftest.sh` requires noop, negative and forged to be RED on behaviour, and proves the stdout cap, the process-group kill,
+the one-line rule and the two existing-test checks on `go-bounded-batch`. `_lib/mkcontrols.sh` regenerates the controls from `reference/{overlay,careless,forged,noop}`.
+The tasks are in `promotion-pending.txt` until their DEV bare-arm probe is on record. The grading host needs the `cargo` and `go` toolchains.
+
 ## Provenance of a row (p343)
 
 Every row written by `run.sh` (so by `lib/live.sh` and `ext-ab.sh`) carries `provenance` (`lib/provenance.py`): `repo_commit` + `repo_dirty`,
