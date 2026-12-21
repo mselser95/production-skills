@@ -287,3 +287,4 @@ _shared/probes/verify-standard-rust-selftest.sh	30
 _shared/probes/verify-standard-python-selftest.sh	30
 scripts/tests/papers-registry-check-selftest.sh	1
 scripts/tests/eval-strata-selftest.sh	10
+scripts/tests/tmp-hygiene-check-selftest.sh	4
