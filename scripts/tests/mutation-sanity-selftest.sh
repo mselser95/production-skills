@@ -35,6 +35,27 @@ bash "$tool" --root "$T/r" --files scripts/tests/clean-selftest.sh >/dev/null 2>
 printf 'mut() { sed "$1" "$subject" > "$T/m.sh"; }\nsubject="$root/scripts/subject.sh"\nmut '"'"'s/\\(/x/'"'"'\n' > "$T/r/scripts/tests/bad-selftest.sh"
 out="$(bash "$tool" --root "$T/r" --files scripts/tests/bad-selftest.sh 2>&1)"; rc=$?
 check "invalid sed expression: reported, exit 1" "1 1" "$(grep -c '^invalid sed expression' <<<"$out") $rc"
+# helper call shapes are read from the helper's DEFINITION: a label-first helper (sed -i "$2") is checked at position 2; a lib sourced
+# later REdefines it (selftest: expr first, lib: label first) and the calls below the source line follow the lib's shape; a helper whose
+# shape cannot be determined counts its sites as unchecked (never invalid, never a failure)
+mkdir -p "$T/r/scripts/tests/lib"
+printf 'mut() { sed -i "$2" "$subject"; }   # label first\n' > "$T/r/scripts/tests/lib/mutlib.sh"
+cat > "$T/r/scripts/tests/lbl-selftest.sh" <<'FX'
+subject="$root/scripts/subject.sh"
+mut() { sed -e "$1" "$subject" > "$T/m.sh"; }
+mut 's/echo one/echo ONE/'
+. "$here/lib/mutlib.sh"
+mut lbl 's/echo one/echo ONE/'
+mut lbl2 's/echo one/echo 1/'
+FX
+out="$(bash "$tool" --root "$T/r" --files scripts/tests/lbl-selftest.sh 2>&1)"; rc=$?
+check "label-first helper redefined by a sourced lib: all 3 sites checked, none invalid, exit 0" "0 0 3 checked, 0 no-op/invalid, 0 unchecked" "$rc $(grep -c 'invalid sed' <<<"$out") $(grep -o '3 checked, 0 no-op/invalid, 0 unchecked' <<<"$out")"
+printf 'subject="$root/scripts/subject.sh"\nmut() { sed -i "$2" "$subject"; }\nmut lbl '"'"'s/echo one/echo ONE/'"'"'\nmut lbl2 '"'"'s/nothing-here/X/'"'"'\n' > "$T/r/scripts/tests/lbl2-selftest.sh"
+out="$(bash "$tool" --root "$T/r" --files scripts/tests/lbl2-selftest.sh 2>&1)"; rc=$?
+check "label-first helper: the real one is clean, the no-op is reported at its line (exit 1)" "1 1 1" "$rc $(grep -c 'no-op mutation: scripts/tests/lbl2-selftest.sh:4 ' <<<"$out") $(grep -c '2 checked, 1 no-op/invalid, 0 unchecked' <<<"$out")"
+printf 'subject="$root/scripts/subject.sh"\nmut() { run_somehow "$@" "$subject"; }\nmut lbl '"'"'s/echo one/echo ONE/'"'"'\nmut lbl2 '"'"'s/nothing-here/X/'"'"'\n' > "$T/r/scripts/tests/unk-selftest.sh"
+out="$(bash "$tool" --root "$T/r" --files scripts/tests/unk-selftest.sh 2>&1)"; rc=$?
+check "unknown-shape helper: its 2 sites are unchecked, never invalid, exit 0" "0 0 1" "$rc $(grep -c 'invalid sed\|no-op mutation:' <<<"$out") $(grep -c '0 checked, 0 no-op/invalid, 2 unchecked' <<<"$out")"
 # mutation of the tool: the comparison forced to "changed" must make the fixture case RED
 sed 's/elif r.stdout == old:/elif False:/' "$tool" > "$T/mut-tool.sh"
 if cmp -s "$tool" "$T/mut-tool.sh"; then check "mutation applied" yes no; else

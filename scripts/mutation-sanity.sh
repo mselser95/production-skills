@@ -267,15 +267,35 @@ for st in files:
     try: lines = open(path, encoding="utf-8", errors="replace").read().split("\n")
     except OSError as e: skipped.append("%s (%s)" % (st, e.strerror or "unreadable")); continue
     scanned += 1
+    # inline the lib files the selftest sources, at the source line: a helper there is defined (or REdefined) from that point on, and
+    # its call sites below must be read against ITS shape, not against an earlier same-named helper of the selftest itself
+    SRC = re.compile(r'^\s*(?:\.|source)\s+"?\$\{?\w+\}?/([^"\s]+\.sh)"?\s*(?:#.*)?$')
+    exp, origin, seen = [], [], {st}
+    def inline(ls, own, depth):
+        for k, l in enumerate(ls):
+            exp.append(l); origin.append(k + 1 if own else None)
+            m = SRC.match(l)
+            if m and depth < 3:
+                tgt = resolve(m.group(1), st)
+                if tgt and tgt not in seen:
+                    seen.add(tgt)
+                    try: inline(open(os.path.join(root, tgt), encoding="utf-8", errors="replace").read().split("\n"), False, depth + 1)
+                    except OSError: pass
+    inline(lines, True, 0)
+    lines = exp
     text = "\n".join(lines)
     once = once_assigned(text)
     helpers = {}
+    hdefs = {}   # name -> [(defline index, spec or None)] in file order; the definition in force at a call is the last one above it
     for i, ln in enumerate(lines):
         m = DEF.match(ln)
         if not m: continue
+        hdefs.setdefault(m.group(1), []).append((i, None))
         body = "\n".join(lines[i:i + 14])
         end = re.search(r"^\s*\}", "\n".join(lines[i + 1:i + 14]), re.M)
         if end: body = "\n".join(lines[i:i + 1]) + "\n" + "\n".join(lines[i + 1:i + 14])[:end.end()]
+        rest = re.sub(r"\$\{[^}]*\}|\"[^\"]*\"|'[^']*'", "", ln.split("()", 1)[1]); rest = re.sub(r"#.*$", "", rest).rstrip()
+        if rest.count("{") == rest.count("}") and rest.endswith("}"): body = ln   # a one-line helper: its body ends on its own line
         params = {v: int(d) for v, d in ASSIGN.findall(body)}
         for sm in SEDRE.finditer(body):
             flags, ev, tgt = sm.groups()
@@ -298,6 +318,7 @@ for st in files:
                 am = re.findall(r"^\s*(?:local\s+|readonly\s+)?" + re.escape(cv) + r'=(.*)$', text, re.M)
                 if am and LIT.findall(am[-1]): lits.append(LIT.findall(am[-1])[-1])
             helpers[m.group(1)] = (idx, "-E" in flags or "-r" in flags, lits, i + 1)
+            hdefs[m.group(1)][-1] = (i, helpers[m.group(1)])
             break
     # helpers that look like mutators but apply python replace/re.sub: counted, not checked
     for i, ln in enumerate(lines):
@@ -311,11 +332,11 @@ for st in files:
     for name, h in pyh.items():
         if name in helpers: continue
         for i, ln in enumerate(lines):
-            if i in inbody or DEF.match(ln) or not re.match(r"^\s*" + re.escape(name) + r"\s", ln): continue
+            if origin[i] is None or i in inbody or DEF.match(ln) or not re.match(r"^\s*" + re.escape(name) + r"\s", ln): continue
             pytotal += 1
             def why(r):
                 pyunchecked[r] = pyunchecked.get(r, 0) + 1
-                if os.environ.get("MUTSAN_DEBUG"): print("PYUNCHECKED %s:%d %s: %s :: %s" % (st, i + 1, name, r, ln.strip()[:110]), file=sys.stderr)
+                if os.environ.get("MUTSAN_DEBUG"): print("PYUNCHECKED %s:%d %s: %s :: %s" % (st, origin[i], name, r, ln.strip()[:110]), file=sys.stderr)
             tk = tokens(ln.strip())
             if not tk or tk[0][0] != name: why("call not parseable on one line"); continue
             args = tk[1:]
@@ -331,16 +352,24 @@ for st in files:
             pychecked += 1
             if o == n and o in body: why("old == new (a deliberate no-op control)"); pychecked -= 1; continue
             if o not in body:
-                rec = (st, i + 1, name, o[:60], target, "old string absent")
+                rec = (st, origin[i], name, o[:60], target, "old string absent")
                 (pyguarded_noop if h["guarded"] else pynoop).append(rec)
             elif has_comments(target) and o not in mask_comments(body):
-                rec = (st, i + 1, name, o[:60], target, "old string only on comment lines")
+                rec = (st, origin[i], name, o[:60], target, "old string only on comment lines")
                 (pyguarded_noop if h["guarded"] else pynoop).append(rec)
-    for name, (idx, ere, lits, defline) in helpers.items():
-        lit = lits[0] if lits else None
-        target = next((t for t in (resolve(l, st) for l in lits) if t), None)
+    for name, dl in hdefs.items():
+        if name in pyh and name not in helpers: continue
+        if not any(sp for _, sp in dl) and not re.match(r"(mut|mutant|mutate)\w*$", name): continue
         for i, ln in enumerate(lines):
-            if DEF.match(ln) or not re.match(r"^\s*" + re.escape(name) + r"\s", ln): continue
+            if origin[i] is None or DEF.match(ln) or not re.match(r"^\s*" + re.escape(name) + r"\s", ln): continue
+            # the definition in force at this call: the last one above it (a sourced lib may redefine the helper with another shape)
+            inforce = [sp for d, sp in dl if d < i]
+            spec = inforce[-1] if inforce else None
+            if spec is None:   # shape not determinable (no sed of a positional arg in its body, or no definition above the call)
+                unchecked += 1; continue
+            idx, ere, lits, defline = spec
+            lit = lits[0] if lits else None
+            target = next((t for t in (resolve(l, st) for l in lits) if t), None)
             tk = tokens(ln.strip())
             if not tk or len(tk) <= idx or tk[0][0] != name: unchecked += 1; continue
             expr, dyn = tk[idx]
@@ -349,18 +378,18 @@ for st in files:
                 if ex is not None: expr, dyn = ex, False; dyn_resolved += 1
             if dyn or target is None:
                 unchecked += 1
-                if os.environ.get('MUTSAN_DEBUG'): print('UNCHECKED %s:%d %s dyn=%s lit=%s' % (st, i + 1, name, dyn, lit), file=sys.stderr)
+                if os.environ.get('MUTSAN_DEBUG'): print('UNCHECKED %s:%d %s dyn=%s lit=%s' % (st, origin[i], name, dyn, lit), file=sys.stderr)
                 continue
             old = open(os.path.join(root, target), "rb").read()
             r = subprocess.run(["sed"] + (["-E"] if ere else []) + [expr, os.path.join(root, target)], capture_output=True)
             checked += 1
-            if r.returncode != 0: noop.append((st, i + 1, name, expr, target, "invalid sed expression"))
-            elif r.stdout == old: noop.append((st, i + 1, name, expr, target, "no-op mutation"))
+            if r.returncode != 0: noop.append((st, origin[i], name, expr, target, "invalid sed expression"))
+            elif r.stdout == old: noop.append((st, origin[i], name, expr, target, "no-op mutation"))
             elif r.stdout != old and has_comments(target):
                 # comment-only: the same expression over the target with comment lines blanked changes nothing
                 masked = mask_comments(old.decode("utf-8", "replace")).encode("utf-8", "replace")
                 r2 = subprocess.run(["sed"] + (["-E"] if ere else []) + [expr], input=masked, capture_output=True)
-                if r2.returncode == 0 and r2.stdout == masked: noop.append((st, i + 1, name, expr, target, "comment-only mutation"))
+                if r2.returncode == 0 and r2.stdout == masked: noop.append((st, origin[i], name, expr, target, "comment-only mutation"))
 for st, ln, name, expr, target, why in noop:
     print("%s: %s:%d %s %r -> %s" % (why, st, ln, name, expr, target))
 print("mutation-sanity: %d checked, %d no-op/invalid, %d unchecked (dynamic target/expression), %d python-style mutators not handled" % (checked, len(noop), unchecked, unhandled))
