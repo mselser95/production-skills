@@ -1,2 +1,10 @@
 # promotion-pending.txt -- <corpus-task> <expiry YYYY-MM-DD>: a heldout task whose DEV bare-arm probe is running.
 # While unexpired it may carry "legacy" (or no record). On/after the expiry the check FAILS. Remove the line when the record lands.
+prod-test-synth/ts-09-money-rounding	2027-01-20
+prod-test-synth/ts-10-sliding-limiter	2027-01-20
+prod-test-synth/ts-11-dst-local-days	2027-01-20
+prod-test-synth/ts-12-idempotent-upsert	2027-01-20
+prod-test-synth/ts-13-name-normalise	2027-01-20
+prod-test-synth/ts-14-graph-paths	2027-01-20
+prod-test-synth/ts-15-lru-cache	2027-01-20
+prod-test-synth/ts-16-range-merge-gap	2027-01-20

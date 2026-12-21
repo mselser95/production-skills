@@ -1,0 +1,41 @@
+{
+ "clauses": [
+  "GR-1",
+  "GR-2",
+  "GR-3",
+  "GR-4",
+  "GR-5"
+ ],
+ "mutants": [
+  {
+   "name": "m1_successors_unsorted",
+   "file": "src/graphs.py",
+   "old": "for v in sorted(g.get(u, ())):",
+   "new": "for v in g.get(u, ()):"
+  },
+  {
+   "name": "m2_unreachable_gives_empty",
+   "file": "src/graphs.py",
+   "old": "if dst not in prev:\n        return None",
+   "new": "if dst not in prev:\n        return []"
+  },
+  {
+   "name": "m3_unknown_dst_not_refused",
+   "file": "src/graphs.py",
+   "old": "if src not in nodes or dst not in nodes:",
+   "new": "if src not in nodes:"
+  },
+  {
+   "name": "m4_reachable_omits_src",
+   "file": "src/graphs.py",
+   "old": "seen = {src}\n    stack = [src]",
+   "new": "seen = set()\n    stack = [src]"
+  },
+  {
+   "name": "m5_cycle_count_uses_keys_only",
+   "file": "src/graphs.py",
+   "old": "return seen < len(nodes)",
+   "new": "return seen < len(g)"
+  }
+ ]
+}

@@ -1,0 +1,48 @@
+{
+ "clauses": [
+  "LR-1",
+  "LR-2",
+  "LR-3",
+  "LR-4",
+  "LR-5",
+  "LR-6"
+ ],
+ "mutants": [
+  {
+   "name": "m1_get_does_not_refresh",
+   "file": "src/lru.py",
+   "old": "        self._d.move_to_end(key)\n        return self._d[key]",
+   "new": "        return self._d[key]"
+  },
+  {
+   "name": "m2_put_existing_not_refreshed",
+   "file": "src/lru.py",
+   "old": "        if key in self._d:\n            self._d.move_to_end(key)\n        self._d[key] = value",
+   "new": "        self._d[key] = value"
+  },
+  {
+   "name": "m3_evicts_at_capacity",
+   "file": "src/lru.py",
+   "old": "len(self._d) > self.capacity",
+   "new": "len(self._d) >= self.capacity"
+  },
+  {
+   "name": "m4_evicts_newest",
+   "file": "src/lru.py",
+   "old": "popitem(last=False)",
+   "new": "popitem(last=True)"
+  },
+  {
+   "name": "m5_peek_refreshes",
+   "file": "src/lru.py",
+   "old": "        return self._d.get(key, default)",
+   "new": "        if key in self._d:\n            self._d.move_to_end(key)\n        return self._d.get(key, default)"
+  },
+  {
+   "name": "m6_capacity_zero_accepted",
+   "file": "src/lru.py",
+   "old": "or capacity < 1:",
+   "new": "or capacity < 0:"
+  }
+ ]
+}

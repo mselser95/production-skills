@@ -1,0 +1,6 @@
+SYNTHESIZED
+target: Display name to lookup key.
+files: tests/candidate/test_normalize_candidate.py
+counts: 7 / 0 / 0
+adequacy: yes
+uncovered: none

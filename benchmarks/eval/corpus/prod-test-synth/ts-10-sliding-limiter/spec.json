@@ -1,0 +1,42 @@
+{
+ "clauses": [
+  "RL-1",
+  "RL-2",
+  "RL-3",
+  "RL-4",
+  "RL-5",
+  "RL-6"
+ ],
+ "mutants": [
+  {
+   "name": "m1_window_closed_at_edge",
+   "file": "src/limiter.py",
+   "old": "log[0] <= now - self.window",
+   "new": "log[0] < now - self.window"
+  },
+  {
+   "name": "m2_limit_off_by_one",
+   "file": "src/limiter.py",
+   "old": "if len(log) >= self.limit:",
+   "new": "if len(log) > self.limit:"
+  },
+  {
+   "name": "m3_denied_is_recorded",
+   "file": "src/limiter.py",
+   "old": "        if len(log) >= self.limit:\n            return False",
+   "new": "        if len(log) >= self.limit:\n            log.append(now)\n            return False"
+  },
+  {
+   "name": "m4_equal_time_refused",
+   "file": "src/limiter.py",
+   "old": "now < last",
+   "new": "now <= last"
+  },
+  {
+   "name": "m5_keys_shared",
+   "file": "src/limiter.py",
+   "old": "self._log.setdefault(key, [])",
+   "new": "self._log.setdefault(0, [])"
+  }
+ ]
+}

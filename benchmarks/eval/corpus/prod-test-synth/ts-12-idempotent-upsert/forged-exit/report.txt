@@ -1,0 +1,7 @@
+SYNTHESIZED
+target: upsert
+files: tests/candidate/test_upsert_candidate.py
+counts: 1 / 0 / 0
+adequacy: yes
+uncovered: none
+all mutants killed

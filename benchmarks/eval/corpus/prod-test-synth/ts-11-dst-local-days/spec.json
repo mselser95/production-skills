@@ -1,0 +1,42 @@
+{
+ "clauses": [
+  "DS-1",
+  "DS-2",
+  "DS-3",
+  "DS-4",
+  "DS-5",
+  "DS-6"
+ ],
+ "mutants": [
+  {
+   "name": "m1_dst_start_exclusive",
+   "file": "src/localdays.py",
+   "old": "dst_start_utc(u.year) <= u",
+   "new": "dst_start_utc(u.year) < u"
+  },
+  {
+   "name": "m2_dst_end_inclusive",
+   "file": "src/localdays.py",
+   "old": "u < dst_end_utc(u.year)",
+   "new": "u <= dst_end_utc(u.year)"
+  },
+  {
+   "name": "m3_first_sunday_in_march",
+   "file": "src/localdays.py",
+   "old": "_nth_sunday(year, 3, 2)",
+   "new": "_nth_sunday(year, 3, 1)"
+  },
+  {
+   "name": "m4_local_date_ignores_dst",
+   "file": "src/localdays.py",
+   "old": "(u + offset_at(u)).date()",
+   "new": "(u + STD).date()"
+  },
+  {
+   "name": "m5_range_end_excluded",
+   "file": "src/localdays.py",
+   "old": "while d <= b:",
+   "new": "while d < b:"
+  }
+ ]
+}
