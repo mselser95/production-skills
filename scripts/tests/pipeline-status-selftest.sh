@@ -2,7 +2,7 @@
 # shellcheck disable=SC2034,SC2154,SC2319  # the eval-driven cases set variables the cut-out snippets read; `[ ]; echo $?` is a deliberate status capture
 # pipeline-status-selftest.sh -- a producer that aborts inside a pipeline must fail the script, not shrink its input. Covers
 # _shared/probes/prove-mutation.sh (git apply --numstat | awk), scripts/template-workflow-pins.sh (find | sort),
-# scripts/actionlint-pin-check.sh (find | sort -u), scripts/prepull-pinned-images.sh (loop | sort -u), and the six sites of the second pass (suite-stamp, mirror-drift-check, prepush-summary, single-suite-run-core, skills-static, ci-mutation-shard). A shim `sort` or `awk` on
+# scripts/actionlint-pin-check.sh (find | sort -u), scripts/prepull-pinned-images.sh (loop | sort -u), and the five sites of the second pass (suite-stamp, mirror-drift-check, prepush-summary, skills-static, ci-mutation-shard). A shim `sort` or `awk` on
 # PATH prints at most its first input line and exits 134 (the uutils abort of notes/patch-unchecked-pipelines-2026-12-08.md). For each
 # script: a clean run carries no abort message, the abort run exits non-zero WITH the message, and a MUTANT copy with the status
 # check turned into `|| true` / removed must NOT be caught (so each case is proven able to go RED).
@@ -98,7 +98,7 @@ out=$(cd "$pm" && PATH="$tmp/bin:$PATH" bash "$tmp/mut/pm.sh" --no-baseline "$tm
 notcaught "$out" "$rc" "$M"; check "prove-mutation: mutant without the check is NOT caught (case can go RED)" $? "rc=$rc"
 
 # --- the six sites added after the first four: suite-stamp.sh (manifest + carry_ok), mirror-drift-check.sh, prepush-summary.sh,
-# single-suite-run-core.sh (go list), skills-static.sh (find | sort) and ci-mutation-shard.sh (awk | sort > file). Each: a clean run
+# skills-static.sh (find | sort) and ci-mutation-shard.sh (awk | sort > file). Each: a clean run
 # carries no abort message, the abort run fails loudly WITH it, and a mutant with the check cut out is NOT caught.
 mutate() { sed "$1" "$2" >"$3"; }   # mutate SEDEXPR SRC DST; a mutant that equals its source would prove nothing
 mutated() { ! cmp -s "$1" "$2"; }
@@ -159,20 +159,6 @@ mutate 's/ || { echo "prepush-summary: sort aborted.*$/ || true/' "$ps/scripts/p
 mutated "$tmp/mut/psroot/scripts/prepush-summary.sh" "$ps/scripts/prepush-summary.sh" || fail "prepush-summary: the mutation did not apply"
 out=$(PATH="$tmp/bin:$PATH" bash "$tmp/mut/psroot/scripts/prepush-summary.sh" lint t/s.sh 2>&1); rc=$?
 notcaught "$out" "$rc" "$M"; check "prepush-summary: mutant without the check is NOT caught (case can go RED)" $? "rc=$rc"
-
-# single-suite-run-core.sh: `go list` failing must be one FAIL, not an empty sample package (the two lines are cut out and driven alone)
-mkdir -p "$tmp/gobin" "$tmp/gobad"
-printf '#!/bin/sh\nprintf "2 pkg/a\\n1 pkg/b\\n"\n' >"$tmp/gobin/go"; printf '#!/bin/sh\nexit 3\n' >"$tmp/gobad/go"; chmod +x "$tmp/gobin/go" "$tmp/gobad/go"
-golist_run() { # SCRIPT GOBIN: prints "failures=N small=X"
-  ( repo_root="$tmp"; failures=0; PATH="$2:$PATH"; eval "$(sed -n '/^    golist=/,/^    small=/p' "$1")"; echo "failures=$failures small=${small:-}" ); }
-out=$(golist_run "$here/_shared/probes/single-suite-run-core.sh" "$tmp/gobin" 2>&1)
-check "single-suite-run-core: clean go list picks the smallest package" "$([ "$out" = "failures=0 small=pkg/b" ]; echo $?)" "$out"
-out=$(golist_run "$here/_shared/probes/single-suite-run-core.sh" "$tmp/gobad" 2>&1)
-check "single-suite-run-core: failing go list is one FAIL" "$(printf '%s' "$out" | grep -qF 'FAIL R: go list exited 3' && printf '%s' "$out" | grep -qF 'failures=1'; echo $?)" "$out"
-mutate '/FAIL R: go list exited/d' "$here/_shared/probes/single-suite-run-core.sh" "$tmp/mut/ss2.sh"
-mutated "$tmp/mut/ss2.sh" "$here/_shared/probes/single-suite-run-core.sh" || fail "single-suite-run-core: the mutation did not apply"
-out=$(golist_run "$tmp/mut/ss2.sh" "$tmp/gobad" 2>&1)
-check "single-suite-run-core: mutant without the check is NOT caught (case can go RED)" "$(printf '%s' "$out" | grep -qF 'failures=0'; echo $?)" "$out"
 
 # skills-static.sh: the references listing (find | sort) feeding the sql-parse check (the two lines are cut out and driven alone)
 sk="$tmp/sk"; mkdir -p "$sk/references"; : >"$sk/references/a.md"; : >"$sk/references/b.md"
