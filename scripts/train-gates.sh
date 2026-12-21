@@ -119,7 +119,7 @@ gate_preflight() {
   local ll="scripts/land-lock.sh" out rc
   if [[ ! -f "$ll" ]]; then echo "$ll is absent in this tree: the landing preflight was NOT run"; return 0; fi
   grep -q -- '--refresh-only' "$ll" || { echo "$ll has no --refresh-only: the landing preflight cannot run"; return 1; }
-  out="$(mktemp)"
+  out="$(mktemp "${TMPDIR:-/tmp}/train-gates-pf.XXXXXX")"
   bash "$ll" --refresh-only > "$out" 2>&1; rc=$?   # MUT:preflightcall
   if [[ $rc -ne 0 ]]; then
     grep -E 'land-lock: (REFUSED|preflight refresh)' "$out" | tail -n 3

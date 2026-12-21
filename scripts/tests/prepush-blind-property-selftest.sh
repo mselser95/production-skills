@@ -33,7 +33,7 @@ sel_of() {
   done
   git reset -q --hard "$rbase"
 }
-subset_ok() { local o n; o=$(tr ',' '\n' <<<"$1" | sort -u); n=$(tr ',' '\n' <<<"$2" | sort -u); if ! comm -23 <(printf '%s\n' "$o") <(printf '%s\n' "$n") | grep -q .; then echo yes; else echo no; fi; }
+subset_ok() { local o n; o=$(tr ',' '\n' <<<"$1" | sort -u); n=$(tr ',' '\n' <<<"$2" | sort -u); local m; m=$(awk -v n="$n" 'BEGIN { k = split(n, a, "\n"); for (i = 1; i <= k; i++) s[a[i]] = 1 } $0 != "" && !($0 in s)' <<<"$o"); if [[ -z "$m" ]]; then echo yes; else echo no; fi; }
 # eight areas, one file each: the first tracked file matching the pattern
 pats=('^scripts/[^/]*\.sh$' '^scripts/tests/[^/]*-selftest\.sh$' '^_shared/probes/' '^prod-new/modules/' '^prod-architect/' '^benchmarks/[^/]*\.tsv$' '^Makefile$' '^benchmarks/eval/corpus/')
 files=(); i=0

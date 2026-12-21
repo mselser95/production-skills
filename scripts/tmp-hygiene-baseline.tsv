@@ -285,7 +285,6 @@ mktemp	scripts/tests/suite-inputs-check-selftest.sh	b4234ccc9865#1
 mktemp	scripts/tests/template-workflow-pins-selftest.sh	14f5d891374f#1
 mktemp	scripts/tests/template-workflow-pins-selftest.sh	9a013a18e805#1
 mktemp	scripts/tests/time-budget-check-selftest.sh	e7ad6b3aa7e8#1
-mktemp	scripts/tests/tmpname-symlink-selftest.sh	80535a36167d#1
 mktemp	scripts/tests/tmpname-symlink-selftest.sh	be625e7250a4#1
 mktemp	scripts/tests/token-report-selftest.sh	1220d67b021a#1
 mktemp	scripts/tests/token-report-selftest.sh	9a013a18e805#1

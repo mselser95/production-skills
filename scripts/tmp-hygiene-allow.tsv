@@ -111,3 +111,19 @@ mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	3af319edd195#1	selftest prose
 mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	3af319edd195#2	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
 mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	c4b75224a8b4#1	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
 mktemp	scripts/tests/tmp-hygiene-check-selftest.sh	c4b75224a8b4#2	selftest prose/test-name text that names the pattern; fixtures are assembled from pieces, nothing here runs it
+mktemp	benchmarks/stability-run-selftest.sh	831fa0028e6c#1	fixture text of the p537 mask test (a fixture script that prints or creates mktemp-style names inside the selftest's own scratch), not a scratch path of the selftest
+mktemp	benchmarks/stability-run-selftest.sh	9dac34400cd0#1	fixture text of the p537 mask test (a fixture script that prints or creates mktemp-style names inside the selftest's own scratch), not a scratch path of the selftest
+mktemp	benchmarks/stability-run-selftest.sh	a3ee2b792e4b#1	fixture text of the p537 mask test (a fixture script that prints or creates mktemp-style names inside the selftest's own scratch), not a scratch path of the selftest
+mktemp	benchmarks/stability-run-selftest.sh	bf06e329a044#1	fixture text of the p537 mask test (a fixture script that prints or creates mktemp-style names inside the selftest's own scratch), not a scratch path of the selftest
+mktemp	benchmarks/stability-run-selftest.sh	bf06e329a044#2	fixture text of the p537 mask test (a fixture script that prints or creates mktemp-style names inside the selftest's own scratch), not a scratch path of the selftest
+mktemp	benchmarks/stability-run-selftest.sh	d1bf2ba271d8#1	fixture text of the p537 mask test (a fixture script that prints or creates mktemp-style names inside the selftest's own scratch), not a scratch path of the selftest
+mktemp	benchmarks/stability-run-selftest.sh	d1bf2ba271d8#2	fixture text of the p537 mask test (a fixture script that prints or creates mktemp-style names inside the selftest's own scratch), not a scratch path of the selftest
+mktemp	benchmarks/stability-run-selftest.sh	daf278dd6bed#1	fixture text of the p537 mask test (a fixture script that prints or creates mktemp-style names inside the selftest's own scratch), not a scratch path of the selftest
+mktemp	benchmarks/stability-run.sh	2d39603e7618#1	comment line describing the temp-name mask (p537), not a command
+mktemp	benchmarks/stability-run.sh	6addf476f021#1	comment line describing the temp-name mask (p537), not a command
+mktemp	scripts/tests/evidence-shard-tmp-selftest.sh	f00a5ad36f21#1	sed pattern or test label naming mktemp: the text of a mutation, runs nothing
+mktemp	scripts/tests/evidence-shard-tmp-selftest.sh	f1dce8b29372#1	sed pattern or test label naming mktemp: the text of a mutation, runs nothing
+mktemp	scripts/tests/tmpname-symlink-selftest.sh	bdbd63949f10#1	sed pattern or test label naming mktemp: the text of a mutation, runs nothing
+tmp	benchmarks/stability-run-selftest.sh	274fd5cb8164#1	fixture text of the p537 mask test (a fixture script that prints or creates mktemp-style names inside the selftest's own scratch), not a scratch path of the selftest
+tmp	benchmarks/stability-run-selftest.sh	633dea23a65d#1	fixture text of the p537 mask test (a fixture script that prints or creates mktemp-style names inside the selftest's own scratch), not a scratch path of the selftest
+tmp	benchmarks/stability-run.sh	d99ded13a777#1	comment line describing the temp-name mask (p537), not a command

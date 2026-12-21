@@ -997,8 +997,9 @@ shard_manifest() { # I N: the manifest of one shard (header: shard, i, N, run id
     IFS=$'\t' read -r _k _i _n rid _h <"$old" || true
     [[ "$_k" == shard && "$rid" == "${EVIDENCE_RUN_ID:-}" ]] || rm -f "$old"
   done
-  # the temp name is mktemp's (O_EXCL, unpredictable), never "$f.tmp.$$": a symlink planted at a guessable name would be followed by `>`
-  tmp=$(mktemp "$(dirname "$f")/.$(basename "$f").XXXXXX") || return 2
+  # the temp name is unique and unpredictable (O_EXCL), never "$f.tmp.$$": a symlink planted at a guessable name would be followed by `>`
+  tdir=$(dirname "$f"); tbase=$(basename "$f")
+  tmp=$(mktemp "$tdir/.$tbase.XXXXXX") || return 2
   # the in-flight temp is removed on INT, TERM and EXIT too (a signal mid-write would leave it): the traps in force are read first, CHAINED
   # (their command runs after our rm) and put back on return, so whatever cleanup a caller installed still runs. A signal with no prior trap
   # is re-raised with the default action, so the process still dies of it.

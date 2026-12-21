@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # evidence-shard-tmp-selftest.sh -- shard_manifest (scripts/evidence-record.sh) writes its manifest through an unpredictable
-# mktemp name and an atomic mv -f, never through "$f.tmp.$$": a symlink planted at the old name must not be followed.
+# a unique temp name and an atomic mv -f, never through "$f.tmp.$$": a symlink planted at the old name must not be followed.
 # provenance: candidate; ttl: 2027-03-21; pinning: true
 # Hermetic: the function is cut out of the real script and run by a scratch driver in a scratch directory. The mutant is the same
 # text with the predictable name restored; it must go RED, its control (the unmutated cut) must stay green.
 set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-T=$(mktemp -d) || exit 2
+T=$(mktemp -d "${TMPDIR:-/tmp}/evid-shard-tmp.XXXXXX") || exit 2
 trap 'chmod -R u+rwx "$T" 2>/dev/null; rm -rf "$T"' EXIT
 CASES=0; FAILED=0
 check() { CASES=$((CASES+1)); if [ "$2" = "$3" ]; then printf '  ok   %-84s %s\n' "$1" "$3"
