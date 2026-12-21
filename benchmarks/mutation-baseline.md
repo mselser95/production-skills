@@ -15,7 +15,7 @@ master CI evidence (per-shard results.tsv) when it does.
 
 | selftest | cases |
 |---|---|
-| `acceptance-audit-selftest.sh` | 140 |
+| `acceptance-audit-selftest.sh` | 143 |
 | `acceptance-coverage-selftest.sh` | 40 |
 | `acceptance-gap-selftest.sh` | 12 |
 | `actionlint-pin-check-selftest.sh` | 10 |
@@ -99,15 +99,15 @@ master CI evidence (per-shard results.tsv) when it does.
 | `probe-false-fail-selftest.sh` | 266 |
 | `probe-wiring-selftest.sh` | 77 |
 | `prove-mutation-selftest.sh` | 22 |
-| `provenance-headers-selftest.sh` | 12 |
+| `provenance-headers-selftest.sh` | 15 |
 | `race-classes-selftest.sh` | 37 |
 | `recall-v2-selftest.sh` | 12 |
 | `recall-v3-selftest.sh` | 16 |
-| `replay-corpus-shape-selftest.sh` | 7 |
+| `replay-corpus-shape-selftest.sh` | 10 |
 | `row-catalogue-selftest.sh` | 37 |
-| `row-vacuity-sweep-selftest.sh` | 19 |
+| `row-vacuity-sweep-selftest.sh` | 22 |
 | `runner-dataset-selftest.sh` | 19 |
-| `sbom-ordering-selftest.sh` | 10 |
+| `sbom-ordering-selftest.sh` | 13 |
 | `shard-a-selftest.sh` | 27 |
 | `shard-b-selftest.sh` | 16 |
 | `single-suite-run-a-selftest.sh` | 49 |

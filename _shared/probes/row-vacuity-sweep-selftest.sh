@@ -107,5 +107,35 @@ CASES=$((CASES + 1))
 out="$(ROW_VACUITY_DEBUG=1 bash "$sweep" "$tmp/a" 2>&1)"
 if grep -qF "DEBUG go:build [A-Za-z0-9_.]+ -> [inc:*_test.go" <<<"$out"; then echo "ok   k"; else FAILS=$((FAILS + 1)); echo "FAIL k: no DEBUG line"; fi
 
+# MUTATION CASES: one planted change per COPY of the sweep; the copy and its fixture repos live INSIDE one root ($tmp/m-<name>), so a
+# relative path cannot reach another copy. The anchor must hit exactly once and the mutant must differ from the original (else FAIL).
+# The real sweep must give EXACTLY <real-want> ("rc=N <summary line>") and the mutant EXACTLY <mut-want>; a crash or other text is not RED.
+mutant() { # name old new fixture-fn real-want mut-want
+  local md="$tmp/m-$1" r m
+  mkdir -p "$md/real" "$md/mut"; CASES=$((CASES + 1))
+  if ! OLD="$2" NEW="$3" SRC="$sweep" OUT="$md/sweep.sh" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$sweep" "$md/sweep.sh"; then
+    FAILS=$((FAILS + 1)); echo "FAIL [mutation $1]: anchor not found exactly once (or the mutant is identical to the original)"; return 0
+  fi
+  "$4" "$md/real"; "$4" "$md/mut"
+  r="$(bash "$sweep" "$md/real" 2>&1)"; r="rc=$? $(grep '^row-vacuity-sweep: ' <<<"$r")"
+  m="$(bash "$md/sweep.sh" "$md/mut" 2>&1)"; m="rc=$? $(grep '^row-vacuity-sweep: ' <<<"$m")"
+  if [[ "$r" == "$5" && "$m" == "$6" ]]; then echo "MUTATION-RED: $1"
+  else FAILS=$((FAILS + 1)); echo "FAIL [mutation $1 not RED]: real='$r' want '$5'; mutant='$m' want '$6'"; fi
+}
+fx_prose() { mkdir -p "$1/scripts"; printf '%s\n' "$TAGROW" >"$1/scripts/verify-standard.sh"; printf '%s\n' '// we used to have go:build integration here' >"$1/x_test.go"; }
+fx_directive() { mkdir -p "$1/scripts"; printf '%s\n' "grep -rn 'go:generate' --include='*.go' ." >"$1/scripts/verify-standard.sh"; printf '%s\n' '//go:generate y' >"$1/m.go"; }
+fx_guarded() { mkdir -p "$1/scripts"; printf '%s\n' "n=\$(grep -rniE 'retry' --include='*.go' internal/ 2>/dev/null | code_lines_only | wc -l)" >"$1/scripts/verify-standard.sh"; mkdir -p "$1/internal"; printf '%s\n' '// retry is described here' >"$1/internal/a.go"; }
+SUMM1="row-vacuity-sweep: $CLEAN1"; SUMV1="row-vacuity-sweep: $VAC1"
+# 1. comment lines no longer skipped -> a prose-only match counts as code evidence
+mutant comment-skip-dropped '      if (rest ~ /^[ \t]*(\/\/|\/\*|\*)/) next' '      if (0) next' fx_prose "rc=1 $SUMV1" "rc=0 $SUMM1"
+# 2. the //go:<word> directive carve-out dropped -> a compiler directive is called prose
+mutant directive-carveout-dropped '(\/\/go:[a-z]|\/\/ [+]build[ \t]|' '(' fx_directive "rc=0 $SUMM1" "rc=1 $SUMV1"
+# 3. the code_lines_only guard no longer recognised -> a guarded grep is reported vacuous
+mutant guard-not-recognised '[[ $full == *code_lines_only* ]] && guard="guarded "' ':' fx_guarded "rc=0 $SUMM1" "rc=1 $SUMV1"
+
 echo "row-vacuity-sweep selftest: $((CASES - FAILS)) ok of $CASES case(s), $FAILS failed"
 [[ $FAILS -eq 0 ]]
