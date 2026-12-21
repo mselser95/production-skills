@@ -71,7 +71,7 @@ cat >"$tmp/s.jsonl" <<'J'
 {"task": "t2", "arm": "bare", "rep": 1}
 {"task": "t3", "arm": "bare", "rep": 1, "cost_usd": "n/a"}
 J
-sp() { python3 -I -B "${SP:-$E/lib/spent.py}" "$tmp/s.jsonl" t1=2.0 t2=1.5 "$@"; }
+sp() { python3 -I -B "${SP:-$E/lib/spent.py}" "$tmp/s.jsonl" t1=2.0 t2=1.5; }
 out="$(sp 2>"$tmp/err")"
 [[ "$out" == "5.7500" ]] && pass "spent: 0.25 + t1 None at its cap 2.0 + t2 missing at 1.5 + unknown task t3 at the largest cap 2.0 = 5.75" || fail "spent total" "$out"
 [[ "$(grep -c 'cost-unknown' "$tmp/err")" == 3 && "$(grep -c 'cost-unknown t1 bare rep 1 counted at its cap USD 2.0000' "$tmp/err")" == 1 ]] && pass "spent: each unknown cell is logged as cost-unknown" || fail "cost-unknown log" "$(cat "$tmp/err")"
@@ -268,7 +268,7 @@ case "$a1" in "$tn"/sd/*.spend.jsonl) pass "ledger: the ledger sits in the centr
 mutate "$E/lib/ledger.py" 'hashlib.sha256(f.read()).hexdigest()' 'hashlib.sha256(os.path.realpath(prereg).encode()).hexdigest()' "$tmp/hm1.py"; cmp -s "$E/lib/ledger.py" "$tmp/hm1.py" && fail "MUT:path-keyed did not apply" ""
 MP="env EVAL_SPEND_DIR=$tmp/sdm python3 -I -B $tmp/hm1.py"; m1="$($MP path "$tmp/h/p/pre.yaml")"; m2="$($MP path "$tmp/h/q/copy.yaml")"; m3="$($MP path "$tmp/h/q/hard.yaml")"
 [[ "$m1" != "$m2" && "$m1" != "$m3" ]] && pass "MUT:path-keyed gives a fresh ledger to a copy and a hard link (the content-key case is RED on it)" || fail "MUT:path-keyed still one ledger" "$m1 | $m2 | $m3"
-HL="$a1"; HLK="${HL%.jsonl}.lock"
+HL="$a1"
 withlock "$HL" $LP begin "$HL" o 0 1 5 >"$tmp/h/tok1"; tok1="$(cat "$tmp/h/tok1")"
 # a symlinked state dir / ledger / marker / lock is refused
 mkdir -p "$tmp/rsd"; ln -s "$tmp/rsd" "$tmp/lsd"
@@ -434,7 +434,7 @@ printf '%s\t1.0000\t2026-12-01\textra\n' "$H7" >"$WM"; out="$(python3 -I -B "$tm
 # a crash's stray spend-watermarks.tsv.tmp.<pid>: never read, removed by the next write
 printf '%s\t2.0000\t2026-12-01\n' "$H7" >"$WM"; printf 'garbage not a row\n' >"$WM.tmp.99999"
 [[ "$(python3 -I -B "$X/lib/ledger.py" prior "$W7" 2>&1)" == "2.0000" ]] && pass "stray temp file: the reader ignores it (prior unchanged, no refusal)" || fail "stray temp read" ""
-python3 -I -B "$X/lib/ledger.py" watermark "$W7"; [[ ! -e "$WM.tmp.99999" && "$(grep -vc '^#' "$WM")" == 1 ]] && pass "stray temp file: the next watermark write removes it and the table is intact" || fail "stray temp lingered" "$(ls "$X" | grep tmp)"
+python3 -I -B "$X/lib/ledger.py" watermark "$W7"; [[ ! -e "$WM.tmp.99999" && "$(grep -vc '^#' "$WM")" == 1 ]] && pass "stray temp file: the next watermark write removes it and the table is intact" || fail "stray temp lingered" "$(find "$X" -maxdepth 1 -name "*tmp*" -exec basename {} +)"
 printf 'x\n' >"$WM.tmp.99999"; mutate "$E/lib/ledger.py" 'os.unlink(stale)' 'pass' "$tmp/w7m4.py"; cmp -s "$E/lib/ledger.py" "$tmp/w7m4.py" && fail "MUT:no-stale-cleanup did not apply" ""
 python3 -I -B "$tmp/w7m4.py" watermark "$W7"; [[ -e "$WM.tmp.99999" ]] && pass "MUT:no-stale-cleanup leaves the stray temp file (the cleanup case is RED on it)" || fail "MUT:no-stale-cleanup still cleaned" ""
 git -C "$here/../.." check-ignore -q benchmarks/eval/spend-watermarks.tsv.tmp.4242 && pass ".gitignore covers spend-watermarks.tsv.tmp.<pid>" || fail ".gitignore misses the watermark temp file" ""
