@@ -61,6 +61,8 @@ printf 'abc\n' > "$T/membad"; hguard "neither a number nor max" 512M "$T/membad"
 HEAP_NEWSIZE=0128M hguard "HEAP_NEWSIZE" 512M "$T/memlimit"
 # case_ ID RULE FRAGMENT CMD: build ONE mutated copy and assert it differs (the check runs later, in two batch processes)
 case_() {
+  # SELFTEST_COUNT_ONLY=1 needs the NUMBER of cases (n, counted by the caller), not a mutated copy per case: no tree is built, the apply/vacuity check is the full run's job (p654)
+  [ "${SELFTEST_COUNT_ONLY:-}" != 1 ] || return 0
   local id=$1 rule=$2 frag=$3 cmd=$4 d=$T/m$1
   mkdir -p "$d"; cp -R "$PRIST/." "$d/"
   if ! (cd "$d" && eval "$cmd") 2>"$T/err$id"; then echo "FAIL $rule: mutation did not apply: $(head -c 150 "$T/err$id")"; : > "$T/r.$id.bad"; return; fi
