@@ -1224,25 +1224,35 @@ def strips_all_access(mode):
 OS_TREES = ("/etc", "/usr", "/lib", "/lib32", "/lib64", "/libexec", "/bin", "/sbin", "/boot", "/System", "/Library", "/private/etc")
 
 
-def system_operand(t, trees=None, remote=False, lenient_rel=False):
-    """p408s2: why the operand `t` may name a system path (SYSTEM_TREES, the set mv / cp judge, or `trees`; scratch trees exempt), or None. Blunt and fail closed:
-    a word that STARTS with an expansion (`$D/x`, `"$P"`, `` `cmd` ``, `~user`) is unreadable: ask; a word with an expansion later is judged by its literal DIRECTORY prefix
-    (`/etc/$F` -> /etc; `/e*` -> `/`); a relative word resolves against the known working directory (unknown: ask, unless `lenient_rel`, the mode / owner word of chmod / chown);
-    a `remote` path (`host:b`) is relative to the remote home: only absolute and expansion forms are judged."""
+def system_operand(t, trees=None, remote=False, lenient_rel=False, lenient_exp=False):
+    """p408s3: why the operand `t` may name a system path (SYSTEM_TREES, the set mv / cp judge, or `trees`; scratch trees exempt), or None. Blunt and fail closed:
+    a word that STARTS with an expansion (`$D/x`, `"$P"`, `` `cmd` ``, `~user`), on the remote side too, is unreadable: ask (`lenient_exp`: the caller creates, not replaces, and does not ask);
+    a brace list or an extglob anywhere (`{/etc,/x}/passwd`, `/e{t,x}c`) is a set of names never seen: ask; a word with an expansion later is judged by its literal
+    DIRECTORY prefix (`/etc/$F` -> /etc), and when that prefix was CUT it asks if it is an ancestor of (or equal to) a judged tree (`/e*` -> `/`, `/private/e*`);
+    a relative word resolves against the known working directory (unknown: ask, unless `lenient_rel`, the mode / owner word of chmod / chown); a `remote` path (`host:b`) is
+    relative to the remote home, never expanded with the local one: absolute forms are judged, a relative or `~/` one asks when it climbs above its start (`../../etc`)."""
     t = str(t)
-    e = expand_home(t)
-    if (e.startswith(("$", "`")) and not remote) or (e.startswith("~") and e != "~"):  # a remote `host:$P` stays judged only by its literal part (p408o2 pins it allowed)
+    e = t if remote else expand_home(t)
+    if (e.startswith(("$", "`")) or (e.startswith("~") and e != "~" and not (remote and e.startswith("~/")))) and not lenient_exp:
         return "%s starts with a run-time expansion the guard cannot read" % t
+    if e.startswith(("$", "`")) or (e.startswith("~") and e != "~" and not (remote and e.startswith("~/"))):
+        return None
+    if unresolved_pattern(re.sub(r"\$\{[^}]*\}", "", e)):
+        return "%s holds a brace list or extglob: the names it expands to are not known" % t
     cut = next((k for k, c in enumerate(e) if c in NONLIT), None)
     if cut is not None:
         e = e[:e.rfind("/", 0, cut) + 1] or "."
         if e == "." and t.startswith("/"):
             e = "/"
+    if remote and not e.startswith("/"):
+        rel = e[2:] if e.startswith("~/") else e
+        if rel in ("~", ""):
+            return None
+        np = os.path.normpath(rel)
+        return "the remote path %s climbs above its start" % t if np == ".." or np.startswith("../") else None
     if e == "~":
         return None
     if not e.startswith("/"):
-        if remote:
-            return None
         cwd = CTX.get("cwd")
         if not cwd:
             return None if lenient_rel else "the relative path %s with the working directory unknown" % t
@@ -1255,6 +1265,8 @@ def system_operand(t, trees=None, remote=False, lenient_rel=False):
     for s in (trees or SYSTEM_TREES):
         if n == s or n.startswith(s + "/"):
             return "%s: a system tree (%s)" % (n, s)
+        if cut is not None and s.startswith(n + "/"):
+            return "%s: the literal part of a pattern, an ancestor of a system tree (%s)" % (n, s)
     return None
 
 
@@ -1355,7 +1367,9 @@ def copy_operands(prog, args):
             dd = True
         elif a.startswith("--"):
             name, eq, val = a.partition("=")
-            if prog == "rsync" and (name in _RSYNC_LONG_FLAGS or name.startswith("--no-")) and not eq:
+            if prog == "rsync" and name == "--remote-option":  # p408s3: the remote side's own options (`--log-file=/etc/x`) are not modelled
+                odd = odd or a
+            elif prog == "rsync" and (name in _RSYNC_LONG_FLAGS or name.startswith("--no-")) and not eq:
                 pass
             elif prog == "rsync" and name in _RSYNC_LONG_VALUED:
                 if not eq and i + 1 < len(args):
@@ -1368,6 +1382,8 @@ def copy_operands(prog, args):
         else:
             j = 1
             while j < len(a):
+                if prog == "rsync" and a[j] == "M":  # p408s3: -M is --remote-option
+                    odd = odd or a
                 if a[j] in valued:
                     if j == len(a) - 1:
                         i += 1
@@ -1434,7 +1450,7 @@ def check_ln(args):
                 i += 1
         else:
             for j in range(1, len(a)):
-                if a[j] == "f":
+                if a[j] in "fF":  # p408s3: BSD / macOS -F is force-replace of a directory
                     force = True
                 elif a[j] == "t":
                     if j == len(a) - 1 and i + 1 < len(args):
@@ -1448,12 +1464,10 @@ def check_ln(args):
                         i += 1
                     break
         i += 1
-    if not force:
-        return None
     d = tdir if tdir is not None else (ops[-1] if len(ops) >= 2 else None)
-    why = system_operand(d) if d is not None else None
+    why = system_operand(d, lenient_rel=not force, lenient_exp=not force) if d is not None else None  # p408s3: without force the link is still a NEW file in a system tree
     if why:
-        return R("ln --force onto %s (replaces it: %s)" % (d, why), "found-ln-system", "found", "ln", d)
+        return R("ln onto %s (%s: %s)" % (d, "replaces it" if force else "creates a file in a system tree", why), "found-ln-system", "found", "ln", d)
     return None
 
 

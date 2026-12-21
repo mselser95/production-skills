@@ -2303,11 +2303,12 @@ echo h | xargs sftp
 echo h | xargs -J% ssh % uptime
 echo p | xargs kill
 echo p | xargs wsl rm -rf
+scp a h:$P
+rsync -a x host:$P
 """.strip().split("\n")
 allows = r"""scp ./$F h:b
-scp a h:$P
+scp a h:dir/$P
 rsync ./$X h:y
-rsync -a x host:$P
 rsync -a ./$F h:y
 rsync -a src/ h:dst/
 sftp host
@@ -2667,7 +2668,7 @@ muts = [
     ([('    return (t, a, SQL_COMMENT_HASH.sub(" ", a), SQL_COMMENT_HASH.sub(" ", SQL_COMMENT_BLOCK.sub(" ", t)))', '    return (t,)'), ('    if sql_comment_verb(text, words):  # p408s2', '    if False:  # p408s2')], SQLCMDS),
     ([('        if all_opt and raw[k] in ("rm", "rmi", "remove", "kill"):', '        if False:'), ('        if not rest and ("a" in shorts or "--all" in longs):', '        if False:')], ["podman rm -af", "podman rm --all --force", "podman rm -fa", "podman rmi -a", "podman volume rm -a", "podman pod rm --all"]),
     ([('        if str(a) in _FIND_WRITERS:', '        if False:')], ["find . -fprint out", "find . -fprint0 out", "find . -fprintf out %p", "find . -fls out"]),
-    ([('    if not force:\n        return None\n    d = tdir', '    if True:\n        return None\n    d = tdir')], ["ln -sf a /etc/passwd", "ln -sfn a /etc/passwd", "ln -s -f a /etc/passwd", "ln -f a /etc/passwd", "ln --force a /etc/passwd"]),
+    ([('    why = system_operand(d, lenient_rel=not force, lenient_exp=not force) if d is not None else None', '    why = None')], ["ln -sf a /etc/passwd", "ln -sfn a /etc/passwd", "ln -s -f a /etc/passwd", "ln -f a /etc/passwd", "ln --force a /etc/passwd"]),
     ([('    return check_system_perms("chmod", args)  # p408s: after the recursive rules, so a recursive ask keeps its own id', '    return None')], ["chmod 000 /etc/passwd", "chmod 000 /usr/bin/ls", "chmod 4777 /bin/sh"]),
     ([('    return check_system_perms(prog, args)  # p408s', '    return None')], ["chown nobody /etc/passwd", "chgrp x /etc/shadow"]),
     ([('        why = system_operand(d if rp is None else rp, remote=rp is not None)', '        why = None')], ["scp x host:/etc/passwd", "scp host:/etc/passwd /etc/passwd", "rsync -a x/ /etc/"]),
@@ -2763,11 +2764,11 @@ muts = [
     ([("re.match(r\"^(scp|sftp|rsync|ssh)://\", o, re.I)", "re.match(r\"^(NOPE)://\", o, re.I)")], ["scp x scp://host//etc/passwd", "scp x scp://host/%2Fetc/passwd", "rsync x rsync://host/mod/etc/", "scp x sftp://host/tmp/x"], P),
     ([('(prog == "rsync" and "::" in o)', 'False')], ["rsync -a x host::mod/etc", "rsync host::mod/etc ./x"], P),
     ([('    return bool(SQL_COMMENT_MARK.search(blob) and SQL_VERB_ANY.search(blob))', '    return False')], ["psql -c 'DROP /* /* a */ */ TABLE x'", "psql -c 'ALTER /* c */ ROLE x NOLOGIN'", "mysql -e 'ALTER USER x # c'", "psql -c 'ALTER TABLE t /* c */ ADD COLUMN y int'"], P),
-    ([('    if (e.startswith(("$", "`")) and not remote) or (e.startswith("~") and e != "~"):', '    if False:')], ["ln -sf a $D/passwd", "chmod 000 \"$P\"", "rsync -a x/ ~root/"], P),
+    ([('    if (e.startswith(("$", "`")) or (e.startswith("~") and e != "~" and not (remote and e.startswith("~/")))) and not lenient_exp:', '    if False:')], ["ln -sf a $D/passwd", "chmod 000 \"$P\"", "rsync -a x/ ~root/"], P),
     ([('    if cut is not None:\n        e = e[:e.rfind', '    if cut is not None:\n        return None\n        e = e[:e.rfind')], ["ln -sf a /etc/$F", "chmod 000 /etc/$F", "scp x host:/etc/$F", "rsync -a x/ /etc/*", "chmod 000 /e*/passwd"], P),
     ([('            return None if lenient_rel else "the relative path %s with the working directory unknown" % t', '            return None')], ["cd /etc && chmod 000 passwd", "cd /etc && ln -sf a passwd", "cd /etc && rsync -a x/ passwd"], P),
     ([('        e = os.path.join(cwd, e)\n    n = norm(e)', '        return None\n    n = norm(e)')], [("chmod 000 passwd", "/etc"), ("ln -sf a passwd", "/etc"), ("rsync -a x/ ../../../etc/", "/Users/x/proj"), ("chmod 000 ../../../etc/passwd", "/Users/x/proj")], None),
-    ([('    return hits[0] if len(hits) == 1 else None', '    return None'), ('            if full is None:\n                return R("ln with', '            if False:\n                return R("ln with')], ["ln --forc a /etc/passwd", "ln --fo a /etc/passwd", "ln -f --target-dir=/etc a", "ln -f --t /etc a", "ln --force --target-d /etc a"], P),
+    ([('    return hits[0] if len(hits) == 1 else None', '    return None'), ('            if full is None:\n                return R("ln with', '            if False:\n                return R("ln with')], ["ln --forc a $D/passwd", "ln --fo a $D/passwd", "ln -f --t $D a", "ln --force --target-d $D a"], P),
     ([('            if full is None:\n                return R("ln with', '            if False:\n                return R("ln with')], ["ln --frobnicate a b", "ln -s --s a b", "ln --no a b"], P),
 ]
 for pairs, cmds, cwd in muts:
@@ -2810,11 +2811,17 @@ scp x host:/etc/passwd
 ln -sf a /etc/$F
 ln -sf a $D/passwd
 ln -sf a /etc/passwd
+ln -s a /etc/x
 ln --forc a /etc/passwd
 ln --fo a /etc/passwd
 ln -f --target-dir=/etc a
 ln -f --t /etc a
 ln --force --target-d /etc a
+ln --forc a $D/passwd
+ln --fo a $D/passwd
+ln -f --target-dir=$D a
+ln -f --t $D a
+ln --force --target-d $D a
 ln --frobnicate a b
 ln -s --s a b
 ln --no a b
@@ -2844,7 +2851,6 @@ chown me ./x
 ln -s a b
 ln -sf a b
 ln -sf a ./b/$F
-ln -s a /etc/x
 ln --force a ./b
 ln --forc a ./b
 ln -f --t ./d a
@@ -2871,9 +2877,101 @@ for c in allows:
 PY
 )
 n34=$(printf '%s\n' "$fail34" | grep -c '^OK ')
-if ! printf '%s\n' "$fail34" | grep -q '^BAD\|Traceback' && (( n34 == 99 )); then
+if ! printf '%s\n' "$fail34" | grep -q '^BAD\|Traceback' && (( n34 == 104 )); then
   pass=$((pass+n34)); echo "  ok    p408s2 parser differentials: chmod / chown / chgrp judge every positional (dash modes), rsync / scp judge every operand after the first and ask on unknown long options and URI forms, SQL comment marker beside DROP / TRUNCATE / DELETE / ALTER asks, run-time operands judged by literal prefix / expansion start / cwd, ln long options by unambiguous prefix: $n34 cases (12 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408s2 ($n34 ok): $(printf '%s\n' "$fail34" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
+# p408s3: a second review of p408s found the literal-prefix judge cut an operand at its first non-literal character and never asked about the ones it could not read: brace lists and extglobs,
+# a cut prefix that is an ANCESTOR of a system tree, a remote path that climbs out of the remote home, BSD `ln -F`, rsync's remote-option, a remote path that starts with an expansion,
+# and an unforced `ln` creating a file in a system tree. Each is closed bluntly (fail closed): its asks, its controls, a mutation that turns it silent.
+fail35=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1], sys.argv[2]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg35_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg35_m%d" % k[0])
+muts = [
+    ([('    if unresolved_pattern(re.sub(r"\\$\\{[^}]*\\}", "", e)):', '    if False:')], ["chmod 000 {/etc,/x}/passwd", "scp x h:{/etc,/tmp}/passwd", "ln -sf a {/etc,/x}/passwd", "rsync -a x/ ./{/etc,/x}/"]),
+    ([('        if cut is not None and s.startswith(n + "/"):', '        if False:')], ["chmod 000 /private/e*/passwd", "rsync -a x/ /private/e*", "ln -sf a /private/e?c"]),
+    ([('        return "the remote path %s climbs above its start" % t if np == ".." or np.startswith("../") else None', '        return None')], ["scp x h:../../etc/passwd", "scp x h:~/../../etc/passwd", "rsync -a x host:../../x", "scp x h:a/../../b"]),
+    ([('if a[j] in "fF":', 'if a[j] == "f":')], ["ln -F a $D/passwd", "ln -sF a $D/passwd"]),
+    ([('                if prog == "rsync" and a[j] == "M":', '                if False:'), ('            if prog == "rsync" and name == "--remote-option":', '            if False:')], ["rsync -a -M --log-file=/etc/x x host:y", "rsync -aM x a h:b", "rsync --remote-option=--log-file=/etc/x x host:y", "rsync --remote-option --log-file=/etc/x x host:y"]),
+    ([('and not lenient_exp:', 'and not lenient_exp and not remote:')], ["scp a h:$P", "rsync -a x host:$P", "scp a user@h:$P/x"]),
+    ([('    why = system_operand(d, lenient_rel=not force', '    why = None if not force else system_operand(d, lenient_rel=not force')], ["ln -s a /etc/x", "ln --t /etc a", "ln --target-directory=/etc a", "ln a /usr/lib/libx"]),
+]
+for pairs, cmds in muts:
+    m = mutant(*pairs)
+    n = sum(1 for c in cmds if m.decide(c, P) is None)
+    print("%s mutation %s turns %d of %d row(s) silent" % ("OK" if n == len(cmds) else "BAD", pairs[0][0].strip()[:40], n, len(cmds)))
+asks = r"""
+chmod 000 {/etc,/x}/passwd
+ln -sf a /e{t,x}c/passwd
+ln -sf a {/etc,/x}/passwd
+scp x h:{/etc,/tmp}/passwd
+rsync -a x/ ./{/etc,/x}/
+chmod 000 /e*/passwd
+chmod 000 /private/e*/passwd
+rsync -a x/ /private/e*
+ln -sf a /private/e?c
+scp x h:../../etc/passwd
+scp x h:~/../../etc/passwd
+rsync -a x host:../../x
+scp x h:a/../../b
+ln -F a /etc/passwd
+ln -sF a /etc/passwd
+ln -F a $D/passwd
+ln -sF a $D/passwd
+rsync -a -M --log-file=/etc/x x host:y
+rsync -aM x a h:b
+rsync --remote-option=--log-file=/etc/x x host:y
+rsync --remote-option --log-file=/etc/x x host:y
+scp a h:$P
+rsync -a x host:$P
+scp a user@h:$P/x
+ln -s a /etc/x
+ln --t /etc a
+ln --target-directory=/etc a
+ln a /usr/lib/libx
+""".strip().split("\n")
+allows = r"""
+scp x h:b
+scp x h:~/b
+scp x h:a/../b
+scp a h:dir/$P
+rsync -a x host:y
+rsync -a -e ssh x host:y
+chmod 644 /tmp/x
+chmod 644 /var/www/x
+ln -s a b
+ln -s a ./b
+ln -s a $D/x
+ln -sf a ./b/$F
+ln -s a /tmp/x
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n35=$(printf '%s\n' "$fail35" | grep -c '^OK ')
+if ! printf '%s\n' "$fail35" | grep -q '^BAD\|Traceback' && (( n35 == 48 )); then
+  pass=$((pass+n35)); echo "  ok    p408s3 literal-prefix judge fails closed: brace / extglob operands, a cut prefix that is an ancestor of a system tree, remote paths that climb or start with an expansion, ln -F, rsync -M / --remote-option, unforced ln into a system tree: $n35 cases (7 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408s3 ($n35 ok): $(printf '%s\n' "$fail35" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
