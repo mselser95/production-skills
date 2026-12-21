@@ -2,7 +2,7 @@
 # shellcheck disable=SC2034,SC2154,SC2319  # the eval-driven cases set variables the cut-out snippets read; `[ ]; echo $?` is a deliberate status capture
 # pipeline-status-selftest.sh -- a producer that aborts inside a pipeline must fail the script, not shrink its input. Covers
 # _shared/probes/prove-mutation.sh (git apply --numstat | awk), scripts/template-workflow-pins.sh (find | sort),
-# scripts/actionlint-pin-check.sh (find | sort -u), scripts/prepull-pinned-images.sh (loop | sort -u), and the six sites of the second pass (suite-stamp, mirror-drift-check, prepush-summary, single-suite-run-core, skills-static, ci-mutation-shard). A shim `sort` or `awk` on
+# scripts/actionlint-pin-check.sh (find | sort -u), scripts/prepull-pinned-images.sh (loop | sort -u), the six sites of the second pass, and the four of the third (find, sed-in-loop, grep rc 2, git status/ls-files/diff in tree_id) (suite-stamp, mirror-drift-check, prepush-summary, single-suite-run-core, skills-static, ci-mutation-shard). A shim `sort` or `awk` on
 # PATH prints at most its first input line and exits 134 (the uutils abort of notes/patch-unchecked-pipelines-2026-12-08.md). For each
 # script: a clean run carries no abort message, the abort run exits non-zero WITH the message, and a MUTANT copy with the status
 # check turned into `|| true` / removed must NOT be caught (so each case is proven able to go RED).
@@ -80,7 +80,7 @@ chmod +x "$tmp/bin2/sort"
 out=$(PATH="$tmp/bin2:$PATH" PREPULL_ROOT="$pp" bash "$here/scripts/prepull-pinned-images.sh" 2>&1); rc=$?
 caught "$out" "$rc" "$M"; check "prepull-pinned-images: aborted sort (full output, rc 134) fails loudly" $? "rc=$rc"
 # shellcheck disable=SC2016
-sed 's/; exit "${PIPESTATUS\[1\]}") || { echo "module-rules: sort aborted.*$/)/' "$here/scripts/prepull-pinned-images.sh" >"$tmp/mut/pp.sh"
+sed 's/; st=("${PIPESTATUS\[@\]}"); exit \$((st\[0\] || st\[1\]))) || { echo "module-rules: sort aborted.*$/)/' "$here/scripts/prepull-pinned-images.sh" >"$tmp/mut/pp.sh"
 out=$(PATH="$tmp/bin2:$PATH" PREPULL_ROOT="$pp" bash "$tmp/mut/pp.sh" 2>&1); rc=$?
 notcaught "$out" "$rc" "$M"; check "prepull-pinned-images: mutant without the check is NOT caught (case can go RED)" $? "rc=$rc"
 
@@ -206,6 +206,87 @@ for site in 'expected-slice-listing-aborted:.expect"' 'slice-check-aborted:.slic
   out=$(shard_run "$tmp/mut/cm.sh" "$loc" "$tmp/bin:")
   check "ci-mutation-shard $mk: mutant without the check is NOT caught (case can go RED)" "$(printf '%s' "$out" | grep -qx 'bad='; echo $?)" "$out"
 done
+
+# --- the four sites of the third pass: a producer that FAILS (prints, then exits non-zero) must fail the script
+# (1) actionlint-pin-check.sh: find (was `|| true`)
+mkdir -p "$tmp/binf"
+printf '#!/bin/sh\n/usr/bin/find "$@"\nexit 1\n' >"$tmp/binf/find"; chmod +x "$tmp/binf/find"
+M='actionlint-pin-check: FAIL: find aborted'
+out=$(bash "$here/scripts/actionlint-pin-check.sh" "$al" 2>&1); rc=$?
+check "actionlint-pin-check find: clean run passes without the message" "$([ "$rc" = 0 ] && absent "$out" "$M"; echo $?)" "rc=$rc"
+out=$(PATH="$tmp/binf:$PATH" bash "$here/scripts/actionlint-pin-check.sh" "$al" 2>&1); rc=$?
+caught "$out" "$rc" "$M"; check "actionlint-pin-check find: a find that lists and then exits 1 fails loudly" $? "rc=$rc"
+mutate 's/    || { echo "actionlint-pin-check: FAIL: find aborted.*$/    || true/' "$here/scripts/actionlint-pin-check.sh" "$tmp/mut/alf.sh"
+mutated "$tmp/mut/alf.sh" "$here/scripts/actionlint-pin-check.sh" || fail "actionlint-pin-check find: the mutation did not apply"
+out=$(PATH="$tmp/binf:$PATH" bash "$tmp/mut/alf.sh" "$al" 2>&1); rc=$?
+notcaught "$out" "$rc" "$M"; check "actionlint-pin-check find: mutant without the check is NOT caught (case can go RED)" $? "rc=$rc"
+
+# (2) prepull-pinned-images.sh: the sed calls inside the producer loop (was only PIPESTATUS[1], the sort)
+mkdir -p "$tmp/bins"
+printf '#!/bin/sh\n/usr/bin/sed "$@"\nexit 1\n' >"$tmp/bins/sed"; chmod +x "$tmp/bins/sed"
+M='module-rules: sort aborted'
+out=$(PATH="$tmp/bins:$tmp/bin2:$PATH" PREPULL_ROOT="$pp" bash "$here/scripts/prepull-pinned-images.sh" 2>&1); rc=$?
+caught "$out" "$rc" "$M"; check "prepull-pinned-images sed: a failing sed in the producer loop fails loudly" $? "rc=$rc"
+rm -f "$tmp/bin2/sort"
+out=$(PATH="$tmp/bin2:$PATH" PREPULL_ROOT="$pp" bash "$here/scripts/prepull-pinned-images.sh" 2>&1); rc=$?
+check "prepull-pinned-images sed: clean run (no sort shim) passes" "$([ "$rc" = 0 ] && absent "$out" "$M"; echo $?)" "rc=$rc"
+mutate 's/; st=("${PIPESTATUS\[@\]}"); exit \$((st\[0\] || st\[1\])))/; exit "${PIPESTATUS[1]}")/; s/ || exit 1; tag=/; tag=/; s/ || exit 1; digest=/; digest=/; s/ || exit 1$//' "$here/scripts/prepull-pinned-images.sh" "$tmp/mut/ppsed.sh"
+mutated "$tmp/mut/ppsed.sh" "$here/scripts/prepull-pinned-images.sh" || fail "prepull-pinned-images sed: the mutation did not apply"
+out=$(PATH="$tmp/bins:$tmp/bin2:$PATH" PREPULL_ROOT="$pp" bash "$tmp/mut/ppsed.sh" 2>&1); rc=$?
+notcaught "$out" "$rc" "$M"; check "prepull-pinned-images sed: mutant without the checks is NOT caught (case can go RED)" $? "rc=$rc"
+
+# (3) gap-report-consistency.sh: a grep exiting 2 was read as "agrees"; exit 1 (no match) stays an empty result
+gp="$tmp/gp"; mkdir -p "$gp/scripts" "$gp/.prod" "$tmp/bing"
+cp "$here/scripts/gap-report-consistency.sh" "$gp/scripts/"
+printf '| id | what | sev |\n|---|---|---|\n| a | x | \xe2\x80\x94 |\n| b | y | high |\n\n- **high (1).**\n' >"$gp/.prod/gap-report.md"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\ncase "$*" in *"[0-9]+"*) exit 2;; esac\nexec /usr/bin/grep "$@"\n' >"$tmp/bing/grep"; chmod +x "$tmp/bing/grep"
+M='gap-report-consistency: grep aborted'
+out=$(bash "$gp/scripts/gap-report-consistency.sh" 2>&1); rc=$?
+check "gap-report-consistency: clean run agrees (grep exit 1 on absent severities is an empty result)" "$([ "$rc" = 0 ] && absent "$out" "$M"; echo $?)" "rc=$rc $out"
+out=$(PATH="$tmp/bing:$PATH" bash "$gp/scripts/gap-report-consistency.sh" 2>&1); rc=$?
+caught "$out" "$rc" "$M"; check "gap-report-consistency: a grep exiting 2 fails loudly" $? "rc=$rc"
+mutate 's/if (( rc > 1 ))/if (( rc > 99 ))/' "$here/scripts/gap-report-consistency.sh" "$gp/scripts/mut.sh"
+mutated "$gp/scripts/mut.sh" "$here/scripts/gap-report-consistency.sh" || fail "gap-report-consistency: the mutation did not apply"
+out=$(PATH="$tmp/bing:$PATH" bash "$gp/scripts/mut.sh" 2>&1); rc=$?
+notcaught "$out" "$rc" "$M"; check "gap-report-consistency: mutant without the check is NOT caught (case can go RED)" $? "rc=$rc"
+
+# (4) run-once.sh tree_id: git status / ls-files / diff / hash-object failing must not give a wrong tree identity.
+# The script re-execs under `env -i`, so the git shim reads its failure switch from a FILE, not the environment.
+ro="$tmp/ro"; mkdir -p "$ro/scripts" "$tmp/bingit"
+cp "$here/scripts/run-once.sh" "$ro/scripts/"
+(cd "$ro" && git init -q . && printf 'a\n' >a && git add a && GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t git commit -qm i \
+  && printf 'b\n' >a && printf 'u\n' >untracked.txt)
+realgit=$(command -v git)
+cat >"$tmp/bingit/git" <<SHIM
+#!/bin/sh
+sw=\$(cat "$tmp/git.switch" 2>/dev/null)
+[ "\$sw" = "\$1" ] && exit 1
+exec "$realgit" "\$@"
+SHIM
+chmod +x "$tmp/bingit/git"
+: >"$tmp/git.switch"
+M='run-once: '
+out=$(cd "$ro" && PATH="$tmp/bingit:$PATH" bash scripts/run-once.sh tree-id 2>&1); rc=$?
+check "run-once tree_id: clean run gives a dirty-<hash> identity" "$([ "$rc" = 0 ] && printf '%s' "$out" | grep -qE '^[0-9a-f]{40}\+dirty-[0-9a-f]{64}$'; echo $?)" "rc=$rc $out"
+for sw in status ls-files diff hash-object; do
+  printf '%s' "$sw" >"$tmp/git.switch"
+  out=$(cd "$ro" && PATH="$tmp/bingit:$PATH" bash scripts/run-once.sh tree-id 2>&1); rc=$?
+  caught "$out" "$rc" "$M"; check "run-once tree_id: git $sw failing is no tree identity (rc!=0, no hash printed)" "$([ $? = 0 ] && ! printf '%s' "$out" | grep -qE '\+(dirty|clean)'; echo $?)" "rc=$rc $out"
+done
+for site in 'status:git status failed' 'ls-files:git ls-files failed'; do
+  sw=${site%%:*}; mk=${site#*:}
+  mutate "s/ || { echo \"run-once: $mk.*\$//" "$here/scripts/run-once.sh" "$ro/scripts/mut.sh"
+  mutated "$ro/scripts/mut.sh" "$here/scripts/run-once.sh" || fail "run-once tree_id $sw: the mutation did not apply"
+  printf '%s' "$sw" >"$tmp/git.switch"
+  out=$(cd "$ro" && PATH="$tmp/bingit:$PATH" bash scripts/mut.sh tree-id 2>&1); rc=$?
+  notcaught "$out" "$rc" "$M"; check "run-once tree_id $sw: mutant without the check is NOT caught (case can go RED)" $? "rc=$rc $out"
+done
+mutate 's/ || exit 1$//; s/ || exit 1; fi$/; fi/; s/; ps=("${PIPESTATUS\[@\]}"); exit \$((ps\[0\] || ps\[1\]))) || { echo "run-once: git diff.*$/)/' "$here/scripts/run-once.sh" "$ro/scripts/mut.sh"
+mutated "$ro/scripts/mut.sh" "$here/scripts/run-once.sh" || fail "run-once tree_id diff: the mutation did not apply"
+printf 'hash-object' >"$tmp/git.switch"
+out=$(cd "$ro" && PATH="$tmp/bingit:$PATH" bash scripts/mut.sh tree-id 2>&1); rc=$?
+notcaught "$out" "$rc" "$M"; check "run-once tree_id diff/hash-object: mutant without the checks is NOT caught (case can go RED)" $? "rc=$rc $out"
 
 echo "$ok ok, $bad failed"
 [ "$bad" = 0 ]

@@ -307,12 +307,14 @@ own_dirs_out() {
 tree_id() {
   local head st untracked h
   head=$(g rev-parse HEAD 2>/dev/null) || { echo "run-once: not a git work tree with a HEAD" >&2; return 1; }
-  st=$(g status --porcelain --untracked-files=normal 2>/dev/null); own_dirs_out "$st"; st=$OWN_OUT
+  st=$(g status --porcelain --untracked-files=normal 2>/dev/null) || { echo "run-once: git status failed: no tree identity" >&2; return 1; }
+  own_dirs_out "$st"; st=$OWN_OUT
   if [[ -z "$st" ]]; then echo "${head}+clean"; return 0; fi
-  untracked=$(g ls-files -o --exclude-standard 2>/dev/null | grep -vE '^(\.prod/evidence|\.evidence)/' || true)
-  h=$({ printf '%s\n' "$st"; g diff HEAD --no-ext-diff --no-textconv --binary 2>/dev/null
-        if [[ -n "$untracked" ]]; then printf '%s\n' "$untracked" | g hash-object --no-filters --stdin-paths 2>/dev/null; fi
-      } | sha256)
+  untracked=$(g ls-files -o --exclude-standard 2>/dev/null) || { echo "run-once: git ls-files failed: no tree identity" >&2; return 1; }
+  untracked=$(printf '%s\n' "$untracked" | grep -vE '^(\.prod/evidence|\.evidence)/'; exit $(( $? > 1 ? 1 : 0 ))) || { echo "run-once: untracked filter failed: no tree identity" >&2; return 1; }
+  h=$({ printf '%s\n' "$st"; g diff HEAD --no-ext-diff --no-textconv --binary 2>/dev/null || exit 1
+        if [[ -n "$untracked" ]]; then printf '%s\n' "$untracked" | g hash-object --no-filters --stdin-paths 2>/dev/null || exit 1; fi
+      } | sha256; ps=("${PIPESTATUS[@]}"); exit $((ps[0] || ps[1]))) || { echo "run-once: git diff/hash-object failed: no tree identity" >&2; return 1; }
   echo "${head}+dirty-${h}"
 }
 

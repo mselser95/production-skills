@@ -15,10 +15,10 @@ cd "$root" || exit 1
 refs=$(for lock in prod-new/modules/*/*/image.lock prod-new/modules/*/*/observability/image.lock; do
   [ -f "$lock" ] || continue
   for k in prometheus promtool; do
-    image=$(sed -n "s/^$k\.image = //p" "$lock"); tag=$(sed -n "s/^$k\.tag = //p" "$lock"); digest=$(sed -n "s/^$k\.digest = //p" "$lock")
+    image=$(sed -n "s/^$k\.image = //p" "$lock") || exit 1; tag=$(sed -n "s/^$k\.tag = //p" "$lock") || exit 1; digest=$(sed -n "s/^$k\.digest = //p" "$lock") || exit 1
     if [ -n "$image" ] && [ -n "$tag" ] && [ -n "$digest" ]; then echo "$image:$tag@$digest"; fi
   done
-done | sort -u; exit "${PIPESTATUS[1]}") || { echo "module-rules: sort aborted (rc $?): a partial image list is not a result" >&2; exit 1; }
+done | sort -u; st=("${PIPESTATUS[@]}"); exit $((st[0] || st[1]))) || { echo "module-rules: sort aborted (rc $?): a partial image list is not a result" >&2; exit 1; }
 if [ -z "$refs" ]; then echo "module-rules: no pinned prometheus image in any lock" >&2; exit 1; fi
 
 # classify TEXT -> "network" | "permanent"
