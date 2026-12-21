@@ -5,6 +5,21 @@
 # or match a captured variable. Exit 0 clean, 1 a finding, 2 usage. Comment lines are skipped and quoted text is stripped first, as gate-hygiene does; exempt a
 # real exception with `# hygiene-ok: GREPQ-UNDER-PIPEFAIL <reason>` on the line before.
 set -uo pipefail
+# FILE... --ratchet (the flag LAST, so the reproduce line still starts `bash scripts/prepush-hygiene.sh FILE`): the same scan, minus the hits benchmarks/gate-hygiene-ratchet.tsv holds (file, rule, hash of the trimmed line), as gate-hygiene judges them.
+# The file list arrives as ARGUMENTS, never spliced into a command string (a name holding `&`, `$(...)` or a quote must stay data).
+if (( $# > 1 )) && [[ "${!#}" == "--ratchet" ]]; then
+  set -- "${@:1:$#-1}"
+  bad=0
+  while IFS= read -r l; do
+    [[ -n "$l" ]] || continue
+    f=${l%%:*}; t=${l#*: GREPQ-UNDER-PIPEFAIL: }; t=${t#"${t%%[![:space:]]*}"}
+    h=$(printf '%s\n' "$t" | git hash-object --stdin | cut -c1-12)
+    r=$(awk -F"\t" -v f="$f" -v h="$h" '$1==f && $2=="GREPQ-UNDER-PIPEFAIL" && $3==h {print 1; exit}' benchmarks/gate-hygiene-ratchet.tsv 2>/dev/null || true)
+    [[ -n "$r" ]] && continue
+    echo "$l"; bad=1
+  done < <(bash "$0" "$@" 2>/dev/null)   # no --ratchet in the child: the plain scan
+  exit "$bad"
+fi
 (( $# > 0 )) || { echo "usage: prepush-hygiene.sh FILE..." >&2; exit 2; }
 rc=0
 for f in "$@"; do

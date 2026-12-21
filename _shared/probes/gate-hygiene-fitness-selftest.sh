@@ -312,6 +312,10 @@ c_prefilter_bash_n() { gate_run "$1" "$H${nl}$BN"
   (( g_rc == 1 )) && grep -qF 'fixture.sh:3  BASH-N-AS-VALIDATION' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
 c_prefilter_prefix_assign() { gate_run "$1" "$H${nl}"'FOO=1 cmd $FOO/x'
   (( g_rc == 1 )) && grep -qF 'fixture.sh:3  PREFIX-ASSIGN-EXPAND' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_prefix_assign_name_exact() { gate_run "$1" "$H${nl}"'cid=1 cmd $cidd/x'
+  (( g_rc == 0 )) || { echo "rc=$g_rc: $g_out"; return 1; }
+  gate_run "$1" "$H${nl}"'cid=1 cmd $cid/x'
+  (( g_rc == 1 )) && grep -qF 'fixture.sh:3  PREFIX-ASSIGN-EXPAND' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
 c_set_e_read_for_the_file() { gate_run "$1" "grep a f"
   (( g_rc == 0 )) || { echo "rc=$g_rc: $g_out"; return 1; }
   gate_run "$1" "set -e${nl}grep a f"
@@ -328,7 +332,12 @@ c_marker_does_not_cross_files() { local d="$work/gr3"; mkdir -p "$d/scripts"
   g_out=$( cd "$d" && bash "$1" scripts 2>&1 ); g_rc=$?
   (( g_rc == 1 )) && grep -qF 'scripts/b.sh:4  BASH-N' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
 
-new_cases="marker_does_not_cross_files prefilter_pkill prefilter_bare_grep prefilter_grepq prefilter_bash_n prefilter_prefix_assign set_e_read_for_the_file marker_lapses_over_a_gap findings_in_the_second_file nested_flagged nested_clean_stays_clean exempt_same_line exempt_line_above exempt_exactly_one_rule exempt_exactly_one_line trailing_marker_not_next_line no_reason_is_a_finding short_reason_is_a_finding unknown_rule_is_a_finding other_rule_does_not_exempt exemptions_listed_and_counted zero_exemptions_reported marker_in_a_string_is_no_marker exempt_in_line_by_line_mode"
+# The scan must find candidates with ONLY portable grep options: `grep -Z` is --decompress on BSD grep and ugrep (the scan then saw 0
+# candidates on macOS while a trial merge held 47 real hits). The rule's own fixture shape, `if ! printf x | grep -q y` under pipefail.
+c_null_separator_portable() { gate_run "$1" "set -o pipefail${nl}"'if ! printf x | grep -q y; then echo no; fi'
+  (( g_rc == 1 )) && grep -qF 'fixture.sh:2  GREPQ-UNDER-PIPEFAIL' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+
+new_cases="null_separator_portable marker_does_not_cross_files prefilter_pkill prefilter_bare_grep prefilter_grepq prefilter_bash_n prefilter_prefix_assign set_e_read_for_the_file marker_lapses_over_a_gap findings_in_the_second_file nested_flagged nested_clean_stays_clean exempt_same_line exempt_line_above exempt_exactly_one_rule exempt_exactly_one_line trailing_marker_not_next_line no_reason_is_a_finding short_reason_is_a_finding unknown_rule_is_a_finding other_rule_does_not_exempt exemptions_listed_and_counted zero_exemptions_reported marker_in_a_string_is_no_marker exempt_in_line_by_line_mode"
 for c in $new_cases; do
   if why=$("c_$c" "$SUBJECT"); then pass "$c"; else fail "$c" "$(printf '%s' "$why" | head -3 | tr '\n' '|')"; fi
 done
@@ -342,6 +351,43 @@ if real_loc=$(loc_name C.UTF-8) || real_loc=$(loc_name en_US.UTF-8); then
   if (( rc == 0 )) && (( $(grep -c '  exempt  ' <<<"$out") == 1 )) && grep -qF '1 exemption(s)' <<<"$out"; then pass exempt_listed_once_across_rescan
   else fail exempt_listed_once_across_rescan "rc=$rc: $(tr '\n' '|' <<<"$out" | cut -c1-300)"; fi
 else printf '  skip  %-62s no UTF-8 locale installed\n' exempt_listed_once_across_rescan; skipped=$((skipped+1)); fi
+
+# --- the default scope is EVERY tracked *.sh, held to a ratchet (2026-12-21). ------------------------------------------------
+# provenance: derived -- from the 2026-12-21 finding in the subject's header: the default scope was `scripts benchmarks`, 19 of
+# the 20 master hits sat outside it, and a trial merge's 47 new hits in _shared/probes/ went unseen. Hashes are measured values
+# (git hash-object of the fixture line), so these cases are pinning: true.
+# rt_run BODY [RATCHET_ROW_MODE] -- a git fixture with ONE hit in _shared/probes/ (outside the old default), run with NO path.
+#   mode: none | row | stale | shifted. Sets g_out g_rc.
+rt_hit='produce | grep -q x && echo found'
+rt_run() {
+  local subj="$1" mode="$2" d="$work/rt" h
+  rm -rf "$d"; mkdir -p "$d/_shared/probes" "$d/benchmarks"
+  printf '%s\n' '#!/usr/bin/env bash' 'set -o pipefail' "$rt_hit" > "$d/_shared/probes/x.sh"
+  h=$(printf '%s\n' "$rt_hit" | git hash-object --stdin | cut -c1-12)
+  case "$mode" in
+    row) printf '_shared/probes/x.sh\tGREPQ-UNDER-PIPEFAIL\t%s\tpre-existing, owner approval needed to fix\n' "$h" > "$d/benchmarks/gate-hygiene-ratchet.tsv";;
+    stale) printf '%s\n' '#!/usr/bin/env bash' 'set -o pipefail' 'echo fixed' > "$d/_shared/probes/x.sh"
+      printf '_shared/probes/x.sh\tGREPQ-UNDER-PIPEFAIL\t%s\tpre-existing, owner approval needed to fix\n' "000000000000" > "$d/benchmarks/gate-hygiene-ratchet.tsv";;
+    shifted) printf '_shared/probes/x.sh\tGREPQ-UNDER-PIPEFAIL\t%s\tpre-existing, owner approval needed to fix\n' "$h" > "$d/benchmarks/gate-hygiene-ratchet.tsv"
+      printf '%s\n' '#!/usr/bin/env bash' '# a' '# b' '# c' 'set -o pipefail' "$rt_hit" > "$d/_shared/probes/x.sh";;
+  esac
+  ( cd "$d" && git init -q && git add -A ) >/dev/null 2>&1
+  g_out=$( cd "$d" && bash "$subj" 2>&1 ); g_rc=$?
+}
+c_new_hit_outside_old_scope_fails() { rt_run "$1" none
+  (( g_rc == 1 )) && grep -qF '_shared/probes/x.sh:3  GREPQ-UNDER-PIPEFAIL' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_ratcheted_hit_passes() { rt_run "$1" row
+  (( g_rc == 0 )) && grep -qF '1 pre-existing finding(s)' <<<"$g_out" && grep -qF 'clean' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_stale_ratchet_row_fails() { rt_run "$1" stale
+  (( g_rc == 1 )) && grep -qF 'stale ratchet row' <<<"$g_out" && grep -qF 'GREPQ-UNDER-PIPEFAIL' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_ratchet_survives_line_shift() { rt_run "$1" shifted
+  (( g_rc == 0 )) && grep -qF '_shared/probes/x.sh' <<<"$g_out" || (( g_rc == 0 )) || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_explicit_scan_ignores_ratchet() { rt_run "$1" row
+  g_out=$( cd "$work/rt" && bash "$1" _shared/probes 2>&1 ); g_rc=$?
+  (( g_rc == 1 )) && grep -qF 'x.sh:3  GREPQ-UNDER-PIPEFAIL' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+for c in new_hit_outside_old_scope_fails ratcheted_hit_passes stale_ratchet_row_fails ratchet_survives_line_shift explicit_scan_ignores_ratchet; do
+  if why=$("c_$c" "$SUBJECT"); then pass "$c"; else fail "$c" "$(printf '%s' "$why" | head -3 | tr '\n' '|')"; fi
+done
 
 # --- mutants of the gate. expect_red CASE NAME OLD NEW: the control copy must pass the
 # case, the mutant (OLD replaced by NEW, verified to differ) must fail it. -------------
@@ -379,9 +425,24 @@ expect_red exempt_line_above prefilter_marker_dropped 'hygiene-ok:|^[[:space:]]*
 expect_red prefilter_prefix_assign prefilter_assign_dropped "hygiene-ok:|^[[:space:]]*[A-Za-z_][A-Za-z_0-9]*=[^[:space:];&|]+[[:space:]]'" "hygiene-ok:'"
 expect_red set_e_read_for_the_file set_e_never_read "grep -lE '^[[:space:]]*set[[:space:]]+-[a-z]*e'" "grep -lE '^[[:space:]]*set[[:space:]]+-[a-z]*e_never'"
 expect_red prefilter_grepq pipefail_never_read "grep -lE '^[[:space:]]*set[[:space:]].*pipefail'" "grep -lE '^[[:space:]]*set[[:space:]].*pipefail_never'"
+expect_red null_separator_portable gnu_only_grep_Z_separator 'grep -aHn --null -E' 'grep -aHnZ -E'
 expect_red marker_lapses_over_a_gap exemption_outlives_its_line '"$n" != "$((prev_n + 1))" ]]; then ex_next=""; fi' '"$n" != "$((prev_n + 1))" ]]; then :; fi'
 expect_red marker_does_not_cross_files file_boundary_ignored '[[ "$f" != "$prev_f" || ' '[[ '
 expect_red nested_clean_stays_clean strip_ignored_on_candidates 'printf '"'"'%s\n'"'"' ${c_txt[@]+"${c_txt[@]}"} | sed "$strip_sed"' 'printf '"'"'%s\n'"'"' ${c_txt[@]+"${c_txt[@]}"} | cat'
+# the old default scope restored (scripts + benchmarks only): the outside-scope hit disappears, the case goes RED
+expect_red new_hit_outside_old_scope_fails old_default_scope_restored "done < <(git ls-files '*.sh' 2>/dev/null | sort)" "done < <(find scripts benchmarks -type f -name '*.sh' 2>/dev/null | sort)"
+# every finding treated as ratcheted: the new hit passes
+expect_red new_hit_outside_old_scope_fails ratchet_takes_everything '[[ "$RATCHET" == *$'"'"'\n'"'"'"$key"$'"'"'\n'"'"'* ]] || return 1' ':'
+# the ratchet never consulted: the held hit fails
+expect_red ratcheted_hit_passes ratchet_never_consulted 'if ratchet_take "$1" "$3" "$line"; then' 'if false; then'
+# stale rows ignored: the list could grow stale forever
+expect_red stale_ratchet_row_fails stale_rows_ignored 'if (( stale || ratchet_bad )); then' 'if (( 0 )); then'
+# a line NUMBER in the key instead of the content: a shift churns the ratchet
+expect_red ratchet_survives_line_shift key_is_line_number 'key="$1"$'"'"'\t'"'"'"$2"$'"'"'\t'"'"'"$(line_hash "$3")"' 'key="$1"$'"'"'\t'"'"'"$2"$'"'"'\t'"'"'"$(line_hash "$n")"'
+# the ratchet applied to an explicit scan too
+expect_red explicit_scan_ignores_ratchet explicit_scan_loads_ratchet 'if (( default_scope )) && [[ -r "$ratchet_file" ]]; then' 'if [[ -r "$ratchet_file" ]]; then'
+# the name matched as a substring again: `$cidd` is reported as a use of `cid`
+expect_red prefix_assign_name_exact prefix_assign_substring_match '[[ "$rest" =~ $ref_re || ' '[[ "$rest" == *"\$$var"* || '
 (( skipped == 0 )) || echo "  note: $skipped case(s) skipped explicitly above"
 
 echo "$ok ok, $failed failed"

@@ -439,6 +439,19 @@ try noshell ch_clean
 check "a push touching no shell file: allowed, the portab-files gate is skipped" "0 no" "$(rc noshell) $(has "$T/out.noshell" 'portab-files')"
 try unrel ch_clean
 check "an unrelated push (a notes file): allowed, neither new check ran" "0 no no" "$(rc unrel) $(has "$T/out.unrel" 'baseline-rows') $(has "$T/out.unrel" 'clock-stale')"
+# ---- gate-hygiene: the default scope (every tracked *.sh) held to the ratchet; explicit paths ignored both ----
+# provenance: candidate; ttl: 2027-03-21; pinning: true
+ch_gh_new() { mkdir -p _shared/lib; printf '#!/usr/bin/env bash\nset -euo pipefail\necho x | grep -q x\n' > _shared/lib/zz-gh.sh; }   # outside the old explicit paths
+ch_gh_ratcheted() { ch_gh_new; printf '_shared/lib/zz-gh.sh\tGREPQ-UNDER-PIPEFAIL\t%s\tfixture\n' "$(printf 'echo x | grep -q x\n' | git hash-object --stdin | cut -c1-12)" > benchmarks/gate-hygiene-ratchet.tsv; }
+try ghnew ch_gh_new
+check "gate-hygiene: a new grep -q under pipefail outside the old explicit paths (_shared/lib): push BLOCKED by gate-hygiene, command has no paths" "1 yes yes" "$(rc ghnew) $(has "$T/out.ghnew" 'FAIL  gate-hygiene') $(has "$T/out.ghnew" 'reproduce: bash prod-new/template/scripts/gate-hygiene-fitness.sh')"   # MUT:ghexplicit
+try ghrat ch_gh_ratcheted
+check "gate-hygiene control: the same hit held by a ratchet row: allowed, gate-hygiene and hygiene-grepq both ran and passed" "0 yes yes" "$(rc ghrat) $(has "$T/out.ghrat" 'ok    gate-hygiene') $(has "$T/out.ghrat" 'ok    hygiene-grepq')"
+# ---- hygiene-grepq takes the changed files as ARGUMENTS: a name holding `&`, `$(...)` and a quote is data, never part of the command ----
+# provenance: candidate; ttl: 2027-03-21; pinning: false
+ch_hq_name() { mkdir -p _shared/hq; printf '#!/usr/bin/env bash\nset -euo pipefail\necho x | grep -q x\n' > '_shared/hq/a&b$(touch PWNED)'"'"'q.sh'; }
+try hqname ch_hq_name
+check "a changed .sh named with & \$(touch PWNED) and a quote: hygiene-grepq runs on that exact file, flags its hit, and PWNED never appears" "1 yes yes no" "$(rc hqname) $(has "$T/out.hqname" 'FAIL  hygiene-grepq') $(has "$T/out.hqname" "a&b\$(touch PWNED)'q.sh:3") $([ -e PWNED ] || [ -e _shared/hq/PWNED ] && echo yes || echo no)"   # MUT:hqsubst
 cd "$root" || exit 2
 
 echo "$((CASES-FAILED)) ok, $FAILED failed"

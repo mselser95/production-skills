@@ -74,19 +74,36 @@
 # It has no known false positives over this template, which is the other half
 # of the bargain.
 #
-#   gate-hygiene-fitness.sh              scan scripts/ and benchmarks/
-#   gate-hygiene-fitness.sh path [...]   scan only those paths
+#   gate-hygiene-fitness.sh              scan EVERY tracked *.sh (git ls-files), judged against the RATCHET
+#   gate-hygiene-fitness.sh path [...]   scan only those paths (no ratchet: an explicit scan reports everything)
+#
+# THE DEFAULT SCOPE WAS `scripts benchmarks` until 2026-12-21. Over all tracked shell on master that is 20 GREPQ-UNDER-PIPEFAIL
+# hits, 1 in scope and 19 outside it, which is how 47 new hits in a trial merge's _shared/probes/ file went unseen. A default
+# that skips most of the repo is a scan of the wrong thing.
+#
+# THE RATCHET (benchmarks/gate-hygiene-ratchet.tsv, or $GATE_HYGIENE_RATCHET): the findings that already existed when the scope
+# widened, one row each, `file<TAB>RULE<TAB>hash<TAB>reason`. `hash` is the first 12 hex of `git hash-object` over the offending
+# line with its leading whitespace trimmed, so an unrelated edit that shifts line numbers does not churn the list. A finding with
+# no row FAILS. A row that matches no finding FAILS as stale, so the list only shrinks. Several identical lines in one file need
+# one row each. Applies to the default scope only; an absent file is an empty ratchet.
 set -uo pipefail
 [[ -z "${PROD_UNIT_ROOT:-}" || ( "$PROD_UNIT_ROOT" == /* && -d "$PROD_UNIT_ROOT" && -f "$PROD_UNIT_ROOT/production.yaml" ) ]] || { echo "PROD_UNIT_ROOT is not a unit root (no production.yaml): $PROD_UNIT_ROOT" >&2; exit 2; }
 cd "${PROD_UNIT_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}" || exit 2
 
 paths=("$@")
-[[ ${#paths[@]} -eq 0 ]] && paths=(scripts benchmarks)
-
-files=()
-while IFS= read -r f; do files+=("$f"); done < <(
-  find "${paths[@]}" -type f -name '*.sh' 2>/dev/null | sort
-)
+default_scope=0; use_find=1; files=()
+if [[ ${#paths[@]} -eq 0 ]]; then
+  default_scope=1; paths=(.)
+  if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    use_find=0
+    while IFS= read -r f; do [[ -f "$f" ]] && files+=("$f"); done < <(git ls-files '*.sh' 2>/dev/null | sort)
+  fi
+fi
+if (( use_find )); then
+  while IFS= read -r f; do files+=("$f"); done < <(
+    find "${paths[@]}" -type f -name '*.sh' 2>/dev/null | sort
+  )
+fi
 
 # ZERO INPUTS IS A FAILURE, NOT A CLEAN RUN. A scan whose file list came back
 # empty did the least work possible and would otherwise be indistinguishable
@@ -139,10 +156,30 @@ strip_tmp=""
 trap '[[ -n "$strip_tmp" ]] && rm -f "$strip_tmp"' EXIT
 # bash 3.2 (macOS) can finish and exit 0 after a SIGINT that killed only a child; exit 130 explicitly, as Linux bash does.
 trap 'exit 130' INT
+# The ratchet (default scope only). RATCHET is a newline-delimited multiset of `file<TAB>RULE<TAB>hash` keys.
+RATCHET=$'\n'; ratchet_bad=0; ratcheted=0
+ratchet_file="${GATE_HYGIENE_RATCHET:-benchmarks/gate-hygiene-ratchet.tsv}"
+if (( default_scope )) && [[ -r "$ratchet_file" ]]; then
+  while IFS=$'\t' read -r rf rr rh rreason || [[ -n "$rf" ]]; do
+    [[ -z "$rf" || "$rf" == \#* ]] && continue
+    if [[ -z "$rr" || -z "$rh" || -z "$rreason" ]]; then
+      printf '  ratchet row is not file<TAB>RULE<TAB>hash<TAB>reason: %s\n' "$rf" >&2; ratchet_bad=$((ratchet_bad+1)); continue
+    fi
+    RATCHET+="$rf"$'\t'"$rr"$'\t'"$rh"$'\n'
+  done < "$ratchet_file"
+fi
+line_hash() { local t="${1#"${1%%[![:space:]]*}"}"; printf '%s\n' "$t" | git hash-object --stdin | cut -c1-12; }
+# ratchet_take FILE RULE LINE -- consume one matching row; 0 when the finding is ratcheted.
+ratchet_take() {
+  local key; key="$1"$'\t'"$2"$'\t'"$(line_hash "$3")"
+  [[ "$RATCHET" == *$'\n'"$key"$'\n'* ]] || return 1
+  RATCHET="${RATCHET/$'\n'"$key"$'\n'/$'\n'}"
+}
 # Findings print as they are found, in file order then line order.
 report() {
   # An exemption applies to this line and this rule only (set by scan_file).
   [[ "$ex_here" == *" $3 "* ]] && return
+  if ratchet_take "$1" "$3" "$line"; then ratcheted=$((ratcheted+1)); return; fi
   if (( per_line )); then
     printf '  %s:%s  %-22s %s\n' "$1" "$2" "$3" "$4"; findings=$((findings+1))
   else
@@ -244,18 +281,20 @@ scan_line() { # f n line unquoted -- the rules, unchanged, on one candidate line
 
   [[ "$line" =~ ^[[:space:]]*# ]] && return 0
 
-  if [[ "$line" =~ $pkill_x ]]; then
+  if [[ "$line" == *pkill* && "$line" =~ $pkill_x ]]; then
     report "$f" "$n" "PKILL-X-FALSE-SUCCESS" "exits 0 having signalled nothing; kill by PID and prove /proc is gone"
   fi
 
-  if [[ "$line" =~ $prefix_assign ]]; then
+  if [[ "$line" == *=* && "$line" =~ $prefix_assign ]]; then
     var="${BASH_REMATCH[1]}"; rest="${BASH_REMATCH[2]}"
-    if [[ "$rest" == *"\$$var"* || "$rest" == *"\${$var}"* ]]; then
+    # name-exact: `$cid` is not a use of `cid` inside `$cidd`; the name ends at a non-identifier char or is written `${cid}`
+    ref_re="\\\$${var}([^A-Za-z0-9_]|\$)"
+    if [[ "$rest" =~ $ref_re || "$rest" == *"\${$var}"* ]]; then
       report "$f" "$n" "PREFIX-ASSIGN-EXPAND" "\$$var expands BEFORE the assignment applies; use: export $var=...; cmd"
     fi
   fi
 
-  if in_set "$SET_E" "$f" && [[ "$line" =~ ^[[:space:]]*grep[[:space:]] ]] \
+  if [[ "$line" == *grep* ]] && in_set "$SET_E" "$f" && [[ "$line" =~ ^[[:space:]]*grep[[:space:]] ]] \
      && [[ ! "$line" =~ $guarded ]]; then
     report "$f" "$n" "BARE-GREP-UNDER-SET-E" "no-match exit 1 is the PASSING case; terminate it explicitly (|| true) and check the count"
   fi
@@ -263,11 +302,11 @@ scan_line() { # f n line unquoted -- the rules, unchanged, on one candidate line
   if (( ! strip_ok )); then
     unquoted=$(printf '%s' "$line" | sed "$strip_sed")
   fi
-  if in_set "$PIPEF" "$f" && [[ "$unquoted" =~ $grepq_pipe ]]; then
+  if [[ "$unquoted" == *"|"* ]] && in_set "$PIPEF" "$f" && [[ "$unquoted" =~ $grepq_pipe ]]; then
     report "$f" "$n" "GREPQ-UNDER-PIPEFAIL" "grep -q kills the writer with SIGPIPE (141); pipefail turns the MATCH into a false. Capture the output and match the variable"
   fi
 
-  if [[ "$line" =~ (^|[\;\&\|\(]|if|then|\!)[[:space:]]*bash[[:space:]]+-n[[:space:]] ]]; then
+  if [[ "$line" == *bash* && "$line" =~ (^|[\;\&\|\(]|if|then|\!)[[:space:]]*bash[[:space:]]+-n[[:space:]] ]]; then
     report "$f" "$n" "BASH-N-AS-VALIDATION" "parses and executes nothing; run the gate, then break what it guards and watch it go red"
   fi
 }
@@ -283,6 +322,17 @@ for i in "${!c_file[@]}"; do
 done
 
 
+stale=0
+while IFS=$'\t' read -r rf rr rh; do
+  [[ -z "$rf" ]] && continue
+  printf '  stale ratchet row (no finding matches it any more; delete it): %s  %s  %s\n' "$rf" "$rr" "$rh"; stale=$((stale+1))
+done <<<"$RATCHET"
+(( ratcheted )) && printf 'gate-hygiene-fitness: %d pre-existing finding(s) held by %s (owner approval needed to fix).\n' "$ratcheted" "$ratchet_file"
+
+if (( stale || ratchet_bad )); then
+  printf 'gate-hygiene-fitness: %d stale and %d malformed ratchet row(s); the ratchet only shrinks.\n' "$stale" "$ratchet_bad" >&2
+  exit 1
+fi
 if (( findings )); then
   printf 'gate-hygiene-fitness: %d finding(s) across %d shell file(s), %d exemption(s).\n' "$findings" "${#files[@]}" "$exempts" >&2
   printf 'Each is a shape measured reporting SUCCESS while doing nothing (see _shared/preamble.md §4b).\n' >&2
