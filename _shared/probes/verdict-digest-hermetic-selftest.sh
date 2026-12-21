@@ -7,7 +7,8 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 vd="${VD_UNDER_TEST:-$here/../hooks/tests/verdict-digest.py}"
 hook="$here/../hooks/destructive-guard.py"; golden="$here/../hooks/tests/verdict-digests.tsv"
 for f in "$vd" "$hook" "$golden"; do [[ -f "$f" ]] || { echo "verdict-digest-hermetic selftest: missing $f"; exit 1; }; done
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/vdh-selftest.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
+probe=""
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/vdh-selftest.XXXXXX")"; trap 'rm -rf "$tmp" ${probe:+"$probe"}' EXIT
 # Every run below (cases AND mutants) writes its scratch under $tmp via VD_TMPDIR, so /tmp is never touched, except the
 # one clean real-default case, which only runs against the unmutated script. A final check proves no vd.* appeared in /tmp.
 vdlist() { find -H /tmp -mindepth 1 -maxdepth 1 -name 'vd.*' 2>/dev/null | sed 's|^/tmp/||' | sort; }
@@ -18,9 +19,9 @@ ok()   { pass=$((pass+1)); printf '  ok    %s\n' "$1"; }
 fail() { bad=$((bad+1)); printf '  FAIL  %s\n' "$1"; }
 # Sanity: vdlist must SEE a real vd.* entry in /tmp (macOS /tmp is a symlink; a plain `find /tmp` lists nothing, which
 # would make the final hermeticity check vacuous).
-probe="/tmp/vd.sanity.$$"; : > "$probe"
-if vdlist | grep -qx "vd.sanity.$$"; then ok "vdlist sees a real vd.* entry in /tmp (the hermeticity check is not vacuous)"; else fail "vdlist is blind to /tmp/vd.* (symlinked /tmp?): the hermeticity check would be vacuous"; fi
-rm -f "$probe"
+probe="$(mktemp /tmp/vd.sanity.XXXXXX)" || exit 1
+if vdlist | grep -qxF "${probe##*/}"; then ok "vdlist sees a real vd.* entry in /tmp (the hermeticity check is not vacuous)"; else fail "vdlist is blind to /tmp/vd.* (symlinked /tmp?): the hermeticity check would be vacuous"; fi
+rm -f "$probe"; probe=""
 mkdir -p "$tmp/c1" "$tmp/c2/deep/er"
 a=$(cd "$tmp/c1" && python3 -I "$vd" "$hook" fxrel 2>&1)             # relative fixture dir, cwd one
 b=$(cd "$tmp/c2/deep/er" && python3 -I "$vd" "$hook" "$tmp/abs" 2>&1) # absolute fixture dir, another cwd
