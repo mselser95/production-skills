@@ -11,6 +11,12 @@
 #   lint        the CI-PINNED shellcheck (version read from .github/workflows/pr.yaml `ver=vX.Y.Z`), `-x -S warning`
 #               (what scripts/lint-parallel.sh runs), ONE FILE PER CALL, over the .sh files changed in BASE..HEAD
 #
+#   preflight   NOT in the default set (train.sh runs it ONCE, at the END, via --only preflight): `scripts/land-lock.sh
+#               --refresh-only` of the tree, i.e. the very stale-suite list and run-suite refresh `land-lock.sh --refresh` runs
+#               before a push, with no lock, no merge and no push. Per merge the cheap gates above are enough; this one runs every
+#               suite the guard would demand at the final tip (bash4-scan, shell-diff, pinned-tool-lint ... the train's gates never ran).
+#               A tree without scripts/land-lock.sh prints that and is ok (nothing to run); one that has it WITHOUT --refresh-only FAILs.
+#
 # The pinned binary is looked up in $TRAIN_SHELLCHECK, then `shellcheck` on PATH, then
 # $HOME/.cache/production-skills/shellcheck-<ver>/shellcheck; the first whose `--version` is the pin wins. NONE falls back to
 # another version: a 0.11 that is clean says nothing about 0.10, so the gate FAILS loudly and prints how to get the pin.
@@ -109,6 +115,19 @@ gate_baseline() {
   return $rc
 }
 baseline_rows() { awk -F'|' '/^\| `[^`]+` \| [0-9]+ \|[ ]*$/ { s=$2; c=$3; gsub(/^ +`|` +$/,"",s); gsub(/ /,"",c); print s "\t" c }'; }
+gate_preflight() {
+  local ll="scripts/land-lock.sh" out rc
+  if [[ ! -f "$ll" ]]; then echo "$ll is absent in this tree: the landing preflight was NOT run"; return 0; fi
+  grep -q -- '--refresh-only' "$ll" || { echo "$ll has no --refresh-only: the landing preflight cannot run"; return 1; }
+  out="$(mktemp)"
+  bash "$ll" --refresh-only > "$out" 2>&1; rc=$?   # MUT:preflightcall
+  if [[ $rc -ne 0 ]]; then
+    grep -E 'land-lock: (REFUSED|preflight refresh)' "$out" | tail -n 3
+    grep -E 'FAIL' "$out" | tail -n 30
+  else grep -E 'land-lock: preflight' "$out" | tail -n 1; fi
+  rm -f "$out"
+  return $rc
+}
 gate_shellcheck() {
   local ver bin="" c v
   ver="$(pin_version)"
@@ -142,7 +161,7 @@ gate_shellcheck() {
 fails=0
 IFS=, read -r -a gates <<< "$only"
 for g in "${gates[@]}"; do
-  case "$g" in counts|registries|weights|baseline|shellcheck) ;; *) echo "train-gates: unknown gate '$g'" >&2; exit 2 ;; esac
+  case "$g" in counts|registries|weights|baseline|shellcheck|preflight) ;; *) echo "train-gates: unknown gate '$g'" >&2; exit 2 ;; esac
   log="$(mktemp)"; start=$SECONDS
   "gate_$g" > "$log" 2>&1; rc=$?
   el=$((SECONDS - start))

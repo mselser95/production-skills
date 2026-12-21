@@ -140,6 +140,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `integration-train-b-selftest.sh` | 89 |
 | `integration-train-c-selftest.sh` | 578 |
 | `land-lock-selftest.sh` | 78 |
+| `land-lock-refresh-only-selftest.sh` | 14 |
 | `landing-throughput-selftest.sh` | 7 |
 | `lint-parallel-selftest.sh` | 63 |
 | `module-rules-test-selftest.sh` | 50 |
@@ -176,7 +177,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `tool-pins-check-selftest.sh` | 34 |
 | `token-report-selftest.sh` | 20 |
 | `train-gates-selftest.sh` | 27 |
-| `train-selftest.sh` | 35 |
+| `train-selftest.sh` | 46 |
 | `undefined-helper-check-selftest.sh` | 19 |
 | `validate-demo-selftest.sh` | 6 |
 | `validate-findings-selftest.sh` | 46 |

@@ -240,5 +240,77 @@ for g in counts golden; do
   fi
 done
 
+# ---- 9: the final-tip landing preflight (land-lock.sh --refresh-only), run ONCE at the end of the train
+# fixture: the REAL land-lock.sh in the master of a second repo, with a stub guard (lists needs-<s> without a stamp) and a stub run-suite
+# (a fail-<s> file makes it print a FAIL line and fail); a push shim proves the train's preflight never pushes.
+cp "$here/../land-lock.sh" "$tmp/tools/land-lock.sh"
+cat > "$tmp/tools/guard.sh" <<'G'
+#!/usr/bin/env bash
+case "${1:-}" in --list-stale) for f in needs-*; do [[ -e "$f" ]] || continue; s="${f#needs-}"; [[ -e "$STUB_STAMPS/$s" ]] || printf 'stale\t%s\n' "$s"; done ;; esac
+exit 0
+G
+cat > "$tmp/tools/runsuite.sh" <<'R'
+#!/usr/bin/env bash
+echo "$1" >> "$STUB_RUNS"
+if [[ -e "fail-$1" ]]; then echo "FAIL case 2 of $1: planted"; exit 1; fi
+touch "$STUB_STAMPS/$1"
+R
+mkdir -p "$tmp/shim9"; printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "$GITSHIM_LOG"\nexec "%s" "$@"\n' "$(command -v git)" > "$tmp/shim9/git"; chmod +x "$tmp/shim9/git"
+d9="$tmp/r9"; mkrepo "$d9"; cp "$tmp/tools/land-lock.sh" "$d9/scripts/"; : > "$d9/needs-sx"
+git -C "$d9" add -A && git -C "$d9" commit -q -m "land-lock + a suite the guard wants"
+d="$d9"; branch "$d" p1; addsuite "$d" c-selftest.sh 5; bump "$d" 3; p1="$(commitall "$d" p1)"
+git -C "$d" checkout -q -b p2 master; addsuite "$d" d-selftest.sh 6; bump "$d" 3; p2="$(commitall "$d" p2)"
+git -C "$d" checkout -q -b pf master; : > "$d/fail-sx"; pf="$(commitall "$d" planted-failing-suite)"
+git -C "$d" checkout -q master
+printf 'p1%s%s\np2%s%s\n' "$T" "$p1" "$T" "$p2" > "$tmp/m9.tsv"
+printf 'p1%s%s\npf%s%s\np2%s%s\n' "$T" "$p1" "$T" "$pf" "$T" "$p2" > "$tmp/m9f.tsv"
+run9() { # run9 SCRIPT MANIFEST ONLY : in repo d9; the stubs are wired through the environment
+  local sc="$1" mf="$2" on="$3"; : > "$tmp/runs9"; : > "$tmp/gitlog9"; rm -rf "$tmp/stamps9"; mkdir -p "$tmp/stamps9"
+  (cd "$d9" && PATH="$tmp/shim9:$PATH" GITSHIM_LOG="$tmp/gitlog9" STUB_STAMPS="$tmp/stamps9" STUB_RUNS="$tmp/runs9" LAND_LOCK_DIR="$tmp/ll9" \
+     LAND_LOCK_GUARD="$tmp/tools/guard.sh" LAND_LOCK_RUN_SUITE="$tmp/tools/runsuite.sh" bash "$sc" --base master --dir "$tmp/run.$$" --only "$on" "$mf" 2>&1)
+}
+ONLY9="counts,baseline,preflight"
+# a) two clean rows: the preflight runs once, at the end, the suite is refreshed, no push, no lock
+out="$(run9 "$script" "$tmp/m9.tsv" "$ONLY9")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"no remote was touched"* ]] && pass || fail "9a: a clean train with the preflight did not pass: rc=$rc $out"
+[[ "$(cat "$tmp/runs9")" == sx ]] && pass || fail "9a: the preflight did not run the stale suite exactly once: $(paste -sd, "$tmp/runs9")"
+[[ "$out" == *"preflight: "* ]] && pass || fail "9a: no preflight line in the output: $out"
+[[ "$(grep -cE '(^| )push( |$)' "$tmp/gitlog9")" -eq 0 && ! -e "$tmp/ll9/land.lock" ]] && pass || fail "9a: the preflight pushed or took the lock"
+cleanrun
+# b) a planted failing suite (a row whose tree makes the suite fail) stops the train, naming the suite and its FAIL line
+out="$(run9 "$script" "$tmp/m9f.tsv" "$ONLY9")"; rc=$?
+[[ $rc -eq 1 && "$out" == *STOP*preflight* && "$out" == *"refresh of sx failed"* && "$out" == *"FAIL case 2 of sx: planted"* ]] && pass || fail "9b: a failing suite did not stop the train naming it: rc=$rc $out"
+[[ "$(grep -cE '(^| )push( |$)' "$tmp/gitlog9")" -eq 0 ]] && pass || fail "9b: the failing preflight pushed"
+cleanrun
+# c) the preflight is a final step: without it in --only nothing runs it; the per-merge gates never run it
+out="$(run9 "$script" "$tmp/m9.tsv" "counts,baseline")"; rc=$?
+[[ $rc -eq 0 && ! -s "$tmp/runs9" ]] && pass || fail "9c: the preflight ran although --only left it out: rc=$rc runs=$(paste -sd, "$tmp/runs9")"
+cleanrun
+# d) a tree without land-lock.sh: said out loud, not a failure
+d="$tmp/r"; ONLY="$ONLY9"; out="$(run "$script" "$tmp/m1.tsv" 2>&1)"; rc=$?; ONLY="counts,baseline"
+[[ $rc -eq 0 && "$out" == *"preflight: "*"absent in this tree"* ]] && pass || fail "9d: a train on a tree without land-lock.sh did not say so and pass: rc=$rc $out"
+cleanrun
+# e) MUTATION: the final step removed -> the planted failing suite no longer stops the train (RED)
+mutscripts; sed 's#^if \[\[ -z "\$only" || ",\$only," == \*,preflight,\* \]\]; then#if false; then#' "$script" > "$tmp/mut/train.sh"
+if cmp -s "$script" "$tmp/mut/train.sh"; then fail "9e: the mutation did not change train.sh"; else
+  out="$(run9 "$tmp/mut/train.sh" "$tmp/m9f.tsv" "$ONLY9")"; rc=$?
+  [[ $rc -ne 1 || "$out" != *"refresh of sx failed"* ]] && pass || fail "9e: without the final step the failing suite still stops the train (it cannot go RED)"
+  cleanrun
+fi
+# f) MUTATION: the gate swallows land-lock's exit code -> the planted failing suite no longer stops the train (RED)
+mutscripts; sed 's#2>&1; rc=\$?   \# MUT:preflightcall#2>\&1; rc=0#' "$trusted/train-gates.sh" > "$tmp/mut/train-gates.sh"
+if cmp -s "$trusted/train-gates.sh" "$tmp/mut/train-gates.sh"; then fail "9f: the mutation did not change train-gates.sh"; else
+  out="$(run9 "$tmp/mut/train.sh" "$tmp/m9f.tsv" "$ONLY9")"; rc=$?
+  [[ $rc -eq 0 ]] && pass || fail "9f: with the exit code swallowed the failing suite still stops the train (it cannot go RED): rc=$rc"
+  cleanrun
+fi
+# g) MUTATION: land-lock.sh in the tree run WITHOUT --refresh-only (the train would take the lock path) -> case a RED
+mutscripts; sed 's#bash "\$ll" --refresh-only#bash "$ll" true#' "$trusted/train-gates.sh" > "$tmp/mut/train-gates.sh"
+if cmp -s "$trusted/train-gates.sh" "$tmp/mut/train-gates.sh"; then fail "9g: the mutation did not change train-gates.sh"; else
+  out="$(run9 "$tmp/mut/train.sh" "$tmp/m9.tsv" "$ONLY9")"
+  [[ ! -s "$tmp/runs9" ]] && pass || fail "9g: without --refresh-only the stale suite still ran (it cannot go RED)"
+  cleanrun
+fi
+
 printf '%s ok, %s failed\n' "$ok" "$bad"
 [[ $bad -eq 0 ]]

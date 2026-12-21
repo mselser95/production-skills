@@ -61,6 +61,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ -n "$manifest" && -f "$manifest" ]] || usage
+# per-merge gates: --only minus `preflight` (that one runs once, at the end)
+merge_only="$(printf '%s' "$only" | tr ',' '\n' | grep -vx preflight | paste -sd, -)"
 [[ -f "$here/train-gates.sh" ]] || { echo "train.sh: $here/train-gates.sh is missing" >&2; exit 2; }
 git rev-parse --git-dir >/dev/null 2>&1 || { echo "train.sh: run it inside the repository" >&2; exit 2; }
 git rev-parse --verify -q "$base^{commit}" >/dev/null || { echo "train.sh: base '$base' is not a commit" >&2; exit 2; }
@@ -320,7 +322,7 @@ EOF
 
   warn_helpers "$prev"
   gargs=("$prev" HEAD)
-  [[ -z "$only" ]] || gargs+=(--only "$only")
+  [[ -z "$merge_only" ]] || gargs+=(--only "$merge_only")
   [[ -z "$unpin" ]] || gargs+=(--shellcheck-unpinned "$unpin")
   glog="$dir/gates.log"
   (cd "$wt" && bash "$gates_sh" "${gargs[@]}") > "$glog" 2>&1; grc=$?
@@ -332,6 +334,18 @@ EOF
   add_row "$i"$'\t'"$name"$'\t'"$short"$'\t'"$res"$'\t'"${auto:--}"$'\t'"ok"$'\t'"$((SECONDS - t0))"
   prev="$(git_wt rev-parse HEAD)"
 done
+
+# the END of the train: the landing preflight (land-lock.sh --refresh-only) on the final tip, once, no lock, no push
+if [[ -z "$only" || ",$only," == *,preflight,* ]]; then
+  glog="$dir/preflight.log"
+  (cd "$wt" && bash "$gates_sh" "$prev" HEAD --only preflight) > "$glog" 2>&1; grc=$?
+  if [[ $grc -ne 0 ]]; then
+    add_row "final"$'\t'"preflight"$'\t'"${prev:0:8}"$'\t'"-"$'\t'"-"$'\t'"FAIL"$'\t'"$SECONDS"
+    grep -E '^(FAIL|     )' "$glog" | head -n 30 | sed 's/^/  gate: /'
+    stop "the landing preflight (land-lock.sh --refresh-only) failed on the final tip"
+  fi
+  sed 's/^/preflight: /' "$glog" | head -n 3
+fi
 
 print_table
 echo "train: ${#names[@]} row(s) merged, tip $(git_wt rev-parse --short=12 HEAD); no remote was touched"
