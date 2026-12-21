@@ -76,6 +76,7 @@ mut() { # <name> <sed expr> <fixture 0=flagged 1=clean>
   sed "$2" "$probe" >"$tmp/mut.py"; cmp -s "$probe" "$tmp/mut.py" && { fail "mutant $1: the patch did not apply"; return; }
   mk; if [[ "$3" == flagged ]]; then printf 'printf "#!/bin/sh\\necho ok\\n" >"$d/gh"\n' | put; else printf 'printf "#!/bin/sh\\nexit 3\\n" >"$d/gh"\n' | put; fi
   run_probe "$tmp/mut.py" --root "$tmp/t"
+  { [[ "$3" == flagged && $rc -eq 0 ]] || [[ "$3" == clean && $rc -eq 1 ]]; } && echo "MUTATION-RED: $1"
   if [[ "$3" == flagged && $rc -eq 0 ]] || [[ "$3" == clean && $rc -eq 1 ]]; then pass "mutant $1 is RED (the verdict flipped on its fixture)"; else fail "mutant $1 survived" "rc=$rc"; fi
 }
 mut "every stub passes (FAIL.search always true)" 's/if FAIL.search(body):/if True:/' flagged
@@ -98,6 +99,7 @@ if command -v gh >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
   sed 's/echo unknown; return 3/echo success; return 0/' "$here/scripts/ci-status.sh" >"$tmp/cs-mut.sh"
   if cmp -s "$here/scripts/ci-status.sh" "$tmp/cs-mut.sh"; then fail "mutant ci-status: the patch did not apply"
   else gh_refused "$tmp/cs-mut.sh"; if gh_holds; then fail "mutant ci-status survived: a failed fetch reported as success went unseen"; else pass "mutant ci-status (a failed fetch reads success) is RED through the real gh"; fi; fi
+  ! gh_holds && echo "MUTATION-RED: ci-status-failed-fetch-reads-success"
 else echo "skip real-gh contract: gh or git not on PATH (CI has both)"; fi
 
 # ---- contract: the REAL curl through grype-db-pin.sh (a refused download must abort, leave no marker, never reach grype)

@@ -88,6 +88,7 @@ mutant() { # <name> <sed expr> <fixture sed> <fixture needs git base 0|1>
   run "$chk" --base HEAD; local orig=$rc
   sed -e "$2" "$chk" >"$tmp/mut.py"
   out="$(python3 -I -B "$tmp/mut.py" --root "$tmp/t" --base HEAD 2>&1)"; local m=$?
+  [[ "$orig" == 1 && "$m" == 0 ]] && echo "MUTATION-RED: $1"
   if [[ "$orig" == 1 && "$m" == 0 ]]; then pass "mutant $1: original RED, mutant GREEN"; else fail "mutant $1" "original rc=$orig mutant rc=$m"; fi
 }
 mutant "edit-check" 's/if cur\[j\] != bl:/if False:/' 's/KEEP/REJECT/' 1

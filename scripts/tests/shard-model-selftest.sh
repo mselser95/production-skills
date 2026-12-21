@@ -126,7 +126,9 @@ check "make: pr.yaml carries a numeric EVIDENCE_SHARDS" yes "$([ -n "$ci_shards"
 check "make: shard-plan-check plans pr.yaml's EVIDENCE_SHARDS ($ci_shards) even with N=3 on the command line" "$ci_shards" "$(plan_n)"
 sed 's/--shard-plan \$(SHARDS)/--shard-plan $(or $(N),32)/; $a\
 N ?= 3' "$here/Makefile" > "$tmp/Makefile.mut"
+_o=$ok
 check "mutation: shard-plan-check reading \$(N) (N ?= 3) plans 3 shards, not CI's -> RED" 3 "$(plan_n x "$tmp/Makefile.mut")"
+[ "$ok" -gt "$_o" ] && echo "MUTATION-RED: plan-reads-N"
 
 # ---- the extrapolation guard (p305): a model fitted at one shard count N does not hold at another (32-shard fit: 108 s predicted at 16, 244 s measured) ----
 sed 's/^# m$/# m\n# fitted-shards: 32..32/' "$tmp/hand.model" > "$tmp/ranged.model"
@@ -153,20 +155,32 @@ mut() { # mut NAME SED-EXPR  -> prints RED when the pr() case differs from the g
   if cmp -s "$sm" "$tmp/mut-$1.py"; then echo "NOOP"; return; fi
   [ "$(pr "$tmp/mut-$1.py" | sed -n '1,2p' | tr '\n' ' ')" != "$(pr | sed -n '1,2p' | tr '\n' ' ')" ] && echo RED || echo GREEN
 }
+_o=$ok
 check "mutation: dropping the overhead term (+ c) makes predict RED" RED "$(mut overhead 's/ + model\["c"\]$/ + 0/')"
+[ "$ok" -gt "$_o" ] && echo "MUTATION-RED: drop-overhead"
+_o=$ok
 check "mutation: dropping the tail term (b * max) makes predict RED" RED "$(mut tail 's/ + model\["b"\] \* max(ws)//')"
+[ "$ok" -gt "$_o" ] && echo "MUTATION-RED: drop-tail"
+_o=$ok
 check "mutation: dropping the sum term makes predict RED" RED "$(mut sum 's/return model\["a"\] \* sum(ws) + /return /')"
+[ "$ok" -gt "$_o" ] && echo "MUTATION-RED: drop-sum"
 sed 's/if bad:/if False:/' "$sm" > "$tmp/mut-budget.py"
 py "$tmp/mut-budget.py" check "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "$tmp/tight.model" --debt "$tmp/nodebt.tsv" >/dev/null 2>&1; rc=$?
+_o=$ok
 check "mutation: a check that ignores the budget passes the tight model (exit 0), the real one is exit 1 -> RED" 0 "$rc"
+[ "$ok" -gt "$_o" ] && echo "MUTATION-RED: check-ignores-budget"
 sed 's/ + model\["c"\]$/ + 0/' "$sm" > "$tmp/mut-fitc.py"
 printf '0\tx/big.sh\n' > "$tmp/one.plan"
+_o=$ok
 check "mutation: the overhead-less model under-predicts the real plan (check would pass what the good model fails)" "differs" "$([ "$(py "$tmp/mut-fitc.py" predict "$tmp/real.plan" --weights "$here/benchmarks/selftest-weights.tsv" --model "$here/benchmarks/shard-model.tsv" | tail -n 1 | cut -f2)" != "$(py "$sm" predict "$tmp/real.plan" | tail -n 1 | cut -f2)" ] && echo differs || echo same)"
+[ "$ok" -gt "$_o" ] && echo "MUTATION-RED: overhead-less-underpredicts"
 
 sed 's/^    if "n_min" not in model or n_shards == 0:$/    if True:/' "$sm" > "$tmp/mut-guard.py"
 cmp -s "$sm" "$tmp/mut-guard.py" && check "mutation: guard sed is a NOOP" differs same
 py "$tmp/mut-guard.py" predict "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "$tmp/ranged.model" >/dev/null 2>"$tmp/g.err"
+_o=$ok
 check "mutation: a guard that never fires (no warning at an unseen N) leaves the stderr empty, the real one warns -> RED" 0 "$(grep -c EXTRAPOLATION "$tmp/g.err")"
+[ "$ok" -gt "$_o" ] && echo "MUTATION-RED: guard-never-fires"
 # ---- p315: the fitted weight SUMS, the makespan floor + queue term, the fit date (cards ci-model-fitted-range-gate, ci-shard-count-queue-and-makespan-floor, ci-model-refit-window-and-variance) ----
 # hand plan: shard 0 predicts 65.0 s (sum 60), shard 1 predicts 42.5 s (sum 30). Slack is 25%: a fitted-sum of 60..60 accepts 45..75, so shard 1 (30) is outside.
 sed 's/^# m$/# m\n# fitted-sum: 60..60/' "$tmp/hand.model" > "$tmp/sum.model"
@@ -210,19 +224,29 @@ check "stale: with no --reweigh-date the day comes from the weights file's newes
 # ---- mutations, one per feature: each must turn its case RED ----
 sed 's/^    if "sum_min" not in model or not sums:$/    if True:/' "$sm" > "$tmp/mut-sum.py"
 cmp -s "$sm" "$tmp/mut-sum.py" && check "mutation: sum guard sed is a NOOP" differs same
+_o=$ok
 check "mutation: a sum guard that never fires leaves 0 SUM RANGE warnings where the real one prints 1 -> RED" 0 "$(py "$tmp/mut-sum.py" predict "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "$tmp/sum.model" 2>&1 >/dev/null | grep -c 'SUM RANGE')"
+[ "$ok" -gt "$_o" ] && echo "MUTATION-RED: sum-guard-never-fires"
 sed 's/^    floor = max(sum(preds) \/ granted, max(preds))$/    floor = 0.0/' "$sm" > "$tmp/mut-floor.py"
 cmp -s "$sm" "$tmp/mut-floor.py" && check "mutation: floor sed is a NOOP" differs same
+_o=$ok
 check "mutation: a run floor of 0 (no work/slots, no longest shard) changes the run line -> RED" "differs" "$([ "$(runline "$tmp/mut-floor.py")" != "$(runline)" ] && echo differs || echo same)"
+[ "$ok" -gt "$_o" ] && echo "MUTATION-RED: run-floor-zero"
 sed 's/^        queue = max(queue, t)$/        pass/' "$sm" > "$tmp/mut-queue.py"
 cmp -s "$sm" "$tmp/mut-queue.py" && check "mutation: queue sed is a NOOP" differs same
+_o=$ok
 check "mutation: a model with no queue term reports 0.0 where the real one says 65.0 on one slot -> RED" "differs" "$([ "$(runline "$tmp/mut-queue.py" '--slots 1')" != "$(runline "$sm" '--slots 1')" ] && echo differs || echo same)"
+[ "$ok" -gt "$_o" ] && echo "MUTATION-RED: no-queue-term"
 sed 's/^    return sum(ws) \/ POOL + model\["c"\]$/    return 0.0/' "$sm" > "$tmp/mut-pool.py"
 cmp -s "$sm" "$tmp/mut-pool.py" && check "mutation: pool-floor sed is a NOOP" differs same
 printf '0\tx/big.sh\n0\tx/mid.sh\n' | py "$tmp/mut-pool.py" predict - --weights "$tmp/hand.weights" --model "$tmp/pool.model" 2>&1 | head -n 1 > "$tmp/pool.mut"
+_o=$ok
 check "mutation: a pool floor of 0 leaves the model's 6.0 s where the real floor says 20.0 s -> RED" "0	60	40	6.0" "$(cat "$tmp/pool.mut")"
+[ "$ok" -gt "$_o" ] && echo "MUTATION-RED: pool-floor-zero"
 sed 's/^    if "fitted" not in model or not reweighed or reweighed <= model\["fitted"\]:$/    if True:/' "$sm" > "$tmp/mut-stale.py"
 cmp -s "$sm" "$tmp/mut-stale.py" && check "mutation: stale sed is a NOOP" differs same
+_o=$ok
 check "mutation: a stale check that never fires prints 0 STALE FIT lines for a reweigh the day after the fit (the real one prints 1) -> RED" 0 "$(py "$tmp/mut-stale.py" predict "$tmp/hand.plan" --weights "$tmp/hand.weights" --model "$tmp/dated.model" --reweigh-date 2026-12-02 2>&1 >/dev/null | grep -c STALE)"
+[ "$ok" -gt "$_o" ] && echo "MUTATION-RED: stale-never-fires"
 echo "shard-model-selftest: $ok ok, $bad failed"
 [ "$bad" -eq 0 ]

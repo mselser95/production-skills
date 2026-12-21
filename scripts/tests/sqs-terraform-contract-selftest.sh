@@ -38,6 +38,7 @@ cmp -s "$out" "$sqs/sqs/terraform/queues.auto.tfvars.json" && ok "committed sqs/
 awk '!d && /visibility_timeout_seconds: *[0-9]+/ { sub(/visibility_timeout_seconds: *[0-9]+/, "visibility_timeout_seconds: 61"); d = 1 } { print }' "$sqs/sqs/queues.yaml" >"$tmp/mut.yaml"
 cmp -s "$tmp/mut.yaml" "$sqs/sqs/queues.yaml" && { echo "sqs-contract: mutation did not change queues.yaml"; exit 2; }
 if render "$tmp/mut.yaml" "$tmp/mut" && ! cmp -s "$tmp/mut/terraform/queues.auto.tfvars.json" "$fix"; then
+  echo "MUTATION-RED: visibility-timeout-changed"
   ok "mutant (visibility_timeout_seconds changed) renders differently from the fixture: compare goes RED"
 else ko "mutant output still equals the fixture: the compare is vacuous"; fi
 echo "sqs-terraform-contract selftest: $n_ok ok, $n_ko failed"

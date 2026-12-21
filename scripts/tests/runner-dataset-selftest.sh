@@ -64,8 +64,12 @@ a=s.replace('if (run, sh) in keys:  # IDEMPOTENCE', 'if False:  # IDEMPOTENCE')
 b=s.replace('rn = read_runner(os.path.join(d, \"runner-%s.tsv\" % sh))', 'rn = read_runner(os.path.join(d, \"runner-%s.tsv\" % sh)) or (\"unknown\", 1000)')
 assert a!=s and b!=s
 open(sys.argv[2],'w').write(a); open(sys.argv[3],'w').write(b)" "$RD" "$T/m-nodup.py" "$T/m-invent.py"; check "both mutants were applied to the script" $?
+_mf=$fail
 RUNNER_DATASET="$T/m-nodup.py" RUNNER_DATASET_INNER=1 bash "${BASH_SOURCE[0]}" >/dev/null 2>&1; [[ $? != 0 ]]; check "MUTANT idempotence dropped -> duplicate rows -> RED" $?
+[[ $fail == "$_mf" ]] && echo "MUTATION-RED: idempotence-dropped"
+_mf=$fail
 RUNNER_DATASET="$T/m-invent.py" RUNNER_DATASET_INNER=1 bash "${BASH_SOURCE[0]}" >/dev/null 2>&1; [[ $? != 0 ]]; check "MUTANT invented calib value for a missing runner.tsv -> RED" $?
+[[ $fail == "$_mf" ]] && echo "MUTATION-RED: invented-calib-value"
 
 echo "runner-dataset-selftest: $n cases, $fail failed"
 exit $((fail > 0))
