@@ -72,6 +72,7 @@ scripts/tests/ci-mutation-shard-selftest.sh	.
 scripts/tests/citation-check-selftest.sh	.
 scripts/tests/pipeline-lint-selftest.sh	.
 scripts/tests/tool-pins-check-selftest.sh	.
+scripts/tests/train-gates-selftest.sh	.
 scripts/tests/undefined-helper-check-selftest.sh	.	tool:ln
 scripts/tests/zizmor-check-selftest.sh	.
 scripts/tests/assemble-parity-selftest.sh	.

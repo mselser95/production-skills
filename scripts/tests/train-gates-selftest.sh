@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# train-gates-selftest.sh -- scripts/train-gates.sh on fixture repos (never the real tree):
+#   a changed file with SC2034 is FAIL; a clean change is ok; an SC2034 file NOT in BASE..HEAD is not linted; a missing shellcheck,
+#   and a shellcheck of another version than the CI pin, are loud failures with the how-to-get text (no silent fallback);
+#   a duplicate row in the mutation baseline is FAIL; and a copy of the script with the shellcheck gate skipped (the mutation)
+#   passes the SC2034 fixture, which proves the FAIL comes from the gate. The pinned binary is stood in by a wrapper that reports
+#   the pin and delegates to the shellcheck on PATH (the check needs a shellcheck to exist; its version is not the point here).
+#   Ends with "N ok".
+set -uo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+script="$here/../train-gates.sh"
+real_sc="$(command -v shellcheck || true)"
+[[ -n "$real_sc" ]] || { echo "train-gates-selftest: needs a shellcheck on PATH to delegate to" >&2; exit 2; }
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+ok=0 bad=0
+pass() { ok=$((ok + 1)); }
+fail() { printf 'FAIL %s\n' "$1"; bad=$((bad + 1)); }
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+
+# stub VERSION OUT: a shellcheck that reports VERSION and otherwise runs the real one
+stub() { printf '#!/bin/sh\nif [ "$1" = --version ]; then printf "ShellCheck\\nversion: %s\\n"; exit 0; fi\nexec "%s" "$@"\n' "$1" "$real_sc" > "$2"; chmod +x "$2"; }
+stub 0.10.0 "$tmp/sc-pin"; stub 0.11.0 "$tmp/sc-other"
+
+mkfix() { # mkfix DIR : a repo with the script, the pin and a baseline table; one commit
+  local d="$1"
+  rm -rf "$d"; mkdir -p "$d/scripts" "$d/.github/workflows" "$d/benchmarks"
+  cp "$script" "$d/scripts/train-gates.sh"
+  printf 'steps:\n  - run: |\n      ver=v0.10.0\n' > "$d/.github/workflows/pr.yaml"
+  printf '| selftest | cases |\n|---|---|\n| `a-selftest.sh` | 3 |\n| `b-selftest.sh` | 4 |\n' > "$d/benchmarks/mutation-baseline.md"
+  printf '#!/usr/bin/env bash\nold_unused=1\necho "$old_unused"\n' > "$d/old.sh"
+  printf 'x\n' > "$d/clean-base.txt"
+  git -C "$d" init -q && git -C "$d" add -A && git -C "$d" commit -q -m base
+}
+commit() { git -C "$1" add -A && git -C "$1" commit -q -m change; }
+gates() { # gates DIR SC [ARGS] : run the copy in DIR, shellcheck gate only, BASE=HEAD~1
+  local d="$1" sc="$2"; shift 2
+  (cd "$d" && TRAIN_SHELLCHECK="$sc" HOME="$d/home" bash scripts/train-gates.sh HEAD~1 HEAD --only "${ONLY:-shellcheck}" "$@" 2>&1)
+}
+LEAN=/usr/bin:/bin
+
+d="$tmp/a"; mkfix "$d"
+printf '#!/usr/bin/env bash\nunused=1\necho hi\n' > "$d/new.sh"; commit "$d"
+out="$(gates "$d" "$tmp/sc-pin")"; rc=$?
+[[ $rc -eq 1 && "$out" == *"FAIL shellcheck"* && "$out" == *"SC2034"* && "$out" == *"new.sh"* ]] && pass || fail "SC2034 in a changed file not FAIL: rc=$rc $out"
+
+d="$tmp/b"; mkfix "$d"
+printf '#!/usr/bin/env bash\necho "hi"\n' > "$d/new.sh"; commit "$d"
+out="$(gates "$d" "$tmp/sc-pin")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"ok   shellcheck"* && "$out" == *"1 changed .sh"* ]] && pass || fail "clean change not ok: rc=$rc $out"
+
+# old.sh carries an SC2034-free body; give an UNCHANGED file a finding and change only a text file: not linted
+d="$tmp/c"; mkfix "$d"; printf '#!/usr/bin/env bash\nzz=1\n' > "$d/old.sh"; git -C "$d" add -A; git -C "$d" commit -q -m base2
+printf 'y\n' > "$d/clean-base.txt"; commit "$d"
+out="$(gates "$d" "$tmp/sc-pin")"; rc=$?
+[[ $rc -eq 0 && "$out" == *"0 changed .sh"* ]] && pass || fail "an unchanged file was linted: rc=$rc $out"
+
+# missing shellcheck: empty PATH of it, no TRAIN_SHELLCHECK, empty HOME cache
+d="$tmp/d"; mkfix "$d"; printf '#!/usr/bin/env bash\necho ok\n' > "$d/new.sh"; commit "$d"
+out="$(cd "$d" && env -u TRAIN_SHELLCHECK PATH="$LEAN" HOME="$d/home" bash scripts/train-gates.sh HEAD~1 HEAD --only shellcheck 2>&1)"; rc=$?
+[[ $rc -eq 1 && "$out" == *"FAIL shellcheck"* && "$out" == *"0.10.0"* && "$out" == *"get it:"* ]] && pass || fail "missing shellcheck not loud: rc=$rc $out"
+
+# another version only: no fallback
+out="$(cd "$d" && TRAIN_SHELLCHECK="$tmp/sc-other" PATH="$LEAN" HOME="$d/home" bash scripts/train-gates.sh HEAD~1 HEAD --only shellcheck 2>&1)"; rc=$?
+[[ $rc -eq 1 && "$out" == *"NOT falling back"* && "$out" != *"changed .sh"* ]] && pass || fail "wrong version fell back: rc=$rc $out"
+
+# duplicate row in the mutation baseline
+d="$tmp/e"; mkfix "$d"; printf '| `a-selftest.sh` | 3 |\n' >> "$d/benchmarks/mutation-baseline.md"; commit "$d"
+printf '#!/bin/sh\nexit 0\n' > "$d/scripts/mutation-baseline.sh"
+out="$(ONLY=baseline gates "$d" "$tmp/sc-pin")"; rc=$?
+[[ $rc -eq 1 && "$out" == *"FAIL baseline"* && "$out" == *"duplicate rows"* && "$out" == *"a-selftest.sh"* ]] && pass || fail "duplicate row not FAIL: rc=$rc $out"
+
+# an unknown gate and a bad ref are usage errors
+out="$(ONLY=nope gates "$d" "$tmp/sc-pin")"; rc=$?
+[[ $rc -eq 2 ]] && pass || fail "unknown gate not exit 2: rc=$rc $out"
+out="$(cd "$d" && bash scripts/train-gates.sh nosuchref HEAD 2>&1)"; rc=$?
+[[ $rc -eq 2 ]] && pass || fail "bad ref not exit 2: rc=$rc $out"
+
+# the mutation: the shellcheck gate skipped passes the SC2034 fixture
+d="$tmp/m"; mkfix "$d"; printf '#!/usr/bin/env bash\nunused=1\necho hi\n' > "$d/new.sh"; commit "$d"
+sed -i.bak 's/^gate_shellcheck() {$/gate_shellcheck() { return 0/' "$d/scripts/train-gates.sh"; rm -f "$d/scripts/train-gates.sh.bak"
+grep -q 'gate_shellcheck() { return 0' "$d/scripts/train-gates.sh" && pass || fail "mutation did not apply"
+out="$(gates "$d" "$tmp/sc-pin")"; rc=$?
+[[ $rc -eq 0 ]] && pass || fail "mutated script (shellcheck skipped) still FAILs: rc=$rc $out"
+
+echo "$ok ok"
+[[ $bad -eq 0 ]]
