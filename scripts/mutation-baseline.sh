@@ -110,7 +110,7 @@ fi
 # (prod-new/modules/*, a template's) is outside it on purpose, so it has no row and must not be reported NEW by --touched.
 SCOPE_DIRS=(_shared/probes _shared/probes/tests scripts/tests)
 # MODULE_SUITES: module suites brought into scope one by one (an allowlist, never a directory glob: the other module/template suites stay
-# out until each is paid down, benchmarks/mutation-exempt.tsv lists them as debt). Baseline rows are keyed by basename, so a name here must be unique.
+# out until each is paid down, benchmarks/case-count-exempt.tsv lists them as debt). Baseline rows are keyed by basename, so a name here must be unique.
 MODULE_SUITES=(
   prod-new/modules/db-postgres/scripts/tests/db-observability-selftest.sh
   prod-new/modules/db-postgres/scripts/tests/db-outbox-selftest.sh

@@ -270,3 +270,5 @@ scripts/tests/guard-adversarial-selftest.sh	.
 scripts/tests/guard-adversarial-heldout-selftest.sh	.
 scripts/tests/prepush-ci-suite-parity-selftest.sh	.
 scripts/tests/mutation-coverage-check-selftest.sh	.
+scripts/tests/case-count-coverage-check-selftest.sh	.
+scripts/tests/mutation-proof-check-selftest.sh	.
