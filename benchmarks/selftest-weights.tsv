@@ -72,6 +72,7 @@ scripts/tests/assembled-unit-sqlite-verify-selftest.sh	2
 scripts/tests/assembled-unit-sqlserver-selftest.sh	4
 scripts/tests/assembled-unit-sqlserver-verify-selftest.sh	3
 scripts/tests/card-coverage-selftest.sh	31
+scripts/tests/card-single-source-selftest.sh	6
 scripts/tests/card-lint-selftest.sh	6
 scripts/tests/changeset-check-selftest.sh	5
 scripts/tests/ci-duration-report-selftest.sh	5

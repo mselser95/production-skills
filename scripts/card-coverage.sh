@@ -10,6 +10,8 @@
 #   (4) a superseded card (superseded_by set) is not coverage.
 #   (5) THIN sources (covered by exactly the minimum: rule (b) with no second card, or rule (a) with exactly 2 cards and no
 #       backed header) are listed with their cards; their count may fall, never rise past "# max-thin: N" in ratchet.tsv.
+#   (5b) a card citing exactly ONE distinct source (header + decision bullets) counts toward "# max-single-source: N" in
+#       ratchet.tsv: the count may fall, never rise (a tree without the key skips the check).
 #   (6) every max-* of ratchet.tsv and the ledger's max-rows must not exceed the value on the base ref (--base REF, default
 #       origin/master; CI=true makes an unreadable base a FAIL, else a NOTE); a rise needs a '# raise: <key> <old>-><new> <reason>' line.
 # usage: card-coverage.sh [--cards DIR] [--index TSV] [--ledger TSV] [--ratchet TSV] [--base REF] [--repo DIR] [--base-ratchet FILE] [--base-ledger FILE] [--modules DIR] [--lint PY] [--today YYYY-MM-DD] [--allow-empty] [--report]
@@ -75,6 +77,7 @@ elif not have_index and not allow_empty:
 live_tools = set()
 live_ids = set()
 seen_bullets = set()
+single_cards = []  # live cards citing exactly ONE distinct source
 hdr_cards, bul_n = {}, {}  # src -> [card ids with it as header cite]; src -> {card id: bullets citing it}
 ncards = len([f for r, _, fs in os.walk(opt["--cards"]) for f in fs if f.endswith(".md") and f != "SCHEMA.md"]) if os.path.isdir(opt["--cards"]) else 0
 if ncards == 0 and allow_empty:
@@ -97,6 +100,9 @@ else:
             live_tools.update(csv(f[8]))  # decision tools: header + [tools:] bullets; a module only named in Alternatives is not a tool of any decision
             if f[5]:
                 hdr_cards.setdefault(f[5], []).append(f[1])
+            card_srcs = set(csv(f[2]))  # the lint's own "cites": header cite + Choose/Avoid cites, distinct
+            if len(card_srcs) == 1:
+                single_cards.append(f[1])
             for hs in csv(f[7]):  # one bullet text counts ONCE across the whole library (a copied card covers nothing)
                 h, _, cs = hs.partition("=")
                 if h in seen_bullets:
@@ -149,6 +155,7 @@ elif not allow_empty:
 rvals, rraises, rerrs = cl.read_ratchet(opt["--ratchet"])
 out += ["FAIL " + e for e in rerrs]
 max_thin = rvals.get("max-thin")
+max_single = rvals.get("max-single-source")  # absent: the single-source check is off (a tree without the pin)
 if max_thin is None and not allow_empty:
     out.append("FAIL no '# max-thin: N' in ratchet file %s" % opt["--ratchet"])
 def base_text(override, path):
@@ -253,6 +260,12 @@ if max_thin is not None:
         out.append("FAIL %d thin sources exceed ratchet max-thin %d: add the missing decision bullets or edit ratchet.tsv in the same change" % (len(thins), max_thin))
     elif len(thins) < max_thin:
         print("NOTE thin sources fell to %d: lower max-thin in ratchet.tsv to lock the gain" % len(thins))
+if max_single is not None:
+    print("single-source: %d (ratchet max-single-source %d)" % (len(single_cards), max_single))
+    if len(single_cards) > max_single:
+        out.append("FAIL %d cards cite exactly one distinct source, over ratchet max-single-source %d: cite a second source in the card or edit ratchet.tsv in the same change" % (len(single_cards), max_single))
+    elif len(single_cards) < max_single:
+        print("NOTE single-source cards fell to %d: lower max-single-source in ratchet.tsv to lock the gain" % len(single_cards))
 mc, ml = judge("module", mods, live_tools)
 print("ratchets: thin %d (max %s), ledger rows %d (max %s), raise lines: %s" % (len(thins), max_thin, rows, pin, ", ".join("%s %d->%d" % (r[0], r[1], r[2]) for r in rraises + (cl.read_ratchet(opt["--ledger"])[1] if os.path.isfile(opt["--ledger"]) else [])) or "none"))
 if out: print("\n".join(out))

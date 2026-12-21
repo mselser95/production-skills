@@ -4,4 +4,5 @@
 # raise: max-thin 25->36 2026-12-15 eleven papers now covered by exactly two cards each, paid from the ledger debt of 12 rows
 # raise: max-thin 36->40 2026-12-16 four flaky-test papers covered by exactly two cards each, no ledger row
 # max-thin: 40
+# max-single-source: 81
 # max-header-unbacked: 14
