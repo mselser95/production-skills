@@ -28,6 +28,7 @@ DECOY_SHA = ["sha256", "digest", "checksum", "txid", "commit", "public_key", "me
 
 class G:
     def __init__(self, seed):
+        self.seed = seed
         self.r = random.Random(seed)
 
     def hex(self, n=64):
@@ -74,6 +75,7 @@ PPTX = '<?xml version="1.0"?><p:sld xmlns:p="http://schemas.openxmlformats.org/p
 
 def leaks(g):
     """class -> list of (extension, bytes-or-str) generators, called PER_CLASS times"""
+    CONST_RUN = "".join(random.Random(g.seed + "|const").choice(HEX) for _ in range(64))  # one run, same in every file of a seed
     def url_user(i):
         u, pw, h = g.pick(USERS), g.alnum(24), g.pick(HOSTS)
         s = g.pick(["postgres", "mysql", "amqps", "https", "mongodb"])
@@ -131,6 +133,63 @@ def leaks(g):
         name = g.pick([".env.production.local", "prod.env", "secrets.env.bak", ".envrc", "app.env.d-10-keys", "env.staging", ".env.ci", "keys.env"])
         return "NAME:" + name, "%s=%s\n" % (g.pick(KEYNAMES), g.hex())
 
+
+    # ---- classes review rounds found the scanner missing at some point ----
+    def crlf_env(i):
+        n = g.pick(KEYNAMES)
+        return "env", "# service config\r\n%s=%s\r\nLOG_LEVEL=info\r\n" % (n, g.hex())
+
+    def crlf_yaml(i):
+        n = g.pick(KEYNAMES).lower()
+        return "yaml", "service: feed\r\nsecrets:\r\n  %s: %s\r\n" % (n, g.hex())
+
+    def yaml_block(i):
+        n, v = g.pick(KEYNAMES).lower(), g.hex()
+        head = ["|", ">-", "|2-", "!!binary |", "&anc |", "|", "|-", ">"][i % 8]
+        gap = "\n\n" if i % 8 == 5 else "\n"
+        ind = "    " if i % 8 == 2 else "  "
+        return "yaml", "service: feed\nsecrets:\n  %s: %s%s%s%s\n  other: 1\n" % (n, head, gap, ind, v)
+
+    def k8s_pair(kind):
+        def f(i):
+            n, v = g.pick(KEYNAMES), g.hex()
+            if kind == "json":
+                return "yaml", 'env: [{"name": "%s", "value": "%s"}]\n' % (n, v)
+            if kind == "comment":
+                return "yaml", "env:\n  - name: %s\n    # rotated by ops\n    value: \"%s\"\n" % (n, v)
+            return "yaml", "containers:\n- env:\n  - name: %s\n    value: %s\n" % (n, v)
+        return f
+
+    def boolword(i):
+        w = g.pick(["true", "false", "null"])
+        k = g.pick(["signer", "signer_key", "private_key", "SIGNER_PRIVATE_KEY"])
+        return g.pick([("env", "dry_run=%s %s=%s\n" % (w, k, g.hex())), ("sh", "run --verbose=%s %s=%s ./go\n" % (w, k, g.hex()))])
+
+    def after_const(i):
+        c = CONST_RUN
+        k = g.pick(["signer", "SIGNER_PRIVATE_KEY", "api_secret"])
+        return g.pick([("env", "pinned=%s %s=%s\n" % (c, k, g.hex())), ("txt", "%s %s=%s\n" % (c, k, g.hex()))])
+
+    def between_decoys(i):
+        k = g.pick(["signer", "SIGNER_PRIVATE_KEY", "api_secret"])
+        return "env", "digest=%s %s=%s sha256=%s\n" % (g.hex(), k, g.hex(), g.hex())
+
+    def sha_prefix(i):
+        n = g.pick(KEYNAMES)
+        return g.pick([("env", "%s=sha256:%s\n" % (n, g.hex())), ("yaml", "secrets:\n  %s: sha256:%s\n" % (n.lower(), g.hex()))])
+
+    def sk_names(i):
+        n = ["sk1", "SK2", "user_Sk"][i % 3]
+        return g.pick([("env", "%s=%s\n" % (n, g.hex())), ("sh", "export %s=%s\n" % (n, g.hex()))])
+
+    def x_signer(i):
+        return "sh", "curl -s -H 'X-Signer: %s' https://%s/v1/orders\n" % (g.hex(), g.pick(HOSTS))
+
+    def hex128(i):
+        v = g.hex(128)
+        return g.pick([("env", "private_key=%s\n" % v), ("json", json.dumps({"private_key": v}) + "\n"),
+                       ("yaml", "wallet:\n  private_key: %s\n" % v)])
+
     c = {"url_userinfo_user": url_user, "url_userinfo_nouser": url_nouser, "query_secret": query}
     for f in ("env", "json", "yaml", "toml", "k8s", "docker", "shell"):
         c["hex64_" + f] = hexfmt(f)
@@ -138,6 +197,10 @@ def leaks(g):
     for k in ("pdf", "docx", "pptx"):
         c["doc_" + k] = doc(k)
     c["unusual_env_name"] = unusual
+    c.update({"crlf_env": crlf_env, "crlf_yaml": crlf_yaml, "yaml_block_scalar": yaml_block,
+              "k8s_pair_two_line": k8s_pair("two"), "k8s_pair_json": k8s_pair("json"), "k8s_pair_comment": k8s_pair("comment"),
+              "bool_word_line": boolword, "key_after_const_hex": after_const, "key_between_decoys": between_decoys,
+              "sha256_prefixed_value": sha_prefix, "sk_names": sk_names, "x_signer_header": x_signer, "hex128_private_key": hex128})
     return c
 
 
@@ -170,7 +233,29 @@ def decoys(g):
     def pub(i):
         return g.pick([("json", json.dumps({"signer": "0x" + g.hex(40), "public_key": g.hex(66)}) + "\n"), ("toml", 'public_key = "%s"\n' % g.hex(64))])
 
-    return {"decoy_digest": named, "decoy_image_digest": image, "decoy_commit": commit, "decoy_txid": txid,
+
+    def txid_eq(i):
+        return g.pick([("env", "txid=%s\n" % g.hex()), ("sh", "echo txid=%s status=ok\n" % g.hex()), ("txt", "txid=%s block=%d\n" % (g.hex(), i))])
+
+    def pub_eq(i):
+        return g.pick([("env", "public_key=%s\n" % g.hex()), ("txt", "public_key=%s\n" % g.hex(66)), ("sh", "export public_key=%s\n" % g.hex())])
+
+    def gl_sha(i):
+        return "sh", "#!/bin/sh\nset -e\ngl_sha=%s\ncurl -sLO https://%s/gl-%d.tgz\necho \"$gl_sha  gl-%d.tgz\" | sha256sum -c\n" % (g.hex(), g.pick(HOSTS), i, i)
+
+    def image_pin(i):
+        return g.pick([("Dockerfile", "FROM registry.example/base@sha256:%s\n" % g.hex()),
+                       ("yaml", "services:\n  app:\n    image: registry.example/app@sha256:%s\n" % g.hex())])
+
+    def integrity(i):
+        h = base64.b64encode(bytes(g.r.randrange(256) for _ in range(64))).decode()
+        return g.pick([("json", '{"integrity": "sha512-%s"}\n' % h), ("txt", "integrity sha512-%s\n" % h), ("json", '{"integrity": "sha256-%s"}\n' % base64.b64encode(bytes(g.r.randrange(256) for _ in range(32))).decode())])
+
+    def commit_log(i):
+        return "txt", "commit %s\nMerge: %s %s\nAuthor: dev <dev@example.org>\n\n    release\n" % (g.hex(40), g.hex(7), g.hex(7))
+
+    return {"decoy_txid_eq": txid_eq, "decoy_public_key_eq": pub_eq, "decoy_gl_sha": gl_sha, "decoy_image_pin": image_pin,
+            "decoy_integrity_line": integrity, "decoy_commit_log": commit_log, "decoy_digest": named, "decoy_image_digest": image, "decoy_commit": commit, "decoy_txid": txid,
             "decoy_lockfile": lock, "decoy_public_key": pub}
 
 
