@@ -1,0 +1,13 @@
+CREATE TABLE shop.orders
+(
+    order_id UInt64,
+    account_id UInt32,
+    created_at DateTime,
+    status LowCardinality(String),
+    total Decimal(18, 2),
+    version UInt64
+)
+ENGINE = ReplacingMergeTree(version)
+PARTITION BY toYYYYMM(created_at)
+ORDER BY (account_id, order_id);
+-- created_at never changes for an order; a new row with a higher version is written for every status change.

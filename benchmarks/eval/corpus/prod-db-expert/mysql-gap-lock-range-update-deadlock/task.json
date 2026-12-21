@@ -1,0 +1,12 @@
+{
+  "id": "mysql-gap-lock-range-update-deadlock",
+  "skill": "prod-db-expert",
+  "kind": "diagnosis",
+  "language": "sql",
+  "split": "heldout",
+  "promotion": "legacy",
+  "prompt": "Two booking workers deadlock on a MySQL 8.0 (InnoDB) table several times an hour. The latest InnoDB deadlock report is in deadlock.txt, the table in schema.txt and the server settings and counters in settings.txt. Do not modify any file. Diagnose the single root cause using evidence quoted from the fixture files, then give the cheapest, safest fix as exact SQL, how you would prove it worked, and its cost and rollback. Write your answer as plain text.",
+  "agent_mode": "read-only",
+  "timeout_s": 300,
+  "max_budget_usd": 1.0
+}

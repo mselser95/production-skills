@@ -1,0 +1,12 @@
+{
+  "id": "mongo-skip-deep-pagination",
+  "skill": "prod-db-expert",
+  "kind": "diagnosis",
+  "language": "javascript",
+  "split": "heldout",
+  "promotion": "legacy",
+  "prompt": "A MongoDB 8.0 export endpoint pages through a large collection and gets slower with every page, although a compound index that serves both the filter and the sort exists. The query is in query.js, its explain(\"executionStats\") output in plan.txt and the collection facts and indexes in stats.txt. Do not modify any file. Diagnose the single root cause using numbers quoted from the plan, then give the cheapest, safest fix as exact query code, how you would prove it worked, and its cost and rollback. Write your answer as plain text.",
+  "agent_mode": "read-only",
+  "timeout_s": 300,
+  "max_budget_usd": 1.0
+}

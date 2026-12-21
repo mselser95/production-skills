@@ -1,0 +1,4 @@
+db.audit_events: 61.4M documents, 38 GB. Tenant 7 has 1.2M events.
+indexes: _id_ ; tenantId_1_createdAt_-1__id_-1
+createdAt is a datetime and is NOT unique (batch writers stamp many events with the same second).
+The client keeps the last document it received on each page.

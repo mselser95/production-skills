@@ -1,0 +1,12 @@
+-- EXPLAIN PIPELINE (synthetic, trimmed)
+(Expression)
+ExpressionTransform
+  (Filter)
+  FilterTransform
+    (ReadFromMergeTree)
+    ReplacingSortedTransform
+      MergingSortedTransform 36 -> 1
+        MergeTreeSelect(pool: ReadPool, algorithm: Thread) 0 -> 1   x 36
+-- with FINAL:    read_rows 6,214,880   elapsed 5.82 s   (one merge stage, the dedup runs while the query runs)
+-- without FINAL: read_rows 6,214,880   elapsed 0.31 s   (not correct: returns the superseded versions too)
+-- system.parts for the account's range: 480 active parts in the open partitions (updates arrive all day, merges lag behind)

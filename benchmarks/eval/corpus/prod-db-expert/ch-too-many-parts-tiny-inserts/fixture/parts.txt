@@ -1,0 +1,5 @@
+-- SELECT partition, count() AS active_parts, sum(rows) AS rows, round(avg(rows),1) AS avg_rows_per_part FROM system.parts WHERE table='clicks' AND active GROUP BY partition (synthetic)
+partition   active_parts   rows        avg_rows_per_part
+20261219    3071           3,244       1.1
+20261218    9              212,901,004 23,655,667.1
+-- system.part_log, last 10 min: event_type NewPart 541,200 (about 900/s), MergeParts 3,610 (about 6/s)

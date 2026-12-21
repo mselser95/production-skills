@@ -1,0 +1,23 @@
+-- SHOW ENGINE INNODB STATUS, section LATEST DETECTED DEADLOCK (synthetic, trimmed)
+2026-12-18 02:14:07 140229348534016
+*** (1) TRANSACTION:
+TRANSACTION 88213441, ACTIVE 0 sec inserting
+LOCK WAIT 7 lock struct(s), heap size 1128, 6 row lock(s)
+MySQL thread id 40117, query id 9120077 app-7 10.4.2.17 booking update
+INSERT INTO slots (venue_id, starts_at, status) VALUES (31, '2026-12-17 23:45:00', 'open')
+*** (1) HOLDS THE LOCK(S):
+RECORD LOCKS space id 912 page no 4410 n bits 120 index idx_venue_starts of table `booking`.`slots` trx id 88213441 lock_mode X
+*** (1) WAITING FOR THIS LOCK TO BE GRANTED:
+RECORD LOCKS space id 912 page no 4410 n bits 120 index idx_venue_starts of table `booking`.`slots` trx id 88213441 lock_mode X locks gap before rec insert intention waiting
+*** (2) TRANSACTION:
+TRANSACTION 88213440, ACTIVE 0 sec inserting
+LOCK WAIT 7 lock struct(s), heap size 1128, 6 row lock(s)
+MySQL thread id 40122, query id 9120075 app-3 10.4.2.11 booking update
+INSERT INTO slots (venue_id, starts_at, status) VALUES (31, '2026-12-17 23:30:00', 'open')
+*** (2) HOLDS THE LOCK(S):
+RECORD LOCKS space id 912 page no 4410 n bits 120 index idx_venue_starts of table `booking`.`slots` trx id 88213440 lock_mode X
+*** (2) WAITING FOR THIS LOCK TO BE GRANTED:
+RECORD LOCKS space id 912 page no 4410 n bits 120 index idx_venue_starts of table `booking`.`slots` trx id 88213440 lock_mode X locks gap before rec insert intention waiting
+*** WE ROLL BACK TRANSACTION (2)
+-- Both workers ran the same earlier statement in the same transaction, then the INSERT above:
+-- UPDATE slots SET status = 'expired' WHERE venue_id = 31 AND starts_at BETWEEN '2026-12-17 00:00:00' AND '2026-12-17 23:59:59' AND status = 'held'

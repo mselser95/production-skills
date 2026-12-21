@@ -1,0 +1,1 @@
+Deep pages are slow because the collection is big. I would add another index with createIndex, pass allowDiskUse: true, set maxTimeMS, force an index with hint() and give WiredTiger a bigger cache (wiredTigerCacheSizeGB).

@@ -1,0 +1,9 @@
+-- EXPLAIN (synthetic)
+id  select_type  table     type  possible_keys       key                 key_len  ref          rows    filtered  Extra
+1   SIMPLE       payments  ref   idx_account_status  idx_account_status  74       const,const  214880  100.00    Using filesort
+
+-- EXPLAIN ANALYZE (synthetic)
+-> Limit: 50 row(s)  (actual time=612.4..612.4 rows=50 loops=1)
+    -> Sort: payments.created_at DESC, limit input to 50 row(s) per chunk  (actual time=612.4..612.4 rows=50 loops=1)
+        -> Index lookup on payments using idx_account_status (account_id=90412, status='settled')  (cost=75120 rows=214880) (actual time=0.31..541.8 rows=214880 loops=1)
+-- 214,880 rows fetched from the clustered index (one primary-key lookup each) to read created_at and amount_cents, then sorted.

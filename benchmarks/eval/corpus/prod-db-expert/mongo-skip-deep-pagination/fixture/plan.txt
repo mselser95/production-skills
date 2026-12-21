@@ -1,0 +1,23 @@
+// explain("executionStats") of query.js -- MongoDB 8.0, trimmed (synthetic)
+{
+  "namespace": "app.audit_events",
+  "winningPlan": {
+    "stage": "LIMIT", "limitAmount": 20,
+    "inputStage": {
+      "stage": "SKIP", "skipAmount": 900000,
+      "inputStage": {
+        "stage": "FETCH",
+        "inputStage": {
+          "stage": "IXSCAN", "indexName": "tenantId_1_createdAt_-1__id_-1",
+          "keyPattern": { "tenantId": 1, "createdAt": -1, "_id": -1 }, "direction": "forward",
+          "indexBounds": { "tenantId": ["[7, 7]"], "createdAt": ["[MaxKey, MinKey]"], "_id": ["[MaxKey, MinKey]"] }
+        }
+      }
+    }
+  },
+  "executionStats": {
+    "nReturned": 20, "executionTimeMillis": 4210,
+    "totalKeysExamined": 900020, "totalDocsExamined": 900020
+  }
+}
+// page 1 of the same export (skip 0): executionTimeMillis 3, totalKeysExamined 20, totalDocsExamined 20

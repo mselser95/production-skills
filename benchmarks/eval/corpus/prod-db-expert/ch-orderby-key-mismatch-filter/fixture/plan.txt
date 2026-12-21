@@ -1,0 +1,20 @@
+-- EXPLAIN indexes = 1 of query.sql (synthetic, trimmed)
+Expression ((Project names + Projection))
+  Limit (preliminary LIMIT (without OFFSET))
+    Sorting (Sorting for ORDER BY)
+      Expression (Before ORDER BY)
+        ReadFromMergeTree (telemetry.events)
+        Indexes:
+          MinMax
+            Condition: true
+            Parts: 118/118
+            Granules: 61200/61200
+          Partition
+            Condition: true
+            Parts: 118/118
+            Granules: 61200/61200
+          PrimaryKey
+            Condition: true
+            Parts: 118/118
+            Granules: 61200/61200
+-- 501,283,120 rows read, 9.81 s, 3.2 GiB; the result has 412 rows for this user.

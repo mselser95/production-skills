@@ -128,3 +128,11 @@ prod-spec/spec-ingest-udp-missing-metric	2027-01-20
 prod-spec/spec-fx-stale-rate-workspace-callers	2027-01-20
 prod-spec/spec-retention-purge-keeps-audit	2027-01-20
 prod-spec/spec-screening-timeout-vendored-client	2027-01-20
+prod-db-expert/mysql-gap-lock-range-update-deadlock	2027-01-20
+prod-db-expert/mysql-collation-mismatch-join	2027-01-20
+prod-db-expert/mysql-covering-index-filesort	2027-01-20
+prod-db-expert/ch-orderby-key-mismatch-filter	2027-01-20
+prod-db-expert/ch-too-many-parts-tiny-inserts	2027-01-20
+prod-db-expert/ch-final-replacing-hot-path	2027-01-20
+prod-db-expert/mongo-skip-deep-pagination	2027-01-20
+prod-db-expert/mongo-regex-ci-prefix-collscan	2027-01-20

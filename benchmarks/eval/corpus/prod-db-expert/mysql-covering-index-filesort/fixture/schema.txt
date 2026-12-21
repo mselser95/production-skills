@@ -1,0 +1,12 @@
+-- SHOW CREATE TABLE payments (trimmed)
+CREATE TABLE payments (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  account_id BIGINT NOT NULL,
+  status VARCHAR(16) NOT NULL,
+  created_at DATETIME NOT NULL,
+  amount_cents BIGINT NOT NULL,
+  note VARCHAR(255) NULL,
+  PRIMARY KEY (id),
+  KEY idx_account_status (account_id, status)
+) ENGINE=InnoDB;
+-- 190M rows; written continuously; the largest account has 214,880 settled payments.

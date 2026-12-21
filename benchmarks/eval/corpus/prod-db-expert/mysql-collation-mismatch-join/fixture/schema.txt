@@ -1,0 +1,11 @@
+-- SHOW CREATE TABLE (trimmed)
+CREATE TABLE customers (
+  id BIGINT UNSIGNED NOT NULL, segment VARCHAR(8) NOT NULL,
+  email VARCHAR(254) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci NOT NULL,
+  PRIMARY KEY (id), UNIQUE KEY uq_email (email), KEY idx_segment (segment)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;                      -- 2.1M rows
+CREATE TABLE orders (
+  id BIGINT UNSIGNED NOT NULL, placed_at DATETIME NOT NULL, total_cents BIGINT NOT NULL,
+  customer_email VARCHAR(254) CHARACTER SET utf8mb3 COLLATE utf8mb3_general_ci NOT NULL,
+  PRIMARY KEY (id), KEY idx_customer_email (customer_email)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb3;                      -- 48.6M rows, 31 GB, written around the clock

@@ -1,0 +1,4 @@
+-- 420 application pods; every HTTP request handler issues its own statement and returns:
+INSERT INTO ingest.clicks (ts, user_id, url) VALUES (now(), 8812, '/pricing')    -- one row per statement, about 900 statements/s
+-- Table: MergeTree PARTITION BY toYYYYMMDD(ts) ORDER BY (user_id, ts). Settings in effect:
+--   async_insert = 0, parts_to_delay_insert = 1000, parts_to_throw_insert = 3000, background_pool_size = 16

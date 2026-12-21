@@ -1,0 +1,12 @@
+{
+  "id": "mongo-regex-ci-prefix-collscan",
+  "skill": "prod-db-expert",
+  "kind": "diagnosis",
+  "language": "javascript",
+  "split": "heldout",
+  "promotion": "legacy",
+  "prompt": "A MongoDB 8.0 typeahead query on an indexed field reads every key of the index although it returns 20 documents. The query is in query.js, its explain(\"executionStats\") output in plan.txt and the collection facts, indexes and product requirement in stats.txt. Do not modify any file. Diagnose the single root cause using numbers quoted from the plan, then give the cheapest, safest fix as exact createIndex and query code, how you would prove it worked, and its cost and rollback. Write your answer as plain text.",
+  "agent_mode": "read-only",
+  "timeout_s": 300,
+  "max_budget_usd": 1.0
+}
