@@ -1,5 +1,6 @@
 # Mutation-proof exemptions: `suite<TAB>kind<TAB>reason`, read by scripts/mutation-proof-check.sh (gate `mutation-proof`).
 # kind `exempt` = the suite genuinely cannot carry a mutation case (reason says why). kind `debt` = it should carry one and has none yet.
+# A suite also listed in mutation-proof-notreal.tsv is counted as having no mutation case and needs a row here.
 # A row whose suite now has a mutation case, or no longer exists, fails: delete it. Do not add a row to make the check pass without a reason.
 _shared/probes/acceptance-audit-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 _shared/probes/acceptance-gap-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
@@ -99,3 +100,6 @@ prod-new/modules/service-scala/scripts/tests/service-scala-b-selftest.sh	debt	no
 prod-new/modules/service-scala/scripts/tests/service-scala-c-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 prod-new/template/scripts/tests/check-template-drift-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 prod-new/template/scripts/tests/probe-selftests-skip-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+_shared/probes/acceptance-coverage-selftest.sh	debt	no real mutation case: its mutation text is not a mutation of the gate under test (see mutation-proof-notreal.tsv)
+_shared/probes/non-vacuity-selftest.sh	debt	no real mutation case: its mutation text is not a mutation of the gate under test (see mutation-proof-notreal.tsv)
+_shared/probes/probe-false-fail-selftest.sh	debt	no real mutation case: its mutation text is not a mutation of the gate under test (see mutation-proof-notreal.tsv)

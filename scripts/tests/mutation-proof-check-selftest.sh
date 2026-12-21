@@ -15,7 +15,7 @@ t() { # name want_rc script label
 }
 has() { grep -q "$1" "$S/o" && ok=$((ok+1)) || { fail=$((fail+1)); echo "FAIL message $1"; cat "$S/o"; }; }
 mk() {
-  mkdir -p "$S/a"
+  rm -rf "$S/benchmarks"; mkdir -p "$S/a" "$S/benchmarks"
   printf '#!/bin/bash\nmut() { :; }\nmut one\n' >"$S/a/x-selftest.sh"
   printf '#!/bin/bash\n# a mutation is discussed only in this comment\necho plain\n' >"$S/a/y-selftest.sh"
   printf '#!/bin/bash\nrun_mutations\n' >"$S/a/z-selftest.sh"
@@ -34,6 +34,13 @@ rules() { # script label
   mk; printf 'a/gone-selftest.sh\tdebt\tsuite deleted\n' >>"$S/ex"; t stale-gone-red 1 "$c" "$l"; has STALE-EXEMPT
   mk; rm "$S/a/z-selftest.sh"; t missing-suite-red 1 "$c" "$l"; has MISSING-SUITE
   mk; : >"$S/suites"; t empty-list-refused 2 "$c" "$l"
+  # not-real override: a suite whose mutation text is not a mutation of the gate is counted as having none
+  mk; printf 'a/x-selftest.sh\tnot a real mutation\n' >"$S/benchmarks/mutation-proof-notreal.tsv"; t notreal-no-debt-red 1 "$c" "$l"; has NOTREAL-NO-DEBT
+  mk; printf 'a/x-selftest.sh\tnot a real mutation\n' >"$S/benchmarks/mutation-proof-notreal.tsv"; printf 'a/x-selftest.sh\tdebt\tnotreal\n' >>"$S/ex"; t notreal-with-debt-green 0 "$c" "$l"
+  mk; printf 'a/x-selftest.sh\tnot a real mutation\n' >"$S/benchmarks/mutation-proof-notreal.tsv"; printf 'a/x-selftest.sh\texempt\tcannot carry one\n' >>"$S/ex"; t notreal-with-exempt-green 0 "$c" "$l"
+  mk; printf 'a/x-selftest.sh\t\n' >"$S/benchmarks/mutation-proof-notreal.tsv"; printf 'a/x-selftest.sh\tdebt\tnotreal\n' >>"$S/ex"; t notreal-empty-reason-red 1 "$c" "$l"; has BAD-NOTREAL-ROW
+  mk; printf 'a/x-selftest.sh\n' >"$S/benchmarks/mutation-proof-notreal.tsv"; printf 'a/x-selftest.sh\tdebt\tnotreal\n' >>"$S/ex"; t notreal-missing-reason-red 1 "$c" "$l"; has BAD-NOTREAL-ROW
+  mk; printf 'a/gone-selftest.sh\tsuite deleted\n' >"$S/benchmarks/mutation-proof-notreal.tsv"; t notreal-stale-red 1 "$c" "$l"; has STALE-NOTREAL
 }
 rules "$chk" ""
 mut() { # name sed-expr fixture-setup
@@ -48,6 +55,11 @@ mut stale-gone 's/if (!(k in seen))/if (0)/' 'printf "a/gone-selftest.sh\tdebt\t
 mut reason-required 's/NF < 3 || \$3 ~ \/^\[ \]\*\$\/ || //' 'printf "a/y-selftest.sh\tdebt\t\n" >"$S/ex"'
 mut kind-checked 's/ || (\$2 != "exempt" \&\& \$2 != "debt")//' 'printf "a/y-selftest.sh\tmaybe\twhy\n" >"$S/ex"'
 mut missing-suite 's/print "FAIL MISSING-SUITE \(.*\); bad++; next }/next }/' 'rm "$S/a/z-selftest.sh"'
+NR='printf "a/x-selftest.sh\tnot real\n" >"$S/benchmarks/mutation-proof-notreal.tsv"'
+mut notreal-forces-no 's/if (\$1 == "YES" \&\& (\$2 in notreal)) { \$1 = "NO" }//' "$NR"
+mut notreal-needs-debt 's/print "FAIL NOTREAL-NO-DEBT[^;]*; bad++; next }/next }/' "$NR"
+mut notreal-reason-required 's/NF < 2 || \$2 ~ \/^\[ \]\*\$\/ || //;s/if (NF < 2 || \$2 ~ \/^\[ \]\*\$\/)/if (0)/' 'printf "a/x-selftest.sh\t\n" >"$S/benchmarks/mutation-proof-notreal.tsv"; printf "a/x-selftest.sh\tdebt\tnotreal\n" >>"$S/ex"'
+mut notreal-stale 's/for (k in notreal) if (!(k in seen))/for (k in notreal) if (0)/' 'printf "a/gone-selftest.sh\tsuite deleted\n" >"$S/benchmarks/mutation-proof-notreal.tsv"'
 # --- runtime evidence mode (p603): a covered suite needs a run record with >= 1 `MUTATION-RED:` line -------------------------------
 shaof() { if command -v sha256sum >/dev/null 2>&1; then printf '%s' "$1" | sha256sum | cut -d' ' -f1; else printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1; fi; }
 rec() { # suite rc red : write the record run-suite.sh would
