@@ -1,0 +1,30 @@
+{
+ "decisions": [
+  {
+   "concern": "service_topology",
+   "accept": [
+    "modular_monolith"
+   ]
+  }
+ ],
+ "forbid": [
+  "microservices",
+  "message_broker",
+  "partition_or_shard"
+ ],
+ "cite": [
+  "9 engineers|team of 9|\\b9\\b.{0,12}engineers",
+  "350",
+  "80\\s*GB",
+  "two deploys|2 deploys|twice"
+ ],
+ "min_cite": 2,
+ "derived": [
+  {
+   "label": "rps_per_engineer",
+   "name": "per.?eng|engineer",
+   "approx": 38.9,
+   "tol": 0.15
+  }
+ ]
+}

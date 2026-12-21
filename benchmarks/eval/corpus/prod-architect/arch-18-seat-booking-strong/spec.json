@@ -1,0 +1,29 @@
+{
+ "decisions": [
+  {
+   "concern": "consistency",
+   "accept": [
+    "strong_consistency"
+   ]
+  }
+ ],
+ "forbid": [
+  "eventual_consistency",
+  "multi_region_active_active"
+ ],
+ "cite": [
+  "18,?000",
+  "120",
+  "300\\s*ms",
+  "10 engineers|\\b10\\b.{0,12}engineers"
+ ],
+ "min_cite": 3,
+ "derived": [
+  {
+   "label": "sellout_s",
+   "name": "sell|sold|out|time",
+   "approx": 150,
+   "tol": 0.15
+  }
+ ]
+}

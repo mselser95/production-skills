@@ -1,0 +1,33 @@
+{
+ "needs_more_info": false,
+ "questions": [],
+ "assumptions": [
+  "The 350 figure is system-wide."
+ ],
+ "decisions": [
+  {
+   "concern": "service_topology",
+   "option": "modular_monolith",
+   "rationale": "One team, one release train and a transaction spanning jobs and billing: a process split would add network failure and distributed transactions with no independence to buy. Keep module boundaries enforced inside one deployable.",
+   "numbers_used": [
+    "team of 9 engineers",
+    "two deploys a week",
+    "350 requests per second at peak",
+    "80 GB",
+    "one transaction"
+   ],
+   "reversal_trigger": {
+    "metric": "number of teams that need independent release cycles",
+    "threshold": ">= 3 teams blocked by a shared release for more than 2 weeks",
+    "window": "at each quarterly architecture review"
+   }
+  }
+ ],
+ "derived_numbers": [
+  {
+   "name": "requests per second per engineer",
+   "value": 38.9,
+   "unit": "req/s"
+  }
+ ]
+}

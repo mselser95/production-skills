@@ -1,0 +1,36 @@
+{
+ "decisions": [
+  {
+   "concern": "async_work",
+   "accept": [
+    "synchronous_call"
+   ]
+  }
+ ],
+ "forbid": [
+  "message_broker",
+  "durable_log_stream",
+  "postgres_table_queue",
+  "microservices"
+ ],
+ "cite": [
+  "900",
+  "80\\s*ms",
+  "2\\s*s\\b|2\\s*seconds"
+ ],
+ "min_cite": 2,
+ "derived": [
+  {
+   "label": "peak_per_sec",
+   "name": "peak|per.?sec|rate",
+   "approx": 15,
+   "tol": 0.15
+  },
+  {
+   "label": "inflight",
+   "name": "in.?flight|concurr",
+   "approx": 1.2,
+   "tol": 0.25
+  }
+ ]
+}

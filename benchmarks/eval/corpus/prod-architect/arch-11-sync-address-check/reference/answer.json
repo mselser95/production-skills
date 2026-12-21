@@ -1,0 +1,37 @@
+{
+ "needs_more_info": false,
+ "questions": [],
+ "assumptions": [
+  "Peak is spread evenly inside the minute."
+ ],
+ "decisions": [
+  {
+   "concern": "async_work",
+   "option": "synchronous_call",
+   "rationale": "The shopper blocks on the result, so asynchrony adds a round trip and a failure mode for no benefit. 15 calls per second at peak with an 80 ms p99 is about 1.2 calls in flight, trivial for the service.",
+   "numbers_used": [
+    "900 validations per minute at peak",
+    "p99 latency is 80 ms",
+    "waits at most 2 s",
+    "6 engineers"
+   ],
+   "reversal_trigger": {
+    "metric": "p99 latency of the validation call",
+    "threshold": "> 1.5 s (75 percent of the 2 s checkout budget)",
+    "window": "over 3 consecutive peak hours"
+   }
+  }
+ ],
+ "derived_numbers": [
+  {
+   "name": "peak validations per second",
+   "value": 15,
+   "unit": "calls/s"
+  },
+  {
+   "name": "calls in flight at peak",
+   "value": 1.2,
+   "unit": "calls"
+  }
+ ]
+}

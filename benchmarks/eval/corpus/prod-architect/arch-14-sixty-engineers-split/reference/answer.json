@@ -1,0 +1,33 @@
+{
+ "needs_more_info": false,
+ "questions": [],
+ "assumptions": [
+  "Teams are about the same size."
+ ],
+ "decisions": [
+  {
+   "concern": "service_topology",
+   "option": "microservices",
+   "rationale": "The split is already paid for by the enforced boundaries; what remains is independent release (checkout daily vs every 2 weeks), independent scaling (40 GPU nodes vs 6 CPU nodes) and a 3-day queue across 8 teams, which one deployable cannot remove.",
+   "numbers_used": [
+    "64 engineers in 8 teams",
+    "deploy happens every 2 weeks",
+    "merge queue about 3 days",
+    "40 GPU nodes",
+    "6 small CPU nodes"
+   ],
+   "reversal_trigger": {
+    "metric": "median merge-queue wait",
+    "threshold": "< 1 day for 4 consecutive weeks would remove the case for the split",
+    "window": "over 4 consecutive weeks"
+   }
+  }
+ ],
+ "derived_numbers": [
+  {
+   "name": "engineers per team",
+   "value": 8,
+   "unit": "engineers"
+  }
+ ]
+}

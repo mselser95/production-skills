@@ -1,0 +1,33 @@
+{
+ "needs_more_info": false,
+ "questions": [],
+ "assumptions": [
+  "Reads can be routed per query."
+ ],
+ "decisions": [
+  {
+   "concern": "read_scaling",
+   "option": "read_replica",
+   "rationale": "With under 10 percent repeat reads a cache would mostly miss and pay a lookup for nothing; a replica takes the whole read load and the 5 s of allowed staleness covers its replication lag.",
+   "numbers_used": [
+    "3,000 reads per second at peak",
+    "200 writes per second",
+    "under 10 percent of reads asking for a key already read",
+    "up to 5 seconds behind",
+    "400 GB"
+   ],
+   "reversal_trigger": {
+    "metric": "replica replay lag at p99",
+    "threshold": "> 4 s (80 percent of the 5 s allowance)",
+    "window": "over 7 days"
+   }
+  }
+ ],
+ "derived_numbers": [
+  {
+   "name": "read to write ratio",
+   "value": 15,
+   "unit": "x"
+  }
+ ]
+}

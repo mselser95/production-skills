@@ -1,0 +1,32 @@
+{
+ "needs_more_info": false,
+ "questions": [],
+ "assumptions": [
+  "Growth stays at 30 percent a year."
+ ],
+ "decisions": [
+  {
+   "concern": "primary_store",
+   "option": "relational_single_node",
+   "rationale": "Atomic multi-table writes and ad hoc 6-table joins are what a relational store gives for free. 40 GB growing 30 percent a year is about 149 GB in 5 years and 300 transactions per second is small for one node.",
+   "numbers_used": [
+    "40 GB growing about 30 percent a year",
+    "300 write transactions per second",
+    "6 tables join",
+    "12 engineers who know PostgreSQL"
+   ],
+   "reversal_trigger": {
+    "metric": "sustained write transactions per second on the primary",
+    "threshold": "> 5,000 per second or data above 2 TB",
+    "window": "over 14 days"
+   }
+  }
+ ],
+ "derived_numbers": [
+  {
+   "name": "data size in 5 years",
+   "value": 148.5,
+   "unit": "GB"
+  }
+ ]
+}

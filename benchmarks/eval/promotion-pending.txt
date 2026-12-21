@@ -56,3 +56,11 @@ prod-incident/inc-16-poison-message-blocks-partition	2027-01-20
 prod-incident/inc-17-pool-exhausted-by-leaked-connection	2027-01-20
 prod-incident/inc-18-replicas-diverge-after-partial-deploy	2027-01-20
 prod-incident/inc-19-key-silently-truncated-to-column-width	2027-01-20
+prod-architect/arch-11-sync-address-check	2027-01-20
+prod-architect/arch-12-per-user-reads-replica	2027-01-20
+prod-architect/arch-13-nine-engineers-monolith	2027-01-20
+prod-architect/arch-14-sixty-engineers-split	2027-01-20
+prod-architect/arch-15-invoices-relational	2027-01-20
+prod-architect/arch-16-telemetry-wide-column	2027-01-20
+prod-architect/arch-17-history-queries-off-primary	2027-01-20
+prod-architect/arch-18-seat-booking-strong	2027-01-20
