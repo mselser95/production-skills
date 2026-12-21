@@ -388,6 +388,28 @@ fi
   grep -E '(^|/)[^/]*-selftest\.sh$' "$T/changed" | while IFS= read -r f; do [[ -f "$f" ]] && printf '%s\n' "$f"; done >> "$T/cand"
   # already scheduled above, or deleted: not twice
   sort -u "$T/cand" | grep -vxF -e _shared/probes/bash-portability-selftest.sh -e scripts/tests/assemble-multi-unit-selftest.sh > "$T/cand.u"
+  # the weights table is read by the ONE rule of scripts/weights-validate.py (the awk block below is byte-identical to evidence-record.sh's and land-lock.sh's, pinned by
+  # selftest-weights-refresh-selftest.sh): a bad row refuses a real run here, never a silent default of 60 s (`--plan` runs nothing: it warns and plans with the default, because prepush-budget-selftest.sh plans over a table it has appended a junk row to). A missing table keeps the default (the registry check names it).
+  if [[ -f benchmarks/selftest-weights.tsv ]]; then
+    LC_ALL=C awk -v wf=benchmarks/selftest-weights.tsv '
+    # weights-awk:begin (byte-identical in evidence-record.sh, prepush-guard.sh and land-lock.sh; the rule of scripts/weights-validate.py, pinned by selftest-weights-refresh-selftest.sh; run it under LC_ALL=C)
+    function wrow(l,   f) { # 0 skipped, 1 a valid row (wsuite, wval), 2 refused: TAB and printable ASCII only (CR, NEL, U+2028, non-ASCII refused even in a comment), `suite<TAB>seconds`, 1 <= seconds <= 1e300
+      if (l ~ /[^\t -~]/) return 2
+      if (l ~ /^[ \t]*(#|$)/) return 0
+      if (split(l, f, "\t") != 2 || f[1] == "" || f[2] !~ /^[0-9]+(\.[0-9]+)?$/ || f[2] + 0 < 1 || f[2] + 0 > 1e300) return 2
+      wsuite = f[1]; wval = f[2] + 0; return 1
+    }
+    function wload(wf,   l, r, v, n) { # fills w[suite]; 0 ok, 2 refused (wbad says why, wline the row): a file with no row at all, or unreadable, is refused
+      n = 0
+      while ((r = (getline l < wf)) > 0) { v = wrow(l); if (v == 2) { wbad = "malformed row"; wline = l; close(wf); return 2 } if (v == 1) { n++; w[wsuite] = wval } }
+      close(wf)
+      if (r < 0) { wbad = "cannot read"; return 2 }
+      if (n == 0) { wbad = "no weight row (an empty or comment-only file is refused)"; return 2 }
+      return 0
+    }
+    # weights-awk:end
+    BEGIN { if (wload(wf)) { print "prepush-guard: " wf ": " wbad (wline != "" ? ": " wline : "") " (same rule as scripts/weights-validate.py)" > "/dev/stderr"; exit 2 } }' || { (( plan )) && echo "prepush-guard: --plan reads a refused weights table with the default 60 s per suite (a real run refuses)" >&2 || exit 2; }
+  fi
   : > "$T/suites.run"; wsum=0
   while IFS= read -r s; do
     [[ -f "$s" ]] || continue

@@ -165,8 +165,31 @@ preflight_checks() { # sets pre_tip; returns the exit code to refuse with, 0 to 
   return 0
 }
 
-stale_weight() { # sum of the weights of the given suites; "unknown" when one has no row
+weights_invalid() { # 0 (and says why) when the weights table exists and breaks the ONE rule of scripts/weights-validate.py (the awk block is byte-identical to evidence-record.sh's and prepush-guard.sh's, pinned by selftest-weights-refresh-selftest.sh)
+  [[ -f "$weights" ]] || return 1
+  LC_ALL=C awk -v wf="$weights" '
+    # weights-awk:begin (byte-identical in evidence-record.sh, prepush-guard.sh and land-lock.sh; the rule of scripts/weights-validate.py, pinned by selftest-weights-refresh-selftest.sh; run it under LC_ALL=C)
+    function wrow(l,   f) { # 0 skipped, 1 a valid row (wsuite, wval), 2 refused: TAB and printable ASCII only (CR, NEL, U+2028, non-ASCII refused even in a comment), `suite<TAB>seconds`, 1 <= seconds <= 1e300
+      if (l ~ /[^\t -~]/) return 2
+      if (l ~ /^[ \t]*(#|$)/) return 0
+      if (split(l, f, "\t") != 2 || f[1] == "" || f[2] !~ /^[0-9]+(\.[0-9]+)?$/ || f[2] + 0 < 1 || f[2] + 0 > 1e300) return 2
+      wsuite = f[1]; wval = f[2] + 0; return 1
+    }
+    function wload(wf,   l, r, v, n) { # fills w[suite]; 0 ok, 2 refused (wbad says why, wline the row): a file with no row at all, or unreadable, is refused
+      n = 0
+      while ((r = (getline l < wf)) > 0) { v = wrow(l); if (v == 2) { wbad = "malformed row"; wline = l; close(wf); return 2 } if (v == 1) { n++; w[wsuite] = wval } }
+      close(wf)
+      if (r < 0) { wbad = "cannot read"; return 2 }
+      if (n == 0) { wbad = "no weight row (an empty or comment-only file is refused)"; return 2 }
+      return 0
+    }
+    # weights-awk:end
+    BEGIN { if (wload(wf)) { print "land-lock: " wf ": " wbad (wline != "" ? ": " wline : "") " (same rule as scripts/weights-validate.py)" > "/dev/stderr"; exit 2 } }' && return 1
+  return 0
+}
+stale_weight() { # sum of the weights of the given suites; "unknown" when one has no row, or when the weights table is invalid (a bad row refuses the inside refresh)
   local s w nsum sum=0
+  if weights_invalid; then echo unknown; return; fi
   for s in "$@"; do
     w=$(awk -F'\t' -v s="$s" '$1==s {print $2; exit}' "$weights" 2>/dev/null)
     [[ "$w" =~ ^[0-9]+([.][0-9]+)?$ ]] || { echo unknown; return; }

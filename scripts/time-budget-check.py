@@ -16,6 +16,7 @@ Usage: python3 -I -B scripts/time-budget-check.py [--budget FILE] [--weights [FI
 Exit 0 ok (warnings allowed), 1 a finding, 2 usage or an unreadable input (nothing was checked: never a pass).
 """
 import os
+import re
 import subprocess
 import sys
 
@@ -56,19 +57,59 @@ def read_budget(path):
     return defaults, exc
 
 
-def read_weights(path):
-    w = {}
+# weights-py:begin (this block is copied VERBATIM into scripts/shard-model.py and scripts/time-budget-check.py as their lone-copy fallback; the selftest pins the copies)
+MIN_WEIGHT = 1
+MAX_WEIGHT = 1e300
+BAD_BYTE = re.compile(rb"[^\t -~]")
+SKIP = re.compile(r"[ \t]*(#.*)?")
+NUMBER = re.compile(r"[0-9]+(\.[0-9]+)?")
+
+
+def load_weights(path):
+    rows = {}
     try:
-        for n, raw in enumerate(open(path, encoding="utf-8").read().splitlines(), 1):
-            if not raw.strip() or raw.startswith("#"):
-                continue
-            f = raw.split("\t")
-            if len(f) != 2 or not f[1].isdigit():
-                die("%s:%d: malformed weight row" % (path, n))
-            w[f[0]] = int(f[1])
+        with open(path, "rb") as f:
+            data = f.read()
     except OSError as e:
-        die("cannot read weights %s: %s" % (path, e))
-    return w
+        raise ValueError("cannot read %s: %s" % (path, e))
+    lines = data.split(b"\n")
+    if lines and lines[-1] == b"":
+        lines.pop()
+    for n, rawb in enumerate(lines, 1):
+        if BAD_BYTE.search(rawb):
+            raise ValueError("%s:%d: a byte outside TAB and printable ASCII (CR, NEL, U+2028, non-ASCII, control): %r" % (path, n, rawb))
+        raw = rawb.decode("latin-1")  # every byte is printable ASCII or TAB here (BAD_BYTE above), so this is exact
+        if SKIP.fullmatch(raw):
+            continue
+        parts = raw.split("\t")
+        if len(parts) != 2 or not parts[0] or not NUMBER.fullmatch(parts[1]):
+            raise ValueError("%s:%d: malformed row: %s" % (path, n, raw))
+        v = float(parts[1])
+        if v < MIN_WEIGHT:
+            raise ValueError("%s:%d: weight below %d s (a suite never costs 0): %s" % (path, n, MIN_WEIGHT, raw))
+        if v > MAX_WEIGHT:
+            raise ValueError("%s:%d: weight above %g: %s" % (path, n, MAX_WEIGHT, raw))
+        rows[parts[0]] = v
+    if not rows:
+        raise ValueError("%s: no weight row (an empty or comment-only file is refused)" % path)
+    return rows
+# weights-py:end
+
+
+def read_weights(path):
+    # the ONE shared rule: weights-validate.py when it sits beside this script, else the VERBATIM copy above (a lone copy of this script); never a laxer reader
+    wvp = os.path.join(HERE, "weights-validate.py")
+    loader = load_weights
+    if os.path.exists(wvp):
+        import importlib.util
+        sp = importlib.util.spec_from_file_location("weights_validate", wvp)
+        wv = importlib.util.module_from_spec(sp)
+        sp.loader.exec_module(wv)
+        loader = wv.load_weights
+    try:
+        return loader(path)
+    except ValueError as e:
+        die(str(e))
 
 
 def gate_ids(gate_list):

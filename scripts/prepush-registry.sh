@@ -12,11 +12,29 @@ W=benchmarks/selftest-weights.tsv; I=benchmarks/suite-inputs.tsv; M=benchmarks/m
 for f in "$W" "$I" "$M" scripts/evidence-record.sh scripts/counts.py; do [[ -r "$f" ]] || { echo "prepush-registry: cannot read $f" >&2; exit 2; }; done
 list=$(bash scripts/evidence-record.sh --list suites) || { echo "prepush-registry: evidence-record --list suites failed" >&2; exit 2; }
 [[ -n "$list" ]] || { echo "prepush-registry: ZERO suites resolved -- refusing to pass over an empty set" >&2; exit 2; }
+wsuites=$(LC_ALL=C awk -v wf="$W" '
+    # weights-awk:begin (byte-identical in evidence-record.sh, prepush-guard.sh and land-lock.sh; the rule of scripts/weights-validate.py, pinned by selftest-weights-refresh-selftest.sh; run it under LC_ALL=C)
+    function wrow(l,   f) { # 0 skipped, 1 a valid row (wsuite, wval), 2 refused: TAB and printable ASCII only (CR, NEL, U+2028, non-ASCII refused even in a comment), `suite<TAB>seconds`, 1 <= seconds <= 1e300
+      if (l ~ /[^\t -~]/) return 2
+      if (l ~ /^[ \t]*(#|$)/) return 0
+      if (split(l, f, "\t") != 2 || f[1] == "" || f[2] !~ /^[0-9]+(\.[0-9]+)?$/ || f[2] + 0 < 1 || f[2] + 0 > 1e300) return 2
+      wsuite = f[1]; wval = f[2] + 0; return 1
+    }
+    function wload(wf,   l, r, v, n) { # fills w[suite]; 0 ok, 2 refused (wbad says why, wline the row): a file with no row at all, or unreadable, is refused
+      n = 0
+      while ((r = (getline l < wf)) > 0) { v = wrow(l); if (v == 2) { wbad = "malformed row"; wline = l; close(wf); return 2 } if (v == 1) { n++; w[wsuite] = wval } }
+      close(wf)
+      if (r < 0) { wbad = "cannot read"; return 2 }
+      if (n == 0) { wbad = "no weight row (an empty or comment-only file is refused)"; return 2 }
+      return 0
+    }
+    # weights-awk:end
+    BEGIN { if (wload(wf)) { print "prepush-registry: " wf ": " wbad (wline != "" ? ": " wline : "") " (same rule as scripts/weights-validate.py)" > "/dev/stderr"; exit 2 } for (k in w) print k }') || exit 2   # a malformed row is not "a row": the table is read by the ONE rule (this block is byte-identical to evidence-record.sh's, pinned by selftest-weights-refresh-selftest.sh)
 rc=0; n=0
 while IFS= read -r s; do
   [[ -n "$s" ]] || continue
   n=$((n+1)); b=${s##*/}
-  awk -F'\t' -v s="$s" '$1==s {f=1} END {exit !f}' "$W" || { echo "MISSING weights row: $s  ($W: '<suite><TAB><seconds>'; time it: time bash $s)" >&2; rc=1; }
+  awk -v s="$s" '$0==s{f=1} END{exit !f}' <<<"$wsuites" || { echo "MISSING weights row: $s  ($W: '<suite><TAB><seconds>'; time it: time bash $s)" >&2; rc=1; }
   added=0; for a in ${@+"$@"}; do [[ "$a" == "$s" ]] && added=1; done
   (( added == 0 )) || awk -F'\t' -v s="$s" '$1==s {f=1} END {exit !f}' "$I" || { echo "MISSING suite-inputs row: $s  ($I: '<suite><TAB><pathspec>...', or '.' until measured)" >&2; rc=1; }
   case "$s" in _shared/probes/*-selftest.sh|scripts/tests/*-selftest.sh) grep -qF "| \`$b\` |" "$M" || { echo "MISSING mutation-baseline row: \`$b\`  ($M: '| \`$b\` | <cases> |' in sorted position)" >&2; rc=1; } ;; esac

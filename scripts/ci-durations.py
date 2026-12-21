@@ -24,7 +24,7 @@ MISSING = a row names something no CI run measured. Exit 1 when any STALE or MIS
                   median rounded UP; a suite row whose median is under the 60 s suite default (a gate: under its default) is
                   deleted; a suite or gate over 60 s with no row gets one ("over R37 budget: debt"). Exit 0 after writing.
 """
-import io, json, math, os, statistics, subprocess, sys, zipfile
+import io, json, math, os, re, statistics, subprocess, sys, zipfile
 
 
 def die(msg):
@@ -46,6 +46,62 @@ def read_rows(path, three=False):
             continue
         rows[f[0]] = int(f[1])
     return rows
+
+
+# weights-py:begin (this block is copied VERBATIM into scripts/shard-model.py and scripts/time-budget-check.py as their lone-copy fallback; the selftest pins the copies)
+MIN_WEIGHT = 1
+MAX_WEIGHT = 1e300
+BAD_BYTE = re.compile(rb"[^\t -~]")
+SKIP = re.compile(r"[ \t]*(#.*)?")
+NUMBER = re.compile(r"[0-9]+(\.[0-9]+)?")
+
+
+def load_weights(path):
+    rows = {}
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError as e:
+        raise ValueError("cannot read %s: %s" % (path, e))
+    lines = data.split(b"\n")
+    if lines and lines[-1] == b"":
+        lines.pop()
+    for n, rawb in enumerate(lines, 1):
+        if BAD_BYTE.search(rawb):
+            raise ValueError("%s:%d: a byte outside TAB and printable ASCII (CR, NEL, U+2028, non-ASCII, control): %r" % (path, n, rawb))
+        raw = rawb.decode("latin-1")  # every byte is printable ASCII or TAB here (BAD_BYTE above), so this is exact
+        if SKIP.fullmatch(raw):
+            continue
+        parts = raw.split("\t")
+        if len(parts) != 2 or not parts[0] or not NUMBER.fullmatch(parts[1]):
+            raise ValueError("%s:%d: malformed row: %s" % (path, n, raw))
+        v = float(parts[1])
+        if v < MIN_WEIGHT:
+            raise ValueError("%s:%d: weight below %d s (a suite never costs 0): %s" % (path, n, MIN_WEIGHT, raw))
+        if v > MAX_WEIGHT:
+            raise ValueError("%s:%d: weight above %g: %s" % (path, n, MAX_WEIGHT, raw))
+        rows[parts[0]] = v
+    if not rows:
+        raise ValueError("%s: no weight row (an empty or comment-only file is refused)" % path)
+    return rows
+# weights-py:end
+
+
+def read_weights(path):
+    """benchmarks/selftest-weights.tsv through the ONE shared rule (scripts/weights-validate.py when it sits beside this script, else the VERBATIM copy above: a lone
+    copy of this script); a bad row is exit 2 here too, never a silently skipped row."""
+    wvp = os.path.join(os.path.dirname(os.path.abspath(__file__)), "weights-validate.py")
+    loader = load_weights
+    if os.path.exists(wvp):
+        import importlib.util
+        sp = importlib.util.spec_from_file_location("weights_validate", wvp)
+        wv = importlib.util.module_from_spec(sp)
+        sp.loader.exec_module(wv)
+        loader = wv.load_weights
+    try:
+        return loader(path)
+    except ValueError as e:
+        die(str(e))
 
 
 def parse_results(text):
@@ -162,7 +218,7 @@ def write_rows(runs, root, ratio, min_diff):
     med = medians(runs)
     wpath = os.path.join(root, "benchmarks", "selftest-weights.tsv")
     bpath = os.path.join(root, "benchmarks", "time-budget.tsv")
-    weights, budget = read_rows(wpath), read_rows(bpath)
+    weights, budget = read_weights(wpath), read_rows(bpath)
     gate_default = 15
     for raw in open(bpath, encoding="utf-8").read().splitlines():
         f = raw.split("\t")
@@ -171,7 +227,7 @@ def write_rows(runs, root, ratio, min_diff):
 
     def wfn(f):
         m = ci_of(med, f[0])
-        w = int(f[1])
+        w = float(f[1])
         if m is None:
             return f
         stale = abs(w - m) > min_diff and (w > m * ratio or w * ratio < m)
@@ -211,7 +267,7 @@ def main(argv):
         opts[argv[i]] = argv[i + 1]
         i += 2
     root = opts["--root"]
-    weights = read_rows(os.path.join(root, "benchmarks", "selftest-weights.tsv"))
+    weights = read_weights(os.path.join(root, "benchmarks", "selftest-weights.tsv"))
     budget = read_rows(os.path.join(root, "benchmarks", "time-budget.tsv"))
     if opts["--fixture"]:
         try:

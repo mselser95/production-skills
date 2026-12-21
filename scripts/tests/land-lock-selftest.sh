@@ -352,6 +352,23 @@ check "18 MUTATION stale_inside dropped: the refusal line lacks it (RED)" "" "$(
 mut 's/prepush-guard: \.\*(REFUSED|BLOCKED)|PUSH BLOCKED/NOMATCH/'
 check "18 MUTATION guard classification removed: guard refusal reads other (RED)" "1 other 1" "$(cause_case 'echo "prepush-guard: REFUSED at the end check -- x" >&2' 1 "$T/mut.sh")"
 
+# 19: a MALFORMED weights table, end to end through the real flow (new section; p380). Suite b has a VALID row (10 s, inside the cap) but another row
+# is malformed: the table is refused as a whole, the stale weight is `unknown`, and the landing must NOT refresh inside the lock (released, refreshed outside).
+bad_case() { # bad_case <table text, printf format> [extra env...]: prints "<rc>|<runs>|<log outcomes>"
+  local tbl=$1 d rc; shift; d=$(fx a); touch "$d/stamps/a"; printf "$tbl" > "$d/weights.tsv"
+  # shellcheck disable=SC2163
+  rc=$( export LAND_LOCK_WEIGHTS="$d/weights.tsv" LAND_LOCK_INSIDE_CAP_S=90 "$@"; move_case "$d" "${INSIDE_SUBJECT:-$subject}" --refresh )
+  echo "$rc|$(sort "$d/runs" | paste -sd, -)|$(sed -n 's/.*outcome=\([^ ]*\) attempt.*/\1/p' "$d/ll/land-lock.log" | paste -sd' ' -)"
+}
+check "19 good table (control): b's 10 s row refreshes INSIDE the lock" "0|b INLOCK|rc=0" "$(bad_case 'a\t10\nb\t10\n')"
+check "19 malformed row elsewhere (c<TAB>abc): refused as a whole, refreshed OUTSIDE, retried" "0|b outside|retry-stale rc=0" "$(bad_case 'a\t10\nb\t10\nc\tabc\n')"
+check "19 CR in a row: refused as a whole, refreshed OUTSIDE, retried" "0|b outside|retry-stale rc=0" "$(bad_case 'a\t10\nb\t10\r\n')"
+check "19 comment-only table: refused, refreshed OUTSIDE, retried" "0|b outside|retry-stale rc=0" "$(bad_case '# nothing\n')"
+mut 's/if weights_invalid; then echo unknown; return; fi/if false; then :; fi/'
+check "19 MUTATION table validation dropped: the bad table's b row refreshes inside (RED)" "0|b INLOCK|rc=0" "$(INSIDE_SUBJECT=$T/mut.sh bad_case 'a\t10\nb\t10\nc\tabc\n')"
+mut 's|\[\[ "\$wsum" =~ \^\[0-9\]+\$ \]\] && (( wsum <= inside_cap ))|[[ "$wsum" =~ ^[0-9]+$ \|\| "$wsum" == unknown ]] \&\& (( ${wsum//unknown/0} <= inside_cap ))|'
+check "19 MUTATION unknown acts as fresh: the bad table refreshes inside (RED)" "0|b INLOCK|rc=0" "$(INSIDE_SUBJECT=$T/mut.sh bad_case 'a\t10\nb\t10\nc\tabc\n')"
+
 # mutation: no preflight -> the stale case takes the lock
 # shellcheck disable=SC2016  # sed pattern, no expansion wanted
 mut 's/preflight || exit \$?   # MUT:nopreflight/true/'

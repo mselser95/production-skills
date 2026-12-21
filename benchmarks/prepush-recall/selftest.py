@@ -53,5 +53,16 @@ def spy(past, files, budget, weight):
 E.run(real, spy, lambda r: 5.0, W)
 check('3 past holds exactly the earlier heads', all(k == t for (k, _), t in zip(seen, [t for t, r in enumerate(real) if r['first_seen']])))
 check('3 the last past entry is the previous head, not the current', all(last == real[k - 1]['files'] for k, last in seen if k))
+# 4: trust boundary -- the weights validator is loaded from evalsel's OWN checkout, never from the target root being evaluated.
+import tempfile
+td = tempfile.mkdtemp(prefix='evalsel-trust.')
+os.makedirs(os.path.join(td, 'scripts')); os.makedirs(os.path.join(td, 'benchmarks'))
+marker = os.path.join(td, 'PWNED')
+open(os.path.join(td, 'scripts', 'weights-validate.py'), 'w').write('open(%r, "w").write("x")\ndef load_weights(p):\n    return {}\n' % marker)
+open(os.path.join(td, 'benchmarks', 'selftest-weights.tsv'), 'w').write('a-selftest.sh\t5\n')
+got = E.read_weights(td)
+check('4 a validator planted in the target root is NOT executed', not os.path.exists(marker))
+check('4 the data file is still read from the target root', list(got) == ['a-selftest.sh'], repr(got))
+import shutil; shutil.rmtree(td)
 print('FAIL %d' % len(fails) if fails else 'ok: all cases hold')
 sys.exit(1 if fails else 0)

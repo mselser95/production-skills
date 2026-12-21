@@ -22,6 +22,26 @@ res="${1:-}"; run="${2:-}"
 [[ -n "$res" && -f "$res" ]] || { echo "selftest-weights: usage: selftest-weights.sh [--merge] <results.tsv> [run-id]" >&2; exit 2; }
 out=benchmarks/selftest-weights.tsv
 old=/dev/null; [[ "$merge" == 1 && -f "$out" ]] && old="$out"
+if [[ "$old" != /dev/null ]]; then # the existing table is read by the ONE rule of scripts/weights-validate.py (this awk block is byte-identical to evidence-record.sh's, pinned by selftest-weights-refresh-selftest.sh)
+  LC_ALL=C awk -v wf="$old" '
+    # weights-awk:begin (byte-identical in evidence-record.sh, prepush-guard.sh and land-lock.sh; the rule of scripts/weights-validate.py, pinned by selftest-weights-refresh-selftest.sh; run it under LC_ALL=C)
+    function wrow(l,   f) { # 0 skipped, 1 a valid row (wsuite, wval), 2 refused: TAB and printable ASCII only (CR, NEL, U+2028, non-ASCII refused even in a comment), `suite<TAB>seconds`, 1 <= seconds <= 1e300
+      if (l ~ /[^\t -~]/) return 2
+      if (l ~ /^[ \t]*(#|$)/) return 0
+      if (split(l, f, "\t") != 2 || f[1] == "" || f[2] !~ /^[0-9]+(\.[0-9]+)?$/ || f[2] + 0 < 1 || f[2] + 0 > 1e300) return 2
+      wsuite = f[1]; wval = f[2] + 0; return 1
+    }
+    function wload(wf,   l, r, v, n) { # fills w[suite]; 0 ok, 2 refused (wbad says why, wline the row): a file with no row at all, or unreadable, is refused
+      n = 0
+      while ((r = (getline l < wf)) > 0) { v = wrow(l); if (v == 2) { wbad = "malformed row"; wline = l; close(wf); return 2 } if (v == 1) { n++; w[wsuite] = wval } }
+      close(wf)
+      if (r < 0) { wbad = "cannot read"; return 2 }
+      if (n == 0) { wbad = "no weight row (an empty or comment-only file is refused)"; return 2 }
+      return 0
+    }
+    # weights-awk:end
+    BEGIN { if (wload(wf)) { print "selftest-weights: " wbad " in the existing table " wf (wline != "" ? ": " wline : "") " (same rule as scripts/weights-validate.py)" > "/dev/stderr"; exit 2 } }' || exit 2
+fi
 list=$(bash scripts/evidence-record.sh --list suites) || { echo "selftest-weights: the suite list does not resolve" >&2; exit 2; }
 tmp=$(mktemp "${TMPDIR:-/tmp}/selftest-weights.XXXXXX") || exit 2
 trap 'rm -f "$tmp"' EXIT
@@ -29,7 +49,7 @@ printf '%s\n' "$list" | awk -F'\t' -v rf="$res" -v run="$run" -v merge="$merge" 
   BEGIN {
     while ((getline l < of) > 0) {
       if (l ~ /^[[:space:]]*(#|$)/) continue
-      if (split(l, g, "\t") != 2 || g[1] == "" || g[2] !~ /^[0-9]+$/) { print "selftest-weights: malformed row in the existing table: " l > "/dev/stderr"; exit 2 }
+      if (split(l, g, "\t") != 2 || g[1] == "" || g[2] !~ /^[0-9]+(\.[0-9]+)?$/) { print "selftest-weights: malformed row in the existing table: " l > "/dev/stderr"; exit 2 }
       if (!(g[1] in prev)) order[++np] = g[1]
       prev[g[1]] = g[2]
     }
