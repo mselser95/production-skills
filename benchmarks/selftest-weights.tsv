@@ -7,7 +7,7 @@ _shared/probes/acceptance-gap-selftest.sh	1
 _shared/probes/agent-dispatch-guard-selftest.sh	6
 _shared/probes/agents-budget-selftest.sh	6
 _shared/probes/bash-portability-selftest.sh	78
-_shared/probes/bash4-scan-selftest.sht4
+_shared/probes/bash4-scan-selftest.sh	4
 _shared/probes/brand-strings-selftest.sh	4
 _shared/probes/candidate-lane-selftest.sh	2
 _shared/probes/check-registries-selftest.sh	5
