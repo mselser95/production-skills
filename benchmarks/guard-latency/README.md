@@ -40,3 +40,20 @@ Cold single invocation (`python3 -I`, hook stdin JSON, same load): origin/master
 Slowest commands on origin/master are the ones that shell out to `git` (a `git push` behind `sudo`/`cd`,
 a `find -exec` rooted at a repo); the pure-parse commands are tens of microseconds. The single `max`
 outliers (22 ms, 94 ms) are one-off samples under host load, not a stable tail: use p95/p99.
+
+## Work-count ratchet (no wall clock): `counts.py`
+
+`measure.py` reports wall-clock numbers and asserts nothing, because a loaded host flakes any threshold. `counts.py` is the
+regression gate: it runs `decide()` over the same four corpora under `sys.setprofile` and counts WORK per row, the
+guard-file Python calls plus the regex calls the guard makes (the tokenizer's inner loop). The count does not depend
+on host speed or load (the hash seed is pinned by a re-exec, the guard's own time budget lifted), so an
+artificially quadratic loop raises it and nothing else does.
+
+    python3 -I benchmarks/guard-latency/counts.py GUARD.py [--tests-dir DIR] [--json]
+    python3 -I benchmarks/guard-latency/counts.py GUARD.py --check benchmarks/guard-latency/counts.tsv
+    python3 -I benchmarks/guard-latency/counts.py GUARD.py --record benchmarks/guard-latency/counts.tsv --reason "why"
+
+`counts.tsv` holds the corpus size, the TOTAL over all rows and the WORST row (count and row id). `--check` fails on a
+rise and on a stale (lowered) value, like `benchmarks/guard-noise/report.py`; lowering or raising is a `--record --reason`.
+A different Python minor can move the counts (re module internals): re-record there. Baseline at guard tip e717173e:
+8643 rows, total 4504225, worst 35876. Selftest: `scripts/tests/guard-latency-counts-selftest.sh`.

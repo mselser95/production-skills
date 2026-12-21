@@ -219,3 +219,4 @@ master CI evidence (per-shard results.tsv) when it does.
 | `write-symlink-selftest.sh` | 25 |
 | `atomic-write-symlink-selftest.sh` | 12 |
 | `stability-run-selftest.sh` | 25 |
+| `guard-latency-counts-selftest.sh` | 4 |

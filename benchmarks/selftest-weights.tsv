@@ -257,3 +257,4 @@ scripts/tests/write-symlink-selftest.sh	1
 scripts/tests/zizmor-venv-safety-selftest.sh	8
 scripts/tests/atomic-write-symlink-selftest.sh	2
 scripts/tests/card-lint-filler-selftest.sh	6
+scripts/tests/guard-latency-counts-selftest.sh	2
