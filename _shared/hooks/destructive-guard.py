@@ -4937,34 +4937,44 @@ def analyze(text, cwd, depth=0):
 
 
 def strip_line_comments(text):
-    """p408z4: ONE reading of comments, applied at the START of _analyze() so it holds at EVERY depth (bash -c, eval, ssh ...). LINE BY LINE (a heredoc body is read like any other lines: the guard judges it as text too) a line in the SAFE subset (no backslash, no `${`, no `$(`, no backtick, no `<<`, balanced quotes) is cut at its first `#` that starts a word (line start, or after a blank, `;`, `&`, `|`, `(`) outside quotes, so the words of a comment are never read as arguments. On any other line the guard cannot say where a comment starts: a `#` that could start one (the same positions, in ANY quote state) followed by any text asks (comment-survives). Returns (text, reason or None)."""
-    lines = text.split("\n")
-    out = []
-    for line in lines:
-        safe = not ("\\" in line or "${" in line or "$(" in line or "`" in line or "<<" in line)
-        cut = -1
-        if safe:
-            q, j, n = None, 0, len(line)
-            while j < n:
-                c = line[j]
-                if q:
-                    if c == q:
-                        q = None
-                elif c in "'\"":
-                    q = c
-                elif c == "#" and cut < 0 and (j == 0 or line[j - 1] in " \t;&|("):
-                    cut = j
-                j += 1
+    """p408z3d: ONE reading of comments, applied at the START of _analyze() so it holds at EVERY depth (bash -c, eval, ssh ...). WHOLE TEXT, never per line (a quote, a heredoc or an arithmetic expression spans lines). The text is in the SAFE subset only when ALL hold: no backslash, `${`, `$(`, backtick, `<<`, `$[` or `((` anywhere; the quotes balance across the whole text; every comment (a `#` outside quotes that starts a word: text start, or after a blank, newline, `;`, `&`, `|`, `(`) holds only the plain-word set `[A-Za-z0-9 \\t.,:_/=+@%-]*`. Then ONE quote-aware walk cuts each comment to its line end. Otherwise NOTHING is stripped: a `#` that could start a comment (the same positions, in ANY quote state) followed by text on its line asks (comment-survives). A heredoc body is never stripped (`<<` makes the text unsafe). Returns (text, reason or None)."""
+    if "#" not in text:
+        return text, None
+    unsafe = any(t in text for t in ("\\", "${", "$(", "`", "<<", "$[", "(("))
+    cuts = []
+    if not unsafe:
+        q, j, n = None, 0, len(text)
+        while j < n:
+            c = text[j]
             if q:
-                safe = False
-        if safe:
-            out.append(line[:cut].rstrip() if cut >= 0 else line)
-            continue
-        for m in re.finditer(r"(?:^|[\s;&|(])#", line):
-            if line[m.end():].strip():
-                return text, R("a # that may start a comment survives on a line the guard cannot cut (comment-survives)", "comment-survives", "unparsed", "a comment on a line with a backslash, a substitution, a heredoc or an open quote", "")
-        out.append(line)
-    return "\n".join(out), None
+                if c == q:
+                    q = None
+            elif c in "'\"":
+                q = c
+            elif c == "#" and (j == 0 or text[j - 1] in " \t\n;&|("):
+                e = text.find("\n", j)
+                e = n if e < 0 else e
+                if not re.fullmatch(r"[A-Za-z0-9 \t.,:_/=+@%-]*", text[j + 1:e]):
+                    unsafe = True
+                    break
+                cuts.append((j, e))
+                j = e
+                continue
+            j += 1
+        if q:
+            unsafe = True
+    if not unsafe:
+        out, pos = [], 0
+        for j, e in cuts:
+            out.append(text[pos:j].rstrip(" \t"))
+            pos = e
+        out.append(text[pos:])
+        return "".join(out), None
+    for m in re.finditer(r"(?:^|[\s;&|(])#", text):
+        e = text.find("\n", m.end())
+        if text[m.end():len(text) if e < 0 else e].strip():
+            return text, R("a # that may start a comment survives in a text the guard cannot cut whole (comment-survives)", "comment-survives", "unparsed", "a comment in a text with a backslash, a substitution, a heredoc, arithmetic, an open quote or a comment of more than plain words", "")
+    return text, None
 
 
 def _analyze(text, cwd, depth=0):

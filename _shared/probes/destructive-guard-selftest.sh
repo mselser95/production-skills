@@ -111,7 +111,11 @@ allows_silent() { local o; o=$(call Bash "$2"); [[ -z "$o" ]] && ok "comment rea
 allows_silent "trailing comment"             'ls # list files'
 allows_silent "comment line, then a command" $'# done\nls'
 allows_silent "plain comment line, then a command" $'# plain comment\nls'
-allows_silent "comment with quotes and a bracket" 'echo x # "quoted" (a) b'
+asks "comment with quotes and a bracket is not plain words" 'echo x # "quoted" (a) b'
+asks "comment reading: arithmetic $[ ]"      'echo $[ ##a ]; rm -rf ~'
+asks "comment reading: arithmetic (( ))"     $'(( 1 #2 ))\n: ))'
+asks "comment reading: multi-line quote then rm" $'echo "a\n# \'b\n" ; rm -rf ~'
+asks "comment reading: heredoc SQL body -- #" $'psql <<EOF\nSELECT 1; -- # x\nDROP TABLE t;\nEOF'
 asks "escaped ; before a #"            'rm -rf ./build\;# /etc'
 asks "escaped & before a #"            'rm -rf ./build\&# /etc'
 asks "escaped | before a #"            'rm -rf ./build\|# /etc'
@@ -4702,15 +4706,16 @@ muts = [
     ([('            if re.fullmatch(r"[<>&0-9|-]*[<>][<>&0-9|-]*", span) and span not in ("<<", "<<-"):', '            if False:')], ["kill -9 '>>' 1", "rm '>>' -rf /"]),
     ([('            if i + 1 < n and text[i + 1] in "<>":', '            if False:')], ["kill -9 \\>\\> 1"]),
     ([('    why_qr = quoted_redirect_risk(strip_heredocs(text)[0])', '    why_qr = quoted_redirect_risk(strip_heredocs(text)[0]) if depth == 0 else None')], ["ssh h \"rm '>>' -rf /\""]),
-    ([('            out.append(line[:cut].rstrip() if cut >= 0 else line)', '            out.append(line)')], ["git push origin HEAD # note", "cd /tmp/x\ngit push origin HEAD # note"]),
-    ([('safe = not ("\\\\" in line or ', 'safe = not (')], ["rm -rf ./build\;# /etc", "rm -rf ./build\\&# /etc", "rm -rf ./build\\|# /etc"]),
-    ([(' or "${" in line', '')], ["echo ${X} # note"]),
-    ([(' or "$(" in line', '')], ["echo $(true) # note"]),
-    ([(' or "`" in line', '')], ["echo `true` # note"]),
-    ([(' or "<<" in line)', ')')], ["cat <<EOF # note\nx\nEOF"]),
-    ([('            if q:\n                safe = False', '            if False:\n                safe = False')], ["echo \"x # y\nls\n z\""]),
-    ([('                elif c in "\'\\"":\n                    q = c\n', '                elif False:\n                    q = c\n')], ["echo \"a # b\nc\""]),
-    ([('            if line[m.end():].strip():', '            if False:')], ["printf 'x\\n'; zfs destroy tank/data # -n", "git clean -fdx my\\ dir # -n"]),
+    ([('            out.append(text[pos:j].rstrip(" \\t"))\n            pos = e', '            out.append(text[pos:j])\n            pos = j')], ["git push origin HEAD # note", "cd /tmp/x\ngit push origin HEAD # note"]),
+    ([('unsafe = any(t in text for t in ("\\\\", ', 'unsafe = any(t in text for t in (')], ["rm -rf ./build\;# /etc", "rm -rf ./build\\&# /etc", "rm -rf ./build\\|# /etc"]),
+    ([(' "${", "$(",', ' "$(",')], ["echo ${X} # note"]),
+    ([(' "$(", "`",', ' "`",')], ["echo $(true) # note"]),
+    ([(' "`", "<<",', ' "<<",')], ["echo `true` # note"]),
+    ([(' "<<", "$[",', ' "$[",')], ["cat <<EOF # note\nx\nEOF"]),
+    ([(' "$[", "(("', ' "(("')], ["echo $[ 1 ] # note"]),
+    ([('"$[", "((")', '"$[")')], ["(( 1 )) # note"]),
+    ([('                    unsafe = True\n                    break', '                    cuts.append((j, e))\n                    j = e\n                    continue')], ["echo x # a'b"]),
+    ([('        if text[m.end():len(text) if e < 0 else e].strip():', '        if False:')], ["printf 'x\\n'; zfs destroy tank/data # -n", "git clean -fdx my\\ dir # -n"]),
     ([('    if why_fn:\n        return why_fn\n', '')], ['if function f { echo hi; }', '! f() { echo hi; }', 'while true; do function a.b { echo hi; }; done', 'if a; then b; elif function f { echo hi; }; fi', 'until function f { echo hi; }; do b; done', 'time f() { echo hi; }', 'if a; then a.b() { echo hi; }; fi', 'if a; then b; else function a.b { echo hi; }; fi', "bash -c 'if function f { echo hi; }'"]),
     ([('        for av in (argv, alt):\n            if av and (av[0] == "function"', '        for av in (argv, alt):\n            if False and av and (av[0] == "function"')], ['if (true) then function a.b { echo hi; }; fi', 'time -p function f { echo hi; }', 'while (true) do function a.b { echo hi; }; done', 'time -p -- function f { echo hi; }', '! time function f { :; }; echo hi']),
     ([('        argv, _x, alt, _w, _r = _unwrap5(sg)', '        argv, alt = sg, None')], ['time -p function f { echo hi; }', 'time -p -- function f { echo hi; }', '! time function f { :; }; echo hi']),
@@ -4732,6 +4737,15 @@ muts = [
     ([('    if prog in ("docker", "podman", "nerdctl") and any(base(w) in _DIR_RUN', '    if False and any(base(w) in _DIR_RUN')], ["docker run -w /etc img rm -rf ssh"]),
     ([('    if why or not (CTX["cwd_moved"] or CTX["git_moved"] or CTX["cdx"]):', '    if why or not (CTX["cwd_moved"] or CTX["git_moved"]):')], ['echo x >> log; echo c"d"', 'echo x >> log; echo "c"d']),
 ]
+# p408z3d: the two QUOTE conditions cannot be seen through decide() (an open quote leaves text shlex refuses anyway), so their mutants are proved on strip_line_comments itself: the mutant must change its answer
+umuts = [
+    ([('        if q:\n            unsafe = True', '        if False:\n            unsafe = True')], ["echo a # b\nls 'x", "echo 'a\n# b"]),
+    ([('            elif c in "\'\\"":\n                q = c\n', '            elif False:\n                q = c\n')], ["echo \"a # b\nc\"", "echo 'a # b\nc'; ls"]),
+]
+for pairs, cmds in umuts:
+    m = mutant(*pairs)
+    n = sum(1 for c in cmds if m.strip_line_comments(c) != good.strip_line_comments(c))
+    print("%s mutation %s changes %d of %d row(s) of strip_line_comments" % ("OK" if n == len(cmds) else "BAD", pairs[0][1][:44].strip().replace("\n", " "), n, len(cmds)))
 for pairs, cmds in muts:
     m = mutant(*pairs)
     n = sum(1 for c in cmds if (lambda cw, cm: m.decide(cm, cw))(*split(c)) is None)
@@ -4839,8 +4853,8 @@ for c in allows:
 PY
 )
 n50=$(printf '%s\n' "$fail50" | grep -c '^OK ')
-if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 146 )); then
-  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (51 mutation rows)"
+if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 149 )); then
+  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (54 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408z ($n50 ok): $(printf '%s\n' "$fail50" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi

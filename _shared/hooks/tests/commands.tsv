@@ -1136,11 +1136,20 @@ ask	rule:unparsed-continuation	feature	echo x\\\nrm -rf $HOME
 ask	rule:unparsed-continuation	feature	ls \\\n git reset --hard
 ask	rule:unparsed-continuation	feature	echo \\\ngit reset --hard
 # p346: narrowings A, B, E, H2 dropped whole (security review / own audit): comment with quotes, quote-unaware $( ) scan, option expansion beside an unlisted program, unclosed ${ holding blanks
-allow	comment-stripped	feature	echo x # "quoted" note
-allow	comment-stripped	feature	echo x # (a) b
+ask	rule:comment-survives	feature	echo x # "quoted" note
+ask	rule:comment-survives	feature	echo x # (a) b
 ask	rule:comment-survives	feature	echo x # `a` b
-allow	comment-stripped	feature	echo x # it's ok'
-allow	comment-stripped	feature	echo x # ("a)") b
+ask	rule:comment-survives	feature	echo x # it's ok'
+ask	rule:comment-survives	feature	echo x # ("a)") b
+ask	rule:comment-survives	feature	echo $[ ##a ]; rm -rf ~
+ask	rule:comment-survives	feature	(( 1 #2 ))\n: ))
+ask	rm	feature	echo "a\n# 'b\n" ; rm -rf ~
+ask	rm	feature	echo "a\n# x" ; echo "b\n" # y\nrm -rf ~
+ask	rm	feature	echo "a\nb"\nrm -rf ~
+ask	rule:comment-survives	feature	psql <<EOF\nSELECT 1; -- # x\nDROP TABLE t;\nEOF
+allow	comment-stripped	feature	ls # list files
+allow	comment-stripped	feature	# done\nls
+allow	comment-stripped	feature	# plain comment\nls
 ask	rule:unparsed-comment	feature	echo a)# it's
 ask	rule:unparsed-comment	feature	echo {a}# "x
 ask	rule:unparsed-word	feature	echo "$(echo ")" b"
