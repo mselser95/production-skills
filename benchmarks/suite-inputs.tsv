@@ -255,3 +255,4 @@ scripts/tests/guard-latency-selftest.sh	.
 scripts/tests/mutation-noop-shim-selftest.sh	.
 scripts/tests/guard-metamorphic-selftest.sh	scripts/tests/guard-metamorphic-selftest.sh	benchmarks/guard-metamorphic/check.py	.
 scripts/tests/guard-noise-selftest.sh	.
+scripts/tests/write-symlink-selftest.sh	.

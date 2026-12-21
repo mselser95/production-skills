@@ -2,6 +2,9 @@
 # template-digest.sh — give the vended template a VERSION, and make a change to
 # it something a human has to acknowledge.
 #
+# --write RESIDUAL (CWE-59): the symlink/directory checks and the mv are not one atomic step; only a
+# concurrent same-uid process can win that race (docs/adr/0007-safe-file-writes.md, proposed).
+#
 # TWO GAPS, ONE MECHANISM.
 #
 # 1. CONSUMERS COULD NOT PIN A VERSION. A scaffolded repo records which files it
@@ -97,9 +100,18 @@ if [[ "${1:-}" == "--write" ]]; then
   # built into a sibling temp file and moved into place: a failure leaves the existing file byte-identical and no temp behind
   # mktemp: a UNIQUE name made with an exclusive create in the digest's own directory, so two concurrent --write runs never share a temp, one run's trap never deletes
   # the other's, and a symlink planted at a predictable name is never followed
+  # CWE-59: refuse when the digest or any directory above it (inside the repo) is a symlink; the file's mode is kept across the replace
+  acc=""
+  for part in ${DIGEST_FILE//\// }; do
+    acc="${acc:+$acc/}$part"
+    if [[ -L "$acc" ]]; then echo "template-digest: refusing to write: $acc is a symlink (CWE-59); nothing was written" >&2; exit 2; fi
+  done
+  if [[ -d "$DIGEST_FILE" ]]; then echo "template-digest: refusing to write: $DIGEST_FILE is a directory; nothing was written" >&2; exit 2; fi
+  want_mode=644
+  if [[ -f "$DIGEST_FILE" ]]; then want_mode=$(stat -c %a "$DIGEST_FILE" 2>/dev/null || stat -f %Lp "$DIGEST_FILE" 2>/dev/null || echo 644); fi
   tmp_out=$(mktemp "$DIGEST_FILE.XXXXXX") || { echo "template-digest: cannot create a temp file beside $DIGEST_FILE (the existing file is untouched)" >&2; exit 2; }
   trap 'rm -f "$tmp_out"' EXIT
-  chmod 644 "$tmp_out" 2>/dev/null || true
+  chmod "$want_mode" "$tmp_out" 2>/dev/null || true
   {
     printf '# TEMPLATE DIGEST — the version a scaffolded repo pins to.\n'
     printf '#\n'

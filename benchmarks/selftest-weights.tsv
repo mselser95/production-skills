@@ -250,3 +250,4 @@ scripts/tests/guard-latency-selftest.sh	2
 scripts/tests/mutation-noop-shim-selftest.sh	1
 scripts/tests/guard-metamorphic-selftest.sh	1
 scripts/tests/guard-noise-selftest.sh	1
+scripts/tests/write-symlink-selftest.sh	1
