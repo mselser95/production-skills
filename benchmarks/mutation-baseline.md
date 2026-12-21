@@ -222,3 +222,5 @@ master CI evidence (per-shard results.tsv) when it does.
 | `atomic-write-symlink-selftest.sh` | 12 |
 | `stability-run-selftest.sh` | 25 |
 | `guard-latency-counts-selftest.sh` | 4 |
+| `guard-adversarial-selftest.sh` | 12 |
+| `guard-adversarial-heldout-selftest.sh` | 4 |

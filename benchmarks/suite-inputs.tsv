@@ -265,3 +265,5 @@ scripts/tests/atomic-write-symlink-selftest.sh	.
 scripts/tests/card-lint-filler-selftest.sh	.
 scripts/tests/guard-latency-counts-selftest.sh	.
 scripts/tests/card-single-source-selftest.sh	.
+scripts/tests/guard-adversarial-selftest.sh	.
+scripts/tests/guard-adversarial-heldout-selftest.sh	.
