@@ -73,6 +73,24 @@ named, tested rule.
 - Revisit all rows if held-out asks exceed 35%, or a real incident falls in a family marked sandbox-owned.
 - Revisit when ADR-0002 is rejected or the sandbox's scope changes.
 
+## Code-loading environment variables (decided 2026-12-21)
+
+Evidence, from adversarial validator runs on the guard:
+
+- Five rounds (`VAR=` prefix; eval-quoted; separate statements; export/declare/setenv; split names) led to the blunt rule at 573ae5da: ask when a loader name in `_ENV_LOADERS`, its prefixes, or ZDOTDIR is assigned anywhere in the text.
+- A validator ran 672 shapes: 0 regressions. Misses remain that a static text check cannot close:
+  - names built at runtime (`export $a=`, `export ${P}PATH=`);
+  - indirect assignment (`declare -n`, `printf -v`, `read`, `for`, `${NAME:=x}`);
+  - sourced files (`set -a; . ./env.sh`);
+  - other tools (`bwrap --setenv`, `valgrind --env`, `tmux set-environment`, `gdb set environment`, `docker -e NAME`);
+  - another language's runtime (`python -c 'os.environ[...]'`).
+- Noise: 13 of 100 benign dev commands newly ask, for example `grep 'NODE_OPTIONS=' Dockerfile` and commit messages that mention the names.
+- A broader "word anywhere" rule was drafted and NOT adopted: it adds noise and still loses to runtime-built names.
+
+Decision: the static guard stops escalating on this family. The residuals above are covered by the sandbox (ADR-0002).
+
+Reversal trigger: the sandbox becomes unavailable as a default.
+
 ## Gaps and open items
 
 - Noise estimates are judgement, not measurements; the first run of `benchmarks/guard-noise` per row replaces them.
