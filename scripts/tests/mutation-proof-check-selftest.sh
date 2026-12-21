@@ -46,8 +46,9 @@ rules "$chk" ""
 mut() { # name sed-expr fixture-setup
   cp "$chk" "$S/m.sh"; sed -i.b "$2" "$S/m.sh"; cmp -s "$chk" "$S/m.sh" && { fail=$((fail+1)); echo "FAIL mutation $1 did not change the script"; return; }
   mk; eval "$3"; bash "$S/m.sh" --root "$S" --suites "$S/suites" --exempt "$S/ex" >"$S/o" 2>&1; rc=$?
-  if [[ $rc -eq 1 ]]; then fail=$((fail+1)); echo "FAIL mutation $1 still RED (rule inert)"; else ok=$((ok+1)); fi
-  if [[ $rc -ne 1 ]]; then echo "MUTATION-RED: $1"; fi
+  if [[ $rc -eq 1 ]]; then fail=$((fail+1)); echo "FAIL mutation $1 still RED (rule inert)"
+  elif [[ $rc -eq 0 ]]; then ok=$((ok+1)); echo "MUTATION-RED: $1"   # the rule-less copy is GREEN: exactly rc 0, and only then the evidence line
+  else fail=$((fail+1)); echo "FAIL mutation $1: the mutated check crashed (rc=$rc), neither RED nor GREEN"; fi
 }
 mut no-case 's/print "FAIL NO-MUTATION-CASE \(.*\); bad++ }$/print "x" }/' 'printf "#!/bin/bash\necho hi\n" >"$S/a/z-selftest.sh"'
 mut comments-ignored "s/grep -vE '\^\[\[:space:\]\]\*#'/cat/" ': >"$S/ex"'
@@ -92,7 +93,9 @@ emut() { # name sed-expr fixture-setup
   cp "$chk" "$S/m.sh"; sed -i.b "$2" "$S/m.sh"; cmp -s "$chk" "$S/m.sh" && { fail=$((fail+1)); echo "FAIL mutation $1 did not change the script"; return; }
   mk; rm -rf "$S/ev"; rec a/x-selftest.sh 0 1; rec a/z-selftest.sh 0 1; eval "$3"
   bash "$S/m.sh" --root "$S" --suites "$S/suites" --exempt "$S/ex" --evidence "$S/ev" >"$S/o" 2>&1; rc=$?
-  if [[ $rc -eq 1 ]]; then fail=$((fail+1)); echo "FAIL mutation $1 still RED (rule inert)"; else ok=$((ok+1)); echo "MUTATION-RED: $1"; fi
+  if [[ $rc -eq 1 ]]; then fail=$((fail+1)); echo "FAIL mutation $1 still RED (rule inert)"
+  elif [[ $rc -eq 0 ]]; then ok=$((ok+1)); echo "MUTATION-RED: $1"
+  else fail=$((fail+1)); echo "FAIL mutation $1: the mutated check crashed (rc=$rc), neither RED nor GREEN"; fi
 }
 emut record-required 's/echo "FAIL NO-EVIDENCE-RECORD[^;]*; ebad=\$((ebad+1)); continue; fi/continue; fi/' 'rm -f "$S/ev/mutred/$(shaof a/x-selftest.sh).rec"'
 emut red-required 's/|| (( red < 1 ))/|| false/' 'rec a/x-selftest.sh 0 0'
