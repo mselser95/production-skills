@@ -240,3 +240,5 @@ scripts/tests/zizmor-check-selftest.sh	20
 scripts/tests/selftest-weights-refresh-selftest.sh	20
 scripts/tests/suite-inputs-confirm-selftest.sh	44
 scripts/tests/mutation-sanity-selftest.sh	2
+_shared/probes/shell-diff-selftest.sh	14
+_shared/probes/shell-diff-cases-selftest.sh	17

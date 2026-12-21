@@ -245,3 +245,5 @@ scripts/tests/validate-findings-selftest.sh	.
 scripts/tests/selftest-weights-refresh-selftest.sh	.
 scripts/tests/suite-inputs-confirm-selftest.sh	.
 scripts/tests/mutation-sanity-selftest.sh	.
+_shared/probes/shell-diff-selftest.sh	.
+_shared/probes/shell-diff-cases-selftest.sh	.
