@@ -54,8 +54,8 @@ check "the vendored copy changed ALONE selects no suite outside the table" "0" "
 out3="$(plan_of scripts/prepush-guard.sh _shared/probes/single-suite-run-a-selftest.sh)"
 check "control: a changed CI wrapper (a row) is listed" "1" "$(grep -cxF _shared/probes/single-suite-run-a-selftest.sh <<<"$out3")"
 
-# mutation: the pre-fix filter (every changed *-selftest.sh is a candidate) lists the template copy
-sed 's#&& awk -F.\\t. -v s="$f" .\$1==s {f=1} END {exit !f}. benchmarks/suite-inputs.tsv ##' scripts/prepush-guard.sh > "$T/mutant.sh"
+# mutation: without the template-copy filter (every changed *-selftest.sh is a candidate) lists the template copy
+sed 's#if \[\[ "$f" == prod-new/template/\* \]\] && ! awk [^;]*; then continue; fi; ##' scripts/prepush-guard.sh > "$T/mutant.sh"
 if cmp -s scripts/prepush-guard.sh "$T/mutant.sh"; then echo "FAIL: the mutation did not apply (the guard's filter moved)" >&2; exit 2; fi
 out4="$(plan_of "$T/mutant.sh" "$TPL")"
 check "mutation: without the suite-inputs filter the template copy IS listed (the filter is what drops it)" "1" "$(grep -cxF "$TPL" <<<"$out4")"

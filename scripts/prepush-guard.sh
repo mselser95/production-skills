@@ -388,9 +388,9 @@ fi
     git diff --quiet "$base" "$head" -- "$@" 2>/dev/null || printf '%s\n' "${cols[0]}" >> "$T/cand"
   done < "$rows"
   # a changed selftest is always a candidate itself (covers the suites whose row is the unmeasured `.`)
-  # ONLY a suite CI runs (a row of benchmarks/suite-inputs.tsv, the set `evidence-record.sh --run selftests` enumerates): a vendored template copy
+  # Every changed selftest runs (a touched suite must run) EXCEPT a vendored template copy that is no row of benchmarks/suite-inputs.tsv (the set `evidence-record.sh --run selftests` enumerates): a vendored template copy
   # (prod-new/template/scripts/tests/*-selftest.sh, run by a generated service's OWN gates) is no suite here, and run in place in the unassembled template it fails on the placeholder module path.
-  grep -E '(^|/)[^/]*-selftest\.sh$' "$T/changed" | while IFS= read -r f; do [[ -f "$f" ]] && awk -F'\t' -v s="$f" '$1==s {f=1} END {exit !f}' benchmarks/suite-inputs.tsv && printf '%s\n' "$f"; done >> "$T/cand"
+  grep -E '(^|/)[^/]*-selftest\.sh$' "$T/changed" | while IFS= read -r f; do [[ -f "$f" ]] || continue; if [[ "$f" == prod-new/template/* ]] && ! awk -F'\t' -v s="$f" '$1==s {f=1} END {exit !f}' benchmarks/suite-inputs.tsv; then continue; fi; printf '%s\n' "$f"; done >> "$T/cand"
   # already scheduled above, or deleted: not twice
   sort -u "$T/cand" | grep -vxF -e _shared/probes/bash-portability-selftest.sh -e scripts/tests/assemble-multi-unit-selftest.sh > "$T/cand.u"
   # the weights table is read by the ONE rule of scripts/weights-validate.py (the awk block below is byte-identical to evidence-record.sh's and land-lock.sh's, pinned by
