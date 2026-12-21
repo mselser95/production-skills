@@ -40,6 +40,7 @@ import json
 import os
 import signal
 import sys
+import tempfile
 import time
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -244,10 +245,18 @@ class Metrics:
     def write(self, path):
         if not path:
             return
-        tmp = "%s.%d.tmp" % (path, os.getpid())
-        with open(tmp, "w") as fh:
-            fh.write(self.render())
-        os.replace(tmp, path)
+        if os.path.islink(path):
+            raise OSError("refusing to write through a symlink: %s" % path)
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix="." + os.path.basename(path) + ".")
+        try:
+            um = os.umask(0); os.umask(um); os.fchmod(fd, 0o666 & ~um)
+            with os.fdopen(fd, "w") as fh:
+                fh.write(self.render())
+            os.replace(tmp, path)
+        except BaseException:
+            try: os.unlink(tmp)
+            except OSError: pass
+            raise
 
 
 # ---- the relay -----------------------------------------------------------------------------------------------

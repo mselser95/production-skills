@@ -28,6 +28,7 @@ import re
 import statistics
 import subprocess
 import sys
+import tempfile
 import datetime
 
 COLS = ["day", "runs", "green", "green_pct", "reruns", "red_transient", "red_other", "cancelled",
@@ -146,9 +147,18 @@ def cached(cache, name, fetch):
     v = fetch()
     if path:
         os.makedirs(cache, exist_ok=True)
-        with open(path + ".tmp", "w") as f:
-            json.dump(v, f)
-        os.replace(path + ".tmp", path)
+        if os.path.islink(path):
+            raise OSError("refusing to write through a symlink: %s" % path)
+        fd, tmp = tempfile.mkstemp(dir=cache, prefix="." + name + ".")
+        try:
+            um = os.umask(0); os.umask(um); os.fchmod(fd, 0o666 & ~um)
+            with os.fdopen(fd, "w") as f:
+                json.dump(v, f)
+            os.replace(tmp, path)
+        except BaseException:
+            try: os.unlink(tmp)
+            except OSError: pass
+            raise
     return v
 
 
