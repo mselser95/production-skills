@@ -152,7 +152,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `monorepo-root-matrix-selftest.sh` | 214 |
 | `monorepo-root-rules-selftest.sh` | 293 |
 | `monorepo-root-tail-selftest.sh` | 239 |
-| `mutation-baseline-selftest.sh` | 77 |
+| `mutation-baseline-selftest.sh` | 82 |
 | `mutation-sanity-selftest.sh` | 35 |
 | `crud-checkfast-parity-selftest.sh` | 10 |
 | `plan-dag-selftest.sh` | 356 |
