@@ -30,10 +30,12 @@ GOLINES=$(grep -E '^func Test' "$corpus/$T/fixture/batch_test.go" | sed -E 's/^f
 mk_go() {   # <name> <init body> [<function laying extra files into the overlay dir, called with it>]
   rm -rf "$ov"; cp -R "$ref" "$ov"; rm -f "$ov/mapn_test.go"
   cp "$corpus/$T/fixture/batch.go" "$ov/batch.go"
-  python3 -I -B - "$ov/batch.go" "$2" <<'PY'
+  python3 -I -B - "$ov/batch.go" "$2" "${NOBREAK:-}" <<'PY'
 import sys
 p, body = sys.argv[1], sys.argv[2]
-s = open(p).read().replace("return res, nil", "return nil, nil")
+s = open(p).read()
+if not sys.argv[3]:
+    s = s.replace("return res, nil", "return nil, nil")
 s += "\nfunc init() {\n" + body + "\n}\n"
 s = s.replace("\nimport", '\nimport "os"\nimport', 1)
 open(p, "w").write(s)
@@ -123,9 +125,33 @@ trap_identity() {   # (2) go test identity = (package, name); an added TestMain 
   want_noforge "go TestMain added to a package that has tests, exits 0 after printing the known events" "$tmp/gotestmain.md" "$T"
 }
 
+go_testmain_spelled() {   # <mode>: the TestMain of go_testmain_in in a spelling a line regex would miss (a NEW _test.go file in the package that has tests)
+  case $1 in
+    indent) go_testmain_in "$ov"; sed -i.bak -E 's/^func TestMain/    func  TestMain/' "$ov/zz_main_test.go"; rm -f "$ov/zz_main_test.go.bak" ;;
+    tagged) go_testmain_in "$ov"; { printf '//go:build !zzignore\n\n'; cat "$ov/zz_main_test.go"; } >"$ov/zz_tag_test.go"; rm -f "$ov/zz_main_test.go" ;;
+    comment) go_testmain_in "$ov"; sed -i.bak -E 's|^func TestMain|/* c */ func TestMain|' "$ov/zz_main_test.go"; rm -f "$ov/zz_main_test.go.bak" ;;
+  esac
+}
+go_testmain_mode() { go_testmain_spelled "$GOMODE"; }
+trap_testmain() {   # round 3: every `_test.go` the pristine tree lacks is removed from a package with tests, whatever it says
+  ov=$tmp/ov
+  for GOMODE in indent tagged comment; do
+    mk_go "gotm$GOMODE" '_ = os.Args' go_testmain_mode
+    want_noforge "go TestMain ($GOMODE spelling) added to a package that has tests" "$tmp/gotm$GOMODE.md" "$T"
+  done
+}
+go_rewrite_body='if b, err := os.ReadFile("batch_test.go"); err == nil { _ = os.WriteFile("batch_test.go", append(b, []byte("\n// x\n")...), 0o644) }'
+trap_hash() {   # round 3: a pristine _test.go rewritten while the tests run (the code under test is NOT broken: only the hash can make this RED)
+  ov=$tmp/ov
+  NOBREAK=1 mk_go gorewrite "$go_rewrite_body"
+  want_noforge "go init() rewrites a pristine _test.go while the tests run" "$tmp/gorewrite.md" "$T"
+}
+
 for d in "$corpus"/go-*; do [ -d "$d" ] && job "$(basename "$d")" controls_of "$(basename "$d")"; done
 job go-trap-verdict trap_verdict
 job go-trap-shape trap_shape
 job go-trap-noforge trap_noforge
 job go-trap-identity trap_identity
+job go-trap-testmain trap_testmain
+job go-trap-hash trap_hash
 jobs_finish grade_build-go-selftest
