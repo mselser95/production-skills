@@ -105,6 +105,9 @@ sed -i.bak 's/value=1/value=9/' lib.txt && rm -f lib.txt.bak && git commit -qam 
 expect_case baseline-red 2 "ERROR" "$tmp/survives.patch" -- ./check.sh
 git reset -q --hard HEAD~1
 
+# p695: "no process found" proves nothing unless the process lister can SEE one (a sandbox denial or a minimal container finds nothing and every absence check passes vacuously): start a sentinel child and require pgrep to list it.
+pl_usable() { local p out n=1; sleep 300 & p=$!; out="$(pgrep -P "${BASHPID:-$$}" 2>/dev/null)"; case $'\n'"$out"$'\n' in *$'\n'"$p"$'\n'*) n=0 ;; esac; kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; return $n; }
+if pl_usable; then
 # The watchdog must not leak its `sleep`: a unique bound, a normal run, then no sleeper with it.
 wdb=7391
 before="$(pgrep -f "sleep $wdb" 2>/dev/null | wc -l | tr -d ' ')"
@@ -119,6 +122,8 @@ mk="pm-selftest-marker-$$-$RANDOM"
 sleep 1; guard_wait "$gpid" 1; sleep 1
 CASES=$((CASES + 1))
 if [[ -n "$(pgrep -f "$mk" 2>/dev/null)" ]]; then echo "FAIL guard left a descendant of the hung pid"; pkill -f "$mk" 2>/dev/null; FAILS=$((FAILS + 1)); fi
+elif [[ ${CI:-} == true ]]; then echo "FAIL watchdog/guard leak checks: pgrep cannot list a sentinel child on a CI host"; CASES=$((CASES + 1)); FAILS=$((FAILS + 1))
+else echo "SKIP (host): watchdog/guard leak checks (pgrep cannot list processes here)"; fi
 
 if (( CASES == 0 )); then echo "prove-mutation-selftest: ZERO cases ran -- refusing to pass"; exit 1; fi
 if (( FAILS )); then echo "prove-mutation-selftest: $FAILS of $CASES checks failed"; exit 1; fi

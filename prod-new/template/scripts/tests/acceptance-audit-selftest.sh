@@ -471,12 +471,17 @@ sleep 120 & hpid=$!
 hs=$SECONDS; guard_wait "$hpid" 1; hrc=$?; hel=$((SECONDS-hs))
 if [[ "$hrc" -eq 143 && "$hel" -lt 30 ]]; then pass=$((pass+1)); echo "  ok   watchdog kills a hung child (rc=143 after ${hel}s)"
 else bad=$((bad+1)); echo "  FAIL watchdog kills a hung child (rc=$hrc after ${hel}s)"; kill "$hpid" 2>/dev/null; fi
+# p695: "no process found" proves nothing unless the process lister can SEE one (a sandbox denial or a minimal container finds nothing and every absence check passes vacuously): start a sentinel child and require pgrep to list it.
+pl_usable() { local p out n=1; sleep 300 & p=$!; out="$(pgrep -P "${BASHPID:-$$}" 2>/dev/null)"; case $'\n'"$out"$'\n' in *$'\n'"$p"$'\n'*) n=0 ;; esac; kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; return $n; }
+if pl_usable; then
 # a hung suite with its own nested child: the guard must take the whole tree, not just the pid
 mk="aa-selftest-marker-$$-$RANDOM"
 ( bash -c "exec -a $mk sleep 117" & wait ) >/dev/null 2>&1 & gpid=$!
 sleep 1; guard_wait "$gpid" 1; grc=$?; sleep 1
 if [[ -z "$(pgrep -f "$mk" 2>/dev/null)" ]]; then pass=$((pass+1)); echo "  ok   watchdog leaves no descendant of a hung child"
 else bad=$((bad+1)); echo "  FAIL watchdog leaves no descendant of a hung child (rc=$grc)"; pkill -f "$mk" 2>/dev/null; fi
+elif [[ ${CI:-} == true ]]; then bad=$((bad+1)); echo "  FAIL watchdog leaves no descendant of a hung child (pgrep cannot list a sentinel child on a CI host)"
+else echo "  SKIP (host): watchdog leaves no descendant of a hung child (pgrep cannot list processes here)"; fi
 if [[ "$own" = 0 ]]; then
   ncases=$pass   # the nested copy runs exactly the cases above (it skips this block)
   mkdir -p "$tmp/nrepo"; cp -R "$root/." "$tmp/nrepo/"; mkdir -p "$tmp/nrepo/scripts/tests"

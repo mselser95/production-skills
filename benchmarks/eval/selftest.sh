@@ -223,9 +223,14 @@ cell "$r" "$tt" skill timeout STUB_CHILD_SECS="$secs"
 for _ in $(seq 200); do pgrep -f "sleep $secs" >/dev/null || break; sleep 0.1; done
 ok=1; [[ "$(nrows "$r")" == 1 && "$(rowval "$r" timed_out)" == true && "$(rowval "$r" pass)" == false ]] && ok=0
 note "3 stub timeout -> row, timed_out:true, pass:false" $ok "row: $(cat "$r" 2>&1 | cut -c1-300)"
+# p695: "no process found" proves nothing unless the process lister can SEE one (a sandbox denial or a minimal container finds nothing and every absence check passes vacuously): start a sentinel child and require pgrep to list it.
+pl_usable() { local p out n=1; sleep 300 & p=$!; out="$(pgrep -P "${BASHPID:-$$}" 2>/dev/null)"; case $'\n'"$out"$'\n' in *$'\n'"$p"$'\n'*) n=0 ;; esac; kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; return $n; }
+if pl_usable; then
 stray="$(pgrep -f "sleep $secs" || true)"
 if [[ -z "$stray" ]]; then r=0; else r=1; fi; note "3b no stray child survives the timeout" "$r" "pid(s) still alive: $stray"
 [[ -n "$stray" ]] && kill $stray 2>/dev/null
+elif [[ ${CI:-} == true ]]; then note "3b no stray child survives the timeout" 1 "pgrep cannot list a sentinel child on a CI host"
+else printf "  SKIP (host)  %s (pgrep cannot list processes here)\n" "3b no stray child survives the timeout"; fi
 
 r="$tmp/r4.jsonl"; cell "$r" "$good" skill crash
 ok=1; [[ "$(nrows "$r")" == 1 && "$(rowval "$r" pass)" == false && "$(rowval "$r" error)" == *"host exit 3"* ]] && ok=0
