@@ -80,7 +80,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `own-workflow-pins-selftest.sh` | 15 |
 | `pin-drift-selftest.sh` | 32 |
 | `pipeline-lint-selftest.sh` | 78 |
-| `pipeline-status-selftest.sh` | 36 |
+| `pipeline-status-selftest.sh` | 53 |
 | `policy-coverage-selftest.sh` | 10 |
 | `prepush-budget-selftest.sh` | 27 |
 | `prepush-checkfast-selection-selftest.sh` | 38 |

@@ -51,13 +51,16 @@ total=$(awk -F'closed=' '{print $2}' <<<"$counts" | awk '{print $1}')
 
 echo "gap-report-consistency: derived -> $counts"
 
+# gr: grep where exit 1 (no match) is an empty result and exit 2+ (a real error) aborts the script, never "agrees".
+gr() { local rc=0; grep "$@" || rc=$?; if (( rc > 1 )); then echo "gap-report-consistency: grep aborted (rc $rc): a failed read is not a result" >&2; return 2; fi; return 0; }
+
 # Each severity the tables still carry must be claimed by the summary with the
 # same number. `- **high (0).**` and `- **med (1 remaining):**` both parse.
 bad=0
 for sev in high med low open blocked; do
-  actual=$(grep -oE "(^| )$sev=[0-9]+" <<<"$counts" | grep -oE '[0-9]+$')
+  actual=$(gr -oE "(^| )$sev=[0-9]+" <<<"$counts" | gr -oE '[0-9]+$') || exit 2
   actual=${actual:-0}
-  claimed=$(grep -oE "^- \*\*$sev \(([0-9]+)" "$REPORT" | grep -oE '[0-9]+$' | head -1)
+  claimed=$(gr -oE "^- \*\*$sev \(([0-9]+)" "$REPORT" | gr -oE '[0-9]+$' | sed -n 1p) || exit 2
   if [[ -z "$claimed" ]]; then
     if (( actual > 0 )); then
       echo "  $sev: tables hold $actual row(s) and the summary does not mention $sev at all" >&2

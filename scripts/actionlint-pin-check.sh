@@ -12,7 +12,11 @@ src="$root/prod-new/template/scripts/actionlint-fitness.sh"
 pin="$(sed -n 's/^PIN=\([0-9][0-9.]*\)[[:space:]]*$/\1/p' "$src" | head -n1)"
 [[ -n "$pin" ]] || { echo "actionlint-pin-check: FAIL: no PIN=<version> line in $src" >&2; exit 1; }
 n=0 bad=0
-wf_list=$(find "$root/.github/workflows" "$root/prod-new" -path '*/.github/workflows/*' \( -name '*.yaml' -o -name '*.yml' \) -o -path "$root/.github/workflows/*" \( -name '*.yaml' -o -name '*.yml' \) 2>/dev/null) || true
+fdirs=(); for d in "$root/.github/workflows" "$root/prod-new"; do [[ -d "$d" ]] && fdirs+=("$d"); done
+if (( ${#fdirs[@]} )); then
+  wf_list=$(find "${fdirs[@]}" -path '*/.github/workflows/*' \( -name '*.yaml' -o -name '*.yml' \) -o -path "$root/.github/workflows/*" \( -name '*.yaml' -o -name '*.yml' \) 2>/dev/null) \
+    || { echo "actionlint-pin-check: FAIL: find aborted (rc $?): a partial workflow list is not a result" >&2; exit 1; }
+else wf_list=""; fi
 wf_list=$(printf '%s\n' "$wf_list" | sort -u) || { echo "actionlint-pin-check: FAIL: sort aborted (rc $?): a partial list is not a result" >&2; exit 1; }
 while IFS= read -r f; do
   [[ -n "$f" ]] || continue
