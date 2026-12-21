@@ -95,6 +95,13 @@ asks "git -C then a relative rm"      'git -C /etc rm -rf x'
 asks "make -C runs another Makefile"  'make -C /etc clean'
 asks "tar -C unpacks elsewhere"       'tar -C /etc -xf a.tar'
 asks "docker -w then a relative rm"   'docker run -w /etc img rm -rf ssh'
+asks "yarn workspace exec rm"          'yarn workspace web exec rm -rf ../..'
+asks "yarn workspaces foreach exec"    'yarn workspaces foreach -A exec rm -rf x'
+asks "pnpm recursive exec"             'pnpm recursive exec rm x'
+asks "npm exec --yes git push --force" 'npm exec --yes git push --force'
+asks "pnpm dlx --package"              'pnpm dlx --package foo rm -rf ssh'
+asks "npx tsc (runners are an allowlist)" 'npx tsc'
+asks "pnpm exec vitest"                'pnpm exec vitest'
 asks "npx -c= attached"                "npx -c='rm -rf ssh'"
 asks "npm exe -c= abbreviation"        'npm exe -c=x'
 asks "xargs npx, no inner command"     'xargs npx'
@@ -2544,7 +2551,7 @@ PY
 )
 n30=$(printf '%s\n' "$fail30" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail30" && (( n30 == 142 )); then
-  pass=$((pass+n30)); echo "  ok    p408p local forms: padded / signed kill pids, systemctl valued options and remote, pkill regex metacharacters and inverse selectors, killall5 / skill, wrappers, delgroup, docker globals and swarm / stack, init scripts, Windows destructive commands: $n30 cases (35 mutation rows)"
+  pass=$((pass+n30)); echo "  ok    p408p local forms: padded / signed kill pids, systemctl valued options and remote, pkill regex metacharacters and inverse selectors, killall5 / skill, wrappers, delgroup, docker globals and swarm / stack, init scripts, Windows destructive commands: $n30 cases (31 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408p local forms ($n30 ok): $(printf '%s\n' "$fail30" | grep '^BAD\|Traceback\|Error' | head -8 | tr '\n' ' ')"; fi
 
 # p408p2: three gaps in p408p found in review. (1) docker: `--insecure-registry` and `--syslog` are flag-like (they were VALUED, so `docker --syslog system prune -af` skipped `system` as a value) and `--ssh` takes a value; a word that is itself a known subcommand is never swallowed as an option's value;
@@ -2940,7 +2947,7 @@ PY
 )
 n34=$(printf '%s\n' "$fail34" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail34" && (( n34 == 54 )); then
-  pass=$((pass+n34)); echo "  ok    p408r2 review of p408r: a quoted variable judged both ways (one word and split), shell bundle / -c - / pending-value / fish repeated -c, strace / ltrace tables and the program-value backstop, a quoted << word: $n34 cases (35 mutation rows)"
+  pass=$((pass+n34)); echo "  ok    p408r2 review of p408r: a quoted variable judged both ways (one word and split), shell bundle / -c - / pending-value / fish repeated -c, strace / ltrace tables and the program-value backstop, a quoted << word: $n34 cases (31 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408r2 ($n34 ok): $(printf '%s\n' "$fail34" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p408s: target forms the first rules missed (SQL comments between keywords, podman --all removals, find's file-writing actions, forced links and
@@ -3832,7 +3839,7 @@ PY
 )
 n43=$(printf '%s\n' "$fail43" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail43" && (( n43 == 186 )); then
-  pass=$((pass+n43)); echo "  ok    p408t git system rules and system-level programs: ask rows, allow controls and one mutation per rule: $n43 cases (35 mutation rows)"
+  pass=$((pass+n43)); echo "  ok    p408t git system rules and system-level programs: ask rows, allow controls and one mutation per rule: $n43 cases (31 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408t ($n43 ok): $(printf '%s\n' "$fail43" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p408t2: the six holes the review of 4c34136d found: the shutdown cancel flag anywhere, git long-option prefixes of options the git rules test (explicit remote + refspec, so a prefix cannot hide behind the
@@ -4625,7 +4632,12 @@ muts = [
     ([('or _NESTED_SHELL_RE.search(command) or ', 'or ')], ["bash -c 'echo x >> sudoers'", "eval 'echo x >> sudoers'", "source ./x.sh; echo x >> sudoers", ". ./x.sh; echo x >> sudoers"]),
     ([('or _SUBSHELL_RE.search(command)', '')], ["(true); echo x >> log", "echo `date`; echo x >> log", "echo $(date); echo x >> log"]),
     ([('            if word_changes_dir(w_) and not (', '            if False and not (')], ['echo c"d"; echo x >> hosts', 'echo "c"d; echo x >> hosts', 'e"cho" ch"dir"; echo x >> hosts']),
-    ([('    CTX["cdx"] = CTX["cwd_moved"] = True\n\n\n_PKG_BUILTIN', '    CTX["cdx"] = True\n\n\n_PKG_BUILTIN')], ["pax -C /etc x; rm -rf ssh", "cpio -C /etc -i; rm -rf ssh"]),
+    ([('    CTX["cdx"] = CTX["cwd_moved"] = True\n\n\n_PKG_ALLOW_FIRST', '    CTX["cdx"] = True\n\n\n_PKG_ALLOW_FIRST')], ["pax -C /etc x; rm -rf ssh", "cpio -C /etc -i; rm -rf ssh"]),
+    ([('rest[0] in _PKG_ALLOW_FIRST', 'True')], ["npx tsc", "pnpm find . -delete", "pnpm git push --force"]),
+    ([('w == "--" or ', '')], ["npm run x -- y", "npm install -- y"]),
+    ([('w.startswith("-c") or w.startswith("--c") or ', '')], ["pnpm test -c=y", "npm run x --call=y"]),
+    ([(' or w in _PKG_BAD_WORDS', '')], ["pnpm test --filter web", "npm run dlx", "npm run exec", "npm install -r"]),
+    ([('              and all(_PKG_PLAIN_RE.fullmatch(w) for w in rest))', '              )')], ["npm run $X", "npm run *", "npm install `id`"]),
     ([('    if prog in _MAKES:\n        return R("%s runs a Makefile in', '    if False:\n        return R("%s runs a Makefile in')], ["make -C /etc clean", "make --directory=/etc", "make --dir=/etc"]),
     ([('        if n == "/" or x.startswith(n.rstrip("/") + "/"):', '        if False:')], ["make -C / x"]),
     ([('        w = _tar_dir_option(rest)', '        w = None')], ["tar -xf a --exclude -Cx/y/z -C ../../../etc", "tar -C build -xf a", "tar xfC a /etc"]),
@@ -4637,14 +4649,6 @@ muts = [
     ([('    if prog in _DIR_RUN_PROGS:', '    if False:')], ["pnpm -C /etc exec rm -rf ssh", "yarn --cwd /etc exec rm -rf ssh", "pnpm -C /etc exec find . -delete", "npm --prefix /etc exec -c 'rm -rf ssh'", "yarn --cwd /etc dlx something", "bunx --cwd /etc rimraf ssh"]),
     ([('(w.startswith("-C") or (w.startswith("-") and not w.startswith("--") and "C" in w[1:]))', 'False')], ["npm run x -C=/etc", "pnpm test -C web"]),
     ([('(w.startswith("--") and len(n) >= 5 and any(f.startswith(n) for f in ("--prefix", "--dir", "--directory", "--cwd")))', 'False')], ["npm run x --prefi=/etc", "pnpm test --dir web"]),
-    ([('        if via_xargs:\n            why_ask = "fed by xargs"', '        if False:\n            why_ask = "fed by xargs"')], ["xargs npx", "xargs pnpx", "xargs bunx"]),
-    ([('        elif any(w == "--" for w in rest):', '        elif False:')], ["npm run build -- --watch", "npm exec rm -- -rf ssh"]),
-    ([('        elif any(w.startswith("-c") or w.startswith("--c") for w in rest):', '        elif False:')], ["pnpm test -c=y", "npm run x -c=y", "npm run x --call=y"]),
-    ([('        elif rest and rest[0].startswith("-") and rest[0] not in', '        elif False and rest[0] not in')], ["npx --package foo rm -rf ssh", "pnpm -r build"]),
-    ([('            inner = rest[1:]\n            if not inner:', '            inner = None\n            if False:')], ["pnpm exec rm -rf ../..", "yarn x rm -rf /etc"]),
-    ([('        elif prog in ("npx", "pnpx", "bunx"):\n            inner = rest', '        elif False:\n            inner = rest')], ["npx rm -rf ssh"]),
-    ([('rest and rest[0] not in _PKG_BUILTIN', 'False')], ["pnpm find . -delete", "pnpm git push --force"]),
-    ([('            return analyze(" ".join(shlex.quote(x) for x in inner), None, 1)', '            return None')], ["npx rm -rf ssh", "pnpm find . -delete"]),
     ([('        if any(w.startswith("--rem") and', '        if False and any(w.startswith("--rem") and')], ["tar -cf x --remove-files src", "tar -cf x --rem src"]),
     ([('    if prog in ("docker", "podman", "nerdctl") and any(base(w) in _DIR_RUN', '    if False and any(base(w) in _DIR_RUN')], ["docker run -w /etc img rm -rf ssh"]),
     ([('    if why or not (CTX["cwd_moved"] or CTX["git_moved"] or CTX["cdx"]):', '    if why or not (CTX["cwd_moved"] or CTX["git_moved"]):')], ['echo x >> log; echo c"d"', 'echo x >> log; echo "c"d']),
@@ -4704,11 +4708,10 @@ echo x >> $LOG
 echo x >> /tmp/out.log
 pnpm build
 npm install
-npx tsc
-pnpm exec vitest
 npm run test
 yarn test
 npm -v
+pnpm add -D vitest
 tar -czf out.tgz src
 tar -tf a.tar
 tar xf a.tar
@@ -4720,8 +4723,8 @@ for c in allows:
 PY
 )
 n50=$(printf '%s\n' "$fail50" | grep -c '^OK ')
-if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 88 )); then
-  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (35 mutation rows)"
+if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 84 )); then
+  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (31 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408z ($n50 ok): $(printf '%s\n' "$fail50" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi

@@ -3039,7 +3039,10 @@ def mark_dir_changed():
     CTX["cdx"] = CTX["cwd_moved"] = True
 
 
-_PKG_BUILTIN = frozenset(("install", "i", "add", "remove", "rm", "uninstall", "un", "update", "up", "upgrade", "build", "test", "t", "run", "start", "stop", "restart", "exec", "dlx", "create", "init", "publish", "pack", "link", "unlink", "list", "ls", "why", "outdated", "audit", "config", "cache", "store", "prune", "dedupe", "import", "rebuild", "fetch", "patch", "pkg", "version", "info", "bin", "root", "help", "ci", "login", "logout", "whoami", "ping", "pm", "x", "workspaces", "workspace", "global", "set", "unplug", "constraints", "node", "dev", "lint"))
+_PKG_ALLOW_FIRST = frozenset(("uninstall", "remove", "prune", "install", "i", "add", "ci", "build", "test", "t", "run", "lint", "dev", "start", "typecheck", "format", "-v", "--version", "-h", "--help"))
+# `x` / `m` (the yarn / pnpm aliases) can never be the first word the allowlist admits; as a LATER word they are a package name (`pnpm remove x`, a corpus near-miss)
+_PKG_BAD_WORDS = frozenset(("exec", "dlx", "workspace", "workspaces", "recursive", "multi", "foreach", "-r", "--recursive", "--filter", "-F"))
+_PKG_PLAIN_RE = re.compile(r"[A-Za-z0-9_@%+=:,./^-]+")
 _PKG_RUNNERS = frozenset(("npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "deno"))
 _DIR_RUN_PROGS = frozenset(("npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "deno", "cargo", "go", "mvn", "gradle", "cmake", "ninja"))
 _DIR_RUN_DESTRUCTIVE = frozenset(("rm", "rmdir", "unlink", "shred", "truncate", "dd", "mv", "chmod", "chown", "chgrp"))
@@ -3110,29 +3113,12 @@ def dir_option_run_reason(argv, via_xargs=False):
                 return R("%s with a directory option (%s): the guard does not model a package runner" % (prog, w), "unparsed-dir-runner", "unparsed", "%s with a directory option" % prog, " ".join(rest[:6]))
         if prog not in _PKG_RUNNERS:
             return None
-        # p408z2 (final): a package runner is NOT modelled. ASK when the line is fed by xargs, holds a `--` word, a word starting `-c` / `--c` (-c=CMD, --call, --cache ...), or starts with an option other than -v / --version / -h / --help. Otherwise the inner command is judged (cwd unknown): exec / dlx / x in position 0 -> rest[1:]; npx / pnpx / bunx -> rest; pnpm / yarn / bun whose first word is not a built-in subcommand -> rest.
-        why_ask = None
-        if via_xargs:
-            why_ask = "fed by xargs"
-        elif any(w == "--" for w in rest):
-            why_ask = "a `--` word"
-        elif any(w.startswith("-c") or w.startswith("--c") for w in rest):
-            why_ask = "a -c / --c option"
-        elif rest and rest[0].startswith("-") and rest[0] not in ("-v", "--version", "-h", "--help"):
-            why_ask = "an option before the command"
-        if why_ask:
-            return R("%s line the guard does not model (%s)" % (prog, why_ask), "unparsed-dir-runner", "unparsed", "%s with %s" % (prog, why_ask), " ".join(rest[:6]))
-        inner = None
-        if rest[:1] in (["exec"], ["dlx"], ["x"]) or (prog == "npm" and rest[:1] and len(rest[0]) >= 2 and "exec".startswith(rest[0])):
-            inner = rest[1:]
-            if not inner:
-                return R("%s exec / dlx with no command" % prog, "unparsed-dir-runner", "unparsed", "%s exec with no command" % prog, "")
-        elif prog in ("npx", "pnpx", "bunx"):
-            inner = rest
-        elif prog in ("pnpm", "yarn", "bun") and rest and rest[0] not in _PKG_BUILTIN:
-            inner = rest
-        if inner:
-            return analyze(" ".join(shlex.quote(x) for x in inner), None, 1)
+        # p408z2 (final): a package runner is a PURE ALLOWLIST, never modelled. It allows only when: not fed by xargs; no directory option (above); no `--` word and no word starting -c / --c; no exec / dlx / x / workspace / workspaces / recursive / multi / m / foreach / -r / --recursive / --filter / -F word; the first word is a plain build-style subcommand (or -v / -h); and every word is a plain literal (no $, backtick, glob, quote, backslash). Everything else, every npx / pnpx / bunx, every exec / dlx asks.
+        ok = (not via_xargs and rest[:1] and (rest[0] in _PKG_ALLOW_FIRST or (prog in ("bun", "deno") and re.fullmatch(r"[\w./-]+\.[cm]?[jt]sx?", rest[0]) is not None))  # bun / deno also run a script file (`bun x.js`): the stdin-interpreter rule owns that
+              and not any(w == "--" or w.startswith("-c") or w.startswith("--c") or w in _PKG_BAD_WORDS for w in rest)
+              and all(_PKG_PLAIN_RE.fullmatch(w) for w in rest))
+        if not ok:
+            return R("%s line outside the plain build / install / test allowlist: the guard does not model a package runner" % prog, "unparsed-dir-runner", "unparsed", "%s outside the allowlist" % prog, " ".join(rest[:6]))
         return None
     dirs = _dir_operands(prog, rest)
     if not dirs:
