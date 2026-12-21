@@ -29,10 +29,23 @@ import fnmatch
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
+import time
 
 MAX_DEPTH = 6
+# p408z3g: two fail-closed caps at the entry of decide(). A hook that outlives its timeout may fail OPEN, so a command the guard cannot finish in time asks.
+# MAX_COMMAND_CHARS: the longest legitimate corpus row is 39,452 characters (commands.tsv, a nested `bash -c`); 50,000 is above it. A longer command asks (command-too-long).
+# ANALYSIS_BUDGET_S: the repo's sibling hooks are configured with "timeout": 10 (README.md), so analysis gets 4 s: every _analyze() entry checks the clock and a SIGALRM timer cuts a level that runs long; past it the command asks (analysis-timeout).
+# DESTRUCTIVE_GUARD_BUDGET_S can only LOWER the budget (the selftest uses -1 and 0.3 to prove the deadline and the timer); an unreadable value is ignored.
+MAX_COMMAND_CHARS = 50000
+ANALYSIS_BUDGET_S = 4.0
+_DEADLINE = [None]
+
+
+class AnalysisTimeout(BaseException):
+    """Raised at an _analyze() entry past the deadline. A BaseException, so no `except Exception` inside the analysis can swallow it; decide() catches it."""
 # Arithmetic EXPANSION `$(( ))` and a command substitution nested in another are still refused as unparsed until
 # the owner relabels the two pinned corpus rows (commands.tsv `echo $((1+2))`, `echo $(echo $(date))`):
 # True is the one-line flip, the relabel is the other.
@@ -4992,6 +5005,8 @@ def strip_line_comments(text):
 
 def _analyze(text, cwd, depth=0):
     """Return the first reason string for a destructive command in `text`, or None."""
+    if _DEADLINE[0] is not None and time.monotonic() > _DEADLINE[0]:
+        raise AnalysisTimeout()
     text, why_cs = strip_line_comments(text)
     if why_cs:
         return why_cs
@@ -5297,7 +5312,31 @@ def _mask_quoted(text):
 
 
 _FN_WORD = re.compile(r"(?<![^\s;&|(){}<>])function(?![^\s;&|(){}<>])")
-_FN_PAREN = re.compile(r"[^\s;&|()<>$`]+[ \t]*\([ \t]*\)[\s\S]*[{(]")
+_FN_EMPTY_PARENS = re.compile(r"\([ \t]*\)")  # p408z3g: anchored at each `(`, no nested quantifier
+
+
+def fn_paren_header(masked):
+    """p408z3g: linear form of the old `[^\\s;&|()<>$`]+[ \\t]*\\([ \\t]*\\)[\\s\\S]*[{(]` (quadratic on a long paren-free token: 17 s on a 39k-char row, an open hook timeout). True when an empty `()` follows a name character (blanks between allowed) and a `{` or `(` comes after it. One pass over the `()` matches; the blank run before each is walked back once and the runs are disjoint; the later `{` / `(` is one rfind."""
+    last = max(masked.rfind("{"), masked.rfind("("))
+    for m in _FN_EMPTY_PARENS.finditer(masked):
+        if last < m.end():
+            return False  # no `{` or `(` after this or any later `()`
+        i = m.start()
+        while i > 0 and masked[i - 1] in " \t":
+            i -= 1
+        if i > 0 and not masked[i - 1].isspace() and masked[i - 1] not in ";&|()<>$`":
+            return True
+    return False
+
+
+class _FnParen:
+    """`.search(masked)` is truthy for a `name()` header with a later `{` or `(`: the old compiled regex's interface (the selftest's mutants name its call site), the linear scan's body."""
+    @staticmethod
+    def search(masked):
+        return fn_paren_header(masked)
+
+
+_FN_PAREN = _FnParen()
 
 
 _FN_HEADER = re.compile(r"(?:^|(?<=[;&|\n]))[ \t]*function[ \t]+[A-Za-z_][A-Za-z0-9_:-]*(?:[ \t]*\([ \t]*\))?[ \t]*(?=\{)")
@@ -5354,6 +5393,59 @@ def quoted_redirect_risk(text):
 def decide(command, cwd=None):
     if os.environ.get("DESTRUCTIVE_GUARD_DISABLE") == "1":
         return None
+    if len(command) > MAX_COMMAND_CHARS:
+        return R("a command longer than %d characters (command-too-long): the guard does not analyse it" % MAX_COMMAND_CHARS, "command-too-long", "unparsed", "a command over %d characters" % MAX_COMMAND_CHARS, "")
+    budget = ANALYSIS_BUDGET_S
+    try:
+        budget = min(budget, float(os.environ.get("DESTRUCTIVE_GUARD_BUDGET_S", budget)))
+    except ValueError:
+        pass
+    _DEADLINE[0] = time.monotonic() + budget
+    timeout = R("the analysis ran past its %.1f s budget (analysis-timeout)" % budget, "analysis-timeout", "unparsed", "an analysis that did not finish in time", "")
+    armed = None
+    try:  # the outer try catches an alarm that lands while the inner one is already unwinding
+        try:
+            armed = _arm_timer(max(budget, 0.001))
+            return _decide(command, cwd)
+        except AnalysisTimeout:
+            return timeout
+        finally:
+            _disarm_timer(armed)
+            _DEADLINE[0] = None
+    except AnalysisTimeout:
+        _disarm_timer(armed)
+        _DEADLINE[0] = None
+        return timeout
+
+
+def _on_alarm(signum, frame):
+    raise AnalysisTimeout()
+
+
+def _arm_timer(seconds):
+    """A SIGALRM timer interrupts a pure-Python loop in the middle of a level (the per-level clock check cannot); it cannot interrupt one C regex call, which is why the regexes are linear. No timer where signals are missing (Windows) or off the main thread: the per-level check still runs."""
+    try:
+        old = signal.signal(signal.SIGALRM, _on_alarm)
+    except (AttributeError, ValueError, OSError):
+        return None
+    try:
+        signal.setitimer(signal.ITIMER_REAL, seconds)
+        return (old,)
+    except (AttributeError, ValueError, OSError):
+        return None
+
+
+def _disarm_timer(armed):
+    if armed is None:
+        return
+    try:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, armed[0] if armed[0] is not None else signal.SIG_DFL)
+    except (AttributeError, ValueError, OSError):
+        pass
+
+
+def _decide(command, cwd=None):
     cwd = cwd or os.getcwd()
     CTX["cmd"] = command  # p408p: the raw text, for the one rule that must tell `"$P"` from `$P` (the tokenizer drops the quotes)
     # Raw-text triggers (an EXTRA trigger, ORed with the parsed ones the analysis sets as it walks the command).
@@ -5627,7 +5719,6 @@ def log_decision(command, why, session=None):
         return
     try:
         import hashlib
-        import time
         kind, rid, verb = ("none", "none", "")
         if why:
             kind, rid, verb, _ = classify(why, command)
@@ -5663,10 +5754,14 @@ def main():
     if os.environ.get("DESTRUCTIVE_GUARD_DISABLE") != "1":
         log_decision(cmd, why, data.get("session_id"))
     if why:
+        try:
+            msg = ask_message(why, cmd)
+        except Exception as e:  # p408z3g: building the message must not turn an ask into a crash
+            msg = "destructive-guard: COULD NOT PARSE, not a destructive finding: internal error (%s)" % type(e).__name__
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "ask",
-            "permissionDecisionReason": ask_message(why, cmd)}}))
+            "permissionDecisionReason": msg}}))
     return 0
 
 

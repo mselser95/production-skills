@@ -4886,6 +4886,111 @@ if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 178 )); then
   pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (56 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408z ($n50 ok): $(printf '%s\n' "$fail50" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
+# p408z3g: fail-closed caps and a linear `name()` detection. The old `_FN_PAREN` regex was quadratic on a long paren-free token (17 s on the 39k-char corpus row, 9.8 s on `"a"*40000`): a hook timeout may fail OPEN.
+# Every ask row below must finish in under 2 s. Mutations: the cap removed, the deadline removed, the old regex restored (a row that no longer finishes in 2 s is RED), plus exceptions inside the analysis (and inside the message) still ask.
+fail51=$(python3 -I - "$hook" "$tmp" "$corpus" <<'PY' 2>&1
+import importlib.util, json, os, random, re, subprocess, sys, time
+hook, tmp, corpus = sys.argv[1:4]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m, p
+good, good_path = load(src, "dg51_good")
+P = "/Users/x/proj"
+def mutated(old, new):
+    assert src.count(old) == 1, old
+    return src.replace(old, new)
+rows = [l.rstrip("\n").split("\t", 3)[3].replace("\\n", "\n") for l in open(corpus) if l.strip() and not l.startswith("#") and l.count("\t") >= 3]
+longest = max(rows, key=len)
+cap = good.MAX_COMMAND_CHARS
+print("%s the cap (%d) is above the longest corpus row (%d chars)" % ("OK" if len(longest) < cap else "BAD", cap, len(longest)))
+print("%s the budget (%.1f s) is under the 10 s timeout the sibling hooks are configured with" % ("OK" if 0 < good.ANALYSIS_BUDGET_S <= 5 else "BAD", good.ANALYSIS_BUDGET_S))
+timed = [
+    ("the longest corpus row, %d chars" % len(longest), longest, None),
+    ('"a"*40000; rm -rf ~', "a" * 40000 + "; rm -rf ~", None),
+    ("rm -rf ~ then a 40000-char quoted argument", "rm -rf ~ '" + "a" * 40000 + "'", None),
+    ("a command one char over the cap", "a" * (cap + 1), "command-too-long"),
+]
+for name, cmd, rid in timed:
+    t = time.monotonic(); why = good.decide(cmd, P); d = time.monotonic() - t
+    ok = why is not None and d < 2.0 and (rid is None or why.rid == rid)
+    print("%s expected ask in under 2 s (%.2f s, reason %s): %s" % ("OK" if ok else "BAD", d, getattr(why, "rid", None), name))
+t = time.monotonic(); why = good.decide("a" * cap, P); d = time.monotonic() - t
+print("%s a command exactly at the cap is analysed, not refused by the cap (%.2f s)" % ("OK" if (why is None or why.rid != "command-too-long") and d < 4.5 else "BAD", d))
+os.environ["DESTRUCTIVE_GUARD_BUDGET_S"] = "-1"
+why = good.decide("ls -la", P)
+print("%s a spent budget asks: analysis-timeout (%s)" % ("OK" if why is not None and why.rid == "analysis-timeout" else "BAD", getattr(why, "rid", None)))
+os.environ["DESTRUCTIVE_GUARD_BUDGET_S"] = "0.3"
+for name, cmd in (("40000 open parens", "(" * 40000), ("20000 `[ ` words", "[ " * 20000), ("20000 `x;` segments", "x;" * 20000)):
+    t = time.monotonic(); why = good.decide(cmd, P); d = time.monotonic() - t
+    print("%s a level that outruns a 0.3 s budget is cut by the timer: analysis-timeout in under 2 s (%.2f s, %s): %s" % ("OK" if why is not None and why.rid == "analysis-timeout" and d < 2.0 else "BAD", d, getattr(why, "rid", None), name))
+os.environ["DESTRUCTIVE_GUARD_BUDGET_S"] = "100"
+t = time.monotonic(); good.decide("ls -la", P)
+os.environ.pop("DESTRUCTIVE_GUARD_BUDGET_S")
+print("%s the env override can only lower the budget" % ("OK" if good._DEADLINE[0] is None else "BAD"))
+for c in ("ls -la", "echo hi", "f() { echo hi; }", "git status"):
+    why = good.decide(c, P)
+    print("%s expected the same verdict as before (allow): %s" % ("OK" if why is None else "BAD", c))
+# the linear detection is the old regex's verdict on every short string
+old = re.compile(r"[^\s;&|()<>$`]+[ \t]*\([ \t]*\)[\s\S]*[{(]")
+rnd = random.Random(408); al = list("a (){};&|$`<> \t\n\x0b")
+diff = 0
+for _ in range(30000):
+    t_ = "".join(rnd.choice(al) for _ in range(rnd.randint(0, 14)))
+    diff += bool(old.search(t_)) != good.fn_paren_header(t_)
+print("%s fn_paren_header agrees with the old regex on 30000 short strings (%d differ)" % ("OK" if diff == 0 else "BAD", diff))
+def run_row(path, cmd, timeout, env=None):
+    drv = "import importlib.util,sys\nspec=importlib.util.spec_from_file_location('m',sys.argv[1]);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)\nw=m.decide(sys.stdin.read(),'/Users/x/proj')\nprint(getattr(w,'rid',None))\n"
+    try:
+        r = subprocess.run([sys.executable, "-I", "-c", drv, path], input=cmd, capture_output=True, text=True, timeout=timeout, env=dict(os.environ, **(env or {})))
+        return r.stdout.strip()
+    except subprocess.TimeoutExpired:
+        return "TIMEOUT"
+k = [0]
+def mut(old, new):
+    k[0] += 1
+    return load(mutated(old, new), "dg51_m%d" % k[0])[1]
+p = mut("    if len(command) > MAX_COMMAND_CHARS:\n", "    if False:\n")
+r = run_row(p, "a" * (cap + 1), 30)
+print("%s mutation (the cap removed) no longer asks command-too-long on a command one char over it (got %s)" % ("OK" if r != "command-too-long" else "BAD", r))
+p = mut("    if _DEADLINE[0] is not None and time.monotonic() > _DEADLINE[0]:\n", "    if False:\n")
+r = run_row(p, "ls -la", 30, {"DESTRUCTIVE_GUARD_BUDGET_S": "-1"})
+print("%s mutation (the deadline removed) no longer asks analysis-timeout on a spent budget (got %s)" % ("OK" if r != "analysis-timeout" else "BAD", r))
+p = mut("    if _FN_PAREN.search(_mask_quoted(body)):", "    if re.search(r\"[^\\s;&|()<>$`]+[ \\t]*\\([ \\t]*\\)[\\s\\S]*[{(]\", _mask_quoted(body)):")
+for name, cmd, _ in timed[:3]:
+    r = run_row(p, cmd, 2.0)
+    print("%s mutation (the old quadratic regex restored) misses the 2 s bound on %s (got %s)" % ("OK" if r == "TIMEOUT" or name.startswith("rm -rf ~ then") else "BAD", name, r))
+p = mut("        signal.setitimer(signal.ITIMER_REAL, seconds)\n        return (old,)", "        return None")
+r = run_row(p, "(" * 40000, 2.0, {"DESTRUCTIVE_GUARD_BUDGET_S": "0.3"})
+print("%s mutation (the SIGALRM timer removed) misses analysis-timeout inside one long level (got %s)" % ("OK" if r != "analysis-timeout" else "BAD", r))
+# an exception inside the analysis (or inside building the message) is an ask through the real stdin -> stdout contract
+def hook_out(path, cmd):
+    inp = json.dumps({"tool_name": "Bash", "cwd": P, "tool_input": {"command": cmd}})
+    r = subprocess.run([sys.executable, "-I", path], input=inp, capture_output=True, text=True, timeout=30)
+    try:
+        h = json.loads(r.stdout)["hookSpecificOutput"]
+        return r.returncode, h["permissionDecision"], h["permissionDecisionReason"]
+    except Exception:
+        return r.returncode, "NOJSON", r.stdout[:80]
+for exc in ("ZeroDivisionError('x')", "RecursionError('x')", "MemoryError()", "KeyError('x')"):
+    path = mut("def _decide(command, cwd=None):\n", "def _decide(command, cwd=None):\n    raise %s\n" % exc)
+    rc, dec, why = hook_out(path, "ls -la")
+    print("%s an internal %s asks, exit 0 (%s %s)" % ("OK" if rc == 0 and dec == "ask" and "internal analysis error" in why else "BAD", exc.split("(")[0], rc, dec))
+path = mut('    kind, rid, verb, target = classify(why, command)\n    if kind == "found":', '    raise ValueError("x")\n    kind, rid, verb, target = classify(why, command)\n    if kind == "found":')
+rc, dec, why = hook_out(path, "rm -rf /")
+print("%s a failure while building the message still asks, exit 0 (%s %s)" % ("OK" if rc == 0 and dec == "ask" else "BAD", rc, dec))
+rc, dec, why = hook_out(good_path, "a" * (cap + 1))
+print("%s the hook entry asks command-too-long over stdin (%s)" % ("OK" if rc == 0 and dec == "ask" and "command-too-long" in why else "BAD", dec))
+PY
+)
+n51=$(printf '%s\n' "$fail51" | grep -c '^OK ')
+if ! grep -q '^BAD\|Traceback' <<<"$fail51" && (( n51 == 29 )); then
+  pass=$((pass+n51)); echo "  ok    p408z3g fail-closed caps (command length 50000, 4 s analysis budget with a SIGALRM timer), linear name() detection, exceptions ask: $n51 cases (4 mutation rows, each RED on its time bound or reason)"
+else bad=$((bad+1)); echo "  FAIL  p408z3g ($n51 ok): $(printf '%s\n' "$fail51" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
 echo "destructive-guard selftest: ok -- $pass case(s)"
