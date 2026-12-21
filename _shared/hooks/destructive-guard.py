@@ -539,15 +539,30 @@ def forget_rebound(seg, env):
     track_assignments(seg, env)
 
 
-_DECL_WORDS = frozenset(("export", "declare", "typeset", "readonly", "local"))
+_REBINDER_WORD = re.compile(r"(?<![\w./-])(?:declare|typeset|local|read|mapfile|readarray|getopts|eval|source|let|unset|shift|select|for)(?![\w./-])|\(\(|(?<![\w./-])printf\s+(?:-\S+\s+)*-v|(?:^|[;&|(\s])\.\s|(?<![\w./-])set\s+--")
+_EXPORT_WORD = re.compile(r"(?<![\w./-])(?:export|readonly)(?![\w./-])")
+_PLAIN_EXPORT = re.compile(r"(?:\s+[A-Za-z_]\w*=[A-Za-z0-9_./:@%+,-]*)+\s*")
+
+
+def line_rebinds(text):
+    """p408v3: ONE blunt rule instead of a model of the shell's variable builtins. True when the command line holds, anywhere and at any nesting depth, `declare` / `typeset` / `local` / `read` / `mapfile` /
+    `readarray` / `getopts` / `eval` / `source` / `.` / `let` / `((` / `for` / `select` / `unset` / `shift` / `set --` / `printf -v`, or `export` / `readonly` with anything other than plain `NAME=literal` words: every variable
+    of that line is then unknown and hostile (no literal value is used, a variable in a path of more than one component asks)."""
+    if _REBINDER_WORD.search(text):
+        return True
+    for m in _EXPORT_WORD.finditer(text):
+        rest = re.split(r"[;&|\n)]", text[m.end():], 1)[0]
+        if not _PLAIN_EXPORT.fullmatch(rest):
+            return True
+    return False
 
 
 def track_assignments(seg, env):
-    """p408v: (1) a literal assignment through `export` / `readonly` (and `declare` / `typeset` outside a function body) whose options are all in {-x, -r, -g} is recorded in the env map `X=v` uses, so
-    it is judged by value; with any other option (-n nameref, -i, -l, -u, -a, -A, -T, a bundle, `--`), in a function body, or with `local`, the name is unknown for the rest of the line. (2) CTX["rt"]: names
-    the command line assigns from something the guard cannot read. BLUNT: a segment with a rebinding word ANYWHERE (read / mapfile / readarray / getopts / for / select / printf -v / a declare-family word
-    behind a loop keyword or wrapper) puts every identifier after it in; so does any assignment word (`NAME+=`, `NAME[i]=`, a value with `$` or a backtick, one that is not at the start of the segment)
-    that is not a proven literal."""
+    """p408v: CTX["rt"] holds the names this command line assigns from something the guard cannot read (`X=$(cmd)`, a backtick, `NAME+=`, `NAME[i]=`, an assignment word that is not at the start of the segment);
+    a plain `export` / `readonly NAME=literal` is recorded in the env map `X=v` uses. On a line that line_rebinds() flags nothing is recorded and the env map is emptied: every variable is unknown."""
+    if CTX.get("hostile"):
+        env.clear()
+        return
     rt = CTX.setdefault("rt", set())
     words = [t for t in seg if isinstance(t, str)]
     lead = 0
@@ -558,35 +573,13 @@ def track_assignments(seg, env):
             rt.discard(name)
             proven.add(lead)
         lead += 1
-    rest = words[lead:]
-    decl = base(rest[0]) if rest else ""
-    if decl in _DECL_WORDS:
-        opts = [t for t in rest[1:] if t[:1] in "-+" and not ASSIGN_PLAIN_RE.match(t)]
-        ok = all(o in ("-x", "-r", "-g") for o in opts) and (decl in ("export", "readonly") or (decl in ("declare", "typeset") and not CTX.get("fn")))
-        for k, t in enumerate(rest[1:], lead + 1):
-            m = re.match(r"([A-Za-z_]\w*)(?:=(.*))?\Z", t, re.S)
-            if not m:
-                continue
-            name, val = m.group(1), m.group(2)
-            if ok and val and "$" not in val and "`" not in val and not val.startswith("(") and "=" not in t[:0]:
-                env[name] = val
-                rt.discard(name)
+    if lead < len(words) and base(words[lead]) in ("export", "readonly"):
+        for k, t in enumerate(words[lead + 1:], lead + 1):
+            m = re.match(r"([A-Za-z_]\w*)=([A-Za-z0-9_./:@%+,-]*)\Z", t)
+            if m and m.group(2):
+                env[m.group(1)] = m.group(2)
+                rt.discard(m.group(1))
                 proven.add(k)
-            elif val is not None or not ok:
-                env.pop(name, None)
-                rt.add(name)
-    for i, w in enumerate(words):
-        b = base(w)
-        if b in _DECL_WORDS and i == lead:
-            continue
-        if b in _DECL_WORDS or b in ("read", "mapfile", "readarray", "getopts", "for", "select") or (b == "printf" and "-v" in words[i + 1:]):
-            for t in words[i + 1:]:
-                if t[:1] == "-" and b != "printf":
-                    continue
-                for m in re.finditer(r"[A-Za-z_]\w*", t.split("=", 1)[0]):
-                    rt.add(m.group(0))
-                    if b in _DECL_WORDS:
-                        env.pop(m.group(0), None)
     for i, w in enumerate(words):
         if i in proven:
             continue
@@ -1427,11 +1420,12 @@ def runtime_assigned_why(comps):
     that the SAME command line assigned at run time from something the guard cannot read (`X=$(cmd)`, a backtick, `read X`, `for X in ...`, `printf -v X`) may hold `../etc` or a whole path:
     unknown and hostile, so ask. An environment variable no assignment of the line touches stays lenient, and a literal assignment is resolved by value before this runs."""
     rt = CTX.get("rt")
-    if not rt or len(comps) < 2:
+    hostile = CTX.get("hostile")
+    if not (rt or hostile) or len(comps) < 2:
         return None
     for c in comps:
         m = re.fullmatch(r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})", c)
-        if m and (m.group(1) or m.group(2)) in rt:
+        if m and (hostile or (m.group(1) or m.group(2)) in rt):
             return "the variable %s was assigned at run time by this command line: what it holds (a `..`, a whole path) is not known" % c
     return None
 
@@ -4630,15 +4624,19 @@ def shell_wrapper_stage(seg, feeds):
 
 
 def analyze(text, cwd, depth=0):
-    """p408v: CTX["rt"] (names assigned at run time) and CTX["fn"] (a function body is in the text) belong to ONE command line: a nested body inherits the outer set and every call restores it."""
+    """p408v: CTX["rt"] (names assigned at run time) and CTX["hostile"] (line_rebinds of the whole line) belong to ONE command line: a nested body inherits both and MERGES its names back (union, never a smaller set)."""
     saved = CTX.get("rt")
     CTX["rt"] = set(saved) if (depth and saved) else set()
     if depth == 0:
-        CTX["fn"] = bool(re.search(r"\(\s*\)\s*\{|(?:^|[\s;&|(])function\s", text))
+        CTX["hostile"] = line_rebinds(text)
     try:
         return _analyze(text, cwd, depth)
     finally:
-        CTX["rt"] = saved if saved is not None else set()
+        if depth and saved is not None:
+            saved |= CTX["rt"]
+            CTX["rt"] = saved
+        else:
+            CTX["rt"] = set()
 
 
 def _analyze(text, cwd, depth=0):
