@@ -6,15 +6,19 @@
 # at a word start. Comment-only lines do not count (a header that says "mutation" proves nothing). That a case really goes RED is the
 # suite's own assertion; this check only refuses a suite with no such case at all. A suite with none needs a row in
 # benchmarks/mutation-proof-exempt.tsv: `suite-path<TAB>kind<TAB>reason` (kind exempt|debt, reason mandatory). Stale rows FAIL.
-# Usage: mutation-proof-check.sh [--root DIR] [--suites FILE] [--exempt FILE]
+# RUNTIME MODE (--evidence DIR): the static pass proves a case EXISTS, not that it went RED (`echo mutation` satisfies it). With --evidence the static
+# pass runs first, then every suite it counted as covered (YES) must have a record DIR/mutred/<sha256 of suite path>.rec written by scripts/run-suite.sh
+# (`suite`,`rc`,`red` lines) with rc 0 and red >= 1, red = the number of `MUTATION-RED: <name>` lines the suite printed in that run. A missing record,
+# a failed run or zero lines FAILS (fail-closed). Locally DIR is the stamp dir (SUITE_STAMP_DIR, else <git common dir>/suite-stamps).
+# Usage: mutation-proof-check.sh [--root DIR] [--suites FILE] [--exempt FILE] [--evidence DIR]
 # Exit: 0 every suite proven or exempt . 1 a gap . 2 refused to answer.
 # provenance: candidate  ttl: 2027-06-30  pinning: false
 set -uo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-suites_f="" exempt="" base="$root"
+suites_f="" exempt="" base="$root" evid=""
 while (( $# )); do
   case "$1" in
-    --root) base="${2:-}"; shift 2 ;; --suites) suites_f="${2:-}"; shift 2 ;; --exempt) exempt="${2:-}"; shift 2 ;;
+    --root) base="${2:-}"; shift 2 ;; --suites) suites_f="${2:-}"; shift 2 ;; --exempt) exempt="${2:-}"; shift 2 ;; --evidence) evid="${2:-}"; [[ -n "$evid" ]] || { echo "mutation-proof-check: --evidence needs a dir" >&2; exit 2; }; shift 2 ;;
     *) echo "mutation-proof-check: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -30,7 +34,7 @@ proven=$(while IFS= read -r s; do
   n=$(grep -vE '^[[:space:]]*#' "$base/$s" | grep -ciE "$re")
   if [[ ${n:-0} -gt 0 ]]; then echo "YES	$s"; else echo "NO	$s"; fi
 done <<<"$list")
-exec awk -F'\t' '
+awk -F'\t' '
   FILENAME == ARGV[1] { if ($0 ~ /^#/ || $0 == "") next; if (NF < 3 || $3 ~ /^[ ]*$/ || ($2 != "exempt" && $2 != "debt")) { print "FAIL BAD-EXEMPT-ROW (need path, exempt|debt, a reason): " $0; bad++ }
               else { kind[$1] = $2 }; next }
   { seen[$2] = 1
@@ -42,3 +46,19 @@ exec awk -F'\t' '
         printf "mutation-proof-check: %d proven, %d exempt, %d debt, %d failing\n", proven, exm, debt, bad
         exit bad > 0 }
 ' "$exempt" - <<<"$proven"
+static_rc=$?
+[[ -n "$evid" ]] || exit "$static_rc"
+# runtime pass over the covered suites (static failures stay failures; evidence is judged on top)
+sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
+ebad=0 ecov=0
+while IFS=$'\t' read -r tag s; do
+  [[ "$tag" == YES ]] || continue
+  ecov=$((ecov+1))
+  rec="$evid/mutred/$(printf '%s' "$s" | sha).rec"
+  if [[ ! -f "$rec" ]]; then echo "FAIL NO-EVIDENCE-RECORD $s has no run record ($rec): run it through scripts/run-suite.sh"; ebad=$((ebad+1)); continue; fi
+  rrc=$(awk -F'\t' '$1=="rc" {print $2; exit}' "$rec"); red=$(awk -F'\t' '$1=="red" {print $2; exit}' "$rec")
+  if [[ "$rrc" != 0 ]]; then echo "FAIL EVIDENCE-RUN-FAILED $s record says rc=${rrc:-?}"; ebad=$((ebad+1)); continue; fi
+  if ! [[ "${red:-}" =~ ^[0-9]+$ ]] || (( red < 1 )); then echo "FAIL NO-MUTATION-RED $s ran but printed no 'MUTATION-RED: <name>' line (a mutation case that is not proven RED)"; ebad=$((ebad+1)); fi
+done <<<"$proven"
+echo "mutation-proof-check: evidence: $ecov covered, $ebad without RED evidence"
+(( static_rc == 0 && ebad == 0 ))

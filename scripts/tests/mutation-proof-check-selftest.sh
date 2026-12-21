@@ -48,5 +48,42 @@ mut stale-gone 's/if (!(k in seen))/if (0)/' 'printf "a/gone-selftest.sh\tdebt\t
 mut reason-required 's/NF < 3 || \$3 ~ \/^\[ \]\*\$\/ || //' 'printf "a/y-selftest.sh\tdebt\t\n" >"$S/ex"'
 mut kind-checked 's/ || (\$2 != "exempt" \&\& \$2 != "debt")//' 'printf "a/y-selftest.sh\tmaybe\twhy\n" >"$S/ex"'
 mut missing-suite 's/print "FAIL MISSING-SUITE \(.*\); bad++; next }/next }/' 'rm "$S/a/z-selftest.sh"'
+# --- runtime evidence mode (p603): a covered suite needs a run record with >= 1 `MUTATION-RED:` line -------------------------------
+shaof() { if command -v sha256sum >/dev/null 2>&1; then printf '%s' "$1" | sha256sum | cut -d' ' -f1; else printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1; fi; }
+rec() { # suite rc red : write the record run-suite.sh would
+  mkdir -p "$S/ev/mutred"; printf 'suite\t%s\nrc\t%s\nred\t%s\ndigest\td\n' "$1" "$2" "$3" >"$S/ev/mutred/$(shaof "$1").rec"
+}
+evid() { # name want_rc script label
+  bash "$3" --root "$S" --suites "$S/suites" --exempt "$S/ex" --evidence "$S/ev" >"$S/o" 2>&1; rc=$?
+  if [[ $rc -eq $2 ]]; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL $4$1 (rc=$rc want $2)"; cat "$S/o"; fi
+}
+evrules() { # script label
+  local c=$1 l=$2
+  mk; rm -rf "$S/ev"; rec a/x-selftest.sh 0 2; rec a/z-selftest.sh 0 1; evid evidence-green 0 "$c" "$l"
+  mk; rm -rf "$S/ev"; rec a/x-selftest.sh 0 0; rec a/z-selftest.sh 0 1; evid zero-red-lines-red 1 "$c" "$l"; has NO-MUTATION-RED
+  mk; rm -rf "$S/ev"; rec a/x-selftest.sh 0 2; evid missing-record-red 1 "$c" "$l"; has NO-EVIDENCE-RECORD
+  mk; rm -rf "$S/ev"; rec a/x-selftest.sh 1 3; rec a/z-selftest.sh 0 1; evid failed-run-red 1 "$c" "$l"; has EVIDENCE-RUN-FAILED
+  mk; rm -rf "$S/ev"; rec a/x-selftest.sh 0 1; rec a/z-selftest.sh 0 abc; evid garbage-count-red 1 "$c" "$l"; has NO-MUTATION-RED
+  # the echo case: the source names a mutation but never prints the evidence line, so its real run record has red=0
+  mk; printf '#!/bin/bash\necho "mutation"\n' >"$S/a/z-selftest.sh"; rm -rf "$S/ev"; rec a/x-selftest.sh 0 1; rec a/z-selftest.sh 0 0; evid echo-case-red 1 "$c" "$l"; has NO-MUTATION-RED
+  # the exempt suite needs no record; an unrecorded exempt suite stays green
+  mk; rm -rf "$S/ev"; rec a/x-selftest.sh 0 1; rec a/z-selftest.sh 0 1; evid exempt-needs-none 0 "$c" "$l"
+}
+evrules "$chk" ""
+# run-suite.sh's counter is the producer: a suite printing the line yields red>=1, one that only echoes the word yields red=0
+rs="$here/../run-suite.sh"
+if [[ -r "$rs" ]]; then
+  grep -q "MUTATION-RED" "$rs" && ok=$((ok+1)) || { fail=$((fail+1)); echo "FAIL run-suite.sh does not count MUTATION-RED lines"; }
+fi
+emut() { # name sed-expr fixture-setup
+  cp "$chk" "$S/m.sh"; sed -i.b "$2" "$S/m.sh"; cmp -s "$chk" "$S/m.sh" && { fail=$((fail+1)); echo "FAIL mutation $1 did not change the script"; return; }
+  mk; rm -rf "$S/ev"; rec a/x-selftest.sh 0 1; rec a/z-selftest.sh 0 1; eval "$3"
+  bash "$S/m.sh" --root "$S" --suites "$S/suites" --exempt "$S/ex" --evidence "$S/ev" >"$S/o" 2>&1; rc=$?
+  if [[ $rc -eq 1 ]]; then fail=$((fail+1)); echo "FAIL mutation $1 still RED (rule inert)"; else ok=$((ok+1)); echo "MUTATION-RED: $1"; fi
+}
+emut record-required 's/echo "FAIL NO-EVIDENCE-RECORD[^;]*; ebad=\$((ebad+1)); continue; fi/continue; fi/' 'rm -f "$S/ev/mutred/$(shaof a/x-selftest.sh).rec"'
+emut red-required 's/|| (( red < 1 ))/|| false/' 'rec a/x-selftest.sh 0 0'
+emut rc-required 's/if \[\[ "\$rrc" != 0 \]\]; then/if false; then/' 'rec a/x-selftest.sh 1 2'
+emut static-kept 's/^\[\[ -n "\$evid" \]\] || exit "\$static_rc"$/[[ -n "$evid" ]] || exit "$static_rc"; static_rc=0/' 'printf "a/new-selftest.sh\n" >>"$S/suites"; printf "#!/bin/bash\necho hi\n" >"$S/a/new-selftest.sh"'
 bash "$chk" >"$S/o" 2>&1 && ok=$((ok+1)) || { fail=$((fail+1)); echo "FAIL real tree"; cat "$S/o"; }
 echo "mutation-proof-check-selftest: $ok ok, $fail failed"; [[ $fail -eq 0 ]]
