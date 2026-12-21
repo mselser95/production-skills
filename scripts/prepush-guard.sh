@@ -384,6 +384,16 @@ fi
     (( $# > 0 )) || continue
     git diff --quiet "$base" "$head" -- "$@" 2>/dev/null || printf '%s\n' "${cols[0]}" >> "$T/cand"
   done < "$rows"
+  # BLIND SUITES (p538): a suite whose suite-inputs row is the unmeasured `.` (reads the WHOLE repo) and that has no guard-only row in
+  # prepush-extra-inputs.tsv maps no file to itself above, so no push but one that edits the selftest ever selected it
+  # (pinned-tool-lint-selftest: a script naming a pinned tool went through, CI went red). Sound reading of `.`: any change selects it.
+  # Prose-only pushes (notes/, *.md) do not trigger it: a documentation change is not a code input of any suite the guard can name (an unrelated notes push stays free).
+  # The wall budget below still bounds what runs; the rest is deferred to CI by name, never silent.
+  if grep -qvE '^notes/|\.md$' "$T/changed" && [[ -f benchmarks/suite-inputs.tsv ]]; then
+    awk -F'\t' '!/^#/ && !/^@/ && NF >= 2 { dot = 0; for (i = 2; i <= NF; i++) { if ($i == ".") dot = 1; else if ($i !~ /^(tool:|@)/ && $i != "") { dot = 0; break } } if (dot) print $1 }' benchmarks/suite-inputs.tsv | sort -u > "$T/dot.suites"
+    { [[ -f benchmarks/prepush-extra-inputs.tsv ]] && grep -v '^#' benchmarks/prepush-extra-inputs.tsv | grep -v '^@' | cut -f1; } | sort -u > "$T/extra.suites" || true
+    comm -23 "$T/dot.suites" "$T/extra.suites" >> "$T/cand"
+  fi
   # a changed selftest is always a candidate itself (covers the suites whose row is the unmeasured `.`)
   grep -E '(^|/)[^/]*-selftest\.sh$' "$T/changed" | while IFS= read -r f; do [[ -f "$f" ]] && printf '%s\n' "$f"; done >> "$T/cand"
   # already scheduled above, or deleted: not twice
