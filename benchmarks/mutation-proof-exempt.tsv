@@ -103,3 +103,6 @@ prod-new/template/scripts/tests/probe-selftests-skip-selftest.sh	debt	no mutatio
 _shared/probes/acceptance-coverage-selftest.sh	debt	no real mutation case: its mutation text is not a mutation of the gate under test (see mutation-proof-notreal.tsv)
 _shared/probes/non-vacuity-selftest.sh	debt	no real mutation case: its mutation text is not a mutation of the gate under test (see mutation-proof-notreal.tsv)
 _shared/probes/probe-false-fail-selftest.sh	debt	no real mutation case: its mutation text is not a mutation of the gate under test (see mutation-proof-notreal.tsv)
+scripts/tests/changeset-check-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+scripts/tests/ci-mutation-shard-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
+scripts/tests/doctor-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
