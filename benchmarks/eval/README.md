@@ -353,7 +353,7 @@ well-formed line (a forged `PASS`, a second line), or a build that fails, FAILS 
 an overrun. Residual, as in the Python grader: `existing_tests_green` parses the toolchain runner's own summary, so a test binary can forge THAT check
 (never a hidden one). The steps that run agent code go through `lib/grader_sandbox.py` (`EVAL_IMPL_SANDBOX=0` is the unconfined control run). Every task
 carries `controls/{positive,negative}.md` (lint check (c)) plus `controls/forged.md` (code that prints `PASS` and exits 0) and `controls/noop.md` (the unsolved
-tree as a diff); `_lib/grade_build-selftest.sh` requires noop, negative and forged to be RED on behaviour, and proves the stdout cap, the process-group kill,
+tree as a diff); `_lib/grade_build-{py,go,rs}-selftest.sh` (one per language, shared helpers in `grade_build-selftest-lib.sh`) require noop, negative and forged to be RED on behaviour, and proves the stdout cap, the process-group kill,
 the one-line rule and the two existing-test checks on `go-bounded-batch`. `_lib/mkcontrols.sh` regenerates the controls from `reference/{overlay,careless,forged,noop}`.
 The tasks are in `promotion-pending.txt` until their DEV bare-arm probe is on record. The grading host needs the `cargo` and `go` toolchains.
 
