@@ -115,11 +115,11 @@ master CI evidence (per-shard results.tsv) when it does.
 | `single-suite-run-c-selftest.sh` | 25 |
 | `skill-frontmatter-lint-selftest.sh` | 42 |
 | `skill-impact-selftest.sh` | 39 |
-| `skill-sql-live-selftest.sh` | 193 |
-| `skill-weight-selftest.sh` | 201 |
-| `skills-static-selftest.sh` | 39 |
+| `skill-sql-live-selftest.sh` | 196 |
+| `skill-weight-selftest.sh` | 204 |
+| `skills-static-selftest.sh` | 42 |
 | `template-digest-selftest.sh` | 32 |
-| `probe-self-gate-selftest.sh` | 29 |
+| `probe-self-gate-selftest.sh` | 32 |
 | `assemble-multi-unit-selftest.sh` | 159 |
 | `assembled-unit-broker-cache-selftest.sh` | 83 |
 | `assembled-unit-db-selftest.sh` | 37 |

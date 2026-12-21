@@ -132,6 +132,37 @@ if [[ "$out" == *FAIL* || "$out" != *"OK skill-weight.py"* || "$out" != *"OK ski
   bad_ "python hygiene (py_compile + unused imports)" "$(oneline "$out")"
 else ok_ "the core and the driver compile (py_compile) and have no unused imports"; fi
 
+# ---- MUTATION CASES: one planted change per COPY of the probe + core; the copy and its fixture live INSIDE one root ($tmp/m-<name>) ----
+# The anchor must hit exactly once, the mutant must parse (py_compile) and differ from the original, else BAD. The fixture is a healthy
+# eleven-skill root with ONE property broken; the real probe and the mutant must each give EXACTLY "rc=N hits=K" (K = lines carrying <marker>).
+mutant() { # name old new fixture-fn marker real-want mut-want
+  local md="$tmp/m-$1" r m red=0
+  mkdir -p "$md/p" "$md/real" "$md/mut"
+  if ! OLD="$2" NEW="$3" SRC="$core" OUT="$md/p/skill-weight.py" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$core" "$md/p/skill-weight.py" || ! python3 -I -c 'import py_compile,sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2], doraise=True)' "$md/p/skill-weight.py" "$md/pyc"; then
+    bad_ "[mutation $1]" "anchor not hit exactly once, mutant identical to the original, or it does not parse"; return 0
+  fi
+  cp "$probe" "$md/p/skill-weight.sh"
+  cp -R "$tpl/." "$md/real/"; cp -R "$tpl/." "$md/mut/"; "$4" "$md/real"; "$4" "$md/mut"
+  r="$(bash "$probe" "$md/real" 2>&1)"; r="rc=$? hits=$(grep -cF "$5" <<<"$r")"
+  m="$(bash "$md/p/skill-weight.sh" "$md/mut" 2>&1)"; m="rc=$? hits=$(grep -cF "$5" <<<"$m")"
+  [[ "$r" == "$6" && "$m" == "$7" ]] && red=1
+  if (( red )); then ok_ "[mutation $1] real '$r', mutant '$m'"; echo "MUTATION-RED: $1"
+  else bad_ "[mutation $1 not RED]" "real='$r' want '$6'; mutant='$m' want '$7'"; fi
+}
+fx_lines() { { cat "$1/prod-ops/SKILL.md"; seq 1 505 | sed "s/.*/x/"; } >"$1/prod-ops/SKILL.md.n"; mv "$1/prod-ops/SKILL.md.n" "$1/prod-ops/SKILL.md"; }
+fx_eager() { head -c 70000 /dev/zero | tr '\0' b >"$1/prod-ops/references/b.md"; bash "$probe" --write "$1" >/dev/null 2>&1; }
+fx_chars() { { cat "$1/prod-ops/SKILL.md"; head -c 20500 /dev/zero | tr '\0' b; echo; } >"$1/prod-ops/SKILL.md.n"; mv "$1/prod-ops/SKILL.md.n" "$1/prod-ops/SKILL.md"; }
+# 1. the 500-line ceiling raised 10x -> a 510-line SKILL.md is no longer reported
+mutant line-ceiling-raised 'MAX_LINES, RATCHET_PCT = 500, 5' 'MAX_LINES, RATCHET_PCT = 5000, 5' fx_lines "line ceiling" "rc=1 hits=1" "rc=1 hits=0"
+# 2. the EAGER byte ceiling raised 10x -> a 70 kB eager set no longer needs a liability
+mutant eager-ceiling-raised '"eager": 64000,' '"eager": 640000,' fx_eager "ceiling with no live" "rc=1 hits=1" "rc=0 hits=0"
+# 3. the SKILL.md character ceiling raised 10x -> a 20,500-character SKILL.md passes that rule
+mutant char-ceiling-raised 'if chars >= MAX_CHARS:' 'if chars >= MAX_CHARS * 10:' fx_chars "character ceiling" "rc=1 hits=1" "rc=1 hits=0"
+
 total=$((pass + bad))
 if (( total == 0 )); then echo "skill-weight selftest: ZERO cases ran"; exit 2; fi
 if (( bad )); then echo "skill-weight selftest: $bad of $total case(s) failed"; exit 1; fi
