@@ -48,16 +48,24 @@ DOIs are omitted and uncertain details are marked (unverified).
 - gitleaks (pinned v8.21.2) is regex plus entropy plus keyword prefilter, the family 1 and 4 measure. Its defaults are
   the vendor-format layer; we do not run an ML layer.
 - Custom rules close measured gaps (see `notes/fronts/security-secret-rules.md`). Checked against `.gitleaks.toml`
-  (commit 9a319ebe): URL query credentials (`prod-url-query-credential`, entropy 3.5, and `prod-url-query-credential-hex`
-  for pure-hex values of 32+ characters with no entropy floor, because random 32-hex draws often land at 3.4 to 3.6
-  bits), the hosted-RPC path key (`prod-url-rpc-path-key`), and for 64-hex keys the line, multi-run, block and
-  k8s-env rules (`prod-hex-key-line`, `-line-last`, `-multi`, `-block`, `prod-k8s-env-hex-key`). This is source 8's
-  finding applied: IaC and manifests need their own patterns.
+  (commit fa1c1fec; the first draft of this note read 9a319ebe). URL query credentials: `prod-url-query-credential`
+  (entropy 3.5) and `prod-url-query-credential-hex` (pure-hex values of 32+ characters, no entropy floor, because random
+  32-hex draws often land at 3.4 to 3.6 bits). Both take a wider parameter-name list, a `%3d` separator, any name ending
+  in `signature`, alphanumeric signatures and a `0x` prefix. The hosted-RPC path key is `prod-url-rpc-path-key`.
+  Userinfo: `prod-url-userinfo-credential` (also JSON-escaped slashes) and the new `prod-url-userinfo-token` for a
+  token with no password part; a placeholder there is a whole-word run or an x-mask, never a letters-only value.
+- Hex keys. The line family is `prod-hex-key-line`, `-line-last`, `-multi` and `-block`. For k8s and IaC (source 8)
+  there are three env rules: `prod-k8s-env-hex-key` (name then value), `-json` (pretty-printed JSON, quoted keys) and
+  `-rev` (value before the name), plus `prod-hex-key-tf-variable` for a Terraform variable default. YAML blocks with
+  comments or a nested `value:` are covered. The name list grew (hmac, master, signing, a `"d":` JSON field), and
+  `key` is now an UNRESTRICTED substring of the name, so `monkey`, `turkey` and `valkey` match and get exact-word
+  whole-line decoy rows rather than a narrower name.
+- Deleted: the `prod-url-query-credential` allowlist for a bare `?key=<hex>` on a static asset URL. The default
+  `generic-api-key` rule flags such URLs anyway, so it suppressed nothing and only added bypasses (`&`, `#`).
 - Capture-only-hex rule `prod-hex-private-key`: a bare 64-hex value is a digest, so the rule fires only when a
   key-like NAME precedes it. That is the keyword-context point of 2 and 5, done by hand; the rule's allowlist drops a
   value whose descriptor directly before it is `sha1`/`sha256`, `digest`, `checksum`, `hash`, `fingerprint`,
-  `thumbprint`, `integrity`, `commit`, `oid`, `keyid`, `address`/`addr`, `id` or `tree` (checked against the toml; the
-  earlier text named only four of these).
+  `thumbprint`, `integrity`, `commit`, `oid`, `keyid`, `address`/`addr`, `id` or `tree`.
 - Recall benchmark generated from a seed: values are made at run time (nothing secret-shaped is committed) and the
   report is parsed for the rule id. This is the SecretBench idea (2) in small: a labelled set that makes recall
   measurable. It is ours and synthetic, so it measures the rules we wrote, not the wild distribution (4).
@@ -69,6 +77,13 @@ DOIs are omitted and uncertain details are marked (unverified).
 - Accepted residual: Unicode lookalikes (a name or token spelled with homoglyphs or zero-width characters) evade
   regexes by construction; no source quantifies it (unverified) and we accept it. Other known gaps: secrets in PDF or
   pptx, mnemonics, keys under names on none of our lists.
+
+## 3b. Lessons from the rule rounds
+The hex and URL rules took 10 review rounds; each found a bypass in a narrow name list or allowlist (source 4's low
+recall, on our own rules). The blunt rule won: any `key` substring, any listed parameter, exact-word decoys for the few
+real words, paying in decoy rows for recall. An allowlist with no effect on a full scan is pure attack surface: prove it
+changes a result or delete it. Brew gitleaks 8.30.1 and the pinned 8.21.2 gave different results (a self-test failed, a
+finding count differed), so every scan runs the pinned binary, checked by its build info.
 
 ## 4. Recommendations (each measurable)
 1. Report precision, not only recall: add a decoy corpus count to the benchmark output and fail if decoy hits exceed 0
