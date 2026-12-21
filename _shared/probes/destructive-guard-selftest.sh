@@ -3422,6 +3422,68 @@ if ! printf '%s\n' "$fail40" | grep -q '^BAD\|Traceback' && (( n40 == 13 )); the
   pass=$((pass+n40)); echo "  ok    p408u2 review of p408u: a component that may be .. (bracket, class, expansion) asks, rsync judges its written values before the dry-run exemption"
 else bad=$((bad+1)); echo "  FAIL  p408u2 ($n40 ok): $(printf '%s\n' "$fail40" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
+# p408u3: the path-operand judgement is ONE allowlist (blunt_operand), no longer a model of what a variable may hold. Review kept finding `..`-hiding forms: `/tmp/$E../etc/passwd`, `/tmp/$E./etc/passwd`,
+# `/tmp/$X/etc/passwd` (silent on 75426bcb), `${X:-..}`, `$(echo ..)`. Judged leniently only when fully literal, one bare plain variable, or a literal prefix + components each literal (no `..`) or one plain
+# `$NAME` / `${NAME}`; a plain variable followed by more components is treated as possibly `..` (every ancestor of the prefix + the literal remainder must clear the system trees). Everything else asks.
+fail41=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1], sys.argv[2]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg41_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg41_m%d" % k[0])
+muts = [
+    ([('why_b = blunt_operand(e, trees or SYSTEM_TREES, remote)', 'why_b = None')], ["chmod 000 /tmp/$E../etc/passwd", "chmod 000 /tmp/$E./etc/passwd", "chmod 000 /tmp/$X/etc/passwd"]),
+    ([('    for a in ancestors:\n        for j in range(len(lit)):', '    for a in []:\n        for j in range(len(lit)):')], ["chmod 000 /tmp/$X/etc/passwd", "chmod 000 /tmp/a/$X/usr/lib/x"]),
+]
+for pairs, cmds in muts:
+    m = mutant(*pairs)
+    n = sum(1 for c in cmds if m.decide(c, P) is None)
+    print("%s mutation %s turns %d of %d row(s) silent" % ("OK" if n == len(cmds) else "BAD", pairs[0][0].strip()[:40], n, len(cmds)))
+asks = r"""
+chmod 000 /tmp/${X:-..}/etc/passwd
+chmod 000 /tmp/$E../etc/passwd
+chmod 000 /tmp/$E./etc/passwd
+chmod 000 /tmp/$(echo ..)/etc/passwd
+chmod 000 /tmp/$X/etc/passwd
+chmod 000 /tmp/a/$X/usr/lib/x
+chmod 000 /tmp/`echo ..`/etc/passwd
+chmod 000 /tmp/${X}/etc/passwd
+chmod 000 /tmp/a$X/etc/passwd
+scp a h:dir/$P/etc/passwd
+""".strip().split("\n")
+allows = r"""
+chmod +x ./x.sh
+chmod 644 ./.config/x
+chmod 644 /tmp/$X/y
+chmod 644 /tmp/a/$X/y
+scp a h:dir/$P
+ln -s ../a b
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n41=$(printf '%s\n' "$fail41" | grep -c '^OK ')
+if ! printf '%s\n' "$fail41" | grep -q '^BAD\|Traceback' && (( n41 == 18 )); then
+  pass=$((pass+n41)); echo "  ok    p408u3 one allowlist for a path operand: a variable that may be .. asks, plain forms stay allowed"
+else bad=$((bad+1)); echo "  FAIL  p408u3 ($n41 ok): $(printf '%s\n' "$fail41" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
 echo "destructive-guard selftest: ok -- $pass case(s)"

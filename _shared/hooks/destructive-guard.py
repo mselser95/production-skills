@@ -1349,6 +1349,65 @@ def dotdot_glob(c):
     return c[:1] == "[" or (c[:1] == "." and (c[1:2] == "" or c[1:2] == "." or c[1:2] in NONLIT))
 
 
+_PLAIN_VAR = re.compile(r"\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})")
+_EXPANSIVE = "$`"
+
+
+def blunt_operand(e, trees, remote=False):
+    """p408u3: ONE allowlist for a path operand with anything run-time in it (no modelling of what a variable may hold). Judged leniently ONLY if (a) fully literal (the caller's own check),
+    (b) one bare plain variable as the whole word, or (c) a literal prefix, then components that are each fully literal without `..` or a single plain `$NAME` / `${NAME}`; a plain variable
+    FOLLOWED by more components is treated as possibly `..` (or a path): every ancestor of the literal prefix plus the literal remainder must not name a system tree. Everything else
+    (`${X:-..}`, `$(cmd)`, backticks, globs, braces, a component mixing literal and expansion such as `$E..` / `$E.`, a literal `..` after the first expansion) asks: returns the reason, else None."""
+    if not any(c in e for c in _EXPANSIVE):
+        return None
+    comps = [c for c in e.split("/")]
+    kinds = []
+    for c in comps:
+        if c == "":
+            kinds.append("e")
+        elif _PLAIN_VAR.fullmatch(c):
+            kinds.append("v")
+        elif any(x in c for x in _EXPANSIVE):
+            if any(x in c for x in "*?["):
+                kinds.append("g")  # a glob component mixed with an expansion: the older dotdot_glob / cut rules below judge it (and their own mutation proofs)
+                continue
+            return "the component %s holds an expansion that is not one plain variable" % c
+        elif c == ".." and "v" in kinds:
+            kinds.append("g")  # a literal `..` after a variable stays with the older cut rule below
+        else:
+            kinds.append("l")
+    if "v" not in kinds:
+        return None
+    fv = kinds.index("v")
+    if any(k == "g" and c == ".." for c, k in zip(comps, kinds)):
+        return None  # a literal `..` after a variable: the older cut rule asks
+    if fv == 0:
+        return None  # the whole word starts with a variable: the caller's start-with-expansion rule decides
+    if all(k in ("e",) for k in kinds[fv + 1:]) or "l" not in kinds[fv + 1:]:
+        return None
+    pre = [c for c, k in zip(comps[:fv], kinds[:fv]) if k == "l"]
+    pe = "/".join(comps[:fv])
+    if pe.startswith("/"):
+        base = norm(pe)
+    elif remote:
+        base = "/"
+    else:
+        cwd = CTX.get("cwd")
+        base = norm(os.path.join(cwd, pe)) if cwd else "/"
+    parts = [x for x in base.split("/") if x]
+    ancestors = ["/" + "/".join(parts[:k]) if k else "/" for k in range(len(parts) + 1)]
+    lit = [c for c, k in zip(comps[fv + 1:], kinds[fv + 1:]) if k == "l" and c != "."]
+    for a in ancestors:
+        for j in range(len(lit)):
+            n = norm(a.rstrip("/") + "/" + "/".join(lit[j:]))
+            if any(n == s or n.startswith(s + "/") for s in SCRATCH_TREES + SCRATCH_ABS):
+                continue
+            for s in (trees or SYSTEM_TREES):
+                if n == s or n.startswith(s + "/"):
+                    return "a variable that may be `..` followed by %s reaches a system tree (%s)" % ("/".join(lit[j:]), s)
+    return None
+
+
 def system_operand(t, trees=None, remote=False, lenient_rel=False, lenient_exp=False):
     """p408s3: why the operand `t` may name a system path (SYSTEM_TREES, the set mv / cp judge, or `trees`; scratch trees exempt), or None. Blunt and fail closed:
     a word that STARTS with an expansion (`$D/x`, `"$P"`, `` `cmd` ``, `~user`), on the remote side too, is unreadable: ask (`lenient_exp`: the caller creates, not replaces, and does not ask);
@@ -1360,6 +1419,9 @@ def system_operand(t, trees=None, remote=False, lenient_rel=False, lenient_exp=F
     e = t if remote else expand_home(t)
     if (e.startswith(("$", "`")) or (e.startswith("~") and e != "~" and not (remote and e.startswith("~/")))) and not lenient_exp:
         return "%s starts with a run-time expansion the guard cannot read" % t
+    why_b = blunt_operand(e, trees or SYSTEM_TREES, remote)  # p408u3: the one allowlist, before every older rule
+    if why_b:
+        return "%s: %s" % (t, why_b)
     if e.startswith(("$", "`")) or (e.startswith("~") and e != "~" and not (remote and e.startswith("~/"))):
         return None
     if unresolved_pattern(re.sub(r"\$\{[^}]*\}", "", e)):
