@@ -692,6 +692,32 @@ rq "20: single: two database instances of different modules (--unit dbm:a --unit
 rq "20: monorepo: two database instances of different modules: exit 2" c20h 2 'database units|share the unit directory' --layout monorepo --unit dbm:a --unit dbm2:b --slot OWNER=o
 rq "20: single: two instances of ONE database module (--unit dbm:a --unit dbm:b): exit 2" c20i 2 'database units|share the unit directory' --layout single --unit dbm:a --unit dbm:b --slot OWNER=o
 
+
+# MUTATION CASES: one planted change per COPY of the assembler; the key fixture must go RED (the real assembler refuses it, the mutant accepts it).
+# A mutation whose anchor is not found exactly once, or that leaves the copy identical, FAILS loudly (no MUTATION-RED line for it).
+mutant() { # name old new want-rc want-pat args... : run the fixture on the real assembler (rc + message) and on the mutated copy (must NOT refuse)
+  local nm="$1" old="$2" new="$3" want="$4" pat="$5" m="$tmp/mut-$1.py" real=0 mut=0 rc; shift 5
+  if ! OLD="$old" NEW="$new" SRC="$asm" OUT="$m" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$asm" "$m"; then
+    fail "mutation $nm: anchor not found exactly once (or the mutant is identical to the original)"; return 0
+  fi
+  python3 -I -B "$asm" --modules-dir "$mods" --dest "$tmp/mr-$nm" "$@" >"$tmp/mr-$nm.out" 2>"$tmp/mr-$nm.err"; rc=$?
+  if [[ $rc -eq $want ]] && grep -Eq -- "$pat" "$tmp/mr-$nm.err"; then real=1; fi
+  python3 -I -B "$m" --modules-dir "$mods" --dest "$tmp/mm-$nm" "$@" >"$tmp/mm-$nm.out" 2>"$tmp/mm-$nm.err"; rc=$?
+  if ! { [[ $rc -eq $want ]] && grep -Eq -- "$pat" "$tmp/mm-$nm.err"; }; then mut=1; fi
+  if [[ $real -eq 1 && $mut -eq 1 ]]; then pass "mutation $nm: the real assembler refuses the fixture, the mutant accepts it"; echo "MUTATION-RED: $nm"
+  else fail "mutation $nm not RED" "real refuses=$real, mutant accepts=$mut"; fi
+}
+# 1. the unit-directory clash refusal dropped -> two modules declaring the same database directory would assemble
+mutant dir-clash-dropped 'if (x["explicit"] or y["explicit"]) and dirs_clash(' 'if False and dirs_clash(' 2 'share the unit directory' --layout monorepo --module ddb --module ddb2
+# 2. the duplicate unit id refusal dropped -> two units with one id would assemble
+mutant duplicate-id-dropped $'        if k in seen:\n            die(2, "unit id' $'        if False:\n            die(2, "unit id' 2 'same id' --layout monorepo --unit svc:a --unit svc:a --slot OWNER=o
+# 3. the repeated per-unit slot refusal dropped -> a slot given twice on one --unit would silently take the last value
+mutant slot-twice-dropped $'        if k in over:\n            die(2, "bad --unit' $'        if False:\n            die(2, "bad --unit' 2 'given twice' --layout monorepo --unit svc:a,OWNER=x,OWNER=y --slot OWNER=o
+
 flushq
 
 echo "$ok ok, $bad failed${skipped:+, $skipped skipped}" | sed 's/, 0 skipped//'
