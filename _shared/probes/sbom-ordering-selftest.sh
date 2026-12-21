@@ -187,6 +187,44 @@ run_case_nomap "reusable workflows + no map injected is UNKNOWABLE, not absent" 
 run_case_nomap "plain inline jobs with no SBOM still FAIL without a map" "no job PRODUCES an SBOM" \
   "ci.yaml	[{\"job\":\"build\",\"uses\":\"\",\"needs\":[],\"art\":\"svc\",\"steps\":\"[{run: go build ./...}]\"},{\"job\":\"push\",\"uses\":\"\",\"needs\":[\"build\"],\"art\":\"svc\",\"steps\":\"[{run: docker push}]\"}]"
 
+# MUTATION CASES: one planted change per COPY of the extracted program; each copy and the fixture it reads live INSIDE one root
+# (<tmp>/m-<name>), so a relative path cannot reach another copy. The anchor must hit exactly once and the mutant must differ from the
+# original (else FAIL). The real program must print EXACTLY <real-want> and the mutant EXACTLY <mut-want>; a crash is not RED.
+mtmp="$(mktemp -d)" || exit 1
+trap 'rm -rf "$mtmp"' EXIT
+mutant() { # name old new input real-want mut-want
+  CASES=$((CASES+1))
+  local md="$mtmp/m-$1" r m; mkdir -p "$md"
+  printf '%s\n' "$prog" >"$md/real.py"
+  if ! OLD="$2" NEW="$3" SRC="$md/real.py" OUT="$md/mut.py" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$md/real.py" "$md/mut.py"; then
+    echo "  FAIL [mutation $1]: anchor not found exactly once (or the mutant is identical to the original)" >&2; fails=$((fails+1)); return 0
+  fi
+  printf '%s\n' "$4" >"$md/in.txt"
+  r="$(PROD_SBOM_CONSUMES="$SBOM_CONSUMES_FIXTURE" PROD_SBOM_DELETES="$SBOM_DELETES_FIXTURE" python3 "$md/real.py" <"$md/in.txt" 2>&1)"
+  m="$(PROD_SBOM_CONSUMES="$SBOM_CONSUMES_FIXTURE" PROD_SBOM_DELETES="$SBOM_DELETES_FIXTURE" python3 "$md/mut.py" <"$md/in.txt" 2>&1)"
+  if [[ "$r" == "$5" && "$m" == "$6" ]]; then echo "MUTATION-RED: $1"
+  else echo "  FAIL [mutation $1 not RED]: real='${r}' want '$5'; mutant='${m}' want '$6'" >&2; fails=$((fails+1)); fi
+}
+PASSW="PASS|SBOM ordered before the artifact deleter (sbom before push)"
+# 1. the "consumer is in the deleter's needs" test dropped -> a consumer racing the deleter is called ordered
+mutant ordering-edge-ignored 'if c in seen:' 'if True:' \
+  "ci.yaml	[{\"job\":\"sbom\",\"uses\":\"clcsolutions/ci/.github/workflows/sbom.yaml@main\",\"needs\":[],\"art\":\"svc\"},{\"job\":\"push\",\"uses\":\"clcsolutions/ci/.github/workflows/image-push.yaml@main\",\"needs\":[\"docker-build\"],\"art\":\"svc\"}]" \
+  "FAIL|ci.yaml: 'sbom' downloads the svc artifact that 'push' DELETES, and is not in its needs" "$PASSW"
+# 2. the artifact-name equality dropped from the pairing -> an sbom of ANOTHER image counts as the deployed image's inventory
+mutant artifact-name-ignored 'kind(c) == gone]' '(kind(c) or ("",))[0] == gone[0]]' \
+  "ci.yaml	[{\"job\":\"sbom\",\"uses\":\"clcsolutions/ci/.github/workflows/sbom.yaml@main\",\"needs\":[],\"art\":\"otra\"},{\"job\":\"push\",\"uses\":\"clcsolutions/ci/.github/workflows/image-push.yaml@main\",\"needs\":[\"sbom\"],\"art\":\"svc\"}]" \
+  "FAIL|ci.yaml: 'push' deletes the svc artifact and ships it, but NO job in this workflow reads it -- nothing inventories what is deployed" "$PASSW"
+# 3. the empty-consumer-set refusal dropped -> a deleter with no reader is no longer named
+mutant empty-consumer-set-passes 'if not same:' 'if False:' \
+  "ci.yaml	[{\"job\":\"push\",\"uses\":\"clcsolutions/ci/.github/workflows/image-push.yaml@main\",\"needs\":[\"docker-build\"],\"art\":\"svc\"}]
+pr.yaml	[{\"job\":\"sbom\",\"uses\":\"clcsolutions/ci/.github/workflows/sbom.yaml@main\",\"needs\":[],\"art\":\"svc\"}]" \
+  "FAIL|ci.yaml: 'push' deletes the svc artifact and ships it, but NO job in this workflow reads it -- nothing inventories what is deployed" \
+  "FAIL|an artifact-deleting job exists but nothing was proven ordered before it -- no evidence to report"
+
 if (( fails != 0 )); then
   echo "sbom-ordering selftest: ${fails} case(s) failed" >&2
   exit 1

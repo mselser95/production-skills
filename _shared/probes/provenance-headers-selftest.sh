@@ -139,6 +139,53 @@ n=$((n+1)); o=$(run "package p" "package p
 var x = 1")
 [[ "$o" == *" NA "* ]] || bad "e: expected NA, got: $o"
 
+# MUTATION CASES: one planted change per COPY of verify-standard.sh; the copy, its lifted block and BOTH fixture repos live INSIDE one
+# root ($tmp/m-<name>), so a relative path cannot reach another copy. The anchor must hit exactly once and the mutant must differ from
+# the original (else FAIL). The real row must print EXACTLY <real-want> and the mutant EXACTLY <mut-want>; a crash is not RED.
+runin() { # dir blk base head -> the row line (same fixture as run(), rooted in <dir>)
+  ( rm -rf "$1"; mkdir -p "$1"; cd "$1" || exit 2
+    git init -q . && git config user.email t@t && git config user.name t
+    printf '%s\n' "package p" >seed_test.go
+    printf '%s\n' "$3" >x_test.go
+    git add . && git commit -q -m base
+    printf '%s\n' "$4" >x_test.go
+    git add .
+    git commit -qam head
+    export prov_base; prov_base=$(git rev-parse HEAD~1)
+    bash "$2" 2>&1 )
+}
+mutant() { # name old new base head real-want mut-want
+  local md="$tmp/m-$1" r m; mkdir -p "$md"; n=$((n+1))
+  if ! OLD="$2" NEW="$3" SRC="$probe" OUT="$md/vs.sh" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$probe" "$md/vs.sh"; then
+    bad "mutation $1: anchor not found exactly once (or the mutant is identical to the original)"; return 0
+  fi
+  { echo 'row() { echo "$1 $2 $3"; }'
+    sed -n '/^if base="\$prov_base"; /,/^# --- 21\./p' "$md/vs.sh" | sed '$d'; } >"$md/block.sh"
+  r=$(runin "$md/real" "$blk" "$4" "$5"); m=$(runin "$md/mut" "$md/block.sh" "$4" "$5")
+  if [[ "$r" == "$6" && "$m" == "$7" ]]; then echo "MUTATION-RED: $1"
+  else bad "mutation $1 not RED: real='$r' want '$6'; mutant='$m' want '$7'"; fi
+}
+PASS1="provenance-headers PASS 1 added test funcs, each with its own provenance header"
+# 1. the 12-line header window widened -> a header 13 lines up is accepted
+mutant window-widened 'phd_n < 12 )); do' 'phd_n < 13 )); do' "package p" "package p
+$H
+$(fill 12)
+func TestEdge13(t *testing.T) {}" \
+  "provenance-headers FAIL 1 of 1 added test funcs have no provenance header in the comment block above them: x_test.go:15 TestEdge13" "$PASS1"
+# 2. the header requirement dropped -> a bare test func passes
+mutant header-required-dropped 'if (( phd_head == 0 )); then' 'if false; then' "package p" "package p
+func TestBare(t *testing.T) {}" \
+  "provenance-headers FAIL 1 of 1 added test funcs have no provenance header in the comment block above them: x_test.go:2 TestBare" "$PASS1"
+# 3. TestMain no longer excluded -> the harness entry is demanded a header
+mutant testmain-not-excluded 'if (fn != "TestMain")' 'if (1)' "package p" "package p
+func TestMain(m *testing.M) {}" \
+  "provenance-headers NA no test funcs added" \
+  "provenance-headers FAIL 1 of 1 added test funcs have no provenance header in the comment block above them: x_test.go:2 TestMain"
+
 [[ $n -ge 5 ]] || { echo "provenance-headers-selftest: FAIL -- only $n checks ran" >&2; exit 1; }
 if (( fails )); then echo "provenance-headers-selftest: $fails FAIL" >&2; exit 1; fi
 echo "provenance-headers-selftest: ok -- $n case(s)"
