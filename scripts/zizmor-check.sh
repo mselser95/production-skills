@@ -17,6 +17,7 @@
 # a fingerprint may occur at most as often as its baseline count. A baseline row with no finding is a NOTE (the fix landed: drop the row).
 # A relative $XDG_CACHE_HOME / $ZIZMOR_VENV / $HOME-less run is REFUSED (exit 2): the script cd's to the repo root, so a relative path would
 # be checked against one dir and executed from another. The base dir (XDG_CACHE_HOME or ~/.cache) is refused when it is a symlink.
+# The venv dir is deleted/rebuilt ONLY if empty, or if it holds pyvenv.cfg AND .production-skills-zizmor-venv (written by this script); anything else exit 2.
 # RESIDUAL (out of scope by threat model): same-uid tampering of the venv's contents -- a process running as you can already replace this script.
 # Exit 0 clean | 1 new finding, or nothing analysed | 2 usage / tool unavailable.
 # provenance: candidate (ttl 2027-06-30) -- pinning: false
@@ -75,9 +76,25 @@ if [[ -z "$bin" ]]; then
     if (( (8#${st##* }) & 8#022 )); then echo "zizmor-check: refusing $d: group- or world-writable (mode ${st##* })" >&2; exit 2; fi
   done
   if [[ "$("$venv/bin/zizmor" --version 2>/dev/null)" != "zizmor $want" ]]; then
-    rm -rf "$venv"
+    # DELETION GUARD: $venv may be user data (ZIZMOR_VENV=$HOME/Documents once got wiped). Delete it ONLY when it is (a) empty, or
+    # (b) a venv THIS script made: pyvenv.cfg at its top level AND the marker file this script writes on creation. Else exit 2.
+    if [[ -e "$venv" ]]; then
+      marker="$venv/.production-skills-zizmor-venv"
+      if [[ "$venv" == "/" || "$venv" == "${HOME:-/nonexistent}" ]]; then
+        echo "zizmor-check: refusing to delete $venv: not a venv this script created" >&2; exit 2
+      elif [[ -z "$(find "$venv" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; then
+        rmdir "$venv" || { echo "zizmor-check: cannot remove empty $venv" >&2; exit 2; }
+      elif [[ -f "$venv/pyvenv.cfg" && -f "$marker" && ! -L "$marker" ]]; then
+        rm -rf "$venv"
+      else
+        echo "zizmor-check: refusing to delete $venv: not a venv this script created" >&2
+        if [[ -f "$venv/pyvenv.cfg" ]]; then echo "zizmor-check: it looks like a venv without our marker; if it is yours to lose, remove it by hand: rm -rf -- '$venv'" >&2
+        else echo "zizmor-check: point ZIZMOR_VENV at a new or empty directory, or move your files out of it" >&2; fi
+        exit 2
+      fi
+    fi
     # built under umask 077 (a permissive caller umask must not leave a 0777 venv that is executed in this same run), then chmod 700
-    ( umask 077 && python3 -m venv "$venv" && chmod 700 "$venv" && "$venv/bin/pip" -q --disable-pip-version-check install --require-hashes --only-binary=:all: -r "$req" ) \
+    ( umask 077 && python3 -m venv "$venv" && chmod 700 "$venv" && "$venv/bin/pip" -q --disable-pip-version-check install --require-hashes --only-binary=:all: -r "$req" && printf '%s\n' "$want" >"$venv/.production-skills-zizmor-venv" ) \
       || { echo "zizmor-check: cannot install zizmor $want from $req" >&2; exit 2; }
   fi
   bin="$venv/bin/zizmor"
