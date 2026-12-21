@@ -291,3 +291,4 @@ _shared/probes/verify-standard-python-selftest.sh	_shared/probes/verify-standard
 scripts/tests/papers-registry-check-selftest.sh	.
 scripts/tests/eval-strata-selftest.sh	.
 scripts/tests/guard-latency-ratchet-selftest.sh	.
+scripts/tests/mutation-parse-guard-check-selftest.sh	.
