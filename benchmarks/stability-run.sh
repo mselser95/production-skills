@@ -4,7 +4,8 @@
 # Usage: benchmarks/stability-run.sh [-n N] [--tsv FILE] <selftest-path>...      (N default 5, refused below 2; no paths refused)
 # Output: one report line per selftest on stdout; --tsv FILE gets a header and one row per selftest:
 #   selftest<TAB>runs<TAB>verdict<TAB>rcs (comma list)<TAB>distinct_hashes<TAB>hashes (comma list, sha256 of the normalised output)
-# Normalisation strips timings (12ms, 3.4s, 0m0.123s, "in 5 seconds", "took 2 s", epoch-like HH:MM:SS) before hashing.
+# Normalisation strips timings (12ms, 3.4s, 0m0.123s, "in 5 seconds", "took 2 s", epoch-like HH:MM:SS) and masks mktemp-style random
+# suffixes (see mask_tmp: temp-anchored, never digits-only counts or words) before hashing.
 # Exit: 0 no FLAKY - 1 at least one FLAKY - 2 usage or a selftest that cannot be run (missing file).
 # provenance: candidate; ttl: 2027-03-21; pinning: false
 set -uo pipefail
@@ -25,12 +26,27 @@ for p in "$@"; do [[ -f "$p" ]] || { echo "stability-run: no such selftest: $p" 
 if command -v sha256sum >/dev/null; then sha() { sha256sum | cut -c1-64; }; else sha() { shasum -a 256 | cut -c1-64; }; fi
 T="$(mktemp -d "${TMPDIR:-/tmp}/stability-run.XXXXXX")" || exit 2
 trap 'rm -rf "$T"' EXIT
-norm() { # strip timings, then hash
+strip_timings() {
   sed -E \
     -e 's/[0-9]+m[0-9]+([.,][0-9]+)?s/<T>/g' \
     -e 's/[0-9]+([.,][0-9]+)?[[:space:]]*(ms|msec|milliseconds?|seconds?|secs?|s)([^A-Za-z0-9_]|$)/<T>\3/g' \
     -e 's/[0-9]{2}:[0-9]{2}:[0-9]{2}([.,][0-9]+)?/<T>/g'
 }
+# mask_tmp: the random part of a mktemp name, and nothing else. Three rules, each anchored to a temp location:
+#  1. macOS /var/folders/<hash>/<hash>/ (also under /private): both hash components -> <R>
+#  2. a path component after a /tmp/ or /T/ directory ending in [.-] + 6..12 of [A-Za-z0-9] (the template XXXXXX..XXXXXXXXXXXX)
+#  3. the name tmp.<6..12 alnum>
+# The suffix must look random: all-digits (a count), all-lowercase or Capitalised or ALLCAPS (a word) are left alone, so a real
+# counter or a word in a similar-looking path still makes the output differ. Everything outside those anchors is untouched.
+# shellcheck disable=SC2016  # perl source, not shell: $ is perl's
+MASK='
+my $s = qr/(?![0-9]+(?![A-Za-z0-9]))(?![a-z]+(?![A-Za-z0-9]))(?![A-Z][a-z]+(?![A-Za-z0-9]))(?![A-Z]+(?![A-Za-z0-9]))[A-Za-z0-9]{6,12}(?![A-Za-z0-9])/;
+s{(/var/folders/)[^/\s]+/[^/\s]+/}{$1<R>/<R>/}g;
+1 while s{((?:^|[^A-Za-z0-9_])tmp\.)$s}{$1<R>};
+1 while s{(/(?:tmp|T)/(?:[^/\s]*/)*[^/\s]*[.-])$s}{$1<R>};
+'
+mask_tmp() { perl -pe "$MASK"; }
+norm() { strip_timings | mask_tmp; }
 runs=0 flaky=0
 [[ -n "$tsv" ]] && printf 'selftest\truns\tverdict\trcs\tdistinct_hashes\thashes\n' > "$tsv"
 for p in "$@"; do
