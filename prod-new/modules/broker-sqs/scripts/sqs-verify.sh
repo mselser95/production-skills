@@ -13,7 +13,7 @@ ref() { echo "$(val "$1.image"):$(val "$1.tag")@$(val "$1.digest")"; }
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/sqsv.XXXXXX")"; trap 'rm -rf "$scratch"' EXIT
 fails=0
 step() { local n="$1"; shift; if "$@" >"$scratch/out" 2>&1; then echo "ok $n"; else echo "FAIL $n"; tail -n 15 "$scratch/out"; fails=$((fails + 1)); fi; }
-run() { local n="$1"; shift; timeout "${SQSV_TIMEOUT:-80}" docker run --rm --init --name "sqsv-$n-$$" --cpus 1 --memory 1g --pids-limit 800 "$@"; }
+run() { local n="$1"; shift; timeout "${SQSV_TIMEOUT:-80}" docker run --rm --init --name "sqsv-$n-$$" --cpus 1 --memory 1g --pids-limit 800 --user "$(id -u):$(id -g)" "$@"; }
 
 prom="$(ref promtool)"; yace="$(ref yace)"; py="$(ref python)"
 step promtool-check run pc --entrypoint promtool -v "$s/observability/alerts:/r:ro" "$prom" check rules /r/sqs.rules.yml

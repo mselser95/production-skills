@@ -101,7 +101,7 @@ o=$(eg '{"maxExaminedPerReturned":10,"queries":[{"name":"by-sku","collection":"i
 
 docker compose -p "$P" -f compose.yml -f compose.observability.yml up -d exporter >/dev/null 2>&1 || bad "exporter up"
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-  docker run --rm --network "container:$X" "$CI_IMG" curl -sf localhost:9216/metrics > "$W/scrape.txt" 2>/dev/null && grep -q '^mongodb_up{[^}]*} 1' "$W/scrape.txt" && break; sleep 2
+  docker run --rm --cpus 2 --user "$(id -u):$(id -g)" --network "container:$X" "$CI_IMG" curl -sf localhost:9216/metrics > "$W/scrape.txt" 2>/dev/null && grep -q '^mongodb_up{[^}]*} 1' "$W/scrape.txt" && break; sleep 2
 done
 [ -n "${SCRAPE_OUT:-}" ] && cp "$W/scrape.txt" "$SCRAPE_OUT"
 want "exporter reports mongodb_up 1" "} 1" "$(grep '^mongodb_up' "$W/scrape.txt")"
@@ -123,7 +123,7 @@ else echo "SKIP backup round trip: mongodump/mongorestore not in the image"; fi
 # backup.sh as the least-privilege backup user, under a 1 ms default read limit: only the bypassDefaultMaxTimeMS action (role backupNoLimit)
 # lets mongodump finish. The archive is 0600 owned by the container uid, so the host never reads it: a throwaway container does (rdb).
 chmod 0777 "$W/mongo/backups"
-rdb() { docker run --rm -i -u 999:999 -v "$W/mongo/backups:/b:ro" --entrypoint "$1" "$IMG" "${@:2}"; }
+rdb() { docker run --rm -i --cpus 2 -u 999:999 -v "$W/mongo/backups:/b:ro" --entrypoint "$1" "$IMG" "${@:2}"; }
 LIMIT_LOWERED=1; want "default read limit lowered to 1 ms" "SET" "$(setlimit 1)"
 want "negative control: a non-bypass user's slow read is aborted at 1 ms" "MaxTimeMSExpired" "$(msh app --eval 'try { db.getSiblingDB("app").items.aggregate([{$set: {x: {$range: [0, 3000]}}}, {$unwind: "$x"}, {$group: {_id: null, c: {$sum: 1}}}]).toArray(); print("ALLOWED") } catch (e) { print("DENIED " + (e.codeName || e.code)) }')"
 if docker compose -p "$P" -f compose.yml run --rm --no-deps -T mongo-backup backup live1 >"$W/bak.log" 2>&1; then ok "backup.sh backup exits 0 under a 1 ms default limit"; else bad "backup.sh backup failed: $(tail -n 3 "$W/bak.log" | tr '\n' ' ')"; fi

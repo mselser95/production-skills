@@ -12,7 +12,7 @@ prom="$(lock prometheus.image):$(lock prometheus.tag)@$(lock prometheus.digest)"
 fails=0
 ok() { echo "OK    $1"; }
 bad() { echo "FAIL  $1"; fails=$((fails+1)); }
-run() { timeout 60 docker run --rm --init --cpus 1 --memory 512m --pids-limit 400 "$@"; }
+run() { timeout 60 docker run --rm --init --cpus 1 --memory 512m --pids-limit 400 --user "$(id -u):$(id -g)" "$@"; }
 alerts=$here/observability/alerts
 
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/pskl-rabbitmq-verify.XXXXXX"); trap 'rm -rf "$tmp"' EXIT

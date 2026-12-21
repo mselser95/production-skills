@@ -31,7 +31,7 @@ nrun() { local c=$1; shift; docker run --rm --network ${proj}_default --cpus 1 -
     -v "$tmp/cfg:/nats:ro" -v "$tmp/ctx/$c:/ctx:ro" -e XDG_CONFIG_HOME=/ctx -e NATS_CONTEXT="$c" "$cli_img" "$@"; }
 cli() { nrun app "$@"; }    # authenticated as APP
 adm() { nrun admin "$@"; }  # authenticated as ADMIN (stream administration, observation)
-anon() { docker run --rm --network ${proj}_default --cpus 1 --memory 256m --pids-limit 100 \
+anon() { docker run --rm --network ${proj}_default --cpus 1 --memory 256m --pids-limit 100 --user "$(id -u):$(id -g)" \
     -e NATS_URL=nats://nats:4222 "$cli_img" "$@"; }
 
 # Config applied = the shipped files, except the redelivery delays are shortened to 1s so the
@@ -60,9 +60,9 @@ pv=${proj}-perm
 docker volume create $pv >/dev/null
 docker run --rm -i --user 0:0 --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --entrypoint sh -v $pv:/v "$srv_img" \
   -c 'cat > /v/auth.conf && chown 12345:12345 /v/auth.conf && chmod 600 /v/auth.conf && chown 12345:12345 /v && chmod 700 /v' < "$tmp/secrets/auth.conf"
-docker run --rm --user 12345:12345 --cap-drop ALL --entrypoint sh -v $pv:/v:ro "$srv_img" -c 'cat /v/auth.conf >/dev/null' >/dev/null 2>&1 \
+docker run --rm --cpus 2 --user 12345:12345 --cap-drop ALL --entrypoint sh -v $pv:/v:ro "$srv_img" -c 'cat /v/auth.conf >/dev/null' >/dev/null 2>&1 \
   && ok "0600 secret is readable by its owner uid" || bad "owner uid cannot read its 0600 secret"
-docker run --rm --user 54321:54321 --cap-drop ALL --entrypoint sh -v $pv:/v:ro "$srv_img" -c 'cat /v/auth.conf >/dev/null' >/dev/null 2>&1 \
+docker run --rm --cpus 2 --user 54321:54321 --cap-drop ALL --entrypoint sh -v $pv:/v:ro "$srv_img" -c 'cat /v/auth.conf >/dev/null' >/dev/null 2>&1 \
   && bad "a different uid READ the 0600 secret" || ok "a different uid is refused the 0600 secret"
 docker volume rm $pv >/dev/null
 
