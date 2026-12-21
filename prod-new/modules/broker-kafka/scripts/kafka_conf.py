@@ -19,9 +19,12 @@ one line on stderr and exits 1 (no traceback).
 ACCEPTED RESIDUAL: a check-then-write race (a directory swapped for a symlink between _safe and mkstemp/os.replace) is NOT
 closed. Winning it needs a CONCURRENT process running as the same user; the threat model is a static malicious branch, and
 a same-uid process can already rewrite this script. See ADR-0007.
+ACCEPTED RESIDUAL: a hard link to a file outside the root is accepted as a read input: it cannot be told apart from a
+regular file, and the input is only read. An existing non-regular path (FIFO, directory) is refused before any open.
 """
 import os
 import re
+import stat
 import sys
 import tempfile
 import yaml
@@ -811,8 +814,9 @@ class UnsafePath(OSError):
     """A path that leaves the root or is a symlink (CWE-59)."""
 
 
-def _safe(root, rel):
-    """root/rel, refused when its directory resolves outside root or the file itself is a symlink."""
+def _safe(root, rel, want_dir=False):
+    """root/rel, refused when its directory resolves outside root, the path is a symlink, or it exists and is not a
+    regular file (a FIFO would hang a read, a directory would raise); want_dir=True asks for a directory instead."""
     top = os.path.realpath(root)
     dest = f"{root}/{rel}"
     parent = os.path.realpath(os.path.dirname(dest))
@@ -820,6 +824,12 @@ def _safe(root, rel):
         raise UnsafePath(f"refusing {rel}: its directory resolves outside the root")
     if os.path.islink(dest):
         raise UnsafePath(f"refusing {rel}: it is a symlink")
+    try:
+        mode = os.lstat(dest).st_mode
+    except FileNotFoundError:
+        return dest
+    if not (stat.S_ISDIR(mode) if want_dir else stat.S_ISREG(mode)):
+        raise UnsafePath(f"refusing {rel}: it is not a regular {'directory' if want_dir else 'file'}")
     return dest
 
 
@@ -857,7 +867,7 @@ def mount_errs(root):
         errs.append("PINNED-FILES: the pinned set differs from PIN_PATHS (run: kafka_conf.py pin .)")
     for rel, allowed in FILESETS.items():
         try:
-            names = os.listdir(_safe(root, f"kafka/{rel}"))
+            names = os.listdir(_safe(root, f"kafka/{rel}", want_dir=True))
         except UnsafePath as e:
             errs.append(f"MOUNT: {e}")
             continue

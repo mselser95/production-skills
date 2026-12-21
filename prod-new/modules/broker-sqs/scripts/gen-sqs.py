@@ -12,10 +12,13 @@ refuses a path whose directory resolves outside the root and a path that is itse
 ACCEPTED RESIDUAL: a check-then-write race (a directory swapped for a symlink between safe_dest and mkstemp/os.replace)
 is NOT closed. Winning it needs a CONCURRENT process running as the same user; the threat model is a static malicious
 branch, and a same-uid process can already rewrite this script. See ADR-0007.
+ACCEPTED RESIDUAL: a hard link to a file outside the root is accepted as a read input: it cannot be told apart from a
+regular file, and the input is only read. An existing non-regular path (FIFO, directory) is refused before any open.
 """
 import json
 import os
 import re
+import stat
 import sys
 import tempfile
 
@@ -176,6 +179,12 @@ def safe_dest(root, rel):
         raise OSError("refusing %s: its directory resolves outside the root" % rel)
     if os.path.islink(dest):
         raise OSError("refusing %s: it is a symlink" % rel)
+    try:
+        mode = os.lstat(dest).st_mode
+    except FileNotFoundError:
+        return dest
+    if not stat.S_ISREG(mode):  # a FIFO would hang a read, a directory would raise
+        raise OSError("refusing %s: it is not a regular file" % rel)
     return dest
 
 
