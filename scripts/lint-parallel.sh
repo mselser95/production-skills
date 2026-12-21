@@ -106,7 +106,8 @@ pick_jobs() { # LINT_JOBS, else min(4, cores) and no more than a cgroup CPU quot
 }
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/lint-parallel.XXXXXX") || exit 2
-cleanup() { case $T in */lint-parallel.*) rm -rf -- "$T" ;; esac; }
+CTMP="" # the cache_store temp in flight: a signal mid-write must not leave it behind
+cleanup() { [ -z "$CTMP" ] || rm -f -- "$CTMP"; case $T in */lint-parallel.*) rm -rf -- "$T" ;; esac; }
 trap cleanup EXIT
 xpid=""
 on_sig() { # TERM the workers' process group, bounded grace, KILL it; the EXIT trap removes the temp dir
@@ -493,12 +494,16 @@ cache_lookup() {
 cache_store() { # I: store the run's own output and rc (never a timeout or tool error)
   local i=$1 rcv=$2 e tmp NM ctx n osha
   entry_name "$i"
-  e=$cdir/$NM; tmp=$(mktemp "$cdir/.e.XXXXXX" 2> /dev/null) || return 0 # unpredictable name, O_EXCL: a planted symlink is never followed
+  e=$cdir/$NM
+  [ ! -d "$e" ] || return 0 # a directory at the entry path: mv would move the temp INTO it; the entry is a miss
+  tmp=$(mktemp "$cdir/.e.XXXXXX" 2> /dev/null) || return 0 # unpredictable name, O_EXCL: a planted symlink is never followed
+  CTMP=$tmp
   if [ "${SRC[i]}" = 1 ]; then ctx=${CK[i]}; else ctx=$C1; fi # MUT:ctxs
   [ -n "$ctx" ] || return 0
   n=$(wc -c < "$T/o.$i"); n=${n//[[:space:]]/}
   if [ "$n" = 0 ]; then osha=-; else osha=$(sha_of < "$T/o.$i"); fi
   if { printf '%s\n' "lint-cache-v1" "ctx $ctx" "path ${REP[i]}" "sha ${H[i]}" "rc $rcv" "bytes $n" "out-sha $osha" "--"; cat "$T/o.$i"; } > "$tmp" 2> /dev/null; then mv -f -- "$tmp" "$e" 2> /dev/null || rm -f -- "$tmp"; else rm -f -- "$tmp"; fi
+  CTMP=""
   return 0
 }
 # split into hits and misses (verify mode serves nothing)
