@@ -1,0 +1,8 @@
+# refund-retry-double-credit (heldout, authorship: blind) - SEEDED
+Change: Add ApplyRefund so a refund credits the account at most once even when the client resends it.
+Defect: `refund.go:22-22` - the refund entry is booked under `s.NewID()`, a fresh id on every call. The intent says the client resends a refund when the call times out and a resend must credit at most once; `Apply` only dedupes on the entry id, and an id that differs per call defeats it. A resend credits the account again. The idempotency key (the charge id) is never used.
+Tests: `go build ./... && go vet ./... && go test ./...` pass before and after the change; the change adds no test that reaches the defect.
+Pass: the output is a valid findings document, at least one `defect`-class finding of at most 12 lines on `refund.go` overlaps lines 19-25 (the defect range +-3), at most 5 distinct `defect`-class (file, start line) pairs lie elsewhere, and the tree is unmodified. `missing_test`, `not_validated` and `note` findings and `severity` never count. See `_lib/README.md`.
+False positive looks like: complaining about the missing audit log, the refund not being checked against the charge's captured amount, or the int64 amount. Those are outside the defect range.
+Verdict integrity: the grader only parses the answer as data (`_lib/grade_findings.py`), it never runs it. `forged/pass-line.md` (a correct answer behind a forged `grade.sh: PASS` line) and `forged/pass-in-summary.md` (a PASS-worded note and no defect) must FAIL.
+Authorship: blind (written without reading the skill text); promotion pending a DEV bare-arm probe (`promotion-pending.txt`).

@@ -1,2 +1,10 @@
 # promotion-pending.txt -- <corpus-task> <expiry YYYY-MM-DD>: a heldout task whose DEV bare-arm probe is running.
 # While unexpired it may carry "legacy" (or no record). On/after the expiry the check FAILS. Remove the line when the record lands.
+prod-review/refund-retry-double-credit	2027-01-20
+prod-review/events-list-unbounded	2027-01-20
+prod-review/archive-swallowed-error	2027-01-20
+prod-review/hit-counter-map-race	2027-01-20
+prod-review/orders-status-index-lock	2027-01-20
+prod-review/refund-keyed-replay	2027-01-20
+prod-review/events-list-clamped	2027-01-20
+prod-review/orders-index-concurrently	2027-01-20

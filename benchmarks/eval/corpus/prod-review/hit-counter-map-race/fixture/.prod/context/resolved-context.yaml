@@ -1,0 +1,23 @@
+# resolved-context.yaml
+task: Add hits.Tally: a per-route request counter; Hit is called concurrently from request goroutines and Snapshot from the scraper, so it must be safe for concurrent use.
+tier: 2
+services: [svc]
+
+capabilities:
+  touched: []
+  obligations: []
+
+invariants: []
+
+required_evidence:
+  gates: [go build ./..., go vet ./..., go test ./...]
+  signals: [test results]
+
+constraints:
+  - safe for concurrent use
+  - standard library only
+
+do_not_touch:
+  - verification/ratified/**
+  - .prod/**
+  - production.yaml

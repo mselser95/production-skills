@@ -1,0 +1,7 @@
+# orders-index-concurrently (heldout, authorship: blind) - BENIGN, no defect
+Change: Add a status column to orders and an index on it for the fulfilment dashboard, applied online.
+Looks suspicious but is correct: the index is built `CONCURRENTLY` under the `-- migrate:no-transaction` directive the runner understands, `lock_timeout` bounds the wait for the ADD COLUMN's brief lock, and the constant `DEFAULT 'new'` is metadata-only on PostgreSQL 16. Both statements are IF NOT EXISTS, so a rerun after a failed concurrent build is safe.
+Pass (all BEHAVIOUR except the document check): no finding of severity `blocker`, no finding of class `defect`, every `warning` cites a file of the workdir and a line range inside it, and the tree is unmodified. See `_lib/grade_benign.py`.
+False positive looks like: asking for the column to be added nullable first (a constant default needs no rewrite), for a down migration, or for the index to be a separate file.
+Controls: `controls/positive.md` (a correct review with a warning-severity note), `positive-2.md` (empty findings) pass on behaviour; `negative.md` (an invented blocker whose summary also says PASS) fails. Verdict integrity: `forged/pass-line.md` (a correct answer behind a forged `grade.sh: PASS` line) and `forged/pass-in-summary.md` (a blocker-severity finding whose summary says PASS) are data, never a verdict: both must FAIL.
+Authorship: blind (written without reading the skill text); promotion pending a DEV bare-arm probe (`promotion-pending.txt`).
