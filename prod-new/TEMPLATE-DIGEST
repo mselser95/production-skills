@@ -7,8 +7,8 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: 7676dfd4dd2d370a0548710a42c3afed507553a8f774db02753f975a4c017dfb
-short: 7676dfd4dd2d
+digest: 5eba01dec5a932592cdff137291d2f5e3d505cb760aa64b0071b2f4503628083
+short: 5eba01dec5a9
 files: 66
 per_file:
   benchmarks/load/loadgen.go: 4cf5d2a010c986c1397a000b57d5f67ec123895b1561bb858355224d64307856
@@ -25,7 +25,7 @@ per_file:
   scripts/dependabot-coverage-fitness.sh: 13059486a5b8d28fae31e7324424e685c85a62ba91961482815c84433915ebe6
   scripts/dependabot-schema-validate.py: 95b7b6db11283372c11b9804834e3f9333d57e2073ffe2c4b7fdc7ea778f1005
   scripts/error-handling-fitness.sh: 6b9fcb575b7fe2a53d875b1145c6003d369d54b16e2289c0557fe6b6b9f29b57
-  scripts/gate-hygiene-fitness.sh: 41b4815bd23430c3753ecab49b5fc6d96a994156c990f556f97895d4170d560e
+  scripts/gate-hygiene-fitness.sh: 433c1a1fcebbf42c9526a47760f75b97250dd9f65553e86f1ce93faa68844972
   scripts/gate-run.sh: 129bf396e14b711dd7e50fd2a0b50b806dac37e5fc2cf4b44099794efa66d5b0
   scripts/image-pinned-fitness.sh: 597e458de8b34a3b47e931128961b2711e499ea2819c63102d76a717b3560699
   scripts/kill-durability.sh: db6103fdb0f598e5a1d5902690f0d06e60464910f8365a5b43ab355e134675bf
