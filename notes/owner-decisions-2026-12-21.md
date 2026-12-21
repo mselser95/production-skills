@@ -5,7 +5,7 @@ Base: master 388940f0 (ROJO). Tren: `/Users/matiasselser/.claude-bloxroute/jobs/
 Cifras de STATE.md lotes 98-100 y del tren v2. Lo que no pude verificar aquí dice "sin medir".
 
 ## D1. p347: arreglo del rojo de master (cc761f61)
-- Pregunta: ¿autorizas aterrizar p347 con PREPUSH_RED_MASTER=fix? Edita un fixture existente (`benchmarks/eval/selftest.d/g29.sh`, +1 línea), `artifact-secret-scan-selftest.sh` (+33) y 5 líneas de `.github/workflows/pr.yaml` (4 de comentario + `provenance: false`).
+- Pregunta: ¿autorizas aterrizar p347 con PREPUSH_RED_MASTER=fix? Edita un fixture existente (`benchmarks/eval/selftest.d/g29.sh`, +1 línea), `artifact-secret-scan-selftest.sh` (+33) y `.github/workflows/pr.yaml` (4 líneas de comentario más `provenance: false`).
 - Importa: master lleva rojo desde 388940f0 y el guard bloquea todo push. p347 es ancestro de p374/p400 y destraba las 18 ramas del tren (las 18 probadas solas, 0 conflictos).
 - Recomendado: SI. Causa medida: la atestación de procedencia embebe los mensajes de commit, y el escaneo se puso rojo por contenido ajeno a la imagen (7170f155 vs 29c1ca87).
 - Si se aprueba: `export PREPUSH_RED_MASTER=fix; land-lock.sh --refresh bash -c 'git fetch -q origin && git merge --no-edit origin/master && git push origin HEAD:refs/heads/master'` desde la rama p347 (cc761f61).
@@ -48,11 +48,11 @@ Cifras de STATE.md lotes 98-100 y del tren v2. Lo que no pude verificar aquí di
 - Recomendado: SI, en venv y en un directorio de herramientas, sin `install.sh`. Si se rechaza: cada push usa un venv por agente (como ahora) y actionlint sigue sin correr aquí.
 
 ## D8. Presupuestos de tiempo
-- `host-live-smoke`: 250 s de CPU contra 60 s de presupuesto. `prepush-guard`: 61 s (sin medir aquí; cifra del encargo).
+- `host-live-smoke`: 249,5 s de CPU (229,9 sys), peso registrado 29, presupuesto 60 s. `prepush-guard`: 61,3 s de CPU (29,6 user + 31,7 sys, p432 con `/usr/bin/time -l` en master), peso registrado 38.
 - Recomendado: fila de excepción en `benchmarks/time-budget.tsv` (host-live-smoke) y arreglar prepush-guard (-1 s). Si se rechaza: la suite se parte, más trabajo.
 
 ## D9. Los 2 mutantes no-op y `grade_traps-selftest.sh:72`
-- Pregunta: ¿se editan 2 tests existentes con no-op real (`doc-templates-selftest:104`, `card-coverage-selftest:121`, hallados por p421) y la línea GREPQ de `grade_traps-selftest.sh:72`?
+- Pregunta: ¿se editan 2 tests existentes con no-op real (`doc-templates-selftest:104`, `card-coverage-selftest:121`, hallados por el barrido de p421b: un patrón anclado que nunca coincide, y `s/x/&/`, identidad; ambos redundantes, al lado hay un mutante real) y la línea GREPQ de `grade_traps-selftest.sh:72`?
 - Importa: son hallazgos de higiene en master; ninguna se tocó (regla: tests existentes no se editan).
 - Recomendado: SI, con los reemplazos de p421 y fix portable de GREPQ. Si se rechaza: quedan como deuda anotada y el gate de higiene necesita fila de ratchet.
 
@@ -69,8 +69,8 @@ Cifras de STATE.md lotes 98-100 y del tren v2. Lo que no pude verificar aquí di
 - Recomendado: NO ampliar ahora; aterrizar la pila y abrir un ticket por familia. Si se aprueba ampliar: son familias nuevas de falsos asks (sin medir).
 
 ## D13. Redacción de filas p405 (v6/v7)
-- Pregunta: ¿apruebas las 16 filas de pinned-tool (`tmp/p405-landing-rows-v5.tsv`, razones genéricas)?
-- Importa: con ellas "0 unexplained" y su selftest 206 ok. Recomendado: reescribir la razón por fila (una frase concreta). Recomputar con `pinned-tool-lint.sh --counts` en el árbol final, nunca a mano. Si no: p405 no aterriza.
+- Pregunta: ¿apruebas las 32 filas de pinned-tool (`tmp/p405-landing-rows-v6.tsv`; razones precisas propuestas en `tmp/p405-landing-rows-v6-reasons.tsv`: 18 mejoradas, 0 marcadas como problema real; las v7 llegan con la fusión de prueba v7)?
+- Importa: con ellas "0 unexplained" y su selftest 206 ok. Recomendado: usar las razones propuestas. Recomputar con `pinned-tool-lint.sh --counts` en el árbol final, nunca a mano. Si no: p405 no aterriza.
 
 ## D14. Preguntas viejas pendientes
 - `cp -i a /etc/hosts` e `install -C/--compare` a destino protegido; `git tag -d` (ASK en tag de release o varios, ALLOW en uno solo): 4 filas de commands.tsv (~1268, 1466, 1288, 1486).
