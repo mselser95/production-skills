@@ -235,3 +235,4 @@ scripts/tests/skill-frontmatter-lint-selftest.sh	.
 scripts/tests/skill-impact-selftest.sh	.
 scripts/tests/validate-findings-selftest.sh	.
 _shared/probes/verify-standard-rust-selftest.sh	_shared/probes/verify-standard-rust-selftest.sh	_shared/probes/verify-standard.sh	tool:cargo	tool:cargo-clippy	tool:cargo-fmt	tool:cargo-deny	tool:clippy-driver	tool:rustc	tool:rustfmt	tool:rustup
+_shared/probes/verify-standard-python-selftest.sh	_shared/probes/verify-standard-python-selftest.sh	_shared/probes/verify-standard.sh	tool:uv	tool:python3	tool:git

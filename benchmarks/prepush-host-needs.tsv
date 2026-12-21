@@ -19,3 +19,4 @@ prod-new/modules/service-kotlin/scripts/tests/service-kotlin-b-selftest.sh	probe
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-c-selftest.sh	probe:ps-ci-container
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-d-selftest.sh	probe:ps-ci-container
 _shared/probes/verify-standard-rust-selftest.sh	tool:cargo
+_shared/probes/verify-standard-python-selftest.sh	tool:uv

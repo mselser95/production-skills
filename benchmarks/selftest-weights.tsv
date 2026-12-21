@@ -230,3 +230,4 @@ scripts/tests/skill-impact-selftest.sh	3
 scripts/tests/validate-findings-selftest.sh	1
 scripts/tests/zizmor-check-selftest.sh	20
 _shared/probes/verify-standard-rust-selftest.sh	30
+_shared/probes/verify-standard-python-selftest.sh	30

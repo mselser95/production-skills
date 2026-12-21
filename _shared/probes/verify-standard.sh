@@ -318,6 +318,52 @@ lang_run_rust() {
   exit $?
 }
 
+lang_run_python() {
+  if [[ -n "$SHARD_GROUP" ]] || (( SHARD_MERGE )) || [[ -n "$SHARD_OUT" ]]; then
+    echo "verify-standard: the python adapter has no row groups; --group/--out/--merge are Go-only." >&2; exit 2
+  fi
+  [[ -f pyproject.toml ]] || { echo "verify-standard: PROD_LANG=python but $root has no pyproject.toml." >&2; exit 2; }
+  echo "verify-standard: python adapter on $root (language-bound rows only)"
+  lang_report_start
+  local py_files b_rc b_ev t_rc t_ev l_rc l_ev f_rc f_ev y_rc y_ev k_rc k_ev v_rc v_ev
+  py_files=$(find . -name '*.py' -not -path './.venv/*' -not -path './.cache/*' -not -path './.git/*' 2>/dev/null | wc -l | tr -d ' ')
+  if ! command -v uv >/dev/null 2>&1; then
+    for d in dependency-lockfile build tests lint format typecheck vuln-scan; do lang_table_row "$d" FAIL "uv not installed (the python template runs every gate through uv)"; done
+  else
+    # uv.lock is the dependency record: every uv call below is --locked, so a stale lock fails the build row too.
+    if [[ -f uv.lock ]] && git ls-files --error-unmatch uv.lock >/dev/null 2>&1; then
+      lang_try k uv lock --check
+      if [[ $k_rc -eq 0 ]]; then lang_table_row dependency-lockfile PASS "uv.lock is tracked and matches pyproject.toml (uv lock --check)"; else lang_table_row dependency-lockfile FAIL "uv lock --check: ${k_ev:-rc=$k_rc}"; fi
+    elif [[ -f uv.lock ]]; then lang_table_row dependency-lockfile FAIL "uv.lock exists but is not tracked by git"
+    else lang_table_row dependency-lockfile FAIL "no uv.lock: dependencies are not pinned"; fi
+    lang_try b uv run --locked python -m compileall -q -x '(^|/)\.(venv|git|cache)(/|$)' .
+    if [[ $b_rc -eq 0 ]]; then lang_table_row build PASS "uv sync --locked and python -m compileall ok ($py_files .py files)"; else lang_table_row build FAIL "build (locked sync + compileall) failed: ${b_ev:-rc=$b_rc}"; fi
+    lang_try t uv run --locked pytest -q
+    if [[ $t_rc -eq 0 ]]; then lang_table_row tests PASS "uv run pytest ok"; else lang_table_row tests FAIL "pytest failed: ${t_ev:-rc=$t_rc}"; fi
+    lang_try l uv run --locked ruff check
+    if [[ $l_rc -eq 0 ]]; then lang_table_row lint PASS "ruff check clean"; else lang_table_row lint FAIL "ruff check: ${l_ev:-rc=$l_rc}"; fi
+    lang_try f uv run --locked ruff format --check
+    if [[ $f_rc -eq 0 ]]; then lang_table_row format PASS "ruff format --check clean"; else lang_table_row format FAIL "ruff format --check: ${f_ev:-rc=$f_rc}"; fi
+    lang_try y uv run --locked mypy
+    if [[ $y_rc -eq 0 ]]; then lang_table_row typecheck PASS "mypy clean"; else lang_table_row typecheck FAIL "mypy: ${y_ev:-rc=$y_rc}"; fi
+    if [[ ! -f gates/audit.py ]]; then lang_table_row vuln-scan FAIL "no gates/audit.py: the dependency audit is not wired (the template's audit target)"
+    else
+      lang_try v uv run --locked python gates/audit.py
+      if [[ $v_rc -eq 0 ]]; then lang_table_row vuln-scan PASS "gates/audit.py ok (locked set audited, waivers honoured)"; else lang_table_row vuln-scan FAIL "gates/audit.py failed (needs the advisory service, fails closed): ${v_ev:-rc=$v_rc}"; fi
+    fi
+  fi
+  lang_table_row race NA "no race detector is pinned by the python template; CPython's GIL serialises bytecode but does not make code race-free, so this is not a claim of safety"
+  if (( py_files == 0 )); then lang_table_row loc-ratio NA "no .py files: nothing to measure"; else lang_table_row loc-ratio NA "informational; $py_files .py files (no ratio is gated)"; fi
+  lang_table_row coverage NA "no coverage tool is pinned by the python template (its README Gates: coverage is not implemented)"
+  lang_table_row coverage-ratchet NA "needs coverage; none is pinned by the python template"
+  lang_table_row fuzz NA "no fuzzer is pinned by the python template"
+  lang_table_row property-tests NA "Hypothesis is pinned but its tests run inside the tests row; no separate row is gated"
+  lang_table_row benchmarks NA "no benchmark tool is pinned by the python template"
+  lang_table_row language-agnostic-rows NA "NOT RUN by the python adapter: registries, runbook citations, scenario matrix, SLOs, evidence record"
+  lang_report_end python
+  exit $?
+}
+
 PROD_LANG="${PROD_LANG:-}"
 if [[ -z "$PROD_LANG" ]]; then
   if [[ -f go.mod ]]; then PROD_LANG=go
