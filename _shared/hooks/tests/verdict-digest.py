@@ -103,6 +103,8 @@ finally:
                     os.chmod(os.path.join(_dp, _d), 0o700)
                 except OSError:
                     pass
-        shutil.rmtree(fx, onerror=_rm_retry)
+        # test seam: simulate a removal that fails for good (honoured only when VD_UNDER_TEST is set)
+        if not (os.environ.get("VD_TEST_FAIL_RMTREE") and os.environ.get("VD_UNDER_TEST")):
+            shutil.rmtree(fx, onerror=_rm_retry)
         if os.path.exists(fx):
             print("verdict-digest: WARNING could not remove scratch dir %s" % fx, file=sys.stderr)

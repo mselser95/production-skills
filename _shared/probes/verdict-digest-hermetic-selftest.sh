@@ -59,6 +59,24 @@ else res=$(sigrun HUP "$tmp/mut/verdict-digest.py"); [[ "$res" == "1 129 0" ]] &
 ro="$tmp/vdt-ro"; mkdir -p "$ro"; printf '#!/bin/sh\nmkdir -p "$PWD/rodir/sub"; touch "$PWD/rodir/sub/f"; chmod 500 "$PWD/rodir/sub" "$PWD/rodir"; exit 1\n' > "$nogit/git"
 VD_TMPDIR="$ro" PATH="$nogit:/usr/bin:/bin" "$py" -I "$vd" "$hook" x >/dev/null 2>&1
 [[ -z "$(ls -A "$ro")" ]] && ok "a read-only subdir in the scratch dir is still removed" || { chmod -R u+w "$ro"; fail "a read-only subdir stranded the scratch dir"; }
+# A second signal DURING cleanup (SIGINT, then SIGTERM at once) must not strand the dir, and the rc stays non-zero.
+d2="$tmp/vdt-2sig"; mkdir -p "$d2"
+VD_TMPDIR="$d2" PATH="$nogit:/usr/bin:/bin" "$py" -I "$vd" "$hook" x >/dev/null 2>&1 & p2=$!
+for _ in $(seq 1 50); do [[ -n "$(ls -A "$d2")" ]] && break; sleep 0.1; done
+kill -INT "$p2" 2>/dev/null; kill -TERM "$p2" 2>/dev/null; wait "$p2" 2>/dev/null; rc=$?
+[[ $rc -ne 0 && -z "$(ls -A "$d2")" ]] && ok "SIGINT then SIGTERM during cleanup (rc=$rc) leaves no scratch dir" || fail "a second signal during cleanup leaked the dir or exited 0 (rc=$rc)"
+# Removal that still fails after the chmod retry: seam VD_TEST_FAIL_RMTREE, honoured only with VD_UNDER_TEST set.
+rmwarn() { # SCRIPT -> prints "<rc> <warned>"
+  local d; d="$(mktemp -d "$tmp/vdt-rm.XXXXXX")"; local e="$tmp/rm.err"
+  VD_UNDER_TEST="$1" VD_TEST_FAIL_RMTREE=1 VD_TMPDIR="$d" "$py" -I "$1" "$hook" x >/dev/null 2>"$e"; local r=$?
+  local w=0; grep -q "WARNING could not remove scratch dir .*/$(basename "$d")/vd\." "$e" && w=1
+  echo "$r $w"; rm -rf "$d"
+}
+res=$(rmwarn "$vd")
+[[ "$res" == "0 1" ]] && ok "a removal that fails after the retry prints a WARNING naming the dir, exit code unchanged" || fail "failed removal: no WARNING or rc changed ($res)"
+mkdir -p "$tmp/mut2"; sed 's/^\( *\)print("verdict-digest: WARNING.*$/\1pass/' "$vd" > "$tmp/mut2/verdict-digest.py"
+if cmp -s "$vd" "$tmp/mut2/verdict-digest.py"; then fail "WARNING mutant did not change the script (vacuous)"
+else res=$(rmwarn "$tmp/mut2/verdict-digest.py"); [[ "$res" == "0 1" ]] && fail "mutant without the WARNING was NOT caught ($res)" || ok "mutation (WARNING removed) is RED: $res"; fi
 # The real default (/tmp) path, on a clean run of the unmutated script only (a mutant must never write into /tmp).
 if [[ -z "${VD_UNDER_TEST:-}" ]]; then
   d0="$(vdlist)"; env -u VD_TMPDIR "$py" -I "$vd" "$hook" x >/dev/null 2>&1; d1="$(vdlist)"
