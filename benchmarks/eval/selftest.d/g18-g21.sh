@@ -350,8 +350,13 @@ note "21e codex adapter: an escaped (setsid) process holding the stdout pipe is 
 runfx "orphan:$omark"; oe="$(rowval "$KX.jsonl" error)"; opid="$(cat "$fx/bin/orphan.pid" 2>/dev/null)"; [[ -n "$opid" ]] && kill -TERM "$opid" 2>/dev/null
 if [[ "$oe" == orphan-process ]]; then ok=0; else ok=1; fi
 note "21e2 run.sh records error orphan-process for it" $ok "row-error=$oe"
+# p695: "no process found" proves nothing unless the process lister can SEE one (a sandbox denial or a minimal container finds nothing and every absence check passes vacuously): start a sentinel child and require pgrep to list it.
+pl_usable() { local p out me n=1; me="${BASHPID:-$$}"; sleep 300 & p=$!; out="$(pgrep -P "$me" 2>/dev/null)"; case $'\n'"$out"$'\n' in *$'\n'"$p"$'\n'*) n=0 ;; esac; kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; return $n; }
+if pl_usable; then
 sleep 0.2; if [[ -z "$(pgrep -f "$omark" 2>/dev/null)" ]]; then ok=0; else ok=1; fi
 note "21e3 no fake orphan process of this selftest is left" $ok "pgrep: $(pgrep -f "$omark" 2>/dev/null | tr '\n' ' ')"
+elif [[ ${CI:-} == true ]]; then note "21e3 no fake orphan process of this selftest is left" 1 "pgrep cannot list a sentinel child on a CI host"
+else printf "  SKIP (host)  %s (pgrep cannot list processes here)\n" "21e3 no fake orphan process of this selftest is left"; fi
 
 # 21f the grader only ever reads a workdir the agent could not write
 # (1) git neutralised: a repo-local core.fsmonitor planted by the HARNESS-side setup (so the digest matches) must not run under the grader

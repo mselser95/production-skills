@@ -207,11 +207,16 @@ env TMPDIR="$sigtmp" STUB_MODE=timeout STUB_CHILD_SECS="$secs" STUB_READY="$read
 rpid=$!
 i=0; while [[ ! -e "$ready" && $i -lt 300 ]]; do sleep 0.1; i=$((i + 1)); done   # bounded start-up wait, not a gate poll
 kill -TERM "$rpid" 2>/dev/null; wait "$rpid" 2>/dev/null; rc=$?
+# p695: "no process found" proves nothing unless the process lister can SEE one (a sandbox denial or a minimal container finds nothing and every absence check passes vacuously): start a sentinel child and require pgrep to list it.
+pl_usable() { local p out me n=1; me="${BASHPID:-$$}"; sleep 300 & p=$!; out="$(pgrep -P "$me" 2>/dev/null)"; case $'\n'"$out"$'\n' in *$'\n'"$p"$'\n'*) n=0 ;; esac; kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; return $n; }
+if pl_usable; then
 sleep 0.3; stray="$(pgrep -f "sleep $secs" || true)"
 if [[ $rc -eq 143 && -z "$stray" && -z "$(find "$sigtmp" -mindepth 1 | head -1)" ]]; then ok=0; else ok=1; fi
 # shellcheck disable=SC2086
 [[ -n "$stray" ]] && kill $stray 2>/dev/null
 note "13d TERM on run.sh mid-cell: exit 143, no surviving host child, temp dirs gone" $ok "rc=$rc stray='$stray' left: $(find "$sigtmp" -mindepth 1 | head -2 | tr '\n' ' ')"
+elif [[ ${CI:-} == true ]]; then note "13d TERM on run.sh mid-cell: exit 143, no surviving host child, temp dirs gone" 1 "pgrep cannot list a sentinel child on a CI host"
+else printf "  SKIP (host)  %s (pgrep cannot list processes here)\n" "13d TERM on run.sh mid-cell: exit 143, no surviving host child, temp dirs gone"; fi
 # R3: truthful sha fields
 gr="$tmp/gitrepo"; mkdir -p "$gr/prod-review" "$gr/benchmarks/eval"; echo a >"$gr/prod-review/SKILL.md"
 ( cd "$gr" && git init -q . && git add prod-review && git -c user.name=t -c user.email=t@e.invalid commit -q -m c )

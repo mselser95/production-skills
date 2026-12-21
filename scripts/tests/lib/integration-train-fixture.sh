@@ -830,7 +830,12 @@ check "flaky: without --flaky-rerun a red is a red" has "$JSON" '"runs":1,'
 begin
 V='sh -c "sleep 29.37 & wait"' trn --verify-timeout 1 g1
 check "timeout: red, reason timeout" has "$JSON" '"id":"g1","why":"timeout"'
+# p695: "no process found" proves nothing unless the process lister can SEE one (a sandbox denial or a minimal container finds nothing and every absence check passes vacuously): start a sentinel child and require pgrep to list it.
+pl_usable() { local p out me n=1; me="${BASHPID:-$$}"; sleep 300 & p=$!; out="$(pgrep -P "$me" 2>/dev/null)"; case $'\n'"$out"$'\n' in *$'\n'"$p"$'\n'*) n=0 ;; esac; kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; return $n; }
+if pl_usable; then
 check "timeout: no child survived" bash -c "! pgrep -f '[s]leep 29.37' >/dev/null"
+elif [ "${CI:-}" = true ]; then bad "timeout: no child survived (pgrep cannot list a sentinel child on a CI host)"
+else skip "timeout: no child survived (host: pgrep cannot list processes here)"; fi
 finish "timeout"
 
 # ---- cleanup: success, red, SIGTERM ----------------------------------------
@@ -857,7 +862,10 @@ kill -TERM "$SPID"
 wait "$SPID"
 SRC=$?
 check "SIGTERM: exit 143" eq "$SRC" 143
+if pl_usable; then
 check "SIGTERM: verify child group killed" bash -c "! pgrep -f '[s]leep 28.41' >/dev/null"
+elif [ "${CI:-}" = true ]; then bad "SIGTERM: verify child group killed (pgrep cannot list a sentinel child on a CI host)"
+else skip "SIGTERM: verify child group killed (host: pgrep cannot list processes here)"; fi
 finish "cleanup after SIGTERM"
 check "SIGTERM: no train temp dir left" eq "$(tmp_left)" 0
 
@@ -890,7 +898,10 @@ WRAPDIR=$S/failbin V='sleep 27.77' trn g1 g2
 check "git failure: exit 2" eq "$RC" 2
 check "git failure: one-line error" eq "$(count_of "$OUT" $'\n')" 0
 check "git failure: error names the failing git subcommand" has "$OUT" "error: git "
+if pl_usable; then
 check "git failure: no verify child left" bash -c "! pgrep -f '[s]leep 27.77' >/dev/null"
+elif [ "${CI:-}" = true ]; then bad "git failure: no verify child left (pgrep cannot list a sentinel child on a CI host)"
+else skip "git failure: no verify child left (host: pgrep cannot list processes here)"; fi
 check "git failure: no temp dir left" eq "$(tmp_left)" 0
 finish "git failure"
 

@@ -123,6 +123,7 @@ scripts/tests/grype-db-pin-selftest.sh	1
 scripts/tests/guard-latency-ratchet-selftest.sh	5
 scripts/tests/host-live-smoke-selftest.sh	29
 scripts/tests/host-probe-selftest.sh	1
+scripts/tests/pgrep-usable-selftest.sh	1
 scripts/tests/install-hosts-a-selftest.sh	62
 scripts/tests/install-hosts-b-selftest.sh	65
 scripts/tests/install-hosts-mutations-selftest.sh	45

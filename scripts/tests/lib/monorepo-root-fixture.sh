@@ -707,6 +707,9 @@ QL="$tmp/questions.log"; : > "$QL"; MONOREPO_QUESTION_LOG="$QL" bash "$T5/script
 # a question that times out leaves nothing running: every question is its own process group, killed on timeout and afterwards.
 # MONOREPO_QUESTION_TIMEOUT=1 is the test hook (default 20 s). Markers: `sleep 3737.<pid>` / `sleep 3738.<pid>` / `MARK=storm<pid>`.
 leftover() { pgrep -f -- "$1\$" > /dev/null 2>&1; } # end-anchored: parts run side by side, and pid 123 must not match pid 1234's marker
+# p695: "no process found" proves nothing unless the process lister can SEE one (a sandbox denial or a minimal container finds nothing and every absence check passes vacuously): start a sentinel child and require pgrep to list it.
+pl_usable() { local p out me n=1; me="${BASHPID:-$$}"; sleep 300 & p=$!; out="$(pgrep -P "$me" 2>/dev/null)"; case $'\n'"$out"$'\n' in *$'\n'"$p"$'\n'*) n=0 ;; esac; kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; return $n; }
+if pl_usable; then
 LKM="3737.$$"; BGM="3738.$$"
 TLK="$(mk2 leak "$CFR"'verify: build\nbuild:\n\t+$(MAKE) -f sub.mk t\n')"; printf 't:\n\t+sleep %s\n' "$LKM" > "$TLK/services/x/sub.mk"; : > "$TLK/services/x/build"
 SECONDS=0; : > "$LOG"; out="$(MONOREPO_QUESTION_TIMEOUT=1 make -s -C "$TLK" verify 2>&1)"; rc=$?; el=$SECONDS
@@ -719,6 +722,8 @@ out="$(check "$TBG" 2>&1 < /dev/null)"; rc=$?  # the check alone: the root's mak
 if ! leftover "sleep $BGM"; then pass "a + line that backgrounds a process and returns leaves nothing behind after the check"
 else fail "background job survives" "rc=$rc left=$(pgrep -f -- "sleep $BGM\$" | tr '\n' ' ')"; fi
 leftover "sleep $BGM" && pkill -f -- "sleep $BGM\$"
+elif [[ ${CI:-} == true ]]; then fail "a timed-out question and a backgrounded + line leave no process" "pgrep cannot list a sentinel child on a CI host"
+else skip "a timed-out question and a backgrounded + line leave no process" "(host) pgrep cannot list processes here"; fi
 # TERM / HUP / INT: a question runs in its own session, so a signal to the checker, to its wrapper or to the root make's process
 # group does not reach it by itself. The checker's handler kills every live question group, removes its private temp dir and
 # exits 128+n; the bash wrapper runs the checker as a background child and forwards TERM. Each case: a unit whose question blocks on
@@ -763,6 +768,7 @@ sigcase "HUP to the process group of the root make verify (blocked in the first 
 # the spawn window: a TERM that lands between `Popen` returning its child and the checker registering the child's group must still kill that
 # group (the handler holds the signal until the group is registered). The test delivers the TERM from inside a Popen subclass, right after the
 # child exists and before the registry has it; without the hold the handler runs with an empty registry and the question's sleep survives.
+if pl_usable; then
 swu="43.$$77"; swd="$tmp/sigt-sw"; mkdir -p "$swd"
 SWU="$(mk2 sigsw "$CFR"'.PHONY: verify\nverify: build\nbuild:\n\t+sleep '"$swu"'\n')"
 MONOREPO_QUESTION_TIMEOUT=300 TMPDIR="$swd" "$py" -B - "$SWU/scripts/monorepo_check.py" "$SWU/services/x" > /dev/null 2>&1 <<'P'
@@ -783,6 +789,8 @@ sleep 1  # a surviving question needs a moment to reach its sleep: look only aft
 if [[ $swrc -eq 143 ]] && ! leftover "sleep $swu" && [[ -z "$(find "$swd" -mindepth 1 -maxdepth 1 2>/dev/null)" ]]; then pass "a TERM that lands while a question is being spawned still kills its group and removes the private temp dir (exit 143)"
 else fail "spawn window" "exit $swrc left=$(pgrep -f -- "sleep $swu\$" | tr '\n' ' ') temp=$(find "$swd" -mindepth 1 -maxdepth 1 | tr '\n' ' ')"; fi
 leftover "sleep $swu" && pkill -f -- "sleep $swu\$"
+elif [[ ${CI:-} == true ]]; then fail "a TERM that lands while a question is being spawned kills its group" "pgrep cannot list a sentinel child on a CI host"
+else skip "a TERM that lands while a question is being spawned kills its group" "(host) pgrep cannot list processes here"; fi
 # a second TERM during the cleanup (a process group TERM reaches the checker twice: from the group and forwarded by make) must not cut it short:
 # the test sends the second TERM from inside the removal of the private temp dir; the dir must still be gone and the exit status 143.
 rsd="$tmp/sigt-re"; mkdir -p "$rsd"
@@ -803,6 +811,7 @@ rsrc=$?
 if [[ $rsrc -eq 143 && -z "$(find "$rsd" -mindepth 1 -maxdepth 1 2>/dev/null)" ]]; then pass "a second TERM while the checker is cleaning up does not abandon the cleanup (private temp dir removed, exit 143)"
 else fail "second signal during cleanup" "exit $rsrc temp=$(find "$rsd" -mindepth 1 -maxdepth 1 | tr '\n' ' ')"; fi
 if [[ -n "${MONOREPO_STORM:-}" ]]; then # a forwarding catch-all forks without bound: run it only where the process count is capped (docker --pids-limit)
+if pl_usable; then
   TST="$(mk2 storm "$CFR"'%%:\n\t+$(MAKE) $@ MARK=storm'"$$"'\n')"
   SECONDS=0; : > "$LOG"; out="$(make -s -C "$TST" verify 2>&1)"; rc=$?; el=$SECONDS
   # the verdict is RED either way and that is what is asserted: where forks are allowed the probe times out (5 s) and the unit is
@@ -811,6 +820,8 @@ if [[ -n "${MONOREPO_STORM:-}" ]]; then # a forwarding catch-all forks without b
     pass "a forwarding catch-all (%: +\$(MAKE) \$@) is refused (RED: $([[ "$out" == *"answers for any target name"* ]] && echo catch-all || echo "no verify target, forks capped")) and nothing is left (${el}s)"
   else fail "forwarding catch-all" "rc=$rc el=$el left=$(pgrep -f -- "MARK=storm$$\$" | wc -l) $(head -c 300 <<<"$out")"; fi
   leftover "MARK=storm$$" && pkill -f -- "MARK=storm$$\$"
+elif [[ ${CI:-} == true ]]; then fail "a forwarding catch-all storm leaves nothing" "pgrep cannot list a sentinel child on a CI host"
+else skip "a forwarding catch-all storm leaves nothing" "(host) pgrep cannot list processes here"; fi
 else skip "forwarding catch-all storm" "MONOREPO_STORM is not set (run it where the process count is capped, e.g. docker --pids-limit 512)"; fi
 # A FAKE make on PATH answers the question by exit status only, so a Linux host with another GNU make is covered by
 # the same verdicts: it is called `make -C <dir> -q|-n -- <target>`. FAKE_MAKE_MODE: rc0 | rc1 | rc2 | rc3 | sleep | sig | q2n0 | q2n3 | q2sleep | q2env | catchq2n0 (q2n0 | q2n3 | q2sleep: -q 2, then

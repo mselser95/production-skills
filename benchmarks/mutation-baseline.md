@@ -236,6 +236,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `zizmor-check-selftest.sh` | 10 |
 | `zizmor-venv-safety-selftest.sh` | 55 |
 | `host-probe-selftest.sh` | 14 |
+| `pgrep-usable-selftest.sh` | 9 |
 | `sqlite-a-selftest.sh` | 13 |
 | `sqlite-b-selftest.sh` | 68 |
 | `sqlite-c-selftest.sh` | 56 |

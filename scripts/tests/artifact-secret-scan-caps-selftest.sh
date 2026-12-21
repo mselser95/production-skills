@@ -131,7 +131,11 @@ ARTIFACT_SCAN_MAX_SECONDS=1 TMO_S=60 mrun capslow "$LN/l50k.txt"; rc_is 2 && err
 HG="$T/hang-$$-$(rnd 8)"; mkdir -p "$HG"
 ARTIFACT_SCAN_MAX_SECONDS=1 TMO_S=5 TMPDIR="$HG" mrun capoff "$LN/l50k.txt"; ! rc_is 2; check "MUTATION cap check removed: the runaway prep stage is no longer stopped by the cap (not exit 2, here the hard timeout: RED)" $?
 rc_is 124; check "the hung mutant is killed by the per-run timeout (rc 124 = RED, the mutant was caught)" $?
+# p695: "no process found" proves nothing unless the process lister can SEE one (a sandbox denial or a minimal container finds nothing and every absence check passes vacuously): start a sentinel child and require pgrep to list it.
+pl_usable() { local p out me n=1; me="${BASHPID:-$$}"; sleep 300 & p=$!; out="$(pgrep -P "$me" 2>/dev/null)"; case $'\n'"$out"$'\n' in *$'\n'"$p"$'\n'*) n=0 ;; esac; kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; return $n; }
+if pl_usable; then
 if [[ -z "$(pgrep -f "$HG" || true)" ]]; then _r=0; else _r=1; fi; check "a timed-out mutant leaves no process behind (pgrep on its unique temp path is empty)" "$_r"
+elif [[ ${CI:-} == true ]]; then check "a timed-out mutant leaves no process behind (pgrep on its unique temp path is empty) (pgrep cannot list a sentinel child on a CI host)" 1; else echo "SKIP (host): a timed-out mutant leaves no process behind (pgrep on its unique temp path is empty) (pgrep cannot list processes here)" >&2; fi
 # the cap covers the whole scan: a gitleaks stage (here a stub that outlives the cap) over it is exit 2, not a hang and not a pass
 SG="$T/stub-gl-$$-$(rnd 8)"; mkdir -p "$SG"; PINV="$(awk -F'\t' '$0 !~ /^#/ && $1 == "gitleaks" { print $2; exit }' "$ROOT/benchmarks/tool-pins.tsv")"   # the stub reports the pinned version (a scanner that resolves gitleaks through pinned-tool.sh refuses an override at any other version)
 # shellcheck disable=SC2016
@@ -139,10 +143,14 @@ printf '#!/bin/sh\n[ "$1" = version ] && { echo %s; exit 0; }\nsleep 40\n' "$PIN
 ST0=$SECONDS; GITLEAKS="$SG/gitleaks" ARTIFACT_SCAN_MAX_SECONDS=2 TMO_S=30 run "$T/cap-ok.txt"; STD=$((SECONDS-ST0))
 echo "artifact-secret-scan-caps-selftest: the capped gitleaks stub stage took ${STD}s" >&2
 rc_is 2 && err_has 'scan exceeded 2 s; result incomplete'; check "a gitleaks stage over ARTIFACT_SCAN_MAX_SECONDS is exit 2 with 'scan exceeded 2 s; result incomplete'" $?
+if pl_usable; then
 if [[ -z "$(pgrep -f "$SG" || true)" ]]; then _r=0; else _r=1; fi; check "the capped gitleaks stub leaves no process behind" "$_r"
+elif [[ ${CI:-} == true ]]; then check "the capped gitleaks stub leaves no process behind (pgrep cannot list a sentinel child on a CI host)" 1; else echo "SKIP (host): the capped gitleaks stub leaves no process behind (pgrep cannot list processes here)" >&2; fi
 mut capd 's/^capd() .*# mut:capd$/capd() { "$@"; }/'; check "mutation capd (no timeout on the later stages) is a real change" $?
 GITLEAKS="$SG/gitleaks" ARTIFACT_SCAN_MAX_SECONDS=1 TMO_S=4 mrun capd "$T/cap-ok.txt"; rc_is 124; check "MUTATION no whole-scan cap after prep: the stub gitleaks runs past the cap (hard timeout rc 124: RED)" $?
+if pl_usable; then
 if [[ -z "$(pgrep -f "$SG" || true)" ]]; then _r=0; else _r=1; fi; check "the timed-out capd mutant leaves no process behind" "$_r"
+elif [[ ${CI:-} == true ]]; then check "the timed-out capd mutant leaves no process behind (pgrep cannot list a sentinel child on a CI host)" 1; else echo "SKIP (host): the timed-out capd mutant leaves no process behind (pgrep cannot list processes here)" >&2; fi
 for _ in $(seq 1 40); do rnd 16; echo; done > "$T/mem.txt"   # 680 bytes (under the cap) but 40 lines: the lines list is the cost
 ARTIFACT_SCAN_MAX_BYTES=1000 run "$T/mem.txt"; rc_is 2 && err_has 'b64 working set over the cap'; check "the b64 stage's lines list is charged against ARTIFACT_SCAN_MAX_BYTES: over it is exit 2" $?
 ARTIFACT_SCAN_MAX_BYTES=1000 mrun b64mem "$T/mem.txt"; ! err_has 'b64 working set'; check "MUTATION b64 working-set charge removed: the b64 stage no longer refuses over the cap" $?

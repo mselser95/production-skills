@@ -267,6 +267,12 @@ b_flt3() {
   check "MUTANT dropping the count check: the skipping worker no longer exits 7 (RED on the exit-7 check)" 0 "$(jm 4 "$P/jit.sh" "$S/mut/measure.sh" >/dev/null; echo $?)"
 }
 b_hang() {
+# p695: "no process found" proves nothing unless the process lister can SEE one (a sandbox denial or a minimal container finds nothing and every absence check passes vacuously): start a sentinel child and require pgrep to list it.
+pl_usable() { local p out me n=1; me="${BASHPID:-$$}"; sleep 300 & p=$!; out="$(pgrep -P "$me" 2>/dev/null)"; case $'\n'"$out"$'\n' in *$'\n'"$p"$'\n'*) n=0 ;; esac; kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; return $n; }
+  if ! pl_usable; then # every "no stray process" check below counts pgrep matches: with a blind pgrep they all pass
+    if [[ ${CI:-} == true ]]; then echo "FAIL hang/signal section: pgrep cannot list a sentinel child on a CI host"; bad=$((bad + 1)); else echo "SKIP (host): hang/signal section (pgrep cannot list processes here)"; fi
+    return 0
+  fi
   S="$T/hang-s"; mkdir -p "$S/mut"
   mutm() { cp "$hd/gen.py" "$hd/spec.json" "$hd/score.py" "$S/mut/"; sed "$1" "$hd/measure.sh" > "$S/mut/measure.sh"; }
   H="$T/hd"; mkdir -p "$H/tmp" "$H/A" "$H/B"; : > "$H/pids"
