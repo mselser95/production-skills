@@ -2100,6 +2100,8 @@ cp -R "$D" "$TP/ac-pj"; jedit "$TP/ac-pj/package.json" 'd["pnpm"] = {"auditConfi
 expect "audit exceptions: pnpm.auditConfig.ignoreGhsas in the root package.json is RED (the pnpm field)" 1 "supply-override the .pnpm. field is refused" check "$TP/ac-pj"
 fi # tail part
 
+# the part's own mutation cases (a part that defines mr_mutations; the others define none)
+! declare -F mr_mutations >/dev/null || mr_mutations
 summary="$ok ok, $bad failed"; [[ $skipped -gt 0 ]] && summary+=", $skipped skipped"; echo "$summary"
 [[ $((ok + bad)) -gt 0 ]] || exit 2
 [[ $bad -eq 0 ]]

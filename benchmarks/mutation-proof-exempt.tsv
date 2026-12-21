@@ -62,10 +62,6 @@ scripts/tests/mongo-a-selftest.sh	debt	no mutation case in this suite (no plante
 scripts/tests/mongo-b-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 scripts/tests/monorepo-root-ci-b-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 scripts/tests/monorepo-root-matrix-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-scripts/tests/monorepo-root-rules-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-scripts/tests/monorepo-root-tail-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-scripts/tests/own-workflow-pins-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-scripts/tests/plan-dag-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 scripts/tests/prepush-checkfast-selection-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 scripts/tests/prepush-extra-inputs-replay-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 scripts/tests/report-cost-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
@@ -78,7 +74,6 @@ scripts/tests/template-workflow-pins-selftest.sh	debt	no mutation case in this s
 scripts/tests/token-report-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 scripts/tests/tool-pins-check-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 scripts/tests/zizmor-check-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-prod-new/modules/cache-patterns/scripts/tests/patterns-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 prod-new/modules/db-postgres/scripts/tests/db-outbox-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 prod-new/modules/mobile-flutter/scripts/tests/mobile-flutter-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 prod-new/modules/queue-postgres-jobs/scripts/tests/jobs-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run

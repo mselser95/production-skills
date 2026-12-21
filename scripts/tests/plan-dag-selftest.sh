@@ -851,6 +851,29 @@ run "$T/adir"
 expect_rc directory-as-plan 2
 hasnt directory-traceback "$err" 'Traceback'
 
+# --- mutation cases: one planted change per COPY of the tool; the real tool reports the code for the fixture, the mutant does not.
+# An anchor that does not match exactly once (or a mutant identical to the original) FAILS loudly: no MUTATION-RED line for it.
+# name, anchor (in plan-dag.py), replacement, fixture file (already written above), the error code the real tool must print
+mutant() {
+  local name="$1" old="$2" new="$3" fixture="$4" code="$5" m="$T/mut-$1.py" caught=0
+  if ! OLD="$old" NEW="$new" SRC="$PD" OUT="$m" python3 -I -B -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1 or o==os.environ["NEW"]: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))'; then
+    bad "mutation $name: anchor not found exactly once (or the mutant is identical to the original)"; return 0
+  fi
+  run "$fixture"
+  case "$out" in *"$code"*) ;; *) bad "mutation $name: the real tool does not report $code for its fixture"; return 0 ;; esac
+  rc=0; out="$(python3 -I -B "$m" "$fixture" 2>&1)" || rc=$?
+  case "$out" in *"$code"*) ;; *) caught=1 ;; esac
+  if [ "$caught" = 1 ]; then ok; printf 'MUTATION-RED: %s\n' "$name"; else bad "mutation $name not RED: the mutant still reports $code"; fi
+}
+mutant cycle-never-reported 'errors.append(err("cycle"' '(lambda *_: 0)(err("cycle"' "$T/cy.json" 'a -> c -> b -> a'
+mutant unknown-dependency-never-reported 'errors.append(err("unknown_dependency"' '(lambda *_: 0)(err("unknown_dependency"' "$T/un.json" 'unknown_dependency'
+mutant duplicate-id-never-reported 'errors.append(err("duplicate_id"' '(lambda *_: 0)(err("duplicate_id"' "$T/du.json" 'duplicate_id'
+
+
 if [ "$skipped" -gt 0 ]; then
   printf 'plan-dag-selftest: %d ok, %d failed, %d skipped\n' "$pass" "$fail" "$skipped"
 else

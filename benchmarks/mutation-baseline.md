@@ -55,7 +55,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `no-unfilled-slots-selftest.sh` | 6 |
 | `non-vacuity-selftest.sh` | 57 |
 | `observability-provenance-selftest.sh` | 33 |
-| `own-workflow-pins-selftest.sh` | 12 |
+| `own-workflow-pins-selftest.sh` | 15 |
 | `pin-drift-selftest.sh` | 32 |
 | `pipeline-lint-selftest.sh` | 78 |
 | `policy-coverage-selftest.sh` | 10 |
@@ -148,13 +148,13 @@ master CI evidence (per-shard results.tsv) when it does.
 | `monorepo-root-ci-b-selftest.sh` | 211 |
 | `monorepo-root-lock-tamper-selftest.sh` | 7 |
 | `monorepo-root-matrix-selftest.sh` | 214 |
-| `monorepo-root-rules-selftest.sh` | 293 |
-| `monorepo-root-tail-selftest.sh` | 239 |
+| `monorepo-root-rules-selftest.sh` | 296 |
+| `monorepo-root-tail-selftest.sh` | 241 |
 | `mutation-baseline-selftest.sh` | 77 |
 | `case-count-coverage-check-selftest.sh` | 17 |
 | `mutation-proof-check-selftest.sh` | 25 |
 | `crud-checkfast-parity-selftest.sh` | 10 |
-| `plan-dag-selftest.sh` | 356 |
+| `plan-dag-selftest.sh` | 359 |
 | `pr-workflow-graph-selftest.sh` | 131 |
 | `registration-parity-selftest.sh` | 293 |
 | `repo-units-selftest.sh` | 67 |
