@@ -1,6 +1,6 @@
 # ADR-0003: Destructive-guard cold start: thin launcher + cached bytecode
 
-Status: proposed
+Status: rejected
 Date: 2026-12-21
 Deciders: production-skills hook owners (`_shared/hooks/**`)
 Reversal level: R1 about half a person-day to undo (restore the single-file hook and the installer line that copies it), no data at risk, blast radius every Bash call of every agent
@@ -92,3 +92,15 @@ Each result is recorded in the PR, with timings from a quiet host (local seconds
 - Which of 33 ms (master) and 61 ms (stack) the benchmark host reproduces is to be re-measured; figures above come from one host.
 - Windows and read-only container images: pyc write location (`PYTHONPYCACHEPREFIX`) is not examined.
 - Whether to ship a prebuilt checked-hash pyc in the release artifact is left open; this ADR ships none.
+
+## Outcome
+
+Rejected 2026-12-21: keep the plain single-file guard and accept the cold start (61 ms on the guard stack). Option A was built on branch p474 (`c3a5e62d`, then `7751ae11`) and measured 62.6 -> 33-37 ms, but three security rounds each found a way to make the guard ALLOW `rm -rf ~` through a forged bytecode cache:
+
+1. `c3a5e62d`: a cache in `~/.cache` with a self-referential, unkeyed sha256. Any same-user process can forge it.
+2. `7751ae11`: the cache moved next to the guard source, with owner and mode checks. A malicious branch can COMMIT `__guardcache__/<hash>.dgc`, and checkout delivers it with modes the check accepts.
+3. The remaining fixes are an HMAC with a key held outside the repo, or a refusal inside git work trees. Each adds new trust machinery to save about 40 ms.
+
+House rule: a family of fixes that needs 3 or more rounds gets the blunt option. The blunt option here is the plain guard, so the cost stays at about 40 ms per Bash call and the guard stays a security control with no cache to trust.
+
+Reversal trigger: reopen this decision if Python gains a verified bytecode cache (one that binds the cache to a key or signature the repo cannot supply), or if the guard is rewritten in a compiled language.
