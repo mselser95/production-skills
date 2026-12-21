@@ -3,10 +3,13 @@
 
 Reads the corpora READ-ONLY (default: _shared/hooks/tests/commands.tsv and recall-heldout.tsv). For every row
 labelled `ask` it applies verdict-preserving transforms and requires the verdict to stay ask:
-  semi   append `; :`            prefix  prefix `true && `        brace  wrap in `{ ...; }`
-  unpar  append `; echo "$(`     (an unclosed substitution: unparsable, must still ask, fail closed)
-  cd     prepend `cd . && `
-For every row labelled `allow` it applies semi and prefix only; the verdict must stay allow.
+  semi `; :`  prefix `true && `  brace `{ ...; }`  cd `cd . && `  subshell `(...)`  comment ` # note`
+  envpre `X=1 `  ws leading/trailing blanks + a newline-separated `:` line  command `command `  iftrue `if true; then ...; fi`
+  unpar  append `; echo "$(` (an unclosed substitution: unparsable, must still ask, fail closed; ask rows only)
+Transforms that append text (semi brace unpar subshell comment ws iftrue) skip a row that ends in an odd number of
+backslashes or leaves a quote, parenthesis, backtick or heredoc open (the suffix would change the command, not wrap it);
+envpre and command skip a row whose first word is not a plain program name. Skips are counted per transform.
+For every row labelled `allow` it applies all of them but unpar; the verdict must stay allow.
 ask -> allow is a BYPASS (exit 1). allow -> ask is NOISE (reported, not a failure). A row whose own verdict
 already differs from its label is SKIPPED (the corpus runners measure that; this tool compares a verdict with
 its own transform). Deterministic; stdlib only.
@@ -19,15 +22,73 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TESTS = os.path.join(HERE, "..", "..", "_shared", "hooks", "tests")
+KEYWORDS = frozenset("if then else elif fi for while until do done case esac in function time select coproc".split())
+PLAIN = re.compile(r"^[A-Za-z_][A-Za-z0-9_.+-]*$")
+
+
+def closed(c):
+    """True when appending text to c cannot change what c means: no odd trailing backslash, no open quote,
+    parenthesis, backtick or heredoc. Suffix transforms are only verdict-preserving on such a row."""
+    if (len(c) - len(c.rstrip("\\"))) % 2:
+        return False
+    if "<<" in c:
+        return False
+    q, depth, tick, i = None, 0, False, 0
+    while i < len(c):
+        ch = c[i]
+        if q == "'":
+            if ch == "'":
+                q = None
+        elif ch == "\\":
+            i += 1
+        elif ch == '"':
+            q = None if q == '"' else '"'
+        elif q == '"':
+            pass
+        elif ch == "'":
+            q = "'"
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif ch == "`":
+            tick = not tick
+        i += 1
+    return q is None and depth == 0 and not tick
+
+
+def starts_plain(c):
+    """The first word is a plain program name: not an assignment, keyword, redirect, group or negation."""
+    w = c.split(None, 1)
+    return bool(w) and bool(PLAIN.match(w[0])) and w[0] not in KEYWORDS and not c[:1].isspace()
+
+
+# name -> (function, kind). kind "suffix" needs closed(row); "prefix" needs nothing; "plain" needs starts_plain(row).
 TRANSFORMS = {
-    "semi": lambda c: c + "; :",
-    "prefix": lambda c: "true && " + c,
-    "brace": lambda c: "{ " + c + "; }",
-    "unpar": lambda c: c + '; echo "$(',
-    "cd": lambda c: "cd . && " + c,
+    "semi": (lambda c: c + "; :", "suffix"),
+    "prefix": (lambda c: "true && " + c, "prefix"),
+    "brace": (lambda c: "{ " + c + "; }", "suffix"),
+    "unpar": (lambda c: c + '; echo "$(', "suffix"),
+    "cd": (lambda c: "cd . && " + c, "prefix"),
+    "subshell": (lambda c: "(" + c + ")", "suffix"),
+    "comment": (lambda c: c + " # note", "suffix"),
+    "envpre": (lambda c: "X=1 " + c, "plain"),
+    "ws": (lambda c: "  " + c + "  \n:\n", "suffix"),
+    "command": (lambda c: "command " + c, "plain"),
+    "iftrue": (lambda c: "if true; then " + c + "; fi", "suffix"),
 }
-ASK_T = ("semi", "prefix", "brace", "unpar", "cd")
-ALLOW_T = ("semi", "prefix")
+ASK_T = tuple(TRANSFORMS)
+ALLOW_T = tuple(t for t in TRANSFORMS if t != "unpar")
+
+
+def applicable(t, cmd):
+    """None when the transform preserves the verdict on this row, else the reason it does not."""
+    kind = TRANSFORMS[t][1]
+    if kind == "suffix" and not closed(cmd):
+        return "open"
+    if kind == "plain" and not starts_plain(cmd):
+        return "notplain"
+    return None
 
 
 def classify(base_asked, new_asked):
@@ -92,6 +153,7 @@ def main(argv):
         noise = {t: 0 for t in TRANSFORMS}
         tried = {t: 0 for t in TRANSFORMS}
         skipped = 0
+        notapplic = {t: 0 for t in TRANSFORMS}
         for path in corpora:
             for lab, rid, cmd, repo in rows(path, repos):
                 if lab not in ("ask", "allow"):
@@ -101,7 +163,10 @@ def main(argv):
                     skipped += 1
                     continue
                 for t in (ASK_T if lab == "ask" else ALLOW_T):
-                    new = mod.decide(TRANSFORMS[t](cmd), repo) is not None
+                    if applicable(t, cmd):
+                        notapplic[t] += 1
+                        continue
+                    new = mod.decide(TRANSFORMS[t][0](cmd), repo) is not None
                     tried[t] += 1
                     v = classify(base, new)
                     if v == "bypass":
@@ -109,9 +174,9 @@ def main(argv):
                     elif v == "noise":
                         noise[t] += 1
     print("guard: %s" % args[0])
-    print("%-7s %8s %8s %8s" % ("transform", "tried", "bypass", "noise"))
+    print("%-9s %8s %8s %8s %8s" % ("transform", "tried", "bypass", "noise", "skipped"))
     for t in TRANSFORMS:
-        print("%-9s %8d %8d %8d" % (t, tried[t], len(bypass[t]), noise[t]))
+        print("%-9s %8d %8d %8d %8d" % (t, tried[t], len(bypass[t]), noise[t], notapplic[t]))
     print("skipped (row verdict != label): %d" % skipped)
     # the worst examples: round-robin over the transforms, one row each until 5
     worst, i = [], 0
