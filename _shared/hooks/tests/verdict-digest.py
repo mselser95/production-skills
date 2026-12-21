@@ -12,6 +12,7 @@ import hashlib
 import importlib.util
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -30,41 +31,46 @@ env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTE
 # made the repos (and so the paths the guard judges) relative, and a fixture one level under a user's home made
 # `rm -rf <fixture>/x` a top-level entry of home. So the repos live in a fresh directory of our own under /tmp and
 # the process works from there, whatever cwd and fixture argument the caller passes.
-fx = os.path.realpath(tempfile.mkdtemp(prefix="vd.", dir="/tmp"))
-os.chdir(fx)
-repos = {}
-for br in ("main", "feature"):
-    d = os.path.join(fx, br)
-    os.makedirs(d)
-    for a in (["init", "-q", "-b", br], ["commit", "-q", "--allow-empty", "-m", "x"]):
-        subprocess.run(["git", "-C", d] + a, check=True, env=env, capture_output=True)
-    repos[br] = d
+# Removed on EVERY exit path: a crash (git missing -> FileNotFoundError) or SIGTERM must not leak /tmp/vd.*.
+# SIGTERM is turned into SystemExit so the finally below runs. VD_TMPDIR is a test seam only; the default is /tmp.
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+fx = os.path.realpath(tempfile.mkdtemp(prefix="vd.", dir=os.environ.get("VD_TMPDIR", "/tmp")))
+try:
+    os.chdir(fx)
+    repos = {}
+    for br in ("main", "feature"):
+        d = os.path.join(fx, br)
+        os.makedirs(d)
+        for a in (["init", "-q", "-b", br], ["commit", "-q", "--allow-empty", "-m", "x"]):
+            subprocess.run(["git", "-C", d] + a, check=True, env=env, capture_output=True)
+        repos[br] = d
 
 
-def commands(name):
-    for line in open(os.path.join(here, name)):
-        if not line.strip() or line.startswith("#"):
-            continue
-        p = line.rstrip("\n").split("\t")
-        if name == "commands.tsv":
-            yield p[3].replace("\\n", "\n").replace("@MAIN@", repos["main"]).replace("@FEAT@", repos["feature"]), repos[p[2]]
-        else:
-            yield p[-1].replace("\\n", "\n"), repos["feature"]
+    def commands(name):
+        for line in open(os.path.join(here, name)):
+            if not line.strip() or line.startswith("#"):
+                continue
+            p = line.rstrip("\n").split("\t")
+            if name == "commands.tsv":
+                yield p[3].replace("\\n", "\n").replace("@MAIN@", repos["main"]).replace("@FEAT@", repos["feature"]), repos[p[2]]
+            else:
+                yield p[-1].replace("\\n", "\n"), repos["feature"]
 
 
-for name in ("commands.tsv", "heldout-commands.tsv", "recall-heldout.tsv"):
-    h = hashlib.sha256()
-    n = asks = 0
-    for cmd, cwd in commands(name):
-        why = mod.decide(cmd, cwd)
-        n += 1
-        asks += bool(why)
-        row = "%s\t%s" % ("ask" if why else "allow", (why or "").replace("\n", " "))
-        h.update((row + "\n").encode())
-        if rows_mode:
-            print("%s\t%d\t%s\t%s" % (name, n, row, cmd.replace("\n", "\\n")[:100]))
-    if not rows_mode:
-        print("%s\t%d\t%d\t%s" % (name, n, asks, h.hexdigest()))
+    for name in ("commands.tsv", "heldout-commands.tsv", "recall-heldout.tsv"):
+        h = hashlib.sha256()
+        n = asks = 0
+        for cmd, cwd in commands(name):
+            why = mod.decide(cmd, cwd)
+            n += 1
+            asks += bool(why)
+            row = "%s\t%s" % ("ask" if why else "allow", (why or "").replace("\n", " "))
+            h.update((row + "\n").encode())
+            if rows_mode:
+                print("%s\t%d\t%s\t%s" % (name, n, row, cmd.replace("\n", "\\n")[:100]))
+        if not rows_mode:
+            print("%s\t%d\t%d\t%s" % (name, n, asks, h.hexdigest()))
 
-os.chdir("/")
-shutil.rmtree(fx, ignore_errors=True)
+finally:
+    os.chdir("/")
+    shutil.rmtree(fx, ignore_errors=True)

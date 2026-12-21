@@ -22,6 +22,17 @@ rows1=$(cd "$tmp/c1" && python3 -I "$vd" "$hook" fxrel --rows 2>&1 | cut -f1-3)
 rows2=$(cd "$tmp/c2" && python3 -I "$vd" "$hook" "$tmp/abs2" --rows 2>&1 | cut -f1-3)
 [[ -n "$rows1" && "$rows1" == "$rows2" ]] && ok "--rows verdicts identical from two cwds" || fail "--rows output depends on cwd"
 [[ ! -e "$tmp/c1/fxrel" && ! -e "$tmp/abs" ]] && ok "the fixture argument is not written to" || fail "fixture dir was written"
+# The scratch dir must go on EVERY exit path. VD_TMPDIR (test seam; production default /tmp) points it at a private dir.
+py=$(command -v python3); nogit="$tmp/nogit"; mkdir -p "$nogit" "$tmp/vdt-clean" "$tmp/vdt-crash" "$tmp/vdt-term"
+VD_TMPDIR="$tmp/vdt-clean" "$py" -I "$vd" "$hook" x >/dev/null 2>&1
+[[ -z "$(ls -A "$tmp/vdt-clean")" ]] && ok "a clean run leaves no vd.* scratch dir" || fail "a clean run leaked a scratch dir"
+VD_TMPDIR="$tmp/vdt-crash" PATH="$nogit" "$py" -I "$vd" "$hook" x >/dev/null 2>&1; rc=$?
+[[ $rc -ne 0 && -z "$(ls -A "$tmp/vdt-crash")" ]] && ok "a crash (git missing from PATH, rc=$rc) leaves no scratch dir" || fail "a crash leaked a scratch dir or did not crash (rc=$rc)"
+printf '#!/bin/sh\nsleep 30\n' > "$nogit/git"; chmod +x "$nogit/git"
+VD_TMPDIR="$tmp/vdt-term" PATH="$nogit:/usr/bin:/bin" "$py" -I "$vd" "$hook" x >/dev/null 2>&1 & vpid=$!
+for _ in $(seq 1 50); do [[ -n "$(ls -A "$tmp/vdt-term")" ]] && break; sleep 0.1; done
+seen=$(ls -A "$tmp/vdt-term"); kill -TERM "$vpid" 2>/dev/null; wait "$vpid" 2>/dev/null; rc=$?
+[[ -n "$seen" && $rc -eq 143 && -z "$(ls -A "$tmp/vdt-term")" ]] && ok "SIGTERM mid-run (rc=$rc) leaves no scratch dir" || fail "SIGTERM leaked the scratch dir (seen='$seen' rc=$rc)"
 (( pass == 0 )) && { echo "verdict-digest-hermetic selftest: ZERO cases ran"; exit 1; }
 (( bad )) && { echo "verdict-digest-hermetic selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; }
 echo "verdict-digest-hermetic selftest: ok -- $pass case(s)"
