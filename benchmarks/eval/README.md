@@ -343,6 +343,12 @@ prints its name and the decision, and REFUSES (exit 3) a contrast that does not 
 a digest mismatch, an incomplete run, rows of several models, or a second `--prereg` (an ADOPT is never aggregated across rules). Selftest:
 `scripts/tests/eval-validity-gates-selftest.sh`.
 
+*Stratified decision (p555).* A prereg whose rows span several `language` values is refused (never pooled). It may instead declare `strata: language` with
+`decision_rule: mh-above-zero` (contrast `arm`): `report.py --prereg` then prints each language's paired 2x2 and effect and ONE combined decision from the
+Mantel-Haenszel-style stratified McNemar over the per-language discordant counts (`mh_paired()`: chi2 = (B-C)^2/(B+C), exact two-sided binomial p; ADOPT/REJECT at
+p <= 0.05 by the sign of B-C). The model and sandbox refusals are unchanged. Pairs are treated as independent (pairs of one task share its difficulty): a limit,
+stated. Selftest: `scripts/tests/eval-strata-selftest.sh`. NOTE on `sequential_mcnemar.py`: its looks (25/50/75/100) count TOTAL pairs, the test uses only the discordant ones.
+
 *Cumulative spend (p385).* `ext-ab.sh` keeps ONE ledger per prereg, keyed by the sha256 of the prereg's BYTES, in `benchmarks/eval/.spend/` (untracked); the gate is
 `max(ledger prior, watermark) + p90 estimate <= cap`. `EVAL_SPEND_DIR=<dir>` moves that dir and is REFUSED (exit 2) unless `EVAL_SPEND_DIR_OVERRIDE=1` is also set; with
 the override `ledger.py` prints the dir, the default dir's prior spend for the prereg and a warning, and ADDS the default dir's spend to the new dir's, so an override
@@ -359,3 +365,24 @@ tree hash, the installed snapshot's for an `ext-*` arm, null for `bare`), `host_
 through `EVAL_PROV_CACHE`), `model_requested`, `model_used` (only when the CLI's JSON reports it), `prereg` (repo-relative path or base name, plus digest)
 and `harness_version`. Never recorded: a token, an environment value, a path under the home. `report.py` prints the summary first and refuses mixed
 grader digests within one task unless `--allow-mixed`; `regrade.py` stamps the current grader digest and keeps the old one in `regraded_from`.
+
+## Sequential stopping rule (prereg template section, p378)
+
+For a paired pass/fail contrast that may stop early, copy this block into the prereg BEFORE the first live call, with the values fixed. Tool and numbers:
+`benchmarks/eval/sequential_mcnemar.py` (`--design --check` recomputes the operating characteristics by exact DP; `decide --pairs <file>` returns
+CONTINUE / STOP-EFFICACY / STOP-FUTILITY / FINAL), selftest `scripts/tests/sequential-mcnemar-selftest.sh`, design and caveats in
+`notes/cycles/2026-12-17-sequential-eval.md`.
+
+```yaml
+sequential:
+  test: exact McNemar = two-sided exact binomial sign test of w vs w+l on the discordant pairs (w = B passes and A fails, l = the reverse; ties dropped)
+  looks: [25, 50, 75, 100]            # completed pairs; NO look outside this schedule; a data or infrastructure failure is replayed, not dropped
+  efficacy_bounds: [0.0007, 0.0075, 0.0225, 0.0599]   # stop for efficacy at look k iff p <= bound k; total two-sided type I <= 0.05 (q = 0.2..0.6, futility ignored)
+  futility: {25: "w-l <= 0", 50: "w-l <= 1"}           # non-binding (it can only lower alpha); none at 75
+  at_last_look: "no efficacy = FINAL, inconclusive; reported as such, never rerun"
+  pair_order: "fixed seeded shuffle of the task pool, written here; tasks beyond the pool are named here with their source"
+  assumed_discordance_q: "<write it; measure it on the pilot>"
+  design_check: "python3 -I -B benchmarks/eval/sequential_mcnemar.py --design --check  # sha256 of the script written here"
+```
+
+A slipped look (60 pairs instead of 50) voids these bounds: switch to a spending function and recompute, do not reuse them.
