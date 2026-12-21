@@ -1980,25 +1980,7 @@ perf_event_paranoid unprivileged_userns_clone max_map_count min_free_kbytes sche
 
 BARE_VAR = re.compile(r"\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)")
 _KERNEL_ROOTS = ("/proc/", "/sys/power/", "/sys/kernel/")
-_PLAIN_EXP = re.compile(r"\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)")
-
-
-def _unplain_form(e, strict=True):
-    """p408t5: the ONLY run-time forms of a redirect target judged leniently are a bare `$NAME` / `${NAME}` and a literal prefix followed by plain `$NAME` / `${NAME}`
-    components and simple globs. Anything else (`${X:-..}`, `${X-..}`, `${X:=..}`, `${X:+..}`, a brace list, a command substitution, a backtick) is unjudgeable. `strict` is the
-    whole rule; without it a command substitution / backtick is left to the empty-prefix rule's own line."""
-    r = _PLAIN_EXP.sub("", e)
-    return "{" in r or "}" in r or (strict and ("$" in r or "`" in r))
-
-
-def _dots_comp(e):
-    """p408t5: a component that holds an expansion or a glob and reduces to only dots once those are removed (`.${E}.`, `$E..`, `.*`) can be `..` at run time."""
-    for c in e.split("/"):
-        if nonlit(c):
-            r = re.sub(r"\[[^\]]*\]|[*?]|\$\{[^}]*\}|\$[A-Za-z_]\w*", "", c)
-            if r and set(r) == {"."}:
-                return True
-    return False
+_KERNEL_COMPS = frozenset("proc sys power kernel fs vm net dev sysrq-trigger".split())
 
 
 def _cwd_in_kernel_tree(cwd):
@@ -2015,6 +1997,48 @@ def _could_be_kernel_abs(p):
     return any(n.startswith(r) or r.startswith(n) or (n + "/").startswith(r) for r in _KERNEL_ROOTS)
 
 
+def _safe_base(d):
+    """p408t6: a directory a run-time `>>` target may hang off: not `/`, not inside /proc or /sys, not under a system tree."""
+    n = norm(d)
+    return n != "/" and not _cwd_in_kernel_tree(n) and not any(n == t or n.startswith(t + "/") for t in SYSTEM_TREES)
+
+
+def _runtime_append_asks(e):
+    """p408t6: ONE blunt allowlist for a `>>` target built at run time (`e`, home already expanded). It passes only as (b) exactly one bare variable (`$X`, `${X}`), or
+    (c) a known-safe literal prefix (`./`, a relative path when the working directory is known and `_safe_base`, an absolute path that is `_safe_base` and not `/dev`, `/proc`,
+    `/sys`), or none at all (`$LOG_DIR/out.log`), followed by components that are each fully literal (no `..`, no glob, no tilde) or ONE plain `$NAME` / `${NAME}`, the last
+    one included, where no component after a variable is a kernel name. Any tilde form, glob, `${..}` operator, substitution, backtick, brace list, or component that mixes
+    literal and expansion asks."""
+    cwd = CTX.get("cwd")
+    absolute = e.startswith("/")
+    if not cwd and (CTX.get("kcd") or CTX.get("kcd_any")) and not absolute:  # after a cd the guard cannot read: a relative or expansion-led target asks
+        return True
+    comps = e.split("/")
+    if cwd and BARE_VAR.fullmatch(comps[0]) and _cwd_in_kernel_tree(cwd):  # a known cwd inside /proc or /sys: an expansion-led target is a kernel file whatever it expands to
+        return True
+    if BARE_VAR.fullmatch(e):
+        return False
+    lit = lambda c: not any(ch in c for ch in "$`*?[{~") and c != ".."
+    k = next((i for i, c in enumerate(comps) if not lit(c)), len(comps))
+    pre = comps[:k]  # the fully literal leading components
+    if k:
+        prefix = "/".join(pre) + "/"
+        if absolute:
+            if k == 1 or pre[1] in _KERNEL_COMPS or not _safe_base(prefix):
+                return True
+        elif any(c in _KERNEL_COMPS for c in pre) or not (pre[0] == "." and not cwd or cwd and _safe_base(cwd) and _safe_base(os.path.join(cwd, prefix))):
+            return True
+    seen_var = False
+    for c in comps[k:]:
+        if BARE_VAR.fullmatch(c):
+            seen_var = True
+        elif not lit(c) or c == "":
+            return True
+        if seen_var and (c in _KERNEL_COMPS or c in _KERNEL_BASENAMES):
+            return True
+    return False
+
+
 def _kernel_target(t, runtime=False):
     """p408t2/p408t3: is the redirect / write target `t` a kernel control file? An absolute path is matched as is; a relative one is resolved against the known
     working directory; with the directory unknown (after a `cd`) it is judged by its basename, by `proc/sys` / `sys/power` / `sys/kernel` components, and by
@@ -2024,34 +2048,7 @@ def _kernel_target(t, runtime=False):
     if nonlit(e):
         if not runtime:  # the other write targets: a target built at run time is asked about by its own rule (protected_reason's last line)
             return False
-        i = next((k for k, c in enumerate(e) if c in NONLIT), len(e))
-        pre = e[:i]
-        cwd = CTX.get("cwd")
-        if not cwd and (CTX.get("kcd") or CTX.get("kcd_any")) and not pre.startswith("/"):  # p408t4: gate parity with the literal rule: after a cd that may have landed in a kernel tree (or that the guard cannot read), a relative or expansion-led target asks
-            return True
-        if cwd and not pre and _cwd_in_kernel_tree(cwd):  # p408t5: a known cwd inside /proc or /sys: an expansion-led target (empty literal prefix) is a kernel file, whatever it expands to (a non-empty prefix is resolved against the cwd below)
-            return True
-        if not pre:
-            if VAR_PATH.fullmatch(e) and ".." not in e.split("/"):  # `$VAR/literal/tail`: judged by its tail
-                tail = "/".join(e.split("/")[1:])
-                return bool(_KERNEL_REL.search("/" + tail)) or os.path.basename(tail) in _KERNEL_BASENAMES
-            if BARE_VAR.fullmatch(e):  # p408t4: ONLY an entirely bare variable (`>> "$GITHUB_OUTPUT"`) names nothing the guard can judge, and `>` of the same shape already asks
-                return False
-            if "`" in e or "$(" in e or re.search(r"\$(?![A-Za-z_{])", e):  # p408t4: a command substitution (the tokenizer cuts the word at its `(`): what it prints is unknown, so the word is unjudgeable
-                return True
-            comps = e.split("/")  # `$D/../x`, `${D}x/y`: the whole word is searched for kernel components and basenames; a `..` or a further non-literal component after a slash asks
-            return ".." in comps or _KERNEL_REL.search("/" + e) is not None or os.path.basename(e) in _KERNEL_BASENAMES or any(nonlit(c) or c in _KERNEL_BASENAMES for c in comps[1:]) or _unplain_form(e, False) or _dots_comp(e)
-        rest = e[i:]
-        if _unplain_form(e) or _dots_comp(e):  # p408t5: ask for everything but the plain forms (see _unplain_form); a `.${E}.` component can be `..`
-            return True
-        if ".." in rest.split("/") or (pre.startswith("/") and _KERNEL_REL.search("/" + rest) and not _could_be_kernel_abs(pre)):  # p408t4: a `..` after the literal prefix (`/tmp/$X/../../proc/sysrq-trigger`), or an absolute prefix outside the kernel trees followed by kernel components
-            return True
-        if pre.startswith("/"):
-            return _could_be_kernel_abs(pre)
-        if cwd:
-            return _could_be_kernel_abs(os.path.join(cwd, pre))
-        last = pre.rsplit("/", 1)[-1]
-        return bool(CTX.get("kcd")) or bool(_KERNEL_REL.search("/" + pre)) or (bool(last) and any(b.startswith(last) for b in _KERNEL_BASENAMES))
+        return _runtime_append_asks(e)
     n = norm(e)
     if n.startswith("/"):
         return bool(KERNEL_CTL.fullmatch(n))
