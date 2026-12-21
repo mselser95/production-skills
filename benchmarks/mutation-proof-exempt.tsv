@@ -7,11 +7,6 @@ _shared/probes/non-vacuity-selftest.sh	debt	no real mutation case: its mutation 
 _shared/probes/probe-false-fail-selftest.sh	debt	no real mutation case: its mutation text is not a mutation of the gate under test (see mutation-proof-notreal.tsv)
 _shared/probes/shell-diff-cases-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh at train v15
 _shared/probes/single-suite-run-c-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-_shared/probes/skill-sql-live-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-_shared/probes/skill-weight-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-_shared/probes/skills-static-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-_shared/probes/tests/probe-self-gate-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-_shared/probes/yaml-missing-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 prod-new/modules/service-elixir/scripts/tests/service-elixir-b-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 prod-new/modules/service-java/scripts/tests/service-java-a-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 prod-new/modules/service-java/scripts/tests/service-java-b-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
