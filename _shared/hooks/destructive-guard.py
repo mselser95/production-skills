@@ -837,7 +837,7 @@ def unwrap(seg):
         elif b in ("sudo", "doas"):
             i += 1
             while i < len(seg) and seg[i].startswith("-"):
-                CTX["cdx"] = CTX["cwd_moved"] = opt_wrapper = True  # ANY option of a wrapper may change the directory (-D, -i, -iu, --login ...)
+                CTX["cdx"] = CTX["cwd_moved"] = CTX["wrapmoved"] = opt_wrapper = True  # ANY option of a wrapper may change the directory (-D, -i, -iu, --login ...)
                 if seg[i] == "--":
                     i += 1
                     break
@@ -847,7 +847,7 @@ def unwrap(seg):
             i += 1
             while i < len(seg) and (seg[i].startswith("-") or ASSIGN_RE.match(seg[i])):
                 if seg[i].startswith("-"):
-                    CTX["cdx"] = CTX["cwd_moved"] = opt_wrapper = True  # ANY env option (-C, -iC, --chdir ...) may change the directory
+                    CTX["cdx"] = CTX["cwd_moved"] = CTX["wrapmoved"] = opt_wrapper = True  # ANY env option (-C, -iC, --chdir ...) may change the directory
                     if seg[i] == "--":
                         i += 1
                         continue
@@ -858,7 +858,7 @@ def unwrap(seg):
         elif b in ("su", "runuser"):  # login shells: any option moves the directory and hides the command
             i += 1
             if any(x.startswith("-") for x in seg[i:]):  # -c CMD, -cCMD, --command, -l, - ...: ask, do not parse
-                CTX["cdx"] = CTX["cwd_moved"] = True
+                CTX["cdx"] = CTX["cwd_moved"] = CTX["wrapmoved"] = True
                 why = R("%s with options (it may run a command string or a login shell)" % b, "unparsed-su", "unparsed", "su / runuser that may run a command string", b)
             opt_wrapper = True
             while i < len(seg) and seg[i].startswith("-"):
@@ -868,7 +868,7 @@ def unwrap(seg):
         elif b in ("pkexec", "run0", "unshare", "nsenter", "chroot", "flock"):  # p408p: each runs the command that follows its options (and, for chroot / flock, one DIR / FILE operand)
             i += 1
             if b != "flock":
-                CTX["cdx"] = CTX["cwd_moved"] = opt_wrapper = True  # a new root, namespace or user: relative paths and `/etc` no longer mean what they mean here
+                CTX["cdx"] = CTX["cwd_moved"] = CTX["wrapmoved"] = opt_wrapper = True  # a new root, namespace or user: relative paths and `/etc` no longer mean what they mean here
             while i < len(seg) and seg[i].startswith("-"):
                 if seg[i] == "--":
                     i += 1
@@ -887,7 +887,7 @@ def unwrap(seg):
                 elif seg[i] in ("-c", "-l"):
                     i += 1
                 else:  # combined options (`-ca NAME`, `-la NAME`): how many words they take is not ours to guess
-                    CTX["cdx"] = CTX["cwd_moved"] = opt_wrapper = inexact = True
+                    CTX["cdx"] = CTX["cwd_moved"] = CTX["wrapmoved"] = opt_wrapper = inexact = True
                     i += 1
         elif b in ("command", "builtin", "nohup", "time", "stdbuf", "setsid", "caffeinate", "unbuffer",
                    "noglob", "nocorrect", "coproc"):
@@ -903,7 +903,7 @@ def unwrap(seg):
         elif b in ("strace", "ltrace", "firejail", "fakeroot", "setpriv", "gosu", "su-exec", "arch"):  # p408r: each runs the command that follows its options (gosu / su-exec: after one USER operand)
             i += 1
             if b == "firejail":
-                CTX["cdx"] = CTX["cwd_moved"] = True  # --private / --chroot / --private-home change what a path means
+                CTX["cdx"] = CTX["cwd_moved"] = CTX["wrapmoved"] = True  # --private / --chroot / --private-home change what a path means
             while i < len(seg) and seg[i].startswith("-"):
                 if seg[i] == "--":
                     i += 1
@@ -915,7 +915,7 @@ def unwrap(seg):
         elif b in ("chrt", "taskset"):  # chrt PRIO cmd / taskset MASK cmd (or -c LIST cmd)
             i += 1
             if i < len(seg) and seg[i].startswith("-"):
-                CTX["cdx"] = CTX["cwd_moved"] = opt_wrapper = True
+                CTX["cdx"] = CTX["cwd_moved"] = CTX["wrapmoved"] = opt_wrapper = True
             while i < len(seg) and seg[i].startswith("-"):
                 if seg[i] == "--":
                     i += 1
@@ -3078,41 +3078,59 @@ def _sys_or_ancestor(d):
     return None
 
 
+_TAR_PLAIN_RE = re.compile(r"[A-Za-z0-9_./+@%,:=-]+")
+
+
 def _tar_dir_fold(rest, cwd):
-    """p408z2: blunt tar rule. The directory operands of every directory option in ORDER (`-C D`, `-CD`, `--directory[=]D`, `--dir…`, `--one-top-level=D`: tar applies them cumulatively), folded from the known cwd; returns why it asks, or None. Asks when any intermediate or final directory is, sits under or contains a system tree, when an operand is not literal, when a relative `..` cannot be resolved because the cwd is unknown, or when a short bundle holds a `C` the guard cannot bind (`xfC a.tar /etc`, `-fC`): a getopt bundle binds its values in letter order."""
-    cur = norm(cwd) if cwd else None
-    rel = "."
-    ops = []
+    """p408z2: blunt tar rule. A directory option is ANY word that is `-C…`, holds a `C` in a dashed or dashless-first short bundle, or abbreviates `--directory`, `--cd`, `--chdir` or `--one-top-level` (with or without `=`); EVERY word is scanned (a `--` does not end it: bsdtar and GNU tar both read `-C` after it as a word the shell still passes). Returns why it asks, or None. It asks unless: the cwd is KNOWN, every operand is a plain literal (no `~`, `$`, glob, quote, backslash, leading `-`), an option can be paired with its value, and the fold of the cumulative operands (`-C`, `--directory`, `--cd`, `--chdir`, in order, from the cwd) plus each `--one-top-level` value (NOT cumulative: joined separately onto the result) never touches a system tree or an ancestor of one."""
+    cum, top, found = [], [], False
     for k, w in enumerate(rest):
-        if w == "--":
-            break
         if w.startswith("--"):
             n = w.split("=", 1)[0]
-            if _long_dir(w):
-                ops.append(w.split("=", 1)[1] if "=" in w else (rest[k + 1] if k + 1 < len(rest) else ""))
-            elif len(n) >= 5 and "--one-top-level".startswith(n):
-                if "=" in w:
-                    ops.append(w.split("=", 1)[1])
-            continue
-        if w == "-C":
-            ops.append(rest[k + 1] if k + 1 < len(rest) else "")
+            kind = None
+            if len(n) >= 4:
+                if "--directory".startswith(n) or "--cd".startswith(n) or "--chdir".startswith(n):
+                    kind = cum
+                elif len(n) >= 5 and "--one-top-level".startswith(n):
+                    kind = top
+            if kind is None:
+                continue
+            found = True
+            if "=" in w:
+                kind.append(w.split("=", 1)[1])
+            elif kind is top:
+                pass  # --one-top-level with no value names the archive's own basename: nothing to fold
+            elif k + 1 < len(rest):
+                kind.append(rest[k + 1])
+            else:
+                return "a tar directory option without its value"
+        elif w == "-C":
+            found = True
+            if k + 1 < len(rest):
+                cum.append(rest[k + 1])
+            else:
+                return "a tar directory option without its value"
         elif w.startswith("-C") and len(w) > 2:
-            ops.append(w[2:])
+            found = True
+            cum.append(w[2:])
         elif (w.startswith("-") and "C" in w[1:]) or (k == 0 and re.fullmatch(r"[A-Za-z]+", w) and "C" in w):
             return "a tar option bundle (%s) with a directory letter whose operand cannot be bound" % w
-    for d in ops:
-        if d == "" or nonlit(d):
-            return "a tar directory operand built at run time"
-        if d.startswith("/"):
-            cur, rel = norm(d), None
-        elif cur is not None:
-            cur = norm(os.path.join(cur, d))
-        else:
-            rel = norm(os.path.join(rel or ".", d))
-            if rel == ".." or rel.startswith("../"):
-                return "a tar directory operand `..` with the working directory unknown"
-        if cur is not None and _sys_or_ancestor(cur):
+    if not found:
+        return None
+    if not cwd:
+        return "tar with a directory option and a working directory the guard cannot read"
+    for d in cum + top:
+        if not _TAR_PLAIN_RE.fullmatch(d) or d.startswith("-"):
+            return "a tar directory operand that is not a plain literal (%s)" % d
+    cur = norm(cwd)
+    for d in cum:
+        cur = norm(os.path.join(cur, d))
+        if _sys_or_ancestor(cur):
             return "tar working in %s" % _sys_or_ancestor(cur)
+    for d in top:
+        t = norm(os.path.join(cur, d))
+        if _sys_or_ancestor(t):
+            return "tar working in %s" % _sys_or_ancestor(t)
     return None
 
 
@@ -3124,7 +3142,7 @@ def dir_option_run_reason(argv, cwd=None):
     if prog in ("tar", "gtar", "bsdtar"):
         if any(w.startswith("--rem") and len(w.split("=")[0]) >= 5 and "--remove-files".startswith(w.split("=")[0]) for w in rest):
             return R("%s --remove-files deletes the source files" % prog, "unparsed-dir-tar", "unparsed", "%s --remove-files" % prog, " ".join(rest[:4]))
-        why = _tar_dir_fold(rest, cwd)
+        why = _tar_dir_fold(rest, cwd or (CTX.get("cwd0") if not (CTX.get("cwd_moved_raw") or CTX.get("wrapmoved") or CTX.get("kcd") or CTX.get("kcd_any")) else None))
         return R("%s: %s" % (prog, why), "unparsed-dir-tar", "unparsed", "%s with a directory option" % prog, " ".join(rest[:4])) if why else None
     dirs = _dir_operands(prog, rest)
     if not dirs:
@@ -4331,7 +4349,7 @@ def _wsl_inner(argv, cwd, depth, text):
         break
     inner = argv[1 + k:]
     if opts:
-        CTX["cdx"] = CTX["cwd_moved"] = True
+        CTX["cdx"] = CTX["cwd_moved"] = CTX["wrapmoved"] = True
     if not inner:
         if exec_mode or k == 0 or any(w not in _WSL_READONLY for w in words):
             return R("wsl with no command (an interactive shell that reads stdin)", "unparsed-wsl", "unparsed", "wsl with no command", "wsl")
@@ -5012,7 +5030,7 @@ def _analyze(text, cwd, depth=0):
         # find -execdir runs in each directory it visits
         if any(t == "--chdir" or t.startswith("--chdir=") for t in seg) or \
                 (argv and base(argv[0]) == "find" and "-execdir" in argv):
-            CTX["cdx"] = CTX["cwd_moved"] = True
+            CTX["cdx"] = CTX["cwd_moved"] = CTX["wrapmoved"] = True
         for k_, w_ in enumerate(seg):  # p408z: PARSED words (quotes removed): a cd-like word that is not the command word of a cd / pushd with ONE literal absolute operand, or any cwd option, may change the directory
             if word_changes_dir(w_) and not (k_ == 0 and base(w_) in ("cd", "pushd") and argv and base(argv[0]) == base(w_) and _cd_literal_target(argv[1:]) and _cd_operand_count(argv[1:]) == 1):
                 CTX["cdx"] = True
@@ -5171,6 +5189,8 @@ def decide(command, cwd=None):
     CTX["cds"] = []  # p408v5: the literal absolute target (or None) of every cd / pushd / popd walked so far
     CTX["kcd"] = CTX["kcd_any"] = False  # p408t3: set by analyze() from the PARSED cd / pushd / popd words: kcd = lands in /proc or /sys, kcd_any = may land anywhere or cannot be read
     CTX["cwd_moved"] = bool(re.search(r"""(^|[\s;&|(){}`'"\\]|\$\()(cd|pushd|popd)(?![\w./-])""", command)) or "chdir" in command
+    CTX["cwd_moved_raw"] = CTX["cwd_moved"]  # p408z2: the directory moved by a cd-like word in the text itself; `wrapmoved` below is the wrappers' (env -C, sudo -D, chroot ...): neither is a tar's own -C
+    CTX["wrapmoved"] = False
     # Pass 1 walks the whole command (nested bodies included) and sets the flags; every flag only ADDS asks,
     # so a reason found here is final, and a clean pass 1 is re-run once with the flags it found.
     why = analyze(command, None if CTX["cwd_moved"] else cwd)

@@ -95,6 +95,12 @@ asks "git -C then a relative rm"      'git -C /etc rm -rf x'
 asks "make -C runs another Makefile"  'make -C /etc clean'
 asks "tar -C unpacks elsewhere"       'tar -C /etc -xf a.tar'
 asks "docker -w then a relative rm"   'docker run -w /etc img rm -rf ssh'
+asks "tar -C ~ operand not expanded"   'tar -C ~/../../etc -xf a'
+asks "tar -C relative, cwd unknown"   'cd /tmp/x && tar -C build -xf a'
+asks "tar --one-top-level is not cumulative" 'tar -C /tmp --one-top-level=../etc -xf a'
+asks "tar --cd bsdtar"                'tar --cd /etc -xf a'
+asks "tar -C then --cd"               'tar -C build --cd /etc -xf a'
+asks "tar -C after --"                'tar -xf a -- -C /etc'
 asks "tar -Izstd -xf/path -C /etc"    'tar -Izstd -xf/tmp/a.tar -C /etc'
 asks "tar -Izstd -xf- -C /"           'tar -Izstd -xf- -C /'
 asks "tar cumulative -C .. -C etc"    'tar -C /tmp -C ../etc -xf a'
@@ -2899,7 +2905,7 @@ PY
 )
 n34=$(printf '%s\n' "$fail34" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail34" && (( n34 == 54 )); then
-  pass=$((pass+n34)); echo "  ok    p408r2 review of p408r: a quoted variable judged both ways (one word and split), shell bundle / -c - / pending-value / fish repeated -c, strace / ltrace tables and the program-value backstop, a quoted << word: $n34 cases (20 mutation rows)"
+  pass=$((pass+n34)); echo "  ok    p408r2 review of p408r: a quoted variable judged both ways (one word and split), shell bundle / -c - / pending-value / fish repeated -c, strace / ltrace tables and the program-value backstop, a quoted << word: $n34 cases (23 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408r2 ($n34 ok): $(printf '%s\n' "$fail34" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p408s: target forms the first rules missed (SQL comments between keywords, podman --all removals, find's file-writing actions, forced links and
@@ -4588,11 +4594,14 @@ muts = [
     ([('    if prog in _MAKES:\n        return R("%s runs a Makefile in', '    if False:\n        return R("%s runs a Makefile in')], ["make -C /etc clean", "make --directory=/etc", "make --dir=/etc"]),
     ([('        if n == "/" or x.startswith(n.rstrip("/") + "/"):', '        if False:')], ["tar -C / -xf a.tar", "make -C / x"]),
     ([('            return "a tar option bundle (%s) with a directory letter whose operand cannot be bound" % w', '            continue')], ["tar xfC a.tar /etc", "tar -fC a.tar /etc"]),
-    ([('        if cur is not None and _sys_or_ancestor(cur):', '        if cur is not None and d == rest[-1] and _sys_or_ancestor(cur):')], ["tar -C /etc -C /tmp -xf a"]),
-    ([('            cur = norm(os.path.join(cur, d))', '            cur = norm(d)')], ["tar -C /tmp -C ../etc -xf a"]),
-    ([('        if d == "" or nonlit(d):', '        if d == "":')], ['tar -xzf "$al" -C "$bin" a']),
+    ([('        cur = norm(os.path.join(cur, d))', '        cur = norm(d)')], ["tar -C /tmp -C ../etc -xf a"]),
+    ([('        if not _TAR_PLAIN_RE.fullmatch(d) or d.startswith("-"):', '        if False:')], ["tar -C ~/../../etc -xf a", 'tar -xzf "$al" -C "$bin" a']),
+    ([('    if not cwd:\n        return "tar with', '    if False:\n        return "tar with'), ('    cur = norm(cwd)', '    cur = norm(cwd or "/tmp")')], ["cd /tmp/x && tar -C build -xf a", "cd /tmp/x; tar -C build/y -xf a"]),
+    ([('    for d in top:\n        t = norm(os.path.join(cur, d))', '    for d in []:\n        t = norm(os.path.join(cur, d))')], ["tar --one-top-level=/etc -xf a", "tar -C /tmp --one-top-level=../etc -xf a"]),
+    ([('"--directory".startswith(n) or "--cd".startswith(n) or "--chdir".startswith(n)', '"--directory".startswith(n) or "--chdir".startswith(n)')], ["tar --cd /etc -xf a", "tar -C build --cd /etc -xf a"]),
+    ([('    for k, w in enumerate(rest):\n        if w.startswith("--"):\n            n = w.split', '    for k, w in enumerate(rest):\n        if w == "--":\n            break\n        if w.startswith("--"):\n            n = w.split')], ["tar -xf a -- -C /etc"]),
+    ([('        why = _tar_dir_fold(', '        why = None and _tar_dir_fold(')], ["tar -Izstd -xf- -C /", "tar --directory=/etc -xf a"]),
     ([('        if any(w.startswith("--rem") and', '        if False and any(w.startswith("--rem") and')], ["tar -cf x --remove-files src", "tar -cf x --rem src"]),
-    ([('        why = _tar_dir_fold(rest, cwd)', '        why = None')], ["tar -C /etc -cf a.tar .", "tar -Izstd -xf- -C /", "tar -Izstd -xf/tmp/a.tar -C /etc", "tar --directory=/etc -xf a"]),
     ([('    if prog in ("docker", "podman", "nerdctl") and any(base(w) in _DIR_RUN', '    if False and any(base(w) in _DIR_RUN')], ["docker run -w /etc img rm -rf ssh"]),
     ([('    if why or not (CTX["cwd_moved"] or CTX["git_moved"] or CTX["cdx"]):', '    if why or not (CTX["cwd_moved"] or CTX["git_moved"]):')], ['echo x >> log; echo c"d"', 'echo x >> log; echo "c"d']),
 ]
@@ -4660,8 +4669,8 @@ for c in allows:
 PY
 )
 n50=$(printf '%s\n' "$fail50" | grep -c '^OK ')
-if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 69 )); then
-  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (20 mutation rows)"
+if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 72 )); then
+  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (23 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408z ($n50 ok): $(printf '%s\n' "$fail50" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
