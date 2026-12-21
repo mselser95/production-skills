@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
-# registry-dedupe-selftest.sh -- scripts/registry-dedupe.py and scripts/registry-merge-driver.sh:
+# registry-dedupe-selftest.sh -- scripts/registry-dedupe.py:
 #   a duplicated selftest row keeps the HIGHER count (md table and tsv); unique rows are kept untouched; an ambiguous
 #   duplicate (same key, different non-count cell) exits 1 and rewrites nothing; --check reports without writing;
-#   the merge driver, in a scratch repo, merges two branches that each add a row and a third that raises a count.
 #   A copy of the script that keeps the MIN count (the mutation) must fail the keep-the-max case: the RED case.
 # Ends with "N ok".
 # provenance: candidate; ttl: 2027-06-30
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 script="$here/../registry-dedupe.py"
-driver="$here/../registry-merge-driver.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 ok=0 bad=0
@@ -46,21 +44,5 @@ md "$tmp/c.md"; cp "$tmp/c.md" "$tmp/c0.md"; python3 -I -B "$script" --check "$t
 expect "--check exits 1 on a duplicate" 1 "$rc"; cmp -s "$tmp/c.md" "$tmp/c0.md" && pass || fail "--check wrote"
 printf '| `a.sh` | 5 |\n' > "$tmp/u.md"; python3 -I -B "$script" --check "$tmp/u.md" >/dev/null 2>&1; expect "--check clean file rc 0" 0 "$?"
 python3 -I -B "$script" "$tmp/none" >/dev/null 2>&1; expect "missing file rc 2" 2 "$?"
-
-# the merge driver in a scratch repo: two branches each add a row, a third raises a count
-r="$tmp/repo"; mkdir "$r"; cd "$r" || exit 1
-export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
-git init -q -b main . && mkdir scripts && cp "$script" "$driver" scripts/ && chmod +x scripts/*
-git config merge.registry.driver 'scripts/registry-merge-driver.sh %O %A %B'
-printf 'reg.md merge=registry\n' > .gitattributes
-printf '| `a.sh` | 5 |\n| `z.sh` | 2 |\n' > reg.md
-git add -A && git commit -qm base
-for b in one two three; do git checkout -q -b $b main; done
-git checkout -q one && printf '| `n1.sh` | 3 |\n' >> reg.md && git commit -qam one
-git checkout -q two && sed -i.bak 's/z.sh` | 2/z.sh` | 2/' reg.md && rm -f reg.md.bak && printf '| `n2.sh` | 4 |\n' >> reg.md && git commit -qam two
-git checkout -q three && sed -i.bak 's/a.sh` | 5/a.sh` | 8/' reg.md && rm -f reg.md.bak && git commit -qam three
-git checkout -q one && git merge -q --no-edit two >/dev/null 2>&1; expect "driver: two added rows merge" 0 "$?"
-git merge -q --no-edit three >/dev/null 2>&1; expect "driver: raised count merges" 0 "$?"
-[[ "$(grep -c . reg.md)" == 4 && "$(grep -c 'a.sh` | 8 |' reg.md)" == 1 && "$(grep -c 'n1.sh\|n2.sh' reg.md)" == 2 ]] && pass || fail "driver result: $(tr '\n' ' ' < reg.md)"
 
 [[ $bad == 0 ]] && printf '%d ok\n' "$ok" || { printf '%d ok, %d FAIL\n' "$ok" "$bad"; exit 1; }

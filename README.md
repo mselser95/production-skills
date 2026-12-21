@@ -204,7 +204,7 @@ for it.
 
 This repo is shell, Python and markdown; its gates run from the checkout.
 
-After a union merge of a registry file, `python3 -I -B scripts/registry-dedupe.py FILE` keeps the higher count of a duplicated selftest row; to do it on every merge: `git config merge.registry.driver 'scripts/registry-merge-driver.sh %O %A %B'` (`.gitattributes` names the files).
+After a union merge of a registry file, run `python3 -I -B scripts/registry-dedupe.py FILE` to keep the higher count of a duplicated selftest row.
 
 | command | what it runs |
 |---|---|

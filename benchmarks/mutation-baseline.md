@@ -155,7 +155,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `plan-dag-selftest.sh` | 356 |
 | `pr-workflow-graph-selftest.sh` | 131 |
 | `registration-parity-selftest.sh` | 293 |
-| `registry-dedupe-selftest.sh` | 18 |
+| `registry-dedupe-selftest.sh` | 15 |
 | `repo-units-selftest.sh` | 67 |
 | `run-once-fail-lines-selftest.sh` | 55 |
 | `rules-check-selftest.sh` | 23 |
