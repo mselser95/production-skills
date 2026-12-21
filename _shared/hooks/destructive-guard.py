@@ -5008,6 +5008,7 @@ def _analyze(text, cwd, depth=0):
     why_arith = arith_var_risk(body)
     if why_arith:
         return why_arith
+    why_fw = function_word_risk(body)  # p408z3e
     body = narrow_syntax(understand(body, lambda b: analyze(b, cwd, depth + 1)))
     why_fn = function_def_risk(body)  # p408z3: the backstop, returned last so a specific finding in the body wins
     unparsed = False
@@ -5224,6 +5225,8 @@ def _analyze(text, cwd, depth=0):
         why = sql_destructive(text, db_words)
         if why:
             return why
+    if why_fw:
+        return why_fw
     if why_fn:
         return why_fn
     if pending_stdin:
@@ -5260,8 +5263,46 @@ def _fn_marked_segments(body):
     return [sg for sg in segs if sg]
 
 
+def _mask_quoted(text):
+    """A quote-aware walk: quoted spans (and a backslash with the character it escapes) become `x`, the quote marks stay, so what is left is the UNQUOTED text at its own offsets."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if c in "'\"":
+            j = i + 1
+            while j < n and text[j] != c:
+                j += 2 if (c == '"' and text[j] == "\\") else 1
+            out.append(c + "x" * max(0, min(j, n) - i - 1) + (c if j < n else ""))
+            i = j + 1
+        elif c == "\\":
+            out.append("xx")
+            i += 2
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+_FN_WORD = re.compile(r"(?<![^\s;&|(){}<>])function(?![^\s;&|(){}<>])")
+_FN_PAREN = re.compile(r"[^\s;&|()<>$`]+[ \t]*\([ \t]*\)[\s\S]*[{(]")
+
+
+_FN_HEADER = re.compile(r"(?:^|(?<=[;&|\n]))[ \t]*function[ \t]+[A-Za-z_][A-Za-z0-9_:-]*(?:[ \t]*\([ \t]*\))?[ \t]*(?=\{)")
+
+
+def function_word_risk(text):
+    """p408z3e: a COUNT rule at every depth (each _analyze runs it, on the text BEFORE narrow_syntax). One quote-aware walk counts the UNQUOTED standalone words `function` (quoted text is data: `echo "function"`, `grep -r 'function' src`; `--grep=function` is not a standalone word), and counts the ones that are the header of a definition the guard recognises: at the START of a segment (text start or after `;` `&` `|` newline), `function NAME [()] {`, whose body it judges. More words than recognised headers asks (function-word): `for ((;;)) { function a.b {`, `[[ x ]] then function f {`, `((1)) then function f {`, `[[ x ]] do function f {`."""
+    masked = _mask_quoted(text)
+    words = len(_FN_WORD.findall(masked))
+    if words and words > len(_FN_HEADER.findall(masked)):
+        return R("an unquoted `function` word that is not a recognised definition header (function-word): a function definition the guard does not follow", "function-word", "unparsed", "the word `function` outside quotes", "")
+    return None
+
+
 def function_def_risk(body):
     """p408z3c: fail-closed backstop AFTER narrow_syntax() removed the headers it understands (`name()` / `function name` before a `{`), at every depth (each _analyze runs it). It reads the PARSED segment, after the guard's own unwrapping of prefixes (time and its options, `!`, env, command, keywords: unwrap()): if the program word is `function`, ends with `()`, or is followed by the word `()`, it asks (function-unparsed). The body is still judged as commands. Asking on EVERY function definition cost 65 benign rows. (A prefix regex of its own disagreed with the segmentation: `if (true) then function a.b {`, `time -p function f {`.)"""
+    if _FN_PAREN.search(_mask_quoted(body)):  # p408z3e: a `name()` / `name ()` header narrow_syntax did not remove, with a `{` or `(` after it anywhere
+        return R("a function definition the guard does not parse (function-paren)", "function-paren", "unparsed", "a `name()` header followed by a `{` or `(`", "")
     try:
         segs = _fn_marked_segments(body)
     except (ValueError, TooComplex):

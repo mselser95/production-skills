@@ -4716,11 +4716,14 @@ muts = [
     ([('"$[", "((")', '"$[")')], ["(( 1 )) # note"]),
     ([('                    unsafe = True\n                    break', '                    cuts.append((j, e))\n                    j = e\n                    continue')], ["echo x # a'b"]),
     ([('        if text[m.end():len(text) if e < 0 else e].strip():', '        if False:')], ["printf 'x\\n'; zfs destroy tank/data # -n", "git clean -fdx my\\ dir # -n"]),
-    ([('    if why_fn:\n        return why_fn\n', '')], ['if function f { echo hi; }', '! f() { echo hi; }', 'while true; do function a.b { echo hi; }; done', 'if a; then b; elif function f { echo hi; }; fi', 'until function f { echo hi; }; do b; done', 'time f() { echo hi; }', 'if a; then a.b() { echo hi; }; fi', 'if a; then b; else function a.b { echo hi; }; fi', "bash -c 'if function f { echo hi; }'"]),
-    ([('        for av in (argv, alt):\n            if av and (av[0] == "function"', '        for av in (argv, alt):\n            if False and av and (av[0] == "function"')], ['if (true) then function a.b { echo hi; }; fi', 'time -p function f { echo hi; }', 'while (true) do function a.b { echo hi; }; done', 'time -p -- function f { echo hi; }', '! time function f { :; }; echo hi']),
-    ([('        argv, _x, alt, _w, _r = _unwrap5(sg)', '        argv, alt = sg, None')], ['time -p function f { echo hi; }', 'time -p -- function f { echo hi; }', '! time function f { :; }; echo hi']),
-    ([(' or (len(av) > 1 and av[1] == "()")):', '):')], ['if a; then a.b () { echo hi; }; fi']),
-    ([('            cur.append("()")\n', '            pass\n')], ['if a; then a.b() { echo hi; }; fi', 'a.b () { echo hi; }']),
+    ([('    if why_fn:\n        return why_fn\n', ''), ('    if why_fw:\n        return why_fw\n', '')], ['if function f { echo hi; }', '! f() { echo hi; }', 'while true; do function a.b { echo hi; }; done', 'if a; then b; elif function f { echo hi; }; fi', 'until function f { echo hi; }; do b; done', 'time f() { echo hi; }', 'if a; then a.b() { echo hi; }; fi', 'if a; then b; else function a.b { echo hi; }; fi', "bash -c 'if function f { echo hi; }'"]),
+    ([('        for av in (argv, alt):\n            if av and (av[0] == "function"', '        for av in (argv, alt):\n            if False and av and (av[0] == "function"'), ('    if why_fw:\n        return why_fw\n', ''), ('    if _FN_PAREN.search(_mask_quoted(body)):', '    if False:')], ['if (true) then function a.b { echo hi; }; fi', 'time -p function f { echo hi; }', 'while (true) do function a.b { echo hi; }; done', 'time -p -- function f { echo hi; }', '! time function f { :; }; echo hi']),
+    ([('        argv, _x, alt, _w, _r = _unwrap5(sg)', '        argv, alt = sg, None'), ('    if why_fw:\n        return why_fw\n', ''), ('    if _FN_PAREN.search(_mask_quoted(body)):', '    if False:')], ['time -p function f { echo hi; }', 'time -p -- function f { echo hi; }', '! time function f { :; }; echo hi']),
+    ([(' or (len(av) > 1 and av[1] == "()")):', '):'), ('    if why_fw:\n        return why_fw\n', ''), ('    if _FN_PAREN.search(_mask_quoted(body)):', '    if False:')], ['if a; then a.b () { echo hi; }; fi']),
+    ([('            cur.append("()")\n', '            pass\n'), ('    if why_fw:\n        return why_fw\n', ''), ('    if _FN_PAREN.search(_mask_quoted(body)):', '    if False:')], ['if a; then a.b() { echo hi; }; fi', 'a.b () { echo hi; }']),
+    ([('    if why_fw:\n        return why_fw\n', '')], ['for ((;;)) { function a.b { echo hi; }; a.b; break; }', '[[ x ]] then function f { echo hi; }', '((1)) then function f { echo hi; }', '[[ x ]] do function f { echo hi; }', "bash -c 'for ((;;)) { function a.b { echo hi; }; break; }'"]),
+    ([('    if words and words > len(', '    if False and words and words > len(')], ['for ((;;)) { function a.b { echo hi; }; a.b; break; }', '[[ x ]] then function f { echo hi; }', '((1)) then function f { echo hi; }', '[[ x ]] do function f { echo hi; }']),
+    ([('    if _FN_PAREN.search(_mask_quoted(body)):', '    if False:')], ['for ((;;)) { a.b() { echo hi; }; a.b; break; }', '[[ x ]] then a.b() { echo hi; }', 'for ((;;)) { a.b () { echo hi; }; break; }']),
     ([('    pos = [w for w in rest[1:] if not w.startswith("-")]', '    targets = set(re.findall(r"(?:\\d|&)?>>?\\s*([^\\s;&|<>()]+)", str(CTX.get("cmd", ""))))\n    pos = [w for w in rest[1:] if not w.startswith("-") and w not in targets]')], ["npm run test x; echo > x", "yarn build x; echo hi >> x"]),
     ([('    if prog in _MAKES:\n        return R("%s runs a Makefile in', '    if False:\n        return R("%s runs a Makefile in')], ["make -C /etc clean", "make --directory=/etc", "make --dir=/etc"]),
     ([('        if n == "/" or x.startswith(n.rstrip("/") + "/"):', '        if False:')], ["make -C / x"]),
@@ -4800,6 +4803,16 @@ time f() { echo hi; }
 if a; then a.b() { echo hi; }; fi
 if a; then b; else function a.b { echo hi; }; fi
 bash -c 'if function f { echo hi; }'
+for ((;;)) { function a.b { rm -rf /; }; a.b; break; }
+[[ x ]] then function f { rm -rf /; }
+((1)) then function f { rm -rf /; }
+[[ x ]] do function f { rm -rf /; }
+for ((;;)) { function a.b { echo hi; }; a.b; break; }
+[[ x ]] then function f { echo hi; }
+((1)) then function f { echo hi; }
+[[ x ]] do function f { echo hi; }
+for ((;;)) { a.b() { rm -rf /; }; a.b; break; }
+for ((;;)) { a.b() { echo hi; }; a.b; break; }
 sh -c 'cd /etc; echo x >> sudoers'
 bash -c 'echo x >> sudoers'
 eval 'cd /etc'; echo x >> sudoers
@@ -4842,6 +4855,9 @@ yarn build
 npm run lint
 f() { echo hi; }
 die() { echo "$1" >&2; exit 1; }
+echo "function"
+grep -r 'function' src
+git log --grep=function
 tar -czf out.tgz src
 tar -tf a.tar
 tar xf a.tar
@@ -4853,7 +4869,7 @@ for c in allows:
 PY
 )
 n50=$(printf '%s\n' "$fail50" | grep -c '^OK ')
-if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 149 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 165 )); then
   pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (54 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408z ($n50 ok): $(printf '%s\n' "$fail50" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
