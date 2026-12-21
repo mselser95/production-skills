@@ -539,7 +539,7 @@ def forget_rebound(seg, env):
     track_assignments(seg, env)
 
 
-_REBINDER_WORD = re.compile(r"(?<![\w./-])(?:declare|typeset|local|read|mapfile|readarray|getopts|eval|source|let|unset|shift|select|for)(?![\w./-])|\(\(|(?<![\w./-])printf\s+(?:-\S+\s+)*-v|(?:^|[;&|(\s])\.\s|(?<![\w./-])set\s+--")
+_REBINDER_WORD = re.compile(r"(?<![\w./-])(?:declare|typeset|local|read|mapfile|readarray|getopts|eval|source|let|unset|shift|select|for)(?![\w./-])|\(\(|(?<![\w./-])(?:printf|print)\s+(?:-\S+\s+)*-\w*v|(?:^|[;&|(\s])\.\s|(?<![\w./-])set\s+(?:--|[-+]\w*A)|(?<![\w./-])(?:vared|integer|float|sysread|coproc|zparseopts|sysopen)(?![\w./-])|(?<![\w./-])wait\s+(?:-\S+\s+)*-\w*p|(?<![\w./-])strftime\s+(?:-\S+\s+)*-\w*s|(?<![\w./-])zstyle\s+-\w*[sab]|\$\{(?:\([^)]*\))?[A-Za-z_]\w*(?:\[[^\]]*\])?:{0,2}=")
 _EXPORT_WORD = re.compile(r"(?<![\w./-])(?:export|readonly)(?![\w./-])")
 _PLAIN_EXPORT = re.compile(r"(?:\s+[A-Za-z_]\w*=[A-Za-z0-9_./:@%+,-]*)+\s*")
 
@@ -575,7 +575,7 @@ def track_assignments(seg, env):
     if lead < len(words) and base(words[lead]) in ("export", "readonly"):
         for k, t in enumerate(words[lead + 1:], lead + 1):
             m = re.match(r"([A-Za-z_]\w*)=([A-Za-z0-9_./:@%+,-]*)\Z", t)
-            if m and m.group(2) and m.group(1) not in rt:  # p408v4: rt is ADD-ONLY: a name any assignment made at run time never gets a literal back
+            if m and m.group(2) and m.group(1) not in CTX.get("unres", ()):  # p408v4: pass 1 records every literal; pass 2 leaves the names of rt unresolved
                 env[m.group(1)] = m.group(2)
                 proven.add(k)
     for i, w in enumerate(words):
@@ -3011,12 +3011,37 @@ def inplace_files(prog, args):
     return files
 
 
+def _append_system_tree(t):
+    """p408v4: the system tree a LITERAL `>>` / `&>>` target (variables already resolved) sits under, else None: appending to /etc/sudoers or /etc/hosts is as real a risk as truncating it.
+    The set is the one `>` uses (SYSTEM_TREES, minus the scratch trees inside it). A target built at run time is the other rules' business."""
+    e = expand_home(t)
+    if nonlit(e):
+        return None
+    n = norm(e)
+    if not n.startswith("/"):
+        cwd = CTX.get("cwd")
+        if not cwd:
+            return None
+        n = norm(os.path.join(cwd, n))
+    if any(n == x or n.startswith(x + "/") for x in SCRATCH_TREES + SCRATCH_ABS):
+        return None
+    for x in SYSTEM_TREES:
+        if n == x or n.startswith(x + "/"):
+            return x
+    return None
+
+
 def check_redirects(raw_seg, assigned):
     """`> FILE`, `>| FILE`, `&> FILE`, `>& FILE` truncate FILE before the command starts. `>>`, `>/dev/null` and a
     descriptor duplication (`2>&1`) do not."""
     for k, t in enumerate(raw_seg[:-1]):  # p408t: `>>` and `&>>` too, but only onto a kernel control file
         if re.fullmatch(r"\d*>>|&>>", t) and (_kernel_target(subst(raw_seg[k + 1], assigned), True) or _append_after_unreadable_cd(subst(raw_seg[k + 1], assigned))):
             return R("redirect `%s %s` writes a kernel control file" % (t, raw_seg[k + 1]), "found-redirect-overwrite", "found", "> " + raw_seg[k + 1], raw_seg[k + 1])
+        if re.match(r"(?:\d*>>|&>>)\Z", t):
+            sys_tree = _append_system_tree(subst(raw_seg[k + 1], assigned))
+            if sys_tree:
+                return R("redirect `%s %s` appends to a file under a system tree (%s)" % (t, raw_seg[k + 1], sys_tree), "found-redirect-append-system", "found", ">> " + raw_seg[k + 1], raw_seg[k + 1])
+            continue
         if re.fullmatch(r"\d*>|>\||&>|\d*>&", t) is None:
             continue
         nxt = subst(raw_seg[k + 1], assigned)
@@ -4622,29 +4647,51 @@ def shell_wrapper_stage(seg, feeds):
 
 
 _SEED_ASSIGN = re.compile(r"(?<![\w$])([A-Za-z_]\w*)(\[[^\]\n]*\])?(\+?)=([^\s;&|)]*)")
-_PARSED_REBINDERS = frozenset(("declare", "typeset", "local", "read", "mapfile", "readarray", "getopts", "eval", "source", ".", "let", "select", "for", "unset", "shift"))
+_ASSIGNING_EXPANSION = re.compile(r"\$\{(?:\([^)]*\))?([A-Za-z_]\w*)(?:\[[^\]]*\])?:{0,2}=")
+_SCOPE_WORDS = re.compile(r"(?<![\w./-])(?:for|while|until|if|case|select|function|coproc)(?![\w./-])|(?<!\$)\{|\(|`")
+_PARSED_REBINDERS = frozenset(("declare", "typeset", "local", "read", "mapfile", "readarray", "getopts", "eval", "source", ".", "let", "select", "for", "unset", "shift",
+                               "vared", "integer", "float", "sysread", "coproc", "zparseopts", "sysopen"))
+# builtins that take a variable NAME as an option value or operand: (builtin, option letters that name a variable)
+_NAME_OPTION_REBINDERS = {"printf": "v", "print": "v", "wait": "p", "strftime": "s", "zstyle": "sab", "set": "A"}
 
 
 def seed_rt(text):
-    """p408v4: BEFORE any segment is judged, every name that receives a non-literal assignment ANYWHERE in the line (nested bodies, functions, loops, substitutions): a `$` or backtick or `(` in the value,
-    `+=`, `NAME[i]=`. The set is add-only for the whole line."""
+    """p408v4: BEFORE any segment is judged, every name the line may bind in a way the guard cannot follow, anywhere (nested bodies, functions, loops, substitutions): a `$` or backtick or `(` in the value, `+=`, `NAME[i]=`,
+    an assigning expansion (`${X:=v}`), a name assigned more than once, a name assigned in a line with any scope construct (function, loop, conditional, subshell, group), a name used before its first assignment.
+    The set is add-only for the whole line. The literal stays known for the first pass; the second pass leaves these names unresolved."""
     out = set()
+    first, count = {}, {}
     for m in _SEED_ASSIGN.finditer(text):
-        v = m.group(4)
+        n, v = m.group(1), m.group(4)
+        count[n] = count.get(n, 0) + 1
+        first.setdefault(n, m.start())
         if m.group(2) or m.group(3) or "$" in v or "`" in v or v.startswith("("):
-            out.add(m.group(1))
+            out.add(n)
+    for m in _ASSIGNING_EXPANSION.finditer(text):
+        out.add(m.group(1))
+    scoped = bool(_SCOPE_WORDS.search(text))
+    for n, c in count.items():
+        if c > 1 or scoped or re.search(r"\$\{?" + re.escape(n) + r"(?!\w)", text[:first[n]]):
+            out.add(n)
     return out
 
 
 def parsed_rebinds(segs):
-    """p408v4: the PARSED words (quotes removed: `re"a"d X` is `read X`, `printf '-v' X` has the word `-v`) say the line rebinds a variable the text check did not see."""
+    """p408v4: the PARSED words (quotes removed: `re"a"d X` is `read X`, `printf '-v' X` has the word `-v`) say the line rebinds a variable the text check did not see. Fail closed: any builtin that takes a variable-name
+    operand is a rebinder, and so is an assigning expansion (`${X:=v}`, `${X=v}`, `${X::=v}`, `${a[i]:=v}`) in any word."""
     for seg in segs:
         words = [w for w in seg if isinstance(w, str)]
         for i, w in enumerate(words):
-            b = base(w)
-            if b in _PARSED_REBINDERS or (b == "printf" and any(x.startswith("-v") for x in words[i + 1:])) or (b == "set" and "--" in words[i + 1:]):
+            if _ASSIGNING_EXPANSION.search(w):
                 return True
-            if b in ("export", "readonly") and any(not re.fullmatch(r"[A-Za-z_]\w*=[A-Za-z0-9_./:@%+,-]*", x) for x in words[i + 1:]):
+            b = base(w)
+            rest = words[i + 1:]
+            if b in _PARSED_REBINDERS or (b == "set" and ("--" in rest or any(re.fullmatch(r"[-+][A-Za-z]*A[A-Za-z]*", x) for x in rest[:3]))):
+                return True
+            letters = _NAME_OPTION_REBINDERS.get(b)
+            if letters and any(re.fullmatch(r"[-+][A-Za-z]*[" + letters + r"][A-Za-z]*", x) for x in rest):
+                return True
+            if b in ("export", "readonly") and any(not re.fullmatch(r"[A-Za-z_]\w*=[A-Za-z0-9_./:@%+,-]*", x) for x in rest):
                 return True
     return False
 
@@ -4664,17 +4711,22 @@ def analyze(text, cwd, depth=0):
             else:
                 CTX["rt"] = set()
     CTX["rt"] = seed_rt(text)
+    CTX["unres"] = set()
     CTX["hostile"] = False
     CTX["need_hostile"] = False
     try:
         why = _analyze(text, cwd, 0)
-        if why or not (line_rebinds(text) or CTX.get("need_hostile")):
+        hostile = line_rebinds(text) or CTX.get("need_hostile")
+        seeded = seed_rt(text)
+        if why or not (hostile or seeded):
             return why
-        CTX["rt"] = seed_rt(text)
-        CTX["hostile"] = True
+        CTX["rt"] = set(seeded)
+        CTX["unres"] = set(seeded)  # the second pass: every name of the set is unresolved, and no literal reaches it
+        CTX["hostile"] = bool(hostile)
         return _analyze(text, cwd, 0)
     finally:
         CTX["rt"] = set()
+        CTX["unres"] = set()
         CTX["hostile"] = False
 
 
@@ -4741,7 +4793,7 @@ def _analyze(text, cwd, depth=0):
             if not m:
                 break
             name, _, val = t.partition("=")
-            if val and "$" not in val and "`" not in val and name not in CTX.get("rt", ()):  # p408v4: a name in rt (add-only) never gets a literal
+            if val and "$" not in val and "`" not in val and name not in CTX.get("unres", ()):  # p408v4: pass 1 records every literal; pass 2 leaves the names of rt unresolved
                 env[name] = val
             else:  # empty or built at run time: the old literal is stale, so later uses are unknown (ask)
                 env.pop(name, None)

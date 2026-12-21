@@ -1254,7 +1254,7 @@ ask	rule:found-redirect-overwrite	feature	echo x > "$f"
 ask	rule:found-redirect-overwrite	feature	echo x > $HOME/.zshrc
 allow	near-miss-p370	feature	echo x > /dev/null
 allow	near-miss-p370	feature	echo x > out.txt
-allow	near-miss-p370	feature	echo x >> /etc/hosts
+ask	rule:found-redirect-append-system	feature	echo x >> /etc/hosts
 allow	near-miss-p370	feature	echo x > /tmp/x.log
 allow	near-miss-p370	feature	echo x > $S/x.log
 allow	near-miss-p370	feature	make 2>&1 > build.log

@@ -280,8 +280,10 @@ M2A = [('"--target-directory".startswith(name)', 'name == "--target-directory"')
 M2B = [ODD_LONG]
 M3A = [('return last == "n"', 'return last in ("n", "i")')]
 M3B = [('return last == "n"', 'return "n" in "".join(a for a in args if a.startswith("-") and not a.startswith("--"))')]
-M4A = [('        forget_rebound(seg, env)\n', '')]
-M4B = [('            else:  # empty or built at run time: the old literal is stale, so later uses are unknown (ask)\n                env.pop(name, None)', '            elif not val:\n                env.pop(name, None)')]
+# p408v4: the second pass (hostile / seeded names) would still ask: a mutation of the old mechanism disables it too
+NOPASS2 = ('        if why or not (hostile or seeded):\n            return why', '        return why')
+M4A = [('        forget_rebound(seg, env)\n', ''), NOPASS2]
+M4B = [('            else:  # empty or built at run time: the old literal is stale, so later uses are unknown (ask)\n                env.pop(name, None)', '            elif not val:\n                env.pop(name, None)'), NOPASS2]
 M5 = [('why = protected_reason(t)\n            if why:\n                return R("truncate of', 'why = protected_reason(t) if (cred_name(t) or t.startswith("/dev/")) else None\n            if why:\n                return R("truncate of')]
 rows = [("1 relative path, cwd unknown (cd /)", "cd / && cp x etc/hosts", P, M1),
         ("1 relative path, cwd unknown (tee)", "cd / && tee etc/hosts", P, M1),
@@ -344,7 +346,7 @@ G1B = [('    _, _, odd, opts = cp_walk("cp", args)\n    if odd or "S" in opts or
         '    opts = [c for a in args if a.startswith("-") and not a.startswith("--") for c in a[1:]]\n    return bool({')]
 G2 = [('                    if c == "t":\n                        target = val', '                    if "t" in a:\n                        target = a[a.index("t") + 1:] or val')]
 G2B = [('                    if not val and i < len(args):\n                        val = args[i]\n                        i += 1', '                    if False:\n                        pass')]
-G3 = [('    for t in words[lead:]:', '    for t in []:')]
+G3 = [('    for t in words[lead:]:', '    for t in []:'), ('        if why or not (hostile or seeded):\n            return why', '        return why')]
 # p346b: the wrapper option model (wrap_opt) made the old alignment fixes of G4 / G5 a second line of defence: their rows now need the
 # model switched off too (every option a one-word flag, no mask skip after an option) to show the OLD fix still earns its keep.
 GOFF = [('    sp = _WRAP[name]\n    w = seg[i]\n', '    return i + 1, True, None\n    sp = _WRAP[name]\n    w = seg[i]\n')]
@@ -4360,11 +4362,25 @@ HOSTILE_ROWS = ["declare -n D; D=HOME; rm -rf \"$D\"", "while read X; do chmod 0
 muts = [
     ([RT], ["X=$(printf ../etc); chmod 000 /tmp/$X/passwd", "X=$(printf ../etc/passwd); chmod 000 /tmp/$X", "X=$(cat f); echo x >> /tmp/$X/out.log", "X+=../etc; chmod 000 /tmp/$X/passwd"], []),
     ([('    if sum(1 for c in comps if BARE_VAR.fullmatch(c)) > 1:', '    if False:')], ["echo x >> $D/$E/x", "echo x >> /tmp/$X/$Y/out.log", "echo x >> /tmp/${X}/${Y}"], []),
-    ([('        CTX["hostile"] = True\n', '        CTX["hostile"] = False\n')], HOSTILE_ROWS, []),
-    ([('        if why or not (line_rebinds(text) or CTX.get("need_hostile")):', '        if not (line_rebinds(text) or CTX.get("need_hostile")):')], ["F=--hard; for r in a; do git reset $F; done", "P=/proc/sysrq-trigger; for i in 1; do echo b >> $P; done"], []),
-    ([('        if m.group(2) or m.group(3) or "$" in v or "`" in v or v.startswith("("):\n            out.add(m.group(1))', '        if False:\n            out.add(m.group(1))')], ["f() { X=$(printf ../etc); }; chmod 000 /tmp/$X/passwd; f"], []),
-    ([('            proven.add(lead)\n', '            proven.add(lead); rt.discard(name)\n')], ["X=$(date); X=build; chmod 000 /tmp/$X/passwd"], []),
+    ([('        CTX["hostile"] = bool(hostile)\n', '        CTX["hostile"] = False\n')], HOSTILE_ROWS, []),
+    # the literal and the taint are SEPARATE facts: dropping a literal for a name of rt (the first p408v4 draft) lets the old literal ask go silent
+    ([('and name not in CTX.get("unres", ()):  # p408v4: pass 1 records every literal; pass 2 leaves the names of rt unresolved', 'and name not in CTX.get("rt", ()):  # p408v4'),
+      ('and m.group(1) not in CTX.get("unres", ()):  # p408v4: pass 1 records every literal; pass 2 leaves the names of rt unresolved', 'and m.group(1) not in CTX.get("rt", ()):  # p408v4')],
+     ["F=--hard; git reset $F; F=$(date)", "P=/proc/sysrq-trigger; echo b >> $P; P=$(date)", "export F=--hard; git reset $F; F=$(date)", "F=--hard; for r in a; do git reset $F; done", "P=/proc/sysrq-trigger; for i in 1; do echo b >> $P; done"], []),
+    ([('    out = set()\n    first, count = {}, {}\n', '    return set()\n    out = set()\n    first, count = {}, {}\n')], ["X=$(date); X=build; chmod 000 /tmp/$X/passwd"], []),
+    ([('    scoped = bool(_SCOPE_WORDS.search(text))', '    scoped = False')], ["(X=build; chmod 644 /tmp/$X/y)"], []),
+    ([('        if c > 1 or scoped or re.search(', '        if scoped or re.search(')], ["X=a; X=build; chmod 000 /tmp/$X/passwd"], []),
+    ([('        if c > 1 or scoped or re.search(r"\\$\\{?" + re.escape(n) + r"(?!\\w)", text[:first[n]]):', '        if c > 1 or scoped:')], ["chmod 644 /tmp/$X/y; X=build"], []),
+    ([('    if _REBINDER_WORD.search(text):\n        return True', '    if False:\n        return True'),
+      ('    for seg in segs:\n        words = [w for w in seg if isinstance(w, str)]\n        for i, w in enumerate(words):\n            if _ASSIGNING_EXPANSION.search(w):', '    return False\n    for seg in segs:\n        words = [w for w in seg if isinstance(w, str)]\n        for i, w in enumerate(words):\n            if _ASSIGNING_EXPANSION.search(w):')],
+     ["print -v X ../etc; chmod 000 /tmp/$X/passwd", "set -A X ../etc; chmod 000 /tmp/$X/passwd", "vared X; chmod 000 /tmp/$X/passwd", "wait -p X; chmod 000 /tmp/$X/passwd", "float X; chmod 000 /tmp/$X/passwd",
+      "sysread X; chmod 000 /tmp/$X/passwd", "strftime -s X %Y; chmod 000 /tmp/$X/passwd", "zstyle -s a b X; chmod 000 /tmp/$X/passwd", 'pr"int" -v X ../etc; chmod 000 /tmp/$X/passwd', '"set" +A X ../etc; chmod 000 /tmp/$X/passwd'], []),
+    ([('    if _REBINDER_WORD.search(text):\n        return True', '    if False:\n        return True'),
+      ('    for seg in segs:\n        words = [w for w in seg if isinstance(w, str)]\n        for i, w in enumerate(words):\n            if _ASSIGNING_EXPANSION.search(w):', '    return False\n    for seg in segs:\n        words = [w for w in seg if isinstance(w, str)]\n        for i, w in enumerate(words):\n            if _ASSIGNING_EXPANSION.search(w):'),
+      ('    for m in _ASSIGNING_EXPANSION.finditer(text):\n        out.add(m.group(1))\n', '')],
+     [": ${X:=../etc}; chmod 000 /tmp/$X/passwd", ": ${X=../etc}; chmod 000 /tmp/$X/passwd", ": ${X::=../etc}; chmod 000 /tmp/$X/passwd", ": ${X[1]:=../etc}; chmod 000 /tmp/$X/passwd", 'echo "${X:=../etc}"; chmod 000 /tmp/$X/passwd'], []),
     ([('    if parsed_rebinds(segs):\n        CTX["need_hostile"] = True', '    if False:\n        CTX["need_hostile"] = True')], ['re"a"d X; chmod 000 /tmp/$X/passwd', "printf '-v' X ../etc; chmod 000 /tmp/$X/passwd"], []),
+    ([('            if sys_tree:\n', '            if False:\n')], ["echo x >> /etc/sudoers", "echo x &>> /etc/hosts", "export D=/etc; echo x >> $D/x", "D=/etc; echo x 2>> $D/x"], []),
     ([('    track_assignments(seg, env)\n\n\n_REBINDER_WORD', '    pass\n\n\n_REBINDER_WORD')], [], ["export D=/tmp/build; chmod 644 $D/x", "readonly D=/tmp/build; chmod 644 $D/x"]),
 ]
 for pairs, silent, asked in muts:
@@ -4419,6 +4435,36 @@ X=$(date); X=build; chmod 000 /tmp/$X/passwd
 f() { X=$(printf ../etc); }; chmod 000 /tmp/$X/passwd; f
 re"a"d X; chmod 000 /tmp/$X/passwd
 printf '-v' X ../etc; chmod 000 /tmp/$X/passwd
+F=--hard; git reset $F; F=$(date)
+P=/proc/sysrq-trigger; echo b >> $P; P=$(date)
+export F=--hard; git reset $F; F=$(date)
+(X=build; chmod 644 /tmp/$X/y)
+f() { X=build; chmod 644 /tmp/$X/y; }; f
+X=a; X=build; chmod 000 /tmp/$X/passwd
+chmod 644 /tmp/$X/y; X=build
+print -v X ../etc; chmod 000 /tmp/$X/passwd
+set -A X ../etc; chmod 000 /tmp/$X/passwd
+vared X; chmod 000 /tmp/$X/passwd
+wait -p X; chmod 000 /tmp/$X/passwd
+integer X; chmod 000 /tmp/$X/passwd
+float X; chmod 000 /tmp/$X/passwd
+sysread X; chmod 000 /tmp/$X/passwd
+strftime -s X %Y; chmod 000 /tmp/$X/passwd
+zstyle -s a b X; chmod 000 /tmp/$X/passwd
+pr"int" -v X ../etc; chmod 000 /tmp/$X/passwd
+"set" +A X ../etc; chmod 000 /tmp/$X/passwd
+: ${X:=../etc}; chmod 000 /tmp/$X/passwd
+: ${X=../etc}; chmod 000 /tmp/$X/passwd
+: ${X::=../etc}; chmod 000 /tmp/$X/passwd
+: ${X[1]:=../etc}; chmod 000 /tmp/$X/passwd
+: ${(e)X:=../etc}; chmod 000 /tmp/$X/passwd
+echo "${X:=../etc}"; chmod 000 /tmp/$X/passwd
+echo x >> /etc/sudoers
+echo x &>> /etc/hosts
+echo x 2>> /etc/hosts
+export D=/etc; echo x >> $D/x
+D=/etc; echo x 2>> $D/x
+export D=/etc; echo x >> $D/x; D=$(date)
 """.strip().split("\n")
 allows = r"""
 chmod 644 /tmp/$X/y
@@ -4428,6 +4474,11 @@ X=build; echo hi >> /tmp/$X/y
 export D=/tmp/build; chmod 644 $D/x
 readonly D=/tmp/build; chmod 644 $D/x
 X=$(date); chmod 644 /tmp/y
+echo x >> /tmp/x.log
+echo x >> /var/tmp/x.log
+echo x >> ./out.txt
+echo x >> $LOG
+echo x >> /private/var/folders/ab/out.log
 """.strip().split("\n")
 for c in asks:
     print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
@@ -4436,7 +4487,7 @@ for c in allows:
 PY
 )
 n49=$(printf '%s\n' "$fail49" | grep -c '^OK ')
-if ! printf '%s\n' "$fail49" | grep -q '^BAD\|Traceback' && (( n49 == 52 )); then
+if ! printf '%s\n' "$fail49" | grep -q '^BAD\|Traceback' && (( n49 == 102 )); then
   pass=$((pass+n49)); echo "  ok    p408v one rule for both allowlists: a second variable, a run-time-assigned variable and an export / declare / readonly / local literal: $n49 cases"
 else bad=$((bad+1)); echo "  FAIL  p408v ($n49 ok): $(printf '%s\n' "$fail49" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
