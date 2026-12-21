@@ -29,7 +29,7 @@ RATCHET (`--ratchet FILE`, TSV `path<TAB>rule<TAB>sha256-16 of the whitespace-tr
 exist. A hit not in the ratchet FAILS (a new one); a ratchet row no hit matches FAILS (stale: remove it, shrink-only). Rows are a
 multiset: the same line twice in a file needs two rows. `--write-ratchet` rewrites the file from the current hits.
 
-Usage: bash4-scan.py [--root DIR] [--ratchet FILE] [--write-ratchet] [FILE...]   (no FILE: `git ls-files '*.sh'` in DIR)
+Usage: bash4-scan.py [--root DIR] [--ratchet FILE] [--write-ratchet] [FILE...]   (no FILE: `git ls-files '*.sh'` in DIR, or every *.sh under DIR when DIR has no .git)
 Exit: 0 clean, 1 findings, 2 usage.
 """
 import hashlib
@@ -236,6 +236,11 @@ def main(argv):
     if root is None or (write and not ratchet):
         print("bash4-scan: usage error", file=sys.stderr)
         return 2
+    if not files and not os.path.exists(os.path.join(root, ".git")):
+        # a copy of the tree with no .git (an archive, a sandbox, a vendored snapshot): there is no index to ask, so walk it
+        for dp, dns, fns in os.walk(root):
+            dns[:] = [d for d in dns if d != ".git"]
+            files += [os.path.relpath(os.path.join(dp, f), root) for f in fns if f.endswith(".sh")]
     if not files:
         r = subprocess.run(["git", "-C", root, "ls-files", "-z", "--", "*.sh"], capture_output=True)
         if r.returncode != 0:

@@ -192,5 +192,21 @@ echo \"mapfile -t a; declare -A M\"
 # mapfile -t a < f"
 if [[ $RC -eq 0 ]]; then pass "mutation baseline: the real scanner is clean on the same fixtures"; else fail "mutation baseline: rc=$RC: $OUT"; fi
 
+# 8. a tree with no .git (an archive copy): the sweep walks *.sh instead of failing rc 2, and still catches a hit
+d="$work/nogit"; rm -rf "$d"; mkdir -p "$d/sub"
+printf '%s\n%s\n' "$SH" 'echo clean' > "$d/ok.sh"
+printf '%s\n%s\n' "$SH" 'mapfile -t a < f' > "$d/sub/bad.sh"
+out=$(cd "$d" && python3 -I "$SCAN" --root "$d" 2>&1); rc=$?
+if [[ $rc -eq 1 && $out == *"sub/bad.sh:"*"mapfile"* && $out == *"2 bash script"* ]]; then pass "git-less tree: swept by walking, the nested hit is RED"; else fail "git-less tree: rc=$rc: $out"; fi
+python3 -I - "$SCAN" "$mut" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+a = 'not os.path.exists(os.path.join(root, ".git"))'
+assert s.count(a) == 1, "mutation target not found"
+open(sys.argv[2], "w").write(s.replace(a, "False", 1))
+PY
+out=$(cd "$d" && python3 -I "$mut" --root "$d" 2>&1); rc=$?
+if [[ $rc -eq 2 ]]; then pass "mutation (no git-less fallback): the git-less sweep fails rc 2"; else fail "git-less mutation not caught: rc=$rc: $out"; fi
+
 echo "bash4-scan-selftest: $ok ok, $failed failed"
 [[ $failed -eq 0 ]]
