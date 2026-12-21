@@ -1658,3 +1658,23 @@ ask	p414-splice-once	feature	ls \\n<<X\nx\nX
 ask	p414-splice-once	feature	ls \\nX=cd
 ask	p414-splice-once	feature	echo ok;X\\n=1
 ask	p414-splice-once	feature	tee >(cat) \\nb
+ask	p495-eval-assign-interp	feature	eval 'ZDOTDIR=x zsh a/b.sh'
+ask	p495-eval-assign-interp	feature	eval "BASH_ENV=x bash a/b.sh"
+ask	p495-eval-assign-interp	feature	builtin eval 'FOO=x bash a/b.sh'
+ask	p495-eval-assign-interp	feature	command eval 'FOO=x bash a/b.sh'
+ask	p495-eval-assign-interp	feature	eval 'FOO=1; zsh a/b.sh'
+ask	p495-eval-assign-interp	feature	eval 'ZDOTDIR=x /bin/zsh a/b.sh'
+ask	p495-eval-assign-interp	feature	eval 'x=1 env zsh a/b.sh'
+ask	p495-eval-assign-interp	feature	bash -c "eval 'ZDOTDIR=x zsh a/b.sh'"
+ask	p495-eval-assign-interp	feature	X=1 eval 'ZDOTDIR=x zsh a/b.sh'
+allow	p495-eval-assign-interp	feature	eval 'ls -la'
+allow	p495-eval-assign-interp	feature	eval 'FOO=1 ls'
+allow	p495-eval-assign-interp	feature	eval "ARGV=($1)"
+allow	p495-eval-assign-interp	feature	eval 'X=1 make test'
+allow	p495-eval-assign-interp	feature	eval 'echo hi'
+allow	p495-eval-assign-interp	feature	eval 'ZDOTDIR=x ls a/b.sh'
+ask	p495-eval-assign-interp	feature	ZDOTDIR=x zsh a/b.sh
+ask	p495-eval-assign-interp	feature	FOO=x bash a/b.sh
+ask	p495-eval-assign-interp	feature	env ZDOTDIR=x zsh a/b.sh
+allow	p495-eval-assign-interp	feature	eval 'zsh a/b.sh'
+allow	p495-eval-assign-interp	feature	eval 'python3 x.py'

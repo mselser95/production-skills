@@ -4548,6 +4548,22 @@ def _eval_text(cmd, j):
     return args
 
 
+_EVAL_ASSIGN = re.compile(r"(?:^|[\s;&|(){}`'\"])[A-Za-z_]\w*\+?=")
+_EVAL_SPLIT = re.compile(r"[\s;&|(){}`'\"]+")
+
+
+def _eval_assign_interp(text):
+    """p495: BLUNT. The text an `eval` runs holds an assignment to ANY name (`ZDOTDIR=x`, `FOO=1`, `a=1;`) followed, later in the text, by an interpreter word: the env code-loading gate reads only a command it can see, and an eval's quoted text hides `ZDOTDIR=x zsh a/b.sh` from it. Returns that interpreter word or None."""
+    m = _EVAL_ASSIGN.search(text)
+    if not m:
+        return None
+    for tok in _EVAL_SPLIT.split(text[m.end():]):
+        b = os.path.basename(tok.rstrip("/")).casefold()
+        if b and _is_interp_base(b):
+            return b
+    return None
+
+
 def _git_key_asks(key):
     return bool(getattr(key, "nonlit", False)) or str(key).split("=", 1)[0].casefold() not in _GIT_INERT_KEYS
 
@@ -4732,6 +4748,11 @@ def indirect_exec_word(text, feeds, depth=0):
                 return m.group(1)  # p408e: names that make ANY program load code
             if m and i < len(words) and ((_env_sensitive_head(_pn(os.path.basename(words[i].rstrip("/")))) and not _env_inert(m.group(1))) or (_pn(os.path.basename(words[i].rstrip("/"))) == "git" and m.group(1) in _ENV_GIT_ASK)):
                 return m.group(1)  # p408e: in front of an editor / pager / man / git / interpreter only the inert names pass
+        for j, w in enumerate(words[:i + 1]):  # p495: `eval`, `builtin eval`, `command eval`: an assignment to any name, then an interpreter, inside the eval's text
+            if w == "eval" and j + 1 < len(words):
+                r = _eval_assign_interp(" ".join(words[j + 1:]))
+                if r:
+                    return "eval text with an assignment before " + r
         if feeds and i < len(cmd) and words[i].casefold() in _DOT_WORDS and (i > 0 or not _DOT_AT_START.search(_words(text)[0])):  # a bare `.` at a command start the older whole-line rule reads stays that rule's
             return words[i]
         if feeds:
