@@ -5,6 +5,7 @@
 #   count     a suite printing 2 MUTATION-RED lines -> record red=2 rc=0 (and the shared function is the one run-suite.sh uses)
 #   replay    the same suite served from the gate cache (a HIT) -> the record says 2 again; a HIT whose entry has no stored count writes NO record
 #   required  MUTATION_PROOF_EVIDENCE=required fails on a suite with 0 lines and names it; advisory (the default) lists it and exits 0; a bad value is refused
+#   plumbing  mktemp failing inside the step: advisory exits 0 with a warning, required exits 2
 # The last block plants ONE mutation per rule in a scratch copy of the script that owns it and demands the cases above turn RED.
 # provenance: candidate  ttl: 2027-06-30  pinning: false
 set -uo pipefail
@@ -55,6 +56,14 @@ cases() {
   check "required: names it" 1 "$(grep -c "NO-MUTATION-RED $S0" "$C/out")"
   er GATE_CACHE=off MUTATION_PROOF_EVIDENCE=bogus
   check "bad mode: refused with 2" 2 "$RC"
+  # mktemp forced to fail (a shim first on PATH, failing only for the step's own template): advisory must not change the exit code, required fails closed
+  mkdir -p "$C/shim"; real_mktemp=$(command -v mktemp)
+  printf '#!/bin/sh\ncase "$*" in *er-mutred*) exit 1 ;; esac\nexec %s "$@"\n' "$real_mktemp" >"$C/shim/mktemp"; chmod +x "$C/shim/mktemp"
+  er GATE_CACHE=off MUTATION_PROOF_EVIDENCE=advisory PATH="$C/shim:$PATH"
+  check "mktemp fails, advisory: exit 0" 0 "$RC"
+  check "mktemp fails, advisory: a warning line" 1 "$(grep -c 'mutation-proof evidence: cannot create a temp file' "$C/out")"
+  er GATE_CACHE=off MUTATION_PROOF_EVIDENCE=required PATH="$C/shim:$PATH"
+  check "mktemp fails, required: exit 2" 2 "$RC"
   scenario replay
   er GATE_CACHE=on
   check "replay: first run (a MISS) records 2" 2 "$(red_of $S1)"
@@ -89,6 +98,7 @@ mutant hit-not-replayed gate-run-cached.sh "s/'gate-cache: MUTRED %s/'gate-cache
 mutant required-not-failing evidence-record.sh 's/if \[\[ "\$mode" == required \]\]; then return 1; fi/if [[ "$mode" == required ]]; then return 0; fi/'
 mutant advisory-fails evidence-record.sh 's/ADVISORY (MUTATION_PROOF_EVIDENCE=required makes this a failure)"; return 0/ADVISORY"; return 1/'
 mutant bad-mode-accepted evidence-record.sh 's/\*) echo "evidence-record: MUTATION_PROOF_EVIDENCE=.*return 2 ;; esac/*) ;; esac/'
+mutant advisory-guard-removed evidence-record.sh 's/\[\[ "\$mode" == required \]\] \&\& return 2; echo "mutation-proof evidence: ADVISORY (skipped; /return 2; echo "mutation-proof evidence: ADVISORY (skipped; /'
 mutant step-not-run evidence-record.sh 's/^  mutation_evidence_step$/  :/'
 mutant record-not-written evidence-record.sh 's/^  record_mutred "\$t" "\$rc" "\$tl"$/  :/'
 echo "mutred-ci-evidence-selftest: $ok ok, $fail failed"
