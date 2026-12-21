@@ -59,7 +59,7 @@ SYSTEM_TOOLS = {"systemctl", "service", "rc-service", "userdel", "deluser", "gro
                 "delgroup", "killall5", "skill", "snice", "invoke-rc.d", "format", "reg", "vssadmin", "del", "erase", "rd", "diskpart"}  # p408p
 CHECKED = {"rm", "git", "docker", "podman", "nerdctl", "kubectl", "oc", "terraform", "tofu", "terragrunt",
            "chmod", "dd", "find", "ssh", "eval", "shred", "truncate", "rsync", "chown", "chgrp",
-           "docker-compose"} | SHELLS | CLOUD_CLIS | DISK_TOOLS | DB_CLI_DROPS | (SYSTEM_TOOLS - {"systemctl", "service", "rc-service"})
+           "docker-compose", "ln", "scp"} | SHELLS | CLOUD_CLIS | DISK_TOOLS | DB_CLI_DROPS | (SYSTEM_TOOLS - {"systemctl", "service", "rc-service"})
 SAFE_READONLY = {"ls", "cat", "echo", "true", "false", "pwd", "whoami", "id", "date", "head", "tail", "grep", "wc",
                  "printenv", "uname", "df", "du", "ps", "which", "stat", "file", "sort", "uniq", "hostname", "sleep",
                  "test", "env", "printf", "diff", "jq", "less", "more", "basename", "dirname", "realpath", "readlink"}
@@ -1278,6 +1278,10 @@ def check_docker(args, via_xargs):
             return R("container tool with %s among its first words (removes or kills containers or images)" % raw[k], "found-docker-rm-unnamed", "found", "docker " + raw[k], " ".join(raw[k + 1:k + 4]))
     if any(o in ("-v", "--volumes") or (not o.startswith("--") and "v" in o[1:]) for o in opts) and any((raw[k], raw[k + 1]) == ("compose", "down") for k in range(len(raw) - 1)):
         return R("container tool compose down with --volumes among its words", "found-docker-compose-down", "found", "docker compose down --volumes", "")
+    all_opt = any(o == "--all" or (not o.startswith("--") and "a" in o[1:]) for o in opts)
+    for k in range(min(3, len(raw))):  # p408s: `podman rm -af`, `rm --all`, `rmi -a`, `volume rm -a`, `pod rm -a`, `kill -a`: every container / image / volume / pod, whatever the force flag and the option widths
+        if all_opt and raw[k] in ("rm", "rmi", "remove", "kill"):
+            return R("container tool %s with -a / --all (removes every container, image, volume or pod)" % raw[k], "found-docker-rm-all", "found", "docker %s --all" % raw[k], " ".join(raw[k + 1:k + 4]))
     for k in range(len(raw) - 1):  # p408p2: backstop independent of option widths: a destructive subcommand pair anywhere among the words asks
         if (raw[k], raw[k + 1]) in _DOCKER_DESTRUCTIVE_PAIRS:
             return R("container tool with %s %s among its words (removes data, a stack or a service)" % (raw[k], raw[k + 1]), "found-docker-prune", "found", "docker %s %s" % (raw[k], raw[k + 1]), "")
@@ -1313,6 +1317,8 @@ def _check_docker(args, via_xargs, shield=False):
     if verb == "container" and rest[:1] in (["rm"], ["kill"]):
         verb, rest = rest[0], rest[1:]
     if verb in ("rm", "kill") and (verb == "kill" or "f" in shorts or "--force" in longs):
+        if not rest and ("a" in shorts or "--all" in longs):
+            return R("container tool %s --all (removes every container)" % verb, "found-docker-rm-all", "found", "docker %s --all" % verb, "")
         if not rest:
             return R("docker %s of containers read from stdin" % verb, "found-docker-stdin", "found", "docker " + verb, "containers read from stdin") if via_xargs else None
         for t in rest:
@@ -1331,6 +1337,72 @@ def strips_all_access(mode):
     return m.group(2) == "=" and not m.group(3) or m.group(2) == "-" and set("rwx") <= set(m.group(3))
 
 
+# p408s: the trees the OS owns. chmod / chown / chgrp judge these, not the data trees of SYSTEM_TREES (/var, /opt, /srv, /mnt ...): the existing corpus allows `chmod 755 /var/www/x`.
+OS_TREES = ("/etc", "/usr", "/lib", "/lib32", "/lib64", "/libexec", "/bin", "/sbin", "/boot", "/System", "/Library", "/private/etc")
+
+
+def system_operand(t, trees=None, remote=False, lenient_rel=False, lenient_exp=False):
+    """p408s3: why the operand `t` may name a system path (SYSTEM_TREES, the set mv / cp judge, or `trees`; scratch trees exempt), or None. Blunt and fail closed:
+    a word that STARTS with an expansion (`$D/x`, `"$P"`, `` `cmd` ``, `~user`), on the remote side too, is unreadable: ask (`lenient_exp`: the caller creates, not replaces, and does not ask);
+    a brace list or an extglob anywhere (`{/etc,/x}/passwd`, `/e{t,x}c`) is a set of names never seen: ask; a word with an expansion later is judged by its literal
+    DIRECTORY prefix (`/etc/$F` -> /etc), and when that prefix was CUT it asks if it is an ancestor of (or equal to) a judged tree (`/e*` -> `/`, `/private/e*`);
+    a relative word resolves against the known working directory (unknown: ask, unless `lenient_rel`, the mode / owner word of chmod / chown); a `remote` path (`host:b`) is
+    relative to the remote home, never expanded with the local one: absolute forms are judged, a relative or `~/` one asks when it climbs above its start (`../../etc`)."""
+    t = str(t)
+    e = t if remote else expand_home(t)
+    if (e.startswith(("$", "`")) or (e.startswith("~") and e != "~" and not (remote and e.startswith("~/")))) and not lenient_exp:
+        return "%s starts with a run-time expansion the guard cannot read" % t
+    if e.startswith(("$", "`")) or (e.startswith("~") and e != "~" and not (remote and e.startswith("~/"))):
+        return None
+    if unresolved_pattern(re.sub(r"\$\{[^}]*\}", "", e)):
+        return "%s holds a brace list or extglob: the names it expands to are not known" % t
+    cut = next((k for k, c in enumerate(e) if c in NONLIT), None)
+    if cut is not None and ".." in e[e.rfind("/", 0, cut) + 1:].split("/"):  # p408s4: a `..` in the part the cut discards (`/tmp/$X/../../etc`) climbs out of the literal prefix: ask, ahead of the remote and scratch branches
+        return "%s climbs with `..` after a run-time expansion or pattern: the path it reaches is not known" % t
+    if cut is not None:
+        e = e[:e.rfind("/", 0, cut) + 1] or "."
+        if e == "." and t.startswith("/"):
+            e = "/"
+    if remote and not e.startswith("/"):
+        rel = e[2:] if e.startswith("~/") else e
+        if rel in ("~", ""):
+            return None
+        np = os.path.normpath(rel)
+        return "the remote path %s climbs above its start" % t if np == ".." or np.startswith("../") else None
+    if e == "~":
+        return None
+    if not e.startswith("/"):
+        cwd = CTX.get("cwd")
+        if not cwd:
+            return None if lenient_rel else "the relative path %s with the working directory unknown" % t
+        e = os.path.join(cwd, e)
+    n = norm(e)
+    if n == "/":
+        return "the root directory"
+    if any(n == s or n.startswith(s + "/") for s in SCRATCH_TREES + SCRATCH_ABS):
+        return None
+    for s in (trees or SYSTEM_TREES):
+        if n == s or n.startswith(s + "/"):
+            return "%s: a system tree (%s)" % (n, s)
+        if cut is not None and s.startswith(n + "/"):
+            return "%s: the literal part of a pattern, an ancestor of a system tree (%s)" % (n, s)
+    return None
+
+
+_MODE_WORD = re.compile(r"[0-7]{1,4}|[ugoa]*[-+=][rwxXstugo]*(,[ugoa]*[-+=][rwxXstugo]*)*|[\w.-]*(:[\w.-]*)?")
+
+
+def check_system_perms(prog, args):
+    """p408s2: chmod / chown / chgrp of ANYTHING on a system path (`chmod 000 /etc/passwd`, `chmod -w /etc/passwd`, `chmod 000 /etc/$F`), recursive or not. EVERY positional is judged (a `-w` mode is not a positional, so no operand is the mode by position):
+    a mode / owner word never starts with `/` or `~`, and a relative one is the one thing exempted, only while the working directory is unknown and another operand follows."""
+    ops = positionals(args)
+    for i, t in enumerate(ops):
+        why = system_operand(t, OS_TREES, lenient_rel=(i == 0 and len(ops) >= 2 and bool(_MODE_WORD.fullmatch(str(t)))))
+        if why:
+            return R("%s on %s (%s)" % (prog, t, why), "found-perms-system", "found", prog, str(t))
+    return None
+
+
 def check_chmod(args):
     longs, shorts = flags_of(args)
     recursive = "R" in shorts or "--recursive" in longs
@@ -1344,7 +1416,7 @@ def check_chmod(args):
                 return pattern_reason("chmod -R", t)
             if outside_project(t):
                 return R("chmod -R on %s (the previous modes are not recorded anywhere)" % t, "found-chmod-outside", "found", "chmod -R", t)
-    return None
+    return check_system_perms("chmod", args)  # p408s: after the recursive rules, so a recursive ask keeps its own id
 
 
 def outside_project(t):
@@ -1363,7 +1435,7 @@ def check_chown(prog, args, via_xargs):
                 return pattern_reason(prog + " -R", t)
             if outside_project(t):
                 return R("%s -R on %s (the previous owners are not recorded anywhere)" % (prog, t), "found-chown", "found", prog + " -R", t)
-    return None
+    return check_system_perms(prog, args)  # p408s
 
 
 def check_truncate(args, via_xargs):
@@ -1378,14 +1450,177 @@ def check_truncate(args, via_xargs):
     return None
 
 
+def remote_dest_path(w):
+    """p408s: the path part of a scp / rsync operand: `host:/etc/x`, `user@host:/etc/x`, `[::1]:/etc/x`, or None when the word is local."""
+    m = re.match(r"^(?:[^/@:]*@)?(?:\[[^\]]*\]|[^/:]+):(.*)$", str(w), re.S)
+    return m.group(1) if m else None
+
+
+_RSYNC_LONG_FLAGS = frozenset("""--verbose --quiet --no-motd --checksum --archive --recursive --relative --backup --update --inplace --append --append-verify
+--dirs --old-dirs --mkpath --links --copy-links --copy-unsafe-links --safe-links --munge-links --copy-dirlinks --keep-dirlinks --hard-links --perms
+--executability --acls --xattrs --owner --group --devices --copy-devices --write-devices --specials --times --atimes --open-noatime --crtimes
+--omit-dir-times --omit-link-times --super --fake-super --sparse --preallocate --dry-run --whole-file --one-file-system --existing --ignore-existing
+--remove-source-files --delete --delete-before --delete-during --delete-delay --delete-after --delete-excluded --delete-missing-args --ignore-missing-args
+--ignore-errors --force --prune-empty-dirs --numeric-ids --stats --human-readable --progress --partial --itemize-changes --protect-args --secluded-args
+--from0 --cvs-exclude --compress --list-only --8-bit-output --blocking-io --fuzzy --ipv4 --ipv6 --help --version --daemon --no-detach --size-only
+--ignore-times --msgs2stderr --remove-sent-files --trust-sender --fsync""".split())
+# p408s2: long options that take a value (`--exclude x`, `--backup-dir d`): the next word is that value, never an operand. The value of a WRITING one is itself judged as a path.
+_RSYNC_LONG_VALUED = frozenset("""--exclude --exclude-from --include --include-from --files-from --filter --rsh --rsync-path --backup-dir --suffix --link-dest --copy-dest
+--compare-dest --chmod --chown --usermap --groupmap --max-delete --max-size --min-size --block-size --modify-window --temp-dir --partial-dir --log-file
+--log-file-format --out-format --compress-level --compress-choice --skip-compress --bwlimit --timeout --contimeout --port --sockopts --address
+--password-file --info --debug --checksum-choice --checksum-seed --iconv --read-batch --write-batch --only-write-batch --outbuf --stop-after --stop-at
+--time-limit --early-input --protocol --max-alloc --remote-option --copy-as""".split())
+_RSYNC_LONG_WRITES = frozenset(("--backup-dir", "--link-dest", "--copy-dest", "--compare-dest", "--temp-dir", "--partial-dir", "--log-file", "--write-batch", "--only-write-batch"))
+
+
+def copy_operands(prog, args):
+    """p408s4: (operands, written_values, odd, remote_option, dry) of scp / rsync; `dry` is true only for a real `n` flag letter or a standalone `--dry-run`, never an `n` that is an option's value (`-en`, `-Tn`).
+    p408s2: (operands, written_values, odd) of scp / rsync. Short clusters walk letter by letter with the client's own valued table; a long option is matched against the
+    table (rsync) or is `odd` (scp has none): an unknown long option or a URI / daemon operand makes the caller ask."""
+    valued = _REMOTE_VALUED.get(prog, "")
+    ops, writes, odd, i, dd, ro, dry = [], [], None, 0, False, False, False
+    while i < len(args):
+        a = str(args[i])
+        if dd or a == "-" or not a.startswith("-"):
+            ops.append(a)
+        elif a == "--":
+            dd = True
+        elif a.startswith("--"):
+            name, eq, val = a.partition("=")
+            if prog == "rsync" and name == "--dry-run" and not eq:
+                dry = True
+            if prog == "rsync" and name == "--remote-option":  # p408s3: the remote side's own options (`--log-file=/etc/x`) are not modelled
+                odd = odd or a
+                ro = True
+            elif prog == "rsync" and (name in _RSYNC_LONG_FLAGS or name.startswith("--no-")) and not eq:
+                pass
+            elif prog == "rsync" and name in _RSYNC_LONG_VALUED:
+                if not eq and i + 1 < len(args):
+                    i += 1
+                    val = str(args[i])
+                if name in _RSYNC_LONG_WRITES:
+                    writes.append(val)
+            elif odd is None:
+                odd = a
+        else:
+            j = 1
+            while j < len(a):
+                if prog == "rsync" and a[j] == "M":  # p408s3: -M is --remote-option
+                    odd = odd or a
+                    ro = True
+                if prog == "rsync" and a[j] == "n":
+                    dry = True
+                if a[j] in valued:
+                    if j == len(a) - 1:
+                        i += 1
+                    break
+                j += 1
+        i += 1
+    for o in ops:
+        if re.match(r"^(scp|sftp|rsync|ssh)://", o, re.I) or (prog == "rsync" and "::" in o):
+            odd = odd or o
+    return ops, writes, odd, ro, dry
+
+
+def check_copy_dest(prog, args):
+    """p408s2: scp / rsync writing onto a system path, locally or on the remote (`scp x host:/etc/passwd`, `rsync -a x/ /etc/`). Blunt: EVERY operand after the first is a possible destination
+    (an option's separate value, a second source, the real destination), the values of the writing long options are judged too, a URI operand (`scp://`, `sftp://`, `rsync://`, `host::module`)
+    or an unknown long option asks without being modelled."""
+    ops, writes, odd, _ro, _dry = copy_operands(prog, args)
+    if odd is not None:
+        return R("%s with %s (a form the guard does not model: URI operand or unknown long option)" % (prog, odd), "found-copy-system", "found", prog, odd)
+    for d in writes + ops[1:]:
+        rp = remote_dest_path(d)
+        why = system_operand(d if rp is None else rp, remote=rp is not None)
+        if why:
+            return R("%s onto %s (%s)" % (prog, d, why), "found-copy-system", "found", prog, d)
+    return None
+
+
+_LN_LONGS = ("--symbolic", "--force", "--interactive", "--backup", "--suffix", "--target-directory", "--no-target-directory", "--logical", "--physical",
+             "--relative", "--no-dereference", "--directory", "--verbose", "--help", "--version")
+
+
+def ln_long(name):
+    """p408s2: the ln long option `name` (GNU getopt: the exact name, else the one unambiguous prefix), or None when it is unknown or ambiguous."""
+    if name in _LN_LONGS:
+        return name
+    hits = [o for o in _LN_LONGS if len(name) > 2 and o.startswith(name)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def check_ln(args):
+    """p408s: a FORCED link (`ln -sf`, `-f`, `--force`, any unambiguous abbreviation of it) replaces whatever is at the link name; on a system path it asks. The link name is the last operand, or the -t / --target-directory value.
+    p408s2: an unknown or ambiguous long option asks; a link name is judged like every other operand (expansions, relative, literal prefix)."""
+    ops, tdir, force, i, dd = [], None, False, 0, False
+    while i < len(args):
+        a = str(args[i])
+        if dd or a == "-" or not a.startswith("-"):
+            ops.append(a)
+        elif a == "--":
+            dd = True
+        elif a.startswith("--"):
+            name, eq, val = a.partition("=")
+            full = ln_long(name)
+            if full is None:
+                return R("ln with %s (an option the guard does not model)" % a, "found-ln-system", "found", "ln", a)
+            if full == "--force":
+                force = True
+            elif full == "--target-directory":
+                if eq:
+                    tdir = val
+                elif i + 1 < len(args):
+                    tdir = str(args[i + 1])
+                    i += 1
+            elif full == "--suffix" and not eq:
+                i += 1
+        else:
+            for j in range(1, len(a)):
+                if a[j] in "fF":  # p408s3: BSD / macOS -F is force-replace of a directory
+                    force = True
+                elif a[j] == "t":
+                    if j == len(a) - 1 and i + 1 < len(args):
+                        tdir = str(args[i + 1])
+                        i += 1
+                    else:
+                        tdir = a[j + 1:]
+                    break
+                elif a[j] == "S":
+                    if j == len(a) - 1:
+                        i += 1
+                    break
+        i += 1
+    d = tdir if tdir is not None else (ops[-1] if len(ops) >= 2 else None)
+    if d is None and len(ops) == 1:  # p408s4: `ln -sf /x` creates ./x in the working directory
+        d = "./" + (os.path.basename(str(ops[0]).rstrip("/")) or ".")
+    why = system_operand(d, lenient_rel=not force, lenient_exp=not force) if d is not None else None  # p408s3: without force the link is still a NEW file in a system tree
+    if why:
+        return R("ln onto %s (%s: %s)" % (d, "replaces it" if force else "creates a file in a system tree", why), "found-ln-system", "found", "ln", d)
+    return None
+
+
+_FIND_WRITERS = ("-fprint", "-fprint0", "-fprintf", "-fls")
+
+
+def check_find_writers(args):
+    """p408s: find actions that open the named file for writing and truncate it."""
+    for a in args:
+        if str(a) in _FIND_WRITERS:
+            return R("find %s (truncates and writes the named file)" % a, "found-find-fprint", "found", "find " + str(a), "")
+    return None
+
+
 def check_rsync(args):
     longs, shorts = flags_of(args)
-    if "n" in shorts or "--dry-run" in longs:
+    _ops, _writes, _odd, ro, dry = copy_operands("rsync", args)
+    if ro:  # p408s4: the remote side's own options run even in a dry run: asked before the dry-run exemption
+        return R("rsync with -M / --remote-option (the remote side's own options are not modelled)", "found-copy-system", "found", "rsync", _odd or "")
+    if dry:  # p408s4: a real `n` flag letter or a standalone --dry-run, not an `n` that is an option value
         return None
     for lf in sorted(longs):
         if lf.startswith("--del") or lf in ("--remove-source-files", "--remove-sent-files"):
             return R("rsync %s (deletes files on the destination or the source)" % lf, "found-rsync-delete", "found", "rsync " + lf, tgt(args))
-    return None
+    return check_copy_dest("rsync", args)  # p408s: after the delete rules, so a delete ask keeps its own reason
 
 
 # ---------------------------------------------------------------- cloud, orchestration, disk, database, system rules
@@ -1632,13 +1867,36 @@ def delete_unjudged(text, words):
     return None
 
 
+SQL_COMMENT_BLOCK = re.compile(r"/\*.*?(?:\*/|\Z)", re.S)
+SQL_COMMENT_DASH = re.compile(r"--[^\n]*")
+SQL_COMMENT_HASH = re.compile(r"#[^\n]*")
+
+
+def sql_variants(t):
+    """p408s: the text as the server reads it once its comments are gone (`DROP/**/TABLE x`, `DROP -- c` + newline + `TABLE x`, mysql `#`): a comment is whitespace, so the keywords touch. The raw text is judged too (a variant only ADDS asks)."""
+    a = SQL_COMMENT_DASH.sub(" ", SQL_COMMENT_BLOCK.sub(" ", t))
+    return (t, a, SQL_COMMENT_HASH.sub(" ", a), SQL_COMMENT_HASH.sub(" ", SQL_COMMENT_BLOCK.sub(" ", t)))
+
+
+SQL_COMMENT_MARK = re.compile(r"/\*|--|#")
+SQL_VERB_ANY = re.compile(r"\b(DROP|TRUNCATE|DELETE|ALTER)\b", re.I)
+
+
+def sql_comment_verb(text, words):
+    """p408s2: BLUNT. A payload with a comment marker (`/*`, `--`, `#`) AND a DROP / TRUNCATE / DELETE / ALTER word anywhere asks: stripping comments by regex is a parser the guard cannot get right (quotes, nested comments, MySQL's executable `/*! ... */`, `#`)."""
+    blob = "\n".join([text] + [str(w) for w in words])
+    return bool(SQL_COMMENT_MARK.search(blob) and SQL_VERB_ANY.search(blob))
+
+
 def sql_destructive(text, words=()):
     """DROP / TRUNCATE / FLUSH / dropDatabase, or a DELETE FROM with no WHERE (or a WHERE that is always true)."""
-    if SQL_RE.search(text) or any(SQL_RE.search(re.sub(r"^-[ce](?=[^-])", "", w)) for w in words):
+    if any(SQL_RE.search(v) for v in sql_variants(text)) or any(SQL_RE.search(v) for w in words for v in sql_variants(re.sub(r"^-[ce](?=[^-])", "", w))):
         return R("destructive SQL (DROP/TRUNCATE) through a database client", "found-sql-drop", "found", "DROP / TRUNCATE through a database client")
     hit = delete_unjudged(text, words)
     if hit:
         return R("DELETE FROM with no WHERE through a database client (every row goes)", "found-sql-delete", "found", "DELETE without WHERE through a database client", hit)
+    if sql_comment_verb(text, words):  # p408s2: last, so a DROP or a DELETE the other rules read keeps its own id
+        return R("destructive SQL word beside a comment marker through a database client (comments are not parsed)", "found-sql-drop", "found", "DROP / TRUNCATE through a database client")
     return None
 
 
@@ -2020,6 +2278,12 @@ def check_program_base(argv, cwd, via_xargs, assigned):
         if p[:1] == ["destroy"] or "-destroy" in args or "--destroy" in args or p[:2] == ["run-all", "destroy"]:
             return R("%s destroy" % prog, "found-iac-destroy", "found", prog + " destroy", "")
         return None
+    if prog == "find":
+        return check_find_writers(args)
+    if prog == "ln":
+        return check_ln(args)
+    if prog == "scp":
+        return check_copy_dest("scp", args)
     if prog == "chmod":
         return check_chmod(args)
     if prog in ("chown", "chgrp"):

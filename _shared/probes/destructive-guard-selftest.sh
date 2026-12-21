@@ -2303,11 +2303,12 @@ echo h | xargs sftp
 echo h | xargs -J% ssh % uptime
 echo p | xargs kill
 echo p | xargs wsl rm -rf
+scp a h:$P
+rsync -a x host:$P
 """.strip().split("\n")
 allows = r"""scp ./$F h:b
-scp a h:$P
+scp a h:dir/$P
 rsync ./$X h:y
-rsync -a x host:$P
 rsync -a ./$F h:y
 rsync -a src/ h:dst/
 sftp host
@@ -2877,6 +2878,417 @@ n34=$(printf '%s\n' "$fail34" | grep -c '^OK ')
 if ! printf '%s\n' "$fail34" | grep -q '^BAD\|Traceback' && (( n34 == 54 )); then
   pass=$((pass+n34)); echo "  ok    p408r2 review of p408r: a quoted variable judged both ways (one word and split), shell bundle / -c - / pending-value / fish repeated -c, strace / ltrace tables and the program-value backstop, a quoted << word: $n34 cases (14 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408r2 ($n34 ok): $(printf '%s\n' "$fail34" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
+# p408s: target forms the first rules missed (SQL comments between keywords, podman --all removals, find's file-writing actions, forced links and
+# permission changes on system paths, scp / rsync onto a system path). Each group: its asks, its controls, and a mutation that turns it silent.
+fail35=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1], sys.argv[2]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg35_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg35_m%d" % k[0])
+SQLCMDS = ["psql -c 'DROP/**/TABLE x'", "psql -c 'DROP/**/DATABASE x'", "psql -c 'TRUNCATE/**/x'", "psql -c 'DROP /* a */ TABLE x'", "mysql -e 'DROP/**/TABLE x'", "psql -c 'drop/**/table x'"]
+muts = [
+    ([('    return (t, a, SQL_COMMENT_HASH.sub(" ", a), SQL_COMMENT_HASH.sub(" ", SQL_COMMENT_BLOCK.sub(" ", t)))', '    return (t,)'), ('    if sql_comment_verb(text, words):  # p408s2', '    if False:  # p408s2')], SQLCMDS),
+    ([('        if all_opt and raw[k] in ("rm", "rmi", "remove", "kill"):', '        if False:'), ('        if not rest and ("a" in shorts or "--all" in longs):', '        if False:')], ["podman rm -af", "podman rm --all --force", "podman rm -fa", "podman rmi -a", "podman volume rm -a", "podman pod rm --all"]),
+    ([('        if str(a) in _FIND_WRITERS:', '        if False:')], ["find . -fprint out", "find . -fprint0 out", "find . -fprintf out %p", "find . -fls out"]),
+    ([('    why = system_operand(d, lenient_rel=not force, lenient_exp=not force) if d is not None else None', '    why = None')], ["ln -sf a /etc/passwd", "ln -sfn a /etc/passwd", "ln -s -f a /etc/passwd", "ln -f a /etc/passwd", "ln --force a /etc/passwd"]),
+    ([('    return check_system_perms("chmod", args)  # p408s: after the recursive rules, so a recursive ask keeps its own id', '    return None')], ["chmod 000 /etc/passwd", "chmod 000 /usr/bin/ls", "chmod 4777 /bin/sh"]),
+    ([('    return check_system_perms(prog, args)  # p408s', '    return None')], ["chown nobody /etc/passwd", "chgrp x /etc/shadow"]),
+    ([('        why = system_operand(d if rp is None else rp, remote=rp is not None)', '        why = None')], ["scp x host:/etc/passwd", "scp host:/etc/passwd /etc/passwd", "rsync -a x/ /etc/"]),
+    ([('    return check_copy_dest("rsync", args)  # p408s: after the delete rules, so a delete ask keeps its own reason', '    return None')], ["rsync -a x/ /etc/"]),
+]
+for pairs, cmds in muts:
+    m = mutant(*pairs)
+    n = sum(1 for c in cmds if m.decide(c, P) is None)
+    print("%s mutation %s turns %d row(s) silent" % ("OK" if n else "BAD", pairs[0][0].strip()[:40], n))
+asks = SQLCMDS + [r"""psql -c $'DROP -- c\nTABLE x'""", r"""mysql -e $'DROP # c\nTABLE x'"""] + r"""
+podman rm -af
+podman rm --all --force
+podman rm -fa
+podman rm -a
+podman rmi --all
+podman volume rm --all
+podman pod rm -a
+find . -name x -fprint out
+find . -fprint0 out
+find . -fprintf out %p
+find / -fls /etc/passwd
+ln -sf a /etc/passwd
+ln -sfn a /etc/passwd
+ln -s -f a /etc/passwd
+ln -f a /etc/passwd
+ln --force a /etc/passwd
+ln -sft /etc a
+chmod 000 /etc/passwd
+chmod 000 /usr/bin/ls
+chown nobody /etc/passwd
+chmod 4777 /bin/sh
+chgrp x /etc/shadow
+scp x host:/etc/passwd
+scp host:/etc/passwd /etc/passwd
+scp -P 22 x u@host:/usr/bin/y
+rsync -a x/ /etc/
+rsync -a x/ host:/etc/
+""".strip().split("\n")
+allows = r"""
+ln -s a b
+ln -sf a b
+ln -sf /etc/hosts ./h
+chmod +x ./x.sh
+chmod 644 /tmp/x
+chown me ./x
+find . -name x -print
+psql -c 'SELECT 1 /* x */'
+mysql -e 'SELECT 1 # x'
+podman ps -a
+podman ps --all
+podman rm 0123456789ab
+scp x host:/tmp/y
+scp host:/etc/passwd ./x
+rsync -a x/ ./y/
+rsync -a /etc/ ./bk/
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n35=$(printf '%s\n' "$fail35" | grep -c '^OK ')
+if ! printf '%s\n' "$fail35" | grep -q '^BAD\|Traceback' && (( n35 == 59 )); then
+  pass=$((pass+n35)); echo "  ok    p408s target forms: SQL comments between keywords, podman rm/rmi/volume rm/pod rm --all, find -fprint/-fprint0/-fprintf/-fls, forced ln and chmod/chown/chgrp on system paths, scp/rsync onto system paths, controls allowed: $n35 cases (8 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408s ($n35 ok): $(printf '%s\n' "$fail35" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
+# p408s2: a review of p408s found six parser differentials; each is closed bluntly (fail closed). Each group: its asks, its controls, and a mutation that turns it silent.
+fail36=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1], sys.argv[2]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg36_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg36_m%d" % k[0])
+muts = [
+    ([('    for i, t in enumerate(ops):\n        why = system_operand(t, OS_TREES', '    for i, t in enumerate(ops[1:]):\n        why = system_operand(t, OS_TREES')], ["chmod -w /etc/passwd", "chmod -x /usr/bin/ls", "chmod -R -w /etc/passwd", "chmod -w /System/x"], P),
+    ([('    for d in writes + ops[1:]:', '    for d in ops[-1:]:')], ["rsync --backup-dir /etc a b", "rsync a /etc/hosts ./b", "rsync --log-file /etc/x a b", "rsync a b --backup-dir=/usr/lib"], P),
+    ([('            elif odd is None:\n                odd = a\n        else:\n            j = 1', '            elif False:\n                odd = a\n        else:\n            j = 1')], ["rsync --frobnicate a b", "rsync --excl x a b", "scp --frob a b"], P),
+    ([("re.match(r\"^(scp|sftp|rsync|ssh)://\", o, re.I)", "re.match(r\"^(NOPE)://\", o, re.I)")], ["scp x scp://host//etc/passwd", "scp x scp://host/%2Fetc/passwd", "rsync x rsync://host/mod/etc/", "scp x sftp://host/tmp/x"], P),
+    ([('(prog == "rsync" and "::" in o)', 'False')], ["rsync -a x host::mod/etc", "rsync host::mod/etc ./x"], P),
+    ([('    return bool(SQL_COMMENT_MARK.search(blob) and SQL_VERB_ANY.search(blob))', '    return False')], ["psql -c 'DROP /* /* a */ */ TABLE x'", "psql -c 'ALTER /* c */ ROLE x NOLOGIN'", "mysql -e 'ALTER USER x # c'", "psql -c 'ALTER TABLE t /* c */ ADD COLUMN y int'"], P),
+    ([('    if (e.startswith(("$", "`")) or (e.startswith("~") and e != "~" and not (remote and e.startswith("~/")))) and not lenient_exp:', '    if False:')], ["ln -sf a $D/passwd", "chmod 000 \"$P\"", "rsync -a x/ ~root/"], P),
+    ([('    if cut is not None:\n        e = e[:e.rfind', '    if cut is not None:\n        return None\n        e = e[:e.rfind')], ["ln -sf a /etc/$F", "chmod 000 /etc/$F", "scp x host:/etc/$F", "rsync -a x/ /etc/*", "chmod 000 /e*/passwd"], P),
+    ([('            return None if lenient_rel else "the relative path %s with the working directory unknown" % t', '            return None')], ["cd /etc && chmod 000 passwd", "cd /etc && ln -sf a passwd", "cd /etc && rsync -a x/ passwd"], P),
+    ([('        e = os.path.join(cwd, e)\n    n = norm(e)', '        return None\n    n = norm(e)')], [("chmod 000 passwd", "/etc"), ("ln -sf a passwd", "/etc"), ("rsync -a x/ ../../../etc/", "/Users/x/proj"), ("chmod 000 ../../../etc/passwd", "/Users/x/proj")], None),
+    ([('    return hits[0] if len(hits) == 1 else None', '    return None'), ('            if full is None:\n                return R("ln with', '            if False:\n                return R("ln with')], ["ln --forc a $D/passwd", "ln --fo a $D/passwd", "ln -f --t $D a", "ln --force --target-d $D a"], P),
+    ([('            if full is None:\n                return R("ln with', '            if False:\n                return R("ln with')], ["ln --frobnicate a b", "ln -s --s a b", "ln --no a b"], P),
+]
+for pairs, cmds, cwd in muts:
+    m = mutant(*pairs)
+    n = sum(1 for c in cmds if (m.decide(c[0], c[1]) if isinstance(c, tuple) else m.decide(c, cwd)) is None)
+    print("%s mutation %s turns %d of %d row(s) silent" % ("OK" if n == len(cmds) else "BAD", pairs[0][0].strip()[:40], n, len(cmds)))
+asks = r"""
+chmod -w /etc/passwd
+chmod -x /usr/bin/ls
+chmod -R -w /etc/passwd
+chown -h me /etc/passwd
+chmod a-w /System/x
+chmod 000 /etc/$F
+chmod 000 "$P"
+chmod 000 $P
+chmod 000 /e*/passwd
+chmod 000 /etc/*
+chown me $D/x
+cd /etc && chmod 000 passwd
+cd /etc && chmod -w passwd
+rsync --backup-dir /etc a b
+rsync a /etc/hosts ./b
+rsync --log-file /etc/x a b
+rsync a b --backup-dir=/usr/lib
+rsync --exclude x a /etc/
+rsync a /etc/ --exclude x
+rsync --rsh cmd a /etc/
+rsync --frobnicate a b
+rsync --excl x a b
+rsync -a x/ /etc/*
+rsync -a x/ ~root/
+scp --frob a b
+scp x scp://host//etc/passwd
+scp x scp://host/%2Fetc/passwd
+scp x sftp://host/tmp/x
+rsync x rsync://host/mod/etc/
+rsync -a x host::mod/etc
+scp x host:/etc/$F
+scp x host:/etc/passwd
+ln -sf a /etc/$F
+ln -sf a $D/passwd
+ln -sf a /etc/passwd
+ln -s a /etc/x
+ln --forc a /etc/passwd
+ln --fo a /etc/passwd
+ln -f --target-dir=/etc a
+ln -f --t /etc a
+ln --force --target-d /etc a
+ln --forc a $D/passwd
+ln --fo a $D/passwd
+ln -f --target-dir=$D a
+ln -f --t $D a
+ln --force --target-d $D a
+ln --frobnicate a b
+ln -s --s a b
+ln --no a b
+cd /etc && ln -sf a passwd
+cd /etc && rsync -a x/ passwd
+mysql -e '/*!50000 DROP TABLE x */'
+psql -c 'SELECT 1; /* x */ DROP TABLE y'
+psql -c $'SELECT \'--\'; DROP TABLE x'
+psql -c 'DROP /* /* a */ */ TABLE x'
+mysql -e 'DELETE FROM t WHERE id = 1 # x'
+psql -c 'ALTER TABLE t /* c */ ADD COLUMN y int'
+psql -c 'DELETE FROM t WHERE id = 1 -- x'
+mysql -e 'select 1 # x; TRUNCATE y'
+psql -c 'ALTER /* c */ ROLE x NOLOGIN'
+mysql -e 'ALTER USER x # c'
+""".strip().split("\n")
+asks_cwd = [("chmod 000 passwd", "/etc"), ("ln -sf a passwd", "/etc"), ("rsync -a x/ ../../../etc/", "/Users/x/proj"), ("chmod 000 ../../../etc/passwd", "/Users/x/proj")]
+allows = r"""
+chmod +x ./x.sh
+chmod -R u+w ./build
+chmod -w ./x
+chmod 000 ./build/$F
+chmod 644 /tmp/x
+chmod 644 /tmp/$F
+chmod 755 /var/www/x
+chown me ./x
+ln -s a b
+ln -sf a b
+ln -sf a ./b/$F
+ln --force a ./b
+ln --forc a ./b
+ln -f --t ./d a
+rsync -a src/ dst/
+rsync -a --exclude x src/ dst/
+rsync -a --backup-dir ./bk src/ dst/
+rsync -a --rsh ssh /etc/ ./bk/
+rsync -a /etc/ ./bk/
+rsync -a src/ host:dst/
+scp a h:b
+scp host:/etc/passwd ./x
+scp x host:/tmp/y
+psql -c 'SELECT 1'
+psql -c 'SELECT 1 /* x */'
+mysql -e 'SELECT 1 # x'
+psql -c 'SELECT 1 -- x'
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c, cwd in asks_cwd:
+    print("%s expected ask (cwd %s): %s" % ("OK" if good.decide(c, cwd) is not None else "BAD", cwd, c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n36=$(printf '%s\n' "$fail36" | grep -c '^OK ')
+if ! printf '%s\n' "$fail36" | grep -q '^BAD\|Traceback' && (( n36 == 104 )); then
+  pass=$((pass+n36)); echo "  ok    p408s2 parser differentials: chmod / chown / chgrp judge every positional (dash modes), rsync / scp judge every operand after the first and ask on unknown long options and URI forms, SQL comment marker beside DROP / TRUNCATE / DELETE / ALTER asks, run-time operands judged by literal prefix / expansion start / cwd, ln long options by unambiguous prefix: $n36 cases (12 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408s2 ($n36 ok): $(printf '%s\n' "$fail36" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
+# p408s3: a second review of p408s found the literal-prefix judge cut an operand at its first non-literal character and never asked about the ones it could not read: brace lists and extglobs,
+# a cut prefix that is an ANCESTOR of a system tree, a remote path that climbs out of the remote home, BSD `ln -F`, rsync's remote-option, a remote path that starts with an expansion,
+# and an unforced `ln` creating a file in a system tree. Each is closed bluntly (fail closed): its asks, its controls, a mutation that turns it silent.
+fail37=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1], sys.argv[2]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg37_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg37_m%d" % k[0])
+muts = [
+    ([('    if unresolved_pattern(re.sub(r"\\$\\{[^}]*\\}", "", e)):', '    if False:')], ["chmod 000 {/etc,/x}/passwd", "scp x h:{/etc,/tmp}/passwd", "ln -sf a {/etc,/x}/passwd", "rsync -a x/ ./{/etc,/x}/"]),
+    ([('        if cut is not None and s.startswith(n + "/"):', '        if False:')], ["chmod 000 /private/e*/passwd", "rsync -a x/ /private/e*", "ln -sf a /private/e?c"]),
+    ([('        return "the remote path %s climbs above its start" % t if np == ".." or np.startswith("../") else None', '        return None')], ["scp x h:../../etc/passwd", "scp x h:~/../../etc/passwd", "rsync -a x host:../../x", "scp x h:a/../../b"]),
+    ([('if a[j] in "fF":', 'if a[j] == "f":')], ["ln -F a $D/passwd", "ln -sF a $D/passwd"]),
+    ([('                if prog == "rsync" and a[j] == "M":', '                if False:'), ('            if prog == "rsync" and name == "--remote-option":', '            if False:')], ["rsync -a -M --log-file=/etc/x x host:y", "rsync -aM x a h:b", "rsync --remote-option=--log-file=/etc/x x host:y", "rsync --remote-option --log-file=/etc/x x host:y"]),
+    ([('and not lenient_exp:', 'and not lenient_exp and not remote:')], ["scp a h:$P", "rsync -a x host:$P", "scp a user@h:$P/x"]),
+    ([('    why = system_operand(d, lenient_rel=not force', '    why = None if not force else system_operand(d, lenient_rel=not force')], ["ln -s a /etc/x", "ln --t /etc a", "ln --target-directory=/etc a", "ln a /usr/lib/libx"]),
+]
+for pairs, cmds in muts:
+    m = mutant(*pairs)
+    n = sum(1 for c in cmds if m.decide(c, P) is None)
+    print("%s mutation %s turns %d of %d row(s) silent" % ("OK" if n == len(cmds) else "BAD", pairs[0][0].strip()[:40], n, len(cmds)))
+asks = r"""
+chmod 000 {/etc,/x}/passwd
+ln -sf a /e{t,x}c/passwd
+ln -sf a {/etc,/x}/passwd
+scp x h:{/etc,/tmp}/passwd
+rsync -a x/ ./{/etc,/x}/
+chmod 000 /e*/passwd
+chmod 000 /private/e*/passwd
+rsync -a x/ /private/e*
+ln -sf a /private/e?c
+scp x h:../../etc/passwd
+scp x h:~/../../etc/passwd
+rsync -a x host:../../x
+scp x h:a/../../b
+ln -F a /etc/passwd
+ln -sF a /etc/passwd
+ln -F a $D/passwd
+ln -sF a $D/passwd
+rsync -a -M --log-file=/etc/x x host:y
+rsync -aM x a h:b
+rsync --remote-option=--log-file=/etc/x x host:y
+rsync --remote-option --log-file=/etc/x x host:y
+scp a h:$P
+rsync -a x host:$P
+scp a user@h:$P/x
+ln -s a /etc/x
+ln --t /etc a
+ln --target-directory=/etc a
+ln a /usr/lib/libx
+""".strip().split("\n")
+allows = r"""
+scp x h:b
+scp x h:~/b
+scp x h:a/../b
+scp a h:dir/$P
+rsync -a x host:y
+rsync -a -e ssh x host:y
+chmod 644 /tmp/x
+chmod 644 /var/www/x
+ln -s a b
+ln -s a ./b
+ln -s a $D/x
+ln -sf a ./b/$F
+ln -s a /tmp/x
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n37=$(printf '%s\n' "$fail37" | grep -c '^OK ')
+if ! printf '%s\n' "$fail37" | grep -q '^BAD\|Traceback' && (( n37 == 48 )); then
+  pass=$((pass+n37)); echo "  ok    p408s3 literal-prefix judge fails closed: brace / extglob operands, a cut prefix that is an ancestor of a system tree, remote paths that climb or start with an expansion, ln -F, rsync -M / --remote-option, unforced ln into a system tree: $n37 cases (7 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408s3 ($n37 ok): $(printf '%s\n' "$fail37" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
+# p408s4: a third review of p408s: a `..` in the part the literal-prefix cut discards (`/tmp/$X/../../etc`) climbed out of the judged prefix unseen, rsync's dry-run exemption fired on an `n` that was an option VALUE
+# (`-Bn`, `-Tn`, `-fn`, `--exclude --dry-run`) and ahead of the -M / --remote-option ask, and a single-operand `ln -sf /x` (creates ./x in the working directory) was never judged. Fail closed on each.
+fail38=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1], sys.argv[2]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg38_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg38_m%d" % k[0])
+muts = [
+    ([('    if cut is not None and ".." in e[e.rfind("/", 0, cut) + 1:].split("/"):', '    if False:')], P, ["chmod 000 /tmp/$X/../../etc/passwd", "ln -sf a /tmp/*/../../etc/passwd", "scp x h:dir/$P/../../etc/passwd", "rsync -a x/ /Users/x/proj/.scratch/$X/../../../../etc/"]),
+    ([('    if ro:  # p408s4', '    if False:  # p408s4')], P, ["rsync -n -aM x a h:b", "rsync -n -a --remote-option=--log-file=/etc/x x h:y", "rsync --dry-run --remote-option --log-file=/etc/x x h:y"]),
+    ([('    if dry:  # p408s4', '    if "n" in shorts or "--dry-run" in longs:  # p408s4')], P, ["rsync -Bn --delete x/ y/", "rsync -Tn --delete x/ /etc/", "rsync -fn --delete x/ y/", "rsync -a --dry-run=x --delete x/ y/", "rsync -a --exclude --dry-run --delete x/ y/"]),
+    ([('    if d is None and len(ops) == 1:', '    if False:')], "/etc", ["ln -sf /x", "ln -s /x/y", "ln -sf /x/"]),
+]
+for pairs, cwd, cmds in muts:
+    m = mutant(*pairs)
+    n = sum(1 for c in cmds if m.decide(c, cwd) is None)
+    print("%s mutation %s turns %d of %d row(s) silent" % ("OK" if n == len(cmds) else "BAD", pairs[0][0].strip()[:40], n, len(cmds)))
+asks = r"""
+chmod 000 /tmp/$X/../../etc/passwd
+ln -sf a /tmp/*/../../etc/passwd
+chmod 000 /Users/x/proj/.scratch/$X/../../../../etc/passwd
+rsync -a x/ /Users/x/proj/.scratch/$X/../../../../etc/
+scp x h:dir/$P/../../etc/passwd
+scp x h:/tmp/$P/../../etc/passwd
+rsync -a x host:d/*/../../../x
+rsync -M -n x h:y
+rsync -n -aM x a h:b
+rsync -n -a --remote-option=--log-file=/etc/x x h:y
+rsync --dry-run --remote-option --log-file=/etc/x x h:y
+rsync -Bn --delete x/ y/
+rsync -Tn --delete x/ /etc/
+rsync -fn --delete x/ y/
+rsync -a --dry-run=x --delete x/ y/
+rsync -a --exclude --dry-run --delete x/ y/
+rsync -a -e n --delete x/ y/
+""".strip().split("\n")
+allows = r"""
+rsync -n -a src/ dst/
+rsync -a -n --delete src/ dst/
+rsync --dry-run -a src/ dst/
+rsync -an src/ dst/
+ln -s ../a b
+ln -s a b
+chmod 644 ./x/../y
+chmod 644 /tmp/$X/y
+scp a h:dir/$P/x
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+for c in ["ln -sf /x", "ln -s /x/y", "ln -sf /x/"]:
+    print("%s expected ask in /etc: %s" % ("OK" if good.decide(c, "/etc") is not None else "BAD", c))
+for c in ["ln -sf /x", "ln -sf /x/y", "ln -t d /x"]:
+    print("%s expected allow in the project: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+for c in ["cd /etc && ln -sf /x"]:
+    print("%s expected ask after cd: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+PY
+)
+n38=$(printf '%s\n' "$fail38" | grep -c '^OK ')
+if ! printf '%s\n' "$fail38" | grep -q '^BAD\|Traceback' && (( n38 == 37 )); then
+  pass=$((pass+n38)); echo "  ok    p408s4 literal-prefix ..: a .. after the cut asks (local, scratch, remote), rsync dry-run only by a real n flag or standalone --dry-run and -M / --remote-option asked before it, single-operand ln judged as ./basename: $n38 cases (4 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408s4 ($n38 ok): $(printf '%s\n' "$fail38" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
