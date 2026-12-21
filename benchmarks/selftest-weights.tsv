@@ -54,7 +54,16 @@ _shared/probes/tests/probe-self-gate-selftest.sh	1
 scripts/tests/actionlint-pin-check-selftest.sh	1
 scripts/tests/citation-check-selftest.sh	3
 scripts/tests/own-workflow-pins-selftest.sh	1
-scripts/tests/artifact-secret-scan-selftest.sh	1
+scripts/tests/artifact-secret-scan-archive-selftest.sh	22
+scripts/tests/artifact-secret-scan-caps-selftest.sh	37
+scripts/tests/artifact-secret-scan-precision-selftest.sh	23
+scripts/tests/artifact-secret-scan-recall2-selftest.sh	29
+scripts/tests/artifact-secret-scan-recall3-selftest.sh	8
+scripts/tests/artifact-secret-scan-recall4-selftest.sh	30
+scripts/tests/artifact-secret-scan-recall5-selftest.sh	5
+scripts/tests/artifact-secret-scan-recall6-selftest.sh	6
+scripts/tests/artifact-secret-scan-selftest.sh	30
+scripts/tests/artifact-secret-scan-slow-selftest.sh	21
 scripts/tests/assemble-multi-unit-selftest.sh	16
 scripts/tests/assemble-parity-selftest.sh	34
 scripts/tests/assembled-unit-broker-cache-selftest.sh	27

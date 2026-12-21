@@ -1325,6 +1325,11 @@ jobs:
           file: ${{ runner.temp }}/scaffold/docker/Dockerfile
           push: false
           sbom: true
+          # NO provenance attestation here: max-mode provenance (the default on a public repo) embeds the push event payload
+          # (every commit message of the push) in the archive, so a commit message that merely MENTIONS a token name turned
+          # artifact-secret-scan red on content unrelated to the image (7170f155 vs 29c1ca87, p347). The scanned archive must
+          # depend on the image only; the real attestation is build-attest.yaml's.
+          provenance: false
           tags: svc:proof
           outputs: type=oci,dest=${{ runner.temp }}/svc-image.oci.tar
           cache-from: type=gha,scope=image-scan-${{ hashFiles('prod-new/template/docker/Dockerfile') }}

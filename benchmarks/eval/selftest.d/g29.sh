@@ -10,6 +10,7 @@ cat >"$S29/bin/claude" <<'FAKE'
 #!/usr/bin/env bash
 echo x >>"$(dirname "$0")/../calls"
 echo "7.7.7 (Fake Claude Code)"
+exit "${FAKE_CLAUDE_RC:-0}"
 FAKE
 chmod +x "$S29/bin/claude"
 s29copy() { # <name> -> a copy of the harness lib + report.py under $S29/<name> (mutants edit the copy only)

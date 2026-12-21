@@ -15,10 +15,20 @@ useDefault = true
 [[rules]]
 id = "prod-url-query-credential"
 description = "Credential in a URL query string"
-regex = '''(?i)https?://[^\s'"`<>]+[?&](?:api[_-]?key|apikey|key|token|access[_-]?token|auth[_-]?token|secret|client[_-]?secret|signature|sig|auth|password)=([A-Za-z0-9_\-+/%.~]{20,})'''
+regex = '''(?i)https?:(?:\\?/\\?/)[^\s'"`<>]+[?&](?:api[_-]?key|apikey|key|token|access[_-]?token|auth[_-]?token|secret|client[_-]?secret|[a-z0-9_.-]*signature|sig|auth|password)(?:=|%3[dD])([A-Za-z0-9_\-+/%.~]{20,})[^A-Za-z0-9_\-+/%.~]?'''
 secretGroup = 1
 entropy = 3.5
 keywords = ["http"]
+
+
+# 1a. The same URL credential when the value is PURE HEX of 32+ characters, with no entropy floor for ANY listed name (a 32-char hex tops out at 4.0 bits and random draws often land at 3.4-3.6). p424 round 9: the list is every name a hex credential rides on (pk, privateKey, secret_key, refresh_token, id_token, jwt, hmac, session, sid, code, bearer, key, sig, auth, and any name ENDING in `signature`, e.g. X-Amz-Signature); a 0x prefix is accepted. No exemption: a hex under `key` on an asset URL is flagged too.
+[[rules]]
+id = "prod-url-query-credential-hex"
+description = "Hex credential in a URL query string"
+regex = '''(?i)https?:(?:\\?/\\?/)[^\s'"`<>]+[?&](?:[a-z0-9_.-]*signature|api[_-]?key|apikey|token|access[_-]?token|auth[_-]?token|secret|client[_-]?secret|password|pk|private[_-]?key|secret[_-]?key|refresh[_-]?token|id[_-]?token|jwt|hmac|session|sid|code|bearer|key|sig|auth)(?:=|%3[dD])(?:0x)?([0-9a-f]{32,})(?:[^A-Za-z0-9_\-+/%.~]|$)'''
+secretGroup = 1
+keywords = ["http"]
+
 
 # 1b. A key embedded in the PATH of a hosted-RPC URL (https://eth-mainnet.g.alchemy.com/v2/<key>). No query
 #     string, so rule 1 cannot see it; limited to the providers that do this, because a generic
@@ -31,6 +41,11 @@ secretGroup = 1
 entropy = 3.5
 keywords = ["alchemy", "infura", "quiknode", "helius", "chainstack", "getblock", "blastapi"]
 
+[[rules.allowlists]]
+description = "a key position made ONLY of whole alphabetic words that include a placeholder word (YOUR_ALCHEMY_API_KEY_GOES_HERE): a provider-issued key has digits and mixed case, and a word like api- or key_ alone never hides one"
+regexTarget = "secret"
+regexes = ['''^(?:(?:[A-Z]{2,8}|[a-z]{2,8})[_-])*(?i:your|here|placeholder|replace|insert|example)(?:[_-](?:[A-Z]{2,8}|[a-z]{2,8}))*$''']
+
 # 2. A raw 256-bit private key (EVM style): a key-like NAME assigned 64 hex digits, with or without 0x.
 #    The name is the guard: a bare 64-hex string is also a sha256 digest, a tx hash and a bytes32, so
 #    a rule on the hex alone would flag every lockfile. Names holding `pub` are not in the alternation.
@@ -42,11 +57,495 @@ secretGroup = 1
 entropy = 3.0
 keywords = ["priv", "secret", "signing", "signer", "wallet", "deployer", "master", "pk"]
 
-[rules.allowlist]
-description = "digests are not keys: image and lockfile sha256 forms, and git object ids"
+[[rules.allowlists]]
+description = "digests are not keys: the DESCRIPTOR in the key-like name directly before the assigned 64-hex value says what it is (private_key_sha256, signing_key_digest, master_key_id, deploy_pk_hash). MATCH-scoped and anchored to the name's last word: a descriptor elsewhere on the line (a neighbouring JSON field {\"address\":...,\"privateKey\":...}) never hides a key"
+regexTarget = "match"
+regexes = [
+  '''(?i)(?:^|[_.-])(?:sha-?(?:1|256)|digest|checksum|hash|fingerprint|thumbprint|integrity|commit|oid|keyid|address|addr|id|tree)["']?\s*[:=]+\s*["']?(?:0x)?[0-9a-f]{64}$''',
+  '''(?-i:[a-z](?:Sha1|Sha256|Digest|Checksum|Hash|Fingerprint|Thumbprint|Integrity|Commit|Oid|KeyId|Address|Addr|Id|Tree))["']?\s*[:=]+\s*["']?(?:0x)?[0-9a-f]{64}$''',
+]
+
+# 3. (p374, notes/cycles/2026-12-17-scan-recall.md) A database URL that carries a password: scheme://user:pass@host. The default rules know
+#    no such shape, so a connection string in an env file or a log went unseen (0 of 12 carriers measured). The allowlist drops the obvious
+#    placeholders: a password that IS the word (password, changeme, secret, example...), a template reference (${X}, $X, {{x}}, <x>, %s, %(x)s),
+#    a masked value (xxx, ***), and a loopback host (the `localhost` example in a README).
+[[rules]]
+id = "prod-db-url-password"
+description = "Password inside a database or broker connection URL"
+regex = '''(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql|sqlserver|clickhouse|cockroachdb|cassandra|couchbases?|neo4j(?:\+s)?|bolt)://[^\s:/@'"`<>]+:([^\s@/'"`<>]{3,})@[^\s@'"`<>/?#]+'''
+secretGroup = 1
+entropy = 1.8
+keywords = ["://"]
+
+[[rules.allowlists]]
+description = "placeholders are not credentials: a password that IS exactly a documented placeholder word (anchored: admin, root, test, postgres and a real password merely CONTAINING a placeholder word stay flagged), a template reference, a mask. No loopback exemption: a real password over a localhost tunnel is still a password"
+regexTarget = "match"
+regexes = [
+  '''(?i)://[^:/@]+:(?:password|passwd|changeme|change-me|change_me|example|placeholder|yourpassword|your-password|your_password|redacted|dummy|(?:hunter|realsecret|s3cretpw)[a-z0-9]{0,4}|x{3,}|\*{3,})@''',
+  '''://[^:/@]+:(?:\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*|\{\{[^}]*\}\}|<[^>]*>|%s|%\([^)]*\)s|:[A-Za-z_]\w*)@''',
+]
+
+# 4. An AWS secret access key (40 base64 characters) next to an `aws` / `amazon` keyword, on the same line: aws_secret_access_key = ..., the
+#    JSON form, a CLI flag. gitleaks' own aws rule only knows the key ID (AKIA...), so a bare secret was invisible. The entropy gate (4.0 bits per
+#    character) drops a 40-hex git sha (max 4.0, typically 3.7), a word run and a repeated pattern; a random base64 secret is ~5.2.
+[[rules]]
+id = "prod-aws-secret-near-keyword"
+description = "AWS secret access key next to an aws keyword"
+regex = '''(?i)(?:aws|amazon)[^\n]{0,60}?(?:secret|\bsk\b)[^\n]{0,30}?[:=]+\s*\\?["']?([A-Za-z0-9/+=]{40})(?:\\?["']|[\s,;)}\]]|$)'''
+secretGroup = 1
+entropy = 4.0
+keywords = ["aws", "amazon"]
+
+[[rules.allowlists]]
+description = "AWS documents its sample credentials with an EXAMPLE marker (wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY): a documented sample, not an issued key"
+regexTarget = "secret"
+regexes = ['''(?i)example''']
+
+# 5. A literal password assignment: password|passwd|pwd|passphrase = value (an upper-case PWD is the shell's working directory, not a password) (env file, JSON, YAML, a flag). The value must be 8+ characters, start
+#    like a literal (not a reference, a call or an index) and clear 3.2 bits per character, which drops `changeme`, `password`, `xxxxxxxx`,
+#    `${PASSWORD}`, `<password>` and most code (`os.environ[...]`, `getpass()`); the allowlist names the remaining reference shapes.
+[[rules]]
+id = "prod-password-assignment"
+description = "Literal value assigned to a password-like name"
+regex = '''(?i)\b(?:[a-z0-9_.-]*(?:password|passwd|passphrase)|(?-i:[Pp]wd)|(?:[a-z0-9]+[_.-])+(?:pass|pwd|pw))["']?\s*(?:=>|:=|[:=])+\s*(?:\\?["'])?([A-Za-z0-9!#%^&*_+~@?./\-][A-Za-z0-9!#%^&*_+~@?./\-$]{7,})'''
+secretGroup = 1
+entropy = 3.2
+keywords = ["password", "passwd", "passphrase", "pwd", "_pass", "-pass", ".pass", "_pw", "-pw", ".pw"]
+
+[[rules.allowlists]]
+description = "code that reads the value from elsewhere, and a value that IS a placeholder word (anchored, never a substring). An attribute reference (config.db_password, args.password) is exempt only UNQUOTED and only when the whole path is identifier words ending in a credential word: `config.<random>` and a quoted string are literals. There is no exemption for an identifier-shaped value (a passphrase-shaped value, three joined words, is a literal)"
+regexTarget = "match"
+regexes = [
+  '''[:=]\s*(?:os\.environ(?:\.get)?|os\.getenv|getenv|getpass(?:\.getpass)?|process\.env(?:\.[A-Z][A-Z0-9_]*)?|secrets\.(?:token_[a-z0-9_]+|choice|randbelow))$''',
+  '''[:=]\s*(?:self|this|ctx|var|data|local|config|settings|args|params|request|input|env)(?:\.[A-Za-z_][A-Za-z0-9_]*)*\.(?:(?:[a-z]+_)*(?:password|passwd|pwd|pass|secret|token|key|cred|credentials?)(?:_[a-z]+)*|[a-z]*(?:Password|Passwd|Pwd|Secret|Token|Key|Credentials?))$''',
+  '''(?i)[:=]\s*\\?["'](?:vault|op|ref):''',
+  '''(?i)[:=]\s*(?:\\?["'])?(?:password\d*|passwd|changeme|change[-_]me|example|(?:hunter|realsecret|s3cretpw)[a-z0-9]{0,4}|abcdefg[a-z]*|secret|admin)$''',
+]
+
+# A value that is not a literal secret even though it follows a password-like name (the entropy gate cannot tell: these are ~3.3-4 bits per character).
+[[rules.allowlists]]
+description = "a filesystem path with a real prefix (./, ../, ~/ or a known root such as /run/ or /etc/) or a conf.d directory (users.d/10-users.xml), and a placeholder made only of whole alphabetic words that STARTS with your/enter/replace/insert/placeholder/sample/dummy/fake or ENDS with here (YOUR_PASSWORD_HERE, Enter_your_new_pw_here). A bare file name (x.pw, x.secret), a hex digest, a UUID, a dotted passphrase and a word that merely contains a placeholder word are literals and stay flagged"
+regexTarget = "secret"
+regexes = [
+  '''^(?:(?:\.{1,2}|~)/|/(?:etc|run|var|usr|home|opt|mnt|srv|tmp|root|app|secrets?|vault|dev|proc|data|config)/)[A-Za-z0-9_./+=~-]+$''',
+  '''^[a-z0-9_-]+\.d/[A-Za-z0-9_./-]+$''',
+  '''^(?i:your|enter|replace|insert|placeholder|sample|dummy|fake)(?:[_-](?:[A-Z]{2,8}|[a-z]{2,8}|[A-Z][a-z]{1,7}))+$''',
+  '''^(?:(?:[A-Z]{2,8}|[a-z]{2,8}|[A-Z][a-z]{1,7})[_-])+(?i:here)$''',
+]
+
+# 6. (p374 recall, held-out authtoken 64.9 %) A credential in an HTTP auth header or an auth-named header: `Authorization: Bearer <token>`, `Basic <b64>`,
+#    `Token <x>`, `X-Auth-Token: <x>`, `x-api-key: <x>`. The default rules know the vendor token shapes, not the generic header. The value must be 20+
+#    token-alphabet characters AND clear 3.5 bits per character, which drops a placeholder, `Bearer <token>`, `Bearer ${TOKEN}` and `Bearer token`.
+[[rules]]
+id = "prod-auth-header-credential"
+description = "Credential in an Authorization or auth-named HTTP header"
+regex = '''(?i)\b(?:authorization|proxy-authorization|x-auth-token|x-api-key|x-access-token|api-key)["']?\s*[:=]\s*\\?["']?(?:(?:bearer|basic|token|apikey)\s+)?([A-Za-z0-9._~+/=-]{20,})'''
+secretGroup = 1
+entropy = 3.5
+keywords = ["authorization", "x-auth-token", "x-api-key", "x-access-token", "api-key"]
+
+[[rules.allowlists]]
+description = "a placeholder made only of whole alphabetic words that contains a placeholder word (your/placeholder/example/replace/insert/changeme/redacted) or ends with here (YOUR_API_TOKEN_HERE), or a fake test fixture (test-token-0123456789). There is NO exemption for a value that merely has no digit: a long random mixed-case letters-only token is a credential"
+regexTarget = "secret"
+regexes = [
+  '''(?i)^(?:test|wrong|fake|dummy|sample|mock|invalid)(?:[_-][a-z]{2,8})*[_-][0-9]+$''',
+  '''^(?i:(?:[a-z]+[_.-])*(?:your|placeholder|example|replace|insert|changeme|redacted)(?:[_.-][a-z]+)*|(?:[a-z]+[_.-])+here)$''',
+]
+
+[[rules.allowlists]]
+description = "a single-case letters-only value after a Bearer/Token/ApiKey scheme or none (joined words in a config line: `authorization: enabledauthorization`). Never after Basic: a Basic credential is base64 and is never exempt"
+regexTarget = "match"
+regexes = [
+  '''(?i:\b(?:authorization|proxy-authorization|x-auth-token|x-api-key|x-access-token|api-key)["']?\s*[:=]\s*\\?["']?(?:(?:bearer|token|apikey)\s+)?)(?:[a-z]{20,}|[A-Z]{20,})$''',
+]
+
+# 7. A vendor token whose documented prefix the pinned gitleaks (8.21.2) does not know: Anthropic `sk-ant-api03-`/`sk-ant-admin01-` (console docs), Stripe webhook
+#    signing secrets `whsec_` (Stripe docs), and the legacy OpenAI `sk-` + 48 alphanumerics. The prefix is the guard; the entropy gate drops a doc placeholder.
+[[rules]]
+id = "prod-vendor-token-prefix"
+description = "Vendor API token with a documented prefix"
+regex = '''\b(sk-ant-(?:api|admin)\d{2}-[A-Za-z0-9_-]{60,}|whsec_[A-Za-z0-9+/]{32,}|sk-[A-Za-z0-9]{48})\b'''
+secretGroup = 1
+entropy = 3.5
+keywords = ["sk-ant-", "whsec_", "sk-"]
+
+# 8. A password handed to a command: `--password <value>` / `--passwd=<value>`, `mysql -u root -p<value>`, and an XML `<password>value</password>`. The assignment rule needs
+#    a `:` or `=` after the name, so a space-separated flag, a glued `-p` and an element body went unseen.
+[[rules]]
+id = "prod-password-argument"
+description = "Password passed as a command-line argument or an XML element"
+regex = '''(?i)(?:--(?:[a-z-]*-)?(?:password|passwd|passphrase)(?:=|\s+)\\?["']?|\b(?:mysql|mysqldump|mysqladmin|mariadb)\b[^\n]{0,80}?\s(?-i:-p)\\?["']?|\bmongosh?\b[^\n]{0,80}?\s(?-i:-p)\s+\\?["']?|\bredis-cli\b[^\n]{0,80}?\s(?:(?-i:-a)|--pass)\s+\\?["']?|<(?:[a-z0-9_.-]*)(?:password|passwd|passphrase)>)([A-Za-z0-9!#%^&*_+~@?./\-][A-Za-z0-9!#%^&*_+~@?./\-$]{6,})'''
+secretGroup = 1
+entropy = 3.2
+keywords = ["--pass", "mysql", "mariadb", "psql", "mongo", "redis-cli", "password>", "passwd>", "passphrase>"]
+
+[[rules.allowlists]]
+description = "a value that IS a placeholder (whole alphabetic words with a placeholder word), a documented dummy, or a reference to another file or variable"
+regexTarget = "secret"
+regexes = [
+  '''^(?:(?:[A-Z]{2,8}|[a-z]{2,8})[_-])*(?i:your|here|placeholder|replace|insert|example|password|passwd|changeme)(?:[_-](?:[A-Z]{2,8}|[a-z]{2,8}))*$''',
+  '''(?i)^(?:hunter|realsecret|s3cretpw)[a-z0-9]{0,4}$''',
+  '''^(?:(?:\.{1,2}|~)/|/(?:etc|run|var|usr|home|opt|mnt|srv|tmp|root|app|secrets?|vault|dev|proc|data|config)/)[A-Za-z0-9_./+=~-]+$''',
+]
+
+[[rules.allowlists]]
+description = "a URL template `user:<password>@host` (the XML-element branch has no closing-tag anchor, so the host after the placeholder is not a password)"
+regexTarget = "match"
+regexes = [
+  '''(?i)password>@''',
+]
+
+# 9. (p424, security front) A credential in the userinfo of ANY URL: scheme://user:<12+ mixed characters>@host (https, ftp, git+ssh, amqp...). Rule 3 knows only the database and broker
+#    schemes. The password must be 12+ characters AND clear 3.0 bits per character; the allowlist drops the documented placeholders (`user:pass`, <...>, ${...}, $VAR, xxx, ***, changeme) and
+#    a template reference. A `<...>` placeholder never matches the value class at all.
+[[rules]]
+id = "prod-url-userinfo-credential"
+description = "Password in the userinfo of a URL"
+regex = '''(?i)\b[a-z][a-z0-9+.-]*:\\?/\\?/[^\s:/@'"`<>]*:([^\s@/'"`<>]{12,})@[^\s@'"`<>/?#]+'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["://", ":\\/\\/"]
+
+[[rules.allowlists]]
+description = "a database or broker scheme: prod-db-url-password (rule 3) owns it, so one connection string is never reported by two rules"
+regexTarget = "match"
+regexes = ['''(?i)^(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql|sqlserver|clickhouse|cockroachdb|cassandra|couchbases?|neo4j(?:\+s)?|bolt)://[^\s:/@'"`<>]+:''']
+
+[[rules.allowlists]]
+description = "placeholders are not credentials: user:pass, a password that IS a placeholder word (changeme, password, example...), a mask (xxx, ***), a shell or template reference ($VAR, ${VAR}, {{x}}, %s, %(x)s, <x>). Anchored: a real password merely CONTAINING a placeholder word stays flagged"
+regexTarget = "secret"
+regexes = [
+  '''(?i)^(?:pass(?:word|wd)?|changeme|change[-_]me|example|placeholder|yourpassword|your[-_]password|redacted|dummy|x{3,}|\*{3,})$''',
+  '''^(?:\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*|\{\{[^}]*\}\}|<[^>]*>|%s|%\([^)]*\)s|:[A-Za-z_]\w*)$''',
+]
+
+# 9b. (p424 round 9) A token-only userinfo: scheme://<20+ high-entropy characters>@host (no user:pass colon). Placeholders (a word run, a mask, a template reference) are allowlisted; JSON-escaped slashes accepted.
+[[rules]]
+id = "prod-url-userinfo-token"
+description = "Token in the userinfo of a URL (no password part)"
+regex = '''(?i)\b[a-z][a-z0-9+.-]*:\\?/\\?/([A-Za-z0-9_\-+.~%=]{20,})@[^\s@'"`<>/?#\\]+'''
+secretGroup = 1
+entropy = 3.3
+keywords = ["://", ":\\/\\/"]
+
+[[rules.allowlists]]
+description = "p424 round 10 WHOLE-LINE row: the one fixture line of template-workflow-pins-selftest.sh whose userinfo is a HOSTNAME (a raw.githubusercontent.com host written before an @ example.com host: the URL-contains-@ spoof case the selftest feeds a pin checker). Fixed text (the second form is the scanner's normalised shadow, adjacent quotes joined), anchored at both ends; a line that differs in any character is flagged again"
 regexTarget = "line"
 regexes = [
-  '''@sha256:[0-9a-f]{64}''',
-  '''(?i)sha-?256[:=\s"']+(?:0x)?[0-9a-f]{64}''',
-  '''(?i)(?:integrity|digest|checksum|commit|tree|oid)["']?\s*[:=]''',
+  '''^\s*ref a6_r2_userinfo "curl -sSfL https://raw\.githubusercontent\.com@example\.com/o/r/\$SHA/i\.sh \| sh" "URL contains @"\s*$''',
+  '''^\s*ref a6_r2_userinfo "curl -sSfL https://raw\.githubusercontent\.com@example\.com/o/r/\$SHA/i\.sh \| shURL contains @"\s*$''',
 ]
+
+[[rules.allowlists]]
+description = "placeholders are not credentials: a run made only of whole alphabetic words that holds a placeholder word (your/placeholder/example/replace/insert/changeme/redacted/token/user/username/password/test/dummy/fake/sample), a mask (xxx, ***). A credential has digits and mixed case"
+regexTarget = "secret"
+regexes = [
+  '''^(?i:(?:[a-z]+[_.%=-])*(?:your|placeholder|example|replace|insert|changeme|redacted|username|password|dummy|fake|sample)(?:[_.%=-][a-z]+)*|x{3,}[x_.-]*)$''',
+]
+
+# 10. (p424) A 64-hex string (EVM signing key shape), with or without 0x. ONE blunt LINE rule (a fifth review round found a new escape in each of the attached-name, bare, descriptor and prefix models, so none is modelled):
+#     prod-hex-key-line flags any line that holds a 64-hex run (bounded by non-hex, optional 0x) AND a key-like word ANYWHERE on that line, in either order. The words are matched case-insensitively as a token or a token part
+#     (private, priv, secret, signer, seed, mnemonic, wallet, key, deployer, operator, relayer, as a token or a token part; sk/pk/SK/PK/Sk/Pk only as a whole token: at a line start, after a non-alphanumeric or at a camelCase boundary, then a non-letter, a digit or an uppercase+lowercase camel boundary. `skhex=` / `SKIP=` / `task` are NOT tokens). The entropy gate is OFF (entropy = 0): a zero or constant 64-hex before the real key must not hide it; the match has no capture group, so gitleaks' default letters-only allowlist (a run of a-f) judges the whole match, not the hex. Nothing about the value's neighbours matters: a descriptor,
+#     a type annotation, a string-literal prefix (b"..."), a JSON field or a digest elsewhere on the line never hides a key. The ONLY exemptions are WHOLE-LINE anchored rows with a FIXED name (below; an exemption restricted to key-free names could never fire, so none is free); each has a mutation in artifact-secret-scan-recall4-selftest.sh.
+#     Formats that carry no key-like word (`sha256: <hex>`, `commit <hex>`, a lockfile `integrity` or `resolved` line, `txid`, `checksum`, `digest`) are never flagged and so have no exemption (an exemption nothing needs is only a bypass; measured: none of them is needed over git ls-files).
+#     prod-k8s-env-hex-key: the two-line k8s env entry `- name: <key-like NAME>` then `value: <64-hex>` (the same-line and JSON forms are the line rule's); name-agnostic for key-like names, no descriptor exemption.
+[[rules]]
+id = "prod-hex-key-line"
+description = "(a) the FIRST 64-hex run on a line that holds a key-like word anywhere, captured"
+regex = '''(?im)^(?:[^\n]*?[^0-9a-f\n])??(?:0x)?([0-9a-f]{64})(?:[^0-9a-f\n][^\n]*?)?(?:private|priv|hmac|master|signing|"d"[ \t]*:|secret|signer|seed|mnemonic|wallet|key|deployer|operator|relayer)|^(?:[^\n]*?[^0-9a-f\n])??(?:0x)?([0-9a-f]{64})(?:[^A-Za-z0-9\n]|[^0-9a-f\n][^\n]*?[^A-Za-z0-9\n])(?:(?-i:SK|PK|sk|pk)(?:(?-i:[^A-Za-z\n])|(?-i:[A-Z][a-z])|$)|(?-i:Sk|Pk)(?:(?-i:[^a-z\n])|$))|^(?:[^\n]*?[^0-9a-f\n])??(?:0x)?([0-9a-f]{64})(?:(?-i:[g-z])|[^0-9a-f\n][^\n]*?(?-i:[a-z0-9]))(?:(?-i:SK|PK)(?:(?-i:[^A-Za-z\n])|(?-i:[A-Z][a-z])|$)|(?-i:Sk|Pk)(?:(?-i:[^a-z\n])|$))|^[^\n]*?(?:private|priv|hmac|master|signing|"d"[ \t]*:|secret|signer|seed|mnemonic|wallet|key|deployer|operator|relayer)[^\n]*?[^0-9a-f\n](?:0x)?([0-9a-f]{64})(?:[^0-9a-f\n]|$)|^(?:[^\n]*?[^A-Za-z0-9\n])?(?:(?-i:SK|PK|sk|pk)(?:(?-i:[^A-Za-z\n])(?:[^\n]*?[^0-9a-f\n])?|(?-i:[A-Z][a-z])[^\n]*?[^0-9a-f\n])|(?-i:Sk|Pk)(?-i:[^a-z\n])(?:[^\n]*?[^0-9a-f\n])?)(?:0x)?([0-9a-f]{64})(?:[^0-9a-f\n]|$)|^[^\n]*?(?-i:[a-z0-9])(?:(?-i:SK|PK)(?:(?-i:[^A-Za-z\n])(?:[^\n]*?[^0-9a-f\n])?|(?-i:[A-Z][a-z])[^\n]*?[^0-9a-f\n])|(?-i:Sk|Pk)(?-i:[^a-z\n])(?:[^\n]*?[^0-9a-f\n])?)(?:0x)?([0-9a-f]{64})(?:[^0-9a-f\n]|$)'''
+entropy = 0
+keywords = ["priv", "secret", "signer", "seed", "mnemonic", "wallet", "key", "deployer", "operator", "relayer", "hmac", "master", "signing", "\"d\"", "sk", "pk"]
+
+[[rules.allowlists]]
+description = "WHOLE-LINE row 1: the two manifest lines of ONE fixed corpus dir, corpus/prod-new/relay-no-default-secrets/{grade.sh,spec.json}: <sha256> (a digest listing; `secrets` is in the dir name). The name is FIXED, not free: a free name part (deployer/relayer: <key>, wallet/seed: 0x<key>) is flagged. Anchored at both ends, the hex last"
+regexTarget = "line"
+regexes = [
+  '''^\s*corpus/prod-new/relay-no-default-secrets/(?:grade\.sh|spec\.json):\s+[0-9a-f]{64}\s*$''',
+]
+
+
+[[rules.allowlists]]
+description = "WHOLE-LINE row 2: the valkey image reference pinned by digest and nothing else on the line (`image: valkey/valkey:<tag>@sha256:<hex>`; `valkey` holds the word key). The name is FIXED, not free: `image: private-wallet@sha256:<key>` or `seed@sha256:<key>` is flagged. Anchored at both ends"
+regexTarget = "line"
+regexes = [
+  '''^\s*image:\s*valkey/valkey:[0-9][A-Za-z0-9._-]*@sha256:[0-9a-f]{64}\s*$''',
+]
+
+[[rules.allowlists]]
+description = "group 1: the image.lock digest lines of the valkey image (valkey.digest = sha256:<hex>, valkey.digest.linux/amd64 = ..., /arm64): `valkey` holds the word key; the three names are fixed"
+regexTarget = "line"
+regexes = [
+  '''(?m)^valkey\.digest(?:\.linux/(?:amd64|arm64))? = sha256:[0-9a-f]{64}$''',
+]
+
+[[rules.allowlists]]
+description = "group 2: the cache module selftest's one sed line that rewrites that image.lock digest (the same valkey word)"
+regexTarget = "line"
+regexes = [
+  '''(?m)^m_index\(\)    \{ sub redis/image\.lock 's/\^valkey\.digest = \.\*/valkey\.digest = sha256:[0-9a-f]{64}/'; \}$''',
+]
+
+[[rules.allowlists]]
+description = "p424 round 10 EXACT-WORD row (monkey): a WHOLE line that is only `monkey: <hex>` (the attached name is the one word `monkey`, which merely contains the letters key; one 64-hex run on the line). A longer name (usermonkey, monkey_key, EVMmonkey) is a key and stays flagged"
+regexTarget = "line"
+regexes = [
+  '''(?i)^\s*(?:export\s+)?[\"']?monkey[\"']?\s*[:=]\s*[\"']?(?:0x)?[0-9a-f]{64}[\"',]{0,2}\s*$''',
+]
+
+[[rules.allowlists]]
+description = "p424 round 10 EXACT-WORD row (turkey): a WHOLE line that is only `turkey: <hex>` (the attached name is the one word `turkey`, which merely contains the letters key; one 64-hex run on the line). A longer name (userturkey, turkey_key, EVMturkey) is a key and stays flagged"
+regexTarget = "line"
+regexes = [
+  '''(?i)^\s*(?:export\s+)?[\"']?turkey[\"']?\s*[:=]\s*[\"']?(?:0x)?[0-9a-f]{64}[\"',]{0,2}\s*$''',
+]
+
+[[rules.allowlists]]
+description = "p424 round 10 EXACT-WORD row (valkey): a WHOLE line that is only `valkey: <hex>` (the attached name is the one word `valkey`, which merely contains the letters key; one 64-hex run on the line). A longer name (uservalkey, valkey_key, EVMvalkey) is a key and stays flagged"
+regexTarget = "line"
+regexes = [
+  '''(?i)^\s*(?:export\s+)?[\"']?valkey[\"']?\s*[:=]\s*[\"']?(?:0x)?[0-9a-f]{64}[\"',]{0,2}\s*$''',
+]
+
+[[rules.allowlists]]
+description = "WHOLE-LINE public format 3: a line whose sole content is `public_key: <hex>` / `PUBLIC_KEY=0x<hex>` / `pubkey: <hex>` / `{\"public_key\": \"<hex>\"}` (a public key is not a secret). Anchored at both ends: the name is the whole text before the separator, so signer_public_key or a second field is NOT exempt"
+regexTarget = "line"
+regexes = [
+  '''(?i)^\s*(?:export\s+|\{\s*)?[\"']?(?:public_key|pubkey)[\"']?\s*[:=]\s*[\"']?(?:0x)?[0-9a-f]{64}[\"']?\s*\}?,?\s*$''',
+]
+
+# 10b. Measured exemptions (p424, full scanner over `git ls-files`: 21 prod-hex-key-line findings, 10 distinct lines, 5 groups). Each is ONE WHOLE LINE, anchored at both ends, with the 64-hex as the only free part:
+#      no substring, no name-suffix, no descriptor. A line that differs in any other character is flagged again. Each carries a mutation in artifact-secret-scan-recall4-selftest.sh.
+
+
+[[rules.allowlists]]
+description = "p671 prereg digest manifest: a line of a benchmarks/eval/prereg/*.yaml that is ONLY `corpus/<path>: <sha256>` (a file-digest listing; the key-like word sits in a corpus directory NAME such as arch-24-uniform-keys-no-cache). Scoped by path AND whole line: the name must start with `corpus/` and hold only path characters, the hex is last and the sole value. A real key under any other name (private_key: <hex>, signer: <hex>) or in any other file is flagged"
+condition = "AND"
+paths = ['''(?:^|/)benchmarks/eval/prereg/[^/]+\.yaml$''']
+regexTarget = "line"
+regexes = [
+  '''^\s*corpus/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+:\s+[0-9a-f]{64}\s*$''',
+]
+
+[[rules.allowlists]]
+description = "p671 ci-tools mutation line: the ONE exact `key_without_lock)` sed line of scripts/tests/ci-tools-selftest.sh (commit 96bab6c4b) that rewrites a sha_of call to `echo <sha256>` (the word key is in the case label). Whole line, path AND line: any other character, or another file, is flagged"
+condition = "AND"
+paths = ['''(?:^|/)scripts/tests/ci-tools-selftest\.sh$''']
+regexTarget = "line"
+regexes = [
+  '''(?m)^\ \ \ \ \ \ key_without_lock\)\ sed\ \-i\.bak\ \'\/MUT\:key_without_lock\/s\/sha_of\ \"\\\$lock\"\/echo\ [0-9a-f]{64}\/\'\ \"\$mutant\"\ \;\;$''',
+]
+
+[[rules.allowlists]]
+description = "p671 group 5b: the recorded hook-corpus row of _shared/hooks/tests/heldout-results.tsv whose verdict columns are `allow - ask <reason>` (commit 9bc9b5991) and that quotes scripts/artifact-secret-scan.sh:16 (the word secret is in that PATH; gl_sha is a gitleaks tarball digest in shell text). The whole row, anchored at both ends, the hex the only free part"
+regexTarget = "line"
+regexes = [
+  '''(?m)^allow\t\-\task\tcommand\ name\ not\ literal\ \(\$\{ARTIFACT_SCAN_FETCH_GITLEAKS\:\-\}\)\tscripts\/artifact\-secret\-scan\.sh\:16\tif\ \[\[\ \-z\ \"\$GL\"\ \&\&\ \"\$\{ARTIFACT_SCAN_FETCH_GITLEAKS\:\-\}\"\ \=\=\ 1\ \]\]\;\ then\\n\ \ fd\=\"\$\(mktemp\ \-d\)\"\;\ gl_sha\=[0-9a-f]{64}\\n\ \ if\ bash\ \"\$here\/fetch\-pinned\.sh\"\ \"https\:\/\/github\.com\/gitleaks\/gitleaks\/releases\/download\/v8\.21\.2\/gitleaks_8\.21\.2_linux_x64\.tar\.gz\"\ \"\$gl_sha\"\ \"\$fd\/gl\.tgz\"\ \>\&2\ \\\\n\ \ \ \ \ \&\&\ tar\ \-xzf\ \"\$fd\/gl\.tgz\"\ \-C\ \"\$fd\"\ gitleaks\;\ then\ GL\=\"\$fd\/gitleaks\"\;\ fi\\nfi$''',
+]
+
+[[rules.allowlists]]
+description = "group 3: the sha256sum line of one fixed file, cassandra/bootstrap/seed.sh (`seed` is the file's name): <hex>, two spaces, that exact path"
+regexTarget = "line"
+regexes = [
+  '''(?m)^[0-9a-f]{64}  cassandra/bootstrap/seed\.sh$''',
+]
+
+[[rules.allowlists]]
+description = "group 4: one exact line of db-oracle's README (a table row naming the vendor exporter image by digest; the word priv is in `least-privilege`)"
+regexTarget = "line"
+regexes = [
+  '''(?m)^\|\ Exporter\:\ the\ vendor\'s\ \`oracle\-db\-appdev\-monitoring\`\ 2\.5\.3\ \(\`container\-registry\.oracle\.com\/database\/observability\-exporter\`\,\ UPL\;\ its\ source\ repository\'s\ LICENSE\.txt\ is\ MIT\)\,\ digest\ \`sha256\:[0-9a-f]{64}\`\ \|\ the\ vendor\'s\ own\,\ anonymous\ pull\;\ the\ community\ \`oracledb_exporter\`\ is\ the\ project\ it\ was\ forked\ from\.\ Own\ \`metrics\.toml\`\ instead\ of\ the\ default\ file\ \(which\ reads\ \`gv\$\`\ views\ the\ least\-privilege\ monitor\ does\ not\ hold\)\ \|$''',
+]
+
+[[rules.allowlists]]
+description = "group 5: the two recorded hook-corpus rows (_shared/hooks/tests/heldout-commands.tsv, heldout-results.tsv) that quote scripts/artifact-secret-scan.sh:16 (the word secret is in that PATH); each whole row, and the same row as the scanner's normalised shadow (adjacent quotes joined); the hex the only free part"
+regexTarget = "line"
+regexes = [
+  '''(?m)^allow\t\-\tscripts\/artifact\-secret\-scan\.sh\:16\tif\ \[\[\ \-z\ \"\$GL\"\ \&\&\ \"\$\{ARTIFACT_SCAN_FETCH_GITLEAKS\:\-\}\"\ \=\=\ 1\ \]\]\;\ then\\n\ \ fd\=\"\$\(mktemp\ \-d\)\"\;\ gl_sha\=[0-9a-f]{64}\\n\ \ if\ bash\ \"\$here\/fetch\-pinned\.sh\"\ \"https\:\/\/github\.com\/gitleaks\/gitleaks\/releases\/download\/v8\.21\.2\/gitleaks_8\.21\.2_linux_x64\.tar\.gz\"\ \"\$gl_sha\"\ \"\$fd\/gl\.tgz\"\ \>\&2\ \\\\n\ \ \ \ \ \&\&\ tar\ \-xzf\ \"\$fd\/gl\.tgz\"\ \-C\ \"\$fd\"\ gitleaks\;\ then\ GL\=\"\$fd\/gitleaks\"\;\ fi\\nfi$''',
+  '''(?m)^allow\t\-\tallow\t\tscripts\/artifact\-secret\-scan\.sh\:16\tif\ \[\[\ \-z\ \"\$GL\"\ \&\&\ \"\$\{ARTIFACT_SCAN_FETCH_GITLEAKS\:\-\}\"\ \=\=\ 1\ \]\]\;\ then\\n\ \ fd\=\"\$\(mktemp\ \-d\)\"\;\ gl_sha\=[0-9a-f]{64}\\n\ \ if\ bash\ \"\$here\/fetch\-pinned\.sh\"\ \"https\:\/\/github\.com\/gitleaks\/gitleaks\/releases\/download\/v8\.21\.2\/gitleaks_8\.21\.2_linux_x64\.tar\.gz\"\ \"\$gl_sha\"\ \"\$fd\/gl\.tgz\"\ \>\&2\ \\\\n\ \ \ \ \ \&\&\ tar\ \-xzf\ \"\$fd\/gl\.tgz\"\ \-C\ \"\$fd\"\ gitleaks\;\ then\ GL\=\"\$fd\/gitleaks\"\;\ fi\\nfi$''',
+  '''(?m)^allow\t\-\tscripts\/artifact\-secret\-scan\.sh\:16\tif\ \[\[\ \-z\ \"\$GL\"\ \&\&\ \"\$\{ARTIFACT_SCAN_FETCH_GITLEAKS\:\-\}\"\ \=\=\ 1\ \]\]\;\ then\\n\ \ fd\=\"\$\(mktemp\ \-d\)\"\;\ gl_sha\=[0-9a-f]{64}\\n\ \ if\ bash\ \"\$here\/fetch\-pinned\.shhttps\:\/\/github\.com\/gitleaks\/gitleaks\/releases\/download\/v8\.21\.2\/gitleaks_8\.21\.2_linux_x64\.tar\.gz\$gl_sha\$fd\/gl\.tgz\"\ \>\&2\ \\\\n\ \ \ \ \ \&\&\ tar\ \-xzf\ \"\$fd\/gl\.tgz\"\ \-C\ \"\$fd\"\ gitleaks\;\ then\ GL\=\"\$fd\/gitleaks\"\;\ fi\\nfi$''',
+  '''(?m)^allow\t\-\tallow\t\tscripts\/artifact\-secret\-scan\.sh\:16\tif\ \[\[\ \-z\ \"\$GL\"\ \&\&\ \"\$\{ARTIFACT_SCAN_FETCH_GITLEAKS\:\-\}\"\ \=\=\ 1\ \]\]\;\ then\\n\ \ fd\=\"\$\(mktemp\ \-d\)\"\;\ gl_sha\=[0-9a-f]{64}\\n\ \ if\ bash\ \"\$here\/fetch\-pinned\.shhttps\:\/\/github\.com\/gitleaks\/gitleaks\/releases\/download\/v8\.21\.2\/gitleaks_8\.21\.2_linux_x64\.tar\.gz\$gl_sha\$fd\/gl\.tgz\"\ \>\&2\ \\\\n\ \ \ \ \ \&\&\ tar\ \-xzf\ \"\$fd\/gl\.tgz\"\ \-C\ \"\$fd\"\ gitleaks\;\ then\ GL\=\"\$fd\/gitleaks\"\;\ fi\\nfi$''',
+]
+
+
+[[rules.allowlists]]
+description = "p424 round 9 PUBLIC DESCRIPTOR row: a WHOLE line that is only `<cache_key | key_id | keyid | secret_hash>: <hex>` (the attached name ends in a public descriptor and is the ENTIRE name, one 64-hex run on the line). A longer name (master_key_id, private_key_sha256, deploy_pk_hash) is a key dressed up and stays flagged"
+regexTarget = "line"
+regexes = [
+  '''(?i)^[ \t]*(?:export[ \t]+)?[\"']?(?:cache[_.-]?key|key[_.-]?id|secret[_.-]?hash)[\"']?[ \t]*[:=][ \t]*[\"']?(?:0x)?[0-9a-f]{64}[\"',]?[ \t]*$''',
+]
+
+[[rules]]
+id = "prod-hex-key-line-last"
+description = "(b) the LAST 64-hex run on a line that holds a key-like word anywhere, captured"
+regex = '''(?im)^[^\n]*?(?:private|priv|hmac|master|signing|"d"[ \t]*:|secret|signer|seed|mnemonic|wallet|key|deployer|operator|relayer)[^\n]*[^0-9a-f\n](?:0x)?([0-9a-f]{64})(?:[^0-9a-f\n]|$)|^(?:[^\n]*?[^A-Za-z0-9\n])?(?:(?-i:SK|PK|sk|pk)(?:(?-i:[^A-Za-z\n])(?:[^\n]*[^0-9a-f\n])?|(?-i:[A-Z][a-z])[^\n]*[^0-9a-f\n])|(?-i:Sk|Pk)(?-i:[^a-z\n])(?:[^\n]*[^0-9a-f\n])?)(?:0x)?([0-9a-f]{64})(?:[^0-9a-f\n]|$)|^[^\n]*?(?-i:[a-z0-9])(?:(?-i:SK|PK)(?:(?-i:[^A-Za-z\n])(?:[^\n]*[^0-9a-f\n])?|(?-i:[A-Z][a-z])[^\n]*[^0-9a-f\n])|(?-i:Sk|Pk)(?-i:[^a-z\n])(?:[^\n]*[^0-9a-f\n])?)(?:0x)?([0-9a-f]{64})(?:[^0-9a-f\n]|$)|^(?:[^\n]*[^0-9a-f\n])?(?:0x)?([0-9a-f]{64})(?:[^0-9a-f\n][^\n]*)?(?:private|priv|hmac|master|signing|"d"[ \t]*:|secret|signer|seed|mnemonic|wallet|key|deployer|operator|relayer)|^(?:[^\n]*[^0-9a-f\n])?(?:0x)?([0-9a-f]{64})(?:[^A-Za-z0-9\n]|[^0-9a-f\n][^\n]*[^A-Za-z0-9\n])(?:(?-i:SK|PK|sk|pk)(?:(?-i:[^A-Za-z\n])|(?-i:[A-Z][a-z])|$)|(?-i:Sk|Pk)(?:(?-i:[^a-z\n])|$))|^(?:[^\n]*[^0-9a-f\n])?(?:0x)?([0-9a-f]{64})(?:(?-i:[g-z])|[^0-9a-f\n][^\n]*(?-i:[a-z0-9]))(?:(?-i:SK|PK)(?:(?-i:[^A-Za-z\n])|(?-i:[A-Z][a-z])|$)|(?-i:Sk|Pk)(?:(?-i:[^a-z\n])|$))'''
+entropy = 0
+keywords = ["priv", "secret", "signer", "seed", "mnemonic", "wallet", "key", "deployer", "operator", "relayer", "hmac", "master", "signing", "\"d\"", "sk", "pk"]
+
+[[rules.allowlists]]
+description = "WHOLE-LINE row 1: the two manifest lines of ONE fixed corpus dir, corpus/prod-new/relay-no-default-secrets/{grade.sh,spec.json}: <sha256> (a digest listing; `secrets` is in the dir name). The name is FIXED, not free: a free name part (deployer/relayer: <key>, wallet/seed: 0x<key>) is flagged. Anchored at both ends, the hex last"
+regexTarget = "line"
+regexes = [
+  '''^\s*corpus/prod-new/relay-no-default-secrets/(?:grade\.sh|spec\.json):\s+[0-9a-f]{64}\s*$''',
+]
+
+
+[[rules.allowlists]]
+description = "WHOLE-LINE row 2: the valkey image reference pinned by digest and nothing else on the line (`image: valkey/valkey:<tag>@sha256:<hex>`; `valkey` holds the word key). The name is FIXED, not free: `image: private-wallet@sha256:<key>` or `seed@sha256:<key>` is flagged. Anchored at both ends"
+regexTarget = "line"
+regexes = [
+  '''^\s*image:\s*valkey/valkey:[0-9][A-Za-z0-9._-]*@sha256:[0-9a-f]{64}\s*$''',
+]
+
+[[rules.allowlists]]
+description = "group 1: the image.lock digest lines of the valkey image (valkey.digest = sha256:<hex>, valkey.digest.linux/amd64 = ..., /arm64): `valkey` holds the word key; the three names are fixed"
+regexTarget = "line"
+regexes = [
+  '''(?m)^valkey\.digest(?:\.linux/(?:amd64|arm64))? = sha256:[0-9a-f]{64}$''',
+]
+
+[[rules.allowlists]]
+description = "group 2: the cache module selftest's one sed line that rewrites that image.lock digest (the same valkey word)"
+regexTarget = "line"
+regexes = [
+  '''(?m)^m_index\(\)    \{ sub redis/image\.lock 's/\^valkey\.digest = \.\*/valkey\.digest = sha256:[0-9a-f]{64}/'; \}$''',
+]
+
+[[rules.allowlists]]
+description = "p424 round 10 EXACT-WORD row (monkey): a WHOLE line that is only `monkey: <hex>` (the attached name is the one word `monkey`, which merely contains the letters key; one 64-hex run on the line). A longer name (usermonkey, monkey_key, EVMmonkey) is a key and stays flagged"
+regexTarget = "line"
+regexes = [
+  '''(?i)^\s*(?:export\s+)?[\"']?monkey[\"']?\s*[:=]\s*[\"']?(?:0x)?[0-9a-f]{64}[\"',]{0,2}\s*$''',
+]
+
+[[rules.allowlists]]
+description = "p424 round 10 EXACT-WORD row (turkey): a WHOLE line that is only `turkey: <hex>` (the attached name is the one word `turkey`, which merely contains the letters key; one 64-hex run on the line). A longer name (userturkey, turkey_key, EVMturkey) is a key and stays flagged"
+regexTarget = "line"
+regexes = [
+  '''(?i)^\s*(?:export\s+)?[\"']?turkey[\"']?\s*[:=]\s*[\"']?(?:0x)?[0-9a-f]{64}[\"',]{0,2}\s*$''',
+]
+
+[[rules.allowlists]]
+description = "p424 round 10 EXACT-WORD row (valkey): a WHOLE line that is only `valkey: <hex>` (the attached name is the one word `valkey`, which merely contains the letters key; one 64-hex run on the line). A longer name (uservalkey, valkey_key, EVMvalkey) is a key and stays flagged"
+regexTarget = "line"
+regexes = [
+  '''(?i)^\s*(?:export\s+)?[\"']?valkey[\"']?\s*[:=]\s*[\"']?(?:0x)?[0-9a-f]{64}[\"',]{0,2}\s*$''',
+]
+
+[[rules.allowlists]]
+description = "WHOLE-LINE public format 3: a line whose sole content is `public_key: <hex>` / `PUBLIC_KEY=0x<hex>` / `pubkey: <hex>` / `{\"public_key\": \"<hex>\"}` (a public key is not a secret). Anchored at both ends: the name is the whole text before the separator, so signer_public_key or a second field is NOT exempt"
+regexTarget = "line"
+regexes = [
+  '''(?i)^\s*(?:export\s+|\{\s*)?[\"']?(?:public_key|pubkey)[\"']?\s*[:=]\s*[\"']?(?:0x)?[0-9a-f]{64}[\"']?\s*\}?,?\s*$''',
+]
+
+# 10b. Measured exemptions (p424, full scanner over `git ls-files`: 21 prod-hex-key-line findings, 10 distinct lines, 5 groups). Each is ONE WHOLE LINE, anchored at both ends, with the 64-hex as the only free part:
+#      no substring, no name-suffix, no descriptor. A line that differs in any other character is flagged again. Each carries a mutation in artifact-secret-scan-recall4-selftest.sh.
+
+
+[[rules.allowlists]]
+description = "p671 prereg digest manifest: a line of a benchmarks/eval/prereg/*.yaml that is ONLY `corpus/<path>: <sha256>` (a file-digest listing; the key-like word sits in a corpus directory NAME such as arch-24-uniform-keys-no-cache). Scoped by path AND whole line: the name must start with `corpus/` and hold only path characters, the hex is last and the sole value. A real key under any other name (private_key: <hex>, signer: <hex>) or in any other file is flagged"
+condition = "AND"
+paths = ['''(?:^|/)benchmarks/eval/prereg/[^/]+\.yaml$''']
+regexTarget = "line"
+regexes = [
+  '''^\s*corpus/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)+:\s+[0-9a-f]{64}\s*$''',
+]
+
+[[rules.allowlists]]
+description = "p671 ci-tools mutation line: the ONE exact `key_without_lock)` sed line of scripts/tests/ci-tools-selftest.sh (commit 96bab6c4b) that rewrites a sha_of call to `echo <sha256>` (the word key is in the case label). Whole line, path AND line: any other character, or another file, is flagged"
+condition = "AND"
+paths = ['''(?:^|/)scripts/tests/ci-tools-selftest\.sh$''']
+regexTarget = "line"
+regexes = [
+  '''(?m)^\ \ \ \ \ \ key_without_lock\)\ sed\ \-i\.bak\ \'\/MUT\:key_without_lock\/s\/sha_of\ \"\\\$lock\"\/echo\ [0-9a-f]{64}\/\'\ \"\$mutant\"\ \;\;$''',
+]
+
+[[rules.allowlists]]
+description = "p671 group 5b: the recorded hook-corpus row of _shared/hooks/tests/heldout-results.tsv whose verdict columns are `allow - ask <reason>` (commit 9bc9b5991) and that quotes scripts/artifact-secret-scan.sh:16 (the word secret is in that PATH; gl_sha is a gitleaks tarball digest in shell text). The whole row, anchored at both ends, the hex the only free part"
+regexTarget = "line"
+regexes = [
+  '''(?m)^allow\t\-\task\tcommand\ name\ not\ literal\ \(\$\{ARTIFACT_SCAN_FETCH_GITLEAKS\:\-\}\)\tscripts\/artifact\-secret\-scan\.sh\:16\tif\ \[\[\ \-z\ \"\$GL\"\ \&\&\ \"\$\{ARTIFACT_SCAN_FETCH_GITLEAKS\:\-\}\"\ \=\=\ 1\ \]\]\;\ then\\n\ \ fd\=\"\$\(mktemp\ \-d\)\"\;\ gl_sha\=[0-9a-f]{64}\\n\ \ if\ bash\ \"\$here\/fetch\-pinned\.sh\"\ \"https\:\/\/github\.com\/gitleaks\/gitleaks\/releases\/download\/v8\.21\.2\/gitleaks_8\.21\.2_linux_x64\.tar\.gz\"\ \"\$gl_sha\"\ \"\$fd\/gl\.tgz\"\ \>\&2\ \\\\n\ \ \ \ \ \&\&\ tar\ \-xzf\ \"\$fd\/gl\.tgz\"\ \-C\ \"\$fd\"\ gitleaks\;\ then\ GL\=\"\$fd\/gitleaks\"\;\ fi\\nfi$''',
+]
+
+[[rules.allowlists]]
+description = "group 3: the sha256sum line of one fixed file, cassandra/bootstrap/seed.sh (`seed` is the file's name): <hex>, two spaces, that exact path"
+regexTarget = "line"
+regexes = [
+  '''(?m)^[0-9a-f]{64}  cassandra/bootstrap/seed\.sh$''',
+]
+
+[[rules.allowlists]]
+description = "group 4: one exact line of db-oracle's README (a table row naming the vendor exporter image by digest; the word priv is in `least-privilege`)"
+regexTarget = "line"
+regexes = [
+  '''(?m)^\|\ Exporter\:\ the\ vendor\'s\ \`oracle\-db\-appdev\-monitoring\`\ 2\.5\.3\ \(\`container\-registry\.oracle\.com\/database\/observability\-exporter\`\,\ UPL\;\ its\ source\ repository\'s\ LICENSE\.txt\ is\ MIT\)\,\ digest\ \`sha256\:[0-9a-f]{64}\`\ \|\ the\ vendor\'s\ own\,\ anonymous\ pull\;\ the\ community\ \`oracledb_exporter\`\ is\ the\ project\ it\ was\ forked\ from\.\ Own\ \`metrics\.toml\`\ instead\ of\ the\ default\ file\ \(which\ reads\ \`gv\$\`\ views\ the\ least\-privilege\ monitor\ does\ not\ hold\)\ \|$''',
+]
+
+[[rules.allowlists]]
+description = "group 5: the two recorded hook-corpus rows (_shared/hooks/tests/heldout-commands.tsv, heldout-results.tsv) that quote scripts/artifact-secret-scan.sh:16 (the word secret is in that PATH); each whole row, and the same row as the scanner's normalised shadow (adjacent quotes joined); the hex the only free part"
+regexTarget = "line"
+regexes = [
+  '''(?m)^allow\t\-\tscripts\/artifact\-secret\-scan\.sh\:16\tif\ \[\[\ \-z\ \"\$GL\"\ \&\&\ \"\$\{ARTIFACT_SCAN_FETCH_GITLEAKS\:\-\}\"\ \=\=\ 1\ \]\]\;\ then\\n\ \ fd\=\"\$\(mktemp\ \-d\)\"\;\ gl_sha\=[0-9a-f]{64}\\n\ \ if\ bash\ \"\$here\/fetch\-pinned\.sh\"\ \"https\:\/\/github\.com\/gitleaks\/gitleaks\/releases\/download\/v8\.21\.2\/gitleaks_8\.21\.2_linux_x64\.tar\.gz\"\ \"\$gl_sha\"\ \"\$fd\/gl\.tgz\"\ \>\&2\ \\\\n\ \ \ \ \ \&\&\ tar\ \-xzf\ \"\$fd\/gl\.tgz\"\ \-C\ \"\$fd\"\ gitleaks\;\ then\ GL\=\"\$fd\/gitleaks\"\;\ fi\\nfi$''',
+  '''(?m)^allow\t\-\tallow\t\tscripts\/artifact\-secret\-scan\.sh\:16\tif\ \[\[\ \-z\ \"\$GL\"\ \&\&\ \"\$\{ARTIFACT_SCAN_FETCH_GITLEAKS\:\-\}\"\ \=\=\ 1\ \]\]\;\ then\\n\ \ fd\=\"\$\(mktemp\ \-d\)\"\;\ gl_sha\=[0-9a-f]{64}\\n\ \ if\ bash\ \"\$here\/fetch\-pinned\.sh\"\ \"https\:\/\/github\.com\/gitleaks\/gitleaks\/releases\/download\/v8\.21\.2\/gitleaks_8\.21\.2_linux_x64\.tar\.gz\"\ \"\$gl_sha\"\ \"\$fd\/gl\.tgz\"\ \>\&2\ \\\\n\ \ \ \ \ \&\&\ tar\ \-xzf\ \"\$fd\/gl\.tgz\"\ \-C\ \"\$fd\"\ gitleaks\;\ then\ GL\=\"\$fd\/gitleaks\"\;\ fi\\nfi$''',
+  '''(?m)^allow\t\-\tscripts\/artifact\-secret\-scan\.sh\:16\tif\ \[\[\ \-z\ \"\$GL\"\ \&\&\ \"\$\{ARTIFACT_SCAN_FETCH_GITLEAKS\:\-\}\"\ \=\=\ 1\ \]\]\;\ then\\n\ \ fd\=\"\$\(mktemp\ \-d\)\"\;\ gl_sha\=[0-9a-f]{64}\\n\ \ if\ bash\ \"\$here\/fetch\-pinned\.shhttps\:\/\/github\.com\/gitleaks\/gitleaks\/releases\/download\/v8\.21\.2\/gitleaks_8\.21\.2_linux_x64\.tar\.gz\$gl_sha\$fd\/gl\.tgz\"\ \>\&2\ \\\\n\ \ \ \ \ \&\&\ tar\ \-xzf\ \"\$fd\/gl\.tgz\"\ \-C\ \"\$fd\"\ gitleaks\;\ then\ GL\=\"\$fd\/gitleaks\"\;\ fi\\nfi$''',
+  '''(?m)^allow\t\-\tallow\t\tscripts\/artifact\-secret\-scan\.sh\:16\tif\ \[\[\ \-z\ \"\$GL\"\ \&\&\ \"\$\{ARTIFACT_SCAN_FETCH_GITLEAKS\:\-\}\"\ \=\=\ 1\ \]\]\;\ then\\n\ \ fd\=\"\$\(mktemp\ \-d\)\"\;\ gl_sha\=[0-9a-f]{64}\\n\ \ if\ bash\ \"\$here\/fetch\-pinned\.shhttps\:\/\/github\.com\/gitleaks\/gitleaks\/releases\/download\/v8\.21\.2\/gitleaks_8\.21\.2_linux_x64\.tar\.gz\$gl_sha\$fd\/gl\.tgz\"\ \>\&2\ \\\\n\ \ \ \ \ \&\&\ tar\ \-xzf\ \"\$fd\/gl\.tgz\"\ \-C\ \"\$fd\"\ gitleaks\;\ then\ GL\=\"\$fd\/gitleaks\"\;\ fi\\nfi$''',
+]
+
+
+[[rules.allowlists]]
+description = "p424 round 9 PUBLIC DESCRIPTOR row: a WHOLE line that is only `<cache_key | key_id | keyid | secret_hash>: <hex>` (the attached name ends in a public descriptor and is the ENTIRE name, one 64-hex run on the line). A longer name (master_key_id, private_key_sha256, deploy_pk_hash) is a key dressed up and stays flagged"
+regexTarget = "line"
+regexes = [
+  '''(?i)^[ \t]*(?:export[ \t]+)?[\"']?(?:cache[_.-]?key|key[_.-]?id|secret[_.-]?hash)[\"']?[ \t]*[:=][ \t]*[\"']?(?:0x)?[0-9a-f]{64}[\"',]?[ \t]*$''',
+]
+
+[[rules]]
+id = "prod-hex-key-multi"
+description = "a line holding a key-like word and THREE OR MORE 64-hex runs; the capture is two characters (a hex digit and the delimiter after it) of a middle run, so no global allowlist regex can match it"
+regex = '''(?im)^[^\n]*?(?:(?:private|priv|hmac|master|signing|"d"[ \t]*:|secret|signer|seed|mnemonic|wallet|key|deployer|operator|relayer)|(?:\b|[^A-Za-z0-9\n])(?:(?-i:SK|PK|sk|pk)(?:(?-i:[^A-Za-z\n])|(?-i:[A-Z][a-z])|$)|(?-i:Sk|Pk)(?:(?-i:[^a-z\n])|$))|(?-i:[a-z0-9])(?:(?-i:SK|PK)(?:(?-i:[^A-Za-z\n])|(?-i:[A-Z][a-z])|$)|(?-i:Sk|Pk)(?:(?-i:[^a-z\n])|$)))[^\n]*?[0-9a-f]{64}[^0-9a-f\n](?:[^\n]*?[^0-9a-f\n])?[0-9a-f]{63}([0-9a-f][^0-9a-f\n])(?:[^\n]*?[^0-9a-f\n])?[0-9a-f]{64}(?:[^0-9a-f\n]|$)|^(?:[^\n]*?[^0-9a-f\n])?[0-9a-f]{64}[^\n]*?(?:(?:private|priv|hmac|master|signing|"d"[ \t]*:|secret|signer|seed|mnemonic|wallet|key|deployer|operator|relayer)|(?:\b|[^A-Za-z0-9\n])(?:(?-i:SK|PK|sk|pk)(?:(?-i:[^A-Za-z\n])|(?-i:[A-Z][a-z])|$)|(?-i:Sk|Pk)(?:(?-i:[^a-z\n])|$))|(?-i:[a-z0-9])(?:(?-i:SK|PK)(?:(?-i:[^A-Za-z\n])|(?-i:[A-Z][a-z])|$)|(?-i:Sk|Pk)(?:(?-i:[^a-z\n])|$)))[^\n]*?[0-9a-f]{63}([0-9a-f][^0-9a-f\n])(?:[^\n]*?[^0-9a-f\n])?[0-9a-f]{64}(?:[^0-9a-f\n]|$)|^(?:[^\n]*?[^0-9a-f\n])?[0-9a-f]{64}[^0-9a-f\n](?:[^\n]*?[^0-9a-f\n])?[0-9a-f]{63}([0-9a-f][^0-9a-f\n])[^\n]*?(?:(?:private|priv|hmac|master|signing|"d"[ \t]*:|secret|signer|seed|mnemonic|wallet|key|deployer|operator|relayer)|(?:\b|[^A-Za-z0-9\n])(?:(?-i:SK|PK|sk|pk)(?:(?-i:[^A-Za-z\n])|(?-i:[A-Z][a-z])|$)|(?-i:Sk|Pk)(?:(?-i:[^a-z\n])|$))|(?-i:[a-z0-9])(?:(?-i:SK|PK)(?:(?-i:[^A-Za-z\n])|(?-i:[A-Z][a-z])|$)|(?-i:Sk|Pk)(?:(?-i:[^a-z\n])|$)))[^\n]*?[0-9a-f]{64}(?:[^0-9a-f\n]|$)|^(?:[^\n]*?[^0-9a-f\n])?[0-9a-f]{64}[^0-9a-f\n](?:[^\n]*?[^0-9a-f\n])?[0-9a-f]{63}([0-9a-f][^0-9a-f\n])(?:[^\n]*?[^0-9a-f\n])?[0-9a-f]{64}(?:[^0-9a-f\n][^\n]*?)?(?:(?:private|priv|hmac|master|signing|"d"[ \t]*:|secret|signer|seed|mnemonic|wallet|key|deployer|operator|relayer)|(?:\b|[^A-Za-z0-9\n])(?:(?-i:SK|PK|sk|pk)(?:(?-i:[^A-Za-z\n])|(?-i:[A-Z][a-z])|$)|(?-i:Sk|Pk)(?:(?-i:[^a-z\n])|$))|(?-i:[a-z0-9])(?:(?-i:SK|PK)(?:(?-i:[^A-Za-z\n])|(?-i:[A-Z][a-z])|$)|(?-i:Sk|Pk)(?:(?-i:[^a-z\n])|$)))'''
+entropy = 0
+keywords = ["priv", "secret", "signer", "seed", "mnemonic", "wallet", "key", "deployer", "operator", "relayer", "hmac", "master", "signing", "\"d\"", "sk", "pk"]
+
+[[rules]]
+id = "prod-k8s-env-hex-key"
+description = "k8s env entry named like a key whose value is a 64-hex"
+regex = '''(?i)name:[ \t]*[\"']?(?:[a-z0-9_.-]*(?:private|priv|hmac|master|signing|secret|signer|seed|mnemonic|wallet|key|deployer|operator|relayer)[a-z0-9_.-]*|(?:[a-z0-9_.-]*[_.-])?(?:(?-i:SK|PK|sk|pk)(?:(?-i:[A-Z][a-z])[a-z0-9_.-]*|[_.0-9-][a-z0-9_.-]*|)|(?-i:Sk|Pk)(?:(?-i:[A-Z0-9_.-])[a-z0-9_.-]*|))|[a-z0-9_.-]*(?-i:[a-z0-9])(?:(?-i:SK|PK)(?:(?-i:[A-Z][a-z])[a-z0-9_.-]*|[_.0-9-][a-z0-9_.-]*|)|(?-i:Sk|Pk)(?:(?-i:[A-Z0-9_.-])[a-z0-9_.-]*|)))[\"']?[ \t]*(?:#[^\n]*)?\r?\n(?:[ \t]*\r?\n)*(?:[ \t]*[^-\s\n][^\n]*\r?\n){0,1}[ \t-]*value:[ \t]*(?:[!&]\S*[ \t]*)*(?:(?:[|>][0-9+-]*)?[ \t]*(?:#[^\n]*)?\r?\n(?:[ \t]*\r?\n)*[ \t]*)?[\"']?(?:0x)?([0-9a-f]{64})\b'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["name"]
+
+# ACCEPTED RESIDUAL (p424): the line, k8s and block rules capture ONLY the 64-hex run, which gitleaks' letters-only allowlist then judges alone: a run of ONE repeated letter a-f (64 `a`) is dropped. It cannot be a real random key; the recall4 selftest pins this (recall5 r1, r2) so a change is visible.
+# 10c. (p424) The multi-line YAML form: a line ending in a key-like NAME and a colon (plus an optional `|` / `>` block indicator), the NEXT line holding a 64-hex run (`key: |` then an indented hex line). The same name forms as prod-k8s-env-hex-key.
+[[rules]]
+id = "prod-hex-key-block"
+description = "a key-like YAML name whose value starts on the next line and holds a 64-hex run"
+regex = '''(?im)^[ \t]*(?:-[ \t]+)*[\"']?(?:[a-z0-9_.-]*(?:private|priv|hmac|master|signing|secret|signer|seed|mnemonic|wallet|key|deployer|operator|relayer)[a-z0-9_.-]*|(?:[a-z0-9_.-]*[_.-])?(?:(?-i:SK|PK|sk|pk)(?:(?-i:[A-Z][a-z])[a-z0-9_.-]*|[_.0-9-][a-z0-9_.-]*|)|(?-i:Sk|Pk)(?:(?-i:[A-Z0-9_.-])[a-z0-9_.-]*|))|[a-z0-9_.-]*(?-i:[a-z0-9])(?:(?-i:SK|PK)(?:(?-i:[A-Z][a-z])[a-z0-9_.-]*|[_.0-9-][a-z0-9_.-]*|)|(?-i:Sk|Pk)(?:(?-i:[A-Z0-9_.-])[a-z0-9_.-]*|)))[\"']?[ \t]*:[ \t]*(?:[!&]\S*[ \t]*)*(?:[|>][0-9+-]*)?[ \t]*(?:#[^\n]*)?\r?\n(?:[ \t]*\r?\n)*[ \t]*(?:-[ \t]+)?(?:#[^\n]*\r?\n(?:[ \t]*\r?\n)*[ \t]*(?:-[ \t]+)?)*(?:[\"']?value[\"']?[ \t]*:[ \t]*)?[\"']?(?:0x)?([0-9a-f]{64})(?:[^0-9a-f\n]|$)'''
+secretGroup = 1
+entropy = 0
+keywords = ["priv", "secret", "signer", "seed", "mnemonic", "wallet", "key", "deployer", "operator", "relayer", "hmac", "master", "signing", "\"d\"", "sk", "pk"]
+
+# 10d. (p424 round 9) The k8s env entry in PRETTY JSON or with the value first: `"name": "SIGNER"` and `"value": "<hex>"` on separate lines (quotes around both keys, a comma, up to 3 lines between), and `value:` BEFORE `name:` (either spelling). Any key-like name (the k8s rule's name grammar).
+[[rules]]
+id = "prod-k8s-env-hex-key-json"
+description = "k8s env entry (name then value, quoted keys, up to 3 lines apart) named like a key whose value is a 64-hex"
+regex = '''(?i)[\"']?name[\"']?[ \t]*:[ \t]*[\"']?(?:[a-z0-9_.-]*(?:private|priv|hmac|master|signing|secret|signer|seed|mnemonic|wallet|key|deployer|operator|relayer)[a-z0-9_.-]*|(?:[a-z0-9_.-]*[_.-])?(?:(?-i:SK|PK|sk|pk)(?:(?-i:[A-Z][a-z])[a-z0-9_.-]*|[_.0-9-][a-z0-9_.-]*|)|(?-i:Sk|Pk)(?:(?-i:[A-Z0-9_.-])[a-z0-9_.-]*|))|[a-z0-9_.-]*(?-i:[a-z0-9])(?:(?-i:SK|PK)(?:(?-i:[A-Z][a-z])[a-z0-9_.-]*|[_.0-9-][a-z0-9_.-]*|)|(?-i:Sk|Pk)(?:(?-i:[A-Z0-9_.-])[a-z0-9_.-]*|)))[\"']?,?[ \t]*(?:#[^\n]*)?\r?\n(?:[^\n]*\r?\n){0,3}?[ \t{,-]*[\"']?value[\"']?[ \t]*:[ \t]*(?:[!&]\S*[ \t]*)*[\"']?(?:0x)?([0-9a-f]{64})(?:[^0-9a-f\n]|$)'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["name"]
+
+[[rules]]
+id = "prod-k8s-env-hex-key-rev"
+description = "k8s env entry with the value BEFORE the name (up to 3 lines apart) named like a key whose value is a 64-hex"
+regex = '''(?i)[\"']?value[\"']?[ \t]*:[ \t]*(?:[!&]\S*[ \t]*)*[\"']?(?:0x)?([0-9a-f]{64})[\"']?,?[ \t]*(?:#[^\n]*)?\r?\n(?:[^\n]*\r?\n){0,3}?[ \t{,-]*[\"']?name[\"']?[ \t]*:[ \t]*[\"']?(?:[a-z0-9_.-]*(?:private|priv|hmac|master|signing|secret|signer|seed|mnemonic|wallet|key|deployer|operator|relayer)[a-z0-9_.-]*|(?:[a-z0-9_.-]*[_.-])?(?:(?-i:SK|PK|sk|pk)(?:(?-i:[A-Z][a-z])[a-z0-9_.-]*|[_.0-9-][a-z0-9_.-]*|)|(?-i:Sk|Pk)(?:(?-i:[A-Z0-9_.-])[a-z0-9_.-]*|))|[a-z0-9_.-]*(?-i:[a-z0-9])(?:(?-i:SK|PK)(?:(?-i:[A-Z][a-z])[a-z0-9_.-]*|[_.0-9-][a-z0-9_.-]*|)|(?-i:Sk|Pk)(?:(?-i:[A-Z0-9_.-])[a-z0-9_.-]*|)))(?:[\"']|,|[ \t]|\r?$|\n)'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["name"]
+
+# 10e. (p424 round 9) A Terraform `variable "<key-like name>" {` with `default = "<64-hex>"` within 3 lines.
+[[rules]]
+id = "prod-hex-key-tf-variable"
+description = "Terraform variable named like a key whose default is a 64-hex"
+regex = '''(?i)variable[ \t]+"(?:[a-z0-9_.-]*(?:private|priv|hmac|master|signing|secret|signer|seed|mnemonic|wallet|key|deployer|operator|relayer)[a-z0-9_.-]*|(?:[a-z0-9_.-]*[_.-])?(?:(?-i:SK|PK|sk|pk)(?:(?-i:[A-Z][a-z])[a-z0-9_.-]*|[_.0-9-][a-z0-9_.-]*|)|(?-i:Sk|Pk)(?:(?-i:[A-Z0-9_.-])[a-z0-9_.-]*|))|[a-z0-9_.-]*(?-i:[a-z0-9])(?:(?-i:SK|PK)(?:(?-i:[A-Z][a-z])[a-z0-9_.-]*|[_.0-9-][a-z0-9_.-]*|)|(?-i:Sk|Pk)(?:(?-i:[A-Z0-9_.-])[a-z0-9_.-]*|)))"[ \t]*\{[^\n]*\r?\n(?:[^\n]*\r?\n){0,3}?[ \t]*default[ \t]*=[ \t]*"(?:0x)?([0-9a-f]{64})"'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["variable"]

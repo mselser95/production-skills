@@ -61,6 +61,10 @@ expect_hit hex-bare      app.env  "DEPLOYER_PRIVATE_KEY=\"$K\""                 
 expect_hit hex-signing   cfg.yaml "signing_key: $K"                                          prod-hex-private-key
 expect_hit hex-pk-dot    cfg.json "{\"deployer.pk\": \"0x$K\"}"                              prod-hex-private-key
 expect_hit hex-go-const  k.go     "const walletKey = \"0x$K\""                               prod-hex-private-key
+# the descriptor allowlist is anchored to the name directly before the value and is match-scoped: a descriptor word elsewhere on the line hides nothing
+expect_hit hex-json-address k.json "{\"address\":\"0x$G\",\"privateKey\":\"$K\"}"          prod-hex-private-key
+expect_hit hex-json-id      k.json "{\"id\":1,\"hash\":\"x\",\"PRIVATE_KEY\":\"0x$K\"}"      prod-hex-private-key
+expect_hit hex-comment-addr app.env "PRIVATE_KEY=$K # address: 0x$G"                                prod-hex-private-key
 # ---- NOT flagged: digests, git ids, our pinned action SHAs, public key, placeholders
 expect_clean img-digest   Dockerfile "FROM golang:1.22@sha256:$D"
 expect_clean sha256-line  lock.txt   "sha256: $D"
@@ -76,6 +80,17 @@ expect_clean rpc-no-key   app.env    "RPC=https://eth-mainnet.g.alchemy.com/v2/"
 expect_clean url-page     app.env    "U=https://host.example.invalid/list?page=2&limit=100"
 expect_clean url-placeholder app.env "U=https://host.example.invalid/x?token=<YOUR_TOKEN_HERE_REPLACE_ME>"
 expect_clean url-lowentropy  app.env "U=https://host.example.invalid/x?api_key=aaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+# p424: a pure 32-hex value under a credential name is flagged WHATEVER its entropy (rule prod-url-query-credential-hex; the entropy floor of rule 1 missed ~14% of random ones)
+LO="$(python3 -I -c 'import random,sys; r=random.SystemRandom(); a=r.sample("0123456789abcdef",6); sys.stdout.write("".join(r.choice(a) for _ in range(32)))')"
+for pn in access_token token apikey api_key; do
+  expect_hit "url-hex32-lowent-$pn" app.env "U=https://api.example.invalid/v1/items?$pn=$LO" prod-url-query-credential-hex
+done
+expect_hit url-hex32-beside-param app.yaml "endpoint: \"https://h.example.invalid/ws?foo=1&token=$LO&x=2\"" prod-url-query-credential-hex
+# ...and the neighbours stay clean: a short hex, a version/cache-bust hash on a static asset, a placeholder, a page number
+expect_clean url-hex31-lowent app.env "U=https://api.example.invalid/v1/items?token=${LO:0:31}"
+expect_clean url-asset-v-hash app.env "U=https://cdn.example.invalid/static/app.js?v=$LO"
+expect_hit url-asset-key-hash app.env "U=https://cdn.example.invalid/static/app.css?key=${LO}${LO:0:8}" prod-url-query-credential-hex
+expect_clean url-token-placeholder-b app.env "U=https://api.example.invalid/v1/items?token=<TOKEN>&page=2"
 
 # ---- the config the template vends is the same bytes, and the template itself scans clean under it
 cmp -s "$CFG" "$TPL"; check "prod-new/template/.gitleaks.toml is byte-identical to the root config" $?
@@ -98,7 +113,9 @@ d="$(fixture app.env "RPC_URL=https://x.example.invalid/?sig=$V")"; ids="$(scan 
 _mf=$fail
 rc_is 0; check "MUTATION url rule removed: the URL-key fixture goes undetected" $?
 [[ $fail == "$_mf" ]] && echo "MUTATION-RED: url-rule-removed"
-d="$(fixture app.env "SIGNER_PK=$K")"; ids="$(scan "$T/no-hex.toml" "$d")"
+CFG="$T/no-hex.toml" drop_rule prod-hex-key-line "$T/no-hex2.toml"; check "mutation helper drops the hex-key-line rule too" $?
+CFG="$T/no-hex2.toml" drop_rule prod-hex-key-line-last "$T/no-hex3.toml"; check "mutation helper drops the hex-key-line-last rule too" $?
+d="$(fixture app.env "SIGNER_PK=$K")"; ids="$(scan "$T/no-hex3.toml" "$d")"
 _mf=$fail
 rc_is 0; check "MUTATION hex rule removed: the hex-key fixture goes undetected" $?
 [[ $fail == "$_mf" ]] && echo "MUTATION-RED: hex-rule-removed"
@@ -112,7 +129,7 @@ python3 -I - "$CFG" "$T/wide.toml" <<'PY'
 import re,sys
 s=open(sys.argv[1]).read()
 s=re.sub(r"(?m)^(id = \"prod-hex-private-key\"\n(?:.*\n)*?)regex = .*$", lambda m: m.group(1)+"regex = '''([0-9a-f]{40,64})'''", s, count=1)
-s=s.split("[rules.allowlist]")[0]
+s=re.sub(r'(?s)\[\[rules\.allowlists\]\]\ndescription = "digests are not keys.*?(?=# 3\. )','',s,count=1)   # the descriptor allowlist is a guard too
 s=re.sub(r'(?m)^keywords = \["priv".*\n','',s)   # the keyword prefilter is a name guard too
 open(sys.argv[2],'w').write(s)
 PY
@@ -126,14 +143,33 @@ rc_is 1 && ids_has prod-hex-private-key; check "MUTATION hex rule widened to 40-
 [[ $fail == "$_mf" ]] && echo "MUTATION-RED: hex-rule-widened-40-64"
 # the allowlist is load-bearing too: without it a key-NAMED digest is flagged
 python3 -I - "$CFG" "$T/noallow.toml" <<'PY'
-import sys
-s=open(sys.argv[1]).read().split("[rules.allowlist]")[0]
+import re,sys
+s=open(sys.argv[1]).read()
+s,k=re.subn(r'(?s)\[\[rules\.allowlists\]\]\ndescription = "digests are not keys.*?(?=# 3\. )','',s,count=1)
+assert k==1
 open(sys.argv[2],'w').write(s)
 PY
 d="$(fixture n.txt "private_key_sha256: $D")"; ids="$(scan "$T/noallow.toml" "$d")"
 _mf=$fail
 rc_is 1 && ids_has prod-hex-private-key; check "MUTATION digest allowlist removed: a key-named sha256 line goes RED" $?
 [[ $fail == "$_mf" ]] && echo "MUTATION-RED: digest-allowlist-removed"
+
+# the line-scoped descriptor allowlist (the pre-review one) restored: the JSON private key beside an address goes undetected
+python3 -I - "$CFG" "$T/lineallow.toml" <<'PY'
+import re,sys
+s=open(sys.argv[1]).read()
+s=re.sub(r'(?s)\[\[rules\.allowlists\]\]\ndescription = "digests are not keys.*?(?=# 3\. )',lambda m:'[rules.allowlist]\nregexTarget = "line"\nregexes = [\'\'\'(?i)(?:hash|fingerprint|thumbprint|keyid|[_.-]id|address|addr)["\']?\\s*[:=]\'\'\']\n\n',s,count=1)
+open(sys.argv[2],'w').write(s)
+PY
+d="$(fixture k.json "{\"address\":\"0x$G\",\"privateKey\":\"$K\"}")"; ids="$(scan "$T/lineallow.toml" "$d")"
+! ids_has prod-hex-private-key; check "MUTATION line-scoped descriptor allowlist restored: the JSON private key beside an address goes undetected" $?
+
+# p424: the hex variant is load-bearing: without it the low-entropy 32-hex values go undetected (rule 1's entropy floor drops them)
+drop_rule prod-url-query-credential-hex "$T/no-urlhex.toml"; check "mutation helper drops the url hex rule" $?
+for pn in access_token token apikey api_key; do
+  d="$(fixture app.env "U=https://api.example.invalid/v1/items?$pn=$LO")"; ids="$(scan "$T/no-urlhex.toml" "$d")"
+  rc_is 0; check "MUTATION url hex rule removed: a low-entropy 32-hex ?$pn= goes undetected" $?
+done
 
 echo "secret-rules-selftest: $n ok, $fail failed"
 [[ $fail == 0 ]]

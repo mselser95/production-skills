@@ -209,7 +209,7 @@ After a union merge of a registry file, run `python3 -I -B scripts/registry-dedu
 | command | what it runs |
 |---|---|
 | `make check-fast` | the cheap gate: `actionlint`, shellcheck, then the repo's own probes (<!-- counts:gates -->43<!-- /counts --> gates are declared in `scripts/evidence-record.sh`, the one list of them) |
-| `make selftests` | every probe selftest (<!-- counts:selftests -->272<!-- /counts --> suites) |
+| `make selftests` | every probe selftest (<!-- counts:selftests -->281<!-- /counts --> suites) |
 | `make verify` | check-fast, the selftests with the mutation trend, the ratified invariants, and the TCB check |
 | `make eval` | the skill-evaluation harness, hermetic (selftest and corpus lint); `make eval-live` spends money and needs `EVAL_LIVE=1` |
 | `make db-test` | the database module's bootstrap test on real PostgreSQL in Docker; not in `check-fast` |

@@ -244,7 +244,16 @@ scripts/tests/suite-stamp-carry-selftest.sh	.
 scripts/tests/host-probe-selftest.sh	.
 scripts/tests/landing-throughput-selftest.sh	benchmarks/landing	scripts/tests/landing-throughput-selftest.sh
 scripts/tests/land-lock-selftest.sh	.	@git	tool:env	tool:git-receive-pack	tool:git-upload-pack	tool:gzip	tool:mv	tool:sh	tool:sha256sum	tool:shasum	tool:tee
+scripts/tests/artifact-secret-scan-archive-selftest.sh	.
+scripts/tests/artifact-secret-scan-caps-selftest.sh	.
+scripts/tests/artifact-secret-scan-precision-selftest.sh	.
+scripts/tests/artifact-secret-scan-recall2-selftest.sh	.
+scripts/tests/artifact-secret-scan-recall3-selftest.sh	.
+scripts/tests/artifact-secret-scan-recall4-selftest.sh	.
+scripts/tests/artifact-secret-scan-recall5-selftest.sh	.
+scripts/tests/artifact-secret-scan-recall6-selftest.sh	.
 scripts/tests/artifact-secret-scan-selftest.sh	.
+scripts/tests/artifact-secret-scan-slow-selftest.sh	.
 scripts/tests/prepull-pinned-images-selftest.sh	.
 scripts/tests/pull-pinned-image-selftest.sh	.
 scripts/tests/stress-suite-selftest.sh	.

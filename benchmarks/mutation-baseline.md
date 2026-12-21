@@ -21,7 +21,16 @@ master CI evidence (per-shard results.tsv) when it does.
 | `actionlint-pin-check-selftest.sh` | 10 |
 | `agent-dispatch-guard-selftest.sh` | 22 |
 | `agents-budget-selftest.sh` | 19 |
-| `artifact-secret-scan-selftest.sh` | 14 |
+| `artifact-secret-scan-selftest.sh` | 145 |
+| `artifact-secret-scan-archive-selftest.sh` | 93 |
+| `artifact-secret-scan-caps-selftest.sh` | 35 |
+| `artifact-secret-scan-precision-selftest.sh` | 90 |
+| `artifact-secret-scan-recall2-selftest.sh` | 121 |
+| `artifact-secret-scan-recall3-selftest.sh` | 24 |
+| `artifact-secret-scan-recall4-selftest.sh` | 412 |
+| `artifact-secret-scan-recall5-selftest.sh` | 44 |
+| `artifact-secret-scan-recall6-selftest.sh` | 67 |
+| `artifact-secret-scan-slow-selftest.sh` | 95 |
 | `bash-portability-selftest.sh` | 112 |
 | `bash4-scan-selftest.sh` | 47 |
 | `brand-strings-selftest.sh` | 35 |
@@ -187,7 +196,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `selftest-pool-selftest.sh` | 69 |
 | `selftest-weights-refresh-selftest.sh` | 62 |
 | `service-python-gates-selftest.sh` | 177 |
-| `secret-rules-selftest.sh` | 37 |
+| `secret-rules-selftest.sh` | 55 |
 | `secret-heldout-selftest.sh` | 127 |
 | `secret-corpus-mix-selftest.sh` | 34 |
 | `secret-corpus-artifacts-selftest.sh` | 9 |
