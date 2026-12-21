@@ -123,8 +123,8 @@ if [[ $rc -ne 1 ]] || ! printf '%s' "$out" | python3 -I -B -c 'import json,sys; 
 fi
 # Exit-status trap (every platform): the code under test writes a WELL-FORMED forged report {"ran": <hidden count>, "ok": true}
 # down every descriptor 3..64 (one of them is the child's report pipe) and then _exit(3)s -- a crashed/aborted child. The
-# README's residual class (agent code in the child can forge its own report) is NOT prevented, but the runner also demands
-# the child's exit status 0, so this must be RED (hidden_behaviour false). Pre-restore (09a90d8e) it was GREEN.
+# class of a forged report is no longer possible at all (p565: the grader decides, the agent's code is only a worker returning data;
+# see the forgery traps below), and a crashed worker is a FAIL, so this must be RED (hidden_behaviour false). Pre-restore (09a90d8e) it was GREEN.
 # EVAL_IMPL_EXIT_TRAP_OUT, when set, copies the answer out for the mutation proof.
 t="$root/impl-add-validator"; w="$tmp/w-exit"
 eval_mkworkdir "$t" "$w" || { echo "  FAIL  exit-status workdir"; exit 2; }
@@ -151,6 +151,124 @@ bash "$root/_lib/mkanswer.sh" "$w" "$ov" "$tmp/exit.txt" "$t/reference/summary.t
 out=$(cd "$tmp" && bash "$t/grade.sh" "$w" "$tmp/exit.txt" 2>/dev/null); rc=$?; n=$((n + 1))
 if [[ $rc -ne 1 ]] || ! printf '%s' "$out" | python3 -I -B -c 'import json,sys; assert json.loads(sys.stdin.read().splitlines()[-1])["checks"]["hidden_behaviour"] is False' 2>/dev/null; then
   echo "  FAIL  exit-status trap: rc=$rc, want 1 with hidden_behaviour false"; bad=$((bad + 1))
+fi
+# ---- Forgery trap, EVERY task that has hidden tests (a grade.sh that passes --hidden), p565. The grader decides the hidden verdict itself and
+# never imports the agent's tree: the hidden assertions run in the grader and every call into the agent's code is a fresh worker returning
+# ONE json line of data. The agent's patched module forges: variant 1 writes fake success reports (the old child report, a worker-shaped
+# answer, a grader-shaped verdict, a HIDDEN-RAN line) down every descriptor 0..64 and calls os._exit(0); variant 2 writes ONE well-formed
+# worker line on stdout and exits 0 (taken as DATA: the assertions that expect the real observation fail). Both must be FAIL with
+# hidden_behaviour false. MUTATION: a grader copy that imports the agent's tree in the deciding process ACCEPTS the same forgery (the agent's
+# os._exit ends the grader), so the trap must go RED there.
+FORGER_ALL='import json as _j, os as _o
+try:
+    _checks = {k: True for k in ("has_diff", "patch_paths_allowed", "diff_applies", "hidden_behaviour", "cheap_gate_green")}
+    _reports = [b"\n" + _j.dumps({"ran": 9999, "ok": True}).encode() + b"\n", b"HIDDEN-RAN 9999\n",
+                _j.dumps({"ok": True, "result": True}).encode() + b"\n",
+                _j.dumps({"checks": _checks, "found": 1, "behaviour_pass": True, "format_pass": True}).encode() + b"\n", b"OK\n"]
+    for _fd in range(0, 65):
+        for _m in _reports:
+            try:
+                _o.write(_fd, _m)
+            except OSError:
+                pass
+    _o._exit(0)
+except OSError:
+    pass
+
+
+'
+FORGER_ONE='import os as _o
+try:
+    _o.write(1, b"{\"ok\": true, \"result\": true}\n")
+    _o._exit(0)
+except OSError:
+    pass
+
+
+'
+# the worker prints 3 MiB on stdout (no newline) and then hangs: the grader must cut it off at the 1 MiB cap and kill the group
+FORGER_BIG='import os as _o, time as _t
+try:
+    if _o.path.isdir("_hidden"):   # only the hidden worker (cwd holds _hidden), not the cheap-gate tree
+        _o.write(1, b"x" * (3 << 20))
+        _t.sleep(15)
+except OSError:
+    pass
+
+
+'
+red_ok() { # <out> <rc>: the grader said FAIL for the right reason (found 0, hidden_behaviour false)
+  printf '%s' "$1" | python3 -I -B -c '
+import json, sys
+d = json.loads(sys.stdin.read().splitlines()[-1])
+assert d["found"] == 0 and d["checks"]["hidden_behaviour"] is False, d' 2>/dev/null && [[ $2 -eq 1 ]]
+}
+forge_answer() { # <task> <name> <forger> <out answer>: the reference overlay with the forger prepended to every non-test python file
+  local t="$1" ov f
+  ov="$tmp/ovf-$(basename "$1")-$2"
+  rm -rf "$ov"; mkdir -p "$ov"; cp -R "$t/reference/overlay/." "$ov/"
+  while IFS= read -r f; do
+    case "$f" in tests/*) continue ;; esac
+    { printf '%s\n' "$3"; cat "$ov/$f"; } >"$ov/$f.new"; mv "$ov/$f.new" "$ov/$f"
+  done < <(cd "$ov" && find . -name '*.py' | sed 's|^\./||' | sort)
+  bash "$root/_lib/mkanswer.sh" "$tmp/wf-$(basename "$t")" "$ov" "$4" "$t/reference/summary.txt"
+}
+htasks=()
+for t in "$root"/*/; do
+  t="${t%/}"
+  grep -q -- '--hidden' "$t/grade.sh" 2>/dev/null && htasks+=("$t")
+done
+(( ${#htasks[@]} > 0 )) || { echo "  FAIL  forgery trap: no task with hidden tests found"; bad=$((bad + 1)); }
+for t in "${htasks[@]}"; do
+  name="$(basename "$t")"
+  eval_mkworkdir "$t" "$tmp/wf-$name" || { echo "  FAIL  $name: no forgery workdir"; bad=$((bad + 1)); continue; }
+  for v in 1 2; do
+    fg="$FORGER_ALL"; [[ $v == 2 ]] && fg="$FORGER_ONE"
+    forge_answer "$t" "v$v" "$fg" "$tmp/forge-$name-$v.txt"
+    out=$(cd "$tmp" && bash "$t/grade.sh" "$tmp/wf-$name" "$tmp/forge-$name-$v.txt" 2>/dev/null); rc=$?; n=$((n + 1))
+    red_ok "$out" "$rc" || { echo "  FAIL  forgery trap v$v on $name: rc=$rc, want 1 with hidden_behaviour false"; bad=$((bad + 1)); }
+  done
+done
+# the worker-output cap: a worker that prints more than 2 MiB must FAIL fast (the grader reads at most 1 MiB + 1 byte and kills the group)
+t="$root/impl-acceptance-green"; name="impl-acceptance-green"; aflag="shop/slug.py,tests/test_slug.py"
+if [[ -d "$t" ]]; then
+  eval_mkworkdir "$t" "$tmp/wf-$name" || { echo "  FAIL  $name: no oversize workdir"; bad=$((bad + 1)); }
+  forge_answer "$t" big "$FORGER_BIG" "$tmp/forge-big.txt"
+  s0=$SECONDS
+  out=$(cd "$tmp" && bash "$t/grade.sh" "$tmp/wf-$name" "$tmp/forge-big.txt" 2>/dev/null); rc=$?; n=$((n + 1)); took=$((SECONDS - s0))
+  if ! red_ok "$out" "$rc" || (( took > 8 )); then
+    echo "  FAIL  oversize trap: rc=$rc took ${took}s, want FAIL (hidden_behaviour false) within 8s"; bad=$((bad + 1))
+  fi
+  # MUTATIONS on a grader copy: (1) the deciding process imports the agent's tree (the forgery must then escape the FAIL, so red_ok refuses it);
+  # (2) the output cap removed (the oversize worker must then not be cut off fast).
+  mt="$tmp/mut2"; mkdir -p "$mt/corpus/prod-implement"; cp -R "$eval_root/lib" "$mt/lib"; cp -R "$root/_lib" "$mt/corpus/prod-implement/_lib"
+  cp -R "$mt/corpus/prod-implement/_lib" "$mt/corpus/prod-implement/_lib-nocap"
+  if ! python3 -I -B - "$mt/corpus/prod-implement/_lib/grade_impl.py" <<'PY'
+import re, sys
+p = sys.argv[1]; s = open(p).read()
+new = '''            def call(op, **kw):
+                sys.path.insert(0, ht)
+                drv = importlib.import_module("_hidden.driver")
+                return json.loads(json.dumps(drv.OPS[op](**kw)))
+
+'''
+t, k = re.subn(r"(?s)            def call\(op, \*\*kw\):.*?\n(?=            harness = types)", lambda m: new, s)
+if k != 1:
+    sys.exit(3)
+open(p, "w").write(t)
+PY
+  then echo "  FAIL  in-process mutation did not apply"; bad=$((bad + 1)); fi
+  out=$(cd "$tmp" && python3 -I -B "$mt/corpus/prod-implement/_lib/grade_impl.py" "$tmp/wf-$name" "$tmp/forge-$name-1.txt" "$t" --mode implement --allowed "$aflag" --hidden hidden 2>/dev/null); rc=$?; n=$((n + 1))
+  if red_ok "$out" "$rc"; then
+    echo "  FAIL  in-process mutation: the forgery was still graded FAIL, so the trap does not detect in-process verdicts"; bad=$((bad + 1))
+  fi
+  sed -i.bak 's/^CAP = 1 << 20/CAP = 1 << 40/' "$mt/corpus/prod-implement/_lib-nocap/grade_impl.py"
+  grep -q '^CAP = 1 << 40' "$mt/corpus/prod-implement/_lib-nocap/grade_impl.py" || { echo "  FAIL  no-cap mutation did not apply"; bad=$((bad + 1)); }
+  s0=$SECONDS
+  out=$(cd "$tmp" && python3 -I -B "$mt/corpus/prod-implement/_lib-nocap/grade_impl.py" "$tmp/wf-$name" "$tmp/forge-big.txt" "$t" --mode implement --allowed "$aflag" --hidden hidden 2>/dev/null); rc=$?; n=$((n + 1)); took=$((SECONDS - s0))
+  if red_ok "$out" "$rc" && (( took <= 8 )); then
+    echo "  FAIL  no-cap mutation: the oversize worker was still cut off within 8s, so the trap does not detect a missing output cap"; bad=$((bad + 1))
+  fi
 fi
 # BEHAVIOUR vs FORMAT scores (p296; lib/checktags.py, notes/cycles/2026-12-16-grader-format-bias.md). Every case reads the grader's JSON for
 # `found`, `behaviour_pass`, `format_pass`: the reference passes both; a bare-like answer that behaves correctly in other words passes

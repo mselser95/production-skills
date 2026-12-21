@@ -1,3 +1,4 @@
+# NOTE p565 (2026-12-21): SUPERSEDED for any new run by 2026-12-21-remeasure-h1b-superpowers.yaml. The prod-implement graders changed after this record was written (grade_impl.py, hidden tests, driver.py), so these digests no longer match and `prereg.py check` refuses them (by design). The record below is left as written.
 # Preregistration p326 (2026-12-16), written and committed BEFORE any live call. Part H1b-superpowers of one design, four arms run on the SAME tasks:
 #   skill (ours), bare, ext-superpowers (obra/superpowers @ 522986dabe61efd8bee711a6ffe30df679cf6195),
 #   ext-agent-skills (addyosmani/agent-skills @ 57d90c8b288b6d87787e6451f24af6e095ef4488). Files: 2026-12-16-remeasure.yaml (H1),
