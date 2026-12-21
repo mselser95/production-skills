@@ -245,6 +245,10 @@ def zip_meta(i, k, d2):
         o_.write(body)
     charge(len(body), clean(d2))
     record(dst, d2 + " (zip extra/comment)")
+def defer(msg):
+    # a refusal that must not hide a finding: the raw bytes are scanned first, a finding is exit 1, and only a clean scan is then refused (exit 2)
+    with open(os.path.join(T, "defer"), "a") as f:
+        f.write(msg.replace("\n", " ") + "\n")
 def zip_contiguous(path, z, infos):
     # the local entries must tile the archive from the first one to the central directory: a gap is bytes no entry accounts for (a local entry the
     # central directory does not list, data between entries); a preamble BEFORE the first entry is the self-extracting shape and is scanned raw
@@ -306,8 +310,10 @@ def unpack(path, k, depth, disp, remove):
         unpack(dst, k, d2, disp, True)
         return True
     if kind == "tar":
+        raw_kept = False
         if remove:   # mut:rawall
             keep_raw(path, k, disp)
+            raw_kept = True
         with tarfile.open(path, "r:") as t:
             for m in t:
                 count_entry()
@@ -322,15 +328,17 @@ def unpack(path, k, depth, disp, remove):
                 d2 = disp + "!" + m.name if disp else m.name
                 record(dst, d2)
                 unpack(dst, k, depth + 1, d2, True)
-            # whatever follows the end-of-archive marker is not a member: it must be NUL padding and nothing else
+            # whatever follows the end-of-archive marker is not a member: it must be NUL padding and nothing else. Its bytes are scanned raw (the kept
+            # container, or the top-level file itself); a finding there is exit 1 and only a clean scan is refused (defer)
             with open(path, "rb") as f:
-                f.seek(t.offset)
+                f.seek(t.offset if (raw_kept or not remove) else os.path.getsize(path))   # a nested tar whose raw bytes were not kept has no scanned tail to account for
                 while True:
                     blk = f.read(1 << 16)
                     if not blk:
                         break
                     if blk.strip(b"\0"):   # mut:tartail
-                        raise Refuse("data after the tar end-of-archive marker")
+                        defer("%s: data after the tar end-of-archive marker" % clean(disp or "archive"))
+                        break
     else:
         if remove:   # mut:rawzip
             st["b"] += os.path.getsize(path)   # the container is unlinked below: ALWAYS keep and scan its raw bytes (preamble, archive comment, orphan local entries), charged against the cap
@@ -346,7 +354,10 @@ def unpack(path, k, depth, disp, remove):
             for i in infos:
                 if i.flag_bits & 0x1:
                     raise Refuse("encrypted zip entry (cannot be scanned)")
-            zip_contiguous(path, z, infos)
+            try:
+                zip_contiguous(path, z, infos)
+            except Refuse as e:
+                defer("%s: %s" % (clean(disp or "archive"), e))
             for i in infos:
                 count_entry()
                 if bad_name(i.filename):
@@ -599,5 +610,10 @@ for l in open(sys.argv[3]):
     print(("FINDING: %s:%s rule=%s (%s)%s" % (orig.get(k, ""), line, rule, src, " " + nt if nt else "")).encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace"), file=sys.stderr)
 PY
 fi
-if [[ $fail != 0 ]]; then echo "artifact-secret-scan: FAIL, the upload would publish a secret (values withheld)" >&2; exit 1; fi
+if [[ $fail != 0 ]]; then echo "artifact-secret-scan: FAIL, the upload would publish a secret (values withheld)" >&2; exit 1; fi   # mut:findwins
+# findings win over refusal: only a scan that found nothing is refused for what it could not account for
+if [[ -s "$T/defer" ]]; then
+  while IFS= read -r l; do echo "artifact-secret-scan: $l (fail closed)" >&2; done < "$T/defer"
+  exit 2
+fi
 echo "artifact-secret-scan: $n file(s) clean"
