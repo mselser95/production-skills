@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 
 FIELDS = {  # key -> type
     "name": str, "fifo": bool, "content_based_deduplication": bool,
@@ -160,6 +161,35 @@ def render_tfvars(queues):
     } for q in queues}}, indent=2, sort_keys=True) + "\n"
 
 
+def safe_dest(root, rel):
+    """CWE-59: the path root/rel, refused when its parent resolves outside root or the file itself is a symlink."""
+    top = os.path.realpath(root)
+    dest = os.path.join(root, rel)
+    parent = os.path.realpath(os.path.dirname(dest))
+    if parent != top and not parent.startswith(top + os.sep):
+        raise OSError("refusing %s: its directory resolves outside the root" % rel)
+    if os.path.islink(dest):
+        raise OSError("refusing %s: it is a symlink" % rel)
+    return dest
+
+
+def write_safe(root, rel, text):
+    """Write root/rel through safe_dest, via a temp file in the same directory and os.replace (never through a link)."""
+    dest = safe_dest(root, rel)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    dest = safe_dest(root, rel)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(dest), prefix=".gen-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(tmp, os.stat(dest).st_mode & 0o7777 if os.path.exists(dest) else 0o644)
+        os.replace(tmp, dest)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
 def main(argv):
     root, check = None, False
     args = list(argv)
@@ -185,7 +215,11 @@ def main(argv):
             os.path.join("terraform", "queues.auto.tfvars.json"): render_tfvars(queues)}
     rc = 0
     for rel, want in outs.items():
-        p = os.path.join(root, rel)
+        try:
+            p = safe_dest(root, rel)
+        except OSError as e:
+            sys.stderr.write("%s\n" % e)
+            return 1
         have = None
         if os.path.exists(p):
             with open(p, encoding="utf-8") as f:
@@ -195,9 +229,11 @@ def main(argv):
                 sys.stderr.write("STALE: %s differs from what queues.yaml renders (run: make -C sqs gen)\n" % rel)
                 rc = 1
         elif have != want:
-            os.makedirs(os.path.dirname(p), exist_ok=True)
-            with open(p, "w", encoding="utf-8") as f:
-                f.write(want)
+            try:
+                write_safe(root, rel, want)
+            except OSError as e:
+                sys.stderr.write("%s\n" % e)
+                return 1
     return rc
 
 

@@ -792,13 +792,54 @@ def compose_errs(root):
     return errs
 
 
+class UnsafePath(OSError):
+    """A path that leaves the root or is a symlink (CWE-59)."""
+
+
+def _safe(root, rel):
+    """root/rel, refused when its directory resolves outside root or the file itself is a symlink."""
+    import os
+    top = os.path.realpath(root)
+    dest = f"{root}/{rel}"
+    parent = os.path.realpath(os.path.dirname(dest))
+    if parent != top and not parent.startswith(top + os.sep):
+        raise UnsafePath(f"refusing {rel}: its directory resolves outside the root")
+    if os.path.islink(dest):
+        raise UnsafePath(f"refusing {rel}: it is a symlink")
+    return dest
+
+
+def _read(root, rel):
+    with open(_safe(root, rel)) as f:
+        return f.read()
+
+
+def _write(root, rel, text):
+    """Write root/rel via a temp file in the same directory and os.replace, after _safe."""
+    import os
+    import tempfile
+    dest = _safe(root, rel)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(dest), prefix=".kc-")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(tmp, os.stat(dest).st_mode & 0o7777 if os.path.exists(dest) else 0o644)
+        os.replace(tmp, dest)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
 def mount_errs(root):
     import os
     errs = []
     for rel, want in PINNED.items():
         try:
-            if open(f"{root}/{rel}").read() != want:
+            if _read(root, rel) != want:
                 errs.append(f"PINNED-FILES: {rel} differs from the content pinned in kafka_conf.py (review, then: kafka_conf.py pin .)")
+        except UnsafePath as e:
+            errs.append(f"PINNED-FILES: {e}")
         except OSError:
             errs.append(f"PINNED-FILES: {rel} is missing")
     if set(PINNED) != set(PIN_PATHS):
@@ -812,14 +853,13 @@ def mount_errs(root):
 def pin(root):
     body = "PINNED = {\n"
     for rel in PIN_PATHS:
-        c = open(f"{root}/{rel}").read()
+        c = _read(root, rel)
         assert "'''" not in c, rel
         body += f"    {rel!r}: r'''" + c + "''',\n"
     body += "}\n"
-    p = f"{root}/scripts/kafka_conf.py"
-    t = open(p).read()
+    t = _read(root, "scripts/kafka_conf.py")
     a, b = t.index("# BEGIN PINNED"), t.index("# END PINNED")
-    open(p, "w").write(t[:a] + "# BEGIN PINNED\n" + body + t[b:])
+    _write(root, "scripts/kafka_conf.py", t[:a] + "# BEGIN PINNED\n" + body + t[b:])
 
 
 def verify(root):
@@ -830,7 +870,7 @@ def verify(root):
     errs = rules(data) + compose_errs(root) + mount_errs(root)
     for role in ROLES:
         try:
-            have = open(f"{root}/kafka/conf/{FILES[role]}").read()
+            have = _read(root, f"kafka/conf/{FILES[role]}")
         except OSError:
             errs.append(f"CONF-GEN: {FILES[role]} is missing")
             continue
@@ -846,7 +886,7 @@ def main(a):
     if len(a) >= 4 and a[1] == "write":
         d = load(a[2])
         for r in ROLES:
-            open(f"{a[3]}/{FILES[r]}", "w").write(render(d[r]))
+            _write(a[3], FILES[r], render(d[r]))
         return 0
     if len(a) >= 3 and a[1] == "pin":
         pin(a[2])

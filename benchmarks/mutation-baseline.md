@@ -170,6 +170,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `shard-model-selftest.sh` | 62 |
 | `report-cost-selftest.sh` | 18 |
 | `sqs-terraform-contract-selftest.sh` | 4 |
+| `generator-symlink-selftest.sh` | 12 |
 | `template-vendored-list-selftest.sh` | 7 |
 | `template-workflow-pins-selftest.sh` | 590 |
 | `time-budget-check-selftest.sh` | 20 |
