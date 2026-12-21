@@ -130,9 +130,12 @@ chk "E private: GOTMPDIR is 0700, inside the private dir, and unset again after 
 mut() { sed "$1" "$realhelper" >"$tmp/mut-$2.sh"; }
 mut 's/^  export GOTMPDIR=.*$/  :/' notmp
 r=$(etmp "$tmp/mut-notmp.sh" term); [[ "$r" == 0\|* ]] && bad "E mutation: dropping the GOTMPDIR export is not caught ($r)" || ok "E mutation: without the GOTMPDIR export the orphan lands in TMPDIR (RED: $r)"
+[[ "$r" == 0\|* ]] || echo "MUTATION-RED: notmp"
 mut 's/^  _pgc_chain EXIT; _pgc_chain INT; _pgc_chain TERM$/  :/' notrap
 r=$(etmp "$tmp/mut-notrap.sh" term); [[ "$r" == 0\|0\|* ]] && bad "E mutation: dropping the trap is not caught ($r)" || ok "E mutation: without the trap a killed runner leaves its private dir (RED: $r)"
+[[ "$r" == 0\|0\|* ]] || echo "MUTATION-RED: notrap-term"
 r=$(etmp "$tmp/mut-notrap.sh" timeout); [[ "$r" == 0\|0\|* ]] && bad "E mutation: dropping the trap is not caught on timeout ($r)" || ok "E mutation: without the trap a timed-out runner leaves its private dir (RED: $r)"
+[[ "$r" == 0\|0\|* ]] || echo "MUTATION-RED: notrap-timeout"
 
 # ---- D: the check, on fixtures (each must flag / pass as named) and on the real tree (must be clean).
 fx="$tmp/fx"; mkdir -p "$fx"

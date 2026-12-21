@@ -143,6 +143,7 @@ MUT_OLD='ms[$0] + 999' MUT_NEW='ms[$0] + 0' awk 'BEGIN { RS = "\001" } { i = ind
 rg1() { (cd "$G" && bash "scripts/$1" "$T/resround.tsv" rA >/dev/null 2>&1; rows); }
 gc=$(rg1 gen-ctl.sh); gm=$(rg1 gen-mut.sh)
 if [ "$gc" = "a:2 b:2 c:1 d:1 e:1 f:1 g:1" ] && [ "$gm" != "$gc" ]; then CASES=$((CASES+1)); RED=$((RED+1)); printf '  ok   %-84s RED (%s)\n' "mutant generator-rounds-down -> rounding case turns" "$gm"
+  echo "MUTATION-RED: generator-rounds-down"
 else CASES=$((CASES+1)); FAILED=$((FAILED+1)); printf '  FAIL %-84s control=%s mutant=%s\n' "mutant generator-rounds-down" "$gc" "$gm"; fi
 # ---- the weight generator, --merge: measured rows rewritten, untouched rows kept, unknown suites still an error ----
 awk -F'\t' -v OFS='\t' '$2 == "selftest:scripts/tests/a-selftest.sh" { $5 = 5000; print }' "$T/resround.tsv" > "$T/resonly.tsv"
@@ -164,6 +165,7 @@ mkmut() { MUT_OLD="$1" MUT_NEW="$2" awk 'BEGIN { RS = "\001" } { i = index($0, E
 mcase() {
   CASES=$((CASES+1))
   if [ "$4" = "$2" ] && [ "$5" != "$4" ]; then RED=$((RED+1)); printf '  ok   %-84s RED (%s)\n' "mutant $1 -> its case turns" "$5"
+  echo "MUTATION-RED: $1"
   else FAILED=$((FAILED+1)); printf '  FAIL %-84s control=%s mutant=%s\n' "mutant $1" "$4" "$5"; fi
 }
 check "weights --merge: a suite with no results line KEEPS its row; the measured one is rewritten (a 1001 ms->5 s; b stays 2)" "0 a:5 b:2 c:1 d:1 e:1 f:1 g:1" "$(mp selftest-weights.sh "$T/resonly.tsv" full --merge)"
@@ -295,6 +297,7 @@ mut() {
   SCRIPT=ev-mut.sh; m=$(scen "$sc")
   SCRIPT=
   if [ "$m" != "$want" ]; then CASES=$((CASES+1)); RED=$((RED+1)); printf '  ok   %-84s RED (%s)\n' "mutant $name -> $sc turns" "$m"
+  echo "MUTATION-RED: $name"
   else CASES=$((CASES+1)); FAILED=$((FAILED+1)); GREENM="$GREENM $name"; printf '  FAIL %-84s still %s (GREEN)\n' "mutant $name -> $sc must turn" "$m"; fi
 }
 ST_WANT="after0=[shard-0-of-2.tsv:rS] after1=[shard-0-of-2.tsv:rS shard-1-of-2.tsv:rS]"
@@ -316,11 +319,13 @@ mut union-unchecked man_union "1 FAIL/rejected ran=0" '[[ -z "$miss" ]] || SHARD
 SCRIPT=ev-ctl.sh; c=$(rr --shard-plan 3 | awk 'END { print NR }')
 mutate ev-mut.sh 'if (asg[i] == b) print' 'if (asg[i] == b && i < m) print' && SCRIPT=ev-mut.sh m=$(rr --shard-plan 3 | awk 'END { print NR }'); SCRIPT=
 if [ "$c" = 7 ] && [ "$m" != 7 ]; then CASES=$((CASES+1)); RED=$((RED+1)); printf '  ok   %-84s RED (control %s, mutant %s lines)\n' "mutant plan-drops-a-suite -> plan coverage turns" "$c" "$m"
+  echo "MUTATION-RED: plan-drops-a-suite"
 else CASES=$((CASES+1)); FAILED=$((FAILED+1)); printf '  FAIL %-84s control=%s mutant=%s\n' "mutant plan-drops-a-suite" "$c" "$m"; fi
 if mutate ev-mut.sh '[[ "$idx" == "$shard_i" ]] && mine+=("$t")' 'mine+=("$t")'; then applied=1; else applied=0; fi
 : > "$LOG"; SCRIPT=ev-ctl.sh RES="$T/resm0.tsv" RUN=rM rr --run selftests --shard 0/2 >/dev/null 2>&1; cn=$(awk 'END { print NR }' "$LOG")
 : > "$LOG"; SCRIPT=ev-mut.sh RES="$T/resm1.tsv" RUN=rM rr --run selftests --shard 0/2 >/dev/null 2>&1; mn=$(awk 'END { print NR }' "$LOG")
 if [ "$applied" = 1 ] && [ "$cn" = 3 ] && [ "$mn" != 3 ]; then CASES=$((CASES+1)); RED=$((RED+1)); printf '  ok   %-84s RED (control ran %s, mutant ran %s)\n' "mutant shard-runs-everything -> slice case turns" "$cn" "$mn"
+  echo "MUTATION-RED: shard-runs-everything"
 else CASES=$((CASES+1)); FAILED=$((FAILED+1)); printf '  FAIL %-84s applied=%s control=%s mutant=%s\n' "mutant shard-runs-everything" "$applied" "$cn" "$mn"; fi
 # ---- cache-aware plan (SHARD_HITS_FILE / SHARD_BASE): predicted hits are sticky and cheap, the rest is re-packed -----------------
 # scratch weights a10 b7 c6 d5 e4 f3 g5; hits a and b. Executed load = the weight of every NON-hit suite on the bin.
@@ -339,6 +344,7 @@ check "cache-aware: the hits change the plan (the control is not vacuous)" "diff
 check "cache-aware: SHARD_BASE unset or unresolvable is the plain plan, byte for byte" "same same" "$(SCRIPT=ev-ctl.sh rr --shard-plan 3 | cmp -s - "$T/ca.base" && echo same || echo differs) $(SCRIPT=ev-ctl.sh SHARD_BASE=no-such-ref rr --shard-plan 3 | cmp -s - "$T/ca.base" && echo same || echo differs)"
 mutate ev-mut.sh 'if (asg[i] == b) print' 'if (asg[i] == b && !(s[i] in ish)) print' && cm=$(SCRIPT=ev-mut.sh SHARD_HITS_FILE="$T/hits.txt" rr --shard-plan 3 | awk 'END { print NR }') || cm="applied-no"
 if [ "$cm" != 7 ] && [ "$cm" != applied-no ] && [ "$(acct "$T/ca.hit")" = "7/0" ]; then CASES=$((CASES+1)); RED=$((RED+1)); printf '  ok   %-84s RED (control 7 rows, mutant %s)\n' "mutant plan-drops-a-predicted-hit -> exactly-once accounting turns" "$cm"
+  echo "MUTATION-RED: plan-drops-a-predicted-hit"
 else CASES=$((CASES+1)); FAILED=$((FAILED+1)); printf '  FAIL %-84s mutant=%s\n' "mutant plan-drops-a-predicted-hit" "$cm"; fi
 echo "$((CASES-FAILED)) ok, $FAILED failed ($RED mutants RED with green controls)"
 (( FAILED == 0 ))

@@ -1440,6 +1440,7 @@ run_mutations() {
     if [ "$base" -eq 0 ] && [ "$nskipped" -eq "$(printf '%s\n' $cases | grep -c .)" ]; then
       printf 'NOT VERIFIED %-28s (guard skipped: %s)\n' "$id" "$(printf '%s\n' "$out" | grep -m1 '(skipped:' | sed 's/^.*(skipped: *//; s/)$//' | cut -c1-150)"; unver=$((unver + 1))
     elif [ "$base" -eq 1 ]; then printf 'RED   %-28s %s\n' "$id" "$(printf '%s\n' "$out" | grep '^FAIL' | head -1 | cut -c1-150)"; red=$((red + 1))
+      echo "MUTATION-RED: $id"
     else printf 'GREEN %-28s the guarding case(s) [%s] still pass: that part is unguarded\n' "$id" "$cases"; green=$((green + 1)); fi
   done <<EOF
 $MUTATIONS

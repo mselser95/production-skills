@@ -54,7 +54,9 @@ printf '%s\n%s\n' "$tmp/pinned.sh" "$tmp/bomb-date.sh" >"$tmp/list2.txt"; chk "o
 # mutation: the shifted clock never reaches the suite (the offset the shims apply is forced to 0); every bomb must go GREEN
 mut="$tmp/mut/forward-clock-check.sh"; mkdir -p "$tmp/mut"
 sed 's/FAKE_CLOCK_OFFSET_DAYS="\$2"/FAKE_CLOCK_OFFSET_DAYS=0/' "$subject" >"$mut"  # MUT:no-shift
+f0=$failed
 if [[ "$(grep -c 'FAKE_CLOCK_OFFSET_DAYS=0' "$mut")" -eq 1 ]]; then ok=$((ok + 1)); echo "ok   mutation applied"; else failed=$((failed + 1)); echo "FAIL mutation not applied"; fi
 for b in bomb-date bomb-pytoday bomb-pynow bomb-pytime; do chk "mutant (no shift) lets $b through" 0 "$mut" --days 365 "$tmp/$b.sh"; done
+[[ $failed -eq $f0 ]] && echo "MUTATION-RED: no-shift"
 echo "forward-clock-check-selftest: $ok ok, $failed failed"
 [[ $failed -eq 0 ]]
