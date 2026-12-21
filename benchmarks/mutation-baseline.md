@@ -154,6 +154,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `case-count-coverage-check-selftest.sh` | 17 |
 | `mutation-proof-check-selftest.sh` | 42 |
 | `mutred-ci-evidence-selftest.sh` | 28 |
+| `mutation-evidence-readiness-selftest.sh` | 21 |
 | `crud-checkfast-parity-selftest.sh` | 10 |
 | `plan-dag-selftest.sh` | 356 |
 | `pr-workflow-graph-selftest.sh` | 131 |
