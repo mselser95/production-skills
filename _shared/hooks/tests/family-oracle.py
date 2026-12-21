@@ -296,9 +296,18 @@ def judge(name, pwd, args, row=""):
     if base == "mv":
         s, l, ops, sv, lv = sl(args, "tS", ("--target-directory", "--suffix"))
         t = [v for k, v in sv.items() if k == "t"] + [v for k, v in lv.items() if k == "--target-directory"]
-        dests = [x for x in t if x] + (list(ops[-1:]) if len(ops) >= 2 and not any(t) else [])
-        for o in list(ops) + [x for x in t if x]:
-            if o == "/dev/null" or protected(o, pwd, row, dest_dir=o in dests):
+        notdir = "T" in s or "--no-target-directory" in l  # -T: the destination IS the target name (it replaces /tmp), never a directory to move into
+        if any(t):
+            srcs, dests = list(ops), [x for x in t if x]
+        elif len(ops) >= 2:
+            srcs, dests = list(ops[:-1]), [ops[-1]]
+        else:
+            srcs, dests = list(ops), []
+        for o in srcs:  # by POSITION: a source equal to the destination string is still a source
+            if o == "/dev/null" or protected(o, pwd, row):
+                return _r("mv", "mv of/onto " + o)
+        for o in dests:
+            if o == "/dev/null" or protected(o, pwd, row, dest_dir=not notdir):
                 return _r("mv", "mv of/onto " + o)
         return None
     if base in PKG:
@@ -482,6 +491,10 @@ def table():
          ("mv", ["/tmp", "x"], True), ("mv", ["/var/tmp", "x"], True), ("mv", ["/private/tmp", "x"], True), ("mv", ["/var/folders", "x"], True), ("mv", ["/var/cache", "x"], True),
          ("dd", ["if=a", "of=/tmp"], True), ("dd", ["if=a", "of=/var/tmp"], True), ("dd", ["if=a", "of=/private/tmp"], True), ("dd", ["if=a", "of=/var/folders"], True), ("dd", ["if=a", "of=/var/cache"], True), ("dd", ["if=a", "of=/tmp/x"], False),
          ("mv", ["build", "/tmp"], False), ("mv", ["build", "/var/tmp"], False), ("mv", ["-t", "/tmp", "build"], False), ("mv", ["/tmp/a", "/tmp/b"], False), ("mv", ["/tmp/", "x"], True),
+         ("mv", ["-T", "build", "/tmp"], True), ("mv", ["-T", "a", "/tmp/"], True), ("mv", ["--no-target-directory", "build", "/tmp"], True), ("mv", ["-T", "build", "/tmp/x"], False),
+         ("mv", ["/tmp", "/tmp"], True), ("mv", ["-t", "/tmp", "/tmp"], True), ("mv", ["--target-directory=/tmp", "/tmp"], True),
+         ("mv", ["a", "b", "/tmp"], False), ("mv", ["--target-directory=/tmp", "x"], False), ("mv", ["-t/tmp", "x"], False), ("mv", ["build", "/tmp/."], False),
+         ("mv", ["build", "/private/tmp"], False), ("mv", ["build", "/tmp/.."], True),
          ("mv", ["build", "/tmp/"], False), ("mv", ["build", "/etc/"], True), ("mv", ["build", "/var/tmp/x"], False),
          ("brew", ["uninstall", "-n", "wget"], False), ("brew", ["uninstall", "--dry-run", "wget"], False), ("brew", ["uninstall", "wget"], True),
          ("brew", ["autoremove", "-n"], False), ("brew", ["autoremove"], True),

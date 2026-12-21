@@ -135,9 +135,12 @@ WRAPPER_ROWS = [  # the GNU/util-linux/OpenBSD option grammar of each wrapper (s
 # ------------------------------------------------------------------ the sandbox
 LOG_SH = r'''#!/bin/sh
 n=${0##*/}
-{ printf '%s\037%s\037' "$n" "$PWD"; if [ $# -gt 0 ]; then printf '%s\037' "$@"; fi
+# ONE write(2) per record: a record built by several printf calls into one `>>` is several writes, and two stubs running at once (a
+# backgrounded `e &`, the stages of a pipeline) interleave them mid-record, so the parse loses or splices records (p403 flake).
+rec=$( printf '%s\037%s\037' "$n" "$PWD"; if [ $# -gt 0 ]; then printf '%s\037' "$@"; fi
   if [ -n "$STUBSTDIN" ]; then b=; i=0; while [ $i -lt 40 ] && IFS= read -r l; do b="$b$l "; i=$((i+1)); done; printf 'STDIN:%s\037' "$b"; fi
-  printf '\036'; } >> "$STUBLOG" 2>/dev/null
+  printf '\036' )
+printf '%s' "$rec" >> "$STUBLOG" 2>/dev/null
 exit "${STUBRC:-0}"
 '''
 STDIN_SH = LOG_SH.replace("\nn=${0##*/}", "\nSTUBSTDIN=1\nn=${0##*/}")
