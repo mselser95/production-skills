@@ -606,8 +606,9 @@ mutation_evidence_step() {
   case "$mode" in advisory|required) ;; *) echo "evidence-record: MUTATION_PROOF_EVIDENCE='$mode' is not valid; accepted: advisory (default), required" >&2; return 2 ;; esac
   [[ -r scripts/mutred-record.sh && -f scripts/mutation-proof-check.sh ]] || return 0
   . scripts/mutred-record.sh
-  f=$(mktemp "${TMPDIR:-/tmp}/er-mutred.XXXXXX") || return 2
-  printf '%s\n' ${SUITES[@]+"${SUITES[@]}"} >"$f"
+  # ADVISORY NEVER CHANGES THE GATE'S EXIT CODE: a failure of this step's own plumbing warns and returns 0; required fails closed (2).
+  f=$(mktemp "${TMPDIR:-/tmp}/er-mutred.XXXXXX") || { echo "mutation-proof evidence: cannot create a temp file"; [[ "$mode" == required ]] && return 2; echo "mutation-proof evidence: ADVISORY (skipped; MUTATION_PROOF_EVIDENCE=required fails closed)"; return 0; } # MUT:advguard
+  if ! printf '%s\n' ${SUITES[@]+"${SUITES[@]}"} >"$f"; then rm -f "$f"; echo "mutation-proof evidence: cannot write the suite list"; [[ "$mode" == required ]] && return 2; echo "mutation-proof evidence: ADVISORY (skipped)"; return 0; fi
   out=$(bash scripts/mutation-proof-check.sh --evidence "$(dirname "$(mutred_dir)")" --only "$f" 2>&1); rc=$?
   rm -f "$f"
   if (( rc == 0 )); then echo "mutation-proof evidence: ok"; return 0; fi
