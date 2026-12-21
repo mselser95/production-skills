@@ -71,5 +71,64 @@ mkdir -p "$T/w4"; git -C "$T/w4" init -q; printf 'precious\n' > "$T/outside4"; c
 run "$T/fn-mut.sh" "$T/w4" "$T/outside4" >/dev/null
 check "mutation: the predictable name restored overwrites the outside file (RED)" "changed" "$(cmp -s "$T/outside4" "$T/outside4.orig" && echo same || echo changed)"
 
+# signals mid-write, the callers' traps, a directory destination
+cat > "$T/driver2.sh" <<'DRV'
+#!/usr/bin/env bash
+# driver2 <fn file> <workdir> <mode> : mode = term|int (shim kills us before chmod, no prior trap), pre-term|pre-int (a prior trap
+# marks), pre-exit (a prior EXIT trap must still fire and still be installed after the call), dir (destination is a directory)
+set -u
+fn=$1; wd=$2; mode=$3
+source "$fn"
+cd "$wd" || exit 2
+mkdir -p .evidence
+SUITES=(scripts/tests/a-selftest.sh)
+EVIDENCE_RUN_ID=rid1
+case "$mode" in
+  term|pre-term) chmod() { kill -TERM $$; command chmod "$@"; } ;;
+  int|pre-int) chmod() { kill -INT $$; command chmod "$@"; } ;;
+esac
+case "$mode" in
+  pre-term) trap 'echo term >> "$wd/marker"' TERM ;;
+  pre-int) trap 'echo int >> "$wd/marker"' INT ;;
+  pre-exit) trap 'echo exit >> "$wd/marker"' EXIT ;;
+  dir) mkdir .evidence/shard-0-of-1.tsv ;;
+esac
+shard_manifest 0 1; rc=$?
+echo "rc=$rc" >> "$wd/marker"
+[ "$mode" = pre-exit ] && { trap -p EXIT | grep -q marker && echo kept >> "$wd/marker"; }
+exit 0
+DRV
+sig() { # <fn file> <workdir> <mode>: the driver's own status, then its markers
+  mkdir -p "$2"; git -C "$2" init -q; ( cd "$2" && GIT_DIR=/nonexistent bash "$T/driver2.sh" "$1" "$2" "$3" ) >/dev/null 2>"$T/err"; echo $?; }
+temps() { find "$1/.evidence" -mindepth 1 -name '.shard-*' | wc -l | tr -d ' '; }
+rc=$(sig "$T/fn.sh" "$T/s1" term)
+check "TERM mid-write: the process still dies of TERM (143)" "143" "$rc"
+check "TERM mid-write: no temp is left behind" "0" "$(temps "$T/s1")"
+rc=$(sig "$T/fn.sh" "$T/s2" int)
+check "INT mid-write: the process still dies of INT (130)" "130" "$rc"
+check "INT mid-write: no temp is left behind" "0" "$(temps "$T/s2")"
+sig "$T/fn.sh" "$T/s3" pre-term >/dev/null
+check "prior TERM trap: it still fires (chained)" "term" "$(grep -x term "$T/s3/marker" | head -1)"
+check "prior TERM trap: the temp is cleaned too" "0" "$(temps "$T/s3")"
+sig "$T/fn.sh" "$T/s4" pre-int >/dev/null
+check "prior INT trap: it still fires (chained)" "int" "$(grep -x int "$T/s4/marker" | head -1)"
+check "prior INT trap: the temp is cleaned too" "0" "$(temps "$T/s4")"
+sig "$T/fn.sh" "$T/s5" pre-exit >/dev/null
+check "prior EXIT trap: still installed after the call, and fires at exit" "kept exit" "$(grep -xE 'kept|exit' "$T/s5/marker" | tr '\n' ' ' | sed 's/ $//')"
+check "prior EXIT trap: the write still succeeded (rc 0)" "rc=0" "$(grep -x 'rc=0' "$T/s5/marker")"
+sig "$T/fn.sh" "$T/s6" dir >/dev/null
+check "directory destination: non-zero rc" "rc=2" "$(grep '^rc=' "$T/s6/marker")"
+check "directory destination: the message names it" "yes" "$(grep -q 'is a directory' "$T/err" && echo yes || echo no)"
+check "directory destination: no temp, nothing moved inside it" "0" "$(find "$T/s6/.evidence" -mindepth 1 ! -name 'shard-0-of-1.tsv' | wc -l | tr -d ' ')"
+# mutations, one per fix: the traps removed -> the temp survives a TERM; the -d guard removed -> rc 0 and the file moved inside
+grep -vE '^  trap .*(EXIT|INT|TERM)$' "$T/fn.sh" > "$T/fn-mut-sig.sh"
+check "mutation (signal fix): the traps removed differ from the original" "yes" "$(cmp -s "$T/fn.sh" "$T/fn-mut-sig.sh" && echo no || echo yes)"
+sig "$T/fn-mut-sig.sh" "$T/s7" term >/dev/null
+check "mutation: without the cleanup traps a temp is left behind (RED)" "1" "$(temps "$T/s7")"
+sed 's/&& \[\[ -d "\$f" \]\]; then/\&\& false; then/' "$T/fn.sh" > "$T/fn-mut-dir.sh"
+check "mutation (directory fix): the guard removed differs from the original" "yes" "$(cmp -s "$T/fn.sh" "$T/fn-mut-dir.sh" && echo no || echo yes)"
+sig "$T/fn-mut-dir.sh" "$T/s8" dir >/dev/null
+check "mutation: without the -d guard rc is 0 (RED)" "rc=0" "$(grep '^rc=' "$T/s8/marker")"
+
 echo "evidence-shard-tmp-selftest: $CASES cases, $FAILED failed"
 [ "$FAILED" -eq 0 ]
