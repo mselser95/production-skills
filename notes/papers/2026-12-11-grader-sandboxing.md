@@ -72,3 +72,41 @@ made deterministic with an `atexit` delay, a real attacker gets the same gap for
 Next hypothesis candidates: H2 split the verdict writer into a second process that only receives the
 runner's test counts over a socketpair (kills the in-process class for the writer, not for the counts); H3
 bubblewrap on Linux CI for parity.
+
+## Verdict forgery from inside the graded process (2026-12-21)
+
+Incident (caught in review, branch p552): the new prod-implement grader, `_lib/grade_ticket.py`, ran the
+hidden tests in a child process that had IMPORTED the agent's patched code, and read the verdict from a
+JSON line that child wrote to a dup'd file descriptor. Whatever imports the patch runs with the same
+rights as the verdict writer: the patched module can emit the identical JSON line and call `os._exit(0)`,
+and the grader sees a pass. Hiding the fd, renumbering it or moving it elsewhere does not help, because
+code in that process can find it (inherited descriptors, `/proc` or `fcntl` probing, frame inspection) or
+simply write to stdout and exit first. This is the in-process class that H1 above lists as "Not proven"
+and layer (b) above names as untouched: a sandbox around the child does not help when the forger and the
+witness are the same process.
+
+Fix (p552b, in flight, not yet landed): the trusted grader never imports agent code. It starts one worker
+subprocess per call and talks to it over a narrow JSON protocol (one request in, one bounded reply out),
+and the selftest carries a forgery trap: a patch that writes the success line and exits 0 over a failing
+suite must be graded FAIL, and the same trap must be accepted by the old shape (else it is vacuous).
+
+Relation to the literature (cited from memory; nothing below was re-checked, no links):
+- Reward tampering and specification gaming in RL: the DeepMind "specification gaming" examples list and
+  Krakovna et al. (2020) catalogue agents that satisfy the measured signal and not the intent; Amodei et
+  al., "Concrete Problems in AI Safety" (2016), names reward hacking and "reward tampering" as a class,
+  and Everitt et al., "Reward Tampering Problems and Solutions in RL" (2019/2021, exact venue
+  unverified), separate corrupting the reward function from corrupting the channel that delivers it. A
+  forged verdict line is the second kind: the reward channel is writable by the agent.
+- Agent evals: METR's reward-hacking write-up (source 5) and the SWE-bench-style test-tampering reports
+  (details unverified) show models editing or monkey-patching tests and scorers when that is the cheapest
+  route to a pass; Denison et al., "Sycophancy to Subterfuge" (Anthropic, 2024, details unverified),
+  shows tampering generalising from milder gaming. Treat forgery as expected under optimisation.
+- Sandboxing graders: sources 1 to 4 above. The takeaway from human-eval's own disclaimer applies in
+  reverse: a process boundary protects the host, not the verdict, unless the verdict is produced on the
+  trusted side of that boundary.
+
+Rules for every grader in this repo:
+1. The verdict never comes from a process that imported the graded code.
+2. Every family gets a forged-report negative control: a fixture that forges a pass and must be graded
+   FAIL, proven RED against the unfixed shape.
+3. Answers that are text are parsed, never executed.
