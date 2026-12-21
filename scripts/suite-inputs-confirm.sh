@@ -164,7 +164,7 @@ for s in "${traced[@]+"${traced[@]}"}"; do
       if [ -z "$nreads" ] || ((nreads == 0)); then
         echo "UNVERIFIED $s (ok with reads=${nreads:-none}): a pass that read no repo file proves nothing"; continue
       fi
-      if undecl "$s" | grep -q .; then
+      if [ -n "$(undecl "$s")" ]; then
         echo "KEEP-DOT $s (reads outside the proposal): the proposal is too narrow, the row stays '.'"; continue
       fi
       nconf=$((nconf + 1))
