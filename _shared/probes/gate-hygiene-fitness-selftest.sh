@@ -328,7 +328,12 @@ c_marker_does_not_cross_files() { local d="$work/gr3"; mkdir -p "$d/scripts"
   g_out=$( cd "$d" && bash "$1" scripts 2>&1 ); g_rc=$?
   (( g_rc == 1 )) && grep -qF 'scripts/b.sh:4  BASH-N' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
 
-new_cases="marker_does_not_cross_files prefilter_pkill prefilter_bare_grep prefilter_grepq prefilter_bash_n prefilter_prefix_assign set_e_read_for_the_file marker_lapses_over_a_gap findings_in_the_second_file nested_flagged nested_clean_stays_clean exempt_same_line exempt_line_above exempt_exactly_one_rule exempt_exactly_one_line trailing_marker_not_next_line no_reason_is_a_finding short_reason_is_a_finding unknown_rule_is_a_finding other_rule_does_not_exempt exemptions_listed_and_counted zero_exemptions_reported marker_in_a_string_is_no_marker exempt_in_line_by_line_mode"
+# The scan must find candidates with ONLY portable grep options: `grep -Z` is --decompress on BSD grep and ugrep (the scan then saw 0
+# candidates on macOS while a trial merge held 47 real hits). The rule's own fixture shape, `if ! printf x | grep -q y` under pipefail.
+c_null_separator_portable() { gate_run "$1" "set -o pipefail${nl}"'if ! printf x | grep -q y; then echo no; fi'
+  (( g_rc == 1 )) && grep -qF 'fixture.sh:2  GREPQ-UNDER-PIPEFAIL' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+
+new_cases="null_separator_portable marker_does_not_cross_files prefilter_pkill prefilter_bare_grep prefilter_grepq prefilter_bash_n prefilter_prefix_assign set_e_read_for_the_file marker_lapses_over_a_gap findings_in_the_second_file nested_flagged nested_clean_stays_clean exempt_same_line exempt_line_above exempt_exactly_one_rule exempt_exactly_one_line trailing_marker_not_next_line no_reason_is_a_finding short_reason_is_a_finding unknown_rule_is_a_finding other_rule_does_not_exempt exemptions_listed_and_counted zero_exemptions_reported marker_in_a_string_is_no_marker exempt_in_line_by_line_mode"
 for c in $new_cases; do
   if why=$("c_$c" "$SUBJECT"); then pass "$c"; else fail "$c" "$(printf '%s' "$why" | head -3 | tr '\n' '|')"; fi
 done
@@ -379,6 +384,7 @@ expect_red exempt_line_above prefilter_marker_dropped 'hygiene-ok:|^[[:space:]]*
 expect_red prefilter_prefix_assign prefilter_assign_dropped "hygiene-ok:|^[[:space:]]*[A-Za-z_][A-Za-z_0-9]*=[^[:space:];&|]+[[:space:]]'" "hygiene-ok:'"
 expect_red set_e_read_for_the_file set_e_never_read "grep -lE '^[[:space:]]*set[[:space:]]+-[a-z]*e'" "grep -lE '^[[:space:]]*set[[:space:]]+-[a-z]*e_never'"
 expect_red prefilter_grepq pipefail_never_read "grep -lE '^[[:space:]]*set[[:space:]].*pipefail'" "grep -lE '^[[:space:]]*set[[:space:]].*pipefail_never'"
+expect_red null_separator_portable gnu_only_grep_Z_separator 'grep -aHn --null -E' 'grep -aHnZ -E'
 expect_red marker_lapses_over_a_gap exemption_outlives_its_line '"$n" != "$((prev_n + 1))" ]]; then ex_next=""; fi' '"$n" != "$((prev_n + 1))" ]]; then :; fi'
 expect_red marker_does_not_cross_files file_boundary_ignored '[[ "$f" != "$prev_f" || ' '[[ '
 expect_red nested_clean_stays_clean strip_ignored_on_candidates 'printf '"'"'%s\n'"'"' ${c_txt[@]+"${c_txt[@]}"} | sed "$strip_sed"' 'printf '"'"'%s\n'"'"' ${c_txt[@]+"${c_txt[@]}"} | cat'
