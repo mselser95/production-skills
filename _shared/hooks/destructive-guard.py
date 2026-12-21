@@ -4942,6 +4942,9 @@ def _analyze(text, cwd, depth=0):
         return None
     # A comment ends at the newline: read the ORIGINAL text for it, or a `\\` at its end would splice the next line into it
     # and hide that line. A comment holding a backslash is already "more than words": it asks.
+    why_qr = quoted_redirect_risk(strip_heredocs(text)[0])
+    if why_qr:
+        return why_qr
     why_comment = comment_risk(strip_heredocs(text)[0])
     if why_comment:
         return why_comment
@@ -5185,6 +5188,8 @@ def _analyze(text, cwd, depth=0):
 
 def strip_trailing_comment(command):
     """p408z2: the shell's own comment rule, applied ONCE at entry so every reader sees the same text: an unquoted `#` at the start of a word (the start, or after a blank or one of `;&|()`) ends the line. Done only when the boundary is unambiguous: a single line with no backtick, `$(`, `${`, `<<` or open quote, the `#` outside every parenthesis, and a comment of plain words (the set comment_risk allows); anything else is kept as is and comment_risk decides."""
+    if "\\" in command:  # an escaped `;` `&` `|` before the `#` (`./build\;# /etc`) is not a separator: with ANY backslash the text is kept and comment_risk decides
+        return command
     if "\n" in command and not re.search(r"""['"`\\()<]""", command.rsplit("\n", 1)[0]):  # several lines: the LAST line's comment, when the earlier lines hold no quote, bracket, redirect or backslash that could reach into it
         head, last = command.rsplit("\n", 1)
         cut = strip_trailing_comment(last)
@@ -5215,14 +5220,32 @@ def strip_trailing_comment(command):
     return command
 
 
-_QUOTED_REDIR_RE = re.compile(r"""'[<>&0-9|-]*[<>][<>&0-9|-]*'|"[<>&0-9|-]*[<>][<>&0-9|-]*"|\\[<>]""")
+def quoted_redirect_risk(text):
+    """p408z2: ONE quote-aware walk (run at the start of _analyze(), so every depth is covered: bash -c, eval, ssh, xargs ...). A quoted span made ONLY of redirection characters (`'>>'`, `">"`, `"2>"`) or a backslash-escaped `\\<` / `\\>` asks: the tokenizer returns it as the plain word `>>` and drop_redirects() would swallow the word after it (`rm -rf '>>' ~/proj`). `'<<'` / `'<<-'` stay plain words (only a real heredoc delimiter is skipped). Heredoc bodies are not read. (The broader rule - ANY `<` / `>` inside a quote - moves 41 corpus rows allow -> ask, 39 in held-out: reported, not taken.)"""
+    i, n = 0, len(text)
+    why = R("a quoted or escaped redirection operator (the guard cannot tell it from a real redirect)", "unparsed-quoted-redirect", "unparsed", "a quoted or escaped redirect operator", "")
+    while i < n:
+        c = text[i]
+        if c in "'\"":
+            j = i + 1
+            while j < n and text[j] != c:
+                j += 2 if (c == '"' and text[j] == "\\") else 1
+            span = text[i + 1:j]
+            if re.fullmatch(r"[<>&0-9|-]*[<>][<>&0-9|-]*", span) and span not in ("<<", "<<-"):
+                return why
+            i = j + 1
+        elif c == "\\":
+            if i + 1 < n and text[i + 1] in "<>":
+                return why
+            i += 2
+        else:
+            i += 1
+    return None
 
 
 def decide(command, cwd=None):
     if os.environ.get("DESTRUCTIVE_GUARD_DISABLE") == "1":
         return None
-    if any(m.group(0).strip("'\"") not in ("<<", "<<-") for m in _QUOTED_REDIR_RE.finditer(command)):  # a quoted `<<` is a plain word to drop_redirects (it skips only a real heredoc delimiter)  # p408z2: the tokenizer returns a QUOTED or escaped `>>` as the plain word `>>`, and drop_redirects() would swallow the word after it (`rm -rf '>>' ~/proj`): the whole line asks
-        return R("a quoted or escaped redirection operator ('>>', \\>): the guard cannot tell it from a real redirect", "unparsed-quoted-redirect", "unparsed", "a quoted or escaped redirect operator", "")
     command = strip_trailing_comment(command)
     cwd = cwd or os.getcwd()
     CTX["cmd"] = command  # p408p: the raw text, for the one rule that must tell `"$P"` from `$P` (the tokenizer drops the quotes)
