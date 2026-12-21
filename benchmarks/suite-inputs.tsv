@@ -268,3 +268,4 @@ scripts/tests/guard-latency-counts-selftest.sh	.
 scripts/tests/card-single-source-selftest.sh	.
 scripts/tests/guard-adversarial-selftest.sh	.
 scripts/tests/guard-adversarial-heldout-selftest.sh	.
+scripts/tests/evidence-shard-tmp-selftest.sh	.

@@ -953,7 +953,7 @@ shard_plan() { # N: prints `index<TAB>suite` for every suite of SUITES, grouped 
     }'
 }
 shard_manifest() { # I N: the manifest of one shard (header: shard, i, N, run id, HEAD; then one `suite<TAB>path` per suite)
-  local i="$1" n="$2" f hd t old _k="" _i="" _n="" rid="" _h=""
+  local i="$1" n="$2" f hd t tmp old _k="" _i="" _n="" rid="" _h=""
   hd=$(git rev-parse HEAD 2>/dev/null) || hd=unknown
   f=".evidence/shard-$i-of-$n.tsv"
   mkdir -p .evidence || return 2
@@ -965,7 +965,10 @@ shard_manifest() { # I N: the manifest of one shard (header: shard, i, N, run id
     IFS=$'\t' read -r _k _i _n rid _h <"$old" || true
     [[ "$_k" == shard && "$rid" == "${EVIDENCE_RUN_ID:-}" ]] || rm -f "$old"
   done
-  { printf 'shard\t%s\t%s\t%s\t%s\n' "$i" "$n" "${EVIDENCE_RUN_ID:-}" "$hd"; for t in ${SUITES[@]+"${SUITES[@]}"}; do printf 'suite\t%s\n' "$t"; done; } > "$f.tmp.$$" && mv "$f.tmp.$$" "$f"
+  # the temp name is mktemp's (O_EXCL, unpredictable), never "$f.tmp.$$": a symlink planted at a guessable name would be followed by `>`
+  tmp=$(mktemp "$(dirname "$f")/.$(basename "$f").XXXXXX") || return 2
+  { { printf 'shard\t%s\t%s\t%s\t%s\n' "$i" "$n" "${EVIDENCE_RUN_ID:-}" "$hd"; for t in ${SUITES[@]+"${SUITES[@]}"}; do printf 'suite\t%s\n' "$t"; done; } > "$tmp" \
+    && chmod "$(printf '%03o' $((0666 & ~0$(umask))))" "$tmp" && mv -f "$tmp" "$f"; } || { rm -f "$tmp"; return 2; }
 }
 run_suites() {
   local jobs
