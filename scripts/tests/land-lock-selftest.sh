@@ -374,5 +374,15 @@ check "19 MUTATION unknown acts as fresh: the bad table refreshes inside (RED)" 
 mut 's/preflight || exit \$?   # MUT:nopreflight/true/'
 check "MUTATION no preflight: the stale case acquires the lock (RED)" acquired "$(stale_case "$T/mut.sh")"
 
+# 19 raw-output scratch (security finding): the FIFOs live in ONE private mktemp -d (0700, FIFOs 0600), never beside a visible name; the dir is gone after the run
+od_case() { # prints "<dir mode> <log mode> <dirs left after>"
+  local s=$1 d=$T/od.$RANDOM; mkdir -p "$d/tmp"
+  TMPDIR="$d/tmp" LAND_LOCK_PREFLIGHT=off LAND_LOCK_DIR="$d" bash "$s" bash -c 'echo hi; sleep 1; x=$(ls -d "$TMPDIR"/land-lock.* | head -n1); (stat -c %a "$x" 2>/dev/null || stat -f %Lp "$x") > "$LAND_LOCK_DIR/m"; (stat -c %a "$x/so" 2>/dev/null || stat -f %Lp "$x/so") >> "$LAND_LOCK_DIR/m"' >/dev/null 2>&1
+  echo "$(paste -sd' ' "$d/m" 2>/dev/null) $(ls -d "$d"/tmp/land-lock.* 2>/dev/null | wc -l | tr -d ' ')"
+}
+check "19 scratch dir: mode 700, scan FIFO mode 600, directory removed after the run" "700 600 0" "$(od_case "$subject")"
+mut 's/(umask 077; mkfifo/(umask 022; mkfifo/'
+check "19 MUTATION FIFOs created under a lax umask: world-readable (RED)" "700 644 0" "$(od_case "$T/mut.sh")"
+
 if [[ $FAILED -eq 0 ]]; then echo "land-lock-selftest: ok, $CASES cases, 0 failed"; exit 0; fi
 echo "land-lock-selftest: $CASES cases, $FAILED failed"; exit 1

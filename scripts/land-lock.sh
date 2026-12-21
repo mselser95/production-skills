@@ -69,7 +69,7 @@ weights="${LAND_LOCK_WEIGHTS:-benchmarks/selftest-weights.tsv}"
 remote="${LAND_LOCK_REMOTE:-origin master}"
 mkdir -p "$dir" || exit 2
 dlog="${LAND_LOCK_DETAIL_LOG:-${dir%/}/land-lock-detail.log}"
-outf=""   # private mktemp (0600) holding ONLY derived cause words, made at the acquisition, removed on every exit
+od=""; outf=""   # od: private mktemp -d (0700) holding the FIFOs and the raw tee logs; outf: private mktemp (0600) holding ONLY derived cause words, made at the acquisition, removed on every exit
 now() { date +%s; }
 cap_list() { # comma-join its words, at most 8 names, "+N" for the rest; "none" when empty
   local n=0 out="" w; for w in "$@"; do n=$((n + 1)); (( n <= 8 )) && out="${out:+$out,}$w"; done
@@ -107,7 +107,9 @@ refuse() { refuse_line "$1" "$2"; exit "$1"; }
 on_exit() {
   local rc=$?
   trap - EXIT
-  if [[ -n "$outf" && -f "$outf" ]]; then (( held && rc != 0 )) && [[ "$outcome" == rc=* ]] && dcause=$(classify_cmd_failure); rm -f "$outf" "$outf.fo" "$outf.fe" "$outf.lo" "$outf.le"; fi
+  if [[ -n "$outf" && -f "$outf" ]]; then (( held && rc != 0 )) && [[ "$outcome" == rc=* ]] && dcause=$(classify_cmd_failure); fi
+  [[ -n "$outf" ]] && rm -f "$outf"
+  [[ -n "$od" ]] && rm -rf "$od"
   if (( held && rc != 0 )) && [[ -z "$cause" && "$outcome" == rc=* ]]; then cause=command-failed; fi
   if (( held )); then do_release "${outcome:-interrupted rc=$rc}"; fi
   exit "$rc"
@@ -230,7 +232,7 @@ acquire() {
     fi
     sleep "$poll"; waited=$((waited + poll))
   done
-  t0=$(now); held=1; outcome=""; in_refreshed=""; in_stale=""; outf=$(umask 077; mktemp "${dir%/}/.land-lock-out.XXXXXX") || outf=""
+  t0=$(now); held=1; outcome=""; in_refreshed=""; in_stale=""; outf=$(umask 077; mktemp "${dir%/}/.land-lock-out.XXXXXX") || outf=""; od=$(mktemp -d "${TMPDIR:-/tmp}/land-lock.XXXXXX") || od=""
   echo "land-lock: acquired after ${waited}s ($me)" >&2
 }
 
@@ -272,21 +274,19 @@ while :; do
     fi
   fi
   # The command runs in the background + wait so a signal reaches our trap at once (bash defers traps until a foreground child ends).
-  # Portable (no /dev/fd, no process substitution): the child writes into two FIFOs; a tee per FIFO forwards live to our stdout / stderr and keeps a private log
-  # (0600) that is scanned for cause words once the command has ended. The logs hold raw output, so they are removed at once and on every exit (line 110).
-  tpo=""; tpe=""
-  if [[ -n "$outf" ]] && (umask 077; mkfifo "$outf.fo" "$outf.fe") 2>/dev/null; then
-    tee "$outf.lo" < "$outf.fo" & tpo=$!
-    tee "$outf.le" < "$outf.fe" >&2 & tpe=$!
-    "$@" <&0 > "$outf.fo" 2> "$outf.fe" &
+  # Portable (no /dev/fd, no process substitution): the child writes into two FIFOs inside ONE private mktemp -d (0700, on_exit removes it); a tee per FIFO
+  # forwards live to our stdout / stderr and feeds a second FIFO read by scan_cause, so cause words appear while the command runs. No raw output is stored.
+  tpo=""; tpe=""; spo=""; spe=""
+  if [[ -n "$outf" && -n "$od" ]] && (umask 077; mkfifo "$od/fo" "$od/fe" "$od/so" "$od/se") 2>/dev/null; then
+    scan_cause < "$od/so" & spo=$!
+    scan_cause < "$od/se" & spe=$!
+    (umask 077; exec tee "$od/so" < "$od/fo") & tpo=$!
+    (umask 077; exec tee "$od/se" < "$od/fe" >&2) & tpe=$!
+    "$@" <&0 > "$od/fo" 2> "$od/fe" &
   else "$@" <&0 & fi
   child=$!
   wait "$child"; rc=$?
-  if [[ -n "$tpo" ]]; then
-    wait "$tpo" "$tpe" 2>/dev/null   # let the tees drain
-    scan_cause < "$outf.lo"; scan_cause < "$outf.le"
-    rm -f "$outf.fo" "$outf.fe" "$outf.lo" "$outf.le"
-  fi
+  if [[ -n "$tpo" ]]; then wait "$tpo" "$tpe" "$spo" "$spe" 2>/dev/null; fi   # let the tees and scanners drain
   outcome="rc=$rc"
   exit "$rc"
 done
