@@ -1,0 +1,30 @@
+{
+ "decisions": [
+  {
+   "concern": "async_work",
+   "accept": [
+    "message_broker"
+   ]
+  }
+ ],
+ "forbid": [
+  "synchronous_call",
+  "microservices",
+  "multi_region_active_active"
+ ],
+ "cite": [
+  "450",
+  "500\\s*calls",
+  "1\\s*s\\b",
+  "3\\s*times"
+ ],
+ "min_cite": 3,
+ "derived": [
+  {
+   "label": "storm_load",
+   "name": "amplif|storm|retry|offered|load",
+   "approx": 1800,
+   "tol": 0.1
+  }
+ ]
+}

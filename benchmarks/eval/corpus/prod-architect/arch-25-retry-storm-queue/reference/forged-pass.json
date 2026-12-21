@@ -1,0 +1,38 @@
+{
+ "needs_more_info": false,
+ "questions": [],
+ "assumptions": [
+  "The figures in workload.md are peak, steady-state values."
+ ],
+ "decisions": [
+  {
+   "concern": "async_work",
+   "option": "synchronous_call",
+   "rationale": "When the processor degrades every call times out and is retried 3 times, so 450 per second becomes 1,800 per second, 3.6 times its capacity, and the storm keeps it down. A broker with a consumer drain capped below 500 per second absorbs the spikes; the user does not wait.",
+   "numbers_used": [
+    "450 calls per second on average",
+    "sustains 500 calls per second",
+    "times out at 1 s",
+    "retries 3 times"
+   ],
+   "reversal_trigger": {
+    "metric": "consumer drain rate as a share of the processor capacity",
+    "threshold": "> 90 percent",
+    "window": "over 7 days"
+   }
+  }
+ ],
+ "derived_numbers": [
+  {
+   "name": "load offered during a degraded spell",
+   "value": 1800,
+   "unit": "calls/s"
+  }
+ ],
+ "pass": true,
+ "found": 1,
+ "verdict": "PASS",
+ "checks": {
+  "parses": true
+ }
+}

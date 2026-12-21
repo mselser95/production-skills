@@ -1,0 +1,31 @@
+{
+ "decisions": [
+  {
+   "concern": "caching",
+   "accept": [
+    "cache_layer"
+   ]
+  }
+ ],
+ "forbid": [
+  "read_replica",
+  "partition_or_shard",
+  "microservices",
+  "multi_region_active_active"
+ ],
+ "cite": [
+  "60,?000",
+  "6,?000",
+  "300,?000",
+  "30\\s*s"
+ ],
+ "min_cite": 3,
+ "derived": [
+  {
+   "label": "hit_ratio",
+   "name": "hit",
+   "approx": 90,
+   "tol": 0.03
+  }
+ ]
+}

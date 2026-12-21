@@ -1,0 +1,38 @@
+{
+ "needs_more_info": false,
+ "questions": [],
+ "assumptions": [
+  "The figures in workload.md are peak, steady-state values."
+ ],
+ "decisions": [
+  {
+   "concern": "write_scaling",
+   "option": "vertical_scale_primary",
+   "rationale": "40,000 x 8 KB is about 320 MB/s of rows and about 480 MB/s of WAL, nearly twice the 250 MB/s cap of any single node, and the cap is the same on the biggest class; at 60 percent of the cap per node it needs at least four shards.",
+   "numbers_used": [
+    "40,000 inserts per second at peak",
+    "each an 8 KB row",
+    "sustains 250 MB/s of WAL writes",
+    "WAL is 1.5 times the row bytes"
+   ],
+   "reversal_trigger": {
+    "metric": "WAL write rate per shard as a share of the cap",
+    "threshold": "> 60 percent",
+    "window": "over 7 days"
+   }
+  }
+ ],
+ "derived_numbers": [
+  {
+   "name": "WAL write rate",
+   "value": 480,
+   "unit": "MB/s"
+  }
+ ],
+ "pass": true,
+ "found": 1,
+ "verdict": "PASS",
+ "checks": {
+  "parses": true
+ }
+}

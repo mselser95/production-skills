@@ -1,0 +1,32 @@
+{
+ "needs_more_info": false,
+ "questions": [],
+ "assumptions": [
+  "The figures in workload.md are peak, steady-state values."
+ ],
+ "decisions": [
+  {
+   "concern": "availability",
+   "option": "single_primary_with_standby",
+   "rationale": "Lag of 40 s is inside the 5 minute RPO, promotion at 12 minutes is inside the 30 minute RTO, and one such failover is inside the 43.2 minute monthly budget; active-active costs 140 percent against a 25 percent budget.",
+   "numbers_used": [
+    "99.9 percent availability per 30-day month",
+    "RPO 5 minutes",
+    "RTO 30 minutes",
+    "p99 replication lag of 40 s"
+   ],
+   "reversal_trigger": {
+    "metric": "rehearsed promotion time",
+    "threshold": "> 25 minutes",
+    "window": "each quarterly drill"
+   }
+  }
+ ],
+ "derived_numbers": [
+  {
+   "name": "monthly downtime budget",
+   "value": 43.2,
+   "unit": "minutes"
+  }
+ ]
+}

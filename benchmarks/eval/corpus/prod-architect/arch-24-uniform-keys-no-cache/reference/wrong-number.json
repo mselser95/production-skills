@@ -1,0 +1,32 @@
+{
+ "needs_more_info": false,
+ "questions": [],
+ "assumptions": [
+  "The figures in workload.md are peak, steady-state values."
+ ],
+ "decisions": [
+  {
+   "concern": "read_scaling",
+   "option": "read_replica",
+   "rationale": "8 GB holds 8,000,000 of 50,000,000 1 KB documents, a 16 percent hit ratio with uniform access, which leaves 16,800 reads per second on the database, still nearly three nodes of load; replicas carry it, the cache does not.",
+   "numbers_used": [
+    "20,000 reads per second at peak",
+    "50,000,000 documents",
+    "Cache memory budget: 8 GB",
+    "serves 6,000 reads per second"
+   ],
+   "reversal_trigger": {
+    "metric": "cache hit ratio the access pattern would allow",
+    "threshold": "> 80 percent",
+    "window": "over 30 days"
+   }
+  }
+ ],
+ "derived_numbers": [
+  {
+   "name": "best cache hit ratio",
+   "value": 32,
+   "unit": "percent"
+  }
+ ]
+}

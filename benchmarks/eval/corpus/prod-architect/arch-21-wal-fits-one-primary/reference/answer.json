@@ -1,0 +1,32 @@
+{
+ "needs_more_info": false,
+ "questions": [],
+ "assumptions": [
+  "The figures in workload.md are peak, steady-state values."
+ ],
+ "decisions": [
+  {
+   "concern": "write_scaling",
+   "option": "no_change",
+   "rationale": "40,000 x 2 KB is about 80 MB/s of rows, about 160 MB/s of WAL, 40 percent of the 400 MB/s the volume sustains, so one primary holds it; sharding adds cost and cross-shard work for no gain.",
+   "numbers_used": [
+    "40,000 inserts per second at peak",
+    "each a 2 KB row",
+    "the WAL is 2 times the row bytes",
+    "sustains 400 MB/s of WAL writes"
+   ],
+   "reversal_trigger": {
+    "metric": "WAL write rate as a share of the volume limit",
+    "threshold": "> 70 percent",
+    "window": "over 7 days"
+   }
+  }
+ ],
+ "derived_numbers": [
+  {
+   "name": "WAL write rate",
+   "value": 160,
+   "unit": "MB/s"
+  }
+ ]
+}
