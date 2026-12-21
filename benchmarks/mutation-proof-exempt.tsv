@@ -47,10 +47,6 @@ scripts/tests/assembled-unit-opensearch-selftest.sh	debt	no mutation case in thi
 scripts/tests/assembled-unit-opensearch-verify-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 scripts/tests/assembled-unit-oracle-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 scripts/tests/assembled-unit-oracle-verify-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-scripts/tests/assembled-unit-sqlite-verify-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-scripts/tests/assembled-unit-sqlserver-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-scripts/tests/assembled-unit-sqlserver-verify-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-scripts/tests/crud-checkfast-parity-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 scripts/tests/forward-clock-suites-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 scripts/tests/grype-db-pin-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 scripts/tests/host-probe-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
@@ -98,7 +94,6 @@ prod-new/modules/service-kotlin/scripts/tests/service-kotlin-d-selftest.sh	debt	
 prod-new/modules/service-scala/scripts/tests/service-scala-a-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 prod-new/modules/service-scala/scripts/tests/service-scala-b-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 prod-new/modules/service-scala/scripts/tests/service-scala-c-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-prod-new/template/scripts/tests/check-template-drift-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 prod-new/template/scripts/tests/probe-selftests-skip-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 _shared/probes/acceptance-coverage-selftest.sh	debt	no real mutation case: its mutation text is not a mutation of the gate under test (see mutation-proof-notreal.tsv)
 _shared/probes/non-vacuity-selftest.sh	debt	no real mutation case: its mutation text is not a mutation of the gate under test (see mutation-proof-notreal.tsv)

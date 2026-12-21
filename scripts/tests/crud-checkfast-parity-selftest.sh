@@ -39,5 +39,33 @@ mk; printf 'actions-pinned-fitness\tbecause\n' >>"$tmp/p/crud-checkfast-exclusio
 mk; : >"$tmp/p/template-crud/Makefile"; out=$(run); rc=$?
 [ "$rc" = 1 ] && ok "an unparsable crud Makefile is RED, not vacuously green" || fail "empty crud Makefile: rc=$rc $out"
 
+# MUTATION CASES: one planted change per COPY of the gate (the real script is never edited); the key fixture must go RED
+# under the real gate and be ACCEPTED by the mutant. An anchor that is not found exactly once, or a mutant identical to the
+# original, FAILS (no MUTATION-RED line is printed for it).
+mutant() { # name old new -> $tmp/mut-<name>.sh is the gate with ONE occurrence of old replaced by new, else a FAIL line
+  local src="$pn/scripts/crud-checkfast-parity.sh" out="$tmp/mut-$1.sh"
+  if ! OLD="$2" NEW="$3" SRC="$src" OUT="$out" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$src" "$out"; then
+    fail "mutation $1: anchor not found exactly once (or the mutant is identical to the original)"; return 1
+  fi
+}
+mut_case() { # name old new fixture-fn : the fixture is built by FN into $tmp/p; the real gate must exit 1, the mutant 0
+  local rr=0 mg=0
+  mutant "$1" "$2" "$3" || return 0
+  mk; "$4"; run >/dev/null; [ $? = 1 ] && rr=1
+  mk; "$4"; bash "$tmp/mut-$1.sh" "$tmp/p" >/dev/null 2>&1; [ $? = 0 ] && mg=1
+  if [ "$rr" = 1 ] && [ "$mg" = 1 ]; then echo "MUTATION-RED: $1"; ok "mutation $1: the real gate refuses the fixture, the mutant accepts it"
+  else fail "mutation $1 not RED (real refuses=$rr, mutant accepts=$mg)"; fi
+}
+fx_drop() { sed -i.bak "/^\t\$(MAKE) actions-pinned-fitness\$/d" "$tmp/p/template-crud/Makefile"; ! cmp -s "$tmp/p/template-crud/Makefile" "$tmp/p/template-crud/Makefile.bak"; }
+fx_stale() { printf 'no-such-target\tbecause\n' >>"$tmp/p/crud-checkfast-exclusions.tsv"; }
+fx_contradict() { printf 'actions-pinned-fitness\tbecause\n' >>"$tmp/p/crud-checkfast-exclusions.tsv"; }
+mut_case dropped-target-unseen 'grep -qx -- "$t" <<<"$cr" && continue' 'true && continue' fx_drop
+mut_case stale-exclusion-unseen 'grep -qx -- "$t" <<<"$ev" ||' 'true ||' fx_stale
+mut_case contradictory-exclusion-unseen '! grep -qx -- "$t" <<<"$cr" ||' 'true ||' fx_contradict
+
 echo "crud-checkfast-parity: $CASES cases, $FAILED failed"
 [ "$FAILED" = 0 ]
