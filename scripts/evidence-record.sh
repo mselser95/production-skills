@@ -270,6 +270,7 @@ GATES=(
   "template-workflow-pins|bash scripts/template-workflow-pins.sh"
   "tool-pins-fresh|python3 -I -B scripts/tool-pins-check.py"
   "mutation-trend|bash scripts/mutation-baseline.sh"
+  "mutation-coverage|bash scripts/mutation-coverage-check.sh"
   "ratified-invariants|make --no-print-directory invariants"
   "probe-selftests|make --no-print-directory selftests"
   "tcb-integrity|bash install.sh --verify"
