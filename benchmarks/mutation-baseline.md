@@ -121,6 +121,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `assembled-unit-oracle-verify-selftest.sh` | 8 |
 | `assemble-parity-selftest.sh` | 242 |
 | `card-coverage-selftest.sh` | 98 |
+| `card-single-source-selftest.sh` | 13 |
 | `card-lint-selftest.sh` | 229 |
 | `card-lint-filler-selftest.sh` | 19 |
 | `changeset-check-selftest.sh` | 49 |
