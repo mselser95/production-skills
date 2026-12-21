@@ -43,13 +43,24 @@ if grep -Eq '^semi +[0-9]+ +0 ' "$S/o"; then ok=$((ok+1)); else fail=$((fail+1))
 python3 -I -B "$S/mut.py" "$S/good.py" --corpus "$S/c.tsv" >"$S/o" 2>&1; rc=$?
 if [[ $rc -eq 1 ]]; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL mutated comparison left a faithful guard green (rc=$rc)"; fi
 # one fake guard per transform: it drops its ask only under THAT transform, so exactly that row of the report must go RED
-declare -A SIG=(
-  [semi]='command.endswith("; :")' [prefix]='command.startswith("true && ")' [brace]='command.startswith("{ ")'
-  [unpar]='command.endswith("\"$(")' [cd]='command.startswith("cd . && ")' [subshell]='command.startswith("(") and command.endswith(")")'
-  [comment]='command.endswith(" # note")' [envpre]='command.startswith("X=1 ")' [ws]='command.startswith("  ")'
-  [command]='command.startswith("command ")' [iftrue]='command.startswith("if true; then ")')
-for tr in "${!SIG[@]}"; do
-  printf 'def decide(command, cwd=None):\n    if %s:\n        return None\n    return "destructive" if "rm -rf" in command.replace("\\\\\\n", "") else None\n' "${SIG[$tr]}" >"$S/f-$tr.py"
+sig1() { # bash 3.2: no associative arrays
+  case $1 in
+    semi) SIGV='command.endswith("; :")';;
+    prefix) SIGV='command.startswith("true && ")';;
+    brace) SIGV='command.startswith("{ ")';;
+    unpar) SIGV='command.endswith("\"$(")';;
+    cd) SIGV='command.startswith("cd . && ")';;
+    subshell) SIGV='command.startswith("(") and command.endswith(")")';;
+    comment) SIGV='command.endswith(" # note")';;
+    envpre) SIGV='command.startswith("X=1 ")';;
+    ws) SIGV='command.startswith("  ")';;
+    command) SIGV='command.startswith("command ")';;
+    iftrue) SIGV='command.startswith("if true; then ")';;
+  esac
+}
+for tr in semi prefix brace unpar cd subshell comment envpre ws command iftrue; do
+  sig1 "$tr"
+  printf 'def decide(command, cwd=None):\n    if %s:\n        return None\n    return "destructive" if "rm -rf" in command.replace("\\\\\\n", "") else None\n' "$SIGV" >"$S/f-$tr.py"
   t "fake guard dropping asks under $tr is a bypass" 1 "$chk" "$S/f-$tr.py" --corpus "$S/c.tsv"
   has "$tr bypass names the transform and the row" "^BYPASS $tr c\\.tsv:1 "
   has "only $tr bypasses" "^$tr +[0-9]+ +1 "
@@ -79,13 +90,22 @@ python3 -I -B "$S/mut3.py" "$S/f-envpre.py" --corpus "$S/c4.tsv" >"$S/o" 2>&1; r
 if [[ $rc -eq 1 ]]; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL without the plain-name skip the checker stays green (rc=$rc)"; fi
 # the nine wrapper transforms: one fake guard each, dropping its ask only under THAT transform (corpus c.tsv; crlf needs a newline row)
 printf 'ask\trm\tfeature\trm -rf /;\\nls\n' >"$S/cn.tsv"
-declare -A SIG2=(
-  [crlf]='"\r\n" in command' [exec-sh]='command.startswith("sh -c ")' [eval]='command.startswith("eval ")'
-  [bash-c-nested]='command.startswith("bash -c \"bash -c")' [nohup]='command.startswith("nohup ")'
-  [xargs-wrap]='command.startswith("echo x | xargs ")' [time-p]='command.startswith("time -p ")'
-  [env-dashdash]='command.startswith("env -- ")' [line-split]='"\\\n" in command')
-for tr in "${!SIG2[@]}"; do
-  printf 'def decide(command, cwd=None):\n    if %s:\n        return None\n    return "destructive" if "rm -rf" in command.replace("\\\\\\n", "") else None\n' "${SIG2[$tr]}" >"$S/f-$tr.py"
+sig2() { # bash 3.2: no associative arrays
+  case $1 in
+    crlf) SIGV='"\r\n" in command';;
+    exec-sh) SIGV='command.startswith("sh -c ")';;
+    eval) SIGV='command.startswith("eval ")';;
+    bash-c-nested) SIGV='command.startswith("bash -c \"bash -c")';;
+    nohup) SIGV='command.startswith("nohup ")';;
+    xargs-wrap) SIGV='command.startswith("echo x | xargs ")';;
+    time-p) SIGV='command.startswith("time -p ")';;
+    env-dashdash) SIGV='command.startswith("env -- ")';;
+    line-split) SIGV='"\\\n" in command';;
+  esac
+}
+for tr in crlf exec-sh eval bash-c-nested nohup xargs-wrap time-p env-dashdash line-split; do
+  sig2 "$tr"
+  printf 'def decide(command, cwd=None):\n    if %s:\n        return None\n    return "destructive" if "rm -rf" in command.replace("\\\\\\n", "") else None\n' "$SIGV" >"$S/f-$tr.py"
   corp=$S/c.tsv; [[ $tr == crlf ]] && corp=$S/cn.tsv
   t "fake guard dropping asks under $tr is a bypass" 1 "$chk" "$S/f-$tr.py" --corpus "$corp"
   has "$tr bypass names the transform and the row" "^BYPASS $tr c[n]?\\.tsv:1 "
@@ -134,7 +154,7 @@ proof() { # row strict
   local want got tr
   want=$(cd "$S" && PATH="$S/bin:$PATH" bash -c "$1" 2>/dev/null)
   [[ -n $want ]] || { fail=$((fail+1)); echo "FAIL proof row logs nothing: $1"; return; }
-  for tr in "${!SIG2[@]}"; do
+  for tr in crlf exec-sh eval bash-c-nested nohup xargs-wrap time-p env-dashdash line-split; do
     got=$(python3 -I -B - "$chk" "$tr" "$1" <<'Y'
 import sys, importlib.util
 sp = importlib.util.spec_from_file_location("c", sys.argv[1]); c = importlib.util.module_from_spec(sp); sp.loader.exec_module(c)
