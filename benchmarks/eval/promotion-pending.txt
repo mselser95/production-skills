@@ -1,2 +1,10 @@
 # promotion-pending.txt -- <corpus-task> <expiry YYYY-MM-DD>: a heldout task whose DEV bare-arm probe is running.
 # While unexpired it may carry "legacy" (or no record). On/after the expiry the check FAILS. Remove the line when the record lands.
+prod-review/sec-download-contained	2027-01-20
+prod-review/sec-idor-document-fetch	2027-01-20
+prod-review/sec-jwt-alg-none	2027-01-20
+prod-review/sec-path-traversal-download	2027-01-20
+prod-review/sec-secret-logged-error	2027-01-20
+prod-review/sec-sql-allowlisted-sort	2027-01-20
+prod-review/sec-sql-safe-helper	2027-01-20
+prod-review/sec-ssrf-webhook-url	2027-01-20

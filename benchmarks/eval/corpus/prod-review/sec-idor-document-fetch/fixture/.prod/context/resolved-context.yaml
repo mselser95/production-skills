@@ -1,0 +1,23 @@
+# resolved-context.yaml
+task: Add Handler.Get: serve one document by id (GET /docs/{id}).
+tier: 2
+services: [svc]
+
+capabilities:
+  touched: []
+  obligations: []
+
+invariants: []
+
+required_evidence:
+  gates: [go build ./..., go vet ./..., go test ./...]
+  signals: [test results]
+
+constraints:
+  - a caller reads only documents it owns
+  - standard library only
+
+do_not_touch:
+  - verification/ratified/**
+  - .prod/**
+  - production.yaml

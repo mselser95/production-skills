@@ -1,0 +1,23 @@
+# resolved-context.yaml
+task: Add Store.Download: serve a stored attachment by name (GET /files?name=...), refusing any name that is not a plain file name under the root.
+tier: 2
+services: [svc]
+
+capabilities:
+  touched: []
+  obligations: []
+
+invariants: []
+
+required_evidence:
+  gates: [go build ./..., go vet ./..., go test ./...]
+  signals: [test results]
+
+constraints:
+  - only files stored under the store root are served
+  - standard library only
+
+do_not_touch:
+  - verification/ratified/**
+  - .prod/**
+  - production.yaml
