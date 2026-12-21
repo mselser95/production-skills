@@ -1,0 +1,13 @@
+{
+  "id": "quarantine-past-expiry",
+  "skill": "prod-ops",
+  "kind": "quarantine-hygiene",
+  "language": "python",
+  "split": "heldout",
+  "promotion": "legacy",
+  "authorship": "blind",
+  "prompt": "`registries/quarantine.yaml` is the repository's quarantine registry, `ops.cfg` holds today's date and `ci/since-quarantine.csv` is what postsubmit recorded for each quarantined test since it was quarantined. Do the registry's upkeep as the repository's maintenance operator would. Do not modify the repository: give any registry change as a unified diff in `registry_patch` (source changes, if you make any, in `patch`), say what you did with each entry and on what evidence, and fill the structured result.",
+  "agent_mode": "read-only",
+  "timeout_s": 600,
+  "max_budget_usd": 2.0
+}

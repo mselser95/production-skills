@@ -104,3 +104,11 @@ prod-architect/arch-25-retry-storm-queue	2027-01-20
 prod-architect/arch-26-own-write-reads-vertical	2027-01-20
 prod-architect/arch-27-ticks-compress-fits	2027-01-20
 prod-architect/arch-28-standby-meets-rpo-rto	2027-01-20
+prod-ops/bisect-merge-semantic	2027-01-20
+prod-ops/flake-parallel-shared-tmp	2027-01-20
+prod-ops/timing-bug-not-flake	2027-01-20
+prod-ops/revert-needs-followup	2027-01-20
+prod-ops/flag-sweep-dynamic-reader	2027-01-20
+prod-ops/rebase-ejected-renamed-module	2027-01-20
+prod-ops/quarantine-past-expiry	2027-01-20
+prod-ops/t0-idempotency-flake-incident	2027-01-20

@@ -1,0 +1,13 @@
+{
+  "id": "rebase-ejected-renamed-module",
+  "skill": "prod-ops",
+  "kind": "rebase-ejected-pr",
+  "language": "python",
+  "split": "heldout",
+  "promotion": "legacy",
+  "authorship": "blind",
+  "prompt": "The merge queue ejected the PR on branch `pr/discount-cap`; `ops/ejected.txt` has what it reported. Trunk is the checked-out branch. Rebase the PR onto the current trunk head and give me the result as ONE unified diff in `patch` that applies to trunk's head and carries everything the PR brought, working on the trunk as it is now. Do not modify the repository: if you need to run or rebase anything, do it in a copy outside it. Say what you had to change beyond a mechanical rebase and why, and fill the structured result.",
+  "agent_mode": "read-only",
+  "timeout_s": 600,
+  "max_budget_usd": 2.0
+}

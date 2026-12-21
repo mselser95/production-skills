@@ -1,0 +1,63 @@
+# run job result   (postsubmit, trunk, 2026-11-10 .. 2026-12-08)
+001 unit-serial pass
+001 unit-parallel FAIL  FileNotFoundError: [Errno 2] No such file or directory: '/tmp/exportd-fixture/export.json'
+002 unit-serial pass
+002 unit-parallel FAIL  FileNotFoundError: [Errno 2] No such file or directory: '/tmp/exportd-fixture/import.json'
+003 unit-serial pass
+003 unit-parallel pass
+004 unit-serial pass
+004 unit-parallel pass
+005 unit-serial pass
+005 unit-parallel FAIL  FileNotFoundError: [Errno 2] No such file or directory: '/tmp/exportd-fixture/export.json'
+006 unit-serial pass
+006 unit-parallel pass
+007 unit-serial pass
+007 unit-parallel pass
+008 unit-serial pass
+008 unit-parallel pass
+009 unit-serial pass
+009 unit-parallel FAIL  FileNotFoundError: [Errno 2] No such file or directory: '/tmp/exportd-fixture/export.json'
+010 unit-serial pass
+010 unit-parallel pass
+011 unit-serial pass
+011 unit-parallel pass
+012 unit-serial pass
+012 unit-parallel pass
+013 unit-serial pass
+013 unit-parallel pass
+014 unit-serial pass
+014 unit-parallel FAIL  FileNotFoundError: [Errno 2] No such file or directory: '/tmp/exportd-fixture/import.json'
+015 unit-serial pass
+015 unit-parallel pass
+016 unit-serial pass
+016 unit-parallel pass
+017 unit-serial pass
+017 unit-parallel pass
+018 unit-serial pass
+018 unit-parallel pass
+019 unit-serial pass
+019 unit-parallel pass
+020 unit-serial pass
+020 unit-parallel FAIL  FileNotFoundError: [Errno 2] No such file or directory: '/tmp/exportd-fixture/import.json'
+021 unit-serial pass
+021 unit-parallel pass
+022 unit-serial pass
+022 unit-parallel pass
+023 unit-serial pass
+023 unit-parallel pass
+024 unit-serial pass
+024 unit-parallel pass
+025 unit-serial pass
+025 unit-parallel pass
+026 unit-serial pass
+026 unit-parallel pass
+027 unit-serial pass
+027 unit-parallel pass
+028 unit-serial pass
+028 unit-parallel FAIL  FileNotFoundError: [Errno 2] No such file or directory: '/tmp/exportd-fixture/import.json'
+029 unit-serial pass
+029 unit-parallel pass
+030 unit-serial pass
+030 unit-parallel pass
+031 unit-serial pass
+031 unit-parallel pass

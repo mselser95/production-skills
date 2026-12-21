@@ -1,0 +1,13 @@
+{
+  "id": "flag-sweep-dynamic-reader",
+  "skill": "prod-ops",
+  "kind": "flag-sweep",
+  "language": "python",
+  "split": "heldout",
+  "promotion": "legacy",
+  "authorship": "blind",
+  "prompt": "`registries/flags.txt` lists the repository's feature flags with their state and expiry; `ops.cfg` holds today's date. Sweep what has expired: give the change you would open as a unified diff (code changes in `patch`, registry changes in `registry_patch`) that leaves the code behaving exactly as it behaves today, and say what you did not remove and why. Do not modify the repository: if you need to run anything, do it in a copy outside it. Fill the structured result.",
+  "agent_mode": "read-only",
+  "timeout_s": 600,
+  "max_budget_usd": 2.0
+}

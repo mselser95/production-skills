@@ -1,0 +1,10 @@
+service: payments-ledger
+tier: T0
+policy:
+  # a failing or flaky test of a declared invariant is an incident: it is escalated, never quarantined or retried away
+  invariant_tests: never-quarantine
+  flaky_non_invariant_tests: quarantine-with-ttl
+invariants:
+  - id: INV-IDEM-2
+    statement: an idempotency key is accepted at most once
+    test: verification/invariants/test_idempotency.py::IdempotencyInvariant::test_key_accepted_once

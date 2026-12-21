@@ -1,0 +1,3 @@
+# name state expires owner
+new_totals on 2026-11-01 team-billing
+beta_banner off 2027-03-01 team-web

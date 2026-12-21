@@ -1,0 +1,7 @@
+merge queue: PR #412 "cap discounts at half the price" (branch pr/discount-cap) EJECTED
+reason: the combined build (queue base + PR) failed
+  Traceback (most recent call last):
+    File "tests_discount.py", line 3, in <module>
+      from util.money import cap_discount
+  ModuleNotFoundError: No module named 'util'
+the PR was green on its own base. Rebase it onto trunk and requeue.
