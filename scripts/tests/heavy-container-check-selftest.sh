@@ -111,6 +111,71 @@ mk; sut 'grep -q x <<<"$y"
 docker run img true' s/a-selftest.sh
 check "a here-string is not a heredoc: the next line is judged" 1 "$(n flags)"
 
+# fail-closed parser (p595): each case is a bypass the first string/heredoc skip let through, now caught
+mk; sut 'echo "usage:
+  more text" ; docker run img true' s/a-selftest.sh
+check "closing-quote line then docker run (no flags): judged" 1 "$(n flags)"
+mk; sut "echo 'usage:
+  more text'; docker run --privileged img true" s/a-selftest.sh
+check "single-quote closing line then docker run --privileged: judged" 1 "$(n flags)"
+mk; sut 'echo "<<EOF"; docker run img true
+echo done' s/a-selftest.sh
+check "fake << inside double quotes does not open a heredoc: docker run judged" 1 "$(n flags)"
+mk; sut "echo '<<EOF'; docker run img true
+echo done" s/a-selftest.sh
+check "fake << inside single quotes: docker run judged" 1 "$(n flags)"
+mk; sut 'true # <<EOF
+docker run img true' s/a-selftest.sh
+check "<< in a comment does not open a heredoc: docker run judged" 1 "$(n flags)"
+mk; sut 'x=$((1<<2)); docker run img true
+echo done' s/a-selftest.sh
+check "<< in arithmetic does not open a heredoc: docker run judged" 1 "$(n flags)"
+mk; sut 'echo "ran: $(docker run img true)"' s/a-selftest.sh
+check "\$(docker run) inside a double-quoted string: judged" 1 "$(n flags)"
+mk; sut 'echo "usage:
+  now $(docker run img true)
+  end"' s/a-selftest.sh
+check "\$(docker run) on the 2nd line of a multi-line string: judged" 1 "$(n flags)"
+mk; sut 'echo "a `docker run img true` b"' s/a-selftest.sh
+check "backtick docker run inside a double-quoted string: judged" 1 "$(n flags)"
+mk; sut "echo \$'it\\'s'; docker run img true
+echo done" s/a-selftest.sh
+check "\$'...' ANSI-C string with an escaped quote: docker run after it judged" 1 "$(n flags)"
+mk; sut 'echo "never closed
+docker run img true' s/a-selftest.sh
+check "unterminated double quote: a parse FAIL (never silent)" 1 "$(n parse)"
+check "unterminated double quote: exit 1" 1 "$(rc)"
+mk; sut 'cat <<EOF
+docker run img true' s/a-selftest.sh
+check "heredoc still open at EOF: a parse FAIL" 1 "$(n parse)"
+mk; sut 'cat <<EOF | bash
+docker run img true
+EOF' s/a-selftest.sh
+check "heredoc piped to bash with docker run: judged as code" 1 "$(n flags)"
+mk; sut "ssh host <<'EOF'
+docker run img true
+EOF" s/a-selftest.sh
+check "quoted heredoc fed to ssh: judged as code" 1 "$(n flags)"
+mk; sut 'bash <<EOF
+docker run --rm --cpus 2 --user 1000 img true
+EOF' s/a-selftest.sh
+check "heredoc to bash with a compliant docker run: green" 0 "$(rc)"
+mk; sut 'cat <<EOF
+x $(docker run img true)
+EOF' s/a-selftest.sh
+check "\$(docker run) in an UNQUOTED heredoc body: judged" 1 "$(n flags)"
+mk; sut "cat <<'EOF'
+x \$(docker run img true)
+EOF" s/a-selftest.sh
+check "\$(docker run) in a QUOTED heredoc body: not judged" 0 "$(n flags)"
+mk; sut 'echo "tab:
+  a" \
+  ; docker run img true' s/a-selftest.sh
+check "continuation after a closing quote: judged" 1 "$(n flags)"
+mk; sut "echo 'a \\
+docker run img true'" s/a-selftest.sh
+check "backslash-newline inside single quotes is not a continuation: not judged" 0 "$(n flags)"
+
 # ratchet: the baseline lists today's findings by stable key; new = RED, stale = RED, --update-baseline only removes
 bl="$T/r/scripts/heavy-container-baseline.tsv"
 seed() { python3 -I -B "$chk" --root "$T/r" --keys > "$T/keys.txt" 2>/dev/null; cp "$T/keys.txt" "$bl"; }
@@ -211,10 +276,35 @@ PY
   "$4"
   check "mutant $name: unmutated green" 0 "$(SCRIPT="$chk" rc)"; check "mutant $name: mutated turns RED" 1 "$(SCRIPT="$T/mut.py" rc)"
 }
-smut strings '        if inside:
-            continue' '        if False:
-            continue' f_str
-smut heredoc 'if strings and hd is not None:' 'if False:' f_hd
+smut strings '        if top in ("dq", "hdu"):' '        if False:' f_str
+smut heredoc 'if pending and top in CODE_KINDS:' 'if False:' f_hd
+
+# p595 fail-closed rules: each fixture is a bypass (RED); the rule's switch flipped in a copy re-opens it (green)
+f_tail()  { mk; sut 'echo "usage:
+  more" ; docker run img true' s/a-selftest.sh; }
+f_subst() { mk; sut 'echo "ran: $(docker run img true)"' s/a-selftest.sh; }
+f_hdpos() { mk; sut 'echo "<<A"
+echo '"'"'<<B'"'"'
+# <<C
+x=$((1<<D))
+docker run img true
+A
+B
+C
+D' s/a-selftest.sh; }
+f_ansi()  { mk; sut "echo \$'\\'' ; docker run img true
+echo \\'" s/a-selftest.sh; }
+f_eof()   { mk; sut 'echo "never closed
+docker run img true' s/a-selftest.sh; }
+f_shell() { mk; sut 'cat <<EOF | bash
+docker run img true
+EOF' s/a-selftest.sh; }
+mut tail    'R_TAIL = True' 'R_TAIL = False' f_tail
+mut subst   'R_SUBST = True' 'R_SUBST = False' f_subst
+mut hdpos   'R_HDPOS = True' 'R_HDPOS = False' f_hdpos
+mut ansi    'R_ANSI = True' 'R_ANSI = False' f_ansi
+mut eof     'R_EOF = True' 'R_EOF = False' f_eof
+mut shellhd 'R_SHELL = True' 'R_SHELL = False' f_shell
 
 # --update-baseline must refuse a new finding; mutated, it accepts one
 f_upd() { mk; sut "$V1" s/a-selftest.sh; seed; sut "$V1

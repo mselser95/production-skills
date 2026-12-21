@@ -26,6 +26,7 @@ flags	prod-new/modules/cache-memcached/scripts/cache-memcached-live.sh	--cpus, -
 flags	prod-new/modules/cache-memcached/scripts/cache-memcached-live.sh	--cpus, --user non-root (got 0)	94e853eaea6f#1
 flags	prod-new/modules/cache-memcached/scripts/cache-memcached-live.sh	--cpus, --user, --rm	2febc2fd598e#1
 flags	prod-new/modules/cache-memcached/scripts/cache-memcached-live.sh	--user	8fc11fd138a1#1
+flags	prod-new/modules/cache-redis/scripts/cache-guards-live.sh	--cpus, --user	9f520d30b9d0#1
 flags	prod-new/modules/cache-redis/scripts/cache-guards-live.sh	--rm	99ef75e6f01e#1
 flags	prod-new/modules/cache-redis/scripts/cache-live.sh	--cpus, --user non-root (got 0)	2f414b37c70b#1
 flags	prod-new/modules/cache-redis/scripts/cache-live.sh	--cpus, --user non-root (got 0)	662df20709f9#1
