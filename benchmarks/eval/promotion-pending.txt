@@ -72,3 +72,11 @@ prod-spec/spec-prose-only-bail	2027-01-20
 prod-spec/spec-shipment-events-consumer	2027-01-20
 prod-spec/spec-ratified-limit-raise	2027-01-20
 prod-spec/spec-price-cache-hot-path	2027-01-20
+prod-test-synth/ts-09-money-rounding	2027-01-20
+prod-test-synth/ts-10-sliding-limiter	2027-01-20
+prod-test-synth/ts-11-dst-local-days	2027-01-20
+prod-test-synth/ts-12-idempotent-upsert	2027-01-20
+prod-test-synth/ts-13-name-normalise	2027-01-20
+prod-test-synth/ts-14-graph-paths	2027-01-20
+prod-test-synth/ts-15-lru-cache	2027-01-20
+prod-test-synth/ts-16-range-merge-gap	2027-01-20

@@ -1,0 +1,6 @@
+SYNTHESIZED
+target: Money rounding and allocation, integer cents.
+files: tests/candidate/test_money_candidate.py
+counts: 9 / 0 / 0
+adequacy: yes
+uncovered: none

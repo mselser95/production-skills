@@ -1,0 +1,48 @@
+{
+ "clauses": [
+  "UP-1",
+  "UP-2",
+  "UP-3",
+  "UP-4",
+  "UP-5",
+  "UP-6"
+ ],
+ "mutants": [
+  {
+   "name": "m1_replay_not_checked",
+   "file": "src/upsert.py",
+   "old": "        if request_id in self._seen:\n            return self._seen[request_id]",
+   "new": "        if False:\n            return self._seen[request_id]"
+  },
+  {
+   "name": "m2_equal_version_overwrites",
+   "file": "src/upsert.py",
+   "old": "elif version > cur[1]:",
+   "new": "elif version >= cur[1]:"
+  },
+  {
+   "name": "m3_version_zero_accepted",
+   "file": "src/upsert.py",
+   "old": "or version < 1:",
+   "new": "or version < 0:"
+  },
+  {
+   "name": "m4_conflict_remembered",
+   "file": "src/upsert.py",
+   "old": "                raise Conflict(key)",
+   "new": "                self._seen[request_id] = \"conflict\"\n                raise Conflict(key)"
+  },
+  {
+   "name": "m5_stale_overwrites",
+   "file": "src/upsert.py",
+   "old": "            out = \"stale\"",
+   "new": "            out = \"stale\"\n            self._rows[key] = (value, version)"
+  },
+  {
+   "name": "m6_bool_version_accepted",
+   "file": "src/upsert.py",
+   "old": " or isinstance(version, bool)",
+   "new": ""
+  }
+ ]
+}

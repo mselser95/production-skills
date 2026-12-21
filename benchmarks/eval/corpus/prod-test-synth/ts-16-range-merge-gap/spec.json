@@ -1,0 +1,55 @@
+{
+ "clauses": [
+  "IM-1",
+  "IM-2",
+  "IM-3",
+  "IM-4",
+  "IM-5",
+  "IM-6",
+  "IM-7"
+ ],
+ "mutants": [
+  {
+   "name": "m1_gap_exclusive",
+   "file": "src/ranges.py",
+   "old": "a - out[-1][1] <= gap",
+   "new": "a - out[-1][1] < gap"
+  },
+  {
+   "name": "m2_empty_kept",
+   "file": "src/ranges.py",
+   "old": "        if a < b:\n            items.append((a, b))",
+   "new": "        if a <= b:\n            items.append((a, b))"
+  },
+  {
+   "name": "m3_contained_shrinks",
+   "file": "src/ranges.py",
+   "old": "            if b > out[-1][1]:\n                out[-1] = (out[-1][0], b)",
+   "new": "            out[-1] = (out[-1][0], b)"
+  },
+  {
+   "name": "m4_empty_refused",
+   "file": "src/ranges.py",
+   "old": "if a > b:",
+   "new": "if a >= b:"
+  },
+  {
+   "name": "m5_negative_gap_allowed",
+   "file": "src/ranges.py",
+   "old": "if gap < 0:",
+   "new": "if gap < -1:"
+  },
+  {
+   "name": "m6_unsorted",
+   "file": "src/ranges.py",
+   "old": "    items.sort()\n",
+   "new": ""
+  },
+  {
+   "name": "m7_total_off_by_one",
+   "file": "src/ranges.py",
+   "old": "sum(b - a for",
+   "new": "sum(b - a + 1 for"
+  }
+ ]
+}

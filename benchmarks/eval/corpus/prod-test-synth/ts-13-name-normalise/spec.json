@@ -1,0 +1,43 @@
+{
+ "clauses": [
+  "NN-1",
+  "NN-2",
+  "NN-3",
+  "NN-4",
+  "NN-5",
+  "NN-6",
+  "NN-7"
+ ],
+ "mutants": [
+  {
+   "name": "m1_nfc_instead_of_nfkc",
+   "file": "src/normalize.py",
+   "old": "\"NFKC\"",
+   "new": "\"NFC\""
+  },
+  {
+   "name": "m2_lower_not_casefold",
+   "file": "src/normalize.py",
+   "old": "s.casefold()",
+   "new": "s.lower()"
+  },
+  {
+   "name": "m3_inner_whitespace_kept",
+   "file": "src/normalize.py",
+   "old": "\" \".join(s.split())",
+   "new": "s.strip()"
+  },
+  {
+   "name": "m4_word_joiner_kept",
+   "file": "src/normalize.py",
+   "old": "\"\\u200b\\u2060\\ufeff\"",
+   "new": "\"\\u200b\\ufeff\""
+  },
+  {
+   "name": "m5_dashes_dropped",
+   "file": "src/normalize.py",
+   "old": "    return \" \".join(s.split())",
+   "new": "    return \" \".join(s.replace(\"-\", \"\").split())"
+  }
+ ]
+}

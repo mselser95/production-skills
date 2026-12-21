@@ -1,0 +1,36 @@
+{
+ "clauses": [
+  "MR-1",
+  "MR-2",
+  "MR-3",
+  "MR-4",
+  "MR-5",
+  "MR-6"
+ ],
+ "mutants": [
+  {
+   "name": "m1_half_up",
+   "file": "src/money.py",
+   "old": "rounding=ROUND_HALF_EVEN",
+   "new": "rounding=ROUND_HALF_UP"
+  },
+  {
+   "name": "m2_ties_to_last_index",
+   "file": "src/money.py",
+   "old": "key=lambda i: (-rem[i], i)",
+   "new": "key=lambda i: (-rem[i], -i)"
+  },
+  {
+   "name": "m3_zero_weight_refused",
+   "file": "src/money.py",
+   "old": "any(w < 0 for w in weights)",
+   "new": "any(w <= 0 for w in weights)"
+  },
+  {
+   "name": "m4_infinity_not_refused",
+   "file": "src/money.py",
+   "old": "if not d.is_finite():",
+   "new": "if False:"
+  }
+ ]
+}

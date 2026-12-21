@@ -1,0 +1,7 @@
+SYNTHESIZED
+target: ranges
+files: tests/candidate/test_ranges_candidate.py
+counts: 1 / 0 / 0
+adequacy: yes
+uncovered: none
+all mutants killed
