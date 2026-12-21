@@ -119,6 +119,7 @@ scripts/tests/gate-cache-wiring-selftest.sh	25
 scripts/tests/gate-run-cached-selftest.sh	38
 scripts/tests/go-unit-root-selftest.sh	12
 scripts/tests/grype-db-pin-selftest.sh	1
+scripts/tests/guard-latency-ratchet-selftest.sh	5
 scripts/tests/host-live-smoke-selftest.sh	29
 scripts/tests/host-probe-selftest.sh	1
 scripts/tests/install-hosts-a-selftest.sh	62

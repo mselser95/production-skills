@@ -1,0 +1,6 @@
+# Ratchet baseline for scripts/guard-latency-ratchet.py. ratio = median cold start of the guard / median `python3 -I -c pass`.
+# `--update` may only LOWER a value; raising one is a reviewed hand edit.
+metric	value
+ratio	4.811
+bytes	329932
+recompiles	73

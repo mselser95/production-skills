@@ -290,3 +290,4 @@ _shared/probes/verify-standard-rust-selftest.sh	_shared/probes/verify-standard-r
 _shared/probes/verify-standard-python-selftest.sh	_shared/probes/verify-standard-python-selftest.sh	_shared/probes/verify-standard.sh	tool:uv	tool:python3	tool:git
 scripts/tests/papers-registry-check-selftest.sh	.
 scripts/tests/eval-strata-selftest.sh	.
+scripts/tests/guard-latency-ratchet-selftest.sh	.
