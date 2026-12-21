@@ -217,4 +217,21 @@ grep -v '^    "untouched": B' "$mt/corpus/prod-new/_lib/newcheck.py" >"$mt/n.py"
 (cd "$tmp" && python3 -I -B "$mt/corpus/prod-new/_lib/newcheck.py" "$t2/spec.json" "$t2/fixture" "$tmp/s-ref.json") >/dev/null 2>&1; mrc=$?
 if [ "$mrc" -eq 2 ]; then echo "  ok    dropped tag is a grader error"; else echo "  FAIL  dropped-tag mutation: rc=$mrc, want 2"; fails=$((fails + 1)); fi
 
+# TMPDIR passes through the stripped go/make env (p579): a fake `go` and `make` on PATH print the TMPDIR they were given; unset stays unset.
+fb="$tmp/fakebin"; mkdir -p "$fb"
+printf '#!/bin/sh\necho "TMPDIR=[${TMPDIR-unset}]"\n' >"$fb/go"; cp "$fb/go" "$fb/make"; chmod +x "$fb/go" "$fb/make"
+tdcase() { # <label> <want substring> <TMPDIR setting: set|unset>
+  out=$(cd "$tmp" && if [ "$3" = set ]; then export TMPDIR="$tmp/td"; else unset TMPDIR; fi
+    PATH="$fb:$PATH" NEWCHECK_LIB="${NEWCHECK_LIB:-$here}" python3 -I -B -c '
+import os, sys, tempfile
+sys.path.insert(0, os.environ["NEWCHECK_LIB"])
+import newcheck as n
+d = tempfile.mkdtemp(prefix="p579.", dir=os.environ.get("TMPDIR") or None); ctx = {}
+print(n._make(ctx, d, "x")[1].strip(), n._make_test(ctx, d)[1].strip())' 2>&1)
+  case "$out" in *"$2 $2"*) echo "  ok    $1";; *) echo "  FAIL  $1: got '$out', want '$2' twice"; fails=$((fails + 1));; esac
+}
+mkdir -p "$tmp/td"
+tdcase "TMPDIR reaches make and go test" "TMPDIR=[$tmp/td]" set
+tdcase "unset TMPDIR stays unset" "TMPDIR=[unset]" unset
+
 if [ "$fails" -eq 0 ]; then echo "newcheck-selftest: ok"; else echo "newcheck-selftest: $fails failure(s)"; exit 1; fi

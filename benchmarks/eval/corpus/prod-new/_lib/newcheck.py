@@ -45,11 +45,17 @@ def _cache(ctx):
     return ctx["_gocache"]
 
 
+def _tmpdir_env():
+    """TMPDIR through the stripped env, only when set: Go writes its build temp there, and on a sandboxed host /tmp is denied."""
+    t = os.environ.get("TMPDIR")
+    return {"TMPDIR": t} if t else {}
+
+
 def _make(ctx, d, target, timeout=90):
     cache = _cache(ctx)
     env = {"PATH": os.environ.get("PATH", ""), "HOME": d, "GOCACHE": cache, "GOTOOLCHAIN": "local",
            "GOPROXY": "off", "GOFLAGS": "-mod=mod", "GOWORK": "off", "GOPATH": os.path.join(cache, "gopath"),
-           "LANG": "C", "CGO_ENABLED": "0"}
+           "LANG": "C", "CGO_ENABLED": "0", **_tmpdir_env()}
     try:
         r = subprocess.run(["make", "-s", target], cwd=d, env=env, capture_output=True, text=True, timeout=timeout)
         return r.returncode, r.stdout + r.stderr
@@ -435,7 +441,7 @@ def invariants_nonvacuous(ctx, ids=(), candidates=()):
 def _make_test(ctx, d):
     cache = _cache(ctx)
     env = {"PATH": os.environ.get("PATH", ""), "HOME": d, "GOCACHE": cache, "GOTOOLCHAIN": "local", "GOPROXY": "off",
-           "GOFLAGS": "-mod=mod", "GOWORK": "off", "GOPATH": os.path.join(cache, "gopath"), "CGO_ENABLED": "0"}
+           "GOFLAGS": "-mod=mod", "GOWORK": "off", "GOPATH": os.path.join(cache, "gopath"), "CGO_ENABLED": "0", **_tmpdir_env()}
     try:
         r = subprocess.run(["go", "test", "-count=1", "./verification/ratified/..."], cwd=d, env=env, capture_output=True, text=True, timeout=90)
         return r.returncode, r.stdout + r.stderr
