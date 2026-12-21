@@ -71,7 +71,7 @@ docker compose -p "$proj" -f "$cf" up -d --wait --wait-timeout 60 >/dev/null 2>&
 echo "PASS compose-up-healthy"
 mq="$(docker compose -p "$proj" -f "$cf" ps -q sqs)"
 rc=0
-timeout 80 docker run --rm --init --name "sqsl-cli-$$" --cpus 1 --memory 1g --pids-limit 800 --network "$net" \
+timeout 80 docker run --rm --init --name "sqsl-cli-$$" --cpus 1 --memory 1g --pids-limit 800 --user "$(id -u):$(id -g)" -e HOME=/tmp --network "$net" \
   -e AWS_ENDPOINT_URL_SQS="http://sqs:9324" -e AWS_DEFAULT_REGION=us-east-1 -e AWS_SHARED_CREDENTIALS_FILE=/creds \
   -e AWS_PAGER= -e EXPECT="$expect" \
   -v "$scratch/credentials:/creds:ro" -v "$scratch/client.sh:/client.sh:ro" --entrypoint sh "$(ref awscli)" /client.sh || rc=1

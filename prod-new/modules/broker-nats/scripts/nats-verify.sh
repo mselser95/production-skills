@@ -16,7 +16,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/pskl-nats-verify.XXXXXX"); trap 'rm -rf "$tmp"'
 fails=0
 ok() { echo "OK    $1"; }
 bad() { echo "FAIL  $1"; fails=$((fails+1)); }
-run() { timeout 60 docker run --rm --init --cpus 1 --memory 512m --pids-limit 800 "$@"; }
+run() { timeout 60 docker run --rm --init --cpus 1 --memory 512m --pids-limit 800 --user "$(id -u):$(id -g)" "$@"; }
 
 ( cd "$here" && docker compose -f compose.yml config -q && docker compose -f compose.yml -f compose.observability.yml config -q ) \
   >"$tmp/compose.log" 2>&1 && ok "docker compose config -q (base and observability)" || { cat "$tmp/compose.log"; bad "compose config"; }

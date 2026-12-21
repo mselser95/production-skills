@@ -1,19 +1,8 @@
 # heavy-container-check baseline: today's findings, one stable key per line (rule, file, kind, sha1 of the normalised
 # command text #occurrence). It only SHRINKS: a new finding fails, a key that no longer occurs fails as STALE.
 # Drop fixed entries with `python3 -I scripts/heavy-container-check.py --update-baseline`; never add one by hand.
-# Re-keyed for the p599 blunt text rule (the shell parser is gone): real violations only; text false positives are in heavy-container-allow.tsv.
-# Re-keyed 2026-12-21 (p605): full-logical-line hash; adds the real violations the broader site match found (docker compose run, docker create).
 flags	_shared/probes/skill-sql-live.sh	--user, --rm	ddb678794ec2#1
-flags	prod-new/modules/broker-kafka/scripts/kafka-live.sh	--cpus	01f8c7ac6a1a#1
-flags	prod-new/modules/broker-kafka/scripts/kafka-live.sh	--user non-root (got root), --rm	871da9a2c3dc#1
-flags	prod-new/modules/broker-nats/scripts/nats-live.sh	--cpus	38ec8da6c2cc#1
-flags	prod-new/modules/broker-nats/scripts/nats-live.sh	--cpus	7f02285b8c8a#1
 flags	prod-new/modules/broker-nats/scripts/nats-live.sh	--cpus, --user non-root (got 0:0)	23ff539ede64#1
-flags	prod-new/modules/broker-nats/scripts/nats-live.sh	--user	9df3dc516c9d#1
-flags	prod-new/modules/broker-nats/scripts/nats-verify.sh	--user	cf8402fab02f#1
-flags	prod-new/modules/broker-rabbitmq/scripts/rabbitmq-verify.sh	--user	819d75f84a35#1
-flags	prod-new/modules/broker-sqs/scripts/sqs-live.sh	--user	099b36534497#1
-flags	prod-new/modules/broker-sqs/scripts/sqs-verify.sh	--user	0266776a93e1#1
 flags	prod-new/modules/cache-memcached/scripts/cache-memcached-guards-live.sh	--user	624aeb21dd9f#1
 flags	prod-new/modules/cache-memcached/scripts/cache-memcached-live.sh	--cpus	54828dbc7527#1
 flags	prod-new/modules/cache-memcached/scripts/cache-memcached-live.sh	--cpus	54c75bafc8f3#1
@@ -41,9 +30,7 @@ flags	prod-new/modules/cache-redis/scripts/cache-streams-live.sh	--user	b0edf422
 flags	prod-new/modules/cache-redis/scripts/cache-streams-live.sh	--user	b123d5c93eae#1
 flags	prod-new/modules/cache-redis/scripts/cache-streams-live.sh	--user	e9eedb26e615#1
 flags	prod-new/modules/db-clickhouse/scripts/clickhouse-live.sh	--user	f77b610bf889#1
-flags	prod-new/modules/db-mongo/scripts/mongo-live.sh	--cpus	cd8b85e8112e#1
 flags	prod-new/modules/db-mongo/scripts/mongo-live.sh	--cpus, --user	12781c56e892#1
-flags	prod-new/modules/db-mongo/scripts/mongo-live.sh	--cpus, --user	8c3b16309baf#1
 flags	prod-new/modules/db-mysql/scripts/mysql-live.sh	--rm	b9705b4456e9#1
 flags	prod-new/modules/db-mysql/scripts/mysql-live.sh	--user	ea2ded6146dd#1
 flags	prod-new/modules/db-postgres/scripts/db-bootstrap-test.sh	--user	c8681d072a7f#1

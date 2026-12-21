@@ -22,7 +22,7 @@ cleanup() { [[ ${KAFKA_LIVE_KEEP:-0} == 1 ]] || bash "$root/scripts/kafka-up.sh"
 trap cleanup EXIT
 
 KAFKA_UID="$(id -u)"; KAFKA_GID="$(id -g)"; export KAFKA_UID KAFKA_GID   # init.sh output is 0600: the broker runs as the SAME uid
-docker run --rm --user "$KAFKA_UID:$KAFKA_GID" -v "$k":/k -w /k --entrypoint sh "$(lockref kafka)" /k/bootstrap/init.sh >/dev/null 2>&1 || { bad "init.sh"; exit 1; }
+docker run --rm --cpus 2 --user "$KAFKA_UID:$KAFKA_GID" -v "$k":/k -w /k --entrypoint sh "$(lockref kafka)" /k/bootstrap/init.sh >/dev/null 2>&1 || { bad "init.sh"; exit 1; }
 bash "$root/scripts/kafka-up.sh" up >/tmp/kafka-live-up.log 2>&1 && ok "stack up and healthy ($((SECONDS - t0))s)" || { bad "stack did not become healthy"; docker logs "$C" 2>&1 | tail -5; exit 1; }
 echo "broker uid: $(docker exec "$C" id -u) (expected $KAFKA_UID)"
 [[ "$(docker exec "$C" id -u)" == "$KAFKA_UID" ]] && ok "broker runs as the uid that owns the 0600 secrets" || bad "broker uid differs from the init.sh uid"
@@ -30,7 +30,7 @@ modes="$(stat -c %a secrets/kafka_admin_password secrets/kafka_tls_password secr
 [[ "$(sort -u <<<"$modes")" == 600 ]] && ok "secrets, CA/server keys and keystores are mode 600 on the host" || bad "loose file modes: $modes"
 # Docker Desktop bind mounts hide uid checks, so prove the mechanism on a tmpfs: a 0600 file is readable by its uid and refused to another
 docker rm -f "$P-permprobe" >/dev/null 2>&1
-docker run -d --name "$P-permprobe" --cpus 0.5 --memory 128m --user root --tmpfs /t --entrypoint sleep "$(lockref kafka)" 60 >/dev/null
+docker run -d --rm --name "$P-permprobe" --cpus 0.5 --memory 128m --user 1000:1000 --tmpfs /t --entrypoint sleep "$(lockref kafka)" 60 >/dev/null
 docker exec -u root "$P-permprobe" sh -c 'echo s > /t/f; chown 4242:4242 /t/f; chmod 600 /t/f'
 docker exec -u 4242 "$P-permprobe" cat /t/f >/dev/null 2>&1 && ok "same uid reads its 0600 file" || bad "same uid cannot read"
 docker exec -u 4243 "$P-permprobe" cat /t/f >/dev/null 2>&1 && bad "another uid read a 0600 file" || ok "another uid is refused (0600)"
