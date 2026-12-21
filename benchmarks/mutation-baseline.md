@@ -49,6 +49,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `gate-hygiene-fitness-selftest.sh` | 73 |
 | `gate-run-selftest.sh` | 17 |
 | `grype-db-pin-selftest.sh` | 18 |
+| `guard-latency-ratchet-selftest.sh` | 20 |
 | `host-vocabulary-selftest.sh` | 62 |
 | `integration-lane-selftest.sh` | 38 |
 | `load-rows-selftest.sh` | 60 |
