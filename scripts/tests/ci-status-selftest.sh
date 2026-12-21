@@ -19,10 +19,13 @@ subject=${CI_STATUS_SUBJECT:-$here/../ci-status.sh}
 SELF="$here/${BASH_SOURCE[0]##*/}"
 [ -r "$subject" ] || { echo "no subject at $subject" >&2; exit 2; }
 
+# default run: prove ONE mutation (the helper below, restricted by MUT_ONLY); MUT_INNER stops the mutated run recursing
+if [ -z "${MUT_INNER:-}" ] && [ "${1:-}" != --mutations ]; then MUT_INNER=1 MUT_ONLY=noowner bash "$SELF" --mutations || { echo "FAIL: default-run mutation noowner not caught"; exit 1; }; fi
 if [ "${1:-}" = --mutations ]; then
   W=$(mktemp -d "${TMPDIR:-/tmp}/cistatus-mut.XXXXXX"); trap 'rm -rf "$W"' EXIT
   green=0; red=0
   for m in nolock nottl noetag nofailcache noreclaim noowner nodigits nopaging; do
+    [ -n "${MUT_ONLY:-}" ] && [ "$m" != "$MUT_ONLY" ] && continue
     cp "$subject" "$W/s.sh"
     case $m in
       nolock) sed "/MUT:nolock/s/^.*\$/  return 0 # mutated/" "$subject" >"$W/s.sh" ;;
@@ -49,6 +52,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/cistatus-st.XXXXXX"); trap 'kill $(jobs -p) 2>/de
 pass=0; fail=0
 ok()   { pass=$((pass + 1)); echo "ok:   $1"; }
 bad()  { fail=$((fail + 1)); echo "FAIL: $1"; }
+[ -n "${MUT_INNER:-}" ] && bad() { echo "FAIL: $1"; exit 1; } # default-run mutation: stop at the first case that kills it, do not run the whole suite
 eq()   { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (got '$2', want '$3')"; fi; }
 le()   { if [ "$2" -le "$3" ]; then ok "$1 ($2 <= $3)"; else bad "$1 (got $2, want <= $3)"; fi; }
 ge()   { if [ "$2" -ge "$3" ]; then ok "$1 ($2 >= $3)"; else bad "$1 (got $2, want >= $3)"; fi; }

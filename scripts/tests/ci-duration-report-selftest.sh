@@ -18,10 +18,13 @@ subject=${CI_DURATION_SUBJECT:-$here/../ci-duration-report.py}
 SELF="$here/${BASH_SOURCE[0]##*/}"
 [ -r "$subject" ] || { echo "no subject at $subject" >&2; exit 2; }
 
+# default run: prove ONE mutation (the helper below, restricted by MUT_ONLY); MUT_INNER stops the mutated run recursing
+if [ -z "${MUT_INNER:-}" ] && [ "${1:-}" != --mutations ]; then MUT_INNER=1 MUT_ONLY=budget bash "$SELF" --mutations || { echo "FAIL: default-run mutation budget not caught"; exit 1; }; fi
 if [ "${1:-}" = --mutations ]; then
   W=$(mktemp -d "${TMPDIR:-/tmp}/cidur-mut.XXXXXX"); trap 'rm -rf "$W"' EXIT
   green=0; red=0
   for m in pct trend budget critical success empty nocache complete suffix watch since green; do
+    [ -n "${MUT_ONLY:-}" ] && [ "$m" != "$MUT_ONLY" ] && continue
     case $m in
       pct) rep='k = max(1, math.ceil(q * n) - 1)' ;;
       trend) rep='up = rm > pm' ;;
@@ -51,6 +54,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/cidur-st.XXXXXX"); trap 'rm -rf "$T"' EXIT
 pass=0; fail=0
 ok()   { pass=$((pass + 1)); echo "ok:   $1"; }
 bad()  { fail=$((fail + 1)); echo "FAIL: $1"; }
+[ -n "${MUT_INNER:-}" ] && bad() { echo "FAIL: $1"; exit 1; } # default-run mutation: stop at the first case that kills it, do not run the whole suite
 eq()   { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (got '$2', want '$3')"; fi; }
 has()  { if [ -n "$(printf '%s\n' "$2" | grep -E -- "$3" || true)" ]; then ok "$1"; else bad "$1 (no line matches /$3/)"; fi; }
 hasnt() { if [ -n "$(printf '%s\n' "$2" | grep -E -- "$3" || true)" ]; then bad "$1 (a line matches /$3/)"; else ok "$1"; fi; }
