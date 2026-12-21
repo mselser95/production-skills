@@ -109,13 +109,24 @@ fi
 # THE SCOPE (one definition, used by the full pass AND by --touched): the selftests of these directories. A module suite
 # (prod-new/modules/*, a template's) is outside it on purpose, so it has no row and must not be reported NEW by --touched.
 SCOPE_DIRS=(_shared/probes _shared/probes/tests scripts/tests)
+# MODULE_SUITES: module suites brought into scope one by one (an allowlist, never a directory glob: the other module/template suites stay
+# out until each is paid down, benchmarks/mutation-exempt.tsv lists them as debt). Baseline rows are keyed by basename, so a name here must be unique.
+MODULE_SUITES=(
+  prod-new/modules/db-postgres/scripts/tests/db-observability-selftest.sh
+  prod-new/modules/db-postgres/scripts/tests/db-outbox-selftest.sh
+  prod-new/modules/db-postgres/scripts/tests/db-pin-check-selftest.sh
+  prod-new/modules/db-postgres/scripts/tests/db-pin-verify-live-selftest.sh
+  prod-new/modules/db-postgres/scripts/tests/db-sql-text-selftest.sh
+  prod-new/modules/service-node/scripts/tests/lock-verify-selftest.sh
+)
 in_scope() { # PATH: 0 when PATH is a baseline suite
-  local d
+  local d m
+  for m in "${MODULE_SUITES[@]}"; do [[ "$1" == "$m" ]] && return 0; done
   case "${1##*/}" in *-selftest.sh) ;; *) return 1 ;; esac
   for d in "${SCOPE_DIRS[@]}"; do [[ "${1%/*}" == "$d" ]] && return 0; done
   return 1
 }
-SUITES=(); for d in "${SCOPE_DIRS[@]}"; do SUITES+=("$d"/*-selftest.sh); done; unset d
+SUITES=(); for d in "${SCOPE_DIRS[@]}"; do SUITES+=("$d"/*-selftest.sh); done; SUITES+=("${MODULE_SUITES[@]}"); unset d
 [[ -n "${MUTATION_BASELINE_SUITES:-}" ]] && read -ra SUITES <<<"$MUTATION_BASELINE_SUITES"
 if (( touched )); then
   SUITES=()

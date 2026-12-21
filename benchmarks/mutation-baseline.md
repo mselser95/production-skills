@@ -227,3 +227,9 @@ master CI evidence (per-shard results.tsv) when it does.
 | `guard-adversarial-selftest.sh` | 12 |
 | `guard-adversarial-heldout-selftest.sh` | 4 |
 | `prepush-ci-suite-parity-selftest.sh` | 6 |
+| `db-observability-selftest.sh` | 672 |
+| `db-outbox-selftest.sh` | 348 |
+| `db-pin-check-selftest.sh` | 148 |
+| `db-pin-verify-live-selftest.sh` | 27 |
+| `db-sql-text-selftest.sh` | 268 |
+| `lock-verify-selftest.sh` | 52 |
