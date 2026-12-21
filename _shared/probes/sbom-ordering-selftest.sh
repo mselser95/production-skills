@@ -190,7 +190,7 @@ run_case_nomap "plain inline jobs with no SBOM still FAIL without a map" "no job
 # MUTATION CASES: one planted change per COPY of the extracted program; each copy and the fixture it reads live INSIDE one root
 # (<tmp>/m-<name>), so a relative path cannot reach another copy. The anchor must hit exactly once and the mutant must differ from the
 # original (else FAIL). The real program must print EXACTLY <real-want> and the mutant EXACTLY <mut-want>; a crash is not RED.
-mtmp="$(mktemp -d)" || exit 1
+mtmp="$(mktemp -d "${TMPDIR:-/tmp}/sbom-ord.XXXXXX")" || exit 1
 trap 'rm -rf "$mtmp"' EXIT
 mutant() { # name old new input real-want mut-want
   CASES=$((CASES+1))

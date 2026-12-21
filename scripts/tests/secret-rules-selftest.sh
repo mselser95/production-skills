@@ -173,7 +173,7 @@ done
 
 # p689: the prereg manifest exemption of the DEFAULT generic-api-key rule (`  corpus/<path>: <64 hex>` in benchmarks/eval/prereg/*.yaml, whole line). Scanned with the
 # fixture as the scan root and `--source .`, so the path the rule's `paths` sees is the repo-relative `benchmarks/eval/prereg/x.yaml` a repo scan reports.
-PH="$(hex 32)"; PH2="$(hex 32)"
+PH="$(hex 32)"
 pr_scan() { # config dir -> prints RuleIDs; rc in $T/rc
   ( cd "$2" && "$GL" detect --no-git --no-banner --redact --config "$1" --source . --report-format json --report-path "$T/r.json" --exit-code 1 >/dev/null 2>&1; echo $? > "$T/rc" )
   grep -o '"RuleID": *"[^"]*"' "$T/r.json" 2>/dev/null | sed 's/.*: *"//; s/"$//' | sort -u | tr '\n' ' '; }

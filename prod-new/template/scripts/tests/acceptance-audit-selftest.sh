@@ -477,6 +477,45 @@ mk="aa-selftest-marker-$$-$RANDOM"
 sleep 1; guard_wait "$gpid" 1; grc=$?; sleep 1
 if [[ -z "$(pgrep -f "$mk" 2>/dev/null)" ]]; then pass=$((pass+1)); echo "  ok   watchdog leaves no descendant of a hung child"
 else bad=$((bad+1)); echo "  FAIL watchdog leaves no descendant of a hung child (rc=$grc)"; pkill -f "$mk" 2>/dev/null; fi
+# MUTATION CASES (the Makefile is read from $root: `mk` was reused above as the watchdog's marker name): one planted change per COPY of the Makefile. The copy is staged in the case's own root ($tmp/m-<name>) and mkrepo puts it
+# at <repo>/Makefile, INSIDE the fixture repo, beside a twin repo that keeps the real Makefile. The anchor must hit exactly once and the
+# mutant must differ from the original (else FAIL). The real gate must give EXACTLY <real-want> and the mutant EXACTLY <mut-want>, each
+# "rc=N <last acceptance-audit: line>"; a crash or any other text is not RED.
+aa_verdict() { # repo [VAR=val ...] -> "rc=N <last acceptance-audit: line>"
+  local r="$1" out rc; shift
+  out="$(mkexec "$r" CHANGED_LINE_COVERAGE_BASE=base "$@")"; rc=$?
+  printf 'rc=%s %s' "$rc" "$(printf '%s\n' "$out" | grep '^acceptance-audit:' | tail -n 1)"
+}
+mutant() { # name old new fixture-fn real-want mut-want [VAR=val ...] : fixture-fn <repo> adjusts the scratch repo (":" for none)
+  local md="$tmp/m-$1" rr mr r m w=("${@:7}")
+  mkdir -p "$md"
+  if ! OLD="$2" NEW="$3" SRC="$root/Makefile" OUT="$md/Makefile.mut" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$root/Makefile" "$md/Makefile.mut"; then
+    bad=$((bad+1)); echo "  FAIL [mutation $1]: anchor not found exactly once (or the mutant is identical to the original)"; return 0
+  fi
+  mkvariant="$root/Makefile"; rr="$(mkrepo "m-$1-real" 1)"; mkvariant="$md/Makefile.mut"; mr="$(mkrepo "m-$1-mut" 1)"; mkvariant=""
+  "$4" "$rr"; "$4" "$mr"
+  r="$(aa_verdict "$rr" "${w[@]}")"; m="$(aa_verdict "$mr" "${w[@]}")"
+  if [[ "$r" == "$5" && "$m" == "$6" ]]; then pass=$((pass+1)); echo "MUTATION-RED: $1"
+  else bad=$((bad+1)); echo "  FAIL [mutation $1 not RED]: real='$r' want '$5'; mutant='$m' want '$6'"; fi
+}
+fx_zero_diff() { echo "package a // changed" > "$1/a.go"; }
+# 1. the floor comparison dropped -> any percentage clears the floor
+mutant floor-compare-dropped 'BEGIN{exit !(p+0>=f+0)}' 'BEGIN{exit !(1)}' : \
+  "rc=2 acceptance-audit: FAIL -- 50.0% of changed lines executed by the acceptance run < 80% floor" \
+  "rc=0 acceptance-audit: 50.0% >= 80% floor over 1 spec(s)" STUB_OUT="50.0% (5/10"
+# 2. the 0/0-over-a-real-diff refusal dropped -> an unmeasured diff falls through to the floor check
+mutant zero-of-zero-not-refused '[ "$$tot" = "0" ]; then' '[ "$$tot" = "never" ]; then' fx_zero_diff \
+  "rc=2 acceptance-audit: FAIL -- 0/0 changed lines but the Go diff vs base is not empty (or base missing): unmeasurable" \
+  "rc=2 acceptance-audit: FAIL -- 0% of changed lines executed by the acceptance run < 80% floor" STUB_OUT="0% (0/0"
+# 3. the empty-profile refusal dropped -> a run that wrote no profile is audited anyway
+mutant empty-profile-not-refused '[ -s "$$PROFILE" ] || {' 'true || {' : \
+  "rc=2 acceptance-audit: FAIL -- acceptance run wrote no coverage profile (nothing was measured)" \
+  "rc=0 acceptance-audit: 100.0% >= 80% floor over 1 spec(s)" STUB_PROFILE=0 STUB_OUT="100.0% (9/9"
+
 if [[ "$own" = 0 ]]; then
   ncases=$pass   # the nested copy runs exactly the cases above (it skips this block)
   mkdir -p "$tmp/nrepo"; cp -R "$root/." "$tmp/nrepo/"; mkdir -p "$tmp/nrepo/scripts/tests"

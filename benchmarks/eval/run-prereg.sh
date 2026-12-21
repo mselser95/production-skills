@@ -38,7 +38,8 @@ else sandbox-exec -p '(version 1)(allow default)' /usr/bin/true >/dev/null 2>&1;
 (( probe_rc == 0 )) || die "nested sandbox-exec cannot start here (probe rc $probe_rc): you are inside a sandbox. Run this command OUTSIDE it, in your own terminal on the Mac, not through an agent's Bash tool"
 
 # 2. the prereg: digests of every grader file against this tree, the tasks, n and arms (lib/prereg.py check; exit 3 = mismatch)
-IFS=$'\t' read -r rel n arms host arm_b est < <(py "$here/lib/prereg_run.py" info "$prereg") || die "unreadable prereg"
+info_out="$(py "$here/lib/prereg_run.py" info "$prereg")" || die "unreadable prereg"
+IFS=$'\t' read -r rel n arms host arm_b est <<<"$info_out"
 [[ "$host" == claude ]] || die "the prereg is not for host claude"
 py "$here/lib/prereg.py" check "$prereg" --corpus "$here/corpus" --tasks "$rel" --n "$n" --arms "$arms" \
   || die "the prereg does not match this tree (see above): no model call was made. A changed grader is a NEW prereg"
@@ -76,7 +77,8 @@ token="$(py "$here/lib/ledger.py" begin "$ledger" "$out" "$sp0" "${est:-0}" "$ca
 [[ -n "$token" ]] || die "the run start could not be recorded in $ledger"
 export EVAL_EXTAB_TOKEN="$token" EVAL_SPEND_LEDGER="$ledger"
 py "$here/lib/provenance.py" capture "$EVAL_PROV_CACHE" claude 2>/dev/null 9>&-
-read -r snap_size snap_sha < <(py "$here/lib/prereg_run.py" prefix snap "$out")
+snap_out="$(py "$here/lib/prereg_run.py" prefix snap "$out")"
+read -r snap_size snap_sha <<<"$snap_out"
 echo "run-prereg: $(basename "$prereg"), log $out ($snap_size bytes already there), cap USD $cap, spent before this run USD $prior"
 
 # 4. the loop: plan from the log, pay one cell, verify the log only grew
