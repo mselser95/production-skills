@@ -95,6 +95,11 @@ asks "git -C then a relative rm"      'git -C /etc rm -rf x'
 asks "make -C runs another Makefile"  'make -C /etc clean'
 asks "tar -C unpacks elsewhere"       'tar -C /etc -xf a.tar'
 asks "docker -w then a relative rm"   'docker run -w /etc img rm -rf ssh'
+asks "yarn run rimraf (binaries)"      'yarn run rimraf ../..'
+asks "yarn run shx"                    'yarn run shx rm x'
+asks "npm run env rm"                  'npm run env rm x'
+asks "npm run env git push"            'npm run env git push origin +main'
+asks "script with an extra positional" 'npm run test x'
 asks "bun run rm"                      'bun run rm -rf ../..'
 asks "bun run git push --force"        'bun run git push --force'
 asks "deno run -A npm:rimraf"          'deno run -A npm:rimraf ../..'
@@ -4642,16 +4647,18 @@ muts = [
     ([('or _SUBSHELL_RE.search(command)', '')], ["(true); echo x >> log", "echo `date`; echo x >> log", "echo $(date); echo x >> log"]),
     ([('            if word_changes_dir(w_) and not (', '            if False and not (')], ['echo c"d"; echo x >> hosts', 'echo "c"d; echo x >> hosts', 'e"cho" ch"dir"; echo x >> hosts']),
     ([('    CTX["cdx"] = CTX["cwd_moved"] = True\n\n\n_PKG_FIRST', '    CTX["cdx"] = True\n\n\n_PKG_FIRST')], ["pax -C /etc x; rm -rf ssh", "cpio -C /etc -i; rm -rf ssh"]),
-    ([('    "deno": frozenset(("-v", "--version", "--help")),', '    "deno": frozenset(("-v", "--version", "--help", "run")),')], ["deno run x"]),
-    ([('    "bun": frozenset(("install", "i", "add", "-v", "--version")),', '    "bun": frozenset(("install", "i", "add", "-v", "--version", "run", "x")),')], ["bun run rimraf", "bun run git push"]),
+    ([('    "deno": frozenset(("-v", "--version", "--help")),', '    "deno": frozenset(("-v", "--version", "--help", "run")),')], ["deno run build"]),
+    ([('    "bun": frozenset(("install", "i", "add", "-v", "--version")),', '    "bun": frozenset(("install", "i", "add", "-v", "--version", "run", "x")),')], ["bun run build", "bun run test"]),
     ([('    "npm": frozenset(("install",', '    "npm": frozenset(("exec", "install",')], ["npm exec rimraf x"]),
     ([('    "pnpm": frozenset(("install",', '    "pnpm": frozenset(("dlx", "install",')], ["pnpm dlx rimraf x"]),
     ([('    "yarn": frozenset(("install",', '    "yarn": frozenset(("workspace", "install",')], ["yarn workspace web build"]),
-    ([('        if prog == "yarn" and not re.fullmatch', '        if False and not re.fullmatch')], ["yarn run Build"]),
-    ([('            if w.split("=", 1)[0] not in _PKG_OPTS_OK:\n                return False', '            pass')], ["pnpm test --filter=web", "pnpm test -Fweb", "pnpm test --workspace=web", "pnpm test -w web", "pnpm test --workspaces"]),
+    ([('            if w.split("=", 1)[0] not in _PKG_OPTS_OK:\n                return False', '            pass')], ["pnpm add --filter=web", "pnpm add -Fweb", "pnpm add --workspace=web", "pnpm add -w web", "pnpm add --workspaces"]),
     ([('    "deno": frozenset', '    "npx": frozenset(("tsc",)), "deno": frozenset')], ["npx tsc"]),
-    ([('    if not all(_PKG_PLAIN_RE.fullmatch(w) for w in rest):\n        return False', '    pass')], ["npm run $X", "npm install `id`"]),
-    ([('        elif w in _PKG_BAD_WORDS:\n            return False', '        elif False:\n            return False')], ["npm run exec", "npm install dlx"]),
+    ([('    if not all(_PKG_PLAIN_RE.fullmatch(w) for w in rest):\n        return False', '    pass')], ["npm install $X", "npm install `id`"]),
+    ([('        elif w in _PKG_BAD_WORDS:\n            return False', '        elif False:\n            return False')], ["npm install exec", "npm install dlx"]),
+    ([(' or pos[0] not in _PKG_SCRIPTS:', ':')], ["yarn run rimraf", "npm run env"]),
+    ([('        if len(pos) != 1 or rest[1] != pos[0]', '        if False and len(pos) != 1 or rest[1] != pos[0]'), (' or pos[0] not in _PKG_SCRIPTS:', ':')], ["npm run test x", "yarn run rimraf ../.."]),
+    ([('    elif rest[0] in _PKG_SCRIPTS and pos:', '    elif False:')], ["yarn build x", "npm test x"]),
     ([('    if prog in _MAKES:\n        return R("%s runs a Makefile in', '    if False:\n        return R("%s runs a Makefile in')], ["make -C /etc clean", "make --directory=/etc", "make --dir=/etc"]),
     ([('        if n == "/" or x.startswith(n.rstrip("/") + "/"):', '        if False:')], ["make -C / x"]),
     ([('        w = _tar_dir_option(rest)', '        w = None')], ["tar -xf a --exclude -Cx/y/z -C ../../../etc", "tar -C build -xf a", "tar xfC a /etc"]),
@@ -4727,6 +4734,9 @@ yarn test
 npm -v
 pnpm add -D vitest
 npm ci --prefer-offline
+pnpm run build
+yarn build
+npm run lint
 tar -czf out.tgz src
 tar -tf a.tar
 tar xf a.tar
@@ -4738,8 +4748,8 @@ for c in allows:
 PY
 )
 n50=$(printf '%s\n' "$fail50" | grep -c '^OK ')
-if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 90 )); then
-  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (37 mutation rows)"
+if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 95 )); then
+  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (36 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408z ($n50 ok): $(printf '%s\n' "$fail50" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi

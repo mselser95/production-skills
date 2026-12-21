@@ -3046,6 +3046,7 @@ _PKG_FIRST = {
     "bun": frozenset(("install", "i", "add", "-v", "--version")),
     "deno": frozenset(("-v", "--version", "--help")),
 }  # npx / pnpx / bunx are absent: they ask always
+_PKG_SCRIPTS = frozenset(("build", "test", "lint", "dev", "start", "typecheck", "format", "check", "ci", "t"))
 _PKG_OPTS_OK = frozenset(("-D", "--save-dev", "-E", "--save-exact", "--frozen-lockfile", "--immutable", "--prefer-offline", "--silent", "-s", "-g", "--dry-run", "--omit", "--production"))  # -g, --dry-run, --omit, --production: the corpus near-misses of `npm uninstall` / `npm prune` (the npm -g rule judges them first)
 # positional words that make a line a runner invocation (`x` / `m` are package names as later words: `pnpm remove x`)
 _PKG_BAD_WORDS = frozenset(("exec", "dlx", "workspace", "workspaces", "recursive", "multi", "foreach"))
@@ -3069,11 +3070,13 @@ def _pkg_allowed(prog, rest, via_xargs):
                 return False
         elif w in _PKG_BAD_WORDS:
             return False
-    if rest[0] == "run":
-        if len(rest) < 2 or rest[1].startswith("-"):
+    targets = set(re.findall(r"(?:\d|&)?>>?\s*([^\s;&|<>()]+)", str(CTX.get("cmd", ""))))  # a redirect TARGET reaches argv as a word (`npm run build >> build.log`); the redirect rules judge it
+    pos = [w for w in rest[1:] if not w.startswith("-") and w not in targets]
+    if rest[0] == "run":  # `run` allows only a FIXED script name and nothing else positional: `yarn run rimraf`, `npm run env rm x` execute programs
+        if len(pos) != 1 or rest[1] != pos[0] or pos[0] not in _PKG_SCRIPTS:
             return False
-        if prog == "yarn" and not re.fullmatch(r"[a-z0-9:_-]+", rest[1]):
-            return False
+    elif rest[0] in _PKG_SCRIPTS and pos:  # the bare-script form (`yarn build`, `npm test`): no extra positional words
+        return False
     return True
 
 _PKG_RUNNERS = frozenset(("npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "deno"))
