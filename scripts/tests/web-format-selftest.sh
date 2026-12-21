@@ -101,21 +101,25 @@ n_src="$(find "$pkg/src" -type f \( -name '*.ts' -o -name '*.mts' -o -name '*.ct
 cp -R "$pkg/src" "$tmp/src-ctl"; cp -R "$pkg/src" "$tmp/src-mut"
 printf 'export const leak = (x: string): string => (0.1).toFixed(2) + x;\n' >> "$tmp/src-mut/types.ts"
 forbidden_hits "$tmp/src-ctl" >/dev/null && fail "grep control: the unmutated copy was flagged" || pass "grep control: the unmutated copy is clean"
+mo=$ok
 forbidden_hits "$tmp/src-mut" >/dev/null && pass "grep mutant: a toFixed line appended to src is caught" || fail "grep mutant: a toFixed line went unnoticed"
-forbidden_hits "$tmp/src-mut" >/dev/null && echo "MUTATION-RED: toFixed-appended"
+if [ "$ok" -gt "$mo" ]; then echo "MUTATION-RED: toFixed-appended"; fi
 printf 'export const ok2 = (x: string): string => x.concat("a").toFixed(2); // format-guard-allow: test\n' > "$tmp/src-mut/types.ts"
+mo=$ok
 forbidden_hits "$tmp/src-mut" >/dev/null && pass "grep: a line carrying the old allow marker is STILL flagged (no escape marker exists)" || fail "grep: an allow-marked line was exempt"
-forbidden_hits "$tmp/src-mut" >/dev/null && echo "MUTATION-RED: old-allow-marker"
+if [ "$ok" -gt "$mo" ]; then echo "MUTATION-RED: old-allow-marker"; fi
 # the grep reaches nested directories and every TypeScript extension, like the guard test and the compiler
 mkdir -p "$tmp/src-mut/sub/deep"; cp "$pkg/src/types.ts" "$tmp/src-mut/types.ts"
 forbidden_hits "$tmp/src-mut" >/dev/null && fail "grep control: the restored copy is flagged" || pass "grep control: the restored copy (no nested file) is clean"
 printf 'export const leak = (x: string): string => (0.1).toFixed(2) + x;\n' > "$tmp/src-mut/sub/deep/x.ts"
+mo=$ok
 forbidden_hits "$tmp/src-mut" >/dev/null && pass "grep mutant: a toFixed in src/sub/deep/x.ts (nested) is caught" || fail "grep: a nested file went unscanned"
-forbidden_hits "$tmp/src-mut" >/dev/null && echo "MUTATION-RED: nested-toFixed"
+if [ "$ok" -gt "$mo" ]; then echo "MUTATION-RED: nested-toFixed"; fi
 rm -f "$tmp/src-mut/sub/deep/x.ts"
 printf 'export const leak = (x: string): string => (0.1).toFixed(2) + x;\n' > "$tmp/src-mut/y.mts"
+mo=$ok
 forbidden_hits "$tmp/src-mut" >/dev/null && pass "grep mutant: a toFixed in src/y.mts is caught" || fail "grep: a .mts file went unscanned"
-forbidden_hits "$tmp/src-mut" >/dev/null && echo "MUTATION-RED: mts-toFixed"
+if [ "$ok" -gt "$mo" ]; then echo "MUTATION-RED: mts-toFixed"; fi
 rm -f "$tmp/src-mut/y.mts"
 grep -rq 'format-guard-allow' "$pkg/src" && fail "an escape marker is present in src/" || pass "src/ carries no format-guard-allow marker"
 

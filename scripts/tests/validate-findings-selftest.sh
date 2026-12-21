@@ -85,27 +85,32 @@ mut() { # name sed-expr   (writes $S/m/scripts/<name>.py, must differ from the o
   if cmp -s "$val" "$S/m/scripts/$1.py"; then fail=$((fail+1)); echo "FAIL mutation-did-not-apply $1"; fi; }
 mm() { # name want case-expr : mutant + loose schema, 3rd arg the record edit
   mk "$3"; python3 -I "$S/m/scripts/$1.py" "$S/f.json" --repo "$S/repo" --schema "$S/m/loose.json" >"$S/o" 2>&1; rc=$?
-  if [[ $rc -eq $2 ]]; then echo "MUTATION-RED: $1"; fi
+  mo=$ok
   if [[ $rc -eq $2 ]]; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL mutant-$1 (rc=$rc want $2)"; cat "$S/o"; fi; }
 # the line past EOF carries a quote that matches the last line, so only the range check stands between it and green
 mut range 's/if line > nlines:  # MUT:line-range/if False:/'
 mm range 0 "r['evidence'][0]['line']=99; r['evidence'][0]['quote']='trailer marker'"
+if [[ $ok -gt $mo ]]; then echo "MUTATION-RED: range"; fi
 mk "r['evidence'][0]['line']=99; r['evidence'][0]['quote']='trailer marker'"
 python3 -I "$val" "$S/f.json" --repo "$S/repo" >"$S/o" 2>&1; rc=$?
 if [[ $rc -eq 1 ]] && grep -q 'past the end' "$S/o"; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL line-past-eof-with-matching-quote-red (rc=$rc)"; fi
 mut empty 's/if not want:  # MUT:quote-empty/if False:/'
 mm empty 0 "r['evidence'][0]['quote']='   '; r['evidence'][0]['line']=2"
+if [[ $ok -gt $mo ]]; then echo "MUTATION-RED: empty"; fi
 mut minq 's/and want != (norm(lines\[line - 1\]) if line <= nlines else ""):  # MUT:quote-min/and False:/'
 mm minq 0 "r['evidence'][0]['quote']='('; r['evidence'][0]['line']=4"
+if [[ $ok -gt $mo ]]; then echo "MUTATION-RED: minq"; fi
 mut bound 's/if not any(re.search(pat, norm(lines\[n - 1\])) for n in range(lo, hi + 1)):  # MUT:token-boundary/if not any(want in norm(lines[n - 1]) for n in range(lo, hi + 1)):/'
 mm bound 0 "r['evidence'][0]['quote']='oThing()'"
+if [[ $ok -gt $mo ]]; then echo "MUTATION-RED: bound"; fi
 # schema pattern: without it a whitespace-only quote passes the schema-only check (no --repo)
 mk "r['evidence'][0]['quote']='   '"
 python3 -I "$val" "$S/f.json" >"$S/o" 2>&1; rc=$?
 if [[ $rc -eq 1 ]]; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL schema-whitespace-quote-red (rc=$rc)"; fi
 python3 -I "$val" "$S/f.json" --schema "$S/m/nopattern.json" >"$S/o" 2>&1; rc=$?
+mo=$ok
 if [[ $rc -eq 0 ]]; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL mutant-schema-pattern (rc=$rc want 0)"; fi
-if [[ $rc -eq 0 ]]; then echo "MUTATION-RED: schema-pattern"; fi
+if [[ $ok -gt $mo ]]; then echo "MUTATION-RED: schema-pattern"; fi
 # the example record printed in prod-review/SKILL.md validates (fingerprint and line are filled from the real tree, the rest is the text as printed)
 root="$here/../.."
 python3 -I - "$root" "$S/ex.json" <<'PY'

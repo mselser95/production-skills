@@ -75,8 +75,9 @@ for o, n in ((sys.argv[2], sys.argv[3]), (sys.argv[5], sys.argv[6])):
         s = s.replace(o, n)
 open(sys.argv[4], "w").write(s)' "$lint" "$old" "$new" "$m" "$old2" "$new2" || { fail "mutant $name" "cannot apply"; return; }
   mk "$fm"; run "$m"
-  [[ $rc == 0 ]] && echo "MUTATION-RED: $name"
+  mo=$ok
   if [[ $rc == 0 ]]; then pass "mutant $name: fixture passes the mutated linter (RED proven)"; else fail "mutant $name" "rc=$rc $(head -c 160 <<<"$out")"; fi
+  if [[ $ok -gt $mo ]]; then echo "MUTATION-RED: $name"; fi
 }
 mutant "name length" "${GOOD/name: demo/name: $long}" 'len(name) > 64' 'False' 'name != dirname' 'False'
 mutant "name regex" "${GOOD/name: demo/name: Demo}" 'not NAME_RE.match(name)' 'False' 'name != dirname' 'False'

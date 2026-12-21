@@ -119,8 +119,9 @@ src_hits "$tmp/src-ctl" >/dev/null && fail "grep control: the unmutated copy was
 text_hits "$tmp/src-ctl" >/dev/null && fail "text grep control: the unmutated copy was flagged" || pass "text grep control: the unmutated copy is clean"
 probe() { # <label> <file under src> <line> <hits fn>: append the line to a copy, the grep must flag it
   cp "$pkg/src/$2" "$tmp/src-mut/$2"; printf '%s\n' "$3" >> "$tmp/src-mut/$2"
+  mo=$ok
   "$4" "$tmp/src-mut" >/dev/null && pass "grep mutant: $1" || fail "grep mutant: $1 went unnoticed"
-  "$4" "$tmp/src-mut" >/dev/null && echo "MUTATION-RED: $1"
+  if [ "$ok" -gt "$mo" ]; then echo "MUTATION-RED: $1"; fi
   cp "$pkg/src/$2" "$tmp/src-mut/$2"
 }
 probe "Number(x) appended to a schema file is caught" schemas/account.ts 'export const leak = (x: string): number => Number(x);' src_hits
@@ -133,12 +134,14 @@ probe "console.log appended to errors.ts is caught" errors.ts 'export const log 
 probe "a .text() appended to url.ts is caught" url.ts 'export const t = (r: { text(): string }): string => r.text();' text_hits
 probe "a fetch( appended to parse.ts is caught" parse.ts 'export const f = (u: string) => fetch(u);' text_hits
 mkdir -p "$tmp/src-mut/sub/deep"; printf 'export const leak = (x: string): number => Number(x);\n' > "$tmp/src-mut/sub/deep/x.ts"
+mo=$ok
 src_hits "$tmp/src-mut" >/dev/null && pass "grep mutant: a Number( in src/sub/deep/x.ts (nested) is caught" || fail "grep: a nested file went unscanned"
-src_hits "$tmp/src-mut" >/dev/null && echo "MUTATION-RED: nested-number"
+if [ "$ok" -gt "$mo" ]; then echo "MUTATION-RED: nested-number"; fi
 rm -rf "$tmp/src-mut/sub"
 printf 'export const leak = (x: string): number => Number(x); // api-client-guard-allow\n' > "$tmp/src-mut/y.mts"
+mo=$ok
 src_hits "$tmp/src-mut" >/dev/null && pass "grep mutant: a Number( in src/y.mts carrying an allow marker is still caught (no escape marker)" || fail "grep: an .mts file or an allow marker escaped"
-src_hits "$tmp/src-mut" >/dev/null && echo "MUTATION-RED: allow-marker-number"
+if [ "$ok" -gt "$mo" ]; then echo "MUTATION-RED: allow-marker-number"; fi
 rm -f "$tmp/src-mut/y.mts"
 grep -rqE 'guard-allow|@ts-ignore|@ts-expect-error|@ts-nocheck|eslint-disable' "$pkg/src" && fail "an escape marker or a directive comment is present in src/" || pass "src/ carries no escape marker, no @ts-* and no eslint-disable"
 

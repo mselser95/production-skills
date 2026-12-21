@@ -703,8 +703,9 @@ for name, text in mutants.items():
         check("mutant anchor present and the mutation changes the file: %s" % name, False, "(stale anchor: the mutant was not built, so it proves nothing)")
         continue
     r = problems(text, execute=ex)
+    ok_before = ok
     check("mutant RED: %s" % name, r != [], "(stayed green)")
-    if r != []: print("MUTATION-RED: %s" % name)
+    if ok > ok_before: print("MUTATION-RED: %s" % name)
 
 print("pr-workflow-graph-selftest: %d ok, %d failed" % (ok, fail))
 sys.exit(1 if fail else 0)

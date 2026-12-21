@@ -93,11 +93,13 @@ mut="$tmp/mut.py"
 sed -e 's/if tok\[5:\] in gates else/if True else/' -e 's/^        if g not in named:/        if False:/' -e 's/if not os.path.exists(full):/if False:/' "$script" > "$mut"
 if cmp -s "$script" "$mut"; then fail "mutation not applied"; else
   out="$(run "$mut" --root "$tmp/e")"; rc=$?
+  mo=$ok
   [[ $rc -eq 0 ]] && pass || fail "mutant still red on the unlisted-gate fixture: rc=$rc $out"
-  [[ $rc -eq 0 ]] && echo "MUTATION-RED: unlisted-gate"
+  if [[ $ok -gt $mo ]]; then echo "MUTATION-RED: unlisted-gate"; fi
   out="$(run "$mut" --root "$tmp/b")"; rc=$?
+  mo=$ok
   [[ $rc -eq 0 ]] && pass || fail "mutant still red on the stale-path fixture: rc=$rc $out"
-  [[ $rc -eq 0 ]] && echo "MUTATION-RED: stale-path"
+  if [[ $ok -gt $mo ]]; then echo "MUTATION-RED: stale-path"; fi
   out="$(run "$mut" --root "$tmp/d")"; rc=$?
   [[ $rc -eq 1 ]] && pass || fail "mutant lost the CI job comparison it kept: rc=$rc $out"
 fi
@@ -107,8 +109,9 @@ mut2="$tmp/mut2.py"
 sed -e 's/^    bad += exit_scan(root, rows, exit_exceptions(text))/    pass/' "$script" > "$mut2"
 if cmp -s "$script" "$mut2"; then fail "scan mutation not applied"; else
   out="$(run "$mut2" --root "$tmp/k")"; rc=$?
+  mo=$ok
   [[ $rc -eq 0 ]] && pass || fail "mutant without the exit scan is still red: rc=$rc $out"
-  [[ $rc -eq 0 ]] && echo "MUTATION-RED: exit-scan"
+  if [[ $ok -gt $mo ]]; then echo "MUTATION-RED: exit-scan"; fi
 fi
 
 # refusals: nothing checked is exit 2, never a pass

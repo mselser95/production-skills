@@ -52,23 +52,29 @@ check "every plan cost is within 2x of its measured samples (no placeholder row)
 if [ "${1:-}" = --mutations ]; then
   first=$(grep -v '^#' "$plan" | head -1)
   grep -vF -- "$first" "$plan" > "$tmp/drop.tsv"
+  o=$ok
   check "MUTANT drop a row: red" "no" "$([ "$(coverage "$tmp/drop.tsv")" = covered ] && echo yes || echo no)"
-  [ "$(coverage "$tmp/drop.tsv")" = covered ] || echo "MUTATION-RED: drop-row"
+  if [ "$ok" -gt "$o" ]; then echo "MUTATION-RED: drop-row"; fi
   awk -F'\t' -v OFS='\t' '/^#/ || done {print; next} {$3 = "5.0"; done = 1; print}' "$plan" > "$tmp/fake.tsv"
+  o=$ok
   check "MUTANT a placeholder cost (5.0 for a measured row): red" "no" "$([ "$(costs "$tmp/fake.tsv")" = honest ] && echo yes || echo no)"
-  [ "$(costs "$tmp/fake.tsv")" = honest ] || echo "MUTATION-RED: placeholder-cost"
+  if [ "$ok" -gt "$o" ]; then echo "MUTATION-RED: placeholder-cost"; fi
   awk -F'\t' -v OFS='\t' '/^#/ || done {print; next} {$3 = $3 * 3; done = 1; print}' "$plan" > "$tmp/x3.tsv"
+  o=$ok
   check "MUTANT a cost 3x its samples: red" "no" "$([ "$(costs "$tmp/x3.tsv")" = honest ] && echo yes || echo no)"
-  [ "$(costs "$tmp/x3.tsv")" = honest ] || echo "MUTATION-RED: cost-3x"
+  if [ "$ok" -gt "$o" ]; then echo "MUTATION-RED: cost-3x"; fi
   { cat "$plan"; echo "$first"; } > "$tmp/dup.tsv"
+  o=$ok
   check "MUTANT duplicate a row: red" "no" "$([ "$(coverage "$tmp/dup.tsv")" = covered ] && echo yes || echo no)"
-  [ "$(coverage "$tmp/dup.tsv")" = covered ] || echo "MUTATION-RED: duplicate-row"
+  if [ "$ok" -gt "$o" ]; then echo "MUTATION-RED: duplicate-row"; fi
   { cat "$plan"; printf 'scripts/tests/gone-selftest.sh\t0\t1\n'; } > "$tmp/stale.tsv"
+  o=$ok
   check "MUTANT a stale row: red" "no" "$([ "$(coverage "$tmp/stale.tsv")" = covered ] && echo yes || echo no)"
-  [ "$(coverage "$tmp/stale.tsv")" = covered ] || echo "MUTATION-RED: stale-row"
+  if [ "$ok" -gt "$o" ]; then echo "MUTATION-RED: stale-row"; fi
   awk -F'\t' -v OFS='\t' -v n="$N" '/^#/ || done {print; next} {$2 = n; done = 1; print}' "$plan" > "$tmp/out.tsv"
+  o=$ok
   check "MUTANT a row on a shard outside the run: red" "no" "$([ "$(coverage "$tmp/out.tsv")" = covered ] && echo yes || echo no)"
-  [ "$(coverage "$tmp/out.tsv")" = covered ] || echo "MUTATION-RED: row-outside-shard"
+  if [ "$ok" -gt "$o" ]; then echo "MUTATION-RED: row-outside-shard"; fi
 fi
 echo "$ok ok, $bad failed"
 [ "$bad" -eq 0 ] && [ "$ok" -gt 0 ]

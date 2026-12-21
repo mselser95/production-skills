@@ -105,7 +105,7 @@ mutant() { # mutant NAME OLD NEW
   # cases() mutated the counters; restore them and judge the mutant on its own output
   bad=$b0; ok=$o0
   if [ "$red" -gt 0 ]; then pass "mutant $1 is RED ($red cases)"; else fail "mutant $1 stayed GREEN"; fi
-  [ "$red" -gt 0 ] && echo "MUTATION-RED: $1"
+  if [ "$ok" -gt "$o0" ]; then echo "MUTATION-RED: $1"; fi
 }
 mutant retry-everything 'if [ "$class" != network ]; then' 'if false; then'
 mutant no-retry 'if [ "$attempt" -ge 4 ]; then' 'if [ "$attempt" -ge 1 ]; then'
