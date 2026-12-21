@@ -369,9 +369,9 @@ case "$FAKE_HANG:$*" in
   *) exit 0 ;;
 esac
 [ -z "${FAKE_EXIT:-}" ] || exit "$FAKE_EXIT"
-echo $$ >"$FAKE_PID"
 if [ -n "${FAKE_IGNORE_TERM:-}" ]; then trap 'echo TERM >>"$FAKE_SIGLOG"' TERM; else trap 'echo TERM >>"$FAKE_SIGLOG"; exit 143' TERM; fi
 trap 'echo INT >>"$FAKE_SIGLOG"; exit 130' INT
+echo $$ >"$FAKE_PID"
 while :; do /bin/sleep 0.2; done
 FAKE
 chmod +x "$SIGW/bin/docker"
