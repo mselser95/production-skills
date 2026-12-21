@@ -12,14 +12,14 @@ chk() { # name cond(0=true)
   if [[ $2 -eq 0 ]]; then ok=$((ok+1)); echo "ok   $1"; else fail=$((fail+1)); echo "FAIL $1"; fi; }
 cat >"$S/dirty.sh" <<'X'
 #!/usr/bin/env bash
-d=$(mktemp -d); printf 'alpha=1\nbeta=2\n' >"$d/f"
+d=$(mktemp -d "${TMPDIR:-/tmp}/mutation-noop-shim.XXXXXX"); printf 'alpha=1\nbeta=2\n' >"$d/f"
 sed -i.b 's/alpha=1/alpha=9/' "$d/f"
 pat="gam"; sed -i.b "s/${pat}ma=3/x/" "$d/f"
 rm -rf "$d"
 X
 cat >"$S/clean.sh" <<'X'
 #!/usr/bin/env bash
-d=$(mktemp -d); printf 'alpha=1\n' >"$d/f"
+d=$(mktemp -d "${TMPDIR:-/tmp}/mutation-noop-shim.XXXXXX"); printf 'alpha=1\n' >"$d/f"
 sed -i.b 's/alpha=1/alpha=2/' "$d/f"; sed 's/zzz/y/' "$d/f" >/dev/null
 rm -rf "$d"
 X
@@ -42,7 +42,7 @@ body=$(<"$S/mut.sh"); printf '%s\n' "${body/"$site"/'if [ "\${before[\$i]}" != "
 cmp -s "$shim" "$S/mut.sh"; chk "mutation changed the shim" $(($? != 1))
 bash "$S/mut.sh" "$S/clean.sh" >/dev/null 2>&1; mrc=$?
 chk "mutated compare: clean case no longer rc 0 (RED)" $((mrc == 0))
-printf '#!/usr/bin/env bash\nd=$(mktemp -d); echo a >"$d/f"; sed -i.b "s/q/r/" "$d/f"; rm -rf "$d"\n' >"$S/only.sh"
+printf '#!/usr/bin/env bash\nd=$(mktemp -d "${TMPDIR:-/tmp}/mutation-noop-shim.XXXXXX"); echo a >"$d/f"; sed -i.b "s/q/r/" "$d/f"; rm -rf "$d"\n' >"$S/only.sh"
 bash "$S/mut.sh" "$S/only.sh" >/dev/null 2>&1; mrc=$?
 chk "mutated compare: no-op-only case no longer rc 1 (RED)" $((mrc == 1))
 echo "mutation-noop-shim-selftest: $ok ok, $fail failed"; [[ $fail -eq 0 ]]

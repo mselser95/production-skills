@@ -8,7 +8,7 @@
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$here/../.."
-tmp="$(mktemp -d)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/write-symlink.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 ok=0 bad=0
 pass() { ok=$((ok + 1)); }

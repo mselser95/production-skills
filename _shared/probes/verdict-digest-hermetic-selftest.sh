@@ -19,8 +19,13 @@ ok()   { pass=$((pass+1)); printf '  ok    %s\n' "$1"; }
 fail() { bad=$((bad+1)); printf '  FAIL  %s\n' "$1"; }
 # Sanity: vdlist must SEE a real vd.* entry in /tmp (macOS /tmp is a symlink; a plain `find /tmp` lists nothing, which
 # would make the final hermeticity check vacuous).
-probe="$(mktemp /tmp/vd.sanity.XXXXXX)" || exit 1
-vd_out=$(vdlist); if grep -qxF "${probe##*/}" <<<"$vd_out"; then ok "vdlist sees a real vd.* entry in /tmp (the hermeticity check is not vacuous)"; else fail "vdlist is blind to /tmp/vd.* (symlinked /tmp?): the hermeticity check would be vacuous"; fi
+if probe="$(mktemp /tmp/vd.sanity.XXXXXX 2>/dev/null)"; then
+  vd_out=$(vdlist); if grep -qxF "${probe##*/}" <<<"$vd_out"; then ok "vdlist sees a real vd.* entry in /tmp (the hermeticity check is not vacuous)"; else fail "vdlist is blind to /tmp/vd.* (symlinked /tmp?): the hermeticity check would be vacuous"; fi
+else
+  # HOST incapacity (the agent sandbox denies writes to /tmp): this sub-case cannot run, never counted ok; CI is Linux and must run it.
+  probe=""
+  if [[ ${CI:-} == true ]]; then fail "cannot create a probe entry in /tmp on a CI host"; else echo "  SKIP (host): vdlist sanity probe (/tmp is not writable here)"; fi
+fi
 rm -f "$probe"; probe=""
 mkdir -p "$tmp/c1" "$tmp/c2/deep/er"
 a=$(cd "$tmp/c1" && python3 -I "$vd" "$hook" fxrel 2>&1)             # relative fixture dir, cwd one

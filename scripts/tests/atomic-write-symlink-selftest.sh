@@ -8,7 +8,7 @@
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$here/../.." && pwd)"
-T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+T="$(mktemp -d "${TMPDIR:-/tmp}/atomic-write-symlink.XXXXXX")"; trap 'rm -rf "$T"' EXIT
 export ROOT T
 cat > "$T/drv.py" <<'PY'
 import contextlib, io, os, sys, tempfile, types

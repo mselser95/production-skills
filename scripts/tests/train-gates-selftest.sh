@@ -12,7 +12,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 script="$here/../train-gates.sh"
 real_sc="$(command -v shellcheck || true)"
 [[ -n "$real_sc" ]] || { echo "train-gates-selftest: needs a shellcheck on PATH to delegate to" >&2; exit 2; }
-tmp="$(mktemp -d)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/train-gates.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 ok=0 bad=0
 pass() { ok=$((ok + 1)); }

@@ -16,7 +16,7 @@
 # is train.sh's sequencing, not their parsing. Ends with "N ok".
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-tmp="$(mktemp -d)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/train.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 # the TRUSTED scripts dir train.sh runs from (what `$here` is in production): train.sh, train-gates.sh and the helper stand-ins
 trusted="$tmp/trusted/scripts"

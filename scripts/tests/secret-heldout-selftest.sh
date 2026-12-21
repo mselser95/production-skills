@@ -77,7 +77,7 @@ b_det() {
   gen --out "$T/b" --seed 11 --n 120 >/dev/null; gen --out "$T/c" --seed 12 --n 120 >/dev/null
   check "same seed gives a byte-identical corpus and labels" 0 "$(diff -r "$T/a" "$T/b" >/dev/null 2>&1; echo $?)"
   check "another seed gives a different corpus" 1 "$(diff -r "$T/a" "$T/c" >/dev/null 2>&1; echo $?)"
-  check "another seed gives different value hashes" 1 "$(cut -f1,6 "$T/a/labels.tsv" | diff - <(cut -f1,6 "$T/c/labels.tsv") >/dev/null 2>&1; echo $?)"
+  check "another seed gives different value hashes" 1 "$(cut -f1,6 "$T/a/labels.tsv" >"$T/.la"; cut -f1,6 "$T/c/labels.tsv" >"$T/.lc"; diff "$T/.la" "$T/.lc" >/dev/null 2>&1; echo $?)"
   check "the default seed is reproducible too (spec default_seed)" 0 "$(gen --out "$T/d1" --n 30 >/dev/null; gen --out "$T/d2" --n 30 >/dev/null; diff -r "$T/d1" "$T/d2" >/dev/null 2>&1; echo $?)"
   pos=$(awk -F'\t' '$3=="pos"' "$T/a/labels.tsv" | wc -l | tr -d ' '); dec=$(awk -F'\t' '$3=="decoy"' "$T/a/labels.tsv" | wc -l | tr -d ' ')
   check "120 positives requested, 120 produced" 120 "$pos"
@@ -97,9 +97,9 @@ b_det() {
 }
 b_tree() {
   treefiles() { find "$hd" -type f; echo "$root/scripts/tests/secret-heldout-selftest.sh"; }
-  nflag=0; while IFS= read -r f; do toy shape "$f" || nflag=$((nflag + 1)); done < <(treefiles)
+  treefiles >"$T/.tf"; nflag=0; while IFS= read -r f; do toy shape "$f" || nflag=$((nflag + 1)); done <"$T/.tf"
   check "toy true-shape matcher flags no file of the committed tree" 0 "$nflag"
-  check "the toy DOES flag generated corpus files (the matcher is not blind)" 1 "$(n=0; for d in $(ls -d "$T"/a/corpus/*/ | head -40); do fl=(); while IFS= read -r x; do fl+=("$x"); done < <(find "$d" -type f); toy shape "${fl[@]}" || n=$((n + 1)); done; [[ $n -gt 8 ]] && echo 1 || echo 0)"
+  check "the toy DOES flag generated corpus files (the matcher is not blind)" 1 "$(n=0; for d in $(ls -d "$T"/a/corpus/*/ | head -40); do fl=(); find "$d" -type f >"$T/.ff"; while IFS= read -r x; do fl+=("$x"); done <"$T/.ff"; toy shape "${fl[@]}" || n=$((n + 1)); done; [[ $n -gt 8 ]] && echo 1 || echo 0)"
   if [[ -n "${GITLEAKS_BIN:-}" && -x "${GITLEAKS_BIN:-}" ]]; then
     check "pinned gitleaks finds nothing in the generator tree" 0 "$("$GITLEAKS_BIN" dir --no-banner --exit-code 1 --log-level error "$hd" >/dev/null 2>&1; echo $?)"
   else

@@ -150,6 +150,10 @@ if [[ $rc -eq 1 ]]; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL without
 # proof with bash that each transform keeps what runs: `rm` is a logging stub, the row and its transform must log the same argv
 mkdir "$S/bin"; printf '#!/bin/sh\nprintf "rm"; for a; do printf " [%%s]" "$a"; done; echo\n' >"$S/bin/rm"; chmod +x "$S/bin/rm"
 printf '#!/bin/sh\nfor a; do printf "%%s\\n" "$a"; done\n' >"$S/bin/ls"; chmod +x "$S/bin/ls"
+# HOST capability: macOS `nohup` run without a console exits 127 "can't detach from console" (the agent sandbox). Only the nohup sub-case is skipped,
+# visibly, never counted ok; CI is Linux and must run it, so under CI=true the skip is a FAIL.
+nohup_probe=$(cd "$S" && nohup true 2>&1 </dev/null); nohup_rc=$?
+if [[ $nohup_rc -eq 0 ]]; then NOHUP_HOST=1; else NOHUP_HOST=0; fi
 proof() { # row strict
   local want got tr
   want=$(cd "$S" && PATH="$S/bin:$PATH" bash -c "$1" 2>/dev/null)
@@ -166,6 +170,11 @@ Y
 )
     if [[ $got == SKIPPED ]]; then
       [[ -z ${2:-} || $tr == crlf ]] || { fail=$((fail+1)); echo "FAIL proof: $tr skipped the simple row"; }
+      continue
+    fi
+    if [[ $tr == nohup && $NOHUP_HOST -eq 0 ]]; then
+      if [[ ${CI:-} == true ]]; then fail=$((fail+1)); echo "FAIL proof: nohup unusable on a CI host (rc=$nohup_rc: $nohup_probe)"
+      else echo "SKIP (host): proof nohup for: $1 (nohup cannot run here: $nohup_probe)"; fi
       continue
     fi
     have=$(cd "$S" && PATH="$S/bin:$PATH" bash -c "$got" 2>/dev/null)

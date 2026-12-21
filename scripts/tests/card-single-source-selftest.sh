@@ -10,7 +10,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 script="${1:-$here/scripts/card-coverage.sh}"
 lint="$here/scripts/card-lint.py"
 fx="$here/scripts/tests/fixtures/card-lint"
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/card-single-source.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
 ok=0; bad=0
 T=$'\t'
 good() { ok=$((ok + 1)); }

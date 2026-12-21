@@ -8,7 +8,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 lint="${1:-$here/scripts/card-lint.py}"
 fxd="$here/scripts/tests/fixtures/card-lint"
 fx="$fxd/ok"; idx="$fxd/index.tsv"
-tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/card-lint-filler.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
 ok=0; bad=0
 cd "$tmp" || exit 2
 card=cache-aside-invalidation.md

@@ -80,7 +80,7 @@ gate_baseline() {
   # Blunt and self-contained: BASE's table against HEAD's, keyed by the suite name exactly as the table writes it.
   # FAIL: a BASE row gone, a count that fell, a suite in two rows, or a table that yields 0 rows at BASE or HEAD.
   local d rc=0 f="benchmarks/mutation-baseline.md"
-  d="$(mktemp -d)"
+  d="$(mktemp -d "${TMPDIR:-/tmp}/train-gates.XXXXXX")"
   git show "$BASE:$f" 2>/dev/null | baseline_rows > "$d/base"
   git show "$HEAD_REF:$f" 2>/dev/null | baseline_rows > "$d/head"
   local nb nh
@@ -143,7 +143,7 @@ fails=0
 IFS=, read -r -a gates <<< "$only"
 for g in "${gates[@]}"; do
   case "$g" in counts|registries|weights|baseline|shellcheck) ;; *) echo "train-gates: unknown gate '$g'" >&2; exit 2 ;; esac
-  log="$(mktemp)"; start=$SECONDS
+  log="$(mktemp "${TMPDIR:-/tmp}/train-gates-log.XXXXXX")"; start=$SECONDS
   "gate_$g" > "$log" 2>&1; rc=$?
   el=$((SECONDS - start))
   tag=""; [[ $g != shellcheck ]] || tag="$(unpinned_tag)"

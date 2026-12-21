@@ -18,3 +18,7 @@ prod-new/modules/service-kotlin/scripts/tests/service-kotlin-a-selftest.sh	probe
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-b-selftest.sh	probe:ps-ci-container
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-c-selftest.sh	probe:ps-ci-container
 prod-new/modules/service-kotlin/scripts/tests/service-kotlin-d-selftest.sh	probe:ps-ci-container
+scripts/tests/tmpname-symlink-selftest.sh	probe:ps-usable
+scripts/tests/secret-heldout-selftest.sh	probe:pgrep-usable
+_shared/probes/shell-diff-selftest.sh	probe:nested-sandbox
+_shared/probes/shell-diff-cases-selftest.sh	probe:nested-sandbox
