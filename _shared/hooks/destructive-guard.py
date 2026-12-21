@@ -3039,10 +3039,43 @@ def mark_dir_changed():
     CTX["cdx"] = CTX["cwd_moved"] = True
 
 
-_PKG_ALLOW_FIRST = frozenset(("uninstall", "remove", "prune", "install", "i", "add", "ci", "build", "test", "t", "run", "lint", "dev", "start", "typecheck", "format", "-v", "--version", "-h", "--help"))
-# `x` / `m` (the yarn / pnpm aliases) can never be the first word the allowlist admits; as a LATER word they are a package name (`pnpm remove x`, a corpus near-miss)
-_PKG_BAD_WORDS = frozenset(("exec", "dlx", "workspace", "workspaces", "recursive", "multi", "foreach", "-r", "--recursive", "--filter", "-F"))
+_PKG_FIRST = {
+    "npm": frozenset(("install", "i", "ci", "add", "test", "t", "run", "uninstall", "prune", "-v", "--version")),
+    "pnpm": frozenset(("install", "i", "add", "test", "t", "run", "build", "lint", "dev", "start", "typecheck", "format", "remove", "-v", "--version")),
+    "yarn": frozenset(("install", "add", "test", "run", "build", "lint", "dev", "start", "typecheck", "format", "-v", "--version")),
+    "bun": frozenset(("install", "i", "add", "-v", "--version")),
+    "deno": frozenset(("-v", "--version", "--help")),
+}  # npx / pnpx / bunx are absent: they ask always
+_PKG_OPTS_OK = frozenset(("-D", "--save-dev", "-E", "--save-exact", "--frozen-lockfile", "--immutable", "--prefer-offline", "--silent", "-s", "-g", "--dry-run", "--omit", "--production"))  # -g, --dry-run, --omit, --production: the corpus near-misses of `npm uninstall` / `npm prune` (the npm -g rule judges them first)
+# positional words that make a line a runner invocation (`x` / `m` are package names as later words: `pnpm remove x`)
+_PKG_BAD_WORDS = frozenset(("exec", "dlx", "workspace", "workspaces", "recursive", "multi", "foreach"))
 _PKG_PLAIN_RE = re.compile(r"[A-Za-z0-9_@%+=:,./^-]+")
+
+
+def _pkg_allowed(prog, rest, via_xargs):
+    """p408z2: may a package runner line pass unjudged? Only when: not fed by xargs; the first word is in the runner's own allowlist (bun / deno nearly nothing; npx / pnpx / bunx never); every later word starting with `-` is a listed option (name before `=`); every word is a plain literal; no positional word is exec / dlx / workspace ...; `run` has a script name (on yarn only `[a-z0-9:_-]`). bun / deno also run a script FILE (`bun x.js`: the stdin-interpreter rule owns it)."""
+    if prog == "deno" and len(rest) >= 2 and rest[0] == "run" and not via_xargs and re.fullmatch(r"[\w./-]+\.[cm]?[jt]sx?", rest[1]) and all(_PKG_PLAIN_RE.fullmatch(w) and not w.startswith("-") for w in rest):
+        return True  # `deno run script.ts`: a script FILE like `bun x.js`; the stdin-interpreter rule owns it
+    first = _PKG_FIRST.get(prog)
+    if via_xargs or first is None or not rest:
+        return False
+    if not (rest[0] in first or (prog in ("bun", "deno") and re.fullmatch(r"[\w./-]+\.[cm]?[jt]sx?", rest[0]) is not None)):
+        return False
+    if not all(_PKG_PLAIN_RE.fullmatch(w) for w in rest):
+        return False
+    for w in rest[1:]:
+        if w.startswith("-"):
+            if w.split("=", 1)[0] not in _PKG_OPTS_OK:
+                return False
+        elif w in _PKG_BAD_WORDS:
+            return False
+    if rest[0] == "run":
+        if len(rest) < 2 or rest[1].startswith("-"):
+            return False
+        if prog == "yarn" and not re.fullmatch(r"[a-z0-9:_-]+", rest[1]):
+            return False
+    return True
+
 _PKG_RUNNERS = frozenset(("npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "deno"))
 _DIR_RUN_PROGS = frozenset(("npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "deno", "cargo", "go", "mvn", "gradle", "cmake", "ninja"))
 _DIR_RUN_DESTRUCTIVE = frozenset(("rm", "rmdir", "unlink", "shred", "truncate", "dd", "mv", "chmod", "chown", "chgrp"))
@@ -3113,11 +3146,8 @@ def dir_option_run_reason(argv, via_xargs=False):
                 return R("%s with a directory option (%s): the guard does not model a package runner" % (prog, w), "unparsed-dir-runner", "unparsed", "%s with a directory option" % prog, " ".join(rest[:6]))
         if prog not in _PKG_RUNNERS:
             return None
-        # p408z2 (final): a package runner is a PURE ALLOWLIST, never modelled. It allows only when: not fed by xargs; no directory option (above); no `--` word and no word starting -c / --c; no exec / dlx / x / workspace / workspaces / recursive / multi / m / foreach / -r / --recursive / --filter / -F word; the first word is a plain build-style subcommand (or -v / -h); and every word is a plain literal (no $, backtick, glob, quote, backslash). Everything else, every npx / pnpx / bunx, every exec / dlx asks.
-        ok = (not via_xargs and rest[:1] and (rest[0] in _PKG_ALLOW_FIRST or (prog in ("bun", "deno") and re.fullmatch(r"[\w./-]+\.[cm]?[jt]sx?", rest[0]) is not None))  # bun / deno also run a script file (`bun x.js`): the stdin-interpreter rule owns that
-              and not any(w == "--" or w.startswith("-c") or w.startswith("--c") or w in _PKG_BAD_WORDS for w in rest)
-              and all(_PKG_PLAIN_RE.fullmatch(w) for w in rest))
-        if not ok:
+        # p408z2 (final): a package runner is a PER-RUNNER PURE ALLOWLIST (`_pkg_allowed`), never modelled. npx / pnpx / bunx, every exec / dlx / x / workspace line and every option outside the small list ask.
+        if not _pkg_allowed(prog, rest, via_xargs):
             return R("%s line outside the plain build / install / test allowlist: the guard does not model a package runner" % prog, "unparsed-dir-runner", "unparsed", "%s outside the allowlist" % prog, " ".join(rest[:6]))
         return None
     dirs = _dir_operands(prog, rest)
