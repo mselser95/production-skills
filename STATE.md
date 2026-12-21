@@ -4386,18 +4386,18 @@ Source: dispatch brief; every branch is unpushed and parked for the landing trai
 
 ## Batch 102 (2026-12-21) — train v10 green, security fixes, perf, tooling, docs
 Source: `landing-train-v2.md` lines added after Batch 101 (p465 onward, plus the TRAIN v10 line); nothing is pushed. (landing-train-v2)
-- Train v10: 44/44 rows merged, every gate ok, tip 7bf29e40. Nothing landed; master stays red until the owner runs p347. Before the real landing, refresh the tips of the in-flight branches, then re-run the train once. (landing-train-v2)
+- Train v10: 44/44 rows merged, every gate ok, tip 7bf29e40. Nothing landed. (Master is GREEN at 77d2d54d, fixed by p521's g29 allow row, landed 2026-12-21; see Batch 103.) Before the real landing, refresh the tips of the in-flight branches, then re-run the train once. (landing-train-v2)
 - Dropped (landing-train-v2):
   - p465: the blunt rule ed941161 makes masking inert (held-out 474, 0 rows benefit), so it is not worth the guard complexity.
   - p474 launcher: 3 bypass rounds (a ~/.cache forge, and a committed `__guardcache__` delivered by checkout). ADR-0003 was rejected at 0998fc43 (p436). The plain guard stays.
 - Security fixes, tips (landing-train-v2):
-  - p481 zizmor venv owned dir: 5d818d0a.
-  - p482 `.tmp.$$` in ci-status and lint-parallel: 0dc3e30f.
+  - p481 zizmor venv owned dir: 460540f9.
+  - p482 `.tmp.$$` in ci-status and lint-parallel: 3fea7396.
   - p475 atomic, no-symlink writes; outside-root and dir-destination refused: d4297887.
-  - p486 umask race removed: 2feb1bf5.
-  - p487 read guards, same-uid race documented as residual: f5f86826.
-  - p493: fix in flight, tip to be refreshed before landing.
-  - p424 scanner: in flight (k4); the secret-rules:114 red is an owner question.
+  - p486 umask race removed: 134c2b69.
+  - p487 read guards, same-uid race documented as residual: 7f0689ae.
+  - p493: tips 66803692 and e19915c6.
+  - p424 scanner: LANDABLE at 6cd7c484; the owner approved the secret-rules:114 edit (see Batch 104).
   - p495 eval-quoted env gate: 2051b500. Master has no env gate at all; held-out 474 is unchanged; metamorphic eval 0 BYPASS.
 - Perf (landing-train-v2):
   - p500 guard linear segmentation: 4638ba8d. 4k reps went from 3.99 s to 0.19 s, parity 8588/8588, metamorphic 0.
@@ -4443,7 +4443,7 @@ Source: `landing-train-v2.md` lines from TRAIN v12 onward; nothing is pushed by 
 - Validations: p504, p505, p506, p507, p530, p531, p532, p518. Latency at the final guard (p533, 573ae5da): warm p50 0.215 ms (master 0.043), p99 2.27 ms, cold 63.5 ms (master 31.1). (landing-train-v2)
 - Owner-pending: (landing-train-v2)
   - The `pr.yaml` provenance hunk (p347).
-  - `secret-rules` :114 and 7bee6f8a; the scanner p424 is held back.
+  - `secret-rules` :114 and 7bee6f8a: approved by the owner; the scanner p424 is landable at 6cd7c484 (Batch 104).
   - The clickhouse/sqlserver anchors.
   - The env-loader rule acceptance.
 
@@ -4454,8 +4454,39 @@ Source: orchestrator hand-off after Batch 103; nothing is pushed by this batch. 
   - Only the test statistic uses the discordant pairs: `pvalue(w, l)` is the exact binomial on w+l. The look schedule does not.
 - Consequence: the 4-arm eval needs about 73 pairs (expected stop, not 124-250). At USD 0.31 per cell the cost estimate is about USD 60-125, not USD 155-310.
 - p555 4990314b added `strata: language` and `mh-above-zero` (CMH hand check p = 0.0963).
-- Held-out set: 16 blind tasks so far (p552 c05c52cb, p553 4bfb4616).
+- Held-out set: 16 blind tasks so far (p552 c05c52cb, p553 4bfb4616). Superseded: now 128 fresh blind tasks across branches, plus 16 in progress (Batch 105).
 - p552b is fixing a verdict-forgery flaw in `grade_ticket.py`.
 - The Bash sandbox is now on, so nested `sandbox-exec` (the graders, `hosts/claude.sh`) cannot start inside it. The paid eval must run outside the sandbox, or be excluded by the owner.
 - The scanner p424 is landable at 6cd7c484 (the owner approved the existing-test edit). It is no longer held back.
 - Guard env-loader rule decision: the scope boundary of ADR-0004, p519 8fdcdceb (see Batch 103).
+
+## Batch 105 (2026-12-21) — mutation-proof gate, grader families closed, train v14 ready, sandbox ON
+Source: `landing-train-v2.md` lines 200 to the end, plus the orchestrator hand-off; nothing is pushed by this batch. (landing-train-v2)
+- Sandbox ON: github.com is unreachable from it (502 over ssh and https). Nested `sandbox-exec` cannot start, so the paid eval must run outside it.
+- Train v14: READY at land/v14 134aeab1. The owner must run land-lock in their own terminal. Train v15 is being assembled by p658 on train/v15.
+- Held-out set: 128 fresh blind tasks across branches, plus 16 in progress.
+- Mutation evidence:
+  - The case-count baseline had been mistaken for mutation proof. It was renamed and the real gate `mutation-proof` was added (ee661df9).
+  - MUTATION-RED is adopted in all 132 covered suites (p609-p630, p617, p618, p626-p628); the doubtful batches were validated by p637-p641.
+  - p651 found a REAL vacuous gate on master: in mutation-baseline-selftest, the `mutate_red` cases were always vacuous.
+  - Debt paid: 45 suites (p604, p619, p633, p642, p643, p655, p656), plus 20 in progress (p659-p662).
+  - CI evidence capture: 099ab08b and c97193ef. ADR 0009 is 8c49498d and f208e020; its readiness rule is NOT-READY until `mutation-free-secs` is measured on CI.
+- Grader families closed after 3 rounds:
+  - grade_build existing-tests: p590, p606, p616.
+  - heavy-container check: p583, p592, p595, p599, p605. It is now a blunt plain-text rule, the baseline went from 47 to 36 (e1c31e58), and the allowlist was audited with 0 wrong rows (p649).
+- Other fixes:
+  - Security grader by CWE: 1dfc80dc.
+  - newcheck TMPDIR: e7dea173.
+  - service-node PID/trap race: 78291563.
+  - audit.sh portable mktemp: 0ced490c.
+  - COUNT_ONLY waste: 4feeb79b, d8637238. clickhouse-verify went from 20 s to 0.2 s, cassandra-verify from 67 s to 9 s.
+  - verify-standard Rust and Python adapters: b1d806d8, aceb2b7c.
+  - Papers registry: fc517b49, with Silva rejected (82afabbe).
+  - Power plan and prereg: a57f32da.
+- Still open:
+  - The paid A/B run, skill vs superpowers first. It needs to run outside the sandbox.
+  - The remaining mutation debt.
+  - The echo-reevaluation refactor.
+  - The lint-parallel 6 s mutation versus its 5 s budget.
+  - The R44 to R46 renumber.
+  - Re-counting the prereg pool and regenerating its digests after the merge.
