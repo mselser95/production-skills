@@ -239,6 +239,8 @@ mut_report() { # report.py without the exclusion still counts the invalid task's
   local M="$tmp/mut_report/benchmarks/eval"; mkdir -p "$M"; cp -R "$E/lib" "$M/lib"; sed -e 's/        if k in reg:/        if False:/' "$E/report.py" >"$M/report.py"
   printf 'prod-spec/a2\tx\n' >"$REG"
   o1="$(python3 -I -B "$E/report.py" "$tmp/r1.jsonl" 2>&1)"; o2="$(python3 -I -B "$M/report.py" "$tmp/r1.jsonl" 2>&1)"
+  # p692 parse guard: a mutant that does not parse (or crashes) is a suite FAIL, never a caught mutant
+  if ! python3 -I -B -m py_compile "$M/report.py" 2>/dev/null || [[ "$o2" == *Traceback* || "$o2" != *"prod-spec"* ]]; then fail "mutant rule2-report-exclusion" "the mutant report.py does not parse or crashed: $(head -c 120 <<<"$o2")"; reset_reg; return; fi
   ok0=$ok
   if [[ "$o1" == *"EXCLUDED"* && "$o2" != *"EXCLUDED"* ]]; then pass "mutant rule2-report-exclusion: original excludes, mutant keeps the invalid task"; else fail "mutant rule2-report-exclusion" "$(head -c 200 <<<"$o2")"; fi
   if [[ $ok -gt $ok0 ]]; then echo "MUTATION-RED: rule2-report-exclusion"; fi
@@ -248,6 +250,7 @@ mut_report
 mut_prereg() { # <name> <sed> <prereg file> : the prereg.py mutant accepts what the original REFUSES
   local M="$tmp/mut_$1/benchmarks/eval"; mkdir -p "$M"; cp -R "$E/lib" "$M/lib"; sed -e "$2" "$E/lib/prereg.py" >"$M/lib/prereg.py"
   if cmp -s "$E/lib/prereg.py" "$M/lib/prereg.py"; then fail "mutant $1" "the sed did not change prereg.py"; return; fi
+  if ! python3 -I -B -m py_compile "$M/lib/prereg.py" 2>/dev/null; then fail "mutant $1" "the mutant prereg.py does not parse"; return; fi # p692 parse guard
   python3 -I -B "$E/lib/prereg.py" check "$3" --corpus "$PC2" >/dev/null 2>&1; local orig=$?
   python3 -I -B "$M/lib/prereg.py" check "$3" --corpus "$PC2" >/dev/null 2>&1; local m=$?
   ok0=$ok
@@ -261,7 +264,10 @@ mut_prereg "rule3-contrast-not-matched" 's/    if about_pressure and d\["contras
 mut_live() { # live.sh without the missing-prereg refusal gets past it (to the credential check)
   local M="$tmp/mut_live/benchmarks/eval"; mkdir -p "$M"; cp -R "$X/." "$M/"; sed -i.bak -e 's/  if \[\[ -z "${EVAL_PREREG:-}" \]\]; then/  if false; then/' "$M/lib/live.sh"; rm -f "$M/lib/live.sh.bak"
   if cmp -s "$X/lib/live.sh" "$M/lib/live.sh"; then fail "mutant rule3-live-no-prereg" "the sed did not change live.sh"; return; fi
+  if ! bash -n "$M/lib/live.sh" 2>/dev/null; then fail "mutant rule3-live-no-prereg" "the mutant live.sh does not parse"; return; fi # p692 parse guard
   local o; o="$(cd "$M" && env EVAL_LIVE=1 EVAL_HOSTS=claude N=2 EVAL_RESULTS_DIR="$tmp/mres" bash "$M/lib/live.sh" 2>&1)"
+  # p692 positive requirement: the mutant really ran and got past the removed refusal to the NEXT one
+  if [[ "$o" != *"EVAL_HOSTS (claude) is not the preregistered host"* ]]; then fail "mutant rule3-live-no-prereg" "the mutant did not reach the next refusal: $(head -c 200 <<<"$o")"; return; fi
   ok0=$ok
   if [[ "$o" != *"no preregistration"* ]]; then pass "mutant rule3-live-no-prereg: the refusal is gone in the mutant"; else fail "mutant rule3-live-no-prereg" "$(head -c 200 <<<"$o")"; fi
   if [[ $ok -gt $ok0 ]]; then echo "MUTATION-RED: rule3-live-no-prereg"; fi

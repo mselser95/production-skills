@@ -702,6 +702,14 @@ for name, text in mutants.items():
     if text is None or text == src:
         check("mutant anchor present and the mutation changes the file: %s" % name, False, "(stale anchor: the mutant was not built, so it proves nothing)")
         continue
+    # p692: the one mutant text that was unparseable YAML (`if: !cancelled() ...` is a YAML tag) is made well-formed, so it is judged on its meaning
+    text = re.sub(r"(?m)^(\s+if: )(!cancelled\(\) [^\n]*)$", r'\1"\2"', text)
+    # p692 parse guard: a mutant that does not parse as YAML is a suite FAIL, never a caught mutant
+    try:
+        yaml.safe_load(text)
+    except Exception as e:
+        check("mutant parses as YAML (a parse error is a crash, not a catch): %s" % name, False, str(e)[:120])
+        continue
     r = problems(text, execute=ex)
     ok_before = ok
     check("mutant RED: %s" % name, r != [], "(stayed green)")

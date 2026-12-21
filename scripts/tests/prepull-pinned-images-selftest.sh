@@ -99,9 +99,12 @@ PY
 mutant() { # mutant NAME OLD NEW
   local d="$tmp/mut-$1"; mkdir -p "$d/scripts"; cp "$script" "$d/scripts/"
   if ! edit "$d/scripts/prepull-pinned-images.sh" "$2" "$3"; then fail "mutant $1 did not apply"; return; fi
+  if ! bash -n "$d/scripts/prepull-pinned-images.sh" 2>/dev/null; then fail "mutant $1 does not parse"; return; fi # p692 parse guard
   local b0=$bad o0=$ok
   cases "mutant-$1:" "$d/scripts/prepull-pinned-images.sh" >"$d/out" 2>&1
   local red; red=$(grep -c '^FAIL' "$d/out")
+  # p692 positive requirement: a mutant that ran leaves untouched cases green; every case failing is a crash, not a catch
+  if ! grep -q '^ok ' "$d/out"; then bad=$b0; ok=$o0; fail "mutant $1 crashed: no case passed"; return; fi
   # cases() mutated the counters; restore them and judge the mutant on its own output
   bad=$b0; ok=$o0
   if [ "$red" -gt 0 ]; then pass "mutant $1 is RED ($red cases)"; else fail "mutant $1 stayed GREEN"; fi
