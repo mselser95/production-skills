@@ -557,6 +557,19 @@ def line_rebinds(text):
     return False
 
 
+_SEG_HEADS = ("do", "then", "else", "elif", "if", "while", "until", "!", "{", "}", "time")  # p408z3f: the words a compound puts in front of the first command of a segment
+
+
+def lead_start(words):
+    """p408z3f: the index of the first word of the segment's own command: past the compound-head words (`{`, `then`, `do`, `else`,
+    `if`, `while` ...) a body segment starts with. The ONE place that says where a segment's leading NAME=value assignments begin, so a
+    body segment (`{ X=1 cmd; }`, `if c; then X=1 cmd; fi`, `while c; do X=1 cmd; done`) is judged exactly like the top-level `X=1 cmd`."""
+    i = 0
+    while i < len(words) and isinstance(words[i], str) and words[i] in _SEG_HEADS:
+        i += 1
+    return i
+
+
 def track_assignments(seg, env):
     """p408v: CTX["rt"] holds the names this command line assigns from something the guard cannot read (`X=$(cmd)`, a backtick, `NAME+=`, `NAME[i]=`, an assignment word that is not at the start of the segment);
     a plain `export` / `readonly NAME=literal` is recorded in the env map `X=v` uses. On a line that line_rebinds() flags nothing is recorded and the env map is emptied: every variable is unknown."""
@@ -565,7 +578,7 @@ def track_assignments(seg, env):
         return
     rt = CTX.setdefault("rt", set())
     words = [t for t in seg if isinstance(t, str)]
-    lead = 0
+    lead = lead_start(words)
     proven = set()
     while lead < len(words) and ASSIGN_PLAIN_RE.match(words[lead]):
         name, _, val = words[lead].partition("=")
@@ -593,7 +606,7 @@ def _forget_rebound(seg, env):
     keep its old literal: pop every name such a segment mentions (all of them after an eval or a source), so a
     later use is unknown and asks."""
     words = [t for t in seg if isinstance(t, str)]
-    lead = 0
+    lead = lead_start(words)
     while lead < len(words) and ASSIGN_PLAIN_RE.match(words[lead]):
         lead += 1
     for t in words[lead:]:  # `NAME=` / `NAME+=` / `NAME[i]=` in ANY later word: some builtin or wrapper may bind it
@@ -5041,7 +5054,7 @@ def _analyze(text, cwd, depth=0):
         if why:
             return why
         # same-command literal assignments, applied to everything after them
-        for t in seg:
+        for t in seg[lead_start(seg):]:
             m = ASSIGN_PLAIN_RE.match(t)
             if not m:
                 break

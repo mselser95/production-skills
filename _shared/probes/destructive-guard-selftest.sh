@@ -4716,6 +4716,8 @@ muts = [
     ([('"$[", "((")', '"$[")')], ["(( 1 )) # note"]),
     ([('                    unsafe = True\n                    break', '                    cuts.append((j, e))\n                    j = e\n                    continue')], ["echo x # a'b"]),
     ([('        if text[m.end():len(text) if e < 0 else e].strip():', '        if False:')], ["printf 'x\\n'; zfs destroy tank/data # -n", "git clean -fdx my\\ dir # -n"]),
+    ([('        for t in seg[lead_start(seg):]:', '        for t in seg:')], ["{ PIP_YES=1 sudo pip uninstall requests; }", "if true; then PIP_YES=1 sudo pip uninstall requests; fi", "{ KUBECONFIG=/etc/kube/prod.conf kubectl scale --replicas=0 deploy/x; }", "if true; then KUBECONFIG=/etc/kube/prod.conf kubectl scale --replicas=0 deploy/x; fi", "while true; do PIP_YES=1 sudo pip uninstall requests; break; done"]),
+    ([('"until", "!", "{", "}", "time")  # p408z3f', '"until", "!", "{", "}")  # p408z3f')], ["time PIP_YES=1 pip uninstall requests", "{ time PIP_YES=1 pip uninstall requests; }"]),
     ([('    if why_fn:\n        return why_fn\n', ''), ('    if why_fw:\n        return why_fw\n', '')], ['if function f { echo hi; }', '! f() { echo hi; }', 'while true; do function a.b { echo hi; }; done', 'if a; then b; elif function f { echo hi; }; fi', 'until function f { echo hi; }; do b; done', 'time f() { echo hi; }', 'if a; then a.b() { echo hi; }; fi', 'if a; then b; else function a.b { echo hi; }; fi', "bash -c 'if function f { echo hi; }'"]),
     ([('        for av in (argv, alt):\n            if av and (av[0] == "function"', '        for av in (argv, alt):\n            if False and av and (av[0] == "function"'), ('    if why_fw:\n        return why_fw\n', ''), ('    if _FN_PAREN.search(_mask_quoted(body)):', '    if False:')], ['if (true) then function a.b { echo hi; }; fi', 'time -p function f { echo hi; }', 'while (true) do function a.b { echo hi; }; done', 'time -p -- function f { echo hi; }', '! time function f { :; }; echo hi']),
     ([('        argv, _x, alt, _w, _r = _unwrap5(sg)', '        argv, alt = sg, None'), ('    if why_fw:\n        return why_fw\n', ''), ('    if _FN_PAREN.search(_mask_quoted(body)):', '    if False:')], ['time -p function f { echo hi; }', 'time -p -- function f { echo hi; }', '! time function f { :; }; echo hi']),
@@ -4831,6 +4833,15 @@ pushd /etc; echo x >> sudoers
 /etc|echo x >> sudoers
 echo x >> hosts # cd /tmp
 cd /tmp/w; cd /tmp/w /etc; echo x >> sudoers
+{ PIP_YES=1 sudo pip uninstall requests; }
+if true; then PIP_YES=1 sudo pip uninstall requests; fi
+{ KUBECONFIG=/etc/kube/prod.conf kubectl scale --replicas=0 deploy/x; }
+if true; then KUBECONFIG=/etc/kube/prod.conf kubectl scale --replicas=0 deploy/x; fi
+( PIP_YES=1 sudo pip uninstall requests )
+while true; do PIP_YES=1 sudo pip uninstall requests; break; done
+case x in x) PIP_YES=1 sudo pip uninstall requests;; esac
+time PIP_YES=1 pip uninstall requests
+{ time PIP_YES=1 pip uninstall requests; }
 """.strip().split("\n")
 allows = r"""
 echo x >> ./out.log
@@ -4861,6 +4872,8 @@ git log --grep=function
 tar -czf out.tgz src
 tar -tf a.tar
 tar xf a.tar
+{ X=1 ls; }
+if true; then LC_ALL=C sort x; fi
 """.strip().split("\n")
 for c in asks:
     print("%s expected ask: %s" % ("OK" if (lambda cw, cm: good.decide(cm, cw))(*split(c)) is not None else "BAD", c))
@@ -4869,8 +4882,8 @@ for c in allows:
 PY
 )
 n50=$(printf '%s\n' "$fail50" | grep -c '^OK ')
-if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 165 )); then
-  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (54 mutation rows)"
+if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 178 )); then
+  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (56 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408z ($n50 ok): $(printf '%s\n' "$fail50" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
