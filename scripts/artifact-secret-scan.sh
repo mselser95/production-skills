@@ -6,6 +6,9 @@
 # It runs the pinned gitleaks (the repo's .gitleaks.toml on top of the defaults) over a copy of exactly those files, then a
 # grep for env-dump residue: a runner token name or value (GITHUB_TOKEN, ACTIONS_RUNTIME_TOKEN, ghs_/ghp_ values) and a
 # PEM PRIVATE KEY header (a certificate and a PGP public key are public by design: RFC 5280, RFC 4880). NEVER prints a matched value: only file, line and rule.
+# Threat model / scope (closed 2026-12-21 after 3 rounds on the archive parsers): the scanner refuses any non-canonical archive (a hidden, orphan, trailing or
+# mismatched byte the unpacker would not account for), and findings win over refusal (a raw-scanned key is rc 1, a refusal alone is rc 2). Further parser
+# differentials that need a hand-crafted hostile archive are OUT OF SCOPE.
 # Recall (p374, notes/cycles/2026-12-17-scan-recall.md): before either pass, (1) tar/tgz/zip (any nesting up to ARTIFACT_SCAN_MAX_DEPTH, default 4) are
 # UNPACKED into the scan tmp under opaque names (an entry name is never a path, so a zip-slip name cannot write outside; an absolute path or a `..`
 # component is REFUSED), capped by ARTIFACT_SCAN_MAX_BYTES (1 GiB written) and ARTIFACT_SCAN_MAX_ENTRIES (100000); symlinks, hardlinks and devices are
@@ -249,15 +252,80 @@ def defer(msg):
     # a refusal that must not hide a finding: the raw bytes are scanned first, a finding is exit 1, and only a clean scan is then refused (exit 2)
     with open(os.path.join(T, "defer"), "a") as f:
         f.write(msg.replace("\n", " ") + "\n")
+def zip_eocd(path):
+    # the end-of-central-directory record must END the file: offset + 22 + comment length == size (trailing bytes after it are data no entry accounts for);
+    # a ZIP64 locator is refused (this scanner reads the classic record only)
+    import struct
+    size = os.path.getsize(path)
+    with open(path, "rb") as f:
+        n = min(size, 65557)
+        f.seek(size - n)
+        tail = f.read(n)
+    j = len(tail)
+    while True:
+        j = tail.rfind(b"PK\x05\x06", 0, j)
+        if j < 0:
+            raise Refuse("zip end-of-central-directory record is missing or is not the end of the file (trailing data)")
+        if j + 22 <= len(tail) and j + 22 + struct.unpack("<H", tail[j + 20:j + 22])[0] == len(tail):   # mut:zipeocd
+            break
+    if j >= 20 and tail[j - 20:j - 16] == b"PK\x06\x07":
+        raise Refuse("zip64 archive (cannot be verified)")
+    return size - len(tail) + j, struct.unpack("<I", tail[j + 12:j + 16])[0]
+def zip_stream_ok(f, i, off):
+    # the compressed bytes must be exactly one complete stream: no slack after it, and it must end (eof); decompress to nowhere, bounded by the declared size
+    import bz2 as _bz2
+    f.seek(off)
+    data = f.read(i.compress_size)
+    if len(data) != i.compress_size:
+        raise Refuse("zip entry data is truncated")
+    if i.compress_type == 0:
+        if i.file_size != i.compress_size:
+            raise Refuse("zip stored entry sizes disagree")
+        return
+    if i.compress_type == 8:
+        d = zlib.decompressobj(-15)
+    elif i.compress_type == 12:
+        d = _bz2.BZ2Decompressor()
+    else:
+        raise Refuse("zip entry uses compression method %d (cannot be verified)" % i.compress_type)
+    out = 0
+    buf = data
+    while True:
+        chunk = d.decompress(buf, 1 << 16)
+        out += len(chunk)
+        if out > i.file_size:
+            raise Refuse("zip entry inflates past its declared size")
+        buf = d.unconsumed_tail if i.compress_type == 8 else b""
+        if d.eof or (not chunk and not buf):
+            break
+    if not d.eof or d.unused_data:   # mut:zipslack
+        raise Refuse("zip entry has slack bytes after its compressed stream, or the stream does not end")
 def zip_contiguous(path, z, infos):
     # the local entries must tile the archive from the first one to the central directory: a gap is bytes no entry accounts for (a local entry the
-    # central directory does not list, data between entries); a preamble BEFORE the first entry is the self-extracting shape and is scanned raw
-    if not infos:
-        return
+    # central directory does not list, data between entries). A preamble BEFORE the first entry is the self-extracting shape and is scanned raw, but one
+    # holding a local header signature is a hidden entry the scan cannot read; an empty central directory over any data before it is an orphan entry.
     import struct
+    eocd, size_cd = zip_eocd(path)
+    if eocd != z.start_dir + size_cd:
+        raise Refuse("zip central directory does not end at the end record (junk or a zip64 record between)")
+    if not infos:
+        if eocd > 0:   # mut:zipempty
+            raise Refuse("zip with an empty central directory carries data before it (orphan local entry)")
+        return
     with open(path, "rb") as f:
         pos = None
         for i in sorted(infos, key=lambda x: x.header_offset):
+            if pos is None and i.header_offset > 0:
+                f.seek(0)
+                pre = f.read(i.header_offset)
+                at = pre.find(b"PK\x03\x04")
+                while at >= 0:   # a plausible local header: a known method, not encrypted, its data inside the file (random text that merely starts with PK is raw-scanned instead)
+                    hh = pre[at:at + 30]
+                    if len(hh) == 30:
+                        fl, me, _t, _d, _c, cs, _u, fn2, ex2 = struct.unpack("<HHHHIIIHH", hh[6:30])
+                        if me in (0, 8, 12) and not fl & 1 and at + 30 + fn2 + ex2 + cs <= os.path.getsize(path):   # mut:zippre
+                            raise Refuse("zip preamble holds a local entry the central directory does not list")
+                    at = pre.find(b"PK\x03\x04", at + 1)
             if pos is not None and i.header_offset != pos:   # mut:zipgap
                 raise Refuse("zip local entries are not contiguous (a gap or an orphan local header before %s)" % clean(i.filename))
             f.seek(i.header_offset)
@@ -265,6 +333,12 @@ def zip_contiguous(path, z, infos):
             if len(h) < 30 or h[:4] != b"PK\x03\x04":
                 raise Refuse("zip local header missing at the offset the central directory names")
             fn, ex = struct.unpack("<HH", h[26:30])
+            lflag, lmeth, _lt, _ld, lcrc, lcs, lus = struct.unpack("<HHHHIII", h[6:26])
+            if lflag != i.flag_bits or lmeth != i.compress_type:   # mut:zipcmpmeth
+                raise Refuse("zip local header disagrees with the central directory (flags or method) for %s" % clean(i.filename))
+            if not (i.flag_bits & 0x8) and (lcrc, lcs, lus) != (i.CRC, i.compress_size, i.file_size):   # mut:zipcmpsize
+                raise Refuse("zip local header disagrees with the central directory (crc or sizes) for %s" % clean(i.filename))
+            zip_stream_ok(f, i, i.header_offset + 30 + fn + ex)
             pos = i.header_offset + 30 + fn + ex + i.compress_size
             if i.flag_bits & 0x8:   # a data descriptor follows the data: [PK\x07\x08] crc, then two 4-byte or two 8-byte sizes
                 f.seek(pos)
@@ -272,9 +346,11 @@ def zip_contiguous(path, z, infos):
                 sig = 4 if d == b"PK\x07\x08" else 0
                 f.seek(pos + sig)
                 crc = struct.unpack("<I", f.read(4).ljust(4, b"\0"))[0]
-                if crc != i.CRC:
+                wide = i.file_size > 0xFFFFFFFE or i.compress_size > 0xFFFFFFFE
+                dcs, dus = struct.unpack("<QQ" if wide else "<II", f.read(16 if wide else 8).ljust(16 if wide else 8, b"\0"))
+                if crc != i.CRC or dcs != i.compress_size or dus != i.file_size:
                     raise Refuse("zip data descriptor does not match its entry")
-                pos += sig + 4 + (16 if i.file_size > 0xFFFFFFFE or i.compress_size > 0xFFFFFFFE else 8)
+                pos += sig + 4 + (16 if wide else 8)
     if pos != z.start_dir:   # mut:zipgap
         raise Refuse("zip local entries do not end at the central directory (hidden entry or trailing data)")
 def keep_raw(path, k, disp):

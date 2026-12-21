@@ -105,16 +105,96 @@ printf 'db: <password>@%s\n' "$P" > "$F/real.txt"
 printf 'url = "postgres://appuser:<password>@db.internal.example.com:5432/app"\n' > "$F/tpl.txt"
 run "$F/real.txt"; rc_is 1 && err_has "rule=prod-password-argument"; check "a real value right after <password>@ outside a URL template is FLAGGED (rc 1, rule=prod-password-argument)" $?
 run "$F/tpl.txt"; rc_is 0; check "the URL template form ://user:<password>@host stays allowed (rc 0)" $?
+# the template `://user:<password>@host` never matches the rule: its XML branch needs a character that is not `:` before `<`
 python3 -I - "$ROOT/.gitleaks.toml" "$T/old.toml" <<'OLDCFG'
 import sys
 s = open(sys.argv[1]).read()
-a = 'regexTarget = "line"\nregexes = [\n  \'\'\'(?i)://'
-i = s.index(a); j = s.index("\n]\n", i) + 1
-s = s[:i] + 'regexTarget = "match"\nregexes = [\n  \'\'\'(?i)password>@\'\'\',\n' + s[j:]
-open(sys.argv[2], "w").write(s)
+g = "(?:^|[^:])<(?:[a-z0-9_.-]*)(?:password"
+assert s.count(g) == 1
+open(sys.argv[2], "w").write(s.replace(g, "<(?:[a-z0-9_.-]*)(?:password"))
 OLDCFG
-! cmp -s "$ROOT/.gitleaks.toml" "$T/old.toml"; check "mutation oldallow is a real change" $?
-SECRET_RULES_CONFIG="$T/old.toml" run "$F/real.txt"; red wide-allowlist 0 ""; check "MUTATION allowlist back to the bare password>@ match: the real value reports clean (rc 0)" $?
+! cmp -s "$ROOT/.gitleaks.toml" "$T/old.toml"; check "mutation notemplate-guard is a real change" $?
+SECRET_RULES_CONFIG="$T/old.toml" gitleaks detect --no-git --no-banner -c "$T/old.toml" -s "$F/tpl.txt" >/dev/null 2>&1; [[ $? == 1 ]]; check "mutant config parses and runs (rc 1, not a crash)" $?
+SECRET_RULES_CONFIG="$T/old.toml" run "$F/tpl.txt"; red template-guard 1 "rule=prod-password-argument"; check "MUTATION colon guard removed: the URL template is flagged (rc 1, rule=prod-password-argument)" $?
+
+# 5. (p691) no line-wide exemption exists: a real value on the same line as the template is FLAGGED, whatever the shape
+TP="<pass""word>"   # split so these source lines are not themselves template-plus-flag lines
+printf 'psql --password %s postgres://appuser:%s@db.internal.example.com/app\n' "$P" "$TP" > "$F/tplreal.txt"
+printf '<a><password>%s</password></a><u>postgres://u:%s@h.example.com/x</u>\n' "$P" "$TP" > "$F/tplmin.txt"
+printf -- '--password=%s,postgres://u:%s@h.example.com/x\n' "$P" "$TP" > "$F/tplcomma.txt"
+printf 'postgres://u:%s@h.example.com/x?--password=%s\n' "$TP" "$P" > "$F/tpltail.txt"
+for f in tplreal tplmin tplcomma tpltail; do run "$F/$f.txt"; rc_is 1 && err_has "rule=prod-password-argument"; check "template URL plus a real password on one line ($f) is FLAGGED (rc 1, rule=prod-password-argument)" $?; done
+run "$F/tpl.txt"; rc_is 0; check "control: the template line alone stays clean (rc 0)" $?
+printf '<password>%s</password>\n' "$P" > "$F/xmlreal.txt"; run "$F/xmlreal.txt"; rc_is 1 && err_has "rule=prod-password-argument"; check "control: an XML <password> element with a real value is FLAGGED (rc 1)" $?
+
+# 6. (p691) zip: a hidden first entry, an empty central directory over an orphan entry, trailing bytes after the end record, slack after a deflate stream
+python3 -I - "$F" "$AK" <<'ZIPS2'
+import sys, io, struct, zipfile, zlib
+d, ak = sys.argv[1], sys.argv[2]
+key = ("KEY=%s\n" % ak).encode()
+def build(entries, method=zipfile.ZIP_DEFLATED):
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w", method) as z:
+        for n, data in entries: z.writestr(n, data)
+    return b.getvalue()
+def cdoff(z):
+    e = z.rindex(b"PK\x05\x06")
+    return struct.unpack("<I", z[e + 16:e + 20])[0]
+ok = build([("ok.txt", b"ok\n")])
+for tag, data in (("", b"no secret here\n"), ("key", key)):
+    hid = build([("hid.txt", data)], zipfile.ZIP_STORED)
+    open(d + "/prefirst%s.zip" % tag, "wb").write(hid + ok)
+    one = build([("orph.txt", data)], zipfile.ZIP_STORED)
+    open(d + "/emptycd%s.zip" % tag, "wb").write(one[:cdoff(one)] + b"PK\x05\x06" + b"\0" * 18)
+    open(d + "/trail%s.zip" % tag, "wb").write(ok + (b"junk bytes\n" if not tag else key))
+    pl = b"payload text\n"; co = zlib.compressobj(9, zlib.DEFLATED, -15); st = co.compress(pl) + co.flush()
+    sl = st + (b"SLACK bytes\n" if not tag else key)
+    crc = zlib.crc32(pl); nm = b"s.txt"
+    loc = struct.pack("<4sHHHHHIIIHH", b"PK\x03\x04", 20, 0, 8, 0, 0x21, crc, len(sl), len(pl), len(nm), 0) + nm + sl
+    cd = struct.pack("<4sHHHHHHIIIHHHHHII", b"PK\x01\x02", 20, 20, 0, 8, 0, 0x21, crc, len(sl), len(pl), len(nm), 0, 0, 0, 0, 0, 0) + nm
+    eo = struct.pack("<4sHHHHIIH", b"PK\x05\x06", 0, 0, 1, 1, len(cd), len(loc), 0)
+    open(d + "/slack%s.zip" % tag, "wb").write(loc + cd + eo)
+ZIPS2
+run "$F/prefirst.zip"; rc_is 2 && err_has "zip preamble holds a local entry"; check "a zip whose first local entry is absent from the central directory is REFUSED (rc 2, 'zip preamble holds a local entry')" $?
+run "$F/prefirstkey.zip"; rc_is 1 && err_has "rule=aws-access-token"; check "a key in that hidden first entry is a FINDING (rc 1)" $?
+run "$F/emptycd.zip"; rc_is 2 && err_has "empty central directory carries data"; check "a zip with an empty central directory and an orphan entry is REFUSED (rc 2, 'empty central directory carries data')" $?
+run "$F/emptycdkey.zip"; rc_is 1 && err_has "rule=aws-access-token"; check "a key in the orphan entry is a FINDING (rc 1)" $?
+run "$F/trail.zip"; rc_is 2 && err_has "not the end of the file"; check "a zip with bytes after the end-of-central-directory record is REFUSED (rc 2, 'not the end of the file')" $?
+run "$F/trailkey.zip"; rc_is 1 && err_has "rule=aws-access-token"; check "a key after the end record is a FINDING (rc 1)" $?
+run "$F/slack.zip"; rc_is 2 && err_has "slack bytes after its compressed stream"; check "a zip entry with slack bytes after its deflate stream is REFUSED (rc 2, 'slack bytes after its compressed stream')" $?
+run "$F/slackkey.zip"; rc_is 1 && err_has "rule=aws-access-token"; check "a key in the slack after a deflate stream is a FINDING (rc 1)" $?
+zmut() { mut "$@" && bash -n "$T/mut-$1.sh"; }   # a mutant that does not parse never counts as caught
+zmut zippre 's/if me in (0, 8, 12) and not fl & 1 and at + 30 + fn2 + ex2 + cs <= os.path.getsize(path):   # mut:zippre/if False:/'; check "mutation zippre is a real change that parses" $?
+mrun zippre "$F/prefirst.zip"; red zip-preamble-entry 0 ""; check "MUTATION preamble local-header check removed: the hidden first entry is not refused (rc 0)" $?
+zmut zipempty 's/if eocd > 0:   # mut:zipempty/if False:/'; check "mutation zipempty is a real change that parses" $?
+mrun zipempty "$F/emptycd.zip"; red zip-empty-cd 0 ""; check "MUTATION empty-central-directory refusal removed: the orphan entry is not refused (rc 0)" $?
+zmut zipeocd 's/\[0\] == len(tail):   # mut:zipeocd/[0] <= len(tail):   # mut:zipeocd/'; check "mutation zipeocd is a real change that parses" $?
+mrun zipeocd "$F/trail.zip"; red zip-trailing 0 ""; check "MUTATION end-record-ends-the-file check relaxed: trailing bytes are not refused (rc 0)" $?
+zmut zipslack 's/if not d.eof or d.unused_data:   # mut:zipslack/if False:/'; check "mutation zipslack is a real change that parses" $?
+mrun zipslack "$F/slack.zip"; red zip-slack 0 ""; check "MUTATION stream slack check removed: the slack is not refused (rc 0)" $?
+
+# 7. (p691 round 3) the LOCAL header must agree with the central directory: method/flags, and crc/sizes (no data descriptor)
+python3 -I - "$F" "$AK" <<'ZIPS3'
+import sys, io, struct, zipfile
+d, ak = sys.argv[1], sys.argv[2]
+key = ("KEY=%s\n" % ak).encode()
+for tag, data in (("", b"no secret here\n"), ("key", key)):
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w", zipfile.ZIP_STORED) as z: z.writestr("m.txt", data)
+    z = bytearray(b.getvalue())
+    m = bytearray(z); struct.pack_into("<H", m, 8, 8)    # local method says deflate, the central directory says stored
+    open(d + "/lmeth%s.zip" % tag, "wb").write(bytes(m))
+    c = bytearray(z); struct.pack_into("<I", c, 14, 0x12345678)   # local crc differs from the central directory
+    open(d + "/lcrc%s.zip" % tag, "wb").write(bytes(c))
+ZIPS3
+run "$F/lmeth.zip"; rc_is 2 && err_has "disagrees with the central directory (flags or method)"; check "a zip whose local method is deflate and central method stored is REFUSED (rc 2)" $?
+run "$F/lmethkey.zip"; rc_is 1 && err_has "rule=aws-access-token"; check "a key in that mismatched entry is a FINDING (rc 1)" $?
+run "$F/lcrc.zip"; rc_is 2 && err_has "disagrees with the central directory (crc or sizes)"; check "a zip whose local crc differs from the central directory is REFUSED (rc 2)" $?
+run "$F/lcrckey.zip"; rc_is 1 && err_has "rule=aws-access-token"; check "a key in the crc-mismatched entry is a FINDING (rc 1)" $?
+zmut zipcmpmeth 's/if lflag != i.flag_bits or lmeth != i.compress_type:   # mut:zipcmpmeth/if False:/'; check "mutation zipcmpmeth is a real change that parses" $?
+mrun zipcmpmeth "$F/lmeth.zip"; red zip-local-method 0 ""; check "MUTATION local/central method comparison removed: the mismatch is not refused (rc 0)" $?
+zmut zipcmpsize 's/if not (i.flag_bits & 0x8) and (lcrc, lcs, lus) != (i.CRC, i.compress_size, i.file_size):   # mut:zipcmpsize/if False:/'; check "mutation zipcmpsize is a real change that parses" $?
+mrun zipcmpsize "$F/lcrc.zip"; red zip-local-crc 0 ""; check "MUTATION local/central crc and size comparison removed: the mismatch is not refused (rc 0)" $?
 
 echo "artifact-secret-scan-failopen-selftest: $n ok, $fail failed"
 [[ $fail == 0 ]]

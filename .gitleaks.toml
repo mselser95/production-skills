@@ -174,7 +174,7 @@ keywords = ["sk-ant-", "whsec_", "sk-"]
 [[rules]]
 id = "prod-password-argument"
 description = "Password passed as a command-line argument or an XML element"
-regex = '''(?i)(?:--(?:[a-z-]*-)?(?:password|passwd|passphrase)(?:=|\s+)\\?["']?|\b(?:mysql|mysqldump|mysqladmin|mariadb)\b[^\n]{0,80}?\s(?-i:-p)\\?["']?|\bmongosh?\b[^\n]{0,80}?\s(?-i:-p)\s+\\?["']?|\bredis-cli\b[^\n]{0,80}?\s(?:(?-i:-a)|--pass)\s+\\?["']?|<(?:[a-z0-9_.-]*)(?:password|passwd|passphrase)>)([A-Za-z0-9!#%^&*_+~@?./\-][A-Za-z0-9!#%^&*_+~@?./\-$]{6,})'''
+regex = '''(?i)(?:--(?:[a-z-]*-)?(?:password|passwd|passphrase)(?:=|\s+)\\?["']?|\b(?:mysql|mysqldump|mysqladmin|mariadb)\b[^\n]{0,80}?\s(?-i:-p)\\?["']?|\bmongosh?\b[^\n]{0,80}?\s(?-i:-p)\s+\\?["']?|\bredis-cli\b[^\n]{0,80}?\s(?:(?-i:-a)|--pass)\s+\\?["']?|(?:^|[^:])<(?:[a-z0-9_.-]*)(?:password|passwd|passphrase)>)([A-Za-z0-9!#%^&*_+~@?./\-][A-Za-z0-9!#%^&*_+~@?./\-$]{6,})'''
 secretGroup = 1
 entropy = 3.2
 keywords = ["--pass", "mysql", "mariadb", "psql", "mongo", "redis-cli", "password>", "passwd>", "passphrase>"]
@@ -186,13 +186,6 @@ regexes = [
   '''^(?:(?:[A-Z]{2,8}|[a-z]{2,8})[_-])*(?i:your|here|placeholder|replace|insert|example|password|passwd|changeme)(?:[_-](?:[A-Z]{2,8}|[a-z]{2,8}))*$''',
   '''(?i)^(?:hunter|realsecret|s3cretpw)[a-z0-9]{0,4}$''',
   '''^(?:(?:\.{1,2}|~)/|/(?:etc|run|var|usr|home|opt|mnt|srv|tmp|root|app|secrets?|vault|dev|proc|data|config)/)[A-Za-z0-9_./+=~-]+$''',
-]
-
-[[rules.allowlists]]
-description = "a URL template `://user:<password>@host`, matched on the LINE (the XML-element branch has no closing-tag anchor, so the host after the placeholder is not a password; `password>@` anywhere else is not a template)"
-regexTarget = "line"
-regexes = [
-  '''(?i)://[^\s:/@<>]*:<[^<>\s]*password>@[A-Za-z0-9][A-Za-z0-9.-]*''',
 ]
 
 # 9. (p424, security front) A credential in the userinfo of ANY URL: scheme://user:<12+ mixed characters>@host (https, ftp, git+ssh, amqp...). Rule 3 knows only the database and broker
