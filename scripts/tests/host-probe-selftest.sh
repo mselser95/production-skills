@@ -59,7 +59,7 @@ done
 # A mutation whose anchor is not found exactly once, or that leaves the copy identical, FAILS loudly (no MUTATION-RED line for it).
 sstamp="$root/scripts/suite-stamp.sh"
 mutant() { # name old new needs-row : fixture = one needs row; real must say exit 4, the mutated copy must not
-  local m="$T/mut-$1.sh" real=0 mut=0 rc
+  local m="$F/scripts/mut-$1.sh" real=0 mut=0 rc o
   if ! OLD="$2" NEW="$3" SRC="$sstamp" OUT="$m" python3 -I -c '
 import os,sys
 s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
@@ -69,9 +69,12 @@ open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$s
   fi
   printf 's/x-selftest.sh\t%s\n' "$4" > benchmarks/prepush-host-needs.tsv
   bash scripts/suite-stamp.sh check s/x-selftest.sh >/dev/null 2>&1; rc=$?; [[ $rc -eq 4 ]] && real=1
-  bash "$m" check s/x-selftest.sh >/dev/null 2>&1; rc=$?; [[ $rc -ne 4 ]] && mut=1
+  # the mutant lives INSIDE the fixture repo, so its dirname/.. is $F, never a shared temp dir; it must end in the EXACT stamp-missing outcome
+  # (rc 1 and the word `missing`), so a mutant that crashes or fails to run is not RED
+  o="$(bash "$m" check s/x-selftest.sh 2>&1 | tr '\n' ' ' | sed 's/ $//'; echo " rc=${PIPESTATUS[0]}")"; [[ "$o" == "missing rc=1" ]] && mut=1
+  rm -f "$m"
   CASES=$((CASES + 1))
-  if [[ $real -eq 1 && $mut -eq 1 ]]; then echo "MUTATION-RED: $1"; else FAILED=$((FAILED + 1)); echo "  FAIL [mutation $1 not RED] (real incapable=$real, mutant not incapable=$mut)"; fi
+  if [[ $real -eq 1 && $mut -eq 1 ]]; then echo "MUTATION-RED: $1"; else FAILED=$((FAILED + 1)); echo "  FAIL [mutation $1 not RED] (real incapable=$real, mutant says exactly 'missing rc=1'=$mut)"; fi
 }
 # 1. a failing probe ignored -> a host lacking the capability is asked for a stamp it cannot make
 mutant probe-failure-ignored 'bash "scripts/host-probes/${tool#probe:}.sh" >/dev/null 2>&1 ||' 'bash "scripts/host-probes/${tool#probe:}.sh" >/dev/null 2>&1 || true ||' 'probe:lacking'
