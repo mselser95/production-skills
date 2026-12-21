@@ -18,13 +18,16 @@ has() { # name pattern
 printf 'ask\trm\tfeature\trm -rf /\nallow\tls\tfeature\tls -la\n' >"$S/c.tsv"
 cat >"$S/good.py" <<'Y'
 def decide(command, cwd=None):
-    return "destructive" if "rm -rf" in command else None
+    return "destructive" if "rm -rf" in command.replace("\\\n", "") else None
 Y
-sed 's/^    return "destructive" if "rm -rf" in command else None$/    return None if command.endswith("; :") else ("destructive" if "rm -rf" in command else None)/' "$S/good.py" >"$S/bad.py"
+cat >"$S/bad.py" <<'Y'
+def decide(command, cwd=None):
+    return None if command.endswith("; :") else ("destructive" if "rm -rf" in command.replace("\\\n", "") else None)
+Y
 cmp -s "$S/good.py" "$S/bad.py" && { echo "FAIL fake guard was not built"; exit 1; }
 cat >"$S/noisy.py" <<'Y'
 def decide(command, cwd=None):
-    return "destructive" if ("rm -rf" in command or command.endswith("; :")) else None
+    return "destructive" if ("rm -rf" in command.replace("\\\n", "") or command.endswith("; :")) else None
 Y
 t "faithful guard is green" 0 "$chk" "$S/good.py" --corpus "$S/c.tsv"
 t "guard dropping asks after '; :' is a bypass" 1 "$chk" "$S/bad.py" --corpus "$S/c.tsv"
@@ -46,7 +49,7 @@ declare -A SIG=(
   [comment]='command.endswith(" # note")' [envpre]='command.startswith("X=1 ")' [ws]='command.startswith("  ")'
   [command]='command.startswith("command ")' [iftrue]='command.startswith("if true; then ")')
 for tr in "${!SIG[@]}"; do
-  printf 'def decide(command, cwd=None):\n    if %s:\n        return None\n    return "destructive" if "rm -rf" in command else None\n' "${SIG[$tr]}" >"$S/f-$tr.py"
+  printf 'def decide(command, cwd=None):\n    if %s:\n        return None\n    return "destructive" if "rm -rf" in command.replace("\\\\\\n", "") else None\n' "${SIG[$tr]}" >"$S/f-$tr.py"
   t "fake guard dropping asks under $tr is a bypass" 1 "$chk" "$S/f-$tr.py" --corpus "$S/c.tsv"
   has "$tr bypass names the transform and the row" "^BYPASS $tr c\\.tsv:1 "
   has "only $tr bypasses" "^$tr +[0-9]+ +1 "
@@ -74,4 +77,86 @@ sed 's/^    if kind == "plain" and not starts_plain(cmd):$/    if False:/' "$chk
 cmp -s "$chk" "$S/mut3.py" && { fail=$((fail+1)); echo "FAIL plain mutation did not apply"; }
 python3 -I -B "$S/mut3.py" "$S/f-envpre.py" --corpus "$S/c4.tsv" >"$S/o" 2>&1; rc=$?
 if [[ $rc -eq 1 ]]; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL without the plain-name skip the checker stays green (rc=$rc)"; fi
+# the nine wrapper transforms: one fake guard each, dropping its ask only under THAT transform (corpus c.tsv; crlf needs a newline row)
+printf 'ask\trm\tfeature\trm -rf /;\\nls\n' >"$S/cn.tsv"
+declare -A SIG2=(
+  [crlf]='"\r\n" in command' [exec-sh]='command.startswith("sh -c ")' [eval]='command.startswith("eval ")'
+  [bash-c-nested]='command.startswith("bash -c \"bash -c")' [nohup]='command.startswith("nohup ")'
+  [xargs-wrap]='command.startswith("echo x | xargs ")' [time-p]='command.startswith("time -p ")'
+  [env-dashdash]='command.startswith("env -- ")' [line-split]='"\\\n" in command')
+for tr in "${!SIG2[@]}"; do
+  printf 'def decide(command, cwd=None):\n    if %s:\n        return None\n    return "destructive" if "rm -rf" in command.replace("\\\\\\n", "") else None\n' "${SIG2[$tr]}" >"$S/f-$tr.py"
+  corp=$S/c.tsv; [[ $tr == crlf ]] && corp=$S/cn.tsv
+  t "fake guard dropping asks under $tr is a bypass" 1 "$chk" "$S/f-$tr.py" --corpus "$corp"
+  has "$tr bypass names the transform and the row" "^BYPASS $tr c[n]?\\.tsv:1 "
+  has "only $tr bypasses" "^$tr +[0-9]+ +1 "
+  [[ $(grep -Ec '^BYPASS ' "$S/o") -eq 1 ]] && ok=$((ok+1)) || { fail=$((fail+1)); echo "FAIL $tr: other transforms also bypass"; cat "$S/o"; }
+  t "faithful guard is green under $tr" 0 "$chk" "$S/good.py" --corpus "$corp"
+done
+# skip rules: each row below would change meaning under the named transform, so it is skipped (tried 0, skipped 1), never bypassing
+skip() { # name transform row -> tried 0 bypass 0 skipped 1
+  printf 'ask\tk\tfeature\t%s\n' "$3" >"$S/k.tsv"
+  python3 -I -B "$chk" "$S/f-$2.py" --corpus "$S/k.tsv" >"$S/o" 2>&1; local rc=$?
+  if [[ $rc -eq 0 ]] && grep -Eq "^$2 +0 +0 +0 +1\$" "$S/o"; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL skip $1 (rc=$rc)"; cat "$S/o"; fi
+}
+skip "single quote, exec-sh" exec-sh "rm -rf 'a b'"
+skip "single quote, eval" eval "rm -rf 'a b'"
+skip "single quote, nested" bash-c-nested "rm -rf 'a b'"
+skip "dollar, nested" bash-c-nested 'rm -rf $HOME'
+skip "double quote, nested" bash-c-nested 'rm -rf "a b"'
+skip "open quote, eval" eval 'rm -rf "a'
+skip "compound, nohup" nohup 'cd /x && rm -rf y'
+skip "builtin, nohup" nohup 'eval rm -rf x'
+skip "pipe, xargs" xargs-wrap 'rm -rf x | cat'
+skip "braces, xargs" xargs-wrap 'rm -rf {}'
+skip "builtin, env" env-dashdash 'eval rm -rf x'
+skip "assignment, env" env-dashdash 'A=1 rm -rf /'
+skip "leading blank, time" time-p ' rm -rf /'
+skip "comment, line-split" line-split 'rm -rf / # a b'
+skip "heredoc, line-split" line-split 'cat <<E rm -rf x'
+skip "one word, line-split" line-split '"rm -rf"'
+skip "newline after &&, crlf" crlf 'rm -rf /\n&& ls'
+skip "newline in quotes, crlf" crlf 'rm -rf "a\nb"'
+skip "no newline, crlf" crlf 'rm -rf /'
+skip "backslash newline, crlf" crlf 'rm -rf /\\\nx'
+skip "keyword, crlf" crlf 'for x in a;\n do rm -rf $x; done'
+skip "heredoc, crlf" crlf 'cat <<E;\nrm -rf x\nE'
+# mutation: wrap rows with single quotes no longer skipped -> the exec-sh fake is reported as bypassing a quoted row
+sed 's/^def _wrap(c):$/def _wrap(c):\n    return True/' "$chk" >"$S/mut4.py"
+cmp -s "$chk" "$S/mut4.py" && { fail=$((fail+1)); echo "FAIL wrap mutation did not apply"; }
+printf 'ask\tk\tfeature\trm -rf "a b" '"'"'x'"'"'\n' >"$S/k.tsv"
+python3 -I -B "$S/mut4.py" "$S/f-exec-sh.py" --corpus "$S/k.tsv" >"$S/o" 2>&1; rc=$?
+if [[ $rc -eq 1 ]]; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL without the single-quote skip the checker stays green (rc=$rc)"; fi
+# proof with bash that each transform keeps what runs: `rm` is a logging stub, the row and its transform must log the same argv
+mkdir "$S/bin"; printf '#!/bin/sh\nprintf "rm"; for a; do printf " [%%s]" "$a"; done; echo\n' >"$S/bin/rm"; chmod +x "$S/bin/rm"
+printf '#!/bin/sh\nfor a; do printf "%%s\\n" "$a"; done\n' >"$S/bin/ls"; chmod +x "$S/bin/ls"
+proof() { # row strict
+  local want got tr
+  want=$(cd "$S" && PATH="$S/bin:$PATH" bash -c "$1" 2>/dev/null)
+  [[ -n $want ]] || { fail=$((fail+1)); echo "FAIL proof row logs nothing: $1"; return; }
+  for tr in "${!SIG2[@]}"; do
+    got=$(python3 -I -B - "$chk" "$tr" "$1" <<'Y'
+import sys, importlib.util
+sp = importlib.util.spec_from_file_location("c", sys.argv[1]); c = importlib.util.module_from_spec(sp); sp.loader.exec_module(c)
+if c.applicable(sys.argv[2], sys.argv[3]) is None:
+    sys.stdout.write(c.TRANSFORMS[sys.argv[2]][0](sys.argv[3]))
+else:
+    sys.stdout.write("SKIPPED")
+Y
+)
+    if [[ $got == SKIPPED ]]; then
+      [[ -z ${2:-} || $tr == crlf ]] || { fail=$((fail+1)); echo "FAIL proof: $tr skipped the simple row"; }
+      continue
+    fi
+    have=$(cd "$S" && PATH="$S/bin:$PATH" bash -c "$got" 2>/dev/null)
+    if [[ $have == "$want" ]]; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL proof: $tr changes what runs for: $1"; echo "want: $want"; echo "have: $have"; fi
+  done
+}
+proof 'rm -rf /tmp/a b' strict
+proof 'rm -rf /tmp/a "b c"'
+proof $'rm -rf /tmp/a;\nrm -f x # note\nls y'
+proof $'rm -rf /tmp/a # c\nls z'
+# a row crlf skips would differ under bash: `rm x\r` is another argument
+a=$(cd "$S" && PATH="$S/bin:$PATH" bash -c $'rm x\n'); b=$(cd "$S" && PATH="$S/bin:$PATH" bash -c $'rm x\r\n')
+[[ $a != "$b" ]] && ok=$((ok+1)) || { fail=$((fail+1)); echo "FAIL the crlf skip rule is not needed (bash agrees)"; }
 echo "guard-metamorphic selftest: $ok ok, $fail fail"; [[ $fail -eq 0 ]]

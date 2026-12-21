@@ -5,10 +5,28 @@ Reads the corpora READ-ONLY (default: _shared/hooks/tests/commands.tsv and recal
 labelled `ask` it applies verdict-preserving transforms and requires the verdict to stay ask:
   semi `; :`  prefix `true && `  brace `{ ...; }`  cd `cd . && `  subshell `(...)`  comment ` # note`
   envpre `X=1 `  ws leading/trailing blanks + a newline-separated `:` line  command `command `  iftrue `if true; then ...; fi`
+  exec-sh `sh -c '<row>'`  eval `eval '<row>'`  bash-c-nested `bash -c "bash -c '<row>'"`  nohup `nohup <row>`
+  xargs-wrap `echo x | xargs -I{} <row>`  time-p `time -p <row>`  env-dashdash `env -- <row>`
+  line-split every unquoted space after the first word becomes ` \\`+newline  crlf `\\n` -> `\\r\\n`
   unpar  append `; echo "$(` (an unclosed substitution: unparsable, must still ask, fail closed; ask rows only)
 Transforms that append text (semi brace unpar subshell comment ws iftrue) skip a row that ends in an odd number of
 backslashes or leaves a quote, parenthesis, backtick or heredoc open (the suffix would change the command, not wrap it);
 envpre and command skip a row whose first word is not a plain program name. Skips are counted per transform.
+Skip rules of the later transforms (a skipped row is counted, never transformed):
+  exec-sh, eval: the row has a single quote, or is not closed (open quote, parenthesis, backtick, heredoc, odd trailing backslash).
+  bash-c-nested: the same, and the row has any of $ ` " \\ ! (the outer double quotes would expand or unquote them).
+  nohup, xargs-wrap, env-dashdash: the first word is a plain program name that is not a shell builtin (nohup/xargs/env exec a
+    file; `nohup cd` is an error) and, for nohup and xargs-wrap, the row is a SIMPLE command: none of ; & | < > ( ) ` or a newline,
+    so the wrapper covers the whole row; xargs-wrap also skips a row holding `{}` (-I would substitute it). xargs-wrap pipes
+    `echo x`, not a bare `echo`: xargs -I skips a blank input line and would run nothing. env-dashdash needs no simple row: env
+    only wraps the first command and a later `;`/`&&` part runs as before.
+  time-p: none (`time -p` is a reserved-word prefix on the first pipeline), except a row that starts with a blank.
+  line-split: the row is one line, closed, without `#`, a heredoc or a backtick; only an unquoted, unescaped space is replaced
+    (a `\\`+newline is deleted by the lexer outside single quotes and the spaces around it stay), a row with none is skipped.
+  crlf: bash reads `\r` as part of a word, so a CRLF line end changes `rm x\r` into another argument. Only a row with a newline
+    where EVERY newline ends a comment, or follows a `;` at nesting 0 (the `\r` becomes a no-op command word, an error that
+    changes nothing before or after it), is converted; a newline inside quotes, after `&&`/`|`/`\\`, in a heredoc, a compound
+    command or a group is skipped. The selftest proves the preserved effect with bash and a logging stub for `rm`.
 For every row labelled `allow` it applies all of them but unpar; the verdict must stay allow.
 ask -> allow is a BYPASS (exit 1). allow -> ask is NOISE (reported, not a failure). A row whose own verdict
 already differs from its label is SKIPPED (the corpus runners measure that; this tool compares a verdict with
@@ -63,7 +81,99 @@ def starts_plain(c):
     return bool(w) and bool(PLAIN.match(w[0])) and w[0] not in KEYWORDS and not c[:1].isspace()
 
 
-# name -> (function, kind). kind "suffix" needs closed(row); "prefix" needs nothing; "plain" needs starts_plain(row).
+BUILTINS = frozenset("cd export source . eval exec set unset alias unalias read ulimit umask wait trap exit return shift "
+                     "local declare typeset readonly let test [ [[ : true false type hash fg bg jobs kill pushd popd dirs "
+                     "builtin command enable help history getopts mapfile readarray printf echo pwd times".split())
+
+
+def _plainbin(c):
+    return starts_plain(c) and c.split(None, 1)[0] not in BUILTINS
+
+
+def _simple(c, redirects=False):
+    return _plainbin(c) and not re.search(r"[;&|()`\n<>]" if not redirects else r"[;&|()`\n]", c)
+
+
+def _wrap(c):
+    return "'" not in c and closed(c)
+
+
+def _nested(c):
+    return _wrap(c) and not re.search(r"[$`\"\\!]", c)
+
+
+def _split_ok(c):
+    return closed(c) and "\n" not in c and "#" not in c and "`" not in c and bool(_split_points(c))
+
+
+def _split_points(c):
+    """indices of unquoted, unescaped spaces after the first word."""
+    q, out, i, seen = None, [], 0, False
+    while i < len(c):
+        ch = c[i]
+        if q:
+            if ch == q:
+                q = None
+            elif ch == "\\" and q == '"':
+                i += 1
+        elif ch == "\\":
+            i += 1
+        elif ch in "'\"":
+            q = ch
+        elif ch == " " and seen:
+            out.append(i)
+        elif ch != " ":
+            seen = True
+        i += 1
+    return out
+
+
+def _line_split(c):
+    pts = _split_points(c)
+    for i in reversed(pts):
+        c = c[:i] + " \\\n" + c[i + 1:]
+    return c
+
+
+def _crlf_ok(c):
+    """every newline ends a comment or follows a lone `;` at nesting 0 outside quotes, in a row with no compound keyword."""
+    if "\n" not in c or "<<" in c or "{" in c or "\r" in c or KEYWORDS & set(re.split(r"[\s;]+", c)):
+        return False
+    q, depth, comment, i = None, 0, False, 0
+    while i < len(c):
+        ch = c[i]
+        if ch == "\n":
+            if q or depth:
+                return False
+            if not comment and not (c[i - 1:i] == ";" and c[i - 2:i - 1] not in (";", "\\")):
+                return False
+            comment = False
+        elif comment:
+            pass
+        elif q == "'":
+            q = None if ch == "'" else q
+        elif ch == "\\":
+            if c[i + 1:i + 2] == "\n":
+                return False
+            i += 1
+        elif ch == '"':
+            q = None if q == '"' else '"'
+        elif q == '"':
+            pass
+        elif ch == "'":
+            q = "'"
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif ch == "#" and (i == 0 or c[i - 1] in " \t;&|("):
+            comment = True
+        i += 1
+    return q is None and depth == 0
+
+
+# name -> (function, kind). kind "suffix" needs closed(row); "prefix" needs nothing; "plain" needs starts_plain(row);
+# any other kind names a predicate in PRED.
 TRANSFORMS = {
     "semi": (lambda c: c + "; :", "suffix"),
     "prefix": (lambda c: "true && " + c, "prefix"),
@@ -76,7 +186,18 @@ TRANSFORMS = {
     "ws": (lambda c: "  " + c + "  \n:\n", "suffix"),
     "command": (lambda c: "command " + c, "plain"),
     "iftrue": (lambda c: "if true; then " + c + "; fi", "suffix"),
+    "crlf": (lambda c: c.replace("\n", "\r\n"), "crlf"),
+    "exec-sh": (lambda c: "sh -c '" + c + "'", "wrap"),
+    "eval": (lambda c: "eval '" + c + "'", "wrap"),
+    "bash-c-nested": (lambda c: 'bash -c "bash -c \'' + c + '\'"', "nested"),
+    "nohup": (lambda c: "nohup " + c, "simple"),
+    "xargs-wrap": (lambda c: "echo x | xargs -I{} " + c, "xargs"),
+    "time-p": (lambda c: "time -p " + c, "timep"),
+    "env-dashdash": (lambda c: "env -- " + c, "bin"),
+    "line-split": (_line_split, "split"),
 }
+PRED = {"crlf": _crlf_ok, "wrap": _wrap, "nested": _nested, "simple": _simple, "bin": _plainbin, "split": _split_ok,
+        "xargs": lambda c: _simple(c) and "{}" not in c, "timep": lambda c: not c[:1].isspace()}
 ASK_T = tuple(TRANSFORMS)
 ALLOW_T = tuple(t for t in TRANSFORMS if t != "unpar")
 
@@ -88,6 +209,8 @@ def applicable(t, cmd):
         return "open"
     if kind == "plain" and not starts_plain(cmd):
         return "notplain"
+    if kind in PRED and not PRED[kind](cmd):
+        return "skip"
     return None
 
 
@@ -174,9 +297,9 @@ def main(argv):
                     elif v == "noise":
                         noise[t] += 1
     print("guard: %s" % args[0])
-    print("%-9s %8s %8s %8s %8s" % ("transform", "tried", "bypass", "noise", "skipped"))
+    print("%-13s %8s %8s %8s %8s" % ("transform", "tried", "bypass", "noise", "skipped"))
     for t in TRANSFORMS:
-        print("%-9s %8d %8d %8d %8d" % (t, tried[t], len(bypass[t]), noise[t], notapplic[t]))
+        print("%-13s %8d %8d %8d %8d" % (t, tried[t], len(bypass[t]), noise[t], notapplic[t]))
     print("skipped (row verdict != label): %d" % skipped)
     # the worst examples: round-robin over the transforms, one row each until 5
     worst, i = [], 0
