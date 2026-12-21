@@ -492,15 +492,26 @@ def quoted_var_path(word, text):
     return bool(VAR_PATH.fullmatch(word)) and text.count(word) == text.count('"' + word + '"') > 0
 
 
-def drop_redirects(seg):
+def heredoc_delims(text):
+    """p408r2: the delimiters of the REAL heredocs in `text` (an unquoted `<<[-]DELIM`, the one strip_heredocs found on each line)."""
+    out = set()
+    for line in text.split("\n"):
+        hd = find_heredoc(line)
+        if hd:
+            out.add(hd[1])
+    return out
+
+
+def drop_redirects(seg, delims=frozenset()):
     out, skip = [], False
-    for t in seg:
+    for n, t in enumerate(seg):
         if skip:
             skip = False
             continue
         if re.fullmatch(r"\d*[<>]+&?\d*-?", t):  # `>`, `2>`, `>>`, `>&`, `2>&1`
             if not re.search(r"&\d", t) and not t.endswith("&"):
-                skip = t in ("<<", "<<-") or not re.search(r"[<>]\S", t)  # p408r: the tokenizer splits `<<-EOF` into `<<` `-EOF`: the delimiter is the operator's target, not an argument (`bash <<-EOF` is not `bash -EOF`)
+                nxt = seg[n + 1] if n + 1 < len(seg) else ""
+                skip = (t in ("<<", "<<-") and (nxt in delims or nxt[:1] == "-" and nxt[1:] in delims)) or not re.search(r"[<>]\S", t)  # p408r2: only a REAL heredoc's delimiter (a quoted `'<<' rm` is a word); p408r: the tokenizer splits `<<-EOF` into `<<` `-EOF`: the delimiter is the operator's target, not an argument (`bash <<-EOF` is not `bash -EOF`)
             elif t.endswith("&"):
                 skip = True
             continue
@@ -560,18 +571,63 @@ def subst(tok, env):
 _BARE_VAR = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
 
 
-def subst_words(seg, env):
-    """p408r: subst() over a segment, plus word splitting: a word that IS one variable whose literal value holds several words (`r="rm -rf"; $r ~/proj`)
-    becomes those words (the shell splits it; quoted or not, judging the split is the safe reading), so the command it spells is judged, not one odd word."""
-    out = []
+def dq_vars(text):
+    """p408r2: the names of the variables that occur INSIDE double quotes somewhere in `text` (a small quote-state walk: single quotes and backslashes honoured)."""
+    out, q, i = set(), None, 0
+    while i < len(text):
+        c = text[i]
+        if q == "'":
+            q = None if c == "'" else q
+        elif c == "\\":
+            i += 1
+        elif q == '"':
+            if c == '"':
+                q = None
+            elif c == "$":
+                m = _BARE_VAR.match(text, i)
+                if m:
+                    out.add(m.group(1) or m.group(2))
+        elif c in "'\"":
+            q = c
+        i += 1
+    return out
+
+
+def subst_variants(seg, env, text=""):
+    """p408r2: the readings of a segment after variable substitution, [(words, introduced)]. The tokens carry no quote, and the two shell readings of a
+    variable whose literal value holds whitespace differ (`bash -c "$p"` is ONE word, `$p` splits). A variable that is never inside double quotes in `text`
+    is split (`r="rm -rf"; $r ~/proj`); one that may be quoted is judged both ways: whole (`introduced` = the words that now hold whitespace: a program
+    name built that way asks) and split. The caller judges every reading and asks if any asks."""
+    quoted = dq_vars(text)
+    whole, split, introduced, differ = [], [], set(), False
     for t in seg:
+        u = subst(t, env)
         m = _BARE_VAR.fullmatch(t)
         v = env.get(m.group(1) or m.group(2)) if m else None
-        if v is not None and v.split() != [v]:
-            out.extend(v.split())
+        names = [x.group(1) or x.group(2) for x in _BARE_VAR.finditer(t)]
+        may_whole = any(n in quoted for n in names)
+        if v is not None and v.split() != [v]:  # the whole word is one variable holding several words
+            if may_whole:
+                whole.append(u)
+                introduced.add(u)
+            else:
+                whole.extend(v.split())
+            split.extend(v.split())
+            differ = differ or may_whole
+        elif m is None and u != t and any(re.search(r"\s", env.get(n) or "") for n in names):  # a word that only CONTAINS one (`${r}x`, `a$r`)
+            if may_whole:
+                whole.append(u)
+                introduced.add(u)
+            else:
+                whole.extend(u.split())
+            split.extend(u.split())
+            differ = differ or may_whole
         else:
-            out.append(subst(t, env))
-    return out
+            whole.append(u)
+            split.append(u)
+    if not differ:
+        return [(whole, set())]
+    return [(whole, introduced), (split, set())]
 
 
 # Value-taking options of the wrappers unwrap() strips, from their man pages (GNU coreutils / util-linux / sudo 1.9 / doas /
@@ -611,9 +667,10 @@ _WRAP = {
     "nsenter": dict(sv="tSG", sf="aFUCiumnpT", so="mnuipUCTrwce", lv={"target", "setuid", "setgid", "wdns"}, lf={"all", "no-fork", "preserve-credentials", "help", "version"}, lo={"mount", "uts", "ipc", "net", "pid", "user", "cgroup", "time", "root", "wd"}),
     "chroot": dict(sv="", sf="", lv={"userspec", "groups"}, lf={"skip-chdir"}, lo=set()),
     # p408r: wrappers that run a command: tracers (strace / ltrace), firejail (every option is one --word[=value]), fakeroot, setpriv, gosu / su-exec (one user operand), arch (macOS: -arm64 ... words)
-    "strace": dict(sv="oeEpPsSabuIOUX", sf="cCfFikAqrtTvxyzZwnNdDHjJhV", lv={"output", "env", "attach", "string-limit", "columns", "inject", "user", "trace", "abbrev", "verbose", "raw", "signal", "status", "summary-sort-by", "trace-path", "decode-pids", "kill-on-exit", "secontext", "stack-traces"},
-                   lf={"follow-forks", "output-separately", "summary-only", "summary", "daemonize", "debug", "successful-only", "failed-only", "no-abbrev", "help", "version", "relative-timestamps", "syscall-times", "absolute-timestamps", "timestamps", "stack-trace", "tips", "seccomp-bpf", "detach-on-execve", "no-follow-forks", "instruction-pointer", "interruptible", "quiet"}, lo=set()),
-    "ltrace": dict(sv="oepsaAnuwxFlWDbBL", sf="cCfhiSTtrVdg", lv={"output", "event", "pid", "string-len", "align", "indent", "user", "debug", "library", "demangle"}, lf={"help", "version"}, lo=set()),
+    "strace": dict(sv="abeEIoOpPsSuUX", sf="AcCdDfFhHijJkNnqrtTvVwxyYzZ", lv={"output", "env", "attach", "string-limit", "columns", "inject", "user", "trace", "abbrev", "verbose", "raw", "signal", "status", "summary-sort-by", "summary-columns", "trace-path", "decode-pids", "detach-on-execve", "interruptible", "read", "write", "fault", "const-print-style", "kvm", "syscall-limit"},
+                   lf={"follow-forks", "output-separately", "output-append-mode", "summary-only", "summary", "summary-wall-clock", "debug", "successful-only", "failed-only", "no-abbrev", "help", "version", "stack-traces", "syscall-number", "tips", "seccomp-bpf", "no-follow-forks", "instruction-pointer", "quiet", "silent", "kill-on-exit", "no-fork", "print-pids"},
+                   lo={"secontext", "daemonize", "decode-fds", "absolute-timestamps", "relative-timestamps", "syscall-times", "stack-trace", "tips"}),
+    "ltrace": dict(sv="aAeDFlnopsuwx", sf="bcCdfhiLrStTV", lv={"align", "indent", "library", "output"}, lf={"help", "version", "no-signals", "demangle", "no-plt", "summary", "debug"}, lo={"debug", "tips"}),
     "firejail": dict(sv="", sf="", lv=set(), lf=set(), lo=set(), lany=True),
     "fakeroot": dict(sv="lisb", sf="uhV", lv={"lib", "faked", "save-file", "load-file", "fd-base"}, lf={"unknown-is-real", "version", "help"}, lo=set()),
     "setpriv": dict(sv="", sf="dVh", lv={"reuid", "regid", "ruid", "rgid", "euid", "egid", "groups", "inh-caps", "bounding-set", "ambient-caps", "securebits", "selinux-label", "apparmor-profile", "pdeathsig", "landlock-access", "landlock-rule"},
@@ -624,6 +681,16 @@ _WRAP = {
     "flock": dict(sv="wE", sf="sxounF", lv={"timeout", "wait", "conflict-exit-code"}, lf={"shared", "exclusive", "unlock", "nonblock", "nb", "no-fork", "close", "verbose"}, lo=set()),
 }
 _OPT_BAD = re.compile(r"[$`\\'\"*?\[\]{}~]")
+
+
+_TRACERS = frozenset(("strace", "ltrace", "fakeroot", "setpriv", "firejail"))
+_VALUE_PROGRAMS = frozenset(("rm", "git", "docker", "podman", "kubectl", "dd", "mv", "cp", "chmod", "chown", "shred", "truncate", "find", "systemctl", "kill", "pkill", "killall", "psql", "mysql", "terraform", "aws", "gcloud", "az", "helm", "make", "rsync", "ssh", "scp", "eval", "env", "sudo", "doas", "xargs", "wsl", "unlink", "rmdir", "mkfs", "fdisk", "diskutil", "crontab", "launchctl", "npm", "pip", "brew", "apt", "apt-get", "yum", "dnf", "gh", "curl", "wget", "python", "python3", "perl", "ruby", "node", "awk", "sed", "tee", "ln", "install")) | SHELLS
+
+
+def _value_is_program(seg, i, name):
+    """p408r2: a tracer's / sandbox's option takes the NEXT word, and that word is a program the guard checks (`strace -o rm rm -rf ~/x`): the table may be
+    wrong about how many words the option takes, so the wrapper asks (inexact) instead of trusting it."""
+    return name in _TRACERS and i + 1 < len(seg) and base(seg[i + 1]) in _VALUE_PROGRAMS
 
 
 def wrap_opt(seg, i, name):
@@ -644,6 +711,8 @@ def wrap_opt(seg, i, name):
         if sp.get("lany"):  # p408r: every option is one word (`firejail --private --net=eth0 CMD`)
             return i + 1, True, None
         if nm in sp["lv"]:
+            if not eq and _value_is_program(seg, i, name):
+                return i + 2, False, None
             return (i + 1 if eq else i + 2), True, None
         if nm in sp["lo"]:
             return i + 1, True, ((val if eq else "{}") if nm == "replace" else None)
@@ -661,6 +730,8 @@ def wrap_opt(seg, i, name):
             rep = None
             if name == "xargs" and c in "IJR":
                 rep = w[j + 1:] if j + 1 < len(w) else (seg[i + 1] if i + 1 < len(seg) else None)
+            if j + 1 == len(w) and _value_is_program(seg, i, name):
+                return i + 2, False, None
             return (i + 1 if j + 1 < len(w) else i + 2), True, rep  # the value is attached, or the next word
         if c in sp.get("so", ""):
             return i + 1, True, ((w[j + 1:] or "{}") if c == "i" else None)
@@ -3905,6 +3976,7 @@ def lone_shell_heredoc(body, heredocs):
 _SHELL_SHORT = frozenset("abefhiklmnprstuvxBDEHILPTVyZ")
 _SHELL_VALUED = {"fish": frozenset("CdoDf")}
 _SHELL_VALUED_DEFAULT = frozenset("oO")
+_SHELL_ATTACHED = frozenset(("zsh", "ksh", "ksh93", "mksh", "fish"))
 _SHELL_LONG_FLAGS = frozenset(("norc", "noprofile", "posix", "login", "verbose", "restricted", "debugger", "dump-strings", "dump-po-strings", "noediting", "version", "help", "pretty-print", "xtrace", "no-config", "no-execute", "interactive", "private-mode"))
 _SHELL_LONG_VALUED = frozenset(("rcfile", "init-file"))
 
@@ -3922,11 +3994,13 @@ def shell_payloads(argv, k):
     while i < len(argv):
         a = str(argv[i])
         if pending:
+            if a.startswith("-"):  # p408r2: a pending value never consumes a word that starts with `-`: what it is cannot be told
+                return pays, bad(a)
             if pending.pop(0):
                 pays.append(a)
             i += 1
             continue
-        if a == "--":
+        if a in ("--", "-"):  # p408r2: `-` ends the options like `--` (`bash -c - 'CMD'`)
             if c_seen and i + 1 < len(argv):
                 pays.append(argv[i + 1])
             break
@@ -3947,18 +4021,32 @@ def shell_payloads(argv, k):
                 else:
                     return pays, bad(a)
             else:
-                for ch in a[1:]:
+                rest = a[1:]
+                for n, ch in enumerate(rest):
+                    last = n == len(rest) - 1
+                    if sh == "fish" and ch in "cC" and a[0] == "-":  # p408r2: every -c / -C value is a command string (`fish -c 'x' -C 'rm -rf ~'`)
+                        c_seen = c_seen or ch == "c"
+                        if last:
+                            pending.append(True)
+                        else:
+                            pays.append(rest[n + 1:])
+                        break
                     if ch == "c" and a[0] == "-":
                         c_seen = True
                     elif ch in valued:
-                        pending.append(sh == "fish" and ch == "C")
+                        if last:
+                            pending.append(sh == "fish" and ch == "C")
+                        elif sh in _SHELL_ATTACHED and "c" not in rest[n + 1:]:  # zsh / ksh / fish: the rest of the bundle is the value (`zsh -oerr_exit -c ...`)
+                            break
+                        else:  # bash / sh: a valued letter that is not last (`-oc`): which word is the value is not told, ask
+                            return pays, bad(a)
                     elif ch in _SHELL_SHORT:
                         pass
                     else:
                         return pays, bad(a)
             i += 1
             continue
-        if c_seen:
+        if c_seen and sh != "fish":  # fish -c took its string already
             pays.append(a)
         break
     return pays, None
@@ -4018,12 +4106,15 @@ def analyze(text, cwd, depth=0):
             return R("command could not be parsed", "unparsed-quote", "unparsed", "an unbalanced quote or a trailing backslash")
         unparsed = True
     env = {}
+    hd_delims = heredoc_delims(body)
     pending_stdin = whole_stdin
     db_gate = False
     db_words = []
-    for seg in segs:
+    todo = [(sg, 0) for sg in segs]
+    while todo:
+        seg, vidx = todo.pop(0)
         raw_seg = seg
-        seg = drop_redirects(seg)
+        seg = drop_redirects(seg, hd_delims)
         CTX["cwd"] = cwd
         why = check_redirects(raw_seg, env)
         if why:
@@ -4039,7 +4130,10 @@ def analyze(text, cwd, depth=0):
             else:  # empty or built at run time: the old literal is stale, so later uses are unknown (ask)
                 env.pop(name, None)
         forget_rebound(seg, env)
-        seg = subst_words(seg, env)
+        vs = subst_variants(seg, env, body)  # p408r2: a quoted word is ONE word and an unquoted one splits, and the tokens carry no quote: judge both readings, ask if either asks
+        if vidx == 0 and len(vs) > 1:
+            todo.insert(0, (raw_seg, 1))  # the split reading runs next, from the same segment (every earlier step is idempotent)
+        seg, introduced = vs[min(vidx, len(vs) - 1)]
         argv, via_xargs, alt, wrap_why, xrepl = _unwrap5(seg)
         if wrap_why:
             if wrap_why.rid == "unparsed-wrapper":  # a SPECIFIC finding of a program we can name outranks the generic wrapper ask (both ask)
@@ -4047,6 +4141,9 @@ def analyze(text, cwd, depth=0):
                 if specific:
                     return specific
             return wrap_why
+        for w0 in (list(argv[:1]) + list((alt or [])[:1])):  # p408r2: a program name that holds whitespace because a variable brought it in (`"$r"x`): the shell runs one odd word, or splits it: ask
+            if w0 in introduced:
+                return R("command name holds whitespace after variable substitution (%s)" % w0, "unparsed-command-name", "unparsed", "a command name built at run time", w0)
         # What the PARSED words say (quotes and backslashes already removed): a cd, a moved repository.
         if any(re.match(r"GIT_(DIR|WORK_TREE)(=|$)", t) for t in seg):
             CTX["git_moved"] = True
