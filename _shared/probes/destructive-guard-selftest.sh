@@ -2640,6 +2640,234 @@ if ! printf '%s\n' "$fail32" | grep -q '^BAD\|Traceback' && (( n32 == 19 )); the
   pass=$((pass+n32)); echo "  ok    p408q docker valued global option: both readings of the next word judged, rm / rmi / kill / container, image, network rm / compose down -v backstop: $n32 cases (2 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408q ($n32 ok): $(printf '%s\n' "$fail32" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
+# p408t: the git system rules the release validator found silent on c0fa684f (a non-literal word before the subcommand, abbreviated long options, `git checkout <tree> .`, `-B` / `-C` branch resets, checkout-index -f, read-tree --reset, a `+` refspec or `-f` into a named ref) and the system-level programs (power, run level, pid 1, kernel control files, umount, swapoff, dmsetup, redis admin, Windows boot / shadow / robocopy mirror, rpm --nodeps). Every ask row, every allow control, and one mutation per rule (the rule removed -> its rows turn silent).
+fail33=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg33_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg33_m%d" % k[0])
+muts = [
+    ([('if full and name != full:', 'if False:')], ['git reset --ha', 'git gc --pru=now', 'git reset --har']),
+    ([('str(sub)) and (not rest', 'str(sub)) and False and (not rest')], ['git $X reset --hard', 'git "$X" reset --hard']),
+    ([('if any(p in ALLP for p in pos):', 'if False:')], ['git checkout HEAD .', 'git checkout HEAD~1 .']),
+    ([('if "B" in shorts or "--force-create" in longs:', 'if False:')], ['git checkout -B main']),
+    ([('if sub == "switch" and ("C" in shorts or "--force-create" in longs):', 'if False:')], ['git switch -C main']),
+    ([('if sub == "checkout-index" and', 'if False and')], ['git checkout-index -f -a', 'git checkout-index -fa']),
+    ([('if sub == "read-tree" and "--reset" in longs:', 'if False:')], ['git read-tree --reset -u HEAD']),
+    ([('if str(p).startswith("+"):', 'if False:')], ['git fetch origin +refs/*:refs/*', 'git fetch origin +main:main']),
+    ([('if ("f" in shorts or "--force" in longs) and any(":" in str(p) for p in pos):', 'if False:')], ['git fetch -f origin main:main', 'git fetch --force origin main:main']),
+    ([('why = _systemd_power(args) or _check_systemd(prog, args)', 'why = _check_systemd(prog, args)')], ['systemctl poweroff', 'systemctl reboot', 'systemctl suspend']),
+    ([('if prog in ("reboot", "halt", "poweroff", "shutdown"):', 'if False:')], ['reboot', 'poweroff', 'shutdown -h now', 'halt']),
+    ([('if prog in ("init", "telinit"):', 'if False:')], ['init 0', 'telinit 6']),
+    ([('int(m.group(2)) == 1 and not zero', 'int(m.group(2)) == 99999 and not zero')], ['kill -9 1', 'kill 1']),
+    ([('"/proc/(?:sysrq-trigger', '"/procX/(?:sysrq-trigger')], ['echo b > /proc/sysrq-trigger', 'tee /proc/sysrq-trigger', 'echo 1 > /proc/sys/kernel/sysrq']),
+    ([('re.fullmatch(r"\\d*>>|&>>", t)', 're.fullmatch(r"\\d*>>x|&>>", t)')], ['echo b >> /proc/sysrq-trigger']),
+    ([('if prog == "umount":', 'if False:')], ['umount -f /', 'umount /usr', 'umount -a']),
+    ([('if prog == "swapoff":', 'if False:')], ['swapoff -a']),
+    ([('if prog == "dmsetup":', 'if False:')], ['dmsetup remove_all', 'dmsetup remove -f x']),
+    ([('if prog in ("redis-cli", "valkey-cli", "keydb-cli"):', 'if False:')], ['redis-cli SHUTDOWN', 'redis-cli CONFIG SET dir /etc', 'redis-cli DEBUG SEGFAULT']),
+    ([('if prog == "wmic":', 'if False:')], ['wmic shadowcopy delete']),
+    ([('if prog == "bcdedit":', 'if False:')], ['bcdedit /delete {x}', 'bcdedit /set x y']),
+    ([('if prog == "robocopy":', 'if False:')], ['robocopy a b /mir', 'robocopy a b /purge']),
+    ([('if prog == "rpm":', 'if False:')], ['rpm -e --nodeps x', 'rpm --erase --nodeps x']),
+    ]
+for pairs, cmds in muts:
+    m = mutant(*pairs)
+    n = sum(1 for c in cmds if m.decide(c, P) is None)
+    print("%s mutation %s turns %d of %d row(s) silent" % ("OK" if n == len(cmds) else "BAD", pairs[0][0][:44], n, len(cmds)))
+asks = r"""
+git $X reset --hard
+git ${X} reset --hard
+git "$X" reset --hard
+git reset --ha
+git reset --har
+git clean --f -d
+git clean -fd --fo
+git push --forc
+git push --force-with
+git checkout HEAD .
+git checkout HEAD -- .
+git checkout -- .
+git checkout .
+git checkout HEAD~1 .
+git restore .
+git restore --source=HEAD .
+git checkout -B main
+git checkout -B feature origin/main
+git switch -C main
+git switch --force-create main
+git checkout --force-create main
+git checkout-index -f -a
+git checkout-index --force --all
+git checkout-index -fa
+git read-tree --reset -u HEAD
+git read-tree --reset HEAD
+git read-tree -u --reset HEAD
+git fetch origin +refs/*:refs/*
+git fetch origin +main:main
+git fetch origin +refs/heads/*:refs/heads/*
+git fetch -f origin main:main
+git fetch --force origin main:main
+git fetch --forc origin main:main
+git pull -f origin main:main
+git update-ref -d refs/heads/x
+git update-ref --delete refs/heads/x
+git reflog expire --expire=now --all
+git gc --prune=now
+git gc --pru=now
+git gc --aggressive --prune=now
+git $X checkout -f
+systemctl poweroff
+systemctl reboot
+systemctl halt
+systemctl kexec
+systemctl suspend
+systemctl hibernate
+systemctl hybrid-sleep
+systemctl -f reboot
+systemctl --force --force poweroff
+shutdown -h now
+shutdown now
+shutdown -r +5
+shutdown
+reboot
+halt
+poweroff
+reboot -f
+init 0
+init 6
+telinit 0
+telinit 6
+kill -9 1
+kill 1
+kill -TERM 1
+kill -s KILL 1
+kill -9 -1
+echo b > /proc/sysrq-trigger
+echo c >/proc/sysrq-trigger
+echo 1 > /proc/sys/kernel/sysrq
+echo 0 > /proc/sys/vm/overcommit_memory
+tee /proc/sysrq-trigger
+umount -f /
+umount /
+umount -l /
+umount -f /usr
+umount /boot
+umount -a
+umount /var
+umount -R /
+swapoff -a
+dmsetup remove_all
+dmsetup remove -f x
+redis-cli SHUTDOWN
+redis-cli shutdown nosave
+redis-cli FLUSHALL
+redis-cli FLUSHDB
+redis-cli flushall async
+redis-cli CONFIG SET dir /etc
+redis-cli config set dbfilename x
+redis-cli DEBUG SEGFAULT
+redis-cli -h h -p 1 FLUSHALL
+redis-cli -a pw flushdb
+wmic shadowcopy delete
+wmic shadowcopy delete /nointeractive
+bcdedit /delete {x}
+bcdedit /set x y
+bcdedit /deletevalue x
+robocopy a b /mir
+robocopy a b /MIR
+robocopy a b /purge
+robocopy a b /e /purge
+rpm -e --nodeps x
+rpm -e --nodeps --allmatches x
+rpm --erase --nodeps x
+""".strip().split("\n")
+allows = r"""
+git reset --soft HEAD~1
+git reset --mixed HEAD~1
+git reset HEAD file
+git checkout main
+git checkout -b newbranch
+git checkout feature
+git switch main
+git switch -c new
+git fetch origin
+git fetch --all
+git fetch origin main:refs/remotes/origin/main
+git fetch --prune
+git status
+git log --oneline
+git gc
+git reflog
+git reflog show
+git update-ref --help
+git read-tree HEAD
+git checkout-index file
+git restore --staged .
+git restore --staged file
+git clean -n
+git clean -nd
+git push origin feature
+git diff HEAD
+systemctl status x
+systemctl start x
+systemctl is-active x
+shutdown -c
+redis-cli GET k
+redis-cli SET k v
+redis-cli PING
+redis-cli CONFIG GET dir
+redis-cli INFO
+kill 1234
+kill -9 1234
+kill -0 1
+kill -l
+umount /mnt/x
+umount /tmp/x
+swapoff /swapfile
+dmsetup ls
+dmsetup status
+echo hi > /proc/self/x
+cat /proc/sysrq-trigger
+cat /proc/sys/kernel/hostname
+wmic os get caption
+bcdedit
+bcdedit /enum
+robocopy a b /e
+robocopy a b
+rpm -e foo
+rpm -qa
+rpm -ivh x.rpm
+init
+telinit q
+ls /proc/sys
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n33=$(printf '%s\n' "$fail33" | grep -c '^OK ')
+if ! printf '%s\n' "$fail33" | grep -q '^BAD\|Traceback' && (( n33 == 186 )); then
+  pass=$((pass+n33)); echo "  ok    p408t git system rules and system-level programs: ask rows, allow controls and one mutation per rule: $n33 cases (23 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408t ($n33 ok): $(printf '%s\n' "$fail33" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
 echo "destructive-guard selftest: ok -- $pass case(s)"
