@@ -235,3 +235,4 @@ scripts/tests/skill-frontmatter-lint-selftest.sh	.
 scripts/tests/skill-impact-selftest.sh	.
 scripts/tests/validate-findings-selftest.sh	.
 scripts/tests/guard-latency-selftest.sh	.
+scripts/tests/guard-latency-counts-selftest.sh	.
