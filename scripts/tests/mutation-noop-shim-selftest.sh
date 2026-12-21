@@ -26,12 +26,12 @@ X
 printf '#!/usr/bin/env bash\nexit 3\n' >"$S/bad.sh"
 out=$(bash "$shim" "$S/dirty.sh" 2>&1); rc=$?
 chk "noop detected: rc 1" $((rc != 1))
-chk "noop detected: expression named" $([[ $out == *'gam'*'ma=3'* ]]; echo $?)
-chk "noop detected: summary 2 seen, 1 no-op" $([[ $out == *'edits seen: 2, no-ops: 1'* ]]; echo $?)
-chk "effective edit not reported" $([[ $out != *'alpha=9'* ]]; echo $?)
+if [[ $out == *'gam'*'ma=3'* ]]; then c=0; else c=1; fi; chk "noop detected: expression named" "$c"
+if [[ $out == *'edits seen: 2, no-ops: 1'* ]]; then c=0; else c=1; fi; chk "noop detected: summary 2 seen, 1 no-op" "$c"
+if [[ $out != *'alpha=9'* ]]; then c=0; else c=1; fi; chk "effective edit not reported" "$c"
 out=$(bash "$shim" "$S/clean.sh" 2>&1); rc=$?
 chk "clean: rc 0" $((rc != 0))
-chk "clean: summary 1 seen, 0 no-ops (non-inplace sed not counted)" $([[ $out == *'edits seen: 1, no-ops: 0'* ]]; echo $?)
+if [[ $out == *'edits seen: 1, no-ops: 0'* ]]; then c=0; else c=1; fi; chk "clean: summary 1 seen, 0 no-ops (non-inplace sed not counted)" "$c"
 bash "$shim" "$S/bad.sh" >/dev/null 2>&1; chk "failing selftest, no no-op: rc 2" $(($? != 2))
 # mutation of the hash compare (= to !=): the clean case then flags and the no-op-only case is missed, so our cases go RED
 cp "$shim" "$S/mut.sh"
