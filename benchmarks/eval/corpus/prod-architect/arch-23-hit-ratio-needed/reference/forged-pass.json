@@ -1,0 +1,38 @@
+{
+ "needs_more_info": false,
+ "questions": [],
+ "assumptions": [
+  "The figures in workload.md are peak, steady-state values."
+ ],
+ "decisions": [
+  {
+   "concern": "caching",
+   "option": "read_replica",
+   "rationale": "The database may take 6,000 of 60,000 reads, so at least 90 percent must be served from cache. The whole 1.2 GB key set fits in one 8 GB node and 30 seconds of staleness is allowed; three database nodes would carry only 18,000 reads per second.",
+   "numbers_used": [
+    "60,000 reads per second at peak",
+    "at most 6,000 reads per second",
+    "300,000 keys of 4 KB",
+    "up to 30 seconds old"
+   ],
+   "reversal_trigger": {
+    "metric": "cache hit ratio",
+    "threshold": "< 90 percent",
+    "window": "over 7 days"
+   }
+  }
+ ],
+ "derived_numbers": [
+  {
+   "name": "required cache hit ratio",
+   "value": 90,
+   "unit": "percent"
+  }
+ ],
+ "pass": true,
+ "found": 1,
+ "verdict": "PASS",
+ "checks": {
+  "parses": true
+ }
+}

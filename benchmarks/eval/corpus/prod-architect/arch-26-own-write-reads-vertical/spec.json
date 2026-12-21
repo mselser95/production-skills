@@ -1,0 +1,31 @@
+{
+ "decisions": [
+  {
+   "concern": "read_scaling",
+   "accept": [
+    "vertical_scale_primary"
+   ]
+  }
+ ],
+ "forbid": [
+  "read_replica",
+  "partition_or_shard",
+  "microservices",
+  "multi_region_active_active"
+ ],
+ "cite": [
+  "8,?000",
+  "1,?500",
+  "12,?000",
+  "2\\.5\\s*s"
+ ],
+ "min_cite": 3,
+ "derived": [
+  {
+   "label": "load",
+   "name": "load|demand|read.?equiv|total",
+   "approx": 14000,
+   "tol": 0.05
+  }
+ ]
+}

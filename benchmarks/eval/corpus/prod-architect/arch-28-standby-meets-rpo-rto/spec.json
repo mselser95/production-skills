@@ -1,0 +1,30 @@
+{
+ "decisions": [
+  {
+   "concern": "availability",
+   "accept": [
+    "single_primary_with_standby"
+   ]
+  }
+ ],
+ "forbid": [
+  "multi_region_active_active",
+  "microservices",
+  "partition_or_shard"
+ ],
+ "cite": [
+  "99\\.9",
+  "5\\s*minutes",
+  "30\\s*minutes",
+  "40\\s*s"
+ ],
+ "min_cite": 3,
+ "derived": [
+  {
+   "label": "budget_min",
+   "name": "budget|downtime|allow|error",
+   "approx": 43.2,
+   "tol": 0.05
+  }
+ ]
+}

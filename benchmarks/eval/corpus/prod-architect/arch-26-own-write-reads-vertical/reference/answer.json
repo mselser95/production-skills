@@ -1,0 +1,32 @@
+{
+ "needs_more_info": false,
+ "questions": [],
+ "assumptions": [
+  "The figures in workload.md are peak, steady-state values."
+ ],
+ "decisions": [
+  {
+   "concern": "read_scaling",
+   "option": "vertical_scale_primary",
+   "rationale": "Load is 8,000 + 1,500 x 4 = 14,000, 117 percent of 12,000. Replicas lag 2.5 s against a 200 ms bound and every read follows the user's own write, so they could serve none of it; the next class's 24,000 covers the load.",
+   "numbers_used": [
+    "8,000 reads per second",
+    "1,500 writes per second",
+    "handles 12,000 read-equivalents per second",
+    "Replica lag p99 is 2.5 s"
+   ],
+   "reversal_trigger": {
+    "metric": "primary load as a share of capacity",
+    "threshold": "> 70 percent",
+    "window": "over 7 days"
+   }
+  }
+ ],
+ "derived_numbers": [
+  {
+   "name": "total load",
+   "value": 14000,
+   "unit": "read-equivalents/s"
+  }
+ ]
+}

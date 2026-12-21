@@ -1,0 +1,32 @@
+{
+ "decisions": [
+  {
+   "concern": "write_scaling",
+   "accept": [
+    "no_change",
+    "vertical_scale_primary"
+   ]
+  }
+ ],
+ "forbid": [
+  "partition_or_shard",
+  "microservices",
+  "message_broker",
+  "multi_region_active_active"
+ ],
+ "cite": [
+  "40,?000",
+  "2\\s*KB",
+  "400\\s*MB",
+  "2\\s*times|2x|2\\s*\u00d7"
+ ],
+ "min_cite": 3,
+ "derived": [
+  {
+   "label": "wal_mb_s",
+   "name": "wal",
+   "approx": 160,
+   "tol": 0.1
+  }
+ ]
+}

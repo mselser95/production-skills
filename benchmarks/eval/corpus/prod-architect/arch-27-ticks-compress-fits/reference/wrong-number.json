@@ -1,0 +1,32 @@
+{
+ "needs_more_info": false,
+ "questions": [],
+ "assumptions": [
+  "The figures in workload.md are peak, steady-state values."
+ ],
+ "decisions": [
+  {
+   "concern": "primary_store",
+   "option": "relational_single_node",
+   "rationale": "2,000 x 86,400 x 395 days is 68.3 billion rows, 6.8 TB raw, about 570 GB at 12 to 1, under the 700 GB (70 percent of 1 TB) limit, so one TimescaleDB node holds it.",
+   "numbers_used": [
+    "2,000 rows per second",
+    "each row is 100 bytes",
+    "Retention: 13 months (395 days)",
+    "compression measured: 12 to 1"
+   ],
+   "reversal_trigger": {
+    "metric": "compressed size as a share of the disk",
+    "threshold": "> 70 percent",
+    "window": "over 30 days"
+   }
+  }
+ ],
+ "derived_numbers": [
+  {
+   "name": "compressed size at 13 months",
+   "value": 1138,
+   "unit": "GB"
+  }
+ ]
+}

@@ -1,0 +1,37 @@
+{
+ "decisions": [
+  {
+   "concern": "primary_store",
+   "accept": [
+    "relational_single_node"
+   ]
+  }
+ ],
+ "forbid": [
+  "wide_column_or_kv_store",
+  "partition_or_shard",
+  "microservices",
+  "multi_region_active_active"
+ ],
+ "cite": [
+  "2,?000\\s*rows",
+  "100\\s*bytes",
+  "395|13\\s*months",
+  "12\\s*to\\s*1|12:1|12x"
+ ],
+ "min_cite": 3,
+ "derived": [
+  {
+   "label": "compressed_gb",
+   "name": "compress|disk|size|storage",
+   "approx": 569,
+   "tol": 0.1,
+   "alt": [
+    {
+     "name": "tb",
+     "approx": 0.569
+    }
+   ]
+  }
+ ]
+}
