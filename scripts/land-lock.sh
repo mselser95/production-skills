@@ -107,7 +107,7 @@ refuse() { refuse_line "$1" "$2"; exit "$1"; }
 on_exit() {
   local rc=$?
   trap - EXIT
-  if [[ -n "$outf" && -f "$outf" ]]; then (( held && rc != 0 )) && [[ "$outcome" == rc=* ]] && dcause=$(classify_cmd_failure); rm -f "$outf"; fi
+  if [[ -n "$outf" && -f "$outf" ]]; then (( held && rc != 0 )) && [[ "$outcome" == rc=* ]] && dcause=$(classify_cmd_failure); rm -f "$outf" "$outf.fo" "$outf.fe" "$outf.lo" "$outf.le"; fi
   if (( held && rc != 0 )) && [[ -z "$cause" && "$outcome" == rc=* ]]; then cause=command-failed; fi
   if (( held )); then do_release "${outcome:-interrupted rc=$rc}"; fi
   exit "$rc"
@@ -272,10 +272,21 @@ while :; do
     fi
   fi
   # The command runs in the background + wait so a signal reaches our trap at once (bash defers traps until a foreground child ends).
-  if [[ -n "$outf" ]]; then "$@" <&0 > >(tee >(scan_cause)) 2> >(tee >(scan_cause) >&2) & else "$@" <&0 & fi
+  # Portable (no /dev/fd, no process substitution): the child writes into two FIFOs; a tee per FIFO forwards live to our stdout / stderr and keeps a private log
+  # (0600) that is scanned for cause words once the command has ended. The logs hold raw output, so they are removed at once and on every exit (line 110).
+  tpo=""; tpe=""
+  if [[ -n "$outf" ]] && (umask 077; mkfifo "$outf.fo" "$outf.fe") 2>/dev/null; then
+    tee "$outf.lo" < "$outf.fo" & tpo=$!
+    tee "$outf.le" < "$outf.fe" >&2 & tpe=$!
+    "$@" <&0 > "$outf.fo" 2> "$outf.fe" &
+  else "$@" <&0 & fi
   child=$!
   wait "$child"; rc=$?
-  sz=-1; same=0; for _ in $(seq 1 40); do n=$(wc -c < "$outf" 2>/dev/null | tr -d ' '); if [[ "$n" == "$sz" ]]; then same=$((same + 1)); (( same >= 3 )) && break; else same=0; fi; sz=$n; sleep 0.1; done   # let the tees drain
+  if [[ -n "$tpo" ]]; then
+    wait "$tpo" "$tpe" 2>/dev/null   # let the tees drain
+    scan_cause < "$outf.lo"; scan_cause < "$outf.le"
+    rm -f "$outf.fo" "$outf.fe" "$outf.lo" "$outf.le"
+  fi
   outcome="rc=$rc"
   exit "$rc"
 done
