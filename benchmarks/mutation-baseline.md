@@ -211,3 +211,4 @@ master CI evidence (per-shard results.tsv) when it does.
 | `guard-latency-selftest.sh` | 4 |
 | `guard-metamorphic-selftest.sh` | 156 |
 | `secret-recall-bench-selftest.sh` | 18 |
+| `guard-noise-selftest.sh` | 5 |
