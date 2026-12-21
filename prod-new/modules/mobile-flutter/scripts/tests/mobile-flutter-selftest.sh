@@ -447,6 +447,41 @@ if want "work-dir accepts a directory under .cache"; then
   rm -rf "$FIX/$A/.cache"
   [ "$rc" = 0 ] && ok || bad "work-dir" "a valid directory gave rc=$rc"
 fi
+# MUTATION CASES: one planted change per COPY of the check; the key fixture must go RED (the real check refuses it, the mutated copy accepts it).
+# A mutation whose anchor is not found exactly once (in the check or in the fixture file), or that leaves the copy identical, FAILS loudly (no MUTATION-RED line).
+mutant() { # mutant <name> <check old> <check new> <fixture file under the module> <fixture old> <fixture new>
+  want "mutation $1" || return 0
+  local d="$W/mut-$1" real=0 mut=0
+  rm -rf "$d"; mkdir -p "$d/scripts" "$d/fix"
+  cp "$(dirname "$CHECK")"/*.py "$d/scripts/"; cp -R "$FIX/." "$d/fix/"
+  if ! OLD="$2" NEW="$3" F="$d/scripts/mobile_flutter_check.py" python3 -I -c '
+import os,sys
+f=os.environ["F"]; s=open(f).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+t=s.replace(o,os.environ["NEW"])
+if t==s: sys.exit(3)
+open(f,"w").write(t)' || ! OLD="$5" NEW="$6" F="$d/fix/$4" python3 -I -c '
+import os,sys
+f=os.environ["F"]; s=open(f).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+t=s.replace(o,os.environ["NEW"])
+if t==s: sys.exit(3)
+open(f,"w").write(t)'; then
+    bad "mutation $1" "anchor not found exactly once (or the mutant is identical to the original)"; return 0
+  fi
+  bash "$CHECK" "$d/fix/$V" >/dev/null 2>&1 || real=1
+  python3 -I -B "$d/scripts/mobile_flutter_check.py" "$d/fix/$V" >/dev/null 2>&1 && mut=1
+  rm -rf "$d"
+  if [ $real -eq 1 ] && [ $mut -eq 1 ]; then ok; echo "MUTATION-RED: $1"; else bad "mutation $1 not RED" "real refuses=$real, mutant accepts=$mut"; fi
+}
+# 1. the dependency_overrides refusal dropped -> a pubspec that overrides a pinned dependency would pass the manifest rule
+mutant overrides-allowed 'if "dependency_overrides" in text:' 'if False:' $PS 'publish_to: none' 'publish_to: none
+dependency_overrides:
+  http: 1.6.0'
+# 2. the cleartext-must-be-off test dropped -> a manifest that never says usesCleartextTraffic="false" would pass
+mutant cleartext-off-not-required 'if not re.search(r'"'"'android:usesCleartextTraffic\s*=\s*"false"'"'"', man):' 'if False:' $A/android/app/src/main/AndroidManifest.xml 'android:usesCleartextTraffic="false"' ''
+# 3. the no-backup test dropped -> a manifest that allows backup would pass
+mutant backup-off-not-required 'if not re.search(r'"'"'android:allowBackup\s*=\s*"false"'"'"', man):' 'if False:' $A/android/app/src/main/AndroidManifest.xml 'android:allowBackup="false"' 'android:allowBackup="true"'
 # the count hook is this run: a nested COUNT_ONLY run (it executes no case) must report as many cases as this run counts as ok. The meta-case
 # below is registered like every other (want), so the hook COUNTS it too: hook == run, with no "minus one".
 if want "selftest-count: the count hook equals this run, every case reported once"; then

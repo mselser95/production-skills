@@ -145,9 +145,9 @@ master CI evidence (per-shard results.tsv) when it does.
 | `module-rules-test-selftest.sh` | 50 |
 | `monorepo-assembly-selftest.sh` | 249 |
 | `monorepo-root-ci-selftest.sh` | 211 |
-| `monorepo-root-ci-b-selftest.sh` | 211 |
+| `monorepo-root-ci-b-selftest.sh` | 213 |
 | `monorepo-root-lock-tamper-selftest.sh` | 7 |
-| `monorepo-root-matrix-selftest.sh` | 214 |
+| `monorepo-root-matrix-selftest.sh` | 216 |
 | `monorepo-root-rules-selftest.sh` | 293 |
 | `monorepo-root-tail-selftest.sh` | 239 |
 | `mutation-baseline-selftest.sh` | 77 |
@@ -191,8 +191,8 @@ master CI evidence (per-shard results.tsv) when it does.
 | `sqlite-a-selftest.sh` | 13 |
 | `sqlite-b-selftest.sh` | 68 |
 | `sqlite-c-selftest.sh` | 56 |
-| `mongo-a-selftest.sh` | 507 |
-| `mongo-b-selftest.sh` | 451 |
+| `mongo-a-selftest.sh` | 510 |
+| `mongo-b-selftest.sh` | 454 |
 | `db-observability-selftest.sh` | 672 |
 | `db-outbox-selftest.sh` | 348 |
 | `db-pin-check-selftest.sh` | 148 |
