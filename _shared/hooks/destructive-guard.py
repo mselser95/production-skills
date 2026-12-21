@@ -1341,6 +1341,14 @@ def strips_all_access(mode):
 OS_TREES = ("/etc", "/usr", "/lib", "/lib32", "/lib64", "/libexec", "/bin", "/sbin", "/boot", "/System", "/Library", "/private/etc")
 
 
+def dotdot_glob(c):
+    """p408u2: a path component that may expand to `..`: it starts with `[`, or with `.` followed by nothing, `.` or a glob / expansion character, and holds a glob or expansion character (`*?[$` or a backtick).
+    Not evaluated (fnmatch does not model shell brackets): `.[^a]`, `.[[:punct:]]`, `.$X?`, `.?`. A `.x*` or `.a?` needs a literal second character and cannot be `..`."""
+    if not any(x in c for x in "*?[$`"):
+        return False
+    return c[:1] == "[" or (c[:1] == "." and (c[1:2] == "" or c[1:2] == "." or c[1:2] in NONLIT))
+
+
 def system_operand(t, trees=None, remote=False, lenient_rel=False, lenient_exp=False):
     """p408s3: why the operand `t` may name a system path (SYSTEM_TREES, the set mv / cp judge, or `trees`; scratch trees exempt), or None. Blunt and fail closed:
     a word that STARTS with an expansion (`$D/x`, `"$P"`, `` `cmd` ``, `~user`), on the remote side too, is unreadable: ask (`lenient_exp`: the caller creates, not replaces, and does not ask);
@@ -1358,6 +1366,9 @@ def system_operand(t, trees=None, remote=False, lenient_rel=False, lenient_exp=F
         return "%s holds a brace list or extglob: the names it expands to are not known" % t
     cut = next((k for k, c in enumerate(e) if c in NONLIT), None)
     if cut is not None and any(c[:1] in (".", "[") and any(x in c for x in "*?[") and fnmatch.fnmatchcase("..", c) for c in e[e.rfind("/", 0, cut) + 1:].split("/")):  # p408u: a glob component that can match `..` (`.?`, `.[.]`, `.*`) climbs like a literal one
+        return "%s climbs with a glob that can match `..` after a run-time expansion or pattern: the path it reaches is not known" % t
+    if cut is not None and any(dotdot_glob(c) and not fnmatch.fnmatchcase("..", c) for c in e[e.rfind("/", 0, cut) + 1:].split("/")):  # p408u2: the same, for what fnmatch does not model (`.[^a]`, `.[[:punct:]]`, `.$X?`): blunt, never evaluated
+        return "%s climbs with a glob or expansion that may be `..` after a run-time expansion or pattern: the path it reaches is not known" % t
         return "%s climbs with a glob that can match `..` after a run-time expansion or pattern: the path it reaches is not known" % t
     if cut is not None and ".." in e[e.rfind("/", 0, cut) + 1:].split("/"):  # p408s4: a `..` in the part the cut discards (`/tmp/$X/../../etc`) climbs out of the literal prefix: ask, ahead of the remote and scratch branches
         return "%s climbs with `..` after a run-time expansion or pattern: the path it reaches is not known" % t
@@ -1622,6 +1633,11 @@ def check_rsync(args):
     if _odd is not None and not ro:  # p408u: the dry-run exemption holds only when the whole option line parsed (an option not understood may be anything)
         dry = False
     if dry:  # p408s4: a real `n` flag letter or a standalone --dry-run, not an `n` that is an option value
+        for w in ([] if ro else _writes):  # p408u2: a dry run still WRITES --log-file / --write-batch / --backup-dir ...: each written value gets the system-path check before the exemption holds
+            rp = remote_dest_path(w)
+            why = system_operand(w if rp is None else rp, remote=rp is not None)
+            if why:
+                return R("rsync onto %s (%s)" % (w, why), "found-copy-system", "found", "rsync", w)
         return None
     for lf in sorted(longs):
         if lf.startswith("--del") or lf in ("--remove-source-files", "--remove-sent-files"):

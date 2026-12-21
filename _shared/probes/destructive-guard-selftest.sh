@@ -3365,6 +3365,63 @@ if ! printf '%s\n' "$fail39" | grep -q '^BAD\|Traceback' && (( n39 == 26 )); the
   pass=$((pass+n39)); echo "  ok    p408u review of p408s: a lone ln operand judged raw (glob / brace / expansion asks), rsync dry-run only when every option parsed (+ --log-format), a glob that matches .. after the cut asks"
 else bad=$((bad+1)); echo "  FAIL  p408u ($n39 ok): $(printf '%s\n' "$fail39" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
+# p408u2: review of p408u (d9b0b0c3), each silent before the fix. (1) the `..`-via-glob check used fnmatch, which does not model shell brackets: `/tmp/.[^a]/etc/passwd`, `.[[:punct:]]`, `.$X?`
+# slipped: any component after the cut that starts with `[` or with `.` + a glob / expansion character and holds a glob / expansion character asks (not evaluated). (2) the rsync dry-run exemption returned
+# before the writing options were judged: a dry run still WRITES --log-file / --write-batch / --backup-dir, so each written value is judged with the system-path check first.
+fail40=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1], sys.argv[2]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg40_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg40_m%d" % k[0])
+muts = [
+    ([('any(dotdot_glob(c) and not fnmatch', 'any(False and not fnmatch')], ["chmod 000 /tmp/.[^a]/etc/passwd", "chmod 000 /tmp/.[[:punct:]]/etc/passwd", "chmod 000 /tmp/.$X?/etc/passwd"]),
+    ([('        for w in ([] if ro else _writes):  # p408u2', '        for w in []:  # p408u2')], ["rsync -n --log-file=/etc/x a/ b/", "rsync --dry-run --log-file /etc/x a/ b/", "rsync -n --write-batch=/etc/x a/ b/", "rsync -n --backup-dir=/etc a/ b/"]),
+]
+for pairs, cmds in muts:
+    m = mutant(*pairs)
+    n = sum(1 for c in cmds if m.decide(c, P) is None)
+    print("%s mutation %s turns %d of %d row(s) silent" % ("OK" if n == len(cmds) else "BAD", pairs[0][0].strip()[:40], n, len(cmds)))
+asks = r"""
+chmod 000 /tmp/.[^a]/etc/passwd
+chmod 000 /tmp/.[[:punct:]]/etc/passwd
+chmod 000 /tmp/.$X?/etc/passwd
+chmod 000 /tmp/[.]?/etc/passwd
+rsync -n --log-file=/etc/x a/ b/
+rsync --dry-run --log-file /etc/x a/ b/
+rsync -n --write-batch=/etc/x a/ b/
+rsync -n --backup-dir=/etc a/ b/
+""".strip().split("\n")
+allows = r"""
+chmod 644 ./.config/x
+rsync -n -a src/ dst/
+rsync -n --log-file=./rsync.log a/ b/
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n40=$(printf '%s\n' "$fail40" | grep -c '^OK ')
+if ! printf '%s\n' "$fail40" | grep -q '^BAD\|Traceback' && (( n40 == 13 )); then
+  pass=$((pass+n40)); echo "  ok    p408u2 review of p408u: a component that may be .. (bracket, class, expansion) asks, rsync judges its written values before the dry-run exemption"
+else bad=$((bad+1)); echo "  FAIL  p408u2 ($n40 ok): $(printf '%s\n' "$fail40" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
 echo "destructive-guard selftest: ok -- $pass case(s)"
