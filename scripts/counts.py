@@ -20,6 +20,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 
 REGION = re.compile(r"<!-- counts:([A-Za-z0-9_.-]+) -->(.*?)<!-- /counts -->", re.S)
 
@@ -97,6 +98,39 @@ def compute(root):
     return c
 
 
+def safe_write(path, data, root):
+    """Write data to path atomically (temp in the same directory + os.replace), keeping the file mode.
+    Refuses (OSError) when path or any directory above it inside root is a symlink (CWE-59)."""
+    path = os.path.abspath(path)
+    root = os.path.abspath(root)
+    rel = os.path.relpath(path, root)
+    cur = root
+    parts = [] if rel.startswith("..") else rel.split(os.sep)
+    for part in parts:
+        cur = os.path.join(cur, part)
+        if os.path.islink(cur):
+            raise OSError("refusing to write: %s is a symlink (CWE-59)" % os.path.relpath(cur, root))
+    if os.path.islink(path):
+        raise OSError("refusing to write: %s is a symlink (CWE-59)" % path)
+    d = os.path.dirname(path)
+    try:
+        mode = os.stat(path).st_mode & 0o7777
+    except FileNotFoundError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=os.path.basename(path) + ".")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(data)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def render_json(c):
     return json.dumps(c, indent=2, sort_keys=True) + "\n"
 
@@ -165,12 +199,14 @@ def main(argv):
             print("counts: " + p, file=sys.stderr)
         return 1
     new = REGION.sub(lambda m: "<!-- counts:%s -->%d<!-- /counts -->" % (m.group(1), counts[m.group(1)]), text)
-    if new != text:
-        with open(readme, "w", encoding="utf-8") as fh:
-            fh.write(new)
-    os.makedirs(os.path.dirname(jpath), exist_ok=True)
-    with open(jpath, "w", encoding="utf-8") as fh:
-        fh.write(want_json)
+    try:
+        if new != text:
+            safe_write(readme, new, root)
+        os.makedirs(os.path.dirname(jpath), exist_ok=True)
+        safe_write(jpath, want_json, root)
+    except OSError as e:
+        print("counts: cannot write: %s" % e, file=sys.stderr)
+        return 2
     print("counts: wrote %d region(s) and %s" % (len(regions), os.path.relpath(jpath, root)))
     return 0
 
