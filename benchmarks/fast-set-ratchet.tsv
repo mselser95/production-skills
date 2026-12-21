@@ -1,0 +1,2 @@
+# Fast-set ratchet (R46): seconds<TAB>reason. The sum of fast-set-weights.tsv may not rise above it; delete the row once the sum is back within the budget.
+74.4	p703 merge: six gates added to the fast set after the p569 weights were measured; their rows are LOCAL macOS timings, not CI medians; refresh from CI and delete this row

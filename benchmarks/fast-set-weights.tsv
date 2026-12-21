@@ -35,3 +35,10 @@ template-version	1.2
 gap-report-consistent	0.1
 template-workflow-pins	0.1
 tool-pins-fresh	0.1
+# LOCAL, NOT CI (p703 merge): the six rows below had no CI sample when v15 was assembled; seconds measured once on a loaded macOS host, rounded UP. Replace with the CI cache-miss median (make weights-from-ci) once master has run these gates.
+mutation-sanity	19.0
+registry-tsv	0.8
+bash4-scan	9.0
+pinned-tool-lint	17.2
+case-count-coverage	0.2
+mutation-proof	4.1

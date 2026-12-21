@@ -93,6 +93,8 @@ master CI evidence (per-shard results.tsv) when it does.
 | `prepush-guard-selftest.sh` | 106 |
 | `pinned-tool-lint-selftest.sh` | 206 |
 | `prepush-blind-suite-selftest.sh` | 2 |
+| `prepush-blind-property-selftest.sh` | 2 |
+| `prepush-blind-property2-selftest.sh` | 2 |
 | `prepush-summary-selftest.sh` | 18 |
 | `prepull-pinned-images-selftest.sh` | 13 |
 | `pull-pinned-image-selftest.sh` | 20 |

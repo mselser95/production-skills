@@ -52,7 +52,18 @@ SPEC = {
     "gate-hygiene-ratchet.tsv": dict(cols=4, kinds=["path", "word", "hex12", "nonempty"]),
     # pinned-tool-allow.tsv: file, tool, reason[, count[, code-line cap[, 12-hex code hash]]] (pinned-tool-lint.sh; empty optional cells allowed).
     "pinned-tool-allow.tsv": dict(cols=(3, 6), kinds=["path", "word", "nonempty", "optint", "optint", "opthex12"]),
+    # Arrive from other trains (p703 reconcile): suite<TAB>kind<TAB>reason exemptions, a baseline, free-seconds and the papers ledger.
+    "case-count-exempt.tsv": dict(cols=3, kinds=["path", "word", "nonempty"]),
+    "mutation-proof-exempt.tsv": dict(cols=3, kinds=["path", "word", "nonempty"]),
+    "mutation-proof-notreal.tsv": dict(cols=2, kinds=["path", "nonempty"]),
+    "guard-latency-baseline.tsv": dict(cols=2, kinds=["any", "any"]),
+    "papers.tsv": dict(cols=8, kinds=["any"] * 8),
+    "mutation-free-secs.tsv": dict(cols=(1, None), kinds=["any"]),
     "registry-tsv-debt.tsv": dict(cols=3, kinds=["any", "any", "any"]),
+    # fast-set-weights.tsv (R46): gate<TAB>seconds.
+    "fast-set-weights.tsv": dict(cols=2, kinds=["any", "num"]),
+    # fast-set-ratchet.tsv (R46): seconds<TAB>reason (one row; absent while the sum is within budget).
+    "fast-set-ratchet.tsv": dict(cols=2, kinds=["num", "nonempty"]),
 }
 NOT_PATH = re.compile(r"^(\.|@git|@warm-go|@owner|@refs|\*|tool:.*|probe:.*)$")
 NUM = re.compile(r"^-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$")
