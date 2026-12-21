@@ -4124,13 +4124,13 @@ echo b >> /tmp/$X/../../proc/sysrq-trigger
 echo b >> /var/$Y/../../sys/power/state
 echo x >> /tmp/$X/../../etc/hosts
 echo 1 >> /var/$Y/sys/power/x
+echo b >> $D/$E/x  # p408v: moved back from the allows (p408t6 deleted the check)
 cd /proc && echo b >> "$T"
 cd /sys && echo mem >> $T
 cd "$D" && echo b >> *
 cd "$D" && echo b >> "$T"
 """.strip().split("\n")
 allows = r"""
-echo b >> $D/$E/x
 echo x >> "$GITHUB_OUTPUT"
 echo x >> $X
 echo x >> ${X}
@@ -4267,6 +4267,8 @@ for pairs, cmds in muts:
     n = sum(1 for cwd, c in cmds if m.decide(c, cwd) is None)
     print("%s mutation %s turns %d of %d row(s) silent" % ("OK" if n == len(cmds) else "BAD", pairs[0][1][:44].strip().replace("\n", " "), n, len(cmds)))
 asks = [(P, c) for c in r"""
+echo x >> /tmp/$X/$Y/out.log
+echo x >> /tmp/${X}/${Y}
 echo b >> /tmp/$X/proc/sys${E}rq-trigger
 echo b >> ~root/../proc/sysrq-trigger
 echo b >> ~+/x
@@ -4308,8 +4310,6 @@ echo x >> $X
 echo x >> ${X}
 echo x >> "${X}"
 echo x >> /tmp/$X/out.log
-echo x >> /tmp/$X/$Y/out.log
-echo x >> /tmp/${X}/${Y}
 echo x >> $X/out.log
 echo x >> ./$X/out.log
 echo x >> ./logs/$X
@@ -4327,6 +4327,88 @@ if ! printf '%s\n' "$fail48" | grep -q '^BAD\|Traceback' && (( n48 == 65 )); the
   pass=$((pass+n48)); echo "  ok    p408t6 blunt allowlist for a run-time >> target: bare variable or safe literal prefix + literal / plain-variable components, tilde / glob / operator / mixed ask: $n48 cases (10 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408t6 ($n48 ok): $(printf '%s\n' "$fail48" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
+
+# p408v: the two allowlists agree (redirect targets of p408t6, path operands `blunt_operand` of p408u3/u4). (a) the check p408t6 deleted is back: a second variable component of a `>>` target
+# (`$D/$E/x`, `/tmp/$X/$Y`) asks; (b) / (c) a component with an expansion that is not one plain variable, and a glob / brace after a variable, ask in BOTH (the loops of p408u4 and p408t6, pinned
+# together here); (d) a literal assignment made through export / declare / readonly / local is recorded in the env map `X=v` uses, so it is judged by value; (e) a variable the SAME command line assigns at
+# run time from something the guard cannot read (`X=$(cmd)`, a backtick, `read X`, `for X in`, `printf -v X`) is unknown and hostile in a path with more than one component, ask in BOTH rules; an environment
+# variable no assignment of the line touches (`/tmp/$X/y`) and a literal assignment (`X=build`) stay as they were.
+fail49=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1], sys.argv[2]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg49_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg49_m%d" % k[0])
+RT = ('    rt = CTX.get("rt")\n    if not rt or len(comps) < 2:', '    rt = None\n    if not rt or len(comps) < 2:')
+# (mutation, rows that must turn SILENT, rows that must turn ASK)
+muts = [
+    ([RT], ["X=$(printf ../etc); chmod 000 /tmp/$X/passwd", "X=$(printf ../etc/passwd); chmod 000 /tmp/$X", "read X; chmod 000 /tmp/$X/passwd", "for X in ../etc; do chmod 000 /tmp/$X/passwd; done",
+            "X=$(cat f); echo x >> /tmp/$X/out.log", "read -r X; echo x >> /tmp/$X/out.log"], []),
+    ([('    if sum(1 for c in comps if BARE_VAR.fullmatch(c)) > 1:', '    if False:')], ["echo x >> $D/$E/x", "echo x >> /tmp/$X/$Y/out.log", "echo x >> /tmp/${X}/${Y}"], []),
+    ([('    track_assignments(seg, env)\n\n\n_DECL_WORDS', '    pass\n\n\n_DECL_WORDS')], [], ["export D=/tmp/build; chmod 644 $D/x", "declare D=/tmp/build; chmod 644 $D/x", "readonly D=/tmp/build; chmod 644 $D/x", "local D=/tmp/build; chmod 644 $D/x"]),
+]
+for pairs, silent, asked in muts:
+    m = mutant(*pairs)
+    n = sum(1 for c in silent if m.decide(c, P) is None) + sum(1 for c in asked if m.decide(c, P) is not None)
+    print("%s mutation %s turns %d of %d row(s)" % ("OK" if n == len(silent) + len(asked) else "BAD", pairs[0][0].strip()[:40].replace("\n", " "), n, len(silent) + len(asked)))
+asks = r"""
+X=$(printf ../etc); chmod 000 /tmp/$X/passwd
+X=$(printf ../etc/passwd); chmod 000 /tmp/$X
+read X; chmod 000 /tmp/$X/passwd
+for X in ../etc; do chmod 000 /tmp/$X/passwd; done
+X=`cat f`; echo b >> /tmp/$X/sysrq-trigger
+X=$(cat f); echo x >> /tmp/$X/out.log
+read -r X; echo x >> /tmp/$X/out.log
+printf -v X ../etc; chmod 000 /tmp/$X/passwd
+echo x >> $D/$E/x
+echo x >> /tmp/$X/$Y/out.log
+echo x >> /tmp/${X}/${Y}
+chmod 000 /tmp/$X/e*/passwd
+echo x >> /tmp/$X/e*/out.log
+echo x >> /tmp/$X/{a,b}/out.log
+chmod 000 /tmp/$E*/etc/passwd
+echo x >> /tmp/$E*/out.log
+export D=/etc; chmod 000 $D/passwd
+declare D=/etc; chmod 000 $D/passwd
+readonly D=/etc; chmod 000 $D/passwd
+local D=/etc; chmod 000 $D/passwd
+export -x D=/etc; chmod 000 $D/passwd
+""".strip().split("\n")
+allows = r"""
+chmod 644 /tmp/$X/y
+echo hi >> /tmp/$X/y
+X=build; chmod 644 /tmp/$X/y
+X=build; echo hi >> /tmp/$X/y
+export D=/tmp/build; chmod 644 $D/x
+declare D=/tmp/build; chmod 644 $D/x
+readonly D=/tmp/build; chmod 644 $D/x
+local D=/tmp/build; chmod 644 $D/x
+X=$(date); chmod 644 /tmp/y
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n49=$(printf '%s\n' "$fail49" | grep -c '^OK ')
+if ! printf '%s\n' "$fail49" | grep -q '^BAD\|Traceback' && (( n49 == 33 )); then
+  pass=$((pass+n49)); echo "  ok    p408v one rule for both allowlists: a second variable, a run-time-assigned variable and an export / declare / readonly / local literal: $n49 cases"
+else bad=$((bad+1)); echo "  FAIL  p408v ($n49 ok): $(printf '%s\n' "$fail49" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi

@@ -534,6 +534,67 @@ REBINDERS = {"export", "declare", "local", "readonly", "typeset", "read", "mapfi
 
 
 def forget_rebound(seg, env):
+    """p408v: the old pops (`_forget_rebound`), then what the segment assigns is recorded again (literals in the env map, run-time ones in CTX["rt"])."""
+    _forget_rebound(seg, env)
+    track_assignments(seg, env)
+
+
+_DECL_WORDS = frozenset(("export", "declare", "typeset", "readonly", "local"))
+
+
+def track_assignments(seg, env):
+    """p408v: (1) a literal assignment made through `export` / `declare` / `typeset` / `readonly` / `local` is recorded in the same env map as a plain `X=v` (forget_rebound popped it before), so
+    `export D=/etc; chmod 000 $D/passwd` is judged by value. (2) CTX["rt"]: the names this command line assigns from something the guard cannot read (a `$` or a backtick in the value, `read`, `mapfile`,
+    `getopts`, `for` / `select`, `printf -v`); a literal assignment takes the name out again."""
+    rt = CTX.setdefault("rt", set())
+    words = [t for t in seg if isinstance(t, str)]
+    lead = 0
+    while lead < len(words) and ASSIGN_PLAIN_RE.match(words[lead]):
+        name, _, val = words[lead].partition("=")
+        if val and "$" not in val and "`" not in val:
+            rt.discard(name)
+        elif val:
+            rt.add(name)
+        lead += 1
+    rest = words[lead:]
+    if not rest:
+        return
+    head = base(rest[0])
+    if head in _DECL_WORDS:
+        for t in rest[1:]:
+            m = ASSIGN_PLAIN_RE.match(t)
+            if not m:
+                continue
+            name, _, val = t.partition("=")
+            if val and "$" not in val and "`" not in val and not val.startswith("("):
+                env[name] = val
+                rt.discard(name)
+            else:
+                env.pop(name, None)
+                if val:
+                    rt.add(name)
+    elif head in ("for", "select") and len(rest) > 1:
+        rt.add(rest[1])
+    elif head in ("read", "mapfile", "readarray", "getopts"):
+        skip = False
+        names = []
+        for t in rest[1:]:
+            if skip:
+                skip = False
+            elif t in ("-p", "-u", "-n", "-N", "-d", "-t", "-C", "-c", "-s", "-O"):
+                skip = True
+            elif not t.startswith("-"):
+                names.append(t)
+        if head == "getopts":
+            names = names[1:2]
+        rt.update(n for n in names if re.fullmatch(r"[A-Za-z_]\w*", n))
+        if head == "read" and not names:
+            rt.add("REPLY")
+    elif head == "printf" and "-v" in rest[1:-1]:
+        rt.add(rest[rest.index("-v") + 1])
+
+
+def _forget_rebound(seg, env):
     """A variable rebound by means the guard cannot read (export / declare / local / readonly / typeset / read /
     mapfile / for / select / getopts / printf -v / let / unset, a `${X:=v}`, an eval or a sourced file) must not
     keep its old literal: pop every name such a segment mentions (all of them after an eval or a source), so a
@@ -1359,6 +1420,20 @@ _PLAIN_VAR = re.compile(r"\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})")
 _EXPANSIVE = "$`"
 
 
+def runtime_assigned_why(comps):
+    """p408v: ONE rule for both path judges (operands: blunt_operand; `>>` targets: _runtime_append_asks). A plain variable that is a component of a path with more than one component and
+    that the SAME command line assigned at run time from something the guard cannot read (`X=$(cmd)`, a backtick, `read X`, `for X in ...`, `printf -v X`) may hold `../etc` or a whole path:
+    unknown and hostile, so ask. An environment variable no assignment of the line touches stays lenient, and a literal assignment is resolved by value before this runs."""
+    rt = CTX.get("rt")
+    if not rt or len(comps) < 2:
+        return None
+    for c in comps:
+        m = re.fullmatch(r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})", c)
+        if m and (m.group(1) or m.group(2)) in rt:
+            return "the variable %s was assigned at run time by this command line: what it holds (a `..`, a whole path) is not known" % c
+    return None
+
+
 def blunt_operand(e, trees, remote=False):
     """p408u3: ONE allowlist for a path operand with anything run-time in it (no modelling of what a variable may hold). Judged leniently ONLY if (a) fully literal (the caller's own check),
     (b) one bare plain variable as the whole word, or (c) a literal prefix, then components that are each fully literal without `..` or a single plain `$NAME` / `${NAME}`; a plain variable
@@ -1367,6 +1442,9 @@ def blunt_operand(e, trees, remote=False):
     if not any(c in e for c in _EXPANSIVE):
         return None
     comps = [c for c in e.split("/")]
+    why_rt = runtime_assigned_why(comps)  # p408v
+    if why_rt:
+        return why_rt
     kinds = []
     for c in comps:
         if c == "":
@@ -2481,6 +2559,10 @@ def _runtime_append_asks(e):
     if not cwd and (CTX.get("kcd") or CTX.get("kcd_any")) and not absolute:  # after a cd the guard cannot read: a relative or expansion-led target asks
         return True
     comps = e.split("/")
+    if runtime_assigned_why(comps):  # p408v: the same rule as the operands
+        return True
+    if sum(1 for c in comps if BARE_VAR.fullmatch(c)) > 1:  # p408v: a second variable component (`$D/$E/x`, `/tmp/$D/$E`) may be anything: ask, as the operands do (the glob / expansion rules are the loop below)
+        return True
     if cwd and BARE_VAR.fullmatch(comps[0]) and _cwd_in_kernel_tree(cwd):  # a known cwd inside /proc or /sys: an expansion-led target is a kernel file whatever it expands to
         return True
     if BARE_VAR.fullmatch(e):
@@ -4587,6 +4669,7 @@ def analyze(text, cwd, depth=0):
             return R("command could not be parsed", "unparsed-quote", "unparsed", "an unbalanced quote or a trailing backslash")
         unparsed = True
     env = {}
+    CTX["rt"] = set()  # p408v: names this command line assigned at run time
     hd_delims = heredoc_delims(body)
     pending_stdin = whole_stdin
     db_gate = False
