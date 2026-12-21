@@ -200,6 +200,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `write-mask-check-selftest.sh` | 51 |
 | `yaml-missing-selftest.sh` | 7 |
 | `zizmor-check-selftest.sh` | 10 |
+| `zizmor-venv-safety-selftest.sh` | 30 |
 | `host-probe-selftest.sh` | 11 |
 | `sqlite-a-selftest.sh` | 13 |
 | `sqlite-b-selftest.sh` | 68 |

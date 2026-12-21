@@ -11,10 +11,13 @@
 # rewrites that file with exactly the findings the main baseline does not accept). Offline runs ignore that file.
 # PATH default: .github/workflows prod-new/template/.github/workflows (workflow files, relative to the repo root).
 # Pin: ci/zizmor-requirements.txt (version + sha256 of the wheels). The binary is `$ZIZMOR` if set, else `zizmor` on PATH IF it is the
-# pinned version, else a venv under $ZIZMOR_VENV (default ${TMPDIR:-/tmp}/zizmor-venv-<version>) built with pip --require-hashes.
+# pinned version, else a venv under $ZIZMOR_VENV (default ${XDG_CACHE_HOME:-$HOME/.cache}/production-skills/zizmor-venv-<version>, 0700, refused if a symlink / foreign-owned / group- or world-writable) built with pip --require-hashes.
 # Persona `regular` (minimal false positives); inline `zizmor: ignore` comments are NOT honoured (--no-ignores): the baseline is the one
 # place a finding is accepted. Fingerprint = ident, file, annotation, first line of the flagged text (no line numbers: they drift);
 # a fingerprint may occur at most as often as its baseline count. A baseline row with no finding is a NOTE (the fix landed: drop the row).
+# A relative $XDG_CACHE_HOME / $ZIZMOR_VENV / $HOME-less run is REFUSED (exit 2): the script cd's to the repo root, so a relative path would
+# be checked against one dir and executed from another. The base dir (XDG_CACHE_HOME or ~/.cache) is refused when it is a symlink.
+# RESIDUAL (out of scope by threat model): same-uid tampering of the venv's contents -- a process running as you can already replace this script.
 # Exit 0 clean | 1 new finding, or nothing analysed | 2 usage / tool unavailable.
 # provenance: candidate (ttl 2027-06-30) -- pinning: false
 set -uo pipefail
@@ -27,7 +30,7 @@ while [[ $# -gt 0 ]]; do
     --update) update=1; shift ;;
     --online) online=1; shift ;;
     --online-baseline) online_baseline="${2:?--online-baseline FILE}"; shift 2 ;;
-    -h|--help) sed -n 2,19p "$0"; exit 0 ;;
+    -h|--help) sed -n 2,22p "$0"; exit 0 ;;
     -*) echo "zizmor-check: unknown flag $1" >&2; exit 2 ;;
     *) paths+=("$1"); shift ;;
   esac
@@ -44,10 +47,37 @@ if [[ -n "$bin" ]] && [[ "$("$bin" --version 2>/dev/null)" != "zizmor $want" ]];
   bin=""
 fi
 if [[ -z "$bin" ]]; then
-  venv="${ZIZMOR_VENV:-${TMPDIR:-/tmp}/zizmor-venv-$want}"
+  # The venv is EXECUTED, so it lives in a per-user dir nobody else can write (a predictable /tmp name was a planted-dir/symlink
+  # code-execution hole). Default ${XDG_CACHE_HOME:-$HOME/.cache}/production-skills/zizmor-venv-<version>; $ZIZMOR_VENV overrides, and
+  # the same checks apply: the venv dir and its parent must not be symlinks, must be ours, and not group/world writable.
+  if [[ -n "${ZIZMOR_VENV:-}" ]]; then
+    venv="$ZIZMOR_VENV"; base=""
+    [[ "$venv" == /* ]] || { echo "zizmor-check: ZIZMOR_VENV must be an absolute path (got '$venv')" >&2; exit 2; }
+  else
+    base="${XDG_CACHE_HOME:-}"
+    if [[ -z "$base" ]]; then
+      [[ -n "${HOME:-}" ]] || { echo "zizmor-check: HOME unset (and no XDG_CACHE_HOME / ZIZMOR_VENV)" >&2; exit 2; }
+      base="$HOME/.cache"
+    fi
+    [[ "$base" == /* ]] || { echo "zizmor-check: the cache base '$base' must be an absolute path (a relative XDG_CACHE_HOME is invalid)" >&2; exit 2; }
+    # the base dir itself is not ours to create or fix, but it must not be a symlink we would then follow into the venv
+    if [[ -L "$base" ]]; then echo "zizmor-check: refusing $base: it is a symlink" >&2; exit 2; fi
+    venv="$base/production-skills/zizmor-venv-$want"
+  fi
+  vparent=$(dirname "$venv")
+  if [[ ! -e "$vparent" && ! -L "$vparent" ]]; then (umask 077 && mkdir -p "$vparent") || { echo "zizmor-check: cannot create $vparent" >&2; exit 2; }; fi
+  for d in "$vparent" "$venv"; do
+    [[ -e "$d" || -L "$d" ]] || continue
+    if [[ -L "$d" ]]; then echo "zizmor-check: refusing $d: it is a symlink" >&2; exit 2; fi
+    [[ -d "$d" ]] || { echo "zizmor-check: refusing $d: not a directory" >&2; exit 2; }
+    st=$(stat -c '%u %a' "$d" 2>/dev/null || stat -f '%u %Lp' "$d" 2>/dev/null) || { echo "zizmor-check: cannot stat $d" >&2; exit 2; }
+    if [[ "${st%% *}" != "$(id -u)" ]]; then echo "zizmor-check: refusing $d: not owned by uid $(id -u)" >&2; exit 2; fi
+    if (( (8#${st##* }) & 8#022 )); then echo "zizmor-check: refusing $d: group- or world-writable (mode ${st##* })" >&2; exit 2; fi
+  done
   if [[ "$("$venv/bin/zizmor" --version 2>/dev/null)" != "zizmor $want" ]]; then
     rm -rf "$venv"
-    python3 -m venv "$venv" && "$venv/bin/pip" -q --disable-pip-version-check install --require-hashes --only-binary=:all: -r "$req" \
+    # built under umask 077 (a permissive caller umask must not leave a 0777 venv that is executed in this same run), then chmod 700
+    ( umask 077 && python3 -m venv "$venv" && chmod 700 "$venv" && "$venv/bin/pip" -q --disable-pip-version-check install --require-hashes --only-binary=:all: -r "$req" ) \
       || { echo "zizmor-check: cannot install zizmor $want from $req" >&2; exit 2; }
   fi
   bin="$venv/bin/zizmor"
