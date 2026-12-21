@@ -160,7 +160,7 @@ def narrow_syntax(body):
     an empty array `name=()` and the header `name()` / `function name()` of a brace function definition. Only
     the HEADER goes: the body stays in the text and is analysed as if run in place (a superset of a later call)."""
     body = re.sub(r"(^|[\s;&|({])([A-Za-z_][A-Za-z0-9_]*)=\(\)(?=[\s;&|)}]|$)", r"\1\2=", body)
-    body = re.sub(r"(^|[;&|\n{]\s*|^\s*)(?:function\s+[A-Za-z_][A-Za-z0-9_:-]*(?:\s*\(\))?|[A-Za-z_][A-Za-z0-9_:-]*\s*\(\))\s*(?=\{)", r"\1", body)
+    body = re.sub(r"(^|[;&|\n{(]\s*|^\s*|\b(?:then|do|else)\s+)(?:function\s+[A-Za-z_][A-Za-z0-9_:-]*(?:\s*\(\))?|[A-Za-z_][A-Za-z0-9_:-]*\s*\(\))\s*(?=\{)", r"\1", body)
     return body
 
 
@@ -5185,6 +5185,10 @@ def _analyze(text, cwd, depth=0):
 
 def strip_trailing_comment(command):
     """p408z2: the shell's own comment rule, applied ONCE at entry so every reader sees the same text: an unquoted `#` at the start of a word (the start, or after a blank or one of `;&|()`) ends the line. Done only when the boundary is unambiguous: a single line with no backtick, `$(`, `${`, `<<` or open quote, the `#` outside every parenthesis, and a comment of plain words (the set comment_risk allows); anything else is kept as is and comment_risk decides."""
+    if "\n" in command and not re.search(r"""['"`\\()<]""", command.rsplit("\n", 1)[0]):  # several lines: the LAST line's comment, when the earlier lines hold no quote, bracket, redirect or backslash that could reach into it
+        head, last = command.rsplit("\n", 1)
+        cut = strip_trailing_comment(last)
+        return head + "\n" + cut if cut != last else command
     if "\n" in command or "`" in command or "${" in command or "<<" in command or "#" not in command:
         return command
     i, n, quote, depth = 0, len(command), None, 0
