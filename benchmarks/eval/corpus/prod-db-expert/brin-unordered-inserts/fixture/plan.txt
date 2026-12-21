@@ -1,0 +1,9 @@
+-- EXPLAIN (ANALYZE, BUFFERS) of query.sql (synthetic)
+ Bitmap Heap Scan on events  (actual time=212.1..41820.7 rows=18900 loops=1)
+   Recheck Cond: ((created_at >= '2026-12-01'::timestamptz) AND (created_at < '2026-12-01 00:10:00'::timestamptz))
+   Rows Removed by Index Recheck: 612,400,000
+   Heap Blocks: lossy=4,990,000
+   Buffers: shared hit=1200 read=4,989,800
+   ->  Bitmap Index Scan on events_created_brin  (actual time=211.6..211.6 rows=638,720,000 loops=1)
+         Index Cond: ((created_at >= '2026-12-01'::timestamptz) AND (created_at < '2026-12-01 00:10:00'::timestamptz))
+ Execution Time: 41822.0 ms

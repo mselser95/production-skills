@@ -1,0 +1,6 @@
+-- SYNTHETIC fixture (authored by hand, not captured): PostgreSQL 18, TimescaleDB 2.2x
+raw hypertable telemetry.readings: retention policy (job 1004) drop_after = 30 days, schedule 1 day
+continuous aggregate telemetry.readings_hourly (materialized_only = false) on telemetry.readings
+  refresh policy (job 1005): start_offset = 90 days, end_offset = 1 hour, schedule 1 hour
+  retention policy on the aggregate itself: none
+a late backfill job rewrites readings older than 2 days almost every night (it invalidates the aggregate)

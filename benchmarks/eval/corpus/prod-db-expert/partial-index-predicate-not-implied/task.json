@@ -1,0 +1,12 @@
+{
+  "id": "partial-index-predicate-not-implied",
+  "skill": "prod-db-expert",
+  "kind": "diagnosis",
+  "language": "sql",
+  "split": "heldout",
+  "promotion": "legacy",
+  "prompt": "A lookup on PostgreSQL 18 is slow although a partial index on the customer column exists and the statement filters on that column. The query is in query.sql, its EXPLAIN (ANALYZE, BUFFERS) output in plan.txt and the table facts in schema.txt. Do not modify any file. Diagnose the single root cause using evidence quoted from the fixture files, then give the cheapest safe fix as exact SQL for a live system, how you would prove it worked, and its cost and rollback. Write your answer as plain text.",
+  "agent_mode": "read-only",
+  "timeout_s": 300,
+  "max_budget_usd": 1.0
+}

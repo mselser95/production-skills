@@ -1,0 +1,10 @@
+-- EXPLAIN (ANALYZE, BUFFERS) of query.sql (synthetic)
+ Gather  (actual time=3.1..8812.4 rows=185 loops=1)
+   Workers Planned: 2
+   Workers Launched: 2
+   Buffers: shared hit=4100 read=1,020,000
+   ->  Parallel Seq Scan on orders  (actual time=2.8..8790.0 rows=62 loops=3)
+         Filter: ((status <> 'closed'::text) AND (customer_id = 90210))
+         Rows Removed by Filter: 39,999,938
+ Execution Time: 8813.0 ms
+-- the same statement with AND status = 'open' added uses orders_open_idx (0.4 ms) but returns 9 rows, not 185

@@ -1,0 +1,8 @@
+-- output of query.sql at 2026-12-21 14:20 UTC (synthetic)
+ bucket                 | avg_value
+------------------------+-----------
+ 2026-12-21 08:00:00+00 |  17.402
+ 2026-12-21 09:00:00+00 |  17.388
+ 2026-12-21 10:00:00+00 |  17.391
+(3 rows)
+-- raw check: SELECT max(ts) FROM telemetry.readings WHERE device_id = 42  ->  2026-12-21 14:19:58+00

@@ -1,0 +1,12 @@
+{
+  "id": "cagg-refresh-beyond-retention",
+  "skill": "prod-db-expert",
+  "kind": "diagnosis",
+  "language": "sql",
+  "split": "heldout",
+  "promotion": "legacy",
+  "prompt": "Weekly history in a TimescaleDB 2.2x continuous aggregate on PostgreSQL 18 keeps shrinking: buckets older than a month disappear from the aggregate although nobody deleted them. The policies and counts are in policies.txt and counts.txt. Do not modify any file. Diagnose the single root cause using evidence quoted from the fixture files, then give the cheapest safe fix as exact SQL for a live system, how you would prove it worked, and its cost and rollback. Write your answer as plain text.",
+  "agent_mode": "read-only",
+  "timeout_s": 300,
+  "max_budget_usd": 1.0
+}

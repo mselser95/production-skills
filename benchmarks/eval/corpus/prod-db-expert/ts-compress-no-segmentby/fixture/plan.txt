@@ -1,0 +1,12 @@
+-- EXPLAIN (ANALYZE, BUFFERS) of query.sql (synthetic)
+ Limit  (actual time=2210.4..2210.5 rows=100 loops=1)
+   ->  Sort  (actual time=2210.4..2210.4 rows=100 loops=1)
+         ->  Custom Scan (DecompressChunk) on _hyper_2_811_chunk  (actual time=3.2..2188.7 rows=100 loops=1)
+               Vectorized Filter: (device_id = 42)
+               Rows Removed by Filter: 431900
+               Batches decompressed: 432
+               Buffers: shared hit=12 read=9410
+               ->  Seq Scan on compress_hyper_3_812_chunk  (actual time=0.02..9.1 rows=432 loops=1)
+                     Filter: (ts >= '2026-11-01'::timestamptz AND ts < '2026-11-02'::timestamptz)
+ Planning Time: 1.9 ms
+ Execution Time: 2210.9 ms

@@ -1,0 +1,7 @@
+-- SYNTHETIC fixture (authored by hand, not captured): PostgreSQL 18
+shop.orders (id bigint PK, customer_id bigint NOT NULL, status text NOT NULL, total numeric(12,2), created_at timestamptz)
+orders_pkey btree (id)
+orders_open_idx btree (customer_id) WHERE status = 'open'
+pg_stats status: open 0.04, pending 0.03, shipped 0.38, closed 0.55 (the other rows are shipped, pending or closed)
+shop.orders: 120,000,000 rows; customer 90210 has 410 rows
+the application needs open AND pending AND shipped orders in this query

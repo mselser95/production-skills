@@ -1,0 +1,7 @@
+-- SYNTHETIC fixture (authored by hand, not captured): PostgreSQL 18
+billing.invoices: 60,000,000 rows, btree invoices_tenant_id_idx (tenant_id), btree invoices_pkey (id)
+pg_stats tenant_id: n_distinct = 4800, most_common_vals = {1}, most_common_freqs = {0.62}   (tenant 1 owns 62 % of the table)
+SELECT name, generic_plans, custom_plans FROM pg_prepared_statements WHERE name = 'q';
+  name | generic_plans | custom_plans
+  q    |            41 |            5
+plan_cache_mode = auto (default)

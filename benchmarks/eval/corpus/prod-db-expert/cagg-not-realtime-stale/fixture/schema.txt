@@ -1,0 +1,7 @@
+-- SYNTHETIC fixture (authored by hand, not captured): PostgreSQL 18, TimescaleDB 2.2x
+CREATE MATERIALIZED VIEW telemetry.readings_hourly WITH (timescaledb.continuous) AS
+  SELECT time_bucket('1 hour', ts) AS bucket, device_id, avg(value) AS avg_value
+  FROM telemetry.readings GROUP BY 1, 2;
+timescaledb_information.continuous_aggregates: materialized_only = true, finalized = true
+timescaledb_information.jobs (refresh policy): schedule_interval=01:00:00, start_offset=7 days, end_offset=03:00:00
+the refresh job succeeded on every run (job_stats: total_failures=0, last_run_status=Success)
