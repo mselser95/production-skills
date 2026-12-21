@@ -2790,6 +2790,36 @@ if ! grep -q '^BAD\|Traceback' <<<"$fail32" && (( n32 == 19 )); then
 else bad=$((bad+1)); echo "  FAIL  p408q ($n32 ok): $(printf '%s\n' "$fail32" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p408r: release-validator findings, silent on c0fa684f. (1) a shell option in front of -c hid the payload (`bash -o pipefail -c 'rm -rf ~/proj'`, `-eo pipefail`, `-O extglob`, `+o history`, `--rcfile x`, `--init-file x`, `-c -- 'CMD'`): the options are WALKED now
+# 8. MUTATION CASES: one planted change per copy of the hook; the key command of the rule it guards must go RED
+# (the mutant stays silent, i.e. allows, what the real hook asks about). An anchor not found exactly once FAILS loudly.
+mutant() { # name old new -> sets MUT to the mutated copy's path; FAILs (counted here) when the anchor misses
+  local out="$tmp/mut-$1.py"
+  if ! OLD="$2" NEW="$3" SRC="$hook" OUT="$out" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$hook" "$out"; then
+    fail "mutation $1: anchor not found exactly once"; return 1
+  fi
+  MUT="$out"
+}
+mut_red() { # name mutant command : the real hook asks on it (checked first); RED when the mutant is silent
+  local real mutd
+  real=$(python3 -I -c 'import json,sys; print(json.dumps({"tool_name":"Bash","cwd":sys.argv[2],"tool_input":{"command":sys.argv[1]}}))' "$3" "$tmp" | python3 -I "$hook" 2>/dev/null)
+  mutd=$(python3 -I -c 'import json,sys; print(json.dumps({"tool_name":"Bash","cwd":sys.argv[2],"tool_input":{"command":sys.argv[1]}}))' "$3" "$tmp" | python3 -I "$2" 2>/dev/null)
+  if [[ "$real" == *'"permissionDecision": "ask"'* && -z "$mutd" ]]; then pass=$((pass+1)); echo "MUTATION-RED: $1"
+  else bad=$((bad+1)); echo "  FAIL  mutation $1 not RED (real=${real:+asks}${real:-silent} mutant=${mutd:+still-asks}${mutd:-silent})"; fi
+}
+# 1. the --force family dropped from git push -> a forced push goes through silently
+mutant push-force-dropped '"--force" in longs or "--force-with-lease" in longs or "--force-if-includes" in longs \
+            or "--mirror" in longs or "f" in shorts:' 'False:' && mut_red push-force-dropped "$MUT" 'git push --force origin feature'
+# 2. the --delete rule dropped -> deleting a remote ref goes through silently
+mutant push-delete-dropped 'if "--delete" in longs or "d" in shorts:' 'if False:' && mut_red push-delete-dropped "$MUT" 'git push origin --delete feature'
+# 3. the hard-reset rule disarmed -> git reset --hard goes through silently
+mutant reset-hard-dropped 'return R("git reset --hard", "found-git-reset-hard", "found", "git reset --hard", tgt(rest))' 'pass' && mut_red reset-hard-dropped "$MUT" 'git reset --hard HEAD~3'
+# 4. the recursive-rm rule disarmed -> rm -rf on a data root goes through silently
+mutant rm-recursive-dropped 'return R("rm -r on %s (%s)" % (t, why), "found-rm-recursive", "found", "rm -r", t)' 'pass' && mut_red rm-recursive-dropped "$MUT" 'rm -rf /usr/local'
+
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
 echo "destructive-guard selftest: ok -- $pass case(s)"

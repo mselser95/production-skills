@@ -44,5 +44,30 @@ check property 'prop_n=$(grep -rho' prop_n 'func TestPropertyFoo(t *testing.T) {
 check benchmark 'bench_declared=$(grep -rh' bench_declared 'func BenchmarkFoo(b *testing.B) {}' b_test.go
 check compat 'compat_files=$(grep -rl' compat_files '// uses x.golden' c_test.go
 
+# MUTATION CASES: one planted change per copy of verify-standard.sh, fed back through PROBE_SRC; this very selftest
+# must go RED (non-zero) on the mutant. PE_MUTANT=1 keeps the child from mutating again. An anchor not found
+# exactly once FAILS loudly.
+if [[ -z "${PE_MUTANT:-}" ]]; then
+  pe_mutation() { # name old new
+    local out="$tmp/mut-$1.sh" rc
+    if ! OLD="$2" NEW="$3" SRC="$probe" OUT="$out" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$probe" "$out"; then
+      bad "mutation $1: anchor not found exactly once"; return
+    fi
+    n=$((n+1))
+    PE_MUTANT=1 PROBE_SRC="$out" bash "${BASH_SOURCE[0]}" >/dev/null 2>&1; rc=$?
+    if (( rc != 0 )); then echo "MUTATION-RED: $1"; else bad "mutation $1 not RED (this selftest still passes on the mutant)"; fi
+  }
+  # 1. the nested-checkout exclusion (.claude/worktrees) dropped -> a nested-only file is counted
+  pe_mutation worktrees-not-excluded 'PROBE_GREP_EXCLUDES=(--exclude-dir=.claude --exclude-dir=.git' 'PROBE_GREP_EXCLUDES=(--exclude-dir=.git'
+  # 2. the vendor exclusion dropped -> a vendored copy is counted
+  pe_mutation vendor-not-excluded '--exclude-dir=node_modules --exclude-dir=vendor)' '--exclude-dir=node_modules)'
+  # 3. the whole list emptied -> every family counts every nested file
+  pe_mutation list-emptied 'PROBE_GREP_EXCLUDES=(--exclude-dir=.claude --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=vendor)' 'PROBE_GREP_EXCLUDES=(--exclude-dir=NOSUCHDIR)'
+fi
+
 if (( fails )); then echo "probe-excludes-selftest: FAIL ($fails)" >&2; exit 1; fi
 echo "probe-excludes-selftest: OK -- $n case(s)"

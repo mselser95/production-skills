@@ -101,6 +101,39 @@ else
   printf '  FAIL  %-58s\n' "zero-input guard"; printf '%s\n' "$out" | sed 's/^/          /'; failed=$((failed+1))
 fi
 
+# MUTATION CASES: one planted change per copy of the subject; the key fixture of the rule it guards must go RED
+# (the mutant passes, rc 0, what the real subject refuses -- or refuses what it accepts). An anchor that is not found
+# exactly once, or that leaves the copy identical, FAILS loudly.
+mutant() { # name old new -> sets MUT to the mutated copy's path; FAILs (counted here) when the anchor misses
+  local out="$work/mut-$1.sh"
+  if ! OLD="$2" NEW="$3" SRC="$SUBJECT" OUT="$out" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$SUBJECT" "$out"; then
+    printf '  FAIL  mutation %s: anchor not found exactly once\n' "$1"; failed=$((failed+1)); return 1
+  fi
+  MUT="$out"
+}
+mut_red() { # name mutant dir want-rc-of-the-mutant(RED = anything else)
+  local name="$1" dir="$3" want="$4" rc
+  cp "$2" "$dir/scripts/no-unfilled-slots.sh"
+  ( cd "$dir" && bash scripts/no-unfilled-slots.sh >/dev/null 2>&1 ); rc=$?
+  if (( rc == want )); then ok=$((ok+1)); echo "MUTATION-RED: $name"
+  else printf '  FAIL  mutation %s not RED (rc=%s, the mutant does not behave as the planted fault predicts)\n' "$name" "$rc"; failed=$((failed+1)); fi
+}
+# 1. path scan blinded -> the directory-name fixture (real subject: rc 1) passes with rc 0
+d=$(mk mut-path); mkdir -p "$d/cmd/$SVC"
+mutant paths-blind "| grep -E '<[A-Z_]+>' || true)" "| grep -E 'NOSUCHPATHPATTERN' || true)" && mut_red paths-blind "$MUT" "$d" 0
+# 2. contents scan blinded -> the prose fixture (real subject: rc 1) passes with rc 0
+d=$(mk mut-prose); printf 'clone github.com/%s/%s\n' "$OWN" "$SVC" >> "$d/README.md"
+mutant contents-blind 'files=$(grep -rlE "$SLOTS" .' 'files=$(grep -rlE "NOSUCHSLOTPATTERN" .' && mut_red contents-blind "$MUT" "$d" 0
+# 3. slot names written literally (the 2026-08-29 self-substitution bug) -> substituted copy reports a clean repo as dirty (rc 1, real: 0)
+d=$(mk mut-literal)
+mutant slots-literal 'SLOTS="${_lt}SERVICE>|${_lt}OWNER>"' 'SLOTS="<SERVICE>|<OWNER>"' && {
+  LC_ALL=C sed -i.bak -e "s/$SVC/svc/g" -e "s/$OWN/mselser95/g" "$MUT"; rm -f "$MUT.bak"
+  mut_red slots-literal "$MUT" "$d" 1; }
+
 echo
 echo "$ok ok, $failed failed"
 (( failed == 0 )) || exit 1
