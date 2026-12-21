@@ -41,6 +41,8 @@ green() {
 }
 # patch SRC DST OLD NEW: literal, OLD must occur exactly once; prints nothing, returns 1 when it did not apply
 patch() {
+  # SELFTEST_COUNT_ONLY (dry run): run() executes nothing, so the mutated file would never be read: skip the python launch per case (p654)
+  [[ -z ${CNT:-} ]] || return 0
   python3 -B -I - "$1" "$2" "$3" "$4" <<'PY'
 import sys
 s = open(sys.argv[1], encoding="utf-8").read()
