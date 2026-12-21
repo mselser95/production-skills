@@ -4324,3 +4324,37 @@ Source: dispatch brief; all branches unpushed, parked for the landing train. (br
 - Docs (brief): p413 bdc6b5a1 lessons note; p418 66c530c6 LangSec papers note; p420 2f3bf260 ADR-0002 guard+sandbox (proposed).
 - Lesson: every second reader of the same text is a bypass source. After a third review round on one command family, switch to an allowlist.
 - Owner questions pending: the session list; top 5: p347 red-fix run, guard stack landing, false-ask acceptance, ADR-0002 + sandbox, existing-test edits. (brief)
+
+## Batch 100 (2026-12-21, later) — guard stack, parser item 2, scanner, new tools, docs, findings
+Source: dispatch brief; every branch is unpushed and parked for the landing train. (brief)
+- Guard stack (p408v) (brief):
+  - fdd83bc1: 19 commits. They cover the -C regression, tar with a dir option always asks, a per-runner allowlist with an option allowlist and a fixed `run` script set, quoted redirect ops ask, the comment strip, function defs, and 47 GREPQ fixes.
+  - 83732526: function-unparsed backstop.
+  - 7d86b9dd: per-line comment strip.
+  - f9b04f88: function check on parsed argv.
+  - bf8f8e47: WHOLE-TEXT comment safe subset; held-out asks 463 -> 483; metamorphic comment transform 0 bypasses over 6,370 tries.
+  - 6c06b823: function-word COUNT rule.
+  - In progress: env-assignment peel inside compounds (4 pre-existing metamorphic bypasses), then a ReDoS fix with a fail-closed length/time cap.
+- Parser (p414): item 1 dropped. Item 2 (splice-once) at ba41bf5a. (brief)
+- Scanner (p424) (brief):
+  - 923eb4ad: one blunt line rule.
+  - d3f8b348: no entropy, sk/pk tokens, fixed-name exemptions, YAML two-line.
+  - 69aa76be: query hex rule; 50-seed misses 28/400 -> 0/400.
+  - a97dc2d3: first/last/multi capture rules, CRLF, YAML variants.
+  - Precision held at 107 the whole way. Recall 120/120 on s1-s3, 0/48 decoys.
+  - Accepted residual: a single repeated letter a-f run is not flagged.
+  - In progress: block-rule capture and k8s YAML grammar.
+- New tools (brief):
+  - p433 6e93aa1e: train-gates with pinned and explicit-unpinned shellcheck, and a BASE-vs-HEAD baseline gate.
+  - p434 5ede42fb: registry-dedupe; merge driver removed after a security review.
+  - p439 aeeb8226: host-deps-check. This host lacks PyYAML and actionlint, and has gitleaks 8.30.1 and shellcheck 0.11.0 instead of the pins.
+  - p423 eb1d3cd5: metamorphic, 11 transforms; found `# note` bypassing git push on master: 108 rows.
+  - p431 e230945b: secret-recall benchmark.
+- Docs (brief): p435 445023f7 (equivalent mutants); p440 8ade63bd (secret detection); p436 92f01183 (ADR-0003 guard cold start, proposed).
+- Findings (brief):
+  - p410 was not lint-clean, which the trial trains missed. It is fixed on p424, and p424 lands instead of p410.
+  - host-live-smoke uses 250 s CPU against a 60 s budget (owner approval needed).
+  - Noise breakdown: unparsed-word 92 is the largest block. `bash script.sh` is misreported as stdin (37).
+- Lessons (brief):
+  - The same non-convergence showed up in the scanner, which took 7 review rounds. The answer was the same: one blunt rule plus exact exemptions.
+  - Removing a capture group made the global allowlist judge the whole line. Never let line context become the Secret.
