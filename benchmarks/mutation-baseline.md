@@ -136,8 +136,8 @@ master CI evidence (per-shard results.tsv) when it does.
 | `install-hosts-b-selftest.sh` | 42 |
 | `install-hosts-mutations-selftest.sh` | 41 |
 | `install-hosts-smoke-selftest.sh` | 27 |
-| `integration-train-a-selftest.sh` | 40 |
-| `integration-train-b-selftest.sh` | 89 |
+| `integration-train-a-selftest.sh` | 42 |
+| `integration-train-b-selftest.sh` | 91 |
 | `integration-train-c-selftest.sh` | 578 |
 | `land-lock-selftest.sh` | 78 |
 | `landing-throughput-selftest.sh` | 7 |
@@ -206,7 +206,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `sqs-selftest.sh` | 47 |
 | `cache-memcached-selftest.sh` | 71 |
 | `cache-selftest.sh` | 250 |
-| `jobs-selftest.sh` | 160 |
+| `jobs-selftest.sh` | 163 |
 | `cassandra-selftest.sh` | 414 |
 | `clickhouse-selftest.sh` | 336 |
 | `mysql-selftest.sh` | 806 |
