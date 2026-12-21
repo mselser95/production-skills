@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
-# Host probe `pgrep-usable`: exit 0 when THIS process can query the process table with `pgrep -P <pid>` (exit 0 = matches, 1 = none; anything else, 3 on
-# macOS "Cannot get process list", is an error), else exit 1. The macOS agent sandbox denies it; CI's Linux runner allows it. Decided by the host.
+# Host probe `pgrep-usable`: exit 0 only when `pgrep -P <pid>` can SEE a child this probe just started (a sentinel `sleep`), else exit 1.
+# An rc of 0 or 1 alone proves nothing: a blind lister (the macOS agent sandbox's "Cannot get process list" is rc 3, but a minimal container's or a
+# stubbed pgrep answers rc 1 with no output) is indistinguishable from "no child" until it is asked about a child that certainly exists.
+# CI's Linux runner passes; the macOS agent sandbox fails. Decided by the host.
 set -u
-pgrep -P $$ >/dev/null 2>&1; rc=$?
-[ "$rc" -le 1 ] && exit 0
-echo "host-probe: pgrep cannot read the process table here (rc=$rc)" >&2; exit 1
+me="$$"
+sleep 300 & s=$!
+out="$(pgrep -P "$me" 2>/dev/null)"; rc=$?
+kill "$s" 2>/dev/null; wait "$s" 2>/dev/null
+case $'\n'"$out"$'\n' in *$'\n'"$s"$'\n'*) exit 0 ;; esac
+echo "host-probe: pgrep cannot list a live child here (rc=$rc)" >&2; exit 1

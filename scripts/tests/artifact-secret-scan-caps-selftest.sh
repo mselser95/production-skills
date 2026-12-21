@@ -132,7 +132,7 @@ HG="$T/hang-$$-$(rnd 8)"; mkdir -p "$HG"
 ARTIFACT_SCAN_MAX_SECONDS=1 TMO_S=5 TMPDIR="$HG" mrun capoff "$LN/l50k.txt"; ! rc_is 2; check "MUTATION cap check removed: the runaway prep stage is no longer stopped by the cap (not exit 2, here the hard timeout: RED)" $?
 rc_is 124; check "the hung mutant is killed by the per-run timeout (rc 124 = RED, the mutant was caught)" $?
 # p695: "no process found" proves nothing unless the process lister can SEE one (a sandbox denial or a minimal container finds nothing and every absence check passes vacuously): start a sentinel child and require pgrep to list it.
-pl_usable() { local p out n=1; sleep 300 & p=$!; out="$(pgrep -P "${BASHPID:-$$}" 2>/dev/null)"; case $'\n'"$out"$'\n' in *$'\n'"$p"$'\n'*) n=0 ;; esac; kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; return $n; }
+pl_usable() { local p out me n=1; me="${BASHPID:-$$}"; sleep 300 & p=$!; out="$(pgrep -P "$me" 2>/dev/null)"; case $'\n'"$out"$'\n' in *$'\n'"$p"$'\n'*) n=0 ;; esac; kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; return $n; }
 if pl_usable; then
 if [[ -z "$(pgrep -f "$HG" || true)" ]]; then _r=0; else _r=1; fi; check "a timed-out mutant leaves no process behind (pgrep on its unique temp path is empty)" "$_r"
 elif [[ ${CI:-} == true ]]; then check "a timed-out mutant leaves no process behind (pgrep on its unique temp path is empty) (pgrep cannot list a sentinel child on a CI host)" 1; else echo "SKIP (host): a timed-out mutant leaves no process behind (pgrep on its unique temp path is empty) (pgrep cannot list processes here)" >&2; fi

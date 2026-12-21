@@ -224,7 +224,7 @@ for _ in $(seq 200); do pgrep -f "sleep $secs" >/dev/null || break; sleep 0.1; d
 ok=1; [[ "$(nrows "$r")" == 1 && "$(rowval "$r" timed_out)" == true && "$(rowval "$r" pass)" == false ]] && ok=0
 note "3 stub timeout -> row, timed_out:true, pass:false" $ok "row: $(cat "$r" 2>&1 | cut -c1-300)"
 # p695: "no process found" proves nothing unless the process lister can SEE one (a sandbox denial or a minimal container finds nothing and every absence check passes vacuously): start a sentinel child and require pgrep to list it.
-pl_usable() { local p out n=1; sleep 300 & p=$!; out="$(pgrep -P "${BASHPID:-$$}" 2>/dev/null)"; case $'\n'"$out"$'\n' in *$'\n'"$p"$'\n'*) n=0 ;; esac; kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; return $n; }
+pl_usable() { local p out me n=1; me="${BASHPID:-$$}"; sleep 300 & p=$!; out="$(pgrep -P "$me" 2>/dev/null)"; case $'\n'"$out"$'\n' in *$'\n'"$p"$'\n'*) n=0 ;; esac; kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; return $n; }
 if pl_usable; then
 stray="$(pgrep -f "sleep $secs" || true)"
 if [[ -z "$stray" ]]; then r=0; else r=1; fi; note "3b no stray child survives the timeout" "$r" "pid(s) still alive: $stray"
