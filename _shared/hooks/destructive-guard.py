@@ -1980,6 +1980,30 @@ perf_event_paranoid unprivileged_userns_clone max_map_count min_free_kbytes sche
 
 BARE_VAR = re.compile(r"\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)")
 _KERNEL_ROOTS = ("/proc/", "/sys/power/", "/sys/kernel/")
+_PLAIN_EXP = re.compile(r"\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)")
+
+
+def _unplain_form(e, strict=True):
+    """p408t5: the ONLY run-time forms of a redirect target judged leniently are a bare `$NAME` / `${NAME}` and a literal prefix followed by plain `$NAME` / `${NAME}`
+    components and simple globs. Anything else (`${X:-..}`, `${X-..}`, `${X:=..}`, `${X:+..}`, a brace list, a command substitution, a backtick) is unjudgeable. `strict` is the
+    whole rule; without it a command substitution / backtick is left to the empty-prefix rule's own line."""
+    r = _PLAIN_EXP.sub("", e)
+    return "{" in r or "}" in r or (strict and ("$" in r or "`" in r))
+
+
+def _dots_comp(e):
+    """p408t5: a component that holds an expansion or a glob and reduces to only dots once those are removed (`.${E}.`, `$E..`, `.*`) can be `..` at run time."""
+    for c in e.split("/"):
+        if nonlit(c):
+            r = re.sub(r"\[[^\]]*\]|[*?]|\$\{[^}]*\}|\$[A-Za-z_]\w*", "", c)
+            if r and set(r) == {"."}:
+                return True
+    return False
+
+
+def _cwd_in_kernel_tree(cwd):
+    n = norm(cwd)
+    return n in ("/proc", "/sys") or n.startswith(("/proc/", "/sys/"))
 _KERNEL_REL = re.compile(r"/(?:proc/(?:sysrq-trigger|sys)|sys/(?:power|kernel))(?:/|$)")
 
 
@@ -2005,6 +2029,8 @@ def _kernel_target(t, runtime=False):
         cwd = CTX.get("cwd")
         if not cwd and (CTX.get("kcd") or CTX.get("kcd_any")) and not pre.startswith("/"):  # p408t4: gate parity with the literal rule: after a cd that may have landed in a kernel tree (or that the guard cannot read), a relative or expansion-led target asks
             return True
+        if cwd and not pre and _cwd_in_kernel_tree(cwd):  # p408t5: a known cwd inside /proc or /sys: an expansion-led target (empty literal prefix) is a kernel file, whatever it expands to (a non-empty prefix is resolved against the cwd below)
+            return True
         if not pre:
             if VAR_PATH.fullmatch(e) and ".." not in e.split("/"):  # `$VAR/literal/tail`: judged by its tail
                 tail = "/".join(e.split("/")[1:])
@@ -2014,8 +2040,10 @@ def _kernel_target(t, runtime=False):
             if "`" in e or "$(" in e or re.search(r"\$(?![A-Za-z_{])", e):  # p408t4: a command substitution (the tokenizer cuts the word at its `(`): what it prints is unknown, so the word is unjudgeable
                 return True
             comps = e.split("/")  # `$D/../x`, `${D}x/y`: the whole word is searched for kernel components and basenames; a `..` or a further non-literal component after a slash asks
-            return ".." in comps or _KERNEL_REL.search("/" + e) is not None or os.path.basename(e) in _KERNEL_BASENAMES or any(nonlit(c) or c in _KERNEL_BASENAMES for c in comps[1:])
+            return ".." in comps or _KERNEL_REL.search("/" + e) is not None or os.path.basename(e) in _KERNEL_BASENAMES or any(nonlit(c) or c in _KERNEL_BASENAMES for c in comps[1:]) or _unplain_form(e, False) or _dots_comp(e)
         rest = e[i:]
+        if _unplain_form(e) or _dots_comp(e):  # p408t5: ask for everything but the plain forms (see _unplain_form); a `.${E}.` component can be `..`
+            return True
         if ".." in rest.split("/") or (pre.startswith("/") and _KERNEL_REL.search("/" + rest) and not _could_be_kernel_abs(pre)):  # p408t4: a `..` after the literal prefix (`/tmp/$X/../../proc/sysrq-trigger`), or an absolute prefix outside the kernel trees followed by kernel components
             return True
         if pre.startswith("/"):

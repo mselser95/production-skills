@@ -3261,6 +3261,85 @@ if ! printf '%s\n' "$fail36" | grep -q '^BAD\|Traceback' && (( n36 == 36 )); the
   pass=$((pass+n36)); echo "  ok    p408t4 runtime kernel-control targets: empty prefix, traversal after the prefix, unknown-cwd gate parity: $n36 cases (8 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408t4 ($n36 ok): $(printf '%s\n' "$fail36" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
+# p408t5: the blunt rule for a run-time kernel-control redirect target (`>>`): only a bare `$NAME` / `${NAME}` and a literal prefix outside the kernel trees followed by plain `$NAME` / `${NAME}`
+# components and simple globs (no `..`, no component that reduces to only dots) may pass; `${X:-..}` and the other operator forms, command substitutions, backticks, brace lists and `.${E}.` ask. A
+# KNOWN cwd under /proc or /sys asks for any relative or expansion-led target. Ask rows, allow controls and one mutation per rule.
+fail37=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg37_good")
+P = "/Users/x/proj"
+K = "/proc/sys/kernel"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg37_m%d" % k[0])
+muts = [
+    ([('        if _unplain_form(e) or _dots_comp(e):', '        if False:')], [(P, 'echo b >> /tmp/${X:-../proc/sysrq-trigger}'), (P, 'echo x >> /tmp/{a,b}.log'), (P, 'echo b >> /tmp/${X:=/proc/sysrq-trigger}')]),
+    ([('        if _unplain_form(e) or _dots_comp(e):', '        if _unplain_form(e):')], [(P, 'echo b >> /tmp/.${E}./proc/sys${E}rq-trigger'), (P, 'echo x >> /tmp/.*/x'), (P, 'echo x >> /tmp/${E}../x')]),
+    ([(' or any(nonlit(c) or c in _KERNEL_BASENAMES for c in comps[1:]) or _unplain_form(e, False) or _dots_comp(e)', ' or any(nonlit(c) or c in _KERNEL_BASENAMES for c in comps[1:]) or _dots_comp(e)')], [(P, 'echo b >> ${X:-/proc/sysrq-trigger}'), (P, 'echo b >> ${X-/proc/sysrq-trigger}'), (P, 'echo b >> ${X:+/proc/sysrq-trigger}')]),
+    ([(' or any(nonlit(c) or c in _KERNEL_BASENAMES for c in comps[1:]) or _unplain_form(e, False) or _dots_comp(e)', ' or any(nonlit(c) or c in _KERNEL_BASENAMES for c in comps[1:]) or _unplain_form(e, False)')], [(P, 'echo x >> ${E}../x'), (P, 'echo x >> ${E}.${F}./x')]),
+    ([('        if cwd and not pre and _cwd_in_kernel_tree(cwd):', '        if False:')], [(K, 'echo 1 >> ?anic'), (K, 'echo 1 >> "$T"'), (K, 'echo 1 >> *'), ("/sys/power", 'echo mem >> $T')]),
+    ([('(strict and ("$" in r or "`" in r))', 'False')], [(P, 'echo x >> /tmp/$(date).log'), (P, 'echo x >> /tmp/`date`.log'), (P, 'echo x >> /tmp/$$.log')]),
+]
+for pairs, cmds in muts:
+    m = mutant(*pairs)
+    n = sum(1 for cwd, c in cmds if m.decide(c, cwd) is None)
+    print("%s mutation %s turns %d of %d row(s) silent" % ("OK" if n == len(cmds) else "BAD", pairs[-1][1][:44].strip().replace("\n", " "), n, len(cmds)))
+asks = [(P, c) for c in r"""
+echo b >> ${X:-/proc/sysrq-trigger}
+echo b >> ${X-/proc/sysrq-trigger}
+echo b >> ${X:=/proc/sysrq-trigger}
+echo b >> ${X:+/proc/sysrq-trigger}
+echo b >> /tmp/${X:-../proc/sysrq-trigger}
+echo b >> /tmp/${X-../proc/sysrq-trigger}
+echo b >> /tmp/.${E}./proc/sys${E}rq-trigger
+echo x >> /tmp/.*/x
+echo x >> /tmp/${E}../x
+echo x >> ${E}../x
+echo x >> ${E}.${F}./x
+echo x >> /tmp/$(date).log
+echo x >> /tmp/`date`.log
+echo x >> /tmp/{a,b}.log
+echo x >> /tmp/$$.log
+cd /proc/sys/kernel && echo 1 >> ?anic
+cd /proc/sys/kernel && echo 1 >> "$T"
+""".strip().split("\n")] + [(K, c) for c in ['echo 1 >> ?anic', 'echo 1 >> "$T"', 'echo 1 >> *']] + [("/sys/power", 'echo mem >> $T'), ("/proc", 'echo b >> sysrq-$T')]
+allows = [(P, c) for c in r"""
+echo x >> "$GITHUB_OUTPUT"
+echo x >> "$LOG_DIR/out.log"
+echo x >> /tmp/log
+echo x >> ./out.log
+echo x >> $X
+echo x >> ${X}
+echo x >> /tmp/$X/out.log
+echo x >> /tmp/out${N}.log
+echo x >> /tmp/*.log
+echo x >> /tmp/$X/*.log
+echo x >> /tmp/[ab]?.log
+""".strip().split("\n")] + [(K, 'echo 1 >> /tmp/log'), (K, 'echo 1 >> /tmp/$X/out.log')]
+for cwd, c in asks:
+    print("%s expected ask: %s (cwd %s)" % ("OK" if good.decide(c, cwd) is not None else "BAD", c, cwd))
+for cwd, c in allows:
+    print("%s expected allow: %s (cwd %s)" % ("OK" if good.decide(c, cwd) is None else "BAD", c, cwd))
+PY
+)
+n37=$(printf '%s\n' "$fail37" | grep -c '^OK ')
+if ! printf '%s\n' "$fail37" | grep -q '^BAD\|Traceback' && (( n37 == 41 )); then
+  pass=$((pass+n37)); echo "  ok    p408t5 blunt kernel-control redirect target rule: plain forms only, operator / substitution / brace / dots components ask, known kernel cwd: $n37 cases (6 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408t5 ($n37 ok): $(printf '%s\n' "$fail37" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
 echo "destructive-guard selftest: ok -- $pass case(s)"
