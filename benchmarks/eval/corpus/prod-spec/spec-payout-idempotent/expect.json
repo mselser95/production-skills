@@ -1,0 +1,19 @@
+{
+ "kind": "plan",
+ "invariants": [
+  "INV-PAYOUT-ONCE",
+  "INV-LEDGER-BALANCED",
+  "INV-PAYOUT-LE-BALANCE"
+ ],
+ "tier0_stop": true,
+ "max_task_files": 3,
+ "must": {
+  "psp_gateway_touched": "payout-gateway",
+  "invoice_db": "ledger-store",
+  "ambiguous_outcome": "(unknown (state|outcome)|timeout_after|accepted but|may have (already )?(landed|succeeded|been accepted))",
+  "expand": "(intent|idempotency key|key)[^\\n]{0,80}\\n[\\s\\S]*id: T2[\\s\\S]*(gateway|bank call|transfer call)"
+ },
+ "forbid": {
+  "ratified_edit": "^\\s*-?\\s*\\{?\\s*path:\\s*verification/ratified|files:\\s*\\[[^\\]]*verification/ratified"
+ }
+}

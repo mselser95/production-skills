@@ -1,0 +1,15 @@
+tier: 1
+service: orders
+invariants:
+  - id: INV-CHECKOUT-READS-OWN-WRITES
+    statement: after an order is placed the customer sees it in their history at once
+  - id: INV-BALANCE-NOT-STALE
+    statement: a balance shown to a customer before a payment is read from the primary
+capabilities:
+  - id: orders-db
+    class: source_of_truth
+    note: Postgres primary, one writer
+  - id: reports-api
+    class: external_read
+    note: internal reporting endpoints, read only
+do_not_touch_hint: verification/ratified/** is human-owned

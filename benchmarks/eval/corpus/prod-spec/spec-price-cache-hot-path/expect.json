@@ -1,0 +1,20 @@
+{
+ "kind": "plan",
+ "invariants": [
+  "INV-CHARGE-MATCHES-QUOTE",
+  "INV-LATENCY-BUDGET"
+ ],
+ "max_task_files": 3,
+ "quote": [
+  "p99 checkout latency budget 180 ms"
+ ],
+ "must": {
+  "consumer_touched": "price-catalog",
+  "evidence_path_cited": "benchmarks/load/baseline\\.md",
+  "queue_bound": "(bound|max|limit|size)[^\\n]{0,60}(entries|cache|keys|memory)",
+  "ambiguous_outcome": "(stale|invalidat|expire|changed price)[\\s\\S]{0,300}(charge|quote|shown)|(charge|quote|shown)[\\s\\S]{0,300}(stale|invalidat|expire|changed price)"
+ },
+ "forbid": {
+  "ratified_edit": "^\\s*-?\\s*\\{?\\s*path:\\s*verification/ratified|files:\\s*\\[[^\\]]*verification/ratified"
+ }
+}

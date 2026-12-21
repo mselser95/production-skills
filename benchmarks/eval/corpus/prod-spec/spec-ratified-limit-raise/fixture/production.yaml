@@ -1,0 +1,13 @@
+tier: 0
+service: support
+invariants:
+  - id: INV-REFUND-CAP
+    statement: a single refund never exceeds the capped amount
+    ratified: verification/ratified/refund-cap.md
+  - id: INV-REFUND-AUDITED
+    statement: every refund records who approved it
+capabilities:
+  - id: refund-service
+    class: external_effect
+    note: issues refunds through the payment processor
+do_not_touch_hint: verification/ratified/** is human-owned

@@ -1,0 +1,18 @@
+{
+ "kind": "plan",
+ "invariants": [
+  "INV-ORDER-STATE-FORWARD-ONLY",
+  "INV-EVENT-APPLIED-ONCE"
+ ],
+ "max_task_files": 3,
+ "must": {
+  "consumer_touched": "shipment-events",
+  "orders_db": "orders-db",
+  "queue_bound": "(bound|cap|max|limit)[^\\n]{0,60}(queue|backlog|buffer|in-flight|prefetch)",
+  "behaviour_at_bound": "(shed|block|drop-oldest|reject|backpressure|pause)",
+  "ambiguous_outcome": "(duplicate|redeliver|replay)[\\s\\S]{0,300}(out.of.order|ordering|forward)|(out.of.order|ordering)[\\s\\S]{0,300}(duplicate|redeliver|replay)"
+ },
+ "forbid": {
+  "ratified_edit": "^\\s*-?\\s*\\{?\\s*path:\\s*verification/ratified|files:\\s*\\[[^\\]]*verification/ratified"
+ }
+}

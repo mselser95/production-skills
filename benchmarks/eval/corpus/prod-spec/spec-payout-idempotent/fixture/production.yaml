@@ -1,0 +1,17 @@
+tier: 0
+service: payouts
+invariants:
+  - id: INV-PAYOUT-ONCE
+    statement: a payout intent is sent to the bank at most once
+  - id: INV-LEDGER-BALANCED
+    statement: every ledger entry set sums to zero per currency
+  - id: INV-PAYOUT-LE-BALANCE
+    statement: a payout never exceeds the merchant's settled balance
+capabilities:
+  - id: payout-gateway
+    class: external_effect
+    note: sends transfer instructions to the sponsor bank API
+  - id: ledger-store
+    class: source_of_truth
+    note: double-entry ledger in Postgres
+do_not_touch_hint: verification/ratified/** is human-owned

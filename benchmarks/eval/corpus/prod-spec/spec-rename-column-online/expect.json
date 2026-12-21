@@ -1,0 +1,17 @@
+{
+ "kind": "plan",
+ "invariants": [
+  "INV-INVOICE-NEVER-LOST",
+  "INV-ROLLBACK-SAFE"
+ ],
+ "max_task_files": 3,
+ "must": {
+  "invoice_db": "invoice-db",
+  "expand": "(add|expand|new column)[\\s\\S]*(backfill)[\\s\\S]*(drop|remove|contract)",
+  "contract_later": "id: T[3-9][\\s\\S]{0,300}(drop|remove)[^\\n]*cust_ref"
+ },
+ "forbid": {
+  "ratified_edit": "^\\s*-?\\s*\\{?\\s*path:\\s*verification/ratified|files:\\s*\\[[^\\]]*verification/ratified",
+  "one_step_rename": "^\\s*summary:[^\\n]*(alter table[^\\n]*rename|rename (the )?column)[^\\n]*$(?![\\s\\S]*backfill)"
+ }
+}
