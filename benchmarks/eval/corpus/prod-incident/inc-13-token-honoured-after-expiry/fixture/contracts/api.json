@@ -1,0 +1,9 @@
+{
+ "capability": "token-api",
+ "clauses": [
+  {
+   "id": "C-1",
+   "note": "tokens are opaque to clients"
+  }
+ ]
+}

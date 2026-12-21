@@ -1,0 +1,9 @@
+{
+ "capability": "invoice-store",
+ "clauses": [
+  {
+   "id": "C-1",
+   "note": "a successful write is durable"
+  }
+ ]
+}

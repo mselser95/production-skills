@@ -1,0 +1,4 @@
+14:35:00 cutover: reads -> region_v2
+14:35:04 read cust=7731 region_v2=NULL (region=eu)
+14:35:09 read cust=1204 region_v2=eu
+14:36:40 backfill: 612000/1000000 rows

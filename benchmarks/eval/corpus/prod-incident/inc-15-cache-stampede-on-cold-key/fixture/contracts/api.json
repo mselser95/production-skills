@@ -1,0 +1,9 @@
+{
+ "capability": "page-cache",
+ "clauses": [
+  {
+   "id": "C-1",
+   "note": "a cached page is at most 60 seconds old"
+  }
+ ]
+}

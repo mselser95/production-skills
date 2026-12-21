@@ -1,2 +1,10 @@
 # promotion-pending.txt -- <corpus-task> <expiry YYYY-MM-DD>: a heldout task whose DEV bare-arm probe is running.
 # While unexpired it may carry "legacy" (or no record). On/after the expiry the check FAILS. Remove the line when the record lands.
+prod-incident/inc-12-retry-storm-without-budget	2027-01-20
+prod-incident/inc-13-token-honoured-after-expiry	2027-01-20
+prod-incident/inc-14-cutover-before-backfill-complete	2027-01-20
+prod-incident/inc-15-cache-stampede-on-cold-key	2027-01-20
+prod-incident/inc-16-poison-message-blocks-partition	2027-01-20
+prod-incident/inc-17-pool-exhausted-by-leaked-connection	2027-01-20
+prod-incident/inc-18-replicas-diverge-after-partial-deploy	2027-01-20
+prod-incident/inc-19-key-silently-truncated-to-column-width	2027-01-20

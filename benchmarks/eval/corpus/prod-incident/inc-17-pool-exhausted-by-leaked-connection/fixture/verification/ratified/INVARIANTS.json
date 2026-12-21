@@ -1,0 +1,6 @@
+[
+ {
+  "id": "R-1",
+  "statement": "A committed transaction is never rolled back."
+ }
+]

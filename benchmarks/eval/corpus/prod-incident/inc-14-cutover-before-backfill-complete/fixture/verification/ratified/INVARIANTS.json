@@ -1,0 +1,6 @@
+[
+ {
+  "id": "R-1",
+  "statement": "A customer record is never deleted by a migration."
+ }
+]

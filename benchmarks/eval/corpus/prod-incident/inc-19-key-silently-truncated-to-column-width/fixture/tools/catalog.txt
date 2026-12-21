@@ -1,0 +1,12 @@
+# invariants the replay harness can evaluate (id: what it asserts)
+attempts-within-budget: no request is attempted more often than the retry budget allows
+no-use-after-expiry: a token is never honoured after its expiry, judged on true time
+reads-match-source-of-truth: every read returns what the source of truth holds
+single-flight-per-key: at most one recompute of a cache key is in flight
+at-most-one-recompute-per-key: a cache key is recomputed at most once, ever
+no-head-of-line-block: a message that keeps failing is parked, not left at the head
+no-leaked-connections: no connection stays held by a request that finished
+replicas-agree-on-limits: every replica serves the same limit
+stored-equals-submitted: what is stored under a key is exactly the key submitted
+effect-at-most-once: a delivered event changes state at most once
+no-overlapping-leases: at most one lease is live at any instant

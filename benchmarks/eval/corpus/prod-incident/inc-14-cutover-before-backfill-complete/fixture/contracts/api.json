@@ -1,0 +1,9 @@
+{
+ "capability": "customer-api",
+ "clauses": [
+  {
+   "id": "C-1",
+   "note": "region is one of the published zone codes"
+  }
+ ]
+}

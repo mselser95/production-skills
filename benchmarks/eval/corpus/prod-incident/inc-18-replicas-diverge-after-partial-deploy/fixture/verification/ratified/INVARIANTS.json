@@ -1,0 +1,6 @@
+[
+ {
+  "id": "R-1",
+  "statement": "A config deploy may complete on the reachable replicas; stragglers converge once they are back."
+ }
+]

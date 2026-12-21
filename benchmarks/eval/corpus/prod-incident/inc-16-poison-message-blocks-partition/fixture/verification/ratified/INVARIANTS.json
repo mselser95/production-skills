@@ -1,0 +1,6 @@
+[
+ {
+  "id": "R-1",
+  "statement": "A published message is never deleted before it is consumed."
+ }
+]

@@ -1,0 +1,4 @@
+10:02:11 req=bad1 error mid-transaction
+10:02:11 pool in_use=1 active=0
+13:30:05 pool in_use=50 active=0 waiters=212
+13:30:20 acquire timeout

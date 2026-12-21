@@ -1,0 +1,9 @@
+{
+ "capability": "orders-client",
+ "clauses": [
+  {
+   "id": "C-1",
+   "note": "calls carry a request id"
+  }
+ ]
+}

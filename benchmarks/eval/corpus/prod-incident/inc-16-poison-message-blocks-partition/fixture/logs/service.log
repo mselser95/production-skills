@@ -1,0 +1,5 @@
+16:12:03 p3 offset=88121 parse error amount
+16:12:03 p3 offset=88121 redelivered
+16:12:03 p3 offset=88121 parse error amount
+16:12:04 p3 lag=1204
+19:40:12 p3 manual skip offset=88121

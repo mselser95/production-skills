@@ -1,0 +1,9 @@
+{
+ "capability": "payments-queue",
+ "clauses": [
+  {
+   "id": "C-1",
+   "note": "messages carry an amount in minor units"
+  }
+ ]
+}
