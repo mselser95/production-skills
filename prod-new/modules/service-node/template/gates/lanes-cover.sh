@@ -14,6 +14,6 @@ if [ "$all" != "$laned" ]; then
   exit 1
 fi
 for lane in unit contract architecture; do
-  find "tests/$lane" -name '*.test.ts' | grep -q . || { echo "lanes-cover: lane $lane is empty" >&2; exit 1; }
+  lane_files=$(find "tests/$lane" -name '*.test.ts') && grep -q . <<<"$lane_files" || { echo "lanes-cover: lane $lane is empty" >&2; exit 1; }
 done
 echo "lanes-cover: ok ($(echo "$all" | wc -l | tr -d ' ') test files in 3 lanes)"

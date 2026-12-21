@@ -28,27 +28,27 @@ sha="$(key FLUTTER_ARCHIVE_SHA256)"
 snapshot="$(key DEBIAN_SNAPSHOT)"
 inrelease="$(key DEBIAN_INRELEASE_SHA256)"
 precache="$(key PRECACHE_TREE_SHA256)"
-if ! printf '%s' "$base" | grep -Eq '^[a-z0-9][a-z0-9./_:-]*@sha256:[0-9a-f]{64}$'; then
+if ! grep -Eq '^[a-z0-9][a-z0-9./_:-]*@sha256:[0-9a-f]{64}$' <<<"$base"; then
   echo "in-flutter: BASE_IMAGE in image.lock is not pinned by sha256 digest" >&2; exit 2
 fi
-printf '%s' "$inrelease" | grep -Eq '^[0-9a-f]{64}$' || { echo "in-flutter: DEBIAN_INRELEASE_SHA256 in image.lock is malformed" >&2; exit 2; }
-printf '%s' "$precache" | grep -Eq '^[0-9a-f]{64}$' || { echo "in-flutter: PRECACHE_TREE_SHA256 in image.lock is malformed" >&2; exit 2; }
-printf '%s' "$snapshot" | grep -Eq '^[0-9]{8}T[0-9]{6}Z$' || { echo "in-flutter: DEBIAN_SNAPSHOT in image.lock is malformed" >&2; exit 2; }
-if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{64}$'; then
+grep -Eq '^[0-9a-f]{64}$' <<<"$inrelease" || { echo "in-flutter: DEBIAN_INRELEASE_SHA256 in image.lock is malformed" >&2; exit 2; }
+grep -Eq '^[0-9a-f]{64}$' <<<"$precache" || { echo "in-flutter: PRECACHE_TREE_SHA256 in image.lock is malformed" >&2; exit 2; }
+grep -Eq '^[0-9]{8}T[0-9]{6}Z$' <<<"$snapshot" || { echo "in-flutter: DEBIAN_SNAPSHOT in image.lock is malformed" >&2; exit 2; }
+if ! grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' <<<"$version" || ! grep -Eq '^[0-9a-f]{64}$' <<<"$sha"; then
   echo "in-flutter: FLUTTER_VERSION or FLUTTER_ARCHIVE_SHA256 in image.lock is malformed" >&2; exit 2
 fi
 tag="mobile-flutter-sdk:${version}-${sha:0:12}"
 net="${IN_FLUTTER_NETWORK:-none}"
 case "$net" in bridge|none) ;; *) echo "in-flutter: IN_FLUTTER_NETWORK must be bridge or none" >&2; exit 2 ;; esac
 cpus="${IN_FLUTTER_CPUS:-2}"; mem="${IN_FLUTTER_MEMORY:-6g}"
-printf '%s' "$cpus" | grep -Eq '^[0-9]+$' || { echo "in-flutter: IN_FLUTTER_CPUS must be an integer" >&2; exit 2; }
-printf '%s' "$mem" | grep -Eq '^[0-9]+[gm]$' || { echo "in-flutter: IN_FLUTTER_MEMORY must look like 6g" >&2; exit 2; }
+grep -Eq '^[0-9]+$' <<<"$cpus" || { echo "in-flutter: IN_FLUTTER_CPUS must be an integer" >&2; exit 2; }
+grep -Eq '^[0-9]+[gm]$' <<<"$mem" || { echo "in-flutter: IN_FLUTTER_MEMORY must look like 6g" >&2; exit 2; }
 name="${IN_FLUTTER_NAME:-}"
-if [ -n "$name" ] && ! printf '%s' "$name" | grep -Eq '^[a-z0-9][a-z0-9_.-]{0,62}$'; then
+if [ -n "$name" ] && ! grep -Eq '^[a-z0-9][a-z0-9_.-]{0,62}$' <<<"$name"; then
   echo "in-flutter: IN_FLUTTER_NAME is not a plain container name" >&2; exit 2
 fi
 user="${IN_FLUTTER_USER:-$(id -u):$(id -g)}"
-printf '%s' "$user" | grep -Eq '^[0-9]+:[0-9]+$' || { echo "in-flutter: IN_FLUTTER_USER must be UID:GID" >&2; exit 2; }
+grep -Eq '^[0-9]+:[0-9]+$' <<<"$user" || { echo "in-flutter: IN_FLUTTER_USER must be UID:GID" >&2; exit 2; }
 platform="linux/amd64" # Google ships the Linux SDK for x86-64 only; on an arm64 host the image runs emulated (slower, same results)
 
 if [ "${1:-}" = "--print-tag" ]; then printf '%s\n' "$tag"; exit 0; fi

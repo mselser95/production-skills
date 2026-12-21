@@ -7,7 +7,7 @@
 set -euo pipefail
 unit="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 image="$(sed -n 's/^OSV_IMAGE=\(.*\)$/\1/p' "$unit/image.lock" | head -n 1)"
-if ! printf '%s' "$image" | grep -Eq '^[a-z0-9][a-z0-9./_:-]*@sha256:[0-9a-f]{64}$'; then
+if ! grep -Eq '^[a-z0-9][a-z0-9./_:-]*@sha256:[0-9a-f]{64}$' <<<"$image"; then
   echo "audit: OSV_IMAGE in image.lock is not pinned by sha256 digest" >&2; exit 2
 fi
 control=0
@@ -16,7 +16,7 @@ lock="$unit/pubspec.lock"
 [ "$control" = 0 ] || lock="$unit/gates/audit-control/pubspec.lock"
 [ -f "$lock" ] || { echo "audit: $lock not found" >&2; exit 2; }
 name="${IN_FLUTTER_NAME:+${IN_FLUTTER_NAME}-audit}"
-if [ -n "$name" ] && ! printf '%s' "$name" | grep -Eq '^[a-z0-9][a-z0-9_.-]{0,62}$'; then echo "audit: bad container name" >&2; exit 2; fi
+if [ -n "$name" ] && ! grep -Eq '^[a-z0-9][a-z0-9_.-]{0,62}$' <<<"$name"; then echo "audit: bad container name" >&2; exit 2; fi
 cidd="$(mktemp -d "${TMPDIR:-/tmp}/audit-cid.XXXXXX")"
 cleanup() {
   local id
@@ -35,7 +35,7 @@ rc=0
 out="$("${args[@]}" 2>&1)" || rc=$?
 printf '%s\n' "$out" | tail -n 25
 if [ "$control" = 1 ]; then
-  if [ "$rc" = 1 ] && printf '%s' "$out" | grep -q 'GHSA-9v85-q87q-g4vg'; then echo "audit control: the known advisory was reported (ok)"; exit 0; fi
+  if [ "$rc" = 1 ] && grep -q 'GHSA-9v85-q87q-g4vg' <<<"$out"; then echo "audit control: the known advisory was reported (ok)"; exit 0; fi
   echo "audit control: the known advisory was NOT reported (rc=$rc): the audit gate cannot be trusted" >&2; exit 1
 fi
 case "$rc" in 0) echo "audit: no known advisory in pubspec.lock" ;; 1) echo "audit: advisories found" >&2; exit 1 ;; *) echo "audit: the scanner could not run or reach the database (rc=$rc)" >&2; exit 2 ;; esac

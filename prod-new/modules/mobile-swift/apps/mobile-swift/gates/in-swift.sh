@@ -10,7 +10,7 @@ unit="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 net="${SWIFT_NETWORK:-none}"
 case "$net" in bridge|none) ;; *) echo "in-swift: SWIFT_NETWORK must be none or bridge" >&2; exit 2 ;; esac
 image="$(sed -n 's/^SWIFT_IMAGE=\(.*\)$/\1/p' "$unit/image.lock")"
-if ! printf '%s' "$image" | grep -Eq '^[a-z0-9][a-z0-9./_:-]*@sha256:[0-9a-f]{64}$'; then
+if ! grep -Eq '^[a-z0-9][a-z0-9./_:-]*@sha256:[0-9a-f]{64}$' <<<"$image"; then
   echo "in-swift: SWIFT_IMAGE in image.lock is not pinned by sha256 digest" >&2; exit 2
 fi
 build="${SWIFT_BUILD_DIR:-$unit/.cache/swift}"
@@ -18,7 +18,7 @@ mkdir -p "$build"
 build="$(cd "$build" && pwd -P)"
 name_args=()
 if [ -n "${IN_SWIFT_NAME:-}" ]; then
-  if ! printf '%s' "$IN_SWIFT_NAME" | grep -Eq '^[a-z0-9][a-z0-9_.-]{0,40}$'; then echo "in-swift: bad IN_SWIFT_NAME" >&2; exit 2; fi
+  if ! grep -Eq '^[a-z0-9][a-z0-9_.-]{0,40}$' <<<"$IN_SWIFT_NAME"; then echo "in-swift: bad IN_SWIFT_NAME" >&2; exit 2; fi
   name_args=(--name "${IN_SWIFT_NAME}-$$")
 fi
 # Remove only the container THIS invocation created: by the id the runtime wrote to --cidfile, never by name. The cidfile lives in a

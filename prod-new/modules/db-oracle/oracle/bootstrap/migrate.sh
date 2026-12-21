@@ -83,7 +83,7 @@ for f in "$M"/*.sql; do
   files+=("$f")
 done
 
-printf "SELECT 1 FROM app_meta.schema_migrations WHERE 1 = 0;\nSELECT 'LEDGER_OK' FROM dual;\n" | led | grep -q LEDGER_OK || die "ledger: app_meta.schema_migrations is not readable; run the bootstrap (init.sh) first"
+ledchk=$(printf "SELECT 1 FROM app_meta.schema_migrations WHERE 1 = 0;\nSELECT 'LEDGER_OK' FROM dual;\n" | led) && grep -q LEDGER_OK <<<"$ledchk" || die "ledger: app_meta.schema_migrations is not readable; run the bootstrap (init.sh) first"
 take_lock
 dirty=$(printf "SELECT version || '|' || name || '|' || TO_CHAR(started_at,'YYYY-MM-DD\"T\"HH24:MI:SS') FROM app_meta.schema_migrations WHERE state = 'started' ORDER BY version FETCH FIRST 1 ROWS ONLY;\n" | led | grep -E '^[0-9]+\|' || true)
 if [ -n "$dirty" ]; then
