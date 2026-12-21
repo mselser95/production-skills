@@ -109,6 +109,9 @@ _shared/probes/single-suite-run-c-selftest.sh	_shared/probes/single-suite-run-co
 scripts/tests/gate-run-cached-selftest.sh	scripts/gate-run-cached.sh	scripts/mutant-shard.sh	scripts/run-once.sh
 scripts/tests/eval-power-selftest.sh	benchmarks/eval/power.py
 scripts/tests/eval-cost-selftest.sh	benchmarks/eval/estimate_cost.py	benchmarks/eval/lib/spent.py	benchmarks/eval/ext-ab.sh	benchmarks/eval/lib/prereg.py	benchmarks/eval/lib/ledger.py	benchmarks/eval/run.sh
+scripts/tests/eval-mcnemar-power-selftest.sh	benchmarks/eval/mcnemar_power.py
+scripts/tests/sequential-mcnemar-selftest.sh	benchmarks/eval/sequential_mcnemar.py
+scripts/tests/power-plan-p647-selftest.sh	benchmarks/eval/power_plan_p647.py	benchmarks/eval/power-p647-pool.tsv	benchmarks/eval/sequential_mcnemar.py	benchmarks/eval/report.py
 scripts/tests/go-unit-root-selftest.sh	.github/workflows/pr.yaml	_shared/probes/acceptance-coverage.sh	_shared/probes/check-registries.sh	_shared/probes/verify-standard.sh	prod-new/TEMPLATE-DIGEST	prod-new/template	scripts/instantiate-template.sh
 scripts/tests/assemble-parity-selftest.sh	AGENTS.md	benchmarks/eval/run.sh	scripts/assemble.py	scripts/instantiate-template.sh	prod-new/modules	prod-new/template	prod-new/template-crud	scripts/tests/fixtures/instantiate-template.base.sh.txt
 scripts/tests/monorepo-assembly-selftest.sh	.github/workflows/pr.yaml	AGENTS.md	_shared/probes/verify-standard.sh	scripts/assemble.py	scripts/instantiate-template.sh	prod-new/modules	prod-new/template
@@ -172,3 +175,4 @@ scripts/tests/pipeline-lint-selftest.sh	scripts/tests/pipeline-lint-selftest.sh	
 scripts/tests/skill-impact-selftest.sh	benchmarks/skill-impact.tsv	scripts/skill-impact-check.py
 _shared/probes/shell-diff-selftest.sh	_shared/probes/shell-diff-selftest.sh	_shared/hooks/tests/shell-diff.py	_shared/hooks/tests/family-oracle.py
 _shared/probes/shell-diff-cases-selftest.sh	_shared/probes/shell-diff-cases-selftest.sh	_shared/hooks/tests/shell-diff.py	_shared/hooks/tests/family-oracle.py	_shared/hooks/tests/shell-diff-cases.tsv	_shared/hooks/tests/shell-diff-known-bypass.tsv	_shared/hooks/destructive-guard.py
+scripts/tests/eval-strata-selftest.sh	benchmarks/eval/report.py	benchmarks/eval/lib/prereg.py	benchmarks/eval/sequential_mcnemar.py

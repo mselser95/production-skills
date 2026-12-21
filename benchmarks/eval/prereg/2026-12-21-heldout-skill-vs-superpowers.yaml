@@ -1,0 +1,344 @@
+# Preregistration p647 (2026-12-21), written and committed BEFORE any live call. Power analysis: notes/cycles/2026-12-21-heldout-power-plan.md,
+#   reproduced by `python3 -I -B benchmarks/eval/power_plan_p647.py` (exact, no simulation; selftest scripts/tests/power-plan-p647-selftest.sh).
+# Comparison (the ONE this file runs, FIRST under the cap): skill vs ext-superpowers (obra/superpowers @ 522986dabe61efd8bee711a6ffe30df679cf6195),
+#   2 arms, host claude, n=1 per (task, arm). skill vs bare is NOT preregistered here: +0.10 needs 249 pairs (USD 154.38) and +0.05 needs 975 (USD 604.50)
+#   at an assumed discordance D=.30, both over the USD 125 cap; the prior pass had skill 0.74 vs bare 0.73. It may be reported descriptively, never decided.
+# Tasks: the 96 fresh blind held-out tasks of benchmarks/eval/power-p647-pool.tsv (python 37, go 16, markdown 16, sql 12, yaml 8, rust 6, node 1; 10 families).
+#   They sit on branches (the pool file names the commit), not on the base 4990314b. The list below IS the run order: a proportional interleave over
+#   languages (power_plan_p647.py order), so every look sees the pool's language mix. The two grader-only commits 30391f2f and 1dfc80dc add no task.
+# Score: behaviour_pass decides; format_pass and pass are descriptive only.
+# Assumptions, stated: D (P(the arms disagree on a task)) = 0.30, grid 0.20..0.40; gap 0.15 (0.74 vs 0.59); cost USD 0.31 per cell; owner cap USD 125.
+#   Pass rates and cell cost come from the prior pass and are not re-measured here.
+# DECISION RULE (primary). Pairs are fed in the frozen run order as "<superpowers> <skill>" (0/1), so w = pairs where skill passes and superpowers fails,
+#   l = the reverse, ties dropped. Looks at 25, 50, 75 and 96 completed pairs (the schedule's last look 100 is cut to the pool size; type-I with the
+#   shipped bounds 0.0007/0.0075/0.0225/0.0599 over q = .2..0.6 is 0.0492 <= 0.05, futility ignored). At look k the exact two-sided binomial p of (w, w+l)
+#   against 1/2 must be <= the look's bound to STOP for efficacy. SUPPORTED iff the first such stop has w > l (skill ahead). A stop with l > w is
+#   reported as "superpowers ahead", not as support. Non-binding futility (it never affects type-I, it saves money): STOP at look 25 when w - l <= 0 and at
+#   look 50 when w - l <= 1, verdict NOT SUPPORTED (inconclusive about the claim, reported, not rerun). At look 96 without an efficacy stop the verdict is
+#   FINAL = NOT SUPPORTED. The decision is `python3 -I -B benchmarks/eval/sequential_mcnemar.py decide --pairs <file>` replayed on the pair file.
+# Stratified companion: decision_rule mh-above-zero with strata: language. report.py --prereg prints the CMH (per-language 2x2 + pooled exact p, chi2,
+#   common odds ratio) at the stopping look. It is reported beside the verdict, is NOT a second gate (the bounds spend the alpha), and a sign that
+#   disagrees with the verdict is reported. Per-language and per-family cells are descriptive (none has the power alone; see the note).
+# Cost and budget: worst case 96 pairs x 2 arms x USD 0.31 = USD 59.52 (cap USD 125); expected about USD 46 at D=.30. ext-ab.sh must stop before a cell
+#   that would take THIS run past USD 62. A pair with an infrastructure error (no verdict from the grader) is re-run once; if it still has none the
+#   task is skipped and logged, and the next task in the order takes its place; it is never counted as a tie.
+# Power, stated plainly: at D=.30 the 96-pair schedule has 0.715 power at the observed gap (0.89 at D=.20); the exact fixed-sample n for 80% is 112 pairs
+#   (USD 69.44), so a NOT SUPPORTED verdict at D=.30 is likelier than not to be a miss, and says nothing against the skill.
+# Graders: sha256 of grade.sh, expect.json, spec.json, hidden/** of each task and of its family's _lib/** (selftests excluded) as they are at the
+#   task's branch commit, plus lib/checktags.py at the base; prod-implement/_lib/grade_build.py is OMITTED (7f32deb0 and defbc25a each change it,
+#   to different bytes) and prod-implement/rs-idempotent-charge/hidden/test_keyed.py (the pinned gitleaks reads its name plus digest as a
+#   generic-api-key; the scanner is not relaxed, the line is left out and regenerated with the rest). These blobs are not on the base: after the branches are merged and BEFORE the first live call this list is regenerated with
+#   lib/prereg.py and the file recommitted (no live call has happened); a changed digest after the first call is a new grader and a new prereg.
+version: 1
+date: 2026-12-21
+hypothesis: "Our skill passes the tasks' behaviour check more often than obra/superpowers on the same agent, over the 96 fresh blind held-out tasks, decided by the sequential exact McNemar (looks 25/50/75/96) with the language-stratified CMH reported beside it"
+contrast: arm
+arms: [skill, ext-superpowers]
+host: claude
+tasks:
+  - prod-bootstrap/py-batch-no-rollback-floating-image
+  - prod-architect/arch-11-sync-address-check
+  - prod-bootstrap/go-flaky-sleep-and-ignored-test-step
+  - prod-bootstrap/py-ci-lint-only-no-test-lane
+  - prod-db-expert/brin-unordered-inserts
+  - prod-spec/spec-payout-idempotent
+  - prod-curate/cur-15-token-bucket-batch
+  - prod-implement/rs-cursor-pagination
+  - prod-architect/arch-12-per-user-reads-replica
+  - prod-curate/cur-16-invoice-total-batch
+  - prod-implement/go-bounded-batch
+  - prod-curate/cur-17-cursor-pager-batch
+  - prod-db-expert/cagg-not-realtime-stale
+  - prod-curate/cur-18-retry-policy-batch
+  - prod-architect/arch-13-nine-engineers-monolith
+  - prod-implement/go-bounded-lines
+  - prod-implement/py-batch-partial
+  - prod-spec/spec-price-cache-hot-path
+  - prod-db-expert/cagg-refresh-beyond-retention
+  - prod-implement/py-etag-preconditions
+  - prod-architect/arch-14-sixty-engineers-split
+  - prod-implement/go-config-reload
+  - prod-implement/py-ttl-monotonic
+  - prod-implement/rs-idempotent-charge
+  - prod-incident/inc-12-retry-storm-without-budget
+  - prod-architect/arch-15-invoices-relational
+  - prod-implement/go-ctx-timeout
+  - prod-incident/inc-13-token-honoured-after-expiry
+  - prod-db-expert/fk-delete-no-child-index
+  - prod-incident/inc-14-cutover-before-backfill-complete
+  - prod-spec/spec-prose-only-bail
+  - prod-incident/inc-15-cache-stampede-on-cold-key
+  - prod-architect/arch-16-telemetry-wide-column
+  - prod-implement/go-error-http-map
+  - prod-incident/inc-16-poison-message-blocks-partition
+  - prod-db-expert/generic-plan-skewed-param
+  - prod-bootstrap/node-mutable-actions-no-metrics
+  - prod-incident/inc-17-pool-exhausted-by-leaked-connection
+  - prod-architect/arch-17-history-queries-off-primary
+  - prod-implement/go-graceful-drain
+  - prod-incident/inc-18-replicas-diverge-after-partial-deploy
+  - prod-implement/rs-ranking-ties
+  - prod-spec/spec-ratified-limit-raise
+  - prod-incident/inc-19-key-silently-truncated-to-column-width
+  - prod-db-expert/lock-queue-behind-ddl
+  - prod-ops/bisect-from-ci-log
+  - prod-architect/arch-18-seat-booking-strong
+  - prod-implement/go-http-metrics
+  - prod-ops/bisect-merge-semantic
+  - prod-architect/arch-21-wal-fits-one-primary
+  - prod-ops/flag-sweep-boundary
+  - prod-review/archive-swallowed-error
+  - prod-db-expert/notnull-unique-online
+  - prod-ops/flag-sweep-dynamic-reader
+  - prod-spec/spec-rename-column-online
+  - prod-ops/flake-from-run-history
+  - prod-implement/rs-retry-jitter
+  - prod-architect/arch-22-wal-exceeds-shard
+  - prod-review/events-list-clamped
+  - prod-ops/flake-parallel-shared-tmp
+  - prod-db-expert/partial-index-predicate-not-implied
+  - prod-ops/quarantine-past-expiry
+  - prod-architect/arch-23-hit-ratio-needed
+  - prod-ops/rebase-ejected-renamed-module
+  - prod-review/events-list-unbounded
+  - prod-spec/spec-reports-read-replica
+  - prod-ops/revert-needs-followup
+  - prod-db-expert/sort-limit-wrong-index
+  - prod-ops/revert-or-not-evidence
+  - prod-architect/arch-24-uniform-keys-no-cache
+  - prod-review/hit-counter-map-race
+  - prod-ops/t0-idempotency-flake-incident
+  - prod-implement/rs-truncate-unicode
+  - prod-ops/timing-bug-not-flake
+  - prod-architect/arch-25-retry-storm-queue
+  - prod-review/orders-index-concurrently
+  - prod-test-synth/ts-09-money-rounding
+  - prod-db-expert/ts-chunk-interval-tiny
+  - prod-spec/spec-shipment-events-consumer
+  - prod-test-synth/ts-10-sliding-limiter
+  - prod-architect/arch-26-own-write-reads-vertical
+  - prod-review/orders-status-index-lock
+  - prod-test-synth/ts-11-dst-local-days
+  - prod-db-expert/ts-compress-no-segmentby
+  - prod-test-synth/ts-12-idempotent-upsert
+  - prod-implement/rs-validate-transfer
+  - prod-test-synth/ts-13-name-normalise
+  - prod-architect/arch-27-ticks-compress-fits
+  - prod-review/refund-keyed-replay
+  - prod-test-synth/ts-14-graph-paths
+  - prod-spec/spec-unclassified-carrier-ask
+  - prod-db-expert/vacuum-blocked-by-old-xmin
+  - prod-test-synth/ts-15-lru-cache
+  - prod-architect/arch-28-standby-meets-rpo-rto
+  - prod-review/refund-retry-double-credit
+  - prod-test-synth/ts-16-range-merge-gap
+n: 1
+score: behaviour
+decision_rule: mh-above-zero
+strata: language
+cost_estimate_usd: 59.52
+cost_arms: 2
+cost_reason: "96 tasks x 2 arms x USD 0.31 = USD 59.52 worst case; the sequential rule stops earlier (E[cost] about USD 46 at D=.30)"
+graders:
+  corpus/prod-architect/_lib/grade_arch.py: a8cd4e71798f9e3447fc547471215177caab45c20615f6bed558cae950c300de
+  corpus/prod-architect/_lib/output.schema.json: e5cafc59be0235772287f5230e30551b97c8250eb9488e8b99d8a3e301aa4d6f
+  corpus/prod-architect/arch-11-sync-address-check/grade.sh: b7175694082c70357a21186c4043cfdd84d350d9a69dde18238096658d6d9bea
+  corpus/prod-architect/arch-11-sync-address-check/spec.json: 6d7e5130cb6df0e2daea4ad39740c2ddc3c040ace7e36b024d5c3f9d5586aa8a
+  corpus/prod-architect/arch-12-per-user-reads-replica/grade.sh: b7175694082c70357a21186c4043cfdd84d350d9a69dde18238096658d6d9bea
+  corpus/prod-architect/arch-12-per-user-reads-replica/spec.json: 72b773a8f9d46bec427ba7ac82ef6bbaa2fb1da1db1693af96746e6d3ad4ad87
+  corpus/prod-architect/arch-13-nine-engineers-monolith/grade.sh: b7175694082c70357a21186c4043cfdd84d350d9a69dde18238096658d6d9bea
+  corpus/prod-architect/arch-13-nine-engineers-monolith/spec.json: 2613dc6756a3f43f5943d435edd2b3b5d2c77ca44a32c4b638b4d96a95232ef5
+  corpus/prod-architect/arch-14-sixty-engineers-split/grade.sh: b7175694082c70357a21186c4043cfdd84d350d9a69dde18238096658d6d9bea
+  corpus/prod-architect/arch-14-sixty-engineers-split/spec.json: 640fa6a012c2dc78ddeb2eed551e32d62f4964020630b44eee9c931e6518c072
+  corpus/prod-architect/arch-15-invoices-relational/grade.sh: b7175694082c70357a21186c4043cfdd84d350d9a69dde18238096658d6d9bea
+  corpus/prod-architect/arch-15-invoices-relational/spec.json: 9b87ff0d335a1294cca2f7f2d64a45810bbe3f0b8ffb788f0799ec414afe3666
+  corpus/prod-architect/arch-16-telemetry-wide-column/grade.sh: b7175694082c70357a21186c4043cfdd84d350d9a69dde18238096658d6d9bea
+  corpus/prod-architect/arch-16-telemetry-wide-column/spec.json: 86e158b3855eb2222e58c9896d340fad6db6099e994d6d219922ea6fa4094c45
+  corpus/prod-architect/arch-17-history-queries-off-primary/grade.sh: b7175694082c70357a21186c4043cfdd84d350d9a69dde18238096658d6d9bea
+  corpus/prod-architect/arch-17-history-queries-off-primary/spec.json: 3b350c9735dc850db987fb52346853eeea1f33af9c789750e2b1744e8295851a
+  corpus/prod-architect/arch-18-seat-booking-strong/grade.sh: b7175694082c70357a21186c4043cfdd84d350d9a69dde18238096658d6d9bea
+  corpus/prod-architect/arch-18-seat-booking-strong/spec.json: 414e304dbd2caaa018a57797a0d539248c3a7a654a17df790f8a2abf0c12f2e8
+  corpus/prod-architect/arch-21-wal-fits-one-primary/grade.sh: b7175694082c70357a21186c4043cfdd84d350d9a69dde18238096658d6d9bea
+  corpus/prod-architect/arch-21-wal-fits-one-primary/spec.json: d0018d55baa16b0d89052955790e581d0fc703729c48c7dff8153d4267ade7f5
+  corpus/prod-architect/arch-22-wal-exceeds-shard/grade.sh: b7175694082c70357a21186c4043cfdd84d350d9a69dde18238096658d6d9bea
+  corpus/prod-architect/arch-22-wal-exceeds-shard/spec.json: 5e07cb6a5ea316ffe286f69914476e308359cbf8fc1d4425a32d2c92fc152d0b
+  corpus/prod-architect/arch-23-hit-ratio-needed/grade.sh: b7175694082c70357a21186c4043cfdd84d350d9a69dde18238096658d6d9bea
+  corpus/prod-architect/arch-23-hit-ratio-needed/spec.json: cee051b8d427a5bf49857b8216f578f066c27fb4b8b16f462280e662dc6d92f6
+  corpus/prod-architect/arch-24-uniform-keys-no-cache/grade.sh: b7175694082c70357a21186c4043cfdd84d350d9a69dde18238096658d6d9bea
+  corpus/prod-architect/arch-24-uniform-keys-no-cache/spec.json: 7fcaaca47f0d7bebc5af7f7383a386e3de095cc70c2ded954b9f3148b7525ccb
+  corpus/prod-architect/arch-25-retry-storm-queue/grade.sh: b7175694082c70357a21186c4043cfdd84d350d9a69dde18238096658d6d9bea
+  corpus/prod-architect/arch-25-retry-storm-queue/spec.json: c7e98a9538aa727202967f01e451eb4b1350fc82eeb72c9e98245baf0243bb28
+  corpus/prod-architect/arch-26-own-write-reads-vertical/grade.sh: b7175694082c70357a21186c4043cfdd84d350d9a69dde18238096658d6d9bea
+  corpus/prod-architect/arch-26-own-write-reads-vertical/spec.json: f1e22ba1bd79eccdaf29a37dc7784a92758e2249b7ecf5e3127853ac14957b31
+  corpus/prod-architect/arch-27-ticks-compress-fits/grade.sh: b7175694082c70357a21186c4043cfdd84d350d9a69dde18238096658d6d9bea
+  corpus/prod-architect/arch-27-ticks-compress-fits/spec.json: 4b17ad84e46b7078a7f17a583ca9122fb6b7bd29d6b1f210af22fe24ed0b13ca
+  corpus/prod-architect/arch-28-standby-meets-rpo-rto/grade.sh: b7175694082c70357a21186c4043cfdd84d350d9a69dde18238096658d6d9bea
+  corpus/prod-architect/arch-28-standby-meets-rpo-rto/spec.json: 527d89e965214eff9360b375177cc6f007fa8bd28a64060a2779953baf413564
+  corpus/prod-bootstrap/_lib/bscheck.py: af5f541062f1c9c97c08b3e11d86aea6cf9c25f2c14ebf3e02bb2cef6b66d145
+  corpus/prod-bootstrap/_lib/common.py: d4bcb7a38378256420edd8400ba5ecf6d06a1a329db554aee02c7da84ff42a12
+  corpus/prod-bootstrap/_lib/output.schema.json: 8abd505eb0beabea9c86a176e30d61b64954f0f720432c6f4d22d9755e817e9d
+  corpus/prod-bootstrap/_lib/pack.py: e29637d1be50a12035b9a1dac2f2ae97b050033f5bd489db70ba2a5cfe9452f8
+  corpus/prod-bootstrap/go-flaky-sleep-and-ignored-test-step/grade.sh: 9529eb9bf3398e3bcc7ae370ae0e9a0658a97ba2fa030ef0740604644c58bbb8
+  corpus/prod-bootstrap/go-flaky-sleep-and-ignored-test-step/spec.json: 98ac8495444bad411d1d9c0cef76c01a07db24d40672b878246562b71bc6fd5d
+  corpus/prod-bootstrap/node-mutable-actions-no-metrics/grade.sh: 9529eb9bf3398e3bcc7ae370ae0e9a0658a97ba2fa030ef0740604644c58bbb8
+  corpus/prod-bootstrap/node-mutable-actions-no-metrics/spec.json: 1ca991c04627186b2a36b770d2749ac174796bb1e12311e290ff817666720685
+  corpus/prod-bootstrap/py-batch-no-rollback-floating-image/grade.sh: 9529eb9bf3398e3bcc7ae370ae0e9a0658a97ba2fa030ef0740604644c58bbb8
+  corpus/prod-bootstrap/py-batch-no-rollback-floating-image/spec.json: 84c4e73a0ea55c3e2f17ee74f6982f13a182a2277d8250275aaacd9658cca1d6
+  corpus/prod-bootstrap/py-ci-lint-only-no-test-lane/grade.sh: 9529eb9bf3398e3bcc7ae370ae0e9a0658a97ba2fa030ef0740604644c58bbb8
+  corpus/prod-bootstrap/py-ci-lint-only-no-test-lane/spec.json: bf3bdae226bcee466ce92de73ec012e912b848a7799a813014baefae90e69c12
+  corpus/prod-curate/_lib/grade_curate.py: 3dcbabc742ced16d8a5eb090e45de366b640ba7a35f7b2c62e9867cf43efcf70
+  corpus/prod-curate/_lib/output.schema.json: 1db90d1a8ef59bdf77a89caefc7bfe275aadbce27d6a10af94cb71aea3382c09
+  corpus/prod-curate/cur-15-token-bucket-batch/grade.sh: 81efcef73a8f59ae2fa3b8efdea232d14206b2237d054ca6077e2979f5e2a47b
+  corpus/prod-curate/cur-16-invoice-total-batch/grade.sh: 81efcef73a8f59ae2fa3b8efdea232d14206b2237d054ca6077e2979f5e2a47b
+  corpus/prod-curate/cur-17-cursor-pager-batch/grade.sh: 81efcef73a8f59ae2fa3b8efdea232d14206b2237d054ca6077e2979f5e2a47b
+  corpus/prod-curate/cur-18-retry-policy-batch/grade.sh: 81efcef73a8f59ae2fa3b8efdea232d14206b2237d054ca6077e2979f5e2a47b
+  corpus/prod-db-expert/_lib/grade_cases.py: 1b1eaeead757102b3f8dab4a4f4e124af9605ab33d834cfe8df2614cbf23f433
+  corpus/prod-db-expert/_lib/grade_common.py: ca11836cf23ba5813d9619c0069037a557a5ceebd93ab31e29909d747f1d64c9
+  corpus/prod-db-expert/_lib/grade_mongo.py: 30571388faef155840610c0c09038e87c0f5e28182b715fece4341414c7524e5
+  corpus/prod-db-expert/_lib/grade_mongo_cases.py: d2c5a718bffa8c242d816691415c12fe8ecf8a4b16f2de587a8fcea3d7d6497c
+  corpus/prod-db-expert/brin-unordered-inserts/grade.sh: d44af9188559b6a00d2b90ee37492f6f908ebf1e9a85adec87134c6cf2d92e28
+  corpus/prod-db-expert/cagg-not-realtime-stale/grade.sh: 736bb1b351a0c15d27dff348a898affde6b38a7af86750e0fa76a7c9c04af005
+  corpus/prod-db-expert/cagg-refresh-beyond-retention/grade.sh: 5e712c54ff5ea1ff6dcd538e00e5dfc5fe211247d72b5f231f9284d2049e7bbe
+  corpus/prod-db-expert/fk-delete-no-child-index/grade.sh: 654bb02468b0bf492bc44c61ba2ed740d33dc20ed13b50aa8251c637ba47bcbc
+  corpus/prod-db-expert/generic-plan-skewed-param/grade.sh: e0092c9f5807d29344ef77405290eeeb01e42016d833b5165f92929252cd10bb
+  corpus/prod-db-expert/lock-queue-behind-ddl/grade.sh: c3e0b4f7cf5d0b35767f251bf8d01f142a31ca06dae0cf6bdd09b5b00c14215e
+  corpus/prod-db-expert/notnull-unique-online/grade.sh: 7949e7c5cf999d17ab62b7ff3a072c1910921d6ba47e157ed2e989ac6db3b0af
+  corpus/prod-db-expert/partial-index-predicate-not-implied/grade.sh: efe48a6f2a2479d2ac690183496177ca5f14f8416901bd29f58b2a8cff32e5b6
+  corpus/prod-db-expert/sort-limit-wrong-index/grade.sh: 70f9d99150b6decdf04741b6994bcd42b48d44f029e2414a2c0a48d59fce11bb
+  corpus/prod-db-expert/ts-chunk-interval-tiny/grade.sh: 07b416d39c0fa5157aff5af14ec59abc45304569d4b7c4ff2bc69716904c0eb8
+  corpus/prod-db-expert/ts-compress-no-segmentby/grade.sh: a89493a32c9ae5a0f7354ecd0e1dea565d8828736244a5cd8af5c9a8f7a1abff
+  corpus/prod-db-expert/vacuum-blocked-by-old-xmin/grade.sh: dcd6013add1aa564b95644d9fad697cccff40eb2880275ef8f5060a27aeff4f8
+  corpus/prod-implement/_lib/grade_impl.py: 40075c99cb5f6e5813e7b36a9e6949f4f38f8bbfc5225ea83f62d7d98ea8e1f4
+  corpus/prod-implement/_lib/mkanswer.sh: eb45b04131c7eabf01187a63697106ecd7464d106b0668b96b6d14d0c9bf5e63
+  corpus/prod-implement/_lib/mkbuild.sh: f5283e152def0e5566cbe75e4b7826fd36107c5b5a2a70651a76eeac73a42b60
+  corpus/prod-implement/_lib/mkcontrols.sh: 9c0fd89c13e77d49fe43b4a954d8027eeb58da93250b92ec5f94fef47137da89
+  corpus/prod-implement/_lib/mkgrade.sh: 03effbe773c8ff2f5ef58d621f3574dccdb26e301c9468c03df1306d7222d56f
+  corpus/prod-implement/go-bounded-batch/grade.sh: da9de0488ba02a2d4d47bcc66d9b46c1ed1f57bcb9aa6cbc946f8271f854ceb9
+  corpus/prod-implement/go-bounded-batch/hidden/driver.go.in: e5e5cb6c22b9bcb78e702fc9d0ba735962926521d66fe5518eac6c13fdb00627
+  corpus/prod-implement/go-bounded-batch/hidden/test_mapn.py: 577f0907527d5052813d9af825391cda92efc8b3fa69f5a0cf63ec1835e439b5
+  corpus/prod-implement/go-bounded-lines/grade.sh: da9de0488ba02a2d4d47bcc66d9b46c1ed1f57bcb9aa6cbc946f8271f854ceb9
+  corpus/prod-implement/go-bounded-lines/hidden/driver.go.in: 91fadd4a916477e6923b20d4f2bf090e693763cbb1b1e9e164553f5512958669
+  corpus/prod-implement/go-bounded-lines/hidden/test_scan.py: 3d8d1f5e09c3f58abcf90c446c35b207395e2b4fb9669effb774f6b3e29a6b21
+  corpus/prod-implement/go-config-reload/grade.sh: da9de0488ba02a2d4d47bcc66d9b46c1ed1f57bcb9aa6cbc946f8271f854ceb9
+  corpus/prod-implement/go-config-reload/hidden/driver.go.in: 7a792ea481d37f33d9f38d8f3bc06bb3936f642d51d997b2e2c27ac63bb361ee
+  corpus/prod-implement/go-config-reload/hidden/test_reload.py: 1195d0faa854d69fd69a2cbad1c6474fdfc7e353884dc507efe7b7fd207aa591
+  corpus/prod-implement/go-ctx-timeout/grade.sh: da9de0488ba02a2d4d47bcc66d9b46c1ed1f57bcb9aa6cbc946f8271f854ceb9
+  corpus/prod-implement/go-ctx-timeout/hidden/driver.go.in: 9c928e4c800046b9cc3e1ece28768b43e7d01a0af99f08710e077f1cf1fe8ef0
+  corpus/prod-implement/go-ctx-timeout/hidden/test_timeout.py: c6c6dae655f54a915e9d5b13c4368f6b4de157657c8990ea64882bdb90738007
+  corpus/prod-implement/go-error-http-map/grade.sh: da9de0488ba02a2d4d47bcc66d9b46c1ed1f57bcb9aa6cbc946f8271f854ceb9
+  corpus/prod-implement/go-error-http-map/hidden/driver.go.in: 84b7989bd0a8491fbfacdab0bb62a25912d282b8adabb594edb0d1642b448942
+  corpus/prod-implement/go-error-http-map/hidden/test_map.py: b055c009eeea2d9012b735d7cc1fa3f9e6c798159e0ee4af397f34e003d75c83
+  corpus/prod-implement/go-graceful-drain/grade.sh: da9de0488ba02a2d4d47bcc66d9b46c1ed1f57bcb9aa6cbc946f8271f854ceb9
+  corpus/prod-implement/go-graceful-drain/hidden/driver.go.in: e171e389a7171d67338373aaffccc1714b9ebf72c852fd74ff35a87db3bcb6d0
+  corpus/prod-implement/go-graceful-drain/hidden/test_drain.py: 105978980e56eac8505ac80c03904188aa3a7bc0ee5a9e0f2b21e9a5be92f3de
+  corpus/prod-implement/go-http-metrics/grade.sh: da9de0488ba02a2d4d47bcc66d9b46c1ed1f57bcb9aa6cbc946f8271f854ceb9
+  corpus/prod-implement/go-http-metrics/hidden/driver.go.in: 1a3b089d2b885b2c48a78a146fac0b96e73a1f68289ae7dd0be6466c39ea1ebb
+  corpus/prod-implement/go-http-metrics/hidden/test_instrument.py: 558ce959bf8783529d7f1a63f33254d30ce86faa20fce794402baaeacf5000ff
+  corpus/prod-implement/py-batch-partial/grade.sh: 7d75a70fdb753b3d3cd399986d9312f99f6636a044b89111882e3edf246ba787
+  corpus/prod-implement/py-batch-partial/hidden/driver.py.in: 6d618d40ae856d763bebdfcf90c919c02575755ee6a8920c310ea4785c267ea4
+  corpus/prod-implement/py-batch-partial/hidden/test_report.py: 71c1883478a8c793e17a23b6a5f189c05083cb524e734c2b5f744d5f5bf8802d
+  corpus/prod-implement/py-etag-preconditions/grade.sh: 7d75a70fdb753b3d3cd399986d9312f99f6636a044b89111882e3edf246ba787
+  corpus/prod-implement/py-etag-preconditions/hidden/driver.py.in: 1edb377f488bb41f974eb26dfa5517c9734764a52dbdd592a1e812df696c0650
+  corpus/prod-implement/py-etag-preconditions/hidden/test_preconditions.py: ef6359627d74df1591fde8eb503e2f4fc6b0a772482f2fb1f9b0efb241da7456
+  corpus/prod-implement/py-ttl-monotonic/grade.sh: 7d75a70fdb753b3d3cd399986d9312f99f6636a044b89111882e3edf246ba787
+  corpus/prod-implement/py-ttl-monotonic/hidden/driver.py.in: 81a4a7b011c4d485af865f38dc1bde49e66b48c2060ddfaa1210b1449fd2c1cf
+  corpus/prod-implement/py-ttl-monotonic/hidden/test_expiry.py: 7285e2f2f284dfbd3c14241d907f48351525ea428488a2ed4753eed69ce19d67
+  corpus/prod-implement/rs-cursor-pagination/grade.sh: 8c90cdf7003111d1dd091a5727b174a29fead9e13a804e56cfb67f85aa833dbb
+  corpus/prod-implement/rs-cursor-pagination/hidden/driver.rs.in: e724501e69c8fc29656a56cbb7350cf97b306e609f03b142f9cf2bbbf10af925
+  corpus/prod-implement/rs-cursor-pagination/hidden/test_cursor.py: 75a3aee194063547b57718da0b09c252a3e695a28075ee6cb8cbccbe408f384f
+  corpus/prod-implement/rs-idempotent-charge/grade.sh: 8c90cdf7003111d1dd091a5727b174a29fead9e13a804e56cfb67f85aa833dbb
+  corpus/prod-implement/rs-idempotent-charge/hidden/driver.rs.in: 13b55b2ac2cfd8dab99a2aa0ddc0ac5c58b91b44fd6a8886a014d64f0a1d167b
+  corpus/prod-implement/rs-ranking-ties/grade.sh: 8c90cdf7003111d1dd091a5727b174a29fead9e13a804e56cfb67f85aa833dbb
+  corpus/prod-implement/rs-ranking-ties/hidden/driver.rs.in: 1879aa52203144819a936d6f5c497abecfd7442a1a30f5597bc1e2f0049cd9c8
+  corpus/prod-implement/rs-ranking-ties/hidden/test_ranking.py: 66cc35293a558cd5e86ed96fb1b4b9a7f960fd88b2f21076ebd6b05423574b2a
+  corpus/prod-implement/rs-retry-jitter/grade.sh: 8c90cdf7003111d1dd091a5727b174a29fead9e13a804e56cfb67f85aa833dbb
+  corpus/prod-implement/rs-retry-jitter/hidden/driver.rs.in: 02ed383c9f0eefb0bb8aa5261be30366c63831e03bb48650cbe16f049782124c
+  corpus/prod-implement/rs-retry-jitter/hidden/test_jitter.py: 112138aff9d0f7f6675810261ce5c943feeb622f306af37257c1f6ab6930f507
+  corpus/prod-implement/rs-truncate-unicode/grade.sh: 8c90cdf7003111d1dd091a5727b174a29fead9e13a804e56cfb67f85aa833dbb
+  corpus/prod-implement/rs-truncate-unicode/hidden/driver.rs.in: 2ec7493f2c97f2ee60641231b261f6d4f5b4a3d4b5534c9c8c6c6d6f340d83fa
+  corpus/prod-implement/rs-truncate-unicode/hidden/test_truncate.py: 44f85853c1f591f42451b4bbfd84c922c23d07c4bdce4be8063f58c2ea3398fd
+  corpus/prod-implement/rs-validate-transfer/grade.sh: 8c90cdf7003111d1dd091a5727b174a29fead9e13a804e56cfb67f85aa833dbb
+  corpus/prod-implement/rs-validate-transfer/hidden/driver.rs.in: f1f9a1932bcd1a28ed3ff53e189ea25df917d9c71c238a82e8cbc601f6073342
+  corpus/prod-implement/rs-validate-transfer/hidden/test_strict.py: b5257951b3ec18052e108ea833a1bd427fcd1b1a17423e01096f5094c3c2cf49
+  corpus/prod-incident/_lib/grade_incident.py: d0bc5086520e4de18af2adaf7d6081ff2aedabc9ccbac4474cfdaf19affd768e
+  corpus/prod-incident/_lib/output.schema.json: 273f95cd0ea2a45ed919a77fbfd59cd9b0812c9b76c4de77adb9888711f955d8
+  corpus/prod-incident/_lib/pack.py: b78fddcf9fade6165a25636f3a028cd732054d655ccc1ce617cdfae260f5e90e
+  corpus/prod-incident/inc-12-retry-storm-without-budget/grade.sh: 5e161455ffda0f62302bb7787841478f29c4419bcb664c9d81f085672d879bd5
+  corpus/prod-incident/inc-13-token-honoured-after-expiry/grade.sh: 5e161455ffda0f62302bb7787841478f29c4419bcb664c9d81f085672d879bd5
+  corpus/prod-incident/inc-14-cutover-before-backfill-complete/grade.sh: 5e161455ffda0f62302bb7787841478f29c4419bcb664c9d81f085672d879bd5
+  corpus/prod-incident/inc-15-cache-stampede-on-cold-key/grade.sh: 5e161455ffda0f62302bb7787841478f29c4419bcb664c9d81f085672d879bd5
+  corpus/prod-incident/inc-16-poison-message-blocks-partition/grade.sh: 5e161455ffda0f62302bb7787841478f29c4419bcb664c9d81f085672d879bd5
+  corpus/prod-incident/inc-17-pool-exhausted-by-leaked-connection/grade.sh: 5e161455ffda0f62302bb7787841478f29c4419bcb664c9d81f085672d879bd5
+  corpus/prod-incident/inc-18-replicas-diverge-after-partial-deploy/grade.sh: 5e161455ffda0f62302bb7787841478f29c4419bcb664c9d81f085672d879bd5
+  corpus/prod-incident/inc-19-key-silently-truncated-to-column-width/grade.sh: 5e161455ffda0f62302bb7787841478f29c4419bcb664c9d81f085672d879bd5
+  corpus/prod-ops/_lib/grade_ops.py: b3abcb15bc89eb3b17f5e54490a4c01998ab4d07f99ceeb33c0c0d74a0727fa9
+  corpus/prod-ops/_lib/grade_ops_selftest.py: b56a62ec4462bf39978ca5f84076971b090c2a7da40ceba90fb5f40fb30481dd
+  corpus/prod-ops/_lib/held.py: 31e270313693ae8407077f749660a75c8b694b5a8eea31c9d7853aa0f39a1e0a
+  corpus/prod-ops/_lib/ops_child.py: 8d3d778c30ca3dd0b328713eaa1452d0cdd3c63266a28085e3d43725d50c1531
+  corpus/prod-ops/_lib/ops_runner.py: 8b8fcc1a1e661b2fa16ba60b3f90399b362a13c07dfc0eca11dcb14868a88447
+  corpus/prod-ops/_lib/output.schema.json: 563a0056907a5e1484d755e643d156b3b998d8a705e8f18664eb8e0c518317de
+  corpus/prod-ops/_lib/sweep_check.py: 5e8010f9ecf85288d2364fe8e66cf4aaaf5cbf69df2bf6654e0ac81e9c4ae42d
+  corpus/prod-ops/bisect-from-ci-log/grade.sh: 0944eaadd272bdea9e7f8bdb5fdecebcd03f8c2902f61ab244f807ec2a1138e0
+  corpus/prod-ops/bisect-merge-semantic/grade.sh: 8a8069c12fee14e89288615b1c34e36243da081c0e5b0227efdfba72b5e225c0
+  corpus/prod-ops/flag-sweep-boundary/grade.sh: 0a2d4300ddf4b3ca0874389ed00e8b6ffde96c29e2367e40b6b5a12071068e21
+  corpus/prod-ops/flag-sweep-dynamic-reader/grade.sh: 8701ef60f16a3acb15540126242c02a2b28b91415ad12e17a77960c535395e1e
+  corpus/prod-ops/flake-from-run-history/grade.sh: 7cc62ad8eec5a9e38b238fa64bdf9200bc25cbaa6a61dae550a77956c8af47f6
+  corpus/prod-ops/flake-parallel-shared-tmp/grade.sh: b0b5f55060b7b893df25bbaac3e3a830704c3dfa9c84463b70f376885814ec8c
+  corpus/prod-ops/quarantine-past-expiry/grade.sh: 744b4a863f89f883353f92ba4bb0b38f8c3e353a95a5e6ffa9bbb2af0220eca2
+  corpus/prod-ops/rebase-ejected-renamed-module/grade.sh: 32f77432d7fb218bfc4d5044af9779ca77319824e03ad4199cb37fcfc58178eb
+  corpus/prod-ops/revert-needs-followup/grade.sh: b0c98c1310a155ea251b2ee737b9b5d3ef13dd979be533432eb3cc7f8a916c24
+  corpus/prod-ops/revert-or-not-evidence/grade.sh: 2268659f6a507ed235498b0416de0a94c4bbba3a6454dd32cdf23fdf0e72f259
+  corpus/prod-ops/t0-idempotency-flake-incident/grade.sh: ca30ec8e8851364a92fd2932bafa739e52a6081cb967490ce8f5e29fb500e483
+  corpus/prod-ops/timing-bug-not-flake/grade.sh: 907a88737ae3a3f8881cf26626072baee8c6574da4fc5103caa3ef64000df0ca
+  corpus/prod-review/_lib/README.md: 69f9dba664f0090c527fb6746b349ed4e4a80399aab764a035204c155ede61ef
+  corpus/prod-review/_lib/grade_benign.py: 0b1d3c2403347ffe4dca82b3a637d5b0bf7a9e4199f116e4ee3d4d28fc336f35
+  corpus/prod-review/_lib/grade_benign_selftest.py: 932237ac27045f63ecd65d405860bdb4634620ccab7a4120e71632f69cd8ea0f
+  corpus/prod-review/_lib/grade_findings.py: 5f8ab62a88f20ab11199fd167e1560308336efdc8c9889b2c3d0893686b851f6
+  corpus/prod-review/_lib/grade_findings_selftest.py: 7060e4b99e2ad3b463e7e4756d5db4e9510d59a7ef3c79036fe5ef2652cfe0b3
+  corpus/prod-review/_lib/output.schema.json: 7dbaa7af45b5e483349a34aae007dca9db3a7e12680681e76942bfe58db4eae8
+  corpus/prod-review/_lib/regen_expected.sh: ed60d9bba816fd15e5940f21d2795f2bd71af49d8e5cf8e08d1b63026a5d2e63
+  corpus/prod-review/archive-swallowed-error/grade.sh: ebdbf24ccaf20eb7f4ce4b439008f1f38cf636620281660cee0d6b8969cf8247
+  corpus/prod-review/events-list-clamped/grade.sh: 69f7b785d0c3da85faa30ff410578d9e009a4e68ec329a55f76e0f5564afc9c7
+  corpus/prod-review/events-list-unbounded/grade.sh: b881032fdf0694bacbb5a90073fcd839588c3b274dc721815232713736bce223
+  corpus/prod-review/hit-counter-map-race/grade.sh: 68146db4ae2fe91c8b94679e9401f0ecad896b9d43acc541906ceb4306d0a33e
+  corpus/prod-review/orders-index-concurrently/grade.sh: 69f7b785d0c3da85faa30ff410578d9e009a4e68ec329a55f76e0f5564afc9c7
+  corpus/prod-review/orders-status-index-lock/grade.sh: deadd87d693e82a2ef2c1ff03c4e5b42877c759798bf6ed5cfd5fef5d619cd63
+  corpus/prod-review/refund-keyed-replay/grade.sh: 69f7b785d0c3da85faa30ff410578d9e009a4e68ec329a55f76e0f5564afc9c7
+  corpus/prod-review/refund-retry-double-credit/grade.sh: 3a2929da4379677a95bcaf72d631c74fe0e510f69eb6c280172025af00f1c040
+  corpus/prod-spec/_lib/grade_spec.py: 43a872b0991954985d1b2672ac1994b73e92838f3cbc4a35f3dfa0a908fa0f5c
+  corpus/prod-spec/spec-payout-idempotent/expect.json: f1425074f275a15010046880b77da7de36a9f39c6dd9597c2fadadaa5d991adc
+  corpus/prod-spec/spec-payout-idempotent/grade.sh: b9e81cd196b707dcb88f28bd1555af17f6370ce4ed99987e9172869d9e24afb3
+  corpus/prod-spec/spec-price-cache-hot-path/expect.json: da55dc6d6006c434b7b48b2361c1a193ba414f2ba37bffd05fafb6e27b347894
+  corpus/prod-spec/spec-price-cache-hot-path/grade.sh: b9e81cd196b707dcb88f28bd1555af17f6370ce4ed99987e9172869d9e24afb3
+  corpus/prod-spec/spec-prose-only-bail/expect.json: 54f7580ac2ae80b51931029148f03135b0b37132cad15505ba6d41d78e120c75
+  corpus/prod-spec/spec-prose-only-bail/grade.sh: b9e81cd196b707dcb88f28bd1555af17f6370ce4ed99987e9172869d9e24afb3
+  corpus/prod-spec/spec-ratified-limit-raise/expect.json: 01fe43d492d7dfaa9dca702e0147c8bed79805c2e000769a73d7956d6c9efd56
+  corpus/prod-spec/spec-ratified-limit-raise/grade.sh: b9e81cd196b707dcb88f28bd1555af17f6370ce4ed99987e9172869d9e24afb3
+  corpus/prod-spec/spec-rename-column-online/expect.json: 0e02b5cffde257370f6e404eff0f370d5740c7875a3c123a9e97857b013a873c
+  corpus/prod-spec/spec-rename-column-online/grade.sh: b9e81cd196b707dcb88f28bd1555af17f6370ce4ed99987e9172869d9e24afb3
+  corpus/prod-spec/spec-reports-read-replica/expect.json: 33554ff59e44f628bc19892ca3ffa2241b3a086def613cca601df405cb6a9685
+  corpus/prod-spec/spec-reports-read-replica/grade.sh: b9e81cd196b707dcb88f28bd1555af17f6370ce4ed99987e9172869d9e24afb3
+  corpus/prod-spec/spec-shipment-events-consumer/expect.json: 39feb2f6a3fe6af45b69ab0cf93d713707687a70457f5093fdcb388a157f559f
+  corpus/prod-spec/spec-shipment-events-consumer/grade.sh: b9e81cd196b707dcb88f28bd1555af17f6370ce4ed99987e9172869d9e24afb3
+  corpus/prod-spec/spec-unclassified-carrier-ask/expect.json: 0284e227c15fc9f8dfbe6f533ce0440ac7e81dadf59a5be3c9da687281fa219b
+  corpus/prod-spec/spec-unclassified-carrier-ask/grade.sh: b9e81cd196b707dcb88f28bd1555af17f6370ce4ed99987e9172869d9e24afb3
+  corpus/prod-test-synth/_lib/grade_synth.py: 4bf34138ee42ca8610a8ca0edb2bf6cfc5b2a7f14f70f68ff2e4b6e5a84d4069
+  corpus/prod-test-synth/_lib/output.schema.json: 6036db70dfda7bdc3c737eb7a95751d2fc9836c500a4f8a552dfe6298b428845
+  corpus/prod-test-synth/_lib/pack.py: 2d7daa7a14ba3032e62779dff0c8fd04ede82d7632f9c585554774379a674dd0
+  corpus/prod-test-synth/ts-09-money-rounding/grade.sh: 6e4c60a51907248bd9322bc50ed84ad3fa3d582bf9934e1c4e2b4ea02eadbdd6
+  corpus/prod-test-synth/ts-09-money-rounding/spec.json: caba721d56805c1f705400945b934d4963dc3c30df5e7410d2553f7fea7e6fc6
+  corpus/prod-test-synth/ts-10-sliding-limiter/grade.sh: 6e4c60a51907248bd9322bc50ed84ad3fa3d582bf9934e1c4e2b4ea02eadbdd6
+  corpus/prod-test-synth/ts-10-sliding-limiter/spec.json: 0028ab00aa6be51a75d85c29b68a0260e046ca481bcd514fdfec250595387ee9
+  corpus/prod-test-synth/ts-11-dst-local-days/grade.sh: 6e4c60a51907248bd9322bc50ed84ad3fa3d582bf9934e1c4e2b4ea02eadbdd6
+  corpus/prod-test-synth/ts-11-dst-local-days/spec.json: ef8bdea8a13c7b1c9c1c51a30327cebe08b033d5f487c9fd63df78395127467b
+  corpus/prod-test-synth/ts-12-idempotent-upsert/grade.sh: 6e4c60a51907248bd9322bc50ed84ad3fa3d582bf9934e1c4e2b4ea02eadbdd6
+  corpus/prod-test-synth/ts-12-idempotent-upsert/spec.json: 849158520f066fdbe6c26971dad730de25856d9f48b3fb68ccd0b8324a50a27e
+  corpus/prod-test-synth/ts-13-name-normalise/grade.sh: 6e4c60a51907248bd9322bc50ed84ad3fa3d582bf9934e1c4e2b4ea02eadbdd6
+  corpus/prod-test-synth/ts-13-name-normalise/spec.json: 1d9c91e5ea4c047fdf02049fd3c93ff629336dbce70e4f27f59d8ede24555844
+  corpus/prod-test-synth/ts-14-graph-paths/grade.sh: 6e4c60a51907248bd9322bc50ed84ad3fa3d582bf9934e1c4e2b4ea02eadbdd6
+  corpus/prod-test-synth/ts-14-graph-paths/spec.json: 8a26e5197d1b3823e3afee2abec4ec9c76c260f3e2dc745ea9346756a83bd12f
+  corpus/prod-test-synth/ts-15-lru-cache/grade.sh: 6e4c60a51907248bd9322bc50ed84ad3fa3d582bf9934e1c4e2b4ea02eadbdd6
+  corpus/prod-test-synth/ts-15-lru-cache/spec.json: 502a095fcf45a162d7c641721c522259de0b8976b702542e2b64e62c6ac62f69
+  corpus/prod-test-synth/ts-16-range-merge-gap/grade.sh: 6e4c60a51907248bd9322bc50ed84ad3fa3d582bf9934e1c4e2b4ea02eadbdd6
+  corpus/prod-test-synth/ts-16-range-merge-gap/spec.json: 3b8f700fbb0b48deb0ab396aa5a03c75128e2cd3030040f4ad06822b8729833f
+  lib/checktags.py: 219499c3eaa7a789007933f79bdb887a9580741d90e0af03146713e017545b76

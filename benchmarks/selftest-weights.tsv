@@ -94,6 +94,9 @@ scripts/tests/eval-heldout-seen-selftest.sh	2
 scripts/tests/eval-interval-selftest.sh	28
 scripts/tests/eval-power-selftest.sh	27
 scripts/tests/eval-cost-selftest.sh	20
+scripts/tests/eval-mcnemar-power-selftest.sh	8
+scripts/tests/sequential-mcnemar-selftest.sh	8
+scripts/tests/power-plan-p647-selftest.sh	10
 scripts/tests/eval-promotion-selftest.sh	1
 scripts/tests/eval-validity-gates-selftest.sh	2
 scripts/tests/evidence-cache-ci-selftest.sh	44
@@ -273,3 +276,4 @@ scripts/tests/heavy-container-check-selftest.sh	3
 _shared/probes/verify-standard-rust-selftest.sh	30
 _shared/probes/verify-standard-python-selftest.sh	30
 scripts/tests/papers-registry-check-selftest.sh	1
+scripts/tests/eval-strata-selftest.sh	10

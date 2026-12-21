@@ -48,7 +48,11 @@ master CI evidence (per-shard results.tsv) when it does.
 | `eval-interval-selftest.sh` | 9 |
 | `eval-power-selftest.sh` | 19 |
 | `eval-cost-selftest.sh` | 237 |
+| `eval-mcnemar-power-selftest.sh` | 31 |
+| `sequential-mcnemar-selftest.sh` | 66 |
+| `power-plan-p647-selftest.sh` | 46 |
 | `eval-validity-gates-selftest.sh` | 74 |
+| `eval-strata-selftest.sh` | 23 |
 | `forward-clock-check-selftest.sh` | 35 |
 | `forward-clock-suites-selftest.sh` | 7 |
 | `fuzz-row-selftest.sh` | 12 |

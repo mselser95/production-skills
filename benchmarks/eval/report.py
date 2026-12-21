@@ -256,6 +256,26 @@ def _boot_units(units, stat):
     return pt, means[int(0.025 * RESAMPLES)], means[int(math.ceil(0.975 * RESAMPLES)) - 1], m
 
 
+def mh_paired(strata):
+    """Stratified McNemar / Cochran-Mantel-Haenszel test for paired binary data. strata: {name: (b, c)}; per stratum b = pairs where arm 0 passes and
+    arm 1 fails, c = the reverse (ties carry nothing). Each pair is its own 2x2 stratum (a_pass, b_pass), so the CMH numerator/denominator sums
+    reduce to b_k, c_k: with B = sum b_k, C = sum c_k, D = B + C,
+        chi2_MH = (B - C)^2 / D            (1 df; Mantel-Haenszel 1959, Agresti 'Categorical Data Analysis' ch. 6 -- citation from memory (unverified))
+        exact p = min(1, 2 * P(Bin(D, 1/2) <= min(B, C)))    (conditional on the discordant counts B | D ~ Bin(D, 1/2) under H0, which holds per
+                                                              stratum, so the sum is Bin(D, 1/2): the exact stratified McNemar)
+        MH common odds ratio = B / C.
+    The decision uses the exact p (<= 0.05) and the sign of B - C; chi2 and its p (erfc(sqrt(chi2/2))) are printed beside it. One stratum = plain
+    McNemar. Limit: pairs are treated as independent (pairs of one task share its difficulty). -> (B, C, D, chi2, p_chi2, p_exact)"""
+    B = sum(b for b, _ in strata.values())
+    C = sum(c for _, c in strata.values())
+    D = B + C
+    if D == 0:
+        return B, C, D, 0.0, 1.0, 1.0
+    chi2 = (B - C) ** 2 / D
+    p_exact = min(1.0, 2.0 * sum(math.comb(D, i) for i in range(min(B, C) + 1)) / 2.0 ** D)
+    return B, C, D, chi2, math.erfc(math.sqrt(chi2 / 2.0)), p_exact
+
+
 def provenance_gate(rows, allow_mixed, md=False):
     """p343: print the provenance summary (only when some row carries one) and return an error text when the rows of one task were graded by
     different graders (mixed graders make a comparison meaningless), else None. --allow-mixed prints the same facts as a warning instead."""
@@ -310,7 +330,8 @@ def prereg_decide(results, prereg_path, corpus, allow_mixed=False):
     mixed = provenance_gate(sel, allow_mixed)
     if mixed:
         raise prereg.Refused(mixed)
-    for fld in ("model", "sandbox", "language"):
+    stratified = d.get("strata") == "language"
+    for fld in ("model", "sandbox") + (() if stratified else ("language",)):
         vals = sorted({str(r.get(fld) or "-") for r in sel})
         if len(vals) > 1:
             raise prereg.Refused("the preregistered rows span several %s values (%s): they are never pooled; preregister one" % (fld, ", ".join(vals)))
@@ -324,6 +345,8 @@ def prereg_decide(results, prereg_path, corpus, allow_mixed=False):
         for arm in (a0, a1):
             if len(per[(t, arm)]) != d["n"]:
                 raise prereg.Refused("%s arm %s has %d row(s), the preregistration says n=%d: an incomplete run is not decided" % (t, arm, len(per[(t, arm)]), d["n"]))
+    if d["decision_rule"] == "mh-above-zero":
+        return _mh_decide(d, per, sel, results, prereg_path, outside, stratified)
     if d["contrast"] == "arm":
         units = [(per[(t, a0)], per[(t, a1)]) for t in sorted(d["tasks"])]
         eff, lo, hi, m = _boot_units(units, lambda mm: mm[0] - mm[1])
@@ -344,6 +367,42 @@ def prereg_decide(results, prereg_path, corpus, allow_mixed=False):
     print("contrast: %s   (the preregistered contrast; no other contrast is computed)" % d["contrast"])
     print("score: %s   host: %s   tasks: %d   n per (task, arm): %d   decision_rule: %s" % (d["score"], d["host"], len(d["tasks"]), d["n"], d["decision_rule"]))
     print("estimate: %s = %+.1f pp, 95%% interval [%+.1f, %+.1f] (two-level bootstrap, %d units)" % (what, 100 * eff, 100 * lo, 100 * hi, m))
+    print("decision: %s" % dec)
+    print("rows outside the preregistration (other host, task or arm): %d, not used" % outside)
+    return 0
+
+
+def _mh_decide(d, per, sel, results, prereg_path, outside, stratified):
+    a0, a1 = d["arms"]
+    lang = defaultdict(set)
+    for r in sel:
+        lang["%s/%s" % (r["skill"], r["task"])].add(str(r.get("language") or "-"))
+    strata = {}
+    for t in sorted(d["tasks"]):
+        if len(lang[t]) > 1:
+            raise prereg.Refused("task %s has rows of several languages (%s): a stratum is one language" % (t, ", ".join(sorted(lang[t]))))
+        b = sum(1 for x, y in zip(per[(t, a0)], per[(t, a1)]) if x == 1 and y == 0)
+        c = sum(1 for x, y in zip(per[(t, a0)], per[(t, a1)]) if x == 0 and y == 1)
+        e = strata.setdefault(next(iter(lang[t])), [0, 0, 0, 0])
+        e[0] += b
+        e[1] += c
+        e[2] += sum(1 for x, y in zip(per[(t, a0)], per[(t, a1)]) if x == y == 1)
+        e[3] += sum(1 for x, y in zip(per[(t, a0)], per[(t, a1)]) if x == y == 0)
+    B, C, D, chi2, p_chi, p_ex = mh_paired({k: (v[0], v[1]) for k, v in strata.items()})
+    dec = "NO DECISION: no discordant pair" if D == 0 else (
+        "ADOPT" if p_ex <= 0.05 and B > C else "REJECT" if p_ex <= 0.05 and C > B else "NO DECISION: exact p > 0.05")
+    print("PREREG DECISION  rule=%s  results=%s" % (prereg_path, results))
+    print("hypothesis: %s" % d["hypothesis"])
+    print("contrast: arm   (the preregistered contrast; no other contrast is computed)")
+    print("score: %s   host: %s   tasks: %d   n per (task, arm): %d   decision_rule: mh-above-zero   strata: %s" % (
+        d["score"], d["host"], len(d["tasks"]), d["n"], d.get("strata", "none")))
+    for k in sorted(strata):
+        b, c, both, neither = strata[k]
+        tot = b + c + both + neither
+        print("stratum language=%s: pairs %d  paired 2x2 (%s,%s): both-pass %d, %s-only %d, %s-only %d, both-fail %d  effect %s - %s = %+.1f pp" % (
+            k, tot, a0, a1, both, a0, b, a1, c, neither, a0, a1, 100 * (b - c) / tot if tot else 0.0))
+    print("estimate: stratified McNemar over %d discordant pair(s): %s-only %d vs %s-only %d, MH odds ratio %s, chi2_MH %.4f (p %.4f), exact p %.4f" % (
+        D, a0, B, a1, C, ("%.3f" % (B / C)) if C else "inf" if B else "n/a", chi2, p_chi, p_ex))
     print("decision: %s" % dec)
     print("rows outside the preregistration (other host, task or arm): %d, not used" % outside)
     return 0

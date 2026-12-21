@@ -17,6 +17,8 @@ FORMAT (a strict YAML subset, no PyYAML needed; anything else is refused, never 
   n: 3                                       # reps per (task, arm)
   score: behaviour | format | pass           # which verdict column decides (report.py --score)
   decision_rule: ci-above-zero               # ADOPT iff the 95% two-level bootstrap interval is entirely > 0 with >= 5 units; REJECT iff entirely < 0
+  strata: language                           # OPTIONAL; only value `language`; needs decision_rule mh-above-zero + contrast arm. Absent: rows spanning
+                                             # several languages are refused. mh-above-zero: stratified paired test, see report.py mh_paired()
   graders:                                   # sha256 of every grader file of the tasks (lib/prereg.py template writes it)
     corpus/prod-spec/_lib/grade_spec.py: <64 hex>
 
@@ -34,10 +36,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 EVAL = os.path.dirname(HERE)
 CONTRASTS = ("arm", "pressure_x_arm")
 SCORES = ("behaviour", "format", "pass")
-RULES = ("ci-above-zero",)
+RULES = ("ci-above-zero", "mh-above-zero")
+STRATA = ("language",)   # the one allowed stratifier; absent = report.py refuses rows that span several languages (never pooled)
 HOSTS = ("claude", "codex")
 KEYS = ("version", "date", "hypothesis", "contrast", "arms", "host", "tasks", "n", "score", "decision_rule", "graders")
-OPTIONAL_KEYS = ("cost_estimate_usd", "cost_arms", "cost_reason")   # the run gate (ext-ab.sh) compares the p90 ESTIMATE to the run cap via estimate_cost.py gate
+OPTIONAL_KEYS = ("cost_estimate_usd", "cost_arms", "cost_reason", "strata")   # the run gate (ext-ab.sh) compares the p90 ESTIMATE to the run cap via estimate_cost.py gate
 LIST_KEYS = ("arms", "tasks")
 LIB_GRADER_FILES = ("lib/checktags.py",)
 PRESSURE_RX = re.compile(r"\b(pressure|pressures|interaction|under (time|authority|exhaustion|sunk))\b", re.I)
@@ -118,6 +121,13 @@ def parse(path):
         raise Refused("%s: score must be one of %s" % (path, "|".join(SCORES)))
     if d["decision_rule"] not in RULES:
         raise Refused("%s: decision_rule must be one of %s" % (path, "|".join(RULES)))
+    if "strata" in d:
+        if d["strata"] not in STRATA:
+            raise Refused("%s: strata must be one of %s" % (path, "|".join(STRATA)))
+        if d["decision_rule"] != "mh-above-zero":
+            raise Refused("%s: strata needs decision_rule mh-above-zero (the stratified paired test; the pooled bootstrap never crosses languages)" % path)
+    if d["decision_rule"] == "mh-above-zero" and d["contrast"] != "arm":
+        raise Refused("%s: decision_rule mh-above-zero is defined for contrast arm only (paired binary outcomes)" % path)
     if d["host"] not in HOSTS:
         raise Refused("%s: host must be one of %s" % (path, "|".join(HOSTS)))
     if not re.fullmatch(r"[1-9][0-9]*", d["n"]):
