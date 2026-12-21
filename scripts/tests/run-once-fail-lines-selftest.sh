@@ -143,20 +143,26 @@ scen_run() {  # needle shown? -> 1/0
 mutate "$root/scripts/run-once.sh" "$T/ro-ctl.sh" "" "" ; check "mutant run-once control (unmutated copy): needle shown" 1 "$(scen_run ctl "$T/ro-ctl.sh")"
 awkline=$(grep -F "awk '/^[ \\t]*FAIL" "$root/scripts/run-once.sh" | head -n1)
 mutate "$root/scripts/run-once.sh" "$T/ro-mut.sh" "$awkline" ":"; mrc=$?
+f0=$FAILED
 check "mutant run-once: FAIL-line printing removed -> needle NOT shown (RED)" "0 0" "$mrc $(scen_run mut "$T/ro-mut.sh")"
+[ "$FAILED" -eq "$f0" ] && echo "MUTATION-RED: fail-line-print-removed"
 scen_ind() {  # indented needle shown? -> 1/0
   mkrepo "$1" "$2"; out=$(q "$1" "$T/fx/indented.sh"); grep -c '^  FAIL indented needle' <<<"$out"
 }
 check "mutant run-once control: indented needle shown" 1 "$(scen_ind ctl2 "$T/ro-ctl.sh")"
 mutate "$root/scripts/run-once.sh" "$T/ro-col0.sh" "awk '/^[ \\t]*FAIL[ :]/" "awk '/^FAIL/"; mrc=$?
+f0=$FAILED
 check "mutant run-once: pattern reverted to ^FAIL -> indented needle NOT shown (RED)" "0 0" "$mrc $(scen_ind col0 "$T/ro-col0.sh")"
+[ "$FAILED" -eq "$f0" ] && echo "MUTATION-RED: pattern-col0-run-once"
 
 scen_inv() {  # runs of the invariant script after one `make invariants`
   mkinv "$1" "$2"; runinv "$1" >/dev/null; wc -l <"$T/$1/runs" | tr -d ' '
 }
 mutate "$root/Makefile" "$T/ctl.mk" "" ""; check "mutant invariants control (unmutated copy): script ran once" 1 "$(scen_inv mk-ctl "$T/ctl.mk")"
 mutate "$root/Makefile" "$T/mut.mk" 'else echo FAIL;' 'else echo FAIL; bash "$$t" >"$$out" 2>&1;'; mrc=$?
+f0=$FAILED
 check "mutant invariants: recipe re-runs on failure -> script ran twice (RED)" "0 2" "$mrc $(scen_inv mk-mut "$T/mut.mk")"
+[ "$FAILED" -eq "$f0" ] && echo "MUTATION-RED: recipe-reruns-on-failure"
 
 # scenario of the recipe: one failing run, one passing run, one failing run with a failing filter; prints
 # "<needle shown> <tail shown> <entries left in the temp dir after a failing + a passing run> <tail shown when the filter fails>"
@@ -179,13 +185,21 @@ mutate "$root/Makefile" "$T/ctl2.mk" "" ""
 check "mutant recipe control (unmutated copy): needle, tail, clean temp dir, tail with a failing filter" "1 1 0 1" "$(scen_mk c2 "$T/ctl2.mk")"
 check "mutant recipe control: indented FAIL line shown" 1 "$(scen_mk_ind c2i "$T/ctl2.mk")"
 mutate "$root/Makefile" "$T/norm.mk" 'then echo ok; rm -f "$$out";' 'then echo ok;'; mrc=$?
+f0=$FAILED
 check "mutant recipe: rm -f removed on the SUCCESS path -> temp file leaks (RED)" "0 1 1 1 1" "$mrc $(scen_mk m1 "$T/norm.mk")"
+[ "$FAILED" -eq "$f0" ] && echo "MUTATION-RED: rm-removed-success-path"
 mutate "$root/Makefile" "$T/notail.mk" 'tail -n 20 "$$out" || true; ' ''; mrc=$?
+f0=$FAILED
 check "mutant recipe: tail -n 20 removed -> the tail is missing (RED)" "0 1 0 0 0" "$mrc $(scen_mk m2 "$T/notail.mk")"
+[ "$FAILED" -eq "$f0" ] && echo "MUTATION-RED: tail-removed"
 mutate "$root/Makefile" "$T/col0.mk" "awk '/^[ \\t]*FAIL[ :]/" "awk '/^FAIL/"; mrc=$?
+f0=$FAILED
 check "mutant recipe: pattern reverted to ^FAIL -> indented FAIL line not shown (RED)" "0 0" "$mrc $(scen_mk_ind mk-ind "$T/col0.mk")"
+[ "$FAILED" -eq "$f0" ] && echo "MUTATION-RED: pattern-col0-recipe"
 mutate "$root/Makefile" "$T/noor.mk" '"$$out" || true; tail -n 20' '"$$out"; tail -n 20'; mrc=$?
+f0=$FAILED
 check "mutant recipe: '|| true' removed from the filter -> a failing filter aborts before the tail (RED)" "0 1 1 0 0" "$mrc $(scen_mk m3 "$T/noor.mk")"
+[ "$FAILED" -eq "$f0" ] && echo "MUTATION-RED: or-true-removed"
 
 echo "$((CASES-FAILED)) ok, $FAILED failed"
 (( FAILED == 0 ))

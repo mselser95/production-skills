@@ -115,6 +115,7 @@ mutant() { # mutant NAME OLD NEW
   local red; red=$(grep -c '^FAIL' "$d/out")
   bad=$b0; ok=$o0
   if [ "$red" -gt 0 ]; then pass "mutant $1 is RED ($red cases)"; else fail "mutant $1 stayed GREEN"; fi
+  [ "$red" -gt 0 ] && echo "MUTATION-RED: $1"
 }
 mutant no-retry 'if [ "$attempt" -ge 3 ]; then' 'if [ "$attempt" -ge 1 ]; then'
 mutant retry-everything 'if [ "$class" != transient ]; then' 'if false; then'
