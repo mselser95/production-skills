@@ -247,3 +247,4 @@ scripts/tests/suite-inputs-confirm-selftest.sh	.
 scripts/tests/mutation-sanity-selftest.sh	.
 _shared/probes/shell-diff-selftest.sh	.
 _shared/probes/shell-diff-cases-selftest.sh	.
+scripts/tests/guard-latency-selftest.sh	.
