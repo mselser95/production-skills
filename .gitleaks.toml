@@ -174,8 +174,8 @@ keywords = ["sk-ant-", "whsec_", "sk-"]
 [[rules]]
 id = "prod-password-argument"
 description = "Password passed as a command-line argument or an XML element"
-regex = '''(?i)(?:--(?:[a-z-]*-)?(?:password|passwd|passphrase)(?:=|\s+)\\?["']?|\b(?:mysql|mysqldump|mysqladmin|mariadb)\b[^\n]{0,80}?\s(?-i:-p)\\?["']?|\bmongosh?\b[^\n]{0,80}?\s(?-i:-p)\s+\\?["']?|\bredis-cli\b[^\n]{0,80}?\s(?:(?-i:-a)|--pass)\s+\\?["']?|(?:^|[^:])<(?:[a-z0-9_.-]*)(?:password|passwd|passphrase)>)([A-Za-z0-9!#%^&*_+~@?./\-][A-Za-z0-9!#%^&*_+~@?./\-$]{6,})'''
-secretGroup = 1
+regex = '''(?i):<(?:[a-z0-9_.-]*)(?:password|passwd|passphrase)>([A-Za-z0-9!#%^&*_+~?./\-][A-Za-z0-9!#%^&*_+~@?./\-$]{6,})|(?:--(?:[a-z-]*-)?(?:password|passwd|passphrase)(?:=|\s+)\\?["']?|\b(?:mysql|mysqldump|mysqladmin|mariadb)\b[^\n]{0,80}?\s(?-i:-p)\\?["']?|\bmongosh?\b[^\n]{0,80}?\s(?-i:-p)\s+\\?["']?|\bredis-cli\b[^\n]{0,80}?\s(?:(?-i:-a)|--pass)\s+\\?["']?|(?:^|[^:])<(?:[a-z0-9_.-]*)(?:password|passwd|passphrase)>)([A-Za-z0-9!#%^&*_+~@?./\-][A-Za-z0-9!#%^&*_+~@?./\-$]{6,})'''
+secretGroup = 0
 entropy = 3.2
 keywords = ["--pass", "mysql", "mariadb", "psql", "mongo", "redis-cli", "password>", "passwd>", "passphrase>"]
 

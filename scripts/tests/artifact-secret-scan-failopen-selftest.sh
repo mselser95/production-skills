@@ -126,6 +126,22 @@ printf 'postgres://u:%s@h.example.com/x?--password=%s\n' "$TP" "$P" > "$F/tpltai
 for f in tplreal tplmin tplcomma tpltail; do run "$F/$f.txt"; rc_is 1 && err_has "rule=prod-password-argument"; check "template URL plus a real password on one line ($f) is FLAGGED (rc 1, rule=prod-password-argument)" $?; done
 run "$F/tpl.txt"; rc_is 0; check "control: the template line alone stays clean (rc 0)" $?
 printf '<password>%s</password>\n' "$P" > "$F/xmlreal.txt"; run "$F/xmlreal.txt"; rc_is 1 && err_has "rule=prod-password-argument"; check "control: an XML <password> element with a real value is FLAGGED (rc 1)" $?
+# 5b. (p704) a real element value right after a colon is FLAGGED; the colon alternative does not take the template's `@`
+printf 'body:<password>%s</password>\n' "$P" > "$F/xmlcolon.txt"
+printf 'x:<db_password>%s</db_password>\n' "$P" > "$F/xmlcolon2.txt"
+for f in xmlcolon xmlcolon2; do run "$F/$f.txt"; rc_is 1 && err_has "rule=prod-password-argument"; check "a real value in an XML element right after a colon ($f) is FLAGGED (rc 1, rule=prod-password-argument)" $?; done
+run "$F/tpl.txt"; rc_is 0; check "control: the template line stays clean with the colon alternative present (rc 0)" $?
+python3 -I - "$ROOT/.gitleaks.toml" "$T/nocolon.toml" <<'COLONCFG'
+import sys
+s = open(sys.argv[1]).read()
+g = "(?i):<(?:[a-z0-9_.-]*)(?:password|passwd|passphrase)>("
+assert s.count(g) == 1
+i = s.index(g); j = s.index("|(?:--", i)
+open(sys.argv[2], "w").write(s[:i] + "(?i)" + s[j + 1:])
+COLONCFG
+! cmp -s "$ROOT/.gitleaks.toml" "$T/nocolon.toml"; check "mutation colon-alternative is a real change" $?
+SECRET_RULES_CONFIG="$T/nocolon.toml" gitleaks detect --no-git --no-banner -c "$T/nocolon.toml" -s "$F/tpl.txt" >/dev/null 2>&1; [[ $? == 0 ]]; check "mutant config parses and runs (rc 0 on the template, not a crash)" $?
+SECRET_RULES_CONFIG="$T/nocolon.toml" run "$F/xmlcolon.txt"; red colon-alternative 0 ""; check "MUTATION colon alternative removed: body:<password>REAL reports clean (rc 0)" $?
 
 # 6. (p691) zip: a hidden first entry, an empty central directory over an orphan entry, trailing bytes after the end record, slack after a deflate stream
 python3 -I - "$F" "$AK" <<'ZIPS2'
