@@ -95,6 +95,12 @@ asks "git -C then a relative rm"      'git -C /etc rm -rf x'
 asks "make -C runs another Makefile"  'make -C /etc clean'
 asks "tar -C unpacks elsewhere"       'tar -C /etc -xf a.tar'
 asks "docker -w then a relative rm"   'docker run -w /etc img rm -rf ssh'
+asks "pax -C then a relative rm"       'pax -C /etc x; rm -rf ssh'
+asks "pnpm -C /etc exec find -delete"  'pnpm -C /etc exec find . -delete'
+asks "npm --prefix /etc exec -c rm"    "npm --prefix /etc exec -c 'rm -rf ssh'"
+asks "yarn --cwd /etc dlx"             'yarn --cwd /etc dlx something'
+asks "bunx --cwd /etc rimraf"          'bunx --cwd /etc rimraf ssh'
+asks "pnpm -C a/../../x climbs out"    'pnpm -C a/../../x build'
 asks "tar --exclude value as an option" 'tar -xf a --exclude -Cx/y/z -C ../../../etc'
 asks "parsed c\"d\" then a relative rm"  'c"d" /etc; rm -rf ssh'
 asks "X=cd var-built cd then a relative rm"     'X=cd; $X /etc; rm -rf ssh'
@@ -2515,7 +2521,7 @@ PY
 )
 n30=$(printf '%s\n' "$fail30" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail30" && (( n30 == 142 )); then
-  pass=$((pass+n30)); echo "  ok    p408p local forms: padded / signed kill pids, systemctl valued options and remote, pkill regex metacharacters and inverse selectors, killall5 / skill, wrappers, delgroup, docker globals and swarm / stack, init scripts, Windows destructive commands: $n30 cases (22 mutation rows)"
+  pass=$((pass+n30)); echo "  ok    p408p local forms: padded / signed kill pids, systemctl valued options and remote, pkill regex metacharacters and inverse selectors, killall5 / skill, wrappers, delgroup, docker globals and swarm / stack, init scripts, Windows destructive commands: $n30 cases (24 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408p local forms ($n30 ok): $(printf '%s\n' "$fail30" | grep '^BAD\|Traceback\|Error' | head -8 | tr '\n' ' ')"; fi
 
 # p408p2: three gaps in p408p found in review. (1) docker: `--insecure-registry` and `--syslog` are flag-like (they were VALUED, so `docker --syslog system prune -af` skipped `system` as a value) and `--ssh` takes a value; a word that is itself a known subcommand is never swallowed as an option's value;
@@ -2911,7 +2917,7 @@ PY
 )
 n34=$(printf '%s\n' "$fail34" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail34" && (( n34 == 54 )); then
-  pass=$((pass+n34)); echo "  ok    p408r2 review of p408r: a quoted variable judged both ways (one word and split), shell bundle / -c - / pending-value / fish repeated -c, strace / ltrace tables and the program-value backstop, a quoted << word: $n34 cases (22 mutation rows)"
+  pass=$((pass+n34)); echo "  ok    p408r2 review of p408r: a quoted variable judged both ways (one word and split), shell bundle / -c - / pending-value / fish repeated -c, strace / ltrace tables and the program-value backstop, a quoted << word: $n34 cases (24 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408r2 ($n34 ok): $(printf '%s\n' "$fail34" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p408s: target forms the first rules missed (SQL comments between keywords, podman --all removals, find's file-writing actions, forced links and
@@ -3803,7 +3809,7 @@ PY
 )
 n43=$(printf '%s\n' "$fail43" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail43" && (( n43 == 186 )); then
-  pass=$((pass+n43)); echo "  ok    p408t git system rules and system-level programs: ask rows, allow controls and one mutation per rule: $n43 cases (22 mutation rows)"
+  pass=$((pass+n43)); echo "  ok    p408t git system rules and system-level programs: ask rows, allow controls and one mutation per rule: $n43 cases (24 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408t ($n43 ok): $(printf '%s\n' "$fail43" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p408t2: the six holes the review of 4c34136d found: the shutdown cancel flag anywhere, git long-option prefixes of options the git rules test (explicit remote + refspec, so a prefix cannot hide behind the
@@ -4590,13 +4596,13 @@ muts = [
     ([('    cands = [c for c in (CTX.get("cwd0"), CTX.get("cwd")) if c] + ', '    cands = [c for c in (CTX.get("cwd"),) if c] + ')], ["/etc|cd /tmp && echo x >> hosts", "/etc|cd /tmp; echo x >> hosts", "/etc|true && cd /tmp && echo x >> hosts"]),
     ([('[c for c in (CTX.get("cds") or ()) if c] + list(CTX.get("cds_raw") or ())', 'list(CTX.get("cds_raw") or ())')], ['c"d" /etc && echo x >> sudoers']),
     ([('[c for c in (CTX.get("cds") or ()) if c] + list(CTX.get("cds_raw") or ())', '[c for c in (CTX.get("cds") or ()) if c]')], ['echo "a; cd /etc; b"; echo x >> sudoers']),
-    ([('        if CTX.get("cdx") or not cands:', '        if not cands:')], ["cd /tmp && chdir /etc && echo x >> sudoers", "docker run -itw /etc img sh -c 'echo x >> sudoers'", "ninja --dir=/etc && echo x >> sudoers"]),
+    ([('        if CTX.get("cdx") or not cands:', '        if not cands:')], ["cd /tmp && chdir /etc && echo x >> sudoers", "docker run -itw /etc img sh -c 'echo x >> sudoers'", "cpio --dir=/etc && echo x >> sudoers"]),
     ([('    cdx = n_words > min(len(clean), n_clean) or bool(', '    cdx = bool('), ('    return bool(_DIRWORD_RE.fullmatch(w) or ', '    return bool(')], ['echo "cd"; echo x >> hosts', "echo chdir; echo x >> hosts", "echo pushd; echo x >> log"]),
-    ([('_DIROPT_RE.search(command) or ', ''), ('or re.fullmatch(_DIROPT_RE, w) ', ''), ('        if argv and base(argv[0]) in _CWD_FLAG_PROGS and any(', '        if False and any(')], ["ninja --dir=/etc && echo x >> sudoers", "ninja --directory=/etc && echo x >> sudoers", "foo -w /etc; echo x >> sudoers", "foo --working-directory /etc; echo x >> sudoers"]),
+    ([('_DIROPT_RE.search(command) or ', ''), ('or re.fullmatch(_DIROPT_RE, w) ', ''), ('        if argv and base(argv[0]) in _CWD_FLAG_PROGS and any(', '        if False and any(')], ["cpio --dir=/etc && echo x >> sudoers", "cpio --directory=/etc && echo x >> sudoers", "foo -w /etc; echo x >> sudoers", "foo --working-directory /etc; echo x >> sudoers"]),
     ([('or _NESTED_SHELL_RE.search(command) or ', 'or ')], ["bash -c 'echo x >> sudoers'", "eval 'echo x >> sudoers'", "source ./x.sh; echo x >> sudoers", ". ./x.sh; echo x >> sudoers"]),
     ([('or _SUBSHELL_RE.search(command)', '')], ["(true); echo x >> log", "echo `date`; echo x >> log", "echo $(date); echo x >> log"]),
     ([('            if word_changes_dir(w_) and not (', '            if False and not (')], ['echo c"d"; echo x >> hosts', 'echo "c"d; echo x >> hosts', 'e"cho" ch"dir"; echo x >> hosts']),
-    ([('    CTX["cdx"] = CTX["cwd_moved"] = True\n\n\n_DIR_RUN', '    CTX["cdx"] = True\n\n\n_DIR_RUN')], ["pnpm -C /etc exec sh -c 'rm -rf ssh'", "yarn --cwd /etc exec sh -c 'rm -rf ssh'"]),
+    ([('    CTX["cdx"] = CTX["cwd_moved"] = True\n\n\n_DIR_RUN', '    CTX["cdx"] = True\n\n\n_DIR_RUN')], ["pax -C /etc x; rm -rf ssh", "cpio -C /etc -i; rm -rf ssh"]),
     ([('    if prog in _MAKES:\n        return R("%s runs a Makefile in', '    if False:\n        return R("%s runs a Makefile in')], ["make -C /etc clean", "make --directory=/etc", "make --dir=/etc"]),
     ([('        if n == "/" or x.startswith(n.rstrip("/") + "/"):', '        if False:')], ["make -C / x"]),
     ([('        w = _tar_dir_option(rest)', '        w = None')], ["tar -xf a --exclude -Cx/y/z -C ../../../etc", "tar -C build -xf a", "tar xfC a /etc"]),
@@ -4605,7 +4611,9 @@ muts = [
     ([('(w.startswith("-") and "C" in w[1:]) or ', '')], ["tar -xCf a /etc", "tar -fC a /etc"]),
     ([('(k == 0 and re.fullmatch(r"[A-Za-z]+", w) and "C" in w)', 'False')], ["tar xfC a /etc"]),
     ([('    for k, w in enumerate(rest):\n        if w.startswith("--"):\n            n = w.split("=", 1)[0]\n            if len(n) >= 4 and any', '    for k, w in enumerate(rest):\n        if w == "--":\n            break\n        if w.startswith("--"):\n            n = w.split("=", 1)[0]\n            if len(n) >= 4 and any')], ["tar -xf a -- -C /etc"]),
-    ([('    if prog in _DIR_RUN_PROGS and any(', '    if False and any(')], ["pnpm -C /etc exec rm -rf ssh", "yarn --cwd /etc exec rm -rf ssh"]),
+    ([('    if prog in _DIR_RUN_PROGS:', '    if False:')], ["pnpm -C /etc exec rm -rf ssh", "yarn --cwd /etc exec rm -rf ssh", "pnpm -C /etc exec find . -delete", "npm --prefix /etc exec -c 'rm -rf ssh'", "yarn --cwd /etc dlx something", "bunx --cwd /etc rimraf ssh"]),
+    ([('            if not (known and plain):', '            if not plain:')], ['c"d" /tmp; pnpm -C web build', 'cd "$D"; pnpm -C web build']),
+    ([(' and ".." not in o.split("/")', '')], ["pnpm -C a/../../x build"]),
     ([('        if any(w.startswith("--rem") and', '        if False and any(w.startswith("--rem") and')], ["tar -cf x --remove-files src", "tar -cf x --rem src"]),
     ([('    if prog in ("docker", "podman", "nerdctl") and any(base(w) in _DIR_RUN', '    if False and any(base(w) in _DIR_RUN')], ["docker run -w /etc img rm -rf ssh"]),
     ([('    if why or not (CTX["cwd_moved"] or CTX["git_moved"] or CTX["cdx"]):', '    if why or not (CTX["cwd_moved"] or CTX["git_moved"]):')], ['echo x >> log; echo c"d"', 'echo x >> log; echo "c"d']),
@@ -4663,6 +4671,8 @@ cd /home/u/proj && echo x >> notes.txt
 npm run build >> build.log
 echo x >> $LOG
 echo x >> /tmp/out.log
+pnpm -C packages/web build
+npm --prefix ./app install
 tar -czf out.tgz src
 tar -tf a.tar
 tar xf a.tar
@@ -4674,8 +4684,8 @@ for c in allows:
 PY
 )
 n50=$(printf '%s\n' "$fail50" | grep -c '^OK ')
-if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 71 )); then
-  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (22 mutation rows)"
+if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 75 )); then
+  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (24 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408z ($n50 ok): $(printf '%s\n' "$fail50" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
