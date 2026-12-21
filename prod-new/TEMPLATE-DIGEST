@@ -7,8 +7,8 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: 7676dfd4dd2d370a0548710a42c3afed507553a8f774db02753f975a4c017dfb
-short: 7676dfd4dd2d
+digest: 1ceb26bfcde3319a47e707929eaf389ed7049e81d256302e0a7e4ea5a1c9bbde
+short: 1ceb26bfcde3
 files: 66
 per_file:
   benchmarks/load/loadgen.go: 4cf5d2a010c986c1397a000b57d5f67ec123895b1561bb858355224d64307856
@@ -46,7 +46,7 @@ per_file:
   scripts/tests/changed-line-coverage-golden/profile-missing.golden: 5ab4818318c592b2a149d2c667d0b3e7fdf155a7b5388f34ceda3a05f19939c0
   scripts/tests/changed-line-coverage-selftest.sh: d2a339ded4f4704e86b5d3144c7abccf276208d9cfaab7f157a634570e3f87f7
   scripts/tests/check-registries-selftest.sh: fd7ac9e58b71ad527ececbeb4a1ecfa7e0afe09223c61544f97fa6b333669b59
-  scripts/tests/check-template-drift-selftest.sh: dd1a6e8bf6f30fd713c1b29b11ac57f4699b41147e020beeb84728abbe76245e
+  scripts/tests/check-template-drift-selftest.sh: e8e02094e6e6a14f09c621e295ddcf371a9ff0449e4e1ad0c3b2337035ceeeb7
   scripts/tests/checkout-persist-fitness-selftest.sh: ff091e3b5994f99085197108b3670c03f31cc532a48f9bf757ff5c6fc8974569
   scripts/tests/coverage-ratchet-selftest.sh: db7473854fdcb48a55f4bc4c82629ae4e21b5ed3e4aa91532cbfa4ab03cd1030
   scripts/tests/dependabot-coverage-fitness-selftest.sh: 852584ef676e2742571a064a9a950bc02919b1f7a309b00dc4acadd9c929f37b

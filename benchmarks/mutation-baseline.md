@@ -106,13 +106,13 @@ master CI evidence (per-shard results.tsv) when it does.
 | `assembled-unit-cassandra-selftest.sh` | 40 |
 | `assembled-unit-cassandra-verify-selftest.sh` | 8 |
 | `assembled-unit-dynamodb-selftest.sh` | 40 |
-| `assembled-unit-sqlserver-selftest.sh` | 40 |
-| `assembled-unit-sqlserver-verify-selftest.sh` | 8 |
+| `assembled-unit-sqlserver-selftest.sh` | 44 |
+| `assembled-unit-sqlserver-verify-selftest.sh` | 11 |
 | `assembled-unit-opensearch-selftest.sh` | 13 |
 | `assembled-unit-opensearch-verify-selftest.sh` | 8 |
 | `assembled-unit-mysql-selftest.sh` | 17 |
 | `assembled-unit-mysql-verify-selftest.sh` | 8 |
-| `assembled-unit-sqlite-verify-selftest.sh` | 8 |
+| `assembled-unit-sqlite-verify-selftest.sh` | 11 |
 | `assembled-unit-oracle-selftest.sh` | 40 |
 | `assembled-unit-oracle-verify-selftest.sh` | 8 |
 | `assemble-parity-selftest.sh` | 242 |
@@ -153,7 +153,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `mutation-baseline-selftest.sh` | 77 |
 | `case-count-coverage-check-selftest.sh` | 17 |
 | `mutation-proof-check-selftest.sh` | 25 |
-| `crud-checkfast-parity-selftest.sh` | 10 |
+| `crud-checkfast-parity-selftest.sh` | 13 |
 | `plan-dag-selftest.sh` | 356 |
 | `pr-workflow-graph-selftest.sh` | 131 |
 | `registration-parity-selftest.sh` | 293 |
