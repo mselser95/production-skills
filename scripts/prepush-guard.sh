@@ -19,7 +19,7 @@
 #   portab     a *.sh under _shared/ or prod-*/ changed: _shared/probes/bash-portability-selftest.sh (EMPTYARR, BASH4, PARSE ...)
 #   portab-files  any changed *.sh: the checker alone (`bash-portability-selftest.sh --files`: STATORDER, SEDBSD, GNUFLAG, BASH4 ...) on those files
 #   lint       every changed *.sh / .githooks file, `-x -S warning`, the severity `make lint` uses
-#   hygiene    any shell changed: gate-hygiene-fitness.sh over the repo's script dirs, and prepush-hygiene.sh (GREPQ-UNDER-PIPEFAIL, portable)
+#   hygiene    any shell changed: gate-hygiene-fitness.sh (default scope + ratchet), and prepush-hygiene.sh (GREPQ-UNDER-PIPEFAIL, portable)
 #   skill-weight  a */SKILL.md, */references/**, _shared/**, the skill-weight baseline or registries/waivers.yaml changed: _shared/probes/skill-weight.sh
 #   template   prod-new/template/** changed: template-digest.sh; prod-new/** changed: the assemble golden
 #              (scripts/tests/assemble-multi-unit-selftest.sh)
@@ -204,10 +204,14 @@ fi
 # MEASURED BLIND SPOT: gate-hygiene-fitness.sh finds its candidates with `grep -Z`, which on macOS (BSD grep / ugrep: decompress) matches nothing, so
 # on a Mac it is silent for GREPQ-UNDER-PIPEFAIL; CI (GNU grep) flags it. scripts/prepush-hygiene.sh is that one rule, portably (awk), and runs here too.
 if [[ -s "$T/sc.files" && -f scripts/prepush-hygiene.sh ]]; then
-  job hygiene-grepq "bash scripts/prepush-hygiene.sh$scfiles"
+  # a hit the ratchet holds (file, rule, hash of the trimmed line: benchmarks/gate-hygiene-ratchet.tsv) passes here as in gate-hygiene; any other hit in a changed file fails.
+  HYGQ='bash scripts/prepush-hygiene.sh FILES 2>/dev/null | { bad=0; while IFS= read -r l; do [[ -n "$l" ]] || continue; f=${l%%:*}; t=${l#*: GREPQ-UNDER-PIPEFAIL: }; t=${t#"${t%%[![:space:]]*}"}; h=$(printf "%s\n" "$t" | git hash-object --stdin | cut -c1-12); r=$(awk -F"\t" -v f="$f" -v h="$h" "\$1==f && \$2==\"GREPQ-UNDER-PIPEFAIL\" && \$3==h {print 1; exit}" benchmarks/gate-hygiene-ratchet.tsv 2>/dev/null || true); [[ -n "$r" ]] && continue; echo "$l"; bad=1; done; exit $bad; }'
+  job hygiene-grepq "${HYGQ//FILES/${scfiles# }}"
 fi
-if [[ -s "$T/sc.files" && -f prod-new/template/scripts/gate-hygiene-fitness.sh ]]; then
-  job gate-hygiene 'bash prod-new/template/scripts/gate-hygiene-fitness.sh scripts _shared/probes prod-new/template/scripts prod-new/modules/*/scripts'
+# MODE: the default scope (every tracked *.sh) judged against benchmarks/gate-hygiene-ratchet.tsv, the same as evidence-record's gate-hygiene. NOT changed-files-only:
+# the ratchet's stale-row check is global (a deleted or fixed file leaves a stale row), and explicit paths skip the ratchet and miss files outside them (~5 s CPU).
+if has '\.sh$|^benchmarks/gate-hygiene-ratchet\.tsv$' && [[ -f prod-new/template/scripts/gate-hygiene-fitness.sh ]]; then
+  job gate-hygiene 'bash prod-new/template/scripts/gate-hygiene-fitness.sh'
 fi
 # ---- skill weight (the 500-line SKILL.md ceiling, file-list ratchet, byte ceilings; ~2 s) ----------------------------------------
 # WHY (2026-12-12): 0cbebbd1 took prod-new/SKILL.md to 502 lines and master went red; a SKILL.md-only push ran only the assemble golden.

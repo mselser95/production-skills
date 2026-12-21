@@ -371,4 +371,17 @@ check "real GATES: the host-vocabulary entry is exactly id|command, and it is a 
 n_main=$(printf '%s\n' "$main_ids" | grep -c .); n_grp=$(printf '%s\n' "$grp" | grep -c .); n_decl=$(printf '%s\n' "$real_ids" | grep -c .)
 check "real GATES: --list main (what make gates runs) is every declared gate minus the pre/post/agg ones, and main + pre/post/agg is every declared gate (the count is DERIVED from the GATES array, never a literal)" "$((n_decl - n_grp)) $n_decl" "$n_main $((n_main + n_grp))"
 
+# ---- the real gate-hygiene entry: default scope + ratchet (explicit paths ignored both: a new hit outside them passed) ----
+# provenance: candidate; ttl: 2027-03-21; pinning: true
+gh_cmd=$(sed -n '/^GATES=(/,/^)/p' "$root/scripts/evidence-record.sh" | grep -vE '^[[:space:]]*#' | sed -nE 's/^[[:space:]]*"gate-hygiene\|(.*)"[[:space:]]*$/\1/p')
+GH="$T/gh"; mkdir -p "$GH/prod-new/template/scripts" "$GH/_shared/lib" "$GH/benchmarks"
+cp "$root/prod-new/template/scripts/gate-hygiene-fitness.sh" "$GH/prod-new/template/scripts/"
+printf '#!/usr/bin/env bash\nset -euo pipefail\necho x | grep -q x\n' > "$GH/_shared/lib/zz-new.sh"
+( cd "$GH" && git init -q && git add -A && bash -c "$gh_cmd" >"$T/gh.o" 2>&1 ); rc_new=$?
+check "gate-hygiene entry: a new grep -q under pipefail in _shared/lib (outside the old explicit paths) FAILS the gate" "1 yes" "$rc_new $([[ -n "$(grep -m1 'zz-new.sh:3  GREPQ-UNDER-PIPEFAIL' "$T/gh.o" || true)" ]] && echo yes || echo no)"   # MUT:explicitpaths
+printf '_shared/lib/zz-new.sh\tGREPQ-UNDER-PIPEFAIL\t%s\tfixture\n' "$(printf 'echo x | grep -q x\n' | git hash-object --stdin | cut -c1-12)" > "$GH/benchmarks/gate-hygiene-ratchet.tsv"
+( cd "$GH" && git add -A && bash -c "$gh_cmd" >"$T/gh.o" 2>&1 ); rc_rat=$?
+check "gate-hygiene entry: the same hit held by the ratchet row passes (the entry consults benchmarks/gate-hygiene-ratchet.tsv)" "0" "$rc_rat"
+check "gate-hygiene entry: the command names no scan paths (default scope)" "bash prod-new/template/scripts/gate-hygiene-fitness.sh" "$gh_cmd"
+
 finish

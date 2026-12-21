@@ -246,7 +246,8 @@ GATES=(
   "row-vacuity|bash _shared/probes/row-vacuity-sweep.sh"
   "row-catalogue|bash _shared/probes/row-catalogue.sh"
   "liability-registries|bash _shared/probes/check-registries.sh"
-  "gate-hygiene|bash prod-new/template/scripts/gate-hygiene-fitness.sh scripts _shared/probes prod-new/template/scripts prod-new/modules/*/scripts"
+  # no paths: the default scope (every tracked *.sh) held to benchmarks/gate-hygiene-ratchet.tsv; explicit paths skip the ratchet and miss files outside them
+  "gate-hygiene|bash prod-new/template/scripts/gate-hygiene-fitness.sh"
   "gates-are-driven-template|bash _shared/probes/probe-wiring.sh prod-new/template/scripts"
   "gates-are-driven|bash _shared/probes/probe-wiring.sh"
   "gates-are-driven-scripts|bash _shared/probes/probe-wiring.sh scripts"
