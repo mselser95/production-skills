@@ -3,11 +3,15 @@
 #   per rule one fixture breaks it: missing --cpus, missing --user, root --user, missing --rm, a heavy Make target not routed through
 #   the serialising wrapper, run-suite.sh that ignores it. Also: a suite NOT classified heavy by the registry is not judged; the
 #   heavy class comes from suite-inputs.tsv (tool:docker) and from prepush-host-needs.tsv; a docker run reached through a script the
-#   suite calls is judged; a docker run inside a quoted string or a comment is not; no wrapper in the repo = wrapper rule off.
+#   suite calls is judged; no wrapper in the repo = wrapper rule off.
+#   BLUNT TEXT RULE (p599): no shell parser. Every textual `docker|podman [container] run` is a site, judged over its window (the
+#   rest of the continuation-joined line up to the first ; & | ) ). Every bypass of the two parser rounds is a fixture that must be
+#   CAUGHT (closing-quote tail, fake <<, << in a comment, $(docker run), unterminated quote, heredoc to bash, case-in-$(, escaped #,
+#   <<-, if ((1<<N)), a flag after ;, source / . heredocs, a flag of a LATER command). Text false positives go ONLY through the
+#   allowlist (key + reason); a row without a reason is refused.
 #   MUTATIONS: per rule a copy of the checker with that rule disabled passes the fixture that breaks it (RED because of the rule).
 #   RATCHET (p592): a violation in the baseline is green; a NEW one is RED; a baseline entry that no longer occurs is RED (STALE);
 #   --update-baseline drops stale entries and REFUSES while there is a new finding (baseline untouched); keys carry no line number.
-#   STRINGS: a docker run on a line inside a multi-line quoted string or a heredoc body is content, not a command.
 # One line per case, then "N ok, M failed". Exit 0 | 1.
 # provenance: candidate (ttl 2027-06-30) -- pinning: false; the rule is LAND.md prose, fixtures are synthetic.
 # shellcheck disable=SC2016  # fixture text is single-quoted on purpose
@@ -66,11 +70,6 @@ mk; sut 'bash s/helper.sh' s/a-selftest.sh; sut 'docker run img true' s/helper.s
 check "docker run in a script the heavy suite calls: judged" 1 "$(n flags)"
 mk; printf 's/b-selftest.sh\tdocker\n' >> "$T/r/benchmarks/prepush-host-needs.tsv"; sut 'docker run img true' s/b-selftest.sh
 check "heavy via prepush-host-needs.tsv" 1 "$(n flags)"
-mk; sut '# docker run img true
-echo "docker run img true"
-echo "$(docker run --rm --cpus 2 --user 1 img true)"' s/a-selftest.sh
-check "comment and quoted string not judged; \$( inside quotes is" 0 "$(n flags)"
-
 mk; printf 'heavy:\n\tdocker run img true\n' >> "$T/r/Makefile"
 check "Make target with a bare docker run: flags FAIL" 1 "$(n flags)"
 mk; printf 'x:\n\t@bash s/b-selftest.sh\n' >> "$T/r/Makefile"
@@ -85,96 +84,102 @@ check "wrapper present: routed target ok, unrouted heavy target FAILs" 1 "$(n wr
 printf 'suite:\n\t@bash scripts/heavy.sh bash s/a-selftest.sh\n' > "$T/r/Makefile"
 check "wrapper present, everything routed: green" 0 "$(rc)"
 
-# strings: lines inside a multi-line "..." / '...' string and a heredoc body are content (a 3-line string defeated the old
-# one-line-lookback); the same command after the string closes is judged again
-mk; sut 'echo "usage:
-  bash x
-  docker run img true
-  more"
-echo done' s/a-selftest.sh
-check "docker run on the 3rd line of a multi-line string: not judged" 0 "$(n flags)"
-mk; sut "echo 'usage:
-  bash x
-  docker run img true'
-echo done" s/a-selftest.sh
-check "docker run inside a multi-line single-quoted string: not judged" 0 "$(n flags)"
-mk; sut 'cat <<'"'"'EOF'"'"'
-docker run img true
-EOF
-echo done' s/a-selftest.sh
-check "docker run in a heredoc body: not judged" 0 "$(n flags)"
-mk; sut 'echo "usage:
-  docker run img true"
-docker run img true' s/a-selftest.sh
-check "docker run after the string closes: judged (and only that one)" 1 "$(n flags)"
-mk; sut 'grep -q x <<<"$y"
-docker run img true' s/a-selftest.sh
-check "a here-string is not a heredoc: the next line is judged" 1 "$(n flags)"
-
-# fail-closed parser (p595): each case is a bypass the first string/heredoc skip let through, now caught
+# blunt text rule: there is no notion of quotes, comments, heredocs or substitutions, so each bypass is plain text and is judged
+mk; sut '# docker run img true' s/a-selftest.sh
+check "a comment mentioning docker run is a site (text false positives go to the allowlist)" 1 "$(n flags)"
 mk; sut 'echo "usage:
   more text" ; docker run img true' s/a-selftest.sh
-check "closing-quote line then docker run (no flags): judged" 1 "$(n flags)"
-mk; sut "echo 'usage:
-  more text'; docker run --privileged img true" s/a-selftest.sh
-check "single-quote closing line then docker run --privileged: judged" 1 "$(n flags)"
+check "closing-quote tail then docker run: caught" 1 "$(n flags)"
 mk; sut 'echo "<<EOF"; docker run img true
 echo done' s/a-selftest.sh
-check "fake << inside double quotes does not open a heredoc: docker run judged" 1 "$(n flags)"
-mk; sut "echo '<<EOF'; docker run img true
-echo done" s/a-selftest.sh
-check "fake << inside single quotes: docker run judged" 1 "$(n flags)"
+check "fake << inside quotes: caught" 1 "$(n flags)"
 mk; sut 'true # <<EOF
 docker run img true' s/a-selftest.sh
-check "<< in a comment does not open a heredoc: docker run judged" 1 "$(n flags)"
-mk; sut 'x=$((1<<2)); docker run img true
-echo done' s/a-selftest.sh
-check "<< in arithmetic does not open a heredoc: docker run judged" 1 "$(n flags)"
+check "<< in a comment: caught" 1 "$(n flags)"
 mk; sut 'echo "ran: $(docker run img true)"' s/a-selftest.sh
-check "\$(docker run) inside a double-quoted string: judged" 1 "$(n flags)"
-mk; sut 'echo "usage:
-  now $(docker run img true)
-  end"' s/a-selftest.sh
-check "\$(docker run) on the 2nd line of a multi-line string: judged" 1 "$(n flags)"
-mk; sut 'echo "a `docker run img true` b"' s/a-selftest.sh
-check "backtick docker run inside a double-quoted string: judged" 1 "$(n flags)"
-mk; sut "echo \$'it\\'s'; docker run img true
-echo done" s/a-selftest.sh
-check "\$'...' ANSI-C string with an escaped quote: docker run after it judged" 1 "$(n flags)"
+check "\$(docker run) in a string: caught" 1 "$(n flags)"
+mk; sut 'x=$(docker run img true)' s/a-selftest.sh
+check "\$(docker run) bare: caught" 1 "$(n flags)"
 mk; sut 'echo "never closed
 docker run img true' s/a-selftest.sh
-check "unterminated double quote: a parse FAIL (never silent)" 1 "$(n parse)"
-check "unterminated double quote: exit 1" 1 "$(rc)"
-mk; sut 'cat <<EOF
-docker run img true' s/a-selftest.sh
-check "heredoc still open at EOF: a parse FAIL" 1 "$(n parse)"
+check "unterminated quote: caught" 1 "$(n flags)"
 mk; sut 'cat <<EOF | bash
 docker run img true
 EOF' s/a-selftest.sh
-check "heredoc piped to bash with docker run: judged as code" 1 "$(n flags)"
-mk; sut "ssh host <<'EOF'
+check "heredoc to bash: caught" 1 "$(n flags)"
+mk; sut 'x=$(case $a in a) echo 1;; esac; docker run img true)' s/a-selftest.sh
+check "case ... ) inside \$(: caught" 1 "$(n flags)"
+mk; sut 'echo \# ; docker run img true' s/a-selftest.sh
+check "escaped # (fake comment): caught" 1 "$(n flags)"
+mk; sut 'echo ${x#a}; docker run img true' s/a-selftest.sh
+check "\${x#a} (fake comment): caught" 1 "$(n flags)"
+mk; sut 'cat <<-EOF
+	x
+	EOF
+docker run img true' s/a-selftest.sh
+check "<<- with a tab-stripped delimiter: caught" 1 "$(n flags)"
+mk; sut 'if ((1<<2)); then docker run img true; fi' s/a-selftest.sh
+check "if ((1<<N)): caught" 1 "$(n flags)"
+mk; sut 'while ((1<<2)); do docker run img true; done' s/a-selftest.sh
+check "while ((1<<N)): caught" 1 "$(n flags)"
+mk; sut 'source /dev/stdin <<EOF
 docker run img true
-EOF" s/a-selftest.sh
-check "quoted heredoc fed to ssh: judged as code" 1 "$(n flags)"
-mk; sut 'bash <<EOF
-docker run --rm --cpus 2 --user 1000 img true
 EOF' s/a-selftest.sh
-check "heredoc to bash with a compliant docker run: green" 0 "$(rc)"
-mk; sut 'cat <<EOF
-x $(docker run img true)
+check "source heredoc: caught" 1 "$(n flags)"
+mk; sut '. /dev/stdin <<EOF
+docker run img true
 EOF' s/a-selftest.sh
-check "\$(docker run) in an UNQUOTED heredoc body: judged" 1 "$(n flags)"
-mk; sut "cat <<'EOF'
-x \$(docker run img true)
-EOF" s/a-selftest.sh
-check "\$(docker run) in a QUOTED heredoc body: not judged" 0 "$(n flags)"
-mk; sut 'echo "tab:
-  a" \
-  ; docker run img true' s/a-selftest.sh
-check "continuation after a closing quote: judged" 1 "$(n flags)"
-mk; sut "echo 'a \\
-docker run img true'" s/a-selftest.sh
-check "backslash-newline inside single quotes is not a continuation: not judged" 0 "$(n flags)"
+check ". heredoc: caught" 1 "$(n flags)"
+mk; sut 'cmd=bash; $cmd <<EOF
+docker run img true
+EOF' s/a-selftest.sh
+check "variable-command heredoc: caught" 1 "$(n flags)"
+mk; sut 'docker run img true; echo --cpus 2 --user 1000 --rm' s/a-selftest.sh
+check "flags of a LATER command (after ;) do not count: caught" 1 "$(n flags)"
+mk; sut 'docker run --rm --cpus 2 img true; echo --user 1000' s/a-selftest.sh
+check "a flag AFTER ; does not count" 1 "$(n flags)"
+mk; sut 'docker run --rm --cpus 2 img true && echo --user 1000' s/a-selftest.sh
+check "a flag after && does not count" 1 "$(n flags)"
+mk; sut 'docker run --rm --cpus 2 img true || echo --user 1000' s/a-selftest.sh
+check "a flag after || does not count" 1 "$(n flags)"
+mk; sut 'docker run --rm --cpus 2 img true | grep --user 1000' s/a-selftest.sh
+check "a flag after | does not count" 1 "$(n flags)"
+mk; sut 'x=$(docker run --rm --cpus 2 img true) --user 1000' s/a-selftest.sh
+check "a flag after ) does not count" 1 "$(n flags)"
+mk; sut 'docker container run --rm --cpus 2 img true' s/a-selftest.sh
+check "docker container run is a site" 1 "$(n flags)"
+mk; sut 'docker run --rm --cpus 2 --user 0 img true' s/a-selftest.sh
+check "--user 0: root" 1 "$(n flags)"
+mk; sut 'docker run --rm --cpus 2 --user root:root img true' s/a-selftest.sh
+check "--user root:root: root" 1 "$(n flags)"
+mk; sut 'docker run --rm --cpus 2 --user 0:1000 img true' s/a-selftest.sh
+check "--user 0:1000: root" 1 "$(n flags)"
+mk; sut 'docker run --rm --cpus 2 -u 1000 img true' s/a-selftest.sh
+check "-u 1000: accepted" 0 "$(n flags)"
+mk; sut 'docker run --rm --cpus 2 --user 1000:0 img true' s/a-selftest.sh
+check "--user 1000:0: non-root uid accepted" 0 "$(n flags)"
+mk; sut 'docker run --rm --cpus 2 \
+  --user 1000 img true' s/a-selftest.sh
+check "a flag on a continuation line counts" 0 "$(n flags)"
+mk; sut 'docker run --rm --cpus 2 img true
+echo --user 1000' s/a-selftest.sh
+check "a flag on the NEXT physical line does not count" 1 "$(n flags)"
+mk; sut 'docker run --rm --cpus 2 --user 1000 img true; docker run img true' s/a-selftest.sh
+check "two sites on one line: the second is judged on its own window" 1 "$(n flags)"
+
+# allowlist: the only way a text false positive is waived; a reason is mandatory; a stale row fails
+al="$T/r/scripts/heavy-container-allow.tsv"
+aseed() { python3 -I -B "$chk" --root "$T/r" --keys > "$T/akeys.txt" 2>/dev/null; awk -F'\t' '{print $0 "\t" "text false positive"}' "$T/akeys.txt" > "$al"; }
+mk; sut '# docker run img true' s/a-selftest.sh; aseed
+check "allowlisted text false positive: exit 0" 0 "$(rc)"
+check "allowlist row has a reason column" 5 "$(awk -F'\t' '{print NF}' "$al" | head -1)"
+sut '# docker run img true
+docker run img other' s/a-selftest.sh
+check "a NEW site beside an allowlisted one: exit 1" 1 "$(rc)"
+sut 'true' s/a-selftest.sh
+check "allowlist row that no longer occurs: STALE-ALLOW, exit 1" 1 "$(run | grep -c '^STALE-ALLOW')"
+mk; sut '# docker run img true' s/a-selftest.sh; aseed; awk -F'\t' '{print $1 "\t" $2 "\t" $3 "\t" $4}' "$al" > "$al.x"; mv "$al.x" "$al"
+check "allowlist row without a reason: refused (exit 2)" 2 "$(rc)"
 
 # ratchet: the baseline lists today's findings by stable key; new = RED, stale = RED, --update-baseline only removes
 bl="$T/r/scripts/heavy-container-baseline.tsv"
@@ -239,14 +244,6 @@ f_rm()   { mk; sut 'docker run --cpus 2 --user 1000 img true' s/a-selftest.sh; }
 f_wrap() { mk; printf 'x\n' > "$T/r/scripts/heavy.sh"; printf 'suite:\n\t@bash scripts/heavy.sh bash s/a-selftest.sh\nhb:\n\t@bash s/a-selftest.sh\n' > "$T/r/Makefile"; printf 'bash scripts/heavy.sh\n' > "$T/r/scripts/run-suite.sh"; }
 f_rsw()  { mk; printf 'x\n' > "$T/r/scripts/heavy.sh"; printf 'suite:\n\t@bash scripts/heavy.sh bash s/a-selftest.sh\n' > "$T/r/Makefile"; }
 f_reg()  { mk; sut 'docker run img true' s/a-selftest.sh; }
-mut cpus   'if not re.search(r'"'"'(^|\s)--cpus(=|\s)'"'"', args):' 'if False:' f_cpus
-mut user   'if not m:
-        miss.append("--user")
-    elif' 'if not m:
-        pass
-    elif' f_user
-mut root   'elif re.fullmatch(' 'elif False and re.fullmatch(' f_root
-mut rm     'if not re.search(r'"'"'(^|\s)--rm(\s|$)'"'"', args):' 'if False:' f_rm
 mut wrapper 'if wrapper and os.path.basename(wrapper) not in body:' 'if False:' f_wrap
 mut runsuite 'if os.path.isfile(rs) and' 'if False and' f_rsw
 mut registry 'any(c in ("tool:docker", "tool:podman") for c in r[1:])' 'False' f_reg
@@ -259,11 +256,15 @@ f_str()   { mk; sut 'echo "u:
 f_hd()    { mk; sut 'cat <<'"'"'EOF'"'"'
 docker run img true
 EOF' s/a-selftest.sh; }
-mut baseline 'new = [(k, f) for k, f in keyed if k not in base]' 'new = []' f_new
+mut baseline 'new = [(k, f) for k, f in keyed if k not in base and k not in allow]' 'new = []' f_new
 mut stale 'stale = sorted(base - cur)' 'stale = []' f_stale
 
-# the string and heredoc rules point the other way: the fixture is green, and RED once the rule is disabled
-smut() { # name, from, to, fixture fn
+# blunt-rule switches: each fixture is caught (RED); the switch flipped in a copy lets it through (green)
+f_join()  { mk; sut 'docker run --rm \
+  --cpus 2 --user 1000 img true' s/a-selftest.sh; }
+f_anypos() { mk; sut 'echo "x"; echo "usage: docker run img true"' s/a-selftest.sh; }
+f_window() { mk; sut 'docker run --rm --cpus 2 img true; echo --user 1000' s/a-selftest.sh; }
+smut() { # name, from, to, fixture fn, want-unmutated, want-mutated
   local name="$1"
   if ! python3 -I - "$chk" "$T/mut.py" "$2" "$3" <<'PY'
 import sys
@@ -274,37 +275,27 @@ open(sys.argv[2], "w").write(s.replace(sys.argv[3], sys.argv[4], 1))
 PY
   then echo "FAIL mutant $name: pattern not found in checker"; bad=$((bad + 1)); return; fi
   "$4"
-  check "mutant $name: unmutated green" 0 "$(SCRIPT="$chk" rc)"; check "mutant $name: mutated turns RED" 1 "$(SCRIPT="$T/mut.py" rc)"
+  check "mutant $name: unmutated $5" "$6" "$(SCRIPT="$chk" rc)"; check "mutant $name: mutated flips" "$7" "$(SCRIPT="$T/mut.py" rc)"
 }
-smut strings '        if top in ("dq", "hdu"):' '        if False:' f_str
-smut heredoc 'if pending and top in CODE_KINDS:' 'if False:' f_hd
-
-# p595 fail-closed rules: each fixture is a bypass (RED); the rule's switch flipped in a copy re-opens it (green)
-f_tail()  { mk; sut 'echo "usage:
-  more" ; docker run img true' s/a-selftest.sh; }
-f_subst() { mk; sut 'echo "ran: $(docker run img true)"' s/a-selftest.sh; }
-f_hdpos() { mk; sut 'echo "<<A"
-echo '"'"'<<B'"'"'
-# <<C
-x=$((1<<D))
-docker run img true
-A
-B
-C
-D' s/a-selftest.sh; }
-f_ansi()  { mk; sut "echo \$'\\'' ; docker run img true
-echo \\'" s/a-selftest.sh; }
-f_eof()   { mk; sut 'echo "never closed
-docker run img true' s/a-selftest.sh; }
-f_shell() { mk; sut 'cat <<EOF | bash
-docker run img true
-EOF' s/a-selftest.sh; }
-mut tail    'R_TAIL = True' 'R_TAIL = False' f_tail
-mut subst   'R_SUBST = True' 'R_SUBST = False' f_subst
-mut hdpos   'R_HDPOS = True' 'R_HDPOS = False' f_hdpos
-mut ansi    'R_ANSI = True' 'R_ANSI = False' f_ansi
-mut eof     'R_EOF = True' 'R_EOF = False' f_eof
-mut shellhd 'R_SHELL = True' 'R_SHELL = False' f_shell
+# join: a compliant continued command is green; without the join it is RED
+smut join 'R_JOIN = True' 'R_JOIN = False' f_join green 0 1
+# anypos: the bypass fixture (docker run text in an echo, no command position) is RED; command-position-only lets it through
+smut anypos 'R_ANYPOS = True' 'R_ANYPOS = False' f_anypos RED 1 0
+smut window 'R_WINDOW = True' 'R_WINDOW = False' f_window RED 1 0
+mut rcpus 'R_CPUS = True' 'R_CPUS = False' f_cpus
+mut ruser 'R_USER = True' 'R_USER = False' f_user
+mut rnonroot 'R_NONROOT = True' 'R_NONROOT = False' f_root
+mut rrm 'R_RM = True' 'R_RM = False' f_rm
+f_site2() { mk; sut 'podman run img true' s/a-selftest.sh; }
+smut podman 'SITE = re.compile(r'"'"'\b(docker|podman)\s+(?:container\s+)?run\b'"'"')' 'SITE = re.compile(r'"'"'\b(docker)\s+(?:container\s+)?run\b'"'"')' f_site2 RED 1 0
+f_site3() { mk; sut 'docker container run img true' s/a-selftest.sh; }
+smut container 'SITE = re.compile(r'"'"'\b(docker|podman)\s+(?:container\s+)?run\b'"'"')' 'SITE = re.compile(r'"'"'\b(docker|podman)\s+run\b'"'"')' f_site3 RED 1 0
+f_allow() { mk; sut '# docker run img true' s/a-selftest.sh; aseed; }
+smut allow 'if k not in base and k not in allow]' 'if k not in base]' f_allow green 0 1
+f_noreason() { mk; sut '# docker run img true' s/a-selftest.sh; aseed; awk -F'\t' '{print $1 "\t" $2 "\t" $3 "\t" $4 "\t"}' "$al" > "$al.x"; mv "$al.x" "$al"; }
+smut reason 'if len(c) < 5 or not c[4].strip():' 'if False:' f_noreason RED 2 0
+f_sa() { mk; sut '# docker run img true' s/a-selftest.sh; aseed; sut 'true' s/a-selftest.sh; }
+smut staleallow 'return 1 if (new or stale or stale_allow) else 0' 'return 1 if (new or stale) else 0' f_sa RED 1 0
 
 # --update-baseline must refuse a new finding; mutated, it accepts one
 f_upd() { mk; sut "$V1" s/a-selftest.sh; seed; sut "$V1
