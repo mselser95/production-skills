@@ -75,7 +75,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `no-unfilled-slots-selftest.sh` | 9 |
 | `non-vacuity-selftest.sh` | 57 |
 | `observability-provenance-selftest.sh` | 37 |
-| `own-workflow-pins-selftest.sh` | 12 |
+| `own-workflow-pins-selftest.sh` | 15 |
 | `pin-drift-selftest.sh` | 32 |
 | `pipeline-lint-selftest.sh` | 78 |
 | `pipeline-status-selftest.sh` | 36 |
@@ -172,8 +172,8 @@ master CI evidence (per-shard results.tsv) when it does.
 | `monorepo-root-ci-b-selftest.sh` | 211 |
 | `monorepo-root-lock-tamper-selftest.sh` | 7 |
 | `monorepo-root-matrix-selftest.sh` | 214 |
-| `monorepo-root-rules-selftest.sh` | 293 |
-| `monorepo-root-tail-selftest.sh` | 239 |
+| `monorepo-root-rules-selftest.sh` | 296 |
+| `monorepo-root-tail-selftest.sh` | 241 |
 | `mutation-baseline-selftest.sh` | 82 |
 | `mutation-sanity-selftest.sh` | 35 |
 | `mutation-noop-shim-selftest.sh` | 11 |
@@ -182,7 +182,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `mutred-ci-evidence-selftest.sh` | 28 |
 | `mutation-evidence-readiness-selftest.sh` | 32 |
 | `crud-checkfast-parity-selftest.sh` | 13 |
-| `plan-dag-selftest.sh` | 356 |
+| `plan-dag-selftest.sh` | 359 |
 | `pr-workflow-graph-selftest.sh` | 131 |
 | `registration-parity-selftest.sh` | 293 |
 | `registry-dedupe-selftest.sh` | 15 |
