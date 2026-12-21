@@ -4446,3 +4446,16 @@ Source: `landing-train-v2.md` lines from TRAIN v12 onward; nothing is pushed by 
   - `secret-rules` :114 and 7bee6f8a; the scanner p424 is held back.
   - The clickhouse/sqlserver anchors.
   - The env-loader rule acceptance.
+
+## Batch 104 (2026-12-21) — McNemar look-count correction, eval cost, held-out and scanner status
+Source: orchestrator hand-off after Batch 103; nothing is pushed by this batch. (landing-train-v2)
+- CORRECTION to the claim near line 4096 ("counts DISCORDANT pairs, so total pairs needed are about 124-250, not 100"). That claim is WRONG. The old line stays; this batch corrects it (the log is append-only).
+  - `689e0257:benchmarks/eval/sequential_mcnemar.py` fires its looks at 25/50/75/100 TOTAL completed pairs: `LOOKS = (25, 50, 75, 100)` at line 18, and `replay()` at lines 58-62 runs `for i, c in enumerate(seq, 1)` then `if i in LOOKS`, so `i` counts every pair, ties included.
+  - Only the test statistic uses the discordant pairs: `pvalue(w, l)` is the exact binomial on w+l. The look schedule does not.
+- Consequence: the 4-arm eval needs about 73 pairs (expected stop, not 124-250). At USD 0.31 per cell the cost estimate is about USD 60-125, not USD 155-310.
+- p555 4990314b added `strata: language` and `mh-above-zero` (CMH hand check p = 0.0963).
+- Held-out set: 16 blind tasks so far (p552 c05c52cb, p553 4bfb4616).
+- p552b is fixing a verdict-forgery flaw in `grade_ticket.py`.
+- The Bash sandbox is now on, so nested `sandbox-exec` (the graders, `hosts/claude.sh`) cannot start inside it. The paid eval must run outside the sandbox, or be excluded by the owner.
+- The scanner p424 is landable at 6cd7c484 (the owner approved the existing-test edit). It is no longer held back.
+- Guard env-loader rule decision: the scope boundary of ADR-0004, p519 8fdcdceb (see Batch 103).
