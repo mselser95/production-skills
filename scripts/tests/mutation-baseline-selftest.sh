@@ -267,5 +267,19 @@ cp "$MB" "$TMP/mb-noscope.sh"; sed -i.bak 's/^    in_scope "\$tsuite" || continu
 check "mutation applied exactly once: scope filter dropped" 1 "$(diff "$MB" "$TMP/mb-noscope.sh" | grep -c '^>')"
 check "mutation scope filter dropped -> the module-suite case goes RED" "1" "$(run_touched "$TMP/t-out.tsv" "$TMP/mb-noscope.sh")"
 
+# ---- one selftest, one row: a duplicate row (a git union of two branches) FAILs and names both lines ----
+# provenance: candidate; ttl: 2027-03-31; pinning: true
+cp "$TMP/good.md" "$TMP/base.md"; grep -v '^| \*\*total\*\*' "$TMP/good.md" > "$TMP/uniq.md"; cp "$TMP/uniq.md" "$TMP/base.md"
+check "dup: a file with unique rows passes" 0 "$(run)"
+{ cat "$TMP/uniq.md"; printf '| `a-selftest.sh` | 3 |\n'; } > "$TMP/base.md"
+check "dup: a selftest in two rows -> FAIL" 1 "$(run)"
+la=$(grep -nF '| `a-selftest.sh` |' "$TMP/base.md" | sed -n 1p | cut -d: -f1); lb=$(grep -nF '| `a-selftest.sh` |' "$TMP/base.md" | sed -n 2p | cut -d: -f1)
+check "dup: the failure names the selftest and both lines" 1 "$(grep -c "^  DUPLICATE .*a-selftest.sh.* (lines $la and $lb)" "$TMP/out")"
+cp "$MB" "$TMP/mb-nodup.sh"; sed -i.bak 's/^if \[\[ -n "\$dup_rows" \]\]; then$/if false; then/' "$TMP/mb-nodup.sh"
+check "mutation applied exactly once: duplicate check disabled" 1 "$(diff "$MB" "$TMP/mb-nodup.sh" | grep -c '^>')"
+cp "$MB" "$TMP/mb-real.sh"; cp "$TMP/mb-nodup.sh" "$MB"; rc=$(run); cp "$TMP/mb-real.sh" "$MB"
+check "mutation duplicate check disabled -> the duplicate case goes GREEN (so the real check is what turns it RED)" 0 "$rc"
+cp "$TMP/good.md" "$TMP/base.md"
+
 if (( FAILED > 0 )); then echo "mutation-baseline selftest: $FAILED of $CASES case(s) FAILED"; exit 1; fi
 echo "mutation-baseline selftest: $CASES case(s) passed"

@@ -204,6 +204,15 @@ if [[ ! -f "$BASELINE" ]]; then
   exit 1
 fi
 
+# One selftest, one row. A git union of two branches that each recorded the same suite leaves BOTH rows (the sum then
+# double-counts it and the per-row lookups read only the first); nothing else catches that, so it fails here, naming both lines.
+dup_rows=$(grep -nE '^\| `[^`]+` \|' "$BASELINE" | awk -F'`' '{ split($1, a, ":"); if ($2 in seen) printf "%s (lines %s and %s)\n", $2, seen[$2], a[1]; else seen[$2] = a[1] }')
+if [[ -n "$dup_rows" ]]; then
+  echo "mutation-baseline: a selftest has more than one row in $BASELINE (a merge union leaves duplicates):" >&2
+  while IFS= read -r d; do echo "  DUPLICATE $d" >&2; done <<< "$dup_rows"
+  echo "mutation-baseline: DUPLICATE ROWS $(echo "$dup_rows" | tr '\n' ';')" >&2; exit 1
+fi
+
 # The total is DERIVED (the sum of the rows), never stored: a stored `**total**` row was the one line every
 # branch adding a selftest edited, so nearly every merge conflicted on it. A stale stored row, if one is
 # reintroduced, still FAILS here: it must equal the sum of the recorded rows. An absent row is correct.
