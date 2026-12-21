@@ -295,6 +295,37 @@ run_case "an opt-out without a reason fails" 1 "without a reason" "$r"
 r=$(mk_sql sql_nofence "plain prose, no sql fence at all")
 run_case "a file with no sql fence and no marker is fine" 0 "structurally valid" "$r"
 
+# --- MUTATION CASES: one planted change per COPY of the probe; the copy and BOTH fixture roots live INSIDE one dir ($tmp/m-<name>) ---
+# The anchor must hit exactly once, the mutant must parse (bash -n) and differ from the original, else BAD. The real probe and the
+# mutant must each give EXACTLY "rc=N fails=K marker=H" (K = FAIL lines, H = lines carrying <marker>) on the same broken fixture.
+mutant() { # name old new fixture-fn marker real-want mut-want
+  local md="$tmp/m-$1" rr mr red=0 out
+  mkdir -p "$md"
+  if ! OLD="$2" NEW="$3" SRC="$probe" OUT="$md/skills-static.sh" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$probe" "$md/skills-static.sh" || ! bash -n "$md/skills-static.sh"; then
+    printf '  BAD  [mutation %s]\n       anchor not hit exactly once, mutant identical to the original, or it does not parse\n' "$1"; fail=$((fail + 1)); return 0
+  fi
+  chmod +x "$md/skills-static.sh"
+  rr=$(mk_root "m-$1/real"); mr=$(mk_root "m-$1/mut"); "$4" "$rr"; "$4" "$mr"
+  out=$("$probe" "$rr" 2>&1); rr="rc=$? fails=$(grep -c '^  FAIL' <<<"$out") marker=$(grep -cF "$5" <<<"$out")"
+  out=$("$md/skills-static.sh" "$mr" 2>&1); mr="rc=$? fails=$(grep -c '^  FAIL' <<<"$out") marker=$(grep -cF "$5" <<<"$out")"
+  [[ "$rr" == "$6" && "$mr" == "$7" ]] && red=1
+  if (( red )); then printf '  ok   [mutation %s] real %s, mutant %s\n' "$1" "$rr" "$mr"; pass=$((pass + 1)); echo "MUTATION-RED: $1"
+  else printf '  BAD  [mutation %s not RED]\n       real=%s want %s; mutant=%s want %s\n' "$1" "$rr" "$6" "$mr" "$7"; fail=$((fail + 1)); fi
+}
+fx_emptydesc() { printf -- '---\nname: prod-ops\ndescription:\n---\nbody\n' >"$1/prod-ops/SKILL.md"; }
+fx_badname() { printf -- '---\nname: prod-something-else\ndescription: x\n---\nbody\n' >"$1/prod-ops/SKILL.md"; }
+fx_nomd() { rm "$1/prod-ops/SKILL.md"; }
+# 1. the non-empty-description rule neutralised -> an empty description is called structurally valid
+mutant desc-rule-off '[[ -n "$desc" ]] || fail' ': || fail' fx_emptydesc "no non-empty description" "rc=1 fails=1 marker=1" "rc=0 fails=0 marker=0"
+# 2. the name-vs-directory rule compares the name with itself -> a skill registered under the wrong name passes
+mutant name-dir-rule-off '[[ -n "$name" && "$name" != "$s" ]]' '[[ -n "$name" && "$name" != "$name" ]]' fx_badname "does not match its directory" "rc=1 fails=1 marker=1" "rc=0 fails=0 marker=0"
+# 3. the missing-entrypoint rule never fires -> the probe falls through to a DIFFERENT failure for a deleted SKILL.md
+mutant missing-skillmd-rule-off 'if [[ ! -r "$md" ]]; then' 'if [[ ! -r "$md" && -n "" ]]; then' fx_nomd "no readable SKILL.md" "rc=1 fails=1 marker=1" "rc=1 fails=1 marker=0"
+
 echo
 if (( fail > 0 )); then
   echo "skills-static selftest: ${fail} case(s) BAD, ${pass} ok" >&2

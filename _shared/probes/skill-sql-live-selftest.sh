@@ -362,6 +362,47 @@ expect "a complete, right batch reports every case OK and nothing else" "OK 1 ca
 
 flush_batch
 
+# --- MUTATION CASES: one planted change per COPY of the script pair (.sh + .py); each copy lives INSIDE its own root ($tmp/m-<name>) ---
+# The anchor must hit exactly once in the named file, the mutant must parse (py_compile / bash -n) and differ from the original, else BAD.
+# The real pair and the mutant pair are each driven the same way and must give EXACTLY <real-want> and <mut-want>.
+mk_mut() { # name file old new -> builds $tmp/m-<name>/{skill-sql-live.sh,skill-sql-live.py}, mutating <file>; rc 1 = unusable mutant
+  local md="$tmp/m-$1/_shared/probes" lk="$tmp/m-$1/prod-new/modules/db-postgres/db"
+  mkdir -p "$md" "$lk"; cp "$here/skill-sql-live.sh" "$here/skill-sql-live.py" "$md/"; cp "$here/../../prod-new/modules/db-postgres/db/image.lock" "$lk/"
+  OLD="$3" NEW="$4" F="$md/$2" python3 -I -c '
+import os,sys
+f=os.environ["F"]; s=open(f).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(f,"w").write(s.replace(o,os.environ["NEW"]))' || return 1
+  cmp -s "$here/$2" "$md/$2" && return 1
+  if [[ "$2" == *.py ]]; then python3 -I -c 'import py_compile,sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2], doraise=True)' "$md/$2" "$md/pyc" || return 1
+  else bash -n "$md/$2" || return 1; fi
+  return 0
+}
+mut_verdict() { # name want-real want-mut got-real got-mut
+  if [[ "$4" == "$2" && "$5" == "$3" ]]; then ok "[mutation $1] real '$4', mutant '$5'"; echo "MUTATION-RED: $1"
+  else bad "[mutation $1 not RED]" "real=[$4] want [$2]; mutant=[$5] want [$3]"; fi
+}
+mutc() { # name file old new input want-real want-mut : classify-verdict mutants
+  local r m
+  if ! mk_mut "$1" "$2" "$3" "$4"; then bad "[mutation $1]" "anchor not hit exactly once, mutant identical to the original, or it does not parse"; return 0; fi
+  r=$(printf '%s\n' "$5" | python3 -I -B "$here/skill-sql-live.py" classify | head -1)
+  m=$(printf '%s\n' "$5" | python3 -I -B "$tmp/m-$1/_shared/probes/skill-sql-live.py" classify | head -1)
+  mut_verdict "$1" "$6" "$7" "$r" "$m"
+}
+# 1. class 42 added to the tolerated classes -> an undefined column is waved through
+mutc tolerated-class-widened skill-sql-live.py 'TOLERATED_CLASSES = ("22", "23")' 'TOLERATED_CLASSES = ("22", "23", "42")' $'ERROR:  42703' "FAIL 42703" "TOLERATED 42703"
+# 2. a tolerated error is reported as plain OK -> the lane no longer counts it as tolerated
+mutc tolerated-reported-ok skill-sql-live.py 'return "TOLERATED", states' 'return "OK", []' $'ERROR:  23502' "TOLERATED 23502" "OK"
+# 3. (the copy sits at <root>/_shared/probes with its own image.lock, so the script finds its repo root) the own-label refusal never fires -> a container this script did not create is driven (psql calls reach it)
+lane_pair() { # script-dir -> "rc=N psql=K" for an UNLABELLED container
+  : >"$tmp/log"
+  PATH="$shim:$PATH" SHIM_LOG="$tmp/log" SHIM_LABEL="" SHIM_PRELOAD="pg_stat_statements" SHIM_BAD="" SKILL_SQL_LIVE_CONTAINER=somebody-elses-db bash "$1/skill-sql-live.sh" "$tmp/r3" >/dev/null 2>&1 </dev/null
+  echo "rc=$? psql=$(grep -c ' psql ' "$tmp/log" | tr -d ' ')"
+}
+if mk_mut label-refusal-off skill-sql-live.sh '[[ "$mine" != "1" ]]' '[[ "$mine" != "1" && -n "" ]]'; then
+  mut_verdict label-refusal-off "rc=2 psql=0" "rc=2 psql=8" "$(lane_pair "$here")" "$(lane_pair "$tmp/m-label-refusal-off/_shared/probes")"
+else bad "[mutation label-refusal-off]" "anchor not hit exactly once, mutant identical to the original, or it does not parse"; fi
+
 echo
 if (( fail > 0 )); then echo "skill-sql-live selftest: ${fail} case(s) BAD, ${pass} ok" >&2; exit 1; fi
 echo "skill-sql-live selftest: ok -- ${pass} case(s)"
