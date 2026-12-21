@@ -7,7 +7,7 @@
 # 0.0599) and futility {2: 0, 3: 1}, so a decision is reachable in 4 cells; the real design is proven by sequential-mcnemar-selftest. Graders are never run
 # (the stub run.sh grades by the canned answer); EVAL_IMPL_SANDBOX=0 EVAL_OPS_SANDBOX=0 are exported anyway for any grader a copy could reach.
 # Mutations (each applied to a scratch copy of the subject, the SAME case re-run, its exact outcome signature must differ -> prints MUTATION-RED <name>):
-# digest-check removed | early-stop removed | cap-check removed | done-cell skip removed | append-only check removed | sandbox probe ignored | arm rotation removed.
+# digest-check removed | duplicate-label check removed | early-stop removed | cap-check removed | done-cell skip removed | append-only check removed | sandbox probe ignored | arm rotation removed.
 # provenance: candidate (ttl 2027-03-01) -- pinning: false; the outcomes are hand-derived from the stub tables at each case
 # shellcheck disable=SC2015,SC2016
 set -uo pipefail
@@ -126,6 +126,26 @@ STUB_CLOBBER_AT=2 check "append-only: a changed first line aborts the run (rc 4)
 STUB_ERR_CELL="t1:skill" check "verdictless cell: re-run once (2 attempts), pair skipped, the run goes on" "rc=0 calls=6 code=EFFICACY" err 62
 [[ "$(grep -c '^t1 ' "$CALLS")" == 2 && "$OUT" == *"skipped=1"* ]] && pass "  ... t1 paid exactly twice, 1 pair skipped in the verdict line" || fail "skip accounting" "$OUT"
 
+# 9b. (p689) a duplicate grader label fails closed: the same task listed twice yields the same labels twice, and digests() must raise Refused naming the label (it used to
+#     keep the last file silently); a file named test_keyed.py is listed under its REAL path (no alias), once
+dup_sig() { python3 -I -B - "$1/lib" "$tmp/dupcorpus" "$2" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1]); import prereg
+tasks = sys.argv[3].split(",")
+try:
+    d = prereg.digests(sys.argv[2], tasks)
+except prereg.Refused as e:
+    print("refused:" + str(e).split(" a label")[0]); sys.exit(0)
+print("ok:%d" % len(d))
+PY
+}
+mkdir -p "$tmp/dupcorpus"; cp -R "$T/corpus/prod-spec" "$tmp/dupcorpus/"; mkdir -p "$tmp/dupcorpus/prod-spec/t1/hidden"; echo x >"$tmp/dupcorpus/prod-spec/t1/hidden/test_keyed.py"   # a copy: the run tree stays as preregistered
+got="$(dup_sig "$T" prod-spec/t1,prod-spec/t1)"
+[[ "$got" == "refused:duplicate grader label corpus/prod-spec/t1/grade.sh:" ]] && pass "duplicate label: digests() refuses (exact message prefix)" || fail "duplicate label (got '$got')" "$got"
+got="$(dup_sig "$T" prod-spec/t1)"
+[[ "$got" == ok:* ]] && python3 -I -B "$T/lib/prereg.py" template "$tmp/dupcorpus" h arm 1 claude 2026-12-21 prod-spec/t1 | grep -q '^  corpus/prod-spec/t1/hidden/test_keyed.py: [0-9a-f]\{64\}$' \
+  && pass "a single task is accepted and test_keyed.py is listed under its real path" || fail "single task / real path (got '$got')" "$got"
+
 # ---- the mutations: the same case on a copy with ONE rule broken must not give the subject's exact outcome (small caps keep each mutant to a few cells) ----
 echo "--- mutations"
 PROBE="$TRUE"
@@ -142,6 +162,10 @@ mutant norepay lib/prereg_run.py '        if v:
   [[ "$(printf '%s\n%s\n' "$C1" "$(cat "$CALLS")" | sort | uniq -d | wc -l | tr -d ' ')" != 0 ]] && { pass "MUT:done-cell-skip-removed is caught by case 7 (a cell is paid twice)"; echo "MUTATION-RED norepay ($SIG)"; } || fail "norepay mutant paid no cell twice" "$OUT"; }
 mutant noappend run-prereg.sh 'prefix check "$out" "$snap_size" "$snap_sha")" ||' 'prefix snap "$out")" ||' && STUB_CLOBBER_AT=2 red "MUT:append-only-check-removed is caught by case 8 (mutant runs on to the cap)" "rc=4 calls=2 code=-" noappend app 0.6
 mutant norot lib/prereg_run.py 'if i % 2 == 0 else (arm_b, arm_a)' 'if True else (arm_b, arm_a)' && { run_case "$M" rot 0.8; [[ "$(tr '\n' ',' <"$CALLS")" != "t1 skill,t1 ext-superpowers,t2 ext-superpowers," ]] && { pass "MUT:arm-rotation-removed is caught by case 3's order"; echo "MUTATION-RED norot ($(tr '\n' ',' <"$CALLS"))"; } || fail "norot mutant kept the order" "$(cat "$CALLS")"; }
+
+mutant nodup lib/prereg.py '        if k in out:
+            raise Refused("duplicate grader label %s: a label names exactly one file" % k)
+' '' && { got="$(dup_sig "$M" prod-spec/t1,prod-spec/t1 2>&1)"; [[ "$got" == "ok:"* ]] && { pass "MUT:duplicate-label-check-removed is caught by case 9b (the mutant accepts a duplicate)"; echo "MUTATION-RED nodup ($got)"; } || fail "nodup mutant still refused: $got" "$got"; }
 
 echo "run-prereg-selftest: $ok ok, $failed failed"
 [[ $failed -eq 0 ]]

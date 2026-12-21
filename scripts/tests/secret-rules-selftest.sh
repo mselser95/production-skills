@@ -171,5 +171,53 @@ for pn in access_token token apikey api_key; do
   rc_is 0; check "MUTATION url hex rule removed: a low-entropy 32-hex ?$pn= goes undetected" $?
 done
 
+# p689: the prereg manifest exemption of the DEFAULT generic-api-key rule (`  corpus/<path>: <64 hex>` in benchmarks/eval/prereg/*.yaml, whole line). Scanned with the
+# fixture as the scan root and `--source .`, so the path the rule's `paths` sees is the repo-relative `benchmarks/eval/prereg/x.yaml` a repo scan reports.
+PH="$(hex 32)"; PH2="$(hex 32)"
+pr_scan() { # config dir -> prints RuleIDs; rc in $T/rc
+  ( cd "$2" && "$GL" detect --no-git --no-banner --redact --config "$1" --source . --report-format json --report-path "$T/r.json" --exit-code 1 >/dev/null 2>&1; echo $? > "$T/rc" )
+  grep -o '"RuleID": *"[^"]*"' "$T/r.json" 2>/dev/null | sed 's/.*: *"//; s/"$//' | sort -u | tr '\n' ' '; }
+pr_fixture() { # relpath line -> dir
+  local d; d="$(mktemp -d "$T/p.XXXXXX")"; mkdir -p "$d/$(dirname "$1")"; printf '%s\n' "$2" > "$d/$1"; echo "$d"; }
+PRE=benchmarks/eval/prereg/x.yaml
+d="$(pr_fixture $PRE "  corpus/prod-implement/t/hidden/test_keyed.py: $PH")"; ids="$(pr_scan "$CFG" "$d")"
+rc_is 0; check "p689 the prereg line (real test_keyed.py name, 64 hex) is not flagged (rc=0, got: ${ids:-none})" $?
+d="$(pr_fixture $PRE "  api_key: $PH")"; ids="$(pr_scan "$CFG" "$d")"
+rc_is 1 && [[ -n "$ids" ]]; check "p689 the same hex under api_key: in the same yaml is STILL flagged (rc=1, got: ${ids:-none})" $?
+d="$(pr_fixture benchmarks/eval/other/x.yaml "  corpus/prod-implement/t/hidden/test_keyed.py: $PH")"; ids="$(pr_scan "$CFG" "$d")"
+rc_is 1 && [[ -n "$ids" ]]; check "p689 the same line outside benchmarks/eval/prereg/*.yaml is still flagged (rc=1, got: ${ids:-none})" $?
+d="$(pr_fixture $PRE " corpus/prod-implement/t/hidden/test_keyed.py: $PH")"; ids="$(pr_scan "$CFG" "$d")"
+rc_is 1 && ids_has generic-api-key; check "p689 a one-space-indented digest line (not the exact shape) is flagged by generic-api-key (got: ${ids:-none})" $?
+d="$(pr_fixture $PRE "  corpus/prod-implement/t/hidden/test_keyed.py: ${PH}0")"; ids="$(pr_scan "$CFG" "$d")"
+rc_is 1 && ids_has generic-api-key; check "p689 a 65-hex value is flagged by generic-api-key (got: ${ids:-none})" $?
+# the template's copy is the same file, so the exemption is proven for both
+cmp -s "$CFG" "$TPL" || [[ "$CFG" != "$ROOT/.gitleaks.toml" ]]; check "p689 root and template .gitleaks.toml are identical" $?
+# MUTATION: the line anchors dropped (the exemption widened to any line containing the shape): the one-space line goes undetected
+python3 -I - "$CFG" "$T/wide.toml" <<'PY'
+import re,sys
+s=open(sys.argv[1]).read()
+t,k=re.subn(r"(?m)^regexes = \['''\^\[ \]\{2\}(corpus/.*?)\$'''\]$", lambda m:"regexes = ['''"+m.group(1)+"''']", s)
+assert k==1,"anchored prereg regex not found"
+open(sys.argv[2],'w').write(t)
+PY
+check "p689 mutation helper drops the line anchors" $?
+d="$(pr_fixture $PRE " corpus/prod-implement/t/hidden/test_keyed.py: $PH")"; ids="$(pr_scan "$T/wide.toml" "$d")"
+_mf=$fail
+rc_is 0; check "MUTATION p689 line anchors dropped: the one-space digest line goes undetected" $?
+[[ $fail == "$_mf" ]] && echo "MUTATION-RED: prereg-allowlist-widened"
+# MUTATION: the allowlist removed altogether: the prereg line is flagged again (the exemption is what keeps it clean)
+python3 -I - "$CFG" "$T/noallow.toml" <<'PY'
+import re,sys
+s=open(sys.argv[1]).read()
+t,k=re.subn(r'(?s)\[\[rules\]\]\nid = "generic-api-key"\n.*?(?=\n# 1\. )','',s,count=1)
+assert k==1,"generic-api-key override not found"
+open(sys.argv[2],'w').write(t)
+PY
+check "p689 mutation helper drops the prereg allowlist" $?
+d="$(pr_fixture $PRE "  corpus/prod-implement/t/hidden/test_keyed.py: $PH")"; ids="$(pr_scan "$T/noallow.toml" "$d")"
+_mf=$fail
+rc_is 1 && ids_has generic-api-key; check "MUTATION p689 allowlist removed: the prereg line is flagged by generic-api-key" $?
+[[ $fail == "$_mf" ]] && echo "MUTATION-RED: prereg-allowlist-removed"
+
 echo "secret-rules-selftest: $n ok, $fail failed"
 [[ $fail == 0 ]]

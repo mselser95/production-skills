@@ -8,6 +8,20 @@ title = "production-skills secret rules"
 [extend]
 useDefault = true
 
+# 0. (p689) The prereg manifest lists every grader file as `  corpus/<path>: <64 hex sha256>`. For a grader named test_keyed.py the pinned default generic-api-key rule
+#    reads "key" in the name next to a 64-hex value. The exemption is ONE rule, ONE file set, ONE line shape: only benchmarks/eval/prereg/*.yaml AND (condition AND)
+#    a line that is, whole, two spaces + `corpus/<path>: <64 hex>`. The same hex under `api_key:` in the same yaml, or any other line shape, is still flagged.
+#    The rule below re-declares the default's id: gitleaks (v8.21.2) merges a same-id rule onto the default and appends this allowlist to the default's own.
+[[rules]]
+id = "generic-api-key"
+
+[[rules.allowlists]]
+description = "prereg manifest digest lines: corpus/<path>: <sha256>, in benchmarks/eval/prereg/*.yaml only"
+condition = "AND"
+regexTarget = "line"
+paths = ['''^benchmarks/eval/prereg/[^/]+\.yaml$''']
+regexes = ['''^[ ]{2}corpus/[A-Za-z0-9_./-]+: [0-9a-f]{64}$''']
+
 # 1. A credential carried in a URL's query string: https://host/path?api_key=<long random>.
 #    The default generic-api-key rule wants the keyword at the start of an assignment, so a key that
 #    lives inside a URL went unseen. The value must be 20+ URL-safe characters AND high entropy, which

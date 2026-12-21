@@ -160,10 +160,11 @@ def sha256(path):
     return h.hexdigest()
 
 
-def grader_files(corpus, tasks):
-    """-> {key: absolute path}: for each task its grade.sh, expect.json, spec.json, hidden/** and its skill's _lib/** (selftests excluded), plus the
+def grader_pairs(corpus, tasks):
+    """-> [(key, absolute path)] (a key may repeat: digests() refuses it): for each task its grade.sh, expect.json, spec.json, hidden/** and its skill's _lib/** (selftests excluded), plus the
     lib/ files every grader scores through. Keys are `corpus/<rel>` or `lib/<name>`."""
-    out = {}
+    out = []
+    libs = set()
     for t in tasks:
         skill, tid = t.split("/", 1)
         td = os.path.join(corpus, skill, tid)
@@ -171,32 +172,40 @@ def grader_files(corpus, tasks):
             raise Refused("task %s is not in the corpus (%s)" % (t, corpus))
         for name in ("grade.sh", "expect.json", "spec.json"):
             if os.path.isfile(os.path.join(td, name)):
-                out["corpus/%s/%s/%s" % (skill, tid, name)] = os.path.join(td, name)
+                out.append(("corpus/%s/%s/%s" % (skill, tid, name), os.path.join(td, name)))
         for base, ds, fs in os.walk(os.path.join(td, "hidden")):
             ds.sort()
             for f in sorted(fs):
                 full = os.path.join(base, f)
-                out["corpus/" + os.path.relpath(full, corpus)] = full
+                out.append(("corpus/" + os.path.relpath(full, corpus), full))
+        if skill in libs:
+            continue   # one skill's _lib is listed once, however many of its tasks are in the run
+        libs.add(skill)
         for base, ds, fs in os.walk(os.path.join(corpus, skill, "_lib")):
             ds[:] = sorted(x for x in ds if x != "__pycache__")
             for f in sorted(fs):
                 if f.endswith("-selftest.sh"):
                     continue
                 full = os.path.join(base, f)
-                out["corpus/" + os.path.relpath(full, corpus)] = full
+                out.append(("corpus/" + os.path.relpath(full, corpus), full))
     for rel in LIB_GRADER_FILES:
-        out[rel] = os.path.join(EVAL, rel)
+        out.append((rel, os.path.join(EVAL, rel)))
     return out
 
 
-# A LABEL is only the manifest's name for a file; the digest is still of that file's bytes. The pinned gitleaks reads `...test_keyed.py: <sha256>` as a
-# generic-api-key (the word "key" in the name, then a 64-hex value) and the scanner is not relaxed, so this one file is listed under a label without the
-# word. A moved or renamed file gives a different label or digest: the check still refuses it.
-LABEL_ALIASES = {"corpus/prod-implement/rs-idempotent-charge/hidden/test_keyed.py": "corpus/prod-implement/rs-idempotent-charge/hidden/test_k_eyed.py"}
+def grader_files(corpus, tasks):
+    """-> {key: absolute path}"""
+    return dict(grader_pairs(corpus, tasks))
 
 
 def digests(corpus, tasks):
-    return {LABEL_ALIASES.get(k, k): sha256(p) for k, p in sorted(grader_files(corpus, tasks).items())}
+    """{label: sha256}; the label is the file's real path. Fails closed on a duplicate label: two files never share one manifest line."""
+    out = {}
+    for k, p in sorted(grader_pairs(corpus, tasks)):
+        if k in out:
+            raise Refused("duplicate grader label %s: a label names exactly one file" % k)
+        out[k] = sha256(p)
+    return out
 
 
 def invalid_registry(path=None):

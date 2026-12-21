@@ -27,8 +27,8 @@
 # Graders: sha256 of grade.sh, expect.json, spec.json, hidden/** of each task and of its family's _lib/** (selftests excluded) plus lib/checktags.py,
 #   as they are on train/v15 (a896dee4). REGENERATED 2026-12-21 (p684) with `python3 -I -B benchmarks/eval/lib/prereg.py template` on that tree, the branches
 #   being merged and no live call having happened: 210 files (the earlier 202 omitted prod-implement/_lib/grade_build.py, whose two branch versions differed, and
-#   test_keyed.py, which the pinned gitleaks read as a key). Nothing is omitted now: that one file is listed under the label test_k_eyed.py (lib/prereg.py
-#   LABEL_ALIASES; the digest is of test_keyed.py's bytes) so the scanner is not relaxed.
+#   test_keyed.py, which the pinned gitleaks read as a key). Nothing is omitted now: that file is listed under its real path (.gitleaks.toml carries a
+#   scoped allowlist for exactly this line shape in this directory; lib/prereg.py refuses a duplicate label).
 #   After the first live call a changed digest is a new grader and a new prereg (benchmarks/eval/run-prereg.sh refuses to start on any mismatch).
 # POOL RECOUNT (p684, 2026-12-21, train/v15 holds 278 tasks). Eligible = split heldout, not in invalid-for-contrast.tsv, and authored blind in the 2026-12-21
 #   batches: the 96 of power-p647-pool.tsv (all present, all valid) plus the 16 heldout tasks with no promotion record added after the pool was frozen
@@ -260,7 +260,7 @@ graders:
   corpus/prod-implement/rs-cursor-pagination/hidden/test_cursor.py: 75a3aee194063547b57718da0b09c252a3e695a28075ee6cb8cbccbe408f384f
   corpus/prod-implement/rs-idempotent-charge/grade.sh: 8c90cdf7003111d1dd091a5727b174a29fead9e13a804e56cfb67f85aa833dbb
   corpus/prod-implement/rs-idempotent-charge/hidden/driver.rs.in: 13b55b2ac2cfd8dab99a2aa0ddc0ac5c58b91b44fd6a8886a014d64f0a1d167b
-  corpus/prod-implement/rs-idempotent-charge/hidden/test_k_eyed.py: d971e6e8d25832abe284ed642b0264367ea67b0498c929d1c1e214781613ce9c
+  corpus/prod-implement/rs-idempotent-charge/hidden/test_keyed.py: d971e6e8d25832abe284ed642b0264367ea67b0498c929d1c1e214781613ce9c
   corpus/prod-implement/rs-ranking-ties/grade.sh: 8c90cdf7003111d1dd091a5727b174a29fead9e13a804e56cfb67f85aa833dbb
   corpus/prod-implement/rs-ranking-ties/hidden/driver.rs.in: 1879aa52203144819a936d6f5c497abecfd7442a1a30f5597bc1e2f0049cd9c8
   corpus/prod-implement/rs-ranking-ties/hidden/test_ranking.py: 66cc35293a558cd5e86ed96fb1b4b9a7f960fd88b2f21076ebd6b05423574b2a
