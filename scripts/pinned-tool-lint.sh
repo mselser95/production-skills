@@ -41,15 +41,17 @@ TOOLS='gitleaks|actionlint|shellcheck'
 # assignment (`GL=gitleaks`) and a `for t in gitleaks ...` list all hit by that one rule. The only exemption: the occurrence is the argument of
 # pinned-tool.sh (`pinned-tool.sh gitleaks`), which is stripped first. A false positive (echo text, a workflow install step) goes to the allowlist with a reason.
 # The matching itself is the awk program below (RE built from TOOLS).
-declare -A okrow; declare -A used; declare -A cnt; declare -A occ
-declare -A kcap; declare -A kocc; declare -A khash
+# bash 3.2 has no associative arrays: one ordered key list KEYS (the allowlist rows, file order) and parallel indexed arrays, one slot per row;
+# idx KEY sets IDX to the row slot (rc 1 when KEY is no row). A repeated row reuses its slot, as a re-assigned map key did.
+KEYS=(); okrow=(); cnt=(); kcap=(); khash=(); used=(); occ=(); kocc=(); chashv=(); IDX=
+idx() { local i=0; IDX=; while [[ $i -lt ${#KEYS[@]} ]]; do if [[ "${KEYS[$i]}" == "$1" ]]; then IDX=$i; return 0; fi; i=$((i+1)); done; return 1; }
 while IFS=$'\t' read -r f t r c cc hh _; do
   [[ -z "${f// }" || "$f" == \#* ]] && continue
   [[ -n "${t:-}" && -n "${r// }" ]] || { echo "pinned-tool-lint: allowlist row for '$f' has no tool or no reason (a reason is required)" >&2; exit 2; }
-  if [[ -n "${c// }" ]]; then [[ "$c" =~ ^[0-9]+$ ]] || { echo "pinned-tool-lint: allowlist row '$f $t' has a count '$c' that is not an integer" >&2; exit 2; }; cnt["$f|$t"]=$c; fi
-  if [[ -n "${cc// }" ]]; then [[ "$cc" =~ ^[0-9]+$ ]] || { echo "pinned-tool-lint: allowlist row '$f $t' has a code cap '$cc' that is not an integer" >&2; exit 2; }; [[ -n "${cnt["$f|$t"]:-}" ]] || { echo "pinned-tool-lint: allowlist row '$f $t' has a code cap but no total count" >&2; exit 2; }; kcap["$f|$t"]=$cc; fi
-  if [[ -n "${hh// }" ]]; then [[ "$hh" =~ ^[0-9a-f]{12}$ ]] || { echo "pinned-tool-lint: allowlist row '$f $t' has a code hash '$hh' that is not 12 hex chars" >&2; exit 2; }; khash["$f|$t"]=$hh; fi
-  okrow["$f|$t"]=1; used["$f|$t"]=0; occ["$f|$t"]=0; kocc["$f|$t"]=0
+  if [[ -n "${c// }" ]]; then [[ "$c" =~ ^[0-9]+$ ]] || { echo "pinned-tool-lint: allowlist row '$f $t' has a count '$c' that is not an integer" >&2; exit 2; }; idx "$f|$t" || { IDX=${#KEYS[@]}; KEYS[$IDX]="$f|$t"; }; cnt[$IDX]=$c; fi
+  if [[ -n "${cc// }" ]]; then [[ "$cc" =~ ^[0-9]+$ ]] || { echo "pinned-tool-lint: allowlist row '$f $t' has a code cap '$cc' that is not an integer" >&2; exit 2; }; { idx "$f|$t" && [[ -n "${cnt[$IDX]:-}" ]]; } || { echo "pinned-tool-lint: allowlist row '$f $t' has a code cap but no total count" >&2; exit 2; }; kcap[$IDX]=$cc; fi
+  if [[ -n "${hh// }" ]]; then [[ "$hh" =~ ^[0-9a-f]{12}$ ]] || { echo "pinned-tool-lint: allowlist row '$f $t' has a code hash '$hh' that is not 12 hex chars" >&2; exit 2; }; idx "$f|$t" || { IDX=${#KEYS[@]}; KEYS[$IDX]="$f|$t"; }; khash[$IDX]=$hh; fi
+  idx "$f|$t" || { IDX=${#KEYS[@]}; KEYS[$IDX]="$f|$t"; }; okrow[$IDX]=1; used[$IDX]=0; occ[$IDX]=0; kocc[$IDX]=0
 done < "$allow"
 # the files: tracked ones when ROOT is a git root, else every file (a planted tree); then by name, by directory, or by a shell/python shebang.
 # The list is NUL-delimited end to end (git ls-files -z / find -print0: git quotes a non-ASCII or odd name otherwise and the file would be skipped);
@@ -169,8 +171,7 @@ END { if (cont) { joined(); flush() } }
 bad=0; scanned=0
 # code hash of a row: sha256 of every code hit's hash input (the trimmed line, or the whole joined logical command inside a continuation group), sorted, hashed again, first 12 hex; a pure move
 # keeps it, any edit of a code line (or of an argument on its continuation lines) changes it. ALL rows are hashed in ONE python3 process (a shasum fork per hit was the slow part): kin.tsv holds "row<TAB>input".
-declare -A chashv
-chash() { printf '%s' "${chashv[$1]:-}"; }
+chash() { printf '%s' "${chashv[$1]:-}"; }   # $1 = the row slot
 # ONE awk over every scanned file (a per-file spawn is the slow part); a continuation never crosses a file (FNR == 1 flushes it)
 if [[ $nfiles -gt 0 ]]; then
   xargs -0 awk -v tools="$TOOLS" "$PROG" < "$W/files.z" > "$W/hits.out" 2> "$W/hits.err" || { echo "pinned-tool-lint: the scan failed (xargs/awk non-zero): $(head -c 300 "$W/hits.err")" >&2; exit 2; }  #M:rc
@@ -179,7 +180,7 @@ while IFS=$'\t' read -r f n t kd txt; do
   [[ -n "$n" ]] || continue
   if [[ "$n" == READ ]]; then scanned=$((scanned+1)); continue; fi
   k="$f|$t"
-  if [[ -n "${okrow[$k]:-}" ]]; then used["$k"]=1; occ["$k"]=$(( ${occ[$k]} + 1 )); if [[ "$kd" == K ]]; then kocc["$k"]=$(( ${kocc[$k]} + 1 )); [[ -n "${kcap[$k]:-}" && "${kcap[$k]}" -gt 0 ]] && printf '%s\t%s\n' "$k" "$txt" >> "$W/kin.tsv"; fi; continue; fi
+  if idx "$k" && [[ -n "${okrow[$IDX]:-}" ]]; then used[$IDX]=1; occ[$IDX]=$(( ${occ[$IDX]} + 1 )); if [[ "$kd" == K ]]; then kocc[$IDX]=$(( ${kocc[$IDX]} + 1 )); [[ -n "${kcap[$IDX]:-}" && "${kcap[$IDX]}" -gt 0 ]] && printf '%s\t%s\n' "$k" "$txt" >> "$W/kin.tsv"; fi; continue; fi
   echo "pinned-tool-lint: RED: $f:$n names $t outside pinned-tool.sh (a bare call runs the version on PATH, not the CI pin): resolve it with scripts/pinned-tool.sh $t, or explain it in benchmarks/pinned-tool-allow.tsv" >&2; bad=$((bad+1))
 done < <([[ -s "$W/hits.out" ]] && cat "$W/hits.out")
 [[ $scanned -eq $nfiles ]] || { echo "pinned-tool-lint: the scan read $scanned of $nfiles files (a file was skipped silently)" >&2; exit 2; }  #M:cnt
@@ -197,22 +198,23 @@ for k, v in d.items():
 ' < "$W/kin.tsv" > "$W/chash.out" || { echo "pinned-tool-lint: the hashing pass failed" >&2; exit 2; }  #M:hashrc
   want=$(cut -f1 "$W/kin.tsv" | sort -u | wc -l | tr -d ' '); got=$(wc -l < "$W/chash.out" | tr -d ' ')
   [[ "$got" == "$want" ]] || { echo "pinned-tool-lint: the hashing pass failed (produced $got of $want row hashes)" >&2; exit 2; }  #M:hashcnt
-  while IFS=$'\t' read -r k h; do chashv["$k"]="$h"; done < "$W/chash.out"
+  while IFS=$'\t' read -r k h; do if idx "$k"; then chashv[$IDX]="$h"; fi; done < "$W/chash.out"
 fi
 [[ $skipped -eq 0 ]] || echo "pinned-tool-lint: note: $skipped listed path(s) are not in the worktree (deleted/submodule), skipped" >&2
-for k in "${!okrow[@]}"; do
-  [[ "${used[$k]}" == 1 ]] || { echo "pinned-tool-lint: RED: stale allowlist row ${k/|/ } matches no occurrence (drop it)" >&2; bad=$((bad+1)); continue; }
+for ((k = 0; k < ${#KEYS[@]}; k++)); do
+  kn="${KEYS[$k]}"
+  [[ "${used[$k]}" == 1 ]] || { echo "pinned-tool-lint: RED: stale allowlist row ${kn/|/ } matches no occurrence (drop it)" >&2; bad=$((bad+1)); continue; }
   if [[ -n "${cnt[$k]:-}" ]] && [[ ${occ[$k]} -gt ${cnt[$k]} ]]; then  #M:count
-    echo "pinned-tool-lint: RED: ${k/|/ } has ${occ[$k]} occurrences, its allowlist row excuses ${cnt[$k]} (a new call in a listed file is not covered: resolve it with scripts/pinned-tool.sh, or raise the count with a reason)" >&2; bad=$((bad+1))
+    echo "pinned-tool-lint: RED: ${kn/|/ } has ${occ[$k]} occurrences, its allowlist row excuses ${cnt[$k]} (a new call in a listed file is not covered: resolve it with scripts/pinned-tool.sh, or raise the count with a reason)" >&2; bad=$((bad+1))
   fi
   if [[ -n "${kcap[$k]:-}" ]] && [[ ${kocc[$k]} -gt ${kcap[$k]} ]]; then  #M:codecap
-    echo "pinned-tool-lint: RED: ${k/|/ } has ${kocc[$k]} CODE-line hits, row excuses ${kcap[$k]} (a hit on a non-comment line is a real call, a comment mention cannot pay for it: resolve it with scripts/pinned-tool.sh, or raise the code cap with a reason)" >&2; bad=$((bad+1))
+    echo "pinned-tool-lint: RED: ${kn/|/ } has ${kocc[$k]} CODE-line hits, row excuses ${kcap[$k]} (a hit on a non-comment line is a real call, a comment mention cannot pay for it: resolve it with scripts/pinned-tool.sh, or raise the code cap with a reason)" >&2; bad=$((bad+1))
   fi
   if [[ -n "${kcap[$k]:-}" && ${kcap[$k]} -gt 0 && "$(chash "$k")" != "${khash[$k]:-}" ]]; then  #M:hash
-    echo "pinned-tool-lint: RED: ${k/|/ } code lines changed; re-pin with --counts after review (hash $(chash "$k"), row pins ${khash[$k]:-none})" >&2; bad=$((bad+1))
+    echo "pinned-tool-lint: RED: ${kn/|/ } code lines changed; re-pin with --counts after review (hash $(chash "$k"), row pins ${khash[$k]:-none})" >&2; bad=$((bad+1))
   fi
 done
-if [[ $showcounts == 1 ]]; then for k in "${!okrow[@]}"; do printf '%s\t%s\t%s\t%s\t%s\n' "${k%%|*}" "${k##*|}" "${occ[$k]}" "${kocc[$k]}" "$([[ ${kocc[$k]} -gt 0 ]] && chash "$k")"; done | LC_ALL=C sort; fi
+if [[ $showcounts == 1 ]]; then for ((k = 0; k < ${#KEYS[@]}; k++)); do kn="${KEYS[$k]}"; printf '%s\t%s\t%s\t%s\t%s\n' "${kn%%|*}" "${kn##*|}" "${occ[$k]}" "${kocc[$k]}" "$([[ ${kocc[$k]} -gt 0 ]] && chash "$k")"; done | LC_ALL=C sort; fi
 [[ $scanned -gt 0 ]] || { echo "pinned-tool-lint: FAIL: no file scanned under $root (a check of nothing)" >&2; exit 2; }
 if [[ $bad -gt 0 ]]; then echo "pinned-tool-lint: $bad unexplained over $scanned files" >&2; exit 1; fi
 echo "ok pinned-tool-lint: $scanned files, 0 unexplained occurrences of $TOOLS"
