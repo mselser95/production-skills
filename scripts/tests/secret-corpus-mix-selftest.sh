@@ -80,7 +80,7 @@ mrep() { bash "$hd/measure.sh" --seed 11 --n 60 --jobs 2 "$@" true 2>&1; }
 # profile precedence (--profile non-empty > HELDOUT_PROFILE > default; empty --profile refused; unknown name exit 2, no traceback), gen.py and measure.sh alike
 gp() { python3 -I -B "$hd/gen.py" --seed 11 --n 60 "$@" 2>&1 >/dev/null; }
 check "gen: unknown --profile exits 2" "2" "$(python3 -I -B "$hd/gen.py" --out "$T/u" --seed 11 --n 60 --profile nope >/dev/null 2>&1; echo $?)"
-check "gen: unknown --profile names it and lists the known ones, no traceback" "Y" "$(r=$(gp --out "$T/u" --profile nope); [[ "$r" == *"unknown profile: nope (known: "*secretbench-mix* && "$r" != *Traceback* ]] && echo Y || echo N)"
+check "gen: unknown --profile names it and lists the known ones, no traceback" "Y" "$(r=$(gp --out "$T/u" --profile nope); [[ "$r" == *"unknown profile: 'nope' (known: "*secretbench-mix* && "$r" != *Traceback* ]] && echo Y || echo N)"
 check "gen: unknown HELDOUT_PROFILE exits 2" "2" "$(HELDOUT_PROFILE=nope python3 -I -B "$hd/gen.py" --out "$T/u" --seed 11 --n 60 >/dev/null 2>&1; echo $?)"
 gen --out "$T/p1" --seed 11 --n 60 --profile secretbench-mix
 HELDOUT_PROFILE=artifacts gen --out "$T/p2" --seed 11 --n 60 --profile secretbench-mix
@@ -102,6 +102,11 @@ check "measure.sh --profile secretbench-mix: report has the 'other' family" "Y" 
 check "measure.sh HELDOUT_PROFILE=secretbench-mix: same report as --profile" "0" "$(diff <(mrep --profile secretbench-mix) <(HELDOUT_PROFILE=secretbench-mix mrep) >/dev/null 2>&1; echo $?)"
 check "measure.sh default: no 'other' family" "N" "$(r=$(mrep); [[ " ${r//[^[:alnum:]_]/ } " == *" other "* ]] && echo Y || echo N)"
 check "measure.sh --profile bogus fails closed (exit 2, no report)" "2" "$(bash "$hd/measure.sh" --seed 11 --n 60 --profile bogus true >/dev/null 2>&1; echo $?)"
+check "measure.sh: --profile= (equals, empty) is refused (exit 2)" "2" "$(bash "$hd/measure.sh" --seed 11 --n 60 --profile= true >/dev/null 2>&1; echo $?)"
+check "measure.sh: --profile=secretbench-mix (equals form) is the same report as --profile secretbench-mix" "0" "$(diff <(mrep --profile secretbench-mix) <(mrep --profile=secretbench-mix) >/dev/null 2>&1; echo $?)"
+check "measure.sh: --profile=artifacts (equals form) works" "0" "$(bash "$hd/measure.sh" --seed 11 --n 60 --jobs 2 --profile=artifacts true >/dev/null 2>&1; echo $?)"
+check "measure.sh: --profile ' ' exits 2 with the name quoted" "2:Y" "$(r=$(bash "$hd/measure.sh" --seed 11 --n 60 --profile ' ' true 2>&1 >/dev/null); rc=$?; [[ "$r" == *"unknown profile: ' ' (known: "* ]] && echo "$rc:Y" || echo "$rc:N")"
+check "measure.sh: --profile Artifacts (case) exits 2" "2" "$(bash "$hd/measure.sh" --seed 11 --n 60 --profile Artifacts true >/dev/null 2>&1; echo $?)"
 # MUTATION: private-key family disabled -> the share check must be RED
 HELDOUT_MUTATE=nopem gen --out "$T/m" --seed 11 --n 480 --profile secretbench-mix
 check "MUTATION nopem (private-key family disabled): share check RED" "RED" "$(shares "$T/m")"

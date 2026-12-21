@@ -185,7 +185,7 @@ def apply_profile(spec, name):
     if not name:
         return spec
     if name not in spec.get("profiles", {}):
-        raise ValueError("unknown profile: %s (known: %s)" % (name, ", ".join(sorted(spec.get("profiles", {}))) or "none"))
+        raise ValueError("unknown profile: %r (known: %s)" % (name, ", ".join(sorted(spec.get("profiles", {}))) or "none"))
     prof = spec["profiles"][name]
     s = dict(spec)
     s["families"] = prof["families"]

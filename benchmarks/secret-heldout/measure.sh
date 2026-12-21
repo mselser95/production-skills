@@ -24,6 +24,7 @@ while [[ $# -gt 0 ]]; do
     --n) n="$2"; shift 2 ;;
     --jobs) jobs="$2"; shift 2 ;;
     --profile) [[ $# -ge 2 ]] || { echo "measure: --profile needs a name" >&2; exit 2; }; profile="$2"; profile_set=1; shift 2 ;;
+    --profile=*) profile="${1#--profile=}"; profile_set=1; shift ;;
     -h|--help) sed -n '2,6p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --) shift; break ;;
     *) break ;;
