@@ -95,6 +95,12 @@ asks "git -C then a relative rm"      'git -C /etc rm -rf x'
 asks "make -C runs another Makefile"  'make -C /etc clean'
 asks "tar -C unpacks elsewhere"       'tar -C /etc -xf a.tar'
 asks "docker -w then a relative rm"   'docker run -w /etc img rm -rf ssh'
+asks "tar --exclude value as an option" 'tar -xf a --exclude -Cx/y/z -C ../../../etc'
+asks "parsed c\"d\" then a relative rm"  'c"d" /etc; rm -rf ssh'
+asks "X=cd var-built cd then a relative rm"     'X=cd; $X /etc; rm -rf ssh'
+asks "pnpm -C exec rm"                 'pnpm -C /etc exec rm -rf ssh'
+asks "yarn --cwd exec rm"              'yarn --cwd /etc exec rm -rf ssh'
+asks "tar -C relative build dir"       'tar -C build -xf a'
 asks "tar -C ~ operand not expanded"   'tar -C ~/../../etc -xf a'
 asks "tar -C relative, cwd unknown"   'cd /tmp/x && tar -C build -xf a'
 asks "tar --one-top-level is not cumulative" 'tar -C /tmp --one-top-level=../etc -xf a'
@@ -2509,7 +2515,7 @@ PY
 )
 n30=$(printf '%s\n' "$fail30" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail30" && (( n30 == 142 )); then
-  pass=$((pass+n30)); echo "  ok    p408p local forms: padded / signed kill pids, systemctl valued options and remote, pkill regex metacharacters and inverse selectors, killall5 / skill, wrappers, delgroup, docker globals and swarm / stack, init scripts, Windows destructive commands: $n30 cases (23 mutation rows)"
+  pass=$((pass+n30)); echo "  ok    p408p local forms: padded / signed kill pids, systemctl valued options and remote, pkill regex metacharacters and inverse selectors, killall5 / skill, wrappers, delgroup, docker globals and swarm / stack, init scripts, Windows destructive commands: $n30 cases (22 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408p local forms ($n30 ok): $(printf '%s\n' "$fail30" | grep '^BAD\|Traceback\|Error' | head -8 | tr '\n' ' ')"; fi
 
 # p408p2: three gaps in p408p found in review. (1) docker: `--insecure-registry` and `--syslog` are flag-like (they were VALUED, so `docker --syslog system prune -af` skipped `system` as a value) and `--ssh` takes a value; a word that is itself a known subcommand is never swallowed as an option's value;
@@ -2905,7 +2911,7 @@ PY
 )
 n34=$(printf '%s\n' "$fail34" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail34" && (( n34 == 54 )); then
-  pass=$((pass+n34)); echo "  ok    p408r2 review of p408r: a quoted variable judged both ways (one word and split), shell bundle / -c - / pending-value / fish repeated -c, strace / ltrace tables and the program-value backstop, a quoted << word: $n34 cases (23 mutation rows)"
+  pass=$((pass+n34)); echo "  ok    p408r2 review of p408r: a quoted variable judged both ways (one word and split), shell bundle / -c - / pending-value / fish repeated -c, strace / ltrace tables and the program-value backstop, a quoted << word: $n34 cases (22 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408r2 ($n34 ok): $(printf '%s\n' "$fail34" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p408s: target forms the first rules missed (SQL comments between keywords, podman --all removals, find's file-writing actions, forced links and
@@ -3797,7 +3803,7 @@ PY
 )
 n43=$(printf '%s\n' "$fail43" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail43" && (( n43 == 186 )); then
-  pass=$((pass+n43)); echo "  ok    p408t git system rules and system-level programs: ask rows, allow controls and one mutation per rule: $n43 cases (23 mutation rows)"
+  pass=$((pass+n43)); echo "  ok    p408t git system rules and system-level programs: ask rows, allow controls and one mutation per rule: $n43 cases (22 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408t ($n43 ok): $(printf '%s\n' "$fail43" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p408t2: the six holes the review of 4c34136d found: the shutdown cancel flag anywhere, git long-option prefixes of options the git rules test (explicit remote + refspec, so a prefix cannot hide behind the
@@ -4592,15 +4598,14 @@ muts = [
     ([('            if word_changes_dir(w_) and not (', '            if False and not (')], ['echo c"d"; echo x >> hosts', 'echo "c"d; echo x >> hosts', 'e"cho" ch"dir"; echo x >> hosts']),
     ([('    CTX["cdx"] = CTX["cwd_moved"] = True\n\n\n_DIR_RUN', '    CTX["cdx"] = True\n\n\n_DIR_RUN')], ["pnpm -C /etc exec sh -c 'rm -rf ssh'", "yarn --cwd /etc exec sh -c 'rm -rf ssh'"]),
     ([('    if prog in _MAKES:\n        return R("%s runs a Makefile in', '    if False:\n        return R("%s runs a Makefile in')], ["make -C /etc clean", "make --directory=/etc", "make --dir=/etc"]),
-    ([('        if n == "/" or x.startswith(n.rstrip("/") + "/"):', '        if False:')], ["tar -C / -xf a.tar", "make -C / x"]),
-    ([('            return "a tar option bundle (%s) with a directory letter whose operand cannot be bound" % w', '            continue')], ["tar xfC a.tar /etc", "tar -fC a.tar /etc"]),
-    ([('        cur = norm(os.path.join(cur, d))', '        cur = norm(d)')], ["tar -C /tmp -C ../etc -xf a"]),
-    ([('        if not _TAR_PLAIN_RE.fullmatch(d) or d.startswith("-"):', '        if False:')], ["tar -C ~/../../etc -xf a", 'tar -xzf "$al" -C "$bin" a']),
-    ([('    if not cwd:\n        return "tar with', '    if False:\n        return "tar with'), ('    cur = norm(cwd)', '    cur = norm(cwd or "/tmp")')], ["cd /tmp/x && tar -C build -xf a", "cd /tmp/x; tar -C build/y -xf a"]),
-    ([('    for d in top:\n        t = norm(os.path.join(cur, d))', '    for d in []:\n        t = norm(os.path.join(cur, d))')], ["tar --one-top-level=/etc -xf a", "tar -C /tmp --one-top-level=../etc -xf a"]),
-    ([('"--directory".startswith(n) or "--cd".startswith(n) or "--chdir".startswith(n)', '"--directory".startswith(n) or "--chdir".startswith(n)')], ["tar --cd /etc -xf a", "tar -C build --cd /etc -xf a"]),
-    ([('    for k, w in enumerate(rest):\n        if w.startswith("--"):\n            n = w.split', '    for k, w in enumerate(rest):\n        if w == "--":\n            break\n        if w.startswith("--"):\n            n = w.split')], ["tar -xf a -- -C /etc"]),
-    ([('        why = _tar_dir_fold(', '        why = None and _tar_dir_fold(')], ["tar -Izstd -xf- -C /", "tar --directory=/etc -xf a"]),
+    ([('        if n == "/" or x.startswith(n.rstrip("/") + "/"):', '        if False:')], ["make -C / x"]),
+    ([('        w = _tar_dir_option(rest)', '        w = None')], ["tar -xf a --exclude -Cx/y/z -C ../../../etc", "tar -C build -xf a", "tar xfC a /etc"]),
+    ([('("--directory", "--cd", "--chdir", "--one-top-level")', '("--directory", "--chdir", "--one-top-level")')], ["tar --cd /etc -xf a", "tar --cd=build -xf a"]),
+    ([('("--directory", "--cd", "--chdir", "--one-top-level")', '("--directory", "--cd", "--chdir")')], ["tar --one-top-level=x -xf a"]),
+    ([('(w.startswith("-") and "C" in w[1:]) or ', '')], ["tar -xCf a /etc", "tar -fC a /etc"]),
+    ([('(k == 0 and re.fullmatch(r"[A-Za-z]+", w) and "C" in w)', 'False')], ["tar xfC a /etc"]),
+    ([('    for k, w in enumerate(rest):\n        if w.startswith("--"):\n            n = w.split("=", 1)[0]\n            if len(n) >= 4 and any', '    for k, w in enumerate(rest):\n        if w == "--":\n            break\n        if w.startswith("--"):\n            n = w.split("=", 1)[0]\n            if len(n) >= 4 and any')], ["tar -xf a -- -C /etc"]),
+    ([('    if prog in _DIR_RUN_PROGS and any(', '    if False and any(')], ["pnpm -C /etc exec rm -rf ssh", "yarn --cwd /etc exec rm -rf ssh"]),
     ([('        if any(w.startswith("--rem") and', '        if False and any(w.startswith("--rem") and')], ["tar -cf x --remove-files src", "tar -cf x --rem src"]),
     ([('    if prog in ("docker", "podman", "nerdctl") and any(base(w) in _DIR_RUN', '    if False and any(base(w) in _DIR_RUN')], ["docker run -w /etc img rm -rf ssh"]),
     ([('    if why or not (CTX["cwd_moved"] or CTX["git_moved"] or CTX["cdx"]):', '    if why or not (CTX["cwd_moved"] or CTX["git_moved"]):')], ['echo x >> log; echo c"d"', 'echo x >> log; echo "c"d']),
@@ -4658,7 +4663,7 @@ cd /home/u/proj && echo x >> notes.txt
 npm run build >> build.log
 echo x >> $LOG
 echo x >> /tmp/out.log
-tar -czf out.tgz -C build .
+tar -czf out.tgz src
 tar -tf a.tar
 tar xf a.tar
 """.strip().split("\n")
@@ -4669,8 +4674,8 @@ for c in allows:
 PY
 )
 n50=$(printf '%s\n' "$fail50" | grep -c '^OK ')
-if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 72 )); then
-  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (23 mutation rows)"
+if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 71 )); then
+  pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (22 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408z ($n50 ok): $(printf '%s\n' "$fail50" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
