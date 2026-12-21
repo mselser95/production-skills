@@ -34,6 +34,7 @@ rule stays documentation -- keep the state dir on a local disk.
 CHILDREN MUST NOT HOLD THE LOCK: the lock lives as long as ANY process holds a copy of fd 9. run.sh / ext-ab.sh start every child with `9>&-`, so an orphaned
 grandchild of a crashed run cannot keep that run's token valid (verify = the lock is held by a LIVE run process).
 """
+import errno
 import hashlib
 import re
 import subprocess
@@ -146,15 +147,20 @@ def wm_read():
     if os.path.islink(wm_path()):
         raise Bad("%s is a symlink: refused (the tracked watermark table must be a plain file)" % WM_NAME)
     try:
-        with open(wm_path(), "rb") as f:
-            raw = f.read().decode("utf-8")
+        fd = os.open(wm_path(), os.O_RDONLY | os.O_NOFOLLOW)   # no check-then-open window: a link swapped in after the islink check is refused here
     except FileNotFoundError:
         return rows
+    except OSError as e:
+        if e.errno == errno.ELOOP:
+            raise Bad("%s is a symlink: refused (the tracked watermark table must be a plain file)" % WM_NAME)
+        raise
+    with os.fdopen(fd, "rb") as f:
+        raw = f.read().decode("utf-8")
     for n, line in enumerate(raw.splitlines(), 1):
         if not line.strip() or line.startswith("#"):
             continue
         f = line.split("\t")
-        if len(f) != 3 or not re.fullmatch(r"[0-9a-f]{64}", f[0]) or not re.fullmatch(r"[0-9]+(\.[0-9]+)?", f[1]) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", f[2]):
+        if len(f) != 3 or not re.fullmatch(r"[0-9a-f]{64}", f[0]) or not re.fullmatch(r"[0-9]+(\.[0-9]+)?", f[1]) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", f[2]):
             raise Bad("%s line %d is malformed (want sha256<TAB>usd<TAB>date): fail closed" % (WM_NAME, n))
         rows[f[0]] = (max(rows.get(f[0], (0.0, ""))[0], float(f[1])), f[2])
     return rows
@@ -178,7 +184,7 @@ def wm_write(ledger, usd):
             rows[h] = (max(usd, old[0]), time.strftime("%Y-%m-%d", time.gmtime()))
         out = "".join(l + "\n" for l in WM_HEADER) + "".join("%s\t%.4f\t%s\n" % (k, v[0], v[1]) for k, v in sorted(rows.items()))
         for stale in glob.glob(glob.escape(p) + ".tmp.*"):   # a crashed run's temp file (we hold the lock): never read, removed so it cannot linger in the tracked dir
-            if not re.fullmatch(r"\.tmp\.\d+", stale[len(p):]):   # only the writer's own <path>.tmp.<pid> form: a user's spend-watermarks.tsv.tmp.notes is never ours to delete
+            if not re.fullmatch(r"\.tmp\.[0-9]+", stale[len(p):]):   # only the writer's own <path>.tmp.<pid> form: a user's spend-watermarks.tsv.tmp.notes is never ours to delete
                 continue
             try:
                 os.unlink(stale)

@@ -445,7 +445,7 @@ python3 -I -B "$X/lib/ledger.py" watermark "$W7"
 [[ ! -e "$WM.tmp.123" ]] && pass "stray temp: .tmp.123 (the writer's own form) is removed" || fail "stray .tmp.123 lingered" ""
 for nm in notes "" 12a; do [[ "$(cat "$WM.tmp.$nm" 2>&1)" == "user data" ]] && pass "stray temp: a user file '.tmp.$nm' survives the sweep" || fail "user file .tmp.$nm was deleted" ""; done
 rm -f "$WM.tmp.notes" "$WM.tmp." "$WM.tmp.12a"
-mutate "$E/lib/ledger.py" '            if not re.fullmatch(r"\.tmp\.\d+", stale[len(p):]):' '            if False:' "$X/lib/ledger_m1.py"; cmp -s "$E/lib/ledger.py" "$X/lib/ledger_m1.py" && fail "MUT:sweep-any-suffix did not apply" ""
+mutate "$E/lib/ledger.py" '            if not re.fullmatch(r"\.tmp\.[0-9]+", stale[len(p):]):' '            if False:' "$X/lib/ledger_m1.py"; cmp -s "$E/lib/ledger.py" "$X/lib/ledger_m1.py" && fail "MUT:sweep-any-suffix did not apply" ""
 for nm in notes "" 12a; do printf 'user data\n' >"$WM.tmp.$nm"; done
 python3 -I -B "$X/lib/ledger_m1.py" watermark "$W7"; [[ ! -e "$WM.tmp.notes" && ! -e "$WM.tmp." && ! -e "$WM.tmp.12a" ]] && pass "MUT:sweep-any-suffix deletes user files (the survival cases are RED on it)" || fail "MUT:sweep-any-suffix still spared them" ""
 rm -f "$WM.tmp.notes" "$WM.tmp." "$WM.tmp.12a"
@@ -463,7 +463,24 @@ printf '%s\t2.0000\t2026-12-01\n' "$H7" >"$tmp/wmtarget.tsv"; rm -f "$WM"; ln -s
 out="$(python3 -I -B "$X/lib/ledger.py" prior "$W7" 2>&1)"; want "a symlinked spend-watermarks.tsv is REFUSED on read (rc 2)" 2 "$?" "$out" "symlink"
 out="$(python3 -I -B "$X/lib/ledger.py" watermark "$W7" 2>&1)"; want "a symlinked spend-watermarks.tsv is REFUSED on write (rc 2)" 2 "$?" "$out" "symlink"
 [[ -L "$WM" && "$(cksum <"$tmp/wmtarget.tsv")" == "$b4" ]] && pass "symlinked watermark table: link and target untouched" || fail "symlinked watermark table was written through or replaced" ""
-mutate "$E/lib/ledger.py" '    if os.path.islink(wm_path()):' '    if False:' "$X/lib/ledger_m2.py"; cmp -s "$E/lib/ledger.py" "$X/lib/ledger_m2.py" && fail "MUT:wm-symlink-followed did not apply" ""
+mutate "$E/lib/ledger.py" '    if os.path.islink(wm_path()):' '    if False:' "$X/lib/ledger_m2a.py"; mutate "$X/lib/ledger_m2a.py" 'os.O_RDONLY | os.O_NOFOLLOW)   #' 'os.O_RDONLY)   #' "$X/lib/ledger_m2.py"; cmp -s "$E/lib/ledger.py" "$X/lib/ledger_m2.py" && fail "MUT:wm-symlink-followed did not apply" ""
 out="$(python3 -I -B "$X/lib/ledger_m2.py" prior "$W7" 2>&1)"; [[ $? -eq 0 ]] && pass "MUT:wm-symlink-followed reads through the link (the symlink case is RED on it)" || fail "MUT:wm-symlink-followed still refused" "$out"
+rm -f "$WM"
+# --- 9. p385 round 4: ASCII-only validation regexes, the watermark open is O_NOFOLLOW, glob metacharacters in a stray name ---
+printf '%s\t2.0000\t2026-12-01\n' "$H7" >"$WM"
+ar="$(printf '\xd9\xa1\xd9\xa2\xd9\xa3')"; sp='[1]'; st='*'
+for nm in "$ar" "$sp" "$st"; do printf 'user data\n' >"$WM.tmp.$nm"; done
+python3 -I -B "$X/lib/ledger.py" watermark "$W7"
+for nm in "$ar" "$sp" "$st"; do [[ "$(cat "$WM.tmp.$nm" 2>&1)" == "user data" ]] && pass "stray temp: a user file '.tmp.$nm' survives the sweep (non-ASCII digits, [ and * are not a pid)" || fail "user file .tmp.$nm was deleted" ""; done
+mutate "$E/lib/ledger.py" 'r"\.tmp\.[0-9]+"' 'r"\.tmp\.\d+"' "$X/lib/ledger_m3.py"; cmp -s "$E/lib/ledger.py" "$X/lib/ledger_m3.py" && fail "MUT:tmp-unicode-digits did not apply" ""
+python3 -I -B "$X/lib/ledger_m3.py" watermark "$W7"; [[ ! -e "$WM.tmp.$ar" ]] && pass "MUT:tmp-unicode-digits (back to \\d) deletes the non-ASCII-digit file (the survival case is RED on it)" || fail "MUT:tmp-unicode-digits still spared it" ""
+for nm in "$ar" "$sp" "$st"; do rm -f "$WM.tmp.$nm"; done
+printf '%s\t2.0000\t%s\n' "$H7" "$(printf '\xd9\xa2\xd9\xa0\xd9\xa2\xd9\xa6-12-20')" >"$WM"; out="$(python3 -I -B "$X/lib/ledger.py" prior "$W7" 2>&1)"; want "a non-ASCII-digit watermark date is REFUSED (malformed)" 2 "$?" "$out" "malformed"
+mutate "$E/lib/ledger.py" 'r"[0-9]{4}-[0-9]{2}-[0-9]{2}", f[2]' 'r"\d{4}-\d{2}-\d{2}", f[2]' "$X/lib/ledger_m4.py"; cmp -s "$E/lib/ledger.py" "$X/lib/ledger_m4.py" && fail "MUT:date-unicode-digits did not apply" ""
+out="$(python3 -I -B "$X/lib/ledger_m4.py" prior "$W7" 2>&1)"; [[ $? -eq 0 ]] && pass "MUT:date-unicode-digits accepts the non-ASCII date (the case above is RED on it)" || fail "MUT:date-unicode-digits still refused" "$out"
+# the open itself refuses a link (no check-then-open window): with the islink pre-check removed the symlink is still refused
+rm -f "$WM"; ln -s "$tmp/wmtarget.tsv" "$WM"
+out="$(python3 -I -B "$X/lib/ledger_m2a.py" prior "$W7" 2>&1)"; want "symlinked watermark table: refused by O_NOFOLLOW alone (pre-check removed)" 2 "$?" "$out" "symlink"
+out="$(python3 -I -B "$X/lib/ledger_m2.py" prior "$W7" 2>&1)"; [[ $? -eq 0 ]] && pass "MUT:no-precheck-no-nofollow reads through the link (the O_NOFOLLOW case is RED on it)" || fail "MUT:no-precheck-no-nofollow still refused" "$out"
 rm -f "$WM"
 echo "$ok ok, $failed failed"; [[ $failed -eq 0 && $ok -gt 0 ]]

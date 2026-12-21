@@ -60,7 +60,7 @@ def parse(path):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         if not line.startswith(" "):
-            m = re.fullmatch(r"([a-z_]+):(?:\s+(.*))?", line)
+            m = re.fullmatch(r"([a-z_]+):(?:\s+(.*))?", line, re.ASCII)
             if not m or m.group(1) not in KEYS + OPTIONAL_KEYS:
                 raise Refused("%s:%d: unknown or malformed key" % (path, i))
             k, v = m.group(1), (m.group(2) or "").strip()
@@ -84,9 +84,9 @@ def parse(path):
                     raise Refused("%s:%d: %s: has no value" % (path, i, k))
                 d[k] = v[1:-1] if len(v) >= 2 and v[0] == v[-1] == '"' else v
             continue
-        if cur in LIST_KEYS and re.fullmatch(r"\s+-\s+\S.*", line):
+        if cur in LIST_KEYS and re.fullmatch(r"\s+-\s+\S.*", line, re.ASCII):
             d[cur].append(line.strip()[1:].strip().strip("\"'"))
-        elif cur == "graders" and re.fullmatch(r"\s+[^\s:][^:]*:\s+[0-9a-f]{64}", line):
+        elif cur == "graders" and re.fullmatch(r"\s+[^\s:][^:]*:\s+[0-9a-f]{64}", line, re.ASCII):
             p, h = line.strip().split(":", 1)
             if p in d["graders"]:
                 raise Refused("%s:%d: duplicate grader %s" % (path, i, p))
@@ -98,7 +98,7 @@ def parse(path):
         raise Refused("%s: missing key(s): %s" % (path, ", ".join(missing)))
     if d["version"] != "1":
         raise Refused("%s: version must be 1" % path)
-    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", d["date"]):
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", d["date"]):
         raise Refused("%s: date must be YYYY-MM-DD" % path)
     if d["contrast"] not in CONTRASTS:
         raise Refused("%s: contrast must be one of %s (any other contrast is exploratory and has no decision)" % (path, "|".join(CONTRASTS)))
