@@ -2375,7 +2375,7 @@ muts = [
     ('        elif b in ("pkexec", "run0", "unshare", "nsenter", "chroot", "flock"):', '        elif b in ("run0",):', ["pkexec rm -rf /etc", "unshare -r rm -rf /etc", "unshare -r -- rm -rf /etc", "nsenter -t 1 -m rm -rf /etc", "chroot / rm -rf /etc", "flock x rm -rf /etc"]),
     ('hb in ("busybox", "toybox")', 'hb == "busybox"', ["toybox kill $P"]),
     ('    prog = "groupdel" if prog == "delgroup" else prog', '    prog = prog', ["delgroup $G"]),
-    ('    args, bad = docker_globals(list(args))', '    bad = None', ["docker -H h system prune -af", "docker --context c system prune -af", "docker -l debug system prune -af"]),
+    ('    args, bad = docker_globals(list(args), shield)', '    bad = None', ["docker -H h system prune -af", "docker --context c system prune -af", "docker -l debug system prune -af"]),
     ('    if (pos[:2] in (["stack", "rm"]', '    if False and (pos[:2] in (["stack", "rm"]', ["docker stack rm x", "docker service rm x", "docker swarm leave --force", "docker buildx prune"]),
     ('    if pos[0] == "system" and pos[1:2] == ["reset"]:', '    if False:', ["podman system reset"]),
     ('        return check_initd(pos[:1], pos[1:2])', '        return None', ["invoke-rc.d ssh stop", "invoke-rc.d ssh restart"]),
@@ -2508,7 +2508,7 @@ def mutant(*pairs):
     return load(t, "dg31_m%d" % k[0])
 BS_SYS = ('        if w in _SYSTEMCTL_BACKSTOP_VERBS:', '        if False:')
 BS_DOC = ('        if (raw[k], raw[k + 1]) in _DOCKER_DESTRUCTIVE_PAIRS:', '        if False:')
-SHIELD = ('i += 1 if "=" in a or (i + 1 < len(args) and str(args[i + 1]) in _DOCKER_SUBCOMMANDS) else 2', 'i += 1 if "=" in a else 2')
+SHIELD = ('i += 1 if "=" in a or (shield and i + 1 < len(args) and str(args[i + 1]) in _DOCKER_SUBCOMMANDS) else 2', 'i += 1 if "=" in a else 2')
 muts = [
     ([('_only_dq_words(p))', 'True)')], ['kill -0 ""$P""', 'kill -0 $P', "kill -0 ''$P''"]),
     ([('_SYSTEMCTL_VALUED_SHORT = "tpsHMonNP"\n_SYSTEMCTL_FLAG_SHORT = "aflqrihTm"', '_SYSTEMCTL_VALUED_SHORT = "tpsHMonN"\n_SYSTEMCTL_FLAG_SHORT = "aflqrihPTm"')], ["systemctl -P x -H h stop nginx"]),
@@ -2577,6 +2577,68 @@ n31=$(printf '%s\n' "$fail31" | grep -c '^OK ')
 if ! printf '%s\n' "$fail31" | grep -q '^BAD\|Traceback' && (( n31 == 56 )); then
   pass=$((pass+n31)); echo "  ok    p408p2 kill -0 raw-word check, systemctl -P and mutating-verb backstop, docker flag-like options, subcommand shield and destructive-pair backstop: $n31 cases (5 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408p2 ($n31 ok): $(printf '%s\n' "$fail31" | grep '^BAD\|Traceback\|Error' | head -8 | tr '\n' ' ')"; fi
+
+# p408q: the p408p2 "subcommand shield" in the docker global-option parser was wrong: the real CLI ALWAYS takes the word after a valued global option as its value, so `docker --context system rm -f prod_db` runs `rm -f prod_db` while the shield read subcommand `system`. check_docker now judges BOTH readings (value swallowed / value absent) and asks when either flags, and the backstop gains rm / rmi / kill among the first words, container / image / network rm pairs and compose down -v. Mutations: the swallow-always reading (parser and single-word backstop together) and the three new pairs.
+fail32=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg32_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg32_m%d" % k[0])
+muts = [
+    ([('(shield and i + 1 < len(args) and str(args[i + 1]) in _DOCKER_SUBCOMMANDS) else 2', '(i + 1 < len(args) and str(args[i + 1]) in _DOCKER_SUBCOMMANDS) else 2'), ('    for shield in (False, True):', '    for shield in (True,):'), ('        if (raw[k] in ("rm", "kill") and', '        if False and (raw[k] in ("rm", "kill") and')],
+     ["docker --context system rm -f prod_db", "docker -H system rm -f x", "docker --context system kill web"]),
+    ([('("container", "rm"), ("image", "rm"), ("network", "rm"))', ')')], ["docker container rm x", "docker image rm x", "docker network rm x"]),
+]
+for pairs, cmds in muts:
+    m = mutant(*pairs)
+    n = sum(1 for c in cmds if m.decide(c, P) is None)
+    print("%s mutation %s turns %d row(s) silent" % ("OK" if n else "BAD", pairs[0][0][:40], n))
+asks = r"""
+docker --context system rm -f prod_db
+docker -H system rm -f x
+docker --config volume rm v
+docker --context system kill web
+docker --context image rmi -f img
+docker -c volume rm data
+docker container rm x
+docker image rm x
+docker network rm x
+docker --context c compose down -v
+docker -H h compose down --volumes
+docker -H h system prune -af
+""".strip().split("\n")
+allows = r"""
+docker --context prod ps
+docker -H h ps
+docker --context system ps
+docker -H h images
+docker rm -f 0123456789ab
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n32=$(printf '%s\n' "$fail32" | grep -c '^OK ')
+if ! printf '%s\n' "$fail32" | grep -q '^BAD\|Traceback' && (( n32 == 19 )); then
+  pass=$((pass+n32)); echo "  ok    p408q docker valued global option: both readings of the next word judged, rm / rmi / kill / container, image, network rm / compose down -v backstop: $n32 cases (2 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408q ($n32 ok): $(printf '%s\n' "$fail32" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi

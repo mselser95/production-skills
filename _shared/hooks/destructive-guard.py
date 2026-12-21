@@ -1130,17 +1130,17 @@ _DOCKER_GLOBAL_VALUED = frozenset(("-H", "--host", "-c", "--context", "--config"
                                    "--snapshotter", "--hosts-dir", "--cni-path", "--cni-netconfpath", "--log-driver", "--log-opt", "--ssh"))
 _DOCKER_GLOBAL_FLAGS = frozenset(("-D", "--debug", "--tls", "--tlsverify", "-v", "--version", "-h", "--help", "-r", "--remote", "--transient-store", "--insecure", "--cgroup", "--insecure-registry", "--syslog"))
 _DOCKER_SUBCOMMANDS = frozenset(("system", "container", "image", "volume", "network", "builder", "compose", "stack", "service", "swarm", "buildx", "node", "config", "secret", "plugin", "context", "manifest", "trust", "checkpoint", "pod", "machine", "farm", "rm", "rmi", "kill", "ps", "run", "exec", "images", "build", "pull", "push", "start", "stop", "restart", "logs", "inspect", "info", "version", "login", "logout", "create", "events", "export", "import", "load", "save", "tag", "top", "stats", "cp", "diff", "commit", "attach", "wait", "pause", "unpause", "rename", "update", "port", "history", "search", "kube", "generate", "play", "unshare", "mount", "umount", "completion", "help"))
-_DOCKER_DESTRUCTIVE_PAIRS = (("system", "prune"), ("system", "reset"), ("volume", "rm"), ("volume", "remove"), ("volume", "prune"), ("stack", "rm"), ("stack", "remove"), ("stack", "down"), ("service", "rm"), ("service", "remove"), ("swarm", "leave"), ("buildx", "prune"), ("buildx", "rm"), ("container", "prune"), ("image", "prune"), ("network", "prune"), ("builder", "prune"), ("pod", "rm"), ("pod", "prune"), ("machine", "rm"), ("machine", "reset"))
+_DOCKER_DESTRUCTIVE_PAIRS = (("system", "prune"), ("system", "reset"), ("volume", "rm"), ("volume", "remove"), ("volume", "prune"), ("stack", "rm"), ("stack", "remove"), ("stack", "down"), ("service", "rm"), ("service", "remove"), ("swarm", "leave"), ("buildx", "prune"), ("buildx", "rm"), ("container", "prune"), ("image", "prune"), ("network", "prune"), ("builder", "prune"), ("pod", "rm"), ("pod", "prune"), ("machine", "rm"), ("machine", "reset"), ("container", "rm"), ("image", "rm"), ("network", "rm"))
 
 
-def docker_globals(args):
+def docker_globals(args, shield=False):
     """p408p: the options before the subcommand (`docker -H host system prune`): (the words from the subcommand on, None) or (args, an ask reason) when an option is not one we know the width of."""
     i = 0
     while i < len(args) and str(args[i]).startswith("-") and args[i] != "--":
         a = str(args[i])
         nm = a.split("=", 1)[0]
         if nm in _DOCKER_GLOBAL_VALUED:
-            i += 1 if "=" in a or (i + 1 < len(args) and str(args[i + 1]) in _DOCKER_SUBCOMMANDS) else 2  # p408p2: a word that is itself a subcommand is never swallowed as the option's value
+            i += 1 if "=" in a or (shield and i + 1 < len(args) and str(args[i + 1]) in _DOCKER_SUBCOMMANDS) else 2  # p408q: the real CLI ALWAYS takes the next word as the value (`docker --context system rm -f x` runs `rm`); shield=True is the other reading (the value is absent), tried too
         elif nm in _DOCKER_GLOBAL_FLAGS or re.fullmatch(r"-[Hcl].+", a):  # -Hhost: the value is attached
             i += 1
         else:
@@ -1149,18 +1149,26 @@ def docker_globals(args):
 
 
 def check_docker(args, via_xargs):
-    why = _check_docker(args, via_xargs)
-    if why is not None:
-        return why
+    for shield in (False, True):  # p408q: BOTH readings of a valued global option whose next word looks like a subcommand: either one flagging asks
+        why = _check_docker(args, via_xargs, shield)
+        if why is not None:
+            return why
     raw = [str(x) for x in args if not str(x).startswith("-")]
+    opts = [str(x) for x in args if str(x).startswith("-")]
+    forced = any(o in ("-f", "--force") or (not o.startswith("--") and "f" in o[1:]) for o in opts)
+    for k in range(min(2, len(raw))):  # p408q: backstop for the single-word removals among the first words (a swallowed option value shifts the subcommand by one); same judgement as the main check: a forced rm / any kill of a target that is not a hex id, rmi -f
+        if (raw[k] in ("rm", "kill") and (forced or raw[k] == "kill") and any(not HEX_ID.match(w) for w in raw[k + 1:])) or (raw[k] == "rmi" and forced):
+            return R("container tool with %s among its first words (removes or kills containers or images)" % raw[k], "found-docker-rm-unnamed", "found", "docker " + raw[k], " ".join(raw[k + 1:k + 4]))
+    if any(o in ("-v", "--volumes") or (not o.startswith("--") and "v" in o[1:]) for o in opts) and any((raw[k], raw[k + 1]) == ("compose", "down") for k in range(len(raw) - 1)):
+        return R("container tool compose down with --volumes among its words", "found-docker-compose-down", "found", "docker compose down --volumes", "")
     for k in range(len(raw) - 1):  # p408p2: backstop independent of option widths: a destructive subcommand pair anywhere among the words asks
         if (raw[k], raw[k + 1]) in _DOCKER_DESTRUCTIVE_PAIRS:
             return R("container tool with %s %s among its words (removes data, a stack or a service)" % (raw[k], raw[k + 1]), "found-docker-prune", "found", "docker %s %s" % (raw[k], raw[k + 1]), "")
     return None
 
 
-def _check_docker(args, via_xargs):
-    args, bad = docker_globals(list(args))
+def _check_docker(args, via_xargs, shield=False):
+    args, bad = docker_globals(list(args), shield)
     if bad is not None:
         return bad
     pos = positionals(args)
