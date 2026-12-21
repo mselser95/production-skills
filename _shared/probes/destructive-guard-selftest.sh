@@ -1216,6 +1216,10 @@ def swap(old, new, name):
 def swap2(old, new, old2, new2, name):
     assert src.count(old) == 1 and src.count(old2) == 1, (old, old2)
     return load(src.replace(old, new).replace(old2, new2), name)
+def swapL(old, new, name):
+    D = '    if depth == 0:\n        r = loader_assigned(text)\n        if r:\n            return r  # p516\n'
+    assert src.count(old) == 1 and src.count(D) == 1, old
+    return load(src.replace(old, new).replace(D, ""), name)
 good = load(src, "dg18_good")
 P = "/Users/x/proj"
 muts = [
@@ -1239,7 +1243,13 @@ muts = [
         ('git config read is exactly [scope] --get|--list [KEY]', swap('and (len(w) == 1 or not w[1].startswith("-")):\n        return None', 'and (len(w) == 1 or not w[1].startswith("-")) or "-l" in w or "--list" in w:\n        return None', 'dg18_m19'), 'git config include.path x --list'),
         ('ssh on a stdin-fed line needs a read-only remote command after its options', swap('if rcmd is None or not rcmd or str(args[j]) not in _SSH_STDIN_OK or any(getattr(x, "nonlit", False) or _SSH_REMOTE_META.search(str(x)) for x in rest):', 'if False:', 'dg18_m20'), 'echo ls | ssh host -T'),
         ('only inert environment names in front of an editor / pager / man / interpreter', swap('and not _env_inert(m.group(1))) or (', 'and False) or (', 'dg18_m21'), 'VIMINIT=x vim f'),
-        ('loader / startup variables ask in front of any command', swap('if m and m.group(1) not in _ENV_LOADER_INERT and w != "IFS=" and (m.group(1) in _ENV_LOADERS or m.group(1).startswith(_ENV_LOADER_PREFIXES)):', 'if False:', 'dg18_m22'), 'LD_PRELOAD=x ls'),
+        ('loader / startup variables ask in front of any command', swapL('if m and m.group(1) not in _ENV_LOADER_INERT and w != "IFS=" and (m.group(1) in _ENV_LOADERS or m.group(1).startswith(_ENV_LOADER_PREFIXES)):', 'if False:', 'dg18_m22'), 'LD_PRELOAD=x ls'),
+        ('p516 loader_assigned asks on a loader name assigned anywhere', swap('    if depth == 0:\n        r = loader_assigned(text)\n        if r:\n            return r  # p516\n', '', 'dg18_p516a'), 'setenv LD_PRELOAD /x'),
+        ('p516 `.` is an interpreter word in an eval with an assignment', swap('or b == "."):  # p516', '):  # p516', 'dg18_p516b'), "eval 'FOO=x . a.sh'"),
+        ('p516 NAME+= is a loader assignment anywhere', swap('(" + _LOADER_NAME + ")\\\\+?=")', '(" + _LOADER_NAME + ")=")', 'dg18_p516c'), 'echo BASH_ENV+=x'),
+        ('p516 setenv NAME is a loader assignment', swap('m = _SETENV_LOADER.search(text)\n    if m', 'm = None\n    if m', 'dg18_p516d'), 'setenv LD_PRELOAD /x'),
+        ('p516 export / declare -x NAME= is a loader assignment (whitespace boundary)', swap('(?:^|[\\\\s;&|(){}`\'\\"])(" + _LOADER_NAME + ")\\\\+?=")', '(?:^|[;&|(){}`\'\\"])(" + _LOADER_NAME + ")\\\\+?=")', 'dg18_p516e'), 'echo export ZDOTDIR=/x'),
+        ('p516 declare -x NAME= is a loader assignment (whitespace boundary)', swap('(?:^|[\\\\s;&|(){}`\'\\"])(" + _LOADER_NAME + ")\\\\+?=")', '(?:^|[;&|(){}`\'\\"])(" + _LOADER_NAME + ")\\\\+?=")', 'dg18_p516f'), 'echo declare -x BASH_ENV=/x'),
         ('program names are normalised (case, .exe) before the scheduler lookup', swap('if _pn(prog) in _SCHEDULERS:\n        return check_scheduler(_pn(prog), args)', 'if prog in _SCHEDULERS:\n        return check_scheduler(prog, args)', 'dg18_m23'), 'AT now'),
         ('launchctl is an allowlist of read subcommands (a `$X` subcommand asks)', swap('ok = bool(pos) and lit and str(pos[0]) in _LAUNCHCTL_READ', 'ok = bool(pos) and lit and str(pos[0]) not in ("load", "bootstrap", "submit", "asuser", "bsexec")', 'dg18_m24'), 'launchctl $X x.plist'),
         ('crontab is found under any case / .exe', swap('if _pn(prog) == "crontab":', 'if prog == "crontab":', 'dg18_m25'), 'Crontab.exe x'),
@@ -1497,8 +1507,8 @@ for cmd in allows:
 PY
 )
 n18=$(printf '%s\n' "$fail18" | grep -c '^OK ')
-if ! grep -q '^BAD\|Traceback' <<<"$fail18" && (( n18 == 264 )); then
-  pass=$((pass+n18)); echo "  ok    p408d allowlists (git -c / config keys, environment assignments, abbreviated exec options, wrapper head, editors, find -ok, crontab -l, ssh with no command): $n18 cases (25 mutation rows turn a row silent; 162 ask; 77 allow)"
+if ! grep -q '^BAD\|Traceback' <<<"$fail18" && (( n18 == 270 )); then
+  pass=$((pass+n18)); echo "  ok    p408d allowlists (git -c / config keys, environment assignments, abbreviated exec options, wrapper head, editors, find -ok, crontab -l, ssh with no command): $n18 cases (31 mutation rows turn a row silent; 162 ask; 77 allow)"
 else bad=$((bad+1)); echo "  FAIL  p408d allowlists ($n18 ok): $(printf '%s\n' "$fail18" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p408f: (1) `ssh host CMD` on a stdin-fed line: the remote side is a SHELL COMMAND STRING, so it is read-only only when it is exactly ONE literal program word that EQUALS an entry of the allowlist (ls cat echo true uname
@@ -1519,6 +1529,10 @@ def load(text, name):
 def swap(old, new, name):
     assert src.count(old) == 1, old
     return load(src.replace(old, new), name)
+def swapL(old, new, name):
+    D = '    if depth == 0:\n        r = loader_assigned(text)\n        if r:\n            return r  # p516\n'
+    assert src.count(old) == 1 and src.count(D) == 1, old
+    return load(src.replace(old, new).replace(D, ""), name)
 good = load(src, "dg19_good")
 P = "/Users/x/proj"
 muts = [
@@ -1526,8 +1540,8 @@ muts = [
         ('the stdin-fed remote arguments are plain literal words', swap('or any(getattr(x, "nonlit", False) or _SSH_REMOTE_META.search(str(x)) for x in rest):', ':', 'dg19_m2'), "echo x | ssh host cat 'a|b'"),
         ('the stdin-fed remote command string may not chain a second command', swap('_SSH_REMOTE_META = re.compile(r"[;|&<>$`()\\n*?\\[\\]\\\\]")', '_SSH_REMOTE_META = re.compile(r"[$`()\\n*?\\[\\]\\\\]")', 'dg19_m3'), "echo x | ssh host cat 'a;id'"),
         ('a remote string with a substitution / variable / newline asks without stdin', swap('if any(getattr(x, "nonlit", False) or "$(" in str(x)', 'if False and any(getattr(x, "nonlit", False) or "$(" in str(x)', 'dg19_m4'), "ssh host 'cat $(id)'"),
-        ('loader / startup name FAMILIES ask (PYTHON* PERL5* RUBY* NODE_* LD_*)', swap('or m.group(1).startswith(_ENV_LOADER_PREFIXES))', 'or m.group(1).startswith("DYLD_"))', 'dg19_m5'), 'PYTHONPATH=x ls'),
-        ('loader / startup exact names ask (JAVA_TOOL_OPTIONS PS4 BASHOPTS IFS ...)', swap('(m.group(1) in _ENV_LOADERS or', '(False or', 'dg19_m6'), 'JAVA_TOOL_OPTIONS=x ls'),
+        ('loader / startup name FAMILIES ask (PYTHON* PERL5* RUBY* NODE_* LD_*)', swapL('or m.group(1).startswith(_ENV_LOADER_PREFIXES))', 'or m.group(1).startswith("DYLD_"))', 'dg19_m5'), 'PYTHONPATH=x ls'),
+        ('loader / startup exact names ask (JAVA_TOOL_OPTIONS PS4 BASHOPTS IFS ...)', swapL('(m.group(1) in _ENV_LOADERS or', '(False or', 'dg19_m6'), 'JAVA_TOOL_OPTIONS=x ls'),
 ]
 for name, mut, cmd in muts:
     print("%s mutation (%s) turns `%s` silent" % ("OK" if mut.decide(cmd, P) is None and good.decide(cmd, P) is not None else "BAD", name, cmd))
@@ -1683,10 +1697,14 @@ def load(text, name):
 def swap(old, new, name):
     assert src.count(old) == 1, old
     return load(src.replace(old, new), name)
+def swapL(old, new, name):
+    D = '    if depth == 0:\n        r = loader_assigned(text)\n        if r:\n            return r  # p516\n'
+    assert src.count(old) == 1 and src.count(D) == 1, old
+    return load(src.replace(old, new).replace(D, ""), name)
 good = load(src, "dg21_good")
 P = "/Users/x/proj"
 muts = [
-        ('NAME+= is not an assignment word', swap(r'[A-Za-z0-9_]*\+?=")  # p408h', r'[A-Za-z0-9_]*=")  # p408h', 'dg21_m1'), "BASH_ENV+=/tmp/e bash x"),
+        ('NAME+= is not an assignment word', swapL(r'[A-Za-z0-9_]*\+?=")  # p408h', r'[A-Za-z0-9_]*=")  # p408h', 'dg21_m1'), "BASH_ENV+=/tmp/e bash x"),
         ('ssh -o key allowlist', swap('if bad or key not in _SSH_INERT_O:', 'if bad:', 'dg21_m2'), "ssh -o ProxyCommand=x host ls"),
         ('-F config file', swap('elif ch == "F" and hb != "rsync":', 'elif False:', 'dg21_m3'), "ssh -F cfg host ls"),
         ('scp / sftp -S program', swap('elif ch == "S" and hb in ("scp", "sftp"):', 'elif False:', 'dg21_m4'), "scp -S prog a h:b"),

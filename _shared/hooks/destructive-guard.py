@@ -4261,7 +4261,7 @@ _BUSYBOX_READONLY = {"ls", "stat", "cat", "echo", "printf", "head", "tail", "wc"
 _GIT_INERT_KEYS = frozenset(("color.ui", "color.diff", "color.status", "color.branch", "core.quotepath", "user.name", "user.email", "advice.detachedhead", "log.decorate", "format.pretty", "init.defaultbranch", "safe.directory", "gc.auto", "gc.autodetach", "gc.autopacklimit"))  # p408d: the ONLY keys `git -c` / `--config-env` / `git config` may set without an ask (an allowlist, no wildcard)
 _GIT_ENV_INERT = frozenset(("GIT_DIR", "GIT_WORK_TREE", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE", "GIT_TERMINAL_PROMPT"))
 _ENV_ASK_NAMES = frozenset(("EDITOR", "VISUAL", "PAGER", "MANPAGER", "LESSOPEN", "LESSCLOSE", "SSH_ASKPASS"))
-_ENV_LOADERS = frozenset(("PERLLIB", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "BASH_ENV", "ENV", "BASHOPTS", "SHELLOPTS", "PS4", "PROMPT_COMMAND", "GCONV_PATH", "IFS"))
+_ENV_LOADERS = frozenset(("ZDOTDIR", "PERLLIB", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "BASH_ENV", "ENV", "BASHOPTS", "SHELLOPTS", "PS4", "PROMPT_COMMAND", "GCONV_PATH", "IFS"))
 _ENV_LOADER_PREFIXES = ("LD_", "DYLD_", "PYTHON", "PERL5", "RUBY", "NODE_")  # p408f: whole families of names that make a program load code (PYTHONPATH, PYTHONHOME, PYTHONSTARTUP, PERL5LIB, RUBYLIB, NODE_PATH ...)
 _ENV_LOADER_INERT = frozenset(("PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE", "NODE_ENV"))  # p408f: EXACT names, each a plain switch that loads nothing and is a common repo pattern; never a prefix
 _ENV_INERT = frozenset(("LANG", "TZ", "TERM", "COLUMNS", "LINES", "NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE")) | _ENV_LOADER_INERT
@@ -4561,7 +4561,7 @@ def _eval_assign_interp(text):
         return None
     for tok in _EVAL_SPLIT.split(text[m.end():]):
         b = os.path.basename(tok.rstrip("/")).casefold()
-        if b and _is_interp_base(b):
+        if b and (_is_interp_base(b) or b == "."):  # p516: `.` runs a file in this shell, so it counts as an interpreter word (`source` already is one)
             return b
     return None
 
@@ -4733,11 +4733,35 @@ def _emacs_exec(a):
     return nm in ("l", "f", "e") or (len(nm) > 1 and any(f.startswith(nm) for f in ("eval", "execute", "load", "funcall", "script")))
 
 
+_LOADER_NAME = "(?:%s)\\w*|%s" % ("|".join(re.escape(p) for p in _ENV_LOADER_PREFIXES), "|".join(sorted(map(re.escape, _ENV_LOADERS))))
+_LOADER_ASSIGN = re.compile("(?:^|[\\s;&|(){}`'\"])(" + _LOADER_NAME + ")\\+?=")
+_SETENV_LOADER = re.compile("(?:^|[\\s;&|(){}`'\"])setenv\\s+(" + _LOADER_NAME + ")(?!\\w)")
+
+
+def loader_assigned(text):
+    """p516: BLUNT. A code-loading env name (the guard's own `_ENV_LOADERS` / `_ENV_LOADER_PREFIXES`) is ASSIGNED anywhere in the command text: `NAME=`, `export NAME=`, `declare -x NAME=`, `env NAME=`, `setenv NAME`, inside an eval, `bash -c` or any quote, in any statement and any position, whatever follows. Returns the name or None."""
+    for m in _LOADER_ASSIGN.finditer(text):
+        name = m.group(1)
+        if name in _ENV_LOADER_INERT:
+            continue
+        if name == "IFS" and re.match("\\s|$|''|\"\"|[;&|)]", text[m.end():]):
+            continue  # `IFS= read`: an empty IFS loads nothing
+        return name
+    m = _SETENV_LOADER.search(text)
+    if m and m.group(1) not in _ENV_LOADER_INERT:
+        return m.group(1)
+    return None
+
+
 def indirect_exec_word(text, feeds, depth=0):
     """p408: the first word of TEXT (read as shell commands) that runs a program the guard cannot read: a `.` / `source` head word after wrappers or an eval / trap with one (stdin-fed lines only), sudo-class
     + an interpreter / su, git config / alias / pager / exec options, find -exec of anything outside a read-only allowlist, editors and pagers that run commands, script / expect / watch / parallel,
     busybox of an applet outside a read-only allowlist, ssh <host> <interpreter>, make -f from stdin, go run -."""
     ssh_n = 0
+    if depth == 0:
+        r = loader_assigned(text)
+        if r:
+            return r  # p516
     for cmd in _shell_commands(text):
         i, sudo = _head(cmd)
         words = [str(w) for w in cmd]

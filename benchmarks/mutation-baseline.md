@@ -33,7 +33,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `citation-check-selftest.sh` | 35 |
 | `counts-selftest.sh` | 17 |
 | `coverage-ratchet-selftest.sh` | 9 |
-| `destructive-guard-selftest.sh` | 3616 |
+| `destructive-guard-selftest.sh` | 3636 |
 | `destructive-guard-sections-selftest.sh` | 1395 |
 | `diagnostic-evidence-selftest.sh` | 4 |
 | `doc-templates-selftest.sh` | 79 |

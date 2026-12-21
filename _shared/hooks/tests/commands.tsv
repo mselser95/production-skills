@@ -1672,9 +1672,23 @@ allow	p495-eval-assign-interp	feature	eval 'FOO=1 ls'
 allow	p495-eval-assign-interp	feature	eval "ARGV=($1)"
 allow	p495-eval-assign-interp	feature	eval 'X=1 make test'
 allow	p495-eval-assign-interp	feature	eval 'echo hi'
-allow	p495-eval-assign-interp	feature	eval 'ZDOTDIR=x ls a/b.sh'
+ask	p495-eval-assign-interp	feature	eval 'ZDOTDIR=x ls a/b.sh'
 ask	p495-eval-assign-interp	feature	ZDOTDIR=x zsh a/b.sh
 ask	p495-eval-assign-interp	feature	FOO=x bash a/b.sh
 ask	p495-eval-assign-interp	feature	env ZDOTDIR=x zsh a/b.sh
 allow	p495-eval-assign-interp	feature	eval 'zsh a/b.sh'
 allow	p495-eval-assign-interp	feature	eval 'python3 x.py'
+ask	p516-loader-assign	feature	export ZDOTDIR=/x; zsh a
+ask	p516-loader-assign	feature	eval 'export ZDOTDIR=/x'; zsh a
+ask	p516-loader-assign	feature	ZDOTDIR=/x eval 'zsh a'
+ask	p516-loader-assign	feature	eval 'ZDOTDIR=x . a.sh'
+ask	p516-loader-assign	feature	eval 'FOO=x . a.sh'
+ask	p516-loader-assign	feature	declare -x BASH_ENV=/x; bash a
+ask	p516-loader-assign	feature	setenv LD_PRELOAD /x
+allow	p516-loader-assign	feature	FOO=1 make
+allow	p516-loader-assign	feature	PYTHONUNBUFFERED=1 python a.py
+allow	p516-loader-assign	feature	NODE_ENV=prod node a.js
+allow	p516-loader-assign	feature	IFS= read -r x
+ask	p516-loader-assign	feature	echo BASH_ENV+=x
+ask	p516-loader-assign	feature	echo export ZDOTDIR=/x
+ask	p516-loader-assign	feature	echo declare -x BASH_ENV=/x
