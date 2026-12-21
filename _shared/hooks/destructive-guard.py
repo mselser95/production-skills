@@ -4936,15 +4936,44 @@ def analyze(text, cwd, depth=0):
         CTX["hostile"] = False
 
 
+def strip_line_comments(text):
+    """p408z4: ONE reading of comments, applied at the START of _analyze() so it holds at EVERY depth (bash -c, eval, ssh ...). LINE BY LINE (a heredoc body is read like any other lines: the guard judges it as text too) a line in the SAFE subset (no backslash, no `${`, no `$(`, no backtick, no `<<`, balanced quotes) is cut at its first `#` that starts a word (line start, or after a blank, `;`, `&`, `|`, `(`) outside quotes, so the words of a comment are never read as arguments. On any other line the guard cannot say where a comment starts: a `#` that could start one (the same positions, in ANY quote state) followed by any text asks (comment-survives). Returns (text, reason or None)."""
+    lines = text.split("\n")
+    out = []
+    for line in lines:
+        safe = not ("\\" in line or "${" in line or "$(" in line or "`" in line or "<<" in line)
+        cut = -1
+        if safe:
+            q, j, n = None, 0, len(line)
+            while j < n:
+                c = line[j]
+                if q:
+                    if c == q:
+                        q = None
+                elif c in "'\"":
+                    q = c
+                elif c == "#" and cut < 0 and (j == 0 or line[j - 1] in " \t;&|("):
+                    cut = j
+                j += 1
+            if q:
+                safe = False
+        if safe:
+            out.append(line[:cut].rstrip() if cut >= 0 else line)
+            continue
+        for m in re.finditer(r"(?:^|[\s;&|(])#", line):
+            if line[m.end():].strip():
+                return text, R("a # that may start a comment survives on a line the guard cannot cut (comment-survives)", "comment-survives", "unparsed", "a comment on a line with a backslash, a substitution, a heredoc or an open quote", "")
+        out.append(line)
+    return "\n".join(out), None
+
+
 def _analyze(text, cwd, depth=0):
     """Return the first reason string for a destructive command in `text`, or None."""
+    text, why_cs = strip_line_comments(text)
+    if why_cs:
+        return why_cs
     if not text.strip():
         return None
-    # A comment ends at the newline: read the ORIGINAL text for it, or a `\\` at its end would splice the next line into it
-    # and hide that line. A comment holding a backslash is already "more than words": it asks.
-    why_co = comment_option_risk(strip_heredocs(text)[0])
-    if why_co:
-        return why_co
     why_qr = quoted_redirect_risk(strip_heredocs(text)[0])
     if why_qr:
         return why_qr
@@ -5192,40 +5221,6 @@ def _analyze(text, cwd, depth=0):
     return R("command could not be parsed (unbalanced quote)", "unparsed-quote", "unparsed", "an unbalanced quote or a trailing backslash") if unparsed else None
 
 
-def strip_trailing_comment(command):
-    """p408z2: the shell's own comment rule, applied ONCE at entry so every reader sees the same text: an unquoted `#` at the start of a word (the start, or after a blank or one of `;&|()`) ends the line. Done only when the boundary is unambiguous: a single line with no backtick, `$(`, `${`, `<<` or open quote, the `#` outside every parenthesis, and a comment of plain words (the set comment_risk allows); anything else is kept as is and comment_risk decides."""
-    if "\\" in command:  # an escaped `;` `&` `|` before the `#` (`./build\;# /etc`) is not a separator: with ANY backslash the text is kept and comment_risk decides
-        return command
-    if "\n" in command and not re.search(r"""['"`\\()<]""", command.rsplit("\n", 1)[0]):  # several lines: the LAST line's comment, when the earlier lines hold no quote, bracket, redirect or backslash that could reach into it
-        head, last = command.rsplit("\n", 1)
-        cut = strip_trailing_comment(last)
-        return head + "\n" + cut if cut != last else command
-    if "\n" in command or "`" in command or "${" in command or "<<" in command or "#" not in command:
-        return command
-    i, n, quote, depth = 0, len(command), None, 0
-    while i < n:
-        c = command[i]
-        if quote:
-            if c == "\\" and quote == '"':
-                i += 1
-            elif c == quote:
-                quote = None
-        elif c == "\\":
-            i += 1
-        elif c in "'\"":
-            quote = c
-        elif c == "(":
-            depth += 1
-        elif c == ")":
-            depth -= 1
-        elif c == "#" and (i == 0 or command[i - 1] in " \t;&|()"):
-            if depth == 0 and re.fullmatch(r"[A-Za-z0-9 \t.,:_/=+@%-]*", command[i + 1:]) and not re.search(r"\b(?:cd|pushd|popd|chdir)\b", command[i + 1:]):  # a comment that names a cd keeps its words: the cwd rules treat it as a possible directory change (their rows expect that)
-                return command[:i].rstrip()
-            return command
-        i += 1
-    return command
-
-
 _FN_DEF = re.compile(r"(?:^|[;&|\n{(])[ \t]*(?:(?:if|elif|while|until|then|else|do|time|!)[ \t]+)*(?:function(?=[\s;&|(){}]|$)|[^\s;&|()<>'\"`$\\]+[ \t]*\(\))")
 
 
@@ -5248,15 +5243,6 @@ def function_def_risk(body):
             i += 1
     if _FN_DEF.search("".join(out)):
         return R("a function definition the guard does not parse (function-unparsed)", "function-unparsed", "unparsed", "a function definition whose header it cannot read", "")
-    return None
-
-
-def comment_option_risk(text):
-    """p408z2: at EVERY depth and on EVERY line: a `#` that could start a comment (line start, or after a blank, `;`, `&`, `|`, `(`; in any quote state) followed on the same line by a word starting with `-` asks (comment-option-word): the words of a comment that survives are read as arguments (`git clean -fdx # -n` looks like a dry run). The top-level strip removes a plain trailing comment first, so `cmd # note` is not affected."""
-    for line in text.split("\n"):
-        for m in re.finditer(r"(?:^|[\s;&|(])#", line):
-            if re.search(r"(?:^|\s)-", line[m.end():]):
-                return R("a # that may start a comment followed by a word starting with - (comment-option-word)", "comment-option-word", "unparsed", "a comment holding an option-like word", "")
     return None
 
 
@@ -5286,9 +5272,6 @@ def quoted_redirect_risk(text):
 def decide(command, cwd=None):
     if os.environ.get("DESTRUCTIVE_GUARD_DISABLE") == "1":
         return None
-    if "\\" in command and re.search(r"(?:^|[\s;&|(])#", command):  # p408z2: a backslash AND a `#` that could start a comment: the guard does not decide whether that `#` was escaped; the words of a real comment would be read as arguments (`git clean -fdx my\\ dir # -n`)
-        return R("a backslash beside a # that may start a comment (comment-ambiguous)", "comment-ambiguous", "unparsed", "a # that may start a comment on a line with a backslash", "")
-    command = strip_trailing_comment(command)
     cwd = cwd or os.getcwd()
     CTX["cmd"] = command  # p408p: the raw text, for the one rule that must tell `"$P"` from `$P` (the tokenizer drops the quotes)
     # Raw-text triggers (an EXTRA trigger, ORed with the parsed ones the analysis sets as it walks the command).

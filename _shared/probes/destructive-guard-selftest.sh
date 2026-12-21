@@ -102,6 +102,16 @@ asks "comment option word after a brace expansion" 'echo ${X} ; git clean -fdx #
 asks "backslash + comment: git clean -n" 'git clean -fdx my\ dir # -n'
 asks "backslash + comment: zfs destroy"  "printf 'x\n'; zfs destroy tank/data # -n"
 asks "backslash + comment: rm --dry-run" 'rm -rf a\ b # --dry-run'
+asks "comment reading: push inside bash -c"  "bash -c 'git push origin HEAD # note'"
+asks "comment reading: push, then a line"    $'git push origin HEAD # note\nls'
+asks "comment reading: escaped ; before #"   'rm -rf ./build\;# /etc'
+asks "comment reading: eval payload"         "eval 'git push # x'"
+asks "comment survives on a line with a backslash" 'printf "a\n" # git clean -fdx -n'
+allows_silent() { local o; o=$(call Bash "$2"); [[ -z "$o" ]] && ok "comment reading allows: $1" || fail "comment reading asked: $1 -> $o"; }
+allows_silent "trailing comment"             'ls # list files'
+allows_silent "comment line, then a command" $'# done\nls'
+allows_silent "plain comment line, then a command" $'# plain comment\nls'
+allows_silent "comment with quotes and a bracket" 'echo x # "quoted" (a) b'
 asks "escaped ; before a #"            'rm -rf ./build\;# /etc'
 asks "escaped & before a #"            'rm -rf ./build\&# /etc'
 asks "escaped | before a #"            'rm -rf ./build\|# /etc'
@@ -4692,15 +4702,18 @@ muts = [
     ([('            if re.fullmatch(r"[<>&0-9|-]*[<>][<>&0-9|-]*", span) and span not in ("<<", "<<-"):', '            if False:')], ["kill -9 '>>' 1", "rm '>>' -rf /"]),
     ([('            if i + 1 < n and text[i + 1] in "<>":', '            if False:')], ["kill -9 \\>\\> 1"]),
     ([('    why_qr = quoted_redirect_risk(strip_heredocs(text)[0])', '    why_qr = quoted_redirect_risk(strip_heredocs(text)[0]) if depth == 0 else None')], ["ssh h \"rm '>>' -rf /\""]),
-    ([('    if "\\\\" in command:  # an escaped', '    if False:  # an escaped'), ('    if "\\\\" in command and re.search(', '    if False and re.search(')], ["rm -rf ./build\\;# /etc", "rm -rf ./build\\&# /etc", "rm -rf ./build\\|# /etc"]),
-    ([('    if "\\\\" in command and re.search(r"(?:^|[\\s;&|(])#", command):', '    if False:'), ('    why_co = comment_option_risk(strip_heredocs(text)[0])', '    why_co = None')], ["git clean -fdx my\\ dir # -n", "rm -rf a\\ b # --dry-run", "printf 'x\\n'; zfs destroy tank/data # -n"]),
-    ([('    why_co = comment_option_risk(strip_heredocs(text)[0])', '    why_co = None'), ('    if "\\\\" in command and re.search(', '    if False and re.search(')], ["bash -c 'git clean -fdx # -n'", "git clean -fdx # -n\nls", "echo \"a\"\ngit clean -fdx # -n", "echo ${X} ; git clean -fdx # -n"]),
+    ([('            out.append(line[:cut].rstrip() if cut >= 0 else line)', '            out.append(line)')], ["git push origin HEAD # note", "cd /tmp/x\ngit push origin HEAD # note"]),
+    ([('safe = not ("\\\\" in line or ', 'safe = not (')], ["rm -rf ./build\;# /etc", "rm -rf ./build\\&# /etc", "rm -rf ./build\\|# /etc"]),
+    ([(' or "${" in line', '')], ["echo ${X} # note"]),
+    ([(' or "$(" in line', '')], ["echo $(true) # note"]),
+    ([(' or "`" in line', '')], ["echo `true` # note"]),
+    ([(' or "<<" in line)', ')')], ["cat <<EOF # note\nx\nEOF"]),
+    ([('            if q:\n                safe = False', '            if False:\n                safe = False')], ["echo \"x # y\nls\n z\""]),
+    ([('                elif c in "\'\\"":\n                    q = c\n', '                elif False:\n                    q = c\n')], ["echo \"a # b\nc\""]),
+    ([('            if line[m.end():].strip():', '            if False:')], ["printf 'x\\n'; zfs destroy tank/data # -n", "git clean -fdx my\\ dir # -n"]),
     ([('    if why_fn:\n        return why_fn\n', '')], ['if function f { echo hi; }', '! f() { echo hi; }', 'while true; do function a.b { echo hi; }; done', 'if a; then b; elif function f { echo hi; }; fi', 'until function f { echo hi; }; do b; done', 'time f() { echo hi; }', 'if a; then a.b() { echo hi; }; fi', 'if a; then b; else function a.b { echo hi; }; fi', "bash -c 'if function f { echo hi; }'"]),
-    ([('    command = strip_trailing_comment(command)\n', '')], ["git push origin HEAD # note"]),
-    ([('        cut = strip_trailing_comment(last)', '        cut = last')], ["cd /tmp/x\ngit push origin HEAD # note"]),
     ([('|\\b(?:then|do|else)\\s+', ''), ('    if why_fn:\n        return why_fn\n', '')], ["if true; then function f { rm -rf /; }; fi"]),
     ([('[;&|\\n{(]\\s*|^\\s*|', '[;&|\\n{]\\s*|^\\s*|'), ('    if why_fn:\n        return why_fn\n', '')], ["(function f { rm -rf /; })"]),
-    ([('        elif c == "(":\n            depth += 1', '        elif c == "(":\n            pass')], ["echo $(cd /tmp/x); git push # note"]),
     ([('    pos = [w for w in rest[1:] if not w.startswith("-")]', '    targets = set(re.findall(r"(?:\\d|&)?>>?\\s*([^\\s;&|<>()]+)", str(CTX.get("cmd", ""))))\n    pos = [w for w in rest[1:] if not w.startswith("-") and w not in targets]')], ["npm run test x; echo > x", "yarn build x; echo hi >> x"]),
     ([('    if prog in _MAKES:\n        return R("%s runs a Makefile in', '    if False:\n        return R("%s runs a Makefile in')], ["make -C /etc clean", "make --directory=/etc", "make --dir=/etc"]),
     ([('        if n == "/" or x.startswith(n.rstrip("/") + "/"):', '        if False:')], ["make -C / x"]),
@@ -4813,7 +4826,7 @@ for c in allows:
 PY
 )
 n50=$(printf '%s\n' "$fail50" | grep -c '^OK ')
-if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 130 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 133 )); then
   pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (49 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408z ($n50 ok): $(printf '%s\n' "$fail50" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 

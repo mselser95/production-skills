@@ -1136,11 +1136,13 @@ ask	rule:unparsed-continuation	feature	echo x\\\nrm -rf $HOME
 ask	rule:unparsed-continuation	feature	ls \\\n git reset --hard
 ask	rule:unparsed-continuation	feature	echo \\\ngit reset --hard
 # p346: narrowings A, B, E, H2 dropped whole (security review / own audit): comment with quotes, quote-unaware $( ) scan, option expansion beside an unlisted program, unclosed ${ holding blanks
-ask	rule:unparsed-comment	feature	echo x # "quoted" note
-ask	rule:unparsed-comment	feature	echo x # (a) b
-ask	rule:unparsed-comment	feature	echo x # `a` b
-ask	rule:unparsed-comment	feature	echo x # it's ok'
-ask	rule:unparsed-comment	feature	echo x # ("a)") b
+allow	comment-stripped	feature	echo x # "quoted" note
+allow	comment-stripped	feature	echo x # (a) b
+ask	rule:comment-survives	feature	echo x # `a` b
+allow	comment-stripped	feature	echo x # it's ok'
+allow	comment-stripped	feature	echo x # ("a)") b
+ask	rule:unparsed-comment	feature	echo a)# it's
+ask	rule:unparsed-comment	feature	echo {a}# "x
 ask	rule:unparsed-word	feature	echo "$(echo ")" b"
 ask	rule:unparsed-word	feature	echo "$(echo ")")"
 ask	rule:unparsed-word	feature	echo "${x:-")"}"
