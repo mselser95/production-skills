@@ -8,6 +8,11 @@ vd="${VD_UNDER_TEST:-$here/../hooks/tests/verdict-digest.py}"
 hook="$here/../hooks/destructive-guard.py"; golden="$here/../hooks/tests/verdict-digests.tsv"
 for f in "$vd" "$hook" "$golden"; do [[ -f "$f" ]] || { echo "verdict-digest-hermetic selftest: missing $f"; exit 1; }; done
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/vdh-selftest.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
+# Every run below (cases AND mutants) writes its scratch under $tmp via VD_TMPDIR, so /tmp is never touched, except the
+# one clean real-default case, which only runs against the unmutated script. A final check proves no vd.* appeared in /tmp.
+vdlist() { ls -A /tmp 2>/dev/null | grep '^vd\.' | sort; }
+before="$(vdlist)"
+mkdir -p "$tmp/vdroot"; export VD_TMPDIR="$tmp/vdroot"
 pass=0 bad=0
 ok()   { pass=$((pass+1)); printf '  ok    %s\n' "$1"; }
 fail() { bad=$((bad+1)); printf '  FAIL  %s\n' "$1"; }
@@ -33,6 +38,13 @@ VD_TMPDIR="$tmp/vdt-term" PATH="$nogit:/usr/bin:/bin" "$py" -I "$vd" "$hook" x >
 for _ in $(seq 1 50); do [[ -n "$(ls -A "$tmp/vdt-term")" ]] && break; sleep 0.1; done
 seen=$(ls -A "$tmp/vdt-term"); kill -TERM "$vpid" 2>/dev/null; wait "$vpid" 2>/dev/null; rc=$?
 [[ -n "$seen" && $rc -eq 143 && -z "$(ls -A "$tmp/vdt-term")" ]] && ok "SIGTERM mid-run (rc=$rc) leaves no scratch dir" || fail "SIGTERM leaked the scratch dir (seen='$seen' rc=$rc)"
+# The real default (/tmp) path, on a clean run of the unmutated script only (a mutant must never write into /tmp).
+if [[ -z "${VD_UNDER_TEST:-}" ]]; then
+  d0="$(vdlist)"; env -u VD_TMPDIR "$py" -I "$vd" "$hook" x >/dev/null 2>&1; d1="$(vdlist)"
+  [[ "$d0" == "$d1" ]] && ok "a clean run on the real default (/tmp) leaves no vd.* behind" || fail "the default /tmp path leaked a vd.* dir"
+else ok "real-default /tmp case skipped for a mutant under test (VD_UNDER_TEST set)"; fi
+after="$(vdlist)"
+[[ "$before" == "$after" ]] && ok "no vd.* was created in /tmp during this selftest" || fail "vd.* appeared in /tmp during the selftest"
 (( pass == 0 )) && { echo "verdict-digest-hermetic selftest: ZERO cases ran"; exit 1; }
 (( bad )) && { echo "verdict-digest-hermetic selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; }
 echo "verdict-digest-hermetic selftest: ok -- $pass case(s)"
