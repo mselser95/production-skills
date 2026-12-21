@@ -4358,3 +4358,28 @@ Source: dispatch brief; every branch is unpushed and parked for the landing trai
 - Lessons (brief):
   - The same non-convergence showed up in the scanner, which took 7 review rounds. The answer was the same: one blunt rule plus exact exemptions.
   - Removing a capture group made the global allowlist judge the whole line. Never let line context become the Secret.
+
+## Batch 101 (2026-12-21, night) — guard stack final, scanner final, lint-red tips fixed, new gates, trial train v7, docs
+Source: dispatch brief; every branch is unpushed and parked for the landing train. (brief)
+- Guard stack (p408v), final tip e717173e (brief):
+  - 6c06b823: function-word COUNT rule.
+  - 502c235e: env-assignment peel inside compounds; metamorphic bypasses 0.
+  - a225f909: ReDoS fix with a 50k input cap and a 4 s SIGALRM deadline, fail-closed. The 39k-character row went from 17.4 s to 71 ms.
+  - 81b7a2a7: wrapper-option table. It closed `time -p rm`, which master also allowed.
+  - e717173e: splice-once rebased on the stack; held-out asks 474, line-split noise 240 -> 31.
+  - Independent 950-shape adversarial validation: 0 regressions vs master, 124 new asks. Master hangs 30 s on 500 nested `(`.
+- Scanner (p424), final tip 9a319ebe: recall benchmark 672/672 vs master 298/672, 0/288 decoys flagged. The caps flake was de-flaked by using CPU complexity ratios instead of wall time. (brief)
+- Lint: 9 branch tips marked ready were shellcheck-red on their own; all fixed. Lint-clean tips: p380 d4424d00, p385 af03e033, p387 dadacb07, p390 890a11f4, p406b e70ec7fe, p411 96efd112, p412 87460a2b, p421 fa41b587, p431 3a27ef81. (brief)
+- New gates (brief):
+  - p453 4b880bfe: registry-tsv row-format gate.
+  - p454 42e0fac0: bash4-scan; 36 master hits ratcheted.
+  - p446: noise ratchet.
+  - p433 61ae4ccc: train-gates with a host preamble.
+- Local gitleaks is a go-install build of 8.21.2, not the official binary. The official download was blocked by auto mode; owner question. (brief)
+- Trial train v7: 31 branches, 0 code conflicts. Its 3 findings are fixed. Order rule: p434 before p433 (p433's baseline gate fails on union duplicates until registry-dedupe exists). (brief)
+- Docs (brief): ADR-0004; papers on fail-closed/ReDoS and on metamorphic testing; the owner-decisions note.
+- Lessons (brief):
+  - A gate must print what it judged and fail on N=0.
+  - `find /tmp` on macOS is blind without `-H` (/tmp is a symlink).
+  - One reading of the text plus blunt rules beats modelling.
+  - A "ready" label needs the same lint as CI.
