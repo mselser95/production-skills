@@ -32,8 +32,7 @@ import grader_sandbox  # noqa: E402
 import checktags  # noqa: E402
 
 CAP = 1 << 20            # stdout cap of every child, bytes
-PYRUN = ("import sys,unittest\nr=unittest.TextTestRunner(stream=sys.stdout,verbosity=1).run(unittest.defaultTestLoader.discover('tests',top_level_dir='.'))\n"
-         "sys.exit(0 if r.wasSuccessful() and r.testsRun>0 else 1)")
+RUNNER = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "existing_runner.py"), encoding="utf-8").read()   # trusted: from _lib, never the answer tree
 CALL_T, BUILD_T, TEST_T = int(os.environ.get("GRADE_BUILD_CALL_T", "30")), 300, 240   # the env knob is the selftest traps only: the agent never sets the grader env
 
 ap = argparse.ArgumentParser()
@@ -72,11 +71,11 @@ def extract_diff(t):
     return (m.group(0).rstrip() + "\n") if m else ""
 
 
-def run_capped(argv, cwd, env, data=None, timeout=CALL_T, cap=CAP):
+def run_capped(argv, cwd, env, data=None, timeout=CALL_T, cap=CAP, pass_fds=()):
     """-> (returncode | None, stdout bytes, status) with status ok | timeout | overrun. The child is its own process group; the group is
     killed on a deadline, on an overrun, and ALWAYS at the end (a grandchild holding the pipe cannot outlive the call)."""
     p = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
-                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True, pass_fds=pass_fds)
     buf, state = bytearray(), {"over": False}
 
     def kill():
@@ -200,24 +199,79 @@ try:
                "python": lambda c: bool(re.search(r"(^|/)tests?/", c)) or os.path.basename(c).startswith("test_")}[a.lang]
     checks["existing_tests_untouched"] = not any(c in base and is_test(c) for c in changed)
 
+    def expected_tests():
+        """the existing tests, named from the PRISTINE workdir (trusted): python unittest ids, rust fn names, go Test names."""
+        import ast
+        names = []
+        for root, dirs, files in os.walk(a.workdir):
+            dirs[:] = [d for d in dirs if d not in (".git", "target", "node_modules", "__pycache__")]
+            for f in files:
+                path = os.path.join(root, f); rel = os.path.relpath(path, a.workdir)
+                src = open(path, encoding="utf-8", errors="replace").read() if f.endswith((".py", ".rs", ".go")) else ""
+                if a.lang == "python" and f.endswith(".py") and rel.startswith("tests" + os.sep) and f.startswith("test"):
+                    mod = rel[:-3].replace(os.sep, ".")
+                    for c in [n for n in ast.parse(src).body if isinstance(n, ast.ClassDef)]:
+                        names += ["%s.%s.%s" % (mod, c.name, m.name) for m in c.body if isinstance(m, ast.FunctionDef) and m.name.startswith("test")]
+                elif a.lang == "rust" and f.endswith(".rs"):
+                    names += re.findall(r"#\[test\]\s*(?:#\[[^\]]*\]\s*)*(?:async\s+)?fn\s+(\w+)", src)
+                elif a.lang == "go" and f.endswith("_test.go"):
+                    names += re.findall(r"(?m)^func (Test\w*)\(", src)
+        return names
+
     def tests_green(tree_dir):
+        """RESULT CHANNELS. python: a pipe fd the trusted runner (existing_runner.py) writes a nonce-carrying JSON verdict to; stdout is never read.
+        go: `go test -json` events, matched against the fixture's own Test names. rust: `test <name> ... ok` lines matched against the
+        fixture's #[test] names. RESIDUAL for go and rust (the toolchain gives no private channel on stable): an answer that KNOWS the
+        fixture's test names can print the lines / events of a passing run, but it must also exit 0 with no failing test and with every known
+        name reported, so it cannot also break the behaviour those tests pin without the real runner reporting that name as failed."""
         cf = confined(tree_dir)
         if cf is None:
             return False
-        argv = cf[0] + {"rust": ["cargo", "test", "--offline", "--lib", "--tests"], "go": ["go", "test", "-count=1", "-json", "./..."],
-                        "python": ["python3", "-B", "-c", PYRUN]}[a.lang]
+        want = expected_tests()
+        if not want:
+            return False
+        if a.lang == "python":
+            nonce = os.urandom(16).hex()
+            rfd, wfd = os.pipe()
+            try:
+                rc, so, status = run_capped(cf[0] + ["python3", "-B", "-c", RUNNER, str(wfd)], tree_dir, cf[1], data=(nonce + "\n").encode(),
+                                            timeout=TEST_T, pass_fds=(wfd,))
+            finally:
+                os.close(wfd)
+            os.set_blocking(rfd, False)
+            try:
+                raw = os.read(rfd, 1 << 20)
+            except (BlockingIOError, OSError):
+                raw = b""
+            os.close(rfd)
+            if rc != 0 or status != "ok":
+                return False
+            sums = []
+            for line in raw.decode("utf-8", errors="replace").splitlines():
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(d, dict) and d.get("nonce") == nonce:
+                    sums.append(d)
+            if len(sums) != 1:
+                return False   # no summary (os._exit / sys.exit before it) or a second one: fail closed
+            d = sums[0]
+            return (d.get("clean") is True and d.get("bad") == 0 and isinstance(d.get("ran"), int) and d["ran"] >= len(want)
+                    and set(want) <= set(d.get("passed", [])))
+        argv = cf[0] + {"rust": ["cargo", "test", "--offline", "--lib", "--tests"], "go": ["go", "test", "-count=1", "-json", "./..."]}[a.lang]
         rc, so, status = run_capped(argv, tree_dir, cf[1], timeout=TEST_T)
         if rc != 0 or status != "ok":
             return False
         txt = so.decode("utf-8", errors="replace")
-        if a.lang == "python":
-            ran = re.findall(r"^Ran (\d+) tests? in ", txt, re.M)
-            return len(ran) == 1 and int(ran[0]) > 0 and bool(re.search(r"^OK$", txt, re.M)) and not re.search(r"^FAILED", txt, re.M)
         if a.lang == "rust":
             heads = re.findall(r"^running (\d+) tests?$", txt, re.M)
             res = re.findall(r"^test result: ok\. (\d+) passed; 0 failed;", txt, re.M)
-            return len(heads) == len(res) and sum(map(int, res)) > 0 and not re.search(r"^test result: FAILED", txt, re.M)
-        started, passed = set(), set()
+            if not (len(heads) == len(res) and sum(map(int, res)) >= len(want) and not re.search(r"^test result: FAILED", txt, re.M)):
+                return False
+            oks = [m.split("::")[-1] for m in re.findall(r"^test (\S+) \.\.\. ok$", txt, re.M)]
+            return len(oks) >= len(want) and all(oks.count(n) >= want.count(n) for n in set(want))
+        started, passed, top = set(), set(), {}
         for line in txt.splitlines():
             try:
                 ev = json.loads(line)
@@ -234,7 +288,9 @@ try:
                     started.add(key)
                 elif ev.get("Action") in ("pass", "skip"):
                     passed.add(key)
-        return bool(started) and started <= passed
+                    if ev.get("Action") == "pass" and "/" not in t:
+                        top[t] = top.get(t, 0) + 1
+        return bool(started) and started <= passed and all(top.get(n, 0) >= want.count(n) for n in set(want))
 
     gt, _ = fresh("g")
     checks["existing_tests_green"] = tests_green(gt)
