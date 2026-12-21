@@ -1,21 +1,21 @@
 # guard-noise ratchet: asks per reason on the held-out allow rows. Rewritten only by
 # report.py --record --reason; `--check` fails on a rise, a new reason, or a stale (not lowered) value.
-# reason: initial record: stack guard a225f909 on its own heldout-commands.tsv
+# reason: guard stack final tip e717173e (wrapper options + splice-once)
 # guard: g.py  corpus: h.tsv
-total	461
+total	452
 comment-survives	187
 unparsed-word	86
-unparsed-command-name	55
-unparsed-arith-var	36
+unparsed-command-name	56
+unparsed-arith-var	35
 unparsed-stdin-interpreter	35
-unparsed-continuation	14
-found-redirect-overwrite	11
-unparsed-option	8
+found-redirect-overwrite	12
+unparsed-option	9
 unparsed-operator	5
 unparsed-quote	5
 unparsed-dir-tar	4
 found-perms-system	3
 found-tee-overwrite	3
+unparsed-continuation	3
 unparsed-heredoc-script	3
 found-git-checkout-path	1
 found-inplace-edit	1
@@ -222,6 +222,7 @@ row	found-redirect-overwrite	486b04d2f0e5
 row	found-redirect-overwrite	60ffb9a004aa
 row	found-redirect-overwrite	693e98ed3b3c
 row	found-redirect-overwrite	72fc85ff3630
+row	found-redirect-overwrite	74f9db5ec717
 row	found-redirect-overwrite	85348123e22f
 row	found-redirect-overwrite	a36df749b425
 row	found-redirect-overwrite	b04ff85995a6
@@ -259,7 +260,6 @@ row	unparsed-arith-var	be3e58cf19fe
 row	unparsed-arith-var	d18db58f9edb
 row	unparsed-arith-var	d6e5114139a0
 row	unparsed-arith-var	e1469c5a9023
-row	unparsed-arith-var	e34ab0431bbe
 row	unparsed-arith-var	e4f66de0cdf8
 row	unparsed-arith-var	e684960efb8c
 row	unparsed-arith-var	e8afbeb6c9bb
@@ -315,6 +315,7 @@ row	unparsed-command-name	c93be21f1eea
 row	unparsed-command-name	d59f25cae1c5
 row	unparsed-command-name	d6db65afa605
 row	unparsed-command-name	e1531bc17b1e
+row	unparsed-command-name	e34ab0431bbe
 row	unparsed-command-name	e5a9e54bd4d8
 row	unparsed-command-name	e68c5613e2f5
 row	unparsed-command-name	e7d8f6411144
@@ -322,19 +323,8 @@ row	unparsed-command-name	f03826e999a1
 row	unparsed-command-name	fb9c4b395785
 row	unparsed-command-name	ff1b52081514
 row	unparsed-continuation	075d51937422
-row	unparsed-continuation	2adbbc1a58ba
-row	unparsed-continuation	326e3c0ce1a0
 row	unparsed-continuation	3523309363b6
-row	unparsed-continuation	3ab035ed77c0
 row	unparsed-continuation	4680549d1a21
-row	unparsed-continuation	5bb18fe88baf
-row	unparsed-continuation	74f9db5ec717
-row	unparsed-continuation	9d0d2bbf42a0
-row	unparsed-continuation	9f59d639b9ad
-row	unparsed-continuation	a3467fa47786
-row	unparsed-continuation	a92a9068e0e3
-row	unparsed-continuation	b8f2afc8fa44
-row	unparsed-continuation	fa060493f23f
 row	unparsed-dir-tar	419f0ba7682f
 row	unparsed-dir-tar	9a9a8244f4b2
 row	unparsed-dir-tar	a24c7d5061dd
@@ -355,6 +345,7 @@ row	unparsed-option	44c074a6c6d1
 row	unparsed-option	642d8c376382
 row	unparsed-option	7bf79fcb1f30
 row	unparsed-option	909c38914fda
+row	unparsed-option	a92a9068e0e3
 row	unparsed-option	df0b12ff2f88
 row	unparsed-parenthesis	2cb18383d66a
 row	unparsed-pid	56615fb736ea
