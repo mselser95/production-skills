@@ -34,7 +34,7 @@ if s.count(o)!=1: sys.exit(3)
 open(f,"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$md/real/$cp" "$md/mut/$cp"; then
       echo "FAIL [mutation $1]: anchor not found exactly once (or the mutant is identical to the original)" >&2; mbad=$((mbad+1)); return 0
     fi
-    python3 -I -B -c 'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")' "$md/mut/$cp" 2>/dev/null \
+    python3 -I -B -c 'import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[1] + ".pyc-check", doraise=True)' "$md/mut/$cp" 2>/dev/null \
       || { echo "FAIL [mutation $1]: the mutant does not parse" >&2; mbad=$((mbad+1)); return 0; }
     r="$(SELFTEST_ONLY="$4" python3 -I -B "$md/real/mod/scripts/tests/resilience_patterns_selftest.py" 2>&1)"; rrc=$?
     m="$(SELFTEST_ONLY="$4" python3 -I -B "$md/mut/mod/scripts/tests/resilience_patterns_selftest.py" 2>&1)"; mrc=$?

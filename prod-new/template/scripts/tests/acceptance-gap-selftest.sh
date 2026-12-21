@@ -70,6 +70,7 @@ open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))'; then
 mut_red() { # name real_needle mut_rc mut_needle old new -- args : the mutant must print ITS OWN weakened verdict (rc + needle) and not the real gate's needle; a crash or syntax error proves nothing
   local name="$1" needle="$2" mrc="$3" mneedle="$4" old="$5" new="$6"; shift 6
   local m out rc; m=$(mutate_probe "$name" "$old" "$new") || { echo "$m"; bad=$((bad + 1)); return 0; }
+  bash -n "$m" 2>/dev/null || { echo "FAIL [mutation $name]: the mutant does not parse (a syntax error is not a catch)"; bad=$((bad + 1)); return 0; }
   out="$(bash "$m" "$@" 2>&1)"; rc=$?
   if [[ $rc -eq $mrc && "$out" == *"$mneedle"* && "$out" != *"$needle"* ]]; then pass=$((pass + 1)); echo "MUTATION-RED: $name"
   else echo "FAIL [mutation $name]: mutant did not show the weakened verdict (rc=$rc want=$mrc, wanted '$mneedle' and not '$needle'): $out"; bad=$((bad + 1)); fi

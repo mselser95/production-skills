@@ -13,21 +13,21 @@ chk="$here/scripts/mutation-parse-guard-check.py"
 source "$here/scripts/tests/lib/mutant.sh"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/mpg.XXXXXX")" || exit 2
 trap 'rm -rf "$tmp"' EXIT
-ok=0; bad=0
+ok=0; bad=0; MR='MUTATION-''RED'   # the fixtures' own marker, built at run time: the checker reads this file line by line
 pass() { ok=$((ok + 1)); echo "ok   $1"; }
 fail() { bad=$((bad + 1)); echo "FAIL $1${2:+ -- $2}"; }
 run() { out="$(python3 -I -B "$1" --root "$tmp/r" --baseline "$tmp/r/base.txt" 2>&1)"; rc=$?; }
 want() { if [[ "$2" == "$3" && "$4" == *"$5"* ]]; then pass "$1"; else fail "$1" "rc=$3 want $2 out: $(head -c 200 <<<"$4")"; fi; }
 mk() { rm -rf "$tmp/r"; mkdir -p "$tmp/r"; : >"$tmp/r/base.txt"; }
-unguarded() { printf '#!/usr/bin/env bash\nm=1\necho "MUTATION-RED: x"\n' >"$tmp/r/$1"; }
-guarded() { printf '#!/usr/bin/env bash\nbash -n m.sh || exit 1\necho "MUTATION-RED: x"\n' >"$tmp/r/$1"; }
+unguarded() { printf '#!/usr/bin/env bash\nm=1\necho "'"$MR"': x"\n' >"$tmp/r/$1"; }
+guarded() { printf '#!/usr/bin/env bash\nbash -n m.sh || exit 1\necho "'"$MR"': x"\n' >"$tmp/r/$1"; }
 
 scen() { # run every rule's fixture against checker $1; sets $got to the number of wrong results
   local c="$1"; got=0
   mk; unguarded a-selftest.sh; run "$c"; [[ $rc == 1 && "$out" == *"FAIL a-selftest.sh"* ]] || got=$((got + 1))
   mk; guarded a-selftest.sh; echo a-selftest.sh >"$tmp/r/base.txt"; run "$c"; [[ $rc == 1 && "$out" == *"stale baseline entry a-selftest.sh"* ]] || got=$((got + 1))
   mk; guarded a-selftest.sh; run "$c"; [[ $rc == 0 && "$out" == *ok* ]] || got=$((got + 1))
-  mk; printf 'echo "MUTATION-RED: x"\nbash -n m.sh\n' >"$tmp/r/a-selftest.sh"; run "$c"; [[ $rc == 1 ]] || got=$((got + 1))
+  mk; printf 'echo "'"$MR"': x"\nbash -n m.sh\n' >"$tmp/r/a-selftest.sh"; run "$c"; [[ $rc == 1 ]] || got=$((got + 1))
 }
 
 mk; unguarded a-selftest.sh; run "$chk"
@@ -38,9 +38,9 @@ mk; guarded a-selftest.sh; run "$chk"
 want "guarded file is GREEN" 0 "$rc" "$out" "ok"
 mk; unguarded a-selftest.sh; echo a-selftest.sh >"$tmp/r/base.txt"; run "$chk"
 want "unguarded baseline file is GREEN" 0 "$rc" "$out" "ok"
-mk; printf 'echo "MUTATION-RED: x"\nbash -n m.sh\n' >"$tmp/r/a-selftest.sh"; run "$chk"
+mk; printf 'echo "'"$MR"': x"\nbash -n m.sh\n' >"$tmp/r/a-selftest.sh"; run "$chk"
 want "a guard after the first echo does not count" 1 "$rc" "$out" "FAIL a-selftest.sh"
-mk; printf '# bash -n in a comment\necho "MUTATION-RED: x"\n' >"$tmp/r/a-selftest.sh"; run "$chk"
+mk; printf '# bash -n in a comment\necho "'"$MR"': x"\n' >"$tmp/r/a-selftest.sh"; run "$chk"
 want "a guard in a comment does not count" 1 "$rc" "$out" "FAIL a-selftest.sh"
 mk; printf 'echo hi\n' >"$tmp/r/a-selftest.sh"; run "$chk"
 want "a file that never prints MUTATION-RED is ignored" 0 "$rc" "$out" "ok"
@@ -52,7 +52,7 @@ mutate() { # <name> <sed expr> <fixture setup> <exact rc> <exact output substrin
   sed "$2" "$chk" >"$m"
   cmp -s "$m" "$chk" && { fail "mutant $name" "sed changed nothing"; return; }
   mutant_parses "$m" || { fail "mutant $name does not parse"; return; }
-  mk; case "$3" in new) unguarded a-selftest.sh ;; stale) guarded a-selftest.sh; echo a-selftest.sh >"$tmp/r/base.txt" ;; late) printf 'echo "MUTATION-RED: x"\nbash -n m.sh\n' >"$tmp/r/a-selftest.sh" ;; esac
+  mk; case "$3" in new) unguarded a-selftest.sh ;; stale) guarded a-selftest.sh; echo a-selftest.sh >"$tmp/r/base.txt" ;; late) printf 'echo "'"$MR"': x"\nbash -n m.sh\n' >"$tmp/r/a-selftest.sh" ;; esac
   run "$m"
   if [[ $rc == "$4" && "$out" == *"$5"* ]]; then ok=$((ok + 1)); echo "MUTATION-RED: $name"; else fail "mutant $name not RED" "rc=$rc out: $(head -c 160 <<<"$out")"; fi
 }

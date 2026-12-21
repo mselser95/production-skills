@@ -92,6 +92,10 @@ p, a, b = sys.argv[1:4]; t = open(p).read()
 assert t.count(a) == 1, "pattern count %d: %s" % (t.count(a), a)
 open(p, "w").write(t.replace(a, b))
 PY
+  case "$2" in
+    *.py) python3 -I -B -c 'import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[1] + ".pyc-check", doraise=True)' "$M0/$2" 2>/dev/null || { fail "mutation $1 does not parse (a syntax error is not a catch)" ""; return 1; } ;;
+    *.sh) bash -n "$M0/$2" 2>/dev/null || { fail "mutation $1 does not parse (a syntax error is not a catch)" ""; return 1; } ;;
+  esac
 }
 # red <label> <want sig> <mutant name> <case args...>: the mutant must NOT give the exact outcome the subject gives
 red() { local label="$1" want="$2" m="$3"; shift 3; run_case "$M" "$@"; [[ "$SIG" != "$want" ]] && { pass "$label"; echo "MUTATION-RED $m ($SIG)"; } || fail "$label: the mutant gave the subject's outcome '$SIG'" "$OUT"; }

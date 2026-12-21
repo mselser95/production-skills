@@ -127,6 +127,7 @@ if s.count(o)!=1: sys.exit(3)
 open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$blk_real" "$out"; then
     bad "mutation $1: anchor not found exactly once in probe 19's block"; blk="$blk_real"; return 1
   fi
+  bash -n "$out" 2>/dev/null || { bad "mutation $1: the mutant block does not parse (a syntax error is not a catch)"; blk="$blk_real"; return 1; }
   blk="$out"
 }
 red() { # red <label> <fixture-dir> <glob the REAL probe satisfies> <glob the weakened probe must print> : the mutant must show its OWN verdict; a crash or a blank line proves nothing

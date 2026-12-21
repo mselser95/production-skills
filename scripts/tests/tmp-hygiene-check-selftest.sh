@@ -107,6 +107,7 @@ if sys.argv[3] not in s:
 open(sys.argv[2], "w").write(s.replace(sys.argv[3], sys.argv[4], 1))
 PY
   if [[ $? != 0 ]]; then echo "FAIL mutant $name: switch not found in checker"; bad=$((bad + 1)); return; fi
+  python3 -I -B -c 'import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[1] + ".pyc-check", doraise=True)' "$T/mut.py" 2>/dev/null || { echo "FAIL mutant $name: the mutant does not parse (a syntax error is not a catch)"; bad=$((bad + 1)); return; }
   "$3"
   local u m ur mr
   u="$(SCRIPT="$chk" n "$4")"; ur="$(SCRIPT="$chk" rc)"
@@ -132,7 +133,7 @@ s = open(sys.argv[1]).read()
 a = "(R_REASON and not c[3].strip())"
 sys.exit(3) if a not in s else open(sys.argv[2], "w").write(s.replace(a, "False", 1))
 PY
-if [[ $? == 0 ]]; then
+if [[ $? == 0 ]] && python3 -I -B -c 'import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[1] + ".pyc-check", doraise=True)' "$T/mut.py" 2>/dev/null; then
   check "mutant reason: unmutated refuses the reasonless row (exit 2)" 2 "$(SCRIPT="$chk" rc)"
   check "mutant reason: mutated accepts it (exit 0)" 0 "$(SCRIPT="$T/mut.py" rc)"
   [[ "$(SCRIPT="$chk" rc)/$(SCRIPT="$T/mut.py" rc)" == "2/0" ]] && echo "MUTATION-RED: reason-mandatory"
