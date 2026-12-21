@@ -19,10 +19,13 @@ subject=${FLAKE_LEDGER_SUBJECT:-$here/../flake-ledger.py}
 SELF="$here/${BASH_SOURCE[0]##*/}"
 [ -r "$subject" ] || { echo "no subject at $subject" >&2; exit 2; }
 
+# default run: prove ONE mutation (the loop below, restricted by MUT_ONLY); MUT_INNER stops the mutated run recursing
+if [ -z "${MUT_INNER:-}" ] && [ "${1:-}" != --mutations ]; then MUT_INNER=1 MUT_ONLY=keyignored bash "$SELF" --mutations || { echo "FAIL: default-run mutation keyignored not caught"; exit 1; }; fi
 if [ "${1:-}" = --mutations ]; then
   W=$(mktemp -d "${TMPDIR:-/tmp}/flakeledger-mut.XXXXXX"); trap 'rm -rf "$W"' EXIT
   green=0; red=0
   for m in nosamecommit keyignored gitalways passpassflip anyversion; do
+    [ -n "${MUT_ONLY:-}" ] && [ "$m" != "$MUT_ONLY" ] && continue
     case $m in
       nosamecommit) sed '/MUT:nosamecommit/s/return "same-commit".*$/pass # mutated/' "$subject" >"$W/s.py" ;;
       keyignored) sed '/MUT:keyignored/s/return .*$/return "key" # mutated/' "$subject" >"$W/s.py" ;;
@@ -44,6 +47,7 @@ ok=0; bad=0
 check() { # NAME CONDITION-RC
   if [ "$2" -eq 0 ]; then ok=$((ok + 1)); else bad=$((bad + 1)); echo "FAIL $1"; fi
 }
+[ -n "${MUT_INNER:-}" ] && check() { if [ "$2" -eq 0 ]; then ok=$((ok + 1)); else echo "FAIL $1"; exit 1; fi; } # default-run mutation: stop at the first case that kills it
 run() { python3 -I -B "$subject" "$@"; }
 # mkrun CACHE ID SHA CREATED [suite rc key evidence]...
 mkrun() {

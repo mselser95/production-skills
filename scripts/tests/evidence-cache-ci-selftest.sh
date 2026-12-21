@@ -33,6 +33,7 @@ mkdir -p "$T/home" "$T/tmp"; export HOME="$T/home" TMPDIR="$T/tmp"
 CASES=0; FAILED=0
 check() { CASES=$((CASES+1)); if [ "$2" = "$3" ]; then printf '  ok   %-70s %s\n' "$1" "$3"
   else printf '  FAIL %-70s expected=%s actual=%s\n' "$1" "$2" "$3"; FAILED=$((FAILED+1)); fi; }
+[ -n "${MUT_INNER:-}" ] && check() { CASES=$((CASES+1)); if [ "$2" = "$3" ]; then printf '  ok   %-70s %s\n' "$1" "$3"; else printf '  FAIL %-70s expected=%s actual=%s\n' "$1" "$2" "$3"; exit 1; fi; } # default-run mutation: stop at the first case that kills it, do not run the whole suite
 capped() { perl -e 'alarm shift; exec @ARGV' "$@"; }
 
 SUITE=scripts/tests/fake-selftest.sh
@@ -453,6 +454,7 @@ run_mutations() {
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     id=${line%%@@*}; line=${line#*@@}; spec=${line%%@@*}; cases=${line#*@@}
+    [ -z "${MUT_ONLY:-}" ] || [ "$id" = "$MUT_ONLY" ] || continue # default run: only the one mutation
     mid=${spec%%=*}; repl=${spec#*=}
     d="$T/mut/$id"; mkdir -p "$d"; src=$ER_SUBJECT; fn=evidence-record.sh; sel=CICACHE_ER_SUBJECT
     case $id in sic-*) src=$CI_SUBJECT; fn=suite-inputs-ci.sh; sel=CICACHE_CI_SUBJECT ;; esac
@@ -473,8 +475,11 @@ EOF
 
 if [ "${1:-}" = "--mutations" ]; then
   all=$(awk -F'@@' 'NF { printf "%s ", $3 }' <<<"$MUTATIONS")
+  [ -z "${MUT_ONLY:-}" ] || all=$(awk -F'@@' -v m="$MUT_ONLY" '$1 == m { print $3 }' <<<"$MUTATIONS")
   CICACHE_ONLY="$all" run_cases >/dev/null || { echo "baseline: the guarding cases fail on the unmutated script" >&2; exit 2; }
   run_mutations
   exit $?
 fi
+# default run: prove ONE mutation (restricted by MUT_ONLY, its killing case only); MUT_INNER stops the mutated run recursing, a set CICACHE_ONLY is already an inner run
+if [ -z "${MUT_INNER:-}" ] && [ -z "${CICACHE_ONLY:-}" ]; then MUT_INNER=1 MUT_ONLY=sic-shard-huge-number-unguarded bash "$SELF" --mutations || { echo "FAIL: default-run mutation sic-shard-huge-number-unguarded not caught"; exit 1; }; fi
 run_cases

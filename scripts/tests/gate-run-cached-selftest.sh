@@ -1452,8 +1452,11 @@ EOF
 if [ "${1:-}" = "--mutations" ]; then
   # the guarding cases must pass on the unmutated subject first, or RED proves nothing
   all=$(grep -v '^$' <<<"$MUTATIONS" | awk -F'@@' '{printf "%s ", $3}')
+  [ -z "${MUT_INNER:-}" ] || [ -z "${GATE_MUT_ONLY:-}" ] || all=$(grep -v '^$' <<<"$MUTATIONS" | awk -F'@@' -v m=" $GATE_MUT_ONLY " 'index(m, " " $1 " ") { printf "%s ", $3 }') # default run: the control runs only the one mutant's cases
   GATE_SELFTEST_ONLY="$all" run_cases >/dev/null || { echo "baseline: the guarding cases fail on the unmutated subject" >&2; exit 2; }
   run_mutations
   exit $?
 fi
+# default run: prove ONE mutation (GATE_MUT_ONLY, its killing case only); MUT_INNER stops a nested run recursing, a set GATE_SELFTEST_ONLY is already an inner run
+if [ -z "${MUT_INNER:-}" ] && [ -z "${GATE_SELFTEST_ONLY:-}" ]; then MUT_INNER=1 GATE_MUT_ONLY=name-validation-removed "$BASH_BIN" "$SELF" --mutations || { echo "FAIL: default-run mutation name-validation-removed not caught"; exit 1; }; fi
 run_cases

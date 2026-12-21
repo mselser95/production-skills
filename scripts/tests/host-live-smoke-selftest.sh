@@ -112,6 +112,15 @@ fi
 ok=0; bad=0
 pass() { ok=$((ok+1)); echo "ok   $1"; }
 fail() { bad=$((bad+1)); echo "FAIL $1${2:+ -- $2}"; }
+# default run: prove ONE mutant (refusal-code, the same sed as --mutants) on the refusal case ALONE (the full suite runs a slow parallel batch first): the
+# unmutated smoke must refuse without SMOKE_LIVE (exit 3, naming it), the mutant must NOT; a mutant that still refuses fails the suite
+dm="$tmp/defmut"; mkdir -p "$dm/scripts"
+sed -E 's/refusing to run: set SMOKE_LIVE=1 \(this makes a paid, real \$host call\)" >&2; exit 3/x" >\&2; exit 4/' "$smoke" > "$dm/scripts/host-live-smoke.sh"
+if cmp -s "$smoke" "$dm/scripts/host-live-smoke.sh"; then echo "FAIL: default-run mutant refusal-code: sed changed nothing"; exit 1; fi
+defrefuse() { env -u SMOKE_LIVE bash "$1" --host claude --out "$dm/ev" >"$dm/out" 2>&1; echo $?; }
+[[ "$(defrefuse "$smoke")" == 3 ]] && grep -q SMOKE_LIVE "$dm/out" || { echo "FAIL: default-run control: the unmutated smoke does not refuse with exit 3 naming SMOKE_LIVE"; exit 1; }
+[[ "$(defrefuse "$dm/scripts/host-live-smoke.sh")" == 3 ]] && { echo "FAIL: default-run mutant refusal-code not caught"; exit 1; }
+echo "MUTATION-RED: refusal-code"
 fakehosts="$tmp/hosts"; fakebin="$tmp/bin"; mkdir -p "$fakehosts" "$fakebin"
 # PATH for every case that sets the live gate: the fakes dir + a private bin dir of symlinks to exactly the tools the scripts need. NO system or user
 # dir (/usr/bin, /opt/homebrew/bin, ...) is on it, so a missing fake can never resolve to a real claude/codex.

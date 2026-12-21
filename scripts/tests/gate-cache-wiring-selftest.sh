@@ -621,6 +621,7 @@ run_mutations() {
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     id=${line%%@@*}; line=${line#*@@}; spec=${line%%@@*}; cases=${line#*@@}
+    [ -z "${MUT_ONLY:-}" ] || [ "$id" = "$MUT_ONLY" ] || continue # default run: only the one mutation
     mid=${spec%%=*}; repl=${spec#*=}
     d="$T/mut/$id"; mkdir -p "$d"; cp "$ER_SUBJECT" "$d/evidence-record.sh"
     mutate_line "$d/evidence-record.sh" "$mid" "$repl"
@@ -640,6 +641,7 @@ EOF
 if [ "${1:-}" = "--mutations" ]; then
   # the control: the unmutated copy, placed the same way, must pass every guarding case first
   all=$(awk -F'@@' 'NF { printf "%s ", $3 }' <<<"$MUTATIONS")
+  [ -z "${MUT_ONLY:-}" ] || all=$(awk -F'@@' -v m="$MUT_ONLY" '$1 == m { print $3 }' <<<"$MUTATIONS")
   cout=$(WIRING_ONLY="$all" run_cases 2>&1); crc=$?
   if [ "$crc" -ne 0 ]; then
     printf '%s\n' "$cout" | grep -E '^  FAIL|failed,' | head -n 5 >&2
@@ -648,4 +650,6 @@ if [ "${1:-}" = "--mutations" ]; then
   run_mutations
   exit $?
 fi
+# default run: prove ONE mutation (restricted by MUT_ONLY, its killing case only); MUT_INNER stops the mutated run recursing, a set WIRING_ONLY is already an inner run
+if [ -z "${MUT_INNER:-}" ] && [ -z "${WIRING_ONLY:-}" ]; then MUT_INNER=1 MUT_ONLY=garbage-accepted bash "$SELF" --mutations || { echo "FAIL: default-run mutation garbage-accepted not caught"; exit 1; }; fi
 run_cases
