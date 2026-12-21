@@ -1,0 +1,9 @@
+-- tenant 7 (700 rows), EXPLAIN (ANALYZE) EXECUTE q(7): fast under either plan type (synthetic)
+ Index Scan using invoices_tenant_id_idx on invoices (actual time=0.03..0.9 rows=50 loops=1)  Index Cond: (tenant_id = $1)  Execution Time: 1.1 ms
+-- tenant 1 (37,000,000 rows), EXPLAIN (ANALYZE) EXECUTE q(1) after the 6th execution (synthetic)
+ Limit  (cost=0.56..412.80 rows=50 width=12) (actual time=9120.4..9188.0 rows=50 loops=1)
+   ->  Index Scan using invoices_pkey on invoices  (cost=0.56..4128000.00 rows=500 width=12) (actual time=9120.4..9187.9 rows=50 loops=1)
+         Filter: ((tenant_id = $1) AND (status = 'open'::text))
+         Rows Removed by Filter: 29,417,331
+ Execution Time: 9188.3 ms
+-- tenant 1, the first five executions (custom plans): Bitmap Heap Scan on invoices_tenant_id_idx, Execution Time: 640 ms

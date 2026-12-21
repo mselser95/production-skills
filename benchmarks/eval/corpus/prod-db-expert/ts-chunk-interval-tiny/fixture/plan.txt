@@ -1,0 +1,9 @@
+-- EXPLAIN (ANALYZE) of query.sql (synthetic)
+ Aggregate  (actual time=1.912..1.913 rows=1 loops=1)
+   ->  Custom Scan (ChunkAppend) on readings  (actual time=0.081..1.804 rows=900 loops=1)
+         Chunks excluded during startup: 86387
+         ->  Index Scan using _hyper_1_86340_chunk_readings_device_id_ts_idx on _hyper_1_86340_chunk  (actual time=0.031..0.044 rows=60 loops=1)
+         ->  Index Scan using _hyper_1_86341_chunk_readings_device_id_ts_idx on _hyper_1_86341_chunk  (actual time=0.012..0.019 rows=60 loops=1)
+         (13 more chunk scans omitted)
+ Planning Time: 3874.552 ms
+ Execution Time: 2.104 ms

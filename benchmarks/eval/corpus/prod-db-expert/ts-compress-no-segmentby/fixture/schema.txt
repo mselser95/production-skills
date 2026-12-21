@@ -1,0 +1,8 @@
+-- SYNTHETIC fixture (authored by hand, not captured): PostgreSQL 18, TimescaleDB 2.2x
+telemetry.metrics (device_id int NOT NULL, ts timestamptz NOT NULL, value double precision); 5000 devices, one row per device per second
+hypertable on ts, chunk_time_interval 1 day, all chunks older than 7 days are compressed
+timescaledb_information.hypertable_compression_settings:
+  attname=device_id  segmentby_column_index=NULL  orderby_column_index=NULL
+  attname=ts         segmentby_column_index=NULL  orderby_column_index=1  orderby_asc=t
+  (the defaults: no compress_segmentby was ever set)
+compressed batches per chunk: about 430 (1000 rows each), devices mixed in every batch

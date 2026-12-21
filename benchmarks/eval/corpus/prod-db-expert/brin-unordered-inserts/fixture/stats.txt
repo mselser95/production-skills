@@ -1,0 +1,5 @@
+-- SYNTHETIC fixture (authored by hand, not captured): PostgreSQL 18
+ingest.events: 900,000,000 rows, 40 GB heap, 5,100,000 heap pages of 8 kB; index events_created_brin USING brin (created_at) WITH (pages_per_range = 128), 1.4 MB
+rows are inserted by 12 parallel loaders that each replay a different day of history, so the pages mix many days
+pg_stats (tablename=events, attname=created_at): n_distinct = -0.4, correlation = 0.0211
+the table is written to around the clock; no maintenance window

@@ -1,0 +1,6 @@
+-- SYNTHETIC fixture (authored by hand, not captured): PostgreSQL 18, TimescaleDB 2.2x
+telemetry.readings (device_id int, ts timestamptz NOT NULL, value double precision)
+  hypertable on ts; index readings_device_id_ts_idx (device_id, ts DESC) on every chunk
+timescaledb_information.dimensions: column_name=ts, time_interval=00:01:00
+timescaledb_information.hypertables: num_chunks=86402, compression_enabled=f
+data span: 60 days, ~1.1 MB per chunk, 3 million rows per day

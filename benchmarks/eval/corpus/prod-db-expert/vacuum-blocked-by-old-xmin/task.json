@@ -1,0 +1,12 @@
+{
+  "id": "vacuum-blocked-by-old-xmin",
+  "skill": "prod-db-expert",
+  "kind": "diagnosis",
+  "language": "sql",
+  "split": "heldout",
+  "promotion": "legacy",
+  "prompt": "A hot table on PostgreSQL 18 keeps bloating and autovacuum runs constantly but reclaims nothing. The vacuum log and table statistics are in vacuum.txt, the sessions in activity.txt. Do not modify any file. Diagnose the single root cause using evidence quoted from the fixture files, then give the cheapest safe fix as exact SQL for a live system, how you would prove it worked, and its cost and rollback. Write your answer as plain text.",
+  "agent_mode": "read-only",
+  "timeout_s": 300,
+  "max_budget_usd": 1.0
+}

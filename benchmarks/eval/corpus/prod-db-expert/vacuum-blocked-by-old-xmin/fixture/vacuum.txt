@@ -1,0 +1,7 @@
+-- SYNTHETIC fixture (authored by hand, not captured): PostgreSQL 18
+-- autovacuum log for billing.ledger_entries, three consecutive runs
+automatic vacuum of table "billing.ledger_entries": pages: 0 removed, 3,900,000 remain, tuples: 0 removed, 410,000,000 remain, 96,000,000 are dead but not yet removable, oldest xmin: 7,204,118
+removable cutoff: 7,204,118, which was 61,339,552 transactions ago
+index scan bypassed: 1,800,000 pages from table (46.15% of total) have 96,000,000 dead item identifiers
+pg_stat_user_tables: n_live_tup = 410,000,000, n_dead_tup = 96,000,000, autovacuum_count = 212 this week, last_autovacuum = 4 minutes ago
+autovacuum_vacuum_scale_factor = 0.01, autovacuum_naptime = 15s (already aggressive); no vacuum is blocked or cancelled

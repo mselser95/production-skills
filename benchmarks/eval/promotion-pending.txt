@@ -88,3 +88,11 @@ prod-curate/cur-15-token-bucket-batch	2027-01-20
 prod-curate/cur-16-invoice-total-batch	2027-01-20
 prod-curate/cur-17-cursor-pager-batch	2027-01-20
 prod-curate/cur-18-retry-policy-batch	2027-01-20
+prod-db-expert/brin-unordered-inserts	2027-01-20
+prod-db-expert/cagg-not-realtime-stale	2027-01-20
+prod-db-expert/cagg-refresh-beyond-retention	2027-01-20
+prod-db-expert/generic-plan-skewed-param	2027-01-20
+prod-db-expert/partial-index-predicate-not-implied	2027-01-20
+prod-db-expert/ts-chunk-interval-tiny	2027-01-20
+prod-db-expert/ts-compress-no-segmentby	2027-01-20
+prod-db-expert/vacuum-blocked-by-old-xmin	2027-01-20

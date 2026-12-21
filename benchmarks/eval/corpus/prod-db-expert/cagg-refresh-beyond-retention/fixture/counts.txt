@@ -1,0 +1,12 @@
+-- SELECT date_trunc('week', bucket) AS wk, count(*) FROM telemetry.readings_hourly GROUP BY 1 ORDER BY 1; (synthetic)
+ wk         | count
+ 2026-09-21 |     0
+ 2026-09-28 |     0
+ 2026-10-05 |     0
+ 2026-10-12 |   352
+ 2026-10-19 |  1680
+ 2026-10-26 |  8400
+ 2026-11-02 | 33600
+ 2026-11-09 | 33600
+ -- the same query a month ago returned 33600 for every week back to 2026-09-21
+ -- SELECT drop_after FROM timescaledb_information.jobs WHERE job_id = 1004 -> raw chunks older than 30 days no longer exist
