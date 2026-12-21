@@ -172,7 +172,7 @@ out="$(PATH="$T/nopy" "$bash_bin" "$tool" --root "$T/u" --files scripts/tests/ok
 check "python3 missing: exit 2 with a message (not 127)" "2 1" "$rc $(grep -c 'python3 is required' <<<"$out")"
 sed 's/^    except OSError as e: skipped.append.*$/    except OSError: continue/' "$tool" > "$T/mut-tool6.sh"
 if cmp -s "$tool" "$T/mut-tool6.sh"; then check "skip mutation applied" yes no; else
-  out6="$(bash "$T/mut-tool6.sh" --root "$T/u" --files scripts/tests/ok-selftest.sh scripts/tests/gone-selftest.sh 2>&1)"; rc=$?
+  bash "$T/mut-tool6.sh" --root "$T/u" --files scripts/tests/ok-selftest.sh scripts/tests/gone-selftest.sh >/dev/null 2>&1; rc=$?
   check "MUTATION silent continue restored: the missing file exits 0 again (case RED)" 0 "$rc"
 fi
 chmod 600 "$T/u/scripts/tests/locked-selftest.sh"
