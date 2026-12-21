@@ -19,7 +19,7 @@ SUBJECT="${HYGIENE_SUBJECT:-$root/prod-new/template/scripts/gate-hygiene-fitness
 [[ -r "$SUBJECT" ]] || { echo "selftest: cannot read $SUBJECT" >&2; exit 2; }
 
 ok=0; failed=0
-work="$(mktemp -d)" || exit 2
+work="$(mktemp -d "${TMPDIR:-/tmp}/gate-hygiene-fitness-selftest.XXXXXX")" || exit 2
 trap 'rm -rf "$work"' EXIT
 
 # run NAME WANT_RC BODY [NEEDLE] -- BODY is the whole fixture script.

@@ -9,7 +9,7 @@ export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=f
 set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MB="${MB_SCRIPT:-$root/scripts/mutation-baseline.sh}"
-TMP=$(mktemp -d) || exit 2
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/mutation-baseline-selftest.XXXXXX") || exit 2
 trap 'rm -rf "$TMP"' EXIT
 # SMALL SCRATCH ROOT. Both scripts under test `cd` to their own parent directory and run-once.sh computes a tree identity
 # (`git rev-parse` + `git status` over the whole work tree) on EVERY call; the cases below make ~200 such calls, so against the real
@@ -196,7 +196,7 @@ check "the clean environment passes EVIDENCE_RUN_ID and EVIDENCE_RESULTS through
 MR="$TMP/mutroot"; mkdir -p "$MR/scripts"
 mutate_hit() { # $1 label, $2 sed expr, $3 flag that must disappear
   cp "$MB" "$MR/scripts/mutation-baseline.sh"
-  sed -i.bak "$2" "$MR/scripts/mutation-baseline.sh"; local ch; ch=$(diff <(cat "$MB") "$MR/scripts/mutation-baseline.sh" | grep -c '^>')
+  sed -i.bak "$2" "$MR/scripts/mutation-baseline.sh"; local ch; cat "$MB" > "$TMP/mb.cat"; ch=$(diff "$TMP/mb.cat" "$MR/scripts/mutation-baseline.sh" | grep -c '^>')
   check "mutation applied exactly once: $1" 1 "$ch"
   local got; got=$(probe_hit "$MR/scripts/mutation-baseline.sh")
   case "$got" in *"$3"*) check "mutation $1 -> flag $3 goes RED" "gone" "still-$3 ($got)" ;; *) check "mutation $1 -> flag $3 goes RED" gone gone ;; esac
@@ -246,7 +246,7 @@ probe_red() { # $1 = script path
 check "red: last line names the fall, the missing row and the new suite; bounded" "fmnb" "$(probe_red "$MB")"
 mutate_red() { # $1 label, $2 sed expr, $3 flag that must disappear
   cp "$MB" "$MR/scripts/mutation-baseline.sh"
-  sed -i.bak "$2" "$MR/scripts/mutation-baseline.sh"; local ch; ch=$(diff <(cat "$MB") "$MR/scripts/mutation-baseline.sh" | grep -c '^>')
+  sed -i.bak "$2" "$MR/scripts/mutation-baseline.sh"; local ch; cat "$MB" > "$TMP/mb.cat"; ch=$(diff "$TMP/mb.cat" "$MR/scripts/mutation-baseline.sh" | grep -c '^>')
   check "mutation applied exactly once: $1" 1 "$ch"
   local got; got=$(probe_red "$MR/scripts/mutation-baseline.sh")
   case "$got" in *"$3"*) check "mutation $1 -> flag $3 goes RED" "gone" "still-$3 ($got)" ;; *) check "mutation $1 -> flag $3 goes RED" gone gone ;; esac

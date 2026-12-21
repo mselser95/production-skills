@@ -11,7 +11,7 @@
 set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 real="${TEMPLATE_SCRIPTS:-$root/prod-new/template/scripts}"
-TMP=$(mktemp -d) || exit 2
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/template-vendored-list-selftest.XXXXXX") || exit 2
 trap 'rm -rf "$TMP"' EXIT
 
 # Top-level scripts/ files deliberately NOT vendored. Each needs a reason; data only, never code.

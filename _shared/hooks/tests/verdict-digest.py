@@ -56,7 +56,7 @@ try:
     signal.pthread_sigmask(signal.SIG_BLOCK, _SIGS)
     for _s in _SIGS:
         signal.signal(_s, lambda n, *_: sys.exit(128 + n))
-    fx = os.path.realpath(tempfile.mkdtemp(prefix="vd.", dir=os.environ.get("VD_TMPDIR", "/tmp")))
+    fx = os.path.realpath(tempfile.mkdtemp(prefix="vd.", dir=os.environ.get("VD_TMPDIR", os.environ.get("TMPDIR", "/tmp"))))
     signal.pthread_sigmask(signal.SIG_UNBLOCK, _SIGS)
     os.chdir(fx)
     repos = {}

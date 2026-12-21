@@ -13,7 +13,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # run from inside a git hook, GIT_DIR and friends are exported: a fixture repo must never see them
 for v in $(env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/\1/p'); do case "$v" in GIT_EDITOR|GIT_PAGER|GIT_SSH|GIT_SSH_COMMAND|GIT_ASKPASS|GIT_TERMINAL_PROMPT) ;; *) unset "$v" ;; esac; done
 unset PREPUSH_SKILLWEIGHT PREPUSH_HEAVY PREPUSH_SUITE_BUDGET PREPUSH_IN_WT LINT_SEVERITY CI GITHUB_ACTIONS
-T=$(mktemp -d) || exit 2
+T=$(mktemp -d "${TMPDIR:-/tmp}/prepush-guard-selftest.XXXXXX") || exit 2
 trap 'rm -rf "$T"' EXIT
 mkdir "$T/tmp" "$T/fx" || exit 2
 export TMPDIR="$T/tmp" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t

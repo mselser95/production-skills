@@ -310,7 +310,7 @@ else fail "missing scripts/guard-asks-report.py"; fi
 vd="$here/../hooks/tests/verdict-digest.py"; golden="$here/../hooks/tests/verdict-digests.tsv"
 got=$(python3 -I "$vd" "$hook" "$tmp/vd" 2>&1)
 if [[ "$got" == "$(cat "$golden")" ]]; then ok "verdict digests: allow/ask and the reason are identical on commands, heldout and recall corpora"
-else fail "verdict digests moved: $(diff <(printf '%s\n' "$got") "$golden" | head -4 | tr '\n' ' ')"; fi
+else printf '%s\n' "$got" > "$tmp/vd.got"; fail "verdict digests moved: $(diff "$tmp/vd.got" "$golden" | head -4 | tr '\n' ' ')"; fi
 
 # 8. one mutation per rule written from the threat model (corpus category `rule:<id>`): with that one rule's finding
 # removed (its Reason constructor returns None, as if the rule were not in the file) every case of the category must
