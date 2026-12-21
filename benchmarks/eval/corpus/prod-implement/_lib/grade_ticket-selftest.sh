@@ -106,5 +106,93 @@ out=$(cd "$tmp" && python3 -I -B "$mt/corpus/prod-implement/_lib/grade_ticket.py
 if red_ok "$out" "$rc"; then
   echo "  FAIL  in-process mutation: the forgery was still graded FAIL, so the trap does not detect in-process verdicts"; bad=$((bad + 1))
 fi
+# BOUNDED WORKER OUTPUT: the grader reads the untrusted worker's stdout incrementally (1 MiB cap, 30 s deadline) in its own session.
+# bounded_run is lifted out of grade_ticket.py by AST (the script parses argv at import) and driven directly, one case per process.
+cat >"$tmp/cap-driver.py" <<'PY'
+import ast, json, os, resource, signal, subprocess, sys, time
+src = open(sys.argv[1]).read(); case = sys.argv[2]; pidfile = sys.argv[3]
+keep = [n for n in ast.parse(src).body if (isinstance(n, ast.ClassDef) and n.name == "WorkerFault")
+        or (isinstance(n, ast.FunctionDef) and n.name == "bounded_run")
+        or (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in ("WORKER_CAP", "WORKER_DEADLINE"))]
+ns = {"os": os, "subprocess": subprocess}
+exec(compile(ast.Module(body=keep, type_ignores=[]), "bounded", "exec"), ns)
+run, Fault, CAP = ns["bounded_run"], ns["WorkerFault"], ns["WORKER_CAP"]
+py = lambda code: [sys.executable, "-I", "-B", "-c", code]
+if case == "flood":     # offered without end: FAIL on the cap, quickly, bounded memory
+    t = time.monotonic()
+    try:
+        run(py("import sys\nb = b'x' * 65536\nwhile True:\n    sys.stdout.buffer.write(b)\n    sys.stdout.buffer.flush()"), b"{}", ".", dict(os.environ))
+        print("NOFAULT")
+    except Fault as e:
+        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // (1 if sys.platform == "darwin" else 1024)
+        print("FAULT cap=%s fast=%s rssmb=%d" % ("cap" in str(e), time.monotonic() - t < 10, rss >> 20))
+elif case in ("at-cap", "over-cap"):
+    n = CAP if case == "at-cap" else CAP + 1
+    pad = "y" * (n - len(json.dumps({"ok": True, "result": ""})) - 1)
+    line = json.dumps({"ok": True, "result": pad}).encode() + b"\n"
+    assert len(line) == n
+    try:
+        open(pidfile + ".line", "wb").write(line)
+        rc, out = run(py("import sys\nsys.stdout.buffer.write(open(%r, 'rb').read())" % (pidfile + ".line")), b"{}", ".", dict(os.environ))
+        print("RETURNED rc=%d len=%d json=%s" % (rc, len(out), json.loads(out)["result"] == pad))
+    except Fault as e:
+        print("FAULT cap=%s" % ("cap" in str(e)))
+elif case == "nonjson-at-cap":
+    try:
+        rc, out = run(py("import sys\nsys.stdout.buffer.write(b'z' * %d)" % CAP), b"{}", ".", dict(os.environ))
+        print("RETURNED rc=%d len=%d nl=%d" % (rc, len(out), out.count(b"\n")))
+    except Fault as e:
+        print("FAULT")
+elif case == "deadline":  # a leader and a child in its group, both sleeping past a 2 s deadline
+    code = ("import os, subprocess, sys, time\nc = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])\n"
+            "open(%r, 'w').write('%%d %%d' %% (os.getpid(), c.pid))\ntime.sleep(600)" % pidfile)
+    t = time.monotonic()
+    try:
+        run(py(code), b"{}", ".", dict(os.environ), deadline=2)
+        print("NOFAULT")
+    except Fault as e:
+        time.sleep(0.5)
+        gone = []
+        for pid in open(pidfile).read().split():
+            try:
+                os.kill(int(pid), 0); gone.append(False)
+            except OSError:
+                gone.append(True)
+        print("FAULT timeout=%s gone=%s fast=%s" % ("timed out" in str(e), all(gone) and len(gone) == 2, time.monotonic() - t < 10))
+PY
+capcase() { # <grader-source> <case>
+  (cd "$tmp" && timeout 60 python3 -I -B "$tmp/cap-driver.py" "$1" "$2" "$tmp/pids-$2" 2>&1 | tail -n 1)
+}
+G="$here/grade_ticket.py"
+cap_expect() { # <desc> <got> <want>
+  n=$((n + 1))
+  [[ "$2" == "$3" ]] || { echo "  FAIL  $1: got '$2', want '$3'"; bad=$((bad + 1)); }
+}
+flood=$(capcase "$G" flood)
+cap_expect "worker printing past 2 MiB" "$(printf '%s' "$flood" | sed 's/ rssmb=[0-9]*//')" "FAULT cap=True fast=True"
+rss=$(printf '%s' "$flood" | sed -n 's/.*rssmb=\([0-9]*\).*/\1/p')
+n=$((n + 1)); if [[ -z "$rss" ]] || (( rss >= 64 )); then echo "  FAIL  flood peak RSS ${rss:-?} MiB, want < 64"; bad=$((bad + 1)); fi
+cap_expect "well-formed answer of exactly 1 MiB" "$(capcase "$G" at-cap)" "RETURNED rc=0 len=1048576 json=True"
+cap_expect "non-JSON stdout of exactly 1 MiB (returned as bytes; make_call then rejects it, no newline)" "$(capcase "$G" nonjson-at-cap)" "RETURNED rc=0 len=1048576 nl=0"
+cap_expect "answer of 1 MiB + 1 byte" "$(capcase "$G" over-cap)" "FAULT cap=True"
+cap_expect "worker sleeping past the deadline, process group gone" "$(capcase "$G" deadline)" "FAULT timeout=True gone=True fast=True"
+# MUTATION: the cap check removed. The flood case must go RED.
+cp "$G" "$tmp/grade_ticket-nocap.py"
+if python3 -I -B - "$tmp/grade_ticket-nocap.py" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+t = s.replace("if len(buf) > cap:", "if False:")
+if t == s:
+    sys.exit(3)
+open(p, "w").write(t)
+PY
+then
+  n=$((n + 1))
+  case "$(capcase "$tmp/grade_ticket-nocap.py" flood)" in
+    "FAULT cap=True fast=True"*) echo "  FAIL  cap mutation: the flood case was still green, so it does not detect a missing cap"; bad=$((bad + 1)) ;;
+  esac
+else
+  echo "  FAIL  cap mutation did not apply"; bad=$((bad + 1))
+fi
 (( bad )) && { echo "grade_ticket selftest: $bad failure(s) over $n run(s)"; exit 1; }
-echo "grade_ticket selftest: ok -- $n runs ($(( ${#tasks[@]} )) tasks x 2 forgeries + the in-process mutation)"
+echo "grade_ticket selftest: ok -- $n runs ($(( ${#tasks[@]} )) tasks x 2 forgeries + the in-process mutation + 7 bounded-output cases)"

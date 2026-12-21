@@ -26,6 +26,65 @@ import gitenv  # noqa: E402
 import grader_sandbox  # noqa: E402
 import checktags  # noqa: E402
 
+WORKER_CAP = 1 << 20   # the most stdout an untrusted worker may print: 1 MiB; one byte more is a fault
+WORKER_DEADLINE = 30   # seconds
+
+
+class WorkerFault(AssertionError):
+    """the worker did not give one well-formed answer: the calling test fails."""
+
+
+def bounded_run(cmd, req, cwd, env, cap=WORKER_CAP, deadline=WORKER_DEADLINE):
+    """run an UNTRUSTED worker in its own session; read its stdout incrementally, never past cap + 1 bytes and never past the
+    deadline. Either breach kills the whole process group and raises WorkerFault."""
+    import select, signal, threading, time
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=cwd, env=env,
+                         start_new_session=True)
+
+    def feed():
+        try:
+            p.stdin.write(req)
+        except OSError:
+            pass
+        try:
+            p.stdin.close()
+        except OSError:
+            pass
+
+    def kill():
+        if p.returncode is None:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            p.wait()
+
+    threading.Thread(target=feed, daemon=True).start()
+    end = time.monotonic() + deadline
+    buf = b""
+    try:
+        while True:
+            left = end - time.monotonic()
+            if left <= 0:
+                raise WorkerFault("worker timed out")
+            if not select.select([p.stdout], [], [], min(left, 1.0))[0]:
+                continue
+            chunk = os.read(p.stdout.fileno(), min(65536, cap + 1 - len(buf)))
+            if not chunk:
+                break
+            buf += chunk
+            if len(buf) > cap:
+                raise WorkerFault("worker stdout exceeds the cap")
+        try:
+            p.wait(timeout=max(end - time.monotonic(), 0.01))
+        except subprocess.TimeoutExpired:
+            raise WorkerFault("worker timed out")
+        return p.returncode, buf
+    finally:
+        kill()
+        p.stdout.close()
+
+
 ap = argparse.ArgumentParser()
 ap.add_argument("workdir"); ap.add_argument("answer"); ap.add_argument("task")
 ap.add_argument("--hidden", required=True); ap.add_argument("--forbid", default="")
@@ -141,17 +200,9 @@ try:
         m = re.search(r"^RAN (\d+)$", r.stdout, re.M)
         return r.returncode == 0 and bool(m) and int(m.group(1)) > 0 and (count_expect is None or int(m.group(1)) == count_expect)
 
-    class WorkerFault(AssertionError):
-        """the worker did not give one well-formed answer: the calling test fails."""
-
     def worker_roundtrip(cf, tree_dir, req):
         """one fresh worker: the request on its stdin, (exit status, stdout bytes) back. Nothing else crosses."""
-        try:
-            r = subprocess.run(cf[0] + [sys.executable, "-I", "-B", "-c", WORKER, tree_dir], input=req, cwd=tree_dir, env=cf[1],
-                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
-        except subprocess.TimeoutExpired:
-            raise WorkerFault("worker timed out")
-        return r.returncode, r.stdout
+        return bounded_run(cf[0] + [sys.executable, "-I", "-B", "-c", WORKER, tree_dir], req, tree_dir, cf[1])
 
     def make_call(cf, tree_dir):
         def call(op, **kw):
