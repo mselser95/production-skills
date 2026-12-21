@@ -95,12 +95,18 @@ PY
 drop_rule prod-url-query-credential "$T/no-url.toml"; check "mutation helper drops the url rule" $?
 drop_rule prod-hex-private-key "$T/no-hex.toml";      check "mutation helper drops the hex rule" $?
 d="$(fixture app.env "RPC_URL=https://x.example.invalid/?sig=$V")"; ids="$(scan "$T/no-url.toml" "$d")"
+_mf=$fail
 rc_is 0; check "MUTATION url rule removed: the URL-key fixture goes undetected" $?
+[[ $fail == "$_mf" ]] && echo "MUTATION-RED: url-rule-removed"
 d="$(fixture app.env "SIGNER_PK=$K")"; ids="$(scan "$T/no-hex.toml" "$d")"
+_mf=$fail
 rc_is 0; check "MUTATION hex rule removed: the hex-key fixture goes undetected" $?
+[[ $fail == "$_mf" ]] && echo "MUTATION-RED: hex-rule-removed"
 drop_rule prod-url-rpc-path-key "$T/no-path.toml"; check "mutation helper drops the rpc-path rule" $?
 d="$(fixture app.env "RPC=https://eth-mainnet.g.alchemy.com/v2/$V")"; ids="$(scan "$T/no-path.toml" "$d")"
+_mf=$fail
 rc_is 0; check "MUTATION rpc-path rule removed: the RPC-path-key fixture goes undetected" $?
+[[ $fail == "$_mf" ]] && echo "MUTATION-RED: rpc-path-rule-removed"
 # widen the hex rule to ANY 64 hex (drop the name requirement and the allowlist): a digest must now be flagged
 python3 -I - "$CFG" "$T/wide.toml" <<'PY'
 import re,sys
@@ -111,9 +117,13 @@ s=re.sub(r'(?m)^keywords = \["priv".*\n','',s)   # the keyword prefilter is a na
 open(sys.argv[2],'w').write(s)
 PY
 d="$(fixture lock.txt "tx 0x$D mined")"; ids="$(scan "$T/wide.toml" "$d")"
+_mf=$fail
 rc_is 1 && ids_has prod-hex-private-key; check "MUTATION hex rule widened to any 64-hex: the digest case goes RED" $?
+[[ $fail == "$_mf" ]] && echo "MUTATION-RED: hex-rule-widened-64"
 d="$(fixture w.yaml "      - uses: actions/checkout@$G # v4")"; ids="$(scan "$T/wide.toml" "$d")"
+_mf=$fail
 rc_is 1 && ids_has prod-hex-private-key; check "MUTATION hex rule widened to 40-64 hex: a pinned action git SHA goes RED" $?
+[[ $fail == "$_mf" ]] && echo "MUTATION-RED: hex-rule-widened-40-64"
 # the allowlist is load-bearing too: without it a key-NAMED digest is flagged
 python3 -I - "$CFG" "$T/noallow.toml" <<'PY'
 import sys
@@ -121,7 +131,9 @@ s=open(sys.argv[1]).read().split("[rules.allowlist]")[0]
 open(sys.argv[2],'w').write(s)
 PY
 d="$(fixture n.txt "private_key_sha256: $D")"; ids="$(scan "$T/noallow.toml" "$d")"
+_mf=$fail
 rc_is 1 && ids_has prod-hex-private-key; check "MUTATION digest allowlist removed: a key-named sha256 line goes RED" $?
+[[ $fail == "$_mf" ]] && echo "MUTATION-RED: digest-allowlist-removed"
 
 echo "secret-rules-selftest: $n ok, $fail failed"
 [[ $fail == 0 ]]

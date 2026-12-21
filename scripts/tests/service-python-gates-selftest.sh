@@ -104,10 +104,13 @@ for l in monorepo single; do
 done
 # old: `.github/**` -> unit (monorepo) | new: the workflow's own key -> unit
 if mutant_layout unit monorepo; then r=0; else r=1; fi; check "placement rule for the workflow -> unit (monorepo) -> RED" "$r"
+[[ $r == 0 ]] && echo "MUTATION-RED: placement-workflow-to-unit-monorepo"
 # old: `.github/**` removed (monorepo) | new: the workflow's own key removed (falls through to .github/** -> unit)
 if mutant_layout removed monorepo; then r=0; else r=1; fi; check "placement rule for the workflow removed, falls to .github/** -> unit (monorepo) -> RED" "$r"
+[[ $r == 0 ]] && echo "MUTATION-RED: placement-workflow-removed-monorepo"
 # old: `.github/**` removed (single) | new: both keys removed (the file is unplaced, the assembly refuses)
 if mutant_layout both-removed single; then r=0; else r=1; fi; check "placement rules for .github/** and the workflow removed (single) -> RED" "$r"
+[[ $r == 0 ]] && echo "MUTATION-RED: placement-both-removed-single"
 
 # a. monorepo, one unit: no unit copy of the workflow anywhere under services/
 n="$(find "$M/services" -name 'python-unit*' 2>/dev/null | wc -l | tr -d ' ')"
@@ -115,6 +118,7 @@ if [[ "$n" == 0 ]]; then r=0; else r=1; fi; check "monorepo, one unit: no python
 mutate_module unit "$T/mm-a"; assemble "$T/mm-a" monorepo "$T/mm-a-out" >/dev/null 2>&1
 n="$(find "$T/mm-a-out/services" -name 'python-unit*' 2>/dev/null | wc -l | tr -d ' ')"
 if [[ "$n" != 0 ]]; then r=0; else r=1; fi; check "monorepo, one unit: workflow key -> unit puts a copy under services/ -> RED" "$r"
+[[ $r == 0 ]] && echo "MUTATION-RED: workflow-key-to-unit-copies-under-services"
 
 # b. monorepo, two units with different ids: one shared root workflow, each unit's Makefile in its own dir
 assemble_two() { # <modules dir> <dest>
@@ -394,6 +398,7 @@ for i in $(seq 1 "$n"); do
     fail "${labels[$i]}" "mutation did not apply (old text missing)"
   else
     if [[ "$rc" == 1 && "$o" == *"${needles[$i]}"* ]]; then r=0; else r=1; fi; check "${labels[$i]}" "$r" "rc=$rc out=$o"
+    [[ $r == 0 ]] && echo "MUTATION-RED: ${labels[$i]}"
   fi
 done
 
@@ -560,6 +565,7 @@ for i in $(seq 1 "$k"); do
     fail "${mklabels[$i]}" "mutation did not apply (old text missing)"
   else
     if [[ "$rc" == 1 && "$o" == *"${mkneedles[$i]}"* ]]; then r=0; else r=1; fi; check "${mklabels[$i]}" "$r" "rc=$rc out=$o"
+    [[ $r == 0 ]] && echo "MUTATION-RED: ${mklabels[$i]}"
   fi
 done
 

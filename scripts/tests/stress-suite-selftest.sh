@@ -71,10 +71,14 @@ killpids "$T/u.pids"
 if [[ -z "${STRESS:-}" ]]; then
   sed '/^trap /d' "$S" > "$T/no-trap.sh"
   sed '/# SURVIVOR-CHECK/d' "$S" > "$T/no-surv.sh"
+  _f=$FAILED
   check "MUT drop the trap: the INT orphan case sees survivors" yes "$([[ "$(sigcase "$T/no-trap.sh" INT mutint)" != 0 ]] && echo yes || echo no)"
+  (( FAILED == _f )) && echo "MUTATION-RED: drop-trap"
   killpids "$T/mutint.pids" "$T/mutint.ready"
   rm -f "$T/mu.pids"; STRESS_KILL=true STRESS_PIDFILE="$T/mu.pids" bash "$T/no-surv.sh" "$T/green.sh" --runs 1 --noise 2 >/dev/null 2>&1; rc=$?
+  _f=$FAILED
   check "MUT drop the survivor check: the unkillable case sees rc 0 (RED)" 0 "$rc"
+  (( FAILED == _f )) && echo "MUTATION-RED: drop-survivor-check"
   killpids "$T/mu.pids"
 fi
 echo "$CASES ok, $FAILED failed"

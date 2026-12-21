@@ -31,7 +31,9 @@ case_rule() { # case_rule RULE 'mutation shell snippet run with $d'
   sed "s/\"$rule\"/\"_off\"/g" "$script" > "$m"
   if cmp -s "$script" "$m"; then fail "$rule: script mutation not applied"; return; fi
   out="$(run "$m" "$d")"; rc=$?
+  _o=$ok
   if [[ "$out" != *"[$rule]"* ]]; then pass; else fail "$rule: still red with the rule switched off"; fi
+  (( ok > _o )) && echo "MUTATION-RED: rule-off-$rule"
 }
 
 mk "$tmp/clean"
@@ -79,7 +81,9 @@ case_ledger() { # case_ledger TAG CONTENT [extra-shell]
   if [[ $rc -eq 1 && "$out" == *"[$tag]"* ]]; then pass; else fail "$tag: expected rc1 with [$tag], rc=$rc $out"; fi
   m="$tmp/mutL-$tag.py"; sed "s/\"$tag\"/\"_off\"/g" "$script" > "$m"
   if cmp -s "$script" "$m"; then fail "$tag: mutation not applied"; return; fi
+  _o=$ok
   out="$(run "$m" "$d")"; [[ "$out" != *"[$tag]"* ]] && pass || fail "$tag: still red with the check off"
+  (( ok > _o )) && echo "MUTATION-RED: check-off-$tag"
 }
 good="# max-rows: 1\n$(row mselser 2027-01-01)\n"
 d="$tmp/lgood"; mk "$d"; echo hi > "$d/prod-a/references/orphan.md"; printf '%b' "$good" > "$d/ledger.tsv"
@@ -117,7 +121,9 @@ printf '# max-rows: 1\n%s\n' "$(row mselser "$e90")" > "$d/ledger.tsv"; out="$(r
 printf '# max-rows: 1\n%s\n' "$(row mselser "$e91")" > "$d/ledger.tsv"; out="$(run "$script" "$d")"; [[ "$out" == *"[ledger-horizon]"* ]] && pass || fail "+91 days not red"
 sed 's/500, 90$/500, 900/' "$script" > "$tmp/mut-days.py"
 cmp -s "$script" "$tmp/mut-days.py" && fail "MAX_DAYS mutation not applied"
+_o=$ok
 out="$(run "$tmp/mut-days.py" "$d")"; [[ "$out" != *"[ledger-horizon]"* ]] && pass || fail "MAX_DAYS 900 still red at +91"
+(( ok > _o )) && echo "MUTATION-RED: max-days-900"
 # desc-no-exclusion / stale-path. The neuter disables the rule's LOGIC (predicate forced to pass), not its id.
 case_logic() { # case_logic RULE 'fixture mutation' 'sed expr for a copy of the script'
   local rule="$1" mut="$2" sedx="$3" d="$tmp/lg-$1" out m="$tmp/lgmut-$1.py"
@@ -126,7 +132,9 @@ case_logic() { # case_logic RULE 'fixture mutation' 'sed expr for a copy of the 
   if [[ $rc -eq 1 && "$out" == *"[$rule]"* ]]; then pass; else fail "$rule: expected rc1 with [$rule], rc=$rc $out"; fi
   sed "$sedx" "$script" > "$m"
   if cmp -s "$script" "$m"; then fail "$rule: logic mutation not applied"; return; fi
+  _o=$ok
   out="$(run "$m" "$d")"; if [[ "$out" != *"[$rule]"* ]]; then pass; else fail "$rule: still red with its logic disabled"; fi
+  (( ok > _o )) && echo "MUTATION-RED: logic-off-$rule"
 }
 case_logic desc-no-exclusion 'sed -i.bak "s/ Not for gadgets: prod-b\\.//" prod-a/SKILL.md; rm prod-a/SKILL.md.bak' 's/^    return handoff or clause$/    return True/'
 case_logic stale-path 'echo "Run \`_shared/gone.sh\`." >> prod-a/SKILL.md' 's/if not os.path.exists(full) and not os.path.exists(stem + ".example" + ext):/if False:/'
@@ -184,7 +192,9 @@ EOT
 d="$tmp/scope"; mk "$d"; mkdir "$d/scripts"; echo 'Target: `scripts/verify-standard.sh`.' >> "$d/prod-a/SKILL.md"
 sed 's/^NS_RE = re.compile(r"^(?:prod-/NS_RE = re.compile(r"^(?:scripts|prod-/' "$script" > "$tmp/mut-scope.py"
 cmp -s "$script" "$tmp/mut-scope.py" && fail "scope mutation not applied"
+_o=$ok
 out="$(run "$tmp/mut-scope.py" "$d")"; [[ "$out" == *"[stale-path]"*"scripts/verify-standard.sh"* ]] && pass || fail "target-repo case not discriminating: $out"
+(( ok > _o )) && echo "MUTATION-RED: scope-ns-re-widened"
 # B41 rules. name-dir / name-hyphen / desc-voice / desc-time / trigger-overlap are RED (rc 1); the advisory ones
 # (trigger-overlap-warn, body-budget, body-time) print a WARN line and keep rc 0. Each: RED mutation, rule switched off
 # via case_rule/case_warn, plus green controls for the honest variants.
@@ -216,7 +226,9 @@ cov() { # cov RULE TAG : run the fixture, require rule present; then the switche
   if [[ $rc -eq 1 && "$out" == *"[$1]"* ]]; then pass; else fail "$1/$2: expected rc1 with [$1], rc=$rc $out"; fi
   sed "s/\"$1\"/\"_off\"/g" "$script" > "$m"
   if cmp -s "$script" "$m"; then fail "$1/$2: mutation not applied"; return; fi
+  _o=$ok
   out="$(run "$m" "$tmp/$2")"; [[ "$out" != *"[$1]"* ]] && pass || fail "$1/$2: still red with the rule off"
+  (( ok > _o )) && echo "MUTATION-RED: rule-off-$1-$2"
 }
 ov ov-red; cov trigger-overlap ov-red
 ov ov-xref; sb "$tmp/ov-xref" 's/Not for widget repairs\./Not for widget repairs (prod-a)./'
@@ -229,7 +241,9 @@ warncase() { # warncase RULE TAG : fixture $tmp/TAG already built
   if [[ $rc -eq 0 && "$out" == *"WARN "*"[$1]"* ]]; then pass; else fail "$1/$2: expected rc0 with a WARN [$1], rc=$rc $out"; fi
   sed "s/\"$1\"/\"_off\"/g" "$script" > "$m"
   if cmp -s "$script" "$m"; then fail "$1/$2: mutation not applied"; return; fi
+  _o=$ok
   out="$(run "$m" "$tmp/$2")"; [[ "$out" != *"[$1]"* ]] && pass || fail "$1/$2: still warns with the rule off"
+  (( ok > _o )) && echo "MUTATION-RED: warn-off-$1-$2"
 }
 d="$tmp/w-ov"; mk "$d"; sb "$d" 's/Use when the user asks to build a gadget\. Not for widgets (prod-a)\./Use when the user asks to build a gadget or audit a widget schedule backlog. Not for widget repairs./'
 sa "$d" 's/Not for gadgets: prod-b\./Not for gadget builds./'
