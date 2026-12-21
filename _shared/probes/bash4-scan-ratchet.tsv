@@ -1,0 +1,40 @@
+# bash4-scan ratchet: bash-4+ constructs that already exist in tracked bash scripts. SHRINK-ONLY: a row no hit matches FAILS
+# (remove it when you port the line), a hit not listed FAILS. Columns (TAB): path, rule, sha256-16 of the trimmed line, preview.
+# Regenerate: python3 -I _shared/probes/bash4-scan.py --ratchet <this file> --write-ratchet. Do NOT add a row to land new bash-4 code:
+# port it, or mark a bash>=4-only file `# bash4-required: <reason>` in its first 15 lines.
+demos/validate-demo.sh	mapfile	c7fbf00a1b0d1b11	mapfile -t controls < <(grep -E '^#[[:space:]]+[A-Z][A-Z0-9_]*=[A-Za-z
+prod-new/modules/broker-rabbitmq/scripts/tests/rabbitmq-selftest.sh	wait-n	ea82041e745c68f4	while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n 2>/dev/null ||
+prod-new/modules/db-clickhouse/clickhouse/bootstrap/migrate.sh	assoc	288948bafc1b1d02	files=(); declare -A seen=() dest=() grd=(); n=0
+prod-new/modules/db-clickhouse/clickhouse/bootstrap/migrate.sh	assoc	2c4215a7ef6cdf21	declare -A have=(); maxv=0
+prod-new/modules/db-mongo/scripts/tests/mongo-selftest-core.sh	wait-n	ea82041e745c68f4	while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n 2>/dev/null ||
+prod-new/modules/db-mysql/mysql/bootstrap/migrate.sh	assoc	2c4215a7ef6cdf21	declare -A have=(); maxv=0
+prod-new/modules/db-mysql/mysql/bootstrap/migrate.sh	assoc	d57a9fcf961ddbd8	files=(); declare -A seen=(); n=0
+prod-new/modules/db-mysql/mysql/bootstrap/migrate.sh	coproc	baefc4cdb2328a15	coproc LOCK { led --unbuffered -N -B -e "SELECT GET_LOCK('schema_migra
+prod-new/modules/db-oracle/oracle/bootstrap/migrate.sh	assoc	2c4215a7ef6cdf21	declare -A have=(); maxv=0
+prod-new/modules/db-oracle/oracle/bootstrap/migrate.sh	assoc	b65f52e29c4146e9	files=(); declare -A seen=() frames=(); n=0
+prod-new/modules/db-oracle/oracle/bootstrap/migrate.sh	coproc	618f1d5b9eef7bde	coproc LOCK { { printf 'whenever sqlerror exit failure\nset heading of
+prod-new/modules/db-sqlserver/scripts/tests/sqlserver-neuter.sh	mapfile	1c3df73fc544de31	if [ "$#" -gt 0 ]; then rules=("$@"); else mapfile -t rules < <(python
+prod-new/modules/db-sqlserver/sqlserver/bootstrap/sql.sh	mapfile	2e9f8e1baf4887d0	cl=(); mapfile -d '' -t cl </proc/$PPID/cmdline 2>/dev/null || cl=()
+prod-new/modules/service-cpp/template/gates/gcc-leg.sh	mapfile	52b55e8ec8a4b4f6	mapfile -t W < <(flags warnings.txt; flags warnings-gcc.txt)
+prod-new/modules/service-cpp/template/gates/gcc-leg.sh	mapfile	6642bd4ce86d9fdb	mapfile -t SRC < <(grep -E '^(core|orchestration|shell|test) ' cmake/s
+scripts/run-once.sh	epoch	bd126582d3b7d2ce	now_ms() { if [[ -n "${EPOCHREALTIME:-}" ]]; then local t=${EPOCHREALT
+scripts/runner-fingerprint.sh	epoch	9889de940840e65f	now_ms() { if [[ -n "${EPOCHREALTIME:-}" ]]; then local t=${EPOCHREALT
+scripts/suite-inputs-check.sh	mapfile	231d1dcfd321dc99	mapfile -t tfiles <"$scratch/tlist"
+scripts/suite-inputs-ci.sh	assoc	7564d4ee0c12dbc5	declare -A pl=()
+scripts/template-digest.sh	mapfile	da33cc916d9d8959	mapfile -t FILES < <(sed -n '/^VENDORED=(/,/^)/p' "$STAMPER" \
+scripts/tests/ds-gallery-selftest.sh	assoc	4a753cb1921776c1	declare -A ctl_done=()
+scripts/tests/gate-run-cached-selftest.sh	epoch	3dc33349093e95a5	if [ -n "${EPOCHREALTIME:-}" ]; then a=$(( (${t1/./} - ${t0/./}) / 100
+scripts/tests/gate-run-cached-selftest.sh	epoch	9c1591ba7a6ef748	t1=${EPOCHREALTIME:-}; [ -n "$t1" ] || t1=$SECONDS
+scripts/tests/gate-run-cached-selftest.sh	epoch	c6588e689f9b6eb6	t0=${EPOCHREALTIME:-}; [ -n "$t0" ] || t0=$SECONDS
+scripts/tests/host-live-smoke-selftest.sh	casemod	4fa7a0c3a556739f	if env "ADAPTER_${2^^}=$m" bash "$self" >/dev/null 2>&1; then echo "FA
+scripts/tests/host-live-smoke-selftest.sh	casemod	aec7393d0e71663e	adfile() { local v="ADAPTER_${1^^}"; echo "${!v:-$here/benchmarks/eval
+scripts/tests/lib/assembled-unit.sh	mapfile	2a212fb9aa94ba7d	local sib; mapfile -t sib < <(au_siblings "$m")
+scripts/tests/lib/assembled-unit.sh	mapfile	6e5399aaa7774501	mod="$mods_dir/$m"; asm="$tmp/v-$m"; mapfile -t sib < <(au_siblings "$
+scripts/tests/monorepo-root-ci-selftest.sh	epoch	2c5827aa7d7f4f29	INJOB=0; JN=0; DN=0; OWNL=""; QK=(T); QV=(""); QP=1; JP=(); JDESC=(); 
+scripts/tests/monorepo-root-ci-selftest.sh	epoch	cac693774b87f124	local t0="${EPOCHREALTIME:-0}"
+scripts/tests/monorepo-root-ci-selftest.sh	epoch	d9ffea6035ac45f0	[[ -z "${SELFTEST_TIMING:-}" || -n "${EPOCHREALTIME:-}" ]] || { echo "
+scripts/tests/monorepo-root-ci-selftest.sh	epoch	defe0850e2896f54	local t1="${EPOCHREALTIME:-0}"
+scripts/tests/monorepo-root-ci-selftest.sh	epoch	fdd080559aaa06c9	echo "timing: ${JN} jobs, width ${width}, wall $(( (${EPOCHREALTIME/./
+scripts/tests/selection-to-assemble-selftest.sh	mapfile	4739cc0239a3f517	mapfile -t A <"$tmp/out"
+scripts/tests/selection-to-assemble-selftest.sh	mapfile	634b286f55e0e553	mapfile -t R <"$tmp/argv"
+scripts/tests/web-e2e-selftest.sh	epoch	fe82f3c7430da887	local n="${EPOCHREALTIME:-}"; if [[ -n "$n" ]]; then n="${n/[.,]/}"; e

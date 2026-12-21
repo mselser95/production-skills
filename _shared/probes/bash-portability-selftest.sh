@@ -86,6 +86,7 @@ HEREDOC_OK=(
 # Scripts whose bash-4 spellings are TEXT (fixtures for a detector), not code that runs.
 TEXT_ONLY=(
   "$SELF"
+  _shared/probes/bash4-scan-selftest.sh   # fixtures of the bash-4 scanner: the constructs are test text
   _shared/probes/tests/probe-self-gate-selftest.sh
   prod-new/template/scripts/tests/probe-self-gate-selftest.sh
   _shared/probes/probe-wiring-selftest.sh

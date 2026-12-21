@@ -23,6 +23,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `agents-budget-selftest.sh` | 16 |
 | `artifact-secret-scan-selftest.sh` | 14 |
 | `bash-portability-selftest.sh` | 112 |
+| `bash4-scan-selftest.sh` | 43 |
 | `brand-strings-selftest.sh` | 35 |
 | `candidate-lane-selftest.sh` | 46 |
 | `check-registries-selftest.sh` | 65 |
