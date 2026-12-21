@@ -97,4 +97,41 @@ if cmp -s "$tool" "$T/mut-tool3.sh"; then check "exclusion mutation applied" yes
   out3="$(bash "$T/mut-tool3.sh" --root "$T/q" 2>&1)"
   check "MUTATION exclusion removed: the selftest's sites are counted again (case RED)" 0 "$(grep -c ' 0 checked, 0 no-op/invalid, 1 unchecked' <<<"$out3")"
 fi
+# comment-only class (sed and python) and a CRLF target with a multi-line python old string
+mkdir -p "$T/c/scripts/tests"
+printf '# beta only in comment\n  # beta again\necho alpha\n' > "$T/c/scripts/sub.sh"
+printf 'echo a\r\necho b\r\necho c\r\n' > "$T/c/scripts/crlf.sh"
+cat > "$T/c/scripts/tests/co-selftest.sh" <<'FX'
+tgt="$root/scripts/sub.sh"
+crlf="$root/scripts/crlf.sh"
+edit() { # file old new
+  python3 -I -c '
+import sys
+p, old, new = sys.argv[1:4]
+t = open(p).read()
+open(p, "w").write(t.replace(old, new, 1))' "$@"
+}
+mutsed() { sed "$1" "$tgt" > "$T/m3"; }
+mutsed 's/beta/B/'
+mutsed 's/alpha/A/'
+edit "$tgt" 'beta' 'B'
+edit "$tgt" 'alpha' 'A'
+edit "$crlf" $'echo a\necho b' 'x'
+FX
+out="$(bash "$tool" --root "$T/c" --files scripts/tests/co-selftest.sh 2>&1)"; rc=$?
+check "comment-only: exit 1, one sed and one python finding" "1 1 1 1" "$rc $(grep -c "^comment-only mutation: scripts/tests/co-selftest.sh:11 " <<<"$out") $(grep -c "^python no-op mutation (old string only on comment lines): scripts/tests/co-selftest.sh:13 " <<<"$out") $(grep -c -E '^(comment-only|python no-op)' <<<"$out" | sed 's/^2$/1/')"
+check "comment-only: live sed/python calls and the CRLF multi-line old are not findings" 0 "$(grep -cE "co-selftest.sh:(12|14|15) " <<<"$out")"
+check "comment-only: python 3 call sites all checked (CRLF normalised, not a false no-op)" 1 "$(grep -c 'python): 3 call sites, 3 checked, 1 vacuous' <<<"$out")"
+# mutation of the tool: the comment masking disabled must make the comment-only fixture exit clean (case RED)
+sed 's/^def mask_comments(text):/def mask_comments(text):\n    return text/' "$tool" > "$T/mut-tool4.sh"
+if cmp -s "$tool" "$T/mut-tool4.sh"; then check "comment mutation applied" yes no; else
+  out4="$(bash "$T/mut-tool4.sh" --root "$T/c" --files scripts/tests/co-selftest.sh 2>&1)"
+  check "MUTATION comments never masked: the comment-only mutants are no longer reported (case RED)" 0 "$(grep -c -E '^(comment-only|python no-op)' <<<"$out4")"
+fi
+# mutation of the tool: CRLF not normalised must make the CRLF call a false no-op (case RED)
+sed 's/body = body.replace("\\r\\n", "\\n");/body = body;/' "$tool" > "$T/mut-tool5.sh"
+if cmp -s "$tool" "$T/mut-tool5.sh"; then check "crlf mutation applied" yes no; else
+  out5="$(bash "$T/mut-tool5.sh" --root "$T/c" --files scripts/tests/co-selftest.sh 2>&1)"
+  check "MUTATION CRLF not normalised: the CRLF site is reported as a false no-op (case RED)" 1 "$(grep -c 'co-selftest.sh:15 ' <<<"$out5")"
+fi
 echo "mutation-sanity-selftest: $n cases, $bad failed"; [[ $bad -eq 0 ]]

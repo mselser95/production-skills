@@ -15,6 +15,8 @@ scripts/tests/template-vendored-list-selftest.sh	prod-new/template/scripts
 _shared/probes/skill-weight-selftest.sh	_shared/probes/skill-weight.sh	benchmarks/skill-weight-baseline.md	scripts/evidence-record.sh	scripts/run-once.sh	.github/workflows/pr.yaml
 @gate	undefined-helper	:(glob)**/*-selftest.sh	scripts/undefined-helper-check.py	scripts/undefined-helper-ci-commands.txt	scripts/tests/lib
 scripts/tests/undefined-helper-check-selftest.sh	:(glob)**/*-selftest.sh	scripts/undefined-helper-check.py	scripts/undefined-helper-ci-commands.txt	scripts/tests/lib
+# mutation-sanity (a vacuous mutant added to any selftest; ~2 s): the gate reads every selftest and its own script.
+@gate	mutation-sanity	:(glob)**/*-selftest.sh	scripts/mutation-sanity.sh
 # --- derived: reading (2026-12-12, p65): the 30 heaviest `.` suites; each row is what the suite reads/sources/assembles (module dir, shared script, fixture lib), cross-checked
 # with the p55 strace logs where one exists. A READ set, not a strace measurement: narrow/replace with a measured row in suite-inputs.tsv. bash-portability-selftest is not listed: the `portab` job runs it on any _shared|prod-* .sh change.
 scripts/tests/sqlite-a-selftest.sh	prod-new/modules/db-sqlite	scripts/tests/lib/sqlite-parts.sh

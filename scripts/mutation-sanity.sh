@@ -10,7 +10,13 @@
 # the mutant equals the original. A helper that refuses a no-op at run time is "guarded": its no-ops are reported too, as a different
 # class (the case would abort, not go vacuous). Dynamic sed expressions whose variables are each assigned once from a literal are
 # expanded and checked as well.
-# Honest limits (reported, not hidden): targets built from run-time variables, multi-line calls, mutations through inline python
+# Comment-only class: when every occurrence of the mutated text sits on a comment line (first non-blank char '#', shell or python), the
+# mutant changes nothing executable and is reported like a no-op ("comment-only mutation" / "old string only on comment lines"). CRLF
+# targets: python old/new/target are normalised to \n before the search (a text-mode helper sees \n), so never a false no-op.
+# Honest limits (reported, not hidden): comment-only is detected for whole-line '#' comments ONLY -- a trailing 'code  # beta' comment,
+# other target types (markdown '#' headings are not comments) and a '#' line inside a heredoc or a multi-line string (masked here, though it is data), and code that is dead for another reason are NOT
+# detected; sed byte-level CRLF is not normalised; the target is the last literal assignment of its variable, so a site whose path is
+# built or reassigned stays "unchecked" (never counted clean). Targets built from run-time variables, multi-line calls, mutations through inline python
 # tables/lambdas (one-off helpers) and the mutated file being an earlier-mutated copy are counted as "unchecked", not as clean. The
 # target is the repo file the path suffix resolves to, not the sandbox copy a case may have edited before.
 # Usage: mutation-sanity.sh [--root DIR] [--files F...]    Exit: 0 no no-op found - 1 at least one - 2 cannot run.
@@ -129,6 +135,7 @@ PYREP = re.compile(r"\.replace\(\s*sys\.argv\[(\d+)\]\s*,\s*sys\.argv\[(\d+)\]")
 
 def fn_body(lines, i):
     out = [lines[i]]
+    if re.search(r"\{.*;\s*\}\s*$", lines[i]): return out  # a one-line definition `f() { ...; }` ends on its own line
     for j in range(i + 1, min(i + 40, len(lines))):
         if DEF.match(lines[j]): break
         out.append(lines[j])
@@ -232,6 +239,15 @@ def find_py_helpers(lines):
                 break
     return hs
 
+def has_comments(path):
+    """Only shell/python targets have '#' comments; in markdown/yaml-less text a '#' line is a heading or data."""
+    return path.endswith((".sh", ".bash", ".py"))
+
+def mask_comments(text):
+    """Blank every comment line (first non-blank char '#', shell and python alike), keeping length and newlines.
+    Heredoc bodies and string literals are NOT understood: a '#' line inside one is masked, text after code on a line is not."""
+    return "\n".join(" " * len(l) if l.lstrip().startswith("#") else l for l in text.split("\n"))
+
 noop, checked, unchecked, unhandled, dyn_resolved = [], 0, 0, 0, 0
 pynoop, pychecked, pyunchecked, pyguarded_noop, pytotal = [], 0, {}, [], 0
 for st in files:
@@ -297,10 +313,15 @@ for st in files:
             target = resolve(tail, st) if tail and "." in os.path.basename(tail) else None
             if target is None: why("target file is a run-time variable / not a repo file"); continue
             body = open(os.path.join(root, target), "rb").read().decode("utf-8", "replace")
+            # CRLF target: a python helper reading in text mode sees \n, so both sides are normalised to \n (never a false no-op)
+            body = body.replace("\r\n", "\n"); o = o.replace("\r\n", "\n"); n = n.replace("\r\n", "\n")
             pychecked += 1
             if o == n and o in body: why("old == new (a deliberate no-op control)"); pychecked -= 1; continue
             if o not in body:
                 rec = (st, i + 1, name, o[:60], target, "old string absent")
+                (pyguarded_noop if h["guarded"] else pynoop).append(rec)
+            elif has_comments(target) and o not in mask_comments(body):
+                rec = (st, i + 1, name, o[:60], target, "old string only on comment lines")
                 (pyguarded_noop if h["guarded"] else pynoop).append(rec)
     for name, (idx, ere, lits, defline) in helpers.items():
         lit = lits[0] if lits else None
@@ -322,6 +343,11 @@ for st in files:
             checked += 1
             if r.returncode != 0: noop.append((st, i + 1, name, expr, target, "invalid sed expression"))
             elif r.stdout == old: noop.append((st, i + 1, name, expr, target, "no-op mutation"))
+            elif r.stdout != old and has_comments(target):
+                # comment-only: the same expression over the target with comment lines blanked changes nothing
+                masked = mask_comments(old.decode("utf-8", "replace")).encode("utf-8", "replace")
+                r2 = subprocess.run(["sed"] + (["-E"] if ere else []) + [expr], input=masked, capture_output=True)
+                if r2.returncode == 0 and r2.stdout == masked: noop.append((st, i + 1, name, expr, target, "comment-only mutation"))
 for st, ln, name, expr, target, why in noop:
     print("%s: %s:%d %s %r -> %s" % (why, st, ln, name, expr, target))
 print("mutation-sanity: %d checked, %d no-op/invalid, %d unchecked (dynamic target/expression), %d python-style mutators not handled" % (checked, len(noop), unchecked, unhandled))
