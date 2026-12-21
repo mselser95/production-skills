@@ -33,7 +33,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `citation-check-selftest.sh` | 35 |
 | `counts-selftest.sh` | 17 |
 | `coverage-ratchet-selftest.sh` | 9 |
-| `destructive-guard-selftest.sh` | 941 |
+| `destructive-guard-selftest.sh` | 945 |
 | `diagnostic-evidence-selftest.sh` | 4 |
 | `doc-templates-selftest.sh` | 79 |
 | `doctor-selftest.sh` | 28 |
@@ -51,10 +51,10 @@ master CI evidence (per-shard results.tsv) when it does.
 | `host-vocabulary-selftest.sh` | 62 |
 | `integration-lane-selftest.sh` | 38 |
 | `load-rows-selftest.sh` | 60 |
-| `memory-index-check-selftest.sh` | 17 |
-| `no-unfilled-slots-selftest.sh` | 6 |
+| `memory-index-check-selftest.sh` | 21 |
+| `no-unfilled-slots-selftest.sh` | 9 |
 | `non-vacuity-selftest.sh` | 57 |
-| `observability-provenance-selftest.sh` | 33 |
+| `observability-provenance-selftest.sh` | 37 |
 | `own-workflow-pins-selftest.sh` | 12 |
 | `pin-drift-selftest.sh` | 32 |
 | `pipeline-lint-selftest.sh` | 78 |
@@ -72,7 +72,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `prepull-pinned-images-selftest.sh` | 13 |
 | `pull-pinned-image-selftest.sh` | 20 |
 | `fetch-pinned-selftest.sh` | 16 |
-| `probe-excludes-selftest.sh` | 6 |
+| `probe-excludes-selftest.sh` | 9 |
 | `probe-false-fail-selftest.sh` | 266 |
 | `probe-wiring-selftest.sh` | 77 |
 | `prove-mutation-selftest.sh` | 22 |

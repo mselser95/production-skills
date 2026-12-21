@@ -83,6 +83,32 @@ else echo "  n/a   memory-reindex.py not found beside the probes (vendored layou
 out=$(bash "$hook" "$tmp/lines" 2>&1); rc=$?
 [[ $rc -eq 0 && "$out" == "memory-index: FAIL"* ]] && { pass=$((pass+1)); echo "  ok    hook mode: FAIL printed, exit 0"; } || { bad=$((bad+1)); echo "  FAIL  hook mode rc=$rc"; }
 
+# MUTATION CASES: one planted change per copy of the hook; the key fixture of the rule it guards must go RED
+# (the mutant exits 0 on the fixture the real hook refuses). An anchor not found exactly once FAILS loudly.
+mutant() { # name old new -> sets MUT to the mutated copy's path; FAILs (counted here) when the anchor misses
+  local out="$tmp/mut-$1.sh"
+  if ! OLD="$2" NEW="$3" SRC="$hook" OUT="$out" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$hook" "$out"; then
+    bad=$((bad+1)); echo "  FAIL  mutation $1: anchor not found exactly once"; return 1
+  fi
+  MUT="$out"
+}
+mut_red() { # name mutant fixture-dir
+  local rc; bash "$2" --strict "$3" >/dev/null 2>&1; rc=$?
+  if (( rc == 0 )); then pass=$((pass+1)); echo "MUTATION-RED: $1"; else bad=$((bad+1)); echo "  FAIL  mutation $1 not RED (mutant still refuses the fixture, rc=$rc)"; fi
+}
+# 1. the 25 KB bound dropped -> the over-25KB fixture (under 200 lines) would pass
+mutant bytes-unchecked '(( bytes <= MAX_BYTES )) ||' 'true ||' && mut_red bytes-unchecked "$MUT" "$tmp/bytes"
+# 2. the orphan sweep dropped -> the orphan memory would pass
+mutant orphans-unchecked 'grep -qxF "$f" "$reach" ||' 'true ||' && mut_red orphans-unchecked "$MUT" "$tmp/orphan"
+# 3. a broken link inside a hub ignored -> the hub-broken fixture would pass
+mutant hub-link-ignored 'else fails+=("link roto en $f: $g no existe"); fi' 'else :; fi' && mut_red hub-link-ignored "$MUT" "$tmp/hubbroken"
+# 4. the 200-line bound dropped -> the 201+ line fixture would pass (bytes stay under the limit there)
+mutant lines-unchecked '(( lines <= MAX_LINES )) ||' 'true ||' && mut_red lines-unchecked "$MUT" "$tmp/lines"
+
 echo "memory-index-check selftest: $pass ok, $bad failed"
 if (( bad > 0 )); then exit 1; fi
 echo "ok -- $pass case(s)"

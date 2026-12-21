@@ -490,6 +490,37 @@ printf 'package obsfix\n\n// see //go:embed spans.yaml\nfunc a() { _ = "spans.ya
 check "obs: //go:embed only inside a comment -> unread" \
       "unread=./spans.yaml" "$(run_obs "$TMP/obs-embedcmt" ./spans.yaml)"
 
+# --- mutation cases ------------------------------------------------------------
+# One planted change per lifted program: the extracted fragment (the gate that really runs) is mutated in place,
+# the key fixture is run through the SAME harness, and the case is RED when its answer differs from the real
+# gate's. An anchor not found exactly once FAILS loudly; the original fragment is restored after each run.
+mut_lifted() { # name file anchor-old new harness fixture [arg] : harness output on the mutant must differ from the real one
+  local name="$1" file="$2" old="$3" new="$4" harness="$5" fx="$6" arg="${7:-}" real mut
+  CASES=$((CASES+1))
+  real=$($harness "$fx" $arg)
+  cp "$file" "$file.orig"
+  if ! OLD="$old" NEW="$new" SRC="$file" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["SRC"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$file" "$file.orig"; then
+    cp "$file.orig" "$file"; rm -f "$file.orig"
+    printf '  FAIL mutation %s: anchor not found exactly once\n' "$name"; FAILED=$((FAILED+1)); return
+  fi
+  mut=$($harness "$fx" $arg)
+  cp "$file.orig" "$file"; rm -f "$file.orig"
+  if [ -n "$real" ] && [ "$real" != "$mut" ]; then printf 'MUTATION-RED: %s (%s -> %s)\n' "$name" "$real" "$mut"
+  else printf '  FAIL mutation %s not RED (real=%s mutant=%s)\n' "$name" "$real" "$mut"; FAILED=$((FAILED+1)); fi
+}
+# 1. a permissions GRANT accepted as the attestation itself -> the grant-only fixture stops failing
+mut_lifted prov-grant-as-evidence "$TMP/prov.sh" 'cosign[[:space:]]+attest|--provenance=true' 'cosign[[:space:]]+attest|attestations:[[:space:]]*write|--provenance=true' run_prov "$TMP/prov-grant"
+# 2. the generated-file exclusion dropped -> the logger call inside a generated file is counted
+mut_lifted logs-generated-counted "$TMP/logs.sh" '[[ "$_loghdr" == *"Code generated"*"DO NOT EDIT."* ]] && continue' ':' run_logs "$TMP/logs-genlogger"
+# 3. the real-word carve-out dropped -> package latest (production, ends in test) is wrongly skipped as test support
+mut_lifted logs-latest-skipped "$TMP/logs.sh" 'latest|attest|contest|protest) ;;' 'attest|contest|protest) ;;' run_logs "$TMP/logs-latest"
+# 4. the Context-call count dropped -> a repo whose calls all carry ctx reads as having none
+mut_lifted logs-ctx-uncounted "$TMP/logs.sh" "grep -oE '\\.(Info|Warn|Error|Debug)Context\\(' | wc -l" "grep -oE 'NOSUCHCTX' | wc -l" run_logs "$TMP/logs-healthy"
+
 # --- verdict -----------------------------------------------------------------
 if [ "$CASES" -eq 0 ]; then
   echo "observability-provenance selftest: ZERO cases ran -- refusing to report a pass over an empty set" >&2
