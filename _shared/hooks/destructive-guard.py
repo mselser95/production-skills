@@ -975,7 +975,7 @@ def check_rm(args, via_xargs, assigned, cwd=None):
 # repository (-C, --git-dir, --work-tree, GIT_DIR, GIT_WORK_TREE) anywhere in its text, nested included.
 # Tracking those is a state machine a review kept breaking, so the guard stops trying: the cwd becomes
 # unknown and an implicit `git push` asks; with a moved repository EVERY `git push` asks.
-CTX = {"git_moved": False, "cwd_moved": False, "sudo": False, "cwd": None, "argv0": ""}
+CTX = {"kcd": False, "git_moved": False, "cwd_moved": False, "sudo": False, "cwd": None, "argv0": ""}
 
 
 def current_branch(cwd):
@@ -1973,11 +1973,31 @@ def cred_name(t):
     return b in RC_FILES or b == ".env" or (b.startswith(".env.") and not b.endswith(ENV_TEMPLATE))
 
 
+_KERNEL_BASENAMES = frozenset("""sysrq-trigger sysrq panic panic_on_oops drop_caches core_pattern modprobe hostname domainname ip_forward shmmax randomize_va_space
+overcommit_memory swappiness nr_hugepages printk dmesg_restrict kptr_restrict state mem_sleep disk wakeup_count pm_trace ptrace_scope modules_disabled
+perf_event_paranoid unprivileged_userns_clone max_map_count min_free_kbytes sched_rt_runtime_us""".split())
+
+
+def _kernel_target(t):
+    """p408t2: is the redirect / write target `t` a kernel control file? An absolute path is matched as is; a relative one is resolved against the known
+    working directory; with the directory unknown (after a `cd`) it is judged by its basename, and by a preceding `cd` into /proc or /sys."""
+    e = expand_home(t)
+    if nonlit(e):
+        return False
+    n = norm(e)
+    if n.startswith("/"):
+        return bool(KERNEL_CTL.fullmatch(n))
+    cwd = CTX.get("cwd")
+    if cwd:
+        return bool(KERNEL_CTL.fullmatch(norm(os.path.join(cwd, n))))
+    return bool(CTX.get("kcd")) or os.path.basename(n) in _KERNEL_BASENAMES
+
+
 def protected_reason(t, trees=None):
     """Why writing over `t` needs a human, or None: a system tree, a credential or shell-startup file, a device,
     or a target the guard cannot read (a bare variable, a substitution, a glob). `$VAR/literal/tail` is read by
     its tail: a tail that names a system tree, a credential, or climbs with `..` is not."""
-    if KERNEL_CTL.fullmatch(norm(expand_home(t)) if not nonlit(expand_home(t)) else t):  # p408t: /proc/sysrq-trigger, /proc/sys/*, /sys/power/*: a write is a kernel command
+    if _kernel_target(t):  # p408t: /proc/sysrq-trigger, /proc/sys/*, /sys/power/*: a write is a kernel command
         return "a kernel control file (%s)" % t
     if t.startswith("/dev/"):
         if t in SAFE_DEVICES or t.startswith(("/dev/fd/", "/dev/pts/")):
@@ -2356,7 +2376,7 @@ def check_redirects(raw_seg, assigned):
     """`> FILE`, `>| FILE`, `&> FILE`, `>& FILE` truncate FILE before the command starts. `>>`, `>/dev/null` and a
     descriptor duplication (`2>&1`) do not."""
     for k, t in enumerate(raw_seg[:-1]):  # p408t: `>>` and `&>>` too, but only onto a kernel control file
-        if re.fullmatch(r"\d*>>|&>>", t) and KERNEL_CTL.fullmatch(norm(expand_home(subst(raw_seg[k + 1], assigned)))):
+        if re.fullmatch(r"\d*>>|&>>", t) and _kernel_target(subst(raw_seg[k + 1], assigned)):
             return R("redirect `%s %s` writes a kernel control file" % (t, raw_seg[k + 1]), "found-redirect-overwrite", "found", "> " + raw_seg[k + 1], raw_seg[k + 1])
         if re.fullmatch(r"\d*>|>\||&>|\d*>&", t) is None:
             continue
@@ -4101,6 +4121,7 @@ def decide(command, cwd=None):
     # Raw-text triggers (an EXTRA trigger, ORed with the parsed ones the analysis sets as it walks the command).
     CTX["git_moved"] = bool(re.search(r"GIT_DIR|GIT_WORK_TREE|(?<![\w-])-C(?![\w-])|--git-dir|--work-tree", command))
     CTX["sudo"] = bool(re.search(r"(?<![\w-])(sudo|doas)(?![\w-])", command))
+    CTX["kcd"] = bool(re.search(r"""(?:^|[\s;&|(){}`'"])(?:cd|pushd)\s+(?:-\S+\s+)*['"]?(?:/proc|/sys)(?![\w-])""", command))  # p408t2: a `cd` into /proc or /sys: later relative writes may be kernel control files
     CTX["cwd_moved"] = bool(re.search(r"""(^|[\s;&|(){}`'"\\]|\$\()(cd|pushd|popd)(?![\w./-])""", command)) or "chdir" in command
     # Pass 1 walks the whole command (nested bodies included) and sets the flags; every flag only ADDS asks,
     # so a reason found here is final, and a clean pass 1 is re-run once with the flags it found.
@@ -4113,24 +4134,66 @@ def decide(command, cwd=None):
 # ---------------------------------------------------------------- p408t: git system rules, power / init / mount / kernel / redis / Windows
 
 KERNEL_CTL = re.compile(r"/proc/(?:sysrq-trigger|sys(?:/.*)?)|/sys/power/.*|/sys/kernel/(?:mm|security)/.*")
-_GIT_DESTRUCTIVE_LONGS = ("--hard", "--force", "--delete", "--prune", "--discard-changes", "--force-create", "--reset")
-_POWER_VERBS = ("poweroff", "reboot", "halt", "kexec", "suspend", "hibernate", "hybrid-sleep", "suspend-then-hibernate", "soft-reboot", "sleep")
-_POWER_TARGET = re.compile(r"(?:poweroff|reboot|halt|kexec|shutdown|suspend|hibernate|hybrid-sleep|sleep|ctrl-alt-del|rescue|emergency)(?:\.target)?")
+_POWER_VERBS = ("poweroff", "reboot", "halt", "kexec", "suspend", "hibernate", "hybrid-sleep", "suspend-then-hibernate", "soft-reboot", "sleep", "exit")
+_POWER_TARGET = re.compile(r"(?:poweroff|reboot|halt|kexec|shutdown|suspend|suspend-then-hibernate|hibernate|hybrid-sleep|soft-reboot|sleep|exit|ctrl-alt-del|rescue|emergency|runlevel[016])(?:\.target)?")
 _GIT_SUBS = frozenset(("reset", "clean", "checkout", "restore", "switch", "push", "gc", "prune", "reflog", "update-ref", "filter-branch", "filter-repo", "branch", "tag", "stash", "rm", "fetch", "pull", "checkout-index", "read-tree", "worktree", "rebase", "merge", "commit", "cherry-pick", "revert", "am", "apply", "mv", "submodule", "remote", "config", "replace", "notes", "symbolic-ref"))
+_REDIS_VALUED = frozenset(("-h", "-p", "-a", "-n", "-u", "-s", "-r", "-i", "-d", "-t", "--user", "--pass", "--cacert", "--cacertdir", "--cert", "--key", "--sni", "--tls-ciphers", "--tls-ciphersuites", "--host", "--port", "--count", "--pattern", "--memkeys-samples", "--keystats-samples", "--top"))
+_REDIS_FLAGS = frozenset(("-c", "-x", "-e", "-2", "-3", "-4", "-6", "-v", "--tls", "--no-auth-warning", "--raw", "--no-raw", "--csv", "--json", "--quoted-json", "--verbose", "--insecure", "--askpass", "--no-motd", "--quoted-input", "--help", "--version", "--resp2", "--resp3", "--bigkeys", "--memkeys", "--keystats", "--hotkeys", "--scan", "--latency", "--latency-history", "--latency-dist", "--stat"))
 _REDIS_BAD = {"shutdown", "debug",  # FLUSHALL / FLUSHDB are the SQL rule's (found-sql-drop)
                "replicaof", "slaveof", "failover", "module", "bgrewriteaof", "swapdb"}
 
 
+# p408t2: per subcommand, every long option a git rule tests (a destructive one), in the order a prefix resolves to the first match.
+_GIT_DESTR_BY_SUB = {
+    "push": ("--force", "--force-with-lease", "--force-if-includes", "--mirror", "--delete", "--prune", "--all"),
+    "reset": ("--hard", "--soft", "--mixed"),
+    "clean": ("--force",),
+    "checkout": ("--force", "--force-create", "--discard-changes"),
+    "switch": ("--force", "--force-create", "--discard-changes"),
+    "restore": ("--staged", "--worktree"),
+    "branch": ("--force", "--delete", "--move", "--copy"),
+    "tag": ("--force", "--delete"),
+    "rm": ("--force",),
+    "fetch": ("--force", "--prune", "--prune-tags"),
+    "pull": ("--force", "--prune", "--prune-tags"),
+    "gc": ("--prune",),
+    "worktree": ("--force",),
+    "read-tree": ("--reset",),
+    "checkout-index": ("--force", "--all"),
+    "submodule": ("--force", "--all"),
+    "update-ref": ("--delete",),
+    "symbolic-ref": ("--delete",),
+    "replace": ("--delete",),
+    "mv": ("--force",),
+    "stash": ("--all", "--include-untracked"),
+    "prune": ("--expire",),
+    "reflog": ("--expire", "--all", "--rewrite"),
+}
+_GIT_DESTRUCTIVE_LONGS = tuple(dict.fromkeys(o for v in _GIT_DESTR_BY_SUB.values() for o in v))
+
+
+def _git_sub_index(args):
+    i = 0
+    while i < len(args) and str(args[i]).startswith("-"):
+        i += 2 if args[i] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path") else 1
+    return i
+
+
 def git_canon(args):
-    """git accepts any unambiguous prefix of a long option: `--ha` is `--hard`, `--forc` is `--force`. A word that is a prefix of a destructive long option is that option (fail closed: an ambiguous prefix is an error in git)."""
+    """git accepts any unambiguous prefix of a long option: `--ha` is `--hard`, `--force-w` is `--force-with-lease`. A word that is a
+    prefix of a long option a git rule tests (per subcommand; every destructive one) becomes that option. An exact option is
+    kept; an AMBIGUOUS prefix (git itself refuses it) resolves to the destructive candidate, so the rules ask (fail closed).
+    An unknown subcommand falls back to the union of all of them."""
+    args = [str(a) for a in args]
+    k = _git_sub_index(args)
+    table = _GIT_DESTR_BY_SUB.get(args[k], _GIT_DESTRUCTIVE_LONGS) if k < len(args) else _GIT_DESTRUCTIVE_LONGS
     out, done = [], False
-    for a in args:
-        a = str(a)
+    for n, a in enumerate(args):
         if a == "--":
             done = True
-        if not done and a.startswith("--") and len(a) > 2:
+        if not done and n > k and a.startswith("--") and len(a) > 2:
             name, eq, val = a.partition("=")
-            full = next((f for f in _GIT_DESTRUCTIVE_LONGS if f.startswith(name)), None)
+            full = name if name in table else next((f for f in table if f.startswith(name)), None)
             if full and name != full:
                 a = full + eq + val
         out.append(a)
@@ -4188,9 +4251,9 @@ def _kernel_word(w):
 
 
 def _p408t_umount(args):
-    for a in (str(x) for x in args):
-        if a in ("-a", "--all", "-A") or (a.startswith("-") and not a.startswith("--") and "a" in a[1:]):
-            return R("umount -a (unmounts every file system)", "found-umount", "found", "umount -a", "")
+    ulongs, ushorts = flags_of([str(x) for x in args])
+    if {"a", "A"} & set(ushorts) or any(len(l) > 2 and (f.startswith(l)) for l in ulongs for f in ("--all", "--all-targets")):  # p408t2: bundled short flags and abbreviated long ones
+        return R("umount -a (unmounts every file system)", "found-umount", "found", "umount -a", "")
     for a in (str(x) for x in positionals(args)):
         if re.search(r"[$`*?\[{]", a):
             return R("umount of a target it cannot read (%s)" % a, "unparsed-umount", "unparsed", "umount of a target built at run time", a)
@@ -4205,8 +4268,8 @@ def check_p408t(prog, args):
     low = [a.lower() for a in args]
     pos = positionals(args)
     if prog in ("reboot", "halt", "poweroff", "shutdown"):
-        if prog == "shutdown" and any(a in ("-c", "/a", "--cancel") for a in low):
-            return None
+        if prog == "shutdown" and low and low[0] in ("-c", "/a", "--cancel") and not any(a.startswith(("-", "/")) for a in low[1:]):
+            return None  # p408t2: only the exact cancel forms (`-c [message]`, `--cancel`, `/a`); the cancel flag anywhere else, or any other option beside it, asks
         if any(a in ("--help", "--version", "-h") and prog != "shutdown" for a in low):
             return None
         return R("%s (stops or restarts the whole machine)" % prog, "found-power", "found", prog, " ".join(args[:2]))
@@ -4220,7 +4283,8 @@ def check_p408t(prog, args):
     if prog == "umount":
         return _p408t_umount(args)
     if prog == "swapoff":
-        if any(a in ("-a", "--all") for a in args) or any(re.search(r"[$`*?\[{]", a) for a in pos):
+        slongs, sshorts = flags_of(args)
+        if "a" in sshorts or any(len(l) > 2 and "--all".startswith(l) for l in slongs) or any(re.search(r"[$`*?\[{]", a) for a in pos):
             return R("swapoff -a (takes every swap area away; memory pressure can kill the machine)", "found-swapoff", "found", "swapoff -a", "")
         return None
     if prog == "dmsetup":
@@ -4228,17 +4292,34 @@ def check_p408t(prog, args):
             return None
         return R("dmsetup %s (changes or removes device-mapper devices)" % pos[0], "found-dmsetup", "found", "dmsetup " + pos[0], " ".join(pos[1:3]))
     if prog in ("redis-cli", "valkey-cli", "keydb-cli"):
-        skip, words = False, []
+        # p408t2: an option this table does not model (it may take a value, which would hide the command word) asks; and a bad verb at ANY word position asks, whatever the options before it were.
+        words, skip = [], False
         for a in args:
             if skip:
                 skip = False
-            elif a in ("-h", "-p", "-a", "-n", "-u", "-s", "-r", "-i", "-d", "-t", "--user", "--pass", "--bigkeys", "--cacert", "--cert", "--key", "--sni", "-x"):
-                skip = a not in ("--bigkeys", "-x")
-            elif not a.startswith("-"):
+                continue
+            base = a.split("=", 1)[0]
+            if a == "--":
+                continue
+            if a.startswith("--"):
+                if base in _REDIS_VALUED:
+                    skip = "=" not in a
+                elif base not in _REDIS_FLAGS:
+                    return R("%s with an option it does not model (%s) before the command" % (prog, a), "unparsed-redis-option", "unparsed", "%s with an unmodelled option" % prog, a)
+            elif a.startswith("-") and len(a) > 1:
+                if a in _REDIS_VALUED:
+                    skip = True
+                elif a in _REDIS_FLAGS or (a[1] in "hpasnu" and len(a) > 2):  # `-p6379`, `-n1`, `-ahunter2`: the value is glued on
+                    pass
+                else:
+                    return R("%s with an option it does not model (%s) before the command" % (prog, a), "unparsed-redis-option", "unparsed", "%s with an unmodelled option" % prog, a)
+            else:
                 words += a.strip("'\"").split()
         w = [x.lower() for x in words]
-        if w and (w[0] in _REDIS_BAD or (w[0] == "config" and w[1:2] in (["set"], ["rewrite"], ["resetstat"])) or (w[0] == "cluster" and w[1:2] in (["reset"], ["flushslots"], ["failover"], ["delslots"], ["forget"])) or (w[0] == "acl" and w[1:2] in (["setuser"], ["deluser"]))):
-            return R("%s %s (stops the server, wipes its data or rewires it)" % (prog, " ".join(w[:2])), "found-redis-admin", "found", "%s %s" % (prog, w[0]), " ".join(w[1:3]))
+        for i, x in enumerate(w):
+            nxt = w[i + 1:i + 2]
+            if x in _REDIS_BAD or (x == "config" and nxt in (["set"], ["rewrite"], ["resetstat"])) or (x == "cluster" and nxt in (["reset"], ["flushslots"], ["failover"], ["delslots"], ["forget"])) or (x == "acl" and nxt in (["setuser"], ["deluser"])):
+                return R("%s %s (stops the server, wipes its data or rewires it)" % (prog, " ".join(w[i:i + 2])), "found-redis-admin", "found", "%s %s" % (prog, x), " ".join(w[i + 1:i + 3]))
         return None
     if prog == "wmic":
         if any(x in ("delete", "terminate") for x in low):

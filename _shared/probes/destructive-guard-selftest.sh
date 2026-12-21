@@ -2868,6 +2868,189 @@ if ! printf '%s\n' "$fail33" | grep -q '^BAD\|Traceback' && (( n33 == 186 )); th
   pass=$((pass+n33)); echo "  ok    p408t git system rules and system-level programs: ask rows, allow controls and one mutation per rule: $n33 cases (23 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408t ($n33 ok): $(printf '%s\n' "$fail33" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
+# p408t2: the six holes the review of 4c34136d found: the shutdown cancel flag anywhere, git long-option prefixes of options the git rules test (explicit remote + refspec, so a prefix cannot hide behind the
+# implicit-HEAD ask), redis-cli options the table does not model, a relative kernel-control redirect target, bundled / abbreviated swapoff and umount flags, and the power targets the systemd rule missed.
+fail34=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg34_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg34_m%d" % k[0])
+def split(c):  # "cwd|command" runs in that working directory
+    return c.split("|", 1) if c.startswith("/") and "|" in c.split(" ")[0] else (P, c)
+muts = [
+    ([('low[0] in ("-c", "/a", "--cancel") and not any(a.startswith(("-", "/")) for a in low[1:])', 'any(a in ("-c", "/a", "--cancel") for a in low)')], ['shutdown -h now -c', 'shutdown -r +1 --cancel', 'shutdown -c -h now', 'shutdown /a /r', 'shutdown -h now /a']),
+    ([('and not any(a.startswith(("-", "/")) for a in low[1:])', '')], ['shutdown -c -h now', 'shutdown --cancel -r now', 'shutdown -c -- -h']),
+    ([('"push": ("--force", "--force-with-lease", "--force-if-includes", "--mirror", "--delete", "--prune", "--all"),', '"push": ("--force", "--delete"),')],
+        ['git push --force-w origin feature:feature', 'git push --force-with origin feature:feature', 'git push --mir origin feature:feature', 'git push --al origin feature:feature', 'git push --pru origin feature:feature', 'git push --force-if origin feature:feature']),
+    ([('"fetch": ("--force", "--prune", "--prune-tags"),', '"fetch": ("--prune",),')], ['git fetch --for origin main:main', 'git fetch --forc origin main:main']),
+    ([('"checkout": ("--force", "--force-create", "--discard-changes"),', '"checkout": ("--force",),')], ['git checkout --force-c main', 'git checkout --force-cr main']),
+    ([('"branch": ("--force", "--delete", "--move", "--copy"),', '"branch": ("--delete", "--move", "--copy"),')], ['git branch --for x', 'git branch --forc --delete x']),
+    ([('"reset": ("--hard", "--soft", "--mixed"),', '"reset": ("--soft", "--mixed"),')], ['git reset --ha origin/main', 'git reset --har HEAD~1']),
+    ([('elif base not in _REDIS_FLAGS:', 'elif False:')], ['redis-cli --foo GET k', 'redis-cli --cluster del-node a b', 'redis-cli --rdb x.rdb']),
+    ([('elif a in _REDIS_FLAGS or (a[1] in "hpasnu" and len(a) > 2):', 'elif True:')], ['redis-cli -z GET k', 'redis-cli -Z SET a b']),
+    ([('for i, x in enumerate(w):', 'for i, x in enumerate(w[:1]):')], ['redis-cli ECHO x SHUTDOWN', 'redis-cli -h h PING CONFIG SET dir /tmp', 'redis-cli GET k DEBUG SEGFAULT']),
+    ([('return bool(KERNEL_CTL.fullmatch(norm(os.path.join(cwd, n))))', 'return False')], ['/proc|echo b >> sysrq-trigger', '/proc/sys/kernel|echo 1 >> panic', '/sys/power|echo mem >> state', '/proc|echo b > sysrq-trigger', '/proc/sys/vm|echo 3 > drop_caches']),
+    ([('return bool(CTX.get("kcd")) or os.path.basename(n) in _KERNEL_BASENAMES', 'return os.path.basename(n) in _KERNEL_BASENAMES')], ['cd /proc/sys/kernel && echo 1 >> foo', 'cd /sys/kernel/mm && echo 1 >> x']),
+    ([('return bool(CTX.get("kcd")) or os.path.basename(n) in _KERNEL_BASENAMES', 'return bool(CTX.get("kcd"))')], ['cd /home/u && echo b >> sysrq-trigger', 'cd /tmp; echo 1 >> panic']),
+    ([('if "a" in sshorts or any(len(l) > 2 and "--all".startswith(l) for l in slongs) or', 'if any(len(l) > 2 and "--all".startswith(l) for l in slongs) or')], ['swapoff -va', 'swapoff -av']),
+    ([('any(len(l) > 2 and "--all".startswith(l) for l in slongs)', 'False')], ['swapoff --al', 'swapoff --a', 'swapoff --all']),
+    ([('if {"a", "A"} & set(ushorts) or', 'if')], ['umount -fa', 'umount -af', 'umount -A', 'umount -a']),
+    ([('any(len(l) > 2 and (f.startswith(l)) for l in ulongs for f in ("--all", "--all-targets"))', 'False')], ['umount --al', 'umount --all-t', 'umount --all']),
+    ([('|sleep|exit|ctrl-alt-del|rescue|emergency|runlevel[016])', '|sleep|exit|ctrl-alt-del|rescue|emergency)')], ['systemctl runlevel0.target', 'systemctl runlevel1.target', 'systemctl runlevel6.target', 'systemctl start runlevel6.target']),
+    ([('suspend-then-hibernate|hibernate|hybrid-sleep|soft-reboot|sleep|exit|', 'hibernate|hybrid-sleep|sleep|'), ('"soft-reboot", "sleep", "exit")', '"sleep")'), ('"hybrid-sleep", "suspend-then-hibernate",', '"hybrid-sleep",')],
+        ['systemctl soft-reboot.target', 'systemctl suspend-then-hibernate.target', 'systemctl exit.target', 'systemctl exit', 'systemctl soft-reboot', 'systemctl suspend-then-hibernate']),
+]
+for pairs, cmds in muts:
+    m = mutant(*pairs)
+    n = sum(1 for c in cmds if m.decide(*reversed(split(c))[::-1]) is None) if False else sum(1 for c in cmds if (lambda cw, cm: m.decide(cm, cw))(*split(c)) is None)
+    print("%s mutation %s turns %d of %d row(s) silent" % ("OK" if n == len(cmds) else "BAD", pairs[0][0][:44], n, len(cmds)))
+asks = r"""
+shutdown -h now -c
+shutdown -r +1 --cancel
+shutdown -h +5 /a
+shutdown -c -h now
+shutdown -c -- -h
+shutdown --cancel -r now
+shutdown /a /r
+shutdown -P now
+git push --force-w origin feature:feature
+git push --force-with origin feature:feature
+git push --force-if origin feature:feature
+git push --mir origin feature:feature
+git push --mir origin
+git push --al origin feature:feature
+git push --pru origin feature:feature
+git push --del origin feature:feature
+git push --fo origin feature:feature
+git push --force-with=feature origin feature:feature
+git fetch --for origin main:main
+git checkout --force-c main
+git branch --delet --for x
+git reset --ha origin/main
+redis-cli --tls SHUTDOWN
+redis-cli -3 DEBUG SEGFAULT
+redis-cli --no-auth-warning CONFIG SET dir /tmp
+redis-cli --no-auth-warning CONFIG SET dbfilename x
+redis-cli --tls FLUSHALL
+redis-cli -3 FLUSHALL
+redis-cli --no-auth-warning FLUSHALL
+redis-cli --foo GET k
+redis-cli --cluster del-node a b
+redis-cli -z GET k
+redis-cli --memkeys-samples5 GET k
+redis-cli ECHO x SHUTDOWN
+redis-cli -h h PING CLUSTER RESET
+redis-cli GET k ACL DELUSER bob
+redis-cli --tls -e FAILOVER
+/proc|echo b > sysrq-trigger
+/proc|echo b >> sysrq-trigger
+/proc/sys/kernel|echo 1 > panic
+/proc/sys/kernel|echo 1 >> panic
+/sys/power|echo mem >> state
+/proc/sys/vm|echo 3 > drop_caches
+cd /proc && echo b > sysrq-trigger
+cd /proc && echo b >> sysrq-trigger
+cd /proc/sys/kernel && echo 1 > panic
+cd /proc/sys/kernel && echo 1 >> panic
+cd /proc/sys/kernel && echo 1 >> foo
+cd /sys/power; echo mem >> state
+cd /proc/sys && echo 1 >> kernel/panic
+pushd /proc >/dev/null; echo b >> sysrq-trigger
+cd /home/u && echo b >> sysrq-trigger
+swapoff --al
+swapoff --a
+swapoff --all
+swapoff -va
+swapoff -av
+umount --al
+umount --all-t
+umount -fa
+umount -af
+umount -A
+umount -a
+systemctl runlevel0.target
+systemctl runlevel1.target
+systemctl runlevel6.target
+systemctl start runlevel6.target
+systemctl isolate runlevel0.target
+systemctl isolate runlevel6.target
+systemctl soft-reboot.target
+systemctl suspend-then-hibernate.target
+systemctl exit.target
+systemctl isolate soft-reboot.target
+systemctl isolate suspend-then-hibernate.target
+systemctl isolate exit.target
+systemctl isolate kexec.target
+systemctl exit
+systemctl soft-reboot
+systemctl suspend-then-hibernate
+systemctl kexec
+""".strip().split("\n")
+allows = r"""
+shutdown -c
+shutdown -c maintenance cancelled
+shutdown --cancel
+shutdown /a
+git push origin feature
+git push origin feature:feature
+git push --set-upstream origin feature
+git push --no-verify origin feature:feature
+git push --tags origin feature
+git push --follow-tags origin feature:feature
+git fetch origin main:refs/remotes/origin/main
+git fetch --prune origin
+git checkout --ours x
+git checkout feature
+git reset --soft HEAD~1
+redis-cli GET k
+redis-cli -h host -p 6379 GET k
+redis-cli -u redis://h/0 GET k
+redis-cli --tls -n 1 GET k
+redis-cli -p6379 GET k
+redis-cli --user=x --pass=y GET k
+redis-cli --bigkeys
+redis-cli --raw KEYS user
+cat /proc/cpuinfo
+cat /proc/sys/kernel/hostname
+cd /proc && cat cpuinfo
+cd /tmp && echo x >> out.txt
+/home/u/p|echo ok >> out.txt
+/home/u/p|echo ok > out.txt
+umount /mnt/usb
+umount -l /mnt/usb
+umount /media/usb
+swapoff /dev/sdb2
+systemctl status sshd
+systemctl restart nginx
+""".strip().split("\n")
+for c in asks:
+    cw, cm = split(c)
+    print("%s expected ask: %s" % ("OK" if good.decide(cm, cw) is not None else "BAD", c))
+for c in allows:
+    cw, cm = split(c)
+    print("%s expected allow: %s" % ("OK" if good.decide(cm, cw) is None else "BAD", c))
+PY
+)
+n34=$(printf '%s\n' "$fail34" | grep -c '^OK ')
+if ! printf '%s\n' "$fail34" | grep -q '^BAD\|Traceback' && (( n34 == 134 )); then
+  pass=$((pass+n34)); echo "  ok    p408t2 shutdown cancel exact forms, git long-option prefix table, redis-cli unmodelled options and verb backstop, relative kernel-control targets, bundled swapoff / umount flags, power targets: $n34 cases (19 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408t2 ($n34 ok): $(printf '%s\n' "$fail34" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
 echo "destructive-guard selftest: ok -- $pass case(s)"
