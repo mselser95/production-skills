@@ -221,7 +221,7 @@ PY
 )
 nrules=$(printf '%s\n' "$mut" | grep -c '^OK ')
 ncats=$(grep '^ask	*rule:' "$corpus" | cut -f2 | sort -u | wc -l | tr -d ' ')
-if [[ -n "$mut" ]] && ! printf '%s\n' "$mut" | grep -q '^BAD\|Traceback' && (( nrules == ncats && ncats >= 80 )); then
+if [[ -n "$mut" ]] && ! grep -q '^BAD\|Traceback' <<<"$mut" && (( nrules == ncats && ncats >= 80 )); then
   pass=$((pass+nrules)); echo "  ok    rule mutations: $nrules rules, each one's removal turns its cases silent"
 else bad=$((bad+1)); echo "  FAIL  rule mutations ($nrules ok): $(printf '%s\n' "$mut" | grep '^BAD\|Traceback\|Error' | head -3 | tr '\n' ' ')"; fi
 
@@ -256,7 +256,7 @@ for cmd, cwd in negs:
 PY
 )
 nc=$(printf '%s\n' "$cwdmut" | grep -c '^OK ')
-if ! printf '%s\n' "$cwdmut" | grep -q '^BAD\|Traceback' && (( nc == 10 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$cwdmut" && (( nc == 10 )); then
   pass=$((pass+nc)); echo "  ok    cwd-dependent p370 rules: $nc cases (5 rules ask, are muted by their removal; 5 ordinary uses stay silent)"
 else bad=$((bad+1)); echo "  FAIL  cwd-dependent p370 rules ($nc ok): $(printf '%s\n' "$cwdmut" | grep '^BAD\|Traceback\|Error' | head -3 | tr '\n' ' ')"; fi
 
@@ -321,7 +321,7 @@ for cmd, cwd in [("mv -f -n x ~/.bashrc", P), ("mv -n x ~/.bashrc", P), ("cp --t
 PY
 )
 n5=$(printf '%s\n' "$fail5" | grep -c '^OK ')
-if ! printf '%s\n' "$fail5" | grep -q '^BAD\|Traceback' && (( n5 == 21 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail5" && (( n5 == 21 )); then
   pass=$((pass+n5)); echo "  ok    p346 review fail-opens: $n5 cases (15 rows ask, each is muted by reverting its fix in the source; 6 ordinary or documented uses as expected)"
 else bad=$((bad+1)); echo "  FAIL  p346 review fail-opens ($n5 ok): $(printf '%s\n' "$fail5" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
@@ -393,7 +393,7 @@ for cmd in ["mv -n a ~/.zshrc", "mv -f -n x ~/.bashrc", "cp -n a /etc/hosts", "y
 PY
 )
 n6=$(printf '%s\n' "$fail6" | grep -c '^OK ')
-if ! printf '%s\n' "$fail6" | grep -q '^BAD\|Traceback' && (( n6 == 26 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail6" && (( n6 == 26 )); then
   pass=$((pass+n6)); echo "  ok    p346 second review: $n6 cases (19 rows ask, each is muted by reverting its fix in the source; 7 ordinary or owner-gated uses allow)"
 else bad=$((bad+1)); echo "  FAIL  p346 second review ($n6 ok): $(printf '%s\n' "$fail6" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
@@ -455,7 +455,7 @@ for cmd in ["sudo --user root ls -la", "doas -u root ls -la", "env -u FOO ls", "
 PY
 )
 n7=$(printf '%s\n' "$fail7" | grep -c '^OK ')
-if ! printf '%s\n' "$fail7" | grep -q '^BAD\|Traceback' && (( n7 == 24 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail7" && (( n7 == 24 )); then
   pass=$((pass+n7)); echo "  ok    p346b fourth review: $n7 cases (16 rows ask, each is muted by reverting its fix in the source; 8 ordinary uses allow)"
 else bad=$((bad+1)); echo "  FAIL  p346b fourth review ($n7 ok): $(printf '%s\n' "$fail7" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
@@ -494,7 +494,7 @@ for cmd in ["env", "env -i", "env A=1", "env -u FOO", "env --unset=FOO", "env -C
 PY
 )
 n8=$(printf '%s\n' "$fail8" | grep -c '^OK ')
-if ! printf '%s\n' "$fail8" | grep -q '^BAD\|Traceback' && (( n8 == 16 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail8" && (( n8 == 16 )); then
   pass=$((pass+n8)); echo "  ok    p346c env --split-string: $n8 cases (8 rows ask, each is muted by reverting the fix in the source; 8 ordinary uses allow)"
 else bad=$((bad+1)); echo "  FAIL  p346c env --split-string ($n8 ok): $(printf '%s\n' "$fail8" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
@@ -536,7 +536,7 @@ for cmd in ["env -S'rm -rf /etc/x' exec -ca n", "env -S'rm -rf /etc/x' nohup", "
 PY
 )
 n9=$(printf '%s\n' "$fail9" | grep -c '^OK ')
-if ! printf '%s\n' "$fail9" | grep -q '^BAD\|Traceback' && (( n9 == 18 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail9" && (( n9 == 18 )); then
   pass=$((pass+n9)); echo "  ok    p346d inexact blocks every shortcut: $n9 cases (8 rows ask and are muted by removing the guard; 5 ordinary uses allow; 5 chains ask)"
 else bad=$((bad+1)); echo "  FAIL  p346d inexact shortcut ($n9 ok): $(printf '%s\n' "$fail9" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
@@ -590,7 +590,7 @@ for cmd in ["echo rm | xargs -i command command -v -rf /etc/x",  # -i alone repl
 PY
 )
 n10=$(printf '%s\n' "$fail10" | grep -c '^OK ')
-if ! printf '%s\n' "$fail10" | grep -q '^BAD\|Traceback' && (( n10 == 35 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail10" && (( n10 == 35 )); then
   pass=$((pass+n10)); echo "  ok    p346e xargs replace string is an unknown program: $n10 cases (7 substring rows ask and are muted by whole-word matching or a widened allowlist; 22 whole-word and wrapper rows ask; 6 ordinary uses allow)"
 else bad=$((bad+1)); echo "  FAIL  p346e xargs replace string ($n10 ok): $(printf '%s\n' "$fail10" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
@@ -646,7 +646,7 @@ for cmd in ["echo hi | grep h", "sh -c 'echo hi'", "bash script.sh", "python3 -c
 PY
 )
 n11=$(printf '%s\n' "$fail11" | grep -c '^OK ')
-if ! printf '%s\n' "$fail11" | grep -q '^BAD\|Traceback' && (( n11 == 106 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail11" && (( n11 == 106 )); then
   pass=$((pass+n11)); echo "  ok    p402 shell / interpreter that receives stdin: $n11 cases (84 ask; 6 mutations turn a row silent; 2 already ask; 14 ordinary uses allow)"
 else bad=$((bad+1)); echo "  FAIL  p402 stdin interpreter ($n11 ok): $(printf '%s\n' "$fail11" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
@@ -715,7 +715,7 @@ for cmd in ["find . -name x | xargs ls", "awk '{print $1}' f | sort", "sed 's/fo
 PY
 )
 n13=$(printf '%s\n' "$fail13" | grep -c '^OK ')
-if ! printf '%s\n' "$fail13" | grep -q '^BAD\|Traceback' && (( n13 == 130 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail13" && (( n13 == 130 )); then
   pass=$((pass+n13)); echo "  ok    p402c awk / sed programs that run a command, '.' at a command start, //dev/stdin, versioned interpreters: $n13 cases (22 mutations turn a row silent; 83 ask; 25 allow)"
 else bad=$((bad+1)); echo "  FAIL  p402c awk / sed / dot ($n13 ok): $(printf '%s\n' "$fail13" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
@@ -761,7 +761,7 @@ for cmd in ["sed -n '1p' f", "sed 's/a/b/g' f", "sed '/x/d' f", "sed -e '1,3d' -
 PY
 )
 n14=$(printf '%s\n' "$fail14" | grep -c '^OK ')
-if ! printf '%s\n' "$fail14" | grep -q '^BAD\|Traceback' && (( n14 == 52 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail14" && (( n14 == 52 )); then
   pass=$((pass+n14)); echo "  ok    p407b tokenizer pending redirection, descriptor digits, sed allowlist grammar: $n14 cases (9 mutation rows turn a row silent; 21 ask; 22 allow)"
 else bad=$((bad+1)); echo "  FAIL  p407b tokenizer / sed grammar ($n14 ok): $(printf '%s\n' "$fail14" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
@@ -813,7 +813,7 @@ for cmd in ["sed 's/a/b/' 2>out f", "sed -n '1p' f", "sed -e '1d' -e 's/a/b/' f"
 PY
 )
 n15=$(printf '%s\n' "$fail15" | grep -c '^OK ')
-if ! printf '%s\n' "$fail15" | grep -q '^BAD\|Traceback' && (( n15 == 36 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail15" && (( n15 == 36 )); then
   pass=$((pass+n15)); echo "  ok    p408b sed grammar: first-newline file names, no backslash-newline, joined fragments, multi-digit descriptors: $n15 cases (8 mutation rows turn a row silent; 18 ask; 10 allow)"
 else bad=$((bad+1)); echo "  FAIL  p408b sed grammar ($n15 ok): $(printf '%s\n' "$fail15" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
@@ -864,7 +864,7 @@ for cmd in ["echo hi 2>out", "sed -e p -e p f", "sed -e 's/a/b/' -e 'p' f", "awk
 PY
 )
 n17=$(printf '%s\n' "$fail17" | grep -c '^OK ')
-if ! printf '%s\n' "$fail17" | grep -q '^BAD\|Traceback' && (( n17 == 38 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail17" && (( n17 == 38 )); then
   pass=$((pass+n17)); echo "  ok    p408c multi-digit descriptors ask on any command, sed backslash-newline asks everywhere: $n17 cases (10 mutation rows turn a row silent; 19 ask; 9 allow)"
 else bad=$((bad+1)); echo "  FAIL  p408c blunt sed / descriptor rules ($n17 ok): $(printf '%s\n' "$fail17" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
@@ -1066,7 +1066,7 @@ for cmd in allows:
 PY
 )
 n16=$(printf '%s\n' "$fail16" | grep -c '^OK ')
-if ! printf '%s\n' "$fail16" | grep -q '^BAD\|Traceback' && (( n16 == 160 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail16" && (( n16 == 160 )); then
   pass=$((pass+n16)); echo "  ok    p408 indirect execution (. / source behind wrappers, git config and aliases, find -exec, sudo shells, editors and pagers, stdin interpreters): $n16 cases (22 mutation rows turn a row silent; 105 ask; 33 allow)"
 else bad=$((bad+1)); echo "  FAIL  p408 indirect execution ($n16 ok): $(printf '%s\n' "$fail16" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
@@ -1375,7 +1375,7 @@ for cmd in allows:
 PY
 )
 n18=$(printf '%s\n' "$fail18" | grep -c '^OK ')
-if ! printf '%s\n' "$fail18" | grep -q '^BAD\|Traceback' && (( n18 == 264 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail18" && (( n18 == 264 )); then
   pass=$((pass+n18)); echo "  ok    p408d allowlists (git -c / config keys, environment assignments, abbreviated exec options, wrapper head, editors, find -ok, crontab -l, ssh with no command): $n18 cases (25 mutation rows turn a row silent; 162 ask; 77 allow)"
 else bad=$((bad+1)); echo "  FAIL  p408d allowlists ($n18 ok): $(printf '%s\n' "$fail18" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -1484,7 +1484,7 @@ for cmd in allows:
 PY
 )
 n19=$(printf '%s\n' "$fail19" | grep -c '^OK ')
-if ! printf '%s\n' "$fail19" | grep -q '^BAD\|Traceback' && (( n19 == 66 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail19" && (( n19 == 66 )); then
   pass=$((pass+n19)); echo "  ok    p408f ssh remote command string and environment loader families: $n19 cases (8 mutation rows; 44 ask; 14 allow)"
 else bad=$((bad+1)); echo "  FAIL  p408f ssh remote command string and environment loader families ($n19 ok): $(printf '%s\n' "$fail19" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -1538,7 +1538,7 @@ for cmd in allows:
 PY
 )
 n20=$(printf '%s\n' "$fail20" | grep -c '^OK ')
-if ! printf '%s\n' "$fail20" | grep -q '^BAD\|Traceback' && (( n20 == 16 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail20" && (( n20 == 16 )); then
   pass=$((pass+n20)); echo "  ok    p408g ssh remote string: ANSI-C word, backslash, variable, newline: $n20 cases (2 mutation rows; 10 ask; 4 allow)"
 else bad=$((bad+1)); echo "  FAIL  p408g ssh remote string ANSI-C word ($n20 ok): $(printf '%s\n' "$fail20" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -1643,7 +1643,7 @@ for cmd in allows:
 PY
 )
 n21=$(printf '%s\n' "$fail21" | grep -c '^OK ')
-if ! printf '%s\n' "$fail21" | grep -q '^BAD\|Traceback' && (( n21 == 65 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail21" && (( n21 == 65 )); then
   pass=$((pass+n21)); echo "  ok    p408h NAME+= assignments, ssh / scp / sftp / rsync local-program options, Windows shells, head-name folding: $n21 cases (12 mutation rows; 44 ask; 9 allow; p408i moved `ssh host grep -o foo f` to ask)"
 else bad=$((bad+1)); echo "  FAIL  p408h NAME+= assignments, ssh / scp / sftp / rsync local-program options, Windows shells, head-name folding ($n21 ok): $(printf '%s\n' "$fail21" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -1759,7 +1759,7 @@ for cmd in allows:
 PY
 )
 n22=$(printf '%s\n' "$fail22" | grep -c '^OK ')
-if ! printf '%s\n' "$fail22" | grep -q '^BAD\|Traceback' && (( n22 == 72 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail22" && (( n22 == 72 )); then
   pass=$((pass+n22)); echo "  ok    p408i ssh / scp / sftp / rsync word-by-word option tables, scp -D, the WSL launcher: $n22 cases (8+2 mutation rows; 44 ask; 18 allow)"
 else bad=$((bad+1)); echo "  FAIL  p408i ssh / scp / sftp / rsync word-by-word option tables, scp -D, the WSL launcher ($n22 ok): $(printf '%s\n' "$fail22" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -1812,7 +1812,7 @@ for c in allows:
 PY
 )
 n23=$(printf '%s\n' "$fail23" | grep -c '^OK ')
-if ! printf '%s\n' "$fail23" | grep -q '^BAD\|Traceback' && (( n23 == 16 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail23" && (( n23 == 16 )); then
   pass=$((pass+n23)); echo "  ok    p408j sftp -b asks, one ssh option walker: $n23 cases (2 mutation rows; 10 ask; 4 allow)"
 else bad=$((bad+1)); echo "  FAIL  p408j sftp -b asks ($n23 ok): $(printf '%s\n' "$fail23" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -1877,7 +1877,7 @@ for c in allows:
 PY
 )
 n24=$(printf '%s\n' "$fail24" | grep -c '^OK ')
-if ! printf '%s\n' "$fail24" | grep -q '^BAD\|Traceback' && (( n24 == 29 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail24" && (( n24 == 29 )); then
   pass=$((pass+n24)); echo "  ok    p408k a non-literal unit / action / refspec / subcommand word asks: $n24 cases (4 mutation rows; 17 ask; 8 allow)"
 else bad=$((bad+1)); echo "  FAIL  p408k non-literal unit / action asks ($n24 ok): $(printf '%s\n' "$fail24" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -1950,7 +1950,7 @@ for c in allows:
 PY
 )
 n25=$(printf '%s\n' "$fail25" | grep -c '^OK ')
-if ! printf '%s\n' "$fail25" | grep -q '^BAD\|Traceback' && (( n25 == 35 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail25" && (( n25 == 35 )); then
   pass=$((pass+n25)); echo "  ok    p408l a non-literal docker subcommand, sc / net stop, a non-literal userdel / groupdel / deluser name ask: $n25 cases (4 mutation rows; 20 ask; 11 allow)"
 else bad=$((bad+1)); echo "  FAIL  p408l docker / sc / net / account asks ($n25 ok): $(printf '%s\n' "$fail25" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -2040,7 +2040,7 @@ for c in allows:
 PY
 )
 n26=$(printf '%s\n' "$fail26" | grep -c '^OK ')
-if ! printf '%s\n' "$fail26" | grep -q '^BAD\|Traceback' && (( n26 == 52 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail26" && (( n26 == 52 )); then
   pass=$((pass+n26)); echo "  ok    p408m a non-literal kill pid, pkill / killall by user or non-literal pattern, net /delete asks: $n26 cases (4 mutation rows; 26 ask; 22 allow; signal 0 only tests a pid)"
 else bad=$((bad+1)); echo "  FAIL  p408m kill / pkill / net asks ($n26 ok): $(printf '%s\n' "$fail26" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -2135,7 +2135,7 @@ for c in allows:
 PY
 )
 n27=$(printf '%s\n' "$fail27" | grep -c '^OK ')
-if ! printf '%s\n' "$fail27" | grep -q '^BAD\|Traceback' && (( n27 == 58 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail27" && (( n27 == 58 )); then
   pass=$((pass+n27)); echo "  ok    p408n kill signal 0 only alone, net /delete and /active prefixes, pkill / killall wide patterns and group / session / terminal selectors ask: $n27 cases (4 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408n kill / net / pkill asks ($n27 ok): $(printf '%s\n' "$fail27" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -2171,7 +2171,7 @@ for cmd in ["command -v git", "command -V ls", "command -pv git", "X=1 command -
 PY
 )
 n12=$(printf '%s\n' "$fail12" | grep -c '^OK ')
-if ! printf '%s\n' "$fail12" | grep -q '^BAD\|Traceback' && (( n12 == 14 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail12" && (( n12 == 14 )); then
   pass=$((pass+n12)); echo "  ok    p402b command -v shortcut needs command first: $n12 cases (6 wrapper rows ask and are muted by the old window; 3 assignment / keyword rows ask and are muted by re-allowing them; 5 lookups allow)"
 else bad=$((bad+1)); echo "  FAIL  p402b command -v shortcut ($n12 ok): $(printf '%s\n' "$fail12" | grep '^BAD\|Traceback\|Error' | head -4 | tr '\n' ' ')"; fi
 
@@ -2253,7 +2253,7 @@ for c in allows:
 PY
 )
 n28=$(printf '%s\n' "$fail28" | grep -c '^OK ')
-if ! printf '%s\n' "$fail28" | grep -q '^BAD\|Traceback' && (( n28 == 37 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail28" && (( n28 == 37 )); then
   pass=$((pass+n28)); echo "  ok    p408o ssh options and -- after the host, non-literal ssh / scp / sftp option words, sftp on stdin, xargs-supplied operands: $n28 cases (4 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408o remote forms ($n28 ok): $(printf '%s\n' "$fail28" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -2345,7 +2345,7 @@ PY
 )
 n29=$(printf '%s\n' "$fail29" | grep -c '^OK ')
 echo "$fail29" | head -40 > "$tmp/fail29.txt"
-if ! printf '%s\n' "$fail29" | grep -q '^BAD\|Traceback' && (( n29 >= 25 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail29" && (( n29 >= 25 )); then
   pass=$((pass+n29)); echo "  ok    p408o2 xargs flag returned not global, first-character expansion rule, ssh / scp / sftp / rsync behind xargs ask: $n29 cases (5 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408o2 ($n29 ok): $(printf '%s\n' "$fail29" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -2487,7 +2487,7 @@ for c in allows:
 PY
 )
 n30=$(printf '%s\n' "$fail30" | grep -c '^OK ')
-if ! printf '%s\n' "$fail30" | grep -q '^BAD\|Traceback' && (( n30 == 142 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail30" && (( n30 == 142 )); then
   pass=$((pass+n30)); echo "  ok    p408p local forms: padded / signed kill pids, systemctl valued options and remote, pkill regex metacharacters and inverse selectors, killall5 / skill, wrappers, delgroup, docker globals and swarm / stack, init scripts, Windows destructive commands: $n30 cases (23 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408p local forms ($n30 ok): $(printf '%s\n' "$fail30" | grep '^BAD\|Traceback\|Error' | head -8 | tr '\n' ' ')"; fi
 
@@ -2583,7 +2583,7 @@ for c in allows:
 PY
 )
 n31=$(printf '%s\n' "$fail31" | grep -c '^OK ')
-if ! printf '%s\n' "$fail31" | grep -q '^BAD\|Traceback' && (( n31 == 56 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail31" && (( n31 == 56 )); then
   pass=$((pass+n31)); echo "  ok    p408p2 kill -0 raw-word check, systemctl -P and mutating-verb backstop, docker flag-like options, subcommand shield and destructive-pair backstop: $n31 cases (5 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408p2 ($n31 ok): $(printf '%s\n' "$fail31" | grep '^BAD\|Traceback\|Error' | head -8 | tr '\n' ' ')"; fi
 
@@ -2645,7 +2645,7 @@ for c in allows:
 PY
 )
 n32=$(printf '%s\n' "$fail32" | grep -c '^OK ')
-if ! printf '%s\n' "$fail32" | grep -q '^BAD\|Traceback' && (( n32 == 19 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail32" && (( n32 == 19 )); then
   pass=$((pass+n32)); echo "  ok    p408q docker valued global option: both readings of the next word judged, rm / rmi / kill / container, image, network rm / compose down -v backstop: $n32 cases (2 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408q ($n32 ok): $(printf '%s\n' "$fail32" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -2783,7 +2783,7 @@ for c in allows:
 PY
 )
 n33=$(printf '%s\n' "$fail33" | grep -c '^OK ')
-if ! printf '%s\n' "$fail33" | grep -q '^BAD\|Traceback' && (( n33 == 93 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail33" && (( n33 == 93 )); then
   pass=$((pass+n33)); echo "  ok    p408r unwrap forms: shell options in front of -c walked (-o / -O / bundles / --rcfile / --init-file / -c --), a variable holding several words split, strace / ltrace / firejail / fakeroot / setpriv / gosu / su-exec / arch / sg unwrapped: $n33 cases (10 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408r ($n33 ok): $(printf '%s\n' "$fail33" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -2883,7 +2883,7 @@ for c in ("'<<' rm -rf ~/proj", "'<<-' rm -rf ~/proj"):
 PY
 )
 n34=$(printf '%s\n' "$fail34" | grep -c '^OK ')
-if ! printf '%s\n' "$fail34" | grep -q '^BAD\|Traceback' && (( n34 == 54 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail34" && (( n34 == 54 )); then
   pass=$((pass+n34)); echo "  ok    p408r2 review of p408r: a quoted variable judged both ways (one word and split), shell bundle / -c - / pending-value / fish repeated -c, strace / ltrace tables and the program-value backstop, a quoted << word: $n34 cases (14 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408r2 ($n34 ok): $(printf '%s\n' "$fail34" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -2978,7 +2978,7 @@ for c in allows:
 PY
 )
 n35=$(printf '%s\n' "$fail35" | grep -c '^OK ')
-if ! printf '%s\n' "$fail35" | grep -q '^BAD\|Traceback' && (( n35 == 59 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail35" && (( n35 == 59 )); then
   pass=$((pass+n35)); echo "  ok    p408s target forms: SQL comments between keywords, podman rm/rmi/volume rm/pod rm --all, find -fprint/-fprint0/-fprintf/-fls, forced ln and chmod/chown/chgrp on system paths, scp/rsync onto system paths, controls allowed: $n35 cases (8 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408s ($n35 ok): $(printf '%s\n' "$fail35" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -3123,7 +3123,7 @@ for c in allows:
 PY
 )
 n36=$(printf '%s\n' "$fail36" | grep -c '^OK ')
-if ! printf '%s\n' "$fail36" | grep -q '^BAD\|Traceback' && (( n36 == 104 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail36" && (( n36 == 104 )); then
   pass=$((pass+n36)); echo "  ok    p408s2 parser differentials: chmod / chown / chgrp judge every positional (dash modes), rsync / scp judge every operand after the first and ask on unknown long options and URI forms, SQL comment marker beside DROP / TRUNCATE / DELETE / ALTER asks, run-time operands judged by literal prefix / expansion start / cwd, ln long options by unambiguous prefix: $n36 cases (12 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408s2 ($n36 ok): $(printf '%s\n' "$fail36" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -3215,7 +3215,7 @@ for c in allows:
 PY
 )
 n37=$(printf '%s\n' "$fail37" | grep -c '^OK ')
-if ! printf '%s\n' "$fail37" | grep -q '^BAD\|Traceback' && (( n37 == 48 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail37" && (( n37 == 48 )); then
   pass=$((pass+n37)); echo "  ok    p408s3 literal-prefix judge fails closed: brace / extglob operands, a cut prefix that is an ancestor of a system tree, remote paths that climb or start with an expansion, ln -F, rsync -M / --remote-option, unforced ln into a system tree: $n37 cases (7 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408s3 ($n37 ok): $(printf '%s\n' "$fail37" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -3294,7 +3294,7 @@ for c in ["cd /etc && ln -sf /x"]:
 PY
 )
 n38=$(printf '%s\n' "$fail38" | grep -c '^OK ')
-if ! printf '%s\n' "$fail38" | grep -q '^BAD\|Traceback' && (( n38 == 37 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail38" && (( n38 == 37 )); then
   pass=$((pass+n38)); echo "  ok    p408s4 literal-prefix ..: a .. after the cut asks (local, scratch, remote), rsync dry-run only by a real n flag or standalone --dry-run and -M / --remote-option asked before it, single-operand ln judged as ./basename: $n38 cases (4 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408s4 ($n38 ok): $(printf '%s\n' "$fail38" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -3369,7 +3369,7 @@ for c in allows:
 PY
 )
 n39=$(printf '%s\n' "$fail39" | grep -c '^OK ')
-if ! printf '%s\n' "$fail39" | grep -q '^BAD\|Traceback' && (( n39 == 26 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail39" && (( n39 == 26 )); then
   pass=$((pass+n39)); echo "  ok    p408u review of p408s: a lone ln operand judged raw (glob / brace / expansion asks), rsync dry-run only when every option parsed (+ --log-format), a glob that matches .. after the cut asks"
 else bad=$((bad+1)); echo "  FAIL  p408u ($n39 ok): $(printf '%s\n' "$fail39" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -3426,7 +3426,7 @@ for c in allows:
 PY
 )
 n40=$(printf '%s\n' "$fail40" | grep -c '^OK ')
-if ! printf '%s\n' "$fail40" | grep -q '^BAD\|Traceback' && (( n40 == 13 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail40" && (( n40 == 13 )); then
   pass=$((pass+n40)); echo "  ok    p408u2 review of p408u: a component that may be .. (bracket, class, expansion) asks, rsync judges its written values before the dry-run exemption"
 else bad=$((bad+1)); echo "  FAIL  p408u2 ($n40 ok): $(printf '%s\n' "$fail40" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -3488,7 +3488,7 @@ for c in allows:
 PY
 )
 n41=$(printf '%s\n' "$fail41" | grep -c '^OK ')
-if ! printf '%s\n' "$fail41" | grep -q '^BAD\|Traceback' && (( n41 == 18 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail41" && (( n41 == 18 )); then
   pass=$((pass+n41)); echo "  ok    p408u3 one allowlist for a path operand: a variable that may be .. asks, plain forms stay allowed"
 else bad=$((bad+1)); echo "  FAIL  p408u3 ($n41 ok): $(printf '%s\n' "$fail41" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -3548,7 +3548,7 @@ for c in allows:
 PY
 )
 n42=$(printf '%s\n' "$fail42" | grep -c '^OK ')
-if ! printf '%s\n' "$fail42" | grep -q '^BAD\|Traceback' && (( n42 == 15 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail42" && (( n42 == 15 )); then
   pass=$((pass+n42)); echo "  ok    p408u4 review of p408u3: a glob beside an expansion, a glob after a variable and a second variable ask; one variable with a literal remainder stays allowed"
 else bad=$((bad+1)); echo "  FAIL  p408u4 ($n42 ok): $(printf '%s\n' "$fail42" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 # p408t: the git system rules the release validator found silent on c0fa684f (a non-literal word before the subcommand, abbreviated long options, `git checkout <tree> .`, `-B` / `-C` branch resets, checkout-index -f, read-tree --reset, a `+` refspec or `-f` into a named ref) and the system-level programs (power, run level, pid 1, kernel control files, umount, swapoff, dmsetup, redis admin, Windows boot / shadow / robocopy mirror, rpm --nodeps). Every ask row, every allow control, and one mutation per rule (the rule removed -> its rows turn silent).
@@ -3775,7 +3775,7 @@ for c in allows:
 PY
 )
 n43=$(printf '%s\n' "$fail43" | grep -c '^OK ')
-if ! printf '%s\n' "$fail43" | grep -q '^BAD\|Traceback' && (( n43 == 186 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail43" && (( n43 == 186 )); then
   pass=$((pass+n43)); echo "  ok    p408t git system rules and system-level programs: ask rows, allow controls and one mutation per rule: $n43 cases (23 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408t ($n43 ok): $(printf '%s\n' "$fail43" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -3958,7 +3958,7 @@ for c in allows:
 PY
 )
 n44=$(printf '%s\n' "$fail44" | grep -c '^OK ')
-if ! printf '%s\n' "$fail44" | grep -q '^BAD\|Traceback' && (( n44 == 134 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail44" && (( n44 == 134 )); then
   pass=$((pass+n44)); echo "  ok    p408t2 shutdown cancel exact forms, git long-option prefix table, redis-cli unmodelled options and verb backstop, relative kernel-control targets, bundled swapoff / umount flags, power targets: $n44 cases (19 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408t2 ($n44 ok): $(printf '%s\n' "$fail44" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -4084,7 +4084,7 @@ for c in allows:
 PY
 )
 n45=$(printf '%s\n' "$fail45" | grep -c '^OK ')
-if ! printf '%s\n' "$fail45" | grep -q '^BAD\|Traceback' && (( n45 == 64 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail45" && (( n45 == 64 )); then
   pass=$((pass+n45)); echo "  ok    p408t3 kernel-control targets by literal prefix, git update-ref --stdin and the derived long-option table check, unknown-cwd cd / relative component asks: $n45 cases (9 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408t3 ($n45 ok): $(printf '%s\n' "$fail45" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -4156,7 +4156,7 @@ for c in allows:
 PY
 )
 n46=$(printf '%s\n' "$fail46" | grep -c '^OK ')
-if ! printf '%s\n' "$fail46" | grep -q '^BAD\|Traceback' && (( n46 == 28 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail46" && (( n46 == 28 )); then
   pass=$((pass+n46)); echo "  ok    p408t4 runtime kernel-control targets: empty prefix, traversal after the prefix, unknown-cwd gate parity: $n46 cases (mutation rows: p408t6)"
 else bad=$((bad+1)); echo "  FAIL  p408t4 ($n46 ok): $(printf '%s\n' "$fail46" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -4229,7 +4229,7 @@ for cwd, c in allows:
 PY
 )
 n47=$(printf '%s\n' "$fail47" | grep -c '^OK ')
-if ! printf '%s\n' "$fail47" | grep -q '^BAD\|Traceback' && (( n47 == 35 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail47" && (( n47 == 35 )); then
   pass=$((pass+n47)); echo "  ok    p408t5 blunt kernel-control redirect target rule: plain forms only, operator / substitution / brace / dots components ask, known kernel cwd: $n47 cases (mutation rows: p408t6)"
 else bad=$((bad+1)); echo "  FAIL  p408t5 ($n47 ok): $(printf '%s\n' "$fail47" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -4331,7 +4331,7 @@ for cwd, c in allows:
 PY
 )
 n48=$(printf '%s\n' "$fail48" | grep -c '^OK ')
-if ! printf '%s\n' "$fail48" | grep -q '^BAD\|Traceback' && (( n48 == 65 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail48" && (( n48 == 65 )); then
   pass=$((pass+n48)); echo "  ok    p408t6 blunt allowlist for a run-time >> target: bare variable or safe literal prefix + literal / plain-variable components, tilde / glob / operator / mixed ask: $n48 cases (10 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408t6 ($n48 ok): $(printf '%s\n' "$fail48" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -4529,7 +4529,7 @@ for c in allows:
 PY
 )
 n49=$(printf '%s\n' "$fail49" | grep -c '^OK ')
-if ! printf '%s\n' "$fail49" | grep -q '^BAD\|Traceback' && (( n49 == 136 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail49" && (( n49 == 136 )); then
   pass=$((pass+n49)); echo "  ok    p408v one rule for both allowlists: a second variable, a run-time-assigned variable and an export / declare / readonly / local literal: $n49 cases"
 else bad=$((bad+1)); echo "  FAIL  p408v ($n49 ok): $(printf '%s\n' "$fail49" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
@@ -4636,7 +4636,7 @@ for c in allows:
 PY
 )
 n50=$(printf '%s\n' "$fail50" | grep -c '^OK ')
-if ! printf '%s\n' "$fail50" | grep -q '^BAD\|Traceback' && (( n50 == 60 )); then
+if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 60 )); then
   pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (14 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408z ($n50 ok): $(printf '%s\n' "$fail50" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
