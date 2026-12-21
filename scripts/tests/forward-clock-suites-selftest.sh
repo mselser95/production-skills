@@ -35,7 +35,7 @@ chk="$here/../forward-clock-check.sh"
 printf '%s\n' '[[ "$(date +%s)" -lt $(( $(/bin/date +%s) + 100 * 86400 )) ]] || { echo "FAIL time bomb"; exit 1; }' >"$tmp/bomb.sh"
 printf '%s\n' "$tmp/bomb.sh" >"$tmp/bomb.list"
 mutant() { # name old new : the mutated copy must accept (rc 0) the bomb that the real gate refuses (rc 1)
-  local m="$tmp/mut-$1.sh" real=0 mut=0
+  local d="$tmp/m-$1" real=0 mut=0 rc; local m="$d/scripts/mut.sh"; mkdir -p "$d/scripts"  # inside its own fixture root: dirname/.. is $d, never a shared temp dir
   if ! OLD="$2" NEW="$3" SRC="$chk" OUT="$m" python3 -I -c '
 import os,sys
 s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
@@ -43,8 +43,8 @@ if s.count(o)!=1: sys.exit(3)
 open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$chk" "$m"; then
     echo "FAIL [mutation $1]: anchor not found exactly once (or the mutant is identical to the original)"; bad=1; return 0
   fi
-  bash "$chk" --days 365 --suites "$tmp/bomb.list" >/dev/null 2>&1 || real=1
-  bash "$m" --days 365 --suites "$tmp/bomb.list" >/dev/null 2>&1 && mut=1
+  bash "$chk" --days 365 --suites "$tmp/bomb.list" >/dev/null 2>&1; rc=$?; [[ $rc -eq 1 ]] && real=1
+  bash "$m" --days 365 --suites "$tmp/bomb.list" >/dev/null 2>&1; rc=$?; [[ $rc -eq 0 ]] && mut=1  # exact rc: a crashed mutant (rc 2, 127) is not RED
   if [[ $real -eq 1 && $mut -eq 1 ]]; then echo "MUTATION-RED: $1"; else echo "FAIL [mutation $1 not RED] (real refuses=$real, mutant accepts=$mut)"; bad=1; fi
 }
 # 1. the flipped verdict no longer counted -> a time bomb is reported but the gate stays green
