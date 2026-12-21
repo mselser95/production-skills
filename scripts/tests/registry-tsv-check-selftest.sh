@@ -63,6 +63,30 @@ mk; printf '#optional-watch\tscripts/.later\n@gate\tg\tscripts/.other\tMakefile\
 expect "optional-watch: a marker covers only its exact value" 1 "pathspec matches nothing: 'scripts/.other'"
 mk; : > "$T/r/scripts/.later"; printf '#optional-watch\tscripts/.later\n@gate\tg\tscripts/.later\n' > "$T/r/benchmarks/prepush-extra-inputs.tsv"
 expect "optional-watch: a marker whose file now exists is stale and FAILs" 1 "drop the marker"
+# p425/p405 registries (arrive from other branches): SPEC entries are checked when the file is present, silently absent otherwise
+mk; expect "gate-hygiene-ratchet/pinned-tool-allow absent: the gate does not fail on absence" 0 "0 failure(s)"
+mk; printf '# c\nMakefile\tGREPQ-UNDER-PIPEFAIL\td55239c0f65f\tpre-existing\n' > "$T/r/benchmarks/gate-hygiene-ratchet.tsv"
+expect "gate-hygiene-ratchet: a clean row is ok" 0 "0 failure(s)"
+mk; printf 'Makefile\tGREPQ-UNDER-PIPEFAIL\td55239c0f65f\tr\n' > "$T/r/benchmarks/gate-hygiene-ratchet.tsv"
+printf 'Makefile\tGREPQ-UNDER-PIPEFAIL\tD55239C0F65F\tr\n' >> "$T/r/benchmarks/gate-hygiene-ratchet.tsv"
+expect "gate-hygiene-ratchet: a malformed hash FAILs with file:line" 1 "FAIL benchmarks/gate-hygiene-ratchet.tsv:2: column 3: not 12 lowercase hex chars"
+mk; printf 'Makefile\tGREPQ-UNDER-PIPEFAIL\td55239c0f65f\n' > "$T/r/benchmarks/gate-hygiene-ratchet.tsv"
+expect "gate-hygiene-ratchet: three columns FAIL naming the count" 1 "benchmarks/gate-hygiene-ratchet.tsv:1: 3 column(s), expected 4"
+mk; printf 'scripts/gone.sh\tGREPQ-UNDER-PIPEFAIL\td55239c0f65f\tr\n' > "$T/r/benchmarks/gate-hygiene-ratchet.tsv"
+expect "gate-hygiene-ratchet: a file that does not exist FAILs" 1 "path does not exist: 'scripts/gone.sh'"
+mk; printf '# c\nMakefile\tshellcheck\treason\nMakefile\tshellcheck\treason\t13\t2\t8e047ac46b48\nMakefile\tgitleaks\treason\t13\t\t\n' > "$T/r/benchmarks/pinned-tool-allow.tsv"
+expect "pinned-tool-allow: 3-, 6- and empty-optional-cell rows are ok" 0 "0 failure(s)"
+mk; printf 'Makefile\tshellcheck\treason\n' > "$T/r/benchmarks/pinned-tool-allow.tsv"
+printf 'Makefile\tshellcheck\treason\t13\t2\tnothex\n' >> "$T/r/benchmarks/pinned-tool-allow.tsv"
+expect "pinned-tool-allow: a bad code hash FAILs with file:line" 1 "FAIL benchmarks/pinned-tool-allow.tsv:2: column 6: not 12 lowercase hex chars"
+mk; printf 'Makefile\tshellcheck\treason\tmany\n' > "$T/r/benchmarks/pinned-tool-allow.tsv"
+expect "pinned-tool-allow: a non-integer count FAILs" 1 "benchmarks/pinned-tool-allow.tsv:1: column 4: not a non-negative integer"
+mk; printf 'Makefile\tshellcheck\t\n' > "$T/r/benchmarks/pinned-tool-allow.tsv"
+expect "pinned-tool-allow: an empty reason FAILs" 1 "column 3: empty reason"
+mk; printf 'Makefile\tshellcheck\n' > "$T/r/benchmarks/pinned-tool-allow.tsv"
+expect "pinned-tool-allow: two columns FAIL naming the count" 1 "2 column(s), expected 3..6"
+mk; printf 'Makefile\tshellcheck\tr\t1\t1\t8e047ac46b48\textra\n' > "$T/r/benchmarks/pinned-tool-allow.tsv"
+expect "pinned-tool-allow: a seventh column FAILs" 1 "7 column(s), expected 3..6"
 mk; : > "$T/r/benchmarks/empty-dir-probe.txt"; rm -rf "$T/r/benchmarks"
 expect "no benchmarks/*.tsv at all is rc 2, never a pass" 2 "nothing was checked"
 rc=$(python3 -I -B "$chk" >"$T/o" 2>&1; echo $?)
@@ -79,6 +103,12 @@ else
   if cmp -s "$chk" "$T/mut2.py"; then fail "mutation 2: the sed matched nothing"; else
     mk; printf '#optional-watch\tscripts/.later\n@gate\tg\tscripts/.other\tMakefile\n' > "$T/r/benchmarks/prepush-extra-inputs.tsv"
     CHK="$T/mut2.py" expect "mutation: a marker honoured for every value lets an unmarked missing watch pass (RED)" 0 "0 failure(s)"
+  fi
+  # MUTATION 3: the hash column unchecked -> the malformed-hash case must go RED
+  sed 's|^    if kind == "hex12":|    if kind == "hex12" and False:|' "$chk" > "$T/mut3.py"
+  if cmp -s "$chk" "$T/mut3.py"; then fail "mutation 3: the sed matched nothing"; else
+    mk; printf 'Makefile\tGREPQ-UNDER-PIPEFAIL\tnothex\tr\n' > "$T/r/benchmarks/gate-hygiene-ratchet.tsv"
+    CHK="$T/mut3.py" expect "mutation: with the hash check skipped a malformed ratchet hash passes (RED)" 0 "0 failure(s)"
   fi
 fi
 echo "$ok ok, $bad failed"; [[ $bad -eq 0 ]]

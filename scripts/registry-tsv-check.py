@@ -47,6 +47,11 @@ SPEC = {
     "skill-audit-ledger.tsv": dict(cols=6, kinds=["any"] * 6),
     "zizmor-baseline.tsv": dict(cols=5, kinds=["any"] * 5),
     "zizmor-online-baseline.tsv": dict(cols=5, kinds=["any"] * 5),
+    # Arrive from other branches (p425, p405); a file that is absent is simply not discovered by the glob, so no gate failure on absence.
+    # gate-hygiene-ratchet.tsv: file<TAB>RULE<TAB>hash<TAB>reason (gate-hygiene-fitness.sh: 4 columns, hash = 12 hex, `#` comments).
+    "gate-hygiene-ratchet.tsv": dict(cols=4, kinds=["path", "word", "hex12", "nonempty"]),
+    # pinned-tool-allow.tsv: file, tool, reason[, count[, code-line cap[, 12-hex code hash]]] (pinned-tool-lint.sh; empty optional cells allowed).
+    "pinned-tool-allow.tsv": dict(cols=(3, 6), kinds=["path", "word", "nonempty", "optint", "optint", "opthex12"]),
     "registry-tsv-debt.tsv": dict(cols=3, kinds=["any", "any", "any"]),
 }
 NOT_PATH = re.compile(r"^(\.|@git|@warm-go|@owner|@refs|\*|tool:.*|probe:.*)$")
@@ -97,6 +102,16 @@ def check_value(kind, v, T):
         return None if NUM.match(v) else "not a number: %r" % v
     if kind == "int":
         return None if INT.match(v) else "not a non-negative integer: %r" % v
+    if kind == "word":
+        return None if v.strip() and not re.search(r"\s", v) else "empty or space-bearing token: %r" % v
+    if kind == "nonempty":
+        return None if v.strip() else "empty reason"
+    if kind == "hex12":
+        return None if re.match(r"^[0-9a-f]{12}$", v) else "not 12 lowercase hex chars: %r" % v
+    if kind == "opthex12":
+        return None if not v.strip() or re.match(r"^[0-9a-f]{12}$", v) else "not 12 lowercase hex chars: %r" % v
+    if kind == "optint":
+        return None if not v.strip() or INT.match(v) else "not a non-negative integer: %r" % v
     if kind == "nums":
         return None if v and all(NUM.match(x) for x in v.split(",")) else "not a comma list of numbers: %r" % v
     if kind == "path":
