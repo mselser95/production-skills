@@ -2640,6 +2640,244 @@ if ! printf '%s\n' "$fail32" | grep -q '^BAD\|Traceback' && (( n32 == 19 )); the
   pass=$((pass+n32)); echo "  ok    p408q docker valued global option: both readings of the next word judged, rm / rmi / kill / container, image, network rm / compose down -v backstop: $n32 cases (2 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408q ($n32 ok): $(printf '%s\n' "$fail32" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
+# p408r: release-validator findings, silent on c0fa684f. (1) a shell option in front of -c hid the payload (`bash -o pipefail -c 'rm -rf ~/proj'`, `-eo pipefail`, `-O extglob`, `+o history`, `--rcfile x`, `--init-file x`, `-c -- 'CMD'`): the options are WALKED now
+# (shell_payloads: valued -o / -O / --rcfile / --init-file, bundles read letter by letter) and one the walker does not know asks. (2) `r="rm -rf"; $r ~/proj`: a variable that is a whole word and holds several words is split before the command is judged.
+# (3) wrappers that run a command: strace / ltrace, firejail, fakeroot, setpriv, gosu, su-exec, arch, and `sg GROUP -c CMD`; an option outside a table asks, a read-only inner command stays allowed.
+fail33=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg33_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg33_m%d" % k[0])
+# (mutation, rows that must turn SILENT, rows that must turn ASK)
+muts = [
+    ([('pending.append(sh == "fish" and ch == "C")', 'pass')], ["bash -o pipefail -c 'rm -rf ~/proj'", "bash -eo pipefail -c 'rm -rf ~/proj'", "bash -O extglob -c 'rm -rf ~/proj'"], []),
+    ([('                pays.append(argv[i + 1])\n            break', '                pass\n            break')], ["bash -c -- 'rm -rf ~/proj'", "sh -c -- 'rm -rf ~/proj'"], []),
+    ([('                    else:\n                        return pays, bad(a)\n            i += 1', '                    else:\n                        pass\n            i += 1')], ["bash -z -c ls"], []),
+    ([('                else:\n                    return pays, bad(a)\n            else:', '                else:\n                    pass\n            else:')], ["bash --zzz -c 'ls'"], []),
+    ([('if v is not None and v.split() != [v]:', 'if False:')], ['r="rm -rf"; $r ~/proj', 'r="rm -rf"; $r /var/lib/x'], []),
+    ([('elif b in ("strace", "ltrace", "firejail"', 'elif b in ("zzz", "ltrace", "firejail"')], ["strace -o x rm -rf /var/lib/x", "strace -f -e trace=open rm -rf /var/lib/x"], []),
+    ([('elif b in ("strace", "ltrace", "firejail", "fakeroot", "setpriv", "gosu", "su-exec", "arch")', 'elif b in ("strace", "ltrace", "zzz", "zzz", "zzz", "zzz", "zzz", "zzz")')], ["firejail rm -rf /var/lib/x", "fakeroot rm -rf /var/lib/x", "setpriv --reuid 0 rm -rf /var/lib/x", "gosu user rm -rf /var/lib/x", "su-exec user rm -rf /var/lib/x", "arch -arm64 rm -rf /var/lib/x"], []),
+    ([('elif base(t) in ("sg", "newgrp") and k + 1 < len(argv):', 'elif False:')], ["sg root -c 'rm -rf ~/proj'", "sg root rm -rf /var/lib/x"], []),
+    ([('    if w in sp.get("sw", ()):', '    if False:')], [], ["arch -arm64 ls", "arch -arm64 make test"]),
+    ([('        if sp.get("lany"):', '        if False:')], [], ["firejail --private --net=none ls"]),
+    ([('            if b in ("gosu", "su-exec") and not inexact:\n                i += 1', '            if b in ("gosu", "su-exec") and not inexact:\n                i += 0')], ["gosu user rm -rf /var/lib/x"], []),
+]
+for pairs, silent, asked in muts:
+    m = mutant(*pairs)
+    n = sum(1 for c in silent if m.decide(c, P) is None) + sum(1 for c in asked if m.decide(c, P) is not None)
+    print("%s mutation %s turns %d row(s)" % ("OK" if n else "BAD", pairs[0][0][:40], n))
+asks = r"""
+bash -o pipefail -c 'rm -rf ~/proj'
+bash -eo pipefail -c 'rm -rf ~/proj'
+bash -e -o pipefail -c 'rm -rf ~/proj'
+sh -o errexit -c 'rm -rf ~/proj'
+zsh -o err_exit -c 'rm -rf ~/proj'
+bash -O extglob -c 'rm -rf ~/proj'
+bash +o history -c 'rm -rf ~/proj'
+bash --rcfile x -c 'rm -rf ~/proj'
+bash --init-file x -c 'rm -rf ~/proj'
+env bash -o pipefail -c 'rm -rf ~/proj'
+xargs bash -o pipefail -c 'rm -rf ~/proj'
+bash -c -- 'rm -rf ~/proj'
+sh -c -- 'rm -rf ~/proj'
+bash -euo pipefail -c 'rm -rf ~/proj'
+bash --norc -o pipefail -c 'rm -rf ~/proj'
+bash --zzz -c 'ls'
+r="rm -rf"; $r ~/proj
+c=rm; $c -rf ~/proj
+r="rm -rf"; $r /var/lib/x
+$r ~/proj
+r=$(foo); $r x
+r="ls -la"; $r ~/proj; rm -rf ~/proj
+strace -o x rm -rf /var/lib/x
+strace -f -e trace=open rm -rf /var/lib/x
+ltrace -o x rm -rf /var/lib/x
+sg root -c 'rm -rf ~/proj'
+firejail rm -rf /var/lib/x
+fakeroot rm -rf /var/lib/x
+setpriv --reuid 0 rm -rf /var/lib/x
+gosu user rm -rf /var/lib/x
+su-exec user rm -rf /var/lib/x
+arch -arm64 rm -rf /var/lib/x
+caffeinate rm -rf /var/lib/x
+time rm -rf /var/lib/x
+stdbuf -oL rm -rf /var/lib/x
+ionice -c3 rm -rf /var/lib/x
+taskset 0x1 rm -rf /var/lib/x
+taskset -c 0 rm -rf /var/lib/x
+chrt -f 10 rm -rf /var/lib/x
+doas rm -rf /var/lib/x
+doas -u root rm -rf /var/lib/x
+strace --weird rm -rf /var/lib/x
+bash -c -e 'rm -rf ~/proj'
+bash -ec -- 'rm -rf ~/proj'
+bash -o pipefail -o errexit -c 'rm -rf ~/proj'
+sudo -u x bash -o pipefail -c 'rm -rf ~/proj'
+docker exec c bash -o pipefail -c 'rm -rf /var/lib/x'
+strace -o x bash -o pipefail -c 'rm -rf ~/proj'
+sg root rm -rf /var/lib/x
+sg root -c 'rm -rf ~/proj'
+firejail --private --net=none rm -rf /var/lib/x
+arch -arch arm64e rm -rf /var/lib/x
+gosu user:grp rm -rf /var/lib/x
+strace -ff -tt -o out.txt rm -rf /var/lib/x
+time -p rm -rf /var/lib/x
+r='sudo rm -rf'; ${r} /var/lib/x
+fish -C 'rm -rf ~/proj' -c ls
+fish --command='rm -rf ~/proj'
+""".strip().split("\n")
+allows = r"""
+bash -o pipefail -c 'ls'
+bash -eo pipefail -c 'echo hi'
+bash -c -- 'ls'
+bash -e -c 'ls'
+bash -c 'ls'
+r="ls -la"; $r ~/proj
+r="ls"; $r
+strace -c ls
+time make
+arch -arm64 ls
+caffeinate ls
+gosu user ls
+fakeroot ls
+bash -o pipefail script.sh
+bash -x script.sh arg
+bash -c 'echo hi' -- x
+sg root ls
+gosu user ls
+time -p make
+fish -c 'echo hi'
+strace -o x ls
+arch
+arch -arm64 make test
+msg="hello world"; echo $msg
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n33=$(printf '%s\n' "$fail33" | grep -c '^OK ')
+if ! printf '%s\n' "$fail33" | grep -q '^BAD\|Traceback' && (( n33 == 93 )); then
+  pass=$((pass+n33)); echo "  ok    p408r unwrap forms: shell options in front of -c walked (-o / -O / bundles / --rcfile / --init-file / -c --), a variable holding several words split, strace / ltrace / firejail / fakeroot / setpriv / gosu / su-exec / arch / sg unwrapped: $n33 cases (11 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408r ($n33 ok): $(printf '%s\n' "$fail33" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
+# p408r2: review of aacf7b9b. Real control regressions (ASK on c0fa684f, silent on aacf7b9b): a QUOTED variable holding several words was split like a bare one (`p='rm -rf /var/lib/x'; bash -c "$p"` is ONE -c string; `trap "$p" EXIT`; `time -o "$f" ...`), and
+# a quoted `'<<' rm -rf ~/proj` lost `rm` as a "heredoc delimiter". Also fixed (silent on both): `bash -c - 'CMD'` (`-` ends the options like `--`), a shell bundle with a valued letter that is not last (`bash -oc pipefail 'CMD'`; zsh / ksh / fish take the rest as
+# the value), a pending value that starts with `-`, fish -c / -C / --init-command repeated, the strace / ltrace tables (`--kill-on-exit`, `--secontext`, ltrace `-b` are not valued), and a tracer option whose value is itself a program the guard checks.
+# A variable inside double quotes is judged BOTH ways (one word, and split); one that never is, split; the guard asks if either reading asks, and a program name that holds whitespace because a variable brought it in asks.
+fail34=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg34_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg34_m%d" % k[0])
+# (mutation, rows that must turn SILENT, rows that must turn ASK)
+muts = [
+    ([('may_whole = any(n in quoted for n in names)', 'may_whole = False')], ["p='rm -rf /var/lib/x'; bash -c \"$p\"", "p='rm -rf /var/lib/x'; trap \"$p\" EXIT", "f='a b'; time -o \"$f\" rm -rf ~/proj"], []),
+    ([('if w0 in introduced:', 'if False:')], ['r="ls -la"; "$r" ~/proj'], []),
+    ([('        else:  # bash / sh: a valued letter that is not last (`-oc`): which word is the value is not told, ask\n                            return pays, bad(a)', '        else:\n                            pass')], ["bash -oc pipefail 'rm -rf ~/proj'", "sh -oc pipefail 'rm -rf ~/proj'"], []),
+    ([('elif sh in _SHELL_ATTACHED and "c" not in rest[n + 1:]:', 'elif False:')], [], ["zsh -oerr_exit -c 'ls'", "ksh -oerrexit -c 'ls'"]),
+    ([('            if a.startswith("-"):  # p408r2: a pending value', '            if False:  # p408r2: a pending value')], ["bash -o -c 'rm -rf ~/proj'", "bash --rcfile -c 'rm -rf ~/proj'"], []),
+    ([('if a in ("--", "-"):', 'if a == "--":')], ["bash -c - 'rm -rf ~/proj'", "sh -c - 'rm -rf ~/proj'"], []),
+    ([('"quiet", "silent", "kill-on-exit",', '"quiet", "silent",')], [], ["strace --kill-on-exit ls"]),
+    ([('lo={"secontext", ', 'lo={')], [], ["strace --secontext ls"]),
+    ([('sf="bcCdfhiLrStTV"', 'sf="cCdfhiLrStTV"')], [], ["ltrace -b ls"]),
+    ([('return name in _TRACERS and i + 1 < len(seg) and base(seg[i + 1]) in _VALUE_PROGRAMS', 'return False')], ["strace -o rm ls", "strace -e rm ls"], []),
+    ([('nxt in delims or nxt[:1] == "-" and nxt[1:] in delims', 'True')], ["'<<' rm -rf ~/proj", "'<<-' rm -rf ~/proj"], []),
+    ([('nxt in delims or nxt[:1] == "-" and nxt[1:] in delims', 'False')], [], ["bash <<-EOF\necho ok\nEOF"]),
+    ([('if sh == "fish" and ch in "cC" and a[0] == "-":', 'if False:')], ["fish -c 'x' -C 'rm -rf ~/proj'", "fish -c 'x' --init-command 'rm -rf ~/proj'"], []),
+    ([('if c_seen and sh != "fish":', 'if c_seen:')], [], ["fish -c 'echo $argv' 'rm -rf ~/proj'"]),
+]
+for pairs, silent, asked in muts:
+    m = mutant(*pairs)
+    n = sum(1 for c in silent if m.decide(c, P) is None) + sum(1 for c in asked if m.decide(c, P) is not None)
+    print("%s mutation %s turns %d row(s)" % ("OK" if n == len(silent) + len(asked) else "BAD", pairs[0][0][:40].replace("\n", " "), n))
+asks = r"""
+p='rm -rf /var/lib/x'; bash -c "$p"
+p='rm -rf ~/proj'; sh -c "$p"
+p='rm -rf /var/lib/x'; trap "$p" EXIT
+f='a b'; time -o "$f" rm -rf ~/proj
+r="rm -rf"; ${r} ~/proj
+r="rm -rf"; "$r" ~/proj
+r="ls -la"; "$r" ~/proj
+q="rm -rf"; r="$q"; $r ~/proj
+bash -oc pipefail 'rm -rf ~/proj'
+sh -oc pipefail 'rm -rf ~/proj'
+bash -Oc extglob 'rm -rf ~/proj'
+bash -o -c 'rm -rf ~/proj'
+bash --rcfile -c 'rm -rf ~/proj'
+bash -c - 'rm -rf ~/proj'
+sh -c - 'rm -rf ~/proj'
+fish -C 'rm -rf ~/proj' -c true
+fish -c 'x' -C 'rm -rf ~/proj'
+fish -c 'x' --init-command 'rm -rf ~/proj'
+fish -c 'echo' --init-command='rm -rf ~/proj'
+strace --kill-on-exit rm -rf /var/lib/x
+strace --secontext rm -rf /var/lib/x
+ltrace -b rm -rf /var/lib/x
+strace -o rm ls
+strace -e rm ls
+"""
+allows = r"""
+r="ls -la"; $r ~/proj
+msg="hello world"; echo "$msg"
+p='ls -la'; bash -c "$p"
+p='ls -la'; trap "$p" EXIT
+bash -c - 'ls'
+zsh -oerr_exit -c 'ls'
+strace --kill-on-exit ls
+strace --secontext ls
+ltrace -b ls
+strace -o out.txt ls
+fish -c 'x' -C 'ls'
+echo '<<' rm
+"""
+for c in asks.strip().split("\n"):
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows.strip().split("\n"):
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+for c in ("fish -c 'echo $argv' 'rm -rf ~/proj'", "bash <<-EOF\necho ok\nEOF"):
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c.replace("\n", " ")))
+for c in ("'<<' rm -rf ~/proj", "'<<-' rm -rf ~/proj"):
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+PY
+)
+n34=$(printf '%s\n' "$fail34" | grep -c '^OK ')
+if ! printf '%s\n' "$fail34" | grep -q '^BAD\|Traceback' && (( n34 == 54 )); then
+  pass=$((pass+n34)); echo "  ok    p408r2 review of p408r: a quoted variable judged both ways (one word and split), shell bundle / -c - / pending-value / fish repeated -c, strace / ltrace tables and the program-value backstop, a quoted << word: $n34 cases (14 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408r2 ($n34 ok): $(printf '%s\n' "$fail34" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
 echo "destructive-guard selftest: ok -- $pass case(s)"
