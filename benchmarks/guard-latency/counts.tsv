@@ -1,7 +1,7 @@
 # guard-latency work-count ratchet (no wall clock): guard-file Python calls + regex calls per decide().
 # Rewritten only by counts.py --record --reason; `--check` fails on a rise or a stale (lowered) value.
-# reason: baseline at guard tip e717173e (p477: first record)
+# reason: guard p503 884c87a6: dq_vars memo (linear segmentation) + eval env gate
 # guard: destructive-guard.py
-rows	8643
-total	4504225
-worst	35876	7dc9ce6cd229
+rows	8663
+total	4504264
+worst	34933	7dc9ce6cd229
