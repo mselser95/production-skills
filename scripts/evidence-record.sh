@@ -275,6 +275,7 @@ GATES=(
   "tool-pins-fresh|python3 -I -B scripts/tool-pins-check.py"
   "pinned-tool-lint|bash scripts/pinned-tool-lint.sh"
   "mutation-trend|bash scripts/mutation-baseline.sh"
+  "mutation-coverage|bash scripts/mutation-coverage-check.sh"
   "ratified-invariants|make --no-print-directory invariants"
   "probe-selftests|make --no-print-directory selftests"
   "tcb-integrity|bash install.sh --verify"
