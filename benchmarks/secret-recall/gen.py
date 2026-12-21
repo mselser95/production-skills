@@ -61,11 +61,18 @@ def pdf(text):
     return out.encode("latin-1")
 
 
+def _zi(name):
+    """fixed member timestamp: ZipFile.writestr(str) stamps the wall clock, so two runs would differ"""
+    zi = zipfile.ZipInfo(name, (2020, 1, 1, 0, 0, 0))
+    zi.compress_type = zipfile.ZIP_DEFLATED
+    return zi
+
+
 def ooxml(member, xml_wrap, text):
     b = io.BytesIO()
     with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
-        z.writestr(member, xml_wrap % text)
+        z.writestr(_zi("[Content_Types].xml"), '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>')
+        z.writestr(_zi(member), xml_wrap % text)
     return b.getvalue()
 
 
