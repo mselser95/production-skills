@@ -447,6 +447,11 @@ try ghnew ch_gh_new
 check "gate-hygiene: a new grep -q under pipefail outside the old explicit paths (_shared/lib): push BLOCKED by gate-hygiene, command has no paths" "1 yes yes" "$(rc ghnew) $(has "$T/out.ghnew" 'FAIL  gate-hygiene') $(has "$T/out.ghnew" 'reproduce: bash prod-new/template/scripts/gate-hygiene-fitness.sh')"   # MUT:ghexplicit
 try ghrat ch_gh_ratcheted
 check "gate-hygiene control: the same hit held by a ratchet row: allowed, gate-hygiene and hygiene-grepq both ran and passed" "0 yes yes" "$(rc ghrat) $(has "$T/out.ghrat" 'ok    gate-hygiene') $(has "$T/out.ghrat" 'ok    hygiene-grepq')"
+# ---- hygiene-grepq takes the changed files as ARGUMENTS: a name holding `&`, `$(...)` and a quote is data, never part of the command ----
+# provenance: candidate; ttl: 2027-03-21; pinning: false
+ch_hq_name() { mkdir -p _shared/hq; printf '#!/usr/bin/env bash\nset -euo pipefail\necho x | grep -q x\n' > '_shared/hq/a&b$(touch PWNED)'"'"'q.sh'; }
+try hqname ch_hq_name
+check "a changed .sh named with & \$(touch PWNED) and a quote: hygiene-grepq runs on that exact file, flags its hit, and PWNED never appears" "1 yes yes no" "$(rc hqname) $(has "$T/out.hqname" 'FAIL  hygiene-grepq') $(has "$T/out.hqname" "a&b\$(touch PWNED)'q.sh:3") $([ -e PWNED ] || [ -e _shared/hq/PWNED ] && echo yes || echo no)"   # MUT:hqsubst
 cd "$root" || exit 2
 
 echo "$((CASES-FAILED)) ok, $FAILED failed"

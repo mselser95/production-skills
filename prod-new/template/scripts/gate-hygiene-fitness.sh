@@ -287,7 +287,9 @@ scan_line() { # f n line unquoted -- the rules, unchanged, on one candidate line
 
   if [[ "$line" == *=* && "$line" =~ $prefix_assign ]]; then
     var="${BASH_REMATCH[1]}"; rest="${BASH_REMATCH[2]}"
-    if [[ "$rest" == *"\$$var"* || "$rest" == *"\${$var}"* ]]; then
+    # name-exact: `$cid` is not a use of `cid` inside `$cidd`; the name ends at a non-identifier char or is written `${cid}`
+    ref_re="\\\$${var}([^A-Za-z0-9_]|\$)"
+    if [[ "$rest" =~ $ref_re || "$rest" == *"\${$var}"* ]]; then
       report "$f" "$n" "PREFIX-ASSIGN-EXPAND" "\$$var expands BEFORE the assignment applies; use: export $var=...; cmd"
     fi
   fi

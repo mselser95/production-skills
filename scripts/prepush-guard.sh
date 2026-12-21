@@ -205,8 +205,7 @@ fi
 # on a Mac it is silent for GREPQ-UNDER-PIPEFAIL; CI (GNU grep) flags it. scripts/prepush-hygiene.sh is that one rule, portably (awk), and runs here too.
 if [[ -s "$T/sc.files" && -f scripts/prepush-hygiene.sh ]]; then
   # a hit the ratchet holds (file, rule, hash of the trimmed line: benchmarks/gate-hygiene-ratchet.tsv) passes here as in gate-hygiene; any other hit in a changed file fails.
-  HYGQ='bash scripts/prepush-hygiene.sh FILES 2>/dev/null | { bad=0; while IFS= read -r l; do [[ -n "$l" ]] || continue; f=${l%%:*}; t=${l#*: GREPQ-UNDER-PIPEFAIL: }; t=${t#"${t%%[![:space:]]*}"}; h=$(printf "%s\n" "$t" | git hash-object --stdin | cut -c1-12); r=$(awk -F"\t" -v f="$f" -v h="$h" "\$1==f && \$2==\"GREPQ-UNDER-PIPEFAIL\" && \$3==h {print 1; exit}" benchmarks/gate-hygiene-ratchet.tsv 2>/dev/null || true); [[ -n "$r" ]] && continue; echo "$l"; bad=1; done; exit $bad; }'
-  job hygiene-grepq "${HYGQ//FILES/${scfiles# }}"
+  job hygiene-grepq "bash scripts/prepush-hygiene.sh ${scfiles# } --ratchet"
 fi
 # MODE: the default scope (every tracked *.sh) judged against benchmarks/gate-hygiene-ratchet.tsv, the same as evidence-record's gate-hygiene. NOT changed-files-only:
 # the ratchet's stale-row check is global (a deleted or fixed file leaves a stale row), and explicit paths skip the ratchet and miss files outside them (~5 s CPU).

@@ -312,6 +312,10 @@ c_prefilter_bash_n() { gate_run "$1" "$H${nl}$BN"
   (( g_rc == 1 )) && grep -qF 'fixture.sh:3  BASH-N-AS-VALIDATION' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
 c_prefilter_prefix_assign() { gate_run "$1" "$H${nl}"'FOO=1 cmd $FOO/x'
   (( g_rc == 1 )) && grep -qF 'fixture.sh:3  PREFIX-ASSIGN-EXPAND' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
+c_prefix_assign_name_exact() { gate_run "$1" "$H${nl}"'cid=1 cmd $cidd/x'
+  (( g_rc == 0 )) || { echo "rc=$g_rc: $g_out"; return 1; }
+  gate_run "$1" "$H${nl}"'cid=1 cmd $cid/x'
+  (( g_rc == 1 )) && grep -qF 'fixture.sh:3  PREFIX-ASSIGN-EXPAND' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
 c_set_e_read_for_the_file() { gate_run "$1" "grep a f"
   (( g_rc == 0 )) || { echo "rc=$g_rc: $g_out"; return 1; }
   gate_run "$1" "set -e${nl}grep a f"
@@ -437,6 +441,8 @@ expect_red stale_ratchet_row_fails stale_rows_ignored 'if (( stale || ratchet_ba
 expect_red ratchet_survives_line_shift key_is_line_number 'key="$1"$'"'"'\t'"'"'"$2"$'"'"'\t'"'"'"$(line_hash "$3")"' 'key="$1"$'"'"'\t'"'"'"$2"$'"'"'\t'"'"'"$(line_hash "$n")"'
 # the ratchet applied to an explicit scan too
 expect_red explicit_scan_ignores_ratchet explicit_scan_loads_ratchet 'if (( default_scope )) && [[ -r "$ratchet_file" ]]; then' 'if [[ -r "$ratchet_file" ]]; then'
+# the name matched as a substring again: `$cidd` is reported as a use of `cid`
+expect_red prefix_assign_name_exact prefix_assign_substring_match '[[ "$rest" =~ $ref_re || ' '[[ "$rest" == *"\$$var"* || '
 (( skipped == 0 )) || echo "  note: $skipped case(s) skipped explicitly above"
 
 echo "$ok ok, $failed failed"

@@ -21,4 +21,3 @@ prod-new/modules/mobile-swift/apps/mobile-swift/gates/in-swift.sh	GREPQ-UNDER-PI
 prod-new/modules/service-dotnet/template/gates/canary.sh	GREPQ-UNDER-PIPEFAIL	ed3d07ed8625	pre-existing, owner approval needed to fix
 prod-new/modules/service-dotnet/template/gates/in-dotnet.sh	GREPQ-UNDER-PIPEFAIL	c164fdd319d7	pre-existing, owner approval needed to fix
 prod-new/modules/service-node/template/gates/lanes-cover.sh	GREPQ-UNDER-PIPEFAIL	1197ed301470	pre-existing, owner approval needed to fix
-prod-new/modules/service-ruby/template/gates/live.sh	PREFIX-ASSIGN-EXPAND	88b7cc8897fe	pre-existing, owner approval needed to fix

@@ -45,7 +45,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `forward-clock-check-selftest.sh` | 35 |
 | `forward-clock-suites-selftest.sh` | 7 |
 | `fuzz-row-selftest.sh` | 8 |
-| `gate-hygiene-fitness-selftest.sh` | 88 |
+| `gate-hygiene-fitness-selftest.sh` | 89 |
 | `gate-run-selftest.sh` | 17 |
 | `grype-db-pin-selftest.sh` | 18 |
 | `host-vocabulary-selftest.sh` | 62 |
@@ -67,7 +67,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `stress-suite-selftest.sh` | 15 |
 | `suite-stamp-carry-selftest.sh` | 29 |
 | `prepush-extra-inputs-replay-selftest.sh` | 16 |
-| `prepush-guard-selftest.sh` | 105 |
+| `prepush-guard-selftest.sh` | 106 |
 | `prepush-summary-selftest.sh` | 18 |
 | `prepull-pinned-images-selftest.sh` | 13 |
 | `pull-pinned-image-selftest.sh` | 20 |
