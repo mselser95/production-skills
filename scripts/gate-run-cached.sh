@@ -731,11 +731,15 @@ if [ "$do_write" = 1 ] && [ "$CACHE_OK" = 1 ]; then find -P "$cache" -maxdepth 1
 # write_entry OUT ERR DURATION: the entry for $name/$key from a run that PASSED (stdout file, stderr file). One writer for a normal store
 # and for the verify path's correction of a lying count: what a real run produced is a legitimate entry.
 write_entry() {
-  local fo=$1 fe=$2 dur=$3 outsha gcount tail20 ent
+  local fo=$1 fe=$2 dur=$3 outsha gcount gmut tail20 ent
   outsha=$(cat "$fo" "$fe" | sha)
   # LC_ALL=C and stderr dropped: a locale that rejects the gate's bytes ("Illegal byte sequence") must not write into the gate's stderr
   # the gate's own count line (`gate-count: N`, printed by scripts/run-once.sh --quiet --count): part of the cached VALUE, never of the key
   gcount=$(LC_ALL=C sed -n 's/^gate-count: \([0-9]\{1,9\}\)$/\1/p' "$fo" 2>/dev/null | tail -n 1) # MUT:gcount
+  # the MUTATION-RED count of the run (`gate-mutred: N`, printed by run-once.sh --quiet --count): a sidecar `<key>.mutred` BESIDE the entry (the v2 entry format
+  # is untouched), written before the entry, removed when this run printed none, so a HIT replays what the stored run counted and never invents a number
+  gmut=$(LC_ALL=C sed -n 's/^gate-mutred: \([0-9]\{1,9\}\)$/\1/p' "$fo" 2>/dev/null | tail -n 1)
+  if [ -n "$gmut" ]; then printf '%s\n' "$gmut" > "$cache/$key.mutred" 2>/dev/null || rm -f "$cache/$key.mutred" 2>/dev/null; else rm -f "$cache/$key.mutred" 2>/dev/null; fi
   tail20=$( { cat "$fo" "$fe" | tail -n 20 | LC_ALL=C tr -d '\000' | LC_ALL=C sed 's/^/| /'; } 2>/dev/null )
   ent=$(mktemp "$cache/.entry.XXXXXX") || ent=""
   if [ -n "$ent" ]; then
@@ -793,6 +797,8 @@ if [ "$do_read" = 1 ] && entry_valid; then
   printf 'gate-cache: HIT %s: cached PASS — proven at %s %s, %ss saved (key %s)%s\n' "$name" "$E_commit" "$E_ts" "$E_dur" "${key:0:12}" "${SEAMS:+ [TEST SEAM: $SEAMS]}" # MUT:hitprefix
   # the count the run printed as `gate-count: N` when this content last ran, handed on so a HIT and a real run say the same thing
   [ -z "$E_count" ] || printf 'gate-cache: COUNT %s\n' "$E_count" # MUT:cnthit
+  # the MUTATION-RED count the storing run printed (sidecar): replayed verbatim; absent or not a number = nothing is said
+  if [ -r "$cache/$key.mutred" ]; then _m=$(head -n 1 "$cache/$key.mutred" 2>/dev/null); case "$_m" in ''|*[!0-9]*) ;; *) [ "${#_m}" -le 9 ] && printf 'gate-cache: MUTRED %s\n' "$_m" ;; esac; fi
   log_outcome HIT "$E_dur"
   exit 0
 fi

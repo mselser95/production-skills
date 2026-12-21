@@ -10,15 +10,16 @@
 # pass runs first, then every suite it counted as covered (YES) must have a record DIR/mutred/<sha256 of suite path>.rec written by scripts/run-suite.sh
 # (`suite`,`rc`,`red` lines) with rc 0 and red >= 1, red = the number of `MUTATION-RED: <name>` lines the suite printed in that run. A missing record,
 # a failed run or zero lines FAILS (fail-closed). Locally DIR is the stamp dir (SUITE_STAMP_DIR, else <git common dir>/suite-stamps).
-# Usage: mutation-proof-check.sh [--root DIR] [--suites FILE] [--exempt FILE] [--evidence DIR]
+# Usage: mutation-proof-check.sh [--root DIR] [--suites FILE] [--exempt FILE] [--evidence DIR [--only FILE]]
 # Exit: 0 every suite proven or exempt . 1 a gap . 2 refused to answer.
 # provenance: candidate  ttl: 2027-06-30  pinning: false
 set -uo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-suites_f="" exempt="" base="$root" evid=""
+suites_f="" exempt="" base="$root" evid="" only=""
 while (( $# )); do
   case "$1" in
     --root) base="${2:-}"; shift 2 ;; --suites) suites_f="${2:-}"; shift 2 ;; --exempt) exempt="${2:-}"; shift 2 ;; --evidence) evid="${2:-}"; [[ -n "$evid" ]] || { echo "mutation-proof-check: --evidence needs a dir" >&2; exit 2; }; shift 2 ;;
+    --only) only="${2:-}"; [[ -f "$only" ]] || { echo "mutation-proof-check: --only needs a file of suite paths" >&2; exit 2; }; shift 2 ;;
     *) echo "mutation-proof-check: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -53,6 +54,7 @@ sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1;
 ebad=0 ecov=0
 while IFS=$'\t' read -r tag s; do
   [[ "$tag" == YES ]] || continue
+  [[ -z "$only" ]] || grep -qxF -- "$s" "$only" || continue   # --only FILE: the runtime pass judges just these suites (one CI shard's slice); the static pass above stays whole
   ecov=$((ecov+1))
   rec="$evid/mutred/$(printf '%s' "$s" | sha).rec"
   if [[ ! -f "$rec" ]]; then echo "FAIL NO-EVIDENCE-RECORD $s has no run record ($rec): run it through scripts/run-suite.sh"; ebad=$((ebad+1)); continue; fi

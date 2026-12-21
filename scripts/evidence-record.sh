@@ -183,7 +183,7 @@ if [[ -r "$_cs_d/private-gocache.sh" ]]; then \. "$_cs_d/private-gocache.sh"; el
 # are kept for this script's own clean start and never reach a gate or a suite). SELFTEST_JOBS (the size of the suite pool)
 # is kept for the same reason: this script reads it, no suite does.
 # shellcheck disable=SC2034  # read by clean_start in run-once.sh (sourced above), not by this script
-ALLOW_EXTRA=(GATE_CACHE GATE_CACHE_CI GATE_CACHE_DIR SELFTEST_JOBS SHARD_BASE SHARD_HIT_WEIGHT SHARD_HITS_FILE EVIDENCE_PRE_MAIN_FROM_LINES) # MUT:keep -- the last: the split attest (pr.yaml `attest`) reads it here, no gate does
+ALLOW_EXTRA=(GATE_CACHE GATE_CACHE_CI GATE_CACHE_DIR SELFTEST_JOBS SHARD_BASE SHARD_HIT_WEIGHT SHARD_HITS_FILE EVIDENCE_PRE_MAIN_FROM_LINES MUTATION_PROOF_EVIDENCE) # MUT:keep -- the last: the split attest (pr.yaml `attest`) reads it here, no gate does
 _cs_att=0
 if [[ "${1-}" == --clean-attempt=* ]]; then _cs_att=${1#--clean-attempt=}; \shift; fi
 clean_start "$_cs_att" "$@"
@@ -582,10 +582,38 @@ suite_step_run() { # SUITE: ONE suite, the way `--run selftests` has always run 
     tl=$(bash scripts/run-once.sh --quiet --count "selftest:$t" -- bash "$t"); rc=$?
   fi
   SS_CACHED=0
+  record_mutred "$t" "$rc" "$tl"
   if (( rc == 0 )); then
     if (( cached )); then echo "cached"; printf '    %s\n' "$tl"; SS_CACHED=1; else echo "ok"; fi
   else echo "FAIL"; printf '%s\n' "$tl"; return 1; fi
   return 0
+}
+# THE CI WRITER of the runtime mutation evidence (p608). run-once.sh --quiet --count prints `gate-mutred: N` on a pass (the ONE counter and record writer live in
+# scripts/mutred-record.sh, shared with scripts/run-suite.sh); the gate cache stores N beside the entry and a HIT replays it as `gate-cache: MUTRED N`. A run that
+# said nothing (a HIT from an entry stored before this) leaves NO record: a number is never invented, and a stale record of an older run is removed.
+record_mutred() { # SUITE RC OUTPUT-OF-THE-RUN
+  local t=$1 rc=$2 o=$3 n
+  [[ -r scripts/mutred-record.sh ]] || return 0
+  . scripts/mutred-record.sh
+  n=$(printf '%s\n' "$o" | sed -n -e 's/^gate-mutred: \([0-9]\{1,9\}\)$/\1/p' -e 's/^gate-cache: MUTRED \([0-9]\{1,9\}\)$/\1/p' | tail -n 1)
+  if (( rc != 0 )); then mutred_write "$t" "$rc" 0 "" || true; return 0; fi
+  if [[ -n "$n" ]]; then mutred_write "$t" 0 "$n" "$(bash scripts/suite-stamp.sh digest "$t" 2>/dev/null || true)" || true; else rm -f "$(mutred_dir)/$(printf '%s' "$t" | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d' ' -f1).rec" 2>/dev/null || true; fi
+}
+# The gate step, AFTER the selftests, over THIS run's suites (a shard's slice). MUTATION_PROOF_EVIDENCE=advisory (default): print what is missing, exit 0.
+# =required: the check's own verdict. Anything else is refused (exit 2), never read as a default.
+mutation_evidence_step() {
+  local mode=${MUTATION_PROOF_EVIDENCE:-advisory} f out rc
+  case "$mode" in advisory|required) ;; *) echo "evidence-record: MUTATION_PROOF_EVIDENCE='$mode' is not valid; accepted: advisory (default), required" >&2; return 2 ;; esac
+  [[ -r scripts/mutred-record.sh && -f scripts/mutation-proof-check.sh ]] || return 0
+  . scripts/mutred-record.sh
+  f=$(mktemp "${TMPDIR:-/tmp}/er-mutred.XXXXXX") || return 2
+  printf '%s\n' ${SUITES[@]+"${SUITES[@]}"} >"$f"
+  out=$(bash scripts/mutation-proof-check.sh --evidence "$(dirname "$(mutred_dir)")" --only "$f" 2>&1); rc=$?
+  rm -f "$f"
+  if (( rc == 0 )); then echo "mutation-proof evidence: ok"; return 0; fi
+  printf '%s\n' "$out" | sed 's/^/mutation-proof evidence: /'
+  if [[ "$mode" == required ]]; then return 1; fi
+  echo "mutation-proof evidence: ADVISORY (MUTATION_PROOF_EVIDENCE=required makes this a failure)"; return 0
 }
 print_summary() { # PASSED CACHED: the step's summary, in the two formats it has always had
   local n=$1 nc=$2
@@ -957,7 +985,11 @@ run_suites() {
     (( ${#SUITES[@]} > 0 )) || return 0 # more shards than suites: an empty slice is a pass, and its manifest says so
   fi
   if (( jobs > ${#SUITES[@]} )); then jobs=${#SUITES[@]}; fi
+  local srcr
   if (( jobs <= 1 )); then run_suites_seq; else run_suites_pool "$jobs"; fi
+  srcr=$?
+  (( srcr == 0 )) || return "$srcr"
+  mutation_evidence_step
 }
 ids_of_group() { local e; for e in "${GATES[@]}"; do [[ "$1" == all || "$(gate_group "${e%%|*}")" == "$1" ]] && printf '%s\n' "${e%%|*}"; done; return 0; }
 if [[ "$list_group" == suites ]]; then resolve_suites || { echo "$SUITE_ERR" >&2; exit 2; }; printf '%s\n' ${SUITES[@]+"${SUITES[@]}"}; exit 0; fi
