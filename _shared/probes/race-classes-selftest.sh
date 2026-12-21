@@ -101,7 +101,9 @@ tgt="$root/scripts/tests/monorepo-root-ci-selftest.sh"
 if [[ -f "$tgt" ]] && grep -q '^step_cached()' "$tgt"; then
   if repro "$tgt" real; then pass "step_cached: two racing jobs on one key both get the whole answer"; else fail "step_cached race" "a racing job saw a truncated or empty answer"; fi
   sed 's/mktemp "\$d.out.XXXXXX"/echo "$d.out.$$"/; s/mktemp "\$d.rc.XXXXXX"/echo "$d.rc.$$"/' "$tgt" > "$T/prefix.sh"
+  _b=$bad
   if grep -q 'echo "\$d.out.\$\$"' "$T/prefix.sh" && ! repro "$T/prefix.sh" mut; then pass "RED   step_cached with the shared \$\$ name loses the answer"; else fail "RED   step_cached mutation did not reproduce the race"; fi
+  if (( bad == _b )); then echo "MUTATION-RED: step_cached shared pid temp name"; fi
 else
   fail "step_cached repro: monorepo-root-ci-selftest.sh has no step_cached"
 fi
@@ -122,7 +124,9 @@ real=""
 for c in scripts/tests/doctor-selftest.sh scripts/tests/run-once-selftest.sh; do [[ -f "$root/$c" ]] && real="$c" && break; done
 if [[ -n "$real" ]]; then
   m="$T/mut"; mkdir -p "$m/$(dirname "$real")"; grep -v "$MARK" "$root/$real" > "$m/$real"
+  _b=$bad
   if grep -q "$GI\|git -C [^ ]* ini""t" "$m/$real"; then red "mutation: $real minus its marker line" GITMAINT "$m"; else fail "mutation fixture has no repo creation" "$real"; fi
+  if (( bad == _b )); then echo "MUTATION-RED: marker line removed from real script"; fi
   mkdir -p "$T/orig/$(dirname "$real")"; cp "$root/$real" "$T/orig/$real"; green "unmutated $real" "$T/orig"
 else
   fail "mutation: no real script to mutate"

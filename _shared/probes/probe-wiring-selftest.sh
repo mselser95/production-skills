@@ -164,6 +164,7 @@ d=$(fixture backtick a.sh -- a.sh)
 mut="$d/probe-wiring.sh"; sed 's/^: exc-end/exc _shared\/probes\/zz.sh "runs `true` here"\n&/' "$PROBE" > "$mut"
 out=$( cd "$d" && bash "$mut" 2>&1 ); rc=$?
 if (( rc == 2 )) && grep -qF 'contains a backtick' <<<"$out"; then printf '  ok    %-58s\n' "backtick in an exception reason -> 2"; ok=$((ok+1))
+echo "MUTATION-RED: backtick exception reason injected"
 else printf '  FAIL  %-58s rc=%s\n' "backtick in an exception reason -> 2" "$rc"; printf '%s\n' "$out" | sed 's/^/          /' | head -5; failed=$((failed+1)); fi
 
 # 13. A VALID EXCEPTION MUST NOT BE READ AS STALE WHEN THE PROBE LIST IS LONG.
@@ -260,6 +261,7 @@ if cmp -s "$mut" "$PROBE"; then printf '  FAIL  %-58s\n' "mutant: the sourced-co
 else
   out=$( cd "$d" && bash "$mut" 2>&1 ); rc=$?
   if (( rc == 1 )) && grep -qF "orphaned: _shared/probes/lib/fixture.sh" <<<"$out"; then printf '  ok    %-58s\n' "mutant: the sourced-counts rule dropped -> RED (control GREEN)"; ok=$((ok+1))
+  echo "MUTATION-RED: the sourced-counts rule dropped"
   else printf '  FAIL  %-58s rc=%s\n' "mutant: the sourced-counts rule dropped -> RED" "$rc"; failed=$((failed+1)); fi
 fi
 d=$(fixture sourced_none 'a.sh' -- a.sh b-selftest.sh)
@@ -347,6 +349,7 @@ if cmp -s "$mut" "$PROBE"; then printf '  FAIL  %-58s\n' "mutant: echo skipped l
 else
   out2=$( cd "$d" && bash "$mut" 2>&1 )
   if ! grep -qF "orphaned: _shared/probes/lib/x.sh" <<<"$out2"; then printf '  ok    %-58s\n' "mutant: echo skipped before bash -> x driven, RED (control orphan)"; ok=$((ok+1))
+  echo "MUTATION-RED: echo skipped before bash"
   else printf '  FAIL  %-58s\n' "mutant: echo skipped before bash -> RED" ; failed=$((failed+1)); fi
 fi
 d=$(srcfix bashmut 'ITRAIN_PART="a" exec bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/x.sh" "$@"')
@@ -356,6 +359,7 @@ else
   out=$( cd "$d" && bash "$PROBE" 2>&1 )
   out2=$( cd "$d" && bash "$mut" 2>&1 ); rc=$?
   if ! grep -qF "orphaned: _shared/probes/lib/x.sh" <<<"$out" && (( rc == 1 )) && grep -qF "orphaned: _shared/probes/lib/x.sh" <<<"$out2"; then printf '  ok    %-58s\n' "mutant: the child-bash rule dropped -> RED (control GREEN)"; ok=$((ok+1))
+  echo "MUTATION-RED: the child-bash rule dropped"
   else printf '  FAIL  %-58s rc=%s\n' "mutant: the child-bash rule dropped -> RED" "$rc"; failed=$((failed+1)); fi
 fi
 
@@ -378,6 +382,7 @@ else
   out=$( cd "$d" && bash "$PROBE" 2>&1 ); rc0=$?
   out2=$( cd "$d" && bash "$mut" 2>&1 ); rc=$?
   if (( rc0 == 1 )) && grep -qF "orphaned: _shared/probes/lib/x.sh" <<<"$out" && ! grep -qF "orphaned: _shared/probes/lib/x.sh" <<<"$out2"; then printf '  ok    %-58s\n' "mutant: joining disabled -> x falsely driven, RED (control orphan)"; ok=$((ok+1))
+  echo "MUTATION-RED: joining disabled"
   else printf '  FAIL  %-58s rc=%s\n' "mutant: joining disabled -> RED" "$rc"; failed=$((failed+1)); fi
 fi
 
@@ -431,6 +436,7 @@ for at in 1 2 3; do
   if cmp -s "$mut" "$PROBE"; then printf '  FAIL  %-58s\n' "mutant: the ${site_name[$at]} check dropped (edit changed nothing)"; failed=$((failed+1)); continue; fi
   sortrun "$mut" "$at" empty
   if ! grep -qF "sort aborted" <<<"$out"; then printf '  ok    %-58s\n' "mutant: the ${site_name[$at]} check dropped -> the abort goes unnamed (RED)"; ok=$((ok+1))
+  echo "MUTATION-RED: the ${site_name[$at]} check dropped"
   else printf '  FAIL  %-58s\n' "mutant: the ${site_name[$at]} check dropped -> still named"; failed=$((failed+1)); fi
 done
 
@@ -452,6 +458,7 @@ else
   out=$( cd "$d2" && bash "$mut" 2>&1 ); rc=$?
   d3=$(fixture exc_scope_mut2 a.sh -- a.sh); out3=$( cd "$d3" && bash "$mut" 2>&1 )
   if (( rc != 2 )) && ! grep -qF "excused: _shared/probes/verify-standard.sh" <<<"$out3"; then printf '  ok    %-58s\n' "mutant: the exception scope never matches -> RED (stale unnoticed, excuse unlisted)"; ok=$((ok+1))
+  echo "MUTATION-RED: the exception scope never matches"
   else printf '  FAIL  %-58s rc=%s\n' "mutant: the exception scope never matches -> RED" "$rc"; failed=$((failed+1)); fi
 fi
 

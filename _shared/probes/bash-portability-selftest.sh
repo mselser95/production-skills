@@ -503,10 +503,12 @@ echo ok"
 EMPTYARR_DEBT=()
 # mutation: with the rule switched off the RED fixture is NOT flagged, so the RED above is the rule's doing and not an accident of another rule
 EMPTYARR_RULE=off
+_mb=$bad
 expect emptyarr-rule-off   clean "$SH
 set -euo pipefail
 a=()
 for x in \"$EA\"; do echo \"\$x\"; done"
+(( bad == _mb )) && echo "MUTATION-RED: emptyarr-rule-off"
 EMPTYARR_RULE=on
 # GNUFLAG: every kept flag is RED on its own fixture (one line each, no platform branch around it). This file is TEXT_ONLY, so these spellings are inert.
 gf_red() { expect "gnuflag-$1" GNUFLAG "$SH
@@ -594,9 +596,11 @@ echo ok"
 GNUFLAG_TEXT_ONLY=()
 # mutation: with the rule off the RED fixtures are NOT flagged, so each RED above is the rule's doing
 GNUFLAG_RULE=off
+_mb=$bad
 expect gnuflag-rule-off-stat clean "$GFBODY"
 expect gnuflag-rule-off-sed  clean "$SH
 sed -i \"s/a/b/\" file"
+(( bad == _mb )) && echo "MUTATION-RED: gnuflag-rule-off"
 GNUFLAG_RULE=on
 # STATORDER: the BSD-first chain is RED even with a `stat -f` "platform branch" on the line (GNUFLAG's exemption); the GNU-first chain, a uname branch and a lone stat -f stay clean
 expect statorder-bsd-first       STATORDER "$SH
@@ -611,8 +615,10 @@ expect statorder-comment         clean "$SH
 # m=\$(stat -f %Lp d || stat -c %a d) is the 2026-12-12 bug
 echo ok"
 STATORDER_RULE=off
+_mb=$bad
 expect statorder-rule-off        clean "$SH
 m=\$(stat -f %Lp d 2>/dev/null || stat -c %a d)"
+(( bad == _mb )) && echo "MUTATION-RED: statorder-rule-off"
 STATORDER_RULE=on
 # SEDBSD: a sed `{...}` block with no `;` before the `}` and the GNU `0,/re/` address are RED; the `;}` spelling, an awk first-match edit and a
 # ${var} / {identifier} / awk `{print $2}` that only LOOKS like a block stay clean
@@ -638,8 +644,10 @@ expect sedbsd-comment       clean  "$SH
 # sed -E '/a/{/b/d}' is the 2026-12-12 bug
 echo ok"
 SEDBSD_RULE=off
+_mb=$bad
 expect sedbsd-rule-off      clean  "$SH
 sed -E '/a/,/b/{/for: 10m/d}' f"
+(( bad == _mb )) && echo "MUTATION-RED: sedbsd-rule-off"
 SEDBSD_RULE=on
 # TMPSLASH: a `${TMPDIR:-/tmp}/` scratch path later compared as a string (case prefix, [[ == ]], ${x#"$v"}, sed s#$v/##) is RED; the same path only handed to
 # mktemp/rm/cat, or built from a stripped base, stays clean
@@ -665,9 +673,11 @@ expect tmpslash-comment     clean  "$SH
 # w=\$(mktemp -d \"\${TMPDIR:-/tmp}/x\"); [[ \$p == \$w ]]
 echo ok"
 TMPSLASH_RULE=off
+_mb=$bad
 expect tmpslash-rule-off    clean  "$SH
 w=\$(mktemp -d \"\${TMPDIR:-/tmp}/x.XXXXXX\")
 [[ \$p == \"\$w\"/* ]] || exit 1"
+(( bad == _mb )) && echo "MUTATION-RED: tmpslash-rule-off"
 TMPSLASH_RULE=on
 # an unterminated quote is a syntax error in EVERY bash, so this case runs (and counts) on Linux 5.x and macOS 3.2 alike
 expect parse-error  PARSE   "$SH

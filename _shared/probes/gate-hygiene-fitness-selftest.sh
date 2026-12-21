@@ -356,7 +356,9 @@ expect_red() {
   if [[ "$mt" == "$subj_text" ]]; then fail "mutant_$name" "the patch did not change the gate (vacuous mutant)"; return; fi
   printf '%s\n' "$mt" > "$mut"
   if ! "c_$cs" "$ctl" >/dev/null; then fail "mutant_$name" "control (unmutated copy) is not green for $cs"; return; fi
+  _ok0=$ok
   if "c_$cs" "$mut" >/dev/null; then fail "mutant_$name" "mutant survived: $cs still passes"; else pass "mutant_${name}_RED_with_green_control"; fi
+  if (( ok > _ok0 )); then echo "MUTATION-RED: $name"; fi
 }
 expect_red nested_flagged nested_prefix_removed 's/\"\$(/ \$(/g; s/)\"/) /g; ' ''
 expect_red exempt_same_line exempt_check_removed '[[ "$ex_here" == *" $3 "* ]] && return' ':'

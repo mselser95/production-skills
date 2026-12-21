@@ -82,8 +82,12 @@ expect_case() { # name want_rc want_prefix -- args...
   fi
 }
 
+_f=$FAILS
 expect_case detected     0 "RED"   "$tmp/detected.patch" -- ./check.sh
+if (( FAILS == _f )); then echo "MUTATION-RED: value patch detected"; fi
+_f=$FAILS
 expect_case detected-exp 0 "RED"   --expect 'FAIL: TestValue' "$tmp/detected.patch" -- ./check.sh
+if (( FAILS == _f )); then echo "MUTATION-RED: value patch detected with --expect"; fi
 expect_case survives     1 "GREEN" "$tmp/survives.patch" -- ./check.sh
 expect_case build-break  2 "ERROR" --expect 'FAIL: TestValue' "$tmp/breaks.patch" -- ./check.sh
 expect_case bad-patch    2 "ERROR" "$tmp/bad.patch" -- ./check.sh

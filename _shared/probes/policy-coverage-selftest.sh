@@ -124,6 +124,7 @@ mut=$(mktemp -d "$work/pcmut.XXXXXX"); cp -R "$d/_shared" "$mut/_shared"; sed -i
 if ! cmp -s "$mut/_shared/probes/policy-coverage.sh" "$d/_shared/probes/policy-coverage.sh"; then
   out=$( cd "$mut" && PATH="$work/sortstub/empty:$PATH" bash _shared/probes/policy-coverage.sh 2>&1 ); rc=$?
   if [[ "$out" != *"sort aborted (rc 134)"* ]]; then printf '  ok    %-58s\n' "mutation: the status checks removed -> the abort is no longer named (RED)"; ok=$((ok+1))
+  echo "MUTATION-RED: status checks removed"
   else printf '  FAIL  %-58s\n' "mutation: status checks removed still name the abort"; failed=$((failed+1)); fi
 else printf '  FAIL  %-58s\n' "mutation not applied (policy-coverage)"; failed=$((failed+1)); fi
 
