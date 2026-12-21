@@ -34,6 +34,15 @@ coverage() {
   echo covered
 }
 
+# default run: prove ONE mutation (the cheapest killer: a placeholder cost); MUT_INNER runs only that case and stops the inner run recursing
+if [ -z "${MUT_INNER:-}" ] && [ "${1:-}" != --mutations ]; then MUT_INNER=1 bash "${BASH_SOURCE[0]}" --mutations || { echo "FAIL: default-run mutation placeholder-cost not caught"; exit 1; }; fi
+if [ -n "${MUT_INNER:-}" ]; then
+  costs_in() { python3 -I "$here/scripts/suite-inputs-plan.py" check "$1" "$here/benchmarks/suite-inputs-samples.tsv" >"$tmp/costs.in" 2>&1 && echo honest || echo refused; }
+  [ "$(costs_in "$plan")" = honest ] || { echo "FAIL: control: the committed plan is not honest"; exit 1; }
+  awk -F'\t' -v OFS='\t' '/^#/ || done {print; next} {$3 = "5.0"; done = 1; print}' "$plan" > "$tmp/fake.tsv"
+  [ "$(costs_in "$tmp/fake.tsv")" = honest ] && { echo "FAIL: placeholder-cost mutant not caught"; exit 1; }
+  echo "MUTATION-RED: placeholder-cost"; exit 0
+fi
 check "the committed plan covers every traced suite exactly once" covered "$(coverage "$plan")"
 sec=$(grep -v '^#' "$plan" | awk -F'\t' '{s[$2]+=$3} END {m=0; for (i in s) if (s[i]>m) m=s[i]; print (m <= 82 ? "balanced" : "max shard " m "s")}')
 check "no shard's measured seconds exceed 82 (the job adds 5-19 s and p90 runs ~1.2x nominal; every job p90 < 110 s)" balanced "$sec"
