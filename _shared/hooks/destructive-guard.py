@@ -580,6 +580,12 @@ def lead_start(words):
     i = 0
     while i < len(words) and isinstance(words[i], str) and words[i] in _SEG_HEADS:
         i += 1
+        if words[i - 1] == "time":  # p408z3h: `time -p X=1 cmd` / `time -- X=1 cmd`: the keyword's own options (the table unwrap() reads) are not the command; an unknown one stops here (unwrap() asks)
+            while i < len(words) and isinstance(words[i], str) and words[i].startswith("-") and words[i] != "-":
+                j, ok, _ = wrap_opt(words, i, "time")
+                if not ok or j <= i or j > len(words):
+                    break
+                i = j
     return i
 
 
@@ -1000,9 +1006,9 @@ def unwrap(seg):
                 alt = rest[j:]
                 break
         if not why and (inexact or (alt is None and (stopped or base(rest[0]) not in SAFE_READONLY | DB_CLIENTS | SCRIPT_RUNNERS))):  # an unmodelled option asks WHATEVER rest[0] is or was re-aligned to
-            why = R("wrapper options make the command ambiguous (%s)" % rest[0], "unparsed-wrapper", "unparsed", "a wrapper option that hides which program runs", rest[0])
+            why = R("wrapper options make the command ambiguous (%s)" % rest[0], "wrapper-option" if inexact else "unparsed-wrapper", "unparsed", "a wrapper option that hides which program runs", rest[0])
     if inexact and not rest and not why:  # `env --split-string='rm -rf /x'`, `env -S'rm\_-rf\_/x'`: the program rides INSIDE the unmodelled option's own word, nothing follows it
-        why = R("a wrapper option outside its table with no program after it (its value may be a command line)", "unparsed-wrapper", "unparsed", "a wrapper option that hides which program runs", "")
+        why = R("a wrapper option outside its table with no program after it (its value may be a command line)", "wrapper-option", "unparsed", "a wrapper option that hides which program runs", "")
     CTX["xargs_repl"] = bool(replstr)  # p408o: with a replace string xargs SUBSTITUTES (one line per run) instead of appending operands; p408o2: only _unwrap5 reads it, at once
     return rest, via_xargs, alt, why
 
@@ -3574,6 +3580,11 @@ EXPANSION = re.compile(r"\$\(|\$\{|`|\$'|\$\"|''|\"\"")
 PROGRAM_PREFIX = {"nice", "ionice", "nohup", "time", "exec", "command", "builtin", "coproc", "noglob", "nocorrect", "sudo", "doas",
                   "env", "stdbuf", "timeout", "setsid", "chrt", "taskset", "xargs", "then", "do", "else", "elif", "if", "while",
                   "until", "!", "eval", "caffeinate", "unbuffer"}
+# p408z3h: the wrappers unwrap() strips that raw_words() must read THROUGH (their options and operands are not the program): the table words of _WRAP
+# (the exec / time / command spellings too) and the number of positional OPERANDS each takes after its options (`timeout 5 CMD`, `taskset 0x1 CMD`,
+# `chrt 0 CMD`, `chroot DIR CMD`, `flock FILE CMD`, `gosu USER CMD`).
+PROGRAM_PREFIX = PROGRAM_PREFIX | set(_WRAP) | {"exec", "su", "runuser"}
+_WRAP_OPERANDS = {"timeout": 1, "taskset": 1, "chrt": 1, "chroot": 1, "flock": 1, "gosu": 1, "su-exec": 1}
 
 
 def raw_words(text):
@@ -3583,13 +3594,38 @@ def raw_words(text):
     first, seg, cont = True, 0, False
     q = None  # the open quote: ' or "
     depth = 0  # open $( or ${ inside a word
+    segw, wname, wskip, wops = [], None, 0, 0  # p408z3h: the segment's raw words, the wrapper being read, the index its options end at, the operands it still takes
     def flush():
-        nonlocal cur, first
+        nonlocal cur, first, segw, wname, wskip, wops
         if cur:
             w = "".join(cur)
             out.append((w, first, seg))
-            if base(w.strip("'\"")) not in PROGRAM_PREFIX and not ASSIGN_RE.match(w):
+            idx = len(segw)
+            segw.append(w)
+            if not first:
+                pass
+            elif idx < wskip:  # the value word of the wrapper's option
+                pass
+            elif wname and w.startswith("-") and w != "-":  # an option of the wrapper just read: parsed by the SAME table unwrap() uses (an unknown one asks there)
+                if wname == "exec":
+                    wskip = idx + (2 if w == "-a" else 1)
+                else:
+                    wskip = wrap_opt(segw, idx, wname)[0]
+                if w == "--":
+                    wops = 0
+                    wname = None
+            elif wname and wops > 0 and not ASSIGN_RE.match(w):  # the duration / mask / priority / directory / file / user operand
+                wops -= 1
+            elif ASSIGN_RE.match(w):
+                pass
+            elif base(w.strip("'\"")) in PROGRAM_PREFIX:
+                nm = base(w.strip("'\""))
+                wname = nm if (nm in _WRAP or nm == "exec") else None
+                wops = _WRAP_OPERANDS.get(nm, 0)
+            else:
                 first = False
+            if not first:
+                wname = None
             cur = []
     while i < n:
         c = text[i]
@@ -3637,6 +3673,7 @@ def raw_words(text):
         elif c in SEG_BREAK:
             flush()
             first, seg = True, seg + 1
+            segw, wname, wskip, wops = [], None, 0, 0
         else:
             cur.append(c)
         i += 1
@@ -5085,7 +5122,7 @@ def _analyze(text, cwd, depth=0):
         seg, introduced = vs[min(vidx, len(vs) - 1)]
         argv, via_xargs, alt, wrap_why, xrepl = _unwrap5(seg)
         if wrap_why:
-            if wrap_why.rid == "unparsed-wrapper":  # a SPECIFIC finding of a program we can name outranks the generic wrapper ask (both ask)
+            if wrap_why.rid in ("unparsed-wrapper", "wrapper-option"):  # a SPECIFIC finding of a program we can name outranks the generic wrapper ask (both ask)
                 specific = (check_program(argv, cwd, via_xargs, env) if argv else None) or (check_program(alt, cwd, via_xargs, env) if alt else None)
                 if specific:
                     return specific

@@ -4991,6 +4991,62 @@ if ! grep -q '^BAD\|Traceback' <<<"$fail51" && (( n51 == 29 )); then
   pass=$((pass+n51)); echo "  ok    p408z3g fail-closed caps (command length 50000, 4 s analysis budget with a SIGALRM timer), linear name() detection, exceptions ask: $n51 cases (4 mutation rows, each RED on its time bound or reason)"
 else bad=$((bad+1)); echo "  FAIL  p408z3g ($n51 ok): $(printf '%s\n' "$fail51" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
+# p408z3h: a wrapper's options and operands are not the program. `time -p \rm -f ~/.bashrc` was ALLOWED (raw_words stopped reading at `-p`; `time \rm` asked), and so were `nice -n 5 \rm`, `timeout 5 \rm`, `stdbuf -oL \rm`, `time -p X=1 cmd` (lead_start saw `-p` as the command).
+# raw_words reads each wrapper's options through the SAME table unwrap() uses (wrap_opt) plus its operand count; lead_start skips the `time` keyword's options; an option outside the table asks with the reason `wrapper-option`.
+# Mutations: the option branch removed, the operand branch removed, the time options in lead_start removed, the wrapper-option reason reverted, the specific-finding rule reading only the old reason.
+fail52=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, subprocess, sys
+hook, tmp = sys.argv[1:3]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m, p
+good, good_path = load(src, "dg52_good")
+P = "/Users/x/proj"
+def rid(m, c):
+    w = m.decide(c, P)
+    return None if w is None else getattr(w, "rid", "?")
+asks = [r"time -p \rm -f ~/.bashrc", r"time -- \rm -f ~/.bashrc", r"/usr/bin/time -f %e -o /tmp/t -a -v \rm x", r"command -p \rm x", r"exec -a N -c -l \rm x", r"nice -n 5 \rm x", r"nohup \rm x",
+        r"env -i A=1 \rm x", r"env -u X \rm x", r"stdbuf -oL -e0 -i0 \rm x", r"timeout 5 \rm x", r"timeout -s KILL -k 3 5 \rm x", r"ionice -c 2 -n 4 \rm x", r"chrt -b 0 \rm x", r"taskset 0x1 \rm x",
+        r"taskset -c 0,1 \rm x", r"setsid -w \rm x", r"sudo -n \rm x", r"doas -n \rm x", r"echo x | xargs -n1 \rm x", r"time -p nice -n 5 timeout 5 \rm x", "nice -n 5 $X x", "timeout 5 $X x",
+        "time -p PIP_YES=1 sudo pip uninstall requests", "time -- PIP_YES=1 sudo pip uninstall requests"]
+for c in asks:
+    print("%s asks: %s" % ("OK" if rid(good, c) else "BAD", c))
+for c in ("time -p ls", "nice -n 5 ls", "timeout 5 ls", "time -- ls", "ionice -c 2 -n 4 ls", "stdbuf -oL ls", "taskset -c 0,1 ls", "exec -a N -c -l ls"):
+    print("%s allows: %s" % ("OK" if rid(good, c) is None else "BAD", c))
+for w in ("time", "nice", "nohup", "env", "stdbuf", "timeout", "ionice", "chrt", "taskset", "setsid", "sudo", "doas", "xargs", "command", "builtin", "exec"):
+    for c in ("%s --bogus-opt ls" % w, "%s -Z ls" % w):
+        r = rid(good, c)
+        print("%s an option outside the table asks wrapper-option (%s): %s" % ("OK" if r == "wrapper-option" else "BAD", r, c))
+w = good.decide("nice --bogus-opt rm -rf /etc", P)
+print("%s a specific finding outranks the unknown-option ask (%s)" % ("OK" if w is not None and getattr(w, "kind", "") == "found" else "BAD", getattr(w, "rid", None)))
+k = [0]
+def mut(old, new):
+    assert src.count(old) == 1, old
+    k[0] += 1
+    return load(src.replace(old, new), "dg52_m%d" % k[0])[0]
+m = mut('            elif wname and w.startswith("-") and w != "-":', '            elif False:')
+print("%s mutation (the option branch of raw_words removed) lets `time -p \\rm` through (got %s)" % ("OK" if rid(m, r"time -p \rm -f ~/.bashrc") is None else "BAD", rid(m, r"time -p \rm -f ~/.bashrc")))
+m = mut('            elif wname and wops > 0 and not ASSIGN_RE.match(w):', '            elif False:')
+print("%s mutation (the operand branch removed) lets `timeout 5 \\rm` through (got %s)" % ("OK" if rid(m, r"timeout 5 \rm x") is None else "BAD", rid(m, r"timeout 5 \rm x")))
+m = mut('            while i < len(words) and isinstance(words[i], str) and words[i].startswith("-") and words[i] != "-":', '            while False:')
+c = "time -p PIP_YES=1 sudo pip uninstall requests"
+print("%s mutation (the time options skipped in lead_start removed) lets `%s` through (got %s)" % ("OK" if rid(m, c) is None else "BAD", c, rid(m, c)))
+m = mut('"wrapper-option" if inexact else "unparsed-wrapper"', '"unparsed-wrapper"')
+print("%s mutation (the wrapper-option reason reverted) is seen: `time -x ls` is no longer wrapper-option (got %s)" % ("OK" if rid(m, "time -x ls") != "wrapper-option" else "BAD", rid(m, "time -x ls")))
+m = mut('if wrap_why.rid in ("unparsed-wrapper", "wrapper-option"):', 'if wrap_why.rid == "unparsed-wrapper":')
+w = m.decide("nice --bogus-opt rm -rf /etc", P)
+print("%s mutation (the specific-finding rule reads only the old reason) loses the finding (%s)" % ("OK" if w is not None and getattr(w, "kind", "") != "found" else "BAD", getattr(w, "rid", None)))
+PY
+)
+n52=$(printf '%s\n' "$fail52" | grep -c '^OK ')
+if ! grep -q '^BAD\|Traceback' <<<"$fail52" && (( n52 == 71 )); then
+  pass=$((pass+n52)); echo "  ok    p408z3h a wrapper's options and operands are not the program (raw_words reads them through the unwrap() table, lead_start skips the time keyword's options), an option outside the table asks wrapper-option: $n52 cases (5 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408z3h ($n52 ok): $(printf '%s\n' "$fail52" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
 echo "destructive-guard selftest: ok -- $pass case(s)"

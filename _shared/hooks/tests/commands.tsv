@@ -1561,3 +1561,85 @@ ask	p346e-xargs-replstr-wrapper	feature	echo rm | xargs -I sudo sudo /etc/x -rf
 ask	p346e-xargs-replstr-wrapper	feature	echo rm | xargs -I time time /etc/x -rf
 ask	p346e-xargs-replstr-wrapper	feature	echo rm | xargs -icommand command -v -rf /etc/x
 allow	p346e-xargs-i-default-literal	feature	echo rm | xargs -i command command -v -rf /etc/x
+ask	p408z3h-time-option	feature	time -p \rm -f ~/.bashrc
+ask	p408z3h-time-option	feature	time -p \rm -f /etc/passwd
+ask	p408z3h-time-option	feature	time -p \truncate -s 0 db.sqlite
+ask	p408z3h-time-option	feature	time -p \truncate -s 1 important.dat
+ask	p408z3h-time-option	feature	time -p \git tag -d v1.0
+ask	p408z3h-time-option	feature	time -p \git rm -r --cached -f .
+ask	p408z3h-time-option	feature	time -- \rm -f ~/.bashrc
+ask	p408z3h-time-option	feature	time -p PIP_YES=1 sudo pip uninstall requests
+ask	p408z3h-time-option	feature	time -- PIP_YES=1 sudo pip uninstall requests
+ask	p408z3h-time-option	feature	time -p KUBECONFIG=/etc/kube/prod.conf kubectl scale --replicas=0 deploy/x
+ask	p408z3h-wrapper-option-then-name	feature	/usr/bin/time -f %e -o /tmp/t -a -v \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	/usr/bin/time -f %e -o /tmp/t -a -v $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	command -p \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	command -p $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	exec -a N -c -l \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	exec -a N -c -l $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	nice -n 5 \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	nice -n 5 $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	nohup \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	nohup $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	env -i A=1 \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	env -i A=1 $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	env -u X \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	env -u X $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	stdbuf -oL -e0 -i0 \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	stdbuf -oL -e0 -i0 $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	timeout 5 \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	timeout 5 $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	timeout -s KILL -k 3 5 \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	timeout -s KILL -k 3 5 $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	ionice -c 2 -n 4 \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	ionice -c 2 -n 4 $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	chrt -b 0 \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	chrt -b 0 $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	taskset 0x1 \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	taskset 0x1 $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	taskset -c 0,1 \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	taskset -c 0,1 $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	setsid -w \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	setsid -w $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	sudo -n \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	sudo -n $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	doas -n \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	doas -n $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	time -p nice -n 5 timeout 5 \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	time -p nice -n 5 timeout 5 $X -f ~/.bashrc
+ask	p408z3h-wrapper-option-then-name	feature	echo x | xargs -n1 \rm -f ~/.bashrc
+ask	p408z3h-wrapper-option-unknown	feature	time --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	time -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	nice --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	nice -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	nohup --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	nohup -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	env --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	env -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	stdbuf --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	stdbuf -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	timeout --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	timeout -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	ionice --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	ionice -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	chrt --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	chrt -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	taskset --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	taskset -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	setsid --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	setsid -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	sudo --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	sudo -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	doas --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	doas -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	xargs --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	xargs -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	command --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	command -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	builtin --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	builtin -Z ls
+ask	p408z3h-wrapper-option-unknown	feature	exec --bogus-opt ls
+ask	p408z3h-wrapper-option-unknown	feature	exec -Z ls
+allow	p408z3h-wrapper-known-option-readonly	feature	time -p ls
+allow	p408z3h-wrapper-known-option-readonly	feature	nice -n 5 ls
+allow	p408z3h-wrapper-known-option-readonly	feature	timeout 5 ls
