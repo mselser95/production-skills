@@ -117,6 +117,7 @@ scripts/tests/mutation-baseline-selftest.sh	scripts/tests/mutation-baseline-self
 scripts/tests/plan-dag-selftest.sh	.
 scripts/tests/pr-workflow-graph-selftest.sh	scripts/tests/pr-workflow-graph-selftest.sh	.github/workflows/pr.yaml	Makefile	scripts/suite-inputs-check.sh	scripts/suite-inputs-ci.sh	tool:git-receive-pack	tool:git-upload-pack	tool:sh
 scripts/tests/registration-parity-selftest.sh	.
+scripts/tests/registry-dedupe-selftest.sh	.
 scripts/tests/run-once-fail-lines-selftest.sh	.
 scripts/tests/run-once-selftest.sh	.
 scripts/tests/select-example-selftest.sh	scripts/tests/select-example-selftest.sh	prod-new/template	prod-new/template-crud	prod-new/scripts	tool:mv	tool:tar	@warm-go
