@@ -19,10 +19,13 @@ subject=${CI_STATUS_SUBJECT:-$here/../ci-status.sh}
 SELF="$here/${BASH_SOURCE[0]##*/}"
 [ -r "$subject" ] || { echo "no subject at $subject" >&2; exit 2; }
 
+# default run: prove ONE mutation (the helper below, restricted by MUT_ONLY); MUT_INNER stops the mutated run recursing
+if [ -z "${MUT_INNER:-}" ] && [ "${1:-}" != --mutations ]; then MUT_INNER=1 MUT_ONLY=nottl bash "$SELF" --mutations || { echo "FAIL: default-run mutation nottl not caught"; exit 1; }; fi
 if [ "${1:-}" = --mutations ]; then
   W=$(mktemp -d "${TMPDIR:-/tmp}/cistatus-mut.XXXXXX"); trap 'rm -rf "$W"' EXIT
   green=0; red=0
   for m in nolock nottl noetag nofailcache noreclaim noowner nodigits nopaging; do
+    [ -n "${MUT_ONLY:-}" ] && [ "$m" != "$MUT_ONLY" ] && continue
     cp "$subject" "$W/s.sh"
     case $m in
       nolock) sed "/MUT:nolock/s/^.*\$/  return 0 # mutated/" "$subject" >"$W/s.sh" ;;

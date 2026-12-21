@@ -23,10 +23,13 @@ FX="$here/fixtures/ci-verified-by/runs.jsonl"
 [ -r "$subject" ] || { echo "no subject at $subject" >&2; exit 2; }
 [ -r "$FX" ] || { echo "no fixture at $FX" >&2; exit 2; }
 
+# default run: prove ONE mutation (the helper below, restricted by MUT_ONLY); MUT_INNER stops the mutated run recursing
+if [ -z "${MUT_INNER:-}" ] && [ "${1:-}" != --mutations ]; then MUT_INNER=1 MUT_ONLY=anyconclusion bash "$SELF" --mutations || { echo "FAIL: default-run mutation anyconclusion not caught"; exit 1; }; fi
 if [ "${1:-}" = --mutations ]; then
   W=$(mktemp -d "${TMPDIR:-/tmp}/civby-mut.XXXXXX"); trap 'rm -rf "$W"' EXIT
   green=0; red=0
   for m in oldest cancelledown nopending anyconclusion nocontain inherited bisectanc bisectgreen bisectown; do
+    [ -n "${MUT_ONLY:-}" ] && [ "$m" != "$MUT_ONLY" ] && continue
     case $m in
       oldest) sed "/MUT:oldest/s/^.*\$/    mine = sorted((r for r in runs if r[\"head_sha\"] == sha), key=lambda r: r[\"created_at\"])  # mutated/" "$subject" >"$W/s.py" ;;
       cancelledown) sed "/MUT:cancelledown/s/^.*\$/        if r.get(\"status\") == \"completed\" and r.get(\"conclusion\") in (\"success\", \"failure\", \"cancelled\"):  # mutated/" "$subject" >"$W/s.py" ;;

@@ -18,10 +18,13 @@ subject=${CI_DURATION_SUBJECT:-$here/../ci-duration-report.py}
 SELF="$here/${BASH_SOURCE[0]##*/}"
 [ -r "$subject" ] || { echo "no subject at $subject" >&2; exit 2; }
 
+# default run: prove ONE mutation (the helper below, restricted by MUT_ONLY); MUT_INNER stops the mutated run recursing
+if [ -z "${MUT_INNER:-}" ] && [ "${1:-}" != --mutations ]; then MUT_INNER=1 MUT_ONLY=budget bash "$SELF" --mutations || { echo "FAIL: default-run mutation budget not caught"; exit 1; }; fi
 if [ "${1:-}" = --mutations ]; then
   W=$(mktemp -d "${TMPDIR:-/tmp}/cidur-mut.XXXXXX"); trap 'rm -rf "$W"' EXIT
   green=0; red=0
   for m in pct trend budget critical success empty nocache complete suffix watch since green; do
+    [ -n "${MUT_ONLY:-}" ] && [ "$m" != "$MUT_ONLY" ] && continue
     case $m in
       pct) rep='k = max(1, math.ceil(q * n) - 1)' ;;
       trend) rep='up = rm > pm' ;;
