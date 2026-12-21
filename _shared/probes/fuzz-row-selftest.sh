@@ -104,5 +104,48 @@ scenario "F. go exits 0 but prints no 'fuzz: elapsed' -> FAIL"
 d="$work/f"; mk "$d"; mkdir "$d/a"; fz a FuzzA > "$d/a/a_test.go"; run "$d" 1
 expect "F FAIL" FAIL "never ran a fuzz iteration"
 
+# MUTATION CASES: one planted change in a copy of the lifted block; the scenario that guards the rule must go RED (its expectation no
+# longer holds on the mutant). A mutation whose anchor is not found exactly once FAILS loudly.
+block_real="$block"
+mutate_block() { # old new -> sets $block to the mutated copy of the real block; returns 1 (counted FAIL) when the anchor misses
+  local m
+  m="$(OLD="$1" NEW="$2" BLK="$block_real" python3 -I -c '
+import os,sys
+b=os.environ["BLK"]; o=os.environ["OLD"]
+if b.count(o)!=1: sys.exit(3)
+sys.stdout.write(b.replace(o,os.environ["NEW"]))')" || { echo "  FAIL mutation anchor not found exactly once: $1" >&2; failures=$((failures+1)); block="$block_real"; return 1; }
+  [[ "$m" != "$block_real" ]] || { echo "  FAIL mutation left the block identical: $1" >&2; failures=$((failures+1)); return 1; }
+  block="${m//-fuzztime=3s/-fuzztime=1s}"   # a 1 s fuzz keeps the mutant scenarios cheap; the rule under mutation is unaffected
+}
+expect_red() { # expect_red <label> <verdict> [substring] : the scenario's real expectation must NOT hold on the mutant
+  local pf="$failures"
+  expect "$@" 2>/dev/null
+  if [[ "$failures" -eq "$pf" ]]; then echo "  FAIL mutation '$1' is not RED: the mutant still satisfies the fixture (row: $ROW)" >&2
+  else failures=$pf; CASES=$((CASES+1)); echo "  ok   mutation RED: $1"; fi
+}
+scenario "M1. mutation: the 'fuzz: elapsed' requirement dropped -> scenario F must go RED"
+if mutate_block " || ! grep -q 'fuzz: elapsed' <<<\"\$fout\"" ""; then
+  d="$work/m1"; mk "$d"; mkdir "$d/a"; fz a FuzzA > "$d/a/a_test.go"; run "$d" 1
+  expect_red "elapsed check removed: F still FAILs" FAIL "never ran a fuzz iteration"
+fi
+scenario "M2. mutation: pairs collapsed to the first package (the old head -1 defect) -> scenario B must go RED"
+if mutate_block "xargs -n1 dirname 2>/dev/null | sort -u)" "xargs -n1 dirname 2>/dev/null | sort -u | head -1)"; then
+  d="$work/m2"; mk "$d"; mkdir "$d/a" "$d/b"; fz a FuzzX > "$d/a/a_test.go"; fz b FuzzX > "$d/b/b_test.go"; run "$d"
+  expect_red "first-package-only: B still fuzzes both" PASS "2 target(s)"
+fi
+scenario "M3. mutation: the toolchain-listing gate skipped -> scenario E must go RED"
+if mutate_block 'if ! grep -qx "$f" <<<"$listed"; then' 'if false; then'; then
+  d="$work/m3"; mk "$d"; mkdir "$d/a"; fz a FuzzA > "$d/a/a_test.go"
+  printf '// func FuzzGone(f *testing.F) was deleted\n' >> "$d/a/a_test.go"; run "$d"
+  expect_red "listing gate skipped: E still names FuzzGone" FAIL "FuzzGone"
+fi
+scenario "M4. mutation: nested-module exclusion skipped -> scenario G must go RED"
+if mutate_block '[[ "$tf" == "$nm"/* ]] && continue 2' ':'; then
+  d="$work/m4"; mk "$d"; mkdir -p "$d/a" "$d/sub/y"; fz a FuzzA > "$d/a/a_test.go"
+  mk "$d/sub"; fz y FuzzNested > "$d/sub/y/y_test.go"; run "$d"
+  expect_red "nested module counted: G still sees one target" PASS "1 target(s)"
+fi
+block="$block_real"
+
 if [[ "$failures" -ne 0 ]]; then echo "fuzz-row-selftest: FAIL -- ${failures} assertion(s) failed" >&2; exit 1; fi
 echo "fuzz-row-selftest: PASS -- ${CASES} case(s) over ${SCEN} scenarios against the probe's real fuzz block"

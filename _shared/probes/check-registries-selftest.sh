@@ -1006,6 +1006,64 @@ run_case "a registry file with NO entries fails closed" \
 
 run_empty_case "an EMPTY registry directory fails closed" 1 "NO registry files"
 
+# MUTATION CASES: one planted change in a copy of the gate, the fixture that guards that rule run against the copy, and the outcome
+# required to turn RED (the exit code or the evidence the real gate gives no longer holds). A mutation whose anchor is not found
+# exactly once in the gate FAILS loudly -- it must never pass by matching nothing.
+mut_case() { # mut_case <name> <old> <new> <fixture-yaml> <real-exit> <real-substring>
+  CASES=$((CASES+1))
+  local name="$1" old="$2" new="$3" fixture="$4" want_rc="$5" want_substr="$6"
+  local mdir mscript dir out rc
+  mdir="$(mktemp -d)"; mscript="${mdir}/check-registries.sh"
+  if ! OLD="$old" NEW="$new" SRC="$SCRIPT" OUT="$mscript" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$SCRIPT" "$mscript"; then
+    echo "  FAIL mutation ${name} -- anchor not found exactly once in ${SCRIPT}: ${old}" >&2
+    fails=$((fails+1)); rm -rf "$mdir"; return
+  fi
+  dir="$(mktemp -d)"; printf '%s\n' "$fixture" > "${dir}/fixture.yaml"
+  set +e
+  out="$(REGISTRIES_DIR="${dir}" bash "$mscript" 2>&1)"; rc=$?
+  set -e
+  rm -rf "$dir" "$mdir"
+  if [[ "$rc" -eq "$want_rc" && "$out" == *"$want_substr"* ]]; then
+    echo "  FAIL mutation ${name} -- NOT RED: the mutated gate still gives exit ${want_rc} with '${want_substr}'" >&2
+    fails=$((fails+1)); return
+  fi
+  echo "  ok   mutation ${name} turns the fixture RED (exit ${rc})"
+}
+
+mut_case "expiry comparison removed lets an expired waiver pass" \
+  'elif (( exp_s < today_s )); then' 'elif false; then' \
+'entries:
+  - id: long-expired
+    owner: someone
+    expires: 2020-06-15' \
+  1 "EXPIRED"
+
+mut_case "owner check skipped lets an unowned liability pass" \
+  'if [[ -z "$owner" ]]; then' 'if false; then' \
+'entries:
+  - id: nobody-owns-this
+    expires: 2099-01-01' \
+  1 "no owner"
+
+mut_case "the never exemption dropped makes the one legal non-date value MALFORMED" \
+  'elif [[ "$expires" != "never" ]]; then' 'elif true; then' \
+'entries:
+  - id: permanent-lever
+    owner: someone
+    expires: never' \
+  0 "0 expired, 0 expiring"
+
+mut_case "missing expires check skipped lets an undated entry through" \
+  'if [[ -z "$expires" ]]; then' 'if false; then' \
+'entries:
+  - id: no-expiry-field
+    owner: someone' \
+  1 "no expires"
+
 if [[ "$fails" -ne 0 ]]; then
   echo "check-registries selftest: ${fails} case(s) failed" >&2
   exit 1

@@ -115,6 +115,47 @@ n=$((n+1)); o=$(run "$d"); [[ "$o" == *" NA "* && "$o" != *" FAIL "* ]] || bad "
 w "$d/pkg/real_test.go" '// provenance: candidate' 'package pkg'
 n=$((n+1)); o=$(run "$d"); [[ "$o" == *" FAIL "* && "$o" == *pkg/real_test.go* && "$o" != *worktrees* && "$o" != *vendor* ]] || bad "g2: real-tree file must FAIL alone, got: $o"
 
+# MUTATION CASES: one planted change in a copy of probe 19's block; the key fixture of the rule it guards must go RED (its
+# expectation no longer holds). A mutation whose anchor is not found exactly once, or that changes nothing, FAILS loudly.
+blk_real="$blk"
+mut_blk() { # name old new -> blk points at the mutated copy ($tmp/mut-<name>.sh); returns 1 (counted FAIL) when the anchor misses
+  local out="$tmp/mut-$1.sh"
+  if ! OLD="$2" NEW="$3" SRC="$blk_real" OUT="$out" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$blk_real" "$out"; then
+    bad "mutation $1: anchor not found exactly once in probe 19's block"; blk="$blk_real"; return 1
+  fi
+  blk="$out"
+}
+red() { # red <label> <fixture-dir> <glob the REAL probe satisfies> : the mutant must not satisfy it
+  n=$((n+1)); local o; o=$(run "$2")
+  # shellcheck disable=SC2053  # $3 is a glob on purpose
+  if [[ "$o" == $3 ]]; then bad "mutation $1 not RED: mutant still satisfies the fixture, got: $o"; fi
+}
+# m1: the per-file tag check removed -> scenario a (an untagged candidate must FAIL naming the file) goes RED
+if mut_blk no-tag-check 'if ! grep -qE "$cand_tag" "$cf" 2>/dev/null; then' 'if false; then'; then
+  d=$(mk); w "$d/pkg/cand_test.go" '// provenance: candidate (TTL: 90d)' 'package pkg'
+  red "no-tag-check" "$d" '*" FAIL "*cand_test.go*'
+fi
+# m2: a negated tag counted as a tag -> scenario c2 (`!candidate` must not segregate) goes RED
+if mut_blk negation-allowed '(.*[^[:alnum:]_!])?candidate' '(.*[^[:alnum:]_])?candidate'; then
+  d=$(mk); w "$d/pkg/n_test.go" '//go:build !candidate' '// provenance: candidate' 'package pkg'
+  red "negation-allowed" "$d" '*" FAIL "*'
+fi
+# m3: the `;` header suffix dropped -> the `candidate; ttl` shape (PS-8) is no longer seen and the row says NA instead of FAIL
+if mut_blk semicolon-header '[(,;:.]' '[(,:.]'; then
+  d=$(mk); w "$d/pkg/x_test.go" '// provenance: candidate; ttl: 2027-01-08; pinning: false' 'package pkg'
+  red "semicolon-header" "$d" '*" FAIL "*x_test.go*'
+fi
+# m4: vendored trees no longer excluded (the exclude list emptied) -> scenario g1 (nested candidates ignored) goes RED
+if mut_blk no-excludes '${PROBE_GREP_EXCLUDES[@]+"${PROBE_GREP_EXCLUDES[@]}"}' ''; then
+  d=$(mk); mkdir -p "$d/vendor/m"; w "$d/vendor/m/n_test.go" '// provenance: candidate' 'package pkg'; w "$d/pkg/ok_test.go" 'package pkg'
+  red "no-excludes" "$d" '*" NA "*'
+fi
+blk="$blk_real"
+
 # f: helper
 hf="$tmp/helper.sh"
 sed -n '/^go_fail_evidence() {/,/^}/p' "$probe" >"$hf"

@@ -17,15 +17,15 @@ master CI evidence (per-shard results.tsv) when it does.
 |---|---|
 | `acceptance-audit-selftest.sh` | 140 |
 | `acceptance-coverage-selftest.sh` | 40 |
-| `acceptance-gap-selftest.sh` | 9 |
+| `acceptance-gap-selftest.sh` | 12 |
 | `actionlint-pin-check-selftest.sh` | 7 |
 | `agent-dispatch-guard-selftest.sh` | 19 |
 | `agents-budget-selftest.sh` | 16 |
 | `artifact-secret-scan-selftest.sh` | 14 |
 | `bash-portability-selftest.sh` | 112 |
 | `brand-strings-selftest.sh` | 35 |
-| `candidate-lane-selftest.sh` | 46 |
-| `check-registries-selftest.sh` | 65 |
+| `candidate-lane-selftest.sh` | 50 |
+| `check-registries-selftest.sh` | 69 |
 | `ci-duration-report-selftest.sh` | 41 |
 | `ci-durations-selftest.sh` | 25 |
 | `ci-wall-trend-selftest.sh` | 36 |
@@ -44,9 +44,9 @@ master CI evidence (per-shard results.tsv) when it does.
 | `eval-validity-gates-selftest.sh` | 74 |
 | `forward-clock-check-selftest.sh` | 35 |
 | `forward-clock-suites-selftest.sh` | 7 |
-| `fuzz-row-selftest.sh` | 8 |
+| `fuzz-row-selftest.sh` | 12 |
 | `gate-hygiene-fitness-selftest.sh` | 73 |
-| `gate-run-selftest.sh` | 17 |
+| `gate-run-selftest.sh` | 22 |
 | `grype-db-pin-selftest.sh` | 18 |
 | `host-vocabulary-selftest.sh` | 62 |
 | `integration-lane-selftest.sh` | 38 |
