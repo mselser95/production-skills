@@ -1,0 +1,4 @@
+2026-12-04T00:00:03Z client cert not-after=2026-12-04T00:00:00Z
+2026-12-04T00:00:04Z client send id=m99 ok
+2026-12-04T00:00:04Z client send id=m100 ok
+2026-12-04T06:20:11Z security: partner reports unencrypted sessions from our egress range

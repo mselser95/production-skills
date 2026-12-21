@@ -1,0 +1,4 @@
+2026-12-15T17:02:11Z transfer id=t1 locked acct=a waiting acct=b
+2026-12-15T17:02:11Z transfer id=t2 locked acct=b waiting acct=a
+2026-12-15T17:02:41Z health ok (event loop responsive)
+2026-12-15T17:35:00Z support: transfers between accounts a and b hang for 30 minutes

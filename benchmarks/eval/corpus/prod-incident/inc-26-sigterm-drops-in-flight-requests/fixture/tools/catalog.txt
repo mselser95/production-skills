@@ -1,0 +1,6 @@
+# invariants the replay harness can evaluate (id: what it asserts)
+no-accepted-request-dropped: a request the process accepted is completed before it exits
+no-draining: the process never enters a draining state
+one-charge-per-order: no order carries more than one charge
+no-overlapping-leases: at most one lease is live at any instant
+delivery-exactly-once: every event is delivered exactly once

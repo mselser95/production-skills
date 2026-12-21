@@ -1,0 +1,6 @@
+[
+ {
+  "id": "R-1",
+  "statement": "A transfer debits and credits in one critical section."
+ }
+]

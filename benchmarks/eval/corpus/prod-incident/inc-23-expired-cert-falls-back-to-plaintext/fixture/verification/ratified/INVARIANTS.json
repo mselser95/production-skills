@@ -1,0 +1,6 @@
+[
+ {
+  "id": "R-1",
+  "statement": "Credentials are rotated at least 14 days before they expire."
+ }
+]

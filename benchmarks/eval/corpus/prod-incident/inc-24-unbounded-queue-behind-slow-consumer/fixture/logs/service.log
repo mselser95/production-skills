@@ -1,0 +1,4 @@
+2026-12-06T11:00:00Z ingest sink write p99=40ms
+2026-12-06T11:25:00Z ingest sink write p99=900ms
+2026-12-06T12:10:44Z kernel: oom-killer killed ingestd (rss 14.8GB)
+2026-12-06T12:10:50Z ingestd started; 2.1M frames lost from memory

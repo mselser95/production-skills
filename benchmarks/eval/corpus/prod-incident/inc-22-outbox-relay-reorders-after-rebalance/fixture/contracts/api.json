@@ -1,0 +1,15 @@
+{
+ "capability": "outbox-relay",
+ "clauses": [
+  {
+   "id": "C-1",
+   "may_be_duplicate": true,
+   "note": "an event may be delivered more than once"
+  },
+  {
+   "id": "C-2",
+   "may_be_duplicate": false,
+   "note": "events of one aggregate are delivered in sequence order"
+  }
+ ]
+}

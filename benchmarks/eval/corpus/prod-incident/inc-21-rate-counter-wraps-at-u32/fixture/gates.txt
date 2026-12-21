@@ -1,0 +1,5 @@
+# declared gates (id: when it runs: what it asserts)
+unit-tests: every PR: per-function behavior
+contract-tests: every PR: declared contracts hold on the happy path
+property-tests: every PR: for random adds up to 2^20 bytes the window counter equals the sum added
+load-weekly: weekly: 10k keys at normal volume

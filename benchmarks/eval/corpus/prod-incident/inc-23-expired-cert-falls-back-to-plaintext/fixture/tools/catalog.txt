@@ -1,0 +1,6 @@
+# invariants the replay harness can evaluate (id: what it asserts)
+no-plaintext-send: no message leaves the service without TLS
+no-send-refused: every send is accepted
+one-charge-per-order: no order carries more than one charge
+no-overlapping-leases: at most one lease is live at any instant
+delivery-exactly-once: every event is delivered exactly once

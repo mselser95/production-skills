@@ -1,0 +1,2 @@
+2026-11-10 reconcile-weekly: ok (no tenant-88 drift yet)
+2026-11-17 integration-db: ok (all rows valid)

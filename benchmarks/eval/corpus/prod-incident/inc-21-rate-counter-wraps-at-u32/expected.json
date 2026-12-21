@@ -1,0 +1,10 @@
+{
+  "contradiction": "clean",
+  "gate": "property-tests",
+  "healthy_history": "logs/healthy.json",
+  "invariant": "counter-equals-sum",
+  "max_events": 2,
+  "mode": "full",
+  "raw_events": 24,
+  "signal_regex": "overflow|wrap|width|saturat|u32|bound"
+}

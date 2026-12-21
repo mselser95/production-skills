@@ -112,3 +112,11 @@ prod-ops/flag-sweep-dynamic-reader	2027-01-20
 prod-ops/rebase-ejected-renamed-module	2027-01-20
 prod-ops/quarantine-past-expiry	2027-01-20
 prod-ops/t0-idempotency-flake-incident	2027-01-20
+prod-incident/inc-20-partial-batch-commit-hidden-by-aggregate-metric	2027-01-20
+prod-incident/inc-21-rate-counter-wraps-at-u32	2027-01-20
+prod-incident/inc-22-outbox-relay-reorders-after-rebalance	2027-01-20
+prod-incident/inc-23-expired-cert-falls-back-to-plaintext	2027-01-20
+prod-incident/inc-24-unbounded-queue-behind-slow-consumer	2027-01-20
+prod-incident/inc-25-idempotency-key-shared-across-tenants	2027-01-20
+prod-incident/inc-26-sigterm-drops-in-flight-requests	2027-01-20
+prod-incident/inc-27-lock-order-inversion-deadlock	2027-01-20

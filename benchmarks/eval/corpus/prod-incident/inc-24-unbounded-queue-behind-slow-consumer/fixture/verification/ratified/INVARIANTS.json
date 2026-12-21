@@ -1,0 +1,6 @@
+[
+ {
+  "id": "R-1",
+  "statement": "The ingest path accepts every well-formed frame and never refuses one for load."
+ }
+]

@@ -1,0 +1,2 @@
+2026-11-23 property-tests: ok (1000 cases, adds up to 2^20 bytes)
+2026-11-24 property-tests: ok (1000 cases, adds up to 2^20 bytes)

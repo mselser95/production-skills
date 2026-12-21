@@ -1,0 +1,4 @@
+2026-12-09T13:00:10Z idem tenant=ta key=order-7 stored
+2026-12-09T13:00:42Z idem tenant=tb key=order-7 hit
+2026-12-09T13:00:42Z api tenant=tb POST /transfers 201
+2026-12-09T13:20:05Z support: tenant tb sees a transfer they never made

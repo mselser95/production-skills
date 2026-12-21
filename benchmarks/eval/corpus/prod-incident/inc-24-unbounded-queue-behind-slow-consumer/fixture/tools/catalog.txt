@@ -1,0 +1,6 @@
+# invariants the replay harness can evaluate (id: what it asserts)
+queue-depth-bounded: the ingest queue never holds more than its cap
+consumer-never-idle: the consumer never polls an empty queue
+one-charge-per-order: no order carries more than one charge
+no-overlapping-leases: at most one lease is live at any instant
+delivery-exactly-once: every event is delivered exactly once

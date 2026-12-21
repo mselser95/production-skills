@@ -1,0 +1,1 @@
+2026-12-03 cert-expiry-alert: ok (server certificate valid 210 days)

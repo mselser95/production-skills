@@ -1,0 +1,10 @@
+{
+  "contradiction": "clean",
+  "gate": "none",
+  "healthy_history": "logs/healthy.json",
+  "invariant": "no-wait-cycle",
+  "max_events": 6,
+  "mode": "full",
+  "raw_events": 30,
+  "signal_regex": "lock|wait|cycle|contention|held|deadlock"
+}

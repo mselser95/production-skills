@@ -1,0 +1,10 @@
+{
+ "capability": "partner-feed",
+ "clauses": [
+  {
+   "id": "C-1",
+   "may_be_duplicate": false,
+   "note": "every message is sent over TLS 1.2 or later"
+  }
+ ]
+}

@@ -1,0 +1,5 @@
+2026-11-17T14:03:20Z writer batch=b3 rows=5 inserting
+2026-11-17T14:03:20Z writer batch=b3 insert 2 failed: unique violation
+2026-11-17T14:03:21Z writer batch=b3 done
+2026-11-17T14:03:21Z metrics batches_total=1204 batches_failed=0
+2026-11-17T16:40:02Z support: ledger totals are short by 3 rows for tenant 88
