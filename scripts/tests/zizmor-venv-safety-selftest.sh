@@ -7,6 +7,7 @@
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
 S="$(mktemp -d "${TMPDIR:-/tmp}/zvenv.XXXXXX")"; trap 'rm -rf "$S"' EXIT
+cd "$S" || exit 2
 chk="${ZV_CHECK:-$root/scripts/zizmor-check.sh}"
 want=$(sed -n 's/^zizmor==\([0-9][0-9.]*\).*/\1/p' "$root/ci/zizmor-requirements.txt" | head -n1)
 ok=0 fail=0
@@ -14,7 +15,7 @@ mkdir -p "$S/stub" "$S/wf"
 cat >"$S/stub/python3" <<STUB
 #!/usr/bin/env bash
 if [[ "\$1 \$2" == "-m venv" ]]; then
-  mkdir -p "\$3/bin"; echo built >>"$S/built"
+  ( umask ) >>"$S/umask"; mkdir -p "\$3/bin"; chmod 777 "\$3"; echo built >>"$S/built"
   printf '#!/bin/sh\n[ "\$1" = --version ] && echo "zizmor $want" && exit 0\necho ran >>"$S/ran"\necho "[]"\n' >"\$3/bin/zizmor"
   printf '#!/bin/sh\nexit 0\n' >"\$3/bin/pip"; chmod +x "\$3/bin/zizmor" "\$3/bin/pip"; exit 0
 fi
@@ -23,8 +24,8 @@ STUB
 chmod +x "$S/stub/python3"
 printf 'name: w\non: pull_request\npermissions: {}\njobs: {}\n' >"$S/wf/w.yaml"
 run() { # env... ; resets markers, runs chk with a hermetic PATH
-  rm -f "$S/built" "$S/ran" "$S/o"
-  env -i PATH="$S/stub:/usr/bin:/bin" HOME="$S/home" TMPDIR="$S" "$@" bash "$chk" "$S/wf" >"$S/o" 2>&1; rc=$?
+  rm -f "$S/built" "$S/ran" "$S/o" "$S/umask"
+  env -i PATH="$S/stub:/usr/bin:/bin" HOME="$S/home" TMPDIR="$S" "$@" bash -c 'umask "$1"; shift; exec bash "$@"' _ "${UM:-022}" "$chk" "$S/wf" >"$S/o" 2>&1; rc=$?
 }
 chk_case() { # name cond
   if eval "$2"; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL $1 (rc=$rc)"; cat "$S/o"; fi
@@ -67,18 +68,43 @@ chk_case override-symlink-refused "[[ \$rc -eq 2 && ! -e $S/built ]]"
 rm -rf "$S/ov3"; mkdir -p "$S/ov3"; chmod 700 "$S/ov3"; fresh; run ZIZMOR_VENV="$S/ov3/v"
 chk_case override-used "[[ -x $S/ov3/v/bin/zizmor && -f $S/ran ]]"
 
+# W3: a relative XDG_CACHE_HOME / ZIZMOR_VENV is refused (the script cd's to the repo root, so it would resolve elsewhere)
+fresh; mkdir -p "$S/rel"; run XDG_CACHE_HOME="rel"
+chk_case relxdg-refused "[[ \$rc -eq 2 && ! -e $S/built ]] && grep -q 'absolute' $S/o"
+fresh; run ZIZMOR_VENV="rel/v"
+chk_case relvenv-refused "[[ \$rc -eq 2 && ! -e $S/built ]] && grep -q 'absolute' $S/o"
+# W4: venv created under umask 077 even if the caller has umask 000, and left 0700
+fresh; UM=000 run
+chk_case umask-077 "[[ -f $S/built && \$(sort -u $S/umask) == 0077 ]]"
+chk_case venv-mode-700 "[[ \$(stat -c %a $(cdir)/zizmor-venv-$want 2>/dev/null || stat -f %Lp $(cdir)/zizmor-venv-$want) == 700 ]]"
+# W5: HOME unset (no XDG, no override) -> exit 2, not 1
+fresh; rm -f "$S/built" "$S/o"
+env -i PATH="$S/stub:/usr/bin:/bin" TMPDIR="$S" bash "$chk" "$S/wf" >"$S/o" 2>&1; rc=$?
+chk_case nohome-rc2 "[[ \$rc -eq 2 && ! -e $S/built ]] && grep -q 'HOME unset' $S/o"
+# W2: the base dir (XDG_CACHE_HOME, or ~/.cache) is refused when it is a symlink
+fresh; mkdir -p "$S/evilb"; chmod 700 "$S/evilb"; ln -s "$S/evilb" "$S/home/.cache"; run
+chk_case base-symlink-refused "[[ \$rc -eq 2 && ! -e $S/built && ! -e $S/evilb/production-skills ]] && grep -q 'symlink' $S/o"
+fresh; mkdir -p "$S/evilx"; rm -rf "$S/xdgl"; ln -s "$S/evilx" "$S/xdgl"; run XDG_CACHE_HOME="$S/xdgl"
+chk_case xdg-base-symlink-refused "[[ \$rc -eq 2 && ! -e $S/built && ! -e $S/evilx/production-skills ]] && grep -q 'symlink' $S/o"
+
 # mutation proof: one mutation per check -> the matching case must go RED
 if [[ -z "${ZV_CHECK:-}" ]]; then
   mut() { # name sed-expr expected-failing-pattern
     rm -rf "$S/m"; mkdir -p "$S/m/scripts" "$S/m/ci" "$S/m/benchmarks"; cp "$root/ci/zizmor-requirements.txt" "$S/m/ci/"
     sed "$2" "$chk" >"$S/m/scripts/zizmor-check.sh"; cmp -s "$chk" "$S/m/scripts/zizmor-check.sh" && { fail=$((fail+1)); echo "FAIL mutation $1 did not apply"; return; }
-    ZV_CHECK="$S/m/scripts/zizmor-check.sh" bash "$0" >"$S/mo" 2>&1
+    ZV_CHECK="$S/m/scripts/zizmor-check.sh" bash "$here/$(basename "$0")" >"$S/mo" 2>&1
     if grep -q "FAIL $3" "$S/mo"; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL mutation $1 stayed green"; fi
   }
   mut symlink 's/if \[\[ -L "\$d" \]\]; then/if false; then/' symlink-refused
   mut writable 's/if (( (8#\${st##\* }) \& 8#022 )); then/if false; then/' writable-refused
   mut owner 's/!= "\$(id -u)" \]\]; then/!= "x" ]]; then/' normal-built
-  mut default 's#\${XDG_CACHE_HOME:-\${HOME:?zizmor-check: HOME unset}/.cache}/production-skills#${TMPDIR:-/tmp}#' normal-not-tmp
+  mut relxdg 's#\[\[ "\$base" == /\* \]\] ||#true ||#' relxdg-refused
+  mut relvenv 's#\[\[ "\$venv" == /\* \]\] ||#true ||#' relvenv-refused
+  mut umask 's#( umask 077 \&\& python3#( python3#' umask-077
+  mut chmod 's# \&\& chmod 700 "\$venv"##' venv-mode-700
+  mut nohome 's#\[\[ -n "\${HOME:-}" \]\] ||#true ||#' nohome-rc2
+  mut basesym 's#if \[\[ -L "\$base" \]\]; then#if false; then#' base-symlink-refused
+  mut default 's#venv="\$base/production-skills/#venv="${TMPDIR:-/tmp}/#' normal-not-tmp
 fi
 echo "zizmor-venv-safety-selftest: $ok ok, $fail fail"
 [[ $fail -eq 0 ]]
