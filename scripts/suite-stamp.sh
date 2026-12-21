@@ -89,7 +89,8 @@ manifest() { # SUITE: `path<TAB>blob` of every input file in the WORKING TREE, s
   [[ -f "$1" ]] || die "no such suite file: $1"
   # `.` already covers the suite file and this script
   # one batched hash-object (a per-file fork made the whole-repo digest take tens of seconds under load)
-  local files; files=$(git ls-files -z --cached --others --exclude-standard -- ${sp[@]+"${sp[@]}"} | sort -z | tr '\0' '\n' | while IFS= read -r p; do [[ -f "$p" ]] && printf '%s\n' "$p"; done)
+  # pipefail + an `if` (not `&&`) in the loop: the substitution's status is the PRODUCER's, never the last file's -f test
+  local files; files=$(git ls-files -z --cached --others --exclude-standard -- ${sp[@]+"${sp[@]}"} | sort -z | tr '\0' '\n' | while IFS= read -r p; do if [[ -f "$p" ]]; then printf '%s\n' "$p"; fi; done) || die "manifest: the input listing aborted (git ls-files | sort | tr) -- a partial list is not a digest"
   case "$files" in *$'\t'*) die "tab in path" ;; esac
   [[ -n "$files" ]] || return 0
   paste <(printf '%s\n' "$files") <(printf '%s\n' "$files" | git hash-object --stdin-paths)
@@ -115,6 +116,10 @@ carry_ok() { # SUITE STAMPED_COMMIT: may a stamp taken at that commit stand acro
   while IFS= read -r p; do sp+=("$p"); done < <(specs_of "$s")
   u=$(git diff --no-renames --name-only "$mb" "$up" -- ${sp[@]+"${sp[@]}"}) || return 1
   b=$(git diff --no-renames --name-only "$mb" "$sc" -- ${sp[@]+"${sp[@]}"}) || return 1
+  local d1 d2 cand
+  d1=$(git diff --no-renames --name-only "$sc" -- ${sp[@]+"${sp[@]}"}) || return 1
+  d2=$(git ls-files --others --exclude-standard -- ${sp[@]+"${sp[@]}"}) || return 1
+  cand=$(printf '%s\n%s\n' "$d1" "$d2" | sort -u) || { echo "suite-stamp: carry_ok: sort aborted, the stamp is not carried" >&2; return 1; }
   while IFS= read -r p; do
     [[ -n "$p" ]] || continue
     grep -Fxq -- "$p" <<<"$u" || return 1                                   # not changed upstream: the branch changed it
@@ -122,7 +127,7 @@ carry_ok() { # SUITE STAMPED_COMMIT: may a stamp taken at that commit stand acro
     if [[ -f "$p" ]]; then wh=$(git hash-object -- "$p"); else wh=absent; fi
     mh=$(git rev-parse -q --verify "$m:$p" 2>/dev/null) || mh=absent
     [[ "$wh" == "$mh" ]] || return 1                                          # not the upstream content the branch holds
-  done < <({ git diff --no-renames --name-only "$sc" -- ${sp[@]+"${sp[@]}"}; git ls-files --others --exclude-standard -- ${sp[@]+"${sp[@]}"}; } | sort -u)
+  done <<<"$cand"
   return 0
 }
 branch_paths() { # SUITE: the input paths the BRANCH owns right now = working tree vs merge-base(HEAD, UPSTREAM), plus untracked; fails when there is no upstream

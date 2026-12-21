@@ -183,7 +183,9 @@ print("DESC %s" % ("" if s_ is None else str(s_).replace("\n", " ")))
   # pass. Skipped without the module (an installed copy ships no prod-new tree).
   sqlpy="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/prod-new/modules/db-postgres/db/py"
   if [[ -d "$dir/references" && -f "$sqlpy/sqlclass.py" ]]; then
-    sqlout=$(find "$dir/references" -maxdepth 1 -name '*.md' -type f | sort | python3 -I -B -c '
+    reflist=$(find "$dir/references" -maxdepth 1 -name '*.md' -type f) && reflist=$(printf '%s\n' "$reflist" | sort) \
+      || { fail "$s" "references/ listing aborted (find | sort): the sql-parse check did not see every file"; reflist=""; }
+    sqlout=$(printf '%s\n' "$reflist" | python3 -I -B -c '
 import re, sys
 sys.path.insert(0, sys.argv[1])
 import sqlclass

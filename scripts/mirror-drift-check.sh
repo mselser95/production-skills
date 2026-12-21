@@ -8,7 +8,13 @@
 #   mirror-drift-check.sh --pairs    print the pairs, one `copy<TAB>original` per line (the guard uses it to select this check)
 set -uo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd); cd "$root" || exit 2
-pairs=$(sed -n '/^mirrors=(/,/^)/p' install.sh | grep -v '^[[:space:]]*#' | grep -oE '"[^"]+:[^"]+"' | tr -d '"' | awk -F: '{print $1 "\t" $2}')
+# each stage's own status: grep exits 1 on "no line" (an empty result, reported below), 2+ on a real error; sed/tr/awk exit 0 or fail
+blk=$(sed -n '/^mirrors=(/,/^)/p' install.sh) || { echo "mirror-drift-check: sed aborted reading install.sh" >&2; exit 2; }
+blk=$(printf '%s' "$blk" | grep -v '^[[:space:]]*#'); g=$?
+if (( g > 1 )); then echo "mirror-drift-check: grep aborted (rc $g)" >&2; exit 2; fi
+blk=$(printf '%s' "$blk" | grep -oE '"[^"]+:[^"]+"'); g=$?
+if (( g > 1 )); then echo "mirror-drift-check: grep aborted (rc $g)" >&2; exit 2; fi
+pairs=$(printf '%s' "$blk" | tr -d '"' | awk -F: '{print $1 "\t" $2}') || { echo "mirror-drift-check: tr|awk aborted deriving the pairs" >&2; exit 2; }
 if [[ -z "$pairs" ]]; then echo "mirror-drift-check: could not derive any mirror from install.sh (array renamed or reformatted?)" >&2; exit 2; fi
 if [[ "${1:-}" == --pairs ]]; then printf '%s\n' "$pairs"; exit 0; fi
 bad=0 n=0

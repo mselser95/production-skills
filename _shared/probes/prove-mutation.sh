@@ -73,8 +73,9 @@ fi
 # mapfile does not exist, and an empty `touched` would make the revert check
 # below compare nothing to nothing and pass.
 touched=()
-while IFS= read -r f; do [[ -n "$f" ]] && touched+=("$f"); done \
-  < <(git apply --numstat "$patch" | awk '{ print $3 }')
+numstat=$(git apply --numstat "$patch") || { echo "ERROR git apply --numstat failed (rc $?): $patch"; exit 2; }
+names=$(printf '%s\n' "$numstat" | awk '{ print $3 }') || { echo "ERROR numstat parse aborted (rc $?): $patch"; exit 2; }
+while IFS= read -r f; do [[ -n "$f" ]] && touched+=("$f"); done <<<"$names"
 if (( ${#touched[@]} == 0 )); then
   echo "ERROR patch touches no files: $patch"; exit 2
 fi

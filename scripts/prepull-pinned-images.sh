@@ -18,7 +18,7 @@ refs=$(for lock in prod-new/modules/*/*/image.lock prod-new/modules/*/*/observab
     image=$(sed -n "s/^$k\.image = //p" "$lock"); tag=$(sed -n "s/^$k\.tag = //p" "$lock"); digest=$(sed -n "s/^$k\.digest = //p" "$lock")
     if [ -n "$image" ] && [ -n "$tag" ] && [ -n "$digest" ]; then echo "$image:$tag@$digest"; fi
   done
-done | sort -u)
+done | sort -u; exit "${PIPESTATUS[1]}") || { echo "module-rules: sort aborted (rc $?): a partial image list is not a result" >&2; exit 1; }
 if [ -z "$refs" ]; then echo "module-rules: no pinned prometheus image in any lock" >&2; exit 1; fi
 
 # classify TEXT -> "network" | "permanent"
