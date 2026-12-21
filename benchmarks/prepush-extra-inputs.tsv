@@ -177,3 +177,4 @@ scripts/tests/skill-impact-selftest.sh	benchmarks/skill-impact.tsv	scripts/skill
 _shared/probes/shell-diff-selftest.sh	_shared/probes/shell-diff-selftest.sh	_shared/hooks/tests/shell-diff.py	_shared/hooks/tests/family-oracle.py
 _shared/probes/shell-diff-cases-selftest.sh	_shared/probes/shell-diff-cases-selftest.sh	_shared/hooks/tests/shell-diff.py	_shared/hooks/tests/family-oracle.py	_shared/hooks/tests/shell-diff-cases.tsv	_shared/hooks/tests/shell-diff-known-bypass.tsv	_shared/hooks/destructive-guard.py
 scripts/tests/eval-strata-selftest.sh	benchmarks/eval/report.py	benchmarks/eval/lib/prereg.py	benchmarks/eval/sequential_mcnemar.py
+scripts/tests/prepush-blind-suite-selftest.sh	scripts/prepush-guard.sh	benchmarks/suite-inputs.tsv	benchmarks/prepush-extra-inputs.tsv

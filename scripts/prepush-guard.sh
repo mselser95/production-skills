@@ -387,12 +387,28 @@ fi
     (( $# > 0 )) || continue
     git diff --quiet "$base" "$head" -- "$@" 2>/dev/null || printf '%s\n' "${cols[0]}" >> "$T/cand"
   done < "$rows"
+  # BLIND SUITES (p538): a suite whose suite-inputs row is the unmeasured `.` (reads the WHOLE repo) and that has no guard-only row in
+  # prepush-extra-inputs.tsv maps no file to itself above, so no push but one that edits the selftest ever selected it
+  # (pinned-tool-lint-selftest: a script naming a pinned tool went through, CI went red). Sound reading of `.`: any change selects it.
+  # Prose-only pushes (notes/, *.md) do not trigger it: a documentation change is not a code input of any suite the guard can name (an unrelated notes push stays free).
+  # The wall budget below still bounds what runs; the rest is deferred to CI by name, never silent.
+: > "$T/blind.cand"
+  if grep -qvE '^notes/|\.md$' "$T/changed" && [[ -f benchmarks/suite-inputs.tsv ]]; then
+    awk -F'\t' '!/^#/ && !/^@/ && NF >= 2 { dot = 0; for (i = 2; i <= NF; i++) { if ($i == ".") dot = 1; else if ($i !~ /^(tool:|@)/ && $i != "") { dot = 0; break } } if (dot) print $1 }' benchmarks/suite-inputs.tsv | sort -u > "$T/dot.suites"
+    { [[ -f benchmarks/prepush-extra-inputs.tsv ]] && grep -v '^#' benchmarks/prepush-extra-inputs.tsv | grep -v '^@' | cut -f1; } | sort -u > "$T/extra.suites" || true
+    comm -23 "$T/dot.suites" "$T/extra.suites" > "$T/blind.cand"
+  fi
   # a changed selftest is always a candidate itself (covers the suites whose row is the unmeasured `.`)
   # Every changed selftest runs (a touched suite must run) EXCEPT a vendored template copy that is no row of benchmarks/suite-inputs.tsv (the set `evidence-record.sh --run selftests` enumerates): a vendored template copy
   # (prod-new/template/scripts/tests/*-selftest.sh, run by a generated service's OWN gates) is no suite here, and run in place in the unassembled template it fails on the placeholder module path.
   grep -E '(^|/)[^/]*-selftest\.sh$' "$T/changed" | while IFS= read -r f; do [[ -f "$f" ]] || continue; if [[ "$f" == prod-new/template/* ]] && ! awk -F'\t' -v s="$f" '$1==s {f=1} END {exit !f}' benchmarks/suite-inputs.tsv; then continue; fi; printf '%s\n' "$f"; done >> "$T/cand"
   # already scheduled above, or deleted: not twice
-  sort -u "$T/cand" | grep -vxF -e _shared/probes/bash-portability-selftest.sh -e scripts/tests/assemble-multi-unit-selftest.sh > "$T/cand.u"
+  # BLIND-ONLY (p538 fix): a blind candidate that no measured/extra row, catcher or changed selftest selected ranks in tier 2, strictly after every
+  # really-selected suite and bounded by the budget they leave, so it can never displace one (old selection is a subset of the new one).
+  sort -u "$T/cand" > "$T/cand.real"
+  : > "$T/blind.only"
+  [[ -s "$T/blind.cand" ]] && comm -23 "$T/blind.cand" "$T/cand.real" > "$T/blind.only"
+  sort -u "$T/cand" "$T/blind.cand" | grep -vxF -e _shared/probes/bash-portability-selftest.sh -e scripts/tests/assemble-multi-unit-selftest.sh > "$T/cand.u"
   # the weights table is read by the ONE rule of scripts/weights-validate.py (the awk block below is byte-identical to evidence-record.sh's and land-lock.sh's, pinned by
   # selftest-weights-refresh-selftest.sh): a bad row refuses a real run here, never a silent default of 60 s (`--plan` runs nothing: it warns and plans with the default, because prepush-budget-selftest.sh plans over a table it has appended a junk row to). A missing table keeps the default (the registry check names it).
   if [[ -f benchmarks/selftest-weights.tsv ]]; then
@@ -433,7 +449,8 @@ fi
     while IFS=$'\t' read -r s w; do
       r=""
       [[ -f benchmarks/prepush-extra-inputs.tsv ]] && r=$(awk -F'\t' -v s="$s" '$1=="@catcher" && $2==s {print $3; exit}' benchmarks/prepush-extra-inputs.tsv)
-      if [[ -n "$r" ]]; then printf '0\t%s\t%s\t%s\n' "$w" "$s" "caught real faults: $r"
+      if grep -qxF "$s" "$T/blind.only"; then printf '2\t%s\t%s\t-\n' "$w" "$s"
+      elif [[ -n "$r" ]]; then printf '0\t%s\t%s\t%s\n' "$w" "$s" "caught real faults: $r"
       elif (( w > ${PREPUSH_SUITE_BUDGET:-120} )); then printf '0\t%s\t%s\t%s\n' "$w" "$s" "heavier than PREPUSH_SUITE_BUDGET: the heavy gate (PREPUSH_HEAVY=ok) decides, never a silent skip"
       elif grep -qxF "$s" "$T/changed"; then printf '0\t%s\t%s\t%s\n' "$w" "$s" "a selftest this push changes"
       else printf '1\t%s\t%s\t-\n' "$w" "$s"; fi

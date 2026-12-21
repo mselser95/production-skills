@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# prepush-blind-property-selftest.sh -- p538 property: for a single-file edit the pre-push guard's OLD selection (77d2d54d, before the blind-suite rule) is a subset of the guard under test's selection.
+# Real tables, a shared clone of HEAD; 8 files picked deterministically from 8 distinct areas (the first tracked file matching each pattern), 4 per script: this one runs the even-numbered
+# areas, prepush-blind-property2-selftest.sh the odd ones (PART=2). Each edit plans twice (~3.4 s CPU each) so a part stays under 40 s CPU. GUARD=<file> swaps the guard under test.
+# provenance: candidate; ttl: 2027-03-21; pinning: true
+# Exit: 0 all cases ok - 1 a case failed - 2 cannot run.
+export GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0 GIT_CONFIG_KEY_2=gc.autoDetach GIT_CONFIG_VALUE_2=false
+set -uo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+guard="${GUARD:-$root/scripts/prepush-guard.sh}"
+PART="${PART:-1}"
+[[ -f "$guard" ]] || { echo "FAIL: no guard at $guard" >&2; exit 2; }
+for v in $(env | sed -n 's/^\(GIT_[A-Z_]*\)=.*/\1/p'); do case "$v" in GIT_EDITOR|GIT_PAGER|GIT_SSH|GIT_SSH_COMMAND|GIT_ASKPASS|GIT_TERMINAL_PROMPT|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_*|GIT_CONFIG_VALUE_*) ;; *) unset "$v" ;; esac; done
+unset PREPUSH_HEAVY PREPUSH_SUITE_BUDGET PREPUSH_WALL_BUDGET PREPUSH_IN_WT
+T="$(mktemp -d "${TMPDIR:-/tmp}/pe-blindp.XXXXXX")" || exit 2
+trap 'rm -rf "$T"' EXIT
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+CASES=0; FAILED=0
+check() { CASES=$((CASES + 1)); if [[ "$2" == "$3" ]]; then printf '  ok   %-84s %s\n' "$1" "$3"; else printf '  FAIL %-84s expected=%s actual=%s\n' "$1" "$2" "$3"; FAILED=$((FAILED + 1)); fi; }
+OLD=77d2d54d
+if ! git -C "$root" cat-file -e "$OLD:scripts/prepush-guard.sh" 2>/dev/null; then echo "FAIL: old guard $OLD not in history (need fetch-depth 0)" >&2; exit 2; fi
+git -C "$root" show "$OLD:scripts/prepush-guard.sh" > "$T/old-guard.sh"
+R="$T/real"; git clone -q --shared "$root" "$R" || exit 2
+cd "$R" || exit 2
+rbase=$(git rev-parse HEAD)
+# sel_of <path> <guard>...: edit one file, commit it once, plan with each guard, print the sorted comma-joined selected suites per guard
+sel_of() {
+  local f="$1" g out; shift
+  printf '\n# touch %s\n' "$RANDOM" >> "$f"; git commit -q -am "touch $f" || { echo err; return; }
+  for g in "$@"; do
+    out="$(bash "$g" --base "$rbase" --head HEAD --plan 2>>"$T/err")"
+    printf '%s\n' "$(awk -F'\t' '$1=="select"&&$2=="suite"{print $3}' <<<"$out" | sort | paste -sd, -)"
+  done
+  git reset -q --hard "$rbase"
+}
+subset_ok() { local o n; o=$(tr ',' '\n' <<<"$1" | sort -u); n=$(tr ',' '\n' <<<"$2" | sort -u); if ! comm -23 <(printf '%s\n' "$o") <(printf '%s\n' "$n") | grep -q .; then echo yes; else echo no; fi; }
+# eight areas, one file each: the first tracked file matching the pattern
+pats=('^scripts/[^/]*\.sh$' '^scripts/tests/[^/]*-selftest\.sh$' '^_shared/probes/' '^prod-new/modules/' '^prod-architect/' '^benchmarks/[^/]*\.tsv$' '^Makefile$' '^benchmarks/eval/corpus/')
+files=(); i=0
+for p in "${pats[@]}"; do
+  if (( i % 2 == PART - 1 )); then f="$(git ls-files | grep -m1 -E "$p")"; [[ -n "$f" ]] && files+=("$f"); fi
+  i=$((i + 1))
+done
+PROP=yes; NP=0
+for f in "${files[@]}"; do
+  NP=$((NP + 1))
+  both="$(sel_of "$f" "$T/old-guard.sh" "$guard")"; o="$(sed -n 1p <<<"$both")"; n="$(sed -n 2p <<<"$both")"
+  [[ "$(subset_ok "$o" "$n")" == yes ]] || { PROP=no; echo "  property broken for $f" >&2; }
+done
+check "property: old selection is a subset of the new one over $NP sampled single-file edits (part $PART)" yes "$PROP"
+check "property sample for part $PART is 4 edits from 4 distinct areas" 4 "$NP"
+printf '%s cases, %s failed\n' "$CASES" "$FAILED"
+[[ "$FAILED" == 0 ]]

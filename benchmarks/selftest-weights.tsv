@@ -290,3 +290,6 @@ scripts/tests/eval-strata-selftest.sh	10
 scripts/tests/tmp-hygiene-check-selftest.sh	4
 scripts/tests/land-lock-refresh-only-selftest.sh	8
 scripts/tests/evidence-shard-tmp-selftest.sh	1
+scripts/tests/prepush-blind-suite-selftest.sh	15
+scripts/tests/prepush-blind-property-selftest.sh	15
+scripts/tests/prepush-blind-property2-selftest.sh	16
