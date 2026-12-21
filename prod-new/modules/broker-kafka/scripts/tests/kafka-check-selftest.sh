@@ -40,6 +40,7 @@ mut() { # mut <rule> <relfile> <from> <to>   (from empty = create the file)
   out="$(chk --skip-conf)"
   if [[ -z $3 ]]; then rm -f "$f"; else cp "$work/orig" "$f"; fi
   if grep -q "^FAIL $rule:" <<<"$out"; then echo "RED   $rule  ($2: ${3:0:40})"; pass=$((pass + 1)); else echo "NOT-RED $rule ($2): ${out:0:200}"; fail=$((fail + 1)); fi
+  grep -q "^FAIL $rule:" <<<"$out" && echo "MUTATION-RED: $rule/$2"
 }
 keep() { # keep <relfile> <from> <to>: a LEGITIMATE edit; the check must stay green (guards the rule against false reds)
   local f="$t/kafka/$1" out c; reg_ "ok-edit ($1: ${2:0:40})" || return 0; cp "$f" "$work/orig"; c="$(<"$f")"
@@ -59,6 +60,7 @@ two() { # two <ok|RULE> <label> then (<relfile> <from> <to>)...: several edits, 
   if [[ $want == ok ]]; then
     if grep -q 'kafka-check: ok' <<<"$out"; then echo "GREEN $label"; pass=$((pass + 1)); else echo "FALSE-RED ($label): ${out:0:200}"; fail=$((fail + 1)); fi
   elif grep -q "^FAIL $want:" <<<"$out"; then echo "RED   $want  ($label)"; pass=$((pass + 1)); else echo "NOT-RED $want ($label): ${out:0:200}"; fail=$((fail + 1)); fi
+  [[ $want != ok ]] && grep -q "^FAIL $want:" <<<"$out" && echo "MUTATION-RED: $want/$label"
 }
 once() { # once <relfile> <from> <to> <regex>: after the edit exactly ONE finding line matches <regex> (one finding per alert, not per case)
   local f="$t/kafka/$1" out c n; reg_ "ONCE $4" || return 0; cp "$f" "$work/orig"; c="$(<"$f")"; [[ $c == *"$2"* ]] || { echo "  vacuous: '${2:0:40}' not in $1"; fail=$((fail + 1)); return; }

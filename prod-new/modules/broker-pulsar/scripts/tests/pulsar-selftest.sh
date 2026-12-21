@@ -60,6 +60,7 @@ case_() {
   out=$(bash "$check" ${MANI:+"$MANI"} "$d" 2>&1); rc=$?
   if [ $rc -ne 0 ] && [[ $out == *"$want"* ]]; then ok "$name RED ($want)"
   else no "$name: rc=$rc, wanted '$want', got: $(echo "$out" | head -n 3 | tr '\n' '|')"; fi
+  [ $rc -ne 0 ] && [[ $out == *"$want"* ]] && echo "MUTATION-RED: $name"
 }
 
 LK=pulsar/image.lock; CP=pulsar/compose.yml; CF=pulsar/conf/standalone.conf; NS=pulsar/namespaces/namespaces.json

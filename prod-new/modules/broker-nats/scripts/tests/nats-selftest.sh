@@ -48,6 +48,7 @@ case_() {
   out=$(bash "$check" ${MANI:+"$MANI"} "$d" 2>&1); rc=$?
   if [ $rc -ne 0 ] && [[ $out == *"$want"* ]]; then ok "$name RED ($want)"
   else no "$name: rc=$rc, wanted '$want', got: $(echo "$out" | head -n 3 | tr '\n' '|')"; fi
+  [ $rc -ne 0 ] && [[ $out == *"$want"* ]] && echo "MUTATION-RED: $name"
 }
 
 first_alert=$(sed -n 's/^[[:space:]]*-[[:space:]]*alert:[[:space:]]*\([A-Za-z0-9_]*\).*/\1/p' "$here/nats/observability/alerts/nats.rules.yml" | head -n1)

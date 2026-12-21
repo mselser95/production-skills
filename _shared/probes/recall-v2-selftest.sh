@@ -51,6 +51,7 @@ leak=$(grep -c -F -f "$tmp/cmds" "$tmp/real.out")
 sed 's/^    if reveal:/    if True:/' "$sd/recall-v2-run.py" > "$tmp/mut.py"
 mo=$(python3 -I "$tmp/mut.py" "$tmp/hook.py" --corpus "$tmp/toy.tsv" 2>&1)
 [[ "$mo" == *SECRETMISSCMD* ]] && ok "mutant (reveal gate removed) leaks the row: the default-run check would be RED" || fail "mutant did not leak: the default-run check is blind"
+[[ "$mo" == *SECRETMISSCMD* ]] && echo "MUTATION-RED: reveal-gate-removed"
 grep -q 'if reveal:' "$sd/recall-v2-run.py" && ok "the reveal gate exists in the runner" || fail "no reveal gate"
 
 # 6. the rule lives in the doc

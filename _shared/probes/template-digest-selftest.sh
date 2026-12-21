@@ -147,6 +147,7 @@ if sed -i.bak -e 's/^  \[\[ "\$h" =~ \$HEX64 \]\] || .*$/  :/' -e 's/^\[\[ "\$di
   ( cd "$mut2" && PATH="$stubs/short:$PATH" bash scripts/template-digest.sh >/dev/null 2>&1 ); rc=$?
   if (( rc != 2 )); then printf '  ok    %-58s\n' "mutation: the per-file hash-shape check removed -> a truncated hash is accepted (RED)"; ok=$((ok+1))
   else printf '  FAIL  %-58s\n' "mutation: the hash-shape check removed still refuses"; failed=$((failed+1)); fi
+  (( rc != 2 )) && echo "MUTATION-RED: hash-shape-check"
 else printf '  FAIL  %-58s\n' "mutation not applied (hash shape)"; failed=$((failed+1)); fi
 # 7. THE TEMP NAME IS UNIQUE AND EXCLUSIVE: a symlink planted at the old fixed name (TEMPLATE-DIGEST.tmp) is not followed, and two --write runs in parallel both end with a correct digest.
 d=$(fixture tmpname scripts/a.sh scripts/b.sh)
@@ -168,6 +169,7 @@ if sed -i.bak -e 's/^if (( sort_rc != 0 )).*$/if false; then/' -e 's/^(( ${#HH\[
   ( cd "$mut" && PATH="$stubs/empty:$PATH" bash scripts/template-digest.sh >/dev/null 2>&1 ); rc=$?
   if (( rc != 2 )); then printf '  ok    %-58s\n' "mutation: the status check removed -> the abort is no longer refused (RED)"; ok=$((ok+1))
   else printf '  FAIL  %-58s\n' "mutation: the status check removed still refuses"; failed=$((failed+1)); fi
+  (( rc != 2 )) && echo "MUTATION-RED: status-check"
 else printf '  FAIL  %-58s\n' "mutation not applied"; failed=$((failed+1)); fi
 
 echo

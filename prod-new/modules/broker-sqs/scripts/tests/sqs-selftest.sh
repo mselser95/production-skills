@@ -40,6 +40,7 @@ mut() { # label rule file old new
   out="$(SQS_ONLY="$rule" bash "$d/scripts/sqs-check.sh" "$d" 2>&1)"; rc=$?
   cp "$tmp/bak" "$d/$f"
   if [[ $rc -ne 0 && $out == *"FAIL $rule"* ]]; then pass "$label -> RED ($rule)"; else failc "$label" "(rc=$rc, wanted FAIL $rule) ${out:0:200}"; fi
+  [[ $rc -ne 0 && $out == *"FAIL $rule"* ]] && echo "MUTATION-RED: $rule/$label"
 }
 
 if reg_ "unknown SQS_ONLY -> rc 2"; then
