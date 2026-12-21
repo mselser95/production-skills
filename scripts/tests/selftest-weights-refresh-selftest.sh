@@ -20,7 +20,6 @@ T=$(mktemp -d "$tbase/swr-selftest.XXXXXX") || exit 2
 trap 'case $T in */swr-selftest.*) rm -rf -- "$T" ;; esac' EXIT
 OK=0; BAD=0
 check() { if [ "$2" = "$3" ]; then OK=$((OK+1)); else BAD=$((BAD+1)); printf 'FAIL %s\n  want: %s\n  got:  %s\n' "$1" "$2" "$3"; fi; }
-tab=$'\t'
 
 # ---- the pool: pool_emit on files of known content (exact), then a real pool over two fake suites -------------------------------------
 pool_pure() { # SUBJECT: the three verdict kinds with timing on, then with it off
