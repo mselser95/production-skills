@@ -8,9 +8,23 @@ Retry rows: two rows for one cell BOTH count (a retry was paid for; counting bot
 """
 import json
 import math
+import re
 import sys
 
+
 sys.dont_write_bytecode = True
+
+
+# ascii_num: byte-identical to prereg.ascii_num and ledger.ascii_num (eval-cost-selftest compares them); a copy, because the suite runs this file stand-alone
+def ascii_num(s, what, integer=False):
+    """THE one parser of a numeric CLI/user value: ASCII digits only ([0-9]+ or [0-9]+.[0-9]+), so no sign, no whitespace, no inf/nan/exponent and no
+    non-ASCII digits (Python's int()/float() accept Arabic-Indic digits). Every field is non-negative (a USD amount or a count). Raises ValueError."""
+    if not isinstance(s, str) or not re.fullmatch(r"[0-9]+" if integer else r"[0-9]+(\.[0-9]+)?", s, re.ASCII):   # ASCII-GATE
+        raise ValueError("%s must be a plain ASCII %s, got %r" % (what, "non-negative integer" if integer else "non-negative number (digits, optional .digits)", s))
+    v = int(s) if integer else float(s)
+    if not math.isfinite(v):
+        raise ValueError("%s is not finite: %r" % (what, s))
+    return v
 
 
 def main(argv):
@@ -20,7 +34,11 @@ def main(argv):
     caps = {}
     for kv in argv[2:]:
         k, _, v = kv.rpartition("=")
-        caps[k] = float(v)
+        try:
+            caps[k] = ascii_num(v, "cap for %s" % k)
+        except ValueError as ex:
+            print("spent: REFUSED -- %s" % ex, file=sys.stderr)
+            return 2
     worst = max(caps.values()) if caps else 0.0
     t = 0.0
     try:

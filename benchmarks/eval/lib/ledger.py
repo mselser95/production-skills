@@ -46,6 +46,7 @@ import os
 import sys
 import time
 
+
 sys.dont_write_bytecode = True
 
 
@@ -251,6 +252,18 @@ def records(ledger, fallback=0.0):
     return recs, tc
 
 
+# ascii_num: byte-identical to prereg.ascii_num and spent.ascii_num (eval-cost-selftest compares them); a copy, because the suite runs these files stand-alone
+def ascii_num(s, what, integer=False):
+    """THE one parser of a numeric CLI/user value: ASCII digits only ([0-9]+ or [0-9]+.[0-9]+), so no sign, no whitespace, no inf/nan/exponent and no
+    non-ASCII digits (Python's int()/float() accept Arabic-Indic digits). Every field is non-negative (a USD amount or a count). Raises ValueError."""
+    if not isinstance(s, str) or not re.fullmatch(r"[0-9]+" if integer else r"[0-9]+(\.[0-9]+)?", s, re.ASCII):   # ASCII-GATE
+        raise ValueError("%s must be a plain ASCII %s, got %r" % (what, "non-negative integer" if integer else "non-negative number (digits, optional .digits)", s))
+    v = int(s) if integer else float(s)
+    if not math.isfinite(v):
+        raise ValueError("%s is not finite: %r" % (what, s))
+    return v
+
+
 def num(x, what):
     if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x) or x < 0:
         raise Bad("%s is not a finite number >= 0: %r" % (what, x))
@@ -355,23 +368,23 @@ def main(a):
         if cmd == "lock" and len(a) == 3:
             take_lock(lg); return 0
         if cmd == "prior" and len(a) in (3, 4):
-            print("%.4f" % prior(lg, num(float(a[3]), "fallback-cap") if len(a) == 4 else 0.0)); return 0
+            print("%.4f" % prior(lg, num(ascii_num(a[3], "fallback-cap"), "fallback-cap") if len(a) == 4 else 0.0)); return 0
         if cmd == "watermark" and len(a) == 3:
             wm_write(lg, prior(lg)); return 0
         if cmd == "begin" and len(a) == 7:
             tok = "%d-%d" % (int(time.time() * 1000), os.getpid())
-            cap = num(float(a[6]), "run-cap")
-            append(lg, {"t": "run", "id": tok, "out": a[3], "start": num(float(a[4]), "start-spent"), "est": num(float(a[5]), "p90-est"), "cap": cap}, cap)
+            cap = num(ascii_num(a[6], "run-cap"), "run-cap")
+            append(lg, {"t": "run", "id": tok, "out": a[3], "start": num(ascii_num(a[4], "start-spent"), "start-spent"), "est": num(ascii_num(a[5], "p90-est"), "p90-est"), "cap": cap}, cap)
             print(tok); return 0
         if cmd == "end" and len(a) == 6:
-            append(lg, {"t": "end", "id": a[3], "delta": max(0.0, num(float(a[5]), "final-spent") - num(float(a[4]), "start-spent"))}, 0.0); return 0
+            append(lg, {"t": "end", "id": a[3], "delta": max(0.0, num(ascii_num(a[5], "final-spent"), "final-spent") - num(ascii_num(a[4], "start-spent"), "start-spent"))}, 0.0); return 0
         if cmd == "verify" and len(a) == 4:
             recs, _ = records(lg)
             began = any(r["t"] == "run" and r.get("id") == a[3] for r in recs)
             ended = any(r["t"] == "end" and r.get("id") == a[3] for r in recs)
             return 0 if began and not ended and lock_held_elsewhere(lg) else 2   # an unended run whose lock is free is a crashed run: its token is dead
         if cmd == "single" and len(a) == 5:
-            cap = num(float(a[4]), "max-budget-usd")
+            cap = num(ascii_num(a[4], "max-budget-usd"), "max-budget-usd")
             lk = paths(lg)[2]
             nosym(lg)
             fd = os.open(lk, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o644)

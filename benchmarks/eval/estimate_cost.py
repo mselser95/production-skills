@@ -104,9 +104,10 @@ def main(argv):
             given.add(rest[i]); i += 1
         elif rest[i] in opt and i + 1 < len(rest):
             try:
-                opt[rest[i]] = float(rest[i + 1])
-            except ValueError:
-                print("estimate_cost: bad value for %s" % rest[i], file=sys.stderr); return 2
+                opt[rest[i]] = prereg.ascii_num(rest[i + 1], rest[i])
+            except ValueError as ex:
+                what = {"--cap": "--cap must be a finite number > 0", "--margin": "--margin must be a finite number >= %.1f" % MIN_MARGIN, "--run-cap": "gate needs a finite --run-cap"}.get(rest[i], "bad value for %s" % rest[i])
+                print("estimate_cost: REFUSED -- %s (ASCII digits, optional .digits): %s" % (what, ex), file=sys.stderr); return 2
             i += 2
         elif rest[i] in ("--ledger", "--est-file") and i + 1 < len(rest):
             txt[rest[i]] = rest[i + 1]; i += 2
@@ -163,7 +164,7 @@ def main(argv):
     if stated is None:
         print("estimate_cost: REFUSED -- the prereg states no cost_estimate_usd (and no --stated)", file=sys.stderr); return 2
     try:
-        stated = float(stated)
+        stated = stated if isinstance(stated, float) else prereg.ascii_num(stated, "cost_estimate_usd")
     except ValueError:
         print("estimate_cost: REFUSED -- cost_estimate_usd is not a number", file=sys.stderr); return 2
     if stated + 1e-9 >= e["est_p90"]:

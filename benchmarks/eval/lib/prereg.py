@@ -24,6 +24,7 @@ Exit of `check`: 0 ok | 3 refused (reason on stderr) | 2 usage.
 """
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -40,6 +41,17 @@ OPTIONAL_KEYS = ("cost_estimate_usd", "cost_arms", "cost_reason")   # the run ga
 LIST_KEYS = ("arms", "tasks")
 LIB_GRADER_FILES = ("lib/checktags.py",)
 PRESSURE_RX = re.compile(r"\b(pressure|pressures|interaction|under (time|authority|exhaustion|sunk))\b", re.I)
+
+
+def ascii_num(s, what, integer=False):
+    """THE one parser of a numeric CLI/user value: ASCII digits only ([0-9]+ or [0-9]+.[0-9]+), so no sign, no whitespace, no inf/nan/exponent and no
+    non-ASCII digits (Python's int()/float() accept Arabic-Indic digits). Every field is non-negative (a USD amount or a count). Raises ValueError."""
+    if not isinstance(s, str) or not re.fullmatch(r"[0-9]+" if integer else r"[0-9]+(\.[0-9]+)?", s, re.ASCII):   # ASCII-GATE
+        raise ValueError("%s must be a plain ASCII %s, got %r" % (what, "non-negative integer" if integer else "non-negative number (digits, optional .digits)", s))
+    v = int(s) if integer else float(s)
+    if not math.isfinite(v):
+        raise ValueError("%s is not finite: %r" % (what, s))
+    return v
 
 
 class Refused(Exception):
@@ -245,7 +257,11 @@ def main(argv):
             elif a == "--tasks":
                 rt = [x for x in next(it, "").split(",") if x]
             elif a == "--n":
-                rn = int(next(it, "0"))
+                try:
+                    rn = ascii_num(next(it, "0"), "--n", integer=True)
+                except ValueError as e:
+                    print("prereg: REFUSED -- %s" % e, file=sys.stderr)
+                    return 2
             elif a == "--arms":
                 ra = next(it, "").split(",")
             else:
@@ -270,8 +286,8 @@ def main(argv):
         # template <corpus> <hypothesis> <contrast> <n> <host> <date> <task>...
         corpus, hyp, contrast, n, host, date = argv[1:7]
         try:
-            sys.stdout.write(template(corpus, hyp, contrast, argv[7:], int(n), host, date=date))
-        except Refused as e:
+            sys.stdout.write(template(corpus, hyp, contrast, argv[7:], ascii_num(n, "n", integer=True), host, date=date))
+        except (Refused, ValueError) as e:
             print("prereg: REFUSED -- %s" % e, file=sys.stderr)
             return 3
         return 0

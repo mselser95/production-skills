@@ -483,4 +483,33 @@ rm -f "$WM"; ln -s "$tmp/wmtarget.tsv" "$WM"
 out="$(python3 -I -B "$X/lib/ledger_m2a.py" prior "$W7" 2>&1)"; want "symlinked watermark table: refused by O_NOFOLLOW alone (pre-check removed)" 2 "$?" "$out" "symlink"
 out="$(python3 -I -B "$X/lib/ledger_m2.py" prior "$W7" 2>&1)"; [[ $? -eq 0 ]] && pass "MUT:no-precheck-no-nofollow reads through the link (the O_NOFOLLOW case is RED on it)" || fail "MUT:no-precheck-no-nofollow still refused" "$out"
 rm -f "$WM"
+# --- 10. p385 round 5: every numeric CLI value goes through prereg.ascii_num (ASCII digits only; no sign, space, inf, nan, exponent, non-ASCII digit) ---
+# all fields are non-negative USD amounts or counts, so a sign is never accepted ("+5" and "-0" included); "5." and ".5" are refused too
+ar3="$(printf '\xd9\xa1\xd9\xa2\xd9\xa3')"; ar15="$(printf '\xd9\xa1.\xd9\xa5')"
+mkdir -p "$tmp/nm/lib"; cp "$E"/lib/*.py "$tmp/nm/lib/"; mutate "$E/lib/prereg.py" 'if not isinstance(s, str) or not re.fullmatch(r"[0-9]+" if integer else r"[0-9]+(\.[0-9]+)?", s, re.ASCII):' 'if False:' "$tmp/nm/lib/prereg.py"; cmp -s "$E/lib/prereg.py" "$tmp/nm/lib/prereg.py" && fail "MUT:ascii-gate-bypassed did not apply" ""
+mutate "$E/lib/ledger.py" 'if not isinstance(s, str) or not re.fullmatch(r"[0-9]+" if integer else r"[0-9]+(\.[0-9]+)?", s, re.ASCII):' 'if False:' "$tmp/nm/lib/ledger.py"; cmp -s "$E/lib/ledger.py" "$tmp/nm/lib/ledger.py" && fail "MUT:ascii-gate-bypassed (ledger) did not apply" ""
+# the three copies of the helper are byte-identical (they are copies only because the suite runs each file stand-alone)
+h() { python3 -I -B -c 'import re,sys;print(re.search(r"def ascii_num\(.*?\n    return v\n",open(sys.argv[1]).read(),re.S).group(0))' "$1" | cksum; }
+[[ "$(h "$E/lib/prereg.py")" == "$(h "$E/lib/ledger.py")" && "$(h "$E/lib/prereg.py")" == "$(h "$E/lib/spent.py")" ]] && pass "ascii_num is byte-identical in prereg.py, ledger.py and spent.py" || fail "ascii_num copies differ" ""
+for v in "$ar3" inf nan " 5" "+5" -0 5. 1e3; do
+  out="$(python3 -I -B "$E/lib/prereg.py" check "$tmp/none.yaml" --n "$v" 2>&1)"; want "prereg --n '$v' is REFUSED (rc 2)" 2 "$?" "$out" "--n"
+  [[ "$v" == "$ar3" || "$v" == " 5" || "$v" == "+5" || "$v" == -0 ]] || continue   # the spellings int() itself would still take: only those prove the gate (inf/nan/5./1e3 die in int() anyway)
+  out="$(python3 -I -B "$tmp/nm/lib/prereg.py" check "$tmp/none.yaml" --n "$v" 2>&1)"; [[ $? -ne 2 ]] && pass "MUT:ascii-gate-bypassed no longer refuses --n '$v' (the case above is RED on it)" || fail "MUT:ascii-gate-bypassed still refused --n '$v'" "$out"
+done
+out="$(python3 -I -B "$E/lib/prereg.py" check "$tmp/none.yaml" --n 5 2>&1)"; [[ $? -ne 2 ]] && pass "prereg --n 5 passes the number gate (fails later on the missing file, not rc 2)" || fail "prereg --n 5 refused as a number" "$out"
+for v in "$ar15" "$ar3" inf nan " 5" "+5"; do
+  out="$(python3 -I -B "$E/lib/ledger.py" single "$tmp/nx.spend.jsonl" t "$v" 2>&1)"; want "ledger single cap '$v' is REFUSED (rc 2)" 2 "$?" "$out" "max-budget-usd"
+  out="$(python3 -I -B "$E/lib/ledger.py" prior "$tmp/nx.spend.jsonl" "$v" 2>&1)"; want "ledger prior fallback-cap '$v' is REFUSED (rc 2)" 2 "$?" "$out" "fallback-cap"
+  out="$(python3 -I -B "$E/lib/ledger.py" begin "$tmp/nx.spend.jsonl" o "$v" 1 1 2>&1)"; want "ledger begin start-spent '$v' is REFUSED (rc 2)" 2 "$?" "$out" "start-spent"
+  out="$(python3 -I -B "$E/lib/ledger.py" begin "$tmp/nx.spend.jsonl" o 1 "$v" 1 2>&1)"; want "ledger begin p90-est '$v' is REFUSED (rc 2)" 2 "$?" "$out" "p90-est"
+  out="$(python3 -I -B "$E/lib/ledger.py" end "$tmp/nx.spend.jsonl" tok 1 "$v" 2>&1)"; want "ledger end final-spent '$v' is REFUSED (rc 2)" 2 "$?" "$out" "final-spent"
+  out="$(python3 -I -B "$E/estimate_cost.py" gate "$tmp/none.yaml" "$tmp/none.jsonl" --run-cap 5 --cap "$v" 2>&1)"; want "estimate_cost --cap '$v' is REFUSED (rc 2)" 2 "$?" "$out" "--cap must be"
+  out="$(python3 -I -B "$E/lib/spent.py" "$tmp/none.jsonl" "t=$v" 2>&1)"; want "spent.py cap '$v' is REFUSED (rc 2)" 2 "$?" "$out" "REFUSED"
+done
+for v in 5 0.5; do
+  out="$(python3 -I -B "$E/lib/ledger.py" single "$tmp/nx$v.spend.jsonl" t "$v" 2>&1)"; [[ "$out" != *max-budget-usd* ]] && pass "ledger single cap '$v' passes the number gate" || fail "ledger single cap '$v' refused as a number" "$out"
+  out="$(python3 -I -B "$E/lib/spent.py" "$tmp/none.jsonl" "t=$v" 2>&1)"; [[ "$out" != *REFUSED* ]] && pass "spent.py cap '$v' passes the number gate" || fail "spent.py cap '$v' refused as a number" "$out"
+done
+out="$(python3 -I -B "$tmp/nm/lib/ledger.py" single "$tmp/nx2.spend.jsonl" t "$ar15" 2>&1)"; [[ "$out" != *max-budget-usd* ]] && pass "MUT:ascii-gate-bypassed lets a non-ASCII cap through the ledger (the ledger case is RED on it)" || fail "MUT:ascii-gate-bypassed still refused the ledger cap" "$out"
+rm -rf "$tmp/nm"
 echo "$ok ok, $failed failed"; [[ $failed -eq 0 && $ok -gt 0 ]]
