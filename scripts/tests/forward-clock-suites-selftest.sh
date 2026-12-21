@@ -28,4 +28,29 @@ for k in $(seq 1 "$i"); do
   grep -E '^(ok|FAIL|RED0|skip) ' "$tmp/r/$k.out" 2>/dev/null | cut -c1-200
   [[ "$rc" == 0 ]] || { bad=1; [[ "$rc" != lost ]] || echo "FAIL suite $k: the pool lost it (no verdict)"; }
 done
+# MUTATION CASES: one planted change per COPY of forward-clock-check.sh; the key fixture (a suite that reads the clock and is a time bomb a
+# year ahead) must go RED: the real gate refuses it (rc 1), the mutant accepts it (rc 0).
+# A mutation whose anchor is not found exactly once, or that leaves the copy identical, FAILS loudly (no MUTATION-RED line for it).
+chk="$here/../forward-clock-check.sh"
+printf '%s\n' '[[ "$(date +%s)" -lt $(( $(/bin/date +%s) + 100 * 86400 )) ]] || { echo "FAIL time bomb"; exit 1; }' >"$tmp/bomb.sh"
+printf '%s\n' "$tmp/bomb.sh" >"$tmp/bomb.list"
+mutant() { # name old new : the mutated copy must accept (rc 0) the bomb that the real gate refuses (rc 1)
+  local m="$tmp/mut-$1.sh" real=0 mut=0
+  if ! OLD="$2" NEW="$3" SRC="$chk" OUT="$m" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$chk" "$m"; then
+    echo "FAIL [mutation $1]: anchor not found exactly once (or the mutant is identical to the original)"; bad=1; return 0
+  fi
+  bash "$chk" --days 365 --suites "$tmp/bomb.list" >/dev/null 2>&1 || real=1
+  bash "$m" --days 365 --suites "$tmp/bomb.list" >/dev/null 2>&1 && mut=1
+  if [[ $real -eq 1 && $mut -eq 1 ]]; then echo "MUTATION-RED: $1"; else echo "FAIL [mutation $1 not RED] (real refuses=$real, mutant accepts=$mut)"; bad=1; fi
+}
+# 1. the flipped verdict no longer counted -> a time bomb is reported but the gate stays green
+mutant flip-not-counted 'else fail=$((fail + 1)); echo "FAIL $key +${d}d: rc' 'else echo "FAIL $key +${d}d: rc'
+# 2. the clock offset not handed to the suite -> every suite sees today's clock and no bomb can flip
+mutant offset-not-applied 'FAKE_CLOCK_OFFSET_DAYS="$2" "${cmd[@]}"' 'FAKE_CLOCK_OFFSET_DAYS="0" "${cmd[@]}"'
+# 3. every red-ahead suite filed as RED0 -> a bomb that is green today is excused as "red for another reason"
+mutant red0-swallows-bomb 'if [[ $rc0 -ne 0 ]]; then red0=$((red0 + 1))' 'if true; then red0=$((red0 + 1))'
 if [[ $bad -eq 0 ]]; then echo "forward-clock-suites-selftest: $n ok, 0 failed"; else echo "forward-clock-suites-selftest: 0 ok, 1 failed"; exit 1; fi
