@@ -234,4 +234,5 @@ scripts/tests/fetch-pinned-selftest.sh	.
 scripts/tests/skill-frontmatter-lint-selftest.sh	.
 scripts/tests/skill-impact-selftest.sh	.
 scripts/tests/validate-findings-selftest.sh	.
-scripts/tests/mutation-coverage-check-selftest.sh	.
+scripts/tests/case-count-coverage-check-selftest.sh	.
+scripts/tests/mutation-proof-check-selftest.sh	.

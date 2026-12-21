@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# mutation-coverage-check-selftest.sh -- scripts/mutation-coverage-check.sh is GREEN when every suite has a counted baseline row or a
+# case-count-coverage-check-selftest.sh -- scripts/case-count-coverage-check.sh is GREEN when every suite has a counted case-count row or a
 # reasoned exemption, and RED for each gap class: no row, a zero row, an exemption without a reason, a bad kind, a stale exemption
 # (suite gone, or suite now counted), and an empty suite list. The last block mutates the check itself (one rule removed -> its fixture
 # must stop failing), so a rule that went inert is caught here.
 # provenance: candidate  ttl: 2027-06-30  pinning: false
 # shellcheck disable=SC2016,SC2015
 set -uo pipefail
-here=$(cd "$(dirname "$0")" && pwd); chk="$here/../mutation-coverage-check.sh"
+here=$(cd "$(dirname "$0")" && pwd); chk="$here/../case-count-coverage-check.sh"
 S="$(mktemp -d "${TMPDIR:-/tmp}/mutcov.XXXXXX")"; trap 'rm -rf "$S"' EXIT
 ok=0 fail=0
 t() { # name want_rc script  (fixtures in $S)
@@ -45,4 +45,4 @@ mut stale-gone 's/if (!(k in seen))/if (0)/' 'printf "a/gone-selftest.sh\tdebt\t
 mut reason-required 's/NF < 3 || \$3 ~ \/^\[ \]\*\$\/ || //' 'printf "m/z-selftest.sh\tdebt\t\n" >"$S/ex"'
 mut kind-checked 's/ || (\$2 != "exempt" \&\& \$2 != "debt")//' 'printf "m/z-selftest.sh\tmaybe\twhy\n" >"$S/ex"'
 bash "$chk" >"$S/o" 2>&1 && ok=$((ok+1)) || { fail=$((fail+1)); echo "FAIL real tree"; cat "$S/o"; }
-echo "mutation-coverage-check-selftest: $ok ok, $fail failed"; [[ $fail -eq 0 ]]
+echo "case-count-coverage-check-selftest: $ok ok, $fail failed"; [[ $fail -eq 0 ]]

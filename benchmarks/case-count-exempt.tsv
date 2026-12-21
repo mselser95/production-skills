@@ -1,6 +1,6 @@
-# Mutation-coverage exemptions: `suite<TAB>kind<TAB>reason`, read by scripts/mutation-coverage-check.sh (gate `mutation-coverage`).
-# kind `exempt` = the suite genuinely cannot be mutated (reason says why). kind `debt` = it should have a benchmarks/mutation-baseline.md row and has none yet.
-# A row whose suite now has a counted baseline row, or no longer exists, fails: delete it. Do not add a row to make the check pass without a reason.
+# Case-count-coverage exemptions: `suite<TAB>kind<TAB>reason`, read by scripts/case-count-coverage-check.sh (gate `case-count-coverage`).
+# kind `exempt` = the suite genuinely cannot record a case count (reason says why). kind `debt` = it should have a case-count row in benchmarks/mutation-baseline.md and has none yet.
+# A row whose suite now has a counted case-count row, or no longer exists, fails: delete it. Do not add a row to make the check pass without a reason.
 prod-new/modules/cache-patterns/scripts/tests/patterns-selftest.sh	debt	module/template suite outside mutation-baseline.sh SCOPE_DIRS: its executed case count is never recorded, so no row
 prod-new/modules/db-dynamodb/scripts/tests/dynamodb-selftest.sh	debt	module/template suite outside mutation-baseline.sh SCOPE_DIRS: its executed case count is never recorded, so no row
 prod-new/modules/db-opensearch/scripts/tests/opensearch-selftest.sh	debt	module/template suite outside mutation-baseline.sh SCOPE_DIRS: its executed case count is never recorded, so no row
