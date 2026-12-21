@@ -5,6 +5,7 @@
 #   a duplicate row in the mutation baseline is FAIL; and a copy of the script with the shellcheck gate skipped (the mutation)
 #   passes the SC2034 fixture, which proves the FAIL comes from the gate. The pinned binary is stood in by a wrapper that reports
 #   the pin and delegates to the shellcheck on PATH (the check needs a shellcheck to exist; its version is not the point here).
+#   --shellcheck-unpinned PATH runs another version, marks gate line and summary UNPINNED + WARN; a copy without the marker lacks it.
 #   Ends with "N ok".
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -82,6 +83,27 @@ sed -i.bak 's/^gate_shellcheck() {$/gate_shellcheck() { return 0/' "$d/scripts/t
 grep -q 'gate_shellcheck() { return 0' "$d/scripts/train-gates.sh" && pass || fail "mutation did not apply"
 out="$(gates "$d" "$tmp/sc-pin")"; rc=$?
 [[ $rc -eq 0 ]] && pass || fail "mutated script (shellcheck skipped) still FAILs: rc=$rc $out"
+
+# --shellcheck-unpinned: another version runs, marked UNPINNED, with the WARN last
+d="$tmp/u"; mkfix "$d"; printf '#!/usr/bin/env bash\necho "hi"\n' > "$d/new.sh"; commit "$d"
+out="$(cd "$d" && env -u TRAIN_SHELLCHECK PATH="$LEAN" HOME="$d/home" bash scripts/train-gates.sh HEAD~1 HEAD --only shellcheck --shellcheck-unpinned "$tmp/sc-other" 2>&1)"; rc=$?
+[[ $rc -eq 0 && "$out" == *"ok   shellcheck"*"(UNPINNED shellcheck 0.11.0, CI uses v0.10.0)"* && "$out" == *"1 changed .sh"* \
+  && "$(printf '%s\n' "$out" | tail -n 1)" == "WARN:"*"NOT CI-equivalent" ]] && pass || fail "unpinned run lacks marker/WARN: rc=$rc $out"
+
+# unpinned with a finding: FAIL (UNPINNED ...) and the WARN still last
+d="$tmp/u2"; mkfix "$d"; printf '#!/usr/bin/env bash\nunused=1\necho hi\n' > "$d/new.sh"; commit "$d"
+out="$(cd "$d" && PATH="$LEAN" HOME="$d/home" bash scripts/train-gates.sh HEAD~1 HEAD --only shellcheck --shellcheck-unpinned "$tmp/sc-other" 2>&1)"; rc=$?
+[[ $rc -eq 1 && "$out" == *"FAIL shellcheck"*"(UNPINNED shellcheck 0.11.0"* && "$out" == *"SC2034"* && "$(printf '%s\n' "$out" | tail -n 1)" == "WARN:"* ]] && pass || fail "unpinned finding not FAIL (UNPINNED): rc=$rc $out"
+
+# no flag, only another version available (env var and PATH both offer it): fails as before, no UNPINNED, no WARN
+out="$(cd "$d" && TRAIN_SHELLCHECK="$tmp/sc-other" PATH="$tmp:$LEAN" HOME="$d/home" bash scripts/train-gates.sh HEAD~1 HEAD --only shellcheck 2>&1)"; rc=$?
+[[ $rc -eq 1 && "$out" == *"NOT falling back"* && "$out" != *"UNPINNED"* && "$out" != *"WARN"* ]] && pass || fail "no-flag run fell back: rc=$rc $out"
+
+# the mutation: a copy that drops the UNPINNED marker is caught by the marker assertion (RED)
+d="$tmp/um"; mkfix "$d"; printf '#!/usr/bin/env bash\necho "hi"\n' > "$d/new.sh"; commit "$d"
+sed -i.bak 's/ (UNPINNED shellcheck/ (shellcheck/' "$d/scripts/train-gates.sh"; rm -f "$d/scripts/train-gates.sh.bak"
+out="$(cd "$d" && PATH="$LEAN" HOME="$d/home" bash scripts/train-gates.sh HEAD~1 HEAD --only shellcheck --shellcheck-unpinned "$tmp/sc-other" 2>&1)"; rc=$?
+[[ "$out" != *"(UNPINNED shellcheck"* ]] && pass || fail "marker-dropping mutation did not apply: $out"
 
 echo "$ok ok"
 [[ $bad -eq 0 ]]
