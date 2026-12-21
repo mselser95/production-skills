@@ -120,6 +120,7 @@ text_hits "$tmp/src-ctl" >/dev/null && fail "text grep control: the unmutated co
 probe() { # <label> <file under src> <line> <hits fn>: append the line to a copy, the grep must flag it
   cp "$pkg/src/$2" "$tmp/src-mut/$2"; printf '%s\n' "$3" >> "$tmp/src-mut/$2"
   "$4" "$tmp/src-mut" >/dev/null && pass "grep mutant: $1" || fail "grep mutant: $1 went unnoticed"
+  "$4" "$tmp/src-mut" >/dev/null && echo "MUTATION-RED: $1"
   cp "$pkg/src/$2" "$tmp/src-mut/$2"
 }
 probe "Number(x) appended to a schema file is caught" schemas/account.ts 'export const leak = (x: string): number => Number(x);' src_hits
@@ -133,9 +134,11 @@ probe "a .text() appended to url.ts is caught" url.ts 'export const t = (r: { te
 probe "a fetch( appended to parse.ts is caught" parse.ts 'export const f = (u: string) => fetch(u);' text_hits
 mkdir -p "$tmp/src-mut/sub/deep"; printf 'export const leak = (x: string): number => Number(x);\n' > "$tmp/src-mut/sub/deep/x.ts"
 src_hits "$tmp/src-mut" >/dev/null && pass "grep mutant: a Number( in src/sub/deep/x.ts (nested) is caught" || fail "grep: a nested file went unscanned"
+src_hits "$tmp/src-mut" >/dev/null && echo "MUTATION-RED: nested-number"
 rm -rf "$tmp/src-mut/sub"
 printf 'export const leak = (x: string): number => Number(x); // api-client-guard-allow\n' > "$tmp/src-mut/y.mts"
 src_hits "$tmp/src-mut" >/dev/null && pass "grep mutant: a Number( in src/y.mts carrying an allow marker is still caught (no escape marker)" || fail "grep: an .mts file or an allow marker escaped"
+src_hits "$tmp/src-mut" >/dev/null && echo "MUTATION-RED: allow-marker-number"
 rm -f "$tmp/src-mut/y.mts"
 grep -rqE 'guard-allow|@ts-ignore|@ts-expect-error|@ts-nocheck|eslint-disable' "$pkg/src" && fail "an escape marker or a directive comment is present in src/" || pass "src/ carries no escape marker, no @ts-* and no eslint-disable"
 
@@ -304,6 +307,7 @@ open(p, "w", encoding="utf-8").write(s)' "$file" "$@"; then
       if cmp -s "$file" "$tmp/orig.bak"; then fail "mutant $name: the patch did not change the file"; return; fi
       m="$(pm vitest run $tests)"; mrc=$?
       cp "$tmp/orig.bak" "$file"
+      [[ "${EXPECT:-red}" != green && $mrc -ne 0 ]] && grep -Eq -- "(FAIL|×).*($must)" <<<"$m" && echo "MUTATION-RED: $name"
       if [[ "${EXPECT:-red}" == green ]]; then
         if [[ $mrc -eq 0 ]]; then pass "mutant $name: control GREEN, mutant stays GREEN (another layer catches it)"
         else fail "mutant $name: expected GREEN, went RED" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 240)"; fi
@@ -327,6 +331,7 @@ open(p, "w", encoding="utf-8").write(s.replace(old, new))' "$file" "$old" "$new"
       if cmp -s "$file" "$tmp/orig.bak"; then fail "mutant $name: the patch did not change the file"; return; fi
       m="$(pm tsc -p tsconfig.json)"; mrc=$?
       cp "$tmp/orig.bak" "$file"
+      [[ $mrc -ne 0 ]] && grep -q 'error TS' <<<"$m" && echo "MUTATION-RED: $name"
       if [[ $mrc -eq 0 ]]; then fail "mutant $name: typecheck still GREEN"
       elif ! grep -q 'error TS' <<<"$m"; then fail "mutant $name: typecheck failed without a TS error" "$(head -c 200 <<<"$m")"
       else pass "mutant $name: typecheck control GREEN, mutant RED ($(grep -c 'error TS' <<<"$m") TS errors, in $(grep -oE '^[a-z/.]+\.ts' <<<"$m" | sort -u | tr '\n' ' '))"; fi
@@ -564,6 +569,7 @@ open(p, "w", encoding="utf-8").write(s.replace(old, new))' "$pk/${a[i*3]}" "${a[
       done
       m="$(pm vitest run $tests)"; mrc=$?
       for ((i = n - 1; i >= 0; i--)); do cp "$tmp/bak.$i" "$pk/${a[i*3]}"; done
+      [[ "$want" != green && $mrc -ne 0 ]] && grep -Eq -- "(FAIL|×).*($must)" <<<"$m" && echo "MUTATION-RED: $name"
       if [[ "$want" == green ]]; then
         if [[ $mrc -eq 0 ]]; then pass "mutant $name: control GREEN, mutant stays GREEN (the guard is blind to it)"
         else fail "mutant $name: expected GREEN, went RED" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 240)"; fi
@@ -579,6 +585,7 @@ open(p, "w", encoding="utf-8").write(s.replace(old, new))' "$pk/${a[i*3]}" "${a[
       mkdir -p "$(dirname "$file")"; printf '%s\n' "$content" > "$file"
       m="$(pm vitest run $tests)"; mrc=$?
       rm -f "$file"; rmdir "$pk/src/schemas/deep/er" "$pk/src/schemas/deep" 2>/dev/null || true
+      [[ "$want" != green && $mrc -ne 0 ]] && grep -Eq -- "(FAIL|×).*($must)" <<<"$m" && echo "MUTATION-RED: $name"
       if [[ "$want" == green ]]; then
         [[ $mrc -eq 0 ]] && pass "mutant $name: control GREEN, the new file keeps the suite GREEN with no list edited" || fail "mutant $name: expected GREEN, went RED" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 240)"
       elif [[ $mrc -eq 0 ]]; then fail "mutant $name: still GREEN (tests do not bite)"
@@ -610,6 +617,7 @@ open(p, "w", encoding="utf-8").write(s.replace(old, new))' "$pk/${a[i*3]}" "${a[
       done
       m="$(pm vitest run $tests)"; mrc=$?
       for ((i = n - 1; i >= 0; i--)); do cp "$tmp/sc.$i" "$pk/${a[i*3]}"; done
+      [[ "$want" != green && $mrc -ne 0 ]] && grep -Eq -- "(FAIL|×).*($must)" <<<"$m" && echo "MUTATION-RED: $name"
       for ((i = 0; i < nn; i++)); do mv -f "$pk/${nf[i*2]}" "$tmp/gone.$i"; done
       if [[ "$want" == green ]]; then
         if [[ $mrc -eq 0 ]]; then pass "mutant $name: control GREEN, the layer is blind to it (stays GREEN)"
@@ -1311,6 +1319,7 @@ for p, old, new in ((sys.argv[1], "[\x27string\x27, \x27number\x27, \x27boolean\
     r="$(walkthrough none)"
     cp "$tmp/leaf.walk.bak" "$pk/test/schema-walk.ts"; cp "$tmp/leaf.test.bak" "$pk/test/schema-walk.test.ts"
     case "$r" in red*) grep -q "'boolean' node" "$tmp/wt.last" && pass "mutant boolean off the walk's leaves: the README walk-through control GREEN (above), mutant RED, in the walk of the new schema (a 'boolean' node)" || fail "mutant boolean off the walk's leaves: RED, but not in the walk of the boolean node";; *) fail "mutant boolean off the walk's leaves: the walk-through stayed green";; esac
+    case "$r" in red*) grep -q "'boolean' node" "$tmp/wt.last" && echo "MUTATION-RED: boolean-off-walk-leaves" ;; esac
     # addfile <name> <path under the package> <content> [must]: a NEW source file, control GREEN first, removed afterwards
     addfile() {
       local name="$1" file="$pk/$2" content="$3" must="${4:-every finding in src}" c m
@@ -1319,6 +1328,7 @@ for p, old, new in ((sys.argv[1], "[\x27string\x27, \x27number\x27, \x27boolean\
       mkdir -p "$(dirname "$file")"; printf '%s\n' "$content" > "$file"
       m="$(pm vitest run test/guard.test.ts)"; mrc=$?
       rm -f "$file"; rmdir "$(dirname "$file")" 2>/dev/null || true
+      [[ $mrc -ne 0 ]] && grep -Eq -- "(FAIL|×).*($must)" <<<"$m" && echo "MUTATION-RED: $name"
       if [[ $mrc -eq 0 ]]; then fail "mutant $name: still GREEN (tests do not bite)"
       elif ! grep -Eq -- "(FAIL|×).*($must)" <<<"$m"; then fail "mutant $name: RED, but not in the expected test" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 240)"
       else pass "mutant $name: control GREEN, mutant RED in /$must/"; fi
@@ -1335,6 +1345,7 @@ for p, old, new in ((sys.argv[1], "[\x27string\x27, \x27number\x27, \x27boolean\
       mv "$file" "$tmp/dropped.bak"
       m="$(pm vitest run test/guard.test.ts)"; mrc=$?
       mv "$tmp/dropped.bak" "$file"
+      [[ $mrc -ne 0 ]] && grep -Eq -- "(FAIL|×).*test files that pin" <<<"$m" && echo "MUTATION-RED: $name"
       if [[ $mrc -eq 0 ]]; then fail "mutant $name: still GREEN (tests do not bite)"
       elif ! grep -Eq -- "(FAIL|×).*test files that pin" <<<"$m"; then fail "mutant $name: RED, but not in the expected test" "$(grep -E 'FAIL|×' <<<"$m" | head -n 2 | head -c 240)"
       else pass "mutant $name: control GREEN, mutant RED in /test files that pin/"; fi
@@ -1343,6 +1354,7 @@ for p, old, new in ((sys.argv[1], "[\x27string\x27, \x27number\x27, \x27boolean\
     # typecheck bites: a type error in src is RED, the clean tree was GREEN above
     printf "export const bad: number = 'a';\n" > "$pk/src/zz-type-error.ts"
     out="$(pm tsc -p tsconfig.json)" && fail "mutant type error: typecheck stayed GREEN" || pass "mutant type error in src: typecheck control GREEN, mutant RED"
+    grep -q 'error TS' <<<"$out" && echo "MUTATION-RED: type-error-in-src"
     rm -f "$pk/src/zz-type-error.ts"
     # the final tree is the unmutated tree again (every mutant restored its file)
     if diff -r -q "$pkg/src" "$pk/src" >/dev/null && diff -r -q "$pkg/test" "$pk/test" >/dev/null && diff -r -q "$pkg/fixtures" "$pk/fixtures" >/dev/null && cmp -s "$pkg/README.md" "$pk/README.md" && cmp -s "$pkg/package.json" "$pk/package.json"; then pass "live: every mutant restored its file (the scratch tree equals the package again)"

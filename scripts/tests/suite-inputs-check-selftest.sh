@@ -70,18 +70,22 @@ row "suites/ok.sh${T}suites/ok.sh${T}lib${T}tools"
 out=$(run suites/ok.sh); rc=$?
 eq mutant_drop_data_rc 2 "$rc"
 eq mutant_drop_data_out $'suite-inputs: suites/ok.sh: VERDICT=UNDECLARED-READ exit=2 undeclared_reads=1 undeclared_tools=0\nUNDECLARED suites/ok.sh reads data/a.txt\nFAIL suites/ok.sh: 1 undeclared of 4 repo files read, 0 undeclared tools' "$out"
+[ "$rc" = 2 ] && case $out in *UNDECLARED*) echo "MUTATION-RED: drop-data" ;; esac
 row "suites/ok.sh${T}suites/ok.sh${T}data${T}tools"
 out=$(run suites/ok.sh); rc=$?
 eq mutant_drop_lib_rc 2 "$rc"
 eq mutant_drop_lib_out $'suite-inputs: suites/ok.sh: VERDICT=UNDECLARED-READ exit=2 undeclared_reads=1 undeclared_tools=0\nUNDECLARED suites/ok.sh reads lib/l.sh\nFAIL suites/ok.sh: 1 undeclared of 4 repo files read, 0 undeclared tools' "$out"
+[ "$rc" = 2 ] && case $out in *UNDECLARED*) echo "MUTATION-RED: drop-lib" ;; esac
 row "suites/ok.sh${T}suites/ok.sh${T}data${T}lib"
 out=$(run suites/ok.sh); rc=$?
 eq mutant_drop_exec_rc 2 "$rc"
 eq mutant_drop_exec_out $'suite-inputs: suites/ok.sh: VERDICT=UNDECLARED-READ exit=2 undeclared_reads=1 undeclared_tools=0\nUNDECLARED suites/ok.sh reads tools/t.sh\nFAIL suites/ok.sh: 1 undeclared of 4 repo files read, 0 undeclared tools' "$out"
+[ "$rc" = 2 ] && case $out in *UNDECLARED*) echo "MUTATION-RED: drop-exec" ;; esac
 row "suites/ok.sh${T}data${T}lib${T}tools"
 out=$(run suites/ok.sh); rc=$?
 eq mutant_drop_suite_rc 2 "$rc"
 eq mutant_drop_suite_out $'suite-inputs: suites/ok.sh: VERDICT=UNDECLARED-READ exit=2 undeclared_reads=1 undeclared_tools=0\nUNDECLARED suites/ok.sh reads suites/ok.sh\nFAIL suites/ok.sh: 1 undeclared of 4 repo files read, 0 undeclared tools' "$out"
+[ "$rc" = 2 ] && case $out in *UNDECLARED*) echo "MUTATION-RED: drop-suite" ;; esac
 
 # 3 an untracked, not-ignored file counts as a repo file; an ignored one does not (asserted limit)
 echo new >"$r/data/new.txt"; echo ig >"$r/ignored.txt"
