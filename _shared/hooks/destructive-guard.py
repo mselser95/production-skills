@@ -3020,15 +3020,46 @@ def _append_system_tree(t):
     n = norm(e)
     if not n.startswith("/"):
         cwd = CTX.get("cwd")
-        if not cwd:
+        if not cwd:  # p408v5: the working directory is unknown (a cd came first): resolve against the LITERAL absolute target of each preceding cd; a cd the guard cannot read, or none seen yet, asks (fail closed, as protected_reason does)
+            cds = CTX.get("cds")
+            if not cds:
+                return "a working directory the guard cannot read"
+            if any(c is None for c in cds):  # a cd the guard cannot read sets kcd_any: _append_after_unreadable_cd asks (one rule per fact)
+                return None
+            for c in cds:
+                why = _tree_of(norm(os.path.join(c, n)))
+                if why:
+                    return why
             return None
         n = norm(os.path.join(cwd, n))
+    return _tree_of(n)
+
+
+def _tree_of(n):
     if any(n == x or n.startswith(x + "/") for x in SCRATCH_TREES + SCRATCH_ABS):
         return None
     for x in SYSTEM_TREES:
         if n == x or n.startswith(x + "/"):
             return x
     return None
+
+
+def _cd_literal_target(args):
+    """p408v5: the normalised LITERAL absolute directory a cd / pushd names, else None (relative, `-`, missing, built at run time)."""
+    words, done = [], False
+    for a in (str(x) for x in args):
+        if not done and a == "--":
+            done = True
+        elif not done and a.startswith("-") and a != "-":
+            continue
+        else:
+            words.append(a)
+    if not words:
+        return None
+    e = expand_home(words[0])
+    if nonlit(e) or not e.startswith("/"):
+        return None
+    return norm(e)
 
 
 def check_redirects(raw_seg, assigned):
@@ -4689,7 +4720,7 @@ def parsed_rebinds(segs):
             if b in _PARSED_REBINDERS or (b == "set" and ("--" in rest or any(re.fullmatch(r"[-+][A-Za-z]*A[A-Za-z]*", x) for x in rest[:3]))):
                 return True
             letters = _NAME_OPTION_REBINDERS.get(b)
-            if letters and any(re.fullmatch(r"[-+][A-Za-z]*[" + letters + r"][A-Za-z]*", x) for x in rest):
+            if letters and any(re.fullmatch(r"[-+][A-Za-z]*[" + letters + r"].*", x, re.S) for x in rest):
                 return True
             if b in ("export", "readonly") and any(not re.fullmatch(r"[A-Za-z_]\w*=[A-Za-z0-9_./:@%+,-]*", x) for x in rest):
                 return True
@@ -4817,6 +4848,7 @@ def _analyze(text, cwd, depth=0):
             CTX["git_moved"] = True
         if argv and base(argv[0]) in ("cd", "pushd", "popd"):
             CTX["cwd_moved"] = True
+            CTX.setdefault("cds", []).append(_cd_literal_target(argv[1:]) if base(argv[0]) != "popd" else None)
             risk = _cd_words_risky(base(argv[0]), argv[1:])
             if risk == 1:
                 CTX["kcd_any"] = True
@@ -4976,6 +5008,7 @@ def decide(command, cwd=None):
     # Raw-text triggers (an EXTRA trigger, ORed with the parsed ones the analysis sets as it walks the command).
     CTX["git_moved"] = bool(re.search(r"GIT_DIR|GIT_WORK_TREE|(?<![\w-])-C(?![\w-])|--git-dir|--work-tree", command))
     CTX["sudo"] = bool(re.search(r"(?<![\w-])(sudo|doas)(?![\w-])", command))
+    CTX["cds"] = []  # p408v5: the literal absolute target (or None) of every cd / pushd / popd walked so far
     CTX["kcd"] = CTX["kcd_any"] = False  # p408t3: set by analyze() from the PARSED cd / pushd / popd words: kcd = lands in /proc or /sys, kcd_any = may land anywhere or cannot be read
     CTX["cwd_moved"] = bool(re.search(r"""(^|[\s;&|(){}`'"\\]|\$\()(cd|pushd|popd)(?![\w./-])""", command)) or "chdir" in command
     # Pass 1 walks the whole command (nested bodies included) and sets the flags; every flag only ADDS asks,

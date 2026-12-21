@@ -4381,6 +4381,12 @@ muts = [
      [": ${X:=../etc}; chmod 000 /tmp/$X/passwd", ": ${X=../etc}; chmod 000 /tmp/$X/passwd", ": ${X::=../etc}; chmod 000 /tmp/$X/passwd", ": ${X[1]:=../etc}; chmod 000 /tmp/$X/passwd", 'echo "${X:=../etc}"; chmod 000 /tmp/$X/passwd'], []),
     ([('    if parsed_rebinds(segs):\n        CTX["need_hostile"] = True', '    if False:\n        CTX["need_hostile"] = True')], ['re"a"d X; chmod 000 /tmp/$X/passwd', "printf '-v' X ../etc; chmod 000 /tmp/$X/passwd"], []),
     ([('            if sys_tree:\n', '            if False:\n')], ["echo x >> /etc/sudoers", "echo x &>> /etc/hosts", "export D=/etc; echo x >> $D/x", "D=/etc; echo x 2>> $D/x"], []),
+    # p408v5: a relative `>>` target with the working directory unknown resolves against the literal absolute cd target; a cd the guard cannot read, or none seen, asks
+    ([('            for c in cds:\n                why = _tree_of(norm(os.path.join(c, n)))\n                if why:\n                    return why\n', '            for c in cds:\n                pass\n')], ["cd /etc && echo x >> sudoers", "cd /tmp/w && echo x >> ../../etc/hosts", "cd /etc; cd /tmp; echo x >> hosts"], []),
+    ([('                return "a working directory the guard cannot read"', '                return None')], ["echo cd; echo x >> hosts", "env --chdir=/etc sh -c 'echo x >> sudoers'"], []),
+    # p408v5: an attached name option (`printf -vNAME`, `printf '-vMY_DIR'`, `wait -pMY_DIR`) rebinds the name whatever follows the letter
+    ([('r"[-+][A-Za-z]*[" + letters + r"].*", x, re.S)', 'r"[-+][A-Za-z]*[" + letters + r"][A-Za-z]*", x)')],
+     ["printf '-vMY_DIR' ../etc; chmod 000 /tmp/$MY_DIR/passwd", "printf '-vX%s' ../etc; chmod 000 /tmp/$X/passwd", "wait '-pMY_DIR'; chmod 000 /tmp/$MY_DIR/passwd"], []),
     ([('    track_assignments(seg, env)\n\n\n_REBINDER_WORD', '    pass\n\n\n_REBINDER_WORD')], [], ["export D=/tmp/build; chmod 644 $D/x", "readonly D=/tmp/build; chmod 644 $D/x"]),
 ]
 for pairs, silent, asked in muts:
@@ -4461,6 +4467,18 @@ pr"int" -v X ../etc; chmod 000 /tmp/$X/passwd
 echo "${X:=../etc}"; chmod 000 /tmp/$X/passwd
 echo x >> /etc/sudoers
 echo x &>> /etc/hosts
+cd /etc && echo x >> sudoers
+cd /etc/ && echo x >> ../etc/hosts
+cd /tmp/w && echo x >> ../../etc/hosts
+cd /etc; cd /tmp; echo x >> hosts
+cd "$D" && echo x >> hosts
+cd "$D" && echo x >> passwd
+echo cd; echo x >> hosts
+env --chdir=/etc sh -c 'echo x >> sudoers'
+printf '-vMY_DIR' ../etc; chmod 000 /tmp/$MY_DIR/passwd
+printf '-vX%s' ../etc; chmod 000 /tmp/$X/passwd
+printf -vX%s ../etc; chmod 000 /tmp/$X/passwd
+wait '-pMY_DIR'; chmod 000 /tmp/$MY_DIR/passwd
 echo x 2>> /etc/hosts
 export D=/etc; echo x >> $D/x
 D=/etc; echo x 2>> $D/x
@@ -4479,6 +4497,8 @@ echo x >> /var/tmp/x.log
 echo x >> ./out.txt
 echo x >> $LOG
 echo x >> /private/var/folders/ab/out.log
+cd /tmp/w && echo x >> log.txt
+cd /home/u/proj && echo x >> notes.txt
 """.strip().split("\n")
 for c in asks:
     print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
@@ -4487,7 +4507,7 @@ for c in allows:
 PY
 )
 n49=$(printf '%s\n' "$fail49" | grep -c '^OK ')
-if ! printf '%s\n' "$fail49" | grep -q '^BAD\|Traceback' && (( n49 == 102 )); then
+if ! printf '%s\n' "$fail49" | grep -q '^BAD\|Traceback' && (( n49 == 119 )); then
   pass=$((pass+n49)); echo "  ok    p408v one rule for both allowlists: a second variable, a run-time-assigned variable and an export / declare / readonly / local literal: $n49 cases"
 else bad=$((bad+1)); echo "  FAIL  p408v ($n49 ok): $(printf '%s\n' "$fail49" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
