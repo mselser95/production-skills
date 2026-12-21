@@ -98,3 +98,30 @@ Measured: held-out asks went from 307 on master to 468 on the stack, then 458 wi
 
 Rule that fell out: every second reader of the same text is a new attack surface. Prefer one reading plus a blunt subset to
 "read better". If a rule needs a third review round on the same command family, switch it to always-ask.
+
+## Secret-scanner rule rounds (2026-12-21)
+
+Seven review and validator rounds on the 64-hex key rules each found a new escape:
+
+- Substring line allowlists (root, pub, sha) let a key hide on a line that merely contained one of those words.
+- One match spanning key word to hex made the allowlist judge a decoy instead of the key.
+- Delegating names to an older rule failed because that rule's own allowlist skipped them: 18 names were flagged by no prod rule.
+- An unanchored descriptor suffix matched too much (`...ANDROID` ends in "oid").
+- An entropy floor let a zero-filled hex hide a later real key on the same line.
+- Free-name manifest and image exemptions were open doors.
+- Removing the capture group made gitleaks' global allowlist (`^true|false|null$`, unanchored) judge the WHOLE line, so a `false` anywhere hid the key.
+- CRLF and YAML header variants slipped past the two-line rules.
+
+How it ended: one blunt line rule (key word plus 64-hex anywhere). It captures the first run, the last run, and a
+hex-digit-plus-delimiter for lines with 3 or more runs. Exemptions are anchored whole-line and fixed-name only. There is
+no entropy test for hex. Precision stayed at 107 findings across all rounds. Recall was 120/120 on a synthetic seeded
+benchmark, with 0/48 decoys flagged. Accepted residual: a single repeated-letter a-f run.
+
+Lessons:
+
+- This is the same non-convergence as the guard: each fix to a clever reader opened a new gap. Prefer one blunt rule.
+- Never let line context become the Secret. If the match includes surrounding words, the allowlist judges the words.
+- Exemptions must be whole-line and fixed-name, never substring or free-name.
+- A delegation to another rule is only as strong as that rule's allowlist. Check what the target skips.
+- Measure every rule change with BOTH a repo-wide precision run and a seeded recall benchmark. One without the other
+  hides either noise or escapes.
