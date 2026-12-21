@@ -176,6 +176,11 @@ cmd_wait() {
   done
 }
 
+FTMP="" # the failures temp in flight: an interrupt must not leave it behind
+trap '[ -z "$FTMP" ] || rm -f -- "$FTMP"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 cmd_failures() {
   local sha=$1 row id st co out jobs name jid tmp
   refresh; report_rate
@@ -197,6 +202,7 @@ cmd_failures() {
       pg=$((pg + 1))
     done
     tmp=$(mktemp "$CACHE/.failures-$id.XXXXXX") || { echo "ci-status: cannot create a temp file" >&2; return 1; } # unpredictable name, O_EXCL: a planted symlink is never followed
+    FTMP=$tmp
     while IFS=$'\t' read -r jid name; do
       [ -n "$jid" ] || continue
       echo "== job $name ($jid)" >>"$tmp"
@@ -208,8 +214,9 @@ cmd_failures() {
       rm -f "$A_BODY"
     done <<<"$jobs"
     # no failed job listed: say so but do not cache it (the jobs may not all be reported yet)
-    [ -s "$tmp" ] || { rm -f -- "$tmp"; echo "run $id concluded $co with no failed job listed"; return 1; }
-    mv -f -- "$tmp" "$out" || { rm -f -- "$tmp"; return 1; }
+    [ -s "$tmp" ] || { rm -f -- "$tmp"; FTMP=""; echo "run $id concluded $co with no failed job listed"; return 1; }
+    mv -f -- "$tmp" "$out" || { rm -f -- "$tmp"; FTMP=""; return 1; }
+    FTMP=""
   fi
   echo "run $id concluded $co"; cat "$out"
   return 1

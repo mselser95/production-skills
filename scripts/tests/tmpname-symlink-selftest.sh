@@ -22,14 +22,17 @@ SELF="$here/${BASH_SOURCE[0]##*/}"
 if [ "${1:-}" = --mutations ]; then
   W=$(mktemp -d "${TMPDIR:-/tmp}/tmpname-mut.XXXXXX"); trap 'rm -rf "$W"' EXIT
   green=0; red=0
-  for m in cistatus lintparallel; do
-    cp "$cis" "$W/ci.sh"; cp "$lps" "$W/lp.sh"
+  for m in cistatus lintparallel citerm lpterm lpdir; do
+    cp "$cis" "$W/ci.sh"; cp "$lps" "$W/lp.sh"; subj=$lps
     # shellcheck disable=SC2016  # the sed program is literal text
     case $m in
-      cistatus) sed '/^    tmp=\$(mktemp "\$CACHE\/\.failures-/s/^.*$/    tmp="$out.tmp.$$"; : >"$tmp"/' "$cis" >"$W/ci.sh" ;;
+      cistatus) subj=$cis; sed '/^    tmp=\$(mktemp "\$CACHE\/\.failures-/s/^.*$/    tmp="$out.tmp.$$"; : >"$tmp"/' "$cis" >"$W/ci.sh" ;;
       lintparallel) sed '/tmp=\$(mktemp "\$cdir\/\.e\.XXXXXX"/s/tmp=\$(mktemp[^|]*||[^;]*;\{0,1\}.*$/tmp=$cdir\/.e.$$.$i/' "$lps" >"$W/lp.sh" ;;
+      citerm) subj=$cis; sed '/^    FTMP=\$tmp$/d' "$cis" >"$W/ci.sh" ;;
+      lpterm) sed '/^  CTMP=\$tmp$/d' "$lps" >"$W/lp.sh" ;;
+      lpdir) sed '/^  \[ ! -d "\$e" \] || return 0/d' "$lps" >"$W/lp.sh" ;;
     esac
-    case $m in cistatus) cmp -s "$cis" "$W/ci.sh" && { echo "UNAPPLIED $m"; green=$((green + 1)); continue; } ;; *) cmp -s "$lps" "$W/lp.sh" && { echo "UNAPPLIED $m"; green=$((green + 1)); continue; } ;; esac
+    case $m in cistatus | citerm) cmp -s "$subj" "$W/ci.sh" && { echo "UNAPPLIED $m"; green=$((green + 1)); continue; } ;; *) cmp -s "$subj" "$W/lp.sh" && { echo "UNAPPLIED $m"; green=$((green + 1)); continue; } ;; esac
     out=$(CI_STATUS_SUBJECT="$W/ci.sh" LINT_PARALLEL_SUBJECT="$W/lp.sh" bash "$SELF" 2>&1); rc=$?
     if [ "$rc" -ne 0 ]; then red=$((red + 1)); echo "RED   $m: $(printf '%s\n' "$out" | grep -m1 '^FAIL')"
     else green=$((green + 1)); echo "GREEN $m (the suite did not notice)"; fi
@@ -118,7 +121,69 @@ shellcheck: findings in 1 of 1 real file(s)"
   eq "lint-parallel: no .e.XXXXXX temp file is left behind" "$(find "$W/cache" -maxdepth 1 -name '.e.*' ! -type l | wc -l | tr -d ' ')" 0
 }
 
-t_ci; t_lint
+# ---- interrupts and a directory at the entry path
+# ci-status: a gh whose log fetch is slow, so the failures temp exists while we send TERM
+mkdir -p "$T/bin-slow"; cp "$T/bin/gh" "$T/bin-slow/gh-real"
+cat >"$T/bin-slow/gh" <<'GH'
+#!/usr/bin/env bash
+case "$*" in *actions/jobs/*/logs*) sleep 3 ;; esac
+exec "${GH_REAL:?}" "$@"
+GH
+chmod +x "$T/bin-slow/gh"
+t_ci_term() {
+  local W=$T/cit n=0 pid rc
+  rm -rf "$W"; mkdir -p "$W/fake"; mkdir -m 700 "$W/cache"; echo orig >"$OUTSIDE"
+  ( exec env GH_REAL="$T/bin-slow/gh-real" FAKE="$W/fake" OUTSIDE="$OUTSIDE" CI_STATUS_CACHE_DIR="$W/cache" CI_STATUS_REPO=o/r CI_STATUS_TTL=60 PATH="$T/bin-slow:$ORIG_PATH" bash "$cis" failures aaaaaaaa >/dev/null 2>&1 ) &
+  pid=$!
+  while [ "$n" -lt 100 ] && [ -z "$(find "$W/cache" -maxdepth 1 -name '.failures-*' ! -type l 2>/dev/null | head -1)" ]; do sleep 0.1; n=$((n + 1)); done
+  if [ -n "$(find "$W/cache" -maxdepth 1 -name '.failures-*' ! -type l | head -1)" ]; then ok "ci-status TERM: the temp existed when TERM was sent (not vacuous)"; else bad "ci-status TERM: no temp appeared"; fi
+  kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; rc=$?
+  eq "ci-status TERM: exits 143" "$rc" 143
+  eq "ci-status TERM: no temp file is left behind" "$(find "$W/cache" -maxdepth 1 -name '.failures-*' ! -type l | wc -l | tr -d ' ')" 0
+}
+# lint-parallel: a slow cat shim holds cache_store mid-write
+mkdir -p "$T/bin2"
+cat >"$T/bin2/shellcheck" <<'SC'
+#!/bin/bash
+case "$*" in *--version*) echo "ShellCheck - shell script analysis tool"; echo "version: 0.0-fake"; exit 0 ;; esac
+exit 0
+SC
+cat >"$T/bin2/cat" <<'CT'
+#!/bin/bash
+case "$1" in */o.*) sleep 3 ;; esac
+exec /bin/cat "$@"
+CT
+chmod +x "$T/bin2/shellcheck" "$T/bin2/cat"
+lp_fixture() {
+  local W=$1; rm -rf "$W"; mkdir -p "$W/repo" "$W/cache" "$W/tmp"
+  ( cd "$W/repo" && git init -q . && printf 'echo a\n' >a.sh && git add -A && git -c user.email=a@b -c user.name=n commit -qm i ) >/dev/null 2>&1
+}
+t_lint_term() {
+  local W=$T/lpt n=0 pid rc
+  lp_fixture "$W" || { bad "lint-parallel TERM: git fixture"; return; }
+  ( cd "$W/repo" && exec env TMPDIR="$W/tmp" PATH="$T/bin2:$ORIG_PATH" LINT_CACHE=on LINT_CACHE_DIR="$W/cache" LINT_JOBS=1 bash "$lps" >/dev/null 2>&1 ) &
+  pid=$!
+  while [ "$n" -lt 150 ] && [ -z "$(find "$W/cache" -maxdepth 1 -name '.e.*' 2>/dev/null | head -1)" ]; do sleep 0.1; n=$((n + 1)); done
+  if [ -n "$(find "$W/cache" -maxdepth 1 -name '.e.*' | head -1)" ]; then ok "lint-parallel TERM: the temp existed when TERM was sent (not vacuous)"; else bad "lint-parallel TERM: no temp appeared"; fi
+  kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; rc=$?
+  eq "lint-parallel TERM: exits 143" "$rc" 143
+  eq "lint-parallel TERM: no .e.XXXXXX temp file is left behind" "$(find "$W/cache" -maxdepth 1 -name '.e.*' | wc -l | tr -d ' ')" 0
+}
+t_lint_dir() {
+  local W=$T/lpd ent rc
+  lp_fixture "$W" || { bad "lint-parallel dir: git fixture"; return; }
+  ( cd "$W/repo" && TMPDIR=$W/tmp PATH="$T/bin2:$ORIG_PATH" LINT_CACHE=on LINT_CACHE_DIR=$W/cache LINT_JOBS=1 bash "$lps" >/dev/null 2>&1 )
+  ent=$(find "$W/cache" -maxdepth 1 -type f -name '*-a.sh' | head -1)
+  [ -n "$ent" ] || { bad "lint-parallel dir: no entry to learn the name from"; return; }
+  rm -f -- "$ent"; mkdir -- "$ent"
+  ( cd "$W/repo" && TMPDIR=$W/tmp PATH="$T/bin2:$ORIG_PATH" LINT_CACHE=on LINT_CACHE_DIR=$W/cache LINT_JOBS=1 bash "$lps" >/dev/null 2>&1 ); rc=$?
+  eq "lint-parallel dir: the run stays rc 0" "$rc" 0
+  eq "lint-parallel dir: nothing was moved into the directory" "$(find "$ent" -mindepth 1 | wc -l | tr -d ' ')" 0
+  eq "lint-parallel dir: no .e.XXXXXX temp file is left behind" "$(find "$W/cache" -maxdepth 1 -name '.e.*' | wc -l | tr -d ' ')" 0
+  if [ -d "$ent" ] && [ ! -L "$ent" ]; then ok "lint-parallel dir: the directory is untouched"; else bad "lint-parallel dir: the directory entry changed"; fi
+}
+
+t_ci; t_lint; t_ci_term; t_lint_term; t_lint_dir
 echo "$pass ok, $fail failed"
 echo "gate-count: $pass"
 [ "$fail" -eq 0 ]

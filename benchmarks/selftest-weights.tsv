@@ -161,7 +161,7 @@ scripts/tests/suite-stamp-selftest.sh	16
 scripts/tests/template-vendored-list-selftest.sh	3
 scripts/tests/template-workflow-pins-selftest.sh	63
 scripts/tests/time-budget-check-selftest.sh	1
-scripts/tests/tmpname-symlink-selftest.sh	5
+scripts/tests/tmpname-symlink-selftest.sh	12
 scripts/tests/token-report-selftest.sh	2
 scripts/tests/tool-pins-check-selftest.sh	11
 scripts/tests/undefined-helper-check-selftest.sh	6
