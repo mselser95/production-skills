@@ -2640,6 +2640,101 @@ if ! printf '%s\n' "$fail32" | grep -q '^BAD\|Traceback' && (( n32 == 19 )); the
   pass=$((pass+n32)); echo "  ok    p408q docker valued global option: both readings of the next word judged, rm / rmi / kill / container, image, network rm / compose down -v backstop: $n32 cases (2 mutation rows)"
 else bad=$((bad+1)); echo "  FAIL  p408q ($n32 ok): $(printf '%s\n' "$fail32" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
+# p408s: target forms the first rules missed (SQL comments between keywords, podman --all removals, find's file-writing actions, forced links and
+# permission changes on system paths, scp / rsync onto a system path). Each group: its asks, its controls, and a mutation that turns it silent.
+fail33=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+import importlib.util, os, sys
+hook, tmp = sys.argv[1], sys.argv[2]
+src = open(hook).read()
+def load(text, name):
+    p = os.path.join(tmp, name + ".py")
+    open(p, "w").write(text)
+    spec = importlib.util.spec_from_file_location(name, p)
+    m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return m
+good = load(src, "dg33_good")
+P = "/Users/x/proj"
+k = [0]
+def mutant(*pairs):
+    t = src
+    for old, new in pairs:
+        assert t.count(old) == 1, old
+        t = t.replace(old, new)
+    k[0] += 1
+    return load(t, "dg33_m%d" % k[0])
+SQLCMDS = ["psql -c 'DROP/**/TABLE x'", "psql -c 'DROP/**/DATABASE x'", "psql -c 'TRUNCATE/**/x'", "psql -c 'DROP /* a */ TABLE x'", "mysql -e 'DROP/**/TABLE x'", "psql -c 'drop/**/table x'"]
+muts = [
+    ([('    return (t, a, SQL_COMMENT_HASH.sub(" ", a), SQL_COMMENT_HASH.sub(" ", SQL_COMMENT_BLOCK.sub(" ", t)))', '    return (t,)')], SQLCMDS),
+    ([('        if all_opt and raw[k] in ("rm", "rmi", "remove", "kill"):', '        if False:'), ('        if not rest and ("a" in shorts or "--all" in longs):', '        if False:')], ["podman rm -af", "podman rm --all --force", "podman rm -fa", "podman rmi -a", "podman volume rm -a", "podman pod rm --all"]),
+    ([('        if str(a) in _FIND_WRITERS:', '        if False:')], ["find . -fprint out", "find . -fprint0 out", "find . -fprintf out %p", "find . -fls out"]),
+    ([('    if "f" not in shorts and "--force" not in longs:\n        return None\n    ops, tdir', '    if True:\n        return None\n    ops, tdir')], ["ln -sf a /etc/passwd", "ln -sfn a /etc/passwd", "ln -s -f a /etc/passwd", "ln -f a /etc/passwd", "ln --force a /etc/passwd"]),
+    ([('    return check_system_perms("chmod", args)  # p408s: after the recursive rules, so a recursive ask keeps its own id', '    return None')], ["chmod 000 /etc/passwd", "chmod 000 /usr/bin/ls", "chmod 4777 /bin/sh"]),
+    ([('    return check_system_perms(prog, args)  # p408s', '    return None')], ["chown nobody /etc/passwd", "chgrp x /etc/shadow"]),
+    ([('    why = system_operand(remote_dest_path(d))', '    why = None')], ["scp x host:/etc/passwd", "scp host:/etc/passwd /etc/passwd", "rsync -a x/ /etc/"]),
+    ([('    return check_copy_dest("rsync", args)  # p408s: after the delete rules, so a delete ask keeps its own reason', '    return None')], ["rsync -a x/ /etc/"]),
+]
+for pairs, cmds in muts:
+    m = mutant(*pairs)
+    n = sum(1 for c in cmds if m.decide(c, P) is None)
+    print("%s mutation %s turns %d row(s) silent" % ("OK" if n else "BAD", pairs[0][0].strip()[:40], n))
+asks = SQLCMDS + [r"""psql -c $'DROP -- c\nTABLE x'""", r"""mysql -e $'DROP # c\nTABLE x'"""] + r"""
+podman rm -af
+podman rm --all --force
+podman rm -fa
+podman rm -a
+podman rmi --all
+podman volume rm --all
+podman pod rm -a
+find . -name x -fprint out
+find . -fprint0 out
+find . -fprintf out %p
+find / -fls /etc/passwd
+ln -sf a /etc/passwd
+ln -sfn a /etc/passwd
+ln -s -f a /etc/passwd
+ln -f a /etc/passwd
+ln --force a /etc/passwd
+ln -sft /etc a
+chmod 000 /etc/passwd
+chmod 000 /usr/bin/ls
+chown nobody /etc/passwd
+chmod 4777 /bin/sh
+chgrp x /etc/shadow
+scp x host:/etc/passwd
+scp host:/etc/passwd /etc/passwd
+scp -P 22 x u@host:/usr/bin/y
+rsync -a x/ /etc/
+rsync -a x/ host:/etc/
+""".strip().split("\n")
+allows = r"""
+ln -s a b
+ln -sf a b
+ln -sf /etc/hosts ./h
+chmod +x ./x.sh
+chmod 644 /tmp/x
+chown me ./x
+find . -name x -print
+psql -c 'SELECT 1 /* x */'
+mysql -e 'SELECT 1 # x'
+podman ps -a
+podman ps --all
+podman rm 0123456789ab
+scp x host:/tmp/y
+scp host:/etc/passwd ./x
+rsync -a x/ ./y/
+rsync -a /etc/ ./bk/
+""".strip().split("\n")
+for c in asks:
+    print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
+for c in allows:
+    print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
+PY
+)
+n33=$(printf '%s\n' "$fail33" | grep -c '^OK ')
+if ! printf '%s\n' "$fail33" | grep -q '^BAD\|Traceback' && (( n33 == 59 )); then
+  pass=$((pass+n33)); echo "  ok    p408s target forms: SQL comments between keywords, podman rm/rmi/volume rm/pod rm --all, find -fprint/-fprint0/-fprintf/-fls, forced ln and chmod/chown/chgrp on system paths, scp/rsync onto system paths, controls allowed: $n33 cases (8 mutation rows)"
+else bad=$((bad+1)); echo "  FAIL  p408s ($n33 ok): $(printf '%s\n' "$fail33" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
+
 if (( pass == 0 )); then echo "destructive-guard selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "destructive-guard selftest: $bad failure(s) of $((pass+bad)) case(s)"; exit 1; fi
 echo "destructive-guard selftest: ok -- $pass case(s)"
