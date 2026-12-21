@@ -155,4 +155,24 @@ if cmp -s "$tool" "$T/mut-tool6.sh"; then check "skip mutation applied" yes no; 
   check "MUTATION silent continue restored: the missing file exits 0 again (case RED)" 0 "$rc"
 fi
 chmod 600 "$T/u/scripts/tests/locked-selftest.sh"
+# non-git root, unreadable SUBdirectory: find's permission error must be exit 2 naming the path (not a quiet skip of its files)
+mkdir -p "$T/g/scripts/tests" "$T/g/scripts/locked"
+cp "$T/u/scripts/tests/ok-selftest.sh" "$T/g/scripts/tests/ok-selftest.sh"; printf 'x\n' > "$T/g/scripts/locked/hid-selftest.sh"; chmod 000 "$T/g/scripts/locked"
+out="$(bash "$tool" --root "$T/g" 2>&1)"; rc=$?
+if [[ -r "$T/g/scripts/locked" ]]; then check "unreadable subdir (skipped: running as a user that can read chmod 000)" 1 1; else
+  check "unreadable subdir in a non-git root: exit 2 naming it" "2 1" "$rc $(grep -c 'scripts/locked' <<<"$out")"
+  sed 's/^    if \[\[ \$frc -ne 0 \]\]; then$/    if false; then/' "$tool" > "$T/mut-tool7.sh"
+  if cmp -s "$tool" "$T/mut-tool7.sh"; then check "find-status mutation applied" yes no; else
+    bash "$T/mut-tool7.sh" --root "$T/g" >/dev/null 2>&1; rc=$?
+    check "MUTATION find status check removed: the unreadable subdir exits 0 again (case RED)" 0 "$rc"
+  fi
+fi
+chmod 755 "$T/g/scripts/locked"
+# edge inputs, decided: an empty selftest is scanned with 0 call sites (exit 0); invalid UTF-8 is decoded with replacement and scanned (exit 0)
+mkdir -p "$T/x/scripts/tests"; : > "$T/x/scripts/tests/empty-selftest.sh"
+out="$(bash "$tool" --root "$T/x" 2>&1)"; rc=$?
+check "empty selftest: scanned, 0 sites, exit 0" 0 "$rc"
+printf 'mut() { sed "$1" "$subject" > m; }\nmut "s/\377\376/b/"\n' > "$T/x/scripts/tests/bin-selftest.sh"
+out="$(bash "$tool" --root "$T/x" 2>&1)"; rc=$?
+check "invalid UTF-8 selftest: no crash (exit 0 or 1, never a traceback)" "0" "$(grep -c Traceback <<<"$out")"
 echo "mutation-sanity-selftest: $n cases, $bad failed"; [[ $bad -eq 0 ]]

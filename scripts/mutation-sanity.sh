@@ -19,6 +19,7 @@
 # built or reassigned stays "unchecked" (never counted clean). Targets built from run-time variables, multi-line calls, mutations through inline python
 # tables/lambdas (one-off helpers) and the mutated file being an earlier-mutated copy are counted as "unchecked", not as clean. The
 # target is the repo file the path suffix resolves to, not the sandbox copy a case may have edited before.
+# Edge inputs: an EMPTY selftest is scanned and has 0 call sites (fine, exit 0); invalid UTF-8 is decoded with replacement chars and scanned (never a crash).
 # Usage: mutation-sanity.sh [--root DIR] [--files F...]    Exit: 0 no no-op found - 1 at least one - 2 cannot run.
 # provenance: candidate; ttl: 2027-03-20; pinning: false
 set -uo pipefail
@@ -38,7 +39,16 @@ done
 EXCLUDED_FROM_REPO_SCAN=(scripts/tests/mutation-sanity-selftest.sh)
 if [[ ${#files[@]} -eq 0 ]]; then
   while IFS= read -r f; do files+=("$f"); done < <(git -C "$root" ls-files '*-selftest.sh' 2>/dev/null)
-  [[ ${#files[@]} -gt 0 ]] || while IFS= read -r f; do files+=("${f#"$root"/}"); done < <(find "$root" -name '*-selftest.sh' -not -path '*/.git/*' | sort)
+  if [[ ${#files[@]} -eq 0 ]]; then
+    # non-git root: find's exit status is checked (a process substitution would swallow it), so an unreadable SUBdirectory is exit 2, never a quiet skip
+    fl="$(mktemp "${TMPDIR:-/tmp}/mutation-sanity.XXXXXX")" || { echo "mutation-sanity: cannot create a temp file" >&2; exit 2; }
+    find "$root" -name '*-selftest.sh' -not -path '*/.git/*' > "$fl" 2> "$fl.err"; frc=$?
+    if [[ $frc -ne 0 ]]; then
+      echo "mutation-sanity: cannot run: find failed (rc $frc), unreadable path(s): $(sed -e 's/^find: //' -e 's/: [^:]*$//' "$fl.err" | head -n 5 | tr '\n' ' ')" >&2
+      rm -f "$fl" "$fl.err"; exit 2
+    fi
+    while IFS= read -r f; do files+=("${f#"$root"/}"); done < <(sort "$fl"); rm -f "$fl" "$fl.err"
+  fi
   kept=(); for f in "${files[@]}"; do skip=0; for x in "${EXCLUDED_FROM_REPO_SCAN[@]}"; do [[ "$f" == "$x" ]] && skip=1; done; [[ $skip -eq 1 ]] || kept+=("$f"); done
   files=("${kept[@]}")
 fi
