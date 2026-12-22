@@ -18,8 +18,6 @@ scripts/tests/changeset-check-selftest.sh	debt	no mutation case in this suite (n
 scripts/tests/ci-mutation-shard-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 scripts/tests/doctor-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 scripts/tests/go-unit-root-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh at train v15
-scripts/tests/install-hosts-b-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
-scripts/tests/integration-train-c-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh on first run
 scripts/tests/prepush-blind-property-selftest.sh	debt	property test (old guard selection is a subset of the new one, GUARD=<file> swaps the guard under test); no planted-mutation case asserted RED yet (p538 landed it without one); found by mutation-proof-check.sh on the p703 merge
 scripts/tests/prepush-blind-property2-selftest.sh	debt	property test (old guard selection is a subset of the new one, GUARD=<file> swaps the guard under test); no planted-mutation case asserted RED yet (p538 landed it without one); found by mutation-proof-check.sh on the p703 merge
 scripts/tests/prepush-budget-selftest.sh	debt	no mutation case in this suite (no planted change to the gate under test asserted RED); found by mutation-proof-check.sh at train v15

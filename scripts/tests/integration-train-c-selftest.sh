@@ -13,6 +13,47 @@
 # SELFTEST_COUNT_ONLY=1 prints the declared number and runs nothing. TEST ONLY: ITRAIN_LIB names another copy of the library.
 declared=579
 if [ -n "${SELFTEST_COUNT_ONLY:-}" ]; then echo "integration-train selftest: $declared case(s) declared by part c (Linux full run)"; exit 0; fi
+# MUTATION CASES (p726): the collection checks below are the gate here. Each mutant is ONE planted change in its OWN copy of this wrapper, staged INSIDE its own
+# root (<tmp>/m-<name>) next to a stub library it runs through ITRAIN_LIB (so a copy never reaches another copy's files, and the nested run skips this block).
+# The anchor must hit exactly once, the copy must PARSE (bash -n), and the real copy and the mutant must print EXACTLY the expected rc plus text.
+# LANES=1 keeps the Linux-only declared-count check out of the stub runs; a crash is not RED.
+# shellcheck disable=SC2016  # anchors are program text, not expansions
+mfails=0; mok=0
+if [ -z "${ITRAIN_LIB:-}" ]; then
+  mtmp=$(mktemp -d "${TMPDIR:-/tmp}/itrain-c-mut.XXXXXX") || exit 2
+  mutant() { # name anchor replacement stub-body real-want mutant-want
+    local md="$mtmp/m-$1" r m rr mr
+    mkdir -p "$md"; cp "${BASH_SOURCE[0]}" "$md/real.sh"
+    if ! MA="$2" MB="$3" SRC="$md/real.sh" OUT="$md/mut.sh" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["MA"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["MB"]))' || cmp -s "$md/real.sh" "$md/mut.sh"; then
+      echo "  FAIL [mutation $1]: anchor not found exactly once (or the mutant is identical to the original)" >&2; mfails=$((mfails+1)); return 0
+    fi
+    if ! bash -n "$md/mut.sh" 2>/dev/null; then echo "  FAIL [mutation $1]: the mutant does not parse" >&2; mfails=$((mfails+1)); return 0; fi
+    printf '%s\n' "$4" >"$md/lib.sh"
+    r=$(env -u SELFTEST_MUTATIONS_ONLY ITRAIN_LIB="$md/lib.sh" LANES=1 bash "$md/real.sh" 2>&1); rr=$?
+    m=$(env -u SELFTEST_MUTATIONS_ONLY ITRAIN_LIB="$md/lib.sh" LANES=1 bash "$md/mut.sh" 2>&1); mr=$?
+    if [ "$rr:$r" = "$5" ] && [ "$mr:$m" = "$6" ]; then mok=$((mok+1)); echo "MUTATION-RED: $1"
+    else echo "  FAIL [mutation $1 not RED]: real='${rr}:${r}' want '$5'; mutant='${mr}:${m}' want '$6'" >&2; mfails=$((mfails+1)); fi
+  }
+  SUMLINE='echo "integration-train selftest: 1 ok, 0 failed, 0 skipped, 1 s"'
+  # 1. the helper-traceback refusal dropped -> a library whose helper crashed is reported green
+  mutant traceback-ignored "if grep -qE '^(Trace"back "if grep -qE '^(NoSuchLine" \
+    "echo 'Traceback (most recent call last):'; $SUMLINE" \
+    $'1:Traceback (most recent call last):\nintegration-train selftest: 1 ok, 0 failed, 0 skipped, 1 s\nFAIL: harness collection: a helper process crashed (traceback in the output above): the cases that read its output ran short, whatever the summary says\nintegration-train selftest: 1 ok, 1 failed, 0 skipped, 1 s' $'0:Traceback (most recent call last):\nintegration-train selftest: 1 ok, 0 failed, 0 skipped, 1 s\nintegration-train selftest: 2 ok, 0 failed, 0 skipped, 1 s'
+  # 2. the HELPER TIMEOUT refusal dropped -> a helper that timed out is reported green
+  mutant helper-timeout-ignored "if grep -qE '^HELPER TIMEOUT: ' \"\$out\"; then" "if false; then" \
+    "echo 'HELPER TIMEOUT: x'; $SUMLINE" \
+    $'1:HELPER TIMEOUT: x\nintegration-train selftest: 1 ok, 0 failed, 0 skipped, 1 s\nFAIL: harness collection: HELPER TIMEOUT: x\nintegration-train selftest: 1 ok, 1 failed, 0 skipped, 1 s' $'0:HELPER TIMEOUT: x\nintegration-train selftest: 1 ok, 0 failed, 0 skipped, 1 s\nintegration-train selftest: 2 ok, 0 failed, 0 skipped, 1 s'
+  # 3. the missing-summary refusal dropped -> a group that produced no summary line passes silently
+  mutant missing-summary-ignored 'if [ "$miss" -gt 0 ]; then ec''ho' 'if false; then echo' \
+    "echo nothing" \
+    $'1:nothing\nFAIL: harness collection: 1 group(s) of part c produced no summary line (a helper died before it)' '0:nothing'
+  rm -rf "$mtmp"
+fi
+if [ -n "${SELFTEST_MUTATIONS_ONLY:-}" ]; then [ "$mfails" -eq 0 ]; exit; fi   # TEST ONLY: the mutation cases alone (the proofs run this)
 out=$(mktemp "${TMPDIR:-/tmp}/itrain-part-c.XXXXXX") || exit 2
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 lib=${ITRAIN_LIB:-$here/lib/integration-train-fixture.sh}
@@ -79,7 +120,9 @@ if (( haveline )); then
     echo "FAIL: harness collection: part c ran $((ok + failed + skipped)) of $declared declared cases (ok $ok, failed $failed, skipped $skipped): some case never ran"; collect_bad=1
   fi
   if (( collect_bad )); then failed=$((failed + 1)); [ "$rc" -ne 0 ] || rc=1; else ok=$((ok + 1)); fi
+  ok=$((ok + mok))   # the mutation cases above are cases of this part too (after the declared-count check, which counts the library's own)
   echo "integration-train selftest: $ok ok, $failed failed, $skipped skipped, $secs s"
 fi
 rm -f "$out"
+if [ "$mfails" -ne 0 ]; then echo "integration-train-c selftest: $mfails mutation case(s) failed" >&2; rc=1; fi
 exit "$rc"

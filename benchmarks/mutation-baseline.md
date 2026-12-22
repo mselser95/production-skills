@@ -164,12 +164,12 @@ master CI evidence (per-shard results.tsv) when it does.
 | `go-unit-root-selftest.sh` | 145 |
 | `host-live-smoke-selftest.sh` | 94 |
 | `install-hosts-a-selftest.sh` | 12 |
-| `install-hosts-b-selftest.sh` | 42 |
+| `install-hosts-b-selftest.sh` | 45 |
 | `install-hosts-mutations-selftest.sh` | 41 |
 | `install-hosts-smoke-selftest.sh` | 27 |
 | `integration-train-a-selftest.sh` | 42 |
 | `integration-train-b-selftest.sh` | 91 |
-| `integration-train-c-selftest.sh` | 578 |
+| `integration-train-c-selftest.sh` | 581 |
 | `land-lock-selftest.sh` | 86 |
 | `land-lock-refresh-only-selftest.sh` | 14 |
 | `landing-throughput-selftest.sh` | 7 |
