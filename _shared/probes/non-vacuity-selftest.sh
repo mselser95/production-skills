@@ -761,7 +761,7 @@ fi
 # The verdict block of verify-standard.sh (`if (( nv_total == 0 ))` ... `fi`: no packages -> FAIL, a broken mutation -> FAIL, else PASS) is lifted
 # from the probe and run with `row` stubbed and the three counters set by hand, so no Go build or ratified package is needed. The REAL probe
 # gives the three exact rows below; each mutant is written by mut_make into the probe COPY (anchor exactly once, parses, not equivalent), in
-# its own mktemp -d root, and must give the EXACT degraded row (a crash or a missing block is a FAIL, not a catch).
+# its own scratch-directory root, and must give the EXACT degraded row (a crash or a missing block is a FAIL, not a catch).
 # The shared mutant helper lives in the canonical repo only; an instantiated repo does not vendor it, so there the block is SKIPPED, loudly.
 nv_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/tests/lib/mutant.sh"
 if [[ -r "$nv_lib" ]]; then

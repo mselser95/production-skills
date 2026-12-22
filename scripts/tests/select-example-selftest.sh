@@ -64,7 +64,7 @@ leg() {
 # The tiny tree holds only the removal-set paths (read from the script under test, so it cannot rot), so `select-example.sh crud`
 # reaches `go get` in a dir with no go.mod and dies there in well under a second. The REAL script on the full tiny tree must die at
 # "go get pgx" (it got PAST the removal loop); on a tree missing the last entry it must die at "removal-set entry matches nothing".
-# Each mutant is written by mut_make (anchor exactly once, parses, not equivalent) in its own mktemp -d root, and asserted to produce
+# Each mutant is written by mut_make (anchor exactly once, parses, not equivalent) in its own scratch-directory root, and asserted to produce
 # the EXACT degraded outcome (rc and text) -- a crash or a syntax error is not a catch. SELECT_EXAMPLE_MUT_ONLY=1 runs only this block.
 # shellcheck source=lib/mutant.sh
 . "$repo/scripts/tests/lib/mutant.sh"

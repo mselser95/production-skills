@@ -29,15 +29,32 @@ def files(root):
     return sorted(n for n in names if re.search(r"selftest[^/]*\.(sh|py)$", n) and os.path.isfile(os.path.join(root, n)))
 
 
+SRC = re.compile(r"^\s*(?:source|\.)\s+(.*)")
+ASSIGN = re.compile(r"^\s*(?:export\s+|local\s+|readonly\s+)?(\w+)=")
+MUT_CALL = re.compile(r"(?<![\w-])mut_make(?!\w|\s*\()")
+
+
 def classify(path):
     """-> None (no MUTATION-RED echo) | True (guarded before the first echo) | False (unguarded)."""
     guarded = False
+    libvars, sourced, called = set(), False, False
     with open(path, errors="replace") as fh:
         for line in fh:
             s = line.strip()
             if s.startswith("#"):
                 continue
+            # mut_make (scripts/tests/lib/mutant.sh) parses every mutant it writes: a call counts as a guard ONLY when the file
+            # really sources that lib (a local function of the same name does not)
+            am = ASSIGN.match(line)
+            if am and "lib/mutant.sh" in line:
+                libvars.add(am.group(1))
+            sm = SRC.match(line)
+            if sm and ("lib/mutant.sh" in sm.group(1) or any(re.search(r"\$\{?" + v + r"\b", sm.group(1)) for v in libvars)):
+                sourced = True
+            if sourced and MUT_CALL.search(line):
+                called = True
             if ECHO.search(line) and PRINTS.search(line):
+                guarded = guarded or called
                 return guarded
             if GUARD.search(line):
                 guarded = True

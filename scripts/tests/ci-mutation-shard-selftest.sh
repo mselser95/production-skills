@@ -167,7 +167,7 @@ mutant() { # name anchor replacement real-want mut-want envspec args...
   md="$(mktemp -d "${TMPDIR:-/tmp}/cmsmut-$name.XXXXXX")" || { fail "mutation $name: no scratch root"; return 0; }
   md="${md//\/\///}"; mkdir -p "$md/scripts"; cp "$here/scripts/ci-mutation-shard.sh" "$md/scripts/real.sh"; cp "$here/scripts/mutant-shard.sh" "$md/scripts/"
   printf 'good\t6\t2\tin.txt\ngoodnoin\t6\t2\n' >"$md/plan.tsv"
-  git -C "$md" init -q; echo a >"$md/in.txt"; git -C "$md" add -A; git -C "$md" -c user.email=t@l -c user.name=t commit -qm c1; c1m=$(git -C "$md" rev-parse HEAD)
+  git -C "$md" init -q; git -C "$md" config maintenance.auto false; echo a >"$md/in.txt"; git -C "$md" add -A; git -C "$md" -c user.email=t@l -c user.name=t commit -qm c1; c1m=$(git -C "$md" rev-parse HEAD)
   echo b >"$md/in.txt"; git -C "$md" -c user.email=t@l -c user.name=t commit -qam c2; c2m=$(git -C "$md" rev-parse HEAD)
   if ! OLD="$2" NEW="$3" SRC="$md/scripts/real.sh" OUT="$md/scripts/mut.sh" python3 -I -c '
 import os,sys

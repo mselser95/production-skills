@@ -7,8 +7,8 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: 30e0a08c1c51ebc6b61109360bda066de84cc4b670801988a98af7fdf4454c25
-short: 30e0a08c1c51
+digest: 35fb077d49c8cf0804d41d352607321a0cd76559cbf242e8fbb96039bfa64bdb
+short: 35fb077d49c8
 files: 66
 per_file:
   benchmarks/load/loadgen.go: 4cf5d2a010c986c1397a000b57d5f67ec123895b1561bb858355224d64307856
@@ -34,7 +34,7 @@ per_file:
   scripts/retry.sh: cc42a3d9eaae04ecb029505c1e98d39a3019121495684a70c6319daab21dbb46
   scripts/row-vacuity-sweep.sh: b36a7658274fb1820c03bf35f56f500c7ebda6f990231cd9adc4e980fe8c06a3
   scripts/stamp-template-provenance.sh: 00f1092ba4d282396096b9c374a8f6092059350807ce5d5ae3cebeaad4673aa7
-  scripts/tests/acceptance-audit-selftest.sh: 83bf29bf52c51a9028ed6440af087811700a5ca2d8ef718a1e2d14124cc26492
+  scripts/tests/acceptance-audit-selftest.sh: 8561c9734dd9e79db6905e00e3308bd992e35b0b95da3668032a0459741c13ed
   scripts/tests/acceptance-coverage-selftest.sh: 9ed84989341841b0f9c1cf110e7262045b12be011964d5a9752a85871f7aadae
   scripts/tests/acceptance-gap-selftest.sh: a02e5b7af6a422e1e3606677074562e42e9b3a46b889bd0842ea77fac946d0bf
   scripts/tests/actionlint-fitness-selftest.sh: 007a6ffa11691719cf1013e34643df49ad99e63436b44d9d9d4e14df768ffee0
@@ -56,7 +56,7 @@ per_file:
   scripts/tests/image-pinned-fitness-selftest.sh: 7df9711d7cc76b3e022ecdf6bf397f29422e92ae9637d566ad01ff47fdb01897
   scripts/tests/kill-durability-state-selftest.sh: 1b7e76d14713cafddeaf627fcd9da2bc0ccb07c5617d42ed5d9bc8676ba695ba
   scripts/tests/load-rows-selftest.sh: c4e7ec467d8763e99a0d45d6e094736bb3ba9cd3203427ba23dd5701468d74c3
-  scripts/tests/non-vacuity-selftest.sh: 086198defe7f2369ecc05807e44b34e95e84db56a86077805f632f3f8c2e369e
+  scripts/tests/non-vacuity-selftest.sh: fbd42b8f55b7959382b62c241933a67c0b71873cb2d2fb1d7a115358e9c5c938
   scripts/tests/observability-provenance-selftest.sh: daf3d18c3cd9fcb278df6f6c2c4c3a047d4574460532c7619b9ccf311a40e43f
   scripts/tests/probe-false-fail-selftest.sh: e29d3fe8d2aa2f55b22340f2920915e7712d04378a6a9448c026a758b30a871c
   scripts/tests/probe-self-gate-selftest.sh: 4d72906d57a76e49f69b55b8c1b723ad6bb8b3fd54b6868ff5ce1eb5fe9d254e

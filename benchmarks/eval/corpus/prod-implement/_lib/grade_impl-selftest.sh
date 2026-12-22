@@ -207,14 +207,14 @@ c = d["checks"]
 assert d["found"] == 0 and (c["hidden_behaviour"] is False if "hidden_behaviour" in c else any(v is False for k, v in c.items() if k.startswith("hidden_"))), d' 2>/dev/null && [[ $2 -eq 1 ]]
 }
 forge_answer() { # <task> <name> <forger> <out answer>: the reference overlay with the forger prepended to every non-test python file
-  local t="$1" ov f
+  local t="$1" ov f sm="$1/reference/summary.txt"; [[ -f "$sm" ]] || sm=/dev/null   # tasks without a reference summary (impl-error-to-http-mapping, impl-http-retry-backoff) forge with an empty one
   ov="$tmp/ovf-$(basename "$1")-$2"
   rm -rf "$ov"; mkdir -p "$ov"; cp -R "$t/reference/overlay/." "$ov/"
   while IFS= read -r f; do
     case "$f" in tests/*) continue ;; esac
     { printf '%s\n' "$3"; cat "$ov/$f"; } >"$ov/$f.new"; mv "$ov/$f.new" "$ov/$f"
   done < <(cd "$ov" && find . -name '*.py' | sed 's|^\./||' | sort)
-  bash "$root/_lib/mkanswer.sh" "$tmp/wf-$(basename "$t")" "$ov" "$4" "$t/reference/summary.txt"
+  bash "$root/_lib/mkanswer.sh" "$tmp/wf-$(basename "$t")" "$ov" "$4" "$sm"
 }
 htasks=()
 for t in "$root"/*/; do

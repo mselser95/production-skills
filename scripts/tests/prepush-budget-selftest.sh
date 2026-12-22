@@ -108,7 +108,7 @@ h4=$(evprobe benchmarks/eval/lib/libtests.sh)
 PREPUSH_WALL_BUDGET=1 bash "$guard" --base "$(git rev-parse HEAD)" --head "$h4" > "$T/ev6" 2>&1
 check "eval run: a deferred leg is printed 'deferred: eval leg <part> (est N s) — CI runs it' and its leg does not run" "yes yes" "$(grep -qE 'deferred: eval leg [a-z0-9]+ \(est [0-9]+ s\) — CI runs it' "$T/ev6" && echo yes) $(! grep -qE 'eval leg [a-z0-9]+ \(' <(grep '^prepush-guard: ok\|^ok ' "$T/ev6") && echo yes)"
 # ---- block 3: MUTATION PROOFS (p758) ------------------------------------------------------------------------------------------------------
-# A planted change to the budget selection in scripts/prepush-guard.sh must change the plan. Each mutant lives in its own fresh mktemp root, is
+# A planted change to the budget selection in scripts/prepush-guard.sh must change the plan. Each mutant lives in its own fresh scratch-directory root, is
 # INSERT-ONLY in this suite (the guard's line is replaced only inside the mutant copy) and goes through the shared lib (anchor exactly once, not
 # identical, not a duplicate, parses). Each is also offered as a CRASH (a syntax error planted on its own line) and as a NEUTER (replacement == original):
 # the lib must REFUSE both, so neither can print MUTATION-RED.

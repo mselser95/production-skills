@@ -87,7 +87,7 @@ check "check on a host-incapable suite: exit 4 and the missing tool is named" "4
 rm -rf "$(git rev-parse --git-common-dir)/suite-stamps"
 PREPUSH_SUITE_BUDGET=100000 PREPUSH_WALL_BUDGET=100000 bash scripts/prepush-guard.sh --base "$base" --head HEAD > "$T/selfrun" 2>&1
 check "a suite the guard runs itself is stamped (valid afterwards)" "valid" "$(bash scripts/suite-stamp.sh check s/h-selftest.sh)"
-# MUTATION PROOFS (p758): a planted change to scripts/suite-stamp.sh must flip the verdict `check` gives. Each mutant lives in its own fresh mktemp root,
+# MUTATION PROOFS (p758): a planted change to scripts/suite-stamp.sh must flip the verdict `check` gives. Each mutant lives in its own fresh scratch-directory root,
 # is INSERT-ONLY (the original line stays), and goes through the shared lib (anchor exactly once, not identical, not a duplicate, parses). Each is also
 # offered as a CRASH (a syntax error planted on its own line) and as a NEUTER (replacement == original): the lib must REFUSE both, so neither can print MUTATION-RED.
 # shellcheck source=lib/mutant.sh

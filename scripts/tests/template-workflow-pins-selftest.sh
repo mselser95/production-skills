@@ -15,7 +15,7 @@ check() { n=$((n+1)); if [[ "$2" != 0 ]]; then echo "FAIL: $1" >&2; fail=$((fail
 
 # ---- mutation cases (p759): two refusals in the gate's step judge, each planted into a COPY of the gate and asserted RED -------------
 # GATE_REAL is the gate under test (override: TEMPLATE_WORKFLOW_PINS_GATE, for the harness). Every mutant is written by mut_make (anchor
-# exactly once, parses, not equivalent) into its own mktemp -d root, run on ONE fixture, and must produce the EXACT degraded outcome
+# exactly once, parses, not equivalent) into its own scratch-directory root, run on ONE fixture, and must produce the EXACT degraded outcome
 # (rc and text per case); the REAL gate on the same fixture must give rc 1 and the finding text, the mutant must NOT print that text. A crash (rc != 0) or a stillborn mutant
 # is a FAIL, never a catch. TEMPLATE_WORKFLOW_PINS_MUT_ONLY=1 runs only this block.
 GATE_REAL="${TEMPLATE_WORKFLOW_PINS_GATE:-$GATE}"

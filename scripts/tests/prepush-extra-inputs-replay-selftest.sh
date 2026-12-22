@@ -82,7 +82,7 @@ parts_w="$(bash benchmarks/eval/selftest.sh --parts | tr ' ' '\n' | while read -
 check "benchmarks/prepush-eval-weights.tsv has a positive row for every part of selftest.sh --parts" "$(bash benchmarks/eval/selftest.sh --parts)" "$parts_w"
 
 # ---- MUTATION PROOFS (p758) ---------------------------------------------------------------------------------------------------------------
-# A planted change to how scripts/prepush-guard.sh reads the extra-inputs table must change the plan. Each mutant lives in its own fresh mktemp root, is
+# A planted change to how scripts/prepush-guard.sh reads the extra-inputs table must change the plan. Each mutant lives in its own fresh scratch-directory root, is
 # INSERT-ONLY in this suite (the guard's line is replaced only inside the mutant copy) and goes through the shared lib (anchor exactly once, not
 # identical, not a duplicate, parses). Each is also offered as a CRASH (a syntax error planted on its own line) and as a NEUTER (replacement == original):
 # the lib must REFUSE both, so neither can print MUTATION-RED.

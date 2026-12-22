@@ -172,7 +172,7 @@ git checkout -q -B old1b "$base"; echo br > b.txt; commit old1b2; master_commit 
 check "an OLD-format stamp after a rebase: STALE (no content carry without a manifest)" stale "$(verdict)"
 
 # MUTATION PROOFS (p758): a planted change to the upstream-carry rule in scripts/suite-stamp.sh must flip the verdict `check` gives. Each mutant lives in its
-# own fresh mktemp root, is INSERT-ONLY (the original line stays) and goes through the shared lib (anchor exactly once, not identical, not a duplicate,
+# own fresh scratch-directory root, is INSERT-ONLY (the original line stays) and goes through the shared lib (anchor exactly once, not identical, not a duplicate,
 # parses). Each is also offered as a CRASH (a syntax error planted on its own line) and as a NEUTER (replacement == original): the lib must REFUSE both,
 # so neither can print MUTATION-RED. The stamps are OLD-format (manifest removed) so the commit rule alone decides, never the content carry.
 # shellcheck source=lib/mutant.sh

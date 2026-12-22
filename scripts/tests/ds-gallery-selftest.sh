@@ -1681,7 +1681,7 @@ wcase_pv() { # <with|without: the preview-port argument> <working directory of t
   wspawn_pv "$pf" "$2"
   if pid="$(wwait_pid "$pf" $!)"; then
     # the pid is written just before the exec that drops the launcher's own arguments (the pid file path, under the scratch directory): wait (30 s hang guard, 0.05 s polls) until the process's command line is the look-alike's, i.e. the exec happened
-    for ((i = 0; i < 600; i++)); do [[ "$(ps -ww -o args= -p "$pid" 2>/dev/null)" == *"--port $PV_TEST_PORT"* ]] && break; sleep 0.05; done
+    for ((i = 0; i < 600; i++)); do [[ "$(ps -ww -o args= -p "$pid" 2>/dev/null)" == *"--port $PV_TEST_PORT"* ]] && break; sleep 0.05; kill -0 "$pid" 2>/dev/null || break; done
     ( WRAP_HEADROOM_S=1; WRAP_KILL_S=1; wrap_run ${a[@]+"${a[@]}"} 0 sleep 6 ) >/dev/null
     wrap_alive "$pid" && { st=alive; kill -KILL "$pid" 2>/dev/null; }
   else st=nopid; fi

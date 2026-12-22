@@ -44,6 +44,12 @@ mk; printf '# bash -n in a comment\necho "'"$MR"': x"\n' >"$tmp/r/a-selftest.sh"
 want "a guard in a comment does not count" 1 "$rc" "$out" "FAIL a-selftest.sh"
 mk; printf 'echo hi\n' >"$tmp/r/a-selftest.sh"; run "$chk"
 want "a file that never prints MUTATION-RED is ignored" 0 "$rc" "$out" "ok"
+mk; printf '. "$here/lib/mutant.sh"\nif mut_make a b c d; then :; fi\necho "'"$MR"': x"\n' >"$tmp/r/a-selftest.sh"; run "$chk"
+want "mut_make with the lib sourced is a parse guard" 0 "$rc" "$out" "ok"
+mk; printf 'nv_lib="$d/scripts/tests/lib/mutant.sh"\n. "$nv_lib"\nif mut_make a b c d; then :; fi\necho "'"$MR"': x"\n' >"$tmp/r/a-selftest.sh"; run "$chk"
+want "mut_make with the lib sourced through a variable is a parse guard" 0 "$rc" "$out" "ok"
+mk; printf 'mut_make() { cp "$1" "$2"; }\nif mut_make a b c d; then :; fi\necho "'"$MR"': x"\n' >"$tmp/r/a-selftest.sh"; run "$chk"
+want "a local mut_make function without the lib is not a parse guard" 1 "$rc" "$out" "FAIL a-selftest.sh"
 scen "$chk"; [[ $got == 0 ]] && pass "scenario set holds on the real checker" || fail "scenario set on the real checker" "$got wrong"
 
 # One mutant per rule. Each must parse, and its fixture must then show the exact degraded outcome.
