@@ -112,14 +112,15 @@ if pl_usable; then
 wdb=7391
 before="$(pgrep -f "sleep $wdb" 2>/dev/null | wc -l | tr -d ' ')"
 PROVE_MUTATION_SELFTEST_WATCHDOG=$wdb expect_case no-leak 1 "GREEN" "$tmp/survives.patch" -- ./check.sh
-sleep 1
-after="$(pgrep -f "sleep $wdb" 2>/dev/null | wc -l | tr -d ' ')"
+after=""; for _ in $(seq 300); do after="$(pgrep -f "sleep $wdb" 2>/dev/null | wc -l | tr -d ' ')"; [[ "$after" == "$before" ]] && break; sleep 0.1; done  # await: the watchdog's sleeper is reaped (count back to before), up to 30s
 CASES=$((CASES + 1))
 if [[ "$before" != "$after" ]]; then echo "FAIL watchdog leaked sleepers: before=$before after=$after"; FAILS=$((FAILS + 1)); fi
 # A fired guard takes the whole tree: hung pid with a marked grandchild, none may survive.
 mk="pm-selftest-marker-$$-$RANDOM"
 ( bash -c "exec -a $mk sleep 118" & wait ) >/dev/null 2>&1 & gpid=$!
-sleep 1; guard_wait "$gpid" 1; sleep 1
+for _ in $(seq 300); do [[ -n "$(pgrep -f "$mk" 2>/dev/null)" ]] && break; sleep 0.1; done  # await: the marked grandchild is listed (exec done), up to 30s
+guard_wait "$gpid" 1
+for _ in $(seq 300); do [[ -z "$(pgrep -f "$mk" 2>/dev/null)" ]] && break; sleep 0.1; done  # await: the guard's kill is reaped (marker gone), up to 30s; a survivor still FAILS below
 CASES=$((CASES + 1))
 if [[ -n "$(pgrep -f "$mk" 2>/dev/null)" ]]; then echo "FAIL guard left a descendant of the hung pid"; pkill -f "$mk" 2>/dev/null; FAILS=$((FAILS + 1)); fi
 elif [[ ${CI:-} == true ]]; then echo "FAIL watchdog/guard leak checks: pgrep cannot list a sentinel child on a CI host"; CASES=$((CASES + 1)); FAILS=$((FAILS + 1))

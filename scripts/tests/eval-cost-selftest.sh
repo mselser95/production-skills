@@ -342,7 +342,9 @@ orphan_case() { # <name> <ext-ab.sh to use> -> prints the exit code of `ledger.p
   local X O; X="$(mkg "$1" "$2")"; cp "$tmp/orph-run.sh" "$X/run.sh"; O="$tmp/orph-$1"; mkdir -p "$O"; rm -f "$O"/*
   ( eb "$X" "o-$1.jsonl" 50 ORPH_DIR="$O" >"$O/log" 2>&1 ) &
   for _ in $(seq 1 100); do [[ -s "$O/child" ]] && break; sleep 0.1; done
-  kill -9 "$(cat "$O/holder")" 2>/dev/null; sleep 0.3
+  kill -9 "$(cat "$O/holder")" 2>/dev/null
+  # await: the holder is dead (its flock released) before verify judges the token, up to 30s
+  for _ in $(seq 300); do kill -0 "$(cat "$O/holder")" 2>/dev/null || break; sleep 0.1; done
   python3 -I -B "$X/lib/ledger.py" verify "$(python3 -I -B "$X/lib/ledger.py" path "$X/prereg.yaml")" "$(cat "$O/token")" >/dev/null 2>&1; echo $? >"$O/rc"
   touch "$O/go"; kill "$(cat "$O/child")" 2>/dev/null; wait 2>/dev/null; cat "$O/rc"; }
 rc1="$(orphan_case o1 "$E/ext-ab.sh")"
