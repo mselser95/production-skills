@@ -34,11 +34,55 @@ done
 list=$(if [[ -n "$suites_f" ]]; then cat "$suites_f"; else bash "$root/scripts/evidence-record.sh" --list suites; fi) || exit 2
 [[ -n "$list" ]] || { echo "mutation-proof-check: no registered suites (a check of nothing)" >&2; exit 2; }
 re='(^|[^[:alpha:]])(mutat|mutant)|(^|[^[:alpha:]_])[[:alpha:]_]{0,12}mut([^[:alpha:]]|$)|MUT[A-Z_]*='
+# FOLLOW RULE (a thin wrapper keeps its cases in a shared core): a suite that SOURCES (`. X` / `source X`) a file whose path resolves statically inside
+# the repo is scanned together with that file when it is a SELFTEST CORE: basename `<family>-selftest-core.sh` AND the wrapper's own basename starts
+# with `<family>-` (so a suite cannot borrow MUTATION text from an unrelated file it happens to source). Paths resolve only from `$(dirname "$0")`,
+# `$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)` and a HERE/here/SCRIPT_DIR variable assigned from one of those; anything else is NOT followed and
+# is reported as `note UNRESOLVED-SOURCE` (only for a suite that has no case of its own). One more hop: a sourced non-core file (a parts lib) lends
+# the core it NAMES by a `<path>-selftest-core.sh` token on a non-comment line (it runs it with `bash "$CORE"`). The case test is the one below.
+mutn() { grep -vE '^[[:space:]]*#' "$1" | grep -ciE "$re"; }   # grep -c, not -q: -q exits early and SIGPIPEs the first grep, which pipefail turns into a coin-flip
+rbase=$(cd "$base" 2>/dev/null && pwd -P)
+inrepo() { [[ -f "$1" && "$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)/" == "$rbase/"* ]]; }
+norm() { echo "$(cd "$(dirname "$1")" 2>/dev/null && pwd -P)/$(basename "$1")"; }
+follow() { # suite-rel-path -> prints core files (abs) one per line; unresolved sources as "?<line>"
+  local srcl s=$1 w="$base/$1" wd line arg v t c fam wb x
+  wd=$(cd "$(dirname "$w")" && pwd -P); wb=$(basename "$s")
+  srcl=$(grep -vE '^[[:space:]]*#' "$w" | grep -E '^[[:space:]]*(\.|source)[[:space:]]+')
+  while IFS= read -r line; do
+    [[ -n "$line" ]] || continue
+    arg=${line#*[[:space:]]}; arg=$(printf '%s' "$arg" | sed -E 's/^[[:space:]]+//')
+    if [[ "$arg" == \"* ]]; then arg=${arg#\"}; arg=${arg%\"*}; else arg=${arg%%[[:space:]]*}; fi
+    t=$arg
+    t=${t//'$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)'/$wd}; t=${t//'$(dirname "${BASH_SOURCE[0]}")'/$wd}; t=${t//'$(dirname "$0")'/$wd}
+    for v in HERE here SCRIPT_DIR; do
+      if grep -vE '^[[:space:]]*#' "$w" | grep -qE "^[[:space:]]*$v=.*dirname"; then t=${t//'${'$v'}'/$wd}; t=${t//'$'$v/$wd}; fi
+    done
+    if [[ "$t" == *'$'* || "$t" == *'`'* || "$t" != /* ]] || ! inrepo "$t"; then echo "?$line"; continue; fi
+    c=$(norm "$t")
+    if [[ "$c" == *-selftest-core.sh ]]; then fam=$(basename "$c"); fam=${fam%-selftest-core.sh}
+      [[ "$wb" == "$fam"-* ]] && echo "$c"
+    else
+      # sourced non-core (parts lib): the cores it names by path
+      for x in $(grep -vE '^[[:space:]]*#' "$c" | grep -oE '(\$\{?[A-Za-z_]+\}?)?/?[A-Za-z0-9_./-]+-selftest-core\.sh' | sed -E 's/^\$\{?[A-Za-z_]+\}?//' | sort -u); do
+        x=${x#/}; if [[ -f "$base/$x" ]]; then x="$base/$x"; elif [[ -f "$(dirname "$c")/$x" ]]; then x="$(dirname "$c")/$x"; else continue; fi
+        inrepo "$x" || continue; x=$(norm "$x"); fam=$(basename "$x"); fam=${fam%-selftest-core.sh}
+        [[ "$wb" == "$fam"-* ]] && echo "$x"
+      done
+    fi
+  done <<<"$srcl"
+}
 proven=$(while IFS= read -r s; do
   [[ -n "$s" ]] || continue
   [[ -f "$base/$s" ]] || { echo "MISSING	$s"; continue; }
-  # grep -c, not -q: -q exits early and SIGPIPEs the first grep, which pipefail turns into a coin-flip
-  n=$(grep -vE '^[[:space:]]*#' "$base/$s" | grep -ciE "$re")
+  n=$(mutn "$base/$s")
+  if [[ ${n:-0} -eq 0 ]]; then
+    cores=$(follow "$s" | sort -u)
+    while IFS= read -r c; do
+      [[ -n "$c" ]] || continue
+      if [[ "$c" == \?* ]]; then echo "mutation-proof-check: note UNRESOLVED-SOURCE $s: not followed (not statically resolvable inside the repo): ${c#\?}" >&2; continue; fi
+      n=$((n + $(mutn "$c")))
+    done <<<"$cores"
+  fi
   if [[ ${n:-0} -gt 0 ]]; then echo "YES	$s"; else echo "NO	$s"; fi
 done <<<"$list")
 awk -F'\t' '
