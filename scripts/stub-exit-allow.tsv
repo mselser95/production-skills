@@ -22,3 +22,6 @@ scripts/tests/stub-contract-selftest.sh	gh	the probe's own fixtures: stubs that 
 scripts/tests/stub-contract-selftest.sh	docker	the probe's own fixtures: stubs that cannot fail ARE the subject of the case
 scripts/tests/stub-contract-selftest.sh	node	the probe's own fixtures: stubs that cannot fail ARE the subject of the case
 benchmarks/eval/selftest.d/g29.sh	claude	g29 asserts only the success path of 'claude --version' (provenance.py reads stdout when rc==0 and the calls file); the fake always exits 0 by design and no case in g29 depends on a failing CLI
+scripts/tests/pinned-tool-lint-selftest.sh	gitleaks	the silent case: a gitleaks that prints no version and exits 0 IS the subject (pinned-tool.sh must refuse a binary whose version it cannot read)
+scripts/tests/pinned-tool-lint-selftest.sh	python3	pystub writes the body each case passes in (exit 1, exit 0 after partial output, ...): the failing and the non-failing python3 are both the subject
+scripts/tests/pipeline-status-selftest.sh	docker	the docker stub only echoes its last argument (the image ref the case resolves); no case drives a failing docker, the subject is the status of the pipeline around it
