@@ -386,4 +386,15 @@ printf '_shared/lib/zz-new.sh\tGREPQ-UNDER-PIPEFAIL\t%s\tfixture\n' "$(printf 'e
 check "gate-hygiene entry: the same hit held by the ratchet row passes (the entry consults benchmarks/gate-hygiene-ratchet.tsv)" "0" "$rc_rat"
 check "gate-hygiene entry: the command names no scan paths (default scope)" "bash prod-new/template/scripts/gate-hygiene-fitness.sh" "$gh_cmd"
 
+# ---- every GATES command text must eval into an argv: a bare `>` / `<(` / `|` is a syntax error there (master attest failed on gates-are-driven-modules) ----
+# provenance: candidate; ttl: 2027-03-21; pinning: true
+bad=0; n=0; ev_dir=$(mktemp -d "${TMPDIR:-/tmp}/evgates.XXXXXX")
+while IFS= read -r ent; do
+  n=$((n+1)); ent=${ent#*|}
+  ( cd "$ev_dir" && bash -c 'eval "ARGV=($1)"' _ "$ent" ) >/dev/null 2>&1 || { bad=$((bad+1)); echo "  unevaluable GATES text: $ent" >&2; }
+done < <(sed -n '/^GATES=(/,/^)/p' "$root/scripts/evidence-record.sh" | grep -vE '^[[:space:]]*#' | sed -nE 's/^[[:space:]]*"(.*)"[[:space:]]*$/\1/p')
+check "every GATES text evals into an argv (0 unevaluable of $n)" "0" "$bad"   # MUT:gatesevaluable
+
+rm -rf "$ev_dir"
+
 finish

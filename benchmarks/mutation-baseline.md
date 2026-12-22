@@ -67,7 +67,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `forward-clock-check-selftest.sh` | 35 |
 | `forward-clock-suites-selftest.sh` | 7 |
 | `fuzz-row-selftest.sh` | 12 |
-| `gate-hygiene-fitness-selftest.sh` | 89 |
+| `gate-hygiene-fitness-selftest.sh` | 87 |
 | `gate-run-selftest.sh` | 22 |
 | `grype-db-pin-selftest.sh` | 22 |
 | `guard-latency-ratchet-selftest.sh` | 22 |
@@ -155,7 +155,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `ds-gallery-selftest.sh` | 220 |
 | `ds-ui-selftest.sh` | 266 |
 | `evidence-cache-ci-selftest.sh` | 86 |
-| `evidence-record-selftest.sh` | 98 |
+| `evidence-record-selftest.sh` | 99 |
 | `evidence-shard-selftest.sh` | 114 |
 | `flake-ledger-selftest.sh` | 17 |
 | `gocache-hygiene-selftest.sh` | 22 |
