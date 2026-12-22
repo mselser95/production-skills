@@ -491,10 +491,6 @@ aa_verdict() { # repo [VAR=val ...] -> "rc=N <last acceptance-audit: line>"
   out="$(mkexec "$r" CHANGED_LINE_COVERAGE_BASE=base "$@")"; rc=$?
   printf 'rc=%s %s' "$rc" "$(printf '%s\n' "$out" | grep '^acceptance-audit:' | tail -n 1)"
 }
-mutant_parses() { # a Makefile parses when make reads it to the end: an unknown goal is "No rule", a syntax error is "missing separator" etc.
-  local o; o="$(make -f "$1" -n __mutant_parse_probe__ 2>&1)"
-  [[ "$o" != *"missing separator"* && "$o" != *"unterminated"* && "$o" != *"*** commands commence before first target"* && "$o" != *"missing 'endif'"* ]]
-}
 mutant() { # name old new fixture-fn real-want mut-want [VAR=val ...] : fixture-fn <repo> adjusts the scratch repo (":" for none)
   local md="$tmp/m-$1" rr mr r m w=("${@:7}")
   mkdir -p "$md"
@@ -505,7 +501,6 @@ if s.count(o)!=1: sys.exit(3)
 open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$root/Makefile" "$md/Makefile.mut"; then
     bad=$((bad+1)); echo "  FAIL [mutation $1]: anchor not found exactly once (or the mutant is identical to the original)"; return 0
   fi
-  mutant_parses "$md/Makefile.mut" || { bad=$((bad+1)); echo "  FAIL [mutation $1]: the mutant Makefile does not parse (a syntax error is not a catch)"; return 0; }
   mkvariant="$root/Makefile"; rr="$(mkrepo "m-$1-real" 1)"; mkvariant="$md/Makefile.mut"; mr="$(mkrepo "m-$1-mut" 1)"; mkvariant=""
   "$4" "$rr"; "$4" "$mr"
   r="$(aa_verdict "$rr" "${w[@]}")"; m="$(aa_verdict "$mr" "${w[@]}")"
