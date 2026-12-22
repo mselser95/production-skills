@@ -389,10 +389,11 @@ check "gate-hygiene entry: the command names no scan paths (default scope)" "bas
 # ---- every GATES command text must eval into an argv: a bare `>` / `<(` / `|` is a syntax error there (master attest failed on gates-are-driven-modules) ----
 # provenance: candidate; ttl: 2027-03-21; pinning: true
 bad=0; n=0; ev_dir=$(mktemp -d "${TMPDIR:-/tmp}/evgates.XXXXXX")
+sed -n '/^GATES=(/,/^)/p' "$root/scripts/evidence-record.sh" | grep -vE '^[[:space:]]*#' | sed -nE 's/^[[:space:]]*"(.*)"[[:space:]]*$/\1/p' > "$ev_dir/gates.txt"
 while IFS= read -r ent; do
   n=$((n+1)); ent=${ent#*|}
   ( cd "$ev_dir" && bash -c 'eval "ARGV=($1)"' _ "$ent" ) >/dev/null 2>&1 || { bad=$((bad+1)); echo "  unevaluable GATES text: $ent" >&2; }
-done < <(sed -n '/^GATES=(/,/^)/p' "$root/scripts/evidence-record.sh" | grep -vE '^[[:space:]]*#' | sed -nE 's/^[[:space:]]*"(.*)"[[:space:]]*$/\1/p')
+done < "$ev_dir/gates.txt"
 check "every GATES text evals into an argv (0 unevaluable of $n)" "0" "$bad"   # MUT:gatesevaluable
 
 rm -rf "$ev_dir"
