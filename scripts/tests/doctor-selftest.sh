@@ -81,5 +81,51 @@ mkbin; run FAKE_GNU=0; expect "BSD userland" WARN userland 'gnu-sed'
 
 # read-only: the run changed nothing in the repo
 [[ -z "$(git -C "$repo" status --porcelain)" || "$(git -C "$repo" status --porcelain)" == "?? "* ]] || bad "doctor modified the repo"
+# --- MUTATION PROOFS (p744): one planted change per COPY of doctor.sh, each copy inside its own fresh root (<S>/m-<name>.XXXXXX).
+# The anchor must hit exactly once, the mutant must differ from the original and PARSE; with shellcheck absent the real gate must give
+# EXACTLY <real-want> and the mutant EXACTLY <mut-want> ("rc|shellcheck status|last line"). A crash or a neuter is never RED.
+dprobe() { # gate-copy -> "rc|status of the shellcheck row|last line"
+  local doc="$1" rc l; mkbin; rm "$S/bin/shellcheck"; run FAKE_GNU=1
+  l=$(grep -E '^[A-Z]+ +shellcheck ' "$S/out" | awk '{print $1}')
+  printf '%s|%s|%s' "$rc" "$l" "$(tail -n 1 "$S/out")"
+}
+mutant() { # name anchor replacement real-want mut-want
+  cases=$((cases+1))
+  local md r m caught=0; md="$(mktemp -d "$S/m-$1.XXXXXX")" || { fails=$((fails+1)); return 1; }
+  cp "$doc" "$md/real.sh"
+  if ! OLD="$2" NEW="$3" SRC="$md/real.sh" OUT="$md/mut.sh" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || [[ ! -s "$md/mut.sh" ]] || cmp -s "$md/real.sh" "$md/mut.sh"; then
+    echo "  FAIL [mutation $1]: anchor not found exactly once, or the mutant is empty or identical to the original" >&2; fails=$((fails+1)); return 0
+  fi
+  if ! bash -n "$md/mut.sh" 2>/dev/null; then echo "  FAIL [mutation $1]: the mutant does not parse" >&2; fails=$((fails+1)); return 0; fi
+  r="$(dprobe "$md/real.sh")"; m="$(dprobe "$md/mut.sh")"
+  if [[ "$r" == "$4" && "$m" == "$5" ]]; then caught=1; fi
+  if (( caught )); then echo "MUTATION-RED: $1"
+  else echo "  FAIL [mutation $1 not RED]: real='$r' want '$4'; mutant='$m' want '$5'" >&2; fails=$((fails+1)); fi
+}
+# every mutant is also run as a CRASH (a syntax error planted after its replacement) and as a NEUTER (replacement == original); neither may print MUTATION-RED
+mcase() { # same arguments as mutant
+  local a=("$@") o
+  mutant "$@"
+  a[2]="${a[2]}"$'\n@@@ ( syntax error'
+  o="$(mutant "${a[@]}" 2>&1)"; cases=$((cases+1))
+  [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]] || bad "mutation $1: the CRASH proof was not refused: ${o:0:200}"
+  a=("$@"); a[2]="${a[1]}"
+  o="$(mutant "${a[@]}" 2>&1)"; cases=$((cases+1))
+  [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]] || bad "mutation $1: the NEUTER proof was not refused: ${o:0:200}"
+}
+# 1. a MISSING row no longer counts -> a required item missing leaves the run green ("all required items present")
+mcase missing-not-counted 'missing=$((missing+1))' 'missing=$((missing+0))' \
+  '1|MISSING|doctor: 1 REQUIRED item(s) MISSING' '0|MISSING|doctor: all required items present'
+# 2. the exit on a missing required item is 0 -> the verdict line is printed but make doctor passes
+mcase missing-exit-zero 'MISSING"; exit 1; fi' 'MISSING"; exit 0; fi' \
+  '1|MISSING|doctor: 1 REQUIRED item(s) MISSING' '0|MISSING|doctor: 1 REQUIRED item(s) MISSING'
+# 3. an absent shellcheck is reported WARN, not MISSING -> a required item is demoted to informational
+mcase shellcheck-demoted 'row MISSING shellcheck' 'row WARN shellcheck' \
+  '1|MISSING|doctor: 1 REQUIRED item(s) MISSING' '0|WARN|doctor: all required items present'
+
 if (( fails )); then echo "doctor-selftest: $fails FAIL"; exit 1; fi
 echo "doctor-selftest: $cases ok (every required item missing/wrong -> MISSING + fix + rc 1; present -> OK; informational never fail)"

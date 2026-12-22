@@ -77,5 +77,58 @@ bash scripts/prepush-registry.sh > "$T/g.reg" 2>&1; rr=$?
 check "registry: a registered suite with no countable summary echo is refused, named" "1 yes" "$rr $(grep -q 'NO SUMMARY SHAPE: scripts/tests/new-selftest.sh' "$T/g.reg" && echo yes)"
 git reset -q --hard "$base"; bash scripts/prepush-registry.sh > "$T/g.reg2" 2>&1
 check "registry: the same suite with '1 ok' is accepted" 0 "$?"
+# --- MUTATION PROOFS (p744): one planted change per COPY of prepush-summary.sh, each copy inside its own fresh root
+# (<T>/m-<name>.XXXXXX with scripts/run-once.sh beside it). The anchor must hit exactly once, the mutant must differ from the original and PARSE;
+# the real gate must give EXACTLY <real-want> and the mutant EXACTLY <mut-want> ("rc|last line"). A crash or a neuter is never RED.
+mprobe() { # root gate kind -> "rc|last line (first 100 chars)"
+  local md="$1" g="$2" k="$3" o rc
+  mkdir -p "$md/scripts/tests"; printf '#!/usr/bin/env bash\necho "all good"\n' > "$md/scripts/tests/bad-selftest.sh"
+  case "$k" in
+    out-bad)    o="$(cd "$md" && printf 'x\nall good\n' | bash "scripts/$g" output demo-selftest.sh 2>&1)"; rc=$? ;;
+    lint-bad)   o="$(cd "$md" && bash "scripts/$g" lint scripts/tests/bad-selftest.sh 2>&1)"; rc=$? ;;
+    lint-empty) o="$(cd "$md" && bash "scripts/$g" lint "" 2>&1)"; rc=$? ;;
+  esac
+  printf '%s|%s' "$rc" "$(printf '%s\n' "$o" | tail -n 1 | cut -c1-58)"
+}
+mutant() { # name anchor replacement kind real-want mut-want
+  CASES=$((CASES+1))
+  local md r m caught=0; md="$(mktemp -d "$T/m-$1.XXXXXX")" || { FAILED=$((FAILED+1)); return 1; }
+  mkdir -p "$md/scripts"; cp "$root/scripts/run-once.sh" "$md/scripts/"; cp "$S" "$md/scripts/real.sh"
+  if ! OLD="$2" NEW="$3" SRC="$md/scripts/real.sh" OUT="$md/scripts/mut.sh" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || [[ ! -s "$md/scripts/mut.sh" ]] || cmp -s "$md/scripts/real.sh" "$md/scripts/mut.sh"; then
+    echo "  FAIL [mutation $1]: anchor not found exactly once, or the mutant is empty or identical to the original" >&2; FAILED=$((FAILED+1)); return 0
+  fi
+  if ! bash -n "$md/scripts/mut.sh" 2>/dev/null; then echo "  FAIL [mutation $1]: the mutant does not parse" >&2; FAILED=$((FAILED+1)); return 0; fi
+  r="$(mprobe "$md" real.sh "$4")"; m="$(mprobe "$md" mut.sh "$4")"
+  if [[ "$r" == "$5" && "$m" == "$6" ]]; then caught=1; fi
+  if (( caught )); then echo "MUTATION-RED: $1"
+  else echo "  FAIL [mutation $1 not RED]: real='$r' want '$5'; mutant='$m' want '$6'" >&2; FAILED=$((FAILED+1)); fi
+}
+# every mutant is also run as a CRASH (a syntax error planted after its replacement) and as a NEUTER (replacement == original); neither may print MUTATION-RED
+mcase() { # same arguments as mutant
+  local a=("$@") o
+  mutant "$@"
+  a[2]="${a[2]}"$'\n@@@ ( syntax error'
+  o="$(mutant "${a[@]}" 2>&1)"; CASES=$((CASES+1))
+  [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]] || { echo "  FAIL [mutation $1]: the CRASH proof was not refused: ${o:0:200}" >&2; FAILED=$((FAILED+1)); }
+  a=("$@"); a[2]="${a[1]}"
+  o="$(mutant "${a[@]}" 2>&1)"; CASES=$((CASES+1))
+  [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]] || { echo "  FAIL [mutation $1]: the NEUTER proof was not refused: ${o:0:200}" >&2; FAILED=$((FAILED+1)); }
+}
+# 1. lint of a suite with no countable summary no longer sets the failing rc -> the gate exits 0 on a suite the trend gate cannot count
+mcase lint-failure-rc-dropped 'rc=1; }' 'rc=0; }' lint-bad \
+  '1|NO SUMMARY SHAPE: scripts/tests/bad-selftest.sh  (expected' \
+  '0|prepush-summary: 1 suite(s) carry a countable summary line'
+# 2. the zero-suites refusal exits 0 -> an empty lint list is a silent pass
+mcase zero-suites-exit-dropped 'ZERO suites to lint" >&2; exit 2' 'ZERO suites to lint" >&2; exit 0' lint-empty \
+  '2|prepush-summary: ZERO suites to lint' '0|prepush-summary: ZERO suites to lint'
+# 3. the output-mode refusal exits 0 -> a summary line the trend gate cannot count is accepted after naming it
+mcase output-refusal-exit-dropped 'exit 1 ;;' 'exit 0 ;;' out-bad \
+  '1|  the mutation-trend gate cannot count it (attest would fa' \
+  '0|  the mutation-trend gate cannot count it (attest would fa'
+cd "$root" || exit 2
 echo "$((CASES-FAILED)) ok, $FAILED failed"
 [ "$FAILED" = 0 ]

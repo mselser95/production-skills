@@ -72,5 +72,66 @@ check "excluded data file is not reported" "" "$(unlisted "$TMP/t")"
 echo 'nothing' > "$TMP/t/stamp-template-provenance.sh"
 unlisted "$TMP/t" >/dev/null 2>&1; check "NEG: unparseable VENDORED -> rc 2, not a pass" 2 "$?"
 
+# --- MUTATION PROOFS (p744): one planted change per COPY of stamp-template-provenance.sh, each copy inside its own fresh root
+# ($TMP/m-<name>.XXXXXX). The anchor must hit exactly once, the mutant must differ from the original and PARSE; the real stamper must give
+# EXACTLY <real-want> and the mutant EXACTLY <mut-want> ("rc|last line"). A crash or a neuter is never RED.
+tprobe() { # root stamper kind -> "rc|last line"
+  local md="$1" g="$2" k="$3" d o rc; d="$md/d-$(basename "$g" .sh)"; mkdir -p "$d/tests" "$d/unit/scripts"
+  cp "$g" "$d/stamp-template-provenance.sh"
+  case "$k" in
+    unlisted)    printf '#!/bin/sh\n' > "$d/tests/retry-selftest.sh"; printf '#!/bin/sh\n' > "$d/verify-image.sh"; printf '#!/bin/sh\n' > "$d/tests/verify-image-selftest.sh"
+                 o="$(unlisted "$d" 2>&1)"; rc=$? ;;
+    stamp|stamp-empty)
+                 printf 'x: 1\n' > "$d/unit/production.yaml"; [ "$k" = stamp ] && printf '#!/bin/sh\n' > "$d/unit/scripts/verify-standard.sh"
+                 o="$(cd "$d" && PROD_UNIT_ROOT="$d/unit" TEMPLATE_DIR="$d/none" TEMPLATE_DIGEST_FILE="$d/none" HOME="$d" bash "$d/stamp-template-provenance.sh" 2>&1)"; rc=$? ;;
+  esac
+  printf '%s|%s' "$rc" "$(printf '%s\n' "$o" | tail -n 1)"
+}
+mutant() { # name anchor replacement kind real-want mut-want
+  CASES=$((CASES+1))
+  local md r m caught=0; md="$(mktemp -d "$TMP/m-$1.XXXXXX")" || { FAILED=$((FAILED+1)); return 1; }
+  cp "$real/stamp-template-provenance.sh" "$md/real.sh"
+  if ! OLD="$2" NEW="$3" SRC="$md/real.sh" OUT="$md/mut.sh" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || [[ ! -s "$md/mut.sh" ]] || cmp -s "$md/real.sh" "$md/mut.sh"; then
+    echo "  FAIL [mutation $1]: anchor not found exactly once, or the mutant is empty or identical to the original" >&2; FAILED=$((FAILED+1)); return 0
+  fi
+  if ! bash -n "$md/mut.sh" 2>/dev/null; then echo "  FAIL [mutation $1]: the mutant does not parse" >&2; FAILED=$((FAILED+1)); return 0; fi
+  r="$(tprobe "$md" "$md/real.sh" "$4")"; m="$(tprobe "$md" "$md/mut.sh" "$4")"
+  if [[ "$r" == "$5" && "$m" == "$6" ]]; then caught=1; fi
+  if (( caught )); then echo "MUTATION-RED: $1"
+  else echo "  FAIL [mutation $1 not RED]: real='$r' want '$5'; mutant='$m' want '$6'" >&2; FAILED=$((FAILED+1)); fi
+}
+# every mutant is also run as a CRASH (a syntax error planted after its replacement) and as a NEUTER (replacement == original); neither may print MUTATION-RED
+mcase() { # same arguments as mutant
+  local a=("$@") o
+  mutant "$@"
+  a[2]="${a[2]}"$'\n@@@ ( syntax error'
+  o="$(mutant "${a[@]}" 2>&1)"; CASES=$((CASES+1))
+  [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]] || { echo "  FAIL [mutation $1]: the CRASH proof was not refused: ${o:0:200}" >&2; FAILED=$((FAILED+1)); }
+  a=("$@"); a[2]="${a[1]}"
+  o="$(mutant "${a[@]}" 2>&1)"; CASES=$((CASES+1))
+  [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]] || { echo "  FAIL [mutation $1]: the NEUTER proof was not refused: ${o:0:200}" >&2; FAILED=$((FAILED+1)); }
+}
+# 1. a top-level script dropped from VENDORED -> it is never stamped, and the list check reports it
+mcase vendored-top-level-entry-dropped $'  scripts/verify-image.sh\n' '' unlisted \
+  '0|' '0|scripts/verify-image.sh'
+# 2. a test dropped from VENDORED -> same, for tests/*.sh
+mcase vendored-test-entry-dropped $'  scripts/tests/retry-selftest.sh\n' '' unlisted \
+  '0|' '0|scripts/tests/retry-selftest.sh'
+# 3. the array opener renamed -> the list cannot be parsed (rc 2, never a silent pass)
+mcase vendored-opener-renamed 'VENDORED=(' 'VENDORED_X=(' unlisted \
+  '0|' '2|cannot parse VENDORED'
+# 4. the loop over VENDORED no longer counts a stamped file -> a stamp over real files reports none
+mcase loop-count-dropped 'n=$((n+1))' 'n=$((n+0))' stamp \
+  '0|stamped 1 vendored file(s) into .prod/template-provenance.yaml (from production-skills@no-digest-beside-template)' \
+  '2|stamp-template-provenance: no vendored files found -- refusing to write an empty stamp.'
+# 5. the empty-stamp refusal disabled -> a stamp over zero files is written and reported as a stamp
+mcase empty-stamp-guard-dropped '(( n == 0 ))' '(( n == 99 ))' stamp-empty \
+  '2|stamp-template-provenance: no vendored files found -- refusing to write an empty stamp.' \
+  '0|stamped 0 vendored file(s) into .prod/template-provenance.yaml (from production-skills@no-digest-beside-template)'
+
 if (( FAILED > 0 )); then echo "template-vendored-list selftest: $FAILED of $CASES case(s) FAILED"; exit 1; fi
 echo "template-vendored-list selftest: $CASES case(s) passed"

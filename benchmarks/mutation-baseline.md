@@ -16,7 +16,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | selftest | cases |
 |---|---|
 | `acceptance-audit-selftest.sh` | 143 |
-| `acceptance-coverage-selftest.sh` | 40 |
+| `acceptance-coverage-selftest.sh` | 49 |
 | `acceptance-gap-selftest.sh` | 12 |
 | `actionlint-pin-check-selftest.sh` | 10 |
 | `agent-dispatch-guard-selftest.sh` | 22 |
@@ -52,7 +52,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `verify-standard-rust-selftest.sh` | 38 |
 | `verify-standard-python-selftest.sh` | 39 |
 | `doc-templates-selftest.sh` | 79 |
-| `doctor-selftest.sh` | 28 |
+| `doctor-selftest.sh` | 37 |
 | `eval-promotion-selftest.sh` | 20 |
 | `eval-heldout-seen-selftest.sh` | 25 |
 | `eval-interval-selftest.sh` | 9 |
@@ -97,7 +97,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `prepush-blind-suite-selftest.sh` | 2 |
 | `prepush-blind-property-selftest.sh` | 2 |
 | `prepush-blind-property2-selftest.sh` | 2 |
-| `prepush-summary-selftest.sh` | 18 |
+| `prepush-summary-selftest.sh` | 27 |
 | `prepull-pinned-images-selftest.sh` | 13 |
 | `pull-pinned-image-selftest.sh` | 20 |
 | `fetch-pinned-selftest.sh` | 16 |
@@ -216,7 +216,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `report-cost-selftest.sh` | 18 |
 | `sqs-terraform-contract-selftest.sh` | 4 |
 | `generator-symlink-selftest.sh` | 34 |
-| `template-vendored-list-selftest.sh` | 7 |
+| `template-vendored-list-selftest.sh` | 22 |
 | `template-workflow-pins-selftest.sh` | 590 |
 | `fast-set-budget-selftest.sh` | 20 |
 | `time-budget-check-selftest.sh` | 20 |

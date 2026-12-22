@@ -1,12 +1,9 @@
 # Not-real mutation words: `suite<TAB>reason`, read by scripts/mutation-proof-check.sh. A suite listed here is counted as having NO mutation case (its "mutation" text is not a planted change to the gate under test) and so needs a debt/exempt row in mutation-proof-exempt.tsv.
-_shared/probes/acceptance-coverage-selftest.sh	"mutation:" is a spec field; the only related case drops it from a fixture, it does not mutate the gate under test
 _shared/probes/non-vacuity-selftest.sh	tests classify_mutation_result on canned strings; no planted change to the gate under test
 _shared/probes/probe-false-fail-selftest.sh	its registry fixtures carry mutation patches that the probe applies; the suite itself plants no change in the gate under test
 scripts/tests/changeset-check-selftest.sh	its "mutant:" cases feed bad changeset inputs (lines 53-70, 85-119) to the real checker; no planted change to the gate under test
 scripts/tests/ci-mutation-shard-selftest.sh	its "mutants" are fake suites that exercise the shard planner (lines 55-65); no planted change to scripts/ci-mutation-shard.sh
-scripts/tests/doctor-selftest.sh	its only match is req() (line 56), which breaks the environment fixture, not scripts/doctor.sh; DOCTOR_SCRIPT (line 6) runs a mutant copy only from outside the suite
 scripts/tests/go-unit-root-selftest.sh	its only matches are a comment about the template mutation harness (line 16) and an AC fixture field "mutation: m" (line 66); the suite plants no change in the gate under test (static false positive found at train v15)
 scripts/tests/prepush-budget-selftest.sh	its only match is a header comment naming a future mutation proof (line 5); no planted change to the gate under test is asserted RED (static false positive found at train v15)
-scripts/tests/prepush-summary-selftest.sh	its matches are a header description of the mutation-trend gate and a mutation-baseline.md fixture (lines 2, 62); no planted change to the gate under test (static false positive found at train v15)
 scripts/tests/suite-stamp-carry-selftest.sh	its only match is a header note that STAMP= can swap the script for a mutation proof (line 7); the suite itself plants no change (static false positive found at train v15)
 scripts/tests/suite-stamp-selftest.sh	its only match is a header note about a mutation proof (line 5); the suite itself plants no change in the gate under test (static false positive found at train v15)
