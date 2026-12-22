@@ -4,6 +4,7 @@
 # since p171 the two stamped-stock nested checks are --smoke (2 cases), so it runs twice: 70.0 is the ESTIMATE (140 x 24/68, the untraced ratio before/after) until the first green CI run measures it; re-sample then.
 # prepush-checkfast-selection-selftest: MEASURED 74.0 s traced (CI run 49708976242, 33e291ea, shard 3), replacing the 60.0 estimate; ONE run so far.
 # mutation-baseline-selftest: ESTIMATE 20.0 s traced (untraced weight 18 s, benchmarks/selftest-weights.tsv; row narrowed from `.` in p264, never yet traced in CI); re-sample from the first green CI run.
+# stability-run-selftest: ESTIMATE 11.0 s traced (reused from the train/v15 shards plan, 8a481586; no Linux strace sample off CI); re-sample from the first green CI run.
 # scripts/suite-inputs-plan.py check refuses a plan cost more than 2x off these means; plan N SAMPLES builds the plan.
 _shared/probes/acceptance-audit-selftest.sh	70.0
 _shared/probes/brand-strings-selftest.sh	7.5,7.5,7.2
@@ -33,3 +34,4 @@ scripts/tests/select-example-selftest.sh	66.3
 scripts/tests/landing-throughput-selftest.sh	0.5
 scripts/tests/grype-db-pin-selftest.sh	1.0
 scripts/tests/mutation-baseline-selftest.sh	20.0
+scripts/tests/stability-run-selftest.sh	11.0
