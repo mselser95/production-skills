@@ -107,5 +107,45 @@ check "eval: lint.sh selects only the legs that run it (not all 9 parts)" yes "$
 h4=$(evprobe benchmarks/eval/lib/libtests.sh)
 PREPUSH_WALL_BUDGET=1 bash "$guard" --base "$(git rev-parse HEAD)" --head "$h4" > "$T/ev6" 2>&1
 check "eval run: a deferred leg is printed 'deferred: eval leg <part> (est N s) — CI runs it' and its leg does not run" "yes yes" "$(grep -qE 'deferred: eval leg [a-z0-9]+ \(est [0-9]+ s\) — CI runs it' "$T/ev6" && echo yes) $(! grep -qE 'eval leg [a-z0-9]+ \(' <(grep '^prepush-guard: ok\|^ok ' "$T/ev6") && echo yes)"
+# ---- block 3: MUTATION PROOFS (p758) ------------------------------------------------------------------------------------------------------
+# A planted change to the budget selection in scripts/prepush-guard.sh must change the plan. Each mutant lives in its own fresh mktemp root, is
+# INSERT-ONLY in this suite (the guard's line is replaced only inside the mutant copy) and goes through the shared lib (anchor exactly once, not
+# identical, not a duplicate, parses). Each is also offered as a CRASH (a syntax error planted on its own line) and as a NEUTER (replacement == original):
+# the lib must REFUSE both, so neither can print MUTATION-RED.
+# shellcheck source=lib/mutant.sh
+source "$root/scripts/tests/lib/mutant.sh"
+mut_init || exit 2
+scn_budget() { # SCRIPT: fixture h (200 s, over PREPUSH_SUITE_BUDGET, not a catcher), c (40 s catcher), n1 n2 (30 s); wall budget 10; print the plan's selected and deferred suites
+  local sc=$1 d; d=$(mktemp -d "$T/mm.XXXXXX") || return 99
+  ( cd "$d" && git init -q -b master . && mkdir -p scripts benchmarks src s && cp "$sc" scripts/prepush-guard.sh \
+    && printf 's/h-selftest.sh\t200\ns/c-selftest.sh\t40\ns/n1-selftest.sh\t30\ns/n2-selftest.sh\t30\n' > benchmarks/selftest-weights.tsv \
+    && printf 's/h-selftest.sh\tsrc\ns/c-selftest.sh\tsrc\ns/n1-selftest.sh\tsrc\ns/n2-selftest.sh\tsrc\n' > benchmarks/suite-inputs.tsv \
+    && printf '@catcher\ts/c-selftest.sh\tfixture catcher\n' > benchmarks/prepush-extra-inputs.tsv \
+    && for f in h c n1 n2; do printf '#!/usr/bin/env bash\nexit 0\n' > "s/$f-selftest.sh"; done && echo a > src/a && git add -A && git commit -q -m base \
+    && b=$(git rev-parse HEAD) && echo b >> src/a && git add -A && git commit -q -m touch \
+    && PREPUSH_WALL_BUDGET=10 PREPUSH_SUITE_BUDGET=120 bash scripts/prepush-guard.sh --base "$b" --head HEAD --plan > plan.out 2>&1 \
+    && printf 'sel=[%s] def=[%s]\n' "$(awk -F'\t' '$1=="select" && $2=="suite" {sub(/^s\//,"",$3); sub(/-selftest.sh$/,"",$3); print $3}' plan.out | sort | paste -sd, -)" \
+      "$(awk -F'\t' '$1=="defer" && $2=="suite" {sub(/^s\//,"",$3); sub(/-selftest.sh$/,"",$3); print $3}' plan.out | sort | paste -sd, -)" )
+}
+mcase() { # NAME ANCHOR REPLACEMENT WANT_TEXT: the proof, its crash, its neuter
+  local name=$1 a=$2 r=$3 wt=$4 d
+  d=$(mktemp -d "$T/mp.XXXXXX") || exit 2
+  CASES=$((CASES + 1))
+  if mut_make "$guard" "$d/prepush-guard.sh" "$a" "$r"; then
+    mut_expect "$name" 0 "$wt" -- scn_budget "$d/prepush-guard.sh" || FAILED=$((FAILED + 1))
+  else FAILED=$((FAILED + 1)); fi
+  d=$(mktemp -d "$T/mc.XXXXXX") || exit 2
+  check "mutation $name: the CRASH variant (syntax error planted) is refused, never RED" refused "$(mut_make "$guard" "$d/prepush-guard.sh" "$a" "$r"$'\n@@@ ( syntax error' >/dev/null 2>&1 && echo made || echo refused)"
+  d=$(mktemp -d "$T/mn.XXXXXX") || exit 2
+  check "mutation $name: the NEUTER variant (replacement == original) is refused, never RED" refused "$(mut_make "$guard" "$d/prepush-guard.sh" "$a" "$a" >/dev/null 2>&1 && echo made || echo refused)"
+}
+ctl=$(scn_budget "$guard"); check "control, the real guard: the heavy suite and the catcher run, the other two are deferred" "sel=[c,h] def=[n1,n2]" "$ctl"
+# 1. a heavy suite no longer tier 0 -> it is deferred like any other suite
+mcase heavy-not-tier-zero 'elif (( w > ${PREPUSH_SUITE_BUDGET:-120} )); then' 'elif false; then' 'sel=[c] def=[h,n1,n2]'
+# 2. the budget awk never defers -> every suite runs (the budget awk gets an unbounded budget)
+mcase budget-never-defers 'wbudget=${PREPUSH_WALL_BUDGET:-60}' 'wbudget=${PREPUSH_WALL_BUDGET:-60}; wbudget=100000' 'sel=[c,h,n1,n2] def=[]'
+# 3. a catcher row no longer pins its suite -> the catcher is deferred under the budget
+mcase catcher-not-tier-zero 'elif [[ -n "$r" ]]; then' 'elif false; then' 'sel=[h] def=[c,n1,n2]'
+mut_cleanup
 printf 'prepush-budget selftest: %s case(s), %s failed\n' "$CASES" "$FAILED"
 [[ "$FAILED" == 0 ]]

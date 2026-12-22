@@ -255,13 +255,14 @@ dispatch "control" _control
 # parse crashes the gate it was meant to trip, which is not a caught mutant. (2) gate_crashed: a gate that died (traceback, command not found, bash syntax error, a timeout kill) is
 # never "caught", even when a FAIL line of the right rule was printed before it died. Template files the gate parses on purpose (toml, xml, kts, scala) are NOT parsed here:
 # a garbled one is the mutation itself, and its own `FAIL <rule>: ... <message>` line is what the case asserts.
-parse_guard() { local f rel perr
+parse_guard() { local f rel perr dl
+  dl=$(diff -rq "$FIX" "$U" 2>/dev/null | sed -n 's/^Files .* and \(.*\) differ$/\1/p')
   while IFS= read -r f; do rel=${f#"$U"/}
     case $rel in
       *.py) perr=$(python3 -I -B -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$f" 2>&1) || { echo "mutated file does not parse: $rel: $(tail -n 1 <<<"$perr")"; return 1; } ;;
       *.sh) perr=$(bash -n "$f" 2>&1) || { echo "mutated file does not parse: $rel: $(head -n 1 <<<"$perr")"; return 1; } ;;
     esac
-  done < <(diff -rq "$FIX" "$U" 2>/dev/null | sed -n 's/^Files .* and \(.*\) differ$/\1/p')
+  done <<<"$dl"
   return 0; }
 gate_crashed() { grep -Eq 'Traceback \(most recent call last\)|: command not found|syntax error near unexpected token|^Terminated$' <<<"$1"; }
 # mut RULE NAME MESSAGE-REGEX FILE OLD NEW [all]

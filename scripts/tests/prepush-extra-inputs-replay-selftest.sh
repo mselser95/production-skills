@@ -81,6 +81,44 @@ git reset -q --hard "$base"
 parts_w="$(bash benchmarks/eval/selftest.sh --parts | tr ' ' '\n' | while read -r p; do awk -F'\t' -v p="$p" '$1==p && $2+0>0 {print $1}' benchmarks/prepush-eval-weights.tsv; done | tr '\n' ' ' | sed 's/ $//')"
 check "benchmarks/prepush-eval-weights.tsv has a positive row for every part of selftest.sh --parts" "$(bash benchmarks/eval/selftest.sh --parts)" "$parts_w"
 
+# ---- MUTATION PROOFS (p758) ---------------------------------------------------------------------------------------------------------------
+# A planted change to how scripts/prepush-guard.sh reads the extra-inputs table must change the plan. Each mutant lives in its own fresh mktemp root, is
+# INSERT-ONLY in this suite (the guard's line is replaced only inside the mutant copy) and goes through the shared lib (anchor exactly once, not
+# identical, not a duplicate, parses). Each is also offered as a CRASH (a syntax error planted on its own line) and as a NEUTER (replacement == original):
+# the lib must REFUSE both, so neither can print MUTATION-RED.
+# shellcheck source=lib/mutant.sh
+source "$root/scripts/tests/lib/mutant.sh"
+mut_init || exit 2
+guard_real="$root/scripts/prepush-guard.sh"
+scn_extra() { # SCRIPT PATH: fixture x (reads src/, suite-inputs) and y (guard-only row `extra/`, extra-inputs); change PATH, print the suites the plan selects
+  local sc=$1 ch=$2 d; d=$(mktemp -d "$T/mm.XXXXXX") || return 99
+  ( cd "$d" && git init -q -b master . && mkdir -p scripts benchmarks src extra notes s && cp "$sc" scripts/prepush-guard.sh \
+    && printf 's/x-selftest.sh\t30\ns/y-selftest.sh\t30\n' > benchmarks/selftest-weights.tsv \
+    && printf 's/x-selftest.sh\tsrc\n' > benchmarks/suite-inputs.tsv && printf 's/y-selftest.sh\textra\n' > benchmarks/prepush-extra-inputs.tsv \
+    && for f in x y; do printf '#!/usr/bin/env bash\nexit 0\n' > "s/$f-selftest.sh"; done && echo a > src/a && echo a > extra/a && echo a > notes/n.md \
+    && git add -A && git commit -q -m base && b=$(git rev-parse HEAD) && echo b >> "$ch" && git add -A && git commit -q -m touch \
+    && PREPUSH_WALL_BUDGET=1000 bash scripts/prepush-guard.sh --base "$b" --head HEAD --plan > plan.out 2>&1 \
+    && printf 'sel=[%s]\n' "$(awk -F'\t' '$1=="select" && $2=="suite" {sub(/^s\//,"",$3); sub(/-selftest.sh$/,"",$3); print $3}' plan.out | sort | paste -sd, -)" )
+}
+mcase() { # NAME ANCHOR REPLACEMENT WANT_TEXT CHANGED_PATH: the proof, its crash, its neuter
+  local name=$1 a=$2 r=$3 wt=$4 ch=$5 d
+  d=$(mktemp -d "$T/mp.XXXXXX") || exit 2
+  CASES=$((CASES + 1))
+  if mut_make "$guard_real" "$d/prepush-guard.sh" "$a" "$r"; then
+    mut_expect "$name" 0 "$wt" -- scn_extra "$d/prepush-guard.sh" "$ch" || FAILED=$((FAILED + 1))
+  else FAILED=$((FAILED + 1)); fi
+  d=$(mktemp -d "$T/mc.XXXXXX") || exit 2
+  check "mutation $name: the CRASH variant (syntax error planted) is refused, never RED" refused "$(mut_make "$guard_real" "$d/prepush-guard.sh" "$a" "$r"$'\n@@@ ( syntax error' >/dev/null 2>&1 && echo made || echo refused)"
+  d=$(mktemp -d "$T/mn.XXXXXX") || exit 2
+  check "mutation $name: the NEUTER variant (replacement == original) is refused, never RED" refused "$(mut_make "$guard_real" "$d/prepush-guard.sh" "$a" "$a" >/dev/null 2>&1 && echo made || echo refused)"
+}
+check "control, the real guard: a change under extra/ selects only the guard-only suite y" "sel=[y]" "$(scn_extra "$guard_real" extra/a)"
+check "control, the real guard: a notes-only change selects nothing" "sel=[]" "$(scn_extra "$guard_real" notes/n.md)"
+# 1. the extra-inputs table is no longer read -> the guard-only suite is never selected by its own input
+mcase extra-table-not-read 'for tsv in benchmarks/suite-inputs.tsv benchmarks/prepush-extra-inputs.tsv; do' 'for tsv in benchmarks/suite-inputs.tsv; do' 'sel=[]' extra/a
+# 2. the changed-path test always selects -> an unrelated notes change selects every row
+mcase always-select 'git diff --quiet "$base" "$head" -- "$@" 2>/dev/null ||' 'git diff --quiet "$base" "$head" -- "$@" 2>/dev/null && false ||' 'sel=[x,y]' notes/n.md
+mut_cleanup
 [[ -s "$T/err" ]] && head -5 "$T/err" >&2
 printf 'prepush-extra-inputs-replay selftest: %s case(s), %s failed\n' "$CASES" "$FAILED"
 [[ "$FAILED" == 0 ]]

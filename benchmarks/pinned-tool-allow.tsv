@@ -213,3 +213,11 @@ scripts/tests/mutation-proof-check-selftest.sh	shellcheck	mentioned only in a co
 scripts/tests/pgrep-usable-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	2	0
 scripts/tests/prepush-blind-property2-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
 scripts/tests/run-prereg-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+_shared/probes/acceptance-coverage-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/mutant-lib-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/prepush-blind-property-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	2	0
+scripts/tests/prepush-budget-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/prepush-checkfast-selection-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/prepush-extra-inputs-replay-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/suite-stamp-carry-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/suite-stamp-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0

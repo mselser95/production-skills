@@ -171,6 +171,43 @@ check "an OLD-format stamp (no manifest), upstream-only merge: VALID by the comm
 git checkout -q -B old1b "$base"; echo br > b.txt; commit old1b2; master_commit a.txt up5; git rebase -q origin/master
 check "an OLD-format stamp after a rebase: STALE (no content carry without a manifest)" stale "$(verdict)"
 
+# MUTATION PROOFS (p758): a planted change to the upstream-carry rule in scripts/suite-stamp.sh must flip the verdict `check` gives. Each mutant lives in its
+# own fresh mktemp root, is INSERT-ONLY (the original line stays) and goes through the shared lib (anchor exactly once, not identical, not a duplicate,
+# parses). Each is also offered as a CRASH (a syntax error planted on its own line) and as a NEUTER (replacement == original): the lib must REFUSE both,
+# so neither can print MUTATION-RED. The stamps are OLD-format (manifest removed) so the commit rule alone decides, never the content carry.
+# shellcheck source=lib/mutant.sh
+source "$root/scripts/tests/lib/mutant.sh"
+mut_init || exit 2
+scn_carry() { # SCRIPT KIND(branch-also|content): a stamp at C, then upstream changes a.txt; print `check`
+  local sc=$1 kind=$2 d; d=$(mktemp -d "$T/mm.XXXXXX") || return 99
+  ( cd "$d" && git init -q -b master . && mkdir -p scripts benchmarks s && cp "$sc" scripts/suite-stamp.sh \
+    && printf 's/w-selftest.sh\t.\n' > benchmarks/suite-inputs.tsv && printf '#!/usr/bin/env bash\nexit 0\n' > s/w-selftest.sh \
+    && printf 'a1\na2\n' > a.txt && printf 'b1\nb2\n' > b.txt && git add -A && git commit -q -m base && git update-ref refs/remotes/origin/master HEAD \
+    && git checkout -q -b feat && { case $kind in branch-also) echo X > a.txt ;; *) echo br > b.txt ;; esac; } && git commit -q -am branchedit \
+    && bash scripts/suite-stamp.sh write s/w-selftest.sh 0 >/dev/null 2>&1 && rm -rf "$(git rev-parse --git-common-dir)/suite-stamps/manifests" \
+    && git checkout -q master && echo Y > a.txt && git commit -q -am upa && git update-ref refs/remotes/origin/master HEAD && git checkout -q feat \
+    && git merge -q --no-edit -X theirs origin/master >/dev/null 2>&1 && { [[ $kind != content ]] || echo Z > a.txt; } \
+    && bash scripts/suite-stamp.sh check s/w-selftest.sh 2>/dev/null )
+}
+mcase() { # NAME ANCHOR REPLACEMENT WANT_RC WANT_TEXT SCENARIO_ARGS...: the proof, its crash, its neuter
+  local name=$1 a=$2 r=$3 wrc=$4 wt=$5 d; shift 5
+  d=$(mktemp -d "$T/mp.XXXXXX") || exit 2
+  CASES=$((CASES + 1))
+  if mut_make "$root/scripts/suite-stamp.sh" "$d/suite-stamp.sh" "$a" "$r"; then
+    mut_expect "$name" "$wrc" "$wt" -- scn_carry "$d/suite-stamp.sh" "$@" || FAILED=$((FAILED + 1))
+  else FAILED=$((FAILED + 1)); fi
+  d=$(mktemp -d "$T/mc.XXXXXX") || exit 2
+  check "mutation $name: the CRASH variant (syntax error planted) is refused, never RED" refused "$(mut_make "$root/scripts/suite-stamp.sh" "$d/suite-stamp.sh" "$a" "$r"$'\n@@@ ( syntax error' >/dev/null 2>&1 && echo made || echo refused)"
+  d=$(mktemp -d "$T/mn.XXXXXX") || exit 2
+  check "mutation $name: the NEUTER variant (replacement == original) is refused, never RED" refused "$(mut_make "$root/scripts/suite-stamp.sh" "$d/suite-stamp.sh" "$a" "$a" >/dev/null 2>&1 && echo made || echo refused)"
+}
+ctl=$(scn_carry "$root/scripts/suite-stamp.sh" branch-also); check "control, the real script: the branch changed a.txt too (resolved to upstream's content): STALE" stale "$ctl"
+ctl=$(scn_carry "$root/scripts/suite-stamp.sh" content); check "control, the real script: a.txt differs from the upstream content: STALE" stale "$ctl"
+# 1. the "the branch changed it too" rule dropped -> a path both sides touched is carried
+mcase branch-also-changed-dropped 'if [[ -n "$b" ]]; then ! grep -Fxq -- "$p" <<<"$b" || return 1; fi' 'b=; if [[ -n "$b" ]]; then ! grep -Fxq -- "$p" <<<"$b" || return 1; fi' 0 valid branch-also
+# 2. the "content must be upstream's" rule dropped -> a hand-written a.txt is carried as if it were upstream's
+mcase upstream-content-check-dropped '[[ "$wh" == "$mh" ]] || return 1 ' 'wh=$mh; [[ "$wh" == "$mh" ]] || return 1 ' 0 valid content
+mut_cleanup
 echo
 echo "suite-stamp-carry-selftest: $CASES cases, $FAILED failed"
 [[ $FAILED == 0 ]]

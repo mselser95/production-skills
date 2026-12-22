@@ -3,6 +3,3 @@ _shared/probes/non-vacuity-selftest.sh	tests classify_mutation_result on canned 
 _shared/probes/probe-false-fail-selftest.sh	its registry fixtures carry mutation patches that the probe applies; the suite itself plants no change in the gate under test
 scripts/tests/ci-mutation-shard-selftest.sh	its "mutants" are fake suites that exercise the shard planner (lines 55-65); no planted change to scripts/ci-mutation-shard.sh
 scripts/tests/go-unit-root-selftest.sh	its only matches are a comment about the template mutation harness (line 16) and an AC fixture field "mutation: m" (line 66); the suite plants no change in the gate under test (static false positive found at train v15)
-scripts/tests/prepush-budget-selftest.sh	its only match is a header comment naming a future mutation proof (line 5); no planted change to the gate under test is asserted RED (static false positive found at train v15)
-scripts/tests/suite-stamp-carry-selftest.sh	its only match is a header note that STAMP= can swap the script for a mutation proof (line 7); the suite itself plants no change (static false positive found at train v15)
-scripts/tests/suite-stamp-selftest.sh	its only match is a header note about a mutation proof (line 5); the suite itself plants no change in the gate under test (static false positive found at train v15)

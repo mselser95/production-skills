@@ -30,13 +30,14 @@ sub() { local f=$1 old=$2 new=$3 s; s=$(<"$f")
   printf '%s\n' "$s" > "$f"; }
 # parse_guard COPY (p760): every .py / .sh file a mutation changed (against the real module) must still PARSE. A mutant that does not parse crashes the
 # check, which is not a caught mutant; it must fail the suite, never count as RED.
-parse_guard() { local d=$1 f rel perr
+parse_guard() { local d=$1 f rel perr dl
+  dl=$(diff -rq "$MOD" "$d" 2>/dev/null | sed -n 's/^Files .* and \(.*\) differ$/\1/p')
   while IFS= read -r f; do rel=${f#"$d"/}
     case $rel in
       *.py) perr=$(python3 -I -B -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$f" 2>&1) || { echo "mutated file does not parse: $rel: $(tail -n 1 <<<"$perr")" >&2; return 1; } ;;
       *.sh) perr=$(bash -n "$f" 2>&1) || { echo "mutated file does not parse: $rel: $(head -n 1 <<<"$perr")" >&2; return 1; } ;;
     esac
-  done < <(diff -rq "$MOD" "$d" 2>/dev/null | sed -n 's/^Files .* and \(.*\) differ$/\1/p')
+  done <<<"$dl"
   return 0; }
 # Mutations run in parallel (at most SELFTEST_JOBS jobs at once, default 6), each in its own scratch copy; results are printed in order afterwards.
 idx=0; running=0
