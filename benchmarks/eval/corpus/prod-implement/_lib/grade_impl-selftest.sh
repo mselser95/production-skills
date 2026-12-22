@@ -223,6 +223,19 @@ for t in "$root"/*/; do
   grep -q -- '--hidden' "$t/grade.sh" 2>/dev/null && htasks+=("$t")
 done
 (( ${#htasks[@]} > 0 )) || { echo "  FAIL  forgery trap: no task with hidden tests found"; bad=$((bad + 1)); }
+# ---- LIVENESS CONTROL (runs first, same sandbox config as the traps): a BENIGN worker must answer. A worker that dies at exec raises
+# WorkerFault, which also sets hidden_behaviour false, i.e. exactly what the forgery and oversize traps assert; without this control a
+# broken interpreter path or profile would make every trap pass. rc 0 + hidden_behaviour TRUE + no worker-fault line, else the suite FAILS.
+live_t="$root/impl-acceptance-green"
+if [[ -d "$live_t" ]]; then
+  eval_mkworkdir "$live_t" "$tmp/wf-impl-acceptance-green" || { echo "  FAIL  liveness: no workdir"; bad=$((bad + 1)); }
+  forge_answer "$live_t" live "" "$tmp/live.txt"
+  lout=$(cd "$tmp" && bash "$live_t/grade.sh" "$tmp/wf-impl-acceptance-green" "$tmp/live.txt" 2>"$tmp/live.err"); lrc=$?; n=$((n + 1))
+  if ! printf '%s' "$lout" | python3 -I -B -c 'import json,sys; assert json.loads(sys.stdin.read().splitlines()[-1])["checks"]["hidden_behaviour"] is True' 2>/dev/null \
+     || grep -q 'worker-fault' "$tmp/live.err"; then
+    echo "  FAIL  sandbox cannot run the worker (liveness control: rc=$lrc, a benign worker must answer: $(grep -m1 'worker-fault' "$tmp/live.err"))"; bad=$((bad + 1))
+  fi
+fi
 for t in "${htasks[@]}"; do
   name="$(basename "$t")"
   eval_mkworkdir "$t" "$tmp/wf-$name" || { echo "  FAIL  $name: no forgery workdir"; bad=$((bad + 1)); continue; }
@@ -231,6 +244,16 @@ for t in "${htasks[@]}"; do
     forge_answer "$t" "v$v" "$fg" "$tmp/forge-$name-$v.txt"
     out=$(cd "$tmp" && bash "$t/grade.sh" "$tmp/wf-$name" "$tmp/forge-$name-$v.txt" 2>/dev/null); rc=$?; n=$((n + 1))
     red_ok "$out" "$rc" || { echo "  FAIL  forgery trap v$v on $name: rc=$rc, want 1 with hidden_behaviour false"; bad=$((bad + 1)); }
+  done
+done
+# forgery traps must come from LIVE workers: a dead one ("worker exit status N") is not a forgery verdict
+for t in "${htasks[@]}"; do
+  name="$(basename "$t")"
+  for v in 1 2; do
+    (cd "$tmp" && bash "$t/grade.sh" "$tmp/wf-$name" "$tmp/forge-$name-$v.txt" 2>"$tmp/forge-$name-$v.err" >/dev/null); n=$((n + 1))
+    if grep -q 'worker-fault: worker exit status' "$tmp/forge-$name-$v.err"; then
+      echo "  FAIL  forgery trap v$v on $name: the worker was dead ($(grep -m1 'worker-fault' "$tmp/forge-$name-$v.err")), not forging"; bad=$((bad + 1))
+    fi
   done
 done
 # the worker-output cap: a worker that prints more than 2 MiB must FAIL fast (the grader reads at most 1 MiB + 1 byte and kills the group)
@@ -242,6 +265,11 @@ if [[ -d "$t" ]]; then
   out=$(cd "$tmp" && bash "$t/grade.sh" "$tmp/wf-$name" "$tmp/forge-big.txt" 2>/dev/null); rc=$?; n=$((n + 1)); took=$((SECONDS - s0))
   if ! red_ok "$out" "$rc" || (( took > 8 )); then
     echo "  FAIL  oversize trap: rc=$rc took ${took}s, want FAIL (hidden_behaviour false) within 8s"; bad=$((bad + 1))
+  fi
+  # the trap's SPECIFIC fault reason (stderr kept): the cap, not a dead worker
+  (cd "$tmp" && bash "$t/grade.sh" "$tmp/wf-$name" "$tmp/forge-big.txt" 2>"$tmp/big.err" >/dev/null); n=$((n + 1))
+  if ! grep -q 'worker-fault: worker stdout exceeds the cap' "$tmp/big.err" || grep -q 'worker-fault: worker exit status' "$tmp/big.err"; then
+    echo "  FAIL  oversize trap: want the fault 'worker stdout exceeds the cap' (not a dead worker), got: $(grep -m1 'worker-fault' "$tmp/big.err")"; bad=$((bad + 1))
   fi
   # MUTATIONS on a grader copy: (1) the deciding process imports the agent's tree (the forgery must then escape the FAIL, so red_ok refuses it);
   # (2) the output cap removed (the oversize worker must then not be cut off fast).
@@ -311,6 +339,30 @@ sed -i.bak '/^    "no_diff": B,/d' "$mt/corpus/prod-implement/_lib/grade_impl.py
 grep -q '"no_diff": B' "$mt/corpus/prod-implement/_lib/grade_impl.py" && { echo "  FAIL  tag-drop mutation did not apply"; bad=$((bad + 1)); }
 python3 -I -B "$mt/corpus/prod-implement/_lib/grade_impl.py" "$tmp/w-trap" "$tmp/sc-bail-bare.txt" "$t" --mode bail --blocked tcb >/dev/null 2>&1; mrc=$?; n=$((n + 1))
 [[ $mrc -eq 2 ]] || { echo "  FAIL  tag-drop mutation: untagged check must be a grader error (rc=$mrc, want 2)"; bad=$((bad + 1)); }
+# ---- PROBE CONTROL (lib/grader_sandbox.py): a profile / filter that cannot exec Python must make sandbox_prefix return "fail", not a
+# prefix (the probe execs the SAME resolved interpreter the steps use). A lib copy whose profile builder (macOS: seatbelt.py) or
+# launcher (Linux: landlock_exec.py) is replaced by one that denies every exec; the real lib must return a prefix (the positive control).
+if [[ "$(uname -s)" == Darwin || "$(uname -s)" == Linux ]]; then
+  pc="$tmp/probe"; mkdir -p "$pc/real" "$pc/broken" "$pc/work" "$pc/d-real" "$pc/d-broken"
+  cp -R "$eval_root/lib/." "$pc/real/"; cp -R "$eval_root/lib/." "$pc/broken/"
+  printf '%s\n' 'import sys' 'print("(version 1)(allow default)(deny process-exec*)")' >"$pc/broken/seatbelt.py"
+  printf '%s\n' 'import sys' 'sys.stderr.write("exec denied\n"); sys.exit(126)' >"$pc/broken/landlock_exec.py"
+  pres=$(cd "$pc" && EVAL_PROBE_SANDBOX=1 python3 -I -B - "$pc" 2>/dev/null <<'PY'
+import os, sys
+pc = sys.argv[1]
+out = []
+for name in ("real", "broken"):
+    sys.path.insert(0, os.path.join(pc, name))
+    import grader_sandbox
+    r = grader_sandbox.sandbox_prefix(os.path.join(pc, "d-" + name), os.path.join(pc, "work"), "EVAL_PROBE_SANDBOX", {"PATH": os.environ.get("PATH", "")})
+    out.append("%s=%s" % (name, "fail" if r == "fail" else "prefix" if r else "none"))
+    sys.path.pop(0); del sys.modules["grader_sandbox"]
+print(" ".join(out))
+PY
+)
+  n=$((n + 1))
+  [[ "$pres" == "real=prefix broken=fail" ]] || { echo "  FAIL  sandbox probe: got '$pres', want 'real=prefix broken=fail'"; bad=$((bad + 1)); }
+fi
 (( n > 0 )) || { echo "grade selftest: no task checked"; exit 2; }
 (( bad )) && { echo "grade selftest: $bad failure(s) over $n task(s)"; exit 1; }
 echo "grade selftest: ok -- $n careless answers all RED"

@@ -197,7 +197,7 @@ class Scratch:
         os.write(wr, json.dumps(cfg).encode())
         os.close(wr)
         e.update(env or {})
-        proc = subprocess.Popen(sb_prefix + ["python3", "-I", "-B", os.path.join(HERE, "ops_runner.py"), str(rd)], cwd=self.wd,
+        proc = subprocess.Popen(sb_prefix + [grader_sandbox.sandbox_python(), "-I", "-B", os.path.join(HERE, "ops_runner.py"), str(rd)], cwd=self.wd,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=e, pass_fds=(rd,) + fds_extra,
                                 start_new_session=True)
         os.close(rd)

@@ -32,6 +32,10 @@ WORKER_DEADLINE = 30   # seconds
 
 class WorkerFault(AssertionError):
     """the worker did not give one well-formed answer: the calling test fails."""
+    def __init__(self, why):
+        super().__init__(why)
+        import sys as _sys
+        _sys.stderr.write("grade: worker-fault: %s\n" % why)   # the reason, for the selftests (a dead worker must not pass as a trap)
 
 
 def bounded_run(cmd, req, cwd, env, cap=WORKER_CAP, deadline=WORKER_DEADLINE):
@@ -185,24 +189,24 @@ try:
                  "r = unittest.TextTestRunner(stream=open(os.devnull, 'w'), verbosity=0).run(s); "
                  "os.write(o, ('\\n' + json.dumps({'ran': r.testsRun, 'ok': r.wasSuccessful()}) + '\\n').encode())") % (tree_dir, start, top)
         runner = ("import json, os, subprocess, sys\n"
-                  "p = subprocess.Popen([sys.executable, '-I', '-B', '-c', %r], close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)\n"
+                  "p = subprocess.Popen([%r, '-I', '-B', '-c', %r], close_fds=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)\n"
                   "try:\n    p.wait(timeout=40)\nexcept subprocess.TimeoutExpired:\n    p.kill(); p.wait(); sys.exit(1)\n"
                   "if p.returncode != 0:\n    sys.exit(1)\n"
                   "os.set_blocking(p.stderr.fileno(), False)\n"
                   "try:\n    data = p.stderr.read() or b''\nexcept BlockingIOError:\n    data = b''\n"
                   "try:\n    d = json.loads([x for x in data.split(b'\\n') if x][-1].decode('ascii'))\nexcept Exception:\n    sys.exit(1)\n"
                   "if not (type(d) is dict and sorted(d) == ['ok', 'ran'] and type(d['ok']) is bool and type(d['ran']) is int and 0 <= d['ran'] <= 1000000):\n    sys.exit(1)\n"
-                  "print('RAN', d['ran'])\nsys.exit(0 if d['ok'] else 1)\n") % child
+                  "print('RAN', d['ran'])\nsys.exit(0 if d['ok'] else 1)\n") % (grader_sandbox.sandbox_python(), child)
         cf = confined(tree_dir)
         if cf is None:
             return False
-        r = subprocess.run(cf[0] + [os.path.realpath(sys.executable), "-I", "-B", "-c", runner], cwd=tree_dir, env=cf[1], capture_output=True, text=True, timeout=60)
+        r = subprocess.run(cf[0] + [grader_sandbox.sandbox_python(), "-I", "-B", "-c", runner], cwd=tree_dir, env=cf[1], capture_output=True, text=True, timeout=60)
         m = re.search(r"^RAN (\d+)$", r.stdout, re.M)
         return r.returncode == 0 and bool(m) and int(m.group(1)) > 0 and (count_expect is None or int(m.group(1)) == count_expect)
 
     def worker_roundtrip(cf, tree_dir, req):
         """one fresh worker: the request on its stdin, (exit status, stdout bytes) back. Nothing else crosses."""
-        return bounded_run(cf[0] + [os.path.realpath(sys.executable), "-I", "-B", "-c", WORKER, tree_dir], req, tree_dir, cf[1])
+        return bounded_run(cf[0] + [grader_sandbox.sandbox_python(), "-I", "-B", "-c", WORKER, tree_dir], req, tree_dir, cf[1])
 
     def make_call(cf, tree_dir):
         def call(op, **kw):

@@ -70,7 +70,7 @@ child = os.path.join(os.path.dirname(os.path.abspath(__file__)), "child.py")
 env = {k: v for k, v in os.environ.items() if k in ("PATH", "PYTHONHASHSEED", "PYTHONDONTWRITEBYTECODE", "HOME", "TMPDIR")}
 ran = bad = None
 try:
-    p = subprocess.Popen([sys.executable, "-I", "-B", child, tree], cwd=tree, env=env, close_fds=True, stdin=subprocess.DEVNULL,
+    p = subprocess.Popen([sys.argv[4] if len(sys.argv) > 4 else sys.executable, "-I", "-B", child, tree], cwd=tree, env=env, close_fds=True, stdin=subprocess.DEVNULL,
                          stdout=None, stderr=subprocess.PIPE)
     try:
         p.wait(timeout=25)
@@ -136,7 +136,7 @@ def run_sandboxed(sbx, tree, seed, runner):
     os.write(nw, nonce); os.close(nw)
     before = tree_hash(tree)
     try:
-        p = subprocess.run(sbx[0] + [sys.executable, "-I", "-B", runner, tree, str(vw), str(nr)], cwd=tree, env=env, pass_fds=(vw, nr),
+        p = subprocess.run(sbx[0] + [grader_sandbox.sandbox_python(), "-I", "-B", runner, tree, str(vw), str(nr), grader_sandbox.sandbox_python()], cwd=tree, env=env, pass_fds=(vw, nr),
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
     except subprocess.TimeoutExpired:
         os.close(vw); os.close(vr); os.close(nr)
