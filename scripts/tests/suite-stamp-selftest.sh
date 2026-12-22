@@ -87,6 +87,38 @@ check "check on a host-incapable suite: exit 4 and the missing tool is named" "4
 rm -rf "$(git rev-parse --git-common-dir)/suite-stamps"
 PREPUSH_SUITE_BUDGET=100000 PREPUSH_WALL_BUDGET=100000 bash scripts/prepush-guard.sh --base "$base" --head HEAD > "$T/selfrun" 2>&1
 check "a suite the guard runs itself is stamped (valid afterwards)" "valid" "$(bash scripts/suite-stamp.sh check s/h-selftest.sh)"
+# MUTATION PROOFS (p758): a planted change to scripts/suite-stamp.sh must flip the verdict `check` gives. Each mutant lives in its own fresh mktemp root,
+# is INSERT-ONLY (the original line stays), and goes through the shared lib (anchor exactly once, not identical, not a duplicate, parses). Each is also
+# offered as a CRASH (a syntax error planted on its own line) and as a NEUTER (replacement == original): the lib must REFUSE both, so neither can print MUTATION-RED.
+# shellcheck source=lib/mutant.sh
+source "$root/scripts/tests/lib/mutant.sh"
+mut_init || exit 2
+scn_stamp() { # SCRIPT WRITE_RC EDIT(yes|no): fixture repo with SCRIPT as its suite-stamp.sh; stamp the suite, optionally edit its input, print `check`
+  local sc=$1 wrc=$2 edit=$3 d; d=$(mktemp -d "$T/mm.XXXXXX") || return 99
+  ( cd "$d" && git init -q -b master . && mkdir -p scripts benchmarks src s && cp "$sc" scripts/suite-stamp.sh \
+    && printf 's/h-selftest.sh\tsrc\n' > benchmarks/suite-inputs.tsv && printf '#!/usr/bin/env bash\nexit 0\n' > s/h-selftest.sh && echo a > src/a \
+    && git add -A && git commit -q -m base && bash scripts/suite-stamp.sh write s/h-selftest.sh "$wrc" >/dev/null 2>&1 \
+    && { [[ $edit != yes ]] || echo b >> src/a; } && bash scripts/suite-stamp.sh check s/h-selftest.sh 2>/dev/null )
+}
+mcase() { # NAME ANCHOR REPLACEMENT WANT_RC WANT_TEXT SCENARIO_ARGS...: the proof, its crash, its neuter
+  local name=$1 a=$2 r=$3 wrc=$4 wt=$5 d; shift 5
+  d=$(mktemp -d "$T/mp.XXXXXX") || exit 2
+  CASES=$((CASES + 1))
+  if mut_make "$root/scripts/suite-stamp.sh" "$d/suite-stamp.sh" "$a" "$r"; then
+    mut_expect "$name" "$wrc" "$wt" -- scn_stamp "$d/suite-stamp.sh" "$@" || FAILED=$((FAILED + 1))
+  else FAILED=$((FAILED + 1)); fi
+  d=$(mktemp -d "$T/mc.XXXXXX") || exit 2
+  check "mutation $name: the CRASH variant (syntax error planted) is refused, never RED" refused "$(mut_make "$root/scripts/suite-stamp.sh" "$d/suite-stamp.sh" "$a" "$r"$'\n@@@ ( syntax error' >/dev/null 2>&1 && echo made || echo refused)"
+  d=$(mktemp -d "$T/mn.XXXXXX") || exit 2
+  check "mutation $name: the NEUTER variant (replacement == original) is refused, never RED" refused "$(mut_make "$root/scripts/suite-stamp.sh" "$d/suite-stamp.sh" "$a" "$a" >/dev/null 2>&1 && echo made || echo refused)"
+}
+ctl=$(scn_stamp "$root/scripts/suite-stamp.sh" 0 yes); check "control, the real script: an input edited after a passing stamp reads stale" stale "$ctl"
+ctl=$(scn_stamp "$root/scripts/suite-stamp.sh" 7 no); check "control, the real script: a stamp of a failing run reads failed" failed "$ctl"
+# 1. the digest ignores the inputs (a constant) -> an edit after the stamp still reads valid
+mcase digest-constant 'local m; m=$(manifest "$1") || exit 2' 'local m; m=$(manifest "$1") || exit 2; m=constant' 0 valid 0 yes
+# 2. a failing run's stamp accepted -> a suite that exited 7 reads valid (the guard would accept PREPUSH_HEAVY=ok on it)
+mcase failed-stamp-accepted '[[ "$src" == 0 ]] || { echo failed; exit 1; }' 'src=0; [[ "$src" == 0 ]] || { echo failed; exit 1; }' 0 valid 7 no
+mut_cleanup
 echo
 echo "suite-stamp-selftest: $CASES cases, $FAILED failed"
 [[ $FAILED == 0 ]]
