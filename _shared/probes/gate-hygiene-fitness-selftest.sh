@@ -335,7 +335,10 @@ c_marker_does_not_cross_files() { local d="$work/gr3"; mkdir -p "$d/scripts"
 
 # The scan must find candidates with ONLY portable grep options: `grep -Z` is --decompress on BSD grep and ugrep (the scan then saw 0
 # candidates on macOS while a trial merge held 47 real hits). The rule's own fixture shape, `if ! printf x | grep -q y` under pipefail.
-c_null_separator_portable() { gate_run "$1" "set -o pipefail${nl}"'if ! printf x | grep -q y; then echo no; fi'
+# Behaviour alone is host-dependent (GNU grep honours -Z, so the mutant behaves the same on Linux): the case also pins statically
+# that no grep invocation in the gate carries a short-option cluster with Z.
+c_null_separator_portable() { if grep -qE 'grep[[:space:]]+-[A-Za-z]*Z' "$1"; then echo "gate uses GNU-only grep -Z"; return 1; fi
+  gate_run "$1" "set -o pipefail${nl}"'if ! printf x | grep -q y; then echo no; fi'
   (( g_rc == 1 )) && grep -qF 'fixture.sh:2  GREPQ-UNDER-PIPEFAIL' <<<"$g_out" || { echo "rc=$g_rc: $g_out"; return 1; }; }
 
 new_cases="null_separator_portable marker_does_not_cross_files prefilter_pkill prefilter_bare_grep prefilter_grepq prefilter_bash_n prefilter_prefix_assign set_e_read_for_the_file marker_lapses_over_a_gap findings_in_the_second_file nested_flagged nested_clean_stays_clean exempt_same_line exempt_line_above exempt_exactly_one_rule exempt_exactly_one_line trailing_marker_not_next_line no_reason_is_a_finding short_reason_is_a_finding unknown_rule_is_a_finding other_rule_does_not_exempt exemptions_listed_and_counted zero_exemptions_reported marker_in_a_string_is_no_marker exempt_in_line_by_line_mode"

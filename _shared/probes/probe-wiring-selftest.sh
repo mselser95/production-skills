@@ -144,10 +144,10 @@ check "a bare *.sh does not excuse an orphan -> 1" 1 "$d" "orphaned: _shared/pro
 #     Keys are paths now, and an exception for another tree is out of scope
 #     rather than stale.
 d=$(fixture otherdir a.sh -- a.sh)
-mkdir -p "$d/scripts"
-printf '#!/usr/bin/env bash\necho stub\n' > "$d/scripts/tool.sh"
-printf '\t@bash scripts/tool.sh\n' >> "$d/Makefile"
-out=$( cd "$d" && bash "$PROBE" scripts 2>&1 ); rc=$?
+mkdir -p "$d/tools"
+printf '#!/usr/bin/env bash\necho stub\n' > "$d/tools/tool.sh"
+printf '\t@bash tools/tool.sh\n' >> "$d/Makefile"
+out=$( cd "$d" && bash "$PROBE" tools 2>&1 ); rc=$?
 if (( rc == 0 )) && ! grep -qF "verify-standard.sh" <<<"$out"; then
   printf '  ok    %-58s\n' "scanning another dir: out-of-scope exception ignored"; ok=$((ok+1))
 else
@@ -238,6 +238,8 @@ d=$(rfix rn-mkcomment '# bash scripts/evidence-record.sh --run gates' "$GATES_R"
 check "runner: a Makefile COMMENT calling the runner drives nothing -> orphan" 1 "$d" "orphaned: _shared/probes/r.sh"
 
 d=$(fixture rn-helper -- a.sh); mkdir -p "$d/scripts"
+# the real scripts/ exceptions are in scope when scripts is scanned, so each must resolve in the fixture
+for s in train train-gates mutation-noop-shim suite-inputs-confirm; do printf '#!/usr/bin/env bash\necho stub\n' > "$d/scripts/$s.sh"; done
 printf 'PROBES := _shared/probes\ngates:\n\t@bash $(PROBES)/a.sh\n\t@bash scripts/evidence-record.sh --run gates\n' > "$d/Makefile"
 printf '#!/usr/bin/env bash\necho stub\n' > "$d/scripts/h.sh"
 printf 'GATES=(\n)\nPRE_IDS=()\nPOST_IDS=()\nAGG_IDS=()\nRUNNER_HELPERS=(\n  scripts/h.sh\n)\n' > "$d/scripts/evidence-record.sh"
@@ -451,8 +453,8 @@ done
 #     the scope never matches (`.` stands in for the key's directory) -> the stale exception goes unnoticed AND the excuse is not listed.
 d=$(fixture exc_scope a.sh -- a.sh)
 check "an in-scope exception is listed as excused -> 0" 0 "$d" "excused: _shared/probes/verify-standard.sh"
-mkdir -p "$d/scripts"; printf '#!/usr/bin/env bash\n' > "$d/scripts/s.sh"; printf '\t@bash scripts/s.sh\n' >> "$d/Makefile"
-out=$( cd "$d" && bash "$PROBE" scripts 2>&1 ); rc=$?
+mkdir -p "$d/tools"; printf '#!/usr/bin/env bash\n' > "$d/tools/s.sh"; printf '\t@bash tools/s.sh\n' >> "$d/Makefile"
+out=$( cd "$d" && bash "$PROBE" tools 2>&1 ); rc=$?
 if (( rc == 0 )) && ! grep -qF "excused:" <<<"$out"; then printf '  ok    %-58s\n' "another tree's exceptions are neither checked nor listed"; ok=$((ok+1))
 else printf '  FAIL  %-58s rc=%s\n' "another tree's exceptions are neither checked nor listed" "$rc"; failed=$((failed+1)); fi
 mut="$work/probe-scopemut.sh"

@@ -158,7 +158,20 @@ printf '%s\n' "$$" >> "$STUBLOG" 2>/dev/null
 exit "${STUBRC:-0}"
 '''
 # mutation shared-log (selftest only): the old stub, every record appended to the one shared log
+# The tear is forced, not left to luck: on Linux /bin/sh is dash, whose printf writes a long buffer in ONE write(2), and an O_APPEND write
+# is atomic, so the shared append never tore there and the mutation went GREEN (master CI 51148289070). A record over 4 KB is therefore
+# written in two halves with a rendezvous between them: every long stub appends its first half, drops a marker, waits (bounded) until
+# the 8 long stubs of the concurrent-stubs row all have, and only then appends its second half: the halves splice on any host.
 LOG_SH_SHARED = LOG_SH.replace('>> "$STUBLOG.$$"', '>> "$STUBLOG"').replace("printf '%s\\n' \"$$\" >> \"$STUBLOG\" 2>/dev/null\n", "")
+_ONE_WRITE = 'printf \'%s\' "$rec" >> "$STUBLOG" 2>/dev/null\n'
+assert _ONE_WRITE in LOG_SH_SHARED
+LOG_SH_SHARED = LOG_SH_SHARED.replace(_ONE_WRITE, '''if [ ${#rec} -gt 4096 ]; then
+  h=$(printf '%.100s' "$rec"); printf '%s' "$h" >> "$STUBLOG" 2>/dev/null
+  : > "$STUBLOG.m$$"; k=0
+  while [ $k -lt 200000 ]; do set -- "$STUBLOG".m*; [ $# -ge 8 ] && break; k=$((k+1)); done
+  printf '%s' "${rec#"$h"}" >> "$STUBLOG" 2>/dev/null
+else printf '%s' "$rec" >> "$STUBLOG" 2>/dev/null; fi
+''')
 STDIN_SH = LOG_SH.replace("\nn=${0##*/}", "\nSTUBSTDIN=1\nn=${0##*/}")
 STDIN_SH_SHARED = LOG_SH_SHARED.replace("\nn=${0##*/}", "\nSTUBSTDIN=1\nn=${0##*/}")
 

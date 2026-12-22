@@ -78,7 +78,7 @@ twosig() { # SCRIPT -> prints "<rc> <left>"
   printf '#!/bin/sh\nmkdir -p "$PWD/rodir/sub"; touch "$PWD/rodir/sub/f"; chmod 500 "$PWD/rodir/sub" "$PWD/rodir"; exec sleep 8\n' > "$nogit/git"
   VD_UNDER_TEST="$1" VD_TEST_CLEANUP_MARK="$m" VD_TMPDIR="$d" PATH="$nogit:/usr/bin:/bin" "$py" -I "$1" "$hook" x >/dev/null 2>&1 & local p=$!
   for _ in $(seq 1 100); do [[ -n "$(find "$d" -mindepth 2 -maxdepth 2 -name rodir 2>/dev/null)" ]] && break; kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
-  kill -INT "$p"; for _ in $(seq 1 100); do [[ -e "$m" ]] && break; sleep 0.05; done
+  kill -INT "$p"; for _ in $(seq 1 100); do [[ -e "$m" ]] && break; kill -0 "$p" 2>/dev/null || break; sleep 0.05; done
   kill -TERM "$p" 2>/dev/null; wait "$p" 2>/dev/null; local r=$?
   local left; left=$(find "$d" -mindepth 1 2>/dev/null | wc -l | tr -d ' ')
   chmod -R u+w "$d" 2>/dev/null; rm -rf "$d" "$m"; echo "$r $left"

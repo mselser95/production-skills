@@ -24,6 +24,9 @@ fake() { mkdir -p "$1"; case "$2" in
   shellcheck) printf '#!/bin/sh\necho "ShellCheck - shell script analysis tool"\necho "version: %s"\n' "$3" > "$1/$2" ;;
 esac; chmod +x "$1/$2"; }
 SYS=/usr/bin:/bin
+# NOSYS: the system dirs minus the three pinned tools, so "nothing installed" is true on any host (CI's ubuntu image ships shellcheck in /usr/bin)
+mkdir -p "$T/nosys"; for d in /usr/bin /bin; do for f in "$d"/*; do b="${f##*/}"; case "$b" in gitleaks|actionlint|shellcheck) continue ;; esac; [[ -x "$f" && ! -d "$f" && ! -e "$T/nosys/$b" ]] && ln -s "$f" "$T/nosys/$b"; done; done
+NOSYS="$T/nosys"
 res() { # res <PATH> <tool> [ENV=val ...]: runs the helper; $out stdout, $err stderr, $rc
   local p="$1" t="$2"; shift 2
   env -i HOME="$T" PATH="$p" "$@" bash "$H" "$t" > "$T/out" 2> "$T/err"; rc=$?; out="$(cat "$T/out")"; err="$(cat "$T/err")"; }
@@ -36,7 +39,7 @@ for tool in gitleaks actionlint shellcheck; do
   if [[ $rc -eq 2 && -z "$out" ]]; then r=0; else r=1; fi; check "$tool: wrong version on PATH -> rc 2 and no path printed (rc=$rc)" $r
   if has "$err" "$want" && has "$err" "0.0.1" && has "$err" "never used"; then r=0; else r=1; fi; check "$tool: the loud failure names the pin, the version found and the rule" $r
   if has "$err" "get it:"; then r=0; else r=1; fi; check "$tool: the failure says how to get the pin" $r
-  res "$SYS" "$tool"
+  res "$NOSYS" "$tool"
   if [[ $rc -eq 3 && -z "$out" ]] && has "$err" "$want"; then r=0; else r=1; fi; check "$tool: nothing installed -> rc 3 naming the pin" $r
   res "$T/right/$tool:$SYS" "$tool"
   if [[ $rc -eq 0 && "$out" == "$T/right/$tool/$tool" ]]; then r=0; else r=1; fi; check "$tool: the pinned binary is found (rc=$rc)" $r
@@ -233,9 +236,13 @@ QHASH=('git commit -m "fix # 3" && gitleaks detect' 'echo "a # b"; gitleaks dete
 m="$(missin "$L" scripts/qh.sh "$SH" "${QHASH[@]}" 2> "$T/missed")"; if [[ "$m" == 0 ]]; then r=0; else r=1; fi; check "a quoted ' # ' does not hide a real call: all ${#QHASH[@]} shapes RED ($m missed: $(head -c 200 "$T/missed"))" $r
 mutof '/#M:case/s|l = tolower(l)|l = tolower(l); sub(/[[:space:]]#[[:space:]].*$/, "", l)|' "$T/mut-strip.sh"
 m="$(missin "$T/mut-strip.sh" scripts/qh.sh "$SH" "${QHASH[@]}" 2>/dev/null)"; if [[ "${m:-0}" -ge ${#QHASH[@]} ]]; then r=0; else r=1; fi; check "mutation: restoring comment stripping on physical lines misses all ${#QHASH[@]} quoted-# shapes (missed ${m:-?}), so the table is RED against it" $r
-mutof '/#M:phys/s/phys(FNR, l)/0/' "$T/mut-nophys.sh"; mutof '/#M:joined/s/joined()/0/' "$T/mut-nojoin.sh"
+# The mutants must be VALID awk on every awk: a bare `0` statement is a syntax error in BSD awk (rc 2, which the `-ne 1` / `-eq 1` tests below read as "caught" or "missed" by accident) and a silent no-op in gawk/mawk (rc 1, the CI result).
+# nophys: a comment-modelling lint (a continuation group holding a # is skipped in BOTH forms): the shapes that hide a call behind a comment/continuation must go unseen.
+mutof '/#M:phys/s|phys(FNR, l)|hs = (l ~ /#/) + (cont ? hs : 0); phys(FNR, hs ? "" : l)|' "$T/mut-nophys0.sh"
+sed '/#M:joinedscan/s|found(suf)|(hs ? "" : found(suf))|' "$T/mut-nophys0.sh" > "$T/mut-nophys.sh"
+mutof '/#M:joined/s/joined()/nr += 0/' "$T/mut-nojoin.sh"
 mp=0; for b in "${CSHAPES[@]}"; do mkroot; printf "#!/bin/bash\n$b\n" > "$T/r/scripts/cs.sh"; bash "$T/mut-nophys.sh" --root "$T/r" > /dev/null 2>&1; [[ $? -eq 1 ]] || mp=$((mp+1)); done
-if [[ $mp -ge 1 ]]; then r=0; else r=1; fi; check "mutation: scanning only the joined form misses comment shapes ($mp of ${#CSHAPES[@]} missed), so the table is RED against it" $r
+if [[ $mp -ge 1 ]]; then r=0; else r=1; fi; check "mutation: modelling comments (a continuation group holding a # skipped) misses comment shapes ($mp of ${#CSHAPES[@]} missed), so the table is RED against it" $r
 mkroot; printf '#!/bin/bash\ngitlea\\\nks detect\n' > "$T/r/scripts/sp.sh"; bash "$T/mut-nojoin.sh" --root "$T/r" > /dev/null 2>&1
 if [[ $? -eq 1 ]]; then r=1; else r=0; fi; check "mutation: scanning only physical lines misses the split name (rc 0), so the split case above is RED against it" $r
 if [[ "$(id -u)" == 0 ]]; then echo "note: root reads everything; unreadable-file cases pass vacuously" >&2; fi
