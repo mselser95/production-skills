@@ -9,7 +9,7 @@
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 H="$here/scripts/pinned-tool.sh"; L="$here/scripts/pinned-tool-lint.sh"
-T="$(mktemp -d "${TMPDIR:-/tmp}/ptl.XXXXXX")"
+_td="${TMPDIR:-/tmp}"; T="$(mktemp -d "${_td%/}/ptl.XXXXXX")"
 # the selftest's own stderr is held in a file and replayed at exit, so a case can assert no tool errored quietly (BSD `head -c 0` did)
 exec 3>&2 2> "$T/selferr"; flush() { cat "$T/selferr" >&3 2>/dev/null; : > "$T/selferr"; }
 trap 'flush; rm -rf "$T"' EXIT

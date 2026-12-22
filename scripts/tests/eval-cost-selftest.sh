@@ -7,7 +7,7 @@
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 E="$here/../../benchmarks/eval"
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/eval-cost-st.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
+_td="${TMPDIR:-/tmp}"; tmp="$(mktemp -d "${_td%/}/eval-cost-st.XXXXXX")"; trap 'rm -rf "$tmp"' EXIT
 ok=0 failed=0
 pass() { ok=$((ok + 1)); echo "ok   $1"; }
 fail() { failed=$((failed + 1)); echo "FAIL $1: $(printf '%s' "${2:-}" | tail -n 3 | cut -c1-200)"; }

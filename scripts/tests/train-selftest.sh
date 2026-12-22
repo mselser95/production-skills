@@ -153,7 +153,7 @@ cleanrun
 # ---- 5: mutation -- the dedupe step skipped must turn case 1 RED
 mutscripts() { rm -rf "$tmp/mut"; mkdir -p "$tmp/mut"; cp "$trusted"/* "$tmp/mut/"; } # a copy of the trusted dir to mutate
 mutscripts
-sed 's|^  has scripts/registry-dedupe.py \|\| return 0$|  return 0|' "$script" > "$tmp/mut/train.sh"
+sed 's#^  has scripts/registry-dedupe.py || return 0$#  return 0#' "$script" > "$tmp/mut/train.sh"
 if cmp -s "$script" "$tmp/mut/train.sh"; then fail "5: the mutation did not change train.sh (the dedupe guard line moved)"; else
   out="$(run "$tmp/mut/train.sh" "$tmp/m1.tsv")"; rc=$?
   [[ $rc -ne 0 && "$out" == *"duplicate rows"* ]] && pass || fail "5: train.sh without the dedupe step still passes case 1: rc=$rc"
