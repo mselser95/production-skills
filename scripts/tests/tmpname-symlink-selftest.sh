@@ -189,20 +189,20 @@ t_lint_dir() {
 mkdir -p "$T/bin-hang"
 cat >"$T/bin-hang/gh" <<'GH'
 #!/usr/bin/env bash
-sleep 3
+sleep 10
+: > "$GHDONE"
 GH
 chmod +x "$T/bin-hang/gh"
 t_ci_other_term() {
-  local W=$T/cio pid rc t0 t1
+  local W=$T/cio pid rc
   rm -rf "$W"; mkdir -p "$W"; mkdir -m 700 "$W/cache"
-  ( exec env CI_STATUS_CACHE_DIR="$W/cache" CI_STATUS_REPO=o/r CI_STATUS_TTL=60 PATH="$T/bin-hang:$ORIG_PATH" bash "$cis" conclusion aaaaaaaa >/dev/null 2>&1 ) &
+  ( exec env GHDONE="$W/ghdone" CI_STATUS_CACHE_DIR="$W/cache" CI_STATUS_REPO=o/r CI_STATUS_TTL=60 PATH="$T/bin-hang:$ORIG_PATH" bash "$cis" conclusion aaaaaaaa >/dev/null 2>&1 ) &
   pid=$!
   sleep 0.7
-  t0=$(date +%s)
   kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; rc=$?
-  t1=$(date +%s)
   eq "ci-status conclusion TERM: exits 143 like the original (default disposition)" "$rc" 143
-  if [ $((t1 - t0)) -lt 1 ]; then ok "ci-status conclusion TERM: exits promptly while gh sleeps (not held by a file-scope trap)"; else bad "ci-status conclusion TERM: took $((t1 - t0))s"; fi
+  # outcome, not elapsed time: the exit returned while the slow gh (10 s) had not finished, so TERM was not held until gh completed
+  if [ ! -e "$W/ghdone" ]; then ok "ci-status conclusion TERM: exits while gh is still running (not held by a file-scope trap)"; else bad "ci-status conclusion TERM: the exit waited for gh to finish"; fi
 }
 
 t_ci; t_lint; t_ci_term; t_ci_other_term; t_lint_term; t_lint_dir
