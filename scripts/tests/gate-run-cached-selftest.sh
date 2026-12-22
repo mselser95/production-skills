@@ -998,7 +998,7 @@ t_signal_noperl() { # no perl: the gate keeps INT ignored, so an INT to the wrap
   sig_run noperl INT TERM && sig_run noperl TERM TERM
 }
 t_signal_grace() { # no perl AND no sleep on PATH (limited_path leaves sleep out on purpose): the 2 s grace between TERM and KILL still holds
-  local a t0 t1 lo hi
+  local a t0 t1 lo
   sigscripts; limited_path "$C/noperl" perl; ln -s "$C/bin/rec.sh" "$C/noperl/"
   [ -z "$(PATH="$C/noperl" "$BASH_BIN" -c 'command -v sleep')" ] || fail "the trimmed PATH has a sleep: this case would prove nothing"
   : > "$C/slow"; sig_run noperl TERM TERM   # a gate whose TERM trap takes ~1 s still gets to write its record
@@ -1006,8 +1006,10 @@ t_signal_grace() { # no perl AND no sleep on PATH (limited_path leaves sleep out
   t0=${EPOCHREALTIME:-}; [ -n "$t0" ] || t0=$SECONDS
   sig_run noperl TERM ""   # a gate that ignores TERM is KILLed, and the wrapper still exits
   t1=${EPOCHREALTIME:-}; [ -n "$t1" ] || t1=$SECONDS
-  if [ -n "${EPOCHREALTIME:-}" ]; then a=$(( (${t1/./} - ${t0/./}) / 1000 )); lo=1500; hi=6000; else a=$(( (t1 - t0) * 1000 )); lo=1000; hi=7000; fi
-  if [ "$a" -ge "$lo" ] && [ "$a" -le "$hi" ]; then :; else fail "a gate that ignores TERM was waited for ${a} ms, want $lo..$hi (the grace is 2 s, then KILL)"; fi
+  if [ -n "${EPOCHREALTIME:-}" ]; then a=$(( (${t1/./} - ${t0/./}) / 1000 )); lo=1500; else a=$(( (t1 - t0) * 1000 )); lo=1000; fi
+  # PROPERTY: the grace was honoured (the wrapper waited before it KILLed), not skipped. A LOWER bound only: a loaded machine makes it slower, never
+  # faster. That the KILL then came is sig_run's: the wrapper exited with the TERM rc and the gate is gone.
+  if [ "$a" -ge "$lo" ]; then :; else fail "a gate that ignores TERM was waited for ${a} ms, want at least $lo (the grace is 2 s, then KILL)"; fi
   [ -z "$FAILS" ]
 }
 t_signal_badsleep() { # a `sleep` that exists but fails at once (busybox without fractions): the grace is on elapsed time, not on a count of sleeps
@@ -1018,7 +1020,8 @@ t_signal_badsleep() { # a `sleep` that exists but fails at once (busybox without
   t0=$SECONDS
   sig_run noperl TERM ""
   t1=$SECONDS; a=$(( (t1 - t0) * 1000 ))
-  if [ "$a" -ge 1000 ] && [ "$a" -le 7000 ]; then :; else fail "a gate that ignores TERM was waited for about ${a} ms (whole seconds), want 1000..7000: the grace must not depend on sleep"; fi
+  # lower bound only (the grace is on elapsed time and was honoured even with a failing sleep); no upper bound on speed
+  if [ "$a" -ge 1000 ]; then :; else fail "a gate that ignores TERM was waited for about ${a} ms (whole seconds), want at least 1000: the grace must not depend on sleep"; fi
   [ -z "$FAILS" ]
 }
 t_relay_int() { # a terminal's Ctrl-C goes to the whole foreground group: the gate AND a child it started both receive INT (they would not if the gate kept the INT ignored of a background job)

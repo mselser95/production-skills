@@ -244,18 +244,24 @@ echo "done7=${POOL_DONE[7]:-no} done17=${POOL_DONE[17]:-no} running=$POOL_RUNNIN
 kill -KILL "${POOL_PID[7]}" 2>/dev/null; wait 2>/dev/null
 # no-verdict observations: killed by a signal / exited without a verdict / still alive
 POOL_DONE=(); POOL_NEXT=3; POOL_RUNNING=3
-sleep 60 & POOL_PID[0]=$!; kill -KILL "$!"; sleep 0.3
-( exit 0 ) & POOL_PID[1]=$!; sleep 0.3
+# a bounded wait on the condition (the worker is reaped), never a fixed sleep standing in for the reap
+reaped() { local n=0; while kill -0 "$1" 2>/dev/null; do n=$((n+1)); (( n < 300 )) || { echo "NOT-REAPED $1"; return 1; }; sleep 0.1; done; }
+sleep 60 & POOL_PID[0]=$!; kill -KILL "$!"; reaped "${POOL_PID[0]}"
+( exit 0 ) & POOL_PID[1]=$!; reaped "${POOL_PID[1]}"
 sleep 60 & POOL_PID[2]=$!
 POOL_T0[0]=0; POOL_T0[1]=0; POOL_T0[2]=0
 pool_gone 0; pool_gone 1; pool_gone 2
 kill -KILL "${POOL_PID[2]}" 2>/dev/null
 printf 'W0=%s\nW1=%s\nW2=%s\n' "${POOL_WHY[0]}" "${POOL_WHY[1]}" "${POOL_WHY[2]}"
-# the wait is validated: 0, text and anything over 1 fall back to one second; a small positive number is honoured
+# the wait is validated: 0, text and anything over 1 fall back to one second; a small positive number is honoured.
+# The property is WHICH timeout pool_event hands to its read (recorded by a shim over the builtin), not how fast it returned: a loaded machine
+# only makes it slower. The elapsed time keeps its LOWER bound only (the wait really happened: a fallback is not a spin).
 now_ms() { date +%s%N | cut -c1-13; }
+read() { if [[ "${1:-}" == -r && "${2:-}" == -t ]]; then printf '%s\n' "$3" >> "$D/readt.log"; fi; builtin read "$@"; }
 for v in 0 abc 5 0.2; do
-  POOL_WAKE_T=$v; t0=$(now_ms); pool_event; t1=$(now_ms); echo "T[$v]=$((t1 - t0))"
+  POOL_WAKE_T=$v; : > "$D/readt.log"; t0=$(now_ms); pool_event; t1=$(now_ms); echo "T[$v]=$((t1 - t0)) A[$v]=$(head -n1 "$D/readt.log")"
 done
+unset -f read
 unset POOL_WAKE_T
 # PID REUSE: worker 3's pid is now held by a stranger with another start identity (the reader is faked): the worker is GONE, nothing is signalled
 POOL_DONE=(); POOL_NEXT=4; POOL_RUNNING=1; POOL_PID=(); POOL_ID=()
@@ -276,8 +282,10 @@ DRV
   check "no verdict: a worker that merely exited says no signal was observed (never 'killed')" "yes yes" "$(has "$o" 'still alive: no, wait status: 0, no signal observed') $(has "$o" 'ran ')"
   check "no verdict: a worker still alive says so and claims no signal" "yes yes" "$(has "$o" 'W2=pid') $(has "$o" 'still alive: yes, wait status: not reaped, no signal observed')"
   check "no verdict: the message never says 'killed' without a signal" "0" "$(printf '%s\n' "$o" | grep '^W1=' | grep -c killed)"
-  ms() { printf '%s\n' "$o" | sed -n "s/^T\\[$1\\]=//p"; }
-  check "wake wait: POOL_WAKE_T=0, abc and 5 fall back to one second (not a spin); 0.2 is honoured" "yes yes yes yes" "$([ "$(ms 0)" -ge 800 ] && echo yes || echo no) $([ "$(ms abc)" -ge 800 ] && echo yes || echo no) $([ "$(ms 5)" -ge 800 ] && [ "$(ms 5)" -lt 1900 ] && echo yes || echo no) $([ "$(ms 0.2)" -lt 700 ] && echo yes || echo no)"
+  ms() { printf '%s\n' "$o" | sed -n "s/^T\\[$1\\]=\\([0-9]*\\) .*/\\1/p"; }
+  at() { printf '%s\n' "$o" | sed -n "s/^T\\[$1\\]=[0-9]* A\\[$1\\]=//p"; }
+  check "wake wait: POOL_WAKE_T=0, abc and 5 hand the read one second (not a spin); 0.2 is honoured" "1 1 1 0.2" "$(at 0) $(at abc) $(at 5) $(at 0.2)"
+  check "wake wait: the one-second fallbacks really waited (lower bound only; no upper bound on speed)" "yes yes yes" "$([ "$(ms 0)" -ge 800 ] && echo yes || echo no) $([ "$(ms abc)" -ge 800 ] && echo yes || echo no) $([ "$(ms 5)" -ge 800 ] && echo yes || echo no)"
   check "pid reuse: a pid held by another start identity is GONE and the stranger is NOT signalled" "done3=1 stranger_alive=yes" "$(printf '%s\n' "$o" | sed -n 's/^REUSE \(done3=[^ ]* stranger_alive=[^ ]*\).*/\1/p')"
   check "pid reuse: the no-verdict text says the pid is held by another process" "yes" "$(has "$o" 'the pid is now held by another process')"
   check "pid reuse: the SAME identity keeps an alive worker alive" "SAME done3=no" "$(printf '%s\n' "$o" | grep '^SAME')"
