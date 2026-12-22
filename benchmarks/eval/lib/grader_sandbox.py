@@ -13,9 +13,10 @@ else (argv prefix, tmpdir, homedir). macOS: [sandbox-exec, -f, profile], the pro
 the cells use. Linux: [python3, -I, -B, lib/landlock_exec.py, ...grants, --], Landlock + a seccomp no-network filter,
 unprivileged (no root, no user namespace: a default container refuses those). Same traps on both: a setsid child that
 outlives the step, a rewrite of the fixture, a write outside the scratch; both give the step no network of its own (macOS: `--no-network`: `(deny network*)`, default-deny mach-lookup, lsopen and open/osascript exec denied; Linux: seccomp + Landlock).
-MEMORY CAP: Linux, two limits of the same size (MAX_AS_MB, default 16384, env EVAL_GRADER_MAX_AS_MB overrides): RLIMIT_AS PER PROCESS (each forked child may
-map that much) and an AGGREGATE cap over the step and all its descendants (summed proportional set size, polled every 50 ms by the helper that stays as the
-step's parent; no cgroup; kills the tree when exceeded, and kills any leftover descendant when the step ends). See lib/landlock_exec.py for the exact bounds.
+MEMORY AND PROCESS BOUNDS (Linux, lib/landlock_exec.py): RLIMIT_AS PER PROCESS (MAX_AS_MB, default 16384, env EVAL_GRADER_MAX_AS_MB; each forked child may map
+that much) and RLIMIT_NPROC = this uid's tasks + MAX_PROCS (default 512, env EVAL_GRADER_MAX_PROCS; PER UID, not per step). So the worst case is about
+MAX_PROCS x MAX_AS_MB of address space; AGGREGATE memory is NOT enforced in userspace (a cgroup v2 memory.max on the step is the follow-up, needs a delegated
+hierarchy). The step stays in the process group the grader started; every grader stops a step through kill_step / run_step below (killpg on the group).
 macOS CANNOT: setrlimit(RLIMIT_AS/RLIMIT_DATA) fails EINVAL there (measured on 27.3: 'current limit exceeds maximum limit', even soft=hard=1GiB,
 and RLIMIT_RSS is not enforced), so macOS runs UNCAPPED and says so with a WARNING on stderr once per process. Used by prod-ops (EVAL_OPS_SANDBOX) and prod-implement (EVAL_IMPL_SANDBOX).
 """
@@ -30,6 +31,14 @@ _warned = []
 def max_as_bytes():
     v = os.environ.get("EVAL_GRADER_MAX_AS_MB")
     return (int(v) if v and v.isdigit() and int(v) > 0 else MAX_AS_MB) << 20
+
+
+MAX_PROCS = 512
+
+
+def max_procs():
+    v = os.environ.get("EVAL_GRADER_MAX_PROCS")
+    return int(v) if v and v.isdigit() and int(v) > 0 else MAX_PROCS
 
 
 def sandbox_python():
@@ -81,7 +90,7 @@ def _linux_prefix(d, wd, env_var, env, allow_read, deny_read, protect, tag):
     for v in dirs.values():
         os.mkdir(v)
     py = sandbox_python()
-    args = ["python3", "-I", "-B", os.path.join(LIB, "landlock_exec.py"), "--max-as", str(max_as_bytes()), "--max-total", str(max_as_bytes()), "--rw", wd] + [x for v in dirs.values() for x in ("--rw", v)]
+    args = ["python3", "-I", "-B", os.path.join(LIB, "landlock_exec.py"), "--max-as", str(max_as_bytes()), "--max-procs", str(max_procs()), "--rw", wd] + [x for v in dirs.values() for x in ("--rw", v)]
     for p in list(allow_read) + [os.path.dirname(py), os.path.realpath(sys.base_prefix)]:
         args += ["--ro", p]
     for p in list(deny_read) + list(protect):
@@ -97,8 +106,8 @@ def _linux_prefix(d, wd, env_var, env, allow_read, deny_read, protect, tag):
 
 def kill_step(p, grace=2.0):
     """THE one way a grader stops a confined step on a timeout, a fault or the end of its run (p: a Popen started with start_new_session=True).
-    SIGTERM to the step first (on Linux that is the landlock_exec.py supervisor: its handler kills the whole descendant tree, setsid ones
-    included), wait up to `grace` s, then SIGKILL the whole process group the grader started (the supervised step stays in it) and reap."""
+    SIGTERM to the step first, wait up to `grace` s, then SIGKILL the whole process group the grader started (the step and its non-setsid
+    descendants are in it; a setsid child is confined but not reached) and reap."""
     import signal
     if p.poll() is None:
         try:
@@ -117,8 +126,7 @@ def kill_step(p, grace=2.0):
 
 
 def run_step(cmd, timeout, **kw):
-    """subprocess.run(cmd, capture_output, text, timeout) for a confined step, with the timeout going through kill_step: the step and every
-    descendant are gone when TimeoutExpired is raised (subprocess.run would kill only the direct child). kw: cwd, env, text (default True)."""
+    """subprocess.run(cmd, capture_output, text, timeout) for a confined step, with the timeout going through kill_step: the step and its group are gone when TimeoutExpired is raised (subprocess.run would kill only the direct child). kw: cwd, env, text (default True)."""
     p = subprocess.Popen(cmd, stdout=kw.pop("stdout", subprocess.PIPE), stderr=kw.pop("stderr", subprocess.PIPE), start_new_session=True, text=kw.pop("text", True), **kw)
     try:
         out, err = p.communicate(timeout=timeout)

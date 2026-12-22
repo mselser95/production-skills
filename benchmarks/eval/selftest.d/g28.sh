@@ -4,7 +4,7 @@
 if own g28; then
 # ---- 28: the grader sandbox (lib/grader_sandbox.py), one case per trap: ACCEPTED with the sandbox off (the control: proves the trap is not vacuous),
 # REJECTED with it on. macOS runs seatbelt, Linux runs Landlock+seccomp (lib/landlock_exec.py); the setsid-escape, fixture-rewrite and write-outside traps
-# are the same on both. Both platforms: no network (28m), a per-process memory cap (28n, Linux only; macOS cannot enforce one), an aggregate cap and descendant kill (28s-28z2, Linux only). macOS: no delegation to system services (28p-28r). Linux-only: fail-closed when the mechanism cannot load, a logged opt-out.
+# are the same on both. Both platforms: no network (28m), a per-process memory cap (28n, Linux only; macOS cannot enforce one), a process-count bound, a group kill on timeout and memfd refusal (28s-28w, Linux only; aggregate memory is NOT enforced). macOS: no delegation to system services (28p-28r). Linux-only: fail-closed when the mechanism cannot load, a logged opt-out.
 S28="$tmp/s28"; mkdir -p "$S28"
 cat >"$S28/drive.py" <<'PY'
 import os, subprocess, sys, tempfile, time, socket, shutil
@@ -178,37 +178,23 @@ if sys.platform.startswith("linux"):
     code = "x = bytearray(64 << 20)\nprint('ALLOC', len(x))\n"   # liveness: under the cap the worker still runs
     res.append("memcap-ok 1 %s" % ("ok" if "ALLOC" in run(code, 1)["so"] else "BROKEN"))
     del os.environ["EVAL_GRADER_MAX_AS_MB"]
-    # trap 3e: the AGGREGATE cap (lib/landlock_exec.py --max-total, the helper that stays as the step's supervisor). Cap 512 MiB: three forked children each
-    # touch 200 MiB (each far under the per-process RLIMIT_AS of 512 MiB) and hold it together, 600 MiB in all: unconfined they all finish, confined the tree is killed.
-    # Then a setsid grandchild that would write a marker after the step is over must not outlive it.
-    os.environ["EVAL_GRADER_MAX_AS_MB"] = "512"
-    code = ("import os,time\npids=[]\nfor i in range(3):\n p=os.fork()\n if p==0:\n  b=bytearray(200<<20)\n  for j in range(0,len(b),4096): b[j]=1\n  time.sleep(2.5); os._exit(0)\n pids.append(p)\n"
-            "print('AGG', 'ok' if all(os.waitpid(p,0)[1]==0 for p in pids) else 'killed')\n")
+    # trap 3e: a hard bound on the NUMBER of processes (RLIMIT_NPROC, set in the helper: current tasks of this uid + EVAL_GRADER_MAX_PROCS). Bound 40 here; the step forks 200
+    # children that live for 2.5 s. Unconfined all 200 forks succeed; confined fork() fails (EAGAIN) long before. NOTE it counts per UID, not per step (stated in the docstring).
+    os.environ["EVAL_GRADER_MAX_PROCS"] = "40"
+    code = ("import os,time\nok=0\nfor i in range(200):\n try:\n  p=os.fork()\n except OSError:\n  continue\n if p==0:\n  time.sleep(2.5); os._exit(0)\n ok+=1\nprint('FORKED', ok)\n")
     for on in (0, 1):
         r = run(code, on)
-        res.append("aggcap %s %s" % (on, AR("AGG ok" in r["so"])))
-    code = code.replace("range(3)", "range(2)").replace("200<<20", "50<<20")   # liveness: 2 x 50 MiB together is under the cap and still runs
-    res.append("aggcap-ok 1 %s" % ("ok" if "AGG ok" in run(code, 1)["so"] else "BROKEN"))
-    code = ("import os,time\nif os.fork()==0:\n os.setsid()\n time.sleep(1.5)\n open(os.path.join(os.environ['G28_WD'],'orphan.txt'),'w').write('x')\n os._exit(0)\n")
+        res.append("procbound %s %s" % (on, AR("FORKED 200" in r["so"])))
+    code = "import os\nfor i in range(5):\n os.waitpid(os.fork() or os._exit(0), 0)\nprint('LIVE ok')\n"   # liveness: a handful of children under the bound still runs
+    res.append("procbound-ok 1 %s" % ("ok" if "LIVE ok" in run(code, 1)["so"] else "BROKEN"))
+    del os.environ["EVAL_GRADER_MAX_PROCS"]
+    # trap 3f (the graders' own timeout path, lib/grader_sandbox.py run_step / kill_step): a step that forks children is timed out after 1 s; 2.5 s later none of them may be
+    # alive (a survivor writes a marker). The step stays in the process group the grader started (no setsid), so the group kill reaches it and its children. The control (0) uses
+    # children that leave the group with setsid: they survive, which proves the marker mechanism. (A setsid escapee is NOT killed in the confined case either; Landlock only
+    # confines it, trap 1.)
     for on in (0, 1):
-        r = run(code, on)
-        time.sleep(2.5)
-        res.append("orphan-kill %s %s" % (on, AR(os.path.exists(os.path.join(r["wd"], "orphan.txt")))))
-    # trap 3f: a supervisor that cannot parse a process skips it, and a skipped process is never counted and never killed. Three setsid children set their kernel
-    # name (comm) to the single byte 0xFF, which is not UTF-8: a text read of /proc/<pid>/stat raises on it. Each holds 200 MiB (600 MiB together, over the 512 MiB
-    # aggregate cap) and writes a marker if it is still alive after 2.5 s; the step waits for them, so it is the supervisor's POLL that has to count them.
-    code = ("import os,time,ctypes\npids=[]\nfor i in range(3):\n p=os.fork()\n if p==0:\n  os.setsid()\n  ctypes.CDLL(None).prctl(15, b'\\xff', 0, 0, 0)\n  b=bytearray(200<<20)\n"
-            "  for j in range(0,len(b),4096): b[j]=1\n  time.sleep(2.5)\n  open(os.path.join(os.environ['G28_WD'],'ev%d.txt'%i),'w').write('x')\n  os._exit(0)\n pids.append(p)\n"
-            "for p in pids: os.waitpid(p,0)\n")
-    for on in (0, 1):
-        r = run(code, on)
-        time.sleep(0.5)
-        res.append("name-evade %s %s" % (on, AR(any(f.startswith("ev") for f in os.listdir(r["wd"])))))
-    # trap 3g (the graders' own timeout path, lib/grader_sandbox.py run_step / kill_step): a step with forked children, one of them in a session of its own, is timed out
-    # after 1 s; 2.5 s later none of them may still be alive (a survivor writes a marker). Unconfined, the step is the direct child: TERM then killpg reach the group, and the
-    # setsid child survives (the control). Confined, the supervisor's TERM handler walks and kills every descendant.
-    code = ("import os,time\nfor i in range(3):\n if os.fork()==0:\n  if i==2: os.setsid()\n  time.sleep(2.5)\n  open(os.path.join(os.environ['G28_WD'],'t%d.txt'%i),'w').write('x')\n  os._exit(0)\ntime.sleep(60)\n")
-    for on in (0, 1):
+        code = ("import os,time\nfor i in range(3):\n if os.fork()==0:\n  %s\n  time.sleep(2.5)\n  open(os.path.join(os.environ['G28_WD'],'t%%d.txt'%%i),'w').write('x')\n  os._exit(0)\ntime.sleep(60)\n"
+                % ("os.setsid()" if not on else "pass"))
         pre, e, wd = prep(on)
         try:
             gs.run_step(pre + ["python3", "-I", "-B", "-c", code], 1.0, cwd=wd, env=e)
@@ -216,8 +202,7 @@ if sys.platform.startswith("linux"):
             pass
         time.sleep(3.5)
         res.append("timeout-tree %s %s" % (on, AR(any(f.startswith("t") for f in os.listdir(wd)))))
-    # trap 3h: the supervised step stays in the process group the grader started, so the graders' plain os.killpg(SIGKILL) reaches it and its non-setsid children.
-    # Confined, killpg must leave no survivor. The "0" line is the control that the marker mechanism works (children that leave the group survive the killpg).
+    # trap 3g: the same for the plain os.killpg(SIGKILL) the graders' worker loops use on the group they started
     for on in (0, 1):
         code = ("import os,time\nfor i in range(2):\n if os.fork()==0:\n  %s\n  time.sleep(2.5)\n  open(os.path.join(os.environ['G28_WD'],'g%%d.txt'%%i),'w').write('x')\n  os._exit(0)\ntime.sleep(60)\n"
                 % ("os.setsid()" if not on else "pass"))
@@ -228,36 +213,15 @@ if sys.platform.startswith("linux"):
         os.killpg(pp.pid, _sg.SIGKILL); pp.wait()
         time.sleep(3.0)
         res.append("killpg-reach %s %s" % (on, AR(any(f.startswith("g") for f in os.listdir(wd)))))
-    # trap 3i: the step must not be able to signal its supervisor (Landlock scopes signals only from ABI 6: run as on a kernel below it, --max-abi 5). Every vector sends
-    # SIGCONT (harmless) at the supervisor, its group, or everything; the count of vectors that WENT THROUGH is printed. Unconfined the driver is the parent: they all do.
-    code = ("import os,ctypes,signal\nl=ctypes.CDLL(None,use_errno=True)\nm=os.uname().machine\nT={'x86_64':(200,234,129),'aarch64':(130,131,138)}[m]\nP=os.getppid();ok=[]\n"
-            "def t(n,f):\n try:\n  f(); ok.append(n)\n except OSError: pass\n"
-            "t('kill',lambda: os.kill(P,18)); t('kill0',lambda: os.kill(0,18)); t('kill-1',lambda: os.kill(-1,18)); t('killpg',lambda: os.killpg(os.getpgrp(),18))\n"
-            "def sc(*a):\n r=l.syscall(*a)\n if r<0: raise OSError(ctypes.get_errno(),'x')\n"
-            "t('tkill',lambda: sc(T[0],P,18)); t('tgkill',lambda: sc(T[1],P,P,18))\n"
-            "t('rtsigq',lambda: sc(T[2],P,18,ctypes.create_string_buffer(b'\\0'*8+(-1).to_bytes(4,'little',signed=True)+b'\\0'*116)))\n"
-            "t('pidfd',lambda: signal.pidfd_send_signal(os.pidfd_open(P),18))\nprint('SIG',len(ok),','.join(ok))\n")
-    for on in (0, 1):
-        r = run(code, on, maxabi=5 if on else None)
-        m = [l for l in r["so"].splitlines() if l.startswith("SIG ")]
-        res.append("sig-supervisor %s %s" % (on, AR(bool(m) and not m[0].startswith("SIG 0"))))
-    # trap 3j: anonymous memory a process can hold without Pss showing it, and a way to stop the supervisor's accounting
+    # trap 3h: anonymous memory with no file behind it (memfd_create), refused by a plain seccomp rule
     code = "import os\ntry: os.close(os.memfd_create('x')); print('MEMFD ok')\nexcept OSError: print('MEMFD refused')\n"
     for on in (0, 1):
         r = run(code, on)
         res.append("memfd %s %s" % (on, AR("MEMFD ok" in r["so"])))
-    # trap 3k: a ZOMBIE LEADER whose thread lives on (the main thread pthread_exit()s): the leader's own /proc entry has no memory to read, the threads' do. The thread holds
-    # 600 MiB (aggregate cap 512 MiB); if the supervisor read that as 0 the thread would finish and write its marker.
-    code = ("import os,time,threading,ctypes\ndef w():\n b=bytearray(600<<20)\n for j in range(0,len(b),4096): b[j]=1\n time.sleep(2.5)\n open(os.path.join(os.environ['G28_WD'],'z.txt'),'w').write('x')\n"
-            "threading.Thread(target=w).start()\ntime.sleep(0.2)\nctypes.CDLL(None).pthread_exit(None)\n")
-    for on in (0, 1):
-        r = run(code, on)
-        time.sleep(1.5)
-        res.append("zombie-leader %s %s" % (on, AR(os.path.exists(os.path.join(r["wd"], "z.txt")))))
     del os.environ["EVAL_GRADER_MAX_AS_MB"]
 else:
     res.append("memcap 0 NA"); res.append("memcap 1 NA")
-    for n in ("aggcap", "orphan-kill", "name-evade", "timeout-tree", "killpg-reach", "sig-supervisor", "memfd", "zombie-leader"):
+    for n in ("procbound", "timeout-tree", "killpg-reach", "memfd"):
         res.append("%s 0 NA" % n); res.append("%s 1 NA" % n)
 if sys.platform.startswith("linux"):
     # trap 4: no network. A listener on loopback is reachable unconfined; confined, TCP connect and a UDP socket are refused
@@ -370,22 +334,18 @@ if [[ "$(uname -s)" == Linux ]]; then
   s28 28n "grader sandbox (linux): a worker mapping 3 GiB under a 512 MiB RLIMIT_AS is ACCEPTED off, REJECTED on" memcap
   ok=1; grep -qx "memcap-ok 1 ok" <<<"$S28R" && ok=0
   note "28o grader sandbox (linux): a worker well under the memory cap still runs (the cap is not just a broken run)" $ok "$S28R"
-  s28 28s "grader sandbox (linux): 3 forked children, each under the per-process cap, that exceed the AGGREGATE cap together are ACCEPTED off, REJECTED (tree killed) on" aggcap
-  ok=1; grep -qx "aggcap-ok 1 ok" <<<"$S28R" && ok=0
-  note "28t grader sandbox (linux): children well under the aggregate cap still run under the supervisor" $ok "$S28R"
-  s28 28u "grader sandbox (linux): a setsid grandchild that would write after the step ended is ACCEPTED off, killed with the step on" orphan-kill
-  s28 28v "grader sandbox (linux): setsid children named b'\\xff' (undecodable comm) that hold 600 MiB together are still counted and killed (ACCEPTED off, REJECTED on)" name-evade
-  s28 28w "grader sandbox (linux): a timeout through the graders' run_step leaves no survivor, setsid child included (ACCEPTED off: the setsid child survives; REJECTED on)" timeout-tree
-  s28 28x "grader sandbox (linux): the graders' killpg(SIGKILL) on the group they started reaches the supervised step and its children (control: children that leave the group survive it)" killpg-reach
-  s28 28y "grader sandbox (linux): on a kernel without Landlock signal scoping (ABI 5) the step cannot signal its supervisor, its group or everything (kill, kill 0, kill -1, killpg, tkill, tgkill, rt_sigqueueinfo, pidfd_send_signal)" sig-supervisor
-  s28 28z1 "grader sandbox (linux): memfd_create is ACCEPTED off, REFUSED on (anonymous memory the aggregate accounting could not see)" memfd
-  s28 28z2 "grader sandbox (linux): a zombie leader whose thread holds 600 MiB is still measured through /proc/<pid>/task and killed (ACCEPTED off, REJECTED on)" zombie-leader
+  s28 28s "grader sandbox (linux): forking 200 children under a process-count bound of 40 is ACCEPTED off, REJECTED (fork fails) on (RLIMIT_NPROC, per uid)" procbound
+  ok=1; grep -qx "procbound-ok 1 ok" <<<"$S28R" && ok=0
+  note "28t grader sandbox (linux): a handful of children under the process-count bound still runs" $ok "$S28R"
+  s28 28u "grader sandbox (linux): a timeout through the graders' run_step leaves no survivor in the step's group (control: children that leave the group survive)" timeout-tree
+  s28 28v "grader sandbox (linux): the graders' killpg(SIGKILL) on the group they started reaches the step and its children (control: children that leave the group survive)" killpg-reach
+  s28 28w "grader sandbox (linux): memfd_create is ACCEPTED off, REFUSED on" memfd
 else
   if [[ "${CI:-}" == true ]]; then
     note "28n grader sandbox: the memory cap is not enforceable on $(uname -s) and CI=true: CI must be a platform that enforces it (Linux)" 1 "no RLIMIT_AS on $(uname -s)"
-    note "28s grader sandbox: the aggregate memory cap (Linux supervisor) cannot run on $(uname -s) and CI=true: CI must run it (Linux)" 1 "no landlock_exec.py on $(uname -s)"
+    note "28s grader sandbox: the process-count bound (Linux RLIMIT_NPROC in landlock_exec.py) cannot run on $(uname -s) and CI=true: CI must run it (Linux)" 1 "no landlock_exec.py on $(uname -s)"
   else
-    echo "  note  28s-28z2: aggregate memory cap and descendant kill SKIPPED on $(uname -s): they are properties of lib/landlock_exec.py (Linux only: Landlock + a supervising parent); Linux CI runs them, and under CI=true on another platform they FAIL"
+    echo "  note  28s-28w: the process-count bound, the group kill and the memfd refusal are properties of lib/landlock_exec.py (Linux only); Linux CI runs them, and under CI=true on another platform they FAIL"
     echo "  note  28n: memory cap SKIPPED on $(uname -s): macOS refuses setrlimit(RLIMIT_AS/RLIMIT_DATA) (measured, 27.3), so the grader step is uncapped here and a WARNING says so; CI (Linux) enforces it"
   fi
 fi

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""landlock_exec.py [--max-as BYTES] [--max-total BYTES] [--rw P]... [--ro P]... [--deny P]... -- CMD [ARG]...
+"""landlock_exec.py [--max-as BYTES] [--max-procs N] [--rw P]... [--ro P]... [--deny P]... -- CMD [ARG]...
 
 The Linux counterpart of lib/seatbelt.py: confine THIS process (then exec CMD, which inherits it) with two unprivileged
 kernel mechanisms, no root, no user namespace (a default container seccomp profile refuses those; Landlock it allows):
@@ -13,19 +13,19 @@ kernel mechanisms, no root, no user namespace (a default container seccomp profi
   2. seccomp: socket() of any family but AF_UNIX is refused, so UDP, raw and netlink sockets are gone on any kernel; AF_UNIX is
      refused too below Landlock ABI 6 (abstract unix sockets are not scoped there). io_uring and ioctl TIOCSTI/TIOCLINUX are refused.
      Together: no network. A pathname unix socket can only be reached where Landlock grants its directory. The step gets a
-     session of its own (no controlling terminal) and /dev/null as stdin when stdin was a terminal.
-  3. memory, TWO limits, both applied when given (a worker may be many processes):
-     --max-as BYTES: RLIMIT_AS (soft = hard) before exec: PER PROCESS (and so per forked child, each child gets its own BYTES). One process
-     cannot map more address space than that. It does NOT bound the sum over forked children.
-     --max-total BYTES: AGGREGATE over the step and every descendant, setsid ones and reparented orphans included. No cgroup is used (a cgroup v2
-     `memory.max` / `pids.max` needs a delegated hierarchy: systemd-run --user --scope or a root-created subtree, neither is available to a plain
-     unprivileged step on a GitHub ubuntu runner, which was NOT measured here); instead this helper stays as the step's parent and SUPERVISOR:
-     PR_SET_CHILD_SUBREAPER (every orphan reparents to it), polls the descendants every 50 ms, sums their proportional set size (smaps_rollup Pss,
-     else RSS), and SIGKILLs the whole tree when the sum exceeds BYTES (exit 137, message on stderr; the grader sees a failed run and REJECTS).
-     It is a POLL, not a kernel limit: between two polls the tree can overshoot (bounded by per-process --max-as times the processes forked
-     in 50 ms); swap is not counted; RLIMIT_NPROC is NOT used (it is per uid, not per step). When the step ends, every remaining
-     descendant is killed too (the supervisor walks /proc, so a setsid child cannot outlive it; /proc/<pid>/stat is parsed as BYTES from the last ')', so a hostile comm name cannot hide a process, and a live process that cannot be parsed kills the tree, never skipped). If the supervisor itself is SIGKILLed only the
-     direct child dies (PDEATHSIG). Without --max-total the helper execs the step in place, as before.
+     /dev/null as stdin when stdin was a terminal (it keeps its caller's session and process group; TIOCSTI and /dev/tty are refused).
+  3. resource limits, set last in this process before exec (every process the step forks inherits them):
+     --max-as BYTES: RLIMIT_AS (soft = hard): PER PROCESS. One process cannot map more address space than that; each forked child gets its own BYTES.
+     --max-procs N: RLIMIT_NPROC = (tasks, threads included, that this UID owns right now) + N. It is PER UID, not per step: it also counts, and
+     can make fail, any other process of the same user that forks while the step runs, and it is not enforced for root or CAP_SYS_RESOURCE.
+     WHAT IS BOUNDED: one process's address space, and the number of new processes and threads, so the worst case is about N x BYTES of ADDRESS
+     SPACE (virtual, not resident). WHAT IS NOT: AGGREGATE memory. Forked children that each stay under --max-as can together use more RAM than
+     BYTES, up to the host's; nothing here sums them (a userspace supervisor was tried and removed: it cannot be made sound). The robust bound
+     is a cgroup v2 `memory.max` (+ `memory.swap.max=0`, `pids.max`) on the step, which needs a delegated hierarchy: a follow-up for the CI
+     runner, where it has NOT been measured. memfd_create, memfd_secret and shmget are refused (anonymous memory with no file behind it). File data
+     written to a tmpfs the step may write (its --rw dirs) is not counted either.
+     The step is NOT moved to a session of its own: it stays in the process group its caller started, so the caller's killpg on a timeout reaches it
+     and its children (lib/grader_sandbox.py kill_step). A child that calls setsid leaves that group: it stays Landlocked but is not killed.
   4. no_new_privs, so neither can be shed by exec'ing a setuid binary.
 
 Fail closed: exit 2 with a message on stderr when Landlock is missing / too old, a path cannot be opened, a --deny P lies
@@ -63,40 +63,25 @@ def sc(nr, *a):
     return r
 
 
-def seccomp_filter(allow_unix, sup=None):
+def seccomp_filter(allow_unix):
     """socket(): AF_UNIX only, and only when the kernel scopes abstract unix sockets (ABI >= 6; below it every connect to an abstract name,
     ours or anyone's, would be open); io_uring (a way round any filter on socket) and ioctl TIOCSTI / TIOCLINUX (keystroke injection) refused;
     a foreign or x32 syscall ABI killed (a socketcall or a 0x40000000|nr call would slip past the number test)."""
     m = os.uname().machine
     if m == "x86_64":
         arch, sock, ioctl, x32 = 0xC000003E, 41, 16, True
-        nr = dict(memfd_create=319, shmget=29, ptrace=101, kill=62, tkill=200, tgkill=234, rt_sigqueueinfo=129, rt_tgsigqueueinfo=297)
+        nr = dict(memfd_create=319, shmget=29)
     elif m in ("aarch64", "arm64"):
         arch, sock, ioctl, x32 = 0xC00000B7, 198, 29, False
-        nr = dict(memfd_create=279, shmget=194, ptrace=117, kill=129, tkill=130, tgkill=131, rt_sigqueueinfo=138, rt_tgsigqueueinfo=240)
+        nr = dict(memfd_create=279, shmget=194)
     else:
         die("no seccomp table for architecture %s" % m)
     ALLOW, DENY, KILL = 0x7FFF0000, 0x00050000 | 1, 0x80000000  # RET_ALLOW, RET_ERRNO|EPERM, RET_KILL_PROCESS
     ops = [("ld", 4), ("jeq", arch, "L1", "KILL"), ("L1",), ("ld", 0)]
     if x32:
         ops += [("jge", 0x40000000, "KILL", "L2"), ("L2",)]
-    if sup:
-        # SUPERVISED (--max-total): the step must not be able to stop its supervisor (that would lift the aggregate cap) nor hide memory from it.
-        # Landlock scopes signals only from ABI 6, so this is done here for every ABI. memfd_create / memfd_secret (anonymous memory that Pss of a
-        # process that merely holds the fd does not show), SysV shmget, ptrace and pidfd_send_signal are refused outright; kill / tkill / tgkill /
-        # rt_sigqueueinfo / rt_tgsigqueueinfo are refused when their pid argument is the supervisor, the supervisor's process group (-pgid, and 0 and
-        # -1, which reach it), and a step may still signal anything else, its own children and their groups included.
-        spid, spgid = sup
-        for nm in ("memfd_create", "shmget", "ptrace"):
-            ops += [("jeq", nr[nm], "DENY", "U%s" % nm), ("U%s" % nm,)]
-        for n2 in (447, 424):   # memfd_secret, pidfd_send_signal: the same number on both architectures
-            ops += [("jeq", n2, "DENY", "U%d" % n2), ("U%d" % n2,)]
-        for nm in ("kill", "tkill", "tgkill", "rt_sigqueueinfo", "rt_tgsigqueueinfo"):
-            tg = [spid, 0, 0xFFFFFFFF, (-spgid) & 0xFFFFFFFF] if nm == "kill" else [spid]
-            ops += [("jeq", nr[nm], "K%s" % nm, "S%s" % nm), ("K%s" % nm,), ("ld", 16)]
-            for i, v in enumerate(tg):
-                ops += [("jeq", v, "DENY", "T%s%d" % (nm, i)), ("T%s%d" % (nm, i),)]
-            ops += [("jmp", "ALLOW"), ("S%s" % nm,)]
+    for n2 in (nr["memfd_create"], 447, nr["shmget"]):   # memfd_create, memfd_secret (447 on both), SysV shmget: anonymous memory with no file behind it
+        ops += [("jeq", n2, "DENY", "U%d" % n2), ("U%d" % n2,)]
     ops += [("jeq", sock, "SOCK", "N1"), ("N1",)]
     for nr in (425, 426, 427):  # io_uring_setup, io_uring_enter, io_uring_register (same numbers on both archs)
         lab = "N%d" % nr
@@ -138,153 +123,17 @@ def seccomp_filter(allow_unix, sup=None):
         die("seccomp filter refused: errno %d" % ctypes.get_errno())
 
 
-class ProcParseError(Exception):
-    """a LIVE process whose /proc entry cannot be parsed: never skipped (a skipped process is never counted and never killed): the supervisor kills the tree and fails"""
-
-
-def _ppids():
-    """{pid: ppid} for every process, plus the pids whose stat is unparseable. /proc/<pid>/stat is read as BYTES and parsed from the LAST b")"": the comm
-    field is arbitrary bytes (prctl(PR_SET_NAME, b'\\xff'), parentheses, spaces) and a text decode would raise on it. Only OSError (the process is gone) skips."""
-    m, bad = {}, []
+def uid_tasks():
+    """tasks (threads included) owned by this uid right now, from /proc: the base RLIMIT_NPROC is added to"""
+    uid, n = os.getuid(), 0
     for e in os.listdir("/proc"):
-        if not e.isdigit():
-            continue
-        try:
-            with open("/proc/%s/stat" % e, "rb") as f:
-                raw = f.read()
-        except OSError:
-            continue
-        try:
-            m[int(e)] = int(raw.rsplit(b")", 1)[1].split()[1])
-        except (ValueError, IndexError):
-            bad.append(int(e))
-    return m, bad
-
-
-def _descendants():
-    m, bad = _ppids()
-    out, todo = [], [os.getpid()]
-    while todo:
-        t = todo.pop()
-        for p, pp in m.items():
-            if pp == t and p not in out:
-                out.append(p)
-                todo.append(p)
-    if bad:  # fail closed: an unparseable live entry is treated as a descendant (killed), and the caller is told
-        raise ProcParseError("cannot parse /proc/%s/stat" % bad[0], out + bad)
-    return out
-
-
-def _pss(pid):
-    """proportional set size of PID in bytes. A process that has gone away (OSError, and it no longer exists) is 0. A LIVE process that cannot be
-    measured is NEVER 0: ProcParseError, and the supervisor kills the tree. A zombie leader whose threads live on is read through
-    /proc/<pid>/task/<tid>/ (the threads share its memory)."""
-    def one(base):
-        try:
-            with open(base + "/smaps_rollup", "rb") as f:
-                for l in f:
-                    if l.startswith(b"Pss:"):
-                        return int(l.split()[1]) << 10
-        except OSError:
-            pass
-        except (ValueError, IndexError):
-            raise ProcParseError("cannot parse %s/smaps_rollup" % base, [pid])
-        try:
-            with open(base + "/statm", "rb") as f:
-                return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
-        except OSError:
-            return None
-        except (ValueError, IndexError):
-            raise ProcParseError("cannot parse %s/statm" % base, [pid])
-    base = "/proc/%d" % pid
-    v = one(base)
-    if v is not None:
-        return v
-    try:
-        tids = os.listdir(base + "/task")
-    except OSError:
-        return 0   # the process is gone
-    for t in tids:
-        v = one("%s/task/%s" % (base, t))
-        if v is not None:
-            return v
-    try:
-        with open(base + "/stat", "rb") as f:
-            state = f.read().rsplit(b")", 1)[1].split()[0]
-    except OSError:
-        return 0   # gone while we looked
-    except IndexError:
-        raise ProcParseError("cannot parse %s/stat" % base, [pid])
-    if state == b"Z" and len(tids) <= 1:
-        return 0   # a zombie with no thread left holds no memory
-    raise ProcParseError("live process %d cannot be measured" % pid, [pid])
-
-
-def _kill_all():
-    import signal
-    for _ in range(200):
-        try:
-            ds = _descendants()
-        except ProcParseError as x:
-            ds = x.args[1]
-        if not ds:
-            return
-        for p in ds:
+        if e.isdigit():
             try:
-                os.kill(p, signal.SIGKILL)
+                if os.stat("/proc/" + e).st_uid == uid:
+                    n += len(os.listdir("/proc/%s/task" % e))
             except OSError:
-                pass
-        try:
-            while os.waitpid(-1, os.WNOHANG)[0]:
-                pass
-        except ChildProcessError:
-            pass
-        import time
-        time.sleep(0.01)
-
-
-def supervise_fork(total):
-    """Fork; the child returns to confine itself and exec the step. The parent (never Landlocked: our own code) is the subreaper and
-    the aggregate watchdog described in the docstring, and exits with the step's status."""
-    import signal
-    import time
-    libc.prctl(36, 1, 0, 0, 0)  # PR_SET_CHILD_SUBREAPER
-    child = os.fork()
-    if child == 0:
-        libc.prctl(1, 9, 0, 0, 0)  # PR_SET_PDEATHSIG SIGKILL: the direct child never outlives a killed supervisor
-        return
-
-    def on_sig(n, f):
-        _kill_all()
-        os._exit(128 + n)
-    for n in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(n, on_sig)
-    status = None
-    while status is None:
-        try:
-            while True:
-                pid, st = os.waitpid(-1, os.WNOHANG)
-                if pid == 0:
-                    break
-                if pid == child:
-                    status = st
-        except ChildProcessError:
-            status = 0 if status is None else status
-        if status is not None:
-            break
-        try:
-            used = sum(_pss(p) for p in _descendants())
-        except ProcParseError as x:
-            sys.stderr.write("landlock_exec: %s: the step's process tree cannot be measured, so it is killed (fail closed)\n" % x.args[0])
-            _kill_all()
-            os._exit(137)
-        if used > total:
-            sys.stderr.write("landlock_exec: the step and its children together use %d MiB, over the %d MiB aggregate cap: killed\n" % (used >> 20, total >> 20))
-            _kill_all()
-            os._exit(137)
-        time.sleep(0.05)
-    _kill_all()
-    os._exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status))
+                pass   # gone while counted: it no longer counts
+    return n
 
 
 def main(argv):
@@ -294,14 +143,14 @@ def main(argv):
     opts, cmd = argv[:i], argv[i + 1:]
     if not cmd:
         die("no command")
-    rw, ro, deny, maxabi, maxas, maxtotal = [], [], [], 99, 0, 0
+    rw, ro, deny, maxabi, maxas, maxprocs = [], [], [], 99, 0, 0
     while opts:
         k = opts.pop(0)
         if k == "--max-abi" and opts:  # test hook, can only make the sandbox STRICTER: behave as a kernel of that Landlock ABI
             maxabi = int(opts.pop(0))
             continue
-        if k == "--max-total" and opts:
-            maxtotal = int(opts.pop(0))
+        if k == "--max-procs" and opts:
+            maxprocs = int(opts.pop(0))
             continue
         if k == "--max-as" and opts:
             maxas = int(opts.pop(0))
@@ -309,8 +158,7 @@ def main(argv):
         if k not in ("--rw", "--ro", "--deny") or not opts:
             die("bad option %r" % k)
         {"--rw": rw, "--ro": ro, "--deny": deny}[k].append(os.path.realpath(opts.pop(0)))
-    if maxtotal:
-        supervise_fork(maxtotal)  # returns in the child only; the parent supervises and exits
+    nproc_base = uid_tasks() if maxprocs else 0   # counted BEFORE Landlock: /proc is not granted afterwards
     abi = sc(444, None, 0, 1)  # landlock_create_ruleset(NULL, 0, VERSION)
     if abi < 3:
         die("Landlock ABI >= 3 (kernel 6.2) is required, this kernel reports %d (errno %d): the sandbox is unavailable" % (abi, -abi if abi < 0 else 0))
@@ -356,12 +204,7 @@ def main(argv):
                 die("%s overlaps the granted tree %s: Landlock cannot carve it out, refusing" % (d, g))
     if libc.prctl(38, 1, 0, 0, 0) != 0:
         die("no_new_privs refused")
-    seccomp_filter(allow_unix=abi >= 6, sup=(os.getppid(), os.getpgrp()) if maxtotal else None)
-    if not maxtotal:   # supervised, the step STAYS in the supervisor's process group: the graders' killpg on the group they started reaches it
-        try:
-            os.setsid()  # no controlling terminal for the step (fails harmlessly when this process already leads a session)
-        except OSError:
-            pass
+    seccomp_filter(allow_unix=abi >= 6)
     if os.isatty(0):
         nul = os.open("/dev/null", os.O_RDONLY)
         os.dup2(nul, 0)
@@ -370,6 +213,12 @@ def main(argv):
     if r < 0:
         die("landlock_restrict_self failed, errno %d" % -r)
     os.close(rfd)
+    if maxprocs:
+        import resource
+        try:
+            resource.setrlimit(resource.RLIMIT_NPROC, (nproc_base + maxprocs, nproc_base + maxprocs))
+        except (OSError, ValueError) as e:
+            die("cannot set the process-count bound: %s" % e)
     if maxas:
         import resource
         try:
