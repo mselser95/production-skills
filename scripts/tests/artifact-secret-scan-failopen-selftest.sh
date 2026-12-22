@@ -134,7 +134,7 @@ run "$F/tpl.txt"; rc_is 0; check "control: the template line stays clean with th
 python3 -I - "$ROOT/.gitleaks.toml" "$T/nocolon.toml" <<'COLONCFG'
 import sys
 s = open(sys.argv[1]).read()
-g = "(?i):<(?:[a-z0-9_.-]*)(?:password|passwd|passphrase)>("
+g = "(?i):<" "(?:[a-z0-9_.-]*)(?:password|passwd|passphrase)>("
 assert s.count(g) == 1
 i = s.index(g); j = s.index("|(?:--", i)
 open(sys.argv[2], "w").write(s[:i] + "(?i)" + s[j + 1:])
