@@ -71,8 +71,8 @@ group_kill() { # group_kill <SIG> <pid>: signal the process group led by <pid> O
   safe_kill "$1" "$2"
 }
 spawn_group() { # spawn_group <cmd...>: exec cmd as the leader of a NEW process group (explicit setpgrp, not `set -m`)
-  # a background job of a shell without job control starts with INT and QUIT ignored (inherited through exec): undo that
-  exec "$PERL" -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; setpgrp(0, 0) or die "setpgrp: $!"; exec @ARGV or die "exec: $!"' -- "$@"
+  # a background job of a shell without job control starts with INT and QUIT ignored (inherited through exec), and a launcher under nohup hands HUP down ignored (bash cannot trap a signal it inherits ignored): undo all three
+  exec "$PERL" -e '$SIG{INT} = $SIG{QUIT} = $SIG{HUP} = "DEFAULT"; setpgrp(0, 0) or die "setpgrp: $!"; exec @ARGV or die "exec: $!"' -- "$@"
 }
 # PROCESS HYGIENE. No pattern here matches a process that is not this run's: every helper carries $T in its
 # command line (sleeps go through the wrapper $C/bin/sleep, which records its pid and runs as `$C/sl <n>`; the
@@ -505,7 +505,10 @@ t_signal_between_fork_and_assignment_leaves_no_shellcheck() {
   unset MAKELEVEL MAKEFLAGS
   FAKE_MARK="$C/mark" FAKE_NAP=$nap LINT_JOBS=1 LINT_PARALLEL_TEST_TERM_AFTER_FORK="$C/mark" lc; expect rc 2 "$RC"
   [ -e "$C/mark" ] || fail "the seam never forked"
-  sleep 0.5
+  # the run has already exited; a killed child leaves the process table a moment later (longer under load), so wait
+  # for that observable, bounded (20 s): a shellcheck still present when the bound ends is the leak under test
+  local n=0
+  while pgrep -f "$C/sl $nap" > /dev/null && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
   pgrep -f "$C/sl $nap" > /dev/null && fail "the shellcheck forked just before the signal survived"
   return 0
 }

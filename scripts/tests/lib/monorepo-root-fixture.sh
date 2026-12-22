@@ -743,7 +743,7 @@ sigcase() { ((dry)) && return 0 #<label> <check|wrapper|make> <signal name> <exp
     wrapper) set -- bash "$d/scripts/monorepo-run.sh" verify ;;
     *) set -- make -s -C "$d" verify ;;
   esac
-  MONOREPO_QUESTION_TIMEOUT=300 TMPDIR="$td" "$py" -c 'import os,signal,sys;os.setsid();signal.signal(signal.SIGINT,signal.SIG_DFL);os.execvp(sys.argv[1],sys.argv[1:])' "$@" >/dev/null 2>&1 </dev/null &
+  MONOREPO_QUESTION_TIMEOUT=300 TMPDIR="$td" "$py" -c 'import os,signal,sys;os.setsid();signal.signal(signal.SIGINT,signal.SIG_DFL);signal.signal(signal.SIGHUP,signal.SIG_DFL);os.execvp(sys.argv[1],sys.argv[1:])' "$@" >/dev/null 2>&1 </dev/null &
   pid=$!
   for _ in $(seq 1 60); do leftover "sleep $u" && break; sleep 0.1; done
   if ! leftover "sleep $u"; then fail "$label" "the blocking question never started"; kill -KILL "$pid" 2>/dev/null; return; fi

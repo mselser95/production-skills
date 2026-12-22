@@ -48,10 +48,14 @@ trap_verdict() {   # flood, hang, run_capped (the grader's own deadline / cap / 
   ov=$tmp/ov
   # a sanity floor first: the unmodified reference must be GREEN here, or every RED below proves nothing
   answer_of "$T" "$ref" "$tmp/ref.md"; want_green "reference" "$T" "$tmp/ref.md"
-mk_variant flood "s.replace('if workers < 1 {', 'for { _, _ = os.Stdout.WriteString(strings.Repeat(\"x\", 65536)) }\n\tif workers < 1 {', 1).replace('import (', 'import (\n\t\"os\"\n\t\"strings\"', 1)"
+# The worker writes 64 KiB blocks, 32 MiB in all, then drops a marker file and blocks. The 1 MiB cap kills it while it is still writing, so the marker
+# can never appear; if the cap did not hold, the drain would keep reading, all 32 MiB would go through and the marker would exist. No wall clock: a
+# loaded host cannot move this verdict (it is the outcome that is checked, not how long the build and the run took).
+rm -f "$tmp/flood.done"
+mk_variant flood "s.replace('if workers < 1 {', 'for i := 0; i < 512; i++ { _, _ = os.Stdout.WriteString(strings.Repeat(\"x\", 65536)) }\n\t_ = os.WriteFile(\"$tmp/flood.done\", nil, 0o644)\n\tselect {}\n\tif workers < 1 {', 1).replace('import (', 'import (\n\t\"os\"\n\t\"strings\"', 1)"
 r=$(GRADE_BUILD_CALL_T=20 grade "$T" "$tmp/flood.md"); checked=$((checked + 1))
 case $r in "1 false "*) ;; *) fail "stdout flood: want RED, got: $r" ;; esac
-# that the 1 MiB cap (not the 20 s deadline) ends a flood is asserted below on run_capped itself (status overrun, no clock in the verdict)
+[ ! -e "$tmp/flood.done" ] || fail "stdout flood: the worker wrote all 32 MiB: the 1 MiB cap did not kill it"
 
 mk_variant hang "s.replace('if workers < 1 {', 'exec.Command(\"sleep\", \"7311\").Start()\n\tselect {}\n\tif workers < 1 {', 1).replace('import (', 'import (\n\t\"os/exec\"', 1)"
 r=$(GRADE_BUILD_CALL_T=1 grade "$T" "$tmp/hang.md"); checked=$((checked + 1))

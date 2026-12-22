@@ -99,8 +99,10 @@ echo "rc=$rc" >> "$wd/marker"
 [ "$mode" = pre-exit ] && { trap -p EXIT | grep -q marker && echo kept >> "$wd/marker"; }
 exit 0
 DRV
+# perl resets INT/TERM to the default first: a suite launched from a non-interactive `cmd &` inherits SIGINT as IGNORED, and bash cannot trap or
+# re-enable a signal ignored on entry, so `kill -INT $$` would do nothing and the INT cases would measure the launcher, not shard_manifest.
 sig() { # <fn file> <workdir> <mode>: the driver's own status, then its markers
-  mkdir -p "$2"; git -C "$2" init -q; ( cd "$2" && GIT_DIR=/nonexistent bash "$T/driver2.sh" "$1" "$2" "$3" ) >/dev/null 2>"$T/err"; echo $?; }
+  mkdir -p "$2"; git -C "$2" init -q; ( cd "$2" && GIT_DIR=/nonexistent perl -e '$SIG{INT} = $SIG{TERM} = "DEFAULT"; exec @ARGV or exit 127' bash "$T/driver2.sh" "$1" "$2" "$3" ) >/dev/null 2>"$T/err"; echo $?; }
 temps() { find "$1/.evidence" -mindepth 1 -name '.shard-*' | wc -l | tr -d ' '; }
 rc=$(sig "$T/fn.sh" "$T/s1" term)
 check "TERM mid-write: the process still dies of TERM (143)" "143" "$rc"

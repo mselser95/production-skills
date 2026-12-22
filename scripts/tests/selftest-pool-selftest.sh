@@ -324,7 +324,7 @@ sigrun() { # SIGNAL HANDSHAKE-FILE...: SRC = the recorder's exit status, or hung
   local sig=$1 rp n f
   shift
   set -m
-  ( cd "$R" && exec perl -e '$SIG{INT} = $SIG{TERM} = "DEFAULT"; alarm shift; exec @ARGV' 90 env -u EVIDENCE_RUN_ID -u EVIDENCE_RESULTS SELFTEST_JOBS=2 bash scripts/evidence-record.sh --run selftests ) </dev/null >"$C/out" 2>"$C/err" &
+  ( cd "$R" && exec perl -e '$SIG{INT} = $SIG{TERM} = $SIG{HUP} = "DEFAULT"; alarm shift; exec @ARGV' 90 env -u EVIDENCE_RUN_ID -u EVIDENCE_RESULTS SELFTEST_JOBS=2 bash scripts/evidence-record.sh --run selftests ) </dev/null >"$C/out" 2>"$C/err" &
   rp=$!; LIVE="$LIVE $rp"
   set +m
   for f in "$@"; do n=0; while [ ! -e "$C/$f" ]; do n=$((n+1)); [ $n -le 500 ] || break; sleep 0.02; done; done
