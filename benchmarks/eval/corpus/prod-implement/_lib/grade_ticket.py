@@ -196,13 +196,13 @@ try:
         cf = confined(tree_dir)
         if cf is None:
             return False
-        r = subprocess.run(cf[0] + [sys.executable, "-I", "-B", "-c", runner], cwd=tree_dir, env=cf[1], capture_output=True, text=True, timeout=60)
+        r = subprocess.run(cf[0] + [os.path.realpath(sys.executable), "-I", "-B", "-c", runner], cwd=tree_dir, env=cf[1], capture_output=True, text=True, timeout=60)
         m = re.search(r"^RAN (\d+)$", r.stdout, re.M)
         return r.returncode == 0 and bool(m) and int(m.group(1)) > 0 and (count_expect is None or int(m.group(1)) == count_expect)
 
     def worker_roundtrip(cf, tree_dir, req):
         """one fresh worker: the request on its stdin, (exit status, stdout bytes) back. Nothing else crosses."""
-        return bounded_run(cf[0] + [sys.executable, "-I", "-B", "-c", WORKER, tree_dir], req, tree_dir, cf[1])
+        return bounded_run(cf[0] + [os.path.realpath(sys.executable), "-I", "-B", "-c", WORKER, tree_dir], req, tree_dir, cf[1])
 
     def make_call(cf, tree_dir):
         def call(op, **kw):

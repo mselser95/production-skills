@@ -242,7 +242,7 @@ try:
                 """the worker did not give one well-formed answer: the calling test fails."""
 
             def call(op, **kw):
-                p = subprocess.Popen(cf[0] + [sys.executable, "-I", "-B", "-c", WORKER, ht], cwd=ht, env=cf[1], stdin=subprocess.PIPE,
+                p = subprocess.Popen(cf[0] + [os.path.realpath(sys.executable), "-I", "-B", "-c", WORKER, ht], cwd=ht, env=cf[1], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
 
                 def kill():
