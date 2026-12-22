@@ -128,13 +128,19 @@ gt=$( export TMPDIR="$tmp/tdir2"; mkdir -p "$TMPDIR"; env CI='' PGC_KEEP='' bash
 chk "E private: GOTMPDIR is 0700, inside the private dir, and unset again after pgc_leave" "$(tr '\n' ' ' <<<"$gt")" "700 inside unset "
 # mutations of the helper: each must turn the matching case RED
 mut() { sed "$1" "$realhelper" >"$tmp/mut-$2.sh"; }
+# p693 guard: a helper mutant that does not parse, is identical to the real helper, or whose degraded outcome is not EXACTLY the expected one is a
+# suite FAIL and never "caught" (a crashing mutant leaves nothing behind either, which is what the negative check alone would call RED).
+_mg() { local n="$1" m="$2" want="$3" got="$4"; bash -n "$m" 2>/dev/null && ! cmp -s "$m" "$realhelper" && [[ "$got" == "$want" ]] && return 0; bad "E mutation $n: mutant does not parse, is unchanged, or its outcome is [$got] not [$want] (guard) - not counted as caught"; printf '%s: %s case(s), %s failed\n' gocache-hygiene-selftest "$CASES" "$FAILED"; exit 1; }
 mut 's/^  export GOTMPDIR=.*$/  :/' notmp
 r=$(etmp "$tmp/mut-notmp.sh" term); [[ "$r" == 0\|* ]] && bad "E mutation: dropping the GOTMPDIR export is not caught ($r)" || ok "E mutation: without the GOTMPDIR export the orphan lands in TMPDIR (RED: $r)"
+_mg notmp "$tmp/mut-notmp.sh" "1|0|yes" "$r"
 [[ "$r" == 0\|* ]] || echo "MUTATION-RED: notmp"
 mut 's/^  _pgc_chain EXIT; _pgc_chain INT; _pgc_chain TERM$/  :/' notrap
 r=$(etmp "$tmp/mut-notrap.sh" term); [[ "$r" == 0\|0\|* ]] && bad "E mutation: dropping the trap is not caught ($r)" || ok "E mutation: without the trap a killed runner leaves its private dir (RED: $r)"
+_mg notrap-term "$tmp/mut-notrap.sh" "0|1|yes" "$r"
 [[ "$r" == 0\|0\|* ]] || echo "MUTATION-RED: notrap-term"
 r=$(etmp "$tmp/mut-notrap.sh" timeout); [[ "$r" == 0\|0\|* ]] && bad "E mutation: dropping the trap is not caught on timeout ($r)" || ok "E mutation: without the trap a timed-out runner leaves its private dir (RED: $r)"
+_mg notrap-timeout "$tmp/mut-notrap.sh" "0|1|yes" "$r"
 [[ "$r" == 0\|0\|* ]] || echo "MUTATION-RED: notrap-timeout"
 
 # ---- D: the check, on fixtures (each must flag / pass as named) and on the real tree (must be clean).

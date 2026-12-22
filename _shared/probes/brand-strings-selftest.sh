@@ -145,6 +145,8 @@ done
 mutp="$tmp/probe-sortmut.sh"; sed 's/^chk_prog() {.*$/chk_prog() { :; }/' "$real_probe" > "$mutp"
 if ! cmp -s "$mutp" "$real_probe"; then
   out=$( export PATH="$tmp/sortstub/empty:$PATH"; bash "$mutp" "$comment" --denylist "$deny" 2>&1 ); rc=$?
+  # p693 guard: the mutant must parse and show its EXACT degraded outcome (rc 0, a clean "ok --" over the aborted sort); a crashing mutant names no abort either.
+  if ! { bash -n "$mutp" && [[ $rc -eq 0 && "$out" == *"brand-strings: ok --"* ]]; }; then echo "FAIL [mutation: chk_prog no-op does not parse or crashed (guard); not counted as caught]: rc=$rc $out"; echo "$pass ok, $((bad + 1)) failed"; exit 1; fi
   if [[ "$out" != *"sort aborted (rc 134)"* ]]; then pass=$((pass + 1)); else bad=$((bad + 1)); echo "FAIL [mutation: chk_prog no-op still names the abort]"; fi
   if [[ "$out" != *"sort aborted (rc 134)"* ]]; then echo "MUTATION-RED: chk_prog no-op"; fi
 else bad=$((bad + 1)); echo "FAIL [mutation not applied: chk_prog]"; fi

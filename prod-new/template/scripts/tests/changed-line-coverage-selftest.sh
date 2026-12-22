@@ -258,6 +258,10 @@ else fail "(ix) go.work fixture (got: $o_ws | want: $want8)"; fi
 sed 's/GOWORK=off go list -m/go list -m/' "$script" > "$ws/scripts/changed-line-coverage.sh"
 if ! cmp -s "$script" "$ws/scripts/changed-line-coverage.sh"; then
   m_ws="$(wrun)"
+  # p693 guard: the mutant must parse and show its EXACT degraded outcome (the one-module refusal naming the workspace list); a crash differs from the real verdict too.
+  if ! { bash -n "$ws/scripts/changed-line-coverage.sh" && [[ "$m_ws" == *"must print exactly one module path"* && "$m_ws" == *"pgjobs/core"* ]]; }; then
+    fail "(ix-b) the mutant does not parse or is not the exact degraded outcome (guard); not counted as caught" "$m_ws"; echo "changed-line-coverage selftest: $bad of $((pass + bad)) case(s) failed"; exit 1
+  fi
   if [[ "$m_ws" != "$want8" ]]; then ok "(ix-b) mutant with plain go list -m under go.work is RED"
   else fail "(ix-b) mutant with plain go list -m still measured the changed lines"; fi
   if [[ "$m_ws" != "$want8" ]]; then echo "MUTATION-RED: (ix-b) mutant with plain go list -m under go.work"; fi
