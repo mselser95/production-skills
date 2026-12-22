@@ -521,7 +521,27 @@ class Sandbox:
             p = subprocess.Popen(argv, cwd=os.path.join(row, "work"), env=env, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             try:
-                p.wait(timeout=row_timeout())
+                # HANG guard = no progress, not a wall clock: a batch of ~90 rows legitimately takes 3-15 s (bash 5.3 forks a lot) and a
+                # wall limit cut it mid-batch, so the tail rows had no segment ("recorded None") and the stubs never ran. The row is
+                # killed only when its log has not grown for row_timeout() (a stuck shell writes nothing), or at the hard cap.
+                t0 = last = time.time()
+                size = -1
+                cap = row_timeout() * 30
+                while True:
+                    try:
+                        p.wait(timeout=0.25)
+                        break
+                    except subprocess.TimeoutExpired:
+                        pass
+                    now = time.time()
+                    try:
+                        sz = os.path.getsize(log)
+                    except OSError:
+                        sz = size
+                    if sz != size:
+                        size, last = sz, now
+                    if now - last > row_timeout() or now - t0 > cap:
+                        raise subprocess.TimeoutExpired(argv, now - t0)
                 end = time.time() + 2.0  # background jobs (`rm ... &`, coproc) outlive the shell: let them log
                 while time.time() < end:
                     try:
