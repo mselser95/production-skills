@@ -251,21 +251,38 @@ _runctl() { fresh; local out; out="$(runcheck)"; [ "$out" = "service-scala-check
 _control() { if ctl control _runctl; then ok; else bad "control: the template is not green: $(cat "$CTL_D/why" "$CTL_D/why.late" 2>/dev/null | head -c 300)"; fi; }
 dispatch "control" _control
 
+# p760: the two checks that make a RED verdict real. (1) parse_guard: every .sh / .py file a mutation changed (against the pristine fixture) must still PARSE; a mutant that does not
+# parse crashes the gate it was meant to trip, which is not a caught mutant. (2) gate_crashed: a gate that died (traceback, command not found, bash syntax error, a timeout kill) is
+# never "caught", even when a FAIL line of the right rule was printed before it died. Template files the gate parses on purpose (toml, xml, kts, scala) are NOT parsed here:
+# a garbled one is the mutation itself, and its own `FAIL <rule>: ... <message>` line is what the case asserts.
+parse_guard() { local f rel perr
+  while IFS= read -r f; do rel=${f#"$U"/}
+    case $rel in
+      *.py) perr=$(python3 -I -B -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$f" 2>&1) || { echo "mutated file does not parse: $rel: $(tail -n 1 <<<"$perr")"; return 1; } ;;
+      *.sh) perr=$(bash -n "$f" 2>&1) || { echo "mutated file does not parse: $rel: $(head -n 1 <<<"$perr")"; return 1; } ;;
+    esac
+  done < <(diff -rq "$FIX" "$U" 2>/dev/null | sed -n 's/^Files .* and \(.*\) differ$/\1/p')
+  return 0; }
+gate_crashed() { grep -Eq 'Traceback \(most recent call last\)|: command not found|syntax error near unexpected token|^Terminated$' <<<"$1"; }
 # mut RULE NAME MESSAGE-REGEX FILE OLD NEW [all]
-_mut() { local rule="$1" name="$2" msg="$3" out; shift 3
+_mut() { local rule="$1" name="$2" msg="$3" out pg; shift 3
   ctl control _runctl || { bad "$name: the unmutated control is not green"; return; }
   fresh
   if ! sub "$@"; then bad "$name: mutation did not apply"; return; fi
+  if ! pg="$(parse_guard)"; then bad "$name: $pg"; return; fi
   out="$(runcheck)"
-  if grep -Eq "^FAIL $rule: .*$msg" <<<"$out"; then ok; else bad "$name stayed green or lost its message ($rule / $msg): $(head -c 300 <<<"$out")"; fi; }
+  if gate_crashed "$out"; then bad "$name: the gate crashed, which is not a caught mutant: $(head -c 300 <<<"$out")"; return; fi
+  if grep -Eq "^FAIL $rule: .*$msg" <<<"$out"; then ok; echo "MUTATION-RED: $rule $name"; else bad "$name stayed green or lost its message ($rule / $msg): $(head -c 300 <<<"$out")"; fi; }
 mut() { dispatch "$1 $2" _mut "$@"; }
 # mutfn RULE NAME MESSAGE-REGEX SHELL-FUNCTION: the function edits $U and must return 0 when it applied
-_mutfn() { local rule="$1" name="$2" msg="$3" fn="$4" out
+_mutfn() { local rule="$1" name="$2" msg="$3" fn="$4" out pg
   ctl control _runctl || { bad "$name: the unmutated control is not green"; return; }
   fresh
   if ! "$fn"; then bad "$name: mutation did not apply"; return; fi
+  if ! pg="$(parse_guard)"; then bad "$name: $pg"; return; fi
   out="$(runcheck)"
-  if grep -Eq "^FAIL $rule: .*$msg" <<<"$out"; then ok; else bad "$name stayed green or lost its message ($rule / $msg): $(head -c 300 <<<"$out")"; fi; }
+  if gate_crashed "$out"; then bad "$name: the gate crashed, which is not a caught mutant: $(head -c 300 <<<"$out")"; return; fi
+  if grep -Eq "^FAIL $rule: .*$msg" <<<"$out"; then ok; echo "MUTATION-RED: $rule $name"; else bad "$name stayed green or lost its message ($rule / $msg): $(head -c 300 <<<"$out")"; fi; }
 mutfn() { dispatch "$1 $2" _mutfn "$@"; }
 
 m_rm_dockerignore() { [ -f "$U/.dockerignore" ] && rm "$U/.dockerignore"; }

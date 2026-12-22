@@ -25,8 +25,19 @@ suball_() { local t=$1 out=; if [ -n "$2" ]; then while case $t in *"$2"*) :;; *
 # sub FILE OLD NEW [all]: literal replace; returns 1 when OLD is absent (a vacuous mutation).
 sub() { local f=$1 old=$2 new=$3 s; s=$(<"$f")
   [[ $s == *"$old"* ]] || { echo "mutation anchor not found in $f: $old" >&2; return 1; }
+  if [ -z "${4:-}" ]; then local rest=${s#*"$old"}; [[ $rest != *"$old"* ]] || { echo "mutation anchor is not unique in $f (matches more than once; pass 'all' or lengthen it): $old" >&2; return 1; }; fi   # p760: exactly once
   if [ -n "${4:-}" ]; then suball_ "$s" "$old" "$new"; else sub1_ "$s" "$old" "$new"; fi; s=$REPLY
   printf '%s\n' "$s" > "$f"; }
+# parse_guard COPY (p760): every .py / .sh file a mutation changed (against the real module) must still PARSE. A mutant that does not parse crashes the
+# check, which is not a caught mutant; it must fail the suite, never count as RED.
+parse_guard() { local d=$1 f rel perr
+  while IFS= read -r f; do rel=${f#"$d"/}
+    case $rel in
+      *.py) perr=$(python3 -I -B -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$f" 2>&1) || { echo "mutated file does not parse: $rel: $(tail -n 1 <<<"$perr")" >&2; return 1; } ;;
+      *.sh) perr=$(bash -n "$f" 2>&1) || { echo "mutated file does not parse: $rel: $(head -n 1 <<<"$perr")" >&2; return 1; } ;;
+    esac
+  done < <(diff -rq "$MOD" "$d" 2>/dev/null | sed -n 's/^Files .* and \(.*\) differ$/\1/p')
+  return 0; }
 # Mutations run in parallel (at most SELFTEST_JOBS jobs at once, default 6), each in its own scratch copy; results are printed in order afterwards.
 idx=0; running=0
 fresh() { rm -rf "$T/m$1"; mkdir -p "$T/m$1"; cp -R "$MOD/." "$T/m$1/"; }
@@ -104,7 +115,7 @@ mut() { # mut RULE 'shell mutation'
   (
     [ "${SELFTEST_KILL_MUTATION:-}" = "$i" ] && kill -9 "$(sh -c 'echo $PPID')"   # test hook: prove a dead mutation job cannot vanish
     fresh "$i"
-    if ! (cd "$T/m$i" && eval "$2") 2>"$T/err$i"; then echo "FAIL $1: mutation did not apply: $(head -c 150 "$T/err$i")" > "$T/res$i"; exit 0; fi
+    if ! { (cd "$T/m$i" && eval "$2") && parse_guard "$T/m$i"; } 2>"$T/err$i"; then echo "FAIL $1: mutation did not apply or does not parse: $(head -c 150 "$T/err$i")" > "$T/res$i"; exit 0; fi
     printf '%s' "$1" > "$T/job$i"; [ "$full" = 0 ] || : > "$T/full$i"
   ) &
   mutpids+=("$!")
@@ -140,7 +151,7 @@ bmut() { # bmut GROUP CASE-PREFIX 'shell mutation of migrate.py / collect.py / e
   (
     [ "${SELFTEST_KILL_MUTATION:-}" = "$i" ] && kill -9 "$(sh -c 'echo $PPID')"
     fresh "$i"
-    if ! (cd "$T/m$i" && eval "$3") 2>"$T/err$i"; then echo "FAIL $2: mutation did not apply: $(head -c 150 "$T/err$i")" > "$T/res$i"; exit 0; fi
+    if ! { (cd "$T/m$i" && eval "$3") && parse_guard "$T/m$i"; } 2>"$T/err$i"; then echo "FAIL $2: mutation did not apply or does not parse: $(head -c 150 "$T/err$i")" > "$T/res$i"; exit 0; fi
     o=$(python3 -I -B "$T/m$i/scripts/tests/sqlite-behaviour-test.py" "$1" 2>&1)
     if grep -q "^FAIL $2" <<<"$o"; then echo "RED  behaviour $2" > "$T/res$i"; else echo "FAIL $2: stayed green: $(tail -n 1 <<<"$o" | cut -c1-120) $(grep -m3 '^FAIL' <<<"$o" | cut -c1-260 | tr '\n' '|')" > "$T/res$i"; fi
     rm -rf "$T/m$i"
@@ -178,7 +189,7 @@ mut BACKUP 'sub sqlite/backup/restore-drill.sh "integrity_check" "integrity_chk"
 mut METRICS 'printf "sqlite_orphan_x   # nobody emits or uses me\n" >> sqlite/observability/required-metrics.txt'
 mut METRICS 'sub sqlite/observability/alerts/sqlite.rules.yml "expr: sqlite_up == 0" "expr: sqlite_bogus == 0"'
 mut METRICS 'sub sqlite/observability/required-metrics.txt "# application-side counter of SQLITE_BUSY" "# counter of SQLITE_BUSY"'
-mut ALERT 'sub sqlite/observability/alerts/sqlite.rules.yml "summary:" "sumary:"'
+mut ALERT 'sub sqlite/observability/alerts/sqlite.rules.yml "summary: \"The SQLite collector cannot open the database\"" "sumary: \"The SQLite collector cannot open the database\""'
 mut ALERT-TEST 'sub sqlite/observability/alerts/sqlite.rules.test.yml "alertname: SqliteWalGrowing" "alertname: SqliteWalGrowingX" all'
 mut ALERT-TEST 'sub sqlite/observability/alerts/sqlite.rules.test.yml "exp_alerts: []" "exp_alerts: [{}]" all'
 # an exp_alerts nobody STATED (omitted, bare, null, ~) is one finding per alert
@@ -324,7 +335,10 @@ failnames=()
 res_of() { # res_of FILE LABEL: one verdict per job
   if [ ! -s "$1" ]; then echo "FAIL $2: no result (the job died before writing one)"; failed=$((failed+1)); failnames+=("$2: no result"); return; fi
   cat "$1"
-  if grep -q '^FAIL' "$1"; then failed=$((failed+1)); failnames+=("$2: $(grep -m1 '^FAIL' "$1" | cut -c1-110)"); else ok=$((ok+1)); fi
+  if grep -q '^FAIL' "$1"; then failed=$((failed+1)); failnames+=("$2: $(grep -m1 '^FAIL' "$1" | cut -c1-110)"); else ok=$((ok+1))
+    # p760: evidence line for scripts/mutation-proof-check.sh: only a RED verdict (mutant applied, parsed, exact `FAIL <RULE>:` line seen, no disagreement)
+    case $(head -n 1 "$1") in "RED  "*) echo "MUTATION-RED: $2" ;; esac
+  fi
 }
 ! owns "$BEH_PART" || res_of "$T/resB" behaviour
 for r in $(seq 1 "$idx"); do [ -n "${isown[r]:-}" ] || continue; res_of "$T/res$r" "mutation #$r (${mutnames[$r]})"; done
