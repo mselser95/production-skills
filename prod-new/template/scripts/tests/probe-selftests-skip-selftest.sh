@@ -101,6 +101,43 @@ for code in 1 2; do
   run "rc $code is never reported as honoured" 2 "!honoured" "$r"
 done
 
+# MUTATION CASES: one planted change per COPY of the Makefile; each copy, its stub and its registry live INSIDE one root ($tmp/m-<name>).
+# The anchor must hit exactly once, the mutant must differ from the original, and the copy must PARSE (make -n, and its recipe through bash -n):
+# a mutant that does not parse is a FAIL, never RED. The mutant must print EXACTLY <want-out> with rc <want-rc>; the real Makefile, on the
+# same input, must NOT (that contrast is what makes the case a proof). `MUTATION-RED: <name>` prints from the flag set in the caught branch.
+# mutant <name> <anchor> <replacement> <stub-rc> <registry-yaml> <want-rc> <want-out>
+mutant() {
+  local name="$1" old="$2" new="$3" src="$4" yaml="$5" wrc="$6" wout="$7" md="$tmp/m-$1" red=0 rr mr mo ro
+  mkdir -p "$md/registries"; cp "$mk" "$md/Makefile.real"
+  printf '#!/bin/sh\necho "stub selftest ran"\nexit %s\n' "$src" > "$md/stub.sh"; printf '%s' "$yaml" > "$md/registries/contract-debt.yaml"
+  if ! OLD="$old" NEW="$new" SRC="$md/Makefile.real" OUT="$md/Makefile" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1 or os.environ["NEW"]==o: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))'; then
+    bad=$((bad+1)); echo "  FAIL mutation $name: anchor not found exactly once (or the mutant equals the original)"; return 0
+  fi
+  if ! (cd "$md" && make --no-print-directory -n acceptance-audit-selftest-run ACCEPTANCE_AUDIT_SELFTEST=stub.sh 2>/dev/null | bash -n) 2>/dev/null; then
+    bad=$((bad+1)); echo "  FAIL mutation $name: the mutant does not parse"; return 0
+  fi
+  mo="$(cd "$md" && make --no-print-directory -f Makefile acceptance-audit-selftest-run ACCEPTANCE_AUDIT_SELFTEST=stub.sh 2>&1 | grep -v '^make')"; mr=$?
+  ro="$(cd "$md" && make --no-print-directory -f Makefile.real acceptance-audit-selftest-run ACCEPTANCE_AUDIT_SELFTEST=stub.sh 2>&1 | grep -v '^make')"; rr=$?
+  if [[ "$mr" -eq "$wrc" && "$mo" == "$wout" && ( "$rr" -ne "$mr" || "$ro" != "$mo" ) ]]; then red=1; fi
+  if (( red )); then pass=$((pass+1)); echo "MUTATION-RED: $name"
+  else bad=$((bad+1)); echo "  FAIL mutation $name not RED: mutant rc=$mr want $wrc, out='$mo' want '$wout'; real rc=$rr"; fi
+}
+ENTRY1=$'entries:\n  - id: customised-clc\n    owner: o\n    evidence: "scripts/changed-line-coverage.sh"\n'
+ENTRYBAK=$'entries:\n  - id: bak-debt\n    owner: o\n    evidence: "scripts/changed-line-coverage.sh.bak"\n'
+# 1. the "only rc 3 is a skip" test dropped -> a real failure (rc 1) is honoured by a registry entry
+mutant rc-not-3-honoured 'if [ "$$rc" -ne 3 ]; then' 'if false; then' 1 "$ENTRY1" 0 \
+  $'stub selftest ran\nprobe-selftests: acceptance-audit selftest SKIPPED, honoured by contract-debt entry customised-clc'
+# 2. the path-token right boundary dropped -> a .bak sibling of the script counts as naming it
+mutant token-boundary-ignored '(a == "" || index(" \"\047],", a) > 0)' '1' 3 "$ENTRYBAK" 0 \
+  $'stub selftest ran\nprobe-selftests: acceptance-audit selftest SKIPPED, honoured by contract-debt entry bak-debt'
+# 3. the success exit flipped -> a passing selftest (rc 0) fails the target
+mutant rc0-fails '[ "$$rc" -ne 0 ] || exit 0;' '[ "$$rc" -ne 0 ] || exit 1;' 0 "$ENTRY1" 2 \
+  'stub selftest ran'
+
 if (( pass == 0 )); then echo "probe-selftests-skip selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "probe-selftests-skip selftest: $bad of $((pass + bad)) case(s) failed"; exit 1; fi
 echo "probe-selftests-skip selftest: ok -- $pass case(s)"
