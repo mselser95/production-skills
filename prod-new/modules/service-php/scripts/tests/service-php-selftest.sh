@@ -520,10 +520,12 @@ FAKE
   local -a extra=()
   case "$label" in in-ruby) extra=(IN_RUBY_TIMEOUT=1) ;; esac
   want() { [ -z "$groups" ] && return 0; case " $groups " in *" $1 "*) return 0 ;; esac; return 1; }
-  go() { # <env...>: run the wrapper once under a 1 s timeout, against the fake; sets rc
+  go() { # <env...>: run the wrapper once under a load-proof 30 s wall budget (a hang guard, never a speed check), against the fake; sets rc. A 124 is a SELFTEST BUG
+    # (never an ok, never a FAIL: a mutant that timed out must not read as caught), except where GOKILL=1 says the run is meant to be killed.
     : >"$log"; : >"$FAKE_IMGS"; rm -f "$created" "$pidf"; rm -rf "$tmpd"; mkdir -p "$tmpd"
     env TMPDIR="$tmpd" FAKE_PIDFILE="$pidf" "$@" ${extra[@]+"${extra[@]}"} PATH="$fb:$PATH" FAKE_DOCKER_LOG="$log" FAKE_CREATED="$created" \
-      timeout 1 bash "$unit/gates/$label.sh" true >/dev/null 2>&1; rc=$?
+      timeout "${GO_TMO:-30}" bash "$unit/gates/$label.sh" true >/dev/null 2>&1; rc=$?
+    if [ "$rc" = 124 ] && [ "${GOKILL:-0}" != 1 ]; then echo "SELFTEST BUG: $label: the wrapper hit the ${GO_TMO:-30} s wall budget (rc 124): this case did not run to its point"; fi
   }
   sigrun() { # <signal> <watchdog s> <env...> [stdin from $work/in]: start the wrapper, wait until the fake created its container, signal ONLY the wrapper; sets rc
     local s="$1" wd="$2" wp wdp; shift 2
@@ -562,7 +564,11 @@ FAKE
     go FAKE_CONFLICT=1 $name; if grep -q '^rm ' "$log"; then echo "FAIL $label: a name conflict removed something: $(grep '^rm ' "$log" | head -1)"; else echo "ok $label: a name conflict removes nothing"; fi
   fi
   if want b; then # (b) a timeout after the create: the container THIS run created is removed by its id, never by name
-    go FAKE_SLEEP=30 $name; if [ -s "$created" ] && [ "$(grep '^rm ' "$log")" = "rm -f $(cat "$created")" ]; then echo "ok $label: a timeout removes the created container by its id"; else echo "FAIL $label: a timed-out run did not remove exactly its own id: $(grep '^rm ' "$log" | head -2 | tr '\n' '|')"; fi
+    case "$label" in
+      in-ruby) GOKILL=1 go FAKE_SLEEP=30 $name ;; # the wrapper's own IN_RUBY_TIMEOUT=1 is the deliberate kill here
+      *) sigrun TERM 15 FAKE_SLEEP=30 $name ;; # a TERM once the fake created its container: deterministic, no clock race
+    esac
+    if [ -s "$created" ] && [ "$(grep '^rm ' "$log")" = "rm -f $(cat "$created")" ]; then echo "ok $label: a timeout removes the created container by its id"; else echo "FAIL $label: a timed-out run did not remove exactly its own id: $(grep '^rm ' "$log" | head -2 | tr '\n' '|')"; fi
   fi
   if want c; then # (c) a normal exit: only the created id is ever removed, and the exit code is the run's own
     go FAKE_RC=7 $name
