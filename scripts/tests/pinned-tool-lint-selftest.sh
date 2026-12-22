@@ -6,6 +6,7 @@
 # version fails; a planted bare call is RED in 20 spellings, and the previous command-position regex (a mutant) misses most of them; comments, the helper call and an explained allowlist row are clean; a reason-less row
 # is rc 2; a stale row is RED; quote-splitting, a backslash-newline and mixed case are undone first; a bundling `uses:` action is RED; shebang/.bash/.mk/.githooks files are
 # in scope; an allowlist count column fails a listed file with MORE hits (each rule has a mutant proving it load-bearing); indirection is EXPECTED-MISS; the repo itself is 0 unexplained. No network, no real scanner needed.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false   # race-classes GITMAINT: no detached `git maintenance` after a fixture commit while the case copies or removes the repo
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 H="$here/scripts/pinned-tool.sh"; L="$here/scripts/pinned-tool-lint.sh"

@@ -3,6 +3,7 @@
 # (the labelled corpus _shared/hooks/tests/commands.tsv: commands that must ASK, near-misses and ordinary
 # work that must pass in silence, obfuscations) and over the real stdin -> stdout contract.
 # The later review sections (from p408r) live in destructive-guard-sections-selftest.sh (split for the per-suite time budget).
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false   # race-classes GITMAINT: no detached `git maintenance` after a fixture commit while the case copies or removes the repo
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 hook="$here/../hooks/destructive-guard.py"

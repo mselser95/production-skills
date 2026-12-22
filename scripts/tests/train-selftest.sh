@@ -14,6 +14,7 @@
 #   8. MUTATIONS: the run-the-worktree's-helper mutation turns the PWNED case RED, the mode check dropped turns the symlink case RED.
 # The fixture's counts.py and registry-dedupe.py are small stand-ins (the real ones are other branches' files): the subject here
 # is train.sh's sequencing, not their parsing. Ends with "N ok".
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false   # race-classes GITMAINT: no detached `git maintenance` after a fixture commit while the case copies or removes the repo
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/train.XXXXXX")"

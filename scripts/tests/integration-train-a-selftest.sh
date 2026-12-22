@@ -11,6 +11,7 @@
 #   - on Linux, a FULL run (no SECTIONS, FAILFAST or LANES=1) has ok + failed + skipped == the number of cases this part DECLARES (39: measured, and the number the
 #     part ran when the baseline was recorded). Another platform skips a different number of blocks, so there only the traceback check applies.
 # SELFTEST_COUNT_ONLY=1 prints the declared number and runs nothing. TEST ONLY: ITRAIN_LIB names another copy of the library.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false   # race-classes GITMAINT: no detached `git maintenance` after a fixture commit while the case copies or removes the repo
 declared=39
 if [ -n "${SELFTEST_COUNT_ONLY:-}" ]; then echo "integration-train selftest: $declared case(s) declared by part a (Linux full run)"; exit 0; fi
 out=$(mktemp "${TMPDIR:-/tmp}/itrain-part-a.XXXXXX") || exit 2

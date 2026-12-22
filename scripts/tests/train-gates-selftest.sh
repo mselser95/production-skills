@@ -7,6 +7,7 @@
 #   the pin and delegates to the shellcheck on PATH (the check needs a shellcheck to exist; its version is not the point here).
 #   --shellcheck-unpinned PATH runs another version, marks gate line and summary UNPINNED + WARN; a copy without the marker lacks it.
 #   Ends with "N ok".
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false   # race-classes GITMAINT: no detached `git maintenance` after a fixture commit while the case copies or removes the repo
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 script="$here/../train-gates.sh"

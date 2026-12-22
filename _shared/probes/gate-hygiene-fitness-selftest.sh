@@ -12,6 +12,7 @@
 # no-unfilled-slots-selftest.sh. Fixtures are built OUTSIDE the repository: the
 # subject resolves its root with `git rev-parse --show-toplevel`, and outside a
 # repo it falls back to cwd, so every case measures the fixture.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false   # race-classes GITMAINT: no detached `git maintenance` after a fixture commit while the case copies or removes the repo
 set -uo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

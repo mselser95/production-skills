@@ -8,6 +8,7 @@
 # check turned into `|| true` / removed must NOT be caught (so each case is proven able to go RED).
 # provenance: candidate; ttl: 2027-06-30; pinning: false
 # Final line: "<N> ok, <M> failed". Exit: 0 ok - 1 a case failed.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false   # race-classes GITMAINT: no detached `git maintenance` after a fixture commit while the case copies or removes the repo
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/pipestatus-selftest.XXXXXX")" || exit 2
