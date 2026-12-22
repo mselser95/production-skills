@@ -102,7 +102,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `pull-pinned-image-selftest.sh` | 20 |
 | `fetch-pinned-selftest.sh` | 16 |
 | `probe-excludes-selftest.sh` | 9 |
-| `probe-false-fail-selftest.sh` | 266 |
+| `probe-false-fail-selftest.sh` | 269 |
 | `probe-wiring-selftest.sh` | 77 |
 | `prove-mutation-selftest.sh` | 22 |
 | `provenance-headers-selftest.sh` | 15 |
@@ -161,7 +161,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `gocache-hygiene-selftest.sh` | 22 |
 | `gate-cache-wiring-selftest.sh` | 124 |
 | `gate-run-cached-selftest.sh` | 109 |
-| `go-unit-root-selftest.sh` | 145 |
+| `go-unit-root-selftest.sh` | 148 |
 | `host-live-smoke-selftest.sh` | 94 |
 | `install-hosts-a-selftest.sh` | 12 |
 | `install-hosts-b-selftest.sh` | 45 |
