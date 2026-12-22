@@ -386,7 +386,7 @@ printf '_shared/lib/zz-new.sh\tGREPQ-UNDER-PIPEFAIL\t%s\tfixture\n' "$(printf 'e
 check "gate-hygiene entry: the same hit held by the ratchet row passes (the entry consults benchmarks/gate-hygiene-ratchet.tsv)" "0" "$rc_rat"
 check "gate-hygiene entry: the command names no scan paths (default scope)" "bash prod-new/template/scripts/gate-hygiene-fitness.sh" "$gh_cmd"
 
-# ---- every GATES command text must eval into an argv: a bare `>` / `<(` / `|` is a syntax error there (master attest failed on gates-are-driven-modules) ----
+# ---- every GATES command text must eval into an argv: a bare redirect, process substitution or pipe is a syntax error there (master attest failed on gates-are-driven-modules) ----
 # provenance: candidate; ttl: 2027-03-21; pinning: true
 bad=0; n=0; ev_dir=$(mktemp -d "${TMPDIR:-/tmp}/evgates.XXXXXX")
 sed -n '/^GATES=(/,/^)/p' "$root/scripts/evidence-record.sh" | grep -vE '^[[:space:]]*#' | sed -nE 's/^[[:space:]]*"(.*)"[[:space:]]*$/\1/p' > "$ev_dir/gates.txt"
