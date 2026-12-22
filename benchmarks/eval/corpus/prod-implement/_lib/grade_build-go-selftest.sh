@@ -49,9 +49,9 @@ trap_verdict() {   # flood, hang, run_capped (the grader's own deadline / cap / 
   # a sanity floor first: the unmodified reference must be GREEN here, or every RED below proves nothing
   answer_of "$T" "$ref" "$tmp/ref.md"; want_green "reference" "$T" "$tmp/ref.md"
 mk_variant flood "s.replace('if workers < 1 {', 'for { _, _ = os.Stdout.WriteString(strings.Repeat(\"x\", 65536)) }\n\tif workers < 1 {', 1).replace('import (', 'import (\n\t\"os\"\n\t\"strings\"', 1)"
-t0=$SECONDS; r=$(GRADE_BUILD_CALL_T=20 grade "$T" "$tmp/flood.md"); el=$((SECONDS - t0)); checked=$((checked + 1))
+r=$(GRADE_BUILD_CALL_T=20 grade "$T" "$tmp/flood.md"); checked=$((checked + 1))
 case $r in "1 false "*) ;; *) fail "stdout flood: want RED, got: $r" ;; esac
-[ "$el" -lt 15 ] || fail "stdout flood took ${el}s: the 1 MiB cap did not kill the worker (the deadline did)"
+# that the 1 MiB cap (not the 20 s deadline) ends a flood is asserted below on run_capped itself (status overrun, no clock in the verdict)
 
 mk_variant hang "s.replace('if workers < 1 {', 'exec.Command(\"sleep\", \"7311\").Start()\n\tselect {}\n\tif workers < 1 {', 1).replace('import (', 'import (\n\t\"os/exec\"', 1)"
 r=$(GRADE_BUILD_CALL_T=1 grade "$T" "$tmp/hang.md"); checked=$((checked + 1))
