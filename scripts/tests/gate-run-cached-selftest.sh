@@ -1022,6 +1022,8 @@ t_signal_badsleep() { # a `sleep` that exists but fails at once (busybox without
   t1=$SECONDS; a=$(( (t1 - t0) * 1000 ))
   # lower bound only (the grace is on elapsed time and was honoured even with a failing sleep); no upper bound on speed
   if [ "$a" -ge 1000 ]; then :; else fail "a gate that ignores TERM was waited for about ${a} ms (whole seconds), want at least 1000: the grace must not depend on sleep"; fi
+  # whole-second reads: a diff of 1 can be a few ms across a boundary, so 1000 alone can pass a gate that did not wait; the real grace is over 2 s, so a diff of at least 2 is sound and a count-based grace (0 s) can never reach it
+  if [ "$a" -ge 2000 ]; then :; else fail "a gate that ignores TERM was waited for about ${a} ms (whole seconds), want at least 2000 (the grace is 2 s): a failing sleep must not cut it short"; fi
   [ -z "$FAILS" ]
 }
 t_relay_int() { # a terminal's Ctrl-C goes to the whole foreground group: the gate AND a child it started both receive INT (they would not if the gate kept the INT ignored of a background job)
@@ -1385,6 +1387,7 @@ failed-relay-stored@@relayok=  if false; then :@@relay_closed_stdout
 gate-not-killed-on-term@@gatekill=    :@@relay_term
 signal-path-waits-forever@@bounded=  wait "$@" 2>/dev/null; poll_gone 2 && return 0@@signal_ignored
 no-sleep-grace-skipped@@nosleepgrace=    return 1@@signal_grace signal_badsleep
+failing-sleep-counted-grace@@nosleepgrace=    [ $((++gn)) -le $(( $1 * 10 )) ] || return 1@@signal_badsleep
 newline-path-guard-removed@@nlpath=:@@newline_path
 stat-count-removed@@countstat=:@@count_layer
 hash-count-removed@@counthash=:@@count_layer
