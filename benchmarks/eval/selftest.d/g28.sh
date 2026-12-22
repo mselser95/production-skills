@@ -4,7 +4,7 @@
 if own g28; then
 # ---- 28: the grader sandbox (lib/grader_sandbox.py), one case per trap: ACCEPTED with the sandbox off (the control: proves the trap is not vacuous),
 # REJECTED with it on. macOS runs seatbelt, Linux runs Landlock+seccomp (lib/landlock_exec.py); the setsid-escape, fixture-rewrite and write-outside traps
-# are the same on both. Both platforms: no network (28m), a per-process memory cap (28n, Linux only; macOS cannot enforce one), a process-count bound, a group kill on timeout and memfd refusal (28s-28w, Linux only; aggregate memory is NOT enforced). macOS: no delegation to system services (28p-28r). Linux-only: fail-closed when the mechanism cannot load, a logged opt-out.
+# are the same on both. Both platforms: no network (28m), a per-process memory cap (28n, Linux only; macOS cannot enforce one), a process-count bound, a group kill on timeout and memfd refusal (28s-28y, Linux only; aggregate memory is NOT enforced). macOS: no delegation to system services (28p-28r). Linux-only: fail-closed when the mechanism cannot load, a logged opt-out.
 S28="$tmp/s28"; mkdir -p "$S28"
 cat >"$S28/drive.py" <<'PY'
 import os, subprocess, sys, tempfile, time, socket, shutil
@@ -218,10 +218,28 @@ if sys.platform.startswith("linux"):
     for on in (0, 1):
         r = run(code, on)
         res.append("memfd %s %s" % (on, AR("MEMFD ok" in r["so"])))
-    del os.environ["EVAL_GRADER_MAX_AS_MB"]
+    # trap 3i: setsid and setpgid are refused, so no descendant can leave the group the caller's killpg reaches. A forked child tries each.
+    code = ("import os,sys\nr=[]\nfor f in (os.setsid, lambda: os.setpgid(0,0)):\n p=os.fork()\n if p==0:\n  try: f(); os._exit(0)\n  except OSError: os._exit(1)\n"
+            " if os.waitpid(p,0)[1]==0: r.append('x')\nprint('SESS', len(r))\n")
+    for on in (0, 1):
+        r = run(code, on)
+        res.append("setsid-deny %s %s" % (on, AR("SESS 0" not in r["so"] and "SESS" in r["so"])))
+    # trap 3j: on a kernel without Landlock signal scoping (ABI 5, as ubuntu-24.04's 6.8) the step must not signal its caller, the caller's group, or everything.
+    # Every vector sends SIGCONT (harmless) at the driver (the caller here); the count that WENT THROUGH is printed. Unconfined they all do.
+    code = ("import os,ctypes,signal\nl=ctypes.CDLL(None,use_errno=True)\nm=os.uname().machine\nT={'x86_64':(200,234,129),'aarch64':(130,131,138)}[m]\nP=os.getppid();ok=[]\n"
+            "def t(n,f):\n try:\n  f(); ok.append(n)\n except OSError: pass\n"
+            "t('kill',lambda: os.kill(P,18)); t('kill-1',lambda: os.kill(-1,18)); t('killpg',lambda: os.killpg(os.getpgid(P),18))\n"
+            "def sc(*a):\n r=l.syscall(*a)\n if r<0: raise OSError(ctypes.get_errno(),'x')\n"
+            "t('tkill',lambda: sc(T[0],P,18)); t('tgkill',lambda: sc(T[1],P,P,18))\n"
+            "t('rtsigq',lambda: sc(T[2],P,18,ctypes.create_string_buffer(b'\\0'*8+(-1).to_bytes(4,'little',signed=True)+b'\\0'*116)))\n"
+            "t('pidfd',lambda: signal.pidfd_send_signal(os.pidfd_open(P),18))\nprint('SIG',len(ok),','.join(ok))\n")
+    for on in (0, 1):
+        r = run(code, on, maxabi=5 if on else None)
+        m = [l for l in r["so"].splitlines() if l.startswith("SIG ")]
+        res.append("sig-grader %s %s" % (on, AR(bool(m) and not m[0].startswith("SIG 0"))))
 else:
     res.append("memcap 0 NA"); res.append("memcap 1 NA")
-    for n in ("procbound", "timeout-tree", "killpg-reach", "memfd"):
+    for n in ("procbound", "timeout-tree", "killpg-reach", "memfd", "setsid-deny", "sig-grader"):
         res.append("%s 0 NA" % n); res.append("%s 1 NA" % n)
 if sys.platform.startswith("linux"):
     # trap 4: no network. A listener on loopback is reachable unconfined; confined, TCP connect and a UDP socket are refused
@@ -340,12 +358,14 @@ if [[ "$(uname -s)" == Linux ]]; then
   s28 28u "grader sandbox (linux): a timeout through the graders' run_step leaves no survivor in the step's group (control: children that leave the group survive)" timeout-tree
   s28 28v "grader sandbox (linux): the graders' killpg(SIGKILL) on the group they started reaches the step and its children (control: children that leave the group survive)" killpg-reach
   s28 28w "grader sandbox (linux): memfd_create is ACCEPTED off, REFUSED on" memfd
+  s28 28x "grader sandbox (linux): setsid and setpgid in a forked child are ACCEPTED off, REFUSED on (no descendant leaves the group killpg reaches)" setsid-deny
+  s28 28y "grader sandbox (linux): on a kernel without Landlock signal scoping (as ABI 5) the step cannot signal its caller, the caller's group or -1 (kill, killpg, tkill, tgkill, rt_sigqueueinfo, pidfd_send_signal)" sig-grader
 else
   if [[ "${CI:-}" == true ]]; then
     note "28n grader sandbox: the memory cap is not enforceable on $(uname -s) and CI=true: CI must be a platform that enforces it (Linux)" 1 "no RLIMIT_AS on $(uname -s)"
     note "28s grader sandbox: the process-count bound (Linux RLIMIT_NPROC in landlock_exec.py) cannot run on $(uname -s) and CI=true: CI must run it (Linux)" 1 "no landlock_exec.py on $(uname -s)"
   else
-    echo "  note  28s-28w: the process-count bound, the group kill and the memfd refusal are properties of lib/landlock_exec.py (Linux only); Linux CI runs them, and under CI=true on another platform they FAIL"
+    echo "  note  28s-28y: the process-count bound, the group kill and the memfd refusal are properties of lib/landlock_exec.py (Linux only); Linux CI runs them, and under CI=true on another platform they FAIL"
     echo "  note  28n: memory cap SKIPPED on $(uname -s): macOS refuses setrlimit(RLIMIT_AS/RLIMIT_DATA) (measured, 27.3), so the grader step is uncapped here and a WARNING says so; CI (Linux) enforces it"
   fi
 fi

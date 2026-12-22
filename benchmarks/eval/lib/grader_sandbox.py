@@ -13,8 +13,8 @@ else (argv prefix, tmpdir, homedir). macOS: [sandbox-exec, -f, profile], the pro
 the cells use. Linux: [python3, -I, -B, lib/landlock_exec.py, ...grants, --], Landlock + a seccomp no-network filter,
 unprivileged (no root, no user namespace: a default container refuses those). Same traps on both: a setsid child that
 outlives the step, a rewrite of the fixture, a write outside the scratch; both give the step no network of its own (macOS: `--no-network`: `(deny network*)`, default-deny mach-lookup, lsopen and open/osascript exec denied; Linux: seccomp + Landlock).
-MEMORY AND PROCESS BOUNDS (Linux, lib/landlock_exec.py): RLIMIT_AS PER PROCESS (MAX_AS_MB, default 16384, env EVAL_GRADER_MAX_AS_MB; each forked child may map
-that much) and RLIMIT_NPROC = this uid's tasks + MAX_PROCS (default 512, env EVAL_GRADER_MAX_PROCS; PER UID, not per step). So the worst case is about
+MEMORY AND PROCESS BOUNDS (Linux, lib/landlock_exec.py): RLIMIT_AS PER PROCESS (MAX_AS_MB, default 8192, env EVAL_GRADER_MAX_AS_MB; each forked child may map
+that much) and RLIMIT_NPROC = this uid's task count at the grader's first sandbox_prefix call + MAX_PROCS (default 256, env EVAL_GRADER_MAX_PROCS; PER UID, not per step). So the worst case is about
 MAX_PROCS x MAX_AS_MB of address space; AGGREGATE memory is NOT enforced in userspace (a cgroup v2 memory.max on the step is the follow-up, needs a delegated
 hierarchy). The step stays in the process group the grader started; every grader stops a step through kill_step / run_step below (killpg on the group).
 macOS CANNOT: setrlimit(RLIMIT_AS/RLIMIT_DATA) fails EINVAL there (measured on 27.3: 'current limit exceeds maximum limit', even soft=hard=1GiB,
@@ -24,7 +24,7 @@ import os, shutil, subprocess, sys
 
 LIB = os.path.dirname(os.path.abspath(__file__))
 # address-space cap of the step, MiB: the largest real grader step (go build/test, pytest) peaks far below; Go reserves virtual space, hence AS not RSS
-MAX_AS_MB = 16384
+MAX_AS_MB = 8192
 _warned = []
 
 
@@ -33,12 +33,34 @@ def max_as_bytes():
     return (int(v) if v and v.isdigit() and int(v) > 0 else MAX_AS_MB) << 20
 
 
-MAX_PROCS = 512
+MAX_PROCS = 256
+_nproc_base = []
 
 
 def max_procs():
     v = os.environ.get("EVAL_GRADER_MAX_PROCS")
     return int(v) if v and v.isdigit() and int(v) > 0 else MAX_PROCS
+
+
+def uid_tasks():
+    """tasks (threads included) this uid owns right now, from /proc"""
+    uid, n = os.getuid(), 0
+    for e in os.listdir("/proc"):
+        if e.isdigit():
+            try:
+                if os.stat("/proc/" + e).st_uid == uid:
+                    n += len(os.listdir("/proc/%s/task" % e))
+            except OSError:
+                pass
+    return n
+
+
+def nproc_limit():
+    """the ABSOLUTE RLIMIT_NPROC: the uid's task count taken ONCE per grader process (the first call, before any untrusted step of this process has
+    run, so a step's leftovers never inflate it) + MAX_PROCS"""
+    if not _nproc_base:
+        _nproc_base.append(uid_tasks())
+    return _nproc_base[0] + max_procs()
 
 
 def sandbox_python():
@@ -90,7 +112,7 @@ def _linux_prefix(d, wd, env_var, env, allow_read, deny_read, protect, tag):
     for v in dirs.values():
         os.mkdir(v)
     py = sandbox_python()
-    args = ["python3", "-I", "-B", os.path.join(LIB, "landlock_exec.py"), "--max-as", str(max_as_bytes()), "--max-procs", str(max_procs()), "--rw", wd] + [x for v in dirs.values() for x in ("--rw", v)]
+    args = ["python3", "-I", "-B", os.path.join(LIB, "landlock_exec.py"), "--max-as", str(max_as_bytes()), "--max-nproc", str(nproc_limit()), "--rw", wd] + [x for v in dirs.values() for x in ("--rw", v)]
     for p in list(allow_read) + [os.path.dirname(py), os.path.realpath(sys.base_prefix)]:
         args += ["--ro", p]
     for p in list(deny_read) + list(protect):

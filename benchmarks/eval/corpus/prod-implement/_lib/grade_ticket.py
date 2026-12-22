@@ -56,8 +56,7 @@ def bounded_run(cmd, req, cwd, env, cap=WORKER_CAP, deadline=WORKER_DEADLINE):
             pass
 
     def kill():
-        if p.returncode is None:
-            grader_sandbox.kill_step(p)
+        grader_sandbox.kill_step(p)   # UNCONDITIONAL: a worker that exits 0 can leave a same-group child behind
 
     threading.Thread(target=feed, daemon=True).start()
     end = time.monotonic() + deadline
