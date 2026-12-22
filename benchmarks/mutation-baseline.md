@@ -186,7 +186,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `mutation-sanity-selftest.sh` | 35 |
 | `mutation-noop-shim-selftest.sh` | 11 |
 | `case-count-coverage-check-selftest.sh` | 17 |
-| `mutation-proof-check-selftest.sh` | 56 |
+| `mutation-proof-check-selftest.sh` | 81 |
 | `mutred-ci-evidence-selftest.sh` | 28 |
 | `mutation-evidence-readiness-selftest.sh` | 32 |
 | `crud-checkfast-parity-selftest.sh` | 13 |

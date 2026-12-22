@@ -7,7 +7,7 @@
 # shellcheck disable=SC2016,SC2015
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); chk="$here/../mutation-proof-check.sh"
-S="$(mktemp -d "${TMPDIR:-/tmp}/mutproof.XXXXXX")"; trap 'rm -rf "$S"' EXIT
+S="$(mktemp -d "${TMPDIR:-/tmp}/mutproof.XXXXXX")"; trap 'rm -rf "$S" "$S.out"' EXIT
 ok=0 fail=0
 t() { # name want_rc script label
   bash "$3" --root "$S" --suites "$S/suites" --exempt "$S/ex" >"$S/o" 2>&1; rc=$?
@@ -62,6 +62,47 @@ mut notreal-forces-no 's/if (\$1 == "YES" \&\& (\$2 in notreal)) { \$1 = "NO" }/
 mut notreal-needs-debt 's/print "FAIL NOTREAL-NO-DEBT[^;]*; bad++; next }/next }/' "$NR"
 mut notreal-reason-required 's/NF < 2 || \$2 ~ \/^\[ \]\*\$\/ || //;s/if (NF < 2 || \$2 ~ \/^\[ \]\*\$\/)/if (0)/' 'printf "a/x-selftest.sh\t\n" >"$S/benchmarks/mutation-proof-notreal.tsv"; printf "a/x-selftest.sh\tdebt\tnotreal\n" >>"$S/ex"'
 mut notreal-stale 's/for (k in notreal) if (!(k in seen))/for (k in notreal) if (0)/' 'printf "a/gone-selftest.sh\tsuite deleted\n" >"$S/benchmarks/mutation-proof-notreal.tsv"'
+# --- follow rule (p769): a thin wrapper is proven by the SELFTEST CORE it sources (`<family>-selftest-core.sh`, wrapper basename `<family>-...`) ----
+# fixture: wrapper a/fam-a-selftest.sh sources a/fam-selftest-core.sh through $HERE; $1 = the core's body, $2 = the wrapper's source line
+fw() { mk; printf 'a/fam-a-selftest.sh\n' >"$S/suites"; : >"$S/ex"
+  printf '#!/bin/bash\nHERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\nexport SELFTEST_PART=a\n%s\n' "${2:-. \"\$HERE/fam-selftest-core.sh\"}" >"$S/a/fam-a-selftest.sh"
+  printf '%b' "$1" >"$S/a/fam-selftest-core.sh"; }
+frules() { # script label
+  local c=$1 l=$2
+  fw '#!/bin/bash\nmut() { :; }\nmut one\n'; t follow-core-proven-green 0 "$c" "$l"; has '1 proven'
+  fw '#!/bin/bash\necho plain\n'; t follow-core-without-case-still-debt-red 1 "$c" "$l"; has NO-MUTATION-CASE
+  fw '#!/bin/bash\necho plain\n'; printf 'a/fam-a-selftest.sh\tdebt\tcore has none\n' >"$S/ex"; t follow-core-without-case-debt-green 0 "$c" "$l"; has '1 debt'
+  fw '#!/bin/bash\nmut() { :; }\nmut one\n'; printf 'a/fam-a-selftest.sh\tdebt\tstale\n' >"$S/ex"; t follow-core-proven-stale-debt-red 1 "$c" "$l"; has STALE-EXEMPT
+  fw '#!/bin/bash\necho plain\n' '. "$HERE/other.sh"'; printf '#!/bin/bash\necho "MUTATION-RED: x"\nmut one\n' >"$S/a/other.sh"; t follow-non-core-not-proven-red 1 "$c" "$l"; has NO-MUTATION-CASE
+  fw '#!/bin/bash\necho plain\n' '. "$HERE/other-selftest-core.sh"'; printf '#!/bin/bash\nmut one\n' >"$S/a/other-selftest-core.sh"; t follow-other-family-core-not-proven-red 1 "$c" "$l"; has NO-MUTATION-CASE
+  fw '#!/bin/bash\necho plain\n' '. "$UNKNOWN/fam-selftest-core.sh"'; t follow-unresolvable-red 1 "$c" "$l"; has 'UNRESOLVED-SOURCE'
+  fw '#!/bin/bash\nmut one\n' 'source "$(dirname "$0")/fam-selftest-core.sh"'; t follow-source-dirname-proven-green 0 "$c" "$l"
+  fw '#!/bin/bash\nmut one\n' '. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fam-selftest-core.sh"'; t follow-cd-pwd-proven-green 0 "$c" "$l"
+  fw '#!/bin/bash\nmut one\n' '. "$HERE/../a/fam-selftest-core.sh"'; t follow-dotdot-proven-green 0 "$c" "$l"
+  fw '#!/bin/bash\nmut one\n' '. "$HERE/lib/parts.sh"'; mkdir -p "$S/a/lib"; printf '#!/bin/bash\nCORE=${X:-$REPO/a/fam-selftest-core.sh}\nbash "$CORE"\n' >"$S/a/lib/parts.sh"; t follow-parts-lib-proven-green 0 "$c" "$l"
+  mkdir -p "$S.out"; printf '#!/bin/bash\nmut one\n' >"$S.out/fam-selftest-core.sh"; fw '#!/bin/bash\necho plain\n' ". \"$S.out/fam-selftest-core.sh\""; t follow-outside-repo-not-followed-red 1 "$c" "$l"; has UNRESOLVED-SOURCE; rm -rf "$S.out"
+}
+frules "$chk" ""
+mutr() { # name sed-expr fixture-setup : the neutered follow turns a proven fixture RED, with the NO-MUTATION-CASE line (a crash is not RED)
+  cp "$chk" "$S/m.sh"; sed -i.b "$2" "$S/m.sh"; cmp -s "$chk" "$S/m.sh" && { fail=$((fail+1)); echo "FAIL mutation $1 did not change the script"; return; }
+  eval "$3"; bash "$S/m.sh" --root "$S" --suites "$S/suites" --exempt "$S/ex" >"$S/o" 2>&1; rc=$?
+  if [[ $rc -eq 1 ]] && grep -q NO-MUTATION-CASE "$S/o"; then ok=$((ok+1)); echo "MUTATION-RED: $1"
+  elif [[ $rc -eq 0 ]]; then fail=$((fail+1)); echo "FAIL mutation $1 still GREEN (follow inert)"
+  else fail=$((fail+1)); echo "FAIL mutation $1: the mutated check crashed or failed another way (rc=$rc), not the expected RED"; fi
+}
+mutm() { # name sed-expr fixture-setup message : the mutated check must run (rc 0/1) and no longer print the message
+  cp "$chk" "$S/m.sh"; sed -i.b "$2" "$S/m.sh"; cmp -s "$chk" "$S/m.sh" && { fail=$((fail+1)); echo "FAIL mutation $1 did not change the script"; return; }
+  eval "$3"; bash "$S/m.sh" --root "$S" --suites "$S/suites" --exempt "$S/ex" >"$S/o" 2>&1; rc=$?
+  if [[ $rc -gt 1 ]]; then fail=$((fail+1)); echo "FAIL mutation $1: the mutated check crashed (rc=$rc)"
+  elif grep -q "$4" "$S/o"; then fail=$((fail+1)); echo "FAIL mutation $1 still reports $4 (rule inert)"
+  else ok=$((ok+1)); echo "MUTATION-RED: $1"; fi
+}
+FWP='fw "#!/bin/bash\nmut one\n"'
+mutr follow-core 's/n=\$((n + \$(mutn "\$c")))/n=$n/' "$FWP"
+mut family-direct 's/\[\[ "\$wb" == "\$fam"-\* \]\] \&\& echo "\$c"/echo "$c"/' 'fw "#!/bin/bash\necho plain\n" ". \"\$HERE/other-selftest-core.sh\""; printf "#!/bin/bash\nmut one\n" >"$S/a/other-selftest-core.sh"'
+mut family-hop 's/\[\[ "\$wb" == "\$fam"-\* \]\] \&\& echo "\$x"/echo "$x"/' 'fw "#!/bin/bash\necho plain\n" ". \"\$HERE/lib/parts.sh\""; mkdir -p "$S/a/lib"; printf "#!/bin/bash\nCORE=\$REPO/a/other-selftest-core.sh\n" >"$S/a/lib/parts.sh"; printf "#!/bin/bash\nmut one\n" >"$S/a/other-selftest-core.sh"'
+mut inside-repo-required 's/|| ! inrepo "\$t"; then echo/|| false; then echo/' 'trap "rm -rf \"$S\" \"$S.out\"" EXIT; mkdir -p "$S.out"; printf "#!/bin/bash\nmut one\n" >"$S.out/fam-selftest-core.sh"; fw "#!/bin/bash\necho plain\n" ". \"$S.out/fam-selftest-core.sh\""'
+mutm unresolved-reported 's/echo "mutation-proof-check: note UNRESOLVED-SOURCE/: "/' 'fw "#!/bin/bash\necho plain\n" ". \"\$UNKNOWN/fam-selftest-core.sh\""' UNRESOLVED-SOURCE
 # --- runtime evidence mode (p603): a covered suite needs a run record with >= 1 `MUTATION-RED:` line -------------------------------
 shaof() { if command -v sha256sum >/dev/null 2>&1; then printf '%s' "$1" | sha256sum | cut -d' ' -f1; else printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1; fi; }
 rec() { # suite rc red : write the record run-suite.sh would
