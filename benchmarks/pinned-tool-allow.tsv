@@ -221,3 +221,14 @@ scripts/tests/prepush-checkfast-selection-selftest.sh	shellcheck	mentioned only 
 scripts/tests/prepush-extra-inputs-replay-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
 scripts/tests/suite-stamp-carry-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
 scripts/tests/suite-stamp-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+_shared/probes/non-vacuity-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	3	0
+prod-bootstrap/references/probes/non-vacuity-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	3	0
+prod-curate/references/probes/non-vacuity-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	3	0
+prod-implement/references/probes/non-vacuity-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	3	0
+prod-incident/references/probes/non-vacuity-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	3	0
+prod-ops/references/probes/non-vacuity-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	3	0
+prod-review/references/probes/non-vacuity-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	3	0
+prod-spec/references/probes/non-vacuity-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	3	0
+prod-test-synth/references/probes/non-vacuity-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	3	0
+scripts/tests/select-example-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/template-workflow-pins-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0

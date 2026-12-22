@@ -13,6 +13,51 @@ n=0; fail=0
 SHA=b254e6d92f28c3868a755f62fb3ca8f26e9fee76
 check() { n=$((n+1)); if [[ "$2" != 0 ]]; then echo "FAIL: $1" >&2; fail=$((fail+1)); fi; }
 
+# ---- mutation cases (p759): two refusals in the gate's step judge, each planted into a COPY of the gate and asserted RED -------------
+# GATE_REAL is the gate under test (override: TEMPLATE_WORKFLOW_PINS_GATE, for the harness). Every mutant is written by mut_make (anchor
+# exactly once, parses, not equivalent) into its own mktemp -d root, run on ONE fixture, and must produce the EXACT degraded outcome
+# (rc and text per case); the REAL gate on the same fixture must give rc 1 and the finding text, the mutant must NOT print that text. A crash (rc != 0) or a stillborn mutant
+# is a FAIL, never a catch. TEMPLATE_WORKFLOW_PINS_MUT_ONLY=1 runs only this block.
+GATE_REAL="${TEMPLATE_WORKFLOW_PINS_GATE:-$GATE}"
+# shellcheck source=lib/mutant.sh
+. "$here/lib/mutant.sh"
+MUT_STATE="$(mktemp -d "${TMPDIR:-/tmp}/mutstate.XXXXXX")"; mut_init
+H64m=$(printf 'ab%.0s' $(seq 32)); RAWm="https://raw.githubusercontent.com/o/r/$SHA/i.sh"
+mfix() { # mfix <dir> <kind>: one workflow, one shape
+  mkdir -p "$1"
+  case "$2" in
+    defaults) printf 'defaults:\n  run:\n    shell: bash {0}\njobs:\n  j:\n    steps:\n      - run: |\n          curl -sSfL -o i.sh %s\n          echo "%s  i.sh" | sha256sum -c -\n          bash i.sh\n' "$RAWm" "$H64m" >"$1/w.yaml" ;;
+    wrapper) printf 'jobs:\n  j:\n    steps:\n      - name: x\n        run: sudo curl -sSf -o /dev/null %s\n' "$RAWm" >"$1/w.yaml" ;;
+    next) printf 'jobs:\n  j:\n    steps:\n      - name: x\n        run: curl -sSf -o /dev/null %s --next %s\n' "$RAWm" "$RAWm" >"$1/w.yaml" ;;
+  esac
+}
+mcase() { # mcase <name> <kind> <real-text> <anchor> <replacement> <mutant-rc> <mutant-text>
+  local name="$1" kind="$2" root o rc red
+  root="$(mktemp -d "${TMPDIR:-/tmp}/twp-mut.XXXXXX")" || { check "mutation $name: scratch" 1; return; }
+  mfix "$root/f" "$kind"
+  o="$(bash "$GATE_REAL" "$root/f" 2>&1)"; rc=$?
+  [[ $rc == 1 ]] && grep -qF -- "$3" <<<"$o"; check "mutation $name: the REAL gate refuses the fixture (rc=1, '$3')" $?
+  if mut_make "$GATE_REAL" "$root/mutant.sh" "$4" "$5"; then
+    o="$(mut_expect "$name" "$6" "$7" -- bash "$root/mutant.sh" "$root/f" 2>&1)"
+    red="$o"; r=1; [[ "$red" == "MUTATION-RED: $name" ]] && r=0; check "mutation $name: exact degraded outcome (rc $6, $7): $red" "$r"
+    o="$(bash "$root/mutant.sh" "$root/f" 2>&1)"; ! grep -qF -- "$3" <<<"$o"; check "mutation $name: the mutant no longer prints '$3'" $?
+    [[ "$red" == "MUTATION-RED: $name" ]] && echo "$red"
+  else check "mutation $name: the mutant was refused by mut_make" 1; fi
+  rm -rf "$root"
+}
+mcase "template-workflow-pins: defaults-shell refusal removed" defaults "a defaults shell: other than bash/sh is set" \
+  '  if (filebadshell) return "a defaults shell: other than bash/sh is set (a failed check may not fail the step)"
+' '' 0 "findings=0"
+mcase "template-workflow-pins: fetch-tool wrapper refusal removed" wrapper "a wrapper around the fetch tool" \
+  '(env|command|exec|xargs|nohup|timeout|sudo|nice|busybox)' '(zzzneverzzz)' 1 "fetch does not match an accepted shape: sudo curl"
+mcase "template-workflow-pins: curl --next refusal removed" next "curl --next is refused" \
+  'if (s ~ /(^| )--next( |$)/) nf += rep(f, ln, "curl --next is refused", raw)' 'if (0) nf += rep(f, ln, "curl --next is refused", raw)' 1 "more than one URL in a fetch command"
+rm -rf "$MUT_STATE"
+if [[ -n "${TEMPLATE_WORKFLOW_PINS_MUT_ONLY:-}" ]]; then
+  if (( fail )); then echo "template-workflow-pins selftest: $fail FAILED of $n case(s)" >&2; exit 1; fi
+  echo "template-workflow-pins selftest: ok -- $n case(s)"; exit 0
+fi
+
 # fixture NAME LINE... -> dir with one workflow whose step run is LINE
 fixture() { mkdir -p "$T/$1"; printf 'jobs:\n  j:\n    steps:\n      - name: x\n        run: %s\n' "$2" > "$T/$1/w.yaml"; }
 expect_fail() { # name, run-line, expected line number

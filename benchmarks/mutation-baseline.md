@@ -77,7 +77,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `load-rows-selftest.sh` | 63 |
 | `memory-index-check-selftest.sh` | 21 |
 | `no-unfilled-slots-selftest.sh` | 9 |
-| `non-vacuity-selftest.sh` | 57 |
+| `non-vacuity-selftest.sh` | 64 |
 | `observability-provenance-selftest.sh` | 37 |
 | `own-workflow-pins-selftest.sh` | 15 |
 | `pin-drift-selftest.sh` | 32 |
@@ -200,7 +200,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `registry-tsv-check-selftest.sh` | 33 |
 | `run-once-selftest.sh` | 220 |
 | `selection-to-assemble-selftest.sh` | 89 |
-| `select-example-selftest.sh` | 11 |
+| `select-example-selftest.sh` | 17 |
 | `selftest-pool-selftest.sh` | 69 |
 | `selftest-weights-refresh-selftest.sh` | 62 |
 | `service-python-gates-selftest.sh` | 177 |
@@ -217,7 +217,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `sqs-terraform-contract-selftest.sh` | 4 |
 | `generator-symlink-selftest.sh` | 34 |
 | `template-vendored-list-selftest.sh` | 22 |
-| `template-workflow-pins-selftest.sh` | 590 |
+| `template-workflow-pins-selftest.sh` | 599 |
 | `fast-set-budget-selftest.sh` | 20 |
 | `time-budget-check-selftest.sh` | 20 |
 | `tmpname-symlink-selftest.sh` | 28 |

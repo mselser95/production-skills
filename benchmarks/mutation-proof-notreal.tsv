@@ -1,5 +1,4 @@
 # Not-real mutation words: `suite<TAB>reason`, read by scripts/mutation-proof-check.sh. A suite listed here is counted as having NO mutation case (its "mutation" text is not a planted change to the gate under test) and so needs a debt/exempt row in mutation-proof-exempt.tsv.
-_shared/probes/non-vacuity-selftest.sh	tests classify_mutation_result on canned strings; no planted change to the gate under test
 _shared/probes/probe-false-fail-selftest.sh	its registry fixtures carry mutation patches that the probe applies; the suite itself plants no change in the gate under test
 scripts/tests/ci-mutation-shard-selftest.sh	its "mutants" are fake suites that exercise the shard planner (lines 55-65); no planted change to scripts/ci-mutation-shard.sh
 scripts/tests/go-unit-root-selftest.sh	its only matches are a comment about the template mutation harness (line 16) and an AC fixture field "mutation: m" (line 66); the suite plants no change in the gate under test (static false positive found at train v15)
