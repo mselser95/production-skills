@@ -16,6 +16,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 # The reason strings name the home directory (`rm -rf ~` resolves to it): pin it so a digest computed on one host
 # (a laptop, a CI runner) is the digest of every host.
@@ -52,10 +53,19 @@ def _rm_retry(func, path, _exc):
         pass
 
 
+def _on_signal(n, *_):
+    # First signal wins: ignore all three BEFORE raising. Python runs every tripped handler in turn; a second signal that
+    # arrived with the first would otherwise raise a second SystemExit inside the finally, before its sigmask block,
+    # and strand the scratch dir (rc 143, dir left). An ignored signal's tripped handler is skipped.
+    for _t in _SIGS:
+        signal.signal(_t, signal.SIG_IGN)
+    sys.exit(128 + n)
+
+
 try:
     signal.pthread_sigmask(signal.SIG_BLOCK, _SIGS)
     for _s in _SIGS:
-        signal.signal(_s, lambda n, *_: sys.exit(128 + n))
+        signal.signal(_s, _on_signal)
     fx = os.path.realpath(tempfile.mkdtemp(prefix="vd.", dir=os.environ.get("VD_TMPDIR", os.environ.get("TMPDIR", "/tmp"))))
     signal.pthread_sigmask(signal.SIG_UNBLOCK, _SIGS)
     os.chdir(fx)
@@ -94,6 +104,11 @@ try:
             print("%s\t%d\t%d\t%s" % (name, n, asks, h.hexdigest()))
 
 finally:
+    # test seam (honoured only with VD_UNDER_TEST set): announce that cleanup has started, then linger so a test can send a
+    # second signal at exactly this point, before the block below. The first-signal-wins handler must absorb it.
+    if os.environ.get("VD_TEST_CLEANUP_MARK") and os.environ.get("VD_UNDER_TEST"):
+        open(os.environ["VD_TEST_CLEANUP_MARK"], "w").close()
+        time.sleep(2)
     signal.pthread_sigmask(signal.SIG_BLOCK, _SIGS)
     os.chdir("/")
     if fx:
