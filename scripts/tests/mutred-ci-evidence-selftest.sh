@@ -8,6 +8,7 @@
 #   plumbing  mktemp failing inside the step: advisory exits 0 with a warning, required exits 2
 # The last block plants ONE mutation per rule in a scratch copy of the script that owns it and demands the cases above turn RED.
 # provenance: candidate  ttl: 2027-06-30  pinning: false
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false   # race-classes GITMAINT: no detached `git maintenance` after a fixture commit while the case copies or removes the repo
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t

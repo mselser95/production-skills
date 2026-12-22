@@ -12,6 +12,7 @@
 #   --mutations  restore the predictable name in a scratch COPY of each subject, one at a time; the suite must go RED.
 # Env:   CI_STATUS_SUBJECT, LINT_PARALLEL_SUBJECT  scripts under test.
 # Output: one line per check, then "N ok, M failed". Exit 0 all ok, 1 any failure.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false   # race-classes GITMAINT: no detached `git maintenance` after a fixture commit while the case copies or removes the repo
 set -uo pipefail
 case ${BASH_SOURCE[0]} in */*) here=$(cd "${BASH_SOURCE[0]%/*}" && pwd) ;; *) here=$(pwd) ;; esac
 cis=${CI_STATUS_SUBJECT:-$here/../ci-status.sh}

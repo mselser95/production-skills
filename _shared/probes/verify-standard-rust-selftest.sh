@@ -16,6 +16,7 @@
 #
 # cargo is a hard requirement in CI: with CI=true (or RUST_SELFTEST_REQUIRE_CARGO=1) a host without cargo, clippy or rustfmt FAILS.
 # Anywhere else it prints "SKIP: cargo not installed" and exits 0, which is never a pass of the adapter and never counted as one.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false   # race-classes GITMAINT: no detached `git maintenance` after a fixture commit while the case copies or removes the repo
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

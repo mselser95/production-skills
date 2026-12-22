@@ -17,6 +17,7 @@
 # python3 and uv are hard requirements in CI: with CI=true (or PYTHON_SELFTEST_REQUIRE_UV=1) a host without them FAILS.
 # Anywhere else it prints "SKIP: ..." and exits 0, which is never a pass of the adapter and never counted as one.
 # The fixture's dev tools (ruff, mypy, pytest) are installed by `uv sync` into a venv under the scratch dir (needs a package index).
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false   # race-classes GITMAINT: no detached `git maintenance` after a fixture commit while the case copies or removes the repo
 set -uo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

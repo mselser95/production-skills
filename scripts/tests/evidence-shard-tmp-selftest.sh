@@ -4,6 +4,7 @@
 # provenance: candidate; ttl: 2027-03-21; pinning: true
 # Hermetic: the function is cut out of the real script and run by a scratch driver in a scratch directory. The mutant is the same
 # text with the predictable name restored; it must go RED, its control (the unmutated cut) must stay green.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false   # race-classes GITMAINT: no detached `git maintenance` after a fixture commit while the case copies or removes the repo
 set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 T=$(mktemp -d "${TMPDIR:-/tmp}/evid-shard-tmp.XXXXXX") || exit 2
