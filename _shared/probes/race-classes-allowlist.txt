@@ -4,4 +4,8 @@ SHAREDGLOB | prod-new/modules/service-rust/scripts/tests/service-rust-selftest.s
 POOLPID | scripts/tests/gate-run-cached-selftest.sh | grc-tmpdir-probe.$$ | one probe in the main shell (not inside a pooled job)
 POOLPID | prod-new/modules/db-sqlserver/scripts/sqlserver-live.sh | PROJ=${SQLSERVER_LIVE_PREFIX | a compose project name set once by the one live script, not a file shared by pooled jobs
 SHAREDGLOB | _shared/probes/verdict-digest-hermetic-selftest.sh | /tmp/vd.* | the text of a failure message naming the scratch dirs the case lists with ls; not a glob this script expands
-SHAREDGLOB | _shared/probes/destructive-guard-sections-selftest.sh | /tmp | guard-corpus strings and mutation text: commands the guard under test classifies as data, never expanded or run by this selftest
+SHAREDGLOB | _shared/probes/destructive-guard-sections-selftest.sh | /tmp/* | guard-corpus strings and mutation text: commands the guard under test classifies as data, never expanded or run by this selftest
+SHAREDGLOB | _shared/probes/destructive-guard-sections-selftest.sh | /tmp/. | guard-corpus strings and mutation text: commands the guard under test classifies as data, never expanded or run by this selftest
+SHAREDGLOB | _shared/probes/destructive-guard-sections-selftest.sh | /tmp/[ | guard-corpus strings and mutation text: commands the guard under test classifies as data, never expanded or run by this selftest
+SHAREDGLOB | _shared/probes/destructive-guard-sections-selftest.sh | /tmp/$ | guard-corpus strings and mutation text: commands the guard under test classifies as data, never expanded or run by this selftest
+SHAREDGLOB | _shared/probes/destructive-guard-sections-selftest.sh | /tmp/out | guard-corpus strings and mutation text: commands the guard under test classifies as data, never expanded or run by this selftest

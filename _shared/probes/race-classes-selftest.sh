@@ -91,11 +91,13 @@ mut 'x >/dev/null' 'proj=\"p-$PP\"'" a.sh)"
 repro() { local src="$1" w="$T/repro.$2"; rm -rf "$w"; mkdir -p "$w/m"; echo "wf: x" > "$w/m/wf.yml"
   ( export SCD="$w/sc" WF=wf.yml; mkdir -p "$SCD"
     sc=step_cached; eval "$(awk '/^step_cached\(\)/{p=1} p{print} p&&/; }$/{exit}' "$src")"
+    # the interleaving waits on marker files bounded by a 30 s wall-clock deadline (never an iteration count: under load a count runs out before the other job starts)
+    waitf() { local dl=$(( $(date +%s) + 30 )); until [[ -e "$1" ]] || (( $(date +%s) >= dl )); do :; done; }
     # mv is held until B's answer function has started (B has opened its temp file): A has written its answer and not yet committed it when B (no verdict yet) truncates the shared name
-    mv() { : > "$w/atmv"; local n=0; until [[ -e "$w/bstart" || $((n += 1)) -gt 5000 ]]; do :; done; command mv "$@"; }
-    slow() { if [[ -e "$w/started" ]]; then : > "$w/bstart"; local n=0; until [[ -e "$w/adone" || $((n += 1)) -gt 5000 ]]; do :; done; else : > "$w/started"; fi; echo answer; }
+    mv() { : > "$w/atmv"; waitf "$w/bstart"; command mv "$@"; }
+    slow() { if [[ -e "$w/started" ]]; then : > "$w/bstart"; waitf "$w/adone"; else : > "$w/started"; fi; echo answer; }
     one() { "$sc" slow "$w/m" j n >"$w/$1.out" 2>/dev/null; [[ $1 != A ]] || : > "$w/adone"; }
-    one A & n=0; until [[ -e "$w/atmv" || $((n += 1)) -gt 5000 ]]; do :; done; one B & wait ) 2>/dev/null
+    one A & waitf "$w/atmv"; one B & wait ) 2>/dev/null
   [[ "$(cat "$w/A.out" 2>/dev/null)" == answer && "$(cat "$w/B.out" 2>/dev/null)" == answer ]]; }
 tgt="$root/scripts/tests/monorepo-root-ci-selftest.sh"
 if [[ -f "$tgt" ]] && grep -q '^step_cached()' "$tgt"; then

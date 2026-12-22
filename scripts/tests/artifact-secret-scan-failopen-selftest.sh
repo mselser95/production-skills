@@ -114,7 +114,7 @@ assert s.count(g) == 1
 open(sys.argv[2], "w").write(s.replace(g, lt + "(?:[a-z0-9_.-]*)(?:password"))
 OLDCFG
 ! cmp -s "$ROOT/.gitleaks.toml" "$T/old.toml"; check "mutation notemplate-guard is a real change" $?
-SECRET_RULES_CONFIG="$T/old.toml" gitleaks detect --no-git --no-banner -c "$T/old.toml" -s "$F/tpl.txt" >/dev/null 2>&1; [[ $? == 1 ]]; check "mutant config parses and runs (rc 1, not a crash)" $?
+SECRET_RULES_CONFIG="$T/old.toml" "$GL" detect --no-git --no-banner -c "$T/old.toml" -s "$F/tpl.txt" >/dev/null 2>&1; [[ $? == 1 ]]; check "mutant config parses and runs (rc 1, not a crash)" $?
 SECRET_RULES_CONFIG="$T/old.toml" run "$F/tpl.txt"; red template-guard 1 "rule=prod-password-argument"; check "MUTATION colon guard removed: the URL template is flagged (rc 1, rule=prod-password-argument)" $?
 
 # 5. (p691) no line-wide exemption exists: a real value on the same line as the template is FLAGGED, whatever the shape
@@ -140,7 +140,7 @@ i = s.index(g); j = s.index("|(?:--", i)
 open(sys.argv[2], "w").write(s[:i] + "(?i)" + s[j + 1:])
 COLONCFG
 ! cmp -s "$ROOT/.gitleaks.toml" "$T/nocolon.toml"; check "mutation colon-alternative is a real change" $?
-SECRET_RULES_CONFIG="$T/nocolon.toml" gitleaks detect --no-git --no-banner -c "$T/nocolon.toml" -s "$F/tpl.txt" >/dev/null 2>&1; [[ $? == 0 ]]; check "mutant config parses and runs (rc 0 on the template, not a crash)" $?
+SECRET_RULES_CONFIG="$T/nocolon.toml" "$GL" detect --no-git --no-banner -c "$T/nocolon.toml" -s "$F/tpl.txt" >/dev/null 2>&1; [[ $? == 0 ]]; check "mutant config parses and runs (rc 0 on the template, not a crash)" $?
 SECRET_RULES_CONFIG="$T/nocolon.toml" run "$F/xmlcolon.txt"; red colon-alternative 0 ""; check "MUTATION colon alternative removed: body:<password>REAL reports clean (rc 0)" $?
 
 # 6. (p691) zip: a hidden first entry, an empty central directory over an orphan entry, trailing bytes after the end record, slack after a deflate stream
