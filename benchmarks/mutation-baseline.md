@@ -278,3 +278,4 @@ master CI evidence (per-shard results.tsv) when it does.
 | `papers-registry-check-selftest.sh` | 34 |
 | `tmp-hygiene-check-selftest.sh` | 54 |
 | `evidence-shard-tmp-selftest.sh` | 3 |
+| `mutant-lib-selftest.sh` | 32 |
