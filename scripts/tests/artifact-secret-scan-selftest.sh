@@ -11,8 +11,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$here/../.."
 SCAN="${ARTIFACT_SCAN:-$ROOT/scripts/artifact-secret-scan.sh}"
 WF="${PR_WORKFLOW:-$ROOT/.github/workflows/pr.yaml}"
-GL="${GITLEAKS:-$(command -v gitleaks || true)}"
-[[ -z "$GL" && -x "$(go env GOPATH 2>/dev/null)/bin/gitleaks" ]] && GL="$(go env GOPATH)/bin/gitleaks"
+GL="$(bash "$here/../pinned-tool.sh" gitleaks 2>/dev/null || true)"   # the PINNED gitleaks only (a host binary at another version is refused)
 if [[ -z "$GL" ]]; then
   if [[ "${REQUIRE_GITLEAKS:-}" == 1 ]]; then echo "FAIL: gitleaks not found and REQUIRE_GITLEAKS=1" >&2; exit 1; fi
   echo "SKIP: gitleaks not installed (REQUIRE_GITLEAKS=1 makes this a failure)"; exit 0
