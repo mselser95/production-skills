@@ -2205,9 +2205,19 @@ def mut(old, new):
 p = mut("    if len(command) > MAX_COMMAND_CHARS:\n", "    if False:\n")
 r = run_row(p, "a" * (cap + 1), 30)
 print("%s mutation (the cap removed) no longer asks command-too-long on a command one char over it (got %s)" % ("OK" if r != "command-too-long" else "BAD", r))
-p = mut("    if _DEADLINE[0] is not None and time.monotonic() > _DEADLINE[0]:\n", "    if False:\n")
+# The SIGALRM timer is a SECOND path to analysis-timeout (a budget of -1 arms it at 1 ms, and under host load it fires inside `ls -la` even when the deadline check is gone: p408z3g flaked 1 of 1367 at load ~70). So the deadline row takes the timer out of BOTH sides: the mutant (check removed, timer removed) must not ask analysis-timeout, and the control (check kept, timer removed) must, so only the deadline check can produce the verdict and no speed decides it.
+no_timer = ("        signal.setitimer(signal.ITIMER_REAL, seconds)\n        return (old,)", "        return None")
+def mut_no_timer(old, new):
+    k[0] += 1
+    t = mutated(*no_timer)
+    assert t.count(old) == 1, old
+    return load(t.replace(old, new), "dg51_m%d" % k[0])[1]
+dl_old = "    if _DEADLINE[0] is not None and time.monotonic() > _DEADLINE[0]:\n"
+ctl = mut_no_timer(dl_old, dl_old)
+rc_ = run_row(ctl, "ls -la", 30, {"DESTRUCTIVE_GUARD_BUDGET_S": "-1"})
+p = mut_no_timer(dl_old, "    if False:\n")
 r = run_row(p, "ls -la", 30, {"DESTRUCTIVE_GUARD_BUDGET_S": "-1"})
-print("%s mutation (the deadline removed) no longer asks analysis-timeout on a spent budget (got %s)" % ("OK" if r != "analysis-timeout" else "BAD", r))
+print("%s mutation (the deadline removed) no longer asks analysis-timeout on a spent budget (got %s; the same gate with only the timer removed still asks: %s)" % ("OK" if r != "analysis-timeout" and rc_ == "analysis-timeout" else "BAD", r, rc_))
 p = mut("    if _FN_PAREN.search(_mask_quoted(body)):", "    if re.search(r\"[^\\s;&|()<>$`]+[ \\t]*\\([ \\t]*\\)[\\s\\S]*[{(]\", _mask_quoted(body)):")
 for name, cmd, _ in timed[:3]:
     r = run_row(p, cmd, 2.0)
