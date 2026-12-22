@@ -212,5 +212,28 @@ mrun zipcmpmeth "$F/lmeth.zip"; red zip-local-method 0 ""; check "MUTATION local
 zmut zipcmpsize 's/if not (i.flag_bits & 0x8) and (lcrc, lcs, lus) != (i.CRC, i.compress_size, i.file_size):   # mut:zipcmpsize/if False:/'; check "mutation zipcmpsize is a real change that parses" $?
 mrun zipcmpsize "$F/lcrc.zip"; red zip-local-crc 0 ""; check "MUTATION local/central crc and size comparison removed: the mismatch is not refused (rc 0)" $?
 
+# 8. (p730) the password rule has two capture groups and `secretGroup = 0`: the reported Secret is the VALUE only because gitleaks 8.21.2 falls back to the first non-empty group
+PWV="$(python3 -I -c 'import secrets,string; a=string.ascii_letters+string.digits; print("".join(secrets.choice(a) for _ in range(14)))')"
+printf 'run --password %s\nk:<password>%s</password>\n' "$PWV" "$PWV" > "$F/grp.txt"
+grpchk() {   # grpchk CONFIG: both lines reported, each Secret == the runtime value exactly, Entropy == the value's Shannon entropy; prints OK or a one-line reason (values withheld)
+  gitleaks detect --no-git --no-banner -c "$1" -s "$F/grp.txt" --report-format json --report-path "$T/grp.json" >/dev/null 2>&1; [[ $? == 1 ]] || { echo "gitleaks rc not 1"; return 1; }
+  python3 -I - "$T/grp.json" "$PWV" <<'GRPCHK'
+import json, math, sys
+try: fs = json.load(open(sys.argv[1]))
+except Exception: print("report does not parse"); sys.exit(1)
+v = sys.argv[2]
+h = -sum(v.count(c) / len(v) * math.log2(v.count(c) / len(v)) for c in set(v))
+if sorted(f.get("StartLine") for f in fs) != [1, 2] or any(f.get("RuleID") != "prod-password-argument" for f in fs): print("findings are not exactly one per line of the rule"); sys.exit(1)
+if any(f.get("Secret") != v for f in fs): print("a Secret is not exactly the value"); sys.exit(1)
+if any(abs(f.get("Entropy", -1) - h) > 1e-4 for f in fs): print("an Entropy is not the value's"); sys.exit(1)
+print("OK")
+GRPCHK
+}
+[[ "$(grpchk "$ROOT/.gitleaks.toml")" == OK ]]; check "password rule: --password V and k:<password>V</password> each report Secret == V exactly, Entropy == the value's (first non-empty group, gitleaks 8.21.2)" $?
+sed 's/^secretGroup = 0 /secretGroup = 2 /' "$ROOT/.gitleaks.toml" > "$T/sg2.toml"
+! cmp -s "$ROOT/.gitleaks.toml" "$T/sg2.toml"; check "mutation secretGroup=2 is a real change" $?
+gitleaks detect --no-git --no-banner -c "$T/sg2.toml" -s "$F/grp.txt" >/dev/null 2>&1; [[ $? == 1 ]]; check "mutant config parses and still finds (rc 1, not a crash)" $?
+gm="$(grpchk "$T/sg2.toml")"; [[ "$gm" == "findings are not exactly one per line of the rule" ]] && echo "MUTATION-RED: secret-group"; [[ "$gm" == "findings are not exactly one per line of the rule" ]]; check "MUTATION secretGroup=2: the <password> element's finding is lost (exactly 'findings are not exactly one per line of the rule')" $?
+
 echo "artifact-secret-scan-failopen-selftest: $n ok, $fail failed"
 [[ $fail == 0 ]]
