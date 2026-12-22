@@ -175,6 +175,26 @@ if [[ "$RC" -eq 1 && "$(has "$OUT" "'other_probe_fn'")" -eq 1 && "$(has "$OUT" "
   && "$(has "$OUT" "'real_probe_fn'")" -eq 0 && "$(has "$OUT" "unresolved-lift scripts/tests/m-selftest.sh:2")" -eq 1 \
   && "$(has "$OUT" "1 unresolved-lift note(s)")" -eq 1 ]]; then ok; else bad "lift: want other_probe_fn + spelled_but_nowhere, 1 note, got rc=$RC: $OUT"; fi
 
+# ---- varsrc: `. "$var"` where the file assigns var="<expansion>/scripts/tests/lib/mutant.sh" once sources the repo's known mutant helper
+# (also through a symlinked copy); a real undefined call stands beside it so the case cannot pass vacuously
+fx varsrc
+mkdir -p "$tmp/varsrc/scripts/linked"
+cat >"$tmp/varsrc/scripts/tests/lib/mutant.sh" <<'EOF'
+mut_init() { echo m; }
+EOF
+cat >"$tmp/varsrc/scripts/tests/v-selftest.sh" <<'EOF'
+#!/usr/bin/env bash
+v_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/tests/lib/mutant.sh"
+if [[ -r "$v_lib" ]]; then
+. "$v_lib"
+mut_init
+fi
+real_undefined_v
+EOF
+ln -s ../tests/v-selftest.sh "$tmp/varsrc/scripts/linked/v-link-selftest.sh"
+run "$chk" "$tmp/varsrc"
+if [[ "$RC" -eq 1 && "$(has "$OUT" "'real_undefined_v'")" -eq 2 && "$(has "$OUT" "'mut_init'")" -eq 0 ]]; then ok; else bad "varsrc: want only real_undefined_v (file + symlink), mut_init resolved through the variable, got rc=$RC: $OUT"; fi
+
 # ---- untok: an unclosed here-doc fails closed; an unreadable file exits 2 without a traceback
 fx untok
 printf '#!/usr/bin/env bash\ncat <<EOF\nnever closed\n' >"$tmp/untok/scripts/tests/u-selftest.sh"

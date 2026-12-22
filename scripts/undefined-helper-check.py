@@ -49,10 +49,14 @@ import sys
 
 # Tools that exist only inside other images (the module selftests drive them
 # through PATH shims, or guard on `command -v`). Each entry is justified.
+KNOWN_MUTANT_LIB = "scripts/tests/lib/mutant.sh"   # the one shared lib a variable source may name (see Lexer._var_source)
 OTHER_IMAGE_TOOLS = {
     # installed by node_modules/.bin, put on PATH by the e2e selftests that
     # run them (the tier is opt-in, off the default image)
     "playwright", "vite",
+    # scripts/tests/lib/mutant.sh `node --check`: reached only for a planted .mjs/.js mutant, which no CI-image suite plants
+    # (the lib became visible to this check once a source through a variable resolves to it)
+    "node",
     # macOS-only tools of benchmarks/eval/selftest.sh sections that return
     # early unless PLATFORM is Darwin
     "defaults", "launchctl", "osascript", "pbcopy", "pbpaste", "xattr",
@@ -653,8 +657,24 @@ class Lexer:
         """Capture the literal tail of the word following source / '.'."""
         k = self.skip_ws(i)
         save = (len(self.cmds), set(self.defs))
-        w, dyn, _ = self.read_word(k)
+        w, dyn, end = self.read_word(k)
+        if w == "\0":
+            w = self._var_source(self.s[k:end]) or w
         self.sources.append((w, self.line(k), w))
+
+    def _var_source(self, raw):
+        """`. "$lib"` where the file assigns `lib="<expansion>/../../scripts/tests/lib/mutant.sh"`
+        exactly once: the repo's known shared mutant helper (vendored next to the
+        suites that mutate with it, so the expansion cannot be followed
+        statically). The source word becomes that library's repo-relative path.
+        '' for any other variable: those stay unresolved, as before."""
+        m = re.fullmatch(r'"?\$\{?([A-Za-z_]\w*)\}?"?', raw)
+        if not m:
+            return ""
+        vals = re.findall(r'(?m)^[ \t]*(?:local[ \t]+)?%s=(.*)$' % re.escape(m.group(1)), self.s)
+        if len(vals) != 1 or not re.search(r'/scripts/tests/lib/mutant\.sh"?[ \t]*(?:#.*)?$', vals[0]):
+            return ""
+        return "\0/" + KNOWN_MUTANT_LIB
 
 
 def literal_tail(w):

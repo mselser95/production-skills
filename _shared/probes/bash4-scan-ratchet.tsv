@@ -23,9 +23,6 @@ scripts/suite-inputs-check.sh	mapfile	231d1dcfd321dc99	mapfile -t tfiles <"$scra
 scripts/suite-inputs-ci.sh	assoc	7564d4ee0c12dbc5	declare -A pl=()
 scripts/template-digest.sh	mapfile	da33cc916d9d8959	mapfile -t FILES < <(sed -n '/^VENDORED=(/,/^)/p' "$STAMPER" \
 scripts/tests/ds-gallery-selftest.sh	assoc	4a753cb1921776c1	declare -A ctl_done=()
-scripts/tests/gate-run-cached-selftest.sh	epoch	3dc33349093e95a5	if [ -n "${EPOCHREALTIME:-}" ]; then a=$(( (${t1/./} - ${t0/./}) / 100
-scripts/tests/gate-run-cached-selftest.sh	epoch	9c1591ba7a6ef748	t1=${EPOCHREALTIME:-}; [ -n "$t1" ] || t1=$SECONDS
-scripts/tests/gate-run-cached-selftest.sh	epoch	c6588e689f9b6eb6	t0=${EPOCHREALTIME:-}; [ -n "$t0" ] || t0=$SECONDS
 scripts/tests/host-live-smoke-selftest.sh	casemod	4fa7a0c3a556739f	if env "ADAPTER_${2^^}=$m" bash "$self" >/dev/null 2>&1; then echo "FA
 scripts/tests/host-live-smoke-selftest.sh	casemod	aec7393d0e71663e	adfile() { local v="ADAPTER_${1^^}"; echo "${!v:-$here/benchmarks/eval
 scripts/tests/lib/assembled-unit.sh	mapfile	2a212fb9aa94ba7d	local sib; mapfile -t sib < <(au_siblings "$m")

@@ -225,7 +225,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `token-report-selftest.sh` | 26 |
 | `train-gates-selftest.sh` | 27 |
 | `train-selftest.sh` | 46 |
-| `undefined-helper-check-selftest.sh` | 19 |
+| `undefined-helper-check-selftest.sh` | 20 |
 | `validate-demo-selftest.sh` | 6 |
 | `validate-findings-selftest.sh` | 46 |
 | `web-api-client-selftest.sh` | 131 |

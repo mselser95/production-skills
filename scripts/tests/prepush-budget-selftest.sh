@@ -116,7 +116,7 @@ E="$T/e"; git init -q -b master "$E" || exit 2
   && git add -A && git commit -q -m base && echo b >> benchmarks/eval/lib/libtests.sh && git add -A && git commit -q -m touch ) || exit 2
 EVMARK="$T/ev.ran"; export EVMARK
 ( cd "$E" && PREPUSH_IN_WT=1 PREPUSH_WALL_BUDGET=1 bash scripts/prepush-guard.sh --base HEAD~1 --head HEAD ) > "$T/ev6" 2>&1
-check "eval run: a deferred leg is printed 'deferred: eval leg <part> (est N s) — CI runs it' and its leg does not run" "yes yes" "$(grep -qE 'deferred: eval leg [a-z0-9]+ \(est [0-9]+ s\) — CI runs it' "$T/ev6" && echo yes) $(! grep -qE 'eval leg [a-z0-9]+ \(' <(grep '^prepush-guard: ok\|^ok ' "$T/ev6") && [[ ! -e "$EVMARK" ]] && echo yes)"
+check "eval run: a deferred leg is printed 'deferred: eval leg <part> (est N s) — CI runs it' and its leg does not run" "yes yes" "$(grep -qE 'deferred: eval leg [a-z0-9]+ \(est [0-9]+ s\) — CI runs it' "$T/ev6" && echo yes) $(! grep '^prepush-guard: ok\|^ok ' "$T/ev6" | grep -qE 'eval leg [a-z0-9]+ \(' && [[ ! -e "$EVMARK" ]] && echo yes)"
 # ---- block 3: MUTATION PROOFS (p758) ------------------------------------------------------------------------------------------------------
 # A planted change to the budget selection in scripts/prepush-guard.sh must change the plan. Each mutant lives in its own fresh scratch-directory root, is
 # INSERT-ONLY in this suite (the guard's line is replaced only inside the mutant copy) and goes through the shared lib (anchor exactly once, not

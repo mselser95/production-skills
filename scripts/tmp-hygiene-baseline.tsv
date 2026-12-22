@@ -561,7 +561,6 @@ procsub	scripts/tests/monorepo-assembly-selftest.sh	bdede2e27814#1
 procsub	scripts/tests/monorepo-assembly-selftest.sh	e74f2460155c#1
 procsub	scripts/tests/pr-workflow-graph-selftest.sh	4ac70d04431b#1
 procsub	scripts/tests/pr-workflow-graph-selftest.sh	be0e07066dd1#1
-procsub	scripts/tests/prepush-budget-selftest.sh	b89c91beb80b#1
 procsub	scripts/tests/prepush-checkfast-selection-selftest.sh	609e7d5e3c28#1
 procsub	scripts/tests/prepush-ci-suite-parity-selftest.sh	9d2a51874d64#1
 procsub	scripts/tests/service-python-gates-selftest.sh	e894c595401b#1

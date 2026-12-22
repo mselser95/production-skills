@@ -997,16 +997,16 @@ t_signal_noperl() { # no perl: the gate keeps INT ignored, so an INT to the wrap
   sigscripts; limited_path "$C/noperl" perl; ln -s "$C/bin/rec.sh" "$C/noperl/"
   sig_run noperl INT TERM && sig_run noperl TERM TERM
 }
+now_ms() { perl -MTime::HiRes=time -e 'printf "%d\n", time() * 1000' 2>/dev/null || echo $(( SECONDS * 1000 )); }   # bash 3.2: no EPOCHREALTIME
 t_signal_grace() { # no perl AND no sleep on PATH (limited_path leaves sleep out on purpose): the 2 s grace between TERM and KILL still holds
   local a t0 t1 lo
   sigscripts; limited_path "$C/noperl" perl; ln -s "$C/bin/rec.sh" "$C/noperl/"
   [ -z "$(PATH="$C/noperl" "$BASH_BIN" -c 'command -v sleep')" ] || fail "the trimmed PATH has a sleep: this case would prove nothing"
   : > "$C/slow"; sig_run noperl TERM TERM   # a gate whose TERM trap takes ~1 s still gets to write its record
   rm -f "$C/slow"; : > "$C/deaf"
-  t0=${EPOCHREALTIME:-}; [ -n "$t0" ] || t0=$SECONDS
+  t0=$(now_ms)
   sig_run noperl TERM ""   # a gate that ignores TERM is KILLed, and the wrapper still exits
-  t1=${EPOCHREALTIME:-}; [ -n "$t1" ] || t1=$SECONDS
-  if [ -n "${EPOCHREALTIME:-}" ]; then a=$(( (${t1/./} - ${t0/./}) / 1000 )); lo=1500; else a=$(( (t1 - t0) * 1000 )); lo=1000; fi
+  t1=$(now_ms); a=$(( t1 - t0 )); lo=1500
   # PROPERTY: the grace was honoured (the wrapper waited before it KILLed), not skipped. A LOWER bound only: a loaded machine makes it slower, never
   # faster. That the KILL then came is sig_run's: the wrapper exited with the TERM rc and the gate is gone.
   if [ "$a" -ge "$lo" ]; then :; else fail "a gate that ignores TERM was waited for ${a} ms, want at least $lo (the grace is 2 s, then KILL)"; fi
