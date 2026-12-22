@@ -303,3 +303,4 @@ scripts/tests/prepush-blind-property2-selftest.sh	.
 scripts/tests/fast-set-budget-selftest.sh	.
 scripts/tests/mutation-parse-guard-check-selftest.sh	.
 scripts/tests/mirror-drift-check-selftest.sh	.
+scripts/tests/mutant-lib-selftest.sh	.
