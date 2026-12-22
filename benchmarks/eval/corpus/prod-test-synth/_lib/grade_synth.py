@@ -136,8 +136,8 @@ def run_sandboxed(sbx, tree, seed, runner):
     os.write(nw, nonce); os.close(nw)
     before = tree_hash(tree)
     try:
-        p = subprocess.run(sbx[0] + [grader_sandbox.sandbox_python(), "-I", "-B", runner, tree, str(vw), str(nr), grader_sandbox.sandbox_python()], cwd=tree, env=env, pass_fds=(vw, nr),
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+        p = grader_sandbox.run_step(sbx[0] + [grader_sandbox.sandbox_python(), "-I", "-B", runner, tree, str(vw), str(nr), grader_sandbox.sandbox_python()], 30, cwd=tree, env=env, pass_fds=(vw, nr),
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
         os.close(vw); os.close(vr); os.close(nr)
         return 1, "", 0

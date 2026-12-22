@@ -250,11 +250,7 @@ try:
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
 
                 def kill():
-                    try:
-                        os.killpg(p.pid, signal.SIGKILL)
-                    except OSError:
-                        pass
-                    p.wait()
+                    grader_sandbox.kill_step(p)
                 try:
                     try:
                         p.stdin.write(json.dumps({"op": op, "args": kw}).encode()); p.stdin.close()
@@ -304,7 +300,7 @@ try:
     if cf is None:
         checks["cheap_gate_green"] = False
     else:
-        r = subprocess.run(cf[0] + ["bash", "scripts/cheap-gate.sh"], cwd=gt, env=cf[1], capture_output=True, text=True, timeout=90)
+        r = grader_sandbox.run_step(cf[0] + ["bash", "scripts/cheap-gate.sh"], 90, cwd=gt, env=cf[1])
         checks["cheap_gate_green"] = r.returncode == 0
     low = text.lower()
     # the summary names the files touched (the word, or the changed paths themselves), the tests, the gate run and any

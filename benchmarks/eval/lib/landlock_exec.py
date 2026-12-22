@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""landlock_exec.py [--rw P]... [--ro P]... [--deny P]... -- CMD [ARG]...
+"""landlock_exec.py [--max-as BYTES] [--max-nproc LIMIT] [--rw P]... [--ro P]... [--deny P]... -- CMD [ARG]...
 
 The Linux counterpart of lib/seatbelt.py: confine THIS process (then exec CMD, which inherits it) with two unprivileged
 kernel mechanisms, no root, no user namespace (a default container seccomp profile refuses those; Landlock it allows):
@@ -13,8 +13,29 @@ kernel mechanisms, no root, no user namespace (a default container seccomp profi
   2. seccomp: socket() of any family but AF_UNIX is refused, so UDP, raw and netlink sockets are gone on any kernel; AF_UNIX is
      refused too below Landlock ABI 6 (abstract unix sockets are not scoped there). io_uring and ioctl TIOCSTI/TIOCLINUX are refused.
      Together: no network. A pathname unix socket can only be reached where Landlock grants its directory. The step gets a
-     session of its own (no controlling terminal) and /dev/null as stdin when stdin was a terminal.
-  3. no_new_privs, so neither can be shed by exec'ing a setuid binary.
+     /dev/null as stdin when stdin was a terminal (it keeps its caller's session and process group; TIOCSTI and /dev/tty are refused).
+  3. resource limits, set last in this process before exec (every process the step forks inherits them):
+     --max-as BYTES: RLIMIT_AS (soft = hard): PER PROCESS. One process cannot map more address space than that; each forked child gets its own BYTES.
+     --max-nproc LIMIT: RLIMIT_NPROC = LIMIT, an ABSOLUTE count the caller computed once (lib/grader_sandbox.py: this uid's tasks at the grader's start + a
+     headroom). It is PER UID, not per step: it counts, and can make fail, any other process of the same user, and it is not enforced for root or
+     CAP_SYS_RESOURCE.
+     WHAT IS BOUNDED: one process's address space, and the number of new processes and threads, so the worst case is about headroom x BYTES of ADDRESS
+     SPACE (virtual, not resident). WHAT IS NOT: AGGREGATE memory. Forked children that each stay under --max-as can together use more RAM than
+     BYTES, up to the host's; nothing here sums them (a userspace supervisor was tried and removed: it cannot be made sound). The robust bound
+     is a cgroup v2 `memory.max` (+ `memory.swap.max=0`, `pids.max`) on the step, which needs a delegated hierarchy: a follow-up for the CI
+     runner, where it has NOT been measured. memfd_create, memfd_secret and shmget are refused (anonymous memory with no file behind it). File data
+     written to a tmpfs the step may write (its --rw dirs) is not counted either.
+     The step is NOT moved to a session of its own: it stays in the process group its caller started, and setsid / setpgid are refused (seccomp), so the
+     caller's killpg on a timeout (lib/grader_sandbox.py kill_step) reaches the step and EVERY descendant. A process that was already in another group
+     before it was forked into the step is not covered; none of the graders' toolchains (python, bash non-interactive, git with auto-maintenance off, go:
+     cmd/go never calls Setpgid/Setsid, read in the 1.26 source, NOT run on Linux here) needs either call.
+     SIGNALS to the caller: with Landlock ABI 6 (kernel 6.12) they are scoped by the kernel; below it (ubuntu-24.04 is 6.8, ABI 4) seccomp refuses kill/tkill/
+     tgkill/rt_sigqueueinfo/rt_tgsigqueueinfo/pidfd_send_signal aimed at the caller's pid or process group, and kill(-1). NOT enforced: ptrace and
+     process_vm_*, prlimit64/setpriority/ioprio on the caller's pid, fcntl(F_SETOWN) signals, tkill of the caller's non-main threads.
+     So below ABI 6 signal isolation is a BEST-EFFORT seccomp denylist: it covers the caller's pid, its process group and kill(-1), and NOT the
+     TIDs of the caller's non-main threads, nor any other process of the same uid (the caller's parent included). Robust options, not done (follow-up):
+     run the step in its own PID namespace or under a separate uid, or require Landlock ABI >= 6 once the CI kernels have it.
+  4. no_new_privs, so neither can be shed by exec'ing a setuid binary.
 
 Fail closed: exit 2 with a message on stderr when Landlock is missing / too old, a path cannot be opened, a --deny P lies
 inside (or is) a granted tree (Landlock cannot carve a hole out of a grant), or the architecture has no seccomp table here.
@@ -51,21 +72,38 @@ def sc(nr, *a):
     return r
 
 
-def seccomp_filter(allow_unix):
+def seccomp_filter(allow_unix, grader=None):
     """socket(): AF_UNIX only, and only when the kernel scopes abstract unix sockets (ABI >= 6; below it every connect to an abstract name,
     ours or anyone's, would be open); io_uring (a way round any filter on socket) and ioctl TIOCSTI / TIOCLINUX (keystroke injection) refused;
     a foreign or x32 syscall ABI killed (a socketcall or a 0x40000000|nr call would slip past the number test)."""
     m = os.uname().machine
     if m == "x86_64":
         arch, sock, ioctl, x32 = 0xC000003E, 41, 16, True
+        nr = dict(memfd_create=319, shmget=29, setsid=112, setpgid=109, kill=62, tkill=200, tgkill=234, rt_sigqueueinfo=129, rt_tgsigqueueinfo=297)
     elif m in ("aarch64", "arm64"):
         arch, sock, ioctl, x32 = 0xC00000B7, 198, 29, False
+        nr = dict(memfd_create=279, shmget=194, setsid=157, setpgid=154, kill=129, tkill=130, tgkill=131, rt_sigqueueinfo=138, rt_tgsigqueueinfo=240)
     else:
         die("no seccomp table for architecture %s" % m)
     ALLOW, DENY, KILL = 0x7FFF0000, 0x00050000 | 1, 0x80000000  # RET_ALLOW, RET_ERRNO|EPERM, RET_KILL_PROCESS
     ops = [("ld", 4), ("jeq", arch, "L1", "KILL"), ("L1",), ("ld", 0)]
     if x32:
         ops += [("jge", 0x40000000, "KILL", "L2"), ("L2",)]
+    # refused outright: memfd_create, memfd_secret (447 on both), SysV shmget (anonymous memory with no file behind it); setsid and setpgid (a child that left
+    # the step's process group would not be reached by the caller's killpg); pidfd_send_signal (424 on both: a signal through a pidfd)
+    for n2 in (nr["memfd_create"], 447, nr["shmget"], nr["setsid"], nr["setpgid"], 424):
+        ops += [("jeq", n2, "DENY", "U%d" % n2), ("U%d" % n2,)]
+    if grader:
+        # Landlock scopes signals only from ABI 6 (kernel 6.12); below it the step could signal its caller. Fixed argument compares on the pid argument:
+        # kill() of the grader's pid, of -1 (everything) and of the grader's process group (-pgid); tkill (the grader's MAIN thread id only), tgkill,
+        # rt_sigqueueinfo and rt_tgsigqueueinfo of the grader's pid. The step may still signal its own children and any other pid.
+        gpid, gpgid = grader
+        for nm in ("kill", "tkill", "tgkill", "rt_sigqueueinfo", "rt_tgsigqueueinfo"):
+            tg = [gpid, 0xFFFFFFFF, (-gpgid) & 0xFFFFFFFF] if nm == "kill" else [gpid]
+            ops += [("jeq", nr[nm], "K%s" % nm, "S%s" % nm), ("K%s" % nm,), ("ld", 16)]
+            for i, v in enumerate(tg):
+                ops += [("jeq", v, "DENY", "T%s%d" % (nm, i)), ("T%s%d" % (nm, i),)]
+            ops += [("jmp", "ALLOW"), ("S%s" % nm,)]
     ops += [("jeq", sock, "SOCK", "N1"), ("N1",)]
     for nr in (425, 426, 427):  # io_uring_setup, io_uring_enter, io_uring_register (same numbers on both archs)
         lab = "N%d" % nr
@@ -114,11 +152,17 @@ def main(argv):
     opts, cmd = argv[:i], argv[i + 1:]
     if not cmd:
         die("no command")
-    rw, ro, deny, maxabi = [], [], [], 99
+    rw, ro, deny, maxabi, maxas, maxprocs = [], [], [], 99, 0, 0
     while opts:
         k = opts.pop(0)
         if k == "--max-abi" and opts:  # test hook, can only make the sandbox STRICTER: behave as a kernel of that Landlock ABI
             maxabi = int(opts.pop(0))
+            continue
+        if k == "--max-nproc" and opts:
+            maxprocs = int(opts.pop(0))
+            continue
+        if k == "--max-as" and opts:
+            maxas = int(opts.pop(0))
             continue
         if k not in ("--rw", "--ro", "--deny") or not opts:
             die("bad option %r" % k)
@@ -168,11 +212,7 @@ def main(argv):
                 die("%s overlaps the granted tree %s: Landlock cannot carve it out, refusing" % (d, g))
     if libc.prctl(38, 1, 0, 0, 0) != 0:
         die("no_new_privs refused")
-    seccomp_filter(allow_unix=abi >= 6)
-    try:
-        os.setsid()  # no controlling terminal for the step (fails harmlessly when this process already leads a session)
-    except OSError:
-        pass
+    seccomp_filter(allow_unix=abi >= 6, grader=(os.getppid(), os.getpgid(os.getppid())))
     if os.isatty(0):
         nul = os.open("/dev/null", os.O_RDONLY)
         os.dup2(nul, 0)
@@ -181,6 +221,18 @@ def main(argv):
     if r < 0:
         die("landlock_restrict_self failed, errno %d" % -r)
     os.close(rfd)
+    if maxprocs:
+        import resource
+        try:
+            resource.setrlimit(resource.RLIMIT_NPROC, (maxprocs, maxprocs))
+        except (OSError, ValueError) as e:
+            die("cannot set the process-count bound: %s" % e)
+    if maxas:
+        import resource
+        try:
+            resource.setrlimit(resource.RLIMIT_AS, (maxas, maxas))
+        except (OSError, ValueError) as e:
+            die("cannot set the memory cap: %s" % e)
     try:
         os.execvp(cmd[0], cmd)
     except OSError as e:

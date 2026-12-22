@@ -138,7 +138,8 @@ src = open(sys.argv[1]).read(); case = sys.argv[2]; pidfile = sys.argv[3]
 keep = [n for n in ast.parse(src).body if (isinstance(n, ast.ClassDef) and n.name == "WorkerFault")
         or (isinstance(n, ast.FunctionDef) and n.name == "bounded_run")
         or (isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") in ("WORKER_CAP", "WORKER_DEADLINE"))]
-ns = {"os": os, "subprocess": subprocess}
+sys.path.insert(0, os.environ["CAP_LIB"]); import grader_sandbox   # bounded_run stops a worker through grader_sandbox.kill_step
+ns = {"os": os, "subprocess": subprocess, "grader_sandbox": grader_sandbox}
 exec(compile(ast.Module(body=keep, type_ignores=[]), "bounded", "exec"), ns)
 run, Fault, CAP = ns["bounded_run"], ns["WorkerFault"], ns["WORKER_CAP"]
 py = lambda code: [sys.executable, "-I", "-B", "-c", code]
@@ -167,6 +168,11 @@ elif case == "nonjson-at-cap":
         print("RETURNED rc=%d len=%d nl=%d" % (rc, len(out), out.count(b"\n")))
     except Fault as e:
         print("FAULT")
+elif case == "leftover":  # the worker exits 0 at once and leaves a same-group child that would write a marker 2 s later
+    code = ("import os, sys, time\nif os.fork() == 0:\n    os.close(1); time.sleep(2)\n    open(%r, 'w').write('x'); os._exit(0)\nsys.stdout.write('{}')" % (pidfile + ".marker"))
+    rc, out = run(py(code), b"{}", ".", dict(os.environ))
+    time.sleep(3)
+    print("RETURNED rc=%d marker=%s" % (rc, os.path.exists(pidfile + ".marker")))
 elif case == "deadline":  # a leader and a child in its group, both sleeping past a 2 s deadline
     code = ("import os, subprocess, sys, time\nc = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])\n"
             "open(%r, 'w').write('%%d %%d' %% (os.getpid(), c.pid))\ntime.sleep(600)" % pidfile)
@@ -185,7 +191,7 @@ elif case == "deadline":  # a leader and a child in its group, both sleeping pas
         print("FAULT timeout=%s gone=%s fast=%s" % ("timed out" in str(e), all(gone) and len(gone) == 2, time.monotonic() - t < 10))
 PY
 capcase() { # <grader-source> <case>
-  (cd "$tmp" && timeout 60 python3 -I -B "$tmp/cap-driver.py" "$1" "$2" "$tmp/pids-$2" 2>&1 | tail -n 1)
+  (cd "$tmp" && CAP_LIB="$here/../../../lib" timeout 60 python3 -I -B "$tmp/cap-driver.py" "$1" "$2" "$tmp/pids-$2" 2>&1 | tail -n 1)
 }
 G="$here/grade_ticket.py"
 cap_expect() { # <desc> <got> <want>
@@ -200,6 +206,25 @@ cap_expect "well-formed answer of exactly 1 MiB" "$(capcase "$G" at-cap)" "RETUR
 cap_expect "non-JSON stdout of exactly 1 MiB (returned as bytes; make_call then rejects it, no newline)" "$(capcase "$G" nonjson-at-cap)" "RETURNED rc=0 len=1048576 nl=0"
 cap_expect "answer of 1 MiB + 1 byte" "$(capcase "$G" over-cap)" "FAULT cap=True"
 cap_expect "worker sleeping past the deadline, process group gone" "$(capcase "$G" deadline)" "FAULT timeout=True gone=True fast=True"
+cap_expect "worker that exits 0 leaving a same-group child behind: the child is killed with the group" "$(capcase "$G" leftover)" "RETURNED rc=0 marker=False"
+# MUTATION: the unconditional group kill put back behind the returncode guard. The leftover case must go RED.
+cp "$G" "$tmp/grade_ticket-guard.py"
+if python3 -I -B - "$tmp/grade_ticket-guard.py" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+t = s.replace("    def kill():\n        grader_sandbox.kill_step(p)", "    def kill():\n        if p.returncode is None:\n            grader_sandbox.kill_step(p)")
+if t == s:
+    sys.exit(3)
+open(p, "w").write(t)
+PY
+then
+  n=$((n + 1))
+  case "$(capcase "$tmp/grade_ticket-guard.py" leftover)" in
+    "RETURNED rc=0 marker=False"*) echo "  FAIL  guard mutation: the leftover case was still green, so it does not detect a skipped group kill"; bad=$((bad + 1)) ;;
+  esac
+else
+  echo "  FAIL  guard mutation did not apply"; bad=$((bad + 1))
+fi
 # MUTATION: the cap check removed. The flood case must go RED.
 cp "$G" "$tmp/grade_ticket-nocap.py"
 if python3 -I -B - "$tmp/grade_ticket-nocap.py" <<'PY'

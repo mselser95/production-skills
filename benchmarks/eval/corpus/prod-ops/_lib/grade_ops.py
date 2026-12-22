@@ -210,8 +210,7 @@ class Scratch:
             timed_out = True
         exit_ns = time.time_ns()
         if timed_out:
-            proc.kill()
-            proc.wait()
+            grader_sandbox.kill_step(proc)
         # the runner's session is its own process group: kill every member and confirm none remains BEFORE
         # reading the result, so a leftover child cannot rewrite it afterwards.
         pg = proc.pid

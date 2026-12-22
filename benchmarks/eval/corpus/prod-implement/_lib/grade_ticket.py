@@ -56,12 +56,7 @@ def bounded_run(cmd, req, cwd, env, cap=WORKER_CAP, deadline=WORKER_DEADLINE):
             pass
 
     def kill():
-        if p.returncode is None:
-            try:
-                os.killpg(p.pid, signal.SIGKILL)
-            except OSError:
-                pass
-            p.wait()
+        grader_sandbox.kill_step(p)   # UNCONDITIONAL: a worker that exits 0 can leave a same-group child behind
 
     threading.Thread(target=feed, daemon=True).start()
     end = time.monotonic() + deadline
@@ -200,7 +195,7 @@ try:
         cf = confined(tree_dir)
         if cf is None:
             return False
-        r = subprocess.run(cf[0] + [grader_sandbox.sandbox_python(), "-I", "-B", "-c", runner], cwd=tree_dir, env=cf[1], capture_output=True, text=True, timeout=60)
+        r = grader_sandbox.run_step(cf[0] + [grader_sandbox.sandbox_python(), "-I", "-B", "-c", runner], 60, cwd=tree_dir, env=cf[1])
         m = re.search(r"^RAN (\d+)$", r.stdout, re.M)
         return r.returncode == 0 and bool(m) and int(m.group(1)) > 0 and (count_expect is None or int(m.group(1)) == count_expect)
 

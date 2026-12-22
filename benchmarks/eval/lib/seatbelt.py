@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """seatbelt.py <workdir> <home> <gocache> <tmpdir> <read-only|workspace-write>
-              [--deny-root P]... [--allow-read P]... [--deny-read P]... [--reallow-read P]... [--protect P]... [--readonly-file P]... [--allow-managed-prefs]   -> sandbox-exec profile on stdout
+              [--deny-root P]... [--allow-read P]... [--deny-read P]... [--reallow-read P]... [--protect P]... [--readonly-file P]... [--allow-managed-prefs] [--no-network]   -> sandbox-exec profile on stdout
 
 WHY. Claude Code has no OS sandbox of its own here (Codex does). A tool
 allowlist is a prefix match: `go test -exec <prog>`, `go build -o /anywhere`,
@@ -48,7 +48,7 @@ DEFAULT_ROOTS = ("/Users", "/Volumes", "/private/tmp", "/tmp", "/private/var/fol
 RUNTIME_DENY = ("/private/var/run", "/var/run")
 SOCK_RE = r'(docker\.sock|agent[^/]*\.sock|S\.gpg-agent[^/]*|S\.ssh-agent[^/]*|/Listeners)$'
 USAGE = ("usage: seatbelt.py <workdir> <home> <gocache> <tmpdir> <read-only|workspace-write> "
-         "[--deny-root P]... [--allow-read P]... [--deny-read P]... [--reallow-read P]... [--protect P]... [--readonly-file P]... [--allow-managed-prefs]")
+         "[--deny-root P]... [--allow-read P]... [--deny-read P]... [--reallow-read P]... [--protect P]... [--readonly-file P]... [--allow-managed-prefs] [--no-network]")
 
 # ONE delimited block, emitted last. `(allow default)` leaves every kernel/IPC channel open that does not touch a file path,
 # and those persist or act OUTSIDE the cell (a shared-memory name holding the staged credential outlives the cell; a
@@ -93,6 +93,30 @@ MANAGED_PREFS_BLOCK = [
 ]
 
 
+# --no-network (the GRADER sandbox only): the step that runs the agent's code gets no network of its own, as on Linux (seccomp + Landlock).
+# What is blocked, exactly (selftest 28m, 28p, 28q, 28r, each proven RED against its own mutation):
+#   1. ONE `(deny network*)`: outbound, inbound and bind, TCP, UDP and raw, loopback, unix sockets too (stricter than Linux, which keeps AF_UNIX).
+#   2. DELEGATION: a step that cannot open a socket could still ask a system service to do it. mach-lookup is DEFAULT-DENY with an
+#      allowlist of MACH_ALLOW (below), so mDNSResponder (DNS), launchservices, the Apple-event services and every other daemon are
+#      unreachable. `(deny lsopen)` and a deny of process-exec for /usr/bin/open and /usr/bin/osascript close the two front doors to
+#      them by name (a belt over the lookup deny).
+# NOT blocked (stated, not hidden): `(deny appleevent-send)` was measured to have no effect on this macOS (README, "IPC and signal denies"), so
+# the lookup deny is what stops an Apple event; a process-exec deny is by path, so a COPY of osascript is not stopped by that rule alone (the
+# copy is still stopped by the lookup deny). The grader selftests (grade_impl, grade_ticket, grade_synth, grade_ops) pass with it, so no grader
+# step needs the network or more services than MACH_ALLOW; a step that did would fail, never be opened up for.
+# Emitted LAST (Seatbelt uses the LAST matching rule), the allow after the deny.
+MACH_ALLOW = []   # global-name of each service the confined step really needs; found from deny-all by adding only what a selftest needed
+NONET_BLOCK = [
+    ";; BEGIN no-network (seatbelt.py NONET_BLOCK, --no-network)",
+    "(deny network*)",
+    "(deny lsopen)",
+    '(deny process-exec (literal "/usr/bin/open") (literal "/usr/bin/osascript"))',
+    "(deny mach-lookup)",
+] + ['(allow mach-lookup (global-name "%s"))' % n for n in MACH_ALLOW] + [
+    ";; END no-network",
+]
+
+
 def bad(p):
     return '"' in p or "\\" in p or "\n" in p
 
@@ -115,9 +139,14 @@ def main():
     rest = sys.argv[6:]
     roots, allow_read, deny_read, protect, reallow, rofiles = [], [], [], [], [], []
     managed = False
+    nonet = False
     i = 0
     while i < len(rest):
         flag = rest[i]
+        if flag == "--no-network":   # no value: the grader sandbox (lib/grader_sandbox.py) passes it; the agent cells never do (they need their API)
+            nonet = True
+            i += 1
+            continue
         if flag == "--allow-managed-prefs":   # the only option without a value
             managed = True
             i += 1
@@ -228,6 +257,8 @@ def main():
     out += IPC_BLOCK
     if managed:
         out += MANAGED_PREFS_BLOCK
+    if nonet:
+        out += NONET_BLOCK
     print("\n".join(out))
     return 0
 
