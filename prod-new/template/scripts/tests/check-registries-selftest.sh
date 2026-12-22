@@ -1022,6 +1022,7 @@ open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$S
     echo "  FAIL mutation ${name} -- anchor not found exactly once in ${SCRIPT}: ${old}" >&2
     fails=$((fails+1)); rm -rf "$mdir"; return
   fi
+  # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
   bash -n "$mscript" 2>/dev/null || { echo "  FAIL mutation ${name} -- the mutant does not parse (a syntax error is not a catch)" >&2; fails=$((fails+1)); rm -rf "$mdir"; return; }
   dir="$(mktemp -d)"; printf '%s\n' "$fixture" > "${dir}/fixture.yaml"
   set +e

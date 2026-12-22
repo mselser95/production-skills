@@ -508,6 +508,7 @@ open(os.environ["SRC"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$f
     printf '  FAIL mutation %s: anchor not found exactly once\n' "$name"; FAILED=$((FAILED+1)); return
   fi
   # a mutant that does not even parse can print the degraded counts by crashing (a crashed counter reads 0): refuse it
+  # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
   if ! bash -n "$file" 2>/dev/null; then
     cp "$file.orig" "$file"; rm -f "$file.orig"
     printf '  FAIL mutation %s: the mutated fragment is not valid bash (a crash is not a catch)\n' "$name"; FAILED=$((FAILED+1)); return

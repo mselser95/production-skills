@@ -113,6 +113,7 @@ if s.count(o)!=1: sys.exit(3)
 open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$probe" "$out"; then
     bad "mutation '$1': anchor not found exactly once"; echo x >> "$tmp/mutmiss"; return 1
   fi
+  # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
   bash -n "$out" 2>/dev/null || { bad "mutation '$1': the mutant does not parse (a syntax error is not a catch)"; echo x >> "$tmp/mutmiss"; return 1; }
   printf '%s' "$out"
 }
