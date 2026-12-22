@@ -23,7 +23,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `agents-budget-selftest.sh` | 19 |
 | `artifact-secret-scan-selftest.sh` | 145 |
 | `artifact-secret-scan-archive-selftest.sh` | 93 |
-| `artifact-secret-scan-failopen-selftest.sh` | 63 |
+| `artifact-secret-scan-failopen-selftest.sh` | 67 |
 | `artifact-secret-scan-caps-selftest.sh` | 35 |
 | `artifact-secret-scan-precision-selftest.sh` | 90 |
 | `artifact-secret-scan-recall2-selftest.sh` | 121 |
