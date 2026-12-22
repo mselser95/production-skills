@@ -3,36 +3,16 @@
 # Drop fixed entries with `python3 -I scripts/heavy-container-check.py --update-baseline`; never add one by hand.
 flags	_shared/probes/skill-sql-live.sh	--user, --rm	ddb678794ec2#1
 flags	prod-new/modules/broker-nats/scripts/nats-live.sh	--cpus, --user non-root (got 0:0)	23ff539ede64#1
-flags	prod-new/modules/cache-memcached/scripts/cache-memcached-guards-live.sh	--user	624aeb21dd9f#1
-flags	prod-new/modules/cache-memcached/scripts/cache-memcached-live.sh	--cpus	54828dbc7527#1
-flags	prod-new/modules/cache-memcached/scripts/cache-memcached-live.sh	--cpus	54c75bafc8f3#1
-flags	prod-new/modules/cache-memcached/scripts/cache-memcached-live.sh	--cpus	74bb126b1ad5#1
-flags	prod-new/modules/cache-memcached/scripts/cache-memcached-live.sh	--cpus	961858290a3d#1
-flags	prod-new/modules/cache-memcached/scripts/cache-memcached-live.sh	--cpus	963461697029#1
 flags	prod-new/modules/cache-memcached/scripts/cache-memcached-live.sh	--cpus, --rm	040e6891f1f2#1
-flags	prod-new/modules/cache-memcached/scripts/cache-memcached-live.sh	--cpus, --rm	5e8343204bf9#1
-flags	prod-new/modules/cache-memcached/scripts/cache-memcached-live.sh	--cpus, --rm	d047ab3262af#1
-flags	prod-new/modules/cache-memcached/scripts/cache-memcached-live.sh	--cpus, --user	27136bb163a4#1
-flags	prod-new/modules/cache-memcached/scripts/cache-memcached-live.sh	--cpus, --user	53be09c2ee14#1
 flags	prod-new/modules/cache-memcached/scripts/cache-memcached-live.sh	--cpus, --user non-root (got 0)	408d0d7cdfbd#1
 flags	prod-new/modules/cache-memcached/scripts/cache-memcached-live.sh	--cpus, --user non-root (got 0)	94e853eaea6f#1
-flags	prod-new/modules/cache-memcached/scripts/cache-memcached-live.sh	--cpus, --user, --rm	2febc2fd598e#1
-flags	prod-new/modules/cache-memcached/scripts/cache-memcached-live.sh	--user	8fc11fd138a1#1
-flags	prod-new/modules/cache-redis/scripts/cache-guards-live.sh	--cpus, --user	62528870723b#1
 flags	prod-new/modules/cache-redis/scripts/cache-guards-live.sh	--rm	99ef75e6f01e#1
 flags	prod-new/modules/cache-redis/scripts/cache-live.sh	--cpus, --user non-root (got 0)	662df20709f9#1
 flags	prod-new/modules/cache-redis/scripts/cache-live.sh	--cpus, --user non-root (got 0)	86389935bf9b#1
-flags	prod-new/modules/cache-redis/scripts/cache-live.sh	--user	05ed049b7dbd#1
-flags	prod-new/modules/cache-redis/scripts/cache-live.sh	--user	f97da9fa1351#1
 flags	prod-new/modules/cache-redis/scripts/cache-streams-live.sh	--cpus, --user non-root (got 0)	5a24da231904#1
-flags	prod-new/modules/cache-redis/scripts/cache-streams-live.sh	--user	1dc2d0fd9ebd#1
-flags	prod-new/modules/cache-redis/scripts/cache-streams-live.sh	--user	b0edf42293b7#1
-flags	prod-new/modules/cache-redis/scripts/cache-streams-live.sh	--user	b123d5c93eae#1
-flags	prod-new/modules/cache-redis/scripts/cache-streams-live.sh	--user	e9eedb26e615#1
 flags	prod-new/modules/db-clickhouse/scripts/clickhouse-live.sh	--user	f77b610bf889#1
 flags	prod-new/modules/db-mongo/scripts/mongo-live.sh	--cpus, --user	12781c56e892#1
 flags	prod-new/modules/db-mysql/scripts/mysql-live.sh	--rm	b9705b4456e9#1
-flags	prod-new/modules/db-mysql/scripts/mysql-live.sh	--user	ea2ded6146dd#1
 flags	prod-new/modules/db-postgres/scripts/db-bootstrap-test.sh	--user	c8681d072a7f#1
 flags	prod-new/modules/db-postgres/scripts/db-pin-verify-live.sh	--user, --rm	494bcd36bee0#1
 flags	prod-new/modules/queue-postgres-jobs/scripts/jobs-live.sh	--user, --rm	b4358ee6a91a#1
