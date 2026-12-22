@@ -527,6 +527,10 @@ mirrors=(
   # out of the probe by anchor, so a template copy that drifted from _shared would
   # lift from a DIFFERENT file than the one that runs.
   "prod-new/template/scripts/tests/probe-false-fail-selftest.sh:_shared/probes/probe-false-fail-selftest.sh"
+  # The shared mutation helper (R51) is sourced by non-vacuity-selftest.sh's mutation cases (p759). A generated repo's copy of that suite
+  # looks for it at scripts/tests/lib/mutant.sh; when it was not vendored the cases printed "skip" and the mutation proof silently vanished
+  # in every generated repo. The suite now FAILS on a missing helper, and the helper travels with it, drift-checked.
+  "prod-new/template/scripts/tests/lib/mutant.sh:scripts/tests/lib/mutant.sh"
 )
 drift=0
 for m in "${mirrors[@]}"; do
