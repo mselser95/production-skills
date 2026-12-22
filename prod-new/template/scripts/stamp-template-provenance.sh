@@ -59,6 +59,7 @@ VENDORED=(
   # is the failure mode this list's header names; recording the exclusion here
   # so the next reader does not "fix" the omission.
   scripts/tests/non-vacuity-selftest.sh
+  scripts/tests/lib/mutant.sh
   scripts/tests/sbom-ordering-selftest.sh
   scripts/tests/single-suite-run-selftest.sh
   scripts/gate-run.sh

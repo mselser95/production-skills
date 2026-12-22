@@ -762,7 +762,7 @@ fi
 # from the probe and run with `row` stubbed and the three counters set by hand, so no Go build or ratified package is needed. The REAL probe
 # gives the three exact rows below; each mutant is written by mut_make into the probe COPY (anchor exactly once, parses, not equivalent), in
 # its own scratch-directory root, and must give the EXACT degraded row (a crash or a missing block is a FAIL, not a catch).
-# The shared mutant helper lives in the canonical repo only; an instantiated repo does not vendor it, so there the block is SKIPPED, loudly.
+# The shared mutant helper (scripts/tests/lib/mutant.sh) is vendored into the template next to this suite (mirrors= in install.sh); a missing helper is a FAIL, never a skip.
 nv_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/tests/lib/mutant.sh"
 if [[ -r "$nv_lib" ]]; then
 # shellcheck source=../../scripts/tests/lib/mutant.sh
@@ -800,7 +800,7 @@ nv_mcase "non-vacuity: broken-mutation test inverted" 'elif [[ -n "$nv_broken" ]
 nv_mcase "non-vacuity: empty-package guard never fires" 'if (( nv_total == 0 )); then' 'if (( nv_total == 99 )); then' \
   0 0 "" "invariants-non-vacuity PASS 0/0 mutations RE-VERIFIED red this run"
 mut_cleanup
-else echo "  skip mutation cases: $nv_lib is not present (an instantiated repo does not vendor the helper)"; fi
+else CASES=$((CASES+1)); echo "  FAIL mutation cases: $nv_lib is not present (the shared mutant helper is vendored with this suite; a missing helper must fail, never skip the mutation proof)" >&2; fails=$((fails+1)); fi
 
 if (( fails > 0 )); then
   echo "non-vacuity selftest: ${fails} case(s) failed" >&2

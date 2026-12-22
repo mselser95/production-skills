@@ -172,6 +172,7 @@ exc prod-new/template/scripts/acceptance-coverage.sh "executed in scaffolded rep
 exc prod-new/template/scripts/acceptance-gap.sh "agent tool, run by the orchestrator in scaffolded repos on supplied result files (not by the Makefile: the gap needs results only the orchestrator has); edited here, not run here"
 exc prod-new/template/scripts/coverage.sh "executed in scaffolded repos by the template Makefile or its workflows; edited here, not run here"
 exc prod-new/template/scripts/error-handling-fitness.sh "executed in scaffolded repos by the template Makefile or its workflows; edited here, not run here"
+exc prod-new/template/scripts/tests/lib/mutant.sh "a sourced helper, not an entry point: the vendored non-vacuity-selftest.sh (make check-fast) sources it for its mutation cases and fails when it is missing; edited here, not run here"
 exc prod-new/template/scripts/actions-pinned-fitness.sh "executed in scaffolded repos by the template Makefile (make actions-pinned-fitness, inside check-fast); edited here, not run here"
 exc prod-new/template/scripts/checkout-persist-fitness.sh "executed in scaffolded repos by the template Makefile (make checkout-persist-credentials-fitness, inside check-fast); edited here, not run here"
 exc prod-new/template/scripts/tool-install-integrity-fitness.sh "executed in scaffolded repos by the template Makefile (make tool-install-integrity-fitness, inside check-fast); edited here, not run here"
