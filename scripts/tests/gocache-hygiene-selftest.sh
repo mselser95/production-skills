@@ -117,7 +117,8 @@ etmp() { # etmp HELPER MODE -> "<go-build* left in TMPDIR>|<gocache.* left in TM
     kill -TERM "$pid" 2>/dev/null
   fi
   wait "$pid" 2>/dev/null
-  sleep 0.3
+  # await: the runner's cleanup has removed go-build*/gocache.* (a leftover is the verdict, so wait up to 30s for it to go, never a fixed nap)
+  for _ in $(seq 300); do [[ -z "$(find "$rt" -maxdepth 1 \( -name 'go-build*' -o -name 'gocache.*' \) 2>/dev/null)" ]] && break; sleep 0.1; done
   printf '%s|%s|%s\n' "$(find "$rt" -maxdepth 1 -name 'go-build*' | wc -l | tr -d ' ')" "$(find "$rt" -maxdepth 1 -name 'gocache.*' | wc -l | tr -d ' ')" "$([[ -e "$w/started" ]] && echo yes || echo no)"
 }
 realhelper="$repo/scripts/private-gocache.sh"

@@ -477,7 +477,9 @@ if pl_usable; then
 # a hung suite with its own nested child: the guard must take the whole tree, not just the pid
 mk="aa-selftest-marker-$$-$RANDOM"
 ( bash -c "exec -a $mk sleep 117" & wait ) >/dev/null 2>&1 & gpid=$!
-sleep 1; guard_wait "$gpid" 1; grc=$?; sleep 1
+for _ in $(seq 300); do [[ -n "$(pgrep -f "$mk" 2>/dev/null)" ]] && break; sleep 0.1; done  # await: the marked grandchild is listed (exec done), up to 30s
+guard_wait "$gpid" 1; grc=$?
+for _ in $(seq 300); do [[ -z "$(pgrep -f "$mk" 2>/dev/null)" ]] && break; sleep 0.1; done  # await: the guard's kill is reaped (marker gone), up to 30s; a survivor still FAILS below
 if [[ -z "$(pgrep -f "$mk" 2>/dev/null)" ]]; then pass=$((pass+1)); echo "  ok   watchdog leaves no descendant of a hung child"
 else bad=$((bad+1)); echo "  FAIL watchdog leaves no descendant of a hung child (rc=$grc)"; pkill -f "$mk" 2>/dev/null; fi
 elif [[ ${CI:-} == true ]]; then bad=$((bad+1)); echo "  FAIL watchdog leaves no descendant of a hung child (pgrep cannot list a sentinel child on a CI host)"
