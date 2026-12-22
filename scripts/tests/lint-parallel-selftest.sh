@@ -505,7 +505,10 @@ t_signal_between_fork_and_assignment_leaves_no_shellcheck() {
   unset MAKELEVEL MAKEFLAGS
   FAKE_MARK="$C/mark" FAKE_NAP=$nap LINT_JOBS=1 LINT_PARALLEL_TEST_TERM_AFTER_FORK="$C/mark" lc; expect rc 2 "$RC"
   [ -e "$C/mark" ] || fail "the seam never forked"
-  sleep 0.5
+  # the run has already exited; a killed child leaves the process table a moment later (longer under load), so wait
+  # for that observable, bounded (20 s): a shellcheck still present when the bound ends is the leak under test
+  local n=0
+  while pgrep -f "$C/sl $nap" > /dev/null && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
   pgrep -f "$C/sl $nap" > /dev/null && fail "the shellcheck forked just before the signal survived"
   return 0
 }
