@@ -83,6 +83,7 @@ cd "${PROD_UNIT_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}" || e
 PROBE="scripts/verify-standard.sh"
 [[ -r "$PROBE" ]] || PROBE="_shared/probes/verify-standard.sh"
 [[ -r $PROBE ]] || { echo "selftest: no $PROBE" >&2; exit 2; }
+PROBE="${NON_VACUITY_PROBE:-$PROBE}"; [[ -r $PROBE ]] || { echo "selftest: no $PROBE" >&2; exit 2; }  # harness override (p759)
 
 fails=0
 check() { # check <case> <expected-substring> <actual>
@@ -755,6 +756,51 @@ if [[ "$(sed -n 1p <<<"$nv_out")" == "NOT-THIS-ONE" ]]; then
 else
   echo "  ok   extraction stops at the next top-level key"
 fi
+
+# ---- mutation cases (p759): the `invariants-non-vacuity` VERDICT of the probe, planted and asserted RED ---------------------------
+# The verdict block of verify-standard.sh (`if (( nv_total == 0 ))` ... `fi`: no packages -> FAIL, a broken mutation -> FAIL, else PASS) is lifted
+# from the probe and run with `row` stubbed and the three counters set by hand, so no Go build or ratified package is needed. The REAL probe
+# gives the three exact rows below; each mutant is written by mut_make into the probe COPY (anchor exactly once, parses, not equivalent), in
+# its own mktemp -d root, and must give the EXACT degraded row (a crash or a missing block is a FAIL, not a catch).
+# The shared mutant helper lives in the canonical repo only; an instantiated repo does not vendor it, so there the block is SKIPPED, loudly.
+nv_lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../scripts/tests/lib/mutant.sh"
+if [[ -r "$nv_lib" ]]; then
+# shellcheck source=../../scripts/tests/lib/mutant.sh
+. "$nv_lib"
+# shellcheck disable=SC2034 # MUT_STATE is read by mut_init / mut_make (the shared helper)
+MUT_STATE="$(mktemp -d "${TMPDIR:-/tmp}/nv-mutstate.XXXXXX")"; mut_init
+nv_verdict() { # nv_verdict <probe-file> <total> <proven> <broken>: the verdict block, `row` printing "<dimension> <verdict> <evidence>"
+  local blk
+  blk="$(awk '/^  if \(\( nv_total == [0-9]+ \)\); then$/{on=1} on{print} on&&/^  fi$/{exit}' "$1")"
+  [[ -n "$blk" ]] || { echo "NO-VERDICT-BLOCK"; return 3; }
+  # shellcheck disable=SC2034 # nv_total / nv_proven / nv_broken are read by the lifted verdict block (eval)
+  ( row() { printf '%s %s %s\n' "$1" "$2" "$3"; }; nv_total=$2 nv_proven=$3 nv_broken=$4; eval "$blk" )
+}
+nv_none="invariants-non-vacuity FAIL no ratification packages to check"
+nv_stay="invariants-non-vacuity FAIL mutation(s) not detected or decayed: T:STAYED-GREEN"
+nv_good="invariants-non-vacuity PASS 2/2 mutations RE-VERIFIED red this run"
+check "verdict (real probe): no packages is a FAIL" "$nv_none" "$(nv_verdict "$PROBE" 0 0 "")"
+check "verdict (real probe): an undetected mutation is a FAIL" "$nv_stay" "$(nv_verdict "$PROBE" 2 1 " T:STAYED-GREEN")"
+check "verdict (real probe): all detected is a PASS" "$nv_good" "$(nv_verdict "$PROBE" 2 2 "")"
+nv_mcase() { # nv_mcase <name> <anchor> <replacement> <total> <proven> <broken> <want-row>
+  local name="$1" root o
+  root="$(mktemp -d "${TMPDIR:-/tmp}/nv-mut.XXXXXX")" || { fails=$((fails+1)); return; }
+  if mut_make "$PROBE" "$root/probe.sh" "$2" "$3"; then
+    o="$(mut_expect "$name" 0 "$7" -- nv_verdict "$root/probe.sh" "$4" "$5" "$6" 2>&1)"; CASES=$((CASES+1))
+    if [[ "$o" == "MUTATION-RED: $name" ]]; then echo "$o"; else echo "  FAIL mutation $name — $o" >&2; fails=$((fails+1)); fi
+  else CASES=$((CASES+1)); echo "  FAIL mutation $name — the mutant was refused" >&2; fails=$((fails+1)); fi
+  rm -rf "$root"
+}
+nv_mcase "non-vacuity: no-packages row downgraded to PASS" 'row "invariants-non-vacuity" FAIL "no ratification packages to check"' \
+  'row "invariants-non-vacuity" PASS "no ratification packages to check"' 0 0 "" "invariants-non-vacuity PASS no ratification packages to check"
+nv_mcase "non-vacuity: undetected-mutation row downgraded to PASS" 'row "invariants-non-vacuity" FAIL "mutation(s) not detected or decayed:${nv_broken}"' \
+  'row "invariants-non-vacuity" PASS "mutation(s) not detected or decayed:${nv_broken}"' 2 1 " T:STAYED-GREEN" "invariants-non-vacuity PASS mutation(s) not detected or decayed: T:STAYED-GREEN"
+nv_mcase "non-vacuity: broken-mutation test inverted" 'elif [[ -n "$nv_broken" ]]; then' 'elif [[ -z "$nv_broken" ]]; then' \
+  2 1 " T:STAYED-GREEN" "invariants-non-vacuity PASS 1/2 mutations RE-VERIFIED red this run"
+nv_mcase "non-vacuity: empty-package guard never fires" 'if (( nv_total == 0 )); then' 'if (( nv_total == 99 )); then' \
+  0 0 "" "invariants-non-vacuity PASS 0/0 mutations RE-VERIFIED red this run"
+mut_cleanup
+else echo "  skip mutation cases: $nv_lib is not present (an instantiated repo does not vendor the helper)"; fi
 
 if (( fails > 0 )); then
   echo "non-vacuity selftest: ${fails} case(s) failed" >&2

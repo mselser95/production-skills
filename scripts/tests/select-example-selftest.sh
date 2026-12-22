@@ -60,6 +60,58 @@ leg() {
     else _fail "$kind: $step rc=$rc: $(printf '%s' "$o" | grep -v '^ok\|no test files' | head -n 3 | tr '\n' '|' | cut -c1-240)"; fi
   done
 }
+# ---- mutation cases (p759): select-example.sh's two refusals, proven on a TINY prod-new (no go build/vet/test) -----------------
+# The tiny tree holds only the removal-set paths (read from the script under test, so it cannot rot), so `select-example.sh crud`
+# reaches `go get` in a dir with no go.mod and dies there in well under a second. The REAL script on the full tiny tree must die at
+# "go get pgx" (it got PAST the removal loop); on a tree missing the last entry it must die at "removal-set entry matches nothing".
+# Each mutant is written by mut_make (anchor exactly once, parses, not equivalent) in its own mktemp -d root, and asserted to produce
+# the EXACT degraded outcome (rc and text) -- a crash or a syntax error is not a catch. SELECT_EXAMPLE_MUT_ONLY=1 runs only this block.
+# shellcheck source=lib/mutant.sh
+. "$repo/scripts/tests/lib/mutant.sh"
+MUT_STATE="$tmp/mutstate"; mkdir -p "$MUT_STATE"; mut_init
+mini_tree() { # mini_tree <root> <script> <omit-last:0|1>: scripts/ + template/ (removal-set paths only) + template-crud/
+  local root="$1" script="$2" omit="$3" e list
+  mkdir -p "$root/scripts" "$root/template" "$root/template-crud"
+  cp "$script" "$root/scripts/select-example.sh"; : >"$root/template-crud/overlay.txt"
+  list=$(awk "/^REMOVAL_SET='/{on=1;next} on&&/^'/{exit} on&&NF{print}" "$pn/scripts/select-example.sh" | tr '*' 'x')
+  [ "$omit" = 1 ] && list=$(printf '%s\n' "$list" | sed '$d')
+  for e in $list; do mkdir -p "$root/template/$(dirname "$e")"; : >"$root/template/$e"; done
+}
+mini_run() { # mini_run <root> <kind> [dest-prefill]: run the tree's select-example.sh offline, no go module proxy
+  local root="$1" kind="$2" dest="$1/dest"
+  mkdir -p "$dest"; [ -n "${3:-}" ] && : >"$dest/$3"
+  GOFLAGS="" GOPROXY=off GOCACHE="$tmp/gocache" CGO_ENABLED=0 bash "$root/scripts/select-example.sh" "$kind" "$dest"
+}
+mutcase() { # mutcase <name> <anchor> <replacement> <omit> <kind> <prefill> <want-rc> <want-text>
+  local name="$1" root out
+  root=$(mktemp -d "$tmp/mut.XXXXXX") || return 1
+  mkdir -p "$root/src"
+  if ! mut_make "$pn/scripts/select-example.sh" "$root/src/select-example.sh" "$2" "$3"; then
+    printf '  FAIL mutation %s: the mutant was refused\n' "$name"; FAILED=$((FAILED + 1)); CASES=$((CASES + 1)); return
+  fi
+  mini_tree "$root/m" "$root/src/select-example.sh" "$4"
+  out=$(mut_expect "$name" "$7" "$8" -- mini_run "$root/m" "$5" "$6" 2>&1); CASES=$((CASES + 1))
+  case "$out" in "MUTATION-RED: $name") printf '%s\n' "$out" ;; *) printf '  FAIL mutation %s: %s\n' "$name" "$out"; FAILED=$((FAILED + 1)) ;; esac
+}
+mutcontrol() { # mutcontrol <label> <omit> <prefill> <want-rc> <want-text>: the REAL script, so a mutant is compared with a known outcome
+  local root out rc
+  root=$(mktemp -d "$tmp/mut.XXXXXX") || return 1
+  mini_tree "$root/m" "$pn/scripts/select-example.sh" "$2"
+  out=$(mini_run "$root/m" crud "$3" 2>&1); rc=$?; CASES=$((CASES + 1))
+  if [ "$rc" = "$4" ] && case "$out" in *"$5"*) true ;; *) false ;; esac; then printf '  ok   control %s: rc=%s %s\n' "$1" "$rc" "$5"
+  else printf '  FAIL control %s: want rc=%s %s; got rc=%s: %s\n' "$1" "$4" "$5" "$rc" "$(printf '%s' "$out" | head -c 200)"; FAILED=$((FAILED + 1)); fi
+}
+mutcontrol "full tree reaches go get" 0 "" 1 "go get pgx v5.13.0 failed"
+mutcontrol "dangling entry is refused" 1 "" 1 "removal-set entry matches nothing"
+mutcontrol "non-empty dest is refused" 0 keep.txt 1 "exists and is not empty"
+mutcase "select-example: dangling-entry check neutered" '[ "$matched" = 1 ] || die "removal-set entry matches nothing: $pat"' \
+  '[ "$matched" = 1 ] || true' 1 crud "" 1 "go get pgx v5.13.0 failed"
+mutcase "select-example: matched flag never set" 'matched=1
+      rm -rf "$p"' 'matched=0
+      rm -rf "$p"' 0 crud "" 1 "removal-set entry matches nothing"
+mutcase "select-example: non-empty dest accepted" 'die "dest '"'"'$dest'"'"' exists and is not empty"' 'true' 0 events keep.txt 0 "select-example: events ->"
+if [ -n "${SELECT_EXAMPLE_MUT_ONLY:-}" ]; then echo "select-example: $CASES cases, $FAILED failed"; [ "$FAILED" = 0 ]; exit; fi
+
 mkdir -p "$tmp/log"
 for kind in events crud; do leg "$kind" >"$tmp/log/$kind.txt" 2>&1 & done
 wait
