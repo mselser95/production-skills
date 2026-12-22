@@ -20,7 +20,10 @@ check() { CASES=$((CASES + 1)); if [[ "$2" == "$3" ]]; then printf '  ok   %-84s
 OLD=77d2d54d
 if ! git -C "$root" cat-file -e "$OLD:scripts/prepush-guard.sh" 2>/dev/null; then echo "FAIL: old guard $OLD not in history (need fetch-depth 0)" >&2; exit 2; fi
 git -C "$root" show "$OLD:scripts/prepush-guard.sh" > "$T/old-guard.sh"
-R="$T/real"; git clone -q --shared "$root" "$R" || exit 2
+# TEST ONLY (p739): a nested mutation run reuses the outer run's fixture clone (BLINDP_FIXTURE) and its ONE old-guard selection (BLINDP_OLDSEL), so a mutant costs one plan of its own
+# shellcheck disable=SC2016  # the stub is program text
+if [[ -n "${BLINDP_OLDSEL+x}" ]]; then printf '#!/usr/bin/env bash\ntr "," "\\n" <<<"$BLINDP_OLDSEL" | awk '"'"'$0 != "" { print "select\\tsuite\\t" $0 }'"'"'\n' > "$T/old-guard.sh"; fi
+if [[ -n "${BLINDP_FIXTURE:-}" ]]; then R="$BLINDP_FIXTURE"; else R="$T/real"; git clone -q --shared "$root" "$R" || exit 2; fi
 cd "$R" || exit 2
 rbase=$(git rev-parse HEAD)
 # sel_of <path> <guard>...: edit one file, commit it once, plan with each guard, print the sorted comma-joined selected suites per guard
@@ -41,7 +44,16 @@ for p in "${pats[@]}"; do
   if (( i % 2 == PART - 1 )); then f="$(git ls-files | grep -m1 -E "$p")"; [[ -n "$f" ]] && files+=("$f"); fi
   i=$((i + 1))
 done
+allfiles=("${files[@]}"); OLDS=()
+[[ -n "${SELFTEST_MUTATIONS_ONLY:-}" && -z "${GUARD:-}" ]] && files=()   # TEST ONLY (p739): the mutation block alone, no main property loop
 [[ -n "${BLINDP_PICK:-}" ]] && files=("${files[$BLINDP_PICK]}")   # TEST ONLY (p729): the nested mutation runs sample the one edit they are killed by
+PROP=yes; NP=0
+for f in "${files[@]}"; do
+  NP=$((NP + 1))
+  both="$(sel_of "$f" "$T/old-guard.sh" "$guard")"; o="$(sed -n 1p <<<"$both")"; n="$(sed -n 2p <<<"$both")"
+  OLDS[NP]="$o"
+  [[ "$(subset_ok "$o" "$n")" == yes ]] || { PROP=no; echo "  property broken for $f" >&2; }
+done
 # MUTATION CASES (p729): the selection rules of the guard are what this property gates. Each mutant is ONE planted change in its OWN copy of the guard, staged INSIDE its own
 # fresh root (<tmp>/m-<name>.XXXXXX); the anchor must hit EXACTLY once, the copy must PARSE (bash -n), and a nested run of this property over it (GUARD=<copy>) must print EXACTLY
 # the degraded outcome: rc 1, the property case FAILing with actual=no, the broken file named, "2 cases, 2 failed" (BLINDP_PICK=<k> samples the one edit that kills it: the cheap run).
@@ -59,7 +71,7 @@ if s.count(o)!=1: sys.exit(1)
 open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))'; then echo "  FAIL [mutation $1 not RED]: the anchor did not hit exactly once" >&2; mfails=$((mfails + 1)); return 0; fi
     if cmp -s "$guard" "$md/guard.sh"; then echo "  FAIL [mutation $1 not RED]: the mutant is identical to the gate (a neuter)" >&2; mfails=$((mfails + 1)); return 0; fi
     if ! bash -n "$md/guard.sh" 2>/dev/null; then echo "  FAIL [mutation $1 not RED]: the mutant does not parse (a crash)" >&2; mfails=$((mfails + 1)); return 0; fi
-    out="$(TMPDIR="$md" GUARD="$md/guard.sh" BLINDP_PICK="$mpick" PART="$PART" bash "$root/scripts/tests/prepush-blind-property-selftest.sh" 2>&1)"; rc=$?
+    out="$(TMPDIR="$md" GUARD="$md/guard.sh" BLINDP_PICK="$mpick" BLINDP_FIXTURE="$R" BLINDP_OLDSEL="$mold" PART="$PART" bash "$root/scripts/tests/prepush-blind-property-selftest.sh" 2>&1)"; rc=$?
     want="$(printf '  FAIL %-84s expected=%s actual=%s' "property: old selection is a subset of the new one over 1 sampled single-file edits (part $PART)" yes no)"
     if [[ "$rc" == 1 && "$out" == *"$want"* && "$out" == *"  property broken for "* && "$out" == *"2 cases, 2 failed"* ]]; then red=1; fi
     CASES=$((CASES + 1))   # a mutant is a case of the summary line (the crash and neuter runs live in subshells and add none)
@@ -76,6 +88,8 @@ open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))'; then echo " 
     [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]] || { echo "FAIL [mutation $1]: the NEUTER proof was not refused: ${o:0:200}" >&2; mfails=$((mfails + 1)); }
   }
   # the candidate list and the suite list are emptied: a macOS awk cannot take a multi-line -v, so the sample's subset test is only decisive over an EMPTY new selection; every mutant empties it
+  if [[ "${MUTANT_SET:-1}" == 1 ]]; then mpick=1; else mpick=0; fi
+  if [[ -n "${OLDS[mpick + 1]+x}" ]]; then mold="${OLDS[mpick + 1]}"; else mold="$(sel_of "${allfiles[mpick]}" "$T/old-guard.sh")"; fi   # the old selection of the sampled edit, planned ONCE
   if [[ "${MUTANT_SET:-1}" == 1 ]]; then
     mpick=1   # part 1: _shared/probes/<first> (its old selection is its probe row)
     # 1. the plan prints no selected suite (the select line's source is /dev/null) -> the new selection is empty, the old one is not
@@ -92,12 +106,6 @@ open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))'; then echo " 
   if [[ -n "${SELFTEST_MUTATIONS_ONLY:-}" ]]; then printf 'mutation cases: %s failed\n' "$mfails"; [[ "$mfails" == 0 ]]; exit; fi
 fi
 FAILED=$((FAILED + mfails))
-PROP=yes; NP=0
-for f in "${files[@]}"; do
-  NP=$((NP + 1))
-  both="$(sel_of "$f" "$T/old-guard.sh" "$guard")"; o="$(sed -n 1p <<<"$both")"; n="$(sed -n 2p <<<"$both")"
-  [[ "$(subset_ok "$o" "$n")" == yes ]] || { PROP=no; echo "  property broken for $f" >&2; }
-done
 check "property: old selection is a subset of the new one over $NP sampled single-file edits (part $PART)" yes "$PROP"
 check "property sample for part $PART is 4 edits from 4 distinct areas" 4 "$NP"
 printf '%s cases, %s failed\n' "$CASES" "$FAILED"
