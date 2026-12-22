@@ -149,7 +149,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `card-single-source-selftest.sh` | 13 |
 | `card-lint-selftest.sh` | 229 |
 | `card-lint-filler-selftest.sh` | 19 |
-| `changeset-check-selftest.sh` | 49 |
+| `changeset-check-selftest.sh` | 58 |
 | `ci-status-selftest.sh` | 36 |
 | `ci-verified-by-selftest.sh` | 35 |
 | `ds-gallery-selftest.sh` | 220 |
@@ -213,7 +213,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `suite-inputs-shards-selftest.sh` | 2 |
 | `suite-inputs-confirm-selftest.sh` | 59 |
 | `shard-model-selftest.sh` | 62 |
-| `report-cost-selftest.sh` | 18 |
+| `report-cost-selftest.sh` | 24 |
 | `sqs-terraform-contract-selftest.sh` | 4 |
 | `generator-symlink-selftest.sh` | 34 |
 | `template-vendored-list-selftest.sh` | 7 |
@@ -221,8 +221,8 @@ master CI evidence (per-shard results.tsv) when it does.
 | `fast-set-budget-selftest.sh` | 20 |
 | `time-budget-check-selftest.sh` | 20 |
 | `tmpname-symlink-selftest.sh` | 28 |
-| `tool-pins-check-selftest.sh` | 34 |
-| `token-report-selftest.sh` | 20 |
+| `tool-pins-check-selftest.sh` | 43 |
+| `token-report-selftest.sh` | 26 |
 | `train-gates-selftest.sh` | 27 |
 | `train-selftest.sh` | 46 |
 | `undefined-helper-check-selftest.sh` | 19 |

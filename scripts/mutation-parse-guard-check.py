@@ -5,7 +5,7 @@ Usage: python3 -I -B scripts/mutation-parse-guard-check.py [--root DIR] [--basel
 
 HONEST SCOPE: this is a deliberately BLUNT PRESENCE check. For each tracked *selftest* script (.sh/.py) it finds the first
 non-comment line that prints MUTATION-RED (echo/printf/print) and requires ANY non-comment line before it that mentions a parse
-guard: `bash -n`, `py_compile`, `mutant_parses`, `gofmt -e`, `yaml.safe_load`. It does NOT prove the guard runs on the mutant, on
+guard: `bash -n`, `py_compile`, `mutant_parses`, `gofmt -e`, `node --check`, `yaml.safe_load`. It does NOT prove the guard runs on the mutant, on
 every mutant, or before the verdict; a guard on an unrelated file satisfies it. It only stops a file from having NO guard at all.
 Baseline benchmarks/mutation-parse-guard-baseline.txt: one repo path per line (# comments), files that print MUTATION-RED with no
 guard yet. It can only SHRINK:
@@ -17,7 +17,7 @@ import os, re, subprocess, sys
 
 ECHO = re.compile(r"MUTATION-RED")
 PRINTS = re.compile(r"\b(echo|printf|print|say)\b")
-GUARD = re.compile(r"bash -n\b|py_compile|mutant_parses|gofmt -e\b|yaml\.safe_load")
+GUARD = re.compile(r"bash -n\b|py_compile|mutant_parses|gofmt -e\b|yaml\.safe_load|node --check\b")
 
 
 def files(root):

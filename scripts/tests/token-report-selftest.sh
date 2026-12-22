@@ -123,5 +123,41 @@ grep -qE '(token-report: baseline|no baseline at) .*benchmarks/token-baseline\.m
 rmdir "$CWD_T"
 check "default BASELINE from another cwd names benchmarks/token-baseline.md, rc 0 or 1" "$grc"
 
+# --- p743: real mutation proofs of the gate itself. Each mutant is ONE copy of token-report.sh (placed at <root>/scripts/ so its own cd resolves) in its OWN
+# fresh mktemp root (the proof, its crash and its neuter each get a new one), with ONE edit; the anchor must hit EXACTLY once, an empty or identical mutant and
+# one that does not parse (bash -n) are refused, and the caught check asserts the exact rc AND the text of the report/alarm lines for the real script and the
+# degraded one. mcase runs each mutant also as a CRASH and as a NEUTER: neither may print MUTATION-RED.
+mobs() { # script root baseline md -> "rc|<the alarm and verdict lines joined by ~>", the scratch paths masked
+  local o rc t='~'; o="$(BASELINE="$3" bash "$1" "$2" 2>&1)"; rc=$?; o="${o//$4/<md>}"; o="${o//$T/<T>}"
+  printf '%s|%s' "$rc" "$(grep -E '^  ROSE|^token-report: ' <<<"$o" | tr '\n' "$t")"
+}
+mutant() { # name old new baseline-row(or empty) root(full|empty) real-want mutant-want
+  local md r m red=0 root="$R"; md="$(mktemp -d "$T/mp-$1.XXXXXX")" || { echo "FAIL [mutation $1]: no scratch root" >&2; n=$((n+1)); fail=$((fail+1)); return 0; }
+  n=$((n+1)); mkdir -p "$md/scripts" "$md/empty"; cp "$REPORT" "$md/scripts/real.sh"; [[ "$5" == empty ]] && root="$md/empty"
+  [[ -n "$4" ]] && printf '%s\n' "$4" >"$md/base.md"
+  if ! OLD="$2" NEW="$3" SRC="$md/scripts/real.sh" OUT="$md/scripts/mut.sh" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))'; then echo "FAIL [mutation $1]: anchor not found exactly once" >&2; fail=$((fail+1)); return 0; fi
+  if [[ ! -s "$md/scripts/mut.sh" ]] || cmp -s "$md/scripts/real.sh" "$md/scripts/mut.sh"; then echo "FAIL [mutation $1]: the mutant is empty or identical to the original" >&2; fail=$((fail+1)); return 0; fi
+  if ! bash -n "$md/scripts/mut.sh" >/dev/null 2>&1; then echo "FAIL [mutation $1]: the mutant does not parse" >&2; fail=$((fail+1)); return 0; fi
+  r="$(mobs "$md/scripts/real.sh" "$root" "$md/base.md" "$md")"; m="$(mobs "$md/scripts/mut.sh" "$root" "$md/base.md" "$md")"
+  if [[ "$r" == "$6" && "$m" == "$7" ]]; then red=1; fi
+  if [[ "$red" == 1 ]]; then echo "MUTATION-RED: $1"; else echo "FAIL [mutation $1 not RED]: real='$r' want '$6'; mutant='$m' want '$7'" >&2; fail=$((fail+1)); fi
+}
+mcase() { # same arguments as mutant; also a CRASH (syntax error planted on its own line) and a NEUTER (replacement == original)
+  local a=("$@") o pr
+  mutant "$@"
+  a[2]="${a[2]}"$'\n@@@ ( syntax error'
+  o="$(mutant "${a[@]}" 2>&1)"
+  if [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]]; then pr=0; else pr=1; fi; check "mutation $1: the CRASH proof is refused: ${o:0:200}" "$pr"
+  a=("$@"); a[2]="${a[1]}"
+  o="$(mutant "${a[@]}" 2>&1)"
+  if [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]]; then pr=0; else pr=1; fi; check "mutation $1: the NEUTER proof is refused: ${o:0:200}" "$pr"
+}
+mcase rise-threshold-disarmed 'RISE = 1.25' 'RISE = 1000.0' '| impl | m1 | 1 | 1.0 | 1 | 1 | 0 | 0 | 0% | 0% | 100 |' full '1|  ROSE  impl / m1  100 -> 580 tokens/completed (+480%)~token-report: 1 group(s) rose, vanished or went n/a~token-report: baseline <md>/base.md~' '0|token-report: baseline <md>/base.md~token-report: no tokens/completed rose >25% vs <md>/base.md (1 compared)~'
+mcase zero-transcripts-passes 'if not rows:' 'if False:' '' empty '2|token-report: found ZERO transcripts under: <md>/empty -- nothing measured is not a pass~' '0|token-report: no baseline at <md>/base.md -- run with --write to record one~'
+
 if (( fail )); then echo "token-report selftest: $fail FAILED of $n case(s)" >&2; exit 1; fi
 echo "token-report selftest: ok -- $n case(s)"
