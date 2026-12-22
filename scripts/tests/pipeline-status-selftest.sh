@@ -29,9 +29,9 @@ SHIM
 done
 
 # caught OUTPUT RC MESSAGE: 0 when the run failed AND said MESSAGE
-absent() { ! printf '%s' "$1" | grep -qF -- "$2"; }
+absent() { ! grep -qF -- "$2" <<<"$1"; }
 notcaught() { ! caught "$@"; }
-caught() { [ "$2" != 0 ] && printf '%s' "$1" | grep -qF -- "$3"; }
+caught() { [ "$2" != 0 ] && grep -qF -- "$3" <<<"$1"; }
 
 # --- actionlint-pin-check.sh
 al="$tmp/al"; mkdir -p "$al/prod-new/template/scripts" "$al/.github/workflows"
@@ -124,9 +124,9 @@ carry() { # SCRIPT [PATH-PREFIX]: carry_ok on a clean tree whose stamp commit is
     && SUITE_STAMP_UPSTREAM=HEAD PATH="${2:-}$PATH" carry_ok suite.sh "$(git rev-parse HEAD)" 2>&1; echo "rc=$?" ); }
 M='carry_ok: sort aborted'
 out=$(carry "$here/scripts/suite-stamp.sh")
-check "suite-stamp carry_ok: clean run carries the stamp" "$(absent "$out" "$M" && printf '%s' "$out" | grep -qx 'rc=0'; echo $?)" "$out"
+check "suite-stamp carry_ok: clean run carries the stamp" "$(absent "$out" "$M" && grep -qx 'rc=0' <<<"$out"; echo $?)" "$out"
 out=$(carry "$here/scripts/suite-stamp.sh" "$tmp/bin:")
-caught "$out" 1 "$M" && printf '%s' "$out" | grep -qx 'rc=1'; check "suite-stamp carry_ok: aborted sort refuses the carry loudly" $? "$out"
+caught "$out" 1 "$M" && grep -qx 'rc=1' <<<"$out"; check "suite-stamp carry_ok: aborted sort refuses the carry loudly" $? "$out"
 mutate 's/ || { echo "suite-stamp: carry_ok: sort aborted.*$/ || true/' "$here/scripts/suite-stamp.sh" "$tmp/mut/cs.sh"
 mutated "$tmp/mut/cs.sh" "$here/scripts/suite-stamp.sh" || fail "suite-stamp carry_ok: the mutation did not apply"
 out=$(carry "$tmp/mut/cs.sh" "$tmp/bin:")
@@ -167,9 +167,9 @@ refs_run() { # SCRIPT [PATH-PREFIX]: prints the fail calls then the number of li
     eval "$(sed -n '/^    reflist=/{p;n;p;}' "$1")"; printf 'listed=%s\n' "$(printf '%s' "$reflist" | grep -c .)" ); }
 M='references/ listing aborted'
 out=$(refs_run "$here/_shared/probes/skills-static.sh")
-check "skills-static: clean run lists both references" "$(absent "$out" "$M" && printf '%s' "$out" | grep -qx 'listed=2'; echo $?)" "$out"
+check "skills-static: clean run lists both references" "$(absent "$out" "$M" && grep -qx 'listed=2' <<<"$out"; echo $?)" "$out"
 out=$(refs_run "$here/_shared/probes/skills-static.sh" "$tmp/bin:")
-check "skills-static: aborted sort is a FAIL and the list is not trusted" "$(printf '%s' "$out" | grep -qF "$M" && printf '%s' "$out" | grep -qx 'listed=0'; echo $?)" "$out"
+check "skills-static: aborted sort is a FAIL and the list is not trusted" "$(grep -qF "$M" <<<"$out" && grep -qx 'listed=0' <<<"$out"; echo $?)" "$out"
 mutate 's/^      || { fail "$s" "references\/ listing aborted.*$/      || true/' "$here/_shared/probes/skills-static.sh" "$tmp/mut/sk.sh"
 mutated "$tmp/mut/sk.sh" "$here/_shared/probes/skills-static.sh" || fail "skills-static: the mutation did not apply"
 out=$(refs_run "$tmp/mut/sk.sh" "$tmp/bin:")
@@ -186,7 +186,7 @@ for site in 'expected-slice-listing-aborted:.expect"' 'slice-check-aborted:.slic
   out=$(shard_run "$here/scripts/ci-mutation-shard.sh" "$mk")
   check "ci-mutation-shard $mk: clean run leaves bad empty" "$([ "$out" = "bad=" ]; echo $?)" "$out"
   out=$(shard_run "$here/scripts/ci-mutation-shard.sh" "$mk" "$tmp/bin:")
-  check "ci-mutation-shard $mk: aborted awk reaches bad" "$(printf '%s' "$out" | grep -qF "$mk"; echo $?)" "$out"
+  check "ci-mutation-shard $mk: aborted awk reaches bad" "$(grep -qF "$mk" <<<"$out"; echo $?)" "$out"
   mutate "s/ || bad=\"\$bad $mk\"//" "$here/scripts/ci-mutation-shard.sh" "$tmp/mut/cm.sh"
   mutated "$tmp/mut/cm.sh" "$here/scripts/ci-mutation-shard.sh" || fail "ci-mutation-shard $mk: the mutation did not apply"
   out=$(shard_run "$tmp/mut/cm.sh" "$loc" "$tmp/bin:")

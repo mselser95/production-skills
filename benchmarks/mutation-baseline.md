@@ -218,11 +218,11 @@ master CI evidence (per-shard results.tsv) when it does.
 | `guard-latency-selftest.sh` | 4 |
 | `guard-metamorphic-selftest.sh` | 156 |
 | `secret-recall-bench-selftest.sh` | 18 |
-| `guard-noise-selftest.sh` | 5 |
+| `guard-noise-selftest.sh` | 13 |
 | `write-symlink-selftest.sh` | 25 |
 | `atomic-write-symlink-selftest.sh` | 12 |
 | `stability-run-selftest.sh` | 25 |
-| `guard-latency-counts-selftest.sh` | 4 |
+| `guard-latency-counts-selftest.sh` | 12 |
 | `guard-adversarial-selftest.sh` | 12 |
 | `guard-adversarial-heldout-selftest.sh` | 4 |
 | `prepush-ci-suite-parity-selftest.sh` | 6 |

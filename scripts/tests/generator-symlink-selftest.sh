@@ -91,7 +91,8 @@ if [[ $rc != 0 ]] && grep -q 'FAIL PINNED-FILES: refusing kafka/bootstrap/init.s
 t="$tmp/k4"; mkdir -p "$t"; newkaf "$t"; mkdir "$t/w"
 python3 -I "$root/scripts/kafka_conf.py" write "$root/kafka/conf/values.yaml" "$t/w" >/dev/null 2>&1; rc=$?; good=1
 for f in server.dev.properties server.broker.properties server.controller.properties client-admin.properties; do cmp -s "$t/w/$f" "$kafm/kafka/conf/$f" || good=0; done
-if [[ $rc == 0 && $good == 1 ]] && python3 -I "$root/scripts/kafka_conf.py" verify "$root" 2>&1 | tail -1 | grep -q 'kafka_conf: ok'; then ok "kafka: a normal run is byte-identical to the shipped files and verify is ok"; else ko "kafka: normal run differs"; fi
+kv=""; [[ $rc == 0 && $good == 1 ]] && kv=$(python3 -I "$root/scripts/kafka_conf.py" verify "$root" 2>&1 | tail -1)
+if [[ $rc == 0 && $good == 1 && $kv == *'kafka_conf: ok'* ]]; then ok "kafka: a normal run is byte-identical to the shipped files and verify is ok"; else ko "kafka: normal run differs"; fi
 t="$tmp/k5"; mkdir -p "$t"; kaf_wfile "$t" "$KAF_L" "$KAF_LN"
 if [[ $rc == 0 ]]; then ok "kafka: mutation (no symlink check) is no longer refused: RED"; else ko "kafka: mutation of the symlink check stayed green"; fi
 t="$tmp/k6"; mkdir -p "$t"; kaf_pdir "$t" "$KAF_P" '    if False:'
