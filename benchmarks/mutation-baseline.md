@@ -279,4 +279,4 @@ master CI evidence (per-shard results.tsv) when it does.
 | `tmp-hygiene-check-selftest.sh` | 54 |
 | `evidence-shard-tmp-selftest.sh` | 3 |
 | `mirror-drift-check-selftest.sh` | 11 |
-| `mutant-lib-selftest.sh` | 32 |
+| `mutant-lib-selftest.sh` | 40 |
