@@ -435,6 +435,14 @@ pjudge() {
         elif [[ ${RES[i]} == PASS ]]; then flunk "mutation ${PN[i]}: GREEN (the cases did not notice)"
         else echo "RED  mutation ${PN[i]}"; ok=$((ok + 1)); fi ;;
     esac
+    # p693 guard: a mutant is a kill only when the parity harness judged it ("FAIL rc=0|1 ..."): an anchor / file-to-remove FAIL is the harness, not a verdict.
+    if [[ ${PK[i]} == mut && ${PN[i]} != meta* && ${RES[${PL[i]}]} == PASS && ${RES[i]} != PASS && ${RES[i]} != "FAIL rc=70 "* && ${RES[i]} != "FAIL rc="[01]" "* ]]; then flunk "mutant ${PN[i]}: RED for a harness reason, not a verdict (guard); not counted as caught" "${RES[i]:0:120}"; continue; fi
+    # p693 positive: the exact degraded outcome, measured on every mutant: the parity script RAN (its banner is there, promtool stood in as absent) and then either exited 0 without the finding or exited 1 with a coded finding of another rule; never a truncated or empty run.
+    if [[ ${PK[i]} == mut && ${PN[i]} != meta* && ${RES[${PL[i]}]} == PASS && ${RES[i]} != PASS && ${RES[i]} != "FAIL rc=70 "* ]]; then
+      case "${PN[i]}" in "parity: promtool check rules removed") c='FAIL rc=[01] parity-check: *';; *) c='FAIL rc=0 parity-check: promtool is not on PATH, `promtool check rules` skipped parity-check: YAML under db/: *';; esac
+      # shellcheck disable=SC2053  # $c is a glob on purpose
+      [[ ${RES[i]} == $c || ${RES[i]} == 'FAIL rc=1 parity-check: promtool is not on PATH, `promtool check rules` skipped FAIL '[A-Z]*[A-Z]': '* ]] || { flunk "mutant ${PN[i]}: the degraded outcome is not the expected one (guard); not counted as caught" "${RES[i]:0:120}"; continue; }
+    fi
     [[ ${PK[i]} == mut && ${PN[i]} != meta* && ${RES[${PL[i]}]} == PASS && ${RES[i]} != PASS && ${RES[i]} != "FAIL rc=70 "* ]] && echo "MUTATION-RED: ${PN[i]}"
   done
 }

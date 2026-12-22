@@ -145,6 +145,9 @@ done
 mut2="$work/mut2"; rm -rf "$mut2"; cp -R "$d" "$mut2"
 if sed -i.bak -e 's/^  \[\[ "\$h" =~ \$HEX64 \]\] || .*$/  :/' -e 's/^\[\[ "\$digest" =~ \$HEX64 \]\] || .*$/:/' "$mut2/scripts/template-digest.sh" && ! cmp -s "$mut2/scripts/template-digest.sh" "$d/scripts/template-digest.sh"; then
   ( cd "$mut2" && PATH="$stubs/short:$PATH" bash scripts/template-digest.sh >/dev/null 2>&1 ); rc=$?
+  # p693 guard: the mutant must parse and show its EXACT degraded outcome (rc 1, it accepted the truncated hash and reports the digest it built from it); a crash is neither.
+  _mo=$( cd "$mut2" && PATH="$stubs/short:$PATH" bash scripts/template-digest.sh 2>&1 )
+  if ! { bash -n "$mut2/scripts/template-digest.sh" && (( rc == 1 )) && grep -qF "THE VENDED TEMPLATE CHANGED" <<<"$_mo" && grep -qF "actual:   abc123" <<<"$_mo"; }; then printf '  FAIL  %-58s\n' "mutation: hash-shape-check mutant does not parse or crashed (guard), not counted as caught"; echo "$ok ok, $((failed+1)) failed"; exit 1; fi
   if (( rc != 2 )); then printf '  ok    %-58s\n' "mutation: the per-file hash-shape check removed -> a truncated hash is accepted (RED)"; ok=$((ok+1))
   else printf '  FAIL  %-58s\n' "mutation: the hash-shape check removed still refuses"; failed=$((failed+1)); fi
   (( rc != 2 )) && echo "MUTATION-RED: hash-shape-check"
@@ -167,6 +170,9 @@ check "...and the digest they left is in step" 0 "$d" "in step"
 mut="$work/mut"; rm -rf "$mut"; cp -R "$d" "$mut"
 if sed -i.bak -e 's/^if (( sort_rc != 0 )).*$/if false; then/' -e 's/^(( ${#HH\[@\]} == ${#FILES\[@\]} )).*$/:/' "$mut/scripts/template-digest.sh" && ! cmp -s "$mut/scripts/template-digest.sh" "$d/scripts/template-digest.sh"; then
   ( cd "$mut" && PATH="$stubs/empty:$PATH" bash scripts/template-digest.sh >/dev/null 2>&1 ); rc=$?
+  # p693 guard: parse + EXACT degraded outcome (rc 1, the aborted sort is accepted and the digest of nothing is reported); a crash is neither.
+  _mo=$( cd "$mut" && PATH="$stubs/empty:$PATH" bash scripts/template-digest.sh 2>&1 )
+  if ! { bash -n "$mut/scripts/template-digest.sh" && (( rc == 1 )) && grep -qF "THE VENDED TEMPLATE CHANGED" <<<"$_mo" && grep -qF "actual:   e3b0c44298fc" <<<"$_mo"; }; then printf '  FAIL  %-58s\n' "mutation: status-check mutant does not parse or crashed (guard), not counted as caught"; echo "$ok ok, $((failed+1)) failed"; exit 1; fi
   if (( rc != 2 )); then printf '  ok    %-58s\n' "mutation: the status check removed -> the abort is no longer refused (RED)"; ok=$((ok+1))
   else printf '  FAIL  %-58s\n' "mutation: the status check removed still refuses"; failed=$((failed+1)); fi
   (( rc != 2 )) && echo "MUTATION-RED: status-check"

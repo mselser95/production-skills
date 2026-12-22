@@ -273,6 +273,10 @@ cmp -s "$here/scripts/lock-verify.py" "$here/template/gates/lock-verify.py" && o
 cmp -s "$here/scripts/lock-verify.py" "$here/../monorepo-root/scripts/lock-verify.py" && ok "monorepo-root/scripts/lock-verify.py is a byte copy" || bad "lock-verify.py drifted from the monorepo-root copy"
 fresh; dry="$(make -n -C "$work/u" -f Makefile lock-check IN=true 2>/dev/null)"; grep -q 'gates/lock-verify.py .*pnpm-lock.yaml .*pnpm-workspace.yaml' <<<"$dry" && ok "control: unit.mk lock-check runs lock-verify.py on the lock" || bad "unit.mk lock-check does not run lock-verify.py"
 fresh; sed -i.b '/gates\/lock-verify.py/d' "$work/u/unit.mk"; dry="$(make -n -C "$work/u" -f Makefile lock-check IN=true 2>/dev/null)"; grep -q 'gates/lock-verify.py' <<<"$dry" && bad "mutant: lock-verify dropped from lock-check stayed detectable as present" || ok "mutant: dropping lock-verify from lock-check is visible to the wiring probe (RED)"
+# p693 guard: the mutant Makefile must still parse and the lock-check recipe still be printed (make -n rc 0, non-empty, the lock-check recipe other than lock-verify intact); a make that crashes prints nothing too.
+if ! { [ -n "$dry" ] && make -n -C "$work/u" -f Makefile lock-check IN=true >/dev/null 2>&1 && ! grep -q 'gates/lock-verify.py' "$work/u/unit.mk" && grep -q 'lock-check' "$work/u/unit.mk"; }; then
+  bad "mutant: lock-verify dropped from lock-check -> the mutant Makefile does not parse or printed nothing (guard); not counted as caught"; echo "service-node-selftest: $pass ok, $fail failed"; exit 1
+fi
 grep -q 'gates/lock-verify.py' <<<"$dry" || echo "MUTATION-RED: lock-verify dropped from lock-check"
 bash "$here/scripts/tests/lock-verify-selftest.sh" >"$work/lv.out" 2>&1 && ok "lock-verify selftest ($(tail -1 "$work/lv.out"))" || { bad "lock-verify selftest failed"; tail -20 "$work/lv.out"; }
 

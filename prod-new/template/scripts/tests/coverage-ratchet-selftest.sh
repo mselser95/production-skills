@@ -177,6 +177,11 @@ expect_rc "A exits non-zero" 1
 echo "A'. the same case against the REGRESSED script -- proves A can fail"
 run coverage-regressed.sh 85 "${BOTH_PASS_FLOORS}"
 expect "A' ratchet verdict absent (the defect)" "per-package coverage ratchet" absent
+# p693 guard: the regressed copy must parse and show its EXACT degraded outcome (exit 1 right after the global verdict, the ratchet never run); a crashing copy prints no ratchet line either.
+if ! { bash -n "${fixture}/scripts/coverage-regressed.sh" && [[ "${RUN_RC}" -eq 1 ]] && grep -qF -- "is below 85" <<<"${RUN_OUT}" && ! grep -qF -- "per-package coverage ratchet" <<<"${RUN_OUT}"; }; then
+  echo "coverage-ratchet-selftest: FAIL -- the regressed copy does not parse or is not the exact degraded outcome (guard); not counted as caught" >&2
+  exit 1
+fi
 if ! grep -qF -- "per-package coverage ratchet: all packages at/above their floor" <<<"${RUN_OUT}"; then echo "MUTATION-RED: global_failed_exit_1"; fi
 expect_rc "A' still exits non-zero (why nobody noticed)" 1
 

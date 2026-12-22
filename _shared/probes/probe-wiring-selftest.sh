@@ -348,6 +348,8 @@ mut="$d/probe-wiring.sh"; sed 's/(exec\[ \\t\]+)?bash/(exec[ \\t]+|echo[ \\t]+)?
 if cmp -s "$mut" "$PROBE"; then printf '  FAIL  %-58s\n' "mutant: echo skipped like a NAME=value prefix (edit changed nothing)"; failed=$((failed+1))
 else
   out2=$( cd "$d" && bash "$mut" 2>&1 )
+  # p693 guard: the mutant must parse and must show its EXACT degraded outcome (lib/x.sh driven, the control orphan other/x.sh still reported); a crashing mutant prints neither.
+  if ! { bash -n "$mut" && grep -qF "orphaned: _shared/probes/other/x.sh" <<<"$out2"; }; then printf '  FAIL  %-58s\n' "mutant: echo skipped before bash -> does not parse or crashed (guard), not counted as caught"; echo "$ok ok, $((failed+1)) failed"; exit 1; fi
   if ! grep -qF "orphaned: _shared/probes/lib/x.sh" <<<"$out2"; then printf '  ok    %-58s\n' "mutant: echo skipped before bash -> x driven, RED (control orphan)"; ok=$((ok+1))
   echo "MUTATION-RED: echo skipped before bash"
   else printf '  FAIL  %-58s\n' "mutant: echo skipped before bash -> RED" ; failed=$((failed+1)); fi
@@ -435,6 +437,9 @@ for at in 1 2 3; do
   esac
   if cmp -s "$mut" "$PROBE"; then printf '  FAIL  %-58s\n' "mutant: the ${site_name[$at]} check dropped (edit changed nothing)"; failed=$((failed+1)); continue; fi
   sortrun "$mut" "$at" empty
+  # p693 guard: the mutant must parse and give its EXACT degraded result per site (surfaces: ZERO-surfaces refusal rc 2; probes: ZERO-probes refusal rc 2; globs: a clean ok rc 0); a crash gives none of them.
+  case $at in 1) _w2="found ZERO invoker surfaces"; _wrc=2;; 2) _w2="found ZERO probes"; _wrc=2;; 3) _w2="probe-wiring: ok"; _wrc=0;; esac
+  if ! { bash -n "$mut" && (( rc == _wrc )) && grep -qF "$_w2" <<<"$out"; }; then printf '  FAIL  %-58s\n' "mutant: the ${site_name[$at]} check dropped -> does not parse or crashed (guard), not counted as caught"; echo "$ok ok, $((failed+1)) failed"; exit 1; fi
   if ! grep -qF "sort aborted" <<<"$out"; then printf '  ok    %-58s\n' "mutant: the ${site_name[$at]} check dropped -> the abort goes unnamed (RED)"; ok=$((ok+1))
   echo "MUTATION-RED: the ${site_name[$at]} check dropped"
   else printf '  FAIL  %-58s\n' "mutant: the ${site_name[$at]} check dropped -> still named"; failed=$((failed+1)); fi

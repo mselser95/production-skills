@@ -172,22 +172,38 @@ grep -v 'evidence-record' "$ROOT/Makefile" > "$T/Makefile.mut"
 grep -v 'row-catalogue' "$ROOT/scripts/evidence-record.sh" > "$T/er.mut"
 sed 's/^POST_IDS=(/POST_IDS=(row-catalogue /' "$ROOT/scripts/evidence-record.sh" > "$T/er.post"
 sed 's/^AGG_IDS=(.*$/&\nPOST_IDS+=(row-catalogue)/' "$ROOT/scripts/evidence-record.sh" > "$T/er.append"
+# PARSE GUARD + POSITIVE ASSERTION (p693): a wiring mutant that does not parse, or is not the exact degraded copy, is a suite
+# FAIL and never "caught"; the MUTATION-RED echo below is only reached when both hold.
+_mg() { local n="$1"; shift; "$@" && return 0; echo "FAIL mutation $n: the mutant does not parse or is not the exact degraded copy (guard) - not counted as caught"; echo "$ok ok, $((failed+1)) failed"; exit 1; }
+_mg_ids() { local d ids; d=$(mktemp -d "$T/mg.XXXXXX") && mkdir -p "$d/scripts" && cp "$1" "$d/scripts/evidence-record.sh" && cp "$ROOT/scripts/run-once.sh" "$d/scripts/run-once.sh" && ids=$(bash "$d/scripts/evidence-record.sh" --list main 2>/dev/null) && [[ -n "$ids" ]] && ! grep -qx 'row-catalogue' <<<"$ids"; }
+_mg_mk() { [[ -s "$1" ]] && ! cmp -s "$1" "$ROOT/Makefile" && grep -q '^gates:' "$1" && ! grep -q 'evidence-record' "$1" && make -C "$ROOT" -f "$1" -pn >/dev/null 2>&1; }
+_mg_arr() { bash -n "$1" && [[ -n "$(sed -n '/^GATES=(/,/^)/p' "$1")" ]] && ! grep -q 'row-catalogue' "$1" && { er_lists_gate "$1"; [[ $? -eq 1 ]]; }; }
+_mg_grp() { bash -n "$1" && grep -qF "$2" "$1" && _mg_ids "$1"; }
+_mg wiring-makefile _mg_mk "$T/Makefile.mut"
 if mk_calls_runner "$T/Makefile.mut"; then fail "mutation wiring-makefile: NOT caught"; else ok=$((ok+1)); echo "ok   mutation wiring-makefile: RED (Makefile copy that does not call the runner is refused)"; fi
 mk_calls_runner "$T/Makefile.mut" || echo "MUTATION-RED: wiring-makefile"
+_mg wiring-gates-array _mg_arr "$T/er.mut"
 if er_lists_gate "$T/er.mut"; then fail "mutation wiring-gates-array: NOT caught"; else ok=$((ok+1)); echo "ok   mutation wiring-gates-array: RED (GATES copy without the entry is refused)"; fi
 er_lists_gate "$T/er.mut" || echo "MUTATION-RED: wiring-gates-array"
+_mg wiring-group _mg_grp "$T/er.post" 'POST_IDS=(row-catalogue '
 if er_main_gate "$T/er.post"; then fail "mutation wiring-group: NOT caught"; else ok=$((ok+1)); echo "ok   mutation wiring-group: RED (row-catalogue moved out of the main group is refused)"; fi
 er_main_gate "$T/er.post" || echo "MUTATION-RED: wiring-group"
+_mg wiring-group-append _mg_grp "$T/er.append" 'POST_IDS+=(row-catalogue)'
 if er_main_gate "$T/er.append"; then fail "mutation wiring-group-append: NOT caught"; else ok=$((ok+1)); echo "ok   mutation wiring-group-append: RED (a later POST_IDS+=(row-catalogue) moves it out of main and the recorder says so)"; fi
 er_main_gate "$T/er.append" || echo "MUTATION-RED: wiring-group-append"
 cmp -s "$T/er.append" "$ROOT/scripts/evidence-record.sh" && fail "mutation wiring-group-append: the sed did not change the recorder (ERROR)"
 
 # 14. mutations: a scratch copy of the gate with ONE check removed must be caught
+_mg_nocrash() { [[ "$1" != 2 && "$1" != 126 && "$1" != 127 && "$1" -lt 128 && "$2" != *"syntax error"* && "$2" != *"command not found"* && "$2" != *"awk: "* ]]; }
 mutant() { # <name> <sed-expr> <case-dir-prepared-by-caller> <want-rc-of-original> <substring>
   local name="$1" expr="$2" dir="$3" want="$4" sub="$5" m="$T/mut-$1.sh" out rc
   sed "$expr" "$GATE" > "$m"
   if cmp -s "$m" "$GATE"; then fail "mutation $name: sed did not change the gate (ERROR)"; return; fi
   out="$(bash "$m" "$dir/probe.sh" "$dir/rows.d" 2>&1)"; rc=$?
+  # p693 guard: the mutant must parse (bash -n) and must not die as a crash (rc 2/126/127/>=128 or an interpreter error); only a clean degraded run may be "caught"
+  _mg "$name" bash -n "$m"; _mg "$name" _mg_nocrash "$rc" "$out"
+  # POSITIVE: the exact degraded outcome measured by running each mutant is the OPPOSITE verdict (want 1 -> a clean "ok --" at rc 0; want 0 -> rc 1 "FAIL"); an empty or neutered run is neither
+  if [[ "$want" == 1 ]]; then _mg "$name" test "$rc" = 0 -a "${out#row-catalogue: ok --}" != "$out"; else _mg "$name" test "$rc" = 1 -a "${out#*row-catalogue: FAIL}" != "$out"; fi
   if [[ "$rc" == "$want" && "$out" == *"$sub"* ]]; then fail "mutation $name: NOT caught (mutant still behaves like the gate: rc=$rc)"
   else ok=$((ok+1)); echo "ok   mutation $name: RED (mutant gave rc=$rc; the real gate gives rc=$want with [$sub])"; fi
   [[ "$rc" == "$want" && "$out" == *"$sub"* ]] || echo "MUTATION-RED: $name"
