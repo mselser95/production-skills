@@ -251,7 +251,7 @@ GATES=(
   "gates-are-driven-template|bash _shared/probes/probe-wiring.sh prod-new/template/scripts"
   "gates-are-driven|bash _shared/probes/probe-wiring.sh"
   "gates-are-driven-scripts|bash _shared/probes/probe-wiring.sh scripts"
-  "gates-are-driven-modules|ls -d prod-new/modules/*/scripts >/dev/null && ls -d prod-new/modules/*/scripts | xargs -n1 bash _shared/probes/probe-wiring.sh"
+  "gates-are-driven-modules|bash -c 'ls -d prod-new/modules/*/scripts >/dev/null && ls -d prod-new/modules/*/scripts | xargs -n1 bash _shared/probes/probe-wiring.sh'"
   "db-image-pin|bash prod-new/modules/db-postgres/scripts/db-pin-check.sh prod-new/modules/db-postgres/db/image.lock --compose prod-new/modules/db-postgres/db/compose.yml prod-new/modules/db-postgres/db/compose.timescale.yml"
   "db-test-ci-wired|bash prod-new/modules/db-postgres/scripts/db-ci-wired.sh .github/workflows/pr.yaml"
   "db-conf-check|bash prod-new/modules/db-postgres/scripts/db-conf-check.sh"
