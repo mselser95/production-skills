@@ -93,14 +93,26 @@ MANAGED_PREFS_BLOCK = [
 ]
 
 
-# --no-network (the GRADER sandbox only): the step that runs the agent's code gets no network at all, as on Linux (seccomp + Landlock).
-# ONE `(deny network*)`, emitted LAST so nothing above re-allows it: outbound and inbound and bind, TCP and UDP and raw, loopback and
-# DNS (a lookup is a UDP/TCP send or a mach call to mDNSResponder that then needs the network; both are refused), and unix sockets too
-# (stricter than Linux, which keeps AF_UNIX: no grader step needs one). The grader selftests (grade_impl, grade_ticket, grade_synth, grade_ops) pass with it, so
-# no grader step needs the network; a step that did would fail, never be opened up for.
+# --no-network (the GRADER sandbox only): the step that runs the agent's code gets no network of its own, as on Linux (seccomp + Landlock).
+# What is blocked, exactly (selftest 28m, 28p, 28q, 28r, each proven RED against its own mutation):
+#   1. ONE `(deny network*)`: outbound, inbound and bind, TCP, UDP and raw, loopback, unix sockets too (stricter than Linux, which keeps AF_UNIX).
+#   2. DELEGATION: a step that cannot open a socket could still ask a system service to do it. mach-lookup is DEFAULT-DENY with an
+#      allowlist of MACH_ALLOW (below), so mDNSResponder (DNS), launchservices, the Apple-event services and every other daemon are
+#      unreachable. `(deny lsopen)` and a deny of process-exec for /usr/bin/open and /usr/bin/osascript close the two front doors to
+#      them by name (a belt over the lookup deny).
+# NOT blocked (stated, not hidden): `(deny appleevent-send)` was measured to have no effect on this macOS (README, "IPC and signal denies"), so
+# the lookup deny is what stops an Apple event; a process-exec deny is by path, so a COPY of osascript is not stopped by that rule alone (the
+# copy is still stopped by the lookup deny). The grader selftests (grade_impl, grade_ticket, grade_synth, grade_ops) pass with it, so no grader
+# step needs the network or more services than MACH_ALLOW; a step that did would fail, never be opened up for.
+# Emitted LAST (Seatbelt uses the LAST matching rule), the allow after the deny.
+MACH_ALLOW = []   # global-name of each service the confined step really needs; found from deny-all by adding only what a selftest needed
 NONET_BLOCK = [
     ";; BEGIN no-network (seatbelt.py NONET_BLOCK, --no-network)",
     "(deny network*)",
+    "(deny lsopen)",
+    '(deny process-exec (literal "/usr/bin/open") (literal "/usr/bin/osascript"))',
+    "(deny mach-lookup)",
+] + ['(allow mach-lookup (global-name "%s"))' % n for n in MACH_ALLOW] + [
     ";; END no-network",
 ]
 

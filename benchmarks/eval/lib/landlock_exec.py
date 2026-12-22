@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""landlock_exec.py [--max-as BYTES] [--rw P]... [--ro P]... [--deny P]... -- CMD [ARG]...
+"""landlock_exec.py [--max-as BYTES] [--max-total BYTES] [--rw P]... [--ro P]... [--deny P]... -- CMD [ARG]...
 
 The Linux counterpart of lib/seatbelt.py: confine THIS process (then exec CMD, which inherits it) with two unprivileged
 kernel mechanisms, no root, no user namespace (a default container seccomp profile refuses those; Landlock it allows):
@@ -14,8 +14,18 @@ kernel mechanisms, no root, no user namespace (a default container seccomp profi
      refused too below Landlock ABI 6 (abstract unix sockets are not scoped there). io_uring and ioctl TIOCSTI/TIOCLINUX are refused.
      Together: no network. A pathname unix socket can only be reached where Landlock grants its directory. The step gets a
      session of its own (no controlling terminal) and /dev/null as stdin when stdin was a terminal.
-  3. --max-as BYTES: RLIMIT_AS (soft = hard) before exec, so the step and its children cannot map more address space than that
-     (the step's allocation fails or it dies; the grader sees a failed run and REJECTS). Applied last, after this helper's own setup.
+  3. memory, TWO limits, both applied when given (a worker may be many processes):
+     --max-as BYTES: RLIMIT_AS (soft = hard) before exec: PER PROCESS (and so per forked child, each child gets its own BYTES). One process
+     cannot map more address space than that. It does NOT bound the sum over forked children.
+     --max-total BYTES: AGGREGATE over the step and every descendant, setsid ones and reparented orphans included. No cgroup is used (a cgroup v2
+     `memory.max` / `pids.max` needs a delegated hierarchy: systemd-run --user --scope or a root-created subtree, neither is available to a plain
+     unprivileged step on a GitHub ubuntu runner, which was NOT measured here); instead this helper stays as the step's parent and SUPERVISOR:
+     PR_SET_CHILD_SUBREAPER (every orphan reparents to it), polls the descendants every 50 ms, sums their proportional set size (smaps_rollup Pss,
+     else RSS), and SIGKILLs the whole tree when the sum exceeds BYTES (exit 137, message on stderr; the grader sees a failed run and REJECTS).
+     It is a POLL, not a kernel limit: between two polls the tree can overshoot (bounded by per-process --max-as times the processes forked
+     in 50 ms); swap is not counted; RLIMIT_NPROC is NOT used (it is per uid, not per step). When the step ends, every remaining
+     descendant is killed too (the supervisor walks /proc, so a setsid child cannot outlive it; /proc/<pid>/stat is parsed as BYTES from the last ')', so a hostile comm name cannot hide a process, and a live process that cannot be parsed kills the tree, never skipped). If the supervisor itself is SIGKILLed only the
+     direct child dies (PDEATHSIG). Without --max-total the helper execs the step in place, as before.
   4. no_new_privs, so neither can be shed by exec'ing a setuid binary.
 
 Fail closed: exit 2 with a message on stderr when Landlock is missing / too old, a path cannot be opened, a --deny P lies
@@ -109,6 +119,129 @@ def seccomp_filter(allow_unix):
         die("seccomp filter refused: errno %d" % ctypes.get_errno())
 
 
+class ProcParseError(Exception):
+    """a LIVE process whose /proc entry cannot be parsed: never skipped (a skipped process is never counted and never killed): the supervisor kills the tree and fails"""
+
+
+def _ppids():
+    """{pid: ppid} for every process, plus the pids whose stat is unparseable. /proc/<pid>/stat is read as BYTES and parsed from the LAST b")"": the comm
+    field is arbitrary bytes (prctl(PR_SET_NAME, b'\\xff'), parentheses, spaces) and a text decode would raise on it. Only OSError (the process is gone) skips."""
+    m, bad = {}, []
+    for e in os.listdir("/proc"):
+        if not e.isdigit():
+            continue
+        try:
+            with open("/proc/%s/stat" % e, "rb") as f:
+                raw = f.read()
+        except OSError:
+            continue
+        try:
+            m[int(e)] = int(raw.rsplit(b")", 1)[1].split()[1])
+        except (ValueError, IndexError):
+            bad.append(int(e))
+    return m, bad
+
+
+def _descendants():
+    m, bad = _ppids()
+    out, todo = [], [os.getpid()]
+    while todo:
+        t = todo.pop()
+        for p, pp in m.items():
+            if pp == t and p not in out:
+                out.append(p)
+                todo.append(p)
+    if bad:  # fail closed: an unparseable live entry is treated as a descendant (killed), and the caller is told
+        raise ProcParseError("cannot parse /proc/%s/stat" % bad[0], out + bad)
+    return out
+
+
+def _pss(pid):
+    try:
+        with open("/proc/%d/smaps_rollup" % pid, "rb") as f:
+            for l in f:
+                if l.startswith(b"Pss:"):
+                    return int(l.split()[1]) << 10
+    except OSError:
+        pass
+    except (ValueError, IndexError):
+        raise ProcParseError("cannot parse /proc/%d/smaps_rollup" % pid, [pid])
+    try:
+        with open("/proc/%d/statm" % pid, "rb") as f:
+            return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+    except OSError:
+        return 0
+    except (ValueError, IndexError):
+        raise ProcParseError("cannot parse /proc/%d/statm" % pid, [pid])
+
+
+def _kill_all():
+    import signal
+    for _ in range(200):
+        try:
+            ds = _descendants()
+        except ProcParseError as x:
+            ds = x.args[1]
+        if not ds:
+            return
+        for p in ds:
+            try:
+                os.kill(p, signal.SIGKILL)
+            except OSError:
+                pass
+        try:
+            while os.waitpid(-1, os.WNOHANG)[0]:
+                pass
+        except ChildProcessError:
+            pass
+        import time
+        time.sleep(0.01)
+
+
+def supervise_fork(total):
+    """Fork; the child returns to confine itself and exec the step. The parent (never Landlocked: our own code) is the subreaper and
+    the aggregate watchdog described in the docstring, and exits with the step's status."""
+    import signal
+    import time
+    libc.prctl(36, 1, 0, 0, 0)  # PR_SET_CHILD_SUBREAPER
+    child = os.fork()
+    if child == 0:
+        libc.prctl(1, 9, 0, 0, 0)  # PR_SET_PDEATHSIG SIGKILL: the direct child never outlives a killed supervisor
+        return
+
+    def on_sig(n, f):
+        _kill_all()
+        os._exit(128 + n)
+    for n in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(n, on_sig)
+    status = None
+    while status is None:
+        try:
+            while True:
+                pid, st = os.waitpid(-1, os.WNOHANG)
+                if pid == 0:
+                    break
+                if pid == child:
+                    status = st
+        except ChildProcessError:
+            status = 0 if status is None else status
+        if status is not None:
+            break
+        try:
+            used = sum(_pss(p) for p in _descendants())
+        except ProcParseError as x:
+            sys.stderr.write("landlock_exec: %s: the step's process tree cannot be measured, so it is killed (fail closed)\n" % x.args[0])
+            _kill_all()
+            os._exit(137)
+        if used > total:
+            sys.stderr.write("landlock_exec: the step and its children together use %d MiB, over the %d MiB aggregate cap: killed\n" % (used >> 20, total >> 20))
+            _kill_all()
+            os._exit(137)
+        time.sleep(0.05)
+    _kill_all()
+    os._exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status))
+
+
 def main(argv):
     if "--" not in argv:
         die("usage: landlock_exec.py [--rw P]... [--ro P]... [--deny P]... -- CMD...")
@@ -116,11 +249,14 @@ def main(argv):
     opts, cmd = argv[:i], argv[i + 1:]
     if not cmd:
         die("no command")
-    rw, ro, deny, maxabi, maxas = [], [], [], 99, 0
+    rw, ro, deny, maxabi, maxas, maxtotal = [], [], [], 99, 0, 0
     while opts:
         k = opts.pop(0)
         if k == "--max-abi" and opts:  # test hook, can only make the sandbox STRICTER: behave as a kernel of that Landlock ABI
             maxabi = int(opts.pop(0))
+            continue
+        if k == "--max-total" and opts:
+            maxtotal = int(opts.pop(0))
             continue
         if k == "--max-as" and opts:
             maxas = int(opts.pop(0))
@@ -128,6 +264,8 @@ def main(argv):
         if k not in ("--rw", "--ro", "--deny") or not opts:
             die("bad option %r" % k)
         {"--rw": rw, "--ro": ro, "--deny": deny}[k].append(os.path.realpath(opts.pop(0)))
+    if maxtotal:
+        supervise_fork(maxtotal)  # returns in the child only; the parent supervises and exits
     abi = sc(444, None, 0, 1)  # landlock_create_ruleset(NULL, 0, VERSION)
     if abi < 3:
         die("Landlock ABI >= 3 (kernel 6.2) is required, this kernel reports %d (errno %d): the sandbox is unavailable" % (abi, -abi if abi < 0 else 0))

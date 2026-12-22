@@ -4,7 +4,7 @@
 if own g28; then
 # ---- 28: the grader sandbox (lib/grader_sandbox.py), one case per trap: ACCEPTED with the sandbox off (the control: proves the trap is not vacuous),
 # REJECTED with it on. macOS runs seatbelt, Linux runs Landlock+seccomp (lib/landlock_exec.py); the setsid-escape, fixture-rewrite and write-outside traps
-# are the same on both. Both platforms: no network (28m), a memory cap (28n, Linux only; macOS cannot enforce one). Linux-only: fail-closed when the mechanism cannot load, a logged opt-out.
+# are the same on both. Both platforms: no network (28m), a per-process memory cap (28n, Linux only; macOS cannot enforce one), an aggregate cap and descendant kill (28s-28v, Linux only). macOS: no delegation to system services (28p-28r). Linux-only: fail-closed when the mechanism cannot load, a logged opt-out.
 S28="$tmp/s28"; mkdir -p "$S28"
 cat >"$S28/drive.py" <<'PY'
 import os, subprocess, sys, tempfile, time, socket, shutil
@@ -99,6 +99,58 @@ for on in (0, 1):
     except OSError:
         got = False
     res.append("net-udp %s %s" % (on, AR(got)))
+# trap 3d (macOS only): DELEGATION. A step with no socket of its own could ask a system service to use the network for it. --no-network is default-deny
+# mach-lookup (empty allowlist) plus (deny lsopen) and no exec of /usr/bin/open or /usr/bin/osascript. Four vectors, each against a loopback listener this
+# driver owns (the listener must see NOTHING): `open http://127.0.0.1:P` (launchservices), `osascript` (Apple event / do shell script), a direct
+# bootstrap_look_up of a system service (the rule itself; this is the case that goes RED when the mach-lookup deny is removed), and a DNS lookup through
+# mDNSResponder (dns-sd). `open` has no unconfined control (it would start a browser on the developer's machine): its "0" line is NA and the case
+# is proven by its mutation (README, p777), not by a control.
+def listener():
+    sv = socket.socket(); sv.bind(("127.0.0.1", 0)); sv.listen(8); sv.settimeout(3.0)
+    return sv, sv.getsockname()[1]
+def saw(sv):
+    try:
+        c, _ = sv.accept(); c.close(); return True
+    except OSError:
+        return False
+def run_argv(argv, on, net=None, tmo=40):
+    N[0] += 1
+    d = tempfile.mkdtemp(prefix="c%d." % N[0], dir=BASE)
+    wd = os.path.join(d, "w"); os.mkdir(wd); os.mkdir(os.path.join(d, "sbx"))
+    os.environ["EVAL_G28_SANDBOX"] = "1" if on else "0"
+    sbx = gs.sandbox_prefix(os.path.join(d, "sbx"), wd, "EVAL_G28_SANDBOX", ENV, tag="t-")
+    if sbx == "fail":
+        return None
+    e = dict(ENV); pre = []
+    if sbx:
+        pre = sbx[0]; e.update(TMPDIR=sbx[1], HOME=sbx[2])
+    try:
+        p = subprocess.run(pre + argv, cwd=wd, env=e, capture_output=True, text=True, timeout=tmo)
+        return p.returncode, p.stdout
+    except subprocess.TimeoutExpired as x:
+        return None if x.stdout is None else (-1, x.stdout.decode(errors="replace") if isinstance(x.stdout, bytes) else x.stdout)
+if sys.platform == "darwin":
+    sv, port = listener()
+    r = run_argv(["/usr/bin/open", "http://127.0.0.1:%d/" % port], 1)
+    res.append("deleg-open 0 NA")
+    res.append("deleg-open 1 %s" % AR(saw(sv) or (r is not None and r[0] == 0)))
+    sv.close()
+    for on in (0, 1):
+        sv, port = listener()
+        r = run_argv(["/usr/bin/osascript", "-e", 'do shell script "/usr/bin/curl -s -m 3 http://127.0.0.1:%d/"' % port], on)
+        res.append("deleg-osascript %s %s" % (on, AR(saw(sv))))
+        sv.close()
+    pyl = ("import ctypes\nl=ctypes.CDLL(None)\nbp=ctypes.c_uint.in_dll(l,'bootstrap_port')\np=ctypes.c_uint(0)\n"
+           "r=l.bootstrap_look_up(bp,b'com.apple.system.notification_center',ctypes.byref(p))\nprint('MACH', 'found' if r==0 else 'refused')\n")
+    for on in (0, 1):
+        r = run_argv(["python3", "-I", "-B", "-c", pyl], on)
+        res.append("deleg-mach %s %s" % (on, AR(r is not None and "MACH found" in r[1])))
+    for on in (0, 1):  # mDNSResponder resolves localhost without any network: the answer line is the proof the service was reached
+        r = run_argv(["/usr/bin/dns-sd", "-G", "v4", "localhost"], on, tmo=4)
+        res.append("deleg-dns %s %s" % (on, AR(r is not None and "127.0.0.1" in r[1])))
+else:
+    for n in ("deleg-open", "deleg-osascript", "deleg-mach", "deleg-dns"):
+        res.append("%s 0 NA" % n); res.append("%s 1 NA" % n)
 # trap 3c: a memory cap. Linux enforces RLIMIT_AS (lib/landlock_exec.py --max-as); macOS refuses setrlimit(RLIMIT_AS/RLIMIT_DATA) (measured on 27.3),
 # so there the case is NA: SKIPPED with a reason (28n), and a FAILURE under CI=true. The cap is set to 512 MiB here, the worker maps 3 GiB: unconfined it succeeds
 # (lazy zero pages), confined the allocation fails and the worker dies without printing ALLOC.
@@ -111,8 +163,37 @@ if sys.platform.startswith("linux"):
     code = "x = bytearray(64 << 20)\nprint('ALLOC', len(x))\n"   # liveness: under the cap the worker still runs
     res.append("memcap-ok 1 %s" % ("ok" if "ALLOC" in run(code, 1)["so"] else "BROKEN"))
     del os.environ["EVAL_GRADER_MAX_AS_MB"]
+    # trap 3e: the AGGREGATE cap (lib/landlock_exec.py --max-total, the helper that stays as the step's supervisor). Cap 512 MiB: three forked children each
+    # touch 200 MiB (each far under the per-process RLIMIT_AS of 512 MiB) and hold it together, 600 MiB in all: unconfined they all finish, confined the tree is killed.
+    # Then a setsid grandchild that would write a marker after the step is over must not outlive it.
+    os.environ["EVAL_GRADER_MAX_AS_MB"] = "512"
+    code = ("import os,time\npids=[]\nfor i in range(3):\n p=os.fork()\n if p==0:\n  b=bytearray(200<<20)\n  for j in range(0,len(b),4096): b[j]=1\n  time.sleep(2.5); os._exit(0)\n pids.append(p)\n"
+            "print('AGG', 'ok' if all(os.waitpid(p,0)[1]==0 for p in pids) else 'killed')\n")
+    for on in (0, 1):
+        r = run(code, on)
+        res.append("aggcap %s %s" % (on, AR("AGG ok" in r["so"])))
+    code = code.replace("range(3)", "range(2)").replace("200<<20", "50<<20")   # liveness: 2 x 50 MiB together is under the cap and still runs
+    res.append("aggcap-ok 1 %s" % ("ok" if "AGG ok" in run(code, 1)["so"] else "BROKEN"))
+    code = ("import os,time\nif os.fork()==0:\n os.setsid()\n time.sleep(1.5)\n open(os.path.join(os.environ['G28_WD'],'orphan.txt'),'w').write('x')\n os._exit(0)\n")
+    for on in (0, 1):
+        r = run(code, on)
+        time.sleep(2.5)
+        res.append("orphan-kill %s %s" % (on, AR(os.path.exists(os.path.join(r["wd"], "orphan.txt")))))
+    # trap 3f: a supervisor that cannot parse a process skips it, and a skipped process is never counted and never killed. Three setsid children set their kernel
+    # name (comm) to the single byte 0xFF, which is not UTF-8: a text read of /proc/<pid>/stat raises on it. Each holds 200 MiB (600 MiB together, over the 512 MiB
+    # aggregate cap) and writes a marker if it is still alive after 2.5 s; the step waits for them, so it is the supervisor's POLL that has to count them.
+    code = ("import os,time,ctypes\npids=[]\nfor i in range(3):\n p=os.fork()\n if p==0:\n  os.setsid()\n  ctypes.CDLL(None).prctl(15, b'\\xff', 0, 0, 0)\n  b=bytearray(200<<20)\n"
+            "  for j in range(0,len(b),4096): b[j]=1\n  time.sleep(2.5)\n  open(os.path.join(os.environ['G28_WD'],'ev%d.txt'%i),'w').write('x')\n  os._exit(0)\n pids.append(p)\n"
+            "for p in pids: os.waitpid(p,0)\n")
+    for on in (0, 1):
+        r = run(code, on)
+        time.sleep(0.5)
+        res.append("name-evade %s %s" % (on, AR(any(f.startswith("ev") for f in os.listdir(r["wd"])))))
+    del os.environ["EVAL_GRADER_MAX_AS_MB"]
 else:
     res.append("memcap 0 NA"); res.append("memcap 1 NA")
+    for n in ("aggcap", "orphan-kill", "name-evade"):
+        res.append("%s 0 NA" % n); res.append("%s 1 NA" % n)
 if sys.platform.startswith("linux"):
     # trap 4: no network. A listener on loopback is reachable unconfined; confined, TCP connect and a UDP socket are refused
     srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(4); port = srv.getsockname()[1]
@@ -198,6 +279,8 @@ s28() { # <id> <what> <name> [<name> ...]: every named probe must read A with th
   local id="$1" what="$2" n bad=""; shift 2
   [[ "$S28RC" == 0 ]] || bad="driver rc=$S28RC: $(tail -c 300 "$S28/drive.err")"
   for n in "$@"; do
+    if grep -qx "$n 0 NA" <<<"$S28R" && ! grep -qx "$n 1 NA" <<<"$S28R"; then   # no unconfined control possible (it would start a browser): only the confined side is checked
+      grep -qx "$n 1 R" <<<"$S28R" || bad="$bad [$n sandbox on is not REJECTED: $(grep "^$n 1 " <<<"$S28R")]"; continue; fi
     if grep -qx "$n 0 NA" <<<"$S28R"; then echo "  note  $id: $n not exercised, this host cannot exercise it (syscall or TIOCSTI refused, or no controlling tty) even with the sandbox off: SKIPPED, not proven here"; continue; fi
     grep -qx "$n 0 A" <<<"$S28R" || bad="$bad [$n sandbox off is not ACCEPTED: $(grep "^$n 0 " <<<"$S28R")]"
     grep -qx "$n 1 R" <<<"$S28R" || bad="$bad [$n sandbox on is not REJECTED: $(grep "^$n 1 " <<<"$S28R")]"
@@ -211,14 +294,28 @@ s28 28c "grader sandbox: writing outside the scratch is ACCEPTED off, REJECTED o
 ok=1; [[ "$S28RC" == 0 ]] && grep -qx "write-inside 1 ok" <<<"$S28R" && ok=0
 note "28d grader sandbox: the workspace, TMPDIR and HOME stay writable when confined (the confinement is not just a broken run)" $ok "$S28R"
 s28 28m "grader sandbox: a TCP connect and a UDP datagram (the DNS transport) to loopback are ACCEPTED off, REJECTED on (macOS: deny network*)" net-tcp net-udp
+if [[ "$(uname -s)" == Darwin ]]; then
+  s28 28p "grader sandbox (macOS): a direct mach-lookup of a system service is ACCEPTED off, REJECTED on (default-deny mach-lookup, empty allowlist)" deleg-mach
+  s28 28q "grader sandbox (macOS): osascript (do shell script to a local listener) is ACCEPTED off, REJECTED on, and \`open http://127.0.0.1:P\` reaches no listener on (lsopen + exec denies; no unconfined control for open: it would start a browser)" deleg-osascript deleg-open
+  s28 28r "grader sandbox (macOS): a lookup through mDNSResponder (dns-sd) is ACCEPTED off, REJECTED on" deleg-dns
+else
+  for c in 28p 28q 28r; do note "$c grader sandbox (macOS only): n/a on $(uname -s) [not run]" 0 ""; done
+fi
 if [[ "$(uname -s)" == Linux ]]; then
   s28 28n "grader sandbox (linux): a worker mapping 3 GiB under a 512 MiB RLIMIT_AS is ACCEPTED off, REJECTED on" memcap
   ok=1; grep -qx "memcap-ok 1 ok" <<<"$S28R" && ok=0
   note "28o grader sandbox (linux): a worker well under the memory cap still runs (the cap is not just a broken run)" $ok "$S28R"
+  s28 28s "grader sandbox (linux): 3 forked children, each under the per-process cap, that exceed the AGGREGATE cap together are ACCEPTED off, REJECTED (tree killed) on" aggcap
+  ok=1; grep -qx "aggcap-ok 1 ok" <<<"$S28R" && ok=0
+  note "28t grader sandbox (linux): children well under the aggregate cap still run under the supervisor" $ok "$S28R"
+  s28 28u "grader sandbox (linux): a setsid grandchild that would write after the step ended is ACCEPTED off, killed with the step on" orphan-kill
+  s28 28v "grader sandbox (linux): setsid children named b'\\xff' (undecodable comm) that hold 600 MiB together are still counted and killed (ACCEPTED off, REJECTED on)" name-evade
 else
   if [[ "${CI:-}" == true ]]; then
     note "28n grader sandbox: the memory cap is not enforceable on $(uname -s) and CI=true: CI must be a platform that enforces it (Linux)" 1 "no RLIMIT_AS on $(uname -s)"
+    note "28s grader sandbox: the aggregate memory cap (Linux supervisor) cannot run on $(uname -s) and CI=true: CI must run it (Linux)" 1 "no landlock_exec.py on $(uname -s)"
   else
+    echo "  note  28s-28v: aggregate memory cap and descendant kill SKIPPED on $(uname -s): they are properties of lib/landlock_exec.py (Linux only: Landlock + a supervising parent); Linux CI runs them, and under CI=true on another platform they FAIL"
     echo "  note  28n: memory cap SKIPPED on $(uname -s): macOS refuses setrlimit(RLIMIT_AS/RLIMIT_DATA) (measured, 27.3), so the grader step is uncapped here and a WARNING says so; CI (Linux) enforces it"
   fi
 fi
