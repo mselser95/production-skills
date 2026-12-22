@@ -18,7 +18,7 @@ mrun() { # root kind blockfile row -> the named row line, fixture path masked
   r="$(awk -F'|' -v n="$4" '$1==n' "$ROWS_FILE")"; printf '%s' "${r//"$d"/<fx>}"
 }
 mutant() { # name old new kind row real-want mut-want
-  local md="$work/m-$1" r m b; mkdir -p "$md/real" "$md/mut"
+  local md r m b; md="$(mktemp -d "$work/m-$1.XXXXXX")" || return 1; mkdir -p "$md/real" "$md/mut"   # a FRESH root per run (the proof, its crash, its neuter)
   if ! OLD="$2" NEW="$3" SRC="$probe" OUT="$md/vs.sh" python3 -I -c '
 import os,sys
 s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
@@ -34,12 +34,25 @@ open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$p
   if [[ "$r" == "$6" && "$m" == "$7" ]]; then echo "MUTATION-RED: $1"
   else echo "  FAIL [mutation $1 not RED]: real='$r' want '$6'; mutant='$m' want '$7'" >&2; _mut_fail=$((_mut_fail+1)); fi
 }
+# GUARD PROOF (p705b): every mutant is also run as a CRASH (a real syntax error planted in the executable code it applies, on its own line) and as a NEUTER
+# (its replacement made identical to the original). Neither may print MUTATION-RED: each must be refused with this case's own FAIL line. The two
+# runs happen in a command substitution, so their refusals are consumed here and never counted as the suite's own failures.
+mcase() { # same arguments as mutant
+  local a=("$@") o
+  mutant "$@"
+  a[2]="${a[2]}"$'\n    @@@ ( syntax error'
+  o="$(mutant "${a[@]}" 2>&1)"
+  [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]] || { echo "FAIL [mutation $1]: the CRASH proof was not refused: ${o:0:200}" >&2; mfails=$((mfails+1)); }
+  a=("$@"); a[2]="${a[1]}"
+  o="$(mutant "${a[@]}" 2>&1)"
+  [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]] || { echo "FAIL [mutation $1]: the NEUTER proof was not refused: ${o:0:200}" >&2; mfails=$((mfails+1)); }
+}
 # 1. the -race flag dropped from the probe-owned run -> a real data race is never seen
-mutant race-flag-dropped 'suite_flags=(-race -count=1)' 'suite_flags=(-count=1)' racy race \
+mcase race-flag-dropped 'suite_flags=(-race -count=1)' 'suite_flags=(-count=1)' racy race \
   'race|FAIL|WARNING: DATA RACE (in example.com/suitefix/q) (probe-owned -race run)' \
   'race|PASS|race detector clean (probe-owned -race run, coverage profile captured)'
 # 2. the plain run of race-tag-divergent packages skipped -> a test skipped under -race that is RED without it passes (THE v4 blocker)
-mutant divergent-plain-run-skipped 'if (( n_extra > 0 )); then
+mcase divergent-plain-run-skipped 'if (( n_extra > 0 )); then
     # shellcheck' 'if false; then
     # shellcheck' raceskip tests \
   'tests|FAIL|red WITHOUT the race tag (its files differ under -race, so the -race run could not stand for it): --- FAIL: TestAllocs (0.00s) -- s_test.go:9: red without the race tag (in example.com/suitefix/s)' \
