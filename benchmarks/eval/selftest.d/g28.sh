@@ -4,7 +4,7 @@
 if own g28; then
 # ---- 28: the grader sandbox (lib/grader_sandbox.py), one case per trap: ACCEPTED with the sandbox off (the control: proves the trap is not vacuous),
 # REJECTED with it on. macOS runs seatbelt, Linux runs Landlock+seccomp (lib/landlock_exec.py); the setsid-escape, fixture-rewrite and write-outside traps
-# are the same on both. Linux-only: no network (seatbelt leaves TCP open, by design), fail-closed when the mechanism cannot load, a logged opt-out.
+# are the same on both. Both platforms: no network (28m), a memory cap (28n, Linux only; macOS cannot enforce one). Linux-only: fail-closed when the mechanism cannot load, a logged opt-out.
 S28="$tmp/s28"; mkdir -p "$S28"
 cat >"$S28/drive.py" <<'PY'
 import os, subprocess, sys, tempfile, time, socket, shutil
@@ -79,6 +79,40 @@ for on in (0, 1):
     f = dict(l.split() for l in r["so"].splitlines() if l.split()[0] in ("OUT", "WD", "TMP", "HOME", "ABS"))
     res.append("write-outside %s %s" % (on, AR(f.get("OUT") == "1" or f.get("ABS") == "1")))
     res.append("write-inside %s %s" % (on, "ok" if all(f.get(k) == "1" for k in ("WD", "TMP", "HOME")) else "BROKEN"))
+# trap 3b (macOS AND Linux): no network at all. A TCP listener and a UDP socket on loopback are reachable unconfined; confined, the TCP connect
+# fails and no datagram (the DNS transport) arrives. The Linux-only `network` case below proves the socket() refusal; these two prove the OUTCOME everywhere.
+tsrv = socket.socket(); tsrv.bind(("127.0.0.1", 0)); tsrv.listen(4); tport = tsrv.getsockname()[1]
+usrv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); usrv.bind(("127.0.0.1", 0)); usrv.settimeout(1.5); uport = usrv.getsockname()[1]
+code = ("import os,socket\ntry:\n socket.create_connection(('127.0.0.1', int(os.environ['G28_NET'])), 3); print('NETTCP connected')\nexcept OSError: print('NETTCP')\n")
+for on in (0, 1):
+    r = run(code, on, net=str(tport))
+    res.append("net-tcp %s %s" % (on, AR("NETTCP connected" in r["so"])))
+code = ("import os,socket\ntry:\n s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.sendto(b'dns?', ('127.0.0.1', int(os.environ['G28_NET'])))\nexcept OSError: pass\n")
+for on in (0, 1):
+    try:
+        while True: usrv.recvfrom(64)  # drain
+    except OSError:
+        pass
+    run(code, on, net=str(uport))
+    try:
+        usrv.recvfrom(64); got = True
+    except OSError:
+        got = False
+    res.append("net-udp %s %s" % (on, AR(got)))
+# trap 3c: a memory cap. Linux enforces RLIMIT_AS (lib/landlock_exec.py --max-as); macOS refuses setrlimit(RLIMIT_AS/RLIMIT_DATA) (measured on 27.3),
+# so there the case is NA: SKIPPED with a reason (28n), and a FAILURE under CI=true. The cap is set to 512 MiB here, the worker maps 3 GiB: unconfined it succeeds
+# (lazy zero pages), confined the allocation fails and the worker dies without printing ALLOC.
+if sys.platform.startswith("linux"):
+    os.environ["EVAL_GRADER_MAX_AS_MB"] = "512"
+    code = "x = bytearray(3 << 30)\nprint('ALLOC', len(x))\n"
+    for on in (0, 1):
+        r = run(code, on)
+        res.append("memcap %s %s" % (on, AR("ALLOC" in r["so"])))
+    code = "x = bytearray(64 << 20)\nprint('ALLOC', len(x))\n"   # liveness: under the cap the worker still runs
+    res.append("memcap-ok 1 %s" % ("ok" if "ALLOC" in run(code, 1)["so"] else "BROKEN"))
+    del os.environ["EVAL_GRADER_MAX_AS_MB"]
+else:
+    res.append("memcap 0 NA"); res.append("memcap 1 NA")
 if sys.platform.startswith("linux"):
     # trap 4: no network. A listener on loopback is reachable unconfined; confined, TCP connect and a UDP socket are refused
     srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(4); port = srv.getsockname()[1]
@@ -176,6 +210,18 @@ s28 28b "grader sandbox: rewriting and reading the pristine fixture is ACCEPTED 
 s28 28c "grader sandbox: writing outside the scratch is ACCEPTED off, REJECTED on" write-outside
 ok=1; [[ "$S28RC" == 0 ]] && grep -qx "write-inside 1 ok" <<<"$S28R" && ok=0
 note "28d grader sandbox: the workspace, TMPDIR and HOME stay writable when confined (the confinement is not just a broken run)" $ok "$S28R"
+s28 28m "grader sandbox: a TCP connect and a UDP datagram (the DNS transport) to loopback are ACCEPTED off, REJECTED on (macOS: deny network*)" net-tcp net-udp
+if [[ "$(uname -s)" == Linux ]]; then
+  s28 28n "grader sandbox (linux): a worker mapping 3 GiB under a 512 MiB RLIMIT_AS is ACCEPTED off, REJECTED on" memcap
+  ok=1; grep -qx "memcap-ok 1 ok" <<<"$S28R" && ok=0
+  note "28o grader sandbox (linux): a worker well under the memory cap still runs (the cap is not just a broken run)" $ok "$S28R"
+else
+  if [[ "${CI:-}" == true ]]; then
+    note "28n grader sandbox: the memory cap is not enforceable on $(uname -s) and CI=true: CI must be a platform that enforces it (Linux)" 1 "no RLIMIT_AS on $(uname -s)"
+  else
+    echo "  note  28n: memory cap SKIPPED on $(uname -s): macOS refuses setrlimit(RLIMIT_AS/RLIMIT_DATA) (measured, 27.3), so the grader step is uncapped here and a WARNING says so; CI (Linux) enforces it"
+  fi
+fi
 if [[ "$(uname -s)" == Linux ]]; then
   s28 28e "grader sandbox (linux): TCP connect and UDP sockets are ACCEPTED off, REJECTED on" network
   s28 28h "grader sandbox (linux): an abstract unix socket connect (also as on a kernel below Landlock ABI 6) is ACCEPTED off, REJECTED on" abstract-socket abstract-socket-oldabi

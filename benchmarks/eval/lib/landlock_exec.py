@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""landlock_exec.py [--rw P]... [--ro P]... [--deny P]... -- CMD [ARG]...
+"""landlock_exec.py [--max-as BYTES] [--rw P]... [--ro P]... [--deny P]... -- CMD [ARG]...
 
 The Linux counterpart of lib/seatbelt.py: confine THIS process (then exec CMD, which inherits it) with two unprivileged
 kernel mechanisms, no root, no user namespace (a default container seccomp profile refuses those; Landlock it allows):
@@ -14,7 +14,9 @@ kernel mechanisms, no root, no user namespace (a default container seccomp profi
      refused too below Landlock ABI 6 (abstract unix sockets are not scoped there). io_uring and ioctl TIOCSTI/TIOCLINUX are refused.
      Together: no network. A pathname unix socket can only be reached where Landlock grants its directory. The step gets a
      session of its own (no controlling terminal) and /dev/null as stdin when stdin was a terminal.
-  3. no_new_privs, so neither can be shed by exec'ing a setuid binary.
+  3. --max-as BYTES: RLIMIT_AS (soft = hard) before exec, so the step and its children cannot map more address space than that
+     (the step's allocation fails or it dies; the grader sees a failed run and REJECTS). Applied last, after this helper's own setup.
+  4. no_new_privs, so neither can be shed by exec'ing a setuid binary.
 
 Fail closed: exit 2 with a message on stderr when Landlock is missing / too old, a path cannot be opened, a --deny P lies
 inside (or is) a granted tree (Landlock cannot carve a hole out of a grant), or the architecture has no seccomp table here.
@@ -114,11 +116,14 @@ def main(argv):
     opts, cmd = argv[:i], argv[i + 1:]
     if not cmd:
         die("no command")
-    rw, ro, deny, maxabi = [], [], [], 99
+    rw, ro, deny, maxabi, maxas = [], [], [], 99, 0
     while opts:
         k = opts.pop(0)
         if k == "--max-abi" and opts:  # test hook, can only make the sandbox STRICTER: behave as a kernel of that Landlock ABI
             maxabi = int(opts.pop(0))
+            continue
+        if k == "--max-as" and opts:
+            maxas = int(opts.pop(0))
             continue
         if k not in ("--rw", "--ro", "--deny") or not opts:
             die("bad option %r" % k)
@@ -181,6 +186,12 @@ def main(argv):
     if r < 0:
         die("landlock_restrict_self failed, errno %d" % -r)
     os.close(rfd)
+    if maxas:
+        import resource
+        try:
+            resource.setrlimit(resource.RLIMIT_AS, (maxas, maxas))
+        except (OSError, ValueError) as e:
+            die("cannot set the memory cap: %s" % e)
     try:
         os.execvp(cmd[0], cmd)
     except OSError as e:

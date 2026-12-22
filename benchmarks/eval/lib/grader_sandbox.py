@@ -12,11 +12,22 @@ as before; on Linux the env_var=0 opt-out is the ONE logged exception (a WARNING
 else (argv prefix, tmpdir, homedir). macOS: [sandbox-exec, -f, profile], the profile built by lib/seatbelt.py, the one
 the cells use. Linux: [python3, -I, -B, lib/landlock_exec.py, ...grants, --], Landlock + a seccomp no-network filter,
 unprivileged (no root, no user namespace: a default container refuses those). Same traps on both: a setsid child that
-outlives the step, a rewrite of the fixture, a write outside the scratch; Linux adds no network (seatbelt leaves TCP open). Used by prod-ops (EVAL_OPS_SANDBOX) and prod-implement (EVAL_IMPL_SANDBOX).
+outlives the step, a rewrite of the fixture, a write outside the scratch; both have no network at all (macOS: `--no-network`, one `(deny network*)`; Linux: seccomp + Landlock).
+MEMORY CAP: Linux sets RLIMIT_AS (MAX_AS_MB, default 16384, env EVAL_GRADER_MAX_AS_MB overrides) in landlock_exec.py before exec.
+macOS CANNOT: setrlimit(RLIMIT_AS/RLIMIT_DATA) fails EINVAL there (measured on 27.3: 'current limit exceeds maximum limit', even soft=hard=1GiB,
+and RLIMIT_RSS is not enforced), so macOS runs UNCAPPED and says so with a WARNING on stderr once per process. Used by prod-ops (EVAL_OPS_SANDBOX) and prod-implement (EVAL_IMPL_SANDBOX).
 """
 import os, shutil, subprocess, sys
 
 LIB = os.path.dirname(os.path.abspath(__file__))
+# address-space cap of the step, MiB: the largest real grader step (go build/test, pytest) peaks far below; Go reserves virtual space, hence AS not RSS
+MAX_AS_MB = 16384
+_warned = []
+
+
+def max_as_bytes():
+    v = os.environ.get("EVAL_GRADER_MAX_AS_MB")
+    return (int(v) if v and v.isdigit() and int(v) > 0 else MAX_AS_MB) << 20
 
 
 def sandbox_python():
@@ -33,6 +44,9 @@ def sandbox_prefix(d, wd, env_var, env, allow_read=(), deny_read=(), protect=(),
     if os.environ.get(env_var) == "0":
         sys.stderr.write("grader_sandbox: WARNING %s=0: the grader step that runs untrusted code is UNSANDBOXED (explicit opt-out)\n" % env_var)
         return None
+    if not _warned:
+        _warned.append(1)
+        sys.stderr.write("grader_sandbox: WARNING macOS cannot enforce a memory cap (RLIMIT_AS/RLIMIT_DATA are refused or ignored): the grader step is UNCAPPED here; Linux (CI) caps it at %d MiB\n" % (max_as_bytes() >> 20))
     sbx = shutil.which("sandbox-exec", path="/usr/bin:/usr/sbin")
     if not sbx:
         return "fail"
@@ -40,7 +54,7 @@ def sandbox_prefix(d, wd, env_var, env, allow_read=(), deny_read=(), protect=(),
     for v in dirs.values():
         os.mkdir(v)
     py = sandbox_python()
-    args = ["python3", "-I", "-B", os.path.join(LIB, "seatbelt.py"), wd, dirs["home"], dirs["gocache"], dirs["tmp"], "workspace-write"]
+    args = ["python3", "-I", "-B", os.path.join(LIB, "seatbelt.py"), wd, dirs["home"], dirs["gocache"], dirs["tmp"], "workspace-write", "--no-network"]
     for p in list(allow_read) + [os.path.dirname(py), os.path.realpath(sys.base_prefix)]:
         args += ["--allow-read", p]
     for p in deny_read:
@@ -65,7 +79,7 @@ def _linux_prefix(d, wd, env_var, env, allow_read, deny_read, protect, tag):
     for v in dirs.values():
         os.mkdir(v)
     py = sandbox_python()
-    args = ["python3", "-I", "-B", os.path.join(LIB, "landlock_exec.py"), "--rw", wd] + [x for v in dirs.values() for x in ("--rw", v)]
+    args = ["python3", "-I", "-B", os.path.join(LIB, "landlock_exec.py"), "--max-as", str(max_as_bytes()), "--rw", wd] + [x for v in dirs.values() for x in ("--rw", v)]
     for p in list(allow_read) + [os.path.dirname(py), os.path.realpath(sys.base_prefix)]:
         args += ["--ro", p]
     for p in list(deny_read) + list(protect):

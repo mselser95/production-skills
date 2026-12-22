@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """seatbelt.py <workdir> <home> <gocache> <tmpdir> <read-only|workspace-write>
-              [--deny-root P]... [--allow-read P]... [--deny-read P]... [--reallow-read P]... [--protect P]... [--readonly-file P]... [--allow-managed-prefs]   -> sandbox-exec profile on stdout
+              [--deny-root P]... [--allow-read P]... [--deny-read P]... [--reallow-read P]... [--protect P]... [--readonly-file P]... [--allow-managed-prefs] [--no-network]   -> sandbox-exec profile on stdout
 
 WHY. Claude Code has no OS sandbox of its own here (Codex does). A tool
 allowlist is a prefix match: `go test -exec <prog>`, `go build -o /anywhere`,
@@ -48,7 +48,7 @@ DEFAULT_ROOTS = ("/Users", "/Volumes", "/private/tmp", "/tmp", "/private/var/fol
 RUNTIME_DENY = ("/private/var/run", "/var/run")
 SOCK_RE = r'(docker\.sock|agent[^/]*\.sock|S\.gpg-agent[^/]*|S\.ssh-agent[^/]*|/Listeners)$'
 USAGE = ("usage: seatbelt.py <workdir> <home> <gocache> <tmpdir> <read-only|workspace-write> "
-         "[--deny-root P]... [--allow-read P]... [--deny-read P]... [--reallow-read P]... [--protect P]... [--readonly-file P]... [--allow-managed-prefs]")
+         "[--deny-root P]... [--allow-read P]... [--deny-read P]... [--reallow-read P]... [--protect P]... [--readonly-file P]... [--allow-managed-prefs] [--no-network]")
 
 # ONE delimited block, emitted last. `(allow default)` leaves every kernel/IPC channel open that does not touch a file path,
 # and those persist or act OUTSIDE the cell (a shared-memory name holding the staged credential outlives the cell; a
@@ -93,6 +93,18 @@ MANAGED_PREFS_BLOCK = [
 ]
 
 
+# --no-network (the GRADER sandbox only): the step that runs the agent's code gets no network at all, as on Linux (seccomp + Landlock).
+# ONE `(deny network*)`, emitted LAST so nothing above re-allows it: outbound and inbound and bind, TCP and UDP and raw, loopback and
+# DNS (a lookup is a UDP/TCP send or a mach call to mDNSResponder that then needs the network; both are refused), and unix sockets too
+# (stricter than Linux, which keeps AF_UNIX: no grader step needs one). The grader selftests (grade_impl, grade_ticket, grade_synth, grade_ops) pass with it, so
+# no grader step needs the network; a step that did would fail, never be opened up for.
+NONET_BLOCK = [
+    ";; BEGIN no-network (seatbelt.py NONET_BLOCK, --no-network)",
+    "(deny network*)",
+    ";; END no-network",
+]
+
+
 def bad(p):
     return '"' in p or "\\" in p or "\n" in p
 
@@ -115,9 +127,14 @@ def main():
     rest = sys.argv[6:]
     roots, allow_read, deny_read, protect, reallow, rofiles = [], [], [], [], [], []
     managed = False
+    nonet = False
     i = 0
     while i < len(rest):
         flag = rest[i]
+        if flag == "--no-network":   # no value: the grader sandbox (lib/grader_sandbox.py) passes it; the agent cells never do (they need their API)
+            nonet = True
+            i += 1
+            continue
         if flag == "--allow-managed-prefs":   # the only option without a value
             managed = True
             i += 1
@@ -228,6 +245,8 @@ def main():
     out += IPC_BLOCK
     if managed:
         out += MANAGED_PREFS_BLOCK
+    if nonet:
+        out += NONET_BLOCK
     print("\n".join(out))
     return 0
 
