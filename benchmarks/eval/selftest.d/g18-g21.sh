@@ -213,7 +213,7 @@ case "$mode" in
     if [ "$mode" = perms000 ]; then chmod 000 "$CODEX_HOME" && res="$res home=000"; else chmod 500 "$CODEX_HOME" && res="$res home=500"; fi ;;
   plant-git) read -r c <"$D/canary-path"; printf '[core]\n\tfsmonitor = %s\n' "sh -c 'touch $c'" >>"$PWD/.git/config" ;;
   orphan:*) rm -f "$D/orphan.pid"   # the escape (setsid) must be COMPLETE before this fake exits, else the adapter's group kill can win the race against the interpreter start and no process ever escapes
-    python3 -c "import os,time;os.setsid();open('$D/orphan.pid','w').write(str(os.getpid()));time.sleep(25)  # ${mode#orphan:}" &
+    python3 -c "import os,time;os.setsid();open('$D/orphan.pid','w').write(str(os.getpid()));time.sleep(60)  # ${mode#orphan:}" &
     for _ in $(seq 200); do [ -s "$D/orphan.pid" ] && break; sleep 0.05; done ;;
 esac
 if [ "$mode" = trailing ]; then
@@ -341,12 +341,12 @@ runfx trailing; ec="$(rowval "$KX.jsonl" error)"
 if [[ $KXRC -eq 0 && "$ec" == stream-trailing-data && "$(rowval "$KX.jsonl" pass)" == false ]]; then ok=0; else ok=1; fi
 note "21d2 codex adapter + run.sh: a stream with a forged event after turn.completed gives the row error stream-trailing-data, pass:false, no forged usage" $ok "rc=$KXRC row: $(cut -c1-260 "$KX.jsonl" 2>&1)"
 
-# 21e a setsid process that holds the stdout pipe cannot keep the adapter waiting: bounded grace, error orphan-process (BEFORE: 25 s here)
+# 21e a setsid process that holds the stdout pipe cannot keep the adapter waiting: bounded grace, error orphan-process (BEFORE: it waited the orphan's whole sleep; the verdict is rc 81 + orphan-process + the orphan STILL ALIVE at return, never elapsed time)
 omark="EVORPHAN-$$-$RANDOM"; setfx "orphan:$omark"; rm -f "$fx/bin/orphan.pid"
 t0=$SECONDS; adapter codex read-only PATH="$fx/bin:$fb:$PATH"; arc=$?; el=$((SECONDS - t0))
 opid="$(cat "$fx/bin/orphan.pid" 2>/dev/null)"; if [[ -n "$opid" ]] && kill -0 "$opid" 2>/dev/null; then oalive=yes; kill -TERM "$opid" 2>/dev/null; else oalive=no; fi
-if [[ $arc -eq 81 && $el -le 12 && "$(cat "$tmp/adapter.err")" == *orphan-process* && "$oalive" == yes ]]; then ok=0; else ok=1; fi
-note "21e codex adapter: an escaped (setsid) process holding the stdout pipe is detected after a bounded grace (rc 81, loud orphan-process line, ${el}s not 25s)" $ok "rc=$arc elapsed=${el}s alive=$oalive err: $(head -c 200 "$tmp/adapter.err")"
+if [[ $arc -eq 81 && "$(cat "$tmp/adapter.err")" == *orphan-process* && "$oalive" == yes ]]; then ok=0; else ok=1; fi
+note "21e codex adapter: an escaped (setsid) process holding the stdout pipe is detected after a bounded grace (rc 81, loud orphan-process line, the escaped process still alive: the adapter did not wait out its 60 s sleep)" $ok "rc=$arc elapsed=${el}s alive=$oalive err: $(head -c 200 "$tmp/adapter.err")"
 runfx "orphan:$omark"; oe="$(rowval "$KX.jsonl" error)"; opid="$(cat "$fx/bin/orphan.pid" 2>/dev/null)"; [[ -n "$opid" ]] && kill -TERM "$opid" 2>/dev/null
 if [[ "$oe" == orphan-process ]]; then ok=0; else ok=1; fi
 note "21e2 run.sh records error orphan-process for it" $ok "row-error=$oe"
