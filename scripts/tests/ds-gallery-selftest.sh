@@ -114,9 +114,9 @@ wrap_sweep() { # [<preview port>]: stops what a killed run may have left, SCOPED
   done <<<"$list"
   [[ ${#pids[@]} -gt 0 ]] || return 0
   kill -TERM ${pids[@]+"${pids[@]}"} 2>/dev/null
-  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do live=0; for p in ${pids[@]+"${pids[@]}"}; do wrap_alive "$p" && live=1; done; [[ $live -eq 0 ]] && return 0; sleep 0.1; done   # bounded wait (2 s) for the TERM to take effect
+  for ((i = 0; i < 300; i++)); do live=0; for p in ${pids[@]+"${pids[@]}"}; do wrap_alive "$p" && live=1; done; [[ $live -eq 0 ]] && return 0; sleep 0.1; done   # bounded wait (30 s hang guard, polling 0.1 s; returns the moment they are gone) for the TERM to take effect
   for p in ${pids[@]+"${pids[@]}"}; do wrap_alive "$p" && kill -KILL "$p" 2>/dev/null; done
-  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do live=0; for p in ${pids[@]+"${pids[@]}"}; do wrap_alive "$p" && live=1; done; [[ $live -eq 0 ]] && return 0; sleep 0.1; done   # and 2 s for the KILL
+  for ((i = 0; i < 300; i++)); do live=0; for p in ${pids[@]+"${pids[@]}"}; do wrap_alive "$p" && live=1; done; [[ $live -eq 0 ]] && return 0; sleep 0.1; done   # and the same bound for the KILL
   return 0
 }
 wrap_alive() { # <pid>: 0 when it is a LIVE process; a zombie (killed, not yet reaped: with no init that reaps, e.g. a container whose pid 1 is not one, it stays) is gone, though kill -0 still answers for it
@@ -1676,11 +1676,12 @@ wcase_sweep() { # prints "<detached: alive|gone> <bystander: alive|gone>"
   echo "$d $b"
 }
 wcase_pv() { # <with|without: the preview-port argument> <working directory of the fake preview server>: prints "<alive|gone|nopid>"
-  local pf="$tmp/pv-mark.$RANDOM" pid st=gone a=()
+  local pf="$tmp/pv-mark.$RANDOM" pid st=gone a=() i
   [[ "$1" == with ]] && a=(--preview-port="$PV_TEST_PORT")
   wspawn_pv "$pf" "$2"
   if pid="$(wwait_pid "$pf" $!)"; then
-    sleep 0.3   # the pid is written just before the exec that drops the launcher's own arguments (the pid file path, under the scratch directory): let the exec happen
+    # the pid is written just before the exec that drops the launcher's own arguments (the pid file path, under the scratch directory): wait (30 s hang guard, 0.05 s polls) until the process's command line is the look-alike's, i.e. the exec happened
+    for ((i = 0; i < 600; i++)); do [[ "$(ps -ww -o args= -p "$pid" 2>/dev/null)" == *"--port $PV_TEST_PORT"* ]] && break; sleep 0.05; done
     ( WRAP_HEADROOM_S=1; WRAP_KILL_S=1; wrap_run ${a[@]+"${a[@]}"} 0 sleep 6 ) >/dev/null
     wrap_alive "$pid" && { st=alive; kill -KILL "$pid" 2>/dev/null; }
   else st=nopid; fi
