@@ -13,9 +13,9 @@ scripts/doctor.sh	gitleaks	diagnostic: compares the installed gitleaks with the 
 scripts/prepush-guard.sh	shellcheck	presence probe that decides whether the shellcheck stage is offered; the stage itself runs scripts/lint-parallel.sh (version-keyed)	6	3	bd229f6c9567
 scripts/prepush-guard.sh	actionlint	presence probe that decides whether the ci-workflows-valid gate can run; the gate runs make actionlint, which resolves the pin	2	2	0498f83a8441
 scripts/tests/prepush-guard-selftest.sh	shellcheck	presence probe: the shellcheck cases SKIP when it is absent; they assert the guard's own routing, not a shellcheck verdict	6	6	b622fcbbf05b
-scripts/tests/monorepo-root-ci-selftest.sh	shellcheck	actionlint (resolved through pinned-tool.sh) shells out to shellcheck on PATH; these lines probe its presence and hide it, and mutants key on a rule the case checks for (SC2015) with a skip when absent. Several hits are text inside Python/workflow strings, not calls	25	12	dac60b7327c3
+scripts/tests/monorepo-root-ci-selftest.sh	shellcheck	actionlint (resolved through pinned-tool.sh) shells out to shellcheck on PATH; these lines probe its presence and hide it, and mutants key on a rule the case checks for (SC2015) with a skip when absent. Several hits are text inside Python/workflow strings, not calls	26	12	dac60b7327c3
 scripts/tests/monorepo-root-ci-selftest.sh	gitleaks	workflow text inside a mutation fixture (`run gitleaks detect ...` as a step of a generated ci.yaml), not a call	10	10	9a54a55e9fc8
-scripts/tests/artifact-secret-scan-selftest.sh	gitleaks	owner-gated: existing test (on origin/master); host gitleaks (GL=); needs owner approval to switch to pinned-tool.sh (scripts/artifact-secret-scan.sh now resolves the pin itself)	10	7	b22b22748b08
+scripts/tests/artifact-secret-scan-selftest.sh	gitleaks	owner-gated: existing test (on origin/master); host gitleaks (GL=); needs owner approval to switch to pinned-tool.sh (scripts/artifact-secret-scan.sh now resolves the pin itself)	16	10	47de3033530c
 scripts/tests/monorepo-root-ci-selftest.sh	actionlint	existing test (on origin/master); needs owner approval to switch to pinned-tool.sh -- debt: it still runs the host tool (resolves actionlint via PATH/GOPATH at the line `al=`; also workflow text in mutation fixtures)	18	12	c518700a1c26
 scripts/tests/secret-rules-selftest.sh	gitleaks	owner-gated: existing test (on origin/master); needs owner approval to switch to pinned-tool.sh -- debt: it still runs the host tool (GL= resolves the host gitleaks; the verdict depends on the version, see scripts/pinned-tool.sh header)	7	4	60c0ccc7e1bb
 scripts/tests/service-python-gates-selftest.sh	actionlint	existing test (on origin/master); needs owner approval to switch to pinned-tool.sh -- debt: it still runs the host tool (AL= resolves the host actionlint)	7	6	4b58ad267794
@@ -28,7 +28,7 @@ scripts/evidence-record.sh	actionlint	gate-name/command table row `make actionli
 scripts/stub-exit-check.py	actionlint	a list of tool NAMES the stub-exit checker knows to stub; never executes them	1	1	7ea7bf15c76f
 scripts/stub-exit-check.py	gitleaks	a list of tool NAMES the stub-exit checker knows to stub; never executes them	1	1	1b5f7567bcec
 scripts/stub-exit-check.py	shellcheck	a list of tool NAMES the stub-exit checker knows to stub; never executes them	1	1	7ea7bf15c76f
-scripts/tests/actionlint-pin-check-selftest.sh	actionlint	fixture text for actionlint-pin-check.sh (version strings in planted files); no binary is run	2	2	03dfd0408434
+scripts/tests/actionlint-pin-check-selftest.sh	actionlint	fixture text for actionlint-pin-check.sh (version strings in planted files); no binary is run	3	3	0a4fb93d096b
 scripts/tests/doctor-selftest.sh	actionlint	doctor-selftest stubs the tool by name on a private PATH: the fixture IS a fake binary of the diagnostic's input	5	5	1bc043648776
 scripts/tests/doctor-selftest.sh	gitleaks	doctor-selftest stubs the tool by name on a private PATH: the fixture IS a fake binary of the diagnostic's input	5	5	bd32b3f4d8c1
 scripts/tests/doctor-selftest.sh	shellcheck	doctor-selftest stubs the tool by name on a private PATH: the fixture IS a fake binary of the diagnostic's input	3	3	15474f36d2de
@@ -37,7 +37,7 @@ scripts/tests/template-workflow-pins-selftest.sh	gitleaks	workflow fixture text 
 scripts/tool-pins-check.py	actionlint	regexes that DETECT the pin text in workflow files; the tool is never run	4	4	4aa57a71e2ed
 scripts/tool-pins-check.py	gitleaks	regexes that DETECT the pin text in workflow files; the tool is never run	3	3	3c75f5919b7b
 scripts/tool-pins-check.py	shellcheck	regexes that DETECT the pin text in workflow files; the tool is never run	1	1	fb76524e5386
-scripts/artifact-secret-scan.sh	gitleaks	migrated: the binary is resolved by scripts/pinned-tool.sh; the remaining mentions are the sha256-checked pinned-release URL and the tar member name of its unpack (two physical lines of one continuation, each counted) for a job with no Go (rc 3 only) and message text, not host-tool calls	8	5	89e90301e292
+scripts/artifact-secret-scan.sh	gitleaks	migrated: the binary is resolved by scripts/pinned-tool.sh; the remaining mentions are the sha256-checked pinned-release URL and the tar member name of its unpack (two physical lines of one continuation, each counted) for a job with no Go (rc 3 only) and message text, not host-tool calls	15	7	6a1ad82079f6
 _shared/probes/verify-standard.sh	actionlint	a SHIPPED probe, not a suite of this repo: it runs in the AUDITED repo and validates that repo's workflows with the actionlint installed there (no pin file exists there), reporting FAIL when absent; the copy under skills is the _shared source byte-for-byte	10	6	c566569fb4c4
 prod-bootstrap/references/probes/verify-standard.sh	actionlint	a SHIPPED probe, not a suite of this repo: it runs in the AUDITED repo and validates that repo's workflows with the actionlint installed there (no pin file exists there), reporting FAIL when absent; the copy under skills is the _shared source byte-for-byte	10	6	c566569fb4c4
 prod-curate/references/probes/verify-standard.sh	actionlint	a SHIPPED probe, not a suite of this repo: it runs in the AUDITED repo and validates that repo's workflows with the actionlint installed there (no pin file exists there), reporting FAIL when absent; the copy under skills is the _shared source byte-for-byte	10	6	c566569fb4c4
@@ -50,7 +50,7 @@ prod-test-synth/references/probes/verify-standard.sh	actionlint	a SHIPPED probe,
 Makefile	gitleaks	help text of the `doctor` target (an echo line naming the pins it checks); no call	1	1	69177a9c4519
 .githooks/pre-commit	actionlint	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
 .githooks/pre-commit	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
-_shared/probes/candidate-lane-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
+_shared/probes/candidate-lane-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
 _shared/probes/coverage-ratchet-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
 _shared/probes/host-vocabulary.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
 _shared/probes/integration-lane-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	8	0
@@ -60,9 +60,9 @@ _shared/probes/observability-provenance-selftest.sh	shellcheck	mentioned only in
 _shared/probes/probe-false-fail-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	3	0
 _shared/probes/probe-wiring-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
 _shared/probes/probe-wiring.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
-_shared/probes/replay-corpus-shape-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
+_shared/probes/replay-corpus-shape-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	6	0
 _shared/probes/verify-standard.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	9	0
-_shared/probes/yaml-missing-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	4	0
+_shared/probes/yaml-missing-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	8	0
 benchmarks/eval/corpus/prod-implement/_lib/grade_impl-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
 benchmarks/eval/corpus/prod-ops/_lib/grade_ops-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
 benchmarks/eval/corpus/prod-spec/_lib/grade_spec-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
@@ -102,27 +102,27 @@ scripts/module-rules-test.sh	shellcheck	mentioned only in a comment or trailing 
 scripts/private-gocache.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
 scripts/run-once.sh	actionlint	mentioned only in prose: the code-line hits are trailing `#` comments inside the ALLOW=(...) env-name array (` NAME   # note`), never a call; the lint strips no comments, so the code cap (col 5) excuses exactly those	2	1	1933c18e6eaf
 scripts/run-once.sh	shellcheck	mentioned only in prose: the code-line hits are trailing `#` comments inside the ALLOW=(...) env-name array (` NAME   # note`), never a call; the lint strips no comments, so the code cap (col 5) excuses exactly those	4	3	b67b42ff73e3
-scripts/run-suite.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
+scripts/run-suite.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
 scripts/stress-suite.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
 scripts/suite-inputs-check.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
 scripts/suite-stamp.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	3	0
 scripts/tests/assembled-unit-broker-cache-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
-scripts/tests/assembled-unit-cassandra-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
-scripts/tests/assembled-unit-cassandra-verify-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
-scripts/tests/assembled-unit-clickhouse-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
-scripts/tests/assembled-unit-clickhouse-verify-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
+scripts/tests/assembled-unit-cassandra-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	3	0
+scripts/tests/assembled-unit-cassandra-verify-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	3	0
+scripts/tests/assembled-unit-clickhouse-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	3	0
+scripts/tests/assembled-unit-clickhouse-verify-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	3	0
 scripts/tests/assembled-unit-db-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
 scripts/tests/assembled-unit-dynamodb-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
-scripts/tests/assembled-unit-mongo-verify-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
+scripts/tests/assembled-unit-mongo-verify-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	3	0
 scripts/tests/assembled-unit-mysql-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
-scripts/tests/assembled-unit-mysql-verify-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
-scripts/tests/assembled-unit-opensearch-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
-scripts/tests/assembled-unit-opensearch-verify-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
-scripts/tests/assembled-unit-oracle-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
-scripts/tests/assembled-unit-oracle-verify-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
-scripts/tests/assembled-unit-sqlite-verify-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
-scripts/tests/assembled-unit-sqlserver-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
-scripts/tests/assembled-unit-sqlserver-verify-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
+scripts/tests/assembled-unit-mysql-verify-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	3	0
+scripts/tests/assembled-unit-opensearch-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	3	0
+scripts/tests/assembled-unit-opensearch-verify-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	3	0
+scripts/tests/assembled-unit-oracle-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	3	0
+scripts/tests/assembled-unit-oracle-verify-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	3	0
+scripts/tests/assembled-unit-sqlite-verify-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	3	0
+scripts/tests/assembled-unit-sqlserver-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	3	0
+scripts/tests/assembled-unit-sqlserver-verify-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	3	0
 scripts/tests/ci-verified-by-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
 scripts/tests/doc-templates-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
 scripts/tests/ds-ui-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	3	0
@@ -146,11 +146,70 @@ benchmarks/secret-heldout/scanner-gitleaks.sh	gitleaks	mentioned only in a comme
 scripts/tests/mutation-sanity-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
 scripts/tests/selftest-weights-refresh-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
 scripts/tests/zizmor-venv-safety-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
-scripts/tests/pipeline-status-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	3	0
+scripts/tests/pipeline-status-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	4	0
 scripts/tests/pipeline-status-selftest.sh	actionlint	fixture text only: the selftest writes 'go install actionlint@vX' lines into scratch workflow files for actionlint-pin-check.sh to read; actionlint is never run	2	2	67579e1cf646
 scripts/tests/secret-heldout-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
 scripts/tests/secret-heldout-selftest.sh	gitleaks	runs the binary in GITLEAKS_BIN (the pinned gitleaks the land step exports) over the generator tree, or skips when unset; prose mentions elsewhere; never a bare PATH call	3	2	da454643bd64
-scripts/tests/tmpname-symlink-selftest.sh	shellcheck	the fake shellcheck planted first on PATH in scratch is the fixture of the lint-parallel case; no real shellcheck is run; the other hits are disable directives	7	5	5445f66170ce
+scripts/tests/tmpname-symlink-selftest.sh	shellcheck	the fake shellcheck planted first on PATH in scratch is the fixture of the lint-parallel case; no real shellcheck is run; the other hits are disable directives	10	8	5ed43c1f9b0e
 scripts/train.sh	shellcheck	the --shellcheck-unpinned option name, usage text and disable directives; the binary is resolved and version-checked against the CI pin by scripts/train-gates.sh, never called bare here	4	0
-scripts/train-gates.sh	shellcheck	the lint gate resolves the CI-pinned shellcheck itself: $TRAIN_SHELLCHECK, then PATH, then the pinned cache, and accepts a binary only when its --version equals the pin read from pr.yaml; --shellcheck-unpinned is the loud opt-in	18	13	e5b70c88bd8d
+scripts/train-gates.sh	shellcheck	the lint gate resolves the CI-pinned shellcheck itself: $TRAIN_SHELLCHECK, then PATH, then the pinned cache, and accepts a binary only when its --version equals the pin read from pr.yaml; --shellcheck-unpinned is the loud opt-in	18	13	0487752a889a
 scripts/tests/train-gates-selftest.sh	shellcheck	fixture of train-gates.sh: fake shellcheck binaries and the real one found on PATH to prove the pin check, the missing-binary failure and the UNPINNED marking; no verdict of a bare PATH shellcheck is trusted	30	23	5d5d52ffa2fb
+
+_shared/probes/shard-a-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+_shared/probes/shard-b-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+_shared/probes/single-suite-run-a-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+_shared/probes/single-suite-run-b-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+_shared/probes/single-suite-run-c-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	3	0
+benchmarks/eval/corpus/prod-implement/_lib/grade_build-go-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	2	0
+benchmarks/eval/corpus/prod-implement/_lib/grade_build-py-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	2	0
+benchmarks/eval/corpus/prod-implement/_lib/grade_build-rs-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	2	0
+benchmarks/eval/corpus/prod-implement/_lib/grade_build-selftest-lib.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	2	0
+benchmarks/eval/corpus/prod-implement/_lib/grade_ticket-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+benchmarks/eval/corpus/prod-ops/_lib/held-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+benchmarks/eval/corpus/prod-ops/bisect-merge-semantic/fixture.setup.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+benchmarks/eval/corpus/prod-ops/timing-bug-not-flake/fixture.setup.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+benchmarks/stability-run-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	2	0
+benchmarks/stability-run.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/artifact-secret-scan.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/artifact-secret-scan-archive-selftest.sh	gitleaks	mentioned only in a comment (a `# gitleaks disable=` / `source=` directive or prose), never run; the lint strips no comments	3	0
+scripts/tests/artifact-secret-scan-archive-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	4	0
+scripts/tests/artifact-secret-scan-caps-selftest.sh	gitleaks	the tool name as a word on code lines that do not run a bare binary (the .gitleaks.toml config path, the pin lookup, a gitleaks:allow marker, or a stub the case writes); the scanner under test is reached through $GITLEAKS / the pinned path	11	8	9d78b0bbbbee
+scripts/tests/artifact-secret-scan-caps-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	5	0
+scripts/tests/artifact-secret-scan-failopen-selftest.sh	gitleaks	the tool name as a word on code lines that do not run a bare binary (the .gitleaks.toml config path, the pin lookup, a gitleaks:allow marker, or a stub the case writes); the scanner under test is reached through $GITLEAKS / the pinned path	7	4	4e02d7b18e09
+scripts/tests/artifact-secret-scan-failopen-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	3	0
+scripts/tests/artifact-secret-scan-precision-selftest.sh	gitleaks	mentioned only in a comment (a `# gitleaks disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/artifact-secret-scan-precision-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	5	0
+scripts/tests/artifact-secret-scan-recall2-selftest.sh	gitleaks	mentioned only in a comment (a `# gitleaks disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/artifact-secret-scan-recall2-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	4	0
+scripts/tests/artifact-secret-scan-recall3-selftest.sh	gitleaks	mentioned only in a comment (a `# gitleaks disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/artifact-secret-scan-recall3-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	4	0
+scripts/tests/artifact-secret-scan-recall4-selftest.sh	gitleaks	the tool name as a word on code lines that do not run a bare binary (the .gitleaks.toml config path, the pin lookup, a gitleaks:allow marker, or a stub the case writes); the scanner under test is reached through $GITLEAKS / the pinned path	5	1	f9cbec140f3d
+scripts/tests/artifact-secret-scan-recall4-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	4	0
+scripts/tests/artifact-secret-scan-recall5-selftest.sh	gitleaks	the tool name as a word on code lines that do not run a bare binary (the .gitleaks.toml config path, the pin lookup, a gitleaks:allow marker, or a stub the case writes); the scanner under test is reached through $GITLEAKS / the pinned path	8	5	0423edf0a09f
+scripts/tests/artifact-secret-scan-recall5-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	5	0
+scripts/tests/artifact-secret-scan-recall6-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	4	0
+scripts/tests/artifact-secret-scan-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	3	0
+scripts/tests/artifact-secret-scan-slow-selftest.sh	gitleaks	mentioned only in a comment (a `# gitleaks disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/artifact-secret-scan-slow-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	4	0
+scripts/tests/case-count-coverage-check-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/eval-strata-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	6	0
+scripts/tests/guard-latency-ratchet-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/heavy-container-check-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/install-hosts-b-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	2	0
+scripts/tests/integration-train-c-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/lib/artifact-secret-scan-base.sh	gitleaks	the tool name as a word on code lines that do not run a bare binary (the .gitleaks.toml config path, the pin lookup, a gitleaks:allow marker, or a stub the case writes); the scanner under test is reached through $GITLEAKS / the pinned path	6	5	531fcf13dead
+scripts/tests/lib/artifact-secret-scan-base.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	3	0
+scripts/tests/lib/artifact-secret-scan-prec.sh	gitleaks	mentioned only in a comment (a `# gitleaks disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/lib/artifact-secret-scan-prec.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/lib/artifact-secret-scan-recall.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/lib/gitleaks-pin-check.sh	gitleaks	the tool name as a word on code lines that do not run a bare binary (the .gitleaks.toml config path, the pin lookup, a gitleaks:allow marker, or a stub the case writes); the scanner under test is reached through $GITLEAKS / the pinned path	7	5	cd985fa47ecc
+scripts/tests/monorepo-root-ci-b-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/monorepo-root-matrix-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/monorepo-root-rules-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/monorepo-root-tail-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/mutation-evidence-readiness-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/mutation-parse-guard-check-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/mutation-proof-check-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/pgrep-usable-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	2	0
+scripts/tests/prepush-blind-property2-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
+scripts/tests/run-prereg-selftest.sh	shellcheck	mentioned only in a comment (a `# shellcheck disable=` / `source=` directive or prose), never run; the lint strips no comments	1	0
