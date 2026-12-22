@@ -199,5 +199,40 @@ if [ "$rc" -eq 0 ] && grep -qF "ok" <<<"$out"; then pass "control: the same simu
 c1="$tmp/ci3"; git clone -q --depth 1 "file://$up" "$c1" 2>/dev/null
 if ! git -C "$c1" rev-parse -q --verify 'HEAD^1' >/dev/null 2>&1; then pass "mutant: a depth-1 checkout has no HEAD^1 (the workflow must check out depth 2)"; else fail "depth 1 unexpectedly has HEAD^1"; fi
 
+# --- p743: real mutation proofs of the gate itself. Each mutant is ONE copy of changeset-check.mjs in its OWN fresh mktemp root (the proof, its crash and its
+# neuter each get a new one), with ONE insert-only edit; the anchor must hit EXACTLY once, an empty or identical mutant and one that does not parse (node --check)
+# are refused, and the caught check asserts the exact rc AND text of the real gate and of the degraded one. mcase runs every mutant also as a CRASH and as a NEUTER.
+mobs() { local o; o="$("$@" 2>&1)"; local rc=$?; local t='~'; printf '%s|%s' "$rc" "${o//$'\n'/$t}"; }
+mutant() { # name old new a.md-content(printf format) real-want mutant-want
+  local md r m red=0; md="$(mktemp -d "$tmp/mp-$1.XXXXXX")" || { fail "[mutation $1]: no scratch root"; return 0; }
+  mk "$md/fx"; printf '%b' "$4" >"$md/fx/.changeset/a.md"; cp "$chk" "$md/real.mjs"
+  if ! OLD="$2" NEW="$3" SRC="$md/real.mjs" OUT="$md/mut.mjs" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))'; then fail "[mutation $1]: anchor not found exactly once"; return 0; fi
+  if [ ! -s "$md/mut.mjs" ] || cmp -s "$md/real.mjs" "$md/mut.mjs"; then fail "[mutation $1]: the mutant is empty or identical to the original"; return 0; fi
+  if ! node --check "$md/mut.mjs" >/dev/null 2>&1; then fail "[mutation $1]: the mutant does not parse"; return 0; fi
+  r="$(mobs node "$md/real.mjs" --root "$md/fx" --changed "$md/fx/changed.txt")"; m="$(mobs node "$md/mut.mjs" --root "$md/fx" --changed "$md/fx/changed.txt")"
+  if [ "$r" = "$5" ] && [ "$m" = "$6" ]; then red=1; fi
+  if [ "$red" = 1 ]; then echo "MUTATION-RED: $1"; pass "mutation $1: real '$r', mutant '$m'"; else fail "[mutation $1 not RED]: real='$r' want '$5'; mutant='$m' want '$6'"; fi
+}
+mcase() { # same arguments as mutant; also a CRASH (syntax error planted on its own line) and a NEUTER (replacement == original): neither may print MUTATION-RED
+  local a=("$@") o
+  mutant "$@"
+  a[2]="${a[2]}"$'\n@@@ ( syntax error'
+  o="$(mutant "${a[@]}" 2>&1)"
+  if [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]]; then pass "mutation $1: the CRASH proof is refused"; else fail "[mutation $1]: the CRASH proof was not refused: ${o:0:200}"; fi
+  a=("$@"); a[2]="${a[1]}"
+  o="$(mutant "${a[@]}" 2>&1)"
+  if [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]]; then pass "mutation $1: the NEUTER proof is refused"; else fail "[mutation $1]: the NEUTER proof was not refused: ${o:0:200}"; fi
+}
+mcase unknown-package-ignored 'if (!pkgs.has(name))' 'if (false)' '---\n"@x/ui": minor\n"@x/tokens": patch\n"@x/ghost": patch\n---\n\nx\n' \
+  '1|FAIL .changeset/a.md: unknown package @x/ghost~changeset-check: 1 finding(s)' '0|changeset-check: ok (1 changeset(s), 2 package(s))'
+mcase invalid-bump-ignored 'if (!BUMPS.has(bump))' 'if (false)' '---\n"@x/ui": huge\n"@x/tokens": patch\n---\n\nx\n' \
+  '1|FAIL .changeset/a.md: invalid bump "huge" for @x/ui (patch|minor|major)~changeset-check: 1 finding(s)' '0|changeset-check: ok (1 changeset(s), 2 package(s))'
+mcase empty-summary-ignored 'if (lines.slice(close + 1).join("\n").trim() === "")' 'if (false)' '---\n"@x/ui": minor\n"@x/tokens": patch\n---\n\n   \n' \
+  '1|FAIL .changeset/a.md: empty summary~changeset-check: 1 finding(s)' '0|changeset-check: ok (1 changeset(s), 2 package(s))'
+
 if [ "$skipped" -gt 0 ]; then echo "$ok ok, $bad failed, $skipped skipped"; else echo "$ok ok, $bad failed"; fi
 [ "$bad" -eq 0 ]

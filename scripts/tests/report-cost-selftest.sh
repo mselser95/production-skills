@@ -64,5 +64,42 @@ echo '{"in":1}' > "$T/badrates.json"
 run --rates "$T/badrates.json" "$T/a.jsonl" >/dev/null 2>&1; rc=$?
 [[ "$rc" != 0 ]]; check "rates without out refused" $?
 
+# --- p743: real mutation proofs of the gate itself. Each mutant is ONE copy of report_cost.py in its OWN fresh mktemp root (the proof, its crash and its
+# neuter each get a new one), with ONE edit; the anchor must hit EXACTLY once, an empty or identical mutant and one that does not compile (py_compile) are
+# refused, and the caught check asserts the exact rc AND the text of the lines named by the pattern, for the real gate and for the degraded one.
+# mcase runs each mutant also as a CRASH and as a NEUTER: neither may print MUTATION-RED.
+mobs() { # gate file pattern -> "rc|<the matching output lines joined by ~>"
+  local o rc t='~'; o="$(python3 -I -B "$1" "${@:3}" 2>&1)"; rc=$?
+  printf '%s|%s' "$rc" "$(grep -E "$2" <<<"$o" | tr '\n' "$t")"
+}
+mutant() { # name old new input-file line-pattern real-want mutant-want
+  local md r m red=0; md="$(mktemp -d "$T/mp-$1.XXXXXX")" || { echo "FAIL [mutation $1]: no scratch root" >&2; n=$((n+1)); fail=$((fail+1)); return 0; }
+  n=$((n+1)); cp "$R" "$md/real.py"
+  if ! OLD="$2" NEW="$3" SRC="$md/real.py" OUT="$md/mut.py" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))'; then echo "FAIL [mutation $1]: anchor not found exactly once" >&2; fail=$((fail+1)); return 0; fi
+  if [[ ! -s "$md/mut.py" ]] || cmp -s "$md/real.py" "$md/mut.py"; then echo "FAIL [mutation $1]: the mutant is empty or identical to the original" >&2; fail=$((fail+1)); return 0; fi
+  if ! python3 -I -B -c 'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")' "$md/mut.py" >/dev/null 2>&1; then echo "FAIL [mutation $1]: the mutant does not compile" >&2; fail=$((fail+1)); return 0; fi
+  r="$(mobs "$md/real.py" "$5" "$4")"; m="$(mobs "$md/mut.py" "$5" "$4")"
+  if [[ "$r" == "$6" && "$m" == "$7" ]]; then red=1; fi
+  if [[ "$red" == 1 ]]; then echo "MUTATION-RED: $1"; else echo "FAIL [mutation $1 not RED]: real='$r' want '$6'; mutant='$m' want '$7'" >&2; fail=$((fail+1)); fi
+}
+mcase() { # same arguments as mutant; also a CRASH (syntax error planted on its own line) and a NEUTER (replacement == original)
+  local a=("$@") o pr
+  mutant "$@"
+  a[2]="${a[2]}"$'\n@@@ ( syntax error'
+  o="$(mutant "${a[@]}" 2>&1)"
+  if [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]]; then pr=0; else pr=1; fi; check "mutation $1: the CRASH proof is refused: ${o:0:200}" "$pr"
+  a=("$@"); a[2]="${a[1]}"
+  o="$(mutant "${a[@]}" 2>&1)"
+  if [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]]; then pr=0; else pr=1; fi; check "mutation $1: the NEUTER proof is refused: ${o:0:200}" "$pr"
+}
+mcase empty-input-passes 'if not rows:' 'if False:' "$T/empty.jsonl" '^TOTAL|^report_cost' '2|report_cost: no result rows in 1 file(s)~' '0|TOTAL | 0 | n/a | n/a | n/a | n/a | n/a | n/a | n/a~'
+mcase na-printed-as-zero 'if v is None:
+        return NA' 'if v is None:
+        return "0"' "$T/a.jsonl" '^bare/t1' '0|bare/t1/claude | 1 | 1/1 (100%) | 20.0 | 20.0 | n/a | n/a | n/a | n/a~' '0|bare/t1/claude | 1 | 1/1 (100%) | 20.0 | 20.0 | 0 | 0 | n/a | n/a~'
+
 if [[ "$fail" == 0 ]]; then echo "report-cost-selftest: $n ok"; exit 0; fi
 echo "report-cost-selftest: $fail FAIL of $n" >&2; exit 1

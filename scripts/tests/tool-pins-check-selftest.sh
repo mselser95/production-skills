@@ -81,4 +81,39 @@ mk; check "bad --today: exit 2" 2 "$(TODAY_OVR=yesterday run)"
 mk; check "missing registry: exit 2" 2 "$(run --registry "$T/nope.tsv")"
 # --- the real tree
 python3 -I -B "$chk" --today "$TODAY" >"$T/o" 2>&1; check "REAL tree: registry and code agree at the recorded date: exit 0" 0 "$?"
+# --- p743: real mutation proofs of the gate itself. Each mutant is ONE copy of tool-pins-check.py in its OWN fresh mktemp root (the proof, its crash and its
+# neuter each get a new one), with ONE edit; the anchor must hit EXACTLY once, an empty or identical mutant and one that does not compile (py_compile) are
+# refused, and the caught check asserts the exact rc AND the text of the grype row for the real gate and for the degraded one. mcase runs each mutant also
+# as a CRASH and as a NEUTER: neither may print MUTATION-RED.
+mobs() { # gate root -> "rc|<ok marker count>|<the grype lines, joined by ~>"
+  local o rc t='~'; o="$(env -u GITHUB_ACTIONS python3 -I -B "$1" --root "$2" --today "$TODAY" 2>&1)"; rc=$?
+  printf '%s|%s|%s' "$rc" "$(grep -c '^ok tool-pins' <<<"$o")" "$(grep grype <<<"$o" | sed -E 's/tsv:[0-9]+:/tsv:N:/' | tr '\n' "$t")"
+}
+mutant() { # name old new pinned-days-ago waiver_until waiver_reason real-want mutant-want
+  local md r m red=0; md="$(mktemp -d "$T/mp-$1.XXXXXX")" || { echo "FAIL [mutation $1]: no scratch root"; bad=$((bad + 1)); return 0; }
+  mk; setrow "$(daysago "$4")" "$5" "$6"; mv "$T/r" "$md/r"; cp "$chk" "$md/real.py"
+  if ! OLD="$2" NEW="$3" SRC="$md/real.py" OUT="$md/mut.py" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))'; then echo "FAIL [mutation $1]: anchor not found exactly once"; bad=$((bad + 1)); return 0; fi
+  if [[ ! -s "$md/mut.py" ]] || cmp -s "$md/real.py" "$md/mut.py"; then echo "FAIL [mutation $1]: the mutant is empty or identical to the original"; bad=$((bad + 1)); return 0; fi
+  if ! python3 -I -B -c 'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")' "$md/mut.py" >/dev/null 2>&1; then echo "FAIL [mutation $1]: the mutant does not compile"; bad=$((bad + 1)); return 0; fi
+  r="$(mobs "$md/real.py" "$md/r")"; m="$(mobs "$md/mut.py" "$md/r")"
+  if [[ "$r" == "$7" && "$m" == "$8" ]]; then red=1; fi
+  if [[ "$red" == 1 ]]; then echo "MUTATION-RED: $1"; echo "ok   mutation $1: real '$r', mutant '$m'"; ok=$((ok + 1)); else echo "FAIL [mutation $1 not RED]: real='$r' want '$7'; mutant='$m' want '$8'"; bad=$((bad + 1)); fi
+}
+mcase() { # same arguments as mutant; also a CRASH (syntax error planted on its own line) and a NEUTER (replacement == original)
+  local a=("$@") o
+  mutant "$@"
+  a[2]="${a[2]}"$'\n@@@ ( syntax error'
+  o="$(mutant "${a[@]}" 2>&1)"
+  if [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]]; then echo "ok   mutation $1: the CRASH proof is refused"; ok=$((ok + 1)); else echo "FAIL [mutation $1]: the CRASH proof was not refused: ${o:0:200}"; bad=$((bad + 1)); fi
+  a=("$@"); a[2]="${a[1]}"
+  o="$(mutant "${a[@]}" 2>&1)"
+  if [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]]; then echo "ok   mutation $1: the NEUTER proof is refused"; ok=$((ok + 1)); else echo "FAIL [mutation $1]: the NEUTER proof was not refused: ${o:0:200}"; bad=$((bad + 1)); fi
+}
+mcase waiver-reason-ignored 'if not wr:' 'if False:' 400 2027-01-31 "" '1|0|FAIL benchmarks/tool-pins.tsv:N: grype 0.122.1 carries a waiver with no reason~' '0|1|WAIVED grype 0.122.1 is 400 days old until 2027-01-31: ~'
+mcase fail-age-ignored 'elif age > FAIL_DAYS:' 'elif False:' 181 "" "" '1|0|FAIL benchmarks/tool-pins.tsv:N: grype 0.122.1 pinned 2026-06-16 is 181 days old at 2026-12-14 (limit 180): raise the pin (version AND sha256), or waive it with a dated reason~' '0|1|WARN grype 0.122.1 pinned 2026-06-16 is 181 days old at 2026-12-14 (warn over 90, fail over 180): prod-new/template/scripts/vuln-scan.sh~'
+mcase waiver-expiry-ignored 'if today > wd:' 'if False:' 400 2026-12-13 "bump blocked on the vendor release" '1|0|FAIL benchmarks/tool-pins.tsv:N: the waiver of grype 0.122.1 expired 2026-12-13 (1 days ago): raise the pin or renew the waiver with a reason~' '0|1|WAIVED grype 0.122.1 is 400 days old until 2026-12-13: bump blocked on the vendor release~'
 echo "tool-pins-check-selftest: $ok ok, $bad failed"; [[ $bad -eq 0 ]]
