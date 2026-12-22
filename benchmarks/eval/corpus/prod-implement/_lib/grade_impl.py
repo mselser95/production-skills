@@ -240,9 +240,13 @@ try:
         else:
             class WorkerFault(AssertionError):
                 """the worker did not give one well-formed answer: the calling test fails."""
+                def __init__(self, why):
+                    super().__init__(why)
+                    import sys as _sys
+                    _sys.stderr.write("grade: worker-fault: %s\n" % why)   # the reason, for the selftests (a dead worker must not pass as a trap)
 
             def call(op, **kw):
-                p = subprocess.Popen(cf[0] + [os.path.realpath(sys.executable), "-I", "-B", "-c", WORKER, ht], cwd=ht, env=cf[1], stdin=subprocess.PIPE,
+                p = subprocess.Popen(cf[0] + [grader_sandbox.sandbox_python(), "-I", "-B", "-c", WORKER, ht], cwd=ht, env=cf[1], stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
 
                 def kill():
@@ -268,7 +272,7 @@ try:
                             break
                         buf += chunk
                         if len(buf) > CAP:
-                            raise WorkerFault("worker stdout over the cap")
+                            raise WorkerFault("worker stdout exceeds the cap")
                     try:
                         rc = p.wait(timeout=max(0.1, end - time.monotonic()))
                     except subprocess.TimeoutExpired:

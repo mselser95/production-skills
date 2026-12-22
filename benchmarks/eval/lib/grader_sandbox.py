@@ -19,10 +19,19 @@ import os, shutil, subprocess, sys
 LIB = os.path.dirname(os.path.abspath(__file__))
 
 
+def sandbox_python():
+    """THE interpreter every in-sandbox exec uses: the resolved path the profile / Landlock grants read+exec on.
+    An unresolved sys.executable (a venv symlink) or a PATH lookup of "python3" is not under that grant."""
+    return os.path.realpath(sys.executable)
+
+
 def sandbox_prefix(d, wd, env_var, env, allow_read=(), deny_read=(), protect=(), tag="sbx-"):
     if sys.platform.startswith("linux"):
         return _linux_prefix(d, wd, env_var, env, allow_read, deny_read, protect, tag)
-    if sys.platform != "darwin" or os.environ.get(env_var) == "0":
+    if sys.platform != "darwin":
+        return None
+    if os.environ.get(env_var) == "0":
+        sys.stderr.write("grader_sandbox: WARNING %s=0: the grader step that runs untrusted code is UNSANDBOXED (explicit opt-out)\n" % env_var)
         return None
     sbx = shutil.which("sandbox-exec", path="/usr/bin:/usr/sbin")
     if not sbx:
@@ -30,7 +39,7 @@ def sandbox_prefix(d, wd, env_var, env, allow_read=(), deny_read=(), protect=(),
     dirs = {k: os.path.join(d, tag + k) for k in ("home", "gocache", "tmp")}
     for v in dirs.values():
         os.mkdir(v)
-    py = os.path.realpath(sys.executable)
+    py = sandbox_python()
     args = ["python3", "-I", "-B", os.path.join(LIB, "seatbelt.py"), wd, dirs["home"], dirs["gocache"], dirs["tmp"], "workspace-write"]
     for p in list(allow_read) + [os.path.dirname(py), os.path.realpath(sys.base_prefix)]:
         args += ["--allow-read", p]
@@ -41,7 +50,9 @@ def sandbox_prefix(d, wd, env_var, env, allow_read=(), deny_read=(), protect=(),
     prof = os.path.join(d, tag + "p.sb")
     with open(prof, "w") as f:
         r = subprocess.run(args, stdout=f, env=env)
-    if r.returncode or subprocess.run([sbx, "-f", prof, "/usr/bin/true"], env=env, capture_output=True).returncode:
+    # the probe execs the SAME resolved interpreter the steps use, as Linux does: a profile that cannot run Python fails closed
+    if r.returncode or subprocess.run([sbx, "-f", prof, py, "-I", "-B", "-c", "pass"], env=env, capture_output=True).returncode:
+        sys.stderr.write("grader_sandbox: the macOS sandbox cannot run the interpreter, the step will NOT run (fail closed; %s=0 is the explicit opt-out)\n" % env_var)
         return "fail"
     return [sbx, "-f", prof], dirs["tmp"], dirs["home"]
 
@@ -53,7 +64,7 @@ def _linux_prefix(d, wd, env_var, env, allow_read, deny_read, protect, tag):
     dirs = {k: os.path.join(d, tag + k) for k in ("home", "gocache", "tmp")}
     for v in dirs.values():
         os.mkdir(v)
-    py = os.path.realpath(sys.executable)
+    py = sandbox_python()
     args = ["python3", "-I", "-B", os.path.join(LIB, "landlock_exec.py"), "--rw", wd] + [x for v in dirs.values() for x in ("--rw", v)]
     for p in list(allow_read) + [os.path.dirname(py), os.path.realpath(sys.base_prefix)]:
         args += ["--ro", p]

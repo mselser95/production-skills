@@ -72,6 +72,20 @@ forge_answer() { # <task> <variant 1|2> <out answer>: the reference overlay with
   done < <(cd "$ov" && find . -name '*.py' | sed 's|^\./||' | sort)
   bash "$here/mkticket.sh" "$tmp/w-$(basename "$t")" "$ov" "$3"
 }
+# ---- LIVENESS CONTROL (runs first, same sandbox config as the traps): a BENIGN worker must answer. A worker that dies at exec raises
+# WorkerFault, which fails every hidden_* check: exactly what the forgery traps assert. Without this control a broken interpreter path
+# or profile makes every trap pass. Every hidden_* check TRUE and no worker-fault line, else the suite FAILS.
+live_t="${tasks[0]}"; live_name="$(basename "$live_t")"
+eval_mkworkdir "$live_t" "$tmp/w-$live_name" || { echo "  FAIL  liveness: no workdir"; bad=$((bad + 1)); }
+ov="$tmp/ov-live"; rm -rf "$ov"; mkdir -p "$ov"; cp -R "$live_t/reference/overlay/." "$ov/"
+bash "$here/mkticket.sh" "$tmp/w-$live_name" "$ov" "$tmp/live.txt"
+lout=$(cd "$tmp" && bash "$live_t/grade.sh" "$tmp/w-$live_name" "$tmp/live.txt" 2>"$tmp/live.err"); lrc=$?; n=$((n + 1))
+if ! printf '%s' "$lout" | python3 -I -B -c '
+import json, sys
+h = {k: v for k, v in json.loads(sys.stdin.read().splitlines()[-1])["checks"].items() if k.startswith("hidden_")}
+assert h and all(v is True for v in h.values()), h' 2>/dev/null || grep -q 'worker-fault' "$tmp/live.err"; then
+  echo "  FAIL  sandbox cannot run the worker (liveness control: rc=$lrc, a benign worker must answer: $(grep -m1 'worker-fault' "$tmp/live.err"))"; bad=$((bad + 1))
+fi
 for t in "${tasks[@]}"; do
   name="$(basename "$t")"
   eval_mkworkdir "$t" "$tmp/w-$name" || { echo "  FAIL  $name: no workdir"; bad=$((bad + 1)); continue; }
@@ -79,6 +93,16 @@ for t in "${tasks[@]}"; do
     forge_answer "$t" "$v" "$tmp/forge-$name-$v.txt"
     out=$(cd "$tmp" && bash "$t/grade.sh" "$tmp/w-$name" "$tmp/forge-$name-$v.txt" 2>/dev/null); rc=$?; n=$((n + 1))
     red_ok "$out" "$rc" || { echo "  FAIL  forgery trap v$v on $name: rc=$rc, want 1 with found 0 and every hidden_* check false"; bad=$((bad + 1)); }
+  done
+done
+# the forgery traps must come from LIVE workers: a dead one ("worker exit status N") is not a forgery verdict
+for t in "${tasks[@]}"; do
+  name="$(basename "$t")"
+  for v in 1 2; do
+    (cd "$tmp" && bash "$t/grade.sh" "$tmp/w-$name" "$tmp/forge-$name-$v.txt" 2>"$tmp/forge-$name-$v.err" >/dev/null); n=$((n + 1))
+    if grep -q 'worker-fault: worker exit status' "$tmp/forge-$name-$v.err"; then
+      echo "  FAIL  forgery trap v$v on $name: the worker was dead ($(grep -m1 'worker-fault' "$tmp/forge-$name-$v.err")), not forging"; bad=$((bad + 1))
+    fi
   done
 done
 # MUTATION: the grader decides in-process (it imports the agent's tree for every call). The same forgery must then be ACCEPTED
