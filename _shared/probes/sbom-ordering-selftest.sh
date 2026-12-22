@@ -203,6 +203,8 @@ if s.count(o)!=1: sys.exit(3)
 open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$md/real.py" "$md/mut.py"; then
     echo "  FAIL [mutation $1]: anchor not found exactly once (or the mutant is identical to the original)" >&2; fails=$((fails+1)); return 0
   fi
+  python3 -I -B -c 'import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[1] + ".pyc-check", doraise=True)' "$md/mut.py" 2>/dev/null \
+    || { echo "  FAIL [mutation $1]: the mutant does not parse (a syntax error is not a catch)" >&2; fails=$((fails+1)); return 0; }
   printf '%s\n' "$4" >"$md/in.txt"
   r="$(PROD_SBOM_CONSUMES="$SBOM_CONSUMES_FIXTURE" PROD_SBOM_DELETES="$SBOM_DELETES_FIXTURE" python3 "$md/real.py" <"$md/in.txt" 2>&1)"
   m="$(PROD_SBOM_CONSUMES="$SBOM_CONSUMES_FIXTURE" PROD_SBOM_DELETES="$SBOM_DELETES_FIXTURE" python3 "$md/mut.py" <"$md/in.txt" 2>&1)"

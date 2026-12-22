@@ -7,8 +7,8 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: a1a5f871c912235309b4e24b051a24ae45b348b042a989fdded5d440c870bc34
-short: a1a5f871c912
+digest: d35653cdd9bd07445997a839a3a8da5b008476e83eff3170ca5001e64c900cf4
+short: d35653cdd9bd
 files: 66
 per_file:
   benchmarks/load/loadgen.go: 4cf5d2a010c986c1397a000b57d5f67ec123895b1561bb858355224d64307856
@@ -44,11 +44,11 @@ per_file:
   scripts/tests/changed-line-coverage-golden/empty-variable.golden: 76053e9e174eefd50569cff0b274615b77b550f4e593dbef981b060d9856ad9c
   scripts/tests/changed-line-coverage-golden/normal.golden: 76053e9e174eefd50569cff0b274615b77b550f4e593dbef981b060d9856ad9c
   scripts/tests/changed-line-coverage-golden/profile-missing.golden: 5ab4818318c592b2a149d2c667d0b3e7fdf155a7b5388f34ceda3a05f19939c0
-  scripts/tests/changed-line-coverage-selftest.sh: ca99fcd66a0a4d70bc193a19da64c6df8c5cc7a90965eb9335877ff191da8b59
+  scripts/tests/changed-line-coverage-selftest.sh: 1e41021fe2f23adb416450ec03b190e4667ee96a0597695fc138d2272dc013b6
   scripts/tests/check-registries-selftest.sh: 58a61ecb4eadefa2c5cbdde3f086fe89469bb6d63752dc0a9c5df586440c2feb
   scripts/tests/check-template-drift-selftest.sh: df00dc791b07999618b3a4749111e241c64b8c5141d6dadca0f953b5a8230ba7
   scripts/tests/checkout-persist-fitness-selftest.sh: ff091e3b5994f99085197108b3670c03f31cc532a48f9bf757ff5c6fc8974569
-  scripts/tests/coverage-ratchet-selftest.sh: 945c4f2a05232fc5cbc758294aa111fbf5bbb2e7f74f3a90dc2eb430491b2011
+  scripts/tests/coverage-ratchet-selftest.sh: 4aee8f4a7b6792142dbebe79fe5d9cc2592e565b1a478037d84eb7a61515bbf4
   scripts/tests/dependabot-coverage-fitness-selftest.sh: 852584ef676e2742571a064a9a950bc02919b1f7a309b00dc4acadd9c929f37b
   scripts/tests/dependabot-schema-selftest.sh: 129f263d2af7d3e2bc31fa8cabfa3453e532af789fce440e79bc79095dc5b8a5
   scripts/tests/error-handling-fitness-selftest.sh: acc1c954c6c64770dd6b71a818045d5eec32e0f86f257d42e1ee461975ea41fb
@@ -59,7 +59,7 @@ per_file:
   scripts/tests/non-vacuity-selftest.sh: 086198defe7f2369ecc05807e44b34e95e84db56a86077805f632f3f8c2e369e
   scripts/tests/observability-provenance-selftest.sh: daf3d18c3cd9fcb278df6f6c2c4c3a047d4574460532c7619b9ccf311a40e43f
   scripts/tests/probe-false-fail-selftest.sh: e29d3fe8d2aa2f55b22340f2920915e7712d04378a6a9448c026a758b30a871c
-  scripts/tests/probe-self-gate-selftest.sh: cee9417e48c2d910a054ca37574cc95debc2c3c52dc29e0c312aa93f9ae415c9
+  scripts/tests/probe-self-gate-selftest.sh: 4d72906d57a76e49f69b55b8c1b723ad6bb8b3fd54b6868ff5ce1eb5fe9d254e
   scripts/tests/probe-selftests-skip-selftest.sh: 31d1754ee494bd45ab103d862b98e57fd3c636498103e21a017487d1105ebe9b
   scripts/tests/reproducible-build-check-selftest.sh: a231819a6d097f77a727c89023d8095bf73d7752084a446a8f97287069ce4509
   scripts/tests/retry-selftest.sh: be8d6ca86f42d4753d2421fe0518da79b69fb5474721fc62a806a7d0a24315a6
@@ -73,7 +73,7 @@ per_file:
   scripts/tool-install-integrity-fitness.sh: 26fc14208b577a8d06414990dc71a6ff63b3198e41c2ce4636813ac5634dcbba
   scripts/verify-attestation.sh: 049e95816d92339f58a6ce21ef308b769a1a6919e0d8a825642586f8e51f09ac
   scripts/verify-image.sh: f91e064f9064a9f94315411183b9db8537a34c01121d210a5c6dcbf10186ca83
-  scripts/verify-standard.sh: b11f9e5e76bd37301392bb70c805722e2d56fcebc15a8e458adf40d60324831d
+  scripts/verify-standard.sh: 711fa211dc986c99e44e5a52745e7378617620a3d40b7501c03112ee2eab0be3
   scripts/vuln-gate.sh: 84bcb84ed2a9b39ec388ea76e30da1f37eb20d3f08a504f0ea3fc5f36317a072
   scripts/vuln-scan.sh: 84e24574141aae8ec670e77cf40b44099b55f64325315b298a6cb4f977e1368b
   scripts/workflow-permissions-fitness.sh: 7c6648a767eb044d23a150e296ee71dcc92d9fbe8279e4dd944cc67771208915

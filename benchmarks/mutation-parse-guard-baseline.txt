@@ -1,11 +1,9 @@
 # Ratchet baseline for scripts/mutation-parse-guard-check.py (R51): selftests that print MUTATION-RED with no parse guard before it.
 # One repo path per line. It can only SHRINK: a file that gains a guard must leave this list (a stale row FAILs); a new file may not join.
 # Fix a row by sourcing scripts/tests/lib/mutant.sh and calling mutant_parses on the mutant before the verdict.
-_shared/probes/acceptance-audit-selftest.sh
 _shared/probes/agent-dispatch-guard-selftest.sh
 _shared/probes/agents-budget-selftest.sh
 _shared/probes/brand-strings-selftest.sh
-_shared/probes/coverage-ratchet-selftest.sh
 _shared/probes/destructive-guard-selftest.sh
 _shared/probes/diagnostic-evidence-selftest.sh
 _shared/probes/host-vocabulary-selftest.sh
@@ -22,10 +20,7 @@ _shared/probes/race-classes-selftest.sh
 _shared/probes/recall-v2-selftest.sh
 _shared/probes/recall-v3-selftest.sh
 _shared/probes/replay-corpus-shape-selftest.sh
-_shared/probes/row-catalogue-selftest.sh
 _shared/probes/row-vacuity-sweep-selftest.sh
-_shared/probes/sbom-ordering-selftest.sh
-_shared/probes/template-digest-selftest.sh
 _shared/probes/write-mask-check-selftest.sh
 prod-new/modules/broker-kafka/scripts/tests/kafka-check-selftest.sh
 prod-new/modules/broker-nats/scripts/tests/nats-selftest.sh
@@ -62,7 +57,6 @@ prod-new/modules/service-rust/scripts/tests/service-rust-selftest.sh
 prod-new/modules/web-vue/scripts/tests/web-vue-selftest.sh
 prod-new/template/scripts/tests/changed-line-coverage-selftest.sh
 prod-new/template/scripts/tests/check-template-drift-selftest.sh
-prod-new/template/scripts/tests/coverage-ratchet-selftest.sh
 prod-new/template/scripts/tests/load-rows-selftest.sh
 scripts/tests/actionlint-pin-check-selftest.sh
 scripts/tests/assemble-parity-selftest.sh
@@ -108,7 +102,6 @@ scripts/tests/fetch-pinned-selftest.sh
 scripts/tests/flake-ledger-selftest.sh
 scripts/tests/forward-clock-check-selftest.sh
 scripts/tests/forward-clock-suites-selftest.sh
-scripts/tests/gocache-hygiene-selftest.sh
 scripts/tests/grype-db-pin-selftest.sh
 scripts/tests/guard-latency-ratchet-selftest.sh
 scripts/tests/host-live-smoke-selftest.sh
@@ -145,7 +138,6 @@ scripts/tests/run-once-selftest.sh
 scripts/tests/runner-dataset-selftest.sh
 scripts/tests/secret-rules-selftest.sh
 scripts/tests/service-python-gates-selftest.sh
-scripts/tests/shard-model-selftest.sh
 scripts/tests/skill-audit-selftest.sh
 scripts/tests/skill-frontmatter-lint-selftest.sh
 scripts/tests/skill-impact-selftest.sh

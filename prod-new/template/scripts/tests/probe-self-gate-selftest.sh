@@ -84,5 +84,33 @@ live=$(verdict "$PROBE")
 if [[ $live == QUIET ]]; then pass=$((pass+1)); printf '  ok   %-46s %s\n' "the live probe is clean" "$live"
 else fail=$((fail+1)); printf '  FAIL %-46s got=%s\n' "the live probe is clean" "$live"; fi
 
+# --- MUTATION CASES: one planted change per COPY of the probe; each copy lives INSIDE its own root ($tmp/m-<name>) -------------
+# The anchor must hit exactly once, the mutant must parse (bash -n) and differ from the original, else FAIL. The mutant's two detector
+# lines are extracted exactly as above and the SAME verdict function judges <body>; the real probe must say <real-want>, the mutant
+# EXACTLY <mut-want> (the degraded outcome). MUTATION-RED prints from a flag set only inside the caught branch.
+mutant() { # name old new body real-want mut-want
+  local md="$tmp/m-$1" mc real mut red=0
+  mkdir -p "$md"; mc="$md/verify-standard.sh"
+  if ! OLD="$2" NEW="$3" SRC="$PROBE" OUT="$mc" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$PROBE" "$mc" || ! bash -n "$mc"; then
+    fail=$((fail+1)); printf '  FAIL [mutation %s]: anchor not hit exactly once, mutant identical to the original, or it does not parse\n' "$1"; return 0
+  fi
+  printf '%s\n' "$4" > "$md/c.sh"
+  real=$(verdict "$md/c.sh")
+  mut=$( eval "$(sed -n '/^  _greplike=/p;/^  _quietfl=/p' "$mc")"; verdict "$md/c.sh" )
+  [[ $real == "$5" && $mut == "$6" ]] && red=1
+  if (( red )); then pass=$((pass+1)); echo "MUTATION-RED: $1"
+  else fail=$((fail+1)); printf '  FAIL [mutation %s not RED]: real=%s (want %s) mutant=%s (want %s)\n' "$1" "$real" "$5" "$mut" "$6"; fi
+}
+# 1. the long option --quiet no longer recognised -> `| grep --quiet` slips through as QUIET
+mutant quiet-longopt-dropped '|--quiet)' ')' 'cat f | grep --quiet x' FIRE QUIET
+# 2. zgrep dropped from the grep family -> `| zgrep -q` slips through
+mutant zgrep-dropped '|zgrep|' '|' 'zcat x.gz | zgrep -q Foo' FIRE QUIET
+# 3. the `command` prefix no longer allowed -> `| command grep -q` slips through
+mutant command-prefix-dropped '(command[[:space:]]+)?' '' 'go doc ./p | command grep -q Foo' FIRE QUIET
+
 echo "probe-self gate selftest: $pass ok, $fail failed"
 (( fail == 0 )) || exit 1
