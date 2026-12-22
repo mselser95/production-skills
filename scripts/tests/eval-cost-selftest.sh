@@ -296,7 +296,7 @@ STUB
 X="$(mkg c1)"; cp "$tmp/hold-run.sh" "$X/run.sh"
 rm -f "$tmp/hold.up" "$tmp/hold.go"
 ( eb "$X" c1a.jsonl 50 HOLD_UP="$tmp/hold.up" HOLD_GO="$tmp/hold.go" >"$tmp/c1a.log" 2>&1 ) & c1pid=$!
-for _ in $(seq 1 100); do [[ -e "$tmp/hold.up" ]] && break; sleep 0.1; done
+for _ in $(seq 1 100); do [[ -e "$tmp/hold.up" ]] && break; kill -0 "$c1pid" 2>/dev/null || break; sleep 0.1; done
 out="$(eb "$X" c1b.jsonl 50 HOLD_UP="$tmp/hold.up2" HOLD_GO="$tmp/hold.go")"
 [[ "$out" == *"spend ledger lock"*"held"* && ! -e "$tmp/hold.up2" ]] && pass "ledger: a second concurrent run on one prereg is REFUSED (no model call, run.sh never started)" || fail "ledger concurrent second run" "$out"
 touch "$tmp/hold.go"; wait "$c1pid"
@@ -305,7 +305,7 @@ mutate "$E/lib/ledger.py" 'raise Bad("another run of this preregistration holds 
 X="$(mkg c2)"; cp "$tmp/hold-run.sh" "$X/run.sh"; cp "$tmp/hm6.py" "$X/lib/ledger.py"
 rm -f "$tmp/hold.up" "$tmp/hold.up2" "$tmp/hold.go"
 ( eb "$X" c2a.jsonl 50 HOLD_UP="$tmp/hold.up" HOLD_GO="$tmp/hold.go" >/dev/null 2>&1 ) & c2pid=$!
-for _ in $(seq 1 100); do [[ -e "$tmp/hold.up" ]] && break; sleep 0.1; done
+for _ in $(seq 1 100); do [[ -e "$tmp/hold.up" ]] && break; kill -0 "$c2pid" 2>/dev/null || break; sleep 0.1; done
 touch "$tmp/hold.go2"   # the mutant second run must not wait out the stub's 20 s poll: its release file exists up front
 out="$(eb "$X" c2b.jsonl 1000 HOLD_UP="$tmp/hold.up2" HOLD_GO="$tmp/hold.go2")"; touch "$tmp/hold.go"; wait "$c2pid"
 [[ -e "$tmp/hold.up2" ]] && pass "MUT:no-lock lets the second concurrent run start (the concurrency case is RED on it)" || fail "MUT:no-lock still refused" "$out"
@@ -340,9 +340,11 @@ for _ in $(seq 1 200); do [[ -e "$ORPH_DIR/go" ]] && break; sleep 0.1; done
 STUB
 orphan_case() { # <name> <ext-ab.sh to use> -> prints the exit code of `ledger.py verify` for the dead holder's token (2 = refused)
   local X O; X="$(mkg "$1" "$2")"; cp "$tmp/orph-run.sh" "$X/run.sh"; O="$tmp/orph-$1"; mkdir -p "$O"; rm -f "$O"/*
-  ( eb "$X" "o-$1.jsonl" 50 ORPH_DIR="$O" >"$O/log" 2>&1 ) &
-  for _ in $(seq 1 100); do [[ -s "$O/child" ]] && break; sleep 0.1; done
-  kill -9 "$(cat "$O/holder")" 2>/dev/null; sleep 0.3
+  ( eb "$X" "o-$1.jsonl" 50 ORPH_DIR="$O" >"$O/log" 2>&1 ) & local opid=$!
+  for _ in $(seq 1 100); do [[ -s "$O/child" ]] && break; kill -0 "$opid" 2>/dev/null || break; sleep 0.1; done
+  kill -9 "$(cat "$O/holder")" 2>/dev/null
+  # await: the holder is dead (its flock released) before verify judges the token, up to 30s
+  for _ in $(seq 300); do kill -0 "$(cat "$O/holder")" 2>/dev/null || break; sleep 0.1; done
   python3 -I -B "$X/lib/ledger.py" verify "$(python3 -I -B "$X/lib/ledger.py" path "$X/prereg.yaml")" "$(cat "$O/token")" >/dev/null 2>&1; echo $? >"$O/rc"
   touch "$O/go"; kill "$(cat "$O/child")" 2>/dev/null; wait 2>/dev/null; cat "$O/rc"; }
 rc1="$(orphan_case o1 "$E/ext-ab.sh")"
