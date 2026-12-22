@@ -70,5 +70,41 @@ if [[ -f "$work/out/bypass-cases.tsv" ]]; then
   [[ -z "$stale_sha" ]] && ok || fail "the guard is not the one the known-bypass rows were recorded against (current sha256 $guard_sha; rows: $stale_sha): the ratchet rows must be RE-RECORDED against this guard (re-run the cases corpus, update column 3 of shell-diff-known-bypass.tsv, delete rows that no longer bypass)"
 else fail "the cases corpus wrote no bypass file"; fi
 
+# MUTATION CASES: the ratchet and sha_mismatch functions above are the gate's key rules. Each mutant is a COPY of one function's source
+# (cut from this file), planted with ONE change, in its own root ($work/m-<name>); the anchor must hit exactly once, the mutant must differ
+# from the original, and the copy must PARSE (bash -n): a mutant that does not parse is a FAIL, never RED. The real function and the mutant
+# are driven on the same input; the mutant must print EXACTLY <mut-want> and the real one EXACTLY <real-want>.
+# mutant <name> <function> <anchor> <replacement> <real-want> <mut-want> <args...>
+mutant() {
+  local name="$1" fn="$2" old="$3" new="$4" rwant="$5" mwant="$6" md="$work/m-$1" r m; shift 6
+  mkdir -p "$md"
+  awk -v f="$fn" '$0 ~ "^"f"\\(\\) \\{" {p=1; one=($0 ~ /}$/)} p {print} p && (one || /^}/) {exit}' "${BASH_SOURCE[0]}" > "$md/real.sh"
+  if ! OLD="$old" NEW="$new" SRC="$md/real.sh" OUT="$md/mut.sh" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1 or os.environ["NEW"]==o: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))'; then
+    fail "mutation $name: anchor not found exactly once (or the mutant equals the original)"; return 0
+  fi
+  if ! bash -n "$md/real.sh" || ! bash -n "$md/mut.sh"; then fail "mutation $name: a copy does not parse"; return 0; fi
+  r="$(bash -c '. "$0"; '"$fn"' "$@"' "$md/real.sh" "$@" 2>&1)"
+  m="$(bash -c '. "$0"; '"$fn"' "$@"' "$md/mut.sh" "$@" 2>&1)"
+  local red=0
+  if [[ "$r" == "$rwant" && "$m" == "$mwant" ]]; then red=1; fi
+  if (( red )); then ok; echo "MUTATION-RED: $name"
+  else fail "mutation $name not RED: real='$r' want '$rwant'; mutant='$m' want '$mwant'"; fi
+}
+# 1. the STALE half of the ratchet dropped -> a known-bypass row the guard fixed is no longer reported (the list stops being a ratchet)
+lt="<" # `<` kept out of the source text so the mutation strings below carry no literal process substitution (tmp-hygiene)
+mutant stale-half-dropped ratchet "comm -13 ${lt}(printf '%s\n' \"\$1\" | grep . | sort -u) ${lt}(printf '%s\n' \"\$2\" | grep . | sort -u) | sed 's/^/STALE /' | tr '\t' ' '" "true" \
+  "STALE X2 zsh" "" "$(printf 'X1\tbash\n')" "$(printf 'X1\tbash\nX2\tzsh\n')"
+# 2. the NEW half compares the intersection instead of the difference -> a new bypass is hidden and a clean row is called new
+mutant new-half-inverted ratchet "comm -23" "comm -12" \
+  "NEW X9 dash" "NEW X1 bash" "$(printf 'X1\tbash\nX9\tdash\n')" "$(printf 'X1\tbash\n')"
+# 3. the sha comparison inverted -> rows recorded against THIS guard are reported stale and another guard's are accepted
+printf 'X1\tbash\tAAA\treason\nX2\tzsh\tBBB\treason\n' > "$work/m-sha.tsv"
+mutant sha-compare-inverted sha_mismatch '$3 != g' '$3 == g' \
+  "X2/zsh " "X1/bash " "$work/m-sha.tsv" AAA
+
 if [[ "$failures" -ne 0 ]]; then echo "shell-diff-cases-selftest: FAIL -- ${failures} assertion(s) failed" >&2; exit 1; fi
 echo "shell-diff-cases-selftest: PASS -- ${CASES} case(s): 3 shells present, ratchet selftest, cases corpus vs known bypasses"

@@ -7,8 +7,8 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: 10627848f8749ceff85c5a2f82efb31e0e5efe9a74105c94f9ccccb769ad2e1e
-short: 10627848f874
+digest: a1a5f871c912235309b4e24b051a24ae45b348b042a989fdded5d440c870bc34
+short: a1a5f871c912
 files: 66
 per_file:
   benchmarks/load/loadgen.go: 4cf5d2a010c986c1397a000b57d5f67ec123895b1561bb858355224d64307856
@@ -60,7 +60,7 @@ per_file:
   scripts/tests/observability-provenance-selftest.sh: daf3d18c3cd9fcb278df6f6c2c4c3a047d4574460532c7619b9ccf311a40e43f
   scripts/tests/probe-false-fail-selftest.sh: e29d3fe8d2aa2f55b22340f2920915e7712d04378a6a9448c026a758b30a871c
   scripts/tests/probe-self-gate-selftest.sh: cee9417e48c2d910a054ca37574cc95debc2c3c52dc29e0c312aa93f9ae415c9
-  scripts/tests/probe-selftests-skip-selftest.sh: cee5f1c38345cf72e62dc49ceeeb356932fde832b42f1c37079591d754d936f8
+  scripts/tests/probe-selftests-skip-selftest.sh: 31d1754ee494bd45ab103d862b98e57fd3c636498103e21a017487d1105ebe9b
   scripts/tests/reproducible-build-check-selftest.sh: a231819a6d097f77a727c89023d8095bf73d7752084a446a8f97287069ce4509
   scripts/tests/retry-selftest.sh: be8d6ca86f42d4753d2421fe0518da79b69fb5474721fc62a806a7d0a24315a6
   scripts/tests/sbom-ordering-selftest.sh: ba2b9674da568a1a23666750cf2332042f444451bb8480059e6a26833db6fae9

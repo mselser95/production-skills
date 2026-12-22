@@ -244,7 +244,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `mongo-a-selftest.sh` | 510 |
 | `mongo-b-selftest.sh` | 454 |
 | `shell-diff-selftest.sh` | 7 |
-| `shell-diff-cases-selftest.sh` | 13 |
+| `shell-diff-cases-selftest.sh` | 16 |
 | `guard-latency-selftest.sh` | 4 |
 | `guard-metamorphic-selftest.sh` | 156 |
 | `secret-recall-bench-selftest.sh` | 18 |
