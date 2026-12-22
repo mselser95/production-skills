@@ -191,6 +191,7 @@ realhome="$tmp/realhome"; mkdir -p "$realhome"
 # under test, install.sh (real, or the given fake), fake adapters; every other top-level entry is a symlink to the repo
 mktree() { local t="$tmp/t.$1"; mkdir -p "$t/scripts" "$t/benchmarks/eval/hosts"
   cp "$smoke" "$t/scripts/host-live-smoke.sh"; cp "$fakehosts"/*.sh "$t/benchmarks/eval/hosts/"
+  mkdir -p "$t/scripts/tests/lib"; cp "$here/scripts/tests/lib/mutant.sh" "$t/scripts/tests/lib/mutant.sh"   # the one install.sh mirror whose SOURCE side lives under scripts/ (p774): without it the real install refuses
   if [[ -n "${2:-}" ]]; then cp "$2" "$t/install.sh"; else cp "$here/install.sh" "$t/install.sh"; fi
   for e in "$here"/*; do case "$(basename "$e")" in scripts|benchmarks|install.sh) ;; *) cp -R "$e" "$t/" ;; esac; done; }
 cat > "$tmp/badinstall.sh" <<'EOS'
@@ -359,6 +360,7 @@ for h in claude codex; do adapt $h bad --smoke-dispatch; [[ -s "$adir/$h-bad/std
 # run off macOS, so `uname` answers Darwin and `sandbox-exec` just execs its command: the same no-sandbox path the adapter cases use, said plainly.
 et="$tmp/t.real"; mkdir -p "$et/scripts" "$et/benchmarks"; cp "$smoke" "$et/scripts/host-live-smoke.sh"; cp -R "$here/benchmarks/eval" "$et/benchmarks/eval"; cp "$here/install.sh" "$et/install.sh"
 for e in "$here"/*; do case "$(basename "$e")" in scripts|benchmarks|install.sh) ;; *) cp -R "$e" "$et/" ;; esac; done
+mkdir -p "$et/scripts/tests/lib"; cp "$here/scripts/tests/lib/mutant.sh" "$et/scripts/tests/lib/mutant.sh"   # same install.sh mirror as in mktree (p774)
 tpl="$tmp/e2e.tpl"; mkdir -p "$tpl"
 cat > "$tpl/uname" <<'EOS'
 #!/bin/sh

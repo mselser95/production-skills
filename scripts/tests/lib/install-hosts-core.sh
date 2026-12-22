@@ -126,7 +126,7 @@ newhomes() { n=$((n+1)); H="$T/h$n"; HM="$H/home"; CL="$H/claude"; CX="$H/codex"
 run() { local sc="$1"; shift
   case " $* " in *" --verify "*|*" --diff "*) ;; *) installs=$((installs+1)) ;; esac
   env HOME="$HM" CLAUDE_CONFIG_DIR="$CL" CODEX_HOME="$CX" bash "$sc" "$@" >"$T/out" 2>"$T/err"; RC=$?; }
-norm() { sed -e "s|$H|<H>|g" "$1"; } # normalise only the temp path
+norm() { sed -e "s|$H|<H>|g" -e 's/^source consistency: [0-9][0-9]* mirrored/source consistency: N mirrored/' "$1"; } # normalise the temp path and the mirror COUNT (the baseline installer is frozen at 17 rows; install.sh grows one per vendored mirror)
 listing() { ( cd "$1" && find . | sort ); }
 # modes: permission bits per file, via python (stat -f is BSD-only: GNU stat -f prints filesystem counters).
 modes() { python3 -I -c 'import os,sys
