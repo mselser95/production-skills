@@ -7,8 +7,8 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: d0b00f1251114ee192a7c78faa35fe273506752bab571e87a8468f18e0724371
-short: d0b00f125111
+digest: 660b84256315435485266dbbe25021c778a16f514a6724fb3a46c3a9ffbe8da3
+short: 660b84256315
 files: 67
 per_file:
   benchmarks/load/loadgen.go: 4cf5d2a010c986c1397a000b57d5f67ec123895b1561bb858355224d64307856
@@ -55,11 +55,11 @@ per_file:
   scripts/tests/gate-run-selftest.sh: 3af082be98fc68ad45a6c43ac4d7e45a1d84d7595eb387bffbc5c048f40b65c7
   scripts/tests/image-pinned-fitness-selftest.sh: 7df9711d7cc76b3e022ecdf6bf397f29422e92ae9637d566ad01ff47fdb01897
   scripts/tests/kill-durability-state-selftest.sh: 1b7e76d14713cafddeaf627fcd9da2bc0ccb07c5617d42ed5d9bc8676ba695ba
-  scripts/tests/lib/mutant.sh: ad0919a434ac1068bd52eab474b5b47b73d4089270069202304b56cb20bc1a81
+  scripts/tests/lib/mutant.sh: 2794d3ab854cc908ba80adebad9e3d9ab83b06ef2c00ccad11948339c02fab02
   scripts/tests/load-rows-selftest.sh: c4e7ec467d8763e99a0d45d6e094736bb3ba9cd3203427ba23dd5701468d74c3
   scripts/tests/non-vacuity-selftest.sh: 118acc5f181b1416c3e3f0b37f04689201b5b0a3cd0e289553aa33734239677d
   scripts/tests/observability-provenance-selftest.sh: b091685a1bda08f8055d5736f5acf32d3d190da1d3b93a3f1370b0f0d1bf9bc5
-  scripts/tests/probe-false-fail-selftest.sh: e29d3fe8d2aa2f55b22340f2920915e7712d04378a6a9448c026a758b30a871c
+  scripts/tests/probe-false-fail-selftest.sh: aba87a2cf9e92e8df2ce13424b728408d39943ff9039c2e9d2ece3f9b9aff319
   scripts/tests/probe-self-gate-selftest.sh: 3d33cbbed11d2b5d232e98fb5e543a2d7de2a47ac8adb8d7f53c3eacec478578
   scripts/tests/probe-selftests-skip-selftest.sh: 31d1754ee494bd45ab103d862b98e57fd3c636498103e21a017487d1105ebe9b
   scripts/tests/reproducible-build-check-selftest.sh: a231819a6d097f77a727c89023d8095bf73d7752084a446a8f97287069ce4509

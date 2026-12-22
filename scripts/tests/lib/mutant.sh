@@ -20,6 +20,7 @@ mutant_parses() {
        case "$first" in '#!'*python*) kind=py ;; '#!'*bash* | '#!'*/sh*) kind='sh' ;; esac ;;
   esac
   case "$kind" in
+    # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
     sh) msg="$(bash -n "$f" 2>&1)" ;;
     py) msg="$(python3 -I -B -c 'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")' "$f" 2>&1)" ;;
     go) command -v gofmt >/dev/null || { echo "mutant_parses: gofmt missing" >&2; return 2; }; msg="$(gofmt -e "$f" 2>&1 >/dev/null)" ;;

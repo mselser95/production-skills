@@ -766,6 +766,28 @@ check "wiring: ratification rows call registry_cite" 1 "$(grep -c '^  registry_c
 check "wiring: operational-determinism calls revision_stamp_kind" 1 "$(grep -c 'stampable=\$(revision_stamp_kind)' "$PROBE")"
 check "wiring: slog rows are gated by imports_pkg, not a bare grep" 1 "$(grep -c "^if imports_pkg 'log/slog'; then" "$PROBE")"
 
+# ============================ 4. mutation proofs (p773) ======================
+# A planted change to a lifted probe function must turn the case that guards it RED. Each mutant is ONE copy of the lifted function
+# (insert-only), parsed by mut_make, and mut_expect asserts the EXACT degraded outcome, so a crashing or neutered mutant FAILs here.
+. "$(pwd)/scripts/tests/lib/mutant.sh" && mut_init || { echo "probe-false-fail selftest: cannot load the mutant helper" >&2; exit 2; }
+trap 'mut_cleanup; rm -rf "$TMP"' EXIT
+# shellcheck disable=SC1090  # the mutant is lifted at runtime
+mrun() { local m="$1"; shift; ( . "$m"; "$@" ); }   # <mutant-file> <cmd...>: the mutant function replaces the lifted one in a subshell
+mcase() { CASES=$((CASES+1)); if "$@"; then printf '  ok   mutant killed: %s\n' "$2"; else printf '  FAIL mutant not killed: %s\n' "$2"; FAILED=$((FAILED+1)); fi; }
+mstamp() { ( cd "$1" && mrun "$2" revision_stamp_kind ); }
+# M1: revision_stamp_kind calls everything a stamp -> the "-s -w alone is NOT a stamp" negative fixture goes wrong
+if mut_make "$TMP/stamp.sh" "$TMP/mut-stamp1.sh" '  local _df=() _f' $'  echo ldflags; return 0\n  local _df=() _f'; then
+  mcase mut_expect "revision_stamp_kind: -s -w alone counted as a stamp" 0 "ldflags" -- mstamp "$TMP/st-strip" "$TMP/mut-stamp1.sh"
+else CASES=$((CASES+1)); FAILED=$((FAILED+1)); echo "  FAIL mutant M1 refused by mut_make"; fi
+# M2: the -X regex can never match -> a ROOT Dockerfile with -X ...Commit=GIT_SHA falls back to the build-arg kind
+if mut_make "$TMP/stamp.sh" "$TMP/mut-stamp2.sh" '  if (( ${#_df[@]} > 0 )); then' $'  _xre=\'@@never@@\'\n  if (( ${#_df[@]} > 0 )); then'; then
+  mcase mut_expect "revision_stamp_kind: -X regex neutered" 0 "build-arg" -- mstamp "$TMP/st-root" "$TMP/mut-stamp2.sh"
+else CASES=$((CASES+1)); FAILED=$((FAILED+1)); echo "  FAIL mutant M2 refused by mut_make"; fi
+# M3: lane_row_verdict (the integration-real-lane row) forgets a red lane -> the row PASSes where it must FAIL
+if mut_make "$TMP/lanerow.sh" "$TMP/mut-lane.sh" '  if [[ -n "$red" ]]; then' $'  red=""\n  if [[ -n "$red" ]]; then'; then
+  mcase mut_expect "lane_row_verdict: a red lane no longer FAILs the integration-real-lane row" 0 "PASS" -- mrun "$TMP/mut-lane.sh" lane_row_verdict "" "pkg/x" "" 2 ""
+else CASES=$((CASES+1)); FAILED=$((FAILED+1)); echo "  FAIL mutant M3 refused by mut_make"; fi
+
 if [ "$CASES" -eq 0 ]; then echo "probe-false-fail selftest: ZERO cases ran" >&2; exit 2; fi
 if [ "$FAILED" -ne 0 ]; then echo "probe-false-fail selftest: $FAILED of $CASES case(s) FAILED" >&2; exit 1; fi
 echo "probe-false-fail selftest: $CASES cases passed"

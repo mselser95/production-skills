@@ -6,6 +6,7 @@
 # The 6th (required when the 5th is > 0) is the CODE HASH: 12 hex of sha256 over the sorted sha256s of every code-line hit's trimmed text; a code call swapped for another at the same count changes it (RED "code lines changed"), a pure move of a line does not. Re-pin with `scripts/pinned-tool-lint.sh --counts` after reviewing the change.
 Makefile	shellcheck	presence probe of the lint target: scripts/lint-parallel.sh keys every cached verdict by the shellcheck version, so a different version is never a stale verdict; the CI pin (0.10.0) is not installable on a dev machine (follow-up: pin it locally)	13	2	8e047ac46b48
 scripts/lint-parallel.sh	shellcheck	the linter itself: its cache key includes `shellcheck --version`, so verdicts never cross versions; lint-parallel-selftest puts a FAKE shellcheck first on PATH by design	41	12	1f9f3df19443
+scripts/tests/go-unit-root-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
 scripts/tests/lint-parallel-selftest.sh	shellcheck	the fake shellcheck on PATH is the fixture of this suite; real-shellcheck cases SKIP when absent and compare real-vs-recipe verdicts of the same binary	55	39	eb1d9cc59399
 scripts/doctor.sh	shellcheck	diagnostic: reports the installed shellcheck version against the pin, it never lints with it	5	2	24dc26940138
 scripts/doctor.sh	actionlint	diagnostic: compares the installed actionlint with the CI pin and prints the install hint	9	6	b53f580e7050
@@ -57,7 +58,7 @@ _shared/probes/integration-lane-selftest.sh	shellcheck	mentioned only in a comme
 _shared/probes/lib/shard-selftest-core.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	5	0
 _shared/probes/load-rows-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	2	0
 _shared/probes/observability-provenance-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	17	0
-_shared/probes/probe-false-fail-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	3	0
+_shared/probes/probe-false-fail-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	4	0
 _shared/probes/probe-wiring-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
 _shared/probes/probe-wiring.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
 _shared/probes/replay-corpus-shape-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	6	0
