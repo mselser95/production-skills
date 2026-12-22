@@ -21,4 +21,11 @@ scripts/tests/web-e2e-selftest.sh	node	answers node -p process.versions.node, wh
 scripts/tests/stub-contract-selftest.sh	gh	the probe's own fixtures: stubs that cannot fail ARE the subject of the case
 scripts/tests/stub-contract-selftest.sh	docker	the probe's own fixtures: stubs that cannot fail ARE the subject of the case
 scripts/tests/stub-contract-selftest.sh	node	the probe's own fixtures: stubs that cannot fail ARE the subject of the case
-benchmarks/eval/selftest.d/g29.sh	claude	g29 asserts only the success path of 'claude --version' (provenance.py reads stdout when rc==0 and the calls file); the fake always exits 0 by design and no case in g29 depends on a failing CLI
+benchmarks/eval/corpus/prod-new/_lib/newcheck-selftest.sh	go	prints the TMPDIR it was handed; the case asserts that printed value, never go's exit
+scripts/tests/artifact-secret-scan-caps-selftest.sh	gitleaks	a hung gitleaks (sleeps past the cap) answers version and then never returns; the verdict is the cap's own exit 2, never gitleaks's
+scripts/tests/pinned-tool-lint-selftest.sh	gitleaks	a gitleaks that prints no version at all; the case is the pin helper's handling of an empty version, not a verdict from the tool
+scripts/tests/pinned-tool-lint-selftest.sh	python3	case-table stub; the failing body (exit 1) is injected through pystub's argument, the success body (exit 0 / no output) is the sibling case
+scripts/tests/pipeline-status-selftest.sh	docker	echoes its last argument (the image ref); the case asserts prepull-pinned-images' output, a failing docker is not under test
+scripts/tests/run-prereg-selftest.sh	claude	canned answer stub: the verdict is the PASS/FAIL row it prints from STUB_TABLE, never its exit
+scripts/tests/tmpname-symlink-selftest.sh	shellcheck	presence-only shim with a version banner: the code under test asks whether shellcheck is installed, not what it reports
+scripts/tests/tmpname-symlink-selftest.sh	gh	a hung gh (sleeps 3): the case is the caller's TERM handling and scratch cleanup, never gh's exit

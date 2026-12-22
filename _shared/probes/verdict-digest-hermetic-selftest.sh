@@ -44,7 +44,7 @@ VD_TMPDIR="$tmp/vdt-clean" "$py" -I "$vd" "$hook" x >/dev/null 2>&1
 [[ -z "$(ls -A "$tmp/vdt-clean")" ]] && ok "a clean run leaves no vd.* scratch dir" || fail "a clean run leaked a scratch dir"
 VD_TMPDIR="$tmp/vdt-crash" PATH="$nogit" "$py" -I "$vd" "$hook" x >/dev/null 2>&1; rc=$?
 [[ $rc -ne 0 && -z "$(ls -A "$tmp/vdt-crash")" ]] && ok "a crash (git missing from PATH, rc=$rc) leaves no scratch dir" || fail "a crash leaked a scratch dir or did not crash (rc=$rc)"
-printf '#!/bin/sh\nsleep 30\n' > "$nogit/git"; chmod +x "$nogit/git"
+printf '#!/bin/sh\nsleep 30\nexit 1\n' > "$nogit/git"; chmod +x "$nogit/git"
 VD_TMPDIR="$tmp/vdt-term" PATH="$nogit:/usr/bin:/bin" "$py" -I "$vd" "$hook" x >/dev/null 2>&1 & vpid=$!
 for _ in $(seq 1 50); do [[ -n "$(ls -A "$tmp/vdt-term")" ]] && break; sleep 0.1; done
 seen=$(ls -A "$tmp/vdt-term"); kill -TERM "$vpid" 2>/dev/null; wait "$vpid" 2>/dev/null; rc=$?
