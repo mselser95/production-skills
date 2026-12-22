@@ -41,6 +41,57 @@ for p in "${pats[@]}"; do
   if (( i % 2 == PART - 1 )); then f="$(git ls-files | grep -m1 -E "$p")"; [[ -n "$f" ]] && files+=("$f"); fi
   i=$((i + 1))
 done
+[[ -n "${BLINDP_PICK:-}" ]] && files=("${files[$BLINDP_PICK]}")   # TEST ONLY (p729): the nested mutation runs sample the one edit they are killed by
+# MUTATION CASES (p729): the selection rules of the guard are what this property gates. Each mutant is ONE planted change in its OWN copy of the guard, staged INSIDE its own
+# fresh root (<tmp>/m-<name>.XXXXXX); the anchor must hit EXACTLY once, the copy must PARSE (bash -n), and a nested run of this property over it (GUARD=<copy>) must print EXACTLY
+# the degraded outcome: rc 1, the property case FAILing with actual=no, the broken file named, "2 cases, 2 failed" (BLINDP_PICK=<k> samples the one edit that kills it: the cheap run).
+# TEST ONLY: BLINDP_PICK=<k> samples only file k of the part, SELFTEST_MUTATIONS_ONLY=1 runs just this block. The nested run has GUARD set, so it skips this block. MUTANT_SET picks the mutants of this part.
+mfails=0
+# shellcheck disable=SC2016  # anchors are program text, not expansions
+if [[ -z "${GUARD:-}" ]]; then
+  mutant() { # name old new -> RED iff the nested property run over the mutated guard fails exactly as degraded
+    local md out rc want red=0
+    md="$(mktemp -d "$T/m-$1.XXXXXX")" || return 1
+    if ! OLD="$2" NEW="$3" SRC="$guard" OUT="$md/guard.sh" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(1)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))'; then echo "  FAIL [mutation $1 not RED]: the anchor did not hit exactly once" >&2; mfails=$((mfails + 1)); return 0; fi
+    if cmp -s "$guard" "$md/guard.sh"; then echo "  FAIL [mutation $1 not RED]: the mutant is identical to the gate (a neuter)" >&2; mfails=$((mfails + 1)); return 0; fi
+    if ! bash -n "$md/guard.sh" 2>/dev/null; then echo "  FAIL [mutation $1 not RED]: the mutant does not parse (a crash)" >&2; mfails=$((mfails + 1)); return 0; fi
+    out="$(TMPDIR="$md" GUARD="$md/guard.sh" BLINDP_PICK="$mpick" PART="$PART" bash "$root/scripts/tests/prepush-blind-property-selftest.sh" 2>&1)"; rc=$?
+    want="$(printf '  FAIL %-84s expected=%s actual=%s' "property: old selection is a subset of the new one over 1 sampled single-file edits (part $PART)" yes no)"
+    if [[ "$rc" == 1 && "$out" == *"$want"* && "$out" == *"  property broken for "* && "$out" == *"2 cases, 2 failed"* ]]; then red=1; fi
+    CASES=$((CASES + 1))   # a mutant is a case of the summary line (the crash and neuter runs live in subshells and add none)
+    if (( red )); then echo "MUTATION-RED: $1"; else echo "  FAIL [mutation $1 not RED]: rc=$rc want 1; out='${out:0:300}'" >&2; mfails=$((mfails + 1)); fi
+  }
+  # GUARD PROOF (p729): every mutant is also run as a CRASH (a syntax error planted on its own executable line) and as a NEUTER (replacement == original); neither may print MUTATION-RED,
+  # each must be refused with this case's own FAIL line. Both runs are in command substitutions, so their refusals are consumed here and never counted as the suite's own failures.
+  mcase() { # same arguments as mutant
+    local o
+    mutant "$@"
+    o="$(mutant "$1" "$2" "$3"$'\n    @@@ ( syntax error' 2>&1)"
+    [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]] || { echo "FAIL [mutation $1]: the CRASH proof was not refused: ${o:0:200}" >&2; mfails=$((mfails + 1)); }
+    o="$(mutant "$1" "$2" "$2" 2>&1)"
+    [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]] || { echo "FAIL [mutation $1]: the NEUTER proof was not refused: ${o:0:200}" >&2; mfails=$((mfails + 1)); }
+  }
+  # the candidate list and the suite list are emptied: a macOS awk cannot take a multi-line -v, so the sample's subset test is only decisive over an EMPTY new selection; every mutant empties it
+  if [[ "${MUTANT_SET:-1}" == 1 ]]; then
+    mpick=1   # part 1: _shared/probes/<first> (its old selection is its probe row)
+    # 1. the plan prints no selected suite (the select line's source is /dev/null) -> the new selection is empty, the old one is not
+    mcase plan-selects-nothing '>> "$T/plan.out"; done < "$T/suites.run"' '>> "$T/plan.out"; done < /dev/null'
+    # 2. the candidate list emptied right after it is assembled (rows, blind suites, changed selftests) -> nothing is selected
+    mcase candidates-dropped '> "$T/cand.u"' '> "$T/cand.u"'$'\n'"  : > \"\$T/cand.u\""
+  else
+    mpick=0   # part 2: scripts/tests/<first>-selftest.sh (it selects itself)
+    # 3. the suite list emptied before the plan reads it -> the plan selects no suite
+    mcase suite-list-emptied 'nsuites=$(wc -l < "$T/suites.run" | tr -d '"' '"')' 'nsuites=$(wc -l < "$T/suites.run" | tr -d '"' '"')'$'\n'"  : > \"\$T/suites.run\"; nsuites=0"
+    # 4. the candidate list emptied (as in 2, on the selftest edit of this part)
+    mcase candidates-dropped '> "$T/cand.u"' '> "$T/cand.u"'$'\n'"  : > \"\$T/cand.u\""
+  fi
+  if [[ -n "${SELFTEST_MUTATIONS_ONLY:-}" ]]; then printf 'mutation cases: %s failed\n' "$mfails"; [[ "$mfails" == 0 ]]; exit; fi
+fi
+FAILED=$((FAILED + mfails))
 PROP=yes; NP=0
 for f in "${files[@]}"; do
   NP=$((NP + 1))

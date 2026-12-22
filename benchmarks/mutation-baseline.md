@@ -85,7 +85,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `pipeline-status-selftest.sh` | 53 |
 | `policy-coverage-selftest.sh` | 10 |
 | `prepush-budget-selftest.sh` | 27 |
-| `prepush-checkfast-selection-selftest.sh` | 38 |
+| `prepush-checkfast-selection-selftest.sh` | 41 |
 | `stub-contract-selftest.sh` | 18 |
 | `clock-verdict-selftest.sh` | 69 |
 | `suite-stamp-selftest.sh` | 15 |
@@ -95,8 +95,8 @@ master CI evidence (per-shard results.tsv) when it does.
 | `prepush-guard-selftest.sh` | 106 |
 | `pinned-tool-lint-selftest.sh` | 206 |
 | `prepush-blind-suite-selftest.sh` | 2 |
-| `prepush-blind-property-selftest.sh` | 2 |
-| `prepush-blind-property2-selftest.sh` | 2 |
+| `prepush-blind-property-selftest.sh` | 4 |
+| `prepush-blind-property2-selftest.sh` | 4 |
 | `prepush-summary-selftest.sh` | 18 |
 | `prepull-pinned-images-selftest.sh` | 13 |
 | `pull-pinned-image-selftest.sh` | 20 |

@@ -52,6 +52,53 @@ mkdir -p notes; echo x > notes/n.md
 git add -A && git commit -q -m base || exit 2
 base=$(git rev-parse HEAD)
 
+# MUTATION CASES (p729): the guard's three ways of selecting a check-fast gate are what this suite gates: the `@gate` rows, the dedicated skill-weight block, the rules-current block derived from docs/RULES.md.
+# Each mutant is ONE planted change in its OWN copy of the guard, staged INSIDE its own fresh root (<tmp>/m-<name>.XXXXXX) and run over THE SAME fixture repo built above (built once): the anchor must
+# hit EXACTLY once, the copy must PARSE (bash -n), and for one path the real guard and the mutant must print EXACTLY the expected job lines and rc 0 (the real list minus the dropped jobs).
+# A crash is not RED, a neuter is not RED. TEST ONLY: SELFTEST_MUTATIONS_ONLY=1 runs just this block (after the fixture build).
+mfails=0
+# shellcheck disable=SC2016  # anchors are program text, not expansions
+if [[ -z "${GUARD:-}" ]]; then
+  mutant() { # name anchor replacement path drop-regex -> RED iff the mutated guard selects exactly the real jobs minus the dropped ones
+    local md r m mo rc want red=0 gs="$root/scripts/prepush-guard.sh"
+    md="$(mktemp -d "$T/m-$1.XXXXXX")" || return 1
+    if ! OLD="$2" NEW="$3" SRC="$gs" OUT="$md/guard.sh" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(1)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))'; then echo "  FAIL [mutation $1 not RED]: the anchor did not hit exactly once" >&2; mfails=$((mfails + 1)); return 0; fi
+    if cmp -s "$gs" "$md/guard.sh"; then echo "  FAIL [mutation $1 not RED]: the mutant is identical to the gate (a neuter)" >&2; mfails=$((mfails + 1)); return 0; fi
+    if ! bash -n "$md/guard.sh" 2>/dev/null; then echo "  FAIL [mutation $1 not RED]: the mutant does not parse (a crash)" >&2; mfails=$((mfails + 1)); return 0; fi
+    mkdir -p "$(dirname "$4")"; echo "# change $RANDOM" >> "$4"; git add -A; git commit -q -m "mutant touch $4" || { echo "  FAIL [mutation $1 not RED]: cannot commit the probe change" >&2; mfails=$((mfails + 1)); return 0; }
+    r="$(bash scripts/prepush-guard.sh --base "$base" --head HEAD --plan 2>>"$T/err" | grep -F $'select\tjob\t' | cut -f3 | tr '\n' ' ')"
+    mo="$(bash "$md/guard.sh" --base "$base" --head HEAD --plan 2>>"$T/err")"; rc=$?
+    m="$(grep -F $'select\tjob\t' <<<"$mo" | cut -f3 | tr '\n' ' ')"
+    git reset -q --hard "$base"
+    want="$(tr ' ' '\n' <<<"$r" | grep -vE -- "$5" | grep -v '^$' | tr '\n' ' ')"
+    if [[ "$rc" == 0 && "$r" != "$want" && -n "$want" && "$m" == "$want" ]]; then red=1; fi
+    CASES=$((CASES + 1))   # a mutant is a case of the summary line (the crash and neuter runs live in subshells and add none)
+    if (( red )); then echo "MUTATION-RED: $1"; else echo "  FAIL [mutation $1 not RED]: rc=$rc want 0; real='$r' mutant='$m' want '$want'" >&2; mfails=$((mfails + 1)); fi
+  }
+  # GUARD PROOF (p729): every mutant is also run as a CRASH (a syntax error planted on its own executable line) and as a NEUTER (replacement == original); neither may print MUTATION-RED, each must be refused
+  # with this case's own FAIL line. Both runs are in command substitutions, so their refusals are consumed here and never counted as the suite's own failures.
+  mcase() { # same arguments as mutant
+    local o
+    mutant "$@"
+    o="$(mutant "$1" "$2" "$3"$'\n    @@@ ( syntax error' "${@:4}" 2>&1)"
+    [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]] || { echo "FAIL [mutation $1]: the CRASH proof was not refused: ${o:0:200}" >&2; mfails=$((mfails + 1)); }
+    o="$(mutant "$1" "$2" "$2" "${@:4}" 2>&1)"
+    [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]] || { echo "FAIL [mutation $1]: the NEUTER proof was not refused: ${o:0:200}" >&2; mfails=$((mfails + 1)); }
+  }
+  # 1. the `@gate` rows select nothing (the row's job is never raised) -> a card change selects no gate of check-fast (the 2026-12-14 fault)
+  mcase gate-rows-select-nothing '    job "gate-$gid" "$gcmd"' '    continue' prod-architect/references/x.md '^gate-'
+  # 2. the dedicated skill-weight block raises no job -> a reference file no longer selects skill-weight
+  mcase skill-weight-not-raised "job skill-weight 'bash _shared/probes/skill-weight.sh'" ':' prod-architect/references/x.md '^skill-weight$'
+  # 3. the rules-current block derived from docs/RULES.md raises no job -> a script a RULES.md row names no longer selects rules-current (dac97f86)
+  mcase rules-current-not-raised "job gate-rules-current 'python3 -I -B scripts/rules-check.py'" ':' scripts/suite-inputs-check.sh '^gate-rules-current$'
+  if [[ -n "${SELFTEST_MUTATIONS_ONLY:-}" ]]; then printf 'mutation cases: %s failed\n' "$mfails"; [[ "$mfails" == 0 ]]; exit; fi
+fi
+FAILED=$((FAILED + mfails))
+
 # plan_jobs <path>...: commit a change to each path, the job names the plan selects (space-joined, framed by spaces)
 plan_jobs() {
   local p; for p in "$@"; do mkdir -p "$(dirname "$p")"; echo "# change $RANDOM" >> "$p"; done
