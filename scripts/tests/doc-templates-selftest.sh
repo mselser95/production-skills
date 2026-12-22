@@ -220,7 +220,7 @@ open(sys.argv[2], "w").write(s.replace(sys.argv[3], sys.argv[4], 1))' "$chk" "$t
     return
   fi
   if python3 -I -B "$tmp/mut-$n.py" "$kind" "$@" >/dev/null 2>&1; then note ok; else note bad "neuter $n: red fixture still red (case vacuous)"; fi; }
-eval "$(declare -f neuter | sed '1s/^neuter/neuter_core/')"
+eval "neuter_core() $(declare -f neuter | tail -n +2)"
 neuter() { local ok0=$ok; neuter_core "$@"; if [ "$ok" -gt "$ok0" ]; then echo "MUTATION-RED: $1"; fi; }
 neuter placeholder 'PLACEHOLDER = re.compile(' 'PLACEHOLDER = re.compile(r"(?!x)x") if True else re.compile(' adr "$tmp/ph-adr/0001-use-x.md"
 neuter status 'if st not in STATUS:' 'if False:' adr "$tmp/adr-badstatus/0001-use-x.md"

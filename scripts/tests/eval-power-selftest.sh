@@ -77,7 +77,7 @@ cmp -s "$subject" "$tmp/mut-side.py" && { failed=$((failed + 1)); echo "FAIL mut
 chk_red() { local out; out="$(python3 -I -B "$3" --json "$2" 2>&1)"
   if printf '%s' "$out" | python3 -I -B -c "import json,sys;j=json.load(sys.stdin);sys.exit(0 if ($4) else 1)" 2>/dev/null
   then failed=$((failed + 1)); echo "FAIL $1: mutation stayed GREEN"; else ok=$((ok + 1)); echo "ok   $1"; fi; }
-eval "$(declare -f chk_red | sed '1s/^chk_red/chk_red_core/')"
+eval "chk_red_core() $(declare -f chk_red | tail -n +2)"
 chk_red() { local ok0=$ok; chk_red_core "$@"; if [[ $ok -gt $ok0 ]]; then echo "MUTATION-RED: $1"; fi; }
 chk_red "MUT pool-trees -> mixed-tree case RED" "$tmp/mixed.jsonl" "$tmp/mut-pool.py" "len(j['cells'])==2 and all(c['tree_changed'] and c['n']==200 for c in j['cells'])"
 chk_red "MUT one-sided -> symmetry case RED" "$tmp/known.jsonl" "$tmp/mut-side.py" "abs(j['sym_check'][0]-j['sym_check'][1])<1e-12"

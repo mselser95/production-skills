@@ -1784,7 +1784,7 @@ PY
 )
 n21=$(printf '%s\n' "$fail21" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail21" && (( n21 == 65 )); then
-  pass=$((pass+n21)); echo "  ok    p408h NAME+= assignments, ssh / scp / sftp / rsync local-program options, Windows shells, head-name folding: $n21 cases (12 mutation rows; 44 ask; 9 allow; p408i moved `ssh host grep -o foo f` to ask)"
+  pass=$((pass+n21)); echo "  ok    p408h NAME+= assignments, ssh / scp / sftp / rsync local-program options, Windows shells, head-name folding: $n21 cases (12 mutation rows; 44 ask; 9 allow; p408i moved 'ssh host grep -o foo f' to ask)"
 else bad=$((bad+1)); echo "  FAIL  p408h NAME+= assignments, ssh / scp / sftp / rsync local-program options, Windows shells, head-name folding ($n21 ok): $(printf '%s\n' "$fail21" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p408i: review of p408h. (1) scp `-D` (a local sftp-server program) asks like sftp's; (2) ssh / scp / sftp / rsync command lines are parsed WORD BY WORD to the end (only `--` stops): a short option letter outside the tool's

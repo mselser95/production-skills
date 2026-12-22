@@ -70,7 +70,7 @@ ok=0; bad=0; skipped=0
 pass() { ok=$((ok + 1)); echo "ok   $1"; }
 fail() { bad=$((bad + 1)); echo "FAIL $1${2:+ -- $2}"; }
 skip() { skipped=$((skipped + 1)); echo "SKIP $1 -- $2"; }
-eval "$(declare -f pass | sed '1s/^pass/pass_core/')"
+eval "pass_core() $(declare -f pass | tail -n +2)"
 pass() { pass_core "$@"; case "$1" in *mutant*|*mutation*) case "$1" in *RED*) echo "MUTATION-RED: ${1:0:90}";; esac;; esac; }
 
 # THE SUITE'S WRAPPER HEADROOM, ONE NAMED CONSTANT. A piece of the live tier is `pnpm --dir apps/gallery run e2e ...` = `tsc -p e2e/tsconfig.json && playwright test`; the runner's own limit (the config's globalTimeout, derived) starts counting only after

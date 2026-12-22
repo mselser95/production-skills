@@ -49,6 +49,7 @@ case_failrc()  { mkfix failrc;  rec "$T/failrc/r1" scripts/tests/sa-selftest.sh 
 for c in base runs green zero missing grow unmeas five notreal nofile failrc; do "case_$c" "$S"; check "case $c" 0 $?; done
 # the writer (p650): a baseline of 10 s, runs of 13 s (mutsecs 4 -> READY), 20 s (11 -> NOT-READY), no baseline row (unmeasured -> NOT-READY), no secs (unmeasured)
 W="$root/scripts/mutred-record.sh"
+( . "$W"; type mutred_write >/dev/null 2>&1 ) || { echo "mutation-evidence-readiness-selftest: $W does not define mutred_write" >&2; exit 2; }
 mkdir -p "$T/w"; printf '# b\nscripts/tests/sa-selftest.sh\t10\n' >"$T/w/base.tsv"
 wrec() { # SUITE SECS: write through the real writer into $T/w/d, print the record's mutsecs line value
   rm -rf "$T/w/d"; ( export SUITE_STAMP_DIR="$T/w/d" MUTRED_BASELINE="$T/w/base.tsv"; . "$W"; mutred_write "$1" 0 2 dg ${2:+"$2"} )
