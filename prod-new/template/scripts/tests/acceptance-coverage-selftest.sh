@@ -183,6 +183,55 @@ if [[ "$out" == *flow* ]]; then echo "FAIL [no flows -> no flow text]: $out"; ba
 
 run_case "no spec at all is not a pass" 2 "nothing checked is not a pass"
 
+# --- MUTATION PROOFS (p744): one planted change per COPY of the probe, each copy inside its own fresh root ($tmp/m-<name>.XXXXXX, with its fixture
+# repo). The anchor must hit exactly once, the mutant must differ from the original and PARSE (bash AND the embedded python); the real probe
+# must give EXACTLY <real-want> and the mutant EXACTLY <mut-want> ("rc|first FAIL/ok line, first 48 chars"). A crash or a neuter is never RED.
+mprobe() { # gate fixture-edit-sed args... -> "rc|line"
+  local g="$1" r="$2" sp o rc; shift 2; sp="$(S "$r")"
+  o="$(bash "$g" "$@" "$sp" "$r" 2>&1)"; rc=$?
+  printf '%s|%s' "$rc" "$(printf '%s\n' "$o" | grep -m1 -E '^(  FAIL|acceptance-coverage: ok)' | cut -c1-48)"
+}
+mutant() { # name anchor replacement kind(sed expression applied to the spec) flags real-want mut-want
+  local md r m caught=0 sp; md="$(mktemp -d "$tmp/m-$1.XXXXXX")" || { bad=$((bad+1)); return 1; }
+  cp "$probe" "$md/real.sh"
+  if ! OLD="$2" NEW="$3" SRC="$md/real.sh" OUT="$md/mut.sh" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || [[ ! -s "$md/mut.sh" ]] || cmp -s "$md/real.sh" "$md/mut.sh"; then
+    echo "FAIL [mutation $1]: anchor not found exactly once, or the mutant is empty or identical to the original" >&2; bad=$((bad+1)); return 0
+  fi
+  if ! bash -n "$md/mut.sh" 2>/dev/null || ! sed -n "/<<'PY'\$/,/^PY\$/p" "$md/mut.sh" | sed '1d;$d' | python3 -I -c 'import ast,sys; ast.parse(sys.stdin.read())' 2>/dev/null; then
+    echo "FAIL [mutation $1]: the mutant does not parse" >&2; bad=$((bad+1)); return 0
+  fi
+  local tmp="$md"; r="$(mk fx)"; sp="$(S "$r")"; sed -i.bak "$4" "$sp"
+  # shellcheck disable=SC2086
+  r="$(mprobe "$md/real.sh" "$r" $5)"; m="$(mprobe "$md/mut.sh" "$md/fx" $5)"
+  if [[ "$r" == "$6" && "$m" == "$7" ]]; then caught=1; fi
+  if (( caught )); then echo "MUTATION-RED: $1"; pass=$((pass+1))
+  else echo "FAIL [mutation $1 not RED]: real='$r' want '$6'; mutant='$m' want '$7'" >&2; bad=$((bad+1)); fi
+}
+# every mutant is also run as a CRASH (a syntax error planted after its replacement) and as a NEUTER (replacement == original); neither may print MUTATION-RED
+mcase() { # same arguments as mutant
+  local a=("$@") o
+  mutant "$@"
+  a[2]="${a[2]}"$'\n@@@ ( syntax error'
+  o="$(mutant "${a[@]}" 2>&1)"
+  [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]] && pass=$((pass+1)) || { echo "FAIL [mutation $1]: the CRASH proof was not refused: ${o:0:200}"; bad=$((bad+1)); }
+  a=("$@"); a[2]="${a[1]}"
+  o="$(mutant "${a[@]}" 2>&1)"
+  [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]] && pass=$((pass+1)) || { echo "FAIL [mutation $1]: the NEUTER proof was not refused: ${o:0:200}"; bad=$((bad+1)); }
+}
+# 1. the kebab-case test on the feature name accepts anything -> a feature tests cannot cite is approved
+mcase feature-kebab-check-dropped 'r"[a-z0-9][a-z0-9-]*"' 'r".*"' 's/^feature: transfers/feature: Bad_Name/' --spec-only \
+  "1|  FAIL  feature 'Bad_Name' is missing or not keb" "0|acceptance-coverage: ok -- Bad_Name: 2 case(s), "
+# 2. the AC-NN test on a case id accepts anything -> an id no test can cite (acceptance:<feature>/AC-NN) is a case
+mcase case-id-format-dropped 're.fullmatch(r"AC-\d+", cid)' 're.fullmatch(r".*", cid)' 's/AC-02/AC_02/g' --spec-only \
+  "1|  FAIL  case id 'AC_02' is not AC-NN" "0|acceptance-coverage: ok -- transfers: 2 case(s),"
+# 3. the pending-approval refusal removed -> tests are written against an unapproved spec
+mcase pending-approval-check-dropped 'if approved == "pending" and not spec_only:' 'if False:' 's/^approved_by: mati/approved_by: pending/' "" \
+  "1|  FAIL  approved_by is pending -- tests are writ" "0|acceptance-coverage: ok -- transfers: 2 case(s),"
+
 if (( pass == 0 )); then echo "acceptance-coverage selftest: ZERO cases ran"; exit 1; fi
 if (( bad )); then echo "acceptance-coverage selftest: $bad of $((pass + bad)) case(s) failed"; exit 1; fi
 echo "acceptance-coverage selftest: $pass ok"

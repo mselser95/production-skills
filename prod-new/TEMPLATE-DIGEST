@@ -7,8 +7,8 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: d35653cdd9bd07445997a839a3a8da5b008476e83eff3170ca5001e64c900cf4
-short: d35653cdd9bd
+digest: 6cd2c8bf32fb864106b77836fac2b82272e22fb8104e52d1f10ab30d1d1ff2e2
+short: 6cd2c8bf32fb
 files: 66
 per_file:
   benchmarks/load/loadgen.go: 4cf5d2a010c986c1397a000b57d5f67ec123895b1561bb858355224d64307856
@@ -35,7 +35,7 @@ per_file:
   scripts/row-vacuity-sweep.sh: b36a7658274fb1820c03bf35f56f500c7ebda6f990231cd9adc4e980fe8c06a3
   scripts/stamp-template-provenance.sh: 00f1092ba4d282396096b9c374a8f6092059350807ce5d5ae3cebeaad4673aa7
   scripts/tests/acceptance-audit-selftest.sh: 83bf29bf52c51a9028ed6440af087811700a5ca2d8ef718a1e2d14124cc26492
-  scripts/tests/acceptance-coverage-selftest.sh: abb710964fcfb4f49e7b5eb8e13ab5344b871ebf6ead218b842276b3334868b7
+  scripts/tests/acceptance-coverage-selftest.sh: 9ed84989341841b0f9c1cf110e7262045b12be011964d5a9752a85871f7aadae
   scripts/tests/acceptance-gap-selftest.sh: a02e5b7af6a422e1e3606677074562e42e9b3a46b889bd0842ea77fac946d0bf
   scripts/tests/actionlint-fitness-selftest.sh: 007a6ffa11691719cf1013e34643df49ad99e63436b44d9d9d4e14df768ffee0
   scripts/tests/actions-pinned-fitness-selftest.sh: b7e6be78ee72f0afec1ccd2881258a21de75e64bcafc7148e5ea4e60d0efa214
