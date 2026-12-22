@@ -57,7 +57,8 @@ run "$tool" guard.py --record "$tmp/r.tsv" > "$tmp/o" 2>&1; rc=$?
 [[ $rc -eq 2 && ! -f "$tmp/r.tsv" ]] && ok "--record without --reason refused (rc 2), nothing written" || fail "--record without reason rc=$rc"
 run "$tool" guard.py --record "$tmp/r.tsv" --reason "selftest baseline" > "$tmp/o" 2>&1; rc=$?
 [[ $rc -eq 0 ]] && grep -q '^# reason: selftest baseline' "$tmp/r.tsv" && ok "--record --reason writes the TSV with its reason" || fail "--record rc=$rc"
-awk -F'\t' '!/^#/ && NF>0 {print NF}' "$tmp/r.tsv" | tr '\n' ' ' | grep -q '^2 2 3 $' && ok "TSV rows have 2/2/3 columns" || fail "TSV columns: $(awk -F'\t' '!/^#/{print NF}' "$tmp/r.tsv" | tr '\n' ' ')"
+cols=$(awk -F'\t' '!/^#/ && NF>0 {print NF}' "$tmp/r.tsv" | tr '\n' ' ')
+[[ $cols == '2 2 3 ' ]] && ok "TSV rows have 2/2/3 columns" || fail "TSV columns: $(awk -F'\t' '!/^#/{print NF}' "$tmp/r.tsv" | tr '\n' ' ')"
 run "$tool" guard.py --check "$tmp/r.tsv" > "$tmp/o" 2>&1; rc=$?
 [[ $rc -eq 0 ]] && ok "--check passes on its own recording" || fail "--check rc=$rc: $(tail -3 "$tmp/o")"
 run "$tool" slow.py --check "$tmp/r.tsv" > "$tmp/o" 2>&1; rc=$?

@@ -451,7 +451,7 @@ else bad=$((bad+1)); echo "  FAIL  p346 review fail-opens ($n5 ok): $(printf '%s
 # 11. p346 second review: three more fail-open paths (the short-cluster scan of mv -n / cp -n, `-t` read out of another option's
 # value, a non-leading or appending assignment that left a stale literal). Each row allowed BEFORE the fix, asks now, and is
 # allowed again when its fix is reverted in the SOURCE of the hook.
-fail6=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail6 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -514,7 +514,7 @@ for cmd in ["mv -n a ~/.zshrc", "mv -f -n x ~/.bashrc", "cp -n a /etc/hosts", "y
             'x=/tmp/a y=1; rm -rf "$x"']:
     print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
 PY
-)
+fail6=$(python3 -I -c "$_pysrc_fail6" "$hook" "$tmp" 2>&1)
 n6=$(printf '%s\n' "$fail6" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail6" && (( n6 == 26 )); then
   pass=$((pass+n6)); echo "  ok    p346 second review: $n6 cases (19 rows ask, each is muted by reverting its fix in the source; 7 ordinary or owner-gated uses allow)"
@@ -668,7 +668,7 @@ else bad=$((bad+1)); echo "  FAIL  p346d inexact shortcut ($n9 ok): $(printf '%s
 # -v -rf /etc/x` ran `rm -v -rf /etc/x`; `xargs -I D rm -rf D` removed /etc. The replace strings are tracked from the FIRST xargs that defines one
 # to the end of the segment (a nested xargs cannot reset them). p401: ANY such word asks, unless the final program is on a small read-only allowlist and
 # only flag-only wrappers sit before it (fail-closed; words are never rewritten, every other rule sees the literal text). Mutations: (a) whole-word match only -> the SUBSTRING rows allow; (b) allowlist widened to any program -> the ask rows allow.
-fail10=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail10 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -711,7 +711,7 @@ for cmd in ["echo rm | xargs -i command command -v -rf /etc/x",  # -i alone repl
             "echo a | xargs -I X echo X", "find . -name '*.o' | xargs -I F ls F", "xargs -I{} cat {}"]:
     print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
 PY
-)
+fail10=$(python3 -I -c "$_pysrc_fail10" "$hook" "$tmp" 2>&1)
 n10=$(printf '%s\n' "$fail10" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail10" && (( n10 == 35 )); then
   pass=$((pass+n10)); echo "  ok    p346e xargs replace string is an unknown program: $n10 cases (7 substring rows ask and are muted by whole-word matching or a widened allowlist; 22 whole-word and wrapper rows ask; 6 ordinary uses allow)"
@@ -722,7 +722,7 @@ else bad=$((bad+1)); echo "  FAIL  p346e xargs replace string ($n10 ok): $(print
 # (a false ask such as `cat f | grep python` is the measured price). The one exemption is the pre-p402 case: the whole line is `<shell> <<[-]WORD` and nothing else; its body is judged
 # by the same rule. Bare `sudo -s` / `-i` / `--shell` / `--login` ask anywhere; `su` / `runuser` when the line feeds stdin (the corpus keeps a bare `su` allowed).
 # Mutations: (1) remove the whole-line rule (every ask row allows); (2) widen the heredoc exemption to any single heredoc (`lua <<EOF` allows).
-fail11=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail11 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -767,7 +767,7 @@ for cmd in ["echo hi | grep h", "sh -c 'echo hi'", "bash script.sh", "python3 -c
     cmd = cmd.replace("\\n", "\n")
     print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
 PY
-)
+fail11=$(python3 -I -c "$_pysrc_fail11" "$hook" "$tmp" 2>&1)
 n11=$(printf '%s\n' "$fail11" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail11" && (( n11 == 106 )); then
   pass=$((pass+n11)); echo "  ok    p402 shell / interpreter that receives stdin: $n11 cases (84 ask; 6 mutations turn a row silent; 2 already ask; 14 ordinary uses allow)"
@@ -777,7 +777,7 @@ else bad=$((bad+1)); echo "  FAIL  p402 stdin interpreter ($n11 ok): $(printf '%
 # `print |`, `|&`; sed's GNU `e` command and `s///e` flag. Also: a `.` at a command start on a stdin-fed line asks whatever its operand (`find . |` is an argument, not a command start),
 # a stdin path with leading slashes (`//dev/stdin`) is a stdin path, and the versioned interpreter pattern is derived from the one INTERPRETERS list (`python3.13t`, `tclsh8.6`, `pypy3`, `luajit`).
 # Mutations (one per rule): awk stdin operand, awk program text, sed `s///e`, sed `e` command, `.` command start, leading-slash collapse, version suffix, the extra interpreter names.
-fail13=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail13 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -836,7 +836,7 @@ for cmd in ["find . -name x | xargs ls", "awk '{print $1}' f | sort", "sed 's/fo
         "awk -F, '{print $2}' f", "awk -v n=1 '{print n}' f", "sed -n '1p' f", "sed -e 's/a/b/' -e 's/c/d/' f", "sed -E 's/(a)/\\1/' f", "awk -F'|' '{print $1}' f", "sed -n 1,10p file", "sed 's/e/x/' f", "sed -i .bak 's/a/b/' f", "sed 's/a/b/' f", "awk '{print}' *.txt", "sed 's/a/b/' f >out", "sed -n 2>/dev/null '1p' f", "ssh h | cat", "echo hi | push x", "ls . | wc -l"]:
     print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
 PY
-)
+fail13=$(python3 -I -c "$_pysrc_fail13" "$hook" "$tmp" 2>&1)
 n13=$(printf '%s\n' "$fail13" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail13" && (( n13 == 130 )); then
   pass=$((pass+n13)); echo "  ok    p402c awk / sed programs that run a command, '.' at a command start, //dev/stdin, versioned interpreters: $n13 cases (22 mutations turn a row silent; 83 ask; 25 allow)"
@@ -846,7 +846,7 @@ else bad=$((bad+1)); echo "  FAIL  p402c awk / sed / dot ($n13 ok): $(printf '%s
 # clears it. (2) only an entirely UNQUOTED ASCII digit run attached to the operator is a file descriptor (`awk -F '1'>out ...`, `\1>out`, Unicode digits stay words). (3) a sed script must FULLY PARSE
 # as the allowlist grammar of known commands (addresses with blanks, `first~step`, `addr,+N`, `addr,~N`, s with any delimiter and flags but e, y, a/i/c text, r/w files, labels, `{ } !`): anything else, the
 # `e` command and the `s///e` flag ask. Mutations: command end clears the wait; unquoted-digits rule; unknown letter / `e` falls through; `e` flag; the grammar is applied; the terminator check.
-fail14=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail14 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -874,15 +874,15 @@ for name, mut, cmd in muts:
     print("%s mutation (%s) turns `%s` silent" % ("OK" if mut.decide(cmd, P) is None and good.decide(cmd, P) is not None else "BAD", name, cmd))
 asks = ["cat < <(awk 'BEGIN{system(\"id\")}')", "echo x > >(sed '1e id')", "cat < `awk 'BEGIN{system(1)}'`", "awk -F '1'>out 'BEGIN{system(1)}'", "awk -F \\1>out 'BEGIN{system(1)}'", "awk -F ١>out 'BEGIN{system(1)}'",
         "sed '1 ~ 2e id' f", "sed '1,+ 3e id' f", "sed '/x/ I e id' f", "sed '1 e id' f", "sed 'p x' f", "sed '/x/I,+ 3 e' f", "sed -e p -e 'e id' f", "sed '\\,x,Ie id' f", "sed k f", "sed '{p' f",
-        "sed 's/a/b/ge' f", "sed '1,~ 3e' f", "sed '1!e id' f", "sed '2{p;e id}' f", "sed 'p;e' f"]
+        "sed 's/a/b/ge' f", "sed '1,~ 3e' f", "sed '1!e id' f", "sed '2{p;e id" "}' f", "sed 'p;e' f"]
 for cmd in asks:
     print("%s asks: %s" % ("OK" if good.decide(cmd, P) is not None else "BAD", cmd))
-for cmd in ["sed -n '1p' f", "sed 's/a/b/g' f", "sed '/x/d' f", "sed -e '1,3d' -e 's/a/b/' f", "sed -n '/a/,/b/p' f", "sed -e :a -e '$!N;s/\\n/ /;ta' f", "sed '1,3!d' f", "sed '2{p;d}' f",
+for cmd in ["sed -n '1p' f", "sed 's/a/b/g' f", "sed '/x/d' f", "sed -e '1,3d' -e 's/a/b/' f", "sed -n '/a/,/b/p' f", "sed -e :a -e '$!N;s/\\n/ /;ta' f", "sed '1,3!d' f", "sed '2{p;d" "}' f",
             "sed -i .bak 's/a/b/' f", "sed -i 's/a/b/g' f", "sed 'y/abc/xyz/' f", "sed '1~2d' f", "sed '1 ~ 2p' f", "sed '1,+3p' f", "sed '$!N;P;D' f", "sed '/x/a foo' f", "sed 's/a/b/w out.txt' f",
             "sed 's,a,b,' f", "sed '/x/ I d' f", "cat < <(echo hi)", "echo x > >(cat)", "awk '{print}' 2>/dev/null f"]:
     print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
 PY
-)
+fail14=$(python3 -I -c "$_pysrc_fail14" "$hook" "$tmp" 2>&1)
 n14=$(printf '%s\n' "$fail14" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail14" && (( n14 == 52 )); then
   pass=$((pass+n14)); echo "  ok    p407b tokenizer pending redirection, descriptor digits, sed allowlist grammar: $n14 cases (9 mutation rows turn a row silent; 21 ask; 22 allow)"
@@ -892,7 +892,7 @@ else bad=$((bad+1)); echo "  FAIL  p407b tokenizer / sed grammar ($n14 ok): $(pr
 # cannot hide a following `e`; a newline inside a delimited part (`s/a/b<NL>c/`, `s/a\<NL>b/c/`) is refused. (2) a script or -e fragment ending in a backslash is refused, and the -e fragments are also
 # validated JOINED with newlines (sed joins them). (3) a multi-digit unquoted digit run before a redirection (`10>out`) is not a descriptor (shells disagree): the word stays and is not literal, so awk / sed ask.
 # The rows reach the guard in split-quote form (`'#a'"\\"'<NL>e'`) so the raw backslash-newline rule does not ask first. Mutations: first-newline rule, trailing backslash, newline in a delimited part, single-digit fd.
-fail15=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail15 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -934,7 +934,7 @@ for cmd in ["sed 's/a/b/' 2>out f", "sed -n '1p' f", "sed -e '1d' -e 's/a/b/' f"
             "awk '{print}' 2>/dev/null f", "sed 's/a/b/' '10'>out f"]:
     print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd.replace(NL, "<NL>")))
 PY
-)
+fail15=$(python3 -I -c "$_pysrc_fail15" "$hook" "$tmp" 2>&1)
 n15=$(printf '%s\n' "$fail15" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail15" && (( n15 == 36 )); then
   pass=$((pass+n15)); echo "  ok    p408b sed grammar: first-newline file names, no backslash-newline, joined fragments, multi-digit descriptors: $n15 cases (8 mutation rows turn a row silent; 18 ask; 10 allow)"
@@ -944,7 +944,7 @@ else bad=$((bad+1)); echo "  FAIL  p408b sed grammar ($n15 ok): $(printf '%s\n' 
 # (`10>out`) asks: shells disagree on whether it is a descriptor or a word. (2) ANY sed script (a fragment or the joined script) holding a backslash followed by a newline asks, a / i / c text included (`a\ \<NL>e id`,
 # `a\\\<NL>e id`): no exception, false asks accepted. (3) more than one -e fragment with one ending in a backslash or holding an unbalanced delimiter asks (the fragments are also validated joined).
 # Rows reach the guard in split-quote form so the raw backslash-newline rule does not ask first. Mutations: the multi-digit rule, the backslash-newline refusal.
-fail17=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail17 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -985,7 +985,7 @@ for cmd in asks:
 for cmd in ["echo hi 2>out", "sed -e p -e p f", "sed -e 's/a/b/' -e 'p' f", "awk '$1 > 10 {print}' f", "echo 10 > out", "ls 1>/dev/null", "sed '/x/a foo' f", "sed -n 1,10p f", "x=10; echo $x"]:
     print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
 PY
-)
+fail17=$(python3 -I -c "$_pysrc_fail17" "$hook" "$tmp" 2>&1)
 n17=$(printf '%s\n' "$fail17" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail17" && (( n17 == 38 )); then
   pass=$((pass+n17)); echo "  ok    p408c multi-digit descriptors ask on any command, sed backslash-newline asks everywhere: $n17 cases (10 mutation rows turn a row silent; 19 ask; 9 allow)"
@@ -999,7 +999,7 @@ else bad=$((bad+1)); echo "  FAIL  p408c blunt sed / descriptor rules ($n17 ok):
 # (5) vim-family `-c` / `+cmd` / `-S` / `-` with a `!` or a script-language command, `less +!cmd`, LESSOPEN / LESSCLOSE, script / expect / watch / parallel, busybox of a non read-only applet, `ssh host <interpreter>`.
 # (6) ex vim vi nvim ed expect gdb m4 irb julia R groovy at batch crontab xonsh nu elvish rc guile racket ghci runhaskell scala jshell kotlin raku swift pipx bunx tcl as the head of a command on a stdin-fed line,
 # `go run -`, `make -f -` / `--file=-` / `-f <(...)`. One mutation per rule.
-fail16=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail16 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -1187,7 +1187,7 @@ git -c user.name=a commit -m x
 for cmd in allows:
     print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
 PY
-)
+fail16=$(python3 -I -c "$_pysrc_fail16" "$hook" "$tmp" 2>&1)
 n16=$(printf '%s\n' "$fail16" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail16" && (( n16 == 160 )); then
   pass=$((pass+n16)); echo "  ok    p408 indirect execution (. / source behind wrappers, git config and aliases, find -exec, sudo shells, editors and pagers, stdin interpreters): $n16 cases (22 mutation rows turn a row silent; 105 ask; 33 allow)"
@@ -1201,7 +1201,7 @@ else bad=$((bad+1)); echo "  FAIL  p408 indirect execution ($n16 ok): $(printf '
 # plausible program name behind a wrapper asks. (6) vi-family arguments: a file, +N, +/pattern, and -c / + commands from {set nu, set number, q, wq, x}; emacs --eval / -l / --load, nano -s / --speller ask.
 # (7) find -ok / -okdir ask whatever the program. (8) crontab on a stdin-fed line is exempt only as exactly `crontab -l` (or with `-u USER`), and any crontab that is not a plain listing asks (file, `-`, -e, -i, no operand); at / batch / systemd-run / launchctl load|bootstrap|submit|asuser|bsexec / schtasks /create|/change ask. (9) `ssh host` with no remote command on a stdin-fed line asks.
 # One mutation per rule.
-fail18=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail18 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -1506,7 +1506,7 @@ nano f
 for cmd in allows:
     print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
 PY
-)
+fail18=$(python3 -I -c "$_pysrc_fail18" "$hook" "$tmp" 2>&1)
 n18=$(printf '%s\n' "$fail18" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail18" && (( n18 == 270 )); then
   pass=$((pass+n18)); echo "  ok    p408d allowlists (git -c / config keys, environment assignments, abbreviated exec options, wrapper head, editors, find -ok, crontab -l, ssh with no command): $n18 cases (31 mutation rows turn a row silent; 162 ask; 77 allow)"
@@ -1517,7 +1517,7 @@ else bad=$((bad+1)); echo "  FAIL  p408d allowlists ($n18 ok): $(printf '%s\n' "
 # ($( or a backtick), a variable word or a newline asks (the guard cannot read what the remote shell will run). (2) environment names that make ANY program load code ask in front of any command: the prefixes LD_ DYLD_ PYTHON
 # PERL5 RUBY NODE_ plus PERLLIB JAVA_TOOL_OPTIONS _JAVA_OPTIONS JDK_JAVA_OPTIONS BASH_ENV ENV BASHOPTS SHELLOPTS PS4 PROMPT_COMMAND GCONV_PATH IFS; the only exceptions are the EXACT inert names PYTHONUNBUFFERED
 # PYTHONDONTWRITEBYTECODE NODE_ENV (plain switches, common in repo scripts) and an EMPTY `IFS=` (it switches word splitting off). One mutation per rule.
-fail19=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail19 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -1619,7 +1619,7 @@ for cmd in asks:
 for cmd in allows:
     print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
 PY
-)
+fail19=$(python3 -I -c "$_pysrc_fail19" "$hook" "$tmp" 2>&1)
 n19=$(printf '%s\n' "$fail19" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail19" && (( n19 == 66 )); then
   pass=$((pass+n19)); echo "  ok    p408f ssh remote command string and environment loader families: $n19 cases (8 mutation rows; 44 ask; 14 allow)"
@@ -1629,7 +1629,7 @@ else bad=$((bad+1)); echo "  FAIL  p408f ssh remote command string and environme
 # option-built-by-expansion rule never fired) hid a second remote command. Any ANSI-C word or backslash in the remote part asks, with or without stdin; the stdin path also asks on
 # any of ; | & < > ( ) * ? [ ] (p408f); `$(`, backtick and newline keep asking (p408f). The plain one-word form (`ssh host ls`, `echo x | ssh host cat`) stays allowed; `ssh host 'df -h | head'` (p408f allow row) stays allowed without stdin.
 # Mutations: ANSI-C not checked -> `ssh host echo a$'b'` allows; backslash not checked -> `ssh host echo 'a\;rm'` allows.
-fail20=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail20 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -1673,7 +1673,7 @@ for cmd in asks:
 for cmd in allows:
     print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
 PY
-)
+fail20=$(python3 -I -c "$_pysrc_fail20" "$hook" "$tmp" 2>&1)
 n20=$(printf '%s\n' "$fail20" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail20" && (( n20 == 16 )); then
   pass=$((pass+n20)); echo "  ok    p408g ssh remote string: ANSI-C word, backslash, variable, newline: $n20 cases (2 mutation rows; 10 ask; 4 allow)"
@@ -1685,7 +1685,7 @@ else bad=$((bad+1)); echo "  FAIL  p408g ssh remote string ANSI-C word ($n20 ok)
 # (a command language the guard does not read; decided: always, not judged like `sh -c`); (4) ONE head-name helper (`base()`: basename, case folded, .exe/.com/.bat/.cmd stripped) serves
 # every program and wrapper lookup, so `SUDO`, `ENV`, `Bash`, `ssh.exe` are the programs they name.
 # Mutations (one per rule): += not an assignment; a folded head is judged a second time; -o allowlist; -F; scp -S; sftp -D; -I; rsync -e; rsync --rsh; rsync --rsync-path; Windows shells; head-name folding.
-fail21=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail21 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -1782,10 +1782,10 @@ for cmd in asks:
 for cmd in allows:
     print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
 PY
-)
+fail21=$(python3 -I -c "$_pysrc_fail21" "$hook" "$tmp" 2>&1)
 n21=$(printf '%s\n' "$fail21" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail21" && (( n21 == 65 )); then
-  pass=$((pass+n21)); echo "  ok    p408h NAME+= assignments, ssh / scp / sftp / rsync local-program options, Windows shells, head-name folding: $n21 cases (12 mutation rows; 44 ask; 9 allow; p408i moved 'ssh host grep -o foo f' to ask)"
+  pass=$((pass+n21)); echo "  ok    p408h NAME+= assignments, ssh / scp / sftp / rsync local-program options, Windows shells, head-name folding: $n21 cases (12 mutation rows; 44 ask; 9 allow; p408i moved \`ssh host grep -o foo f\` to ask)"
 else bad=$((bad+1)); echo "  FAIL  p408h NAME+= assignments, ssh / scp / sftp / rsync local-program options, Windows shells, head-name folding ($n21 ok): $(printf '%s\n' "$fail21" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p408i: review of p408h. (1) scp `-D` (a local sftp-server program) asks like sftp's; (2) ssh / scp / sftp / rsync command lines are parsed WORD BY WORD to the end (only `--` stops): a short option letter outside the tool's
@@ -1794,7 +1794,7 @@ else bad=$((bad+1)); echo "  FAIL  p408h NAME+= assignments, ssh / scp / sftp / 
 # judges CMD as if run here (without -e the launcher joins the words and the distribution's shell reads the line); list / status options alone pass, any other option, a non-literal word, no command (an interactive shell reading
 # stdin) ask (a stdin-fed interpreter is the whole-line rule's). Mutations: scp -D; letter table; options after the remote command; wsl launcher; option value skip; unmodelled wsl option; no-command; non-literal word.
 # Allow-side mutations (an allow control turns ask): ssh -P valued; wsl list options.
-fail22=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail22 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -1898,14 +1898,14 @@ for cmd in asks:
 for cmd in allows:
     print("%s expected allow: %s" % ("OK" if good.decide(cmd, P) is None else "BAD", cmd))
 PY
-)
+fail22=$(python3 -I -c "$_pysrc_fail22" "$hook" "$tmp" 2>&1)
 n22=$(printf '%s\n' "$fail22" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail22" && (( n22 == 72 )); then
   pass=$((pass+n22)); echo "  ok    p408i ssh / scp / sftp / rsync word-by-word option tables, scp -D, the WSL launcher: $n22 cases (8+2 mutation rows; 44 ask; 18 allow)"
 else bad=$((bad+1)); echo "  FAIL  p408i ssh / scp / sftp / rsync word-by-word option tables, scp -D, the WSL launcher ($n22 ok): $(printf '%s\n' "$fail22" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p408j: `sftp -b ANY` asks (a batch file or stdin runs `!cmd` lines locally and the guard does not read it). Mutation: the -b rule.
-fail23=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail23 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -1951,7 +1951,7 @@ for c in asks:
 for c in allows:
     print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
 PY
-)
+fail23=$(python3 -I -c "$_pysrc_fail23" "$hook" "$tmp" 2>&1)
 n23=$(printf '%s\n' "$fail23" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail23" && (( n23 == 16 )); then
   pass=$((pass+n23)); echo "  ok    p408j sftp -b asks, one ssh option walker: $n23 cases (2 mutation rows; 10 ask; 4 allow)"
@@ -1959,7 +1959,7 @@ else bad=$((bad+1)); echo "  FAIL  p408j sftp -b asks ($n23 ok): $(printf '%s\n'
 
 # p408k: a unit, action, refspec or subcommand word that is not fully literal asks (guard-fuzz: `service s$(:)sh stop` was silent: the word reaches the rule cut at the `$`, and a word with an expansion was judged a harmless literal).
 # `rc-service` joins `service`. Mutations: the service unit/action check, the systemctl action check, the git push refspec check, the subcommand check.
-fail24=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail24 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -2016,7 +2016,7 @@ for c in asks:
 for c in allows:
     print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
 PY
-)
+fail24=$(python3 -I -c "$_pysrc_fail24" "$hook" "$tmp" 2>&1)
 n24=$(printf '%s\n' "$fail24" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail24" && (( n24 == 29 )); then
   pass=$((pass+n24)); echo "  ok    p408k a non-literal unit / action / refspec / subcommand word asks: $n24 cases (4 mutation rows; 17 ask; 8 allow)"
@@ -2026,7 +2026,7 @@ else bad=$((bad+1)); echo "  FAIL  p408k non-literal unit / action asks ($n24 ok
 # userdel / groupdel / deluser with a name that is not literal. (`kill $P` / `pkill $N` were pinned silent here; p408m makes them ask, so those two allow rows moved there.)
 # The p346b row `sudo --group docker $CMD` named the group `docker`, which now asks by itself and no longer proved the --group arity: it names `git` (same proof as the `--user git` row: the reverted arity lands on a program that does not ask by itself; p408o3 left `rsync` because a bare expansion after rsync now asks, so rsync no longer separates the two either).
 # Mutations: the docker subcommand check, the sc / net action list, the account-name check, the sc non-literal action check.
-fail25=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail25 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -2089,7 +2089,7 @@ for c in asks:
 for c in allows:
     print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
 PY
-)
+fail25=$(python3 -I -c "$_pysrc_fail25" "$hook" "$tmp" 2>&1)
 n25=$(printf '%s\n' "$fail25" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail25" && (( n25 == 35 )); then
   pass=$((pass+n25)); echo "  ok    p408l a non-literal docker subcommand, sc / net stop, a non-literal userdel / groupdel / deluser name ask: $n25 cases (4 mutation rows; 20 ask; 11 allow)"
@@ -2099,7 +2099,7 @@ else bad=$((bad+1)); echo "  FAIL  p408l docker / sc / net / account asks ($n25 
 # exactly `$!` (always a positive child pid) and the job specs %N / %+ / %- stay silent. pkill / killall: ask on any user-selecting option (-u / -U / --euid / --uid / --user, any value: with no pattern it signals everything that user owns)
 # and on a name pattern that is not literal (it can be `.`, which matches every process); a literal pattern is the normal use and stays silent. net / net1: ask on /delete or /del (any case, with or without .exe) as any word, `net user NAME /active:no`, and `net user NAME *` or a non-literal password.
 # Mutations: the non-literal pid check, the pkill user-option check, the pkill pattern check, the net /delete check.
-fail26=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail26 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -2179,7 +2179,7 @@ for c in asks:
 for c in allows:
     print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
 PY
-)
+fail26=$(python3 -I -c "$_pysrc_fail26" "$hook" "$tmp" 2>&1)
 n26=$(printf '%s\n' "$fail26" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail26" && (( n26 == 52 )); then
   pass=$((pass+n26)); echo "  ok    p408m a non-literal kill pid, pkill / killall by user or non-literal pattern, net /delete asks: $n26 cases (4 mutation rows; 26 ask; 22 allow; signal 0 only tests a pid)"
@@ -2188,7 +2188,7 @@ else bad=$((bad+1)); echo "  FAIL  p408m kill / pkill / net asks ($n26 ok): $(pr
 # p408n: three gaps in p408m found in review. (1) The kill signal-0 exemption was a sticky flag: `kill -0 -s KILL $P`, `kill -0 -9 $P`, `kill -s 0 -s 9 $P`, `kill -n 0 -TERM $P` kept it and stayed silent while a later spec really sends. It now holds only when exactly ONE signal spec exists and it is 0, and no other dash word follows.
 # (2) `net` matched exactly /delete and /del, but Windows net takes any unambiguous prefix (/d, /de, /dele ...; /act:no, /active:n). (3) pkill / killall: a literal pattern that matches every process ('' . .* ^ $ ^.*$ [a-z], with -f too; killall only with -r / --regexp) and the selectors -G -g -P -s -t -U -u / --group --pgroup --parent --session --terminal --uid --euid (killall: -u -g --user --process-group) ask.
 # `killall` with no name stays silent (current behaviour, reported). Mutations: the zero-signal single-spec test, the net /delete prefix, the pkill selector check, the wide-pattern check.
-fail27=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail27 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -2274,7 +2274,7 @@ for c in asks:
 for c in allows:
     print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
 PY
-)
+fail27=$(python3 -I -c "$_pysrc_fail27" "$hook" "$tmp" 2>&1)
 n27=$(printf '%s\n' "$fail27" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail27" && (( n27 == 58 )); then
   pass=$((pass+n27)); echo "  ok    p408n kill signal 0 only alone, net /delete and /active prefixes, pkill / killall wide patterns and group / session / terminal selectors ask: $n27 cases (4 mutation rows)"
@@ -2491,7 +2491,7 @@ if ! grep -q '^BAD\|Traceback' <<<"$fail29" && (( n29 >= 25 )); then
 else bad=$((bad+1)); echo "  FAIL  p408o2 ($n29 ok): $(printf '%s\n' "$fail29" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p408p: local forms the release validator found silent. kill: any zero-padded / signed pid <= 0 or negative (a process group) asks, and `kill -0` is exempt only when every pid word is literal or ONE double-quoted expansion (an unquoted `$P` word-splits into more signal / pid words; p408n's `kill -0 $P` allow rows now read `"$P"`). systemctl: valued options (-t -H -M -s -p, --type --host --machine --root --signal --state ...) are skipped before the verb is chosen, an unknown option before it asks, and -H / -M / --root / --image with a mutating verb asks (another machine: the local critical-unit list does not describe it; remote READS allow). pkill / killall -r: ANY regex metacharacter in the pattern asks (so `pkill -f 'node server.js'` asks because of the dot; `pkill node` allows), the empty pattern asks, and -v / --inverse / --ns / --nslist / --cgroup (and unambiguous long prefixes) are selectors; killall5, skill and snice ask. net /ac..:n prefixes. Wrappers that run a command (pkexec, run0, unshare, nsenter, chroot, flock; toybox like busybox) are unwrapped and the inner command judged (flock -c is a shell string: asks). delgroup like groupdel. docker / podman / nerdctl global options before the subcommand are skipped, an unknown one asks; podman system reset, stack rm, service rm, swarm leave, buildx prune ask. invoke-rc.d, /etc/init.d/X and rc.d forms are judged like service (and restart). Windows format / reg delete / vssadmin delete / del / erase / rd / diskpart ask (del of one literal relative file allows).
-fail30=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail30 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -2626,7 +2626,7 @@ for c in asks:
 for c in allows:
     print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
 PY
-)
+fail30=$(python3 -I -c "$_pysrc_fail30" "$hook" "$tmp" 2>&1)
 n30=$(printf '%s\n' "$fail30" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail30" && (( n30 == 142 )); then
   pass=$((pass+n30)); echo "  ok    p408p local forms: padded / signed kill pids, systemctl valued options and remote, pkill regex metacharacters and inverse selectors, killall5 / skill, wrappers, delgroup, docker globals and swarm / stack, init scripts, Windows destructive commands: $n30 cases (48 mutation rows)"
@@ -2636,7 +2636,7 @@ else bad=$((bad+1)); echo "  FAIL  p408p local forms ($n30 ok): $(printf '%s\n' 
 # and a blunt backstop independent of option widths: a destructive subcommand pair (system prune, volume rm / prune, stack rm, ...) among the docker words asks. (2) systemctl: `-P` takes a value (`--property`); backstop: a mutating verb among the words with a critical unit after it asks whatever the option parsing says.
 # (3) the `kill -0 "$P"` exemption read substring counts of the raw text, fooled by `kill -0 ""$P""` (empty quotes around an UNQUOTED word that word-splits): it now needs EVERY raw shell word that mentions the expansion to be exactly `"$P"` / `"${P}"`.
 # Mutations: the raw-word check, the systemctl -P valued option and the backstop, the docker shield and backstop (a backstop and a parser that overlap are mutated together).
-fail31=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail31 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -2722,7 +2722,7 @@ for c in asks:
 for c in allows:
     print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
 PY
-)
+fail31=$(python3 -I -c "$_pysrc_fail31" "$hook" "$tmp" 2>&1)
 n31=$(printf '%s\n' "$fail31" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail31" && (( n31 == 56 )); then
   pass=$((pass+n31)); echo "  ok    p408p2 kill -0 raw-word check, systemctl -P and mutating-verb backstop, docker flag-like options, subcommand shield and destructive-pair backstop: $n31 cases (5 mutation rows)"

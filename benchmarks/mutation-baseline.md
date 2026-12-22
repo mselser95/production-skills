@@ -46,7 +46,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `counts-selftest.sh` | 17 |
 | `coverage-ratchet-selftest.sh` | 9 |
 | `destructive-guard-selftest.sh` | 3636 |
-| `verdict-digest-hermetic-selftest.sh` | 18 |
+| `verdict-digest-hermetic-selftest.sh` | 19 |
 | `destructive-guard-sections-selftest.sh` | 1395 |
 | `diagnostic-evidence-selftest.sh` | 7 |
 | `verify-standard-rust-selftest.sh` | 38 |
@@ -205,7 +205,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `selftest-weights-refresh-selftest.sh` | 62 |
 | `service-python-gates-selftest.sh` | 177 |
 | `secret-rules-selftest.sh` | 67 |
-| `secret-heldout-selftest.sh` | 127 |
+| `secret-heldout-selftest.sh` | 128 |
 | `secret-corpus-mix-selftest.sh` | 34 |
 | `secret-corpus-artifacts-selftest.sh` | 9 |
 | `skill-audit-selftest.sh` | 173 |
@@ -248,11 +248,11 @@ master CI evidence (per-shard results.tsv) when it does.
 | `guard-latency-selftest.sh` | 4 |
 | `guard-metamorphic-selftest.sh` | 156 |
 | `secret-recall-bench-selftest.sh` | 18 |
-| `guard-noise-selftest.sh` | 5 |
+| `guard-noise-selftest.sh` | 13 |
 | `write-symlink-selftest.sh` | 25 |
 | `atomic-write-symlink-selftest.sh` | 20 |
 | `stability-run-selftest.sh` | 32 |
-| `guard-latency-counts-selftest.sh` | 4 |
+| `guard-latency-counts-selftest.sh` | 12 |
 | `guard-adversarial-selftest.sh` | 12 |
 | `guard-adversarial-heldout-selftest.sh` | 4 |
 | `prepush-ci-suite-parity-selftest.sh` | 6 |

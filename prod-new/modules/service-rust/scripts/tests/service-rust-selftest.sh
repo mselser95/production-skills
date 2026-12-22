@@ -416,7 +416,7 @@ _dyn_red() { local name=$1 old=$2 new=$3 probe=$4 se r=0; shift 4
   bash -n "$U/gates/in-rust.sh" 2>/dev/null || { bad "wrapper-run mutation $name: the mutant wrapper does not parse (guard); not counted as caught"; return; }
   # p693 POSITIVE: the parked mutant is EXACTLY the shipped wrapper with the one replacement (nothing emptied, neutered or appended), measured on the file the probe will run
   _po=$(cat "$FIX/gates/in-rust.sh"; printf x); _pm=$(cat "$U/gates/in-rust.sh"; printf x)
-  [ "${_po/"$old"/"$new"}" = "$_pm" ] || { bad "wrapper-run mutation $name: the mutant wrapper is not exactly the one replacement (guard); not counted as caught"; return; }
+  shopt -u patsub_replacement 2>/dev/null; [ "${_po/"$old"/$new}" = "$_pm" ] || { bad "wrapper-run mutation $name: the mutant wrapper is not exactly the one replacement (guard); not counted as caught"; return; }
   cp "$FIX/gates/in-rust.sh" "$W/orig.sh"; cp "$U/gates/in-rust.sh" "$FIX/gates/in-rust.sh"
   "$probe" "$@" || r=$?
   cp "$W/orig.sh" "$FIX/gates/in-rust.sh"

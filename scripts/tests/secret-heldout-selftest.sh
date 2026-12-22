@@ -276,9 +276,9 @@ pl_usable() { local p out me n=1; me="${BASHPID:-$$}"; sleep 300 & p=$!; out="$(
   S="$T/hang-s"; mkdir -p "$S/mut"
   mutm() { cp "$hd/gen.py" "$hd/spec.json" "$hd/score.py" "$S/mut/"; sed "$1" "$hd/measure.sh" > "$S/mut/measure.sh"; }
   H="$T/hd"; mkdir -p "$H/tmp" "$H/A" "$H/B"; : > "$H/pids"
-  # a stub scanner: records its pid, the first HANG_SLOTS calls (across all workers) exec `sleep 5`, the rest exit 0 at once
+  # a stub scanner: records its pid, the first HANG_SLOTS calls (across all workers) sleep HANG_SLEEP (default 30 s) and only THEN write $H/done.<d> (a marker a cut-off scanner never writes), the rest exit 0 at once
   for d in A B; do
-    printf '#!/usr/bin/env bash\necho $$ >> "%s/pids"\nfor i in $(seq 1 "${HANG_SLOTS:-1}"); do mkdir "%s/slot.%s.$i" 2>/dev/null && exec sleep 5; done\nexit 0\n' "$H" "$H" "$d" > "$H/$d/stub.sh"
+    printf '#!/usr/bin/env bash\necho $$ >> "%s/pids"\nfor i in $(seq 1 "${HANG_SLOTS:-1}"); do mkdir "%s/slot.%s.$i" 2>/dev/null && exec bash -c "sleep ${HANG_SLEEP:-30}; : > %s/done.%s"; done\nexit 0\n' "$H" "$H" "$d" "$H" "$d" > "$H/$d/stub.sh"
   done
   alive_rec() { local n=0 p; while read -r p; do [[ -n "$p" ]] && kill -0 "$p" 2>/dev/null && n=$((n + 1)); done < "$H/pids"; echo "$n"; }
   strays() { pgrep -f "$H/$1/stub.sh" | wc -l | tr -d ' '; }
@@ -286,10 +286,11 @@ pl_usable() { local p out me n=1; me="${BASHPID:-$$}"; sleep 300 & p=$!; out="$(
   resetslots() { rmdir "$H"/slot.* 2>/dev/null; : > "$H/pids"; }
   tdirs() { ls "$H/tmp" | wc -l | tr -d ' '; }
   # (1) a hung scanner: HELDOUT_CASE_TIMEOUT=1 turns the hang into a scanner fault: exit 6 within seconds, count only, nothing left behind
-  resetslots; t0=$SECONDS
+  resetslots
   HELDOUT_CASE_TIMEOUT=1 HANG_SLOTS=1 TMPDIR="$H/tmp" bash "$hd/measure.sh" --jobs 4 --seed 387 --n 30 bash "$H/A/stub.sh" > "$H/a.out" 2>&1; ra=$?
-  check "a hung scanner (sleep 5, HELDOUT_CASE_TIMEOUT=1) fails the run closed: exit 6" 6 "$ra"
-  check "the hung scanner is cut off within a few seconds (not the 5 s sleep)" 1 "$([[ $((SECONDS - t0)) -lt 12 ]] && echo 1 || echo 0)"
+  check "a hung scanner (sleep 30, HELDOUT_CASE_TIMEOUT=1) fails the run closed: exit 6" 6 "$ra"
+  # the verdict is the marker, not elapsed time: a scanner left to finish its 30 s sleep writes $H/done.A, a cut-off one never does
+  check "the hung scanner was cut off by the timeout: its after-sleep marker is absent" 0 "$([[ -e "$H/done.A" ]] && echo 1 || echo 0)"
   check "the hang stub really hung (its pid was recorded)" 1 "$([[ -s "$H/pids" ]] && echo 1 || echo 0)"
   check "after the timeout no recorded scanner pid is alive" 0 "$(alive_rec)"
   check "after the timeout no process carries the stub path (workers, wrappers, scanners)" 0 "$(strays A)"
@@ -301,8 +302,10 @@ pl_usable() { local p out me n=1; me="${BASHPID:-$$}"; sleep 300 & p=$!; out="$(
   mutm 's#t < tmo \* 5#t < tmo * 500000#'
   check "the no-timeout mutation really stretched the watchdog deadline" 1 "$(grep -c 't < tmo \* 5;' "$S/mut/measure.sh" | awk '{print ($1==0)?1:0}')"
   resetslots
-  HELDOUT_CASE_TIMEOUT=1 HANG_SLOTS=1 TMPDIR="$H/tmp" bash "$S/mut/measure.sh" --jobs 4 --seed 387 --n 30 bash "$H/A/stub.sh" > "$H/a.out" 2>&1
+  rm -f "$H/done.A"
+  HELDOUT_CASE_TIMEOUT=1 HANG_SLOTS=1 HANG_SLEEP=2 TMPDIR="$H/tmp" bash "$S/mut/measure.sh" --jobs 4 --seed 387 --n 30 bash "$H/A/stub.sh" > "$H/a.out" 2>&1
   check "MUTANT without the timeout: the hung scanner no longer exits 6 (RED on the exit-6 check)" 0 "$?"
+  check "MUTANT without the timeout: the hung scanner finishes its sleep and writes the marker (RED on the marker check)" 1 "$([[ -e "$H/done.A" ]] && echo 1 || echo 0)"
   reap_rec
   # (2) SIGTERM mid-run: measure.sh exits non-zero, removes its temp dir and leaves no worker, wrapper or scanner behind
   sigrun() { # sigrun MEASURE [SIG=TERM]: start it with every worker hanging, signal it once a scanner is up, wait; prints "rc alive strays tdirs"
@@ -410,7 +413,7 @@ b_tally() {
   done
 }
 # ---- run the blocks in parallel, print their lines in block order, tally ------------------------------------------------------------
-blocks=(b_det:24 b_tree:2 b_toy:4 b_bad:4 b_nodecoy:4 b_seal:7 b_leak:9 b_par:5 b_par2:7 b_flt:9 b_flt2:6 b_flt3:6 b_hang:22 b_dup:6 b_zero:3 b_tally:9)
+blocks=(b_det:24 b_tree:2 b_toy:4 b_bad:4 b_nodecoy:4 b_seal:7 b_leak:9 b_par:5 b_par2:7 b_flt:9 b_flt2:6 b_flt3:6 b_hang:23 b_dup:6 b_zero:3 b_tally:9)
 for e in "${blocks[@]}"; do b="${e%%:*}"; ( ok=0; bad=0; t0=$SECONDS; "$b"; echo $((SECONDS - t0)) > "$T/sec.$b"; echo "END $b $((ok + bad))" ) > "$T/out.$b" 2>&1 & done
 wait
 for e in "${blocks[@]}"; do cat "$T/out.${e%%:*}"; done

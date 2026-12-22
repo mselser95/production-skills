@@ -70,12 +70,24 @@ else res=$(sigrun HUP "$tmp/mut/verdict-digest.py"); [[ "$res" == "1 129 0" ]] &
 ro="$tmp/vdt-ro"; mkdir -p "$ro"; printf '#!/bin/sh\nmkdir -p "$PWD/rodir/sub"; touch "$PWD/rodir/sub/f"; chmod 500 "$PWD/rodir/sub" "$PWD/rodir"; exit 1\n' > "$nogit/git"
 VD_TMPDIR="$ro" PATH="$nogit:/usr/bin:/bin" "$py" -I "$vd" "$hook" x >/dev/null 2>&1
 [[ -z "$(ls -A "$ro")" ]] && ok "a read-only subdir in the scratch dir is still removed" || { chmod -R u+w "$ro"; fail "a read-only subdir stranded the scratch dir"; }
-# A second signal DURING cleanup (SIGINT, then SIGTERM at once) must not strand the dir, and the rc stays non-zero.
-d2="$tmp/vdt-2sig"; mkdir -p "$d2"
-VD_TMPDIR="$d2" PATH="$nogit:/usr/bin:/bin" "$py" -I "$vd" "$hook" x >/dev/null 2>&1 & p2=$!
-for _ in $(seq 1 50); do [[ -n "$(ls -A "$d2")" ]] && break; sleep 0.1; done
-kill -INT "$p2" 2>/dev/null; kill -TERM "$p2" 2>/dev/null; wait "$p2" 2>/dev/null; rc=$?
-[[ $rc -ne 0 && -z "$(ls -A "$d2")" ]] && ok "SIGINT then SIGTERM during cleanup (rc=$rc) leaves no scratch dir" || fail "a second signal during cleanup leaked the dir or exited 0 (rc=$rc)"
+# A second signal DURING cleanup must not strand the dir, and the rc stays non-zero. Handshake, not a sleep: the runner
+# (seam VD_TEST_CLEANUP_MARK, only with VD_UNDER_TEST set) writes a marker when its finally starts and lingers there; the
+# second signal (SIGTERM) is sent only once the marker exists, after the first (SIGINT) started the cleanup.
+twosig() { # SCRIPT -> prints "<rc> <left>"
+  local d m; d="$(mktemp -d "$tmp/vdt-2sig.XXXXXX")"; m="$d.mark"
+  printf '#!/bin/sh\nmkdir -p "$PWD/rodir/sub"; touch "$PWD/rodir/sub/f"; chmod 500 "$PWD/rodir/sub" "$PWD/rodir"; exec sleep 8\n' > "$nogit/git"
+  VD_UNDER_TEST="$1" VD_TEST_CLEANUP_MARK="$m" VD_TMPDIR="$d" PATH="$nogit:/usr/bin:/bin" "$py" -I "$1" "$hook" x >/dev/null 2>&1 & local p=$!
+  for _ in $(seq 1 100); do [[ -n "$(find "$d" -mindepth 2 -maxdepth 2 -name rodir 2>/dev/null)" ]] && break; kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
+  kill -INT "$p"; for _ in $(seq 1 100); do [[ -e "$m" ]] && break; sleep 0.05; done
+  kill -TERM "$p" 2>/dev/null; wait "$p" 2>/dev/null; local r=$?
+  local left; left=$(find "$d" -mindepth 1 2>/dev/null | wc -l | tr -d ' ')
+  chmod -R u+w "$d" 2>/dev/null; rm -rf "$d" "$m"; echo "$r $left"
+}
+res=$(twosig "$vd"); rc=${res%% *}
+[[ "$rc" -ne 0 && "$res" == "$rc 0" ]] && ok "SIGINT and SIGTERM together (rc=$rc) leave no scratch dir" || fail "a second signal during cleanup leaked the dir or exited 0 ($res)"
+mkdir -p "$tmp/mut3"; sed 's/^    for _t in _SIGS:$/    for _t in ():/' "$vd" > "$tmp/mut3/verdict-digest.py"
+if cmp -s "$vd" "$tmp/mut3/verdict-digest.py"; then fail "2-signal mutant did not change the script (vacuous)"
+else res=$(twosig "$tmp/mut3/verdict-digest.py"); [[ "${res#* }" == 0 && "${res%% *}" -ne 0 ]] && fail "mutant without the second-signal guard was NOT caught ($res)" || ok "mutation (second-signal guard removed) is RED: $res"; fi
 # Removal that still fails after the chmod retry: seam VD_TEST_FAIL_RMTREE, honoured only with VD_UNDER_TEST set.
 rmwarn() { # SCRIPT -> prints "<rc> <warned>"
   local d; d="$(mktemp -d "$tmp/vdt-rm.XXXXXX")"; local e="$tmp/rm.err"

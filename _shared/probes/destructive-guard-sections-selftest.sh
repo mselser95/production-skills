@@ -161,7 +161,7 @@ else bad=$((bad+1)); echo "  FAIL  p408r ($n33 ok): $(printf '%s\n' "$fail33" | 
 # a quoted `'<<' rm -rf ~/proj` lost `rm` as a "heredoc delimiter". Also fixed (silent on both): `bash -c - 'CMD'` (`-` ends the options like `--`), a shell bundle with a valued letter that is not last (`bash -oc pipefail 'CMD'`; zsh / ksh / fish take the rest as
 # the value), a pending value that starts with `-`, fish -c / -C / --init-command repeated, the strace / ltrace tables (`--kill-on-exit`, `--secontext`, ltrace `-b` are not valued), and a tracer option whose value is itself a program the guard checks.
 # A variable inside double quotes is judged BOTH ways (one word, and split); one that never is, split; the guard asks if either reading asks, and a program name that holds whitespace because a variable brought it in asks.
-fail34=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail34 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -251,7 +251,7 @@ for c in ("fish -c 'echo $argv' 'rm -rf ~/proj'", "bash <<-EOF\necho ok\nEOF"):
 for c in ("'<<' rm -rf ~/proj", "'<<-' rm -rf ~/proj"):
     print("%s expected ask: %s" % ("OK" if good.decide(c, P) is not None else "BAD", c))
 PY
-)
+fail34=$(python3 -I -c "$_pysrc_fail34" "$hook" "$tmp" 2>&1)
 n34=$(printf '%s\n' "$fail34" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail34" && (( n34 == 54 )); then
   pass=$((pass+n34)); echo "  ok    p408r2 review of p408r: a quoted variable judged both ways (one word and split), shell bundle / -c - / pending-value / fish repeated -c, strace / ltrace tables and the program-value backstop, a quoted << word: $n34 cases (48 mutation rows)"
@@ -353,7 +353,7 @@ if ! grep -q '^BAD\|Traceback' <<<"$fail35" && (( n35 == 59 )); then
 else bad=$((bad+1)); echo "  FAIL  p408s ($n35 ok): $(printf '%s\n' "$fail35" | grep '^BAD\|Traceback\|Error' | head -6 | tr '\n' ' ')"; fi
 
 # p408s2: a review of p408s found six parser differentials; each is closed bluntly (fail closed). Each group: its asks, its controls, and a mutation that turns it silent.
-fail36=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail36 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1], sys.argv[2]
 src = open(hook).read()
@@ -491,7 +491,7 @@ for c, cwd in asks_cwd:
 for c in allows:
     print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
 PY
-)
+fail36=$(python3 -I -c "$_pysrc_fail36" "$hook" "$tmp" 2>&1)
 n36=$(printf '%s\n' "$fail36" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail36" && (( n36 == 104 )); then
   pass=$((pass+n36)); echo "  ok    p408s2 parser differentials: chmod / chown / chgrp judge every positional (dash modes), rsync / scp judge every operand after the first and ask on unknown long options and URI forms, SQL comment marker beside DROP / TRUNCATE / DELETE / ALTER asks, run-time operands judged by literal prefix / expansion start / cwd, ln long options by unambiguous prefix: $n36 cases (12 mutation rows)"
@@ -746,7 +746,7 @@ else bad=$((bad+1)); echo "  FAIL  p408u ($n39 ok): $(printf '%s\n' "$fail39" | 
 # p408u2: review of p408u (d9b0b0c3), each silent before the fix. (1) the `..`-via-glob check used fnmatch, which does not model shell brackets: `/tmp/.[^a]/etc/passwd`, `.[[:punct:]]`, `.$X?`
 # slipped: any component after the cut that starts with `[` or with `.` + a glob / expansion character and holds a glob / expansion character asks (not evaluated). (2) the rsync dry-run exemption returned
 # before the writing options were judged: a dry run still WRITES --log-file / --write-batch / --backup-dir, so each written value is judged with the system-path check first.
-fail40=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail40 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1], sys.argv[2]
 src = open(hook).read()
@@ -794,7 +794,7 @@ for c in asks:
 for c in allows:
     print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
 PY
-)
+fail40=$(python3 -I -c "$_pysrc_fail40" "$hook" "$tmp" 2>&1)
 n40=$(printf '%s\n' "$fail40" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail40" && (( n40 == 13 )); then
   pass=$((pass+n40)); echo "  ok    p408u2 review of p408u: a component that may be .. (bracket, class, expansion) asks, rsync judges its written values before the dry-run exemption"
@@ -803,7 +803,7 @@ else bad=$((bad+1)); echo "  FAIL  p408u2 ($n40 ok): $(printf '%s\n' "$fail40" |
 # p408u3: the path-operand judgement is ONE allowlist (blunt_operand), no longer a model of what a variable may hold. Review kept finding `..`-hiding forms: `/tmp/$E../etc/passwd`, `/tmp/$E./etc/passwd`,
 # `/tmp/$X/etc/passwd` (silent on 75426bcb), `${X:-..}`, `$(echo ..)`. Judged leniently only when fully literal, one bare plain variable, or a literal prefix + components each literal (no `..`) or one plain
 # `$NAME` / `${NAME}`; a plain variable followed by more components is treated as possibly `..` (every ancestor of the prefix + the literal remainder must clear the system trees). Everything else asks.
-fail41=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail41 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1], sys.argv[2]
 src = open(hook).read()
@@ -856,7 +856,7 @@ for c in asks:
 for c in allows:
     print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
 PY
-)
+fail41=$(python3 -I -c "$_pysrc_fail41" "$hook" "$tmp" 2>&1)
 n41=$(printf '%s\n' "$fail41" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail41" && (( n41 == 18 )); then
   pass=$((pass+n41)); echo "  ok    p408u3 one allowlist for a path operand: a variable that may be .. asks, plain forms stay allowed"
@@ -1461,7 +1461,7 @@ else bad=$((bad+1)); echo "  FAIL  p408t3 ($n45 ok): $(printf '%s\n' "$fail45" |
 # p408t4: the three gaps the review of acb3c7cd found in the runtime kernel-control redirect target: an empty literal prefix (only an ENTIRELY bare variable may pass; anything else is searched
 # whole, a `..` or a further non-literal component asks), a `..` / kernel components after a literal prefix, and gate parity (an unknown cwd after a kcd / kcd_any cd asks for a relative or
 # expansion-led target before the bare-variable allowance). Ask rows, allow controls and one mutation per rule.
-fail46=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail46 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -1524,7 +1524,7 @@ for c in asks:
 for c in allows:
     print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
 PY
-)
+fail46=$(python3 -I -c "$_pysrc_fail46" "$hook" "$tmp" 2>&1)
 n46=$(printf '%s\n' "$fail46" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail46" && (( n46 == 28 )); then
   pass=$((pass+n46)); echo "  ok    p408t4 runtime kernel-control targets: empty prefix, traversal after the prefix, unknown-cwd gate parity: $n46 cases (mutation rows: p408t6)"
@@ -1533,7 +1533,7 @@ else bad=$((bad+1)); echo "  FAIL  p408t4 ($n46 ok): $(printf '%s\n' "$fail46" |
 # p408t5: the blunt rule for a run-time kernel-control redirect target (`>>`): only a bare `$NAME` / `${NAME}` and a literal prefix outside the kernel trees followed by plain `$NAME` / `${NAME}`
 # components and simple globs (no `..`, no component that reduces to only dots) may pass; `${X:-..}` and the other operator forms, command substitutions, backticks, brace lists and `.${E}.` ask. A
 # KNOWN cwd under /proc or /sys asks for any relative or expansion-led target. Ask rows, allow controls and one mutation per rule.
-fail47=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail47 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -1597,7 +1597,7 @@ for cwd, c in asks:
 for cwd, c in allows:
     print("%s expected allow: %s (cwd %s)" % ("OK" if good.decide(c, cwd) is None else "BAD", c, cwd))
 PY
-)
+fail47=$(python3 -I -c "$_pysrc_fail47" "$hook" "$tmp" 2>&1)
 n47=$(printf '%s\n' "$fail47" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail47" && (( n47 == 35 )); then
   pass=$((pass+n47)); echo "  ok    p408t5 blunt kernel-control redirect target rule: plain forms only, operator / substitution / brace / dots components ask, known kernel cwd: $n47 cases (mutation rows: p408t6)"
@@ -1607,7 +1607,7 @@ else bad=$((bad+1)); echo "  FAIL  p408t5 ($n47 ok): $(printf '%s\n' "$fail47" |
 # `~root/../proc/sysrq-trigger`, `~+/x`, `~-/sysrq-trigger`): it passes WITHOUT asking only as one bare variable, or a known-safe literal prefix (`./`, a known safe cwd, an absolute path outside `/`, the system
 # trees and /proc /dev /sys) or none, then components that are each fully literal (no `..`) or ONE plain `$NAME` / `${NAME}`, none after a variable being a kernel name. Tildes, globs, `${..}` operators,
 # substitutions, backticks, braces and mixed components ask. The asks rows are the review's five forms plus the shapes beside them; the allows are the controls; one mutation per rule.
-fail48=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail48 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -1699,7 +1699,7 @@ for cwd, c in asks:
 for cwd, c in allows:
     print("%s expected allow: %s (cwd %s)" % ("OK" if good.decide(c, cwd) is None else "BAD", c, cwd))
 PY
-)
+fail48=$(python3 -I -c "$_pysrc_fail48" "$hook" "$tmp" 2>&1)
 n48=$(printf '%s\n' "$fail48" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail48" && (( n48 == 65 )); then
   pass=$((pass+n48)); echo "  ok    p408t6 blunt allowlist for a run-time >> target: bare variable or safe literal prefix + literal / plain-variable components, tilde / glob / operator / mixed ask: $n48 cases (10 mutation rows)"
@@ -1711,7 +1711,7 @@ else bad=$((bad+1)); echo "  FAIL  p408t6 ($n48 ok): $(printf '%s\n' "$fail48" |
 # together here); (d) a literal assignment made through export / declare / readonly / local is recorded in the env map `X=v` uses, so it is judged by value; (e) a variable the SAME command line assigns at
 # run time from something the guard cannot read (`X=$(cmd)`, a backtick, `read X`, `for X in`, `printf -v X`) is unknown and hostile in a path with more than one component, ask in BOTH rules; an environment
 # variable no assignment of the line touches (`/tmp/$X/y`) and a literal assignment (`X=build`) stay as they were.
-fail49=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail49 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1], sys.argv[2]
 src = open(hook).read()
@@ -1897,7 +1897,7 @@ for c in asks:
 for c in allows:
     print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
 PY
-)
+fail49=$(python3 -I -c "$_pysrc_fail49" "$hook" "$tmp" 2>&1)
 n49=$(printf '%s\n' "$fail49" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail49" && (( n49 == 136 )); then
   pass=$((pass+n49)); echo "  ok    p408v one rule for both allowlists: a second variable, a run-time-assigned variable and an export / declare / readonly / local literal: $n49 cases"
@@ -1907,7 +1907,7 @@ else bad=$((bad+1)); echo "  FAIL  p408v ($n49 ok): $(printf '%s\n' "$fail49" | 
 # `docker -w /etc` / `-itw`, `--workdir`, `--dir`, `--working-directory` ...). The target is judged against (a) the hook's ORIGINAL cwd, (b) every literal absolute cd / pushd operand on the line (parsed or read from the raw
 # text): a system tree there asks; and the line asks outright when it holds ANYTHING that might change the directory: a cd-like word that is not a plain `cd /abs` statement (raw text or parsed words), a cwd option
 # (`-[A-Za-z]*[CwW]`, `--*dir*`, `--*cwd*`, `--prefix`, `--work-tree`, `--git-dir`, `--chdir`, `-execdir`), chroot, a nested shell payload (sh / bash / eval / source / `.`), a subshell, a backtick or `$(`.
-fail50=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail50 <<'PY' || true
 import importlib.util, os, sys
 hook, tmp = sys.argv[1], sys.argv[2]
 src = open(hook).read()
@@ -2129,7 +2129,7 @@ for c in asks:
 for c in allows:
     print("%s expected allow: %s" % ("OK" if good.decide(c, P) is None else "BAD", c))
 PY
-)
+fail50=$(python3 -I -c "$_pysrc_fail50" "$hook" "$tmp" 2>&1)
 n50=$(printf '%s\n' "$fail50" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail50" && (( n50 == 178 )); then
   pass=$((pass+n50)); echo "  ok    p408z one blunt rule for a relative >> target: original cwd and every literal cd candidate, anything that may change the directory asks: $n50 cases (56 mutation rows)"
@@ -2137,7 +2137,7 @@ else bad=$((bad+1)); echo "  FAIL  p408z ($n50 ok): $(printf '%s\n' "$fail50" | 
 
 # p408z3g: fail-closed caps and a linear `name()` detection. The old `_FN_PAREN` regex was quadratic on a long paren-free token (17 s on the 39k-char corpus row, 9.8 s on `"a"*40000`): a hook timeout may fail OPEN.
 # Every ask row below must finish in under 2 s. Mutations: the cap removed, the deadline removed, the old regex restored (a row that no longer finishes in 2 s is RED), plus exceptions inside the analysis (and inside the message) still ask.
-fail51=$(python3 -I - "$hook" "$tmp" "$corpus" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail51 <<'PY' || true
 import importlib.util, json, os, random, re, subprocess, sys, time
 hook, tmp, corpus = sys.argv[1:4]
 src = open(hook).read()
@@ -2205,9 +2205,19 @@ def mut(old, new):
 p = mut("    if len(command) > MAX_COMMAND_CHARS:\n", "    if False:\n")
 r = run_row(p, "a" * (cap + 1), 30)
 print("%s mutation (the cap removed) no longer asks command-too-long on a command one char over it (got %s)" % ("OK" if r != "command-too-long" else "BAD", r))
-p = mut("    if _DEADLINE[0] is not None and time.monotonic() > _DEADLINE[0]:\n", "    if False:\n")
+# The SIGALRM timer is a SECOND path to analysis-timeout (a budget of -1 arms it at 1 ms, and under host load it fires inside `ls -la` even when the deadline check is gone: p408z3g flaked 1 of 1367 at load ~70). So the deadline row takes the timer out of BOTH sides: the mutant (check removed, timer removed) must not ask analysis-timeout, and the control (check kept, timer removed) must, so only the deadline check can produce the verdict and no speed decides it.
+no_timer = ("        signal.setitimer(signal.ITIMER_REAL, seconds)\n        return (old,)", "        return None")
+def mut_no_timer(old, new):
+    k[0] += 1
+    t = mutated(*no_timer)
+    assert t.count(old) == 1, old
+    return load(t.replace(old, new), "dg51_m%d" % k[0])[1]
+dl_old = "    if _DEADLINE[0] is not None and time.monotonic() > _DEADLINE[0]:\n"
+ctl = mut_no_timer(dl_old, dl_old)
+rc_ = run_row(ctl, "ls -la", 30, {"DESTRUCTIVE_GUARD_BUDGET_S": "-1"})
+p = mut_no_timer(dl_old, "    if False:\n")
 r = run_row(p, "ls -la", 30, {"DESTRUCTIVE_GUARD_BUDGET_S": "-1"})
-print("%s mutation (the deadline removed) no longer asks analysis-timeout on a spent budget (got %s)" % ("OK" if r != "analysis-timeout" else "BAD", r))
+print("%s mutation (the deadline removed) no longer asks analysis-timeout on a spent budget (got %s; the same gate with only the timer removed still asks: %s)" % ("OK" if r != "analysis-timeout" and rc_ == "analysis-timeout" else "BAD", r, rc_))
 p = mut("    if _FN_PAREN.search(_mask_quoted(body)):", "    if re.search(r\"[^\\s;&|()<>$`]+[ \\t]*\\([ \\t]*\\)[\\s\\S]*[{(]\", _mask_quoted(body)):")
 for name, cmd, _ in timed[:3]:
     r = run_row(p, cmd, 2.0)
@@ -2234,7 +2244,7 @@ print("%s a failure while building the message still asks, exit 0 (%s %s)" % ("O
 rc, dec, why = hook_out(good_path, "a" * (cap + 1))
 print("%s the hook entry asks command-too-long over stdin (%s)" % ("OK" if rc == 0 and dec == "ask" and "command-too-long" in why else "BAD", dec))
 PY
-)
+fail51=$(python3 -I -c "$_pysrc_fail51" "$hook" "$tmp" "$corpus" 2>&1)
 n51=$(printf '%s\n' "$fail51" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail51" && (( n51 == 29 )); then
   pass=$((pass+n51)); echo "  ok    p408z3g fail-closed caps (command length 50000, 4 s analysis budget with a SIGALRM timer), linear name() detection, exceptions ask: $n51 cases (4 mutation rows, each RED on its time bound or reason)"
@@ -2243,7 +2253,7 @@ else bad=$((bad+1)); echo "  FAIL  p408z3g ($n51 ok): $(printf '%s\n' "$fail51" 
 # p408z3h: a wrapper's options and operands are not the program. `time -p \rm -f ~/.bashrc` was ALLOWED (raw_words stopped reading at `-p`; `time \rm` asked), and so were `nice -n 5 \rm`, `timeout 5 \rm`, `stdbuf -oL \rm`, `time -p X=1 cmd` (lead_start saw `-p` as the command).
 # raw_words reads each wrapper's options through the SAME table unwrap() uses (wrap_opt) plus its operand count; lead_start skips the `time` keyword's options; an option outside the table asks with the reason `wrapper-option`.
 # Mutations: the option branch removed, the operand branch removed, the time options in lead_start removed, the wrapper-option reason reverted, the specific-finding rule reading only the old reason.
-fail52=$(python3 -I - "$hook" "$tmp" <<'PY' 2>&1
+IFS= read -r -d '' _pysrc_fail52 <<'PY' || true
 import importlib.util, os, subprocess, sys
 hook, tmp = sys.argv[1:3]
 src = open(hook).read()
@@ -2290,7 +2300,7 @@ m = mut('if wrap_why.rid in ("unparsed-wrapper", "wrapper-option"):', 'if wrap_w
 w = m.decide("nice --bogus-opt rm -rf /etc", P)
 print("%s mutation (the specific-finding rule reads only the old reason) loses the finding (%s)" % ("OK" if w is not None and getattr(w, "kind", "") != "found" else "BAD", getattr(w, "rid", None)))
 PY
-)
+fail52=$(python3 -I -c "$_pysrc_fail52" "$hook" "$tmp" 2>&1)
 n52=$(printf '%s\n' "$fail52" | grep -c '^OK ')
 if ! grep -q '^BAD\|Traceback' <<<"$fail52" && (( n52 == 71 )); then
   pass=$((pass+n52)); echo "  ok    p408z3h a wrapper's options and operands are not the program (raw_words reads them through the unwrap() table, lead_start skips the time keyword's options), an option outside the table asks wrapper-option: $n52 cases (5 mutation rows)"

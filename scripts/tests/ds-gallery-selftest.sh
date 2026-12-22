@@ -1642,19 +1642,19 @@ wwait_pid() { # <pid file> <emitter pid, or - when none is left to write it>: pr
   done
   [[ -s "$1" ]] && { cat "$1"; return 0; }; return 1
 }
-wcase_term() { # prints "<rc> <seconds> <alive|gone|nopid>"; the child sleeps 12 s and the wrapper's time is 2 s + grace 1 s: a KILL is back in about 3 s, the missing -k only after the child's 12 s, the bound (8 s, whole-second clock) sits between with 5 s of margin on the left
-  local pf="$tmp/term-pid" t0=$SECONDS r pid alive=gone; rm -f "$pf"
-  ( WRAP_HEADROOM_S=2; WRAP_KILL_S=1; wrap_run 0 bash -c 'echo $$ >"$1"; trap "" TERM; exec sleep 12' _ "$pf" ) >/dev/null; r=$?
-  local s=$((SECONDS - t0))
+wcase_term() { # prints "<rc> <cut|finished> <alive|gone|nopid>"; the child sleeps 12 s and writes a marker only AFTER the sleep; the wrapper's time is 2 s + grace 1 s: the KILL stops it before the marker (cut), the missing -k lets it finish (finished). The verdict is the marker, never elapsed time
+  local pf="$tmp/term-pid" r pid alive=gone s=cut; rm -f "$pf" "$pf.done"
+  ( WRAP_HEADROOM_S=2; WRAP_KILL_S=1; wrap_run 0 bash -c 'echo $$ >"$1"; trap "" TERM; sleep 12; : >"$1.done"' _ "$pf" ) >/dev/null; r=$?
+  [[ -e "$pf.done" ]] && s=finished
   if pid="$(wwait_pid "$pf" -)"; then wrap_alive "$pid" && { alive=alive; kill -KILL "$pid" 2>/dev/null; }; else alive=nopid; fi
   echo "$r $s $alive"
 }
 read -r t_rc t_s t_alive < <(wcase_term)
-if [[ "$t_rc" == 124 && "$t_alive" == gone && $t_s -lt 8 ]]; then pass "wrapper kill: a child that ignores TERM is killed after the grace (-k): status 124, gone, back in ${t_s} s with limit 2 + grace 1 (before: it kept the wrapper for the child's whole 12 s)"
-else fail "wrapper kill: a TERM-ignoring child outlived the wrapper" "rc $t_rc, ${t_s} s, $t_alive"; fi
+if [[ "$t_rc" == 124 && "$t_alive" == gone && "$t_s" == cut ]]; then pass "wrapper kill: a child that ignores TERM is killed after the grace (-k): status 124, gone, cut before its after-sleep marker (limit 2 + grace 1; before: it kept the wrapper for the child's whole 12 s)"
+else fail "wrapper kill: a TERM-ignoring child outlived the wrapper" "rc $t_rc, $t_s, $t_alive"; fi
 m="$(declare -f wrap_run | sed 's/ -k "\$WRAP_KILL_S"//')"
 if [[ "$m" != "$(declare -f wrap_run)" ]]; then read -r m_rc m_s m_alive < <(eval "$m"; wcase_term)
-  if [[ "$m_alive" != nopid && ! ( "$m_rc" == 124 && "$m_alive" == gone && $m_s -lt 8 ) ]]; then pass "wrapper mutant 'timeout without -k' is RED (control above GREEN): rc $m_rc, ${m_s} s, $m_alive"; else fail "wrapper mutant 'timeout without -k' was not told apart" "rc $m_rc, ${m_s} s, $m_alive"; fi
+  if [[ "$m_alive" != nopid && ! ( "$m_rc" == 124 && "$m_alive" == gone && "$m_s" == cut ) ]]; then pass "wrapper mutant 'timeout without -k' is RED (control above GREEN): rc $m_rc, $m_s, $m_alive"; else fail "wrapper mutant 'timeout without -k' was not told apart" "rc $m_rc, $m_s, $m_alive"; fi
 else fail "wrapper mutant 'timeout without -k' did not change wrap_run"; fi
 # a process in its OWN session (a browser, the preview server) is not in timeout's group: the sweep stops it, scoped to this run's scratch directory; a process outside the scratch directory is left alone
 # The helpers below are started BEFORE the wrapped command, in their own session, and the case waits (bounded, generous) for their pid file: a helper slow to start under load is waited for, never read as absent.

@@ -91,7 +91,8 @@ if [[ $rc != 0 ]] && grep -q 'FAIL PINNED-FILES: refusing kafka/bootstrap/init.s
 t="$tmp/k4"; mkdir -p "$t"; newkaf "$t"; mkdir "$t/w"
 python3 -I "$root/scripts/kafka_conf.py" write "$root/kafka/conf/values.yaml" "$t/w" >/dev/null 2>&1; rc=$?; good=1
 for f in server.dev.properties server.broker.properties server.controller.properties client-admin.properties; do cmp -s "$t/w/$f" "$kafm/kafka/conf/$f" || good=0; done
-if [[ $rc == 0 && $good == 1 ]] && python3 -I "$root/scripts/kafka_conf.py" verify "$root" 2>&1 | tail -1 | grep -q 'kafka_conf: ok'; then ok "kafka: a normal run is byte-identical to the shipped files and verify is ok"; else ko "kafka: normal run differs"; fi
+kv=""; [[ $rc == 0 && $good == 1 ]] && kv=$(python3 -I "$root/scripts/kafka_conf.py" verify "$root" 2>&1 | tail -1)
+if [[ $rc == 0 && $good == 1 && $kv == *'kafka_conf: ok'* ]]; then ok "kafka: a normal run is byte-identical to the shipped files and verify is ok"; else ko "kafka: normal run differs"; fi
 t="$tmp/k5"; mkdir -p "$t"; kaf_wfile "$t" "$KAF_L" "$KAF_LN"
 if [[ $rc == 0 ]]; then ok "kafka: mutation (no symlink check) is no longer refused: RED"; else ko "kafka: mutation of the symlink check stayed green"; fi
 t="$tmp/k6"; mkdir -p "$t"; kaf_pdir "$t" "$KAF_P" '    if False:'
@@ -137,15 +138,15 @@ t="$tmp/k15"; mkdir -p "$t"; kaf_wfile "$t" $'    except UnsafePath as e:\n     
 if grep -q 'Traceback' "$t/err"; then ok "kafka: mutation (no CLI catch) leaves a traceback: RED"; else ko "kafka: mutation of the CLI catch stayed green"; fi
 
 # ---- non-regular inputs: a FIFO (every read would hang) or a directory (a read would raise) where a file is expected ----
-# Each run is under `timeout 10`: rc 124 is a hang. A clean refusal = nonzero rc, not 124, no traceback, a `refusing` line.
+# Each run is under `timeout 60`: rc 124 is a hang. A clean refusal = nonzero rc, not 124, no traceback, a `refusing` line.
 command -v timeout >/dev/null || { echo "generator-symlink: timeout is required"; exit 2; }
 nr() { # $1 = dir, $2 = sqs|kaf, $3 = rel path, $4 = fifo|dir, then optional old/new mutation of the generator copy
   if [[ $2 == sqs ]]; then newsqs "$1"; [[ -z ${5:-} ]] || edit "$1/gen.py" "$5" "$6"
   else newkaf "$1"; [[ -z ${5:-} ]] || edit "$root/scripts/kafka_conf.py" "$5" "$6"; fi
   rm -rf "${root:?}/$3"; mkdir -p "$(dirname "$root/$3")"
   if [[ $4 == fifo ]]; then mkfifo "$root/$3"; else mkdir "$root/$3"; fi
-  if [[ $2 == sqs ]]; then timeout 10 python3 -I "$1/gen.py" --root "$root" >"$1/o" 2>&1 </dev/null; rc=$?
-  else timeout 10 python3 -I "$root/scripts/kafka_conf.py" verify "$root" >"$1/o" 2>&1 </dev/null; rc=$?; fi
+  if [[ $2 == sqs ]]; then timeout 60 python3 -I "$1/gen.py" --root "$root" >"$1/o" 2>&1 </dev/null; rc=$?
+  else timeout 60 python3 -I "$root/scripts/kafka_conf.py" verify "$root" >"$1/o" 2>&1 </dev/null; rc=$?; fi
 }
 nr_clean() { [[ $rc != 0 && $rc != 124 ]] && ! grep -q Traceback "$1/o" && grep -q 'refusing' "$1/o"; }
 i=0

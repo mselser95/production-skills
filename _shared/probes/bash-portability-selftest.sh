@@ -90,6 +90,7 @@ TEXT_ONLY=(
   _shared/probes/tests/probe-self-gate-selftest.sh
   prod-new/template/scripts/tests/probe-self-gate-selftest.sh
   _shared/probes/probe-wiring-selftest.sh
+  _shared/probes/destructive-guard-sections-selftest.sh   # a python regex string 're.fullmatch(r"\\d*>>|&>>")': the construct is test text
 )
 
 # BASH4 refusal debt: shipped scripts that REFUSE on bash < 4 (a BASH_VERSINFO test then exit/return non-zero, "needs bash >= 4").
@@ -135,6 +136,8 @@ GNUFLAG_DEBT=(
 # GNUFLAG_TEXT_ONLY: files whose GNU flags are TEXT (a mutation fixture, a Dockerfile line under test) or run only inside an image. Not debt: no
 # expiry, but stale-checked ("path | reason"): an entry whose file has no hit any more is a FAIL.
 GNUFLAG_TEXT_ONLY=(
+  "_shared/probes/destructive-guard-selftest.sh | command lines fed to the guard under test (cp --target-dir, sed -i, xargs -d): text, never run"
+  "_shared/probes/gate-hygiene-fitness-selftest.sh | the GNU grep -Z spelling is the mutation under test (text)"
   "prod-new/modules/service-ruby/scripts/tests/service-ruby-selftest.sh | Dockerfile fixture text: 'RUN true; sed -i ...' is the mutation under test"
   "prod-new/modules/service-kotlin/scripts/tests/service-kotlin-selftest-core.sh | Dockerfile fixture text (mutation under test)"
   "prod-new/modules/service-java/scripts/tests/service-java-selftest-core.sh | Dockerfile fixture text (mutation under test)"
@@ -640,7 +643,7 @@ awk '!d && /limit: *[0-9]+/ { sub(/[0-9]+/, 61); d = 1 } { print }' f"
 expect sedbsd-ident-braces  clean  "$SH
 echo '/accounts/{accountId}'; echo \"\${x}\""
 expect sedbsd-awk-print     clean  "$SH
-v=$(awk '/^short:/{print \$2}' f)"
+v=\$(awk '/^short:/{print \$2}' f)"
 expect sedbsd-comment       clean  "$SH
 # sed -E '/a/{/b/d}' is the 2026-12-12 bug
 echo ok"
