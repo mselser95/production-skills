@@ -137,7 +137,7 @@ Probed as macOS 27.2 behaviour: channels already closed by the existing profile 
 `xattr` outside, `launchctl submit`, `defaults write` into the real user domain). **Known residuals:** the SysV rules deny attach,
 send and set-value (the data-carrying operations) but this macOS still lets a cell CREATE an empty SysV object (its key and id are
 visible in `ipcs`, a few bits per object); Apple events (`osascript -e 'tell application "Finder" ...'`) still work, `(deny appleevent-send)`
-and mach-lookup denials of the AE services had no effect here; `distributed-notification-post` and `mach-register` were not probed.
+and mach-lookup denials of the AE services had no effect on their own (the grader's `--no-network` profile instead default-denies ALL mach-lookup with an empty allowlist, denies `lsopen` and exec of /usr/bin/open and /usr/bin/osascript: selftests 28p-28r); `distributed-notification-post` and `mach-register` were not probed.
 **Verified against fake CLIs only.** None of these denies has been run with the real `claude` or `codex`: the first live run is where
 a wrong deny would show. The symptom is the CLI failing at startup (or on its first tool call) with an IPC, `Operation not permitted` or
 permission error in `host.log`; the fix is to remove that one line from the block, never an environment opt-out (there is none). A
@@ -410,3 +410,5 @@ sequential:
 A slipped look (60 pairs instead of 50) voids these bounds: switch to a spending function and recompute, do not reuse them.
 
 *Held-out power plan (p647, 2026-12-21).* `power_plan_p647.py` sizes the 96-task held-out A/B (required n, cost against the USD 125 cap, CMH stratification); note `notes/cycles/2026-12-21-heldout-power-plan.md`, frozen prereg `prereg/2026-12-21-heldout-skill-vs-superpowers.yaml`, selftest `scripts/tests/power-plan-p647-selftest.sh`.
+
+**Grader sandbox scope (p777).** macOS `--no-network`: `(deny network*)`, default-deny mach-lookup (empty allowlist), `(deny lsopen)`, no exec of open/osascript. Linux (landlock_exec.py): Landlock + seccomp (no non-unix sockets, no io_uring/TIOCSTI/memfd/shmget/setsid/setpgid), RLIMIT_AS PER PROCESS, RLIMIT_NPROC (per uid, absolute base taken once per grader process), the step stays in the grader's process group and every timeout goes through `grader_sandbox.kill_step`/`run_step` (killpg). NOT enforced: AGGREGATE memory (worst case about MAX_PROCS x MAX_AS_MB of address space; cgroup v2 memory.max on a delegated hierarchy is the follow-up), tmpfs file data, and below Landlock ABI 6 signal isolation is a best-effort seccomp denylist (caller pid/pgid/-1 only; not the caller's non-main thread TIDs or other same-uid processes). Follow-ups: cgroup v2 on the CI runner; own PID namespace or separate uid for the step, or require ABI >= 6; per-run `--rw` tree for grade_synth (not checked).

@@ -32,6 +32,9 @@ kernel mechanisms, no root, no user namespace (a default container seccomp profi
      SIGNALS to the caller: with Landlock ABI 6 (kernel 6.12) they are scoped by the kernel; below it (ubuntu-24.04 is 6.8, ABI 4) seccomp refuses kill/tkill/
      tgkill/rt_sigqueueinfo/rt_tgsigqueueinfo/pidfd_send_signal aimed at the caller's pid or process group, and kill(-1). NOT enforced: ptrace and
      process_vm_*, prlimit64/setpriority/ioprio on the caller's pid, fcntl(F_SETOWN) signals, tkill of the caller's non-main threads.
+     So below ABI 6 signal isolation is a BEST-EFFORT seccomp denylist: it covers the caller's pid, its process group and kill(-1), and NOT the
+     TIDs of the caller's non-main threads, nor any other process of the same uid (the caller's parent included). Robust options, not done (follow-up):
+     run the step in its own PID namespace or under a separate uid, or require Landlock ABI >= 6 once the CI kernels have it.
   4. no_new_privs, so neither can be shed by exec'ing a setuid binary.
 
 Fail closed: exit 2 with a message on stderr when Landlock is missing / too old, a path cannot be opened, a --deny P lies
