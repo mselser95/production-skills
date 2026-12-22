@@ -63,8 +63,9 @@ mkdir -p scripts benchmarks notes
 cp "$guard" scripts/prepush-guard.sh
 cp "$root/benchmarks/suite-inputs.tsv" "$root/benchmarks/selftest-weights.tsv" benchmarks/
 cp "$catchers" benchmarks/prepush-extra-inputs.tsv
-{ grep -hv '^#' benchmarks/suite-inputs.tsv benchmarks/prepush-extra-inputs.tsv | grep -v '^@' | cut -f1; } | sort -u | while IFS= read -r s; do
-  [[ -n "$s" ]] || continue; mkdir -p "$(dirname "$s")"; : > "$s"; done
+{ grep -hv '^#' benchmarks/suite-inputs.tsv benchmarks/prepush-extra-inputs.tsv | grep -v '^@' | cut -f1; } | sort -u | awk 'NF' > "$T/files.lst"
+awk -F/ 'NF>1 {sub(/\/[^\/]*$/, ""); print}' "$T/files.lst" | sort -u | xargs mkdir -p   # one pass, not a fork per file (was :66-67)
+xargs touch < "$T/files.lst"
 echo x > notes/n.md; git add -A && git commit -q -m base || exit 2
 rbase=$(git rev-parse HEAD)
 # every path of the 5 replayed faults, plus a crowd of other inputs, in ONE push: the budget must bind and still keep each catcher
@@ -83,30 +84,39 @@ check "real crowd push: the plan's non-catcher selection fits the 60 s wall budg
 # ---- block 3: eval legs under the same budget (p84): catchers = a leg owning a touched group directly; shared-file legs deferred beyond the budget ----
 # A synthetic commit (git commit-tree on a private index: the working tree is never touched) on top of the REAL repo's HEAD.
 cd "$root" || exit 2
-evprobe() { # <file>... -> sha of a commit that appends a line to each
-  local ix="$T/ev.idx" b t f bl; rm -f "$ix"; b=$(git rev-parse HEAD)
+evprobe() { # <file>... -> sha of a commit that appends a line to each (its own index file: probes may run side by side)
+  local ix b t f bl; ix=$(mktemp "$T/ev.idx.XXXXXX") || return 1; rm -f "$ix"; b=$(git rev-parse HEAD)
   GIT_INDEX_FILE="$ix" git read-tree "$b" || return 1
   for f in "$@"; do bl=$( { git show "$b:$f"; echo "# x"; } | git hash-object -w --stdin); GIT_INDEX_FILE="$ix" git update-index --cacheinfo "100644,$bl,$f"; done
-  t=$(GIT_INDEX_FILE="$ix" git write-tree); git commit-tree "$t" -p "$b" -m probe
+  t=$(GIT_INDEX_FILE="$ix" git write-tree); git commit-tree "$t" -p "$b" -m probe; rm -f "$ix"
 }
-evplan() { PREPUSH_WALL_BUDGET="${WB:-60}" bash "$guard" --plan --base "$(git rev-parse HEAD)" --head "$1" 2>&1; }
 evsel() { awk -F'\t' '$1=="select"&&$2=="eval"{s+=$4; if($4>m)m=$4; n++} END {e=int((s+2)/3); if(m>e)e=m; print n+0, e+0}' "$1"; }
-h1=$(evprobe benchmarks/eval/selftest.sh); evplan "$h1" > "$T/ev1"
+nparts=$(bash benchmarks/eval/selftest.sh --parts | wc -w | tr -d ' ')   # computed once
+h1=$(evprobe benchmarks/eval/selftest.sh); h2=$(evprobe benchmarks/eval/selftest.d/01-lib-lint.sh); h3=$(evprobe benchmarks/eval/lint.sh)
+# the five independent --plan runs (~6 s each) side by side, at most 4 wide; every job has its own output and rc file, every rc is checked
+evbase=$(git rev-parse HEAD); export guard evbase T
+printf '%s\n' "ev1 60 $h1" "ev2 60 $h2" "ev3 1 $h1" "ev4 1 $h2" "ev5 60 $h3" \
+  | xargs -P 4 -L 1 bash -c 'PREPUSH_WALL_BUDGET=$1 bash "$guard" --plan --base "$evbase" --head "$2" > "$T/$0" 2>&1; echo $? > "$T/$0.rc"'
+for j in ev1 ev2 ev3 ev4 ev5; do [[ "$(cat "$T/$j.rc" 2>/dev/null)" == 0 ]] || { echo "  FAIL eval plan job $j: rc=$(cat "$T/$j.rc" 2>/dev/null) (see below)" >&2; head -n 5 "$T/$j" >&2; FAILED=$((FAILED + 1)); }; done
 read -r n1 e1 <<< "$(evsel "$T/ev1")"
 check "eval: a push touching only selftest.sh keeps at most the budget's worth of legs (estimated wall <= 60 s)" yes "$([[ "$e1" -le 60 && "$n1" -ge 1 ]] && echo yes)"
 check "eval: ... and defers the other legs, each with its estimate and 'CI runs it'" yes "$([[ "$(count "$T/ev1" '^defer	eval	[a-z0-9]+	[0-9]+	CI runs it')" -ge 3 ]] && echo yes)"
-check "eval: ... selected + deferred = every part of selftest.sh (nothing silently dropped)" "$(bash benchmarks/eval/selftest.sh --parts | wc -w | tr -d ' ')" "$(count "$T/ev1" '^(select|defer)	eval	')"
-h2=$(evprobe benchmarks/eval/selftest.d/01-lib-lint.sh); evplan "$h2" > "$T/ev2"
+check "eval: ... selected + deferred = every part of selftest.sh (nothing silently dropped)" "$nparts" "$(count "$T/ev1" '^(select|defer)	eval	')"
 check "eval: a push touching a group's own file (01-lib-lint.sh, the ecc9bdb7 replay) runs the owning leg as a catcher: core" "1 0" "$(count "$T/ev2" '^select	eval	core	') $(count "$T/ev2" '^defer	eval	')"
-WB=1 evplan "$h1" > "$T/ev3"
-check "eval: budget 1 with only shared-file legs: every leg deferred, none selected" "0 $(bash benchmarks/eval/selftest.sh --parts | wc -w | tr -d ' ')" "$(count "$T/ev3" '^select	eval	') $(count "$T/ev3" '^defer	eval	')"
-WB=1 evplan "$h2" > "$T/ev4"
+check "eval: budget 1 with only shared-file legs: every leg deferred, none selected" "0 $nparts" "$(count "$T/ev3" '^select	eval	') $(count "$T/ev3" '^defer	eval	')"
 check "eval: budget 1 never defers a catcher (core still selected)" "1" "$(count "$T/ev4" '^select	eval	core	')"
-h3=$(evprobe benchmarks/eval/lint.sh); evplan "$h3" > "$T/ev5"
-check "eval: lint.sh selects only the legs that run it (not all 9 parts)" yes "$([[ "$(count "$T/ev5" '^(select|defer)	eval	')" -lt $(bash benchmarks/eval/selftest.sh --parts | wc -w | tr -d ' ') && "$(count "$T/ev5" '^(select|defer)	eval	')" -ge 1 ]] && echo yes)"
-h4=$(evprobe benchmarks/eval/lib/libtests.sh)
-PREPUSH_WALL_BUDGET=1 bash "$guard" --base "$(git rev-parse HEAD)" --head "$h4" > "$T/ev6" 2>&1
-check "eval run: a deferred leg is printed 'deferred: eval leg <part> (est N s) — CI runs it' and its leg does not run" "yes yes" "$(grep -qE 'deferred: eval leg [a-z0-9]+ \(est [0-9]+ s\) — CI runs it' "$T/ev6" && echo yes) $(! grep -qE 'eval leg [a-z0-9]+ \(' <(grep '^prepush-guard: ok\|^ok ' "$T/ev6") && echo yes)"
+check "eval: lint.sh selects only the legs that run it (not all 9 parts)" yes "$([[ "$(count "$T/ev5" '^(select|defer)	eval	')" -lt $nparts && "$(count "$T/ev5" '^(select|defer)	eval	')" -ge 1 ]] && echo yes)"
+# A real (non-plan) run of the guard at budget 1 over a FIXTURE repo (its own copy of the guard, a stub eval harness that records any leg it is asked to
+# run): the property is the guard's budget/deferral behaviour for the legs, which does not depend on which real suites a libtests.sh push also selects
+# (running those took 150-250 s). Shared-file legs only (an @refs row hit by lib/libtests.sh): every one must be deferred by name, and none may run.
+E="$T/e"; git init -q -b master "$E" || exit 2
+( cd "$E" && mkdir -p scripts benchmarks/eval/lib && cp "$guard" scripts/prepush-guard.sh \
+  && printf '#!/usr/bin/env bash\ncase "${1:-}" in --parts) echo "core a b c d" ;; --part-of) echo core ;; *) echo "$1" >> "$EVMARK" ;; esac\nexit 0\n' > benchmarks/eval/selftest.sh \
+  && printf '@eval\t@refs\tbenchmarks/eval/lib\n' > benchmarks/prepush-extra-inputs.tsv && echo a > benchmarks/eval/lib/libtests.sh \
+  && git add -A && git commit -q -m base && echo b >> benchmarks/eval/lib/libtests.sh && git add -A && git commit -q -m touch ) || exit 2
+EVMARK="$T/ev.ran"; export EVMARK
+( cd "$E" && PREPUSH_IN_WT=1 PREPUSH_WALL_BUDGET=1 bash scripts/prepush-guard.sh --base HEAD~1 --head HEAD ) > "$T/ev6" 2>&1
+check "eval run: a deferred leg is printed 'deferred: eval leg <part> (est N s) — CI runs it' and its leg does not run" "yes yes" "$(grep -qE 'deferred: eval leg [a-z0-9]+ \(est [0-9]+ s\) — CI runs it' "$T/ev6" && echo yes) $(! grep -qE 'eval leg [a-z0-9]+ \(' <(grep '^prepush-guard: ok\|^ok ' "$T/ev6") && [[ ! -e "$EVMARK" ]] && echo yes)"
 # ---- block 3: MUTATION PROOFS (p758) ------------------------------------------------------------------------------------------------------
 # A planted change to the budget selection in scripts/prepush-guard.sh must change the plan. Each mutant lives in its own fresh scratch-directory root, is
 # INSERT-ONLY in this suite (the guard's line is replaced only inside the mutant copy) and goes through the shared lib (anchor exactly once, not
