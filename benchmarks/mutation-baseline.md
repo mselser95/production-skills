@@ -40,7 +40,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `ci-duration-report-selftest.sh` | 41 |
 | `ci-durations-selftest.sh` | 25 |
 | `ci-wall-trend-selftest.sh` | 36 |
-| `ci-mutation-shard-selftest.sh` | 42 |
+| `ci-mutation-shard-selftest.sh` | 45 |
 | `citation-check-selftest.sh` | 35 |
 | `heavy-container-check-selftest.sh` | 149 |
 | `counts-selftest.sh` | 17 |
@@ -234,7 +234,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `web-format-selftest.sh` | 57 |
 | `write-mask-check-selftest.sh` | 51 |
 | `yaml-missing-selftest.sh` | 10 |
-| `zizmor-check-selftest.sh` | 10 |
+| `zizmor-check-selftest.sh` | 13 |
 | `zizmor-venv-safety-selftest.sh` | 55 |
 | `host-probe-selftest.sh` | 14 |
 | `pgrep-usable-selftest.sh` | 9 |
@@ -251,7 +251,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `guard-noise-selftest.sh` | 5 |
 | `write-symlink-selftest.sh` | 25 |
 | `atomic-write-symlink-selftest.sh` | 20 |
-| `stability-run-selftest.sh` | 29 |
+| `stability-run-selftest.sh` | 32 |
 | `guard-latency-counts-selftest.sh` | 4 |
 | `guard-adversarial-selftest.sh` | 12 |
 | `guard-adversarial-heldout-selftest.sh` | 4 |

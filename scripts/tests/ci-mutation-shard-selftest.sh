@@ -152,4 +152,56 @@ o=$(kleg green1 0 MUT_UNAME=Linux); check "known-green: the named mutant GREEN o
 o=$(kleg green1 0 MUT_UNAME=Darwin); check "known-green: NOT tolerated off Linux" "1" "$(cat "$tmp/rc")"
 o=$(kleg green1 1 MUT_UNAME=Linux); check "known-green: a leg whose slice lacks the mutant is untouched (all RED, ok)" "0" "$(cat "$tmp/rc")"
 o=$(kleg red1 0 MUT_UNAME=Linux); check "known-green: a stale exemption (the mutant is RED on Linux now) is RED" "1 yes" "$(cat "$tmp/rc") $(has "$o" 'is-RED-now')"
+# ---- MUTATION CASES (p747): the runner's own rules (die, the plan row's inputs column), each planted in its OWN copy of the runner inside its OWN fresh
+# mktemp root (with its mutant-shard.sh, a plan and a git repo of two commits, so a relative path cannot reach another copy). Anchor exactly once, the mutant
+# must differ (cmp) and parse (bash -n). The real copy must print EXACTLY <real-want> and the mutant EXACTLY <mut-want> ("rc|output", root masked <fx>).
+# mcase also runs every mutant as a CRASH (syntax error planted on its own line) and as a NEUTER (replacement == original): neither may print MUTATION-RED.
+mrun() { # root script envspec args... -> rc|output  (envspec: "-" or space-free VAR=value words; @FX@, @C1@, @C2@ expand)
+  local d=$1 s=$2 e=$3 o r; shift 3
+  local -a ev=(); [[ "$e" == - ]] || { e="${e//@FX@/$d}"; e="${e//@C1@/$c1m}"; e="${e//@C2@/$c2m}"; read -r -a ev <<<"$e"; }
+  o="$(cd "$d" && rs env MUTATION_PLAN="$d/plan.tsv" ${ev[@]+"${ev[@]}"} bash "scripts/$s" "$@" 2>&1 </dev/null)"; r=$?
+  printf '%s|%s' "$r" "${o//"$d"/<fx>}"
+}
+mutant() { # name anchor replacement real-want mut-want envspec args...
+  local name=$1 md r m red=0 c1m c2m; local -a margs=("${@:7}")
+  md="$(mktemp -d "${TMPDIR:-/tmp}/cmsmut-$name.XXXXXX")" || { fail "mutation $name: no scratch root"; return 0; }
+  md="${md//\/\///}"; mkdir -p "$md/scripts"; cp "$here/scripts/ci-mutation-shard.sh" "$md/scripts/real.sh"; cp "$here/scripts/mutant-shard.sh" "$md/scripts/"
+  printf 'good\t6\t2\tin.txt\ngoodnoin\t6\t2\n' >"$md/plan.tsv"
+  git -C "$md" init -q; echo a >"$md/in.txt"; git -C "$md" add -A; git -C "$md" -c user.email=t@l -c user.name=t commit -qm c1; c1m=$(git -C "$md" rev-parse HEAD)
+  echo b >"$md/in.txt"; git -C "$md" -c user.email=t@l -c user.name=t commit -qam c2; c2m=$(git -C "$md" rev-parse HEAD)
+  if ! OLD="$2" NEW="$3" SRC="$md/scripts/real.sh" OUT="$md/scripts/mut.sh" python3 -I -c '
+import os,sys
+s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
+if s.count(o)!=1: sys.exit(3)
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$md/scripts/real.sh" "$md/scripts/mut.sh" || [ ! -s "$md/scripts/mut.sh" ]; then
+    fail "mutation $name: anchor not found exactly once, or the mutant is empty or identical to the original"; rm -rf "$md"; return 0
+  fi
+  if ! bash -n "$md/scripts/mut.sh" 2>/dev/null; then fail "mutation $name: the mutant does not parse (a crash is not RED)"; rm -rf "$md"; return 0; fi
+  r="$(mrun "$md" real.sh "$6" "${margs[@]}")"; m="$(mrun "$md" mut.sh "$6" "${margs[@]}")"
+  if [ "$r" = "$4" ] && [ "$m" = "$5" ]; then red=1; fi
+  if [ "$red" = 1 ]; then pass "mutation $name is RED"; echo "MUTATION-RED: $name"
+  else fail "mutation $name not RED: real='$r' want '$4'; mutant='$m' want '$5'"; fi
+  rm -rf "$md"
+}
+mcase() { # same arguments as mutant
+  local a=("$@") o
+  mutant "$@"
+  a[2]="${a[2]}"$'\n    @@@ ( syntax error'
+  o="$(mutant "${a[@]}" 2>&1)"
+  case $o in *"FAIL mutation $1"*) case $o in *MUTATION-RED*) o="" ;; esac ;; *) o="" ;; esac
+  [ -n "$o" ] || fail "mutation $1: the CRASH proof was not refused"
+  a=("$@"); a[2]="${a[1]}"
+  o="$(mutant "${a[@]}" 2>&1)"
+  case $o in *"FAIL mutation $1"*) case $o in *MUTATION-RED*) o="" ;; esac ;; *) o="" ;; esac
+  [ -n "$o" ] || fail "mutation $1: the NEUTER proof was not refused"
+}
+# 1. die() exits 0 -> a leg with i outside 0..n-1 reports success
+mcase die-exits-0 'die() { echo "FAIL ci-mutation-shard: $*" >&2; exit 1; }' 'die() { echo "FAIL ci-mutation-shard: $*" >&2; exit 0; }' \
+  '1|FAIL ci-mutation-shard: need 0 <= i < n (got 5/2)' '0|FAIL ci-mutation-shard: need 0 <= i < n (got 5/2)' - good 5 2
+# 2. the "plan row has inputs" requirement dropped -> a suite with NO inputs column is gated on the whole tree and skipped when nothing changed (must fail OPEN: run)
+mcase empty-inputs-skips '[ -n "$gate_base" ] && [ -n "$inputs" ] || return 1' '[ -n "$gate_base" ] || return 1' \
+  '0|run=yes' '0|run=no' MUT_BASE=@C2@ --gate-check goodnoin
+# 3. the plan row's inputs read from the wrong column -> a changed input is never seen and the suite's leg is skipped
+mcase inputs-wrong-column "; inputs=\$(printf '%s' \"\$row\" | cut -f4)" "; inputs=\$(printf '%s' \"\$row\" | cut -f3)" \
+  '0|run=yes' '0|run=no' MUT_BASE=@C1@ --gate-check good
 echo "$ok ok, $bad failed"; [ "$bad" -eq 0 ]
