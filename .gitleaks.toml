@@ -79,7 +79,7 @@ regexes = [
   '''(?-i:[a-z](?:Sha1|Sha256|Digest|Checksum|Hash|Fingerprint|Thumbprint|Integrity|Commit|Oid|KeyId|Address|Addr|Id|Tree))["']?\s*[:=]+\s*["']?(?:0x)?[0-9a-f]{64}$''',
 ]
 
-# 3. (p374, notes/cycles/2026-12-17-scan-recall.md) A database URL that carries a password: scheme://user:pass@host. The default rules know
+# 3. (p374, notes/cycles/2026-12-17-scan-recall.md) A database URL that carries a password: scheme://user:<password>@host. The default rules know
 #    no such shape, so a connection string in an env file or a log went unseen (0 of 12 carriers measured). The allowlist drops the obvious
 #    placeholders: a password that IS the word (password, changeme, secret, example...), a template reference (${X}, $X, {{x}}, <x>, %s, %(x)s),
 #    a masked value (xxx, ***), and a loopback host (the `localhost` example in a README).

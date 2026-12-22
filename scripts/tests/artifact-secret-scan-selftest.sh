@@ -426,7 +426,8 @@ hexhi() { local v; while :; do v="$(rndset '0-9a-f' 40)"; [[ "$(printf '%s' "$v"
 H40="$(hexhi)"; A40="$(rndset 'A-Za-z0-9' 40)"
 printf 'aws_secret_access_key = %s\n' "$H40" > "$W/a-hex.txt"; printf 'aws_secret_access_key = %s\n' "$A40" > "$W/a-alnum.txt"
 for x in a-hex.txt a-alnum.txt; do run "$W/$x"; rc_is 1; check "an aws_secret_access_key assignment of 40 characters ($x) is flagged" $?; done
-sed 's/^useDefault = true$/useDefault = false/' "$ROOT/.gitleaks.toml" > "$T/no-generic.toml"; ! cmp -s "$ROOT/.gitleaks.toml" "$T/no-generic.toml"; check "mutation helper turns gitleaks' default rules (generic-api-key) off" $?
+# "default rules off" also drops the p689 same-id stub of generic-api-key (it is only an allowlist on the default: with the default off gitleaks refuses to load a rule with no regex and no path, which is a config error, not "undetected")
+awk '/^\[\[rules\]\]$/ { getline nx; if (nx ~ /^id = "generic-api-key"$/) { skip = 1; next } print; print nx; next } skip { if ($0 ~ /^regexes = /) skip = 0; next } { print }' "$ROOT/.gitleaks.toml" | sed 's/^useDefault = true$/useDefault = false/' > "$T/no-generic.toml"; ! cmp -s "$ROOT/.gitleaks.toml" "$T/no-generic.toml"; check "mutation helper turns gitleaks' default rules (generic-api-key) off" $?
 SECRET_RULES_CONFIG="$T/no-generic.toml" run "$W/a-hex.txt"; rc_is 0; check "MUTATION default rules (generic-api-key) off: the 40-hex assignment goes undetected (case (a) can fail)" $?
 # (b) the word aws near a 40-hex git sha, with no key assignment, is not a credential; the same sha behind a key assignment is (a)
 { printf 'deployed to aws at commit %s\n' "$H40"; printf 'aws-lambda image sha %s\n' "$(rndset '0-9a-f' 40)"; printf 'git checkout %s  # aws region us-east-1\n' "$(rndset '0-9a-f' 40)"; } > "$W/b-sha.txt"
