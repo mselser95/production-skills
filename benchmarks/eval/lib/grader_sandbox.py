@@ -93,3 +93,44 @@ def _linux_prefix(d, wd, env_var, env, allow_read, deny_read, protect, tag):
                          % (env_var, (r.stderr or b"").decode(errors="replace").strip()[-300:]))
         return "fail"
     return args, dirs["tmp"], dirs["home"]
+
+
+def kill_step(p, grace=2.0):
+    """THE one way a grader stops a confined step on a timeout, a fault or the end of its run (p: a Popen started with start_new_session=True).
+    SIGTERM to the step first (on Linux that is the landlock_exec.py supervisor: its handler kills the whole descendant tree, setsid ones
+    included), wait up to `grace` s, then SIGKILL the whole process group the grader started (the supervised step stays in it) and reap."""
+    import signal
+    if p.poll() is None:
+        try:
+            os.kill(p.pid, signal.SIGTERM)
+        except OSError:
+            pass
+        try:
+            p.wait(timeout=grace)
+        except subprocess.TimeoutExpired:
+            pass
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except OSError:
+        pass
+    p.wait()
+
+
+def run_step(cmd, timeout, **kw):
+    """subprocess.run(cmd, capture_output, text, timeout) for a confined step, with the timeout going through kill_step: the step and every
+    descendant are gone when TimeoutExpired is raised (subprocess.run would kill only the direct child). kw: cwd, env, text (default True)."""
+    p = subprocess.Popen(cmd, stdout=kw.pop("stdout", subprocess.PIPE), stderr=kw.pop("stderr", subprocess.PIPE), start_new_session=True, text=kw.pop("text", True), **kw)
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        kill_step(p)
+        raise
+    except BaseException:
+        kill_step(p)
+        raise
+    try:
+        import signal
+        os.killpg(p.pid, signal.SIGKILL)   # leftovers of a step that exited on its own
+    except OSError:
+        pass
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)

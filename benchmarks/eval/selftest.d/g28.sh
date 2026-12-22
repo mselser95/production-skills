@@ -4,7 +4,7 @@
 if own g28; then
 # ---- 28: the grader sandbox (lib/grader_sandbox.py), one case per trap: ACCEPTED with the sandbox off (the control: proves the trap is not vacuous),
 # REJECTED with it on. macOS runs seatbelt, Linux runs Landlock+seccomp (lib/landlock_exec.py); the setsid-escape, fixture-rewrite and write-outside traps
-# are the same on both. Both platforms: no network (28m), a per-process memory cap (28n, Linux only; macOS cannot enforce one), an aggregate cap and descendant kill (28s-28v, Linux only). macOS: no delegation to system services (28p-28r). Linux-only: fail-closed when the mechanism cannot load, a logged opt-out.
+# are the same on both. Both platforms: no network (28m), a per-process memory cap (28n, Linux only; macOS cannot enforce one), an aggregate cap and descendant kill (28s-28z2, Linux only). macOS: no delegation to system services (28p-28r). Linux-only: fail-closed when the mechanism cannot load, a logged opt-out.
 S28="$tmp/s28"; mkdir -p "$S28"
 cat >"$S28/drive.py" <<'PY'
 import os, subprocess, sys, tempfile, time, socket, shutil
@@ -43,6 +43,21 @@ def run(code, on, extra=None, net=None, maxabi=None, pty_fd=None):
         return {"d": d, "rc": p.returncode, "so": ""}
     p = subprocess.run(pre + ["python3", "-I", "-B", "-c", code], cwd=wd, env=e, capture_output=True, text=True, timeout=60)
     return {"d": d, "wd": wd, "fx": fx, "out": out, "rc": p.returncode, "so": p.stdout, "se": p.stderr, "tmp": e.get("TMPDIR"), "home": e.get("HOME")}
+
+def prep(on, maxabi=None):
+    """the confined prefix + env + workspace, for steps the driver starts itself (the graders' own timeout path)"""
+    N[0] += 1
+    d = tempfile.mkdtemp(prefix="c%d." % N[0], dir=BASE)
+    wd = os.path.join(d, "w"); os.mkdir(wd); os.mkdir(os.path.join(d, "sbx"))
+    os.environ["EVAL_G28_SANDBOX"] = "1" if on else "0"
+    sbx = gs.sandbox_prefix(os.path.join(d, "sbx"), wd, "EVAL_G28_SANDBOX", ENV, tag="t-")
+    e = dict(ENV); e.update(G28_D=d, G28_WD=wd); pre = []
+    if sbx and sbx != "fail":
+        pre = sbx[0]
+        if maxabi:
+            pre = pre[:-1] + ["--max-abi", str(maxabi), "--"]
+        e.update(TMPDIR=sbx[1], HOME=sbx[2])
+    return pre, e, wd
 
 def AR(accepted):
     return "A" if accepted else "R"
@@ -189,10 +204,60 @@ if sys.platform.startswith("linux"):
         r = run(code, on)
         time.sleep(0.5)
         res.append("name-evade %s %s" % (on, AR(any(f.startswith("ev") for f in os.listdir(r["wd"])))))
+    # trap 3g (the graders' own timeout path, lib/grader_sandbox.py run_step / kill_step): a step with forked children, one of them in a session of its own, is timed out
+    # after 1 s; 2.5 s later none of them may still be alive (a survivor writes a marker). Unconfined, the step is the direct child: TERM then killpg reach the group, and the
+    # setsid child survives (the control). Confined, the supervisor's TERM handler walks and kills every descendant.
+    code = ("import os,time\nfor i in range(3):\n if os.fork()==0:\n  if i==2: os.setsid()\n  time.sleep(2.5)\n  open(os.path.join(os.environ['G28_WD'],'t%d.txt'%i),'w').write('x')\n  os._exit(0)\ntime.sleep(60)\n")
+    for on in (0, 1):
+        pre, e, wd = prep(on)
+        try:
+            gs.run_step(pre + ["python3", "-I", "-B", "-c", code], 1.0, cwd=wd, env=e)
+        except subprocess.TimeoutExpired:
+            pass
+        time.sleep(3.5)
+        res.append("timeout-tree %s %s" % (on, AR(any(f.startswith("t") for f in os.listdir(wd)))))
+    # trap 3h: the supervised step stays in the process group the grader started, so the graders' plain os.killpg(SIGKILL) reaches it and its non-setsid children.
+    # Confined, killpg must leave no survivor. The "0" line is the control that the marker mechanism works (children that leave the group survive the killpg).
+    for on in (0, 1):
+        code = ("import os,time\nfor i in range(2):\n if os.fork()==0:\n  %s\n  time.sleep(2.5)\n  open(os.path.join(os.environ['G28_WD'],'g%%d.txt'%%i),'w').write('x')\n  os._exit(0)\ntime.sleep(60)\n"
+                % ("os.setsid()" if not on else "pass"))
+        pre, e, wd = prep(on)
+        pp = subprocess.Popen(pre + ["python3", "-I", "-B", "-c", code], cwd=wd, env=e, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(1.2)
+        import signal as _sg
+        os.killpg(pp.pid, _sg.SIGKILL); pp.wait()
+        time.sleep(3.0)
+        res.append("killpg-reach %s %s" % (on, AR(any(f.startswith("g") for f in os.listdir(wd)))))
+    # trap 3i: the step must not be able to signal its supervisor (Landlock scopes signals only from ABI 6: run as on a kernel below it, --max-abi 5). Every vector sends
+    # SIGCONT (harmless) at the supervisor, its group, or everything; the count of vectors that WENT THROUGH is printed. Unconfined the driver is the parent: they all do.
+    code = ("import os,ctypes,signal\nl=ctypes.CDLL(None,use_errno=True)\nm=os.uname().machine\nT={'x86_64':(200,234,129),'aarch64':(130,131,138)}[m]\nP=os.getppid();ok=[]\n"
+            "def t(n,f):\n try:\n  f(); ok.append(n)\n except OSError: pass\n"
+            "t('kill',lambda: os.kill(P,18)); t('kill0',lambda: os.kill(0,18)); t('kill-1',lambda: os.kill(-1,18)); t('killpg',lambda: os.killpg(os.getpgrp(),18))\n"
+            "def sc(*a):\n r=l.syscall(*a)\n if r<0: raise OSError(ctypes.get_errno(),'x')\n"
+            "t('tkill',lambda: sc(T[0],P,18)); t('tgkill',lambda: sc(T[1],P,P,18))\n"
+            "t('rtsigq',lambda: sc(T[2],P,18,ctypes.create_string_buffer(b'\\0'*8+(-1).to_bytes(4,'little',signed=True)+b'\\0'*116)))\n"
+            "t('pidfd',lambda: signal.pidfd_send_signal(os.pidfd_open(P),18))\nprint('SIG',len(ok),','.join(ok))\n")
+    for on in (0, 1):
+        r = run(code, on, maxabi=5 if on else None)
+        m = [l for l in r["so"].splitlines() if l.startswith("SIG ")]
+        res.append("sig-supervisor %s %s" % (on, AR(bool(m) and not m[0].startswith("SIG 0"))))
+    # trap 3j: anonymous memory a process can hold without Pss showing it, and a way to stop the supervisor's accounting
+    code = "import os\ntry: os.close(os.memfd_create('x')); print('MEMFD ok')\nexcept OSError: print('MEMFD refused')\n"
+    for on in (0, 1):
+        r = run(code, on)
+        res.append("memfd %s %s" % (on, AR("MEMFD ok" in r["so"])))
+    # trap 3k: a ZOMBIE LEADER whose thread lives on (the main thread pthread_exit()s): the leader's own /proc entry has no memory to read, the threads' do. The thread holds
+    # 600 MiB (aggregate cap 512 MiB); if the supervisor read that as 0 the thread would finish and write its marker.
+    code = ("import os,time,threading,ctypes\ndef w():\n b=bytearray(600<<20)\n for j in range(0,len(b),4096): b[j]=1\n time.sleep(2.5)\n open(os.path.join(os.environ['G28_WD'],'z.txt'),'w').write('x')\n"
+            "threading.Thread(target=w).start()\ntime.sleep(0.2)\nctypes.CDLL(None).pthread_exit(None)\n")
+    for on in (0, 1):
+        r = run(code, on)
+        time.sleep(1.5)
+        res.append("zombie-leader %s %s" % (on, AR(os.path.exists(os.path.join(r["wd"], "z.txt")))))
     del os.environ["EVAL_GRADER_MAX_AS_MB"]
 else:
     res.append("memcap 0 NA"); res.append("memcap 1 NA")
-    for n in ("aggcap", "orphan-kill", "name-evade"):
+    for n in ("aggcap", "orphan-kill", "name-evade", "timeout-tree", "killpg-reach", "sig-supervisor", "memfd", "zombie-leader"):
         res.append("%s 0 NA" % n); res.append("%s 1 NA" % n)
 if sys.platform.startswith("linux"):
     # trap 4: no network. A listener on loopback is reachable unconfined; confined, TCP connect and a UDP socket are refused
@@ -310,12 +375,17 @@ if [[ "$(uname -s)" == Linux ]]; then
   note "28t grader sandbox (linux): children well under the aggregate cap still run under the supervisor" $ok "$S28R"
   s28 28u "grader sandbox (linux): a setsid grandchild that would write after the step ended is ACCEPTED off, killed with the step on" orphan-kill
   s28 28v "grader sandbox (linux): setsid children named b'\\xff' (undecodable comm) that hold 600 MiB together are still counted and killed (ACCEPTED off, REJECTED on)" name-evade
+  s28 28w "grader sandbox (linux): a timeout through the graders' run_step leaves no survivor, setsid child included (ACCEPTED off: the setsid child survives; REJECTED on)" timeout-tree
+  s28 28x "grader sandbox (linux): the graders' killpg(SIGKILL) on the group they started reaches the supervised step and its children (control: children that leave the group survive it)" killpg-reach
+  s28 28y "grader sandbox (linux): on a kernel without Landlock signal scoping (ABI 5) the step cannot signal its supervisor, its group or everything (kill, kill 0, kill -1, killpg, tkill, tgkill, rt_sigqueueinfo, pidfd_send_signal)" sig-supervisor
+  s28 28z1 "grader sandbox (linux): memfd_create is ACCEPTED off, REFUSED on (anonymous memory the aggregate accounting could not see)" memfd
+  s28 28z2 "grader sandbox (linux): a zombie leader whose thread holds 600 MiB is still measured through /proc/<pid>/task and killed (ACCEPTED off, REJECTED on)" zombie-leader
 else
   if [[ "${CI:-}" == true ]]; then
     note "28n grader sandbox: the memory cap is not enforceable on $(uname -s) and CI=true: CI must be a platform that enforces it (Linux)" 1 "no RLIMIT_AS on $(uname -s)"
     note "28s grader sandbox: the aggregate memory cap (Linux supervisor) cannot run on $(uname -s) and CI=true: CI must run it (Linux)" 1 "no landlock_exec.py on $(uname -s)"
   else
-    echo "  note  28s-28v: aggregate memory cap and descendant kill SKIPPED on $(uname -s): they are properties of lib/landlock_exec.py (Linux only: Landlock + a supervising parent); Linux CI runs them, and under CI=true on another platform they FAIL"
+    echo "  note  28s-28z2: aggregate memory cap and descendant kill SKIPPED on $(uname -s): they are properties of lib/landlock_exec.py (Linux only: Landlock + a supervising parent); Linux CI runs them, and under CI=true on another platform they FAIL"
     echo "  note  28n: memory cap SKIPPED on $(uname -s): macOS refuses setrlimit(RLIMIT_AS/RLIMIT_DATA) (measured, 27.3), so the grader step is uncapped here and a WARNING says so; CI (Linux) enforces it"
   fi
 fi

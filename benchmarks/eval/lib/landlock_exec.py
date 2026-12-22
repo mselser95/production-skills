@@ -63,21 +63,40 @@ def sc(nr, *a):
     return r
 
 
-def seccomp_filter(allow_unix):
+def seccomp_filter(allow_unix, sup=None):
     """socket(): AF_UNIX only, and only when the kernel scopes abstract unix sockets (ABI >= 6; below it every connect to an abstract name,
     ours or anyone's, would be open); io_uring (a way round any filter on socket) and ioctl TIOCSTI / TIOCLINUX (keystroke injection) refused;
     a foreign or x32 syscall ABI killed (a socketcall or a 0x40000000|nr call would slip past the number test)."""
     m = os.uname().machine
     if m == "x86_64":
         arch, sock, ioctl, x32 = 0xC000003E, 41, 16, True
+        nr = dict(memfd_create=319, shmget=29, ptrace=101, kill=62, tkill=200, tgkill=234, rt_sigqueueinfo=129, rt_tgsigqueueinfo=297)
     elif m in ("aarch64", "arm64"):
         arch, sock, ioctl, x32 = 0xC00000B7, 198, 29, False
+        nr = dict(memfd_create=279, shmget=194, ptrace=117, kill=129, tkill=130, tgkill=131, rt_sigqueueinfo=138, rt_tgsigqueueinfo=240)
     else:
         die("no seccomp table for architecture %s" % m)
     ALLOW, DENY, KILL = 0x7FFF0000, 0x00050000 | 1, 0x80000000  # RET_ALLOW, RET_ERRNO|EPERM, RET_KILL_PROCESS
     ops = [("ld", 4), ("jeq", arch, "L1", "KILL"), ("L1",), ("ld", 0)]
     if x32:
         ops += [("jge", 0x40000000, "KILL", "L2"), ("L2",)]
+    if sup:
+        # SUPERVISED (--max-total): the step must not be able to stop its supervisor (that would lift the aggregate cap) nor hide memory from it.
+        # Landlock scopes signals only from ABI 6, so this is done here for every ABI. memfd_create / memfd_secret (anonymous memory that Pss of a
+        # process that merely holds the fd does not show), SysV shmget, ptrace and pidfd_send_signal are refused outright; kill / tkill / tgkill /
+        # rt_sigqueueinfo / rt_tgsigqueueinfo are refused when their pid argument is the supervisor, the supervisor's process group (-pgid, and 0 and
+        # -1, which reach it), and a step may still signal anything else, its own children and their groups included.
+        spid, spgid = sup
+        for nm in ("memfd_create", "shmget", "ptrace"):
+            ops += [("jeq", nr[nm], "DENY", "U%s" % nm), ("U%s" % nm,)]
+        for n2 in (447, 424):   # memfd_secret, pidfd_send_signal: the same number on both architectures
+            ops += [("jeq", n2, "DENY", "U%d" % n2), ("U%d" % n2,)]
+        for nm in ("kill", "tkill", "tgkill", "rt_sigqueueinfo", "rt_tgsigqueueinfo"):
+            tg = [spid, 0, 0xFFFFFFFF, (-spgid) & 0xFFFFFFFF] if nm == "kill" else [spid]
+            ops += [("jeq", nr[nm], "K%s" % nm, "S%s" % nm), ("K%s" % nm,), ("ld", 16)]
+            for i, v in enumerate(tg):
+                ops += [("jeq", v, "DENY", "T%s%d" % (nm, i)), ("T%s%d" % (nm, i),)]
+            ops += [("jmp", "ALLOW"), ("S%s" % nm,)]
     ops += [("jeq", sock, "SOCK", "N1"), ("N1",)]
     for nr in (425, 426, 427):  # io_uring_setup, io_uring_enter, io_uring_register (same numbers on both archs)
         lab = "N%d" % nr
@@ -157,22 +176,48 @@ def _descendants():
 
 
 def _pss(pid):
+    """proportional set size of PID in bytes. A process that has gone away (OSError, and it no longer exists) is 0. A LIVE process that cannot be
+    measured is NEVER 0: ProcParseError, and the supervisor kills the tree. A zombie leader whose threads live on is read through
+    /proc/<pid>/task/<tid>/ (the threads share its memory)."""
+    def one(base):
+        try:
+            with open(base + "/smaps_rollup", "rb") as f:
+                for l in f:
+                    if l.startswith(b"Pss:"):
+                        return int(l.split()[1]) << 10
+        except OSError:
+            pass
+        except (ValueError, IndexError):
+            raise ProcParseError("cannot parse %s/smaps_rollup" % base, [pid])
+        try:
+            with open(base + "/statm", "rb") as f:
+                return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+        except OSError:
+            return None
+        except (ValueError, IndexError):
+            raise ProcParseError("cannot parse %s/statm" % base, [pid])
+    base = "/proc/%d" % pid
+    v = one(base)
+    if v is not None:
+        return v
     try:
-        with open("/proc/%d/smaps_rollup" % pid, "rb") as f:
-            for l in f:
-                if l.startswith(b"Pss:"):
-                    return int(l.split()[1]) << 10
+        tids = os.listdir(base + "/task")
     except OSError:
-        pass
-    except (ValueError, IndexError):
-        raise ProcParseError("cannot parse /proc/%d/smaps_rollup" % pid, [pid])
+        return 0   # the process is gone
+    for t in tids:
+        v = one("%s/task/%s" % (base, t))
+        if v is not None:
+            return v
     try:
-        with open("/proc/%d/statm" % pid, "rb") as f:
-            return int(f.read().split()[1]) * os.sysconf("SC_PAGE_SIZE")
+        with open(base + "/stat", "rb") as f:
+            state = f.read().rsplit(b")", 1)[1].split()[0]
     except OSError:
-        return 0
-    except (ValueError, IndexError):
-        raise ProcParseError("cannot parse /proc/%d/statm" % pid, [pid])
+        return 0   # gone while we looked
+    except IndexError:
+        raise ProcParseError("cannot parse %s/stat" % base, [pid])
+    if state == b"Z" and len(tids) <= 1:
+        return 0   # a zombie with no thread left holds no memory
+    raise ProcParseError("live process %d cannot be measured" % pid, [pid])
 
 
 def _kill_all():
@@ -311,11 +356,12 @@ def main(argv):
                 die("%s overlaps the granted tree %s: Landlock cannot carve it out, refusing" % (d, g))
     if libc.prctl(38, 1, 0, 0, 0) != 0:
         die("no_new_privs refused")
-    seccomp_filter(allow_unix=abi >= 6)
-    try:
-        os.setsid()  # no controlling terminal for the step (fails harmlessly when this process already leads a session)
-    except OSError:
-        pass
+    seccomp_filter(allow_unix=abi >= 6, sup=(os.getppid(), os.getpgrp()) if maxtotal else None)
+    if not maxtotal:   # supervised, the step STAYS in the supervisor's process group: the graders' killpg on the group they started reaches it
+        try:
+            os.setsid()  # no controlling terminal for the step (fails harmlessly when this process already leads a session)
+        except OSError:
+            pass
     if os.isatty(0):
         nul = os.open("/dev/null", os.O_RDONLY)
         os.dup2(nul, 0)
