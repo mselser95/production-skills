@@ -36,7 +36,7 @@ mutant_parses() {
 #       - the anchor occurs EXACTLY once in <src> (the count is reported),
 #       - the result is non-empty and differs byte for byte from <src> (Trivial Compiler Equivalence, lite),
 #       - its sha256 was not already produced in this suite run (a duplicate mutant is a second copy of one proof),
-#       - it PARSES: bash -n (.sh), python3 -m py_compile (.py), node --check (.mjs/.js); a stillborn mutant is excluded, not counted.
+#       - it PARSES: bash -n (.sh) plus the embedded awk / python program the change sits in (p768, _mut_embedded_check), python3 -m py_compile (.py), node --check (.mjs/.js); a stillborn mutant is excluded, not counted.
 #     On a refusal <dst> is removed, so a refused mutant can never be run by mistake.
 #   mut_expect <name> <want_rc> <want_text> -- <cmd...>   run cmd; print `MUTATION-RED: <name>` ONLY if rc == want_rc AND the
 #     combined output contains want_text; otherwise FAIL (rc 1) showing the wanted and the got rc and text.
@@ -67,6 +67,84 @@ _mut_refuse() { # DST REASON
   return 1
 }
 
+# _mut_embedded_check <src> <dst>: p768. `bash -n` accepts a broken awk or python program that sits inside a quoted string or a
+# heredoc, so for a .sh mutant the changed lines are located (line diff of src vs dst) and, when they fall inside an embedded
+# program, that program is parsed on its own. rc 0 = fine or not applicable, 1 = stillborn (the reason is printed on stdout).
+#   Recognised (conservative, text based): a single-quoted span that opens on a line with `awk '` / `gawk '` / `mawk '` / `nawk '`
+#   or `python3 -c '` (also `python -c`, flags between are allowed), and a heredoc fed to python (`python3 ... <<'EOF'`, `python3 - <<EOF`).
+#   An awk heredoc is data, not a program, and is skipped. Awk is parsed with `awk -o/dev/null -f` (gawk, parse only) or `-W dump`
+#   (mawk); BSD awk has no parse-only mode, so there the program runs once on /dev/null in an empty temp dir and only a SYNTAX-class
+#   message (syntax|parse|bailing|source line) counts. Python is compiled, never run.
+#   Limits: spans that splice shell text (`'...'"$x"'...'`) or hold a quote through `\047` are cut at the first closing quote and judged by
+#   the pieces; a span whose SOURCE copy already fails to parse (same ordinal) is not held against the mutant; programs in a file
+#   written by `printf`/`cat >` or built by variables are not seen; node/ruby/perl strings are not covered.
+_mut_embedded_check() {
+  MUT_SRC="$1" MUT_DST="$2" python3 -I -B -c '
+import os, re, subprocess, sys, tempfile
+src = open(os.environ["MUT_SRC"], encoding="utf-8", errors="replace").read()
+dst = open(os.environ["MUT_DST"], encoding="utf-8", errors="replace").read()
+sl, dl = src.split("\n"), dst.split("\n")
+a = 0
+while a < min(len(sl), len(dl)) and sl[a] == dl[a]: a += 1
+b = 0
+while b < min(len(sl), len(dl)) - a and sl[-1 - b] == dl[-1 - b]: b += 1
+lo, hi = a, len(dl) - b - 1          # changed dst lines, 0-based inclusive
+if hi < lo: hi = lo
+AWK = re.compile(r"\b(?:g|m|n)?awk\b[^\x27\n]*\x27")
+PY = re.compile(r"\bpython3?\b[^\x27\n]*\s-c\s*\x27")
+HD = re.compile(r"\bpython3?\b.*<<-?\s*([\x27\"]?)(\w+)\1")
+def spans(text):
+    out = []  # (kind, startline, endline, program)
+    lines = text.split("\n")
+    off = [0]
+    for l in lines: off.append(off[-1] + len(l) + 1)
+    def ln(pos):
+        import bisect
+        return bisect.bisect_right(off, pos) - 1
+    for rx, kind in ((AWK, "awk"), (PY, "py")):
+        for m in rx.finditer(text):
+            e = text.find("\x27", m.end())
+            if e < 0: continue
+            out.append((kind, ln(m.end()), ln(e), text[m.end():e]))
+    i = 0
+    while i < len(lines):
+        m = HD.search(lines[i])
+        if m and not lines[i].lstrip().startswith("#"):
+            j = i + 1
+            while j < len(lines) and lines[j].strip() != m.group(2): j += 1
+            out.append(("py", i + 1, j - 1, "\n".join(lines[i + 1:j])))
+        i += 1
+    return sorted(out, key=lambda t: (t[1], t[0]))
+def awk_ok(prog):
+    d = tempfile.mkdtemp(prefix="mutawk.", dir=os.environ.get("TMPDIR") or "/tmp")
+    f = os.path.join(d, "p.awk")
+    open(f, "w").write(prog)
+    try:
+        v = subprocess.run(["awk", "--version"], capture_output=True, text=True, cwd=d, stdin=subprocess.DEVNULL, timeout=20).stdout
+        if "GNU Awk" in v: cmd = ["awk", "-o/dev/null", "-f", f]
+        else:
+            w = subprocess.run(["awk", "-W", "version"], capture_output=True, text=True, cwd=d, stdin=subprocess.DEVNULL, timeout=20)
+            cmd = ["awk", "-W", "dump", "-f", f] if "mawk" in (w.stdout + w.stderr) else ["awk", "-f", f, "/dev/null"]
+        r = subprocess.run(cmd, capture_output=True, text=True, cwd=d, stdin=subprocess.DEVNULL, timeout=20)
+        return r.returncode == 0 or not re.search(r"syntax|parse|bailing|source line", r.stderr, re.I)
+    except Exception:
+        return True
+    finally:
+        for x in os.listdir(d): os.unlink(os.path.join(d, x))
+        os.rmdir(d)
+def py_ok(prog):
+    try: compile(prog, "<embedded>", "exec"); return True
+    except SyntaxError: return False
+ds, ss = spans(dst), spans(src)
+for n, (kind, s, e, prog) in enumerate(ds):
+    if e < lo or s > hi: continue
+    ok = awk_ok if kind == "awk" else py_ok
+    if ok(prog): continue
+    if len(ss) == len(ds) and not ok(ss[n][3]): continue
+    print("embedded %s program (lines %d-%d) does not parse" % (kind, s + 1, e + 1)); sys.exit(1)
+' 2>&1
+}
+
 mut_make() {
   local src="$1" dst="$2" anchor="$3" repl="$4" n h
   [ "$#" -eq 4 ] || { echo "  FAIL [mut_make]: usage: mut_make SRC DST ANCHOR REPLACEMENT" >&2; return 1; }
@@ -86,7 +164,8 @@ open(os.environ["MUT_DST"],"wb").write(s.replace(os.environ["MUT_A"].encode(),os
   n="$(grep -cx "$h" "$MUT_STATE/hashes")"
   if [ "$n" != 0 ]; then _mut_refuse "$dst" "duplicate mutant (sha256 $h already produced in this run)"; return 1; fi
   case "$dst" in
-    *.sh) mutant_parses "$dst" >/dev/null 2>&1 || { _mut_refuse "$dst" "stillborn: bash -n rejects it"; return 1; } ;;
+    *.sh) mutant_parses "$dst" >/dev/null 2>&1 || { _mut_refuse "$dst" "stillborn: bash -n rejects it"; return 1; }
+          n="$(_mut_embedded_check "$src" "$dst")" || { _mut_refuse "$dst" "stillborn: $n"; return 1; } ;;
     *.py) mutant_parses "$dst" >/dev/null 2>&1 || { _mut_refuse "$dst" "stillborn: python3 -m py_compile rejects it"; return 1; } ;;
     *.mjs|*.js) node --check "$dst" >/dev/null 2>&1 || { _mut_refuse "$dst" "stillborn: node --check rejects it"; return 1; } ;;
   esac

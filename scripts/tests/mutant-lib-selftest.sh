@@ -33,6 +33,13 @@ fresh sb; check "stillborn .sh is refused" "1|  FAIL [mutant d.sh]: stillborn: b
 fresh sp; check "stillborn .py is refused" "1|  FAIL [mutant d.py]: stillborn: python3 -m py_compile rejects it" "$(mk mut_make "$T/s.py" "$T/d.py" 'print(x)' 'print(x')"
 fresh ok1; check "a good .py mutant is accepted and differs" "0||differs" "$(mk mut_make "$T/s.py" "$T/g.py" 'x = 1' 'x = 2')|$(cmp -s "$T/s.py" "$T/g.py" || echo differs)"
 
+# p768: an anchor INSIDE an embedded awk / python3 -c program passes bash -n; the embedded program is parsed too.
+printf '#!/usr/bin/env bash\nawk '"'"'BEGIN { print "a" }\nEND { print "b" }'"'"' /dev/null\npython3 -c '"'"'print(1)\nprint(2)'"'"'\n' > "$T/e.sh"
+fresh ea; check "stillborn awk program is refused" "1|  FAIL [mutant d.sh]: stillborn: embedded awk program (lines 2-3) does not parse" "$(mk mut_make "$T/e.sh" "$T/d.sh" 'print "a" }' 'print "a" ')"
+fresh ep; check "stillborn python3 -c program is refused" "1|  FAIL [mutant d.sh]: stillborn: embedded py program (lines 4-5) does not parse" "$(mk mut_make "$T/e.sh" "$T/d.sh" 'print(2)' 'print(2')"
+fresh ev; check "a valid awk mutant is accepted" "0|" "$(mk mut_make "$T/e.sh" "$T/d.sh" 'print "b"' 'print "c"')"
+fresh ev2; check "a valid python3 -c mutant is accepted" "0|" "$(mk mut_make "$T/e.sh" "$T/d.sh" 'print(2)' 'print(3)')"
+
 check "mut_expect right rc and text prints MUTATION-RED" "MUTATION-RED: n1" "$(mut_expect n1 3 'foo' -- bash -c 'echo foo bar; exit 3')"
 w="$(mut_expect n2 3 'foo' -- bash -c 'echo foo; exit 0' 2>&1; echo "rc=$?")"
 check "mut_expect wrong rc is refused" "  FAIL [mutation n2 not RED]: want rc=3 text='foo'; got rc=0 output='foo'
@@ -55,6 +62,7 @@ case "$c" in
   count)  mut_make "$d/p.sh" "$d/o.sh" 'echo two' 'echo 2' 2>/dev/null ;;
   cmp)    mut_make "$d/p.sh" "$d/o.sh" 'echo one' 'echo one' 2>/dev/null ;;
   dup)    mut_make "$d/p.sh" "$d/o1.sh" 'echo one' 'echo 1' 2>/dev/null; mut_make "$d/p.sh" "$d/o.sh" 'echo one' 'echo 1' 2>/dev/null ;;
+  embed)  printf 'awk '"'"'BEGIN { print 1 }'"'"' /dev/null\n' > "$d/p.sh"; mut_make "$d/p.sh" "$d/o.sh" 'print 1 }' 'print 1 ' 2>/dev/null ;;
   parse)  mut_make "$d/p.sh" "$d/o.sh" 'echo one' 'echo ( ;; fi' 2>/dev/null ;;
 esac && echo ACCEPTED || echo REFUSED
 PROBE
@@ -74,6 +82,7 @@ lm exactly-once count '[ "$n" = 1 ] ||' '[ "$n" -ge 0 ] ||'
 lm cmp-guard cmp 'cmp -s "$src" "$dst" &&' 'false &&'
 lm dup-hash dup 'if [ "$n" != 0 ]; then' 'if false; then'
 lm parse-guard parse '*.sh) mutant_parses "$dst" >/dev/null 2>&1 ||' '*.sh) true ||'
+lm embedded-guard embed 'n="$(_mut_embedded_check "$src" "$dst")" ||' 'n="$(true)" ||'
 # a lib that really crashes (raw append, bypassing mut_make) must NOT print MUTATION-RED: the probe prints nothing
 { cat "$LIB"; echo '@@@ ( syntax error'; } > "$T/lib-crash.sh"
 w="$(mut_expect crash-lib 0 ACCEPTED -- bash "$T/probe.sh" "$T/lib-crash.sh" "$T/pc" count 2>&1; echo "rc=$?")"
