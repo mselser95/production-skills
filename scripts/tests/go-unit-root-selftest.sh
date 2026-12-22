@@ -181,5 +181,33 @@ OUT=$(cd "$a" && git diff --name-only); [[ "$OUT" == *svc-a/README.md* && "$OUT"
 OUT=$(cd "$a" && git ls-files -- . | grep -c '^svc-'); [[ "$OUT" == 0 ]] && ok "git ls-files -- . in svc-a: unit-relative" || fail "git ls-files -- . yields top-level paths"
 OUT=$(cd "$a" && git show HEAD:./README.md | grep -c 'unfilled'); [[ "$OUT" == 0 ]] && ok "git show HEAD:./f in svc-a reads svc-a's file" || fail "git show HEAD:./README.md"
 
+# --- 4. mutation proofs (p773): a planted change to a gate script must turn the unit-root cases RED -------------------------------
+# One scratch monorepo (built above) serves every mutant; each mutant is ONE script copy, run on the 1-2 cases that kill it, and
+# mut_expect asserts the EXACT degraded outcome (rc + text), so a crashing or neutered mutant FAILs here instead of counting as caught.
+echo "4. mutation proofs"
+# shellcheck source=lib/mutant.sh
+. "$repo/scripts/tests/lib/mutant.sh" && mut_init || { echo "go-unit-root: cannot load the mutant helper"; exit 2; }
+msd="$(mktemp -d "${TMPDIR:-/tmp}/go-unit-root-mut.XXXXXX")" || exit 2
+trap 'mut_cleanup; rm -rf "$tmp" "$msd"' EXIT
+inunit() { local cwd="$1" unit="$2"; shift 2; ( cd "$cwd" && PROD_UNIT_ROOT="$unit" "$@" ); }
+mcase() { if "$@"; then ok "mutant killed: $2"; else fail "mutant not killed: $2"; fi; }   # <mut_expect args...>; its name is $2 here
+# M1: check-registries ignores the unit root (falls back to the git top-level) -> svc-a no longer sees its own registries
+mkdir -p "$msd/m1" && cp "$a/scripts/check-registries.sh" "$msd/m1/src.sh" || exit 2
+if mut_make "$msd/m1/src.sh" "$msd/m1/check-registries.sh" 'cd "${PROD_UNIT_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}" || exit 2' $'unset PROD_UNIT_ROOT\ncd "${PROD_UNIT_ROOT:-$(git rev-parse --show-toplevel 2>/dev/null || pwd)}" || exit 2'; then
+  mcase mut_expect "check-registries ignores PROD_UNIT_ROOT" 1 "NO registry files" -- inunit "$mono" "$a" bash "$msd/m1/check-registries.sh"
+else fail "mutant m1 was refused by mut_make"; fi
+# M2: check-registries accepts a non-existent unit root (validation neutered) -> the exit-2 contract is lost
+mkdir -p "$msd/m2" && cp "$a/scripts/check-registries.sh" "$msd/m2/src.sh" || exit 2
+if mut_make "$msd/m2/src.sh" "$msd/m2/check-registries.sh" '[[ -z "${PROD_UNIT_ROOT:-}" || ( "$PROD_UNIT_ROOT" == /* && -d' $'[[ -d "${PROD_UNIT_ROOT:-/}" ]] || unset PROD_UNIT_ROOT\n[[ -z "${PROD_UNIT_ROOT:-}" || ( "$PROD_UNIT_ROOT" == /* && -d'; then
+  mcase mut_expect "check-registries accepts a missing unit root" 1 "NO registry files" -- inunit "$a" "$tmp/missing-dir" bash "$msd/m2/check-registries.sh"
+else fail "mutant m2 was refused by mut_make"; fi
+# M3: acceptance-coverage ignores the unit root -> svc-a is judged on the whole monorepo and sees svc-b's stray AC-09
+if python3 -c 'import yaml' 2>/dev/null; then
+  mkdir -p "$msd/m3" && cp "$a/scripts/acceptance-coverage.sh" "$msd/m3/src.sh" || exit 2
+  if mut_make "$msd/m3/src.sh" "$msd/m3/acceptance-coverage.sh" 'root="${2:-${PROD_UNIT_ROOT:-$(cd "$(dirname "$spec")"' $'unset PROD_UNIT_ROOT\nroot="${2:-${PROD_UNIT_ROOT:-$(cd "$(dirname "$spec")"'; then
+    mcase mut_expect "acceptance-coverage ignores PROD_UNIT_ROOT" 1 "AC-09" -- inunit "$mono" "$a" bash "$msd/m3/acceptance-coverage.sh" "$a/acceptance/unitroot.yaml"
+  else fail "mutant m3 was refused by mut_make"; fi
+else SKIPPED=$((SKIPPED+1)); echo "  skip mutant m3 (PyYAML unavailable)"; fi
+
 echo "$((CASES - FAILED)) ok, $FAILED failed${SKIPPED:+$([[ $SKIPPED -gt 0 ]] && echo ", $SKIPPED skipped")}"
 [[ "$FAILED" -eq 0 ]]
