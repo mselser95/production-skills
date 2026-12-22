@@ -1945,7 +1945,7 @@ fi
 # ---- the lane engine's own proofs (hermetic: the engine text is cut out of THIS file and run on a scratch workspace; each proof is judged on the
 # engine's real output, then the SAME proof is run against a copy of the engine with ONE guard removed and must go RED)
 self="${BASH_SOURCE[0]}"; eng_file="$tmp/engine.sh"; proof_n=0
-{ grep -E '^(ok=0; bad=0|pass\(\)|fail\(\)|skip\(\)|eval "\$\(declare -f pass )' "$self"; sed -n '/^# BEGIN lane engine$/,/^# END lane engine$/p' "$self"; } >"$eng_file"
+{ grep -E '^(ok=0; bad=0|pass\(\)|fail\(\)|skip\(\)|eval "pass_core\(\) \$\(declare -f pass )' "$self"; sed -n '/^# BEGIN lane engine$/,/^# END lane engine$/p' "$self"; } >"$eng_file"
 proof_run() { # <engine file> <scenario text>: runs the scenario against a scratch workspace, in a clean environment; $pr_out
   local eng="$1" scen="$2" d
   d="$tmp/proof.$((proof_n += 1))"
