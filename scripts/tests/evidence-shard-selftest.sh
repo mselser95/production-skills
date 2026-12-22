@@ -189,11 +189,27 @@ check "weights --merge: a malformed old row -> exit 2 naming it, the table is le
 check "weights --merge + run id: rA measures a=5 (rB's 9 s line is ignored); rB measures a=9" "0 a:5 b:2 c:1 d:1 e:1 f:1 g:1|0 a:9 b:2 c:1 d:1 e:1 f:1 g:1" "$(mp selftest-weights.sh "$T/resmix.tsv" full --merge)|$(RUNID=rB mp selftest-weights.sh "$T/resmix.tsv" full --merge)"
 mkmut 'prev[g[1]] = g[2]' 'if (!(g[1] in prev)) prev[g[1]] = g[2]' gen-m5.sh
 mkmut '/^[[:space:]]*(#|$)/' '/^#nomatch#/' gen-m6.sh
-mkmut '!= 2 || g[1] == "" || g[2] !~ /^[0-9]+$/' '< 0' gen-m7.sh
+# gen-m7 disables BOTH checks that refuse a malformed old row (the BEGIN block's own regex and wload's wrow rule: "fast" fails both), each anchor
+# hitting exactly once; disabling only one is EQUIVALENT (the other still refuses). Owner-approved narrow edit (standing "hace todo vos"): the
+# earlier pattern did not exist in selftest-weights.sh, so gen-m7.sh was EMPTY and the case was RED for the wrong reason (the mutant never ran).
+mkmut2() { # mkmut2 <old> <new> <file under $G/scripts>: a second replacement on an already-mutated file; the anchor must hit exactly once
+  [ "$(MUT_OLD="$1" awk 'BEGIN { RS = "\001"; o = ENVIRON["MUT_OLD"] } { n = 0; s = $0; while ((i = index(s, o)) > 0) { n++; s = substr(s, i + length(o)) } print n }' "$G/scripts/$3")" = 1 ] || { echo "mutant $3: anchor not unique" >&2; return 1; }
+  MUT_OLD="$1" MUT_NEW="$2" awk 'BEGIN { RS = "\001" } { i = index($0, ENVIRON["MUT_OLD"]); printf "%s%s%s", substr($0, 1, i - 1), ENVIRON["MUT_NEW"], substr($0, i + length(ENVIRON["MUT_OLD"])) }' "$G/scripts/$3" > "$G/scripts/$3.tmp" && mv "$G/scripts/$3.tmp" "$G/scripts/$3"
+}
+mkmut 'g[1] == "" || g[2] !~ /^[0-9]+(\.[0-9]+)?$/) { print "selftest-weights: malformed row' '0) { print "selftest-weights: malformed row' gen-m7.sh
+mkmut2 'f[1] == "" || f[2] !~ /^[0-9]+(\.[0-9]+)?$/ || f[2] + 0 < 1 || f[2] + 0 > 1e300) return 2' '0) return 2' gen-m7.sh
+m7ok=0; { [ -s "$G/scripts/gen-m7.sh" ] && bash -n "$G/scripts/gen-m7.sh" && ! cmp -s "$G/scripts/gen-m7.sh" "$root/scripts/selftest-weights.sh"; } && m7ok=1
 mkmut 'if (run != "" && f[10] != run) continue' '' gen-m8.sh
 mcase "merge-first-duplicate-wins" "0 a:5 b:9 c:1 d:1 e:1 f:1 g:1" x "$(mp gen-ctl.sh "$T/resonly.tsv" dup --merge)" "$(mp gen-m5.sh "$T/resonly.tsv" dup --merge)"
 mcase "merge-comment-in-table-is-an-error" "0 a:5 b:2 c:1 d:1 e:1 f:1 g:1" x "$(mp gen-ctl.sh "$T/resonly.tsv" cmt --merge)" "$(mp gen-m6.sh "$T/resonly.tsv" cmt --merge)"
-mcase "merge-malformed-old-row-accepted" "2 a:2 b:fast c:1 d:1 e:1 f:1 g:1" x "$(mp gen-ctl.sh "$T/resonly.tsv" bad --merge)" "$(mp gen-m7.sh "$T/resonly.tsv" bad --merge)"
+# the exact degraded outcome: the malformed row ACCEPTED (rc 0, a re-measured, b:fast carried through, no refusal text); the control still refuses (rc 2, refusal named)
+m7c=$(mp gen-ctl.sh "$T/resonly.tsv" bad --merge); m7cr=$(grep -c 'malformed row in the existing table' "$T/mp.out")
+m7m=$(mp gen-m7.sh "$T/resonly.tsv" bad --merge); m7mr=$(grep -c 'malformed row in the existing table' "$T/mp.out")
+CASES=$((CASES+1))
+if [ "$m7ok" = 1 ] && [ "$m7c" = "2 a:2 b:fast c:1 d:1 e:1 f:1 g:1" ] && [ "$m7cr" = 1 ] && [ "$m7m" = "0 a:5 b:fast c:1 d:1 e:1 f:1 g:1" ] && [ "$m7mr" = 0 ]; then
+  RED=$((RED+1)); printf '  ok   %-84s RED (%s)\n' "mutant merge-malformed-old-row-accepted -> its case turns" "$m7m"
+  echo "MUTATION-RED: merge-malformed-old-row-accepted"
+else FAILED=$((FAILED+1)); printf '  FAIL %-84s guard=%s control=%s/%s mutant=%s/%s\n' "mutant merge-malformed-old-row-accepted" "$m7ok" "$m7c" "$m7cr" "$m7m" "$m7mr"; fi
 mcase "merge-ignores-run-id" "0 a:5 b:2 c:1 d:1 e:1 f:1 g:1" x "$(mp gen-ctl.sh "$T/resmix.tsv" full --merge)" "$(mp gen-m8.sh "$T/resmix.tsv" full --merge)"
 cp "$T/gen.ok" "$G/benchmarks/selftest-weights.tsv"
 resetman() { rm -f "$B/.evidence"/shard-*; cp "$T/man"/* "$B/.evidence/"; }
