@@ -10,7 +10,7 @@ if [[ "$last" =~ ^([0-9]+)\ cases,\ ([0-9]+)\ failed$ ]]; then
   printf 'stability-run-selftest: %s cases, %s failed\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
 fi
 # MUTATION CASES (p747): the WRAPPER's own rules in benchmarks/stability-run.sh (the inner suite above plants its own mutants and is not repeated here).
-# Each mutant is its own copy of the subject inside its OWN fresh mktemp root, the anchor must hit exactly once, the mutant must differ from the original
+# Each mutant is its own copy of the subject inside its OWN fresh scratch root, the anchor must hit exactly once, the mutant must differ from the original
 # (cmp guard) and must parse (bash -n). The real copy must print EXACTLY <real-want> and the mutant EXACTLY <mut-want> ("rc|output", root masked as <fx>).
 # mcase also runs every mutant as a CRASH (syntax error planted on its own line) and a NEUTER (replacement == original): neither may print MUTATION-RED.
 mut_inner=${BASH_REMATCH[1]:-0}; mut_n=0; mut_fail=0

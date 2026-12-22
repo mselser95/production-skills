@@ -124,7 +124,7 @@ rmdir "$CWD_T"
 check "default BASELINE from another cwd names benchmarks/token-baseline.md, rc 0 or 1" "$grc"
 
 # --- p743: real mutation proofs of the gate itself. Each mutant is ONE copy of token-report.sh (placed at <root>/scripts/ so its own cd resolves) in its OWN
-# fresh mktemp root (the proof, its crash and its neuter each get a new one), with ONE edit; the anchor must hit EXACTLY once, an empty or identical mutant and
+# fresh scratch root (the proof, its crash and its neuter each get a new one), with ONE edit; the anchor must hit EXACTLY once, an empty or identical mutant and
 # one that does not parse (bash -n) are refused, and the caught check asserts the exact rc AND the text of the report/alarm lines for the real script and the
 # degraded one. mcase runs each mutant also as a CRASH and as a NEUTER: neither may print MUTATION-RED.
 mobs() { # script root baseline md -> "rc|<the alarm and verdict lines joined by ~>", the scratch paths masked

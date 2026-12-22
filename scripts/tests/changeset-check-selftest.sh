@@ -199,7 +199,7 @@ if [ "$rc" -eq 0 ] && grep -qF "ok" <<<"$out"; then pass "control: the same simu
 c1="$tmp/ci3"; git clone -q --depth 1 "file://$up" "$c1" 2>/dev/null
 if ! git -C "$c1" rev-parse -q --verify 'HEAD^1' >/dev/null 2>&1; then pass "mutant: a depth-1 checkout has no HEAD^1 (the workflow must check out depth 2)"; else fail "depth 1 unexpectedly has HEAD^1"; fi
 
-# --- p743: real mutation proofs of the gate itself. Each mutant is ONE copy of changeset-check.mjs in its OWN fresh mktemp root (the proof, its crash and its
+# --- p743: real mutation proofs of the gate itself. Each mutant is ONE copy of changeset-check.mjs in its OWN fresh scratch root (the proof, its crash and its
 # neuter each get a new one), with ONE insert-only edit; the anchor must hit EXACTLY once, an empty or identical mutant and one that does not parse (node --check)
 # are refused, and the caught check asserts the exact rc AND text of the real gate and of the degraded one. mcase runs every mutant also as a CRASH and as a NEUTER.
 mobs() { local o; o="$("$@" 2>&1)"; local rc=$?; local t='~'; printf '%s|%s' "$rc" "${o//$'\n'/$t}"; }

@@ -2,7 +2,7 @@
 # mirror-drift-check-selftest.sh -- scripts/mirror-drift-check.sh in throwaway roots (a copy of install.sh and of the 17 mirrored pairs).
 # Proves: a clean root passes naming the pair count install.sh's `mirrors=(` array holds; ONE drifted mirror exits 1 naming exactly that
 # pair; two drifted mirrors name both; a missing side is MIRROR MISSING; an install.sh without the array exits 2 (never a silent pass);
-# --pairs prints one copy<TAB>original line per array entry. Mutants (each in its OWN fresh mktemp root, anchor matching exactly once,
+# --pairs prints one copy<TAB>original line per array entry. Mutants (each in its OWN fresh scratch root, anchor matching exactly once,
 # cmp guard against an empty or identical mutant, bash -n parse guard, exact-outcome assertion): A the comparison neutered -> a drifted
 # pair passes; B the pair list truncated to its first pair -> a drift in the LAST pair passes. Every mutant also runs as a CRASH (a syntax
 # error planted after its replacement) and as a NEUTER (replacement == original); neither may print MUTATION-RED, else the suite FAILs.
@@ -24,7 +24,8 @@ last_copy="$(printf '%s\n' "$pairs" | tail -n 1 | cut -f1)"; last_orig="$(printf
 mkroot() { # [script] -> a fresh root holding the check (or the given script), install.sh and every pair side
   local d f s="${1:-$chk}"; d="$(mktemp -d "$work/root.XXXXXX")" || return 1
   mkdir -p "$d/scripts"; cp "$s" "$d/scripts/mirror-drift-check.sh"; cp "$here/install.sh" "$d/install.sh"
-  while IFS= read -r f; do mkdir -p "$d/$(dirname "$f")"; cp "$here/$f" "$d/$f"; done < <(printf '%s\n' "$pairs" | tr '\t' '\n')
+  printf '%s\n' "$pairs" | tr '\t' '\n' >"$work/pairlist.$$"
+  while IFS= read -r f; do mkdir -p "$d/$(dirname "$f")"; cp "$here/$f" "$d/$f"; done <"$work/pairlist.$$"
   printf '%s' "$d"
 }
 run() { local d="$1"; shift; (cd "$d" && bash scripts/mirror-drift-check.sh "$@" 2>&1; echo "rc=$?"); }

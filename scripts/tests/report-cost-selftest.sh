@@ -64,7 +64,7 @@ echo '{"in":1}' > "$T/badrates.json"
 run --rates "$T/badrates.json" "$T/a.jsonl" >/dev/null 2>&1; rc=$?
 [[ "$rc" != 0 ]]; check "rates without out refused" $?
 
-# --- p743: real mutation proofs of the gate itself. Each mutant is ONE copy of report_cost.py in its OWN fresh mktemp root (the proof, its crash and its
+# --- p743: real mutation proofs of the gate itself. Each mutant is ONE copy of report_cost.py in its OWN fresh scratch root (the proof, its crash and its
 # neuter each get a new one), with ONE edit; the anchor must hit EXACTLY once, an empty or identical mutant and one that does not compile (py_compile) are
 # refused, and the caught check asserts the exact rc AND the text of the lines named by the pattern, for the real gate and for the degraded one.
 # mcase runs each mutant also as a CRASH and as a NEUTER: neither may print MUTATION-RED.

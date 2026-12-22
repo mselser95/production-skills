@@ -50,9 +50,6 @@ mktemp	_shared/probes/single-suite-run-core.sh	61c8b7b8c2f1#1
 mktemp	_shared/probes/skills-static-selftest.sh	b2add2b9eb64#1
 mktemp	_shared/probes/template-digest-selftest.sh	840305eae8bc#1
 mktemp	_shared/probes/tests/probe-self-gate-selftest.sh	77f4012b4c8c#1
-mktemp	_shared/probes/verify-standard.sh	14649ba27c5c#1
-mktemp	_shared/probes/verify-standard.sh	512f7fe47d03#1
-mktemp	_shared/probes/verify-standard.sh	5ad4525c859e#1
 mktemp	_shared/probes/yaml-missing-selftest.sh	a8f89e1b0ae6#1
 mktemp	benchmarks/eval/hosts/claude.sh	3a6bced53f87#1
 mktemp	benchmarks/eval/hosts/codex.sh	3b9abbaf5a1d#1

@@ -81,7 +81,7 @@ mk; check "bad --today: exit 2" 2 "$(TODAY_OVR=yesterday run)"
 mk; check "missing registry: exit 2" 2 "$(run --registry "$T/nope.tsv")"
 # --- the real tree
 python3 -I -B "$chk" --today "$TODAY" >"$T/o" 2>&1; check "REAL tree: registry and code agree at the recorded date: exit 0" 0 "$?"
-# --- p743: real mutation proofs of the gate itself. Each mutant is ONE copy of tool-pins-check.py in its OWN fresh mktemp root (the proof, its crash and its
+# --- p743: real mutation proofs of the gate itself. Each mutant is ONE copy of tool-pins-check.py in its OWN fresh scratch root (the proof, its crash and its
 # neuter each get a new one), with ONE edit; the anchor must hit EXACTLY once, an empty or identical mutant and one that does not compile (py_compile) are
 # refused, and the caught check asserts the exact rc AND the text of the grype row for the real gate and for the degraded one. mcase runs each mutant also
 # as a CRASH and as a NEUTER: neither may print MUTATION-RED.

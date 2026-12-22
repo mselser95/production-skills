@@ -153,7 +153,7 @@ o=$(kleg green1 0 MUT_UNAME=Darwin); check "known-green: NOT tolerated off Linux
 o=$(kleg green1 1 MUT_UNAME=Linux); check "known-green: a leg whose slice lacks the mutant is untouched (all RED, ok)" "0" "$(cat "$tmp/rc")"
 o=$(kleg red1 0 MUT_UNAME=Linux); check "known-green: a stale exemption (the mutant is RED on Linux now) is RED" "1 yes" "$(cat "$tmp/rc") $(has "$o" 'is-RED-now')"
 # ---- MUTATION CASES (p747): the runner's own rules (die, the plan row's inputs column), each planted in its OWN copy of the runner inside its OWN fresh
-# mktemp root (with its mutant-shard.sh, a plan and a git repo of two commits, so a relative path cannot reach another copy). Anchor exactly once, the mutant
+# scratch root (with its mutant-shard.sh, a plan and a git repo of two commits, so a relative path cannot reach another copy). Anchor exactly once, the mutant
 # must differ (cmp) and parse (bash -n). The real copy must print EXACTLY <real-want> and the mutant EXACTLY <mut-want> ("rc|output", root masked <fx>).
 # mcase also runs every mutant as a CRASH (syntax error planted on its own line) and as a NEUTER (replacement == original): neither may print MUTATION-RED.
 mrun() { # root script envspec args... -> rc|output  (envspec: "-" or space-free VAR=value words; @FX@, @C1@, @C2@ expand)

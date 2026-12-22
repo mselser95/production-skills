@@ -67,7 +67,7 @@ if [[ $rc -eq 2 ]]; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL online-
 env -u GH_TOKEN bash "$chk" --baseline "$S/empty.tsv" "$S/clean" >"$S/o" 2>&1; rc=$?
 if [[ $rc -eq 0 ]]; then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL offline-needs-no-token (rc=$rc)"; cat "$S/o"; fi
 # MUTATION CASES (p747): the gate's own refusals (no zizmor pin, unknown flag, $ZIZMOR of the wrong version), each planted in its OWN copy of the gate
-# inside its OWN fresh mktemp root (fixture ci/zizmor-requirements.txt next to it, so a relative path cannot reach another copy). None of them reaches
+# inside its OWN fresh scratch root (fixture ci/zizmor-requirements.txt next to it, so a relative path cannot reach another copy). None of them reaches
 # the real zizmor or the venv: all three refusals sit before that. The anchor must hit exactly once, the mutant must differ (cmp) and parse (bash -n).
 # The real copy must print EXACTLY <real-want> and the mutant EXACTLY <mut-want> ("rc|output", root masked as <fx>). mcase also runs every mutant as a
 # CRASH (syntax error planted on its own line) and as a NEUTER (replacement == original): neither may print MUTATION-RED.
