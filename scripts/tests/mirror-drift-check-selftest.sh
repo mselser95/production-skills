@@ -29,15 +29,15 @@ mkroot() { # [script] -> a fresh root holding the check (or the given script), i
 }
 run() { local d="$1"; shift; (cd "$d" && bash scripts/mirror-drift-check.sh "$@" 2>&1; echo "rc=$?"); }
 r="$(mkroot)"; o="$(run "$r")"
-[[ "$o" == *"$npairs mirrored pair(s) identical"* && "$o" == *rc=0 ]]; check "clean root passes and counts $npairs pairs" $? "$o"
+[[ "$o" == *"$npairs mirrored pair(s) identical"* && "$o" == *rc=0 ]] && _rc=0 || _rc=1; check "clean root passes and counts $npairs pairs" "$_rc" "$o"
 r="$(mkroot)"; printf '# drift\n' >>"$r/$first_copy"; o="$(run "$r")"
-[[ "$o" == *rc=1 && "$o" == *"MIRROR DRIFT: $first_copy differs from $first_orig"* && "$(grep -c 'MIRROR DRIFT' <<<"$o")" == 1 ]]; check "one drifted mirror exits 1 naming exactly that pair" $? "$o"
+[[ "$o" == *rc=1 && "$o" == *"MIRROR DRIFT: $first_copy differs from $first_orig"* && "$(grep -c 'MIRROR DRIFT' <<<"$o")" == 1 ]] && _rc=0 || _rc=1; check "one drifted mirror exits 1 naming exactly that pair" "$_rc" "$o"
 r="$(mkroot)"; printf '# drift\n' >>"$r/$first_copy"; printf '# drift\n' >>"$r/$last_orig"; o="$(run "$r")"
-[[ "$o" == *rc=1 && "$o" == *"$first_copy differs"* && "$o" == *"$last_copy differs"* && "$(grep -c 'MIRROR DRIFT' <<<"$o")" == 2 ]]; check "two drifts name both pairs" $? "$o"
+[[ "$o" == *rc=1 && "$o" == *"$first_copy differs"* && "$o" == *"$last_copy differs"* && "$(grep -c 'MIRROR DRIFT' <<<"$o")" == 2 ]] && _rc=0 || _rc=1; check "two drifts name both pairs" "$_rc" "$o"
 r="$(mkroot)"; rm "$r/$last_copy"; o="$(run "$r")"
-[[ "$o" == *rc=1 && "$o" == *"MIRROR MISSING: $last_copy"* ]]; check "a missing side is MIRROR MISSING, exit 1" $? "$o"
+[[ "$o" == *rc=1 && "$o" == *"MIRROR MISSING: $last_copy"* ]] && _rc=0 || _rc=1; check "a missing side is MIRROR MISSING, exit 1" "$_rc" "$o"
 r="$(mkroot)"; sed 's/^mirrors=(/mirrorz=(/' "$here/install.sh" >"$r/install.sh"; o="$(run "$r")"
-[[ "$o" == *rc=2 && "$o" == *"could not derive any mirror"* ]]; check "install.sh without the array exits 2" $? "$o"
+[[ "$o" == *rc=2 && "$o" == *"could not derive any mirror"* ]] && _rc=0 || _rc=1; check "install.sh without the array exits 2" "$_rc" "$o"
 r="$(mkroot)"; o="$(run "$r" --pairs)"
 [[ "$o" == "$pairs"$'\n'rc=0 ]]; check "--pairs prints every array entry" $? "$o"
 _mut_fail=0
@@ -60,7 +60,7 @@ mcase() { # name old new
   mutant "$@"
   a[2]="${a[2]}"$'\n@@@ ( syntax error'
   o="$(mutant "${a[@]}" 2>&1)"
-  [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]]; check "mutant $1 as a CRASH is refused" $? "${o:0:200}"
+  [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]] && _rc=0 || _rc=1; check "mutant $1 as a CRASH is refused" "$_rc" "${o:0:200}"
   a=("$@"); a[2]="${a[1]}"
   o="$(mutant "${a[@]}" 2>&1)"
   [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]]; check "mutant $1 as a NEUTER is refused" $? "${o:0:200}"
