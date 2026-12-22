@@ -44,7 +44,7 @@ VD_TMPDIR="$tmp/vdt-clean" "$py" -I "$vd" "$hook" x >/dev/null 2>&1
 [[ -z "$(ls -A "$tmp/vdt-clean")" ]] && ok "a clean run leaves no vd.* scratch dir" || fail "a clean run leaked a scratch dir"
 VD_TMPDIR="$tmp/vdt-crash" PATH="$nogit" "$py" -I "$vd" "$hook" x >/dev/null 2>&1; rc=$?
 [[ $rc -ne 0 && -z "$(ls -A "$tmp/vdt-crash")" ]] && ok "a crash (git missing from PATH, rc=$rc) leaves no scratch dir" || fail "a crash leaked a scratch dir or did not crash (rc=$rc)"
-printf '#!/bin/sh\nsleep 30\n' > "$nogit/git"; chmod +x "$nogit/git"
+printf '#!/bin/sh\nsleep 30; exit 1\n' > "$nogit/git"; chmod +x "$nogit/git"
 VD_TMPDIR="$tmp/vdt-term" PATH="$nogit:/usr/bin:/bin" "$py" -I "$vd" "$hook" x >/dev/null 2>&1 & vpid=$!
 for _ in $(seq 1 50); do [[ -n "$(ls -A "$tmp/vdt-term")" ]] && break; sleep 0.1; done
 seen=$(ls -A "$tmp/vdt-term"); kill -TERM "$vpid" 2>/dev/null; wait "$vpid" 2>/dev/null; rc=$?
@@ -77,8 +77,8 @@ twosig() { # SCRIPT -> prints "<rc> <left>"
   local d m; d="$(mktemp -d "$tmp/vdt-2sig.XXXXXX")"; m="$d.mark"
   printf '#!/bin/sh\nmkdir -p "$PWD/rodir/sub"; touch "$PWD/rodir/sub/f"; chmod 500 "$PWD/rodir/sub" "$PWD/rodir"; exec sleep 8\n' > "$nogit/git"
   VD_UNDER_TEST="$1" VD_TEST_CLEANUP_MARK="$m" VD_TMPDIR="$d" PATH="$nogit:/usr/bin:/bin" "$py" -I "$1" "$hook" x >/dev/null 2>&1 & local p=$!
-  for _ in $(seq 1 100); do [[ -n "$(find "$d" -mindepth 2 -maxdepth 2 -name rodir 2>/dev/null)" ]] && break; sleep 0.1; done
-  kill -INT "$p"; for _ in $(seq 1 100); do [[ -e "$m" ]] && break; sleep 0.05; done
+  for _ in $(seq 1 100); do [[ -n "$(find "$d" -mindepth 2 -maxdepth 2 -name rodir 2>/dev/null)" ]] && break; kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
+  kill -INT "$p"; for _ in $(seq 1 100); do [[ -e "$m" ]] && break; kill -0 "$p" 2>/dev/null || break; sleep 0.05; done
   kill -TERM "$p" 2>/dev/null; wait "$p" 2>/dev/null; local r=$?
   local left; left=$(find "$d" -mindepth 1 2>/dev/null | wc -l | tr -d ' ')
   chmod -R u+w "$d" 2>/dev/null; rm -rf "$d" "$m"; echo "$r $left"
