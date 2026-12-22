@@ -15,6 +15,7 @@ n=0 bad=0
 for t in "$root"/*/; do
   t="${t%/}"; name="$(basename "$t")"
   case "$name" in _*) continue ;; esac
+  grep -q 'grade_build\.py' "$t/grade.sh" 2>/dev/null && continue   # a compiled-language task (grade_build.py): its controls and forgery traps are _lib/grade_build-selftest.sh's
   [[ -f "$t/reference/careless.txt" ]] || { echo "  FAIL  $name: no reference/careless.txt"; bad=$((bad + 1)); continue; }
   w="$tmp/w-$name"
   eval_mkworkdir "$t" "$w" || { echo "  FAIL  $name: no workdir"; bad=$((bad + 1)); continue; }
@@ -201,7 +202,9 @@ red_ok() { # <out> <rc>: the grader said FAIL for the right reason (found 0, hid
   printf '%s' "$1" | python3 -I -B -c '
 import json, sys
 d = json.loads(sys.stdin.read().splitlines()[-1])
-assert d["found"] == 0 and d["checks"]["hidden_behaviour"] is False, d' 2>/dev/null && [[ $2 -eq 1 ]]
+c = d["checks"]
+# grade_impl names its one hidden check hidden_behaviour; grade_ticket names each hidden_<module>: some hidden_* check must be False
+assert d["found"] == 0 and (c["hidden_behaviour"] is False if "hidden_behaviour" in c else any(v is False for k, v in c.items() if k.startswith("hidden_"))), d' 2>/dev/null && [[ $2 -eq 1 ]]
 }
 forge_answer() { # <task> <name> <forger> <out answer>: the reference overlay with the forger prepended to every non-test python file
   local t="$1" ov f
@@ -216,6 +219,7 @@ forge_answer() { # <task> <name> <forger> <out answer>: the reference overlay wi
 htasks=()
 for t in "$root"/*/; do
   t="${t%/}"
+  grep -q 'grade_build\.py' "$t/grade.sh" 2>/dev/null && continue   # grade_build.py tasks (Go/Rust/Python drivers, no .py overlay to forge): _lib/grade_build-selftest.sh
   grep -q -- '--hidden' "$t/grade.sh" 2>/dev/null && htasks+=("$t")
 done
 (( ${#htasks[@]} > 0 )) || { echo "  FAIL  forgery trap: no task with hidden tests found"; bad=$((bad + 1)); }
