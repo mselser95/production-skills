@@ -150,7 +150,7 @@ scripts/tests/prepull-pinned-images-selftest.sh	3
 scripts/tests/pull-pinned-image-selftest.sh	3
 scripts/tests/plan-dag-selftest.sh	10
 scripts/tests/pr-workflow-graph-selftest.sh	26
-scripts/tests/prepush-budget-selftest.sh	18
+scripts/tests/prepush-budget-selftest.sh	48
 scripts/tests/prepush-checkfast-selection-selftest.sh	72
 scripts/tests/prepush-extra-inputs-replay-selftest.sh	19
 scripts/tests/prepush-guard-selftest.sh	38
