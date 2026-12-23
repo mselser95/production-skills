@@ -1,0 +1,5 @@
+# One historical finding, fingerprint commit:file:rule:line. 85fcab0f (Nov 27) added a db-postgres test that connects with a deliberately WRONG
+# password to prove the server refuses it; the literal is a test fixture, never a credential, and no later tree carries it (the file is clean under
+# `gitleaks detect --no-git`). The password-assignment rule landed after that commit, so a history scan flags it. History cannot be rewritten:
+# this exempts exactly that one commit/file/rule/line, nothing else.
+85fcab0f610418391c14dbd2f3068934eefe1009:prod-new/modules/db-postgres/scripts/db-bootstrap-test.sh:prod-password-assignment:375

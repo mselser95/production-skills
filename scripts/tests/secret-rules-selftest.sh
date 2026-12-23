@@ -196,7 +196,7 @@ cmp -s "$CFG" "$TPL" || [[ "$CFG" != "$ROOT/.gitleaks.toml" ]]; check "p689 root
 python3 -I - "$CFG" "$T/wide.toml" <<'PY'
 import re,sys
 s=open(sys.argv[1]).read()
-t,k=re.subn(r"(?m)^regexes = \['''\^\[ \]\{2\}(corpus/.*?)\$'''\]$", lambda m:"regexes = ['''"+m.group(1)+"''']", s)
+t,k=re.subn(r"(?m)^regexes = \['''\^\\n\?\[ \]\{2\}(corpus/.*?)\$'''\]$", lambda m:"regexes = ['''"+m.group(1)+"''']", s)
 assert k==1,"anchored prereg regex not found"
 open(sys.argv[2],'w').write(t)
 PY
