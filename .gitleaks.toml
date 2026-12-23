@@ -20,7 +20,7 @@ description = "prereg manifest digest lines: corpus/<path>: <sha256>, in benchma
 condition = "AND"
 regexTarget = "line"
 paths = ['''^benchmarks/eval/prereg/[^/]+\.yaml$''']
-regexes = ['''^[ ]{2}corpus/[A-Za-z0-9_./-]+: [0-9a-f]{64}$''']
+regexes = ['''^\s*corpus/[A-Za-z0-9_./-]+: [0-9a-f]{64}\s*$''']
 
 # 1. A credential carried in a URL's query string: https://host/path?api_key=<long random>.
 #    The default generic-api-key rule wants the keyword at the start of an assignment, so a key that
