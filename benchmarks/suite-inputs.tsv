@@ -304,3 +304,13 @@ scripts/tests/fast-set-budget-selftest.sh	.
 scripts/tests/mutation-parse-guard-check-selftest.sh	.
 scripts/tests/mirror-drift-check-selftest.sh	.
 scripts/tests/mutant-lib-selftest.sh	.
+# absent probes the traced suites make (make looks for RCS/SCCS, rustup for .cargo/rust-toolchain): the row keeps them declared (creating one changes the result); the marker only excuses the registry check
+#optional-watch	?
+#optional-watch	RCS
+#optional-watch	SCCS
+#optional-watch	__mutant_parse_probe__
+#optional-watch	.cargo
+#optional-watch	.cargo/config
+#optional-watch	.cargo/config.toml
+#optional-watch	rust-toolchain
+#optional-watch	rust-toolchain.toml

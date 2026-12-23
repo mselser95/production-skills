@@ -197,7 +197,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `repo-units-selftest.sh` | 67 |
 | `run-once-fail-lines-selftest.sh` | 55 |
 | `rules-check-selftest.sh` | 23 |
-| `registry-tsv-check-selftest.sh` | 33 |
+| `registry-tsv-check-selftest.sh` | 40 |
 | `run-once-selftest.sh` | 220 |
 | `selection-to-assemble-selftest.sh` | 89 |
 | `select-example-selftest.sh` | 17 |

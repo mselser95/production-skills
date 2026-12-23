@@ -183,6 +183,8 @@ def check_file(name, text, spec, T):
             k = kinds[i] if i < len(kinds) else kinds[-1]
             if k == "specs":
                 k = "spec"
+            if k == "spec" and v in optional:  # an absent probe a traced suite makes stays declared (creating it changes the result)
+                continue
             e = check_value(k, v, T)
             if e:
                 fails.append("%s:%d: column %d: %s" % (name, n, i + 1, e))

@@ -63,6 +63,10 @@ mk; printf '#optional-watch\tscripts/.later\n@gate\tg\tscripts/.other\tMakefile\
 expect "optional-watch: a marker covers only its exact value" 1 "pathspec matches nothing: 'scripts/.other'"
 mk; : > "$T/r/scripts/.later"; printf '#optional-watch\tscripts/.later\n@gate\tg\tscripts/.later\n' > "$T/r/benchmarks/prepush-extra-inputs.tsv"
 expect "optional-watch: a marker whose file now exists is stale and FAILs" 1 "drop the marker"
+mk; printf '#optional-watch\tRCS\n%s\tMakefile\tRCS\n' scripts/tests/a-selftest.sh >> "$T/r/benchmarks/suite-inputs.tsv"
+expect "optional-watch: a suite-inputs row may declare a marked absent probe" 0 "0 failure(s)"
+mk; printf '%s\tMakefile\tRCS\n' scripts/tests/a-selftest.sh >> "$T/r/benchmarks/suite-inputs.tsv"
+expect "optional-watch: the same suite-inputs probe WITHOUT the marker FAILs" 1 "pathspec matches nothing: 'RCS'"
 # p425/p405 registries (arrive from other branches): SPEC entries are checked when the file is present, silently absent otherwise
 mk; expect "gate-hygiene-ratchet/pinned-tool-allow absent: the gate does not fail on absence" 0 "0 failure(s)"
 mk; printf '# c\nMakefile\tGREPQ-UNDER-PIPEFAIL\td55239c0f65f\tpre-existing\n' > "$T/r/benchmarks/gate-hygiene-ratchet.tsv"
@@ -109,6 +113,18 @@ else
   if cmp -s "$chk" "$T/mut3.py"; then fail "mutation 3: the sed matched nothing"; else
     mk; printf 'Makefile\tGREPQ-UNDER-PIPEFAIL\tnothex\tr\n' > "$T/r/benchmarks/gate-hygiene-ratchet.tsv"
     CHK="$T/mut3.py" expect "mutation: with the hash check skipped a malformed ratchet hash passes (RED)" 0 "0 failure(s)"
+  fi
+  # MUTATION 4: the generic-branch marker skip removed -> the marked suite-inputs probe must FAIL (the case discriminates)
+  sed 's|^            if k == "spec" and v in optional:|            if k == "spec" and False:|' "$chk" > "$T/mut4.py"
+  if cmp -s "$chk" "$T/mut4.py"; then fail "mutation 4: the sed matched nothing"; else
+    mk; printf '#optional-watch\tRCS\n%s\tMakefile\tRCS\n' scripts/tests/a-selftest.sh >> "$T/r/benchmarks/suite-inputs.tsv"
+    CHK="$T/mut4.py" expect "mutation: without the generic marker skip a marked suite-inputs probe FAILs (RED)" 1 "pathspec matches nothing: 'RCS'"
+  fi
+  # MUTATION 5: the generic skip honours any value -> an unmarked probe passes (the exact-value case is RED)
+  sed 's|^            if k == "spec" and v in optional:|            if k == "spec" and optional:|' "$chk" > "$T/mut5.py"
+  if cmp -s "$chk" "$T/mut5.py"; then fail "mutation 5: the sed matched nothing"; else
+    mk; printf '#optional-watch\tRCS\n%s\tMakefile\tSCCS\n' scripts/tests/a-selftest.sh >> "$T/r/benchmarks/suite-inputs.tsv"
+    CHK="$T/mut5.py" expect "mutation: a generic marker honoured for every value lets an unmarked probe pass (RED)" 0 "0 failure(s)"
   fi
 fi
 echo "$ok ok, $bad failed"; [[ $bad -eq 0 ]]
