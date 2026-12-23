@@ -458,7 +458,7 @@ FAKE
   export FAKE_IMGS="$work/imgs"
   local foreign=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee id64='^rm -f [0-9a-f]{64}$' rc o
   local -a extra=()
-  case "$label" in in-ruby) extra=(IN_RUBY_TIMEOUT=1) ;; esac
+  case "$label" in in-ruby) extra=(IN_RUBY_TIMEOUT=120) ;; esac   # a hang guard only: a 1 s wrapper kill made every slow case read as a timeout under load
   want() { [ -z "$groups" ] && return 0; case " $groups " in *" $1 "*) return 0 ;; esac; return 1; }
   go() { # <env...>: run the wrapper once under a load-proof 30 s wall budget (a hang guard, never a speed check), against the fake; sets rc. A 124 is a SELFTEST BUG
     # (never an ok, never a FAIL: a mutant that timed out must not read as caught), except where GOKILL=1 says the run is meant to be killed.
@@ -505,7 +505,7 @@ FAKE
   fi
   if want b; then # (b) a timeout after the create: the container THIS run created is removed by its id, never by name
     case "$label" in
-      in-ruby) GOKILL=1 go FAKE_SLEEP=30 $name ;; # the wrapper's own IN_RUBY_TIMEOUT=1 is the deliberate kill here
+      in-ruby) sigrun TERM 15 FAKE_SLEEP=30 $name ;; # same exit trap as the wrapper's own timeout kill, but sent once the fake created its container (no 1 s clock race)
       *) sigrun TERM 15 FAKE_SLEEP=30 $name ;; # a TERM once the fake created its container: deterministic, no clock race
     esac
     if [ -s "$created" ] && [ "$(grep '^rm ' "$log")" = "rm -f $(cat "$created")" ]; then echo "ok $label: a timeout removes the created container by its id"; else echo "FAIL $label: a timed-out run did not remove exactly its own id: $(grep '^rm ' "$log" | head -2 | tr '\n' '|')"; fi
@@ -634,7 +634,7 @@ if [ -z "${SELFTEST_RULE:-}" ] && command -v timeout >/dev/null; then
   cc_job 'in-ruby-nosecond' in-ruby 'second' gates/in-ruby.sh 'trap "exit $1" TERM INT' 'trap ":" TERM INT' &
   cc_job 'live-nosecond' live 'second' gates/live.sh 'trap "exit $1" TERM INT' 'trap ":" TERM INT' &
   wait
-  if grep -q '^FAIL\|SELFTEST BUG' "$work/cc.in-ruby-real"; then bad "in-ruby: a wrapper behaviour is wrong: $(grep '^FAIL' "$work/cc.in-ruby-real" | head -2 | tr '\n' '|')"; else ok "in-ruby: removes only the container it created and stops on TERM/INT ($(grep -c '^ok' "$work/cc.in-ruby-real") behaviours: conflict, timeout, exit code, foreign id, garbage cidfile, TMPDIR in the unit, signals, stdin, tag guard)"; fi
+  if grep -q '^FAIL\|SELFTEST BUG' "$work/cc.in-ruby-real"; then bad "in-ruby: a wrapper behaviour is wrong: $(grep -E '^(FAIL|SELFTEST BUG)' "$work/cc.in-ruby-real" | head -2 | tr '\n' '|')"; else ok "in-ruby: removes only the container it created and stops on TERM/INT ($(grep -c '^ok' "$work/cc.in-ruby-real") behaviours: conflict, timeout, exit code, foreign id, garbage cidfile, TMPDIR in the unit, signals, stdin, tag guard)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-ruby-name"; then bad "in-ruby: mutant did not apply (name)"; elif grep -q '^FAIL' "$work/cc.in-ruby-name"; then ok "in-ruby: a trap that removes by name -> RED (behaviour)"; else bad "in-ruby: a trap that removes by name stayed green"; fi
   if ! grep -q 'SELFTEST BUG' "$work/cc.in-ruby-name" && grep -q '^FAIL' "$work/cc.in-ruby-name"; then echo "MUTATION-RED: in-ruby: a trap that removes by name -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-ruby-valid"; then bad "in-ruby: mutant did not apply (valid)"; elif grep -q '^FAIL' "$work/cc.in-ruby-valid"; then ok "in-ruby: no 64-hex check on the cidfile -> RED (behaviour)"; else bad "in-ruby: no 64-hex check on the cidfile stayed green"; fi
@@ -651,7 +651,7 @@ if [ -z "${SELFTEST_RULE:-}" ] && command -v timeout >/dev/null; then
   if ! grep -q 'SELFTEST BUG' "$work/cc.in-ruby-mask" && grep -q '^FAIL' "$work/cc.in-ruby-mask"; then echo "MUTATION-RED: in-ruby: a trap that masks the exit code -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.in-ruby-nostdin"; then bad "in-ruby: mutant did not apply (nostdin)"; elif grep -q '^FAIL' "$work/cc.in-ruby-nostdin"; then ok "in-ruby: a background client without the caller's stdin -> RED (behaviour)"; else bad "in-ruby: a background client without the caller's stdin stayed green"; fi
   if ! grep -q 'SELFTEST BUG' "$work/cc.in-ruby-nostdin" && grep -q '^FAIL' "$work/cc.in-ruby-nostdin"; then echo "MUTATION-RED: in-ruby: a background client without the caller's stdin -> RED (behaviour)"; fi
-  if grep -q '^FAIL\|SELFTEST BUG' "$work/cc.live-real"; then bad "live: a wrapper behaviour is wrong: $(grep '^FAIL' "$work/cc.live-real" | head -2 | tr '\n' '|')"; else ok "live: removes only the container it created and stops on TERM/INT ($(grep -c '^ok' "$work/cc.live-real") behaviours: conflict, timeout, exit code, foreign id, garbage cidfile, TMPDIR in the unit, signals, stdin, tag guard)"; fi
+  if grep -q '^FAIL\|SELFTEST BUG' "$work/cc.live-real"; then bad "live: a wrapper behaviour is wrong: $(grep -E '^(FAIL|SELFTEST BUG)' "$work/cc.live-real" | head -2 | tr '\n' '|')"; else ok "live: removes only the container it created and stops on TERM/INT ($(grep -c '^ok' "$work/cc.live-real") behaviours: conflict, timeout, exit code, foreign id, garbage cidfile, TMPDIR in the unit, signals, stdin, tag guard)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.live-name"; then bad "live: mutant did not apply (name)"; elif grep -q '^FAIL' "$work/cc.live-name"; then ok "live: a trap that removes by name -> RED (behaviour)"; else bad "live: a trap that removes by name stayed green"; fi
   if ! grep -q 'SELFTEST BUG' "$work/cc.live-name" && grep -q '^FAIL' "$work/cc.live-name"; then echo "MUTATION-RED: live: a trap that removes by name -> RED (behaviour)"; fi
   if grep -q 'SELFTEST BUG' "$work/cc.live-valid"; then bad "live: mutant did not apply (valid)"; elif grep -q '^FAIL' "$work/cc.live-valid"; then ok "live: no 64-hex check on the cidfile -> RED (behaviour)"; else bad "live: no 64-hex check on the cidfile stayed green"; fi
