@@ -299,5 +299,22 @@ description = \"group 3:" "fi''',
 [[rules.allowlists]]
 description = \"group 3:"; check "mutation helper: hook-corpus end anchor dropped" $?
 pgscan "$T/cfg-pxG.toml"; ! pghit row2.tsv $LN; check "MUTATION hook-corpus end anchor dropped: the row with trailing text (row2.tsv) goes undetected" $?
+# ---- results.tsv rows (master CI, run 51322077962): a suite NAMED *secret-scan* next to its output digest in the 14-column v3 line is a digest listing, not a key.
+# The artifact scan stages files under neutral names, so the exemption is by LINE SHAPE only (whole line, one 64-hex run in the 6th column, the others cannot hold one).
+# Built at run time (no literal): the digest and the keys come from hexe.
+RTD="$(hexe 64)"; RTK="$(hexe 64)"; RTT="$(hexe 40)"
+rtrow() { printf 'v3\t%s\t%s\t0\t7\t%s\t2026-12-23T11:35:35Z\t1798000000\t%s+clean\t51322077962\t12\tok 12 cases\tf5da539d4224\tb2c3868568ea1175\n' "$1" "$2" "$3" "$RTT"; }
+rtrow "selftest:artifact-secret-scan-recall6-selftest.sh" "bash scripts/tests/artifact-secret-scan-recall6-selftest.sh" "$RTD" > "$V/rt1.tsv"
+{ rtrow "selftest:artifact-secret-scan-archive-selftest.sh" "bash x.sh" "$RTD"; rtrow "selftest:plain-selftest.sh" "bash y.sh" "$RTD"; } > "$V/rt2.tsv"
+{ rtrow "selftest:artifact-secret-scan-recall6-selftest.sh" "bash x.sh" "$RTD"; printf 'signer_seed=%s\n' "$RTK"; } > "$V/rt3.tsv"
+rtrow "selftest:artifact-secret-scan-recall6-selftest.sh" "bash x.sh seed=$RTK" "$RTD" > "$V/rt4.tsv"
+{ rtrow "selftest:artifact-secret-scan-recall6-selftest.sh" "bash x.sh" "$RTD" | tr -d '\n'; printf '\ttrailing key %s\n' "$RTK"; } > "$V/rt5.tsv"
+{ rtrow "selftest:artifact-secret-scan-recall6-selftest.sh" "bash x.sh" "$RTD"; printf 'wallet: %s\n' "$RTK"; } > "$V/rt6.tsv"
+rm -rf "$T/rtm"; mkdir "$T/rtm"; cp "$V"/rt1.tsv "$V"/rt2.tsv "$T/rtm/"; run "$T/rtm"; rc_is 0; check "results.tsv: the v3 row of a *secret-scan* suite with its output digest is clean (two files, both rules)" $?
+for f in rt3 rt4 rt5 rt6; do rm -rf "$T/rtm"; mkdir "$T/rtm"; cp "$V/$f.tsv" "$T/rtm/"; run "$T/rtm"; rc_is 1 && err_has "rule=prod-hex-key-line"; check "results.tsv: a real key elsewhere ($f: another line, in the command column, trailing, a wallet line) is still flagged" $?; done
+mutcfg rtA "'''(?m)^v3\\t" "'''[\\s\\S]*|(?m)^v3\\t"; check "mutation helper: the results.tsv row exemption widened to the whole file" $?
+for f in rt3 rt4 rt5 rt6; do mscan "$T/cfg-rtA.toml" "$f.tsv"; ! nr $LN; check "MUTATION results.tsv exemption widened to the whole file: $f (a real key in the same file) goes undetected" $?; done
+mutcfg rtB "'''(?m)^v3\\t" "'''(?m)^NEVERv3\\t"; check "mutation helper: the results.tsv row exemption inert" $?
+mscan "$T/cfg-rtB.toml" rt1.tsv; nr $LN; check "MUTATION results.tsv exemption inert: the *secret-scan* row is flagged again" $?
 echo "artifact-secret-scan-recall4-selftest: $n ok, $fail failed"
 [[ $fail == 0 ]]
