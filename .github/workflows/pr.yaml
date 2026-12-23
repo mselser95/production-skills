@@ -872,6 +872,11 @@ jobs:
           fetch-depth: 0
       - name: strace (the tracer needs it)
         run: sudo apt-get install -y --no-install-recommends strace
+      # verify-standard-python's row declares tool:uv: the traced run needs uv on PATH (same hash-pinned install as the selftests job)
+      - name: uv (hash-pinned, for the verify-standard-python trace)
+        run: |
+          python3 -m pip install --quiet --require-hashes --only-binary=:all: -r prod-new/modules/service-python/template/ci/uv-requirements.txt
+          uv --version
       - name: trace the cached rows
         # ONE exec, no pipe and no process substitution: the step's exit status IS the script's (a missing base, an unreadable tsv or a missing strace is exit 2 = red)
         env:
