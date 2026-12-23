@@ -472,7 +472,7 @@ cache_inputs() { # SUITE: CFLAGS = `--inputs <p>` per declared input; fails when
   for w in "${ROW[@]:1}"; do
     case "$w" in tool:*) w=${w#tool:} ;; *) continue ;; esac
     case "$seen" in *" tool:$w "*) continue ;; esac
-    seen+="tool:$w "; CFLAGS+=(--tool "type\${IFS}-P\${IFS}$w>/dev/null&&($w\${IFS}--version\${IFS}2>&1||true)") # presence is the refusal: BSD env/cat/ls have no --version and exit non-zero; no whitespace: --list cached prints the arguments space-joined
+    seen+="tool:$w "; CFLAGS+=(--tool "type\${IFS}-P\${IFS}$w>/dev/null&&($w\${IFS}--version\${IFS}2>&1||true)||true") # presence is KEYED (absent keys as empty output, never a refusal: a CI runner without cargo-deny or uv must still key the row, 119 not 117): BSD env/cat/ls have no --version and exit non-zero; no whitespace: --list cached prints the arguments space-joined
   done
   for w in ${TSV_TOOLS[@]+"${TSV_TOOLS[@]}"}; do
     case "$seen" in *" tool:$w "*) continue ;; esac
