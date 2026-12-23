@@ -214,6 +214,17 @@ out=$(run suites/shim.sh | grep '^UNDECLARED-TOOL'); eq tmp_symlink_to_real_tool
 row "suites/shim.sh${T}suites/shim.sh${T}tool:mktemp${T}tool:ln${T}tool:rm${T}tool:uname"
 out=$(run suites/shim.sh | grep -c '^UNDECLARED-TOOL'); eq tmp_symlink_declared 0 "$out"
 
+# the dynamic loader exec'd directly is no tool a suite chose (it runs because a declared tool does): never UNDECLARED-TOOL
+cat >"$r/suites/loader.sh" <<'EOS'
+#!/usr/bin/env bash
+for l in /lib64/ld-linux-*.so.* /lib/*-linux-gnu/ld-linux-*.so.* /lib/ld-linux-*.so.* /lib/ld-musl-*.so.*; do
+  [ -x "$l" ] && { "$l" /bin/true; exit 0; }
+done
+exit 0
+EOS
+row "suites/loader.sh${T}suites/loader.sh"
+out=$(run suites/loader.sh | grep -c '^UNDECLARED-TOOL'); eq loader_is_not_a_tool 0 "$out"
+
 # a relative path in a process whose cwd is unknown fails closed (the awk stage on a hand-made trace)
 sed -n "/^read -r -d '' AWK <<'AWKEOF'/,/^AWKEOF/p" "$subject" | sed '1d;$d' >"$t/trace.awk"
 mkdir -p "$t/tr"

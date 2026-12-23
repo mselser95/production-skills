@@ -58,7 +58,8 @@
 # an already-open file, and files read by a process strace cannot trace (setuid) are not seen. A
 # success on a path that did not exist at the start (the suite made it) and on a git-ignored file is
 # not an input. Programs executed from /tmp or /var/tmp (the suite's own fixtures) are not tools; the
-# toolchain internals under .../pkg/tool/ count as `go`.
+# toolchain internals under .../pkg/tool/ count as `go`; the dynamic loader (ld-linux*.so*, ld-musl*, ld.so) and a
+# compiler driver's linker internals (collect2, lto-wrapper, ld, ld.bfd, ld.gold, ld.lld, rust-lld) are no tool at all.
 # TWO NAMED TOOL LIMITS, pinned by the selftest (KNOWN-LIMIT (a), (b)):
 #   (a) a script a suite writes under /tmp and deletes before it exits: its #! interpreter is read after
 #       the run, so it is missed;
@@ -304,6 +305,9 @@ check_row() {
     case $rp in
       "$root"/*|/tmp/*|/var/tmp/*) : ;;
       */pkg/tool/*) echo go ;;
+      # the dynamic loader (exec'd directly to start a program) and a compiler driver's linker internals are no tool a suite CHOOSES: they run
+      # because a declared tool (cc, rustc, python3) does, and their versions are that tool's
+      */ld-linux*.so*|*/ld-musl-*.so*|*/ld64.so*|*/ld.so|*/ld.so.[0-9]*|*/collect2|*/lto-wrapper|*/ld|*/ld.bfd|*/ld.gold|*/ld.lld|*/rust-lld) : ;; # MUT:toolinternals
       *) if [ -n "$tm" ] && [[ $rp == "$tm"* ]]; then :; else echo "${ep##*/}"; fi ;;
     esac
     if [ -f "$rp" ]; then

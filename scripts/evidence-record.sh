@@ -433,14 +433,16 @@ CACHED_SUITES=(
 CFLAGS=()
 SUITE_TSV=benchmarks/suite-inputs.tsv
 TSV_TOOLS=()
+OPT_WATCH=()
 ROW=()
 tsv_row() { # SUITE: ROW = the declared fields of its row in $SUITE_TSV (suite first); fails when there is no usable row. A row is
   # CACHEABLE only when it is MEASURED: no `.` (whole repo = "not yet measured": run uncached) and no `@git` (HEAD/index reads the wrapper does not key).
   # `tool:<name>` columns and the shared `@tools` row become --tool keys; every other column is a pathspec.
   local flds line w
-  ROW=(); TSV_TOOLS=()
+  ROW=(); TSV_TOOLS=(); OPT_WATCH=()
   [[ -r "$SUITE_TSV" ]] || return 1
   while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in '#optional-watch'$'\t'*) OPT_WATCH+=("${line#*$'\t'}"); continue ;; esac # MUT:optwatch
     case "$line" in '#'* | '') continue ;; esac
     IFS=$'\t' read -ra flds <<<"$line"
     if [[ "${flds[0]}" == @tools ]]; then for w in "${flds[@]:1}"; do [[ "$w" == tool:* ]] && TSV_TOOLS+=("${w#tool:}"); done; continue; fi # MUT:tsvtools
@@ -465,7 +467,13 @@ cache_inputs() { # SUITE: CFLAGS = `--inputs <p>` per declared input; fails when
   for w in ${ws[@]+"${ws[@]}"}; do
     case "$w" in tool:*|@plain-strace|@warm-go|@untraceable*) continue ;; esac
     case "$seen" in *" $w "*) continue ;; esac
-    seen+="$w "; CFLAGS+=(--inputs "$w")
+    seen+="$w "
+    # An absent probe the tsv marks `#optional-watch` (make's RCS/SCCS, rustup's .cargo ...) matches nothing, which the wrapper refuses (117): it is keyed by
+    # PRESENCE instead (the listing of what the pathspec matches, empty when absent), so creating one changes the key; once it exists it is a plain input.
+    if [[ " ${OPT_WATCH[*]-} " == *" $w "* ]] && [[ -z "$(git ls-files --cached --others --exclude-standard -- "$w" 2>/dev/null | head -n 1)" ]]; then # MUT:optabsent
+      CFLAGS+=(--tool "git\${IFS}ls-files\${IFS}--cached\${IFS}--others\${IFS}--exclude-standard\${IFS}--\${IFS}'$w'||true"); continue
+    fi
+    CFLAGS+=(--inputs "$w")
   done
   # A tool the ROW declares must exist: its `--version` failing makes the wrapper refuse (--tool failed), never key "not found". The shared @tools row lists
   # tools many suites may run (go, golangci-lint ... absent on some runners): a missing one keys its error text, which differs from a present tool's.

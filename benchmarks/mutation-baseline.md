@@ -154,7 +154,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `ci-verified-by-selftest.sh` | 35 |
 | `ds-gallery-selftest.sh` | 220 |
 | `ds-ui-selftest.sh` | 266 |
-| `evidence-cache-ci-selftest.sh` | 86 |
+| `evidence-cache-ci-selftest.sh` | 89 |
 | `evidence-record-selftest.sh` | 99 |
 | `evidence-shard-selftest.sh` | 114 |
 | `flake-ledger-selftest.sh` | 17 |
@@ -209,7 +209,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `secret-corpus-mix-selftest.sh` | 34 |
 | `secret-corpus-artifacts-selftest.sh` | 9 |
 | `skill-audit-selftest.sh` | 173 |
-| `suite-inputs-check-selftest.sh` | 85 |
+| `suite-inputs-check-selftest.sh` | 86 |
 | `suite-inputs-shards-selftest.sh` | 2 |
 | `suite-inputs-confirm-selftest.sh` | 59 |
 | `shard-model-selftest.sh` | 72 |

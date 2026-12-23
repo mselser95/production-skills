@@ -217,6 +217,16 @@ t_dslice() { # a MEASURED row outside prod-new/modules/*/scripts/tests/ is cache
   er GATE_CACHE=readonly GATE_CACHE_CI=1 CI=1
   check "a measured row outside the module-local glob is served from the cache (HIT, the suite did not run)" "0 1 yes" "$RC $(cnt2 outside) $(line2 outside cached)"
 }
+t_doptwatch() { # a row's pathspec marked `#optional-watch` that matches nothing (make's RCS, rustup's .cargo) is keyed by PRESENCE, not refused (117): HIT while absent, MISS once it exists
+  newcase2 doptwatch
+  printf '#optional-watch\t.cargo\nprod-new/modules/m1/scripts/tests/fake-selftest.sh\tdata/in.txt\t.cargo\n' > "$R/benchmarks/suite-inputs.tsv"; commit2 optwatch; warm
+  check "an absent #optional-watch pathspec: the suite is keyed and executed once (not refused)" "0 1 yes" "$RC $(cnt2 fake) $(line2 fake ok)"
+  er GATE_CACHE=readonly GATE_CACHE_CI=1 CI=1
+  check "the absent watch does not change the key: the second run is a HIT" "0 1 yes" "$RC $(cnt2 fake) $(line2 fake cached)"
+  mkdir -p "$R/.cargo"; printf 'x\n' > "$R/.cargo/config.toml"; commit2 creates
+  er GATE_CACHE=readonly GATE_CACHE_CI=1 CI=1
+  check "creating the watched path changes the key: a MISS, the suite runs again" "0 2 yes" "$RC $(cnt2 fake) $(line2 fake ok)"
+}
 t_dguard() { # (d) the guard for (c): suite-inputs-check fails a suite that reads a file no pathspec of its row covers
   if ! command -v strace >/dev/null 2>&1; then echo "  SKIP guard: strace is not installed here (not counted; run it in the CI image)"; return 0; fi
   newcase2 dguard
@@ -401,7 +411,7 @@ t_shardempty() { # --shard given with an EMPTY value (an unset CI matrix variabl
   o=$(ci_run --all --list); rc=$?
   check "no --shard at all still lists the suites (exit 0)" "0 yes" "$rc $([[ "$o" == *selftest.sh* ]] && echo yes || echo no)"
 }
-CASE_LIST="hit hit_old_entry hosttools miss verify unset flag ingate dhit dmiss dout dverify ddot dnorow dslice dguard attest attestforged attestkey attestkeyrun attestoutside attestboth cilist cishard citracerrc ciall citrace dmulti shardbig shardzero shardempty"
+CASE_LIST="hit hit_old_entry hosttools miss verify unset flag ingate dhit dmiss dout dverify ddot dnorow dslice doptwatch dguard attest attestforged attestkey attestkeyrun attestoutside attestboth cilist cishard citracerrc ciall citrace dmulti shardbig shardzero shardempty"
 
 run_cases() {
   local c
@@ -417,6 +427,8 @@ ci-mode-never-lifts-the-refusal@@cilift=  :@@hit verify
 hit-not-recorded@@cirecord=      :@@hit
 hit-count-not-recorded@@cicount=  :@@hit
 host-tools-not-keyed@@hosttools=  :@@hosttools
+optional-watch-not-read@@optwatch=    :@@doptwatch
+absent-watch-refused@@optabsent=    if false; then@@doptwatch
 hit-recorded-as-executed@@cisink=  printf "v3\t%s\t%s\n" "$1" "$key" >>"${EVIDENCE_RESULTS:-.evidence/results.tsv}"@@hit
 in-gate-check-removed@@ingate=  :@@ingate
 dot-row-accepted@@tsvdot=  :@@ddot
