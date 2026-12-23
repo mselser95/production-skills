@@ -17,7 +17,7 @@
 #   monorepo-root-ci: reads 2869 repo files, most of prod-new/modules and the template;
 #   undefined-helper-check: walks every directory of the repo (2297 directories) looking for *-selftest.sh;
 #   prepush-budget: reads .git and commit objects of the real history (`@git`: the stamp keys it on the whole repo, so a narrow row would not narrow it).
-_shared/probes/acceptance-audit-selftest.sh	_shared/probes/acceptance-audit-selftest.sh	Makefile	prod-new/template	tool:env	tool:make	tool:mv	tool:printenv	tool:shasum
+_shared/probes/acceptance-audit-selftest.sh	_shared/probes/acceptance-audit-selftest.sh	Makefile	prod-new/template	tool:env	tool:make	tool:mv	tool:printenv	tool:shasum	?	RCS	SCCS	__mutant_parse_probe__	tool:seq
 _shared/probes/acceptance-coverage-selftest.sh	_shared/probes/acceptance-coverage-selftest.sh	_shared/probes/acceptance-coverage.sh	.
 _shared/probes/acceptance-gap-selftest.sh	_shared/probes/acceptance-gap-selftest.sh	_shared/probes/acceptance-gap.sh	.
 _shared/probes/agent-dispatch-guard-selftest.sh	_shared/probes/agent-dispatch-guard-selftest.sh	_shared/hooks/agent-dispatch-guard.sh	.
@@ -134,7 +134,7 @@ scripts/tests/registration-parity-selftest.sh	.
 scripts/tests/registry-dedupe-selftest.sh	.
 scripts/tests/run-once-fail-lines-selftest.sh	.
 scripts/tests/run-once-selftest.sh	.
-scripts/tests/select-example-selftest.sh	scripts/tests/select-example-selftest.sh	prod-new/template	prod-new/template-crud	prod-new/scripts	scripts/tests/lib/mutant.sh	tool:mv	tool:tar	@warm-go
+scripts/tests/select-example-selftest.sh	scripts/tests/select-example-selftest.sh	prod-new/template	prod-new/template-crud	prod-new/scripts	scripts/tests/lib/mutant.sh	tool:mv	tool:tar	@warm-go	tool:sha256sum
 scripts/tests/selftest-pool-selftest.sh	.
 scripts/tests/service-python-gates-selftest.sh	.
 scripts/tests/template-vendored-list-selftest.sh	.
@@ -219,8 +219,8 @@ scripts/tests/stub-contract-selftest.sh	.
 scripts/tests/clock-verdict-selftest.sh	.
 _shared/probes/write-mask-check-selftest.sh	_shared/probes/write-mask-check-selftest.sh	_shared/probes/write-mask-check.sh	tool:env
 scripts/tests/prepush-budget-selftest.sh	.
-scripts/tests/prepush-checkfast-selection-selftest.sh	scripts/tests/prepush-checkfast-selection-selftest.sh	scripts/prepush-guard.sh	scripts/evidence-record.sh	scripts/rules-check.py	docs/RULES.md	benchmarks/prepush-extra-inputs.tsv	benchmarks/suite-inputs.tsv	benchmarks/selftest-weights.tsv	benchmarks/prepush-eval-weights.tsv	benchmarks/eval/selftest.sh	benchmarks/eval/selftest.d	scripts/private-gocache.sh	scripts/run-once.sh	tool:env	tool:mv	tool:timeout	tool:xargs	tool:make
-scripts/tests/prepush-extra-inputs-replay-selftest.sh	scripts/tests/prepush-extra-inputs-replay-selftest.sh	scripts/prepush-guard.sh	benchmarks/eval/selftest.sh	benchmarks/eval/selftest.d	benchmarks/prepush-eval-weights.tsv	benchmarks/prepush-extra-inputs.tsv	benchmarks/selftest-weights.tsv	benchmarks/suite-inputs.tsv	tool:env	tool:mv
+scripts/tests/prepush-checkfast-selection-selftest.sh	scripts/tests/prepush-checkfast-selection-selftest.sh	scripts/prepush-guard.sh	scripts/evidence-record.sh	scripts/rules-check.py	docs/RULES.md	benchmarks/prepush-extra-inputs.tsv	benchmarks/suite-inputs.tsv	benchmarks/selftest-weights.tsv	benchmarks/prepush-eval-weights.tsv	benchmarks/eval/selftest.sh	benchmarks/eval/selftest.d	scripts/private-gocache.sh	scripts/run-once.sh	tool:env	tool:mv	tool:timeout	tool:xargs	tool:make	tool:comm
+scripts/tests/prepush-extra-inputs-replay-selftest.sh	scripts/tests/prepush-extra-inputs-replay-selftest.sh	scripts/prepush-guard.sh	benchmarks/eval/selftest.sh	benchmarks/eval/selftest.d	benchmarks/prepush-eval-weights.tsv	benchmarks/prepush-extra-inputs.tsv	benchmarks/selftest-weights.tsv	benchmarks/suite-inputs.tsv	tool:env	tool:mv	scripts/tests/lib/mutant.sh	tool:comm	tool:sha256sum
 scripts/tests/doctor-selftest.sh	.
 scripts/tests/prepush-guard-selftest.sh	.
 scripts/tests/prepush-summary-selftest.sh	.
@@ -289,7 +289,7 @@ scripts/tests/mutation-proof-check-selftest.sh	.
 scripts/tests/mutred-ci-evidence-selftest.sh	.
 scripts/tests/mutation-evidence-readiness-selftest.sh	.
 scripts/tests/heavy-container-check-selftest.sh	.
-_shared/probes/verify-standard-rust-selftest.sh	_shared/probes/verify-standard-rust-selftest.sh	_shared/probes/verify-standard.sh	tool:cargo	tool:cargo-clippy	tool:cargo-fmt	tool:clippy-driver	tool:rustc	tool:rustfmt	tool:rustup
+_shared/probes/verify-standard-rust-selftest.sh	_shared/probes/verify-standard-rust-selftest.sh	_shared/probes/verify-standard.sh	tool:cargo	tool:cargo-clippy	tool:cargo-fmt	tool:clippy-driver	tool:rustc	tool:rustfmt	tool:rustup	.cargo	.cargo/config	.cargo/config.toml	rust-toolchain	rust-toolchain.toml	tool:cc	tool:collect2	tool:ld.lld	tool:rust-lld	tool:rustdoc
 _shared/probes/verify-standard-python-selftest.sh	_shared/probes/verify-standard-python-selftest.sh	_shared/probes/verify-standard.sh	tool:uv	tool:python3	tool:git
 scripts/tests/papers-registry-check-selftest.sh	.
 scripts/tests/eval-strata-selftest.sh	.
