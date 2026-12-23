@@ -127,6 +127,9 @@ def awk_ok(prog):
             w = subprocess.run(["awk", "-W", "version"], capture_output=True, text=True, cwd=d, stdin=subprocess.DEVNULL, timeout=20)
             cmd = ["awk", "-W", "dump", "-f", f] if "mawk" in (w.stdout + w.stderr) else ["awk", "-f", f, "/dev/null"]
         r = subprocess.run(cmd, capture_output=True, text=True, cwd=d, stdin=subprocess.DEVNULL, timeout=20)
+        # gawk -o and mawk -W dump only PARSE: any non-zero exit is a parse failure, whatever the wording (mawk says "unexpected
+        # character", "missing }", "end of file"). Only the BSD run-once fallback needs the message filter (a runtime error is not a parse error).
+        if cmd[1] in ("-o/dev/null", "-W"): return r.returncode == 0
         return r.returncode == 0 or not re.search(r"syntax|parse|bailing|source line", r.stderr, re.I)
     except Exception:
         return True
