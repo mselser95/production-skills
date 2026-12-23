@@ -46,7 +46,8 @@ s{(/var/folders/)[^/\s]+/[^/\s]+/}{$1<R>/<R>/}g;
 1 while s{(/(?:tmp|T)/(?:[^/\s]*/)*[^/\s]*[.-])$s}{$1<R>};
 '
 mask_tmp() { perl -pe "$MASK"; }
-norm() { strip_timings | mask_tmp; }
+# mask FIRST: a random suffix that ends in digits + s ("..Ab3dE45s") is a timing to strip_timings, which would eat part of it and leave the rest unmasked
+norm() { mask_tmp | strip_timings; }
 runs=0 flaky=0
 [[ -n "$tsv" ]] && printf 'selftest\truns\tverdict\trcs\tdistinct_hashes\thashes\n' > "$tsv"
 for p in "$@"; do

@@ -46,6 +46,12 @@ cat > "$T/tmpcounter-selftest.sh" <<'FIX'
 f="${0%/*}/tmpcounter.count"; c=$(cat "$f" 2>/dev/null || echo 0); echo $((c + 1)) > "$f"
 echo "workdir ${0%/*}/tmp/st.10000$c/sd"; echo "step ${0%/*}/tmp/run-$c"; exit 0
 FIX
+cat > "$T/mktemptime-selftest.sh" <<'FIX'
+#!/usr/bin/env bash
+# a random-looking temp suffix that ENDS in digits + "s" (as one in ~400 real mktemp names does): strip_timings must not eat part of it
+f="${0%/*}/mktemptime.count"; c=$(cat "$f" 2>/dev/null || echo 0); echo $((c + 1)) > "$f"
+l=(a b c d e f g h); echo "workdir ${0%/*}/tmp/fz.Qx7L${l[c]}43s/sd"; exit 0
+FIX
 fix() { rm -f "$T"/*.count; }
 
 # run <subject> <tsv> <args...>: the verdict word of the first output line, then rc
@@ -60,6 +66,7 @@ battery() { # <subject> <label>: the cases every subject is judged by; echoes th
   [[ "$(verdict "$s" 5 "$T/nondet-selftest.sh")" == NONDETERMINISTIC ]] || bad=$((bad + 1))
   [[ "$(verdict "$s" 5 "$T/timed-selftest.sh")" == STABLE ]] || bad=$((bad + 1))
   [[ "$(verdict "$s" 5 "$T/mktemp-selftest.sh")" == STABLE ]] || bad=$((bad + 1))
+  [[ "$(verdict "$s" 5 "$T/mktemptime-selftest.sh")" == STABLE ]] || bad=$((bad + 1))
   [[ "$(verdict "$s" 5 "$T/tmpcounter-selftest.sh")" == NONDETERMINISTIC ]] || bad=$((bad + 1))
   [[ "$(vrc "$s" "$T/flaky-selftest.sh")" == 1 ]] || bad=$((bad + 1))
   [[ "$(vrc "$s" "$T/stable-selftest.sh")" == 0 ]] || bad=$((bad + 1))
@@ -74,6 +81,7 @@ check "flaky fixture (rc alternates) -> FLAKY" FLAKY "$(verdict "$sub" 5 "$T/fla
 check "nondeterministic fixture (rc constant, output varies) -> NONDETERMINISTIC" NONDETERMINISTIC "$(verdict "$sub" 5 "$T/nondet-selftest.sh")"
 check "timing-only variation is stripped -> STABLE" STABLE "$(verdict "$sub" 5 "$T/timed-selftest.sh")"
 check "random mktemp path in the output is masked -> STABLE" STABLE "$(verdict "$sub" 5 "$T/mktemp-selftest.sh")"
+check "a random temp suffix ending in digits+s is masked before timings are stripped -> STABLE" STABLE "$(verdict "$sub" 5 "$T/mktemptime-selftest.sh")"
 check "a counter inside a similar-looking temp path stays visible -> NONDETERMINISTIC" NONDETERMINISTIC "$(verdict "$sub" 5 "$T/tmpcounter-selftest.sh")"
 check "exit non-zero when a selftest is FLAKY" 1 "$(vrc "$sub" "$T/flaky-selftest.sh")"
 check "exit 0 over a stable selftest" 0 "$(vrc "$sub" "$T/stable-selftest.sh")"
