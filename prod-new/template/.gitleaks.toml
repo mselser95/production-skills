@@ -264,6 +264,13 @@ entropy = 0
 keywords = ["priv", "secret", "signer", "seed", "mnemonic", "wallet", "key", "deployer", "operator", "relayer", "hmac", "master", "signing", "\"d\"", "sk", "pk"]
 
 [[rules.allowlists]]
+description = "(FLX-ci) WHOLE-LINE results.tsv row: the 14-column `v3` line scripts/run-once.sh writes (id, command, rc, secs, <sha256 of the gate's output>, utc, epoch, tree, run, count, evidence, env-sig, runner-sha). A suite NAME holding the word secret/key (artifact-secret-scan-*-selftest.sh) next to the output digest is a digest listing, not a key. Anchored at both ends (multi-line mode: gitleaks hands the line over with its newline); the ONE 64-hex run is the fifth data column (6th), every other column is shape-bound so it cannot hold a 64-hex run (hex runs of at most 63). A line that differs in shape, or holds a second 64-hex run anywhere, is flagged again. The artifact scan stages files under neutral names, so this is scoped by line shape, never by path"
+regexTarget = "line"
+regexes = [
+  '''(?m)^v3\t(?:[^\t\n0-9a-fA-F]|[0-9a-fA-F]{1,63}[^\t\n0-9a-fA-F])*[0-9a-fA-F]{0,63}\t(?:[^\t\n0-9a-fA-F]|[0-9a-fA-F]{1,63}[^\t\n0-9a-fA-F])*[0-9a-fA-F]{0,63}\t[0-9]{1,4}\t[0-9]{1,9}\t[0-9a-f]{64}\t(?:[^\t\n0-9a-fA-F]|[0-9a-fA-F]{1,63}[^\t\n0-9a-fA-F])*[0-9a-fA-F]{0,63}\t[0-9]{1,12}\t(?:[^\t\n0-9a-fA-F]|[0-9a-fA-F]{1,63}[^\t\n0-9a-fA-F])*[0-9a-fA-F]{0,63}\t(?:[^\t\n0-9a-fA-F]|[0-9a-fA-F]{1,63}[^\t\n0-9a-fA-F])*[0-9a-fA-F]{0,63}\t(?:[^\t\n0-9a-fA-F]|[0-9a-fA-F]{1,63}[^\t\n0-9a-fA-F])*[0-9a-fA-F]{0,63}\t(?:[^\t\n0-9a-fA-F]|[0-9a-fA-F]{1,63}[^\t\n0-9a-fA-F])*[0-9a-fA-F]{0,63}\t(?:[^\t\n0-9a-fA-F]|[0-9a-fA-F]{1,63}[^\t\n0-9a-fA-F])*[0-9a-fA-F]{0,63}\t(?:[^\t\n0-9a-fA-F]|[0-9a-fA-F]{1,63}[^\t\n0-9a-fA-F])*[0-9a-fA-F]{0,63}$''',
+]
+
+[[rules.allowlists]]
 description = "WHOLE-LINE row 1: the two manifest lines of ONE fixed corpus dir, corpus/prod-new/relay-no-default-secrets/{grade.sh,spec.json}: <sha256> (a digest listing; `secrets` is in the dir name). The name is FIXED, not free: a free name part (deployer/relayer: <key>, wallet/seed: 0x<key>) is flagged. Anchored at both ends, the hex last"
 regexTarget = "line"
 regexes = [
@@ -387,6 +394,13 @@ description = "(b) the LAST 64-hex run on a line that holds a key-like word anyw
 regex = '''(?im)^[^\n]*?(?:private|priv|hmac|master|signing|"d"[ \t]*:|secret|signer|seed|mnemonic|wallet|key|deployer|operator|relayer)[^\n]*[^0-9a-f\n](?:0x)?([0-9a-f]{64})(?:[^0-9a-f\n]|$)|^(?:[^\n]*?[^A-Za-z0-9\n])?(?:(?-i:SK|PK|sk|pk)(?:(?-i:[^A-Za-z\n])(?:[^\n]*[^0-9a-f\n])?|(?-i:[A-Z][a-z])[^\n]*[^0-9a-f\n])|(?-i:Sk|Pk)(?-i:[^a-z\n])(?:[^\n]*[^0-9a-f\n])?)(?:0x)?([0-9a-f]{64})(?:[^0-9a-f\n]|$)|^[^\n]*?(?-i:[a-z0-9])(?:(?-i:SK|PK)(?:(?-i:[^A-Za-z\n])(?:[^\n]*[^0-9a-f\n])?|(?-i:[A-Z][a-z])[^\n]*[^0-9a-f\n])|(?-i:Sk|Pk)(?-i:[^a-z\n])(?:[^\n]*[^0-9a-f\n])?)(?:0x)?([0-9a-f]{64})(?:[^0-9a-f\n]|$)|^(?:[^\n]*[^0-9a-f\n])?(?:0x)?([0-9a-f]{64})(?:[^0-9a-f\n][^\n]*)?(?:private|priv|hmac|master|signing|"d"[ \t]*:|secret|signer|seed|mnemonic|wallet|key|deployer|operator|relayer)|^(?:[^\n]*[^0-9a-f\n])?(?:0x)?([0-9a-f]{64})(?:[^A-Za-z0-9\n]|[^0-9a-f\n][^\n]*[^A-Za-z0-9\n])(?:(?-i:SK|PK|sk|pk)(?:(?-i:[^A-Za-z\n])|(?-i:[A-Z][a-z])|$)|(?-i:Sk|Pk)(?:(?-i:[^a-z\n])|$))|^(?:[^\n]*[^0-9a-f\n])?(?:0x)?([0-9a-f]{64})(?:(?-i:[g-z])|[^0-9a-f\n][^\n]*(?-i:[a-z0-9]))(?:(?-i:SK|PK)(?:(?-i:[^A-Za-z\n])|(?-i:[A-Z][a-z])|$)|(?-i:Sk|Pk)(?:(?-i:[^a-z\n])|$))'''
 entropy = 0
 keywords = ["priv", "secret", "signer", "seed", "mnemonic", "wallet", "key", "deployer", "operator", "relayer", "hmac", "master", "signing", "\"d\"", "sk", "pk"]
+
+[[rules.allowlists]]
+description = "(FLX-ci) WHOLE-LINE results.tsv row: the 14-column `v3` line scripts/run-once.sh writes (id, command, rc, secs, <sha256 of the gate's output>, utc, epoch, tree, run, count, evidence, env-sig, runner-sha). A suite NAME holding the word secret/key (artifact-secret-scan-*-selftest.sh) next to the output digest is a digest listing, not a key. Anchored at both ends (multi-line mode: gitleaks hands the line over with its newline); the ONE 64-hex run is the fifth data column (6th), every other column is shape-bound so it cannot hold a 64-hex run (hex runs of at most 63). A line that differs in shape, or holds a second 64-hex run anywhere, is flagged again. The artifact scan stages files under neutral names, so this is scoped by line shape, never by path"
+regexTarget = "line"
+regexes = [
+  '''(?m)^v3\t(?:[^\t\n0-9a-fA-F]|[0-9a-fA-F]{1,63}[^\t\n0-9a-fA-F])*[0-9a-fA-F]{0,63}\t(?:[^\t\n0-9a-fA-F]|[0-9a-fA-F]{1,63}[^\t\n0-9a-fA-F])*[0-9a-fA-F]{0,63}\t[0-9]{1,4}\t[0-9]{1,9}\t[0-9a-f]{64}\t(?:[^\t\n0-9a-fA-F]|[0-9a-fA-F]{1,63}[^\t\n0-9a-fA-F])*[0-9a-fA-F]{0,63}\t[0-9]{1,12}\t(?:[^\t\n0-9a-fA-F]|[0-9a-fA-F]{1,63}[^\t\n0-9a-fA-F])*[0-9a-fA-F]{0,63}\t(?:[^\t\n0-9a-fA-F]|[0-9a-fA-F]{1,63}[^\t\n0-9a-fA-F])*[0-9a-fA-F]{0,63}\t(?:[^\t\n0-9a-fA-F]|[0-9a-fA-F]{1,63}[^\t\n0-9a-fA-F])*[0-9a-fA-F]{0,63}\t(?:[^\t\n0-9a-fA-F]|[0-9a-fA-F]{1,63}[^\t\n0-9a-fA-F])*[0-9a-fA-F]{0,63}\t(?:[^\t\n0-9a-fA-F]|[0-9a-fA-F]{1,63}[^\t\n0-9a-fA-F])*[0-9a-fA-F]{0,63}\t(?:[^\t\n0-9a-fA-F]|[0-9a-fA-F]{1,63}[^\t\n0-9a-fA-F])*[0-9a-fA-F]{0,63}$''',
+]
 
 [[rules.allowlists]]
 description = "WHOLE-LINE row 1: the two manifest lines of ONE fixed corpus dir, corpus/prod-new/relay-no-default-secrets/{grade.sh,spec.json}: <sha256> (a digest listing; `secrets` is in the dir name). The name is FIXED, not free: a free name part (deployer/relayer: <key>, wallet/seed: 0x<key>) is flagged. Anchored at both ends, the hex last"
