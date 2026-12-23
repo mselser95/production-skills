@@ -50,6 +50,7 @@ t=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
 if t.count(o)!=1: sys.exit(1)
 open(os.environ["OUT"],"w").write(t.replace(o,os.environ["NEW"]))'; then echo "  FAIL [mutation $1 anchor]: not exactly one match" >&2; _mut_fail=$((_mut_fail+1)); return 1; fi
   if [ ! -s "$s" ] || cmp -s "$chk" "$s"; then echo "  FAIL [mutation $1 empty or identical mutant]" >&2; _mut_fail=$((_mut_fail+1)); return 1; fi
+  # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
   if ! bash -n "$s" 2>/dev/null; then echo "  FAIL [mutation $1 parse]: the mutant does not parse" >&2; _mut_fail=$((_mut_fail+1)); return 1; fi
   real="$(mkroot)"; printf '# drift\n' >>"$real/$last_copy"; real="$(run "$real" | tail -n 1)"
   m="$(mkroot "$s")"; printf '# drift\n' >>"$m/$last_copy"; m="$(run "$m" | tail -n 1)"

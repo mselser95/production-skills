@@ -147,7 +147,8 @@ mkdir -p "$tmp/dupcorpus"; cp -R "$T/corpus/prod-spec" "$tmp/dupcorpus/"; mkdir 
 got="$(dup_sig "$T" prod-spec/t1,prod-spec/t1)"
 [[ "$got" == "refused:duplicate grader label corpus/prod-spec/t1/grade.sh:" ]] && pass "duplicate label: digests() refuses (exact message prefix)" || fail "duplicate label (got '$got')" "$got"
 got="$(dup_sig "$T" prod-spec/t1)"
-[[ "$got" == ok:* ]] && python3 -I -B "$T/lib/prereg.py" template "$tmp/dupcorpus" h arm 1 claude 2026-12-21 prod-spec/t1 | grep -q '^  corpus/prod-spec/t1/hidden/test_keyed.py: [0-9a-f]\{64\}$' \
+tpl="$(python3 -I -B "$T/lib/prereg.py" template "$tmp/dupcorpus" h arm 1 claude 2026-12-21 prod-spec/t1)"
+[[ "$got" == ok:* ]] && grep -q '^  corpus/prod-spec/t1/hidden/test_keyed.py: [0-9a-f]\{64\}$' <<<"$tpl" \
   && pass "a single task is accepted and test_keyed.py is listed under its real path" || fail "single task / real path (got '$got')" "$got"
 
 # ---- the mutations: the same case on a copy with ONE rule broken must not give the subject's exact outcome (small caps keep each mutant to a few cells) ----

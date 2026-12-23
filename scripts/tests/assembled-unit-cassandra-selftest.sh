@@ -50,7 +50,7 @@ mut_lib() { # name anchor new bodyfn : the SAME lib with one helper mutated; BOD
 fx_bad_manifest() { sed -i.bak 's/"id": "db-cassandra"/"id": "db-zzz"/' "$1/module.json"; ! cmp -s "$1/module.json" "$1/module.json.bak"; }
 fx_drop_required() { rm "$1/cassandra/schemas/indexes.json"; }
 # fixture bodies, run in a subshell with the helper under test sourced
-fx_red_rc0() { printf 'boom\n' >"$tmp/fx.log"; if red x "$tmp/fx.log" 0 'NOPE' 'boom' | grep -q '^ok '; then echo accepted; else echo refused; fi; }
+fx_red_rc0() { printf 'boom\n' >"$tmp/fx.log"; if grep -q '^ok ' <<<"$(red x "$tmp/fx.log" 0 'NOPE' 'boom')"; then echo accepted; else echo refused; fi; }
 fx_flag_absent() { if au_flag_passed 'CHECK=x; "$CHECK" "$root"'; then echo accepted; else echo refused; fi; }
 {
   mut_chk module-json-contract fx_bad_manifest 'if mj != want: fail("MODULE-JSON"' 'if False: fail("MODULE-JSON"' 'MODULE-JSON'

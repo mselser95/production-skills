@@ -141,6 +141,7 @@ s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
 if s.count(o)!=1: sys.exit(3)
 open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))'; then echo "FAIL [mutation $1]: anchor not found exactly once" >&2; fail=$((fail+1)); return 0; fi
   if [[ ! -s "$md/scripts/mut.sh" ]] || cmp -s "$md/scripts/real.sh" "$md/scripts/mut.sh"; then echo "FAIL [mutation $1]: the mutant is empty or identical to the original" >&2; fail=$((fail+1)); return 0; fi
+  # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
   if ! bash -n "$md/scripts/mut.sh" >/dev/null 2>&1; then echo "FAIL [mutation $1]: the mutant does not parse" >&2; fail=$((fail+1)); return 0; fi
   r="$(mobs "$md/scripts/real.sh" "$root" "$md/base.md" "$md")"; m="$(mobs "$md/scripts/mut.sh" "$root" "$md/base.md" "$md")"
   if [[ "$r" == "$6" && "$m" == "$7" ]]; then red=1; fi

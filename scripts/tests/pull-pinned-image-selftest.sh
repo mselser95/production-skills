@@ -110,6 +110,7 @@ PY
 mutant() { # mutant NAME OLD NEW
   local d="$tmp/mut-$1"; mkdir -p "$d/scripts"; cp "$script" "$d/scripts/"
   if ! edit "$d/scripts/pull-pinned-image.sh" "$2" "$3"; then fail "mutant $1 did not apply"; return; fi
+  # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
   if ! bash -n "$d/scripts/pull-pinned-image.sh" 2>/dev/null; then fail "mutant $1 does not parse"; return; fi # p692 parse guard
   local b0=$bad o0=$ok
   cases "mutant-$1:" "$d/scripts/pull-pinned-image.sh" >"$d/out" 2>&1

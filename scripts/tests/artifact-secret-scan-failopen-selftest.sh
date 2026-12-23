@@ -15,6 +15,7 @@ ROOT="$here/../.."
 . "$here/lib/artifact-secret-scan-base.sh"
 # shellcheck source=lib/artifact-secret-scan-recall.sh
 . "$here/lib/artifact-secret-scan-recall.sh"
+# hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
 F="$T/fo"; mkdir -p "$F"; mrun() { if bash -n "$T/mut-$1.sh" 2>/dev/null; then tmo bash "$T/mut-$1.sh" "${@:2}" >"$T/out" 2>"$T/err"; echo $? > "$T/rc"; else : >"$T/out"; echo "mutant $1 does not parse" >"$T/err"; echo 99 > "$T/rc"; fi; }   # a mutant that does not parse is not a catch: it never runs (rc 99)
 # red NAME RC MSG: the mutant's last run must be exactly rc RC with MSG on stderr (MSG empty: rc only); prints the marker when it is
 red() { if rc_is "$2" && { [[ -z "$3" ]] || err_has "$3"; }; then echo "MUTATION-RED: $1"; return 0; fi; return 1; }
@@ -179,6 +180,7 @@ run "$F/trail.zip"; rc_is 2 && err_has "not the end of the file"; check "a zip w
 run "$F/trailkey.zip"; rc_is 1 && err_has "rule=aws-access-token"; check "a key after the end record is a FINDING (rc 1)" $?
 run "$F/slack.zip"; rc_is 2 && err_has "slack bytes after its compressed stream"; check "a zip entry with slack bytes after its deflate stream is REFUSED (rc 2, 'slack bytes after its compressed stream')" $?
 run "$F/slackkey.zip"; rc_is 1 && err_has "rule=aws-access-token"; check "a key in the slack after a deflate stream is a FINDING (rc 1)" $?
+# hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
 zmut() { mut "$@" && bash -n "$T/mut-$1.sh"; }   # a mutant that does not parse never counts as caught
 zmut zippre 's/if me in (0, 8, 12) and not fl & 1 and at + 30 + fn2 + ex2 + cs <= os.path.getsize(path):   # mut:zippre/if False:/'; check "mutation zippre is a real change that parses" $?
 mrun zippre "$F/prefirst.zip"; red zip-preamble-entry 0 ""; check "MUTATION preamble local-header check removed: the hidden first entry is not refused (rc 0)" $?

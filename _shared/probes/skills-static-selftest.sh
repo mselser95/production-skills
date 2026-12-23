@@ -305,7 +305,9 @@ mutant() { # name old new fixture-fn marker real-want mut-want
 import os,sys
 s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
 if s.count(o)!=1: sys.exit(3)
-open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$probe" "$md/skills-static.sh" || ! bash -n "$md/skills-static.sh"; then
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$probe" "$md/skills-static.sh" ||
+  # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
+  ! bash -n "$md/skills-static.sh"; then
     printf '  BAD  [mutation %s]\n       anchor not hit exactly once, mutant identical to the original, or it does not parse\n' "$1"; fail=$((fail + 1)); return 0
   fi
   chmod +x "$md/skills-static.sh"

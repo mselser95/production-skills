@@ -23,7 +23,9 @@ mutant() { # name old new kind row real-want mut-want
 import os,sys
 s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
 if s.count(o)!=1: sys.exit(3)
-open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$probe" "$md/vs.sh" || ! bash -n "$md/vs.sh"; then
+open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$probe" "$md/vs.sh" ||
+  # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
+  ! bash -n "$md/vs.sh"; then
     echo "  FAIL [mutation $1]: anchor not found exactly once, mutant identical to the original, or it does not parse" >&2; _mut_fail=$((_mut_fail+1)); return 0
   fi
   for b in "$probe" "$md/vs.sh"; do

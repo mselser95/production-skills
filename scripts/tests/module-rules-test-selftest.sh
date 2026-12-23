@@ -199,6 +199,7 @@ mutant() { # name, sed expression, case group
   cp "$script" "$m"; sed -i.bak "$expr" "$m"; rm -f "$m.bak"
   echo "$name" >"$d/name"
   if cmp -s "$script" "$m"; then echo anchor >"$d/anchor"; return; fi
+  # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
   if ! bash -n "$m" 2>/dev/null; then echo noparse >"$d/noparse"; return; fi
   ( cases "$m" "$d/w" nohang "$g" "$o" >"$d/out" 2>&1 ) &
 }

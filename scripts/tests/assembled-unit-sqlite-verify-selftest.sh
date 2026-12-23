@@ -38,7 +38,7 @@ fx_drift() { rm -rf "$tmp/fi-a" "$tmp/fi-b"; mkdir -p "$tmp/fi-a/d" "$tmp/fi-b/d
   if [ -n "$(au_identical "$tmp/fi-a" "$tmp/fi-b")" ]; then echo refused; else echo accepted; fi; }
 fx_guard_fewer() { printf 'manifest cases: run\nwould run: 5 ok\n' >"$tmp/fg-t"; printf 'manifest cases: skipped (no module.json: assembled repository)\n9 ok\n' >"$tmp/fg-a"
   if guard "$tmp/fg-t" "$tmp/fg-a" 1; then echo accepted; else echo refused; fi; }
-fx_promtool_or() { if printf '%s\n' "sh -c promtool check rules a.yml || promtool test rules t.yml" | grep -Eq "$AU_PROMTOOL_BOTH"; then echo accepted; else echo refused; fi; }
+fx_promtool_or() { if grep -Eq "$AU_PROMTOOL_BOTH" <<<"sh -c promtool check rules a.yml || promtool test rules t.yml"; then echo accepted; else echo refused; fi; }
 {
   mut_lib identical-blind-to-bytes 'cmp -s "$1/$f" "$2/$f" ||' 'true ||' fx_drift
   mut_lib guard-count-not-compared '[ "$t" -gt "$(count "$2")" ]' '[ "$t" -ge 0 ]' fx_guard_fewer

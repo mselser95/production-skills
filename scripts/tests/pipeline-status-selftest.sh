@@ -191,7 +191,7 @@ for site in 'expected-slice-listing-aborted:.expect"' 'slice-check-aborted:.slic
   mutate "s/ || bad=\"\$bad $mk\"//" "$here/scripts/ci-mutation-shard.sh" "$tmp/mut/cm.sh"
   mutated "$tmp/mut/cm.sh" "$here/scripts/ci-mutation-shard.sh" || fail "ci-mutation-shard $mk: the mutation did not apply"
   out=$(shard_run "$tmp/mut/cm.sh" "$loc" "$tmp/bin:")
-  check "ci-mutation-shard $mk: mutant without the check is NOT caught (case can go RED)" "$(printf '%s' "$out" | grep -qx 'bad='; echo $?)" "$out"
+  check "ci-mutation-shard $mk: mutant without the check is NOT caught (case can go RED)" "$(grep -qx 'bad=' <<<"$out"; echo $?)" "$out"
 done
 
 # --- the four sites of the third pass: a producer that FAILS (prints, then exits non-zero) must fail the script
@@ -255,11 +255,11 @@ chmod +x "$tmp/bingit/git"
 : >"$tmp/git.switch"
 M='run-once: '
 out=$(cd "$ro" && PATH="$tmp/bingit:$PATH" bash scripts/run-once.sh tree-id 2>&1); rc=$?
-check "run-once tree_id: clean run gives a dirty-<hash> identity" "$([ "$rc" = 0 ] && printf '%s' "$out" | grep -qE '^[0-9a-f]{40}\+dirty-[0-9a-f]{64}$'; echo $?)" "rc=$rc $out"
+check "run-once tree_id: clean run gives a dirty-<hash> identity" "$([ "$rc" = 0 ] && grep -qE '^[0-9a-f]{40}\+dirty-[0-9a-f]{64}$' <<<"$out"; echo $?)" "rc=$rc $out"
 for sw in status ls-files diff hash-object; do
   printf '%s' "$sw" >"$tmp/git.switch"
   out=$(cd "$ro" && PATH="$tmp/bingit:$PATH" bash scripts/run-once.sh tree-id 2>&1); rc=$?
-  caught "$out" "$rc" "$M"; check "run-once tree_id: git $sw failing is no tree identity (rc!=0, no hash printed)" "$([ $? = 0 ] && ! printf '%s' "$out" | grep -qE '\+(dirty|clean)'; echo $?)" "rc=$rc $out"
+  caught "$out" "$rc" "$M"; check "run-once tree_id: git $sw failing is no tree identity (rc!=0, no hash printed)" "$([ $? = 0 ] && ! grep -qE '\+(dirty|clean)' <<<"$out"; echo $?)" "rc=$rc $out"
 done
 for site in 'status:git status failed' 'ls-files:git ls-files failed'; do
   sw=${site%%:*}; mk=${site#*:}

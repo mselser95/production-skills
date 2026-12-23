@@ -103,7 +103,7 @@ mutate() { # <name> <sed expr>
   sed "$2" "$E/power_plan_p647.py" >"$d/power_plan_p647.py"
   if cmp -s "$E/power_plan_p647.py" "$d/power_plan_p647.py"; then failed=$((failed + 1)); echo "FAIL mutation $1 did not apply"; return; fi
   local o; o="$(for c in $cases; do python3 -I -B "$tmp/cases.py" "$d" "$c" "$E/report.py" 2>&1; done; python3 -I -B "$d/power_plan_p647.py" --check 2>&1 || echo "FAIL design-check")"
-  if printf '%s\n' "$o" | grep -q '^FAIL \|Traceback\|MISMATCH'; then ok=$((ok + 1)); echo "ok   MUT $1 -> RED"; else failed=$((failed + 1)); echo "FAIL MUT $1 stayed GREEN"; fi
+  if grep -q '^FAIL \|Traceback\|MISMATCH' <<<"$o"; then ok=$((ok + 1)); echo "ok   MUT $1 -> RED"; else failed=$((failed + 1)); echo "FAIL MUT $1 stayed GREEN"; fi
 }
 mutate chi2 's|chi2 = (B - C) \*\* 2 / D$|chi2 = (B - C) ** 2 / (D + 1)|'
 mutate onesided 's|p_exact = min(1.0, 2.0 \* sum|p_exact = min(1.0, 1.0 * sum|'

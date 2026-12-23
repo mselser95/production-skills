@@ -176,6 +176,7 @@ if s.count(o)!=1: sys.exit(3)
 open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$md/scripts/real.sh" "$md/scripts/mut.sh" || [ ! -s "$md/scripts/mut.sh" ]; then
     fail "mutation $name: anchor not found exactly once, or the mutant is empty or identical to the original"; rm -rf "$md"; return 0
   fi
+  # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
   if ! bash -n "$md/scripts/mut.sh" 2>/dev/null; then fail "mutation $name: the mutant does not parse (a crash is not RED)"; rm -rf "$md"; return 0; fi
   r="$(mrun "$md" real.sh "$6" "${margs[@]}")"; m="$(mrun "$md" mut.sh "$6" "${margs[@]}")"
   if [ "$r" = "$4" ] && [ "$m" = "$5" ]; then red=1; fi

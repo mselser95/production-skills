@@ -97,6 +97,7 @@ smutant() {
   run "$mut" "$@"
   if broken; then flunk "mutant $name" "HARNESS: the mutated script is broken (rc=$rc): ${out:0:100}"; return; fi
   # p693 guard: the mutated script must parse and show no crash signature; only a clean run that LOST the finding is a kill.
+  # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
   if ! bash -n "$mut" || [[ $out == *"command not found"* || $out == *"syntax error"* || $out == *SyntaxError* || $out == *"unbound variable"* || $out == *"bad substitution"* ]]; then flunk "mutant $name" "the mutated script does not parse or crashed (guard); not counted as caught: rc=$rc ${out:0:100}"; return; fi
   # p693 POSITIVE: the exact degraded outcome, measured by running the mutants: another rule's FAIL at rc 1, or the tokenizer failing closed at rc 2; an empty or neutered run is neither
   if ! { [[ $rc == 1 && $out == *"FAIL "* ]] || [[ $rc == 2 && $out == *"cannot tokenize"* ]]; }; then flunk "mutant $name" "the mutant shows no degraded verdict (guard); not counted as caught: rc=$rc ${out:0:100}"; return; fi

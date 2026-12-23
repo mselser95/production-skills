@@ -70,6 +70,7 @@ s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
 if s.count(o)!=1: sys.exit(1)
 open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))'; then echo "  FAIL [mutation $1 not RED]: the anchor did not hit exactly once" >&2; mfails=$((mfails + 1)); return 0; fi
     if cmp -s "$guard" "$md/guard.sh"; then echo "  FAIL [mutation $1 not RED]: the mutant is identical to the gate (a neuter)" >&2; mfails=$((mfails + 1)); return 0; fi
+    # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
     if ! bash -n "$md/guard.sh" 2>/dev/null; then echo "  FAIL [mutation $1 not RED]: the mutant does not parse (a crash)" >&2; mfails=$((mfails + 1)); return 0; fi
     out="$(TMPDIR="$md" GUARD="$md/guard.sh" BLINDP_PICK="$mpick" BLINDP_FIXTURE="$R" BLINDP_OLDSEL="$mold" PART="$PART" bash "$root/scripts/tests/prepush-blind-property-selftest.sh" 2>&1)"; rc=$?
     want="$(printf '  FAIL %-84s expected=%s actual=%s' "property: old selection is a subset of the new one over 1 sampled single-file edits (part $PART)" yes no)"

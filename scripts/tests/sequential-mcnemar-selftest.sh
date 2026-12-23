@@ -115,8 +115,8 @@ cases="table verdicts alpha sim design"
 run() {
   local out rc; out="$(python3 -I -B "$tmp/cases.py" "$1" "$2" 2>&1)"; rc=$?
   printf '%s\n' "$out"
-  ok=$((ok + $(printf '%s\n' "$out" | grep -c '^ok '))); failed=$((failed + $(printf '%s\n' "$out" | grep -c '^FAIL ')))
-  if [[ $rc -ne 0 && $(printf '%s\n' "$out" | grep -c '^FAIL ') -eq 0 ]]; then failed=$((failed + 1)); echo "FAIL case $2 crashed rc=$rc"; fi
+  ok=$((ok + $(grep -c '^ok ' <<<"$out"))); failed=$((failed + $(grep -c '^FAIL ' <<<"$out")))
+  if [[ $rc -ne 0 && $(grep -c '^FAIL ' <<<"$out") -eq 0 ]]; then failed=$((failed + 1)); echo "FAIL case $2 crashed rc=$rc"; fi
 }
 for c in $cases; do run "$subject" "$c"; done
 # CLI contract
@@ -129,7 +129,7 @@ mutate() { # <name> <sed expr>
   sed "$2" "$subject" >"$tmp/mut-$1.py"
   if cmp -s "$subject" "$tmp/mut-$1.py"; then failed=$((failed + 1)); echo "FAIL mutation $1 did not apply"; return; fi
   local o; o="$(for c in $cases; do python3 -I -B "$tmp/cases.py" "$tmp/mut-$1.py" "$c" 2>&1; done; python3 -I -B "$tmp/mut-$1.py" --design --check 2>&1 || echo "FAIL design-check")"
-  if printf '%s\n' "$o" | grep -q '^FAIL \|Traceback\|MISMATCH'; then ok=$((ok + 1)); echo "ok   MUT $1 -> RED"; else failed=$((failed + 1)); echo "FAIL MUT $1 stayed GREEN"; fi
+  if grep -q '^FAIL \|Traceback\|MISMATCH' <<<"$o"; then ok=$((ok + 1)); echo "ok   MUT $1 -> RED"; else failed=$((failed + 1)); echo "FAIL MUT $1 stayed GREEN"; fi
 }
 mutate loose 's/^BOUNDS = (0.0007, 0.0075, 0.0225, 0.0599)/BOUNDS = (0.0007, 0.0075, 0.0225, 0.0800)/'
 mutate nofutility 's/^FUTILITY = {25: 0, 50: 1}.*/FUTILITY = {}/'
@@ -137,6 +137,6 @@ mutate weakfutility 's/^FUTILITY = {25: 0, 50: 1}/FUTILITY = {25: 0, 50: 0}/'
 mutate onesided 's|_P\[k\] = min(1.0, 2.0 \* sum|_P[k] = min(1.0, 1.0 * sum|'
 mutate lastlook 's/return "FINAL"/return "CONTINUE"/'
 # the two named mutations must be caught by the SPECIFIC check, not only by a side effect
-o="$(python3 -I -B "$tmp/cases.py" "$tmp/mut-loose.py" alpha 2>&1)"; printf '%s\n' "$o" | grep -q '^FAIL q=' && { ok=$((ok + 1)); echo "ok   MUT loose -> the alpha check goes RED"; } || { failed=$((failed + 1)); echo "FAIL MUT loose not caught by alpha"; }
-o="$(python3 -I -B "$tmp/cases.py" "$tmp/mut-nofutility.py" design 2>&1)"; printf '%s\n' "$o" | grep -q '^FAIL E\[n | H0' && { ok=$((ok + 1)); echo "ok   MUT nofutility -> the E[n|H0] check goes RED"; } || { failed=$((failed + 1)); echo "FAIL MUT nofutility not caught by E[n|H0]"; }
+o="$(python3 -I -B "$tmp/cases.py" "$tmp/mut-loose.py" alpha 2>&1)"; grep -q '^FAIL q=' <<<"$o" && { ok=$((ok + 1)); echo "ok   MUT loose -> the alpha check goes RED"; } || { failed=$((failed + 1)); echo "FAIL MUT loose not caught by alpha"; }
+o="$(python3 -I -B "$tmp/cases.py" "$tmp/mut-nofutility.py" design 2>&1)"; grep -q '^FAIL E\[n | H0' <<<"$o" && { ok=$((ok + 1)); echo "ok   MUT nofutility -> the E[n|H0] check goes RED"; } || { failed=$((failed + 1)); echo "FAIL MUT nofutility not caught by E[n|H0]"; }
 echo "$ok ok, $failed failed"; [[ $failed -eq 0 ]]

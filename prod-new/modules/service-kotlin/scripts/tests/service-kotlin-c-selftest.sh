@@ -23,8 +23,9 @@ mutant() { # name rule fixture-function gate-old gate-new real-want mut-want
   local md="$mp_tmp/m-$1" r m caught=0
   mkdir -p "$md/unit"; ( cd "$TPL" && tar -c --exclude=.gradle-home --exclude=.gradle --exclude=build --exclude=.git --exclude=.jqwik-database . ) | ( cd "$md/unit" && tar -x )
   cp "$CHECK" "$md/real.sh"; cp "$CHECK" "$md/mut.sh"
-  if ! "$3" "$md/unit" "$md" || ! mp_sub "$md/mut.sh" "$4" "$5" || cmp -s "$md/real.sh" "$md/mut.sh" \
-     || ! bash -n "$md/mut.sh" || ! sed -n "/^exec python3 .*<<'PY'\$/,/^PY\$/p" "$md/mut.sh" | sed '1d;$d' >"$md/mut.py" \
+  if ! "$3" "$md/unit" "$md" || ! mp_sub "$md/mut.sh" "$4" "$5" || cmp -s "$md/real.sh" "$md/mut.sh" ||
+     # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
+     ! bash -n "$md/mut.sh" || ! sed -n "/^exec python3 .*<<'PY'\$/,/^PY\$/p" "$md/mut.sh" | sed '1d;$d' >"$md/mut.py" \
      || ! python3 -I -B -c 'import sys; compile(open(sys.argv[1]).read(), "mut", "exec")' "$md/mut.py"; then
     echo "  FAIL [mutation $1]: fixture or anchor not applied exactly once, the mutant is identical, or it does not parse" >&2; mp_fails=$((mp_fails+1)); return 0
   fi

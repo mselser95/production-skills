@@ -110,6 +110,7 @@ if s.count(o)!=1: sys.exit(3)
 open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$probe" "$md/vs.sh"; then
     bad "mutation $1: anchor not found exactly once (or the mutant is identical to the original)"; return 0
   fi
+  # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
   bash -n "$md/vs.sh" 2>/dev/null || { bad "mutation $1: the mutant copy does not parse"; return 0; }
   mkdir -p "$md/real" "$md/mut"
   for side in real mut; do

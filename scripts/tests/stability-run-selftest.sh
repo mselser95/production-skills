@@ -31,6 +31,7 @@ if s.count(o)!=1: sys.exit(3)
 open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$md/benchmarks/real.sh" "$md/benchmarks/mut.sh" || [[ ! -s "$md/benchmarks/mut.sh" ]]; then
     echo "  FAIL [mutation $name]: anchor not found exactly once, or the mutant is empty or identical to the original" >&2; mut_fail=$((mut_fail + 1)); rm -rf "$md"; return 0
   fi
+  # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
   if ! bash -n "$md/benchmarks/mut.sh" 2>/dev/null; then
     echo "  FAIL [mutation $name]: the mutant does not parse (a crash is not RED)" >&2; mut_fail=$((mut_fail + 1)); rm -rf "$md"; return 0
   fi

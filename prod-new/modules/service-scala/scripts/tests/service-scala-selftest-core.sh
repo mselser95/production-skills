@@ -260,6 +260,7 @@ parse_guard() { local f rel perr dl
   while IFS= read -r f; do rel=${f#"$U"/}
     case $rel in
       *.py) perr=$(python3 -I -B -c 'import ast,sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' "$f" 2>&1) || { echo "mutated file does not parse: $rel: $(tail -n 1 <<<"$perr")"; return 1; } ;;
+      # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
       *.sh) perr=$(bash -n "$f" 2>&1) || { echo "mutated file does not parse: $rel: $(head -n 1 <<<"$perr")"; return 1; } ;;
     esac
   done <<<"$dl"

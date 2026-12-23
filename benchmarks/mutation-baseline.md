@@ -71,7 +71,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `gate-run-selftest.sh` | 22 |
 | `grype-db-pin-selftest.sh` | 22 |
 | `guard-latency-ratchet-selftest.sh` | 22 |
-| `mutation-parse-guard-check-selftest.sh` | 3 |
+| `mutation-parse-guard-check-selftest.sh` | 16 |
 | `host-vocabulary-selftest.sh` | 62 |
 | `integration-lane-selftest.sh` | 41 |
 | `load-rows-selftest.sh` | 63 |
@@ -94,7 +94,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `prepush-extra-inputs-replay-selftest.sh` | 24 |
 | `prepush-guard-selftest.sh` | 106 |
 | `pinned-tool-lint-selftest.sh` | 206 |
-| `prepush-blind-suite-selftest.sh` | 2 |
+| `prepush-blind-suite-selftest.sh` | 15 |
 | `prepush-blind-property-selftest.sh` | 4 |
 | `prepush-blind-property2-selftest.sh` | 4 |
 | `prepush-summary-selftest.sh` | 27 |
@@ -212,7 +212,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `suite-inputs-check-selftest.sh` | 85 |
 | `suite-inputs-shards-selftest.sh` | 2 |
 | `suite-inputs-confirm-selftest.sh` | 59 |
-| `shard-model-selftest.sh` | 62 |
+| `shard-model-selftest.sh` | 72 |
 | `report-cost-selftest.sh` | 24 |
 | `sqs-terraform-contract-selftest.sh` | 4 |
 | `generator-symlink-selftest.sh` | 34 |
@@ -277,6 +277,6 @@ master CI evidence (per-shard results.tsv) when it does.
 | `changed-line-coverage-selftest.sh` | 23 |
 | `papers-registry-check-selftest.sh` | 34 |
 | `tmp-hygiene-check-selftest.sh` | 54 |
-| `evidence-shard-tmp-selftest.sh` | 3 |
+| `evidence-shard-tmp-selftest.sh` | 31 |
 | `mirror-drift-check-selftest.sh` | 11 |
 | `mutant-lib-selftest.sh` | 40 |

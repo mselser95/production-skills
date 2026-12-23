@@ -76,7 +76,7 @@ PY
 run() { # <label-ignored> <subject> <case>
   local out rc; out="$(python3 -I -B "$tmp/cases.py" "$1" "$2" 2>&1)"; rc=$?
   printf '%s\n' "$out"
-  n_ok=$(printf '%s\n' "$out" | grep -c '^ok '); n_bad=$(printf '%s\n' "$out" | grep -c '^FAIL ')
+  n_ok=$(grep -c '^ok ' <<<"$out"); n_bad=$(grep -c '^FAIL ' <<<"$out")
   ok=$((ok + n_ok)); failed=$((failed + n_bad))
   if [[ $rc -ne 0 && $n_bad -eq 0 ]]; then failed=$((failed + 1)); echo "FAIL case $2 crashed rc=$rc"; fi
   return $rc
@@ -86,13 +86,13 @@ for c in textbook closed sim mde; do run "$subject" "$c"; done
 if [[ "$(python3 -I -B "$subject" power --n 5 --d 1 --split 1)" == "1.000000" ]]; then ok=$((ok + 1)); echo "ok   CLI power --n 5 --d 1 --split 1 -> 1.000000"; else failed=$((failed + 1)); echo "FAIL CLI power"; fi
 python3 -I -B "$subject" power --n 5 --d 2 --split 1 >/dev/null 2>&1; rc=$?
 if [[ $rc -eq 1 ]]; then ok=$((ok + 1)); echo "ok   CLI d=2 -> exit 1"; else failed=$((failed + 1)); echo "FAIL CLI bad d rc=$rc"; fi
-python3 -I -B "$subject" table 2>&1 | grep -q "H1b two-sided, Holm" && { ok=$((ok + 1)); echo "ok   CLI table prints the Holm row"; } || { failed=$((failed + 1)); echo "FAIL CLI table"; }
+tbl="$(python3 -I -B "$subject" table 2>&1)"; grep -q "H1b two-sided, Holm" <<<"$tbl" && { ok=$((ok + 1)); echo "ok   CLI table prints the Holm row"; } || { failed=$((failed + 1)); echo "FAIL CLI table"; }
 # mutations: each must turn at least one case RED
 mutate() { # <name> <sed expr>
   sed "$2" "$subject" >"$tmp/mut-$1.py"
   if cmp -s "$subject" "$tmp/mut-$1.py"; then failed=$((failed + 1)); echo "FAIL mutation $1 did not apply"; return; fi
   local o; o="$(for c in textbook closed sim mde; do python3 -I -B "$tmp/cases.py" "$tmp/mut-$1.py" "$c" 2>&1; done)"
-  if printf '%s\n' "$o" | grep -q '^FAIL \|Traceback'; then ok=$((ok + 1)); echo "ok   MUT $1 -> RED"; else failed=$((failed + 1)); echo "FAIL MUT $1 stayed GREEN"; fi
+  if grep -q '^FAIL \|Traceback' <<<"$o"; then ok=$((ok + 1)); echo "ok   MUT $1 -> RED"; else failed=$((failed + 1)); echo "FAIL MUT $1 stayed GREEN"; fi
 }
 mutate ge 's/if p_num < alpha \* tot:/if p_num <= alpha * tot:/'
 mutate nodouble 's/p_num = tail if sided == 1 else 2 \* tail/p_num = tail/'

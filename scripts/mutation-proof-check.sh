@@ -55,7 +55,7 @@ follow() { # suite-rel-path -> prints core files (abs) one per line; unresolved 
     t=$arg
     t=${t//'$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)'/$wd}; t=${t//'$(dirname "${BASH_SOURCE[0]}")'/$wd}; t=${t//'$(dirname "$0")'/$wd}
     for v in HERE here SCRIPT_DIR; do
-      if grep -vE '^[[:space:]]*#' "$w" | grep -qE "^[[:space:]]*$v=.*dirname"; then t=${t//'${'$v'}'/$wd}; t=${t//'$'$v/$wd}; fi
+      if grep -qE "^[[:space:]]*$v=.*dirname" <<<"$(grep -vE '^[[:space:]]*#' "$w")"; then t=${t//'${'$v'}'/$wd}; t=${t//'$'$v/$wd}; fi
     done
     if [[ "$t" == *'$'* || "$t" == *'`'* || "$t" != /* ]] || ! inrepo "$t"; then echo "?$line"; continue; fi
     c=$(norm "$t")

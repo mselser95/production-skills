@@ -100,6 +100,7 @@ if s.count(o)!=1: sys.exit(3)
 open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || [[ ! -s "$md/mut.sh" ]] || cmp -s "$md/real.sh" "$md/mut.sh"; then
     echo "  FAIL [mutation $1]: anchor not found exactly once, or the mutant is empty or identical to the original" >&2; fails=$((fails+1)); return 0
   fi
+  # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
   if ! bash -n "$md/mut.sh" 2>/dev/null; then echo "  FAIL [mutation $1]: the mutant does not parse" >&2; fails=$((fails+1)); return 0; fi
   r="$(dprobe "$md/real.sh")"; m="$(dprobe "$md/mut.sh")"
   if [[ "$r" == "$4" && "$m" == "$5" ]]; then caught=1; fi

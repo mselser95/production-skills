@@ -127,6 +127,7 @@ if s.count(o)!=1: sys.exit(3)
 open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$blk_real" "$out"; then
     bad "mutation $1: anchor not found exactly once in probe 19's block"; blk="$blk_real"; return 1
   fi
+  # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
   bash -n "$out" 2>/dev/null || { bad "mutation $1: the mutant block does not parse (a syntax error is not a catch)"; blk="$blk_real"; return 1; }
   blk="$out"
 }

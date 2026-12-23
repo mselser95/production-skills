@@ -115,6 +115,7 @@ b=os.environ["BLK"]; o=os.environ["OLD"]
 if b.count(o)!=1: sys.exit(3)
 sys.stdout.write(b.replace(o,os.environ["NEW"]))')" || { echo "  FAIL mutation anchor not found exactly once: $1" >&2; failures=$((failures+1)); block="$block_real"; return 1; }
   [[ "$m" != "$block_real" ]] || { echo "  FAIL mutation left the block identical: $1" >&2; failures=$((failures+1)); return 1; }
+  # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
   bash -n <<<"$m" 2>/dev/null || { echo "  FAIL mutation does not parse (a syntax error is not a catch): $1" >&2; failures=$((failures+1)); block="$block_real"; return 1; }
   block="${m//-fuzztime=3s/-fuzztime=1s}"   # a 1 s fuzz keeps the mutant scenarios cheap; the rule under mutation is unaffected
 }

@@ -86,6 +86,7 @@ if s.count(o)!=1 or os.environ["NEW"]==o: sys.exit(3)
 open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))'; then
     fail "mutation $name: anchor not found exactly once (or the mutant equals the original)"; return 0
   fi
+  # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
   if ! bash -n "$md/real.sh" || ! bash -n "$md/mut.sh"; then fail "mutation $name: a copy does not parse"; return 0; fi
   r="$(bash -c '. "$0"; '"$fn"' "$@"' "$md/real.sh" "$@" 2>&1)"
   m="$(bash -c '. "$0"; '"$fn"' "$@"' "$md/mut.sh" "$@" 2>&1)"

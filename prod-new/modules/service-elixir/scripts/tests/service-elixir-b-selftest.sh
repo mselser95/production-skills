@@ -23,7 +23,9 @@ def sub(path,old,new,out):
 e=os.environ
 if e["POLD"]: sub(e["PF"],e["POLD"],e["PNEW"],e["PF"])
 else: open(e["PF"],"ab").write(e["PNEW"].encode())
-sub(e["GSRC"],e["GOLD"],e["GNEW"],e["GOUT"])' || cmp -s "$md/scripts/real.sh" "$md/scripts/mut.sh" || ! bash -n "$md/scripts/mut.sh"; then
+sub(e["GSRC"],e["GOLD"],e["GNEW"],e["GOUT"])' || cmp -s "$md/scripts/real.sh" "$md/scripts/mut.sh" ||
+  # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
+  ! bash -n "$md/scripts/mut.sh"; then
     echo "FAIL [mutation $1]: anchor not found exactly once, mutant identical to the original, or it does not parse" >&2; mfails=$((mfails+1)); return 0
   fi
   r="$(bash "$md/scripts/real.sh" --only "$2" "$md/u" 2>&1; echo "rc=$?")"

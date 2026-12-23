@@ -96,7 +96,7 @@ case "$mode" in
 esac
 shard_manifest 0 1; rc=$?
 echo "rc=$rc" >> "$wd/marker"
-[ "$mode" = pre-exit ] && { trap -p EXIT | grep -q marker && echo kept >> "$wd/marker"; }
+[ "$mode" = pre-exit ] && { tp="$(trap -p EXIT)"; grep -q marker <<<"$tp" && echo kept >> "$wd/marker"; }
 exit 0
 DRV
 # perl resets INT/TERM to the default first: a suite launched from a non-interactive `cmd &` inherits SIGINT as IGNORED, and bash cannot trap or

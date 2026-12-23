@@ -68,6 +68,7 @@ s=open(os.environ["SRC"]).read(); o=os.environ["OLD"]
 if s.count(o)!=1: sys.exit(1)
 open(os.environ["OUT"],"w").write(s.replace(o,os.environ["NEW"]))'; then echo "  FAIL [mutation $1 not RED]: the anchor did not hit exactly once" >&2; mfails=$((mfails + 1)); return 0; fi
     if cmp -s "$gs" "$md/guard.sh"; then echo "  FAIL [mutation $1 not RED]: the mutant is identical to the gate (a neuter)" >&2; mfails=$((mfails + 1)); return 0; fi
+    # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
     if ! bash -n "$md/guard.sh" 2>/dev/null; then echo "  FAIL [mutation $1 not RED]: the mutant does not parse (a crash)" >&2; mfails=$((mfails + 1)); return 0; fi
     mkdir -p "$(dirname "$4")"; echo "# change $RANDOM" >> "$4"; git add -A; git commit -q -m "mutant touch $4" || { echo "  FAIL [mutation $1 not RED]: cannot commit the probe change" >&2; mfails=$((mfails + 1)); return 0; }
     r="$(bash scripts/prepush-guard.sh --base "$base" --head HEAD --plan 2>>"$T/err" | grep -F $'select\tjob\t' | cut -f3 | tr '\n' ' ')"

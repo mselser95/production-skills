@@ -413,6 +413,7 @@ dispatch "wrapper-run an image built from another lock is refused" _dyn_ok "wron
 _dyn_red() { local name=$1 old=$2 new=$3 probe=$4 se r=0; shift 4
   fresh; if ! se="$(sub gates/in-rust.sh "$old" "$new" 2>&1)"; then bad "wrapper-run mutation $name: NOT APPLIED ($se)"; return; fi
   # p693 guard: the mutated wrapper must parse; a script that does not parse fails the probe too, which the check below would call RED.
+  # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
   bash -n "$U/gates/in-rust.sh" 2>/dev/null || { bad "wrapper-run mutation $name: the mutant wrapper does not parse (guard); not counted as caught"; return; }
   # p693 POSITIVE: the parked mutant is EXACTLY the shipped wrapper with the one replacement (nothing emptied, neutered or appended), measured on the file the probe will run
   _po=$(cat "$FIX/gates/in-rust.sh"; printf x); _pm=$(cat "$U/gates/in-rust.sh"; printf x)

@@ -131,6 +131,7 @@ chk "E private: GOTMPDIR is 0700, inside the private dir, and unset again after 
 mut() { sed "$1" "$realhelper" >"$tmp/mut-$2.sh"; }
 # p693 guard: a helper mutant that does not parse, is identical to the real helper, or whose degraded outcome is not EXACTLY the expected one is a
 # suite FAIL and never "caught" (a crashing mutant leaves nothing behind either, which is what the negative check alone would call RED).
+# hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
 _mg() { local n="$1" m="$2" want="$3" got="$4"; bash -n "$m" 2>/dev/null && ! cmp -s "$m" "$realhelper" && [[ "$got" == "$want" ]] && return 0; bad "E mutation $n: mutant does not parse, is unchanged, or its outcome is [$got] not [$want] (guard) - not counted as caught"; printf '%s: %s case(s), %s failed\n' gocache-hygiene-selftest "$CASES" "$FAILED"; exit 1; }
 mut 's/^  export GOTMPDIR=.*$/  :/' notmp
 r=$(etmp "$tmp/mut-notmp.sh" term); [[ "$r" == 0\|* ]] && bad "E mutation: dropping the GOTMPDIR export is not caught ($r)" || ok "E mutation: without the GOTMPDIR export the orphan lands in TMPDIR (RED: $r)"

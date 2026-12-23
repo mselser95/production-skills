@@ -198,6 +198,7 @@ mkmut2() { # mkmut2 <old> <new> <file under $G/scripts>: a second replacement on
 }
 mkmut 'g[1] == "" || g[2] !~ /^[0-9]+(\.[0-9]+)?$/) { print "selftest-weights: malformed row' '0) { print "selftest-weights: malformed row' gen-m7.sh
 mkmut2 'f[1] == "" || f[2] !~ /^[0-9]+(\.[0-9]+)?$/ || f[2] + 0 < 1 || f[2] + 0 > 1e300) return 2' '0) return 2' gen-m7.sh
+# hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
 m7ok=0; { [ -s "$G/scripts/gen-m7.sh" ] && bash -n "$G/scripts/gen-m7.sh" && ! cmp -s "$G/scripts/gen-m7.sh" "$root/scripts/selftest-weights.sh"; } && m7ok=1
 mkmut 'if (run != "" && f[10] != run) continue' '' gen-m8.sh
 mcase "merge-first-duplicate-wins" "0 a:5 b:9 c:1 d:1 e:1 f:1 g:1" x "$(mp gen-ctl.sh "$T/resonly.tsv" dup --merge)" "$(mp gen-m5.sh "$T/resonly.tsv" dup --merge)"

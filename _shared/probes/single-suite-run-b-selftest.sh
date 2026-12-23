@@ -15,6 +15,7 @@ ssm() { # ssm <name> <old> <new> <fixture kind> <script> <env words or ''> <pre-
   cnt="$(OLD="$2" SRC="$root/real.sh" python3 -I -c 'import os;print(open(os.environ["SRC"]).read().count(os.environ["OLD"]))')"
   if [[ "$cnt" != 1 ]]; then echo "  FAIL [mutation $n]: anchor hit ${cnt}x, want exactly once" >&2; mfails=$((mfails+1)); return 0; fi
   OLD="$2" NEW="$3" SRC="$root/real.sh" OUT="$root/mut.sh" python3 -I -c 'import os;s=open(os.environ["SRC"]).read();open(os.environ["OUT"],"w").write(s.replace(os.environ["OLD"],os.environ["NEW"]))'
+  # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
   if cmp -s "$root/real.sh" "$root/mut.sh" || ! bash -n "$root/mut.sh"; then echo "  FAIL [mutation $n]: the mutant is identical to the original or does not parse" >&2; mfails=$((mfails+1)); return 0; fi
   for v in real mut; do
     xd="$root/fx-$v"; fixture "$xd" "$4" "$5"

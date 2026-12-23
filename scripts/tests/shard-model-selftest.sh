@@ -52,7 +52,7 @@ coef=$(printf '%s' "$fit_out" | sed -n 's/^fit on .*: a=\([0-9.-]*\) b=\([0-9.-]
 check "fit: exit 0 on synthetic data" 0 "$rc"
 check "fit: the known coefficients a=0.25 b=0.50 c=30 are recovered (job walls are whole seconds: within 0.05, 1.0)" "ok" "$(py -c 'import sys; a,b,c=map(float,sys.argv[1:4]); print("ok" if abs(a-0.25)<0.05 and abs(b-0.5)<0.05 and abs(c-30)<1.0 else "off %s %s %s"%(a,b,c))' $coef)"
 ho=$(py "$sm" fit "$tmp/runs" --holdout 2 2>&1)
-check "fit --holdout: the held-out runs are reported with predicted and measured maxima" 1 "$(printf '%s' "$ho" | grep -c '^HELD-OUT 2 run(s): .*predicted max .* vs measured max')"
+check "fit --holdout: the held-out runs are reported with predicted and measured maxima" 1 "$(grep -c '^HELD-OUT 2 run(s): .*predicted max .* vs measured max' <<<"$ho")"
 check "fit --holdout: the held-out p90 error is within 2 s on exact data (the fit's own error bound)" "ok" "$(printf '%s' "$ho" | sed -n 's/^HELD-OUT .*abs error mean [0-9.]* s, p90 \([0-9.]*\) s.*/\1/p' | py -c 'import sys; print("ok" if float(sys.stdin.read())<2 else "wide")')"
 printf '%s\n' "$fit_out" > "$tmp/fit.out"
 py "$sm" fit "$tmp/runs" --write "$tmp/model.tsv" >/dev/null 2>&1
@@ -162,7 +162,7 @@ mut() { # mut NAME SED-EXPR  -> prints RED when the pr() case differs from the g
   sed "$2" "$sm" > "$tmp/mut-$1.py"
   if cmp -s "$sm" "$tmp/mut-$1.py"; then echo "NOOP"; return; fi
   python3 -I -B -m py_compile "$tmp/mut-$1.py" 2>/dev/null || { echo PARSEFAIL; return; }
-  pr "$tmp/mut-$1.py" >/dev/null && ! pr "$tmp/mut-$1.py" | grep -q Traceback || { echo CRASH; return; }
+  pr "$tmp/mut-$1.py" >/dev/null && { prt="$(pr "$tmp/mut-$1.py")"; ! grep -q Traceback <<<"$prt"; } || { echo CRASH; return; }
   [ "$(pr "$tmp/mut-$1.py" | sed -n '1,2p' | tr '\n' ' ')" != "$(pr | sed -n '1,2p' | tr '\n' ' ')" ] && echo RED || echo GREEN
 }
 _o=$ok

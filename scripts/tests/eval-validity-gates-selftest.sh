@@ -264,6 +264,7 @@ mut_prereg "rule3-contrast-not-matched" 's/    if about_pressure and d\["contras
 mut_live() { # live.sh without the missing-prereg refusal gets past it (to the credential check)
   local M="$tmp/mut_live/benchmarks/eval"; mkdir -p "$M"; cp -R "$X/." "$M/"; sed -i.bak -e 's/  if \[\[ -z "${EVAL_PREREG:-}" \]\]; then/  if false; then/' "$M/lib/live.sh"; rm -f "$M/lib/live.sh.bak"
   if cmp -s "$X/lib/live.sh" "$M/lib/live.sh"; then fail "mutant rule3-live-no-prereg" "the sed did not change live.sh"; return; fi
+  # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
   if ! bash -n "$M/lib/live.sh" 2>/dev/null; then fail "mutant rule3-live-no-prereg" "the mutant live.sh does not parse"; return; fi # p692 parse guard
   local o; o="$(cd "$M" && env EVAL_LIVE=1 EVAL_HOSTS=claude N=2 EVAL_RESULTS_DIR="$tmp/mres" bash "$M/lib/live.sh" 2>&1)"
   # p692 positive requirement: the mutant really ran and got past the removed refusal to the NEXT one

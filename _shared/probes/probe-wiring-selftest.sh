@@ -239,7 +239,7 @@ check "runner: a Makefile COMMENT calling the runner drives nothing -> orphan" 1
 
 d=$(fixture rn-helper -- a.sh); mkdir -p "$d/scripts"
 # the real scripts/ exceptions are in scope when scripts is scanned, so each must resolve in the fixture
-for s in train train-gates mutation-noop-shim suite-inputs-confirm; do printf '#!/usr/bin/env bash\necho stub\n' > "$d/scripts/$s.sh"; done
+for s in train train-gates mutation-noop-shim suite-inputs-confirm mutred-record mutation-evidence-readiness; do printf '#!/usr/bin/env bash\necho stub\n' > "$d/scripts/$s.sh"; done
 printf 'PROBES := _shared/probes\ngates:\n\t@bash $(PROBES)/a.sh\n\t@bash scripts/evidence-record.sh --run gates\n' > "$d/Makefile"
 printf '#!/usr/bin/env bash\necho stub\n' > "$d/scripts/h.sh"
 printf 'GATES=(\n)\nPRE_IDS=()\nPOST_IDS=()\nAGG_IDS=()\nRUNNER_HELPERS=(\n  scripts/h.sh\n)\n' > "$d/scripts/evidence-record.sh"

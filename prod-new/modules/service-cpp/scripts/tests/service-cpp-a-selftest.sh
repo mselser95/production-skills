@@ -31,6 +31,7 @@ if s.count(o)!=1: sys.exit(3)
 open(f,"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$md/real/check.sh" "$md/mut/check.sh"; then
       echo "FAIL [mutation $1]: anchor not found exactly once (or the mutant is identical to the original)" >&2; mbad=$((mbad+1)); return 0
     fi
+    # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
     bash -n "$md/mut/check.sh" 2>/dev/null || { echo "FAIL [mutation $1]: the mutant does not parse" >&2; mbad=$((mbad+1)); return 0; }
     chmod +x "$md/real/check.sh" "$md/mut/check.sh"
     r="$(mverdict "$md/real/check.sh" "$2")"; m="$(mverdict "$md/mut/check.sh" "$2")"

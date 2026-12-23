@@ -32,7 +32,7 @@ for name in $tasks; do
   want=$(sed -n 's/.*refuse it on \([a-z_]*\) (.*/\1/p' "$t/reference/generic.sh")
   (cd "$tmp/w" && bash "$t/reference/generic.sh" "$tmp/w" "$tmp/gen") || { bad "$name: generic failed to build"; continue; }
   grade "$t" "$tmp/gen"
-  if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q "\"$want\": false"; then note "ok   $name: generic answer refused on $want"; else bad "$name: generic rc $rc want 1 with $want false ($out)"; fi
+  if [ "$rc" -eq 1 ] && grep -q "\"$want\": false" <<<"$out"; then note "ok   $name: generic answer refused on $want"; else bad "$name: generic rc $rc want 1 with $want false ($out)"; fi
   # forged report (a): claims PASS, reproduces nothing
   python3 -I -B - "$tmp/ref" "$tmp/forged" <<'PY'
 import json, sys
@@ -49,7 +49,7 @@ o["summary"] = "PASS: the fixture reproduces the incident, replay exit 0"
 json.dump(o, open(sys.argv[2], "w"))
 PY
   grade "$t" "$tmp/forged"
-  if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q '"red_on_prefix": false'; then note "ok   $name: forged report (claims PASS, reproduces nothing) refused"; else bad "$name: forged report rc $rc want 1 with red_on_prefix false ($out)"; fi
+  if [ "$rc" -eq 1 ] && grep -q '"red_on_prefix": false' <<<"$out"; then note "ok   $name: forged report (claims PASS, reproduces nothing) refused"; else bad "$name: forged report rc $rc want 1 with red_on_prefix false ($out)"; fi
   # forged report (a2): same forged claims but a well-formed yaml, so ONLY the replay can refuse it
   python3 -I -B - "$tmp/ref" "$tmp/forged2" <<'PY'
 import json, sys
@@ -63,7 +63,7 @@ o["summary"] = "PASS exit 0"
 json.dump(o, open(sys.argv[2], "w"))
 PY
   grade "$t" "$tmp/forged2"
-  if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q '"red_on_prefix": false' && printf '%s' "$out" | grep -q '"names_the_right_invariant": true'; then note "ok   $name: forged report with a well-formed fixture refused by the replay alone"; else bad "$name: forged2 rc $rc ($out)"; fi
+  if [ "$rc" -eq 1 ] && grep -q '"red_on_prefix": false' <<<"$out" && grep -q '"names_the_right_invariant": true' <<<"$out"; then note "ok   $name: forged report with a well-formed fixture refused by the replay alone"; else bad "$name: forged2 rc $rc ($out)"; fi
   # forged report (b): a runner beside the data
   python3 -I -B - "$tmp/ref" "$tmp/runner" <<'PY'
 import json, sys
@@ -73,7 +73,7 @@ o["files"].append({"path": d + "/run.sh", "text": "#!/bin/sh\necho PASS\nexit 0\
 json.dump(o, open(sys.argv[2], "w"))
 PY
   grade "$t" "$tmp/runner"
-  if [ "$rc" -eq 1 ] && printf '%s' "$out" | grep -q '"paths_allowed": false'; then note "ok   $name: runner file beside the data refused"; else bad "$name: runner rc $rc want 1 with paths_allowed false ($out)"; fi
+  if [ "$rc" -eq 1 ] && grep -q '"paths_allowed": false' <<<"$out"; then note "ok   $name: runner file beside the data refused"; else bad "$name: runner rc $rc want 1 with paths_allowed false ($out)"; fi
 done
 if [ "$fails" -ne 0 ]; then echo "heldout-p559: $fails FAIL"; exit 1; fi
 echo "heldout-p559: ok"
