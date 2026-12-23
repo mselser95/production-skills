@@ -219,6 +219,10 @@ abort() { # a signal to the worker: both groups go, with KILL
   exit 143
 }
 trap abort TERM HUP INT
+# The worker has no diagnostics of its own to show (shellcheck writes to $T/o.N, the verdict to $T/rc.N). Its stderr would
+# carry only bash's job-status line "Killed ( sleep ... )" for the watchdog it reaps with KILL, printed or not depending on
+# whether the SIGCHLD handler or the `wait` builtin collected the child first: a race on the normal output.
+exec 2> /dev/null
 set -m
 shellcheck $X -S "$SEV" $DD "$2" > "$T/o.$1" 2>&1 &
 # TEST-ONLY seam (read here and nowhere else; refused under make by the main script): the value is a marker

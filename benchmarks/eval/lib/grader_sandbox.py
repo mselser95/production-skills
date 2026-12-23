@@ -14,7 +14,7 @@ the cells use. Linux: [python3, -I, -B, lib/landlock_exec.py, ...grants, --], La
 unprivileged (no root, no user namespace: a default container refuses those). Same traps on both: a setsid child that
 outlives the step, a rewrite of the fixture, a write outside the scratch; both give the step no network of its own (macOS: `--no-network`: `(deny network*)`, default-deny mach-lookup, lsopen and open/osascript exec denied; Linux: seccomp + Landlock).
 MEMORY AND PROCESS BOUNDS (Linux, lib/landlock_exec.py): RLIMIT_AS PER PROCESS (MAX_AS_MB, default 8192, env EVAL_GRADER_MAX_AS_MB; each forked child may map
-that much) and RLIMIT_NPROC = this uid's task count at the grader's first sandbox_prefix call + MAX_PROCS (default 256, env EVAL_GRADER_MAX_PROCS; PER UID, not per step). So the worst case is about
+that much) and RLIMIT_NPROC = this uid's task count at the grader's first sandbox_prefix call + MAX_PROCS (default 2048, env EVAL_GRADER_MAX_PROCS; PER UID, not per step). So the worst case is about
 MAX_PROCS x MAX_AS_MB of address space; AGGREGATE memory is NOT enforced in userspace (a cgroup v2 memory.max on the step is the follow-up, needs a delegated
 hierarchy). The step stays in the process group the grader started; every grader stops a step through kill_step / run_step below (killpg on the group).
 macOS CANNOT: setrlimit(RLIMIT_AS/RLIMIT_DATA) fails EINVAL there (measured on 27.3: 'current limit exceeds maximum limit', even soft=hard=1GiB,
@@ -33,7 +33,10 @@ def max_as_bytes():
     return (int(v) if v and v.isdigit() and int(v) > 0 else MAX_AS_MB) << 20
 
 
-MAX_PROCS = 256
+# RLIMIT_NPROC counts every task of the UID, and the graders' own selftests run a dozen cold go builds at once under one uid: measured on Linux (go1.26, 2 cpus,
+# 13 concurrent sandboxed `go test` of go-bounded-batch) the uid peaks at ~410 tasks over its base; a slack of 256 made go fail with EAGAIN (fork/exec: resource
+# temporarily unavailable) on CI. 2048 is ~5x that peak and still a hard bound (a fork bomb stops there).
+MAX_PROCS = 2048
 _nproc_base = []
 
 
