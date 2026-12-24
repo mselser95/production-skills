@@ -16,8 +16,9 @@ outlives the step, a rewrite of the fixture, a write outside the scratch; both g
 MEMORY AND PROCESS BOUNDS (Linux, lib/landlock_exec.py): RLIMIT_AS PER PROCESS (MAX_AS_MB, default 8192, env EVAL_GRADER_MAX_AS_MB; each forked child may map
 that much) and RLIMIT_NPROC = this uid's task count at the grader's first sandbox_prefix call + MAX_PROCS (default 2048, env EVAL_GRADER_MAX_PROCS; PER UID, not per step). So the worst case is about
 MAX_PROCS x MAX_AS_MB of address space. AGGREGATE memory (what the step's processes together hold) is enforced ONLY where this process has a writable, DELEGATED cgroup v2
-subtree (a systemd user session: user@UID.service, `systemd-run --user --scope -p Delegate=yes`; a root-delegated subtree; NOT a default container, whose /sys/fs/cgroup is
-read-only, and NOT macOS): there every step gets its own child cgroup, made by landlock_exec.py before it confines itself, with memory.max = CG_MEM_MB (default 4096, env
+subtree AT OR UNDER THE GRADER'S OWN cgroup (`systemd-run --user --scope -p Delegate=yes`, a delegated service, a root-delegated leaf; the grader moves itself into a leaf of it and
+makes eval-grader-<pid> beside; a writable ANCESTOR is never used, it may carry memory.max/pids.max/cpu.max a step placed above it would escape; a cgroup shared with other processes
+is the fallback; NOT a default container, whose /sys/fs/cgroup is read-only, and NOT macOS): there every step gets its own child cgroup, made by landlock_exec.py before it confines itself, with memory.max = CG_MEM_MB (default 4096, env
 EVAL_GRADER_CG_MEM_MB; a cold `go test` of the largest corpus fixture peaks at 330 MiB RSS, so this is ~12x one tool), memory.swap.max = 0, memory.oom.group = 1 (an OOM kills
 the WHOLE step, not one worker, so a grader sees a dead step, never a half-alive one) and pids.max = CG_PIDS (default 1024, env EVAL_GRADER_CG_PIDS; 13 concurrent go builds
 measured ~410 tasks for the whole uid). kill_step / run_step write cgroup.kill (kernel 5.14; else SIGKILL every pid of cgroup.procs) and rmdir it; an atexit hook reaps what is
@@ -87,46 +88,57 @@ def _cgw(path, val):
         f.write(val)
 
 
-def _cg_find(root):
-    """(parent_dir, None) or (None, reason): a cgroup v2 dir this process may create children in, with memory+pids delegated to them. Walks from the top-most WRITABLE
-    ancestor of our own cgroup down to it (the delegation point is usually above us: user@UID.service) and takes the first dir with no process of its own (the
-    no-internal-process rule) that can hand memory and pids to children."""
-    try:
-        own = [l.split("::", 1)[1].strip() for l in open("/proc/self/cgroup") if l.startswith("0::")][0]
-    except (OSError, IndexError):
-        return None, "no cgroup v2 (/proc/self/cgroup has no 0:: line)"
+def _cg_find(root, own=None):
+    """(parent_dir, None) or (None, reason): a cgroup v2 dir for the steps' cgroups, ALWAYS at or under the grader's OWN cgroup, never above it (an ancestor can carry
+    memory.max, pids.max or cpu.max: a step placed above it would escape them). Only when OUR cgroup is writable, has memory+pids delegated to it, and holds no process
+    but this one: this process moves into a leaf of it (the no-internal-processes rule), memory+pids are enabled for its children, and `eval-grader-<pid>` is made under it.
+    Anything else (a delegation point ABOVE us, a shared cgroup, a read-only one) is the fallback: no cgroup, said once on stderr. `own`: the cgroup path, for tests."""
+    if own is None:
+        try:
+            own = [l.split("::", 1)[1].strip() for l in open("/proc/self/cgroup") if l.startswith("0::")][0]
+        except (OSError, IndexError):
+            return None, "no cgroup v2 (/proc/self/cgroup has no 0:: line)"
     if not os.path.exists(os.path.join(root, "cgroup.controllers")):
         return None, "no cgroup v2 mounted at %s" % root
-    parts = [x for x in own.split("/") if x]
-    chain = [os.path.join(root, *parts[:i]) for i in range(len(parts) + 1)]   # root ... own
-    wr = [c for c in chain if os.access(c, os.W_OK) and os.access(os.path.join(c, "cgroup.procs"), os.W_OK)]
-    if not wr:
-        return None, "no delegated cgroup: %s is not writable by uid %d" % (chain[-1], os.getuid())
-    why = "no writable cgroup can delegate memory and pids"
-    for c in wr:
-        try:
-            have = open(os.path.join(c, "cgroup.controllers")).read().split()
-            if not {"memory", "pids"} <= set(have):
-                why = "the memory/pids controllers are not delegated to %s (has: %s)" % (c, " ".join(have))
-                continue
-            sub = open(os.path.join(c, "cgroup.subtree_control")).read().split()
-            if not {"memory", "pids"} <= set(sub):
-                _cgw(os.path.join(c, "cgroup.subtree_control"), "+memory +pids")
-            for e in os.listdir(c):   # a grader that died leaves its dir: reap the dead ones
-                if e.startswith("eval-grader-") and e[12:].isdigit() and not os.path.exists("/proc/" + e[12:]):
+    c = os.path.join(root, *[x for x in own.split("/") if x])
+    if not (os.access(c, os.W_OK) and os.access(os.path.join(c, "cgroup.procs"), os.W_OK)):
+        return None, "no delegated cgroup: our own cgroup %s is not writable by uid %d (a writable ancestor is never used: it may carry limits we would escape)" % (c, os.getuid())
+    leaf = None
+    try:
+        have = open(os.path.join(c, "cgroup.controllers")).read().split()
+        if not {"memory", "pids"} <= set(have):
+            return None, "the memory/pids controllers are not delegated to %s (has: %s)" % (c, " ".join(have))
+        for e in os.listdir(c):   # a grader that died leaves its dirs: reap the dead ones
+            for pre in ("eval-grader-leaf-", "eval-grader-"):
+                if e.startswith(pre) and e[len(pre):].isdigit() and not os.path.exists("/proc/" + e[len(pre):]):
                     _cg_reap(os.path.join(c, e), all_children=True)
-            par = os.path.join(c, "eval-grader-%d" % os.getpid())
-            os.mkdir(par)
-            try:
-                _cgw(os.path.join(par, "cgroup.subtree_control"), "+memory +pids")
-            except OSError:
-                os.rmdir(par)
-                raise
-            return par, None
-        except OSError as e:
-            why = "%s: %s" % (c, e.strerror or e)
-    return None, why
-
+                    break
+        others = [x for x in open(os.path.join(c, "cgroup.procs")).read().split() if x != str(os.getpid())]
+        if others:
+            return None, "%s holds %d other process(es) (the no-internal-processes rule: it cannot hand controllers to children)" % (c, len(others))
+        leaf = os.path.join(c, "eval-grader-leaf-%d" % os.getpid())
+        os.mkdir(leaf)
+        _cgw(os.path.join(leaf, "cgroup.procs"), str(os.getpid()))   # this process into a leaf: c is empty now
+        sub = open(os.path.join(c, "cgroup.subtree_control")).read().split()
+        if not {"memory", "pids"} <= set(sub):
+            _cgw(os.path.join(c, "cgroup.subtree_control"), "+memory +pids")
+        par = os.path.join(c, "eval-grader-%d" % os.getpid())
+        os.mkdir(par)
+        try:
+            _cgw(os.path.join(par, "cgroup.subtree_control"), "+memory +pids")
+        except OSError:
+            os.rmdir(par)
+            raise
+        _cg["leaf"] = leaf
+        return par, None
+    except OSError as e:
+        if leaf:   # best effort back out: into c again (only while c has no controllers enabled for children) and drop the leaf
+            for fn in (lambda: _cgw(os.path.join(c, "cgroup.procs"), str(os.getpid())), lambda: os.rmdir(leaf)):
+                try:
+                    fn()
+                except OSError:
+                    pass
+        return None, "%s: %s" % (c, e.strerror or e)
 
 def _cg_reap(path, all_children=False, keep=False):
     """kill every process of the cgroup `path` (cgroup.kill, else SIGKILL of cgroup.procs), wait until it is empty, rmdir it; all_children: do it for each child dir first, then for path itself (keep: not for path itself)"""

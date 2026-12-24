@@ -8,11 +8,16 @@ kernel mechanisms, no root, no user namespace (a default container seccomp profi
      system roots (SYSTEM_RO) and on each --ro P; everything on each --rw P (the workspace, home, gocache, tmp); write on
      /dev/null. Nothing else is granted, so user data, the repo, the task dir, the pristine fixture, /tmp, /var/tmp and
      /run (docker.sock) are neither readable nor writable, and a setsid child that outlives the step is just as confined.
-     Where the kernel has them (ABI >= 4 / 6): TCP connect+bind denied, abstract unix sockets and signals outside the
+     Where the kernel has them (ABI >= 4 / 6 / 9): TCP connect+bind denied, abstract unix sockets and signals outside the
      sandbox scoped out.
-  2. seccomp: socket() of any family but AF_UNIX is refused, so UDP, raw and netlink sockets are gone on any kernel; AF_UNIX is
-     refused too below Landlock ABI 6 (abstract unix sockets are not scoped there). io_uring and ioctl TIOCSTI/TIOCLINUX are refused.
-     Together: no network. A pathname unix socket can only be reached where Landlock grants its directory. The step gets a
+  2. seccomp: socket() of EVERY family is refused, AF_UNIX included, on every kernel and ABI (socketpair stays available: it makes two
+     anonymous connected ends and names nothing). So UDP, raw and netlink sockets are gone, and so is any connect() to a unix socket by
+     PATHNAME (a systemd user manager's, dbus's, docker's: a service that would start a process OUTSIDE the step's cgroup) or by abstract
+     name; an inherited socket fd from the caller is the only unix socket a step could hold. Landlock ABI 9 (LANDLOCK_ACCESS_FS_RESOLVE_UNIX)
+     is also handled where the kernel has it, as a second layer (unverified on any host this was written on: no ABI 9 kernel). Below ABI 9
+     seccomp is the ONLY barrier to a pathname unix socket, and ABI 6's abstract-socket scope the only one to the abstract kind besides it.
+     io_uring and ioctl TIOCSTI/TIOCLINUX are refused.
+     Together: no network. The step gets a
      /dev/null as stdin when stdin was a terminal (it keeps its caller's session and process group; TIOCSTI and /dev/tty are refused).
   3. resource limits, set last in this process before exec (every process the step forks inherits them):
      --max-as BYTES: RLIMIT_AS (soft = hard): PER PROCESS. One process cannot map more address space than that; each forked child gets its own BYTES.
@@ -77,9 +82,9 @@ def sc(nr, *a):
     return r
 
 
-def seccomp_filter(allow_unix, grader=None):
-    """socket(): AF_UNIX only, and only when the kernel scopes abstract unix sockets (ABI >= 6; below it every connect to an abstract name,
-    ours or anyone's, would be open); io_uring (a way round any filter on socket) and ioctl TIOCSTI / TIOCLINUX (keystroke injection) refused;
+def seccomp_filter(grader=None):
+    """socket(): refused for every family including AF_UNIX (a pathname connect could ask the systemd user manager to start a process outside the
+    step's cgroup; socketpair is a different syscall and stays); io_uring (a way round any filter on socket) and ioctl TIOCSTI / TIOCLINUX (keystroke injection) refused;
     a foreign or x32 syscall ABI killed (a socketcall or a 0x40000000|nr call would slip past the number test)."""
     m = os.uname().machine
     if m == "x86_64":
@@ -114,8 +119,8 @@ def seccomp_filter(allow_unix, grader=None):
         lab = "N%d" % nr
         ops += [("jeq", nr, "DENY", lab), (lab,)]
     ops += [("jeq", ioctl, "IOCTL", "ALLOW"),
-            ("SOCK",), ("ld", 16)]
-    ops += [("jeq", 1, "ALLOW", "DENY")] if allow_unix else [("jmp", "DENY")]
+            ("SOCK",)]
+    ops += [("jmp", "DENY")]   # every socket() family, AF_UNIX too
     ops += [("IOCTL",), ("ld", 24), ("jeq", 0x5412, "DENY", "I2"), ("I2",), ("jeq", 0x541C, "DENY", "ALLOW"),
             ("ALLOW",), ("ret", ALLOW), ("DENY",), ("ret", DENY), ("KILL",), ("ret", KILL)]
     pos, n = {}, 0
@@ -212,7 +217,7 @@ def main(argv):
     if abi < 3:
         die("Landlock ABI >= 3 (kernel 6.2) is required, this kernel reports %d (errno %d): the sandbox is unavailable" % (abi, -abi if abi < 0 else 0))
     abi = min(abi, maxabi)
-    handled = ABI_MASK.get(abi, ABI_MASK[5])
+    handled = (1 << 17) - 1 if abi >= 9 else ABI_MASK.get(abi, ABI_MASK[5])  # ABI 9 adds bit 16, RESOLVE_UNIX (a connect to a pathname unix socket)
     net = 3 if abi >= 4 else 0  # CONNECT_TCP | BIND_TCP
     scoped = 3 if abi >= 6 else 0  # abstract unix socket | signal
     size = 24 if abi >= 6 else 16 if abi >= 4 else 8
@@ -253,7 +258,7 @@ def main(argv):
                 die("%s overlaps the granted tree %s: Landlock cannot carve it out, refusing" % (d, g))
     if libc.prctl(38, 1, 0, 0, 0) != 0:
         die("no_new_privs refused")
-    seccomp_filter(allow_unix=abi >= 6, grader=(os.getppid(), os.getpgid(os.getppid())))
+    seccomp_filter(grader=(os.getppid(), os.getpgid(os.getppid())))
     if os.isatty(0):
         nul = os.open("/dev/null", os.O_RDONLY)
         os.dup2(nul, 0)
