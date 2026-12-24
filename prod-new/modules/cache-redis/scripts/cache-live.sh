@@ -163,8 +163,8 @@ expect "durable: noeviction answers OOM at maxmemory (negative control)" 'errors
 
 # 7. alert rules
 RULES="$U/observability/alerts"
-docker run --rm --init --cpus 1 --memory 512m --entrypoint promtool -v "$RULES:/r:ro" "$PROM" check rules /r/redis.rules.yml >"$S/p1.txt" 2>&1 && ok "promtool check rules" || { bad "promtool check rules"; tail -n 5 "$S/p1.txt"; }
-docker run --rm --init --cpus 1 --memory 512m --entrypoint promtool -v "$RULES:/r:ro" "$PROM" test rules /r/redis.rules.test.yml >"$S/p2.txt" 2>&1 && ok "promtool test rules" || { bad "promtool test rules"; tail -n 8 "$S/p2.txt"; }
+docker run --rm --init --cpus 1 --user 1000:1000 --memory 512m --entrypoint promtool -v "$RULES:/r:ro" "$PROM" check rules /r/redis.rules.yml >"$S/p1.txt" 2>&1 && ok "promtool check rules" || { bad "promtool check rules"; tail -n 5 "$S/p1.txt"; }
+docker run --rm --init --cpus 1 --user 1000:1000 --memory 512m --entrypoint promtool -v "$RULES:/r:ro" "$PROM" test rules /r/redis.rules.test.yml >"$S/p2.txt" 2>&1 && ok "promtool test rules" || { bad "promtool test rules"; tail -n 8 "$S/p2.txt"; }
 
 echo "cache-live: PASS $pass FAIL $fail"
 [ "$fail" = 0 ]

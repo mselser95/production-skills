@@ -252,7 +252,7 @@ want "after the lock is released the migrator runs again" "migrate: 0 applied, 6
 if ! DC up -d --wait exporter >"$W/exporter-up.log" 2>&1; then bad "exporter starts: $(tail -n 5 "$W/exporter-up.log" | tr "\n" " " | cut -c1-400)"; fi
 body=""
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  body=$(docker run --rm --network "${P}_default" --cpus 0.5 --memory 128m "$CI_IMG" curl -s --max-time 5 http://exporter:9104/metrics 2>/dev/null || true)
+  body=$(docker run --rm --network "${P}_default" --cpus 0.5 --user 1000:1000 --memory 128m "$CI_IMG" curl -s --max-time 5 http://exporter:9104/metrics 2>/dev/null || true)
   grep -q '^mysql_up 1' <<<"$body" && break
   sleep 2
 done
