@@ -2,9 +2,9 @@
 # mongo-selftest-core.sh - hermetic: drives scripts/mongo-check.sh over a scratch copy of the real module,
 # ONE MUTATION PER RULE, each must turn exactly its rule RED; the unmutated control must be green.
 # Needs bash, python3 and coreutils only. Run it in the pinned CI image, never needs docker.
-# PARTS (CI): MONGO_SELFTEST_PART=a|b runs only the cases registered after its `part <x>` marker below (every case belongs to exactly one part, by construction: a case takes
-# the part current where its call stands). Unset = every case, which is what a generated repo's `make verify` runs. scripts/tests/mongo-{a,b}-selftest.sh (repo-side) drive
-# the parts and check that the two own every case once (MONGO_SELFTEST_OWNERS=1 with SELFTEST_COUNT_ONLY=1 lists `owner <case> <part>` for every case).
+# PARTS (CI): MONGO_SELFTEST_PART=a|b|c runs only the cases registered after its `part <x>` marker below (every case belongs to exactly one part, by construction: a case takes
+# the part current where its call stands). Unset = every case, which is what a generated repo's `make verify` runs. scripts/tests/mongo-{a,b,c}-selftest.sh (repo-side) drive
+# the parts and check that the three own every case once (MONGO_SELFTEST_OWNERS=1 with SELFTEST_COUNT_ONLY=1 lists `owner <case> <part>` for every case).
 set -uo pipefail
 shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2: `&` in a ${x/pat/rep} replacement is literal, as in 3.2
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -38,7 +38,7 @@ add_case() { local f=$1 line=$2 out="" l ind name="" done_=0 re='^([[:space:]]*)
 # same --manifest gate) and exit before any case executes; the repo-side guard compares it with the assembled run. Unset, nothing here changes.
 CNT=${SELFTEST_COUNT_ONLY:-}
 PART=${MONGO_SELFTEST_PART:-}
-case "$PART" in ""|a|b) ;; *) echo "FAIL harness: MONGO_SELFTEST_PART='$PART' is not a or b"; exit 2 ;; esac
+case "$PART" in ""|a|b|c) ;; *) echo "FAIL harness: MONGO_SELFTEST_PART='$PART' is not a, b or c"; exit 2 ;; esac
 CURPART=a; owner=(); idx=0
 CTL_PART=a; HOOK_PART=a   # the two cases that are not a mut/keep/lint call: the control (not counted) and the count hook
 part() { CURPART=$1; }   # every case registered after this line belongs to part $1
@@ -370,11 +370,11 @@ lm_judge() { local want=$1
   { [ "$LM_RC" != 1 ] || ! grep -q "^FAIL $want " <<<"$LM_O"; } && return 0; return 1; }
 LM_CTL=0
 # the CONTROL: the unmutated copy, placed the same way, must give the right verdict on every fixture of the pair list and on every good fixture; else the harness is broken and no mutant row is judged
-lm_control() { claim_ || return 0; local d="$T/lintm.ctl" f bad_=0 pr; mkdir -p "$d"; cp "$LINT" "$d/mongo_migration_lint.py"
+lm_control() { if [ "${1:-}" = uncounted ]; then owns "$CURPART" && [ -z "$CNT" ] || return 0; else claim_ || return 0; fi; local d="$T/lintm.ctl" f bad_=0 pr; mkdir -p "$d"; cp "$LINT" "$d/mongo_migration_lint.py"
   for pr in $PAIRS; do f="$FXD/bad/${pr%%:*}.js"; w=${pr#*:}; case $w in warn:*) continue;; esac
     o=$(python3 -B -I "$d/mongo_migration_lint.py" "${DECL[@]}" "$f" 2>&1); grep -q "^FAIL $w " <<<"$o" || { bad_=1; echo "control: $f lost $w"; }; done
   for f in "$FXD"/good/*.js; do o=$(python3 -B -I "$d/mongo_migration_lint.py" "${DECL[@]}" "$f" 2>&1); rc=$?; [ "$rc" = 0 ] || { bad_=1; echo "control: $f is not clean"; }; done
-  if [ "$bad_" = 0 ]; then LM_CTL=1; pass=$((pass+1)); echo "RED  lint mutants: the unmutated copy gives the right verdict on every fixture (control)"; else bad=1; echo "FAIL lint mutants: the mutation harness is broken (control)"; fi; }
+  if [ "$bad_" = 0 ]; then LM_CTL=1; if [ "${1:-}" != uncounted ]; then pass=$((pass+1)); echo "RED  lint mutants: the unmutated copy gives the right verdict on every fixture (control)"; fi; else bad=1; echo "FAIL lint mutants: the mutation harness is broken (control)"; fi; }
 lintm() { par_ "$@" || return 0; local name=$1 old=$2 new=$3 want=$4 file=$5; total=$((total+1)); [ -z "$CNT" ] || return 0
   [ "$LM_CTL" = 1 ] || { bad=1; echo "FAIL lint mutant: $name: the control failed, so no row is judged"; return; }
   lm_apply "$name" "$old" "$new" "$file" || { bad=1; echo "FAIL lint mutant: $name: the edit did not apply"; return; }
@@ -607,6 +607,9 @@ lintm "REASSIGNED-BINDING: a for head over the handle is accepted" 'if cl > 0 an
 lintm "REASSIGNED-BINDING: a for head with a declaration is read as a write" 'if cl > 0 and first not in ("const", "let", "var"):' 'if cl > 0:' clean "$FXD/good/roots_callbacks_and_injected_data.js"
 lintm "REASSIGNED-BINDING: an array mutator on DECLARED is accepted" 'if t.kind == "ident" and t.text in ARRAY_MUTATORS and k > 0' 'if False and k > 0' REASSIGNED-BINDING "$FXD/bad/declared_array_mutated_by_push.js"
 lintm "REASSIGNED-BINDING: an array mutator on an alias of DECLARED is accepted" 'if root is not None and root.kind == "ident" and (root.text == "DECLARED" or sc.kind.get(root.text) == "declared"):' 'if root is not None and root.kind == "ident" and root.text == "DECLARED":' REASSIGNED-BINDING "$FXD/bad/declared_alias_array_mutated_by_sort.js"
+flush_
+part c   # BOUNDARY
+lm_control uncounted   # part c judges its own mutants: the same control, uncounted (the case count stays what part b had)
 # ---- PARITY MATRIX: every rule that inspects a COMMAND is generated in its three spellings (method, object form, string form) from ONE row, and must raise the SAME rule in each. The rows are the
 # input; the object and string spellings are rendered from the command and its body, so a spelling cannot be forgotten. COMMAND_RULES in the lint lists the rules that inspect a command: a rule
 # without a row here fails this selftest, so a future rule cannot skip it.
