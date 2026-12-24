@@ -1383,7 +1383,7 @@ if [ "$1" = run ]; then
   fi
   [ -z "${FAKE_STDIN:-}" ] || cat >"$FAKE_DOCKER_LOG.stdin"
   if [ -n "${FAKE_IGNORE:-}" ]; then trap '' TERM INT; elif [ -n "${FAKE_STUBBORN:-}" ]; then trap 'echo "SIGNAL TERM" >>"$FAKE_DOCKER_LOG"' TERM INT; else trap 'echo "SIGNAL TERM" >>"$FAKE_DOCKER_LOG"; kill $sp 2>/dev/null; exit 143' TERM; trap 'echo "SIGNAL INT" >>"$FAKE_DOCKER_LOG"; kill $sp 2>/dev/null; exit 130' INT; fi
-  if [ -n "${FAKE_STUBBORN:-}" ]; then ( trap '' TERM INT; i=0; while [ ! -e "$FAKE_DOCKER_LOG.release" ] && [ "$i" -lt 1200 ]; do /bin/sleep 0.05; i=$((i + 1)); done ) & sp=$!   # its own sleep outlives a signal sent to the whole group (audit.sh runs the client under `timeout`)
+  if [ -n "${FAKE_STUBBORN:-}" ]; then ( trap '' TERM INT; i=0; while [ ! -e "$FAKE_DOCKER_LOG.release" ] && [ "$i" -lt "${FAKE_CAP:-1200}" ]; do /bin/sleep 0.05; i=$((i + 1)); done ) & sp=$!   # its own sleep outlives a signal sent to the whole group (audit.sh runs the client under `timeout`)
   else sleep "${FAKE_SLEEP:-30}" & sp=$!; fi
   echo READY >>"$FAKE_DOCKER_LOG"
   if [ -n "${FAKE_STUBBORN:-}" ]; then while kill -0 $sp 2>/dev/null; do wait $sp; done; echo END >>"$FAKE_DOCKER_LOG"; exit "${FAKE_RC:-0}"; fi   # a client that logs each signal and keeps going until its own sleep is over (END)
@@ -1403,7 +1403,7 @@ chmod +x "$JB/cat"
 JFOREIGN=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee; }
 # jw_ready LOG: wait (at most 60 s) until the fake docker has installed its signal traps (a line READY): a signal sent on a clock alone can land on a loaded host before the client or the wrapper is armed
 jw_ready() { local i; for ((i = 0; i < 600; i++)); do grep -q '^READY$' "$1" 2>/dev/null && return 0; [ -z "${2:-}" ] || kill -0 "$2" 2>/dev/null || { grep -q '^READY$' "$1" 2>/dev/null; return; }; /bin/sleep 0.1; done; return 1; }   # optional PID: the process that would emit the line; once it has exited, ONE final grep decides (the 60 s bound is only a hang guard)
-jw_line() { local i; for ((i = 0; i < 600; i++)); do grep -q "$2" "$1" 2>/dev/null && return 0; if [ -n "${3:-}" ] && ! kill -0 "$3" 2>/dev/null; then grep -q "$2" "$1" 2>/dev/null; return; fi; /bin/sleep 0.1; done; return 1; }   # jw_line LOG REGEX [PID]: wait for an event line; once PID (the emitting wrapper) has exited, one last grep and stop, the 60 s is only a hang guard
+jw_line() { local i; for ((i = 0; i < ${JW_BOUND:-60} * 10; i++)); do grep -q "$2" "$1" 2>/dev/null && return 0; if [ -n "${3:-}" ] && ! kill -0 "$3" 2>/dev/null; then grep -q "$2" "$1" 2>/dev/null; return; fi; /bin/sleep 0.1; done; return 1; }   # jw_line LOG REGEX [PID]: wait for an event line; once PID (the emitting wrapper) has exited, one last grep and stop, the 60 s is only a hang guard
 # jw_wait PID: `wait` for the wrapper with a HANG GUARD, not an assertion: a watchdog KILLs it after 120 s (rc 137), so a wrapper that hangs cannot hang the suite; a healthy one never gets near it
 jw_wait() { local p="$1" wd r=0; ( trap 'kill "$sl" 2>/dev/null; exit 0' TERM; /bin/sleep 120 & sl=$!; wait "$sl"; kill -KILL "$p" 2>/dev/null ) >/dev/null 2>&1 & wd=$!; wait "$p" || r=$?; kill "$wd" 2>/dev/null; wait "$wd" 2>/dev/null || true; return $r; }
 # jw_clientpid TMPDIR: the pid of the fake client (its cidfile carries it in the last 16 hex digits); jw_alive PID: prints 1 when it still runs (and ends it), 0 when it is gone, nothing for no pid
@@ -1437,15 +1437,25 @@ jw_cases() { # <label> <wrapper> [quick]: prints each broken behaviour, returns 
   JW_TMPDIR="$W/jwlnk" jwrun "$w" n 120 FAKE_SLEEP=0; if [ "$JWRC" != 2 ] || grep -q '^run ' "$JWLOG"; then echo "$1: a TMPDIR that is a symlink into the unit was not refused (rc $JWRC)"; ok=1; fi
   JW_TMPDIR="rel" jwrun "$w" o 120 FAKE_SLEEP=0; if [ "$JWRC" != 2 ] || grep -q '^run ' "$JWLOG"; then echo "$1: a relative TMPDIR inside the unit was not refused (rc $JWRC)"; ok=1; fi
   [ -z "$q" ] || [ $ok = 0 ] || return 1
-  JW_READY_TERM=1 jwrun "$w" b 120 FAKE_SLEEP=30; if ! { grep -Eq "$id64" "$JWLOG" && [ "$(grep -c '^rm ' "$JWLOG")" = 1 ]; }; then echo "$1: a timed-out run did not remove exactly its own id"; ok=1; fi
-  if [ "$(jwleft)" != 0 ]; then echo "$1: a TERM (timeout) left a per-run directory behind: $(find "$JWTMP" -maxdepth 1 -name 'in-jdk-*')"; ok=1; fi
-  JW_CLEAN2=1 jwrun "$w" h 120 FAKE_SLEEP=30 FAKE_HOLD=1; if ! { grep -Eq "$id64" "$JWLOG" && [ "$(grep -c '^rm ' "$JWLOG")" = 1 ]; } || [ "$(jwleft)" != 0 ]; then echo "$1: a second TERM during the cleanup left the container (or its directory) behind: $(grep '^rm ' "$JWLOG" | tr '\n' '|')"; ok=1; fi
-  [ -z "$q" ] || [ $ok = 0 ] || return 1
+  # b and h are independent (own tag, docker log, TMPDIR) and m too: they run side by side, one subshell and one output file each, replayed in call order.
+  # _jb: the bound the client-never-signalled wait (jw_line, the stubborn fake client) may take. A MUTANT run (quick) that never forwards the signal can only be seen by that wait running out,
+  # so it gets 15 s (and its fake client's own sleep, which a mutant that defers the signal waits out, 12 s instead of 30); the real wrapper (not quick) forwards at once and keeps the 60 s hang guard and the 30 s sleep.
+  local _g _gd="$W/jw.grp" _jb=60 _sl=30 _p1 _p2 _p4; [ -z "$q" ] || { _jb=15; _sl=12; }; rm -rf "$_gd"; mkdir -p "$_gd"
+  ( JW_READY_TERM=1 jwrun "$w" b 120 FAKE_SLEEP=$_sl; if ! { grep -Eq "$id64" "$JWLOG" && [ "$(grep -c '^rm ' "$JWLOG")" = 1 ]; }; then echo "$1: a timed-out run did not remove exactly its own id"; ok=1; fi
+    if [ "$(jwleft)" != 0 ]; then echo "$1: a TERM (timeout) left a per-run directory behind: $(find "$JWTMP" -maxdepth 1 -name 'in-jdk-*')"; ok=1; fi ) >"$_gd/1" 2>&1 &
+  _p1=$!
+  ( JW_CLEAN2=1 jwrun "$w" h 120 FAKE_SLEEP=$_sl FAKE_HOLD=1; if ! { grep -Eq "$id64" "$JWLOG" && [ "$(grep -c '^rm ' "$JWLOG")" = 1 ]; } || [ "$(jwleft)" != 0 ]; then echo "$1: a second TERM during the cleanup left the container (or its directory) behind: $(grep '^rm ' "$JWLOG" | tr '\n' '|')"; ok=1; fi ) >"$_gd/2" 2>&1 &
+  _p2=$!
   # a second signal exits at once (still through the EXIT trap): the client ignores TERM, so the first one only starts the bounded wait
   # ORDER, not a clock: the client forwards-and-survives (FAKE_STUBBORN: it logs each signal and runs on until the TEST releases it, never on its own: no clock decides who ends first); the wrapper gets TERM, the client logs it, the wrapper gets a second TERM. A wrapper that exits at once
   # forwarded exactly ONE TERM (a second one is exit, not another forward) and is gone while the client is still running (no END): it ended BEFORE the client's own sleep, not after a bounded wait or a deferred handler (which forward again)
-  JW_TERM2=1 jwrun "$w" m 30 FAKE_STUBBORN=1
-  if [ "$JWRC" != 143 ] || [ "$(cat "$W/jw.m/terms")" != 1 ] || [ "$(cat "$W/jw.m/ended")" != 0 ] || ! grep -Eq "$id64" "$JWLOG" || [ "$(jwleft)" != 0 ]; then echo "$1: a second TERM did not end the wrapper at once (before the client's own end, forwarding once) with its container removed by id (rc $JWRC, $(cat "$W/jw.m/terms") TERMs forwarded, client ended first: $(cat "$W/jw.m/ended"))"; ok=1; fi
+  ( JW_TERM2=1 JW_BOUND=$_jb jwrun "$w" m 30 FAKE_STUBBORN=1 FAKE_CAP=$((_jb * 20))
+    if [ "$JWRC" != 143 ] || [ "$(cat "$W/jw.m/terms")" != 1 ] || [ "$(cat "$W/jw.m/ended")" != 0 ] || ! grep -Eq "$id64" "$JWLOG" || [ "$(jwleft)" != 0 ]; then echo "$1: a second TERM did not end the wrapper at once (before the client's own end, forwarding once) with its container removed by id (rc $JWRC, $(cat "$W/jw.m/terms") TERMs forwarded, client ended first: $(cat "$W/jw.m/ended"))"; ok=1; fi ) >"$_gd/4" 2>&1 &
+  _p4=$!
+  wait "$_p1" "$_p2"
+  for _g in 1 2; do if [ -s "$_gd/$_g" ]; then cat "$_gd/$_g"; ok=1; fi; done
+  [ -z "$q" ] || [ $ok = 0 ] || { wait "$_p4"; return 1; }
+  wait "$_p4"; if [ -s "$_gd/4" ]; then cat "$_gd/4"; ok=1; fi
   [ -z "$q" ] || [ $ok = 0 ] || return 1
   jwrun "$w" c 120 FAKE_SLEEP=0; if ! { [ "$JWRC" = 0 ] && grep -Eq "$id64" "$JWLOG" && [ "$(grep -c '^rm ' "$JWLOG")" = 1 ]; }; then echo "$1: a normal exit did not remove exactly its id (rc $JWRC)"; ok=1; fi
   if [ "$(jwleft)" != 0 ]; then echo "$1: a normal exit left a per-run directory behind"; ok=1; fi
