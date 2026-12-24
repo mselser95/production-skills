@@ -316,5 +316,22 @@ mutcfg rtA "'''(?m)^v3\\t" "'''[\\s\\S]*|(?m)^v3\\t"; check "mutation helper: th
 for f in rt3 rt4 rt5 rt6; do mscan "$T/cfg-rtA.toml" "$f.tsv"; ! nr $LN; check "MUTATION results.tsv exemption widened to the whole file: $f (a real key in the same file) goes undetected" $?; done
 mutcfg rtB "'''(?m)^v3\\t" "'''(?m)^NEVERv3\\t"; check "mutation helper: the results.tsv row exemption inert" $?
 mscan "$T/cfg-rtB.toml" rt1.tsv; nr $LN; check "MUTATION results.tsv exemption inert: the *secret-scan* row is flagged again" $?
+# ---- evidence record (master CI, run 51527475656): a gate entry of .prod/evidence/<sha>.json whose name or command holds secret/key/signing carries the output_sha256 digest on the same line.
+# Whole-line shape only; the digest and the keys are built at run time (no literal).
+EVD="$(hexe 64)"; EVK="$(hexe 64)"
+evrow() { printf '    { "gate": "%s", "command": "%s", "verdict": "PASS", "source": "attested", "results_line": 12, "evidence": "%s", "attested_from": { "results_file": ".evidence/results.tsv", "line": 12, "duration_ms": 1234, "output_sha256": "%s", "recorded_utc": "2026-12-24T06:34:32Z" } }%s\n' "$1" "$2" "$3" "$4" "$5"; }
+evhead() { printf '{\n  "commit": "0eab23e5",\n  "gates": [\n'; }
+{ evhead; evrow "secret-scan" "bash scripts/secret-scan.sh" "ok" "$EVD" ","; evrow "tcb-integrity" "bash install.sh --verify" "signing keys ok" "$EVD" ""; printf '  ]\n}\n'; } > "$V/ev1.json"
+{ evhead; evrow "secret-scan" "bash scripts/secret-scan.sh" "ok" "$EVD" ""; printf '  ],\n  "signer_seed": "%s"\n}\n' "$EVK"; } > "$V/ev2.json"
+{ evhead; evrow "secret-scan" "bash x.sh seed=$EVK" "ok" "$EVD" ""; printf '  ]\n}\n'; } > "$V/ev3.json"
+{ evhead; evrow "secret-scan" "bash x.sh" "key $EVK" "$EVD" ""; printf '  ]\n}\n'; } > "$V/ev4.json"
+{ evhead; evrow "secret-scan" "bash x.sh" "ok" "$EVK" "" | sed 's/output_sha256/private_key/'; printf '  ]\n}\n'; } > "$V/ev5.json"
+{ evhead; evrow "secret-scan" "bash x.sh" "ok" "$EVD" "" | tr -d '\n'; printf ' wallet %s\n  ]\n}\n' "$EVK"; } > "$V/ev6.json"
+rm -rf "$T/evm"; mkdir "$T/evm"; cp "$V/ev1.json" "$T/evm/"; run "$T/evm"; rc_is 0; check "evidence record: the gate entries with their output_sha256 digest are clean (both rules)" $?
+for f in ev2 ev3 ev4 ev5 ev6; do rm -rf "$T/evm"; mkdir "$T/evm"; cp "$V/$f.json" "$T/evm/"; run "$T/evm"; rc_is 1 && err_has "rule=prod-hex-key-line"; check "evidence record: a real key elsewhere ($f: another field, in the command, in the evidence, under another field name, trailing) is still flagged" $?; done
+mutcfg evA "'''(?m)^    \\{ \"gate\"" "'''[\\s\\S]*|(?m)^    \\{ \"gate\""; check "mutation helper: the evidence-record exemption widened to the whole file" $?
+for f in ev2 ev3 ev4 ev5 ev6; do mscan "$T/cfg-evA.toml" "$f.json"; ! nr $LN; check "MUTATION evidence-record exemption widened to the whole file: $f (a real key in the same file) goes undetected" $?; done
+mutcfg evB "'''(?m)^    \\{ \"gate\"" "'''(?m)^NEVER    \\{ \"gate\""; check "mutation helper: the evidence-record exemption inert" $?
+mscan "$T/cfg-evB.toml" ev1.json; nr $LN; check "MUTATION evidence-record exemption inert: the gate entries are flagged again" $?
 echo "artifact-secret-scan-recall4-selftest: $n ok, $fail failed"
 [[ $fail == 0 ]]

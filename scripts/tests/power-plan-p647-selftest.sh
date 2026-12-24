@@ -87,7 +87,11 @@ cases="cmh engine fixed pool cost"
 run() { # <root> <case> <label>
   local out rc; out="$(python3 -I -B "$tmp/cases.py" "$1" "$2" "$E/report.py" 2>&1)"; rc=$?
   printf '%s\n' "$out" | while IFS= read -r l; do echo "$l"; done
-  if [[ $rc -eq 0 ]]; then ok=$((ok + 1)); else failed=$((failed + 1)); echo "FAIL case group $2 (rc=$rc)"; fi
+  # count the group's INDIVIDUAL checks (its "ok   " / "FAIL " lines), so the summary is the number of checks executed, not of groups
+  local n_ok n_fail; n_ok="$(printf '%s\n' "$out" | grep -c '^ok   ')"; n_fail="$(printf '%s\n' "$out" | grep -c '^FAIL ')"
+  ok=$((ok + n_ok)); failed=$((failed + n_fail))
+  # a group that exits non-zero without a FAIL line (crash, Traceback) is still one failure
+  if [[ $rc -ne 0 && $n_fail -eq 0 ]]; then failed=$((failed + 1)); echo "FAIL case group $2 (rc=$rc)"; fi
 }
 for c in $cases; do run "$E" "$c"; done
 python3 -I -B "$E/power_plan_p647.py" --check >"$tmp/chk.out" 2>&1; rc=$?

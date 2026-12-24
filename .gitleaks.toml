@@ -327,6 +327,14 @@ regexes = [
   '''(?i)^\s*(?:export\s+|\{\s*)?[\"']?(?:public_key|pubkey)[\"']?\s*[:=]\s*[\"']?(?:0x)?[0-9a-f]{64}[\"']?\s*\}?,?\s*$''',
 ]
 
+[[rules.allowlists]]
+description = "(FLX-ci) WHOLE-LINE evidence-record gate entry: the single-line `{ \"gate\": ..., \"attested_from\": { ..., \"output_sha256\": \"<64 hex>\", ... } }` object scripts/evidence-record.sh writes into .prod/evidence/<sha>.json. A gate whose name or command holds the word secret/key/signing (artifact-secret-scan, tcb) sits on the same line as the sha256 of the gate output, which is a digest listing, not a key. Anchored at both ends, the field name `output_sha256` is literal and the ONE 64-hex run is its value; every other string is shape-bound so it cannot hold a 64-hex run. A line that differs in shape, or holds a second 64-hex run anywhere (command, evidence, another field), is flagged again. Scoped by line shape, never by path (the artifact scan stages files under neutral names)"
+regexTarget = "line"
+regexes = [
+  '''(?m)^    \{ "gate": "(?:[^"\\\n0-9a-fA-F]|\\.|[0-9a-fA-F]{1,63}(?:[^"\\\n0-9a-fA-F]|\\.))*[0-9a-fA-F]{0,63}", "command": "(?:[^"\\\n0-9a-fA-F]|\\.|[0-9a-fA-F]{1,63}(?:[^"\\\n0-9a-fA-F]|\\.))*[0-9a-fA-F]{0,63}", "verdict": "(?:PASS|FAIL)", "source": "[a-z]{1,16}", "results_line": [0-9]{1,9}, "evidence": "(?:[^"\\\n0-9a-fA-F]|\\.|[0-9a-fA-F]{1,63}(?:[^"\\\n0-9a-fA-F]|\\.))*[0-9a-fA-F]{0,63}", "attested_from": \{ "results_file": "(?:[^"\\\n0-9a-fA-F]|\\.|[0-9a-fA-F]{1,63}(?:[^"\\\n0-9a-fA-F]|\\.))*[0-9a-fA-F]{0,63}", "(?:line": [0-9]{1,9}|derived_from_suites": [0-9]{1,9}), "duration_ms": [0-9]{1,12}, "output_sha256": "[0-9a-f]{64}", "recorded_utc": "[0-9TZ:-]{1,24}" \}(?:, "why_executed": "(?:[^"\\\n0-9a-fA-F]|\\.|[0-9a-fA-F]{1,63}(?:[^"\\\n0-9a-fA-F]|\\.))*[0-9a-fA-F]{0,63}")? \},?$''',
+]
+
+
 # 10b. Measured exemptions (p424, full scanner over `git ls-files`: 21 prod-hex-key-line findings, 10 distinct lines, 5 groups). Each is ONE WHOLE LINE, anchored at both ends, with the 64-hex as the only free part:
 #      no substring, no name-suffix, no descriptor. A line that differs in any other character is flagged again. Each carries a mutation in artifact-secret-scan-recall4-selftest.sh.
 
@@ -458,6 +466,14 @@ regexTarget = "line"
 regexes = [
   '''(?i)^\s*(?:export\s+|\{\s*)?[\"']?(?:public_key|pubkey)[\"']?\s*[:=]\s*[\"']?(?:0x)?[0-9a-f]{64}[\"']?\s*\}?,?\s*$''',
 ]
+
+[[rules.allowlists]]
+description = "(FLX-ci) WHOLE-LINE evidence-record gate entry: the single-line `{ \"gate\": ..., \"attested_from\": { ..., \"output_sha256\": \"<64 hex>\", ... } }` object scripts/evidence-record.sh writes into .prod/evidence/<sha>.json. A gate whose name or command holds the word secret/key/signing (artifact-secret-scan, tcb) sits on the same line as the sha256 of the gate output, which is a digest listing, not a key. Anchored at both ends, the field name `output_sha256` is literal and the ONE 64-hex run is its value; every other string is shape-bound so it cannot hold a 64-hex run. A line that differs in shape, or holds a second 64-hex run anywhere (command, evidence, another field), is flagged again. Scoped by line shape, never by path (the artifact scan stages files under neutral names)"
+regexTarget = "line"
+regexes = [
+  '''(?m)^    \{ "gate": "(?:[^"\\\n0-9a-fA-F]|\\.|[0-9a-fA-F]{1,63}(?:[^"\\\n0-9a-fA-F]|\\.))*[0-9a-fA-F]{0,63}", "command": "(?:[^"\\\n0-9a-fA-F]|\\.|[0-9a-fA-F]{1,63}(?:[^"\\\n0-9a-fA-F]|\\.))*[0-9a-fA-F]{0,63}", "verdict": "(?:PASS|FAIL)", "source": "[a-z]{1,16}", "results_line": [0-9]{1,9}, "evidence": "(?:[^"\\\n0-9a-fA-F]|\\.|[0-9a-fA-F]{1,63}(?:[^"\\\n0-9a-fA-F]|\\.))*[0-9a-fA-F]{0,63}", "attested_from": \{ "results_file": "(?:[^"\\\n0-9a-fA-F]|\\.|[0-9a-fA-F]{1,63}(?:[^"\\\n0-9a-fA-F]|\\.))*[0-9a-fA-F]{0,63}", "(?:line": [0-9]{1,9}|derived_from_suites": [0-9]{1,9}), "duration_ms": [0-9]{1,12}, "output_sha256": "[0-9a-f]{64}", "recorded_utc": "[0-9TZ:-]{1,24}" \}(?:, "why_executed": "(?:[^"\\\n0-9a-fA-F]|\\.|[0-9a-fA-F]{1,63}(?:[^"\\\n0-9a-fA-F]|\\.))*[0-9a-fA-F]{0,63}")? \},?$''',
+]
+
 
 # 10b. Measured exemptions (p424, full scanner over `git ls-files`: 21 prod-hex-key-line findings, 10 distinct lines, 5 groups). Each is ONE WHOLE LINE, anchored at both ends, with the 64-hex as the only free part:
 #      no substring, no name-suffix, no descriptor. A line that differs in any other character is flagged again. Each carries a mutation in artifact-secret-scan-recall4-selftest.sh.

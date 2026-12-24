@@ -28,7 +28,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `artifact-secret-scan-precision-selftest.sh` | 90 |
 | `artifact-secret-scan-recall2-selftest.sh` | 121 |
 | `artifact-secret-scan-recall3-selftest.sh` | 24 |
-| `artifact-secret-scan-recall4-selftest.sh` | 424 |
+| `artifact-secret-scan-recall4-selftest.sh` | 438 |
 | `artifact-secret-scan-recall5-selftest.sh` | 44 |
 | `artifact-secret-scan-recall6-selftest.sh` | 67 |
 | `artifact-secret-scan-slow-selftest.sh` | 95 |

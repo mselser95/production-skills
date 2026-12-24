@@ -165,6 +165,18 @@ jobs:
           sudo install "$pm_dir/pnpm" /usr/local/bin/pnpm
           test "$(pnpm -v)" = "$ver"
 
+      # The selftests that run the real promtool (db-outbox, jobs, db-observability) skip it when absent (have "promtool"), so CI ran
+      # fewer cases than the mutation baseline records. Same version as the modules' image.lock prometheus pin (v3.16.0); the
+      # linux-amd64 release tarball's sha256 is pinned here and verified BEFORE the unpack.
+      - name: promtool (pinned release tarball)
+        run: |
+          ver=3.16.0
+          pt_dir=$(mktemp -d)
+          bash scripts/fetch-pinned.sh "https://github.com/prometheus/prometheus/releases/download/v$ver/prometheus-$ver.linux-amd64.tar.gz" 68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34 "$pt_dir/prometheus.tar.gz"
+          tar -xzf "$pt_dir/prometheus.tar.gz" -C "$pt_dir" "prometheus-$ver.linux-amd64/promtool"
+          sudo install "$pt_dir/prometheus-$ver.linux-amd64/promtool" /usr/local/bin/promtool
+          promtool --version | head -n 1 | grep "version $ver"
+
       # GO TOOLCHAIN + BUILD CACHE (S28). Each shard used to pay a cold `go test -race` build (the
       # race-instrumented stdlib included) on its own runner, 55-64 s per single-suite part.
       # The toolchain comes from a real go.mod, not the runner image. setup-go's own cache is OFF.
