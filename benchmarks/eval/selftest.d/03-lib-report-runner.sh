@@ -245,6 +245,15 @@ lt="$tmp/lt-bad"; mkdir -p "$lt/prod-review/_lib"; printf '#!/usr/bin/env bash\n
 out="$(bash "$here/lib/libtests.sh" "$lt" 2>&1)"; rc=$?
 if [[ $rc -eq 1 && "$out" == *"FAIL"* ]]; then ok=0; else ok=1; fi
 note "13h libtests FAILS when a corpus _lib selftest fails" $ok "rc=$rc $out"
+# 13j: libtests --shard I/N: the shards together run every selftest EXACTLY once (a selftest in no shard is never run; in two, run twice), a bad spec is refused
+lt="$tmp/lt-shard"; mkdir -p "$lt"
+idx=0; for k in a b c d e f g; do idx=$((idx + 1)); mkdir -p "$lt/s$k/_lib"; { printf '#!/usr/bin/env bash\n'; for ((q = 0; q < idx * idx * 3; q++)); do printf '# pad\n'; done; printf 'exit 0\n'; } >"$lt/s$k/_lib/g-selftest.sh"; chmod +x "$lt/s$k/_lib/g-selftest.sh"; done
+seen=""; bad=0
+for i in 0 1 2; do out="$(bash "$here/lib/libtests.sh" --shard "$i/3" "$lt" 2>&1)" || bad=1; seen+="$(printf '%s\n' "$out" | sed -n 's/^  ok    \([^ ]*\) .*/\1/p')"$'\n'; done
+want="$(cd "$lt" && printf '%s\n' */_lib/g-selftest.sh)"; got="$(printf '%s' "$seen" | LC_ALL=C sort | sed '/^$/d')"
+bash "$here/lib/libtests.sh" --shard 3/3 "$lt" >/dev/null 2>&1; rc_bad=$?
+if [[ $bad -eq 0 && "$got" == "$want" && $rc_bad -eq 2 ]]; then ok=0; else ok=1; fi
+note "13j libtests --shard I/N runs every selftest in exactly one shard; an out-of-range shard is refused (exit 2)" $ok "bad=$bad rc_bad=$rc_bad want=$(echo $want) got=$(echo $got)"
 mk_recipe() { awk -v t="$1:" '$0 ~ "^" t {f=1;next} /^[a-z]/ {f=0} f' "$here/../../Makefile"; }
 mk_eval="$(mk_recipe eval)"; mk_extras="$(mk_recipe eval-extras)"; mk_leg="$(mk_recipe eval-leg)"
 mk_parts="$(sed -n 's/^EVAL_PARTS := //p' "$here/../../Makefile")"
