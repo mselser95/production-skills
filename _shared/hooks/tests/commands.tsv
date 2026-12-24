@@ -1755,3 +1755,6 @@ ask	rule:found-docker-compose-down	feature	docker compose --profile web --ansi n
 allow	near-miss-gdepth	feature	docker compose -f x.yml down
 allow	near-miss-gdepth	feature	docker compose -f x.yml ps
 ask	rule:unparsed-verb	feature	docker compose --bogus-opt down -v
+ask	rule:unparsed-verb	feature	docker compose -f x.yml "$C" -v
+ask	rule:unparsed-word	feature	docker compose -p p $(echo down) -v
+ask	rule:unparsed-verb	feature	docker compose --env-file e $SUB

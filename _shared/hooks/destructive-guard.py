@@ -1424,10 +1424,12 @@ def _check_docker(args, via_xargs, shield=False):
         return R("docker volume rm (deletes persisted data)", "found-docker-volume-rm", "found", "docker volume rm", " ".join(pos[2:5]))
     if pos[0] == "compose":  # p408v: compose's own global options sit between `compose` and its subcommand (`compose -f x.yml down -v`); read past them
         sargs = [str(a) for a in args]
-        cargs, bad = compose_globals(sargs[sargs.index("compose") + 1:], shield) if "compose" in sargs else (sargs, None)
+        cargs, bad = compose_globals(list(args)[sargs.index("compose") + 1:], shield) if "compose" in sargs else (list(args), None)  # the ORIGINAL words, so `nonlit` survives
         if bad is not None:
             return bad
         cpos = positionals(cargs)
+        if cpos and _unlit(cpos[0]):
+            return R("docker compose with a subcommand it cannot read (%s)" % cpos[0], "unparsed-verb", "unparsed", "docker subcommand built at run time", str(cpos[0]))
         clongs, cshorts = flags_of(cargs)
         if cpos[:1] == ["down"] and ("v" in cshorts or "--volumes" in clongs):
             return R("docker compose down --volumes (deletes persisted data)", "found-docker-compose-down", "found", "docker compose down --volumes", "")
