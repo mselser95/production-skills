@@ -65,10 +65,10 @@ trap 'stop INT 130' INT
 trap 'stop HUP 129' HUP
 sumre='^integration-train selftest: ([0-9]+) ok, ([0-9]+) failed, ([0-9]+) skipped, ([0-9]+) s$'
 # A FULL run fans part c out over disjoint groups of its sections (each fixture process has its own scratch tree, repositories and counters; the
-# groups' sizes are balanced by measured time: base+h ~ 70 s, allcfg+table ~ 50 s, the rest ~ 70 s on a loaded host). The signal sweep draws its signal
+# groups' sizes are balanced by measured time, four groups of ~40 s each on a loaded host: base is split in two blocks, base and baseb, which run in separate processes). The signal sweep draws its signal
 # instants from the duration of a first run on a QUIET host, so it runs alone, after the others, as the integration-train driver's lane C does.
 # SELFTEST_JOBS bounds the fan-out (1 = one group after the other). FAILFAST, SECTIONS, LANES=1 or a stub library (ITRAIN_LIB) keep the one-process run.
-groups="base,h allcfg,table callers,driver,iso,rm,state,unrel,fs,newcr"
+groups="base,rm,state,fs newcr,h,iso allcfg,baseb driver,table,callers,unrel"
 if [ -n "${FAILFAST:-}${SECTIONS:-}${ITRAIN_LIB:-}" ] || [ "${LANES:-2}" = 1 ]; then groups="-"; fi
 runone() { # group index, group ("-" = the whole part, with the caller's arguments)
     if [ "$2" = - ]; then ITRAIN_PART="c" bash "$lib" "${@:3}" >"$out.g$1" 2>&1; else ITRAIN_PART="c" ITRAIN_SUBSET="$2" bash "$lib" >"$out.g$1" 2>&1; fi
@@ -79,7 +79,7 @@ for g in $groups; do
     i=$((i + 1)); all="$all $i"
     runone "$i" "$g" "$@" &
     kids="$kids $!"; nrun=$((nrun + 1))
-    if [ "${SELFTEST_JOBS:-3}" -le 1 ] || [ "$nrun" -ge "${SELFTEST_JOBS:-3}" ]; then for k in $kids; do wait "$k"; done; kids=""; nrun=0; fi
+    if [ "${SELFTEST_JOBS:-4}" -le 1 ] || [ "$nrun" -ge "${SELFTEST_JOBS:-4}" ]; then for k in $kids; do wait "$k"; done; kids=""; nrun=0; fi
 done
 for k in $kids; do wait "$k"; done; kids=""
 if [ "$groups" != "-" ]; then
