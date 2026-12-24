@@ -15,7 +15,7 @@
 #   TRAIN_SCRIPT=path   a mutated copy of the tool (mutation proofs do exactly that)
 #   FAILFAST=1          stop at the first FAIL line (a mutation proof needs one RED line)
 #   SHOWOUT=1           after each FAIL line print the last train run's output (debugging)
-#   SECTIONS=a,b        run only these sections (base h oracle table allcfg callers sigmid sweep
+#   SECTIONS=a,b        run only these sections (base baseb h oracle table allcfg callers sigmid sweep
 #                       iso rm state unrel fs newc); unset = all. Mutation proofs use it.
 #   SECTIONS=...,newcr,newcf,newch   newc is the union of these three (blocks of one section run by the lanes)
 #   LANES=1             run everything in this process (the default FULL run is a driver: see "two lanes")
@@ -60,10 +60,10 @@ export REAL_GIT
 # The ITRAIN_* overrides exist for the `driver` section's stub layouts only.
 SUITE=$HERE/${0##*/}
 SELF=${ITRAIN_SELF:-$SUITE}
-ALL_SECTIONS=${ITRAIN_ALL:-"base h oracle table allcfg callers sigmid sweep iso rm state unrel fs newc newcr newcf newch driver"}
+ALL_SECTIONS=${ITRAIN_ALL:-"base baseb h oracle table allcfg callers sigmid sweep iso rm state unrel fs newc newcr newcf newch driver"}
 # the sections that get NO helper fixture (the fixture block below runs for every other section); each must be
 # in ALL_SECTIONS, which `layout_problems` checks, so a new section has the fixture unless it is listed here
-NOFIX=${ITRAIN_NOFIX-"base h oracle table driver"}
+NOFIX=${ITRAIN_NOFIX-"base baseb h oracle table driver"}
 # sections that may legitimately record skips only on a platform (name:platform, platform = the $OSTYPE family):
 # fs probes whether the filesystem folds case or Unicode forms and has cases only where it does; on Linux the
 # filesystems keep both apart, so its one case there is the skip "this filesystem is case-sensitive...".
@@ -72,7 +72,7 @@ PLAT=${ITRAIN_PLATFORM:-${OSTYPE%%[-0-9.]*}}
 SKIP_ONLY_OK=${ITRAIN_SKIP_ONLY_OK-"fs:linux"}
 UMBRELLA=${ITRAIN_UMBRELLA-newc} # selects newcr+newcf+newch together: never a job's own section
 # the jobs, in the order their outputs are printed: name:sections (each defined section in exactly ONE job)
-JOBS=${ITRAIN_JOBS:-"early:base,h oracle:oracle rest:table,allcfg,callers,iso,rm,state,unrel,fs,driver sigmid:sigmid newcr:newcr newcf:newcf newch:newch sweep:sweep"}
+JOBS=${ITRAIN_JOBS:-"early:base,baseb,h oracle:oracle rest:table,allcfg,callers,iso,rm,state,unrel,fs,driver sigmid:sigmid newcr:newcr newcf:newcf newch:newch sweep:sweep"}
 # the lanes: job names, run one after the other. measured alone: newch 45 s, newcf 17, oracle 11, early 7,
 # rest 6, newcr 7, sigmid 5 (lanes of about 50 s each). The sweep draws its signal instants from the duration
 # of a first run (a start-up on a QUIET host), so lane C runs alone, after A and B.
@@ -212,7 +212,7 @@ layout_problems() {
 # stub runs, below) keeps the old behaviour: SECTIONS unset = the driver, every job. Unset or unknown = exit 2.
 PART_A="newch"
 PART_B="newcf,oracle,sigmid"
-PART_C="base,h,table,allcfg,callers,iso,rm,state,unrel,fs,driver,newcr,sweep"
+PART_C="base,baseb,h,table,allcfg,callers,iso,rm,state,unrel,fs,driver,newcr,sweep"
 case "${ITRAIN_PART-}" in
     a) SECTIONS=$PART_A; export ITRAIN_RAW_FROM=$$ ;;
     b) SECTIONS=$PART_B; export ITRAIN_RAW_FROM=$$ ;;
@@ -447,7 +447,7 @@ fi_commit() { # ref, message, from-mark-or-empty, files as "path=content" ...
     fi_file evil.txt "evil mg"
     fi_commit ev "evil other" :1 "evil.txt=evil other"
     # a rename, and a change to the old name
-    printf 'commit refs/heads/rn\ncommitter t <t@x> 1700000000 +0000\ndata <<EOF\nrename base\nEOF\nfrom :1\nR base.txt base2.txt\n'
+    printf 'commit refs/heads/rn\ncommitter t <t@x> 1700000000 +0000\ndata <<EOF\nrename base\nEOF\nfrom :1\nR base.txt baseb.txt\n'
     fi_commit ob "touch old name" :1 "base.txt=other"
     # an empty commit, a branch whose two commits cancel out, a change base already has
     printf 'commit refs/heads/em\ncommitter t <t@x> 1700000000 +0000\ndata <<EOF\nempty\nEOF\nfrom :1\n'
@@ -1060,7 +1060,9 @@ finish "B4"
 
 endsec
 fi # h
-if sec base; then
+if sec baseb; then
+# this block runs in its OWN process (its own scratch tree), so the flaky-pattern file the first half writes is written here too
+printf '# known flaky\nflakyname_[0-9]+\n' >"$S/flaky.txt"
 # ---- W1: verify output goes to a file, never wholly into memory ------------------
 cat >"$S/rss.py" <<'EOF'
 import resource, subprocess, sys
@@ -1195,7 +1197,7 @@ check "recovery: x1 record carries verified_red_alone" has "$JSON" '"verified_re
 finish "recovery proven"
 
 endsec
-fi # base (second half)
+fi # baseb (second half of base)
 if sec oracle; then
 # ---- the oracle: generated scenarios, a pure-function verify, the invariant checked
 # independently of the tool's internals ----------------------------------------------------
