@@ -371,7 +371,7 @@ jobs:
   # read it: there is nothing to upload or merge. Its only product is this job's own result,
   # which `gates` requires. Needs python3, git, make (all on ubuntu-latest).
   # SHARDED (S24): benchmarks/eval/selftest.sh is split into parts that run in parallel, one leg
-  # each, plus an `extras` leg (corpus libtests + lint). The matrix must name EXACTLY the Makefile's
+  # each, plus `lib<I>` legs (the corpus helper selftests, sharded) and an `extras` leg (the routing gate). The matrix must name EXACTLY the Makefile's
   # EVAL_PARTS + extras (scripts/tests/pr-workflow-graph-selftest.sh pins it; `make eval` runs them
   # all locally): a part missing here would be a section of the harness nobody runs. The job id stays
   # `eval`, so `gates` needs it unchanged and a red or cancelled leg makes the whole job non-success.
@@ -386,7 +386,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [adapters, adapters2, core, rows, rows2, g23, kp0, kp1, kp2, kp3, lint0, lint1, lint2, extras]
+        leg: [adapters, adapters2, core, rows, rows2, g23, kp0, kp1, kp2, kp3, lint0, lint1, lint2, lib0, lib1, lib2, lib3, extras]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
