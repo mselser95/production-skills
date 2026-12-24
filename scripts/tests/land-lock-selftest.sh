@@ -418,5 +418,33 @@ check "19 scratch dir: mode 700, scan FIFO mode 600, directory removed after the
 mut 's/(umask 077; mkfifo/(umask 022; mkfifo/'
 check "19 MUTATION FIFOs created under a lax umask: world-readable (RED)" "700 644 0" "$(od_case "$T/mut.sh")"
 
+# 20 NETWORK RETRY (2026-12-24): the in-lock command is re-run, inside the lock, on a network-class failure only (rc 128 + connect words, or rc 141);
+# fake "git push" = a script that fails the first $2 runs with rc $1 and message $3, then succeeds. prints "rc|runs|gave-up"
+net_case() { # <subject> <rc> <failing runs> <message>
+  local s=$1 d; d=$(mktemp -d "$T/net.XXXXXX"); : > "$d/runs"
+  printf '%s\n' '#!/usr/bin/env bash' 'echo x >> "$1/runs"; n=$(wc -l < "$1/runs")' 'if (( n <= $3 )); then echo "$4" >&2; exit "$2"; fi; exit 0' > "$d/push.sh"
+  LAND_LOCK_NET_BACKOFF="0 0 0" LAND_LOCK_DIR="$d/ll" LAND_LOCK_POLL=1 bash "$s" bash "$d/push.sh" "$d" "$2" "$3" "$4" > "$d/out" 2> "$d/err"; local rc=$?
+  echo "$rc|$(wc -l < "$d/runs" | tr -d ' ')|$(grep -c 'GIVING UP' "$d/err")"
+}
+SSHM="ssh: connect to host github.com port 22: Operation timed out
+fatal: Could not read from remote repository."
+check "20 transient network failure (rc 128, 2 failures) is retried and lands" "0|3|0" "$(net_case "$subject" 128 2 "$SSHM")"
+check "20 SIGPIPE (rc 141) from the push is retried and lands" "0|2|0" "$(net_case "$subject" 141 1 "broken pipe")"
+check "20 three failures + the 4th also failing: gives up with a clear message (rc 128, 4 runs)" "128|4|1" "$(net_case "$subject" 128 9 "$SSHM")"
+check "20 guard refusal (rc 1, PUSH BLOCKED) is NOT retried" "1|1|0" "$(net_case "$subject" 1 1 "prepush-guard: PUSH BLOCKED")"
+check "20 timed-out words with rc 1 are NOT retried (strict rc)" "1|1|0" "$(net_case "$subject" 1 1 "$SSHM")"
+check "20 non-fast-forward rejection is NOT retried" "1|1|0" "$(net_case "$subject" 1 1 " ! [rejected]        HEAD -> master (non-fast-forward)
+error: failed to push some refs")"
+check "20 a rejection that ends rc 141 is vetoed, NOT retried" "141|1|0" "$(net_case "$subject" 141 1 " ! [rejected] HEAD -> master (non-fast-forward)")"
+check "20 rc 128 without a network phrase (fatal: not a repo) is NOT retried" "128|1|0" "$(net_case "$subject" 128 1 "fatal: not a git repository")"
+mut 's/(( is_net \&\& net_try < net_max ))/(( 0 ))/'
+f0=$FAILED; check "20 MUTATION no retry: the transient failure dies (RED)" "128|1|1" "$(net_case "$T/mut.sh" 128 2 "$SSHM")"; if (( FAILED == f0 )); then echo "MUTATION-RED: 20 no retry: the transient failure dies"; fi
+mut 's/net_try < net_max/1/'
+f0=$FAILED; check "20 MUTATION unbounded retry: never gives up (RED)" "0|6|0" "$(net_case "$T/mut.sh" 128 5 "$SSHM")"; if (( FAILED == f0 )); then echo "MUTATION-RED: 20 unbounded retry: never gives up"; fi
+mut 's/(( is_net )) \&\& tail [^;]*; then is_net=0; fi   # MUT:netveto/false; then :; fi/'
+f0=$FAILED; check "20 MUTATION no veto: a rejected push that ended 141 is retried (RED)" "0|2|0" "$(net_case "$T/mut.sh" 141 1 " ! [rejected] HEAD -> master (non-fast-forward)")"; if (( FAILED == f0 )); then echo "MUTATION-RED: 20 no veto: a rejected push that ended 141 is retried"; fi
+mut 's/(( rc == 128 )) \&\& tail/(( rc != 0 )) \&\& tail/'
+f0=$FAILED; check "20 MUTATION rc not strict: a rc 1 with timeout words is retried (RED)" "0|2|0" "$(net_case "$T/mut.sh" 1 1 "$SSHM")"; if (( FAILED == f0 )); then echo "MUTATION-RED: 20 rc not strict: a rc 1 with timeout words is retried"; fi
+
 if [[ $FAILED -eq 0 ]]; then echo "land-lock-selftest: ok, $CASES cases, 0 failed"; exit 0; fi
 echo "land-lock-selftest: $CASES cases, $FAILED failed"; exit 1
