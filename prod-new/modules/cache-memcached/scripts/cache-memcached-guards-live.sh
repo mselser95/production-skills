@@ -17,7 +17,7 @@ cleanup() {
 trap cleanup EXIT
 docker compose -p "$p" -f "$unit/compose.yml" up -d --wait >/dev/null
 rc=0
-timeout 100 docker run --rm --init --cpus 1 --pids-limit 100 --network "${p}_mc" \
+timeout 100 docker run --rm --init --cpus 1 --user 1000:1000 --pids-limit 100 --network "${p}_mc" \
   -v "$here/cache-memcached-guards-probe.py:/p.py:ro" "$cli" python3 -I /p.py memcached || rc=$?
 [ "$rc" = 0 ] && echo "cache-memcached-guards-live: OK" || echo "cache-memcached-guards-live: FAIL"
 exit "$rc"

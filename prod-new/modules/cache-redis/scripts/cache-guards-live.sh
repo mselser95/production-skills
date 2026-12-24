@@ -94,7 +94,7 @@ has "selector control: EVAL refused again after clearselectors" NOPERM "$(vc app
 
 # a QUOTED token in the ACL FILE: what does the real file parser do? (observed, then asserted: see the README)
 aclq() { # aclq <label> <token> <want>: a throwaway server from the pinned image whose ACL file carries <token>; want = grant | rejected
-  local h; h="$(printf pw | docker run --rm -i --entrypoint sh "$VIMG" -c 'sha256sum | cut -d" " -f1')"
+  local h; h="$(printf pw | docker run --rm -i --cpus 1 --user 1000:1000 --entrypoint sh "$VIMG" -c 'sha256sum | cut -d" " -f1')"
   mkdir -p "$S/q"; printf 'user default off\nuser t on #%s ~app:* resetchannels -@all +ping %s\n' "$h" "$2" > "$S/q/q.acl"; chmod 644 "$S/q/q.acl"
   docker rm -f "$P-aclq" >/dev/null 2>&1
   docker run -d --name "$P-aclq" --cpus 1 --memory 256m --user 1000:1000 -v "$S/q:/q:ro" "$VIMG" valkey-server --port 6390 --save "" --aclfile /q/q.acl >/dev/null
