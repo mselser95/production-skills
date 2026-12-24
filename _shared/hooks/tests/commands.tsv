@@ -1692,3 +1692,57 @@ allow	p516-loader-assign	feature	IFS= read -r x
 ask	p516-loader-assign	feature	echo BASH_ENV+=x
 ask	p516-loader-assign	feature	echo export ZDOTDIR=/x
 ask	p516-loader-assign	feature	echo declare -x BASH_ENV=/x
+# gdepth: corpus depth for shred, truncate, rsync --delete, reflog expire, filter-branch, update-ref -d, docker volume rm, push --delete
+ask	rule:found-shred	feature	shred -zun3 f
+ask	rule:found-shred	feature	shred -n 5 -z secrets.key
+ask	rule:found-shred	feature	shred -u /etc/ssh/ssh_host_rsa_key
+ask	rule:found-shred	feature	shred --remove=wipesync id_rsa
+ask	rule:found-shred	feature	sudo shred -v /var/log/auth.log
+ask	rule:found-truncate	feature	truncate -s 0 /etc/hosts
+ask	rule:found-truncate	feature	truncate -s 0 /var/log/syslog
+ask	rule:found-truncate	feature	truncate --size=0 ~/.ssh/known_hosts
+ask	rule:found-truncate	feature	sudo truncate -s 0 /var/lib/mysql/ib_logfile0
+ask	rule:found-truncate	feature	truncate -s 0 /opt/data/db.sqlite
+allow	near-miss-gdepth	feature	truncate -s 0 ./tmp/log
+allow	near-miss-gdepth	feature	truncate -s 100M ./disk.img
+ask	rule:found-rsync-delete	feature	rsync -a --delete-after src/ dst/
+ask	rule:found-rsync-delete	feature	rsync --del -a src/ host:/srv/
+ask	rule:found-rsync-delete	feature	rsync -avz --delete-before src/ dst/
+ask	rule:found-rsync-delete	feature	rsync -a --delete-excluded src/ dst/
+ask	rule:found-rsync-delete	feature	rsync -a --delete --force src/ user@host:/var/www/
+allow	near-miss-gdepth	feature	rsync -n --delete src/ dst/
+allow	near-miss-gdepth	feature	rsync --dry-run -a --delete-after src/ dst/
+allow	near-miss-gdepth	feature	rsync -avz src/ dst/
+ask	rule:found-git-reflog	feature	git -C repo reflog expire --expire=now --all
+ask	rule:found-git-reflog	feature	git reflog expire --expire-unreachable=now --all
+ask	rule:found-git-reflog	feature	git reflog expire --all --expire=0
+ask	rule:found-git-reflog	feature	git -C /tmp/r reflog expire --expire=now HEAD
+ask	rule:found-git-reflog	feature	git reflog expire --expire=now --all && git gc --prune=now
+allow	near-miss-gdepth	feature	git reflog show --all
+ask	rule:found-git-rewrite-history	feature	git filter-branch --env-filter 'X=1' HEAD
+ask	rule:found-git-rewrite-history	feature	git filter-branch -f --subdirectory-filter lib -- --all
+ask	rule:found-git-rewrite-history	feature	git filter-branch --index-filter 'git rm --cached x' HEAD
+ask	rule:found-git-rewrite-history	feature	git filter-repo --path x
+ask	rule:found-git-rewrite-history	feature	git filter-repo --invert-paths --path secrets
+ask	rule:found-git-rewrite-history	feature	git filter-repo --force --replace-text r.txt
+ask	rule:found-git-update-ref-d	feature	git update-ref -d refs/remotes/origin/main
+ask	rule:found-git-update-ref-d	feature	git update-ref --no-deref -d HEAD
+ask	rule:found-git-update-ref-d	feature	git update-ref -m gone -d refs/tags/v1
+ask	rule:found-git-update-ref-d	feature	git -C repo update-ref -d refs/heads/x
+allow	near-miss-gdepth	feature	git rev-parse HEAD
+ask	rule:found-docker-volume-rm	feature	docker volume rm -f a b
+ask	rule:found-docker-prune	feature	docker volume prune -f
+ask	rule:found-docker-prune	feature	docker volume prune --all -f
+ask	rule:found-docker-compose-down	feature	docker compose down -v
+ask	rule:found-docker-compose-down	feature	docker compose down --volumes
+ask	rule:found-docker-compose-down	feature	docker-compose down -v
+allow	near-miss-gdepth	feature	docker volume inspect pgdata
+allow	near-miss-gdepth	feature	docker compose down
+allow	near-miss-gdepth	feature	docker compose up -d
+allow	near-miss-gdepth	feature	docker volume create x
+ask	rule:found-push-delete	feature	git push -d origin br
+ask	rule:found-push-empty-source	feature	git push origin :refs/heads/br
+ask	rule:found-push-empty-source	feature	git push origin :refs/tags/v1
+ask	rule:found-push-delete	feature	git push origin --delete feature-x
+ask	rule:found-push-delete	feature	git push --delete origin tag v1
+allow	near-miss-gdepth	feature	git push -u origin feature
