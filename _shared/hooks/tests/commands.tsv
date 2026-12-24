@@ -1746,3 +1746,12 @@ ask	rule:found-push-empty-source	feature	git push origin :refs/tags/v1
 ask	rule:found-push-delete	feature	git push origin --delete feature-x
 ask	rule:found-push-delete	feature	git push --delete origin tag v1
 allow	near-miss-gdepth	feature	git push -u origin feature
+ask	rule:found-docker-compose-down	feature	docker compose -f x.yml down -v
+ask	rule:found-docker-compose-down	feature	docker compose --file=x.yml down --volumes
+ask	rule:found-docker-compose-down	feature	docker compose -p proj --env-file .env down -v
+ask	rule:found-docker-compose-down	feature	docker-compose -f a.yml -f b.yml down -v
+ask	rule:found-docker-compose-down	feature	docker compose -fx.yml down -v
+ask	rule:found-docker-compose-down	feature	docker compose --profile web --ansi never --parallel 2 --progress plain --project-directory d down -v
+allow	near-miss-gdepth	feature	docker compose -f x.yml down
+allow	near-miss-gdepth	feature	docker compose -f x.yml ps
+ask	rule:unparsed-verb	feature	docker compose --bogus-opt down -v

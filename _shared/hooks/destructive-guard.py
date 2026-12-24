@@ -1359,6 +1359,26 @@ def docker_globals(args, shield=False):
     return args[i:], None
 
 
+_COMPOSE_GLOBAL_VALUED = frozenset(("-f", "--file", "-p", "--project-name", "--project-directory", "--env-file", "--profile", "--ansi", "--parallel", "--progress"))
+_COMPOSE_GLOBAL_FLAGS = frozenset(("--compatibility", "--dry-run", "--verbose", "--no-ansi", "--all-resources", "-h", "--help", "-v", "--version", "--debug", "--log-level"))
+_COMPOSE_SUBCOMMANDS = frozenset(("down", "up", "ps", "rm", "run", "exec", "logs", "build", "pull", "push", "start", "stop", "restart", "kill", "config", "create", "events", "images", "ls", "pause", "unpause", "port", "top", "version", "watch", "cp", "convert", "scale", "wait", "attach", "stats", "publish", "alpha", "bridge"))
+
+
+def compose_globals(args, shield=False):
+    """p408v: the options between `compose` and its subcommand: (the words from the subcommand on, None) or (args, an ask reason) for an option whose width is not known (fail closed, as docker_globals does)."""
+    i = 0
+    while i < len(args) and str(args[i]).startswith("-") and args[i] != "--":
+        a = str(args[i])
+        nm = a.split("=", 1)[0]
+        if nm in _COMPOSE_GLOBAL_VALUED:
+            i += 1 if "=" in a or (shield and i + 1 < len(args) and str(args[i + 1]) in _COMPOSE_SUBCOMMANDS) else 2  # the real CLI always takes the next word; shield is the other reading
+        elif nm in _COMPOSE_GLOBAL_FLAGS or re.fullmatch(r"-[fp].+", a):  # -fx.yml: the value is attached
+            i += 1
+        else:
+            return args, R("docker compose with a global option it does not model (%s)" % a, "unparsed-verb", "unparsed", "container tool global option", a)
+    return args[i:], None
+
+
 def check_docker(args, via_xargs):
     for shield in (False, True):  # p408q: BOTH readings of a valued global option whose next word looks like a subcommand: either one flagging asks
         why = _check_docker(args, via_xargs, shield)
@@ -1402,8 +1422,15 @@ def _check_docker(args, via_xargs, shield=False):
         return R("docker %s prune" % pos[0], "found-docker-prune", "found", "docker %s prune" % pos[0], "")
     if pos[0] == "volume" and pos[1:2] in (["rm"], ["remove"]):
         return R("docker volume rm (deletes persisted data)", "found-docker-volume-rm", "found", "docker volume rm", " ".join(pos[2:5]))
-    if pos[0] == "compose" and pos[1:2] == ["down"] and ("v" in shorts or "--volumes" in longs):
-        return R("docker compose down --volumes (deletes persisted data)", "found-docker-compose-down", "found", "docker compose down --volumes", "")
+    if pos[0] == "compose":  # p408v: compose's own global options sit between `compose` and its subcommand (`compose -f x.yml down -v`); read past them
+        sargs = [str(a) for a in args]
+        cargs, bad = compose_globals(sargs[sargs.index("compose") + 1:], shield) if "compose" in sargs else (sargs, None)
+        if bad is not None:
+            return bad
+        cpos = positionals(cargs)
+        clongs, cshorts = flags_of(cargs)
+        if cpos[:1] == ["down"] and ("v" in cshorts or "--volumes" in clongs):
+            return R("docker compose down --volumes (deletes persisted data)", "found-docker-compose-down", "found", "docker compose down --volumes", "")
     if (pos[0] == "rmi" or pos[:2] in (["image", "rm"], ["image", "remove"])) and ("f" in shorts or "--force" in longs):
         return R("docker image removal with --force (images in use are removed too)", "found-docker-rmi", "found", "docker rmi -f", " ".join(pos[1:5]) or "images read from stdin")
     verb = pos[0]
