@@ -2,8 +2,8 @@
 # mongo-selftest-core.sh - hermetic: drives scripts/mongo-check.sh over a scratch copy of the real module,
 # ONE MUTATION PER RULE, each must turn exactly its rule RED; the unmutated control must be green.
 # Needs bash, python3 and coreutils only. Run it in the pinned CI image, never needs docker.
-# PARTS (CI): MONGO_SELFTEST_PART=a|b|c runs only the cases registered after its `part <x>` marker below (every case belongs to exactly one part, by construction: a case takes
-# the part current where its call stands). Unset = every case, which is what a generated repo's `make verify` runs. scripts/tests/mongo-{a,b,c}-selftest.sh (repo-side) drive
+# PARTS (CI): MONGO_SELFTEST_PART=a|b|c|d runs only the cases registered after its `part <x>` marker below (every case belongs to exactly one part, by construction: a case takes
+# the part current where its call stands). Unset = every case, which is what a generated repo's `make verify` runs. scripts/tests/mongo-{a,b,c,d}-selftest.sh (repo-side) drive
 # the parts and check that the three own every case once (MONGO_SELFTEST_OWNERS=1 with SELFTEST_COUNT_ONLY=1 lists `owner <case> <part>` for every case).
 set -uo pipefail
 shopt -u patsub_replacement 2>/dev/null || true   # bash 5.2: `&` in a ${x/pat/rep} replacement is literal, as in 3.2
@@ -38,7 +38,7 @@ add_case() { local f=$1 line=$2 out="" l ind name="" done_=0 re='^([[:space:]]*)
 # same --manifest gate) and exit before any case executes; the repo-side guard compares it with the assembled run. Unset, nothing here changes.
 CNT=${SELFTEST_COUNT_ONLY:-}
 PART=${MONGO_SELFTEST_PART:-}
-case "$PART" in ""|a|b|c) ;; *) echo "FAIL harness: MONGO_SELFTEST_PART='$PART' is not a, b or c"; exit 2 ;; esac
+case "$PART" in ""|a|b|c|d) ;; *) echo "FAIL harness: MONGO_SELFTEST_PART='$PART' is not a, b, c or d"; exit 2 ;; esac
 CURPART=a; owner=(); idx=0
 CTL_PART=a; HOOK_PART=a   # the two cases that are not a mut/keep/lint call: the control (not counted) and the count hook
 part() { CURPART=$1; }   # every case registered after this line belongs to part $1
@@ -200,6 +200,7 @@ mut QUERIES        'sub mongo/indexes/items.json "\"key\": { \"qty\": 1, \"creat
 mut CONF-PROFILER  'sub mongo/conf/mongod.conf "mode: slowOp" "mode: off"'
 mut CONF-PROFILER  'sub mongo/conf/mongod.conf "slowOpThresholdMs: 100" "slowOpThresholdMs: 5000"'
 mut TIME-LIMIT     'sub mongo/bootstrap/15-limits.js "readOperations: 30000" "readOperations: 0"'
+part d   # the second half of the check mutants (from the heredoc keeps on) and the lint fixture cases; each case builds its own scratch, so the cut is clean (split out of part a to keep it under 60 s)
 # heredocs: only a BODY is ignored. A harmless heredoc of any spelling (backslash-quoted, digit, tab-stripped delimiter), a here-string and an arithmetic shift stay green;
 # the required chmod sitting only inside a body (a decoy) is red, in each spelling
 keep 'sub mongo/bootstrap/backup.sh "set -euo pipefail" "set -euo pipefail

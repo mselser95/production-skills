@@ -176,10 +176,12 @@ scripts/tests/shard-model-selftest.sh	2
 scripts/tests/skill-audit-selftest.sh	13
 scripts/tests/sqlite-a-selftest.sh	66
 scripts/tests/sqlite-b-selftest.sh	38
-scripts/tests/mongo-a-selftest.sh	29
+# ESTIMATE (mongo-a, mongo-d; 2026-12-24): part a split in two (a: the first check mutants; d: the rest and the lint fixtures); local 16.6 s / 34.5 s of the old 57 s, CI to re-measure; a+d keep the old 29
+scripts/tests/mongo-a-selftest.sh	10
 scripts/tests/mongo-b-selftest.sh	13
 # ESTIMATE (mongo-c, new 2026-12-24): part b of the mongo core split in two at the parity matrix; local 42 s / 44 s, CI to re-measure
 scripts/tests/mongo-c-selftest.sh	14
+scripts/tests/mongo-d-selftest.sh	19
 scripts/tests/sqlite-c-selftest.sh	58
 scripts/tests/sqs-terraform-contract-selftest.sh	1
 scripts/tests/generator-symlink-selftest.sh	1

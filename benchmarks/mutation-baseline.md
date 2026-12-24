@@ -241,9 +241,10 @@ master CI evidence (per-shard results.tsv) when it does.
 | `sqlite-a-selftest.sh` | 13 |
 | `sqlite-b-selftest.sh` | 68 |
 | `sqlite-c-selftest.sh` | 56 |
-| `mongo-a-selftest.sh` | 510 |
+| `mongo-a-selftest.sh` | 85 |
 | `mongo-b-selftest.sh` | 194 |
 | `mongo-c-selftest.sh` | 264 |
+| `mongo-d-selftest.sh` | 429 |
 | `shell-diff-selftest.sh` | 7 |
 | `shell-diff-cases-selftest.sh` | 16 |
 | `guard-latency-selftest.sh` | 4 |
