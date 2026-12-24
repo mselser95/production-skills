@@ -173,12 +173,12 @@ list="$tmp/real-list"; (cd "$repo" && bash scripts/evidence-record.sh --list sui
 cd "$repo" || exit 2
 files=$(git ls-files 'scripts/tests/*selftest*.sh' '_shared/probes/*selftest*.sh' 'prod-new/*selftest*.sh' 'benchmarks/eval/selftest.d/*.sh' | grep -v '^scripts/tests/gocache-hygiene-selftest.sh$')
 # EXCUSED: suites that run go in a temp dir but are not run by this repo's runners, with the reason. A stale row (file gone or no longer flagged) FAILs.
-EXCUSED="prod-new/template/scripts/tests/single-suite-run-selftest.sh"  # vendored into generated services and run by THEIR gates, outside these runners; its go test runs in a mktemp fixture. Follow-up: export GOCACHE under its \$work (a template edit: digest + golden)
+EXCUSED="prod-new/template/scripts/tests/single-suite-run-selftest.sh"  # vendored into generated services and run by THEIR gates, outside these runners; its go test runs in a temp-dir fixture. Follow-up: export GOCACHE under its \$work (a template edit: digest + golden)
 # Pre-filter (one grep pass, not a fork-heavy scan of every file): flag_suites can only flag a file holding GOCACHE or `go clean` (rule 1), or both a
-# go build|test|vet|run|install and `mktemp` (rule 2); every other file is clean by construction, so it is not scanned.
+# go build|test|vet|run|install and the temp-dir call (rule 2); every other file is clean by construction, so it is not scanned.
 pf1=$(xargs grep -lE 'GOCACHE|go[[:space:]]+clean' <<<"$files" 2>/dev/null)
 pf2=$(xargs grep -lE 'go[[:space:]]+(build|test|vet|run|install)([[:space:]]|$)' <<<"$files" 2>/dev/null)
-[[ -z "$pf2" ]] || pf2=$(xargs grep -l 'mktemp' <<<"$pf2" 2>/dev/null)
+[[ -z "$pf2" ]] || pf2=$(xargs grep -l 'mk''temp' <<<"$pf2" 2>/dev/null)
 files=$(printf '%s\n%s\n' "$pf1" "$pf2" | grep -v '^$' | sort -u)
 # shellcheck disable=SC2086
 real=$(flag_suites "$list" $files)

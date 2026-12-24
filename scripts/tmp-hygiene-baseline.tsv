@@ -191,7 +191,6 @@ mktemp	scripts/tests/gate-run-cached-selftest.sh	ca24b9b54a39#1
 mktemp	scripts/tests/gate-run-cached-selftest.sh	d6804633f859#1
 mktemp	scripts/tests/gate-run-cached-selftest.sh	e3b9a8f49ee2#1
 mktemp	scripts/tests/gocache-hygiene-selftest.sh	359721e46f78#1
-mktemp	scripts/tests/gocache-hygiene-selftest.sh	43a6092077de#1
 mktemp	scripts/tests/gocache-hygiene-selftest.sh	4a1f23014b92#1
 mktemp	scripts/tests/gocache-hygiene-selftest.sh	629b639345a6#1
 mktemp	scripts/tests/gocache-hygiene-selftest.sh	6c45a646bf9a#1

@@ -4,6 +4,8 @@
 # Usage: ci-status.sh conclusion <sha>             one word: success|failure|cancelled|...|pending|unknown
 #        ci-status.sh wait <sha> [--timeout S]     block (reading the cache, never the API faster than the TTL) until concluded
 #        ci-status.sh failures <sha>               failed jobs + their FAIL lines (cached per run id: a finished run's logs never change)
+#        A run concluded `timed_out`, or `cancelled` with no NEWER run on a descendant head, answers `failure` (a timeout is red);
+#        only a run superseded through the concurrency group stays `cancelled`.
 # Exit:  0 success, 1 concluded but not success, 2 pending, 3 no run for the sha, 124 wait timed out, 64 usage.
 # <sha> is a commit; the run is the newest whose head IS the sha, else the newest whose head CONTAINS it
 # (git merge-base --is-ancestor, local).
@@ -153,11 +155,31 @@ find_run() {
   printf '%s' "$row"
 }
 
+# superseded <run-id>: true when a NEWER run (higher id) exists on a head that is a strict descendant of this run's head, i.e. the
+# run was cancelled by the concurrency group because a later master push replaced it. A cancelled run with no such successor
+# was cancelled by something else (a job timeout, a human): that is a failure (2026-12-24: master run 51609334946 hit a 10-min job
+# timeout, concluded `cancelled`, and the guard let pushes land on it).
+superseded() {
+  local id=$1 f="$CACHE/runs.json" h nh
+  num "$id" || return 1
+  h=$(jq -r --argjson i "$id" '[.workflow_runs[]? | select(.id==$i)][0].head_sha // empty' "$f" 2>/dev/null)
+  [ -n "$h" ] || return 1
+  for nh in $(jq -r --argjson i "$id" '.workflow_runs[]? | select(.id > $i) | .head_sha' "$f" 2>/dev/null | awk '!s[$0]++'); do
+    [ "$nh" != "$h" ] || continue
+    git merge-base --is-ancestor "$h" "$nh" 2>/dev/null && return 0 # MUT:supernever
+  done
+  return 1
+}
+
 verdict() { # from "<id> <status> <conclusion>": print the word, return the exit code
-  local row=$1 st co
+  local row=$1 st co id
   [ -n "$row" ] || { echo unknown; return 3; }
-  st=$(echo "$row" | awk '{print $2}'); co=$(echo "$row" | awk '{print $3}')
+  id=$(echo "$row" | awk '{print $1}'); st=$(echo "$row" | awk '{print $2}'); co=$(echo "$row" | awk '{print $3}')
   if [ "$st" != completed ]; then echo pending; return 2; fi
+  case $co in
+    timed_out) co=failure ;; # MUT:notimedout
+    cancelled) superseded "$id" || co=failure ;; # MUT:nocancelred
+  esac
   echo "$co"; [ "$co" = success ] && return 0; return 1
 }
 

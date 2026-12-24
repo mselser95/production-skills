@@ -92,7 +92,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `stress-suite-selftest.sh` | 15 |
 | `suite-stamp-carry-selftest.sh` | 37 |
 | `prepush-extra-inputs-replay-selftest.sh` | 24 |
-| `prepush-guard-selftest.sh` | 106 |
+| `prepush-guard-selftest.sh` | 111 |
 | `pinned-tool-lint-selftest.sh` | 206 |
 | `prepush-blind-suite-selftest.sh` | 15 |
 | `prepush-blind-property-selftest.sh` | 4 |
@@ -150,7 +150,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `card-lint-selftest.sh` | 229 |
 | `card-lint-filler-selftest.sh` | 19 |
 | `changeset-check-selftest.sh` | 58 |
-| `ci-status-selftest.sh` | 36 |
+| `ci-status-selftest.sh` | 40 |
 | `ci-verified-by-selftest.sh` | 35 |
 | `ds-gallery-selftest.sh` | 220 |
 | `ds-ui-selftest.sh` | 266 |
