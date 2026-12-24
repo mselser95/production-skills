@@ -17,7 +17,7 @@ pgc_enter || exit 2   # p225: the suite builds Go in temp trees; its cache is pr
 # output passes through unchanged, and the count is the very expression mutation-baseline.sh / run-once.sh use
 out=$(mktemp "${TMPDIR:-/tmp}/run-suite.XXXXXX") || exit 2
 t0=$SECONDS
-bash "$s" | tee "$out"; rc=${PIPESTATUS[0]}; secs=$((SECONDS - t0))
+bash "$s" </dev/null | tee "$out"; rc=${PIPESTATUS[0]}; secs=$((SECONDS - t0))
 pgc_leave
 # RUNTIME mutation evidence (p603): the suite prints one `MUTATION-RED: <name>` line per mutation case it PROVED red. Count them into a record next to the
 # stamps (<stamp dir>/mutred/<sha of suite>.rec) for `mutation-proof-check.sh --evidence`; nothing is run twice. Same stamp dir rule as suite-stamp.sh.
