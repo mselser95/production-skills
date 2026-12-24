@@ -215,7 +215,7 @@ if has '\.sh$|^benchmarks/gate-hygiene-ratchet\.tsv$' && [[ -f prod-new/template
 fi
 # ---- tmp-hygiene (2026-12-24: master 7f5ee6dc went red in `make check-fast`, gate shell-correctness = `make lint`'s last step, "FAIL" lines of the template-less temp-dir rule) ----
 # `make lint` ends with scripts/tmp-hygiene-check.py (a temp-dir call with no template, hard-coded /tmp, process substitution), a ~1 s whole-tree scan against
-# scripts/tmp-hygiene-baseline.tsv; the guard ran shellcheck and gate-hygiene but not this, so a template-less temp-dir call went through. The scan has no
+# scripts/tmp-hygiene-baseline.tsv; the guard ran the shell lint and gate-hygiene but not this, so a template-less temp-dir call went through. The scan has no
 # per-file mode (the baseline's stale-row check is global), so it runs whole, exactly as CI does, whenever any shell or its baseline/allowlist changes.
 if has '\.sh$|^\.githooks/|^scripts/tmp-hygiene-(check\.py|baseline\.tsv|allow\.tsv)$' && [[ -f scripts/tmp-hygiene-check.py ]]; then
   job tmp-hygiene 'python3 -I scripts/tmp-hygiene-check.py'
