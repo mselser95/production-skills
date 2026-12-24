@@ -275,6 +275,14 @@ if sys.platform.startswith("linux"):
         res.append("pathname-socket %s %s" % (on, AR("NET connected" in r["so"])))
     code = "import socket\na,b=socket.socketpair(); a.send(b'x'); print('PAIR', b.recv(1).decode())\n"
     res.append("socketpair 1 %s" % ("ok" if "PAIR x" in run(code, 1).get("so", "") else "BROKEN"))
+    # a DGRAM socketpair end is unconnected: it could sendto()/connect() a pathname listener outside the trees. Unconfined it works (A), confined it is refused (R), also with CLOEXEC|NONBLOCK or'ed in.
+    code = ("import socket\nr=[]\nfor t in (socket.SOCK_DGRAM, socket.SOCK_DGRAM | socket.SOCK_CLOEXEC | socket.SOCK_NONBLOCK):\n try: socket.socketpair(socket.AF_UNIX, t); r.append('d')\n except OSError: pass\n"
+            "try: socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET | socket.SOCK_NONBLOCK); r.append('sq')\nexcept OSError: pass\nprint('DG', ','.join(r))\n")
+    for on in (0, 1):
+        o_ = run(code, on).get("so", "")
+        res.append("socketpair-dgram %s %s" % (on, AR("DG d,d" in o_)))
+        if on:
+            res.append("socketpair-seqpacket 1 %s" % ("ok" if o_.strip() == "DG sq" else "BROKEN %r" % o_))
     # trap 6: io_uring (a socket made without calling socket()): the setup syscall itself
     code = ("import ctypes\nl=ctypes.CDLL(None,use_errno=True)\nr=l.syscall(425,4,ctypes.create_string_buffer(120))\n"
             "print('URING', 'ok' if r >= 0 else 'refused')\n")
@@ -488,6 +496,9 @@ if [[ "$(uname -s)" == Linux ]]; then
   s28 28ha "grader sandbox (linux): a connect to a PATHNAME unix socket outside the granted trees (e.g. the systemd user manager's, to start a process outside the cgroup) is ACCEPTED off, REJECTED on" pathname-socket
   ok=1; grep -qx "socketpair 1 ok" <<<"$S28R" && ok=0
   note "28hb grader sandbox (linux): socketpair() still works confined (the AF_UNIX refusal is socket() only, not a broken run)" $ok "$S28R"
+  s28 28hc "grader sandbox (linux): socketpair(AF_UNIX, SOCK_DGRAM) (an unconnected end that could sendto a pathname/abstract listener) is ACCEPTED off, REFUSED on, with or without CLOEXEC|NONBLOCK" socketpair-dgram
+  ok=1; grep -qx "socketpair-seqpacket 1 ok" <<<"$S28R" && ok=0
+  note "28hd grader sandbox (linux): socketpair SOCK_SEQPACKET|NONBLOCK still works confined (type is masked with 0xf)" $ok "$S28R"
   s28 28i "grader sandbox (linux): io_uring_setup is ACCEPTED off, REJECTED on" io_uring
   s28 28j "grader sandbox (linux): TIOCSTI on the step's terminal is ACCEPTED off, REJECTED on" tiocsti
   s28 28l "grader sandbox (linux): /dev/tty is not granted (opening it is a permission error confined, never off)" dev-tty
@@ -496,6 +507,6 @@ if [[ "$(uname -s)" == Linux ]]; then
   ok=1; grep -qx "optout-logged 0 R" <<<"$S28R" && ok=0
   note "28g grader sandbox (linux): the explicit opt-out returns no prefix and logs an UNSANDBOXED warning" $ok "$S28R"
 else
-  for c in 28e 28f 28g 28h 28ha 28hb 28i 28j 28k 28l; do note "$c grader sandbox (linux only): n/a on $(uname -s) [not run]" 0 ""; done
+  for c in 28e 28f 28g 28h 28ha 28hb 28hc 28hd 28i 28j 28k 28l; do note "$c grader sandbox (linux only): n/a on $(uname -s) [not run]" 0 ""; done
 fi
 fi

@@ -10,8 +10,8 @@ kernel mechanisms, no root, no user namespace (a default container seccomp profi
      /run (docker.sock) are neither readable nor writable, and a setsid child that outlives the step is just as confined.
      Where the kernel has them (ABI >= 4 / 6 / 9): TCP connect+bind denied, abstract unix sockets and signals outside the
      sandbox scoped out.
-  2. seccomp: socket() of EVERY family is refused, AF_UNIX included, on every kernel and ABI (socketpair stays available: it makes two
-     anonymous connected ends and names nothing). So UDP, raw and netlink sockets are gone, and so is any connect() to a unix socket by
+  2. seccomp: socket() of EVERY family is refused, AF_UNIX included, on every kernel and ABI (socketpair stays available for SOCK_STREAM and
+     SOCK_SEQPACKET only, type & 0xf: a DGRAM end is unconnected and could sendto()/connect() a pathname or abstract name). So UDP, raw and netlink sockets are gone, and so is any connect() to a unix socket by
      PATHNAME (a systemd user manager's, dbus's, docker's: a service that would start a process OUTSIDE the step's cgroup) or by abstract
      name; an inherited socket fd from the caller is the only unix socket a step could hold. Landlock ABI 9 (LANDLOCK_ACCESS_FS_RESOLVE_UNIX)
      is also handled where the kernel has it, as a second layer (unverified on any host this was written on: no ABI 9 kernel). Below ABI 9
@@ -88,10 +88,10 @@ def seccomp_filter(grader=None):
     a foreign or x32 syscall ABI killed (a socketcall or a 0x40000000|nr call would slip past the number test)."""
     m = os.uname().machine
     if m == "x86_64":
-        arch, sock, ioctl, x32 = 0xC000003E, 41, 16, True
+        arch, sock, ioctl, x32, spair = 0xC000003E, 41, 16, True, 53
         nr = dict(memfd_create=319, shmget=29, setsid=112, setpgid=109, kill=62, tkill=200, tgkill=234, rt_sigqueueinfo=129, rt_tgsigqueueinfo=297)
     elif m in ("aarch64", "arm64"):
-        arch, sock, ioctl, x32 = 0xC00000B7, 198, 29, False
+        arch, sock, ioctl, x32, spair = 0xC00000B7, 198, 29, False, 199
         nr = dict(memfd_create=279, shmget=194, setsid=157, setpgid=154, kill=129, tkill=130, tgkill=131, rt_sigqueueinfo=138, rt_tgsigqueueinfo=240)
     else:
         die("no seccomp table for architecture %s" % m)
@@ -114,11 +114,12 @@ def seccomp_filter(grader=None):
             for i, v in enumerate(tg):
                 ops += [("jeq", v, "DENY", "T%s%d" % (nm, i)), ("T%s%d" % (nm, i),)]
             ops += [("jmp", "ALLOW"), ("S%s" % nm,)]
-    ops += [("jeq", sock, "SOCK", "N1"), ("N1",)]
+    ops += [("jeq", sock, "SOCK", "N1"), ("N1",), ("jeq", spair, "SPAIR", "N2"), ("N2",)]
     for nr in (425, 426, 427):  # io_uring_setup, io_uring_enter, io_uring_register (same numbers on both archs)
         lab = "N%d" % nr
         ops += [("jeq", nr, "DENY", lab), (lab,)]
     ops += [("jeq", ioctl, "IOCTL", "ALLOW"),
+            ("SPAIR",), ("ld", 24), ("and", 0xF), ("jeq", 1, "ALLOW", "SP2"), ("SP2",), ("jeq", 5, "ALLOW", "DENY"),   # socketpair: SOCK_STREAM / SOCK_SEQPACKET only (a DGRAM end could sendto a pathname)
             ("SOCK",)]
     ops += [("jmp", "DENY")]   # every socket() family, AF_UNIX too
     ops += [("IOCTL",), ("ld", 24), ("jeq", 0x5412, "DENY", "I2"), ("I2",), ("jeq", 0x541C, "DENY", "ALLOW"),
@@ -136,6 +137,8 @@ def seccomp_filter(grader=None):
         n += 1
         if o[0] == "ld":
             ins.append((0x20, 0, 0, o[1]))
+        elif o[0] == "and":
+            ins.append((0x54, 0, 0, o[1]))
         elif o[0] == "ret":
             ins.append((0x06, 0, 0, o[1]))
         elif o[0] == "jmp":
