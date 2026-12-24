@@ -28,7 +28,11 @@ _ml = re.search(r"^EVAL_LINT_N := (\d+)$", open(sys.argv[1].rsplit("/.github/", 
 if not _ml:
     print("pr-workflow-graph-selftest: Makefile has no EVAL_LINT_N"); sys.exit(2)
 EVAL_LINT_LEGS = ["lint%d" % i for i in range(int(_ml.group(1)))]   # one leg per lint shard (lint.sh --shard I/N)
-EVAL_LEGS = EVAL_PARTS + EVAL_LINT_LEGS + ["extras"]
+_mb = re.search(r"^EVAL_LIB_N := (\d+)$", open(sys.argv[1].rsplit("/.github/", 1)[0] + "/Makefile").read(), re.M)
+if not _mb:
+    print("pr-workflow-graph-selftest: Makefile has no EVAL_LIB_N"); sys.exit(2)
+EVAL_LIB_LEGS = ["lib%d" % i for i in range(int(_mb.group(1)))]   # one leg per corpus-helper-selftest shard (libtests.sh --shard I/N)
+EVAL_LEGS = EVAL_PARTS + EVAL_LINT_LEGS + EVAL_LIB_LEGS + ["extras"]
 
 def trace_step(jobs):
     return [x for x in ((jobs.get("suite-inputs") or {}).get("steps") or []) if "suite-inputs-ci.sh" in str(x.get("run", ""))]
@@ -324,7 +328,7 @@ def problems(text, execute=False):
     # the eval job is a matrix over the harness's parts (S24): exactly the Makefile's EVAL_PARTS plus `extras`, each run by `make eval-leg`
     legs = ((jobs["eval"].get("strategy") or {}).get("matrix") or {}).get("leg")
     if not isinstance(legs, list) or sorted(legs) != sorted(EVAL_LEGS) or len(set(legs)) != len(legs):
-        p.append("eval: matrix.leg is %r, want exactly the Makefile EVAL_PARTS %s + one lint<I> leg per EVAL_LINT_N shard %s + extras" % (legs, EVAL_PARTS, EVAL_LINT_LEGS))
+        p.append("eval: matrix.leg is %r, want exactly the Makefile EVAL_PARTS %s + one lint<I> leg per EVAL_LINT_N shard %s + one lib<I> leg per EVAL_LIB_N shard %s + extras" % (legs, EVAL_PARTS, EVAL_LINT_LEGS, EVAL_LIB_LEGS))
     _ev = [x for x in (jobs["eval"].get("steps") or []) if "make eval-leg" in str(x.get("run", ""))]
     if len(_ev) != 1 or 'make eval-leg LEG="$LEG"' not in str(_ev[0].get("run", "")) or str((_ev[0].get("env") or {}).get("LEG")) != "${{ matrix.leg }}":
         p.append("eval: the step must run `make eval-leg LEG=\"$LEG\"` with env LEG: ${{ matrix.leg }} (no expression inside run:)")
@@ -600,6 +604,7 @@ NSH_LIST_SHORT = ", ".join(str(i) for i in range(NSH - 1))
 mutants = {
     "eval matrix misses a part (rows)": mutate(LEGS_SRC, LEGS_SRC.replace(" rows,", "", 1)),
     "eval matrix misses a lint shard leg": mutate(LEGS_SRC, LEGS_SRC.replace(" lint0,", "", 1)),
+    "eval matrix misses a lib shard leg": mutate(LEGS_SRC, LEGS_SRC.replace(" lib0,", "", 1)),
     "eval matrix misses the extras leg": mutate(LEGS_SRC, LEGS_SRC.replace(", extras", "", 1)),
     "eval matrix names a part the Makefile lacks": mutate(LEGS_SRC, LEGS_SRC.replace(", extras", ", extras, ghost", 1)),
     "eval leg ignores the matrix": mutate('make eval-leg LEG="$LEG"', "make eval-leg LEG=core"),

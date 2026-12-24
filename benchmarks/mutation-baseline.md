@@ -191,7 +191,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `mutation-evidence-readiness-selftest.sh` | 32 |
 | `crud-checkfast-parity-selftest.sh` | 13 |
 | `plan-dag-selftest.sh` | 359 |
-| `pr-workflow-graph-selftest.sh` | 131 |
+| `pr-workflow-graph-selftest.sh` | 132 |
 | `registration-parity-selftest.sh` | 293 |
 | `registry-dedupe-selftest.sh` | 15 |
 | `repo-units-selftest.sh` | 67 |
