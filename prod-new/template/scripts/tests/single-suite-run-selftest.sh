@@ -629,7 +629,8 @@ fi
 
 }
 SSR_MODE=plan; ssr_scenarios
-if declare -F ssr_wrapper_cases >/dev/null; then ssr_wrapper_cases; fi
+declare -F ssr_wrapper_cases >/dev/null || ssr_wrapper_cases() { :; }   # a wrapper defines its cases before sourcing this core; the standalone template mirror defines none
+ssr_wrapper_cases
 failures=0; ROWS=""; CASES=0; SCEN=0; SEEN=" "; SSR_SEQ=0; SSR_WSEQ=0; SSR_MODE=real
 ssr_scenarios
 for id in $SSR_IDS; do

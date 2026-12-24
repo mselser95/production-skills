@@ -7,8 +7,8 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: 590a4c5e93ae0b69b0ca843412ff89a4eaba5154cc3960e605723a57c66351d0
-short: 590a4c5e93ae
+digest: 5390af1d5cda3a6b9372cd3d457f313209dff844d7e5a45ef3b771f97215d323
+short: 5390af1d5cda
 files: 67
 per_file:
   benchmarks/load/loadgen.go: 4cf5d2a010c986c1397a000b57d5f67ec123895b1561bb858355224d64307856
@@ -65,7 +65,7 @@ per_file:
   scripts/tests/reproducible-build-check-selftest.sh: a231819a6d097f77a727c89023d8095bf73d7752084a446a8f97287069ce4509
   scripts/tests/retry-selftest.sh: be8d6ca86f42d4753d2421fe0518da79b69fb5474721fc62a806a7d0a24315a6
   scripts/tests/sbom-ordering-selftest.sh: ba2b9674da568a1a23666750cf2332042f444451bb8480059e6a26833db6fae9
-  scripts/tests/single-suite-run-selftest.sh: 865f811ad1be0c5648ef1a128cafc9761e635f1ff77f2329a6c8c7df54b64338
+  scripts/tests/single-suite-run-selftest.sh: a8cc306b21cb416040384ae2693f5961c8051393ed3ba71751fb585329d7e66c
   scripts/tests/tool-install-integrity-fitness-selftest.sh: 0d5791e2ef98c9e450c02437e2d61d6e4388ec7a42a5312f77b03abae64c7c2d
   scripts/tests/verify-attestation-selftest.sh: 4eb3493d5a96c504c245ca3aceed2163f318c9063b2b4db4a6dd4dab21b246f2
   scripts/tests/verify-image-selftest.sh: 2076a205ec8e84c8088e81fd30d4b24a21a36ffcd3b523b4c405f09781c7e6fe
