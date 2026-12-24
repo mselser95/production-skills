@@ -127,3 +127,5 @@ mktemp	scripts/tests/tmpname-symlink-selftest.sh	bdbd63949f10#1	sed pattern or t
 tmp	benchmarks/stability-run-selftest.sh	274fd5cb8164#1	fixture text of the p537 mask test (a fixture script that prints or creates mktemp-style names inside the selftest's own scratch), not a scratch path of the selftest
 tmp	benchmarks/stability-run-selftest.sh	633dea23a65d#1	fixture text of the p537 mask test (a fixture script that prints or creates mktemp-style names inside the selftest's own scratch), not a scratch path of the selftest
 tmp	benchmarks/stability-run.sh	d99ded13a777#1	comment line describing the temp-name mask (p537), not a command
+mktemp	benchmarks/stability-run-selftest.sh	e804de3210fe#1	fixture text of the p820 mktemp-suffix timing test (a fixture script that prints a mktemp-style name inside the selftest's own scratch, and its comment), not a scratch path or a mktemp call
+tmp	benchmarks/stability-run-selftest.sh	14ddc5da3f62#1	fixture text of the p820 mktemp-suffix timing test (a fixture script that prints a mktemp-style name inside the selftest's own scratch, and its comment), not a scratch path or a mktemp call
