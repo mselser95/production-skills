@@ -22,7 +22,7 @@ key() { printf '%s' "$1" | { shasum -a 256 2>/dev/null || sha256sum; } | cut -d'
 MUTF="" MUTX="" MLABEL=""
 # scenario NAME: a scratch repo (real runners, recorder with the suite list narrowed to the scratch suites), suites s1 (2 lines) and s0 (0 lines)
 scenario() {
-  C="$T/$1"; R="$C/repo"; rm -rf "$C"; mkdir -p "$R/scripts/tests" "$R/benchmarks" "$C/xdg" "$C/tmp"
+  C="$T/${SCN:-}$1"; R="$C/repo"; rm -rf "$C"; mkdir -p "$R/scripts/tests" "$R/benchmarks" "$C/xdg" "$C/tmp"
   local f
   for f in run-once.sh gate-run-cached.sh mutred-record.sh mutation-proof-check.sh; do cp "$root/scripts/$f" "$R/scripts/$f"; done
   awk '/^(SUITE_GLOBS|SUITE_TEMPLATE|SUITE_REQUIRED|CACHED_SUITES)=\(/ { match($0, /^[A-Z_]+/); n = substr($0, 1, RLENGTH); print n "=("
@@ -79,17 +79,11 @@ cases() {
   check "replay: a HIT whose entry stored no count writes NO record" "" "$(red_of $S1)"
   check "replay: and the suite is then reported missing, not proven" 1 "$(grep -c "NO-EVIDENCE-RECORD $S1" "$C/out")"
 }
-cases
 MLABEL="mutant: "
-mutant() { # label file sed-expr: one planted change; the cases must report a failure
-  local before=$fail
-  MUTF=$2 MUTX=$3 MLABEL="mutant $1: "
-  local f0=$fail; fail=0; ok0=$ok
-  cases >"$T/mut.out" 2>&1
-  local f=$fail; fail=$f0; ok=$ok0
-  if (( f > 0 )); then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL mutation $1 stayed GREEN"; fi
-  MUTF="" MUTX="" MLABEL=""; : "$before"
-}
+# perf: the control and the 12 mutants are independent (each owns its scratch dirs through SCN), so they run 4 wide as subshell jobs with per-job
+# output files; every rc is read and the output replayed in the original order. A mutant job reports only whether ANY case failed.
+JOBS_L=() JOBS_F=() JOBS_X=()
+mutant() { JOBS_L+=("$1"); JOBS_F+=("$2"); JOBS_X+=("$3"); }   # label file sed-expr: one planted change; the cases must report a failure
 mutant count-line-lost mutred-record.sh 's/\^MUTATION-RED: \[\^ \]/^MUTATION-REDX [^ ]/'
 mutant gate-mutred-line-lost run-once.sh 's/printf .gate-mutred: %s\\n. "\$(mutred_count "\$tmp")"/true/'
 mutant ci-parse-broken evidence-record.sh 's/s\/\^gate-mutred: /s\/^gate-mutredX: /'
@@ -102,5 +96,25 @@ mutant bad-mode-accepted evidence-record.sh 's/\*) echo "evidence-record: MUTATI
 mutant advisory-guard-removed evidence-record.sh 's/\[\[ "\$mode" == required \]\] \&\& return 2; echo "mutation-proof evidence: ADVISORY (skipped; /return 2; echo "mutation-proof evidence: ADVISORY (skipped; /'
 mutant step-not-run evidence-record.sh 's/^  mutation_evidence_step$/  :/'
 mutant record-not-written evidence-record.sh 's/^  record_mutred "\$t" "\$rc" "\$tl"$/  :/'
+run_job() { # idx: 0 = the control (its ok/fail and output are its own); n>0 = mutant n-1
+  local i=$1
+  ( SCN="j$i."; ok=0 fail=0
+    if (( i > 0 )); then MUTF=${JOBS_F[i-1]} MUTX=${JOBS_X[i-1]} MLABEL="mutant ${JOBS_L[i-1]}: "; cases >"$T/job$i.out" 2>&1
+    else cases >"$T/job$i.out" 2>&1; fi
+    echo "$ok $fail" >"$T/job$i.res" ) 
+  echo $? >"$T/job$i.rc"
+}
+n=${#JOBS_L[@]}; i=0
+while (( i <= n )); do
+  pids=()
+  for (( k = 0; k < 4 && i <= n; k++, i++ )); do run_job "$i" & pids+=($!); done
+  wait "${pids[@]}"
+done
+for (( i = 0; i <= n; i++ )); do
+  if [[ "$(cat "$T/job$i.rc" 2>/dev/null)" != 0 || ! -s "$T/job$i.res" ]]; then fail=$((fail+1)); echo "FAIL job $i did not complete"; continue; fi
+  read -r jok jfail <"$T/job$i.res"
+  if (( i == 0 )); then cat "$T/job0.out"; ok=$((ok+jok)); fail=$((fail+jfail))
+  elif (( jfail > 0 )); then ok=$((ok+1)); else fail=$((fail+1)); echo "FAIL mutation ${JOBS_L[i-1]} stayed GREEN"; fi
+done
 echo "mutred-ci-evidence-selftest: $ok ok, $fail failed"
 exit $(( fail > 0 ))
