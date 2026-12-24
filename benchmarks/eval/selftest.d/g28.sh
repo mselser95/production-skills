@@ -4,7 +4,7 @@
 if own g28; then
 # ---- 28: the grader sandbox (lib/grader_sandbox.py), one case per trap: ACCEPTED with the sandbox off (the control: proves the trap is not vacuous),
 # REJECTED with it on. macOS runs seatbelt, Linux runs Landlock+seccomp (lib/landlock_exec.py); the setsid-escape, fixture-rewrite and write-outside traps
-# are the same on both. Both platforms: no network (28m), a per-process memory cap (28n, Linux only; macOS cannot enforce one), a process-count bound, a group kill on timeout and memfd refusal (28s-28y, Linux only; aggregate memory is NOT enforced). macOS: no delegation to system services (28p-28r). Linux-only: fail-closed when the mechanism cannot load, a logged opt-out.
+# are the same on both. Both platforms: no network (28m), a per-process memory cap (28n, Linux only; macOS cannot enforce one), a process-count bound, a group kill on timeout and memfd refusal (28s-28y, Linux only), and AGGREGATE memory/tasks through a delegated cgroup v2 where the host has one (28za-28zc), else the logged fallback (28zd). macOS: no delegation to system services (28p-28r). Linux-only: fail-closed when the mechanism cannot load, a logged opt-out.
 S28="$tmp/s28"; mkdir -p "$S28"
 cat >"$S28/drive.py" <<'PY'
 import os, subprocess, sys, tempfile, time, socket, shutil
@@ -319,9 +319,72 @@ if sys.platform.startswith("linux"):
     err = subprocess.run([sys.executable, "-I", "-B", "-c", "import sys;sys.path.insert(0,%r);import grader_sandbox as g,os;os.environ['X']='0';print(g.sandbox_prefix('/nonexistent','/nonexistent','X',{}))" % LIB],
                          capture_output=True, text=True)
     res.append("optout-logged 0 %s" % ("R" if "UNSANDBOXED" in err.stderr and err.stdout.strip() == "None" else "A"))
+    # trap 9: AGGREGATE memory and task count through a delegated cgroup v2 (lib/grader_sandbox.py cgroup_parent, landlock_exec.py --cgroup-parent). cg-mode says which
+    # world this host is: "delegated" (the cases below run, A off / R on) or "none <reason>" (the shell part SKIPS with the reason, and FAILS under CI=true: CI must run it).
+    par = gs.cgroup_parent()
+    res.append("cg-mode %s" % ("delegated" if par else "none " + str(gs._cg.get("why"))))
+    if par:
+        # four children of 200 MiB each, touched, all alive together = 800 MiB, each far under the per-process RLIMIT_AS (1 GiB) but over the step's 384 MiB memory.max.
+        # Off: all four finish (DONE 4). On: the kernel OOM-kills the whole step cgroup (memory.oom.group), the marker never prints.
+        os.environ["EVAL_GRADER_MAX_AS_MB"] = "1024"; os.environ["EVAL_GRADER_CG_MEM_MB"] = "384"
+        code = ("import os,time\nD=os.environ['G28_WD']\nkids=[]\nfor i in range(4):\n p=os.fork()\n if p==0:\n  x=bytearray(200<<20)\n  for j in range(0,len(x),4096): x[j]=1\n"
+                "  open(os.path.join(D,'r%d'%i),'w').close()\n  t=time.time()\n  while len([f for f in os.listdir(D) if f[0]=='r'])<4 and time.time()-t<20: time.sleep(0.05)\n"
+                "  open(os.path.join(D,'d%d'%i),'w').close()\n  os._exit(0)\n kids.append(p)\nfor p in kids: os.waitpid(p,0)\nprint('DONE', len([f for f in os.listdir(D) if f[0]=='d']))\n")
+        for on in (0, 1):
+            r = run(code, on)
+            res.append("agg-mem %s %s" % (on, AR("DONE 4" in r.get("so", ""))))
+        code = "x=bytearray(64<<20)\nfor j in range(0,len(x),4096): x[j]=1\nprint('DONE 1')\n"   # liveness: one worker well under the cap still runs
+        res.append("agg-mem-ok 1 %s" % ("ok" if "DONE 1" in run(code, 1).get("so", "") else "BROKEN"))
+        del os.environ["EVAL_GRADER_MAX_AS_MB"], os.environ["EVAL_GRADER_CG_MEM_MB"]
+        os.environ["EVAL_GRADER_CG_PIDS"] = "20"   # pids.max 20: forking 100 sleepers fails confined (RLIMIT_NPROC is far above, so this is the cgroup)
+        code = ("import os,time\nok=0\nfor i in range(100):\n try:\n  p=os.fork()\n except OSError:\n  continue\n if p==0:\n  time.sleep(1.5); os._exit(0)\n ok+=1\nprint('FORKED', ok)\n")
+        for on in (0, 1):
+            r = run(code, on)
+            res.append("agg-pids %s %s" % (on, AR("FORKED 100" in r.get("so", ""))))
+        del os.environ["EVAL_GRADER_CG_PIDS"]
+        # cleanup: a step's cgroup exists while it runs, and kill_step leaves neither it nor a process behind
+        pre, e, wd = prep(1)
+        pp = subprocess.Popen(pre + ["python3", "-I", "-B", "-c", "import os,time\nfor i in range(3):\n if os.fork()==0:\n  time.sleep(60)\ntime.sleep(60)\n"], cwd=wd, env=e, start_new_session=True,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(1.0)
+        cgd = os.path.join(par, "s%d" % pp.pid)
+        npr = len(open(os.path.join(cgd, "cgroup.procs")).read().split()) if os.path.isdir(cgd) else -1
+        gs.kill_step(pp, grace=0.2)
+        res.append("cg-cleanup 1 %s" % ("ok" if npr == 4 and not os.path.exists(cgd) else "BROKEN npr=%d gone=%s" % (npr, not os.path.exists(cgd))))
+    # the fallback: no cgroup v2 at the (test) root -> the step's limits are the existing ones, no --cgroup-parent, and exactly ONE line says aggregate memory is not enforced
+    nocg = tempfile.mkdtemp(prefix="nocg.", dir=BASE)
+    for n_ in ("w", "s1", "s2"):
+        os.mkdir(os.path.join(nocg, n_))
+    fb = ("import sys,os;sys.path.insert(0,%r);import grader_sandbox as g;a=g.sandbox_prefix(%r,%r,'EVAL_G28_NOCG',{});b=g.sandbox_prefix(%r,%r,'EVAL_G28_NOCG',{})\n"
+          "print(a if a=='fail' else ' '.join(a[0]))\nprint(b if b=='fail' else ' '.join(b[0]))\n" % (LIB, nocg + "/s1", nocg + "/w", nocg + "/s2", nocg + "/w"))
+    fe = {k: v for k, v in os.environ.items() if k != "EVAL_GRADER_CGROUP"}; fe["EVAL_GRADER_CGROUP_ROOT"] = nocg
+    fr = subprocess.run([sys.executable, "-I", "-B", "-c", fb], capture_output=True, text=True, env=fe)
+    lines = [l for l in fr.stdout.splitlines() if l]
+    okfb = (fr.returncode == 0 and len(lines) == 2 and all("--max-as" in l and "--max-nproc" in l and "--cgroup-parent" not in l and l != "fail" for l in lines)
+            and fr.stderr.count("aggregate memory is NOT enforced") == 1)
+    res.append("cg-fallback 1 %s" % ("ok" if okfb else "BROKEN rc=%s lines=%d logged=%d" % (fr.returncode, len(lines), fr.stderr.count("aggregate memory is NOT enforced"))))
 print("\n".join(res))
 PY
-S28R="$(python3 -I -B "$S28/drive.py" "$here/lib" "$S28" 2>"$S28/drive.err")"; S28RC=$?
+S28DRV=(python3 -I -B "$S28/drive.py" "$here/lib" "$S28")
+# CI (GitHub's ubuntu runner): no cgroup is delegated to the job's user, but sudo is passwordless: make ONE delegated subtree for the driver, the way systemd does for
+# user@UID.service (chown'ed to the user, memory+pids enabled, the driver started inside a leaf of it), so the delegated path is RUN, not skipped. Where a delegation
+# exists already, or sudo does not work, nothing is done: 28za then runs (natural delegation) or FAILS under CI=true (below).
+if [[ "$(uname -s)" == Linux && "${CI:-}" == true ]] && ! python3 -I -B -c 'import sys;sys.path.insert(0,sys.argv[1]);import grader_sandbox as g;sys.exit(0 if g.cgroup_parent() else 1)' "$here/lib" 2>/dev/null && sudo -n true 2>/dev/null; then
+  cat >"$S28/deleg.sh" <<'SH'
+cg=/sys/fs/cgroup/$1; u=$2; g=$3; shift 3
+echo "+memory +pids" >/sys/fs/cgroup/cgroup.subtree_control 2>/dev/null
+mkdir "$cg" "$cg/leaf" || exit 97
+chown -R "$u:$g" "$cg"
+echo $$ >"$cg/leaf/cgroup.procs" || { rmdir "$cg/leaf" "$cg"; exit 97; }
+setpriv --reuid="$u" --regid="$g" --clear-groups "$@"
+rc=$?
+echo $$ >/sys/fs/cgroup/cgroup.procs
+find "$cg" -depth -type d -exec rmdir {} + 2>/dev/null
+exit $rc
+SH
+  S28DRV=(sudo -n env "PATH=$PATH" sh "$S28/deleg.sh" "evalg28-$$" "$(id -u)" "$(id -g)" "${S28DRV[@]}")
+fi
+S28R="$("${S28DRV[@]}" 2>"$S28/drive.err")"; S28RC=$?
 s28() { # <id> <what> <name> [<name> ...]: every named probe must read A with the sandbox off (0) and R with it on (1)
   local id="$1" what="$2" n bad=""; shift 2
   [[ "$S28RC" == 0 ]] || bad="driver rc=$S28RC: $(tail -c 300 "$S28/drive.err")"
@@ -360,6 +423,20 @@ if [[ "$(uname -s)" == Linux ]]; then
   s28 28w "grader sandbox (linux): memfd_create is ACCEPTED off, REFUSED on" memfd
   s28 28x "grader sandbox (linux): setsid and setpgid in a forked child are ACCEPTED off, REFUSED on (no descendant leaves the group killpg reaches)" setsid-deny
   s28 28y "grader sandbox (linux): on a kernel without Landlock signal scoping (as ABI 5) the step cannot signal its caller, the caller's group or -1 (kill, killpg, tkill, tgkill, rt_sigqueueinfo, pidfd_send_signal)" sig-grader
+  # aggregate memory / tasks: the delegated-cgroup path (A off, R on), or the fallback every host takes without one. CI=true: the delegated path must RUN (a skip is a FAIL).
+  if grep -qx "cg-mode delegated" <<<"$S28R"; then
+    s28 28za "grader sandbox (linux, delegated cgroup v2): four 200 MiB children, each under RLIMIT_AS but 800 MiB together over the step's memory.max, finish ACCEPTED off, are OOM-killed as one REJECTED on; forking 100 children under pids.max 20 is ACCEPTED off, REJECTED on" agg-mem agg-pids
+    ok=1; grep -qx "agg-mem-ok 1 ok" <<<"$S28R" && ok=0
+    note "28zb grader sandbox (linux, delegated cgroup v2): a worker well under memory.max still runs (the cap is not just a broken run)" $ok "$S28R"
+    ok=1; grep -qx "cg-cleanup 1 ok" <<<"$S28R" && ok=0
+    note "28zc grader sandbox (linux, delegated cgroup v2): the step's cgroup holds the step and its children while it runs, and kill_step leaves no cgroup and no process behind" $ok "$S28R"
+  elif [[ "${CI:-}" == true ]]; then
+    note "28za grader sandbox (linux): CI=true and no delegated cgroup v2 could be made or found ($(grep '^cg-mode ' <<<"$S28R")): the aggregate-memory path must RUN in CI, it is not skippable" 1 "$S28R"
+  else
+    echo "  note  28za-28zc: aggregate-memory cases SKIPPED here, $(grep '^cg-mode ' <<<"$S28R" | sed 's/^cg-mode none //'): the fallback (28zd) ran instead; with CI=true this FAILS, and CI makes a delegated subtree through sudo"
+  fi
+  ok=1; grep -qx "cg-fallback 1 ok" <<<"$S28R" && ok=0
+  note "28zd grader sandbox (linux): with no cgroup v2 the existing RLIMIT_AS/RLIMIT_NPROC args are kept, no --cgroup-parent is added, and exactly ONE line says aggregate memory is not enforced" $ok "$S28R"
 else
   if [[ "${CI:-}" == true ]]; then
     note "28n grader sandbox: the memory cap is not enforceable on $(uname -s) and CI=true: CI must be a platform that enforces it (Linux)" 1 "no RLIMIT_AS on $(uname -s)"

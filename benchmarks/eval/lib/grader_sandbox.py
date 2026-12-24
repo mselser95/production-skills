@@ -15,8 +15,15 @@ unprivileged (no root, no user namespace: a default container refuses those). Sa
 outlives the step, a rewrite of the fixture, a write outside the scratch; both give the step no network of its own (macOS: `--no-network`: `(deny network*)`, default-deny mach-lookup, lsopen and open/osascript exec denied; Linux: seccomp + Landlock).
 MEMORY AND PROCESS BOUNDS (Linux, lib/landlock_exec.py): RLIMIT_AS PER PROCESS (MAX_AS_MB, default 8192, env EVAL_GRADER_MAX_AS_MB; each forked child may map
 that much) and RLIMIT_NPROC = this uid's task count at the grader's first sandbox_prefix call + MAX_PROCS (default 2048, env EVAL_GRADER_MAX_PROCS; PER UID, not per step). So the worst case is about
-MAX_PROCS x MAX_AS_MB of address space; AGGREGATE memory is NOT enforced in userspace (a cgroup v2 memory.max on the step is the follow-up, needs a delegated
-hierarchy). The step stays in the process group the grader started; every grader stops a step through kill_step / run_step below (killpg on the group).
+MAX_PROCS x MAX_AS_MB of address space. AGGREGATE memory (what the step's processes together hold) is enforced ONLY where this process has a writable, DELEGATED cgroup v2
+subtree (a systemd user session: user@UID.service, `systemd-run --user --scope -p Delegate=yes`; a root-delegated subtree; NOT a default container, whose /sys/fs/cgroup is
+read-only, and NOT macOS): there every step gets its own child cgroup, made by landlock_exec.py before it confines itself, with memory.max = CG_MEM_MB (default 4096, env
+EVAL_GRADER_CG_MEM_MB; a cold `go test` of the largest corpus fixture peaks at 330 MiB RSS, so this is ~12x one tool), memory.swap.max = 0, memory.oom.group = 1 (an OOM kills
+the WHOLE step, not one worker, so a grader sees a dead step, never a half-alive one) and pids.max = CG_PIDS (default 1024, env EVAL_GRADER_CG_PIDS; 13 concurrent go builds
+measured ~410 tasks for the whole uid). kill_step / run_step write cgroup.kill (kernel 5.14; else SIGKILL every pid of cgroup.procs) and rmdir it; an atexit hook reaps what is
+left. EVAL_GRADER_CGROUP=0 turns it off, EVAL_GRADER_CGROUP_ROOT (default /sys/fs/cgroup) is a test hook. WITHOUT a delegated cgroup nothing above applies and the existing limits
+are unchanged: ONE stderr line per process says "aggregate memory is NOT enforced on this host" with the reason (never silent). No userspace supervisor, ever (tried, removed after
+4 review rounds). The step stays in the process group the grader started; every grader stops a step through kill_step / run_step below (killpg on the group).
 macOS CANNOT: setrlimit(RLIMIT_AS/RLIMIT_DATA) fails EINVAL there (measured on 27.3: 'current limit exceeds maximum limit', even soft=hard=1GiB,
 and RLIMIT_RSS is not enforced), so macOS runs UNCAPPED and says so with a WARNING on stderr once per process. Used by prod-ops (EVAL_OPS_SANDBOX) and prod-implement (EVAL_IMPL_SANDBOX).
 """
@@ -26,6 +33,10 @@ LIB = os.path.dirname(os.path.abspath(__file__))
 # address-space cap of the step, MiB: the largest real grader step (go build/test, pytest) peaks far below; Go reserves virtual space, hence AS not RSS
 MAX_AS_MB = 8192
 _warned = []
+CG_MEM_MB = 4096
+CG_PIDS = 1024
+CG_ROOT = "/sys/fs/cgroup"
+_cg = {}   # "parent": the grader's own cgroup dir (or None), "why": the reason when None
 
 
 def max_as_bytes():
@@ -64,6 +75,123 @@ def nproc_limit():
     if not _nproc_base:
         _nproc_base.append(uid_tasks())
     return _nproc_base[0] + max_procs()
+
+
+def _intenv(name, default):
+    v = os.environ.get(name)
+    return int(v) if v and v.isdigit() and int(v) > 0 else default
+
+
+def _cgw(path, val):
+    with open(path, "w") as f:
+        f.write(val)
+
+
+def _cg_find(root):
+    """(parent_dir, None) or (None, reason): a cgroup v2 dir this process may create children in, with memory+pids delegated to them. Walks from the top-most WRITABLE
+    ancestor of our own cgroup down to it (the delegation point is usually above us: user@UID.service) and takes the first dir with no process of its own (the
+    no-internal-process rule) that can hand memory and pids to children."""
+    try:
+        own = [l.split("::", 1)[1].strip() for l in open("/proc/self/cgroup") if l.startswith("0::")][0]
+    except (OSError, IndexError):
+        return None, "no cgroup v2 (/proc/self/cgroup has no 0:: line)"
+    if not os.path.exists(os.path.join(root, "cgroup.controllers")):
+        return None, "no cgroup v2 mounted at %s" % root
+    parts = [x for x in own.split("/") if x]
+    chain = [os.path.join(root, *parts[:i]) for i in range(len(parts) + 1)]   # root ... own
+    wr = [c for c in chain if os.access(c, os.W_OK) and os.access(os.path.join(c, "cgroup.procs"), os.W_OK)]
+    if not wr:
+        return None, "no delegated cgroup: %s is not writable by uid %d" % (chain[-1], os.getuid())
+    why = "no writable cgroup can delegate memory and pids"
+    for c in wr:
+        try:
+            have = open(os.path.join(c, "cgroup.controllers")).read().split()
+            if not {"memory", "pids"} <= set(have):
+                why = "the memory/pids controllers are not delegated to %s (has: %s)" % (c, " ".join(have))
+                continue
+            sub = open(os.path.join(c, "cgroup.subtree_control")).read().split()
+            if not {"memory", "pids"} <= set(sub):
+                _cgw(os.path.join(c, "cgroup.subtree_control"), "+memory +pids")
+            for e in os.listdir(c):   # a grader that died leaves its dir: reap the dead ones
+                if e.startswith("eval-grader-") and e[12:].isdigit() and not os.path.exists("/proc/" + e[12:]):
+                    _cg_reap(os.path.join(c, e), all_children=True)
+            par = os.path.join(c, "eval-grader-%d" % os.getpid())
+            os.mkdir(par)
+            try:
+                _cgw(os.path.join(par, "cgroup.subtree_control"), "+memory +pids")
+            except OSError:
+                os.rmdir(par)
+                raise
+            return par, None
+        except OSError as e:
+            why = "%s: %s" % (c, e.strerror or e)
+    return None, why
+
+
+def _cg_reap(path, all_children=False, keep=False):
+    """kill every process of the cgroup `path` (cgroup.kill, else SIGKILL of cgroup.procs), wait until it is empty, rmdir it; all_children: do it for each child dir first, then for path itself (keep: not for path itself)"""
+    import signal, time
+    if all_children:
+        try:
+            for e in os.listdir(path):
+                if os.path.isdir(os.path.join(path, e)):
+                    _cg_reap(os.path.join(path, e))
+        except OSError:
+            pass
+        if keep:
+            return
+    for _ in range(100):
+        try:
+            _cgw(os.path.join(path, "cgroup.kill"), "1")
+        except OSError:
+            try:
+                for pid in open(os.path.join(path, "cgroup.procs")).read().split():
+                    try:
+                        os.kill(int(pid), signal.SIGKILL)
+                    except OSError:
+                        pass
+            except OSError:
+                return
+        try:
+            os.rmdir(path)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            time.sleep(0.02)
+
+
+def _cg_atexit():
+    p = _cg.get("parent")
+    if p:
+        _cg_reap(p, all_children=True)
+
+
+def _cg_step(p):
+    """reap the cgroup of the step Popen `p` (its argv carries --cgroup-parent; landlock_exec names the child s<pid>, and the step IS that pid)"""
+    a = getattr(p, "args", None)
+    if isinstance(a, (list, tuple)) and "--cgroup-parent" in a:
+        _cg_reap(os.path.join(a[a.index("--cgroup-parent") + 1], "s%d" % p.pid))
+
+
+def cgroup_parent():
+    """the delegated cgroup dir this process creates its steps' cgroups in, or None. Decided ONCE per process; when None, ONE stderr line says aggregate memory is not enforced."""
+    if "parent" not in _cg:
+        root = os.environ.get("EVAL_GRADER_CGROUP_ROOT") or CG_ROOT
+        if not sys.platform.startswith("linux"):
+            par, why = None, "not Linux"
+        elif os.environ.get("EVAL_GRADER_CGROUP") == "0":
+            par, why = None, "EVAL_GRADER_CGROUP=0"
+        else:
+            par, why = _cg_find(root)
+        _cg["parent"], _cg["why"] = par, why
+        if par:
+            import atexit
+            atexit.register(_cg_atexit)
+        else:
+            sys.stderr.write("grader_sandbox: aggregate memory is NOT enforced on this host (%s): only the per-process RLIMIT_AS (%d MiB) and RLIMIT_NPROC bounds apply\n"
+                             % (why, max_as_bytes() >> 20))
+    return _cg["parent"]
 
 
 def sandbox_python():
@@ -120,8 +248,22 @@ def _linux_prefix(d, wd, env_var, env, allow_read, deny_read, protect, tag):
         args += ["--ro", p]
     for p in list(deny_read) + list(protect):
         args += ["--deny", p]
+    par = cgroup_parent()
+    cg = ["--cgroup-parent", par, "--cg-mem", str(_intenv("EVAL_GRADER_CG_MEM_MB", CG_MEM_MB) << 20), "--cg-pids", str(_intenv("EVAL_GRADER_CG_PIDS", CG_PIDS))] if par else []
+    if cg:
+        r = subprocess.run(args + cg + ["--", py, "-I", "-B", "-c", "pass"], env=env, capture_output=True)
+        _cg_reap(par, all_children=True, keep=True)
+        if r.returncode:   # the cgroup is unusable after all (limits refused): the SAME existing limits, and the one line
+            _cg["parent"] = None
+            sys.stderr.write("grader_sandbox: aggregate memory is NOT enforced on this host (the step could not enter its cgroup: %s): only the per-process RLIMIT_AS (%d MiB) and RLIMIT_NPROC bounds apply\n"
+                             % ((r.stderr or b"").decode(errors="replace").strip()[-200:], max_as_bytes() >> 20))
+            cg = []
+        else:
+            args += cg
     args.append("--")
     r = subprocess.run(args + [py, "-I", "-B", "-c", "pass"], env=env, capture_output=True)
+    if cg:
+        _cg_reap(par, all_children=True, keep=True)
     if r.returncode:
         sys.stderr.write("grader_sandbox: the Linux sandbox is unavailable, the step will NOT run (fail closed; %s=0 is the explicit opt-out): %s\n"
                          % (env_var, (r.stderr or b"").decode(errors="replace").strip()[-300:]))
@@ -148,6 +290,7 @@ def kill_step(p, grace=2.0):
     except OSError:
         pass
     p.wait()
+    _cg_step(p)
 
 
 def run_step(cmd, timeout, **kw):
@@ -166,4 +309,5 @@ def run_step(cmd, timeout, **kw):
         os.killpg(p.pid, signal.SIGKILL)   # leftovers of a step that exited on its own
     except OSError:
         pass
+    _cg_step(p)
     return subprocess.CompletedProcess(cmd, p.returncode, out, err)

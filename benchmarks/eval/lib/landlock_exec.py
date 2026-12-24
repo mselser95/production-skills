@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""landlock_exec.py [--max-as BYTES] [--max-nproc LIMIT] [--rw P]... [--ro P]... [--deny P]... -- CMD [ARG]...
+"""landlock_exec.py [--max-as BYTES] [--max-nproc LIMIT] [--cgroup-parent DIR --cg-mem BYTES --cg-pids N] [--rw P]... [--ro P]... [--deny P]... -- CMD [ARG]...
 
 The Linux counterpart of lib/seatbelt.py: confine THIS process (then exec CMD, which inherits it) with two unprivileged
 kernel mechanisms, no root, no user namespace (a default container seccomp profile refuses those; Landlock it allows):
@@ -19,12 +19,17 @@ kernel mechanisms, no root, no user namespace (a default container seccomp profi
      --max-nproc LIMIT: RLIMIT_NPROC = LIMIT, an ABSOLUTE count the caller computed once (lib/grader_sandbox.py: this uid's tasks at the grader's start + a
      headroom). It is PER UID, not per step: it counts, and can make fail, any other process of the same user, and it is not enforced for root or
      CAP_SYS_RESOURCE.
+     --cgroup-parent DIR --cg-mem BYTES --cg-pids N (Linux, only where the caller found a DELEGATED cgroup v2 dir DIR it may write, with memory+pids enabled for its children;
+     lib/grader_sandbox.py decides and probes it): BEFORE any confinement this process makes DIR/s<pid>, sets memory.max = BYTES, memory.swap.max = 0, memory.oom.group = 1,
+     pids.max = N, and moves itself into it, so the step and EVERY descendant are in it from exec (a process cannot leave: after Landlock /sys/fs/cgroup is not writable).
+     The caller ends it with cgroup.kill (kernel 5.14) or SIGKILL of cgroup.procs, then rmdir (grader_sandbox.kill_step / run_step / atexit). Any failure here exits 2 (the caller
+     then runs WITHOUT the cgroup and says so). The cgroup limits are the AGGREGATE bound; the two rlimits below stay in force regardless.
      WHAT IS BOUNDED: one process's address space, and the number of new processes and threads, so the worst case is about headroom x BYTES of ADDRESS
-     SPACE (virtual, not resident). WHAT IS NOT: AGGREGATE memory. Forked children that each stay under --max-as can together use more RAM than
-     BYTES, up to the host's; nothing here sums them (a userspace supervisor was tried and removed: it cannot be made sound). The robust bound
-     is a cgroup v2 `memory.max` (+ `memory.swap.max=0`, `pids.max`) on the step, which needs a delegated hierarchy: a follow-up for the CI
-     runner, where it has NOT been measured. memfd_create, memfd_secret and shmget are refused (anonymous memory with no file behind it). File data
-     written to a tmpfs the step may write (its --rw dirs) is not counted either.
+     SPACE (virtual, not resident). WITH --cgroup-parent the step's TOTAL memory (resident, page cache and kernel memory it causes, swap excluded and refused) and task count are
+     bounded too. WHAT IS NOT, WITHOUT it (a default container, macOS never gets here, a host with no delegation): AGGREGATE memory. Forked children that each stay under --max-as can
+     together use more RAM than BYTES, up to the host's; nothing here sums them (a userspace supervisor was tried and removed: it cannot be made sound). The caller logs ONE line
+     saying so. memfd_create, memfd_secret and shmget are refused (anonymous memory with no file behind it). File data
+     written to a tmpfs the step may write (its --rw dirs) is counted by the cgroup (shmem) where there is one, and not otherwise.
      The step is NOT moved to a session of its own: it stays in the process group its caller started, and setsid / setpgid are refused (seccomp), so the
      caller's killpg on a timeout (lib/grader_sandbox.py kill_step) reaches the step and EVERY descendant. A process that was already in another group
      before it was forked into the step is not covered; none of the graders' toolchains (python, bash non-interactive, git with auto-maintenance off, go:
@@ -145,6 +150,30 @@ def seccomp_filter(allow_unix, grader=None):
         die("seccomp filter refused: errno %d" % ctypes.get_errno())
 
 
+def enter_cgroup(parent, mem, pids):
+    """make parent/s<pid> with the aggregate limits and move THIS process into it (before Landlock: afterwards cgroupfs is not writable). Exit 2 on any failure."""
+    if mem <= 0 or pids <= 0:
+        die("--cgroup-parent needs --cg-mem and --cg-pids")
+    cg = os.path.join(parent, "s%d" % os.getpid())
+
+    def w(name, val, must=True):
+        try:
+            with open(os.path.join(cg, name), "w") as f:
+                f.write(val)
+        except OSError as e:
+            if must or e.errno not in (2, 22):   # a knob this kernel lacks (ENOENT) is fine only where it is optional
+                die("cgroup %s: %s=%s: %s" % (cg, name, val, e))
+    try:
+        os.mkdir(cg)
+    except OSError as e:
+        die("cannot create the step's cgroup %s: %s" % (cg, e))
+    w("memory.max", str(mem))
+    w("memory.swap.max", "0", must=False)   # absent where swap accounting is off: then there is no swap to bound
+    w("memory.oom.group", "1")
+    w("pids.max", str(pids))
+    w("cgroup.procs", str(os.getpid()))
+
+
 def main(argv):
     if "--" not in argv:
         die("usage: landlock_exec.py [--rw P]... [--ro P]... [--deny P]... -- CMD...")
@@ -153,6 +182,7 @@ def main(argv):
     if not cmd:
         die("no command")
     rw, ro, deny, maxabi, maxas, maxprocs = [], [], [], 99, 0, 0
+    cgparent, cgmem, cgpids = None, 0, 0
     while opts:
         k = opts.pop(0)
         if k == "--max-abi" and opts:  # test hook, can only make the sandbox STRICTER: behave as a kernel of that Landlock ABI
@@ -161,12 +191,23 @@ def main(argv):
         if k == "--max-nproc" and opts:
             maxprocs = int(opts.pop(0))
             continue
+        if k == "--cgroup-parent" and opts:
+            cgparent = opts.pop(0)
+            continue
+        if k == "--cg-mem" and opts:
+            cgmem = int(opts.pop(0))
+            continue
+        if k == "--cg-pids" and opts:
+            cgpids = int(opts.pop(0))
+            continue
         if k == "--max-as" and opts:
             maxas = int(opts.pop(0))
             continue
         if k not in ("--rw", "--ro", "--deny") or not opts:
             die("bad option %r" % k)
         {"--rw": rw, "--ro": ro, "--deny": deny}[k].append(os.path.realpath(opts.pop(0)))
+    if cgparent:
+        enter_cgroup(cgparent, cgmem, cgpids)
     abi = sc(444, None, 0, 1)  # landlock_create_ruleset(NULL, 0, VERSION)
     if abi < 3:
         die("Landlock ABI >= 3 (kernel 6.2) is required, this kernel reports %d (errno %d): the sandbox is unavailable" % (abi, -abi if abi < 0 else 0))
