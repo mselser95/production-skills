@@ -59,13 +59,21 @@ sigrun() {
   local s2; s2=$(ls -A "$d" | wc -l | tr -d ' '); kill -"$sig" "$p" 2>/dev/null; wait "$p" 2>/dev/null; local r=$?
   echo "$s2 $r $(ls -A "$d" | wc -l | tr -d ' ')"; rm -rf "$d"
 }
-res=$(sigrun HUP "$vd")
+# perf: the HUP run, the 5 INT runs and the HUP mutant are independent (each owns a private scratch dir and its own child), so they run side by side as background
+# jobs with a result file each; every rc is read, and the verdicts are judged in the original order. They all finish before the next case rewrites $nogit/git.
+mkdir -p "$tmp/mut" "$tmp/sigres"; sed 's/signal.SIGTERM, signal.SIGHUP, signal.SIGINT/signal.SIGTERM, signal.SIGINT/' "$vd" > "$tmp/mut/verdict-digest.py"
+sigjob() { sigrun "$2" "$3" > "$tmp/sigres/$1" 2>&1; echo $? > "$tmp/sigres/$1.rc"; }
+sigjob hup HUP "$vd" & sigjobs=($!)
+for i in 1 2 3 4 5; do sigjob "int$i" INT "$vd" & sigjobs+=($!); done
+if ! cmp -s "$vd" "$tmp/mut/verdict-digest.py"; then sigjob mut HUP "$tmp/mut/verdict-digest.py" & sigjobs+=($!); fi
+wait "${sigjobs[@]}"
+sigget() { [[ "$(cat "$tmp/sigres/$1.rc" 2>/dev/null)" == 0 ]] && cat "$tmp/sigres/$1" || echo "(job $1 failed)"; }
+res=$(sigget hup)
 [[ "$res" == "1 129 0" ]] && ok "SIGHUP mid-run (rc=129) leaves no scratch dir" || fail "SIGHUP leaked the scratch dir or exited oddly ($res)"
-allint=1; for i in 1 2 3 4 5; do res=$(sigrun INT "$vd"); [[ "$res" == "1 130 0" ]] || { allint=0; echo "    run $i: $res"; }; done
+allint=1; for i in 1 2 3 4 5; do res=$(sigget "int$i"); [[ "$res" == "1 130 0" ]] || { allint=0; echo "    run $i: $res"; }; done
 [[ $allint -eq 1 ]] && ok "SIGINT mid-run (5 runs, rc=130 each) leaves no scratch dir" || fail "SIGINT leaked the scratch dir or exited oddly in some of 5 runs"
-mkdir -p "$tmp/mut"; sed 's/signal.SIGTERM, signal.SIGHUP, signal.SIGINT/signal.SIGTERM, signal.SIGINT/' "$vd" > "$tmp/mut/verdict-digest.py"
 if cmp -s "$vd" "$tmp/mut/verdict-digest.py"; then fail "SIGHUP mutant did not change the script (vacuous)"
-else res=$(sigrun HUP "$tmp/mut/verdict-digest.py"); [[ "$res" == "1 129 0" ]] && fail "mutant without the SIGHUP handler was NOT caught ($res)" || ok "mutation (SIGHUP handler removed) is RED: $res"; fi
+else res=$(sigget mut); [[ "$res" == "1 129 0" ]] && fail "mutant without the SIGHUP handler was NOT caught ($res)" || ok "mutation (SIGHUP handler removed) is RED: $res"; fi
 # A read-only subdir must not strand the scratch dir.
 ro="$tmp/vdt-ro"; mkdir -p "$ro"; printf '#!/bin/sh\nmkdir -p "$PWD/rodir/sub"; touch "$PWD/rodir/sub/f"; chmod 500 "$PWD/rodir/sub" "$PWD/rodir"; exit 1\n' > "$nogit/git"
 VD_TMPDIR="$ro" PATH="$nogit:/usr/bin:/bin" "$py" -I "$vd" "$hook" x >/dev/null 2>&1

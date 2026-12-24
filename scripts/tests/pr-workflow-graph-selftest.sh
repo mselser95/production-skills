@@ -537,6 +537,40 @@ def problems(text, execute=False):
         p.append("scaffold: setup-go must pin go-version-file and keep its cache off (the default saves from PR runs)")
     return p
 
+# perf: pure-python YAML parsing of the 95 KB workflow is ~0.1 s and ran ~600 times over ~130 distinct texts; parse each distinct text once and hand
+# every caller its own deep copy (a failed parse is never cached: the error is raised again, the same way, every time).
+import copy as _copy
+_yaml_load = yaml.safe_load
+_yaml_cache = {}
+def _cached_safe_load(text, *a, **k):
+    if a or k or not isinstance(text, str):
+        return _yaml_load(text, *a, **k)
+    if text not in _yaml_cache:
+        _yaml_cache[text] = _yaml_load(text)
+    return _copy.deepcopy(_yaml_cache[text])
+yaml.safe_load = _cached_safe_load
+# perf: the three EXECUTING step runners are pure in (the step's own text + env, their arguments), and most mutants leave that step byte
+# identical, so each distinct (step, args) is executed ONCE. A mutant that changes the step changes its fingerprint and re-executes it.
+import inspect as _inspect, json as _json
+def _memo_step(fn, fp):
+    _c = {}
+    _sig = _inspect.signature(fn)
+    def w(text, *a, **k):
+        b = _sig.bind(text, *a, **k); b.apply_defaults()
+        args = tuple(sorted((n, v) for n, v in b.arguments.items() if n != "text"))
+        key = (fp(text, **{n: v for n, v in args}), args)
+        if key not in _c:
+            _c[key] = fn(text, *a, **k)
+        return _c[key]
+    return w
+def _fp_trace(text, **kw):
+    return _json.dumps(trace_step(yaml.safe_load(text).get("jobs", {})), sort_keys=True, default=str)
+def _fp_filter(text, job="module-rules", step_id="rules-changed", **kw):
+    return _json.dumps([x for x in (yaml.safe_load(text).get("jobs", {}).get(job) or {}).get("steps") or [] if x.get("id") == step_id], sort_keys=True, default=str)
+run_trace_step = _memo_step(run_trace_step, _fp_trace)
+run_argv_step = _memo_step(run_argv_step, _fp_trace)
+run_filter_step = _memo_step(run_filter_step, _fp_filter)
+
 ok = fail = 0
 def check(name, cond, detail=""):
     global ok, fail

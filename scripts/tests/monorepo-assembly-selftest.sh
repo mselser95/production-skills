@@ -117,7 +117,7 @@ fk_out="$tmp/fk"; exec 5>&1
 fk_flush() { # A's lines, then the parent's own, then C's; adds the children's counters
   local f o b s
   exec 1>&5
-  for f in A pre C; do
+  for f in A pre L C; do
     [[ "$f" != pre && -e "$fk_out-$f.pid" ]] && wait "$(cat "$fk_out-$f.pid")" 2>/dev/null
     [[ -e "$fk_out-$f.out" ]] && cat "$fk_out-$f.out"
     [[ "$f" == pre || ! -e "$fk_out-$f.pid" ]] && continue
@@ -331,7 +331,15 @@ tools_ok=1
 if ! command -v pnpm >/dev/null 2>&1; then tools_ok=0; reason="pnpm is not installed"
 elif ! command -v curl >/dev/null 2>&1 || ! curl -sS -m 5 -o /dev/null https://registry.npmjs.org/ 2>/dev/null; then tools_ok=0; reason="the npm registry is unreachable"; fi
 # minlock <tree>: the minimal lockfile the settings check accepts (B writes it into copies, C into its own copies)
+SA="$tmp/scope-a"; SB="$tmp/scope-b"   # the two scope trees: written by region L, read by C after L
 minlock() { printf "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\nimporters:\n\n  .: {}\n" > "$1/pnpm-lock.yaml"; }
+# ---- the lockfile is GENERATED (never shipped): `make lock` writes it, `make lock-check` (frozen, lockfile-only,
+# offline) passes right after, under two different scopes; the registry is needed for `make lock` only
+# pnpm_env: a private HOME, store and caches, so nothing of the user's pnpm state is read or written
+pnpm_env() { env HOME="$tmp/home" npm_config_store_dir="$tmp/home/store" XDG_CACHE_HOME="$tmp/home/cache" XDG_DATA_HOME="$tmp/home/data" \
+  XDG_STATE_HOME="$tmp/home/state" npm_config_update_notifier=false "$@"; }
+mklock() { pnpm_env make -C "$1" lock; }
+lockchk() { pnpm_env make -C "$1" lock-check; }
 region_b() {
 
 for t in "$D" "$G"; do
@@ -731,19 +739,15 @@ MOBILE_ONLY = ['@babel/core', '@react-native/eslint-plugin', '@react-native/jest
 sys.exit(0 if unused == sorted(["fast-check", "zod"] + VUE_ONLY + MOBILE_ONLY) else 1)
 E
 
-# ---- the lockfile is GENERATED (never shipped): `make lock` writes it, `make lock-check` (frozen, lockfile-only,
-# offline) passes right after, under two different scopes; the registry is needed for `make lock` only
-# pnpm_env: a private HOME, store and caches, so nothing of the user's pnpm state is read or written
-pnpm_env() { env HOME="$tmp/home" npm_config_store_dir="$tmp/home/store" XDG_CACHE_HOME="$tmp/home/cache" XDG_DATA_HOME="$tmp/home/data" \
-  XDG_STATE_HOME="$tmp/home/state" npm_config_update_notifier=false "$@"; }
-mklock() { pnpm_env make -C "$1" lock; }
-lockchk() { pnpm_env make -C "$1" lock-check; }
 expect "root Makefile: make -n lock runs pnpm install --lockfile-only --ignore-scripts" 0 "pnpm install --lockfile-only --ignore-scripts" make -n -C "$S7" lock
 expect "root Makefile: make -n lock-check runs the frozen, lockfile-only, offline install" 0 "pnpm install --frozen-lockfile --lockfile-only --ignore-scripts --offline" make -n -C "$S7" lock-check
+
+}
+region_l() {
+# the lockfile section on its own (perf): it needs only the assembler and pnpm, so it runs beside B and C; C waits for it only where it reads $SA
 if [[ $tools_ok -eq 0 ]]; then
   skip "make lock under two scopes, then make lock-check (not reported ok)" "$reason"
 else
-  SA="$tmp/scope-a"; SB="$tmp/scope-b"
   mkws() { A "$mods" --dest "$1" --layout monorepo --module monorepo-root --module design-system --unit service-go:catalog \
     --slot REPO=demo-repo --slot SCOPE="$2" --slot OWNER=demo-owner >/dev/null 2>&1; }
   mkws "$SA" acme; mkws "$SB" other
@@ -906,6 +910,8 @@ else fail "mutation: root Makefile without lock should assemble"; fi
 reset_mod monorepo-root
 
 if [[ $tools_ok -eq 1 ]]; then
+  # $SA/pnpm-lock.yaml is region L's product: wait for L to finish (it always writes its counters; a dead L leaves a FAIL line in the flush)
+  if [[ -z "${MR_ASM_SERIAL:-}" ]]; then while [[ ! -e "$fk_out-L.cnt" ]] && kill -0 "$(cat "$fk_out-L.pid")" 2>/dev/null; do sleep 0.2; done; fi
   # the lockfile placement restored: a lockfile generated under scope acme ships in monorepo-root, and an
   # assembly under scope other fails the frozen check (the control: the scope acme assembly passes it, above)
   cp "$SA/pnpm-lock.yaml" "$M/monorepo-root/pnpm-lock.yaml"
@@ -1035,8 +1041,9 @@ else
   fail "mutation: single-layout exemption removed" "the edit changed nothing"
 fi
 }
-if [[ $tools_ok -eq 1 ]]; then region_b; region_c # C reads the lockfiles B generates ($SA, $SB): in order
-else fk_child C region_c; region_b; fi
+# L, C and B run side by side; C reads the lockfile L generates ($SA) only after L finished. Serial: B, L, C in order.
+if [[ -n "${MR_ASM_SERIAL:-}" ]]; then region_b; region_l; region_c
+else fk_child L region_l; fk_child C region_c; region_b; fi
 fk_flush
 summary="$ok ok, $bad failed"; [[ $skipped -gt 0 ]] && summary+=", $skipped skipped"
 echo "$summary"
