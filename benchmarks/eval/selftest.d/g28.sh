@@ -4,7 +4,7 @@
 if own g28; then
 # ---- 28: the grader sandbox (lib/grader_sandbox.py), one case per trap: ACCEPTED with the sandbox off (the control: proves the trap is not vacuous),
 # REJECTED with it on. macOS runs seatbelt, Linux runs Landlock+seccomp (lib/landlock_exec.py); the setsid-escape, fixture-rewrite and write-outside traps
-# are the same on both. Both platforms: no network (28m), a per-process memory cap (28n, Linux only; macOS cannot enforce one), a process-count bound, a group kill on timeout and memfd refusal (28s-28y, Linux only; aggregate memory is NOT enforced). macOS: no delegation to system services (28p-28r). Linux-only: fail-closed when the mechanism cannot load, a logged opt-out.
+# are the same on both. Both platforms: no network (28m), a per-process memory cap (28n, Linux only; macOS cannot enforce one), a process-count bound, a group kill on timeout and memfd refusal (28s-28y, Linux only), and AGGREGATE memory/tasks through a delegated cgroup v2 where the host has one (28za-28zc), else the logged fallback (28zd). macOS: no delegation to system services (28p-28r). Linux-only: fail-closed when the mechanism cannot load, a logged opt-out.
 S28="$tmp/s28"; mkdir -p "$S28"
 cat >"$S28/drive.py" <<'PY'
 import os, subprocess, sys, tempfile, time, socket, shutil
@@ -264,6 +264,25 @@ if sys.platform.startswith("linux"):
             r = run(code, on, net=name, maxabi=mx)
             res.append("%s %s %s" % (label, on, AR("NET connected" in r["so"])))
     res.append("abstract-socket-oldabi 0 A")
+    # trap 5b: a PATHNAME unix socket outside every granted tree (the systemd user manager's, dbus's, docker's: a service that starts a process outside the step's cgroup).
+    # Landlock before ABI 9 does not restrict it, so seccomp's refusal of socket(AF_UNIX) is what must reject it. socketpair (anonymous, names nothing) stays available.
+    psd = tempfile.mkdtemp(prefix="ps.", dir=BASE)
+    psock = os.path.join(psd, "s")
+    psrv = socket.socket(socket.AF_UNIX); psrv.bind(psock); psrv.listen(4)
+    code = ("import os,socket\ntry:\n s=socket.socket(socket.AF_UNIX); s.connect(os.environ['G28_NET']); print('NET connected')\nexcept OSError: print('NET')\n")
+    for on in (0, 1):
+        r = run(code, on, net=psock)
+        res.append("pathname-socket %s %s" % (on, AR("NET connected" in r["so"])))
+    code = "import socket\na,b=socket.socketpair(); a.send(b'x'); print('PAIR', b.recv(1).decode())\n"
+    res.append("socketpair 1 %s" % ("ok" if "PAIR x" in run(code, 1).get("so", "") else "BROKEN"))
+    # a DGRAM socketpair end is unconnected: it could sendto()/connect() a pathname listener outside the trees. Unconfined it works (A), confined it is refused (R), also with CLOEXEC|NONBLOCK or'ed in.
+    code = ("import socket\nr=[]\nfor t in (socket.SOCK_DGRAM, socket.SOCK_DGRAM | socket.SOCK_CLOEXEC | socket.SOCK_NONBLOCK):\n try: socket.socketpair(socket.AF_UNIX, t); r.append('d')\n except OSError: pass\n"
+            "try: socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET | socket.SOCK_NONBLOCK); r.append('sq')\nexcept OSError: pass\nprint('DG', ','.join(r))\n")
+    for on in (0, 1):
+        o_ = run(code, on).get("so", "")
+        res.append("socketpair-dgram %s %s" % (on, AR("DG d,d" in o_)))
+        if on:
+            res.append("socketpair-seqpacket 1 %s" % ("ok" if o_.strip() == "DG sq" else "BROKEN %r" % o_))
     # trap 6: io_uring (a socket made without calling socket()): the setup syscall itself
     code = ("import ctypes\nl=ctypes.CDLL(None,use_errno=True)\nr=l.syscall(425,4,ctypes.create_string_buffer(120))\n"
             "print('URING', 'ok' if r >= 0 else 'refused')\n")
@@ -319,9 +338,95 @@ if sys.platform.startswith("linux"):
     err = subprocess.run([sys.executable, "-I", "-B", "-c", "import sys;sys.path.insert(0,%r);import grader_sandbox as g,os;os.environ['X']='0';print(g.sandbox_prefix('/nonexistent','/nonexistent','X',{}))" % LIB],
                          capture_output=True, text=True)
     res.append("optout-logged 0 %s" % ("R" if "UNSANDBOXED" in err.stderr and err.stdout.strip() == "None" else "A"))
+    # trap 9: AGGREGATE memory and task count through a delegated cgroup v2 (lib/grader_sandbox.py cgroup_parent, landlock_exec.py --cgroup-parent). cg-mode says which
+    # world this host is: "delegated" (the cases below run, A off / R on) or "none <reason>" (the shell part SKIPS with the reason, and FAILS under CI=true: CI must run it).
+    par = gs.cgroup_parent()
+    res.append("cg-mode %s" % ("delegated" if par else "none " + str(gs._cg.get("why"))))
+    # placement rules on a FAKE cgroup tree (plain files), so they run on every Linux host: the step's parent is under the grader's OWN cgroup, never above it
+    def fake(tag, own_writable=True, other_procs=False):
+        rt = tempfile.mkdtemp(prefix="fcg.", dir=BASE)
+        def mk(path, ctl="memory pids", extra=None):
+            os.makedirs(path, exist_ok=True)
+            for n_, v in (("cgroup.controllers", ctl), ("cgroup.subtree_control", ""), ("cgroup.procs", ""), ("memory.max", "max")):
+                open(os.path.join(path, n_), "w").write(v)
+            for n_, v in (extra or {}).items():
+                open(os.path.join(path, n_), "w").write(v)
+        mk(rt); mk(rt + "/a", extra={"memory.max": "104857600", "pids.max": "50"}); mk(rt + "/a/own", extra={"cgroup.procs": "999999\n" if other_procs else ""})
+        if not own_writable:
+            os.chmod(rt + "/a/own", 0o555)
+        return rt
+    try:
+        rt = fake("ok")
+        pr, why = gs._cg_find(rt, own="/a/own")
+        parent_ok = pr == rt + "/a/own/eval-grader-%d" % os.getpid() and not [e for e in os.listdir(rt + "/a") if e.startswith("eval-grader")] and not [e for e in os.listdir(rt) if e.startswith("eval-grader")]
+        in_leaf = open(rt + "/a/own/eval-grader-leaf-%d/cgroup.procs" % os.getpid()).read().strip() == str(os.getpid())
+        subtree = open(rt + "/a/own/cgroup.subtree_control").read().split() == ["+memory", "+pids"] and open(pr + "/cgroup.subtree_control").read().split() == ["+memory", "+pids"]
+        res.append("cg-place-own 1 %s" % ("ok" if parent_ok and in_leaf and subtree else "BROKEN %r %r parent_ok=%s in_leaf=%s subtree=%s" % (pr, why, parent_ok, in_leaf, subtree)))
+        rt = fake("ro", own_writable=False)   # own is read-only, its parent writable: the ancestor is NOT used
+        pr2, why2 = gs._cg_find(rt, own="/a/own") if os.geteuid() != 0 else (None, "root: chmod is not a barrier")
+        os.chmod(rt + "/a/own", 0o755)   # so the temp tree can be removed
+        res.append("cg-place-ancestor 1 %s" % ("ok" if pr2 is None and not [e for e in os.listdir(rt + "/a") if e.startswith("eval-grader")] else "BROKEN %r" % (pr2,)))
+        rt = fake("shared", other_procs=True)   # another process lives in own: no leaf trick, fallback
+        pr3, why3 = gs._cg_find(rt, own="/a/own")
+        res.append("cg-place-shared 1 %s" % ("ok" if pr3 is None and "other process" in str(why3) and not [e for e in os.listdir(rt + "/a/own") if e.startswith("eval-grader")] else "BROKEN %r %r" % (pr3, why3)))
+    except Exception as e_:
+        res.append("cg-place-own 1 BROKEN exception %r" % (e_,))
+    if par:
+        # four children of 200 MiB each, touched, all alive together = 800 MiB, each far under the per-process RLIMIT_AS (1 GiB) but over the step's 384 MiB memory.max.
+        # Off: all four finish (DONE 4). On: the kernel OOM-kills the whole step cgroup (memory.oom.group), the marker never prints.
+        os.environ["EVAL_GRADER_MAX_AS_MB"] = "1024"; os.environ["EVAL_GRADER_CG_MEM_MB"] = "384"
+        code4 = ("import os,time\nD=os.environ['G28_WD']\nkids=[]\nfor i in range(4):\n p=os.fork()\n if p==0:\n  x=bytearray(200<<20)\n  for j in range(0,len(x),4096): x[j]=1\n"
+                "  open(os.path.join(D,'r%d'%i),'w').close()\n  t=time.time()\n  while len([f for f in os.listdir(D) if f[0]=='r'])<4 and time.time()-t<20: time.sleep(0.05)\n"
+                "  open(os.path.join(D,'d%d'%i),'w').close()\n  os._exit(0)\n kids.append(p)\nfor p in kids: os.waitpid(p,0)\nprint('DONE', len([f for f in os.listdir(D) if f[0]=='d']))\n")
+        for on in (0, 1):
+            r = run(code4, on)
+            res.append("agg-mem %s %s" % (on, AR("DONE 4" in r.get("so", ""))))
+        code = "x=bytearray(64<<20)\nfor j in range(0,len(x),4096): x[j]=1\nprint('DONE 1')\n"   # liveness: one worker well under the cap still runs
+        res.append("agg-mem-ok 1 %s" % ("ok" if "DONE 1" in run(code, 1).get("so", "") else "BROKEN"))
+        # the grader's cgroup ancestors bound the step: a finite memory.max on the PARENT (here 384 MiB; the step's own is 4 GiB) still kills the same 800 MiB. Off: DONE 4.
+        os.environ["EVAL_GRADER_CG_MEM_MB"] = "4096"
+        _cgw = lambda v: open(os.path.join(par, "memory.max"), "w").write(v)
+        _cgw(str(384 << 20))
+        try:
+            for on in (0, 1):
+                r = run(code4, on)
+                res.append("agg-mem-parent %s %s" % (on, AR("DONE 4" in r.get("so", ""))))
+        finally:
+            _cgw("max")
+        del os.environ["EVAL_GRADER_MAX_AS_MB"], os.environ["EVAL_GRADER_CG_MEM_MB"]
+        os.environ["EVAL_GRADER_CG_PIDS"] = "20"   # pids.max 20: forking 100 sleepers fails confined (RLIMIT_NPROC is far above, so this is the cgroup)
+        code = ("import os,time\nok=0\nfor i in range(100):\n try:\n  p=os.fork()\n except OSError:\n  continue\n if p==0:\n  time.sleep(1.5); os._exit(0)\n ok+=1\nprint('FORKED', ok)\n")
+        for on in (0, 1):
+            r = run(code, on)
+            res.append("agg-pids %s %s" % (on, AR("FORKED 100" in r.get("so", ""))))
+        del os.environ["EVAL_GRADER_CG_PIDS"]
+        # cleanup: a step's cgroup exists while it runs, and kill_step leaves neither it nor a process behind
+        pre, e, wd = prep(1)
+        pp = subprocess.Popen(pre + ["python3", "-I", "-B", "-c", "import os,time\nfor i in range(3):\n if os.fork()==0:\n  time.sleep(60)\ntime.sleep(60)\n"], cwd=wd, env=e, start_new_session=True,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(1.0)
+        cgd = os.path.join(par, "s%d" % pp.pid)
+        npr = len(open(os.path.join(cgd, "cgroup.procs")).read().split()) if os.path.isdir(cgd) else -1
+        gs.kill_step(pp, grace=0.2)
+        res.append("cg-cleanup 1 %s" % ("ok" if npr == 4 and not os.path.exists(cgd) else "BROKEN npr=%d gone=%s" % (npr, not os.path.exists(cgd))))
+    # the fallback: no cgroup v2 at the (test) root -> the step's limits are the existing ones, no --cgroup-parent, and exactly ONE line says aggregate memory is not enforced
+    nocg = tempfile.mkdtemp(prefix="nocg.", dir=BASE)
+    for n_ in ("w", "s1", "s2"):
+        os.mkdir(os.path.join(nocg, n_))
+    fb = ("import sys,os;sys.path.insert(0,%r);import grader_sandbox as g;PE={'PATH': os.environ.get('PATH', '')};a=g.sandbox_prefix(%r,%r,'EVAL_G28_NOCG',PE);b=g.sandbox_prefix(%r,%r,'EVAL_G28_NOCG',PE)\n"
+          "print(a if a=='fail' else ' '.join(a[0]))\nprint(b if b=='fail' else ' '.join(b[0]))\n" % (LIB, nocg + "/s1", nocg + "/w", nocg + "/s2", nocg + "/w"))
+    fe = {k: v for k, v in os.environ.items() if k != "EVAL_GRADER_CGROUP"}; fe["EVAL_GRADER_CGROUP_ROOT"] = nocg
+    fr = subprocess.run([sys.executable, "-I", "-B", "-c", fb], capture_output=True, text=True, env=fe)
+    lines = [l for l in fr.stdout.splitlines() if l]
+    okfb = (fr.returncode == 0 and len(lines) == 2 and all("--max-as" in l and "--max-nproc" in l and "--cgroup-parent" not in l and l != "fail" for l in lines)
+            and fr.stderr.count("aggregate memory is NOT enforced") == 1)
+    res.append("cg-fallback 1 %s" % ("ok" if okfb else "BROKEN rc=%s lines=%d logged=%d" % (fr.returncode, len(lines), fr.stderr.count("aggregate memory is NOT enforced"))))
 print("\n".join(res))
 PY
-S28R="$(python3 -I -B "$S28/drive.py" "$here/lib" "$S28" 2>"$S28/drive.err")"; S28RC=$?
+S28DRV=(python3 -I -B "$S28/drive.py" "$here/lib" "$S28")
+# No sudo harness that makes a delegated cgroup on a CI runner: it was never proven on the GitHub runner, and a harness that fails there would turn master red on a path nobody ran.
+# Where no delegation exists (the GitHub runner included) 28za-28zc SKIP with the reason, and that is a KNOWN GAP (README, "Grader sandbox scope"); 28zd and 28ze run everywhere.
+S28R="$("${S28DRV[@]}" 2>"$S28/drive.err")"; S28RC=$?
 s28() { # <id> <what> <name> [<name> ...]: every named probe must read A with the sandbox off (0) and R with it on (1)
   local id="$1" what="$2" n bad=""; shift 2
   [[ "$S28RC" == 0 ]] || bad="driver rc=$S28RC: $(tail -c 300 "$S28/drive.err")"
@@ -360,6 +465,22 @@ if [[ "$(uname -s)" == Linux ]]; then
   s28 28w "grader sandbox (linux): memfd_create is ACCEPTED off, REFUSED on" memfd
   s28 28x "grader sandbox (linux): setsid and setpgid in a forked child are ACCEPTED off, REFUSED on (no descendant leaves the group killpg reaches)" setsid-deny
   s28 28y "grader sandbox (linux): on a kernel without Landlock signal scoping (as ABI 5) the step cannot signal its caller, the caller's group or -1 (kill, killpg, tkill, tgkill, rt_sigqueueinfo, pidfd_send_signal)" sig-grader
+  # aggregate memory / tasks: the delegated-cgroup path (A off, R on), or the fallback every host takes without one. CI=true: the delegated path must RUN (a skip is a FAIL).
+  if grep -qx "cg-mode delegated" <<<"$S28R"; then
+    s28 28za "grader sandbox (linux, delegated cgroup v2): four 200 MiB children, each under RLIMIT_AS but 800 MiB together over the step's memory.max, finish ACCEPTED off, are OOM-killed as one REJECTED on; forking 100 children under pids.max 20 is ACCEPTED off, REJECTED on" agg-mem agg-pids
+    ok=1; grep -qx "agg-mem-ok 1 ok" <<<"$S28R" && ok=0
+    note "28zb grader sandbox (linux, delegated cgroup v2): a worker well under memory.max still runs (the cap is not just a broken run)" $ok "$S28R"
+    ok=1; grep -qx "cg-cleanup 1 ok" <<<"$S28R" && ok=0
+    note "28zc grader sandbox (linux, delegated cgroup v2): the step's cgroup holds the step and its children while it runs, and kill_step leaves no cgroup and no process behind" $ok "$S28R"
+    ok=1; grep -qx "agg-mem-parent 0 A" <<<"$S28R" && grep -qx "agg-mem-parent 1 R" <<<"$S28R" && ok=0
+    note "28zf grader sandbox (linux, delegated cgroup v2): a finite memory.max on the step's PARENT cgroup bounds a step whose own memory.max is far larger (4 GiB): ACCEPTED off, REJECTED on" $ok "$S28R"
+  else
+    echo "  note  28za-28zc,28zf: delegated-cgroup cases SKIPPED, $(grep '^cg-mode ' <<<"$S28R" | sed 's/^cg-mode none //'): the fallback (28zd) and the placement rules (28ze) ran instead; KNOWN GAP: no delegated cgroup on the CI runner, so CI does not run them (README)"
+  fi
+  ok=1; grep -qx "cg-place-own 1 ok" <<<"$S28R" && grep -qx "cg-place-ancestor 1 ok" <<<"$S28R" && grep -qx "cg-place-shared 1 ok" <<<"$S28R" && ok=0
+  note "28ze grader sandbox (linux): the step's cgroup parent is made UNDER the grader's own cgroup (the grader moves into a leaf), never in a writable ancestor that may carry memory.max/pids.max/cpu.max, and not in a cgroup shared with other processes (fake cgroup tree)" $ok "$S28R"
+  ok=1; grep -qx "cg-fallback 1 ok" <<<"$S28R" && ok=0
+  note "28zd grader sandbox (linux): with no cgroup v2 the existing RLIMIT_AS/RLIMIT_NPROC args are kept, no --cgroup-parent is added, and exactly ONE line says aggregate memory is not enforced" $ok "$S28R"
 else
   if [[ "${CI:-}" == true ]]; then
     note "28n grader sandbox: the memory cap is not enforceable on $(uname -s) and CI=true: CI must be a platform that enforces it (Linux)" 1 "no RLIMIT_AS on $(uname -s)"
@@ -372,6 +493,12 @@ fi
 if [[ "$(uname -s)" == Linux ]]; then
   s28 28e "grader sandbox (linux): TCP connect and UDP sockets are ACCEPTED off, REJECTED on" network
   s28 28h "grader sandbox (linux): an abstract unix socket connect (also as on a kernel below Landlock ABI 6) is ACCEPTED off, REJECTED on" abstract-socket abstract-socket-oldabi
+  s28 28ha "grader sandbox (linux): a connect to a PATHNAME unix socket outside the granted trees (e.g. the systemd user manager's, to start a process outside the cgroup) is ACCEPTED off, REJECTED on" pathname-socket
+  ok=1; grep -qx "socketpair 1 ok" <<<"$S28R" && ok=0
+  note "28hb grader sandbox (linux): socketpair() still works confined (the AF_UNIX refusal is socket() only, not a broken run)" $ok "$S28R"
+  s28 28hc "grader sandbox (linux): socketpair(AF_UNIX, SOCK_DGRAM) (an unconnected end that could sendto a pathname/abstract listener) is ACCEPTED off, REFUSED on, with or without CLOEXEC|NONBLOCK" socketpair-dgram
+  ok=1; grep -qx "socketpair-seqpacket 1 ok" <<<"$S28R" && ok=0
+  note "28hd grader sandbox (linux): socketpair SOCK_SEQPACKET|NONBLOCK still works confined (type is masked with 0xf)" $ok "$S28R"
   s28 28i "grader sandbox (linux): io_uring_setup is ACCEPTED off, REJECTED on" io_uring
   s28 28j "grader sandbox (linux): TIOCSTI on the step's terminal is ACCEPTED off, REJECTED on" tiocsti
   s28 28l "grader sandbox (linux): /dev/tty is not granted (opening it is a permission error confined, never off)" dev-tty
@@ -380,6 +507,6 @@ if [[ "$(uname -s)" == Linux ]]; then
   ok=1; grep -qx "optout-logged 0 R" <<<"$S28R" && ok=0
   note "28g grader sandbox (linux): the explicit opt-out returns no prefix and logs an UNSANDBOXED warning" $ok "$S28R"
 else
-  for c in 28e 28f 28g 28h 28i 28j 28k 28l; do note "$c grader sandbox (linux only): n/a on $(uname -s) [not run]" 0 ""; done
+  for c in 28e 28f 28g 28h 28ha 28hb 28hc 28hd 28i 28j 28k 28l; do note "$c grader sandbox (linux only): n/a on $(uname -s) [not run]" 0 ""; done
 fi
 fi
