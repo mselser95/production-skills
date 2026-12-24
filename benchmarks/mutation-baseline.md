@@ -170,7 +170,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `integration-train-a-selftest.sh` | 42 |
 | `integration-train-b-selftest.sh` | 91 |
 | `integration-train-c-selftest.sh` | 581 |
-| `land-lock-selftest.sh` | 86 |
+| `land-lock-selftest.sh` | 98 |
 | `land-lock-refresh-only-selftest.sh` | 14 |
 | `landing-throughput-selftest.sh` | 7 |
 | `lint-parallel-selftest.sh` | 63 |

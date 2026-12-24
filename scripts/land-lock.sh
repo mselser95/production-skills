@@ -39,6 +39,7 @@
 #      LAND_LOCK_GUARD / LAND_LOCK_RUN_SUITE  guard and suite runner (default scripts/prepush-guard.sh, scripts/run-suite.sh)
 #      LAND_LOCK_INSIDE_CAP_S  weight sum (s) up to which stale suites are refreshed inside the lock (default 90)
 #      LAND_LOCK_MAX_HOLD_S    hard cap on the hold (s, default 300)    LAND_LOCK_WEIGHTS  weights tsv (default benchmarks/selftest-weights.tsv)
+#      LAND_LOCK_NET_RETRIES  retries of the command on a network-class failure (rc 128 + connect words, or rc 141; default 3), LAND_LOCK_NET_BACKOFF sleeps (default "5 15 45")
 #      LAND_LOCK_REMOTE  remote and branch to merge (default "origin master")
 # REFUSALS (before the lock, no acquisition, so no land-lock.log line): one line in land-lock-refusals.log (LAND_LOCK_REFUSALS_LOG):
 #   start=<utc> cause=<red|stale-after-N-rounds|other> rc=<3|4|5|6|8|2> attempt=<n> who=<dir>
@@ -71,6 +72,7 @@ inside_cap="${LAND_LOCK_INSIDE_CAP_S:-90}"
 max_hold="${LAND_LOCK_MAX_HOLD_S:-300}"   # MUT:maxhold
 weights="${LAND_LOCK_WEIGHTS:-benchmarks/selftest-weights.tsv}"
 remote="${LAND_LOCK_REMOTE:-origin master}"
+net_max="${LAND_LOCK_NET_RETRIES:-3}"; net_backoff="${LAND_LOCK_NET_BACKOFF:-5 15 45}"   # network-class retries of the in-lock command, and their sleeps (s)
 mkdir -p "$dir" || exit 2
 dlog="${LAND_LOCK_DETAIL_LOG:-${dir%/}/land-lock-detail.log}"
 od=""; outf=""   # od: private mktemp -d (0700) holding the FIFOs and the raw tee logs; outf: private mktemp (0600) holding ONLY derived cause words, made at the acquisition, removed on every exit
@@ -80,7 +82,7 @@ cap_list() { # comma-join its words, at most 8 names, "+N" for the rest; "none" 
   (( n > 8 )) && out="$out,+$((n - 8))"; echo "${out:-none}"
 }
 scan_cause() { # stdin: the inner command's output, line by line; appends ONLY derived cause words to $outf (never a line of the output)
-  awk '/CONFLICT \(|Automatic merge failed/ {print "merge-conflict"; fflush()} /prepush-guard: .*(REFUSED|BLOCKED)|PUSH BLOCKED/ {print "guard-refused"; fflush()} /failed to push|\[(remote )?rejected\]|remote rejected/ {print "push-failed"; fflush()}' >> "$outf"
+  awk '/CONFLICT \(|Automatic merge failed/ {print "merge-conflict"; fflush()} /prepush-guard: .*(REFUSED|BLOCKED)|PUSH BLOCKED/ {print "guard-refused"; fflush()} /failed to push|\[(remote )?rejected\]|remote rejected/ {print "push-failed"; fflush()} /Could not read from remote repository|Connection timed out|Operation timed out/ {print "net-failure"; fflush()}' >> "$outf"
 }
 classify_cmd_failure() { # the cause words -> one cause (merge-conflict > guard-refused > push-failed > other)
   local w; for w in merge-conflict guard-refused push-failed; do grep -qx "$w" "$outf" 2>/dev/null && { echo "$w"; return; }; done; echo other
@@ -283,17 +285,35 @@ while :; do
   # The command runs in the background + wait so a signal reaches our trap at once (bash defers traps until a foreground child ends).
   # Portable (no /dev/fd, no process substitution): the child writes into two FIFOs inside ONE private mktemp -d (0700, on_exit removes it); a tee per FIFO
   # forwards live to our stdout / stderr and feeds a second FIFO read by scan_cause, so cause words appear while the command runs. No raw output is stored.
-  tpo=""; tpe=""; spo=""; spe=""
-  if [[ -n "$outf" && -n "$od" ]] && (umask 077; mkfifo "$od/fo" "$od/fe" "$od/so" "$od/se") 2>/dev/null; then
-    scan_cause < "$od/so" & spo=$!
-    scan_cause < "$od/se" & spe=$!
-    (umask 077; exec tee "$od/so" < "$od/fo") & tpo=$!
-    (umask 077; exec tee "$od/se" < "$od/fe" >&2) & tpe=$!
-    "$@" <&0 > "$od/fo" 2> "$od/fe" &
-  else "$@" <&0 & fi
-  child=$!
-  wait "$child"; rc=$?
-  if [[ -n "$tpo" ]]; then wait "$tpo" "$tpe" "$spo" "$spe" 2>/dev/null; fi   # let the tees and scanners drain
+  net_try=0
+  while :; do
+    nl0=0; [[ -n "$outf" ]] && nl0=$(wc -l < "$outf" 2>/dev/null | tr -d ' '); rm -f "$od/fo" "$od/fe" "$od/so" "$od/se" 2>/dev/null
+    tpo=""; tpe=""; spo=""; spe=""
+    if [[ -n "$outf" && -n "$od" ]] && (umask 077; mkfifo "$od/fo" "$od/fe" "$od/so" "$od/se") 2>/dev/null; then
+      scan_cause < "$od/so" & spo=$!
+      scan_cause < "$od/se" & spe=$!
+      (umask 077; exec tee "$od/so" < "$od/fo") & tpo=$!
+      (umask 077; exec tee "$od/se" < "$od/fe" >&2) & tpe=$!
+      "$@" <&0 > "$od/fo" 2> "$od/fe" &
+    else "$@" <&0 & fi
+    child=$!
+    wait "$child"; rc=$?
+    if [[ -n "$tpo" ]]; then wait "$tpo" "$tpe" "$spo" "$spe" 2>/dev/null; fi   # let the tees and scanners drain
+    # NETWORK RETRY (2026-12-24: two landings died on a transient ssh timeout / SIGPIPE AFTER a 15-min guard). Whole-command retry, strictly
+    # the network class: rc 128 whose output names a connect failure, or rc 141 (SIGPIPE). Never a guard refusal, a rejection or a
+    # conflict (those words in the output veto it). Inside the lock master cannot move and the guard's stamps stay fresh, so the
+    # re-run guard is fast and the command's own fetch + merge is the re-merge path if the remote did move.
+    is_net=0
+    if (( rc == 141 )) || { (( rc == 128 )) && tail -n +$((nl0 + 1)) "$outf" 2>/dev/null | grep -qx net-failure; }; then is_net=1; fi
+    if (( is_net )) && tail -n +$((nl0 + 1)) "$outf" 2>/dev/null | grep -qxE 'guard-refused|push-failed|merge-conflict'; then is_net=0; fi   # MUT:netveto
+    if (( is_net && net_try < net_max )); then
+      read -r -a bo <<< "$net_backoff"; w=${bo[$net_try]:-${bo[${#bo[@]}-1]}}; net_try=$((net_try + 1))   # MUT:netretry
+      echo "land-lock: network-class failure (rc=$rc); retry $net_try/$net_max in ${w}s inside the lock" >&2
+      sleep "$w"; continue
+    fi
+    if (( is_net )); then echo "land-lock: GIVING UP after $net_max network retries (rc=$rc); the guard stamps are fresh, re-land when the network is back" >&2; fi
+    break
+  done
   outcome="rc=$rc"
   exit "$rc"
 done
