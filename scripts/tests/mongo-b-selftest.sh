@@ -5,18 +5,18 @@ export MONGO_PART=b
 # shellcheck source=lib/mongo-parts.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/mongo-parts.sh"
 # MUTATION CASES (appended after the part's own run, which leaves $T, $ok and $total in this shell): one planted change per COPY of the ownership
-# check (lib/mongo-parts.sh), run against a stub core that lists two cases; the key fixture must go RED (the real check refuses it, the mutated
+# check (lib/mongo-parts.sh), run against a stub core that lists two cases (owned by a and b; part c owns none); the key fixture must go RED (the real check refuses it, the mutated
 # copy accepts it) and the stub's well-formed variant must be accepted by the real check (a green control). A mutation whose anchor is not found
 # exactly once, or that leaves the copy identical, FAILS loudly (no MUTATION-RED line for it).
 mp_rc=$?
-mkdir -p "$T/mu/w" "$T/mu/none"; : > "$T/mu/w/mongo-a-selftest.sh"; : > "$T/mu/w/mongo-b-selftest.sh"
+mkdir -p "$T/mu/w" "$T/mu/none"; : > "$T/mu/w/mongo-a-selftest.sh"; : > "$T/mu/w/mongo-b-selftest.sh"; : > "$T/mu/w/mongo-c-selftest.sh"
 cat > "$T/mu/core.sh" <<'STUB'
 #!/usr/bin/env bash
 if [ -n "${SELFTEST_COUNT_ONLY:-}" ]; then
   if [ -n "${MONGO_SELFTEST_OWNERS:-}" ]; then
     echo "would run: 2 ok"
     case "${FAKE_MODE:-good}" in dup) echo "owner c1 a"; echo "owner c1 b" ;; orphan) echo "owner c1 a"; echo "owner c2 d" ;; *) echo "owner c1 a"; echo "owner c2 b" ;; esac
-  else echo "would run: 1 ok"; fi
+  else case "${MONGO_SELFTEST_PART:-}" in a|b) echo "would run: 1 ok" ;; *) echo "would run: 0 ok" ;; esac; fi
   exit 0
 fi
 echo "mongo-selftest: 1 ok (mutations RED of 1)"

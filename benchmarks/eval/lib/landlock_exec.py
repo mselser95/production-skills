@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""landlock_exec.py [--max-as BYTES] [--max-nproc LIMIT] [--rw P]... [--ro P]... [--deny P]... -- CMD [ARG]...
+"""landlock_exec.py [--max-as BYTES] [--max-nproc LIMIT] [--cgroup-parent DIR --cg-mem BYTES --cg-pids N] [--rw P]... [--ro P]... [--deny P]... -- CMD [ARG]...
 
 The Linux counterpart of lib/seatbelt.py: confine THIS process (then exec CMD, which inherits it) with two unprivileged
 kernel mechanisms, no root, no user namespace (a default container seccomp profile refuses those; Landlock it allows):
@@ -8,23 +8,33 @@ kernel mechanisms, no root, no user namespace (a default container seccomp profi
      system roots (SYSTEM_RO) and on each --ro P; everything on each --rw P (the workspace, home, gocache, tmp); write on
      /dev/null. Nothing else is granted, so user data, the repo, the task dir, the pristine fixture, /tmp, /var/tmp and
      /run (docker.sock) are neither readable nor writable, and a setsid child that outlives the step is just as confined.
-     Where the kernel has them (ABI >= 4 / 6): TCP connect+bind denied, abstract unix sockets and signals outside the
+     Where the kernel has them (ABI >= 4 / 6 / 9): TCP connect+bind denied, abstract unix sockets and signals outside the
      sandbox scoped out.
-  2. seccomp: socket() of any family but AF_UNIX is refused, so UDP, raw and netlink sockets are gone on any kernel; AF_UNIX is
-     refused too below Landlock ABI 6 (abstract unix sockets are not scoped there). io_uring and ioctl TIOCSTI/TIOCLINUX are refused.
-     Together: no network. A pathname unix socket can only be reached where Landlock grants its directory. The step gets a
+  2. seccomp: socket() of EVERY family is refused, AF_UNIX included, on every kernel and ABI (socketpair stays available for SOCK_STREAM and
+     SOCK_SEQPACKET only, type & 0xf: a DGRAM end is unconnected and could sendto()/connect() a pathname or abstract name). So UDP, raw and netlink sockets are gone, and so is any connect() to a unix socket by
+     PATHNAME (a systemd user manager's, dbus's, docker's: a service that would start a process OUTSIDE the step's cgroup) or by abstract
+     name; an inherited socket fd from the caller is the only unix socket a step could hold. Landlock ABI 9 (LANDLOCK_ACCESS_FS_RESOLVE_UNIX)
+     is also handled where the kernel has it, as a second layer (unverified on any host this was written on: no ABI 9 kernel). Below ABI 9
+     seccomp is the ONLY barrier to a pathname unix socket, and ABI 6's abstract-socket scope the only one to the abstract kind besides it.
+     io_uring and ioctl TIOCSTI/TIOCLINUX are refused.
+     Together: no network. The step gets a
      /dev/null as stdin when stdin was a terminal (it keeps its caller's session and process group; TIOCSTI and /dev/tty are refused).
   3. resource limits, set last in this process before exec (every process the step forks inherits them):
      --max-as BYTES: RLIMIT_AS (soft = hard): PER PROCESS. One process cannot map more address space than that; each forked child gets its own BYTES.
      --max-nproc LIMIT: RLIMIT_NPROC = LIMIT, an ABSOLUTE count the caller computed once (lib/grader_sandbox.py: this uid's tasks at the grader's start + a
      headroom). It is PER UID, not per step: it counts, and can make fail, any other process of the same user, and it is not enforced for root or
      CAP_SYS_RESOURCE.
+     --cgroup-parent DIR --cg-mem BYTES --cg-pids N (Linux, only where the caller found a DELEGATED cgroup v2 dir DIR it may write, with memory+pids enabled for its children;
+     lib/grader_sandbox.py decides and probes it): BEFORE any confinement this process makes DIR/s<pid>, sets memory.max = BYTES, memory.swap.max = 0, memory.oom.group = 1,
+     pids.max = N, and moves itself into it, so the step and EVERY descendant are in it from exec (a process cannot leave: after Landlock /sys/fs/cgroup is not writable).
+     The caller ends it with cgroup.kill (kernel 5.14) or SIGKILL of cgroup.procs, then rmdir (grader_sandbox.kill_step / run_step / atexit). Any failure here exits 2 (the caller
+     then runs WITHOUT the cgroup and says so). The cgroup limits are the AGGREGATE bound; the two rlimits below stay in force regardless.
      WHAT IS BOUNDED: one process's address space, and the number of new processes and threads, so the worst case is about headroom x BYTES of ADDRESS
-     SPACE (virtual, not resident). WHAT IS NOT: AGGREGATE memory. Forked children that each stay under --max-as can together use more RAM than
-     BYTES, up to the host's; nothing here sums them (a userspace supervisor was tried and removed: it cannot be made sound). The robust bound
-     is a cgroup v2 `memory.max` (+ `memory.swap.max=0`, `pids.max`) on the step, which needs a delegated hierarchy: a follow-up for the CI
-     runner, where it has NOT been measured. memfd_create, memfd_secret and shmget are refused (anonymous memory with no file behind it). File data
-     written to a tmpfs the step may write (its --rw dirs) is not counted either.
+     SPACE (virtual, not resident). WITH --cgroup-parent the step's TOTAL memory (resident, page cache and kernel memory it causes, swap excluded and refused) and task count are
+     bounded too. WHAT IS NOT, WITHOUT it (a default container, macOS never gets here, a host with no delegation): AGGREGATE memory. Forked children that each stay under --max-as can
+     together use more RAM than BYTES, up to the host's; nothing here sums them (a userspace supervisor was tried and removed: it cannot be made sound). The caller logs ONE line
+     saying so. memfd_create, memfd_secret and shmget are refused (anonymous memory with no file behind it). File data
+     written to a tmpfs the step may write (its --rw dirs) is counted by the cgroup (shmem) where there is one, and not otherwise.
      The step is NOT moved to a session of its own: it stays in the process group its caller started, and setsid / setpgid are refused (seccomp), so the
      caller's killpg on a timeout (lib/grader_sandbox.py kill_step) reaches the step and EVERY descendant. A process that was already in another group
      before it was forked into the step is not covered; none of the graders' toolchains (python, bash non-interactive, git with auto-maintenance off, go:
@@ -72,16 +82,16 @@ def sc(nr, *a):
     return r
 
 
-def seccomp_filter(allow_unix, grader=None):
-    """socket(): AF_UNIX only, and only when the kernel scopes abstract unix sockets (ABI >= 6; below it every connect to an abstract name,
-    ours or anyone's, would be open); io_uring (a way round any filter on socket) and ioctl TIOCSTI / TIOCLINUX (keystroke injection) refused;
+def seccomp_filter(grader=None):
+    """socket(): refused for every family including AF_UNIX (a pathname connect could ask the systemd user manager to start a process outside the
+    step's cgroup; socketpair is a different syscall and stays); io_uring (a way round any filter on socket) and ioctl TIOCSTI / TIOCLINUX (keystroke injection) refused;
     a foreign or x32 syscall ABI killed (a socketcall or a 0x40000000|nr call would slip past the number test)."""
     m = os.uname().machine
     if m == "x86_64":
-        arch, sock, ioctl, x32 = 0xC000003E, 41, 16, True
+        arch, sock, ioctl, x32, spair = 0xC000003E, 41, 16, True, 53
         nr = dict(memfd_create=319, shmget=29, setsid=112, setpgid=109, kill=62, tkill=200, tgkill=234, rt_sigqueueinfo=129, rt_tgsigqueueinfo=297)
     elif m in ("aarch64", "arm64"):
-        arch, sock, ioctl, x32 = 0xC00000B7, 198, 29, False
+        arch, sock, ioctl, x32, spair = 0xC00000B7, 198, 29, False, 199
         nr = dict(memfd_create=279, shmget=194, setsid=157, setpgid=154, kill=129, tkill=130, tgkill=131, rt_sigqueueinfo=138, rt_tgsigqueueinfo=240)
     else:
         die("no seccomp table for architecture %s" % m)
@@ -104,13 +114,14 @@ def seccomp_filter(allow_unix, grader=None):
             for i, v in enumerate(tg):
                 ops += [("jeq", v, "DENY", "T%s%d" % (nm, i)), ("T%s%d" % (nm, i),)]
             ops += [("jmp", "ALLOW"), ("S%s" % nm,)]
-    ops += [("jeq", sock, "SOCK", "N1"), ("N1",)]
+    ops += [("jeq", sock, "SOCK", "N1"), ("N1",), ("jeq", spair, "SPAIR", "N2"), ("N2",)]
     for nr in (425, 426, 427):  # io_uring_setup, io_uring_enter, io_uring_register (same numbers on both archs)
         lab = "N%d" % nr
         ops += [("jeq", nr, "DENY", lab), (lab,)]
     ops += [("jeq", ioctl, "IOCTL", "ALLOW"),
-            ("SOCK",), ("ld", 16)]
-    ops += [("jeq", 1, "ALLOW", "DENY")] if allow_unix else [("jmp", "DENY")]
+            ("SPAIR",), ("ld", 24), ("and", 0xF), ("jeq", 1, "ALLOW", "SP2"), ("SP2",), ("jeq", 5, "ALLOW", "DENY"),   # socketpair: SOCK_STREAM / SOCK_SEQPACKET only (a DGRAM end could sendto a pathname)
+            ("SOCK",)]
+    ops += [("jmp", "DENY")]   # every socket() family, AF_UNIX too
     ops += [("IOCTL",), ("ld", 24), ("jeq", 0x5412, "DENY", "I2"), ("I2",), ("jeq", 0x541C, "DENY", "ALLOW"),
             ("ALLOW",), ("ret", ALLOW), ("DENY",), ("ret", DENY), ("KILL",), ("ret", KILL)]
     pos, n = {}, 0
@@ -126,6 +137,8 @@ def seccomp_filter(allow_unix, grader=None):
         n += 1
         if o[0] == "ld":
             ins.append((0x20, 0, 0, o[1]))
+        elif o[0] == "and":
+            ins.append((0x54, 0, 0, o[1]))
         elif o[0] == "ret":
             ins.append((0x06, 0, 0, o[1]))
         elif o[0] == "jmp":
@@ -145,6 +158,30 @@ def seccomp_filter(allow_unix, grader=None):
         die("seccomp filter refused: errno %d" % ctypes.get_errno())
 
 
+def enter_cgroup(parent, mem, pids):
+    """make parent/s<pid> with the aggregate limits and move THIS process into it (before Landlock: afterwards cgroupfs is not writable). Exit 2 on any failure."""
+    if mem <= 0 or pids <= 0:
+        die("--cgroup-parent needs --cg-mem and --cg-pids")
+    cg = os.path.join(parent, "s%d" % os.getpid())
+
+    def w(name, val, must=True):
+        try:
+            with open(os.path.join(cg, name), "w") as f:
+                f.write(val)
+        except OSError as e:
+            if must or e.errno not in (2, 22):   # a knob this kernel lacks (ENOENT) is fine only where it is optional
+                die("cgroup %s: %s=%s: %s" % (cg, name, val, e))
+    try:
+        os.mkdir(cg)
+    except OSError as e:
+        die("cannot create the step's cgroup %s: %s" % (cg, e))
+    w("memory.max", str(mem))
+    w("memory.swap.max", "0", must=False)   # absent where swap accounting is off: then there is no swap to bound
+    w("memory.oom.group", "1")
+    w("pids.max", str(pids))
+    w("cgroup.procs", str(os.getpid()))
+
+
 def main(argv):
     if "--" not in argv:
         die("usage: landlock_exec.py [--rw P]... [--ro P]... [--deny P]... -- CMD...")
@@ -153,6 +190,7 @@ def main(argv):
     if not cmd:
         die("no command")
     rw, ro, deny, maxabi, maxas, maxprocs = [], [], [], 99, 0, 0
+    cgparent, cgmem, cgpids = None, 0, 0
     while opts:
         k = opts.pop(0)
         if k == "--max-abi" and opts:  # test hook, can only make the sandbox STRICTER: behave as a kernel of that Landlock ABI
@@ -161,17 +199,28 @@ def main(argv):
         if k == "--max-nproc" and opts:
             maxprocs = int(opts.pop(0))
             continue
+        if k == "--cgroup-parent" and opts:
+            cgparent = opts.pop(0)
+            continue
+        if k == "--cg-mem" and opts:
+            cgmem = int(opts.pop(0))
+            continue
+        if k == "--cg-pids" and opts:
+            cgpids = int(opts.pop(0))
+            continue
         if k == "--max-as" and opts:
             maxas = int(opts.pop(0))
             continue
         if k not in ("--rw", "--ro", "--deny") or not opts:
             die("bad option %r" % k)
         {"--rw": rw, "--ro": ro, "--deny": deny}[k].append(os.path.realpath(opts.pop(0)))
+    if cgparent:
+        enter_cgroup(cgparent, cgmem, cgpids)
     abi = sc(444, None, 0, 1)  # landlock_create_ruleset(NULL, 0, VERSION)
     if abi < 3:
         die("Landlock ABI >= 3 (kernel 6.2) is required, this kernel reports %d (errno %d): the sandbox is unavailable" % (abi, -abi if abi < 0 else 0))
     abi = min(abi, maxabi)
-    handled = ABI_MASK.get(abi, ABI_MASK[5])
+    handled = (1 << 17) - 1 if abi >= 9 else ABI_MASK.get(abi, ABI_MASK[5])  # ABI 9 adds bit 16, RESOLVE_UNIX (a connect to a pathname unix socket)
     net = 3 if abi >= 4 else 0  # CONNECT_TCP | BIND_TCP
     scoped = 3 if abi >= 6 else 0  # abstract unix socket | signal
     size = 24 if abi >= 6 else 16 if abi >= 4 else 8
@@ -212,7 +261,7 @@ def main(argv):
                 die("%s overlaps the granted tree %s: Landlock cannot carve it out, refusing" % (d, g))
     if libc.prctl(38, 1, 0, 0, 0) != 0:
         die("no_new_privs refused")
-    seccomp_filter(allow_unix=abi >= 6, grader=(os.getppid(), os.getpgid(os.getppid())))
+    seccomp_filter(grader=(os.getppid(), os.getpgid(os.getppid())))
     if os.isatty(0):
         nul = os.open("/dev/null", os.O_RDONLY)
         os.dup2(nul, 0)
