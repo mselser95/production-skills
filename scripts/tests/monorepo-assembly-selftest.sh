@@ -109,7 +109,7 @@ github_root_ok() {
   fi
 }
 
-# The suite runs three independent regions side by side, each owning its own scratch directories and counters, and replays their output in the order
+# (perf: the scope/lock-integrity cases of B run as five more forked regions D1..D5.) The suite runs three independent regions side by side, each owning its own scratch directories and counters, and replays their output in the order
 # the serial run printed it: region A (this point to the assembly: every manifest alone, the refusals, single layout), region B (the assembly, its
 # per-unit rules, the settings checks, the lockfile section: the parent) and region C (the mutations on scratch copies of the modules). A child
 # that dies leaves a FAIL line, never a silent pass. MR_ASM_SERIAL=1 runs the three one after the other.
@@ -117,7 +117,7 @@ fk_out="$tmp/fk"; exec 5>&1
 fk_flush() { # A's lines, then the parent's own, then C's; adds the children's counters
   local f o b s
   exec 1>&5
-  for f in A pre L C; do
+  for f in A pre D1 D2 D3 D4 D5 L C; do
     [[ "$f" != pre && -e "$fk_out-$f.pid" ]] && wait "$(cat "$fk_out-$f.pid")" 2>/dev/null
     [[ -e "$fk_out-$f.out" ]] && cat "$fk_out-$f.out"
     [[ "$f" == pre || ! -e "$fk_out-$f.pid" ]] && continue
@@ -566,46 +566,16 @@ expect "control: the settings check on a copy of the assembled tree S7 with a mi
 lkint() { # $1 dir  $2 integrity line (empty = none)
   cp -R "$tmp/s7-tc-ctl" "$1"
   { printf "lockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n\npackages:\n\n  zod@4.6.7:\n    resolution: {%s}\n" "$2"; } > "$1/pnpm-lock.yaml"; }
-lkint "$tmp/s7-lk-ok" "integrity: sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
-expect "lock-integrity control: a root lockfile whose package has a sha512 integrity raises no lock-integrity finding" 0 "^OK monorepo-settings-check" check "$tmp/s7-lk-ok"
-lkint "$tmp/s7-lk-none" ""
-expect "mutation: a package entry with no integrity: the settings check is RED lock-integrity" 1 "pnpm-lock.yaml:1: lock-integrity package zod@4.6.7" check "$tmp/s7-lk-none"
-lkint "$tmp/s7-lk-sha1" "integrity: sha1-AAAAAAAAAAAAAAAAAAAAAAAAAAA="
-expect "mutation: a package entry with a sha1 integrity: the settings check is RED lock-integrity" 1 "pnpm-lock.yaml:1: lock-integrity package zod@4.6.7" check "$tmp/s7-lk-sha1"
-# dependency confusion (p146): internal names are scoped under ONE scope, referenced `workspace:*`, the scope is pinned in the root
-# .npmrc, install scripts stay off. The control is the assembled tree with its minimal lockfile; each mutation breaks ONE rule.
-expect "scope control: the assembled tree ships a root .npmrc pinning @demo and is GREEN" 0 "^OK monorepo-settings-check" check "$tmp/s7-tc-ctl"
-grep -q '^@demo:registry=https://' "$tmp/s7-tc-ctl/.npmrc" && pass "scope control: .npmrc carries the @demo registry pin" || fail "scope control: .npmrc has no @demo pin"
 # `check` is settings-check (the rules a hand-built tree can meet); `scopechk` is the STRICT `scope` subcommand the unit runner runs before every
 # target (it adds scope-unscoped and the missing pin, for a tree that opted into scoping).
 scopechk() { "$py" -B "$1/scripts/monorepo_check.py" scope "$1"; }
 SCOPE_CMD=check
 scopecase() { # name rule-pattern  edit-python  [file-relative-to-tree]  -> a copy of the control with ONE edit, expected RED
-  local n="$1" pat="$2" py_edit="$3" file="${4:-packages/format/package.json}" t="$tmp/sc-$RANDOM$RANDOM"
+  local n="$1" pat="$2" py_edit="$3" file="${4:-packages/format/package.json}" t="$tmp/sc-$scrg-$RANDOM$RANDOM"
   cp -R "$tmp/s7-tc-ctl" "$t"
   "$py" -c 'import json,sys;p=sys.argv[1];d=json.load(open(p));exec(sys.argv[2]);json.dump(d,open(p,"w"),indent=2)' "$t/$file" "$py_edit" \
     && expect "$n" 1 "$pat" "$SCOPE_CMD" "$t" || fail "$n: could not apply the edit"
 }
-scopecase "mutation: an internal dep with a ^1.0.0 range: RED internal-dep-range" "apps/web/package.json:[0-9]+: internal-dep-range dependencies @demo/ui" \
-  'd["dependencies"]["@demo/ui"]="^1.0.0"' apps/web/package.json
-scopecase "mutation: an internal dep through catalog: RED internal-dep-range" "apps/web/package.json:[0-9]+: internal-dep-range dependencies @demo/ui" \
-  'd["dependencies"]["@demo/ui"]="catalog:"' apps/web/package.json
-SCOPE_CMD=scopechk
-scopecase "mutation: an unscoped internal package: RED scope-unscoped (strict scope)" "packages/format/package.json:1: scope-unscoped internal package 'format'" 'd["name"]="format"'
-SCOPE_CMD=check
-scopecase "mutation: a second internal scope: RED scope-mixed" "scope-mixed internal packages use 2 scopes" 'd["name"]="@other/format"'
-SCOPE_CMD=scopechk
-scopecase "mutation: a dependency inside the internal scope with no workspace package: RED workspace-dangling (strict scope)" "workspace-dangling dependencies @demo/ghost" \
-  'd["dependencies"]["@demo/ghost"]="1.0.0"' apps/web/package.json
-scopecase "mutation: workspace:* naming no package: RED workspace-dangling (strict scope)" "workspace-dangling dependencies leftpad" 'd["dependencies"]["leftpad"]="workspace:*"' apps/web/package.json
-SCOPE_CMD=check
-scopecase "mutation: a postinstall script in a workspace package: RED install-script" "packages/format/package.json:[0-9]+: install-script scripts.postinstall" 'd["scripts"]["postinstall"]="node x.js"'
-t="$tmp/sc-nopin"; cp -R "$tmp/s7-tc-ctl" "$t"; rm "$t/.npmrc"
-expect "mutation: no .npmrc (the scope pin is missing): RED scope-pin (strict scope)" 1 "\.npmrc:1: scope-pin internal scope @demo is not pinned" scopechk "$t"
-expect "mutation: no .npmrc: the unit runner stops before any unit runs (make check-fast / verify)" 1 "the scope check failed.*no unit ran" bash "$t/scripts/monorepo-run.sh" check-fast
-expect "control: the settings check alone does not judge a tree with scoped members and no .npmrc (the hand-built trees of the root suite)" 0 "^OK monorepo-settings-check" check "$t"
-# p155: strict applies to EVERY workspace with more than one member, not only to one that opted into scoping. The all-unscoped tree with no
-# .npmrc is the most exposed case: RED. A workspace with ONE member and nothing scoped has no internal package set: not judged.
 unscope_all() { "$py" - "$1" <<'PYE'
 import json,glob,os,sys
 r=sys.argv[1]
@@ -617,16 +587,58 @@ for p in glob.glob(r+"/*/*/package.json"):
     json.dump(d,open(p,"w"),indent=2)
 PYE
 }
+# The scope/lock-integrity cases below only READ s7-tc-ctl (each copies it), so they run in five forked regions D1..D5 (perf), side by side with C and L;
+# scopecase names its copy by region (scrg) because forked children share one RANDOM sequence.
+region_d1() {
+scrg=d1
+lkint "$tmp/s7-lk-ok" "integrity: sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+expect "lock-integrity control: a root lockfile whose package has a sha512 integrity raises no lock-integrity finding" 0 "^OK monorepo-settings-check" check "$tmp/s7-lk-ok"
+lkint "$tmp/s7-lk-none" ""
+expect "mutation: a package entry with no integrity: the settings check is RED lock-integrity" 1 "pnpm-lock.yaml:1: lock-integrity package zod@4.6.7" check "$tmp/s7-lk-none"
+lkint "$tmp/s7-lk-sha1" "integrity: sha1-AAAAAAAAAAAAAAAAAAAAAAAAAAA="
+expect "mutation: a package entry with a sha1 integrity: the settings check is RED lock-integrity" 1 "pnpm-lock.yaml:1: lock-integrity package zod@4.6.7" check "$tmp/s7-lk-sha1"
+expect "scope control: the assembled tree ships a root .npmrc pinning @demo and is GREEN" 0 "^OK monorepo-settings-check" check "$tmp/s7-tc-ctl"
+grep -q '^@demo:registry=https://' "$tmp/s7-tc-ctl/.npmrc" && pass "scope control: .npmrc carries the @demo registry pin" || fail "scope control: .npmrc has no @demo pin"
+scopecase "mutation: an internal dep with a ^1.0.0 range: RED internal-dep-range" "apps/web/package.json:[0-9]+: internal-dep-range dependencies @demo/ui" \
+  'd["dependencies"]["@demo/ui"]="^1.0.0"' apps/web/package.json
+scopecase "mutation: an internal dep through catalog: RED internal-dep-range" "apps/web/package.json:[0-9]+: internal-dep-range dependencies @demo/ui" \
+  'd["dependencies"]["@demo/ui"]="catalog:"' apps/web/package.json
+}
+region_d2() {
+scrg=d2
+SCOPE_CMD=scopechk
+scopecase "mutation: an unscoped internal package: RED scope-unscoped (strict scope)" "packages/format/package.json:1: scope-unscoped internal package 'format'" 'd["name"]="format"'
+SCOPE_CMD=check
+scopecase "mutation: a second internal scope: RED scope-mixed" "scope-mixed internal packages use 2 scopes" 'd["name"]="@other/format"'
+SCOPE_CMD=scopechk
+scopecase "mutation: a dependency inside the internal scope with no workspace package: RED workspace-dangling (strict scope)" "workspace-dangling dependencies @demo/ghost" \
+  'd["dependencies"]["@demo/ghost"]="1.0.0"' apps/web/package.json
+scopecase "mutation: workspace:* naming no package: RED workspace-dangling (strict scope)" "workspace-dangling dependencies leftpad" 'd["dependencies"]["leftpad"]="workspace:*"' apps/web/package.json
+SCOPE_CMD=check
+scopecase "mutation: a postinstall script in a workspace package: RED install-script" "packages/format/package.json:[0-9]+: install-script scripts.postinstall" 'd["scripts"]["postinstall"]="node x.js"'
+}
+region_d3() {
+scrg=d3
+t="$tmp/sc-nopin"; cp -R "$tmp/s7-tc-ctl" "$t"; rm "$t/.npmrc"
+expect "mutation: no .npmrc (the scope pin is missing): RED scope-pin (strict scope)" 1 "\.npmrc:1: scope-pin internal scope @demo is not pinned" scopechk "$t"
+expect "mutation: no .npmrc: the unit runner stops before any unit runs (make check-fast / verify)" 1 "the scope check failed.*no unit ran" bash "$t/scripts/monorepo-run.sh" check-fast
+expect "control: the settings check alone does not judge a tree with scoped members and no .npmrc (the hand-built trees of the root suite)" 0 "^OK monorepo-settings-check" check "$t"
 t="$tmp/sc-allunscoped"; cp -R "$tmp/s7-tc-ctl" "$t"; rm "$t/.npmrc"; unscope_all "$t"
 expect "mutation (p155): an all-unscoped multi-package workspace with no .npmrc: RED scope-unscoped (strict scope, always)" 1 "scope-unscoped internal package 'format'" scopechk "$t"
 expect "mutation (p155): the same tree: the unit runner stops before any unit runs" 1 "the scope check failed.*no unit ran" bash "$t/scripts/monorepo-run.sh" check-fast
 t="$tmp/sc-single"; cp -R "$tmp/s7-tc-ctl" "$t"; rm "$t/.npmrc"; unscope_all "$t"
 for m in "$t"/*/*; do [ "${m%/packages/format}" = "$m" ] && [ -f "$m/package.json" ] && rm -rf "$m"; done
 expect "control (p155): a single-member unscoped workspace with no .npmrc has no internal package set: the strict scope rule does not apply" 0 "" scopechk "$t"
+}
+region_d4() {
+scrg=d4
 for v in 'registry=https://evil.example/' '@demo:registry=http://registry.example/' '@demo:registry=${REG}' '//registry.npmjs.org/:_authToken=abc' '@demo:registry=https://registry.npmjs.org/'$'\n''@demo:registry=https://other.example/'; do
   t="$tmp/sc-npmrc-$RANDOM"; cp -R "$tmp/s7-tc-ctl" "$t"; printf '%s\n' "$v" >> "$t/.npmrc"
   expect "mutation: .npmrc gains ${v%%$'\n'*}: RED (supply-override, or scope-pin for a repeated pin)" 1 "\.npmrc:[0-9]+: (supply-override|scope-pin)" check "$t"
 done
+}
+region_d5() {
+scrg=d5
 t="$tmp/sc-lkbuild"; cp -R "$tmp/s7-tc-ctl" "$t"
 printf "lockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n\npackages:\n\n  evilbuild@1.0.0:\n    resolution: {integrity: sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==}\n    requiresBuild: true\n" > "$t/pnpm-lock.yaml"
 expect "mutation: a locked dependency that runs an install script and is not allowlisted: RED install-script" 1 "pnpm-lock.yaml:1: install-script package evilbuild " check "$t"
@@ -654,6 +666,8 @@ for tsp in format tokens; do
     && expect "mutation: typecheck removed from the real package $tsp: the settings check is RED naming the unit and the script" 1 "packages/$tsp/package.json:1: unit-target unit $tsp: package.json has no .typecheck. script" check "$tmp/s7-no-tc-$tsp" \
     || fail "mutation: could not remove typecheck from $tsp"
 done
+}
+fk_child D1 region_d1; fk_child D2 region_d2; fk_child D3 region_d3; fk_child D4 region_d4; fk_child D5 region_d5
 # the `test` target: the two web-react packages and the app list with the target present and mandatory (what `make test` at the root runs for them)
 utest="$("$py" -B "$S7/scripts/monorepo_check.py" units "$S7" test 2>&1)"
 "$py" - "$utest" <<'E' && pass "units test lists format, api-client (package) and web (app) with the test target present (the `test` target runs the test script)" || fail "units test list wrong: $utest"
