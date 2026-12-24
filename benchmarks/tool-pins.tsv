@@ -27,3 +27,4 @@ pnpm	10.34.3	2026-11-28	prod-new/modules/monorepo-root/package.json	4	packageMan
 syft	1.54.1	2026-12-13	prod-new/template/scripts/vuln-scan.sh	39	SYFT_VERSION + SYFT_SHA256		
 uv	0.13.7	2026-12-05	prod-new/modules/infra-ansible/infra/ansible/ci/uv-requirements.txt	6	hash-pinned requirement		
 uv	0.13.7	2026-11-28	prod-new/modules/service-python/template/ci/uv-requirements.txt	6	hash-pinned requirement		
+promtool	3.16.0	2026-12-24	.github/workflows/pr.yaml	173	release tarball, sha256-verified		

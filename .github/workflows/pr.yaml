@@ -170,12 +170,12 @@ jobs:
       # linux-amd64 release tarball's sha256 is pinned here and verified BEFORE the unpack.
       - name: promtool (pinned release tarball)
         run: |
-          ver=3.16.0
+          pt_ver=3.16.0
           pt_dir=$(mktemp -d)
-          bash scripts/fetch-pinned.sh "https://github.com/prometheus/prometheus/releases/download/v$ver/prometheus-$ver.linux-amd64.tar.gz" 68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34 "$pt_dir/prometheus.tar.gz"
-          tar -xzf "$pt_dir/prometheus.tar.gz" -C "$pt_dir" "prometheus-$ver.linux-amd64/promtool"
-          sudo install "$pt_dir/prometheus-$ver.linux-amd64/promtool" /usr/local/bin/promtool
-          promtool --version | head -n 1 | grep "version $ver"
+          bash scripts/fetch-pinned.sh "https://github.com/prometheus/prometheus/releases/download/v$pt_ver/prometheus-$pt_ver.linux-amd64.tar.gz" 68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34 "$pt_dir/prometheus.tar.gz"
+          tar -xzf "$pt_dir/prometheus.tar.gz" -C "$pt_dir" "prometheus-$pt_ver.linux-amd64/promtool"
+          sudo install "$pt_dir/prometheus-$pt_ver.linux-amd64/promtool" /usr/local/bin/promtool
+          promtool --version | head -n 1 | grep "version $pt_ver"
 
       # GO TOOLCHAIN + BUILD CACHE (S28). Each shard used to pay a cold `go test -race` build (the
       # race-instrumented stdlib included) on its own runner, 55-64 s per single-suite part.

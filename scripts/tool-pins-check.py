@@ -29,6 +29,7 @@ DETECTORS = [
     ("actionlint", "Makefile", r"actionlint@v" + V, "install hint of the actionlint target"),
     ("shellcheck", ".github/workflows/pr.yaml", r"^\s*ver=v" + V + r"$", "release archive, sha256-verified"),
     ("pnpm", ".github/workflows/pr.yaml", r"^\s*ver=" + V + r"$", "release binary, sha256-verified"),
+    ("promtool", ".github/workflows/pr.yaml", r"^\s*pt_ver=" + V + r"$", "release tarball, sha256-verified"),
     ("pnpm", "prod-new/modules/monorepo-root/package.json", r'"packageManager":\s*"pnpm@' + V, "packageManager field"),
     ("grype", "prod-new/template/scripts/vuln-scan.sh", r"^GRYPE_VERSION=" + V, "GRYPE_VERSION + GRYPE_SHA256"),
     ("syft", "prod-new/template/scripts/vuln-scan.sh", r"^SYFT_VERSION=" + V, "SYFT_VERSION + SYFT_SHA256"),

@@ -10,7 +10,7 @@ set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 chk="$root/scripts/tool-pins-check.py"; reg="$root/benchmarks/tool-pins.tsv"
 T="$(mktemp -d "${TMPDIR:-/tmp}/toolpins.XXXXXX")"; trap 'rm -rf "$T"' EXIT
-ok=0; bad=0; TODAY=2026-12-14
+ok=0; bad=0; TODAY=2026-12-24
 check() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; ok=$((ok + 1)); else echo "FAIL $1 (want '$2', got '$3')"; bad=$((bad + 1)); fi; }
 mk() { # fresh fixture root $T/r: the real registry and a copy of every file it names
   rm -rf "$T/r"; mkdir -p "$T/r/benchmarks"; cp "$reg" "$T/r/benchmarks/tool-pins.tsv"
@@ -57,7 +57,7 @@ check "  names the duplicate" 1 "$(nlines 'FAIL .*duplicate row for grype 0.122.
 mk; setrow not-a-date
 check "bad pinned_on: exit 1" 1 "$(run)"
 check "  names the bad date" 1 "$(nlines 'FAIL .*pinned_on .not-a-date. is not YYYY-MM-DD')"
-# --- age, one row (grype) moved; the other rows keep their recorded dates (all <= 115 days at $TODAY, so they WARN but never FAIL)
+# --- age, one row (grype) moved; the other rows keep their recorded dates (all <= 125 days at $TODAY, so they WARN but never FAIL)
 mk; setrow "$(daysago 90)"; check "age 90: exit 0" 0 "$(run)"
 check "  no WARN for grype" 0 "$(nlines '^WARN grype')"
 mk; setrow "$(daysago 91)"; check "age 91: exit 0" 0 "$(run)"
@@ -70,12 +70,12 @@ check "  FAIL names the pin and the limit" 1 "$(nlines 'FAIL .*grype 0.122.1 pin
 mk; setrow "$(daysago 400)" 2027-01-31 "bump blocked on the vendor release"; check "waiver honoured on a 400-day pin: exit 0" 0 "$(run)"
 check "  reported as WAIVED with its reason" 1 "$(nlines 'WAIVED grype 0.122.1 is 400 days old until 2027-01-31: bump blocked')"
 mk; setrow "$(daysago 400)" 2027-01-31 "bump blocked on the vendor release"; check "waiver honoured ON its last day: exit 0" 0 "$(TODAY_OVR=2027-01-31 run | tail -1)"
-mk; setrow "$(daysago 400)" 2026-12-13 "bump blocked on the vendor release"; check "expired waiver (yesterday): exit 1" 1 "$(run)"
-check "  names the expiry" 1 "$(nlines 'FAIL .*waiver of grype 0.122.1 expired 2026-12-13')"
-mk; setrow "$(daysago 5)" 2026-12-01 "stale waiver left on a fresh pin"; check "expired waiver on a YOUNG pin still FAILs: exit 1" 1 "$(run)"
+mk; setrow "$(daysago 400)" 2026-12-23 "bump blocked on the vendor release"; check "expired waiver (yesterday): exit 1" 1 "$(run)"
+check "  names the expiry" 1 "$(nlines 'FAIL .*waiver of grype 0.122.1 expired 2026-12-23')"
+mk; setrow "$(daysago 5)" 2026-12-11 "stale waiver left on a fresh pin"; check "expired waiver on a YOUNG pin still FAILs: exit 1" 1 "$(run)"
 mk; setrow "$(daysago 400)" 2027-01-31 ""; check "waiver with no reason: exit 1" 1 "$(run)"
 mk; setrow "$(daysago 400)" "soon" "x"; check "waiver with a bad date: exit 1" 1 "$(run)"
-mk; setrow 2026-12-20; check "pin dated in the future: exit 1" 1 "$(run)"
+mk; setrow 2026-12-30; check "pin dated in the future: exit 1" 1 "$(run)"
 # --- clock injection and usage
 mk; check "bad --today: exit 2" 2 "$(TODAY_OVR=yesterday run)"
 mk; check "missing registry: exit 2" 2 "$(run --registry "$T/nope.tsv")"
@@ -114,6 +114,6 @@ mcase() { # same arguments as mutant; also a CRASH (syntax error planted on its 
   if [[ "$o" == *"FAIL [mutation $1"* && "$o" != *MUTATION-RED* ]]; then echo "ok   mutation $1: the NEUTER proof is refused"; ok=$((ok + 1)); else echo "FAIL [mutation $1]: the NEUTER proof was not refused: ${o:0:200}"; bad=$((bad + 1)); fi
 }
 mcase waiver-reason-ignored 'if not wr:' 'if False:' 400 2027-01-31 "" '1|0|FAIL benchmarks/tool-pins.tsv:N: grype 0.122.1 carries a waiver with no reason~' '0|1|WAIVED grype 0.122.1 is 400 days old until 2027-01-31: ~'
-mcase fail-age-ignored 'elif age > FAIL_DAYS:' 'elif False:' 181 "" "" '1|0|FAIL benchmarks/tool-pins.tsv:N: grype 0.122.1 pinned 2026-06-16 is 181 days old at 2026-12-14 (limit 180): raise the pin (version AND sha256), or waive it with a dated reason~' '0|1|WARN grype 0.122.1 pinned 2026-06-16 is 181 days old at 2026-12-14 (warn over 90, fail over 180): prod-new/template/scripts/vuln-scan.sh~'
-mcase waiver-expiry-ignored 'if today > wd:' 'if False:' 400 2026-12-13 "bump blocked on the vendor release" '1|0|FAIL benchmarks/tool-pins.tsv:N: the waiver of grype 0.122.1 expired 2026-12-13 (1 days ago): raise the pin or renew the waiver with a reason~' '0|1|WAIVED grype 0.122.1 is 400 days old until 2026-12-13: bump blocked on the vendor release~'
+mcase fail-age-ignored 'elif age > FAIL_DAYS:' 'elif False:' 181 "" "" '1|0|FAIL benchmarks/tool-pins.tsv:N: grype 0.122.1 pinned 2026-06-26 is 181 days old at 2026-12-24 (limit 180): raise the pin (version AND sha256), or waive it with a dated reason~' '0|1|WARN grype 0.122.1 pinned 2026-06-26 is 181 days old at 2026-12-24 (warn over 90, fail over 180): prod-new/template/scripts/vuln-scan.sh~'
+mcase waiver-expiry-ignored 'if today > wd:' 'if False:' 400 2026-12-23 "bump blocked on the vendor release" '1|0|FAIL benchmarks/tool-pins.tsv:N: the waiver of grype 0.122.1 expired 2026-12-23 (1 days ago): raise the pin or renew the waiver with a reason~' '0|1|WAIVED grype 0.122.1 is 400 days old until 2026-12-23: bump blocked on the vendor release~'
 echo "tool-pins-check-selftest: $ok ok, $bad failed"; [[ $bad -eq 0 ]]
