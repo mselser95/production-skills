@@ -14,13 +14,12 @@ core_rc=$?
 if [[ -z "$sj_user_only" ]]; then
   mt="$(mktemp -d "${TMPDIR:-/tmp}/service-elixir-mut.XXXXXX")" || exit 1
   trap 'rm -rf "$mt"; cleanup' EXIT
-  mbad=0
   mverdict() { # check-copy rule -> "rc=N" + the FAIL lines (cut to 150 chars) and the summary line
     local o rc
     o="$(SELFTEST_ONLY="^$2 " SELFTEST_CHECK="$1" bash "$HERE/service-elixir-selftest-core.sh" 2>&1)"; rc=$?
     printf 'rc=%s\n%s' "$rc" "$(printf '%s\n' "$o" | grep -E '^(FAIL |service-elixir-selftest: )' | cut -c1-150)"
   }
-  mutant() { # name rule old new real-want mut-want
+  mutant_run() { # name rule old new real-want mut-want
     local md="$mt/m-$1" r m
     mkdir -p "$md/real" "$md/mut"
     cp "$MOD/scripts/service-elixir-check.sh" "$md/real/check.sh"; cp "$MOD/scripts/service-elixir-check.sh" "$md/mut/check.sh"
@@ -29,15 +28,21 @@ import os,sys
 f=os.environ["F"]; s=open(f).read(); o=os.environ["OLD"]
 if s.count(o)!=1: sys.exit(3)
 open(f,"w").write(s.replace(o,os.environ["NEW"]))' || cmp -s "$md/real/check.sh" "$md/mut/check.sh"; then
-      echo "FAIL [mutation $1]: anchor not found exactly once (or the mutant is identical to the original)" >&2; mbad=$((mbad+1)); return 0
+      echo "FAIL [mutation $1]: anchor not found exactly once (or the mutant is identical to the original)" >&2; echo x >>"$mt/fails"; return 0
     fi
     # hygiene-ok: BASH-N-AS-VALIDATION parse pre-check guarding a mutation, not a verdict
-    bash -n "$md/mut/check.sh" 2>/dev/null || { echo "FAIL [mutation $1]: the mutant does not parse" >&2; mbad=$((mbad+1)); return 0; }
+    bash -n "$md/mut/check.sh" 2>/dev/null || { echo "FAIL [mutation $1]: the mutant does not parse" >&2; echo x >>"$mt/fails"; return 0; }
     chmod +x "$md/real/check.sh" "$md/mut/check.sh"
-    r="$(mverdict "$md/real/check.sh" "$2")"; m="$(mverdict "$md/mut/check.sh" "$2")"
+    # the real and the mutant verdict are independent runs of the core (each in its own scratch root): side by side
+    mverdict "$md/real/check.sh" "$2" >"$md/r.out" & local rp=$!
+    mverdict "$md/mut/check.sh" "$2" >"$md/m.out" & local mp=$!
+    wait "$rp" "$mp"; r="$(cat "$md/r.out")"; m="$(cat "$md/m.out")"
     if [[ "$r" == "$5" && "$m" == "$6" ]]; then echo "MUTATION-RED: $1"
-    else echo "FAIL [mutation $1 not RED]: real='$r' want '$5'; mutant='$m' want '$6'" >&2; mbad=$((mbad+1)); fi
+    else echo "FAIL [mutation $1 not RED]: real='$r' want '$5'; mutant='$m' want '$6'" >&2; echo x >>"$mt/fails"; fi
   }
+  # The three mutants are independent (own copy, own rule, own scratch root): they run as background jobs with one output file each, replayed in call order below.
+  mn=0; mpids=()
+  mutant() { mn=$((mn+1)); mutant_run "$@" >"$mt/o.$mn" 2>"$mt/e.$mn" & mpids[mn]=$!; }
   # 1. self-count no longer requires the end markers
   mutant crash-self-count-markers-dropped crash 'if r != "self-count" and r not in RAN_END:' 'if False:' "rc=0
 service-elixir-selftest: 2 ok, 0 failed" \
@@ -59,6 +64,8 @@ service-elixir-selftest: 52 ok, 0 failed" \
 FAIL the network is not cut stayed green or lost its message (offline / does not cut the network): service-elixir-check: ok
 service-elixir-selftest: 51 ok, 1 failed"
 
+  for ((mk=1; mk<=mn; mk++)); do wait "${mpids[mk]}" || echo x >>"$mt/fails"; cat "$mt/o.$mk"; cat "$mt/e.$mk" >&2; done
+  mbad=0; [ ! -s "$mt/fails" ] || mbad=$(wc -l <"$mt/fails" | tr -d ' ')
   rm -rf "$mt"; trap cleanup EXIT
   (( mbad == 0 )) || { echo "service-elixir-selftest: $mbad mutation case(s) FAIL" >&2; exit 1; }
 fi
