@@ -240,6 +240,7 @@ scripts/tests/sqlite-b-selftest.sh	.
 scripts/tests/sqlite-c-selftest.sh	.
 scripts/tests/mongo-a-selftest.sh	.
 scripts/tests/mongo-b-selftest.sh	.
+scripts/tests/mongo-c-selftest.sh	.
 scripts/tests/suite-stamp-selftest.sh	.
 scripts/tests/suite-stamp-carry-selftest.sh	.
 scripts/tests/host-probe-selftest.sh	.
