@@ -42,7 +42,6 @@ scripts/tests/generator-symlink-selftest.sh	123	over R37 budget: debt (CI run 51
 scripts/tests/gocache-hygiene-selftest.sh	116	over R37 budget: debt (CI run 51546463575 re-weigh at af1746c7)
 scripts/tests/guard-adversarial-heldout-selftest.sh	69	over R37 budget: debt (CI run 51546463575 re-weigh at af1746c7)
 scripts/tests/integration-train-c-selftest.sh	88	over R37 budget: debt (CI run 51546463575 re-weigh at af1746c7)
-scripts/tests/mongo-b-selftest.sh	105	over R37 budget: debt (CI run 51546463575 re-weigh at af1746c7)
 scripts/tests/monorepo-assembly-selftest.sh	95	over R37 budget: debt (CI run 51546463575 re-weigh at af1746c7)
 scripts/tests/monorepo-root-ci-selftest.sh	68	over R37 budget: debt (CI run 51546463575 re-weigh at af1746c7)
 scripts/tests/monorepo-root-rules-selftest.sh	63	over R37 budget: debt (CI run 51546463575 re-weigh at af1746c7)
