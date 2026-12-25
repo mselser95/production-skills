@@ -9,6 +9,8 @@
 # (13) master moving between the preflight and the acquire: release, refresh outside, retry; without --refresh: release and refuse;
 # (14) one log line per acquisition (start, wait, hold, outcome); (15) the REAL guard's --list-stale / --red-only (read-only; verdicts
 # untouched); mutations: no preflight -> the stale case acquires (RED); the guard's stamp test removed -> nothing listed (RED). LAND_LOCK=<file> swaps the subject. Needs bash 3.2+, no GNU timeout.
+# PERF (owner-authorized, speed only): the sections (A 1-9, B1/B2 10-14, C 16, D 17, E 18, F 19, G 15, H 20) are independent and run as concurrent
+# background jobs; case 15's real-guard calls run concurrently, each once. No bound, sleep or case changed.
 # Why: the 2026-12-14 livelock of ~10 agents pushing from one host (notes/cycles/2026-12-14-landing-throughput.md).
 # provenance: candidate; ttl: 2027-03-14; pinning: true
 # Exit: 0 all cases ok - 1 a case failed - 2 cannot run.
@@ -61,6 +63,10 @@ dead_holder_of() {
 LL() { LAND_LOCK_DIR="$T/main" LAND_LOCK_POLL=1 bash "$subject" "$@"; }
 mkdir -p "$T/main"
 
+mut() { sed "$1" "$subject" > "$MUT"; cmp -s "$subject" "$MUT" && echo "FAIL: mutation '$1' did not change the subject" >&2 && FAILED=$((FAILED + 1)); }
+
+sec_A() {
+  MUT="$T/mut.A.sh"
 check "two contenders serialize (3 racers, no overlap)" serial "$(overlap_of "$subject")"
 check "a dead holder is reclaimed" reclaimed "$(dead_holder_of "$subject")"
 
@@ -112,22 +118,22 @@ check "live stale holder: warning printed" warned "$(cat "$d/w" 2>/dev/null || e
 check "live stale holder: not stolen (lock names holder, waiter still waiting)" waiting "$(cat "$d/v")"
 
 # mutations of a copy
-mut() { sed "$1" "$subject" > "$T/mut.sh"; cmp -s "$subject" "$T/mut.sh" && echo "FAIL: mutation '$1' did not change the subject" >&2 && FAILED=$((FAILED + 1)); }
 mut 's/( set -C; echo/( echo/'
 f0=$FAILED
-check "MUTATION no noclobber: contenders overlap (RED)" overlap "$(overlap_of "$T/mut.sh")"
+check "MUTATION no noclobber: contenders overlap (RED)" overlap "$(overlap_of "$MUT")"
 if (( FAILED == f0 )); then echo "MUTATION-RED: no noclobber: contenders overlap"; fi
 # shellcheck disable=SC2016  # sed pattern, no expansion wanted
 mut 's/\[\[ "\$pid" =~ \^\[0-9\]+\$ \]\] \&\& ! kill -0/false \&\& ! kill -0/'
 f0=$FAILED
-check "MUTATION no reclaim: waiter hangs (RED)" hung "$(dead_holder_of "$T/mut.sh")"
+check "MUTATION no reclaim: waiter hangs (RED)" hung "$(dead_holder_of "$MUT")"
 if (( FAILED == f0 )); then echo "MUTATION-RED: no reclaim: waiter hangs"; fi
 # shellcheck disable=SC2016  # sed replacement, no expansion wanted
 mut 's/warned=1/rm -f "$lock"; warned=1/'
-d=$(stale_verdict "$T/mut.sh")
+d=$(stale_verdict "$MUT")
 f0=$FAILED
 check "MUTATION steal a live lock after the stale time (RED)" stolen "$(cat "$d/v")"
 if (( FAILED == f0 )); then echo "MUTATION-RED: steal a live lock after the stale time"; fi
+}
 
 # ---- PREFLIGHT cases (10-15) ----------------------------------------------------------------------------------------------------
 # Fixture: a bare origin, a worktree clone `wt` holding needs-<suite> files, a stub guard (--list-stale: every needs-X without a stamp
@@ -171,6 +177,22 @@ stale_case() {
   local s=$1 d rc; d=$(fx a); rc=$(fx_run "$d" "$s" touch "$d/ran")
   if [[ "$rc" == 3 && ! -e "$d/ran" && "$(loglines "$d")" == 0 ]] && ! grep -q 'land-lock: acquired' "$d/err"; then echo refused; else echo acquired; fi
 }
+
+# 13: master moves between the preflight and the acquire. A live holder keeps the lock; once the subject printed "preflight ok" (the
+# event) another clone pushes a commit that adds needs-b, and the holder lets go.
+move_case() { # move_case <fixture dir> <subject> <args...> : prints the subject's rc
+  local d=$1 s=$2 live n=0 sp; shift 2
+  sleep 60 & live=$!; echo "$live $(date +%s) holder" > "$d/ll/land.lock"
+  ( cd "$d/wt" && LAND_LOCK_PREFLIGHT=on LAND_LOCK_DIR="$d/ll" LAND_LOCK_POLL=1 LAND_LOCK_GUARD="$T/stub/guard.sh" LAND_LOCK_RUN_SUITE="$T/stub/run-suite.sh" \
+      SUITE_STAMP_DIR="$d/stamps" FX_RUNS="$d/runs" bash "$s" "$@" touch "$d/ran" >/dev/null 2>"$d/err" ) & sp=$!
+  while ! grep -q 'preflight ok' "$d/err" 2>/dev/null && kill -0 "$sp" 2>/dev/null && [[ $n -lt 600 ]]; do sleep 0.1; n=$((n + 1)); done
+  ( cd "$d/other" && git fetch -q origin && git checkout -q -B master origin/master && echo x > needs-b && git add needs-b && git commit -q -m moved && git push -q origin master ) >/dev/null 2>&1
+  kill "$live" 2>/dev/null; wait "$live" 2>/dev/null; rm -f "$d/ll/land.lock"
+  wait "$sp"; echo $?
+}
+
+sec_B1() {
+  MUT="$T/mut.B1.sh"
 check "10 stale suite: refused before the lock (exit 3, never acquired, no log line)" refused "$(stale_case "$subject")"
 d=$(fx a); fx_run "$d" "$subject" touch "$d/ran" >/dev/null
 check "10 the refusal names the stale suite" yes "$(grep -q '^  a$' "$d/err" && echo yes || echo no)"
@@ -186,7 +208,7 @@ d=$(fx); : > "$d/wt/defer-c"; rc=$(fx_run "$d" "$subject" touch "$d/ran")
 check "11b deferred suite alone, without --refresh: not refused (exit 0, command ran, nothing run)" "0 yes 0" "$rc $([[ -e "$d/ran" ]] && echo yes || echo no) $(wc -l < "$d/runs" | tr -d ' ')"
 # shellcheck disable=SC2016  # sed pattern, no expansion wanted
 mut 's/\$1=="stale" {print \$2}/$1=="stale" || $1=="deferred" {print $2}/'
-d=$(fx); : > "$d/wt/defer-c"; rc=$(fx_run "$d" "$T/mut.sh" --refresh touch "$d/ran")
+d=$(fx); : > "$d/wt/defer-c"; rc=$(fx_run "$d" "$MUT" --refresh touch "$d/ran")
 f0=$FAILED
 check "11b MUTATION deferred listed as stale: the preflight runs it (RED)" "c outside" "$(paste -sd'|' "$d/runs")"
 if (( FAILED == f0 )); then echo "MUTATION-RED: deferred listed as stale: the preflight runs it"; fi
@@ -195,19 +217,20 @@ d=$(fx); touch "$d/red"; rc=$(fx_run "$d" "$subject" touch "$d/ran")
 check "12 red master: refused before the lock (exit 4, not acquired, no log line)" "4 no 0" "$rc $(grep -q 'land-lock: acquired' "$d/err" && echo yes || echo no) $(loglines "$d")"
 d=$(fx); touch "$d/red"; rc=$( PREPUSH_RED_MASTER=fix fx_run "$d" "$subject" touch "$d/ran" )
 check "12 red master + PREPUSH_RED_MASTER=fix: lands" "0 yes" "$rc $([[ -e "$d/ran" ]] && echo yes || echo no)"
-
-# 13: master moves between the preflight and the acquire. A live holder keeps the lock; once the subject printed "preflight ok" (the
-# event) another clone pushes a commit that adds needs-b, and the holder lets go.
-move_case() { # move_case <fixture dir> <subject> <args...> : prints the subject's rc
-  local d=$1 s=$2 live n=0 sp; shift 2
-  sleep 60 & live=$!; echo "$live $(date +%s) holder" > "$d/ll/land.lock"
-  ( cd "$d/wt" && LAND_LOCK_PREFLIGHT=on LAND_LOCK_DIR="$d/ll" LAND_LOCK_POLL=1 LAND_LOCK_GUARD="$T/stub/guard.sh" LAND_LOCK_RUN_SUITE="$T/stub/run-suite.sh" \
-      SUITE_STAMP_DIR="$d/stamps" FX_RUNS="$d/runs" bash "$s" "$@" touch "$d/ran" >/dev/null 2>"$d/err" ) & sp=$!
-  while ! grep -q 'preflight ok' "$d/err" 2>/dev/null && kill -0 "$sp" 2>/dev/null && [[ $n -lt 600 ]]; do sleep 0.1; n=$((n + 1)); done
-  ( cd "$d/other" && git fetch -q origin && git checkout -q -B master origin/master && echo x > needs-b && git add needs-b && git commit -q -m moved && git push -q origin master ) >/dev/null 2>&1
-  kill "$live" 2>/dev/null; wait "$live" 2>/dev/null; rm -f "$d/ll/land.lock"
-  wait "$sp"; echo $?
+d=$(fx a); fx_run "$d" "$subject" --refresh touch "$d/ran" >/dev/null
+ln=$(tail -n1 "$d/ll/land-lock.log")
+check "14 log line: start= wait= hold= outcome=" yes "$([[ "$ln" =~ ^start=[0-9T:Z-]+\ wait=[0-9]+s\ hold=[0-9]+s\ outcome=rc=0\ attempt=1\  ]] && echo yes || echo no)"
+check "14 exactly one line per acquisition" 1 "$(loglines "$d")"
+# mutation: no preflight -> the stale case takes the lock
+# shellcheck disable=SC2016  # sed pattern, no expansion wanted
+mut 's/preflight || exit \$?   # MUT:nopreflight/true/'
+f0=$FAILED
+check "MUTATION no preflight: the stale case acquires the lock (RED)" acquired "$(stale_case "$MUT")"
+if (( FAILED == f0 )); then echo "MUTATION-RED: no preflight: the stale case acquires the lock"; fi
 }
+
+sec_B2() {
+  MUT="$T/mut.B2.sh"
 d=$(fx a); rc=$(move_case "$d" "$subject" --refresh)
 check "13 master moved: released, refreshed outside, retried, landed (exit 0, command ran)" "0 yes" "$rc $([[ -e "$d/ran" ]] && echo yes || echo no)"
 check "13 the log shows the retry then the landing (2 lines)" "retry-stale rc=0" "$(sed -n 's/.*outcome=\([^ ]*\) attempt.*/\1/p' "$d/ll/land-lock.log" | paste -sd' ' -)"
@@ -221,19 +244,18 @@ guard_fetch_case() { # prints "<rc> <moved-notice yes|no> <has needs-b yes|no>"
   echo "$rc $(grep -q 'master moved since the preflight' "$d/err" && echo yes || echo no)"
 }
 check "13c guard's own fetch moves master: the lock notices, re-merges, lands (rc 0, notice printed)" "0 yes" "$(guard_fetch_case "$subject")"
-python3 -I -c 'import sys,re; t=open(sys.argv[1]).read(); r="  pre_tip=$(git rev-parse -q --verify \"$mref\" 2>/dev/null || echo none)\n"; assert t.count(r)==1; t=t.replace(r,"",1).replace("  echo \"land-lock: preflight ok", r+"  echo \"land-lock: preflight ok",1); open(sys.argv[2],"w").write(t)' "$subject" "$T/mut.sh"
-cmp -s "$subject" "$T/mut.sh" && { echo "FAIL: pre_tip mutation did not change the subject" >&2; FAILED=$((FAILED + 1)); }
+python3 -I -c 'import sys,re; t=open(sys.argv[1]).read(); r="  pre_tip=$(git rev-parse -q --verify \"$mref\" 2>/dev/null || echo none)\n"; assert t.count(r)==1; t=t.replace(r,"",1).replace("  echo \"land-lock: preflight ok", r+"  echo \"land-lock: preflight ok",1); open(sys.argv[2],"w").write(t)' "$subject" "$MUT"
+cmp -s "$subject" "$MUT" && { echo "FAIL: pre_tip mutation did not change the subject" >&2; FAILED=$((FAILED + 1)); }
 f0=$FAILED
-check "MUTATION tip read after the guard calls: the guard-fetch move goes unnoticed (RED)" "1 no" "$(guard_fetch_case "$T/mut.sh")"
+check "MUTATION tip read after the guard calls: the guard-fetch move goes unnoticed (RED)" "1 no" "$(guard_fetch_case "$MUT")"
 if (( FAILED == f0 )); then echo "MUTATION-RED: tip read after the guard calls: the guard-fetch move goes unnoticed"; fi
 d=$(fx a); touch "$d/stamps/a"; rc=$(move_case "$d" "$subject")   # a is fresh, so only the moved master (needs-b) makes it stale
 check "13 without --refresh: released and refused (exit 3, command not run, 1 log line)" "3 no 1" "$rc $([[ -e "$d/ran" ]] && echo yes || echo no) $(loglines "$d")"
 
-d=$(fx a); fx_run "$d" "$subject" --refresh touch "$d/ran" >/dev/null
-ln=$(tail -n1 "$d/ll/land-lock.log")
-check "14 log line: start= wait= hold= outcome=" yes "$([[ "$ln" =~ ^start=[0-9T:Z-]+\ wait=[0-9]+s\ hold=[0-9]+s\ outcome=rc=0\ attempt=1\  ]] && echo yes || echo no)"
-check "14 exactly one line per acquisition" 1 "$(loglines "$d")"
+}
 
+sec_G() {
+  MUT="$T/mut.G.sh"
 # 15: the REAL guard's two new read-only modes (verdict code untouched; its own selftest is a separate suite)
 realg="$root/scripts/prepush-guard.sh"
 # a synthetic one-file diff (a few suites selected; the empty-tree base would select every suite, ~10 minutes of stamp checks under load)
@@ -241,27 +263,38 @@ sh_idx="$T/idx15"; sh_blob=$(git hash-object -w --stdin <<<'# x')
 sh_head=$( export GIT_INDEX_FILE="$sh_idx" GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t; git read-tree HEAD && git update-index --add --cacheinfo "100644,$sh_blob,scripts/tests/zz-new-selftest.sh" \
   && git commit-tree "$(git write-tree)" -p HEAD -m x 2>/dev/null )
 if [[ -f "$realg" ]]; then
+  # PERF (owner-authorized, speed only): the real guard's plan costs ~20 CPU-s per call and ~100 s under host load, so the independent calls run
+  # CONCURRENTLY, each once: (1) the empty stamp dir, (2) a stamp dir holding ONE passing stamp for $X (written before the run, so no call waits on
+  # another's output), (3) the mutated guard, (4) the three --red-only calls. $X is a suite the synthetic diff selects; (1) must list it, or the case is RED.
   gl() { ( cd "$root" && SUITE_STAMP_DIR="$1" bash "${2:-$realg}" --list-stale --base HEAD --head "$sh_head" 2>/dev/null ); }
-  mkdir -p "$T/gst"; before=$(cd "$root" && git status --porcelain | shasum)
-  all=$(gl "$T/gst"); first=$(printf '%s\n' "$all" | awk -F'\t' '$1=="stale" {print $2; exit}')
-  check "15 --list-stale: lists stale suites as 'stale<TAB>suite' (empty stamp dir)" yes "$([[ -n "$first" && "$(printf '%s\n' "$all" | grep -cv '^stale	')" == 0 ]] && echo yes || echo no)"
-  check "15 --list-stale is read-only (no stamp written, tree unchanged)" "0 $before" "$(find "$T/gst" -type f | wc -l | tr -d ' ') $(cd "$root" && git status --porcelain | shasum)"
-  ( cd "$root" && SUITE_STAMP_DIR="$T/gst" bash scripts/suite-stamp.sh write "$first" 0 ) >/dev/null 2>&1
-  check "15 --list-stale: a passing stamp removes the suite from the list" gone "$(gl "$T/gst" | awk -F'\t' -v f="$first" '$2==f {f="still"} END {print (f=="still") ? "still" : "gone"}')"
+  X=scripts/tests/suite-stamp-selftest.sh
+  mkdir -p "$T/gst" "$T/gst2" "$T/gst3"; before=$(cd "$root" && git status --porcelain | shasum)
   sed 's/elif \[\[ "\$strc" != 0 \]\]; then/elif false; then/' "$realg" > "$T/pg-mut.sh"
   cmp -s "$realg" "$T/pg-mut.sh" && { echo "FAIL: guard mutation did not change the guard" >&2; FAILED=$((FAILED + 1)); }
-  f0=$FAILED
-  check "15 MUTATION guard without its stamp test: nothing listed (RED)" empty "$([[ -z "$(gl "$T/gst2" "$T/pg-mut.sh")" ]] && echo empty || echo listed)"
-  if (( FAILED == f0 )); then echo "MUTATION-RED: guard without its stamp test: nothing listed"; fi
-  # --red-only against stub ci-status
   printf '#!/usr/bin/env bash\necho "${FX_CI:-success}"\n' > "$T/stub/ci.sh"
   d=$(fx)
   ro() { ( cd "$d/wt" && env -u CI -u GITHUB_ACTIONS PREPUSH_CI_STATUS="$T/stub/ci.sh" FX_CI="$1" ${2:+PREPUSH_RED_MASTER=$2} bash "$realg" --red-only 2>/dev/null ); echo "rc=$?"; }
-  check "15 --red-only: red master refused (rc 1)" "rc=1" "$(ro failure | tail -n1)"
-  check "15 --red-only: green master passes silently (rc 0, nothing else run)" "rc=0" "$(ro success)"
-  check "15 --red-only: fix declared passes (rc 0)" "rc=0" "$(ro failure fix | tail -n1)"
+  ( cd "$root" && SUITE_STAMP_DIR="$T/gst3" bash scripts/suite-stamp.sh write "$X" 0 ) >/dev/null 2>&1
+  gl "$T/gst" > "$T/g.all" & p1=$!
+  gl "$T/gst3" > "$T/g.stamped" & p2=$!
+  gl "$T/gst2" "$T/pg-mut.sh" > "$T/g.mut" & p3=$!
+  { ro failure | tail -n1; ro success | paste -sd'|' -; ro failure fix | tail -n1; } > "$T/g.ro" & p4=$!
+  wait "$p1" "$p2" "$p3" "$p4"
+  all=$(cat "$T/g.all")
+  check "15 --list-stale: lists stale suites as 'stale<TAB>suite' (empty stamp dir)" yes "$([[ -n "$all" && "$(printf '%s\n' "$all" | grep -cv '^stale	')" == 0 && "$(printf '%s\n' "$all" | awk -F'\t' -v f="$X" '$2==f {n++} END {print n+0}')" == 1 ]] && echo yes || echo no)"
+  check "15 --list-stale is read-only (no stamp written, tree unchanged)" "0 $before" "$(find "$T/gst" -type f | wc -l | tr -d ' ') $(cd "$root" && git status --porcelain | shasum)"
+  check "15 --list-stale: a passing stamp removes the suite from the list" gone "$(awk -F'\t' -v f="$X" '$2==f {f="still"} END {print (f=="still") ? "still" : "gone"}' "$T/g.stamped")"
+  f0=$FAILED
+  check "15 MUTATION guard without its stamp test: nothing listed (RED)" empty "$([[ -z "$(cat "$T/g.mut")" ]] && echo empty || echo listed)"
+  if (( FAILED == f0 )); then echo "MUTATION-RED: guard without its stamp test: nothing listed"; fi
+  check "15 --red-only: red master refused (rc 1)" "rc=1" "$(sed -n 1p "$T/g.ro")"
+  check "15 --red-only: green master passes silently (rc 0, nothing else run)" "rc=0" "$(sed -n 2p "$T/g.ro")"
+  check "15 --red-only: fix declared passes (rc 0)" "rc=0" "$(sed -n 3p "$T/g.ro")"
 fi
+}
 
+sec_C() {
+  MUT="$T/mut.C.sh"
 # 16: INSIDE REFRESH. The moved master makes suite b stale; its weight decides. Event-based: the stub run-suite records INLOCK/outside.
 inside_case() { # inside_case <weight of b> [extra env assignments...] [-- subject args]: prints "<rc> <runs> <log outcomes> <fields of line 1>"
   local w=$1 d rc; shift; d=$(fx a); touch "$d/stamps/a"; printf 'a\t10\nb\t%s\n' "$w" > "$d/weights.tsv"
@@ -281,21 +314,24 @@ ln=$(head -n1 "$d/ll/land-lock.log")
 check "16 log line fields: start wait hold outcome attempt refresh refresh_s who" yes "$([[ "$ln" =~ ^start=[0-9T:Z-]+\ wait=[0-9]+s\ hold=[0-9]+s\ outcome=rc=0\ attempt=1\ refresh=inside\ refresh_s=[0-9]+s\ who=wt$ ]] && echo yes || echo no)"
 mut 's/^inside_cap=.*/inside_cap=0/'
 f0=$FAILED
-check "16 MUTATION cap zero: the small set is released (RED)" "retry-stale" "$(INSIDE_SUBJECT=$T/mut.sh inside_case 10 | cut -d'|' -f3 | cut -d' ' -f1)"
+check "16 MUTATION cap zero: the small set is released (RED)" "retry-stale" "$(INSIDE_SUBJECT=$MUT inside_case 10 | cut -d'|' -f3 | cut -d' ' -f1)"
 if (( FAILED == f0 )); then echo "MUTATION-RED: cap zero: the small set is released"; fi
 mut 's/(( wsum <= inside_cap )); then   # MUT:insidecap/false; then/'
 f0=$FAILED
-check "16 MUTATION always release: the small set is released (RED)" "retry-stale" "$(INSIDE_SUBJECT=$T/mut.sh inside_case 10 | cut -d'|' -f3 | cut -d' ' -f1)"
+check "16 MUTATION always release: the small set is released (RED)" "retry-stale" "$(INSIDE_SUBJECT=$MUT inside_case 10 | cut -d'|' -f3 | cut -d' ' -f1)"
 if (( FAILED == f0 )); then echo "MUTATION-RED: always release: the small set is released"; fi
 mut 's/(( wsum <= inside_cap )); then   # MUT:insidecap/true; then/'
 f0=$FAILED
-check "16 MUTATION cap ignored (never over): the large set is refreshed inside (RED)" "b INLOCK" "$(INSIDE_SUBJECT=$T/mut.sh inside_case 200 | cut -d'|' -f2)"
+check "16 MUTATION cap ignored (never over): the large set is refreshed inside (RED)" "b INLOCK" "$(INSIDE_SUBJECT=$MUT inside_case 200 | cut -d'|' -f2)"
 if (( FAILED == f0 )); then echo "MUTATION-RED: cap ignored (never over): the large set is refreshed inside"; fi
 mut 's/^max_hold=.*/max_hold=999999999/'
 f0=$FAILED
-check "16 MUTATION hold never capped: the over-long refresh is not released (RED)" "rc=0" "$(INSIDE_SUBJECT=$T/mut.sh inside_case 10 LAND_LOCK_MAX_HOLD_S=2 FX_SLEEP=3 | cut -d'|' -f3)"
+check "16 MUTATION hold never capped: the over-long refresh is not released (RED)" "rc=0" "$(INSIDE_SUBJECT=$MUT inside_case 10 LAND_LOCK_MAX_HOLD_S=2 FX_SLEEP=3 | cut -d'|' -f3)"
 if (( FAILED == f0 )); then echo "MUTATION-RED: hold never capped: the over-long refresh is not released"; fi
+}
 
+sec_D() {
+  MUT="$T/mut.D.sh"
 # 17: REFUSALS LOG. A refusal BEFORE the lock writes one line to land-lock-refusals.log (cause + rc); land-lock.log stays untouched (10, 12).
 rl() { sed -n "s/.*cause=\\([^ ]*\\) rc=\\([0-9]*\\) attempt=\\([0-9]*\\) who=wt\$/\\1 \\2 \\3/p" "$1/ll/land-lock-refusals.log" 2>/dev/null | paste -sd'|' -; }
 refusal_stale() { local d; d=$(fx a); fx_run "$d" "${1:-$subject}" touch "$d/ran" >/dev/null; rl "$d"; }
@@ -313,12 +349,15 @@ d=$(fx); fx_run "$d" "$subject" true >/dev/null
 check "17 zero exit: no cause field on the acquisition line" no "$(grep -q 'cause=' "$d/ll/land-lock.log" && echo yes || echo no)"
 mut 's/ >> "\$rlog" 2>\/dev\/null   # MUT:refusalline/ >\/dev\/null/'
 f0=$FAILED
-check "17 MUTATION no refusal line: the stale refusal leaves no line (RED)" "" "$(refusal_stale "$T/mut.sh")"
+check "17 MUTATION no refusal line: the stale refusal leaves no line (RED)" "" "$(refusal_stale "$MUT")"
 if (( FAILED == f0 )); then echo "MUTATION-RED: no refusal line: the stale refusal leaves no line"; fi
 f0=$FAILED
-check "17 MUTATION no refusal line: the red refusal leaves no line (RED)" "" "$(refusal_red "$T/mut.sh")"
+check "17 MUTATION no refusal line: the red refusal leaves no line (RED)" "" "$(refusal_red "$MUT")"
 if (( FAILED == f0 )); then echo "MUTATION-RED: no refusal line: the red refusal leaves no line"; fi
+}
 
+sec_E() {
+  MUT="$T/mut.E.sh"
 # 18: DETAIL LOG (land-lock-detail.log): one line per acquisition and per refusal, joined to the main logs by start= + who=; the main logs'
 # shape is pinned by 10-17 and untouched. Event-based: shas are compared to the fixture origin's own tip, suites to the stub run-suite's record.
 df() { sed -n "s/.*[ ]$2=\\([^ ]*\\).*/\\1/p" "$1" | head -n1; }   # df <file> <field> : value of the first line
@@ -366,24 +405,27 @@ LAND_LOCK_PREFLIGHT=off LAND_LOCK_DIR="$d" LAND_LOCK_POLL=1 bash "$subject" bash
 check "18 planted symlinks at guessable names are not followed (target untouched)" keep "$(cat "$d/victim")"
 mut 's/mktemp "\${dir%\/}\/.land-lock-out.XXXXXX"/echo "${dir%\/}\/.land-lock-out.fixed"/'
 f0=$FAILED
-check "18 MUTATION predictable capture path: the planted symlink is followed (RED)" "keep,push-failed" "$( d=$T/capsym2; mkdir -p "$d"; echo keep > "$d/victim"; ln -s "$d/victim" "$d/.land-lock-out.fixed"; LAND_LOCK_PREFLIGHT=off LAND_LOCK_DIR="$d" LAND_LOCK_POLL=1 bash "$T/mut.sh" bash -c 'echo "failed to push"; sleep 1; exit 1' >/dev/null 2>&1; paste -sd, "$d/victim" )"
+check "18 MUTATION predictable capture path: the planted symlink is followed (RED)" "keep,push-failed" "$( d=$T/capsym2; mkdir -p "$d"; echo keep > "$d/victim"; ln -s "$d/victim" "$d/.land-lock-out.fixed"; LAND_LOCK_PREFLIGHT=off LAND_LOCK_DIR="$d" LAND_LOCK_POLL=1 bash "$MUT" bash -c 'echo "failed to push"; sleep 1; exit 1' >/dev/null 2>&1; paste -sd, "$d/victim" )"
 if (( FAILED == f0 )); then echo "MUTATION-RED: predictable capture path: the planted symlink is followed"; fi
 # mutations: drop one field -> the line lacks it (RED)
 mut 's/master_sha_acquire=/x_acquire=/'
-d=$(fx a); fx_run "$d" "$T/mut.sh" --refresh touch "$d/ran" >/dev/null
+d=$(fx a); fx_run "$d" "$MUT" --refresh touch "$d/ran" >/dev/null
 f0=$FAILED
 check "18 MUTATION master_sha_acquire dropped: the field is gone (RED)" "" "$(df "$d/ll/land-lock-detail.log" master_sha_acquire)"
 if (( FAILED == f0 )); then echo "MUTATION-RED: master_sha_acquire dropped: the field is gone"; fi
 mut 's/stale_inside=/x_stale=/'
-d=$(fx a); fx_run "$d" "$T/mut.sh" touch "$d/ran" >/dev/null
+d=$(fx a); fx_run "$d" "$MUT" touch "$d/ran" >/dev/null
 f0=$FAILED
 check "18 MUTATION stale_inside dropped: the refusal line lacks it (RED)" "" "$(df "$d/ll/land-lock-detail.log" stale_inside)"
 if (( FAILED == f0 )); then echo "MUTATION-RED: stale_inside dropped: the refusal line lacks it"; fi
 mut 's/prepush-guard: \.\*(REFUSED|BLOCKED)|PUSH BLOCKED/NOMATCH/'
 f0=$FAILED
-check "18 MUTATION guard classification removed: guard refusal reads other (RED)" "1 other 1" "$(cause_case 'echo "prepush-guard: REFUSED at the end check -- x" >&2' 1 "$T/mut.sh")"
+check "18 MUTATION guard classification removed: guard refusal reads other (RED)" "1 other 1" "$(cause_case 'echo "prepush-guard: REFUSED at the end check -- x" >&2' 1 "$MUT")"
 if (( FAILED == f0 )); then echo "MUTATION-RED: guard classification removed: guard refusal reads other"; fi
+}
 
+sec_F() {
+  MUT="$T/mut.F.sh"
 # 19: a MALFORMED weights table, end to end through the real flow (new section; p380). Suite b has a VALID row (10 s, inside the cap) but another row
 # is malformed: the table is refused as a whole, the stale weight is `unknown`, and the landing must NOT refresh inside the lock (released, refreshed outside).
 bad_case() { # bad_case <table text, printf format> [extra env...]: prints "<rc>|<runs>|<log outcomes>"
@@ -397,17 +439,9 @@ check "19 malformed row elsewhere (c<TAB>abc): refused as a whole, refreshed OUT
 check "19 CR in a row: refused as a whole, refreshed OUTSIDE, retried" "0|b outside|retry-stale rc=0" "$(bad_case 'a\t10\nb\t10\r\n')"
 check "19 comment-only table: refused, refreshed OUTSIDE, retried" "0|b outside|retry-stale rc=0" "$(bad_case '# nothing\n')"
 mut 's/if weights_invalid; then echo unknown; return; fi/if false; then :; fi/'
-check "19 MUTATION table validation dropped: the bad table's b row refreshes inside (RED)" "0|b INLOCK|rc=0" "$(INSIDE_SUBJECT=$T/mut.sh bad_case 'a\t10\nb\t10\nc\tabc\n')"
+check "19 MUTATION table validation dropped: the bad table's b row refreshes inside (RED)" "0|b INLOCK|rc=0" "$(INSIDE_SUBJECT=$MUT bad_case 'a\t10\nb\t10\nc\tabc\n')"
 mut 's|\[\[ "\$wsum" =~ \^\[0-9\]+\$ \]\] && (( wsum <= inside_cap ))|[[ "$wsum" =~ ^[0-9]+$ \|\| "$wsum" == unknown ]] \&\& (( ${wsum//unknown/0} <= inside_cap ))|'
-check "19 MUTATION unknown acts as fresh: the bad table refreshes inside (RED)" "0|b INLOCK|rc=0" "$(INSIDE_SUBJECT=$T/mut.sh bad_case 'a\t10\nb\t10\nc\tabc\n')"
-
-# mutation: no preflight -> the stale case takes the lock
-# shellcheck disable=SC2016  # sed pattern, no expansion wanted
-mut 's/preflight || exit \$?   # MUT:nopreflight/true/'
-f0=$FAILED
-check "MUTATION no preflight: the stale case acquires the lock (RED)" acquired "$(stale_case "$T/mut.sh")"
-if (( FAILED == f0 )); then echo "MUTATION-RED: no preflight: the stale case acquires the lock"; fi
-
+check "19 MUTATION unknown acts as fresh: the bad table refreshes inside (RED)" "0|b INLOCK|rc=0" "$(INSIDE_SUBJECT=$MUT bad_case 'a\t10\nb\t10\nc\tabc\n')"
 # 19 raw-output scratch (security finding): the FIFOs live in ONE private mktemp -d (0700, FIFOs 0600), never beside a visible name; the dir is gone after the run
 od_case() { # prints "<dir mode> <log mode> <dirs left after>"
   local s=$1 d=$T/od.$RANDOM; mkdir -p "$d/tmp"
@@ -416,8 +450,11 @@ od_case() { # prints "<dir mode> <log mode> <dirs left after>"
 }
 check "19 scratch dir: mode 700, scan FIFO mode 600, directory removed after the run" "700 600 0" "$(od_case "$subject")"
 mut 's/(umask 077; mkfifo/(umask 022; mkfifo/'
-check "19 MUTATION FIFOs created under a lax umask: world-readable (RED)" "700 644 0" "$(od_case "$T/mut.sh")"
+check "19 MUTATION FIFOs created under a lax umask: world-readable (RED)" "700 644 0" "$(od_case "$MUT")"
+}
 
+sec_H() {
+  MUT="$T/mut.H.sh"
 # 20 NETWORK RETRY (2026-12-24): the in-lock command is re-run, inside the lock, on a network-class failure only (rc 128 + connect words, or rc 141);
 # fake "git push" = a script that fails the first $2 runs with rc $1 and message $3, then succeeds. prints "rc|runs|gave-up"
 net_case() { # <subject> <rc> <failing runs> <message>
@@ -438,13 +475,31 @@ error: failed to push some refs")"
 check "20 a rejection that ends rc 141 is vetoed, NOT retried" "141|1|0" "$(net_case "$subject" 141 1 " ! [rejected] HEAD -> master (non-fast-forward)")"
 check "20 rc 128 without a network phrase (fatal: not a repo) is NOT retried" "128|1|0" "$(net_case "$subject" 128 1 "fatal: not a git repository")"
 mut 's/(( is_net \&\& net_try < net_max ))/(( 0 ))/'
-f0=$FAILED; check "20 MUTATION no retry: the transient failure dies (RED)" "128|1|1" "$(net_case "$T/mut.sh" 128 2 "$SSHM")"; if (( FAILED == f0 )); then echo "MUTATION-RED: 20 no retry: the transient failure dies"; fi
+f0=$FAILED; check "20 MUTATION no retry: the transient failure dies (RED)" "128|1|1" "$(net_case "$MUT" 128 2 "$SSHM")"; if (( FAILED == f0 )); then echo "MUTATION-RED: 20 no retry: the transient failure dies"; fi
 mut 's/net_try < net_max/1/'
-f0=$FAILED; check "20 MUTATION unbounded retry: never gives up (RED)" "0|6|0" "$(net_case "$T/mut.sh" 128 5 "$SSHM")"; if (( FAILED == f0 )); then echo "MUTATION-RED: 20 unbounded retry: never gives up"; fi
+f0=$FAILED; check "20 MUTATION unbounded retry: never gives up (RED)" "0|6|0" "$(net_case "$MUT" 128 5 "$SSHM")"; if (( FAILED == f0 )); then echo "MUTATION-RED: 20 unbounded retry: never gives up"; fi
 mut 's/(( is_net )) \&\& tail [^;]*; then is_net=0; fi   # MUT:netveto/false; then :; fi/'
-f0=$FAILED; check "20 MUTATION no veto: a rejected push that ended 141 is retried (RED)" "0|2|0" "$(net_case "$T/mut.sh" 141 1 " ! [rejected] HEAD -> master (non-fast-forward)")"; if (( FAILED == f0 )); then echo "MUTATION-RED: 20 no veto: a rejected push that ended 141 is retried"; fi
+f0=$FAILED; check "20 MUTATION no veto: a rejected push that ended 141 is retried (RED)" "0|2|0" "$(net_case "$MUT" 141 1 " ! [rejected] HEAD -> master (non-fast-forward)")"; if (( FAILED == f0 )); then echo "MUTATION-RED: 20 no veto: a rejected push that ended 141 is retried"; fi
 mut 's/(( rc == 128 )) \&\& tail/(( rc != 0 )) \&\& tail/'
-f0=$FAILED; check "20 MUTATION rc not strict: a rc 1 with timeout words is retried (RED)" "0|2|0" "$(net_case "$T/mut.sh" 1 1 "$SSHM")"; if (( FAILED == f0 )); then echo "MUTATION-RED: 20 rc not strict: a rc 1 with timeout words is retried"; fi
+f0=$FAILED; check "20 MUTATION rc not strict: a rc 1 with timeout words is retried (RED)" "0|2|0" "$(net_case "$MUT" 1 1 "$SSHM")"; if (( FAILED == f0 )); then echo "MUTATION-RED: 20 rc not strict: a rc 1 with timeout words is retried"; fi
+}
 
+# ---- driver: the sections are independent (own fixtures under $T, own mutant file $MUT, own counters), so they run as concurrent background
+# jobs, each streaming to its own file. Every section's counters are read back; a section that died without reporting is a FAIL.
+# No wait, poll or timeout bound of any case was changed. Output is replayed in section order.
+SECS="A B1 B2 C D E F G H"
+for s in $SECS; do
+  ( CASES=0; FAILED=0; "sec_$s"; echo "$CASES $FAILED" > "$T/count.$s" ) > "$T/out.$s" 2> "$T/err.$s" &
+  eval "pid_$s=$!"
+done
+for s in $SECS; do
+  eval "wait \$pid_$s" 2>/dev/null
+  echo "land-lock-selftest: section $s done" >&2
+done
+for s in $SECS; do
+  cat "$T/out.$s"; cat "$T/err.$s" >&2
+  if read -r c f < "$T/count.$s" 2>/dev/null; then CASES=$((CASES + c)); FAILED=$((FAILED + f))
+  else echo "  FAIL section $s did not report (died before its end)" >&2; FAILED=$((FAILED + 1)); fi
+done
 if [[ $FAILED -eq 0 ]]; then echo "land-lock-selftest: ok, $CASES cases, 0 failed"; exit 0; fi
 echo "land-lock-selftest: $CASES cases, $FAILED failed"; exit 1
