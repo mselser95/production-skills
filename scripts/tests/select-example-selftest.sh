@@ -54,8 +54,16 @@ leg() {
   if ! substitute "$d"; then _fail "$kind: substitution failed"; return; fi
   left=$(grep -rlI -e '<OWNER>' -e '<SERVICE>' "$d" 2>/dev/null | head -n 3 | tr '\n' ' ')
   [ -z "$left" ] && [ -z "$(find "$d" -name '*<*>*' | head -n 1)" ] && _ok "$kind: no slot left in contents or paths" || _fail "$kind: slots left: $left"
+  # build, vet and test are independent reads of the same tree (the shared GOCACHE locks itself): run them at once,
+  # check every rc, print in the fixed order build, vet, test. Same three steps, same case names.
+  local n=0 sd="$tmp/step.$kind"; mkdir -p "$sd"
   for step in "go build ./..." "go vet ./..." "go test ./..."; do
-    o=$(cd "$d" && $step 2>&1); rc=$?
+    n=$((n + 1)); ( cd "$d" && $step >"$sd/$n.out" 2>&1; echo $? >"$sd/$n.rc" ) &
+  done
+  wait
+  n=0
+  for step in "go build ./..." "go vet ./..." "go test ./..."; do
+    n=$((n + 1)); rc=$(cat "$sd/$n.rc" 2>/dev/null || echo 255); o=$(cat "$sd/$n.out" 2>/dev/null)
     if [ "$rc" = 0 ]; then _ok "$kind: $step"
     else _fail "$kind: $step rc=$rc: $(printf '%s' "$o" | grep -v '^ok\|no test files' | head -n 3 | tr '\n' '|' | cut -c1-240)"; fi
   done
@@ -101,6 +109,7 @@ mutcontrol() { # mutcontrol <label> <omit> <prefill> <want-rc> <want-text>: the 
   if [ "$rc" = "$4" ] && case "$out" in *"$5"*) true ;; *) false ;; esac; then printf '  ok   control %s: rc=%s %s\n' "$1" "$rc" "$5"
   else printf '  FAIL control %s: want rc=%s %s; got rc=%s: %s\n' "$1" "$4" "$5" "$rc" "$(printf '%s' "$out" | head -c 200)"; FAILED=$((FAILED + 1)); fi
 }
+mutblock() {
 mutcontrol "full tree reaches go get" 0 "" 1 "go get pgx v5.13.0 failed"
 mutcontrol "dangling entry is refused" 1 "" 1 "removal-set entry matches nothing"
 mutcontrol "non-empty dest is refused" 0 keep.txt 1 "exists and is not empty"
@@ -110,15 +119,19 @@ mutcase "select-example: matched flag never set" 'matched=1
       rm -rf "$p"' 'matched=0
       rm -rf "$p"' 0 crud "" 1 "removal-set entry matches nothing"
 mutcase "select-example: non-empty dest accepted" 'die "dest '"'"'$dest'"'"' exists and is not empty"' 'true' 0 events keep.txt 0 "select-example: events ->"
-if [ -n "${SELECT_EXAMPLE_MUT_ONLY:-}" ]; then echo "select-example: $CASES cases, $FAILED failed"; [ "$FAILED" = 0 ]; exit; fi
+}
+if [ -n "${SELECT_EXAMPLE_MUT_ONLY:-}" ]; then mutblock; echo "select-example: $CASES cases, $FAILED failed"; [ "$FAILED" = 0 ]; exit; fi
 
+# The mutation block (offline, a few seconds) runs beside the two legs instead of before them; its lines are
+# printed first, as before, and counted from the log (CASES/FAILED live in the subshell).
 mkdir -p "$tmp/log"
+mutblock >"$tmp/log/mut.txt" 2>&1 &
 for kind in events crud; do leg "$kind" >"$tmp/log/$kind.txt" 2>&1 & done
 wait
-for kind in events crud; do
+for kind in mut events crud; do
   cat "$tmp/log/$kind.txt"
-  CASES=$((CASES + $(grep -c -e '^  ok   ' -e '^  FAIL ' "$tmp/log/$kind.txt")))
-  FAILED=$((FAILED + $(grep -c '^  FAIL ' "$tmp/log/$kind.txt")))
+  CASES=$((CASES + $(grep -c -e '^  ok   ' -e '^  FAIL [^\[]' -e '^MUTATION-RED: ' "$tmp/log/$kind.txt")))
+  FAILED=$((FAILED + $(grep -c '^  FAIL [^\[]' "$tmp/log/$kind.txt")))
 done
 
 echo "select-example: $CASES cases, $FAILED failed"
