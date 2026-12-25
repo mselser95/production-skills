@@ -75,10 +75,14 @@ fi
 # BEHAVIOUR_CASES is hard-coded on purpose: a suite that silently loses (or gains) cases makes this selftest fail until the number is updated.
 BEHAVIOUR_CASES=371
 if [ -z "$CNT" ] && owns "$BEH_PART"; then
-( ob=$(python3 -I -B "$MOD/scripts/tests/sqlite-behaviour-test.py" 2>&1); orc=$?
-  last=$(tail -n 1 <<<"$ob")
-  if [ "$orc" = 0 ] && [ "$last" = "behaviour: $BEHAVIOUR_CASES ok, 0 failed" ]; then echo "PASS behaviour: $last" > "$T/resB"
-  else echo "FAIL behaviour: exit $orc, last line '$last', expected 'behaviour: $BEHAVIOUR_CASES ok, 0 failed' $(grep '^FAIL' <<<"$ob" | head -n 3)" > "$T/resB"; fi ) &
+# perf: the suite runs as TWO concurrent processes (the policy group, which holds ~260 of the cases and its own mutant pool, and every other group); the two
+# counts must add up to BEHAVIOUR_CASES, each must exit 0 with 0 failed, so the verdict is the whole suite's, unchanged.
+( ( ob=$(python3 -I -B "$MOD/scripts/tests/sqlite-behaviour-test.py" policy 2>&1); echo "$? $(tail -n 1 <<<"$ob")" > "$T/resB1"; grep '^FAIL' <<<"$ob" | head -n 3 >> "$T/resB1" ) &
+  ( ob=$(python3 -I -B "$MOD/scripts/tests/sqlite-behaviour-test.py" rebuild drop refuse race collector seed 2>&1); echo "$? $(tail -n 1 <<<"$ob")" > "$T/resB2"; grep '^FAIL' <<<"$ob" | head -n 3 >> "$T/resB2" ) &
+  wait
+  l1=$(head -n 1 "$T/resB1"); l2=$(head -n 1 "$T/resB2"); n1=${l1#*behaviour: }; n1=${n1%% ok*}; n2=${l2#*behaviour: }; n2=${n2%% ok*}
+  if [ "${l1%% *}" = 0 ] && [ "${l2%% *}" = 0 ] && [[ "$l1" == *" ok, 0 failed" ]] && [[ "$l2" == *" ok, 0 failed" ]] && [ "$((n1 + n2))" = "$BEHAVIOUR_CASES" ]; then echo "PASS behaviour: behaviour: $BEHAVIOUR_CASES ok, 0 failed" > "$T/resB"
+  else echo "FAIL behaviour: policy part '$l1', other part '$l2', expected the two to add up to 'behaviour: $BEHAVIOUR_CASES ok, 0 failed' $(tail -n +2 "$T/resB1" "$T/resB2" | head -n 3)" > "$T/resB"; fi ) &
 fi
 seen=" "
 mutnames=()
@@ -154,7 +158,7 @@ bmut() { # bmut GROUP CASE-PREFIX 'shell mutation of migrate.py / collect.py / e
     [ "${SELFTEST_KILL_MUTATION:-}" = "$i" ] && kill -9 "$(sh -c 'echo $PPID')"
     fresh "$i"
     if ! { (cd "$T/m$i" && eval "$3") && parse_guard "$T/m$i"; } 2>"$T/err$i"; then echo "FAIL $2: mutation did not apply or does not parse: $(head -c 150 "$T/err$i")" > "$T/res$i"; exit 0; fi
-    o=$(python3 -I -B "$T/m$i/scripts/tests/sqlite-behaviour-test.py" "$1" 2>&1)
+    o=$(BEHAVIOUR_ONLY=$2 python3 -I -B "$T/m$i/scripts/tests/sqlite-behaviour-test.py" "$1" 2>&1)   # perf: BEHAVIOUR_ONLY limits the policy group's mutants to this case's own
     if grep -q "^FAIL $2" <<<"$o"; then echo "RED  behaviour $2" > "$T/res$i"; else echo "FAIL $2: stayed green: $(tail -n 1 <<<"$o" | cut -c1-120) $(grep -m3 '^FAIL' <<<"$o" | cut -c1-260 | tr '\n' '|')" > "$T/res$i"; fi
     rm -rf "$T/m$i"
   ) &
