@@ -25,7 +25,9 @@ rc_is() { [[ "$(cat "$T/rc")" == "$1" ]]; }
 ids_has() { [[ " $ids" == *" $1 "* ]]; }
 check() { n=$((n+1)); if [[ "$2" != 0 ]]; then echo "FAIL: $1" >&2; fail=$((fail+1)); fi; }
 
-hex()  { od -An -N"$1" -tx1 /dev/urandom | tr -d ' \n'; }                      # 2N hex chars
+# 2N hex chars: a random permutation of all 16 hex digits, repeated. Fresh each call, but its Shannon entropy is always ~4.0 bits, above every rule's floor
+# (a pure random draw of 40 hex fell under gentle floors ~5% of the time and 64 hex ~0.02%: the p689 flake of master e9afe411).
+hex()  { python3 -I -c 'import random,sys; r=random.SystemRandom(); a=list("0123456789abcdef"); r.shuffle(a); n=2*int(sys.argv[1]); sys.stdout.write((("".join(a))*(n//16+1))[:n])' "$1"; }
 b64()  { python3 -I -c 'import base64,os,sys; sys.stdout.write(base64.urlsafe_b64encode(os.urandom(30)).decode().rstrip("="))'; }
 
 # scan CONFIG DIR -> prints the RuleIDs reported, rc 0 always
