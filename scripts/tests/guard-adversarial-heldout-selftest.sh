@@ -12,8 +12,20 @@ cd "$S" || exit 2
 ok=0 fail=0
 pass() { ok=$((ok+1)); }
 bad() { fail=$((fail+1)); echo "FAIL $1"; [[ -s "$S/o" ]] && tail -n 12 "$S/o"; }
-python3 -I -B "$CHK" "$G" --corpus "$T/recall-heldout.tsv" >"$S/o" 2>&1; rc=$?
-byp=$(sed -nE 's/^BYPASSES: ([0-9]+)$/\1/p' "$S/o"); tried=$(awk '$1=="semi"{print $2}' "$S/o")
+# PERF: the corpus rows are independent, so the metamorphic pass runs as NSH background jobs over line-modulo shards (same rows, same
+# transforms, same guard); each job writes its own file, every rc is checked, and the tried / bypass counts are summed in shard order.
+NSH=4
+for ((i = 0; i < NSH; i++)); do awk -v n="$NSH" -v k="$i" '/^#/ || NR % n == k' "$T/recall-heldout.tsv" >"$S/sh$i.tsv"; done
+for ((i = 0; i < NSH; i++)); do (python3 -I -B "$CHK" "$G" --corpus "$S/sh$i.tsv" >"$S/o$i" 2>&1; echo $? >"$S/rc$i") & done
+wait
+rc=0; byp=0; tried=0
+for ((i = 0; i < NSH; i++)); do
+  r=$(cat "$S/rc$i" 2>/dev/null || echo 9); [[ "$r" == 0 ]] || rc=$r
+  b=$(sed -nE 's/^BYPASSES: ([0-9]+)$/\1/p' "$S/o$i"); [[ -n "$b" ]] && byp=$((byp + b)) || byp="?"
+  tried=$((tried + $(awk '$1=="semi"{print $2}' "$S/o$i")))
+  [[ "$byp" == "?" ]] && break
+done
+cat "$S"/o[0-9]* >"$S/o"
 echo "metamorphic: recall-heldout.tsv semi-transform rows=${tried:-0} bypasses=${byp:-?}"
 if [[ $rc -eq 0 && "$byp" == 0 ]]; then pass; else bad "metamorphic found bypasses (rc=$rc)"; fi
 if [[ "${tried:-0}" -ge 4000 ]]; then pass; else bad "metamorphic processed ${tried:-0} rows, need 4000 (zero work)"; fi

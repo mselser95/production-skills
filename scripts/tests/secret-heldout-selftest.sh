@@ -162,12 +162,13 @@ for dp, _, fs in os.walk(sys.argv[2]):
 print(n)
 PY
   leaks() { # leaks MEASURE_SH STUBSCRIPT -> number of generated corpus files whose bytes appear in measure.sh's stdout+stderr (count only)
-    bash "$1" --seed 33 --n 30 bash "$2" > "$S/o.txt" 2>&1; python3 -I -B "$S/count.py" "$S/o.txt" "$S/ref/corpus"; }
+    bash "$1" --seed 33 --n 30 bash "$2" > "$S/o.txt" 2>&1; echo $? > "$S/rc"; python3 -I -B "$S/count.py" "$S/o.txt" "$S/ref/corpus"; }
   mutm() { cp "$hd/gen.py" "$hd/spec.json" "$hd/score.py" "$S/mut/"; sed "$1" "$hd/measure.sh" > "$S/mut/measure.sh"; }
   check "the reference corpus is non-empty (the leak counter is not blind)" 1 "$([[ $(find "$S/ref/corpus" -type f | wc -l) -gt 20 ]] && echo 1 || echo 0)"
   check "stub scanner that cats its files to stdout: measure.sh output holds 0 corpus files" 0 "$(leaks "$hd/measure.sh" "$S/cat-out.sh")"
+  cp "$S/rc" "$S/rc.catout"   # that run IS the real measure.sh over the stdout-writing scanner: its rc is the exit-4 check below (one run, not two)
   check "stub scanner that cats its files to stderr: measure.sh output holds 0 corpus files" 0 "$(leaks "$hd/measure.sh" "$S/cat-err.sh")"
-  bash "$hd/measure.sh" --seed 33 --n 30 bash "$S/cat-out.sh" >/dev/null 2>&1; check "a scanner that writes to stdout fails measure.sh closed (exit 4)" 4 "$?"
+  check "a scanner that writes to stdout fails measure.sh closed (exit 4)" 4 "$(cat "$S/rc.catout")"
   check "a silent scanner is not failed closed" 0 "$(bash "$hd/measure.sh" --seed 33 --n 30 true >/dev/null 2>&1; echo $?)"
   mutm 's# >"$W/scanner.out" 2>/dev/null##; s#>"\$W/scanner.out" 2>/dev/null##'
   check "the stdout mutation really dropped the redirect" 1 "$(grep -c 'scanner.out" 2>/dev/null' "$S/mut/measure.sh" | awk '{print ($1==0)?1:0}')"
@@ -197,10 +198,9 @@ b_par2() {
   printf '#!/usr/bin/env bash\n[[ $(( $(cksum < "$1" | cut -d" " -f1) %% 2 )) -eq 0 ]] && echo noisy\nexit 0\n' > "$P/noisy1.sh"
   jm() { bash "${3:-$hd/measure.sh}" --jobs "$1" --seed 387 --n 30 bash "$2" 2>&1; }
   mutm() { cp "$hd/gen.py" "$hd/spec.json" "$hd/score.py" "$S/mut/"; sed "$1" "$hd/measure.sh" > "$S/mut/measure.sh"; }
-  j1="$(jm 1 "$P/jit.sh")"; j4="$(jm 4 "$P/jit.sh")"; j4b="$(jm 4 "$P/jit.sh")"; j0="$(jm 1 true)"
-  jd="$(jm 4 "$P/die.sh"; echo "rc=$?")"
+  jd="$(bash "$hd/measure.sh" --jobs 4 --seed 387 --n 30 bash "$P/die.sh" 2>/dev/null >"$P/jd.out"; echo "rc=$?")"   # ONE run: its rc and its stdout
   check "a worker that dies fails the run closed (exit 5)" 5 "${jd##*rc=}"
-  check "a dying worker leaves no report on stdout (no family table)" 0 "$(bash "$hd/measure.sh" --jobs 4 --seed 387 --n 30 bash "$P/die.sh" 2>/dev/null | grep -c '^family\|^ALL')"
+  check "a dying worker leaves no report on stdout (no family table)" 0 "$(grep -c '^family\|^ALL' "$P/jd.out")"
   check "a single serial worker that dies also fails (exit 5)" 5 "$(jm 1 "$P/die.sh" >/dev/null; echo $?)"
   jn="$(jm 4 "$P/noisy1.sh"; echo "rc=$?")"
   check "scanner stdout in only one worker's cases: exit 4" 4 "${jn##*rc=}"
@@ -342,8 +342,9 @@ b_dup() {
   mutm 's#c="\$(basename "\$d")"#k=$((${k:-0} + 1)); [[ "$w" == 0 \&\& "$k" == 1 ]] \&\& fd="$d"; [[ "$w" == 0 \&\& "$k" == 2 ]] \&\& d="$fd"; c="$(basename "$d")"#'
   check "the double-run-plus-skip mutation really changed the worker" 1 "$(grep -c 'd="\$fd"' "$S/mut/measure.sh" | awk '{print ($1>0)?1:0}')"
   cp "$S/mut/measure.sh" "$S/mut/measure-dup.sh"
-  check "one case run twice and another skipped (sum balances): exit 7" 7 "$(bash "$S/mut/measure-dup.sh" --jobs 4 --seed 387 --n 30 true >/dev/null 2>&1; echo $?)"
-  check "the double-run worker leaves no report" 0 "$(bash "$S/mut/measure-dup.sh" --jobs 4 --seed 387 --n 30 true 2>&1 | grep -c '%\|^ALL')"
+  dd="$(bash "$S/mut/measure-dup.sh" --jobs 4 --seed 387 --n 30 true 2>&1; echo "rc=$?")"   # ONE run: its rc and its report
+  check "one case run twice and another skipped (sum balances): exit 7" 7 "${dd##*rc=}"
+  check "the double-run worker leaves no report" 0 "$(echo "$dd" | grep -c '%\|^ALL')"
   sed '/cmp -s "\$T\/got.txt"/d' "$S/mut/measure-dup.sh" > "$S/mut/measure.sh"
   check "the sum-only mutation really removed the per-case check" 0 "$(grep -c 'cmp -s' "$S/mut/measure.sh")"
   check "MUTANT sum-only check: the double-run-plus-skip worker is accepted (exit 0, RED on the exit-7 check)" 0 "$(bash "$S/mut/measure.sh" --jobs 4 --seed 387 --n 30 true >/dev/null 2>&1; echo $?)"

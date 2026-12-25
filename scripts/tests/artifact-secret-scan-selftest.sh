@@ -17,6 +17,35 @@ if [[ -z "$GL" ]]; then
   echo "SKIP: gitleaks not installed (REQUIRE_GITLEAKS=1 makes this a failure)"; exit 0
 fi
 export GITLEAKS="$GL"
+# PERF (sharding): the cases are independent scanner runs, so the same script runs ARTSEL_SHARDS (default 4) times in parallel, each process
+# with its OWN scratch dir and every fixture, and EXECUTING (tmo) only the cases of its own shard: a case = the scanner runs up to the checks that
+# judge them (grp, below). Every shard walks all checks, so each reports the same total n; the parent verifies the totals agree and the owned
+# counts sum to n (a case no shard owned, or a shard that diverged, FAILS), replays every shard's FAIL lines in shard order, checks every rc, and
+# prints the suite's one summary line. Shard 0's stdout is the serial run's stdout (the others are compared to it).
+if [[ -z "${ARTSEL_SHARD_I:-}" && "${ARTSEL_SHARDS:-4}" -gt 1 ]]; then
+  K="${ARTSEL_SHARDS:-4}"; SD="$(mktemp -d "${TMPDIR:-/tmp}/artsel.XXXXXX")"; trap 'rm -rf "$SD"' EXIT
+  for ((i = 0; i < K; i++)); do
+    ( ARTSEL_SHARDS="$K" ARTSEL_SHARD_I="$i" ARTSEL_STATS="$SD/st$i" bash "${BASH_SOURCE[0]}" </dev/null >"$SD/o$i" 2>"$SD/e$i"; echo $? >"$SD/rc$i" ) &
+  done
+  wait
+  bad=0; tn=""; tot_owned=0; tot_fail=0
+  for ((i = 0; i < K; i++)); do
+    cat "$SD/e$i" >&2
+    r="$(cat "$SD/rc$i" 2>/dev/null || echo 99)"
+    if [[ "$r" != 0 && "$r" != 1 ]] || ! read -r sn so sf <"$SD/st$i" 2>/dev/null; then
+      echo "FAIL: shard $i/$K died (rc=$r) before reporting" >&2; bad=1; continue
+    fi
+    [[ -z "$tn" ]] && tn="$sn"
+    [[ "$sn" == "$tn" ]] || { echo "FAIL: shard $i walked $sn checks, shard 0 walked $tn (the shards diverged)" >&2; bad=1; }
+    [[ "$r" == 0 ]] || [[ "$sf" -gt 0 ]] || { echo "FAIL: shard $i exited 1 with no failed check" >&2; bad=1; }
+    cmp -s "$SD/o0" "$SD/o$i" || { echo "FAIL: shard $i printed other stdout than shard 0" >&2; bad=1; }
+    tot_owned=$((tot_owned + so)); tot_fail=$((tot_fail + sf))
+  done
+  cat "$SD/o0"
+  [[ "$bad" == 0 && "$tot_owned" == "$tn" ]] || { echo "FAIL: the shards own $tot_owned of ${tn:-?} checks" >&2; bad=1; }
+  echo "artifact-secret-scan-selftest: ${tn:-0} ok, $tot_fail failed"
+  [[ "$bad" == 0 && "$tot_fail" == 0 ]]; exit $?
+fi
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 n=0; fail=0
 check() { n=$((n+1)); if [[ "$2" != 0 ]]; then echo "FAIL: $1" >&2; fail=$((fail+1)); fi; }
@@ -26,6 +55,18 @@ rc_is() { [[ "$(cat "$T/rc")" == "$1" ]]; }
 rm -rf "$T"   # master's scratch dir: the shared prelude below makes its own (and its own EXIT trap)
 # shellcheck source=lib/artifact-secret-scan-base.sh
 . "$here/lib/artifact-secret-scan-base.sh"
+if [[ -n "${ARTSEL_SHARD_I:-}" ]]; then   # one shard of the parent's driver (above): same fixtures, only its own cases' scanner runs
+  SH_K="$ARTSEL_SHARDS"; SH_I="$ARTSEL_SHARD_I"; grp=0; owned=0; MK="$T0/.tmo-seen"
+  # a case (grp) = the scanner runs (tmo, in any subshell: the marker file) up to and including the checks that judge them; the checks after a
+  # run belong to its case, a check with no run since the last check belongs to the previous case. An unowned run does nothing and its checks do not count.
+  tmo() { : > "$MK"; (( grp % SH_K == SH_I )) || return 0; "$PY3" -I "$TMO" "${TMO_S:-420}" "$@"; }
+  check() {
+    n=$((n+1)); local cur=$(( grp > 0 ? grp - 1 : 0 ))
+    if [[ -e "$MK" ]]; then cur=$grp; grp=$((grp+1)); rm -f "$MK"; fi
+    (( cur % SH_K == SH_I )) || return 0
+    owned=$((owned+1)); if [[ "$2" != 0 ]]; then echo "FAIL: $1" >&2; fail=$((fail+1)); fi
+  }
+fi
 
 # fixture upload dir: what a shard would publish
 U="$T/up"; mkdir -p "$U/.evidence"
@@ -567,5 +608,6 @@ fi
 
 # 8 onward (precision, 8a-8j): artifact-secret-scan-precision-selftest.sh; 9 onward (fail-closed inputs, archives, p410 recall rules, whole-scan cap): artifact-secret-scan-slow-selftest.sh (split for the 2-minute rule)
 
+if [[ -n "${ARTSEL_SHARD_I:-}" ]]; then echo "$n $owned $fail" >"$ARTSEL_STATS"; [[ $fail == 0 ]]; exit $?; fi
 echo "artifact-secret-scan-selftest: $n ok, $fail failed"
 [[ $fail == 0 ]]

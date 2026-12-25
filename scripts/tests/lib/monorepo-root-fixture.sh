@@ -120,6 +120,43 @@ if [[ $rc -eq 1 ]] && grep -Eq '^services/orders/pnpm-lock.yaml:1: second-lockfi
   pass "a lockfile in a unit and none at the root: both second-lockfile and lockfile-missing"
 else fail "a lockfile in a unit and none at the root: both second-lockfile and lockfile-missing" "exit $rc: $(head -c 300 <<<"$out")"; fi
 
+# the tail part runs none of the cases above (it only needs the assembled tree, `alone` and these helpers), so it skips them (the rules and
+# matrix parts keep them): the helpers and variables the tail uses are defined here, before the skipped region, and nowhere else.
+export LOG="$tmp/calls.log"; TP="$(cd "$tmp" && pwd -P)"
+mkfake() { # <dir>: a minimal valid monorepo root (the shipped scripts, Makefile and pins) with no units
+  mkdir -p "$1/scripts"; cp "$D/Makefile" "$D/package.json" "$D/pnpm-workspace.yaml" "$D/.nvmrc" "$1/"
+  cp "$D/scripts/monorepo-run.sh" "$D/scripts/monorepo-settings-check.sh" "$D/scripts/monorepo_check.py" "$1/scripts/"
+}
+svc_make() { # <dir> <id> <targets line, e.g. "check-fast verify">: a service Makefile whose targets log "<id> <target>"
+  mkdir -p "$1"; printf '%s:\n\t@echo "%s $@" >> "$(LOG)"\n' "$3" "$2" > "$1/Makefile"
+}
+# fork_start <function> <args...>: run one slow, independent block in a forked child (at most MR_RULES_JOBS at a time, default 4). The child owns a
+# private $LOG and counters, writes its lines into a file and its counts into a second; fork_drain replays every file IN CALL ORDER and adds the counts,
+# so the output is the serial run's line for line. A child that dies leaves a FAIL line, never a silent pass. Dry parts fork nothing.
+_fkn=0; _fkpids=(); _fkmax="${MR_RULES_JOBS:-4}"
+fork_start() {
+  ((dry)) && return 0
+  local n=$((_fkn + 1)) f; _fkn=$n; f="$tmp/fk-$n"
+  if ((n > _fkmax)); then wait "${_fkpids[n - _fkmax]}" 2>/dev/null; fi
+  (
+    ok=0; bad=0; skipped=0; export LOG="$tmp/calls-fk$n.log"; : > "$LOG"
+    "$@"
+    echo "$ok $bad $skipped" > "$f.cnt"
+  ) > "$f.out" 2>&1 &
+  _fkpids[n]=$!
+}
+fork_drain() {
+  local n f o b s
+  for ((n = 1; n <= _fkn; n++)); do
+    f="$tmp/fk-$n"; wait "${_fkpids[n]}" 2>/dev/null
+    cat "$f.out"
+    if read -r o b s < "$f.cnt" 2>/dev/null; then ok=$((ok + o)); bad=$((bad + b)); skipped=$((skipped + s))
+    else fail "forked block $n died without finishing" "$(head -c 240 "$f.out")"; fi
+    rm -f "$f.out" "$f.cnt" "$tmp/calls-fk$n.log"
+  done
+  _fkn=0; _fkpids=()
+}
+if [[ "$MR_PART" != tail ]]; then
 # ---- settings-check rules, one case that breaks each
 c="$(fresh dep)"; sed -i.b 's|"typescript": "catalog:"|"typescript": "^7.0.2"|' "$c/packages/tokens/package.json"; rm "$c/packages/tokens/package.json.b"
 n="$(lineno "$c/packages/tokens/package.json" '"typescript"')"
@@ -223,7 +260,7 @@ units:
   - { id: svc-c, kind: service, language: python, path: services/c }
   - { id: db, kind: database, language: sql, path: db }
 E
-export LOG="$tmp/calls.log"; export PNPM="$F/fakepnpm"
+export PNPM="$F/fakepnpm"
 : > "$LOG"; expect "make check-fast: one line per unit, every unit that has it runs" 0 "check-fast svc-a: ok" make -s -C "$F" check-fast
 want=$'svc-a: ok\ncheck-fast svc-b: ok\ncheck-fast pkg-p: ok\ncheck-fast svc-c: ok\ncheck-fast db: ok'
 out="$(make -s -C "$F" check-fast 2>&1)"; [[ "$out" == *"$want"* && "$out" == *"over 5 unit(s)" ]] && pass "make check-fast prints one line per unit, in repo.yaml order" || fail "check-fast lines" "$out"
@@ -384,13 +421,6 @@ mkdir -p "$W/db"; red "a db/ directory that repo.yaml does not list is RED" "$W"
 mkdir -p "$tmp/empty"; expect "no pnpm-workspace.yaml + repo.yaml pair (not a monorepo root) is refused first" 1 "no pnpm-workspace.yaml \+ repo.yaml pair" bash "$D/scripts/monorepo-settings-check.sh" "$tmp/empty"
 
 # ---- review B3: the root Makefile RUNS the settings check, and the runner fails (never skips) a missing mandatory target
-mkfake() { # <dir>: a minimal valid monorepo root (the shipped scripts, Makefile and pins) with no units
-  mkdir -p "$1/scripts"; cp "$D/Makefile" "$D/package.json" "$D/pnpm-workspace.yaml" "$D/.nvmrc" "$1/"
-  cp "$D/scripts/monorepo-run.sh" "$D/scripts/monorepo-settings-check.sh" "$D/scripts/monorepo_check.py" "$1/scripts/"
-}
-svc_make() { # <dir> <id> <targets line, e.g. "check-fast verify">: a service Makefile whose targets log "<id> <target>"
-  mkdir -p "$1"; printf '%s:\n\t@echo "%s $@" >> "$(LOG)"\n' "$3" "$2" > "$1/Makefile"
-}
 repo_yaml() { # <dir> <id:path>...
   local d="$1" u; shift
   { printf 'version: v2\nrepo: { name: demo-repo, layout: monorepo }\nunits:\n'
@@ -401,7 +431,6 @@ logis() { [[ "$(tr '\n' ',' < "$LOG")" == "$1" ]]; }
 # ---- a TypeScript unit's type check: mandatory, run by check-fast and verify, not by test (vitest does not type-check)
 # `check-fast` for a TS unit is its `typecheck` script, `test` its `test` script, `verify` both in that order, once each
 # (monorepo_check.py TS_STEPS is the one table). A fake pnpm logs its calls and fails `run typecheck` when FAIL_TC is set.
-TP="$(cd "$tmp" && pwd -P)"
 tsroot() { # <dir>: a root with one package unit, pkg-p, whose scripts are typecheck and test
   local d="$1"; mkfake "$d"; mkdir -p "$d/packages/p"
   printf '{"name":"p","version":"1.0.0","private":true,"scripts":{"typecheck":"tsc -p tsconfig.json","test":"vitest run"}}\n' > "$d/packages/p/package.json"
@@ -620,32 +649,6 @@ GENINC='-include gen.mk\ngen.mk:\n\techo "# gen" > gen.mk\n'
 bs_root "shape A, MAKE build, plus a remade include" "$GENINC"'.PHONY: check-fast verify\ncheck-fast:\n\t@echo cf\nverify:\n\t$(MAKE) build\nbuild: src.c\n\tcp src.c build\n'
 bs_root "shape B, verify depends on build, plus a remade include" "$GENINC"'.PHONY: check-fast verify\ncheck-fast:\n\t@echo cf\nverify: build\nbuild: src.c\n\tcp src.c build\n'
 # review: the double-colon makefile-rule shapes (see the `five` cases): RED three times with nothing that runs for verify, green three times with a real verify
-# fork_start <function> <args...>: run one slow, independent block in a forked child (at most MR_RULES_JOBS at a time, default 4). The child owns a
-# private $LOG and counters, writes its lines into a file and its counts into a second; fork_drain replays every file IN CALL ORDER and adds the counts,
-# so the output is the serial run's line for line. A child that dies leaves a FAIL line, never a silent pass. Dry parts fork nothing.
-_fkn=0; _fkpids=(); _fkmax="${MR_RULES_JOBS:-4}"
-fork_start() {
-  ((dry)) && return 0
-  local n=$((_fkn + 1)) f; _fkn=$n; f="$tmp/fk-$n"
-  if ((n > _fkmax)); then wait "${_fkpids[n - _fkmax]}" 2>/dev/null; fi
-  (
-    ok=0; bad=0; skipped=0; export LOG="$tmp/calls-fk$n.log"; : > "$LOG"
-    "$@"
-    echo "$ok $bad $skipped" > "$f.cnt"
-  ) > "$f.out" 2>&1 &
-  _fkpids[n]=$!
-}
-fork_drain() {
-  local n f o b s
-  for ((n = 1; n <= _fkn; n++)); do
-    f="$tmp/fk-$n"; wait "${_fkpids[n]}" 2>/dev/null
-    cat "$f.out"
-    if read -r o b s < "$f.cnt" 2>/dev/null; then ok=$((ok + o)); bad=$((bad + b)); skipped=$((skipped + s))
-    else fail "forked block $n died without finishing" "$(head -c 240 "$f.out")"; fi
-    rm -f "$f.out" "$f.cnt" "$tmp/calls-fk$n.log"
-  done
-  _fkn=0; _fkpids=()
-}
 bsxn=0
 bsx() { ((dry)) && return 0; bsxn=$((bsxn + 1)); fork_start bsx_run "$bsxn" "$@"; } # one forked block per shape: three make runs each, ~1 s of probe wait each
 bsx_run() { #<n> <red|green> <label> <unit Makefile text>: like bs_root / bs_red, with gen.in and Makefile.in beside src.c
@@ -874,6 +877,7 @@ M7="$tmp/b3g"; mkfake "$M7"; svc_make "$M7/services/a" a "check-fast verify"; ln
 [[ $rc -eq 2 && "$out" == *"services/b is a symlink"* && ! -s "$LOG" ]] && pass "the runner alone refuses the in-repo unit symlink (services/b -> a), nothing ran" || fail "in-repo symlink runner" "rc=$rc log=$(cat "$LOG") $(head -c 300 <<<"$out")"
 # git: a tracked node_modules/
 G="$tmp/gt"; cp -R "$B" "$G"; mkdir -p "$G/node_modules/x"; printf '{}' > "$G/node_modules/x/package.json"; git -C "$G" init -q 2>/dev/null
+fi
 # the in-process matrix (module under test = the assembled copy of it): owned by the matrix part, the longest region
 if [[ "$MR_PART" == matrix ]]; then
 dry=0
@@ -1561,6 +1565,21 @@ fi # matrix part
 if [[ "$MR_PART" == tail ]]; then
 dry=0
 
+# PERF: the tail's four regions are independent apart from vmut (hoisted here), so each runs in a forked block (fork_start / fork_drain
+# below: private $LOG and counters, output replayed IN CALL ORDER, a dead child is a FAIL); each block counts its own vmut fixtures from a
+# disjoint base so the dirs under $TP never collide. The part's mutation cases (mr_mutations) fork the same way, after these.
+vmi=0
+vmut() { # <name> <old> <new> <fixture fn>: the fixture function prints a bad tree's check output for the copy in $1; control must contain "pkg-name|ts-" lines, mutant none
+  local name="$1" old="$2" new="$3" fx="$4" pat="$5"; vmi=$((vmi + 1)); local c="$TP/vm$vmi-ctl" m="$TP/vm$vmi"
+  "$fx" "$c"; "$fx" "$m"
+  grep -Eq -- "$pat" <<<"$(check "$c" 2>&1)" || { fail "control for mutant: $name" "the unmutated copy does not report $pat"; return; }
+  "$py" -I -B -c 'import sys
+p, old, new = sys.argv[1:4]
+s = open(p).read()
+sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m/scripts/monorepo_check.py" "$old" "$new" || { fail "mutant: $name" "the edit changed nothing"; return; }
+  if grep -Eq -- "$pat" <<<"$(check "$m" 2>&1)"; then fail "mutant: $name" "the finding is still reported after the edit"; else pass "mutant: $name -> RED (control GREEN)"; fi
+}
+tail_blk_manifest() { vmi=1000  # manifest rules
 # ---- the manifest rules `ts-typecheck`, `ts-test` (a script that cannot fail is no gate) and `pkg-name` (one valid name each)
 # candidate fixtures: a root with TS package units whose `scripts` / `name` are written as RAW JSON, then checked.
 vr() { # <dir> <name> <typecheck json> <test json> [<pkg dir name>]: the package at packages/<dir name> (default p), appended to repo.yaml
@@ -1638,17 +1657,6 @@ VGN='"@acme/p.q_r-t"' vgood "pkg-name: a scoped name with dot, underscore, dash 
 vnew; fx_nl "$VR"
 out="$(check "$VR" 2>&1)"; grep -Eq "^packages/p/package.json:8: pkg-name .*'Bad Name'" <<<"$out" && pass "pkg-name: the finding is at the top-level name line (8), not the nested one (4)" || fail "pkg-name: top-level line" "$(head -c 300 <<<"$out")"
 # mutants: the rule removed -> the bad fixture passes; each has a control (the unmutated copy, placed the same way, must be RED)
-vmi=0
-vmut() { # <name> <old> <new> <fixture fn>: the fixture function prints a bad tree's check output for the copy in $1; control must contain "pkg-name|ts-" lines, mutant none
-  local name="$1" old="$2" new="$3" fx="$4" pat="$5"; vmi=$((vmi + 1)); local c="$TP/vm$vmi-ctl" m="$TP/vm$vmi"
-  "$fx" "$c"; "$fx" "$m"
-  grep -Eq -- "$pat" <<<"$(check "$c" 2>&1)" || { fail "control for mutant: $name" "the unmutated copy does not report $pat"; return; }
-  "$py" -I -B -c 'import sys
-p, old, new = sys.argv[1:4]
-s = open(p).read()
-sys.exit(3) if old not in s else open(p, "w").write(s.replace(old, new, 1))' "$m/scripts/monorepo_check.py" "$old" "$new" || { fail "mutant: $name" "the edit changed nothing"; return; }
-  if grep -Eq -- "$pat" <<<"$(check "$m" 2>&1)"; then fail "mutant: $name" "the finding is still reported after the edit"; else pass "mutant: $name -> RED (control GREEN)"; fi
-}
 fx_tc() { mkfake "$1"; vr "$1" '"p"' '"true"' '"vitest run"'; }
 fx_te() { mkfake "$1"; vr "$1" '"p"' '"tsc -p tsconfig.json"' '"exit 0"'; }
 fx_dup() { mkfake "$1"; vr "$1" '"@acme/format"' '"tsc -p tsconfig.json"' '"vitest run"' a; vr "$1" '"@acme/format"' '"tsc -p tsconfig.json"' '"vitest run"' b; }
@@ -1697,6 +1705,9 @@ vmut "pkg-name validity removed" '        why = name_problem(data.get("name"))' 
 vmut "pkg-name check not called" '    check_names(root, pkgs, f)
 ' '' fx_dup "pkg-name"
 
+}
+fork_start tail_blk_manifest
+tail_blk_pnpm() { vmi=2000  # pnpm live section
 # ---- pnpm: the assembled root really installs (offline, zero third-party dependencies); live section, MONOREPO_LIVE=1
 have_pm="$(pnpm -v 2>/dev/null | tail -1)"
 want_pm="$("$py" -c 'import json,sys;print(json.load(open(sys.argv[1]))["packageManager"].split("@")[1])' "$alone/package.json")"
@@ -1744,6 +1755,9 @@ P
   else skip "B1 live install of a devEngines construct" "no lockfile written (network unreachable?): $(tr '\n' ' ' <<<"$lo" | head -c 160)"; fi
 fi
 
+}
+fork_start tail_blk_pnpm
+tail_blk_browser() { vmi=3000  # browser tier
 # ---- the browser tier: rules `e2e-image` and `e2e-script`, the discovery outputs, and `make e2e` (never part of check-fast/verify/test)
 # A TS unit of kind app has a browser tier iff its package.json has an `e2e` script; it then needs e2e/runner-image, ONE line
 # `<registry>/<path>:<tag>@sha256:<64 hex>`. Fixtures: one unit `web` at apps/web (kind app unless told) with raw-JSON scripts.
@@ -2062,6 +2076,9 @@ mcm "SETTLE_TIMEOUT ignored in make_ask: a list pass that takes 3 s is cut at PR
   'timeout = SETTLE_TIMEOUT if SETTLE_TIMEOUT is not None else PROBE_TIMEOUT' 'timeout = PROBE_TIMEOUT' slow idle error
 
 
+}
+fork_start tail_blk_browser
+tail_blk_lang_audit() { vmi=4000  # unit-language and audit exceptions
 # ---- unit-language: a make-driven app (swift, dart) IS what it declares: its language's manifest at the unit root and NO package.json
 # (the declared language decides that no pnpm rule applies, so a TypeScript app relabelled `swift` must not slip through); the reverse, a `ts`
 # unit without its package.json, is the older `unit-target`. Every fixture has the Makefile (check-fast, test) a make-driven app needs.
@@ -2109,10 +2126,13 @@ cp -R "$D" "$TP/ac-ws"; printf 'auditConfig:\n  ignoreCves:\n    - CVE-2026-1\n'
 expect "audit exceptions: auditConfig.ignoreCves in the root pnpm-workspace.yaml is RED" 1 "root-settings key 'auditConfig' is not allowed" check "$TP/ac-ws"
 cp -R "$D" "$TP/ac-pj"; jedit "$TP/ac-pj/package.json" 'd["pnpm"] = {"auditConfig": {"ignoreGhsas": ["GHSA-xxxx-xxxx-xxxx"]}}'
 expect "audit exceptions: pnpm.auditConfig.ignoreGhsas in the root package.json is RED (the pnpm field)" 1 "supply-override the .pnpm. field is refused" check "$TP/ac-pj"
+}
+fork_start tail_blk_lang_audit
 fi # tail part
 
 # the part's own mutation cases (a part that defines mr_mutations; the others define none)
-! declare -F mr_mutations >/dev/null || mr_mutations
+! declare -F mr_mutations >/dev/null || { export mri=5000; fork_start mr_mutations; }  # mri: mr_mutant's counter, from its own range
+fork_drain
 summary="$ok ok, $bad failed"; [[ $skipped -gt 0 ]] && summary+=", $skipped skipped"; echo "$summary"
 [[ $((ok + bad)) -gt 0 ]] || exit 2
 [[ $bad -eq 0 ]]
