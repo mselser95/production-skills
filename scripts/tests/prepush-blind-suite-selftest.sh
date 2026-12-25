@@ -64,6 +64,9 @@ if ! git -C "$root" cat-file -e "$OLD:scripts/prepush-guard.sh" 2>/dev/null; the
 git -C "$root" show "$OLD:scripts/prepush-guard.sh" > "$T/old-guard.sh"
 R="$T/real"; git clone -q --shared "$root" "$R" || exit 2
 cd "$R" || exit 2
+# Pin the weights: the guard defers suites by their weight against the wall budget, so the live benchmarks/selftest-weights.tsv (re-weighed from CI timings, 12-24 ba20db76) moved the old guard's selection and turned this red. The fixture is the table the 3-suite and 6-suite selections were measured against; every other real table stays live.
+cp "$root/scripts/tests/fixtures/prepush-blind-weights.tsv" benchmarks/selftest-weights.tsv || exit 2
+git commit -q -am "pin weights" || exit 2
 rbase=$(git rev-parse HEAD)
 # sel_of <path> <guard>...: edit one file, commit it once, plan with each guard, print one "selected<TAB>deferred" line per guard (sorted, comma-joined)
 sel_of() {

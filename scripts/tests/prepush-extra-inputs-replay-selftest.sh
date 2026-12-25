@@ -24,7 +24,8 @@ cd "$F" || exit 2
 mkdir -p scripts benchmarks
 cp "${GUARD:-$root/scripts/prepush-guard.sh}" scripts/prepush-guard.sh
 cp "$extra" benchmarks/prepush-extra-inputs.tsv
-cp "$root/benchmarks/suite-inputs.tsv" "$root/benchmarks/selftest-weights.tsv" "$root/benchmarks/prepush-eval-weights.tsv" benchmarks/
+cp "$root/benchmarks/suite-inputs.tsv" "$root/benchmarks/prepush-eval-weights.tsv" benchmarks/
+cp "$root/scripts/tests/fixtures/prepush-blind-weights.tsv" benchmarks/selftest-weights.tsv || exit 2   # pinned (not the live re-measured table): the verdict must not move when a re-weigh does
 # the REAL eval harness entry and parts: the guard derives which leg owns a changed file from them (selftest.sh --part-of, `if own`/`if owned`)
 mkdir -p benchmarks/eval/selftest.d benchmarks/eval/lib; cp "$root/benchmarks/eval/selftest.sh" benchmarks/eval/; cp "$root/benchmarks/eval/selftest.d/"*.sh benchmarks/eval/selftest.d/
 # one empty file per suite any table names, so the guard (which skips a suite that is not a file) can select it
