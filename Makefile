@@ -402,16 +402,16 @@ EVAL_LINT_N := 3
 # against the workflow matrix by scripts/tests/pr-workflow-graph-selftest.sh. They were the whole of the single `extras` leg (8 of its 10 minutes).
 EVAL_LIB_N := 4
 eval:
-	@for p in $(EVAL_PARTS); do bash benchmarks/eval/selftest.sh $$p || exit 1; done
+	@for p in $(EVAL_PARTS); do bash benchmarks/eval/selftest.sh $$p </dev/null || exit 1; done
 	@$(MAKE) --no-print-directory eval-extras
 
 eval-extras:
-	@if [ -n "$(EVAL_LIBS_SKIP)" ]; then echo "eval-extras: corpus helper selftests skipped here (the lib<I> legs run them, sharded)"; else bash benchmarks/eval/lib/libtests.sh; fi
+	@if [ -n "$(EVAL_LIBS_SKIP)" ]; then echo "eval-extras: corpus helper selftests skipped here (the lib<I> legs run them, sharded)"; else bash benchmarks/eval/lib/libtests.sh </dev/null; fi
 	@if [ -n "$(EVAL_LINT_SKIP)" ]; then echo "eval-extras: corpus lint skipped here (the lint<I> legs run it, sharded)"; elif [ -d benchmarks/eval/corpus ]; then bash benchmarks/eval/lint.sh; else bash benchmarks/eval/lint.sh --allow-empty; fi
 	@python3 -I -B benchmarks/routing/check.py
 	@python3 -I -B benchmarks/routing/heldout-lint.py
-	@bash benchmarks/routing/selftest.sh
-	@bash benchmarks/routing/live-selftest.sh
+	@bash benchmarks/routing/selftest.sh </dev/null
+	@bash benchmarks/routing/live-selftest.sh </dev/null
 
 # One CI leg: LEG is a selftest part, `lint<I>` (shard I of EVAL_LINT_N of the corpus lint) or `lib<I>` (shard I of EVAL_LIB_N of the corpus helper selftests) or `extras` (eval-extras minus the lint and the libtests: the routing gate and its selftest, benchmarks/routing/README.md). Anything else is refused by selftest.sh (exit 2): never a silent pass.
 eval-leg:
