@@ -42,7 +42,8 @@ cp "${GUARD:-$root/scripts/prepush-guard.sh}" scripts/prepush-guard.sh
 cp "$root/scripts/evidence-record.sh" "$root/scripts/rules-check.py" scripts/
 cp "$root/docs/RULES.md" docs/RULES.md
 cp "$extra" benchmarks/prepush-extra-inputs.tsv
-cp "$root/benchmarks/suite-inputs.tsv" "$root/benchmarks/selftest-weights.tsv" "$root/benchmarks/prepush-eval-weights.tsv" benchmarks/
+cp "$root/benchmarks/suite-inputs.tsv" "$root/benchmarks/prepush-eval-weights.tsv" benchmarks/
+cp "$root/scripts/tests/fixtures/prepush-blind-weights.tsv" benchmarks/selftest-weights.tsv || exit 2   # pinned (not the live re-measured table): the verdict must not move when a re-weigh does
 mkdir -p benchmarks/eval/selftest.d benchmarks/eval/lib; cp "$root/benchmarks/eval/selftest.sh" benchmarks/eval/; cp "$root/benchmarks/eval/selftest.d/"*.sh benchmarks/eval/selftest.d/
 { grep -hv '^#' benchmarks/suite-inputs.tsv benchmarks/prepush-extra-inputs.tsv | grep -v '^@' | cut -f1; } | sort -u | while IFS= read -r s; do
   [[ -n "$s" ]] || continue; mkdir -p "$(dirname "$s")"; : > "$s"; done
