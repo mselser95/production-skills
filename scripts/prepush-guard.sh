@@ -19,6 +19,7 @@
 #   portab     a *.sh under _shared/ or prod-*/ changed: _shared/probes/bash-portability-selftest.sh (EMPTYARR, BASH4, PARSE ...)
 #   portab-files  any changed *.sh: the checker alone (`bash-portability-selftest.sh --files`: STATORDER, SEDBSD, GNUFLAG, BASH4 ...) on those files
 #   lint       every changed *.sh / .githooks file, `-x -S warning`, the severity `make lint` uses
+#   tmp-hygiene  any shell changed: scripts/tmp-hygiene-check.py, the last step of `make lint` (gate shell-correctness; whole tree, ~1 s)
 #   hygiene    any shell changed: gate-hygiene-fitness.sh (default scope + ratchet), and prepush-hygiene.sh (GREPQ-UNDER-PIPEFAIL, portable)
 #   skill-weight  a */SKILL.md, */references/**, _shared/**, the skill-weight baseline or registries/waivers.yaml changed: _shared/probes/skill-weight.sh
 #   template   prod-new/template/** changed: template-digest.sh; prod-new/** changed: the assemble golden
@@ -211,6 +212,13 @@ fi
 # the ratchet's stale-row check is global (a deleted or fixed file leaves a stale row), and explicit paths skip the ratchet and miss files outside them (~5 s CPU).
 if has '\.sh$|^benchmarks/gate-hygiene-ratchet\.tsv$' && [[ -f prod-new/template/scripts/gate-hygiene-fitness.sh ]]; then
   job gate-hygiene 'bash prod-new/template/scripts/gate-hygiene-fitness.sh'
+fi
+# ---- tmp-hygiene (2026-12-24: master 7f5ee6dc went red in `make check-fast`, gate shell-correctness = `make lint`'s last step, "FAIL" lines of the template-less temp-dir rule) ----
+# `make lint` ends with scripts/tmp-hygiene-check.py (a temp-dir call with no template, hard-coded /tmp, process substitution), a ~1 s whole-tree scan against
+# scripts/tmp-hygiene-baseline.tsv; the guard ran the shell lint and gate-hygiene but not this, so a template-less temp-dir call went through. The scan has no
+# per-file mode (the baseline's stale-row check is global), so it runs whole, exactly as CI does, whenever any shell or its baseline/allowlist changes.
+if has '\.sh$|^\.githooks/|^scripts/tmp-hygiene-(check\.py|baseline\.tsv|allow\.tsv)$' && [[ -f scripts/tmp-hygiene-check.py ]]; then
+  job tmp-hygiene 'python3 -I scripts/tmp-hygiene-check.py'
 fi
 # ---- skill weight (the 500-line SKILL.md ceiling, file-list ratchet, byte ceilings; ~2 s) ----------------------------------------
 # WHY (2026-12-12): 0cbebbd1 took prod-new/SKILL.md to 502 lines and master went red; a SKILL.md-only push ran only the assemble golden.

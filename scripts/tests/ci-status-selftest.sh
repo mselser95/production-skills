@@ -24,7 +24,7 @@ if [ -z "${MUT_INNER:-}" ] && [ "${1:-}" != --mutations ]; then MUT_INNER=1 MUT_
 if [ "${1:-}" = --mutations ]; then
   W=$(mktemp -d "${TMPDIR:-/tmp}/cistatus-mut.XXXXXX"); trap 'rm -rf "$W"' EXIT
   green=0; red=0
-  for m in nolock nottl noetag nofailcache noreclaim noowner nodigits nopaging; do
+  for m in nolock nottl noetag nofailcache noreclaim noowner nodigits nopaging notimedout nocancelred supernever; do
     [ -n "${MUT_ONLY:-}" ] && [ "$m" != "$MUT_ONLY" ] && continue
     cp "$subject" "$W/s.sh"
     case $m in
@@ -35,6 +35,9 @@ if [ "${1:-}" = --mutations ]; then
       nopaging) sed "/MUT:nopaging/s/^.*\$/      break # mutated/" "$subject" >"$W/s.sh" ;;
       noowner) sed "/MUT:noowner/s/^.*\$/: # mutated/" "$subject" >"$W/s.sh" ;;
       nodigits) sed "/MUT:nodigits/s/^.*\$/num() { return 0; } # mutated/" "$subject" >"$W/s.sh" ;;
+      notimedout) sed "/MUT:notimedout/s/^.*\$/    timed_out) : ;; # mutated/" "$subject" >"$W/s.sh" ;;
+      nocancelred) sed "/MUT:nocancelred/s/^.*\$/    cancelled) : ;; # mutated/" "$subject" >"$W/s.sh" ;;
+      supernever) sed "/MUT:supernever/s/^.*\$/    false # mutated/" "$subject" >"$W/s.sh" ;;
       noreclaim) sed "/MUT:noreclaim/s/^.*\$/  : # mutated/" "$subject" >"$W/s.sh" ;;
     esac
     cmp -s "$subject" "$W/s.sh" && { echo "UNAPPLIED $m"; green=$((green + 1)); continue; }
@@ -246,6 +249,22 @@ t_inject() {
   [ ! -e "$T/w/pwned4" ] && ok "a clock holding an expression runs nothing" || bad "clock ran a command"
 }
 
-t_cache_dir; t_inject; t_concurrent_waiters; t_etag_304; t_failures_cached; t_failures_paged; t_locks; t_ancestor
-echo "$pass ok, $fail failed"; echo "gate-count: $pass"
+# ---- 8. a cancelled run is RED unless a NEWER run on a descendant head superseded it (2026-12-24, master run 51609334946: job timeout -> `cancelled`)
+t_cancelled() {
+  newworld
+  local g=$T/w/repo; mkdir -p "$g"; mkdir -p "$C"; chmod 700 "$C"; echo 1000 >"$C/stamp"
+  ( cd "$g" && git init -q && git -c user.email=a@b -c user.name=n commit -q --allow-empty -m one && git -c user.email=a@b -c user.name=n commit -q --allow-empty -m two ) || { bad "git fixture"; return; }
+  local c1 c2 o; c1=$(git -C "$g" rev-parse HEAD~1); c2=$(git -C "$g" rev-parse HEAD)
+  printf '{"workflow_runs":[{"id":5,"head_sha":"%s","status":"completed","conclusion":"cancelled"}]}\n' "$c2" >"$C/runs.json"
+  o=$(cd "$g" && S conclusion "$c2" 2>/dev/null); eq "a cancelled newest run with no newer run (a job timeout) is RED: failure" "$o" failure
+  printf '{"workflow_runs":[{"id":6,"head_sha":"%s","status":"completed","conclusion":"timed_out"}]}\n' "$c2" >"$C/runs.json"
+  o=$(cd "$g" && S conclusion "$c2" 2>/dev/null); eq "a timed_out run is RED: failure" "$o" failure
+  printf '{"workflow_runs":[{"id":8,"head_sha":"%s","status":"in_progress","conclusion":null},{"id":5,"head_sha":"%s","status":"completed","conclusion":"cancelled"}]}\n' "$c2" "$c1" >"$C/runs.json"
+  o=$(cd "$g" && S conclusion "$c1" 2>/dev/null); eq "a cancelled run superseded by a newer run on a descendant head stays cancelled (not red)" "$o" cancelled
+  printf '{"workflow_runs":[{"id":3,"head_sha":"%s","status":"completed","conclusion":"success"},{"id":5,"head_sha":"%s","status":"completed","conclusion":"cancelled"}]}\n' "$c1" "$c2" >"$C/runs.json"
+  o=$(cd "$g" && S conclusion "$c2" 2>/dev/null); eq "an OLDER run on an ancestor does not supersede: still RED" "$o" failure
+}
+
+t_cache_dir; t_inject; t_concurrent_waiters; t_etag_304; t_failures_cached; t_failures_paged; t_locks; t_ancestor; t_cancelled
+echo "gate-count: $pass"; echo "$pass ok, $fail failed"
 [ "$fail" -eq 0 ] && [ "$pass" -gt 0 ]

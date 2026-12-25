@@ -1031,23 +1031,24 @@ exit 0
 FAKE
 chmod +x "$fakebin/docker"
 FOREIGN=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-fakepy() { # <wrapper> <FAKE_CONFLICT text> <FAKE_SLEEP> [env...]: run with a 1 s gate timeout; the record is $T/docker.log
-  : >"$T/docker.log"; local w="$1" c="$2" sl="$3"; shift 3
-  env "$@" PATH="$fakebin:$PATH" FAKE_DOCKER_LOG="$T/docker.log" FAKE_CONFLICT="$c" FAKE_SLEEP="$sl" IN_PYTHON_TIMEOUT=1 "$w" true >/dev/null 2>&1
+DLOG="$T/docker.log"
+fakepy() { # <wrapper> <FAKE_CONFLICT text> <FAKE_SLEEP> [env...]: run with a 1 s gate timeout; the record is $DLOG
+  : >"$DLOG"; local w="$1" c="$2" sl="$3"; shift 3
+  env "$@" PATH="$fakebin:$PATH" FAKE_DOCKER_LOG="$DLOG" FAKE_CONFLICT="$c" FAKE_SLEEP="$sl" IN_PYTHON_TIMEOUT=1 "$w" true >/dev/null 2>&1
 }
-rms() { grep '^rm ' "$T/docker.log" | tr '\n' '|'; }
+rms() { grep '^rm ' "$DLOG" | tr '\n' '|'; }
 py_cases() { # <wrapper>: prints each broken behaviour; returns 0 when all hold
   local w="$1" bad=0 sync64='^rm -f 0{47}5[0-9a-f]{16}$' run64='^rm -f 0{47}6[0-9a-f]{16}$'
   fakepy "$w" "UV_OFFLINE" 30
-  if [[ "$(grep -c '^rm ' "$T/docker.log")" != 1 ]] || ! grep -Eq "$sync64" "$T/docker.log"; then echo "gate step never started: only the sync id may be removed: $(rms)"; bad=1; fi
-  fakepy "$w" "pip install" 30; if grep -q '^rm ' "$T/docker.log"; then echo "a sync name conflict removed something: $(rms)"; bad=1; fi
+  if [[ "$(grep -c '^rm ' "$DLOG")" != 1 ]] || ! grep -Eq "$sync64" "$DLOG"; then echo "gate step never started: only the sync id may be removed: $(rms)"; bad=1; fi
+  fakepy "$w" "pip install" 30; if grep -q '^rm ' "$DLOG"; then echo "a sync name conflict removed something: $(rms)"; bad=1; fi
   fakepy "$w" "" 30
-  if ! grep -Eq "$sync64" "$T/docker.log" || ! grep -Eq "$run64" "$T/docker.log" || grep -Eq '^rm .*in-python' "$T/docker.log"; then echo "a timed-out gate step: want rm -f of both ids and no name: $(rms)"; bad=1; fi
+  if ! grep -Eq "$sync64" "$DLOG" || ! grep -Eq "$run64" "$DLOG" || grep -Eq '^rm .*in-python' "$DLOG"; then echo "a timed-out gate step: want rm -f of both ids and no name: $(rms)"; bad=1; fi
   fakepy "$w" "" 0
-  if ! grep -Eq "$run64" "$T/docker.log" || grep -Eq '^rm .*in-python' "$T/docker.log"; then echo "a normal exit: want rm by id, never by name: $(rms)"; bad=1; fi
-  fakepy "$w" "" 0 FAKE_FOREIGN="$FOREIGN"; if [[ "$(grep '^rm ' "$T/docker.log")" == *"$FOREIGN"* ]]; then echo "removed a foreign id a container wrote into a mounted path: $(rms)"; bad=1; fi
-  fakepy "$w" "" 0 FAKE_CIDCONTENT=garbage; if grep -q '^rm ' "$T/docker.log"; then echo "removed something on a garbage cidfile: $(rms)"; bad=1; fi
-  fakepy "$w" "" 0 FAKE_CIDCONTENT=two; if grep -q '^rm ' "$T/docker.log"; then echo "removed something on a two-line cidfile: $(rms)"; bad=1; fi
+  if ! grep -Eq "$run64" "$DLOG" || grep -Eq '^rm .*in-python' "$DLOG"; then echo "a normal exit: want rm by id, never by name: $(rms)"; bad=1; fi
+  fakepy "$w" "" 0 FAKE_FOREIGN="$FOREIGN"; if [[ "$(grep '^rm ' "$DLOG")" == *"$FOREIGN"* ]]; then echo "removed a foreign id a container wrote into a mounted path: $(rms)"; bad=1; fi
+  fakepy "$w" "" 0 FAKE_CIDCONTENT=garbage; if grep -q '^rm ' "$DLOG"; then echo "removed something on a garbage cidfile: $(rms)"; bad=1; fi
+  fakepy "$w" "" 0 FAKE_CIDCONTENT=two; if grep -q '^rm ' "$DLOG"; then echo "removed something on a two-line cidfile: $(rms)"; bad=1; fi
   return $bad
 }
 # static rule on the wrapper text: no --cidfile path lies under a directory a -v mounts
@@ -1064,19 +1065,33 @@ if bad:
     print("cidfile under a mounted directory: " + ",".join(bad)); sys.exit(1)
 PYX
 }
-if o="$(py_cases "$A/gates/in-python.sh")"; then r=0; else r=1; fi; check "in-python.sh: removes only the containers it created, by cidfile id (conflicts, a timeout, a normal exit, a foreign id in a mounted path, garbage and two-line cidfiles)" "$r" "$o"
-mkdir -p "$T/notrap/gates"; cp "$A/gates/image.lock" "$T/notrap/gates/"; cp -R "$A/ci" "$A/pyproject.toml" "$T/notrap/" 2>/dev/null
 pymut() { # <label> <sed expr> <behavioural|static>
-  sed "$2" "$A/gates/in-python.sh" >"$T/notrap/gates/in-python.sh"; chmod +x "$T/notrap/gates/in-python.sh"
-  if cmp -s "$A/gates/in-python.sh" "$T/notrap/gates/in-python.sh"; then fail "$1" "the mutation did not apply"; return; fi
+  local NT; NT="$(mktemp -d "$T/notrap.XXXXXX")"; mkdir -p "$NT/gates"; cp "$A/gates/image.lock" "$NT/gates/"; cp -R "$A/ci" "$A/pyproject.toml" "$NT/" 2>/dev/null
+  sed "$2" "$A/gates/in-python.sh" >"$NT/gates/in-python.sh"; chmod +x "$NT/gates/in-python.sh"
+  if cmp -s "$A/gates/in-python.sh" "$NT/gates/in-python.sh"; then fail "$1" "the mutation did not apply"; return; fi
   if [[ "$3" == static ]]; then
-    if cidmount_py "$T/notrap/gates/in-python.sh" >/dev/null; then fail "$1" "stayed green"; else pass "$1"; fi
-  elif py_cases "$T/notrap/gates/in-python.sh" >/dev/null; then fail "$1" "stayed green"; else pass "$1"; fi
+    if cidmount_py "$NT/gates/in-python.sh" >/dev/null; then fail "$1" "stayed green"; else pass "$1"; fi
+  elif py_cases "$NT/gates/in-python.sh" >/dev/null; then fail "$1" "stayed green"; else pass "$1"; fi
 }
-pymut "in-python.sh: a trap that removes by name -> RED" 's/docker rm -f "$id"/docker rm -f "$name-run" "$name-sync"/' behavioural
-pymut "in-python.sh: no 64-hex check on the cidfile -> RED" 's/\[\[ \$id =~ \^\[0-9a-f\]{64}\$ \]\]/true/' behavioural
-pymut "in-python.sh: the cidfiles under the mounted work dir -> RED (behavioural)" 's/\$cidd\/sync\.cid/$work\/sync.cid/g;s/\$cidd\/run\.cid/$work\/run.cid/g' behavioural
-pymut "in-python.sh: the cidfiles under the mounted work dir -> RED (static rule)" 's/\$cidd\/sync\.cid/$work\/sync.cid/g;s/\$cidd\/run\.cid/$work\/run.cid/g' static
+# The behavioural cases (each sleeps through a 1 s gate timeout several times) share only the fake docker: five background jobs, each with its own
+# docker.log (DLOG) and its own mutant dir, every rc checked, lines replayed in the original order.
+pyjob1() { if o="$(py_cases "$A/gates/in-python.sh")"; then r=0; else r=1; fi; check "in-python.sh: removes only the containers it created, by cidfile id (conflicts, a timeout, a normal exit, a foreign id in a mounted path, garbage and two-line cidfiles)" "$r" "$o" ; }
+pyjob2() { pymut "in-python.sh: a trap that removes by name -> RED" 's/docker rm -f "$id"/docker rm -f "$name-run" "$name-sync"/' behavioural; }
+pyjob3() { pymut "in-python.sh: no 64-hex check on the cidfile -> RED" 's/\[\[ \$id =~ \^\[0-9a-f\]{64}\$ \]\]/true/' behavioural; }
+pyjob4() { pymut "in-python.sh: the cidfiles under the mounted work dir -> RED (behavioural)" 's/\$cidd\/sync\.cid/$work\/sync.cid/g;s/\$cidd\/run\.cid/$work\/run.cid/g' behavioural; }
+pyjob5() { pymut "in-python.sh: the cidfiles under the mounted work dir -> RED (static rule)" 's/\$cidd\/sync\.cid/$work\/sync.cid/g;s/\$cidd\/run\.cid/$work\/run.cid/g' static; }
+mkdir -p "$T/pyj"
+for n in 1 2 3 4 5; do
+  ( DLOG="$T/pyj/$n.docker.log"; "pyjob$n"; echo $? >"$T/pyj/$n.rc" ) >"$T/pyj/$n.out" 2>&1 &
+done
+wait
+for n in 1 2 3 4 5; do
+  [[ "$(cat "$T/pyj/$n.rc" 2>/dev/null)" == 0 ]] || fail "in-python.sh case job $n did not finish cleanly" "rc=$(cat "$T/pyj/$n.rc" 2>/dev/null)"
+  while IFS= read -r line; do
+    case "$line" in "ok   "*) ok=$((ok + 1)) ;; "FAIL "*) bad=$((bad + 1)) ;; "skip "*) skipped=$((skipped + 1)) ;; esac
+    printf '%s\n' "$line"
+  done <"$T/pyj/$n.out"
+done
 if cidmount_py "$A/gates/in-python.sh" >/dev/null; then pass "in-python.sh: no --cidfile path under a mounted directory"; else fail "in-python.sh: $(cidmount_py "$A/gates/in-python.sh")"; fi
 
 SIGBASE="$T"
@@ -1168,22 +1183,45 @@ sig_second() { # <label> <wrapper> <FAKE_HANG all|run|sync> <line>: a SECOND sig
   [ -z "$out" ] || { echo "$1:$out"; return 1; }
 }
 
-if o="$(sig_suite in-python:run "$A/gates/in-python.sh" run 2)"; then pass "in-python.sh: TERM and INT during the gate step reach the client at once (143 / 130, removed by id), a failing command's exit code is kept"; else fail "signals" "$o"; fi
-if o="$(sig_suite in-python:sync "$A/gates/in-python.sh" sync 1)"; then pass "in-python.sh: TERM and INT during the sync step reach the client at once (143 / 130, removed by id)"; else fail "signals" "$o"; fi
-if o="$(sig_ignore in-python:run "$A/gates/in-python.sh" run 2)"; then pass "in-python.sh: a client that ignores TERM is bounded (143), then removed by id"; else fail "signals" "$o"; fi
-if o="$(sig_second in-python:run "$A/gates/in-python.sh" run 2)"; then pass "in-python.sh: a second signal while the first is handled ends it at once with the first signal's code (143 after TERM, 130 after INT; removed by id)"; else fail "signals" "$o"; fi
+# The seven cases below share nothing but the fake docker (copied per job): each runs in a background subshell with a private SIGW and
+# SIGMUTD, its ok/FAIL lines go to its own file, every rc is checked by the replay, and the lines are printed in the original order.
+# Every bound (watchdogs, sig_secs, sig_ds) is unchanged; only the sleeps of different cases now overlap.
+sigjob1() { if o="$(sig_suite in-python:run "$A/gates/in-python.sh" run 2)"; then pass "in-python.sh: TERM and INT during the gate step reach the client at once (143 / 130, removed by id), a failing command's exit code is kept"; else fail "signals" "$o"; fi; }
+sigjob2() { if o="$(sig_suite in-python:sync "$A/gates/in-python.sh" sync 1)"; then pass "in-python.sh: TERM and INT during the sync step reach the client at once (143 / 130, removed by id)"; else fail "signals" "$o"; fi; }
+sigjob3() { if o="$(sig_ignore in-python:run "$A/gates/in-python.sh" run 2)"; then pass "in-python.sh: a client that ignores TERM is bounded (143), then removed by id"; else fail "signals" "$o"; fi; }
+sigjob4() { if o="$(sig_second in-python:run "$A/gates/in-python.sh" run 2)"; then pass "in-python.sh: a second signal while the first is handled ends it at once with the first signal's code (143 after TERM, 130 after INT; removed by id)"; else fail "signals" "$o"; fi; }
 sigmut() { # <label> <sed expr>: a mutated wrapper must make the suite RED
-  mkdir -p "$T/sigmut/gates"; cp "$A/gates/image.lock" "$T/sigmut/gates/"; cp -R "$A/ci" "$A/pyproject.toml" "$T/sigmut/" 2>/dev/null
-  sed "$2" "$A/gates/in-python.sh" >"$T/sigmut/gates/in-python.sh"; chmod +x "$T/sigmut/gates/in-python.sh"
-  if cmp -s "$A/gates/in-python.sh" "$T/sigmut/gates/in-python.sh"; then fail "$1: the mutation did not apply"
-  elif SIGDOG=2 sig_suite m "$T/sigmut/gates/in-python.sh" run 2 >/dev/null; then fail "$1: stayed green"; else pass "$1"; fi
+  mkdir -p "$SIGMUTD/gates"; cp "$A/gates/image.lock" "$SIGMUTD/gates/"; cp -R "$A/ci" "$A/pyproject.toml" "$SIGMUTD/" 2>/dev/null
+  sed "$2" "$A/gates/in-python.sh" >"$SIGMUTD/gates/in-python.sh"; chmod +x "$SIGMUTD/gates/in-python.sh"
+  if cmp -s "$A/gates/in-python.sh" "$SIGMUTD/gates/in-python.sh"; then fail "$1: the mutation did not apply"
+  elif SIGDOG=2 sig_suite m "$SIGMUTD/gates/in-python.sh" run 2 >/dev/null; then fail "$1: stayed green"; else pass "$1"; fi
 }
-sigmut "in-python.sh: a signal that is not forwarded to the client -> RED" '/kill -s TERM "\$child"/d'
-sigmut "in-python.sh: the client back in the foreground -> RED" 's/^run_fg timeout/timeout/'
-mkdir -p "$T/sigmut/gates"; cp "$A/gates/image.lock" "$T/sigmut/gates/"; cp -R "$A/ci" "$A/pyproject.toml" "$T/sigmut/" 2>/dev/null
-sed '/^  trap "exit \$1" TERM INT/d' "$A/gates/in-python.sh" >"$T/sigmut/gates/in-python.sh"; chmod +x "$T/sigmut/gates/in-python.sh"
-if cmp -s "$A/gates/in-python.sh" "$T/sigmut/gates/in-python.sh"; then fail "in-python.sh: the second-signal mutation did not apply"
-elif SIGDOG=2 sig_second m "$T/sigmut/gates/in-python.sh" run 2 >/dev/null; then fail "in-python.sh: no immediate exit on a second signal stayed green"; else pass "in-python.sh: no immediate exit on a second signal -> RED"; fi
+sigjob5() { sigmut "in-python.sh: a signal that is not forwarded to the client -> RED" '/kill -s TERM "\$child"/d'; }
+sigjob6() { sigmut "in-python.sh: the client back in the foreground -> RED" 's/^run_fg timeout/timeout/'; }
+sigjob7() {
+  mkdir -p "$SIGMUTD/gates"; cp "$A/gates/image.lock" "$SIGMUTD/gates/"; cp -R "$A/ci" "$A/pyproject.toml" "$SIGMUTD/" 2>/dev/null
+  sed '/^  trap "exit \$1" TERM INT/d' "$A/gates/in-python.sh" >"$SIGMUTD/gates/in-python.sh"; chmod +x "$SIGMUTD/gates/in-python.sh"
+  if cmp -s "$A/gates/in-python.sh" "$SIGMUTD/gates/in-python.sh"; then fail "in-python.sh: the second-signal mutation did not apply"
+  elif SIGDOG=2 sig_second m "$SIGMUTD/gates/in-python.sh" run 2 >/dev/null; then fail "in-python.sh: no immediate exit on a second signal stayed green"; else pass "in-python.sh: no immediate exit on a second signal -> RED"; fi
+}
+mkdir -p "$T/sigj"
+for n in 1 2 3 4 5 6 7; do
+  ( SIGW="$SIGBASE/sig$n"; SIGMUTD="$SIGW/mut"; mkdir -p "$SIGW/tmp"; cp -R "$SIGBASE/sig/bin" "$SIGW/bin"
+    "sigjob$n"; echo $? >"$T/sigj/$n.rc" ) >"$T/sigj/$n.out" 2>&1 &
+done
+# the jobs run beside the uv sync + make check-fast below (read-only on $A); sigreplay waits for them before the first mutation
+sigreplay() { # wait for the signal jobs (once) and print their lines in order
+  [[ -z "${sigreplayed:-}" ]] || return 0; sigreplayed=1
+  local n line
+wait
+  for n in 1 2 3 4 5 6 7; do
+    [[ "$(cat "$T/sigj/$n.rc" 2>/dev/null)" == 0 ]] || fail "signal job $n did not finish cleanly" "rc=$(cat "$T/sigj/$n.rc" 2>/dev/null)"
+    while IFS= read -r line; do
+      case "$line" in "ok   "*) ok=$((ok + 1)) ;; "FAIL "*) bad=$((bad + 1)) ;; "skip "*) skipped=$((skipped + 1)) ;; esac
+      printf '%s\n' "$line"
+    done <"$T/sigj/$n.out"
+  done
+}
 
 # ---------------------------------------------------------------- the locked environment
 # Offline from the uv cache first; else online, bounded by 60 s. In CI uv must be installed first
@@ -1203,6 +1241,7 @@ if command -v uv >/dev/null 2>&1; then
   fi
 fi
 if [[ $envok == 0 ]]; then
+  sigreplay
   skip "assembled make check-fast and the gate mutations" "$envwhy"
 else
   out="$(cd "$A" && make check-fast 2>&1)"; rc=$?
@@ -1217,6 +1256,7 @@ else
   out="$(cd "$A" && make test-lanes-cover 2>&1)"; rc=$?
   if [[ $rc == 0 && "$out" == *"test-lanes-cover: ok"* ]]; then r=0; else r=1; fi; check "make test-lanes-cover is green on the clean unit" "$r" "rc=$rc $(tail -n 2 <<<"$out" | tr '\n' '|')"
 
+  sigreplay   # the signal cases copy $A/pyproject.toml: finish them before anything below mutates it
   # mutate_cmd <label> <abs file> <append|replace> <old-or-text> <new> <needle> -- <command...>:
   # the file is changed, the command run and the file restored; RED = the command failed AND its
   # output names <needle>.
