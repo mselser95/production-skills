@@ -23,7 +23,9 @@ git -C "$root" show "$OLD:scripts/prepush-guard.sh" > "$T/old-guard.sh"
 # TEST ONLY (p739): a nested mutation run reuses the outer run's fixture clone (BLINDP_FIXTURE) and its ONE old-guard selection (BLINDP_OLDSEL), so a mutant costs one plan of its own
 # shellcheck disable=SC2016  # the stub is program text
 if [[ -n "${BLINDP_OLDSEL+x}" ]]; then printf '#!/usr/bin/env bash\ntr "," "\\n" <<<"$BLINDP_OLDSEL" | awk '"'"'$0 != "" { print "select\\tsuite\\t" $0 }'"'"'\n' > "$T/old-guard.sh"; fi
-if [[ -n "${BLINDP_FIXTURE:-}" ]]; then R="$BLINDP_FIXTURE"; else R="$T/real"; git clone -q --shared "$root" "$R" || exit 2; fi
+if [[ -n "${BLINDP_FIXTURE:-}" ]]; then R="$BLINDP_FIXTURE"; else R="$T/real"; git clone -q --shared "$root" "$R" || exit 2
+  # pinned weights (not the live re-measured table): the guard defers suites by weight against the wall budget, so a re-weigh must not move the selection
+  cp "$root/scripts/tests/fixtures/prepush-blind-weights.tsv" "$R/benchmarks/selftest-weights.tsv" || exit 2; git -C "$R" commit -q -am "pin weights" || exit 2; fi
 cd "$R" || exit 2
 rbase=$(git rev-parse HEAD)
 # sel_of <path> <guard>...: edit one file, commit it once, plan with each guard, print the sorted comma-joined selected suites per guard

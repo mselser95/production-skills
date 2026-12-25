@@ -57,7 +57,7 @@ for ((i = 0; i < noise; i++)); do
 done
 pass=0; fail=0; failed=()
 for ((r = 1; r <= runs; r++)); do
-  STRESS_NOISE=$noise STRESS_RUN=$r STRESS_ONLY=$only bash "$suite" > "$logs/run-$r.log" 2>&1 &
+  STRESS_NOISE=$noise STRESS_RUN=$r STRESS_ONLY=$only bash "$suite" </dev/null > "$logs/run-$r.log" 2>&1 &
   spid=$!
   wait "$spid"; rc=$?
   spid=""
