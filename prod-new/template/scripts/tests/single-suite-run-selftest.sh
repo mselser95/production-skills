@@ -120,6 +120,7 @@ diag_fn="$(awk '/^race_diagnose\(\) \{/{on=1} on{print} on && /^}/{exit}' <<<"$b
 [[ -n "$diag_fn" ]] || { echo "single-suite-run-selftest: FAIL -- could not lift race_diagnose" >&2; exit 1; }
 
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
+trap 'kill $(jobs -p) 2>/dev/null; wait 2>/dev/null; rm -rf "$work"' EXIT   # the parallel jobs are reaped before the work dir goes
 mkdir -p "$work/shim"
 cat > "$work/shim/go" <<'SH'
 #!/usr/bin/env bash
@@ -321,10 +322,38 @@ GO
 }
 
 failures=0; ROWS=""; CASES=0; SCEN=0
+# PARALLEL RUN (perf): every fixture run is independent (its own directory, its own go.log/rows file), so the scenarios are walked TWICE.
+# The PLAN walk (SSR_MODE=plan) only SPAWNS each run_case (and each wrapper mutation case, through ssr_bg) as a background job holding one
+# of SSR_JOBS tokens; every want_*/ok is a no-op. The REAL walk (SSR_MODE=real) then collects the jobs IN ORDER by sequence number and
+# asserts exactly as before, so the output order, the case counts and every bound are unchanged -- only the waiting overlaps.
+: "${mred:=0}" "${mfails:=0}" "${_mut_fail:=0}"
+SSR_MODE=real; SSR_SEQ=0; SSR_WSEQ=0; OWNED=0; SSR_JOBS="${SSR_JOBS:-4}"
+mkdir -p "$work/jobs"; mkfifo "$work/tok"; exec 9<>"$work/tok"
+for ((_i = 0; _i < SSR_JOBS; _i++)); do printf x >&9; done
+# ssr_spawn <id> <cmd...>: run cmd in a background subshell once it holds a token; out/err/rc land in $work/jobs/<id>.*
+ssr_spawn() {
+  local id="$1"; shift
+  ( read -r -n1 -u9 _tok; SSR_ID="$id"; ( "$@" ) >"$work/jobs/$id.out" 2>"$work/jobs/$id.err"; echo $? >"$work/jobs/$id.rc"; printf x >&9 ) &
+  printf -v "SSR_PID_$id" '%s' "$!"
+}
+ssr_join() { local v="SSR_PID_$1"; wait "${!v}" 2>/dev/null; return 0; }
 scenario() {
   local id="${1%%.*}"; ssr_owner "$id"; SEEN+="$id "
   if [[ "$OWN" == none ]]; then echo "single-suite-run: FAIL -- scenario '$id' is owned by no part: its cases would never run" >&2; exit 1; fi
-  if [[ "$SSR_PART" == all || "$SSR_PART" == "$OWN" ]]; then SKIP=0; SCEN=$((SCEN+1)); echo "$1"; else SKIP=1; fi
+  OWNED=0; [[ "$SSR_PART" == all || "$SSR_PART" == "$OWN" ]] && OWNED=1
+  if [[ "$SSR_MODE" == plan ]]; then SKIP=1
+  elif (( OWNED )); then SKIP=0; SCEN=$((SCEN+1)); echo "$1"; else SKIP=1; fi
+}
+# ssr_bg <fn> <args...>: a wrapper's mutation case. PLAN = spawn (counters zeroed inside the job); REAL = join, replay its output, fold its counters.
+ssr_bg_run() { mred=0; mfails=0; _mut_fail=0; "$@"; echo "$mred $mfails $_mut_fail" >"$work/jobs/$SSR_ID.cnt"; }
+ssr_bg() {
+  SSR_WSEQ=$((SSR_WSEQ+1)); local id="w$SSR_WSEQ" a b c
+  if [[ "$SSR_MODE" == plan ]]; then ssr_spawn "$id" ssr_bg_run "$@"; return 0; fi
+  ssr_join "$id"; cat "$work/jobs/$id.out"; cat "$work/jobs/$id.err" >&2
+  if [[ "$(cat "$work/jobs/$id.rc")" != 0 ]] || ! read -r a b c <"$work/jobs/$id.cnt"; then
+    echo "  FAIL [parallel job $id ($1 $2)]: it crashed" >&2; mfails=$((mfails+1)); return 0
+  fi
+  mred=$((mred+a)); mfails=$((mfails+b)); _mut_fail=$((_mut_fail+c))
 }
 ok() { (( SKIP )) && return 0; CASES=$((CASES+1)); echo "  ok   $1"; }
 # row_line <name>: the single row of that name. DUPLICATES are an error -- a
@@ -367,15 +396,27 @@ want_runs() { # want_runs <label> <n>  -- number of `go test` invocations
 
 # The eval runs in a subshell, so `row` writes to a file the parent reads back.
 row() { printf '%s|%s|%s\n' "$1" "$2" "$3" >> "${ROWS_FILE:-/dev/null}"; }
-# run_case <kind> <script> [coverage-min] [reject-race] [drop-ok-pkg]
-run_case() {
-  (( SKIP )) && return 0
-  local d="$work/$1-$2-${3:-0}-${4:-0}-${5:-none}"; fixture "$d" "$1" "$2"
+# run_case <kind> <script> [coverage-min] [reject-race] [drop-ok-pkg]   (SSR_PRE=<fn>: run as `fn <dir>` after the fixture, inside the job)
+ssr_case_job() { # <dir> <run_case args>; the caller's exports (GOFLAGS, GO_SHIM_*, COVERAGE_PROFILE...) are the job's environment
+  local d="$1"; shift; fixture "$d" "$1" "$2"
+  if [[ -n "${SSR_PRE:-}" ]]; then "$SSR_PRE" "$d" || : > "$d/pre.failed"; fi
   export GO_LOG="$d/go.log" ROWS_FILE="$d/rows.txt"; : > "$GO_LOG"; : > "$ROWS_FILE"
   ( cd "$d" && export PATH="$work/shim:$PATH" COVERAGE_MIN="${3:-0}" GO_SHIM_REJECT_RACE="${4:-0}" GO_SHIM_DROP_OK="${5:-}" && eval "$block" ) >"$d/probe.out" 2>&1
+}
+run_case() {
+  if [[ "$SSR_MODE" == plan ]]; then
+    (( OWNED )) || return 0
+    SSR_SEQ=$((SSR_SEQ+1)); ssr_spawn "j$SSR_SEQ" ssr_case_job "$work/rc$SSR_SEQ" "$@"; return 0
+  fi
+  (( SKIP )) && return 0
+  SSR_SEQ=$((SSR_SEQ+1)); local d="$work/rc$SSR_SEQ"; ssr_join "j$SSR_SEQ"
+  export GO_LOG="$d/go.log" ROWS_FILE="$d/rows.txt"
+  if [[ "$(cat "$work/jobs/j$SSR_SEQ.rc")" != 0 ]]; then echo "  FAIL $1/$2: the fixture run crashed: $(tail -3 "$work/jobs/j$SSR_SEQ.err")" >&2; failures=$((failures+1)); ROWS=""; return 0; fi
+  if [[ -e "$d/pre.failed" ]]; then echo "  FAIL $1/$2: its set-up (${SSR_PRE:-}) failed" >&2; failures=$((failures+1)); ROWS=""; return 0; fi
   ROWS=$(<"$ROWS_FILE")
   if [[ -z "$ROWS" ]]; then echo "  FAIL $1/$2: block produced no rows: $(tail -5 "$d/probe.out")" >&2; failures=$((failures+1)); fi
 }
+ssr_scenarios() {
 
 scenario "A. opted-in script, healthy suite -> ONE execution feeds all four rows"
 run_case healthy modes
@@ -505,18 +546,15 @@ unset GOFLAGS
 want_row "S2 GOFLAGS=-tags=xtag: race PASS (go list and go test both see the cleared build)" race PASS "probe-owned"
 
 scenario "T. an inherited COVERAGE_PROFILE is never evaluated over a red suite"
-if (( ! SKIP )); then
-good="$work/good"; fixture "$good" healthy modes
-if (cd "$good" && go test -count=1 -coverpkg=./... -coverprofile="$work/good.cov" ./... >/dev/null 2>&1) && [[ -s "$work/good.cov" ]]; then
-  export COVERAGE_PROFILE="$work/good.cov"
-  run_case failing modes
-  unset COVERAGE_PROFILE
-  want_row "T coverage FAIL (the inherited good profile was not used)" coverage FAIL
-  want_not "T ...and it did not evaluate a supplied profile" coverage "TOTAL COVERAGE"
-else
-  echo "  FAIL T: could not produce a good profile" >&2; failures=$((failures+1))
-fi
-fi
+ssr_pre_goodprof() { # a GOOD profile from a healthy fixture, built inside the job before the red run
+  local good="$1.good"; fixture "$good" healthy modes
+  (cd "$good" && go test -count=1 -coverpkg=./... -coverprofile="$work/good.cov" ./... >/dev/null 2>&1) && [[ -s "$work/good.cov" ]]
+}
+export COVERAGE_PROFILE="$work/good.cov"
+SSR_PRE=ssr_pre_goodprof run_case failing modes
+unset COVERAGE_PROFILE
+want_row "T coverage FAIL (the inherited good profile was not used)" coverage FAIL
+want_not "T ...and it did not evaluate a supplied profile" coverage "TOTAL COVERAGE"
 
 scenario "U. a legacy script that only MENTIONS --print-coverpkg / COVERAGE_PROFILE is not opted in"
 run_case healthy commentonly
@@ -553,19 +591,12 @@ unset GO_SHIM_FAIL_LIST
 want_row "W race FAIL: could not enumerate" race FAIL "could not enumerate"
 
 scenario "X. a CACHED green result over a suite that is now red -> -count=1 runs it"
-if (( ! SKIP )); then
-xd="$work/x"; fixture "$xd" extstate legacy
-if (cd "$xd" && env GOFLAGS= go test ./... -race >/dev/null 2>&1); then
-  printf 'red\n' > "$xd/state.txt"
-  export GO_LOG="$xd/go.log" ROWS_FILE="$xd/rows.txt"; : > "$GO_LOG"; : > "$ROWS_FILE"
-  ( cd "$xd" && export PATH="$work/shim:$PATH" COVERAGE_MIN=0 && eval "$block" ) >"$xd/probe.out" 2>&1
-  ROWS=$(<"$ROWS_FILE")
-  want_row "X race FAIL (not served from the cache)" race FAIL
-  want_row "X tests FAIL" tests FAIL
-else
-  echo "  FAIL X: could not warm the cache with a green run" >&2; failures=$((failures+1))
-fi
-fi
+ssr_pre_cached() { # warm the cache with a green run, then turn the suite red; a failed warm-up is this scenario's FAIL
+  (cd "$1" && env GOFLAGS= go test ./... -race >/dev/null 2>&1) && printf 'red\n' > "$1/state.txt"
+}
+SSR_PRE=ssr_pre_cached run_case extstate legacy
+want_row "X race FAIL (not served from the cache)" race FAIL
+want_row "X tests FAIL" tests FAIL
 
 # --- R. brownfield: the REPO's own coverage.sh, in the repo --------------------
 repo_root="$(cd "${here}/../.." 2>/dev/null && pwd)"
@@ -596,6 +627,12 @@ if (( ! SKIP )) && [[ "$coverage_sh" == "${here}/../coverage.sh" && -f "${repo_r
   fi
 fi
 
+}
+SSR_MODE=plan; ssr_scenarios
+declare -F ssr_wrapper_cases >/dev/null || ssr_wrapper_cases() { :; }   # a wrapper defines its cases before sourcing this core; the standalone template mirror defines none
+ssr_wrapper_cases
+failures=0; ROWS=""; CASES=0; SCEN=0; SEEN=" "; SSR_SEQ=0; SSR_WSEQ=0; SSR_MODE=real
+ssr_scenarios
 for id in $SSR_IDS; do
   [[ "$SEEN" == *" $id "* ]] || { echo "single-suite-run: FAIL -- ownership table names scenario '$id' but no such scenario exists" >&2; failures=$((failures+1)); }
 done

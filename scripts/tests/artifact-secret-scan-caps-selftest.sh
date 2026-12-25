@@ -35,7 +35,9 @@ finally:
 print(rc)
 PY
 }   # prints the exit code only: the argument is a HANG guard (rc 124), never a time bound; stage cost is measured in process CPU time below
-R10="$(timed "$SCAN" "$LN/l10k.txt")"; R40="$(timed "$SCAN" "$LN/l40k.txt")"; R50="$(timed "$SCAN" "$LN/l50k.txt")"
+# perf: the three scans run concurrently (same bound, same command each)
+for _f in l10k l40k l50k; do timed "$SCAN" "$LN/$_f.txt" > "$T/$_f.rc" & done; wait
+R10="$(cat "$T/l10k.rc")"; R40="$(cat "$T/l40k.rc")"; R50="$(cat "$T/l50k.rc")"
 if [[ "$R10$R40$R50" == "000" ]]; then _r=0; else _r=1; fi; check "50k equal-width undecodable lines scan clean (rc 0)" "$_r"
 # the guarded stage is prep.py's b64(): it is run alone, timed in PROCESS CPU time (not wall time: gitleaks is multi-threaded and the host is loaded) and counted in BLINE.match calls
 cat > "$T/b64cost.py" <<'PY'
@@ -69,12 +71,17 @@ n1, n2 = (int(a) for a in sys.argv[1:3]); lim = float(sys.argv[3])
 r = float(c[n2][1]) / max(float(c[n1][1]), 0.001)
 ops = max(int(c[n][2]) / n for n in c)
 sys.exit(0 if r < lim and ops <= 3 else 1)' "$@"; }
+mut b64retry 's/^            if j > i + 1:   # the block did not decode.*/            if False:/'; check "mutation b64retry is a real change" $?
+b64cost "$T/mut-b64retry.sh" 1000 2000 > "$T/mq.out" & _pmq=$!   # perf: the slow quadratic mutant measures concurrently with the real linear measurements
+mut capoff 's/^            if j > i + 1:   # the block did not decode.*/            if False:/;s/^signal.alarm(LEFT)   # mut:cap$/pass/'; check "mutation capoff is a real change" $?
+HG="$T/hang-$$-$(rnd 8)"; mkdir -p "$HG"
+# perf: the hanging mutant (it runs to its own TMO_S bound, unchanged) runs concurrently with the measurements
+( ARTIFACT_SCAN_MAX_SECONDS=1 TMO_S=5 TMPDIR="$HG" tmo bash "$T/mut-capoff.sh" "$LN/l50k.txt" >/dev/null 2>&1; echo $? > "$T/hg.rc" ) & _phg=$!
 B64L="$(b64cost "$SCAN" 25000 50000 10000 40000)"
 echo "artifact-secret-scan-selftest: b64 stage cpu s / BLINE.match calls: $(echo "$B64L" | tr '\n' ' ')" >&2
 b64ok 25000 50000 3 <<< "$B64L"; check "the b64 stage is linear: cpu(50k lines)/cpu(25k lines) < 3 and <= 3 BLINE.match calls per line (process CPU time, not wall time)" $?
 b64ok 10000 40000 6 <<< "$B64L"; check "the b64 stage is not super-linear: cpu(40k lines) < 6x cpu(10k lines) (process CPU time)" $?
-mut b64retry 's/^            if j > i + 1:   # the block did not decode.*/            if False:/'; check "mutation b64retry is a real change" $?
-MQ="$(b64cost "$T/mut-b64retry.sh" 1000 2000)"
+wait "$_pmq"; MQ="$(cat "$T/mq.out")"
 ! b64ok 1000 2000 3 <<< "$MQ"; check "MUTATION the failed block retried from the next line: the b64 stage goes quadratic (op count ~n/2 per line, cpu ratio ~4)" $?
 # the continuation-join regex (norm's CONCAT) is linear: a quote followed by a long run of blanks used to backtrack O(n^2) (two adjacent optional blank runs)
 python3 -I -c 'import sys; open(sys.argv[1], "w").write("\"" + " " * 40000 + "x\n")' "$LN/blanks40k.txt"
@@ -102,9 +109,6 @@ print("%.2f %.6f %.6f" % (c2 / c1, c1, c2))
 PY
 concat_ratio() { python3 -I "$T/concatcost.py" "$@"; }
 concat_lin() { python3 -I -c 'import sys; sys.exit(0 if 2.5 < float(sys.argv[1].split()[0]) < 8 else 1)' "$1"; }
-CL="$(concat_ratio "$SCAN" 5000 20000)"
-echo "artifact-secret-scan-caps-selftest: CONCAT.sub cpu(20k blanks)/cpu(5k blanks), cpu(5k), cpu(20k): $CL" >&2
-concat_lin "$CL"; check "the continuation join is linear: 2.5 < cpu(20k blanks)/cpu(5k blanks) < 8 (process CPU time of CONCAT.sub alone, each run >= 50 ms)" $?
 python3 -I - "$SCAN" "$T/mut-concat.sh" <<'PY'
 import sys
 s = open(sys.argv[1]).read()
@@ -114,7 +118,11 @@ assert s.count(a) == 1
 open(sys.argv[2], "w").write(s.replace(a, b))
 PY
 check "mutation concat (the old two-optional-runs regex) is a real change" $?
-MCL="$(concat_ratio "$T/mut-concat.sh" 5000 20000)"
+concat_ratio "$T/mut-concat.sh" 5000 20000 > "$T/mcl.out" & _pmc=$!   # perf: the quadratic mutant measures concurrently with the real measurement
+CL="$(concat_ratio "$SCAN" 5000 20000)"
+echo "artifact-secret-scan-caps-selftest: CONCAT.sub cpu(20k blanks)/cpu(5k blanks), cpu(5k), cpu(20k): $CL" >&2
+concat_lin "$CL"; check "the continuation join is linear: 2.5 < cpu(20k blanks)/cpu(5k blanks) < 8 (process CPU time of CONCAT.sub alone, each run >= 50 ms)" $?
+wait "$_pmc"; MCL="$(cat "$T/mcl.out")"
 echo "artifact-secret-scan-caps-selftest: MUTATION CONCAT cpu ratio, cpu(5k), cpu(20k): $MCL" >&2
 ! concat_lin "$MCL"; check "MUTATION old quadratic continuation join: cpu(20k blanks)/cpu(5k blanks) is outside the linear window (RED)" $?
 cmp -s "$ROOT/.gitleaks.toml" "$ROOT/prod-new/template/.gitleaks.toml"; check "the root and template .gitleaks.toml are byte-identical" $?
@@ -125,12 +133,10 @@ for v in 0 abc -1 86401 1.5 '' ' 5' 99999999; do
 done
 for v in 30 300 86400 007; do ARTIFACT_SCAN_MAX_SECONDS="$v" run "$T/cap-ok.txt"; rc_is 0; check "a valid ARTIFACT_SCAN_MAX_SECONDS ($v) scans normally (rc 0)" $?; done
 mut capslow 's/^            if j > i + 1:   # the block did not decode.*/            if False:/'; check "mutation capslow (the b64retry runaway, used to make the prep stage slow) is a real change" $?
-mut capoff 's/^            if j > i + 1:   # the block did not decode.*/            if False:/;s/^signal.alarm(LEFT)   # mut:cap$/pass/'; check "mutation capoff is a real change" $?
 mut b64mem 's/^    if 65 \* (s.count.*/    if False:/'; check "mutation b64mem is a real change" $?
 ARTIFACT_SCAN_MAX_SECONDS=1 TMO_S=60 mrun capslow "$LN/l50k.txt"; rc_is 2 && err_has 'scan exceeded 1 s; result incomplete'; check "a prep stage over ARTIFACT_SCAN_MAX_SECONDS is exit 2 with 'scan exceeded 1 s; result incomplete' (fail closed, no partial pass)" $?
-HG="$T/hang-$$-$(rnd 8)"; mkdir -p "$HG"
-ARTIFACT_SCAN_MAX_SECONDS=1 TMO_S=5 TMPDIR="$HG" mrun capoff "$LN/l50k.txt"; ! rc_is 2; check "MUTATION cap check removed: the runaway prep stage is no longer stopped by the cap (not exit 2, here the hard timeout: RED)" $?
-rc_is 124; check "the hung mutant is killed by the per-run timeout (rc 124 = RED, the mutant was caught)" $?
+wait "$_phg"; HRC="$(cat "$T/hg.rc")"; if [[ "$HRC" != 2 ]]; then _r=0; else _r=1; fi; check "MUTATION cap check removed: the runaway prep stage is no longer stopped by the cap (not exit 2, here the hard timeout: RED)" "$_r"
+if [[ "$HRC" == 124 ]]; then _r=0; else _r=1; fi; check "the hung mutant is killed by the per-run timeout (rc 124 = RED, the mutant was caught)" "$_r"
 # p695: "no process found" proves nothing unless the process lister can SEE one (a sandbox denial or a minimal container finds nothing and every absence check passes vacuously): start a sentinel child and require pgrep to list it.
 pl_usable() { local p out me n=1; me="${BASHPID:-$$}"; sleep 300 & p=$!; out="$(pgrep -P "$me" 2>/dev/null)"; case $'\n'"$out"$'\n' in *$'\n'"$p"$'\n'*) n=0 ;; esac; kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; return $n; }
 if pl_usable; then

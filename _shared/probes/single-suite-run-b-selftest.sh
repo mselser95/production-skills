@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
 # single-suite-run-b-selftest.sh -- part b of the suite-run selftest (the engine, the scenario table and the ownership of each scenario: single-suite-run-core.sh).
 export SSR_PART=b
-. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/single-suite-run-core.sh"
+mfails=0; mred=0
 
 # MUTATION CASES (p696): one planted change per COPY of the lifted probe block, each copy and the fixture it runs over inside its own root
 # ($work/mg-<name>). The anchor must hit exactly once, the copy must parse (bash -n) and differ from the original, else FAIL. The REAL block
 # must give <row> = <real-verdict> carrying <real-needle> (exit <real-rc>), the mutant EXACTLY <mut-verdict> carrying <mut-needle> (exit <mut-rc>),
 # all measured, never guessed; a crash (no row) is not RED.
-mfails=0; mred=0
 # shellcheck disable=SC2154,SC2016  # work/probe/groups/block come from the sourced core; the mutants' anchors are literal text
-ssm() { # ssm <name> <old> <new> <fixture kind> <script> <env words or ''> <pre-hook on $xd or ''> <row> <real-verd> <real-needle> <real-rc> <mut-verd> <mut-needle> <mut-rc>
+ssm_run() { # ssm <name> <old> <new> <fixture kind> <script> <env words or ''> <pre-hook on $xd or ''> <row> <real-verd> <real-needle> <real-rc> <mut-verd> <mut-needle> <mut-rc>
   local n="$1" root="$work/mg-$1" v xd line rc cnt got_real got_mut
   rm -rf "$root"; mkdir -p "$root"; printf '%s\n' "$block" > "$root/real.sh"
   cnt="$(OLD="$2" SRC="$root/real.sh" python3 -I -c 'import os;print(open(os.environ["SRC"]).read().count(os.environ["OLD"]))')"
@@ -30,6 +29,8 @@ ssm() { # ssm <name> <old> <new> <fixture kind> <script> <env words or ''> <pre-
     mred=$((mred+1)); echo "MUTATION-RED: $n"
   else echo "  FAIL [mutation $n not RED]: real rc=$(cat "$root/real.rc") row='${got_real}' want $9/'${10}'/rc ${11}; mutant rc=$(cat "$root/mut.rc") row='${got_mut}' want ${12}/'${13}'/rc ${14}" >&2; mfails=$((mfails+1)); fi
 }
+ssm() { ssr_bg ssm_run "$@"; }   # one background job per case (core: ssr_bg); counters folded back on collection
+ssr_wrapper_cases() {
 # 1. the enumeration-failure rule dropped from certification -> when `go list` fails the expected set is empty and the run is certified clean
 ssm list-failure-ignored 'suite_rc == 0 && suite_list_rc == 0 ))' 'suite_rc == 0 ))' healthy legacy 'GO_SHIM_FAIL_LIST=1' '' \
   race FAIL "could not enumerate" 0 PASS "race detector clean" 0
@@ -37,5 +38,8 @@ ssm list-failure-ignored 'suite_rc == 0 && suite_list_rc == 0 ))' 'suite_rc == 0
 ssm count-flag-dropped 'suite_flags=(-race -count=1)' 'suite_flags=(-race)' extstate legacy '' \
   '(cd "$xd" && env GOFLAGS= go test ./... -race >/dev/null 2>&1) && printf "red\n" > "$xd/state.txt"' \
   race FAIL "probe-owned" 0 PASS "race detector clean" 0
+}
+. "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/single-suite-run-core.sh"
+ssr_wrapper_cases
 if (( mfails != 0 )); then echo "single-suite-run-b-selftest: FAIL -- ${mfails} mutation case(s) not RED" >&2; exit 1; fi
 echo "single-suite-run-b-selftest: PASS -- $((CASES+mred)) case(s) incl. ${mred} mutation case(s)"
