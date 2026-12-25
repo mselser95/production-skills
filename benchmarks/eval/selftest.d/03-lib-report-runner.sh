@@ -257,7 +257,7 @@ note "13j libtests --shard I/N runs every selftest in exactly one shard; an out-
 mk_recipe() { awk -v t="$1:" '$0 ~ "^" t {f=1;next} /^[a-z]/ {f=0} f' "$here/../../Makefile"; }
 mk_eval="$(mk_recipe eval)"; mk_extras="$(mk_recipe eval-extras)"; mk_leg="$(mk_recipe eval-leg)"
 mk_parts="$(sed -n 's/^EVAL_PARTS := //p' "$here/../../Makefile")"
-if [[ "$mk_eval" == *'for p in $(EVAL_PARTS); do bash benchmarks/eval/selftest.sh $$p || exit 1; done'* && "$mk_eval" == *eval-extras* \
+if [[ "$mk_eval" == *'for p in $(EVAL_PARTS); do bash benchmarks/eval/selftest.sh $$p </dev/null || exit 1; done'* && "$mk_eval" == *eval-extras* \
    && "$mk_extras" == *lib/libtests.sh* && "$mk_extras" == *lint.sh* && "$mk_leg" == *selftest.sh* && "$mk_leg" == *eval-extras* \
    && "$mk_parts" == "$(bash "$here/selftest.sh" --parts)" ]]; then ok=0; else ok=1; fi
 note "13i make eval runs EVERY selftest part (Makefile EVAL_PARTS == selftest.sh --parts), then libtests and lint (eval-extras); eval-leg runs one" $ok "eval: $mk_eval | extras: $mk_extras | leg: $mk_leg | parts: $mk_parts"
