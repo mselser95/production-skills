@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# mongo-parts.sh -- the body of scripts/tests/mongo-{a,b,c}-selftest.sh: the db-mongo selftest
-# (prod-new/modules/db-mongo/scripts/tests/mongo-selftest-core.sh) cut into three parts so no single CI suite is over the per-suite ceiling.
+# mongo-parts.sh -- the body of scripts/tests/mongo-{a,b,c,d}-selftest.sh: the db-mongo selftest
+# (prod-new/modules/db-mongo/scripts/tests/mongo-selftest-core.sh) cut into four parts so no single CI suite is over the per-suite ceiling.
 # The core keeps every case and runs ALL of them when MONGO_SELFTEST_PART is unset (a generated repo's `make verify` runs it
-# whole); under MONGO_SELFTEST_PART=a|b|c it runs only the cases registered after its `part <x>` marker. The wrapper sets
+# whole); under MONGO_SELFTEST_PART=a|b|c|d it runs only the cases registered after its `part <x>` marker. The wrapper sets
 # MONGO_PART and sources this file. Final line: `mongo-selftest: <N> ok (mutations RED of <T>)` (the core's, plus ONE case: the ownership check).
 #
 # THE OWNERSHIP CHECK (the one added case, run by each part): the core in count mode (SELFTEST_COUNT_ONLY=1, MONGO_SELFTEST_OWNERS=1, nothing
 # executes) lists `owner <case> <part>` for EVERY case. It must hold that
-#   - the three wrapper files exist (a deleted wrapper takes its share of the cases out of CI);
-#   - every case is owned by one of a, b, c (a case tagged for no wrapper runs nowhere), and listed once;
-#   - the three parts' `would run` counts add up to the whole's, and the owner lines to the same number.
+#   - the four wrapper files exist (a deleted wrapper takes its share of the cases out of CI);
+#   - every case is owned by one of a, b, c, d (a case tagged for no wrapper runs nowhere), and listed once;
+#   - the four parts' `would run` counts add up to the whole's, and the owner lines to the same number.
 # TEST ONLY: MONGO_SELFTEST_CORE names another copy of the core and MONGO_WRAPPERS_DIR another wrapper directory (how the check was proven RED: a core whose
 # `part b` marker reads `part d`, and a directory without mongo-b-selftest.sh).
 set -uo pipefail
@@ -17,7 +17,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$HERE/../../.." && pwd)
 CORE=${MONGO_SELFTEST_CORE:-$REPO/prod-new/modules/db-mongo/scripts/tests/mongo-selftest-core.sh}
 WRAPPERS_DIR=${MONGO_WRAPPERS_DIR:-$REPO/scripts/tests}
-PARTS="a b c"
+PARTS="a b c d"
 [ -f "$CORE" ] || { echo "mongo parts: the core selftest is missing: $CORE" >&2; exit 2; }
 case " $PARTS " in *" ${MONGO_PART:-} "*) ;; *) echo "mongo parts: MONGO_PART='${MONGO_PART:-}' is not one of: $PARTS" >&2; exit 2 ;; esac
 T=$(mktemp -d "${TMPDIR:-/tmp}/mongo-parts.XXXXXX"); trap 'rm -rf "$T"' EXIT
@@ -40,7 +40,7 @@ for p in $PARTS; do
   [ -n "$n" ] || { why="$why part $p printed no 'would run' line;"; continue; }
   eval "n_$p=$n"; sum=$((sum + n))
 done
-[ -z "$whole" ] || [ "$sum" = "$whole" ] || why="$why parts a+b+c run $sum cases, the whole run $whole;"
+[ -z "$whole" ] || [ "$sum" = "$whole" ] || why="$why parts a+b+c+d run $sum cases, the whole run $whole;"
 owners=$(grep -c '^owner ' "$T/all")
 [ -z "$whole" ] || [ "$owners" = "$whole" ] || why="$why the core listed $owners owners for $whole cases;"
 grep '^owner ' "$T/all" | awk '{print $2}' | sort | uniq -d > "$T/dup"
@@ -49,7 +49,7 @@ orphans=$(grep '^owner ' "$T/all" | awk -v ok=" $PARTS " 'index(ok, " " $3 " ") 
 [ -z "$orphans" ] || why="$why a case is owned by no wrapper: $orphans;"
 [ "$owners" -gt 0 ] || why="$why the core listed no owner;"
 total=$((total+1))
-if [ -z "$why" ]; then ok=$((ok+1)); echo "RED  parts-own-every-case-once: $whole cases = a ${n_a:-?} + b ${n_b:-?} + c ${n_c:-?}, each owned by exactly one wrapper"
+if [ -z "$why" ]; then ok=$((ok+1)); echo "RED  parts-own-every-case-once: $whole cases = a ${n_a:-?} + b ${n_b:-?} + c ${n_c:-?} + d ${n_d:-?}, each owned by exactly one wrapper"
 else echo "FAIL parts-own-every-case-once:$why"; fi
 echo "mongo-selftest: $ok ok (mutations RED of $total)"
 [ "$ok" = "$total" ]

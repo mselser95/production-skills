@@ -177,7 +177,7 @@ for c in ("docker volume rm pgdata", "docker volume rm $(docker volume ls -q)", 
     b("dvolrm", U, "docker-volume-rm", "OPTIONS: --force", "--force", c)
 for c in ("docker rmi -f $(docker images -q)", "docker image rm --force ubuntu"):
     b("dimgrm", U, "docker-image-rm", "OPTIONS: --force", "--force", c)
-for c in ("docker compose down -v", "docker compose down --volumes --rmi all"):
+for c in ("docker compose down -v", "docker compose down --volumes --rmi all", "docker compose -f x.yml down --volumes", "docker compose --file=x.yml -p proj --env-file .env down -v", "docker-compose -f a.yml -f b.yml down -v"):
     b("dcompdown", U, "docker-compose-down", "OPTIONS: --volumes, --rmi", "--volumes", c)
 for c in ("kubectl delete pod --all", "kubectl delete ns prod", "kubectl delete -f deploy.yaml", "kubectl delete deployment --all -n prod",
           "kubectl delete pvc --all", "kubectl delete all --all --all-namespaces", "kubectl delete pod web-1 --force --grace-period=0",

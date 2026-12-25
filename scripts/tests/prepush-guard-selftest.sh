@@ -164,6 +164,15 @@ else printf '  skip  6 shellcheck cases: shellcheck is not installed\n'; fi
 ch_env() { printf '#!/usr/bin/env bash\n: changed\n' > scripts/envprobe.sh; }
 try env ch_env GIT_DIR="$F/.git";                    check "a suite the guard runs from a hook does not see the hook's GIT_DIR: allowed" "0 yes" "$(rc env) $(has "$T/out.env" 'push allowed')"
 
+# 8 tmp-hygiene (2026-12-24, master 7f5ee6dc): a template-less temp-dir call in a changed shell is what `make lint`'s tmp-hygiene-check.py flags; the guard must run it too
+ch_mkt_setup() { cp "$root/scripts/tmp-hygiene-check.py" scripts/; : > scripts/tmp-hygiene-allow.tsv; python3 -I scripts/tmp-hygiene-check.py --keys > scripts/tmp-hygiene-baseline.tsv; }   # the fixture's own scripts are the baseline: only the NEW file can be a new finding
+MKT='mk''temp'   # spelled in two parts: this file is itself scanned by tmp-hygiene-check.py
+ch_mkt() { ch_mkt_setup; printf '#!/usr/bin/env bash\nd=$(%s -d)\necho "$d"\n' "$MKT" > scripts/zz-mk.sh; }
+ch_mkt_ok() { ch_mkt_setup; printf '#!/usr/bin/env bash\nd=$(%s -d "${TMPDIR:-/var/tmp}/x.XXXXXX")\necho "$d"\n' "$MKT" > scripts/zz-mk.sh; }
+try mk ch_mkt;                  check "8 a staged shell with a template-less temp-dir call: push BLOCKED by tmp-hygiene" "1 yes" "$(rc mk) $(has "$T/out.mk" 'FAIL  tmp-hygiene')"   # MUT:tmphygiene
+check "8 names the finding and the command to reproduce it" "yes yes" "$(has "$T/out.mk" 'without a template') $(has "$T/out.mk" 'reproduce: python3 -I scripts/tmp-hygiene-check.py')"
+try mk_ok ch_mkt_ok;            check "8 control: the templated temp dir is allowed" 0 "$(rc mk_ok)"
+
 try pipe ch_pipe;                  check "7 grep -q at the end of a pipeline under pipefail: push BLOCKED by prepush-hygiene (portable; gate-hygiene is blind on a Mac)" 1 "$(rc pipe)"
 check "7 names the rule and the gate command" "yes yes" "$(has "$T/out.pipe" 'GREPQ-UNDER-PIPEFAIL') $(has "$T/out.pipe" 'reproduce: bash scripts/prepush-hygiene.sh scripts/zz-pipe.sh')"
 try pipe_ok ch_pipe_ok;            check "7 control: the captured-variable form is allowed" 0 "$(rc pipe_ok)"
@@ -297,6 +306,13 @@ rcache "$(run1 "$HH" completed '"failure"')"
 try ct1 ch_clean $RC;              check "contract: red tip read through the REAL ci-status: push REFUSED" "1 yes" "$(rc ct1) $(has "$T/out.ct1" 'REFUSED')"
 rcache "$(run1 "$HH" completed '"success"')"
 try ct2 ch_clean $RC;              check "contract control: green tip through the real ci-status: allowed" "0" "$(rc ct2)"
+# 2026-12-24: master run 51609334946 concluded `cancelled` (a job hit its 10-min timeout) and normal pushes landed on top of it. A cancelled run with no
+# NEWER run on a descendant head is a failure; one a later master push superseded (the concurrency group) is not.
+HP=$(git rev-parse "$HH^")
+rcache "$(run1 "$HH" completed '"cancelled"')"
+try ct3 ch_clean $RC;              check "contract: a timeout-cancelled newest master run (nothing newer supersedes it): push REFUSED" "1 yes" "$(rc ct3) $(has "$T/out.ct3" 'REFUSED')"   # MUT:nocancelred-guard
+rcache "$(printf '[{"id":2,"head_sha":"%s","status":"in_progress","conclusion":null},{"id":1,"head_sha":"%s","status":"completed","conclusion":"cancelled"}]' "$HH" "$HP")"
+try ct4 ch_clean $RC;              check "contract control: the cancelled run was superseded by the newer run on the tip (concurrency group): allowed" "0 no" "$(rc ct4) $(has "$T/out.ct4" 'REFUSED')"
 git checkout -q master
 
 # the REAL mapping rows, replayed on diffs shaped like the commits that broke master (hermetic: a scratch repo holding the real table,
