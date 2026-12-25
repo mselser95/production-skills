@@ -61,7 +61,8 @@ R="$T/r"; git init -q -b master "$R" || exit 2
 cd "$R" || exit 2
 mkdir -p scripts benchmarks notes
 cp "$guard" scripts/prepush-guard.sh
-cp "$root/benchmarks/suite-inputs.tsv" "$root/benchmarks/selftest-weights.tsv" benchmarks/
+cp "$root/benchmarks/suite-inputs.tsv" benchmarks/
+cp "$root/scripts/tests/fixtures/prepush-blind-weights.tsv" benchmarks/selftest-weights.tsv || exit 2   # pinned (not the live re-measured table): the verdict must not move when a re-weigh does
 cp "$catchers" benchmarks/prepush-extra-inputs.tsv
 { grep -hv '^#' benchmarks/suite-inputs.tsv benchmarks/prepush-extra-inputs.tsv | grep -v '^@' | cut -f1; } | sort -u | awk 'NF' > "$T/files.lst"
 awk -F/ 'NF>1 {sub(/\/[^\/]*$/, ""); print}' "$T/files.lst" | sort -u | xargs mkdir -p   # one pass, not a fork per file (was :66-67)

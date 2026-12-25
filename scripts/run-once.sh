@@ -548,8 +548,8 @@ run_mode() {
   if (( record )); then cpu_snap "$cpu_f"; cpu_a=$CPU_MS; fi # MUT:cpusnap
   t0=$(now_ms)
   # THE EXECUTION: the one place a gate runs, in the allowlisted environment and nowhere else.
-  if (( quiet )); then /usr/bin/env -i ${CENV[@]+"${CENV[@]}"} "$@" >"$tmp" 2>&1; rc=$?
-  else /usr/bin/env -i ${CENV[@]+"${CENV[@]}"} "$@" 2>&1 | tee "$tmp"; rc=${PIPESTATUS[0]}; fi
+  if (( quiet )); then /usr/bin/env -i ${CENV[@]+"${CENV[@]}"} "$@" </dev/null >"$tmp" 2>&1; rc=$?
+  else /usr/bin/env -i ${CENV[@]+"${CENV[@]}"} "$@" </dev/null 2>&1 | tee "$tmp"; rc=${PIPESTATUS[0]}; fi
   t1=$(now_ms)
   if (( record )); then cpu_snap "$cpu_f"; cpu_b=$CPU_MS; rm -f "$cpu_f"; fi # MUT:cpusnap2
   if (( record )); then
