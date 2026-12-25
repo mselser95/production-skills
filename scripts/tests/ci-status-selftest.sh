@@ -266,5 +266,5 @@ t_cancelled() {
 }
 
 t_cache_dir; t_inject; t_concurrent_waiters; t_etag_304; t_failures_cached; t_failures_paged; t_locks; t_ancestor; t_cancelled
-echo "$pass ok, $fail failed"; echo "gate-count: $pass"
+echo "gate-count: $pass"; echo "$pass ok, $fail failed"
 [ "$fail" -eq 0 ] && [ "$pass" -gt 0 ]
