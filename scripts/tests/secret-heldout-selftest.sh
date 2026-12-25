@@ -15,6 +15,7 @@
 #   No case and no mutation was dropped (the case count is pinned in benchmarks/mutation-baseline.md).
 # provenance: candidate (ttl 2027-06-30) -- pinning: false; the generator's shapes follow SecretBench / Meli, the toy is a spec-derived stand-in.
 set -uo pipefail
+unset HELDOUT_PROFILE   # gen.py and measure.sh read it as the corpus profile: a caller's value must not change this suite (its own timing switch is HELDOUT_SELFTEST_PROFILE)
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 hd="$root/benchmarks/secret-heldout"
 T="$(mktemp -d "${TMPDIR:-/tmp}/heldout-st.XXXXXX")"; trap 'rm -rf "$T"' EXIT
@@ -227,7 +228,6 @@ b_flt() {
   check "there is no --allow-faults escape hatch (the flag is not a flag: exit 2 or 6, never a report)" 0 "$(bash "$hd/measure.sh" --allow-faults --seed 387 --n 30 bash "$F/fault.sh" 2>/dev/null | grep -c '%')"
   check "no allow-faults switch exists in measure.sh" 0 "$(grep -ci 'allow.faults' "$hd/measure.sh")"
   check "a clean/flagging scanner (exit 0/1 only) still reports (exit 0)" 0 "$(jm 4 "$P/jit.sh" >/dev/null; echo $?)"
-  printf '#!/usr/bin/env bash\nexit 2\n' > "$F/all2.sh"
 }
 b_flt2() {
   F="$T/flt2"; P="$T/flt2-p"; S="$T/flt2-s"; mkdir -p "$F" "$P" "$S/mut"
@@ -237,6 +237,11 @@ b_flt2() {
   printf '#!/usr/bin/env bash\n[[ $(( $(cksum < "$1" | cut -d" " -f1) %% 7 )) -eq 3 ]] && exit "${FAULT_RC:-2}"\n[[ $(( $(cksum < "$1" | cut -d" " -f1) %% 2 )) -eq 0 ]] && exit 0 || exit 1\n' > "$F/fault.sh"
   printf '#!/usr/bin/env bash\n[[ $(( $(cksum < "$1" | cut -d" " -f1) %% 7 )) -eq 3 ]] && kill -9 $$\n[[ $(( $(cksum < "$1" | cut -d" " -f1) %% 2 )) -eq 0 ]] && exit 0 || exit 1\n' > "$F/kill9.sh"
   fm() { bash "${2:-$hd/measure.sh}" --jobs 4 --seed 387 --n 30 bash "$1" 2>&1; }
+  printf '#!/usr/bin/env bash\nexit 2\n' > "$F/all2.sh"
+  # b_flt2 owns its script: the blocks run in parallel, so it must not depend on another block's file. A missing/unrunnable script
+  # faults with 126/127, which measure.sh also reports as exit 6: so prove the file exists and exits 2 by itself first.
+  check "the always-erroring scanner script exists (a missing file would fault 127 and read as the expected exit 6)" 1 "$([[ -f "$F/all2.sh" ]] && echo 1 || echo 0)"
+  check "the always-erroring scanner really exits 2 (not 126/127)" 2 "$(bash "$F/all2.sh" x >/dev/null 2>&1; echo $?)"
   check "a scanner that always errors (exit 2) cannot read 100% recall: exit 6, no table" 6 "$(fm "$F/all2.sh" >/dev/null; echo $?)"
   mutm 's#if \[\[ "\$r" -eq 1 \]\]; then echo "\$c" >> "\$W/flagged.txt"; elif \[\[ "\$r" -ne 0 \]\]; then errs=\$((errs + 1)); fi#[[ "$r" -eq 0 ]] || echo "$c" >> "$W/flagged.txt"#'
   check "the fault-as-flagged mutation really replaced the rule" 1 "$(grep -c 'errs + 1' "$S/mut/measure.sh" | awk '{print ($1==0)?1:0}')"
@@ -414,11 +419,11 @@ b_tally() {
   done
 }
 # ---- run the blocks in parallel, print their lines in block order, tally ------------------------------------------------------------
-blocks=(b_det:24 b_tree:2 b_toy:4 b_bad:4 b_nodecoy:4 b_seal:7 b_leak:9 b_par:5 b_par2:7 b_flt:9 b_flt2:6 b_flt3:6 b_hang:23 b_dup:6 b_zero:3 b_tally:9)
+blocks=(b_det:24 b_tree:2 b_toy:4 b_bad:4 b_nodecoy:4 b_seal:7 b_leak:9 b_par:5 b_par2:7 b_flt:9 b_flt2:8 b_flt3:6 b_hang:23 b_dup:6 b_zero:3 b_tally:9)
 for e in "${blocks[@]}"; do b="${e%%:*}"; ( ok=0; bad=0; t0=$SECONDS; "$b"; echo $((SECONDS - t0)) > "$T/sec.$b"; echo "END $b $((ok + bad))" ) > "$T/out.$b" 2>&1 & done
 wait
 for e in "${blocks[@]}"; do cat "$T/out.${e%%:*}"; done
-[[ -z "${HELDOUT_PROFILE:-}" ]] || for e in "${blocks[@]}"; do echo "profile ${e%%:*} $(cat "$T/sec.${e%%:*}")s" >&2; done   # per-block wall seconds
+[[ -z "${HELDOUT_SELFTEST_PROFILE:-}" ]] || for e in "${blocks[@]}"; do echo "profile ${e%%:*} $(cat "$T/sec.${e%%:*}")s" >&2; done   # per-block wall seconds
 tally "$T" "$(defined_blocks)" "${blocks[@]}"; rc=$?
 echo "$t_ok ok, $t_bad failed"
 [[ "$t_bad" -eq 0 && "$rc" -eq 0 ]]
