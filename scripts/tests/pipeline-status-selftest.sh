@@ -18,6 +18,8 @@ pass() { ok=$((ok + 1)); echo "ok   $1"; }
 fail() { bad=$((bad + 1)); echo "FAIL $1${2:+ -- $2}"; }
 check() { if [ "$2" = 0 ]; then pass "$1"; else fail "$1" "${3:-}"; fi; }
 
+# incident 2026-12-24: the fake awk/sort shims below read stdin; an inherited never-EOF stdin hung a landing for 55 min. Every mutant run gets an explicit closed stdin.
+exec </dev/null
 mkdir -p "$tmp/bin" "$tmp/mut"
 for t in sort awk; do
   cat >"$tmp/bin/$t" <<'SHIM'
