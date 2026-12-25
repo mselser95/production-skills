@@ -387,9 +387,14 @@ if "policy" in GROUPS:
         case("policy-harness-control-every-row-ok", not broken, "the mutation harness is broken: the unmutated copy gives rc=%d %s %s" % (rc, [k for k, v in base.items() if v != "OK"][:4], err))
         for k in sorted(base): case("policy-row-" + k, base[k] == "OK", base[k])
         if not broken:
+            # BEHAVIOUR_ONLY (perf, set only by the selftest's bmut): judge just the mutants whose case name starts with it, so a selftest mutation of ONE policy
+            # row or mutant does not re-run all ~80 policy mutants it does not look at. Unset (the full suite, a user's run), every mutant is judged.
+            only = os.environ.get("BEHAVIOUR_ONLY", "")
+            mname = lambda m: "policy-mutant-%s-kills-%s" % (m[0], m[4])
             with concurrent.futures.ThreadPoolExecutor(max_workers=6) as ex:
-                results = list(ex.map(lambda m: (m, judge(*m)), mut.MUTANTS))
-            for m, (v, why) in results: case("policy-mutant-%s-kills-%s" % (m[0], m[4]), v == "killed", "%s: %s" % (v.upper(), why))
-            v, why = judge(*mut.NOOP)
-            case("policy-harness-selfcheck-noop-edit-is-reported-survived", v == "survived", "a no-op edit was judged %s (%s)" % (v, why))
+                results = list(ex.map(lambda m: (m, judge(*m)), [m for m in mut.MUTANTS if mname(m).startswith(only)]))
+            for m, (v, why) in results: case(mname(m), v == "killed", "%s: %s" % (v.upper(), why))
+            if "policy-harness-selfcheck-noop-edit-is-reported-survived".startswith(only) or only.startswith("policy-harness-selfcheck-noop-edit-is-reported-survived"):
+                v, why = judge(*mut.NOOP)
+                case("policy-harness-selfcheck-noop-edit-is-reported-survived", v == "survived", "a no-op edit was judged %s (%s)" % (v, why))
 print("behaviour: %d ok, %d failed" % (ok, bad)); sys.exit(1 if bad else 0)

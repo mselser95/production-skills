@@ -117,6 +117,7 @@ scripts/tests/module-rules-test-selftest.sh
 scripts/tests/mongo-a-selftest.sh
 scripts/tests/mongo-b-selftest.sh
 scripts/tests/mongo-c-selftest.sh
+scripts/tests/mongo-d-selftest.sh
 scripts/tests/monorepo-assembly-selftest.sh
 scripts/tests/monorepo-root-ci-b-selftest.sh
 scripts/tests/monorepo-root-lock-tamper-selftest.sh

@@ -45,7 +45,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `heavy-container-check-selftest.sh` | 149 |
 | `counts-selftest.sh` | 17 |
 | `coverage-ratchet-selftest.sh` | 9 |
-| `destructive-guard-selftest.sh` | 3636 |
+| `destructive-guard-selftest.sh` | 3715 |
 | `verdict-digest-hermetic-selftest.sh` | 19 |
 | `destructive-guard-sections-selftest.sh` | 1395 |
 | `diagnostic-evidence-selftest.sh` | 7 |
@@ -92,7 +92,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `stress-suite-selftest.sh` | 15 |
 | `suite-stamp-carry-selftest.sh` | 37 |
 | `prepush-extra-inputs-replay-selftest.sh` | 24 |
-| `prepush-guard-selftest.sh` | 106 |
+| `prepush-guard-selftest.sh` | 111 |
 | `pinned-tool-lint-selftest.sh` | 206 |
 | `prepush-blind-suite-selftest.sh` | 15 |
 | `prepush-blind-property-selftest.sh` | 4 |
@@ -150,7 +150,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `card-lint-selftest.sh` | 229 |
 | `card-lint-filler-selftest.sh` | 19 |
 | `changeset-check-selftest.sh` | 58 |
-| `ci-status-selftest.sh` | 36 |
+| `ci-status-selftest.sh` | 40 |
 | `ci-verified-by-selftest.sh` | 35 |
 | `ds-gallery-selftest.sh` | 220 |
 | `ds-ui-selftest.sh` | 266 |
@@ -241,9 +241,10 @@ master CI evidence (per-shard results.tsv) when it does.
 | `sqlite-a-selftest.sh` | 13 |
 | `sqlite-b-selftest.sh` | 68 |
 | `sqlite-c-selftest.sh` | 56 |
-| `mongo-a-selftest.sh` | 510 |
+| `mongo-a-selftest.sh` | 85 |
 | `mongo-b-selftest.sh` | 194 |
 | `mongo-c-selftest.sh` | 264 |
+| `mongo-d-selftest.sh` | 429 |
 | `shell-diff-selftest.sh` | 7 |
 | `shell-diff-cases-selftest.sh` | 16 |
 | `guard-latency-selftest.sh` | 4 |

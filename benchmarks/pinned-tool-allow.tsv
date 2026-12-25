@@ -137,6 +137,7 @@ scripts/tests/module-rules-test-selftest.sh	shellcheck	mentioned only in a comme
 scripts/tests/mongo-a-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
 scripts/tests/mongo-b-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
 scripts/tests/mongo-c-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
+scripts/tests/mongo-d-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
 scripts/tests/monorepo-assembly-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	9	0
 scripts/tests/sqlite-a-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
 scripts/tests/sqlite-b-selftest.sh	shellcheck	mentioned only in a comment or trailing comment (or prose), never run; the lint strips no comments	1	0
