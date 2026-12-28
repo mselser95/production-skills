@@ -131,6 +131,51 @@ run_case() {
 
 echo "check-registries selftest: start"
 
+# A list written inline used to read as "EXPLICITLY empty": an expired waiver in
+# it passed. run_declared_case adds the four declared registries around the
+# fixture, because only then did the zero-entries path exit 0.
+run_declared_case() {
+  CASES=$((CASES+1))
+  local name="$1" fixture="$2" want_rc="$3" want_substr="$4" dir out rc r
+  dir="$(mktemp -d "${TMPDIR:-/tmp}/registries.XXXXXX")"
+  for r in flags quarantine contract-debt; do echo 'entries: []' > "${dir}/${r}.yaml"; done
+  printf '%s\n' "$fixture" > "${dir}/waivers.yaml"
+  set +e
+  out="$(REGISTRIES_DIR="${dir}" bash "$SCRIPT" 2>&1)"
+  rc=$?
+  set -e
+  rm -rf "$dir"
+  if [[ "$rc" -ne "$want_rc" || "$out" != *"$want_substr"* ]]; then
+    echo "  FAIL ${name} — expected exit ${want_rc} and '${want_substr}', got ${rc}: ${out}" >&2
+    fails=$((fails+1))
+    return
+  fi
+  echo "  ok   ${name}"
+}
+
+run_declared_case "an inline list on the key's line is refused" \
+  'entries: [{id: x, owner: y, expires: 2020-02-01}]' 1 "written inline"
+run_declared_case "an inline list on the next line is refused" \
+  'entries:
+  [{id: x, owner: y, expires: 2020-02-01}]' 1 "written inline"
+run_declared_case "an inline list over several lines is refused once" \
+  'entries: [
+  {id: x, owner: y, expires: 2020-02-01},
+  ]' 1 "1 malformed"
+run_declared_case "a quoted key does not hide an inline list" \
+  '"entries": [{id: x, owner: y, expires: 2020-02-01}]' 1 "written inline"
+run_declared_case "a whole file written inline is refused" \
+  '{entries: [{id: x, owner: y, expires: 2020-02-01}]}' 1 "written inline"
+run_declared_case "an empty list with a comment stays clean" \
+  'entries: [ ]   # none yet' 0 "EXPLICITLY empty"
+run_declared_case "a block entry with an inline field stays clean" \
+  'entries:
+  - id: x
+    owner: y
+    tags: [a, b]
+    expires: 2099-02-01' 0 "1 entries checked, 0 expired"
+
+
 # 1. id-not-first: expires is written BEFORE id in the entry. A past date
 # means this must be reported EXPIRED and must fail the gate -- if the
 # parser regresses to only recognizing "- id:" as the entry boundary, this

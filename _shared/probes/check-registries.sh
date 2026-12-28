@@ -131,6 +131,9 @@ for reg in "${registry_files[@]}"; do
   seq_indent=""; seq_indent_set=""
   in_entries=0; entries_key_seen=0; saw_dash=0
   entries_key_re='^[[:space:]]*("entries"|'"'"'entries'"'"'|entries)[[:space:]]*:[[:space:]]*(#.*)?$'
+  # `entries:` with something written after it, on the same line.
+  entries_inline_re='^[[:space:]]*("entries"|'"'"'entries'"'"'|entries)[[:space:]]*:[[:space:]]*([^[:space:]].*)$'
+  flow_seen=0
   flush() {
     if [[ -z "$id" ]]; then
       # AN ENTRY WITH NO USABLE id IS REPORTED, NOT DISCARDED, and the reset
@@ -415,6 +418,19 @@ for reg in "${registry_files[@]}"; do
       if (( in_entries )); then flush; fi
       in_entries=0
     fi
+    # A LIST WRITTEN INLINE IS NOT AN EMPTY LIST. This parser reads block items
+    # only, so `entries: [{id: x, expires: 2020-02-01}]`, or the same list on the
+    # next line, had no dash and no key it knows: `0 entries checked`, "EXPLICITLY
+    # empty", exit 0, with an expired waiver in the file. `[]` is the one inline
+    # value that is read; anything else is outside the format and is refused.
+    if (( ! in_entry && ! flow_seen )); then
+      _bare="$(strip_outside_quotes "$line")"
+      if { [[ "$_bare" =~ $entries_inline_re ]] && ! [[ "${BASH_REMATCH[2]}" =~ ^\[[[:space:]]*\][[:space:]]*$ ]]; } \
+        || [[ "$_bare" =~ ^[[:space:]]*[\[\{] ]]; then
+        echo "MALFORMED  ${reg}: a list written inline is not read — write \`entries: []\`, or one \`- id:\` item per entry" >&2
+        malformed=$((malformed+1)); flow_seen=1
+      fi
+    fi
     [[ "$line" =~ ^[[:space:]]*-[[:space:]] ]] && saw_dash=1
     if (( in_entries )) && [[ "$line" =~ ^([[:space:]]*)-[[:space:]] ]]; then
       _ind="${BASH_REMATCH[1]}"
@@ -593,7 +609,8 @@ echo "registries: ${total} entries checked, ${expired} expired, ${soon} expiring
 # directory whose glob matched nothing is a repo that said nothing at all, and
 # that stays a hard failure, because it is exactly the shape (a REGISTRIES_DIR
 # override pointing somewhere harmless) the original change was written for.
-if (( total == 0 )); then
+# A malformed file is never an empty one: with a finding above, fall through to the failure below.
+if (( total == 0 && malformed == 0 )); then
   _declared=0 _expected=0
   for _r in flags waivers quarantine contract-debt; do
     _expected=$((_expected+1))
