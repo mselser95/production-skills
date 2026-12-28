@@ -7,8 +7,8 @@
 # When this changes, EVERY repo scaffolded from an older template is behind.
 # That is the point: the change has to be acknowledged in the commit that
 # makes it, rather than discovered by whoever scaffolds next.
-digest: 20102c61915a832ce55d11cf9da000252a99e6f256ef8fefe977dbdc47f9f465
-short: 20102c61915a
+digest: 9ec47b492a564a9731bb7d007a98de59d8c3c53a008c1787b47fd5337fddf4a8
+short: 9ec47b492a56
 files: 67
 per_file:
   benchmarks/load/loadgen.go: 4cf5d2a010c986c1397a000b57d5f67ec123895b1561bb858355224d64307856
@@ -17,7 +17,7 @@ per_file:
   scripts/actionlint-fitness.sh: ccdb479f3bb9b86a5ae199f516bef67fad18fc2cd991f21e3c17b53b6d3f7e52
   scripts/actions-pinned-fitness.sh: dbd280aa7b7b622525c67e20c111f01f3155ed133cfd6aeb3ff8ce7c4abb78eb
   scripts/changed-line-coverage.sh: 66052a904ff3f522c2f946998b315c7c3833d04c11f7fb0f0d3a6cb79f59bc45
-  scripts/check-registries.sh: cdf070a3d5b8a2b153438c49262212f88192006b54fa57ecad80d7a9b2b83a9b
+  scripts/check-registries.sh: 4ab56463205c1d947abf1584560725b3ffd1c3b75a70626fb6cd34a0b8803eff
   scripts/check-template-drift.sh: d464482a9786e0864330098f5bf9fa87f15a9a70c03b0b56c57d4af9b1299246
   scripts/checkout-persist-fitness.sh: 2cc7cc81b7f8823751c3d7f3528f641bfb407d424638d92f3deeff6123aa78c1
   scripts/coverage.sh: a9d2cb6bed5d9d89e0bda228e0c4d7d7905135fbb8e7af951c54431ad12d7466
@@ -45,7 +45,7 @@ per_file:
   scripts/tests/changed-line-coverage-golden/normal.golden: 76053e9e174eefd50569cff0b274615b77b550f4e593dbef981b060d9856ad9c
   scripts/tests/changed-line-coverage-golden/profile-missing.golden: 5ab4818318c592b2a149d2c667d0b3e7fdf155a7b5388f34ceda3a05f19939c0
   scripts/tests/changed-line-coverage-selftest.sh: 1e41021fe2f23adb416450ec03b190e4667ee96a0597695fc138d2272dc013b6
-  scripts/tests/check-registries-selftest.sh: 08689305a518859a5f96cd64762ea5c28118926064d4cd09221178b5a0378d41
+  scripts/tests/check-registries-selftest.sh: 3681f2f00e811f72b0aa122e0598d0b56938d0c2898fbd2c369db9ec4026ad06
   scripts/tests/check-template-drift-selftest.sh: df00dc791b07999618b3a4749111e241c64b8c5141d6dadca0f953b5a8230ba7
   scripts/tests/checkout-persist-fitness-selftest.sh: ff091e3b5994f99085197108b3670c03f31cc532a48f9bf757ff5c6fc8974569
   scripts/tests/coverage-ratchet-selftest.sh: 4aee8f4a7b6792142dbebe79fe5d9cc2592e565b1a478037d84eb7a61515bbf4

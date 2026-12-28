@@ -36,7 +36,7 @@ master CI evidence (per-shard results.tsv) when it does.
 | `bash4-scan-selftest.sh` | 47 |
 | `brand-strings-selftest.sh` | 35 |
 | `candidate-lane-selftest.sh` | 50 |
-| `check-registries-selftest.sh` | 76 |
+| `check-registries-selftest.sh` | 80 |
 | `ci-duration-report-selftest.sh` | 41 |
 | `ci-durations-selftest.sh` | 25 |
 | `ci-wall-trend-selftest.sh` | 36 |

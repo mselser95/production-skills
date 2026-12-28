@@ -133,7 +133,7 @@ for reg in "${registry_files[@]}"; do
   entries_key_re='^[[:space:]]*("entries"|'"'"'entries'"'"'|entries)[[:space:]]*:[[:space:]]*(#.*)?$'
   # `entries:` with something written after it, on the same line.
   entries_inline_re='^[[:space:]]*("entries"|'"'"'entries'"'"'|entries)[[:space:]]*:[[:space:]]*([^[:space:]].*)$'
-  flow_seen=0
+  flow_seen=0; empty_seen=0
   flush() {
     if [[ -z "$id" ]]; then
       # AN ENTRY WITH NO USABLE id IS REPORTED, NOT DISCARDED, and the reset
@@ -418,16 +418,23 @@ for reg in "${registry_files[@]}"; do
       if (( in_entries )); then flush; fi
       in_entries=0
     fi
-    # A LIST WRITTEN INLINE IS NOT AN EMPTY LIST. This parser reads block items
-    # only, so `entries: [{id: x, expires: 2020-02-01}]`, or the same list on the
-    # next line, had no dash and no key it knows: `0 entries checked`, "EXPLICITLY
-    # empty", exit 0, with an expired waiver in the file. `[]` is the one inline
-    # value that is read; anything else is outside the format and is refused.
+    # ONLY WHAT THIS PARSER READS MAY FOLLOW `entries:`. It reads block items, so
+    # `entries: [{id: x, expires: 2020-02-01}]`, or the same list on the next line,
+    # had no dash and no key it knows: `0 entries checked`, "EXPLICITLY empty",
+    # exit 0, with an expired waiver in the file. Naming the inline openers was not
+    # enough either: `&a [`, `!!seq [` and `*alias` passed. So the test is what is
+    # allowed: `[]` on the key's line, or a `- ` item as the first line under it.
     if (( ! in_entry && ! flow_seen )); then
       _bare="$(strip_outside_quotes "$line")"
-      if { [[ "$_bare" =~ $entries_inline_re ]] && ! [[ "${BASH_REMATCH[2]}" =~ ^\[[[:space:]]*\][[:space:]]*$ ]]; } \
-        || [[ "$_bare" =~ ^[[:space:]]*[\[\{] ]]; then
-        echo "MALFORMED  ${reg}: a list written inline is not read — write \`entries: []\`, or one \`- id:\` item per entry" >&2
+      _inline=0
+      if [[ "$_bare" =~ $entries_inline_re ]]; then
+        if [[ "${BASH_REMATCH[2]}" =~ ^\[[[:space:]]*\][[:space:]]*$ ]]; then empty_seen=1; else _inline=1; fi
+      elif (( in_entries )) && [[ "$_bare" =~ [^[:space:]] ]] && ! [[ "$_bare" =~ ^[[:space:]]*# ]] \
+        && ! [[ "$_bare" =~ $entries_key_re ]] && ! [[ "$_bare" =~ ^[[:space:]]*-([[:space:]]|$) ]]; then
+        _inline=1
+      fi
+      if (( _inline )); then
+        echo "MALFORMED  ${reg}: \`entries:\` is followed by something this gate does not read — write \`entries: []\`, or one \`- id:\` item per entry" >&2
         malformed=$((malformed+1)); flow_seen=1
       fi
     fi
@@ -580,6 +587,10 @@ for reg in "${registry_files[@]}"; do
   # which is the one outcome this script exists to make impossible.
   if (( saw_dash )) && ! (( entries_key_seen )); then
     echo "MALFORMED  ${reg}: has list items but no \`entries:\` key the parser can find — the file is outside the format this gate reads, so nothing in it is enforced" >&2
+    malformed=$((malformed+1))
+  elif ! (( entries_key_seen || empty_seen || flow_seen )); then
+    # The whole file may be written inline, or its key in a spelling not known here.
+    echo "MALFORMED  ${reg}: has no \`entries:\` key this gate can read — it looked at nothing rather than found nothing" >&2
     malformed=$((malformed+1))
   fi
 done

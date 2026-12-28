@@ -154,18 +154,33 @@ run_declared_case() {
 }
 
 run_declared_case "an inline list on the key's line is refused" \
-  'entries: [{id: x, owner: y, expires: 2020-02-01}]' 1 "written inline"
+  'entries: [{id: x, owner: y, expires: 2020-02-01}]' 1 "does not read"
 run_declared_case "an inline list on the next line is refused" \
   'entries:
-  [{id: x, owner: y, expires: 2020-02-01}]' 1 "written inline"
+  [{id: x, owner: y, expires: 2020-02-01}]' 1 "does not read"
 run_declared_case "an inline list over several lines is refused once" \
   'entries: [
   {id: x, owner: y, expires: 2020-02-01},
   ]' 1 "1 malformed"
 run_declared_case "a quoted key does not hide an inline list" \
-  '"entries": [{id: x, owner: y, expires: 2020-02-01}]' 1 "written inline"
+  '"entries": [{id: x, owner: y, expires: 2020-02-01}]' 1 "does not read"
 run_declared_case "a whole file written inline is refused" \
-  '{entries: [{id: x, owner: y, expires: 2020-02-01}]}' 1 "written inline"
+  '{entries: [{id: x, owner: y, expires: 2020-02-01}]}' 1 "no \`entries:\` key"
+run_declared_case "an anchor does not hide an inline list" \
+  'entries:
+  &a [{id: x, owner: y, expires: 2020-02-01}]' 1 "does not read"
+run_declared_case "a tag does not hide an inline list" \
+  'entries:
+  !!seq [{id: x, owner: y, expires: 2020-02-01}]' 1 "does not read"
+run_declared_case "an alias is refused" \
+  'entries:
+  *others' 1 "does not read"
+run_declared_case "a comment before the first item stays clean" \
+  'entries:   # live ones
+  # the first
+  - id: x
+    owner: y
+    expires: 2099-02-01' 0 "1 entries checked, 0 expired"
 run_declared_case "an empty list with a comment stays clean" \
   'entries: [ ]   # none yet' 0 "EXPLICITLY empty"
 run_declared_case "a block entry with an inline field stays clean" \
